@@ -138,6 +138,12 @@ export class ActorWorker {
     if (reply.kind === "text" && reply.content.trim().length === 0) {
       return;
     }
+    console.info("[actor] ema_reply", {
+      actorId: this.actorId,
+      conversationId: this.conversationId,
+      session: this.session,
+      kind: reply.kind,
+    });
     const msgId =
       await this.server.dbService.conversationMessageDB.reserveMessageId(
         this.actorId,
@@ -171,6 +177,11 @@ export class ActorWorker {
   private async handleKeepSilenceReceived(
     content: KeepSilenceReceivedEvent,
   ): Promise<void> {
+    console.info("[actor] keep_silence", {
+      actorId: this.actorId,
+      conversationId: this.conversationId,
+      session: this.session,
+    });
     const msgId =
       await this.server.dbService.conversationMessageDB.reserveMessageId(
         this.actorId,
