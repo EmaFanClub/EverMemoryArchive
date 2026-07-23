@@ -77,6 +77,7 @@ export interface ActorSettingsSnapshot {
   llm?: ActorLlmConfig;
   webSearch?: ActorWebSearchConfig;
   qq?: ActorQQConfig;
+  wechat?: ActorWechatConfig;
 }
 
 export type ActorTrainingStatus =
@@ -660,6 +661,118 @@ export interface ActorStickerMutationResponse {
     code: ActorStickerMutationErrorCode;
     retryable: boolean;
     message: string;
+  };
+}
+
+
+/** Actor-scoped WeChat channel config DTO. */
+export type ActorWechatConversationType = "chat" | "group";
+
+export interface ActorWechatConversation {
+  id: string;
+  type: ActorWechatConversationType;
+  uid: string;
+  name: string;
+  description: string;
+  allowProactive: boolean;
+}
+
+export interface ActorWechatConfig {
+  enabled: boolean;
+  baseUrl: string;
+  token: string;
+  conversations: ActorWechatConversation[];
+}
+
+export type ActorWechatTransportStatus = "connected" | "disconnected";
+export type ActorWechatBlockedBy = "actor_offline" | "wechat_disabled" | null;
+export type ActorWechatConnectionSyncReason =
+  | "initial"
+  | "configChanged"
+  | "poll"
+  | "retry";
+
+export interface ActorWechatConnectionStatusRequest {
+  requestId?: string;
+  reason?: ActorWechatConnectionSyncReason;
+}
+
+export interface ActorWechatConnectionStatusResponse {
+  apiVersion: "v1beta1";
+  ok: boolean;
+  actorId: string;
+  connection: {
+    target: "wechat";
+    actorId: number | string;
+    enabled: boolean;
+    endpoint: string;
+    transportStatus: ActorWechatTransportStatus;
+    blockedBy: ActorWechatBlockedBy;
+    checkedAt: number | string;
+    retryable: boolean;
+  };
+}
+
+export interface ActorWechatChannelResponse {
+  apiVersion: "v1beta1";
+  actorId: string;
+  config: ActorWechatConfig;
+  connection: ActorWechatConnectionStatusResponse["connection"] | null;
+}
+
+export interface ActorWechatSaveRequest {
+  requestId?: string;
+  config: ActorWechatConfig;
+}
+
+export interface ActorWechatSaveResponse {
+  apiVersion: "v1beta1";
+  ok: boolean;
+  actorId: string;
+  config: Pick<ActorWechatConfig, "enabled" | "baseUrl" | "token">;
+}
+
+export interface ActorWechatEnabledUpdateRequest {
+  requestId?: string;
+  enabled: boolean;
+}
+
+export interface ActorWechatEnabledUpdateResponse {
+  apiVersion: "v1beta1";
+  ok: boolean;
+  actorId: string;
+  config: Pick<ActorWechatConfig, "enabled" | "baseUrl" | "token">;
+  connection: ActorWechatConnectionStatusResponse["connection"];
+}
+
+export interface ActorWechatConversationListResponse {
+  apiVersion: "v1beta1";
+  actorId: string;
+  conversations: ActorWechatConversation[];
+}
+
+export interface ActorWechatConversationCreateRequest {
+  requestId?: string;
+  conversation: Omit<ActorWechatConversation, "id">;
+}
+
+export interface ActorWechatConversationPatchRequest {
+  requestId?: string;
+  patch: Partial<
+    Pick<ActorWechatConversation, "name" | "description" | "allowProactive">
+  >;
+}
+
+export interface ActorWechatConversationMutationResponse {
+  apiVersion: "v1beta1";
+  ok: boolean;
+  actorId: string;
+  conversation?: ActorWechatConversation;
+  conversationId?: string;
+  error?: {
+    code?: string;
+    retryable?: boolean;
+    message?: string;
   };
 }
 

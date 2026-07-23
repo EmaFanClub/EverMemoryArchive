@@ -14,6 +14,7 @@ import type {
   ActorRuntimeChangedEventData,
   ActorTokenUsageChangedEventData,
   ChannelQqConnectionChangedEventData,
+  ChannelWechatConnectionChangedEventData,
   EmaKnownEvent,
 } from "@/types/events/v1beta1";
 import { toActorSummary } from "./dashboard";
@@ -36,7 +37,10 @@ export function toWebBusEvent(event: CoreEmaEvent): EmaKnownEvent | null {
       return toActorTokenUsageChangedEvent(event);
     case "channel.qq.connection.changed":
       return toChannelQqConnectionChangedEvent(event);
+    case "channel.wechat.connection.changed":
+      return toChannelWechatConnectionChangedEvent(event);
   }
+  return null;
 }
 
 function toActorSummaryEvent(
@@ -156,6 +160,32 @@ function toChannelQqConnectionChangedEvent(
       checkedAt: new Date(checkedAt ?? event.ts).toISOString(),
       retryable: readBoolean(event.data, "retryable") ?? false,
     } satisfies ChannelQqConnectionChangedEventData,
+  };
+}
+
+function toChannelWechatConnectionChangedEvent(
+  event: CoreEmaEvent,
+): EmaKnownEvent | null {
+  const checkedAt = readNumber(event.data, "checkedAt");
+  const transportStatus = readString(event.data, "transportStatus");
+  const blockedBy = readString(event.data, "blockedBy");
+  return {
+    type: "channel.wechat.connection.changed",
+    ts: event.ts,
+    ...(typeof event.actorId === "number"
+      ? { actorId: toWebActorId(event.actorId) }
+      : {}),
+    data: {
+      transportStatus: transportStatus === "connected" ? "connected" : "disconnected",
+      blockedBy:
+        blockedBy === "actor_offline" || blockedBy === "wechat_disabled"
+          ? blockedBy
+          : null,
+      endpoint: readString(event.data, "endpoint") ?? "",
+      enabled: readBoolean(event.data, "enabled") ?? false,
+      checkedAt: new Date(checkedAt ?? event.ts).toISOString(),
+      retryable: readBoolean(event.data, "retryable") ?? false,
+    } satisfies ChannelWechatConnectionChangedEventData,
   };
 }
 

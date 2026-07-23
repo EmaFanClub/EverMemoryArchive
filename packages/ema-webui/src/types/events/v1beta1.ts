@@ -18,7 +18,8 @@ export type EmaEventTopic =
   | "actor.token_usage.changed"
   | "conversation.message.created"
   | "conversation.typing.changed"
-  | "channel.qq.connection.changed";
+  | "channel.qq.connection.changed"
+  | "channel.wechat.connection.changed";
 
 export type EmaEvent<T extends EmaEventTopic = EmaEventTopic, D = unknown> = {
   type: T;
@@ -73,6 +74,15 @@ export interface ChannelQqConnectionChangedEventData {
   retryable: boolean;
 }
 
+export interface ChannelWechatConnectionChangedEventData {
+  transportStatus: "connected" | "disconnected";
+  blockedBy: "actor_offline" | "wechat_disabled" | null;
+  endpoint: string;
+  enabled: boolean;
+  checkedAt: string;
+  retryable: boolean;
+}
+
 export type EmaKnownEvent =
   | EmaEvent<"actor.created", ActorCreatedEventData>
   | EmaEvent<"actor.updated", ActorUpdatedEventData>
@@ -89,4 +99,8 @@ export type EmaKnownEvent =
   | EmaEvent<
       "channel.qq.connection.changed",
       ChannelQqConnectionChangedEventData
+    >
+  | EmaEvent<
+      "channel.wechat.connection.changed",
+      ChannelWechatConnectionChangedEventData
     >;

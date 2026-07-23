@@ -174,14 +174,53 @@ export function toWebQqConfig(
   };
 }
 
+
+export function toWebWechatConversation(
+  conversation: CoreConversationForQq,
+): import("@/types/dashboard/v1beta1").ActorWechatConversation | null {
+  if (typeof conversation.id !== "number") {
+    return null;
+  }
+  const session = resolveSession(conversation.session);
+  if (!session || session.channel !== "wechat") {
+    return null;
+  }
+  return {
+    id: String(conversation.id),
+    type: session.type,
+    uid: session.uid,
+    name: conversation.name,
+    description: conversation.description,
+    allowProactive: conversation.allowProactive === true,
+  };
+}
+
+export function toWebWechatConfig(
+  config: ChannelConfig["wechat"],
+  conversations: CoreConversationForQq[] = [],
+): import("@/types/dashboard/v1beta1").ActorWechatConfig {
+  return {
+    enabled: config.enabled,
+    baseUrl: config.baseUrl,
+    token: config.token,
+    conversations: conversations
+      .map(toWebWechatConversation)
+      .filter(
+        (item): item is import("@/types/dashboard/v1beta1").ActorWechatConversation =>
+          Boolean(item),
+      ),
+  };
+}
 export function toWebSettings(
   settings: EffectiveActorSettings,
   qqConversations: CoreConversationForQq[] = [],
+  wechatConversations: CoreConversationForQq[] = [],
 ) {
   return {
     llm: toWebLlmConfig(settings.llm),
     webSearch: toWebSearchConfig(settings.webSearch),
     qq: toWebQqConfig(settings.channel.qq, qqConversations),
+    wechat: toWebWechatConfig(settings.channel.wechat, wechatConversations),
   };
 }
 

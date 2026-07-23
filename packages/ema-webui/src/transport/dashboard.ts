@@ -19,6 +19,14 @@ import type {
   ActorQQConversationMutationResponse,
   ActorQQConversationPatchRequest,
   ActorQQSaveResponse,
+  ActorWechatConfig,
+  ActorWechatConnectionSyncReason,
+  ActorWechatConnectionStatusResponse,
+  ActorWechatEnabledUpdateResponse,
+  ActorWechatConversationCreateRequest,
+  ActorWechatConversationMutationResponse,
+  ActorWechatConversationPatchRequest,
+  ActorWechatSaveResponse,
   ActorSettingsResponse,
   ActorStickerCreateRequest,
   ActorStickerListResponse,
@@ -556,6 +564,79 @@ export function syncActorQqConnectionStatus(
 ) {
   return fetchJson<ActorQQConnectionStatusResponse>(
     `/api/v1beta1/actors/${encodeURIComponent(actorId)}/channels/qq/connection-syncs`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    },
+  );
+}
+
+
+export function saveActorWechatConfig(actorId: string, config: ActorWechatConfig) {
+  return fetchJson<ActorWechatSaveResponse>(
+    `/api/v1beta1/actors/${encodeURIComponent(actorId)}/channels/wechat`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ config }),
+    },
+  );
+}
+
+export function updateActorWechatEnabled(actorId: string, enabled: boolean) {
+  return fetchJson<ActorWechatEnabledUpdateResponse>(
+    `/api/v1beta1/actors/${encodeURIComponent(actorId)}/channels/wechat`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    },
+  );
+}
+
+export function createActorWechatConversation(
+  actorId: string,
+  conversation: ActorWechatConversationCreateRequest["conversation"],
+) {
+  return fetchJson<ActorWechatConversationMutationResponse>(
+    `/api/v1beta1/actors/${encodeURIComponent(actorId)}/channels/wechat/conversations`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversation }),
+    },
+  );
+}
+
+export function patchActorWechatConversation(
+  actorId: string,
+  conversationId: string,
+  patch: ActorWechatConversationPatchRequest["patch"],
+) {
+  return fetchJson<ActorWechatConversationMutationResponse>(
+    `/api/v1beta1/actors/${encodeURIComponent(actorId)}/channels/wechat/conversations/${encodeURIComponent(conversationId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ patch }),
+    },
+  );
+}
+
+export function deleteActorWechatConversation(actorId: string, conversationId: string) {
+  return fetchJson<ActorWechatConversationMutationResponse>(
+    `/api/v1beta1/actors/${encodeURIComponent(actorId)}/channels/wechat/conversations/${encodeURIComponent(conversationId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export function syncActorWechatConnectionStatus(
+  actorId: string,
+  reason: ActorWechatConnectionSyncReason,
+) {
+  return fetchJson<ActorWechatConnectionStatusResponse>(
+    `/api/v1beta1/actors/${encodeURIComponent(actorId)}/channels/wechat/connection-syncs`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },

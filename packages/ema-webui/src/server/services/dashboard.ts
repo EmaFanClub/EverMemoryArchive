@@ -25,6 +25,7 @@ import {
   toWebQqConversation,
   toWebQqConfig,
   toWebQqTransportStatus,
+  toWebWechatConfig,
   toWebSearchConfig,
 } from "@/server/ema-adapter/settings";
 import {
@@ -417,13 +418,16 @@ export async function buildActorSettingsResponse(
       actorId,
       settings: {
         qq: { ...EMPTY_QQ_CONFIG, conversations: [] },
+        wechat: { enabled: false, baseUrl: "", token: "", conversations: [] },
       },
       global,
     };
   }
 
-  const qqConversations =
-    await server.controller.channel.listQqConversations(coreActorId);
+  const [qqConversations, wechatConversations] = await Promise.all([
+    server.controller.channel.listQqConversations(coreActorId),
+    server.controller.channel.listWechatConversations(coreActorId),
+  ]);
   const settings: ActorSettingsSnapshot = {
     ...(actor.llmConfig ? { llm: toWebLlmConfig(actor.llmConfig) } : {}),
     ...(actor.webSearchConfig
@@ -432,6 +436,10 @@ export async function buildActorSettingsResponse(
     qq: toWebQqConfig(
       actor.channelConfig?.qq ?? EMPTY_CORE_QQ_CONFIG,
       qqConversations,
+    ),
+    wechat: toWebWechatConfig(
+      actor.channelConfig?.wechat ?? { enabled: false, baseUrl: "", token: "" },
+      wechatConversations,
     ),
   };
 
