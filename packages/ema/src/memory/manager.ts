@@ -445,12 +445,17 @@ export class MemoryManager implements BufferStorage, ActorMemory {
     actorId: number,
     conversationId: number,
   ): Promise<string> {
-    const [{ rolePrompt, personalityMemory }, memoryValues, scheduleText] =
-      await Promise.all([
-        this.getBasePromptValues(actorId),
-        this.getConversationMemoryPromptValues(actorId, conversationId),
-        this.buildSchedulePrompt(actorId),
-      ]);
+    const [
+      { rolePrompt, personalityMemory },
+      memoryValues,
+      scheduleText,
+      lifeWorldText,
+    ] = await Promise.all([
+      this.getBasePromptValues(actorId),
+      this.getConversationMemoryPromptValues(actorId, conversationId),
+      this.buildSchedulePrompt(actorId),
+      this.getLifeWorldPrompt(actorId),
+    ]);
     return await this.server.promptStore.loadSystemPrompt("foreground", {
       ...this.buildSystemPromptVariables(
         rolePrompt,
@@ -459,6 +464,7 @@ export class MemoryManager implements BufferStorage, ActorMemory {
         scheduleText,
       ),
       SESSION_TYPE: memoryValues.sessionType,
+      LIFE_WORLD: lifeWorldText,
     });
   }
 
@@ -477,21 +483,32 @@ export class MemoryManager implements BufferStorage, ActorMemory {
       bufferMessages?: BufferMessage[];
     },
   ): Promise<string> {
-    const [{ rolePrompt, personalityMemory }, memoryValues, scheduleText] =
-      await Promise.all([
-        this.getBasePromptValues(actorId),
-        this.getBackgroundMemoryPromptValues(actorId, options),
-        this.buildSchedulePrompt(actorId),
-      ]);
-    return await this.server.promptStore.loadSystemPrompt(
-      "background",
-      this.buildSystemPromptVariables(
+    const [
+      { rolePrompt, personalityMemory },
+      memoryValues,
+      scheduleText,
+      lifeWorldText,
+    ] = await Promise.all([
+      this.getBasePromptValues(actorId),
+      this.getBackgroundMemoryPromptValues(actorId, options),
+      this.buildSchedulePrompt(actorId),
+      this.getLifeWorldPrompt(actorId),
+    ]);
+    return await this.server.promptStore.loadSystemPrompt("background", {
+      ...this.buildSystemPromptVariables(
         rolePrompt,
         personalityMemory,
         memoryValues,
         scheduleText,
       ),
-    );
+      LIFE_WORLD: lifeWorldText,
+    });
+  }
+
+  private async getLifeWorldPrompt(actorId: number): Promise<string> {
+    const formatter = this.server.lifeService?.formatPromptContext;
+    if (typeof formatter !== "function") return "暂无持久生活状态。";
+    return await formatter.call(this.server.lifeService, actorId);
   }
 
   private buildSystemPromptVariables(

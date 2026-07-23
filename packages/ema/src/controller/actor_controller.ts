@@ -204,6 +204,9 @@ export class ActorController {
       this.ignoreCleanupError(actorId, "token_usage", () =>
         this.removeActorTokenUsage(actorId),
       ),
+      this.ignoreCleanupError(actorId, "life_world", () =>
+        this.server.dbService.lifeWorldDB.deleteActorLifeWorldData(actorId),
+      ),
       this.ignoreCleanupError(actorId, "personality", () =>
         this.server.dbService.personalityDB.deletePersonality(actorId),
       ),

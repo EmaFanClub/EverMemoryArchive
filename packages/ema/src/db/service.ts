@@ -20,6 +20,7 @@ import type {
   ConversationMessageDB,
   ExternalIdentityBindingDB,
   GlobalConfigDB,
+  LifeWorldDB,
   LongTermMemoryDB,
   PersonalityDB,
   RoleDB,
@@ -39,6 +40,7 @@ import {
   MongoConversationMessageDB,
   MongoExternalIdentityBindingDB,
   MongoGlobalConfigDB,
+  MongoLifeWorldDB,
   MongoLongTermMemoryDB,
   MongoPersonalityDB,
   MongoRoleDB,
@@ -108,6 +110,10 @@ export class DBService {
     collections: string[];
     createIndices(): Promise<void>;
   };
+  readonly lifeWorldDB: LifeWorldDB & {
+    collections: string[];
+    createIndices(): Promise<void>;
+  };
   readonly tokenUsageDB: TokenUsageDB & {
     collections: string[];
     createIndices(): Promise<void>;
@@ -156,6 +162,7 @@ export class DBService {
     this.conversationDB = new MongoConversationDB(mongo);
     this.conversationMessageDB = new MongoConversationMessageDB(mongo);
     this.shortTermMemoryDB = new MongoShortTermMemoryDB(mongo);
+    this.lifeWorldDB = new MongoLifeWorldDB(mongo);
     this.tokenUsageDB = new MongoTokenUsageDB(mongo);
     this.longTermMemoryVectorIndex = new LanceMemoryVectorIndex(mongo, lancedb);
     this.longTermMemoryDB = new CompositeLongTermMemoryDB(
@@ -178,6 +185,7 @@ export class DBService {
       this.conversationDB.createIndices(),
       this.conversationMessageDB.createIndices(),
       this.shortTermMemoryDB.createIndices(),
+      this.lifeWorldDB.createIndices(),
       this.longTermMemoryDB.createIndices(),
       this.tokenUsageDB.createIndices(),
     ]);
@@ -203,6 +211,7 @@ export class DBService {
       ...this.conversationDB.collections,
       ...this.conversationMessageDB.collections,
       ...this.shortTermMemoryDB.collections,
+      ...this.lifeWorldDB.collections,
       ...this.longTermMemoryDB.collections,
       ...this.tokenUsageDB.collections,
       ...extraCollections,

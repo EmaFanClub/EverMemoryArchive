@@ -106,6 +106,7 @@ interface ActivityTaskData {
   actorId: number;
   prompt: string;
   triggeredAt: number;
+  lifeActivityId?: number;
 }
 
 interface WakeTaskData {
@@ -233,6 +234,10 @@ export async function runActorBackgroundJob(
             actorId: job.actorId,
             prompt: job.prompt ?? "",
             triggeredAt,
+            lifeActivityId:
+              typeof job.addition?.lifeActivityId === "number"
+                ? job.addition.lifeActivityId
+                : undefined,
           },
           context,
         );
@@ -891,10 +896,31 @@ async function runActivityTask(
     );
     return;
   }
+  let lifeActivity =
+    typeof job.lifeActivityId === "number"
+      ? await server.lifeService.beginActivity(
+          job.actorId,
+          job.lifeActivityId,
+          job.triggeredAt,
+        )
+      : null;
+  if (
+    typeof job.lifeActivityId === "number" &&
+    lifeActivity?.status !== "running"
+  ) {
+    logBackgroundTaskSkipped(
+      server,
+      logData,
+      "life_activity_not_runnable",
+      undefined,
+      context,
+    );
+    return;
+  }
   const startedAt = logBackgroundTaskStarted(
     server,
     logData,
-    undefined,
+    lifeActivity ? { lifeActivityId: lifeActivity.id } : undefined,
     context,
   );
   try {
@@ -948,6 +974,7 @@ async function runActivityTask(
         data: {
           task: "activity",
           triggeredAt: job.triggeredAt,
+          ...(lifeActivity?.id ? { lifeActivityId: lifeActivity.id } : {}),
         },
       },
     };
@@ -959,6 +986,13 @@ async function runActivityTask(
       agentState,
       context,
     );
+    if (lifeActivity?.id) {
+      lifeActivity = await server.lifeService.completeActivity(
+        job.actorId,
+        lifeActivity.id,
+        `活动已执行；结构化 activity 记忆写入：${agentState.toolContext?.data?.activityAdded === true ? "是" : "否"}`,
+      );
+    }
     logBackgroundTaskCompleted(
       server,
       logData,
@@ -969,6 +1003,15 @@ async function runActivityTask(
       context,
     );
   } catch (error) {
+    if (lifeActivity?.id) {
+      await server.lifeService
+        .cancelRunningActivity(
+          job.actorId,
+          lifeActivity.id,
+          `活动执行失败：${error instanceof Error ? error.message : String(error)}`,
+        )
+        .catch(() => undefined);
+    }
     logBackgroundTaskFailed(
       server,
       logData,
@@ -998,9 +1041,7 @@ async function runWakeTask(
       server,
       logData,
       "actor_not_sleeping",
-      {
-        status: actor.getStatus(),
-      },
+      { status: actor.getStatus() },
       context,
     );
     return;
@@ -1012,6 +1053,42 @@ async function runWakeTask(
     context,
   );
   try {
+    await server.lifeService.recoverStaleActivities(
+      job.actorId,
+      job.triggeredAt,
+    );
+    const plannedLifeActivities = await server.lifeService.planDailyActivities(
+      job.actorId,
+      job.triggeredAt,
+    );
+    const actorScheduler = server.getActorScheduler(job.actorId);
+    const schedules = await actorScheduler.list(job.triggeredAt);
+    const scheduledActivityIds = new Set(
+      [
+        ...schedules.overdue,
+        ...schedules.upcoming,
+        ...schedules.recurring,
+        ...(schedules.focused ?? []),
+      ]
+        .map((item) => item.addition.lifeActivityId)
+        .filter((id): id is number => typeof id === "number"),
+    );
+    const unscheduled = plannedLifeActivities.filter(
+      (item): item is typeof item & { id: number } =>
+        typeof item.id === "number" && !scheduledActivityIds.has(item.id),
+    );
+    if (unscheduled.length > 0) {
+      await actorScheduler.add(
+        unscheduled.map((item) => ({
+          type: "once" as const,
+          task: "activity" as const,
+          runAt: item.plannedStartAt,
+          summary: item.title,
+          prompt: `完成生活活动“${item.title}”。动机：${item.motivation}。预期：${item.expectedOutcome ?? "形成具体结果"}。执行前遵守系统给出的地点、天气与事实来源边界。`,
+          addition: { lifeActivityId: item.id },
+        })),
+      );
+    }
     const activitySnapshot = await server.memoryManager.getActivityWindow(
       job.actorId,
       job.triggeredAt,
@@ -1034,9 +1111,7 @@ async function runWakeTask(
       ),
       systemPrompt: await server.memoryManager.buildSystemPromptForBackground(
         job.actorId,
-        {
-          activityRecords: activitySnapshot,
-        },
+        { activityRecords: activitySnapshot },
       ),
       messages: [
         buildUserMessageFromActorInput({
@@ -1054,10 +1129,7 @@ async function runWakeTask(
       toolContext: {
         actorId: job.actorId,
         server,
-        data: {
-          task: "wake",
-          triggeredAt: job.triggeredAt,
-        },
+        data: { task: "wake", triggeredAt: job.triggeredAt },
       },
     };
     await runBackgroundAgentWithState(server, agent, agentState);
@@ -1068,6 +1140,8 @@ async function runWakeTask(
       startedAt,
       {
         status: actor.getStatus(),
+        plannedLifeActivityCount: plannedLifeActivities.length,
+        scheduledLifeActivityCount: unscheduled.length,
       },
       context,
     );
@@ -1212,6 +1286,7 @@ async function runSleepTask(
       },
     };
     await runBackgroundAgentWithState(server, agent, agentState);
+    await server.lifeService.decayForSleep(job.actorId, job.triggeredAt);
     actor.completeSleep();
     logBackgroundTaskCompleted(
       server,

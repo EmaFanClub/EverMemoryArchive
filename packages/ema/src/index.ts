@@ -9,6 +9,7 @@ export type {
   ConversationUserMessage,
   ConversationActorMessage,
   VectorIndexStatus,
+  LifeActivityEntity,
 } from "./db";
 export * from "./server";
 export * from "./shared/schema";
@@ -26,4 +27,7 @@ export * from "./token_usage";
 export * from "./trainer";
 export * from "./workspace";
 export * from "./stickers";
+export * from "./world";
+export * from "./life";
+export * from "./interests";
 export type { Tool } from "./tools/base";

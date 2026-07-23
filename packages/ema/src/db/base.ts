@@ -1097,3 +1097,236 @@ export interface TokenUsageDB {
   ): Promise<ActorTokenUsageSummary>;
   deleteTokenUsageRecordsByActorId(actorId: number): Promise<number>;
 }
+
+/** The provenance of an actor experience. */
+export type ExperienceSource =
+  | "world"
+  | "activity"
+  | "web"
+  | "conversation"
+  | "imagination"
+  | "system";
+
+/** A reason that contributed to the current mood. */
+export interface MoodCause {
+  source: ExperienceSource;
+  description: string;
+  occurredAt: DbDate;
+  weight?: number;
+}
+
+/** Low-dimensional, explainable actor mood state. */
+export interface MoodState {
+  valence: number;
+  arousal: number;
+  socialEnergy: number;
+  curiosity: number;
+  stress: number;
+  updatedAt: DbDate;
+  causes: MoodCause[];
+}
+
+/** Persistent snapshot of an actor's current life/world state. */
+export interface ActorLifeStateEntity extends Entity {
+  actorId: number;
+  worldId: string;
+  timezone: string;
+  homeLocationId: string;
+  currentLocationId: string;
+  currentActivityId?: number;
+  mood: MoodState;
+  /** Most recently completed activity IDs, oldest first (at most ten). */
+  recentCompletedActivityIds: number[];
+  updatedAt?: DbDate;
+}
+
+export type LifeActivityStatus =
+  | "planned"
+  | "running"
+  | "completed"
+  | "cancelled";
+
+/** A planned or executed activity in an actor's life. */
+export interface LifeActivityEntity extends Entity {
+  actorId: number;
+  type: string;
+  title: string;
+  locationId: string;
+  status: LifeActivityStatus;
+  plannedAt: DbDate;
+  plannedStartAt: DbDate;
+  startedAt?: DbDate;
+  completedAt?: DbDate;
+  cancelledAt?: DbDate;
+  motivation: string;
+  expectedOutcome?: string;
+  result?: string;
+  moodBefore?: MoodState;
+  moodAfter?: MoodState;
+  relatedInterestIds: number[];
+  relatedMemoryIds: number[];
+  experienceSource: ExperienceSource;
+  /** Stable scheduler/executor key used to make activity creation idempotent. */
+  idempotencyKey?: string;
+  updatedAt?: DbDate;
+}
+
+export interface ListLifeActivitiesRequest {
+  actorId?: number;
+  status?: LifeActivityStatus | LifeActivityStatus[];
+  plannedBefore?: DbDate;
+  plannedAfter?: DbDate;
+  limit?: number;
+  sort?: "asc" | "desc";
+}
+
+/** Fields that may be recorded while atomically changing activity status. */
+export type LifeActivityTransitionPatch = Partial<
+  Pick<
+    LifeActivityEntity,
+    | "locationId"
+    | "result"
+    | "moodBefore"
+    | "moodAfter"
+    | "relatedInterestIds"
+    | "relatedMemoryIds"
+  >
+>;
+
+export interface LifeActivityTransitionRequest {
+  id: number;
+  from: LifeActivityStatus;
+  to: LifeActivityStatus;
+  patch?: LifeActivityTransitionPatch;
+  transitionedAt?: DbDate;
+}
+
+export type ActorInterestStatus = "curious" | "active" | "resting" | "dormant";
+
+export interface InterestDiscovery {
+  summary: string;
+  source: ExperienceSource;
+  discoveredAt: DbDate;
+  webDiscoveryId?: number;
+}
+
+/** A durable, gradually evolving actor interest. */
+export interface ActorInterestEntity extends Entity {
+  actorId: number;
+  topic: string;
+  affinity: number;
+  competence: number;
+  curiosity: number;
+  novelty: number;
+  fatigue: number;
+  status: ActorInterestStatus;
+  currentGoal?: string;
+  lastEngagedAt?: DbDate;
+  totalEngagements: number;
+  discoveries: InterestDiscovery[];
+  relatedMemoryIds: number[];
+  updatedAt?: DbDate;
+}
+
+export type WebDiscoveryReliability = "unknown" | "low" | "medium" | "high";
+
+/** A sourced fact found during bounded web exploration. */
+export interface WebDiscoveryEntity extends Entity {
+  actorId: number;
+  sourceUrl: string;
+  title: string;
+  fetchedAt: DbDate;
+  excerpt: string;
+  reliability: WebDiscoveryReliability;
+  actorReflection: string;
+  relatedInterestIds: number[];
+  expiresAt?: DbDate;
+  updatedAt?: DbDate;
+}
+
+export type ShareCandidateStatus =
+  | "pending"
+  | "shared"
+  | "expired"
+  | "dismissed";
+
+/** A life experience that may be shared in a future conversation. */
+export interface ShareCandidateEntity extends Entity {
+  actorId: number;
+  experienceId: string;
+  salience: number;
+  emotionalIntensity: number;
+  userRelevance: number;
+  novelty: number;
+  urgency: number;
+  expiresAt: DbDate;
+  status: ShareCandidateStatus;
+  sharedAt?: DbDate;
+  dismissedAt?: DbDate;
+  updatedAt?: DbDate;
+}
+
+export interface ListActorInterestsRequest {
+  actorId?: number;
+  status?: ActorInterestStatus | ActorInterestStatus[];
+}
+
+export interface ListWebDiscoveriesRequest {
+  actorId?: number;
+  relatedInterestId?: number;
+  fetchedAfter?: DbDate;
+  limit?: number;
+}
+
+export interface ListShareCandidatesRequest {
+  actorId?: number;
+  status?: ShareCandidateStatus | ShareCandidateStatus[];
+  unexpiredAt?: DbDate;
+  limit?: number;
+}
+
+/** Persistence operations for the life-world MVP. */
+export interface LifeWorldDB {
+  getActorLifeState(actorId: number): Promise<ActorLifeStateEntity | null>;
+  upsertActorLifeState(entity: ActorLifeStateEntity): Promise<number>;
+
+  getLifeActivity(id: number): Promise<LifeActivityEntity | null>;
+  listLifeActivities(
+    req: ListLifeActivitiesRequest,
+  ): Promise<LifeActivityEntity[]>;
+  upsertLifeActivity(entity: LifeActivityEntity): Promise<number>;
+  transitionLifeActivity(
+    req: LifeActivityTransitionRequest,
+  ): Promise<LifeActivityEntity | null>;
+  /** Atomically claims a planned activity; returns null when another executor won. */
+  claimLifeActivity(
+    req: Omit<LifeActivityTransitionRequest, "from" | "to">,
+  ): Promise<LifeActivityEntity | null>;
+
+  /** Deletes all life-world records owned by one actor. */
+  deleteActorLifeWorldData(actorId: number): Promise<number>;
+
+  getActorInterest(id: number): Promise<ActorInterestEntity | null>;
+  listActorInterests(
+    req: ListActorInterestsRequest,
+  ): Promise<ActorInterestEntity[]>;
+  upsertActorInterest(entity: ActorInterestEntity): Promise<number>;
+
+  getWebDiscovery(id: number): Promise<WebDiscoveryEntity | null>;
+  listWebDiscoveries(
+    req: ListWebDiscoveriesRequest,
+  ): Promise<WebDiscoveryEntity[]>;
+  upsertWebDiscovery(entity: WebDiscoveryEntity): Promise<number>;
+
+  getShareCandidate(id: number): Promise<ShareCandidateEntity | null>;
+  listShareCandidates(
+    req: ListShareCandidatesRequest,
+  ): Promise<ShareCandidateEntity[]>;
+  upsertShareCandidate(entity: ShareCandidateEntity): Promise<number>;
+  transitionShareCandidate(
+    id: number,
+    from: ShareCandidateStatus,
+    to: ShareCandidateStatus,
+    transitionedAt?: DbDate,
+  ): Promise<ShareCandidateEntity | null>;
+}

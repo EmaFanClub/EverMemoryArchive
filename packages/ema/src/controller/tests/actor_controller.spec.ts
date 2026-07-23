@@ -97,6 +97,9 @@ function createFixture() {
       tokenUsageDB: {
         deleteTokenUsageRecordsByActorId: vi.fn(async () => 1),
       },
+      lifeWorldDB: {
+        deleteActorLifeWorldData: vi.fn(async () => 5),
+      },
     },
     bus: {
       createEvent: vi.fn((event) => event),

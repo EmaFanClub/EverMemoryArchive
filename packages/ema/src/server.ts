@@ -13,6 +13,7 @@ import { EmaController } from "./controller";
 import { PromptStore } from "./prompts/loader";
 import { resolveEmbeddingModelConfig } from "./memory/embedding_models";
 import { ProxyAgent, setGlobalDispatcher } from "undici";
+import { LifeService } from "./life";
 
 export interface ServerCreateOptions {
   readonly bootstrap?: BootstrapConfig;
@@ -74,6 +75,9 @@ export class Server {
    */
   controller!: EmaController;
 
+  /** Persistent virtual-world, daily-life and interest coordinator. */
+  lifeService!: LifeService;
+
   private runtimeStarted = false;
 
   /**
@@ -120,6 +124,7 @@ export class Server {
     await server.initializeStorage();
     await server.restoreDevelopmentDataIfNeeded();
     await server.dbService.createIndices();
+    server.lifeService = new LifeService(server);
     server.logger.info("Database indices created");
 
     const hasGlobalConfig = await server.loadGlobalConfig();
