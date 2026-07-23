@@ -290,6 +290,70 @@ describe("web-search-skill", () => {
     expect(JSON.parse(res.content!).discovery_id).toBe(42);
   });
 
+  test("stores an extracted place as a web-sourced rumor", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          results: [
+            {
+              title: "旧书店介绍",
+              url: "https://example.com/bookshop",
+              content: "文章介绍了一家旧书店。",
+            },
+          ],
+        }),
+      }),
+    );
+    const discoverPlace = vi.fn().mockResolvedValue({ id: 17 });
+    const skill = new WebSearchSkill(".", "web-search-skill");
+
+    const res = await skill.execute(
+      {
+        action: "extract",
+        url: "https://example.com/bookshop",
+        discovered_place: {
+          name: "旧书店",
+          kind: "bookshop",
+          description: "一家文章中提到的旧书店",
+          tags: ["书"],
+          weather_exposure: "indoor",
+        },
+      },
+      {
+        actorId: 1,
+        server: {
+          dbService: {
+            getActorWebSearchConfig: vi.fn().mockResolvedValue({
+              enabled: true,
+              tavilyApiKey: "key",
+            }),
+          },
+          worldExpansionService: { discoverPlace },
+        } as any,
+      },
+    );
+
+    expect(res.success).toBe(true);
+    expect(discoverPlace).toHaveBeenCalledWith({
+      actorId: 1,
+      name: "旧书店",
+      kind: "bookshop",
+      description: "一家文章中提到的旧书店",
+      tags: ["书"],
+      weatherExposure: "indoor",
+      source: "web",
+      sourceId: "https://example.com/bookshop",
+      sourceDescription: "网页 旧书店介绍 中提到的地点",
+    });
+    expect(JSON.parse(res.content!)).toMatchObject({
+      place_id: 17,
+      place_status: "rumored",
+    });
+  });
+
   test("rejects non-http extraction URLs", async () => {
     const skill = new WebSearchSkill(".", "web-search-skill");
     const res = await skill.execute(

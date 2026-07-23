@@ -9,11 +9,21 @@ import type {
   LifeWorldDB,
   ListActorInterestsRequest,
   ListLifeActivitiesRequest,
+  ListPlaceDiscoveriesRequest,
   ListShareCandidatesRequest,
   ListWebDiscoveriesRequest,
+  ListWorldPlaceConnectionsRequest,
+  ListWorldPlacesRequest,
+  PlaceDiscoveryEntity,
   ShareCandidateEntity,
   ShareCandidateStatus,
   WebDiscoveryEntity,
+  WorldPlaceConnectionEntity,
+  WorldPlaceConnectionStatus,
+  WorldPlaceConnectionTransitionRequest,
+  WorldPlaceEntity,
+  WorldPlaceStatus,
+  WorldPlaceTransitionRequest,
 } from "../base";
 import type { Mongo } from "../mongo";
 import { getNextId, omitMongoId, upsertEntity } from "../mongo/utils";
@@ -23,6 +33,9 @@ const LIFE_ACTIVITIES = "life_activities";
 const ACTOR_INTERESTS = "actor_interests";
 const WEB_DISCOVERIES = "web_discoveries";
 const SHARE_CANDIDATES = "share_candidates";
+const WORLD_PLACES = "world_places";
+const WORLD_PLACE_CONNECTIONS = "world_place_connections";
+const PLACE_DISCOVERIES = "place_discoveries";
 
 /** MongoDB persistence for life state, activities, interests and discoveries. */
 export class MongoLifeWorldDB implements LifeWorldDB {
@@ -32,6 +45,9 @@ export class MongoLifeWorldDB implements LifeWorldDB {
     ACTOR_INTERESTS,
     WEB_DISCOVERIES,
     SHARE_CANDIDATES,
+    WORLD_PLACES,
+    WORLD_PLACE_CONNECTIONS,
+    PLACE_DISCOVERIES,
   ];
 
   constructor(private readonly mongo: Mongo) {}
@@ -163,6 +179,197 @@ export class MongoLifeWorldDB implements LifeWorldDB {
     const entity = omitMongoId(updated);
     await this.reflectActivityTransition(entity, "running", at);
     return entity;
+  }
+
+  async getWorldPlace(id: number): Promise<WorldPlaceEntity | null> {
+    return this.getById<WorldPlaceEntity>(WORLD_PLACES, id);
+  }
+
+  async listWorldPlaces(
+    req: ListWorldPlacesRequest,
+  ): Promise<WorldPlaceEntity[]> {
+    const filter: Filter<WorldPlaceEntity> = {};
+    if (req.actorId !== undefined) filter.actorId = req.actorId;
+    if (req.worldId !== undefined) filter.worldId = req.worldId;
+    if (req.status !== undefined) {
+      filter.status = Array.isArray(req.status)
+        ? { $in: req.status }
+        : req.status;
+    }
+    if (req.tag !== undefined) filter.tags = req.tag;
+    let cursor = this.mongo
+      .getDb()
+      .collection<WorldPlaceEntity>(WORLD_PLACES)
+      .find(filter)
+      .sort({ updatedAt: -1, id: 1 });
+    if (req.limit !== undefined) cursor = cursor.limit(req.limit);
+    return (await cursor.toArray()).map(omitMongoId);
+  }
+
+  async upsertWorldPlace(entity: WorldPlaceEntity): Promise<number> {
+    entity.tags ??= [];
+    entity.visitCount ??= 0;
+    entity.updatedAt = Date.now();
+    if (entity.id === undefined) {
+      return this.upsertByNaturalKey(
+        WORLD_PLACES,
+        {
+          actorId: entity.actorId,
+          worldId: entity.worldId,
+          placeKey: entity.placeKey,
+        },
+        entity,
+      );
+    }
+    return upsertEntity(this.mongo, WORLD_PLACES, entity);
+  }
+
+  async deleteWorldPlace(id: number): Promise<boolean> {
+    return this.deleteById(WORLD_PLACES, id);
+  }
+
+  async transitionWorldPlace(
+    req: WorldPlaceTransitionRequest,
+  ): Promise<WorldPlaceEntity | null> {
+    assertWorldPlaceTransition(req.from, req.to);
+    const at = req.transitionedAt ?? Date.now();
+    const timestamps =
+      req.to === "located"
+        ? { firstLocatedAt: at }
+        : req.to === "visited" || req.to === "familiar"
+          ? { lastVisitedAt: at }
+          : {};
+    const increments =
+      req.to === "visited" || req.to === "familiar"
+        ? { visitCount: 1 }
+        : undefined;
+    return this.transitionStatus<WorldPlaceEntity>(
+      WORLD_PLACES,
+      req.id,
+      req.from,
+      req.to,
+      at,
+      timestamps,
+      increments,
+    );
+  }
+
+  async getWorldPlaceConnection(
+    id: number,
+  ): Promise<WorldPlaceConnectionEntity | null> {
+    return this.getById<WorldPlaceConnectionEntity>(
+      WORLD_PLACE_CONNECTIONS,
+      id,
+    );
+  }
+
+  async listWorldPlaceConnections(
+    req: ListWorldPlaceConnectionsRequest,
+  ): Promise<WorldPlaceConnectionEntity[]> {
+    const filter: Filter<WorldPlaceConnectionEntity> = {};
+    if (req.actorId !== undefined) filter.actorId = req.actorId;
+    if (req.worldId !== undefined) filter.worldId = req.worldId;
+    if (req.placeId !== undefined) {
+      filter.$or = [{ fromPlaceId: req.placeId }, { toPlaceId: req.placeId }];
+    }
+    if (req.status !== undefined) {
+      filter.status = Array.isArray(req.status)
+        ? { $in: req.status }
+        : req.status;
+    }
+    let cursor = this.mongo
+      .getDb()
+      .collection<WorldPlaceConnectionEntity>(WORLD_PLACE_CONNECTIONS)
+      .find(filter)
+      .sort({ updatedAt: -1, id: 1 });
+    if (req.limit !== undefined) cursor = cursor.limit(req.limit);
+    return (await cursor.toArray()).map(omitMongoId);
+  }
+
+  async upsertWorldPlaceConnection(
+    entity: WorldPlaceConnectionEntity,
+  ): Promise<number> {
+    entity.traversalCount ??= 0;
+    entity.updatedAt = Date.now();
+    if (entity.id === undefined) {
+      return this.upsertByNaturalKey(
+        WORLD_PLACE_CONNECTIONS,
+        {
+          actorId: entity.actorId,
+          worldId: entity.worldId,
+          fromPlaceId: entity.fromPlaceId,
+          toPlaceId: entity.toPlaceId,
+          kind: entity.kind,
+        },
+        entity,
+      );
+    }
+    return upsertEntity(this.mongo, WORLD_PLACE_CONNECTIONS, entity);
+  }
+
+  async deleteWorldPlaceConnection(id: number): Promise<boolean> {
+    return this.deleteById(WORLD_PLACE_CONNECTIONS, id);
+  }
+
+  async transitionWorldPlaceConnection(
+    req: WorldPlaceConnectionTransitionRequest,
+  ): Promise<WorldPlaceConnectionEntity | null> {
+    assertWorldPlaceConnectionTransition(req.from, req.to);
+    const at = req.transitionedAt ?? Date.now();
+    return this.transitionStatus<WorldPlaceConnectionEntity>(
+      WORLD_PLACE_CONNECTIONS,
+      req.id,
+      req.from,
+      req.to,
+      at,
+      req.to === "traversed" ? { lastTraversedAt: at } : {},
+      req.to === "traversed" ? { traversalCount: 1 } : undefined,
+    );
+  }
+
+  async getPlaceDiscovery(id: number): Promise<PlaceDiscoveryEntity | null> {
+    return this.getById<PlaceDiscoveryEntity>(PLACE_DISCOVERIES, id);
+  }
+
+  async listPlaceDiscoveries(
+    req: ListPlaceDiscoveriesRequest,
+  ): Promise<PlaceDiscoveryEntity[]> {
+    const filter: Filter<PlaceDiscoveryEntity> = {};
+    if (req.actorId !== undefined) filter.actorId = req.actorId;
+    if (req.worldId !== undefined) filter.worldId = req.worldId;
+    if (req.placeId !== undefined) filter.placeId = req.placeId;
+    if (req.source !== undefined) filter["provenance.source"] = req.source;
+    if (req.observedAfter !== undefined) {
+      filter["provenance.observedAt"] = { $gte: req.observedAfter };
+    }
+    let cursor = this.mongo
+      .getDb()
+      .collection<PlaceDiscoveryEntity>(PLACE_DISCOVERIES)
+      .find(filter)
+      .sort({ "provenance.observedAt": -1, id: -1 });
+    if (req.limit !== undefined) cursor = cursor.limit(req.limit);
+    return (await cursor.toArray()).map(omitMongoId);
+  }
+
+  async upsertPlaceDiscovery(entity: PlaceDiscoveryEntity): Promise<number> {
+    entity.relatedMemoryIds ??= [];
+    entity.updatedAt = Date.now();
+    if (entity.id === undefined) {
+      return this.insertOnceByNaturalKey(
+        PLACE_DISCOVERIES,
+        {
+          actorId: entity.actorId,
+          worldId: entity.worldId,
+          discoveryKey: entity.discoveryKey,
+        },
+        entity,
+      );
+    }
+    return upsertEntity(this.mongo, PLACE_DISCOVERIES, entity);
+  }
+
+  async deletePlaceDiscovery(id: number): Promise<boolean> {
+    return this.deleteById(PLACE_DISCOVERIES, id);
   }
 
   async deleteActorLifeWorldData(actorId: number): Promise<number> {
@@ -348,6 +555,35 @@ export class MongoLifeWorldDB implements LifeWorldDB {
       db
         .collection(SHARE_CANDIDATES)
         .createIndex({ actorId: 1, status: 1, expiresAt: 1, urgency: -1 }),
+      db.collection(WORLD_PLACES).createIndex({ id: 1 }, { unique: true }),
+      db
+        .collection(WORLD_PLACES)
+        .createIndex({ actorId: 1, worldId: 1, placeKey: 1 }, { unique: true }),
+      db
+        .collection(WORLD_PLACES)
+        .createIndex({ actorId: 1, worldId: 1, status: 1, updatedAt: -1 }),
+      db
+        .collection(WORLD_PLACE_CONNECTIONS)
+        .createIndex({ id: 1 }, { unique: true }),
+      db
+        .collection(WORLD_PLACE_CONNECTIONS)
+        .createIndex(
+          { actorId: 1, worldId: 1, fromPlaceId: 1, toPlaceId: 1, kind: 1 },
+          { unique: true },
+        ),
+      db
+        .collection(WORLD_PLACE_CONNECTIONS)
+        .createIndex({ actorId: 1, worldId: 1, status: 1 }),
+      db.collection(PLACE_DISCOVERIES).createIndex({ id: 1 }, { unique: true }),
+      db
+        .collection(PLACE_DISCOVERIES)
+        .createIndex(
+          { actorId: 1, worldId: 1, discoveryKey: 1 },
+          { unique: true },
+        ),
+      db
+        .collection(PLACE_DISCOVERIES)
+        .createIndex({ actorId: 1, placeId: 1, "provenance.observedAt": -1 }),
     ]);
   }
 
@@ -373,6 +609,67 @@ export class MongoLifeWorldDB implements LifeWorldDB {
       throw new Error(`Failed to insert ${collectionName}`);
     }
     return persisted.id;
+  }
+
+  private async upsertByNaturalKey<
+    T extends { id?: number; createdAt?: number; updatedAt?: number },
+  >(collectionName: string, filter: Filter<T>, entity: T): Promise<number> {
+    const id = await getNextId(this.mongo, collectionName);
+    const { id: ignoredId, createdAt, ...fields } = entity;
+    void ignoredId;
+    const persisted = await this.mongo
+      .getDb()
+      .collection<T>(collectionName)
+      .findOneAndUpdate(
+        filter,
+        {
+          $set: fields,
+          $setOnInsert: { id, createdAt: createdAt ?? Date.now() },
+        } as UpdateFilter<T>,
+        { upsert: true, returnDocument: "after" },
+      );
+    if (persisted?.id === undefined) {
+      throw new Error(`Failed to upsert ${collectionName}`);
+    }
+    return persisted.id;
+  }
+
+  private async deleteById(
+    collectionName: string,
+    id: number,
+  ): Promise<boolean> {
+    return (
+      (await this.mongo.getDb().collection(collectionName).deleteOne({ id }))
+        .deletedCount === 1
+    );
+  }
+
+  private async transitionStatus<
+    T extends { id?: number; status: string; updatedAt?: number },
+  >(
+    collectionName: string,
+    id: number,
+    from: T["status"],
+    to: T["status"],
+    at: number,
+    fields: Partial<T>,
+    increments?: Record<string, number>,
+  ): Promise<T | null> {
+    const collection = this.mongo.getDb().collection<T>(collectionName);
+    const update: UpdateFilter<T> = {
+      $set: { ...fields, status: to, updatedAt: at } as Partial<T>,
+      ...(increments ? { $inc: increments } : {}),
+    } as UpdateFilter<T>;
+    const updated = await collection.findOneAndUpdate(
+      { id, status: from } as Filter<T>,
+      update,
+      { returnDocument: "after" },
+    );
+    if (updated) return omitMongoId(updated) as unknown as T;
+    const existing = await collection.findOne({ id } as Filter<T>);
+    return existing?.status === to
+      ? (omitMongoId(existing) as unknown as T)
+      : null;
   }
 
   private async getById<T extends { id?: number }>(
@@ -460,5 +757,45 @@ function assertActivityTransition(
   };
   if (!allowed[from].includes(to)) {
     throw new Error(`Invalid life activity transition: ${from} -> ${to}`);
+  }
+}
+
+function assertWorldPlaceTransition(
+  from: WorldPlaceStatus,
+  to: WorldPlaceStatus,
+): void {
+  if (from === to) return;
+  const allowed: Record<WorldPlaceStatus, WorldPlaceStatus[]> = {
+    rumored: ["located", "dormant", "closed"],
+    located: ["visited", "dormant", "closed"],
+    visited: ["visited", "familiar", "dormant", "closed"],
+    familiar: ["familiar", "dormant", "closed"],
+    dormant: ["located", "visited", "familiar", "closed"],
+    closed: [],
+  };
+  if (!allowed[from].includes(to)) {
+    throw new Error(`Invalid world place transition: ${from} -> ${to}`);
+  }
+}
+
+function assertWorldPlaceConnectionTransition(
+  from: WorldPlaceConnectionStatus,
+  to: WorldPlaceConnectionStatus,
+): void {
+  if (from === to) return;
+  const allowed: Record<
+    WorldPlaceConnectionStatus,
+    WorldPlaceConnectionStatus[]
+  > = {
+    rumored: ["known", "dormant", "closed"],
+    known: ["traversed", "dormant", "closed"],
+    traversed: ["dormant", "closed"],
+    dormant: ["known", "traversed", "closed"],
+    closed: [],
+  };
+  if (!allowed[from].includes(to)) {
+    throw new Error(
+      `Invalid world place connection transition: ${from} -> ${to}`,
+    );
   }
 }

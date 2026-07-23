@@ -39,7 +39,7 @@ export interface WorldLocation<
   readonly availableActivityTypes: readonly string[];
   readonly weatherExposure: WeatherExposure;
   /** Directly reachable locations. A location is always reachable from itself. */
-  readonly reachableLocationIds: readonly DefaultLocationId[];
+  readonly reachableLocationIds: readonly string[];
   readonly private: boolean;
 }
 

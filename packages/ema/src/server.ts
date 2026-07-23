@@ -14,6 +14,7 @@ import { PromptStore } from "./prompts/loader";
 import { resolveEmbeddingModelConfig } from "./memory/embedding_models";
 import { ProxyAgent, setGlobalDispatcher } from "undici";
 import { LifeService } from "./life";
+import { WorldExpansionService } from "./world";
 
 export interface ServerCreateOptions {
   readonly bootstrap?: BootstrapConfig;
@@ -78,6 +79,9 @@ export class Server {
   /** Persistent virtual-world, daily-life and interest coordinator. */
   lifeService!: LifeService;
 
+  /** Controlled discovery and growth of actor-owned world places. */
+  worldExpansionService!: WorldExpansionService;
+
   private runtimeStarted = false;
 
   /**
@@ -125,6 +129,7 @@ export class Server {
     await server.restoreDevelopmentDataIfNeeded();
     await server.dbService.createIndices();
     server.lifeService = new LifeService(server);
+    server.worldExpansionService = new WorldExpansionService(server);
     server.logger.info("Database indices created");
 
     const hasGlobalConfig = await server.loadGlobalConfig();

@@ -1057,6 +1057,10 @@ async function runWakeTask(
       job.actorId,
       job.triggeredAt,
     );
+    await server.worldExpansionService?.archiveStaleCandidates(
+      job.actorId,
+      job.triggeredAt,
+    );
     const plannedLifeActivities = await server.lifeService.planDailyActivities(
       job.actorId,
       job.triggeredAt,

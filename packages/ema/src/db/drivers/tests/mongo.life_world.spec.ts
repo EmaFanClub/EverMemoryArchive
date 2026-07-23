@@ -6,6 +6,8 @@ import {
   type ActorLifeStateEntity,
   type LifeActivityEntity,
   type Mongo,
+  type WorldPlaceConnectionEntity,
+  type WorldPlaceEntity,
 } from "../..";
 
 const mood = {
@@ -48,6 +50,45 @@ function activity(
     relatedInterestIds: [],
     relatedMemoryIds: [],
     experienceSource: "activity",
+    ...overrides,
+  };
+}
+
+function place(overrides: Partial<WorldPlaceEntity> = {}): WorldPlaceEntity {
+  return {
+    actorId: 1,
+    worldId: "ema-home",
+    placeKey: "riverside-cafe",
+    name: "Riverside Cafe",
+    availableActivityTypes: ["visit"],
+    weatherExposure: "indoor",
+    private: false,
+    status: "rumored",
+    provenance: {
+      source: "conversation",
+      sourceId: "message:1",
+      observedAt: 100,
+    },
+    tags: ["coffee"],
+    visitCount: 0,
+    ...overrides,
+  };
+}
+
+function connection(
+  fromPlaceId: number,
+  toPlaceId: number,
+  overrides: Partial<WorldPlaceConnectionEntity> = {},
+): WorldPlaceConnectionEntity {
+  return {
+    actorId: 1,
+    worldId: "ema-home",
+    fromPlaceId,
+    toPlaceId,
+    kind: "walk",
+    status: "known",
+    provenance: { source: "world", observedAt: 200 },
+    traversalCount: 0,
     ...overrides,
   };
 }
@@ -284,5 +325,140 @@ describe("MongoLifeWorldDB", () => {
     );
     expect(shared).toMatchObject({ status: "shared", sharedAt: 700 });
     expect(retry).toEqual(shared);
+  });
+
+  test("deduplicates actor-owned places and filters their lifecycle", async () => {
+    const [first, duplicate] = await Promise.all([
+      db.upsertWorldPlace(place()),
+      db.upsertWorldPlace(place({ name: "The Riverside Cafe" })),
+    ]);
+
+    expect(duplicate).toBe(first);
+    expect(await db.listWorldPlaces({ actorId: 1, tag: "coffee" })).toEqual([
+      expect.objectContaining({ id: first, placeKey: "riverside-cafe" }),
+    ]);
+    await db.upsertWorldPlace(place({ actorId: 2 }));
+    expect(
+      await db.listWorldPlaces({ actorId: 1, status: "rumored" }),
+    ).toHaveLength(1);
+  });
+
+  test("atomically advances place lifecycle and counts visits once", async () => {
+    const id = await db.upsertWorldPlace(place());
+    expect(
+      await db.transitionWorldPlace({
+        id,
+        from: "rumored",
+        to: "located",
+        transitionedAt: 300,
+      }),
+    ).toMatchObject({ status: "located", firstLocatedAt: 300 });
+
+    const [winner, retry] = await Promise.all([
+      db.transitionWorldPlace({
+        id,
+        from: "located",
+        to: "visited",
+        transitionedAt: 400,
+      }),
+      db.transitionWorldPlace({
+        id,
+        from: "located",
+        to: "visited",
+        transitionedAt: 401,
+      }),
+    ]);
+    expect(winner?.status).toBe("visited");
+    expect(retry?.status).toBe("visited");
+    expect(await db.getWorldPlace(id)).toMatchObject({
+      visitCount: 1,
+      lastVisitedAt: expect.any(Number),
+    });
+    await expect(
+      db.transitionWorldPlace({ id, from: "visited", to: "rumored" }),
+    ).rejects.toThrow("Invalid world place transition");
+  });
+
+  test("persists, deduplicates, transitions and deletes place connections", async () => {
+    const from = await db.upsertWorldPlace(place({ placeKey: "home" }));
+    const to = await db.upsertWorldPlace(place({ placeKey: "cafe" }));
+    const first = await db.upsertWorldPlaceConnection(connection(from, to));
+    const duplicate = await db.upsertWorldPlaceConnection(
+      connection(from, to, { description: "along the river" }),
+    );
+    expect(duplicate).toBe(first);
+    expect(
+      await db.listWorldPlaceConnections({ actorId: 1, placeId: from }),
+    ).toHaveLength(1);
+
+    const traversed = await db.transitionWorldPlaceConnection({
+      id: first,
+      from: "known",
+      to: "traversed",
+      transitionedAt: 500,
+    });
+    const retry = await db.transitionWorldPlaceConnection({
+      id: first,
+      from: "known",
+      to: "traversed",
+      transitionedAt: 600,
+    });
+    expect(traversed).toMatchObject({
+      status: "traversed",
+      traversalCount: 1,
+      lastTraversedAt: 500,
+    });
+    expect(retry).toEqual(traversed);
+    expect(await db.deleteWorldPlaceConnection(first)).toBe(true);
+    expect(await db.deleteWorldPlaceConnection(first)).toBe(false);
+  });
+
+  test("deduplicates sourced place discoveries and includes all new collections in cleanup", async () => {
+    const placeId = await db.upsertWorldPlace(place());
+    const entity = {
+      actorId: 1,
+      worldId: "ema-home",
+      placeId,
+      discoveryKey: "message:1:cafe",
+      summary: "A friend mentioned the cafe.",
+      provenance: {
+        source: "conversation" as const,
+        sourceId: "message:1",
+        observedAt: 700,
+      },
+      relatedMemoryIds: [9],
+    };
+    const first = await db.upsertPlaceDiscovery(entity);
+    const duplicate = await db.upsertPlaceDiscovery({
+      ...entity,
+      summary: "duplicate ingestion must not overwrite",
+    });
+    expect(duplicate).toBe(first);
+    expect(
+      await db.listPlaceDiscoveries({
+        actorId: 1,
+        placeId,
+        source: "conversation",
+        observedAfter: 699,
+      }),
+    ).toEqual([
+      expect.objectContaining({
+        id: first,
+        summary: "A friend mentioned the cafe.",
+      }),
+    ]);
+
+    const otherPlace = await db.upsertWorldPlace(
+      place({ actorId: 2, placeKey: "other" }),
+    );
+    await db.upsertPlaceDiscovery({
+      ...entity,
+      actorId: 2,
+      placeId: otherPlace,
+    });
+    expect(await db.deleteActorLifeWorldData(1)).toBe(2);
+    expect(await db.getWorldPlace(placeId)).toBeNull();
+    expect(await db.getPlaceDiscovery(first)).toBeNull();
+    expect(await db.getWorldPlace(otherPlace)).not.toBeNull();
   });
 });

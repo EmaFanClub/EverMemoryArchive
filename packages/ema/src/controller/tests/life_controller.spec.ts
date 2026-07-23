@@ -25,6 +25,9 @@ function fixture() {
       getSnapshot: vi.fn(async () => ({ state: { ...state } })),
       recordConversationCuriosity: vi.fn(),
     },
+    worldExpansionService: {
+      resolveLocation: vi.fn(async () => null),
+    },
     dbService: {
       lifeWorldDB: {
         upsertActorLifeState: vi.fn(async () => 1),

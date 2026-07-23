@@ -1285,6 +1285,125 @@ export interface ListShareCandidatesRequest {
   limit?: number;
 }
 
+/** Lifecycle of a place as it becomes part of an actor's world. */
+export type WorldPlaceStatus =
+  | "rumored"
+  | "located"
+  | "visited"
+  | "familiar"
+  | "dormant"
+  | "closed";
+
+/** How an actor learned about a place or connection. */
+export interface WorldProvenance {
+  source: ExperienceSource;
+  /** Stable identifier in the source system, when one exists. */
+  sourceId?: string;
+  description?: string;
+  observedAt: DbDate;
+}
+
+/** An actor-owned place that can be added to the world over time. */
+export interface WorldPlaceEntity extends Entity {
+  actorId: number;
+  worldId: string;
+  /** Stable actor/world-local key used to deduplicate repeated discoveries. */
+  placeKey: string;
+  name: string;
+  kind?: string;
+  description?: string;
+  /** Built-in location from which this place can currently be reached. */
+  anchorLocationId?: string;
+  openHours?: Array<{ days: number[]; opens: string; closes: string }>;
+  availableActivityTypes: string[];
+  weatherExposure: "indoor" | "outdoor" | "mixed";
+  private: boolean;
+  status: WorldPlaceStatus;
+  provenance: WorldProvenance;
+  tags: string[];
+  firstLocatedAt?: DbDate;
+  lastVisitedAt?: DbDate;
+  visitCount: number;
+  updatedAt?: DbDate;
+}
+
+export interface ListWorldPlacesRequest {
+  actorId?: number;
+  worldId?: string;
+  status?: WorldPlaceStatus | WorldPlaceStatus[];
+  tag?: string;
+  limit?: number;
+}
+
+export interface WorldPlaceTransitionRequest {
+  id: number;
+  from: WorldPlaceStatus;
+  to: WorldPlaceStatus;
+  transitionedAt?: DbDate;
+}
+
+/** Lifecycle of a navigable or social connection between two places. */
+export type WorldPlaceConnectionStatus =
+  | "rumored"
+  | "known"
+  | "traversed"
+  | "dormant"
+  | "closed";
+
+/** An actor-owned directed connection between two places. */
+export interface WorldPlaceConnectionEntity extends Entity {
+  actorId: number;
+  worldId: string;
+  fromPlaceId: number;
+  toPlaceId: number;
+  /** Distinguishes multiple routes between the same pair (for example, walk/train). */
+  kind: string;
+  status: WorldPlaceConnectionStatus;
+  description?: string;
+  provenance: WorldProvenance;
+  traversalCount: number;
+  lastTraversedAt?: DbDate;
+  updatedAt?: DbDate;
+}
+
+export interface ListWorldPlaceConnectionsRequest {
+  actorId?: number;
+  worldId?: string;
+  placeId?: number;
+  status?: WorldPlaceConnectionStatus | WorldPlaceConnectionStatus[];
+  limit?: number;
+}
+
+export interface WorldPlaceConnectionTransitionRequest {
+  id: number;
+  from: WorldPlaceConnectionStatus;
+  to: WorldPlaceConnectionStatus;
+  transitionedAt?: DbDate;
+}
+
+/** Durable evidence that caused a place to enter or advance in the world. */
+export interface PlaceDiscoveryEntity extends Entity {
+  actorId: number;
+  worldId: string;
+  placeId: number;
+  /** Stable source-local key used to make ingestion idempotent. */
+  discoveryKey: string;
+  summary: string;
+  provenance: WorldProvenance;
+  relatedActivityId?: number;
+  relatedMemoryIds: number[];
+  updatedAt?: DbDate;
+}
+
+export interface ListPlaceDiscoveriesRequest {
+  actorId?: number;
+  worldId?: string;
+  placeId?: number;
+  source?: ExperienceSource;
+  observedAfter?: DbDate;
+  limit?: number;
+}
+
 /** Persistence operations for the life-world MVP. */
 export interface LifeWorldDB {
   getActorLifeState(actorId: number): Promise<ActorLifeStateEntity | null>;
@@ -1302,6 +1421,35 @@ export interface LifeWorldDB {
   claimLifeActivity(
     req: Omit<LifeActivityTransitionRequest, "from" | "to">,
   ): Promise<LifeActivityEntity | null>;
+
+  getWorldPlace(id: number): Promise<WorldPlaceEntity | null>;
+  listWorldPlaces(req: ListWorldPlacesRequest): Promise<WorldPlaceEntity[]>;
+  upsertWorldPlace(entity: WorldPlaceEntity): Promise<number>;
+  deleteWorldPlace(id: number): Promise<boolean>;
+  transitionWorldPlace(
+    req: WorldPlaceTransitionRequest,
+  ): Promise<WorldPlaceEntity | null>;
+
+  getWorldPlaceConnection(
+    id: number,
+  ): Promise<WorldPlaceConnectionEntity | null>;
+  listWorldPlaceConnections(
+    req: ListWorldPlaceConnectionsRequest,
+  ): Promise<WorldPlaceConnectionEntity[]>;
+  upsertWorldPlaceConnection(
+    entity: WorldPlaceConnectionEntity,
+  ): Promise<number>;
+  deleteWorldPlaceConnection(id: number): Promise<boolean>;
+  transitionWorldPlaceConnection(
+    req: WorldPlaceConnectionTransitionRequest,
+  ): Promise<WorldPlaceConnectionEntity | null>;
+
+  getPlaceDiscovery(id: number): Promise<PlaceDiscoveryEntity | null>;
+  listPlaceDiscoveries(
+    req: ListPlaceDiscoveriesRequest,
+  ): Promise<PlaceDiscoveryEntity[]>;
+  upsertPlaceDiscovery(entity: PlaceDiscoveryEntity): Promise<number>;
+  deletePlaceDiscovery(id: number): Promise<boolean>;
 
   /** Deletes all life-world records owned by one actor. */
   deleteActorLifeWorldData(actorId: number): Promise<number>;

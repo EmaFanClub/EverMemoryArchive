@@ -63,6 +63,8 @@ function fixture() {
       });
       return structuredClone(item);
     }),
+    listWorldPlaces: vi.fn(async () => []),
+    listPlaceDiscoveries: vi.fn(async () => []),
     listShareCandidates: vi.fn(async ({ actorId }: any) =>
       [...shares.values()].filter((x) => x.actorId === actorId),
     ),

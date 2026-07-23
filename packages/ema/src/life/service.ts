@@ -35,7 +35,9 @@ export interface LifeWorldSnapshot {
   time: ReturnType<typeof createWorldTimeSnapshot>;
   weather: ReturnType<typeof createSeededWeather>;
   events: ReturnType<typeof createSeasonalWorldEvents>;
-  currentLocation: ReturnType<typeof getDefaultLocation>;
+  currentLocation: import("../world").WorldLocation;
+  knownPlaces: import("../db").WorldPlaceEntity[];
+  placeDiscoveries: import("../db").PlaceDiscoveryEntity[];
   interests: ActorInterestEntity[];
   recentActivities: LifeActivityEntity[];
   shareCandidates: ShareCandidateEntity[];
@@ -89,9 +91,13 @@ export class LifeService {
     at = Date.now(),
   ): Promise<LifeWorldSnapshot> {
     const state = await this.ensureActor(actorId, at);
-    const locationId = isDefaultLocationId(state.currentLocationId)
-      ? state.currentLocationId
-      : "home-bedroom";
+    const locationId = state.currentLocationId;
+    const currentLocation = isDefaultLocationId(locationId)
+      ? getDefaultLocation(locationId)
+      : ((await this.server.worldExpansionService?.resolveLocation(
+          actorId,
+          locationId,
+        )) ?? getDefaultLocation("home-bedroom"));
     const time = createWorldTimeSnapshot(at, state.timezone);
     const weather = createSeededWeather({
       worldId: state.worldId,
@@ -99,7 +105,13 @@ export class LifeService {
       timezone: state.timezone,
       locationId,
     });
-    const [interests, recentActivities, shareCandidates] = await Promise.all([
+    const [
+      interests,
+      recentActivities,
+      shareCandidates,
+      knownPlaces,
+      placeDiscoveries,
+    ] = await Promise.all([
       this.server.dbService.lifeWorldDB.listActorInterests({ actorId }),
       this.server.dbService.lifeWorldDB.listLifeActivities({
         actorId,
@@ -112,6 +124,11 @@ export class LifeService {
         unexpiredAt: at,
         limit: 5,
       }),
+      this.server.dbService.lifeWorldDB.listWorldPlaces({ actorId, limit: 20 }),
+      this.server.dbService.lifeWorldDB.listPlaceDiscoveries({
+        actorId,
+        limit: 10,
+      }),
     ]);
     return {
       state,
@@ -122,8 +139,10 @@ export class LifeService {
         timestamp: at,
         timezone: state.timezone,
       }),
-      currentLocation: getDefaultLocation(locationId),
+      currentLocation,
       interests,
+      knownPlaces,
+      placeDiscoveries,
       recentActivities,
       shareCandidates,
     };
@@ -186,13 +205,31 @@ export class LifeService {
     const activity =
       await this.server.dbService.lifeWorldDB.getLifeActivity(activityId);
     if (!activity || activity.actorId !== actorId) return null;
-    if (!isDefaultLocationId(activity.locationId)) return null;
     const snapshot = await this.getSnapshot(actorId, at);
-    const location = getDefaultLocation(activity.locationId);
+    const location = isDefaultLocationId(activity.locationId)
+      ? getDefaultLocation(activity.locationId)
+      : await this.server.worldExpansionService?.resolveLocation(
+          actorId,
+          activity.locationId,
+        );
+    if (!location) return null;
+    const currentLocation =
+      !isDefaultLocationId(activity.locationId) &&
+      location.reachableLocationIds.some((id) =>
+        snapshot.currentLocation.reachableLocationIds.includes(id as never),
+      )
+        ? {
+            ...snapshot.currentLocation,
+            reachableLocationIds: [
+              ...snapshot.currentLocation.reachableLocationIds,
+              location.id,
+            ],
+          }
+        : snapshot.currentLocation;
     const validation = validateActivityConditions({
       activityType: activity.type,
       location,
-      currentLocation: snapshot.currentLocation,
+      currentLocation,
       time: snapshot.time,
       weather: snapshot.weather,
     });
@@ -242,6 +279,7 @@ export class LifeService {
     await this.server.dbService.lifeWorldDB.upsertActorLifeState(state);
     await this.advanceInterests(completed, at);
     await this.createShareCandidate(completed, at);
+    await this.server.worldExpansionService?.recordVisit(completed, at);
     return completed;
   }
 
@@ -383,6 +421,10 @@ export class LifeService {
     const shares = value.shareCandidates.map(
       (item) => `- ${item.experienceId}（显著度 ${round(item.salience)}）`,
     );
+    const places = value.knownPlaces.map(
+      (item) =>
+        `- [${item.status}/${item.provenance.source}] ${item.name}（到访 ${item.visitCount} 次）${item.description ? `：${item.description}` : ""}`,
+    );
     return [
       "# 持久生活与虚拟世界（系统事实）",
       `时间：${value.time.localDateTime} ${value.state.timezone}；季节：${value.time.season}；时段：${value.time.dayPeriod}`,
@@ -392,6 +434,8 @@ export class LifeService {
       ...(interests.length ? interests : ["- 暂无"]),
       "最近/计划活动（planned 不是已完成；web 不是亲身经历）：",
       ...(activities.length ? activities : ["- 暂无"]),
+      "逐渐扩展的地点（rumored 只是听说；visited/familiar 才是亲自去过）：",
+      ...(places.length ? places : ["- 暂无新地点"]),
       "待分享经历：",
       ...(shares.length ? shares : ["- 暂无"]),
       "事实边界：网络发现只能表述为“看到/读到”；计划只能表述为“打算”；仅 completed activity/world 可作为已发生的生活经历。",

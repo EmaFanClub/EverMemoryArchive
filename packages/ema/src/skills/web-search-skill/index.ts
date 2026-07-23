@@ -81,6 +81,17 @@ const ExtractWebSchema = z
       .enum(["unknown", "low", "medium", "high"])
       .optional()
       .default("unknown"),
+    discovered_place: z
+      .object({
+        name: z.string().min(1).max(120),
+        kind: z.string().max(80).optional(),
+        description: z.string().max(1000).optional(),
+        tags: z.array(z.string().max(40)).max(20).optional(),
+        weather_exposure: z.enum(["indoor", "outdoor", "mixed"]).optional(),
+      })
+      .strict()
+      .optional()
+      .describe("可选：将网页中发现的地点保存为 rumored 候选，而非亲历"),
   })
   .strict();
 
@@ -294,6 +305,7 @@ export default class WebSearchSkill extends Skill {
         };
       }
       let discoveryId: number | undefined;
+      let placeId: number | undefined;
       const first = results[0];
       if (payload.actor_reflection && first) {
         discoveryId = await server.lifeService.recordWebDiscovery({
@@ -306,6 +318,20 @@ export default class WebSearchSkill extends Skill {
           relatedInterestIds: payload.related_interest_ids,
         });
       }
+      if (payload.discovered_place && first) {
+        const place = await server.worldExpansionService.discoverPlace({
+          actorId,
+          name: payload.discovered_place.name,
+          kind: payload.discovered_place.kind,
+          description: payload.discovered_place.description,
+          tags: payload.discovered_place.tags,
+          weatherExposure: payload.discovered_place.weather_exposure,
+          source: "web",
+          sourceId: first.url,
+          sourceDescription: `网页 ${first.title ?? first.url} 中提到的地点`,
+        });
+        placeId = place.id;
+      }
       return {
         success: true,
         content: JSON.stringify({
@@ -313,6 +339,9 @@ export default class WebSearchSkill extends Skill {
           url: payload.url,
           results,
           ...(discoveryId !== undefined ? { discovery_id: discoveryId } : {}),
+          ...(placeId !== undefined
+            ? { place_id: placeId, place_status: "rumored" }
+            : {}),
           budget: publicBudget(budget),
         }),
       };

@@ -55,8 +55,19 @@ export class LifeController {
     if (input.homeLocationId !== undefined) {
       validateDefaultLocation(input.homeLocationId, "homeLocationId");
     }
-    if (input.currentLocationId !== undefined) {
-      validateDefaultLocation(input.currentLocationId, "currentLocationId");
+    if (
+      input.currentLocationId !== undefined &&
+      !isDefaultLocationId(input.currentLocationId)
+    ) {
+      const dynamic = await this.server.worldExpansionService.resolveLocation(
+        actorId,
+        input.currentLocationId,
+      );
+      if (!dynamic) {
+        throw new RangeError(
+          `Invalid currentLocationId: ${input.currentLocationId}`,
+        );
+      }
     }
 
     const state = await this.server.lifeService.ensureActor(actorId, at);
@@ -75,10 +86,7 @@ export class LifeController {
     return updated;
   }
 
-  async listActivities(
-    actorId: number,
-    input: ListLifeActivitiesInput = {},
-  ) {
+  async listActivities(actorId: number, input: ListLifeActivitiesInput = {}) {
     return await this.server.dbService.lifeWorldDB.listLifeActivities({
       ...input,
       actorId,
@@ -92,10 +100,7 @@ export class LifeController {
     });
   }
 
-  async listDiscoveries(
-    actorId: number,
-    input: ListWebDiscoveriesInput = {},
-  ) {
+  async listDiscoveries(actorId: number, input: ListWebDiscoveriesInput = {}) {
     return await this.server.dbService.lifeWorldDB.listWebDiscoveries({
       ...input,
       actorId,
@@ -120,6 +125,50 @@ export class LifeController {
     return await this.server.lifeService.recordConversationCuriosity(
       actorId,
       topic,
+      at,
+    );
+  }
+
+  async listWorldPlaces(actorId: number) {
+    return await this.server.dbService.lifeWorldDB.listWorldPlaces({ actorId });
+  }
+
+  async listPlaceDiscoveries(actorId: number, placeId?: number) {
+    return await this.server.dbService.lifeWorldDB.listPlaceDiscoveries({
+      actorId,
+      placeId,
+    });
+  }
+
+  async proposePlace(
+    actorId: number,
+    input: Omit<import("../world").DiscoverPlaceInput, "actorId" | "source"> & {
+      source?: "conversation" | "web" | "world" | "system";
+    },
+  ) {
+    return await this.server.worldExpansionService.discoverPlace({
+      ...input,
+      actorId,
+      source: input.source ?? "conversation",
+    });
+  }
+
+  async locatePlace(actorId: number, placeId: number, at = Date.now()) {
+    return await this.server.worldExpansionService.locatePlace(
+      actorId,
+      placeId,
+      at,
+    );
+  }
+
+  async planPlaceExploration(
+    actorId: number,
+    placeId: number,
+    at = Date.now(),
+  ) {
+    return await this.server.worldExpansionService.planExploration(
+      actorId,
+      placeId,
       at,
     );
   }
