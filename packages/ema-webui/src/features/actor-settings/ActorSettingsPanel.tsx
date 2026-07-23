@@ -50,10 +50,12 @@ import styles from "@/app/dashboard/page.module.css";
 import {
   clearActorTraining,
   createActorQqConversation,
+  createActorWechatConversation,
   createActorSticker,
   createActorStickerPack,
   deleteActor,
   deleteActorQqConversation,
+  deleteActorWechatConversation,
   deleteActorSticker,
   deleteActorStickerPack,
   exportActorStickerPack,
@@ -65,14 +67,17 @@ import {
   patchActorStickerPack,
   patchActorConversation,
   patchActorQqConversation,
+  patchActorWechatConversation,
   runActorLlmCheck,
   saveActorConversation,
   saveActorLlmConfig,
   saveActorQqConfig,
+  saveActorWechatConfig,
   saveActorWebSearchConfig,
   syncActorQqConnectionStatus,
   startActorTraining,
   updateActorQqEnabled,
+  updateActorWechatEnabled,
   updateActorActivity,
 } from "@/transport/dashboard";
 import { subscribeEmaEvents } from "@/transport/events";
@@ -90,6 +95,10 @@ import type {
   ActorQQConnectionSyncReason,
   ActorQQTransportStatus,
   ActorQQConversation,
+  ActorWechatConfig,
+  ActorWechatConversation,
+  ActorWechatConversationType,
+  ActorWechatTransportStatus,
   ActorRuntimeStatus,
   ActorRuntimeTransition,
   ActorSettingsSnapshot,
@@ -117,7 +126,9 @@ type LlmConnectionStatus = "idle" | "testing" | "success" | "error";
 type LlmSettingsFieldId = "apiKey" | "model" | "baseUrl" | "thinkingLevel";
 type QqConversationType = "chat" | "group";
 type QqSettingsFieldId = "wsUrl" | "accessToken";
+type WechatSettingsFieldId = "baseUrl" | "token";
 type QqConversationFieldId = "uid" | "name";
+type WechatConversationFieldId = "uid" | "name";
 interface SettingsToastState {
   id: number;
   message: string;
@@ -151,6 +162,22 @@ interface QqSettingsDraft {
   wsUrl: string;
   accessToken: string;
   conversations: QqConversationDraft[];
+}
+
+interface WechatConversationDraft {
+  id: string;
+  type: ActorWechatConversationType;
+  uid: string;
+  name: string;
+  description: string;
+  allowProactive: boolean;
+}
+
+interface WechatSettingsDraft {
+  enabled: boolean;
+  baseUrl: string;
+  token: string;
+  conversations: WechatConversationDraft[];
 }
 
 interface ConversationSettingsDraft {
@@ -253,6 +280,12 @@ const DEFAULT_QQ_SETTINGS: QqSettingsDraft = {
   enabled: false,
   wsUrl: "",
   accessToken: "",
+  conversations: [],
+};
+const DEFAULT_WECHAT_SETTINGS: WechatSettingsDraft = {
+  enabled: false,
+  baseUrl: "http://127.0.0.1:3000/api/v1beta1/wechat/bridge",
+  token: "",
   conversations: [],
 };
 const DEFAULT_CONVERSATION_SETTINGS: ConversationSettingsDraft = {
@@ -362,6 +395,21 @@ function qqDraftFromConfig(config?: ActorQQConfig): QqSettingsDraft {
         })),
       }
     : DEFAULT_QQ_SETTINGS;
+}
+
+function wechatDraftFromConfig(
+  config?: ActorWechatConfig,
+): WechatSettingsDraft {
+  return config
+    ? {
+        enabled: config.enabled,
+        baseUrl: config.baseUrl,
+        token: config.token,
+        conversations: config.conversations.map((conversation) => ({
+          ...conversation,
+        })),
+      }
+    : DEFAULT_WECHAT_SETTINGS;
 }
 
 function conversationDraftFromInfo(
@@ -770,6 +818,36 @@ function validateQqConversationDraft(conversation: QqConversationDraft) {
   return null;
 }
 
+function validateWechatConversationDraft(
+  conversation: WechatConversationDraft,
+) {
+  const missingFields = [
+    !conversation.uid.trim()
+      ? conversation.type === "group"
+        ? "群 ID"
+        : "微信 ID"
+      : null,
+    !conversation.name.trim() ? "名称" : null,
+  ].filter((field): field is string => Boolean(field));
+
+  if (missingFields.length > 0) {
+    return {
+      summary: `${missingFields.join("、")}未填写`,
+      detail: "聊天对象标识和名称用于创建稳定的微信会话。",
+      fields: [
+        !conversation.uid.trim() ? "uid" : null,
+        !conversation.name.trim() ? "name" : null,
+      ].filter((field): field is WechatConversationFieldId => Boolean(field)),
+    };
+  }
+
+  return null;
+}
+
+function formatWechatConversationType(type: ActorWechatConversationType) {
+  return type === "group" ? "群聊" : "私聊";
+}
+
 function buildActorWebSearchConfigFromDraft(
   settings: WebSearchSettingsDraft,
 ): ActorWebSearchConfig {
@@ -820,6 +898,97 @@ function createEmptyQqConversationDraft(type: QqConversationType = "chat") {
     description: "",
     allowProactive: false,
   } satisfies QqConversationDraft;
+}
+
+function validateWechatDraftBeforeSave(settings: WechatSettingsDraft) {
+  if (!settings.baseUrl.trim()) {
+    return {
+      summary: "桥接服务地址未填写",
+      detail: "请填写本机微信桥接服务地址，例如 http://127.0.0.1:2531。",
+      fields: ["baseUrl"] satisfies WechatSettingsFieldId[],
+    };
+  }
+  if (!isHttpUrlValue(settings.baseUrl.trim())) {
+    return {
+      summary: "桥接服务地址格式错误",
+      detail: "请填写以 http:// 或 https:// 开头的有效地址。",
+      fields: ["baseUrl"] satisfies WechatSettingsFieldId[],
+    };
+  }
+  return null;
+}
+
+function buildActorWechatConfigFromDraft(
+  settings: WechatSettingsDraft,
+): ActorWechatConfig {
+  const conversations: ActorWechatConversation[] = settings.conversations.map(
+    (conversation) => ({
+      id: conversation.id,
+      type: conversation.type,
+      uid: conversation.uid.trim(),
+      name: conversation.name.trim(),
+      description: conversation.description.trim(),
+      allowProactive: conversation.allowProactive,
+    }),
+  );
+  return {
+    enabled: settings.enabled,
+    baseUrl: settings.baseUrl.trim(),
+    token: settings.token.trim(),
+    conversations,
+  };
+}
+
+function buildActorWechatConversationFromDraft(
+  conversation: WechatConversationDraft,
+): Omit<ActorWechatConversation, "id"> {
+  return {
+    type: conversation.type,
+    uid: conversation.uid.trim(),
+    name: conversation.name.trim(),
+    description: conversation.description.trim(),
+    allowProactive: conversation.allowProactive,
+  };
+}
+
+function createEmptyWechatConversationDraft(
+  type: ActorWechatConversationType = "chat",
+) {
+  return {
+    id: createStableClientId("wechat-conversation"),
+    type,
+    uid: "",
+    name: "",
+    description: "",
+    allowProactive: false,
+  } satisfies WechatConversationDraft;
+}
+
+function formatWechatSessionId(
+  conversation: Pick<WechatConversationDraft, "type" | "uid">,
+) {
+  return `wechat-${conversation.type}-${conversation.uid.trim() || "未填写"}`;
+}
+
+function areWechatConnectionSettingsEqual(
+  left: WechatSettingsDraft,
+  right: WechatSettingsDraft,
+) {
+  return left.baseUrl === right.baseUrl && left.token === right.token;
+}
+
+function areWechatConversationsEqual(
+  left: WechatConversationDraft,
+  right: WechatConversationDraft,
+) {
+  return (
+    left.id === right.id &&
+    left.type === right.type &&
+    left.uid === right.uid &&
+    left.name === right.name &&
+    left.description === right.description &&
+    left.allowProactive === right.allowProactive
+  );
 }
 
 function createStableClientId(prefix: string) {
@@ -940,6 +1109,21 @@ export function ActorSettingsPanel({
   const [qqTransportStatus, setQqTransportStatus] =
     useState<ActorQQTransportStatus>("disconnected");
   const [qqUnsavedDialogVisible, setQqUnsavedDialogVisible] = useState(false);
+  const [savedWechatSettings, setSavedWechatSettings] =
+    useState<WechatSettingsDraft>(() =>
+      wechatDraftFromConfig(actor.settings?.wechat),
+    );
+  const [wechatDraft, setWechatDraft] = useState<WechatSettingsDraft>(() =>
+    wechatDraftFromConfig(actor.settings?.wechat),
+  );
+  const [wechatValidationFeedback, setWechatValidationFeedback] =
+    useState<ReturnType<typeof validateWechatDraftBeforeSave>>(null);
+  const [wechatIsSaving, setWechatIsSaving] = useState(false);
+  const [wechatIsSwitching, setWechatIsSwitching] = useState(false);
+  const [wechatTransportStatus, setWechatTransportStatus] =
+    useState<ActorWechatTransportStatus>("disconnected");
+  const [wechatUnsavedDialogVisible, setWechatUnsavedDialogVisible] =
+    useState(false);
   const [savedConversationSettings, setSavedConversationSettings] =
     useState<ConversationSettingsDraft>(DEFAULT_CONVERSATION_SETTINGS);
   const [conversationDraft, setConversationDraft] =
@@ -958,6 +1142,8 @@ export function ActorSettingsPanel({
   const webSearchSaveRunRef = useRef(0);
   const qqSaveRunRef = useRef(0);
   const qqSwitchRunRef = useRef(0);
+  const wechatSaveRunRef = useRef(0);
+  const wechatSwitchRunRef = useRef(0);
   const conversationSaveRunRef = useRef(0);
   const conversationSwitchRunRef = useRef(0);
   const settingsScrollRef = useRef<HTMLDivElement>(null);
@@ -1059,6 +1245,10 @@ export function ActorSettingsPanel({
   const qqSettingsDirty = !areQqConnectionSettingsEqual(
     qqDraft,
     savedQqSettings,
+  );
+  const wechatSettingsDirty = !areWechatConnectionSettingsEqual(
+    wechatDraft,
+    savedWechatSettings,
   );
   const conversationSettingsDirty = !areConversationSettingsEqual(
     conversationDraft,
@@ -1172,22 +1362,31 @@ export function ActorSettingsPanel({
       actorSettings?.webSearch,
     );
     const nextQqSettings = qqDraftFromConfig(actorSettings?.qq);
+    const nextWechatSettings = wechatDraftFromConfig(actorSettings?.wechat);
     setSavedLlmSettings(nextLlmSettings);
     setLlmDraft(nextLlmSettings);
     setSavedWebSearchSettings(nextWebSearchSettings);
     setWebSearchDraft(nextWebSearchSettings);
     setSavedQqSettings(nextQqSettings);
     setQqDraft(nextQqSettings);
+    setSavedWechatSettings(nextWechatSettings);
+    setWechatDraft(nextWechatSettings);
     setLlmConnectionStatus("idle");
     setLlmConnectionFeedback(null);
     setWebSearchValidationFeedback(null);
     setQqValidationFeedback(null);
+    setWechatValidationFeedback(null);
+    setWechatIsSaving(false);
+    setWechatIsSwitching(false);
     setQqIsSwitching(false);
     setConversationValidationFeedback(null);
     setConversationIsSaving(false);
     setConversationIsSwitching(false);
     setQqTransportStatus(
       deriveQqConnectionState(nextQqSettings).transportStatus,
+    );
+    setWechatTransportStatus(
+      nextWechatSettings.enabled ? "connected" : "disconnected",
     );
   }, [actor.id, actorSettings, llmModels]);
 
@@ -1470,6 +1669,11 @@ export function ActorSettingsPanel({
       return;
     }
 
+    if (detailTitle === "微信" && wechatSettingsDirty) {
+      setWechatUnsavedDialogVisible(true);
+      return;
+    }
+
     if (detailTitle === "当前会话信息" && conversationSettingsDirty) {
       setConversationUnsavedDialogVisible(true);
       return;
@@ -1528,6 +1732,22 @@ export function ActorSettingsPanel({
     setQqDraft(nextDraft);
     setQqValidationFeedback(null);
     setQqIsSaving(false);
+  }
+
+  function discardWechatChangesAndClose() {
+    wechatSaveRunRef.current += 1;
+    setWechatDraft(savedWechatSettings);
+    setWechatValidationFeedback(null);
+    setWechatIsSaving(false);
+    setWechatUnsavedDialogVisible(false);
+    closeDetail();
+  }
+
+  function updateWechatDraft(nextDraft: WechatSettingsDraft) {
+    wechatSaveRunRef.current += 1;
+    setWechatDraft(nextDraft);
+    setWechatValidationFeedback(null);
+    setWechatIsSaving(false);
   }
 
   function discardConversationChangesAndClose() {
@@ -1961,6 +2181,218 @@ export function ActorSettingsPanel({
       }
 
       setQqIsSaving(false);
+      showSettingsToast(messages.failure, "error");
+      return false;
+    }
+  }
+
+  async function saveWechatSettings() {
+    if (wechatIsSaving || wechatIsSwitching) {
+      return false;
+    }
+
+    if (areWechatConnectionSettingsEqual(wechatDraft, savedWechatSettings)) {
+      return true;
+    }
+
+    const saveDraft: WechatSettingsDraft = {
+      ...wechatDraft,
+      enabled: savedWechatSettings.enabled,
+      conversations: savedWechatSettings.conversations,
+    };
+    const validationFeedback = validateWechatDraftBeforeSave(saveDraft);
+    if (validationFeedback) {
+      setWechatValidationFeedback(validationFeedback);
+      return false;
+    }
+
+    const saveRunId = ++wechatSaveRunRef.current;
+    setWechatIsSaving(true);
+    setWechatValidationFeedback(null);
+
+    try {
+      const response = await saveActorWechatConfig(
+        actorId,
+        buildActorWechatConfigFromDraft(saveDraft),
+      );
+      if (saveRunId !== wechatSaveRunRef.current) {
+        return false;
+      }
+      setWechatIsSaving(false);
+      if (!response.ok) {
+        throw new Error("save failed");
+      }
+      setWechatDraft((current) => ({
+        ...current,
+        baseUrl: response.config.baseUrl,
+        token: response.config.token,
+      }));
+      setSavedWechatSettings((current) => ({
+        ...current,
+        baseUrl: response.config.baseUrl,
+        token: response.config.token,
+      }));
+      showSettingsToast("保存成功", "success");
+      return true;
+    } catch {
+      if (saveRunId !== wechatSaveRunRef.current) {
+        return false;
+      }
+      setWechatIsSaving(false);
+      showSettingsToast("保存失败", "error");
+      return false;
+    }
+  }
+
+  async function toggleWechatEnabled() {
+    if (wechatIsSwitching || wechatIsSaving) {
+      return;
+    }
+    const previousSettings = savedWechatSettings;
+    const nextEnabled = !previousSettings.enabled;
+    if (nextEnabled && !previousSettings.baseUrl.trim()) {
+      showSettingsToast("请先保存桥接服务地址", "error");
+      return;
+    }
+    const switchRunId = ++wechatSwitchRunRef.current;
+    setWechatIsSwitching(true);
+    setWechatValidationFeedback(null);
+    setSavedWechatSettings((current) => ({ ...current, enabled: nextEnabled }));
+    setWechatDraft((current) => ({ ...current, enabled: nextEnabled }));
+
+    try {
+      const response = await updateActorWechatEnabled(actorId, nextEnabled);
+      if (switchRunId !== wechatSwitchRunRef.current) {
+        return;
+      }
+      if (!response.ok) {
+        throw new Error("switch failed");
+      }
+      setSavedWechatSettings((current) => ({
+        ...current,
+        enabled: response.config.enabled,
+        baseUrl: response.config.baseUrl,
+        token: response.config.token,
+      }));
+      setWechatDraft((current) => ({
+        ...current,
+        enabled: response.config.enabled,
+        baseUrl: response.config.baseUrl,
+        token: response.config.token,
+      }));
+      setWechatTransportStatus(response.connection.transportStatus);
+      showSettingsToast(
+        nextEnabled ? "微信通道已启用" : "微信通道已停用",
+        "success",
+      );
+    } catch {
+      if (switchRunId !== wechatSwitchRunRef.current) {
+        return;
+      }
+      setSavedWechatSettings(previousSettings);
+      setWechatDraft((current) => ({
+        ...current,
+        enabled: previousSettings.enabled,
+      }));
+      showSettingsToast(nextEnabled ? "启用失败" : "停用失败", "error");
+    } finally {
+      if (switchRunId === wechatSwitchRunRef.current) {
+        setWechatIsSwitching(false);
+      }
+    }
+  }
+
+  async function saveWechatConversations(
+    conversations: WechatConversationDraft[],
+    messages: { success: string; failure: string },
+  ) {
+    if (wechatIsSaving || wechatIsSwitching) {
+      return false;
+    }
+    const previousConversations = savedWechatSettings.conversations;
+    const createdConversations = conversations.filter(
+      (conversation) =>
+        !previousConversations.some((item) => item.id === conversation.id),
+    );
+    const deletedConversations = previousConversations.filter(
+      (conversation) =>
+        !conversations.some((item) => item.id === conversation.id),
+    );
+    const changedConversations = conversations.filter((conversation) => {
+      const previous = previousConversations.find(
+        (item) => item.id === conversation.id,
+      );
+      return previous && !areWechatConversationsEqual(conversation, previous);
+    });
+    const mutationCount =
+      createdConversations.length +
+      deletedConversations.length +
+      changedConversations.length;
+    if (mutationCount === 0) return true;
+    if (mutationCount !== 1) {
+      showSettingsToast(messages.failure, "error");
+      return false;
+    }
+    const saveRunId = ++wechatSaveRunRef.current;
+    setWechatIsSaving(true);
+    try {
+      let nextConversations = previousConversations;
+      if (createdConversations.length === 1) {
+        const response = await createActorWechatConversation(
+          actorId,
+          buildActorWechatConversationFromDraft(createdConversations[0]),
+        );
+        if (!response.ok || !response.conversation)
+          throw new Error(response.error?.message ?? messages.failure);
+        nextConversations = [
+          ...previousConversations,
+          { ...response.conversation },
+        ];
+      } else if (changedConversations.length === 1) {
+        const changed = changedConversations[0];
+        const response = await patchActorWechatConversation(
+          actorId,
+          changed.id,
+          {
+            name: changed.name.trim(),
+            description: changed.description.trim(),
+            allowProactive: changed.allowProactive,
+          },
+        );
+        if (!response.ok || !response.conversation)
+          throw new Error(response.error?.message ?? messages.failure);
+        nextConversations = previousConversations.map((conversation) =>
+          conversation.id === changed.id
+            ? { ...response.conversation! }
+            : conversation,
+        );
+      } else if (deletedConversations.length === 1) {
+        const deleted = deletedConversations[0];
+        const response = await deleteActorWechatConversation(
+          actorId,
+          deleted.id,
+        );
+        if (!response.ok)
+          throw new Error(response.error?.message ?? messages.failure);
+        nextConversations = previousConversations.filter(
+          (conversation) => conversation.id !== deleted.id,
+        );
+      }
+      if (saveRunId !== wechatSaveRunRef.current) return false;
+      setWechatIsSaving(false);
+      setSavedWechatSettings((current) => ({
+        ...current,
+        conversations: nextConversations,
+      }));
+      setWechatDraft((current) => ({
+        ...current,
+        conversations: nextConversations,
+      }));
+      showSettingsToast(messages.success, "success");
+      return true;
+    } catch {
+      if (saveRunId !== wechatSaveRunRef.current) return false;
+      setWechatIsSaving(false);
       showSettingsToast(messages.failure, "error");
       return false;
     }
@@ -2426,12 +2858,30 @@ export function ActorSettingsPanel({
               onCancelClose={() => setQqUnsavedDialogVisible(false)}
               onDiscardAndClose={discardQqChangesAndClose}
             />
+          ) : detailTitle === "微信" ? (
+            <ActorWechatSettingsDetail
+              actorId={actorId}
+              savedSettings={savedWechatSettings}
+              draft={wechatDraft}
+              dirty={wechatSettingsDirty}
+              validationFeedback={wechatValidationFeedback}
+              isSaving={wechatIsSaving}
+              isSwitching={wechatIsSwitching}
+              transportStatus={wechatTransportStatus}
+              unsavedDialogVisible={wechatUnsavedDialogVisible}
+              onDraftChange={updateWechatDraft}
+              onToggleEnabled={toggleWechatEnabled}
+              onSave={saveWechatSettings}
+              onSaveConversations={saveWechatConversations}
+              onCancelClose={() => setWechatUnsavedDialogVisible(false)}
+              onDiscardAndClose={discardWechatChangesAndClose}
+            />
           ) : detailTitle === "表情包" ? (
             <ActorStickerSettingsDetail
               actorId={actorId}
               onToast={showSettingsToast}
             />
-          ) : ["微信", "Telegram"].includes(detailTitle) ? (
+          ) : detailTitle === "Telegram" ? (
             <ActorComingSoonSettingsDetail />
           ) : null}
         </div>
@@ -5101,6 +5551,633 @@ function ActorQqSettingsDetail({
           <div className={styles.llmUnsavedDialog}>
             <h4>放弃未保存的修改？</h4>
             <p>当前 QQ 设置还没有保存，退出后本次修改会被丢弃。</p>
+            <div className={styles.llmUnsavedActions}>
+              <button type="button" onClick={onCancelClose}>
+                继续编辑
+              </button>
+              <button
+                type="button"
+                className={styles.llmUnsavedDangerButton}
+                onClick={onDiscardAndClose}
+              >
+                仍要退出
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function ActorWechatSettingsDetail({
+  actorId,
+  savedSettings,
+  draft,
+  dirty,
+  validationFeedback,
+  isSaving,
+  isSwitching,
+  transportStatus,
+  unsavedDialogVisible,
+  onDraftChange,
+  onToggleEnabled,
+  onSave,
+  onSaveConversations,
+  onCancelClose,
+  onDiscardAndClose,
+}: {
+  actorId: string;
+  savedSettings: WechatSettingsDraft;
+  draft: WechatSettingsDraft;
+  dirty: boolean;
+  validationFeedback: ReturnType<typeof validateWechatDraftBeforeSave>;
+  isSaving: boolean;
+  isSwitching: boolean;
+  transportStatus: ActorWechatTransportStatus;
+  unsavedDialogVisible: boolean;
+  onDraftChange: (draft: WechatSettingsDraft) => void;
+  onToggleEnabled: () => void | Promise<void>;
+  onSave: () => boolean | Promise<boolean>;
+  onSaveConversations: (
+    conversations: WechatConversationDraft[],
+    messages: { success: string; failure: string },
+  ) => boolean | Promise<boolean>;
+  onCancelClose: () => void;
+  onDiscardAndClose: () => void;
+}) {
+  const [newConversation, setNewConversation] =
+    useState<WechatConversationDraft>(() =>
+      createEmptyWechatConversationDraft(),
+    );
+  const [conversationValidation, setConversationValidation] =
+    useState<ReturnType<typeof validateWechatConversationDraft>>(null);
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const detailScrollRef = useRef<HTMLDivElement>(null);
+  const baseUrlInvalid = Boolean(
+    validationFeedback?.fields.includes("baseUrl"),
+  );
+  const enableSwitchLocked =
+    !savedSettings.enabled && !savedSettings.baseUrl.trim();
+  const switchDisabled = isSaving || isSwitching || enableSwitchLocked;
+  const deleteTarget =
+    draft.conversations.find(
+      (conversation) => conversation.id === deleteTargetId,
+    ) ?? null;
+  const [bridgeState, setBridgeState] = useState<{
+    status: string;
+    qrCodeDataUrl?: string | null;
+    qrCodeUrl?: string | null;
+    nickName?: string | null;
+    error?: string | null;
+  } | null>(null);
+  const [bridgeBusy, setBridgeBusy] = useState(false);
+
+  const refreshBridgeState = useCallback(async () => {
+    const response = await fetch("/api/v1beta1/wechat/bridge", {
+      cache: "no-store",
+    });
+    const data = (await response.json()) as { bridge?: typeof bridgeState };
+    setBridgeState(data.bridge ?? null);
+  }, []);
+
+  async function startLocalBridge() {
+    setBridgeBusy(true);
+    try {
+      const response = await fetch("/api/v1beta1/wechat/bridge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          actorId,
+          token: savedSettings.token,
+          callbackBaseUrl: window.location.origin,
+        }),
+      });
+      const data = (await response.json()) as { bridge?: typeof bridgeState };
+      setBridgeState(data.bridge ?? null);
+      if (!draft.baseUrl.trim() || draft.baseUrl.includes("127.0.0.1:2531")) {
+        onDraftChange({
+          ...draft,
+          baseUrl: `${window.location.origin}/api/v1beta1/wechat/bridge`,
+        });
+      }
+    } finally {
+      setBridgeBusy(false);
+    }
+  }
+
+  async function stopLocalBridge() {
+    setBridgeBusy(true);
+    try {
+      const response = await fetch("/api/v1beta1/wechat/bridge", {
+        method: "DELETE",
+      });
+      const data = (await response.json()) as { bridge?: typeof bridgeState };
+      setBridgeState(data.bridge ?? null);
+    } finally {
+      setBridgeBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    void refreshBridgeState().catch(() => undefined);
+    const timer = setInterval(() => {
+      void refreshBridgeState().catch(() => undefined);
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [refreshBridgeState]);
+
+  function updateDraft(patch: Partial<WechatSettingsDraft>) {
+    onDraftChange({ ...draft, ...patch });
+  }
+
+  function updateNewConversation(patch: Partial<WechatConversationDraft>) {
+    setNewConversation((current) => ({ ...current, ...patch }));
+    setConversationValidation(null);
+  }
+
+  async function addConversation() {
+    const normalized: WechatConversationDraft = {
+      ...newConversation,
+      uid: newConversation.uid.trim(),
+      name: newConversation.name.trim(),
+      description: newConversation.description.trim(),
+    };
+    const validation = validateWechatConversationDraft(normalized);
+    if (validation) {
+      setConversationValidation(validation);
+      return;
+    }
+    if (
+      draft.conversations.some(
+        (conversation) =>
+          conversation.type === normalized.type &&
+          conversation.uid.trim() === normalized.uid,
+      )
+    ) {
+      setConversationValidation({
+        summary: "聊天对象已存在",
+        detail: "相同类型和 ID 只会对应一个微信会话。",
+        fields: ["uid"],
+      });
+      return;
+    }
+    const saved = await onSaveConversations(
+      [...draft.conversations, normalized],
+      {
+        success: `已添加聊天对象 ${formatWechatSessionId(normalized)}`,
+        failure: "添加失败",
+      },
+    );
+    if (saved) {
+      setNewConversation(createEmptyWechatConversationDraft(normalized.type));
+      setConversationValidation(null);
+    }
+  }
+
+  async function deleteConversation(conversationId: string) {
+    const deletingConversation = draft.conversations.find(
+      (conversation) => conversation.id === conversationId,
+    );
+    const saved = await onSaveConversations(
+      draft.conversations.filter(
+        (conversation) => conversation.id !== conversationId,
+      ),
+      {
+        success: deletingConversation
+          ? `已删除聊天对象 ${formatWechatSessionId(deletingConversation)}`
+          : "删除成功",
+        failure: "删除失败",
+      },
+    );
+    if (saved) {
+      setDeleteTargetId(null);
+    }
+  }
+
+  return (
+    <>
+      <div ref={detailScrollRef} className={styles.llmSettingsBody}>
+        <div className={styles.llmSettingsContent}>
+          <section className={styles.searchIntroCard} aria-label="微信桥接说明">
+            <div className={styles.searchIntroIcon} aria-hidden="true">
+              <Info />
+            </div>
+            <div className={styles.searchIntroContent}>
+              <p>
+                微信个人号登录由本机桥接服务完成：在桥接服务中扫码登录机器人微信号，Ema
+                通过 HTTP 回调收发文本消息。
+              </p>
+              <ol className={styles.qqIntroSteps}>
+                <li>启动微信桥接服务并扫码登录机器人微信号</li>
+                <li>将桥接服务地址和 token 填入下方配置</li>
+                <li>
+                  在桥接服务中配置回调地址：
+                  <code>/api/v1beta1/wechat/callback</code>
+                </li>
+              </ol>
+              <p className={styles.searchIntroLink}>
+                <span>桥接协议见 docs/integrations/wechat-personal.md</span>
+                <SquareArrowOutUpRight aria-hidden="true" />
+              </p>
+            </div>
+          </section>
+
+          <section
+            className={`${styles.qqStatusCard} ${styles.llmSettingsSectionEnter}`}
+            aria-label="本机微信登录"
+          >
+            <div className={styles.qqStatusIcon} aria-hidden="true">
+              {bridgeState?.status === "logged_in" ? <LinkIcon /> : <Camera />}
+            </div>
+            <div className={styles.qqStatusContent}>
+              <div className={styles.qqStatusTitleRow}>
+                <span>本机微信桥接</span>
+                <strong>
+                  {bridgeState?.status === "logged_in"
+                    ? "已登录"
+                    : bridgeState?.status === "waiting_scan"
+                      ? "等待扫码"
+                      : bridgeState?.status === "scanned"
+                        ? "已扫码，请在手机确认"
+                        : bridgeState?.status === "starting"
+                          ? "启动中"
+                          : bridgeState?.status === "error"
+                            ? "启动失败"
+                            : "未启动"}
+                </strong>
+              </div>
+              <p className={styles.qqStatusDetail}>
+                {bridgeState?.status === "logged_in"
+                  ? `已登录 ${bridgeState.nickName || "微信机器人"}`
+                  : "Linux 下使用 wechat4u Web 微信协议桥接；请使用机器人小号扫码。"}
+              </p>
+              {bridgeState?.qrCodeDataUrl ? (
+                <Image
+                  src={bridgeState.qrCodeDataUrl}
+                  alt="微信登录二维码"
+                  width={192}
+                  height={192}
+                  unoptimized
+                />
+              ) : null}
+              {bridgeState?.error ? (
+                <p className={styles.searchSettingsFieldHint}>
+                  {bridgeState.error}
+                </p>
+              ) : null}
+              <div className={styles.llmUnsavedActions}>
+                <button
+                  type="button"
+                  disabled={bridgeBusy}
+                  onClick={() => {
+                    void startLocalBridge();
+                  }}
+                >
+                  {bridgeBusy
+                    ? "处理中"
+                    : bridgeState?.status === "logged_in"
+                      ? "刷新状态"
+                      : "启动并获取二维码"}
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    bridgeBusy ||
+                    !bridgeState ||
+                    bridgeState.status === "stopped"
+                  }
+                  onClick={() => {
+                    void stopLocalBridge();
+                  }}
+                >
+                  停止桥接
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <button
+            type="button"
+            className={`${styles.llmGlobalSwitch} ${draft.enabled ? styles.llmGlobalSwitchOn : ""}`}
+            role="switch"
+            aria-checked={draft.enabled}
+            aria-busy={isSwitching ? true : undefined}
+            disabled={switchDisabled}
+            title={enableSwitchLocked ? "请先保存桥接服务地址" : undefined}
+            onClick={() => {
+              void onToggleEnabled();
+            }}
+          >
+            <span className={styles.llmSettingsItemText}>
+              <span className={styles.llmSettingsItemTitle}>启用微信通道</span>
+              <span className={styles.llmSettingsItemDescription}>
+                {enableSwitchLocked
+                  ? "请先保存桥接服务地址"
+                  : "允许该角色通过微信桥接服务接收并响应指定聊天对象"}
+              </span>
+            </span>
+            <span
+              className={`${styles.actorSettingsSwitch} ${draft.enabled ? styles.actorSettingsSwitchOn : ""} ${isSwitching ? styles.actorSettingsSwitchLoading : ""}`}
+              aria-hidden="true"
+            >
+              <span className={styles.actorSettingsSwitchKnob}>
+                {isSwitching ? <LoaderCircle aria-hidden="true" /> : null}
+              </span>
+            </span>
+          </button>
+
+          <section
+            className={`${styles.llmSettingsSection} ${styles.llmSettingsSectionEnter}`}
+            aria-label="微信桥接配置"
+          >
+            <div className={styles.llmSettingsFields}>
+              <label
+                className={`${styles.llmSettingsField} ${baseUrlInvalid ? styles.llmSettingsFieldInvalid : ""}`}
+              >
+                <span className={styles.llmSettingsControlTitle}>
+                  桥接服务地址
+                </span>
+                <input
+                  type="text"
+                  aria-invalid={baseUrlInvalid ? true : undefined}
+                  value={draft.baseUrl}
+                  placeholder="http://127.0.0.1:2531"
+                  autoComplete="off"
+                  onChange={(event) =>
+                    updateDraft({ baseUrl: event.currentTarget.value })
+                  }
+                />
+              </label>
+              <label className={styles.llmSettingsField}>
+                <span className={styles.llmSettingsControlTitle}>
+                  token（可选）
+                </span>
+                <input
+                  type="text"
+                  value={draft.token}
+                  placeholder="wechat-bridge-token"
+                  autoComplete="off"
+                  onChange={(event) =>
+                    updateDraft({ token: event.currentTarget.value })
+                  }
+                />
+              </label>
+              {validationFeedback ? (
+                <p className={styles.searchSettingsFieldHint} role="alert">
+                  {validationFeedback.summary}
+                </p>
+              ) : null}
+            </div>
+          </section>
+
+          <section
+            className={`${styles.qqStatusCard} ${styles[`qqStatusCard_${savedSettings.enabled ? transportStatus : "disabled"}`]}`}
+            aria-label="微信连接状态"
+          >
+            <div className={styles.qqStatusIcon} aria-hidden="true">
+              {savedSettings.enabled && transportStatus === "connected" ? (
+                <LinkIcon />
+              ) : (
+                <Unlink />
+              )}
+            </div>
+            <div className={styles.qqStatusContent}>
+              <div className={styles.qqStatusTitleRow}>
+                <span>连接状态</span>
+                <strong>
+                  {!savedSettings.enabled
+                    ? "未启用"
+                    : transportStatus === "connected"
+                      ? "已就绪"
+                      : "未连接"}
+                </strong>
+              </div>
+              <p className={styles.qqStatusDetail}>
+                {!savedSettings.enabled ? (
+                  "微信通道未启用。"
+                ) : (
+                  <>
+                    桥接服务地址{" "}
+                    <code>{savedSettings.baseUrl.trim() || "未配置"}</code>
+                  </>
+                )}
+              </p>
+            </div>
+          </section>
+
+          <button
+            type="button"
+            className={styles.llmSaveButton}
+            disabled={!dirty || isSaving || isSwitching}
+            onClick={() => {
+              void onSave();
+            }}
+          >
+            {isSaving ? (
+              <LoaderCircle aria-hidden="true" />
+            ) : (
+              <Check aria-hidden="true" />
+            )}
+            <span>{isSaving ? "保存中" : dirty ? "保存配置" : "已保存"}</span>
+          </button>
+
+          <section
+            className={`${styles.qqConversationSection} ${styles.llmSettingsSectionEnter}`}
+            aria-label="微信聊天对象配置"
+          >
+            <div className={styles.qqConversationHeader}>
+              <div>
+                <div className={styles.qqConversationHeaderTitleRow}>
+                  <span className={styles.llmSettingsControlTitle}>
+                    聊天对象
+                  </span>
+                  <span className={styles.qqConversationCount}>
+                    {draft.conversations.length}
+                  </span>
+                </div>
+                <p>指定机器人会响应的个人微信或微信群 ID</p>
+              </div>
+            </div>
+
+            <div className={styles.llmSettingsFields}>
+              <label className={styles.llmSettingsField}>
+                <span className={styles.llmSettingsControlTitle}>类型</span>
+                <select
+                  value={newConversation.type}
+                  onChange={(event) =>
+                    updateNewConversation({
+                      type: event.currentTarget
+                        .value as ActorWechatConversationType,
+                    })
+                  }
+                >
+                  <option value="chat">私聊</option>
+                  <option value="group">群聊</option>
+                </select>
+              </label>
+              <label
+                className={`${styles.llmSettingsField} ${conversationValidation?.fields.includes("uid") ? styles.llmSettingsFieldInvalid : ""}`}
+              >
+                <span className={styles.llmSettingsControlTitle}>
+                  {newConversation.type === "group" ? "群 ID" : "微信 ID"}
+                </span>
+                <input
+                  type="text"
+                  value={newConversation.uid}
+                  placeholder="wxid_xxx 或 roomid"
+                  autoComplete="off"
+                  onChange={(event) =>
+                    updateNewConversation({ uid: event.currentTarget.value })
+                  }
+                />
+              </label>
+              <label
+                className={`${styles.llmSettingsField} ${conversationValidation?.fields.includes("name") ? styles.llmSettingsFieldInvalid : ""}`}
+              >
+                <span className={styles.llmSettingsControlTitle}>名称</span>
+                <input
+                  type="text"
+                  value={newConversation.name}
+                  placeholder="朋友 / 群名"
+                  autoComplete="off"
+                  onChange={(event) =>
+                    updateNewConversation({ name: event.currentTarget.value })
+                  }
+                />
+              </label>
+              <label className={styles.llmSettingsField}>
+                <span className={styles.llmSettingsControlTitle}>描述</span>
+                <textarea
+                  className={styles.qqConversationTextarea}
+                  value={newConversation.description}
+                  placeholder="可选"
+                  onChange={(event) =>
+                    updateNewConversation({
+                      description: event.currentTarget.value,
+                    })
+                  }
+                />
+              </label>
+              <button
+                type="button"
+                className={styles.qqConversationAddButton}
+                disabled={isSaving || isSwitching}
+                onClick={() => {
+                  void addConversation();
+                }}
+              >
+                <Plus aria-hidden="true" />
+                <span>添加聊天对象</span>
+              </button>
+              {conversationValidation ? (
+                <p className={styles.searchSettingsFieldHint} role="alert">
+                  {conversationValidation.summary}
+                </p>
+              ) : null}
+            </div>
+
+            {draft.conversations.length > 0 ? (
+              <div className={styles.qqConversationList}>
+                {draft.conversations.map((conversation) => (
+                  <article
+                    key={conversation.id}
+                    className={styles.qqConversationCard}
+                  >
+                    <div
+                      className={`${styles.qqConversationIcon} ${conversation.type === "group" ? styles.qqConversationIconGroup : styles.qqConversationIconChat}`}
+                      aria-hidden="true"
+                    >
+                      {conversation.type === "group" ? <Users /> : <User />}
+                    </div>
+                    <div className={styles.qqConversationMain}>
+                      <div className={styles.qqConversationTitleRow}>
+                        <strong>{conversation.name || "未命名对象"}</strong>
+                        <span>
+                          {formatWechatConversationType(conversation.type)}
+                        </span>
+                      </div>
+                      <p>{conversation.description || "暂无描述"}</p>
+                      <div className={styles.qqConversationMeta}>
+                        <span
+                          className={
+                            conversation.allowProactive
+                              ? styles.qqConversationProactiveMeta
+                              : styles.qqConversationPassiveMeta
+                          }
+                        >
+                          {conversation.allowProactive ? (
+                            <MessageSquareMore aria-hidden="true" />
+                          ) : (
+                            <MessageSquareOff aria-hidden="true" />
+                          )}
+                          {conversation.allowProactive
+                            ? "主动对话"
+                            : "被动响应"}
+                        </span>
+                        <span className={styles.qqConversationSessionMeta}>
+                          {formatWechatSessionId(conversation)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className={styles.qqConversationActions}>
+                      <button
+                        type="button"
+                        aria-label={`删除 ${conversation.name}`}
+                        className={styles.qqConversationDeleteButton}
+                        onClick={() => setDeleteTargetId(conversation.id)}
+                      >
+                        <Trash2 aria-hidden="true" />
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <div className={styles.qqConversationEmpty}>
+                <span>没有微信聊天对象</span>
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+
+      {deleteTarget ? (
+        <div className={styles.llmUnsavedOverlay} role="alertdialog">
+          <div className={styles.llmUnsavedDialog}>
+            <h4>删除聊天对象？</h4>
+            <p>
+              将删除 {deleteTarget.name || formatWechatSessionId(deleteTarget)}{" "}
+              的微信会话配置。
+            </p>
+            <div className={styles.llmUnsavedActions}>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => setDeleteTargetId(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className={styles.llmUnsavedDangerButton}
+                disabled={isSaving}
+                onClick={() => {
+                  void deleteConversation(deleteTarget.id);
+                }}
+              >
+                {isSaving ? "删除中" : "删除"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {unsavedDialogVisible ? (
+        <div className={styles.llmUnsavedOverlay} role="alertdialog">
+          <div className={styles.llmUnsavedDialog}>
+            <h4>放弃未保存的修改？</h4>
+            <p>当前微信设置还没有保存，退出后本次修改会被丢弃。</p>
             <div className={styles.llmUnsavedActions}>
               <button type="button" onClick={onCancelClose}>
                 继续编辑
