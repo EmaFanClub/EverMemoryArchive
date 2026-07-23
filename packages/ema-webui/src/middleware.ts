@@ -14,8 +14,18 @@ export async function middleware(request: NextRequest) {
     "/api/v1beta1/initialization",
   );
   const isAuthSessionApi = pathname === "/api/v1beta1/auth/session";
+  const isWechatCallbackApi = pathname === "/api/v1beta1/wechat/callback";
+  const isWechatBridgeSendApi =
+    pathname === "/api/v1beta1/wechat/bridge/message/send-text";
 
-  if (isSetupStatusApi || isAuthSessionApi) {
+  // Bridge callbacks cannot carry a WebUI session cookie. Their routes perform
+  // channel-token authentication before dispatching any message.
+  if (
+    isSetupStatusApi ||
+    isAuthSessionApi ||
+    isWechatCallbackApi ||
+    isWechatBridgeSendApi
+  ) {
     return NextResponse.next();
   }
 
