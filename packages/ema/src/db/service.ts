@@ -128,6 +128,10 @@ export class DBService {
       GlobalConfig.mongo.uri,
       GlobalConfig.mongo.dbName,
       GlobalConfig.mongo.kind,
+      GlobalConfig.mongo.kind === "memory" &&
+        process.env.EMA_SERVER_PERSIST_DEV_DB === "true"
+        ? path.join(GlobalConfig.paths.dataRoot, "mongodb")
+        : undefined,
     );
     await mongo.connect();
 

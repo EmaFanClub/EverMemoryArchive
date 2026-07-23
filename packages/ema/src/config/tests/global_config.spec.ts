@@ -43,7 +43,7 @@ describe("GlobalConfig", () => {
     expect(bootstrap.devBootstrap).toBeUndefined();
   });
 
-  test("creates timestamped dev data root by default", () => {
+  test("creates stable dev data root by default", () => {
     const bootstrap = createBootstrapConfig(
       {
         mode: "dev",
@@ -52,11 +52,8 @@ describe("GlobalConfig", () => {
       emptyEnv,
     );
 
-    expect(path.basename(path.dirname(bootstrap.paths.dataRoot))).toBe(
-      ".ema_dev",
-    );
-    expect(path.basename(bootstrap.paths.dataRoot)).toMatch(
-      /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-\d{3}$/u,
+    expect(bootstrap.paths.dataRoot).toBe(
+      path.join(getWorkspaceRoot(), ".ema_dev", "runtime"),
     );
     expect(bootstrap.paths.logsDir).toBe(
       path.join(bootstrap.paths.dataRoot, "logs"),

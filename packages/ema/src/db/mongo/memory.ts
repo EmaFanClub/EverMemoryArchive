@@ -3,6 +3,7 @@
  * Uses mongodb-memory-server to provide a MongoDB instance in memory.
  */
 
+import { mkdir } from "node:fs/promises";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { MongoClient, type Db } from "mongodb";
 import type { CreateMongoArgs } from "./base";
@@ -17,13 +18,15 @@ export class MemoryMongo extends Mongo {
 
   private mongoServer?: MongoMemoryServer;
   private client?: MongoClient;
+  private readonly dbPath?: string;
 
   /**
    * Creates a new MemoryMongo instance
    * @param args - Arguments for creating a MemoryMongo instance
    */
-  constructor({ dbName = "ema" }: CreateMongoArgs) {
+  constructor({ dbName = "ema", dbPath }: CreateMongoArgs) {
     super(dbName);
+    this.dbPath = dbPath;
   }
 
   /**
@@ -40,9 +43,15 @@ export class MemoryMongo extends Mongo {
     let client: MongoClient | undefined;
 
     try {
+      if (this.dbPath) {
+        await mkdir(this.dbPath, { recursive: true });
+      }
       mongoServer = await MongoMemoryServer.create({
         instance: {
           port: 0,
+          ...(this.dbPath
+            ? { dbPath: this.dbPath, storageEngine: "wiredTiger" }
+            : {}),
         },
       });
       const uri = mongoServer.getUri();
@@ -109,7 +118,10 @@ export class MemoryMongo extends Mongo {
       this.client = undefined;
     }
     if (this.mongoServer) {
-      await this.mongoServer.stop();
+      await this.mongoServer.stop({
+        doCleanup: !this.dbPath,
+        force: false,
+      });
       this.mongoServer = undefined;
     }
   }

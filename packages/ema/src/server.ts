@@ -168,6 +168,9 @@ export class Server {
     ) {
       return false;
     }
+    if (await this.hasAnyPersistentData()) {
+      return false;
+    }
     const restored = await this.dbService.restoreFromSnapshot("default");
     if (!restored) {
       this.logger.warn("Failed to restore snapshot", { name: "default" });
@@ -175,6 +178,17 @@ export class Server {
     }
     this.logger.info("Snapshot restored", { name: "default" });
     return true;
+  }
+
+  /** Returns whether the database already contains identity-bearing data. */
+  private async hasAnyPersistentData(): Promise<boolean> {
+    const db = this.dbService.mongo.getDb();
+    for (const collection of ["actors", "users", "global_config"]) {
+      if ((await db.collection(collection).estimatedDocumentCount()) > 0) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Returns whether owner and database-backed global config both exist. */

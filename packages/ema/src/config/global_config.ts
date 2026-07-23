@@ -300,6 +300,11 @@ export function createBootstrapConfig(
       workspaceDir: path.join(dataRoot, "workspace"),
     },
     httpsProxy,
+    ...(mode === "dev" &&
+    mongoKind === "memory" &&
+    env("EMA_SERVER_RESTORE_DEFAULT_SNAPSHOT") === "true"
+      ? { devBootstrap: { restoreDefaultSnapshot: true } }
+      : {}),
   };
 }
 
@@ -307,21 +312,7 @@ function defaultDataRootFor(mode: "dev" | "prod"): string {
   if (mode === "prod") {
     return DEFAULT_DATA_ROOT;
   }
-  return path.join(DEFAULT_DEV_DATA_ROOT, formatRunTimestamp());
-}
-
-function formatRunTimestamp(date = new Date()): string {
-  const pad = (value: number, length = 2) =>
-    String(value).padStart(length, "0");
-  return [
-    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
-    [
-      pad(date.getHours()),
-      pad(date.getMinutes()),
-      pad(date.getSeconds()),
-      pad(date.getMilliseconds(), 3),
-    ].join("-"),
-  ].join("_");
+  return path.join(DEFAULT_DEV_DATA_ROOT, "runtime");
 }
 
 export function getWorkspaceRoot(): string {

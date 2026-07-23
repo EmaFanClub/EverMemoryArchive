@@ -29,6 +29,8 @@ export interface CreateMongoArgs {
    * @default "ema"
    */
   dbName?: string;
+  /** Optional persistent database directory for development MongoDB. */
+  dbPath?: string;
 }
 
 /**
@@ -137,6 +139,7 @@ export async function createMongo(
   uri: string,
   dbName: string,
   kind: "memory" | "remote",
+  dbPath?: string,
 ): Promise<Mongo> {
   if (!["memory", "remote"].includes(kind)) {
     throw new Error(`Invalid kind: ${kind}. Must be "memory" or "remote".`);
@@ -146,5 +149,5 @@ export async function createMongo(
     kind === "memory"
       ? (await import("./memory")).MemoryMongo
       : (await import("./remote")).RemoteMongo;
-  return new impl({ uri, dbName });
+  return new impl({ uri, dbName, dbPath });
 }

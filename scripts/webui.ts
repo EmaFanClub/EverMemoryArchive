@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -59,12 +59,18 @@ function main() {
     path.dirname(fileURLToPath(import.meta.url)),
     "..",
   );
+  // Development code may restart frequently, but actor identity, memory and
+  // world state must remain attached to one stable runtime directory.
   const dataRoot =
     mode === "dev"
-      ? path.join(repoRoot, ".ema_dev", formatRunTimestamp())
+      ? path.join(repoRoot, ".ema_dev", "runtime")
       : path.join(repoRoot, ".ema");
   mkdirSync(path.join(dataRoot, "logs"), { recursive: true });
   mkdirSync(path.join(dataRoot, "workspace"), { recursive: true });
+  mkdirSync(path.join(dataRoot, "mongodb"), { recursive: true });
+  if (mode === "dev") {
+    migrateLatestDevelopmentSnapshot(dataRoot);
+  }
 
   const nextScript = mode === "dev" ? "dev" : "start";
   const nextArgs = ["--filter", "ema-webui", nextScript];
@@ -83,6 +89,9 @@ function main() {
     EMA_SERVER_MONGO_URI: mongoUri,
     EMA_SERVER_MONGO_DB: MONGO_DB_NAME,
     EMA_SERVER_DATA_ROOT: dataRoot,
+    EMA_SERVER_RESTORE_DEFAULT_SNAPSHOT: mode === "dev" ? "true" : "false",
+    EMA_SERVER_PERSIST_DEV_DB:
+      mode === "dev" && !mongoUri ? "true" : "false",
     EMA_WORKSPACE_ROOT: repoRoot,
   };
 
@@ -108,23 +117,25 @@ function main() {
   });
 }
 
+function migrateLatestDevelopmentSnapshot(dataRoot: string) {
+  const mongoDir = path.join(dataRoot, "mongodb");
+  if (readdirSync(mongoDir).length > 0) {
+    return;
+  }
+  const snapshotDir = path.join(dataRoot, "mongo-snapshots");
+  const currentSnapshot = path.join(snapshotDir, "current-runtime.json");
+  const defaultSnapshot = path.join(snapshotDir, "default.json");
+  if (!existsSync(defaultSnapshot) && existsSync(currentSnapshot)) {
+    mkdirSync(snapshotDir, { recursive: true });
+    // Server bootstrap recognizes default.json and imports it only into the
+    // first empty persistent development database.
+    copyFileSync(currentSnapshot, defaultSnapshot);
+  }
+}
+
 function fail(message: string): never {
   process.stderr.write(`EMA WebUI startup error: ${message}\n\n${HELP}`);
   process.exit(1);
-}
-
-function formatRunTimestamp(date = new Date()): string {
-  const pad = (value: number, length = 2) =>
-    String(value).padStart(length, "0");
-  return [
-    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
-    [
-      pad(date.getHours()),
-      pad(date.getMinutes()),
-      pad(date.getSeconds()),
-      pad(date.getMilliseconds(), 3),
-    ].join("-"),
-  ].join("_");
 }
 
 main();
