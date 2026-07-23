@@ -19,6 +19,11 @@ function createServer() {
           wsUrl: "ws://127.0.0.1:3001",
           accessToken: "token",
         },
+        wechat: {
+          enabled: false,
+          baseUrl: "",
+          token: "",
+        },
       }),
     },
     controller: {
@@ -41,7 +46,7 @@ describe("ChannelRegistry", () => {
   test("lists adapters and exposes the shared web channel", () => {
     const registry = new ChannelRegistry(createServer() as never);
 
-    expect(registry.listAdapterNames()).toEqual(["qq"]);
+    expect(registry.listAdapterNames()).toEqual(["qq", "wechat"]);
     expect(registry.getAdapterFactory("qq")).toBeTypeOf("function");
     expect(registry.getChannel(1, "web")).toBe(registry.webChannel);
   });

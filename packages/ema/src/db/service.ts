@@ -347,7 +347,18 @@ export class DBService {
     if (!actor) {
       throw new Error(`Actor ${actorId} not found.`);
     }
-    return cloneConfig(actor.channelConfig ?? DEFAULT_CHANNEL_CONFIG);
+    return cloneConfig({
+      ...DEFAULT_CHANNEL_CONFIG,
+      ...(actor.channelConfig ?? {}),
+      qq: {
+        ...DEFAULT_CHANNEL_CONFIG.qq,
+        ...(actor.channelConfig?.qq ?? {}),
+      },
+      wechat: {
+        ...DEFAULT_CHANNEL_CONFIG.wechat,
+        ...(actor.channelConfig?.wechat ?? {}),
+      },
+    });
   }
 
   private snapshotPath(name: string): string {

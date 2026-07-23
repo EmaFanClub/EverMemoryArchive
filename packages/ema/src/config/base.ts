@@ -47,6 +47,7 @@ export interface WebSearchConfig {
 /** Actor-scoped channel configuration. */
 export interface ChannelConfig {
   readonly qq: QQChannelConfig;
+  readonly wechat: WechatChannelConfig;
 }
 
 /** QQ channel configuration. */
@@ -54,6 +55,13 @@ export interface QQChannelConfig {
   readonly enabled: boolean;
   readonly wsUrl: string;
   readonly accessToken: string;
+}
+
+/** WeChat channel configuration for a local personal WeChat bridge. */
+export interface WechatChannelConfig {
+  readonly enabled: boolean;
+  readonly baseUrl: string;
+  readonly token: string;
 }
 
 /** Database-backed global runtime configuration. */
@@ -77,6 +85,11 @@ export const DEFAULT_CHANNEL_CONFIG: ChannelConfig = {
     enabled: false,
     wsUrl: "ws://127.0.0.1:3001",
     accessToken: "",
+  },
+  wechat: {
+    enabled: false,
+    baseUrl: "http://127.0.0.1:2531",
+    token: "",
   },
 };
 

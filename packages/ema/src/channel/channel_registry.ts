@@ -3,6 +3,7 @@ import type { Channel, ChannelAdapterFactory } from "./base";
 import { WebsocketChannelClient } from "./channel_client";
 import { NapCatQQAdapter } from "./napcatqq_adapter";
 import { WebChannel } from "./web_channel";
+import { WechatHttpChannel } from "./wechat_http_channel";
 
 /**
  * Manages runtime channel instances for all actors.
@@ -20,7 +21,7 @@ export class ChannelRegistry {
    * @returns Supported adapter names.
    */
   listAdapterNames(): string[] {
-    return ["qq"];
+    return ["qq", "wechat"];
   }
 
   /**
@@ -203,12 +204,11 @@ export class ChannelRegistry {
     actorId: number,
     channelName: string,
   ): Promise<Channel | null> {
-    const adapterFactory = this.getAdapterFactory(channelName);
-    if (!adapterFactory) {
-      return null;
-    }
-
     if (channelName === "qq") {
+      const adapterFactory = this.getAdapterFactory(channelName);
+      if (!adapterFactory) {
+        return null;
+      }
       const config = await this.server.dbService.getActorChannelConfig(actorId);
       if (!config.qq.enabled) {
         return null;
@@ -235,6 +235,20 @@ export class ChannelRegistry {
           });
       });
       return channel;
+    }
+
+    if (channelName === "wechat") {
+      const config = await this.server.dbService.getActorChannelConfig(actorId);
+      if (!config.wechat.enabled) {
+        return null;
+      }
+      if (!config.wechat.baseUrl.trim()) {
+        return null;
+      }
+      return new WechatHttpChannel({
+        baseUrl: config.wechat.baseUrl.trim(),
+        token: config.wechat.token.trim(),
+      });
     }
 
     return null;

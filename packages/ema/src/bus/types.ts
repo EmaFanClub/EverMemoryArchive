@@ -5,7 +5,8 @@ export type EmaEventTopic =
   | "actor.runtime.changed"
   | "actor.latest_preview"
   | "actor.token_usage.changed"
-  | "channel.qq.connection.changed";
+  | "channel.qq.connection.changed"
+  | "channel.wechat.connection.changed";
 
 export interface EmaEvent<
   T extends EmaEventTopic = EmaEventTopic,
