@@ -14,6 +14,7 @@ import {
 import styles from "@/app/dashboard/page.module.css";
 import type { ActorSummary } from "@/types/dashboard/v1beta1";
 
+import { ActorLifeLog } from "./ActorLifeLog";
 import { ActorTokenUsageStats } from "./ActorTokenUsageStats";
 
 const SLEEP_AXIS_MINUTES = 24 * 60;
@@ -105,6 +106,8 @@ export function ActorSidePanel({
           renderSettings()
         ) : resolvedActiveTab === "schedule" ? (
           <ActorSchedulePreview actor={actor} />
+        ) : resolvedActiveTab === "logs" ? (
+          <ActorLifeLog actor={actor} />
         ) : resolvedActiveTab === "stats" ? (
           <ActorTokenUsageStats actor={actor} />
         ) : (

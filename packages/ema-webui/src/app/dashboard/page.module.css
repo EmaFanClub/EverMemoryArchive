@@ -5489,7 +5489,6 @@
   min-width: 5.2em;
 }
 
-
 .chatConversationPicker {
   display: inline-flex;
   min-width: 0;
@@ -7408,5 +7407,284 @@
 
   .detailPanel {
     min-height: 520px;
+  }
+}
+
+/* Actor life log */
+.actorLifeLogPanel {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--border-strong) 55%, transparent)
+    transparent;
+}
+
+.actorLifeLogHeader,
+.actorLifeTimeline > header,
+.actorLifeTimelineTitle,
+.actorLifeTimeline footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.actorLifeLogHeader > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.actorLifeLogHeader span,
+.actorLifeTimeline > header span {
+  color: var(--text-subtle);
+  font-size: 0.7rem;
+  font-weight: 650;
+}
+
+.actorLifeLogHeader strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 1.05rem;
+  letter-spacing: -0.03em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.actorLifeLogHeader button {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 48%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--surface-raised) 45%, transparent);
+  color: var(--text-muted);
+}
+
+.actorLifeLogHeader button:hover {
+  color: var(--text);
+}
+.actorLifeLogHeader button:disabled {
+  opacity: 0.6;
+}
+.actorLifeLogHeader button svg {
+  width: 14px;
+  height: 14px;
+}
+.actorLifeLogSpin {
+  animation: spin 0.8s linear infinite;
+}
+
+.actorLifeWorldCard {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 42%, transparent);
+  border-radius: 14px;
+  padding: 12px;
+  background:
+    radial-gradient(
+      circle at 95% 0%,
+      color-mix(in srgb, var(--accent) 10%, transparent),
+      transparent 48%
+    ),
+    color-mix(in srgb, var(--surface-raised) 24%, transparent);
+}
+
+.actorLifeWorldPlace,
+.actorLifeWorldWeather,
+.actorLifeMood {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 0.74rem;
+}
+
+.actorLifeWorldPlace svg,
+.actorLifeWorldWeather svg {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+.actorLifeWorldWeather strong {
+  color: var(--text);
+  font-family: var(--font-mono);
+}
+.actorLifeMood {
+  grid-column: 1 / -1;
+  border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  padding-top: 9px;
+}
+.actorLifeMood strong {
+  color: var(--text);
+  font-weight: 720;
+}
+
+.actorLifeCurrentCard {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  border-radius: 13px;
+  padding: 11px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface-inset));
+}
+
+.actorLifePulse {
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--success) 15%, transparent);
+  animation: actorLifePulse 2s ease-in-out infinite;
+}
+
+.actorLifeCurrentCard div {
+  min-width: 0;
+}
+.actorLifeCurrentCard strong {
+  color: var(--text);
+  font-size: 0.82rem;
+}
+.actorLifeCurrentCard p,
+.actorLifeTimeline p {
+  margin: 4px 0 0;
+  color: var(--text-subtle);
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+.actorLifeCurrentCard time {
+  color: var(--text-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.67rem;
+}
+
+.actorLifeTimeline {
+  display: grid;
+  gap: 10px;
+}
+.actorLifeTimeline > header strong {
+  color: var(--text);
+  font-size: 0.82rem;
+}
+.actorLifeTimeline ol {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.actorLifeTimeline li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 8px;
+  padding: 0 0 16px;
+}
+.actorLifeTimeline li:not(:last-child)::before {
+  position: absolute;
+  top: 12px;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+  background: color-mix(in srgb, var(--border-strong) 56%, transparent);
+  content: "";
+}
+.actorLifeTimelineDot {
+  position: relative;
+  z-index: 1;
+  width: 9px;
+  height: 9px;
+  margin-top: 5px;
+  border: 2px solid var(--surface-inset);
+  border-radius: 50%;
+  background: var(--text-subtle);
+  box-shadow: 0 0 0 1px
+    color-mix(in srgb, var(--border-strong) 72%, transparent);
+}
+.actorLifeTimeline li[data-status="running"] .actorLifeTimelineDot {
+  background: var(--success);
+}
+.actorLifeTimeline li[data-status="completed"] .actorLifeTimelineDot {
+  background: var(--accent);
+}
+.actorLifeTimeline li[data-status="planned"] .actorLifeTimelineDot {
+  background: var(--warning);
+}
+.actorLifeTimeline li[data-status="cancelled"] {
+  opacity: 0.58;
+}
+.actorLifeTimelineTitle strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 0.79rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.actorLifeTimelineTitle span {
+  flex: 0 0 auto;
+  border-radius: 999px;
+  padding: 2px 6px;
+  background: color-mix(in srgb, var(--surface-raised) 70%, transparent);
+  color: var(--text-subtle);
+  font-size: 0.62rem;
+}
+.actorLifeTimeline footer {
+  margin-top: 6px;
+  justify-content: flex-start;
+  color: var(--text-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+}
+.actorLifeTimeline footer span::after {
+  margin-left: 9px;
+  content: "·";
+}
+
+.actorLifeLogEmpty,
+.actorLifeLogState {
+  display: grid;
+  gap: 8px;
+  place-items: center;
+  min-height: 150px;
+  padding: 20px;
+  color: var(--text-subtle);
+  font-size: 0.76rem;
+  line-height: 1.6;
+  text-align: center;
+}
+.actorLifeLogState strong {
+  color: var(--text);
+}
+.actorLifeLogState button {
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 6px 12px;
+  background: var(--surface-raised);
+  color: var(--text);
+}
+.actorLifeLogWarning {
+  margin: 0;
+  color: var(--warning);
+  font-size: 0.68rem;
+  text-align: center;
+}
+
+@keyframes actorLifePulse {
+  50% {
+    opacity: 0.55;
+    box-shadow: 0 0 0 7px color-mix(in srgb, var(--success) 4%, transparent);
   }
 }

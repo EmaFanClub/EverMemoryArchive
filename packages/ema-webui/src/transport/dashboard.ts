@@ -10,6 +10,7 @@ import type {
   ActorLlmCheckResponse,
   ActorLlmConfig,
   ActorLlmSaveResponse,
+  ActorLifeLogResponse,
   ActorListResponse,
   ActorQQConnectionStatusResponse,
   ActorQQConnectionSyncReason,
@@ -122,6 +123,13 @@ export function deleteActor(actorId: string) {
     {
       method: "DELETE",
     },
+  );
+}
+
+export function getActorLifeLog(actorId: string, init?: RequestInit) {
+  return fetchJson<ActorLifeLogResponse>(
+    `/api/v1beta1/actors/${encodeURIComponent(actorId)}/life-log`,
+    { method: "GET", ...init },
   );
 }
 
@@ -572,8 +580,10 @@ export function syncActorQqConnectionStatus(
   );
 }
 
-
-export function saveActorWechatConfig(actorId: string, config: ActorWechatConfig) {
+export function saveActorWechatConfig(
+  actorId: string,
+  config: ActorWechatConfig,
+) {
   return fetchJson<ActorWechatSaveResponse>(
     `/api/v1beta1/actors/${encodeURIComponent(actorId)}/channels/wechat`,
     {
@@ -624,7 +634,10 @@ export function patchActorWechatConversation(
   );
 }
 
-export function deleteActorWechatConversation(actorId: string, conversationId: string) {
+export function deleteActorWechatConversation(
+  actorId: string,
+  conversationId: string,
+) {
   return fetchJson<ActorWechatConversationMutationResponse>(
     `/api/v1beta1/actors/${encodeURIComponent(actorId)}/channels/wechat/conversations/${encodeURIComponent(conversationId)}`,
     { method: "DELETE" },

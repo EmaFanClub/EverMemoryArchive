@@ -664,7 +664,6 @@ export interface ActorStickerMutationResponse {
   };
 }
 
-
 /** Actor-scoped WeChat channel config DTO. */
 export type ActorWechatConversationType = "chat" | "group";
 
@@ -911,4 +910,50 @@ export interface ActorQQConversationMutationResponse {
     retryable: boolean;
     message: string;
   };
+}
+
+export type ActorLifeLogActivityStatus =
+  | "planned"
+  | "running"
+  | "completed"
+  | "cancelled";
+
+export interface ActorLifeLogActivity {
+  id: string;
+  title: string;
+  type: string;
+  status: ActorLifeLogActivityStatus;
+  locationId: string;
+  locationName: string;
+  plannedStartAt: number;
+  startedAt?: number;
+  completedAt?: number;
+  cancelledAt?: number;
+  motivation: string;
+  result?: string;
+}
+
+export interface ActorLifeLogResponse {
+  apiVersion: "v1beta1";
+  actorId: string;
+  generatedAt: string;
+  world: {
+    localDateTime: string;
+    timezone: string;
+    locationId: string;
+    locationName: string;
+    weather: {
+      condition: "clear" | "cloudy" | "rain" | "snow" | "windy";
+      temperatureC: number;
+    };
+    mood: {
+      valence: number;
+      arousal: number;
+      socialEnergy: number;
+      curiosity: number;
+      stress: number;
+    };
+  };
+  currentActivity: ActorLifeLogActivity | null;
+  activities: ActorLifeLogActivity[];
 }
