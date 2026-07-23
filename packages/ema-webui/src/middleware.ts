@@ -14,6 +14,8 @@ export async function middleware(request: NextRequest) {
     "/api/v1beta1/initialization",
   );
   const isAuthSessionApi = pathname === "/api/v1beta1/auth/session";
+  const isAccessTokenRecoveryApi =
+    pathname === "/api/v1beta1/auth/recovery/access-token";
   const isWechatCallbackApi = pathname === "/api/v1beta1/wechat/callback";
   const isWechatBridgeSendApi =
     pathname === "/api/v1beta1/wechat/bridge/message/send-text";
@@ -23,6 +25,7 @@ export async function middleware(request: NextRequest) {
   if (
     isSetupStatusApi ||
     isAuthSessionApi ||
+    isAccessTokenRecoveryApi ||
     isWechatCallbackApi ||
     isWechatBridgeSendApi
   ) {
