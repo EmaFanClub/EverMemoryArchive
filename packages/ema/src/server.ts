@@ -12,6 +12,7 @@ import { EmaBus } from "./bus";
 import { EmaController } from "./controller";
 import { PromptStore } from "./prompts/loader";
 import { resolveEmbeddingModelConfig } from "./memory/embedding_models";
+import { ProxyAgent, setGlobalDispatcher } from "undici";
 
 export interface ServerCreateOptions {
   readonly bootstrap?: BootstrapConfig;
@@ -97,6 +98,7 @@ export class Server {
     options: ServerCreateOptions = {},
   ): Promise<Server> {
     await GlobalConfig.load(fs, { bootstrap: options.bootstrap });
+    configureGlobalFetchProxy(GlobalConfig.httpsProxy);
 
     const server = new Server();
     server.fs = fs;
@@ -279,4 +281,14 @@ export class Server {
   getActorScheduler(actorId: number): ActorScheduler {
     return new ActorScheduler(this.scheduler, actorId);
   }
+}
+let configuredFetchProxy = "";
+
+function configureGlobalFetchProxy(httpsProxy: string): void {
+  const proxy = httpsProxy.trim();
+  if (!proxy || proxy === configuredFetchProxy) {
+    return;
+  }
+  setGlobalDispatcher(new ProxyAgent(proxy));
+  configuredFetchProxy = proxy;
 }
