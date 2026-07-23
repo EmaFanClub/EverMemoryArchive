@@ -106,6 +106,72 @@ export const LLM_MODEL_DEFINITIONS = [
     },
   },
   {
+    model: "gpt-5.6-sol",
+    provider: "openai",
+    clientType: "gpt-5.5",
+    defaultBaseUrl: "https://api.openai.com/v1",
+    capabilities: {
+      thinkingLevels: [
+        ThinkingLevel.NONE,
+        ThinkingLevel.LOW,
+        ThinkingLevel.MEDIUM,
+        ThinkingLevel.HIGH,
+        ThinkingLevel.XHIGH,
+      ],
+      tools: true,
+      images: true,
+    },
+    requestDefaults: {
+      thinkingLevel: ThinkingLevel.MEDIUM,
+      thinkingSummary: true,
+      promptCaching: PromptCaching.ENABLE,
+    },
+  },
+  {
+    model: "gpt-5.6-terra",
+    provider: "openai",
+    clientType: "gpt-5.5",
+    defaultBaseUrl: "https://api.openai.com/v1",
+    capabilities: {
+      thinkingLevels: [
+        ThinkingLevel.NONE,
+        ThinkingLevel.LOW,
+        ThinkingLevel.MEDIUM,
+        ThinkingLevel.HIGH,
+        ThinkingLevel.XHIGH,
+      ],
+      tools: true,
+      images: true,
+    },
+    requestDefaults: {
+      thinkingLevel: ThinkingLevel.MEDIUM,
+      thinkingSummary: true,
+      promptCaching: PromptCaching.ENABLE,
+    },
+  },
+  {
+    model: "gpt-5.6-luna",
+    provider: "openai",
+    clientType: "gpt-5.5",
+    defaultBaseUrl: "https://api.openai.com/v1",
+    capabilities: {
+      thinkingLevels: [
+        ThinkingLevel.NONE,
+        ThinkingLevel.LOW,
+        ThinkingLevel.MEDIUM,
+        ThinkingLevel.HIGH,
+        ThinkingLevel.XHIGH,
+      ],
+      tools: true,
+      images: true,
+    },
+    requestDefaults: {
+      thinkingLevel: ThinkingLevel.MEDIUM,
+      thinkingSummary: true,
+      promptCaching: PromptCaching.ENABLE,
+    },
+  },
+  {
     model: "gpt-5.5",
     provider: "openai",
     clientType: "gpt-5.5",

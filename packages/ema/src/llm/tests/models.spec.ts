@@ -8,6 +8,13 @@ describe("AgentHub model registry", () => {
     expect(resolveLLMModelDefinition("gemini-3.5-flash").clientType).toBe(
       "gemini-3",
     );
+    expect(resolveLLMModelDefinition("gpt-5.6-sol").clientType).toBe("gpt-5.5");
+    expect(resolveLLMModelDefinition("gpt-5.6-terra").clientType).toBe(
+      "gpt-5.5",
+    );
+    expect(resolveLLMModelDefinition("gpt-5.6-luna").clientType).toBe(
+      "gpt-5.5",
+    );
     expect(resolveLLMModelDefinition("deepseek-v4-pro").clientType).toBe(
       "deepseek-v4",
     );
@@ -19,6 +26,15 @@ describe("AgentHub model registry", () => {
   });
 
   test("exposes model-specific thinking levels from AgentHub mappings", () => {
+    expect(
+      resolveLLMModelDefinition("gpt-5.6-sol").capabilities.thinkingLevels,
+    ).toEqual([
+      ThinkingLevel.NONE,
+      ThinkingLevel.LOW,
+      ThinkingLevel.MEDIUM,
+      ThinkingLevel.HIGH,
+      ThinkingLevel.XHIGH,
+    ]);
     expect(
       resolveLLMModelDefinition("gpt-5.5").capabilities.thinkingLevels,
     ).toEqual([
@@ -40,6 +56,7 @@ describe("AgentHub model registry", () => {
     expect(resolveLLMModelDefinition("gemini-3.1-pro-preview").provider).toBe(
       "google",
     );
+    expect(resolveLLMModelDefinition("gpt-5.6-sol").provider).toBe("openai");
     expect(resolveLLMModelDefinition("gpt-5.5").provider).toBe("openai");
     expect(resolveLLMModelDefinition("claude-sonnet-4-6").provider).toBe(
       "anthropic",
@@ -74,6 +91,26 @@ describe("AgentHub model registry", () => {
         promptCaching: PromptCaching.ENABLE,
       },
     });
+  });
+
+  test("resolves GPT-5.6 variants through the Responses API client", () => {
+    for (const model of ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"]) {
+      expect(
+        resolveLLMModelConfig({
+          model,
+          apiKey: "test-key",
+          baseUrl: "https://api.openai.com/v1",
+        }),
+      ).toMatchObject({
+        model,
+        clientType: "gpt-5.5",
+        requestDefaults: {
+          thinkingLevel: ThinkingLevel.MEDIUM,
+          thinkingSummary: true,
+          promptCaching: PromptCaching.ENABLE,
+        },
+      });
+    }
   });
 
   test("rejects disabled thinking for Gemini 3.1 Pro Preview", () => {
