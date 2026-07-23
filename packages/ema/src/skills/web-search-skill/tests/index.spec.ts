@@ -142,6 +142,17 @@ describe("web-search-skill", () => {
           content: "简短摘要",
         },
       ],
+      budget: {
+        searches: 1,
+        pages: 0,
+        extracted_chars: 504,
+        limits: {
+          searches: 2,
+          pages: 3,
+          extracted_chars: 6000,
+          duration_ms: 90000,
+        },
+      },
     });
   });
 
@@ -210,6 +221,117 @@ describe("web-search-skill", () => {
           content: `${"B".repeat(499)}…`,
         },
       ],
+      budget: {
+        searches: 0,
+        pages: 1,
+        extracted_chars: 500,
+        limits: {
+          searches: 2,
+          pages: 3,
+          extracted_chars: 6000,
+          duration_ms: 90000,
+        },
+      },
     });
+  });
+
+  test("persists source, excerpt and actor reflection separately", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          results: [
+            {
+              title: "一篇文章",
+              url: "https://example.com/read",
+              content: "网页原文摘录",
+            },
+          ],
+        }),
+      }),
+    );
+    const recordWebDiscovery = vi.fn().mockResolvedValue(42);
+    const skill = new WebSearchSkill(".", "web-search-skill");
+
+    const res = await skill.execute(
+      {
+        action: "extract",
+        url: "https://example.com/read",
+        actor_reflection: "我想再查证这个观点。",
+        reliability: "medium",
+        related_interest_ids: [7],
+      },
+      {
+        actorId: 1,
+        server: {
+          dbService: {
+            getActorWebSearchConfig: vi.fn().mockResolvedValue({
+              enabled: true,
+              tavilyApiKey: "key",
+            }),
+          },
+          lifeService: { recordWebDiscovery },
+        } as any,
+      },
+    );
+
+    expect(res.success).toBe(true);
+    expect(recordWebDiscovery).toHaveBeenCalledWith({
+      actorId: 1,
+      sourceUrl: "https://example.com/read",
+      title: "一篇文章",
+      excerpt: "网页原文摘录",
+      actorReflection: "我想再查证这个观点。",
+      reliability: "medium",
+      relatedInterestIds: [7],
+    });
+    expect(JSON.parse(res.content!).discovery_id).toBe(42);
+  });
+
+  test("rejects non-http extraction URLs", async () => {
+    const skill = new WebSearchSkill(".", "web-search-skill");
+    const res = await skill.execute(
+      { action: "extract", url: "file:///etc/passwd" },
+      { actorId: 1 },
+    );
+    expect(res.success).toBe(false);
+    expect(res.content).toContain("Only HTTP(S) URLs");
+  });
+
+  test("enforces the per-run search budget", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ results: [] }),
+      }),
+    );
+    const skill = new WebSearchSkill(".", "web-search-skill");
+    const context = {
+      actorId: 1,
+      data: {},
+      server: {
+        dbService: {
+          getActorWebSearchConfig: vi
+            .fn()
+            .mockResolvedValue({ enabled: true, tavilyApiKey: "key" }),
+        },
+      } as any,
+    };
+    expect(
+      (await skill.execute({ action: "search", query: "a" }, context)).success,
+    ).toBe(true);
+    expect(
+      (await skill.execute({ action: "search", query: "b" }, context)).success,
+    ).toBe(true);
+    const blocked = await skill.execute(
+      { action: "search", query: "c" },
+      context,
+    );
+    expect(blocked.success).toBe(false);
+    expect(blocked.content).toContain("maximum 2");
   });
 });

@@ -8,6 +8,10 @@ const DEFAULT_TOPIC = "general" as const;
 const DEFAULT_DAYS = 7;
 const DEFAULT_MAX_RESULTS = 5;
 const MAX_CONTENT_LENGTH = 500;
+const MAX_SEARCHES_PER_RUN = 2;
+const MAX_PAGES_PER_RUN = 3;
+const MAX_EXTRACTED_CHARS_PER_RUN = 6000;
+const MAX_RUN_DURATION_MS = 90_000;
 
 const SearchWebSchema = z
   .object({
@@ -40,7 +44,14 @@ const SearchWebSchema = z
 const ExtractWebSchema = z
   .object({
     action: z.literal("extract"),
-    url: z.string().url().describe("要展开读取的网页地址"),
+    url: z
+      .string()
+      .url()
+      .refine((value) => {
+        const protocol = new URL(value).protocol;
+        return protocol === "http:" || protocol === "https:";
+      }, "Only HTTP(S) URLs are allowed")
+      .describe("要展开读取的网页地址"),
     query: z
       .string()
       .min(1)
@@ -56,6 +67,20 @@ const ExtractWebSchema = z
       .optional()
       .default("markdown")
       .describe("返回格式"),
+    actor_reflection: z
+      .string()
+      .min(1)
+      .max(1000)
+      .optional()
+      .describe("可选：角色对所读内容的独立感想；提供时会保存为网络发现"),
+    related_interest_ids: z
+      .array(z.number().int().positive())
+      .max(10)
+      .optional(),
+    reliability: z
+      .enum(["unknown", "low", "medium", "high"])
+      .optional()
+      .default("unknown"),
   })
   .strict();
 
@@ -131,6 +156,12 @@ export default class WebSearchSkill extends Skill {
         success: false,
         content: "Missing actorId in skill context.",
       };
+    }
+
+    const budget = getBrowsingBudget(context);
+    const budgetError = claimBrowsingBudget(budget, payload.action);
+    if (budgetError) {
+      return { success: false, content: budgetError };
     }
 
     const webSearchConfig =
@@ -215,12 +246,23 @@ export default class WebSearchSkill extends Skill {
             }))
           : [];
 
+        budget.extractedChars += results.reduce(
+          (sum, item) => sum + item.content.length,
+          0,
+        );
+        if (budget.extractedChars > MAX_EXTRACTED_CHARS_PER_RUN) {
+          return {
+            success: false,
+            content: "Browsing extracted-character budget exceeded.",
+          };
+        }
         return {
           success: true,
           content: JSON.stringify({
             action: "search",
             query: payload.query,
             results,
+            budget: publicBudget(budget),
           }),
         };
       }
@@ -241,12 +283,37 @@ export default class WebSearchSkill extends Skill {
           }))
         : [];
 
+      budget.extractedChars += results.reduce(
+        (sum, item) => sum + item.content.length,
+        0,
+      );
+      if (budget.extractedChars > MAX_EXTRACTED_CHARS_PER_RUN) {
+        return {
+          success: false,
+          content: "Browsing extracted-character budget exceeded.",
+        };
+      }
+      let discoveryId: number | undefined;
+      const first = results[0];
+      if (payload.actor_reflection && first) {
+        discoveryId = await server.lifeService.recordWebDiscovery({
+          actorId,
+          sourceUrl: first.url,
+          title: first.title ?? first.url,
+          excerpt: first.content,
+          actorReflection: payload.actor_reflection,
+          reliability: payload.reliability,
+          relatedInterestIds: payload.related_interest_ids,
+        });
+      }
       return {
         success: true,
         content: JSON.stringify({
           action: "extract",
           url: payload.url,
           results,
+          ...(discoveryId !== undefined ? { discovery_id: discoveryId } : {}),
+          budget: publicBudget(budget),
         }),
       };
     } catch (err) {
@@ -258,4 +325,55 @@ export default class WebSearchSkill extends Skill {
       clearTimeout(timeout);
     }
   }
+}
+
+interface BrowsingBudgetState {
+  startedAt: number;
+  searches: number;
+  pages: number;
+  extractedChars: number;
+}
+function getBrowsingBudget(context?: ToolContext): BrowsingBudgetState {
+  const data = context?.data ?? {};
+  if (context && !context.data) context.data = data;
+  const existing = data.browsingBudget as BrowsingBudgetState | undefined;
+  if (existing) return existing;
+  const created = {
+    startedAt: Date.now(),
+    searches: 0,
+    pages: 0,
+    extractedChars: 0,
+  };
+  data.browsingBudget = created;
+  return created;
+}
+function claimBrowsingBudget(
+  state: BrowsingBudgetState,
+  action: "search" | "extract",
+): string | null {
+  if (Date.now() - state.startedAt > MAX_RUN_DURATION_MS)
+    return "Browsing duration budget exceeded.";
+  if (action === "search") {
+    if (state.searches >= MAX_SEARCHES_PER_RUN)
+      return "Browsing search budget exceeded (maximum 2).";
+    state.searches += 1;
+  } else {
+    if (state.pages >= MAX_PAGES_PER_RUN)
+      return "Browsing page budget exceeded (maximum 3).";
+    state.pages += 1;
+  }
+  return null;
+}
+function publicBudget(state: BrowsingBudgetState) {
+  return {
+    searches: state.searches,
+    pages: state.pages,
+    extracted_chars: state.extractedChars,
+    limits: {
+      searches: MAX_SEARCHES_PER_RUN,
+      pages: MAX_PAGES_PER_RUN,
+      extracted_chars: MAX_EXTRACTED_CHARS_PER_RUN,
+      duration_ms: MAX_RUN_DURATION_MS,
+    },
+  };
 }
