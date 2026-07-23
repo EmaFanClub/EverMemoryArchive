@@ -42,6 +42,11 @@ export class ActorController {
         : {}),
       ...(input.avatarUrl?.trim() ? { avatarUrl: input.avatarUrl.trim() } : {}),
     });
+    await this.server.characterService?.compileAndPublish(
+      actorId,
+      { id: roleId, name, prompt: input.roleBook, updatedAt: Date.now() },
+      input.origin === "training" ? "training" : "compiler",
+    );
     await this.server.dbService.userOwnActorDB.addActorToUser({
       userId: input.ownerUserId,
       actorId,
@@ -206,6 +211,14 @@ export class ActorController {
       ),
       this.ignoreCleanupError(actorId, "life_world", () =>
         this.server.dbService.lifeWorldDB.deleteActorLifeWorldData(actorId),
+      ),
+      this.ignoreCleanupError(
+        actorId,
+        "relationships",
+        () =>
+          this.server.dbService.relationshipDB?.deleteActorRelationshipData(
+            actorId,
+          ) ?? Promise.resolve(),
       ),
       this.ignoreCleanupError(actorId, "personality", () =>
         this.server.dbService.personalityDB.deletePersonality(actorId),

@@ -20,7 +20,6 @@ import {
 } from "../world";
 
 const DEFAULT_TIMEZONE = "Asia/Shanghai";
-const INITIAL_INTERESTS = ["阅读", "绘画", "烘焙"] as const;
 const DEFAULT_MOOD: Omit<MoodState, "updatedAt"> = {
   valence: 0.2,
   arousal: 0.45,
@@ -64,19 +63,40 @@ export class LifeService {
       updatedAt: at,
     };
     await this.server.dbService.lifeWorldDB.upsertActorLifeState(state);
-    for (const topic of INITIAL_INTERESTS) {
+    const revision =
+      await this.server.characterService?.getEffectiveBlueprint(actorId);
+    const seeds =
+      revision?.blueprint.lifeSeed.interests ??
+      (this.server.characterService
+        ? []
+        : ["阅读", "绘画", "烘焙"].map((topic) => ({
+            topic,
+            source: "default" as const,
+            affinity: 0.55,
+            competence: 0.15,
+            curiosity: 0.65,
+            currentGoal: initialGoal(topic),
+            confidence: 0.5,
+          })));
+    for (const seed of seeds) {
       await this.server.dbService.lifeWorldDB.upsertActorInterest({
         actorId,
-        topic,
-        affinity: 0.55,
-        competence: 0.15,
-        curiosity: 0.65,
+        topic: seed.topic,
+        affinity: seed.affinity,
+        competence: seed.competence,
+        curiosity: seed.curiosity,
         novelty: 0.75,
         fatigue: 0,
         status: "curious",
-        currentGoal: initialGoal(topic),
+        currentGoal: seed.currentGoal ?? initialGoal(seed.topic),
         totalEngagements: 0,
-        discoveries: [],
+        discoveries: [
+          {
+            summary: `角色蓝图兴趣种子（${seed.source}，置信 ${seed.confidence}）`,
+            source: "system",
+            discoveredAt: at,
+          },
+        ],
         relatedMemoryIds: [],
         updatedAt: at,
       });

@@ -168,6 +168,99 @@ export interface PersonalityDB {
 /**
  * Represents actor data structure
  */
+export type CharacterFactStatus =
+  | "explicit"
+  | "inferred"
+  | "unknown"
+  | "conflicted";
+export type CharacterContinuity =
+  | "original"
+  | "canon"
+  | "post-canon"
+  | "alternate";
+
+/** One sourced fact in a compiled character blueprint. */
+export interface CharacterFact {
+  subject: string;
+  predicate: string;
+  value: string;
+  status: CharacterFactStatus;
+  confidence: number;
+  sourceIds: string[];
+  immutable: boolean;
+}
+
+export interface DialogueStyle {
+  verbosity: number;
+  directness: number;
+  playfulness: number;
+  emotionalExpressiveness: number;
+  questionRate: number;
+  initiative: number;
+  messageSplitPreference: number;
+  vocabularyHints: string[];
+  signaturePatterns: string[];
+  avoidedPatterns: string[];
+  dialogueExamples: Array<{ input: string; output: string }>;
+}
+
+export interface CharacterInterestSeed {
+  topic: string;
+  source: "explicit" | "inferred" | "default";
+  affinity: number;
+  competence: number;
+  curiosity: number;
+  currentGoal?: string;
+  confidence: number;
+}
+
+export interface CharacterBlueprint {
+  identity: {
+    canonicalName: string;
+    aliases: string[];
+    nature: string;
+    selfDefinition: string;
+    immutableFacts: CharacterFact[];
+    canonicalBackground: CharacterFact[];
+    identityBoundaries: string[];
+    continuity: CharacterContinuity;
+  };
+  dialogue: DialogueStyle;
+  lifeSeed: { interests: CharacterInterestSeed[] };
+  provenance: Array<{
+    sourceType: "role" | "user" | "training" | "migration";
+    sourceId: string;
+  }>;
+}
+
+/** Immutable compiled character revision. */
+export interface CharacterBlueprintRevisionEntity extends Entity {
+  actorId: number;
+  revisionId: string;
+  schemaVersion: number;
+  status: "draft" | "published" | "superseded" | "invalid";
+  blueprint: CharacterBlueprint;
+  source: "preset" | "user" | "compiler" | "migration" | "training";
+  publishedAt?: DbDate;
+  supersedesRevisionId?: string;
+}
+
+export interface CharacterDB {
+  getRevision(
+    actorId: number,
+    revisionId: string,
+  ): Promise<CharacterBlueprintRevisionEntity | null>;
+  getLatestPublishedRevision(
+    actorId: number,
+  ): Promise<CharacterBlueprintRevisionEntity | null>;
+  listRevisions(actorId: number): Promise<CharacterBlueprintRevisionEntity[]>;
+  createRevision(entity: CharacterBlueprintRevisionEntity): Promise<number>;
+  invalidateRevision(actorId: number, revisionId: string): Promise<boolean>;
+}
+
+/**
+ * Represents actor data structure
+ */
 export interface ActorEntity extends Entity {
   /**
    * Each actor has exactly one role
@@ -199,6 +292,8 @@ export interface ActorEntity extends Entity {
    * How this actor was created.
    */
   origin?: "blank" | "imported" | "training";
+  /** Active immutable character blueprint revision. */
+  activeCharacterRevisionId?: string;
   /**
    * Lifecycle state for actors created by replay training.
    */
@@ -469,6 +564,48 @@ export interface ListExternalIdentityBindingsRequest {
 /**
  * Represents conversation data structure
  */
+export type ConversationPace = "quiet" | "light" | "engaged";
+export type ConversationAct =
+  | "answer"
+  | "acknowledge"
+  | "emotionally_validate"
+  | "share"
+  | "joke"
+  | "clarify"
+  | "challenge"
+  | "ask"
+  | "repair"
+  | "stay_silent"
+  | "close";
+
+export interface ConversationRealismState {
+  schemaVersion: number;
+  currentTopic: string;
+  userIntent: string;
+  emotionalTone: string;
+  actorAttitude: string;
+  relationshipContext: string;
+  openLoops: Array<{ topic: string; status: "open" | "resolved" }>;
+  unansweredQuestions: string[];
+  recentMisunderstandings: string[];
+  desiredPace: ConversationPace;
+  preferredActs: ConversationAct[];
+  lastMeaningfulTurnAt?: DbDate;
+  sourceMessageIds: number[];
+}
+
+export interface ConversationAttention {
+  schemaVersion: number;
+  urgency: number;
+  openness: number;
+  userResponseLikelihood: number;
+  consecutiveUnansweredFocuses: number;
+  lastUserMessageAt?: DbDate;
+  lastFocusAt?: DbDate;
+  nextReviewAt?: DbDate;
+  stopConditions: string[];
+}
+
 export interface ConversationEntity extends Entity {
   /**
    * The display name of the conversation.
@@ -491,6 +628,10 @@ export interface ConversationEntity extends Entity {
    * Whether this conversation allows proactive messages.
    */
   allowProactive?: boolean;
+  /** Persistent bounded psychological state for the conversation. */
+  realismState?: ConversationRealismState;
+  /** Persistent adaptive proactive-attention state. */
+  attention?: ConversationAttention;
   /**
    * The date and time the conversation was last updated.
    */
@@ -533,6 +674,14 @@ export interface ConversationDB {
    * @returns Promise resolving to the ID of the created or updated conversation
    */
   upsertConversation(entity: ConversationEntity): Promise<number>;
+  updateConversationRealismState(
+    id: number,
+    state: ConversationRealismState,
+  ): Promise<boolean>;
+  updateConversationAttention(
+    id: number,
+    attention: ConversationAttention,
+  ): Promise<boolean>;
 
   /**
    * deletes a conversation from the database
@@ -1060,6 +1209,70 @@ export interface SearchLongTermMemoriesRequest {
    * The 1-index to filter, a.k.a. 二级分类
    */
   index1?: string;
+}
+
+export type RelationshipEventType =
+  | "introduction"
+  | "trust"
+  | "care"
+  | "conflict"
+  | "promise"
+  | "boundary"
+  | "repair"
+  | "shared_experience"
+  | "name_correction"
+  | "preferred_address"
+  | "correction"
+  | "relationship_confirmation";
+
+export interface RelationshipEventEntity extends Entity {
+  actorId: number;
+  personId: string;
+  conversationId?: number;
+  type: RelationshipEventType;
+  summary: string;
+  emotionalMeaning: string;
+  actorInterpretation: string;
+  confidence: number;
+  occurredAt: DbDate;
+  sourceMessageIds: number[];
+  idempotencyKey: string;
+  schemaVersion: number;
+}
+
+export interface RelationshipStateEntity extends Entity {
+  actorId: number;
+  personId: string;
+  schemaVersion: number;
+  familiarity: number;
+  trust: number;
+  emotionalCloseness: number;
+  interactionEase: number;
+  preferredTone: string[];
+  sensitiveTopics: string[];
+  sharedHabits: string[];
+  openPromises: Array<{
+    summary: string;
+    sourceMessageId: number;
+    status: "open" | "fulfilled" | "cancelled";
+  }>;
+  recentTension?: string;
+  updatedAt: DbDate;
+}
+
+export interface RelationshipDB {
+  getRelationshipState(
+    actorId: number,
+    personId: string,
+  ): Promise<RelationshipStateEntity | null>;
+  upsertRelationshipState(entity: RelationshipStateEntity): Promise<number>;
+  appendRelationshipEvent(entity: RelationshipEventEntity): Promise<number>;
+  listRelationshipEvents(req: {
+    actorId: number;
+    personId: string;
+    limit?: number;
+  }): Promise<RelationshipEventEntity[]>;
+  deleteActorRelationshipData(actorId: number): Promise<number>;
 }
 
 export interface TokenUsageRecordEntity extends Entity, TokenUsageTotals {

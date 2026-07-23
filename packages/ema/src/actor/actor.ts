@@ -288,6 +288,18 @@ export class Actor {
   ): Promise<void> {
     if (input.kind === "chat") {
       await this.server.memoryManager.persistChatMessage(input);
+      await Promise.all([
+        this.server.relationshipService?.captureExplicitEvents(
+          this.actorId,
+          input,
+        ),
+        this.server.conversationContinuityService?.recordUserMessage(input),
+      ]);
+      if (typeof this.server.getActorScheduler === "function") {
+        await this.server
+          .getActorScheduler(this.actorId)
+          .setFocusInterval(conversationId, 5 * 60_000);
+      }
     }
     if (await this.shouldBufferGroupInputWithoutQueue(conversationId, input)) {
       if (input.kind === "chat") {

@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { LifeService } from "../service";
 
-function fixture() {
+function fixture(characterRevision?: any) {
   const states = new Map<number, any>();
   const interests = new Map<number, any>();
   const activities = new Map<number, any>();
@@ -78,8 +78,14 @@ function fixture() {
       return entity.id;
     }),
   };
+  const server: any = { dbService: { lifeWorldDB: db } };
+  if (characterRevision) {
+    server.characterService = {
+      getEffectiveBlueprint: vi.fn(async () => characterRevision),
+    };
+  }
   return {
-    service: new LifeService({ dbService: { lifeWorldDB: db } } as never),
+    service: new LifeService(server as never),
     db,
     states,
     interests,
@@ -98,6 +104,38 @@ describe("LifeService", () => {
       "绘画",
       "烘焙",
     ]);
+  });
+
+  test("initializes blueprint interest seeds without overwriting existing interests", async () => {
+    const { service, interests } = fixture({
+      blueprint: {
+        lifeSeed: {
+          interests: [
+            {
+              topic: "摄影",
+              source: "explicit",
+              affinity: 0.7,
+              competence: 0.1,
+              curiosity: 0.8,
+              currentGoal: "练习构图",
+              confidence: 0.95,
+            },
+          ],
+        },
+      },
+    });
+
+    await service.ensureActor(1, 100);
+    const seeded = [...interests.values()][0];
+    expect([...interests.values()].map((item) => item.topic)).toEqual(["摄影"]);
+    expect(seeded.discoveries[0].summary).toContain("explicit");
+
+    seeded.competence = 0.6;
+    interests.set(seeded.id, structuredClone(seeded));
+    await service.ensureActor(1, 200);
+
+    expect(interests).toHaveLength(1);
+    expect(interests.get(seeded.id).competence).toBe(0.6);
   });
 
   test("planning is idempotent for the same local day", async () => {

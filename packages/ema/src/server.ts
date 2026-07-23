@@ -15,6 +15,9 @@ import { resolveEmbeddingModelConfig } from "./memory/embedding_models";
 import { ProxyAgent, setGlobalDispatcher } from "undici";
 import { LifeService } from "./life";
 import { WorldExpansionService } from "./world";
+import { CharacterService } from "./character";
+import { RelationshipService } from "./relationship";
+import { ConversationContinuityService } from "./conversation";
 
 export interface ServerCreateOptions {
   readonly bootstrap?: BootstrapConfig;
@@ -82,6 +85,13 @@ export class Server {
   /** Controlled discovery and growth of actor-owned world places. */
   worldExpansionService!: WorldExpansionService;
 
+  /** Versioned character blueprint and identity coordinator. */
+  characterService!: CharacterService;
+  /** Person-scoped relationship evidence coordinator. */
+  relationshipService!: RelationshipService;
+  /** Persistent conversation psychology and attention coordinator. */
+  conversationContinuityService!: ConversationContinuityService;
+
   private runtimeStarted = false;
 
   /**
@@ -130,6 +140,11 @@ export class Server {
     await server.dbService.createIndices();
     server.lifeService = new LifeService(server);
     server.worldExpansionService = new WorldExpansionService(server);
+    server.characterService = new CharacterService(server);
+    server.relationshipService = new RelationshipService(server);
+    server.conversationContinuityService = new ConversationContinuityService(
+      server,
+    );
     server.logger.info("Database indices created");
 
     const hasGlobalConfig = await server.loadGlobalConfig();

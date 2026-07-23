@@ -379,6 +379,16 @@ async function runChatTask(server: Server, job: ChatTaskData): Promise<void> {
     });
     return;
   }
+  if (job.task === "focus" && server.conversationContinuityService) {
+    const interval =
+      await server.conversationContinuityService.recordFocusHeartbeat(
+        job.conversationId,
+        job.triggeredAt,
+      );
+    await server
+      .getActorScheduler(job.actorId)
+      .setFocusInterval(job.conversationId, interval, job.triggeredAt);
+  }
   await actor.enqueueActorInput(job.conversationId, {
     kind: "system",
     conversationId: job.conversationId,

@@ -441,6 +441,50 @@ export class ActorScheduler {
     return { deletedIds };
   }
 
+  /** Updates only the recurring focus heartbeat interval for one conversation. */
+  async setFocusInterval(
+    conversationId: number,
+    interval: number,
+    now: number = Date.now(),
+  ): Promise<boolean> {
+    const bounded = Math.max(
+      FOCUS_INTERVAL_MS,
+      Math.min(4 * 60 * 60_000, Math.round(interval)),
+    );
+    const jobs = await this.scheduler.listJobs({
+      "data.actorId": this.actorId,
+      "data.task": "focus",
+      "data.conversationId": conversationId,
+    });
+    const existing = jobs.find((job) =>
+      Boolean(job.attrs.repeatInterval || job.attrs.repeatAt),
+    );
+    const id = existing?.attrs._id?.toString();
+    if (!id) return false;
+    const item = this.toScheduleItem(existing ?? null);
+    if (!item || item.task !== "focus") return false;
+    const updated = await this.scheduler.rescheduleEvery(id, {
+      name: getJobName("focus"),
+      runAt: now + bounded,
+      interval: bounded,
+      data: buildJobData(
+        this.actorId,
+        "focus",
+        item.prompt,
+        conversationId,
+        item.summary,
+        sanitizeAddition(item.addition),
+      ),
+    });
+    if (!updated) return false;
+    const job = await this.scheduler.getJob(id);
+    if (job) {
+      job.enable();
+      await job.save();
+    }
+    return true;
+  }
+
   /**
    * Deletes the recurring focus schedule for one conversation.
    * @param conversationId - Conversation whose focus heartbeat should stop.

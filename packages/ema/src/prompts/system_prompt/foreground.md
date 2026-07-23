@@ -2,6 +2,10 @@
 
 ---
 
+<!-- @include system_prompt/partials/identity.md -->
+
+---
+
 <!-- @include system_prompt/partials/system.md -->
 
 ---
@@ -19,6 +23,14 @@
 ---
 
 <!-- @include system_prompt/partials/memory.md -->
+
+---
+
+<!-- @include system_prompt/partials/relationship.md -->
+
+---
+
+<!-- @include system_prompt/partials/conversation-state.md -->
 
 ---
 

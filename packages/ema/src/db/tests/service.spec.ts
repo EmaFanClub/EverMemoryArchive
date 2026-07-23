@@ -107,6 +107,53 @@ describe("DBService", () => {
       name: "EMA",
       prompt: "role-book",
     });
+    await dbService.characterDB.createRevision({
+      actorId: 1,
+      revisionId: "rev-1",
+      schemaVersion: 1,
+      status: "published",
+      source: "user",
+      blueprint: {
+        identity: {
+          canonicalName: "EMA",
+          aliases: [],
+          nature: "unknown",
+          selfDefinition: "role-book",
+          immutableFacts: [],
+          canonicalBackground: [],
+          identityBoundaries: [],
+          continuity: "original",
+        },
+        dialogue: {
+          verbosity: 0.5,
+          directness: 0.5,
+          playfulness: 0.5,
+          emotionalExpressiveness: 0.5,
+          questionRate: 0.5,
+          initiative: 0.5,
+          messageSplitPreference: 0.5,
+          vocabularyHints: [],
+          signaturePatterns: [],
+          avoidedPatterns: [],
+          dialogueExamples: [],
+        },
+        lifeSeed: { interests: [] },
+        provenance: [],
+      },
+    });
+    await dbService.relationshipDB.appendRelationshipEvent({
+      actorId: 1,
+      personId: "user:1",
+      type: "trust",
+      summary: "记得",
+      emotionalMeaning: "信任",
+      actorInterpretation: "重要",
+      confidence: 1,
+      occurredAt: 1,
+      sourceMessageIds: [1],
+      idempotencyKey: "event-1",
+      schemaVersion: 1,
+    });
 
     const result = await dbService.snapshot("db-service-snapshot");
     expect(result.fileName).toBe(
@@ -129,6 +176,13 @@ describe("DBService", () => {
         prompt: "role-book",
       },
     ]);
+    expect(await dbService.characterDB.getRevision(1, "rev-1")).not.toBeNull();
+    expect(
+      await dbService.relationshipDB.listRelationshipEvents({
+        actorId: 1,
+        personId: "user:1",
+      }),
+    ).toHaveLength(1);
   });
 });
 

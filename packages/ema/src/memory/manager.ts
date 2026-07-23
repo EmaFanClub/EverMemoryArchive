@@ -34,6 +34,7 @@ import { skillsPrompt } from "../skills";
 import type { EmaReply } from "../tools/ema_reply_tool";
 import { formatImageReplyMediaText } from "../tools/ema_reply_tool";
 import { ActorWorkspaceService } from "../workspace/actor_workspace";
+import { CharacterService } from "../character";
 
 function isConversationActivityTarget(
   message: ConversationMessageEntity,
@@ -82,19 +83,30 @@ export class MemoryManager implements BufferStorage, ActorMemory {
   ) {}
 
   private async getBasePromptValues(actorId: number): Promise<{
+    identityPrompt: string;
+    dialoguePrompt: string;
     rolePrompt: string;
     personalityMemory: string;
   }> {
-    const [actor, personality] = await Promise.all([
+    const characterService =
+      this.server.characterService ?? new CharacterService(this.server);
+    const [actor, personality, revision] = await Promise.all([
       this.server.dbService.actorDB.getActor(actorId),
       this.server.dbService.personalityDB.getPersonality(actorId),
+      characterService.getEffectiveBlueprint(actorId),
     ]);
-    const role = actor?.roleId
-      ? await this.server.dbService.roleDB.getRole(actor.roleId)
-      : null;
+    if (!actor) throw new Error(`Actor ${actorId} not found.`);
+    const role = await this.server.dbService.roleDB.getRole(actor.roleId);
+    if (!role) {
+      throw new Error(`Actor ${actorId} has no role.`);
+    }
     return {
-      rolePrompt: role?.prompt ?? "None.",
-      personalityMemory: personality?.memory ?? "None.",
+      identityPrompt: characterService.formatIdentityPrompt(revision),
+      dialoguePrompt: characterService.formatDialoguePrompt(revision),
+      rolePrompt:
+        role.prompt.trim() || revision.blueprint.identity.selfDefinition,
+      personalityMemory:
+        personality?.memory.trim() || "尚未形成可确认的运行后人格记忆。",
     };
   }
 
@@ -112,6 +124,8 @@ export class MemoryManager implements BufferStorage, ActorMemory {
     dayMemory: string;
     activityMemory: string;
     sessionType: "chat" | "group";
+    relationshipContext: string;
+    conversationState: string;
   }> {
     const [
       conversation,
@@ -140,6 +154,22 @@ export class MemoryManager implements BufferStorage, ActorMemory {
       throw new Error(`Invalid session on conversation ${conversationId}.`);
     }
     const ownerUid = await this.getOwnerUid(actorId, sessionInfo.channel);
+    const latestUser = [...buffer]
+      .reverse()
+      .find((item) => item.kind === "user");
+    const [relationshipContext, conversationState] = await Promise.all([
+      latestUser && "speaker" in latestUser && this.server.relationshipService
+        ? this.server.relationshipService.formatPromptContext(
+            actorId,
+            latestUser.speaker,
+          )
+        : Promise.resolve("暂无当前对方的结构化关系状态。"),
+      this.server.conversationContinuityService
+        ? this.server.conversationContinuityService.formatPromptContext(
+            conversationId,
+          )
+        : Promise.resolve("暂无持久会话状态。"),
+    ]);
     return {
       conversationsText,
       currentConversationText: this.formatConversationTitle(conversation),
@@ -154,6 +184,8 @@ export class MemoryManager implements BufferStorage, ActorMemory {
       dayMemory,
       activityMemory,
       sessionType: sessionInfo.type,
+      relationshipContext,
+      conversationState,
     };
   }
 
@@ -168,6 +200,8 @@ export class MemoryManager implements BufferStorage, ActorMemory {
     monthMemory: string;
     dayMemory: string;
     activityMemory: string;
+    relationshipContext: string;
+    conversationState: string;
   }> {
     const [
       yearMemory,
@@ -190,6 +224,8 @@ export class MemoryManager implements BufferStorage, ActorMemory {
       monthMemory,
       dayMemory,
       activityMemory,
+      relationshipContext: "后台任务没有当前对方关系语境。",
+      conversationState: "后台任务没有当前会话心理状态。",
     };
   }
 
@@ -208,6 +244,8 @@ export class MemoryManager implements BufferStorage, ActorMemory {
     monthMemory: string;
     dayMemory: string;
     activityMemory: string;
+    relationshipContext: string;
+    conversationState: string;
   }> {
     if (typeof options?.conversationId === "number") {
       return this.getConversationMemoryPromptValues(
@@ -446,7 +484,7 @@ export class MemoryManager implements BufferStorage, ActorMemory {
     conversationId: number,
   ): Promise<string> {
     const [
-      { rolePrompt, personalityMemory },
+      { identityPrompt, dialoguePrompt, rolePrompt, personalityMemory },
       memoryValues,
       scheduleText,
       lifeWorldText,
@@ -458,6 +496,8 @@ export class MemoryManager implements BufferStorage, ActorMemory {
     ]);
     return await this.server.promptStore.loadSystemPrompt("foreground", {
       ...this.buildSystemPromptVariables(
+        identityPrompt,
+        dialoguePrompt,
         rolePrompt,
         personalityMemory,
         memoryValues,
@@ -484,7 +524,7 @@ export class MemoryManager implements BufferStorage, ActorMemory {
     },
   ): Promise<string> {
     const [
-      { rolePrompt, personalityMemory },
+      { identityPrompt, dialoguePrompt, rolePrompt, personalityMemory },
       memoryValues,
       scheduleText,
       lifeWorldText,
@@ -496,6 +536,8 @@ export class MemoryManager implements BufferStorage, ActorMemory {
     ]);
     return await this.server.promptStore.loadSystemPrompt("background", {
       ...this.buildSystemPromptVariables(
+        identityPrompt,
+        dialoguePrompt,
         rolePrompt,
         personalityMemory,
         memoryValues,
@@ -512,6 +554,8 @@ export class MemoryManager implements BufferStorage, ActorMemory {
   }
 
   private buildSystemPromptVariables(
+    identityPrompt: string,
+    dialoguePrompt: string,
     rolePrompt: string,
     personalityMemory: string,
     memoryValues: {
@@ -522,11 +566,15 @@ export class MemoryManager implements BufferStorage, ActorMemory {
       monthMemory: string;
       dayMemory: string;
       activityMemory: string;
+      relationshipContext: string;
+      conversationState: string;
     },
     scheduleText: string,
   ) {
     return {
       SKILLS_METADATA: skillsPrompt,
+      IDENTITY_PROMPT: identityPrompt,
+      DIALOGUE_STYLE: dialoguePrompt,
       ROLE_PROMPT: rolePrompt,
       PERSONALITY_MEMORY: personalityMemory,
       CONVERSATIONS: memoryValues.conversationsText,
@@ -537,6 +585,8 @@ export class MemoryManager implements BufferStorage, ActorMemory {
       MEMORY_ACTIVITY: memoryValues.activityMemory,
       SCHEDULES: scheduleText,
       CONVERSATION_WINDOW: memoryValues.bufferText,
+      RELATIONSHIP_CONTEXT: memoryValues.relationshipContext,
+      CONVERSATION_STATE: memoryValues.conversationState,
     };
   }
 
@@ -1347,11 +1397,19 @@ export class MemoryManager implements BufferStorage, ActorMemory {
     }
     const role = await this.server.dbService.roleDB.getRole(actor.roleId);
     const roleName = role?.name ?? `Role ${actor.roleId}`;
-    return this.server.dbService.roleDB.upsertRole({
+    const updatedAt = Date.now();
+    const roleId = await this.server.dbService.roleDB.upsertRole({
       id: actor.roleId,
       name: roleName,
       prompt,
+      updatedAt,
     });
+    await this.server.characterService?.compileAndPublish(
+      actorId,
+      { id: roleId, name: roleName, prompt, updatedAt },
+      actor.origin === "training" ? "training" : "compiler",
+    );
+    return roleId;
   }
 
   /**

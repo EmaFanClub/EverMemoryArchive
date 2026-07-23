@@ -14,3 +14,5 @@ export * from "./mongo.token_usage";
 export * from "./lance.long_term_memory";
 export * from "./composite.long_term_memory";
 export * from "./mongo.life_world";
+export * from "./mongo.character";
+export * from "./mongo.relationship";

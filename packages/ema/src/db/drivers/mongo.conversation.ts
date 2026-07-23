@@ -2,6 +2,8 @@ import type {
   ConversationDB,
   ConversationEntity,
   ListConversationsRequest,
+  ConversationAttention,
+  ConversationRealismState,
 } from "../base";
 import type { Mongo } from "../mongo";
 import { upsertEntity, deleteEntity, omitMongoId } from "../mongo/utils";
@@ -106,6 +108,31 @@ export class MongoConversationDB implements ConversationDB {
     return upsertEntity(this.mongo, this.$cn, entity);
   }
 
+  async updateConversationRealismState(
+    id: number,
+    state: ConversationRealismState,
+  ): Promise<boolean> {
+    const result = await this.mongo
+      .getDb()
+      .collection<ConversationEntity>(this.$cn)
+      .updateOne(
+        { id },
+        { $set: { realismState: state, updatedAt: Date.now() } },
+      );
+    return result.matchedCount > 0;
+  }
+
+  async updateConversationAttention(
+    id: number,
+    attention: ConversationAttention,
+  ): Promise<boolean> {
+    const result = await this.mongo
+      .getDb()
+      .collection<ConversationEntity>(this.$cn)
+      .updateOne({ id }, { $set: { attention, updatedAt: Date.now() } });
+    return result.matchedCount > 0;
+  }
+
   /**
    * Deletes a conversation from the database
    * @param id - The unique identifier for the conversation to delete
@@ -135,5 +162,6 @@ export class MongoConversationDB implements ConversationDB {
     await collection.createIndex({ id: 1 }, { unique: true });
     await collection.createIndex({ actorId: 1, session: 1 }, { unique: true });
     await collection.createIndex({ updatedAt: -1 });
+    await collection.createIndex({ actorId: 1, "attention.nextReviewAt": 1 });
   }
 }

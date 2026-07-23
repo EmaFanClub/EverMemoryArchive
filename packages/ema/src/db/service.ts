@@ -16,6 +16,7 @@ import {
 import type { Fs } from "../shared/fs";
 import type {
   ActorDB,
+  CharacterDB,
   ConversationDB,
   ConversationMessageDB,
   ExternalIdentityBindingDB,
@@ -23,6 +24,7 @@ import type {
   LifeWorldDB,
   LongTermMemoryDB,
   PersonalityDB,
+  RelationshipDB,
   RoleDB,
   ShortTermMemoryDB,
   TokenUsageDB,
@@ -36,6 +38,7 @@ import {
   CompositeLongTermMemoryDB,
   LanceMemoryVectorIndex,
   MongoActorDB,
+  MongoCharacterDB,
   MongoConversationDB,
   MongoConversationMessageDB,
   MongoExternalIdentityBindingDB,
@@ -43,6 +46,7 @@ import {
   MongoLifeWorldDB,
   MongoLongTermMemoryDB,
   MongoPersonalityDB,
+  MongoRelationshipDB,
   MongoRoleDB,
   MongoShortTermMemoryDB,
   MongoTokenUsageDB,
@@ -75,6 +79,14 @@ export class DBService {
   };
   readonly roleDB: RoleDB & { collections: string[] };
   readonly personalityDB: PersonalityDB & {
+    collections: string[];
+    createIndices(): Promise<void>;
+  };
+  readonly characterDB: CharacterDB & {
+    collections: string[];
+    createIndices(): Promise<void>;
+  };
+  readonly relationshipDB: RelationshipDB & {
     collections: string[];
     createIndices(): Promise<void>;
   };
@@ -159,6 +171,8 @@ export class DBService {
     this.globalConfigDB = new MongoGlobalConfigDB(mongo);
     this.roleDB = new MongoRoleDB(mongo);
     this.personalityDB = new MongoPersonalityDB(mongo);
+    this.characterDB = new MongoCharacterDB(mongo);
+    this.relationshipDB = new MongoRelationshipDB(mongo);
     this.actorDB = new MongoActorDB(mongo);
     this.userDB = new MongoUserDB(mongo);
     this.userOwnActorDB = new MongoUserOwnActorDB(mongo);
@@ -182,6 +196,8 @@ export class DBService {
     await Promise.all([
       this.globalConfigDB.createIndices(),
       this.personalityDB.createIndices(),
+      this.characterDB.createIndices(),
+      this.relationshipDB.createIndices(),
       this.actorDB.createIndices(),
       this.userDB.createIndices(),
       this.userOwnActorDB.createIndices(),
@@ -208,6 +224,8 @@ export class DBService {
       ...this.globalConfigDB.collections,
       ...this.roleDB.collections,
       ...this.personalityDB.collections,
+      ...this.characterDB.collections,
+      ...this.relationshipDB.collections,
       ...this.actorDB.collections,
       ...this.userDB.collections,
       ...this.userOwnActorDB.collections,

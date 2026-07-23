@@ -63,6 +63,10 @@ describe("Server", () => {
         conversation!.id!,
       );
       expect(prompt).not.toContain("# 思考方式（Thinking）");
+      expect(prompt).toContain("# 固定身份（Identity Anchor）");
+      expect(prompt).toContain("正式名称：苍星怜");
+      expect(prompt).toMatch(/身份版本：char-[a-f0-9]{16}/);
+      expect(prompt).toContain("# 会话心理连续性（Conversation State）");
       expect(prompt).toContain("# 对话（Conversation）");
       expect(prompt).toContain("## 会话列表");
       expect(prompt).toContain(
@@ -166,6 +170,8 @@ describe("Server", () => {
       const detachedPrompt =
         await server.memoryManager.buildSystemPromptForBackground(1);
       expect(detachedPrompt).not.toContain("# 思考方式（Thinking）");
+      expect(detachedPrompt).toContain("# 固定身份（Identity Anchor）");
+      expect(detachedPrompt).toContain("正式名称：苍星怜");
       expect(detachedPrompt).toContain("# 对话（Conversation）");
       expect(detachedPrompt).toContain(
         "- 和alice的网页聊天｜私聊｜session：web-chat-1｜主动联系：允许",

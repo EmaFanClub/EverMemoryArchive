@@ -168,6 +168,13 @@ export class ActorWorker {
       true,
       response.time,
     );
+    if (reply.think) {
+      await this.server.conversationContinuityService?.recordActorThink(
+        this.conversationId,
+        reply.think,
+        response.time,
+      );
+    }
     const outboundResponse = await this.buildOutboundResponse(response);
     this.emitEvent("actorResponsed", {
       response: outboundResponse,
@@ -200,6 +207,11 @@ export class ActorWorker {
       this.conversationId,
       msgId,
       true,
+      response.time,
+    );
+    await this.server.conversationContinuityService?.recordActorThink(
+      this.conversationId,
+      content.think,
       response.time,
     );
     this.emitEvent("keepSilenceReceived", {

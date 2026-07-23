@@ -482,4 +482,30 @@ describe("ActorScheduler", () => {
       ]),
     ).rejects.toThrow("once schedules do not support interval updates");
   });
+
+  test("adjusts only one focus interval", async () => {
+    const actor = new ActorScheduler(scheduler, 1);
+    await actor.add([
+      { task: "focus", conversationId: 10 },
+      { task: "focus", conversationId: 11 },
+      {
+        type: "once",
+        task: "activity",
+        runAt: Date.now() + 60_000,
+        prompt: "other",
+      },
+    ]);
+    const before = await actor.list();
+    await actor.setFocusInterval(10, 20 * 60_000, Date.now());
+    const after = await actor.list();
+    expect(
+      after.focused.find((item) => item.conversationId === 10)?.interval,
+    ).toBe(20 * 60_000);
+    expect(
+      after.focused.find((item) => item.conversationId === 11)?.interval,
+    ).toBe(5 * 60_000);
+    expect(after.upcoming.map((item) => item.id)).toEqual(
+      before.upcoming.map((item) => item.id),
+    );
+  });
 });
