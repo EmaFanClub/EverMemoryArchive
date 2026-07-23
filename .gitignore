@@ -122,3 +122,6 @@ dist
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
+
+# WebUI runtime cache
+/packages/ema-webui/cache/
