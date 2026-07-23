@@ -5489,6 +5489,31 @@
   min-width: 5.2em;
 }
 
+
+.chatConversationPicker {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+}
+
+.chatConversationPicker select {
+  max-width: min(34vw, 260px);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 24px 3px 9px;
+  background: var(--surface);
+  color: var(--text-subtle);
+  font-size: 0.72rem;
+  font-weight: 620;
+  line-height: 1.2;
+  outline: 0;
+}
+
+.chatConversationPicker select:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
 .typingDots {
   display: inline-grid;
   width: 1.2em;

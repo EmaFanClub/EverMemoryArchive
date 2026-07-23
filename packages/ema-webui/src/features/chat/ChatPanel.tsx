@@ -68,6 +68,7 @@ import {
 } from "@/features/chat/message-rendering";
 import { getChatHistory, sendChatMessage } from "@/transport/chat";
 import { subscribeChatEvents } from "@/transport/chat-stream";
+import { getActorSettings } from "@/transport/dashboard";
 import type {
   ConversationMessage,
   InputContent,
@@ -75,7 +76,9 @@ import type {
 } from "@/types/chat/v1beta1";
 import type {
   ActorRuntimeStatus,
+  ActorQQConversation,
   ActorSummary,
+  ActorWechatConversation,
 } from "@/types/dashboard/v1beta1";
 
 type ChatHistoryStage = "loading" | "revealing" | "ready";
@@ -116,6 +119,7 @@ const COMPOSER_MAX_IMAGE_COUNT = 3;
 const COMPOSER_MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 const COPY_TOAST_DURATION = 1400;
 const DEFAULT_WEB_CHAT_SESSION = "web-chat-1";
+const DEFAULT_WEB_CHAT_LABEL = "本地网页聊天";
 const statusText: Record<ActorRuntimeStatus, string> = {
   sleep: "睡眠",
   online: "在线",
@@ -277,17 +281,41 @@ export function ChatPanel({
     useState<LatestScrollState>("latest");
   const [unreadMessageCount, setUnreadMessageCount] = useState(0);
   const [conversationTyping, setConversationTyping] = useState(false);
+  const [activeSession, setActiveSession] = useState(DEFAULT_WEB_CHAT_SESSION);
+  const [qqConversations, setQQConversations] = useState<ActorQQConversation[]>(
+    () => actor.settings?.qq?.conversations ?? [],
+  );
+  const [wechatConversations, setWechatConversations] = useState<
+    ActorWechatConversation[]
+  >(() => actor.settings?.wechat?.conversations ?? []);
   const [composerReplyTo, setComposerReplyTo] =
     useState<MessageReplyRef | null>(null);
   const composerImageCount = getComposerImageCount(
     attachmentImages,
     inlineImagesById,
   );
+  const chatConversationOptions = [
+    { session: DEFAULT_WEB_CHAT_SESSION, label: DEFAULT_WEB_CHAT_LABEL },
+    ...qqConversations.map((conversation) => ({
+      session: `qq-${conversation.type}-${conversation.uid}`,
+      label: `QQ｜${conversation.name || conversation.uid}`,
+    })),
+    ...wechatConversations.map((conversation) => ({
+      session: `wechat-${conversation.type}-${conversation.uid}`,
+      label: `微信｜${conversation.name || conversation.uid}`,
+    })),
+  ];
+  const activeConversationLabel =
+    chatConversationOptions.find((option) => option.session === activeSession)
+      ?.label ?? activeSession;
+  const isDefaultWebChat = activeSession === DEFAULT_WEB_CHAT_SESSION;
   const lifecycleInputLocked =
     actor.transition === "booting" || actor.transition === "shutting_down";
-  const composerLocked = actor.status === "offline" || lifecycleInputLocked;
-  const composerLockedNotice =
-    actor.transition === "booting"
+  const composerLocked =
+    actor.status === "offline" || lifecycleInputLocked || !isDefaultWebChat;
+  const composerLockedNotice = !isDefaultWebChat
+    ? "当前正在查看外部会话，请在对应平台回复"
+    : actor.transition === "booting"
       ? "角色正在启动，稍后再发送"
       : actor.transition === "shutting_down"
         ? "角色正在关闭，稍后再发送"
@@ -1175,7 +1203,7 @@ export function ChatPanel({
     try {
       const history = await getChatHistory({
         actorId: actor.id,
-        session: DEFAULT_WEB_CHAT_SESSION,
+        session: activeSession,
         limit: HISTORY_PAGE_SIZE,
         beforeMsgId: nextBeforeMsgId,
       });
@@ -1536,7 +1564,7 @@ export function ChatPanel({
           try {
             const response = await sendChatMessage({
               actorId: actor.id,
-              session: DEFAULT_WEB_CHAT_SESSION,
+              session: activeSession,
               request: {
                 correlationId,
                 contents: message.contents,
@@ -1672,7 +1700,7 @@ export function ChatPanel({
       try {
         const history = await getChatHistory({
           actorId: actor.id,
-          session: DEFAULT_WEB_CHAT_SESSION,
+          session: activeSession,
           limit: HISTORY_PAGE_SIZE,
         });
         if (!cancelled) {
@@ -1703,7 +1731,7 @@ export function ChatPanel({
       cancelled = true;
       clearHistoryRevealTimer();
     };
-  }, [actor.id]);
+  }, [actor.id, activeSession]);
 
   useEffect(() => {
     if (historyStage !== "revealing") {
@@ -1812,7 +1840,59 @@ export function ChatPanel({
     setLatestScrollStateValue("latest");
     pendingCorrelationIdsRef.current.clear();
     confirmedCorrelationIdsRef.current.clear();
+  }, [actor.id, activeSession]);
+
+  useEffect(() => {
+    setActiveSession(DEFAULT_WEB_CHAT_SESSION);
   }, [actor.id]);
+
+  useEffect(() => {
+    setQQConversations(actor.settings?.qq?.conversations ?? []);
+    setWechatConversations(actor.settings?.wechat?.conversations ?? []);
+  }, [
+    actor.id,
+    actor.settings?.qq?.conversations,
+    actor.settings?.wechat?.conversations,
+  ]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function refreshExternalConversations() {
+      try {
+        const response = await getActorSettings(actor.id);
+        if (!cancelled) {
+          setQQConversations(response.settings.qq?.conversations ?? []);
+          setWechatConversations(response.settings.wechat?.conversations ?? []);
+        }
+      } catch {
+        // keep the last known lists
+      }
+    }
+
+    void refreshExternalConversations();
+    const timer = window.setInterval(refreshExternalConversations, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [actor.id]);
+
+  useEffect(() => {
+    const isKnownSession =
+      activeSession === DEFAULT_WEB_CHAT_SESSION ||
+      qqConversations.some(
+        (conversation) =>
+          `qq-${conversation.type}-${conversation.uid}` === activeSession,
+      ) ||
+      wechatConversations.some(
+        (conversation) =>
+          `wechat-${conversation.type}-${conversation.uid}` === activeSession,
+      );
+    if (!isKnownSession) {
+      setActiveSession(DEFAULT_WEB_CHAT_SESSION);
+    }
+  }, [activeSession, qqConversations, wechatConversations]);
 
   useEffect(() => {
     attachmentImagesRef.current = attachmentImages;
@@ -1843,7 +1923,7 @@ export function ChatPanel({
     setConversationTyping(false);
     const subscription = subscribeChatEvents({
       actorId: actor.id,
-      session: DEFAULT_WEB_CHAT_SESSION,
+      session: activeSession,
       handler: (event) => {
         if (event.type === "conversation.typing.changed") {
           setConversationTyping(event.data.typing);
@@ -1863,7 +1943,7 @@ export function ChatPanel({
       setConversationTyping(false);
       subscription.close();
     };
-  }, [actor.id, appendStreamMessage, historyStage]);
+  }, [actor.id, activeSession, appendStreamMessage, historyStage]);
 
   useEffect(() => {
     if (!highlightedMessageId) {
@@ -2119,6 +2199,20 @@ export function ChatPanel({
                 runtimeStatusLabel
               )}
             </span>
+            <label className={styles.chatConversationPicker}>
+              <span className={styles.srOnly}>选择会话</span>
+              <select
+                value={activeSession}
+                title={activeConversationLabel}
+                onChange={(event) => setActiveSession(event.target.value)}
+              >
+                {chatConversationOptions.map((option) => (
+                  <option key={option.session} value={option.session}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
         </div>
         <div className={styles.chatHeaderActions}>
@@ -2484,7 +2578,9 @@ export function ChatPanel({
                 data-placeholder={
                   composerLocked
                     ? composerLockedNotice
-                    : `向 ${actor.name} 发送消息`
+                    : isDefaultWebChat
+                      ? `向 ${actor.name} 发送消息`
+                      : "当前查看外部会话，请在对应平台回复"
                 }
                 contentEditable={!composerLocked}
                 suppressContentEditableWarning
