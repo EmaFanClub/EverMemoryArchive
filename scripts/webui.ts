@@ -69,12 +69,9 @@ function main() {
   const nextScript = mode === "dev" ? "dev" : "start";
   const nextArgs = ["--filter", "ema-webui", nextScript];
   if (values.host) {
-    nextArgs.push("--", "--hostname", values.host);
+    nextArgs.push("--hostname", values.host);
   }
   if (values.port) {
-    if (!values.host) {
-      nextArgs.push("--");
-    }
     nextArgs.push("--port", values.port);
   }
 
@@ -89,11 +86,18 @@ function main() {
     EMA_WORKSPACE_ROOT: repoRoot,
   };
 
-  const child = spawn("pnpm", nextArgs, {
-    cwd: repoRoot,
-    env,
-    stdio: "inherit",
-  });
+  const packageManagerExecutable = process.env.npm_execpath;
+  const child = packageManagerExecutable
+    ? spawn(process.execPath, [packageManagerExecutable, ...nextArgs], {
+        cwd: repoRoot,
+        env,
+        stdio: "inherit",
+      })
+    : spawn("pnpm", nextArgs, {
+        cwd: repoRoot,
+        env,
+        stdio: "inherit",
+      });
 
   child.on("exit", (code, signal) => {
     if (signal) {

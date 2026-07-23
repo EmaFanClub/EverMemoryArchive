@@ -8,10 +8,10 @@
   "type": "module",
   "scripts": {
     "webui": "tsx scripts/webui.ts",
-    "webui:dev": "pnpm webui -- --dev",
+    "webui:dev": "tsx scripts/webui.ts --dev",
     "webui:build": "pnpm --filter ema-webui build",
     "webui:lint": "pnpm --filter ema-webui lint",
-    "dev": "pnpm webui -- --dev",
+    "dev": "tsx scripts/webui.ts --dev",
     "build": "pnpm build:core && pnpm build:webui",
     "build:core": "pnpm --filter ema build",
     "build:webui": "pnpm --filter ema-webui build",
