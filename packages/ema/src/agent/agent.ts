@@ -299,6 +299,19 @@ export class Agent {
             const { content, ...rest } = result;
             result = rest;
           }
+          if (toolName === "submit_life_activity_result" && result.content) {
+            const lifeActivityAttemptResult = JSON.parse(result.content);
+            this.contextManager.addModelMessage({
+              role: "model",
+              contents: [{ type: "text", text: "" }],
+            });
+            this.events.emit("runFinished", {
+              ok: true,
+              msg: "life_activity_result",
+              lifeActivityAttemptResult,
+            });
+            return;
+          }
         } else {
           this.logger.warn(`Tool [${toolName}] failed.`, {
             traceId,

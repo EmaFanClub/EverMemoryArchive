@@ -20,6 +20,7 @@ export * from "./bus";
 export * from "./channel";
 export * from "./controller";
 export * from "./gateway";
+export type { ModelExecutionSnapshot } from "./llm/execution_guard";
 export * from "./memory/base";
 export * from "./memory/embedding_client";
 export * from "./memory/embedding_models";

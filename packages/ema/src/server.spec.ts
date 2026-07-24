@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { afterEach, expect, test, describe } from "vitest";
+import { afterEach, expect, test, describe, vi } from "vitest";
 import * as lancedb from "@lancedb/lancedb";
 
 import { Server } from "./server";
@@ -11,7 +11,7 @@ import { MemoryManager } from "./memory/manager";
 import { Gateway } from "./gateway";
 import { ActorRegistry } from "./actor";
 import { PromptStore } from "./prompts/loader";
-import { buildSession } from "./channel";
+import { buildSession, ChannelRegistry } from "./channel";
 import {
   createTestActorFixture,
   loadTestGlobalConfig,
@@ -38,6 +38,7 @@ const createServerForTest = async (
 
 describe("Server", () => {
   afterEach(() => {
+    vi.restoreAllMocks();
     GlobalConfig.resetForTests();
   });
 
@@ -193,6 +194,195 @@ describe("Server", () => {
     }
   });
 
+  test("rolls back a started channel before boot failure is rejected", async () => {
+    const fs = new MemFs();
+    const bootstrap = createBootstrapConfig({
+      mode: "test",
+      mongoKind: "memory",
+    });
+    let activeWriters = 0;
+    let maxActiveWriters = 0;
+    const cleanupGate = deferred<void>();
+    const scheduler = { stop: vi.fn(async () => {}) };
+    const mongoClose = vi.fn(async () => {});
+    const lanceClose = vi.fn(async () => {
+      await cleanupGate.promise;
+    });
+    const dbService = {
+      createIndices: vi.fn(async () => {}),
+      longTermMemoryDB: {
+        ensureVectorIndex: vi.fn(async () => ({ state: "ready" })),
+      },
+      mongo: { close: mongoClose },
+      lancedb: { close: lanceClose },
+    };
+
+    vi.spyOn(Server.prototype, "initializeStorage").mockImplementation(
+      async function (this: Server) {
+        this.dbService = dbService as never;
+      },
+    );
+    vi.spyOn(
+      Server.prototype,
+      "restoreDevelopmentDataIfNeeded",
+    ).mockResolvedValue(false);
+    vi.spyOn(Server.prototype, "loadGlobalConfig").mockResolvedValue(true);
+    vi.spyOn(Server.prototype, "start").mockImplementation(async function (
+      this: Server,
+    ) {
+      this.scheduler = scheduler as never;
+      this.gateway = new Gateway(this);
+      this.actorRegistry = new ActorRegistry(this);
+      activeWriters += 1;
+      maxActiveWriters = Math.max(maxActiveWriters, activeWriters);
+      throw new Error("boot failed");
+    });
+    const closeChannels = vi
+      .spyOn(ChannelRegistry.prototype, "closeAll")
+      .mockImplementation(async () => {
+        activeWriters -= 1;
+      });
+
+    const startup = Server.create(fs, { bootstrap });
+    let rejected = false;
+    void startup.catch(() => {
+      rejected = true;
+    });
+
+    await vi.waitFor(() => expect(lanceClose).toHaveBeenCalledTimes(1));
+    expect(rejected).toBe(false);
+    expect(activeWriters).toBe(0);
+    expect(maxActiveWriters).toBe(1);
+    expect(scheduler.stop).toHaveBeenCalledTimes(1);
+    expect(closeChannels).toHaveBeenCalledTimes(1);
+    expect(mongoClose).toHaveBeenCalledTimes(1);
+
+    cleanupGate.resolve();
+    await expect(startup).rejects.toThrow("boot failed");
+  });
+
+  test("stop is idempotent and concurrent callers share complete cleanup", async () => {
+    const server = new (Server as any)() as Server;
+    const schedulerGate = deferred<void>();
+    const schedulerStop = vi.fn(async () => schedulerGate.promise);
+    const disposeActors = vi.fn(async () => {});
+    const closeChannels = vi.fn(async () => {});
+    const mongoClose = vi.fn(async () => {});
+    const lanceClose = vi.fn(async () => {});
+    server.scheduler = { stop: schedulerStop } as never;
+    server.actorRegistry = { disposeAll: disposeActors } as never;
+    server.gateway = {
+      channelRegistry: { closeAll: closeChannels },
+    } as never;
+    server.dbService = {
+      mongo: { close: mongoClose },
+      lancedb: { close: lanceClose },
+    } as never;
+
+    const first = server.stop();
+    const second = server.stop();
+    await vi.waitFor(() => expect(schedulerStop).toHaveBeenCalledTimes(1));
+    expect(disposeActors).toHaveBeenCalledTimes(1);
+    expect(closeChannels).toHaveBeenCalledTimes(1);
+    expect(mongoClose).toHaveBeenCalledTimes(1);
+    expect(lanceClose).toHaveBeenCalledTimes(1);
+
+    schedulerGate.resolve();
+    await Promise.all([first, second]);
+    await server.stop();
+
+    expect(schedulerStop).toHaveBeenCalledTimes(1);
+    expect(disposeActors).toHaveBeenCalledTimes(1);
+    expect(closeChannels).toHaveBeenCalledTimes(1);
+    expect(mongoClose).toHaveBeenCalledTimes(1);
+    expect(lanceClose).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ["scheduler", "sync"],
+    ["actors", "async"],
+    ["channels", "sync"],
+    ["index", "async"],
+    ["mongo", "sync"],
+    ["lance", "async"],
+  ] as const)(
+    "isolates %s %s cleanup failure and waits for every lifecycle item",
+    async (failedName, failureKind) => {
+      const server = new (Server as any)() as Server;
+      const calls: string[] = [];
+      const cleanup = (name: string) => () => {
+        calls.push(name);
+        if (name !== failedName) return Promise.resolve();
+        const error = new Error(`${name} cleanup failed`);
+        if (failureKind === "sync") throw error;
+        return Promise.reject(error);
+      };
+      server.scheduler = { stop: cleanup("scheduler") } as never;
+      server.actorRegistry = { disposeAll: cleanup("actors") } as never;
+      server.gateway = {
+        channelRegistry: { closeAll: cleanup("channels") },
+      } as never;
+      (server as any).backgroundTasks.add(
+        Promise.resolve().then(cleanup("index")),
+      );
+      server.dbService = {
+        mongo: { close: cleanup("mongo") },
+        lancedb: { close: cleanup("lance") },
+      } as never;
+
+      const rejection = server.stop().catch((error) => error);
+      const error = await rejection;
+
+      expect(calls).toEqual(
+        expect.arrayContaining([
+          "scheduler",
+          "actors",
+          "channels",
+          "index",
+          "mongo",
+          "lance",
+        ]),
+      );
+      expect(calls).toHaveLength(6);
+      expect(error).toBeInstanceOf(AggregateError);
+      expect((error as AggregateError).errors).toEqual([
+        expect.objectContaining({ message: `${failedName} cleanup failed` }),
+      ]);
+      await expect(server.stop()).rejects.toBe(error);
+      expect(calls).toHaveLength(6);
+    },
+  );
+
+  test("startup rollback preserves startup error as cause and flattens cleanup errors", async () => {
+    const startupError = new Error("startup original");
+    const schedulerError = new Error("scheduler cleanup");
+    const mongoError = new Error("mongo cleanup");
+    const fs = new MemFs();
+    vi.spyOn(Server.prototype, "initializeStorage").mockImplementation(
+      async function (this: Server) {
+        this.dbService = {
+          createIndices: vi.fn(async () => {}),
+          longTermMemoryDB: { ensureVectorIndex: vi.fn() },
+          mongo: { close: () => { throw mongoError; } },
+          lancedb: { close: vi.fn(async () => {}) },
+        } as never;
+      },
+    );
+    vi.spyOn(Server.prototype, "restoreDevelopmentDataIfNeeded").mockResolvedValue(false);
+    vi.spyOn(Server.prototype, "loadGlobalConfig").mockResolvedValue(true);
+    vi.spyOn(Server.prototype, "start").mockImplementation(async function (this: Server) {
+      this.scheduler = { stop: () => { throw schedulerError; } } as never;
+      throw startupError;
+    });
+
+    const error = await Server.create(fs, {
+      bootstrap: createBootstrapConfig({ mode: "test", mongoKind: "memory" }),
+    }).catch((reason) => reason);
+    expect(error).toBeInstanceOf(AggregateError);
+    expect(error.cause).toBe(startupError);
+    expect(error.errors).toEqual([schedulerError, mongoError]);
+  });
+
   test("does not restore default snapshot by default in dev", async () => {
     const fs = new MemFs();
     const bootstrap = createBootstrapConfig({
@@ -222,3 +412,13 @@ describe("Server", () => {
     }
   });
 });
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}

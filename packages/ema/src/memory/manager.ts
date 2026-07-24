@@ -11,6 +11,7 @@ import type {
 import type {
   ConversationEntity,
   ConversationMessageEntity,
+  LifeActivityEntity,
   ListShortTermMemoriesRequest,
 } from "../db";
 import { Logger } from "../shared/logger";
@@ -1196,6 +1197,41 @@ export class MemoryManager implements BufferStorage, ActorMemory {
    * @param actorId - The actor identifier to update.
    * @param item - The short-term memory item to write.
    */
+  /** Writes exactly one memory projection after a life activity is committed. */
+  async upsertLifeActivityMemory(
+    activity: LifeActivityEntity,
+    createdAt = Date.now(),
+  ): Promise<void> {
+    if (
+      activity.id === undefined ||
+      activity.status !== "completed" ||
+      !activity.result?.trim()
+    ) {
+      return;
+    }
+    const date = formatTimestamp("YYYY-MM-DD", createdAt);
+    const [existing] =
+      await this.server.dbService.shortTermMemoryDB.listShortTermMemories({
+        actorId: activity.actorId,
+        sourceType: "life_activity",
+        sourceId: activity.id,
+        limit: 1,
+      });
+    await this.server.dbService.shortTermMemoryDB.upsertShortTermMemory({
+      ...(existing?.id !== undefined ? { id: existing.id } : {}),
+      actorId: activity.actorId,
+      kind: "activity",
+      date,
+      dayDate: date,
+      memory: `${activity.title}：${activity.result.trim()}`,
+      sourceType: "life_activity",
+      sourceId: activity.id,
+      sourceStatus: "completed",
+      createdAt,
+      updatedAt: createdAt,
+    });
+  }
+
   async upsertShortTermMemory(
     actorId: number,
     item: ShortTermMemory,

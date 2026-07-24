@@ -86,6 +86,25 @@ export class ChannelRegistry {
     }
   }
 
+  /** Closes and forgets all actor-scoped runtime channels. */
+  async closeAll(): Promise<void> {
+    await Promise.allSettled(this.channelStartInFlight.values());
+    const actorIds = [...this.channels.keys()];
+    const results = await Promise.allSettled(
+      actorIds.map((actorId) => this.removeActorChannels(actorId)),
+    );
+    this.channelStartInFlight.clear();
+    const failures = results
+      .filter(
+        (result): result is PromiseRejectedResult =>
+          result.status === "rejected",
+      )
+      .map((result) => result.reason);
+    if (failures.length > 0) {
+      throw new AggregateError(failures, "Failed to close all channels.");
+    }
+  }
+
   async removeActorChannels(actorId: number): Promise<void> {
     const actorChannels = this.channels.get(actorId);
     if (!actorChannels) {

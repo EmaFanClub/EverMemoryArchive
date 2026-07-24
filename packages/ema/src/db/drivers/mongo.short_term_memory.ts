@@ -47,6 +47,12 @@ export class MongoShortTermMemoryDB implements ShortTermMemoryDB {
     if (req.kind) {
       filter.kind = req.kind;
     }
+    if (req.sourceType !== undefined) {
+      filter.sourceType = req.sourceType;
+    }
+    if (req.sourceId !== undefined) {
+      filter.sourceId = req.sourceId;
+    }
     if (req.ids !== undefined) {
       filter.id = { $in: req.ids };
     }
@@ -138,6 +144,16 @@ export class MongoShortTermMemoryDB implements ShortTermMemoryDB {
         unique: true,
         partialFilterExpression: {
           kind: { $in: ["day", "month", "year"] },
+        },
+      },
+    );
+    await collection.createIndex(
+      { actorId: 1, sourceType: 1, sourceId: 1 },
+      {
+        unique: true,
+        partialFilterExpression: {
+          sourceType: "life_activity",
+          sourceId: { $type: "number" },
         },
       },
     );

@@ -1,6 +1,7 @@
 import { AutoLLMClient, type UniEvent } from "@prismshadow/agenthub";
 
 import { GlobalConfig, type EmbeddingConfig } from "../config";
+import { ModelExecutionGuard } from "../llm/execution_guard";
 import { resolveEmbeddingModelConfig } from "./embedding_models";
 
 export interface EmbeddingVectorProbeResult {
@@ -34,24 +35,28 @@ export class EmbeddingClient {
     }
 
     const dimensions = dim ?? this.config.dimensions;
-    const events: UniEvent[] = [];
-    for await (const event of this.client.streamingResponse({
-      messages: [
-        {
-          role: "user",
-          content_items: [{ type: "text", text: embeddingContent }],
+    return await ModelExecutionGuard.global.execute(async (signal) => {
+      const events: UniEvent[] = [];
+      for await (const event of this.client.streamingResponse({
+        messages: [
+          {
+            role: "user",
+            content_items: [{ type: "text", text: embeddingContent }],
+          },
+        ],
+        signal,
+        config: {
+          embedding_config:
+            dimensions !== undefined ? { dimensions } : undefined,
         },
-      ],
-      config: {
-        embedding_config: dimensions !== undefined ? { dimensions } : undefined,
-      },
-    })) {
-      events.push(event);
-    }
+      })) {
+        events.push(event);
+      }
 
-    return events
-      .flatMap((event) => event.content_items)
-      .find((item) => item.type === "embedding")?.embedding;
+      return events
+        .flatMap((event) => event.content_items)
+        .find((item) => item.type === "embedding")?.embedding;
+    });
   }
 
   async probe(

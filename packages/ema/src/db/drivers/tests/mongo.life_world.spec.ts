@@ -163,6 +163,218 @@ describe("MongoLifeWorldDB", () => {
     expect((await db.getLifeActivity(id))?.status).toBe("running");
   });
 
+  test("honors retry time and lease ownership when requeueing and completing", async () => {
+    await db.upsertActorLifeState(state());
+    const id = await db.upsertLifeActivity(activity({ nextAttemptAt: 200 }));
+
+    expect(
+      await db.claimLifeActivity({
+        id,
+        executionKey: "attempt:1",
+        transitionedAt: 199,
+      }),
+    ).toBeNull();
+    const running = await db.claimLifeActivity({
+      id,
+      executionKey: "attempt:1",
+      transitionedAt: 200,
+      leaseDurationMs: 100,
+    });
+    expect(running).toMatchObject({
+      attemptCount: 1,
+      lastAttemptAt: 200,
+      leaseExpiresAt: 300,
+    });
+    expect(
+      await db.requeueLifeActivity({
+        id,
+        executionKey: "other",
+        retryAt: 400,
+        transitionedAt: 250,
+      }),
+    ).toBeNull();
+    expect(
+      await db.completeLifeActivity({
+        id,
+        executionKey: "attempt:1",
+        transitionedAt: 300,
+      }),
+    ).toBeNull();
+    expect(
+      await db.requeueLifeActivity({
+        id,
+        executionKey: "attempt:1",
+        retryAt: 400,
+        transitionedAt: 301,
+        progress: "partly read",
+      }),
+    ).toMatchObject({ status: "planned", nextAttemptAt: 400 });
+  });
+
+  test("rejects stale owner completion and requeue after lease recovery and reclaim", async () => {
+    const id = await db.upsertLifeActivity(activity());
+    const a = await db.claimLifeActivity({
+      id,
+      executionKey: "A",
+      transitionedAt: 100,
+      leaseDurationMs: 10,
+    });
+    expect(a?.executionKey).toBe("A");
+    await db.requeueLifeActivity({
+      id,
+      executionKey: "A",
+      retryAt: 111,
+      transitionedAt: 111,
+    });
+    const b = await db.claimLifeActivity({
+      id,
+      executionKey: "B",
+      transitionedAt: 111,
+      leaseDurationMs: 100,
+    });
+    expect(b?.executionKey).toBe("B");
+    await expect(
+      db.completeLifeActivity({ id, executionKey: "A", transitionedAt: 112 }),
+    ).resolves.toBeNull();
+    await expect(
+      db.requeueLifeActivity({
+        id,
+        executionKey: "A",
+        retryAt: 200,
+        transitionedAt: 112,
+      }),
+    ).resolves.toBeNull();
+    expect(
+      await db.completeLifeActivity({
+        id,
+        executionKey: "B",
+        transitionedAt: 113,
+      }),
+    ).toMatchObject({ status: "completed" });
+  });
+
+  test("clears current activity conditionally and claims effects once", async () => {
+    await db.upsertActorLifeState(state({ currentActivityId: 999 }));
+    const id = await db.upsertLifeActivity(
+      activity({
+        status: "running",
+        executionKey: "attempt:1",
+        leaseExpiresAt: 500,
+      }),
+    );
+
+    expect(
+      await db.completeLifeActivity({
+        id,
+        executionKey: "attempt:1",
+        transitionedAt: 300,
+        patch: { result: "done" },
+      }),
+    ).toMatchObject({ status: "completed" });
+    expect((await db.getActorLifeState(1))?.currentActivityId).toBe(999);
+    expect(await db.claimLifeActivityEffect(id, "interestAppliedAt", 301)).toBe(
+      true,
+    );
+    expect(await db.claimLifeActivityEffect(id, "interestAppliedAt", 302)).toBe(
+      false,
+    );
+  });
+
+  test("applies interest and visit completion effects once by activity natural key", async () => {
+    const interestId = await db.upsertActorInterest({
+      actorId: 1,
+      topic: "reading",
+      affinity: 0.5,
+      competence: 0.1,
+      curiosity: 0.5,
+      novelty: 0.5,
+      fatigue: 0,
+      status: "active",
+      totalEngagements: 0,
+      discoveries: [],
+      relatedMemoryIds: [],
+    });
+    expect(await db.applyLifeActivityToInterest(interestId, 77, 100)).toBe(
+      true,
+    );
+    expect(await db.applyLifeActivityToInterest(interestId, 77, 200)).toBe(
+      false,
+    );
+    expect(await db.getActorInterest(interestId)).toMatchObject({
+      totalEngagements: 1,
+      appliedActivityIds: [77],
+    });
+
+    const placeId = await db.upsertWorldPlace(place({ status: "located" }));
+    expect(
+      await db.applyExplorationVisit(placeId, 77, "visited", 100),
+    ).toMatchObject({ visitCount: 1, visitedActivityIds: [77] });
+    expect(
+      await db.applyExplorationVisit(placeId, 77, "visited", 200),
+    ).toMatchObject({ visitCount: 1, lastVisitedAt: 100 });
+  });
+
+  test("queries only incomplete completion projections beyond an applied first page", async () => {
+    for (let id = 1; id <= 120; id += 1) {
+      await db.upsertLifeActivity(
+        activity({
+          id,
+          status: "completed",
+          completedAt: id,
+          ...(id <= 20 ? { effectsAppliedAt: id } : {}),
+        }),
+      );
+    }
+
+    const first = await db.listLifeActivitiesNeedingEffects(1, 20);
+    expect(first.map((item) => item.id)).toEqual(
+      Array.from({ length: 20 }, (_, index) => index + 21),
+    );
+    for (const item of first)
+      await db.markLifeActivityEffectsApplied(item.id!, 1_000);
+    expect((await db.listLifeActivitiesNeedingEffects(1, 20))[0]?.id).toBe(41);
+  });
+
+  test("atomically fences state projection by completedAt, activity id and version", async () => {
+    await db.upsertActorLifeState(state());
+    const newer = activity({
+      id: 20,
+      status: "completed",
+      completedAt: 300,
+      locationId: "new-place",
+      moodAfter: { ...mood, valence: 0.9 },
+      effectsVersion: 1,
+    });
+    const old = activity({
+      id: 10,
+      status: "completed",
+      completedAt: 200,
+      locationId: "old-place",
+      moodAfter: { ...mood, valence: -0.9 },
+      effectsVersion: 99,
+    });
+    expect(await db.applyLifeActivityState(newer, 400)).toBe(true);
+    expect(await db.applyLifeActivityState(old, 401)).toBe(false);
+    expect(await db.getActorLifeState(1)).toMatchObject({
+      currentLocationId: "new-place",
+      stateProjectionCompletedAt: 300,
+      stateProjectionActivityId: 20,
+      stateProjectionVersion: 1,
+      mood: { valence: 0.9 },
+    });
+
+    expect(
+      await db.applyLifeActivityState(
+        { ...newer, locationId: "new-version-place", effectsVersion: 2 },
+        402,
+      ),
+    ).toBe(true);
+    expect(await db.getActorLifeState(1)).toMatchObject({
+      currentLocationId: "new-version-place",
+      stateProjectionVersion: 2,
+    });
+  });
+
   test("deletes all life-world data for only the requested actor", async () => {
     await db.upsertActorLifeState(state());
     await db.upsertActorLifeState(state({ actorId: 2 }));

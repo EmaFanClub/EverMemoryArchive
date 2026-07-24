@@ -1,4 +1,5 @@
 import { GlobalConfig, type BootstrapConfig } from "./config/index";
+import { ModelExecutionGuard } from "./llm";
 import { DBService, getLanceDbDirectory } from "./db";
 import type { Fs } from "./shared/fs";
 import { RealFs } from "./shared/fs";
@@ -93,6 +94,8 @@ export class Server {
   conversationContinuityService!: ConversationContinuityService;
 
   private runtimeStarted = false;
+  private stopPromise: Promise<void> | null = null;
+  private readonly backgroundTasks = new Set<Promise<unknown>>();
 
   /**
    * Creates an uninitialized server container.
@@ -135,29 +138,46 @@ export class Server {
     server.bus = new EmaBus();
     server.controller = new EmaController(server);
 
-    await server.initializeStorage();
-    await server.restoreDevelopmentDataIfNeeded();
-    await server.dbService.createIndices();
-    server.lifeService = new LifeService(server);
-    server.worldExpansionService = new WorldExpansionService(server);
-    server.characterService = new CharacterService(server);
-    server.relationshipService = new RelationshipService(server);
-    server.conversationContinuityService = new ConversationContinuityService(
-      server,
-    );
-    server.logger.info("Database indices created");
-
-    const hasGlobalConfig = await server.loadGlobalConfig();
-
-    if ((options.start ?? true) && hasGlobalConfig) {
-      await server.start();
-    } else if (options.start ?? true) {
-      server.logger.warn(
-        "Global config missing, runtime not started until setup completes",
+    try {
+      await server.initializeStorage();
+      await server.restoreDevelopmentDataIfNeeded();
+      await server.dbService.createIndices();
+      server.lifeService = new LifeService(server);
+      server.worldExpansionService = new WorldExpansionService(server);
+      server.characterService = new CharacterService(server);
+      server.relationshipService = new RelationshipService(server);
+      server.conversationContinuityService = new ConversationContinuityService(
+        server,
       );
-    }
+      server.logger.info("Database indices created");
 
-    return server;
+      const hasGlobalConfig = await server.loadGlobalConfig();
+
+      if ((options.start ?? true) && hasGlobalConfig) {
+        await server.start();
+      } else if (options.start ?? true) {
+        server.logger.warn(
+          "Global config missing, runtime not started until setup completes",
+        );
+      }
+
+      return server;
+    } catch (startupError) {
+      try {
+        await server.stop();
+      } catch (cleanupError) {
+        const cleanupErrors =
+          cleanupError instanceof AggregateError
+            ? [...cleanupError.errors]
+            : [cleanupError];
+        throw new AggregateError(
+          cleanupErrors,
+          "Server startup failed and rollback encountered errors.",
+          { cause: startupError },
+        );
+      }
+      throw startupError;
+    }
   }
 
   /** Connects database resources and prepares the storage service. */
@@ -229,6 +249,14 @@ export class Server {
     const record = await this.dbService.globalConfigDB.getGlobalConfig();
     if (record) {
       GlobalConfig.applyRecord(record);
+      const admission = this.dbService.globalConfigDB.modelExecutionAdmission;
+      if (!admission) {
+        throw new Error(
+          "Database does not support atomic model execution admission.",
+        );
+      }
+      await admission.initializeModelExecution(GlobalConfig.modelExecution);
+      ModelExecutionGuard.global.configure(admission);
       this.logger.info("Global config loaded from database");
       this.logger.info("WebUI access token configured", {
         token: GlobalConfig.accessToken ?? "",
@@ -260,9 +288,10 @@ export class Server {
     await this.actorRegistry.restoreAll();
     this.logger.info("Actors restored");
 
+    await this.actorRegistry.awaitBootInitAll();
+    this.logger.info("Actor boot reconciliation completed");
     await this.scheduler.start(createJobHandlers(this));
     this.logger.info("Scheduler started");
-    this.actorRegistry.startBootInitAll();
     this.runtimeStarted = true;
     this.logger.info("Server ready");
   }
@@ -274,7 +303,7 @@ export class Server {
       provider: resolved.provider,
       model: config.model,
     });
-    void this.dbService.longTermMemoryDB
+    const task = this.dbService.longTermMemoryDB
       .ensureVectorIndex(config)
       .then((status) => {
         if (status.state === "ready") {
@@ -293,18 +322,54 @@ export class Server {
           error,
         );
       });
+    this.trackBackgroundTask(task);
+  }
+
+  private trackBackgroundTask(task: Promise<unknown>): void {
+    this.backgroundTasks.add(task);
+    void task.finally(() => {
+      this.backgroundTasks.delete(task);
+    });
   }
 
   /** Stops runtime and database resources owned by this server. */
   async stop(): Promise<void> {
-    if (this.scheduler) {
-      await this.scheduler.stop();
+    if (!this.stopPromise) {
+      this.stopPromise = this.stopOwnedResources().finally(() => {
+        this.runtimeStarted = false;
+      });
     }
+    return await this.stopPromise;
+  }
+
+  private async stopOwnedResources(): Promise<void> {
+    const cleanupTasks: Array<() => unknown | Promise<unknown>> = [];
+    if (this.scheduler) cleanupTasks.push(() => this.scheduler.stop());
+    if (this.actorRegistry)
+      cleanupTasks.push(() => this.actorRegistry.disposeAll());
+    if (this.gateway)
+      cleanupTasks.push(() => this.gateway.channelRegistry.closeAll());
+    // Treat outstanding vector-index initialization as an owned lifecycle item.
+    cleanupTasks.push(() => Promise.all([...this.backgroundTasks]));
     if (this.dbService) {
-      await this.dbService.mongo.close();
-      await this.dbService.lancedb.close();
+      cleanupTasks.push(() => this.dbService.mongo.close());
+      cleanupTasks.push(() => this.dbService.lancedb.close());
     }
-    this.runtimeStarted = false;
+
+    // Promise.resolve().then(thunk) isolates synchronous throws while still
+    // invoking every cleanup item before awaiting the aggregate result.
+    const results = await Promise.allSettled(
+      cleanupTasks.map((cleanup) => Promise.resolve().then(cleanup)),
+    );
+    const failures = results
+      .filter(
+        (result): result is PromiseRejectedResult =>
+          result.status === "rejected",
+      )
+      .map((result) => result.reason);
+    if (failures.length > 0) {
+      throw new AggregateError(failures, "Failed to stop all server resources.");
+    }
   }
 
   /**

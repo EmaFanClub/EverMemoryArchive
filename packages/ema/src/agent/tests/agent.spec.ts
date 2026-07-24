@@ -4,6 +4,7 @@ import { Agent, checkCompleteMessages } from "../agent";
 import type { LLMClient } from "../../llm";
 import type { Message } from "../../llm/schema";
 import { KeepSilenceTool } from "../../tools/keep_silence_tool";
+import { LifeActivityResultTool } from "../../tools/life_activity_result_tool";
 
 describe("Agent helpers", () => {
   test("checkCompleteMessages returns true for final text response", () => {
@@ -222,6 +223,54 @@ describe("Agent helpers", () => {
       ),
     ).toBe(false);
     expect(checkCompleteMessages(messages)).toBe(true);
+  });
+
+  test("finishes with the submitted structured life activity result", async () => {
+    const generate = vi.fn().mockResolvedValueOnce({
+      role: "model",
+      contents: [
+        {
+          type: "tool_call",
+          toolCallId: "call-activity-result",
+          name: "submit_life_activity_result",
+          arguments: {
+            outcome: "completed",
+            result: "按成功标准完成阅读并形成观点",
+            evidence: [
+              {
+                type: "observation",
+                summary: "全文各章节均已读取并记录观点",
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const llm = {
+      setRetryCallback: vi.fn(),
+      generate,
+    } as unknown as LLMClient;
+    const agent = new Agent(llm);
+    const finished = new Promise<Parameters<typeof agent.events.emit>[1]>(
+      (resolve) => agent.events.once("runFinished", resolve),
+    );
+
+    await agent.runWithState({
+      systemPrompt: "system prompt",
+      messages: [{ role: "user", contents: [{ type: "text", text: "read" }] }],
+      tools: [new LifeActivityResultTool()],
+      toolContext: { data: { lifeActivityId: 7 } },
+    });
+
+    await expect(finished).resolves.toMatchObject({
+      ok: true,
+      msg: "life_activity_result",
+      lifeActivityAttemptResult: {
+        outcome: "completed",
+        result: "按成功标准完成阅读并形成观点",
+      },
+    });
+    expect(generate).toHaveBeenCalledTimes(1);
   });
 
   test("passes keep_silence group stop-following requests through the event", async () => {

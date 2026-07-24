@@ -1,5 +1,5 @@
 import type { Server } from "../server";
-import { Actor } from "./actor";
+import { Actor, BOOT_PROJECTION_BUDGET } from "./actor";
 
 /**
  * Manages runtime actor instances for one server.
@@ -83,6 +83,26 @@ export class ActorRegistry {
     );
   }
 
+  /** Disposes every actor runtime, including actors still being restored. */
+  async disposeAll(): Promise<void> {
+    await Promise.allSettled(this.actorInFlight.values());
+    const actors = [...this.actors.values()];
+    this.actorInFlight.clear();
+    this.actors.clear();
+    const results = await Promise.allSettled(
+      actors.map((actor) => actor.dispose()),
+    );
+    const failures = results
+      .filter(
+        (result): result is PromiseRejectedResult =>
+          result.status === "rejected",
+      )
+      .map((result) => result.reason);
+    if (failures.length > 0) {
+      throw new AggregateError(failures, "Failed to dispose all actors.");
+    }
+  }
+
   /**
    * Unloads one actor runtime from memory.
    * @param actorId - The actor identifier.
@@ -107,5 +127,18 @@ export class ActorRegistry {
     for (const actor of this.actors.values()) {
       actor.startBootInit();
     }
+  }
+
+  /** Completes actor boot reconciliation before scheduled work is dispatched. */
+  async awaitBootInitAll(): Promise<void> {
+    await Promise.all(
+      [...this.actors.entries()]
+        .sort(([left], [right]) => left - right)
+        .map(([, actor]) => actor.startBootInit()),
+    );
+    await this.server.scheduler?.drainStartupProjectionCandidates?.(
+      `boot:${new Date().toISOString().slice(0, 10)}`,
+      BOOT_PROJECTION_BUDGET,
+    );
   }
 }

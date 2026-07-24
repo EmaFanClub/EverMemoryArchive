@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
 import { ThinkingLevel } from "../llm/base";
+import type { ModelExecutionConfig } from "../llm/execution_guard";
 import type { Fs } from "../shared/fs";
 import { RealFs } from "../shared/fs";
 import {
@@ -125,6 +126,7 @@ const GlobalConfigRecordSchema = z
       .optional(),
     accessToken: z.string().optional(),
     defaultLlm: RuntimeOrLegacyLLMSchema,
+    modelExecution: z.unknown().optional(),
     defaultEmbedding: RuntimeEmbeddingSchema,
     defaultWebSearch: z.unknown().optional(),
     defaultChannel: z.unknown().optional(),
@@ -167,6 +169,10 @@ export class GlobalConfig {
     this.record = parseGlobalConfigRecord(record);
   }
 
+  static updateModelExecution(config: ModelExecutionConfig): void {
+    this.updateRecord({ modelExecution: cloneConfig(config) });
+  }
+
   static updateDefaultLlm(config: LLMConfig): void {
     this.updateRecord({ defaultLlm: cloneConfig(config) });
   }
@@ -197,6 +203,10 @@ export class GlobalConfig {
 
   static get accessToken(): string | undefined {
     return this.loadedRecord.accessToken;
+  }
+
+  static get modelExecution(): ModelExecutionConfig {
+    return cloneConfig(this.loadedRecord.modelExecution ?? {});
   }
 
   static get defaultLlm(): LLMConfig {
@@ -405,6 +415,7 @@ function normalizeGlobalConfigRecord(config: {
   };
   accessToken?: string;
   defaultLlm: LLMConfig;
+  modelExecution?: unknown;
   defaultEmbedding: EmbeddingConfig;
   createdAt?: number;
   updatedAt?: number;
@@ -419,6 +430,9 @@ function normalizeGlobalConfigRecord(config: {
     version: 1,
     ...(accessToken ? { accessToken } : {}),
     defaultLlm: config.defaultLlm,
+    ...(isModelExecutionConfig(config.modelExecution)
+      ? { modelExecution: config.modelExecution }
+      : {}),
     defaultEmbedding: config.defaultEmbedding,
     ...(config.createdAt !== undefined ? { createdAt: config.createdAt } : {}),
     ...(config.updatedAt !== undefined ? { updatedAt: config.updatedAt } : {}),
@@ -551,4 +565,8 @@ function stripEnvQuotes(value: string): string {
     return value.slice(1, -1);
   }
   return value;
+}
+
+function isModelExecutionConfig(value: unknown): value is ModelExecutionConfig {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

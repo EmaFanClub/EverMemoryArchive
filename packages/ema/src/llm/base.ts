@@ -4,6 +4,7 @@ import type {
 } from "@prismshadow/agenthub";
 
 import type { Message, ModelMessage, ToolDefinition } from "./schema";
+import { ModelExecutionGuard } from "./execution_guard";
 import { RetryConfig, wrapWithRetry } from "./retry";
 
 export type ThinkingLevel = AgentHubThinkingLevel;
@@ -169,7 +170,11 @@ export abstract class LLMClientBase<
       ? this.adaptToolsToSDK(options.tools)
       : undefined;
     const request = wrapWithRetry(
-      this.makeSDKRequest.bind(this),
+      (options) =>
+        ModelExecutionGuard.global.execute(
+          (signal) => this.makeSDKRequest({ ...options, signal }),
+          options.signal,
+        ),
       this.retryConfig,
       this.retryCallback,
     );

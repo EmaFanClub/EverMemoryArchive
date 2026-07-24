@@ -44,6 +44,16 @@ export default class WorldExplorationSkill extends Skill {
       };
     if (!context?.server || !context.actorId)
       return { success: false, content: "Missing actor/server context." };
+    if (
+      typeof context.data?.lifeActivityId === "number" &&
+      parsed.data.action !== "list"
+    ) {
+      return {
+        success: false,
+        content:
+          "A running life activity may inspect places, but cannot propose, locate, or schedule another exploration activity.",
+      };
+    }
     try {
       const { server, actorId } = context;
       if (parsed.data.action === "list") {

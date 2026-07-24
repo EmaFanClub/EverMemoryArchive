@@ -1,4 +1,5 @@
 import type { InputContent } from "../llm/schema";
+import type { ModelExecutionAdmissionStore } from "../llm/execution_guard";
 import type { MessageReplyRef } from "../channel";
 import type {
   ChannelConfig,
@@ -70,6 +71,8 @@ export type GlobalConfigEntity = GlobalConfigRecord;
 
 /** Interface for global configuration persistence. */
 export interface GlobalConfigDB {
+  /** Optional atomic cross-process admission capability. Older adapters remain valid. */
+  readonly modelExecutionAdmission?: ModelExecutionAdmissionStore;
   /**
    * Gets the singleton global configuration.
    * @returns Promise resolving to the config or null when setup is incomplete.
@@ -964,6 +967,10 @@ export interface ShortTermMemoryEntity extends Entity {
    * The memory text.
    */
   memory: string;
+  /** Optional durable source identity for idempotent system projections. */
+  sourceType?: "life_activity";
+  sourceId?: number;
+  sourceStatus?: LifeActivityStatus;
   /**
    * The date and time the short-term memory was last updated.
    */
@@ -1020,6 +1027,9 @@ export interface ListShortTermMemoriesRequest {
    * The kind of short-term memory to filter by.
    */
   kind?: ShortTermMemoryEntity["kind"];
+  /** Durable projection source filters. */
+  sourceType?: ShortTermMemoryEntity["sourceType"];
+  sourceId?: number;
   /**
    * Exact identifier filters.
    */
@@ -1350,6 +1360,10 @@ export interface ActorLifeStateEntity extends Entity {
   mood: MoodState;
   /** Most recently completed activity IDs, oldest first (at most ten). */
   recentCompletedActivityIds: number[];
+  /** Durable fencing tuple for the latest completed-activity state projection. */
+  stateProjectionCompletedAt?: DbDate;
+  stateProjectionActivityId?: number;
+  stateProjectionVersion?: number;
   updatedAt?: DbDate;
 }
 
@@ -1373,6 +1387,20 @@ export interface LifeActivityEntity extends Entity {
   cancelledAt?: DbDate;
   motivation: string;
   expectedOutcome?: string;
+  /** Partial, explicitly non-terminal progress from an execution attempt. */
+  progress?: string;
+  /** Earliest time at which a planned activity may be claimed again. */
+  nextAttemptAt?: DbDate;
+  attemptCount?: number;
+  lastAttemptAt?: DbDate;
+  lastBlockReason?: string;
+  lastError?: string;
+  /** Stops automatic execution after bounded retries while preserving recoverability. */
+  autoRetryDisabled?: boolean;
+  needsAttentionAt?: DbDate;
+  /** Stable identity of the executor generation currently holding the lease. */
+  executionKey?: string;
+  leaseExpiresAt?: DbDate;
   result?: string;
   moodBefore?: MoodState;
   moodAfter?: MoodState;
@@ -1381,8 +1409,24 @@ export interface LifeActivityEntity extends Entity {
   experienceSource: ExperienceSource;
   /** Stable scheduler/executor key used to make activity creation idempotent. */
   idempotencyKey?: string;
+  /** Per-projection completion ledger for restart reconciliation. */
+  effects?: LifeActivityEffects;
+  /** Set after every currently supported completion projection is recorded. */
+  effectsAppliedAt?: DbDate;
+  /** Projection schema version used to fence compatible state replays. */
+  effectsVersion?: number;
   updatedAt?: DbDate;
 }
+
+export interface LifeActivityEffects {
+  stateAppliedAt?: DbDate;
+  interestAppliedAt?: DbDate;
+  visitAppliedAt?: DbDate;
+  shareAppliedAt?: DbDate;
+  memoryAppliedAt?: DbDate;
+}
+
+export type LifeActivityEffect = keyof LifeActivityEffects;
 
 export interface ListLifeActivitiesRequest {
   actorId?: number;
@@ -1391,6 +1435,10 @@ export interface ListLifeActivitiesRequest {
   plannedAfter?: DbDate;
   limit?: number;
   sort?: "asc" | "desc";
+  /** Filter completion records by whether all effects have been projected. */
+  effectsApplied?: boolean;
+  /** Stable completedAt/id cursor (exclusive), used with completed status. */
+  completedAfter?: { completedAt: DbDate; id: number };
 }
 
 /** Fields that may be recorded while atomically changing activity status. */
@@ -1398,11 +1446,23 @@ export type LifeActivityTransitionPatch = Partial<
   Pick<
     LifeActivityEntity,
     | "locationId"
+    | "progress"
+    | "nextAttemptAt"
+    | "attemptCount"
+    | "lastAttemptAt"
+    | "lastBlockReason"
+    | "lastError"
+    | "autoRetryDisabled"
+    | "needsAttentionAt"
+    | "executionKey"
+    | "leaseExpiresAt"
     | "result"
     | "moodBefore"
     | "moodAfter"
     | "relatedInterestIds"
     | "relatedMemoryIds"
+    | "effects"
+    | "effectsAppliedAt"
   >
 >;
 
@@ -1412,6 +1472,34 @@ export interface LifeActivityTransitionRequest {
   to: LifeActivityStatus;
   patch?: LifeActivityTransitionPatch;
   transitionedAt?: DbDate;
+}
+
+export interface ClaimLifeActivityRequest {
+  id: number;
+  executionKey?: string;
+  transitionedAt?: DbDate;
+  leaseDurationMs?: number;
+  patch?: LifeActivityTransitionPatch;
+}
+
+export interface RequeueLifeActivityRequest {
+  id: number;
+  /** Omit only when recovering a legacy running record without a lease key. */
+  executionKey?: string;
+  retryAt: DbDate;
+  transitionedAt?: DbDate;
+  progress?: string;
+  blockReason?: string;
+  error?: string;
+  autoRetryDisabled?: boolean;
+  needsAttentionAt?: DbDate;
+}
+
+export interface CompleteLifeActivityRequest {
+  id: number;
+  executionKey: string;
+  transitionedAt?: DbDate;
+  patch?: LifeActivityTransitionPatch;
 }
 
 export type ActorInterestStatus = "curious" | "active" | "resting" | "dormant";
@@ -1438,6 +1526,8 @@ export interface ActorInterestEntity extends Entity {
   totalEngagements: number;
   discoveries: InterestDiscovery[];
   relatedMemoryIds: number[];
+  /** Completion activity natural keys already applied to counters. */
+  appliedActivityIds?: number[];
   updatedAt?: DbDate;
 }
 
@@ -1537,6 +1627,11 @@ export interface WorldPlaceEntity extends Entity {
   firstLocatedAt?: DbDate;
   lastVisitedAt?: DbDate;
   visitCount: number;
+  /** Exploration activity natural keys already counted as visits. */
+  visitedActivityIds?: number[];
+  /** Durable exploration generation; cancellation remains a tombstone until explicit reopen. */
+  explorationGeneration?: number;
+  explorationReopenedAt?: DbDate;
   updatedAt?: DbDate;
 }
 
@@ -1626,14 +1721,56 @@ export interface LifeWorldDB {
   listLifeActivities(
     req: ListLifeActivitiesRequest,
   ): Promise<LifeActivityEntity[]>;
+  /** Optional direct completion-recovery query; older adapters may omit it. */
+  listLifeActivitiesNeedingEffects?(
+    actorId: number,
+    limit: number,
+  ): Promise<LifeActivityEntity[]>;
   upsertLifeActivity(entity: LifeActivityEntity): Promise<number>;
   transitionLifeActivity(
     req: LifeActivityTransitionRequest,
   ): Promise<LifeActivityEntity | null>;
   /** Atomically claims a planned activity; returns null when another executor won. */
   claimLifeActivity(
-    req: Omit<LifeActivityTransitionRequest, "from" | "to">,
+    req: ClaimLifeActivityRequest,
   ): Promise<LifeActivityEntity | null>;
+  /** Lease-aware running -> planned retry transition. */
+  requeueLifeActivity?(
+    req: RequeueLifeActivityRequest,
+  ): Promise<LifeActivityEntity | null>;
+  /** Lease-aware, idempotent running -> completed transition. */
+  completeLifeActivity?(
+    req: CompleteLifeActivityRequest,
+  ): Promise<LifeActivityEntity | null>;
+  /** Claims a completion projection once; false means it was already claimed. */
+  claimLifeActivityEffect?(
+    id: number,
+    effect: LifeActivityEffect,
+    appliedAt?: DbDate,
+  ): Promise<boolean>;
+  markLifeActivityEffectsApplied?(
+    id: number,
+    appliedAt?: DbDate,
+  ): Promise<boolean>;
+  /** Atomically applies an activity once to one interest counter. */
+  applyLifeActivityToInterest?(
+    interestId: number,
+    activityId: number,
+    appliedAt?: DbDate,
+  ): Promise<boolean>;
+  /** Atomically counts one exploration activity once for a place. */
+  applyExplorationVisit?(
+    placeId: number,
+    activityId: number,
+    status: WorldPlaceStatus,
+    appliedAt?: DbDate,
+  ): Promise<WorldPlaceEntity | null>;
+
+  /** Atomically applies a completion to actor state only when its fence is newer. */
+  applyLifeActivityState?(
+    activity: LifeActivityEntity,
+    appliedAt?: DbDate,
+  ): Promise<boolean>;
 
   getWorldPlace(id: number): Promise<WorldPlaceEntity | null>;
   listWorldPlaces(req: ListWorldPlacesRequest): Promise<WorldPlaceEntity[]>;

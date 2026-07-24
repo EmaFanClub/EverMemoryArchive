@@ -16,7 +16,10 @@ function fixture() {
       const found = [...places.values()].find(
         (x) => x.actorId === entity.actorId && x.placeKey === entity.placeKey,
       );
-      if (found) return found.id;
+      if (found) {
+        Object.assign(found, structuredClone(entity));
+        return found.id;
+      }
       entity.id ??= next++;
       places.set(entity.id, structuredClone(entity));
       return entity.id;
@@ -33,6 +36,20 @@ function fixture() {
         if (to === "visited" || to === "familiar") {
           place.visitCount += 1;
           place.lastVisitedAt = transitionedAt;
+        }
+        return structuredClone(place);
+      },
+    ),
+    applyExplorationVisit: vi.fn(
+      async (id: number, activityId: number, status: string, at: number) => {
+        const place = places.get(id);
+        if (!place) return null;
+        place.visitedActivityIds ??= [];
+        if (!place.visitedActivityIds.includes(activityId)) {
+          place.visitedActivityIds.push(activityId);
+          place.visitCount += 1;
+          place.status = status;
+          place.lastVisitedAt = at;
         }
         return structuredClone(place);
       },
@@ -68,6 +85,11 @@ function fixture() {
     }),
     getLifeActivity: vi.fn(async (id: number) =>
       structuredClone(activities.get(id) ?? null),
+    ),
+    listLifeActivities: vi.fn(async ({ actorId }: any) =>
+      [...activities.values()]
+        .filter((x) => x.actorId === actorId)
+        .map((x) => structuredClone(x)),
     ),
   };
   const scheduleItems: any[] = [];
@@ -110,7 +132,8 @@ function fixture() {
 
 describe("WorldExpansionService", () => {
   test("deduplicates rumors, then requires locating before exploration", async () => {
-    const { service, places, discoveries, scheduleItems } = fixture();
+    const { service, places, discoveries, activities, scheduleItems } =
+      fixture();
     const first = await service.discoverPlace({
       actorId: 1,
       name: "旧书店",
@@ -144,6 +167,54 @@ describe("WorldExpansionService", () => {
     });
     await service.planExploration(1, first.id!, 400);
     expect(scheduleItems).toHaveLength(1);
+
+    activities.get(activity.id!)!.status = "cancelled";
+    const cancelledActivity = await service.planExploration(
+      1,
+      first.id!,
+      500 + 3 * 86_400_000,
+    );
+    expect(cancelledActivity).toMatchObject({
+      id: activity.id,
+      status: "cancelled",
+    });
+    expect(scheduleItems).toHaveLength(1);
+    expect([...activities.values()]).toHaveLength(1);
+
+    const reopened = await service.reopenExploration(
+      1,
+      first.id!,
+      500 + 4 * 86_400_000,
+    );
+    expect(reopened.id).not.toBe(activity.id);
+    expect(reopened.idempotencyKey).toContain("generation:2");
+    expect(scheduleItems).toHaveLength(2);
+  });
+
+  test("resolves located places with the canonical exploration activity type", async () => {
+    const { service } = fixture();
+    const place = await service.discoverPlace({
+      actorId: 1,
+      name: "不打烊的灯塔广场",
+      source: "conversation",
+      availableActivityTypes: ["探索", "散步", "观察"],
+      anchorLocationId: "nearby-street",
+      at: 100,
+    });
+    await service.locatePlace(1, place.id!, 200);
+
+    const location = await service.resolveLocation(
+      1,
+      `world-place-${place.id}`,
+    );
+
+    expect(location?.availableActivityTypes).toEqual([
+      "explore",
+      "探索",
+      "散步",
+      "观察",
+    ]);
+    expect(location?.reachableLocationIds).toContain("nearby-street");
   });
 
   test("promotes completed exploration visits gradually to familiar", async () => {

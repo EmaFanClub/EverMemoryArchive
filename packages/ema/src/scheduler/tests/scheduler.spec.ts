@@ -38,6 +38,20 @@ describe("AgendaScheduler", () => {
     await mongo.close();
   });
 
+  test("closes its compatibility client when initialized but never started", async () => {
+    const mongoClose = vi.spyOn(mongo, "close");
+    const initializedOnly = await AgendaScheduler.create(mongo);
+    const ownedClient = (initializedOnly as any).agendaClient;
+    const ownedClose = vi.spyOn(ownedClient, "close");
+
+    await Promise.all([initializedOnly.stop(), initializedOnly.stop()]);
+    await initializedOnly.stop();
+
+    expect(ownedClose).toHaveBeenCalledTimes(1);
+    expect(mongoClose).not.toHaveBeenCalled();
+    await mongo.getDb().command({ ping: 1 });
+  });
+
   test("schedules job before start", async () => {
     const jobId = await scheduler.schedule({
       name: "test",
@@ -431,6 +445,148 @@ describe("AgendaScheduler", () => {
     expect(foregroundHandler).not.toHaveBeenCalled();
   });
 
+  test("deduplicates one-shot jobs when unique matches", async () => {
+    const spec = {
+      name: "actor_background" as const,
+      runAt: Date.now() + 3_000,
+      data: {
+        actorId: 1,
+        task: "activity" as const,
+        prompt: "structured",
+        addition: {
+          kind: "life_activity",
+          lifeActivityId: 7,
+          jobKey: "life-activity:7:generation:1",
+        },
+      },
+      unique: {
+        name: "actor_background",
+        "data.addition.jobKey": "life-activity:7:generation:1",
+      },
+    };
+    await scheduler.schedule(spec);
+    await scheduler.schedule(spec);
+    expect(
+      await mongo.getDb().collection(scheduler.collectionName).countDocuments({
+        "data.addition.jobKey": "life-activity:7:generation:1",
+      }),
+    ).toBe(1);
+  });
+
+  test("replays overdue structured life activity projections on start", async () => {
+    const handler = vi.fn(async () => {});
+    await mongo.getDb().collection("life_activities").insertOne({
+      id: 7,
+      actorId: 1,
+      status: "planned",
+    });
+    const jobId = await scheduler.schedule({
+      name: "actor_background",
+      runAt: Date.now() - 5_000,
+      data: {
+        actorId: 1,
+        task: "activity",
+        prompt: "structured",
+        addition: { kind: "life_activity", lifeActivityId: 7 },
+      },
+    });
+    await scheduler.start({ actor_background: handler as any });
+    const job = await scheduler.getJob(jobId);
+    expect(job?.attrs.disabled).not.toBe(true);
+    expect(job?.attrs.nextRunAt?.getTime()).toBeGreaterThan(Date.now());
+    expect(
+      (job?.attrs.data as { addition?: { overdue?: boolean } }).addition
+        ?.overdue,
+    ).toBeUndefined();
+  });
+
+  test("persistently buckets a 100+ life backlog without expanding it on restart", async () => {
+    const now = Date.now();
+    const activityCount = 105;
+    await mongo
+      .getDb()
+      .collection("life_activities")
+      .insertMany(
+        Array.from({ length: activityCount }, (_, index) => ({
+          id: index + 1,
+          actorId: 1,
+          status: "planned",
+        })),
+      );
+    for (let index = 0; index < activityCount; index += 1) {
+      await scheduler.schedule({
+        name: "actor_background",
+        runAt: now - 5_000,
+        data: {
+          actorId: 1,
+          task: "activity",
+          prompt: `backlog-${index + 1}`,
+          // Deliberately use legacy attrs: startup metadata and natural key
+          // must be derived compatibly during normalization.
+          addition: { lifeActivityId: index + 1 },
+        },
+      });
+    }
+
+    const handler = vi.fn(async () => {});
+    await scheduler.start({ actor_background: handler as any });
+    await scheduler.stop();
+
+    const collection = mongo.getDb().collection(scheduler.collectionName);
+    const first = await collection
+      .find({ "data.addition.kind": "life_activity" })
+      .sort({ "data.addition.lifeActivityId": 1 })
+      .toArray();
+    const firstBuckets = first.map((job) => job.data.addition.startupBucket);
+    const firstRunTimes = first.map((job) => job.nextRunAt.getTime());
+    expect(firstBuckets.filter((bucket) => bucket === 0)).toHaveLength(20);
+    expect(firstBuckets.filter((bucket) => bucket === 1)).toHaveLength(20);
+    expect(firstBuckets.filter((bucket) => bucket === 5)).toHaveLength(5);
+    expect(new Set(first.map((job) => job.data.addition.jobKey)).size).toBe(
+      activityCount,
+    );
+    expect(handler).not.toHaveBeenCalled();
+
+    const reconstructed = await AgendaScheduler.create(mongo, {
+      processEvery: 20,
+      defaultConcurrency: 1,
+      maxConcurrency: 1,
+    });
+    await reconstructed.start({ actor_background: handler as any });
+    await reconstructed.stop();
+    const second = await collection
+      .find({ "data.addition.kind": "life_activity" })
+      .sort({ "data.addition.lifeActivityId": 1 })
+      .toArray();
+    expect(second).toHaveLength(activityCount);
+    expect(second.map((job) => job.data.addition.startupBucket)).toEqual(
+      firstBuckets,
+    );
+    expect(second.map((job) => job.nextRunAt.getTime())).toEqual(firstRunTimes);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  test("disables overdue projections whose activity is paused", async () => {
+    await mongo.getDb().collection("life_activities").insertOne({
+      id: 8,
+      actorId: 1,
+      status: "planned",
+      autoRetryDisabled: true,
+    });
+    const jobId = await scheduler.schedule({
+      name: "actor_background",
+      runAt: Date.now() - 5_000,
+      data: {
+        actorId: 1,
+        task: "activity",
+        prompt: "paused",
+        addition: { kind: "life_activity", lifeActivityId: 8 },
+      },
+    });
+    await scheduler.start({ actor_background: vi.fn() as any });
+    expect((await scheduler.getJob(jobId))?.attrs.disabled).toBe(true);
+  });
+
   test("advances overdue recurring jobs to the next future run on start", async () => {
     const handlers: JobHandlerMap = {
       test: async () => {},
@@ -454,9 +610,118 @@ describe("AgendaScheduler", () => {
     const job = await scheduler.getJob(jobId);
     expect(job?.attrs.disabled).not.toBe(true);
     expect(job?.attrs.nextRunAt?.getTime()).toBeGreaterThan(startedAt);
+    expect(job?.attrs.lastRunAt ?? null).toBeNull();
     expect(
       (job?.attrs.data as { addition?: { overdue?: boolean } }).addition
         ?.overdue,
     ).toBeUndefined();
+  });
+
+  test("advances 150 stable actor candidates across two restart continuations", async () => {
+    const epoch = "boot:2026-04-22";
+    for (let actorId = 1; actorId <= 150; actorId += 1) {
+      const jobKey = `boot:wake:${actorId}:2026-04-22`;
+      await scheduler.queueStartupProjection({
+        name: "actor_background",
+        runAt: Date.now() + 1_000,
+        data: {
+          actorId,
+          task: "wake",
+          prompt: "",
+          addition: { reason: "boot_init", jobKey },
+        },
+        unique: { name: "actor_background", "data.addition.jobKey": jobKey },
+      });
+    }
+
+    expect(await scheduler.drainStartupProjectionCandidates(epoch, 100)).toBe(
+      100,
+    );
+    await scheduler.stop();
+
+    const firstRestart = await AgendaScheduler.create(mongo);
+    expect(
+      await firstRestart.drainStartupProjectionCandidates(epoch, 100),
+    ).toBe(50);
+    await firstRestart.stop();
+
+    const secondRestart = await AgendaScheduler.create(mongo);
+    expect(
+      await secondRestart.drainStartupProjectionCandidates(epoch, 100),
+    ).toBe(0);
+    const projections = await mongo
+      .getDb()
+      .collection(secondRestart.collectionName)
+      .find({ "data.addition.reason": "boot_init" })
+      .sort({ "data.actorId": 1 })
+      .toArray();
+    expect(projections).toHaveLength(150);
+    expect(projections.map((job) => job.data.actorId)).toEqual(
+      Array.from({ length: 150 }, (_, index) => index + 1),
+    );
+    expect(
+      new Set(projections.map((job) => job.data.addition.jobKey)).size,
+    ).toBe(150);
+    await secondRestart.stop();
+  });
+
+  test("retries a failed candidate projection without consuming its slot", async () => {
+    const jobKey = "boot:wake:1:2026-04-23";
+    await scheduler.queueStartupProjection({
+      name: "actor_background",
+      runAt: Date.now() + 1_000,
+      data: {
+        actorId: 1,
+        task: "wake",
+        prompt: "",
+        addition: { reason: "boot_init", jobKey },
+      },
+      unique: { name: "actor_background", "data.addition.jobKey": jobKey },
+    });
+    const schedule = vi
+      .spyOn(scheduler, "schedule")
+      .mockRejectedValueOnce(new Error("transient write failure"));
+
+    await expect(
+      scheduler.drainStartupProjectionCandidates("boot:2026-04-23", 100),
+    ).rejects.toThrow("transient write failure");
+    expect(
+      await mongo
+        .getDb()
+        .collection("scheduler_projection_candidates")
+        .findOne({ jobKey }),
+    ).not.toHaveProperty("projectedAt");
+
+    schedule.mockRestore();
+    expect(
+      await scheduler.drainStartupProjectionCandidates("boot:2026-04-23", 100),
+    ).toBe(1);
+    expect(
+      await mongo.getDb().collection(scheduler.collectionName).countDocuments({
+        "data.addition.jobKey": jobKey,
+      }),
+    ).toBe(1);
+  });
+
+  test("persists a fixed startup projection budget across scheduler reconstruction", async () => {
+    expect(
+      await scheduler.reserveStartupProjectionSlots("boot:2026-04-22", 80, 100),
+    ).toBe(80);
+    const reconstructed = await AgendaScheduler.create(mongo);
+    expect(
+      await reconstructed.reserveStartupProjectionSlots(
+        "boot:2026-04-22",
+        80,
+        100,
+      ),
+    ).toBe(20);
+    expect(
+      await reconstructed.reserveStartupProjectionSlots(
+        "boot:2026-04-22",
+        1,
+        100,
+      ),
+    ).toBe(0);
+    await reconstructed.stop();
   });
 });

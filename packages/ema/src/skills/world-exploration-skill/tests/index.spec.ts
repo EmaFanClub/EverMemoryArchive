@@ -51,4 +51,26 @@ describe("world-exploration-skill", () => {
       "planned is not completed",
     );
   });
+  test("blocks mutating world actions while executing a structured life activity", async () => {
+    const skill = new WorldExplorationSkill(".", "world-exploration-skill");
+    const server = {
+      controller: {
+        life: {
+          planPlaceExploration: vi.fn(),
+          listWorldPlaces: vi.fn(async () => []),
+        },
+      },
+    } as any;
+    const blocked = await skill.execute(
+      { action: "explore", place_id: 1 },
+      { actorId: 1, server, data: { lifeActivityId: 42 } },
+    );
+    expect(blocked.success).toBe(false);
+    expect(server.controller.life.planPlaceExploration).not.toHaveBeenCalled();
+    const listed = await skill.execute(
+      { action: "list" },
+      { actorId: 1, server, data: { lifeActivityId: 42 } },
+    );
+    expect(listed.success).toBe(true);
+  });
 });

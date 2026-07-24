@@ -236,6 +236,29 @@ export class ActorScheduler {
     };
   }
 
+  /** Projects an internal rollup continuation as a deduplicated one-shot job. */
+  async projectRollupFollowUp(
+    task: "conversation_rollup" | "memory_rollup",
+    runAt: number,
+    prompt: string,
+    addition: Record<string, unknown>,
+    conversationId?: number,
+  ): Promise<JobId> {
+    const jobKey = String(addition.jobKey ?? `${task}:${this.actorId}`);
+    return await this.scheduler.schedule({
+      name: "actor_background",
+      runAt,
+      data: {
+        actorId: this.actorId,
+        task,
+        prompt,
+        ...(conversationId !== undefined ? { conversationId } : {}),
+        addition: { ...addition, jobKey },
+      },
+      unique: { name: "actor_background", "data.addition.jobKey": jobKey },
+    });
+  }
+
   /**
    * Adds schedule items for the current actor.
    * @param items - Schedule items to create.
@@ -260,7 +283,7 @@ export class ActorScheduler {
             )
           : item.type === "every"
             ? await this.scheduler.scheduleEvery(spec as JobEverySpec)
-            : await this.scheduler.schedule(spec as JobSpec);
+            : await this.scheduleOnce(spec as JobSpec);
       added.push(await this.getOwnedScheduleItem(id));
     }
     return { added };
@@ -519,6 +542,20 @@ export class ActorScheduler {
       deletedIds.push(item.id);
     }
     return { deletedIds };
+  }
+
+  private async scheduleOnce(spec: JobSpec): Promise<JobId> {
+    const addition = (spec.data as ActorBackgroundJobData).addition;
+    const jobKey =
+      addition && typeof addition.jobKey === "string"
+        ? addition.jobKey
+        : undefined;
+    return await this.scheduler.schedule({
+      ...spec,
+      ...(jobKey
+        ? { unique: { name: spec.name, "data.addition.jobKey": jobKey } }
+        : {}),
+    });
   }
 
   private async getOwnedScheduleItem(id: JobId): Promise<ActorScheduleItem> {
@@ -828,6 +865,15 @@ function sanitizeAddition(
   const next = cloneAddition(addition);
   if (clearOverdue || next.overdue === true) {
     delete next.overdue;
+  }
+  if (typeof next.lifeActivityId === "number") {
+    next.kind = "life_activity";
+    const generation =
+      typeof next.generation === "number" ? next.generation : 1;
+    next.executionKey ??= `life-activity:${next.lifeActivityId}:generation:${generation}`;
+    next.jobKey ??= next.executionKey;
+  } else if (next.kind === undefined) {
+    next.kind = "background_task";
   }
   return next;
 }

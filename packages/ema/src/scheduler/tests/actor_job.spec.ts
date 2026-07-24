@@ -26,7 +26,11 @@ vi.mock("../../shared/logger", () => ({
 }));
 
 import { Agent } from "../../agent";
+import { baseTools } from "../../tools";
 import {
+  buildAutomaticLifeActivityRetry,
+  createActorBackgroundJobHandler,
+  deferActorJob,
   runActorBackgroundJob,
   runActorForegroundJob,
   type ActorBackgroundJobData,
@@ -100,6 +104,10 @@ type FakeActor = {
 };
 
 type FakeServer = {
+  projectedRollups: unknown[];
+  getActorScheduler: (actorId: number) => {
+    projectRollupFollowUp: ReturnType<typeof vi.fn>;
+  };
   logger: FakeLogger;
   actorRegistry: {
     ensure: (actorId: number) => Promise<FakeActor>;
@@ -150,7 +158,15 @@ function createFakeServer(
       .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
       .slice(-30);
 
+  const projectedRollups: unknown[] = [];
   return {
+    projectedRollups,
+    getActorScheduler: () => ({
+      projectRollupFollowUp: vi.fn(async (...args: unknown[]) => {
+        projectedRollups.push(args);
+        return `follow-up-${projectedRollups.length}`;
+      }),
+    }),
     logger: {
       debug: vi.fn(),
       info: vi.fn(),
@@ -600,10 +616,8 @@ describe("actor background job lifecycle logs", () => {
     releaseFirstRun();
     await Promise.all([thresholdRun, forceRun]);
 
-    expect(runWithStateSpy).toHaveBeenCalledTimes(2);
-    expect(
-      bufferedMessages.find((item) => item.msgId === 21)?.activityProcessedAt,
-    ).toEqual(expect.any(Number));
+    expect(runWithStateSpy).toHaveBeenCalledTimes(1);
+    expect(server.projectedRollups).toHaveLength(1);
     expectInfoLog(server, "Actor background task skipped", {
       actorId: 1,
       task: "conversation_rollup",
@@ -611,12 +625,6 @@ describe("actor background job lifecycle logs", () => {
       reason: "already_running",
       force: true,
       deferred: true,
-    });
-    expectInfoLog(server, "Actor background task started", {
-      actorId: 1,
-      task: "conversation_rollup",
-      conversationId: 1,
-      force: true,
     });
   });
 
@@ -927,12 +935,13 @@ describe("actor background job follow-up", () => {
 
     await runActorBackgroundJob(server as any, conversationRollupJob(), 2000);
 
-    expect(runWithStateSpy).toHaveBeenCalledTimes(1);
+    expect(runWithStateSpy).not.toHaveBeenCalled();
+    expect(server.projectedRollups).toHaveLength(1);
     expect(
       bufferedMessages.filter(
         (item) => typeof item.activityProcessedAt !== "number",
       ).length,
-    ).toBe(0);
+    ).toBe(20);
   });
 
   test("conversation activity schedules a follow-up when Once fails but the pending batch changes", async () => {
@@ -957,11 +966,8 @@ describe("actor background job follow-up", () => {
 
     await runActorBackgroundJob(server as any, conversationRollupJob(), 2000);
 
-    expect(callCount).toBe(2);
-    const newBatch = bufferedMessages.filter((item) => item.msgId >= 31);
-    expect(
-      newBatch.every((item) => typeof item.activityProcessedAt === "number"),
-    ).toBe(true);
+    expect(callCount).toBe(1);
+    expect(server.projectedRollups).toHaveLength(1);
   });
 
   test("threshold memory rollup schedules a follow-up when another full pending batch appears", async () => {
@@ -1004,10 +1010,169 @@ describe("actor background job follow-up", () => {
 
     await runActorBackgroundJob(server as any, memoryRollupJob("threshold"));
 
-    expect(callCount).toBe(2);
+    expect(callCount).toBe(1);
+    expect(server.projectedRollups).toHaveLength(1);
+  });
+
+  test("capability migration failure stops a life activity without provider, agent, or tool execution", async () => {
+    const server = createFakeServer() as any;
+    const activity = {
+      id: 7,
+      actorId: 1,
+      status: "planned",
+      plannedStartAt: 2_000,
+    };
+    server.dbService.lifeWorldDB = {
+      getLifeActivity: vi.fn(async () => structuredClone(activity)),
+    };
+    server.dbService.getActorLLMConfig = vi.fn();
+    server.lifeService = {
+      assertCompletionRecoveryCapabilities: vi.fn(() => {
+        throw Object.assign(new Error("migration required"), {
+          code: "LIFE_EFFECT_RECOVERY_MIGRATION_REQUIRED",
+        });
+      }),
+      beginActivity: vi.fn(),
+    };
+    const agentRun = vi.spyOn(Agent.prototype, "runWithState");
+    const toolExecutions = baseTools.map((tool) => vi.spyOn(tool, "execute"));
+    const job = {
+      attrs: {
+        data: {
+          actorId: 1,
+          task: "activity",
+          prompt: "read",
+          addition: { kind: "life_activity", lifeActivityId: 7 },
+        },
+      },
+      save: vi.fn(async () => undefined),
+      disable: vi.fn(),
+      enable: vi.fn(),
+      schedule: vi.fn(),
+    } as any;
+
+    await createActorBackgroundJobHandler(server)(job);
+
     expect(
-      activities.every((item) => typeof item.processedAt === "number"),
-    ).toBe(true);
+      server.lifeService.assertCompletionRecoveryCapabilities,
+    ).toHaveBeenCalledOnce();
+    expect(server.lifeService.beginActivity).not.toHaveBeenCalled();
+    expect(server.dbService.getActorLLMConfig).not.toHaveBeenCalled();
+    expect(agentRun).not.toHaveBeenCalled();
+    for (const execute of toolExecutions)
+      expect(execute).not.toHaveBeenCalled();
+    expect(activity.status).toBe("planned");
+    expect(job.disable).toHaveBeenCalledOnce();
+    expect(job.schedule).not.toHaveBeenCalled();
+    expect(job.attrs.data.addition).toMatchObject({
+      autoRetryDisabled: true,
+      needsAttentionAt: expect.any(Number),
+      lastBlockReason: "life_effect_recovery_migration_required",
+    });
+    expect(job.save).toHaveBeenCalledOnce();
+  });
+
+  test("bounds automatic life activity retries and pauses the eighth attempt", () => {
+    vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    expect(
+      buildAutomaticLifeActivityRetry(
+        { attemptCount: 1 } as any,
+        "missing_structured_result",
+      ),
+    ).toMatchObject({
+      retryAt: 1_015_000,
+      blockReason: "missing_structured_result",
+    });
+    expect(
+      buildAutomaticLifeActivityRetry(
+        { attemptCount: 8 } as any,
+        "transient_execution_error",
+        "boom",
+      ),
+    ).toMatchObject({
+      retryAt: 1_900_000,
+      autoRetryDisabled: true,
+      needsAttentionAt: 1_000_000,
+      error: "boom",
+    });
+  });
+
+  test("defers a one-shot actor job with durable retry metadata", async () => {
+    const save = vi.fn(async () => undefined);
+    const schedule = vi.fn();
+    const enable = vi.fn();
+    const job = {
+      attrs: {
+        data: {
+          actorId: 1,
+          task: "activity",
+          prompt: "read",
+          addition: { kind: "life_activity", lifeActivityId: 7 },
+        },
+      },
+      save,
+      schedule,
+      enable,
+    } as any;
+    vi.spyOn(Date, "now").mockReturnValue(10_000);
+    await deferActorJob(job, "actor_not_awake");
+    expect(enable).toHaveBeenCalled();
+    expect(schedule).toHaveBeenCalledWith(new Date(25_750));
+    expect(job.attrs.data.addition).toMatchObject({
+      attemptCount: 1,
+      nextAttemptAt: 25_750,
+      lastBlockReason: "actor_not_awake",
+    });
+    expect(save).toHaveBeenCalled();
+  });
+
+  test("clamps model-proposed retry times to the server policy window", () => {
+    vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    expect(
+      buildAutomaticLifeActivityRetry(
+        { attemptCount: 2 } as any,
+        "blocked",
+        undefined,
+        undefined,
+        1,
+      ),
+    ).toMatchObject({ retryAt: 1_015_000 });
+    expect(
+      buildAutomaticLifeActivityRetry(
+        { attemptCount: 2 } as any,
+        "blocked",
+        undefined,
+        undefined,
+        99_000_000,
+      ),
+    ).toMatchObject({ retryAt: 1_900_000 });
+  });
+
+  test("disables a one-shot Agenda job after the bounded fifth defer", async () => {
+    const job = {
+      attrs: {
+        data: {
+          actorId: 1,
+          task: "activity",
+          prompt: "read",
+          addition: { attemptCount: 4 },
+        },
+      },
+      save: vi.fn(async () => undefined),
+      schedule: vi.fn(),
+      enable: vi.fn(),
+      disable: vi.fn(),
+    } as any;
+    vi.spyOn(Date, "now").mockReturnValue(20_000);
+    await deferActorJob(job, "provider_failure", "boom");
+    expect(job.disable).toHaveBeenCalledOnce();
+    expect(job.schedule).not.toHaveBeenCalled();
+    expect(job.attrs.data.addition).toMatchObject({
+      attemptCount: 5,
+      autoRetryDisabled: true,
+      needsAttentionAt: 20_000,
+      lastError: "boom",
+    });
   });
 
   test("non-threshold memory rollup relies on the agent run to finish internal get_tasks loops", async () => {

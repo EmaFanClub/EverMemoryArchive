@@ -8,6 +8,7 @@ import { ExecSkillTool } from "./exec_skill_tool";
 import { ListConversationsTool } from "./list_conversations_tool";
 import { FileTool } from "./file_tool";
 import { SaveFileTool } from "./save_file_tool";
+import { LifeActivityResultTool } from "./life_activity_result_tool";
 import { skillRegistry } from "../skills";
 
 export const baseTools: Tool[] = [
@@ -16,6 +17,7 @@ export const baseTools: Tool[] = [
   new ListConversationsTool(),
   new FileTool(),
   new SaveFileTool(),
+  new LifeActivityResultTool(),
   new GetSkillTool(skillRegistry),
   new ExecSkillTool(skillRegistry),
 ];

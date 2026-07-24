@@ -1,3 +1,5 @@
+import { isModelExecutionGuardError } from "./execution_guard";
+
 /** Retry policy applied to provider requests. */
 export class RetryConfig {
   /**
@@ -102,7 +104,10 @@ export function wrapWithRetry<T extends (...args: any[]) => Promise<any>>(
         return await originalMethod(...args);
       } catch (exception) {
         lastException = exception as Error;
-        if (isAbortError(lastException)) {
+        if (
+          isAbortError(lastException) ||
+          isModelExecutionGuardError(lastException)
+        ) {
           throw lastException;
         }
         if (attempt >= config.maxRetries) {

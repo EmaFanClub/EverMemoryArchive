@@ -20,6 +20,12 @@ import {
 import type { JobHandler } from "../base";
 
 const actorMemoryRollupQueue = new Map<number, Promise<unknown>>();
+const LIFE_ACTIVITY_RECONCILE_BATCH_SIZE = 20;
+let lifeActivityProjectionWindow = { minute: -1, count: 0 };
+const LIFE_ACTIVITY_MAX_AUTOMATIC_ATTEMPTS = 8;
+const LIFE_ACTIVITY_RETRY_DELAYS_MS = [
+  15_000, 30_000, 60_000, 120_000, 300_000, 600_000, 900_000,
+] as const;
 const deferredForcedConversationRollups = new Map<
   number,
   {
@@ -552,17 +558,9 @@ async function runConversationRollupTask(
       completed = true;
     }
     if (followUpScheduled) {
-      await runConversationRollupTask(
-        server,
-        {
-          ...job,
-          triggeredAt: latestAt,
-          followUp: true,
-        },
-        context,
-      );
+      await projectConversationRollupFollowUp(server, job, latestAt);
     }
-    await runDeferredForcedConversationRollup(server, job.conversationId);
+    await projectDeferredForcedConversationRollup(server, job.conversationId);
   } catch (error) {
     if (startedAt !== null && !completed) {
       logBackgroundTaskFailed(
@@ -578,25 +576,30 @@ async function runConversationRollupTask(
   }
 }
 
-async function runDeferredForcedConversationRollup(
+async function projectConversationRollupFollowUp(
+  server: Server,
+  job: ConversationRollupTaskData,
+  at: number,
+): Promise<void> {
+  await server
+    .getActorScheduler(job.actorId)
+    .projectRollupFollowUp(
+      "conversation_rollup",
+      at + 1_000,
+      job.prompt,
+      { followUp: true, jobKey: `conversation-rollup:${job.conversationId}` },
+      job.conversationId,
+    );
+}
+
+async function projectDeferredForcedConversationRollup(
   server: Server,
   conversationId: number,
 ): Promise<void> {
   const deferred = deferredForcedConversationRollups.get(conversationId);
-  if (!deferred) {
-    return;
-  }
+  if (!deferred) return;
   deferredForcedConversationRollups.delete(conversationId);
-  await runConversationRollupTask(
-    server,
-    {
-      ...deferred.job,
-      triggeredAt: Date.now(),
-      force: true,
-      followUp: true,
-    },
-    deferred.context,
-  );
+  await projectConversationRollupFollowUp(server, deferred.job, Date.now());
 }
 
 /**
@@ -854,19 +857,14 @@ async function runMemoryRollupTask(
       );
       completed = true;
     }
-    if (!followUpScheduled) {
-      return;
-    }
-    await runMemoryRollupTask(
-      server,
-      {
-        ...job,
-        triggeredAt: latestAt,
+    if (!followUpScheduled) return;
+    await server
+      .getActorScheduler(job.actorId)
+      .projectRollupFollowUp("memory_rollup", latestAt + 1_000, job.prompt, {
         thresholdTriggered: true,
         followUp: true,
-      },
-      context,
-    );
+        jobKey: `memory-rollup:${job.actorId}`,
+      });
   } catch (error) {
     if (startedAt !== null && !completed) {
       logBackgroundTaskFailed(
@@ -893,6 +891,9 @@ async function runActivityTask(
   context: ActorBackgroundRunContext,
 ): Promise<void> {
   const logData = buildBackgroundTaskLogData("activity", job, context);
+  if (typeof job.lifeActivityId === "number") {
+    server.lifeService.assertCompletionRecoveryCapabilities();
+  }
   const actor = await server.actorRegistry.ensure(job.actorId);
   if (!actor.canRunActiveTasks()) {
     logBackgroundTaskSkipped(
@@ -989,18 +990,83 @@ async function runActivityTask(
       },
     };
     await runBackgroundAgentWithState(server, agent, agentState);
-    await runThresholdMemoryRollupWhenNeeded(
-      server,
-      job.actorId,
-      job.triggeredAt,
-      agentState,
-      context,
-    );
     if (lifeActivity?.id) {
-      lifeActivity = await server.lifeService.completeActivity(
+      const result = agentState.toolContext?.data?.lifeActivityAttemptResult as
+        | import("../../tools/life_activity_result_tool").LifeActivityAttemptResult
+        | undefined;
+      if (!result) {
+        lifeActivity = await server.lifeService.requeueActivity(
+          job.actorId,
+          lifeActivity.id,
+          {
+            ...buildAutomaticLifeActivityRetry(
+              lifeActivity,
+              "missing_structured_result",
+              undefined,
+              "本次执行没有提交可验证的结构化结果，活动保持未完成.",
+            ),
+            executionKey: lifeActivity.executionKey,
+          },
+        );
+      } else if (result.outcome === "completed") {
+        lifeActivity = await server.lifeService.completeActivity(
+          job.actorId,
+          lifeActivity.id,
+          result.result,
+          Date.now(),
+          lifeActivity.executionKey,
+        );
+      } else if (result.outcome === "partial") {
+        lifeActivity = await server.lifeService.requeueActivity(
+          job.actorId,
+          lifeActivity.id,
+          {
+            ...buildAutomaticLifeActivityRetry(
+              lifeActivity,
+              "partial_progress",
+              undefined,
+              result.progress,
+              result.retryAt,
+            ),
+            executionKey: lifeActivity.executionKey,
+          },
+        );
+      } else if (result.outcome === "blocked") {
+        lifeActivity = await server.lifeService.requeueActivity(
+          job.actorId,
+          lifeActivity.id,
+          {
+            ...buildAutomaticLifeActivityRetry(
+              lifeActivity,
+              result.reason,
+              undefined,
+              undefined,
+              result.retryAt,
+            ),
+            executionKey: lifeActivity.executionKey,
+          },
+        );
+      } else {
+        lifeActivity = await server.lifeService.requeueActivity(
+          job.actorId,
+          lifeActivity.id,
+          {
+            ...buildAutomaticLifeActivityRetry(
+              lifeActivity,
+              result.retryable ? "retryable_failure" : "non_retryable_failure",
+              result.error,
+            ),
+            executionKey: lifeActivity.executionKey,
+          },
+        );
+      }
+    } else {
+      await runThresholdMemoryRollupWhenNeeded(
+        server,
         job.actorId,
-        lifeActivity.id,
-        `活动已执行；结构化 activity 记忆写入：${agentState.toolContext?.data?.activityAdded === true ? "是" : "否"}`,
+        job.triggeredAt,
+        agentState,
+        context,
       );
     }
     logBackgroundTaskCompleted(
@@ -1015,11 +1081,14 @@ async function runActivityTask(
   } catch (error) {
     if (lifeActivity?.id) {
       await server.lifeService
-        .cancelRunningActivity(
-          job.actorId,
-          lifeActivity.id,
-          `活动执行失败：${error instanceof Error ? error.message : String(error)}`,
-        )
+        .requeueActivity(job.actorId, lifeActivity.id, {
+          ...buildAutomaticLifeActivityRetry(
+            lifeActivity,
+            "transient_execution_error",
+            error instanceof Error ? error.message : String(error),
+          ),
+          executionKey: lifeActivity.executionKey,
+        })
         .catch(() => undefined);
     }
     logBackgroundTaskFailed(
@@ -1032,6 +1101,104 @@ async function runActivityTask(
     );
     throw error;
   }
+}
+
+export function buildAutomaticLifeActivityRetry(
+  activity: import("../../db").LifeActivityEntity,
+  blockReason: string,
+  error?: string,
+  progress?: string,
+  requestedRetryAt?: number,
+) {
+  const attemptCount = Math.max(1, activity.attemptCount ?? 1);
+  const exhausted = attemptCount >= LIFE_ACTIVITY_MAX_AUTOMATIC_ATTEMPTS;
+  const delay =
+    LIFE_ACTIVITY_RETRY_DELAYS_MS[
+      Math.min(attemptCount - 1, LIFE_ACTIVITY_RETRY_DELAYS_MS.length - 1)
+    ];
+  const now = Date.now();
+  const policyRetryAt = now + delay;
+  const retryAt =
+    requestedRetryAt === undefined
+      ? policyRetryAt
+      : Math.max(
+          now + LIFE_ACTIVITY_RETRY_DELAYS_MS[0],
+          Math.min(
+            requestedRetryAt,
+            now + LIFE_ACTIVITY_RETRY_DELAYS_MS.at(-1)!,
+          ),
+        );
+  return {
+    retryAt,
+    blockReason,
+    ...(error ? { error } : {}),
+    ...(progress ? { progress } : {}),
+    ...(exhausted ? { autoRetryDisabled: true, needsAttentionAt: now } : {}),
+  };
+}
+
+/** Restores missing Agenda projections for all authoritative planned activities. */
+export async function reconcileLifeActivitySchedules(
+  server: Server,
+  actorId: number,
+  at = Date.now(),
+): Promise<number> {
+  await server.lifeService.reconcileActorLifeActivities(actorId, at);
+  const planned = (
+    await server.dbService.lifeWorldDB.listLifeActivities({ actorId })
+  ).filter(
+    (item): item is typeof item & { id: number } =>
+      item.status === "planned" &&
+      item.autoRetryDisabled !== true &&
+      typeof item.id === "number",
+  );
+  const actorScheduler = server.getActorScheduler(actorId);
+  const schedules = await actorScheduler.list(at);
+  const scheduledIds = new Set(
+    [
+      ...schedules.overdue,
+      ...schedules.upcoming,
+      ...schedules.recurring,
+      ...schedules.focused,
+    ]
+      .filter((item) => item.addition.kind === "life_activity")
+      .map((item) => item.addition.lifeActivityId)
+      .filter((id): id is number => typeof id === "number"),
+  );
+  const missing = planned
+    .filter((item) => !scheduledIds.has(item.id))
+    .sort(
+      (left, right) =>
+        (left.nextAttemptAt ?? left.plannedStartAt) -
+        (right.nextAttemptAt ?? right.plannedStartAt),
+    )
+    .slice(0, remainingLifeActivityProjectionBudget(at));
+  if (missing.length === 0) return 0;
+  lifeActivityProjectionWindow.count += missing.length;
+  await actorScheduler.add(
+    missing.map((item) => ({
+      type: "once" as const,
+      task: "activity" as const,
+      runAt: Math.max(at + 1_000, item.nextAttemptAt ?? item.plannedStartAt),
+      summary: item.title,
+      prompt: `完成生活活动“${item.title}”。动机：${item.motivation}。预期：${item.expectedOutcome ?? "形成具体结果"}。执行前遵守系统给出的地点、天气与事实来源边界。`,
+      addition: {
+        lifeActivityId: item.id,
+        generation: (item.attemptCount ?? 0) + 1,
+      },
+    })),
+  );
+  return missing.length;
+}
+
+function remainingLifeActivityProjectionBudget(at: number): number {
+  const minute = Math.floor(at / 60_000);
+  if (lifeActivityProjectionWindow.minute !== minute)
+    lifeActivityProjectionWindow = { minute, count: 0 };
+  return Math.max(
+    0,
+    LIFE_ACTIVITY_RECONCILE_BATCH_SIZE - lifeActivityProjectionWindow.count,
+  );
 }
 
 /**
@@ -1071,9 +1238,14 @@ async function runWakeTask(
       job.actorId,
       job.triggeredAt,
     );
-    const plannedLifeActivities = await server.lifeService.planDailyActivities(
-      job.actorId,
-      job.triggeredAt,
+    await server.lifeService.planDailyActivities(job.actorId, job.triggeredAt);
+    const plannedLifeActivities = (
+      await server.dbService.lifeWorldDB.listLifeActivities({
+        actorId: job.actorId,
+      })
+    ).filter(
+      (activity) =>
+        activity.status === "planned" && activity.autoRetryDisabled !== true,
     );
     const actorScheduler = server.getActorScheduler(job.actorId);
     const schedules = await actorScheduler.list(job.triggeredAt);
@@ -1087,19 +1259,32 @@ async function runWakeTask(
         .map((item) => item.addition.lifeActivityId)
         .filter((id): id is number => typeof id === "number"),
     );
-    const unscheduled = plannedLifeActivities.filter(
-      (item): item is typeof item & { id: number } =>
-        typeof item.id === "number" && !scheduledActivityIds.has(item.id),
-    );
+    const unscheduled = plannedLifeActivities
+      .filter(
+        (item): item is typeof item & { id: number } =>
+          typeof item.id === "number" && !scheduledActivityIds.has(item.id),
+      )
+      .sort(
+        (left, right) =>
+          (left.nextAttemptAt ?? left.plannedStartAt) -
+          (right.nextAttemptAt ?? right.plannedStartAt),
+      )
+      .slice(0, LIFE_ACTIVITY_RECONCILE_BATCH_SIZE);
     if (unscheduled.length > 0) {
       await actorScheduler.add(
         unscheduled.map((item) => ({
           type: "once" as const,
           task: "activity" as const,
-          runAt: item.plannedStartAt,
+          runAt: Math.max(
+            job.triggeredAt + 1_000,
+            item.nextAttemptAt ?? item.plannedStartAt,
+          ),
           summary: item.title,
           prompt: `完成生活活动“${item.title}”。动机：${item.motivation}。预期：${item.expectedOutcome ?? "形成具体结果"}。执行前遵守系统给出的地点、天气与事实来源边界。`,
-          addition: { lifeActivityId: item.id },
+          addition: {
+            lifeActivityId: item.id,
+            generation: (item.attemptCount ?? 0) + 1,
+          },
         })),
       );
     }
@@ -1333,9 +1518,97 @@ export function createActorBackgroundJobHandler(
   server: Server,
 ): JobHandler<"actor_background"> {
   return async (job) => {
+    const data = job.attrs.data;
+    if (
+      data.task === "activity" &&
+      typeof data.addition?.lifeActivityId === "number"
+    ) {
+      const activity = await server.dbService.lifeWorldDB.getLifeActivity(
+        data.addition.lifeActivityId,
+      );
+      if (activity?.autoRetryDisabled === true) {
+        if (!isRecurringAgendaJob(job)) {
+          job.disable();
+          await job.save();
+        }
+        return;
+      }
+    }
+    if (data.task === "activity") {
+      const actor = await server.actorRegistry.ensure(data.actorId);
+      if (!actor.canRunActiveTasks()) {
+        if (isRecurringAgendaJob(job)) return;
+        await deferActorJob(job, "actor_not_awake");
+        return;
+      }
+    }
     try {
-      await runActorBackgroundJob(server, job.attrs.data);
+      await runActorBackgroundJob(server, data);
+      const lifeActivityId =
+        data.task === "activity" &&
+        data.addition?.kind === "life_activity" &&
+        typeof data.addition.lifeActivityId === "number"
+          ? data.addition.lifeActivityId
+          : undefined;
+      if (lifeActivityId !== undefined && !isRecurringAgendaJob(job)) {
+        const activity =
+          await server.dbService.lifeWorldDB.getLifeActivity(lifeActivityId);
+        if (activity?.status === "planned") {
+          if (activity.autoRetryDisabled === true) {
+            job.disable();
+            await job.save();
+          } else {
+            await deferActorJobAt(
+              job,
+              Math.max(
+                Date.now() + 1_000,
+                activity.nextAttemptAt ?? activity.plannedStartAt,
+              ),
+              activity.lastBlockReason ?? "life_activity_planned",
+            );
+          }
+        }
+      }
     } catch (error) {
+      if (!isRecurringAgendaJob(job)) {
+        if (isLifeEffectRecoveryMigrationRequired(error)) {
+          const addition = { ...(data.addition ?? {}) };
+          addition.autoRetryDisabled = true;
+          addition.needsAttentionAt = Date.now();
+          addition.lastBlockReason = "life_effect_recovery_migration_required";
+          addition.lastError =
+            error instanceof Error
+              ? error.message.slice(0, 1000)
+              : String(error);
+          data.addition = addition;
+          job.attrs.data = data;
+          job.disable();
+          await job.save();
+          return;
+        }
+        const lifeActivityId =
+          data.task === "activity" &&
+          typeof data.addition?.lifeActivityId === "number"
+            ? data.addition.lifeActivityId
+            : undefined;
+        const activity =
+          lifeActivityId === undefined
+            ? null
+            : await server.dbService.lifeWorldDB.getLifeActivity(
+                lifeActivityId,
+              );
+        if (activity?.autoRetryDisabled === true) {
+          job.disable();
+          await job.save();
+          return;
+        }
+        await deferActorJob(
+          job,
+          "transient_error",
+          error instanceof Error ? error.message : String(error),
+        );
+        return;
+      }
       throw error instanceof Error ? error : new Error(String(error));
     }
   };
@@ -1348,12 +1621,106 @@ export function createActorForegroundJobHandler(
   server: Server,
 ): JobHandler<"actor_foreground"> {
   return async (job) => {
+    const data = job.attrs.data;
+    const actor = await server.actorRegistry.ensure(data.actorId);
+    if (!actor.canRunActiveTasks()) {
+      if (isRecurringAgendaJob(job)) return;
+      await deferActorJob(job, "actor_not_awake");
+      return;
+    }
     try {
-      await runActorForegroundJob(server, job.attrs.data);
+      await runActorForegroundJob(server, data);
     } catch (error) {
+      if (!isRecurringAgendaJob(job)) {
+        await deferActorJob(
+          job,
+          "transient_error",
+          error instanceof Error ? error.message : String(error),
+        );
+        return;
+      }
       throw error instanceof Error ? error : new Error(String(error));
     }
   };
+}
+
+function isLifeEffectRecoveryMigrationRequired(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "LIFE_EFFECT_RECOVERY_MIGRATION_REQUIRED"
+  );
+}
+
+function isRecurringAgendaJob<K extends import("../base").JobName>(
+  job: import("../base").Job<K>,
+): boolean {
+  return Boolean(job.attrs.repeatInterval || job.attrs.repeatAt);
+}
+
+const ACTOR_JOB_MAX_ATTEMPTS = 5;
+const ACTOR_JOB_RETRY_DELAYS = [
+  15_000, 30_000, 60_000, 120_000, 300_000,
+] as const;
+
+export async function deferActorJob(
+  job:
+    | import("../base").Job<"actor_background">
+    | import("../base").Job<"actor_foreground">,
+  reason: string,
+  error?: string,
+): Promise<void> {
+  const data = job.attrs.data as
+    | ActorForegroundJobData
+    | ActorBackgroundJobData;
+  const addition = { ...(data.addition ?? {}) };
+  const attemptCount =
+    typeof addition.attemptCount === "number" ? addition.attemptCount + 1 : 1;
+  if (attemptCount >= ACTOR_JOB_MAX_ATTEMPTS) {
+    addition.attemptCount = attemptCount;
+    addition.autoRetryDisabled = true;
+    addition.needsAttentionAt = Date.now();
+    addition.lastBlockReason = reason;
+    if (error) addition.lastError = error.slice(0, 1000);
+    data.addition = addition;
+    job.attrs.data = data as never;
+    job.disable();
+    await job.save();
+    return;
+  }
+  const baseDelay =
+    ACTOR_JOB_RETRY_DELAYS[
+      Math.min(attemptCount - 1, ACTOR_JOB_RETRY_DELAYS.length - 1)
+    ];
+  const jitter = Math.floor(baseDelay * 0.1 * ((attemptCount % 3) / 2));
+  const nextAttemptAt = Date.now() + baseDelay + jitter;
+  addition.attemptCount = attemptCount;
+  addition.nextAttemptAt = nextAttemptAt;
+  await deferActorJobAt(job, nextAttemptAt, reason, error, addition);
+}
+
+async function deferActorJobAt(
+  job:
+    | import("../base").Job<"actor_background">
+    | import("../base").Job<"actor_foreground">,
+  nextAttemptAt: number,
+  reason: string,
+  error?: string,
+  existingAddition?: Record<string, unknown>,
+): Promise<void> {
+  const data = job.attrs.data as
+    | ActorForegroundJobData
+    | ActorBackgroundJobData;
+  const addition = existingAddition ?? { ...(data.addition ?? {}) };
+  addition.nextAttemptAt = nextAttemptAt;
+  addition.lastBlockReason = reason;
+  if (error) addition.lastError = error.slice(0, 1000);
+  data.addition = addition;
+  job.attrs.data = data as never;
+  job.enable();
+  job.schedule(new Date(nextAttemptAt));
+  await job.save();
 }
 
 const loggedBackgroundTaskErrors = new WeakSet<object>();

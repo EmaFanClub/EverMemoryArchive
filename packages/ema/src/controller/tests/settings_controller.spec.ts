@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ActorEntity } from "../../db";
 import { createBootstrapConfig, GlobalConfig } from "../../config";
 import { createTestGlobalConfigRecord } from "../../config/tests/helpers";
-import { ThinkingLevel } from "../../llm";
+import { DEFAULT_MODEL_EXECUTION_POLICY, ThinkingLevel } from "../../llm";
 import { MemFs } from "../../shared/fs";
 import { SettingsController } from "../settings_controller";
 
@@ -43,11 +43,32 @@ function createFixture() {
       return true;
     }),
   };
+  let modelExecution = {
+    policy: { ...DEFAULT_MODEL_EXECUTION_POLICY },
+    state: { attempts: [], leases: [], consecutiveFailures: 0 },
+  };
+  const modelExecutionAdmission = {
+    getModelExecution: vi.fn(async () => structuredClone(modelExecution)),
+    updateModelExecutionPolicy: vi.fn(
+      async (patch: { manualPaused: boolean }) => {
+        modelExecution = {
+          ...modelExecution,
+          policy: {
+            ...modelExecution.policy,
+            ...patch,
+            policyVersion: modelExecution.policy.policyVersion + 1,
+          },
+        };
+        return structuredClone(modelExecution);
+      },
+    ),
+  };
   const globalConfigDB = {
     getGlobalConfig: vi.fn(async () => globalConfig),
     upsertGlobalConfig: vi.fn(async (record: typeof globalConfig) => {
       globalConfig = { ...record };
     }),
+    modelExecutionAdmission,
   };
   const longTermMemoryDB = {
     getVectorIndexStatus: vi.fn(() => ({
@@ -60,6 +81,10 @@ function createFixture() {
   const publishUpdated = vi.fn(async () => {});
   const server = {
     dbService: { actorDB, globalConfigDB, longTermMemoryDB },
+    reloadGlobalConfig: vi.fn(async () => {
+      GlobalConfig.applyRecord(globalConfig);
+      return true;
+    }),
     controller: {
       actor: {
         publishUpdated,
@@ -73,6 +98,7 @@ function createFixture() {
     getGlobalConfig: () => globalConfig,
     globalConfigDB,
     longTermMemoryDB,
+    modelExecutionAdmission,
     publishUpdated,
   };
 }
@@ -202,6 +228,21 @@ describe("SettingsController", () => {
     ).rejects.toThrow("Tavily ApiKey is required");
 
     expect(fixture.actorDB.upsertActor).not.toHaveBeenCalled();
+  });
+
+  test("atomically persists a strictly scoped manual model pause", async () => {
+    const fixture = createFixture();
+
+    await expect(
+      fixture.controller.saveModelExecutionConfig({ manualPaused: true }),
+    ).resolves.toMatchObject({
+      policy: { manualPaused: true, maxConcurrent: 4, policyVersion: 2 },
+      state: { attempts: [], leases: [], consecutiveFailures: 0 },
+    });
+
+    expect(
+      fixture.modelExecutionAdmission.updateModelExecutionPolicy,
+    ).toHaveBeenCalledWith({ manualPaused: true });
   });
 
   test("saves global LLM config and updates runtime defaults", async () => {

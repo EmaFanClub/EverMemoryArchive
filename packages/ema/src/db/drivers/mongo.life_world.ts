@@ -3,6 +3,9 @@ import type { Filter, UpdateFilter } from "mongodb";
 import type {
   ActorInterestEntity,
   ActorLifeStateEntity,
+  ClaimLifeActivityRequest,
+  CompleteLifeActivityRequest,
+  LifeActivityEffect,
   LifeActivityEntity,
   LifeActivityStatus,
   LifeActivityTransitionRequest,
@@ -15,6 +18,7 @@ import type {
   ListWorldPlaceConnectionsRequest,
   ListWorldPlacesRequest,
   PlaceDiscoveryEntity,
+  RequeueLifeActivityRequest,
   ShareCandidateEntity,
   ShareCandidateStatus,
   WebDiscoveryEntity,
@@ -92,13 +96,48 @@ export class MongoLifeWorldDB implements LifeWorldDB {
         ...(req.plannedAfter !== undefined ? { $gte: req.plannedAfter } : {}),
       };
     }
+    if (req.effectsApplied !== undefined) {
+      filter.effectsAppliedAt = req.effectsApplied
+        ? { $exists: true }
+        : { $exists: false };
+    }
+    if (req.completedAfter) {
+      const { completedAt, id } = req.completedAfter;
+      filter.$or = [
+        { completedAt: { $gt: completedAt } },
+        { completedAt, id: { $gt: id } },
+      ];
+    }
+    const completionOrder = Array.isArray(req.status)
+      ? req.status.length === 1 && req.status[0] === "completed"
+      : req.status === "completed";
     let cursor = this.mongo
       .getDb()
       .collection<LifeActivityEntity>(LIFE_ACTIVITIES)
       .find(filter)
-      .sort({ plannedStartAt: req.sort === "desc" ? -1 : 1, id: 1 });
+      .sort(
+        completionOrder
+          ? {
+              completedAt: req.sort === "desc" ? -1 : 1,
+              id: req.sort === "desc" ? -1 : 1,
+            }
+          : { plannedStartAt: req.sort === "desc" ? -1 : 1, id: 1 },
+      );
     if (req.limit !== undefined) cursor = cursor.limit(req.limit);
     return (await cursor.toArray()).map(omitMongoId);
+  }
+
+  async listLifeActivitiesNeedingEffects(
+    actorId: number,
+    limit: number,
+  ): Promise<LifeActivityEntity[]> {
+    return this.listLifeActivities({
+      actorId,
+      status: "completed",
+      effectsApplied: false,
+      sort: "asc",
+      limit,
+    });
   }
 
   async upsertLifeActivity(entity: LifeActivityEntity): Promise<number> {
@@ -157,21 +196,46 @@ export class MongoLifeWorldDB implements LifeWorldDB {
   }
 
   async claimLifeActivity(
-    req: Omit<LifeActivityTransitionRequest, "from" | "to">,
+    req: ClaimLifeActivityRequest,
   ): Promise<LifeActivityEntity | null> {
     const collection = this.mongo
       .getDb()
       .collection<LifeActivityEntity>(LIFE_ACTIVITIES);
     const at = req.transitionedAt ?? Date.now();
+    const executionKey = req.executionKey ?? `life-activity:${req.id}`;
+    const leaseExpiresAt = at + (req.leaseDurationMs ?? 5 * 60_000);
     const updated = await collection.findOneAndUpdate(
-      { id: req.id, status: "planned" },
+      {
+        id: req.id,
+        status: "planned",
+        autoRetryDisabled: { $ne: true },
+        $and: [
+          {
+            $or: [
+              { nextAttemptAt: { $exists: false } },
+              { nextAttemptAt: { $lte: at } },
+            ],
+          },
+          {
+            $or: [
+              { leaseExpiresAt: { $exists: false } },
+              { leaseExpiresAt: { $lte: at } },
+            ],
+          },
+        ],
+      },
       {
         $set: {
           ...req.patch,
           status: "running",
+          executionKey,
+          leaseExpiresAt,
           startedAt: at,
+          lastAttemptAt: at,
           updatedAt: at,
         },
+        $inc: { attemptCount: 1 },
+        $unset: { nextAttemptAt: "", lastBlockReason: "", lastError: "" },
       },
       { returnDocument: "after" },
     );
@@ -179,6 +243,238 @@ export class MongoLifeWorldDB implements LifeWorldDB {
     const entity = omitMongoId(updated);
     await this.reflectActivityTransition(entity, "running", at);
     return entity;
+  }
+
+  async requeueLifeActivity(
+    req: RequeueLifeActivityRequest,
+  ): Promise<LifeActivityEntity | null> {
+    const at = req.transitionedAt ?? Date.now();
+    const updated = await this.mongo
+      .getDb()
+      .collection<LifeActivityEntity>(LIFE_ACTIVITIES)
+      .findOneAndUpdate(
+        {
+          id: req.id,
+          status: "running",
+          ...(req.executionKey !== undefined
+            ? { executionKey: req.executionKey }
+            : { executionKey: { $exists: false } }),
+        },
+        {
+          $set: {
+            status: "planned",
+            nextAttemptAt: req.retryAt,
+            ...(req.progress !== undefined ? { progress: req.progress } : {}),
+            ...(req.blockReason !== undefined
+              ? { lastBlockReason: req.blockReason }
+              : {}),
+            ...(req.error !== undefined ? { lastError: req.error } : {}),
+            ...(req.autoRetryDisabled !== undefined
+              ? { autoRetryDisabled: req.autoRetryDisabled }
+              : {}),
+            ...(req.needsAttentionAt !== undefined
+              ? { needsAttentionAt: req.needsAttentionAt }
+              : {}),
+            updatedAt: at,
+          },
+          $unset: { executionKey: "", leaseExpiresAt: "" },
+        },
+        { returnDocument: "after" },
+      );
+    if (!updated) return null;
+    const entity = omitMongoId(updated);
+    await this.reflectActivityTransition(entity, "planned", at);
+    return entity;
+  }
+
+  async completeLifeActivity(
+    req: CompleteLifeActivityRequest,
+  ): Promise<LifeActivityEntity | null> {
+    const collection = this.mongo
+      .getDb()
+      .collection<LifeActivityEntity>(LIFE_ACTIVITIES);
+    const at = req.transitionedAt ?? Date.now();
+    const updated = await collection.findOneAndUpdate(
+      {
+        id: req.id,
+        status: "running",
+        executionKey: req.executionKey,
+        leaseExpiresAt: { $gt: at },
+      },
+      {
+        $set: {
+          ...req.patch,
+          status: "completed",
+          completedAt: at,
+          updatedAt: at,
+        },
+        $unset: { leaseExpiresAt: "", nextAttemptAt: "" },
+      },
+      { returnDocument: "after" },
+    );
+    if (updated) {
+      const entity = omitMongoId(updated);
+      await this.reflectActivityTransition(entity, "completed", at);
+      return entity;
+    }
+    const existing = await collection.findOne({ id: req.id });
+    return existing?.status === "completed" &&
+      existing.executionKey === req.executionKey
+      ? omitMongoId(existing)
+      : null;
+  }
+
+  async claimLifeActivityEffect(
+    id: number,
+    effect: LifeActivityEffect,
+    appliedAt = Date.now(),
+  ): Promise<boolean> {
+    const path = `effects.${effect}`;
+    const updated = await this.mongo
+      .getDb()
+      .collection<LifeActivityEntity>(LIFE_ACTIVITIES)
+      .findOneAndUpdate(
+        { id, status: "completed", [path]: { $exists: false } },
+        { $set: { [path]: appliedAt, updatedAt: appliedAt } },
+        { returnDocument: "after" },
+      );
+    return updated !== null;
+  }
+
+  async markLifeActivityEffectsApplied(
+    id: number,
+    appliedAt = Date.now(),
+  ): Promise<boolean> {
+    const result = await this.mongo
+      .getDb()
+      .collection<LifeActivityEntity>(LIFE_ACTIVITIES)
+      .updateOne(
+        { id, status: "completed" },
+        { $set: { effectsAppliedAt: appliedAt, updatedAt: appliedAt } },
+      );
+    return result.matchedCount === 1;
+  }
+
+  async applyLifeActivityToInterest(
+    interestId: number,
+    activityId: number,
+    appliedAt = Date.now(),
+  ): Promise<boolean> {
+    const result = await this.mongo
+      .getDb()
+      .collection<ActorInterestEntity>(ACTOR_INTERESTS)
+      .updateOne(
+        { id: interestId, appliedActivityIds: { $ne: activityId } },
+        {
+          $inc: {
+            totalEngagements: 1,
+            competence: 0.025,
+            curiosity: -0.03,
+            novelty: -0.04,
+            fatigue: 0.12,
+            affinity: 0.005,
+          },
+          $addToSet: { appliedActivityIds: activityId },
+          $set: { lastEngagedAt: appliedAt, updatedAt: appliedAt },
+        },
+      );
+    return result.modifiedCount === 1;
+  }
+
+  async applyExplorationVisit(
+    placeId: number,
+    activityId: number,
+    status: WorldPlaceStatus,
+    appliedAt = Date.now(),
+  ): Promise<WorldPlaceEntity | null> {
+    const updated = await this.mongo
+      .getDb()
+      .collection<WorldPlaceEntity>(WORLD_PLACES)
+      .findOneAndUpdate(
+        { id: placeId, visitedActivityIds: { $ne: activityId } },
+        {
+          $inc: { visitCount: 1 },
+          $addToSet: { visitedActivityIds: activityId },
+          $set: { status, lastVisitedAt: appliedAt, updatedAt: appliedAt },
+        },
+        { returnDocument: "after" },
+      );
+    if (updated) return omitMongoId(updated);
+    const existing = await this.mongo
+      .getDb()
+      .collection<WorldPlaceEntity>(WORLD_PLACES)
+      .findOne({ id: placeId });
+    return existing?.visitedActivityIds?.includes(activityId)
+      ? omitMongoId(existing)
+      : null;
+  }
+
+  async applyLifeActivityState(
+    activity: LifeActivityEntity,
+    appliedAt = Date.now(),
+  ): Promise<boolean> {
+    if (activity.id === undefined || activity.status !== "completed")
+      return false;
+    const completedAt = activity.completedAt ?? 0;
+    const version = activity.effectsVersion ?? 1;
+    const result = await this.mongo
+      .getDb()
+      .collection<ActorLifeStateEntity>(ACTOR_LIFE_STATES)
+      .updateOne(
+        {
+          actorId: activity.actorId,
+          $or: [
+            { stateProjectionCompletedAt: { $exists: false } },
+            { stateProjectionCompletedAt: { $lt: completedAt } },
+            {
+              stateProjectionCompletedAt: completedAt,
+              stateProjectionActivityId: { $lt: activity.id },
+            },
+            {
+              stateProjectionCompletedAt: completedAt,
+              stateProjectionActivityId: activity.id,
+              $or: [
+                { stateProjectionVersion: { $exists: false } },
+                { stateProjectionVersion: { $lt: version } },
+              ],
+            },
+          ],
+        },
+        [
+          {
+            $set: {
+              currentLocationId: activity.locationId,
+              ...(activity.moodAfter !== undefined
+                ? { mood: { $literal: activity.moodAfter } }
+                : {}),
+              stateProjectionCompletedAt: completedAt,
+              stateProjectionActivityId: activity.id,
+              stateProjectionVersion: version,
+              recentCompletedActivityIds: {
+                $slice: [
+                  {
+                    $concatArrays: [
+                      {
+                        $filter: {
+                          input: {
+                            $ifNull: ["$recentCompletedActivityIds", []],
+                          },
+                          as: "completedId",
+                          cond: { $ne: ["$$completedId", activity.id] },
+                        },
+                      },
+                      [activity.id],
+                    ],
+                  },
+                  -10,
+                ],
+              },
+              updatedAt: appliedAt,
+            },
+          },
+        ],
+      );
+    return result.modifiedCount === 1;
   }
 
   async getWorldPlace(id: number): Promise<WorldPlaceEntity | null> {
@@ -542,6 +838,13 @@ export class MongoLifeWorldDB implements LifeWorldDB {
       db
         .collection(LIFE_ACTIVITIES)
         .createIndex({ actorId: 1, status: 1, plannedStartAt: 1 }),
+      db.collection(LIFE_ACTIVITIES).createIndex({
+        actorId: 1,
+        status: 1,
+        effectsAppliedAt: 1,
+        completedAt: 1,
+        id: 1,
+      }),
       db.collection(ACTOR_INTERESTS).createIndex({ id: 1 }, { unique: true }),
       db
         .collection(ACTOR_INTERESTS)
@@ -699,7 +1002,10 @@ export class MongoLifeWorldDB implements LifeWorldDB {
       };
     } else if (to === "completed") {
       await collection.updateOne(
-        { actorId: activity.actorId } as Filter<ActorLifeStateEntity>,
+        {
+          actorId: activity.actorId,
+          currentActivityId: activity.id,
+        } as Filter<ActorLifeStateEntity>,
         [
           {
             $set: {
@@ -729,7 +1035,7 @@ export class MongoLifeWorldDB implements LifeWorldDB {
         ],
       );
       return;
-    } else if (to === "cancelled") {
+    } else if (to === "cancelled" || to === "planned") {
       update = {
         $unset: { currentActivityId: "" },
         $set: { updatedAt: at },
@@ -738,7 +1044,12 @@ export class MongoLifeWorldDB implements LifeWorldDB {
       return;
     }
     await collection.updateOne(
-      { actorId: activity.actorId } as Filter<ActorLifeStateEntity>,
+      {
+        actorId: activity.actorId,
+        ...(to === "cancelled" || to === "planned"
+          ? { currentActivityId: activity.id }
+          : {}),
+      } as Filter<ActorLifeStateEntity>,
       update,
     );
   }

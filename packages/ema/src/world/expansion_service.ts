@@ -141,6 +141,7 @@ export class WorldExpansionService {
     if (place.visitCount === 0 && confirmed.length >= MAX_CONFIRMED_PER_MONTH) {
       throw new Error("Monthly confirmed-place budget exceeded.");
     }
+    const generation = Math.max(1, place.explorationGeneration ?? 1);
     const entity: LifeActivityEntity = {
       actorId,
       type: "explore",
@@ -154,14 +155,42 @@ export class WorldExpansionService {
       relatedInterestIds: [],
       relatedMemoryIds: [],
       experienceSource: "activity",
-      idempotencyKey: `explore-place:${place.id}:${new Date(at).toISOString().slice(0, 10)}`,
+      idempotencyKey: `explore-place:${place.id}:generation:${generation}`,
     };
     const id =
       await this.server.dbService.lifeWorldDB.upsertLifeActivity(entity);
     const activity =
       (await this.server.dbService.lifeWorldDB.getLifeActivity(id))!;
-    await this.ensureExplorationScheduled(activity, place);
+    if (activity.status === "planned") {
+      await this.ensureExplorationScheduled(activity, place);
+    }
     return activity;
+  }
+
+  /** Explicitly opens a new exploration generation after a cancelled tombstone. */
+  async reopenExploration(
+    actorId: number,
+    placeId: number,
+    at = Date.now(),
+  ): Promise<LifeActivityEntity> {
+    const place = await this.requireOwnedPlace(actorId, placeId);
+    const generation = Math.max(1, place.explorationGeneration ?? 1);
+    const existing = (
+      await this.server.dbService.lifeWorldDB.listLifeActivities({ actorId })
+    ).find(
+      (item) =>
+        item.idempotencyKey ===
+        `explore-place:${placeId}:generation:${generation}`,
+    );
+    if (!existing || existing.status !== "cancelled") {
+      throw new Error(
+        "Exploration can only be reopened after its current generation is cancelled.",
+      );
+    }
+    place.explorationGeneration = generation + 1;
+    place.explorationReopenedAt = at;
+    await this.server.dbService.lifeWorldDB.upsertWorldPlace(place);
+    return await this.planExploration(actorId, placeId, at);
   }
 
   async recordVisit(
@@ -191,13 +220,22 @@ export class WorldExpansionService {
     const wantsFamiliar = warranted === "familiar";
     const to: WorldPlaceStatus =
       place.status === "familiar" || wantsFamiliar ? "familiar" : "visited";
-    const updated =
-      await this.server.dbService.lifeWorldDB.transitionWorldPlace({
-        id,
-        from: place.status,
-        to,
-        transitionedAt: at,
-      });
+    if (activity.id === undefined) return null;
+    const applyVisit = this.server.dbService.lifeWorldDB.applyExplorationVisit;
+    const updated = applyVisit
+      ? await applyVisit.call(
+          this.server.dbService.lifeWorldDB,
+          id,
+          activity.id,
+          to,
+          at,
+        )
+      : await this.server.dbService.lifeWorldDB.transitionWorldPlace({
+          id,
+          from: place.status,
+          to,
+          transitionedAt: at,
+        });
     if (updated) {
       await this.server.dbService.lifeWorldDB.upsertPlaceDiscovery({
         actorId: activity.actorId,
@@ -261,7 +299,10 @@ export class WorldExpansionService {
     )
       return null;
     const location = worldPlaceEntityToLocation(place, [place], [], {
-      availableActivityTypes: place.availableActivityTypes,
+      availableActivityTypes: unique([
+        "explore",
+        ...place.availableActivityTypes,
+      ]),
       weatherExposure: place.weatherExposure,
       private: place.private,
     });

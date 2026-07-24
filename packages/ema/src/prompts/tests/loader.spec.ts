@@ -184,3 +184,34 @@ describe("PromptStore", () => {
     );
   });
 });
+
+describe("life activity prompt contracts", () => {
+  test("requires structured evidence results and prevents pre-commit memory writes", async () => {
+    const prompt = await new PromptStore().loadTaskPrompt(
+      "scheduled-activity",
+      { SCHEDULED_PROMPT: "阅读一篇文章" },
+    );
+
+    expect(prompt).toContain("submit_life_activity_result");
+    expect(prompt).toContain("不得调用短期记忆、长期记忆或人格更新技能");
+    expect(prompt).toContain("`partial` 不是 `completed`");
+    expect(prompt).toContain("不要编造");
+  });
+
+  test("maps authoritative states to chat language and forbids invented reasons", async () => {
+    const prompt = await new PromptStore().loadSystemPrompt("foreground", {
+      SESSION_TYPE: "chat",
+    });
+
+    expect(prompt).toContain("`planned`：只能说“打算、安排了、稍后准备”");
+    expect(prompt).toContain("`running`：可以说“已开始、正在做、正在途中”");
+    expect(prompt).toContain(
+      "`partial progress`：只能说“做了一部分、有一点进展、尚未完成”",
+    );
+    expect(prompt).toContain(
+      "`completed`：只有这个状态才可以说“做完、去过、读完、看到”",
+    );
+    expect(prompt).toContain("`cancelled`：只能说“没能完成、取消了”");
+    expect(prompt).toContain("不得自行补出");
+  });
+});

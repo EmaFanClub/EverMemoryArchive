@@ -4,12 +4,15 @@ import type { Message, UsageMetadata } from "../llm/schema";
 import type { TokenUsageContext } from "../token_usage/base";
 import type { Tool, ToolContext } from "../tools/base";
 import type { EmaReply } from "../tools/ema_reply_tool";
+import type { LifeActivityAttemptResult } from "../tools/life_activity_result_tool";
 
 /** Event emitted when the agent finishes a run. */
 export interface RunFinishedEvent {
   ok: boolean;
   msg: string;
   error?: Error;
+  /** Evidence-bound draft returned by a structured life activity. Domain state is not committed here. */
+  lifeActivityAttemptResult?: LifeActivityAttemptResult;
 }
 
 /* Emitted when the ema_reply tool is called successfully. */

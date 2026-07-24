@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import type {
   ActorInterestEntity,
   ActorLifeStateEntity,
@@ -9,6 +11,7 @@ import type {
 } from "../db";
 import type { Server } from "../server";
 import {
+  DEFAULT_LOCATIONS,
   DEFAULT_WORLD_ID,
   createSeasonalWorldEvents,
   getDefaultLocation,
@@ -20,6 +23,25 @@ import {
 } from "../world";
 
 const DEFAULT_TIMEZONE = "Asia/Shanghai";
+const COMPLETION_RECONCILE_LIMIT = 20;
+const LEGACY_COMPLETION_SCAN_LIMIT = 100;
+const LIFE_EFFECTS_VERSION = 1;
+
+export type LifeEffectFaultPoint =
+  | "state:before"
+  | "state:after"
+  | "interest:before"
+  | "interest:after"
+  | "share:before"
+  | "share:after"
+  | "visit:before"
+  | "visit:after"
+  | "memory:before"
+  | "memory:after";
+export type LifeEffectFaultInjector = (
+  point: LifeEffectFaultPoint,
+  activity: LifeActivityEntity,
+) => void | Promise<void>;
 const DEFAULT_MOOD: Omit<MoodState, "updatedAt"> = {
   valence: 0.2,
   arousal: 0.45,
@@ -43,7 +65,27 @@ export interface LifeWorldSnapshot {
 }
 
 export class LifeService {
-  constructor(private readonly server: Server) {}
+  constructor(
+    private readonly server: Server,
+    private readonly injectEffectFault?: LifeEffectFaultInjector,
+  ) {}
+
+  assertCompletionRecoveryCapabilities(): void {
+    const db = this.server.dbService.lifeWorldDB;
+    if (
+      !db.completeLifeActivity ||
+      !db.claimLifeActivityEffect ||
+      !db.markLifeActivityEffectsApplied ||
+      !db.applyLifeActivityState
+    ) {
+      throw Object.assign(
+        new Error(
+          "LIFE_EFFECT_RECOVERY_MIGRATION_REQUIRED: atomic completion, effect marker, and state fencing capabilities are required",
+        ),
+        { code: "LIFE_EFFECT_RECOVERY_MIGRATION_REQUIRED" },
+      );
+    }
+  }
 
   async ensureActor(
     actorId: number,
@@ -235,9 +277,7 @@ export class LifeService {
     if (!location) return null;
     const currentLocation =
       !isDefaultLocationId(activity.locationId) &&
-      location.reachableLocationIds.some((id) =>
-        snapshot.currentLocation.reachableLocationIds.includes(id as never),
-      )
+      isDynamicLocationReachable(snapshot.currentLocation, location)
         ? {
             ...snapshot.currentLocation,
             reachableLocationIds: [
@@ -266,6 +306,7 @@ export class LifeService {
     }
     return await this.server.dbService.lifeWorldDB.claimLifeActivity({
       id: activityId,
+      executionKey: `life-activity:${activityId}:attempt:${randomUUID()}`,
       transitionedAt: at,
       patch: { moodBefore: snapshot.state.mood },
     });
@@ -276,31 +317,175 @@ export class LifeService {
     activityId: number,
     result: string,
     at = Date.now(),
+    executionKey?: string,
   ) {
+    this.assertCompletionRecoveryCapabilities();
     const activity =
       await this.server.dbService.lifeWorldDB.getLifeActivity(activityId);
     if (!activity || activity.actorId !== actorId) return null;
-    if (activity.status === "completed") return activity;
+    if (activity.status === "completed") {
+      await this.reconcileCompletionEffects(activity, at);
+      return await this.server.dbService.lifeWorldDB.getLifeActivity(
+        activityId,
+      );
+    }
+    if (activity.status !== "running" || !activity.executionKey) return null;
+    const claimToken = executionKey ?? activity.executionKey;
+    if (activity.executionKey !== claimToken) return null;
     const state = await this.ensureActor(actorId, at);
     const moodAfter = evolveMood(state.mood, activity, at);
-    const completed =
-      await this.server.dbService.lifeWorldDB.transitionLifeActivity({
+    const completeLifeActivity =
+      this.server.dbService.lifeWorldDB.completeLifeActivity!;
+    const completed = await completeLifeActivity.call(
+      this.server.dbService.lifeWorldDB,
+      {
         id: activityId,
-        from: "running",
-        to: "completed",
+        executionKey: claimToken,
         transitionedAt: at,
         patch: { result: result.trim().slice(0, 2000), moodAfter },
-      });
+      },
+    );
     if (!completed) return null;
-    state.currentLocationId = completed.locationId;
-    state.currentActivityId = undefined;
-    state.mood = moodAfter;
-    state.updatedAt = at;
-    await this.server.dbService.lifeWorldDB.upsertActorLifeState(state);
-    await this.advanceInterests(completed, at);
-    await this.createShareCandidate(completed, at);
-    await this.server.worldExpansionService?.recordVisit(completed, at);
-    return completed;
+    await this.reconcileCompletionEffects(completed, at);
+    return await this.server.dbService.lifeWorldDB.getLifeActivity(activityId);
+  }
+
+  async requeueActivity(
+    actorId: number,
+    activityId: number,
+    input: {
+      retryAt: number;
+      progress?: string;
+      blockReason?: string;
+      error?: string;
+      autoRetryDisabled?: boolean;
+      needsAttentionAt?: number;
+      executionKey?: string;
+    },
+    at = Date.now(),
+  ): Promise<LifeActivityEntity | null> {
+    const activity =
+      await this.server.dbService.lifeWorldDB.getLifeActivity(activityId);
+    if (
+      !activity ||
+      activity.actorId !== actorId ||
+      activity.status !== "running" ||
+      !activity.executionKey ||
+      (input.executionKey !== undefined &&
+        input.executionKey !== activity.executionKey)
+    )
+      return null;
+    const requeue = this.server.dbService.lifeWorldDB.requeueLifeActivity;
+    if (!requeue) return null;
+    return await requeue.call(this.server.dbService.lifeWorldDB, {
+      id: activityId,
+      executionKey: input.executionKey ?? activity.executionKey,
+      retryAt: input.retryAt,
+      transitionedAt: at,
+      progress: input.progress?.trim().slice(0, 2000),
+      blockReason: input.blockReason?.trim().slice(0, 500),
+      error: input.error?.trim().slice(0, 2000),
+      autoRetryDisabled: input.autoRetryDisabled,
+      needsAttentionAt: input.needsAttentionAt,
+    });
+  }
+
+  async reconcileActorLifeActivities(
+    actorId: number,
+    at = Date.now(),
+  ): Promise<{ requeued: number; effectsReconciled: number }> {
+    const db = this.server.dbService.lifeWorldDB;
+    const [running, completed] = await Promise.all([
+      db.listLifeActivities({
+        actorId,
+        status: "running",
+        sort: "asc",
+        limit: COMPLETION_RECONCILE_LIMIT,
+      }),
+      db.listLifeActivitiesNeedingEffects
+        ? db.listLifeActivitiesNeedingEffects(
+            actorId,
+            COMPLETION_RECONCILE_LIMIT,
+          )
+        : this.listLegacyLifeActivitiesNeedingEffects(actorId),
+    ]);
+    // Old adapters may ignore effectsApplied; retaining the local filter keeps
+    // the page bounded and prevents already-complete rows from consuming work.
+    const activities = [
+      ...running,
+      ...completed.filter((item) => item.effectsAppliedAt === undefined),
+    ];
+    let requeued = 0;
+    let effectsReconciled = 0;
+    for (const activity of activities) {
+      if (activity.id === undefined) continue;
+      const leaseExpired =
+        activity.leaseExpiresAt !== undefined && activity.leaseExpiresAt <= at;
+      const legacyRunStale =
+        activity.executionKey === undefined &&
+        activity.leaseExpiresAt === undefined &&
+        activity.startedAt !== undefined &&
+        activity.startedAt <= at - 6 * 60 * 60_000;
+      if (activity.status === "running" && (leaseExpired || legacyRunStale)) {
+        const recovered =
+          await this.server.dbService.lifeWorldDB.requeueLifeActivity?.({
+            id: activity.id,
+            ...(activity.executionKey !== undefined
+              ? { executionKey: activity.executionKey }
+              : {}),
+            retryAt: at,
+            transitionedAt: at,
+            blockReason: "execution_lease_expired",
+          });
+        if (recovered) requeued += 1;
+      } else if (activity.status === "completed") {
+        await this.reconcileCompletionEffects(activity, at);
+        effectsReconciled += 1;
+      }
+    }
+    return { requeued, effectsReconciled };
+  }
+
+  private async listLegacyLifeActivitiesNeedingEffects(
+    actorId: number,
+  ): Promise<LifeActivityEntity[]> {
+    const db = this.server.dbService.lifeWorldDB;
+    const found: LifeActivityEntity[] = [];
+    let completedAfter: { completedAt: number; id: number } | undefined;
+    let scanned = 0;
+    // Legacy adapters may ignore effectsApplied, but must honor the stable
+    // completedAt/id cursor. The compatibility scan examines at most 100 rows,
+    // so already-applied rows cannot hide the 21st through 100th completion and
+    // a broken adapter cannot cause an unbounded recovery loop.
+    while (
+      found.length < COMPLETION_RECONCILE_LIMIT &&
+      scanned < LEGACY_COMPLETION_SCAN_LIMIT
+    ) {
+      const page = await db.listLifeActivities({
+        actorId,
+        status: "completed",
+        sort: "asc",
+        limit: COMPLETION_RECONCILE_LIMIT,
+        ...(completedAfter ? { completedAfter } : {}),
+      });
+      if (page.length === 0) break;
+      scanned += page.length;
+      for (const activity of page) {
+        if (activity.effectsAppliedAt === undefined) found.push(activity);
+        if (found.length === COMPLETION_RECONCILE_LIMIT) break;
+      }
+      const last = page.at(-1)!;
+      const next = { completedAt: last.completedAt ?? 0, id: last.id ?? 0 };
+      if (
+        completedAfter &&
+        next.completedAt === completedAfter.completedAt &&
+        next.id === completedAfter.id
+      )
+        break;
+      completedAfter = next;
+      if (page.length < COMPLETION_RECONCILE_LIMIT) break;
+    }
+    return found;
   }
 
   async recordWebDiscovery(input: {
@@ -385,25 +570,7 @@ export class LifeService {
     actorId: number,
     at = Date.now(),
   ): Promise<number> {
-    const stale = await this.server.dbService.lifeWorldDB.listLifeActivities({
-      actorId,
-      status: "running",
-      plannedBefore: at - 6 * 60 * 60_000,
-    });
-    let recovered = 0;
-    for (const activity of stale) {
-      if (activity.id === undefined) continue;
-      const cancelled =
-        await this.server.dbService.lifeWorldDB.transitionLifeActivity({
-          id: activity.id,
-          from: "running",
-          to: "cancelled",
-          transitionedAt: at,
-          patch: { result: "执行进程中断，已在唤醒时恢复为取消状态。" },
-        });
-      if (cancelled) recovered += 1;
-    }
-    return recovered;
+    return (await this.reconcileActorLifeActivities(actorId, at)).requeued;
   }
 
   async decayForSleep(actorId: number, at = Date.now()): Promise<void> {
@@ -462,20 +629,90 @@ export class LifeService {
     ].join("\n");
   }
 
+  private async reconcileCompletionEffects(
+    activity: LifeActivityEntity,
+    at: number,
+  ): Promise<void> {
+    if (activity.id === undefined || activity.status !== "completed") return;
+    const db = this.server.dbService.lifeWorldDB;
+    this.assertCompletionRecoveryCapabilities();
+    const claimLifeActivityEffect = db.claimLifeActivityEffect!;
+    const markLifeActivityEffectsApplied = db.markLifeActivityEffectsApplied!;
+    const applyLifeActivityState = db.applyLifeActivityState!;
+    const run = async (
+      effect: "state" | "interest" | "share" | "visit" | "memory",
+      marker: keyof NonNullable<LifeActivityEntity["effects"]>,
+      sideEffect: () => Promise<unknown>,
+    ) => {
+      const latest = await db.getLifeActivity(activity.id!);
+      if (latest?.effects?.[marker] !== undefined) return;
+      await this.injectEffectFault?.(`${effect}:before`, activity);
+      await sideEffect();
+      await this.injectEffectFault?.(`${effect}:after`, activity);
+      await claimLifeActivityEffect.call(db, activity.id!, marker, at);
+    };
+
+    await run("state", "stateAppliedAt", async () => {
+      await applyLifeActivityState.call(
+        db,
+        {
+          ...activity,
+          effectsVersion: activity.effectsVersion ?? LIFE_EFFECTS_VERSION,
+        },
+        at,
+      );
+    });
+    await run("interest", "interestAppliedAt", () =>
+      this.advanceInterests(activity, at),
+    );
+    await run("share", "shareAppliedAt", () =>
+      this.createShareCandidate(activity, at),
+    );
+    await run("visit", "visitAppliedAt", async () => {
+      await this.server.worldExpansionService?.recordVisit(activity, at);
+    });
+    await run("memory", "memoryAppliedAt", () =>
+      this.server.memoryManager.upsertLifeActivityMemory(activity, at),
+    );
+
+    const refreshed = await db.getLifeActivity(activity.id);
+    const effects = refreshed?.effects;
+    if (
+      effects?.stateAppliedAt &&
+      effects.interestAppliedAt &&
+      effects.shareAppliedAt &&
+      effects.visitAppliedAt &&
+      effects.memoryAppliedAt
+    ) {
+      await markLifeActivityEffectsApplied.call(db, activity.id, at);
+    }
+  }
+
   private async advanceInterests(activity: LifeActivityEntity, at: number) {
+    if (activity.id === undefined) return;
     for (const id of activity.relatedInterestIds) {
       const interest =
         await this.server.dbService.lifeWorldDB.getActorInterest(id);
       if (!interest || interest.actorId !== activity.actorId) continue;
-      interest.totalEngagements += 1;
-      interest.competence = clamp(interest.competence + 0.025);
-      interest.curiosity = clamp(interest.curiosity - 0.03);
-      interest.novelty = clamp(interest.novelty - 0.04);
-      interest.fatigue = clamp(interest.fatigue + 0.12);
-      interest.affinity = clamp(interest.affinity + 0.005);
-      interest.lastEngagedAt = at;
-      interest.status = interest.fatigue > 0.75 ? "resting" : "active";
-      await this.server.dbService.lifeWorldDB.upsertActorInterest(interest);
+      if (this.server.dbService.lifeWorldDB.applyLifeActivityToInterest) {
+        await this.server.dbService.lifeWorldDB.applyLifeActivityToInterest(
+          id,
+          activity.id,
+          at,
+        );
+      } else if (!(interest.appliedActivityIds ?? []).includes(activity.id)) {
+        interest.appliedActivityIds = [
+          ...(interest.appliedActivityIds ?? []),
+          activity.id,
+        ];
+        interest.totalEngagements += 1;
+        interest.competence = clamp(interest.competence + 0.025);
+        interest.curiosity = clamp(interest.curiosity - 0.03);
+        interest.novelty = clamp(interest.novelty - 0.04);
+        interest.fatigue = clamp(interest.fatigue + 0.12);
+        interest.affinity = clamp(interest.affinity + 0.005);
+        await this.server.dbService.lifeWorldDB.upsertActorInterest(interest);
+      }
     }
   }
 
@@ -556,6 +793,33 @@ function buildCandidates(snapshot: LifeWorldSnapshot) {
       interestId: undefined,
     },
   ].slice(0, 6);
+}
+
+function isDynamicLocationReachable(
+  current: import("../world").WorldLocation,
+  target: import("../world").WorldLocation,
+): boolean {
+  if (target.reachableLocationIds.includes(current.id)) return true;
+  if (!isDefaultLocationId(current.id)) {
+    return target.reachableLocationIds.some((id) =>
+      current.reachableLocationIds.includes(id),
+    );
+  }
+
+  const reachable = new Set<string>([current.id]);
+  const queue: string[] = [current.id];
+  while (queue.length > 0) {
+    const locationId = queue.shift()!;
+    if (!isDefaultLocationId(locationId)) continue;
+    const location = DEFAULT_LOCATIONS.find((item) => item.id === locationId);
+    if (!location) continue;
+    for (const nextId of location.reachableLocationIds) {
+      if (reachable.has(nextId)) continue;
+      reachable.add(nextId);
+      queue.push(nextId);
+    }
+  }
+  return target.reachableLocationIds.some((id) => reachable.has(id));
 }
 
 function initialGoal(topic: string) {

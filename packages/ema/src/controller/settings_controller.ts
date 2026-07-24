@@ -7,7 +7,13 @@ import {
   type LLMConfig,
   type WebSearchConfig,
 } from "../config";
-import { LLMClient, resolveLLMModelConfig, RetryConfig } from "../llm";
+import {
+  LLMClient,
+  resolveLLMModelConfig,
+  RetryConfig,
+  type ModelExecutionPolicy,
+  type ModelExecutionSnapshot,
+} from "../llm";
 import { EmbeddingClient } from "../memory/embedding_client";
 import type { UsageMetadata } from "../llm/schema";
 import { isTextItem } from "../llm/utils";
@@ -196,6 +202,39 @@ export class SettingsController {
     });
     await this.server.controller.actor.publishUpdated(actorId);
     return config;
+  }
+
+  /** Reads the secret-free, durable cross-process admission policy and state. */
+  async getModelExecutionConfig(): Promise<ModelExecutionSnapshot> {
+    const admission =
+      this.server.dbService.globalConfigDB.modelExecutionAdmission;
+    if (!admission) {
+      throw new Error("Atomic model execution admission is unavailable.");
+    }
+    return await admission.getModelExecution();
+  }
+
+  /** Atomically pauses/resumes admission; running guards observe it on their next attempt. */
+  async saveModelExecutionConfig(
+    patch: Pick<ModelExecutionPolicy, "manualPaused">,
+  ): Promise<ModelExecutionSnapshot> {
+    if (
+      typeof patch !== "object" ||
+      patch === null ||
+      Array.isArray(patch) ||
+      Object.keys(patch).length !== 1 ||
+      typeof patch.manualPaused !== "boolean"
+    ) {
+      throw new Error("Invalid model execution policy patch.");
+    }
+    const admission =
+      this.server.dbService.globalConfigDB.modelExecutionAdmission;
+    if (!admission) {
+      throw new Error("Atomic model execution admission is unavailable.");
+    }
+    return await admission.updateModelExecutionPolicy({
+      manualPaused: patch.manualPaused,
+    });
   }
 
   async saveGlobalLlmConfig(config: LLMConfig): Promise<LLMConfig> {

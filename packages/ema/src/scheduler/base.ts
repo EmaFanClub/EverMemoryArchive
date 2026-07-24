@@ -49,6 +49,8 @@ export interface JobSpec<K extends JobName = JobName> {
    * Handler-specific data.
    */
   data: JobData<K>;
+  /** Optional uniqueness criteria for idempotent one-shot projections. */
+  unique?: Record<string, unknown>;
 }
 
 /**
@@ -157,6 +159,19 @@ export interface Scheduler {
    * @returns Promise resolving to matching jobs.
    */
   listJobs(filter?: Filter<Record<string, unknown>>): Promise<Job[]>;
+  /** Persists boot work before attempting to create its Agenda projection. */
+  queueStartupProjection?(job: JobSpec<"actor_background">): Promise<void>;
+  /** Drains one bounded, cursor-ordered batch of durable boot candidates. */
+  drainStartupProjectionCandidates?(
+    epoch: string,
+    limit: number,
+  ): Promise<number>;
+  /** Legacy startup budget capability retained for older scheduler adapters. */
+  reserveStartupProjectionSlots?(
+    epoch: string,
+    requested: number,
+    limit: number,
+  ): Promise<number>;
 }
 
 /**

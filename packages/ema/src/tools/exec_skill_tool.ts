@@ -44,6 +44,17 @@ export class ExecSkillTool extends Tool {
       };
     }
 
+    if (
+      typeof context?.data?.lifeActivityId === "number" &&
+      STRUCTURED_ACTIVITY_FORBIDDEN_MEMORY_SKILLS.has(payload.skill_name)
+    ) {
+      return {
+        success: false,
+        content:
+          "Structured life activities cannot write memory before the domain result is committed. Submit an evidence-bound result with submit_life_activity_result instead.",
+      };
+    }
+
     const skill = this.registry[payload.skill_name];
     if (!skill) {
       return {
@@ -54,3 +65,9 @@ export class ExecSkillTool extends Tool {
     return await skill.execute(payload.skill_args, context);
   }
 }
+
+const STRUCTURED_ACTIVITY_FORBIDDEN_MEMORY_SKILLS = new Set([
+  "update-short-term-memory-skill",
+  "update-long-term-memory-skill",
+  "update-personality-skill",
+]);

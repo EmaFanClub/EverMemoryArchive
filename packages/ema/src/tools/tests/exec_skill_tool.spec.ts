@@ -87,3 +87,22 @@ describe("ExeSkillTool", () => {
     );
   });
 });
+
+it("blocks memory writes before a structured life activity is committed", async () => {
+  const execute = vi.fn();
+  const tool = new ExecSkillTool({
+    "update-short-term-memory-skill": { execute } as any,
+  });
+
+  const result = await tool.execute(
+    {
+      skill_name: "update-short-term-memory-skill",
+      skill_args: { action: "add_activity", memory: "我读完了文章" },
+    },
+    { data: { lifeActivityId: 9 } },
+  );
+
+  expect(result.success).toBe(false);
+  expect(result.content).toContain("cannot write memory before");
+  expect(execute).not.toHaveBeenCalled();
+});

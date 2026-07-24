@@ -454,6 +454,15 @@ export class ActorWorker {
     }
   }
 
+  /** Aborts current model work and waits for owned persistence tasks. */
+  async dispose(): Promise<void> {
+    await this.abortCurrentRun().catch(() => undefined);
+    await this.flushAgentEventTasks();
+    await this.flushTokenUsageWrites();
+    this.queue = [];
+    this.events.removeAllListeners();
+  }
+
   private async abortCurrentRun(): Promise<void> {
     if (!this.currentRunPromise) {
       return;

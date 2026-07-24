@@ -1,5 +1,8 @@
 import { Logger } from "../shared/logger";
-import { runActorBackgroundJob } from "../scheduler/jobs/actor.job";
+import {
+  reconcileLifeActivitySchedules,
+  runActorBackgroundJob,
+} from "../scheduler/jobs/actor.job";
 import type { Server } from "../server";
 import { formatTimestamp, parseTimestamp } from "../shared/utils";
 import type { ActorRecurringScheduleItem } from "../scheduler";
@@ -26,6 +29,7 @@ import { HeartbeatTimer } from "./timer";
 const DEFAULT_SLEEP_QUIET_PERIOD_MS = 5 * 60_000;
 const GROUP_ACTIVE_IDLE_TIMEOUT_MS = 5 * 60_000;
 const SCHEDULE_TIME_FORMAT = "YYYY-MM-DD HH:mm:ss";
+export const BOOT_PROJECTION_BUDGET = 100;
 
 type GroupConversationActivationReason =
   | "system"
@@ -42,6 +46,8 @@ export class Actor {
   private currentConversationId: number | null = null;
   private currentWorker: ActorWorker | null = null;
   private acquiring = false;
+  private acquisitionPromise: Promise<void> | null = null;
+  private disposing = false;
   private bootInitPromise: Promise<void> | null = null;
   private status: ActorStatus = "sleep";
   private transition: ActorTransition = null;
@@ -495,23 +501,17 @@ export class Actor {
       triggeredAt,
     });
     await this.runBootMemoryRollupIfNeeded(triggeredAt, targetDayDate);
+    await reconcileLifeActivitySchedules(
+      this.server,
+      this.actorId,
+      triggeredAt,
+    );
 
     if (!shouldWake) {
       return;
     }
 
-    try {
-      await runActorBackgroundJob(
-        this.server,
-        {
-          actorId: this.actorId,
-          task: "wake",
-        },
-        Date.now(),
-      );
-    } catch (error) {
-      this.logger.error("Failed to run boot-init wake task:", error);
-    }
+    await this.projectBootTask("wake", triggeredAt, targetDayDate, "");
   }
 
   private async runBootMemoryRollupIfNeeded(
@@ -527,20 +527,46 @@ export class Actor {
       return;
     }
 
-    try {
-      await runActorBackgroundJob(
-        this.server,
-        {
-          actorId: this.actorId,
-          task: "memory_rollup",
-          prompt: await this.server.promptStore.loadTaskPrompt("memory-rollup"),
-          addition: { reason: "boot_init", targetDayDate },
+    await this.projectBootTask(
+      "memory_rollup",
+      triggeredAt,
+      targetDayDate,
+      await this.server.promptStore.loadTaskPrompt("memory-rollup"),
+    );
+  }
+
+  private async projectBootTask(
+    task: "wake" | "memory_rollup",
+    triggeredAt: number,
+    targetDayDate: string,
+    prompt: string,
+  ): Promise<void> {
+    const jobKey = `boot:${task.replaceAll("_", "-")}:${this.actorId}:${targetDayDate}`;
+    const existing = await this.server.scheduler.listJobs({
+      name: "actor_background",
+      "data.addition.jobKey": jobKey,
+    });
+    if (existing.length > 0) return;
+    const job = {
+      name: "actor_background",
+      runAt: triggeredAt + 1_000,
+      data: {
+        actorId: this.actorId,
+        task,
+        prompt,
+        addition: {
+          reason: "boot_init",
+          targetDayDate,
+          jobKey,
         },
-        triggeredAt,
-      );
-    } catch (error) {
-      this.logger.error("Failed to run boot-init memory rollup:", error);
+      },
+      unique: { name: "actor_background", "data.addition.jobKey": jobKey },
+    } as const;
+    if (this.server.scheduler.queueStartupProjection) {
+      await this.server.scheduler.queueStartupProjection(job);
+      return;
     }
+    await this.server.scheduler.schedule(job);
   }
 
   private async handleSleepTimerFired(): Promise<void> {
@@ -563,7 +589,8 @@ export class Actor {
     if (
       this.status !== "awake" ||
       this.currentConversationId !== null ||
-      this.acquiring
+      this.acquiring ||
+      this.disposing
     ) {
       return;
     }
@@ -572,17 +599,23 @@ export class Actor {
       return;
     }
     this.acquiring = true;
-    this.runDetached(
-      this.holdConversation(conversationId).finally(() => {
-        this.acquiring = false;
-        if (this.currentConversationId === null && this.status === "awake") {
-          setTimeout(() => {
-            this.tryAcquireConversation();
-          }, 0);
-        }
-      }),
-      `hold conversation ${conversationId}`,
-    );
+    const acquisition = this.holdConversation(conversationId).finally(() => {
+      if (this.acquisitionPromise === acquisition) {
+        this.acquisitionPromise = null;
+      }
+      this.acquiring = false;
+      if (
+        !this.disposing &&
+        this.currentConversationId === null &&
+        this.status === "awake"
+      ) {
+        setTimeout(() => {
+          this.tryAcquireConversation();
+        }, 0);
+      }
+    });
+    this.acquisitionPromise = acquisition;
+    this.runDetached(acquisition, `hold conversation ${conversationId}`);
   }
 
   private async holdConversation(conversationId: number): Promise<void> {
@@ -605,6 +638,10 @@ export class Actor {
         droppedInputs,
         reason: error instanceof Error ? error.message : String(error),
       });
+      return;
+    }
+    if (this.disposing) {
+      await worker.dispose();
       return;
     }
     this.currentConversationId = conversationId;
@@ -749,8 +786,13 @@ export class Actor {
   }
 
   async dispose(): Promise<void> {
+    this.disposing = true;
     this.stopSleepTimer();
+    const bootInit = this.bootInitPromise;
     this.bootInitPromise = null;
+    await bootInit?.catch(() => undefined);
+    await this.acquisitionPromise?.catch(() => undefined);
+    await this.currentWorker?.dispose?.();
     await this.closeAllActiveGroupConversations("dispose");
     this.clearAllGroupConversationIdleTimers();
     this.conversationSessionInfo.clear();

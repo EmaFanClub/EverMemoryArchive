@@ -1,4 +1,5 @@
 import type { LLMConfig } from "../llm/base";
+import type { ModelExecutionConfig } from "../llm/execution_guard";
 
 export type { LLMConfig };
 
@@ -70,6 +71,8 @@ export interface GlobalConfigRecord {
   readonly version: 1;
   readonly accessToken?: string;
   readonly defaultLlm: LLMConfig;
+  /** Durable global provider-attempt policy and circuit state. */
+  readonly modelExecution?: ModelExecutionConfig;
   readonly defaultEmbedding: EmbeddingConfig;
   readonly createdAt?: number;
   readonly updatedAt?: number;

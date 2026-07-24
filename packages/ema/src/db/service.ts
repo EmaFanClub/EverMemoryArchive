@@ -147,9 +147,14 @@ export class DBService {
     );
     await mongo.connect();
 
-    const { directory } = await prepareLanceDbDirectory();
-    const lance = await lancedb.connect(directory);
-    return DBService.createSync(fs, mongo, lance);
+    try {
+      const { directory } = await prepareLanceDbDirectory();
+      const lance = await lancedb.connect(directory);
+      return DBService.createSync(fs, mongo, lance);
+    } catch (error) {
+      await mongo.close().catch(() => undefined);
+      throw error;
+    }
   }
 
   /**

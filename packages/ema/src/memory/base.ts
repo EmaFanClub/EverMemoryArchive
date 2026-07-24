@@ -172,6 +172,9 @@ export interface ShortTermMemory {
    * The memory text.
    */
   memory: string;
+  sourceType?: "life_activity";
+  sourceId?: number;
+  sourceStatus?: "planned" | "running" | "completed" | "cancelled";
   /**
    * The date and time the memory was created.
    */
