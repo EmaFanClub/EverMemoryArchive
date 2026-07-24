@@ -26,4 +26,30 @@ describe("MemoryMongo persistence", () => {
       await second.close();
     }
   });
+  test("reconnects when the persistent mongod outlives its application", async () => {
+    const dbPath = await mkdtemp(path.join(tmpdir(), "ema-mongodb-"));
+    const first = await createMongo("", "ema", "memory", dbPath);
+    await first.connect();
+
+    const second = await createMongo("", "ema", "memory", dbPath);
+    await second.connect();
+    try {
+      await first
+        .getDb()
+        .collection("actors")
+        .insertOne({ id: 43, name: "Restart-safe Ema" });
+      await expect(
+        second.getDb().collection("actors").findOne({ id: 43 }),
+      ).resolves.toMatchObject({ name: "Restart-safe Ema" });
+
+      await second.close();
+      await expect(first.getDb().command({ ping: 1 })).resolves.toMatchObject({
+        ok: 1,
+      });
+    } finally {
+      await second.close();
+      await first.close();
+    }
+  });
+
 });
