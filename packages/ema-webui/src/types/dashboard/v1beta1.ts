@@ -931,6 +931,11 @@ export interface ActorLifeLogActivity {
   cancelledAt?: number;
   motivation: string;
   result?: string;
+  progress?: string;
+  nextAttemptAt?: number;
+  lastBlockReason?: string;
+  autoRetryDisabled?: boolean;
+  needsAttentionAt?: number;
 }
 
 export interface ActorLifeLogResponse {

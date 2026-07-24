@@ -86,5 +86,16 @@ function toActivity(activity: LifeActivityEntity): ActorLifeLogActivity {
     ...(activity.cancelledAt ? { cancelledAt: activity.cancelledAt } : {}),
     motivation: activity.motivation,
     ...(activity.result ? { result: activity.result } : {}),
+    ...(activity.progress ? { progress: activity.progress } : {}),
+    ...(activity.nextAttemptAt
+      ? { nextAttemptAt: activity.nextAttemptAt }
+      : {}),
+    ...(activity.lastBlockReason
+      ? { lastBlockReason: activity.lastBlockReason }
+      : {}),
+    ...(activity.autoRetryDisabled ? { autoRetryDisabled: true } : {}),
+    ...(activity.needsAttentionAt
+      ? { needsAttentionAt: activity.needsAttentionAt }
+      : {}),
   };
 }

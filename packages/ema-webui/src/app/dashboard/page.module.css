@@ -7641,6 +7641,12 @@
   color: var(--text-subtle);
   font-size: 0.62rem;
 }
+.actorLifeTimelineRetry {
+  color: var(--warning) !important;
+  font-family: var(--font-mono);
+  font-size: 0.66rem !important;
+}
+
 .actorLifeTimeline footer {
   margin-top: 6px;
   justify-content: flex-start;

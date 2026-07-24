@@ -155,9 +155,24 @@ export function ActorLifeLog({ actor }: { actor: ActorSummary }) {
                 <div>
                   <div className={styles.actorLifeTimelineTitle}>
                     <strong>{activity.title}</strong>
-                    <span>{statusLabel[activity.status]}</span>
+                    <span>{activityStatusLabel(activity)}</span>
                   </div>
-                  <p>{activity.result || activity.motivation}</p>
+                  <p>
+                    {activity.result ||
+                      activity.progress ||
+                      activity.motivation}
+                  </p>
+                  {activity.autoRetryDisabled ? (
+                    <p className={styles.actorLifeTimelineRetry}>
+                      自动重试已暂停，请检查活动或手动重新安排
+                    </p>
+                  ) : activity.status === "planned" &&
+                    activity.nextAttemptAt ? (
+                    <p className={styles.actorLifeTimelineRetry}>
+                      {activity.progress ? "已有进展" : "等待重试"} ·{" "}
+                      {formatRetryTime(activity.nextAttemptAt)}继续
+                    </p>
+                  ) : null}
                   <footer>
                     <span>{locationLabel(activity.locationName)}</span>
                     <time>{formatActivityTime(activity)}</time>
@@ -232,6 +247,35 @@ function moodLabel(mood: ActorLifeLogResponse["world"]["mood"]) {
   if (mood.arousal < 0.3) return "安静放松";
   if (mood.socialEnergy < 0.35) return "想独处一会儿";
   return mood.valence >= 0 ? "平静自在" : "有点低落";
+}
+
+function activityStatusLabel(activity: ActorLifeLogActivity) {
+  if (activity.autoRetryDisabled) return "需要关注";
+  if (activity.status === "planned" && activity.progress) return "部分完成";
+  if (activity.status === "planned" && activity.nextAttemptAt) return "待重试";
+  return statusLabel[activity.status];
+}
+
+function formatRetryTime(timestamp: number) {
+  const date = new Date(timestamp);
+  const today = new Date();
+  const tomorrow = new Date(today);
+  tomorrow.setDate(today.getDate() + 1);
+  const dayLabel =
+    date.toDateString() === today.toDateString()
+      ? "今天"
+      : date.toDateString() === tomorrow.toDateString()
+        ? "明天"
+        : new Intl.DateTimeFormat("zh-CN", {
+            month: "numeric",
+            day: "numeric",
+          }).format(date);
+  const time = new Intl.DateTimeFormat("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
+  return `${dayLabel} ${time}`;
 }
 
 function formatActivityTime(activity: ActorLifeLogActivity) {
