@@ -1,0 +1,244 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-07-25",
+  "canonicalPlan": "EMA_PRODUCT_DEVELOPMENT_PLAN.md",
+  "entries": [
+    {
+      "path": "EMA_PRODUCT_DEVELOPMENT_PLAN.md",
+      "status": "canonical",
+      "owner": "ema_leader",
+      "purpose": "唯一产品开发计划"
+    },
+    {
+      "path": "docs/project/STATUS.md",
+      "status": "active",
+      "owner": "ema_leader",
+      "purpose": "当前阶段、许可和阻断摘要"
+    },
+    {
+      "path": "docs/project/INDEX.md",
+      "status": "active",
+      "owner": "ema_leader",
+      "purpose": "人类可读文档入口"
+    },
+    {
+      "path": "docs/project/GOVERNANCE.md",
+      "status": "active",
+      "owner": "ema_leader",
+      "purpose": "项目、文档、记忆和归档治理门禁"
+    },
+    {
+      "path": "docs/contracts/stage-a/STAGE_A_A2_INBOX_CONTRACT.md",
+      "status": "active",
+      "owner": "ema_channels",
+      "purpose": "当前 Inbox 责任与消费契约"
+    },
+    {
+      "path": "docs/contracts/stage-a/STAGE_A_A3_CHANNEL_CONTRACT.md",
+      "status": "active",
+      "owner": "ema_channels",
+      "purpose": "当前 Channel/Outbox 契约"
+    },
+    {
+      "path": "docs/contracts/stage-a/STAGE_A_A4_ACTIVITY_CONTRACT.md",
+      "status": "active",
+      "owner": "ema_life_world",
+      "purpose": "当前 LifeActivity 权威契约"
+    },
+    {
+      "path": "docs/operations/SANDBOX_RUNTIME.md",
+      "status": "living",
+      "owner": "ema_ops",
+      "purpose": "物理隔离 sandbox 操作指南"
+    },
+    {
+      "path": "docs/archive/completed/README.md",
+      "status": "active",
+      "owner": "ema_leader",
+      "purpose": "completed archive 说明"
+    },
+    {
+      "path": "docs/archive/superseded/README.md",
+      "status": "active",
+      "owner": "ema_leader",
+      "purpose": "superseded archive 说明"
+    },
+    {
+      "path": "docs/archive/completed/stage-a/STAGE_A_PREUPDATE_BASELINE.md",
+      "status": "completed",
+      "owner": "ema_ops/ema_qa",
+      "purpose": "冻结的已完成交付证据",
+      "sha256": "767d2918aa3a249cd7e0269c0ca1ac6743d4991bde64613be566c7a69d1c37e1"
+    },
+    {
+      "path": "docs/archive/completed/stage-a/STAGE_A_A5_WEBUI_DEVELOPER_CENTER_REPORT.md",
+      "status": "completed",
+      "owner": "ema_ops/ema_qa",
+      "purpose": "冻结的已完成交付证据",
+      "sha256": "5f74fecf76fb31e01ae869e8d78b4741785216aa45365b2e2232bab6cb6cf9d8"
+    },
+    {
+      "path": "docs/archive/completed/stage-a/STAGE_A_A6_OPS_VERIFICATION.md",
+      "status": "completed",
+      "owner": "ema_ops/ema_qa",
+      "purpose": "冻结的已完成交付证据",
+      "sha256": "f34ebd19ea6b536a8e4c1f02de0bee68af02165b16cc2a2617cc4d29c2cf2279"
+    },
+    {
+      "path": "docs/archive/completed/stage-a/STAGE_A_A7_QA_REPORT.md",
+      "status": "completed",
+      "owner": "ema_ops/ema_qa",
+      "purpose": "冻结的已完成交付证据",
+      "sha256": "523f8ca5cea66836811bf7c7be409ab0d79a419b2d2aab0a83ad7f9f914e3cc9"
+    },
+    {
+      "path": "docs/archive/completed/stage-a/STAGE_A_IMPLEMENTATION_PLAN.md",
+      "status": "completed",
+      "owner": "ema_ops/ema_qa",
+      "purpose": "冻结的已完成交付证据",
+      "sha256": "33a4bf58ead1b6ef591d5dca5b6d78cb1e822d208432434bf31f2914d4792bd3"
+    },
+    {
+      "path": "docs/archive/completed/2026-07-24-atori-incident/ATORI_INCIDENT_PREUPDATE_BASELINE.md",
+      "status": "completed",
+      "owner": "ema_ops/ema_qa",
+      "purpose": "冻结的已完成交付证据",
+      "sha256": "1d9ecc7c23f5a599158aef25c1261338bd800097ea42b4d5c22e608cd28dbfc5"
+    },
+    {
+      "path": "docs/archive/completed/2026-07-24-atori-incident/ATORI_INCIDENT_UPDATE_REPORT.md",
+      "status": "completed",
+      "owner": "ema_ops/ema_qa",
+      "purpose": "冻结的已完成交付证据",
+      "sha256": "1348e87b9df7b3910acf80a40b625e201f485f8c1155f2385b416f04ce4648d0"
+    },
+    {
+      "path": "docs/archive/completed/2026-07-24-realism/REALISM_PREUPDATE_BASELINE.md",
+      "status": "completed",
+      "owner": "ema_ops/ema_qa",
+      "purpose": "冻结的已完成交付证据",
+      "sha256": "18923075be140c45f256b6a1e9dd743fcb6bec489512c476a716bf7109e7300b"
+    },
+    {
+      "path": "docs/archive/completed/2026-07-24-realism/REALISM_UPDATE_REPORT.md",
+      "status": "completed",
+      "owner": "ema_ops/ema_qa",
+      "purpose": "冻结的已完成交付证据",
+      "sha256": "07867179a8419ebf194155edb4cb802cdbbaff157a4276373769739abc39ad84"
+    },
+    {
+      "path": "docs/archive/completed/2026-07-24-realism/HOME_NAVIGATION_UPDATE_REPORT.md",
+      "status": "completed",
+      "owner": "ema_ops/ema_qa",
+      "purpose": "冻结的已完成交付证据",
+      "sha256": "d0e88c75f3556322eeef76adb4d92a22f5fc0841cb956156dce924beef3420ff"
+    },
+    {
+      "path": "docs/archive/completed/2026-07-24-runtime-recovery/FINAL_OPS_VERIFICATION.md",
+      "status": "completed",
+      "owner": "ema_ops/ema_qa",
+      "purpose": "冻结的已完成交付证据",
+      "sha256": "6e302b0d51650a0e9be17a8e9f62f8b6cf4738021d9cdd0f9114e15bd3683437"
+    },
+    {
+      "path": "docs/archive/superseded/AGENTOPIA_PAPER_IMPLICATIONS_FOR_EMA.md",
+      "status": "superseded",
+      "owner": "ema_leader",
+      "purpose": "被最终计划取代的历史材料",
+      "supersededBy": "EMA_PRODUCT_DEVELOPMENT_PLAN.md",
+      "sha256": "dc67a78b492621427798c5ceec247882b0b94d1c63af19235089e84a1557d871"
+    },
+    {
+      "path": "docs/archive/superseded/EMA_LIVED_EXPERIENCE_PRODUCT_PLAN.md",
+      "status": "superseded",
+      "owner": "ema_leader",
+      "purpose": "被最终计划取代的历史材料",
+      "supersededBy": "EMA_PRODUCT_DEVELOPMENT_PLAN.md",
+      "sha256": "5acf3f59555aa3e90b6d67af4d6cb13e169a5b24863bf64a942b2560d7dbd232"
+    },
+    {
+      "path": "docs/archive/superseded/EMA_TEXT_FIRST_AI_LIFE_ROADMAP.md",
+      "status": "superseded",
+      "owner": "ema_leader",
+      "purpose": "被最终计划取代的历史材料",
+      "supersededBy": "EMA_PRODUCT_DEVELOPMENT_PLAN.md",
+      "sha256": "ca2ae81eb0623e5dabb4446a05f39eb092038b7881302763f8b09538075a4d66"
+    },
+    {
+      "path": "docs/archive/superseded/WORLD_INTERACTION_ARCHITECTURE_ROADMAP.md",
+      "status": "superseded",
+      "owner": "ema_leader",
+      "purpose": "被最终计划取代的历史材料",
+      "supersededBy": "EMA_PRODUCT_DEVELOPMENT_PLAN.md",
+      "sha256": "497f55174141aff9b111902fcfc8af1531422259c7ac8331d2c51d44b5b020a0"
+    },
+    {
+      "path": "docs/archive/superseded/WORLD_INTERACTION_ROADMAP_TEAM_REVIEW.md",
+      "status": "superseded",
+      "owner": "ema_leader",
+      "purpose": "被最终计划取代的历史材料",
+      "supersededBy": "EMA_PRODUCT_DEVELOPMENT_PLAN.md",
+      "sha256": "d82b9b0cc3596cec57b8bc25ff2d58a6a79eeab6e35ec8f21d08e2212965f302"
+    },
+    {
+      "path": "docs/project/S0_EXECUTION_PLAN.md",
+      "status": "active",
+      "owner": "ema_leader",
+      "purpose": "S0 工作包、边界与门禁执行台账"
+    },
+    {
+      "path": "docs/contracts/s0/runtime-experience-contract.md",
+      "status": "active",
+      "owner": "ema_runtime",
+      "purpose": "S0 runtime 体验、来源、开放环与预算契约"
+    },
+    {
+      "path": "docs/contracts/s0/w0a-read-contract.md",
+      "status": "active",
+      "owner": "ema_life_world",
+      "purpose": "S0/W0A 授权、查询、SSE 与只读 DTO 契约"
+    },
+    {
+      "path": "docs/contracts/s0/channel-consent-contract.md",
+      "status": "active",
+      "owner": "ema_channels",
+      "purpose": "S0 分类 consent、退出权与通知决策契约"
+    },
+    {
+      "path": "docs/operations/s0-capacity-and-baseline.md",
+      "status": "living",
+      "owner": "ema_ops",
+      "purpose": "S0 服务数据基线、容量上界与回滚策略"
+    },
+    {
+      "path": "docs/design/s0-readonly-prototype.md",
+      "status": "reference",
+      "owner": "ema_webui",
+      "purpose": "S0 non-authority 只读产品原型说明"
+    },
+    {
+      "path": "docs/quality/s0-experiment-registry.md",
+      "status": "reference",
+      "owner": "ema_qa",
+      "purpose": "S0 E1-E6 实验预注册"
+    },
+    {
+      "path": "docs/quality/s0-emotional-value-rubric.md",
+      "status": "reference",
+      "owner": "ema_qa",
+      "purpose": "S0 情绪价值盲评与反操纵 rubric"
+    },
+    {
+      "path": "docs/quality/s0-acceptance-matrix.md",
+      "status": "reference",
+      "owner": "ema_qa",
+      "purpose": "S0 验收映射矩阵"
+    },
+    {
+      "path": "docs/quality/s0-final-qa-report.md",
+      "status": "reference",
+      "owner": "ema_qa",
+      "purpose": "S0/W0A/G0 最终独立 QA GO 报告"
+    }
+  ]
+}

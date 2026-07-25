@@ -36,7 +36,8 @@
     "openspec:validate": "node scripts/validate-openspec.mjs",
     "format": "prettier --write \"{packages,scripts}/**/*.{js,jsx,ts,tsx,json,css}\"",
     "format:check": "prettier --check \"{packages,scripts}/**/*.{js,jsx,ts,tsx,json,css}\"",
-    "sandbox": "tsx scripts/sandbox-runtime.ts"
+    "sandbox": "tsx scripts/sandbox-runtime.ts",
+    "docs:governance": "node scripts/check-doc-governance.mjs"
   },
   "packageManager": "pnpm@10.16.1",
   "devDependencies": {

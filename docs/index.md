@@ -29,6 +29,13 @@ pnpm webui -- --prod --mongo "mongodb://user:password@host:27017/ema?authSource=
 
 Before setup, create a `.env` file from `.env.example` and fill the provider secrets referenced by setup.
 
+## Project Governance
+
+- [Current Project Status](/project/STATUS)
+- [Project Document Index](/project/INDEX)
+- [Project and Documentation Governance](/project/GOVERNANCE)
+- Final Product Development Plan: `EMA_PRODUCT_DEVELOPMENT_PLAN.md` (repository root)
+
 ## References
 
 - [Installation](./installation.md)

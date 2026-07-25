@@ -23,6 +23,23 @@ export default {
         ],
       },
       {
+        text: "Project Governance",
+        items: [
+          {
+            text: "Current Status",
+            link: "/project/STATUS",
+          },
+          {
+            text: "Document Index",
+            link: "/project/INDEX",
+          },
+          {
+            text: "Governance Rules",
+            link: "/project/GOVERNANCE",
+          },
+        ],
+      },
+      {
         text: "Core References",
         items: [
           {
