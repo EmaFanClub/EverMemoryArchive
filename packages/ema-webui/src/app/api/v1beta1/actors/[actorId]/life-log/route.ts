@@ -1,4 +1,4 @@
-import { getDefaultLocation, type LifeActivityEntity } from "ema";
+import { getDefaultLocation } from "ema";
 
 import { toCoreActorId } from "@/server/ema-adapter/ids";
 import { ensureEmaServer } from "@/server/ema-server";
@@ -10,6 +10,15 @@ import type {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+type ActivityReadModel = Awaited<
+  ReturnType<
+    Awaited<
+      ReturnType<typeof ensureEmaServer>
+    >["controller"]["life"]["getActivity"]
+  >
+>;
+type PresentActivity = NonNullable<ActivityReadModel>;
+
 export async function GET(
   _request: Request,
   context: { params: Promise<{ actorId: string }> },
@@ -19,22 +28,27 @@ export async function GET(
     const coreActorId = toCoreActorId(actorId);
     const server = await ensureEmaServer();
     const actor = await server.dbService.actorDB.getActor(coreActorId);
-    if (!actor) {
+    if (!actor)
       return Response.json({ message: "Actor not found." }, { status: 404 });
-    }
 
-    const snapshot = await server.controller.life.getSnapshot(coreActorId);
-    const activities = snapshot.recentActivities.map(toActivity);
-    const currentActivity = snapshot.state.currentActivityId
-      ? (activities.find(
-          (activity) =>
-            activity.id === String(snapshot.state.currentActivityId),
-        ) ?? null)
+    // LifeController is the sole application boundary for life/world reads here.
+    const [snapshot, activityList, currentReadModel] = await Promise.all([
+      server.controller.life.getSnapshot(coreActorId),
+      server.controller.life.listActivities(coreActorId, {
+        limit: 50,
+        sort: "desc",
+      }),
+      server.controller.life.getCurrentActivity(coreActorId),
+    ]);
+    const activities = activityList.activities.map(toActivity);
+    const currentActivity = currentReadModel
+      ? toActivity(currentReadModel)
       : null;
     const response: ActorLifeLogResponse = {
       apiVersion: "v1beta1",
       actorId,
-      generatedAt: new Date().toISOString(),
+      generatedAt: new Date(activityList.generatedAt).toISOString(),
+      revision: Math.max(0, ...activities.map((activity) => activity.revision)),
       world: {
         localDateTime: snapshot.time.localDateTime,
         timezone: snapshot.state.timezone,
@@ -44,58 +58,66 @@ export async function GET(
           condition: snapshot.weather.condition,
           temperatureC: snapshot.weather.temperatureC,
         },
-        mood: {
-          valence: snapshot.state.mood.valence,
-          arousal: snapshot.state.mood.arousal,
-          socialEnergy: snapshot.state.mood.socialEnergy,
-          curiosity: snapshot.state.mood.curiosity,
-          stress: snapshot.state.mood.stress,
-        },
+        mood: { ...snapshot.state.mood },
       },
       currentActivity,
       activities,
     };
     return Response.json(response);
-  } catch (error) {
+  } catch {
     return Response.json(
-      { message: error instanceof Error ? error.message : String(error) },
-      { status: 400 },
+      { message: "Life log is unavailable." },
+      { status: 503 },
     );
   }
 }
 
-function toActivity(activity: LifeActivityEntity): ActorLifeLogActivity {
+function toActivity(activity: PresentActivity): ActorLifeLogActivity {
   let locationName = activity.locationId;
   try {
     locationName = getDefaultLocation(
       activity.locationId as Parameters<typeof getDefaultLocation>[0],
     ).name;
   } catch {
-    // Preserve custom world location IDs when no built-in label exists.
+    /* custom location id is a safe label */
   }
   return {
     id: String(activity.id),
     title: activity.title,
     type: activity.type,
-    status: activity.status,
+    status: activity.business.status,
     locationId: activity.locationId,
     locationName,
-    plannedStartAt: activity.plannedStartAt,
-    ...(activity.startedAt ? { startedAt: activity.startedAt } : {}),
-    ...(activity.completedAt ? { completedAt: activity.completedAt } : {}),
-    ...(activity.cancelledAt ? { cancelledAt: activity.cancelledAt } : {}),
-    motivation: activity.motivation,
-    ...(activity.result ? { result: activity.result } : {}),
-    ...(activity.progress ? { progress: activity.progress } : {}),
-    ...(activity.nextAttemptAt
-      ? { nextAttemptAt: activity.nextAttemptAt }
+    plannedStartAt: activity.business.plannedStartAt,
+    motivation: activity.business.progress ?? activity.title,
+    ...(activity.business.startedAt
+      ? { startedAt: activity.business.startedAt }
       : {}),
-    ...(activity.lastBlockReason
-      ? { lastBlockReason: activity.lastBlockReason }
+    ...(activity.business.completedAt
+      ? { completedAt: activity.business.completedAt }
       : {}),
-    ...(activity.autoRetryDisabled ? { autoRetryDisabled: true } : {}),
-    ...(activity.needsAttentionAt
-      ? { needsAttentionAt: activity.needsAttentionAt }
+    ...(activity.business.result ? { result: activity.business.result } : {}),
+    ...(activity.business.progress
+      ? { progress: activity.business.progress }
       : {}),
+    ...(activity.execution.nextAttemptAt
+      ? { nextAttemptAt: activity.execution.nextAttemptAt }
+      : {}),
+    ...(activity.execution.lastBlockReason
+      ? { lastBlockReason: activity.execution.lastBlockReason }
+      : {}),
+    ...(activity.execution.retryState === "needs_attention"
+      ? { autoRetryDisabled: true, needsAttentionAt: activity.revision }
+      : {}),
+    revision: activity.revision,
+    execution: {
+      attemptCount: activity.execution.attemptCount,
+      retryState: activity.execution.retryState,
+    },
+    projection: {
+      status: activity.projection.status,
+      generation: activity.projection.generation,
+    },
+    effects: { status: activity.effects.status },
   };
 }

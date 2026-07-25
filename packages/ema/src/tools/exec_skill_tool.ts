@@ -45,6 +45,16 @@ export class ExecSkillTool extends Tool {
     }
 
     if (
+      context?.allowedSkillNames &&
+      !context.allowedSkillNames.has(payload.skill_name)
+    ) {
+      return {
+        success: false,
+        content: `Skill '${payload.skill_name}' is not allowed for this task.`,
+      };
+    }
+
+    if (
       typeof context?.data?.lifeActivityId === "number" &&
       STRUCTURED_ACTIVITY_FORBIDDEN_MEMORY_SKILLS.has(payload.skill_name)
     ) {

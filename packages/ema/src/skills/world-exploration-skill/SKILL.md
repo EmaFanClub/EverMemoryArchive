@@ -3,7 +3,7 @@ name: world-exploration-skill
 ---
 # 渐进世界探索
 
-用于扩展角色自己的虚拟世界。
+用于扩展角色自己的生活世界。
 
 - `list`：查看动态地点及其事实状态。
 - `propose`：把对话中听说的地点保存为 `rumored` 候选。必须提供听说依据 `source_description`。

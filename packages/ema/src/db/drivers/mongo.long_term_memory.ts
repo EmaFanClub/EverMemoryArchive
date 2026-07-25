@@ -78,12 +78,35 @@ export class MongoLongTermMemoryDB implements LongTermMemoryStore {
       throw new Error("id must not be provided");
     }
     return this.mongo.getClient().withSession(async () => {
-      const id = await upsertEntity(this.mongo, this.$cn, entity);
-      const newEntity = { ...entity, id };
-      for (const indexer of this.indexers) {
-        // todo: if there are multiple indexers, we need to rollback all of them if any of them fail.
-        await indexer.indexLongTermMemory(newEntity);
+      if (entity.remediationNaturalKey) {
+        const existing = await this.mongo
+          .getDb()
+          .collection<LongTermMemoryEntity>(this.$cn)
+          .findOne({
+            actorId: entity.actorId,
+            remediationNaturalKey: entity.remediationNaturalKey,
+          });
+        if (existing?.id) return existing.id;
       }
+      let id: number;
+      try {
+        id = await upsertEntity(this.mongo, this.$cn, entity);
+      } catch (error) {
+        if (entity.remediationNaturalKey && isDuplicateKeyError(error)) {
+          const raced = await this.mongo
+            .getDb()
+            .collection<LongTermMemoryEntity>(this.$cn)
+            .findOne({
+              actorId: entity.actorId,
+              remediationNaturalKey: entity.remediationNaturalKey,
+            });
+          if (raced?.id) return raced.id;
+        }
+        throw error;
+      }
+      const newEntity = { ...entity, id };
+      for (const indexer of this.indexers)
+        await indexer.indexLongTermMemory(newEntity);
       return id;
     });
   }
@@ -116,6 +139,13 @@ export class MongoLongTermMemoryDB implements LongTermMemoryStore {
     const collection = db.collection<LongTermMemoryEntity>(this.$cn);
     await collection.createIndex({ id: 1 }, { unique: true });
     await collection.createIndex({ actorId: 1, createdAt: -1 });
+    await collection.createIndex(
+      { actorId: 1, remediationNaturalKey: 1 },
+      {
+        unique: true,
+        partialFilterExpression: { remediationNaturalKey: { $type: "string" } },
+      },
+    );
   }
 }
 
@@ -187,4 +217,13 @@ function checkCreatedField<T extends { createdAt?: DbDate }>(
     throw new Error("createdAt is required");
   }
   return entity as T & CreatedField;
+}
+
+function isDuplicateKeyError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === 11000
+  );
 }

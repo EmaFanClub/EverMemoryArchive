@@ -198,6 +198,26 @@ describe("LanceMemoryVectorIndex with in-memory LanceDB", () => {
     ).resolves.toEqual([]);
   });
 
+  test("remediation append fails closed if vector status changes before indexing", async () => {
+    const nonReady = {
+      getVectorIndexStatus: () => ({ state: "failed" as const, error: "injected" }),
+    } as unknown as LanceMemoryVectorIndex;
+    const composite = new CompositeLongTermMemoryDB(db, nonReady);
+    const memory = {
+      ...memory11(),
+      remediationNaturalKey: "embodiment-v1:1:long-term:11",
+    };
+
+    await expect(composite.appendLongTermMemory(memory)).rejects.toThrow(
+      "committed to Mongo but the vector index is not ready",
+    );
+    expect(
+      (await db.listLongTermMemories({ actorId: 1 })).filter(
+        (item) => item.remediationNaturalKey === memory.remediationNaturalKey,
+      ),
+    ).toHaveLength(1);
+  });
+
   test("composite DB appends to Mongo and vector index when ready", async () => {
     const composite = new CompositeLongTermMemoryDB(db, searcher);
     const mem11 = memory11();

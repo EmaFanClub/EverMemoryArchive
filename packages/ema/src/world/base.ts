@@ -41,6 +41,8 @@ export interface WorldLocation<
   /** Directly reachable locations. A location is always reachable from itself. */
   readonly reachableLocationIds: readonly string[];
   readonly private: boolean;
+  /** Stable physical details that may be referred to in everyday narration. */
+  readonly details?: readonly string[];
 }
 
 export interface WorldTimeSnapshot {

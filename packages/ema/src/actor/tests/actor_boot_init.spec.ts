@@ -197,6 +197,8 @@ describe("Actor boot init", () => {
   });
 
   test("boot projection does not execute wake before scheduler starts", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 3, 22, 10, 0, 0));
     const { actor, jobs } = createActor([
       { task: "wake", interval: "0 7 * * *" },
       { task: "sleep", interval: "0 23 * * *" },

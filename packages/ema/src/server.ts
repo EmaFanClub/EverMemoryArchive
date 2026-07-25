@@ -3,11 +3,13 @@ import { ModelExecutionGuard } from "./llm";
 import { DBService, getLanceDbDirectory } from "./db";
 import type { Fs } from "./shared/fs";
 import { RealFs } from "./shared/fs";
-import { ActorRegistry } from "./actor";
+import { ActorRegistry, InboxService } from "./actor";
+import { randomUUID } from "node:crypto";
 import { ActorScheduler, AgendaScheduler } from "./scheduler";
 import { createJobHandlers } from "./scheduler/jobs";
 import { MemoryManager } from "./memory/manager";
 import { Gateway } from "./gateway";
+import { OutboxService, OutboxWorker } from "./channel";
 import { Logger } from "./shared/logger";
 import { EmaBus } from "./bus";
 import { EmaController } from "./controller";
@@ -38,6 +40,18 @@ export class Server {
    * Registry that owns all loaded actor runtime instances.
    */
   actorRegistry!: ActorRegistry;
+
+  /** Durable A2 ingress/consumer/query application boundary. */
+  inboxService!: InboxService;
+
+  /** Durable A3 egress application boundary. */
+  outboxService!: OutboxService;
+  /** Owned persistent recovery/retry lifecycle worker. */
+  outboxWorker?: OutboxWorker;
+
+  get runtimeIsolation() {
+    return GlobalConfig.bootstrapConfig.isolation;
+  }
 
   /**
    * Message routing entrypoint for inbound channel events and outbound actor
@@ -94,6 +108,7 @@ export class Server {
   conversationContinuityService!: ConversationContinuityService;
 
   private runtimeStarted = false;
+  private startPromise: Promise<void> | null = null;
   private stopPromise: Promise<void> | null = null;
   private readonly backgroundTasks = new Set<Promise<unknown>>();
 
@@ -142,6 +157,15 @@ export class Server {
       await server.initializeStorage();
       await server.restoreDevelopmentDataIfNeeded();
       await server.dbService.createIndices();
+      const durableOwner = `server-${randomUUID()}`;
+      server.inboxService = new InboxService(
+        server.dbService.inboxDB,
+        durableOwner,
+      );
+      server.outboxService = new OutboxService(
+        server.dbService.outboxDB,
+        durableOwner,
+      );
       server.lifeService = new LifeService(server);
       server.worldExpansionService = new WorldExpansionService(server);
       server.characterService = new CharacterService(server);
@@ -272,31 +296,85 @@ export class Server {
     return await this.loadGlobalConfig();
   }
 
-  /** Starts the actor runtime services. */
+  /** Starts runtime exactly once per in-flight attempt and rolls back partial starts. */
   async start(): Promise<void> {
-    if (this.runtimeStarted) {
-      return;
+    if (this.runtimeStarted) return;
+    if (this.stopPromise) throw new Error("Server is stopping or stopped.");
+    if (this.startPromise) return await this.startPromise;
+    const attempt = this.startRuntimeAtomic();
+    this.startPromise = attempt;
+    try {
+      await attempt;
+    } finally {
+      if (this.startPromise === attempt) this.startPromise = null;
     }
-    await this.dbService.createIndices();
-    this.startLongTermMemoryVectorIndex();
-    this.gateway = new Gateway(this);
-    this.actorRegistry = new ActorRegistry(this);
-    this.memoryManager = new MemoryManager(this);
-    this.scheduler = await AgendaScheduler.create(this.dbService.mongo);
-    this.logger.info("Scheduler initialized");
-
-    await this.actorRegistry.restoreAll();
-    this.logger.info("Actors restored");
-
-    await this.actorRegistry.awaitBootInitAll();
-    this.logger.info("Actor boot reconciliation completed");
-    await this.scheduler.start(createJobHandlers(this));
-    this.logger.info("Scheduler started");
-    this.runtimeStarted = true;
-    this.logger.info("Server ready");
   }
 
-  private startLongTermMemoryVectorIndex(): void {
+  private async startRuntimeAtomic(): Promise<void> {
+    try {
+      await this.dbService.createIndices();
+      // Vector initialization is an owned startup phase. Awaiting it before
+      // creating runtime writers prevents a later phase failure from leaving a
+      // provider/storage task alive or overlapping an immediate retry.
+      await this.startLongTermMemoryVectorIndex();
+      this.gateway = new Gateway(this);
+      this.actorRegistry = new ActorRegistry(this);
+      this.memoryManager = new MemoryManager(this);
+      this.scheduler = await AgendaScheduler.create(
+        this.dbService.mongo,
+        undefined,
+        GlobalConfig.bootstrapConfig.isolation.agendaCollection,
+      );
+      this.logger.info("Scheduler initialized");
+      await this.actorRegistry.restoreAll();
+      this.logger.info("Actors restored");
+      await this.actorRegistry.awaitBootInitAll();
+      this.logger.info("Actor boot reconciliation completed");
+      await this.scheduler.start(createJobHandlers(this));
+      this.logger.info("Scheduler started");
+      this.outboxWorker = new OutboxWorker(
+        this.outboxService,
+        (entity, signal) => this.gateway.sendOutboxEntity(entity, signal),
+      );
+      await this.outboxWorker.start();
+      this.logger.info("Outbox worker started");
+      this.runtimeStarted = true;
+      this.logger.info("Server ready");
+    } catch (error) {
+      await this.rollbackRuntimeStart(error);
+      throw error;
+    }
+  }
+
+  private async rollbackRuntimeStart(startError: unknown): Promise<void> {
+    const failures: unknown[] = [];
+    // Strict reverse ownership order; each resource is attempted even after errors.
+    for (const cleanup of [
+      async () => this.outboxWorker?.stop(),
+      async () => this.scheduler?.stop(),
+      async () => this.actorRegistry?.disposeAll(),
+      async () => this.gateway?.channelRegistry.closeAll(),
+    ]) {
+      try {
+        await cleanup();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    this.outboxWorker = undefined;
+    this.scheduler = undefined as never;
+    this.actorRegistry = undefined as never;
+    this.gateway = undefined as never;
+    this.memoryManager = undefined as never;
+    this.runtimeStarted = false;
+    if (failures.length) {
+      throw new AggregateError(failures, "Runtime startup rollback failed.", {
+        cause: startError,
+      });
+    }
+  }
+
+  private async startLongTermMemoryVectorIndex(): Promise<void> {
     const config = GlobalConfig.defaultEmbedding;
     const resolved = resolveEmbeddingModelConfig(config);
     this.logger.info("Long term memory vector index started", {
@@ -323,6 +401,7 @@ export class Server {
         );
       });
     this.trackBackgroundTask(task);
+    await task;
   }
 
   private trackBackgroundTask(task: Promise<unknown>): void {
@@ -335,7 +414,11 @@ export class Server {
   /** Stops runtime and database resources owned by this server. */
   async stop(): Promise<void> {
     if (!this.stopPromise) {
-      this.stopPromise = this.stopOwnedResources().finally(() => {
+      const inFlight = this.startPromise;
+      this.stopPromise = (async () => {
+        await inFlight?.catch(() => undefined);
+        await this.stopOwnedResources();
+      })().finally(() => {
         this.runtimeStarted = false;
       });
     }
@@ -343,6 +426,16 @@ export class Server {
   }
 
   private async stopOwnedResources(): Promise<void> {
+    const failures: unknown[] = [];
+    // Stop and await sender heartbeats before channel/storage teardown. This
+    // prevents a late worker from touching a closing Mongo or connector.
+    if (this.outboxWorker) {
+      try {
+        await this.outboxWorker.stop();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
     const cleanupTasks: Array<() => unknown | Promise<unknown>> = [];
     if (this.scheduler) cleanupTasks.push(() => this.scheduler.stop());
     if (this.actorRegistry)
@@ -361,14 +454,19 @@ export class Server {
     const results = await Promise.allSettled(
       cleanupTasks.map((cleanup) => Promise.resolve().then(cleanup)),
     );
-    const failures = results
-      .filter(
-        (result): result is PromiseRejectedResult =>
-          result.status === "rejected",
-      )
-      .map((result) => result.reason);
+    failures.push(
+      ...results
+        .filter(
+          (result): result is PromiseRejectedResult =>
+            result.status === "rejected",
+        )
+        .map((result) => result.reason),
+    );
     if (failures.length > 0) {
-      throw new AggregateError(failures, "Failed to stop all server resources.");
+      throw new AggregateError(
+        failures,
+        "Failed to stop all server resources.",
+      );
     }
   }
 

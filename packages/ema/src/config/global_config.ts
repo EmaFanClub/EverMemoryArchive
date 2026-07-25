@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 
+import { assertSafeSandboxDataRoot } from "../sandbox/runtime";
+
 import { ThinkingLevel } from "../llm/base";
 import type { ModelExecutionConfig } from "../llm/execution_guard";
 import type { Fs } from "../shared/fs";
@@ -185,6 +187,16 @@ export class GlobalConfig {
     return this.loadedBootstrap;
   }
 
+  /** Safe process-boundary check; false before bootstrap is loaded. */
+  static get isSandboxRuntime(): boolean {
+    return this.bootstrap?.isolation.realm === "sandbox";
+  }
+
+  /** Fail-closed model policy after bootstrap; unloaded unit clients retain legacy behavior. */
+  static get isModelExecutionBlocked(): boolean {
+    return this.bootstrap?.isolation.modelMode === "blocked";
+  }
+
   static get mode(): "dev" | "prod" {
     return this.loadedBootstrap.mode;
   }
@@ -293,6 +305,35 @@ export function createBootstrapConfig(
     input.httpsProxy ?? env("EMA_SERVER_HTTPS_PROXY") ?? "",
     env,
   );
+  const realm = env("EMA_RUNTIME_REALM") === "sandbox" ? "sandbox" : "default";
+  const testRunId = env("EMA_SANDBOX_TEST_RUN_ID")?.trim();
+  const agendaCollection = env("EMA_AGENDA_COLLECTION")?.trim() || "agenda";
+  if (realm === "sandbox") {
+    const workspaceRoot = getWorkspaceRoot();
+    const sandboxRoot = resolveWorkspacePath(
+      env("EMA_SANDBOX_ROOT") ?? path.join(workspaceRoot, ".ema_sandbox"),
+    );
+    try {
+      assertSafeSandboxDataRoot(workspaceRoot, sandboxRoot, dataRoot);
+    } catch (error) {
+      throw new GlobalConfigError(
+        "bootstrap_invalid",
+        `Unsafe sandbox data root: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    if (!testRunId || !/^[a-z0-9][a-z0-9_-]{2,63}$/.test(testRunId)) {
+      throw new GlobalConfigError(
+        "bootstrap_invalid",
+        "Sandbox runtime requires a valid EMA_SANDBOX_TEST_RUN_ID.",
+      );
+    }
+    if (!agendaCollection.startsWith("agenda_sandbox_")) {
+      throw new GlobalConfigError(
+        "bootstrap_invalid",
+        "Sandbox Agenda collection must use the agenda_sandbox_ namespace.",
+      );
+    }
+  }
 
   return {
     mode,
@@ -310,6 +351,14 @@ export function createBootstrapConfig(
       workspaceDir: path.join(dataRoot, "workspace"),
     },
     httpsProxy,
+    isolation: {
+      realm,
+      ...(testRunId ? { testRunId } : {}),
+      agendaCollection,
+      channelsEnabled: realm !== "sandbox",
+      proactiveOutboundEnabled: realm !== "sandbox",
+      modelMode: realm === "sandbox" ? "blocked" : "real",
+    },
     ...(mode === "dev" &&
     mongoKind === "memory" &&
     env("EMA_SERVER_RESTORE_DEFAULT_SNAPSHOT") === "true"

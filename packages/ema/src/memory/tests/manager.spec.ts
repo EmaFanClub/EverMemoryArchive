@@ -7,7 +7,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { MemoryManager } from "../manager";
 import { ActorStickerStore } from "../../stickers";
 import { ActorWorkspaceService } from "../../workspace/actor_workspace";
-import type { ActorChatResponse } from "../../actor";
+import type {
+  ActorChatInput,
+  ActorChatResponse,
+  ActorKeepSilenceResponse,
+} from "../../actor";
 import type { ConversationMessageEntity } from "../../db";
 import { buildSession } from "../../channel";
 
@@ -24,6 +28,77 @@ describe("MemoryManager", () => {
 
   afterEach(async () => {
     await fs.rm(workspaceDir, { recursive: true, force: true });
+  });
+
+  test("assigns separate Inbox commit roles to input, reply, and silence outcomes", async () => {
+    const addConversationMessage = vi.fn(async (entity) => entity);
+    const manager = new MemoryManager(
+      {
+        dbService: {
+          conversationDB: {
+            getConversation: vi.fn(async () => ({
+              id: 7,
+              actorId: 1,
+              session: "web-chat-owner",
+            })),
+          },
+          actorDB: {
+            getActor: vi.fn(async () => ({ id: 1, roleId: 2 })),
+          },
+          roleDB: {
+            getRole: vi.fn(async () => ({ id: 2, name: "艾玛" })),
+          },
+          conversationMessageDB: { addConversationMessage },
+        },
+      } as any,
+      workspace,
+      stickerStore,
+    );
+    const input: ActorChatInput = {
+      kind: "chat",
+      inboxId: "inbox-role-1",
+      conversationId: 7,
+      msgId: 10,
+      channelMessageId: "channel-10",
+      speaker: { session: "web-chat-owner", uid: "owner", name: "Owner" },
+      inputs: [{ type: "text", text: "hello" }],
+      time: 100,
+    };
+    const reply: ActorChatResponse = {
+      kind: "chat",
+      inboxId: "inbox-role-1",
+      actorId: 1,
+      conversationId: 7,
+      msgId: 11,
+      session: "web-chat-owner",
+      ema_reply: { kind: "text", content: "hi" },
+      time: 101,
+    };
+    const silence: ActorKeepSilenceResponse = {
+      kind: "keep_silence",
+      inboxId: "inbox-role-2",
+      actorId: 1,
+      conversationId: 7,
+      msgId: 12,
+      session: "web-chat-owner",
+      think: "No response needed.",
+      time: 102,
+    };
+
+    await manager.persistChatMessage(input);
+    await manager.persistChatMessage(reply);
+    await manager.persistChatMessage(silence);
+
+    expect(addConversationMessage.mock.calls.map(([entity]) => ({
+      inboxId: entity.inboxId,
+      role: entity.inboxCommitRole,
+      kind: entity.message.kind,
+      keepSilence: entity.message.keep_silence,
+    }))).toEqual([
+      { inboxId: "inbox-role-1", role: "input", kind: "user", keepSilence: undefined },
+      { inboxId: "inbox-role-1", role: "outcome", kind: "actor", keepSilence: undefined },
+      { inboxId: "inbox-role-2", role: "outcome", kind: "actor", keepSilence: true },
+    ]);
   });
 
   test("persists image replies as inline data with media text", async () => {
@@ -406,5 +481,33 @@ describe("MemoryManager", () => {
       true,
     );
     expect(listConversationMessages).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("MemoryManager invalid derived-memory quarantine", () => {
+  test("isolates malformed legacy dates by kind without failing the caller", async () => {
+    const records = [
+      {
+        id: 1,
+        kind: "activity",
+        date: "remediation:legacy",
+        memory: "bad activity",
+      },
+      { id: 2, kind: "day", date: "2026-02-29", memory: "bad day" },
+      { id: 3, kind: "month", date: "2026-13", memory: "bad month" },
+      { id: 4, kind: "year", date: "2026-07", memory: "bad year" },
+      { id: 5, kind: "day", date: "2026-07-24", memory: "safe" },
+    ];
+    const manager = new MemoryManager({
+      dbService: {
+        shortTermMemoryDB: {
+          listShortTermMemories: vi.fn(async () => records),
+        },
+      },
+    } as any);
+
+    await expect(manager.listShortTermMemories(9)).resolves.toEqual([
+      expect.objectContaining({ id: 5, date: "2026-07-24" }),
+    ]);
   });
 });

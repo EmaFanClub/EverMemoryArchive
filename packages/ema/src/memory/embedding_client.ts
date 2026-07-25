@@ -29,6 +29,11 @@ export class EmbeddingClient {
     dim: number | undefined,
     input: string,
   ): Promise<number[] | undefined> {
+    if (GlobalConfig.isModelExecutionBlocked) {
+      throw new Error(
+        "Sandbox embedding calls are blocked: no maintained mock provider is available.",
+      );
+    }
     const embeddingContent = input.trim();
     if (!embeddingContent) {
       return undefined;

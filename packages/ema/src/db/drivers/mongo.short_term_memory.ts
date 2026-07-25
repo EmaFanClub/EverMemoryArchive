@@ -99,6 +99,26 @@ export class MongoShortTermMemoryDB implements ShortTermMemoryDB {
     if (entity.id) {
       throw new Error("id must not be provided");
     }
+    if (entity.remediationNaturalKey) {
+      const collection = this.mongo
+        .getDb()
+        .collection<ShortTermMemoryEntity>(this.$cn);
+      const filter = {
+        actorId: entity.actorId,
+        remediationNaturalKey: entity.remediationNaturalKey,
+      };
+      const existing = await collection.findOne(filter);
+      if (existing?.id) return existing.id;
+      try {
+        return await this.upsertShortTermMemory({ ...entity });
+      } catch (error) {
+        if (isDuplicateKeyError(error)) {
+          const raced = await collection.findOne(filter);
+          if (raced?.id) return raced.id;
+        }
+        throw error;
+      }
+    }
     return this.upsertShortTermMemory(entity);
   }
 
@@ -165,5 +185,21 @@ export class MongoShortTermMemoryDB implements ShortTermMemoryDB {
       { actorId: 1, kind: 1, processedAt: 1, date: -1 },
       {},
     );
+    await collection.createIndex(
+      { actorId: 1, remediationNaturalKey: 1 },
+      {
+        unique: true,
+        partialFilterExpression: { remediationNaturalKey: { $type: "string" } },
+      },
+    );
   }
+}
+
+function isDuplicateKeyError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === 11000
+  );
 }

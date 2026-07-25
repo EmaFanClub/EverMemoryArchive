@@ -18,6 +18,15 @@ export interface RuntimePaths {
 }
 
 /** Development-only bootstrap behavior derived from mode and Mongo kind. */
+export interface RuntimeIsolationConfig {
+  readonly realm: "default" | "sandbox";
+  readonly testRunId?: string;
+  readonly agendaCollection: string;
+  readonly channelsEnabled: boolean;
+  readonly proactiveOutboundEnabled: boolean;
+  readonly modelMode: "real" | "blocked";
+}
+
 export interface DevBootstrapConfig {
   readonly restoreDefaultSnapshot: boolean;
 }
@@ -28,6 +37,7 @@ export interface BootstrapConfig {
   readonly mongo: MongoConfig;
   readonly paths: RuntimePaths;
   readonly httpsProxy: string;
+  readonly isolation: RuntimeIsolationConfig;
   readonly devBootstrap?: DevBootstrapConfig;
 }
 

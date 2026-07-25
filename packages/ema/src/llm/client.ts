@@ -1,3 +1,4 @@
+import { GlobalConfig } from "../config";
 import type { LLMClientBase, LLMGenerateOptions } from "./base";
 import { AgentHubClient } from "./agenthub_client";
 import type { LLMConfig } from "./base";
@@ -48,6 +49,13 @@ export class LLMClient {
    * @returns Normalized assistant message.
    */
   generate(options: LLMGenerateOptions): Promise<ModelMessage> {
+    if (GlobalConfig.isModelExecutionBlocked) {
+      return Promise.reject(
+        new Error(
+          "Sandbox model calls are blocked: no maintained mock provider is available.",
+        ),
+      );
+    }
     return this.client.generate(options);
   }
 }

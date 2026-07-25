@@ -6,6 +6,23 @@ import type { QQConversationInput } from "./types";
 
 export type QQTransportStatus = "connecting" | "connected" | "disconnected";
 export type WechatTransportStatus = "connected" | "disconnected";
+export type ConnectorOperationalStatus =
+  | "configured"
+  | "online"
+  | "degraded"
+  | "offline"
+  | "auth_failed"
+  | "needs_attention";
+export interface ConnectorStateDTO {
+  schemaVersion: 1;
+  actorId: number;
+  connector: "qq" | "wechat";
+  status: ConnectorOperationalStatus;
+  configured: boolean;
+  online: boolean;
+  checkedAt: number;
+  detail?: string;
+}
 
 export type QQBlockedBy = "actor_offline" | "qq_disabled" | null;
 export type WechatBlockedBy = "actor_offline" | "wechat_disabled" | null;
@@ -34,6 +51,85 @@ export interface WechatConnectionState {
 
 export class ChannelController {
   constructor(private readonly server: Server) {}
+
+  async getConnectorState(
+    actorId: number,
+    connector: "qq" | "wechat",
+  ): Promise<ConnectorStateDTO> {
+    const config = await this.server.dbService.getActorChannelConfig(actorId);
+    const attention = (
+      await this.server.outboxService?.list({
+        actorId,
+        status: "needs_attention",
+        limit: 50,
+      })
+    )?.find((row) => row.connector === connector);
+    if (attention) {
+      const authFailed = attention.attention.errorCode === "AUTH_FAILED";
+      return {
+        schemaVersion: 1,
+        actorId,
+        connector,
+        status: authFailed ? "auth_failed" : "needs_attention",
+        configured:
+          connector === "qq"
+            ? Boolean(config.qq.wsUrl.trim() && config.qq.accessToken.trim())
+            : Boolean(config.wechat.baseUrl.trim()),
+        online: false,
+        checkedAt: Date.now(),
+        detail: attention.attention.errorCode,
+      };
+    }
+    const actorOnline = Boolean(this.server.actorRegistry?.get(actorId));
+    if (connector === "qq") {
+      const configured = Boolean(
+        config.qq.wsUrl.trim() && config.qq.accessToken.trim(),
+      );
+      const transport =
+        this.server.gateway?.channelRegistry.getActorChannelStatus(
+          actorId,
+          "qq",
+        ) ?? "disconnected";
+      const status: ConnectorOperationalStatus = !configured
+        ? "offline"
+        : !config.qq.enabled
+          ? "configured"
+          : transport === "connected"
+            ? "online"
+            : transport === "connecting"
+              ? "degraded"
+              : actorOnline
+                ? "offline"
+                : "configured";
+      return {
+        schemaVersion: 1,
+        actorId,
+        connector,
+        status,
+        configured,
+        online: status === "online",
+        checkedAt: Date.now(),
+      };
+    }
+    const configured = Boolean(config.wechat.baseUrl.trim());
+    // HTTP bridge configuration has no persistent liveness signal; never claim connected from config presence.
+    const status: ConnectorOperationalStatus = !configured
+      ? "offline"
+      : !config.wechat.enabled || !actorOnline
+        ? "configured"
+        : "degraded";
+    return {
+      schemaVersion: 1,
+      actorId,
+      connector,
+      status,
+      configured,
+      online: false,
+      checkedAt: Date.now(),
+      detail:
+        status === "degraded" ? "configured_without_liveness_probe" : undefined,
+    };
+  }
 
   async saveQqConnectionConfig(
     actorId: number,
@@ -90,6 +186,7 @@ export class ChannelController {
         qq: nextConfig,
       },
     });
+    if (!enabled) await this.server.outboxService?.cancelRevoked(actorId, "qq");
     await this.server.gateway.channelRegistry.refreshActorChannels(actorId);
     await this.publishQqStatus(actorId);
     await this.server.controller.actor.publishUpdated(actorId);
@@ -246,7 +343,6 @@ export class ChannelController {
     return state;
   }
 
-
   async saveWechatConnectionConfig(
     actorId: number,
     config: Pick<ChannelConfig["wechat"], "baseUrl" | "token">,
@@ -281,7 +377,9 @@ export class ChannelController {
     const actor = await this.requireActor(actorId);
     const current = await this.server.dbService.getActorChannelConfig(actorId);
     if (enabled && !current.wechat.baseUrl.trim()) {
-      throw new Error("WeChat baseUrl is required before WeChat can be enabled.");
+      throw new Error(
+        "WeChat baseUrl is required before WeChat can be enabled.",
+      );
     }
     const nextConfig = {
       ...current.wechat,
@@ -294,13 +392,17 @@ export class ChannelController {
         wechat: nextConfig,
       },
     });
+    if (!enabled)
+      await this.server.outboxService?.cancelRevoked(actorId, "wechat");
     await this.server.gateway.channelRegistry.refreshActorChannels(actorId);
     await this.publishWechatStatus(actorId);
     await this.server.controller.actor.publishUpdated(actorId);
     return nextConfig;
   }
 
-  async listWechatConversations(actorId: number): Promise<ConversationEntity[]> {
+  async listWechatConversations(
+    actorId: number,
+  ): Promise<ConversationEntity[]> {
     const conversations =
       await this.server.dbService.conversationDB.listConversations({ actorId });
     return conversations.filter((conversation) => {
@@ -331,7 +433,9 @@ export class ChannelController {
     input: Omit<QQConversationInput, "type" | "uid">,
   ): Promise<ConversationEntity & { id: number }> {
     const current =
-      await this.server.dbService.conversationDB.getConversation(conversationId);
+      await this.server.dbService.conversationDB.getConversation(
+        conversationId,
+      );
     if (
       !current ||
       current.actorId !== actorId ||
@@ -364,7 +468,9 @@ export class ChannelController {
     conversationId: number,
   ): Promise<boolean> {
     const current =
-      await this.server.dbService.conversationDB.getConversation(conversationId);
+      await this.server.dbService.conversationDB.getConversation(
+        conversationId,
+      );
     if (!current || current.actorId !== actorId) {
       return false;
     }
@@ -380,7 +486,9 @@ export class ChannelController {
     );
   }
 
-  async getWechatConnectionState(actorId: number): Promise<WechatConnectionState> {
+  async getWechatConnectionState(
+    actorId: number,
+  ): Promise<WechatConnectionState> {
     const config = await this.server.dbService.getActorChannelConfig(actorId);
     let transportStatus: WechatTransportStatus = "disconnected";
     let blockedBy: WechatBlockedBy = null;
@@ -389,7 +497,7 @@ export class ChannelController {
     } else if (!this.server.actorRegistry?.get(actorId)) {
       blockedBy = "actor_offline";
     } else {
-      transportStatus = "connected";
+      transportStatus = "disconnected";
     }
 
     return {
@@ -455,7 +563,9 @@ export class ChannelController {
         allowProactive: input.allowProactive === true,
       });
     const conversation =
-      await this.server.dbService.conversationDB.getConversation(conversationId);
+      await this.server.dbService.conversationDB.getConversation(
+        conversationId,
+      );
     if (!conversation || typeof conversation.id !== "number") {
       throw new Error(`Conversation ${conversationId} not found after save.`);
     }

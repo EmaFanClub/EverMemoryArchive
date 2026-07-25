@@ -1,6 +1,6 @@
 import { expect, test, describe, beforeEach, afterEach } from "vitest";
 import { createMongo, MongoConversationMessageDB } from "../..";
-import type { Mongo } from "../..";
+import type { ConversationMessageEntity, Mongo } from "../..";
 
 describe("MongoConversationMessageDB with in-memory MongoDB", () => {
   let mongo: Mongo;
@@ -507,5 +507,196 @@ describe("MongoConversationMessageDB with in-memory MongoDB", () => {
     expect(deleted).toBe(true);
     message = await db.getConversationMessage(stored.id);
     expect(message).toBeNull();
+  });
+  test("migrates the exact legacy Inbox index with old/new coexistence idempotently", async () => {
+    const collection = mongo
+      .getDb()
+      .collection<ConversationMessageEntity>("conversation_messages");
+    await collection.createIndex(
+      { inboxId: 1 },
+      { unique: true, sparse: true, name: "inbox_business_commit_unique" },
+    );
+    await collection.createIndex(
+      { inboxId: 1, inboxCommitRole: 1 },
+      {
+        unique: true,
+        name: "inbox_commit_role_unique",
+        partialFilterExpression: {
+          inboxId: { $type: "string" },
+          inboxCommitRole: { $type: "string" },
+        },
+      },
+    );
+    await collection.insertMany([
+      {
+        id: 900,
+        actorId: 1,
+        conversationId: 1,
+        msgId: 900,
+        inboxId: "legacy-no-role",
+        message: { kind: "user", uid: "u", name: "U", contents: [] },
+      },
+      {
+        id: 901,
+        actorId: 1,
+        conversationId: 1,
+        msgId: 901,
+        message: { kind: "user", uid: "u", name: "U", contents: [] },
+      },
+    ] as never);
+
+    await Promise.all([db.createIndices(), db.createIndices()]);
+    await db.createIndices();
+
+    const indexes = await collection.listIndexes().toArray();
+    expect(
+      indexes.some((index) => index.name === "inbox_business_commit_unique"),
+    ).toBe(false);
+    expect(
+      indexes.some((index) => index.name === "inbox_commit_role_unique"),
+    ).toBe(true);
+    await expect(collection.countDocuments({})).resolves.toBe(2);
+    await db.addConversationMessage({
+      conversationId: 1,
+      actorId: 1,
+      inboxId: "shared",
+      inboxCommitRole: "input",
+      message: { kind: "user", uid: "u", name: "U", contents: [] },
+    });
+    await db.addConversationMessage({
+      conversationId: 1,
+      actorId: 1,
+      inboxId: "shared",
+      inboxCommitRole: "outcome",
+      message: { kind: "actor", name: "EMA", contents: [] },
+    });
+  });
+
+  test("Inbox index migration fails closed on conflicting rows without changing data", async () => {
+    const collection = mongo
+      .getDb()
+      .collection<ConversationMessageEntity>("conversation_messages");
+    await collection.insertMany([
+      {
+        id: 910,
+        actorId: 1,
+        conversationId: 1,
+        msgId: 910,
+        inboxId: "conflict-a",
+        inboxCommitRole: "outcome",
+        message: { kind: "actor", name: "EMA", contents: [] },
+      },
+      {
+        id: 911,
+        actorId: 1,
+        conversationId: 1,
+        msgId: 911,
+        inboxId: "conflict-a",
+        inboxCommitRole: "outcome",
+        message: {
+          kind: "actor",
+          name: "EMA",
+          contents: [{ type: "text", text: "different" }],
+        },
+      },
+    ] as never);
+
+    await expect(db.createIndices()).rejects.toThrow(
+      "INBOX_INDEX_MIGRATION_NEEDS_ATTENTION: conflicting Inbox commit rows",
+    );
+    const indexes = await collection.listIndexes().toArray();
+    expect(
+      indexes.some((index) => index.name === "inbox_commit_role_unique"),
+    ).toBe(false);
+    await expect(collection.countDocuments({})).resolves.toBe(2);
+  });
+
+  test("commits one business message per durable inbox id", async () => {
+    await db.createIndices();
+    const first = await db.addConversationMessage({
+      conversationId: 1,
+      actorId: 1,
+      inboxId: "inbox-business-1",
+      inboxCommitRole: "outcome",
+      message: {
+        kind: "actor",
+        name: "EMA",
+        contents: [{ type: "text", text: "first" }],
+      },
+      createdAt: 10,
+      msgId: 101,
+    });
+    const duplicate = await db.addConversationMessage({
+      conversationId: 1,
+      actorId: 1,
+      inboxId: "inbox-business-1",
+      inboxCommitRole: "outcome",
+      message: {
+        kind: "actor",
+        name: "EMA",
+        contents: [{ type: "text", text: "first" }],
+      },
+      createdAt: 20,
+      msgId: 102,
+    });
+    const input = await db.addConversationMessage({
+      conversationId: 1,
+      actorId: 1,
+      inboxId: "inbox-business-1",
+      inboxCommitRole: "input",
+      message: {
+        kind: "user",
+        uid: "u",
+        name: "U",
+        contents: [{ type: "text", text: "question" }],
+      },
+      createdAt: 5,
+      msgId: 100,
+    });
+    expect(input.message.kind).toBe("user");
+    expect(duplicate.id).toBe(first.id);
+    expect(duplicate.msgId).toBe(101);
+    expect(
+      (await db.listConversationMessages({ conversationId: 1 })).filter(
+        (item) => item.inboxId === "inbox-business-1",
+      ),
+    ).toHaveLength(2);
+
+    await expect(
+      db.addConversationMessage({
+        conversationId: 1,
+        actorId: 1,
+        inboxId: "inbox-business-1",
+        inboxCommitRole: "outcome",
+        message: {
+          kind: "actor",
+          name: "EMA",
+          contents: [{ type: "text", text: "conflicting outcome" }],
+        },
+      }),
+    ).rejects.toThrow("INBOX_BUSINESS_COMMIT_CONFLICT");
+  });
+
+  test("concurrent identical outcome commits resolve to one row", async () => {
+    await db.createIndices();
+    const commit = () =>
+      db.addConversationMessage({
+        conversationId: 1,
+        actorId: 1,
+        inboxId: "inbox-concurrent-1",
+        inboxCommitRole: "outcome",
+        message: {
+          kind: "actor" as const,
+          name: "EMA",
+          contents: [{ type: "text" as const, text: "same" }],
+        },
+      });
+    const results = await Promise.all(Array.from({ length: 10 }, commit));
+    expect(new Set(results.map((item) => item.id))).toHaveLength(1);
+    expect(
+      (await db.listConversationMessages({ conversationId: 1 })).filter(
+        (item) => item.inboxId === "inbox-concurrent-1",
+      ),
+    ).toHaveLength(1);
   });
 });

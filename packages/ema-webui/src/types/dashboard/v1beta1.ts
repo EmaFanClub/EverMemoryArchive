@@ -936,12 +936,20 @@ export interface ActorLifeLogActivity {
   lastBlockReason?: string;
   autoRetryDisabled?: boolean;
   needsAttentionAt?: number;
+  revision: number;
+  execution: {
+    attemptCount: number;
+    retryState: "none" | "retry_scheduled" | "needs_attention";
+  };
+  projection: { status: string; generation: number };
+  effects: { status: "not_applicable" | "pending" | "applied" };
 }
 
 export interface ActorLifeLogResponse {
   apiVersion: "v1beta1";
   actorId: string;
   generatedAt: string;
+  revision: number;
   world: {
     localDateTime: string;
     timezone: string;

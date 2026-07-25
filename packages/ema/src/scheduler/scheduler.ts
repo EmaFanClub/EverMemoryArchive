@@ -1,6 +1,10 @@
 import { Agenda, type IAgendaConfig } from "@hokify/agenda";
 import { MongoClient as AgendaMongoClient } from "mongodb-agenda";
 import type { Mongo } from "../db/mongo";
+
+type AgendaSchedulerConfig = Partial<IAgendaConfig> & {
+  db?: { collection?: string };
+};
 import type {
   Job,
   JobEverySpec,
@@ -20,7 +24,7 @@ export class AgendaScheduler implements Scheduler {
   /**
    * Collection name used by Agenda.
    */
-  readonly collectionName = "agenda";
+  readonly collectionName: string;
   private status: SchedulerStatus = "idle";
   private readonly agenda: Agenda;
   private readonly mongo: Mongo;
@@ -36,9 +40,10 @@ export class AgendaScheduler implements Scheduler {
    */
   static async create(
     mongo: Mongo,
-    config?: Partial<IAgendaConfig>,
+    config?: AgendaSchedulerConfig,
+    collectionName = "agenda",
   ): Promise<AgendaScheduler> {
-    const scheduler = new AgendaScheduler(mongo, config);
+    const scheduler = new AgendaScheduler(mongo, config, collectionName);
     await scheduler.initialize();
     return scheduler;
   }
@@ -48,9 +53,14 @@ export class AgendaScheduler implements Scheduler {
    * @param mongo - MongoDB instance used to resolve the Agenda connection URI.
    * @param config - Agenda configuration overrides.
    */
-  private constructor(mongo: Mongo, config?: Partial<IAgendaConfig>) {
-    this.agenda = new Agenda(config);
+  private constructor(
+    mongo: Mongo,
+    config?: AgendaSchedulerConfig,
+    collectionName = "agenda",
+  ) {
+    this.agenda = new Agenda(config as Partial<IAgendaConfig>);
     this.mongo = mongo;
+    this.collectionName = collectionName;
   }
 
   /**

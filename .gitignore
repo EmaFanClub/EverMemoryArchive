@@ -125,3 +125,7 @@ vite.config.ts.timestamp-*
 
 # WebUI runtime cache
 /packages/ema-webui/cache/
+
+# Ephemeral Stage A sandbox runtimes and manifests
+.ema_sandbox/
+.ema_sandbox-test/

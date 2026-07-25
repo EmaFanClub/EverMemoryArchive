@@ -1,3 +1,4 @@
+import { GlobalConfig } from "../config";
 import type { Server } from "../server";
 import type { Channel, ChannelAdapterFactory } from "./base";
 import { WebsocketChannelClient } from "./channel_client";
@@ -21,7 +22,7 @@ export class ChannelRegistry {
    * @returns Supported adapter names.
    */
   listAdapterNames(): string[] {
-    return ["qq", "wechat"];
+    return !GlobalConfig.isSandboxRuntime ? ["qq", "wechat"] : [];
   }
 
   /**

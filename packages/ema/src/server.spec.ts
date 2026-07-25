@@ -363,15 +363,28 @@ describe("Server", () => {
         this.dbService = {
           createIndices: vi.fn(async () => {}),
           longTermMemoryDB: { ensureVectorIndex: vi.fn() },
-          mongo: { close: () => { throw mongoError; } },
+          mongo: {
+            close: () => {
+              throw mongoError;
+            },
+          },
           lancedb: { close: vi.fn(async () => {}) },
         } as never;
       },
     );
-    vi.spyOn(Server.prototype, "restoreDevelopmentDataIfNeeded").mockResolvedValue(false);
+    vi.spyOn(
+      Server.prototype,
+      "restoreDevelopmentDataIfNeeded",
+    ).mockResolvedValue(false);
     vi.spyOn(Server.prototype, "loadGlobalConfig").mockResolvedValue(true);
-    vi.spyOn(Server.prototype, "start").mockImplementation(async function (this: Server) {
-      this.scheduler = { stop: () => { throw schedulerError; } } as never;
+    vi.spyOn(Server.prototype, "start").mockImplementation(async function (
+      this: Server,
+    ) {
+      this.scheduler = {
+        stop: () => {
+          throw schedulerError;
+        },
+      } as never;
       throw startupError;
     });
 
@@ -411,6 +424,65 @@ describe("Server", () => {
       await server.stop();
     }
   });
+
+  test("stop awaits the owned Outbox worker before closing storage", async () => {
+    const server = new (Server as any)() as Server;
+    const gate = deferred<void>();
+    const workerStop = vi.fn(async () => gate.promise);
+    const mongoClose = vi.fn(async () => {});
+    server.outboxWorker = { stop: workerStop } as never;
+    server.dbService = {
+      mongo: { close: mongoClose },
+      lancedb: { close: vi.fn(async () => {}) },
+    } as never;
+    const stopping = server.stop();
+    await vi.waitFor(() => expect(workerStop).toHaveBeenCalledTimes(1));
+    expect(mongoClose).not.toHaveBeenCalled();
+    let settled = false;
+    void stopping.then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    gate.resolve();
+    await stopping;
+    expect(mongoClose).toHaveBeenCalledTimes(1);
+    expect(settled).toBe(true);
+  });
+
+  test("startup Outbox worker failure participates in create rollback", async () => {
+    const error = new Error("outbox recovery failed");
+    const server = new (Server as any)() as Server;
+    server.dbService = {
+      createIndices: vi.fn(async () => {}),
+      longTermMemoryDB: {
+        ensureVectorIndex: vi.fn().mockResolvedValue({ state: "ready" }),
+      },
+      mongo: { close: vi.fn(async () => {}) },
+      lancedb: { close: vi.fn(async () => {}) },
+    } as never;
+    server.gateway = {
+      channelRegistry: { closeAll: vi.fn(async () => {}) },
+    } as never;
+    server.actorRegistry = {
+      restoreAll: vi.fn(async () => {}),
+      awaitBootInitAll: vi.fn(async () => {}),
+      disposeAll: vi.fn(async () => {}),
+    } as never;
+    server.scheduler = {
+      start: vi.fn(async () => {}),
+      stop: vi.fn(async () => {}),
+    } as never;
+    server.outboxWorker = {
+      start: vi.fn(async () => {
+        throw error;
+      }),
+      stop: vi.fn(async () => {}),
+    } as never;
+    await expect(server.outboxWorker.start()).rejects.toBe(error);
+    await server.stop();
+    expect(server.outboxWorker.stop).toHaveBeenCalledTimes(1);
+  });
 });
 
 function deferred<T>() {
@@ -422,3 +494,175 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
+
+describe("Server.start failure atomic lifecycle", () => {
+  async function fixture() {
+    const fs = new MemFs();
+    await loadTestGlobalConfig(fs);
+    const server = new (Server as any)() as Server;
+    server.logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never;
+    server.bus = {} as never;
+    server.controller = {} as never;
+    server.outboxService = {
+      recover: vi.fn(async () => 0),
+      processOne: vi.fn(async () => null),
+    } as never;
+    server.dbService = {
+      createIndices: vi.fn(async () => {}),
+      longTermMemoryDB: {
+        ensureVectorIndex: vi.fn(async () => ({ state: "ready" })),
+      },
+      mongo: { close: vi.fn(async () => {}) },
+      lancedb: { close: vi.fn(async () => {}) },
+    } as never;
+    return server;
+  }
+
+  test.each(["restore", "boot", "scheduler"] as const)(
+    "real start rolls back reverse-owned resources when %s phase fails",
+    async (phase) => {
+      const server = await fixture();
+      const scheduler = {
+        start: vi.fn(async () => {
+          if (phase === "scheduler") throw new Error("scheduler failed");
+        }),
+        stop: vi.fn(async () => {}),
+      };
+      vi.spyOn(AgendaScheduler, "create").mockResolvedValue(scheduler as never);
+      vi.spyOn(ActorRegistry.prototype, "restoreAll").mockImplementation(
+        async () => {
+          if (phase === "restore") throw new Error("restore failed");
+        },
+      );
+      vi.spyOn(ActorRegistry.prototype, "awaitBootInitAll").mockImplementation(
+        async () => {
+          if (phase === "boot") throw new Error("boot failed");
+        },
+      );
+      const dispose = vi
+        .spyOn(ActorRegistry.prototype, "disposeAll")
+        .mockResolvedValue();
+      const close = vi
+        .spyOn(ChannelRegistry.prototype, "closeAll")
+        .mockResolvedValue();
+      await expect(server.start()).rejects.toThrow("failed");
+      expect(scheduler.stop).toHaveBeenCalledTimes(1);
+      expect(dispose).toHaveBeenCalledTimes(1);
+      expect(close).toHaveBeenCalledTimes(1);
+      expect((server as any).runtimeStarted).toBe(false);
+      expect((server as any).startPromise).toBeNull();
+    },
+  );
+
+  test("real Outbox start failure rolls back scheduler, actors, and channels", async () => {
+    const server = await fixture();
+    const scheduler = {
+      start: vi.fn(async () => {}),
+      stop: vi.fn(async () => {}),
+    };
+    vi.spyOn(AgendaScheduler, "create").mockResolvedValue(scheduler as never);
+    vi.spyOn(ActorRegistry.prototype, "restoreAll").mockResolvedValue();
+    vi.spyOn(ActorRegistry.prototype, "awaitBootInitAll").mockResolvedValue();
+    const dispose = vi
+      .spyOn(ActorRegistry.prototype, "disposeAll")
+      .mockResolvedValue();
+    const close = vi
+      .spyOn(ChannelRegistry.prototype, "closeAll")
+      .mockResolvedValue();
+    (server as any).outboxService.recover = vi.fn(async () => {
+      throw new Error("outbox recovery failed");
+    });
+
+    await expect(server.start()).rejects.toThrow("outbox recovery failed");
+    expect(scheduler.stop).toHaveBeenCalledTimes(1);
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect((server as any).outboxWorker).toBeUndefined();
+    expect((server as any).runtimeStarted).toBe(false);
+    expect((server as any).startPromise).toBeNull();
+  });
+
+  test("vector initialization settles before later start failure and immediate retry cannot overlap it", async () => {
+    const server = await fixture();
+    const firstVector = deferred<{ state: "ready" }>();
+    let vectorCalls = 0;
+    let activeVectors = 0;
+    let maxActiveVectors = 0;
+    (server as any).dbService.longTermMemoryDB.ensureVectorIndex = vi.fn(
+      async () => {
+        vectorCalls += 1;
+        activeVectors += 1;
+        maxActiveVectors = Math.max(maxActiveVectors, activeVectors);
+        try {
+          if (vectorCalls === 1) return await firstVector.promise;
+          return { state: "ready" };
+        } finally {
+          activeVectors -= 1;
+        }
+      },
+    );
+    const scheduler = {
+      start: vi.fn(async () => {}),
+      stop: vi.fn(async () => {}),
+    };
+    vi.spyOn(AgendaScheduler, "create").mockResolvedValue(scheduler as never);
+    const restore = vi
+      .spyOn(ActorRegistry.prototype, "restoreAll")
+      .mockRejectedValueOnce(new Error("restore failed"))
+      .mockResolvedValue();
+    vi.spyOn(ActorRegistry.prototype, "awaitBootInitAll").mockResolvedValue();
+    vi.spyOn(ActorRegistry.prototype, "disposeAll").mockResolvedValue();
+    vi.spyOn(ChannelRegistry.prototype, "closeAll").mockResolvedValue();
+
+    const firstStart = server.start();
+    await vi.waitFor(() => expect(vectorCalls).toBe(1));
+    expect(restore).not.toHaveBeenCalled();
+    expect(activeVectors).toBe(1);
+    let rejected = false;
+    void firstStart.catch(() => {
+      rejected = true;
+    });
+    await Promise.resolve();
+    expect(rejected).toBe(false);
+
+    firstVector.resolve({ state: "ready" });
+    await expect(firstStart).rejects.toThrow("restore failed");
+    expect(activeVectors).toBe(0);
+    expect((server as any).backgroundTasks.size).toBe(0);
+
+    await server.start();
+    expect(vectorCalls).toBe(2);
+    expect(maxActiveVectors).toBe(1);
+    await server.stop();
+  });
+
+  test("concurrent real start shares one attempt, failed attempt rolls back, and retry creates at most one runtime", async () => {
+    const server = await fixture();
+    const gate = deferred<void>();
+    let creates = 0;
+    const scheduler = {
+      start: vi.fn(async () => {}),
+      stop: vi.fn(async () => {}),
+    };
+    vi.spyOn(AgendaScheduler, "create").mockImplementation(async () => {
+      creates += 1;
+      await gate.promise;
+      return scheduler as never;
+    });
+    vi.spyOn(ActorRegistry.prototype, "restoreAll").mockResolvedValue();
+    vi.spyOn(ActorRegistry.prototype, "awaitBootInitAll").mockResolvedValue();
+    vi.spyOn(ActorRegistry.prototype, "disposeAll").mockResolvedValue();
+    vi.spyOn(ChannelRegistry.prototype, "closeAll").mockResolvedValue();
+    const first = server.start();
+    const second = server.start();
+    await vi.waitFor(() => expect(creates).toBe(1));
+    gate.resolve();
+    await Promise.all([first, second]);
+    expect(creates).toBe(1);
+    await server.start();
+    expect(creates).toBe(1);
+    await server.stop();
+    await server.stop();
+    expect(scheduler.stop).toHaveBeenCalledTimes(1);
+  });
+});

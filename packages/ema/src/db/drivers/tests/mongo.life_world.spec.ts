@@ -306,12 +306,87 @@ describe("MongoLifeWorldDB", () => {
     });
 
     const placeId = await db.upsertWorldPlace(place({ status: "located" }));
+    await db.upsertLifeActivity(
+      activity({
+        id: 77,
+        actorId: 1,
+        type: "explore",
+        status: "completed",
+        locationId: `world-place-${placeId}`,
+      }),
+    );
     expect(
       await db.applyExplorationVisit(placeId, 77, "visited", 100),
     ).toMatchObject({ visitCount: 1, visitedActivityIds: [77] });
+    await mongo
+      .getDb()
+      .collection("world_places")
+      .updateOne(
+        { id: placeId },
+        { $unset: { importance: "", detailLevel: "", details: "" } },
+      );
     expect(
       await db.applyExplorationVisit(placeId, 77, "visited", 200),
-    ).toMatchObject({ visitCount: 1, lastVisitedAt: 100 });
+    ).toMatchObject({
+      visitCount: 1,
+      lastVisitedAt: 100,
+      importance: "ordinary",
+      detailLevel: "basic",
+      details: [],
+    });
+  });
+
+  test("exploration visits fail closed against non-terminal, forged, and cross-actor activities", async () => {
+    const placeId = await db.upsertWorldPlace(place({ status: "located" }));
+    const attempts = [
+      activity({
+        id: 81,
+        type: "explore",
+        status: "planned",
+        locationId: `world-place-${placeId}`,
+      }),
+      activity({
+        id: 82,
+        type: "explore",
+        status: "running",
+        locationId: `world-place-${placeId}`,
+      }),
+      activity({
+        id: 83,
+        type: "explore",
+        status: "cancelled",
+        locationId: `world-place-${placeId}`,
+      }),
+      activity({
+        id: 84,
+        type: "visit",
+        status: "completed",
+        locationId: `world-place-${placeId}`,
+      }),
+      activity({
+        id: 85,
+        actorId: 2,
+        type: "explore",
+        status: "completed",
+        locationId: `world-place-${placeId}`,
+      }),
+      activity({
+        id: 86,
+        type: "explore",
+        status: "completed",
+        locationId: "world-place-999",
+      }),
+    ];
+    for (const candidate of attempts) {
+      await db.upsertLifeActivity(candidate);
+      expect(
+        await db.applyExplorationVisit(placeId, candidate.id!, "visited", 100),
+      ).toBeNull();
+    }
+    expect(await db.getWorldPlace(placeId)).toMatchObject({
+      status: "located",
+      visitCount: 0,
+    });
   });
 
   test("queries only incomplete completion projections beyond an applied first page", async () => {
@@ -672,5 +747,417 @@ describe("MongoLifeWorldDB", () => {
     expect(await db.getWorldPlace(placeId)).toBeNull();
     expect(await db.getPlaceDiscovery(first)).toBeNull();
     expect(await db.getWorldPlace(otherPlace)).not.toBeNull();
+  });
+});
+
+describe("MongoLifeWorldDB home/detail compatibility", () => {
+  let mongo: Mongo;
+  let db: MongoLifeWorldDB;
+  beforeEach(async () => {
+    mongo = await createMongo("", "test-detail", "memory");
+    await mongo.connect();
+    db = new MongoLifeWorldDB(mongo);
+    await db.createIndices();
+  }, 60_000);
+  afterEach(async () => {
+    await mongo.close();
+  });
+
+  const wardrobe = () => ({
+    actorId: 1,
+    worldId: "ema-default",
+    objectKey: "bedroom-wardrobe",
+    locationId: "home-bedroom",
+    name: "衣柜",
+    kind: "wardrobe",
+    description: "双门衣柜",
+    container: true,
+    interaction: {
+      position: "closed" as const,
+      contentsKnowledge: "unknown" as const,
+    },
+  });
+
+  test("reseed preserves observed interaction and user-customized state", async () => {
+    const first = await db.upsertHomeObject(wardrobe());
+    await mongo
+      .getDb()
+      .collection("home_objects")
+      .updateOne(
+        { id: first },
+        {
+          $set: {
+            name: "我的衣柜",
+            description: "用户改过的描述",
+            interaction: {
+              position: "open",
+              contentsKnowledge: "observed",
+              observedContents: ["蓝围巾"],
+              observedAt: 123,
+            },
+            userState: { color: "walnut" },
+          },
+        },
+      );
+
+    expect(await db.upsertHomeObject(wardrobe())).toBe(first);
+    expect(
+      await db.listHomeObjects({ actorId: 1, locationId: "home-bedroom" }),
+    ).toEqual([
+      expect.objectContaining({
+        id: first,
+        name: "我的衣柜",
+        description: "用户改过的描述",
+        interaction: {
+          position: "open",
+          contentsKnowledge: "observed",
+          observedContents: ["蓝围巾"],
+          observedAt: 123,
+        },
+        userState: { color: "walnut" },
+      }),
+    ]);
+  });
+
+  test("concurrent furniture seeds insert once without overwriting state", async () => {
+    const ids = await Promise.all(
+      Array.from({ length: 12 }, () =>
+        db.upsertHomeObject(structuredClone(wardrobe())),
+      ),
+    );
+    expect(new Set(ids).size).toBe(1);
+    expect(await db.listHomeObjects({ actorId: 1 })).toHaveLength(1);
+  });
+
+  test("safely reads legacy places", async () => {
+    const id = await db.upsertWorldPlace(
+      place({ placeKey: "legacy", visitCount: 0 }),
+    );
+    await mongo
+      .getDb()
+      .collection("world_places")
+      .updateOne(
+        { id },
+        { $unset: { importance: "", detailLevel: "", details: "" } },
+      );
+    expect(await db.getWorldPlace(id)).toMatchObject({
+      importance: "ordinary",
+      detailLevel: "outline",
+      details: [],
+    });
+  });
+});
+
+describe("MongoLifeWorldDB scoped home actions", () => {
+  let mongo: Mongo;
+  let db: MongoLifeWorldDB;
+  beforeEach(async () => {
+    mongo = await createMongo("", "test-home-actions", "memory");
+    await mongo.connect();
+    db = new MongoLifeWorldDB(mongo);
+    await db.createIndices();
+    for (const actorId of [1, 2]) {
+      await db.upsertActorLifeState({
+        actorId,
+        worldId: "ema-default",
+        timezone: "Asia/Shanghai",
+        homeLocationId: "home-bedroom",
+        currentLocationId: "home-bedroom",
+        mood: {
+          valence: 0,
+          arousal: 0,
+          socialEnergy: 0,
+          curiosity: 0,
+          stress: 0,
+          causes: [],
+          updatedAt: 1,
+        },
+        recentCompletedActivityIds: [],
+      });
+      await db.upsertHomeObject({
+        actorId,
+        worldId: "ema-default",
+        objectKey: "bedroom-wardrobe",
+        locationId: "home-bedroom",
+        name: "衣柜",
+        kind: "wardrobe",
+        description: "双门衣柜",
+        container: true,
+        interaction: { position: "closed", contentsKnowledge: "unknown" },
+      });
+    }
+  }, 60_000);
+  afterEach(async () => mongo.close());
+
+  test("persists move idempotently and actor/world scoped", async () => {
+    await Promise.all(
+      Array.from({ length: 8 }, () =>
+        db.moveActorHomeLocation({
+          actorId: 1,
+          worldId: "ema-default",
+          locationId: "home-kitchen",
+          movedAt: 100,
+        }),
+      ),
+    );
+    expect(await db.getActorLifeState(1)).toMatchObject({
+      currentLocationId: "home-kitchen",
+      homeNavigationAt: 100,
+    });
+    expect(await db.getActorLifeState(2)).toMatchObject({
+      currentLocationId: "home-bedroom",
+    });
+    expect(
+      await db.moveActorHomeLocation({
+        actorId: 1,
+        worldId: "forged",
+        locationId: "home-balcony",
+        movedAt: 101,
+      }),
+    ).toBeNull();
+  });
+
+  test("inspection is room/object/actor scoped and keeps contents unknown", async () => {
+    const observed = await db.observeHomeObject({
+      actorId: 1,
+      worldId: "ema-default",
+      locationId: "home-bedroom",
+      objectKey: "bedroom-wardrobe",
+      open: true,
+      observedAt: 100,
+    });
+    expect(observed).toMatchObject({
+      actorId: 1,
+      interaction: {
+        position: "open",
+        contentsKnowledge: "unknown",
+        observedAt: 100,
+      },
+    });
+    expect(observed?.interaction.observedContents).toBeUndefined();
+    expect(
+      await db.observeHomeObject({
+        actorId: 1,
+        worldId: "ema-default",
+        locationId: "home-kitchen",
+        objectKey: "bedroom-wardrobe",
+        observedAt: 101,
+      }),
+    ).toBeNull();
+    expect((await db.listHomeObjects({ actorId: 2 }))[0]).toMatchObject({
+      interaction: { position: "closed", contentsKnowledge: "unknown" },
+    });
+  });
+
+  test("uses one monotonic location fence for move/activity ties", async () => {
+    await db.moveActorHomeLocation({
+      actorId: 1,
+      worldId: "ema-default",
+      locationId: "home-kitchen",
+      movedAt: 300,
+    });
+    expect(
+      await db.applyLifeActivityState(
+        activity({
+          id: 41,
+          actorId: 1,
+          locationId: "home-balcony",
+          status: "completed",
+          completedAt: 299,
+        }),
+        301,
+      ),
+    ).toBe(true);
+    expect(await db.getActorLifeState(1)).toMatchObject({
+      currentLocationId: "home-kitchen",
+      locationFenceAt: 300,
+      locationFenceOrder: "move:home-kitchen",
+    });
+
+    // At equal time, the stable order (move > activity) is independent of race order.
+    await db.applyLifeActivityState(
+      activity({
+        id: 42,
+        actorId: 1,
+        locationId: "home-balcony",
+        status: "completed",
+        completedAt: 300,
+      }),
+      302,
+    );
+    expect((await db.getActorLifeState(1))?.currentLocationId).toBe(
+      "home-kitchen",
+    );
+    expect(
+      await db.moveActorHomeLocation({
+        actorId: 1,
+        worldId: "ema-default",
+        locationId: "home-living-room",
+        movedAt: 298,
+      }),
+    ).toBeNull();
+  });
+
+  test("does not claim state marker while inspection lock blocks projection", async () => {
+    const completed = activity({
+      id: 43,
+      actorId: 1,
+      locationId: "home-balcony",
+      status: "completed",
+      completedAt: 600,
+    });
+    await db.upsertLifeActivity(completed);
+    await mongo
+      .getDb()
+      .collection("actor_life_states")
+      .updateOne(
+        { actorId: 1 },
+        {
+          $set: {
+            homeInspectionToken: "inspect:test-held",
+            homeInspectionUntil: Date.now() + 30_000,
+          },
+        },
+      );
+
+    const blocked = await db.applyLifeActivityState(completed, 601);
+    if (blocked) await db.claimLifeActivityEffect(43, "stateAppliedAt", 601);
+    expect(blocked).toBe(false);
+    expect(
+      (await db.getLifeActivity(43))?.effects?.stateAppliedAt,
+    ).toBeUndefined();
+    expect((await db.getActorLifeState(1))?.currentLocationId).toBe(
+      "home-bedroom",
+    );
+
+    await mongo
+      .getDb()
+      .collection("actor_life_states")
+      .updateOne(
+        { actorId: 1, homeInspectionToken: "inspect:test-held" },
+        { $unset: { homeInspectionToken: "", homeInspectionUntil: "" } },
+      );
+    const recovered = await db.applyLifeActivityState(completed, 602);
+    if (recovered) await db.claimLifeActivityEffect(43, "stateAppliedAt", 602);
+
+    expect(recovered).toBe(true);
+    expect(await db.getActorLifeState(1)).toMatchObject({
+      currentLocationId: "home-balcony",
+      stateProjectionActivityId: 43,
+    });
+    expect((await db.getLifeActivity(43))?.effects?.stateAppliedAt).toBe(602);
+  });
+
+  test("rejects inspection when a concurrent move changed its location fence", async () => {
+    const before = await db.getActorLifeState(1);
+    await db.moveActorHomeLocation({
+      actorId: 1,
+      worldId: "ema-default",
+      locationId: "home-kitchen",
+      movedAt: 500,
+    });
+    expect(
+      await db.observeHomeObject({
+        actorId: 1,
+        worldId: "ema-default",
+        locationId: "home-bedroom",
+        objectKey: "bedroom-wardrobe",
+        observedAt: 501,
+        expectedLocationFenceAt: before?.locationFenceAt,
+        expectedLocationFenceOrder: before?.locationFenceOrder,
+      }),
+    ).toBeNull();
+    expect((await db.listHomeObjects({ actorId: 1 }))[0]).toMatchObject({
+      interaction: { position: "closed", contentsKnowledge: "unknown" },
+    });
+  });
+});
+
+describe("LifeActivity authority and attempt audit", () => {
+  let mongo: Mongo;
+  let db: MongoLifeWorldDB;
+  beforeEach(async () => {
+    mongo = await createMongo("", "test", "memory");
+    await mongo.connect();
+    db = new MongoLifeWorldDB(mongo);
+    await db.createIndices();
+  }, 60_000);
+  afterEach(async () => mongo.close());
+
+  test("fences stale generations and keeps distinct attempt tokens with audit", async () => {
+    const id = await db.upsertLifeActivity(activity({ activityGeneration: 2 }));
+    await expect(
+      db.claimLifeActivity({
+        id,
+        expectedGeneration: 1,
+        executionKey: "old",
+        transitionedAt: 100,
+      }),
+    ).resolves.toBeNull();
+    const running = await db.claimLifeActivity({
+      id,
+      expectedGeneration: 2,
+      executionKey: "attempt:a",
+      transitionedAt: 101,
+      leaseDurationMs: 10,
+    });
+    expect(running).toMatchObject({
+      activityGeneration: 2,
+      currentAttemptToken: "attempt:a",
+      attemptCount: 1,
+    });
+    expect(running?.attempts?.[0]).toMatchObject({
+      token: "attempt:a",
+      generation: 2,
+      attemptNumber: 1,
+      outcome: "running",
+    });
+    await db.requeueLifeActivity({
+      id,
+      executionKey: "attempt:a",
+      retryAt: 112,
+      transitionedAt: 112,
+      progress: "half",
+      blockReason: "partial_progress",
+    });
+    const second = await db.claimLifeActivity({
+      id,
+      expectedGeneration: 2,
+      executionKey: "attempt:b",
+      transitionedAt: 112,
+    });
+    expect(second?.attempts).toMatchObject([
+      { token: "attempt:a", outcome: "retry_scheduled", progress: "half" },
+      { token: "attempt:b", outcome: "running", attemptNumber: 2 },
+    ]);
+  });
+
+  test("queries current exactly and projection cannot revive terminal authority", async () => {
+    const old = await db.upsertLifeActivity(activity({ plannedStartAt: 1 }));
+    const current = await db.upsertLifeActivity(
+      activity({ plannedStartAt: 2 }),
+    );
+    await db.claimLifeActivity({
+      id: current,
+      expectedGeneration: 1,
+      executionKey: "attempt",
+      transitionedAt: 10,
+    });
+    expect((await db.getCurrentLifeActivity(1))?.id).toBe(current);
+    await db.completeLifeActivity({
+      id: current,
+      executionKey: "attempt",
+      transitionedAt: 11,
+    });
+    await expect(
+      db.markLifeActivityProjection({
+        id: current,
+        generation: 1,
+        status: "scheduled",
+        observedAt: 12,
+      }),
+    ).resolves.toBeNull();
+    expect((await db.getLifeActivity(current))?.status).toBe("completed");
+    expect((await db.getLifeActivity(old))?.status).toBe("planned");
   });
 });

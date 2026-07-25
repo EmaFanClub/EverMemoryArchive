@@ -217,6 +217,25 @@ export interface CharacterInterestSeed {
   confidence: number;
 }
 
+/** Character ontology in the life world, independent of chat transport. */
+export interface CharacterEmbodiment {
+  mode: "embodied" | "disembodied" | "unknown";
+  worldScope: "life_world" | "unspecified";
+  realWorldHumanClaim: "not_claimed" | "explicit" | "unknown";
+  unobservedDetailPolicy: "unknown_not_absent";
+}
+
+/** Currently supported observation and communication surfaces. */
+export interface CharacterAffordances {
+  sensoryAccess: Array<
+    "life_world_state" | "delivered_text" | "delivered_media"
+  >;
+  communicationMedia: Array<
+    "chat_text" | "chat_image" | "chat_audio" | "chat_video" | "chat_file"
+  >;
+  remotePhysicalCopresence: "unavailable" | "explicit" | "unknown";
+}
+
 export interface CharacterBlueprint {
   identity: {
     canonicalName: string;
@@ -230,6 +249,10 @@ export interface CharacterBlueprint {
   };
   dialogue: DialogueStyle;
   lifeSeed: { interests: CharacterInterestSeed[] };
+  /** Optional on disk for compatibility; runtime supplies safe defaults when absent. */
+  embodiment?: CharacterEmbodiment;
+  /** Optional on disk for compatibility; runtime supplies safe defaults when absent. */
+  affordances?: CharacterAffordances;
   provenance: Array<{
     sourceType: "role" | "user" | "training" | "migration";
     sourceId: string;
@@ -530,6 +553,7 @@ export interface ExternalIdentityBindingDB {
    */
   getExternalIdentityBindingByUid(
     uid: string,
+    channel?: string,
   ): Promise<ExternalIdentityBindingEntity | null>;
 
   /**
@@ -731,6 +755,10 @@ export interface ConversationMessageEntity extends Entity {
    * Platform-scoped message identifier.
    */
   channelMessageId?: string;
+  /** Durable Inbox identity. Legacy rows may have only this field. */
+  inboxId?: string;
+  /** Separates inbound user commit from actor reply/silence outcome. */
+  inboxCommitRole?: "input" | "outcome";
   /**
    * Whether the message has already entered the buffered recent-history window.
    */
@@ -971,6 +999,13 @@ export interface ShortTermMemoryEntity extends Entity {
   sourceType?: "life_activity";
   sourceId?: number;
   sourceStatus?: LifeActivityStatus;
+  /** Durable append-only remediation identity and source. */
+  remediationNaturalKey?: string;
+  remediationSource?: {
+    storage: "short-term" | "long-term";
+    id: number;
+    policyVersion: number;
+  };
   /**
    * The date and time the short-term memory was last updated.
    */
@@ -1088,6 +1123,13 @@ export interface LongTermMemoryEntity extends Entity {
    * The messages ids facilitating the long term memory, for debugging purpose.
    */
   messages?: number[];
+  /** Durable append-only remediation identity and source. */
+  remediationNaturalKey?: string;
+  remediationSource?: {
+    storage: "short-term" | "long-term";
+    id: number;
+    policyVersion: number;
+  };
 }
 
 /**
@@ -1356,6 +1398,15 @@ export interface ActorLifeStateEntity extends Entity {
   timezone: string;
   homeLocationId: string;
   currentLocationId: string;
+  /** Legacy direct-navigation timestamp; retained for old records. */
+  homeNavigationAt?: DbDate;
+  /** Unified monotonic location fence shared by moves and activity projection. */
+  locationFenceAt?: DbDate;
+  /** Deterministic tie-break when two location facts have the same timestamp. */
+  locationFenceOrder?: string;
+  /** Short bounded lock serializing furniture observation with location writes. */
+  homeInspectionToken?: string;
+  homeInspectionUntil?: DbDate;
   currentActivityId?: number;
   mood: MoodState;
   /** Most recently completed activity IDs, oldest first (at most ten). */
@@ -1373,6 +1424,44 @@ export type LifeActivityStatus =
   | "completed"
   | "cancelled";
 
+export type LifeActivityAttemptOutcome =
+  | "running"
+  | "retry_scheduled"
+  | "blocked"
+  | "needs_attention"
+  | "completed"
+  | "cancelled";
+
+/** Durable execution audit. Generation identifies the activity projection; token identifies one claim. */
+export interface LifeActivityAttempt {
+  token: string;
+  generation: number;
+  attemptNumber: number;
+  startedAt: DbDate;
+  leaseExpiresAt: DbDate;
+  endedAt?: DbDate;
+  outcome: LifeActivityAttemptOutcome;
+  progress?: string;
+  blockReason?: string;
+  error?: string;
+}
+
+export type LifeActivityProjectionStatus =
+  | "pending"
+  | "scheduled"
+  | "running"
+  | "terminal"
+  | "needs_attention";
+
+export interface LifeActivityProjection {
+  generation: number;
+  naturalKey: string;
+  status: LifeActivityProjectionStatus;
+  scheduledAt?: DbDate;
+  observedAt: DbDate;
+  error?: string;
+}
+
 /** A planned or executed activity in an actor's life. */
 export interface LifeActivityEntity extends Entity {
   actorId: number;
@@ -1387,6 +1476,8 @@ export interface LifeActivityEntity extends Entity {
   cancelledAt?: DbDate;
   motivation: string;
   expectedOutcome?: string;
+  /** Stable business generation. It changes only when an activity is explicitly regenerated. */
+  activityGeneration?: number;
   /** Partial, explicitly non-terminal progress from an execution attempt. */
   progress?: string;
   /** Earliest time at which a planned activity may be claimed again. */
@@ -1398,8 +1489,14 @@ export interface LifeActivityEntity extends Entity {
   /** Stops automatic execution after bounded retries while preserving recoverability. */
   autoRetryDisabled?: boolean;
   needsAttentionAt?: DbDate;
-  /** Stable identity of the executor generation currently holding the lease. */
+  /** Legacy alias for currentAttemptToken; retained for forward compatibility. */
   executionKey?: string;
+  /** Unique claim token for the currently running attempt (never an Agenda generation key). */
+  currentAttemptToken?: string;
+  /** Append-only bounded-by-policy attempt audit. */
+  attempts?: LifeActivityAttempt[];
+  /** Last observed one-way Agenda projection state. */
+  projection?: LifeActivityProjection;
   leaseExpiresAt?: DbDate;
   result?: string;
   moodBefore?: MoodState;
@@ -1476,6 +1573,8 @@ export interface LifeActivityTransitionRequest {
 
 export interface ClaimLifeActivityRequest {
   id: number;
+  /** Fences an obsolete Agenda projection before any executor work starts. */
+  expectedGeneration?: number;
   executionKey?: string;
   transitionedAt?: DbDate;
   leaseDurationMs?: number;
@@ -1493,6 +1592,15 @@ export interface RequeueLifeActivityRequest {
   error?: string;
   autoRetryDisabled?: boolean;
   needsAttentionAt?: DbDate;
+}
+
+export interface MarkLifeActivityProjectionRequest {
+  id: number;
+  generation: number;
+  status: LifeActivityProjectionStatus;
+  observedAt?: DbDate;
+  scheduledAt?: DbDate;
+  error?: string;
 }
 
 export interface CompleteLifeActivityRequest {
@@ -1588,6 +1696,44 @@ export interface ListShareCandidatesRequest {
   limit?: number;
 }
 
+export type FactKnowledge = "unknown" | "reported" | "observed";
+
+export interface HomeObjectInteraction {
+  position: "open" | "closed" | "not-applicable";
+  contentsKnowledge: "unknown" | "observed" | "not-applicable";
+  observedContents?: string[];
+  observedAt?: DbDate;
+}
+
+/** Actor-scoped factual state for a stable item of furniture or storage. */
+export interface HomeObjectEntity extends Entity {
+  actorId: number;
+  worldId: string;
+  objectKey: string;
+  locationId: string;
+  name: string;
+  kind: string;
+  description: string;
+  container: boolean;
+  interaction: HomeObjectInteraction;
+  updatedAt?: DbDate;
+}
+
+export interface WorldPlaceDetail {
+  key: string;
+  value?: string;
+  knowledge: FactKnowledge;
+  source?: ExperienceSource;
+  observedAt?: DbDate;
+}
+
+export type WorldPlaceImportance =
+  | "ordinary"
+  | "notable"
+  | "significant"
+  | "landmark";
+export type WorldPlaceDetailLevel = "outline" | "basic" | "rich" | "deep";
+
 /** Lifecycle of a place as it becomes part of an actor's world. */
 export type WorldPlaceStatus =
   | "rumored"
@@ -1627,6 +1773,12 @@ export interface WorldPlaceEntity extends Entity {
   firstLocatedAt?: DbDate;
   lastVisitedAt?: DbDate;
   visitCount: number;
+  /** Explicit importance; missing legacy values safely mean ordinary. */
+  importance?: WorldPlaceImportance;
+  /** Persisted deterministic projection of importance and visit count. */
+  detailLevel?: WorldPlaceDetailLevel;
+  /** Facts may be unknown/reported/observed; absence is never inferred. */
+  details?: WorldPlaceDetail[];
   /** Exploration activity natural keys already counted as visits. */
   visitedActivityIds?: number[];
   /** Durable exploration generation; cancellation remains a tombstone until explicit reopen. */
@@ -1713,11 +1865,47 @@ export interface ListPlaceDiscoveriesRequest {
 }
 
 /** Persistence operations for the life-world MVP. */
+export interface ListHomeObjectsRequest {
+  actorId: number;
+  worldId?: string;
+  locationId?: string;
+}
+
+export interface MoveActorHomeLocationRequest {
+  actorId: number;
+  worldId: string;
+  locationId: string;
+  movedAt: DbDate;
+}
+
+export interface ObserveHomeObjectRequest {
+  actorId: number;
+  worldId: string;
+  locationId: string;
+  objectKey: string;
+  observedAt: DbDate;
+  /** Location fence observed by the controller before this interaction. */
+  expectedLocationFenceAt?: DbDate;
+  expectedLocationFenceOrder?: string;
+  /** Opening is an observed physical state; it never implies known contents. */
+  open?: boolean;
+}
+
 export interface LifeWorldDB {
   getActorLifeState(actorId: number): Promise<ActorLifeStateEntity | null>;
+  listHomeObjects?(req: ListHomeObjectsRequest): Promise<HomeObjectEntity[]>;
+  upsertHomeObject?(entity: HomeObjectEntity): Promise<number>;
+  observeHomeObject?(
+    req: ObserveHomeObjectRequest,
+  ): Promise<HomeObjectEntity | null>;
   upsertActorLifeState(entity: ActorLifeStateEntity): Promise<number>;
+  moveActorHomeLocation?(
+    req: MoveActorHomeLocationRequest,
+  ): Promise<ActorLifeStateEntity | null>;
 
   getLifeActivity(id: number): Promise<LifeActivityEntity | null>;
+  /** Exact authoritative query; never inferred from a recent-activity window. */
+  getCurrentLifeActivity?(actorId: number): Promise<LifeActivityEntity | null>;
   listLifeActivities(
     req: ListLifeActivitiesRequest,
   ): Promise<LifeActivityEntity[]>;
@@ -1733,6 +1921,10 @@ export interface LifeWorldDB {
   /** Atomically claims a planned activity; returns null when another executor won. */
   claimLifeActivity(
     req: ClaimLifeActivityRequest,
+  ): Promise<LifeActivityEntity | null>;
+  /** Records one-way Agenda projection observations without changing business status. */
+  markLifeActivityProjection?(
+    req: MarkLifeActivityProjectionRequest,
   ): Promise<LifeActivityEntity | null>;
   /** Lease-aware running -> planned retry transition. */
   requeueLifeActivity?(
@@ -1827,4 +2019,210 @@ export interface LifeWorldDB {
     to: ShareCandidateStatus,
     transitionedAt?: DbDate,
   ): Promise<ShareCandidateEntity | null>;
+}
+
+/** Durable inbound-message state. Legacy conversation rows have no Inbox row and are never inferred/replayed. */
+export type InboxStatus =
+  | "received"
+  | "persisted"
+  | "deferred_until_wake"
+  | "processing"
+  | "responded"
+  | "intentionally_silent"
+  | "failed"
+  | "needs_attention";
+export type InboxOutcome = "responded" | "intentionally_silent";
+
+export interface InboxEntity {
+  schemaVersion: 1;
+  inboxId: string;
+  actorId: number;
+  conversationId: number;
+  ingressKey: string;
+  correlationId: string;
+  payloadHash: string;
+  payload: unknown;
+  status: InboxStatus;
+  outcome?: InboxOutcome;
+  attemptCount: number;
+  maxAttempts: number;
+  availableAt: DbDate;
+  claimToken?: string;
+  claimOwner?: string;
+  leaseUntil?: DbDate;
+  lastError?: string;
+  needsAttentionAt?: DbDate;
+  completedAt?: DbDate;
+  createdAt: DbDate;
+  updatedAt: DbDate;
+}
+
+export interface InboxIngress {
+  actorId: number;
+  conversationId: number;
+  /** A3 supplies a channel-scoped stable natural key; generated callback keys must also be persisted by A3. */
+  ingressKey: string;
+  correlationId: string;
+  payload: unknown;
+  deferUntilWake?: boolean;
+  maxAttempts?: number;
+}
+export interface InboxClaim {
+  entity: InboxEntity;
+  token: string;
+}
+export interface InboxListRequest {
+  actorId: number;
+  conversationId?: number;
+  status?: InboxStatus;
+  limit?: number;
+}
+
+export interface InboxDB {
+  ingest(
+    input: InboxIngress,
+    now?: DbDate,
+  ): Promise<{ entity: InboxEntity; duplicate: boolean }>;
+  claim(
+    actorId: number,
+    owner: string,
+    now?: DbDate,
+    leaseMs?: number,
+    inboxId?: string,
+  ): Promise<InboxClaim | null>;
+  renew(
+    inboxId: string,
+    token: string,
+    now?: DbDate,
+    leaseMs?: number,
+  ): Promise<boolean>;
+  complete(
+    inboxId: string,
+    token: string,
+    outcome: InboxOutcome,
+    now?: DbDate,
+  ): Promise<boolean>;
+  fail(
+    inboxId: string,
+    token: string,
+    error: string,
+    retryAt: DbDate,
+    now?: DbDate,
+  ): Promise<"failed" | "needs_attention" | "stale">;
+  deferUntilWake(
+    inboxId: string,
+    token: string,
+    now?: DbDate,
+  ): Promise<boolean>;
+  releaseDeferred(
+    actorId: number,
+    limit: number,
+    now?: DbDate,
+  ): Promise<number>;
+  recoverExpired(actorId: number, limit: number, now?: DbDate): Promise<number>;
+  list(request: InboxListRequest): Promise<InboxEntity[]>;
+}
+
+/** Durable outbound responsibility. Bridge acceptance and delivery are deliberately distinct. */
+export type OutboxStatus =
+  | "pending"
+  | "attempting"
+  | "accepted_by_bridge"
+  | "delivered"
+  | "delivery_unknown"
+  | "failed_retryable"
+  | "needs_attention"
+  | "cancelled";
+export type OutboxKind = "reply" | "proactive";
+export interface OutboxEntity {
+  schemaVersion: 1;
+  outboxId: string;
+  actorId: number;
+  conversationId: number;
+  realm: "default" | "sandbox";
+  connector: string;
+  idempotencyKey: string;
+  correlationId: string;
+  kind: OutboxKind;
+  payload: unknown;
+  payloadHash: string;
+  status: OutboxStatus;
+  attemptCount: number;
+  maxAttempts: number;
+  availableAt: DbDate;
+  claimToken?: string;
+  claimOwner?: string;
+  leaseUntil?: DbDate;
+  bridgeMessageId?: string;
+  lastErrorCode?: string;
+  lastError?: string;
+  needsAttentionAt?: DbDate;
+  completedAt?: DbDate;
+  createdAt: DbDate;
+  updatedAt: DbDate;
+}
+export interface OutboxEnqueue extends Pick<
+  OutboxEntity,
+  | "actorId"
+  | "conversationId"
+  | "realm"
+  | "connector"
+  | "idempotencyKey"
+  | "correlationId"
+  | "kind"
+  | "payload"
+> {
+  maxAttempts?: number;
+}
+export interface OutboxClaim {
+  entity: OutboxEntity;
+  token: string;
+}
+export interface OutboxDB {
+  enqueue(
+    input: OutboxEnqueue,
+    now?: DbDate,
+  ): Promise<{ entity: OutboxEntity; duplicate: boolean }>;
+  claim(
+    owner: string,
+    now?: DbDate,
+    leaseMs?: number,
+    outboxId?: string,
+  ): Promise<OutboxClaim | null>;
+  renew(
+    outboxId: string,
+    token: string,
+    now?: DbDate,
+    leaseMs?: number,
+  ): Promise<boolean>;
+  settle(
+    outboxId: string,
+    token: string,
+    result: {
+      status:
+        | "accepted_by_bridge"
+        | "delivered"
+        | "delivery_unknown"
+        | "failed_retryable"
+        | "needs_attention";
+      retryAt?: DbDate;
+      bridgeMessageId?: string;
+      errorCode?: string;
+      error?: string;
+    },
+    now?: DbDate,
+  ): Promise<boolean>;
+  cancelByConnector(
+    actorId: number,
+    connector: string,
+    reason: string,
+    now?: DbDate,
+  ): Promise<number>;
+  recoverExpired(limit: number, now?: DbDate): Promise<number>;
+  list(request: {
+    actorId: number;
+    conversationId?: number;
+    status?: OutboxStatus;
+    limit?: number;
+  }): Promise<OutboxEntity[]>;
 }

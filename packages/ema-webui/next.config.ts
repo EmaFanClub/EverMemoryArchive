@@ -22,6 +22,9 @@ function readWorkspaceVersion() {
 }
 
 const nextConfig: NextConfig = {
+  ...(process.env.EMA_NEXT_DIST_DIR
+    ? { distDir: process.env.EMA_NEXT_DIST_DIR }
+    : {}),
   output: "standalone",
   outputFileTracingRoot: workspaceRoot,
   transpilePackages: ["ema", "mongodb"],

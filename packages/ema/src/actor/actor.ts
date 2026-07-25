@@ -20,6 +20,7 @@ import type {
   ActorSystemInput,
 } from "./base";
 import { ActorWorker } from "./actor_worker";
+import type { InboxHandlerContext, InboxProcessResult } from "./inbox_service";
 import {
   SessionManager,
   type SessionManagerQueueEvent,
@@ -62,6 +63,14 @@ export class Actor {
   >();
   private readonly groupConversationLastActivityAt = new Map<number, number>();
   private readonly enqueueChains = new Map<number, Promise<void>>();
+  private readonly inboxWaiters = new Map<
+    string,
+    {
+      resolve: (result: InboxProcessResult) => void;
+      reject: (error: Error) => void;
+      claim: InboxHandlerContext;
+    }
+  >();
   private readonly groupSegmentsWithReply = new Set<number>();
   private readonly closingGroupConversations = new Map<number, Promise<void>>();
   private actorDisplayNamePromise: Promise<string> | null = null;
@@ -179,6 +188,13 @@ export class Actor {
     this.transition = null;
     this.logger.info("Actor awake", { dayDate: this.dayDate });
     this.publishRuntimeStatus("wake:complete");
+    this.runDetached(
+      this.server.inboxService
+        ?.recover(this.actorId, true, 20)
+        .then(() => this.server.gateway.consumeInbox(this.actorId, 20))
+        .then(() => undefined) ?? Promise.resolve(),
+      "release deferred inbox after wake",
+    );
     this.tryAcquireConversation();
   }
 
@@ -241,6 +257,7 @@ export class Actor {
     message: ChannelEvent,
     conversationId: number,
     msgId?: number,
+    inboxId?: string,
   ): Promise<void> {
     let envelope: ActorInput;
     if (message.kind === "chat") {
@@ -250,6 +267,7 @@ export class Actor {
       envelope = {
         kind: "chat",
         conversationId,
+        ...(inboxId ? { inboxId } : {}),
         msgId,
         inputs: message.inputs,
         time: message.time,
@@ -261,11 +279,59 @@ export class Actor {
       envelope = {
         kind: "system",
         conversationId,
+        ...(inboxId ? { inboxId } : {}),
         inputs: message.inputs,
         time: message.time,
       } satisfies ActorSystemInput;
     }
     return this.enqueueActorInput(conversationId, envelope);
+  }
+
+  /** Validates the live Inbox fence immediately before model/tool/business work. */
+  async assertInboxClaimLive(inboxId: string): Promise<void> {
+    const waiter = this.inboxWaiters.get(inboxId);
+    if (!waiter)
+      throw new Error("INBOX_FENCE_REJECTED: no live runtime claim.");
+    await waiter.claim.assertLive();
+  }
+
+  /** Enqueues a durable Inbox input and waits for actual ActorWorker business commit. */
+  async processInboxInput(
+    message: ChannelEvent,
+    conversationId: number,
+    msgId: number,
+    inboxId: string,
+    claim: InboxHandlerContext,
+  ): Promise<InboxProcessResult> {
+    if (this.inboxWaiters.has(inboxId)) {
+      throw new Error(
+        `Inbox ${inboxId} is already attached to this actor runtime.`,
+      );
+    }
+    const completed = new Promise<InboxProcessResult>((resolve, reject) => {
+      this.inboxWaiters.set(inboxId, { resolve, reject, claim });
+    });
+    const abort = () => {
+      const waiter = this.inboxWaiters.get(inboxId);
+      if (!waiter) return;
+      this.inboxWaiters.delete(inboxId);
+      // Abort owned provider/tool work before exposing the rejected waiter;
+      // callers observing rejection can therefore rely on cancellation having begun.
+      const abortWork = this.currentWorker?.abortOwnedWork();
+      void abortWork?.catch(() => undefined);
+      waiter.reject(
+        new Error("INBOX_FENCE_REJECTED: claim heartbeat was lost."),
+      );
+    };
+    claim.signal.addEventListener("abort", abort, { once: true });
+    try {
+      await claim.assertLive();
+      await this.enqueueChannelEvent(message, conversationId, msgId, inboxId);
+      return await completed;
+    } finally {
+      claim.signal.removeEventListener("abort", abort);
+      this.inboxWaiters.delete(inboxId);
+    }
   }
 
   async enqueueActorInput(
@@ -322,7 +388,12 @@ export class Actor {
       });
       return;
     }
-    this.sessionManager.enqueue(conversationId, input);
+    const evicted = this.sessionManager.enqueue(conversationId, input);
+    if (evicted?.inboxId) {
+      const waiter = this.inboxWaiters.get(evicted.inboxId);
+      this.inboxWaiters.delete(evicted.inboxId);
+      waiter?.reject(new Error("INBOX_QUEUE_CAPACITY_RETRY"));
+    }
     this.logger.debug("Actor input enqueued", {
       conversationId,
       kind: input.kind,
@@ -506,6 +577,13 @@ export class Actor {
       this.actorId,
       triggeredAt,
     );
+    // No-model, bounded repair only. Legacy conversation rows are not inferred as Inbox work.
+    await this.server.inboxService?.recover(
+      this.actorId,
+      false,
+      20,
+      triggeredAt,
+    );
 
     if (!shouldWake) {
       return;
@@ -679,6 +757,27 @@ export class Actor {
       );
     });
     worker.events.on("workFinished", (event) => {
+      for (const inboxId of event.inboxIds) {
+        const waiter = this.inboxWaiters.get(inboxId);
+        if (!waiter) continue;
+        this.inboxWaiters.delete(inboxId);
+        if (!event.ok) {
+          waiter.reject(event.error ?? new Error(event.msg));
+          continue;
+        }
+        void waiter.claim
+          .assertLive()
+          .then(() =>
+            waiter.resolve({
+              outcome: event.outcome ?? "intentionally_silent",
+            }),
+          )
+          .catch((error) =>
+            waiter.reject(
+              error instanceof Error ? error : new Error(String(error)),
+            ),
+          );
+      }
       if (!event.ok) {
         this.logger.error(
           `Worker finished with error for conversation ${conversationId}: ${event.msg}`,
@@ -800,6 +899,12 @@ export class Actor {
     this.groupSegmentsWithReply.clear();
     this.closingGroupConversations.clear();
     this.sessionManager.clear();
+    for (const [inboxId, waiter] of this.inboxWaiters) {
+      waiter.reject(
+        new Error(`Actor disposed before Inbox ${inboxId} committed.`),
+      );
+    }
+    this.inboxWaiters.clear();
     this.releaseConversation();
     this.status = "sleep";
     this.transition = null;

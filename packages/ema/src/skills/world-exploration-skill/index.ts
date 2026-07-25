@@ -32,7 +32,7 @@ const schema = z.discriminatedUnion("action", [
 
 export default class WorldExplorationSkill extends Skill {
   description =
-    "用于让虚拟世界渐进扩展：记录听说的地点、确认地点并安排亲自探索；听说不等于去过。";
+    "用于让生活世界渐进扩展：记录听说的地点、确认地点并安排亲自探索；听说不等于去过。";
   parameters = schema.toJSONSchema();
 
   async execute(args: unknown, context?: ToolContext): Promise<ToolResult> {

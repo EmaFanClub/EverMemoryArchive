@@ -218,7 +218,7 @@ describe("WorldExpansionService", () => {
   });
 
   test("promotes completed exploration visits gradually to familiar", async () => {
-    const { service } = fixture();
+    const { service, activities } = fixture();
     const place = await service.discoverPlace({
       actorId: 1,
       name: "画材店",
@@ -229,25 +229,85 @@ describe("WorldExpansionService", () => {
     });
     await service.locatePlace(1, place.id!, 200);
     for (let index = 0; index < 3; index++) {
-      const updated = await service.recordVisit(
-        {
-          id: 50 + index,
-          actorId: 1,
-          type: "explore",
-          title: "探索",
-          locationId: `world-place-${place.id}`,
-          status: "completed",
-          plannedAt: 1,
-          plannedStartAt: 2,
-          motivation: "",
-          relatedInterestIds: [],
-          relatedMemoryIds: [],
-          experienceSource: "activity",
-        },
-        300 + index,
-      );
+      const completed = {
+        id: 50 + index,
+        actorId: 1,
+        type: "explore",
+        title: "探索",
+        locationId: `world-place-${place.id}`,
+        status: "completed" as const,
+        plannedAt: 1,
+        plannedStartAt: 2,
+        motivation: "",
+        relatedInterestIds: [],
+        relatedMemoryIds: [],
+        experienceSource: "activity" as const,
+      };
+      activities.set(completed.id, structuredClone(completed));
+      const updated = await service.recordVisit(completed, 300 + index);
       expect(updated?.status).toBe(index === 2 ? "familiar" : "visited");
     }
+  });
+
+  test("rejects non-completed, forged, cross-actor, and duplicate visits", async () => {
+    const { service, places, activities, discoveries } = fixture();
+    const place = await service.discoverPlace({
+      actorId: 1,
+      name: "河畔公园",
+      source: "conversation",
+      at: 100,
+    });
+    await service.locatePlace(1, place.id!, 200);
+    const base = {
+      id: 80,
+      actorId: 1,
+      type: "explore",
+      title: "探索",
+      locationId: `world-place-${place.id}`,
+      status: "planned" as const,
+      plannedAt: 1,
+      plannedStartAt: 2,
+      motivation: "",
+      relatedInterestIds: [],
+      relatedMemoryIds: [],
+      experienceSource: "activity" as const,
+    };
+    activities.set(base.id, structuredClone(base));
+
+    for (const status of ["planned", "running", "cancelled"] as const) {
+      activities.get(base.id)!.status = status;
+      expect(await service.recordVisit({ ...base, status }, 300)).toBeNull();
+    }
+    activities.get(base.id)!.status = "planned";
+    expect(
+      await service.recordVisit({ ...base, status: "completed" }, 300),
+    ).toBeNull();
+
+    const completed = { ...base, status: "completed" as const };
+    activities.set(base.id, structuredClone(completed));
+    expect(
+      await service.recordVisit({ ...completed, actorId: 2 }, 300),
+    ).toBeNull();
+    expect(
+      await service.recordVisit(
+        { ...completed, locationId: "world-place-999" },
+        300,
+      ),
+    ).toBeNull();
+    expect(places.get(place.id!)!.visitCount).toBe(0);
+    expect(discoveries.size).toBe(1);
+
+    expect(await service.recordVisit(completed, 400)).toMatchObject({
+      visitCount: 1,
+    });
+    expect(await service.recordVisit(completed, 500)).toMatchObject({
+      visitCount: 1,
+      lastVisitedAt: 400,
+    });
+    expect(places.get(place.id!)!.visitCount).toBe(1);
+    expect(
+      [...discoveries.values()].filter((item) => item.relatedActivityId === 80),
+    ).toHaveLength(1);
   });
 
   test("enforces a bounded weekly discovery budget", async () => {

@@ -136,7 +136,7 @@ export class LanceMemoryVectorIndex extends MongoMemorySearchAdaptor {
    */
   async indexLongTermMemory(entity: LongTermMemoryEntity): Promise<void> {
     if (!this.indexTable || !this.active || this.status.state !== "ready") {
-      return;
+      throw new Error("Long-term memory vector index is not ready for writes.");
     }
     const id = entity.id;
     if (!id) {
@@ -410,6 +410,7 @@ export class LanceMemoryVectorIndex extends MongoMemorySearchAdaptor {
     if (!actorId) {
       throw new Error("actorId must be provided");
     }
+    if (await this.hasActiveTableMemory(id)) return;
     const embedding = await this.active.embeddingEngine.createEmbedding(
       this.active.dimensions,
       entity.memory,

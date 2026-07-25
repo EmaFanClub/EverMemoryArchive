@@ -26,3 +26,19 @@ describe("memory utils", () => {
     );
   });
 });
+
+describe("short-term memory date validation", () => {
+  test("validates canonical dates by kind including real calendar days", async () => {
+    const { isValidShortTermMemoryDate } = await import("../utils");
+    expect(isValidShortTermMemoryDate("activity", "2026-07-24")).toBe(true);
+    expect(isValidShortTermMemoryDate("day", "2024-02-29")).toBe(true);
+    expect(isValidShortTermMemoryDate("day", "2026-02-29")).toBe(false);
+    expect(isValidShortTermMemoryDate("activity", "remediation:key")).toBe(
+      false,
+    );
+    expect(isValidShortTermMemoryDate("month", "2026-07")).toBe(true);
+    expect(isValidShortTermMemoryDate("month", "2026-13")).toBe(false);
+    expect(isValidShortTermMemoryDate("year", "2026")).toBe(true);
+    expect(isValidShortTermMemoryDate("year", "2026-07")).toBe(false);
+  });
+});

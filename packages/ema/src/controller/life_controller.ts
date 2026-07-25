@@ -86,11 +86,99 @@ export class LifeController {
     return updated;
   }
 
-  async listActivities(actorId: number, input: ListLifeActivitiesInput = {}) {
-    return await this.server.dbService.lifeWorldDB.listLifeActivities({
-      ...input,
+  /** Lists the finite home layout and all persisted actor-owned furniture in one call. */
+  async listHome(actorId: number) {
+    const state = await this.server.lifeService.ensureActor(actorId);
+    const objects =
+      (await this.server.dbService.lifeWorldDB.listHomeObjects?.({
+        actorId,
+        worldId: state.worldId,
+      })) ?? [];
+    const rooms = (await import("../world")).DEFAULT_LOCATIONS.filter(
+      (location) => location.id.startsWith("home-"),
+    ).map((location) => ({
+      id: location.id,
+      name: location.name,
+      description: location.description,
+      current: state.currentLocationId === location.id,
+      objects: objects.filter((object) => object.locationId === location.id),
+    }));
+    return {
+      worldId: state.worldId,
+      currentLocationId: state.currentLocationId,
+      rooms,
+    };
+  }
+
+  /** Atomically persists movement, limited to the actor's own finite home. */
+  async moveHome(actorId: number, locationId: string, at = Date.now()) {
+    if (!locationId.startsWith("home-") || !isDefaultLocationId(locationId)) {
+      throw new RangeError(`Invalid home locationId: ${locationId}`);
+    }
+    const state = await this.server.lifeService.ensureActor(actorId, at);
+    const move = this.server.dbService.lifeWorldDB.moveActorHomeLocation;
+    if (!move) throw new Error("Home navigation persistence is unavailable.");
+    const updated = await move.call(this.server.dbService.lifeWorldDB, {
       actorId,
+      worldId: state.worldId,
+      locationId,
+      movedAt: at,
     });
+    if (!updated)
+      throw new Error("Actor home state changed or is unavailable.");
+    return updated;
+  }
+
+  /** Inspects only furniture at the actor's persisted current location. */
+  async inspectHomeObject(
+    actorId: number,
+    objectKey: string,
+    open = false,
+    at = Date.now(),
+  ) {
+    const state = await this.server.lifeService.ensureActor(actorId, at);
+    if (!state.currentLocationId.startsWith("home-")) {
+      throw new Error("The actor is not currently at home.");
+    }
+    const observe = this.server.dbService.lifeWorldDB.observeHomeObject;
+    if (!observe) throw new Error("Home object persistence is unavailable.");
+    const object = await observe.call(this.server.dbService.lifeWorldDB, {
+      actorId,
+      worldId: state.worldId,
+      locationId: state.currentLocationId,
+      objectKey,
+      observedAt: at,
+      ...(state.locationFenceAt !== undefined
+        ? { expectedLocationFenceAt: state.locationFenceAt }
+        : {}),
+      ...(state.locationFenceOrder !== undefined
+        ? { expectedLocationFenceOrder: state.locationFenceOrder }
+        : {}),
+      ...(open ? { open: true } : {}),
+    });
+    if (!object)
+      throw new Error(
+        "Furniture is not in the actor's current room or cannot be opened.",
+      );
+    return object;
+  }
+
+  async listActivities(actorId: number, input: ListLifeActivitiesInput = {}) {
+    return await this.server.lifeService.listActivityReadModels(actorId, input);
+  }
+
+  async getActivity(actorId: number, activityId: number) {
+    return await this.server.lifeService.getActivityReadModel(
+      actorId,
+      activityId,
+    );
+  }
+
+  async getCurrentActivity(actorId: number) {
+    const activity = await this.server.lifeService.getCurrentActivity(actorId);
+    return activity?.id === undefined
+      ? null
+      : this.server.lifeService.getActivityReadModel(actorId, activity.id);
   }
 
   async listInterests(actorId: number, input: ListActorInterestsInput = {}) {

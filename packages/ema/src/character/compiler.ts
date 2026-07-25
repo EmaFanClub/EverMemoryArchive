@@ -35,6 +35,9 @@ export class CharacterCompiler {
       throw new Error("Character identity requires a non-empty role name.");
     const roleBook =
       explicitRoleBook || `我是${name}。除此之外的身份、过去和偏好尚未明确。`;
+    const embodimentMode = detectExplicitDisembodiment(roleBook)
+      ? "disembodied"
+      : "embodied";
     const blueprint: CharacterBlueprint = {
       identity: {
         canonicalName: name,
@@ -61,6 +64,27 @@ export class CharacterCompiler {
       },
       dialogue: extractDialogueStyle(roleBook),
       lifeSeed: { interests: extractInterestSeeds(roleBook) },
+      embodiment: {
+        mode: embodimentMode,
+        worldScope: "life_world",
+        realWorldHumanClaim: "not_claimed",
+        unobservedDetailPolicy: "unknown_not_absent",
+      },
+      affordances: {
+        sensoryAccess: [
+          "life_world_state",
+          "delivered_text",
+          "delivered_media",
+        ],
+        communicationMedia: [
+          "chat_text",
+          "chat_image",
+          "chat_audio",
+          "chat_video",
+          "chat_file",
+        ],
+        remotePhysicalCopresence: "unavailable",
+      },
       provenance: [
         {
           sourceType:
@@ -82,7 +106,7 @@ export class CharacterCompiler {
     return {
       actorId: input.actorId,
       revisionId,
-      schemaVersion: 1,
+      schemaVersion: 2,
       status: "published",
       blueprint,
       source: input.source ?? "compiler",
@@ -132,4 +156,20 @@ function extractInterestSeeds(text: string): CharacterInterestSeed[] {
       currentGoal: `在${topic}上形成一个具体的新进展`,
       confidence: 0.9,
     }));
+}
+
+/** Explicit negation wins over the project embodied default. */
+export function detectExplicitDisembodiment(text: string): boolean {
+  let normalized = text.replace(/\s+/g, " ").trim();
+  // Remove only the locally negated candidate, not the whole statement: a
+  // later independent clause may still explicitly declare disembodiment.
+  const negatedCandidates = [
+    /(?:不是|并非|绝非)(?:一个|一种)?(?:没有身体|没有肉身|无身体|无形|非具身|纯(?:粹)?(?:数字|虚拟|精神|意识|信息)(?:的)?(?:存在|生命|意识|角色|实体)?)/gi,
+    /(?:not|isn['’]?t|am not|is not)\s+(?:disembodied|incorporeal|bodiless|without (?:a )?(?:physical )?body|pure(?:ly)? (?:digital|virtual) (?:being|entity|consciousness))/gi,
+  ];
+  for (const pattern of negatedCandidates) normalized = normalized.replace(pattern, " ");
+  return [
+    /(?:明确(?:设定|定义)?为|是|属于|作为)?(?:无形|非具身|无具身|无身体|没有身体|没有肉身|不存在实体身体|纯(?:粹)?(?:数字|虚拟|精神|意识|信息))(?:的)?(?:存在|生命|意识|角色|实体)?/i,
+    /(?:disembodied|incorporeal|bodiless|without (?:a )?(?:physical )?body|pure(?:ly)? (?:digital|virtual) (?:being|entity|consciousness))/i,
+  ].some((pattern) => pattern.test(normalized));
 }

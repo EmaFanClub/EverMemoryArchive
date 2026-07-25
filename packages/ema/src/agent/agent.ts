@@ -175,7 +175,13 @@ export class Agent {
   /** Execute agent loop until task is complete or max steps reached. */
   async mainLoop(): Promise<void> {
     const toolDict = new Map(this.contextManager.tools.map((t) => [t.name, t]));
-    const maxSteps = AGENT_MAX_STEPS;
+    const maxSteps = Math.max(
+      1,
+      Math.min(
+        AGENT_MAX_STEPS,
+        this.contextManager.state.runLimits?.maxSteps ?? AGENT_MAX_STEPS,
+      ),
+    );
     let step = 0;
     const traceId = this.contextManager.state.traceId;
 
@@ -210,6 +216,27 @@ export class Agent {
       // Add model message to context
       this.contextManager.addModelMessage(response);
 
+      const toolCalls = response.contents.filter(isToolCall);
+      if (
+        this.contextManager.state.runLimits?.stopOnToolFailure &&
+        toolCalls.length > 1
+      ) {
+        const error = new Error(
+          `Rollup allows at most one tool call per provider turn; received ${toolCalls.length}.`,
+        );
+        this.logger.warn(error.message, {
+          traceId,
+          step: step + 1,
+          toolCallCount: toolCalls.length,
+        });
+        this.events.emit("runFinished", {
+          ok: false,
+          msg: error.message,
+          error,
+        });
+        return;
+      }
+
       // Check if task is complete (no tool calls)
       if (checkCompleteMessages(this.contextManager.messages)) {
         const finishReason = response.metadata?.finishReason ?? "UNKNOWN";
@@ -222,7 +249,6 @@ export class Agent {
 
       // Execute tool calls
       // The loop cannot be interrupted during the process.
-      const toolCalls = response.contents.filter(isToolCall);
       const toolResults: ToolResult[] = [];
       for (const toolCall of toolCalls) {
         const toolCallId = toolCall.toolCallId;
@@ -320,6 +346,17 @@ export class Agent {
             durationMs: Date.now() - toolStartedAt,
             result,
           });
+          if (this.contextManager.state.runLimits?.stopOnToolFailure) {
+            const error = new Error(
+              `Rollup tool validation/execution failed: ${toolName}: ${result.content ?? "unknown failure"}`,
+            );
+            this.events.emit("runFinished", {
+              ok: false,
+              msg: error.message,
+              error,
+            });
+            return;
+          }
         }
 
         const { images, ...textPayload } = result;

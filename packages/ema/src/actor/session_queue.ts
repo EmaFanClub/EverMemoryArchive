@@ -54,21 +54,21 @@ export class SessionQueue<T> {
       DEFAULT_SESSION_QUEUE_OPTIONS.rateLimitWindowMs;
   }
 
-  push(value: T, now: number = Date.now()): void {
+  push(value: T, now: number = Date.now()): T | null {
     this.refreshLock(now);
-    let dropped = false;
+    let evicted: T | null = null;
     if (this.items.length >= this.maxQueueSize) {
-      this.items.shift();
-      dropped = true;
+      evicted = this.items.shift() ?? null;
     }
     this.items.push(value);
-    if (dropped) {
+    if (evicted !== null) {
       this.emitEvent({
         type: "dropped",
         queueSize: this.items.length,
         maxQueueSize: this.maxQueueSize,
       });
     }
+    return evicted;
   }
 
   tryPop(now: number = Date.now()): T | null {

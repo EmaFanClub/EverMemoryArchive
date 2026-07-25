@@ -2,6 +2,8 @@ import type {
   WorldPlaceConnectionEntity,
   WorldPlaceEntity,
   WorldPlaceStatus,
+  WorldPlaceDetailLevel,
+  WorldPlaceImportance,
 } from "../db";
 import type { WorldLocation } from "./base";
 import { createWorldTimeSnapshot } from "./time";
@@ -13,6 +15,46 @@ export interface DynamicPlaceDefaults {
   readonly availableActivityTypes?: readonly string[];
   readonly weatherExposure?: WorldLocation["weatherExposure"];
   readonly private?: boolean;
+}
+
+const IMPORTANCE_SCORE: Record<WorldPlaceImportance, number> = {
+  ordinary: 0,
+  notable: 1,
+  significant: 2,
+  landmark: 3,
+};
+const DETAIL_LEVELS = ["outline", "basic", "rich", "deep"] as const;
+
+/** Pure, deterministic detail budget: importance and completed visits only. */
+export function resolveWorldPlaceDetailLevel(
+  place: Pick<WorldPlaceEntity, "importance" | "visitCount">,
+): WorldPlaceDetailLevel {
+  const visits = Math.max(0, Math.floor(place.visitCount ?? 0));
+  const visitScore = visits >= 6 ? 3 : visits >= 3 ? 2 : visits >= 1 ? 1 : 0;
+  return DETAIL_LEVELS[
+    Math.min(
+      3,
+      Math.max(IMPORTANCE_SCORE[place.importance ?? "ordinary"], visitScore),
+    )
+  ]!;
+}
+
+export function getWorldPlaceDetailBudget(
+  level: WorldPlaceDetailLevel,
+): number {
+  return ({ outline: 1, basic: 2, rich: 4, deep: 6 } as const)[level];
+}
+
+/** Safe read defaults for records written before layered place detail existed. */
+export function normalizeWorldPlaceDetails(
+  place: WorldPlaceEntity,
+): WorldPlaceEntity {
+  return {
+    ...place,
+    importance: place.importance ?? "ordinary",
+    detailLevel: resolveWorldPlaceDetailLevel(place),
+    details: (place.details ?? []).map((detail) => ({ ...detail })),
+  };
 }
 
 /** Stable location ID used when a persisted place enters the world graph. */

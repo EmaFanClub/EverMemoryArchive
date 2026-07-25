@@ -83,10 +83,14 @@ export class MongoExternalIdentityBindingDB implements ExternalIdentityBindingDB
    */
   async getExternalIdentityBindingByUid(
     uid: string,
+    channel?: string,
   ): Promise<ExternalIdentityBindingEntity | null> {
     const db = this.mongo.getDb();
     const collection = db.collection<ExternalIdentityBindingEntity>(this.$cn);
-    const binding = await collection.findOne({ uid });
+    const binding = await collection.findOne({
+      uid,
+      ...(channel ? { channel } : {}),
+    });
     if (!binding) {
       return null;
     }
@@ -115,7 +119,7 @@ export class MongoExternalIdentityBindingDB implements ExternalIdentityBindingDB
     if (entity.id === undefined || entity.id === null) {
       const existing = await collection.findOne({
         $or: [
-          { uid: entity.uid },
+          { uid: entity.uid, channel: entity.channel },
           { userId: entity.userId, channel: entity.channel },
         ],
       });
@@ -145,7 +149,12 @@ export class MongoExternalIdentityBindingDB implements ExternalIdentityBindingDB
     const db = this.mongo.getDb();
     const collection = db.collection<ExternalIdentityBindingEntity>(this.$cn);
     await collection.createIndex({ id: 1 }, { unique: true });
-    await collection.createIndex({ uid: 1 }, { unique: true });
+    // Additive connector-scoped lookup. The historical global UID unique index is
+    // deliberately preserved: startup never drops/rebuilds an existing index.
+    await collection.createIndex(
+      { channel: 1, uid: 1 },
+      { name: "channel_uid_lookup" },
+    );
     await collection.createIndex({ userId: 1, channel: 1 }, { unique: true });
   }
 }

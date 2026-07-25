@@ -38,7 +38,13 @@ export function ActorLifeLog({ actor }: { actor: ActorSummary }) {
       if (manual) setRefreshing(true);
       try {
         const response = await getActorLifeLog(actor.id, { cache: "no-store" });
-        setData(response);
+        setData((current) =>
+          current &&
+          current.actorId === response.actorId &&
+          current.revision > response.revision
+            ? current
+            : response,
+        );
         setError(null);
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : "生活日志加载失败");
@@ -169,7 +175,7 @@ export function ActorLifeLog({ actor }: { actor: ActorSummary }) {
                   ) : activity.status === "planned" &&
                     activity.nextAttemptAt ? (
                     <p className={styles.actorLifeTimelineRetry}>
-                      {activity.progress ? "已有进展" : "等待重试"} ·{" "}
+                      {activity.progress ? "已有进展·待继续" : "等待重试"} ·{" "}
                       {formatRetryTime(activity.nextAttemptAt)}继续
                     </p>
                   ) : null}
@@ -251,7 +257,10 @@ function moodLabel(mood: ActorLifeLogResponse["world"]["mood"]) {
 
 function activityStatusLabel(activity: ActorLifeLogActivity) {
   if (activity.autoRetryDisabled) return "需要关注";
-  if (activity.status === "planned" && activity.progress) return "部分完成";
+  if (activity.status === "completed" && activity.effects.status === "pending")
+    return "已完成·状态同步中";
+  if (activity.status === "planned" && activity.progress)
+    return "已有进展·待继续";
   if (activity.status === "planned" && activity.nextAttemptAt) return "待重试";
   return statusLabel[activity.status];
 }

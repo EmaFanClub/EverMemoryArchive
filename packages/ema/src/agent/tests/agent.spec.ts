@@ -5,6 +5,7 @@ import type { LLMClient } from "../../llm";
 import type { Message } from "../../llm/schema";
 import { KeepSilenceTool } from "../../tools/keep_silence_tool";
 import { LifeActivityResultTool } from "../../tools/life_activity_result_tool";
+import { ExecSkillTool } from "../../tools/exec_skill_tool";
 
 describe("Agent helpers", () => {
   test("checkCompleteMessages returns true for final text response", () => {
@@ -324,5 +325,186 @@ describe("Agent helpers", () => {
         stopFollowingGroup: true,
       },
     ]);
+  });
+});
+
+describe("bounded agent runs", () => {
+  test("stops a rollup immediately after tool validation failure", async () => {
+    const generate = vi.fn().mockResolvedValue({
+      role: "model",
+      contents: [
+        {
+          type: "tool_call",
+          toolCallId: "bad-1",
+          name: "missing_rollup_tool",
+          arguments: {},
+        },
+      ],
+    });
+    const agent = new Agent({
+      setRetryCallback: vi.fn(),
+      generate,
+    } as unknown as LLMClient);
+    const finished = new Promise<Parameters<typeof agent.events.emit>[1]>(
+      (resolve) => agent.events.once("runFinished", resolve),
+    );
+    await agent.runWithState({
+      runLimits: { maxSteps: 4, stopOnToolFailure: true },
+      systemPrompt: "roll up",
+      messages: [{ role: "user", contents: [{ type: "text", text: "go" }] }],
+      tools: [],
+    });
+    await expect(finished).resolves.toMatchObject({ ok: false });
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  test("completes successfully after a successful tool and final no-tool response", async () => {
+    const execute = vi.fn(async () => ({ success: true, content: "done" }));
+    const generate = vi
+      .fn()
+      .mockResolvedValueOnce({
+        role: "model",
+        contents: [
+          {
+            type: "tool_call",
+            toolCallId: "one-tool",
+            name: "side_effect",
+            arguments: {},
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        role: "model",
+        contents: [{ type: "text", text: "complete" }],
+        metadata: { finishReason: "STOP" },
+      });
+    const agent = new Agent({
+      setRetryCallback: vi.fn(),
+      generate,
+    } as unknown as LLMClient);
+    const finished = new Promise<Parameters<typeof agent.events.emit>[1]>(
+      (resolve) => agent.events.once("runFinished", resolve),
+    );
+
+    await agent.runWithState({
+      runLimits: { maxSteps: 4, stopOnToolFailure: true },
+      systemPrompt: "roll up",
+      messages: [{ role: "user", contents: [{ type: "text", text: "go" }] }],
+      tools: [
+        {
+          name: "side_effect",
+          description: "test",
+          parameters: {},
+          execute,
+        },
+      ],
+    });
+
+    await expect(finished).resolves.toMatchObject({ ok: true, msg: "STOP" });
+    expect(generate).toHaveBeenCalledTimes(2);
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
+  test("fails a multi-tool rollup response after one provider attempt without executing tools", async () => {
+    const execute = vi.fn(async () => ({ success: true }));
+    const generate = vi.fn().mockResolvedValue({
+      role: "model",
+      contents: [
+        {
+          type: "tool_call",
+          toolCallId: "first",
+          name: "side_effect",
+          arguments: {},
+        },
+        {
+          type: "tool_call",
+          toolCallId: "second",
+          name: "side_effect",
+          arguments: {},
+        },
+      ],
+    });
+    const agent = new Agent({
+      setRetryCallback: vi.fn(),
+      generate,
+    } as unknown as LLMClient);
+
+    await agent.runWithState({
+      runLimits: { maxSteps: 4, stopOnToolFailure: true },
+      systemPrompt: "roll up",
+      messages: [{ role: "user", contents: [{ type: "text", text: "go" }] }],
+      tools: [
+        {
+          name: "side_effect",
+          description: "test",
+          parameters: {},
+          execute,
+        },
+      ],
+    });
+
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  test("fails a disallowed rollup skill after one provider attempt without executing it", async () => {
+    const execute = vi.fn(async () => ({ success: true }));
+    const generate = vi.fn().mockResolvedValue({
+      role: "model",
+      contents: [
+        {
+          type: "tool_call",
+          toolCallId: "forbidden",
+          name: "exec_skill",
+          arguments: { skill_name: "world-exploration-skill" },
+        },
+      ],
+    });
+    const agent = new Agent({
+      setRetryCallback: vi.fn(),
+      generate,
+    } as unknown as LLMClient);
+
+    await agent.runWithState({
+      runLimits: { maxSteps: 4, stopOnToolFailure: true },
+      systemPrompt: "roll up",
+      messages: [{ role: "user", contents: [{ type: "text", text: "go" }] }],
+      tools: [
+        new ExecSkillTool({
+          "world-exploration-skill": { execute } as any,
+        }),
+      ],
+      toolContext: {
+        allowedSkillNames: new Set(["update-short-term-memory-skill"]),
+      },
+    });
+
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  test("honors a per-run provider-turn upper bound", async () => {
+    const generate = vi.fn().mockResolvedValue({
+      role: "model",
+      contents: [
+        {
+          type: "tool_call",
+          toolCallId: "loop",
+          name: "unknown",
+          arguments: {},
+        },
+      ],
+    });
+    const agent = new Agent({
+      setRetryCallback: vi.fn(),
+      generate,
+    } as unknown as LLMClient);
+    await agent.runWithState({
+      runLimits: { maxSteps: 3 },
+      systemPrompt: "bounded",
+      messages: [{ role: "user", contents: [{ type: "text", text: "go" }] }],
+      tools: [],
+    });
+    expect(generate).toHaveBeenCalledTimes(3);
   });
 });

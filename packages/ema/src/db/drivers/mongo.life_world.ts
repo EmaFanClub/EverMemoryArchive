@@ -1,8 +1,14 @@
+import { randomUUID } from "node:crypto";
 import type { Filter, UpdateFilter } from "mongodb";
 
 import type {
   ActorInterestEntity,
   ActorLifeStateEntity,
+  HomeObjectEntity,
+  ListHomeObjectsRequest,
+  MarkLifeActivityProjectionRequest,
+  MoveActorHomeLocationRequest,
+  ObserveHomeObjectRequest,
   ClaimLifeActivityRequest,
   CompleteLifeActivityRequest,
   LifeActivityEffect,
@@ -30,10 +36,15 @@ import type {
   WorldPlaceTransitionRequest,
 } from "../base";
 import type { Mongo } from "../mongo";
+import {
+  normalizeWorldPlaceDetails,
+  resolveWorldPlaceDetailLevel,
+} from "../../world/dynamic_places";
 import { getNextId, omitMongoId, upsertEntity } from "../mongo/utils";
 
 const ACTOR_LIFE_STATES = "actor_life_states";
 const LIFE_ACTIVITIES = "life_activities";
+const HOME_OBJECTS = "home_objects";
 const ACTOR_INTERESTS = "actor_interests";
 const WEB_DISCOVERIES = "web_discoveries";
 const SHARE_CANDIDATES = "share_candidates";
@@ -46,6 +57,7 @@ export class MongoLifeWorldDB implements LifeWorldDB {
   readonly collections = [
     ACTOR_LIFE_STATES,
     LIFE_ACTIVITIES,
+    HOME_OBJECTS,
     ACTOR_INTERESTS,
     WEB_DISCOVERIES,
     SHARE_CANDIDATES,
@@ -76,8 +88,196 @@ export class MongoLifeWorldDB implements LifeWorldDB {
     return upsertEntity(this.mongo, ACTOR_LIFE_STATES, entity);
   }
 
+  async moveActorHomeLocation(
+    req: MoveActorHomeLocationRequest,
+  ): Promise<ActorLifeStateEntity | null> {
+    const order = `move:${req.locationId}`;
+    const now = Date.now();
+    const updated = await this.mongo
+      .getDb()
+      .collection<ActorLifeStateEntity>(ACTOR_LIFE_STATES)
+      .findOneAndUpdate(
+        {
+          actorId: req.actorId,
+          worldId: req.worldId,
+          $and: [
+            {
+              $or: [
+                { homeInspectionToken: { $exists: false } },
+                { homeInspectionUntil: { $lte: now } },
+              ],
+            },
+            {
+              $or: [
+                { locationFenceAt: { $exists: false } },
+                { locationFenceAt: { $lt: req.movedAt } },
+                {
+                  locationFenceAt: req.movedAt,
+                  locationFenceOrder: { $lte: order },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          $set: {
+            currentLocationId: req.locationId,
+            homeNavigationAt: req.movedAt,
+            locationFenceAt: req.movedAt,
+            locationFenceOrder: order,
+            updatedAt: req.movedAt,
+          },
+        },
+        { returnDocument: "after" },
+      );
+    if (updated) return omitMongoId(updated);
+    const existing = await this.mongo
+      .getDb()
+      .collection<ActorLifeStateEntity>(ACTOR_LIFE_STATES)
+      .findOne({ actorId: req.actorId, worldId: req.worldId });
+    return existing?.currentLocationId === req.locationId &&
+      existing.locationFenceAt === req.movedAt &&
+      existing.locationFenceOrder === order
+      ? omitMongoId(existing)
+      : null;
+  }
+
+  async listHomeObjects(
+    req: ListHomeObjectsRequest,
+  ): Promise<HomeObjectEntity[]> {
+    const filter: Filter<HomeObjectEntity> = { actorId: req.actorId };
+    if (req.worldId !== undefined) filter.worldId = req.worldId;
+    if (req.locationId !== undefined) filter.locationId = req.locationId;
+    return (
+      await this.mongo
+        .getDb()
+        .collection<HomeObjectEntity>(HOME_OBJECTS)
+        .find(filter)
+        .sort({ locationId: 1, objectKey: 1 })
+        .toArray()
+    ).map(omitMongoId);
+  }
+
+  async upsertHomeObject(entity: HomeObjectEntity): Promise<number> {
+    // Default furniture is seed data, not an authoritative replacement for
+    // actor-owned interaction state. Reconciliation may therefore only insert.
+    entity.interaction ??= entity.container
+      ? { position: "closed", contentsKnowledge: "unknown" }
+      : { position: "not-applicable", contentsKnowledge: "not-applicable" };
+    const filter: Filter<HomeObjectEntity> = {
+      actorId: entity.actorId,
+      worldId: entity.worldId,
+      objectKey: entity.objectKey,
+    };
+    const existing = await this.mongo
+      .getDb()
+      .collection<HomeObjectEntity>(HOME_OBJECTS)
+      .findOne(filter, { projection: { id: 1 } });
+    if (existing?.id !== undefined) return existing.id;
+    return this.insertOnceByNaturalKey(HOME_OBJECTS, filter, entity);
+  }
+
+  async observeHomeObject(
+    req: ObserveHomeObjectRequest,
+  ): Promise<HomeObjectEntity | null> {
+    const token = `inspect:${req.actorId}:${randomUUID()}`;
+    const now = Date.now();
+    const lockUntil = now + 30_000;
+    const expectedFenceAt = req.expectedLocationFenceAt;
+    const expectedFenceOrder = req.expectedLocationFenceOrder;
+    const stateCollection = this.mongo
+      .getDb()
+      .collection<ActorLifeStateEntity>(ACTOR_LIFE_STATES);
+    // Acquire a bounded actor-state lock with the exact location and fence seen
+    // by the controller. Moves and activity projection honor the same lock.
+    const lockFilter = {
+      actorId: req.actorId,
+      worldId: req.worldId,
+      currentLocationId: req.locationId,
+      ...(expectedFenceAt === undefined
+        ? { locationFenceAt: { $exists: false } }
+        : { locationFenceAt: expectedFenceAt }),
+      ...(expectedFenceOrder === undefined
+        ? { locationFenceOrder: { $exists: false } }
+        : { locationFenceOrder: expectedFenceOrder }),
+      $or: [
+        { homeInspectionToken: { $exists: false } },
+        { homeInspectionUntil: { $lte: now } },
+      ],
+    } satisfies Filter<ActorLifeStateEntity>;
+    let locked: ActorLifeStateEntity | null = null;
+    // Concurrent identical inspections serialize behind the short actor lock;
+    // retrying is bounded and never relaxes the location/fence predicates.
+    for (let attempt = 0; attempt < 4 && !locked; attempt += 1) {
+      locked = await stateCollection.findOneAndUpdate(
+        lockFilter,
+        {
+          $set: { homeInspectionToken: token, homeInspectionUntil: lockUntil },
+        },
+        { returnDocument: "after" },
+      );
+      if (!locked && attempt < 3)
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    if (!locked) return null;
+    try {
+      const set: Record<string, unknown> = {
+        "interaction.observedAt": req.observedAt,
+        updatedAt: req.observedAt,
+      };
+      if (req.open !== undefined)
+        set["interaction.position"] = req.open ? "open" : "closed";
+      const collection = this.mongo
+        .getDb()
+        .collection<HomeObjectEntity>(HOME_OBJECTS);
+      const updated = await collection.findOneAndUpdate(
+        {
+          actorId: req.actorId,
+          worldId: req.worldId,
+          locationId: req.locationId,
+          objectKey: req.objectKey,
+          ...(req.open !== undefined ? { container: true } : {}),
+          $or: [
+            { "interaction.observedAt": { $exists: false } },
+            { "interaction.observedAt": { $lt: req.observedAt } },
+          ],
+        },
+        { $set: set },
+        { returnDocument: "after" },
+      );
+      if (updated) return omitMongoId(updated);
+      const existing = await collection.findOne({
+        actorId: req.actorId,
+        worldId: req.worldId,
+        locationId: req.locationId,
+        objectKey: req.objectKey,
+      });
+      if (!existing || (req.open && existing.interaction.position !== "open"))
+        return null;
+      return omitMongoId(existing);
+    } finally {
+      await stateCollection.updateOne(
+        { actorId: req.actorId, homeInspectionToken: token },
+        { $unset: { homeInspectionToken: "", homeInspectionUntil: "" } },
+      );
+    }
+  }
+
   async getLifeActivity(id: number): Promise<LifeActivityEntity | null> {
     return this.getById<LifeActivityEntity>(LIFE_ACTIVITIES, id);
+  }
+
+  async getCurrentLifeActivity(
+    actorId: number,
+  ): Promise<LifeActivityEntity | null> {
+    const entity = await this.mongo
+      .getDb()
+      .collection<LifeActivityEntity>(LIFE_ACTIVITIES)
+      .findOne(
+        { actorId, status: "running" },
+        { sort: { startedAt: -1, id: -1 } },
+      );
+    return entity ? omitMongoId(entity) : null;
   }
 
   async listLifeActivities(
@@ -143,6 +343,7 @@ export class MongoLifeWorldDB implements LifeWorldDB {
   async upsertLifeActivity(entity: LifeActivityEntity): Promise<number> {
     entity.relatedInterestIds ??= [];
     entity.relatedMemoryIds ??= [];
+    entity.activityGeneration ??= 1;
     entity.updatedAt = Date.now();
     if (entity.id === undefined && entity.idempotencyKey) {
       return this.insertOnceByNaturalKey(
@@ -208,6 +409,16 @@ export class MongoLifeWorldDB implements LifeWorldDB {
       {
         id: req.id,
         status: "planned",
+        ...(req.expectedGeneration !== undefined
+          ? {
+              $or: [
+                { activityGeneration: req.expectedGeneration },
+                ...(req.expectedGeneration === 1
+                  ? [{ activityGeneration: { $exists: false } }]
+                  : []),
+              ],
+            }
+          : {}),
         autoRetryDisabled: { $ne: true },
         $and: [
           {
@@ -229,20 +440,86 @@ export class MongoLifeWorldDB implements LifeWorldDB {
           ...req.patch,
           status: "running",
           executionKey,
+          currentAttemptToken: executionKey,
+          activityGeneration: req.expectedGeneration ?? 1,
           leaseExpiresAt,
           startedAt: at,
           lastAttemptAt: at,
           updatedAt: at,
         },
         $inc: { attemptCount: 1 },
+        $push: {
+          attempts: {
+            token: executionKey,
+            generation: req.expectedGeneration ?? 1,
+            attemptNumber: 0,
+            startedAt: at,
+            leaseExpiresAt,
+            outcome: "running",
+          },
+        },
         $unset: { nextAttemptAt: "", lastBlockReason: "", lastError: "" },
       },
       { returnDocument: "after" },
     );
     if (!updated) return null;
+    await collection.updateOne(
+      { id: req.id },
+      {
+        $set: {
+          "attempts.$[attempt].attemptNumber": updated.attemptCount ?? 1,
+        },
+      },
+      { arrayFilters: [{ "attempt.token": executionKey }] },
+    );
     const entity = omitMongoId(updated);
+    const attempt = entity.attempts?.find(
+      (item) => item.token === executionKey,
+    );
+    if (attempt) attempt.attemptNumber = entity.attemptCount ?? 1;
     await this.reflectActivityTransition(entity, "running", at);
     return entity;
+  }
+
+  async markLifeActivityProjection(
+    req: MarkLifeActivityProjectionRequest,
+  ): Promise<LifeActivityEntity | null> {
+    const at = req.observedAt ?? Date.now();
+    const naturalKey = `life-activity:${req.id}:generation:${req.generation}`;
+    const updated = await this.mongo
+      .getDb()
+      .collection<LifeActivityEntity>(LIFE_ACTIVITIES)
+      .findOneAndUpdate(
+        {
+          id: req.id,
+          $or: [
+            { activityGeneration: req.generation },
+            ...(req.generation === 1
+              ? [{ activityGeneration: { $exists: false } }]
+              : []),
+          ],
+          ...(req.status === "scheduled" || req.status === "running"
+            ? { status: { $in: ["planned", "running"] } }
+            : {}),
+        },
+        {
+          $set: {
+            projection: {
+              generation: req.generation,
+              naturalKey,
+              status: req.status,
+              observedAt: at,
+              ...(req.scheduledAt !== undefined
+                ? { scheduledAt: req.scheduledAt }
+                : {}),
+              ...(req.error !== undefined ? { error: req.error } : {}),
+            },
+            updatedAt: at,
+          },
+        },
+        { returnDocument: "after" },
+      );
+    return updated ? omitMongoId(updated) : null;
   }
 
   async requeueLifeActivity(
@@ -277,11 +554,30 @@ export class MongoLifeWorldDB implements LifeWorldDB {
               : {}),
             updatedAt: at,
           },
-          $unset: { executionKey: "", leaseExpiresAt: "" },
+          $unset: {
+            executionKey: "",
+            currentAttemptToken: "",
+            leaseExpiresAt: "",
+          },
         },
         { returnDocument: "after" },
       );
     if (!updated) return null;
+    if (req.executionKey !== undefined) {
+      await this.updateAttemptAudit(req.id, req.executionKey, {
+        endedAt: at,
+        outcome: req.autoRetryDisabled
+          ? "needs_attention"
+          : req.blockReason === "partial_progress"
+            ? "retry_scheduled"
+            : "blocked",
+        ...(req.progress !== undefined ? { progress: req.progress } : {}),
+        ...(req.blockReason !== undefined
+          ? { blockReason: req.blockReason }
+          : {}),
+        ...(req.error !== undefined ? { error: req.error } : {}),
+      });
+    }
     const entity = omitMongoId(updated);
     await this.reflectActivityTransition(entity, "planned", at);
     return entity;
@@ -308,11 +604,19 @@ export class MongoLifeWorldDB implements LifeWorldDB {
           completedAt: at,
           updatedAt: at,
         },
-        $unset: { leaseExpiresAt: "", nextAttemptAt: "" },
+        $unset: {
+          leaseExpiresAt: "",
+          nextAttemptAt: "",
+          currentAttemptToken: "",
+        },
       },
       { returnDocument: "after" },
     );
     if (updated) {
+      await this.updateAttemptAudit(req.id, req.executionKey, {
+        endedAt: at,
+        outcome: "completed",
+      });
       const entity = omitMongoId(updated);
       await this.reflectActivityTransition(entity, "completed", at);
       return entity;
@@ -387,25 +691,49 @@ export class MongoLifeWorldDB implements LifeWorldDB {
     status: WorldPlaceStatus,
     appliedAt = Date.now(),
   ): Promise<WorldPlaceEntity | null> {
-    const updated = await this.mongo
+    // Never trust a caller-supplied activity snapshot for a world mutation.
+    // The terminal activity row is the completion fence and single source of truth.
+    const activity = await this.mongo
       .getDb()
-      .collection<WorldPlaceEntity>(WORLD_PLACES)
-      .findOneAndUpdate(
-        { id: placeId, visitedActivityIds: { $ne: activityId } },
-        {
-          $inc: { visitCount: 1 },
-          $addToSet: { visitedActivityIds: activityId },
-          $set: { status, lastVisitedAt: appliedAt, updatedAt: appliedAt },
-        },
-        { returnDocument: "after" },
+      .collection<LifeActivityEntity>(LIFE_ACTIVITIES)
+      .findOne({
+        id: activityId,
+        status: "completed",
+        type: "explore",
+        locationId: `world-place-${placeId}`,
+      });
+    if (!activity) return null;
+    const collection = this.mongo
+      .getDb()
+      .collection<WorldPlaceEntity>(WORLD_PLACES);
+    const updated = await collection.findOneAndUpdate(
+      {
+        id: placeId,
+        actorId: activity.actorId,
+        visitedActivityIds: { $ne: activityId },
+      },
+      {
+        $inc: { visitCount: 1 },
+        $addToSet: { visitedActivityIds: activityId },
+        $set: { status, lastVisitedAt: appliedAt, updatedAt: appliedAt },
+      },
+      { returnDocument: "after" },
+    );
+    if (updated) {
+      const entity = normalizeWorldPlaceDetails(omitMongoId(updated));
+      await collection.updateOne(
+        { id: placeId, visitCount: entity.visitCount },
+        { $set: { detailLevel: entity.detailLevel } },
       );
-    if (updated) return omitMongoId(updated);
+      return entity;
+    }
     const existing = await this.mongo
       .getDb()
       .collection<WorldPlaceEntity>(WORLD_PLACES)
       .findOne({ id: placeId });
-    return existing?.visitedActivityIds?.includes(activityId)
-      ? omitMongoId(existing)
+    return existing?.actorId === activity.actorId &&
+      existing.visitedActivityIds?.includes(activityId)
+      ? normalizeWorldPlaceDetails(omitMongoId(existing))
       : null;
   }
 
@@ -417,25 +745,48 @@ export class MongoLifeWorldDB implements LifeWorldDB {
       return false;
     const completedAt = activity.completedAt ?? 0;
     const version = activity.effectsVersion ?? 1;
+    const locationOrder = `activity:${String(activity.id).padStart(16, "0")}:version:${String(version).padStart(8, "0")}`;
+    const now = Date.now();
+    const locationIsNewer = {
+      $or: [
+        { $lt: [{ $ifNull: ["$locationFenceAt", -1] }, completedAt] },
+        {
+          $and: [
+            { $eq: [{ $ifNull: ["$locationFenceAt", -1] }, completedAt] },
+            { $lt: [{ $ifNull: ["$locationFenceOrder", ""] }, locationOrder] },
+          ],
+        },
+      ],
+    };
     const result = await this.mongo
       .getDb()
       .collection<ActorLifeStateEntity>(ACTOR_LIFE_STATES)
       .updateOne(
         {
           actorId: activity.actorId,
-          $or: [
-            { stateProjectionCompletedAt: { $exists: false } },
-            { stateProjectionCompletedAt: { $lt: completedAt } },
+          $and: [
             {
-              stateProjectionCompletedAt: completedAt,
-              stateProjectionActivityId: { $lt: activity.id },
+              $or: [
+                { homeInspectionToken: { $exists: false } },
+                { homeInspectionUntil: { $lte: now } },
+              ],
             },
             {
-              stateProjectionCompletedAt: completedAt,
-              stateProjectionActivityId: activity.id,
               $or: [
-                { stateProjectionVersion: { $exists: false } },
-                { stateProjectionVersion: { $lt: version } },
+                { stateProjectionCompletedAt: { $exists: false } },
+                { stateProjectionCompletedAt: { $lt: completedAt } },
+                {
+                  stateProjectionCompletedAt: completedAt,
+                  stateProjectionActivityId: { $lt: activity.id },
+                },
+                {
+                  stateProjectionCompletedAt: completedAt,
+                  stateProjectionActivityId: activity.id,
+                  $or: [
+                    { stateProjectionVersion: { $exists: false } },
+                    { stateProjectionVersion: { $lt: version } },
+                  ],
+                },
               ],
             },
           ],
@@ -443,7 +794,19 @@ export class MongoLifeWorldDB implements LifeWorldDB {
         [
           {
             $set: {
-              currentLocationId: activity.locationId,
+              currentLocationId: {
+                $cond: [
+                  locationIsNewer,
+                  activity.locationId,
+                  "$currentLocationId",
+                ],
+              },
+              locationFenceAt: {
+                $cond: [locationIsNewer, completedAt, "$locationFenceAt"],
+              },
+              locationFenceOrder: {
+                $cond: [locationIsNewer, locationOrder, "$locationFenceOrder"],
+              },
               ...(activity.moodAfter !== undefined
                 ? { mood: { $literal: activity.moodAfter } }
                 : {}),
@@ -474,11 +837,25 @@ export class MongoLifeWorldDB implements LifeWorldDB {
           },
         ],
       );
-    return result.modifiedCount === 1;
+    if (result.modifiedCount === 1) return true;
+    // A crash can occur after the atomic state write but before its activity
+    // marker is claimed. Treat only this exact persisted projection as an
+    // idempotent success; lock/fence conflicts remain retryable failures.
+    const projected = await this.mongo
+      .getDb()
+      .collection<ActorLifeStateEntity>(ACTOR_LIFE_STATES)
+      .findOne({
+        actorId: activity.actorId,
+        stateProjectionCompletedAt: completedAt,
+        stateProjectionActivityId: activity.id,
+        stateProjectionVersion: version,
+      });
+    return projected !== null;
   }
 
   async getWorldPlace(id: number): Promise<WorldPlaceEntity | null> {
-    return this.getById<WorldPlaceEntity>(WORLD_PLACES, id);
+    const place = await this.getById<WorldPlaceEntity>(WORLD_PLACES, id);
+    return place ? normalizeWorldPlaceDetails(place) : null;
   }
 
   async listWorldPlaces(
@@ -499,12 +876,17 @@ export class MongoLifeWorldDB implements LifeWorldDB {
       .find(filter)
       .sort({ updatedAt: -1, id: 1 });
     if (req.limit !== undefined) cursor = cursor.limit(req.limit);
-    return (await cursor.toArray()).map(omitMongoId);
+    return (await cursor.toArray())
+      .map(omitMongoId)
+      .map(normalizeWorldPlaceDetails);
   }
 
   async upsertWorldPlace(entity: WorldPlaceEntity): Promise<number> {
     entity.tags ??= [];
     entity.visitCount ??= 0;
+    entity.importance ??= "ordinary";
+    entity.details ??= [];
+    entity.detailLevel = resolveWorldPlaceDetailLevel(entity);
     entity.updatedAt = Date.now();
     if (entity.id === undefined) {
       return this.upsertByNaturalKey(
@@ -828,6 +1210,13 @@ export class MongoLifeWorldDB implements LifeWorldDB {
         .collection(ACTOR_LIFE_STATES)
         .createIndex({ actorId: 1 }, { unique: true }),
       db.collection(LIFE_ACTIVITIES).createIndex({ id: 1 }, { unique: true }),
+      db.collection(HOME_OBJECTS).createIndex({ id: 1 }, { unique: true }),
+      db
+        .collection(HOME_OBJECTS)
+        .createIndex(
+          { actorId: 1, worldId: 1, objectKey: 1 },
+          { unique: true },
+        ),
       db.collection(LIFE_ACTIVITIES).createIndex(
         { actorId: 1, idempotencyKey: 1 },
         {
@@ -984,6 +1373,28 @@ export class MongoLifeWorldDB implements LifeWorldDB {
       .collection<T>(collectionName)
       .findOne({ id } as Filter<T>);
     return entity ? (omitMongoId(entity) as unknown as T) : null;
+  }
+
+  private async updateAttemptAudit(
+    id: number,
+    token: string,
+    patch: Partial<import("../base").LifeActivityAttempt>,
+  ): Promise<void> {
+    const set = Object.fromEntries(
+      Object.entries(patch).map(([key, value]) => [
+        `attempts.$[attempt].${key}`,
+        value,
+      ]),
+    );
+    if (Object.keys(set).length === 0) return;
+    await this.mongo
+      .getDb()
+      .collection<LifeActivityEntity>(LIFE_ACTIVITIES)
+      .updateOne(
+        { id, "attempts.token": token },
+        { $set: set },
+        { arrayFilters: [{ "attempt.token": token }] },
+      );
   }
 
   private async reflectActivityTransition(

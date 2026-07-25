@@ -17,7 +17,9 @@ const LOCATION_CATALOG = [
   {
     id: "home-bedroom",
     name: "Bedroom",
-    description: "A quiet private bedroom.",
+    description:
+      "A quiet private bedroom with a window-side desk and warm bedside light.",
+    details: ["窗边书桌", "双门衣柜", "床头柜", "阅读灯"],
     tags: ["home", "quiet", "rest"],
     availableActivityTypes: ["sleep", "rest", "read", "write"],
     weatherExposure: "indoor",
@@ -28,7 +30,9 @@ const LOCATION_CATALOG = [
   {
     id: "home-living-room",
     name: "Living room",
-    description: "A comfortable shared room for relaxing and hobbies.",
+    description:
+      "A lived-in sitting room arranged around a sofa, bookshelf and low table.",
+    details: ["布艺沙发", "沿墙书架", "木质茶几", "落地灯"],
     tags: ["home", "relax"],
     availableActivityTypes: ["rest", "read", "draw", "listen", "chat"],
     weatherExposure: "indoor",
@@ -39,7 +43,9 @@ const LOCATION_CATALOG = [
   {
     id: "home-kitchen",
     name: "Kitchen",
-    description: "A small, well-equipped home kitchen.",
+    description:
+      "A compact home kitchen with a clear worktop and everyday storage.",
+    details: ["双灶料理台", "冰箱", "上下橱柜", "小餐桌"],
     tags: ["home", "food"],
     availableActivityTypes: ["cook", "bake", "eat", "clean"],
     weatherExposure: "indoor",
@@ -50,7 +56,9 @@ const LOCATION_CATALOG = [
   {
     id: "home-balcony",
     name: "Balcony",
-    description: "A sheltered balcony overlooking the neighborhood.",
+    description:
+      "A sheltered balcony with plants and a chair overlooking the neighborhood.",
+    details: ["分层花架", "藤椅", "晾晒架", "街景"],
     tags: ["home", "plants", "view"],
     availableActivityTypes: ["garden", "rest", "read"],
     weatherExposure: "mixed",

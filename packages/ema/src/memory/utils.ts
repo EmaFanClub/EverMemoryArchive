@@ -152,6 +152,32 @@ export function getShortTermMemoryTaskData(
   };
 }
 
+/** Returns whether a short-term memory date is canonical for its kind. */
+export function isValidShortTermMemoryDate(
+  kind: ShortTermMemory["kind"],
+  date: string,
+): boolean {
+  const match = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(date);
+  if (!match) return false;
+  const [, yearText, monthText, dayText] = match;
+  if (kind === "year") return monthText === undefined;
+  if (kind === "month") {
+    if (monthText === undefined || dayText !== undefined) return false;
+    const month = Number(monthText);
+    return month >= 1 && month <= 12;
+  }
+  if (monthText === undefined || dayText === undefined) return false;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return (
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === month - 1 &&
+    parsed.getUTCDate() === day
+  );
+}
+
 /**
  * Formats the canonical date key for a short-term memory kind.
  * @param kind - Target memory kind.

@@ -219,3 +219,32 @@ describe("activity condition validation", () => {
     );
   });
 });
+
+describe("home factual detail", () => {
+  test("ships stable rich rooms and an interactive wardrobe with unknown contents", async () => {
+    const { createDefaultHomeObjects, applyHomeObjectInteraction } =
+      await import("../index");
+    const objects = createDefaultHomeObjects(7, DEFAULT_WORLD_ID);
+    expect(getDefaultLocation("home-bedroom").details).toContain("双门衣柜");
+    expect(objects.length).toBeGreaterThanOrEqual(10);
+    const wardrobe = objects.find(
+      (item) => item.objectKey === "bedroom-wardrobe",
+    )!;
+    expect(wardrobe).toMatchObject({
+      container: true,
+      interaction: { position: "closed", contentsKnowledge: "unknown" },
+    });
+    expect(wardrobe.interaction.observedContents).toBeUndefined();
+    expect(
+      applyHomeObjectInteraction(
+        wardrobe,
+        { position: "open", contentsKnowledge: "unknown" },
+        100,
+      ).interaction,
+    ).toMatchObject({
+      position: "open",
+      contentsKnowledge: "unknown",
+      observedAt: 100,
+    });
+  });
+});

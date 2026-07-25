@@ -25,7 +25,7 @@ describe("SessionQueue", () => {
 
     queue.push("a", 0);
     queue.push("b", 1);
-    queue.push("c", 2);
+    expect(queue.push("c", 2)).toBe("a");
 
     expect(queue.size()).toBe(2);
     expect(queue.tryPop(3)).toBe("b");

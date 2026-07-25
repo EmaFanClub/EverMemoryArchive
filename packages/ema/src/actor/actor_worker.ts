@@ -40,6 +40,9 @@ export class ActorWorker {
   private agentEventChain: Promise<void> = Promise.resolve();
   private readonly agentEventTasks = new Set<Promise<void>>();
   private readonly tokenUsageWrites = new Set<Promise<void>>();
+  private currentBatchInboxIds: string[] = [];
+  private currentBatchOutcome: "responded" | "intentionally_silent" | null =
+    null;
 
   private constructor(
     private readonly actorId: number,
@@ -135,6 +138,8 @@ export class ActorWorker {
     content: EmaReplyReceivedEvent,
   ): Promise<void> {
     const reply = content.reply;
+    await this.assertCurrentInboxFences();
+    this.currentBatchOutcome = "responded";
     if (reply.kind === "text" && reply.content.trim().length === 0) {
       return;
     }
@@ -156,6 +161,9 @@ export class ActorWorker {
       session: this.session,
       ema_reply: reply,
       time: Date.now(),
+      ...(this.currentBatchInboxIds[0]
+        ? { inboxId: this.currentBatchInboxIds[0] }
+        : {}),
     };
     await this.server.memoryManager.persistChatMessage(response);
     await this.server.controller.chat.publishConversationMessage(
@@ -184,6 +192,8 @@ export class ActorWorker {
   private async handleKeepSilenceReceived(
     content: KeepSilenceReceivedEvent,
   ): Promise<void> {
+    await this.assertCurrentInboxFences();
+    this.currentBatchOutcome = "intentionally_silent";
     console.info("[actor] keep_silence", {
       actorId: this.actorId,
       conversationId: this.conversationId,
@@ -201,6 +211,9 @@ export class ActorWorker {
       session: this.session,
       think: content.think,
       time: Date.now(),
+      ...(this.currentBatchInboxIds[0]
+        ? { inboxId: this.currentBatchInboxIds[0] }
+        : {}),
     };
     await this.server.memoryManager.persistChatMessage(response);
     await this.server.memoryManager.addToBuffer(
@@ -344,6 +357,10 @@ export class ActorWorker {
       while (this.queue.length > 0) {
         this.setStatus("preparing");
         const batches = this.queue.splice(0, this.queue.length);
+        this.currentBatchInboxIds = batches
+          .map((item) => item.inboxId)
+          .filter((id): id is string => typeof id === "string");
+        this.currentBatchOutcome = null;
         if (
           this.agentState &&
           !checkCompleteMessages(this.agentState.messages)
@@ -402,10 +419,12 @@ export class ActorWorker {
               actorId: this.actorId,
               conversationId: this.conversationId,
               server: this.server,
+              capabilities: { allowHomeMutation: true },
             },
           };
           await this.markInputMessagesBuffered(batches);
         }
+        await this.assertCurrentInboxFences();
         this.setStatus("running");
         this.currentRunPromise = this.agent.runWithState(this.agentState);
         let runError: unknown = null;
@@ -436,7 +455,11 @@ export class ActorWorker {
           this.events.emit("workFinished", {
             ok: true,
             msg: "work finished",
+            inboxIds: [...this.currentBatchInboxIds],
+            outcome: this.currentBatchOutcome ?? "intentionally_silent",
           });
+          this.currentBatchInboxIds = [];
+          this.currentBatchOutcome = null;
         }
       }
     } catch (error) {
@@ -447,11 +470,26 @@ export class ActorWorker {
         ok: false,
         msg: resolvedError.message,
         error: resolvedError,
+        inboxIds: [...this.currentBatchInboxIds],
       });
+      this.currentBatchInboxIds = [];
+      this.currentBatchOutcome = null;
       throw resolvedError;
     } finally {
       this.processingQueue = false;
     }
+  }
+
+  private async assertCurrentInboxFences(): Promise<void> {
+    const actor = this.server.actorRegistry?.get(this.actorId);
+    for (const inboxId of this.currentBatchInboxIds) {
+      await actor?.assertInboxClaimLive(inboxId);
+    }
+  }
+
+  /** Aborts this worker when its durable Inbox claim is lost. */
+  async abortOwnedWork(): Promise<void> {
+    await this.abortCurrentRun();
   }
 
   /** Aborts current model work and waits for owned persistence tasks. */

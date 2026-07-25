@@ -44,6 +44,11 @@ export class CompositeLongTermMemoryDB implements LongTermMemoryDB {
   async appendLongTermMemory(entity: LongTermMemoryEntity): Promise<number> {
     const id = await this.store.appendLongTermMemory(entity);
     if (this.vectorIndex.getVectorIndexStatus().state !== "ready") {
+      if (entity.remediationNaturalKey) {
+        throw new Error(
+          "Long-term remediation was committed to Mongo but the vector index is not ready; repair the index and retry the same natural key.",
+        );
+      }
       return id;
     }
 
@@ -54,6 +59,7 @@ export class CompositeLongTermMemoryDB implements LongTermMemoryDB {
         id,
         error: error instanceof Error ? error.message : String(error),
       });
+      if (entity.remediationNaturalKey) throw error;
     }
     return id;
   }

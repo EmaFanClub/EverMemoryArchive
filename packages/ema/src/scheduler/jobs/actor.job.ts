@@ -3,6 +3,7 @@ import { performance } from "node:perf_hooks";
 import { buildUserMessageFromActorInput } from "../../actor/utils";
 import { Agent, type AgentState, type RunFinishedEvent } from "../../agent";
 import { LLMClient } from "../../llm";
+import type { RetryConfig } from "../../llm";
 import {
   formatLogTimestamp,
   formatTraceTimestamp,
@@ -20,6 +21,31 @@ import {
 import type { JobHandler } from "../base";
 
 const actorMemoryRollupQueue = new Map<number, Promise<unknown>>();
+/** Rollups need get_skill -> exec_skill -> final response; failed tools stop immediately. */
+export const ROLLUP_MAX_PROVIDER_ATTEMPTS = 4;
+const ROLLUP_TOOL_NAMES = new Set(["get_skill", "exec_skill"]);
+const rollupTools = baseTools.filter((tool) =>
+  ROLLUP_TOOL_NAMES.has(tool.name),
+);
+const CONVERSATION_ROLLUP_SKILL_ALLOWLIST: ReadonlySet<string> = new Set([
+  "update-short-term-memory-skill",
+  "update-long-term-memory-skill",
+  "update-personality-skill",
+  "schedule-skill",
+]);
+const MEMORY_ROLLUP_SKILL_ALLOWLIST: ReadonlySet<string> = new Set([
+  "update-short-term-memory-skill",
+  "update-long-term-memory-skill",
+  "update-personality-skill",
+  "schedule-skill",
+]);
+const ROLLUP_RETRY_CONFIG: RetryConfig = {
+  enabled: false,
+  maxRetries: 0,
+  initialDelay: 0,
+  maxDelay: 0,
+  exponentialBase: 1,
+};
 const LIFE_ACTIVITY_RECONCILE_BATCH_SIZE = 20;
 let lifeActivityProjectionWindow = { minute: -1, count: 0 };
 const LIFE_ACTIVITY_MAX_AUTOMATIC_ATTEMPTS = 8;
@@ -113,6 +139,7 @@ interface ActivityTaskData {
   prompt: string;
   triggeredAt: number;
   lifeActivityId?: number;
+  activityGeneration?: number;
 }
 
 interface WakeTaskData {
@@ -243,6 +270,10 @@ export async function runActorBackgroundJob(
             lifeActivityId:
               typeof job.addition?.lifeActivityId === "number"
                 ? job.addition.lifeActivityId
+                : undefined,
+            activityGeneration:
+              typeof job.addition?.generation === "number"
+                ? job.addition.generation
                 : undefined,
           },
           context,
@@ -633,6 +664,10 @@ async function runConversationRollupTaskOnce(
   );
   const agentState: AgentState = {
     traceId,
+    runLimits: {
+      maxSteps: ROLLUP_MAX_PROVIDER_ATTEMPTS,
+      stopOnToolFailure: true,
+    },
     usageContext: buildBackgroundUsageContext(
       job.actorId,
       "conversation_rollup",
@@ -655,11 +690,12 @@ async function runConversationRollupTaskOnce(
         inputs: [{ type: "text", text: job.prompt }],
       }),
     ],
-    tools: baseTools,
+    tools: rollupTools,
     toolContext: {
       actorId: job.actorId,
       conversationId: job.conversationId,
       server,
+      allowedSkillNames: CONVERSATION_ROLLUP_SKILL_ALLOWLIST,
       data: {
         task: "conversation_rollup",
         triggeredAt: job.triggeredAt,
@@ -913,6 +949,7 @@ async function runActivityTask(
           job.actorId,
           job.lifeActivityId,
           job.triggeredAt,
+          job.activityGeneration,
         )
       : null;
   if (
@@ -1184,10 +1221,26 @@ export async function reconcileLifeActivitySchedules(
       prompt: `完成生活活动“${item.title}”。动机：${item.motivation}。预期：${item.expectedOutcome ?? "形成具体结果"}。执行前遵守系统给出的地点、天气与事实来源边界。`,
       addition: {
         lifeActivityId: item.id,
-        generation: (item.attemptCount ?? 0) + 1,
+        generation: item.activityGeneration ?? 1,
       },
     })),
   );
+  if (server.dbService.lifeWorldDB.markLifeActivityProjection) {
+    await Promise.all(
+      missing.map((item) =>
+        server.dbService.lifeWorldDB.markLifeActivityProjection!({
+          id: item.id,
+          generation: item.activityGeneration ?? 1,
+          status: "scheduled",
+          scheduledAt: Math.max(
+            at + 1_000,
+            item.nextAttemptAt ?? item.plannedStartAt,
+          ),
+          observedAt: at,
+        }),
+      ),
+    );
+  }
   return missing.length;
 }
 
@@ -1283,7 +1336,7 @@ async function runWakeTask(
           prompt: `完成生活活动“${item.title}”。动机：${item.motivation}。预期：${item.expectedOutcome ?? "形成具体结果"}。执行前遵守系统给出的地点、天气与事实来源边界。`,
           addition: {
             lifeActivityId: item.id,
-            generation: (item.attemptCount ?? 0) + 1,
+            generation: item.activityGeneration ?? 1,
           },
         })),
       );
@@ -1519,6 +1572,27 @@ export function createActorBackgroundJobHandler(
 ): JobHandler<"actor_background"> {
   return async (job) => {
     const data = job.attrs.data;
+    if (
+      data.task === "activity" &&
+      typeof data.addition?.lifeActivityId === "number" &&
+      typeof data.addition?.generation === "number"
+    ) {
+      const authoritative = await server.dbService.lifeWorldDB.getLifeActivity(
+        data.addition.lifeActivityId,
+      );
+      if (
+        !authoritative ||
+        (authoritative.activityGeneration ?? 1) !== data.addition.generation ||
+        (authoritative.status !== "planned" &&
+          authoritative.status !== "running")
+      ) {
+        if (!isRecurringAgendaJob(job)) {
+          job.disable();
+          await job.save();
+        }
+        return;
+      }
+    }
     if (
       data.task === "activity" &&
       typeof data.addition?.lifeActivityId === "number"
@@ -1991,6 +2065,10 @@ async function runMemoryRollupTaskOnce(
   );
   const agentState: AgentState = {
     traceId,
+    runLimits: {
+      maxSteps: ROLLUP_MAX_PROVIDER_ATTEMPTS,
+      stopOnToolFailure: true,
+    },
     usageContext: buildBackgroundUsageContext(
       job.actorId,
       "memory_rollup",
@@ -2010,10 +2088,11 @@ async function runMemoryRollupTaskOnce(
         inputs: [{ type: "text", text: job.prompt }],
       }),
     ],
-    tools: baseTools,
+    tools: rollupTools,
     toolContext: {
       actorId: job.actorId,
       server,
+      allowedSkillNames: MEMORY_ROLLUP_SKILL_ALLOWLIST,
       data: {
         task: "memory_rollup",
         triggeredAt: job.triggeredAt,
@@ -2109,9 +2188,15 @@ async function createBackgroundAgent(
     context.mode === "training"
       ? `actors/actor_${actorId}/train/${task}/${date}/${startedAt}`
       : `actors/actor_${actorId}/${task}/${date}/${startedAt}`;
+  const isRollup = task === "conversation_rollup" || task === "memory_rollup";
   return {
     agent: new Agent(
-      new LLMClient(await server.dbService.getActorLLMConfig(actorId)),
+      isRollup
+        ? new LLMClient(
+            await server.dbService.getActorLLMConfig(actorId),
+            ROLLUP_RETRY_CONFIG,
+          )
+        : new LLMClient(await server.dbService.getActorLLMConfig(actorId)),
     ),
     traceId,
   };

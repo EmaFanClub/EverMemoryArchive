@@ -172,16 +172,17 @@ export class WebsocketChannelClient implements Channel, ChannelClient {
 
     const channelResponse = await this.call(apiCall);
     if (!channelResponse) {
-      this.logger.warn(
-        `No response received when sending ${this.name} message for conversation ${response.conversationId}, msgId ${response.msgId}.`,
+      throw new Error(
+        `DELIVERY_UNKNOWN: no ${this.name} bridge response for conversation ${response.conversationId}, msgId ${response.msgId}.`,
       );
-      return;
     }
     if (!channelResponse.ok) {
-      this.logger.warn(
-        `Failed to send ${this.name} message for conversation ${response.conversationId}, msgId ${response.msgId}: ${JSON.stringify(channelResponse.error ?? channelResponse.data ?? null)}`,
+      const detail = JSON.stringify(
+        channelResponse.error ?? channelResponse.data ?? null,
       );
-      return;
+      throw new Error(
+        `BRIDGE_REJECTED: ${this.name} message for conversation ${response.conversationId}, msgId ${response.msgId}: ${detail}`,
+      );
     }
 
     const channelMessageId = this.adapter.resolveChannelMessageId(

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 
 import styles from "@/app/dashboard/page.module.css";
+import { DeveloperModeEntry } from "@/features/developer-center/DeveloperModeEntry";
 import {
   getGlobalSettings,
   runGlobalEmbeddingCheck,
@@ -881,6 +882,15 @@ export function GlobalSettingsPanel() {
                 }
                 onClick={() => openDetail("QQ号绑定")}
               />
+            </div>
+          </section>
+
+          <section className={styles.actorSettingsSection}>
+            <h3 className={styles.actorSettingsSectionTitle}>
+              <span>开发</span>
+            </h3>
+            <div className={styles.actorSettingsMenuList}>
+              <DeveloperModeEntry />
             </div>
           </section>
 

@@ -215,3 +215,29 @@ describe("life activity prompt contracts", () => {
     expect(prompt).toContain("不得自行补出");
   });
 });
+
+describe("embodiment prompt contract", () => {
+  test("defers ontology to fixed identity while enforcing transport and evidence boundaries", async () => {
+    const prompt = await new PromptStore().loadSystemPrompt("foreground", {
+      SESSION_TYPE: "chat",
+    });
+
+    expect(prompt).toContain("存在形式以角色书和固定身份中的明确设定为准");
+    expect(prompt).toContain("不能自行推出你有身体或没有身体");
+    expect(prompt).toContain("不冒充用户现实物理世界中可核验的真人");
+    expect(prompt).toContain("没有检索到记录，只能说明当前未知");
+    expect(prompt).not.toContain("你是一个数字生命");
+    expect(prompt).not.toContain("自己生活世界中有身体");
+  });
+
+  test("prevents rollups from turning missing records into absent embodiment", async () => {
+    const store = new PromptStore();
+    const [conversation, memory] = await Promise.all([
+      store.loadTaskPrompt("conversation-rollup"),
+      store.loadTaskPrompt("memory-rollup"),
+    ]);
+
+    expect(conversation).toContain("未观测的信息保持未知");
+    expect(memory).toContain("未观测的信息保持未知");
+  });
+});

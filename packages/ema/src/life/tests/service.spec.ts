@@ -176,7 +176,13 @@ function fixture(characterRevision?: any) {
         (incoming[0] === persisted[0] &&
           incoming[1] === persisted[1] &&
           incoming[2] > persisted[2]);
-      if (!newer) return false;
+      if (!newer) {
+        return (
+          incoming[0] === persisted[0] &&
+          incoming[1] === persisted[1] &&
+          incoming[2] === persisted[2]
+        );
+      }
       Object.assign(state, {
         currentLocationId: activity.locationId,
         mood: activity.moodAfter ?? state.mood,
@@ -477,10 +483,10 @@ describe("LifeService", () => {
     expect(shares).toHaveLength(1);
     expect(db.claimLifeActivityEffect).toHaveBeenCalled();
   });
-  test("direct recovery query reaches item 21 and drains a 100-item backlog in bounded calls", async () => {
+  test("direct recovery query reaches item 21 and drains a 1000-item backlog in bounded calls", async () => {
     const { service, activities, db } = fixture();
     await service.ensureActor(1, 100);
-    for (let id = 1; id <= 120; id += 1) {
+    for (let id = 1; id <= 1_020; id += 1) {
       activities.set(id, {
         id,
         actorId: 1,
@@ -503,11 +509,11 @@ describe("LifeService", () => {
     expect(first.effectsReconciled).toBe(20);
     expect(activities.get(21).effectsAppliedAt).toBe(1_000);
     expect(activities.get(41).effectsAppliedAt).toBeUndefined();
-    for (let call = 1; call < 5; call += 1)
+    for (let call = 1; call < 50; call += 1)
       await service.reconcileActorLifeActivities(1, 1_000 + call);
 
-    expect(activities.get(120).effectsAppliedAt).toBe(1_004);
-    expect(db.listLifeActivitiesNeedingEffects).toHaveBeenCalledTimes(5);
+    expect(activities.get(1_020).effectsAppliedAt).toBe(1_049);
+    expect(db.listLifeActivitiesNeedingEffects).toHaveBeenCalledTimes(50);
     expect(db.listLifeActivitiesNeedingEffects).toHaveBeenCalledWith(1, 20);
   });
 
@@ -654,6 +660,44 @@ describe("LifeService", () => {
       executionKey: "lease-801",
     });
     expect(fx.db.transitionLifeActivity).not.toHaveBeenCalled();
+  });
+
+  test("keeps state effect unclaimed while inspection blocks projection and recovers later", async () => {
+    const fx = fixture();
+    await fx.service.ensureActor(1, 100);
+    fx.activities.set(802, {
+      id: 802,
+      actorId: 1,
+      type: "rest",
+      title: "inspection-conflicted completion",
+      locationId: "home-living-room",
+      status: "completed",
+      plannedAt: 100,
+      plannedStartAt: 100,
+      completedAt: 200,
+      motivation: "test",
+      relatedInterestIds: [],
+      relatedMemoryIds: [],
+      experienceSource: "activity",
+    });
+    const realApply = fx.db.applyLifeActivityState.getMockImplementation();
+    let inspectionHeld = true;
+    fx.db.applyLifeActivityState.mockImplementation(async (...args: any[]) =>
+      inspectionHeld ? false : await realApply!(...args),
+    );
+
+    await fx.service.reconcileActorLifeActivities(1, 300);
+
+    expect(fx.activities.get(802).effects?.stateAppliedAt).toBeUndefined();
+    expect(fx.activities.get(802).effectsAppliedAt).toBeUndefined();
+    expect(fx.states.get(1).currentLocationId).not.toBe("home-living-room");
+
+    inspectionHeld = false;
+    await fx.service.reconcileActorLifeActivities(1, 400);
+
+    expect(fx.states.get(1).currentLocationId).toBe("home-living-room");
+    expect(fx.activities.get(802).effects.stateAppliedAt).toBe(400);
+    expect(fx.activities.get(802).effectsAppliedAt).toBe(400);
   });
 
   test("older markerless state replay is marked but cannot roll back newer state", async () => {
@@ -809,4 +853,14 @@ describe("LifeService", () => {
       });
     },
   );
+});
+
+describe("life prompt everyday fact language", () => {
+  test("does not use game-world language or turn unvisited places into experience", async () => {
+    const fx = fixture();
+    await fx.service.ensureActor(1, 100);
+    const text = await fx.service.formatPromptContext(1, 200);
+    expect(text).not.toMatch(/虚拟世界|解锁|NPC/i);
+    expect(text).toContain("未到访处只能说听说或查到");
+  });
 });

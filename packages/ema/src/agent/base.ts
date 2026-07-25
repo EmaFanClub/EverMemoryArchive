@@ -78,9 +78,17 @@ export interface AgentEventSource {
 export type AgentEventsEmitter = EventEmitter<AgentEventMap> & AgentEventSource;
 
 /** The state of the agent. */
+export interface AgentRunLimits {
+  /** Maximum provider turns for this run (retries are configured separately). */
+  maxSteps?: number;
+  /** End immediately after a failed/invalid tool call. */
+  stopOnToolFailure?: boolean;
+}
+
 export type AgentState = {
   /** Trace identifier used by the LLM tracer for this agent run. */
   traceId?: string;
+  runLimits?: AgentRunLimits;
   /** Actor-scoped attribution used for token usage records. */
   usageContext?: TokenUsageContext;
   systemPrompt: string;

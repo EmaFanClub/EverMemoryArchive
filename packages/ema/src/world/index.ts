@@ -1,5 +1,6 @@
 export * from "./base";
 export * from "./locations";
+export * from "./home";
 export * from "./time";
 export * from "./weather";
 export * from "./events";

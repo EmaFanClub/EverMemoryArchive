@@ -21,9 +21,9 @@ export class SessionManager {
     ) => void = () => {},
   ) {}
 
-  enqueue(conversationId: number, input: ActorInput): void {
+  enqueue(conversationId: number, input: ActorInput): ActorInput | null {
     const queue = this.getOrCreateQueue(conversationId);
-    queue.push(input);
+    return queue.push(input);
   }
 
   getActivityState(conversationId: number): SessionActivityState {

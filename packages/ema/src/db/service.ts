@@ -21,6 +21,8 @@ import type {
   ConversationMessageDB,
   ExternalIdentityBindingDB,
   GlobalConfigDB,
+  InboxDB,
+  OutboxDB,
   LifeWorldDB,
   LongTermMemoryDB,
   PersonalityDB,
@@ -43,6 +45,8 @@ import {
   MongoConversationMessageDB,
   MongoExternalIdentityBindingDB,
   MongoGlobalConfigDB,
+  MongoInboxDB,
+  MongoOutboxDB,
   MongoLifeWorldDB,
   MongoLongTermMemoryDB,
   MongoPersonalityDB,
@@ -73,6 +77,14 @@ export async function prepareLanceDbDirectory(): Promise<{
  * Centralized database service aggregating all repositories and DB-related helpers.
  */
 export class DBService {
+  readonly outboxDB: OutboxDB & {
+    collections: string[];
+    createIndices(): Promise<void>;
+  };
+  readonly inboxDB: InboxDB & {
+    collections: string[];
+    createIndices(): Promise<void>;
+  };
   readonly globalConfigDB: GlobalConfigDB & {
     collections: string[];
     createIndices(): Promise<void>;
@@ -173,6 +185,8 @@ export class DBService {
     readonly mongo: Mongo,
     readonly lancedb: lancedb.Connection,
   ) {
+    this.inboxDB = new MongoInboxDB(mongo);
+    this.outboxDB = new MongoOutboxDB(mongo);
     this.globalConfigDB = new MongoGlobalConfigDB(mongo);
     this.roleDB = new MongoRoleDB(mongo);
     this.personalityDB = new MongoPersonalityDB(mongo);
@@ -199,6 +213,8 @@ export class DBService {
    */
   async createIndices(): Promise<void> {
     await Promise.all([
+      this.inboxDB.createIndices(),
+      this.outboxDB.createIndices(),
       this.globalConfigDB.createIndices(),
       this.personalityDB.createIndices(),
       this.characterDB.createIndices(),
@@ -226,6 +242,8 @@ export class DBService {
     const fileName = this.snapshotPath(name);
     const collections = new Set<string>([
       ...utilCollections.collections,
+      ...this.inboxDB.collections,
+      ...this.outboxDB.collections,
       ...this.globalConfigDB.collections,
       ...this.roleDB.collections,
       ...this.personalityDB.collections,

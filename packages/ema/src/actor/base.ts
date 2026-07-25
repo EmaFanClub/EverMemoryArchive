@@ -5,6 +5,8 @@ import type { EmaReply } from "../tools/ema_reply_tool";
 
 export interface ActorInputBase<K extends string = string> {
   kind: K;
+  /** Durable responsibility identity; absent only for legacy/system paths. */
+  inboxId?: string;
   inputs: InputContent[];
   time?: number;
 }
@@ -25,6 +27,8 @@ export type ActorInput = ActorChatInput | ActorSystemInput;
 
 export interface ActorResponseBase<K extends string = string> {
   kind: K;
+  /** Durable Inbox identity for naturally idempotent business commit. */
+  inboxId?: string;
   actorId: number;
   conversationId: number;
   msgId: number;
@@ -54,6 +58,8 @@ export interface ActorKeepSilenceReceivedEvent {
 
 export interface WorkFinishedEvent {
   ok: boolean;
+  inboxIds: string[];
+  outcome?: "responded" | "intentionally_silent";
   msg: string;
   error?: Error;
 }

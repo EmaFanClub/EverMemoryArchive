@@ -20,6 +20,10 @@ export interface ToolContext {
   server?: Server;
   actorId?: number;
   conversationId?: number;
+  /** Runtime-issued skill capability; tool arguments cannot alter this set. */
+  allowedSkillNames?: ReadonlySet<string>;
+  /** Host-issued capabilities that model arguments cannot grant. */
+  capabilities?: { allowHomeMutation?: boolean };
   data?: Record<string, unknown>;
 }
 

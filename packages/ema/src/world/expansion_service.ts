@@ -3,6 +3,7 @@ import type {
   LifeActivityEntity,
   PlaceDiscoveryEntity,
   WorldPlaceEntity,
+  WorldPlaceImportance,
   WorldPlaceStatus,
 } from "../db";
 import type { Server } from "../server";
@@ -24,6 +25,8 @@ export interface DiscoverPlaceInput {
   name: string;
   kind?: string;
   description?: string;
+  importance?: WorldPlaceImportance;
+  details?: Array<{ key: string; value?: string }>;
   source: Extract<
     ExperienceSource,
     "conversation" | "web" | "world" | "system"
@@ -90,6 +93,17 @@ export class WorldExpansionService {
       },
       tags: unique(input.tags ?? []).slice(0, 20),
       visitCount: 0,
+      importance: input.importance ?? "ordinary",
+      details: (input.details ?? [])
+        .slice(0, 12)
+        .map((detail) => ({
+          key: detail.key.trim().slice(0, 80),
+          value: detail.value?.trim().slice(0, 500),
+          knowledge: "reported" as const,
+          source: input.source,
+          observedAt: at,
+        }))
+        .filter((detail) => detail.key.length > 0),
     };
     const id = await this.server.dbService.lifeWorldDB.upsertWorldPlace(place);
     const stored = (await this.server.dbService.lifeWorldDB.getWorldPlace(id))!;
@@ -198,13 +212,27 @@ export class WorldExpansionService {
     at = Date.now(),
   ): Promise<WorldPlaceEntity | null> {
     if (
+      activity.id === undefined ||
+      activity.status !== "completed" ||
       activity.type !== "explore" ||
       !activity.locationId.startsWith("world-place-")
     )
       return null;
     const id = Number(activity.locationId.slice("world-place-".length));
     if (!Number.isSafeInteger(id)) return null;
-    const place = await this.requireOwnedPlace(activity.actorId, id);
+    const completed = await this.server.dbService.lifeWorldDB.getLifeActivity(
+      activity.id,
+    );
+    if (
+      !completed ||
+      completed.status !== "completed" ||
+      completed.type !== "explore" ||
+      completed.actorId !== activity.actorId ||
+      completed.locationId !== activity.locationId
+    )
+      return null;
+    const place = await this.server.dbService.lifeWorldDB.getWorldPlace(id);
+    if (!place || place.actorId !== completed.actorId) return null;
     if (!["located", "visited", "familiar", "dormant"].includes(place.status))
       return null;
     const nextVisits = place.visitCount + 1;
@@ -220,36 +248,30 @@ export class WorldExpansionService {
     const wantsFamiliar = warranted === "familiar";
     const to: WorldPlaceStatus =
       place.status === "familiar" || wantsFamiliar ? "familiar" : "visited";
-    if (activity.id === undefined) return null;
     const applyVisit = this.server.dbService.lifeWorldDB.applyExplorationVisit;
-    const updated = applyVisit
-      ? await applyVisit.call(
-          this.server.dbService.lifeWorldDB,
-          id,
-          activity.id,
-          to,
-          at,
-        )
-      : await this.server.dbService.lifeWorldDB.transitionWorldPlace({
-          id,
-          from: place.status,
-          to,
-          transitionedAt: at,
-        });
+    // Older adapters cannot atomically fence this projection by activity id.
+    if (!applyVisit) return null;
+    const updated = await applyVisit.call(
+      this.server.dbService.lifeWorldDB,
+      id,
+      completed.id!,
+      to,
+      at,
+    );
     if (updated) {
       await this.server.dbService.lifeWorldDB.upsertPlaceDiscovery({
-        actorId: activity.actorId,
+        actorId: completed.actorId,
         worldId: place.worldId,
         placeId: id,
-        discoveryKey: `activity:${activity.id ?? activity.idempotencyKey}`,
+        discoveryKey: `activity:${completed.id ?? completed.idempotencyKey}`,
         summary: `亲自到访${place.name}`,
         provenance: {
           source: "activity",
-          sourceId: String(activity.id ?? ""),
+          sourceId: String(completed.id ?? ""),
           observedAt: at,
         },
-        relatedActivityId: activity.id,
-        relatedMemoryIds: activity.relatedMemoryIds,
+        relatedActivityId: completed.id,
+        relatedMemoryIds: completed.relatedMemoryIds,
       });
     }
     return updated;

@@ -61,6 +61,33 @@ describe("ExeSkillTool", () => {
     expect(res.content).toBe("no-args");
   });
 
+  it("enforces a runtime-issued task skill allowlist", async () => {
+    const allowedExecute = vi.fn(async () => ({ success: true }));
+    const forbiddenExecute = vi.fn(async () => ({ success: true }));
+    const tool = new ExecSkillTool({
+      allowed: new StubSkill(allowedExecute, "allowed"),
+      forbidden: new StubSkill(forbiddenExecute, "forbidden"),
+    });
+
+    await expect(
+      tool.execute(
+        { skill_name: "allowed" },
+        { allowedSkillNames: new Set(["allowed"]) },
+      ),
+    ).resolves.toMatchObject({ success: true });
+    await expect(
+      tool.execute(
+        { skill_name: "forbidden" },
+        { allowedSkillNames: new Set(["allowed"]) },
+      ),
+    ).resolves.toMatchObject({
+      success: false,
+      content: expect.stringContaining("not allowed for this task"),
+    });
+    expect(allowedExecute).toHaveBeenCalledOnce();
+    expect(forbiddenExecute).not.toHaveBeenCalled();
+  });
+
   it("passes through failure ToolResult", async () => {
     const execSpy = vi.fn(async () => {
       return { success: false, content: "boom" };

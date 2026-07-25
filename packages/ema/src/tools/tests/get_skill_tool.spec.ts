@@ -30,6 +30,61 @@ describe("GetSkillTool", () => {
     expect(res.content).toBe("playbook");
   });
 
+  it("enforces the host-issued task skill allowlist before reading playbooks", async () => {
+    const allowedGetPlaybook = vi.fn(async () => "allowed playbook");
+    const forbiddenGetPlaybook = vi.fn(async () => "forbidden playbook");
+    class AllowedSkill extends StubSkill {
+      async getPlaybook(): Promise<string> {
+        return allowedGetPlaybook();
+      }
+    }
+    class ForbiddenSkill extends StubSkill {
+      async getPlaybook(): Promise<string> {
+        return forbiddenGetPlaybook();
+      }
+    }
+    const tool = new GetSkillTool({
+      allowed: new AllowedSkill("allowed playbook", "allowed"),
+      forbidden: new ForbiddenSkill("forbidden playbook", "forbidden"),
+    });
+    const context = { allowedSkillNames: new Set(["allowed"]) };
+
+    await expect(
+      tool.execute({ skill_name: "allowed" }, context),
+    ).resolves.toEqual({ success: true, content: "allowed playbook" });
+    await expect(
+      tool.execute({ skill_name: "forbidden" }, context),
+    ).resolves.toMatchObject({
+      success: false,
+      content: expect.stringContaining("not allowed for this task"),
+    });
+    expect(allowedGetPlaybook).toHaveBeenCalledOnce();
+    expect(forbiddenGetPlaybook).not.toHaveBeenCalled();
+  });
+
+  it("does not let tool arguments grant access to a skill", async () => {
+    const getPlaybook = vi.fn(async () => "forbidden playbook");
+    class ForbiddenSkill extends StubSkill {
+      async getPlaybook(): Promise<string> {
+        return getPlaybook();
+      }
+    }
+    const tool = new GetSkillTool({
+      forbidden: new ForbiddenSkill("forbidden playbook", "forbidden"),
+    });
+
+    const result = await tool.execute(
+      {
+        skill_name: "forbidden",
+        allowedSkillNames: ["forbidden"],
+      },
+      { allowedSkillNames: new Set(["allowed"]) },
+    );
+
+    expect(result.success).toBe(false);
+    expect(getPlaybook).not.toHaveBeenCalled();
+  });
+
   it("fails when skill missing", async () => {
     const tool = new GetSkillTool({});
     const res = await tool.execute({ skill_name: "missing" });

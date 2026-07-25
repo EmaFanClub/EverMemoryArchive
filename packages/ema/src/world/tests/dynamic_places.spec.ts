@@ -172,3 +172,32 @@ describe("place budgets", () => {
     });
   });
 });
+
+describe("layered place detail", () => {
+  test("deterministically combines importance and completed visit frequency", async () => {
+    const {
+      resolveWorldPlaceDetailLevel,
+      getWorldPlaceDetailBudget,
+      normalizeWorldPlaceDetails,
+    } = await import("../index");
+    expect(resolveWorldPlaceDetailLevel({ visitCount: 0 })).toBe("outline");
+    expect(
+      resolveWorldPlaceDetailLevel({
+        importance: "significant",
+        visitCount: 0,
+      }),
+    ).toBe("rich");
+    expect(
+      resolveWorldPlaceDetailLevel({ importance: "ordinary", visitCount: 3 }),
+    ).toBe("rich");
+    expect(
+      resolveWorldPlaceDetailLevel({ importance: "notable", visitCount: 6 }),
+    ).toBe("deep");
+    expect(getWorldPlaceDetailBudget("deep")).toBe(6);
+    expect(normalizeWorldPlaceDetails(place(9, "legacy"))).toMatchObject({
+      importance: "ordinary",
+      detailLevel: "outline",
+      details: [],
+    });
+  });
+});

@@ -20,7 +20,24 @@ function createResponse(session: string): ActorChatResponse {
 
 describe("Gateway", () => {
   test("dispatchActorResponse sends through the resolved channel", async () => {
-    const gateway = new Gateway({} as never);
+    const server = {
+      runtimeIsolation: { realm: "default" },
+      dbService: {
+        conversationDB: {
+          getConversation: vi
+            .fn()
+            .mockResolvedValue({ id: 1, actorId: 1, session: "web-chat-1" }),
+        },
+      },
+      outboxService: {
+        enqueueResponse: vi.fn().mockResolvedValue({
+          duplicate: false,
+          entity: { outboxId: "outbox-1", status: "pending" },
+        }),
+      },
+      outboxWorker: { kick: vi.fn() },
+    };
+    const gateway = new Gateway(server as never);
     const send = vi.fn().mockResolvedValue(undefined);
     vi.spyOn(gateway.channelRegistry, "getChannel").mockReturnValue({
       name: "web",
@@ -33,14 +50,12 @@ describe("Gateway", () => {
 
     expect(result).toEqual({
       ok: true,
-      msg: "accepted",
+      msg: "persisted",
+      outboxId: "outbox-1",
+      state: "pending",
     });
-    expect(send).toHaveBeenCalledWith(
-      expect.objectContaining({
-        conversationId: 1,
-        session: "web-chat-1",
-      }),
-    );
+    expect(send).not.toHaveBeenCalled();
+    expect(server.outboxWorker.kick).toHaveBeenCalledTimes(1);
   });
 
   test("dispatchActorResponse rejects invalid sessions", async () => {

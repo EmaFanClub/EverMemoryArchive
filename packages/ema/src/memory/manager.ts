@@ -26,6 +26,7 @@ import {
   buildPromptFromBufferMessage,
   isActorChatInput,
   isActorKeepSilenceResponse,
+  isValidShortTermMemoryDate,
 } from "./utils";
 import { parseReplyRef, resolveSession } from "../channel";
 import type { Server } from "../server";
@@ -596,7 +597,9 @@ export class MemoryManager implements BufferStorage, ActorMemory {
       kind: "year",
       sort: "asc",
     });
-    return this.formatFlatMemoryLines(records).join("\n");
+    return this.formatFlatMemoryLines(
+      this.isolateInvalidMemoryDates(records, "prompt"),
+    ).join("\n");
   }
 
   private async buildMonthMemoryPrompt(actorId: number): Promise<string> {
@@ -606,7 +609,9 @@ export class MemoryManager implements BufferStorage, ActorMemory {
       sort: "desc",
       limit: this.monthWindowSize,
     });
-    return this.formatFlatMemoryLines([...records].reverse()).join("\n");
+    return this.formatFlatMemoryLines(
+      this.isolateInvalidMemoryDates([...records].reverse(), "prompt"),
+    ).join("\n");
   }
 
   private async buildDayMemoryPrompt(actorId: number): Promise<string> {
@@ -616,7 +621,9 @@ export class MemoryManager implements BufferStorage, ActorMemory {
       sort: "desc",
       limit: this.dayWindowSize,
     });
-    return this.formatDayMemoryLines([...records].reverse()).join("\n");
+    return this.formatDayMemoryLines(
+      this.isolateInvalidMemoryDates([...records].reverse(), "prompt"),
+    ).join("\n");
   }
 
   private async buildActivityMemoryPrompt(
@@ -625,7 +632,9 @@ export class MemoryManager implements BufferStorage, ActorMemory {
   ): Promise<string> {
     const items =
       records ?? (await this.getActivityWindow(actorId, Date.now()));
-    return this.formatActivityLines(items).join("\n");
+    return this.formatActivityLines(
+      this.isolateInvalidMemoryDates(items, "prompt"),
+    ).join("\n");
   }
 
   private formatFlatMemoryLines(records: ShortTermMemoryRecord[]): string[] {
@@ -909,6 +918,12 @@ export class MemoryManager implements BufferStorage, ActorMemory {
       conversationId,
       actorId,
       ...(channelMessageId ? { channelMessageId } : {}),
+      ...(message.inboxId
+        ? {
+            inboxId: message.inboxId,
+            inboxCommitRole: isActorChatInput(message) ? "input" : "outcome",
+          }
+        : {}),
       buffered: false,
       message: payload,
       createdAt: message.time,
@@ -1153,7 +1168,7 @@ export class MemoryManager implements BufferStorage, ActorMemory {
         actorId,
         ...req,
       });
-    return items.map((item) => {
+    const records = items.map((item) => {
       if (typeof item.id !== "number") {
         throw new Error("ShortTermMemory record is missing id");
       }
@@ -1168,6 +1183,7 @@ export class MemoryManager implements BufferStorage, ActorMemory {
         processedAt: item.processedAt,
       };
     });
+    return this.isolateInvalidMemoryDates(records, "rollup", actorId);
   }
 
   /**
@@ -1364,7 +1380,35 @@ export class MemoryManager implements BufferStorage, ActorMemory {
       sort: "desc",
       limit,
     });
-    return [...activities].reverse();
+    return this.isolateInvalidMemoryDates([...activities].reverse(), "rollup");
+  }
+
+  /** Filters malformed legacy/derived records without mutating storage. */
+  private isolateInvalidMemoryDates(
+    records: ShortTermMemoryRecord[],
+    consumer: "prompt" | "rollup",
+    actorId?: number,
+  ): ShortTermMemoryRecord[] {
+    const valid: ShortTermMemoryRecord[] = [];
+    for (const record of records) {
+      const dateValid = isValidShortTermMemoryDate(record.kind, record.date);
+      const dayDateValid =
+        record.dayDate === undefined ||
+        isValidShortTermMemoryDate("day", record.dayDate);
+      if (dateValid && dayDateValid) {
+        valid.push(record);
+        continue;
+      }
+      this.logger.warn("Isolated short-term memory with invalid date", {
+        actorId,
+        memoryId: record.id,
+        kind: record.kind,
+        date: record.date,
+        dayDate: record.dayDate,
+        consumer,
+      });
+    }
+    return valid;
   }
 
   /**

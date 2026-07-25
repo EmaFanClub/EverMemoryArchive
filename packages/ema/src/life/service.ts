@@ -14,6 +14,8 @@ import {
   DEFAULT_LOCATIONS,
   DEFAULT_WORLD_ID,
   createSeasonalWorldEvents,
+  createDefaultHomeObjects,
+  getWorldPlaceDetailBudget,
   getDefaultLocation,
   createSeededWeather,
   createWorldTimeSnapshot,
@@ -58,6 +60,7 @@ export interface LifeWorldSnapshot {
   events: ReturnType<typeof createSeasonalWorldEvents>;
   currentLocation: import("../world").WorldLocation;
   knownPlaces: import("../db").WorldPlaceEntity[];
+  homeObjects: import("../db").HomeObjectEntity[];
   placeDiscoveries: import("../db").PlaceDiscoveryEntity[];
   interests: ActorInterestEntity[];
   recentActivities: LifeActivityEntity[];
@@ -93,7 +96,10 @@ export class LifeService {
   ): Promise<ActorLifeStateEntity> {
     const existing =
       await this.server.dbService.lifeWorldDB.getActorLifeState(actorId);
-    if (existing) return existing;
+    if (existing) {
+      await this.ensureDefaultHomeObjects(actorId, existing.worldId);
+      return existing;
+    }
     const state: ActorLifeStateEntity = {
       actorId,
       worldId: DEFAULT_WORLD_ID,
@@ -105,6 +111,7 @@ export class LifeService {
       updatedAt: at,
     };
     await this.server.dbService.lifeWorldDB.upsertActorLifeState(state);
+    await this.ensureDefaultHomeObjects(actorId, state.worldId);
     const revision =
       await this.server.characterService?.getEffectiveBlueprint(actorId);
     const seeds =
@@ -173,6 +180,7 @@ export class LifeService {
       shareCandidates,
       knownPlaces,
       placeDiscoveries,
+      homeObjects,
     ] = await Promise.all([
       this.server.dbService.lifeWorldDB.listActorInterests({ actorId }),
       this.server.dbService.lifeWorldDB.listLifeActivities({
@@ -191,6 +199,8 @@ export class LifeService {
         actorId,
         limit: 10,
       }),
+      this.server.dbService.lifeWorldDB.listHomeObjects?.({ actorId }) ??
+        Promise.resolve([]),
     ]);
     return {
       state,
@@ -204,9 +214,56 @@ export class LifeService {
       currentLocation,
       interests,
       knownPlaces,
+      homeObjects,
       placeDiscoveries,
       recentActivities,
       shareCandidates,
+    };
+  }
+
+  /** Exact authoritative current activity; never inferred from a recent-N list. */
+  async getCurrentActivity(
+    actorId: number,
+  ): Promise<LifeActivityEntity | null> {
+    const db = this.server.dbService.lifeWorldDB;
+    if (db.getCurrentLifeActivity) return db.getCurrentLifeActivity(actorId);
+    const state = await db.getActorLifeState(actorId);
+    if (state?.currentActivityId === undefined) return null;
+    const activity = await db.getLifeActivity(state.currentActivityId);
+    return activity?.actorId === actorId && activity.status === "running"
+      ? activity
+      : null;
+  }
+
+  /** Application read model for Web/BFF callers; core entities are not exposed. */
+  async getActivityReadModel(
+    actorId: number,
+    activityId: number,
+    at = Date.now(),
+  ) {
+    const activity =
+      await this.server.dbService.lifeWorldDB.getLifeActivity(activityId);
+    if (!activity || activity.actorId !== actorId) return null;
+    return toLifeActivityReadModel(activity, at);
+  }
+
+  async listActivityReadModels(
+    actorId: number,
+    input: import("../db").ListLifeActivitiesRequest = {},
+    at = Date.now(),
+  ) {
+    const activities =
+      await this.server.dbService.lifeWorldDB.listLifeActivities({
+        ...input,
+        actorId,
+      });
+    return {
+      schemaVersion: 1 as const,
+      actorId,
+      generatedAt: at,
+      activities: activities.map((activity) =>
+        toLifeActivityReadModel(activity, at),
+      ),
     };
   }
 
@@ -263,7 +320,12 @@ export class LifeService {
     return planned;
   }
 
-  async beginActivity(actorId: number, activityId: number, at = Date.now()) {
+  async beginActivity(
+    actorId: number,
+    activityId: number,
+    at = Date.now(),
+    expectedGeneration?: number,
+  ) {
     const activity =
       await this.server.dbService.lifeWorldDB.getLifeActivity(activityId);
     if (!activity || activity.actorId !== actorId) return null;
@@ -307,6 +369,7 @@ export class LifeService {
     return await this.server.dbService.lifeWorldDB.claimLifeActivity({
       id: activityId,
       executionKey: `life-activity:${activityId}:attempt:${randomUUID()}`,
+      expectedGeneration,
       transitionedAt: at,
       patch: { moodBefore: snapshot.state.mood },
     });
@@ -608,25 +671,68 @@ export class LifeService {
     const shares = value.shareCandidates.map(
       (item) => `- ${item.experienceId}（显著度 ${round(item.salience)}）`,
     );
-    const places = value.knownPlaces.map(
-      (item) =>
-        `- [${item.status}/${item.provenance.source}] ${item.name}（到访 ${item.visitCount} 次）${item.description ? `：${item.description}` : ""}`,
-    );
+    const homeObjects = value.homeObjects
+      .filter((item) => item.locationId === value.currentLocation.id)
+      .map((item) => {
+        const contents =
+          item.interaction.contentsKnowledge === "observed"
+            ? `，已看到里面有：${item.interaction.observedContents?.join("、") || "空着"}`
+            : item.container
+              ? "，里面有什么还没有查看"
+              : "";
+        return `- ${item.name}：${item.description}${contents}`;
+      });
+    const places = value.knownPlaces.map((item) => {
+      const visited = item.visitCount > 0;
+      const prefix = visited
+        ? `去过 ${item.visitCount} 次`
+        : "只是听说或查到，尚未去过";
+      const details = (item.details ?? [])
+        .filter((detail) =>
+          visited
+            ? detail.knowledge !== "unknown"
+            : detail.knowledge === "reported",
+        )
+        .slice(0, getWorldPlaceDetailBudget(item.detailLevel ?? "outline"))
+        .flatMap((detail) =>
+          detail.value ? [`${detail.key}：${detail.value}`] : [],
+        );
+      return `- ${item.name}（${prefix}）${details.length ? `；${details.join("；")}` : ""}`;
+    });
     return [
-      "# 持久生活与虚拟世界（系统事实）",
+      "# 此刻的生活情况（已记录事实）",
       `时间：${value.time.localDateTime} ${value.state.timezone}；季节：${value.time.season}；时段：${value.time.dayPeriod}`,
       `位置：${value.currentLocation.name} (${value.currentLocation.id})；天气：${value.weather.condition}，${value.weather.temperatureC}°C`,
       `情绪：愉悦 ${round(value.state.mood.valence)}，唤醒 ${round(value.state.mood.arousal)}，社交精力 ${round(value.state.mood.socialEnergy)}，好奇 ${round(value.state.mood.curiosity)}，压力 ${round(value.state.mood.stress)}`,
+      "身边可用的家具与物件：",
+      ...(homeObjects.length ? homeObjects : ["- 当前没有已记录的物件细节"]),
       "兴趣：",
       ...(interests.length ? interests : ["- 暂无"]),
       "最近/计划活动（planned 不是已完成；web 不是亲身经历）：",
       ...(activities.length ? activities : ["- 暂无"]),
-      "逐渐扩展的地点（rumored 只是听说；visited/familiar 才是亲自去过）：",
+      "家外的地点（未到访处只能说听说或查到）：",
       ...(places.length ? places : ["- 暂无新地点"]),
       "待分享经历：",
       ...(shares.length ? shares : ["- 暂无"]),
       "事实边界：网络发现只能表述为“看到/读到”；计划只能表述为“打算”；仅 completed activity/world 可作为已发生的生活经历。",
     ].join("\n");
+  }
+
+  private async ensureDefaultHomeObjects(
+    actorId: number,
+    worldId: string,
+  ): Promise<void> {
+    const db = this.server.dbService.lifeWorldDB;
+    if (!db.upsertHomeObject || !db.listHomeObjects) return;
+    const existingKeys = new Set(
+      (await db.listHomeObjects({ actorId }))
+        .filter((item) => item.worldId === worldId)
+        .map((item) => item.objectKey),
+    );
+    for (const object of createDefaultHomeObjects(actorId, worldId)) {
+      if (!existingKeys.has(object.objectKey))
+        await db.upsertHomeObject(object);
+    }
   }
 
   private async reconcileCompletionEffects(
@@ -652,8 +758,10 @@ export class LifeService {
       await claimLifeActivityEffect.call(db, activity.id!, marker, at);
     };
 
-    await run("state", "stateAppliedAt", async () => {
-      await applyLifeActivityState.call(
+    const latest = await db.getLifeActivity(activity.id);
+    if (latest?.effects?.stateAppliedAt === undefined) {
+      await this.injectEffectFault?.("state:before", activity);
+      const stateApplied = await applyLifeActivityState.call(
         db,
         {
           ...activity,
@@ -661,7 +769,16 @@ export class LifeService {
         },
         at,
       );
-    });
+      if (stateApplied) {
+        await this.injectEffectFault?.("state:after", activity);
+        await claimLifeActivityEffect.call(
+          db,
+          activity.id,
+          "stateAppliedAt",
+          at,
+        );
+      }
+    }
     await run("interest", "interestAppliedAt", () =>
       this.advanceInterests(activity, at),
     );
@@ -858,4 +975,77 @@ function clamp(value: number, min = 0, max = 1) {
 }
 function round(value: number) {
   return Math.round(value * 100) / 100;
+}
+
+export function toLifeActivityReadModel(
+  activity: LifeActivityEntity,
+  generatedAt = Date.now(),
+) {
+  const effects = activity.effects ?? {};
+  const effectNames = [
+    "stateAppliedAt",
+    "interestAppliedAt",
+    "visitAppliedAt",
+    "shareAppliedAt",
+    "memoryAppliedAt",
+  ] as const;
+  const appliedEffects = effectNames.filter(
+    (name) => effects[name] !== undefined,
+  );
+  const needsAttention =
+    activity.autoRetryDisabled === true ||
+    activity.needsAttentionAt !== undefined;
+  return {
+    schemaVersion: 1 as const,
+    generatedAt,
+    id: activity.id!,
+    actorId: activity.actorId,
+    revision: activity.updatedAt ?? activity.plannedAt,
+    title: activity.title,
+    type: activity.type,
+    locationId: activity.locationId,
+    business: {
+      status: activity.status,
+      progress: activity.progress,
+      result: activity.result,
+      plannedStartAt: activity.plannedStartAt,
+      startedAt: activity.startedAt,
+      completedAt: activity.completedAt,
+    },
+    execution: {
+      generation: activity.activityGeneration ?? 1,
+      currentAttemptToken:
+        activity.currentAttemptToken ?? activity.executionKey,
+      attemptCount: activity.attemptCount ?? 0,
+      attempts: activity.attempts ?? [],
+      nextAttemptAt: activity.nextAttemptAt,
+      retryState: needsAttention
+        ? ("needs_attention" as const)
+        : activity.nextAttemptAt !== undefined
+          ? ("retry_scheduled" as const)
+          : ("none" as const),
+      lastBlockReason: activity.lastBlockReason,
+      lastError: activity.lastError,
+    },
+    projection: activity.projection ?? {
+      generation: activity.activityGeneration ?? 1,
+      naturalKey: `life-activity:${activity.id}:generation:${activity.activityGeneration ?? 1}`,
+      status:
+        activity.status === "completed" || activity.status === "cancelled"
+          ? ("terminal" as const)
+          : ("pending" as const),
+      observedAt: activity.updatedAt ?? activity.plannedAt,
+    },
+    effects: {
+      status:
+        activity.effectsAppliedAt !== undefined
+          ? ("applied" as const)
+          : activity.status === "completed"
+            ? ("pending" as const)
+            : ("not_applicable" as const),
+      applied: appliedEffects,
+      total: effectNames.length,
+      effectsAppliedAt: activity.effectsAppliedAt,
+    },
+  };
 }

@@ -43,6 +43,16 @@ export class GetSkillTool extends Tool {
       };
     }
 
+    if (
+      context?.allowedSkillNames &&
+      !context.allowedSkillNames.has(payload.skill_name)
+    ) {
+      return {
+        success: false,
+        content: `Skill '${payload.skill_name}' is not allowed for this task.`,
+      };
+    }
+
     const skill = this.registry[payload.skill_name];
     if (!skill) {
       return {
