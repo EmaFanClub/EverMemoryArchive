@@ -3,10 +3,10 @@
 - **更新时间：** 2026-07-26
 - **项目主管：** `ema_leader`
 - **唯一权威计划：** `EMA_PRODUCT_DEVELOPMENT_PLAN.md` v2.1（仓库根目录；2026-07-26 生效）
-- **当前阶段：** S2 isolated zero-paid synthetic engineering 已完成；S3 尚未启动，Full G2 继续 NO-GO
-- **当前裁决：** S2 独立 QA review #4 在 isolated zero-paid synthetic engineering 范围 **GO**（P0=0、P1=0、P2=0）；exact expiry equality 已在内存与 Mongo repository 复验为 fail-closed 且零效果。S1 的既有 isolated GO 不变；RB2-11 paid cap=0，Full G2、Safety/Lite paid execution、真实用户展示、production authority/migration、provider/channel/outbound 继续 NO-GO。详见 [`s2-final-qa-report.md`](../quality/s2-final-qa-report.md)。
+- **当前阶段：** S3 isolated zero-paid synthetic engineering 已完成；S4 尚未启动，Full G2 继续 NO-GO
+- **当前裁决：** S3 独立 QA review #6 在 isolated zero-paid synthetic engineering 范围 **GO**（P0=0、P1=0、P2=0）；17/17 acceptance 与 verifier-owned 100-process durable race 全通过。S1/S2 既有 isolated GO 不变；Full G2、Safety/Lite paid execution、真实用户展示、production authority/migration、provider/channel/outbound 继续 NO-GO。详见 [`s3-final-qa-report.md`](../quality/s3-final-qa-report.md)。
 
-> 当前执行台账：[`S2_EXECUTION_PLAN.md`](./S2_EXECUTION_PLAN.md)
+> 当前执行台账：[`S3_EXECUTION_PLAN.md`](./S3_EXECUTION_PLAN.md)
 
 > 历史 S0 台账：[`S0_EXECUTION_PLAN.md`](./S0_EXECUTION_PLAN.md)
 
@@ -14,7 +14,7 @@
 
 ## 当前允许
 
-- S2 物理隔离、zero-paid、synthetic、无 production data/authority/outbound 的工程实现与测试；
+- S4 的文档、契约与 isolated zero-paid synthetic 预研；任何实施须先建立独立阶段台账与授权；
 
 - RB2 台账内的 ADR、OpenSpec、schema、fixture 和无 provider 契约测试；
 - ADR、OpenSpec、schema 和测试设计；
@@ -32,6 +32,16 @@
 - 长时间自治 focus/wake；
 - 自动关系维护；
 - W4B 真实购买和 W8 多角色产品能力。
+
+
+## S3 完成证据
+
+- W7A additive LifeActivity、Goal-core、Proposal-lite、partial/continue/reschedule 与 shared episode natural key 已完成 isolated durable implementation。
+- L2 Actor Policy 提供 5 个低风险 affordance 加 rest/no_action；Kernel substitution=0，accepted action causal trace 完整。
+- Authenticated、experimental default-deny `/s3-journey` 展示跨日 Chat/Scene/Life Moment 同一经历且只计一次。
+- Acceptance 17/17、verifier-owned 100 OS-process race effect=1、provider=0；独立 QA review #6 GO，P0/P1/P2=0。
+- Ops 后核验 actor 仍为 `id=1 name=atori`，固定 Mongo writer/path 与保护数据计数不变；未部署/重启 production。
+- `/tmp` 有 33 个无 holder 的保留 evidence artifacts；无运行中 S3 writer/process。production 继续 NO-GO。
 
 ## S2 完成证据
 

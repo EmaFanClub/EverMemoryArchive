@@ -112,13 +112,11 @@ describe("S2 synthetic light-world authentication", () => {
   });
 
   test("fails closed to setup before authentication when the owner is not ready", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ needsInitialization: true }), {
-          status: 200,
-        }),
-      );
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({ needsInitialization: true }), {
+        status: 200,
+      }),
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     const response = await middleware(
@@ -128,5 +126,41 @@ describe("S2 synthetic light-world authentication", () => {
     expect(response.status).toBe(307);
     expect(response.headers.get("location")).toBe("http://ema.test/setup");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("S3 synthetic journey authentication", () => {
+  test("requires owner-ready authentication", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ needsInitialization: false }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await middleware(
+      new NextRequest("http://ema.test/s3-journey?experimental=1", {
+        headers: { cookie: "ema-session=synthetic-test" },
+      }),
+    );
+    expect(response.headers.get("x-middleware-next")).toBe("1");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+  test("redirects unauthenticated access", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ needsInitialization: false }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 401 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await middleware(
+      new NextRequest("http://ema.test/s3-journey?experimental=1"),
+    );
+    expect(response.headers.get("location")).toBe("http://ema.test/login");
   });
 });

@@ -304,6 +304,29 @@
       ]
     },
     {
+      "path": "docs/project/S3_EXECUTION_PLAN.md",
+      "status": "active",
+      "owner": "ema_leader",
+      "purpose": "S3 W7A、Goal-core 与跨日共同经历已完成执行台账",
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "synthetic-only",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "real-user-display",
+        "external-outbound"
+      ]
+    },
+    {
       "path": "docs/operations/s2-preflight-and-rollout.md",
       "status": "living",
       "owner": "ema_ops",
@@ -776,6 +799,42 @@
       "status": "reference",
       "owner": "ema_qa",
       "purpose": "S2 review #3 isolated zero-paid synthetic engineering 独立 QA GO 报告（production 等范围仍 NO-GO）"
+    },
+    {
+      "path": "docs/contracts/s3/README.md",
+      "status": "active",
+      "owner": "ema_life_world",
+      "purpose": "S3 W7A/Goal-core 契约索引；isolated synthetic 范围"
+    },
+    {
+      "path": "docs/contracts/s3/life-goal-proposal-episode.md",
+      "status": "active",
+      "owner": "ema_life_world",
+      "purpose": "S3 LifeActivity、Goal、Proposal-lite 与 shared episode 冻结契约"
+    },
+    {
+      "path": "docs/operations/s3-preflight-and-rollout.md",
+      "status": "living",
+      "owner": "ema_ops",
+      "purpose": "S3 更新前只读基线、隔离、rollout/rollback 与停止条件"
+    },
+    {
+      "path": "docs/quality/s3-acceptance-plan.md",
+      "status": "reference",
+      "owner": "ema_qa",
+      "purpose": "S3 isolated zero-paid synthetic executable acceptance plan and four-card matrix"
+    },
+    {
+      "path": "docs/quality/s3-final-qa-report.md",
+      "status": "reference",
+      "owner": "ema_qa",
+      "purpose": "S3 independent QA review #6 GO；保留 review #1–#5 历史"
+    },
+    {
+      "path": "docs/operations/s3-post-verification.md",
+      "status": "living",
+      "owner": "ema_ops",
+      "purpose": "S3 完成后 production 不变性、writer 与隔离 artifact 核验"
     }
   ]
 }

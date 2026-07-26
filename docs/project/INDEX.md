@@ -15,7 +15,12 @@
 - [Full G2 RB2 验收重基线](../quality/s1-g2-rb2-acceptance-rebaseline.md)
 - [S0 执行计划](./S0_EXECUTION_PLAN.md)
 - [S1 执行计划](./S1_EXECUTION_PLAN.md)
-- [S2 执行计划](./S2_EXECUTION_PLAN.md) — isolated zero-paid synthetic engineering 实施中
+- [S2 执行计划](./S2_EXECUTION_PLAN.md) — isolated zero-paid synthetic engineering 已完成
+- [S3 执行计划](./S3_EXECUTION_PLAN.md) — W7A/Goal-core isolated zero-paid synthetic engineering 已完成
+- [S3 冻结契约](../contracts/s3/README.md)
+- [S3 可执行验收计划](../quality/s3-acceptance-plan.md)
+- [S3 最终独立 QA 报告](../quality/s3-final-qa-report.md) — review #6 GO（P0/P1/P2=0）
+- [S3 后核验](../operations/s3-post-verification.md)
 - [S2 W1/W2 冻结契约集](../contracts/s2/README.md) — World/Knowledge/Presence/DTO/SSE/Affordance shadow；不授权 production
 - [S2 可执行验收计划](../quality/s2-acceptance-plan.md) — 12 个 mandatory cases，provider cap 0；review #3 isolated evidence 通过独立 QA
 - [S2 最终独立 QA 报告](../quality/s2-final-qa-report.md) — review #3 isolated GO（P0=0、P1=0、open P2=1）；production 等范围仍 NO-GO
