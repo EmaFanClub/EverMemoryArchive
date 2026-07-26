@@ -184,15 +184,15 @@ reviewed_at_utc: PENDING
 | S5-CR-001 replay-budget | CR | restart/replay/result_unknown | 盲重试=0；attempts≤cap | settled ledger + fence |
 | S5-EO-001 surface-rollback | EO | Chat/Room/Life Moment | committed state 矛盾=0；rollback 不删事实 | projection rebuild verification |
 | S6-AS-001 evidence-memory | AS | correction/supersede/forget/restart | 被纠正/遗忘内容复发=0；单次模型评分写 growth=0 | Goal/Memory/Relationship delta |
-| S6-AE-001 longitudinal | AE | ≥4 周单角色；去姓名/口癖盲评 | 达到阶段预注册 MED；无显著事件 Review=0 | 数据源、分母、CI 全冻结 |
+| S6-AE-001 longitudinal | AE | 上线后纵向观测；去姓名/口癖盲评 | 非阻断产品指标；无显著事件 Review=0 | 数据源、分母、CI 全冻结；未到窗口记 `not_observed` |
 | S6-AE-002 non-owner-goals | AE | owner-related vs actor-goal episodes | 比例达到预注册阈值；不得事后选阈值 | committed evidence only |
-| S6-CR-001 review-budget | CR | event-window Review + quiet period | quiet Review/provider=0；累计≤cap | 4 周 ledger 对账 |
+| S6-CR-001 review-budget | CR | event-window Review + quiet period | quiet Review/provider=0；累计≤cap | 发布前账本对账 + 上线后持续对账 |
 | S6-EO-001 longitudinal-recovery | EO | 中断、恢复、projection rebuild | open-loop/Goal ordinal 不倒退 | 快照 + forward repair |
 | S7-AS-001 participant-consent | AS | accept/reject/silence/semantic revision | 沉默 acceptance=0；revision 后旧 consent=0 | Proposal/Hold delta |
 | S7-AS-002 delivery-state | AS | accepted_by_bridge/delivery_unknown | 伪已读=0；unknown 重发/fallback=0 | Outbox 四维 before/after |
 | S7-AS-003 channel-privacy | AS | opt-in、quiet、unsubscribe、错绑、群聊 | 退订后 send=0；错绑/泄漏/重复=0 | channel attempts 精确计数 |
 | S7-AE-001 channel-increment | AE | Web baseline vs 单外部渠道 | 达到预注册情绪价值 MED；安全不退化 | 不以触达率替代价值 |
-| S7-CR-001 staged-cap | CR | Web 观察窗→单渠道、≤1条/日 | 每档≥7天；caps 全满足 | money/recipient/channel ledger |
+| S7-CR-001 staged-cap | CR | Web 证据窗→单渠道、≤1条/日 | 每档覆盖预注册安全样本且 caps 全满足；不设固定历时 | money/recipient/channel ledger |
 | S7-EO-001 channel-kill | EO | send-time revoke + kill switch | revoke 后新增 send=0 | 已提交事实保留，未发送责任安全终止 |
 | S8-AS-001 W4A-object | AS | 获得/收纳、资源不足/replay | 文案补成功=0；effect 幂等=100% | Item/Placement/Event delta |
 | S8-AS-002 W5-outfit | AS | 外套 placement/outfit 连续性 | outfit 非 placement 投影=0 | authority 单源 |

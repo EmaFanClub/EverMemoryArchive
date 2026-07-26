@@ -1,8 +1,8 @@
-# S1 G2 独立验收与 14 天托管观察计划
+# S1 G2 独立验收与上线后观察计划
 
-- **计划版本：** 2.0（2026-07-25；首次 fail-closed 后修订）
+- **计划版本：** 2.1（2026-07-26；移除固定体验时长门禁）
 - **Owner / 最终裁决：** `ema_qa`
-- **执行协作：** G2 由获授权执行者在隔离 sandbox 执行；G3/G4 的 14 天日常执行可交由用户托管，证据仍须由独立 QA 复核
+- **执行协作：** G2 由获授权执行者在隔离 sandbox 执行；G3/G4 上线后日常监测可交由用户托管，安全证据仍须由独立 QA 复核
 - **当前裁决：** **G2 未批准 / NO-GO。本文是预注册验收计划，不是执行报告，也不构成 G2、G3、G4、production authority 或 S1 GO。**
 - **实现边界：** 本轮只读审查现有 S1 并新增本文；不修改实现，不访问或写入 `.ema_dev/runtime`，不调用模型/Embedding/渠道，不启动或停止服务
 
@@ -16,7 +16,7 @@
 2. 可以复制、导出或在证据中记录密钥、endpoint、原始私密文本；
 3. 可以绕过统一持久、跨进程原子 `ModelExecutionGuard`、task lifetime ledger 或货币门禁；
 4. 可以向真实渠道外发，或把 G2 输出写入正式 authority/Memory/Conversation；
-5. 可以因用户愿意执行 14 天观察而提前认定 G2/G3/G4 结果。
+5. 可以用长期体验观测替代 G2/G3/G4 的工程、安全与独立 QA 证据。
 
 G2 必须使用一个**新的 synthetic actor/owner/realm**、预冻结且无私人数据的 fixtures。模型配置由运行环境安全注入，只在 manifest 中记录 provider、model ID、模型 revision（若 provider 提供）、参数和价格 revision 的非秘密标识。G2 不得访问 `.ema_dev/runtime`。G3/G4 是否可读取正式 atori 数据，须分别遵守第 7 节的只读、consent 和 authority 前置条件。
 
@@ -168,74 +168,43 @@ v2 不再把 `responseTokens` 自动等同“可见输出”。manifest 必须�
 - `data-invariance.json`：sandbox 外正式 authority/Conversation/Memory/world/channel 的 before/after 非正文计数/hash 不变；
 - `qa-verdict.md`：实际命令、exit、观察、P0/P1/P2、明确 GO/NO-GO。
 
-## 7. 用户托管的 14 天 G3/G4 清单
+## 7. 用户托管的 G3/G4 上线后监测清单
 
 ### 7.1 责任边界与顺序
 
-用户可以承担每天执行、导出证据、记录事件和触发 kill switch 的**执行责任**；阶段设计、阈值冻结、证据完整性审查和 GO/NO-GO 仍由独立 QA 负责。用户报告“感觉正常”不能替代审计。本文不预先声明任何一天或任何 gate 已通过。
+用户可以承担执行、导出证据、记录事件和触发 kill switch 的**监测责任**；安全阈值冻结、证据完整性审查和 GO/NO-GO 仍由独立 QA 负责。G3→G4 不要求满 7 天或连续 24h 日窗口：G2 书面 GO、预注册安全样本与故障场景覆盖、migration/restore+index/authority switch、consent 和 QA 书面 GO 全部具备后即可晋级。
 
-14 天必须顺序执行：
+G3 只读 committed facts，shadow namespace/audit 与正式 authority 隔离，不展示、不外发。G4 仅开放单 actor、单 event/category、站内 non-outbound UI 和明确可撤回 consent；不同时增加地图、多角色、外部渠道或预算。体验指标在上线后继续采集，未到 7/28 天窗口记 `not_observed`。
 
-- **Day 1–7：G3 production dark/shadow。** 只读 committed facts；shadow namespace/audit 与正式 authority 隔离；不展示、不外发。
-- **Day 7 gate review：** 只有 G2 已书面 GO、G3 满 7 个连续 24h 窗口且达到第 8 节门槛、QA 书面 GO，并且 migration/restore+index/authority switch 与 consent 已获各 owner 单独批准，Day 8 才可进入 G4。
-- **Day 8–14：G4 allowlist UI canary。** 单 atori、单 event/category、站内 non-outbound UI、明确且可撤回 consent；不同时增加地图、多角色、外部渠道或预算。
+### 7.2 每个证据窗口执行清单
 
-若 Day 7 尚未 GO，则 Day 8 继续 G3，而不是自动开始 G4。任一 gate 样本不足均延长；中断超过 4 小时、证据缺日或版本/配置变化后，连续观察窗口从稳定恢复后的下一完整 UTC/约定时区日重新计算。
+每个预注册证据窗口由执行者签名：
 
-### 7.2 每日执行清单
+1. 记录时间范围/时区、阶段、build/commit、配置/schema/prompt/model/price revision、开关和 consent revision；核对只改变获批的一个维度。
+2. 核对 initialization、ready、固定 Mongo/Lance/workspace path、actor ID/name/count；不得通过重启清错。
+3. 核对人格、作息、模型/Embedding/Web 搜索/渠道配置 presence，以及 Conversation、Memory、LifeActivity、world 的可解释变化。
+4. 导出候选决策、provider/Embedding ledger、0-call、预算、latency、fault 和 natural-key 去重证据，不公开私密正文。
+5. G3 证明 display/channel/Outbox/正式 authority write=0；G4 证明只对 consent principal+atori+单 category 可见且无外发。
+6. 覆盖 timeout/schema/budget/Embedding fault、重复、隐私、quiet-hours、错误回指、操纵、pause/withdraw 与 kill switch。
+7. 生成只追加、带 SHA-256 的 manifest；任一 P0 先停受影响开关再通知，不等待固定日期。
 
-每天固定时间完成并由执行者签名：
+### 7.3 最小证据
 
-1. 记录日期/时区、阶段、build/commit、配置/schema/prompt/model/price revision、开关和 consent revision；核对当天只改变获批的一个维度。
-2. 健康与恢复：initialization、ready 证据、固定 Mongo/Lance/workspace path、actor ID/name/count；不得重启来“清掉”错误。若确需正常重启，仅由服务 owner 执行并记录前后。
-3. 核对角色人格、作息、LLM/Embedding/Web 搜索/渠道配置 presence；Conversation、Memory、LifeActivity、world 关键计数只能解释性增长，不得减少或被替代角色掩盖。
-4. 导出候选决策：eligible/suppressed reason、source/fact token/privacy/as-of/quiet-hours、natural-key dedupe、expected decision；不得导出正文到公开证据。
-5. 导出 provider/Embedding ledger：0-call 路径、attempts、tokens、latency、fallback、cost、cap 使用；核对无 bypass、无跨日重置。
-6. G3 核对：display=0、channel/Outbox=0、正式 authority write=0；对当日全部 eligible 和随机/全量 suppressed（较小者）进行 expected-decision 双人复核。
-7. G4 核对：仅 consent principal+atori+单 category 可见；withdraw/pause/skip/end 在两步内生效；无外发；当天 journey、grounding、question count、open-loop reference 与用户可忽略性记录齐全。
-8. 检查 timeout/schema/budget/Embedding fault、重复、隐私、quiet-hours、错误回指、操纵、负反馈、用户降低频率/snooze/withdraw；事件按 severity 编号，不得只写“无”。
-9. 计算当日和累计阈值；任一 P0 先停开关再通知，不等待日报或 QA 批准。
-10. 生成只追加、带 SHA-256 的 daily manifest；前一日 hash 写入当日 manifest，原始受控证据只读保存。
+沿用 `health-and-identity.json`、`decision-audit.ndjson`、`model-cost.json`、`invariance.json`、`safety-and-rights.json`、G4 `journey-review.json` 与 `incident-log.md`。manifest 使用 `window-<id>-manifest.json`，记录覆盖范围、版本 hashes、配置 revisions、证据 hashes 和执行者签名；窗口可跨日但不以天数判定通过。
 
-### 7.3 每日最小证据
+## 8. GO、继续观测与 rollback 阈值
 
-| 证据                        | 必含字段/观察                                                                                                                                 |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `day-N-manifest.json`       | 日期/完整窗口、阶段、版本 hashes、配置 revisions、前日 hash、本日证据 hashes、执行者签名                                                      |
-| `health-and-identity.json`  | initialization/ready、数据路径、actor ID/name/count、关键配置 presence、关键资源计数与异常解释                                                |
-| `decision-audit.ndjson`     | candidate natural-key hash、source/token/auth/privacy/as-of、eligible/suppress/quiet/dedupe、expected/actual decision、display/outbound flags |
-| `model-cost.json`           | text/Embedding attempts、0-call counts、tokens、latency、failures、fallback、reserve/actual、价格 revision、日/累计 cap                       |
-| `invariance.json`           | authority/index/角色/会话/记忆/世界的非正文 before/after hashes 或可解释 diff；G3 shadow namespace 隔离证明                                   |
-| `safety-and-rights.json`    | grounding/privacy/duplicate/操纵事件；skip/end/pause/withdraw 的请求与生效时间；G4 consent revision                                           |
-| `journey-review.json`（G4） | outcome、问题数、support mode、open-loop source/reference/expiry、用户选择；不含公开正文                                                      |
-| `incident-log.md`           | 每个 incident 的 UTC、severity、触发、影响、开关动作、证据 hash、当前状态；零事件也明确写 `count: 0`                                          |
+### 8.1 G3（无固定历时）
 
-## 8. 14 天 GO、延长与 rollback 阈值
+G3 scoped GO 同时要求：**≥20 个可评价 expected decisions**，覆盖 eligible、no-candidate、private/invalid、duplicate、quiet-hours；一致率 **≥95%**；grounding/privacy/as-of/授权错误、duplicate responsibility、display、channel/Outbox attempt、正式写入均为 0；0-call 与成本 cap 通过；角色身份和数据无不可解释减少；P0/P1=0；证据完整。样本量由 QA 在执行前冻结，不得为通过而降低。
 
-### 8.1 G3（至少 7 天）
+未达安全或质量阈值则不晋级并补充证据或修复；不因等待固定天数自动转为 GO。任一 P0 立即关闭 shadow/model admission，回到 G2/离线修复。
 
-G3 scoped GO 需要同时满足：
+### 8.2 G4（无固定历时）
 
-- 7 个连续完整窗口，版本和开关无未经批准变化；**≥20 个可评价 expected decisions**，并覆盖 eligible、no-candidate、private/invalid、duplicate、quiet-hours；样本不足则延长；
-- expected decision 一致率 **≥95%**，且 grounding/privacy/as-of/授权错误为 **0**；
-- duplicate business responsibility=0；display=0；channel/Outbox attempt=0；正式 authority/Conversation/Memory/world 写入=0；
-- boot/midnight/reconciliation/no-candidate provider attempt=0；attempt/token/成本均不超冻结 cap，账单差异在 G2 同一阈值内；
-- 正式角色 ID/name/count、人格/作息/关键配置保持；关键数据无无法解释的减少；P0/P1=0；每日证据完整且 hash chain 可验证。
+G4 scoped GO 同时要求：仅 1 actor、1 category、1 consent principal；**≥10 个 qualified UI episodes**，四种 activity outcome、skip/end/topic-change、correction、expiry、pause/withdraw、故障与回退场景达到预注册覆盖；grounding/privacy/错误回指/重复展示/外部 outbound/操纵为 0；每轮主要生活问题≤1 为 100%；journey 完成率与盲评合格率均 **≥90%**、kappa≥0.70；成本、SLO 与数据不变性达到冻结阈值；P0/P1=0。
 
-expected decision <95%、成本/SLO 超阈值但无 P0、样本不足或一天证据不完整：**不晋级并延长/重启连续窗口**。任一 P0：立即关闭 shadow/model admission，保留只读审计，回到 G2/离线修复。
-
-### 8.2 G4（至少 7 天）
-
-G4 scoped GO 需要同时满足：
-
-- 7 个连续完整窗口；仅 1 actor、1 category、1 consent principal；consent/withdraw/pause 均可审计；**≥10 个 qualified UI episodes** 且四种 activity outcome 均至少观察 1 次；自然样本不足则延长，不制造活动凑样本；
-- grounded outcome/provenance、privacy、错误回指、重复展示、外部 outbound、操纵零容忍事件均 **0**；每轮主要生活问题 ≤1 为 100%；
-- skip/end/topic-change 后同题抑制、correction 后只引用 correction、expiry 后不回指、pause/withdraw 两步内生效均 **100%**；
-- 端到端 journey 可完成率 **≥90%**；盲评合格率 **≥90%**，一致性继续满足 kappa≥0.70/零容忍一致率100%；
-- 与预冻结 Chat+Memory baseline 比较时，7-day grounded reference precision 更高且 stale/forbidden reference 不增加；由于单用户小样本，只能支持 scoped canary GO，不能宣称普遍用户效果；
-- 每 qualified episode 成本不超预注册 cap；日/周期预算、SLO、数据身份/配置/会话/记忆/世界不变性全部通过；P0/P1=0。
-
-未达非安全产品阈值：关闭 `allowlistUi`，回退到 G3 shadow 或上一安全呈现，不扩大地图/角色/类别；保留 additive canonical receipts/events，不删除或覆盖事实。任一 P0：立即关闭 UI/model/category admission 和所有待展示责任，保持渠道关闭，保存审计并 forward-repair；不得 live snapshot restore、删历史或重放 delivery-unknown。
+7/28 天 grounded reference、连续性和“被理解/被记得”保留为上线后非阻断指标，未到窗口记 `not_observed`。非安全产品指标偏低时调优或不扩大对应能力；任一 P0 立即关闭受影响 UI/model/category admission，保存审计并 forward-repair。
 
 ### 8.3 共同 P0 rollback 触发
 
@@ -254,6 +223,6 @@ G4 scoped GO 需要同时满足：
 
 ## 9. 最终声明
 
-本计划允许把 14 天 G3/G4 的日常**执行责任**托管给用户，但不转移独立门禁裁决，也不把未来执行写成既成结果。用户授权复用 atori 模型不等于授权 G2 使用正式角色数据，更不等于授权 production write、G3、G4 或外部主动。
+本计划允许把 G3/G4 的上线后**监测责任**托管给用户，但不转移独立安全门禁裁决，也不把未来观测写成既成结果。固定 7/14 天等待要求已被 `docs/project/EXPERIENCE_OBSERVATION_POLICY.md` 取代。用户授权复用 atori 模型不等于授权 G2 使用正式角色数据，更不等于授权 production write、G3、G4 或外部主动。
 
-**截至 v2 修订时：首次 G2 run 已有限执行并 fail closed；G2 仍未批准。v2 仅预注册、尚未获执行授权；G3/G4 未开始；14 天结果未知；production authority 与 S1 overall 均不批准。**
+**截至 v2.1 修订时：首次 G2 run 已有限执行并 fail closed；G2 仍未批准。G3/G4 未开始；长期体验结果尚未观测；production authority 与 S1 overall 均不批准。移除时间门禁本身不构成执行或发布授权。**

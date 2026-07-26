@@ -7,7 +7,7 @@
       "path": "EMA_PRODUCT_DEVELOPMENT_PLAN.md",
       "status": "canonical",
       "owner": "ema_leader",
-      "purpose": "v2.0 唯一产品开发计划：可信世界、LLM 角色意志与确定性提交内核"
+      "purpose": "v2.1 唯一产品开发计划：可信世界、LLM 角色意志、确定性提交内核与非阻断长期体验观测"
     },
     {
       "path": "docs/project/STATUS.md",
@@ -16,10 +16,22 @@
       "purpose": "当前阶段、许可和阻断摘要"
     },
     {
+      "path": "docs/project/EXPERIENCE_OBSERVATION_POLICY.md",
+      "status": "active",
+      "owner": "ema_leader",
+      "purpose": "取消固定真实体验时长门禁；定义上线后观测与保留的安全硬门禁"
+    },
+    {
+      "path": "docs/quality/v2.1-experience-gate-policy-qa-report.md",
+      "status": "reference",
+      "owner": "ema_qa",
+      "purpose": "v2.1 固定体验时长门禁政策独立 QA GO；绑定 canonical plan 与政策 hash"
+    },
+    {
       "path": "docs/project/RB2_EXECUTION_PLAN.md",
       "status": "active",
       "owner": "ema_leader",
-      "purpose": "v2.0 当前重基线、工件状态与执行授权台账"
+      "purpose": "v2.0 已完成重基线、工件状态与有限执行授权台账"
     },
     {
       "path": "docs/project/INDEX.md",
@@ -251,36 +263,88 @@
       "status": "reference",
       "owner": "ema_leader",
       "purpose": "S1 工作包、边界与门禁执行台账",
-      "executionAuthorization": false,
-      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
-      "requiresFreshPlanHashApproval": true
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "user-display",
+        "external-outbound"
+      ]
     },
     {
       "path": "docs/contracts/s1/w0e-mutation-kernel.md",
       "status": "reference",
       "owner": "ema_life_world",
       "purpose": "S1/W0E mutation receipt、event、fencing 与预算 authority 契约",
-      "executionAuthorization": false,
-      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
-      "requiresFreshPlanHashApproval": true
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "user-display",
+        "external-outbound"
+      ]
     },
     {
       "path": "docs/operations/s1-preflight-and-rollout.md",
       "status": "living",
       "owner": "ema_ops",
-      "purpose": "S1 启动基线、恢复演练、迁移容量与 staged rollout 门禁",
-      "executionAuthorization": false,
-      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
-      "requiresFreshPlanHashApproval": true
+      "purpose": "S1 启动基线、恢复演练、迁移容量与按安全覆盖度 staged rollout 门禁",
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "user-display",
+        "external-outbound"
+      ]
     },
     {
       "path": "docs/contracts/s1/grounded-mutual-conversation.md",
       "status": "reference",
       "owner": "ema_runtime",
       "purpose": "S1 Grounded Mutual Conversation 契约",
-      "executionAuthorization": false,
-      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
-      "requiresFreshPlanHashApproval": true
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "user-display",
+        "external-outbound"
+      ]
     },
     {
       "path": "docs/contracts/s1/g2-runner-mongo-lifecycle-v6.md",
@@ -288,17 +352,30 @@
       "owner": "ema_runtime",
       "purpose": "Full G2 v14 lifecycle reference; expansion gate remains required",
       "executionAuthorization": false,
-      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "blockedBy": "fresh capability-specific safety gates and independent QA approval",
       "requiresFreshPlanHashApproval": true
     },
     {
       "path": "docs/operations/S1_USER_14_DAY_TEST_GUIDE.md",
       "status": "living",
       "owner": "ema_ops/ema_qa",
-      "purpose": "S1 用户托管 G3/G4 观察与停止指南",
-      "executionAuthorization": false,
-      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
-      "requiresFreshPlanHashApproval": true
+      "purpose": "S1 用户体验上线后监测与停止指南；文件名仅为兼容旧链接，无固定 14 天门禁",
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "user-display",
+        "external-outbound"
+      ]
     },
     {
       "path": "docs/archive/superseded/s1/g2-runner-mongo-lifecycle-v5.md",
@@ -330,7 +407,7 @@
       "owner": "ema_runtime",
       "purpose": "G2-Safety/Lite 七单元不可变 runner、范围与停止契约",
       "executionAuthorization": false,
-      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "blockedBy": "fresh capability-specific safety gates and independent QA approval",
       "requiresFreshPlanHashApproval": true
     },
     {
@@ -339,7 +416,7 @@
       "owner": "ema_runtime/ema_webui",
       "purpose": "G2-Safety/Lite production backend 历史工程契约；RB2 期间不提供执行或发布授权",
       "executionAuthorization": false,
-      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "blockedBy": "fresh capability-specific safety gates and independent QA approval",
       "requiresFreshPlanHashApproval": true
     },
     {
@@ -348,7 +425,7 @@
       "owner": "ema_qa",
       "purpose": "G2-Safety/Lite 七单元预注册质量门禁",
       "executionAuthorization": false,
-      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "blockedBy": "fresh capability-specific safety gates and independent QA approval",
       "requiresFreshPlanHashApproval": true
     },
     {
@@ -356,72 +433,176 @@
       "status": "reference",
       "owner": "ema_life_world",
       "purpose": "RB2 世界—角色三权宪法 ADR",
-      "executionAuthorization": false,
-      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
-      "requiresFreshPlanHashApproval": true
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "user-display",
+        "external-outbound"
+      ]
     },
     {
       "path": "docs/contracts/rb2/activity-success-policy.md",
       "status": "active",
       "owner": "ema_life_world",
       "purpose": "RB2 ActivitySuccessPolicy 确定性结果契约",
-      "executionAuthorization": false,
-      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
-      "requiresFreshPlanHashApproval": true
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "user-display",
+        "external-outbound"
+      ]
     },
     {
       "path": "docs/contracts/rb2/decision-action-contracts.md",
       "status": "active",
       "owner": "ema_life_world/ema_runtime",
       "purpose": "RB2 DecisionOpportunity/Action/Receipt/Reducer 契约",
-      "executionAuthorization": false,
-      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
-      "requiresFreshPlanHashApproval": true
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "user-display",
+        "external-outbound"
+      ]
     },
     {
       "path": "docs/contracts/rb2/model-exit-registry.md",
       "status": "active",
       "owner": "ema_runtime",
       "purpose": "RB2 模型出口闭集、权限与 admission 契约",
-      "executionAuthorization": false,
-      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
-      "requiresFreshPlanHashApproval": true
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "user-display",
+        "external-outbound"
+      ]
     },
     {
       "path": "docs/quality/rb2-s2-s10-acceptance-template.md",
       "status": "reference",
       "owner": "ema_qa/ema_ops",
-      "purpose": "S2-S10 可执行验收模板与无 provider reference verifier",
-      "executionAuthorization": false,
-      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
-      "requiresFreshPlanHashApproval": true
+      "purpose": "S2-S10 可执行验收模板；长期体验指标非阻断、无固定历时门禁",
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "user-display",
+        "external-outbound"
+      ]
     },
     {
       "path": "docs/operations/rb2-provider-budget-approval.md",
       "status": "living",
       "owner": "ema_ops/ema_qa",
       "purpose": "RB2 provider tuple、零 cap 与最坏剩余成本审批契约",
-      "executionAuthorization": false,
-      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
-      "requiresFreshPlanHashApproval": true
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "user-display",
+        "external-outbound"
+      ]
     },
     {
       "path": "docs/quality/s1-g2-rb2-acceptance-rebaseline.md",
       "status": "reference",
       "owner": "ema_runtime/ema_qa",
       "purpose": "Full G2 v2.0 验收重基线；当前无执行授权",
-      "executionAuthorization": false,
-      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
-      "requiresFreshPlanHashApproval": true
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "user-display",
+        "external-outbound"
+      ]
     },
     {
       "path": "docs/contracts/s1/g2-safety-lite-runner-v2.md",
       "status": "reference",
       "owner": "ema_runtime/ema_qa",
       "purpose": "RB2 Safety/Lite v2 frozen-disabled isolated engineering contract",
-      "executionAuthorization": false,
-      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
-      "requiresFreshPlanHashApproval": true
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "user-display",
+        "external-outbound"
+      ]
     }
   ]
 }

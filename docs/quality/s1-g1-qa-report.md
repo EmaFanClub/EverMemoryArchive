@@ -1,5 +1,7 @@
 # S1 G1 最终独立 QA 复验报告
 
+> **后续政策说明（2026-07-26）：** 本报告的 G1 GO，以及 G2、production authority 与 S1 overall NO-GO 均保持不变；其中要求未来等待固定 7/14 天的处方已由 `docs/project/EXPERIENCE_OBSERVATION_POLICY.md` 取代。其余安全、质量、数据、成本和证据门禁继续有效，且本说明不改变任何当时裁决。
+
 - **复验时间：** 2026-07-25
 - **复验人：** `ema_qa`
 - **复验范围：** `packages/ema/src/w0e/**`、`scripts/s1-g1-verifier.ts`、W0E OpenSpec

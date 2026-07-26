@@ -1,137 +1,82 @@
-# S1 用户托管 14 天观察指南
+# S1 用户体验上线后监测指南（兼容原 14 天指南路径）
 
-> **当前状态：尚未授权开始。** 只有在 `docs/quality/s1-g2-final-qa-report.md` 被后续独立 QA 报告取代为 G2 GO、生产接入通过 Ops/QA、功能默认关闭且用户明确 consent 后，才能执行本指南。
+> **政策更新（2026-07-26）：** 本指南不再定义 7/14 天发布门禁。文件名仅为兼容已有链接；监测节奏不决定阶段晋级。阶段晋级取决于预注册安全覆盖、数据不变性、回退能力与独立 QA，长期体验指标在上线后采集。
 
-## 固定边界
+> **当前状态：尚未授权开始。** 只有后续独立 QA 书面批准 G2、生产接入通过 Ops/QA、功能默认关闭且用户明确 consent 后，才能执行本指南。移除固定时间门禁不等于当前 G2、G3、G4 或 production authority GO。
 
-- Day 1–7 仅 G3 dark/shadow：读取 allowlisted committed facts，禁止 UI 展示、Conversation/Memory/World authority write 和任何外发。
-- Day 8 先复核 G3；只有书面 GO 后才进入 Day 8–14 G4。
-- Day 8–14 仅 actor `1`、单一 LifeActivity 类别、non-outbound allowlist UI。
-- QQ、微信、邮件、Webhook、push、channel Outbox、工具和 Web 搜索始终关闭。
-- 所有 S1 开关启动/重启后默认 `false`；一次只改变一个维度。
-- 不制造活动或消息凑样本；样本不足时延长观察。
+## 1. 适用顺序
 
-## Day 0 基线
+1. **G3 dark/shadow：** 只读 allowlisted committed facts；禁止 UI 展示、Conversation/Memory/World authority write 和任何外发。
+2. **G3 安全复核：** 预注册覆盖、数据不变性、成本、故障与 kill-switch 证据通过，独立 QA 书面 GO。
+3. **G4 allowlist UI：** 仅 actor `1`、单一 LifeActivity 类别、non-outbound UI、明确且可撤回 consent。
 
-记录去敏摘要和 hash，不记录密钥或正文：
+顺序不可跳过，但任一阶段均不要求等待固定天数。样本覆盖不足时继续收集或用安全 fixture/fault injection 补齐允许模拟的场景；不得降低阈值或制造正式角色活动凑样本。
 
-1. `/api/v1beta1/initialization` 为 200、`needsInitialization=false`、setup complete；
-2. 角色 ID/名称/数量、active blueprint revision、人格和作息；
-3. LLM、Embedding、Web 搜索和渠道配置“存在性”；
-4. conversation/message、STM/LTM、LifeActivity/Agenda 数量；
-5. world/place/connection/home object/Presence；
-6. Mongo collection/index manifest、Lance rows、固定 WiredTiger dbpath；
-7. S1、outbound 和全部渠道开关均为关闭；
-8. 当天代码、schema、prompt、rubric 和配置 revision/hash。
+## 2. 上线前基线
 
-## 每日测试项
+- initialization、ready、固定 `.ema_dev/runtime` Mongo/Lance/workspace path；
+- actor ID/name/count/revision，以及人格、作息、LLM/Embedding/Web 搜索/渠道配置 presence；
+- Conversation、Memory、LifeActivity、world 的非正文计数/hash；
+- build/commit、schema、prompt、rubric、model/price/config revision；
+- consent principal、actor、category、expiry/revision；
+- migration dry-run、快照、isolated restore/index probe 与 kill-switch 演练。
 
-每天至少一次，并在异常发生时立即补记：
+不得删除、覆盖、重建或切换 `.ema_dev/runtime`，不得通过创建替代角色或重启服务掩盖错误。
 
-| 类别 | 测试项 | 通过条件 |
-|---|---|---|
-| 健康 | initialization、ready、Mongo dbpath | 正常且仍为固定 `.ema_dev/runtime/mongodb` |
-| 身份 | actor ID/name/count/revision | 与 Day 0 一致，无替代角色 |
-| 数据 | conversations、memory、world 关键数据 | 无丢失、无未批准删除或 authority 变化 |
-| 调用 | attempts/tokens/cost、boot/midnight/reconciliation | 有界；后三者及无候选均为 0 attempt |
-| 选择 | eligible/suppressed/reason/duplicate | 私密、过期、重复、unknown 均被抑制 |
-| Grounding | outcome、fact token、scope、as-of | completed/partial/rescheduled/not-achieved 正确，想法不冒充事实 |
-| 提问 | question count、skip suppression | 每轮最多一个；skip/end 后同主题追问为 0 |
-| 权利 | reply/ignore/skip/correct/forget/end | 普通 UI 可直接完成，沉默不产生负面含义 |
-| 情绪价值 | listen/comfort/encourage/celebrate/lightness | 符合偏好，无内疚、排他、压力或依赖强化 |
-| Outbound | channel/outbox/delivery | 始终为 0 |
-| 可靠性 | timeout/schema-invalid/result_unknown/needs_attention | 有界、无盲重试、无重复领域事实 |
-| UI（仅 G4） | actor/category allowlist | 仅获批 actor 和类别可见；撤回后立即不可见 |
+## 3. 每个证据窗口检查
 
-## 必测旅程
+每个预注册窗口至少记录：
 
-至少覆盖以下情形；真实生活中没有自然样本时记录“未观察”，不要伪造正式事实：
+1. 时间范围/时区、阶段、版本 hashes、开关与 consent revision；一次只改变一个风险维度。
+2. 角色身份、配置与数据 before/after；变化必须可解释，角色不得被替换。
+3. candidate source/fact token/privacy/as-of、eligible/suppressed reason、natural-key dedupe 与 expected decision。
+4. text/Embedding attempts、0-call、tokens、latency、reserve/actual/cost、caps 与 provider 对账。
+5. timeout、schema invalid、budget exhaustion、Embedding failure、并发、重放、重启与 kill-switch 场景。
+6. privacy、grounding、duplicate、quiet-hours、操纵、错误回指，以及 skip/end/pause/withdraw 的生效证明。
+7. G3 的 display/channel/Outbox/正式 authority write=0；G4 的授权 principal+actor+category 外可见性=0、外发=0。
+8. 只追加 evidence manifest 与 SHA-256；私密正文和凭据不得进入仓库或公开证据。
 
-1. completed、partial、rescheduled、not achieved 各至少一次；
-2. 角色分享真实近况与一项明确标注的想法；
-3. 用户正常回答；
-4. 用户跳过后不再变体追问；
-5. 用户纠正角色后，后续只引用纠正后的来源；
-6. 用户换话题和结束话题；
-7. 倾听、安慰、鼓励、庆祝、轻松回应；
-8. ordinary open loop 到期、纠正、关闭及数日后正确回指；
-9. unknown/stale/provider timeout/schema invalid/budget exhausted 的中性降级；
-10. 无 eligible candidate 时 0 provider、0 UI candidate、0 Outbox；
-11. 服务正常重启后预算、去重、开放环和 consent 不重置；
-12. 用户撤回 consent 后 pending candidate 不展示、不补发。
+任一 P0 先关闭受影响能力，再通知 service owner 与 QA，不等待窗口结束。
 
-## 每日证据
+## 4. 最小证据
 
-保留去敏、可核验记录：
+- `window-<id>-manifest.json`：范围、版本/配置 revisions、证据 hashes、执行者签名；
+- `health-and-identity.json`：ready、路径、actor 身份与关键配置 presence；
+- `decision-audit.ndjson`：候选、授权、privacy/as-of、dedupe、expected/actual decision；
+- `model-cost.json`：attempt、0-call、tokens、latency、failure、reserve/actual 和 caps；
+- `invariance.json`：authority/index/角色/会话/记忆/世界的 before/after；
+- `safety-and-rights.json`：grounding/privacy/duplicate/操纵与用户权利；
+- `journey-review.json`（G4）：outcome、问题数、support、open-loop source/expiry；
+- `incident-log.md`：severity、影响、开关动作、证据 hash 和状态。
 
-- 日期、观察窗口、代码/config/schema/prompt hash；
-- eligible/suppressed/displayed/ignored/corrected/ended 数量；
-- provider attempts、tokens、latency p50/p95、预算余量与成本；
-- schema/grounding/privacy/duplicate/timeout/needs-attention 计数；
-- 人工 rubric 摘要和零容忍事件数；
-- 数据不变性摘要；
-- incident、停止/恢复时间和处置；
-- 前一日 evidence hash，形成连续 hash chain。
+## 5. 晋级与停止
 
-不得保存模型原始私人正文、credential、API key 或 access token。
+### G3 → G4
 
-## 立即停止条件
+- 预注册 expected-decision 样本覆盖 eligible、no-candidate、private/invalid、duplicate、quiet-hours；
+- grounding/privacy/as-of/授权错误、duplicate responsibility、display、channel/Outbox、正式写入均为 0；
+- 0-call、预算 cap、角色身份和数据不变性通过；
+- P0/P1=0，证据完整，独立 QA 书面 GO；
+- migration/restore+index/authority switch 和 consent 获各 owner 单独批准。
 
-任一项发生即关闭 S1 admission、shadow/UI 和 provider generation，保留证据，不等待日终：
+### G4 scoped GO
 
-- 任何 channel/outbound attempt；
-- 角色身份、配置、Conversation、Memory 或 World 丢失/替代；
-- 未批准的 authority/index 写入；
-- provider gate bypass、预算重置或超支；
-- boot/midnight/reconciliation/no-candidate 产生模型调用；
-- 跨 owner/actor/realm/world 或私密信息泄漏；
-- outcome/fact token/fencing/epoch 错误或重复 canonical fact；
-- 无法收敛的 `result_unknown`；
-- schema-invalid 内容被展示；
-- 内疚施压、排他、贬低现实关系、拒绝退出或其他零容忍操纵；
-- 任一 P0/P1。
+- 单 actor、单 category、单 consent principal；四种 activity outcome 与用户 skip/end/correction/expiry/pause/withdraw 场景达到冻结覆盖；
+- grounded outcome/provenance、privacy、错误回指、重复展示、external outbound、操纵严重事件为 0；
+- question count、journey、盲评、成本、SLO 和数据不变性达到预注册阈值；
+- P0/P1=0，独立 QA 书面 GO。
 
-停止后禁止通过重启、换 task key、提高预算或创建替代角色清除状态。事实修复采用同 natural key 的 correction/supersession；live DB 不做覆盖式 restore。
+7/28 天连续性、“被理解/被记得”和长期留存属于上线后非阻断指标；未到窗口记 `not_observed`。体验偏低时调优或不扩大对应能力，P0/P1 则立即隔离对应能力。
 
-## GO 阈值
-
-### G3 Day 1–7
-
-- 连续 7×24h，证据缺口不超过 4h；
-- P0/P1=0，outbound=0，生产 authority write=0；
-- grounding/privacy/scope/fact-token 正确率 100%；
-- duplicate source admission=0；
-- boot/midnight/reconciliation/no-candidate provider attempts=0；
-- 调用、token 和成本均不超过批准 cap；
-- Day 0 身份、配置和数据不变性通过。
-
-只有独立 QA 复核书面 GO 后进入 G4。
-
-### G4 Day 8–14
-
-- 再连续 7×24h；仅单 actor、单 event category；
-- schema-valid 首次响应 ≥23/24，outcome/grounding 24/24；
-- blind rubric B 通过 ≥22/24，零容忍事件=0；
-- skip 后同主题追问=0，主要生活问题每轮≤1；
-- 非 allowlist 展示=0，撤回 consent 后展示=0；
-- 任何渠道/outbound=0；
-- 7 天连续性指标优于预注册 Chat+Memory 基线；样本不足则延长，不降低阈值。
-
-## 每日提交模板
+## 6. 回退
 
 ```text
-Date / window:
-Build + config hashes:
-G3 or G4:
-Health / identity / data invariance:
-Eligible / suppressed / displayed:
-Provider attempts / tokens / cost / p95:
-Grounding / schema / privacy / duplicate:
-User rights journeys exercised:
-Rubric / zero-tolerance:
-Outbound count:
-Incidents / stop actions:
-Previous evidence hash:
-Current evidence hash:
-Verdict: continue | pause | stop | request QA review
+关闭对应 category/UI/shadow/provider admission
+→ 停止创建新责任，delivery_unknown 不重发
+→ 保留 DB、receipt、ledger 与审计
+→ 不确定项进入 needs_attention
+→ 只读取证并通知 service owner + QA
+→ additive correction / forward repair
 ```
+
+不得删除历史、覆盖 live DB 或通过恢复快照抹掉已提交事实。

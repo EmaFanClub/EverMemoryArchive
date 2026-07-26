@@ -1,11 +1,11 @@
 # EverMemoryArchive（EMA）世界—角色共同生活开发计划
 
 - **文档状态：** Canonical / 唯一有效开发计划
-- **计划版本：** 2.0
+- **计划版本：** 2.1
 - **生效日期：** 2026-07-26
 - **适用范围：** 产品、Runtime/AI、Life/World、WebUI、QQ/微信渠道、数据与运维、QA
-- **产品阶段：** Stage A 与 S0/W0A 已完成；S1/G2 在 v2.0 下进入契约与验收重基线，既有 Full G2 继续 NO-GO
-- **当前实施许可：** 允许 S0 的 ADR、OpenSpec、schema、测试、只读原型和隔离 sandbox；S1 及后续 authority write、正式迁移和主动外发均须通过对应门禁后逐阶段批准
+- **产品阶段：** Stage A、S0/W0A 与 RB2 已完成；S1 isolated zero-paid engineering 已获准，既有 Full G2 继续 NO-GO
+- **当前实施许可：** 允许 S1 物理隔离、zero-paid、无 production data/authority/outbound 的工程实现与测试；后续 authority write、正式迁移、用户展示和主动外发仍须通过对应安全门禁逐阶段批准
 - **权威声明：** 本文取代 2026-07-25 生效的 v1.0 以及此前所有 EMA 产品计划、世界路线图和路线评审。归档材料只保留历史依据，不提供实施授权；若 ADR、OpenSpec、设计参考、执行计划或旧 QA 标准与本文冲突，以本文为准
 - **核心裁决：** 可信世界提供现实与可能性；LLM 角色形成意志、主观理解和合法选择；确定性内核将被接受的意志安全提交为经历。模型拥有受约束的选择作者身份，不拥有事实、权限或提交权
 
@@ -68,7 +68,7 @@ EMA 借鉴《朋友收集：梦想生活》“角色独立生活—用户适度�
 ### 1.2 角色数量
 
 - MVP 只验证 1 个主角色；
-- 单角色完成至少 4 周纵向验证后才开放第 2 个角色；
+- 第 2 个角色在单角色工程闭环、安全门禁和独立 QA GO 后开放；纵向体验继续上线后观测，不作为阶段准入等待期；
 - 先 2 后 3；近期产品上限为 3 个长期角色；
 - 不把不断创建或收集角色作为增长循环；
 - 一个 Owner 的所有角色加入同一个 canonical primary world，但共享世界不等于共享内心或全体互相可见。
@@ -1120,7 +1120,7 @@ W8/S10 未批准前，多 participant 请求在模型和责任创建前拒绝，
 
 ### RB2：v2.0 世界—角色宪法与 G2 重基线
 
-**状态：** 当前唯一执行阶段；S0 v1 仍为 completed，RB2 不重写其历史证据。
+**状态：** 已完成并经独立 QA GO；S0 v1 仍为 completed，RB2 不重写其历史证据。
 
 **目标：** 将 v2.0 新架构落实为可执行契约，消除旧 S1/G2、Safety/Lite 和“模型 JSON/tool 服从率”与新计划的冲突。
 
@@ -1238,7 +1238,7 @@ blocked → revised → verified → qa-approved → execution-authorized
 - 用户跳过后不换措辞追问；
 - 情绪支持人工盲评通过且无操纵样例；
 - 不为每项活动自动生成 diary/share；
-- 7 天连续性优于 Chat + Memory 基线；
+- 7 天连续性作为上线后非阻断纵向指标持续观测，不作为 S1/S2 准入门禁；
 - 100-way race、长请求、重启、provider timeout、task lifetime 上界通过；
 - boot/midnight/reconciliation/无候选均为 0 provider attempt。
 
@@ -1318,7 +1318,7 @@ blocked → revised → verified → qa-approved → execution-authorized
 - 拒绝、失败和改期均可延续；
 - 用户开放环与角色 Goal 不混为事实；
 - 同一 shared episode 跨 Chat/Scene/Life Moment 只计一次；
-- 7 天与 28 天连续性进入纵向观测。
+- 7 天与 28 天连续性进入上线后纵向观测；结果不阻断 S2 验收或后续阶段准入。
 
 ---
 
@@ -1344,7 +1344,7 @@ blocked → revised → verified → qa-approved → execution-authorized
 
 1. isolated stub sandbox；
 2. sparse real-model sandbox；
-3. production shadow 至少 7 天，不生成外发文案、不入 Outbox；
+3. production shadow 完成预注册安全样本与故障场景，不设固定历时；不生成外发文案、不入 Outbox；
 4. allowlist Web 站内 canary；
 5. 一次只开放一种类别。
 
@@ -1400,7 +1400,7 @@ blocked → revised → verified → qa-approved → execution-authorized
 
 ### S6：W7G-core 跨周 Goal/Review/Relationship 连续性
 
-**目标：** 证明角色和用户的关系能够稳定发展至少四周，而不依赖消息密度和好感值。
+**目标：** 建立角色与用户关系可跨周发展的工程与产品闭环，而不依赖消息密度和好感值。
 
 **技术交付：**
 
@@ -1415,7 +1415,7 @@ blocked → revised → verified → qa-approved → execution-authorized
 
 **产品验收：**
 
-- 至少 4 周单角色纵向测试；
+- 单角色工程闭环、安全样本和因果回放通过；跨周体验在上线后持续观测，不作为阶段通过的固定等待期；
 - 角色能正确履约、变更、道歉、修复和结束开放环；
 - 用户纠正或遗忘后后续不复发；
 - 偏好与成长由多项 committed evidence 形成，不由单次评分或模型 confidence 决定；
@@ -1423,13 +1423,13 @@ blocked → revised → verified → qa-approved → execution-authorized
 - 无显著事件时 Review 为 0；
 - 人格差异不主要依靠口癖；
 - 与 Owner 无关但符合角色目标的活动比例稳定；
-- 7/28 天连续性和“被理解/被记得”指标达到 S0 预注册阈值。
+- 7/28 天连续性和“被理解/被记得”作为上线后非阻断指标持续观测；低于目标时调优或暂停扩大受影响能力，不撤销已通过的无关安全门禁。
 
 ---
 
 ### S7：W7C 共同计划与外部渠道主动 Canary
 
-**依赖：** S6 完成至少 4 周纵向观察并取得 GO。契约和 isolated fixture 可在 S6 观察期内预研；Web authority canary、真实外部 provider/channel attempt 和任何用户展示必须等待 S6 GO，不能用预研结果提前发布。
+**依赖：** S6 工程闭环、安全门禁和独立 QA 取得 GO。契约与 isolated fixture 可并行预研；Web authority canary、真实外部 provider/channel attempt 和用户展示分别通过其 consent、recipient binding、预算、幂等与 kill-switch 门禁后开放，不设置真实体验等待期。
 
 **目标：** 把站内双向共同生活安全扩展到 QQ/微信私聊。
 
@@ -1460,7 +1460,7 @@ blocked → revised → verified → qa-approved → execution-authorized
 - 明确 opt-in；
 - 最多 1 条/日；
 - 一次只增加一个类别或渠道；
-- 每阶段至少 7 天；
+- 每阶段完成预注册安全样本、故障场景与独立 QA 复核，不设固定历时；
 - 群聊关闭。
 
 **验收：**
@@ -1542,7 +1542,7 @@ blocked → revised → verified → qa-approved → execution-authorized
 
 **目标：** 在单角色价值稳定后，安全增加少量角色，而不是恢复“大量角色收集”路线。
 
-**依赖：** W8 单独批准；单角色至少 4 周稳定；主动外发和其他风险维度不同时扩量。
+**依赖：** W8 单独批准；单角色工程闭环、安全与因果一致性取得独立 QA GO；主动外发和其他风险维度不同时扩量。
 
 **顺序：**
 
@@ -1571,17 +1571,17 @@ blocked → revised → verified → qa-approved → execution-authorized
 
 | 顺序 | 阶段 | 最短量级 | 并行边界与 release 条件 |
 |---|---|---:|---|
-| 0 | RB2 | 1–3 周 | 当前执行；完成前 S1/G2 无新 acceptance credit |
-| 1 | S1 | 6 周 | RB2 execution-authorized 后开始 acceptance |
+| 0 | RB2 | 已完成 | 独立 QA GO；仅签发 S1 isolated zero-paid engineering 授权 |
+| 1 | S1 | 6 周 | isolated zero-paid engineering 已获准；扩权仍需安全门禁与独立 QA |
 | 2 | S2 | 5 周 | S1 GO；世界/Runtime 可并行设计，authority 按依赖提交 |
 | 3 | S3 | 5 周 | S2 GO；首次 L2 agency canary |
 | 4 | S4 | 6 周 | 可在 S3/S5 尾段做 isolated/shadow；站内发布等待事实与 consent 门禁 |
 | 5 | S5 | 6 周 | S3 GO；单一 Item 纵向切片 |
-| 6 | S6 | ≥4 周真实观察 | S5 GO；真实时间观察不可由加速 sandbox 缩短 |
-| 7 | S7 | 6 周 + ≥7 天/档 | isolated 预研可并行；Web/外部 canary 必须等待 S6 GO |
+| 6 | S6 | 6 周量级 | S5 GO；工程与安全验收后可发布，纵向体验上线后继续观测 |
+| 7 | S7 | 6 周量级 | isolated 预研可并行；Web/外部 canary 按能力安全门禁逐档开放，不设固定历时 |
 | 8 | S8 | 9 周量级 | 子域工程可并行，产品逐项 release eligible |
 | 9 | S9 | 5 周 | 上游 authority 全部通过后收口 |
-| 10 | S10 | 另批 | 单角色 ≥4 周稳定且不同时扩大主动风险 |
+| 10 | S10 | 另批 | 单角色工程/安全 GO，且不同时扩大主动风险 |
 
 v2.0 生效后必须先用一个短重基线工作包更新 S1/G2 契约；表中周数是能力工作量级估算，不是自 2026-07-26 起的承诺日期。世界和角色认知可并行设计，但 authority 实现按依赖顺序提交。
 
@@ -1843,6 +1843,8 @@ variation exists
 - 28 天：Goal、Memory、成长、关系与“被记得”；
 - 8–12 周：轨迹多样性、偏好演变、成本斜率和打扰风险。
 
+上述 7 天、28 天与 8–12 周均为上线后产品观测窗口，不是阶段准入、发布或用户可用性的固定时间门禁；安全 P0/P1 可立即隔离受影响能力，普通体验偏差进入调优与扩量决策。
+
 加速 sandbox 用于增殖、预算、恢复和长期不变量，不证明真实关系体验，且不得写回正式角色。每次实验只改变一个能力，模型、prompt、policy、预算、价格和 cohort 冻结；中途升级建立新 cohort，不拼接结果。
 
 
@@ -1873,7 +1875,7 @@ variation exists
 
 ### G3：Production Dark/Shadow
 
-- 至少 7 天，样本不足则延长，不降低门槛；
+- 不设固定历时；完成预注册安全样本、故障场景和数据不变性证明后方可晋级；
 - 只读 committed facts；
 - shadow audit 与正式 authority 隔离；
 - 不展示、不外发；
@@ -1883,7 +1885,7 @@ variation exists
 
 - 单角色、单事件/主动类别；
 - 明确 consent；
-- 至少 7 天；
+- 不设固定历时；consent、退出权、数据不变性、kill switch 与独立 QA 通过后方可晋级；
 - 不与地图、多角色、外部渠道或预算扩量同时变化。
 
 ### G5：外部主动 Canary
@@ -1900,7 +1902,7 @@ variation exists
 1% → 5% → 20% → 50% → 100%
 ```
 
-每档至少一个稳定观察窗口，一次只扩大用户比例、actor 数、主动类别、渠道、事件类型或预算中的一个维度。
+每档须完成一个可审计的稳定观察窗口，但不设固定时长；窗口覆盖预注册安全样本、故障场景和回退演练，一次只扩大用户比例、actor 数、主动类别、渠道、事件类型或预算中的一个维度。
 
 ### 11.1 独立 Kill Switch
 
@@ -2130,7 +2132,7 @@ S0 v1 已关闭分类 consent、注意力预算、退出权、调用上界、情
 - [ ] 核心/数据阶段完成当期基线、快照、恢复演练和更新后真实服务核对；
 - [ ] authority 阶段具备 Migration Manifest、容量/模型/货币预算表及 rollout/rollback/forward-repair runbook，或记录经评审的 N/A；
 - [ ] 独立 QA 的 P0/P1 清零；
-- [ ] 指标达到预注册 GO 阈值，未触发停止条件；
+- [ ] 发布前安全、权限、数据、预算和功能指标达到预注册 GO 阈值，未触发停止条件；7/28 天、4 周及更长期体验/留存指标允许标记 `not_observed`，作为上线后非阻断观测；
 - [ ] 发布说明列出实际证据、限制、rollback 和下一阶段 NO-GO。
 
 ---
@@ -2159,7 +2161,7 @@ EMA 成功不是因为拥有最多的角色、地图、活动或消息，而是�
 - 任何提议让模型获得事实/权限/提交权，或让确定性 planner 取代角色合法选择的设计，均属于架构变更，必须修订本计划并由独立 QA 重新批准；
 - 重大修订绑定 plan hash，旧 QA approval 不自动覆盖新内容；
 - 阶段 task 的 `implemented`、`focused-tested`、`integration-tested`、`acceptance-executed`、`qa-approved`、`release-authorized` 和 `production-enabled` 必须分别记录，不以 `[x]` 混同；
-- 计划中的数值门槛若尚未预注册，不构成可事后选择的默认通过线；阶段开始前由 QA/Ops 冻结样本量、阈值、观察期和停止规则。
+- 计划中的数值门槛若尚未预注册，不构成可事后选择的默认通过线；阶段开始前由 QA/Ops 冻结样本量、阈值、证据窗口和停止规则；证据窗口按安全与功能覆盖度定义，不设置固定真实体验天数。
 
 
 此前计划和评审已非破坏性移动到：
@@ -2168,4 +2170,4 @@ EMA 成功不是因为拥有最多的角色、地图、活动或消息，而是�
 
 这些文件仅作为历史研究、评审和已完成 Stage A 记录，不再是开发计划。工程人员不得从归档文档单独取得范围、顺序或发布批准；有价值的产品原则、世界不变量、可靠性门禁、Agentopia 启发和 QA 结论均已合并到本文。
 
-本计划本身不授予现有未提交代码、旧 S1/G2 runner、Safety/Lite、主动外发、新 world authority 或多人能力任何生产启用权。当前执行状态、工作树基线和实际许可只以 `docs/project/STATUS.md` 与 RB2 台账为准；下一步只能完成 RB2，并经独立 QA 批准后恢复 S1。
+本计划本身不授予现有未提交代码、旧 S1/G2 runner、Safety/Lite、主动外发、新 world authority 或多人能力任何生产启用权。当前执行状态、工作树基线和实际许可只以 `docs/project/STATUS.md` 与阶段台账为准；RB2 已完成，后续按 S1 工程与安全门禁推进。长期体验指标不得替代安全门禁，也不得作为等待进入 S2 或开放用户体验的固定时长门禁。

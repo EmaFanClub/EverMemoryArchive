@@ -1,11 +1,11 @@
 # EMA 项目文档索引
 
-机器可读状态与归档 hash 位于 [`document-registry.json`](./document-registry.json)。当前产品范围和开发顺序仅以 `EMA_PRODUCT_DEVELOPMENT_PLAN.md` v2.0（仓库根目录）为准。该计划确立“可信世界提供现实、LLM 角色形成意志、确定性内核提交经历”的唯一架构。
+机器可读状态与归档 hash 位于 [`document-registry.json`](./document-registry.json)。当前产品范围和开发顺序仅以 `EMA_PRODUCT_DEVELOPMENT_PLAN.md` v2.1（仓库根目录）为准。该计划确立“可信世界提供现实、LLM 角色形成意志、确定性内核提交经历”的唯一架构。
 
 ## 当前治理
 
 - [项目状态](./STATUS.md)
-- [RB2 v2.0 重基线执行台账](./RB2_EXECUTION_PLAN.md) — 当前唯一阶段；`execution-authorized` 尚未签发
+- [RB2 v2.0 重基线执行台账](./RB2_EXECUTION_PLAN.md) — 已完成并取得独立 QA GO；S1 isolated zero-paid engineering 已获准
 - [RB2 世界—角色宪法 ADR](../design/rb2-world-actor-constitution-adr.md)
 - [RB2 Decision/Action 契约](../contracts/rb2/decision-action-contracts.md)
 - [RB2 ActivitySuccessPolicy](../contracts/rb2/activity-success-policy.md)
@@ -15,13 +15,15 @@
 - [Full G2 RB2 验收重基线](../quality/s1-g2-rb2-acceptance-rebaseline.md)
 - [S0 执行计划](./S0_EXECUTION_PLAN.md)
 - [S1 执行计划](./S1_EXECUTION_PLAN.md)
-- [S1 用户托管 14 天观察指南](../operations/S1_USER_14_DAY_TEST_GUIDE.md)
+- [体验观测与发布门禁政策](./EXPERIENCE_OBSERVATION_POLICY.md)
+- [v2.1 体验门禁政策独立 QA GO](../quality/v2.1-experience-gate-policy-qa-report.md)
+- [S1 用户体验上线后监测指南](../operations/S1_USER_14_DAY_TEST_GUIDE.md)
 - [S1 G2 Runner Lifecycle v6](../contracts/s1/g2-runner-mongo-lifecycle-v6.md)
 - [S1 G2-Safety/Lite Runner v1](../contracts/s1/g2-safety-lite-runner-v1.md)
 - [RB2 G2-Safety/Lite Runner v2（frozen-disabled）](../contracts/s1/g2-safety-lite-runner-v2.md)
 - [S1 G2-Safety/Lite 七单元门禁](../quality/s1-g2-safety-lite-gate.md)
 - [项目与文档治理规范](./GOVERNANCE.md)
-- 唯一产品开发计划：`EMA_PRODUCT_DEVELOPMENT_PLAN.md` v2.0（仓库根目录，2026-07-26 生效）
+- 唯一产品开发计划：`EMA_PRODUCT_DEVELOPMENT_PLAN.md` v2.1（仓库根目录，2026-07-26 生效）
 - v2.0 重基线要求：现有 S1/G2 contract、runner、Safety/Lite 和 acceptance 文档必须逐项复核；冲突条款不提供实施或发布授权
 
 ## S0 已完成交付

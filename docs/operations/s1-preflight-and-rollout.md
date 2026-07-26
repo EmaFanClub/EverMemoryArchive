@@ -155,8 +155,8 @@ maxTaskReserveMicros, actorDayCapMicros, worldDayCapMicros, globalCycleCapMicros
 | ---------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | G1 physical isolated stub    | `.ema_sandbox/runs/<id>`；mock provider/channel；迁移 fixture/dry-run | path/namespace/teardown containment、W0E OpenSpec/ADR、manifest v1                 | 1/3/10/100 actor，100/1000 backlog；100-way race、双实例、长请求、连续重启、lease/timeout、auth revoke、Mongo fault；0 provider/channel；P0/P1=0 |
 | G2 sparse real-model sandbox | 仅 deterministic eligible synthetic candidate；正式角色/渠道禁止      | 用户费用授权；9.2 本地 hard cap 的持久原子实现；统一 admission gate；G1 独立 QA GO | timeout/schema invalid/budget/Embedding failure 均 bounded；domain action 不因 narrative 重做；cost/SLO 达标；人工安全盲评                       |
-| G3 production dark/shadow    | **只读** committed facts；shadow namespace/audit；不展示不外发        | G2 GO；当前 ready-log 缺口关闭；privacy/as-of snapshot 证明                        | 至少 7 天且样本足；审计候选、重复、quiet hours、privacy、cost、expected decision；正式 authority/索引 document hash 不变                         |
-| G4 allowlist UI canary       | 1 actor、1 event/category、non-outbound UI、明确 consent              | migration apply/authority switch 单独批准；restore+index drill；G3/QA GO           | 至少 7 天；一次仅变化一个维度；角色/配置/会话/记忆/世界逐日不变性；无严重错误、无外发                                                            |
+| G3 production dark/shadow    | **只读** committed facts；shadow namespace/audit；不展示不外发        | G2 GO；当前 ready-log 缺口关闭；privacy/as-of snapshot 证明                        | 不设固定历时；预注册安全样本足；审计候选、重复、quiet hours、privacy、cost、expected decision；正式 authority/索引 document hash 不变                         |
+| G4 allowlist UI canary       | 1 actor、1 event/category、non-outbound UI、明确 consent              | migration apply/authority switch 单独批准；restore+index drill；G3/QA GO           | 不设固定历时；完成预注册安全样本；一次仅变化一个维度；角色/配置/会话/记忆/世界不变性；无严重错误、无外发                                                            |
 
 G1/G2 不得访问 `.ema_dev/runtime`；G3 不新增正式 authority write；G4 也不批准地图、多角色或外部渠道。每 gate 均需独立 QA 明确 GO，不能因全量测试通过自动晋级。
 
@@ -192,7 +192,7 @@ G1/G2 不得访问 `.ema_dev/runtime`；G3 不新增正式 authority write；G4 
 3. 生产 monetary price revision/currency/cycle cap 缺失，故 G3/G4 provider admission 必须为 0；G2 虽有用户费用授权与本地 cap，但专用 runner/ledger 尚未实现。
 4. 当前批次 ready 日志链不可直接取得；需服务 owner 提供非敏感、持久可审计日志或 diagnostics。
 5. 既有 restore helper 会 `deleteMany()` 且不重建索引；本轮仅空目标文档恢复 PASS，完整 index/Lance/workspace 恢复 wrapper 未验收。
-6. G1 S1-specific migration idempotency/conflict/fault matrix、G2–G4、7 天窗口与独立 QA 尚未执行。
+6. G1 S1-specific migration idempotency/conflict/fault matrix、G2–G4 覆盖度证据窗口与独立 QA 尚未执行。
 
 **允许继续：** isolated G1 stub/fixture、OpenSpec/ADR、默认 dry-run migration verifier、恢复 wrapper 和 price-sheet 审批；均不得触碰 `.ema_dev/runtime`。上述 1–6 清零且独立 QA GO 后，Ops 才可重新评估“isolated authority implementation GO”；这仍不自动授权 G2/G3/G4 或正式 production authority switch。
 
@@ -276,23 +276,25 @@ git diff --check -- docs/operations/s1-preflight-and-rollout.md docs/project/doc
 - G3 只读 shadow 满足 as-of/privacy/quiet-hours/dedupe/cost/expected-decision 证据；G4 另取明确 consent/allowlist/authority switch 批准；
 - 生产前/后核验 initialization、同一 actor ID/名称/数量、关键配置、conversation/memory、相关 world state、ready 链与固定 WiredTiger 目录。
 
-## 10. 用户托管 14 天观察 runbook（G3/G4，默认关闭、non-outbound）
+## 10. 用户托管上线后观察 runbook（G3/G4，默认关闭、non-outbound）
+
+本节保留每日检查作为可选监测节奏，不要求连续 14 天或任一阶段满 7 天。G3/G4 晋级由预注册安全覆盖、数据不变性、回退能力和独立 QA 决定。
 
 ### 10.1 固定边界与启用顺序
 
-观察窗口由用户托管，**连续 14×24 小时**；证据缺失超过 4 小时、服务/配置变更或任一 stop 事件均暂停计时，修复后从新的完整窗口重新计。所有 S1 开关默认 false；启动/重启不得自动恢复 enable。固定 `proactiveOutbound=false`、所有 channel category=false、tool/web search=false；G3 不展示、只写隔离 shadow audit，G4 也仅 non-outbound allowlist UI，不发送 QQ/微信/email/webhook/push。
+证据按预注册覆盖度组织，不设连续 14×24 小时或 G3/G4 各 7 天的最低历时。证据缺失、服务/配置变更或 stop 事件必须标记；缺失区间不得宣称已验证，但不重启日历计时。所有 S1 开关默认 false；启动/重启不得自动恢复 enable。固定 `proactiveOutbound=false`、所有 channel category=false、tool/web search=false；G3 不展示、只写隔离 shadow audit，G4 也仅 non-outbound allowlist UI。
 
 用户每次只允许按以下顺序手工改变一个维度，并记录时间、审批人、版本/hash：
 
-1. Day 0：确认全部 off，取身份/配置/数据/hash/ready 基线；
-2. Day 1–7：仅 `shadowReader=true`，production authority writes、migration apply、channel/outbound 均 false；
-3. Day 8：审核 G3 七日证据；不满足即保持 off，不进入 G4；
-4. Day 8–14：用户另行明确 consent 后，仅打开 `allowlistUi=true`，限定 actor `1` 和一个 event category；仍 non-outbound；
-5. Day 14：关闭 `allowlistUi`/`shadowReader`，完成终局不变性核验；任何扩大范围均作为新变更重新观察，不得沿用本窗口。
+1. 确认全部 off，取身份/配置/数据/hash/ready 基线；
+2. 仅打开 `shadowReader=true`，production authority writes、migration apply、channel/outbound 均 false；
+3. G3 完成预注册安全覆盖并由独立 QA 书面 GO；不满足则保持 G4 off；
+4. 用户另行明确 consent 后，仅打开 `allowlistUi=true`，限定一个 actor 和一个 event category；仍 non-outbound；
+5. 完成当前窗口不变性核验；任何扩大范围均作为新变更重新取得对应安全证据，不沿用无关能力批准。
 
 ### 10.2 每日指标与证据（不得记录正文或秘密）
 
-至少每 24 小时采集一次，并保留版本化摘要/hash：
+每个预注册证据窗口采集并保留版本化摘要/hash；每日采集可作为上线后监测节奏，但不构成晋级时钟：
 
 | 指标                                | 通过条件                                                                                                     |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -319,7 +321,7 @@ git diff --check -- docs/operations/s1-preflight-and-rollout.md docs/project/doc
 - 代码回滚：只能由用户/服务 owner 在批准窗口执行；旧 binary 遇到更高 authority epoch 必须 fail closed。
 - 数据：默认 forward repair，不做 live snapshot restore，不删除 canonical event/receipt/ledger；使用同 natural key 追加 correction/supersession。
 - 仅 live DB 丢失且所有 writers 已由其 owner 正常停止、目标为空新目录、snapshot/hash/index/Lance/workspace 条件齐备时，才走灾备恢复。
-- 恢复后重新取得 initialization、actor/config、conversation/memory/world、ready 与 WiredTiger 全基线；独立 QA 明确 GO 前保持默认关闭并重新开始完整观察窗口。
+- 恢复后重新取得 initialization、actor/config、conversation/memory/world、ready 与 WiredTiger 全基线；独立 QA 明确 GO 前保持默认关闭；修复后建立新的可审计证据窗口，不要求等待固定天数。
 
 ## 11. G2 新 run 冻结复审（2026-07-25 20:31 CST）
 

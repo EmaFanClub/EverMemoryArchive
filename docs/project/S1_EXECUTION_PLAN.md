@@ -6,6 +6,7 @@
 - **依赖：** S0/W0A/G0 GO（commit `13445663`）
 - **范围：** 单 synthetic actor isolated sandbox → allowlisted non-outbound UI
 - **禁止：** 外部主动、多角色产品、完整地图、无门禁生产 authority switch
+- **时间门禁政策：** 不以 7/14/28 天或 4 周真实体验阻断 S1/S2；安全与工程 GO 后即可推进，长期体验上线后持续观测
 
 ## 工作包
 

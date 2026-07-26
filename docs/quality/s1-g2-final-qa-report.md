@@ -1,5 +1,7 @@
 # S1 / G2 最终独立 QA 裁决
 
+> **后续政策说明（2026-07-26）：** 本报告记录的执行事实、缺陷与当时 NO-GO 裁决保持不变；其中要求未来等待固定 7/14 天的处方已由 `docs/project/EXPERIENCE_OBSERVATION_POLICY.md` 取代。其余安全、质量、数据、成本和证据门禁继续有效，且本说明不把当时 NO-GO 改为 GO。
+
 - **裁决日期：** 2026-07-25
 - **裁决人：** `ema_qa`
 - **审查范围：** G2 v1 / v4 / v6 / v8 / v10 / v11 / v12 evidence、当前 runner/schema/Mongo lifecycle、既定 G2 门槛与 14 天 G3/G4 runbook

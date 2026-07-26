@@ -2,7 +2,7 @@
 
 - **更新时间：** 2026-07-26
 - **项目主管：** `ema_leader`
-- **唯一权威计划：** `EMA_PRODUCT_DEVELOPMENT_PLAN.md` v2.0（仓库根目录；2026-07-26 生效）
+- **唯一权威计划：** `EMA_PRODUCT_DEVELOPMENT_PLAN.md` v2.1（仓库根目录；2026-07-26 生效）
 - **当前阶段：** RB2 已完成；S1 isolated zero-paid engineering 已获准，Full G2 继续 NO-GO
 - **当前裁决：** RB2 经独立 QA GO（P0=0、P1=0、P2=0），已签发仅限 S1 物理隔离、zero-paid、无 production authority/data/outbound 的执行授权。RB2-11 paid cap=0；Full G2、Safety/Lite paid execution、真实用户展示和 production authority write 继续 NO-GO。
 
@@ -21,7 +21,7 @@
 - 首页/聊天/轻世界/主动设置的只读原型；
 - 物理隔离 stub sandbox；
 - Product-P0 契约关闭工作；
-- 指标、样本量、观察期和 rollback 预注册。
+- 指标、样本覆盖、证据窗口和 rollback 预注册；证据窗口不设置固定真实体验天数。
 
 ## 当前禁止
 
@@ -55,7 +55,9 @@
 
 ## 最近裁决
 
-- 2026-07-26：产品开发计划升级为 v2.0。模型拥有受约束的选择作者身份，不拥有事实、权限或提交权；确定性系统守边界但不得替角色选择。后续优先建设高 affordance 密度、可组合且因果闭合的世界纵向切片，并同步建设人格/Knowledge/Memory/Goal/Growth 和 Actor Policy。
+- 2026-07-26：取消所有阶段以真实体验满 7/14/28 天、4 周或更久为通过条件的固定时间门禁；长期体验改为上线后非阻断观测。事实/权限、原子预算、consent/隐私、幂等/fencing、数据恢复、kill switch、bounded rollout 与独立 QA 等安全硬门禁全部保留。该政策不自动授权当前 Full G2、production authority、用户展示或外部主动。 独立 QA 已对 plan/policy 精确 hash 裁决 GO（P0/P1/P2=0）。
+
+- 2026-07-26：产品开发计划升级为 v2.1。模型拥有受约束的选择作者身份，不拥有事实、权限或提交权；确定性系统守边界但不得替角色选择。后续优先建设高 affordance 密度、可组合且因果闭合的世界纵向切片，并同步建设人格/Knowledge/Memory/Goal/Growth 和 Actor Policy。
 - 2026-07-26：v1 S0 已完成证据继续有效；v1 对未来阶段的授权解释被 v2.0 取代。S1/G2 进入契约与验收重基线，Full G2 与 Safety/Lite 均不自动取得发布许可。
 
 - 2026-07-25：S0/W0A/G0 经独立 QA 最终批准，Product-P0 remaining=0；批准边界仅为契约、只读原型与 isolated stub。
