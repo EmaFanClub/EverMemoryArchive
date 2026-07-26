@@ -8,6 +8,7 @@ export {
   type LLMModelCapabilities,
   type LLMModelConfig,
   type LLMRequestDefaults,
+  type LLMToolChoice,
   type SchemaAdapter,
 } from "./base";
 export {

@@ -14,11 +14,27 @@ export interface ModelExecutionPolicy {
   circuitCooldownMs: number;
 }
 
+export interface ModelExecutionTokenReservation {
+  exitId: string;
+  naturalKey: string;
+  kind: string;
+  maximumAttempts: number;
+  maximumInputTokens: number;
+  maximumOutputTokens: number;
+  reservedInputTokens: number;
+  reservedOutputTokens: number;
+}
+export interface ModelExecutionUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+}
 export interface ModelExecutionAttemptRecord {
   attemptId: string;
   at: number;
   ok?: boolean;
   settledAt?: number;
+  admission?: ModelExecutionTokenReservation;
+  usage?: ModelExecutionUsage;
 }
 export interface ModelExecutionLease {
   attemptId: string;
@@ -51,12 +67,17 @@ export interface ModelExecutionAdmissionStore {
   updateModelExecutionPolicy(
     patch: Partial<ModelExecutionPolicy>,
   ): Promise<ModelExecutionSnapshot>;
-  tryAcquireModelExecution(attemptId: string, now: number): Promise<boolean>;
+  tryAcquireModelExecution(
+    attemptId: string,
+    now: number,
+    reservation?: ModelExecutionTokenReservation,
+  ): Promise<boolean>;
   renewModelExecution(attemptId: string, now: number): Promise<boolean>;
   settleModelExecution(
     attemptId: string,
     ok: boolean,
     now: number,
+    usage?: ModelExecutionUsage,
   ): Promise<void>;
   releaseModelExecution(attemptId: string): Promise<void>;
 }
@@ -120,9 +141,11 @@ export class ModelExecutionGuard {
   async execute<T>(
     request: (signal: AbortSignal) => Promise<T>,
     callerSignal?: AbortSignal,
+    reservation?: ModelExecutionTokenReservation,
+    readUsage?: (result: T) => ModelExecutionUsage | undefined,
   ): Promise<T> {
     const attemptId = randomUUID();
-    const leaseMs = await this.acquire(attemptId);
+    const leaseMs = await this.acquire(attemptId, reservation);
     const heartbeatMs = Math.max(1, Math.floor(leaseMs / 3));
     // The absolute provider deadline spans heartbeat cycles, but remains before
     // the lease renewed at the preceding heartbeat (8/3 lease periods).
@@ -201,6 +224,7 @@ export class ModelExecutionGuard {
           attemptId,
           true,
           this.now(),
+          readUsage?.(result),
         );
         settled = true;
       } catch (settleError) {
@@ -221,11 +245,20 @@ export class ModelExecutionGuard {
   async snapshot(): Promise<ModelExecutionSnapshot> {
     return this.requireStore().getModelExecution();
   }
-  private async acquire(attemptId: string): Promise<number> {
+  private async acquire(
+    attemptId: string,
+    reservation?: ModelExecutionTokenReservation,
+  ): Promise<number> {
     const store = this.requireStore();
     for (;;) {
       try {
-        if (await store.tryAcquireModelExecution(attemptId, this.now())) {
+        if (
+          await store.tryAcquireModelExecution(
+            attemptId,
+            this.now(),
+            reservation,
+          )
+        ) {
           const snapshot = await store.getModelExecution();
           if (
             !snapshot.state.leases.some(
@@ -250,6 +283,11 @@ export class ModelExecutionGuard {
       }
       const { policy, state } = snapshot;
       const now = snapshot.serverNow ?? this.now();
+      if (reservation && lifetimeReservationExhausted(state, reservation))
+        throw new ModelExecutionGuardError(
+          "MODEL_EXECUTION_BUDGET_EXHAUSTED",
+          "The model exit natural-key lifetime budget is exhausted.",
+        );
       if (policy.manualPaused)
         throw new ModelExecutionGuardError(
           "MODEL_EXECUTION_PAUSED",
@@ -324,4 +362,36 @@ export function normalizeModelExecutionPolicy(
       n(config.circuitCooldownMs, 300_000, 10, 86_400_000),
     ),
   };
+}
+
+function lifetimeReservationExhausted(
+  state: ModelExecutionState,
+  reservation: ModelExecutionTokenReservation,
+): boolean {
+  const attempts = state.attempts.filter(
+    (attempt) =>
+      attempt.admission?.exitId === reservation.exitId &&
+      attempt.admission.naturalKey === reservation.naturalKey,
+  );
+  if (attempts.some((attempt) => attempt.admission?.kind !== reservation.kind))
+    return true;
+  const consumed = (direction: "input" | "output") =>
+    attempts.reduce((sum, attempt) => {
+      const actual =
+        direction === "input"
+          ? attempt.usage?.inputTokens
+          : attempt.usage?.outputTokens;
+      const reserved =
+        direction === "input"
+          ? attempt.admission?.reservedInputTokens
+          : attempt.admission?.reservedOutputTokens;
+      return sum + (actual ?? reserved ?? 0);
+    }, 0);
+  return (
+    attempts.length >= reservation.maximumAttempts ||
+    consumed("input") + reservation.reservedInputTokens >
+      reservation.maximumInputTokens ||
+    consumed("output") + reservation.reservedOutputTokens >
+      reservation.maximumOutputTokens
+  );
 }

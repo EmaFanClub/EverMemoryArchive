@@ -12,7 +12,11 @@ import {
 
 import { GlobalConfig } from "../config";
 import { LLMClientBase } from "./base";
-import type { LLMGenerateSDKOptions, LLMModelConfig } from "./base";
+import type {
+  LLMGenerateOptions,
+  LLMGenerateSDKOptions,
+  LLMModelConfig,
+} from "./base";
 import { RetryConfig } from "./retry";
 import type {
   Content,
@@ -64,6 +68,26 @@ export class AgentHubClient extends LLMClientBase<
       baseUrl: modelConfig.baseUrl,
       clientType: modelConfig.clientType,
     });
+  }
+
+  protected override validateGenerateOptions(
+    options: LLMGenerateOptions,
+  ): void {
+    const namedChoice =
+      typeof options.toolChoice === "object" ? options.toolChoice : undefined;
+    if (
+      namedChoice &&
+      this.modelConfig.capabilities.namedToolChoice !==
+        "agenthub_gpt_responses_allowed_tools"
+    )
+      throw new Error(
+        "Named tool forcing is unsupported for the selected provider route.",
+      );
+    if (
+      namedChoice &&
+      !options.tools?.some((tool) => tool.name === namedChoice.name)
+    )
+      throw new Error("Named tool choice must reference an exposed tool.");
   }
 
   /**
@@ -122,6 +146,19 @@ export class AgentHubClient extends LLMClientBase<
    * @param options - Request options after EMA schema has been adapted.
    * @returns Raw AgentHub response.
    */
+  protected override readProviderUsage(response: UniMessage) {
+    const usage = response.usage_metadata;
+    if (!usage) return undefined;
+    return {
+      ...(usage.prompt_tokens === null
+        ? {}
+        : { inputTokens: usage.prompt_tokens }),
+      ...(usage.response_tokens === null
+        ? {}
+        : { outputTokens: usage.response_tokens }),
+    };
+  }
+
   protected async makeSDKRequest(
     options: LLMGenerateSDKOptions<UniMessage, ToolSchema>,
   ): Promise<UniMessage> {
@@ -268,9 +305,19 @@ export class AgentHubClient extends LLMClientBase<
     options: LLMGenerateSDKOptions<UniMessage, ToolSchema>,
   ): UniConfig {
     return {
-      max_tokens: this.modelConfig.requestDefaults.maxTokens,
+      max_tokens:
+        options.maxTokens === undefined
+          ? this.modelConfig.requestDefaults.maxTokens
+          : Math.min(
+              options.maxTokens,
+              this.modelConfig.requestDefaults.maxTokens ?? options.maxTokens,
+            ),
       temperature: this.modelConfig.requestDefaults.temperature,
       tools: options.tools?.length ? options.tools : undefined,
+      tool_choice:
+        typeof options.toolChoice === "object"
+          ? [options.toolChoice.name]
+          : options.toolChoice,
       thinking_summary: this.modelConfig.requestDefaults.thinkingSummary,
       thinking_level: this.modelConfig.requestDefaults.thinkingLevel,
       system_prompt: options.systemPrompt,

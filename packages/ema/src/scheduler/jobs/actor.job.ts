@@ -2197,6 +2197,8 @@ async function createBackgroundAgent(
             ROLLUP_RETRY_CONFIG,
           )
         : new LLMClient(await server.dbService.getActorLLMConfig(actorId)),
+      undefined,
+      "ema.scheduler.actor.text",
     ),
     traceId,
   };

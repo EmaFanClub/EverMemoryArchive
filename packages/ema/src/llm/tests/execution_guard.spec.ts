@@ -313,3 +313,109 @@ describe("atomic Mongo model execution admission", () => {
     expect((await first.getModelExecution()).state.leases).toHaveLength(0);
   });
 });
+
+describe("registry lifetime admission on the shared Mongo writer", () => {
+  const reservation = (overrides: Record<string, unknown> = {}) => ({
+    exitId: "ema.actor.chat.text",
+    naturalKey: "conversation:1:turn:2",
+    kind: "text",
+    maximumAttempts: 2,
+    maximumInputTokens: 10,
+    maximumOutputTokens: 6,
+    reservedInputTokens: 5,
+    reservedOutputTokens: 3,
+    ...overrides,
+  });
+  let mongo: Mongo;
+  let store: MongoGlobalConfigDB;
+  beforeEach(async () => {
+    mongo = await createMongo("", `registry_gate_${Date.now()}`, "memory");
+    await mongo.connect();
+    store = new MongoGlobalConfigDB(mongo);
+    await store.initializeModelExecution({
+      maxConcurrent: 10,
+      maxAttemptsPerWindow: 100,
+      windowMs: 10,
+      leaseMs: 1_000,
+      consecutiveFailureThreshold: 100,
+    });
+  });
+  afterEach(async () => mongo.close());
+
+  test("two clients atomically compete on one natural-key lifetime cap", async () => {
+    const second = new MongoGlobalConfigDB(mongo);
+    const won = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        (i % 2 ? store : second).tryAcquireModelExecution(
+          `race-${i}`,
+          Date.now(),
+          reservation(),
+        ),
+      ),
+    );
+    expect(won.filter(Boolean)).toHaveLength(2);
+  });
+
+  test("new guard after restart observes settled usage and unknown keeps reservation", async () => {
+    expect(
+      await store.tryAcquireModelExecution("known", 0, reservation()),
+    ).toBe(true);
+    await store.settleModelExecution("known", true, 0, {
+      inputTokens: 2,
+      outputTokens: 1,
+    });
+    expect(
+      await store.tryAcquireModelExecution("unknown", 0, reservation()),
+    ).toBe(true);
+    await store.settleModelExecution("unknown", false, 0);
+    const restarted = new ModelExecutionGuard();
+    restarted.configure(new MongoGlobalConfigDB(mongo));
+    const provider = vi.fn(async () => "no");
+    await expect(
+      restarted.execute(provider, undefined, reservation()),
+    ).rejects.toMatchObject({ code: "MODEL_EXECUTION_BUDGET_EXHAUSTED" });
+    expect(provider).not.toHaveBeenCalled();
+    const attempts = (await store.getModelExecution()).state.attempts;
+    expect(attempts.find((x) => x.attemptId === "known")?.usage).toEqual({
+      inputTokens: 2,
+      outputTokens: 1,
+    });
+    expect(
+      attempts.find((x) => x.attemptId === "unknown")?.usage,
+    ).toBeUndefined();
+  });
+
+  test("a retry is a fresh reservation and cannot exceed the natural-key attempt cap", async () => {
+    const guard = new ModelExecutionGuard();
+    guard.configure(store);
+    const provider = vi.fn(async () => {
+      throw new Error("retryable provider failure");
+    });
+    const retried = wrapWithRetry(
+      () =>
+        guard.execute(provider, undefined, reservation({ maximumAttempts: 1 })),
+      new RetryConfig(true, 3, 0, 0),
+    );
+    await expect(retried()).rejects.toMatchObject({
+      code: "MODEL_EXECUTION_BUDGET_EXHAUSTED",
+      retryable: false,
+    });
+    expect(provider).toHaveBeenCalledTimes(1);
+  });
+
+  test("attempt id is idempotent and same exit/natural-key cannot confuse kind", async () => {
+    expect(await store.tryAcquireModelExecution("same", 0, reservation())).toBe(
+      true,
+    );
+    expect(await store.tryAcquireModelExecution("same", 0, reservation())).toBe(
+      false,
+    );
+    expect(
+      await store.tryAcquireModelExecution(
+        "confused",
+        0,
+        reservation({ kind: "embedding" }),
+      ),
+    ).toBe(false);
+  });
+});

@@ -121,6 +121,10 @@ export class Agent {
     private llm: LLMClient,
     /** Outside Logger used by the agent. */
     logger?: Logger,
+    /** Closed provider callsite selected by the creating runtime boundary. */
+    private readonly providerExitId:
+      | "ema.actor.chat.text"
+      | "ema.scheduler.actor.text" = "ema.actor.chat.text",
   ) {
     if (logger) {
       this.logger = logger;
@@ -199,6 +203,13 @@ export class Agent {
           });
         });
         response = await this.llm.generate({
+          admission: {
+            exitId: this.providerExitId,
+            kind: "text",
+            naturalKey: `${traceId ?? "untraced"}:step:${step + 1}`,
+            stage: "production",
+            stageApproval: `ema-stage-approval:production:${this.providerExitId}`,
+          },
           messages: this.contextManager.messages,
           tools: this.contextManager.tools,
           systemPrompt: this.contextManager.systemPrompt,

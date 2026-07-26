@@ -241,6 +241,50 @@ describe("AgentHubClient", () => {
     ]);
   });
 
+  test("maps request-scoped named tool choice to AgentHub allowed-tool forcing", async () => {
+    const client = await createClient();
+    const buildUniConfig = (
+      client as unknown as {
+        buildUniConfig(options: unknown): Record<string, unknown>;
+      }
+    ).buildUniConfig.bind(client);
+
+    expect(
+      buildUniConfig({
+        messages: [],
+        tools: [{ name: "submit", description: "side-effect-free" }],
+        toolChoice: { type: "tool", name: "submit" },
+      }),
+    ).toMatchObject({
+      tools: [{ name: "submit", description: "side-effect-free" }],
+      tool_choice: ["submit"],
+    });
+    expect(
+      buildUniConfig({ messages: [], tools: [], toolChoice: "required" }),
+    ).toMatchObject({ tool_choice: "required" });
+  });
+
+  test("fails closed before dispatch when named forcing is unsupported or absent", async () => {
+    const unsupported = await createClient(
+      "/tmp/ema-agenthub-unsupported-tool-choice",
+      createModelConfig({ namedToolChoice: undefined }),
+    );
+    await expect(
+      unsupported.generate({
+        messages: [],
+        tools: [{ name: "submit", description: "side-effect-free" }],
+        toolChoice: { type: "tool", name: "submit" },
+      }),
+    ).rejects.toThrow(/unsupported/u);
+    await expect(
+      (await createClient()).generate({
+        messages: [],
+        tools: [{ name: "other", description: "other" }],
+        toolChoice: { type: "tool", name: "submit" },
+      }),
+    ).rejects.toThrow(/exposed tool/u);
+  });
+
   test("adapts AgentHub response metadata into the message", async () => {
     const client = await createClient();
     const message = client.adaptResponseFromSDK({
@@ -391,6 +435,7 @@ function createModelConfig(
       ],
       tools: true,
       images: true,
+      namedToolChoice: "agenthub_gpt_responses_allowed_tools",
       ...capabilities,
     },
     requestDefaults: {

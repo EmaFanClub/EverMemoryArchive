@@ -87,7 +87,15 @@ export class SettingsController {
     const startedAt = Date.now();
     try {
       const client = new LLMClient(prepared.config, new RetryConfig(false));
+      const exitId = "ema.settings.llm-probe.text";
       const response = await client.generate({
+        admission: {
+          exitId,
+          kind: "text",
+          naturalKey: `settings-probe:${Date.now()}`,
+          stage: "production",
+          stageApproval: `ema-stage-approval:production:${exitId}`,
+        },
         messages: [
           {
             role: "user",

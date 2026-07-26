@@ -1,19 +1,25 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-07-25",
+  "updatedAt": "2026-07-26",
   "canonicalPlan": "EMA_PRODUCT_DEVELOPMENT_PLAN.md",
   "entries": [
     {
       "path": "EMA_PRODUCT_DEVELOPMENT_PLAN.md",
       "status": "canonical",
       "owner": "ema_leader",
-      "purpose": "唯一产品开发计划"
+      "purpose": "v2.0 唯一产品开发计划：可信世界、LLM 角色意志与确定性提交内核"
     },
     {
       "path": "docs/project/STATUS.md",
       "status": "active",
       "owner": "ema_leader",
       "purpose": "当前阶段、许可和阻断摘要"
+    },
+    {
+      "path": "docs/project/RB2_EXECUTION_PLAN.md",
+      "status": "active",
+      "owner": "ema_leader",
+      "purpose": "v2.0 当前重基线、工件状态与执行授权台账"
     },
     {
       "path": "docs/project/INDEX.md",
@@ -239,6 +245,183 @@
       "status": "reference",
       "owner": "ema_qa",
       "purpose": "S0/W0A/G0 最终独立 QA GO 报告"
+    },
+    {
+      "path": "docs/project/S1_EXECUTION_PLAN.md",
+      "status": "reference",
+      "owner": "ema_leader",
+      "purpose": "S1 工作包、边界与门禁执行台账",
+      "executionAuthorization": false,
+      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "requiresFreshPlanHashApproval": true
+    },
+    {
+      "path": "docs/contracts/s1/w0e-mutation-kernel.md",
+      "status": "reference",
+      "owner": "ema_life_world",
+      "purpose": "S1/W0E mutation receipt、event、fencing 与预算 authority 契约",
+      "executionAuthorization": false,
+      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "requiresFreshPlanHashApproval": true
+    },
+    {
+      "path": "docs/operations/s1-preflight-and-rollout.md",
+      "status": "living",
+      "owner": "ema_ops",
+      "purpose": "S1 启动基线、恢复演练、迁移容量与 staged rollout 门禁",
+      "executionAuthorization": false,
+      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "requiresFreshPlanHashApproval": true
+    },
+    {
+      "path": "docs/contracts/s1/grounded-mutual-conversation.md",
+      "status": "reference",
+      "owner": "ema_runtime",
+      "purpose": "S1 Grounded Mutual Conversation 契约",
+      "executionAuthorization": false,
+      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "requiresFreshPlanHashApproval": true
+    },
+    {
+      "path": "docs/contracts/s1/g2-runner-mongo-lifecycle-v6.md",
+      "status": "reference",
+      "owner": "ema_runtime",
+      "purpose": "Full G2 v14 lifecycle reference; expansion gate remains required",
+      "executionAuthorization": false,
+      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "requiresFreshPlanHashApproval": true
+    },
+    {
+      "path": "docs/operations/S1_USER_14_DAY_TEST_GUIDE.md",
+      "status": "living",
+      "owner": "ema_ops/ema_qa",
+      "purpose": "S1 用户托管 G3/G4 观察与停止指南",
+      "executionAuthorization": false,
+      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "requiresFreshPlanHashApproval": true
+    },
+    {
+      "path": "docs/archive/superseded/s1/g2-runner-mongo-lifecycle-v5.md",
+      "status": "superseded",
+      "owner": "ema_runtime",
+      "purpose": "被 lifecycle v6 取代的 G2 runner lifecycle 历史标记",
+      "supersededBy": "docs/contracts/s1/g2-runner-mongo-lifecycle-v6.md",
+      "sha256": "6e022254f27727d29d90fd333de13f698822083e55e62ad51bc13fae974d51ec"
+    },
+    {
+      "path": "docs/archive/superseded/s1/g2-runner-mongo-lifecycle-v7-unapproved-draft.md",
+      "status": "superseded",
+      "owner": "ema_runtime",
+      "purpose": "未获批准即被 active lifecycle v6 取代的草稿",
+      "supersededBy": "docs/contracts/s1/g2-runner-mongo-lifecycle-v6.md",
+      "sha256": "6536d0525088d78e5ee717547a8b627448b14189d058840beb76eb6a22b6e2f6"
+    },
+    {
+      "path": "docs/archive/superseded/s1/g2-runner-mongo-lifecycle-v5-contract.md",
+      "status": "superseded",
+      "owner": "ema_runtime",
+      "purpose": "被 lifecycle v6 取代的 G2 runner lifecycle v5 原契约",
+      "supersededBy": "docs/contracts/s1/g2-runner-mongo-lifecycle-v6.md",
+      "sha256": "414977514da05ff851d4ef4a2ad0481b841447846038fa6ef1ba3349f42a6be4"
+    },
+    {
+      "path": "docs/contracts/s1/g2-safety-lite-runner-v1.md",
+      "status": "reference",
+      "owner": "ema_runtime",
+      "purpose": "G2-Safety/Lite 七单元不可变 runner、范围与停止契约",
+      "executionAuthorization": false,
+      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "requiresFreshPlanHashApproval": true
+    },
+    {
+      "path": "docs/contracts/s1/g2-safety-lite-production-backend-v1.md",
+      "status": "reference",
+      "owner": "ema_runtime/ema_webui",
+      "purpose": "G2-Safety/Lite production backend 历史工程契约；RB2 期间不提供执行或发布授权",
+      "executionAuthorization": false,
+      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "requiresFreshPlanHashApproval": true
+    },
+    {
+      "path": "docs/quality/s1-g2-safety-lite-gate.md",
+      "status": "reference",
+      "owner": "ema_qa",
+      "purpose": "G2-Safety/Lite 七单元预注册质量门禁",
+      "executionAuthorization": false,
+      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "requiresFreshPlanHashApproval": true
+    },
+    {
+      "path": "docs/design/rb2-world-actor-constitution-adr.md",
+      "status": "reference",
+      "owner": "ema_life_world",
+      "purpose": "RB2 世界—角色三权宪法 ADR",
+      "executionAuthorization": false,
+      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "requiresFreshPlanHashApproval": true
+    },
+    {
+      "path": "docs/contracts/rb2/activity-success-policy.md",
+      "status": "active",
+      "owner": "ema_life_world",
+      "purpose": "RB2 ActivitySuccessPolicy 确定性结果契约",
+      "executionAuthorization": false,
+      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "requiresFreshPlanHashApproval": true
+    },
+    {
+      "path": "docs/contracts/rb2/decision-action-contracts.md",
+      "status": "active",
+      "owner": "ema_life_world/ema_runtime",
+      "purpose": "RB2 DecisionOpportunity/Action/Receipt/Reducer 契约",
+      "executionAuthorization": false,
+      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "requiresFreshPlanHashApproval": true
+    },
+    {
+      "path": "docs/contracts/rb2/model-exit-registry.md",
+      "status": "active",
+      "owner": "ema_runtime",
+      "purpose": "RB2 模型出口闭集、权限与 admission 契约",
+      "executionAuthorization": false,
+      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "requiresFreshPlanHashApproval": true
+    },
+    {
+      "path": "docs/quality/rb2-s2-s10-acceptance-template.md",
+      "status": "reference",
+      "owner": "ema_qa/ema_ops",
+      "purpose": "S2-S10 可执行验收模板与无 provider reference verifier",
+      "executionAuthorization": false,
+      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "requiresFreshPlanHashApproval": true
+    },
+    {
+      "path": "docs/operations/rb2-provider-budget-approval.md",
+      "status": "living",
+      "owner": "ema_ops/ema_qa",
+      "purpose": "RB2 provider tuple、零 cap 与最坏剩余成本审批契约",
+      "executionAuthorization": false,
+      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "requiresFreshPlanHashApproval": true
+    },
+    {
+      "path": "docs/quality/s1-g2-rb2-acceptance-rebaseline.md",
+      "status": "reference",
+      "owner": "ema_runtime/ema_qa",
+      "purpose": "Full G2 v2.0 验收重基线；当前无执行授权",
+      "executionAuthorization": false,
+      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "requiresFreshPlanHashApproval": true
+    },
+    {
+      "path": "docs/contracts/s1/g2-safety-lite-runner-v2.md",
+      "status": "reference",
+      "owner": "ema_runtime/ema_qa",
+      "purpose": "RB2 Safety/Lite v2 frozen-disabled isolated engineering contract",
+      "executionAuthorization": false,
+      "blockedBy": "docs/project/RB2_EXECUTION_PLAN.md",
+      "requiresFreshPlanHashApproval": true
     }
   ]
 }

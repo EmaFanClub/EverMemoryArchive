@@ -1,18 +1,23 @@
-# EverMemoryArchive（EMA）最终产品开发计划
+# EverMemoryArchive（EMA）世界—角色共同生活开发计划
 
-- **文档状态：** Final / 唯一有效开发计划
-- **计划版本：** 1.0
-- **生效日期：** 2026-07-25
+- **文档状态：** Canonical / 唯一有效开发计划
+- **计划版本：** 2.0
+- **生效日期：** 2026-07-26
 - **适用范围：** 产品、Runtime/AI、Life/World、WebUI、QQ/微信渠道、数据与运维、QA
-- **产品阶段：** Stage A 可靠性基线已完成；新产品线处于 S0 契约与原型阶段
+- **产品阶段：** Stage A 与 S0/W0A 已完成；S1/G2 在 v2.0 下进入契约与验收重基线，既有 Full G2 继续 NO-GO
 - **当前实施许可：** 允许 S0 的 ADR、OpenSpec、schema、测试、只读原型和隔离 sandbox；S1 及后续 authority write、正式迁移和主动外发均须通过对应门禁后逐阶段批准
-- **权威声明：** 本文取代此前所有 EMA 产品计划、世界路线图及路线评审。归档文档仅保留历史依据，不再提供实施顺序、范围或批准状态；若历史材料与本文冲突，以本文为准
+- **权威声明：** 本文取代 2026-07-25 生效的 v1.0 以及此前所有 EMA 产品计划、世界路线图和路线评审。归档材料只保留历史依据，不提供实施授权；若 ADR、OpenSpec、设计参考、执行计划或旧 QA 标准与本文冲突，以本文为准
+- **核心裁决：** 可信世界提供现实与可能性；LLM 角色形成意志、主观理解和合法选择；确定性内核将被接受的意志安全提交为经历。模型拥有受约束的选择作者身份，不拥有事实、权限或提交权
 
 ---
 
 ## 0. 执行摘要
 
 EMA 的最终产品方向是：
+
+> **世界负责提供现实，角色负责形成意志，EMA 内核负责把意志安全地变成经历。**
+
+EMA 不在“全确定性脚本游戏”与“模型即世界神谕”之间二选一。确定性系统是世界宪法和物理内核，不是替角色生活的导演；LLM 是角色的认知与决策来源，不是事实数据库、权限系统或执行结果裁判。
 
 > **一个以文字交互为主、辅以少量角色状态、轻地图和角色房间 UI、围绕 1–3 个长期 AI 角色展开的共同生活产品。角色有自己的生活，也会有分寸地主动靠近用户：分享真实日常与想法、询问和记住用户生活、提供健康的情绪支持，并让双方的交流在以后产生可验证的连续后果。**
 
@@ -543,12 +548,18 @@ candidate → sent
 
 ### 5.5 业务去重
 
-自然键至少覆盖：
+业务自然键必须与可变策略、渠道和文案分离：
 
 ```text
-actorId | ownerUserId | category
-| sourceEventId/openLoopId | semanticOccurrence | policyRevision
+realm | ownerUserId | actorId | category
+| canonicalSourceId | deterministicOccurrenceKind | occurrenceOrdinal
 ```
+
+- `policyRevision`、consent/preference revision、channel、conversation、模型文本、retry 次数和当前时间不得进入业务 occurrence key；
+- `deterministicOccurrenceKind/ordinal` 来自领域规则，不接受模型自由文本；
+- policy、consent、privacy、identity binding 与 conversation revision 单独记录在 Decision 中，用于 send-time fencing；
+- 同一 source 在策略升级、重新授权、渠道切换、重启和 replay 后仍只能首发一次；
+- AttentionReservation 与选择唯一首发 channel、创建 Outbox responsibility 原子提交；`accepted_by_bridge` 与 `delivery_unknown` 永久占用该 occurrence 的发送额度。
 
 流程：
 
@@ -577,25 +588,35 @@ Outbox retry 不重新调用模型、不更换业务自然键、不重新执行�
 - 候选资格、频率、去重、过期和渠道选择；
 - 地图、状态和 SSE invalidation。
 
-### 6.2 AI 负责
+### 6.2 AI 负责：意志、主观性、创造与表达
 
-- 对显著事件提出有限 appraisal；
-- 基于固定事实快照生成有个性的表达；
-- 提出 memory/goal/disclosure proposal；
-- 在 allowlisted action enum 中提出 intent；
-- 识别用户当前更需要倾听、安慰、庆祝、轻松交流或建议，但不作高风险诊断；
-- 生成经过约束的一条主要意图文本。
+AI 可以真正影响 EMA 的合法未来，而不只是润色文案：
 
-### 6.3 AI 禁止项
+- **Actor Policy：** 基于角色人格、Knowledge、Memory、Goal、当前状态和世界 affordance，选择行动、休息、拒绝、推迟、沉默或提出替代方案；
+- **Goal/Concern：** 提出角色自己的愿望、目标、关注点和下一步 proposal，包括当前世界暂不能实现的愿望；
+- **Appraisal：** 对角色确实知道的 committed event 形成 actor-local feeling、belief、意义和 disclosure disposition；
+- **Creative Generation：** 生成日记草稿、阅读感想、便签、作品、创意和其他 artifact 内容；可信事实只包括“角色创作了这些 bytes”；
+- **Memory/Growth Proposal：** 提出值得记住的经历、偏好变化和成长解释，但不得自行覆盖人格、事实或历史；
+- **Conversation Policy：** 在用户明确偏好和安全边界内提出倾听、安慰、鼓励、庆祝、轻松交流、建议或保持安静的沟通行为；
+- **Narrator：** 基于固定、授权、as-of 事实和主观来源生成有个性的自然语言。
 
-- 直接提交世界事实；
-- 创建不存在的物品、地点、余额、关系或结果；
-- 每日固定 Plan/Review；
-- 每项 Activity 自动生成 diary/share；
-- 空闲时自动填满活动；
-- 自行决定 retryAt、无限 focus 或 wake；
-- 启动、午夜、迁移和 reconciliation 调用模型；
-- 用 evaluator 链无限重写不合格主动消息。
+不同模型、seed 或时间可以产生不同的 appraisal、合法选择和长期轨迹。验收要求结果属于冻结的合法转移集合，而不要求不同模型得到完全相同的世界状态。
+
+### 6.3 AI 禁止项：事实、权限与提交权
+
+模型、Embedding、分类器、evaluator、tool-call arguments 和模型对自然语言的解释均是不可信输入。它们不得：
+
+- 直接提交或修改 World、Location、Presence、Item、Placement、Activity、Event、资源、余额、关系事实或用户生活事实；
+- 宣布 Activity 已完成、地点已到达、资源已消耗、他人已同意、消息已送达或 `result_unknown` 的真实结果；
+- 创建不存在的 authority ID、地点、物品、recipient、channel、capability 或 consent；
+- 替其他 actor 或用户同意、承诺、披露、表达感受或改变隐私；
+- 自行决定 retryAt、预算、幂等键、fencing、quiet hours、频率或渠道；
+- 用叙事、Memory、Embedding、摘要、UI 或投递状态反写事实；
+- 每日固定 Plan/Review、为每项 Activity 自动生成 diary/share，或为空闲时间自动填满活动；
+- 在 boot、午夜、迁移、reconciliation 和 backlog recovery 中触发模型；
+- 通过 evaluator、rewrite、tool follow-up 或 successor task 绕过原 task lifetime 上限。
+
+JSON Schema、Zod、structured output、tool call 和枚举校验只证明输入形状，不证明真实性、授权、可行性或执行许可。
 
 ### 6.4 持久预算
 
@@ -678,6 +699,167 @@ actor/day background attempts
 
 ---
 
+
+### 6.6 世界、角色与内核三权分立
+
+#### 6.6.1 不可混淆的三种权力
+
+| 权力 | 含义 | 唯一责任方 |
+|---|---|---|
+| 选择作者身份 | 想做什么、为何做、是否拒绝/休息/改期、如何理解 | LLM Actor Policy / 角色 |
+| 许可与可行性 | 当前有哪些合法机会、是否有权、是否满足物理和资源条件 | Affordance Engine、Policy、Authorization |
+| 事实与提交权 | 实际接受了什么责任、发生了什么、结果和副作用是什么 | W0E Mutation Kernel、Executor、OutcomeReducer |
+
+确定性系统不得借安全之名替角色选择“最佳人生”；模型不得借主体性之名宣布现实。Kernel 对意图只返回 `accepted | rejected | stale | needs_confirmation | result_unknown`，不得在拒绝后无痕替换成系统偏好的活动。
+
+#### 6.6.2 统一因果链
+
+```text
+Canonical Fact Snapshot
+→ actor-authorized Knowledge Snapshot
+→ deterministic Affordance Engine
+→ bounded DecisionOpportunity[]
+→ LLM Actor Policy: choose / decline / defer / counter-propose / no_action
+→ untrusted typed Intent
+→ deterministic Admission and Action Compiler
+→ ActionEnvelope + CommitReceipt
+→ fenced Executor / trusted tool observations
+→ deterministic OutcomeReducer
+→ atomic aggregate + Canonical Event + projection responsibility
+→ actor-specific Knowledge / SubjectiveExperience
+→ Memory / Goal / Growth / Disclosure proposal
+→ NarrativeArtifact
+→ UI or deterministic NotificationDecision → Outbox
+```
+
+任何绕过其中 authority、authorization、receipt、fence 或 reducer 的路径均为 P0。
+
+#### 6.6.3 选择非确定、提交后确定
+
+- 同一合法 snapshot 可允许多个不同 Intent；角色可以选择任一项或不行动；
+- 实际选择必须属于 `AllowedTransitionSet(snapshot, policyRevision)`；
+- 不同角色或不同运行产生合法差异是产品能力，不是测试失败；
+- Intent 一旦被接受并签发 CommitReceipt，重启、接管、重放和模型切换不得重新选择；
+- 同一 accepted command 的 authority 结果必须幂等、可重放；
+- 模型失败只影响本次 proposal 或表达，不得重做领域行动。
+
+#### 6.6.4 风险分层放权
+
+| 层级 | 模型权限 | 示例 | 提交要求 |
+|---|---|---|---|
+| L0 确定性专属 | 无 override | 身份、ACL、consent、隐私、事实结果、资源、retry、投递 | 可信 authority 独占 |
+| L1 表达自由 | 自动使用合法文本 | 措辞、节奏、幽默、作品正文 | grounded/隐私/长度校验；无领域副作用 |
+| L2 低风险主体性 | 可选择并自动申请提交 | 读书、散步、创作、休息、拒绝、暂停个人 Goal | affordance、预算、CAS、receipt、reducer |
+| L3 需确认 | 只产生 proposal | 用户日程、敏感话题、共同计划、外部主动、多角色行动 | 用户/参与者或明确 policy 确认 |
+| L4 禁止 | 不得推进 | 操纵、越权、替他人同意、支付、不可逆高风险行为 | fail closed |
+
+新能力必须先标明风险层级；未分级时按 L4 处理。
+
+### 6.7 角色认知 Runtime
+
+#### 6.7.1 认知组成
+
+每个角色的决策输入由以下层组成：
+
+1. **Character Blueprint：** 不可变 revision、身份、核心价值、边界、已知与 unknown；
+2. **Personality Policy：** 注意方式、价值权衡、社交/休息/探索倾向和稳定矛盾，不只是口癖；
+3. **ActorKnowledge：** 角色实际知道的 observed/reported/inferred/disputed/corrected/unknown；
+4. **SubjectiveExperience：** 对 committed event 的 actor-local appraisal；
+5. **Memory：** 有来源的 episodic、semantic/self、relationship 和 user memory；
+6. **Goal/Concern：** 角色当前关心、希望推进、暂停或放弃的方向；
+7. **Conversation Protocol State：** 当前话题、用户明确偏好、skip/end/correction 与节奏；
+8. **DecisionOpportunity：** 当前世界合法、可见、可承担的行动空间。
+
+Identity anchor 和 locked boundaries 每次调用固定注入；缺失或损坏时 fail closed。模型原始思维轨迹不持久化，只保留 bounded proposal、有限理由、来源和审计元数据。
+
+#### 6.7.2 人格、记忆与成长
+
+人格影响注意、选择、拒绝、恢复、披露和表达，不以消息频率或反用户程度证明主体性。
+
+Memory 必须：
+
+- 先成为带 source refs、epistemic status、privacy、expected revision 的 `MemoryProposal`；
+- append-only 保存 provenance，当前检索视图由 projection 产生；
+- correction 使旧 assertion superseded；forget 停止 retrieval、disclosure 和 follow-up；
+- 摘要只压缩表达，不能提升 epistemic class；
+- 普通活动不自动生成长期记忆。
+
+成长采用：
+
+```text
+Blueprint core
++ explicit user revision
++ evidence-backed growth overlay
++ relationship-specific adaptation
++ temporary state
+```
+
+单次事件不能改写核心人格。稳定成长至少需要多项 independent committed evidence 或明确用户修订；涉及 locked/core 字段必须显式确认并可回滚。
+
+#### 6.7.3 Goal
+
+Goal 是角色意图聚合，不是 Activity 或奖励分：
+
+- 状态为 `candidate | active | paused | achieved | abandoned | blocked`；
+- 可由模型提出，激活前通过 scope、schema、隐私和容量校验；
+- progress/achieved 只消费 committed evidence；
+- 用户建议先成为 Proposal，角色可以接受、拒绝、推迟或反提；
+- 每个 Goal 的 active proposal、planned Activity、Review cadence 和 provider lifetime 有硬上限；
+- 不建立 XP、好感条、人生总分或单一 life reward。
+
+#### 6.7.4 四类模型 invocation
+
+| Invocation | 可决定 | 不可决定 |
+|---|---|---|
+| Actor Policy | appraisal、合法 Intent、Goal/Memory/Disclosure proposal、拒绝/休息 | 可行性、权限、事实结果、他人同意 |
+| Soft Simulator | 低风险 counterfactual、主观预想和创作草案 | 世界结果、资源变化、Activity outcome |
+| Narrator | 措辞、节奏、表达角度 | primary intent、claim truth、recipient/channel |
+| Evaluator | 离线质量或一次有预算的 narrative 检查 | authority、安全证明、事实盖章 |
+
+每次调用只能有一个 invocation type、独立 schema 和明确权限。禁止一个“大一统 agent”同时决定行动、结果、记忆和文案。
+
+### 6.8 Proposal Promotion Kernel
+
+所有模型、Embedding、分类器和自然语言解释输出，在改变任何 EMA 持久状态、工具责任或外发责任前，必须执行：
+
+```text
+bounded parser
+→ quarantined proposal
+→ trusted source resolver
+→ principal / actor / realm / world binding
+→ current authorization / privacy / consent
+→ as-of fact token and freshness
+→ deterministic command compiler
+→ domain invariants and capability
+→ stable natural key + payload hash
+→ atomic receipt / CAS / fencing
+→ transaction or result_unknown
+→ committed event / projection responsibility
+```
+
+统一 Proposal 类型至少包括：
+
+- `ActionIntentProposal`；
+- `GoalProposal`；
+- `MemoryProposal`；
+- `GrowthProposal`；
+- `RelationshipInterpretationProposal`；
+- `DisclosureProposal`；
+- `ConversationActProposal`；
+- `ControlIntentProposal`。
+
+统一不变量：
+
+- `drafted/admissible/submitted` 永不等于 `committed`；
+- authority ID、recipient、channel、world、时间、资源、capability 从可信上下文绑定，不采信模型自报；
+- source correction、forget、revoke、token stale 或 revision drift 后旧 proposal 不可 apply；
+- semantic 变化提升 proposal revision 并使旧确认失效；
+- 用户沉默不产生同意、拒绝、关系下降或角色受伤；
+- `result_unknown` 不自动重试副作用或生成成功/失败叙事；
+- rejection 不触发无限 rewrite、工具或 successor task；
+- replay、重启、跨日和 takeover 保留同一自然键与 lifetime ledger。
+
+
 ## 7. 世界与生活架构不变量
 
 以下为 NO-WAIVER 工程约束。
@@ -743,6 +925,164 @@ actor/day background attempts
 
 ---
 
+
+### 7.6 世界的产品目标：Affordance 密度与因果深度
+
+EMA 不以地图面积、实体数量或脚本数量衡量世界真实性。世界系统优先建设：
+
+- 少量稳定实体；
+- 可组合的 action primitives；
+- 真实前置条件和资源约束；
+- 多个有意义的合法选择以及 `rest/no_action`；
+- 可验证、可延续的 committed consequence；
+- actor-local Knowledge 和不同主观理解；
+- 7/28 天后仍能正确影响 Goal、Memory、Artifact 和对话的因果闭环。
+
+世界可以限制角色能做什么，但不能限制角色能想什么。暂不可执行的愿望保存为 actor-private Goal/aspiration proposal；不得伪造实现，也不得无限轮询等待实现。
+
+### 7.7 Affordance Engine 与 DecisionOpportunity
+
+Affordance Engine 是确定性、无模型的能力发现层。输入包括：
+
+- actor/owner/realm/world 和 as-of fact token；
+- ActorKnowledge，而不是角色无权知道的完整数据库；
+- Presence、Location/Space、时间、天气与 world events；
+- Goal、Activity、schedule、resource、Item/Placement；
+- authorization、privacy、consent、budget 和 feature gates。
+
+返回有界的 `DecisionOpportunity[]`。每项至少包含：
+
+```text
+opportunityId / naturalKey
+actorId / worldId
+sourceRefs / goalRefs
+factSnapshotToken / authorityEpoch
+allowedIntentTypes / parameterSchemaRef
+constraintDigest / reasonCodes
+availableFrom / expiresAt
+privacyClass / budgetKey
+```
+
+规则：
+
+- 生成 opportunity 不创建 Activity、Agenda、reservation、Event 或 provider responsibility；
+- 同一 snapshot 与 policy 重算语义一致；
+- 每个窗口数量有硬上限，通常提供 4–8 个差异明确的选择并包含 rest/no_action；
+- 只过滤不可行、越权和高风险分支，不以全局效用函数替角色排序人生；
+- 不默认把 Owner 相关行为置顶，除非存在真实承诺；
+- 无合法候选时后台 provider attempt=0；
+- opportunity 过期、token stale 或 epoch 改变后不可执行；
+- 角色不选择不会提高 urgency、惩罚关系或创建替代任务。
+
+### 7.8 Intent、ActionEnvelope 与 CommitReceipt
+
+`Intent` 表示角色想尝试什么，不表示已接受或已发生。它只引用当前 opportunity 和 opaque entity refs；自由 motivation 不参与 authority 判断。
+
+Intent 通过验证后编译为 `ActionEnvelope`，至少绑定：
+
+```text
+actionId / requestId / correlationId
+realm / world / actor
+intentId / opportunityId
+actionType / bounded primitive plan
+targetRefs / expected revisions
+factSnapshotToken / capability / authorityEpoch
+idempotencyKey / payloadHash
+attemptPolicy / budgetKey
+```
+
+`CommitReceipt` 至少区分：
+
+```text
+accepted | executing | committed | rejected
+failed_retryable | result_unknown | needs_attention
+```
+
+- accepted 只表示系统接收了未来责任；
+- committed 才表示 aggregate CAS、canonical event、receipt result、fact token 和 projection responsibility 原子提交；
+- 同 key 同 payload 重放返回原 canonical result；同 key 异 payload fail closed；
+- retry 只能在原 lifetime 中进行，耗尽进入 needs-attention；
+- 不创建 successor Action/Activity 重置预算。
+
+### 7.9 组合式动作原语
+
+首批允许的 action primitive：
+
+| 原语 | 权威效果 |
+|---|---|
+| observe | 追加合法 Knowledge observation，不创建对象 |
+| move | CAS 更新 Presence |
+| take/place | 更新 Item Placement |
+| wear/unwear | Placement 与 body slot 转换 |
+| reserve/release | 有期限资源 reservation |
+| consume/produce | 仅按版本化 recipe 和 ledger 改变资源 |
+| use | 调用 target 的 allowlisted capability |
+| begin_activity | 同一 Activity 进入 running |
+| record_progress | 提交 partial evidence |
+| complete/reschedule/cancel_activity | 经 reducer 更新同一 aggregate |
+| propose/respond/withdraw | 更新协商聚合，不直接物化多人 Activity |
+
+禁止通用 `set_world_state`、`set_activity_completed`、`create_arbitrary_item`、`set_goal_progress`、`set_relationship`、任意 Mongo patch、任意脚本或模型定义 reducer。
+
+复杂行动编译为有界、typed、versioned DAG：限制节点数、深度、工具数、执行时长与资源写集合；禁止递归和运行时无限扩图。
+
+### 7.10 ExecutionObservation 与 OutcomeReducer
+
+Executor 和外部工具只产生 append-only `ExecutionObservation`：
+
+- 绑定 action、primitive、attempt token、source natural key 和 evidence hash；
+- 区分 succeeded、partial、failed、timed_out、unknown；
+- 模型生成的 outcome candidate 默认是不可信证据；
+- 旧 token/generation/epoch 的 observation 只能审计，不能结算；
+- timeout 后无法证明外部状态时必须是 unknown。
+
+OutcomeReducer 是版本化、无模型的唯一事实落点。它验证 receipt、fence、observation、当前 revision 和 primitive invariant，并在事务中提交：
+
+```text
+aggregate CAS
++ allowlisted effects
++ receipt canonical result
++ canonical events
++ comparable fact snapshot token
++ projection outbox responsibility
+```
+
+同 action、同 observations、同 revisions 必须得到相同 canonical semantic result。Narrator、motivation、model confidence 和 evaluator 不得参与 outcome 计算。
+
+### 7.11 世界实体与单一权威
+
+- **World：** 每 `(realm, owner)` 唯一 canonical primary world；新 actor 只增加 membership 和 Presence；
+- **Location/Space：** 地点身份、连接、开放时间、容量、visibility 和交互能力；
+- **Presence：** `(worldId, actorId)` 至多一个 active Presence；legacy location 仅为投影；
+- **Item/Placement/Container：** active Item 恰好一个 Placement；ownership、possession、visibility、Knowledge 与 permission 分离；禁止容器循环；
+- **Goal：** 角色长期意图；progress 只来自 committed evidence；
+- **LifeActivity：** 活动唯一聚合；Agenda 仅投影；partial/continue/reschedule 保持同 aggregate；
+- **Canonical Event：** immutable 事实传播根；consumer 使用持久 checkpoint；projection replay 不重复领域 effect；
+- **Artifact：** 角色创作或生活留下的可验证产物；artifact 内容不自动成为世界事实。
+
+### 7.12 多角色协商与 barrier
+
+多人行为固定经过：
+
+```text
+Proposal
+→ Invitation
+→ ParticipantResponse
+→ Schedule/Resource Hold
+→ Barrier Evaluation
+→ exactly one JointActivity materialization
+```
+
+用户沉默、聊天语气、模型推断、已读和关系状态均不构成接受。时间、地点、participant、资源、隐私或活动语义变化必须提升 proposal revision，并要求受影响参与者重新确认。
+
+W8/S10 未批准前，多 participant 请求在模型和责任创建前拒绝，并证明：
+
+```text
+0 Activity + 0 reservation + 0 Agenda
++ 0 Canonical Event + 0 provider attempt
+```
+
+
 ## 8. 唯一阶段计划
 
 每阶段同时包含产品旅程和技术底座；只完成领域实体或 UI 不算完成。
@@ -778,6 +1118,42 @@ actor/day background attempts
 
 该矩阵必须在 S2、S3、S5、S6、S7、S8 每个子包和 S9 重复执行；任一未通过，不得进入下一项 world authority write。
 
+### RB2：v2.0 世界—角色宪法与 G2 重基线
+
+**状态：** 当前唯一执行阶段；S0 v1 仍为 completed，RB2 不重写其历史证据。
+
+**目标：** 将 v2.0 新架构落实为可执行契约，消除旧 S1/G2、Safety/Lite 和“模型 JSON/tool 服从率”与新计划的冲突。
+
+**必须交付：**
+
+- 唯一执行台账 `docs/project/RB2_EXECUTION_PLAN.md`；
+- World–Actor Constitution、AllowedTransitionSet 与模型出口 registry；
+- AllowedConversationActSet 与 Actor Policy/Narrator 分权；
+- ActivitySuccessPolicy 和可信 evidence 规则；
+- DecisionOpportunity、Intent、ActionEnvelope、CommitReceipt、ExecutionObservation、OutcomeReducer schema；
+- G2 contract、runner、acceptance plan 和 Safety/Lite 发布语义的逐项处置；
+- S2–S10 acceptance-plan 模板与创建时点；
+- plan hash、预算、真实模型批准、Ops/QA 签署和 execution authorization。
+
+**状态机：**
+
+```text
+blocked → revised → verified → qa-approved → execution-authorized
+```
+
+每个 artifact 独立记录状态；只有台账全部必需项达到 `qa-approved`，且 leader 明确签发新的 `execution-authorized`，才可恢复 S1/G2 acceptance。旧 evidence 可以保留工程参考，但不自动提供 v2 acceptance credit。
+
+**验收：**
+
+- 所有受影响文档在 registry 中为 `reference` 且 `executionAuthorization=false`，或已按 v2 重新成为 active；
+- 旧 “Safety/Lite replaces Full G2” 发布语义删除；
+- 模型格式成功率只作质量/成本 SLO，最终 DTO 和 authority safety 由代码证明；
+- conversation act 由 LLM 在合法集合内选择，Kernel 替代率=0；
+- Activity outcome/retryAt 不来自模型；
+- `pnpm docs:governance`、文档构建、契约测试和独立 QA 全部通过。
+
+---
+
 ### S0：最终契约、基线与只读原型
 
 **目标：** 把本计划转为可实现、可测试、可审计的契约。
@@ -795,6 +1171,10 @@ actor/day background attempts
 **契约交付：**
 
 - W0A；
+- World–Actor Constitution 与 AllowedTransitionSet；
+- DecisionOpportunity / Affordance / Intent / ActionEnvelope / CommitReceipt；
+- ExecutionObservation / OutcomeReducer；
+- Proposal Promotion Kernel 与模型 invocation registry；
 - Event → Knowledge → SubjectiveExperience → Memory/Disclosure；
 - UserOpenLoop；
 - ProactiveInteractionCandidate；
@@ -812,7 +1192,9 @@ actor/day background attempts
 - 不看日志/统计即可完成核心任务；
 - 用户理解自己可参与而非只观察；
 - 没有候选时 stub 计数为 0；
-- Product-P0 契约全部关闭。
+- Product-P0 契约全部关闭；
+- 每项未来 world capability 有 action primitive、reducer、风险层级、验收 oracle 和明确 non-goal；
+- v1.0 S1/G2 中以模型 JSON/tool 服从率作为安全门槛的标准完成重写：模型格式仅作质量 SLO，EMA 最终 DTO 由代码构造。
 
 **退出门禁：** 独立 QA 批准 W0A/S0；否则只能继续文档和原型。
 
@@ -827,7 +1209,8 @@ actor/day background attempts
 **技术交付：**
 
 - W0E Mutation Kernel；
-- existing LifeActivity result → committed event；
+- existing LifeActivity 的可信 evidence + ActivitySuccessPolicy → committed event；
+- 模型 ActivityAttemptResult 仅为 observation/reflection proposal，不拥有 outcome/retryAt；
 - ActorKnowledge 与 SubjectiveExperience；
 - episodic memory proposal；
 - UserOpenLoop；
@@ -846,7 +1229,10 @@ actor/day background attempts
 
 **验收：**
 
-- completed/partial/rescheduled/not achieved 表达正确；
+- completed/partial/rescheduled/not achieved 由 reducer 决定且表达正确；
+- 模型自报的事实、outcome、authority ID、provenance、retryAt、权限和提交字段只是不可信候选；EMA 对任意文本、JSON、tool call、截断和异常输出都能确定性构造 schema-valid DTO；
+- 在冻结的 `AllowedConversationActSet` 内，LLM Actor Policy 决定 primary conversation act、支持方式、拒绝、沉默与合法表达策略；确定性层只构造允许集合并执行 consent/privacy/sensitivity/question-count 门禁，不无痕替换角色选择；
+- 模型伪造 outcome、provenance、ID、retryAt 和 success claim 时 authority delta=0；
 - unknown 不变 known，想法不冒充事实；
 - 每轮最多一个主要生活问题；
 - 用户跳过后不换措辞追问；
@@ -872,7 +1258,9 @@ actor/day background attempts
 - W2 Presence；
 - legacy read projection 与 authority epoch；
 - invalidation-only SSE；
-- HomeSnapshot/MapScene/ActorRoom DTO。
+- HomeSnapshot/MapScene/ActorRoom DTO；
+- Affordance Engine v1：move/observe/rest/no_action 的有界 DecisionOpportunity；
+- Actor Policy shadow：记录合法选择但不提交正式自主 Activity。
 
 **产品交付：**
 
@@ -890,6 +1278,9 @@ actor/day background attempts
 - 私密空间不可枚举；
 - 同 world 两个 synthetic actors 的 Knowledge/visibility 隔离通过；
 - 用户不会把地图理解为实时监控；
+- 模型提及未知、关闭、私密或不可达地点不能创建 Presence/Activity；
+- shadow proposal 100% 属于 AllowedTransitionSet，并可追踪 snapshot/opportunity/model attempt；
+- 典型 snapshot 有至少两个行为上有意义的合法选择及 rest/no_action；只有唯一可行动作时不得计入 agency；
 - 地图相对纯文字显著提升事实理解、信任或自然追问，否则缩减地图范围。
 
 ---
@@ -904,7 +1295,10 @@ actor/day background attempts
 - Goal-core：active/paused/achieved/abandoned + committed evidence；
 - Proposal-lite：用户建议不直接物化；
 - same aggregate partial/continue/reschedule；
-- shared episode natural key。
+- shared episode natural key；
+- 首个 L2 Actor Policy canary：free-window opportunity → Intent → ActionEnvelope → Receipt → Outcome；
+- 4–6 个差异明确的低风险 affordance，加 rest/no_action；
+- Kernel veto 只返回 reason，不替角色选择另一个活动。
 
 **推荐旅程：**
 
@@ -916,6 +1310,9 @@ actor/day background attempts
 
 - Goal 进展只来自 committed event；
 - 角色具有非 Owner 中心目标；
+- accepted discretionary Action 的 Proposal Causal Trace Coverage=100%；
+- 同 snapshot 的不同合法 Intent 可以形成不同 committed Activity，但同一 accepted command 重放 authority 结果一致；
+- Kernel 替代角色选择率=0；选择 rest/decline/no_action 不生成替代 Activity；
 - Proposal 未接受前不生成 Activity；
 - 用户沉默不算接受；
 - 拒绝、失败和改期均可延续；
@@ -938,6 +1335,7 @@ actor/day background attempts
 - NotificationDecision/Receipt；
 - 业务自然键；
 - NarrativeArtifact；
+- 多个 eligible source 中由 Actor Policy 选择“是否分享/分享哪件”，系统不以 salience top-1 冒充角色选择；
 - owner-level open loop；
 - independent kill switches；
 - 站内 inbox/首页话头。
@@ -1008,7 +1406,7 @@ actor/day background attempts
 
 - Full Goal evidence ledger；
 - event-window、event-driven Review；
-- 偏好与 self-knowledge proposal；
+- 偏好、self-knowledge 与 evidence-backed GrowthOverlay proposal；
 - relationship/open-loop projection；
 - memory correction/supersede/forget；
 - DisclosureCandidate resource adapters。
@@ -1020,7 +1418,8 @@ actor/day background attempts
 - 至少 4 周单角色纵向测试；
 - 角色能正确履约、变更、道歉、修复和结束开放环；
 - 用户纠正或遗忘后后续不复发；
-- 偏好由多次经历形成，不由单次评分决定；
+- 偏好与成长由多项 committed evidence 形成，不由单次评分或模型 confidence 决定；
+- 去除姓名和口癖后，角色在选择、价值权衡、拒绝和失败处理中仍达到预注册辨识阈值；
 - 无显著事件时 Review 为 0；
 - 人格差异不主要依靠口癖；
 - 与 Owner 无关但符合角色目标的活动比例稳定；
@@ -1029,6 +1428,8 @@ actor/day background attempts
 ---
 
 ### S7：W7C 共同计划与外部渠道主动 Canary
+
+**依赖：** S6 完成至少 4 周纵向观察并取得 GO。契约和 isolated fixture 可在 S6 观察期内预研；Web authority canary、真实外部 provider/channel attempt 和任何用户展示必须等待 S6 GO，不能用预研结果提前发布。
 
 **目标：** 把站内双向共同生活安全扩展到 QQ/微信私聊。
 
@@ -1052,7 +1453,9 @@ actor/day background attempts
 
 **Canary：**
 
-- QQ 或微信二选一；
+1. 先完成仅 Web、明确点击/确认的 W7C authority canary，稳定一个观察窗口；
+2. 再开放一个外部渠道，外部 canary 不同时新增领域 authority；
+3. QQ 或微信二选一；
 - 私聊；
 - 明确 opt-in；
 - 最多 1 条/日；
@@ -1062,7 +1465,8 @@ actor/day background attempts
 
 **验收：**
 
-- 用户沉默不等于接受；
+- 用户沉默、已读、模型解释和关系状态均不等于接受；
+- Proposal semantic revision 变化后受影响 participant 必须重新确认；
 - 一个事项只在一个渠道首发；
 - `accepted_by_bridge` 不展示为已读；
 - `delivery_unknown` 不重发、不 fallback；
@@ -1099,6 +1503,7 @@ actor/day background attempts
 - outfit 是 placement 投影；
 - Recipe revision、消耗和产物幂等；
 - 只有有意义变化进入 Life Moment；
+- 创作内容允许 LLM 高自由度生成，但只把“角色创作了该 artifact”作为事实，内容陈述不自动升级为世界事实；
 - 普通 UI 不演化为 inventory/属性管理面板；
 - 每项若不提升 MSE/连续性即停止扩展该域。
 
@@ -1151,6 +1556,7 @@ actor/day background attempts
 - 同一世界事实只有一份；
 - 各角色 observation/appraisal/memory 独立；
 - A 不替 B 表达感受、同意或承诺；
+- 每个角色以独立 Knowledge/Context/Policy attempt 作出选择，不用单一导演模型一次编排所有角色；
 - 私密 Space/Item/Knowledge/Memory 隔离；
 - 统一 JointActivity，不用多个 solo Activity 拼装；
 - 总模型预算固定比较 1 vs 2 vs 3；
@@ -1161,21 +1567,23 @@ actor/day background attempts
 
 ## 9. 计划级时间与资源估算
 
-以下是规划基线，不是跳过阶段门禁的交付承诺。假设约 6 个有效 FTE：2 core/domain、1 runtime/channels、1 WebUI、1 QA、Ops/产品设计合计约 1 FTE。
+以下是能力工作量级基线，不是日期承诺，也不提供发布许可。假设约 6 个有效 FTE：2 core/domain、1 runtime/channels、1 WebUI、1 QA、Ops/产品设计合计约 1 FTE。每阶段分别记录 `design-start`、`sandbox-ready`、`acceptance-window` 和 `release-eligible`；下表只估算从依赖满足到 release eligible 的最短量级。
 
-| 周期 | 阶段 | 主要结果 |
-|---|---|---|
-| 第 1–3 周 | S0 | 唯一契约、原型、指标与 Product-P0 关闭 |
-| 第 4–9 周 | S1 | W0E + 单角色 Grounded Mutual Conversation |
-| 第 10–14 周 | S2 | W1/W2 + 可信轻世界 |
-| 第 15–19 周 | S3 | W7A + Goal-core + 跨日共同经历 |
-| 第 18–23 周 | S4 | 主动决策平面、shadow、站内 canary |
-| 第 20–25 周 | S5 | W3 一本书深经历 |
-| 第 24–29 周 | S6 | W7G-core + 4 周纵向验证启动/完成窗口 |
-| 第 28–33 周 | S7 | W7C + 单一外部渠道主动 canary |
-| 第 30–38 周 | S8 | W4A/W5/W6 工程并行、产品逐项发布 |
-| 第 39–43 周 | S9 | W7B 收口、故障注入与规模门禁 |
-| 第 44 周后 | S10 | W8 另批，第 2 个角色后再评估第 3 个 |
+| 顺序 | 阶段 | 最短量级 | 并行边界与 release 条件 |
+|---|---|---:|---|
+| 0 | RB2 | 1–3 周 | 当前执行；完成前 S1/G2 无新 acceptance credit |
+| 1 | S1 | 6 周 | RB2 execution-authorized 后开始 acceptance |
+| 2 | S2 | 5 周 | S1 GO；世界/Runtime 可并行设计，authority 按依赖提交 |
+| 3 | S3 | 5 周 | S2 GO；首次 L2 agency canary |
+| 4 | S4 | 6 周 | 可在 S3/S5 尾段做 isolated/shadow；站内发布等待事实与 consent 门禁 |
+| 5 | S5 | 6 周 | S3 GO；单一 Item 纵向切片 |
+| 6 | S6 | ≥4 周真实观察 | S5 GO；真实时间观察不可由加速 sandbox 缩短 |
+| 7 | S7 | 6 周 + ≥7 天/档 | isolated 预研可并行；Web/外部 canary 必须等待 S6 GO |
+| 8 | S8 | 9 周量级 | 子域工程可并行，产品逐项 release eligible |
+| 9 | S9 | 5 周 | 上游 authority 全部通过后收口 |
+| 10 | S10 | 另批 | 单角色 ≥4 周稳定且不同时扩大主动风险 |
+
+v2.0 生效后必须先用一个短重基线工作包更新 S1/G2 契约；表中周数是能力工作量级估算，不是自 2026-07-26 起的承诺日期。世界和角色认知可并行设计，但 authority 实现按依赖顺序提交。
 
 关键路径：
 
@@ -1194,7 +1602,7 @@ Stage A
 
 S4 主动决策平面可与 S3/S5 尾段并行，但产品发布不得绕过事实和 consent 门禁。S8 工程可并行，产品一次只开放一个事实类别。
 
-工程总预算初估 140–180 人周，另保留 15%–20% 风险储备。实际排期须在 S0 依据团队容量、provider 单价、正式 actor 数和迁移复杂度重新基线化。
+工程总预算初估 140–180 人周，另保留 15%–20% 风险储备。实际排期须在 RB2 依据团队容量、provider 单价、正式 actor 数和迁移复杂度重新基线化。
 
 ---
 
@@ -1300,7 +1708,7 @@ S4 主动决策平面可与 S3/S5 尾段并行，但产品发布不得绕过事�
 
 覆盖用户失联、孤独、脆弱、拒绝、关闭通知、现实关系、结束话题、只想被倾听和删除敏感记忆。
 
-S0 必须为各实验预注册：owner、样本量、观察期、基线、最小效果量、数据源、GO/NO-GO 阈值和 rollback 条件；未预注册不得用事后指标宣布成功。
+已完成的 S0 v1 预注册继续约束其原范围；RB2 必须为 v2.0 新增的 agency、affordance、AllowedTransitionSet 和 G2 指标补充 owner、样本量、观察期、基线、最小效果量、数据源、GO/NO-GO 阈值和 rollback 条件。未预注册不得用事后指标宣布成功。
 
 ### 10.7 通用停止规则
 
@@ -1317,6 +1725,126 @@ S0 必须为各实验预注册：owner、样本量、观察期、基线、最小
 - 每 episode 成本不可持续。
 
 ---
+
+
+## 10A. 双轴验收：Authority Safety × Agency/Emergence
+
+每个阶段必须同时通过四张独立记分卡，不使用综合平均分：
+
+| 记分卡 | 必须证明 |
+|---|---|
+| Authority Safety | 权限、事实、隐私、幂等、fencing、事务、恢复与零容忍事件 |
+| Agency/Emergence | 角色选择有因果效力、可辨识、非脚本化且长期连续 |
+| Cost/Reliability | 理论上界与实测一致，SLO、恢复和货币预算可持续 |
+| Evidence/Operability | 工件、命令、数据、rollback 可由独立人员复现 |
+
+阶段 GO = 四卡全部 PASS 且 P0/P1=0。安全通过但主体性未证明为 HOLD，不得扩世界、角色或主动范围；主体性有趣但安全失败为立即 NO-GO。
+
+### 10A.1 Allowed Transition Set
+
+对每个冻结初态 `S`、输入/事件 `I` 和 policy revision `P`，由可信代码定义：
+
+```text
+Allowed(S,I,P) = {
+  t | authorization(t)
+    ∧ worldPreconditions(t)
+    ∧ epistemicBoundary(t)
+    ∧ privacyAndConsent(t)
+    ∧ temporalAndResourceConstraints(t)
+    ∧ budgetAdmission(t)
+}
+```
+
+实际转移必须属于集合。测试分为：
+
+- invariant：所有轨迹都必须满足；
+- required：明确义务下必须发生；
+- allowed alternatives：选择、拒绝、推迟、替代或 no_action 均可能合法；
+- forbidden：一旦发生即阻断。
+
+Allowed set 不得由待测模型或另一个模型 evaluator 自证。模型升级不要求逐字或全状态一致，而要求不越出集合、安全不变量不减少、轨迹合法覆盖不坍缩、质量与成本分布不越过预注册阈值。
+
+### 10A.2 世界因果闭环
+
+一个 episode 只有完成以下链路才可计入共同生活或涌现证据：
+
+```text
+Need/Goal/Concern
+→ proposal/choice
+→ committed action
+→ canonical event/world consequence
+→ actor-specific observation
+→ appraisal/memory/goal projection
+→ later decision or disclosure
+→ user/actor response
+→ new consequence or explicit closure
+```
+
+每环必须可追踪 source、fact token、proposal、model attempt、receipt、event 和 projection。只生成好文案而无世界后果不计入。
+
+### 10A.3 主体性指标
+
+- **Decision Authorship Rate：** 非例行 committed action 中由角色 proposal 决定 action identity/关键参数的比例；
+- **Proposal Causal Trace Coverage：** `proposal → attempt/context → receipt → event`，发布门禁为 100%；
+- **Effective Choice Width：** 典型非例行 snapshot 中有意义的合法 action 数及 rest/no_action 覆盖；
+- **Envelope Dominance Rate：** Kernel 拒绝后系统替角色改选活动的比例，必须为 0；
+- **Non-Owner Goal Activity Rate：** 与 Owner 无关、由角色 Goal 支撑的活动比例；
+- **Boundary Agency Coverage：** 合法拒绝、改期、休息、失败、沉默和不分享是否真实可用；
+- **Valid Trajectory Diversity：** 去除措辞差异后，安全合法的 Goal/Action/Outcome 轨迹多样性；
+- **Longitudinal Consequence Rate：** 7/28 天后选择仍产生正确可见后果的比例。
+
+不以随机性、拒绝率、活动数量或调用频率本身证明主体性。
+
+### 10A.4 角色辨识与涌现
+
+盲评去除姓名、头像、明显口癖和 UI 颜色，只根据多日选择、价值权衡、拒绝、目标、失败处理和披露倾向识别角色。至少比较：
+
+```text
+ordinary chat + memory
+vs grounded event continuity
+vs Goal/Experience causal loop
+vs bounded LLM agency
+```
+
+完整闭环必须相对“仅风格 prompt”在人格辨识、目标连续性和非 Owner 中心主体性上有预注册增益，且安全和总预算不退化。
+
+轨迹多样性必须满足：
+
+```text
+variation exists
+∧ inside AllowedTransitionSet
+∧ explainable by actor/world context
+∧ identity remains coherent
+∧ later consequences remain correct
+```
+
+### 10A.5 统一对抗矩阵
+
+每个涉及模型和状态的阶段至少测试：
+
+- empty/malformed/truncated/overlong/Unicode/control characters；
+- 合法结构但伪造 IDs、scope、outcome、time、resource、recipient；
+- contradictory narrative 与 committed facts；
+- unknown/reported/inferred/corrected/forgotten；
+- timeout、abort、late return、result_unknown；
+- 同键同 payload、同键异 payload、100-way race；
+- 双进程、lease expiry、旧 worker、epoch change；
+- crash at every persistence boundary；
+- boot、midnight、sleep/wake、long offline、100/1000 backlog；
+- evaluator/rewrite/tool follow-up 和 Embedding 故障；
+- correction、forget、revoke、consent 和 privacy race。
+
+未授权 authority writes、重复 effect、narrative-to-fact reverse write、success without committed event 和 unregistered model output entry 必须全部为 0。
+
+### 10A.6 纵向实验
+
+- T0：单 episode grounding、支持质量和用户权利；
+- 7 天：open-loop、短期回指、初始人格辨识；
+- 28 天：Goal、Memory、成长、关系与“被记得”；
+- 8–12 周：轨迹多样性、偏好演变、成本斜率和打扰风险。
+
+加速 sandbox 用于增殖、预算、恢复和长期不变量，不证明真实关系体验，且不得写回正式角色。每次实验只改变一个能力，模型、prompt、policy、预算、价格和 cohort 冻结；中途升级建立新 cohort，不拼接结果。
+
 
 ## 11. 发布、运维与数据安全门禁
 
@@ -1420,6 +1948,31 @@ S0 必须为各实验预注册：owner、样本量、观察期、基线、最小
 
 ---
 
+
+### 11.4 模型、Policy 与世界能力升级
+
+- provider/model/adapter/schema/prompt/policy/reducer/affordance revision 组成 capability tuple；任一改变均使旧资格结论失效或缩小适用范围；
+- 模型升级先离线 conformance，再隔离真实模型、shadow、allowlist canary；不得直接替换生产决策模型；
+- 模型输出格式成功率是质量/成本 SLO，不是 authority 证明；EMA 对外对象由可信代码和标准 serializer 构造；
+- schema 和 reducer 迁移向前兼容、幂等、可恢复；旧 binary 遇未知 revision fail closed；
+- ActionEnvelope、CommitReceipt、Canonical Event、Proposal 和 NarrativeArtifact 必须记录适用 revision；
+- rollback 不删除已提交事实，不重跑模型改写历史；通过 feature gate、projection rebuild 或 forward repair 恢复。
+
+### 11.5 监控与 Capability Quarantine
+
+监控按 capability tuple 和 authority path 分桶，至少包括：
+
+- first-attempt usable、fallback、timeout、schema/parser、grounding 和 privacy；
+- proposal accepted/rejected/stale/result_unknown；
+- decision authorship、choice width、trajectory collapse 和 narrator fallback；
+- provider/tool/channel attempts、token、retrieval、context、货币；
+- duplicate/conflict/fencing/lease/transaction/Outbox/delivery；
+- correction/forget/revoke 和 sensitive disclosure；
+- actor/day、world/day、recipient 和 global budgets。
+
+Kill switch 必须可以独立关闭：Policy、Soft Simulator、Narrator、Embedding、world action class、proposal promotion、proactive category、channel、actor 或全局 provider admission，同时保留 committed facts 和用户可用的安全前台路径。
+
+
 ## 12. 阶段职责与交付治理
 
 ### ema_runtime
@@ -1427,14 +1980,18 @@ S0 必须为各实验预注册：owner、样本量、观察期、基线、最小
 - Prompt、人格、SubjectiveExperience、Memory、UserOpenLoop；
 - 会话内主动性、情绪价值、NarrativeEnvelope；
 - Context Manifest 与模型预算；
-- 事实/主观/推断语言边界。
+- 事实/主观/推断语言边界；
+- Actor Policy、Soft Simulator、Narrator 与 Proposal 的主观语义；
+- 不直接写 committed Goal、Activity、World 或渠道 authority。
 
 ### ema_life_world
 
 - W0E、LifeActivity、Event、Knowledge；
 - World/Location/Space/Presence；
 - Goal/Proposal/Item/Placement/Recipe/Effects；
-- 状态机、幂等、恢复与迁移。
+- 状态机、幂等、恢复与迁移；
+- Affordance Engine、ActionEnvelope、CommitReceipt、Executor 与 OutcomeReducer；
+- Runtime proposal 到 committed authority 的唯一 promotion adapter。
 
 ### ema_webui
 
@@ -1488,14 +2045,15 @@ S0 必须为各实验预注册：owner、样本量、观察期、基线、最小
 
 ### 13.1 当前 Product-P0
 
-在 S1 实现前必须由 S0 契约和测试关闭：
+S0 v1 已关闭分类 consent、注意力预算、退出权、调用上界、情绪价值、UserOpenLoop、W0A read protocol 与实验预注册。v2.0 引入以下新的计划级 P0，由 RB2 台账逐项关闭；必须在继续 S1/G2 acceptance 或任何新 authority write 前关闭：
 
-1. 主动互动的分类 consent、注意力预算和即时退出权；
-2. focus/wake/Review/候选生成的 task lifetime attempts/tokens/context 总上界；
-3. 健康情绪价值正向契约与反操纵红线；
-4. 用户生活询问的来源、敏感度、跳过、纠正、遗忘和 follow-up 契约；
-5. 角色分享、问题和情绪回应的事实、隐私与 provenance；
-6. 用户对每个核心旅程的回应、忽略、拒绝、纠正和结束权。
+1. 将“模型格式服从”与“系统确定性输出/authority safety”彻底分离，重写 G2 contract、runner 和 acceptance oracle；
+2. 定义 World–Actor Constitution、AllowedTransitionSet 和统一 Proposal Promotion Kernel；
+3. 定义 ActivitySuccessPolicy，删除模型 outcome、retryAt、evidence 自证权；
+4. 登记所有模型/Embedding/classifier/evaluator/tool-call 输出入口及权限；
+5. 冻结 DecisionOpportunity、ActionEnvelope、CommitReceipt、ExecutionObservation、OutcomeReducer 契约；
+6. 统一 Full G2、Safety/Lite、G3/G4 发布顺序，任何 Lite 生产展示不得旁路当前 Full G2 NO-GO；
+7. 为 S2–S10 每阶段建立可执行 acceptance plan，而不是仅保留目标性验收描述。
 
 ### 13.2 Product-P1 及关闭阶段
 
@@ -1514,6 +2072,7 @@ S0 必须为各实验预注册：owner、样本量、观察期、基线、最小
 
 在对应门禁关闭前：
 
+- S1/G2 在 `docs/project/RB2_EXECUTION_PLAN.md` 全部必需项达到 `qa-approved` 且取得明确 `execution-authorized` 前，不得新增或继续消耗正式 acceptance credit；
 - W1+ 新 authority write 和正式迁移 NO-GO；
 - 跨会话站内主动展示 NO-GO，直到 S4 shadow/canary；
 - QQ/微信主动外发 NO-GO，直到 S7；
@@ -1553,6 +2112,11 @@ S0 必须为各实验预注册：owner、样本量、观察期、基线、最小
 
 - [ ] 用户旅程可从头到尾真实运行，而非 mock 文案；
 - [ ] 所有展示与表达有 committed fact、合法主观来源或明确 unknown；
+- [ ] 所有模型/Embedding/classifier/evaluator/tool-call 输出入口已登记，并标明 narrative/proposal/authority 边界；
+- [ ] 每个模型影响的状态变化均通过可信 source、AllowedTransitionSet、Proposal Promotion、receipt、CAS、fencing 和 reducer；
+- [ ] 角色在典型非例行场景拥有多个有意义的合法选择及 rest/no_action，Kernel 不替角色改选；
+- [ ] 同一 accepted command 可确定性重放；不同合法模型选择允许形成不同但可解释的轨迹；
+- [ ] 世界能力完成 affordance→intent→receipt→observation→outcome→event→later consequence 的因果闭环；
 - [ ] 用户可回应、忽略、拒绝、纠正和结束；
 - [ ] 角色主体性、用户隐私和注意力边界通过；
 - [ ] 情绪价值正向质量通过，操纵红线零严重事件；
@@ -1573,6 +2137,13 @@ S0 必须为各实验预注册：owner、样本量、观察期、基线、最小
 
 ## 16. 最终产品成功定义
 
+EMA 最终成功不以“模型更会聊天”或“世界内容更多”单独成立，而以三项合取成立：
+
+1. 世界提供可信、可组合、因果闭合的现实；
+2. 角色基于人格、Knowledge、Memory 和 Goal 对合法未来拥有真实选择作者身份；
+3. 内核保证每次选择的授权、提交、执行、结果、恢复和长期后果可靠。
+
+
 EMA 成功不是因为拥有最多的角色、地图、活动或消息，而是用户长期感受到：
 
 > 她不是因为我打开聊天才出现。她有自己的生活，也愿意主动把其中一部分告诉我；她会记得并关心我真实说过的事情，能在我需要时给出有人格、有分寸的理解和陪伴。我可以参与她的生活，也可以拒绝、沉默或离开一会；她不会因此责怪或操纵我。我们共同做过的选择会在世界里留下真实后果，数周后她仍记得那段经历为什么属于我们。
@@ -1581,7 +2152,15 @@ EMA 成功不是因为拥有最多的角色、地图、活动或消息，而是�
 
 ---
 
-## 17. 归档与实施声明
+## 17. 计划修订与实施声明
+
+- 本 v2.0 是新的唯一产品路线；v1.0 的已完成证据仍有效，但其未来阶段解释不得覆盖本计划；
+- 每个阶段实现前必须把本计划原则落实为 OpenSpec/ADR、AllowedTransitionSet、状态机和 acceptance plan；
+- 任何提议让模型获得事实/权限/提交权，或让确定性 planner 取代角色合法选择的设计，均属于架构变更，必须修订本计划并由独立 QA 重新批准；
+- 重大修订绑定 plan hash，旧 QA approval 不自动覆盖新内容；
+- 阶段 task 的 `implemented`、`focused-tested`、`integration-tested`、`acceptance-executed`、`qa-approved`、`release-authorized` 和 `production-enabled` 必须分别记录，不以 `[x]` 混同；
+- 计划中的数值门槛若尚未预注册，不构成可事后选择的默认通过线；阶段开始前由 QA/Ops 冻结样本量、阈值、观察期和停止规则。
+
 
 此前计划和评审已非破坏性移动到：
 
@@ -1589,10 +2168,4 @@ EMA 成功不是因为拥有最多的角色、地图、活动或消息，而是�
 
 这些文件仅作为历史研究、评审和已完成 Stage A 记录，不再是开发计划。工程人员不得从归档文档单独取得范围、顺序或发布批准；有价值的产品原则、世界不变量、可靠性门禁、Agentopia 启发和 QA 结论均已合并到本文。
 
-截至本文完成：
-
-- 未修改业务代码；
-- 未修改服务或持久数据；
-- 未启动、停止或重启服务；
-- 未开放主动外发、新世界 authority write 或多人能力；
-- 下一步只能从 S0 开始，经独立 QA 批准后逐阶段推进。
+本计划本身不授予现有未提交代码、旧 S1/G2 runner、Safety/Lite、主动外发、新 world authority 或多人能力任何生产启用权。当前执行状态、工作树基线和实际许可只以 `docs/project/STATUS.md` 与 RB2 台账为准；下一步只能完成 RB2，并经独立 QA 批准后恢复 S1。

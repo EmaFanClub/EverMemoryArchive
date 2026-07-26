@@ -1,17 +1,22 @@
 # EMA 项目状态
 
-- **更新时间：** 2026-07-25
+- **更新时间：** 2026-07-26
 - **项目主管：** `ema_leader`
-- **唯一权威计划：** `EMA_PRODUCT_DEVELOPMENT_PLAN.md`（仓库根目录）
-- **当前阶段：** S0 — 已完成
-- **当前裁决：** S0 / W0A / G0 独立 QA GO；S1 尚未启动，S1 authority write 继续 NO-GO
+- **唯一权威计划：** `EMA_PRODUCT_DEVELOPMENT_PLAN.md` v2.0（仓库根目录；2026-07-26 生效）
+- **当前阶段：** RB2 已完成；S1 isolated zero-paid engineering 已获准，Full G2 继续 NO-GO
+- **当前裁决：** RB2 经独立 QA GO（P0=0、P1=0、P2=0），已签发仅限 S1 物理隔离、zero-paid、无 production authority/data/outbound 的执行授权。RB2-11 paid cap=0；Full G2、Safety/Lite paid execution、真实用户展示和 production authority write 继续 NO-GO。
 
-> 执行台账：[`S0_EXECUTION_PLAN.md`](./S0_EXECUTION_PLAN.md)
+> 当前执行台账：[`RB2_EXECUTION_PLAN.md`](./RB2_EXECUTION_PLAN.md)
+
+> 历史 S0 台账：[`S0_EXECUTION_PLAN.md`](./S0_EXECUTION_PLAN.md)
 
 > 本页是执行摘要，不覆盖最终计划中的范围、门禁和完成定义。
 
 ## 当前允许
 
+- S1 物理隔离、无 provider/付费、无 production data/authority/outbound 的工程实现与测试；
+
+- RB2 台账内的 ADR、OpenSpec、schema、fixture 和无 provider 契约测试；
 - ADR、OpenSpec、schema 和测试设计；
 - 首页/聊天/轻世界/主动设置的只读原型；
 - 物理隔离 stub sandbox；
@@ -20,6 +25,7 @@
 
 ## 当前禁止
 
+- 新 paid G2 attempts 与任何 G2/Safety-Lite 真实用户展示；
 - S1+ 新 authority write；
 - 正式数据库迁移；
 - 跨会话站内主动展示和 QQ/微信主动外发；
@@ -29,17 +35,28 @@
 
 ## S0 完成证据
 
-| 工作包 | 状态 | 权威证据 |
-|---|---|---|
-| 分类 consent、注意力预算、退出权 | PASS | `docs/contracts/s0/channel-consent-contract.md` + default-deny prototype tests |
-| task lifetime 多维上界 | PASS | `docs/operations/s0-capacity-and-baseline.md` + isolated verifier |
-| 健康情绪价值与反操纵 | PASS | `docs/quality/s0-emotional-value-rubric.md` + 11 fixtures |
-| UserOpenLoop 与 provenance | PASS | `docs/contracts/s0/runtime-experience-contract.md` |
-| W0A read protocol | PASS | `docs/contracts/s0/w0a-read-contract.md` + 13 contract tests |
-| 实验预注册 | PASS | `docs/quality/s0-experiment-registry.md` |
-| 最终独立 QA | **GO** | `docs/quality/s0-final-qa-report.md`（P0=0、P1=0、P2=1） |
+| 工作包                           | 状态   | 权威证据                                                                       |
+| -------------------------------- | ------ | ------------------------------------------------------------------------------ |
+| 分类 consent、注意力预算、退出权 | PASS   | `docs/contracts/s0/channel-consent-contract.md` + default-deny prototype tests |
+| task lifetime 多维上界           | PASS   | `docs/operations/s0-capacity-and-baseline.md` + isolated verifier              |
+| 健康情绪价值与反操纵             | PASS   | `docs/quality/s0-emotional-value-rubric.md` + 11 fixtures                      |
+| UserOpenLoop 与 provenance       | PASS   | `docs/contracts/s0/runtime-experience-contract.md`                             |
+| W0A read protocol                | PASS   | `docs/contracts/s0/w0a-read-contract.md` + 13 contract tests                   |
+| 实验预注册                       | PASS   | `docs/quality/s0-experiment-registry.md`                                       |
+| 最终独立 QA                      | **GO** | `docs/quality/s0-final-qa-report.md`（P0=0、P1=0、P2=1）                       |
+
+## RB2 完成证据
+
+- World–Actor Constitution、Decision/Action/Receipt/Observation/Reducer 与 ActivitySuccessPolicy 已冻结并通过 executable adversarial matrix。
+- 模型出口 registry 已接入统一 Mongo 跨进程原子 natural-key lifetime attempts/tokens gate；AST source oracle 无未登记出口和旁路。
+- Full G2 trusted-context DTO 与 arbitrary-bytes fallback 已重基线；Safety/Lite v2 frozen-disabled，默认 UI/API/Server composition 不可达。
+- S2–S10 acceptance template reference verifier 105/105 PASS，明确 `acceptanceClaim=false`。
+- 最终独立 QA：GO；RB2-01..12 全批准，P0/P1/P2=0。
 
 ## 最近裁决
+
+- 2026-07-26：产品开发计划升级为 v2.0。模型拥有受约束的选择作者身份，不拥有事实、权限或提交权；确定性系统守边界但不得替角色选择。后续优先建设高 affordance 密度、可组合且因果闭合的世界纵向切片，并同步建设人格/Knowledge/Memory/Goal/Growth 和 Actor Policy。
+- 2026-07-26：v1 S0 已完成证据继续有效；v1 对未来阶段的授权解释被 v2.0 取代。S1/G2 进入契约与验收重基线，Full G2 与 Safety/Lite 均不自动取得发布许可。
 
 - 2026-07-25：S0/W0A/G0 经独立 QA 最终批准，Product-P0 remaining=0；批准边界仅为契约、只读原型与 isolated stub。
 
@@ -48,7 +65,7 @@
 
 ## 下一次强制复核
 
-- S1 启动前必须另建阶段执行台账并取得实施许可；
+- S1 已有台账可在本次有界授权内推进 isolated zero-paid engineering；扩权必须重新审批；
 - S1 任何 authority write 前先完成 W0E OpenSpec、迁移/容量/rollout/rollback 工件；
 - 生产持久跨进程 ledger、真实 consent authority、正式 W0A route 与 SSE 均须按 S1 门禁重新验收；
 - 既有 WebUI sticker test typecheck 5 个错误作为 P2 技术债单独处理。

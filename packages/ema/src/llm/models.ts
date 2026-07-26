@@ -120,6 +120,7 @@ export const LLM_MODEL_DEFINITIONS = [
       ],
       tools: true,
       images: true,
+      namedToolChoice: "agenthub_gpt_responses_allowed_tools",
     },
     requestDefaults: {
       thinkingLevel: ThinkingLevel.MEDIUM,
@@ -142,6 +143,7 @@ export const LLM_MODEL_DEFINITIONS = [
       ],
       tools: true,
       images: true,
+      namedToolChoice: "agenthub_gpt_responses_allowed_tools",
     },
     requestDefaults: {
       thinkingLevel: ThinkingLevel.MEDIUM,
@@ -164,6 +166,7 @@ export const LLM_MODEL_DEFINITIONS = [
       ],
       tools: true,
       images: true,
+      namedToolChoice: "agenthub_gpt_responses_allowed_tools",
     },
     requestDefaults: {
       thinkingLevel: ThinkingLevel.MEDIUM,
@@ -186,6 +189,7 @@ export const LLM_MODEL_DEFINITIONS = [
       ],
       tools: true,
       images: true,
+      namedToolChoice: "agenthub_gpt_responses_allowed_tools",
     },
     requestDefaults: {
       thinkingLevel: ThinkingLevel.MEDIUM,

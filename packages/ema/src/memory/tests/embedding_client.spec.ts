@@ -109,7 +109,14 @@ describe("EmbeddingClient", () => {
     });
 
     await expect(
-      client.createEmbedding(undefined, " memory "),
+      client.createEmbedding(undefined, " memory ", {
+        exitId: "ema.memory.index.embedding",
+        kind: "embedding",
+        naturalKey: "test:memory",
+        stage: "production",
+        stageApproval:
+          "ema-stage-approval:production:ema.memory.index.embedding",
+      }),
     ).resolves.toEqual([0.1, 0.2]);
 
     expect(autoLLMClient).toHaveBeenCalledWith({
@@ -144,7 +151,14 @@ describe("EmbeddingClient", () => {
     });
 
     await expect(
-      client.createEmbedding(undefined, "memory"),
+      client.createEmbedding(undefined, "memory", {
+        exitId: "ema.memory.index.embedding",
+        kind: "embedding",
+        naturalKey: "test:memory",
+        stage: "production",
+        stageApproval:
+          "ema-stage-approval:production:ema.memory.index.embedding",
+      }),
     ).rejects.toMatchObject({
       code: "MODEL_EXECUTION_PAUSED",
       retryable: false,
@@ -169,7 +183,13 @@ describe("EmbeddingClient", () => {
       apiKey: "gemini-key",
     });
 
-    await client.createEmbedding(768, "memory");
+    await client.createEmbedding(768, "memory", {
+      exitId: "ema.memory.index.embedding",
+      kind: "embedding",
+      naturalKey: "test:memory",
+      stage: "production",
+      stageApproval: "ema-stage-approval:production:ema.memory.index.embedding",
+    });
 
     expect(streamingResponse).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -188,9 +208,16 @@ describe("EmbeddingClient", () => {
       apiKey: "gemini-key",
     });
 
-    await expect(client.createEmbedding(undefined, "  ")).resolves.toBe(
-      undefined,
-    );
+    await expect(
+      client.createEmbedding(undefined, "  ", {
+        exitId: "ema.memory.index.embedding",
+        kind: "embedding",
+        naturalKey: "test:memory",
+        stage: "production",
+        stageApproval:
+          "ema-stage-approval:production:ema.memory.index.embedding",
+      }),
+    ).resolves.toBe(undefined);
 
     expect(streamingResponse).not.toHaveBeenCalled();
   });

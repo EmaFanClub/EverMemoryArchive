@@ -8,6 +8,8 @@ import {
   type ModelExecutionConfig,
   type ModelExecutionPolicy,
   type ModelExecutionSnapshot,
+  type ModelExecutionTokenReservation,
+  type ModelExecutionUsage,
 } from "../../llm/execution_guard";
 
 const GLOBAL_CONFIG_ID = "global";
@@ -148,6 +150,7 @@ export class MongoGlobalConfigDB implements GlobalConfigDB {
   async tryAcquireModelExecution(
     attemptId: string,
     _now: number,
+    reservation?: ModelExecutionTokenReservation,
   ): Promise<boolean> {
     const serverNow: Document = { $toLong: "$$NOW" };
     const filter: Document = {
@@ -189,6 +192,86 @@ export class MongoGlobalConfigDB implements GlobalConfigDB {
               "$policy.maxAttemptsPerWindow",
             ],
           },
+          {
+            $eq: [
+              {
+                $size: {
+                  $filter: {
+                    input: { $ifNull: ["$state.attempts", []] },
+                    as: "a",
+                    cond: { $eq: ["$$a.attemptId", attemptId] },
+                  },
+                },
+              },
+              0,
+            ],
+          },
+          ...(reservation
+            ? [
+                {
+                  $eq: [
+                    {
+                      $size: {
+                        $filter: {
+                          input: { $ifNull: ["$state.attempts", []] },
+                          as: "a",
+                          cond: {
+                            $and: [
+                              {
+                                $eq: [
+                                  "$$a.admission.exitId",
+                                  reservation.exitId,
+                                ],
+                              },
+                              {
+                                $eq: [
+                                  "$$a.admission.naturalKey",
+                                  reservation.naturalKey,
+                                ],
+                              },
+                              { $ne: ["$$a.admission.kind", reservation.kind] },
+                            ],
+                          },
+                        },
+                      },
+                    },
+                    0,
+                  ],
+                },
+                {
+                  $lt: [
+                    {
+                      $size: {
+                        $filter: {
+                          input: { $ifNull: ["$state.attempts", []] },
+                          as: "a",
+                          cond: {
+                            $and: [
+                              {
+                                $eq: [
+                                  "$$a.admission.exitId",
+                                  reservation.exitId,
+                                ],
+                              },
+                              {
+                                $eq: [
+                                  "$$a.admission.naturalKey",
+                                  reservation.naturalKey,
+                                ],
+                              },
+                              { $eq: ["$$a.admission.kind", reservation.kind] },
+                            ],
+                          },
+                        },
+                      },
+                    },
+                    reservation.maximumAttempts,
+                  ],
+                },
+                lifetimeTokenCapacity(reservation, "input"),
+                lifetimeTokenCapacity(reservation, "output"),
+              ]
+            : []),
         ],
       },
     };
@@ -214,19 +297,14 @@ export class MongoGlobalConfigDB implements GlobalConfigDB {
           },
           "state.attempts": {
             $concatArrays: [
-              {
-                $filter: {
-                  input: { $ifNull: ["$state.attempts", []] },
-                  as: "a",
-                  cond: {
-                    $gt: [
-                      "$$a.at",
-                      { $subtract: [serverNow, "$policy.windowMs"] },
-                    ],
-                  },
+              { $ifNull: ["$state.attempts", []] },
+              [
+                {
+                  attemptId,
+                  at: serverNow,
+                  ...(reservation ? { admission: reservation } : {}),
                 },
-              },
-              [{ attemptId, at: serverNow }],
+              ],
             ],
           },
           "state.circuitOpenedAt": "$$REMOVE",
@@ -292,6 +370,7 @@ export class MongoGlobalConfigDB implements GlobalConfigDB {
     attemptId: string,
     ok: boolean,
     _now: number,
+    usage?: ModelExecutionUsage,
   ): Promise<void> {
     const serverNow: Document = { $toLong: "$$NOW" };
     // The attemptId predicate makes settlement exactly-once. Every circuit field is
@@ -318,7 +397,16 @@ export class MongoGlobalConfigDB implements GlobalConfigDB {
                 in: {
                   $cond: [
                     { $eq: ["$$a.attemptId", attemptId] },
-                    { $mergeObjects: ["$$a", { ok, settledAt: serverNow }] },
+                    {
+                      $mergeObjects: [
+                        "$$a",
+                        {
+                          ok,
+                          settledAt: serverNow,
+                          ...(usage ? { usage: sanitizeUsage(usage) } : {}),
+                        },
+                      ],
+                    },
                     "$$a",
                   ],
                 },
@@ -444,4 +532,70 @@ export class MongoGlobalConfigDB implements GlobalConfigDB {
   private admission() {
     return this.mongo.getDb().collection<any>(this.$admissionCn);
   }
+}
+
+function sanitizeUsage(usage: ModelExecutionUsage): ModelExecutionUsage {
+  const token = (value: number | undefined) =>
+    value === undefined ? undefined : Math.max(0, Math.floor(value));
+  return {
+    ...(token(usage.inputTokens) === undefined
+      ? {}
+      : { inputTokens: token(usage.inputTokens) }),
+    ...(token(usage.outputTokens) === undefined
+      ? {}
+      : { outputTokens: token(usage.outputTokens) }),
+  };
+}
+function lifetimeTokenCapacity(
+  reservation: ModelExecutionTokenReservation,
+  direction: "input" | "output",
+): Document {
+  const usage = direction === "input" ? "inputTokens" : "outputTokens";
+  const reserved =
+    direction === "input" ? "reservedInputTokens" : "reservedOutputTokens";
+  const maximum =
+    direction === "input"
+      ? reservation.maximumInputTokens
+      : reservation.maximumOutputTokens;
+  return {
+    $lte: [
+      {
+        $add: [
+          {
+            $sum: {
+              $map: {
+                input: {
+                  $filter: {
+                    input: { $ifNull: ["$state.attempts", []] },
+                    as: "a",
+                    cond: {
+                      $and: [
+                        { $eq: ["$$a.admission.exitId", reservation.exitId] },
+                        {
+                          $eq: [
+                            "$$a.admission.naturalKey",
+                            reservation.naturalKey,
+                          ],
+                        },
+                        { $eq: ["$$a.admission.kind", reservation.kind] },
+                      ],
+                    },
+                  },
+                },
+                as: "a",
+                in: {
+                  $ifNull: [
+                    `$$a.usage.${usage}`,
+                    { $ifNull: [`$$a.admission.${reserved}`, 0] },
+                  ],
+                },
+              },
+            },
+          },
+          reservation[reserved],
+        ],
+      },
+      maximum,
+    ],
+  };
 }

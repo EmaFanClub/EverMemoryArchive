@@ -1,3 +1,5 @@
+import { getEncoding } from "js-tiktoken";
+
 import type {
   PromptCaching as AgentHubPromptCaching,
   ThinkingLevel as AgentHubThinkingLevel,
@@ -6,6 +8,11 @@ import type {
 import type { Message, ModelMessage, ToolDefinition } from "./schema";
 import { ModelExecutionGuard } from "./execution_guard";
 import { RetryConfig, wrapWithRetry } from "./retry";
+import {
+  modelExecutionReservation,
+  resolveModelProviderAdmission,
+  type ModelCallsiteAdmission,
+} from "../rb2/model-exit-registry/registry";
 
 export type ThinkingLevel = AgentHubThinkingLevel;
 export const ThinkingLevel = {
@@ -53,6 +60,8 @@ export interface LLMModelCapabilities {
   tools: boolean;
   /** Whether image content can be sent as model input. */
   images: boolean;
+  /** Named-tool forcing mode proven by the concrete provider adapter. */
+  namedToolChoice?: "agenthub_gpt_responses_allowed_tools";
 }
 
 /**
@@ -99,15 +108,27 @@ export interface LLMModelConfig {
  *
  * Request-scoped values such as `traceId` belong here instead of `LLMConfig`.
  */
+export type LLMToolChoice =
+  | "auto"
+  | "required"
+  | "none"
+  | { type: "tool"; name: string };
+
 export interface LLMGenerateOptions {
+  /** Closed callsite authorization, resolved before the shared execution guard. */
+  admission: ModelCallsiteAdmission;
   /** Ordered EMA messages to send to the model. */
   messages: Message[];
   /** Optional tool definitions available during this turn. */
   tools?: ToolDefinition[];
+  /** Request-scoped tool selection policy; a named tool is forced when specified. */
+  toolChoice?: LLMToolChoice;
   /** Optional system instruction for this request. */
   systemPrompt?: string;
   /** Optional request trace id forwarded to AgentHub tracing. */
   traceId?: string;
+  /** Request-scoped hard maximum output tokens; may only lower the model default. */
+  maxTokens?: number;
   /** Optional abort signal for cancellation-aware adapters. */
   signal?: AbortSignal;
 }
@@ -165,6 +186,8 @@ export abstract class LLMClientBase<
    * @returns Normalized assistant message produced from the SDK response.
    */
   async generate(options: LLMGenerateOptions): Promise<ModelMessage> {
+    this.validateGenerateOptions(options);
+    const registration = resolveModelProviderAdmission(options.admission);
     const sdkMessages = this.adaptMessagesToSDK(options.messages);
     const sdkTools = options.tools
       ? this.adaptToolsToSDK(options.tools)
@@ -174,6 +197,20 @@ export abstract class LLMClientBase<
         ModelExecutionGuard.global.execute(
           (signal) => this.makeSDKRequest({ ...options, signal }),
           options.signal,
+          modelExecutionReservation(
+            registration,
+            options.admission.naturalKey,
+            estimateTokens({
+              messages: sdkMessages,
+              tools: sdkTools,
+              systemPrompt: options.systemPrompt,
+            }),
+            Math.min(
+              options.maxTokens ?? registration.maximumOutputTokens,
+              registration.maximumOutputTokens,
+            ),
+          ),
+          (response) => this.readProviderUsage(response),
         ),
       this.retryConfig,
       this.retryCallback,
@@ -185,6 +222,9 @@ export abstract class LLMClientBase<
     });
     return this.adaptResponseFromSDK(sdkResponse);
   }
+
+  /** Validates request capabilities before retry or shared-guard admission. */
+  protected validateGenerateOptions(_options: LLMGenerateOptions): void {}
 
   /**
    * Converts an EMA message to the target SDK message shape.
@@ -216,6 +256,14 @@ export abstract class LLMClientBase<
    * @param options - Request options after message/tool schema conversion.
    * @returns Raw SDK response to be normalized by `adaptResponseFromSDK`.
    */
+
+  /** Extracts provider-reported usage for conservative reservation settlement. */
+  protected readProviderUsage(
+    _response: TSDKResponse,
+  ): { inputTokens?: number; outputTokens?: number } | undefined {
+    return undefined;
+  }
+
   protected abstract makeSDKRequest(
     options: LLMGenerateSDKOptions<TSDKMessage, TSDKTool>,
   ): Promise<TSDKResponse>;
@@ -254,3 +302,7 @@ export type LLMGenerateSDKOptions<TSDKMessage, TSDKTool> = Omit<
   messages: TSDKMessage[];
   tools?: TSDKTool[];
 };
+
+function estimateTokens(value: unknown): number {
+  return getEncoding("cl100k_base").encode(JSON.stringify(value)).length;
+}

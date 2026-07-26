@@ -4,6 +4,8 @@ import type {
   VectorIndexStatus,
 } from "../base";
 import type { Mongo } from "../mongo";
+import type { ModelCallsiteAdmission } from "../../rb2/model-exit-registry/registry";
+
 import { MongoMemorySearchAdaptor } from "./mongo.long_term_memory";
 import * as lancedb from "@lancedb/lancedb";
 import {
@@ -41,6 +43,7 @@ export interface LongTermMemoryEmbeddingEngine {
   createEmbedding(
     dim: number | undefined,
     input: LongTermMemoryEmbeddingInput,
+    admission: ModelCallsiteAdmission,
   ): Promise<number[] | undefined>;
 }
 
@@ -99,6 +102,14 @@ export class LanceMemoryVectorIndex extends MongoMemorySearchAdaptor {
     const embedding = await this.active.embeddingEngine.createEmbedding(
       this.active.dimensions,
       req.memory,
+      {
+        exitId: "ema.memory.search.embedding",
+        kind: "embedding",
+        naturalKey: `search:${actorId}:${req.memory}`,
+        stage: "production",
+        stageApproval:
+          "ema-stage-approval:production:ema.memory.search.embedding",
+      },
     );
     if (!embedding) {
       throw new Error("cannot compute embedding");
@@ -193,6 +204,14 @@ export class LanceMemoryVectorIndex extends MongoMemorySearchAdaptor {
       const probe = await embeddingEngine.createEmbedding(
         undefined,
         "EMA embedding probe",
+        {
+          exitId: "ema.memory.index.embedding",
+          kind: "embedding",
+          naturalKey: `index-bootstrap:${summary.model}`,
+          stage: "production",
+          stageApproval:
+            "ema-stage-approval:production:ema.memory.index.embedding",
+        },
       );
       if (!probe?.length) {
         throw new Error("Embedding provider returned an empty vector.");
@@ -414,6 +433,14 @@ export class LanceMemoryVectorIndex extends MongoMemorySearchAdaptor {
     const embedding = await this.active.embeddingEngine.createEmbedding(
       this.active.dimensions,
       entity.memory,
+      {
+        exitId: "ema.memory.index.embedding",
+        kind: "embedding",
+        naturalKey: `memory:${actorId}:${id}`,
+        stage: "production",
+        stageApproval:
+          "ema-stage-approval:production:ema.memory.index.embedding",
+      },
     );
     if (!embedding) {
       throw new Error("cannot compute embedding");
