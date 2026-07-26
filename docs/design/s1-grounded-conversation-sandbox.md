@@ -2,7 +2,7 @@
 
 ## Boundary
 
-Route: `/s1-sandbox`. This is an allowlisted, non-outbound, deterministic single-synthetic-actor sandbox for contract `s1.grounded-mutual-conversation.v1`. It imports no production conversation authority and performs no `fetch`, API call, provider/channel attempt, storage write, diary write, or memory/world mutation. State exists only in a React session reducer and resets on reload.
+Route: `/s1-sandbox`. This is an allowlisted, non-outbound, deterministic single-synthetic-actor sandbox for contract `s1.grounded-mutual-conversation.v2`. It imports no production conversation authority and performs no `fetch`, API call, provider/channel attempt, storage write, diary write, or memory/world mutation. State exists only in a React session reducer and resets on reload.
 
 Candidate disclosure is fail-closed. The default route hides the candidate; entry requires the explicit query `?allowlisted=1` or the in-page session toggle. The UI continuously displays candidate count, provider attempts, and persistence writes.
 

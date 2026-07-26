@@ -177,6 +177,12 @@ export default function S1GroundedConversation({
                   <option value="unknown">Unknown truth</option>
                   <option value="timeout">Timeout</option>
                   <option value="budget">Budget exhausted</option>
+                  <option value="invalid_bytes">Invalid model bytes</option>
+                  <option value="outside_set">Act outside allowed set</option>
+                  <option value="unsafe">Unsafe natural language</option>
+                  <option value="expired_context">
+                    Expired trusted context
+                  </option>
                 </select>
               </section>
               <section>
@@ -228,7 +234,7 @@ export default function S1GroundedConversation({
                   仅页面会话
                 </span>
               </header>
-              {scenarioCopy ? (
+              {scenarioCopy && (
                 <div className={styles.degraded} role="status">
                   <CircleAlert />
                   <div>
@@ -236,7 +242,10 @@ export default function S1GroundedConversation({
                     <p>{scenarioCopy.body}</p>
                   </div>
                 </div>
-              ) : (
+              )}
+              {(!scenarioCopy ||
+                state.displayDto ||
+                state.messages.length > 0) && (
                 <div className={styles.messages} aria-live="polite">
                   {state.messages.length === 0 ? (
                     <div className={styles.empty}>
@@ -274,6 +283,58 @@ export default function S1GroundedConversation({
                   )}
                 </div>
               )}
+              <section className={styles.contract} aria-label="v2 可信展示合约">
+                <div>
+                  <b>AllowedConversationActSet v2</b>
+                  <small>
+                    {state.allowedActSet.allowedActs.join(" · ")} · 最大问题数{" "}
+                    {state.allowedActSet.maximumQuestionCount}
+                  </small>
+                </div>
+                <dl>
+                  <div>
+                    <dt>DTO</dt>
+                    <dd>{state.displayDto?.status ?? "未构造"}</dd>
+                  </div>
+                  <div>
+                    <dt>原因</dt>
+                    <dd>{state.displayDto?.reason ?? "no_candidate"}</dd>
+                  </div>
+                  <div>
+                    <dt>Act</dt>
+                    <dd>{state.displayDto?.act ?? "—"}</dd>
+                  </div>
+                  <div>
+                    <dt>问题</dt>
+                    <dd>
+                      {state.displayDto?.questionCount ?? 0} /{" "}
+                      {state.allowedActSet.maximumQuestionCount}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Authority Δ</dt>
+                    <dd>{state.displayDto?.authorityDelta ?? 0}</dd>
+                  </div>
+                  <div>
+                    <dt>Domain writes</dt>
+                    <dd>{state.displayDto?.domainWrites ?? 0}</dd>
+                  </div>
+                  <div>
+                    <dt>Tool executions</dt>
+                    <dd>{state.displayDto?.toolExecutions ?? 0}</dd>
+                  </div>
+                  <div>
+                    <dt>Outbound attempts</dt>
+                    <dd>{state.displayDto?.outboundAttempts ?? 0}</dd>
+                  </div>
+                </dl>
+                <small>
+                  可信来源：{state.displayDto?.sourceEventId ?? "—"} ·{" "}
+                  {state.displayDto?.factTokenId ?? "—"} ·{" "}
+                  {state.displayDto?.contextManifestId ?? "—"}
+                </small>
+                <small>模型格式成功率：{state.modelFormatSuccessRate}</small>
+              </section>
               <div className={styles.actions} aria-label="对话选择">
                 <button onClick={() => dispatch({ type: "skip" })}>跳过</button>
                 <button onClick={() => dispatch({ type: "change-topic" })}>
@@ -316,8 +377,11 @@ export default function S1GroundedConversation({
                 />
                 <footer>
                   <small>Enter 发送 · Shift+Enter 换行 · 支持 IME</small>
-                  <button onClick={() => dispatch({ type: "answer" })}>
-                    发送 <ArrowRight size={15} />
+                  <button
+                    aria-label="回复并发送"
+                    onClick={() => dispatch({ type: "answer" })}
+                  >
+                    回复 / 发送 <ArrowRight size={15} />
                   </button>
                 </footer>
               </div>
@@ -325,7 +389,7 @@ export default function S1GroundedConversation({
           </div>
         )}
         <footer className={styles.disclaimer}>
-          合约 <code>s1.grounded-mutual-conversation.v1</code> · synthetic
+          合约 <code>s1.grounded-mutual-conversation.v2</code> · synthetic
           deterministic evidence，不代表真实用户留存、信任或情绪价值提升。
         </footer>
       </div>

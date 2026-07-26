@@ -268,6 +268,14 @@ describe("S1 isolated grounded conversation", () => {
     expect(() =>
       applyOpenLoopAction(skipped, { type: "follow_up", at: now }),
     ).toThrow();
+    expect(applyOpenLoopAction(loop, { type: "reply", at: now })).toMatchObject(
+      {
+        state: "answered",
+        terminalReason: "answered",
+        naturalKey: loop.naturalKey,
+        source: loop.source,
+      },
+    );
     const corrected = applyOpenLoopAction(loop, {
       type: "correct",
       messageId: "m2",
@@ -282,6 +290,19 @@ describe("S1 isolated grounded conversation", () => {
     expect(applyOpenLoopAction(loop, { type: "end", at: now }).state).toBe(
       "ended_by_user",
     );
+    const topicChanged = applyOpenLoopAction(loop, {
+      type: "topic_change",
+      at: now,
+    });
+    expect(topicChanged).toMatchObject({
+      state: "topic_changed",
+      terminalReason: "topic_changed",
+      naturalKey: loop.naturalKey,
+      source: loop.source,
+    });
+    expect(() =>
+      applyOpenLoopAction(topicChanged, { type: "follow_up", at: now }),
+    ).toThrow("terminal open loop");
   });
 
   it("asks at most one main life question and never re-asks skipped topic; quiet asks none", () => {

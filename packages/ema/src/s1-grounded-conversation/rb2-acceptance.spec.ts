@@ -16,7 +16,7 @@ const trusted = buildAllowedConversationActSet({
   factTokenId: "token",
   contextManifestId: "manifest",
   activityOutcome: "rescheduled",
-  expiresAt: "2026-07-27T00:00:00.000Z",
+  expiresAt: "2099-07-27T00:00:00.000Z",
   consent: true,
   privacyAllowed: true,
   sensitivity: "ordinary",

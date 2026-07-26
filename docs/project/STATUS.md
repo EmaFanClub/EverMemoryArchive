@@ -3,10 +3,10 @@
 - **更新时间：** 2026-07-26
 - **项目主管：** `ema_leader`
 - **唯一权威计划：** `EMA_PRODUCT_DEVELOPMENT_PLAN.md` v2.1（仓库根目录；2026-07-26 生效）
-- **当前阶段：** RB2 已完成；S1 isolated zero-paid engineering 已获准，Full G2 继续 NO-GO
-- **当前裁决：** RB2 经独立 QA GO（P0=0、P1=0、P2=0），已签发仅限 S1 物理隔离、zero-paid、无 production authority/data/outbound 的执行授权。RB2-11 paid cap=0；Full G2、Safety/Lite paid execution、真实用户展示和 production authority write 继续 NO-GO。
+- **当前阶段：** S1 isolated zero-paid engineering 已完成；S2 尚未启动，Full G2 继续 NO-GO
+- **当前裁决：** S1 隔离工程经独立 QA GO（P0=0、P1=0、open P2=1）。GO 仅覆盖物理隔离、zero-paid、synthetic engineering；RB2-11 paid cap=0，Full G2、Safety/Lite paid execution、真实用户展示、production authority write 和 outbound 继续 NO-GO。
 
-> 当前执行台账：[`RB2_EXECUTION_PLAN.md`](./RB2_EXECUTION_PLAN.md)
+> 当前执行台账：[`S1_EXECUTION_PLAN.md`](./S1_EXECUTION_PLAN.md)
 
 > 历史 S0 台账：[`S0_EXECUTION_PLAN.md`](./S0_EXECUTION_PLAN.md)
 
@@ -32,6 +32,15 @@
 - 长时间自治 focus/wake；
 - 自动关系维护；
 - W4B 真实购买和 W8 多角色产品能力。
+
+## S1 完成证据
+
+- W0E deterministic admission、replay/conflict、CAS/fencing、`result_unknown`、event/outbox/fact token 与 transaction fail-closed 已通过 isolated executable tests。
+- Grounded Conversation v2 由 trusted `AllowedConversationActSet` 与代码构造 DTO；任意模型 bytes 无 authority；四类 outcome、最多一个问题、开放环动作/过期和固定 quiet fallback 已覆盖。
+- authenticated synthetic `/s1-sandbox` 保持 session-only、candidate default-deny、zero provider/storage/outbound；G2-Lite backend 继续 tombstoned。
+- 独立 QA：core 1035/1035、WebUI 154/154、G1 race/backlog provider=0、workspace build 与 docs gates PASS；最终 GO，P0=0/P1=0/open P2=1。
+- Ops 更新后只读核验 active actor 仍为 `id=1 name=atori`，唯一 Mongo writer/path/WiredTiger 不变，受保护数据无下降；未部署或重启正式服务。
+- open P2：synthetic query/session toggle 不构成未来 G4 production allowlist/consent authority，G4 前另行实现与验收。
 
 ## S0 完成证据
 

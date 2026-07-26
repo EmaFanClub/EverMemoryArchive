@@ -10,6 +10,7 @@ import type {
   MutationPlan,
   MutationReceipt,
   ProjectionResponsibility,
+  RejectedResult,
 } from "./types";
 import { MutationError } from "./types";
 import type { FactTokenCodec } from "./fact-token";
@@ -208,6 +209,7 @@ export class InMemoryMutationRepository {
       const r = this.mustReceipt(command);
       if (
         r.state === "committed" ||
+        r.state === "rejected" ||
         r.state === "result_unknown" ||
         r.state === "needs_attention"
       )
@@ -304,6 +306,25 @@ export class InMemoryMutationRepository {
       this.settleAudit(r, now, "result_unknown");
     });
   }
+  async reject(
+    command: MutationCommand,
+    token: string,
+    now: number,
+    reasonCode: string,
+  ): Promise<RejectedResult> {
+    return this.exclusive(() => {
+      const r = this.mustReceipt(command);
+      this.assertFenceRecord(r, token, now);
+      const result: RejectedResult = { reasonCode, actionId: r.actionId };
+      r.state = "rejected";
+      r.canonicalResult = result;
+      r.currentAttemptToken = undefined;
+      r.leaseUntil = undefined;
+      r.updatedAt = now;
+      this.settleAudit(r, now, "rejected");
+      return clone(result);
+    });
+  }
   async failRetryable(
     command: MutationCommand,
     token: string,
@@ -347,6 +368,11 @@ export class InMemoryMutationRepository {
         throw new MutationError("FENCE_LOST", "Capability fence lost");
       if (!auth || auth.epoch !== command.authority.epoch)
         throw new MutationError("AUTHORITY_EPOCH_STALE", "Epoch fence lost");
+      if (plan.events.length === 0)
+        throw new MutationError(
+          "INVALID_OUTCOME",
+          "A committed mutation must emit a canonical event",
+        );
       const aggregate = this.state.aggregates.get(refKey(plan.aggregateRef));
       const expected = command.expectedRevisions.find(
         (x) => refKey(x.ref) === refKey(plan.aggregateRef),

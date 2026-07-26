@@ -164,7 +164,13 @@ export class MutationApplicationService {
     if (!admitted.created && admitted.receipt.state === "result_unknown")
       return {
         disposition: "result_unknown",
+        result: admitted.receipt.canonicalResult as never,
         operation: this.operation("result_unknown"),
+      };
+    if (!admitted.created && admitted.receipt.state === "rejected")
+      return {
+        disposition: "rejected",
+        result: admitted.receipt.canonicalResult as never,
       };
     if (
       !admitted.created &&
@@ -184,6 +190,17 @@ export class MutationApplicationService {
       return {
         disposition: "replayed",
         result: claimed.canonicalResult as never,
+      };
+    if (claimed.state === "rejected")
+      return {
+        disposition: "rejected",
+        result: claimed.canonicalResult as never,
+      };
+    if (claimed.state === "result_unknown")
+      return {
+        disposition: "result_unknown",
+        result: claimed.canonicalResult as never,
+        operation: this.operation("result_unknown"),
       };
     if (claimed.state === "needs_attention")
       return {
@@ -226,6 +243,11 @@ export class MutationApplicationService {
     let plan: MutationPlan;
     try {
       plan = await execute(fence, controller.signal);
+      if (plan.events.length === 0)
+        throw new MutationError(
+          "INVALID_OUTCOME",
+          "A committed mutation must emit a canonical event",
+        );
       await fence();
     } catch (error) {
       if (
@@ -235,8 +257,18 @@ export class MutationApplicationService {
         await this.repo.settleUnknown(command, token, this.now());
         return {
           disposition: "result_unknown",
+          result: this.repo.getReceipt(command)!.canonicalResult as never,
           operation: this.operation("result_unknown"),
         };
+      }
+      if (error instanceof MutationError && !error.retryable) {
+        const result = await this.repo.reject(
+          command,
+          token,
+          this.now(),
+          error.reasonCode,
+        );
+        return { disposition: "rejected", result };
       }
       await this.repo.failRetryable(
         command,
@@ -258,16 +290,37 @@ export class MutationApplicationService {
       clearInterval(heartbeat);
       controller.abort("operation-settled");
     }
-    const result = await this.repo.commit(
-      command,
-      token,
-      cap.revision,
-      plan,
-      this.now(),
-      this.tokens,
-      this.policy.privacyRevision,
-    );
-    return { disposition: "committed", result };
+    try {
+      const result = await this.repo.commit(
+        command,
+        token,
+        cap.revision,
+        plan,
+        this.now(),
+        this.tokens,
+        this.policy.privacyRevision,
+      );
+      return { disposition: "committed", result };
+    } catch (error) {
+      if (
+        error instanceof MutationError &&
+        !error.retryable &&
+        [
+          "REVISION_CONFLICT",
+          "VISIBILITY_SCOPE_MISMATCH",
+          "INVALID_OUTCOME",
+        ].includes(error.reasonCode)
+      ) {
+        const result = await this.repo.reject(
+          command,
+          token,
+          this.now(),
+          error.reasonCode,
+        );
+        return { disposition: "rejected", result };
+      }
+      throw error;
+    }
   }
   static assertBudget(
     policy: KernelPolicy,

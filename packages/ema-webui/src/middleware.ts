@@ -9,10 +9,9 @@ export async function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
   const isApi = pathname.startsWith("/api/");
 
-  // RB2: Safety/Lite artifacts are isolated engineering evidence only. Keep
-  // both the sandbox display and backend tombstone unreachable until fresh
-  // approval and execution authorization; do not consult auth/runtime first.
-  if (isRb2SafetyLitePath(pathname)) {
+  // RB2 Safety/Lite backend execution remains frozen and unreachable. The
+  // synthetic S1 UI is distinct and continues through owner/auth checks below.
+  if (isFrozenG2LiteBackendPath(pathname)) {
     return NextResponse.json(
       {
         ok: false,
@@ -161,10 +160,6 @@ function getInternalUrl(request: NextRequest, pathname: string) {
   return url;
 }
 
-export function isRb2SafetyLitePath(pathname: string): boolean {
-  return (
-    pathname === "/s1-sandbox" ||
-    pathname.startsWith("/s1-sandbox/") ||
-    /^\/api\/v1beta1\/actors\/[^/]+\/g2-lite\/?$/.test(pathname)
-  );
+export function isFrozenG2LiteBackendPath(pathname: string): boolean {
+  return /^\/api\/v1beta1\/actors\/[^/]+\/g2-lite\/?$/.test(pathname);
 }

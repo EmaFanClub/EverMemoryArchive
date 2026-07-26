@@ -629,3 +629,47 @@
     transition: none !important;
   }
 }
+.contract {
+  margin: 0 20px 10px;
+  padding: 12px;
+  border: 1px solid var(--s1-border);
+  border-radius: 8px;
+  background: var(--s1-soft);
+  font-size: 11px;
+}
+.contract > div,
+.contract > small {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--s1-faint);
+}
+.contract b {
+  color: var(--s1-text);
+}
+.contract dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+.contract dl div {
+  min-width: 0;
+}
+.contract dt {
+  color: var(--s1-faint);
+}
+.contract dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+  color: var(--s1-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+@media (max-width: 640px) {
+  .contract dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .contract > div {
+    display: grid;
+  }
+}

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const CONTRACT_VERSION = "s1.grounded-mutual-conversation.v1" as const;
+export const CONTRACT_VERSION = "s1.grounded-mutual-conversation.v2" as const;
 const Id = z.string().min(1);
 const DateTime = z.string().datetime();
 export const ScopeSchema = z.object({
@@ -127,6 +127,7 @@ export const UserOpenLoopSchema = ScopeSchema.omit({ worldId: true }).extend({
     "acknowledged",
     "declined",
     "corrected",
+    "topic_changed",
     "forgotten",
     "ended_by_user",
     "expired",
@@ -143,6 +144,7 @@ export const UserOpenLoopSchema = ScopeSchema.omit({ worldId: true }).extend({
       "acknowledged",
       "declined",
       "corrected",
+      "topic_changed",
       "forgotten",
       "ended_by_user",
       "expired",

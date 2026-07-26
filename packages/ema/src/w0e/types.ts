@@ -81,6 +81,10 @@ export interface UnknownResult {
   reasonCode: "RESULT_UNKNOWN";
   actionId: string;
 }
+export interface RejectedResult {
+  reasonCode: string;
+  actionId: string;
+}
 export interface MutationReceipt {
   contractVersion: "s1.w0e-mutation-kernel.v1";
   realmId: string;
@@ -97,7 +101,7 @@ export interface MutationReceipt {
   lifetimeExpiresAt: number;
   currentAttemptToken?: string;
   leaseUntil?: number;
-  canonicalResult?: CommittedResult | UnknownResult;
+  canonicalResult?: CommittedResult | UnknownResult | RejectedResult;
   retryAt?: number;
   needsAttentionAt?: number;
   createdAt: number;
@@ -195,12 +199,17 @@ export interface MutationPlan {
 }
 export type MutationResponse =
   | { disposition: "committed" | "replayed"; result: CommittedResult }
+  | { disposition: "rejected"; result: RejectedResult }
+  | {
+      disposition: "result_unknown";
+      result: UnknownResult;
+      operation: OperationStatusDTO;
+    }
   | {
       disposition:
         | "accepted"
         | "executing"
         | "failed_retryable"
-        | "result_unknown"
         | "needs_attention";
       operation: OperationStatusDTO;
     };

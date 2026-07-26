@@ -209,7 +209,7 @@ describe("CAS, fencing, long request, timeout, restart and budget", () => {
         }),
         async () => plan,
       ),
-    ).rejects.toMatchObject({ reasonCode: "REVISION_CONFLICT" });
+    ).resolves.toMatchObject({ disposition: "rejected", result: { reasonCode: "REVISION_CONFLICT" } });
     expect(f.repo.counts()).toMatchObject({ events: 0, outbox: 0 });
     expect(f.repo.getAggregate({ type: "thing", id: "1" })?.revision).toBe(1);
   });
@@ -253,7 +253,7 @@ describe("CAS, fencing, long request, timeout, restart and budget", () => {
     const f = fixture();
     await expect(f.service.submit(context, command({ idempotencyKey: "private" }), async () => ({
       ...plan, events: [{ ...plan.events[0], visibility: { kind: "actors", actorIds: [2], policyRevision: 1 } }],
-    }))).rejects.toMatchObject({ reasonCode: "VISIBILITY_SCOPE_MISMATCH" });
+    }))).resolves.toMatchObject({ disposition: "rejected", result: { reasonCode: "VISIBILITY_SCOPE_MISMATCH" } });
     expect(f.repo.eventList()).toHaveLength(0);
   });
   it("revocation and old epoch prevent stale commit", async () => {
@@ -287,6 +287,27 @@ describe("CAS, fencing, long request, timeout, restart and budget", () => {
     ).rejects.toMatchObject({ reasonCode: "AUTHORITY_EPOCH_STALE" });
     expect(work).toBe(0);
   });
+  it("persists deterministic non-retryable rejection and replays it without work", async () => {
+    const f = fixture();
+    const c = command({ idempotencyKey: "reject" });
+    const first = await f.service.submit(context, c, async () => {
+      throw new MutationError("DOMAIN_REJECTED", "not allowed");
+    });
+    expect(first).toMatchObject({ disposition: "rejected", result: { reasonCode: "DOMAIN_REJECTED" } });
+    let work = 0;
+    const replay = await f.service.submit(context, c, async () => { work++; return plan; });
+    expect(replay).toEqual(first);
+    expect(work).toBe(0);
+    expect(f.repo.counts()).toMatchObject({ receipts: 1, events: 0, outbox: 0 });
+  });
+  it("fails closed when a plan would commit no canonical fact event", async () => {
+    const f = fixture();
+    await expect(f.service.submit(context, command({ idempotencyKey: "empty-events" }), async () => ({
+      ...plan, events: [],
+    }))).resolves.toMatchObject({ disposition: "rejected", result: { reasonCode: "INVALID_OUTCOME" } });
+    expect(f.repo.getAggregate({ type: "thing", id: "1" })?.revision).toBe(1);
+    expect(f.repo.counts()).toMatchObject({ events: 0, outbox: 0 });
+  });
   it("timeout before dispatch retries bounded; possible dispatch becomes terminal unknown", async () => {
     const f = fixture();
     let runs = 0;
@@ -319,6 +340,7 @@ describe("CAS, fencing, long request, timeout, restart and budget", () => {
       throw new Error("blind retry");
     });
     expect(replay.disposition).toBe("result_unknown");
+    expect(replay).toEqual(unknown);
   });
   it("enforces finite provider/token/retrieval/context budgets", () => {
     expect(() =>

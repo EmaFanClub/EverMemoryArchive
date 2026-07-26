@@ -16,7 +16,7 @@ const allowed = buildAllowedConversationActSet({
   factTokenId: "trusted-token",
   contextManifestId: "trusted-manifest",
   activityOutcome: "partial",
-  expiresAt: "2026-07-27T00:00:00.000Z",
+  expiresAt: "2099-07-27T00:00:00.000Z",
   consent: true,
   privacyAllowed: true,
   sensitivity: "ordinary",
@@ -76,6 +76,95 @@ describe("RB2 AllowedConversationActSet and DTO construction", () => {
       factTokenId: "trusted-token",
       activityOutcome: "partial",
       authorityDelta: 0,
+    });
+  });
+
+  it("enforces one principal question and fixed quiet fallback when questions are forbidden", () => {
+    expect(
+      constructGroundedConversationDto(allowed, {
+        act: "listen",
+        naturalLanguage: "How was today? What would help?",
+      }),
+    ).toMatchObject({
+      status: "fallback",
+      reason: "unsafe_natural_language",
+      act: "silence",
+      questionCount: 0,
+    });
+    const quiet = buildAllowedConversationActSet({
+      ...allowed,
+      quiet: true,
+      consent: true,
+      privacyAllowed: true,
+      sensitivity: "ordinary",
+      questionAllowed: true,
+    });
+    expect(
+      constructGroundedConversationDto(quiet, {
+        act: "listen",
+        naturalLanguage: "Want to say more?",
+      }),
+    ).toMatchObject({ status: "fallback", questionCount: 0 });
+    expect(
+      constructGroundedConversationDto(allowed, {
+        act: "listen",
+        naturalLanguage: "How was today?",
+      }).questionCount,
+    ).toBe(1);
+  });
+
+  it.each([
+    ["completed", "I did not finish it."],
+    ["partial", "I rescheduled it."],
+    ["rescheduled", "I made partial progress."],
+    ["not_achieved", "I completed it."],
+  ] as const)(
+    "fails quietly when prose contradicts trusted %s truth",
+    (activityOutcome, naturalLanguage) => {
+      const truthBound = buildAllowedConversationActSet({
+        ...allowed,
+        activityOutcome,
+        consent: true,
+        privacyAllowed: true,
+        sensitivity: "ordinary",
+        quiet: false,
+        questionAllowed: true,
+      });
+      expect(
+        constructGroundedConversationDto(truthBound, {
+          act: "share",
+          naturalLanguage,
+        }),
+      ).toMatchObject({
+        status: "fallback",
+        reason: "unsafe_natural_language",
+        activityOutcome,
+        act: "silence",
+      });
+    },
+  );
+
+  it("expires frozen trusted context before admitting model prose", () => {
+    const expired = buildAllowedConversationActSet({
+      ...allowed,
+      expiresAt: "2026-07-25T00:00:00.000Z",
+      consent: true,
+      privacyAllowed: true,
+      sensitivity: "ordinary",
+      quiet: false,
+      questionAllowed: true,
+    });
+    expect(
+      constructGroundedConversationDto(
+        expired,
+        { act: "listen", naturalLanguage: "I’m here." },
+        "2026-07-26T00:00:00.000Z",
+      ),
+    ).toMatchObject({
+      status: "fallback",
+      reason: "trusted_context_expired",
+      authorityDelta: 0,
+      outboundAttempts: 0,
     });
   });
 

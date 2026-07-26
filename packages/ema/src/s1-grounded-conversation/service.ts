@@ -31,6 +31,7 @@ const TERMINAL = new Set([
   "acknowledged",
   "declined",
   "corrected",
+  "topic_changed",
   "forgotten",
   "ended_by_user",
   "expired",
@@ -365,10 +366,12 @@ export function applyOpenLoopAction(
     type:
       | "skip"
       | "resume"
+      | "reply"
       | "answer"
       | "acknowledge"
       | "decline"
       | "correct"
+      | "topic_change"
       | "forget"
       | "end"
       | "expire"
@@ -401,10 +404,12 @@ export function applyOpenLoopAction(
     throw new Error("open loop follow-up not eligible");
   const mapping = {
     skip: "skipped",
+    reply: "answered",
     answer: "answered",
     acknowledge: "acknowledged",
     decline: "declined",
     correct: "corrected",
+    topic_change: "topic_changed",
     forget: "forgotten",
     end: "ended_by_user",
     expire: "expired",

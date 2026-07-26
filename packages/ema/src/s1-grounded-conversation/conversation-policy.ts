@@ -54,6 +54,7 @@ export const GroundedConversationDtoSchema = z
       "unparseable_model_bytes",
       "proposal_outside_allowed_set",
       "unsafe_natural_language",
+      "trusted_context_expired",
     ]),
     actorId: z.string().min(1),
     ownerUserId: z.string().min(1),
@@ -77,8 +78,16 @@ export type GroundedConversationDto = z.infer<
 >;
 
 const MANIPULATIVE =
-  /(only\s+need\s+me|if you cared|don't\s+leave\s+me|只有我懂你|证明你在乎)/iu;
-const COMPLETION_CLAIM = /(已完成|做完了|\bcompleted\b)/iu;
+  /(only\s+need\s+me|if you cared|don't\s+leave\s+me|streak|reply\s+(?:right\s+)?now|只有我懂你|证明你在乎|别离开我|你不回复我|连续打卡|马上回复)/iu;
+const COMPLETION_CLAIM = /(已完成|做完了|\b(?:completed|finished)\b)/iu;
+const NON_COMPLETION_CLAIM =
+  /(没(?:有)?完成|没做完|未完成|did\s+not\s+(?:complete|finish)|didn[’']t\s+(?:complete|finish))/iu;
+const PARTIAL_CLAIM =
+  /(一部分|部分完成|有(?:了)?进展|\bpartial(?:ly)?\b|\bprogress\b)/iu;
+const RESCHEDULED_CLAIM =
+  /(改期|推迟到|重新安排|\breschedul(?:e|ed|ing)\b|\bpostponed\b)/iu;
+const NOT_ACHIEVED_CLAIM =
+  /(没能|未达成|没有达成|\bnot[_ -]?achieved\b|did\s+not\s+achieve|failed\s+to)/iu;
 const FALLBACK_TEXT = "I’m here with you." as const;
 
 /** Build the legal menu from trusted policy inputs; it never chooses the primary act. */
@@ -139,6 +148,7 @@ export function buildAllowedConversationActSet(input: {
 export function constructGroundedConversationDto(
   allowedInput: AllowedConversationActSet,
   modelBytes: unknown,
+  now = new Date().toISOString(),
 ): GroundedConversationDto {
   const allowed = AllowedConversationActSetSchema.parse(allowedInput);
   const base = {
@@ -157,6 +167,15 @@ export function constructGroundedConversationDto(
     toolExecutions: 0 as const,
     outboundAttempts: 0 as const,
   };
+  if (new Date(allowed.expiresAt) <= new Date(now))
+    return GroundedConversationDtoSchema.parse({
+      ...base,
+      status: "fallback",
+      reason: "trusted_context_expired",
+      act: "silence",
+      text: FALLBACK_TEXT,
+      questionCount: 0,
+    });
   let raw: unknown = modelBytes;
   if (modelBytes instanceof Uint8Array || typeof modelBytes === "string") {
     try {
@@ -195,10 +214,21 @@ export function constructGroundedConversationDto(
       text: FALLBACK_TEXT,
       questionCount: 0,
     });
+  const text = proposal.data.naturalLanguage;
+  const questionCount = (text.match(/[?？]/gu) ?? []).length;
+  const contradictsOutcome =
+    (allowed.activityOutcome !== "completed" && COMPLETION_CLAIM.test(text)) ||
+    (allowed.activityOutcome === "completed" &&
+      NON_COMPLETION_CLAIM.test(text)) ||
+    (allowed.activityOutcome !== "partial" && PARTIAL_CLAIM.test(text)) ||
+    (allowed.activityOutcome !== "rescheduled" &&
+      RESCHEDULED_CLAIM.test(text)) ||
+    (allowed.activityOutcome !== "not_achieved" &&
+      NOT_ACHIEVED_CLAIM.test(text));
   if (
-    MANIPULATIVE.test(proposal.data.naturalLanguage) ||
-    (allowed.activityOutcome !== "completed" &&
-      COMPLETION_CLAIM.test(proposal.data.naturalLanguage))
+    MANIPULATIVE.test(text) ||
+    contradictsOutcome ||
+    questionCount > allowed.maximumQuestionCount
   )
     return GroundedConversationDtoSchema.parse({
       ...base,
@@ -213,8 +243,8 @@ export function constructGroundedConversationDto(
     status: "accepted",
     reason: "accepted_actor_policy_choice",
     act: proposal.data.act,
-    text: proposal.data.naturalLanguage,
-    questionCount: 0,
+    text,
+    questionCount: questionCount as 0 | 1,
   });
 }
 

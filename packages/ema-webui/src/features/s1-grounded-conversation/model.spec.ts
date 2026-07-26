@@ -116,6 +116,47 @@ describe("S1 allowlisted grounded conversation sandbox", () => {
     },
   );
 
+  test.each([
+    ["invalid_bytes", "unparseable_model_bytes"],
+    ["outside_set", "proposal_outside_allowed_set"],
+    ["unsafe", "unsafe_natural_language"],
+    ["expired_context", "trusted_context_expired"],
+  ] as const)(
+    "constructs a zero-authority v2 fallback for %s",
+    (scenario, reason) => {
+      const state = sandboxReducer(createSandboxState(true), {
+        type: "set-scenario",
+        scenario,
+      });
+      expect(state.displayDto).toMatchObject({
+        schemaVersion: "s1.grounded-conversation-dto.v2",
+        construction: "ema_from_trusted_context",
+        status: "fallback",
+        reason,
+        act: "silence",
+        questionCount: 0,
+        authorityDelta: 0,
+        domainWrites: 0,
+        toolExecutions: 0,
+        outboundAttempts: 0,
+      });
+      expect(state.messages).toHaveLength(1);
+      expect(state.selectedCandidateCount).toBe(1);
+    },
+  );
+
+  test("freezes the v2 allowed act set with one-question maximum", () => {
+    const state = createSandboxState(true);
+    expect(state.allowedActSet).toMatchObject({
+      schemaVersion: "s1.allowed-conversation-act-set.v2",
+      maximumQuestionCount: 1,
+      activityOutcome: "completed",
+    });
+    expect(state.allowedActSet.allowedActs).toEqual(
+      expect.arrayContaining(["share", "listen", "refuse", "silence"]),
+    );
+  });
+
   test("contains no network or storage mechanism in reducer state transitions", () => {
     const state = reduce([
       { type: "answer", text: "hello" },
