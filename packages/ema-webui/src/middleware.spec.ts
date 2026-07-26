@@ -86,3 +86,47 @@ describe("S1 synthetic sandbox authentication", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("S2 synthetic light-world authentication", () => {
+  test("continues only after owner-ready and authenticated checks", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ needsInitialization: false }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await middleware(
+      new NextRequest("http://ema.test/s2-world?experimental=1", {
+        headers: { cookie: "ema-session=synthetic-test" },
+      }),
+    );
+
+    expect(response.headers.get("x-middleware-next")).toBe("1");
+    expect(
+      fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname),
+    ).toEqual(["/api/v1beta1/initialization", "/api/v1beta1/auth/session"]);
+  });
+
+  test("fails closed to setup before authentication when the owner is not ready", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ needsInitialization: true }), {
+          status: 200,
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await middleware(
+      new NextRequest("http://ema.test/s2-world?experimental=1"),
+    );
+
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe("http://ema.test/setup");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

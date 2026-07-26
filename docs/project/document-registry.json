@@ -281,6 +281,52 @@
       ]
     },
     {
+      "path": "docs/project/S2_EXECUTION_PLAN.md",
+      "status": "active",
+      "owner": "ema_leader",
+      "purpose": "S2 W1/W2、Knowledge、Presence、轻世界与独立验收执行台账",
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "synthetic-only",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "real-user-display",
+        "external-outbound"
+      ]
+    },
+    {
+      "path": "docs/operations/s2-preflight-and-rollout.md",
+      "status": "living",
+      "owner": "ema_ops",
+      "purpose": "S2 生产只读基线、隔离 rollout/rollback、快照恢复与 production-authority 门禁",
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "synthetic-only",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "real-user-display",
+        "external-outbound"
+      ]
+    },
+    {
       "path": "docs/contracts/s1/w0e-mutation-kernel.md",
       "status": "reference",
       "owner": "ema_life_world",
@@ -603,6 +649,133 @@
         "user-display",
         "external-outbound"
       ]
+    },
+    {
+      "path": "docs/contracts/s2/README.md",
+      "status": "active",
+      "owner": "ema_life_world",
+      "purpose": "S2 isolated contract set index",
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "synthetic-only",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "real-user-display",
+        "external-outbound"
+      ]
+    },
+    {
+      "path": "docs/contracts/s2/canonical-world-knowledge.md",
+      "status": "active",
+      "owner": "ema_life_world",
+      "purpose": "S2/W1 canonical World、Location、Space 与 actor-local Knowledge 契约",
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "synthetic-only",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "real-user-display",
+        "external-outbound"
+      ]
+    },
+    {
+      "path": "docs/contracts/s2/presence-surfaces-sse.md",
+      "status": "active",
+      "owner": "ema_life_world",
+      "purpose": "S2/W2 Presence、surface DTO 与 invalidation-only SSE 契约",
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "synthetic-only",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "real-user-display",
+        "external-outbound"
+      ]
+    },
+    {
+      "path": "docs/contracts/s2/affordance-shadow-policy.md",
+      "status": "active",
+      "owner": "ema_runtime",
+      "purpose": "S2 Affordance Engine 与 zero-paid Actor Policy shadow 契约",
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "synthetic-only",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "real-user-display",
+        "external-outbound"
+      ]
+    },
+    {
+      "path": "docs/quality/s2-acceptance-plan.md",
+      "status": "reference",
+      "owner": "ema_life_world/ema_qa",
+      "purpose": "S2 实现前冻结的 12 项 isolated executable acceptance manifest；provider cap 0"
+    },
+    {
+      "path": "docs/operations/s2-post-verification.md",
+      "status": "reference",
+      "owner": "ema_ops",
+      "purpose": "S2 变更后 production 只读不变性、唯一 WiredTiger writer 与 isolated evidence 隔离核验",
+      "executionAuthorization": "scoped-engineering",
+      "authorizationScope": [
+        "physical-isolation",
+        "zero-paid",
+        "synthetic-only",
+        "no-provider",
+        "no-production-data",
+        "no-authority-write",
+        "no-outbound"
+      ],
+      "blockedCapabilities": [
+        "paid-g2",
+        "production-migration",
+        "production-authority",
+        "real-user-display",
+        "external-outbound"
+      ]
+    },
+    {
+      "path": "docs/quality/s2-final-qa-report.md",
+      "status": "reference",
+      "owner": "ema_qa",
+      "purpose": "S2 review #3 isolated zero-paid synthetic engineering 独立 QA GO 报告（production 等范围仍 NO-GO）"
     }
   ]
 }

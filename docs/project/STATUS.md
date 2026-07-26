@@ -3,10 +3,10 @@
 - **更新时间：** 2026-07-26
 - **项目主管：** `ema_leader`
 - **唯一权威计划：** `EMA_PRODUCT_DEVELOPMENT_PLAN.md` v2.1（仓库根目录；2026-07-26 生效）
-- **当前阶段：** S1 isolated zero-paid engineering 已完成；S2 尚未启动，Full G2 继续 NO-GO
-- **当前裁决：** S1 隔离工程经独立 QA GO（P0=0、P1=0、open P2=1）。GO 仅覆盖物理隔离、zero-paid、synthetic engineering；RB2-11 paid cap=0，Full G2、Safety/Lite paid execution、真实用户展示、production authority write 和 outbound 继续 NO-GO。
+- **当前阶段：** S2 isolated zero-paid synthetic engineering 已完成；S3 尚未启动，Full G2 继续 NO-GO
+- **当前裁决：** S2 独立 QA review #4 在 isolated zero-paid synthetic engineering 范围 **GO**（P0=0、P1=0、P2=0）；exact expiry equality 已在内存与 Mongo repository 复验为 fail-closed 且零效果。S1 的既有 isolated GO 不变；RB2-11 paid cap=0，Full G2、Safety/Lite paid execution、真实用户展示、production authority/migration、provider/channel/outbound 继续 NO-GO。详见 [`s2-final-qa-report.md`](../quality/s2-final-qa-report.md)。
 
-> 当前执行台账：[`S1_EXECUTION_PLAN.md`](./S1_EXECUTION_PLAN.md)
+> 当前执行台账：[`S2_EXECUTION_PLAN.md`](./S2_EXECUTION_PLAN.md)
 
 > 历史 S0 台账：[`S0_EXECUTION_PLAN.md`](./S0_EXECUTION_PLAN.md)
 
@@ -14,7 +14,7 @@
 
 ## 当前允许
 
-- S1 物理隔离、无 provider/付费、无 production data/authority/outbound 的工程实现与测试；
+- S2 物理隔离、zero-paid、synthetic、无 production data/authority/outbound 的工程实现与测试；
 
 - RB2 台账内的 ADR、OpenSpec、schema、fixture 和无 provider 契约测试；
 - ADR、OpenSpec、schema 和测试设计；
@@ -32,6 +32,15 @@
 - 长时间自治 focus/wake；
 - 自动关系维护；
 - W4B 真实购买和 W8 多角色产品能力。
+
+## S2 完成证据
+
+- W1/W2 canonical world、actor-local Knowledge、Presence、authority epoch、invalidation-only SSE 与四表面 DTO 已完成 isolated implementation。
+- Affordance Engine v1 支持 move/observe/rest/no_action；Actor Policy shadow 只记录合法 proposal，provider 与 authority effect 为 0。
+- S2 acceptance 12/12、四卡 PASS；独立 QA 全量 core 1055/1055、WebUI 178/178、最终 review #4 GO，P0=0/P1=0/P2=0。
+- 私密 Space、跨 actor、过期/回溯/expiry equality、旧 epoch、W8 和 semantic evidence tamper 均 fail closed。
+- Ops 最终核验 active actor 仍为 `id=1 name=atori`，固定 Mongo writer/path 与保护计数零变化；未部署或重启正式服务。
+- Production authority/migration、paid/provider、真实用户展示、channel/outbound 和 deployment 继续 NO-GO。
 
 ## S1 完成证据
 

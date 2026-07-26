@@ -15,6 +15,12 @@
 - [Full G2 RB2 验收重基线](../quality/s1-g2-rb2-acceptance-rebaseline.md)
 - [S0 执行计划](./S0_EXECUTION_PLAN.md)
 - [S1 执行计划](./S1_EXECUTION_PLAN.md)
+- [S2 执行计划](./S2_EXECUTION_PLAN.md) — isolated zero-paid synthetic engineering 实施中
+- [S2 W1/W2 冻结契约集](../contracts/s2/README.md) — World/Knowledge/Presence/DTO/SSE/Affordance shadow；不授权 production
+- [S2 可执行验收计划](../quality/s2-acceptance-plan.md) — 12 个 mandatory cases，provider cap 0；review #3 isolated evidence 通过独立 QA
+- [S2 最终独立 QA 报告](../quality/s2-final-qa-report.md) — review #3 isolated GO（P0=0、P1=0、open P2=1）；production 等范围仍 NO-GO
+- [S2 启动预检与发布/回滚门禁](../operations/s2-preflight-and-rollout.md) — Ops 预检结论；isolated QA GO 不授权 production authority，后者仍 NO-GO
+- [S2 变更后只读 Ops 核验](../operations/s2-post-verification.md) — Ops 只读核验；isolated QA GO，production 继续 NO-GO
 - [体验观测与发布门禁政策](./EXPERIENCE_OBSERVATION_POLICY.md)
 - [v2.1 体验门禁政策独立 QA GO](../quality/v2.1-experience-gate-policy-qa-report.md)
 - [S1 用户体验上线后监测指南](../operations/S1_USER_14_DAY_TEST_GUIDE.md)
