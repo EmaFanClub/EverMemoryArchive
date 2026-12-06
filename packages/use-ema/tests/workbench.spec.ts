@@ -849,6 +849,30 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
           defaultPersona: "aoi_rei",
           transport: "websocket",
         });
+
+        // Rebinding to another companion updates global bindings without re-probing,
+        // and GET /world-config returns the same global installed list for any companion.
+        const bindRes = await plugin.routes.fetch(
+          new Request("http://localhost/world-config", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              action: "bind",
+              connector: "qqbot",
+              personaId: "sakana-kawaii",
+            }),
+          }),
+        );
+        expect(bindRes.status).toBe(200);
+        const bindJson = (await bindRes.json()) as { success: boolean; boundPersona: string };
+        expect(bindJson.success).toBe(true);
+        expect(bindJson.boundPersona).toBe("sakana-kawaii");
+
+        const otherCompanionCfg = (await (
+          await plugin.routes.fetch(new Request("http://localhost/world-config?id=sakana-kawaii"))
+        ).json()) as { installed: string[]; bindings: Record<string, string> };
+        expect(otherCompanionCfg.installed).toContain("qqbot");
+        expect(otherCompanionCfg.bindings.qqbot).toBe("sakana-kawaii");
       } finally {
         for (const dispose of disposers) {
           await dispose();

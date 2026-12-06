@@ -1819,6 +1819,17 @@ body {
   border-color: color-mix(in srgb, var(--danger, #e5484d) 30%, transparent);
 }
 
+.world-bind-select {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  cursor: pointer;
+}
+
 .status-badge {
   font-size: 11px;
   padding: 2px 8px;

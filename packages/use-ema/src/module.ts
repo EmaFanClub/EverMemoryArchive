@@ -2274,13 +2274,39 @@ export async function handleWorkbenchRequest(
     }
 
     const rawToml = parseToml(fs.readFileSync(globalCfg.configPath, "utf-8")) as any;
-    const installedMap =
+    const globalInstalled: string[] = Array.isArray(rawToml?.world?.installed)
+      ? rawToml.world.installed.map((x: unknown) => String(x)).filter(Boolean)
+      : [];
+    // Backward-compatible union with legacy per-persona installs so existing configs migrate cleanly.
+    const legacyInstalledSet = new Set<string>(globalInstalled);
+    if (
       rawToml?.world?.installed_by_persona &&
       typeof rawToml.world.installed_by_persona === "object"
-        ? rawToml.world.installed_by_persona
+    ) {
+      for (const arr of Object.values(rawToml.world.installed_by_persona)) {
+        if (Array.isArray(arr)) {
+          for (const item of arr) {
+            if (typeof item === "string" && item.trim()) legacyInstalledSet.add(item.trim());
+          }
+        }
+      }
+    }
+    const installed: string[] = [...legacyInstalledSet];
+
+    const bindings: Record<string, string> =
+      rawToml?.world?.bindings && typeof rawToml.world.bindings === "object"
+        ? Object.fromEntries(
+            Object.entries(rawToml.world.bindings).map(([k, v]) => [k, String(v || "").trim()]),
+          )
         : {};
-    const installed: string[] =
-      personaId && Array.isArray(installedMap[personaId]) ? installedMap[personaId] : [];
+    if (globalCfg.world.qqbot?.defaultPersona) {
+      bindings.qqbot = globalCfg.world.qqbot.defaultPersona;
+    }
+
+    const availablePersonas = listPersonas(personasDir).map((p) => ({
+      id: p.id,
+      name: p.name || p.id,
+    }));
 
     let agentWebChannelId = "web:chatroom:default";
     if (personaId && SAFE_SEGMENT_RE.test(personaId)) {
@@ -2324,6 +2350,8 @@ export async function handleWorkbenchRequest(
           activeWorlds,
         },
         worldPlugins: runtime?.worldPlugins ?? [],
+        bindings,
+        personas: availablePersonas,
         live: {
           qqbot: qqbotLiveStatus,
         },
@@ -2357,28 +2385,34 @@ export async function handleWorkbenchRequest(
   if (req.method === "POST" && routePath === "/world-config") {
     const body = (req.body || {}) as {
       id?: string;
-      action?: "install" | "uninstall" | "configure";
+      action?: "install" | "uninstall" | "configure" | "bind";
       connector?: "qqbot" | "bilibili" | "web" | "channel" | string;
+      personaId?: string;
       config?: any;
       testConnection?: boolean;
     };
     const personaId = resolveTargetPersonaId(body.id, personasDir);
-    if (!personaId) {
-      return { status: 400, body: { error: "Missing required 'id' parameter." } };
-    }
-    const safeId = assertSafeId(personaId, "persona id");
+    const safeId = personaId ? assertSafeId(personaId, "persona id") : "";
     const rawToml = parseToml(fs.readFileSync(globalCfg.configPath, "utf-8")) as any;
     if (!rawToml.world || typeof rawToml.world !== "object") rawToml.world = {};
+    const installedSet = new Set<string>(
+      Array.isArray(rawToml.world.installed)
+        ? rawToml.world.installed.map((x: unknown) => String(x)).filter(Boolean)
+        : [],
+    );
     if (
-      !rawToml.world.installed_by_persona ||
-      typeof rawToml.world.installed_by_persona !== "object"
+      rawToml.world.installed_by_persona &&
+      typeof rawToml.world.installed_by_persona === "object"
     ) {
-      rawToml.world.installed_by_persona = {};
+      for (const arr of Object.values(rawToml.world.installed_by_persona)) {
+        if (Array.isArray(arr)) {
+          for (const item of arr) {
+            if (typeof item === "string" && item.trim()) installedSet.add(item.trim());
+          }
+        }
+      }
     }
-    const currentInstalled: string[] = Array.isArray(rawToml.world.installed_by_persona[safeId])
-      ? [...rawToml.world.installed_by_persona[safeId]]
-      : [];
-
+    const currentInstalled: string[] = [...installedSet];
     const hasInlineSecret = Boolean(rawToml.world?.qqbot?.app_secret);
 
     if (body.action === "uninstall" && body.connector) {
@@ -2386,12 +2420,28 @@ export async function handleWorkbenchRequest(
       updateEmaWorldConfig(
         globalCfg.configPath,
         (world) => {
-          const prevInstalled =
-            world.installed_by_persona && typeof world.installed_by_persona === "object"
-              ? { ...(world.installed_by_persona as Record<string, unknown>) }
-              : {};
-          prevInstalled[safeId] = remaining;
-          world.installed_by_persona = prevInstalled;
+          world.installed = remaining;
+          if (world.installed_by_persona && typeof world.installed_by_persona === "object") {
+            const cleaned: Record<string, unknown> = {};
+            for (const [k, v] of Object.entries(
+              world.installed_by_persona as Record<string, unknown>,
+            )) {
+              if (Array.isArray(v)) {
+                cleaned[k] = v.filter((c) => c !== body.connector);
+              }
+            }
+            world.installed_by_persona = cleaned;
+          }
+          if (world.bindings && typeof world.bindings === "object") {
+            const nextBindings = { ...(world.bindings as Record<string, unknown>) };
+            delete nextBindings[body.connector!];
+            world.bindings = nextBindings;
+          }
+          if (body.connector === "qqbot" && world.qqbot && typeof world.qqbot === "object") {
+            const nextQQ = { ...(world.qqbot as Record<string, unknown>) };
+            delete nextQQ.default_persona;
+            world.qqbot = nextQQ;
+          }
         },
         { chmod0600: hasInlineSecret },
       );
@@ -2403,7 +2453,7 @@ export async function handleWorkbenchRequest(
             .read("/world/qqbot/actions/reconfigure", {
               method: "POST",
               headers: { "content-type": "application/json" },
-              body: JSON.stringify({ transport: "passive" }),
+              body: JSON.stringify({ transport: "passive", defaultPersona: undefined }),
             })
             .catch(() => {});
         }
@@ -2418,6 +2468,66 @@ export async function handleWorkbenchRequest(
       };
     }
 
+    if (body.action === "bind" && body.connector) {
+      const targetPersona =
+        typeof body.personaId === "string" && body.personaId.trim()
+          ? assertSafeId(body.personaId.trim(), "persona id")
+          : "";
+      updateEmaWorldConfig(
+        globalCfg.configPath,
+        (world) => {
+          const prevBindings =
+            world.bindings && typeof world.bindings === "object"
+              ? { ...(world.bindings as Record<string, unknown>) }
+              : {};
+          if (targetPersona) {
+            prevBindings[body.connector!] = targetPersona;
+          } else {
+            delete prevBindings[body.connector!];
+          }
+          world.bindings = prevBindings;
+          if (body.connector === "qqbot") {
+            const prevQQ =
+              world.qqbot && typeof world.qqbot === "object"
+                ? { ...(world.qqbot as Record<string, unknown>) }
+                : {};
+            if (targetPersona) {
+              prevQQ.default_persona = targetPersona;
+            } else {
+              delete prevQQ.default_persona;
+            }
+            world.qqbot = prevQQ;
+          }
+        },
+        { chmod0600: hasInlineSecret },
+      );
+      if (body.connector === "qqbot") {
+        const hubForBind =
+          runtime?.worldHub ?? getOrCreateSharedWorldHub({ configPath: globalCfg.configPath });
+        if (hubForBind.registry?.get("qqbot")) {
+          await hubForBind.router
+            .read("/world/qqbot/actions/reconfigure", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ defaultPersona: targetPersona || undefined, waitReadyMs: 0 }),
+            })
+            .catch(() => {});
+        }
+      }
+      const personaList = listPersonas(personasDir);
+      const matched = personaList.find((p) => p.id === targetPersona);
+      const displayName = matched?.name || targetPersona;
+      return {
+        status: 200,
+        body: {
+          success: true,
+          installed: currentInstalled,
+          boundPersona: targetPersona,
+          message: targetPersona ? `已绑定到「${displayName}」` : "已取消伴侣绑定（仅接收不回复）",
+        },
+      };
+    }
+
     if (body.connector && !currentInstalled.includes(body.connector)) {
       currentInstalled.push(body.connector);
     }
@@ -2426,12 +2536,7 @@ export async function handleWorkbenchRequest(
       updateEmaWorldConfig(
         globalCfg.configPath,
         (world) => {
-          const prevInstalled =
-            world.installed_by_persona && typeof world.installed_by_persona === "object"
-              ? { ...(world.installed_by_persona as Record<string, unknown>) }
-              : {};
-          prevInstalled[safeId] = currentInstalled;
-          world.installed_by_persona = prevInstalled;
+          world.installed = currentInstalled;
         },
         { chmod0600: hasInlineSecret },
       );
@@ -2440,7 +2545,7 @@ export async function handleWorkbenchRequest(
         body: {
           success: true,
           installed: currentInstalled,
-          message: "已安装外部世界，请完成参数配置",
+          message: "已添加外部世界，请完成配置并绑定伴侣",
         },
       };
     }
@@ -2497,16 +2602,11 @@ export async function handleWorkbenchRequest(
       }
     }
 
-    // Stage installed_by_persona + connector config in a single atomic TOML replacement.
+    // Stage global installed list + bindings + connector config in a single atomic TOML replacement.
     updateEmaWorldConfig(
       globalCfg.configPath,
       (world) => {
-        const prevInstalled =
-          world.installed_by_persona && typeof world.installed_by_persona === "object"
-            ? { ...(world.installed_by_persona as Record<string, unknown>) }
-            : {};
-        prevInstalled[safeId] = currentInstalled;
-        world.installed_by_persona = prevInstalled;
+        world.installed = currentInstalled;
 
         if (body.connector === "qqbot" && body.config) {
           const prev =
@@ -2528,13 +2628,30 @@ export async function handleWorkbenchRequest(
             nextQQBot.app_secret = incomingSecret;
             delete nextQQBot.app_secret_file;
           }
-          // Automatically bind inbound QQ messages to the companion currently open in Studio
-          // unless an explicit defaultPersona override was passed.
-          nextQQBot.default_persona =
-            typeof body.config.defaultPersona === "string" && body.config.defaultPersona.trim()
+          const explicitPersona =
+            typeof body.config.defaultPersona === "string"
               ? body.config.defaultPersona.trim()
-              : safeId;
+              : undefined;
+          const boundPersona =
+            explicitPersona !== undefined
+              ? explicitPersona
+              : typeof prev.default_persona === "string" && prev.default_persona.trim()
+                ? prev.default_persona.trim()
+                : safeId;
+          if (boundPersona) {
+            nextQQBot.default_persona = boundPersona;
+          } else {
+            delete nextQQBot.default_persona;
+          }
           world.qqbot = nextQQBot;
+
+          const prevBindings =
+            world.bindings && typeof world.bindings === "object"
+              ? { ...(world.bindings as Record<string, unknown>) }
+              : {};
+          if (boundPersona) prevBindings.qqbot = boundPersona;
+          else delete prevBindings.qqbot;
+          world.bindings = prevBindings;
         } else if (body.connector === "bilibili" && body.config) {
           const prev =
             world.bilibili && typeof world.bilibili === "object"
@@ -2572,7 +2689,7 @@ export async function handleWorkbenchRequest(
       { chmod0600: Boolean(incomingSecret || hasInlineSecret) },
     );
 
-    if (body.connector === "web" && body.config) {
+    if (body.connector === "web" && body.config && safeId) {
       const chId = String(body.config.channelId || "web:chatroom:default").trim();
       const agentStateDir = getAgentStateDir(safeId, globalCfg);
       fs.mkdirSync(agentStateDir, { recursive: true });
@@ -2601,20 +2718,45 @@ export async function handleWorkbenchRequest(
         const reconfigRes = (await worldHub.router.read("/world/qqbot/actions/reconfigure", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify(latestQQBot),
-        })) as { ok?: boolean; status?: Record<string, unknown> };
+          body: JSON.stringify({ ...latestQQBot, waitReadyMs: 6_000 }),
+        })) as { ok?: boolean; error?: string; status?: Record<string, unknown> };
 
+        if (reconfigRes?.ok === false) {
+          const errMsg =
+            reconfigRes.error ||
+            String(reconfigRes.status?.lastError || "WebSocket 网关握手失败，请检查机器人事件权限。");
+          return {
+            status: 200,
+            body: {
+              success: false,
+              saved: true,
+              probeOk: true,
+              connected: false,
+              installed: currentInstalled,
+              liveStatus: reconfigRes.status ?? null,
+              error: errMsg,
+              message: errMsg,
+            },
+          };
+        }
+
+        const isReady = reconfigRes?.status?.gatewayState === "ready";
+        const hasBoundPersona = Boolean(latestQQBot.defaultPersona);
         const modeHint =
           latestQQBot.transport === "webhook"
             ? "校验通过并已生效（Webhook 模式需配合公网 HTTPS 反代监听）"
-            : "已连接官方 QQ 机器人，现在可以直接在 QQ 里找伴侣聊天";
+            : isReady
+              ? hasBoundPersona
+                ? "已连上官方 QQ 机器人，现在可以直接在 QQ 里发消息测试"
+                : "已连上 QQ 网关，请选择一位绑定伴侣后启用自动回复"
+              : "校验通过，正在完成 WebSocket 握手（状态将自动刷新）";
         return {
           status: 200,
           body: {
             success: true,
             saved: true,
             probeOk: true,
-            connected: true,
+            connected: isReady,
             restartRequired: false,
             installed: currentInstalled,
             liveStatus: reconfigRes?.status ?? null,

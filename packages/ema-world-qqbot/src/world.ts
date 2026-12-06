@@ -155,6 +155,12 @@ export class QQBotWorld extends EmaWorld {
   private gateway: QQBotGatewayClient | null = null;
   private ctx: EmaCtx | null = null;
   private lastError: string | null = null;
+  private lastDispatchError: string | null = null;
+  private inboundCount = 0;
+  private replyCount = 0;
+  private lastInboundSummary: string | null = null;
+  private lastInboundAt: number | null = null;
+  private readyWaiters: Array<(result: { ready: boolean; error?: string }) => void> = [];
 
   constructor(options: QQBotWorldOptions) {
     super();
@@ -302,11 +308,21 @@ export class QQBotWorld extends EmaWorld {
               headers: { "content-type": "application/json" },
             });
           }
-          const body = (routeCtx.body || {}) as Partial<QQBotWorldConfig>;
-          this.reconfigure(body);
-          return { ok: true, status: this.getStatus() };
+          const body = (routeCtx.body || {}) as Partial<QQBotWorldConfig> & {
+            waitReadyMs?: number;
+          };
+          const waitReadyMs =
+            typeof body.waitReadyMs === "number" && body.waitReadyMs >= 0
+              ? Math.min(body.waitReadyMs, 15_000)
+              : 6_000;
+          const result = await this.reconfigureAndWait(body, waitReadyMs);
+          return {
+            ok: result.ok,
+            error: result.error,
+            status: this.getStatus(),
+          };
         },
-        "Hot-reconfigure QQ Bot credentials/transport and reconnect WebSocket without restart",
+        "Hot-reconfigure QQ Bot credentials/transport and wait briefly for WebSocket READY",
       ),
     );
     if (this.config.transport === "webhook" && this.exposeRouterWebhook) {
@@ -371,8 +387,20 @@ export class QQBotWorld extends EmaWorld {
       dispatchMode: this.onInbound ? "active-hook" : "storage-and-routes",
       defaultPersona: this.config.defaultPersona || null,
       channelsCount: this.store.listChannels().length,
+      inboundCount: this.inboundCount,
+      replyCount: this.replyCount,
+      lastInboundSummary: this.lastInboundSummary,
+      lastInboundAt: this.lastInboundAt,
       lastError: this.lastError,
+      lastDispatchError: this.lastDispatchError,
     };
+  }
+
+  private settleReadyWaiters(result: { ready: boolean; error?: string }): void {
+    const waiters = this.readyWaiters.splice(0, this.readyWaiters.length);
+    for (const resolve of waiters) {
+      resolve(result);
+    }
   }
 
   private startGateway(): void {
@@ -388,11 +416,18 @@ export class QQBotWorld extends EmaWorld {
       onStateChange: (state) => {
         if (state === "ready") {
           this.lastError = null;
+          this.settleReadyWaiters({ ready: true });
+        } else if (state === "closed") {
+          this.settleReadyWaiters({ ready: false, error: this.lastError || "WebSocket 连接已关闭" });
         }
       },
       onError: (err) => {
         this.lastError = formatFriendlyQQBotError(err);
         this.onError?.(err);
+        // Surface terminal close errors immediately to any awaiting reconfigure() call.
+        if (this.gateway?.state === "closed") {
+          this.settleReadyWaiters({ ready: false, error: this.lastError });
+        }
       },
       onEvent: async (env) => {
         await this.handleInboundEvent(env);
@@ -449,23 +484,47 @@ export class QQBotWorld extends EmaWorld {
    * reconnects the WebSocket Gateway immediately with zero host restart.
    */
   reconfigure(next: Partial<QQBotWorldConfig>): void {
-    if (this.gateway) {
-      this.gateway.close();
-      this.gateway = null;
-    }
-    this.config = {
+    const prevSecret = this.tryResolveSecret();
+    const nextConfig: QQBotWorldConfig = {
       ...this.config,
       ...next,
       appId: typeof next.appId === "string" ? next.appId.trim() : this.config.appId,
       transport: next.transport ?? this.config.transport,
       sandbox: next.sandbox !== undefined ? Boolean(next.sandbox) : this.config.sandbox,
+      defaultPersona:
+        next.defaultPersona !== undefined ? next.defaultPersona : this.config.defaultPersona,
     };
+    let nextSecret = "";
+    try {
+      nextSecret = resolveQQBotAppSecret(nextConfig);
+    } catch {
+      nextSecret = "";
+    }
+
+    const transportChanged =
+      nextConfig.appId !== this.config.appId ||
+      nextSecret !== prevSecret ||
+      nextConfig.transport !== this.config.transport ||
+      nextConfig.sandbox !== this.config.sandbox;
+
+    this.config = nextConfig;
+    this.lastDispatchError = null;
+
+    // Fast path: rebinding defaultPersona/aliases while the same gateway is already live.
+    if (!transportChanged && this.gateway && this.gateway.state === "ready") {
+      return;
+    }
+
+    this.settleReadyWaiters({ ready: false, error: "reconfigured" });
+    if (this.gateway) {
+      this.gateway.close();
+      this.gateway = null;
+    }
     this.lastError = null;
 
-    const secret = this.tryResolveSecret();
     this.auth =
-      this.config.appId && secret
-        ? createQQBotTokenManager({ appId: this.config.appId, appSecret: secret })
+      this.config.appId && nextSecret
+        ? createQQBotTokenManager({ appId: this.config.appId, appSecret: nextSecret })
         : null;
     this.rest = this.auth
       ? createQQBotRestClient({ auth: this.auth, sandbox: this.config.sandbox })
@@ -474,6 +533,48 @@ export class QQBotWorld extends EmaWorld {
     if (this.ctx && this.config.transport === "websocket" && this.auth && this.rest) {
       this.startGateway();
     }
+  }
+
+  /**
+   * Reconfigures and (in WebSocket mode) waits up to `timeoutMs` for Tencent's `READY` event
+   * or an immediate terminal close error so Studio UI displays real online status right away.
+   */
+  async reconfigureAndWait(
+    next: Partial<QQBotWorldConfig>,
+    timeoutMs = 6_000,
+  ): Promise<{ ok: boolean; ready: boolean; error?: string }> {
+    this.reconfigure(next);
+    if (this.config.transport !== "websocket" || !this.gateway) {
+      return { ok: true, ready: false };
+    }
+    if (this.gateway.state === "ready") {
+      return { ok: true, ready: true };
+    }
+    if (timeoutMs <= 0) {
+      return { ok: true, ready: false };
+    }
+
+    return await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        const idx = this.readyWaiters.indexOf(onSettled);
+        if (idx >= 0) this.readyWaiters.splice(idx, 1);
+        resolve({
+          ok: !this.lastError,
+          ready: this.gateway?.state === "ready",
+          error: this.lastError ?? undefined,
+        });
+      }, timeoutMs);
+
+      const onSettled = (res: { ready: boolean; error?: string }) => {
+        clearTimeout(timer);
+        resolve({
+          ok: res.ready,
+          ready: res.ready,
+          error: res.error,
+        });
+      };
+      this.readyWaiters.push(onSettled);
+    });
   }
 
   /**
@@ -651,6 +752,9 @@ export class QQBotWorld extends EmaWorld {
     );
 
     if (inserted) {
+      this.inboundCount += 1;
+      this.lastInboundAt = nowMs;
+      this.lastInboundSummary = `${input.sender.name}: ${input.content.slice(0, 48)}`;
       this.ctx?.inputBatcher.push(input);
       if (this.onInbound) {
         // Durable SQLite persistence is the transport completion boundary for both WebSocket
@@ -659,8 +763,12 @@ export class QQBotWorld extends EmaWorld {
         const hook = this.onInbound;
         setImmediate(() => {
           void Promise.resolve()
-            .then(() => hook(input, envelope))
+            .then(async () => {
+              await hook(input, envelope);
+              this.lastDispatchError = null;
+            })
             .catch((err) => {
+              this.lastDispatchError = formatFriendlyQQBotError(err);
               this.onError?.(err instanceof Error ? err : new Error(String(err)));
             });
         });
@@ -730,6 +838,7 @@ export class QQBotWorld extends EmaWorld {
       },
     });
 
+    this.replyCount += 1;
     return {
       mode: replyWindow ? "passive" : "proactive",
       result,
@@ -743,6 +852,18 @@ export function createQQBotWorld(options: QQBotWorldOptions): QQBotWorld {
 
 function formatFriendlyQQBotError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
+  if (/\b4014\b/.test(raw)) {
+    return "QQ 开放平台拒绝事件订阅（4014）：请到 q.qq.com -> 回调/事件配置开启群聊 @ 与单聊事件权限，或检查沙箱测试群配置。";
+  }
+  if (/\b4004\b/.test(raw)) {
+    return "QQ 网关鉴权失败（4004）：请核对 AppID 与 AppSecret。";
+  }
+  if (/\b4914\b|\b4915\b/.test(raw)) {
+    return "该 QQ 机器人已下架或被封禁（4914/4915），无法建立连接。";
+  }
+  if (/\b1006\b/.test(raw)) {
+    return "与腾讯 WebSocket 网关连接中断（1006），正在自动重连…";
+  }
   if (/11298|whitelist|白名单|ip.*not.*allow/i.test(raw)) {
     const ipMatch = raw.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/);
     const ipHint = ipMatch ? `（当前出口 IP: ${ipMatch[0]}）` : "";

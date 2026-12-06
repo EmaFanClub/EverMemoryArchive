@@ -95,7 +95,10 @@ export class EmaWorldQQBotPlugin {
               content: input.content,
               preferredPersonaId,
             });
-            if (res?.replyText?.trim()) {
+            if (!res) {
+              throw new Error("尚未绑定回复伴侣：请在 Studio 外部世界卡片中选择一位绑定伴侣。");
+            }
+            if (res.replyText?.trim()) {
               await world.replyToChannel(input.partId, res.replyText.trim(), {
                 replyToMsgId: input.id,
               });

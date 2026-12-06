@@ -221,6 +221,13 @@ export class QQBotGatewayClient {
         this.lastAckedSeq = null;
       }
 
+      if (closeCode !== 1000) {
+        const reason = typeof event?.reason === "string" && event.reason.trim() ? ` (${event.reason.trim()})` : "";
+        this.onError?.(
+          new Error(`[EMA QQBot Gateway] WebSocket closed with code ${closeCode}${reason}; reconnecting.`),
+        );
+      }
+
       this.scheduleReconnect();
     });
   }

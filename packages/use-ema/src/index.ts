@@ -174,13 +174,13 @@ export class UseEmaPlugin {
       })();
       const personas = listPersonas(latestCfg.personasDir);
       const validIds = new Set(personas.map((p) => p.id));
+      // Explicit world-to-persona binding is required before auto-replying.
       const candidates = [
         req.preferredPersonaId,
         req.worldId === "qqbot" ? latestCfg.world.qqbot?.defaultPersona : undefined,
-        personas.length === 1 ? personas[0].id : undefined,
       ];
       const targetPersonaId = candidates.find(
-        (id): id is string => typeof id === "string" && validIds.has(id),
+        (id): id is string => typeof id === "string" && id.trim().length > 0 && validIds.has(id),
       );
       if (!targetPersonaId) return null;
 
