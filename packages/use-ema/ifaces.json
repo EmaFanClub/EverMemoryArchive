@@ -1,5 +1,5 @@
 {
- "hash": "3581f8417d22e4736520688054abac69d6fbad85ea8ceaadd891cc1af0736c77",
+ "hash": "f649775d4b84f2cb3cfcec7052f20f12d5d88358d725ef8d82a511392c978e45",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -184,6 +184,29 @@
     }
    }
   },
+  "@penguinharness/use-ema#PenguinAppData": {
+   "name": "PenguinAppData",
+   "methods": {
+    "dataPaths": {
+     "params": [
+      {
+       "data": "string"
+      },
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "promise": {
+       "data": {
+        "$ref": "@penguinharness/use-ema#PenguinAppDataPaths"
+       }
+      }
+     }
+    }
+   },
+   "slots": {}
+  },
   "@penguinharness/use-ema#PenguinPaths": {
    "name": "PenguinPaths",
    "methods": {},
@@ -252,6 +275,11 @@
    "configFields?": {
     "$ref": "typescript#Array<EmaWorldConfigField>"
    }
+  },
+  "@penguinharness/use-ema#PenguinAppDataPaths": {
+   "dataDir": "string",
+   "cacheDir": "string",
+   "stateDir": "string"
   },
   "@prism-shadow/EverMemoryArchive#EmaGlobalConfig": {
    "configPath": "string",
@@ -365,6 +393,9 @@
    "requires": {
     "paths": {
      "iface": "@penguinharness/use-ema#PenguinPaths"
+    },
+    "appData": {
+     "iface": "@penguinharness/use-ema#PenguinAppData"
     }
    },
    "provides": {

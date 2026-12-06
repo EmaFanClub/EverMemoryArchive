@@ -16,6 +16,8 @@ import { Bind, Interface, Module, Provide, Use } from "@prismshadow/penguin-core
 import type { ClassCtx, Plugin } from "@prismshadow/penguin-core/plugin";
 import type { Hono } from "hono";
 import {
+  DEFAULT_PENGUIN_PROJECT_ID,
+  EMA_APP_ID,
   createWorldHubInstance,
   ensureEmaGlobalConfig,
   loadEmaGlobalConfig,
@@ -48,6 +50,19 @@ export const USE_EMA_API_PREFIX = "/api/plugins/@penguinharness/use-ema";
 @Interface()
 export abstract class PenguinPaths {
   abstract root: string;
+}
+
+/** One system app's three folders in a Penguin Project (PRFC-0036 `AppDataPaths`). */
+export interface PenguinAppDataPaths {
+  dataDir: string;
+  cacheDir: string;
+  stateDir: string;
+}
+
+/** Consumer-side structural interface matching Penguin Server's `AppData` capability (PRFC-0036). */
+@Interface()
+export abstract class PenguinAppData {
+  abstract dataPaths(projectId: string, appId: string): Promise<PenguinAppDataPaths>;
 }
 
 @Module({
@@ -87,14 +102,27 @@ export abstract class PenguinPaths {
 })
 export class UseEmaPlugin {
   @Use() private readonly paths!: PenguinPaths;
+  @Use() private readonly appData!: PenguinAppData;
   @Provide() personaRegistry!: EmaPersonaRegistry;
   @Provide() worldPluginRegistry!: EmaWorldPluginRegistry;
   @Bind("UseEmaRoutes.routes") routes!: Hono;
   worldHub!: SharedWorldHub;
 
-  setup({ contributions, effect }: ClassCtx) {
+  async setup({ contributions, effect }: ClassCtx) {
     const dataRoot = this.paths.root;
-    const emaConfig = ensureEmaGlobalConfig({ dataRoot });
+    let emaDataDir: string | undefined;
+    if (this.appData && typeof this.appData.dataPaths === "function") {
+      try {
+        const resolved = await this.appData.dataPaths(DEFAULT_PENGUIN_PROJECT_ID, EMA_APP_ID);
+        if (resolved && typeof resolved.dataDir === "string" && resolved.dataDir.trim()) {
+          emaDataDir = resolved.dataDir;
+        }
+      } catch {
+        // Brand-new server before default_project exists or system_agent held by user agent;
+        // fall back cleanly to the deterministic PRFC-0032/0034 path under dataRoot.
+      }
+    }
+    const emaConfig = ensureEmaGlobalConfig({ dataRoot, emaDataDir });
 
     const RESERVED_WORLD_IDS = new Set(["web", "bilibili", "channel", "routes"]);
     const worldsById = new Map<string, RegisteredWorldPluginEntry>();
@@ -195,7 +223,7 @@ export class UseEmaPlugin {
             undefined,
             latestCfg.personasDir,
             {
-              runtime: { dataRoot, worldHub: this.worldHub },
+              runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: this.worldHub },
               globalCfg: latestCfg,
             },
           );
@@ -286,6 +314,7 @@ export class UseEmaPlugin {
     };
     this.routes = createUseEmaRoutes({
       dataRoot,
+      configPath: emaConfig.configPath,
       builtinPersonas,
       worldPlugins: contributedWorldMeta,
       worldHub: this.worldHub,

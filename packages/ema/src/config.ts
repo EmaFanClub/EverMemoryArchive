@@ -2,7 +2,8 @@
  * @prism-shadow/ema - Global & Agent-Specific TOML Configuration Loader
  *
  * Principles:
- * 1. Configuration is driven by global `config.toml` (`~/.penguin/data/ema/config.toml`)
+ * 1. Configuration is driven by global `config.toml` under Penguin's PRFC-0032/0034/0036
+ *    system-app data folder (`~/.penguin/data/projects/default_project/agents/system_agent/app/data/ema/config.toml`)
  *    and agent-specific `config.toml` (`<app_data_dir>/agents/<agentId>/agent_state/config.toml`).
  *    No environment variable (`process.env`) lookups.
  * 2. Fail fast (panic) on missing or malformed configuration instead of silent fallbacks.
@@ -14,11 +15,33 @@ import os from "node:os";
 import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
+export const DEFAULT_PENGUIN_PROJECT_ID = "default_project";
+export const PENGUIN_SYSTEM_AGENT_ID = "system_agent";
+export const EMA_APP_ID = "ema";
+
+/**
+ * Resolves the Penguin PRFC-0032 / PRFC-0034 / PRFC-0036 compliant plugin data folder
+ * for EMA inside a Penguin data root:
+ * `<dataRoot>/projects/<projectId>/agents/system_agent/app/data/ema`
+ */
+export function resolveEmaPluginDataDir(
+  dataRoot: string = path.join(os.homedir(), ".penguin", "data"),
+  projectId: string = DEFAULT_PENGUIN_PROJECT_ID,
+): string {
+  return path.join(
+    path.resolve(dataRoot),
+    "projects",
+    projectId,
+    "agents",
+    PENGUIN_SYSTEM_AGENT_ID,
+    "app",
+    "data",
+    EMA_APP_ID,
+  );
+}
+
 export const DEFAULT_GLOBAL_CONFIG_PATH = path.join(
-  os.homedir(),
-  ".penguin",
-  "data",
-  "ema",
+  resolveEmaPluginDataDir(),
   "config.toml",
 );
 
@@ -291,11 +314,18 @@ function parseQQBotConfig(
 export interface EnsureEmaGlobalConfigOptions {
   /** Penguin server data root (e.g. `~/.penguin/data` or injected `Paths.root`). */
   dataRoot?: string;
-  /** Explicit path to global `config.toml` (defaults to `<dataRoot>/ema/config.toml`). */
+  /** Penguin project id owning this EMA app instance (defaults to `default_project`). */
+  projectId?: string;
+  /**
+   * Explicit EMA plugin data directory (e.g. from Penguin `AppData.dataPaths(projectId, "ema").dataDir`).
+   * Defaults to `<dataRoot>/projects/<projectId>/agents/system_agent/app/data/ema`.
+   */
+  emaDataDir?: string;
+  /** Explicit path to global `config.toml` (defaults to `<emaDataDir>/config.toml`). */
   configPath?: string;
-  /** Explicit Penguin project app data dir (defaults to `<dataRoot>/projects/default_project`). */
+  /** Explicit Penguin project app data dir (defaults to `<dataRoot>/projects/<projectId>`). */
   appDataDir?: string;
-  /** Explicit personas directory (defaults to `<dataRoot>/ema/personas`). */
+  /** Explicit personas directory (defaults to `<emaDataDir>/personas`). */
   personasDir?: string;
   /** Shared world server port (defaults to 17480). */
   worldPort?: number;
@@ -315,14 +345,17 @@ export function ensureEmaGlobalConfig(
   const dataRoot = path.resolve(
     options.dataRoot ?? path.join(os.homedir(), ".penguin", "data"),
   );
-  const emaRoot = path.join(dataRoot, "ema");
+  const projectId = options.projectId?.trim() || DEFAULT_PENGUIN_PROJECT_ID;
+  const emaRoot = path.resolve(
+    options.emaDataDir ?? resolveEmaPluginDataDir(dataRoot, projectId),
+  );
   const configPath = path.resolve(
     options.configPath ?? path.join(emaRoot, "config.toml"),
   );
 
   if (!fs.existsSync(configPath)) {
     const appDataDir = path.resolve(
-      options.appDataDir ?? path.join(dataRoot, "projects", "default_project"),
+      options.appDataDir ?? path.join(dataRoot, "projects", projectId),
     );
     const personasDir = path.resolve(
       options.personasDir ?? path.join(emaRoot, "personas"),
@@ -330,9 +363,9 @@ export function ensureEmaGlobalConfig(
     const worldsDir = path.join(emaRoot, "worlds");
     const port = options.worldPort ?? 17480;
 
-    fs.mkdirSync(path.dirname(configPath), { recursive: true });
-    fs.mkdirSync(personasDir, { recursive: true });
-    fs.mkdirSync(worldsDir, { recursive: true });
+    fs.mkdirSync(path.dirname(configPath), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(personasDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(worldsDir, { recursive: true, mode: 0o700 });
 
     const initialDoc = {
       app_data_dir: appDataDir,

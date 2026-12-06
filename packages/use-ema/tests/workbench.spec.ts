@@ -106,7 +106,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         expect(c.avatarDataUrl).toMatch(/^data:image\/png;base64,/);
       }
 
-      // 3. Explicitly importing aoi_rei copies it into dataRoot/ema/personas/aoi_rei without mutating the package
+      // 3. Explicitly importing aoi_rei copies it into Penguin's PRFC-0036 AppData folder without mutating the package
       const beforePkgToml = fs.readFileSync(path.join(aoiDir, "persona", "persona.toml"), "utf-8");
       const importRes = await app.request("/api/plugins/@penguinharness/use-ema/persona/import", {
         method: "POST",
@@ -117,9 +117,24 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       const imported = (await importRes.json()) as any;
       expect(imported.success).toBe(true);
       expect(imported.id).toBe("aoi_rei");
-      expect(fs.existsSync(path.join(freshRoot, "ema", "personas", "aoi_rei", "persona.toml"))).toBe(
-        true,
-      );
+      expect(
+        fs.existsSync(
+          path.join(
+            freshRoot,
+            "projects",
+            "default_project",
+            "agents",
+            "system_agent",
+            "app",
+            "data",
+            "ema",
+            "personas",
+            "aoi_rei",
+            "persona.toml",
+          ),
+        ),
+      ).toBe(true);
+      expect(fs.existsSync(path.join(freshRoot, "ema"))).toBe(false);
 
       // Active personas now contains ONLY the imported aoi_rei
       const listAfter = (await (
@@ -181,11 +196,26 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
     try {
       const app = createUseEmaRoutes({ dataRoot: freshRoot });
 
-      // 1. Fresh install: GET /personas auto-bootstraps config.toml and returns []
+      // 1. Fresh install: GET /personas auto-bootstraps config.toml in Penguin's PRFC-0036 AppData folder and returns []
       const list0 = await app.request("/api/plugins/@penguinharness/use-ema/personas");
       expect(list0.status).toBe(200);
       expect(await list0.json()).toEqual({ personas: [] });
-      expect(fs.existsSync(path.join(freshRoot, "ema", "config.toml"))).toBe(true);
+      expect(
+        fs.existsSync(
+          path.join(
+            freshRoot,
+            "projects",
+            "default_project",
+            "agents",
+            "system_agent",
+            "app",
+            "data",
+            "ema",
+            "config.toml",
+          ),
+        ),
+      ).toBe(true);
+      expect(fs.existsSync(path.join(freshRoot, "ema"))).toBe(false);
 
       // 2. Onboarding Step 1: create first companion
       const createRes = await app.request("/api/plugins/@penguinharness/use-ema/persona/create", {
@@ -736,8 +766,39 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
 
       const factory: EmaWorldFactory = ({ dbPath }) => new StubExternalWorld(dbPath);
       const plugin = new UseEmaPlugin();
+      const appDataDir = path.join(
+        tmpRoot,
+        "projects",
+        "default_project",
+        "agents",
+        "system_agent",
+        "app",
+        "data",
+        "ema",
+      );
+      let appDataCalled: [string, string] | null = null;
       (plugin as any).paths = { root: tmpRoot };
-      plugin.setup({
+      (plugin as any).appData = {
+        dataPaths: async (projectId: string, appId: string) => {
+          appDataCalled = [projectId, appId];
+          fs.mkdirSync(appDataDir, { recursive: true, mode: 0o700 });
+          return {
+            dataDir: appDataDir,
+            cacheDir: path.join(
+              tmpRoot,
+              "projects",
+              projectId,
+              "agents",
+              "system_agent",
+              "app",
+              "cache",
+              appId,
+            ),
+            stateDir: path.join(tmpRoot, "run", projectId, "system_agent", appId),
+          };
+        },
+      };
+      await plugin.setup({
         contributions: {
           personas: [],
           worlds: [
@@ -758,6 +819,9 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       } as any);
 
       try {
+        expect(appDataCalled).toEqual(["default_project", "ema"]);
+        expect(fs.existsSync(path.join(appDataDir, "config.toml"))).toBe(true);
+        expect(fs.existsSync(path.join(tmpRoot, "ema"))).toBe(false);
         expect(plugin.worldPluginRegistry.list().map((w) => w.worldId)).toEqual(["qqbot"]);
         expect(plugin.worldHub.registry.list().map((w) => w.name)).toContain("qqbot");
 

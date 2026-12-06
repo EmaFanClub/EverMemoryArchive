@@ -2,8 +2,9 @@
  * @prism-shadow/ema - Shared World Data & HTTP Server Hub
  *
  * Centralizes all EMA World state on the same machine under the unified directory
- * configured in global `config.toml` (`~/.penguin/data/ema/config.toml`) and serves
- * the unified `SimpleEmaRouter`.
+ * configured in global `config.toml`
+ * (`~/.penguin/data/projects/default_project/agents/system_agent/app/data/ema/config.toml`)
+ * and serves the unified `SimpleEmaRouter`.
  *
  * Deployment modes:
  * 1. **Plugin-hosted (primary)**: `UseEmaPlugin` hosts the in-process `SharedWorldHub`
@@ -19,7 +20,13 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { loadEmaAgentConfig, loadEmaGlobalConfig } from "./config.js";
+import {
+  EMA_APP_ID,
+  PENGUIN_SYSTEM_AGENT_ID,
+  loadEmaAgentConfig,
+  loadEmaGlobalConfig,
+  resolveEmaPluginDataDir,
+} from "./config.js";
 import { SimpleEmaRouter } from "./router.js";
 import { PenguinChannelWorld } from "./worlds/penguin-channel-world.js";
 import { BilibiliWorld } from "./worlds/bilibili/index.js";
@@ -317,13 +324,14 @@ export function getOrCreateSharedWorldHub(options: SharedWorldHubOptions = {}): 
 export function resolveEffectiveWorldConfigPath(options: {
   configPath?: string;
   dataRoot?: string;
+  projectId?: string;
 } = {}): string | undefined {
   if (options.configPath) {
     return path.resolve(options.configPath);
   }
   const explicitRoot = options.dataRoot || process.env.PENGUIN_HOME;
   if (explicitRoot) {
-    return path.join(path.resolve(explicitRoot), "ema", "config.toml");
+    return path.join(resolveEmaPluginDataDir(explicitRoot, options.projectId), "config.toml");
   }
   return undefined;
 }
@@ -335,17 +343,44 @@ function normalizeLoopbackHost(rawHost: string | undefined): string {
   return "127.0.0.1";
 }
 
+function inferPenguinDataRootFromConfigPath(configPath: string): string | null {
+  const resolved = path.resolve(configPath);
+  if (path.basename(resolved) !== "config.toml") {
+    return null;
+  }
+  // Canonical Penguin PRFC-0032/0034/0036 system-app path:
+  // <dataRoot>/projects/<projectId>/agents/system_agent/app/data/ema/config.toml
+  const emaDir = path.dirname(resolved);
+  const dataDir = path.dirname(emaDir);
+  const appDir = path.dirname(dataDir);
+  const agentDir = path.dirname(appDir);
+  const agentsDir = path.dirname(agentDir);
+  const projectDir = path.dirname(agentsDir);
+  const projectsDir = path.dirname(projectDir);
+  const rootDir = path.dirname(projectsDir);
+  if (
+    path.basename(emaDir) === EMA_APP_ID &&
+    path.basename(dataDir) === "data" &&
+    path.basename(appDir) === "app" &&
+    path.basename(agentDir) === PENGUIN_SYSTEM_AGENT_ID &&
+    path.basename(agentsDir) === "agents" &&
+    path.basename(projectDir).length > 0 &&
+    path.basename(projectsDir) === "projects" &&
+    rootDir !== projectsDir
+  ) {
+    return rootDir;
+  }
+  return null;
+}
+
 function inferPenguinDataRoot(options: DiscoverHostedWorldHubOptions): string | null {
   if (options.dataRoot) {
     return path.resolve(options.dataRoot);
   }
   if (options.configPath) {
-    const resolved = path.resolve(options.configPath);
-    const parentDir = path.dirname(resolved);
-    // Only associate an explicit --config with a Penguin dataRoot when it is the canonical <dataRoot>/ema/config.toml.
-    return path.basename(resolved) === "config.toml" && path.basename(parentDir) === "ema"
-      ? path.dirname(parentDir)
-      : null;
+    // Only associate an explicit --config with a Penguin dataRoot when it matches
+    // the canonical PRFC-0032/0034/0036 system-app path under <dataRoot>.
+    return inferPenguinDataRootFromConfigPath(options.configPath);
   }
   if (process.env.PENGUIN_HOME) {
     return path.resolve(process.env.PENGUIN_HOME);
