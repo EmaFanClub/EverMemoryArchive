@@ -2,11 +2,12 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { ensureEmaGlobalConfig } from "../src/config.js";
 import {
   USE_EMA_WORLD_ROUTE_PREFIX,
   discoverHostedWorldHub,
+  ensureSharedWorldServer,
   getOrCreateSharedWorldHub,
   resolveWorldHubConnection,
   type SharedWorldHub,
@@ -14,12 +15,30 @@ import {
 
 describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
   const disposables: Array<() => Promise<void> | void> = [];
+  let savedPenguinHome: string | undefined;
+  let savedPenguinApiUrl: string | undefined;
+  let savedPenguinApiToken: string | undefined;
+
+  beforeEach(() => {
+    savedPenguinHome = process.env.PENGUIN_HOME;
+    savedPenguinApiUrl = process.env.PENGUIN_API_URL;
+    savedPenguinApiToken = process.env.PENGUIN_API_TOKEN;
+    delete process.env.PENGUIN_HOME;
+    delete process.env.PENGUIN_API_URL;
+    delete process.env.PENGUIN_API_TOKEN;
+  });
 
   afterEach(async () => {
     while (disposables.length > 0) {
       const fn = disposables.pop()!;
       await fn();
     }
+    if (savedPenguinHome === undefined) delete process.env.PENGUIN_HOME;
+    else process.env.PENGUIN_HOME = savedPenguinHome;
+    if (savedPenguinApiUrl === undefined) delete process.env.PENGUIN_API_URL;
+    else process.env.PENGUIN_API_URL = savedPenguinApiUrl;
+    if (savedPenguinApiToken === undefined) delete process.env.PENGUIN_API_TOKEN;
+    else process.env.PENGUIN_API_TOKEN = savedPenguinApiToken;
   });
 
   it("getOrCreateSharedWorldHub hosts worlds in-process without binding a standalone TCP server", () => {
@@ -32,10 +51,7 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
 
     expect(hub.httpServer).toBeNull();
     expect(hub.listFormattedRoutes().some((r) => r.prefix.startsWith("/world/web"))).toBe(true);
-
-    // Same config returns the same in-process singleton
-    const again = getOrCreateSharedWorldHub({ configPath: cfg.configPath });
-    expect(again).toBe(hub);
+    expect(getOrCreateSharedWorldHub({ configPath: cfg.configPath })).toBe(hub);
   });
 
   it("auto-discovers a live UseEmaPlugin-hosted World Hub via server.lock + api-token", async () => {
@@ -90,25 +106,91 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
     const resolved = await resolveWorldHubConnection({ configPath: cfg.configPath });
     expect(resolved.mode).toBe("plugin-host");
     expect(resolved.url).toBe(discovered!.url);
+    expect(resolved.configPath).toBe(path.resolve(cfg.configPath));
   });
 
-  it("falls back to standalone config.toml world.url when no Penguin host is running", async () => {
-    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-fallback-hub-"));
+  it("never sends local disk api-token to a remote penguinApiUrl", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-remote-token-"));
+    disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(tmpRoot, "api-token"), "local-admin-secret", "utf8");
+
+    let seenAuth: string | undefined;
+    const mockFetch: typeof fetch = async (_url, init) => {
+      const h = new Headers(init?.headers);
+      seenAuth = h.get("authorization") ?? undefined;
+      return new Response(JSON.stringify({ routes: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const discovered = await discoverHostedWorldHub({
+      dataRoot: tmpRoot,
+      penguinApiUrl: "https://remote.example.com",
+      fetchImpl: mockFetch,
+    });
+    expect(discovered?.mode).toBe("plugin-host");
+    expect(discovered?.token).toBeUndefined();
+    expect(seenAuth).toBeUndefined();
+  });
+
+  it("throws fail-closed on HTTP 401/403 instead of silently falling back to standalone", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-auth-fail-"));
+    disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+    const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
+
+    const mockFetch: typeof fetch = async () => new Response("unauthorized", { status: 401 });
+
+    await expect(
+      resolveWorldHubConnection({
+        configPath: cfg.configPath,
+        penguinApiUrl: "http://127.0.0.1:7364",
+        fetchImpl: mockFetch,
+      }),
+    ).rejects.toThrow(/EMA World Auth Panic/);
+  });
+
+  it("does not dispose a pre-existing borrowed in-process hub when standalone bind fails", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-bind-fail-"));
+    disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+
+    // Occupy an ephemeral port first
+    const blocker = http.createServer((_req, res) => res.end("busy"));
+    await new Promise<void>((resolve) => blocker.listen(0, "127.0.0.1", resolve));
+    disposables.push(() => new Promise<void>((resolve) => blocker.close(() => resolve())));
+    const occupiedPort = (blocker.address() as { port: number }).port;
+
+    const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
+    const rawToml = fs.readFileSync(cfg.configPath, "utf8");
+    fs.writeFileSync(
+      cfg.configPath,
+      rawToml.replace(/port = \d+/, `port = ${occupiedPort}`).replace(/17480/g, String(occupiedPort)),
+      "utf8",
+    );
+
+    const borrowedHub = getOrCreateSharedWorldHub({ configPath: cfg.configPath });
+    disposables.push(() => borrowedHub.dispose());
+
+    await expect(ensureSharedWorldServer({ configPath: cfg.configPath })).rejects.toThrow(
+      /EMA World Server Panic/,
+    );
+
+    // Borrowed in-process hub must still be cached and operational
+    expect(getOrCreateSharedWorldHub({ configPath: cfg.configPath })).toBe(borrowedHub);
+    const routesRes = (await borrowedHub.router.read("/world/routes")) as { routes: unknown[] };
+    expect(Array.isArray(routesRes.routes)).toBe(true);
+  });
+
+  it("uses custom PENGUIN_HOME consistently for both discovery and standalone fallback", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-custom-home-"));
     disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
 
     const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
+    process.env.PENGUIN_HOME = tmpRoot;
 
-    const discovered = await discoverHostedWorldHub({
-      configPath: cfg.configPath,
-      dataRoot: tmpRoot,
-    });
-    expect(discovered).toBeNull();
-
-    const resolved = await resolveWorldHubConnection({
-      configPath: cfg.configPath,
-      dataRoot: tmpRoot,
-    });
+    const resolved = await resolveWorldHubConnection({});
     expect(resolved.mode).toBe("standalone");
+    expect(resolved.configPath).toBe(path.resolve(cfg.configPath));
     expect(resolved.url).toBe(cfg.world.url.replace(/\/+$/, ""));
   });
 });

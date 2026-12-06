@@ -363,18 +363,21 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
     expect(body.updatedAgentsMd).toContain("<!-- EMA_PERSONALITY_FEATURE_END -->");
   });
 
-  it("serves /world/routes in-process without binding a separate TCP server", async () => {
+  it("serves /world/routes and /world-config in-process without binding a separate TCP server", async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-test-worldhub-"));
+    const { createWorldHubInstance, ensureEmaGlobalConfig } = await import(
+      "@prism-shadow/EverMemoryArchive"
+    );
+    const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
+    const worldHub = createWorldHubInstance({ configPath: cfg.configPath });
     try {
-      const res = await handleWorkbenchRequest(
-        {
-          method: "GET",
-          path: "/world/routes",
-        },
-        undefined,
-        { dataRoot: tmpRoot },
-      );
+      const runtime = { dataRoot: tmpRoot, worldHub };
 
+      const res = await handleWorkbenchRequest(
+        { method: "GET", path: "/world/routes" },
+        undefined,
+        runtime,
+      );
       expect(res.status).toBe(200);
       const body = res.body as { routes?: Array<{ worldName: string; prefix: string }> };
       expect(Array.isArray(body.routes)).toBe(true);
@@ -383,11 +386,33 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       const health = await handleWorkbenchRequest(
         { method: "GET", path: "/health" },
         undefined,
-        { dataRoot: tmpRoot },
+        runtime,
       );
       expect(health.status).toBe(200);
       expect((health.body as any).worldHubMode).toBe("plugin-host");
+
+      const wc = await handleWorkbenchRequest(
+        { method: "GET", path: "/world-config" },
+        undefined,
+        runtime,
+      );
+      expect(wc.status).toBe(200);
+      expect((wc.body as any).server.online).toBe(true);
+      expect((wc.body as any).server.activeWorlds).toContain("web");
+
+      const probe = await handleWorkbenchRequest(
+        {
+          method: "POST",
+          path: "/world-config",
+          body: { id: "test-companion", action: "configure", connector: "web", testConnection: true },
+        },
+        undefined,
+        runtime,
+      );
+      expect(probe.status).toBe(200);
+      expect((probe.body as any).message).toContain("连通正常");
     } finally {
+      worldHub.dispose();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });

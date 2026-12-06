@@ -81,6 +81,8 @@ export interface DiscoveredWorldHub {
   url: string;
   token?: string;
   mode: "plugin-host" | "explicit" | "standalone";
+  /** Effective `config.toml` path aligned with discovery / fallback target. */
+  configPath?: string;
 }
 
 export interface DiscoverHostedWorldHubOptions {
@@ -275,16 +277,39 @@ export function getOrCreateSharedWorldHub(options: SharedWorldHubOptions = {}): 
   return hub;
 }
 
-function inferPenguinDataRoot(options: DiscoverHostedWorldHubOptions): string {
+function resolveEffectiveConfigPath(options: {
+  configPath?: string;
+  dataRoot?: string;
+}): string | undefined {
+  if (options.configPath) {
+    return path.resolve(options.configPath);
+  }
+  const explicitRoot = options.dataRoot || process.env.PENGUIN_HOME;
+  if (explicitRoot) {
+    return path.join(path.resolve(explicitRoot), "ema", "config.toml");
+  }
+  return undefined;
+}
+
+function isLoopbackUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
+function inferPenguinDataRoot(options: DiscoverHostedWorldHubOptions): string | null {
   if (options.dataRoot) {
     return path.resolve(options.dataRoot);
   }
   if (options.configPath) {
     const resolved = path.resolve(options.configPath);
     const parentDir = path.dirname(resolved);
-    if (path.basename(parentDir) === "ema") {
-      return path.dirname(parentDir);
-    }
+    // Only associate an explicit --config with a Penguin dataRoot when it lives under <dataRoot>/ema/config.toml.
+    return path.basename(parentDir) === "ema" ? path.dirname(parentDir) : null;
   }
   if (process.env.PENGUIN_HOME) {
     return path.resolve(process.env.PENGUIN_HOME);
@@ -296,15 +321,23 @@ function inferPenguinDataRoot(options: DiscoverHostedWorldHubOptions): string {
  * Auto-discovers a live `UseEmaPlugin`-hosted World Hub inside PenguinHarness
  * by reading `<dataRoot>/server.lock` and `<dataRoot>/api-token` and probing
  * `/api/plugins/@penguinharness/use-ema/world/routes`.
+ *
+ * Security & fail-closed contracts:
+ * - Local disk `<dataRoot>/api-token` is ONLY read for verified local/loopback targets,
+ *   never sent to a remote `penguinApiUrl` / `PENGUIN_API_URL`.
+ * - HTTP 401/403 from the Penguin host throws immediately instead of silently falling back
+ *   to another standalone endpoint.
  */
 export async function discoverHostedWorldHub(
   options: DiscoverHostedWorldHubOptions = {},
 ): Promise<DiscoveredWorldHub | null> {
   const dataRoot = inferPenguinDataRoot(options);
-  let baseUrl = (options.penguinApiUrl || process.env.PENGUIN_API_URL || "").trim();
+  const explicitApiUrl = (options.penguinApiUrl || process.env.PENGUIN_API_URL || "").trim();
+  let baseUrl = explicitApiUrl;
+  let fromLocalLock = false;
   let token = (options.penguinApiToken || process.env.PENGUIN_API_TOKEN || "").trim();
 
-  if (!baseUrl) {
+  if (!baseUrl && dataRoot) {
     const lockPath = path.join(dataRoot, "server.lock");
     if (fs.existsSync(lockPath)) {
       try {
@@ -318,6 +351,7 @@ export async function discoverHostedWorldHub(
               ? lock.host.trim()
               : "127.0.0.1";
           baseUrl = `http://${host}:${lock.port}`;
+          fromLocalLock = true;
         }
       } catch {
         // Ignore malformed server.lock
@@ -325,7 +359,12 @@ export async function discoverHostedWorldHub(
     }
   }
 
-  if (!token) {
+  if (!baseUrl) {
+    return null;
+  }
+
+  // Only read the local Penguin admin token from disk when targeting the local instance.
+  if (!token && dataRoot && (fromLocalLock || isLoopbackUrl(baseUrl))) {
     const tokenPath = path.join(dataRoot, "api-token");
     if (fs.existsSync(tokenPath)) {
       try {
@@ -336,45 +375,56 @@ export async function discoverHostedWorldHub(
     }
   }
 
-  if (!baseUrl) {
-    return null;
-  }
-
   const normalizedOrigin = baseUrl.replace(/\/+$/, "");
   const pluginBaseUrl = `${normalizedOrigin}${USE_EMA_WORLD_ROUTE_PREFIX}`;
   const probeUrl = `${pluginBaseUrl}/world/routes`;
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? 1500;
+  const effectiveConfigPath = resolveEffectiveConfigPath(options);
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let res: Response;
   try {
     const headers: Record<string, string> = {};
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }
-    const res = await fetchImpl(probeUrl, {
+    res = await fetchImpl(probeUrl, {
       method: "GET",
       headers,
       signal: controller.signal,
     });
-    if (!res.ok) {
-      return null;
-    }
-    const data = (await res.json()) as { routes?: unknown };
-    if (!data || !Array.isArray(data.routes)) {
-      return null;
-    }
-    return {
-      url: pluginBaseUrl,
-      token: token || undefined,
-      mode: "plugin-host",
-    };
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
   }
+
+  if (res.status === 401 || res.status === 403) {
+    throw new Error(
+      `[EMA World Auth Panic] Penguin host at ${normalizedOrigin} rejected credentials (HTTP ${res.status}). Check api-token or PENGUIN_API_TOKEN.`,
+    );
+  }
+  if (!res.ok) {
+    return null;
+  }
+
+  try {
+    const data = (await res.json()) as { routes?: unknown };
+    if (!data || !Array.isArray(data.routes)) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+
+  return {
+    url: pluginBaseUrl,
+    token: token || undefined,
+    mode: "plugin-host",
+    configPath: effectiveConfigPath,
+  };
 }
 
 /**
@@ -386,26 +436,33 @@ export async function discoverHostedWorldHub(
 export async function resolveWorldHubConnection(
   options: ResolveWorldHubConnectionOptions = {},
 ): Promise<DiscoveredWorldHub> {
+  const effectiveConfigPath = resolveEffectiveConfigPath(options);
+
   if (options.explicitUrl && options.explicitUrl.trim()) {
     return {
       url: options.explicitUrl.trim().replace(/\/+$/, ""),
       mode: "explicit",
+      configPath: effectiveConfigPath,
     };
   }
 
-  const hosted = await discoverHostedWorldHub(options);
+  const hosted = await discoverHostedWorldHub({
+    ...options,
+    configPath: effectiveConfigPath,
+  });
   if (hosted) {
     return hosted;
   }
 
-  const globalCfg = loadEmaGlobalConfig(options.configPath);
+  const globalCfg = loadEmaGlobalConfig(effectiveConfigPath);
   const agentCfg = options.agentId
-    ? loadEmaAgentConfig(options.agentId, globalCfg.appDataDir)
+    ? loadEmaAgentConfig(options.agentId, { globalConfigPath: globalCfg.configPath })
     : null;
   const fallbackUrl = (agentCfg ? agentCfg.world.url : globalCfg.world.url).replace(/\/+$/, "");
   return {
     url: fallbackUrl,
     mode: "standalone",
+    configPath: globalCfg.configPath,
   };
 }
 
@@ -433,6 +490,7 @@ export async function ensureSharedWorldServer(
   }
 
   const initPromise = (async () => {
+    const createdHere = !hub;
     if (!hub) {
       hub = getOrCreateSharedWorldHub({ configPath: cfg.configPath });
     }
@@ -492,7 +550,9 @@ export async function ensureSharedWorldServer(
           });
         });
       } catch (err) {
-        hub.dispose();
+        if (createdHere) {
+          hub.dispose();
+        }
         throw err;
       }
     }

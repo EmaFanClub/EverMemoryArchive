@@ -256,7 +256,7 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
       explicitUrl: explicitWorldUrl,
     });
     const agentCfg = agentId
-      ? loadEmaAgentConfig(agentId, { globalConfigPath: configPath })
+      ? loadEmaAgentConfig(agentId, { globalConfigPath: conn.configPath ?? configPath })
       : null;
 
     const requestWorldOverHttp = async (routePath: string, init: RequestInit = {}): Promise<any> => {
@@ -595,6 +595,12 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
       },
     });
 
+    if (!watch) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      proto.dispose();
+      return;
+    }
+
     const shutdown = () => {
       console.log("\n[Runner] Shutting down Minimal Prototype...");
       proto.dispose();
@@ -603,12 +609,6 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
 
     process.on("SIGINT", shutdown);
     process.on("SIGTERM", shutdown);
-
-    if (!watch) {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      proto.dispose();
-      return;
-    }
 
     const waitInterval = setInterval(() => {
       if (Date.now() >= endTime) {

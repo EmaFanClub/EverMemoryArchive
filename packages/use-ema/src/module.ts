@@ -2249,14 +2249,17 @@ export async function handleWorkbenchRequest(
   // World Configuration & Connection (Step 4: Connect World)
   if (req.method === "GET" && routePath === "/world-config") {
     const personaId = resolveTargetPersonaId(req.query?.id, personasDir);
-    const worldUrl = globalCfg.world.url;
+    const worldHub =
+      runtime?.worldHub ?? getOrCreateSharedWorldHub({ configPath: globalCfg.configPath });
     let serverOnline = false;
     const activeWorlds: string[] = [];
     try {
-      const res = await fetch(`${worldUrl}/world/web`, { signal: AbortSignal.timeout(1500) });
-      if (res.ok) {
-        serverOnline = true;
-        activeWorlds.push("web", "qq", "bilibili", "channel");
+      const mounted = worldHub.listFormattedRoutes();
+      serverOnline = true;
+      for (const name of ["web", "qq", "bilibili", "channel"]) {
+        if (mounted.some((r) => r.prefix.startsWith(`/world/${name}`))) {
+          activeWorlds.push(name);
+        }
       }
     } catch {
       serverOnline = false;
@@ -2292,7 +2295,9 @@ export async function handleWorkbenchRequest(
         success: true,
         installed,
         server: {
-          url: worldUrl,
+          url: globalCfg.world.url,
+          mode: "plugin-host",
+          apiPrefix: "/api/plugins/@penguinharness/use-ema/world",
           host: globalCfg.world.host,
           port: globalCfg.world.port,
           dataDir: globalCfg.world.dataDir,
@@ -2433,15 +2438,13 @@ export async function handleWorkbenchRequest(
     let probeMessage = "配置已写入 config.toml";
     if (body.testConnection) {
       const targetWorld = body.connector || "web";
+      const worldHub =
+        runtime?.worldHub ?? getOrCreateSharedWorldHub({ configPath: globalCfg.configPath });
       try {
-        const r = await fetch(`${globalCfg.world.url}/world/${targetWorld}`, {
-          signal: AbortSignal.timeout(2000),
-        });
-        probeMessage = r.ok
-          ? `配置已保存，共享网关 (${globalCfg.world.url}/world/${targetWorld}) 连通正常`
-          : `配置已保存，但网关返回 HTTP ${r.status}`;
+        await worldHub.router.read(`/world/${targetWorld}`, { method: "GET" });
+        probeMessage = `配置已保存，进程内世界网关 (/world/${targetWorld}) 连通正常`;
       } catch (e: any) {
-        probeMessage = `配置已保存，共享网关暂未响应 (${e?.message || "连接失败"})`;
+        probeMessage = `配置已保存，世界网关探测失败 (${e?.message || "连接失败"})`;
       }
     }
 
