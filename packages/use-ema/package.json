@@ -1,72 +1,57 @@
 {
-  "name": "@prism-shadow/use-ema",
+  "name": "@penguinharness/use-ema",
   "version": "0.1.0",
-  "description": "Penguin Workbench guiding users to create lifelong AI companions using EverMemoryArchive (@prism-shadow/ema).",
+  "description": "Penguin plugin & Multi-Companion Studio for EverMemoryArchive (EMA), with automatic post-install onboarding.",
+  "keywords": [
+    "penguin-plugin",
+    "penguinharness",
+    "ema",
+    "evermemoryarchive"
+  ],
   "author": "Ema Fan Club",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EmaFanClub/EverMemoryArchive.git",
+    "directory": "packages/use-ema"
+  },
   "type": "module",
-  "main": "./dist/module.js",
-  "types": "./dist/module.d.ts",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./module": {
       "types": "./dist/module.d.ts",
       "default": "./dist/module.js"
     },
-    "./manifest": "./manifest.json"
+    "./persona-contract": {
+      "types": "./dist/persona-contract.d.ts",
+      "default": "./dist/persona-contract.js"
+    }
   },
   "files": [
-    "manifest.json",
-    "module.ts",
     "dist",
-    "ui",
+    "workbenches",
+    "icon.png",
+    "ifaces.json",
     "README.md"
   ],
   "scripts": {
-    "build": "tsc",
+    "gen:ifaces": "penguin-gen-ifaces --project tsconfig.json --out ifaces.json",
+    "build": "pnpm run gen:ifaces && tsup",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
-  "dependencies": {
-    "@prism-shadow/ema": "workspace:*",
-    "smol-toml": "^1.9.1"
+  "peerDependencies": {
+    "@prismshadow/penguin-core": ">=0.2.21"
   },
-  "penguin": {
-    "version": "2026.10.26.1",
-    "appCenter": {
-      "show": true,
-      "title": "EMA",
-      "titleZh": "EMA",
-      "icon": "ui/icon.png",
-      "tab": "use-ema"
-    },
-    "modules": [
-      {
-        "name": "Workbench",
-        "requires": {
-          "host": {
-            "iface": "@prismshadow/penguin-server#WorkbenchHost",
-            "from": "Host"
-          }
-        },
-        "provides": {
-          "main": "@prismshadow/penguin-server#WorkbenchMain"
-        },
-        "contributes": {
-          "WebModule.sessionTabs": [
-            {
-              "id": "use_ema.main",
-              "key": "use-ema",
-              "title": "EMA",
-              "titleZh": "EMA",
-              "renderer": {
-                "iframe": {
-                  "src": "ui/index.html"
-                }
-              }
-            }
-          ]
-        }
-      }
-    ]
+  "devDependencies": {
+    "@prism-shadow/EverMemoryArchive": "workspace:*",
+    "@prismshadow/penguin-core": "^0.2.21",
+    "hono": "^4.13.16",
+    "smol-toml": "^1.9.1"
   }
 }

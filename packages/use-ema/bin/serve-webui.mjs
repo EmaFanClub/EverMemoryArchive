@@ -6,8 +6,9 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgRoot = path.resolve(__dirname, "..");
-const uiRoot = path.join(pkgRoot, "ui");
+const uiRoot = path.join(pkgRoot, "workbenches", "ema", "ui");
 const port = 18765;
+const PLUGIN_API_PREFIX = "/api/plugins/@penguinharness/use-ema";
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -59,7 +60,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (pathname.startsWith("/api/")) {
+    if (pathname.startsWith(PLUGIN_API_PREFIX) || pathname.startsWith("/api/")) {
       const chunks = [];
       for await (const chunk of req) {
         chunks.push(chunk);
@@ -78,10 +79,14 @@ const server = http.createServer(async (req, res) => {
         query[k] = v;
       }
 
+      const routePath = pathname.startsWith(PLUGIN_API_PREFIX)
+        ? pathname.slice(PLUGIN_API_PREFIX.length) || "/"
+        : pathname;
+
       const mod = await import(`${path.join(pkgRoot, "dist/module.js")}?v=${Date.now()}`);
       const wbRes = await mod.handleWorkbenchRequest({
         method: req.method || "GET",
-        path: pathname,
+        path: routePath,
         query,
         body,
       });

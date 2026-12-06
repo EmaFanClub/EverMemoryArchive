@@ -22,3 +22,4 @@
 | [RFC-0005-script-to-persona-memory-training.zh.md](RFC-0005-script-to-persona-memory-training.zh.md) / [EN](RFC-0005-script-to-persona-memory-training.md) | 第一版剧本到人格与记忆逆向训练算法 | In Review |
 | [RFC-0006-memory-compaction.zh.md](RFC-0006-memory-compaction.zh.md) / [EN](RFC-0006-memory-compaction.md) | 记忆压缩与多级索引引擎（Compact 算法） | In Review |
 | [RFC-0007-dreaming-and-background-consolidation.zh.md](RFC-0007-dreaming-and-background-consolidation.zh.md) / [EN](RFC-0007-dreaming-and-background-consolidation.md) | 梦境自省与后台并行记忆巩固引擎（Dreaming 算法） | In Review |
+| [RFC-0008-ema-data-and-config.zh.md](RFC-0008-ema-data-and-config.zh.md) / [EN](RFC-0008-ema-data-and-config.md) | EMA 数据布局、TOML 配置与沙箱隔离规范 | In Review |

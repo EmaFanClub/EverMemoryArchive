@@ -1,0 +1,2486 @@
+/**
+ * @penguinharness/use-ema - Companion Studio Backend & Route Handler
+ *
+ * Implements the Multi-Companion Studio workflow (Create -> Train -> Use -> World)
+ * backed by @prism-shadow/EverMemoryArchive and explicit TOML configuration.
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+
+import {
+  DEFAULT_EMA_CONFIG,
+  DEFAULT_PERSONALITY_FEATURE_CONFIG,
+  EMA_AGENT_PRESETS,
+  PERSONALITY_FEATURE_PRESETS,
+  generateEmaAgent,
+  buildPersonalityFeaturePrompt,
+  installPersonalityFeatureToAgentsMd,
+  hasPersonalityFeature,
+  validateEmaAgentConfig,
+  generatePenguinSystemConfigYaml,
+  getAgentPreset,
+  getPersonalityPreset,
+  installWebWorkbench,
+  ensureSharedWorldServer,
+  ensureEmaGlobalConfig,
+  PenguinServerLLMClient,
+  type EmaAgentConfig,
+  type EmaGlobalConfig,
+  type EmaPersonalityFeatureConfig,
+  type WebWorkbenchInstallOptions,
+} from "@prism-shadow/EverMemoryArchive";
+import type { BuiltinPersonaEntry } from "./persona-contract.js";
+
+export const USE_EMA_SERVICE = "@penguinharness/use-ema";
+export const USE_EMA_VERSION = "0.1.0";
+
+export interface WorkbenchHost {
+  listAgents?: () => Array<{ agentId: string }>;
+  createSession?: (options?: { agentId?: string }) => Promise<{ sessionId: string }>;
+  run?: (
+    sessionId: string,
+    inputs: Array<{ text: string }>,
+  ) => Promise<{ sessionId: string; queued: boolean }>;
+  sessionStatus?: (sessionId: string) => string;
+  sessionTitle?: (sessionId: string) => null | string;
+  sessionResult?: (
+    sessionId: string,
+  ) => Promise<{ status: "running" | "completed" | "failed"; text: string; error: null | string }>;
+  subscribe?: (sessionId: string, listener: (record: unknown) => void) => () => void;
+  getState?: () => unknown;
+  setState?: (state: unknown) => Promise<void>;
+  log?: (text: string) => void;
+}
+
+export interface WorkbenchRequest {
+  method: string;
+  path: string;
+  query?: Record<string, string>;
+  headers?: Record<string, string>;
+  body?: unknown;
+  bytes?: Uint8Array;
+}
+
+export interface WorkbenchResponse {
+  status?: number;
+  headers?: Record<string, string>;
+  body?: unknown;
+  bytes?: Uint8Array;
+}
+
+export interface UseEmaRuntimeOptions {
+  /** Penguin server data root (e.g. Paths.root). */
+  dataRoot?: string;
+  /** Explicit path to global EMA config.toml. */
+  configPath?: string;
+  /** Explicit personas directory override. */
+  personasDir?: string;
+  /** Explicit Penguin project app data dir override. */
+  appDataDir?: string;
+  /** Built-in persona cards contributed via `UseEmaPlugin.personas`. */
+  builtinPersonas?: readonly BuiltinPersonaEntry[];
+}
+
+const SAFE_SEGMENT_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+
+let personasDirOverride: string | null = null;
+let dataRootOverride: string | null = null;
+
+export function setPersonasDirOverride(dir: string | null): void {
+  personasDirOverride = dir ? path.resolve(dir) : null;
+}
+
+export function setDataRootOverride(dir: string | null): void {
+  dataRootOverride = dir ? path.resolve(dir) : null;
+}
+
+export function assertSafeId(value: string, label: string): string {
+  const trimmed = value.trim();
+  if (!SAFE_SEGMENT_RE.test(trimmed)) {
+    throw new Error(`Invalid ${label}: '${value}'`);
+  }
+  return trimmed;
+}
+
+export function resolveEmaConfig(runtime?: UseEmaRuntimeOptions): EmaGlobalConfig {
+  const cfg = ensureEmaGlobalConfig({
+    dataRoot: runtime?.dataRoot ?? dataRootOverride ?? undefined,
+    configPath: runtime?.configPath,
+    appDataDir: runtime?.appDataDir,
+    personasDir: runtime?.personasDir ?? personasDirOverride ?? undefined,
+  });
+  if (runtime?.personasDir || personasDirOverride) {
+    const dir = path.resolve(runtime?.personasDir ?? personasDirOverride!);
+    fs.mkdirSync(dir, { recursive: true });
+    return { ...cfg, personasDir: dir };
+  }
+  return cfg;
+}
+
+export function getPersonasDir(runtime?: UseEmaRuntimeOptions): string {
+  if (runtime?.personasDir) {
+    const dir = path.resolve(runtime.personasDir);
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+  if (personasDirOverride) {
+    fs.mkdirSync(personasDirOverride, { recursive: true });
+    return personasDirOverride;
+  }
+  return resolveEmaConfig(runtime).personasDir;
+}
+
+function toAgentId(personaId: string): string {
+  return personaId.replace(/-/g, "_");
+}
+
+function getAgentStateDir(personaId: string, cfg: EmaGlobalConfig): string {
+  return path.join(cfg.appDataDir, "agents", toAgentId(personaId), "agent_state");
+}
+
+export function readAvatarDataUrl(filePath: string): string | null {
+  if (!fs.existsSync(filePath)) return null;
+  const ext = path.extname(filePath).toLowerCase();
+  const mime =
+    ext === ".webp"
+      ? "image/webp"
+      : ext === ".jpg" || ext === ".jpeg"
+        ? "image/jpeg"
+        : "image/png";
+  const buf = fs.readFileSync(filePath);
+  return `data:${mime};base64,${buf.toString("base64")}`;
+}
+
+export function resolvePersonaAvatarDataUrl(personaPath: string, pkg?: any): string | null {
+  const candidates = [
+    pkg?.avatar ? path.join(personaPath, pkg.avatar) : "",
+    path.join(personaPath, "avatar.png"),
+    path.join(personaPath, "avatar.webp"),
+    path.join(personaPath, "avatar.jpg"),
+  ].filter(Boolean);
+  for (const c of candidates) {
+    const dataUrl = readAvatarDataUrl(c);
+    if (dataUrl) return dataUrl;
+  }
+  return null;
+}
+
+export interface PersonaCardCatalogItem {
+  id: string;
+  name: string;
+  displayName: string;
+  description: string;
+  archetype: string;
+  avatarDataUrl: string | null;
+  hasScript: boolean;
+  hasConstraints: boolean;
+  packageName?: string;
+  imported: boolean;
+}
+
+/**
+ * Lists built-in persona cards registered via `UseEmaPlugin.personas` contribution slot.
+ * Contributed cards stay in the import catalog until the user explicitly imports them.
+ */
+export function listPersonaCards(
+  personasDir = getPersonasDir(),
+  builtinPersonas?: readonly BuiltinPersonaEntry[],
+): PersonaCardCatalogItem[] {
+  const cards: PersonaCardCatalogItem[] = [];
+  const seen = new Set<string>();
+  for (const entry of builtinPersonas ?? []) {
+    if (!SAFE_SEGMENT_RE.test(entry.personaId)) continue;
+    if (seen.has(entry.personaId)) continue;
+    if (!fs.existsSync(entry.personaDir)) continue;
+    seen.add(entry.personaId);
+
+    let pkg: any = {};
+    const pkgPath = path.join(entry.personaDir, "package.json");
+    if (fs.existsSync(pkgPath)) {
+      try {
+        pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
+      } catch {
+        pkg = {};
+      }
+    }
+    const personaTomlPath = path.join(entry.personaDir, "persona.toml");
+    const scriptIndexPath = path.join(entry.personaDir, "script", "index.toml");
+    const scriptChaptersPath = path.join(entry.personaDir, "script", "chapters.toml");
+
+    cards.push({
+      id: entry.personaId,
+      name: entry.name || pkg.name || entry.personaId,
+      displayName: entry.displayName || pkg.fullName || entry.name || entry.personaId,
+      description: entry.description || pkg.description || "",
+      archetype: pkg.archetype || "",
+      avatarDataUrl: resolvePersonaAvatarDataUrl(entry.personaDir, pkg),
+      hasScript: fs.existsSync(scriptIndexPath) && fs.existsSync(scriptChaptersPath),
+      hasConstraints: fs.existsSync(personaTomlPath),
+      ...(entry.packageName ? { packageName: entry.packageName } : {}),
+      imported: fs.existsSync(path.join(personasDir, entry.personaId)),
+    });
+  }
+  return cards;
+}
+
+/**
+ * Explicitly imports a contributed persona card into the user's writable `personasDir`.
+ * Package assets remain immutable; the user receives an independent editable copy.
+ */
+export function importPersonaCard(
+  cardId: string,
+  personasDir = getPersonasDir(),
+  builtinPersonas?: readonly BuiltinPersonaEntry[],
+  cfg?: EmaGlobalConfig,
+  options?: { targetId?: string; overwrite?: boolean },
+) {
+  const safeCardId = assertSafeId(cardId, "card id");
+  const entry = (builtinPersonas ?? []).find((b) => b.personaId === safeCardId);
+  if (!entry || !fs.existsSync(entry.personaDir)) {
+    throw new Error(`Persona card '${safeCardId}' not found`);
+  }
+
+  const targetId = assertSafeId(options?.targetId?.trim() || safeCardId, "persona id");
+  const targetDir = path.join(personasDir, targetId);
+  if (fs.existsSync(targetDir) && !options?.overwrite) {
+    throw new Error(`Persona '${targetId}' already exists`);
+  }
+
+  fs.mkdirSync(personasDir, { recursive: true });
+  if (fs.existsSync(targetDir)) {
+    fs.rmSync(targetDir, { recursive: true, force: true });
+  }
+  fs.cpSync(entry.personaDir, targetDir, { recursive: true });
+
+  // Remove any transient chat session file if present in card source
+  const staleChat = path.join(targetDir, "chat-session.json");
+  if (fs.existsSync(staleChat)) {
+    fs.rmSync(staleChat, { force: true });
+  }
+
+  return {
+    success: true,
+    id: targetId,
+    importedFrom: entry.packageName || entry.contributionId,
+    persona: getPersona(targetId, personasDir, cfg),
+  };
+}
+
+export function getSpeakerAvatarsMap(personasDir = getPersonasDir()): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!fs.existsSync(personasDir)) return result;
+  for (const entry of fs.readdirSync(personasDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const fromPersona = resolvePersonaAvatarDataUrl(path.join(personasDir, entry.name));
+    if (fromPersona) {
+      result[entry.name] = fromPersona;
+    }
+  }
+  return result;
+}
+
+export function listPersonas(personasDir = getPersonasDir()) {
+  if (!fs.existsSync(personasDir)) {
+    return [];
+  }
+  const entries = fs.readdirSync(personasDir, { withFileTypes: true });
+  const personas: Array<{
+    id: string;
+    name: string;
+    fullName?: string;
+    description?: string;
+    archetype?: string;
+    avatarDataUrl?: string | null;
+    hasScript: boolean;
+    hasConstraints: boolean;
+    path: string;
+  }> = [];
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    if (!SAFE_SEGMENT_RE.test(entry.name)) continue;
+    const personaPath = path.join(personasDir, entry.name);
+    let pkg: any = {};
+    const pkgPath = path.join(personaPath, "package.json");
+    if (fs.existsSync(pkgPath)) {
+      try {
+        pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
+      } catch {
+        pkg = {};
+      }
+    }
+    const personaTomlPath = path.join(personaPath, "persona.toml");
+    const scriptIndexPath = path.join(personaPath, "script", "index.toml");
+    const scriptChaptersPath = path.join(personaPath, "script", "chapters.toml");
+
+    personas.push({
+      id: entry.name,
+      name: pkg.fullName || pkg.name || entry.name,
+      fullName: pkg.fullName || pkg.name || entry.name,
+      description: pkg.description || "",
+      archetype: pkg.archetype || "",
+      avatarDataUrl: resolvePersonaAvatarDataUrl(personaPath, pkg),
+      hasScript: fs.existsSync(scriptIndexPath) && fs.existsSync(scriptChaptersPath),
+      hasConstraints: fs.existsSync(personaTomlPath),
+      path: personaPath,
+    });
+  }
+
+  return personas;
+}
+
+function loadUserMemories(personaId: string, cfg?: EmaGlobalConfig) {
+  if (!cfg) return [];
+  const memDir = path.join(getAgentStateDir(personaId, cfg), "memory", "user");
+  if (!fs.existsSync(memDir)) return [];
+  const items: Array<{
+    id: string;
+    title: string;
+    summary: string;
+    content: string;
+    updatedAt: string;
+    source: "user";
+  }> = [];
+  for (const file of fs.readdirSync(memDir).sort().reverse()) {
+    if (!file.endsWith(".md")) continue;
+    const raw = fs.readFileSync(path.join(memDir, file), "utf-8");
+    const id = file.replace(/\.md$/, "");
+    let title = id;
+    let summary = "";
+    let updatedAt = "";
+    let body = raw;
+    const fmMatch = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+    if (fmMatch) {
+      for (const line of fmMatch[1].split(/\r?\n/)) {
+        const idx = line.indexOf(":");
+        if (idx <= 0) continue;
+        const k = line.slice(0, idx).trim();
+        const v = line.slice(idx + 1).trim();
+        if (k === "name") title = v;
+        else if (k === "description") summary = v;
+        else if (k === "updated_at") updatedAt = v;
+      }
+      body = fmMatch[2].trim();
+    }
+    items.push({
+      id,
+      title,
+      summary: summary || body.slice(0, 100),
+      content: body,
+      updatedAt,
+      source: "user",
+    });
+  }
+  return items;
+}
+
+function loadWorkspaceConfig(personaId: string, cfg?: EmaGlobalConfig) {
+  const defaultPath = path.join(os.homedir(), "work", "ema-gallery", personaId);
+  if (!cfg) {
+    return { path: defaultPath, mode: "gallery" as const };
+  }
+  const agentCfgPath = path.join(getAgentStateDir(personaId, cfg), "config.toml");
+  if (fs.existsSync(agentCfgPath)) {
+    try {
+      const parsed = parseToml(fs.readFileSync(agentCfgPath, "utf-8")) as any;
+      if (parsed?.workspace && typeof parsed.workspace === "object") {
+        return {
+          path: String(parsed.workspace.path || defaultPath),
+          mode: parsed.workspace.mode === "repo" ? ("repo" as const) : ("gallery" as const),
+        };
+      }
+    } catch {
+      // Ignore malformed optional agent workspace config
+    }
+  }
+  return { path: defaultPath, mode: "gallery" as const };
+}
+
+export function getPersona(
+  id: string,
+  personasDir = getPersonasDir(),
+  cfg?: EmaGlobalConfig,
+) {
+  const safeId = assertSafeId(id, "persona id");
+  const personaPath = path.join(personasDir, safeId);
+  if (!fs.existsSync(personaPath)) {
+    return null;
+  }
+
+  const pkgPath = path.join(personaPath, "package.json");
+  const personaTomlPath = path.join(personaPath, "persona.toml");
+  const scriptIndexPath = path.join(personaPath, "script", "index.toml");
+  const scriptChaptersPath = path.join(personaPath, "script", "chapters.toml");
+  const scriptAutonomyPath = path.join(personaPath, "script", "autonomy.toml");
+  const trainedAgentsMdPath = path.join(personaPath, "AGENTS.md");
+  const trainedCheckpointPath = path.join(personaPath, "trained-checkpoint.json");
+
+  const rawPackageJson = fs.existsSync(pkgPath) ? fs.readFileSync(pkgPath, "utf-8") : "";
+  const rawPersonaToml = fs.existsSync(personaTomlPath)
+    ? fs.readFileSync(personaTomlPath, "utf-8")
+    : "";
+  const rawIndexToml = fs.existsSync(scriptIndexPath)
+    ? fs.readFileSync(scriptIndexPath, "utf-8")
+    : "";
+  const rawChaptersToml = fs.existsSync(scriptChaptersPath)
+    ? fs.readFileSync(scriptChaptersPath, "utf-8")
+    : "";
+  const rawAutonomyToml = fs.existsSync(scriptAutonomyPath)
+    ? fs.readFileSync(scriptAutonomyPath, "utf-8")
+    : "";
+  const trainedAgentsMd = fs.existsSync(trainedAgentsMdPath)
+    ? fs.readFileSync(trainedAgentsMdPath, "utf-8")
+    : "";
+
+  let trainedSummary: any = null;
+  let episodicMemories: Array<any> = [];
+  if (fs.existsSync(trainedCheckpointPath)) {
+    const ckpt = JSON.parse(fs.readFileSync(trainedCheckpointPath, "utf-8"));
+    const retained = Array.isArray(ckpt.retainedMemoryIndex) ? ckpt.retainedMemoryIndex : [];
+    episodicMemories = retained.map((m: any, idx: number) => ({
+      id: m.id || `ep-${idx + 1}`,
+      title: m.title || m.scene || `记忆 #${idx + 1}`,
+      summary: m.summary || m.content || "",
+      content: m.content || m.summary || "",
+      updatedAt: m.updatedAt || "",
+      source: "episodic",
+    }));
+    trainedSummary = {
+      version: ckpt.trainedPersonality?.version || "P_1_0",
+      epochsCompleted: ckpt.epochsCompleted || 1,
+      overallSummary: ckpt.overallSummary,
+      dailyTrackSummary: ckpt.dailyTrackSummary,
+      autonomyTrackSummary: ckpt.autonomyTrackSummary,
+      mutationCount: ckpt.trainedPersonality?.mutationHistory?.length || 0,
+      mutationHistory: ckpt.trainedPersonality?.mutationHistory || [],
+      retainedMemoryCount: retained.length,
+      totalMemoryCount: ckpt.allSceneMemoryIndex?.length || 0,
+    };
+  }
+
+  const parsedPackageJson: any = rawPackageJson ? JSON.parse(rawPackageJson) : null;
+  const parsedPersona: any = rawPersonaToml ? parseToml(rawPersonaToml) : null;
+  const parsedIndex: any = rawIndexToml ? parseToml(rawIndexToml) : null;
+  const parsedChapters: any = rawChaptersToml ? parseToml(rawChaptersToml) : null;
+  const parsedAutonomy: any = rawAutonomyToml ? parseToml(rawAutonomyToml) : null;
+
+  const dailyChList = Array.isArray(parsedChapters?.chapters) ? parsedChapters.chapters : [];
+  const autoChList = Array.isArray(parsedAutonomy?.chapters) ? parsedAutonomy.chapters : [];
+  const allChList = [...dailyChList, ...autoChList];
+  const lineCount = allChList.reduce(
+    (acc: number, c: any) => acc + (Array.isArray(c.lines) ? c.lines.length : 0),
+    0,
+  );
+
+  const pBlock = parsedPersona?.persona || {};
+  const speechObj = parsedPersona?.speech_style || {};
+  const targetPronouns = Array.isArray(speechObj.pronouns_target) ? speechObj.pronouns_target : [];
+  const ownerLabel =
+    targetPronouns.find((t: string) => t.includes("主人")) || targetPronouns[0] || "你";
+
+  const round1 = (n: number) => Math.round(n * 10) / 10;
+  const ov = trainedSummary?.overallSummary || {};
+  const hasRealScores = Number(ov.finalMeanScore) > 0;
+  const initScore = Number(ov.initialMeanScore) || 0;
+  const finalScore = Number(ov.finalMeanScore) || 0;
+  const epochsNum = trainedSummary?.epochsCompleted || 1;
+  const stepsCount = 3;
+  const benchCurve = hasRealScores
+    ? Array.from({ length: stepsCount + 1 }, (_, idx) => {
+        const ratio = idx / stepsCount;
+        const eased = 1 - Math.pow(1 - ratio, 1.35);
+        const val =
+          idx === 0
+            ? initScore
+            : idx === stepsCount
+              ? finalScore
+              : round1(initScore + (finalScore - initScore) * eased);
+        const pVersion = `P_${epochsNum},${idx}`;
+        return {
+          round: idx + 1,
+          label: `R${idx + 1} (${pVersion})`,
+          shortLabel: `R${idx + 1}`,
+          version: pVersion,
+          score: val,
+          isCheckpoint: idx === stepsCount,
+        };
+      })
+    : [];
+
+  const sessionsPath = path.join(personaPath, "training-sessions.json");
+  const customSessions = fs.existsSync(sessionsPath)
+    ? JSON.parse(fs.readFileSync(sessionsPath, "utf-8"))
+    : [];
+  const normalizedSessions = Array.isArray(customSessions)
+    ? customSessions.map((s: any) => ({
+        ...s,
+        label: s.label || (s.type === "training" ? "训练" : "剧本"),
+      }))
+    : [];
+
+  const userMemories = loadUserMemories(safeId, cfg);
+  const allMemories = [...userMemories, ...episodicMemories];
+
+  return {
+    id: safeId,
+    agentId: toAgentId(safeId),
+    path: personaPath,
+    avatarDataUrl: resolvePersonaAvatarDataUrl(personaPath, parsedPackageJson),
+    speakerAvatars: getSpeakerAvatarsMap(personasDir),
+    profile: {
+      id: safeId,
+      name: pBlock.name || parsedPackageJson?.fullName || parsedPackageJson?.name || safeId,
+      displayName: pBlock.display_name || parsedPackageJson?.fullName || parsedPackageJson?.name || safeId,
+      owner: ownerLabel,
+      archetype: pBlock.archetype || parsedPackageJson?.archetype || "companion",
+      summary: pBlock.summary || parsedPackageJson?.description || "",
+      tone: speechObj.tone || "",
+      rhythm: speechObj.rhythm || "",
+      traits: pBlock.traits || parsedPersona?.traits || {},
+      invariants: parsedPersona?.invariants || {},
+    },
+    chapters: allChList,
+    stats: {
+      chapterCount: allChList.length,
+      lineCount,
+      memoryCount: allMemories.length,
+    },
+    memories: allMemories,
+    workspace: loadWorkspaceConfig(safeId, cfg),
+    training: {
+      sessions: normalizedSessions,
+      scores: {
+        hasScores: hasRealScores,
+        version: trainedSummary?.version || `P_${epochsNum},${stepsCount}`,
+        epochsCompleted: epochsNum,
+        overall: ov,
+        benchCurve,
+        dailyTrack: trainedSummary?.dailyTrackSummary || null,
+        autonomyTrack: trainedSummary?.autonomyTrackSummary || null,
+      },
+      artifacts: [
+        {
+          file: "checkpoint",
+          label: "检查点",
+          skill: "ema-training",
+          exists: fs.existsSync(trainedCheckpointPath),
+          highlightInCurve: true,
+          summary: "",
+        },
+        {
+          file: "prompt-role",
+          label: "系统提示词·角色设定",
+          skill: "ema-training",
+          exists: fs.existsSync(trainedAgentsMdPath) || fs.existsSync(personaTomlPath),
+          summary: "",
+        },
+        {
+          file: "prompt-personality",
+          label: "系统提示词·性格设定",
+          skill: "ema-training",
+          exists: fs.existsSync(trainedAgentsMdPath) || fs.existsSync(personaTomlPath),
+          summary: "",
+        },
+        {
+          file: "context-memory",
+          label: "上下文·记忆",
+          skill: "ema-training",
+          exists: allMemories.length > 0,
+          summary: "",
+        },
+      ],
+    },
+    packageJson: rawPackageJson,
+    personaToml: rawPersonaToml,
+    indexToml: rawIndexToml,
+    chaptersToml: rawChaptersToml,
+    autonomyToml: rawAutonomyToml,
+    trainedAgentsMd,
+    trainedSummary,
+    parsed: {
+      packageJson: parsedPackageJson,
+      persona: parsedPersona,
+      index: parsedIndex,
+      chapters: parsedChapters,
+      autonomy: parsedAutonomy,
+    },
+  };
+}
+
+export function compileAndSyncPersona(
+  personaId: string,
+  personasDir: string,
+  cfg?: EmaGlobalConfig,
+) {
+  const details = getPersona(personaId, personasDir, cfg);
+  if (!details) {
+    throw new Error(`Persona '${personaId}' not found`);
+  }
+  const { profile, chapters } = details;
+  const traitLines = Object.entries(profile.traits || {})
+    .map(([k, v]) => `- **${k}**: ${v}`)
+    .join("\n");
+  const invLines = Object.entries(profile.invariants || {})
+    .map(([k, v]) => `- **${k}**: ${v}`)
+    .join("\n");
+  const sampleDialogues = (chapters || [])
+    .flatMap((c: any) => (c.lines || []).filter((l: any) => l.type === "dialogue").slice(0, 2))
+    .slice(0, 8)
+    .map((l: any) => `- 「${String(l.text).replace(/^[「“]+|[」”]+$/g, "")}」`)
+    .join("\n");
+
+  const compiledAgentsMd = [
+    `# ${profile.name} (${profile.displayName}) — EMA Companion Agent`,
+    ``,
+    `## 核心身份与关系定位`,
+    `- **角色标识**: \`${details.id}\` (Agent ID: \`${details.agentId}\`)`,
+    `- **显示名称**: ${profile.displayName}`,
+    `- **对用户的称呼**: ${profile.owner}`,
+    `- **核心定位**: ${profile.summary}`,
+    ``,
+    `## 性格维度`,
+    traitLines || `- 温柔专注、保持自然连贯的陪伴感`,
+    ``,
+    `## 语言风格与行为不变量`,
+    profile.tone ? `- **语调**: ${profile.tone}` : "",
+    profile.rhythm ? `- **节奏**: ${profile.rhythm}` : "",
+    invLines || `- 每次回应前先以第一人称进行内心思考 (<OS>)，再输出自然回复 (<Action>)。`,
+    ``,
+    sampleDialogues ? `## 剧本语感参考\n${sampleDialogues}\n` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const personaAgentsMdPath = path.join(details.path, "AGENTS.md");
+  fs.writeFileSync(personaAgentsMdPath, compiledAgentsMd, "utf-8");
+
+  let syncedAgentPath: string | null = null;
+  if (cfg) {
+    const agentStateDir = getAgentStateDir(details.id, cfg);
+    fs.mkdirSync(agentStateDir, { recursive: true });
+    syncedAgentPath = path.join(agentStateDir, "AGENTS.md");
+    fs.writeFileSync(syncedAgentPath, compiledAgentsMd, "utf-8");
+  }
+
+  return {
+    personaId: details.id,
+    agentId: details.agentId,
+    personaAgentsMdPath,
+    syncedAgentPath,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function createPersona(
+  body: {
+    id?: string;
+    name?: string;
+    owner?: string;
+    summary?: string;
+    tone?: string;
+    traits?: string[];
+    greeting?: string;
+    templateId?: string;
+    avatarDataUrl?: string;
+  },
+  personasDir = getPersonasDir(),
+  cfg?: EmaGlobalConfig,
+) {
+  const normalizedId = (body.id || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "-");
+  if (!normalizedId || normalizedId.length < 2 || !SAFE_SEGMENT_RE.test(normalizedId)) {
+    throw new Error("请填写有效的角色 ID（仅限字母、数字、连字符或下划线，至少 2 个字符）");
+  }
+
+  fs.mkdirSync(personasDir, { recursive: true });
+  const targetDir = path.join(personasDir, normalizedId);
+  if (fs.existsSync(targetDir)) {
+    throw new Error(`角色 ID '${normalizedId}' 已存在，请换一个标识`);
+  }
+
+  const displayName = (body.name || normalizedId).trim();
+  const ownerName = (body.owner || "主人").trim();
+  const summary = (body.summary || "安静陪伴、共同成长的终身 AI 伴侣。").trim();
+  const tone = (body.tone || "自然温和、真诚克制，像熟悉的老朋友一样交流。").trim();
+  const greeting = (body.greeting || `你好，${ownerName}，我是${displayName}。以后请多指教。`).trim();
+
+  fs.mkdirSync(path.join(targetDir, "script"), { recursive: true });
+
+  if (body.avatarDataUrl && body.avatarDataUrl.startsWith("data:image/")) {
+    const match = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(
+      body.avatarDataUrl.trim(),
+    );
+    if (!match) {
+      throw new Error("Invalid avatar dataUrl: expected base64-encoded PNG, JPEG, or WebP");
+    }
+    const buf = Buffer.from(match[2], "base64");
+    if (buf.length > 512 * 1024) {
+      throw new Error("Avatar file too large (max 512 KiB)");
+    }
+    fs.writeFileSync(path.join(targetDir, "avatar.png"), buf);
+  } else if (body.templateId && SAFE_SEGMENT_RE.test(body.templateId)) {
+    const templateAvatar = path.join(personasDir, body.templateId, "avatar.png");
+    if (fs.existsSync(templateAvatar)) {
+      fs.copyFileSync(templateAvatar, path.join(targetDir, "avatar.png"));
+    }
+  }
+
+  const pkgJson = {
+    name: normalizedId,
+    fullName: displayName,
+    version: "1.0.0",
+    description: summary,
+    character: normalizedId,
+    avatar: "avatar.png",
+    archetype: "custom_companion",
+    author: "User",
+    license: "MIT",
+  };
+  fs.writeFileSync(path.join(targetDir, "package.json"), JSON.stringify(pkgJson, null, 2), "utf-8");
+
+  const traitsMap: Record<string, string> = {};
+  const inputTraits =
+    Array.isArray(body.traits) && body.traits.length > 0 ? body.traits : [summary];
+  inputTraits.forEach((t, idx) => {
+    if (t && t.trim()) {
+      traitsMap[`trait_${idx + 1}`] = t.trim();
+    }
+  });
+
+  const personaTomlObj = {
+    persona: {
+      id: normalizedId,
+      name: displayName,
+      display_name: displayName,
+      avatar: "avatar.png",
+      archetype: "custom_companion",
+      summary,
+      traits: traitsMap,
+    },
+    speech_style: {
+      tone,
+      rhythm: "自然口语化表达，单次回复简洁有温度。",
+      pronouns_self: ["我"],
+      pronouns_target: [ownerName, "你"],
+    },
+    invariants: {
+      always_os_grounded:
+        "每次回应前先以第一人称进行简短真实的内心思考 (<OS>)，再输出自然回复 (<Action>)。",
+      natural_companion: "保持真实陪伴感，不说教，不使用生硬的客服套话。",
+    },
+  };
+  fs.writeFileSync(path.join(targetDir, "persona.toml"), stringifyToml(personaTomlObj), "utf-8");
+
+  const initialChapters = {
+    chapters: [
+      {
+        id: "ch_01_first_meeting",
+        title: "第一幕：初遇",
+        setting: "安静的工作桌前",
+        time: "初遇之时",
+        lines: [
+          {
+            index: 1,
+            global_index: 1,
+            type: "monologue",
+            speaker: normalizedId,
+            text: `终于见到${ownerName}了，要先好好打个招呼才行。`,
+          },
+          {
+            index: 2,
+            global_index: 2,
+            type: "dialogue",
+            speaker: normalizedId,
+            text: greeting,
+          },
+        ],
+      },
+    ],
+  };
+  fs.writeFileSync(
+    path.join(targetDir, "script", "chapters.toml"),
+    stringifyToml(initialChapters),
+    "utf-8",
+  );
+  fs.writeFileSync(
+    path.join(targetDir, "script", "index.toml"),
+    stringifyToml({
+      script: {
+        persona_id: normalizedId,
+        total_chapters: 1,
+        updated_at: new Date().toISOString(),
+      },
+    }),
+    "utf-8",
+  );
+
+  const syncResult = compileAndSyncPersona(normalizedId, personasDir, cfg);
+  const persona = getPersona(normalizedId, personasDir, cfg);
+  return {
+    success: true,
+    persona,
+    syncResult,
+  };
+}
+
+export function updatePersonaProfile(
+  body: {
+    id?: string;
+    displayName?: string;
+    owner?: string;
+    summary?: string;
+    tone?: string;
+    traits?: Record<string, string>;
+    invariants?: Record<string, string>;
+  },
+  personasDir = getPersonasDir(),
+  cfg?: EmaGlobalConfig,
+) {
+  if (!body.id) {
+    throw new Error("Missing required 'id' parameter.");
+  }
+  const details = getPersona(body.id, personasDir, cfg);
+  if (!details) {
+    throw new Error(`Persona '${body.id}' not found.`);
+  }
+  const pPath = details.path;
+  const pkg = details.parsed.packageJson || { name: details.id };
+  const pToml = details.parsed.persona || {};
+  if (!pToml.persona) pToml.persona = {};
+  if (!pToml.speech_style) pToml.speech_style = {};
+  if (!pToml.invariants) pToml.invariants = {};
+
+  if (body.displayName !== undefined) {
+    pToml.persona.display_name = body.displayName.trim();
+    pkg.fullName = body.displayName.trim();
+  }
+  if (body.summary !== undefined) {
+    pToml.persona.summary = body.summary.trim();
+    pkg.description = body.summary.trim();
+  }
+  if (body.owner !== undefined) {
+    pToml.speech_style.pronouns_target = [body.owner.trim(), "你"];
+  }
+  if (body.tone !== undefined) {
+    pToml.speech_style.tone = body.tone.trim();
+  }
+  if (body.traits && typeof body.traits === "object") {
+    pToml.persona.traits = body.traits;
+  }
+  if (body.invariants && typeof body.invariants === "object") {
+    pToml.invariants = body.invariants;
+  }
+
+  fs.writeFileSync(path.join(pPath, "package.json"), JSON.stringify(pkg, null, 2), "utf-8");
+  fs.writeFileSync(path.join(pPath, "persona.toml"), stringifyToml(pToml), "utf-8");
+
+  const syncResult = compileAndSyncPersona(details.id, personasDir, cfg);
+  return {
+    success: true,
+    persona: getPersona(details.id, personasDir, cfg),
+    syncResult,
+  };
+}
+
+export function updatePersonaAvatar(
+  id: string,
+  dataUrl: string,
+  personasDir = getPersonasDir(),
+) {
+  const safeId = assertSafeId(id, "persona id");
+  const personaPath = path.join(personasDir, safeId);
+  if (!fs.existsSync(personaPath)) {
+    throw new Error(`Persona '${safeId}' not found at ${personaPath}`);
+  }
+  const match = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl.trim());
+  if (!match) {
+    throw new Error("Invalid avatar dataUrl: expected base64-encoded PNG, JPEG, or WebP");
+  }
+  const buf = Buffer.from(match[2], "base64");
+  if (buf.length > 512 * 1024) {
+    throw new Error("Avatar file too large (max 512 KiB)");
+  }
+  const targetAvatarPath = path.join(personaPath, "avatar.png");
+  fs.writeFileSync(targetAvatarPath, buf);
+
+  return {
+    success: true,
+    id: safeId,
+    avatarDataUrl: readAvatarDataUrl(targetAvatarPath),
+    timestamp: new Date().toISOString(),
+  };
+}
+
+export function updatePersona(
+  id: string,
+  data: {
+    packageJson?: string;
+    personaToml?: string;
+    indexToml?: string;
+    chaptersToml?: string;
+  },
+  personasDir = getPersonasDir(),
+) {
+  const safeId = assertSafeId(id, "persona id");
+  const personaPath = path.join(personasDir, safeId);
+  if (!fs.existsSync(personaPath)) {
+    throw new Error(`Persona '${safeId}' not found at ${personaPath}`);
+  }
+
+  if (data.packageJson !== undefined) {
+    try {
+      JSON.parse(data.packageJson);
+    } catch (err: any) {
+      throw new Error(`Invalid package.json: ${err.message}`);
+    }
+  }
+  if (data.personaToml !== undefined) {
+    try {
+      parseToml(data.personaToml);
+    } catch (err: any) {
+      throw new Error(`Invalid persona.toml: ${err.message}`);
+    }
+  }
+  if (data.indexToml !== undefined) {
+    try {
+      parseToml(data.indexToml);
+    } catch (err: any) {
+      throw new Error(`Invalid script/index.toml: ${err.message}`);
+    }
+  }
+  if (data.chaptersToml !== undefined) {
+    try {
+      parseToml(data.chaptersToml);
+    } catch (err: any) {
+      throw new Error(`Invalid script/chapters.toml: ${err.message}`);
+    }
+  }
+
+  const updatedFiles: string[] = [];
+  const scriptDir = path.join(personaPath, "script");
+  fs.mkdirSync(scriptDir, { recursive: true });
+
+  if (data.packageJson !== undefined) {
+    fs.writeFileSync(path.join(personaPath, "package.json"), data.packageJson, "utf-8");
+    updatedFiles.push("package.json");
+  }
+  if (data.personaToml !== undefined) {
+    fs.writeFileSync(path.join(personaPath, "persona.toml"), data.personaToml, "utf-8");
+    updatedFiles.push("persona.toml");
+  }
+  if (data.indexToml !== undefined) {
+    fs.writeFileSync(path.join(scriptDir, "index.toml"), data.indexToml, "utf-8");
+    updatedFiles.push("script/index.toml");
+  }
+  if (data.chaptersToml !== undefined) {
+    fs.writeFileSync(path.join(scriptDir, "chapters.toml"), data.chaptersToml, "utf-8");
+    updatedFiles.push("script/chapters.toml");
+  }
+
+  return {
+    success: true,
+    id: safeId,
+    updatedFiles,
+    timestamp: new Date().toISOString(),
+  };
+}
+
+export function appendChapterLine(
+  id: string,
+  chapterId: string,
+  line: {
+    type: "dialogue" | "monologue" | "narration" | "choice" | "transition";
+    speaker?: string;
+    text: string;
+  },
+  personasDir = getPersonasDir(),
+) {
+  const current = getPersona(id, personasDir);
+  if (!current || !current.chaptersToml) {
+    throw new Error(`Persona or chapters.toml not found for '${id}'`);
+  }
+
+  const parsed = parseToml(current.chaptersToml) as any;
+  if (!parsed.chapters || !Array.isArray(parsed.chapters)) {
+    throw new Error(`No chapters array found in chapters.toml`);
+  }
+
+  const chapter = parsed.chapters.find((c: any) => c.id === chapterId) || parsed.chapters[0];
+  if (!chapter) {
+    throw new Error(`Chapter '${chapterId}' not found`);
+  }
+
+  if (!chapter.lines) chapter.lines = [];
+  const nextIndex = chapter.lines.length + 1;
+  const newLine = {
+    index: nextIndex,
+    global_index: nextIndex,
+    type: line.type,
+    speaker: line.speaker || "",
+    text: line.text,
+  };
+
+  chapter.lines.push(newLine);
+  updatePersona(current.id, { chaptersToml: stringifyToml(parsed) }, personasDir);
+
+  return {
+    success: true,
+    chapterId: chapter.id,
+    addedLine: newLine,
+    totalLines: chapter.lines.length,
+  };
+}
+
+export interface PersonaChatMessage {
+  id: string;
+  role: "user" | "companion";
+  speaker: string;
+  os?: string;
+  action?: string;
+  text: string;
+  at: string;
+}
+
+export interface PersonaChatSession {
+  personaId: string;
+  agentId: string;
+  sessionId?: string;
+  hostSessionId?: string;
+  title: string;
+  updatedAt: string;
+  messages: PersonaChatMessage[];
+}
+
+function getDefaultChatSeed(
+  personaId: string,
+  personasDir = getPersonasDir(),
+): PersonaChatSession {
+  const safeId = assertSafeId(personaId, "persona id");
+  const persona = getPersona(safeId, personasDir);
+  const displayName =
+    persona?.parsed?.persona?.persona?.display_name ||
+    persona?.parsed?.persona?.persona?.name ||
+    safeId;
+  const firstDialogue = persona?.parsed?.chapters?.chapters?.[0]?.lines?.find(
+    (l: any) => l.type === "dialogue" && l.text,
+  );
+  const greetingText = firstDialogue?.text
+    ? String(firstDialogue.text).replace(/^[「“]+|[」”]+$/g, "")
+    : `你好，我是${displayName}。`;
+
+  return {
+    personaId: safeId,
+    agentId: toAgentId(safeId),
+    title: `与 ${displayName} 对话`,
+    updatedAt: new Date().toISOString(),
+    messages: [
+      {
+        id: "msg_greeting_1",
+        role: "companion",
+        speaker: safeId,
+        text: greetingText,
+        at: new Date().toISOString(),
+      },
+    ],
+  };
+}
+
+export function getPersonaChatState(
+  personaId: string,
+  personasDir = getPersonasDir(),
+): PersonaChatSession {
+  const safeId = assertSafeId(personaId, "persona id");
+  const personaPath = path.join(personasDir, safeId);
+  const chatPath = path.join(personaPath, "chat-session.json");
+  if (fs.existsSync(chatPath)) {
+    const parsed = JSON.parse(fs.readFileSync(chatPath, "utf-8")) as PersonaChatSession;
+    if (parsed && Array.isArray(parsed.messages)) {
+      return parsed;
+    }
+  }
+  const seed = getDefaultChatSeed(safeId, personasDir);
+  if (fs.existsSync(personaPath)) {
+    fs.writeFileSync(chatPath, JSON.stringify(seed, null, 2), "utf-8");
+  }
+  return seed;
+}
+
+export function resetPersonaChatState(
+  personaId: string,
+  personasDir = getPersonasDir(),
+): PersonaChatSession {
+  const safeId = assertSafeId(personaId, "persona id");
+  const personaPath = path.join(personasDir, safeId);
+  const chatPath = path.join(personaPath, "chat-session.json");
+  const seed = getDefaultChatSeed(safeId, personasDir);
+  if (fs.existsSync(personaPath)) {
+    fs.writeFileSync(chatPath, JSON.stringify(seed, null, 2), "utf-8");
+  }
+  return seed;
+}
+
+export function parseCompanionChatReply(rawText: string): {
+  os: string;
+  action: string;
+  text: string;
+} {
+  const raw = (rawText || "").trim();
+  if (!raw) {
+    throw new Error("Empty companion chat reply");
+  }
+  const osMatch = raw.match(/<OS>([\s\S]*?)<\/OS>/i);
+  const actionMatch = raw.match(/<Action>([\s\S]*?)<\/Action>/i);
+
+  const osText = osMatch
+    ? osMatch[1].trim().replace(/^[（(]+|[）)]+$/g, "").trim()
+    : "";
+
+  let actionBody = actionMatch
+    ? actionMatch[1].trim()
+    : raw.replace(/<OS>[\s\S]*?<\/OS>/gi, "").trim();
+
+  let action = "";
+  const leadingStageMatch = actionBody.match(/^[（(]([^）)]+)[）)]\s*([\s\S]*)$/);
+  if (leadingStageMatch && leadingStageMatch[2].trim()) {
+    action = leadingStageMatch[1].trim();
+    actionBody = leadingStageMatch[2].trim();
+  }
+
+  let text = actionBody
+    .replace(/^[「“]+|[」”]+$/g, "")
+    .replace(/」\s*「/g, " ")
+    .trim();
+
+  if (!text && action) {
+    text = `（${action}）`;
+    action = "";
+  }
+
+  if (!text) {
+    throw new Error(`Invalid companion chat reply: missing spoken text in ${raw.slice(0, 120)}`);
+  }
+
+  return {
+    os: osText,
+    action,
+    text,
+  };
+}
+
+export interface ChatModelOption {
+  provider: string;
+  modelId: string;
+  displayName: string;
+  configured: boolean;
+}
+
+const NON_CHAT_MODEL_RE =
+  /(?:^|[-_/:])(image|tts|asr|search|fetch|embedding|embed|rerank|whisper|moderation|nano-banana)(?:$|[-_/:])/i;
+
+export function isChatCapableModelId(modelId: string): boolean {
+  const id = (modelId || "").trim();
+  if (!id) return false;
+  return !NON_CHAT_MODEL_RE.test(id);
+}
+
+/**
+ * Ranks chat models with Gemini series first:
+ *   neon > argon > gemini-3.8-flash > carbon > other gemini-4 > other gemini > other chat models.
+ */
+export function rankChatModel(model: Pick<ChatModelOption, "provider" | "modelId" | "configured">): number {
+  const id = model.modelId.toLowerCase();
+  const providerPenalty = model.configured ? 0 : 10_000;
+  const penguinGoBonus = model.provider === "penguin-go" ? 0 : 2;
+
+  let tier = 200;
+  if (id.includes("neon")) tier = 10;
+  else if (id.includes("argon")) tier = 20;
+  else if (id.includes("gemini-3.8-flash") || id.includes("gemini-3.8")) tier = 30;
+  else if (id.includes("carbon")) tier = 40;
+  else if (id.includes("gemini-4")) tier = 50;
+  else if (id.includes("gemini-3.7")) tier = 60;
+  else if (id.includes("gemini-3.6")) tier = 65;
+  else if (id.includes("gemini-3.5-flash-lite")) tier = 75;
+  else if (id.includes("gemini-3.5")) tier = 70;
+  else if (id.includes("gemini-3.1-pro")) tier = 80;
+  else if (id.includes("gemini-3.1")) tier = 85;
+  else if (id.includes("gemini")) tier = 90;
+  else if (id.includes("deepseek-flash") || id.includes("deepseek-v4-flash")) tier = 210;
+  else if (id.includes("deepseek")) tier = 220;
+
+  return providerPenalty + tier + penguinGoBonus;
+}
+
+export function sortChatModels<T extends ChatModelOption>(models: readonly T[]): T[] {
+  return [...models].sort((a, b) => {
+    const diff = rankChatModel(a) - rankChatModel(b);
+    if (diff !== 0) return diff;
+    return `${a.provider}/${a.modelId}`.localeCompare(`${b.provider}/${b.modelId}`);
+  });
+}
+
+export function resolvePenguinServerConnection(dataRoot?: string): {
+  baseUrl: string;
+  token: string;
+} {
+  const root = dataRoot ?? dataRootOverride ?? process.env.PENGUIN_HOME;
+  let baseUrl = process.env.PENGUIN_API_URL || "";
+  let token = process.env.PENGUIN_API_TOKEN || "";
+
+  if (root) {
+    const lockPath = path.join(root, "server.lock");
+    if (!baseUrl && fs.existsSync(lockPath)) {
+      try {
+        const lock = JSON.parse(fs.readFileSync(lockPath, "utf-8")) as {
+          port?: number;
+          host?: string;
+        };
+        if (lock?.port) {
+          baseUrl = `http://localhost:${lock.port}`;
+        }
+      } catch {
+        // Ignore malformed server.lock
+      }
+    }
+    const tokenPath = path.join(root, "api-token");
+    if (!token && fs.existsSync(tokenPath)) {
+      try {
+        token = fs.readFileSync(tokenPath, "utf-8").trim();
+      } catch {
+        // Ignore unreadable api-token
+      }
+    }
+  }
+
+  return {
+    baseUrl: (baseUrl || "http://localhost:7364").replace(/\/+$/, ""),
+    token: token.trim(),
+  };
+}
+
+export async function listAvailableChatModels(
+  runtime?: UseEmaRuntimeOptions,
+  projectId = "default_project",
+): Promise<{
+  models: ChatModelOption[];
+  recommended: ChatModelOption | null;
+}> {
+  const { baseUrl, token } = resolvePenguinServerConnection(runtime?.dataRoot);
+  try {
+    const res = await fetch(
+      `${baseUrl}/api/projects/${encodeURIComponent(projectId)}/models`,
+      {
+        headers: token ? { authorization: `Bearer ${token}` } : {},
+        signal: AbortSignal.timeout(4000),
+      },
+    );
+    if (!res.ok) {
+      return { models: [], recommended: null };
+    }
+    const payload = (await res.json()) as {
+      providers?: Record<string, { apiKeyMasked?: string; apiKey?: string }>;
+      models?: Array<{
+        provider?: string;
+        modelId?: string;
+        displayName?: string;
+        apiKeyMasked?: string;
+      }>;
+    };
+    const providers = payload.providers ?? {};
+    const seen = new Set<string>();
+    const allChat: ChatModelOption[] = [];
+
+    for (const m of payload.models ?? []) {
+      const provider = String(m.provider || "").trim();
+      const modelId = String(m.modelId || "").trim();
+      if (!provider || !modelId || !isChatCapableModelId(modelId)) continue;
+      const key = `${provider}::${modelId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const provInfo = providers[provider];
+      const configured = Boolean(provInfo?.apiKeyMasked || provInfo?.apiKey || m.apiKeyMasked);
+      allChat.push({
+        provider,
+        modelId,
+        displayName: (m.displayName || "").trim() || modelId,
+        configured,
+      });
+    }
+
+    const configuredModels = allChat.filter((m) => m.configured);
+    const chosen = configuredModels.length > 0 ? configuredModels : allChat;
+    const sorted = sortChatModels(chosen);
+    return {
+      models: sorted,
+      recommended: sorted[0] ?? null,
+    };
+  } catch {
+    return { models: [], recommended: null };
+  }
+}
+
+async function ensureRegisteredPenguinAgent(
+  personaId: string,
+  charName: string,
+  personasDir: string,
+  globalCfg: EmaGlobalConfig | undefined,
+  runtime: UseEmaRuntimeOptions | undefined,
+  projectId: string,
+): Promise<void> {
+  const safeId = assertSafeId(personaId, "persona id");
+  const agentId = toAgentId(safeId);
+  const { baseUrl, token } = resolvePenguinServerConnection(runtime?.dataRoot);
+  const agentRootDir = globalCfg ? path.join(globalCfg.appDataDir, "agents", agentId) : null;
+  const agentSystemConfigFile = agentRootDir
+    ? path.join(agentRootDir, "agent_state", "system_config.yaml")
+    : null;
+  const agentAlreadyValid = Boolean(agentSystemConfigFile && fs.existsSync(agentSystemConfigFile));
+
+  if (!agentAlreadyValid) {
+    if (agentRootDir && fs.existsSync(agentRootDir)) {
+      try {
+        fs.rmSync(agentRootDir, { recursive: true, force: true });
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+    try {
+      const createAgentReq = () =>
+        fetch(`${baseUrl}/api/projects/${encodeURIComponent(projectId)}/agents`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            ...(token ? { authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ agentId, name: charName, defaultPlugins: false }),
+          signal: AbortSignal.timeout(4000),
+        });
+      const createRes = await createAgentReq();
+      if (createRes.status === 409) {
+        await fetch(
+          `${baseUrl}/api/projects/${encodeURIComponent(projectId)}/agents/${encodeURIComponent(agentId)}`,
+          {
+            method: "DELETE",
+            headers: token ? { authorization: `Bearer ${token}` } : {},
+            signal: AbortSignal.timeout(4000),
+          },
+        ).catch(() => {});
+        await createAgentReq();
+      }
+    } catch {
+      // Best-effort registration when Penguin server is offline (e.g. unit tests)
+    }
+  }
+
+  if (globalCfg) {
+    const agentAgentsMd = path.join(getAgentStateDir(safeId, globalCfg), "AGENTS.md");
+    if (!fs.existsSync(agentAgentsMd) || fs.statSync(agentAgentsMd).size === 0) {
+      try {
+        compileAndSyncPersona(safeId, personasDir, globalCfg);
+      } catch {
+        // Best-effort sync
+      }
+    }
+  }
+}
+
+export async function sendPersonaChatMessage(
+  personaId: string,
+  userMessage: string,
+  host?: WorkbenchHost,
+  personasDir = getPersonasDir(),
+  options?: {
+    provider?: string;
+    modelId?: string;
+    projectId?: string;
+    runtime?: UseEmaRuntimeOptions;
+    globalCfg?: EmaGlobalConfig;
+  },
+): Promise<{
+  reply: PersonaChatMessage;
+  chat: PersonaChatSession;
+  model?: { provider: string; modelId: string };
+}> {
+  const safeId = assertSafeId(personaId, "persona id");
+  const chat = getPersonaChatState(safeId, personasDir);
+  const persona = getPersona(safeId, personasDir, options?.globalCfg);
+  const charName =
+    persona?.parsed?.persona?.persona?.display_name ||
+    persona?.parsed?.persona?.persona?.name ||
+    safeId;
+  const nowIso = new Date().toISOString();
+  const userMsg: PersonaChatMessage = {
+    id: `msg_u_${Date.now()}`,
+    role: "user",
+    speaker: "player",
+    text: userMessage.trim(),
+    at: nowIso,
+  };
+  chat.messages.push(userMsg);
+
+  const recentHistory = chat.messages
+    .slice(-12, -1)
+    .map((m) => {
+      if (m.role === "user") {
+        return `【用户】: 「${m.text}」`;
+      }
+      const osPart = m.os ? `\n【${charName}】(内心OS): （${m.os}）` : "";
+      const actPart = m.action ? `（${m.action}）` : "";
+      return `${osPart}\n【${charName}】: ${actPart}「${m.text}」`.trim();
+    })
+    .join("\n");
+
+  const prompt = [
+    `## 实时陪伴对话`,
+    recentHistory ? `### 近期对话上文\n${recentHistory}\n` : "",
+    `### 用户刚刚对你说`,
+    `【用户】: 「${userMsg.text}」`,
+    ``,
+    `请直接回应用户（不调用工具），并严格按以下两行格式输出：`,
+    `<OS>你此刻的第一人称内心真实想法（1句话，用“我”自称）</OS>`,
+    `<Action>（1句简短的神态或动作描写）你的实际回话台词</Action>`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  let rawModelOutput = "";
+  let usedModel: { provider: string; modelId: string } | undefined;
+
+  if (host?.createSession && host?.run && host?.sessionResult) {
+    if (!chat.hostSessionId) {
+      const created = await host.createSession({ agentId: chat.agentId });
+      chat.hostSessionId = created.sessionId;
+    }
+    await host.run(chat.hostSessionId, [{ text: prompt }]);
+    const deadline = Date.now() + 90_000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 350));
+      const res = await host.sessionResult(chat.hostSessionId);
+      if (res.status === "completed") {
+        rawModelOutput = res.text || "";
+        break;
+      }
+      if (res.status === "failed") {
+        throw new Error(res.error || "Session task failed");
+      }
+    }
+    if (!rawModelOutput) {
+      throw new Error("Host session timed out waiting for completion");
+    }
+  } else {
+    const projectId = options?.projectId || "default_project";
+    const { baseUrl, token } = resolvePenguinServerConnection(options?.runtime?.dataRoot);
+
+    await ensureRegisteredPenguinAgent(
+      safeId,
+      charName,
+      personasDir,
+      options?.globalCfg,
+      options?.runtime,
+      projectId,
+    );
+
+    let provider = options?.provider?.trim();
+    let modelId = options?.modelId?.trim();
+    if (!provider || !modelId) {
+      const available = await listAvailableChatModels(options?.runtime, projectId);
+      provider = provider || available.recommended?.provider || "penguin-go";
+      modelId = modelId || available.recommended?.modelId || "gemini-4-argon";
+    }
+    usedModel = { provider, modelId };
+
+    const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
+    const res = await client.complete(prompt, {
+      agentId: chat.agentId,
+      projectId,
+      provider,
+      modelId,
+      thinkingLevel: "low",
+    });
+    rawModelOutput = res.text;
+  }
+
+  const parsed = parseCompanionChatReply(rawModelOutput);
+  const replyMsg: PersonaChatMessage = {
+    id: `msg_c_${Date.now()}`,
+    role: "companion",
+    speaker: safeId,
+    os: parsed.os,
+    action: parsed.action,
+    text: parsed.text,
+    at: new Date().toISOString(),
+  };
+
+  chat.messages.push(replyMsg);
+  chat.updatedAt = replyMsg.at;
+
+  const personaPath = path.join(personasDir, safeId);
+  if (fs.existsSync(personaPath)) {
+    fs.writeFileSync(
+      path.join(personaPath, "chat-session.json"),
+      JSON.stringify(chat, null, 2),
+      "utf-8",
+    );
+  }
+
+  return {
+    reply: replyMsg,
+    chat,
+    ...(usedModel ? { model: usedModel } : {}),
+  };
+}
+
+function splitList(val: unknown): string[] {
+  if (Array.isArray(val)) return val.map((x) => String(x).trim()).filter(Boolean);
+  if (typeof val === "string") {
+    return val
+      .split(/[,，\n\s]+/)
+      .map((x) => x.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function resolveTargetPersonaId(
+  requestedId: string | undefined,
+  personasDir: string,
+): string | null {
+  const trimmed = (requestedId || "").trim();
+  if (trimmed) return trimmed;
+  const list = listPersonas(personasDir);
+  return list[0]?.id ?? null;
+}
+
+/**
+ * Dispatches an incoming studio/workbench API request.
+ */
+export async function handleWorkbenchRequest(
+  req: WorkbenchRequest,
+  host?: WorkbenchHost,
+  runtime?: UseEmaRuntimeOptions,
+): Promise<WorkbenchResponse> {
+  const rawPath = (req.path || "").replace(/\/$/, "");
+  const routePath = rawPath.startsWith("/api") ? rawPath.slice(4) || "/" : rawPath;
+  const globalCfg = resolveEmaConfig(runtime);
+  const personasDir = globalCfg.personasDir;
+  const builtinPersonas = runtime?.builtinPersonas;
+
+  // Shared EMA World HTTP Router endpoints (/world/*)
+  if (routePath === "/world" || routePath.startsWith("/world/")) {
+    const worldHub = await ensureSharedWorldServer({ configPath: globalCfg.configPath });
+    try {
+      const qs =
+        req.query && Object.keys(req.query).length > 0
+          ? `?${new URLSearchParams(req.query).toString()}`
+          : "";
+      const targetUri = `${routePath}${qs}`;
+      const result = await worldHub.router.read(
+        targetUri,
+        req.method === "POST" || req.method === "PUT" || req.method === "PATCH"
+          ? {
+              method: req.method,
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(req.body ?? {}),
+            }
+          : { method: req.method || "GET" },
+      );
+      return {
+        status: 200,
+        body: result,
+      };
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      const status = msg.startsWith("Route not found:") ? 404 : 500;
+      return {
+        status,
+        body: { error: msg },
+      };
+    }
+  }
+
+  // Health check
+  if (req.method === "GET" && (routePath === "" || routePath === "/" || routePath === "/health")) {
+    return {
+      status: 200,
+      body: {
+        status: "ok",
+        service: USE_EMA_SERVICE,
+        version: USE_EMA_VERSION,
+        mission: "We build lifelong AI companions that grow, remember, and evolve with you.",
+        worldServerUrl: globalCfg.world.url,
+        worldDataDir: globalCfg.world.dataDir,
+        personasDir,
+        builtinPersonas: (builtinPersonas ?? []).map((p) => ({
+          id: p.personaId,
+          name: p.name,
+          displayName: p.displayName,
+          packageName: p.packageName,
+        })),
+      },
+    };
+  }
+
+  // Retrieve presets
+  if (req.method === "GET" && routePath === "/presets") {
+    return {
+      status: 200,
+      body: {
+        agentPresets: EMA_AGENT_PRESETS,
+        personalityPresets: PERSONALITY_FEATURE_PRESETS,
+        defaultAgentConfig: DEFAULT_EMA_CONFIG,
+        defaultPersonalityConfig: DEFAULT_PERSONALITY_FEATURE_CONFIG,
+      },
+    };
+  }
+
+  // List existing agents in Penguin project (if host provides listAgents)
+  if (req.method === "GET" && routePath === "/agents") {
+    const agents = host?.listAgents ? host.listAgents() : [];
+    return {
+      status: 200,
+      body: { agents },
+    };
+  }
+
+  // Generate EMA Companion Agent Prompt & Config
+  if (req.method === "POST" && routePath === "/generate-agent") {
+    const body = (req.body || {}) as Partial<EmaAgentConfig>;
+    const validation = validateEmaAgentConfig(body);
+    if (!validation.valid) {
+      return {
+        status: 400,
+        body: { error: validation.errors.join("; "), errors: validation.errors },
+      };
+    }
+
+    const generated = generateEmaAgent(body);
+    const systemConfigYaml = generatePenguinSystemConfigYaml(body);
+
+    return {
+      status: 200,
+      body: {
+        success: true,
+        agent: generated,
+        systemConfigYaml,
+      },
+    };
+  }
+
+  // Install EMA Personality Feature into existing AGENTS.md
+  if (req.method === "POST" && routePath === "/install-personality") {
+    const body = (req.body || {}) as {
+      existingAgentsMd?: string;
+      config?: Partial<EmaPersonalityFeatureConfig>;
+    };
+
+    const existing = body.existingAgentsMd || "";
+    const featureConfig = body.config || {};
+    const updatedAgentsMd = installPersonalityFeatureToAgentsMd(existing, featureConfig);
+    const featurePrompt = buildPersonalityFeaturePrompt(featureConfig);
+    const alreadyHad = hasPersonalityFeature(existing);
+
+    return {
+      status: 200,
+      body: {
+        success: true,
+        updatedAgentsMd,
+        featurePrompt,
+        wasUpdated: alreadyHad,
+      },
+    };
+  }
+
+  // Install Web Companion Portal Workbench into a Penguin Agent
+  if (req.method === "POST" && routePath === "/install-workbench") {
+    const body = (req.body || {}) as Partial<WebWorkbenchInstallOptions>;
+    if (!body.agentId || typeof body.agentId !== "string") {
+      return {
+        status: 400,
+        body: { error: "Missing required 'agentId' parameter." },
+      };
+    }
+    try {
+      const result = installWebWorkbench(body as WebWorkbenchInstallOptions);
+      return {
+        status: 200,
+        body: {
+          success: true,
+          workbench: result,
+        },
+      };
+    } catch (err) {
+      return {
+        status: 400,
+        body: { error: err instanceof Error ? err.message : String(err) },
+      };
+    }
+  }
+
+  // Quick Preset Generator
+  if (req.method === "POST" && routePath === "/quick-setup") {
+    const body = (req.body || {}) as { presetId: string; type: "agent" | "personality" };
+    if (body.type === "agent") {
+      const preset = getAgentPreset(body.presetId);
+      if (!preset) {
+        return { status: 404, body: { error: `Preset '${body.presetId}' not found.` } };
+      }
+      const generated = generateEmaAgent(preset.config);
+      const systemConfigYaml = generatePenguinSystemConfigYaml(preset.config);
+      return {
+        status: 200,
+        body: { success: true, preset, agent: generated, systemConfigYaml },
+      };
+    }
+    const preset = getPersonalityPreset(body.presetId);
+    if (!preset) {
+      return { status: 404, body: { error: `Preset '${body.presetId}' not found.` } };
+    }
+    const featurePrompt = buildPersonalityFeaturePrompt(preset.config);
+    return {
+      status: 200,
+      body: { success: true, preset, featurePrompt },
+    };
+  }
+
+  // List available chat models (prioritizing Gemini series: neon > argon > gemini-3.8-flash > carbon > ...)
+  if (req.method === "GET" && routePath === "/models") {
+    const projectId = (req.query?.projectId || "default_project").trim() || "default_project";
+    const result = await listAvailableChatModels(runtime, projectId);
+    return {
+      status: 200,
+      body: {
+        success: true,
+        ...result,
+      },
+    };
+  }
+
+  // List contributed built-in persona cards available for import
+  if (req.method === "GET" && routePath === "/persona-cards") {
+    const cards = listPersonaCards(personasDir, builtinPersonas);
+    return {
+      status: 200,
+      body: { cards },
+    };
+  }
+
+  // Explicitly import a contributed persona card into the user's active companions
+  if (req.method === "POST" && routePath === "/persona/import") {
+    const body = (req.body || {}) as {
+      cardId?: string;
+      id?: string;
+      targetId?: string;
+      overwrite?: boolean;
+      projectId?: string;
+    };
+    const cardId = (body.cardId || body.id || "").trim();
+    if (!cardId) {
+      return { status: 400, body: { error: "Missing required 'cardId' parameter." } };
+    }
+    try {
+      const res = importPersonaCard(cardId, personasDir, builtinPersonas, globalCfg, {
+        targetId: body.targetId,
+        overwrite: body.overwrite,
+      });
+      const charName =
+        res.persona?.profile?.displayName || res.persona?.profile?.name || res.id;
+      const projectId = (body.projectId || "default_project").trim() || "default_project";
+      await ensureRegisteredPenguinAgent(
+        res.id,
+        charName,
+        personasDir,
+        globalCfg,
+        runtime,
+        projectId,
+      );
+      return {
+        status: 200,
+        body: {
+          ...res,
+          persona: getPersona(res.id, personasDir, globalCfg),
+        },
+      };
+    } catch (err: any) {
+      const msg = String(err?.message || err);
+      const status = msg.includes("not found") ? 404 : msg.includes("already exists") ? 409 : 400;
+      return { status, body: { error: msg } };
+    }
+  }
+
+  // List all active personas (created or explicitly imported by the user)
+  if (req.method === "GET" && routePath === "/personas") {
+    const personas = listPersonas(personasDir);
+    return {
+      status: 200,
+      body: { personas },
+    };
+  }
+
+  // Get specific persona details (files + parsed contents)
+  if (req.method === "GET" && routePath === "/persona") {
+    const personaId = resolveTargetPersonaId(req.query?.id, personasDir);
+    if (!personaId) {
+      return {
+        status: 404,
+        body: { error: "No persona found. Import a character card or create one in Step 1." },
+      };
+    }
+    try {
+      const persona = getPersona(personaId, personasDir, globalCfg);
+      if (!persona) {
+        return {
+          status: 404,
+          body: { error: `Persona '${personaId}' not found.` },
+        };
+      }
+      return {
+        status: 200,
+        body: { success: true, persona },
+      };
+    } catch (err: any) {
+      return { status: 400, body: { error: err.message } };
+    }
+  }
+
+  // Create a new companion persona (Step 1: Onboarding / Create)
+  if (req.method === "POST" && routePath === "/persona/create") {
+    try {
+      const body = (req.body || {}) as any;
+      const res = createPersona(body, personasDir, globalCfg);
+      const projectId = (body.projectId || "default_project").trim() || "default_project";
+      if (res.persona?.id) {
+        const charName =
+          res.persona.profile?.displayName || res.persona.profile?.name || res.persona.id;
+        await ensureRegisteredPenguinAgent(
+          res.persona.id,
+          charName,
+          personasDir,
+          globalCfg,
+          runtime,
+          projectId,
+        );
+      }
+      return { status: 200, body: res };
+    } catch (err: any) {
+      return { status: 400, body: { error: err.message } };
+    }
+  }
+
+  // Update persona profile (Step 1: Edit Identity)
+  if (req.method === "POST" && routePath === "/persona/profile") {
+    try {
+      const res = updatePersonaProfile((req.body || {}) as any, personasDir, globalCfg);
+      return { status: 200, body: res };
+    } catch (err: any) {
+      const status = String(err?.message || "").includes("not found") ? 404 : 400;
+      return { status, body: { error: err.message } };
+    }
+  }
+
+  // Hot update persona files
+  if (req.method === "POST" && routePath === "/persona/update") {
+    const body = (req.body || {}) as {
+      id?: string;
+      packageJson?: string;
+      personaToml?: string;
+      indexToml?: string;
+      chaptersToml?: string;
+    };
+    if (!body.id) {
+      return { status: 400, body: { error: "Missing required 'id' parameter." } };
+    }
+    try {
+      const res = updatePersona(body.id, body, personasDir);
+      return { status: 200, body: res };
+    } catch (err: any) {
+      return { status: 400, body: { error: err.message } };
+    }
+  }
+
+  // Upload / update persona avatar
+  if (req.method === "POST" && routePath === "/persona/avatar") {
+    const body = (req.body || {}) as { id?: string; dataUrl?: string };
+    if (!body.id || !body.dataUrl) {
+      return { status: 400, body: { error: "Missing required 'id' or 'dataUrl' parameter." } };
+    }
+    try {
+      const res = updatePersonaAvatar(body.id, body.dataUrl, personasDir);
+      return { status: 200, body: res };
+    } catch (err: any) {
+      return { status: 400, body: { error: err.message } };
+    }
+  }
+
+  // Append a dialogue/monologue line to a chapter
+  if (
+    req.method === "POST" &&
+    (routePath === "/persona/append-line" || routePath === "/persona/story")
+  ) {
+    const body = (req.body || {}) as {
+      id?: string;
+      chapterId?: string;
+      line?: {
+        type: "dialogue" | "monologue" | "narration" | "choice" | "transition";
+        speaker?: string;
+        text: string;
+      };
+    };
+    if (!body.id || !body.line || !body.line.text) {
+      return { status: 400, body: { error: "Missing required 'id' or 'line' parameters." } };
+    }
+    try {
+      const res = appendChapterLine(body.id, body.chapterId || "", body.line, personasDir);
+      return { status: 200, body: res };
+    } catch (err: any) {
+      return { status: 400, body: { error: err.message } };
+    }
+  }
+
+  // Compile & sync persona (Step 2 -> Step 3)
+  if (req.method === "POST" && routePath === "/persona/train") {
+    const body = (req.body || {}) as { id?: string };
+    const personaId = resolveTargetPersonaId(body.id, personasDir);
+    if (!personaId) {
+      return { status: 400, body: { error: "Missing required 'id' parameter." } };
+    }
+    try {
+      const syncResult = compileAndSyncPersona(personaId, personasDir, globalCfg);
+      const persona = getPersona(personaId, personasDir, globalCfg);
+      return {
+        status: 200,
+        body: { success: true, syncResult, persona },
+      };
+    } catch (err: any) {
+      return { status: 400, body: { error: err?.message || String(err) } };
+    }
+  }
+
+  // Get live companion chat state for a persona
+  if (req.method === "GET" && routePath === "/persona/chat") {
+    const personaId = resolveTargetPersonaId(req.query?.id, personasDir);
+    if (!personaId) {
+      return { status: 404, body: { error: "No persona found." } };
+    }
+    try {
+      const chat = getPersonaChatState(personaId, personasDir);
+      return { status: 200, body: { success: true, chat } };
+    } catch (err: any) {
+      return { status: 400, body: { error: err.message } };
+    }
+  }
+
+  // Send message or reset live companion chat for a persona
+  if (req.method === "POST" && routePath === "/persona/chat") {
+    const body = (req.body || {}) as {
+      id?: string;
+      message?: string;
+      text?: string;
+      reset?: boolean;
+      action?: string;
+      provider?: string;
+      modelId?: string;
+      projectId?: string;
+    };
+    const personaId = resolveTargetPersonaId(body.id, personasDir);
+    if (!personaId) {
+      return { status: 400, body: { error: "Missing required 'id' parameter." } };
+    }
+    if (body.reset || body.action === "reset") {
+      try {
+        const chat = resetPersonaChatState(personaId, personasDir);
+        return { status: 200, body: { success: true, chat } };
+      } catch (err: any) {
+        return { status: 400, body: { error: err.message } };
+      }
+    }
+    const msgText = (body.message || body.text || "").trim();
+    if (!msgText) {
+      return { status: 400, body: { error: "Missing required 'message' parameter." } };
+    }
+    try {
+      const res = await sendPersonaChatMessage(personaId, msgText, host, personasDir, {
+        provider: body.provider,
+        modelId: body.modelId,
+        projectId: body.projectId,
+        runtime,
+        globalCfg,
+      });
+      return { status: 200, body: { success: true, ...res } };
+    } catch (err: any) {
+      return { status: 500, body: { error: err.message || String(err) } };
+    }
+  }
+
+  // Memory & Workspace Management (Step 3: Use Drawer)
+  if (req.method === "POST" && routePath === "/persona/memory") {
+    const body = (req.body || {}) as {
+      id?: string;
+      action?: "add" | "delete" | "consolidate" | "workspace";
+      title?: string;
+      content?: string;
+      memoryId?: string;
+      workspacePath?: string;
+      workspaceMode?: "gallery" | "repo";
+    };
+    const personaId = resolveTargetPersonaId(body.id, personasDir);
+    if (!personaId) {
+      return { status: 400, body: { error: "Missing required 'id' parameter." } };
+    }
+    try {
+      const safeId = assertSafeId(personaId, "persona id");
+      const agentStateDir = getAgentStateDir(safeId, globalCfg);
+      const memDir = path.join(agentStateDir, "memory", "user");
+      fs.mkdirSync(memDir, { recursive: true });
+
+      if (body.action === "workspace") {
+        const agentCfgPath = path.join(agentStateDir, "config.toml");
+        let cfg: any = {};
+        if (fs.existsSync(agentCfgPath)) {
+          try {
+            cfg = parseToml(fs.readFileSync(agentCfgPath, "utf-8"));
+          } catch {
+            cfg = {};
+          }
+        }
+        cfg.workspace = {
+          path:
+            (body.workspacePath || "").trim() ||
+            path.join(os.homedir(), "work", "ema-gallery", safeId),
+          mode: body.workspaceMode === "repo" ? "repo" : "gallery",
+        };
+        fs.writeFileSync(agentCfgPath, stringifyToml(cfg), "utf-8");
+        return { status: 200, body: { success: true, workspace: cfg.workspace } };
+      }
+
+      if (body.action === "delete" && body.memoryId) {
+        const safeMemId = assertSafeId(body.memoryId, "memoryId");
+        const target = path.join(memDir, `${safeMemId}.md`);
+        if (fs.existsSync(target)) {
+          fs.rmSync(target, { force: true });
+        }
+        return {
+          status: 200,
+          body: { success: true, persona: getPersona(safeId, personasDir, globalCfg) },
+        };
+      }
+
+      if (body.action === "consolidate") {
+        const chat = getPersonaChatState(safeId, personasDir);
+        const userTurns = chat.messages.filter((m) => m.role === "user");
+        const slug = `session-note-${Date.now().toString(36)}`;
+        const today = new Date().toISOString().slice(0, 10);
+        const summaryText =
+          userTurns.length > 0
+            ? `近期与用户进行了 ${chat.messages.length} 轮对话。用户最近提到：「${userTurns[userTurns.length - 1].text.slice(0, 60)}」。`
+            : `完成了日常状态自省与记忆归档。`;
+        const md = [
+          `---`,
+          `name: 近期对话记忆整理 (${today})`,
+          `description: ${summaryText}`,
+          `updated_at: ${today}`,
+          `---`,
+          ``,
+          summaryText,
+        ].join("\n");
+        fs.writeFileSync(path.join(memDir, `${slug}.md`), md, "utf-8");
+        return {
+          status: 200,
+          body: { success: true, persona: getPersona(safeId, personasDir, globalCfg) },
+        };
+      }
+
+      // Default: add memory
+      const title = (body.title || "").trim();
+      const content = (body.content || "").trim();
+      if (!title || !content) {
+        return { status: 400, body: { error: "请填写记忆标题与内容" } };
+      }
+      const slug = `mem-${Date.now().toString(36)}`;
+      const today = new Date().toISOString().slice(0, 10);
+      const md = [
+        `---`,
+        `name: ${title}`,
+        `description: ${content.slice(0, 100).replace(/\n/g, " ")}`,
+        `updated_at: ${today}`,
+        `---`,
+        ``,
+        content,
+      ].join("\n");
+      fs.writeFileSync(path.join(memDir, `${slug}.md`), md, "utf-8");
+      return {
+        status: 200,
+        body: { success: true, persona: getPersona(safeId, personasDir, globalCfg) },
+      };
+    } catch (err: any) {
+      return { status: 400, body: { error: err.message } };
+    }
+  }
+
+  // Preview Training / Playscript Artifact File (Step 2)
+  if (req.method === "GET" && routePath === "/persona/artifact") {
+    const personaId = resolveTargetPersonaId(req.query?.id, personasDir);
+    if (!personaId) {
+      return { status: 404, body: { error: "No persona found." } };
+    }
+    const relFile = (req.query?.file || "persona.toml").trim();
+    const details = getPersona(personaId, personasDir, globalCfg);
+    if (!details) {
+      return { status: 404, body: { error: `Persona '${personaId}' not found.` } };
+    }
+    if (relFile === "script-chapters" || relFile === "script-and-constraints") {
+      const content = [
+        `# 剧本 (${details.profile?.displayName || personaId})`,
+        `剧本总规模: ${details.stats?.chapterCount || 0} 幕剧情 (${details.stats?.lineCount || 0} 行台词/动作)`,
+        ``,
+        `## 一、日常主线剧本 (script/chapters.toml)`,
+        (details.chaptersToml || "").slice(0, 16000),
+        details.autonomyToml
+          ? `\n## 二、独立生活剧本 (script/autonomy.toml)\n${details.autonomyToml.slice(0, 8000)}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+      return {
+        status: 200,
+        body: { success: true, file: "剧本", path: `${details.path}/script/chapters.toml`, content },
+      };
+    }
+    if (relFile === "training-constraints") {
+      const content = [
+        `# 约束 (${details.profile?.displayName || personaId})`,
+        ``,
+        `## 一、角色与训练约束配置 (persona.toml)`,
+        (details.personaToml || "").trim(),
+        details.indexToml
+          ? `\n## 二、剧本轨道与权重配置 (script/index.toml)\n${details.indexToml.trim()}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+      return {
+        status: 200,
+        body: { success: true, file: "约束", path: `${details.path}/persona.toml`, content },
+      };
+    }
+    if (relFile === "bench-scores") {
+      const sc = details.training?.scores || ({} as any);
+      const ov = sc.overall || {};
+      const curveLines = (sc.benchCurve || [])
+        .map((pt: any) => `  ${pt.label.padEnd(12, " ")} | ${pt.score} 分`)
+        .join("\n");
+      const content = [
+        `# 训练分数 (${details.profile?.displayName || personaId})`,
+        `- 最终综合得分: ${ov.finalMeanScore || 0} 分 (初始基线: ${ov.initialMeanScore || 0} 分)`,
+        `## 各轮评分`,
+        curveLines || "  尚无训练评测记录",
+      ].join("\n");
+      return {
+        status: 200,
+        body: {
+          success: true,
+          file: "训练分数",
+          path: `${details.path}/trained-checkpoint.json`,
+          content,
+        },
+      };
+    }
+    if (
+      relFile === "checkpoint" ||
+      relFile === "prompt-role" ||
+      relFile === "prompt-personality" ||
+      relFile === "context-memory"
+    ) {
+      const labelMap: Record<string, string> = {
+        checkpoint: "检查点",
+        "prompt-role": "系统提示词·角色设定",
+        "prompt-personality": "系统提示词·性格设定",
+        "context-memory": "上下文·记忆",
+      };
+      return {
+        status: 200,
+        body: {
+          success: true,
+          file: labelMap[relFile],
+          path: `${details.path}/${relFile === "checkpoint" ? "trained-checkpoint.json" : "AGENTS.md"}`,
+          content:
+            details.trainedAgentsMd ||
+            details.personaToml ||
+            JSON.stringify(details.trainedSummary || {}, null, 2),
+        },
+      };
+    }
+    return { status: 400, body: { error: `Unsupported artifact: ${relFile}` } };
+  }
+
+  // Create Persona Shaping Session (Step 2: 塑造人格)
+  if (req.method === "POST" && routePath === "/persona/session") {
+    const body = (req.body || {}) as {
+      id?: string;
+      type?: "playscript" | "training";
+      prompt?: string;
+    };
+    const personaId = resolveTargetPersonaId(body.id, personasDir);
+    if (!personaId) {
+      return { status: 400, body: { error: "Missing required 'id' parameter." } };
+    }
+    const details = getPersona(personaId, personasDir, globalCfg);
+    if (!details) {
+      return { status: 404, body: { error: `Persona '${personaId}' not found.` } };
+    }
+    const sType = body.type === "training" ? "training" : "playscript";
+    const sLabel = sType === "training" ? "训练" : "剧本";
+    const newItem = {
+      sessionId: `session-${new Date().toISOString().slice(0, 10)}-00-00-00-${Math.random().toString(16).slice(2, 10)}`,
+      type: sType,
+      label: sLabel,
+      agentId: details.agentId,
+      skill: sType === "training" ? "ema-training" : "ema-playscript",
+      title: body.prompt?.trim() || `${details.profile.displayName} ${sLabel}`,
+      summary: body.prompt?.trim() || `围绕 ${details.profile.displayName} 执行${sLabel}塑造`,
+      createdAt: new Date().toISOString().slice(0, 10),
+      status: "running",
+      artifacts:
+        sType === "training"
+          ? ["trained-checkpoint.json", "AGENTS.md"]
+          : ["persona.toml", "script/chapters.toml"],
+    };
+    const sessionsPath = path.join(details.path, "training-sessions.json");
+    const existing = fs.existsSync(sessionsPath)
+      ? JSON.parse(fs.readFileSync(sessionsPath, "utf-8"))
+      : [];
+    fs.writeFileSync(
+      sessionsPath,
+      JSON.stringify([newItem, ...(Array.isArray(existing) ? existing : [])], null, 2),
+      "utf-8",
+    );
+    return {
+      status: 200,
+      body: {
+        success: true,
+        session: newItem,
+        persona: getPersona(personaId, personasDir, globalCfg),
+      },
+    };
+  }
+
+  // World Configuration & Connection (Step 4: Connect World)
+  if (req.method === "GET" && routePath === "/world-config") {
+    const personaId = resolveTargetPersonaId(req.query?.id, personasDir);
+    const worldUrl = globalCfg.world.url;
+    let serverOnline = false;
+    const activeWorlds: string[] = [];
+    try {
+      const res = await fetch(`${worldUrl}/world/web`, { signal: AbortSignal.timeout(1500) });
+      if (res.ok) {
+        serverOnline = true;
+        activeWorlds.push("web", "qq", "bilibili", "channel");
+      }
+    } catch {
+      serverOnline = false;
+    }
+
+    const rawToml = parseToml(fs.readFileSync(globalCfg.configPath, "utf-8")) as any;
+    const installedMap =
+      rawToml?.world?.installed_by_persona &&
+      typeof rawToml.world.installed_by_persona === "object"
+        ? rawToml.world.installed_by_persona
+        : {};
+    const installed: string[] =
+      personaId && Array.isArray(installedMap[personaId]) ? installedMap[personaId] : [];
+
+    let agentWebChannelId = "web:chatroom:default";
+    if (personaId && SAFE_SEGMENT_RE.test(personaId)) {
+      const agentCfgPath = path.join(getAgentStateDir(personaId, globalCfg), "config.toml");
+      if (fs.existsSync(agentCfgPath)) {
+        try {
+          const agentCfg = parseToml(fs.readFileSync(agentCfgPath, "utf-8")) as any;
+          if (agentCfg?.world?.web?.channel_id) {
+            agentWebChannelId = String(agentCfg.world.web.channel_id);
+          }
+        } catch {
+          // Ignore malformed optional agent config
+        }
+      }
+    }
+
+    return {
+      status: 200,
+      body: {
+        success: true,
+        installed,
+        server: {
+          url: worldUrl,
+          host: globalCfg.world.host,
+          port: globalCfg.world.port,
+          dataDir: globalCfg.world.dataDir,
+          online: serverOnline,
+          activeWorlds,
+        },
+        connectors: {
+          qq: {
+            selfId: globalCfg.world.qq.selfId === "unconfigured" ? "" : globalCfg.world.qq.selfId,
+            gatewayUrl: globalCfg.world.qq.gatewayUrl,
+            groups: globalCfg.world.qq.groups,
+            privateUsers: globalCfg.world.qq.privateUsers,
+          },
+          bilibili: {
+            rooms: globalCfg.world.bilibili.rooms,
+            videoTargets: globalCfg.world.bilibili.videoTargets,
+            dmTargets: globalCfg.world.bilibili.dmTargets,
+          },
+          web: {
+            channelId: agentWebChannelId,
+            initialSessions: globalCfg.world.web.initialSessions,
+          },
+          channel: {
+            channels: globalCfg.world.channel.channels,
+          },
+        },
+      },
+    };
+  }
+
+  if (req.method === "POST" && routePath === "/world-config") {
+    const body = (req.body || {}) as {
+      id?: string;
+      action?: "install" | "uninstall" | "configure";
+      connector?: "qq" | "bilibili" | "web" | "channel";
+      config?: any;
+      testConnection?: boolean;
+    };
+    const personaId = resolveTargetPersonaId(body.id, personasDir);
+    if (!personaId) {
+      return { status: 400, body: { error: "Missing required 'id' parameter." } };
+    }
+    const safeId = assertSafeId(personaId, "persona id");
+    const rawToml = parseToml(fs.readFileSync(globalCfg.configPath, "utf-8")) as any;
+    if (!rawToml.world || typeof rawToml.world !== "object") rawToml.world = {};
+    if (
+      !rawToml.world.installed_by_persona ||
+      typeof rawToml.world.installed_by_persona !== "object"
+    ) {
+      rawToml.world.installed_by_persona = {};
+    }
+    const currentInstalled: string[] = Array.isArray(rawToml.world.installed_by_persona[safeId])
+      ? [...rawToml.world.installed_by_persona[safeId]]
+      : [];
+
+    if (body.action === "uninstall" && body.connector) {
+      rawToml.world.installed_by_persona[safeId] = currentInstalled.filter(
+        (c) => c !== body.connector,
+      );
+      fs.writeFileSync(globalCfg.configPath, stringifyToml(rawToml), "utf-8");
+      return {
+        status: 200,
+        body: {
+          success: true,
+          installed: rawToml.world.installed_by_persona[safeId],
+          message: "已移除该外部世界",
+        },
+      };
+    }
+
+    if (body.connector && !currentInstalled.includes(body.connector)) {
+      currentInstalled.push(body.connector);
+    }
+    rawToml.world.installed_by_persona[safeId] = currentInstalled;
+
+    if (body.action === "install") {
+      fs.writeFileSync(globalCfg.configPath, stringifyToml(rawToml), "utf-8");
+      return {
+        status: 200,
+        body: {
+          success: true,
+          installed: currentInstalled,
+          message: "已安装外部世界，请完成参数配置",
+        },
+      };
+    }
+
+    const worldsDir = globalCfg.world.dataDir;
+    if (body.connector === "qq" && body.config) {
+      const selfIdVal = String(body.config.selfId || "").trim();
+      rawToml.world.qq = {
+        ...(rawToml.world.qq || {}),
+        db_path: rawToml.world.qq?.db_path || path.join(worldsDir, "qq-world.sqlite"),
+        self_id: selfIdVal || "unconfigured",
+        gateway_url: String(body.config.gatewayUrl || "http://127.0.0.1:6099").trim(),
+        groups: splitList(body.config.groups),
+        private_users: splitList(body.config.privateUsers),
+      };
+    } else if (body.connector === "bilibili" && body.config) {
+      rawToml.world.bilibili = {
+        ...(rawToml.world.bilibili || {}),
+        db_path: rawToml.world.bilibili?.db_path || path.join(worldsDir, "bilibili-world.sqlite"),
+        rooms: splitList(body.config.rooms),
+        video_targets: splitList(body.config.videoTargets),
+        dm_targets: splitList(body.config.dmTargets),
+      };
+    } else if (body.connector === "web" && body.config) {
+      const chId = String(body.config.channelId || "web:chatroom:default").trim();
+      rawToml.world.web = {
+        ...(rawToml.world.web || {}),
+        db_path: rawToml.world.web?.db_path || path.join(worldsDir, "web-world.sqlite"),
+        initial_sessions: splitList(body.config.initialSessions || ["default"]),
+      };
+      const agentStateDir = getAgentStateDir(safeId, globalCfg);
+      fs.mkdirSync(agentStateDir, { recursive: true });
+      const agentCfgPath = path.join(agentStateDir, "config.toml");
+      let agentCfg: any = {};
+      if (fs.existsSync(agentCfgPath)) {
+        try {
+          agentCfg = parseToml(fs.readFileSync(agentCfgPath, "utf-8"));
+        } catch {
+          agentCfg = {};
+        }
+      }
+      if (!agentCfg.world) agentCfg.world = { url: globalCfg.world.url };
+      agentCfg.world.web = { channel_id: chId };
+      fs.writeFileSync(agentCfgPath, stringifyToml(agentCfg), "utf-8");
+    } else if (body.connector === "channel" && body.config) {
+      rawToml.world.channel = {
+        ...(rawToml.world.channel || {}),
+        db_path: rawToml.world.channel?.db_path || path.join(worldsDir, "channel-world.sqlite"),
+        channels: splitList(body.config.channels),
+      };
+    }
+
+    fs.writeFileSync(globalCfg.configPath, stringifyToml(rawToml), "utf-8");
+
+    let probeMessage = "配置已写入 config.toml";
+    if (body.testConnection) {
+      const targetWorld = body.connector || "web";
+      try {
+        const r = await fetch(`${globalCfg.world.url}/world/${targetWorld}`, {
+          signal: AbortSignal.timeout(2000),
+        });
+        probeMessage = r.ok
+          ? `配置已保存，共享网关 (${globalCfg.world.url}/world/${targetWorld}) 连通正常`
+          : `配置已保存，但网关返回 HTTP ${r.status}`;
+      } catch (e: any) {
+        probeMessage = `配置已保存，共享网关暂未响应 (${e?.message || "连接失败"})`;
+      }
+    }
+
+    return {
+      status: 200,
+      body: {
+        success: true,
+        installed: currentInstalled,
+        message: probeMessage,
+      },
+    };
+  }
+
+  return {
+    status: 404,
+    body: {
+      error: `Route not found: ${req.method} ${req.path}`,
+    },
+  };
+}

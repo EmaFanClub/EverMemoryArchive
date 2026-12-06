@@ -9,8 +9,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
-import qrcodeTerminal from "qrcode-terminal";
+import type { Browser, BrowserContext, Page } from "playwright";
 
 export interface QQLoginOptions {
   /** Headless mode for Playwright browser (default: true) */
@@ -302,10 +301,15 @@ export class QQLoginManager {
     // Format terminal ASCII QR code
     let terminalQr = "";
     if (capturedUrl) {
-      const q = (qrcodeTerminal as any).default || qrcodeTerminal;
-      q.generate(capturedUrl, { small: true }, (qrStr: string) => {
-        terminalQr = qrStr;
-      });
+      try {
+        const mod = await import("qrcode-terminal");
+        const q = (mod as any).default || mod;
+        q.generate(capturedUrl, { small: true }, (qrStr: string) => {
+          terminalQr = qrStr;
+        });
+      } catch {
+        terminalQr = capturedUrl;
+      }
     }
 
     const info: QQQrCodeInfo = {

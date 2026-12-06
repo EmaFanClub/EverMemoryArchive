@@ -1,13 +1,268 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { iconImage, readLibraryPackage } from "@prismshadow/penguin-core";
 import {
   handleWorkbenchRequest,
+  isChatCapableModelId,
   setPersonasDirOverride,
+  setDataRootOverride,
+  sortChatModels,
   type WorkbenchHost,
-} from "../module.js";
+} from "../src/module.js";
+import { createUseEmaRoutes } from "../src/routes.js";
+import type { BuiltinPersonaEntry } from "../src/persona-contract.js";
 
-describe("Penguin Workbench Module (Use EMA)", () => {
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const pkgRoot = path.resolve(__dirname, "..");
+const repoPackagesDir = path.resolve(pkgRoot, "..");
+
+describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
+  let sharedTmpDataRoot = "";
+
+  beforeAll(() => {
+    sharedTmpDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-root-"));
+    setDataRootOverride(sharedTmpDataRoot);
+  });
+
+  afterAll(() => {
+    setDataRootOverride(null);
+    setPersonasDirOverride(null);
+    if (sharedTmpDataRoot && fs.existsSync(sharedTmpDataRoot)) {
+      fs.rmSync(sharedTmpDataRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("loads cleanly via Penguin readLibraryPackage with PNG icon, valid SVG workbench icon, and onboarding", () => {
+    const plugin = readLibraryPackage(pkgRoot, { strict: true });
+    expect(plugin.name).toBe("use-ema");
+    expect(plugin.onboarding).toBe("ema");
+    expect(plugin.modules).toBe(true);
+    expect(plugin.icon?.format).toBe("png");
+    expect(plugin.workbenches?.map((w) => w.name)).toEqual(["ema"]);
+    const wbIcon = plugin.workbenches?.[0]?.files["ui/icon.svg"];
+    expect(typeof wbIcon).toBe("string");
+    const checked = iconImage(new TextEncoder().encode(wbIcon!), "icon.svg");
+    expect("icon" in checked).toBe(true);
+  });
+
+  it("registers both built-in persona card packages into the import catalog without auto-creating active companions", async () => {
+    const aoiDir = path.join(repoPackagesDir, "ema-persona-aoi-rei");
+    const sakanaDir = path.join(repoPackagesDir, "ema-persona-sakana");
+
+    const aoiPkg = readLibraryPackage(aoiDir, { strict: true });
+    const sakanaPkg = readLibraryPackage(sakanaDir, { strict: true });
+    expect(aoiPkg.name).toBe("ema-persona-aoi-rei");
+    expect(aoiPkg.icon?.format).toBe("png");
+    expect(sakanaPkg.name).toBe("ema-persona-sakana");
+    expect(sakanaPkg.icon?.format).toBe("png");
+
+    const builtinPersonas: BuiltinPersonaEntry[] = [
+      {
+        contributionId: "ema-persona-aoi-rei.persona",
+        personaId: "aoi_rei",
+        name: "苍星怜",
+        displayName: "苍星怜",
+        packageName: "@penguinharness/ema-persona-aoi-rei",
+        personaDir: path.join(aoiDir, "persona"),
+      },
+      {
+        contributionId: "ema-persona-sakana.persona",
+        personaId: "sakana-kawaii",
+        name: "大肥鱼",
+        displayName: "大肥鱼 (鱼鱼)",
+        packageName: "@penguinharness/ema-persona-sakana",
+        personaDir: path.join(sakanaDir, "persona"),
+      },
+    ];
+
+    const freshRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-builtin-"));
+    try {
+      const app = createUseEmaRoutes({ dataRoot: freshRoot, builtinPersonas });
+
+      // 1. Active companions start EMPTY — contributed cards are NOT auto-created!
+      const listBefore = await app.request("/api/plugins/@penguinharness/use-ema/personas");
+      expect(listBefore.status).toBe(200);
+      expect(await listBefore.json()).toEqual({ personas: [] });
+
+      // 2. Contributed cards appear in GET /persona-cards with imported: false
+      const cardsRes = await app.request("/api/plugins/@penguinharness/use-ema/persona-cards");
+      expect(cardsRes.status).toBe(200);
+      const cardsBody = (await cardsRes.json()) as { cards: Array<any> };
+      expect(cardsBody.cards.map((c) => c.id)).toEqual(["aoi_rei", "sakana-kawaii"]);
+      for (const c of cardsBody.cards) {
+        expect(c.imported).toBe(false);
+        expect(c.avatarDataUrl).toMatch(/^data:image\/png;base64,/);
+      }
+
+      // 3. Explicitly importing aoi_rei copies it into dataRoot/ema/personas/aoi_rei without mutating the package
+      const beforePkgToml = fs.readFileSync(path.join(aoiDir, "persona", "persona.toml"), "utf-8");
+      const importRes = await app.request("/api/plugins/@penguinharness/use-ema/persona/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cardId: "aoi_rei" }),
+      });
+      expect(importRes.status).toBe(200);
+      const imported = (await importRes.json()) as any;
+      expect(imported.success).toBe(true);
+      expect(imported.id).toBe("aoi_rei");
+      expect(fs.existsSync(path.join(freshRoot, "ema", "personas", "aoi_rei", "persona.toml"))).toBe(
+        true,
+      );
+
+      // Active personas now contains ONLY the imported aoi_rei
+      const listAfter = (await (
+        await app.request("/api/plugins/@penguinharness/use-ema/personas")
+      ).json()) as { personas: Array<any> };
+      expect(listAfter.personas.map((p) => p.id)).toEqual(["aoi_rei"]);
+
+      // Editing imported persona leaves the source package untouched
+      const editRes = await app.request("/api/plugins/@penguinharness/use-ema/persona/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "aoi_rei", displayName: "怜（自定义）", owner: "伙伴" }),
+      });
+      expect(editRes.status).toBe(200);
+      expect(fs.readFileSync(path.join(aoiDir, "persona", "persona.toml"), "utf-8")).toBe(
+        beforePkgToml,
+      );
+
+      // Catalog now reflects aoi_rei imported=true, sakana-kawaii imported=false
+      const cardsAfter = (await (
+        await app.request("/api/plugins/@penguinharness/use-ema/persona-cards")
+      ).json()) as { cards: Array<any> };
+      expect(cardsAfter.cards.find((c) => c.id === "aoi_rei")?.imported).toBe(true);
+      expect(cardsAfter.cards.find((c) => c.id === "sakana-kawaii")?.imported).toBe(false);
+    } finally {
+      fs.rmSync(freshRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("prioritizes Gemini chat models in order neon > argon > gemini-3.8-flash > carbon > others and filters non-chat tool models", () => {
+    const raw = [
+      { provider: "penguin-go", modelId: "deepseek-flash", displayName: "DeepSeek Flash", configured: true },
+      { provider: "penguin-go", modelId: "gemini-3.8-flash-tts", displayName: "TTS", configured: true },
+      { provider: "penguin-go", modelId: "gemini-3.1-flash-image", displayName: "Img", configured: true },
+      { provider: "penguin-go", modelId: "gemini-4-carbon", displayName: "Gemini 4 Carbon", configured: true },
+      { provider: "penguin-go", modelId: "gemini-3.6-flash", displayName: "Gemini 3.6 Flash", configured: true },
+      { provider: "penguin-go", modelId: "gemini-4-argon", displayName: "Gemini 4 Argon", configured: true },
+      { provider: "penguin-go", modelId: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash", configured: true },
+      { provider: "penguin-go", modelId: "gemini-4-neon", displayName: "Gemini 4 Neon", configured: true },
+      { provider: "penguin-go", modelId: "gemini-4-hydrogen", displayName: "Gemini 4 Hydrogen", configured: true },
+      { provider: "openrouter", modelId: "google/gemini-4-neon", displayName: "OR Neon", configured: false },
+    ];
+    const filtered = raw.filter((m) => isChatCapableModelId(m.modelId));
+    const sorted = sortChatModels(filtered);
+    expect(sorted.map((m) => m.modelId)).toEqual([
+      "gemini-4-neon",
+      "gemini-4-argon",
+      "gemini-3.8-flash",
+      "gemini-4-carbon",
+      "gemini-4-hydrogen",
+      "gemini-3.6-flash",
+      "deepseek-flash",
+      "google/gemini-4-neon",
+    ]);
+  });
+
+  it("bootstraps default config on fresh dataRoot and supports first-run onboarding create/profile/memory/world flow", async () => {
+    const freshRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-fresh-"));
+    try {
+      const app = createUseEmaRoutes({ dataRoot: freshRoot });
+
+      // 1. Fresh install: GET /personas auto-bootstraps config.toml and returns []
+      const list0 = await app.request("/api/plugins/@penguinharness/use-ema/personas");
+      expect(list0.status).toBe(200);
+      expect(await list0.json()).toEqual({ personas: [] });
+      expect(fs.existsSync(path.join(freshRoot, "ema", "config.toml"))).toBe(true);
+
+      // 2. Onboarding Step 1: create first companion
+      const createRes = await app.request("/api/plugins/@penguinharness/use-ema/persona/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "rei-test",
+          name: "苍星怜",
+          owner: "阿怜",
+        }),
+      });
+      expect(createRes.status).toBe(200);
+      const created = (await createRes.json()) as any;
+      expect(created.success).toBe(true);
+      expect(created.persona.id).toBe("rei-test");
+      expect(created.persona.profile.displayName).toBe("苍星怜");
+      expect(created.persona.profile.owner).toBe("阿怜");
+      expect(fs.existsSync(created.syncResult.syncedAgentPath)).toBe(true);
+
+      // 3. Edit identity profile
+      const profileRes = await app.request("/api/plugins/@penguinharness/use-ema/persona/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "rei-test",
+          displayName: "怜",
+          owner: "主人",
+        }),
+      });
+      expect(profileRes.status).toBe(200);
+      expect(((await profileRes.json()) as any).persona.profile.displayName).toBe("怜");
+
+      // 4. Add & delete memory
+      const addMemRes = await app.request("/api/plugins/@penguinharness/use-ema/persona/memory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "rei-test",
+          action: "add",
+          title: "作息约定",
+          content: "每晚十一点提醒休息。",
+        }),
+      });
+      expect(addMemRes.status).toBe(200);
+      const memBody = (await addMemRes.json()) as any;
+      expect(memBody.persona.memories.some((m: any) => m.title === "作息约定")).toBe(true);
+      const memId = memBody.persona.memories[0].id;
+
+      const delMemRes = await app.request("/api/plugins/@penguinharness/use-ema/persona/memory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "rei-test", action: "delete", memoryId: memId }),
+      });
+      expect(delMemRes.status).toBe(200);
+      expect(((await delMemRes.json()) as any).persona.memories).toHaveLength(0);
+
+      // 5. Step 4: World config install / configure / uninstall
+      const installWorldRes = await app.request("/api/plugins/@penguinharness/use-ema/world-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "rei-test", action: "install", connector: "web" }),
+      });
+      expect(installWorldRes.status).toBe(200);
+      expect(((await installWorldRes.json()) as any).installed).toContain("web");
+
+      const getWorldRes = await app.request(
+        "/api/plugins/@penguinharness/use-ema/world-config?id=rei-test",
+      );
+      expect(getWorldRes.status).toBe(200);
+      expect(((await getWorldRes.json()) as any).installed).toContain("web");
+
+      const uninstallWorldRes = await app.request(
+        "/api/plugins/@penguinharness/use-ema/world-config",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: "rei-test", action: "uninstall", connector: "web" }),
+        },
+      );
+      expect(uninstallWorldRes.status).toBe(200);
+      expect(((await uninstallWorldRes.json()) as any).installed).not.toContain("web");
+    } finally {
+      fs.rmSync(freshRoot, { recursive: true, force: true });
+    }
+  });
+
   it("responds to health check route", async () => {
     const res = await handleWorkbenchRequest({
       method: "GET",
@@ -16,7 +271,7 @@ describe("Penguin Workbench Module (Use EMA)", () => {
 
     expect(res.status).toBe(200);
     expect((res.body as any).status).toBe("ok");
-    expect((res.body as any).service).toBe("@prism-shadow/use-ema");
+    expect((res.body as any).service).toBe("@penguinharness/use-ema");
   });
 
   it("returns available companion and personality presets", async () => {
@@ -109,23 +364,26 @@ describe("Penguin Workbench Module (Use EMA)", () => {
   });
 
   it("installs companion_portal workbench via POST /api/install-workbench", async () => {
-    const tmpAppDataDir = `/tmp/use-ema-test-wb-${Date.now()}`;
-    const res = await handleWorkbenchRequest({
-      method: "POST",
-      path: "/api/install-workbench",
-      body: {
-        agentId: "aoi_rei",
-        appDataDir: tmpAppDataDir,
-        companionName: "苍星怜",
-      },
-    });
+    const tmpAppDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-test-wb-"));
+    try {
+      const res = await handleWorkbenchRequest({
+        method: "POST",
+        path: "/api/install-workbench",
+        body: {
+          agentId: "aoi_rei",
+          appDataDir: tmpAppDataDir,
+          companionName: "苍星怜",
+        },
+      });
 
-    expect(res.status).toBe(200);
-    const body = res.body as any;
-    expect(body.success).toBe(true);
-    expect(body.workbench.workbenchId).toBe("companion_portal");
-    expect(fs.existsSync(path.join(body.workbench.workbenchDir, "index.ts"))).toBe(true);
-    fs.rmSync(tmpAppDataDir, { recursive: true, force: true });
+      expect(res.status).toBe(200);
+      const body = res.body as any;
+      expect(body.success).toBe(true);
+      expect(body.workbench.workbenchId).toBe("companion_portal");
+      expect(fs.existsSync(path.join(body.workbench.workbenchDir, "index.ts"))).toBe(true);
+    } finally {
+      fs.rmSync(tmpAppDataDir, { recursive: true, force: true });
+    }
   });
 
   it("returns 404 for unknown route", async () => {
@@ -141,7 +399,7 @@ describe("Penguin Workbench Module (Use EMA)", () => {
     let tmpPersonasDir = "";
 
     beforeAll(() => {
-      tmpPersonasDir = fs.mkdtempSync("/tmp/use-ema-personas-fixture-");
+      tmpPersonasDir = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-personas-fixture-"));
       for (const id of ["sakana-chan", "sakana-kawaii"]) {
         const pDir = path.join(tmpPersonasDir, id);
         fs.mkdirSync(path.join(pDir, "script"), { recursive: true });
@@ -179,6 +437,17 @@ describe("Penguin Workbench Module (Use EMA)", () => {
         fs.writeFileSync(
           path.join(pDir, "constraints", "persona-constraints.md"),
           "# Persona Constraints\n",
+          "utf8",
+        );
+        fs.writeFileSync(
+          path.join(pDir, "trained-checkpoint.json"),
+          JSON.stringify({
+            epochsCompleted: 1,
+            trainedPersonality: { version: "P_1_3", mutationHistory: [] },
+            overallSummary: { initialMeanScore: 79.9, finalMeanScore: 82.1 },
+            retainedMemoryIndex: [],
+            allSceneMemoryIndex: [],
+          }),
           "utf8",
         );
       }
@@ -268,7 +537,6 @@ describe("Penguin Workbench Module (Use EMA)", () => {
         expect(body.addedLine.speaker).toBe("sakana");
         expect(body.addedLine.text).toContain("测试热更新");
 
-        // Verify it is readable via GET /api/persona
         const getRes = await handleWorkbenchRequest({
           method: "GET",
           path: "/api/persona",
@@ -278,7 +546,6 @@ describe("Penguin Workbench Module (Use EMA)", () => {
         const lastLine = lines[lines.length - 1];
         expect(lastLine.text).toContain("测试热更新");
       } finally {
-        // Restore original chapters.toml
         await handleWorkbenchRequest({
           method: "POST",
           path: "/api/persona/update",

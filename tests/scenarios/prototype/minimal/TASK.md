@@ -5,7 +5,7 @@ This scenario tests and validates that the Minimal EMA Prototype variant remains
 ## Target Component
 
 - **Variant**: Minimal Prototype (`node-mw3db9t0-696h` under `node-mw3db1jd-1mck`)
-- **Package**: `@prism-shadow/ema` (`packages/ema/src/minimal.ts`)
+- **Package**: `@prism-shadow/EverMemoryArchive` (`packages/ema/src/minimal.ts`)
 - **Agent**: `ema_minimal` (Project Agent)
 - **Script**: `tests/scenarios/prototype/minimal/minimal-prototype.mjs`
 
@@ -32,9 +32,9 @@ This scenario tests and validates that the Minimal EMA Prototype variant remains
 
 ## Pre-requisites
 
-1. `@prism-shadow/ema` package must be built:
+1. `@prism-shadow/EverMemoryArchive` package must be built:
    ```bash
-   pnpm --filter @prism-shadow/ema build
+   pnpm --filter @prism-shadow/EverMemoryArchive build
    ```
 2. The `ema_minimal` agent must exist in PenguinHarness:
    ```bash

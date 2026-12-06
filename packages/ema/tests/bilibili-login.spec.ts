@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { chromium } from "playwright";
 import {
   BilibiliLoginManager,
   ensurePlaywrightEnvironment,
@@ -9,9 +11,17 @@ import {
   type BilibiliScanStatus,
 } from "../src/index.js";
 
+const hasPlaywrightChromium = (() => {
+  try {
+    return fs.existsSync(chromium.executablePath());
+  } catch {
+    return false;
+  }
+})();
+
 describe("BilibiliLoginManager - Playwright QR Code Login", () => {
-  const testQrPath = "/tmp/test-bilibili-qr.png";
-  const testCookiePath = "/tmp/test-bilibili-cookies.json";
+  const testQrPath = path.join(os.tmpdir(), "test-bilibili-qr.png");
+  const testCookiePath = path.join(os.tmpdir(), "test-bilibili-cookies.json");
 
   afterEach(() => {
     try {
@@ -21,13 +31,34 @@ describe("BilibiliLoginManager - Playwright QR Code Login", () => {
   });
 
   it("sets up Playwright environment variables correctly", () => {
-    ensurePlaywrightEnvironment();
-    expect(process.env.LD_LIBRARY_PATH).toBeDefined();
-    expect(process.env.LD_LIBRARY_PATH).toContain("playwright-libs");
-    expect(process.env.FONTCONFIG_PATH).toBeDefined();
+    const tmpLibs = fs.mkdtempSync(path.join(os.tmpdir(), "ema-playwright-libs-"));
+    const prevLibs = process.env.PLAYWRIGHT_LIBS_DIR;
+    const prevLd = process.env.LD_LIBRARY_PATH;
+    const prevFont = process.env.FONTCONFIG_PATH;
+    try {
+      fs.mkdirSync(path.join(tmpLibs, "usr", "lib", "x86_64-linux-gnu"), { recursive: true });
+      fs.mkdirSync(path.join(tmpLibs, "etc", "fonts"), { recursive: true });
+      process.env.PLAYWRIGHT_LIBS_DIR = tmpLibs;
+      delete process.env.LD_LIBRARY_PATH;
+      delete process.env.FONTCONFIG_PATH;
+
+      ensurePlaywrightEnvironment();
+      expect(process.env.LD_LIBRARY_PATH).toContain("x86_64-linux-gnu");
+      expect(process.env.FONTCONFIG_PATH).toContain("fonts");
+    } finally {
+      if (prevLibs === undefined) delete process.env.PLAYWRIGHT_LIBS_DIR;
+      else process.env.PLAYWRIGHT_LIBS_DIR = prevLibs;
+      if (prevLd === undefined) delete process.env.LD_LIBRARY_PATH;
+      else process.env.LD_LIBRARY_PATH = prevLd;
+      if (prevFont === undefined) delete process.env.FONTCONFIG_PATH;
+      else process.env.FONTCONFIG_PATH = prevFont;
+      fs.rmSync(tmpLibs, { recursive: true, force: true });
+    }
   });
 
-  it("generates QR code image, terminal ASCII QR, and login session using Playwright", async () => {
+  it.skipIf(!hasPlaywrightChromium)(
+    "generates QR code image, terminal ASCII QR, and login session using Playwright",
+    async () => {
     const manager = new BilibiliLoginManager({
       headless: true,
       outputQrPath: testQrPath,
@@ -60,7 +91,9 @@ describe("BilibiliLoginManager - Playwright QR Code Login", () => {
     await session.close();
   }, 45000);
 
-  it("handles status transitions and handles expired QR code (86038)", async () => {
+  it.skipIf(!hasPlaywrightChromium)(
+    "handles status transitions and handles expired QR code (86038)",
+    async () => {
     const manager = new BilibiliLoginManager({
       headless: true,
       outputQrPath: testQrPath,
@@ -125,7 +158,9 @@ describe("BilibiliLoginManager - Playwright QR Code Login", () => {
     }
   }, 45000);
 
-  it("handles successful scan, extracts cookies, and persists credentials", async () => {
+  it.skipIf(!hasPlaywrightChromium)(
+    "handles successful scan, extracts cookies, and persists credentials",
+    async () => {
     const manager = new BilibiliLoginManager({
       headless: true,
       outputQrPath: testQrPath,

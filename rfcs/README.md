@@ -22,3 +22,4 @@ This directory is EverMemoryArchive's design RFC surface: one architectural desi
 | [RFC-0005-script-to-persona-memory-training.md](RFC-0005-script-to-persona-memory-training.md) / [.zh](RFC-0005-script-to-persona-memory-training.zh.md) | First-Edition Script-to-Persona and Memory Reverse-Engineering Algorithm | In Review |
 | [RFC-0006-memory-compaction.md](RFC-0006-memory-compaction.md) / [.zh](RFC-0006-memory-compaction.zh.md) | Memory Compaction and Hierarchical Indexing Engine | In Review |
 | [RFC-0007-dreaming-and-background-consolidation.md](RFC-0007-dreaming-and-background-consolidation.md) / [.zh](RFC-0007-dreaming-and-background-consolidation.zh.md) | Dreaming and Parallel Background Consolidation Engine | In Review |
+| [RFC-0008-ema-data-and-config.md](RFC-0008-ema-data-and-config.md) / [.zh](RFC-0008-ema-data-and-config.zh.md) | EMA Data Layout, TOML Configuration, and Sandbox Isolation | In Review |

@@ -8,8 +8,18 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
-import qrcodeTerminal from "qrcode-terminal";
+import type { Browser, BrowserContext, Page } from "playwright";
+
+async function loadPlaywrightChromium() {
+  try {
+    const pw = await import("playwright");
+    return pw.chromium;
+  } catch (err) {
+    throw new Error(
+      `Optional peer dependency 'playwright' is required for Bilibili browser login/publishing. Install it with 'pnpm add playwright'. (${err instanceof Error ? err.message : String(err)})`,
+    );
+  }
+}
 
 export interface BilibiliLoginOptions {
   /** Headless mode for Playwright browser (default: true) */
@@ -217,6 +227,7 @@ export class BilibiliLoginManager {
     if (this.options.context) {
       context = this.options.context;
     } else if (this.options.userDataDir) {
+      const chromium = await loadPlaywrightChromium();
       const profileDir = path.resolve(this.options.userDataDir);
       if (!fs.existsSync(profileDir)) {
         fs.mkdirSync(profileDir, { recursive: true });
@@ -236,6 +247,7 @@ export class BilibiliLoginManager {
       });
     } else {
       if (!browser) {
+        const chromium = await loadPlaywrightChromium();
         browser = await chromium.launch({
           headless: this.options.headless ?? true,
           args: [
@@ -341,10 +353,15 @@ export class BilibiliLoginManager {
     // Format terminal ASCII QR code
     let terminalQr = "";
     if (capturedUrl) {
-      const q = (qrcodeTerminal as any).default || qrcodeTerminal;
-      q.generate(capturedUrl, { small: true }, (qrStr: string) => {
-        terminalQr = qrStr;
-      });
+      try {
+        const mod = await import("qrcode-terminal");
+        const q = (mod as any).default || mod;
+        q.generate(capturedUrl, { small: true }, (qrStr: string) => {
+          terminalQr = qrStr;
+        });
+      } catch {
+        terminalQr = capturedUrl;
+      }
     }
 
     const info: BilibiliQrCodeInfo = {
@@ -693,6 +710,7 @@ export async function publishBilibiliDynamic(
   if (options.context) {
     context = options.context;
   } else if (storageStatePath && fs.existsSync(storageStatePath)) {
+    const chromium = await loadPlaywrightChromium();
     ownsContext = true;
     browser = await chromium.launch({
       headless: options.headless ?? true,
@@ -712,6 +730,7 @@ export async function publishBilibiliDynamic(
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
     });
   } else {
+    const chromium = await loadPlaywrightChromium();
     ownsContext = true;
     context = await chromium.launchPersistentContext(profileDir, {
       headless: options.headless ?? true,

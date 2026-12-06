@@ -45,7 +45,7 @@ This scenario tests, validates, and certifies that the Bilibili Channel adapter 
 ### Step 1: Run Full Vitest Test Suites
 Run the Bilibili channels unit test suite:
 ```bash
-pnpm --filter @prism-shadow/ema test tests/bilibili-channels.spec.ts
+pnpm --filter @prism-shadow/EverMemoryArchive test tests/bilibili-channels.spec.ts
 ```
 
 ### Step 2: Execute Automated QA Runner

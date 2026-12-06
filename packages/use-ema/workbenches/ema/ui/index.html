@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>EMA</title>
-  <link rel="stylesheet" href="./style.css?v=12">
+  <link rel="stylesheet" href="./style.css?v=15">
 </head>
 <body>
   <div class="ema-shell">
@@ -13,8 +13,8 @@
       <div class="topbar-left">
         <div class="companion-menu-wrap" id="companion-menu-wrap">
           <button id="companion-trigger" class="companion-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
-            <img id="nav-avatar" class="nav-avatar" src="./icon.png" alt="">
-            <span id="nav-companion-name" class="nav-companion-name">大肥鱼</span>
+            <img id="nav-avatar" class="nav-avatar" src="./icon.svg" alt="">
+            <span id="nav-companion-name" class="nav-companion-name">EMA</span>
           </button>
           <select id="companion-select" class="companion-select" aria-label="选择角色" style="display: none;"></select>
           <div id="companion-dropdown" class="companion-dropdown" role="listbox" aria-label="切换角色" style="display: none;">
@@ -80,11 +80,18 @@
             </div>
           </div>
 
+          <div id="persona-cards-section" class="persona-cards-section" style="display: none;">
+            <div class="persona-cards-header">
+              <span class="field-label">从角色卡导入</span>
+            </div>
+            <div id="persona-cards-grid" class="persona-cards-grid"></div>
+          </div>
+
           <div class="identity-card">
             <div class="identity-avatar-col">
               <span class="field-label">4. 对方的头像</span>
               <div class="avatar-preview-wrap" id="avatar-preview-trigger" title="点击上传或裁剪头像">
-                <img id="identity-avatar-preview" class="identity-avatar" src="./icon.png" alt="">
+                <img id="identity-avatar-preview" class="identity-avatar" src="./icon.svg" alt="">
               </div>
               <div class="avatar-btn-row">
                 <button id="btn-change-avatar" class="btn btn-secondary btn-sm" type="button">上传图片</button>
@@ -255,7 +262,20 @@
               <!-- Input Box -->
               <div class="composer-box">
                 <textarea id="use-chat-input" class="composer-textarea" rows="2" placeholder="输入消息... (Enter 发送，Shift+Enter 换行)"></textarea>
-                <button id="btn-use-send" class="btn btn-primary composer-send-btn" type="button">发送</button>
+                <div class="composer-footer">
+                  <div class="model-picker-wrap" id="model-picker-wrap">
+                    <button id="model-trigger" class="model-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
+                      <span id="model-trigger-label" class="model-trigger-label">加载模型...</span>
+                      <svg class="model-trigger-caret" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                        <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+                      </svg>
+                    </button>
+                    <div id="model-dropdown" class="model-dropdown" role="listbox" aria-label="选择对话模型" style="display: none;">
+                      <div id="model-dropdown-list" class="model-dropdown-list"></div>
+                    </div>
+                  </div>
+                  <button id="btn-use-send" class="btn btn-primary composer-send-btn" type="button">发送</button>
+                </div>
               </div>
             </div>
           </div>

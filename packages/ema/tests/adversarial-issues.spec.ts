@@ -373,10 +373,12 @@ describe("Adversarial Issues Verification Suite", () => {
 
     beforeAll(async () => {
       const fs = await import("node:fs");
+      const os = await import("node:os");
       const path = await import("node:path");
+      const { stringify: stringifyToml } = await import("smol-toml");
       const { ensureSharedWorldServer } = await import("../src/world-server.js");
 
-      tmpDir = fs.mkdtempSync("/tmp/ema-cli-test-fixture-");
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-cli-test-fixture-"));
       const worldsDir = path.join(tmpDir, "worlds");
       const appDataDir = path.join(tmpDir, "app-data");
       const sakanaStateDir = path.join(appDataDir, "agents", "sakana_kawaii", "agent_state");
@@ -386,40 +388,41 @@ describe("Adversarial Issues Verification Suite", () => {
       tmpConfigPath = path.join(tmpDir, "config.toml");
       fs.writeFileSync(
         tmpConfigPath,
-        `app_data_dir = "${appDataDir}"
-personas_dir = "/tmp/ema-cli-test-personas"
-
-[world]
-host = "127.0.0.1"
-port = 17495
-url = "http://127.0.0.1:17495"
-data_dir = "${worldsDir}"
-
-[world.web]
-db_path = "${path.join(worldsDir, "web-world.sqlite")}"
-initial_sessions = ["default"]
-
-[world.qq]
-db_path = "${path.join(worldsDir, "qq-world.sqlite")}"
-self_id = "1000000001"
-gateway_url = "http://localhost:13000"
-groups = ["2000000001"]
-private_users = ["3000000001"]
-
-[world.bilibili]
-db_path = "${path.join(worldsDir, "bilibili-world.sqlite")}"
-rooms = ["123456"]
-video_targets = ["video:BV1xx411c7mD"]
-dm_targets = ["3000000001"]
-
-[world.channel]
-db_path = "${path.join(worldsDir, "channel-world.sqlite")}"
-channels = ["ch_ema_minimal_test", "default_channel"]
-
-[sandbox]
-owner = "rei"
-allowed_bins = ["node", "bash", "sh", "ls", "grep"]
-`,
+        stringifyToml({
+          app_data_dir: appDataDir,
+          personas_dir: path.join(tmpDir, "personas"),
+          world: {
+            host: "127.0.0.1",
+            port: 17495,
+            url: "http://127.0.0.1:17495",
+            data_dir: worldsDir,
+            web: {
+              db_path: path.join(worldsDir, "web-world.sqlite"),
+              initial_sessions: ["default"],
+            },
+            qq: {
+              db_path: path.join(worldsDir, "qq-world.sqlite"),
+              self_id: "1000000001",
+              gateway_url: "http://localhost:13000",
+              groups: ["2000000001"],
+              private_users: ["3000000001"],
+            },
+            bilibili: {
+              db_path: path.join(worldsDir, "bilibili-world.sqlite"),
+              rooms: ["123456"],
+              video_targets: ["video:BV1xx411c7mD"],
+              dm_targets: ["3000000001"],
+            },
+            channel: {
+              db_path: path.join(worldsDir, "channel-world.sqlite"),
+              channels: ["ch_ema_minimal_test", "default_channel"],
+            },
+          },
+          sandbox: {
+            owner: "rei",
+            allowed_bins: ["node", "bash", "sh", "ls", "grep"],
+          },
+        }),
         "utf8",
       );
 
@@ -456,8 +459,9 @@ owner_approved_bins = []
     it("executes 'world ls' passively without network errors", async () => {
       const { execFile } = await import("child_process");
       const { promisify } = await import("util");
+      const { fileURLToPath } = await import("node:url");
       const execFileAsync = promisify(execFile);
-      const cliPath = new URL("../bin/ema.js", import.meta.url).pathname;
+      const cliPath = fileURLToPath(new URL("../bin/ema.js", import.meta.url));
 
       const { stdout } = await execFileAsync(
         "node",
@@ -474,8 +478,9 @@ owner_approved_bins = []
     it("executes 'world get' passively to retrieve part list", async () => {
       const { execFile } = await import("child_process");
       const { promisify } = await import("util");
+      const { fileURLToPath } = await import("node:url");
       const execFileAsync = promisify(execFile);
-      const cliPath = new URL("../bin/ema.js", import.meta.url).pathname;
+      const cliPath = fileURLToPath(new URL("../bin/ema.js", import.meta.url));
 
       const { stdout } = await execFileAsync(
         "node",
@@ -493,6 +498,7 @@ owner_approved_bins = []
     });
 
     it("panics immediately when global or agent config.toml is missing or malformed", async () => {
+      const path = await import("node:path");
       const { loadEmaGlobalConfig, loadEmaAgentConfig } = await import("../src/config.js");
 
       expect(() => loadEmaGlobalConfig("/tmp/non-existent-ema-config-99999.toml")).toThrow(
@@ -505,7 +511,7 @@ owner_approved_bins = []
 
       const globalCfg = loadEmaGlobalConfig(tmpConfigPath);
       expect(globalCfg.world.url).toBe("http://127.0.0.1:17495");
-      expect(globalCfg.world.dataDir).toContain("/worlds");
+      expect(path.basename(globalCfg.world.dataDir)).toBe("worlds");
       expect(globalCfg.sandbox?.owner).toBe("rei");
       expect(globalCfg.sandbox?.allowedBins).toContain("node");
       expect(globalCfg.sandbox?.allowedBins).not.toContain("ssh");

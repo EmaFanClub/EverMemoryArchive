@@ -94,18 +94,20 @@ export interface QQCompanionRunnerInstance {
 export function createQQCompanionRunner(
   options: QQCompanionRunnerOptions = {},
 ): QQCompanionRunnerInstance {
-  const qqCfg = loadEmaGlobalConfig().world.qq;
+  const needsGlobalCfg =
+    !options.groupId || !options.gatewayUrl || !options.selfId || !options.dbPath;
+  const qqCfg = needsGlobalCfg ? loadEmaGlobalConfig().world.qq : null;
   const env = options.env ?? process.env;
   const agentId = options.agentId || "aoi_rei";
   const session = options.session || "619e98db";
-  const groupId = String(options.groupId || qqCfg.groups[0]).replace(/^group:/, "");
-  const gatewayUrl = options.gatewayUrl || qqCfg.gatewayUrl;
-  const gatewayToken = options.gatewayToken ?? qqCfg.gatewayToken;
-  const selfId = options.selfId || qqCfg.selfId;
+  const groupId = String(options.groupId || qqCfg!.groups[0]).replace(/^group:/, "");
+  const gatewayUrl = options.gatewayUrl || qqCfg!.gatewayUrl;
+  const gatewayToken = options.gatewayToken ?? qqCfg?.gatewayToken;
+  const selfId = options.selfId || qqCfg!.selfId;
   const nicknames = options.nicknames || ["测试用户", "Ema", "怜", "Aoi Rei"];
   const pollIntervalMs = options.pollIntervalMs ?? 2000;
   const requireMentionInGroups = options.requireMentionInGroups ?? true;
-  const dbPath = options.dbPath || qqCfg.dbPath;
+  const dbPath = options.dbPath || qqCfg!.dbPath;
 
   const router = new SimpleEmaRouter();
   const inputBatcher = new SimpleEmaInputBatcher({
