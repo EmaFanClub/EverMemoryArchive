@@ -41,11 +41,30 @@ export interface EmaWorldContribution {
   configFields?: EmaWorldConfigField[];
 }
 
+/** Inbound message handed by a horizontal world plugin to EMA's hosted companion responder. */
+export interface EmaWorldCompanionDispatchRequest {
+  worldId: string;
+  channelId: string;
+  senderName: string;
+  content: string;
+  preferredPersonaId?: string;
+}
+
+/** Companion reply produced by EMA's hosted responder for outbound world delivery. */
+export interface EmaWorldCompanionDispatchResult {
+  personaId: string;
+  replyText: string;
+}
+
 /** Dependencies passed to a contributed world factory at plugin startup. */
 export interface EmaWorldFactoryDeps {
   config: EmaGlobalConfig;
   store: Opaque<"SqliteWorldStore", SqliteWorldStore>;
   dbPath: string;
+  /** Optional hosted companion auto-responder backed by Studio's chat pipeline. */
+  dispatchToCompanion?: (
+    req: EmaWorldCompanionDispatchRequest,
+  ) => Promise<EmaWorldCompanionDispatchResult | null>;
 }
 
 /** Code half bound by a world contributor on `UseEmaPlugin.worlds`. */

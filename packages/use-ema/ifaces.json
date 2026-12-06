@@ -1,5 +1,5 @@
 {
- "hash": "54f1df6d1347bf1727db2ffc3bdb8a0e555cf2cfc94f07bc48180d42b04c499d",
+ "hash": "3581f8417d22e4736520688054abac69d6fbad85ea8ceaadd891cc1af0736c77",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -91,8 +91,33 @@
         },
         "dbPath": {
          "data": "string"
+        },
+        "dispatchToCompanion": {
+         "fn": {
+          "params": [
+           {
+            "data": {
+             "$ref": "@penguinharness/use-ema#EmaWorldCompanionDispatchRequest"
+            }
+           }
+          ],
+          "returns": {
+           "promise": {
+            "data": [
+             "null",
+             "|",
+             {
+              "$ref": "@penguinharness/use-ema#EmaWorldCompanionDispatchResult"
+             }
+            ]
+           }
+          }
+         }
         }
-       }
+       },
+       "optional": [
+        "dispatchToCompanion"
+       ]
       }
      ],
      "returns": {
@@ -122,8 +147,33 @@
           },
           "dbPath": {
            "data": "string"
+          },
+          "dispatchToCompanion": {
+           "fn": {
+            "params": [
+             {
+              "data": {
+               "$ref": "@penguinharness/use-ema#EmaWorldCompanionDispatchRequest"
+              }
+             }
+            ],
+            "returns": {
+             "promise": {
+              "data": [
+               "null",
+               "|",
+               {
+                "$ref": "@penguinharness/use-ema#EmaWorldCompanionDispatchResult"
+               }
+              ]
+             }
+            }
+           }
           }
-         }
+         },
+         "optional": [
+          "dispatchToCompanion"
+         ]
         }
        ],
        "returns": {
@@ -165,6 +215,17 @@
    "displayName": "string",
    "description?": "string",
    "packageName?": "string"
+  },
+  "@penguinharness/use-ema#EmaWorldCompanionDispatchRequest": {
+   "worldId": "string",
+   "channelId": "string",
+   "senderName": "string",
+   "content": "string",
+   "preferredPersonaId?": "string"
+  },
+  "@penguinharness/use-ema#EmaWorldCompanionDispatchResult": {
+   "personaId": "string",
+   "replyText": "string"
   },
   "@penguinharness/use-ema#EmaWorldConfigField": {
    "key": "string",

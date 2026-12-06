@@ -693,6 +693,9 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-worlds-di-"));
       const disposers: Array<() => void | Promise<void>> = [];
 
+      let nextProbeOk = true;
+      let lastReconfigured: Record<string, unknown> | null = null;
+
       class StubExternalWorld extends EmaWorld {
         readonly name = "qqbot";
         constructor(private readonly dbPath: string) {
@@ -702,15 +705,27 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
           const h1 = ctx.router.serve("/world/qqbot/status", () => ({
             ok: true,
             dbPath: this.dbPath,
+            gatewayState: lastReconfigured ? "ready" : "idle",
           }));
           const h2 = ctx.router.serve("/world/qqbot/webhook", (routeCtx) => ({
             receivedRaw: routeCtx.rawBody,
             sig: routeCtx.headers?.get("x-signature-ed25519") ?? null,
           }));
+          const h3 = ctx.router.serve("/world/qqbot/actions/probe", () =>
+            nextProbeOk
+              ? { ok: true, gatewayUrl: "wss://api.sgroup.qq.com/websocket" }
+              : { ok: false, error: "当前服务器 IP 未在 QQ 开放平台白名单中" },
+          );
+          const h4 = ctx.router.serve("/world/qqbot/actions/reconfigure", (routeCtx) => {
+            lastReconfigured = (routeCtx.body || {}) as Record<string, unknown>;
+            return { ok: true, status: { gatewayState: "ready", appId: lastReconfigured.appId } };
+          });
           return {
             dispose: () => {
               h1.dispose();
               h2.dispose();
+              h3.dispose();
+              h4.dispose();
             },
           };
         }
@@ -775,9 +790,65 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         const cfgJson = (await cfgRes.json()) as {
           worldPlugins: Array<{ worldId: string }>;
           server: { activeWorlds: string[] };
+          live: { qqbot: { gatewayState: string } | null };
         };
         expect(cfgJson.worldPlugins.map((w) => w.worldId)).toEqual(["qqbot"]);
         expect(cfgJson.server.activeWorlds).toContain("qqbot");
+        expect(cfgJson.live.qqbot?.gatewayState).toBe("idle");
+
+        // Live probe failure surfaces actionable inline error without connecting
+        nextProbeOk = false;
+        const failSaveRes = await plugin.routes.fetch(
+          new Request("http://localhost/world-config", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              id: "aoi_rei",
+              action: "configure",
+              connector: "qqbot",
+              config: { appId: "1020001", appSecret: "sec-abc", transport: "websocket", sandbox: false },
+              testConnection: true,
+            }),
+          }),
+        );
+        const failSaveJson = (await failSaveRes.json()) as {
+          success: boolean;
+          probeOk: boolean;
+          error: string;
+        };
+        expect(failSaveJson.success).toBe(false);
+        expect(failSaveJson.probeOk).toBe(false);
+        expect(failSaveJson.error).toContain("白名单");
+        expect(lastReconfigured).toBeNull();
+
+        // Live probe success hot-reconnects with zero restart and auto-binds current companion
+        nextProbeOk = true;
+        const okSaveRes = await plugin.routes.fetch(
+          new Request("http://localhost/world-config", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              id: "aoi_rei",
+              action: "configure",
+              connector: "qqbot",
+              config: { appId: "1020001", appSecret: "", transport: "websocket", sandbox: false },
+              testConnection: true,
+            }),
+          }),
+        );
+        const okSaveJson = (await okSaveRes.json()) as {
+          success: boolean;
+          connected: boolean;
+          restartRequired: boolean;
+        };
+        expect(okSaveJson.success).toBe(true);
+        expect(okSaveJson.connected).toBe(true);
+        expect(okSaveJson.restartRequired).toBe(false);
+        expect(lastReconfigured).toMatchObject({
+          appId: "1020001",
+          defaultPersona: "aoi_rei",
+          transport: "websocket",
+        });
       } finally {
         for (const dispose of disposers) {
           await dispose();

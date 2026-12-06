@@ -18,11 +18,12 @@ import type { Hono } from "hono";
 import {
   createWorldHubInstance,
   ensureEmaGlobalConfig,
+  loadEmaGlobalConfig,
   SqliteWorldStore,
   type EmaWorld,
   type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
-import { assertSafeId } from "./module.js";
+import { assertSafeId, listPersonas, sendPersonaChatMessage } from "./module.js";
 import {
   EmaPersonaRegistry,
   type BuiltinPersonaEntry,
@@ -31,6 +32,8 @@ import {
 } from "./persona-contract.js";
 import {
   EmaWorldPluginRegistry,
+  type EmaWorldCompanionDispatchRequest,
+  type EmaWorldCompanionDispatchResult,
   type EmaWorldContribution,
   type EmaWorldFactory,
   type EmaWorldFactoryDeps,
@@ -157,6 +160,52 @@ export class UseEmaPlugin {
       }
     };
 
+    // Per-persona serialized queue so concurrent inbound world messages never race chat-session.json.
+    const companionChains = new Map<string, Promise<unknown>>();
+    const dispatchToCompanion = async (
+      req: EmaWorldCompanionDispatchRequest,
+    ): Promise<EmaWorldCompanionDispatchResult | null> => {
+      const latestCfg = (() => {
+        try {
+          return loadEmaGlobalConfig(emaConfig.configPath);
+        } catch {
+          return emaConfig;
+        }
+      })();
+      const personas = listPersonas(latestCfg.personasDir);
+      const validIds = new Set(personas.map((p) => p.id));
+      const candidates = [
+        req.preferredPersonaId,
+        req.worldId === "qqbot" ? latestCfg.world.qqbot?.defaultPersona : undefined,
+        personas.length === 1 ? personas[0].id : undefined,
+      ];
+      const targetPersonaId = candidates.find(
+        (id): id is string => typeof id === "string" && validIds.has(id),
+      );
+      if (!targetPersonaId) return null;
+
+      const prev = companionChains.get(targetPersonaId) ?? Promise.resolve();
+      const task = prev
+        .catch(() => {})
+        .then(async () => {
+          const promptText = `[${req.worldId} · ${req.senderName}]: ${req.content}`;
+          const res = await sendPersonaChatMessage(
+            targetPersonaId,
+            promptText,
+            undefined,
+            latestCfg.personasDir,
+            {
+              runtime: { dataRoot, worldHub: this.worldHub },
+              globalCfg: latestCfg,
+            },
+          );
+          const replyText = res.reply.text?.trim() || "";
+          return replyText ? { personaId: targetPersonaId, replyText } : null;
+        });
+      companionChains.set(targetPersonaId, task);
+      return await task;
+    };
+
     const extraWorlds: Array<{ worldId: string; world: EmaWorld }> = [];
     const worldStores: SqliteWorldStore[] = [];
     let hub: SharedWorldHub;
@@ -172,7 +221,7 @@ export class UseEmaPlugin {
             : path.join(emaConfig.world.dataDir, `${worldId}-world.sqlite`);
         const store = SqliteWorldStore.open(dbPath, worldId);
         worldStores.push(store);
-        const world = entry.create({ config: emaConfig, store, dbPath });
+        const world = entry.create({ config: emaConfig, store, dbPath, dispatchToCompanion });
         extraWorlds.push({ worldId, world });
       }
 
@@ -254,6 +303,8 @@ export type {
 } from "./persona-contract.js";
 export { EmaWorldPluginRegistry } from "./world-contract.js";
 export type {
+  EmaWorldCompanionDispatchRequest,
+  EmaWorldCompanionDispatchResult,
   EmaWorldConfigField,
   EmaWorldContribution,
   EmaWorldFactory,

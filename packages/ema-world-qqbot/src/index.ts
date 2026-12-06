@@ -64,6 +64,13 @@ export class EmaWorldQQBotPlugin {
     config: EmaGlobalConfig;
     store: SqliteWorldStore;
     dbPath: string;
+    dispatchToCompanion?: (req: {
+      worldId: string;
+      channelId: string;
+      senderName: string;
+      content: string;
+      preferredPersonaId?: string;
+    }) => Promise<{ personaId: string; replyText: string } | null>;
   }): EmaWorld => {
     const qqbotCfg = deps.config.world.qqbot ?? {
       dbPath: deps.dbPath,
@@ -71,10 +78,32 @@ export class EmaWorldQQBotPlugin {
       transport: "websocket" as const,
       sandbox: false,
     };
-    return createQQBotWorld({
+    const world = createQQBotWorld({
       config: qqbotCfg,
       store: deps.store,
+      onInbound: deps.dispatchToCompanion
+        ? async (input) => {
+            if (!input.content.trim()) return;
+            const preferredPersonaId =
+              typeof input.metadata?.targetPersona === "string"
+                ? input.metadata.targetPersona
+                : undefined;
+            const res = await deps.dispatchToCompanion!({
+              worldId: WORLD_ID,
+              channelId: input.partId,
+              senderName: input.sender.name,
+              content: input.content,
+              preferredPersonaId,
+            });
+            if (res?.replyText?.trim()) {
+              await world.replyToChannel(input.partId, res.replyText.trim(), {
+                replyToMsgId: input.id,
+              });
+            }
+          }
+        : undefined,
     });
+    return world;
   };
 }
 

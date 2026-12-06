@@ -141,10 +141,10 @@ function normalizeAttachments(raw: unknown): EmaAttachment[] | undefined {
 }
 
 export class QQBotWorld extends EmaWorld {
-  readonly config: QQBotWorldConfig;
+  config: QQBotWorldConfig;
   readonly store: SqliteWorldStore;
-  private readonly auth: QQBotTokenManager | null;
-  private readonly rest: QQBotRestClient | null;
+  private auth: QQBotTokenManager | null;
+  private rest: QQBotRestClient | null;
   private readonly webSocketFactory?: (url: string) => WebSocket;
   private readonly importedPersonas: readonly string[];
   private readonly exposeRouterWebhook: boolean;
@@ -154,6 +154,7 @@ export class QQBotWorld extends EmaWorld {
 
   private gateway: QQBotGatewayClient | null = null;
   private ctx: EmaCtx | null = null;
+  private lastError: string | null = null;
 
   constructor(options: QQBotWorldOptions) {
     super();
@@ -275,6 +276,39 @@ export class QQBotWorld extends EmaWorld {
         "Send a passive or guarded proactive message via official QQ Bot API",
       ),
     );
+    handles.push(
+      ctx.router.serve(
+        "/world/qqbot/actions/probe",
+        async (routeCtx) => {
+          if (routeCtx.method !== "POST") {
+            return new Response(JSON.stringify({ error: "Method not allowed" }), {
+              status: 405,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const body = (routeCtx.body || {}) as Partial<QQBotWorldConfig>;
+          return await this.probeConnection(body);
+        },
+        "Live-verify QQ Bot OAuth2 token exchange and official /gateway reachability",
+      ),
+    );
+    handles.push(
+      ctx.router.serve(
+        "/world/qqbot/actions/reconfigure",
+        async (routeCtx) => {
+          if (routeCtx.method !== "POST") {
+            return new Response(JSON.stringify({ error: "Method not allowed" }), {
+              status: 405,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const body = (routeCtx.body || {}) as Partial<QQBotWorldConfig>;
+          this.reconfigure(body);
+          return { ok: true, status: this.getStatus() };
+        },
+        "Hot-reconfigure QQ Bot credentials/transport and reconnect WebSocket without restart",
+      ),
+    );
     if (this.config.transport === "webhook" && this.exposeRouterWebhook) {
       handles.push(
         ctx.router.serve(
@@ -300,16 +334,7 @@ export class QQBotWorld extends EmaWorld {
     }
 
     if (this.config.transport === "websocket" && this.auth && this.rest) {
-      this.gateway = new QQBotGatewayClient({
-        auth: this.auth,
-        rest: this.rest,
-        webSocketFactory: this.webSocketFactory,
-        onError: this.onError,
-        onEvent: async (env) => {
-          await this.handleInboundEvent(env);
-        },
-      });
-      void this.gateway.connect();
+      this.startGateway();
     }
 
     return {
@@ -346,7 +371,109 @@ export class QQBotWorld extends EmaWorld {
       dispatchMode: this.onInbound ? "active-hook" : "storage-and-routes",
       defaultPersona: this.config.defaultPersona || null,
       channelsCount: this.store.listChannels().length,
+      lastError: this.lastError,
     };
+  }
+
+  private startGateway(): void {
+    if (!this.auth || !this.rest) return;
+    if (this.gateway) {
+      this.gateway.close();
+      this.gateway = null;
+    }
+    this.gateway = new QQBotGatewayClient({
+      auth: this.auth,
+      rest: this.rest,
+      webSocketFactory: this.webSocketFactory,
+      onStateChange: (state) => {
+        if (state === "ready") {
+          this.lastError = null;
+        }
+      },
+      onError: (err) => {
+        this.lastError = formatFriendlyQQBotError(err);
+        this.onError?.(err);
+      },
+      onEvent: async (env) => {
+        await this.handleInboundEvent(env);
+      },
+    });
+    void this.gateway.connect();
+  }
+
+  /**
+   * Live-probes Tencent OAuth2 token exchange and official `/gateway` reachability
+   * without mutating the running gateway or exposing `appSecret`.
+   */
+  async probeConnection(
+    override: Partial<QQBotWorldConfig> = {},
+  ): Promise<{ ok: boolean; gatewayUrl?: string; error?: string }> {
+    const candidate: QQBotWorldConfig = {
+      ...this.config,
+      ...override,
+      appId: typeof override.appId === "string" ? override.appId.trim() : this.config.appId,
+      sandbox: override.sandbox !== undefined ? Boolean(override.sandbox) : this.config.sandbox,
+    };
+    let secret = "";
+    try {
+      secret = resolveQQBotAppSecret(candidate);
+    } catch (err) {
+      return { ok: false, error: formatFriendlyQQBotError(err) };
+    }
+    if (!candidate.appId || !secret) {
+      return { ok: false, error: "请填写完整的 AppID 和 AppSecret。" };
+    }
+    try {
+      const auth =
+        !override.appId && !override.appSecret && !override.appSecretFile && this.auth
+          ? this.auth
+          : createQQBotTokenManager({ appId: candidate.appId, appSecret: secret });
+      const rest =
+        !override.appId &&
+        !override.appSecret &&
+        !override.appSecretFile &&
+        override.sandbox === undefined &&
+        this.rest
+          ? this.rest
+          : createQQBotRestClient({ auth, sandbox: candidate.sandbox });
+      await auth.getAccessToken();
+      const gatewayUrl = await rest.getGatewayUrl();
+      return { ok: true, gatewayUrl };
+    } catch (err) {
+      return { ok: false, error: formatFriendlyQQBotError(err) };
+    }
+  }
+
+  /**
+   * Hot-reconfigures credentials, transport, and persona routing at runtime and
+   * reconnects the WebSocket Gateway immediately with zero host restart.
+   */
+  reconfigure(next: Partial<QQBotWorldConfig>): void {
+    if (this.gateway) {
+      this.gateway.close();
+      this.gateway = null;
+    }
+    this.config = {
+      ...this.config,
+      ...next,
+      appId: typeof next.appId === "string" ? next.appId.trim() : this.config.appId,
+      transport: next.transport ?? this.config.transport,
+      sandbox: next.sandbox !== undefined ? Boolean(next.sandbox) : this.config.sandbox,
+    };
+    this.lastError = null;
+
+    const secret = this.tryResolveSecret();
+    this.auth =
+      this.config.appId && secret
+        ? createQQBotTokenManager({ appId: this.config.appId, appSecret: secret })
+        : null;
+    this.rest = this.auth
+      ? createQQBotRestClient({ auth: this.auth, sandbox: this.config.sandbox })
+      : null;
+
+    if (this.ctx && this.config.transport === "websocket" && this.auth && this.rest) {
+      this.startGateway();
+    }
   }
 
   /**
@@ -612,4 +739,20 @@ export class QQBotWorld extends EmaWorld {
 
 export function createQQBotWorld(options: QQBotWorldOptions): QQBotWorld {
   return new QQBotWorld(options);
+}
+
+function formatFriendlyQQBotError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (/11298|whitelist|白名单|ip.*not.*allow/i.test(raw)) {
+    const ipMatch = raw.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/);
+    const ipHint = ipMatch ? `（当前出口 IP: ${ipMatch[0]}）` : "";
+    return `当前服务器 IP 未在 QQ 开放平台白名单中${ipHint}，请到 q.qq.com -> 开发设置 -> IP 白名单添加后重试。`;
+  }
+  if (/HTTP 401|HTTP 403|invalid.*secret|invalid.*app|1129\d/i.test(raw)) {
+    return "AppID 或 AppSecret 校验失败，请核对后重试。";
+  }
+  if (/abort|timeout|fetch failed|ENOTFOUND|ECONNREFUSED/i.test(raw)) {
+    return `无法连接腾讯 QQ 开放平台接口（${raw}），请检查服务器网络。`;
+  }
+  return raw;
 }

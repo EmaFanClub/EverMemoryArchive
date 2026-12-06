@@ -25,6 +25,7 @@ import {
   getPersonalityPreset,
   getOrCreateSharedWorldHub,
   ensureEmaGlobalConfig,
+  loadEmaGlobalConfig,
   updateEmaWorldConfig,
   PenguinServerLLMClient,
   type EmaAgentConfig,
@@ -2296,6 +2297,17 @@ export async function handleWorkbenchRequest(
       }
     }
 
+    let qqbotLiveStatus: Record<string, unknown> | null = null;
+    if (activeWorlds.includes("qqbot")) {
+      try {
+        qqbotLiveStatus = (await worldHub.router.read("/world/qqbot/status", {
+          method: "GET",
+        })) as Record<string, unknown>;
+      } catch {
+        qqbotLiveStatus = null;
+      }
+    }
+
     return {
       status: 200,
       body: {
@@ -2312,6 +2324,9 @@ export async function handleWorkbenchRequest(
           activeWorlds,
         },
         worldPlugins: runtime?.worldPlugins ?? [],
+        live: {
+          qqbot: qqbotLiveStatus,
+        },
         connectors: {
           qqbot: {
             appId: globalCfg.world.qqbot?.appId || "",
@@ -2380,6 +2395,19 @@ export async function handleWorkbenchRequest(
         },
         { chmod0600: hasInlineSecret },
       );
+      if (body.connector === "qqbot") {
+        const hubForStop =
+          runtime?.worldHub ?? getOrCreateSharedWorldHub({ configPath: globalCfg.configPath });
+        if (hubForStop.registry?.get("qqbot")) {
+          await hubForStop.router
+            .read("/world/qqbot/actions/reconfigure", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ transport: "passive" }),
+            })
+            .catch(() => {});
+        }
+      }
       return {
         status: 200,
         body: {
@@ -2454,9 +2482,12 @@ export async function handleWorkbenchRequest(
             nextQQBot.app_secret = incomingSecret;
             delete nextQQBot.app_secret_file;
           }
-          if (typeof body.config.defaultPersona === "string" && body.config.defaultPersona.trim()) {
-            nextQQBot.default_persona = body.config.defaultPersona.trim();
-          }
+          // Automatically bind inbound QQ messages to the companion currently open in Studio
+          // unless an explicit defaultPersona override was passed.
+          nextQQBot.default_persona =
+            typeof body.config.defaultPersona === "string" && body.config.defaultPersona.trim()
+              ? body.config.defaultPersona.trim()
+              : safeId;
           world.qqbot = nextQQBot;
         } else if (body.connector === "bilibili" && body.config) {
           const prev =
@@ -2514,13 +2545,69 @@ export async function handleWorkbenchRequest(
     }
 
     const configUpdated = Boolean(body.config && body.connector);
+    const worldHub =
+      runtime?.worldHub ?? getOrCreateSharedWorldHub({ configPath: globalCfg.configPath });
+
+    // Official QQ Bot supports live OAuth2 + /gateway probe and zero-restart hot reconnect.
+    if (body.connector === "qqbot" && body.config) {
+      const latestCfg = loadEmaGlobalConfig(globalCfg.configPath);
+      const latestQQBot = latestCfg.world.qqbot;
+      const qqbotMounted = Boolean(worldHub.registry?.get("qqbot"));
+      if (qqbotMounted && latestQQBot) {
+        if (body.testConnection !== false) {
+          const probeRes = (await worldHub.router.read("/world/qqbot/actions/probe", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(latestQQBot),
+          })) as { ok?: boolean; error?: string; gatewayUrl?: string };
+          if (!probeRes?.ok) {
+            const errMsg = probeRes?.error || "QQ 开放平台连接校验失败，请检查 AppID 与 AppSecret。";
+            return {
+              status: 200,
+              body: {
+                success: false,
+                saved: true,
+                probeOk: false,
+                connected: false,
+                installed: currentInstalled,
+                error: errMsg,
+                message: errMsg,
+              },
+            };
+          }
+        }
+
+        const reconfigRes = (await worldHub.router.read("/world/qqbot/actions/reconfigure", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(latestQQBot),
+        })) as { ok?: boolean; status?: Record<string, unknown> };
+
+        const modeHint =
+          latestQQBot.transport === "webhook"
+            ? "校验通过并已生效（Webhook 模式需配合公网 HTTPS 反代监听）"
+            : "已连接官方 QQ 机器人，现在可以直接在 QQ 里找伴侣聊天";
+        return {
+          status: 200,
+          body: {
+            success: true,
+            saved: true,
+            probeOk: true,
+            connected: true,
+            restartRequired: false,
+            installed: currentInstalled,
+            liveStatus: reconfigRes?.status ?? null,
+            message: modeHint,
+          },
+        };
+      }
+    }
+
     let probeMessage = configUpdated
       ? "配置已写入 config.toml（重新加载插件后对已启动的世界实例生效）"
       : "配置已写入 config.toml";
     if (body.testConnection) {
       const targetWorld = body.connector || "web";
-      const worldHub =
-        runtime?.worldHub ?? getOrCreateSharedWorldHub({ configPath: globalCfg.configPath });
       try {
         await worldHub.router.read(`/world/${targetWorld}`, { method: "GET" });
         probeMessage = configUpdated

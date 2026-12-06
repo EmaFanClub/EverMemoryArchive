@@ -1343,18 +1343,44 @@ const WORLD_CATALOG = [
 const worldState = {
   installed: [],
   connectors: {},
+  live: {},
   expandedKey: null,
+  inlineErrorByKey: {},
+  savingKey: null,
 };
 
 function getWorldSummaryAndStatus(key, c) {
   const cfg = c?.[key] || {};
   if (key === "qqbot") {
-    const active = Boolean(cfg.appId && cfg.hasAppSecret);
+    const live = worldState.live?.qqbot || null;
+    const configured = Boolean(cfg.appId && cfg.hasAppSecret);
+    if (!configured) {
+      return { active: false, statusText: "待配置", summary: "填写 AppID 与 AppSecret 后即可直连" };
+    }
     const modeLabel = cfg.transport === "webhook" ? "Webhook" : "WebSocket";
-    const summary = active
-      ? `AppID ${cfg.appId} · ${modeLabel}${cfg.sandbox ? " (沙箱)" : ""}`
-      : "尚未填写官方机器人 AppID 与 AppSecret";
-    return { active, statusText: active ? "已启用" : "待配置", summary };
+    const envLabel = cfg.sandbox ? " · 沙箱" : "";
+    if (live?.lastError) {
+      return { active: false, statusText: "连接异常", summary: live.lastError };
+    }
+    if (live?.gatewayState === "ready") {
+      return {
+        active: true,
+        statusText: "在线",
+        summary: `AppID ${cfg.appId} · ${modeLabel}${envLabel} · 自动回复已启用`,
+      };
+    }
+    if (live?.gatewayState === "connecting" || live?.gatewayState === "reconnecting") {
+      return {
+        active: true,
+        statusText: "连接中",
+        summary: `AppID ${cfg.appId} · 正在连接 QQ 开放平台…`,
+      };
+    }
+    return {
+      active: true,
+      statusText: "已配置",
+      summary: `AppID ${cfg.appId} · ${modeLabel}${envLabel}`,
+    };
   }
   if (key === "bilibili") {
     const active = Boolean(cfg.rooms?.length || cfg.videoTargets?.length || cfg.dmTargets?.length);
@@ -1384,33 +1410,42 @@ function getWorldSummaryAndStatus(key, c) {
 function renderWorldConfigFields(key, c) {
   const cfg = c?.[key] || {};
   if (key === "qqbot") {
+    const isAdvanced = cfg.transport === "webhook" || Boolean(cfg.sandbox);
+    const inlineErr = worldState.inlineErrorByKey?.qqbot || "";
     return `
       <div class="field-grid-2">
         <div class="field-group">
-          <label for="qqbot-app-id" class="field-label">AppID</label>
-          <input type="text" id="qqbot-app-id" class="field-input field-input-sm" value="${escapeHtml(cfg.appId || "")}" placeholder="102000000">
+          <div class="field-label-row">
+            <label for="qqbot-app-id" class="field-label">AppID</label>
+            <a class="world-inline-link" href="https://q.qq.com" target="_blank" rel="noopener noreferrer">q.qq.com 获取 ↗</a>
+          </div>
+          <input type="text" id="qqbot-app-id" class="field-input field-input-sm" value="${escapeHtml(cfg.appId || "")}" placeholder="例如 102000000" autocomplete="off">
         </div>
         <div class="field-group">
-          <label for="qqbot-app-secret" class="field-label">AppSecret${cfg.hasAppSecret ? "（已配置，留空保持不变）" : ""}</label>
-          <input type="password" id="qqbot-app-secret" class="field-input field-input-sm" value="" placeholder="${cfg.hasAppSecret ? "已保存" : "填写 QQ 开放平台 AppSecret"}">
+          <label for="qqbot-app-secret" class="field-label">AppSecret${cfg.hasAppSecret ? "（留空保持不变）" : ""}</label>
+          <input type="password" id="qqbot-app-secret" class="field-input field-input-sm" value="" placeholder="${cfg.hasAppSecret ? "已安全保存" : "粘贴 AppSecret"}" autocomplete="new-password">
         </div>
       </div>
-      <div class="field-grid-2">
-        <div class="field-group">
-          <label for="qqbot-transport" class="field-label">连接模式</label>
-          <select id="qqbot-transport" class="field-input field-input-sm">
-            <option value="websocket" ${cfg.transport !== "webhook" ? "selected" : ""}>WebSocket（零域名直连）</option>
-            <option value="webhook" ${cfg.transport === "webhook" ? "selected" : ""}>Webhook（公网 HTTPS + Ed25519）</option>
-          </select>
+      <details class="world-advanced" ${isAdvanced ? "open" : ""}>
+        <summary>高级选项（默认 WebSocket 零域名直连）</summary>
+        <div class="field-grid-2 world-advanced-body">
+          <div class="field-group">
+            <label for="qqbot-transport" class="field-label">连接模式</label>
+            <select id="qqbot-transport" class="field-input field-input-sm">
+              <option value="websocket" ${cfg.transport !== "webhook" ? "selected" : ""}>WebSocket（零域名直连）</option>
+              <option value="webhook" ${cfg.transport === "webhook" ? "selected" : ""}>Webhook（独立反代 HTTPS）</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="qqbot-sandbox" class="field-label">运行环境</label>
+            <select id="qqbot-sandbox" class="field-input field-input-sm">
+              <option value="false" ${!cfg.sandbox ? "selected" : ""}>正式环境</option>
+              <option value="true" ${cfg.sandbox ? "selected" : ""}>沙箱环境</option>
+            </select>
+          </div>
         </div>
-        <div class="field-group">
-          <label for="qqbot-sandbox" class="field-label">环境</label>
-          <select id="qqbot-sandbox" class="field-input field-input-sm">
-            <option value="false" ${!cfg.sandbox ? "selected" : ""}>正式环境 (api.sgroup.qq.com)</option>
-            <option value="true" ${cfg.sandbox ? "selected" : ""}>沙箱环境 (sandbox.api.sgroup.qq.com)</option>
-          </select>
-        </div>
-      </div>
+      </details>
+      ${inlineErr ? `<div class="world-inline-error" role="alert">${escapeHtml(inlineErr)}</div>` : ""}
     `;
   }
   if (key === "bilibili") {
@@ -1488,15 +1523,20 @@ function renderInstalledWorldsList() {
   if (!worldState.installed || worldState.installed.length === 0) {
     listEl.innerHTML = `
       <div class="world-empty-card">
-        <div class="world-empty-title">尚未安装任何外部世界</div>
-        <div class="world-empty-desc">根据你的使用需要选择要接入的平台（如 QQ、Bilibili、Web 房间或组织频道），安装后即可在此配置并启用。</div>
-        <button id="btn-empty-install-world" class="btn btn-secondary btn-sm" type="button">+ 选择世界安装</button>
+        <div class="world-empty-title">选择一个平台立刻接入</div>
+        <div class="world-quick-picks">
+          ${WORLD_CATALOG.map(
+            (item) =>
+              `<button class="btn ${item.key === "qqbot" ? "btn-primary" : "btn-secondary"} btn-sm" data-quick-install-world="${escapeHtml(item.key)}" type="button">+ ${escapeHtml(item.name)}</button>`,
+          ).join("")}
+        </div>
       </div>
     `;
-    document.getElementById("btn-empty-install-world")?.addEventListener("click", () => {
-      const panel = document.getElementById("world-catalog-panel");
-      if (panel) panel.style.display = "block";
-      renderWorldCatalog();
+    listEl.querySelectorAll("[data-quick-install-world]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.getAttribute("data-quick-install-world");
+        if (key) installWorld(key);
+      });
     });
     return;
   }
@@ -1506,6 +1546,14 @@ function renderInstalledWorldsList() {
       const meta = WORLD_CATALOG.find((w) => w.key === key) || { key, name: key, desc: "", hasTest: false };
       const { active, statusText, summary } = getWorldSummaryAndStatus(key, worldState.connectors);
       const isExpanded = worldState.expandedKey === key;
+      const isSaving = worldState.savingKey === key;
+      const primaryBtnLabel = isSaving
+        ? "连接中…"
+        : key === "qqbot"
+          ? "保存并连接"
+          : meta.hasTest
+            ? "保存并测试连接"
+            : "保存配置";
 
       return `
         <div class="world-list-item">
@@ -1528,8 +1576,8 @@ function renderInstalledWorldsList() {
               <div class="world-item-config">
                 ${renderWorldConfigFields(key, worldState.connectors)}
                 <div class="world-item-config-foot">
-                  <button class="btn btn-ghost btn-sm" data-toggle-world-cfg="${escapeHtml(key)}" type="button">取消</button>
-                  <button class="btn btn-primary btn-sm" data-world-save="${escapeHtml(key)}" data-test="${meta.hasTest ? "true" : "false"}" type="button">${meta.hasTest ? "保存并测试连接" : "保存配置"}</button>
+                  <button class="btn btn-ghost btn-sm" data-toggle-world-cfg="${escapeHtml(key)}" type="button" ${isSaving ? "disabled" : ""}>取消</button>
+                  <button class="btn btn-primary btn-sm" data-world-save="${escapeHtml(key)}" data-test="${meta.hasTest ? "true" : "false"}" type="button" ${isSaving ? "disabled" : ""}>${escapeHtml(primaryBtnLabel)}</button>
                 </div>
               </div>
             `
@@ -1579,6 +1627,7 @@ async function loadWorldConfig() {
 
     worldState.installed = Array.isArray(data.installed) ? data.installed : [];
     worldState.connectors = data.connectors || {};
+    worldState.live = data.live || {};
 
     renderWorldCatalog();
     renderInstalledWorldsList();
@@ -1662,6 +1711,10 @@ async function saveWorldConnector(connector, testConnection) {
     };
   }
 
+  worldState.savingKey = connector;
+  worldState.inlineErrorByKey[connector] = "";
+  renderInstalledWorldsList();
+
   try {
     const res = await fetch(apiUrl("world-config"), {
       method: "POST",
@@ -1676,10 +1729,22 @@ async function saveWorldConnector(connector, testConnection) {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (data.success === false) {
+      // Keep the card expanded with the exact inline diagnostic so the user can fix in place.
+      worldState.inlineErrorByKey[connector] = data.error || data.message || "连接校验失败";
+      worldState.savingKey = null;
+      await loadWorldConfig();
+      return;
+    }
+    worldState.inlineErrorByKey[connector] = "";
+    worldState.savingKey = null;
     worldState.expandedKey = null;
     showToast(data.message || "配置已保存");
     await loadWorldConfig();
   } catch (err) {
+    worldState.savingKey = null;
+    worldState.inlineErrorByKey[connector] = err.message;
+    renderInstalledWorldsList();
     showError(err.message);
   }
 }

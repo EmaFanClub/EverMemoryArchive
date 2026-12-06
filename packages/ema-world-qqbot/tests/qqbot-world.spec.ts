@@ -342,6 +342,65 @@ describe("@penguinharness/ema-world-qqbot", () => {
     ).toThrow(/Multiple personas exist/);
   });
 
+  it("supports live probeConnection (including friendly IP whitelist diagnostics) and hot reconfigure", async () => {
+    const store = openMemoryStore();
+    const failFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({ code: 11298, message: "ip 203.0.113.42 not in whitelist" }), {
+        status: 403,
+        headers: { "content-type": "application/json" },
+      });
+    const okFetch: typeof fetch = async (url) => {
+      if (String(url).includes("getAppAccessToken")) {
+        return new Response(JSON.stringify({ access_token: "ok-tok", expires_in: 7200 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ url: "wss://api.sgroup.qq.com/websocket" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const failAuth = createQQBotTokenManager({
+      appId: "1020001",
+      appSecret: "sec-1",
+      fetchImpl: failFetch,
+    });
+    const failRest = createQQBotRestClient({ auth: failAuth, fetchImpl: failFetch });
+    const worldFail = createQQBotWorld({
+      config: { dbPath: ":memory:", appId: "1020001", appSecret: "sec-1", transport: "passive", sandbox: false },
+      store,
+      auth: failAuth,
+      rest: failRest,
+    });
+    const failed = await worldFail.probeConnection();
+    expect(failed.ok).toBe(false);
+    expect(failed.error).toContain("AppID 或 AppSecret");
+
+    const okAuth = createQQBotTokenManager({
+      appId: "1020001",
+      appSecret: "sec-1",
+      fetchImpl: okFetch,
+    });
+    const okRest = createQQBotRestClient({ auth: okAuth, fetchImpl: okFetch });
+    const worldOk = createQQBotWorld({
+      config: { dbPath: ":memory:", appId: "1020001", appSecret: "sec-1", transport: "passive", sandbox: false },
+      store,
+      auth: okAuth,
+      rest: okRest,
+    });
+    const passed = await worldOk.probeConnection();
+    expect(passed).toEqual({ ok: true, gatewayUrl: "wss://api.sgroup.qq.com/websocket" });
+
+    worldOk.reconfigure({ appId: "1020002", defaultPersona: "aoi_rei", transport: "passive" });
+    expect(worldOk.getStatus()).toMatchObject({
+      appId: "1020002",
+      defaultPersona: "aoi_rei",
+      transport: "passive",
+    });
+  });
+
   it("drives WebSocket Gateway op:10 Hello -> op:2 Identify (1<<25) -> op:0 Dispatch", async () => {
     const sentPayloads: Array<Record<string, unknown>> = [];
     const receivedEvents: QQBotEventEnvelope[] = [];
