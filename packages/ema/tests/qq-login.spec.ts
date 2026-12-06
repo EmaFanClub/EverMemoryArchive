@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   QQLoginManager,
   SnowlumaLoginManager,
@@ -9,8 +11,8 @@ import {
 } from "../src/index.js";
 
 describe("QQLoginManager - QR Code & Gateway Login (RFC-0001 / RFC-0002)", () => {
-  const testQrPath = "/tmp/test-qq-qr.png";
-  const testCredsPath = "/tmp/test-qq-credentials.json";
+  const testQrPath = path.join(os.tmpdir(), "test-qq-qr.png");
+  const testCredsPath = path.join(os.tmpdir(), "test-qq-credentials.json");
 
   afterEach(() => {
     try {
@@ -24,9 +26,29 @@ describe("QQLoginManager - QR Code & Gateway Login (RFC-0001 / RFC-0002)", () =>
   });
 
   it("sets up Playwright environment variables correctly", () => {
-    ensureQQPlaywrightEnvironment();
-    expect(process.env.LD_LIBRARY_PATH).toBeDefined();
-    expect(process.env.FONTCONFIG_PATH).toBeDefined();
+    const tmpLibs = fs.mkdtempSync(path.join(os.tmpdir(), "ema-playwright-libs-"));
+    const prevLibs = process.env.PLAYWRIGHT_LIBS_DIR;
+    const prevLd = process.env.LD_LIBRARY_PATH;
+    const prevFont = process.env.FONTCONFIG_PATH;
+    try {
+      fs.mkdirSync(path.join(tmpLibs, "usr", "lib", "x86_64-linux-gnu"), { recursive: true });
+      fs.mkdirSync(path.join(tmpLibs, "etc", "fonts"), { recursive: true });
+      process.env.PLAYWRIGHT_LIBS_DIR = tmpLibs;
+      delete process.env.LD_LIBRARY_PATH;
+      delete process.env.FONTCONFIG_PATH;
+
+      ensureQQPlaywrightEnvironment();
+      expect(process.env.LD_LIBRARY_PATH).toContain("x86_64-linux-gnu");
+      expect(process.env.FONTCONFIG_PATH).toContain("fonts");
+    } finally {
+      if (prevLibs === undefined) delete process.env.PLAYWRIGHT_LIBS_DIR;
+      else process.env.PLAYWRIGHT_LIBS_DIR = prevLibs;
+      if (prevLd === undefined) delete process.env.LD_LIBRARY_PATH;
+      else process.env.LD_LIBRARY_PATH = prevLd;
+      if (prevFont === undefined) delete process.env.FONTCONFIG_PATH;
+      else process.env.FONTCONFIG_PATH = prevFont;
+      fs.rmSync(tmpLibs, { recursive: true, force: true });
+    }
   });
 
   it("generates QR code image, terminal ASCII QR, and login session", async () => {

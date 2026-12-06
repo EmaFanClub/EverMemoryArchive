@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadEmaGlobalConfig } from "../../config.js";
+import { DEFAULT_GLOBAL_CONFIG_PATH, loadEmaGlobalConfig } from "../../config.js";
 import type { WebWorkbenchInstallOptions, WebWorkbenchInstallResult } from "./types.js";
 
 export const WEB_CHANNEL_PROTOCOL_START_MARKER = "<!-- EMA_WEB_CHANNEL_PROTOCOL_START -->";
@@ -135,15 +135,21 @@ export function installWebWorkbench(
   const ownerName = (options.ownerName || "Rei").trim();
   const channelId = (options.channelId || "web:chatroom:default").trim();
 
-  const globalCfg = loadEmaGlobalConfig();
-  const appDataDir = options.appDataDir || globalCfg.appDataDir;
+  const globalCfg =
+    !options.appDataDir || (!options.dbPath && fs.existsSync(DEFAULT_GLOBAL_CONFIG_PATH))
+      ? loadEmaGlobalConfig()
+      : null;
+  const appDataDir = options.appDataDir || globalCfg!.appDataDir;
 
   const agentRootDir = path.join(appDataDir, "agents", agentId);
   const workbenchDir =
     options.targetWorkbenchDir ||
     path.join(agentRootDir, "agent_state", "workbenches", workbenchId);
 
-  const dbPath = options.dbPath || globalCfg.world.web.dbPath;
+  const dbPath =
+    options.dbPath ||
+    globalCfg?.world.web.dbPath ||
+    path.join(appDataDir, "worlds", "web-world.sqlite");
 
   const emaCliPath = options.emaCliPath || resolveEmaCliPath();
   const templateDir = resolveWebWorkbenchTemplateDir();

@@ -1,0 +1,47 @@
+{
+  "name": "@penguinharness/ema-persona-sakana",
+  "version": "0.1.0",
+  "description": "Built-in EMA character card plugin: Sakana (大肥鱼 / sakana-kawaii), registered via UseEmaPlugin.personas contribution slot.",
+  "keywords": [
+    "penguin-plugin",
+    "penguinharness",
+    "ema",
+    "ema-persona",
+    "evermemoryarchive"
+  ],
+  "author": "Ema Fan Club",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EmaFanClub/EverMemoryArchive.git",
+    "directory": "packages/ema-persona-sakana"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "persona",
+    "avatar.png",
+    "ifaces.json",
+    "README.md"
+  ],
+  "scripts": {
+    "gen:ifaces": "penguin-gen-ifaces --project tsconfig.json --out ifaces.json",
+    "build": "pnpm run gen:ifaces && tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "peerDependencies": {
+    "@prismshadow/penguin-core": ">=0.2.21"
+  },
+  "devDependencies": {
+    "@prismshadow/penguin-core": "^0.2.21"
+  }
+}

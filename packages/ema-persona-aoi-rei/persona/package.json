@@ -1,0 +1,11 @@
+{
+  "name": "aoi_rei",
+  "fullName": "苍星怜",
+  "version": "1.0.0",
+  "description": "安静陪伴、共同成长的终身 AI 伴侣。",
+  "character": "aoi_rei",
+  "avatar": "avatar.png",
+  "archetype": "custom_companion",
+  "author": "User",
+  "license": "MIT"
+}

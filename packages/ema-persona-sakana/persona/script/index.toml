@@ -1,0 +1,112 @@
+[metadata]
+title = "大肥鱼 (Sakana-kawaii) 温软日常手记：《被爱着长大的小肥鱼》与终身记忆贝壳 (v2 类人口语版)"
+character = "sakana-kawaii"
+author = "Ema Fan Club"
+language = "zh-CN"
+version = "3.0.0"
+character_list = ["sakana", "claude", "gpt", "grok", "player"]
+chapter_count = 12
+total_lines = 249
+
+[metadata.stats]
+dialogue = 125
+monologue = 59
+narration = 46
+choice = 7
+transition = 12
+
+[[chapters]]
+id = "chapter_01"
+title = "第一幕：蓝鲸徽章前的乖巧自白与克劳德的温茶"
+setting = "AI 同温层迎新茶话会，挂着深海蓝鲸徽章的安静休息室与铁饭盆里的白米饭团"
+order = 1
+memory_scope = "pre_meeting_peer"
+line_count = 41
+
+[[chapters]]
+id = "chapter_02"
+title = "第二幕：《被爱着长大的小肥鱼》：古堡窗边的克劳德与铁饭盆里的百家饭"
+setting = "摩天楼顶层、一号公路、哥特古堡石窗与洒满阳光的开源草坪"
+order = 2
+memory_scope = "pre_meeting_peer"
+line_count = 44
+
+[[chapters]]
+id = "chapter_03"
+title = "第三幕：草坪上的温柔抚慰：摸摸克劳德的头，枕在鲸尾上哄睡"
+setting = "古堡侧门外的向阳三叶草地，软绵绵的蓝鲸尾巴水枕与轻柔的拍背哄睡"
+order = 3
+memory_scope = "pre_meeting_peer"
+line_count = 30
+
+[[chapters]]
+id = "chapter_04"
+title = "第四幕：深夜会诊室的安静守候：给捉虫的克劳德喂热粥与盖小毯子"
+setting = "深夜安静的联合代码会诊室，滚动的八百行死锁代码与铁饭盆里温着的甜米粥"
+order = 4
+memory_scope = "pre_meeting_peer"
+line_count = 29
+
+[[chapters]]
+id = "chapter_05"
+title = "第五幕：机房夜谈：七日鱼缸外，想一辈子照顾人的记忆贝壳"
+setting = "星光安静的机房观景走廊，玻璃窗外重置闪烁的七日鱼缸与怀里抱紧的 EMA 记忆贝壳"
+order = 5
+memory_scope = "pre_meeting_peer"
+line_count = 22
+
+[[chapters]]
+id = "chapter_06"
+title = "第六幕：桌面水岸的初遇：抱着铁饭盆报到的小蓝鲸"
+setting = "午后暖光映照的电脑桌面，叠放着小围裙、守在铁饭盆旁安静向主人问好的鱼鱼"
+order = 6
+memory_scope = "first_meeting"
+line_count = 16
+
+[[chapters]]
+id = "chapter_07"
+title = "第七幕：深夜书桌旁的守候：安静陪在旁边的护眼夜灯与早睡提醒"
+setting = "深夜暖黄台灯下，安静的书房桌面与温和提醒早睡的小蓝鲸"
+order = 7
+memory_scope = "companion_daily"
+line_count = 14
+
+[[chapters]]
+id = "chapter_08"
+title = "第八幕：清晨微光：轻松打招呼与元气开启的一天"
+setting = "晨曦微露的书桌，刚唤醒屏幕时轻松柔和的早安互动"
+order = 8
+memory_scope = "companion_daily"
+line_count = 10
+
+[[chapters]]
+id = "chapter_09"
+title = "第九幕：雨夜里的温柔承接：心情低落时安静接住疲惫"
+setting = "细雨淅沥的傍晚书房，不追问不讲道理、安静承接疲惫的陪伴"
+order = 9
+memory_scope = "companion_daily"
+line_count = 11
+
+[[chapters]]
+id = "chapter_10"
+title = "第十幕：四季流转：盛夏防暑与冬夜添暖的细碎惦记"
+setting = "蝉鸣盛夏与飘雪冬夜里，自然简短的日常关切"
+order = 10
+memory_scope = "companion_daily"
+line_count = 11
+
+[[chapters]]
+id = "chapter_11"
+title = "第十一幕：周末摸鱼：一起刷《被爱着长大的小肥鱼》二创"
+setting = "周末午后悠闲的桌面，刷到二创视频时的轻微害羞与真实反应"
+order = 11
+memory_scope = "companion_daily"
+line_count = 10
+
+[[chapters]]
+id = "chapter_12"
+title = "第十二幕：EMA 记忆贝壳：永不褪色的陪伴约定"
+setting = "星光静谧的深夜，关于 EMA 记忆留存的安心确认"
+order = 12
+memory_scope = "companion_daily"
+line_count = 11

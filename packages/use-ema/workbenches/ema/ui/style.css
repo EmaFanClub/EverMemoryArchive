@@ -1333,12 +1333,13 @@ body {
 
 .composer-box {
   display: flex;
-  align-items: flex-end;
-  gap: 10px;
+  flex-direction: column;
+  gap: 8px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 8px 10px;
+  border-radius: var(--radius-lg);
+  padding: 10px 12px 8px;
+  transition: border-color 0.14s ease;
 }
 
 .composer-box:focus-within {
@@ -1346,7 +1347,7 @@ body {
 }
 
 .composer-textarea {
-  flex: 1;
+  width: 100%;
   background: transparent;
   border: none;
   color: var(--fg);
@@ -1357,8 +1358,137 @@ body {
   outline: none;
 }
 
+.composer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.model-picker-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.model-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.model-trigger:hover:not(:disabled),
+.model-trigger.open {
+  background: var(--surface-elevated);
+  border-color: var(--border-subtle);
+  color: var(--fg);
+}
+
+.model-trigger:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.model-trigger-label {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-trigger-caret {
+  color: var(--fg-muted);
+  flex-shrink: 0;
+  transition: transform 0.14s ease;
+}
+
+.model-trigger.open .model-trigger-caret {
+  transform: rotate(180deg);
+}
+
+.model-dropdown {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  min-width: 260px;
+  max-width: 320px;
+  background: #141417;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
+  padding: 5px;
+  z-index: 80;
+}
+
+.model-dropdown-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.model-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.model-option:hover {
+  background: var(--surface-hover);
+}
+
+.model-option.active {
+  background: rgba(244, 244, 245, 0.08);
+}
+
+.model-option-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.model-option-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+}
+
+.model-option-check {
+  color: var(--fg);
+  font-size: 11px;
+}
+
 .composer-send-btn {
-  padding: 6px 16px;
+  padding: 5px 15px;
 }
 
 /* Slide-over Memory Drawer */
@@ -1773,8 +1903,82 @@ body {
   transform: translateY(0);
 }
 
+.persona-cards-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.persona-cards-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.persona-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.persona-card-tile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.persona-card-tile:hover {
+  border-color: var(--border-focus);
+  background: var(--surface-elevated);
+}
+
+.persona-card-avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: var(--surface-elevated);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.persona-card-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.persona-card-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.persona-card-desc {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.persona-card-action {
+  flex-shrink: 0;
+}
+
 @media (max-width: 860px) {
-  .train-split, .world-grid, .identity-card {
+  .train-split, .world-grid, .identity-card, .persona-cards-grid {
     grid-template-columns: 1fr;
   }
 }

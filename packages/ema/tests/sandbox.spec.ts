@@ -1,6 +1,8 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { stringify as stringifyToml } from "smol-toml";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   assertSandboxBinaryAllowed,
@@ -21,7 +23,7 @@ describe("EMA Cross-Platform Dual-Whitelist Sandbox Engine", () => {
   let tmpAppDataDir = "";
 
   beforeAll(() => {
-    tmpDir = fs.mkdtempSync("/tmp/ema-sandbox-test-fixture-");
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-sandbox-test-fixture-"));
     tmpAppDataDir = path.join(tmpDir, "app-data");
     const worldsDir = path.join(tmpDir, "worlds");
     const sakanaStateDir = path.join(tmpAppDataDir, "agents", "sakana_kawaii", "agent_state");
@@ -31,51 +33,52 @@ describe("EMA Cross-Platform Dual-Whitelist Sandbox Engine", () => {
     tmpGlobalConfigPath = path.join(tmpDir, "config.toml");
     fs.writeFileSync(
       tmpGlobalConfigPath,
-      `app_data_dir = "${tmpAppDataDir}"
-personas_dir = "${path.join(tmpDir, "personas")}"
-
-[world]
-host = "127.0.0.1"
-port = 17480
-url = "http://127.0.0.1:17480"
-data_dir = "${worldsDir}"
-
-[world.web]
-db_path = "${path.join(worldsDir, "web-world.sqlite")}"
-initial_sessions = ["default"]
-
-[world.qq]
-db_path = "${path.join(worldsDir, "qq-world.sqlite")}"
-self_id = "1000000001"
-gateway_url = "http://localhost:13000"
-groups = ["2000000001"]
-private_users = ["3000000001"]
-
-[world.bilibili]
-db_path = "${path.join(worldsDir, "bilibili-world.sqlite")}"
-rooms = ["123456"]
-video_targets = ["video:BV1xx411c7mD"]
-dm_targets = ["3000000001"]
-
-[world.channel]
-db_path = "${path.join(worldsDir, "channel-world.sqlite")}"
-channels = ["ch_ema_minimal_test", "default_channel"]
-
-[sandbox]
-owner = "rei"
-allowed_bins = [
-  "sh", "bash", "dash", "env", "true", "false", "run-parts",
-  "cat", "ls", "rm", "cp", "mv", "mkdir", "rmdir", "touch",
-  "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "sed", "awk", "mawk", "jq", "diff",
-  "find", "xargs", "sort", "uniq", "tr", "cut", "paste", "tee",
-  "dirname", "basename", "realpath", "readlink", "stat", "chmod",
-  "date", "sleep", "pwd", "echo", "printf", "test", "[", "expr",
-  "id", "whoami", "uname", "which", "dircolors", "tput", "clear",
-  "node", "penguin"
-]
-ro_paths = ["/home/rei/worktrees/EverMemoryArchive/adv-eval-review-round1/packages/ema"]
-ema_agents = ["sakana_kawaii"]
-`,
+      stringifyToml({
+        app_data_dir: tmpAppDataDir,
+        personas_dir: path.join(tmpDir, "personas"),
+        world: {
+          host: "127.0.0.1",
+          port: 17480,
+          url: "http://127.0.0.1:17480",
+          data_dir: worldsDir,
+          web: {
+            db_path: path.join(worldsDir, "web-world.sqlite"),
+            initial_sessions: ["default"],
+          },
+          qq: {
+            db_path: path.join(worldsDir, "qq-world.sqlite"),
+            self_id: "1000000001",
+            gateway_url: "http://localhost:13000",
+            groups: ["2000000001"],
+            private_users: ["3000000001"],
+          },
+          bilibili: {
+            db_path: path.join(worldsDir, "bilibili-world.sqlite"),
+            rooms: ["123456"],
+            video_targets: ["video:BV1xx411c7mD"],
+            dm_targets: ["3000000001"],
+          },
+          channel: {
+            db_path: path.join(worldsDir, "channel-world.sqlite"),
+            channels: ["ch_ema_minimal_test", "default_channel"],
+          },
+        },
+        sandbox: {
+          owner: "rei",
+          allowed_bins: [
+            "sh", "bash", "dash", "env", "true", "false", "run-parts",
+            "cat", "ls", "rm", "cp", "mv", "mkdir", "rmdir", "touch",
+            "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "sed", "awk", "mawk", "jq", "diff",
+            "find", "xargs", "sort", "uniq", "tr", "cut", "paste", "tee",
+            "dirname", "basename", "realpath", "readlink", "stat", "chmod",
+            "date", "sleep", "pwd", "echo", "printf", "test", "[", "expr",
+            "id", "whoami", "uname", "which", "dircolors", "tput", "clear",
+            "node", "penguin",
+          ],
+          ro_paths: ["/home/rei/worktrees/EverMemoryArchive/adv-eval-review-round1/packages/ema"],
+          ema_agents: ["sakana_kawaii"],
+        },
+      }),
       "utf8",
     );
 
@@ -189,6 +192,7 @@ owner_approved_bins = []
       workspaceRoot: "C:\\Users\\rei\\work\\ema",
       scratchpadDir: "C:\\Users\\rei\\.penguin\\scratchpad\\sess-1",
       distro: "penguin-sandbox",
+      homeDir: "/home/rei",
       globalCfg,
       agentCfg: sakanaCfg,
       resolveHostBin: (bin) => `/usr/bin/${bin}`,
@@ -244,9 +248,9 @@ owner_approved_bins = []
     expect(profile).toContain('(allow network-outbound (remote ip "localhost:*"))');
 
     const sakanaStateDir = path.dirname(sakanaCfg.configPath);
-    expect(profile).toContain(path.join(sakanaStateDir, "skills"));
-    expect(profile).toContain(path.join(sakanaStateDir, "memory"));
-    expect(profile).toContain(path.join(sakanaStateDir, "AGENTS.md"));
+    expect(profile).toContain(JSON.stringify(path.join(sakanaStateDir, "skills")));
+    expect(profile).toContain(JSON.stringify(path.join(sakanaStateDir, "memory")));
+    expect(profile).toContain(JSON.stringify(path.join(sakanaStateDir, "AGENTS.md")));
     expect(profile).not.toContain(".vault.toml");
   });
 
@@ -272,7 +276,9 @@ owner_approved_bins = []
     expect(isEmaAgent("default_agent", { globalCfg })).toBe(false);
   });
 
-  it("enforces scope isolation in bwrap-whitelist: passthrough for non-EMA agents, dual-whitelist for EMA agents", () => {
+  it.skipIf(process.platform !== "linux")(
+    "enforces scope isolation in bwrap-whitelist: passthrough for non-EMA agents, dual-whitelist for EMA agents",
+    () => {
     const scriptPath = path.resolve(__dirname, "../bin/bwrap-whitelist");
     const mockBwrap = path.join(tmpDir, "mock-bwrap");
     fs.writeFileSync(
@@ -376,47 +382,48 @@ printf "%s\\n" "$@"
   it("handles concurrent ensureSharedWorldServer calls safely without EADDRINUSE race", async () => {
     const { ensureSharedWorldServer } = await import("../src/world-server.js");
 
-    const concDir = fs.mkdtempSync("/tmp/ema-concurrency-test-");
+    const concDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-concurrency-test-"));
     const worldsDir = path.join(concDir, "worlds");
     fs.mkdirSync(worldsDir, { recursive: true });
 
     const concConfigPath = path.join(concDir, "config.toml");
     fs.writeFileSync(
       concConfigPath,
-      `app_data_dir = "/tmp/ema-conc-appdata"
-personas_dir = "/tmp/ema-conc-personas"
-
-[world]
-host = "127.0.0.1"
-port = 17496
-url = "http://127.0.0.1:17496"
-data_dir = "${worldsDir}"
-
-[world.web]
-db_path = "${path.join(worldsDir, "web-world.sqlite")}"
-initial_sessions = ["default"]
-
-[world.qq]
-db_path = "${path.join(worldsDir, "qq-world.sqlite")}"
-self_id = "1000000001"
-gateway_url = "http://localhost:13000"
-groups = ["2000000001"]
-private_users = ["3000000001"]
-
-[world.bilibili]
-db_path = "${path.join(worldsDir, "bilibili-world.sqlite")}"
-rooms = ["123456"]
-video_targets = ["video:BV1xx411c7mD"]
-dm_targets = ["3000000001"]
-
-[world.channel]
-db_path = "${path.join(worldsDir, "channel-world.sqlite")}"
-channels = ["ch_ema_minimal_test", "default_channel"]
-
-[sandbox]
-owner = "rei"
-allowed_bins = ["node", "bash", "sh"]
-`,
+      stringifyToml({
+        app_data_dir: path.join(concDir, "app-data"),
+        personas_dir: path.join(concDir, "personas"),
+        world: {
+          host: "127.0.0.1",
+          port: 17496,
+          url: "http://127.0.0.1:17496",
+          data_dir: worldsDir,
+          web: {
+            db_path: path.join(worldsDir, "web-world.sqlite"),
+            initial_sessions: ["default"],
+          },
+          qq: {
+            db_path: path.join(worldsDir, "qq-world.sqlite"),
+            self_id: "1000000001",
+            gateway_url: "http://localhost:13000",
+            groups: ["2000000001"],
+            private_users: ["3000000001"],
+          },
+          bilibili: {
+            db_path: path.join(worldsDir, "bilibili-world.sqlite"),
+            rooms: ["123456"],
+            video_targets: ["video:BV1xx411c7mD"],
+            dm_targets: ["3000000001"],
+          },
+          channel: {
+            db_path: path.join(worldsDir, "channel-world.sqlite"),
+            channels: ["ch_ema_minimal_test", "default_channel"],
+          },
+        },
+        sandbox: {
+          owner: "rei",
+          allowed_bins: ["node", "bash", "sh"],
+        },
+      }),
       "utf8",
     );
 

@@ -1,0 +1,19 @@
+[[chapters]]
+id = "ch_01_first_meeting"
+title = "第一幕：初遇"
+setting = "安静的工作桌前"
+time = "初遇之时"
+
+[[chapters.lines]]
+index = 1
+global_index = 1
+type = "monologue"
+speaker = "aoi_rei"
+text = "终于见到姐姐了，要先好好打个招呼才行。"
+
+[[chapters.lines]]
+index = 2
+global_index = 2
+type = "dialogue"
+speaker = "aoi_rei"
+text = "你好，姐姐，我是苍星怜。以后请多指教。"

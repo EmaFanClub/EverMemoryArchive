@@ -109,7 +109,7 @@ export function defaultResolvePosixHostBin(
  */
 export function buildLinuxBwrapWhitelistArgs(options: EmaSandboxProfileOptions): string[] {
   const workspaceRoot = options.workspaceRoot?.trim();
-  if (!workspaceRoot || !path.isAbsolute(workspaceRoot)) {
+  if (!workspaceRoot || !path.posix.isAbsolute(workspaceRoot)) {
     throw new Error(
       `[EMA Sandbox Panic] Invalid or non-absolute workspaceRoot: '${options.workspaceRoot}'`,
     );
@@ -120,7 +120,7 @@ export function buildLinuxBwrapWhitelistArgs(options: EmaSandboxProfileOptions):
     );
   }
 
-  const homeDir = path.resolve(options.homeDir ?? os.homedir());
+  const homeDir = path.posix.resolve(options.homeDir ?? os.homedir());
   const allowedBins = resolveEffectiveAllowedBins(options.globalCfg, options.agentCfg);
   const resolveBin =
     options.resolveHostBin ?? ((bin: string) => defaultResolvePosixHostBin(bin, homeDir));
@@ -177,15 +177,15 @@ export function buildLinuxBwrapWhitelistArgs(options: EmaSandboxProfileOptions):
   args.push("--tmpfs", homeDir);
   args.push(...homeBinMounts);
 
-  const penguinHome = path.join(homeDir, ".penguin", "data");
-  const sandboxProfile = path.join(penguinHome, "shell-startup", "sandbox-profile");
+  const penguinHome = path.posix.join(homeDir, ".penguin", "data");
+  const sandboxProfile = path.posix.join(penguinHome, "shell-startup", "sandbox-profile");
   args.push(
     "--ro-bind-try",
     sandboxProfile,
-    path.join(homeDir, ".profile"),
+    path.posix.join(homeDir, ".profile"),
     "--ro-bind-try",
-    path.join(penguinHome, "shell-startup"),
-    path.join(penguinHome, "shell-startup"),
+    path.posix.join(penguinHome, "shell-startup"),
+    path.posix.join(penguinHome, "shell-startup"),
     "--ro-bind",
     options.globalCfg.configPath,
     options.globalCfg.configPath,
@@ -215,11 +215,11 @@ export function buildLinuxBwrapWhitelistArgs(options: EmaSandboxProfileOptions):
   }
 
   // 5. Mount writable roots: workspaceRoot and scratchpadDir ONLY
-  const resolvedWorkspace = path.resolve(workspaceRoot);
+  const resolvedWorkspace = path.posix.resolve(workspaceRoot);
   args.push("--bind", resolvedWorkspace, resolvedWorkspace);
 
   if (options.scratchpadDir) {
-    const resolvedScratchpad = path.resolve(options.scratchpadDir);
+    const resolvedScratchpad = path.posix.resolve(options.scratchpadDir);
     if (resolvedScratchpad !== resolvedWorkspace) {
       args.push("--bind", resolvedScratchpad, resolvedScratchpad);
     }
@@ -333,7 +333,9 @@ export function buildWindowsWslBwrapWhitelistArgs(
   }
 
   // 2. Blank out WSL Linux user home to protect ~/.ssh, ~/.penguin, etc.
-  const homeDir = path.resolve(options.homeDir ?? os.homedir());
+  const homeDir = options.homeDir
+    ? toWslLinuxPath(options.homeDir)
+    : toWslLinuxPath(os.homedir());
   args.push("--tmpfs", homeDir);
 
   if (options.agentCfg) {
@@ -389,13 +391,13 @@ function sbplString(value: string): string {
  */
 export function buildMacosSeatbeltWhitelistProfile(options: EmaSandboxProfileOptions): string {
   const workspaceRoot = options.workspaceRoot?.trim();
-  if (!workspaceRoot || !path.isAbsolute(workspaceRoot)) {
+  if (!workspaceRoot || !path.posix.isAbsolute(workspaceRoot)) {
     throw new Error(
       `[EMA Sandbox Panic] Invalid or non-absolute workspaceRoot: '${options.workspaceRoot}'`,
     );
   }
 
-  const homeDir = path.resolve(options.homeDir ?? os.homedir());
+  const homeDir = path.posix.resolve(options.homeDir ?? os.homedir());
   const allowedBins = resolveEffectiveAllowedBins(options.globalCfg, options.agentCfg);
   const resolveBin =
     options.resolveHostBin ??
@@ -418,7 +420,7 @@ export function buildMacosSeatbeltWhitelistProfile(options: EmaSandboxProfileOpt
     // 1. Deny all reads and writes to the user's home directory and /private/etc/ssh
     `(deny file-read* file-write* (subpath ${sbplString(homeDir)}) (subpath "/private/etc/ssh"))`,
     // 2. Allow read-only access strictly to minimal runtime and config.toml files
-    `(allow file-read* (literal ${sbplString(homeDir)}) (subpath ${sbplString(path.join(homeDir, ".local", "node"))}) (literal ${sbplString(options.globalCfg.configPath)})${
+    `(allow file-read* (literal ${sbplString(homeDir)}) (subpath ${sbplString(path.posix.join(homeDir, ".local", "node"))}) (literal ${sbplString(options.globalCfg.configPath)})${
       options.agentCfg
         ? ` (literal ${sbplString(options.agentCfg.configPath)}) (literal ${sbplString(path.join(path.dirname(options.agentCfg.configPath), "AGENTS.md"))}) (subpath ${sbplString(path.join(path.dirname(options.agentCfg.configPath), "skills"))}) (subpath ${sbplString(path.join(path.dirname(options.agentCfg.configPath), "memory"))})`
         : ""
@@ -426,9 +428,9 @@ export function buildMacosSeatbeltWhitelistProfile(options: EmaSandboxProfileOpt
   ];
 
   // 3. Allow read-write access strictly to workspace, scratchpad, and /private/tmp
-  const rwSubpaths = [path.resolve(workspaceRoot)];
+  const rwSubpaths = [path.posix.resolve(workspaceRoot)];
   if (options.scratchpadDir) {
-    rwSubpaths.push(path.resolve(options.scratchpadDir));
+    rwSubpaths.push(path.posix.resolve(options.scratchpadDir));
   }
   if (options.writableTemp !== false) {
     rwSubpaths.push("/private/tmp", "/tmp", "/private/var/folders", "/var/folders");

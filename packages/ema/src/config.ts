@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parse as parseToml } from "smol-toml";
+import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 export const DEFAULT_GLOBAL_CONFIG_PATH = path.join(
   os.homedir(),
@@ -117,6 +117,93 @@ function requireStringArray(val: unknown, fieldName: string, sourcePath: string)
     );
   }
   return val.map((item) => item.trim());
+}
+
+export interface EnsureEmaGlobalConfigOptions {
+  /** Penguin server data root (e.g. `~/.penguin/data` or injected `Paths.root`). */
+  dataRoot?: string;
+  /** Explicit path to global `config.toml` (defaults to `<dataRoot>/ema/config.toml`). */
+  configPath?: string;
+  /** Explicit Penguin project app data dir (defaults to `<dataRoot>/projects/default_project`). */
+  appDataDir?: string;
+  /** Explicit personas directory (defaults to `<dataRoot>/ema/personas`). */
+  personasDir?: string;
+  /** Shared world server port (defaults to 17480). */
+  worldPort?: number;
+}
+
+/**
+ * Ensures an explicit global EMA `config.toml` and its core directories
+ * (`personas_dir`, `world.data_dir`) exist on disk, then loads and validates
+ * the file via `loadEmaGlobalConfig()`.
+ *
+ * Used by first-run onboarding (`@penguinharness/use-ema`) so fresh installs
+ * materialize a valid TOML file instead of failing on a missing file.
+ */
+export function ensureEmaGlobalConfig(
+  options: EnsureEmaGlobalConfigOptions = {},
+): EmaGlobalConfig {
+  const dataRoot = path.resolve(
+    options.dataRoot ?? path.join(os.homedir(), ".penguin", "data"),
+  );
+  const emaRoot = path.join(dataRoot, "ema");
+  const configPath = path.resolve(
+    options.configPath ?? path.join(emaRoot, "config.toml"),
+  );
+
+  if (!fs.existsSync(configPath)) {
+    const appDataDir = path.resolve(
+      options.appDataDir ?? path.join(dataRoot, "projects", "default_project"),
+    );
+    const personasDir = path.resolve(
+      options.personasDir ?? path.join(emaRoot, "personas"),
+    );
+    const worldsDir = path.join(emaRoot, "worlds");
+    const port = options.worldPort ?? 17480;
+
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.mkdirSync(personasDir, { recursive: true });
+    fs.mkdirSync(worldsDir, { recursive: true });
+
+    const initialDoc = {
+      app_data_dir: appDataDir,
+      personas_dir: personasDir,
+      world: {
+        host: "127.0.0.1",
+        port,
+        url: `http://127.0.0.1:${port}`,
+        data_dir: worldsDir,
+        installed_by_persona: {},
+        web: {
+          db_path: path.join(worldsDir, "web-world.sqlite"),
+          initial_sessions: ["default"],
+        },
+        qq: {
+          db_path: path.join(worldsDir, "qq-world.sqlite"),
+          self_id: "unconfigured",
+          gateway_url: "http://127.0.0.1:6099",
+          groups: [],
+          private_users: [],
+        },
+        bilibili: {
+          db_path: path.join(worldsDir, "bilibili-world.sqlite"),
+          rooms: [],
+          video_targets: [],
+          dm_targets: [],
+        },
+        channel: {
+          db_path: path.join(worldsDir, "channel-world.sqlite"),
+          channels: [],
+        },
+      },
+    };
+    fs.writeFileSync(configPath, stringifyToml(initialDoc), "utf8");
+  }
+
+  const loaded = loadEmaGlobalConfig(configPath);
+  fs.mkdirSync(loaded.personasDir, { recursive: true });
+  fs.mkdirSync(loaded.world.dataDir, { recursive: true });
+  return loaded;
 }
 
 /**

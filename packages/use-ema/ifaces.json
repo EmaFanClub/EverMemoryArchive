@@ -1,0 +1,141 @@
+{
+ "hash": "66dc1ef4c19778bba52a347c3811c8dc237781453e1acebf7654daae185ebd10",
+ "ifaces": {
+  "@penguinharness/use-ema#EmaPersonaRegistry": {
+   "name": "EmaPersonaRegistry",
+   "methods": {
+    "list": {
+     "params": [],
+     "returns": {
+      "data": {
+       "$ref": "typescript#ReadonlyArray<BuiltinPersonaEntry>"
+      }
+     }
+    },
+    "get": {
+     "params": [
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "data": [
+       "undefined",
+       "|",
+       {
+        "$ref": "@penguinharness/use-ema#BuiltinPersonaEntry"
+       }
+      ]
+     }
+    }
+   },
+   "slots": {
+    "personas": {
+     "data": {
+      "$ref": "@penguinharness/use-ema#EmaPersonaCardContribution"
+     },
+     "code": {
+      "fn": {
+       "params": [],
+       "returns": {
+        "data": {
+         "$ref": "@penguinharness/use-ema#EmaPersonaCardBundle"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "@penguinharness/use-ema#PenguinPaths": {
+   "name": "PenguinPaths",
+   "methods": {},
+   "fields": {
+    "root": {
+     "data": "string"
+    }
+   },
+   "slots": {}
+  }
+ },
+ "types": {
+  "@penguinharness/use-ema#BuiltinPersonaEntry": {
+   "contributionId": "string",
+   "personaDir": "string",
+   "personaId": "string",
+   "name": "string",
+   "displayName": "string",
+   "description?": "string",
+   "packageName?": "string"
+  },
+  "@penguinharness/use-ema#EmaPersonaCardBundle": {
+   "personaDir": "string",
+   "packageName?": "string"
+  },
+  "@penguinharness/use-ema#EmaPersonaCardContribution": {
+   "personaId": "string",
+   "name": "string",
+   "displayName": "string",
+   "description?": "string",
+   "packageName?": "string"
+  },
+  "typescript#ReadonlyArray<BuiltinPersonaEntry>": [
+   {
+    "$ref": "@penguinharness/use-ema#BuiltinPersonaEntry"
+   },
+   "[]"
+  ]
+ },
+ "modules": {
+  "UseEmaPlugin": {
+   "name": "UseEmaPlugin",
+   "kind": "module",
+   "requires": {
+    "paths": {
+     "iface": "@penguinharness/use-ema#PenguinPaths"
+    }
+   },
+   "provides": {
+    "personaRegistry": "@penguinharness/use-ema#EmaPersonaRegistry"
+   },
+   "contributes": {
+    "PluginLibraryModule.cards": [
+     {
+      "id": "use-ema.card",
+      "title": "EMA Studio",
+      "titleZh": "EMA 伴侣工坊",
+      "descriptionZh": "EverMemoryArchive 多伴侣工坊：创建与管理多个终身 AI 伴侣，支持基础设定、剧本与约束训练、实时陪伴对话（含内心独白与记忆档案）及外部世界按需接入。",
+      "shortDescription": "Multi-companion studio to create, train, chat with, and connect lifelong AI companions.",
+      "shortDescriptionZh": "多伴侣工坊：设定、训练、陪伴对话与外部世界按需接入。",
+      "category": "learning-life",
+      "icon": "icon.png",
+      "preinstall": false,
+      "onboarding": "ema"
+     }
+    ],
+    "PluginLibraryModule.workbenches": [
+     {
+      "id": "use-ema.workbench.ema",
+      "name": "ema",
+      "path": "workbenches/ema"
+     }
+    ],
+    "HttpModule.routes": [
+     {
+      "id": "UseEmaRoutes.routes",
+      "prefix": "/api/plugins/@penguinharness/use-ema",
+      "auth": "user",
+      "order": 69
+     }
+    ]
+   },
+   "children": []
+  }
+ },
+ "plugin": {
+  "modules": [
+   "UseEmaPlugin"
+  ],
+  "replaces": []
+ }
+}

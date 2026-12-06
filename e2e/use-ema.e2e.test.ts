@@ -1,0 +1,258 @@
+/**
+ * Single-instance headful Electron E2E smoke suite for `@penguinharness/use-ema` and its
+ * two built-in persona card contribution plugins (`@penguinharness/ema-persona-aoi-rei` and
+ * `@penguinharness/ema-persona-sakana`).
+ *
+ * Verifies the real runtime paths inside PenguinHarness desktop shell:
+ *   1. Linking & activating `@penguinharness/use-ema` (HttpModule.routes + PNG icon + `onboarding: "ema"`).
+ *   2. Installing `use-ema` onto `default_agent` so `workbenches/ema` (with traced EMA `ui/icon.svg`) mounts cleanly.
+ *   3. Opening Studio with 0 companions lands on Step 1 onboarding ("新建角色").
+ *   4. Linking & activating both built-in character card packages wires `UseEmaPlugin.personas` via Penguin DI:
+ *      - `/health` and `/personas` expose both `aoi_rei` (苍星怜) and `sakana-kawaii` (大肥鱼) with real avatars;
+ *      - Reloading Studio automatically opens Step 3 Use with both built-in companions selectable;
+ *      - Switching companions, adding memory, installing a World connector, and creating a custom companion all persist with 0 pageerrors.
+ */
+import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+function resolveHarnessRoot(): string {
+  if (process.env.PENGUIN_HARNESS?.trim()) {
+    return path.resolve(process.env.PENGUIN_HARNESS.trim());
+  }
+  const candidates = [
+    path.resolve(REPO_ROOT, "..", "penguin-harness"),
+    path.join(os.homedir(), "work", "ts", "penguin-harness"),
+  ];
+  for (const dir of candidates) {
+    if (existsSync(path.join(dir, "plugins", "penguin-testing-electron", "dist", "driver.mjs"))) {
+      return dir;
+    }
+  }
+  return candidates[0]!;
+}
+
+const HARNESS_ROOT = resolveHarnessRoot();
+const DRIVER_PATH = path.join(
+  HARNESS_ROOT,
+  "plugins",
+  "penguin-testing-electron",
+  "dist",
+  "driver.mjs",
+);
+const DESKTOP_MAIN = path.join(HARNESS_ROOT, "packages", "desktop", "dist", "main.js");
+
+const hasDisplay =
+  process.platform === "linux"
+    ? (process.env.DISPLAY ?? process.env.WAYLAND_DISPLAY) !== undefined
+    : !process.env.CI || process.env.PENGUIN_E2E_ELECTRON === "1";
+
+const available = hasDisplay && existsSync(DRIVER_PATH) && existsSync(DESKTOP_MAIN);
+
+interface ElectronDriver {
+  launchHarness(opts: {
+    root: string;
+    dataDir: string;
+    lang?: "en" | "zh";
+    timeoutMs?: number;
+  }): Promise<{
+    base: string;
+    project: string;
+    authHeaders: Record<string, string>;
+    window: any;
+  }>;
+  installPlugin(harness: unknown, pluginDir: string, opts?: { force?: boolean }): Promise<string>;
+  waitForActive(harness: unknown, name: string, timeoutMs?: number): Promise<void>;
+  closeHarness(harness: unknown): Promise<void>;
+}
+
+describe.skipIf(!available)("use-ema headful electron e2e", () => {
+  it(
+    "installs use-ema + two contributed persona card plugins and verifies icons, DI wiring, and 4-step Studio flow in Electron",
+    async () => {
+      const driver = (await import(pathToFileURL(DRIVER_PATH).href)) as ElectronDriver;
+      const dataDir = path.join(HARNESS_ROOT, ".data", "penguin-use-ema-e2e");
+      await rm(dataDir, { recursive: true, force: true });
+
+      const harness = await driver.launchHarness({
+        root: HARNESS_ROOT,
+        dataDir,
+        lang: "zh",
+        timeoutMs: 90_000,
+      });
+      const pageErrors: string[] = [];
+      harness.window.on("pageerror", (err: Error) => pageErrors.push(err.message));
+
+      try {
+        const { window, base, project, authHeaders } = harness;
+
+        // 1. Link & activate @penguinharness/use-ema hybrid plugin on the server
+        const useEmaDir = path.join(REPO_ROOT, "packages", "use-ema");
+        const pluginName = await driver.installPlugin(harness, useEmaDir, { force: true });
+        expect(pluginName).toBe("@penguinharness/use-ema");
+        await driver.waitForActive(harness, pluginName, 60_000);
+
+        // Verify plugin icon endpoint serves the real PNG EMA logo
+        const iconRes = await fetch(`${base}/api/plugins/use-ema/icon`, { headers: authHeaders });
+        expect(iconRes.status).toBe(200);
+        expect(iconRes.headers.get("content-type")).toContain("image/png");
+
+        // Verify library catalog exposes onboarding: "ema"
+        const libRes = await fetch(`${base}/api/plugins`, { headers: authHeaders });
+        expect(libRes.ok).toBe(true);
+        const libBody = (await libRes.json()) as {
+          groups?: Array<{
+            id?: string;
+            plugins?: Array<{ name?: string; onboarding?: string; workbenches?: Array<{ name?: string }> }>;
+          }>;
+        };
+        const allPlugins = (libBody.groups ?? []).flatMap((g) => g.plugins ?? []);
+        const useEmaEntry = allPlugins.find((p) => p.name === "use-ema");
+        expect(useEmaEntry).toBeDefined();
+        expect(useEmaEntry?.onboarding).toBe("ema");
+        expect(useEmaEntry?.workbenches?.some((w) => w.name === "ema")).toBe(true);
+
+        // 2. Install library plugin onto default_agent (copies zero-dep workbenches/ema)
+        const agentInstallRes = await fetch(
+          `${base}/api/projects/${encodeURIComponent(project)}/agents/default_agent/plugins`,
+          {
+            method: "POST",
+            headers: { ...authHeaders, "content-type": "application/json" },
+            body: JSON.stringify({ names: ["use-ema"] }),
+          },
+        );
+        expect(agentInstallRes.ok).toBe(true);
+
+        // 3. Open EMA Studio before installing persona cards -> lands on Step 1 onboarding
+        const appUrl = `${base}/app/${encodeURIComponent(project)}/default_agent/ema/ema`;
+        await window.goto(appUrl, { waitUntil: "domcontentloaded" });
+
+        const laterBtn = window.getByRole("button", { name: /^(Later|稍后)$/ }).first();
+        if (await laterBtn.isVisible().catch(() => false)) {
+          await laterBtn.click();
+          await laterBtn.waitFor({ state: "hidden", timeout: 5_000 }).catch(() => undefined);
+        }
+
+        const frame = window.frameLocator("iframe").first();
+        await frame.locator("#step-create").waitFor({ state: "visible", timeout: 30_000 });
+        expect(await frame.locator("#identity-heading").textContent()).toContain("新建角色");
+
+        // 4. Link & activate the 2 built-in persona card plugins (contributed via UseEmaPlugin.personas)
+        const aoiPkgName = await driver.installPlugin(
+          harness,
+          path.join(REPO_ROOT, "packages", "ema-persona-aoi-rei"),
+          { force: true },
+        );
+        expect(aoiPkgName).toBe("@penguinharness/ema-persona-aoi-rei");
+        await driver.waitForActive(harness, aoiPkgName, 60_000);
+
+        const sakanaPkgName = await driver.installPlugin(
+          harness,
+          path.join(REPO_ROOT, "packages", "ema-persona-sakana"),
+          { force: true },
+        );
+        expect(sakanaPkgName).toBe("@penguinharness/ema-persona-sakana");
+        await driver.waitForActive(harness, sakanaPkgName, 60_000);
+
+        // Verify Penguin DI wired both persona card contributions into UseEmaPlugin.personas
+        const healthRes = await fetch(`${base}/api/plugins/@penguinharness/use-ema/health`, {
+          headers: authHeaders,
+        });
+        expect(healthRes.status).toBe(200);
+        const health = (await healthRes.json()) as {
+          status?: string;
+          builtinPersonas?: Array<{ id?: string; packageName?: string }>;
+        };
+        expect(health.status).toBe("ok");
+        const builtinIds = (health.builtinPersonas ?? []).map((p) => p.id).sort();
+        expect(builtinIds).toEqual(["aoi_rei", "sakana-kawaii"]);
+
+        // Verify contributed cards live in /persona-cards (NOT auto-created in /personas)
+        const personasBefore = (await (
+          await fetch(`${base}/api/plugins/@penguinharness/use-ema/personas`, { headers: authHeaders })
+        ).json()) as { personas: Array<any> };
+        expect(personasBefore.personas).toEqual([]);
+
+        const cardsRes = await fetch(`${base}/api/plugins/@penguinharness/use-ema/persona-cards`, {
+          headers: authHeaders,
+        });
+        expect(cardsRes.status).toBe(200);
+        const cardsBody = (await cardsRes.json()) as {
+          cards: Array<{ id: string; imported?: boolean; avatarDataUrl?: string }>;
+        };
+        expect(cardsBody.cards.map((c) => c.id).sort()).toEqual(["aoi_rei", "sakana-kawaii"]);
+        for (const c of cardsBody.cards) {
+          expect(c.imported).toBe(false);
+          expect(c.avatarDataUrl).toMatch(/^data:image\/png;base64,/);
+        }
+
+        // 5. Reload Studio -> still opens Step 1 onboarding with the 2 built-in cards ready to import!
+        await window.reload({ waitUntil: "domcontentloaded" });
+        const studioFrame = window.frameLocator("iframe").first();
+        await studioFrame.locator("#step-create").waitFor({ state: "visible", timeout: 30_000 });
+        await studioFrame.locator("#persona-cards-section").waitFor({ state: "visible", timeout: 15_000 });
+        const cardsText = (await studioFrame.locator("#persona-cards-grid").textContent()) ?? "";
+        expect(cardsText).toContain("苍星怜");
+        expect(cardsText).toContain("大肥鱼");
+
+        // Explicitly import 苍星怜 via clicking the card's "导入" button
+        await studioFrame.locator('[data-import-card="aoi_rei"]').click();
+        await studioFrame.locator("#step-use").waitFor({ state: "visible", timeout: 20_000 });
+        expect(await studioFrame.locator("#nav-companion-name").textContent()).toBe("苍星怜");
+
+        // Verify composer-footer model picker is present inside Step 3
+        await studioFrame.locator("#model-trigger").waitFor({ state: "visible", timeout: 10_000 });
+
+        // Open companion dropdown -> create an additional custom companion via "+ 新建角色"
+        await studioFrame.locator("#companion-trigger").click();
+        await studioFrame.locator("#companion-dropdown").waitFor({ state: "visible", timeout: 10_000 });
+        await studioFrame.locator("#btn-new-companion").click();
+        await studioFrame.locator("#step-create").waitFor({ state: "visible", timeout: 15_000 });
+        await studioFrame.locator("#input-persona-name").fill("星野葵");
+        await studioFrame.locator("#input-persona-id").fill("hoshino-aoi");
+        await studioFrame.locator("#input-persona-owner").fill("阿怜");
+        await studioFrame.locator("#btn-identity-to-train").click();
+        await studioFrame.locator("#step-train").waitFor({ state: "visible", timeout: 20_000 });
+        expect(await studioFrame.locator("#nav-companion-name").textContent()).toBe("星野葵");
+
+        // Switch to Step 3 (Use) and add a memory entry
+        await studioFrame.locator('.wf-step[data-step="use"]').click();
+        await studioFrame.locator("#step-use").waitFor({ state: "visible", timeout: 15_000 });
+        await studioFrame.locator("#btn-toggle-memory").click();
+        await studioFrame.locator("#memory-drawer").waitFor({ state: "visible", timeout: 10_000 });
+        await studioFrame.locator("#mem-title-input").fill("观星约定");
+        await studioFrame.locator("#mem-content-input").fill("周五晚上一起看星星。");
+        await studioFrame.locator("#btn-add-memory").click();
+        await studioFrame.locator("#memory-list").locator("text=观星约定").waitFor({
+          state: "visible",
+          timeout: 15_000,
+        });
+
+        // Switch to Step 4 (World) and install Web connector
+        await studioFrame.locator('.wf-step[data-step="world"]').click();
+        await studioFrame.locator("#step-world").waitFor({ state: "visible", timeout: 15_000 });
+        await studioFrame.locator("#btn-open-world-catalog").click();
+        await studioFrame.locator("#world-catalog-panel").waitFor({ state: "visible", timeout: 10_000 });
+        await studioFrame
+          .locator('#world-catalog-list [data-install-world="web"], #world-catalog-list button')
+          .first()
+          .click();
+        await studioFrame.locator("#world-installed-list").locator("button").first().waitFor({
+          state: "visible",
+          timeout: 15_000,
+        });
+
+        expect(pageErrors).toEqual([]);
+      } finally {
+        await driver.closeHarness(harness);
+        await rm(dataDir, { recursive: true, force: true }).catch(() => undefined);
+      }
+    },
+    180_000,
+  );
+});

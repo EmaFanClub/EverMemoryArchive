@@ -1,16 +1,15 @@
 {
-  "name": "@prism-shadow/use-ema",
-  "version": "0.1.0",
-  "description": "Penguin Workbench guiding users to create lifelong AI companions using EverMemoryArchive (@prism-shadow/ema).",
+  "name": "ema-workbench",
+  "version": "1.0.0",
   "type": "module",
   "penguin": {
-    "version": "2026.10.26.1",
+    "version": "2026.12.06.4",
     "appCenter": {
       "show": true,
-      "title": "EMA",
-      "titleZh": "EMA",
-      "icon": "ui/icon.png",
-      "tab": "use-ema"
+      "title": "EMA Studio",
+      "titleZh": "EMA 伴侣工坊",
+      "icon": "ui/icon.svg",
+      "tab": "ema"
     },
     "modules": [
       {
@@ -27,10 +26,10 @@
         "contributes": {
           "WebModule.sessionTabs": [
             {
-              "id": "use_ema.main",
-              "key": "use-ema",
-              "title": "EMA",
-              "titleZh": "EMA",
+              "id": "ema.main",
+              "key": "ema",
+              "title": "EMA Studio",
+              "titleZh": "EMA 伴侣工坊",
               "renderer": {
                 "iframe": {
                   "src": "ui/index.html"

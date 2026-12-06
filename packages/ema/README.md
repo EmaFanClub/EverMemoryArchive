@@ -1,4 +1,4 @@
-# @prism-shadow/ema
+# @prism-shadow/EverMemoryArchive
 
 > Core system prompt and personality configuration library for **EverMemoryArchive (EMA)** in PenguinHarness.
 >
@@ -8,7 +8,7 @@
 
 ## Overview
 
-`@prism-shadow/ema` provides structured prompt generators, memory lifecycle templates, and personality feature injectors to:
+`@prism-shadow/EverMemoryArchive` provides structured prompt generators, memory lifecycle templates, and personality feature injectors to:
 
 1. **Create brand-new EMA Lifelong Companion Agents** with rich episodic memory architectures, emotional grounding, circadian rhythms, and ontological knowledge pillars.
 2. **Install EMA Personality Features into existing Penguin agents** (e.g., developers, researchers, assistants), endowing them with relational warmth, personal preference memory, and continuous growth without disrupting their primary domain capabilities.
@@ -16,7 +16,7 @@
 ## Installation
 
 ```bash
-pnpm add @prism-shadow/ema
+pnpm add @prism-shadow/EverMemoryArchive
 ```
 
 ## Quick Start
@@ -24,7 +24,7 @@ pnpm add @prism-shadow/ema
 ### 1. Create a New EMA Companion Agent
 
 ```typescript
-import { generateEmaAgent, EMA_AGENT_PRESETS } from "@prism-shadow/ema";
+import { generateEmaAgent, EMA_AGENT_PRESETS } from "@prism-shadow/EverMemoryArchive";
 
 // Generate using a preset or custom config
 const result = generateEmaAgent({
@@ -43,7 +43,7 @@ console.log(result.metadata); // Agent metadata
 ### 2. Install Personality Feature into an Existing Penguin Agent
 
 ```typescript
-import { installPersonalityFeatureToAgentsMd } from "@prism-shadow/ema";
+import { installPersonalityFeatureToAgentsMd } from "@prism-shadow/EverMemoryArchive";
 
 const existingAgentsMd = `# Code Reviewer\nYou review pull requests thoroughly.`;
 

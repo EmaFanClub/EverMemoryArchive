@@ -30,8 +30,8 @@ This repository is organized as a `pnpm` monorepo:
 
 | Package                                     | Path               | Description                                                                                                                                 |
 | ------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`@prism-shadow/ema`](packages/ema)         | `packages/ema`     | Core system prompt & configuration library for creating EMA agents or installing personality features into existing Penguin agents.         |
-| [`@prism-shadow/use-ema`](packages/use-ema) | `packages/use-ema` | Penguin Workbench plugin (`manifest.json`, `module.ts`, `ui`) providing a visual studio wizard for creating and configuring EMA companions. |
+| [`@prism-shadow/EverMemoryArchive`](packages/ema) | `packages/ema` | Core system prompt & configuration library for creating EMA agents or installing personality features into existing Penguin agents. |
+| [`@penguinharness/use-ema`](packages/use-ema) | `packages/use-ema` | Penguin Hybrid Plugin (`ifaces.json`, `HttpModule.routes`, `workbenches/ema` with `card.onboarding: "ema"`) providing the Multi-Companion Studio. |
 
 ---
 
@@ -82,7 +82,7 @@ pnpm persona sync --config personas/sakana-kawaii/persona.toml --prompt "同步�
 
 Workspace build & test scripts:
 
-- `pnpm build`: Compiles TypeScript packages (`@prism-shadow/ema` and `@prism-shadow/use-ema`).
+- `pnpm build`: Compiles TypeScript packages (`@prism-shadow/EverMemoryArchive` and `@penguinharness/use-ema`).
 - `pnpm typecheck`: Performs full type-checking with `tsc --noEmit`.
 - `pnpm test`: Runs Vitest across all test suites.
 - `pnpm format`: Formats code with Prettier.

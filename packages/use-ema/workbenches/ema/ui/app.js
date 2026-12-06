@@ -5,22 +5,140 @@
 const state = {
   step: "use", // "create" | "train" | "use" | "world"
   identityMode: "edit", // "edit" | "create"
-  createTemplate: "sakana-kawaii",
+  createTemplate: "",
   personas: [],
-  currentId: "sakana-kawaii",
+  personaCards: [],
+  currentId: "",
   persona: null,
   sessionFilter: "all", // "all" | "playscript" | "training"
   selectedEpochs: 1,
   chat: null,
   chatSending: false,
+  models: [],
+  selectedModel: null, // { provider, modelId }
   showOsByDefault: true,
   expandedOsIds: new Set(),
   pendingCreateAvatarDataUrl: null,
 };
 
+function resolveCurrentProjectId() {
+  const pathname = window.location.pathname || "";
+  const m = pathname.match(/\/(?:projects|app)\/([^/]+)/);
+  return m && m[1] ? decodeURIComponent(m[1]) : "default_project";
+}
+
+function resolvePluginApiPrefix() {
+  const pathname = window.location.pathname || "";
+  const idx = pathname.indexOf("/projects/");
+  const apiBase = idx > 0 ? pathname.slice(0, idx).replace(/\/$/, "") : "/api";
+  return `${apiBase}/plugins/@penguinharness/use-ema`;
+}
+
+const CURRENT_PROJECT_ID = resolveCurrentProjectId();
+const PLUGIN_API_PREFIX = resolvePluginApiPrefix();
+
+function modelKeyOf(m) {
+  return m && m.provider && m.modelId ? `${m.provider}::${m.modelId}` : "";
+}
+
+function closeModelDropdown() {
+  const dd = document.getElementById("model-dropdown");
+  const trig = document.getElementById("model-trigger");
+  if (dd) dd.style.display = "none";
+  if (trig) {
+    trig.classList.remove("open");
+    trig.setAttribute("aria-expanded", "false");
+  }
+}
+
+function renderModelSelector() {
+  const trig = document.getElementById("model-trigger");
+  const labelEl = document.getElementById("model-trigger-label");
+  const listEl = document.getElementById("model-dropdown-list");
+  if (!trig || !labelEl || !listEl) return;
+
+  if (!state.models.length) {
+    labelEl.textContent = "未配置模型";
+    trig.disabled = true;
+    listEl.innerHTML = "";
+    return;
+  }
+
+  trig.disabled = false;
+  const currentKey = modelKeyOf(state.selectedModel);
+  let activeModel = state.models.find((m) => modelKeyOf(m) === currentKey);
+  if (!activeModel) {
+    activeModel = state.models[0];
+    state.selectedModel = {
+      provider: activeModel.provider,
+      modelId: activeModel.modelId,
+    };
+  }
+
+  labelEl.textContent = activeModel.displayName || activeModel.modelId;
+  trig.title = `${activeModel.displayName || activeModel.modelId} (${activeModel.provider})`;
+
+  const activeKey = modelKeyOf(state.selectedModel);
+  listEl.innerHTML = state.models
+    .map((m) => {
+      const key = modelKeyOf(m);
+      const isActive = key === activeKey;
+      const name = escapeHtml(m.displayName || m.modelId);
+      const provider = escapeHtml(m.provider);
+      return `<button class="model-option${isActive ? " active" : ""}" type="button" role="option" aria-selected="${isActive}" data-model-key="${escapeHtml(key)}">
+        <span class="model-option-name">${name}</span>
+        <span class="model-option-meta"><span>${provider}</span>${isActive ? '<span class="model-option-check">✓</span>' : ""}</span>
+      </button>`;
+    })
+    .join("");
+
+  listEl.querySelectorAll(".model-option").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const val = String(btn.getAttribute("data-model-key") || "");
+      const idx = val.indexOf("::");
+      if (idx > 0) {
+        state.selectedModel = { provider: val.slice(0, idx), modelId: val.slice(idx + 2) };
+        try {
+          localStorage.setItem("ema.selectedModel", val);
+        } catch {
+          // Ignore storage errors
+        }
+        renderModelSelector();
+      }
+      closeModelDropdown();
+    });
+  });
+}
+
+async function loadAvailableModels() {
+  try {
+    const res = await fetch(
+      apiUrl(`models?projectId=${encodeURIComponent(CURRENT_PROJECT_ID)}`),
+    );
+    if (!res.ok) return;
+    const data = await res.json();
+    state.models = Array.isArray(data.models) ? data.models : [];
+    const saved = (() => {
+      try {
+        return localStorage.getItem("ema.selectedModel") || "";
+      } catch {
+        return "";
+      }
+    })();
+    const matchedSaved = saved
+      ? state.models.find((m) => modelKeyOf(m) === saved)
+      : null;
+    const pick = matchedSaved || data.recommended || state.models[0] || null;
+    state.selectedModel = pick ? { provider: pick.provider, modelId: pick.modelId } : null;
+    renderModelSelector();
+  } catch {
+    renderModelSelector();
+  }
+}
+
 function apiUrl(subPath) {
   const clean = subPath.startsWith("/") ? subPath.slice(1) : subPath;
-  return `../api/${clean}`;
+  return `${PLUGIN_API_PREFIX}/${clean}`;
 }
 
 function showToast(msg) {
@@ -111,11 +229,11 @@ function renderCompanionDropdown() {
       const avatarSrc =
         (isActive && state.persona?.avatarDataUrl) ||
         p.avatarDataUrl ||
-        "./icon.png";
+        "./icon.svg";
       return `
         <button class="companion-option ${isActive ? "active" : ""}" data-persona-id="${escapeHtml(p.id)}" role="option" aria-selected="${isActive}" type="button">
           <div class="companion-option-left">
-            <img class="companion-option-avatar" src="${escapeHtml(avatarSrc)}" alt="" onerror="this.src='./icon.png'">
+            <img class="companion-option-avatar" src="${escapeHtml(avatarSrc)}" alt="" onerror="this.src='./icon.svg'">
             <div class="companion-option-text">
               <span class="companion-option-name">${escapeHtml(p.name || p.id)}</span>
               <span class="companion-option-id">${escapeHtml(p.id)}</span>
@@ -136,6 +254,97 @@ function renderCompanionDropdown() {
       }
     });
   });
+}
+
+async function fetchPersonaCards() {
+  try {
+    const res = await fetch(apiUrl("persona-cards"));
+    if (!res.ok) return;
+    const data = await res.json();
+    state.personaCards = Array.isArray(data.cards) ? data.cards : [];
+    renderPersonaCardsSection();
+  } catch {
+    // Ignore transient catalog load failure
+  }
+}
+
+function renderPersonaCardsSection() {
+  const section = document.getElementById("persona-cards-section");
+  const grid = document.getElementById("persona-cards-grid");
+  if (!section || !grid) return;
+
+  if (state.identityMode !== "create" || state.personaCards.length === 0) {
+    section.style.display = "none";
+    return;
+  }
+
+  section.style.display = "flex";
+  grid.innerHTML = state.personaCards
+    .map((card) => {
+      const av = escapeHtml(card.avatarDataUrl || "./icon.svg");
+      const name = escapeHtml(card.displayName || card.name || card.id);
+      const desc = escapeHtml(card.description || card.id);
+      const idAttr = escapeHtml(card.id);
+      const btn = card.imported
+        ? `<button class="btn btn-ghost btn-sm persona-card-action" type="button" data-open-persona="${idAttr}">打开</button>`
+        : `<button class="btn btn-secondary btn-sm persona-card-action" type="button" data-import-card="${idAttr}">导入</button>`;
+      return `<div class="persona-card-tile" data-card-id="${idAttr}">
+        <img class="persona-card-avatar" src="${av}" alt="">
+        <div class="persona-card-meta">
+          <div class="persona-card-name">${name}</div>
+          <div class="persona-card-desc" title="${desc}">${desc}</div>
+        </div>
+        ${btn}
+      </div>`;
+    })
+    .join("");
+
+  grid.querySelectorAll("[data-import-card]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const cid = btn.getAttribute("data-import-card");
+      if (cid) importBuiltinCard(cid, btn);
+    });
+  });
+
+  grid.querySelectorAll("[data-open-persona]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const pid = btn.getAttribute("data-open-persona");
+      if (!pid) return;
+      setIdentityMode("edit");
+      await loadPersona(pid);
+      switchStep("use");
+    });
+  });
+}
+
+async function importBuiltinCard(cardId, triggerBtn) {
+  showError("");
+  const origText = triggerBtn ? triggerBtn.textContent : "";
+  if (triggerBtn) {
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = "导入中...";
+  }
+  try {
+    const res = await fetch(apiUrl("persona/import"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cardId, projectId: CURRENT_PROJECT_ID }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    setIdentityMode("edit");
+    await fetchPersonaCards();
+    await fetchPersonasList(data.id || cardId);
+    switchStep("use");
+    const label = data.persona?.profile?.displayName || data.id || cardId;
+    showToast(`已导入角色卡「${label}」`);
+  } catch (err) {
+    showError(`导入角色卡失败: ${err.message}`);
+    if (triggerBtn) {
+      triggerBtn.disabled = false;
+      triggerBtn.textContent = origText || "导入";
+    }
+  }
 }
 
 async function fetchPersonasList(preferredId) {
@@ -186,7 +395,7 @@ async function loadPersona(personaId) {
 
     const navAv = document.getElementById("nav-avatar");
     if (navAv) {
-      navAv.src = state.persona.avatarDataUrl || "./icon.png";
+      navAv.src = state.persona.avatarDataUrl || "./icon.svg";
     }
 
     const navName = document.getElementById("nav-companion-name");
@@ -242,7 +451,7 @@ function setIdentityMode(mode) {
     document.getElementById("input-persona-owner").value = "主人";
     state.pendingCreateAvatarDataUrl = null;
     const av = document.getElementById("identity-avatar-preview");
-    if (av) av.src = "./icon.png";
+    if (av) av.src = "./icon.svg";
   } else {
     if (idInput) idInput.setAttribute("readonly", "readonly");
     if (heading) heading.textContent = "基础身份";
@@ -250,6 +459,11 @@ function setIdentityMode(mode) {
     if (saveBtn) saveBtn.style.display = "inline-flex";
     if (state.persona) populateIdentityFormFromPersona(state.persona);
   }
+  const editBtn = document.getElementById("btn-mode-edit");
+  if (editBtn) {
+    editBtn.style.display = state.personas.length === 0 ? "none" : "";
+  }
+  renderPersonaCardsSection();
 }
 
 function populateIdentityFormFromPersona(p) {
@@ -268,7 +482,7 @@ function populateIdentityFormFromPersona(p) {
   if (traitsEl) traitsEl.value = Object.values(prof.traits || {}).join("\n");
 
   const av = document.getElementById("identity-avatar-preview");
-  if (av) av.src = p.avatarDataUrl || "./icon.png";
+  if (av) av.src = p.avatarDataUrl || "./icon.svg";
 }
 
 async function saveOrCreateIdentity(nextStepAfter) {
@@ -294,6 +508,7 @@ async function saveOrCreateIdentity(nextStepAfter) {
           id,
           name,
           owner,
+          projectId: CURRENT_PROJECT_ID,
           avatarDataUrl: state.pendingCreateAvatarDataUrl || undefined,
         }),
       });
@@ -302,6 +517,7 @@ async function saveOrCreateIdentity(nextStepAfter) {
       showToast(`已创建角色 ${name}`);
       state.identityMode = "edit";
       setIdentityMode("edit");
+      await fetchPersonaCards();
       await fetchPersonasList(data.persona.id);
     } else {
       const res = await fetch(apiUrl("persona/profile"), {
@@ -835,7 +1051,7 @@ function renderUseChatStream() {
   if (!stream) return;
   const messages = state.chat?.messages || [];
   const charName = state.persona?.profile?.displayName || state.currentId;
-  const avatarUrl = state.persona?.avatarDataUrl || "./icon.png";
+  const avatarUrl = state.persona?.avatarDataUrl || "./icon.svg";
 
   stream.innerHTML = messages
     .map((m) => {
@@ -917,6 +1133,13 @@ async function sendChatMessage(rawText) {
       body: JSON.stringify({
         id: state.currentId,
         message: text,
+        projectId: CURRENT_PROJECT_ID,
+        ...(state.selectedModel
+          ? {
+              provider: state.selectedModel.provider,
+              modelId: state.selectedModel.modelId,
+            }
+          : {}),
       }),
     });
     const data = await res.json();
@@ -1829,7 +2052,33 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  // Step 3: Use (Chat, OS toggle, Workspace, Memory drawer)
+  // Step 3: Use (Model picker popover inside composer footer, Chat, OS toggle, Workspace, Memory drawer)
+  document.getElementById("model-trigger")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const dd = document.getElementById("model-dropdown");
+    const trig = document.getElementById("model-trigger");
+    if (!dd || !trig || trig.disabled) return;
+    const isOpen = dd.style.display !== "none";
+    if (isOpen) {
+      closeModelDropdown();
+    } else {
+      dd.style.display = "block";
+      trig.classList.add("open");
+      trig.setAttribute("aria-expanded", "true");
+    }
+  });
+
+  document.addEventListener("click", (e) => {
+    const wrap = document.getElementById("model-picker-wrap");
+    if (wrap && !wrap.contains(e.target)) {
+      closeModelDropdown();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeModelDropdown();
+  });
+
   document.getElementById("toggle-show-os")?.addEventListener("change", (e) => {
     state.showOsByDefault = e.target.checked;
     renderUseChatStream();
@@ -1893,6 +2142,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (panel) panel.style.display = "none";
   });
 
-  // Initial load
-  fetchPersonasList("sakana-kawaii");
+  // Initial load (0 personas automatically opens Step 1 onboarding with built-in card catalog)
+  loadAvailableModels();
+  fetchPersonaCards();
+  fetchPersonasList();
 });
