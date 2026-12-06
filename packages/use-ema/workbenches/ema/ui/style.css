@@ -1799,6 +1799,26 @@ body {
   padding: 8px 10px;
 }
 
+.world-inline-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--fg-secondary);
+  background: var(--bg-subtle, rgba(127, 127, 127, 0.08));
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm, 6px);
+  padding: 10px 14px;
+  margin-bottom: 10px;
+}
+
+.status-badge.error {
+  color: var(--danger, #e5484d);
+  background: color-mix(in srgb, var(--danger, #e5484d) 12%, transparent);
+  border-color: color-mix(in srgb, var(--danger, #e5484d) 30%, transparent);
+}
+
 .status-badge {
   font-size: 11px;
   padding: 2px 8px;

@@ -1346,6 +1346,7 @@ const worldState = {
   live: {},
   expandedKey: null,
   inlineErrorByKey: {},
+  draftByKey: {},
   savingKey: null,
 };
 
@@ -1353,6 +1354,10 @@ function getWorldSummaryAndStatus(key, c) {
   const cfg = c?.[key] || {};
   if (key === "qqbot") {
     const live = worldState.live?.qqbot || null;
+    const inlineErr = worldState.inlineErrorByKey?.qqbot || "";
+    if (inlineErr) {
+      return { active: false, isError: true, statusText: "校验失败", summary: inlineErr };
+    }
     const configured = Boolean(cfg.appId && cfg.hasAppSecret);
     if (!configured) {
       return { active: false, statusText: "待配置", summary: "填写 AppID 与 AppSecret 后即可直连" };
@@ -1360,7 +1365,7 @@ function getWorldSummaryAndStatus(key, c) {
     const modeLabel = cfg.transport === "webhook" ? "Webhook" : "WebSocket";
     const envLabel = cfg.sandbox ? " · 沙箱" : "";
     if (live?.lastError) {
-      return { active: false, statusText: "连接异常", summary: live.lastError };
+      return { active: false, isError: true, statusText: "连接异常", summary: live.lastError };
     }
     if (live?.gatewayState === "ready") {
       return {
@@ -1410,7 +1415,12 @@ function getWorldSummaryAndStatus(key, c) {
 function renderWorldConfigFields(key, c) {
   const cfg = c?.[key] || {};
   if (key === "qqbot") {
-    const isAdvanced = cfg.transport === "webhook" || Boolean(cfg.sandbox);
+    const draft = worldState.draftByKey?.qqbot || null;
+    const appIdVal = draft ? draft.appId : cfg.appId || "";
+    const secretVal = draft ? draft.appSecret : "";
+    const transportVal = draft ? draft.transport : cfg.transport || "websocket";
+    const sandboxVal = draft ? Boolean(draft.sandbox) : Boolean(cfg.sandbox);
+    const isAdvanced = transportVal === "webhook" || sandboxVal;
     const inlineErr = worldState.inlineErrorByKey?.qqbot || "";
     return `
       <div class="field-grid-2">
@@ -1419,11 +1429,11 @@ function renderWorldConfigFields(key, c) {
             <label for="qqbot-app-id" class="field-label">AppID</label>
             <a class="world-inline-link" href="https://q.qq.com" target="_blank" rel="noopener noreferrer">q.qq.com 获取 ↗</a>
           </div>
-          <input type="text" id="qqbot-app-id" class="field-input field-input-sm" value="${escapeHtml(cfg.appId || "")}" placeholder="例如 102000000" autocomplete="off">
+          <input type="text" id="qqbot-app-id" class="field-input field-input-sm" value="${escapeHtml(appIdVal)}" placeholder="例如 102000000" autocomplete="off">
         </div>
         <div class="field-group">
-          <label for="qqbot-app-secret" class="field-label">AppSecret${cfg.hasAppSecret ? "（留空保持不变）" : ""}</label>
-          <input type="password" id="qqbot-app-secret" class="field-input field-input-sm" value="" placeholder="${cfg.hasAppSecret ? "已安全保存" : "粘贴 AppSecret"}" autocomplete="new-password">
+          <label for="qqbot-app-secret" class="field-label">AppSecret${cfg.hasAppSecret && !secretVal ? "（留空保持不变）" : ""}</label>
+          <input type="password" id="qqbot-app-secret" class="field-input field-input-sm" value="${escapeHtml(secretVal)}" placeholder="${cfg.hasAppSecret ? "已安全保存" : "粘贴 AppSecret"}" autocomplete="new-password">
         </div>
       </div>
       <details class="world-advanced" ${isAdvanced ? "open" : ""}>
@@ -1432,15 +1442,15 @@ function renderWorldConfigFields(key, c) {
           <div class="field-group">
             <label for="qqbot-transport" class="field-label">连接模式</label>
             <select id="qqbot-transport" class="field-input field-input-sm">
-              <option value="websocket" ${cfg.transport !== "webhook" ? "selected" : ""}>WebSocket（零域名直连）</option>
-              <option value="webhook" ${cfg.transport === "webhook" ? "selected" : ""}>Webhook（独立反代 HTTPS）</option>
+              <option value="websocket" ${transportVal !== "webhook" ? "selected" : ""}>WebSocket（零域名直连）</option>
+              <option value="webhook" ${transportVal === "webhook" ? "selected" : ""}>Webhook（独立反代 HTTPS）</option>
             </select>
           </div>
           <div class="field-group">
             <label for="qqbot-sandbox" class="field-label">运行环境</label>
             <select id="qqbot-sandbox" class="field-input field-input-sm">
-              <option value="false" ${!cfg.sandbox ? "selected" : ""}>正式环境</option>
-              <option value="true" ${cfg.sandbox ? "selected" : ""}>沙箱环境</option>
+              <option value="false" ${!sandboxVal ? "selected" : ""}>正式环境</option>
+              <option value="true" ${sandboxVal ? "selected" : ""}>沙箱环境</option>
             </select>
           </div>
         </div>
@@ -1520,8 +1530,18 @@ function renderInstalledWorldsList() {
   const listEl = document.getElementById("world-installed-list");
   if (!listEl) return;
 
+  const noPersonaBanner = !state.currentId
+    ? `
+      <div class="world-inline-notice">
+        <span>尚未创建或导入伴侣，请先选择一位伴侣，接入后才能自动回复。</span>
+        <button id="btn-world-pick-persona" class="btn btn-secondary btn-sm" type="button">去选伴侣</button>
+      </div>
+    `
+    : "";
+
   if (!worldState.installed || worldState.installed.length === 0) {
     listEl.innerHTML = `
+      ${noPersonaBanner}
       <div class="world-empty-card">
         <div class="world-empty-title">选择一个平台立刻接入</div>
         <div class="world-quick-picks">
@@ -1532,6 +1552,7 @@ function renderInstalledWorldsList() {
         </div>
       </div>
     `;
+    document.getElementById("btn-world-pick-persona")?.addEventListener("click", () => switchStep("create"));
     listEl.querySelectorAll("[data-quick-install-world]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const key = btn.getAttribute("data-quick-install-world");
@@ -1541,10 +1562,12 @@ function renderInstalledWorldsList() {
     return;
   }
 
-  listEl.innerHTML = worldState.installed
+  listEl.innerHTML =
+    noPersonaBanner +
+    worldState.installed
     .map((key) => {
       const meta = WORLD_CATALOG.find((w) => w.key === key) || { key, name: key, desc: "", hasTest: false };
-      const { active, statusText, summary } = getWorldSummaryAndStatus(key, worldState.connectors);
+      const { active, isError, statusText, summary } = getWorldSummaryAndStatus(key, worldState.connectors);
       const isExpanded = worldState.expandedKey === key;
       const isSaving = worldState.savingKey === key;
       const primaryBtnLabel = isSaving
@@ -1561,7 +1584,7 @@ function renderInstalledWorldsList() {
             <div class="world-item-left">
               <div class="world-item-head">
                 <span class="world-item-title">${escapeHtml(meta.name)}</span>
-                <span class="status-badge ${active ? "active" : ""}">${escapeHtml(statusText)}</span>
+                <span class="status-badge ${isError ? "error" : active ? "active" : ""}">${escapeHtml(statusText)}</span>
               </div>
               <div class="world-item-summary">${escapeHtml(summary || meta.desc)}</div>
             </div>
@@ -1573,13 +1596,13 @@ function renderInstalledWorldsList() {
           ${
             isExpanded
               ? `
-              <div class="world-item-config">
+              <form class="world-item-config" data-world-form="${escapeHtml(key)}" data-test="${meta.hasTest ? "true" : "false"}">
                 ${renderWorldConfigFields(key, worldState.connectors)}
                 <div class="world-item-config-foot">
                   <button class="btn btn-ghost btn-sm" data-toggle-world-cfg="${escapeHtml(key)}" type="button" ${isSaving ? "disabled" : ""}>取消</button>
-                  <button class="btn btn-primary btn-sm" data-world-save="${escapeHtml(key)}" data-test="${meta.hasTest ? "true" : "false"}" type="button" ${isSaving ? "disabled" : ""}>${escapeHtml(primaryBtnLabel)}</button>
+                  <button class="btn btn-primary btn-sm" data-world-save="${escapeHtml(key)}" data-test="${meta.hasTest ? "true" : "false"}" type="submit" ${isSaving ? "disabled" : ""}>${escapeHtml(primaryBtnLabel)}</button>
                 </div>
-              </div>
+              </form>
             `
               : ""
           }
@@ -1587,6 +1610,8 @@ function renderInstalledWorldsList() {
       `;
     })
     .join("");
+
+  document.getElementById("btn-world-pick-persona")?.addEventListener("click", () => switchStep("create"));
 
   listEl.querySelectorAll("[data-toggle-world-cfg]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1603,13 +1628,21 @@ function renderInstalledWorldsList() {
     });
   });
 
-  listEl.querySelectorAll("[data-world-save]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const connector = btn.getAttribute("data-world-save");
-      const test = btn.getAttribute("data-test") === "true";
-      saveWorldConnector(connector, test);
+  listEl.querySelectorAll("[data-world-form]").forEach((form) => {
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const connector = form.getAttribute("data-world-form");
+      const test = form.getAttribute("data-test") === "true";
+      if (connector) saveWorldConnector(connector, test);
     });
   });
+
+  if (worldState.expandedKey === "qqbot" && !worldState.savingKey) {
+    const appIdEl = document.getElementById("qqbot-app-id");
+    if (appIdEl && document.activeElement !== appIdEl && !appIdEl.value) {
+      appIdEl.focus();
+    }
+  }
 }
 
 async function loadWorldConfig() {
@@ -1713,6 +1746,9 @@ async function saveWorldConnector(connector, testConnection) {
 
   worldState.savingKey = connector;
   worldState.inlineErrorByKey[connector] = "";
+  if (connector === "qqbot") {
+    worldState.draftByKey.qqbot = { ...config };
+  }
   renderInstalledWorldsList();
 
   try {
@@ -1730,13 +1766,14 @@ async function saveWorldConnector(connector, testConnection) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     if (data.success === false) {
-      // Keep the card expanded with the exact inline diagnostic so the user can fix in place.
+      // Keep the card expanded with the user's draft values + exact inline diagnostic.
       worldState.inlineErrorByKey[connector] = data.error || data.message || "连接校验失败";
       worldState.savingKey = null;
       await loadWorldConfig();
       return;
     }
     worldState.inlineErrorByKey[connector] = "";
+    delete worldState.draftByKey[connector];
     worldState.savingKey = null;
     worldState.expandedKey = null;
     showToast(data.message || "配置已保存");

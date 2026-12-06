@@ -831,7 +831,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
               id: "aoi_rei",
               action: "configure",
               connector: "qqbot",
-              config: { appId: "1020001", appSecret: "", transport: "websocket", sandbox: false },
+              config: { appId: "1020001", appSecret: "sec-abc", transport: "websocket", sandbox: false },
               testConnection: true,
             }),
           }),

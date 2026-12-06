@@ -2450,6 +2450,52 @@ export async function handleWorkbenchRequest(
       body.connector === "qqbot" && body.config && typeof body.config.appSecret === "string"
         ? body.config.appSecret.trim()
         : "";
+    const worldHub =
+      runtime?.worldHub ?? getOrCreateSharedWorldHub({ configPath: globalCfg.configPath });
+
+    // For official QQ Bot with live verification enabled, probe Tencent BEFORE persisting so
+    // invalid credentials never overwrite config.toml or falsely mark the bot as configured.
+    if (
+      body.connector === "qqbot" &&
+      body.config &&
+      body.testConnection !== false &&
+      Boolean(worldHub.registry?.get("qqbot"))
+    ) {
+      const candidateAppId = String(body.config.appId || "").trim();
+      const candidateSandbox = Boolean(body.config.sandbox);
+      const candidatePayload: Record<string, unknown> = {
+        appId: candidateAppId,
+        sandbox: candidateSandbox,
+      };
+      if (incomingSecret) {
+        candidatePayload.appSecret = incomingSecret;
+      } else if (globalCfg.world.qqbot?.appSecretFile) {
+        candidatePayload.appSecretFile = globalCfg.world.qqbot.appSecretFile;
+      } else if (globalCfg.world.qqbot?.appSecret) {
+        candidatePayload.appSecret = globalCfg.world.qqbot.appSecret;
+      }
+
+      const probeRes = (await worldHub.router.read("/world/qqbot/actions/probe", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(candidatePayload),
+      })) as { ok?: boolean; error?: string; gatewayUrl?: string };
+      if (!probeRes?.ok) {
+        const errMsg = probeRes?.error || "QQ 开放平台连接校验失败，请检查 AppID 与 AppSecret。";
+        return {
+          status: 200,
+          body: {
+            success: false,
+            saved: false,
+            probeOk: false,
+            connected: false,
+            installed: currentInstalled,
+            error: errMsg,
+            message: errMsg,
+          },
+        };
+      }
+    }
 
     // Stage installed_by_persona + connector config in a single atomic TOML replacement.
     updateEmaWorldConfig(
@@ -2545,38 +2591,13 @@ export async function handleWorkbenchRequest(
     }
 
     const configUpdated = Boolean(body.config && body.connector);
-    const worldHub =
-      runtime?.worldHub ?? getOrCreateSharedWorldHub({ configPath: globalCfg.configPath });
 
-    // Official QQ Bot supports live OAuth2 + /gateway probe and zero-restart hot reconnect.
+    // Official QQ Bot supports zero-restart hot reconnect immediately after verified save.
     if (body.connector === "qqbot" && body.config) {
       const latestCfg = loadEmaGlobalConfig(globalCfg.configPath);
       const latestQQBot = latestCfg.world.qqbot;
       const qqbotMounted = Boolean(worldHub.registry?.get("qqbot"));
       if (qqbotMounted && latestQQBot) {
-        if (body.testConnection !== false) {
-          const probeRes = (await worldHub.router.read("/world/qqbot/actions/probe", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(latestQQBot),
-          })) as { ok?: boolean; error?: string; gatewayUrl?: string };
-          if (!probeRes?.ok) {
-            const errMsg = probeRes?.error || "QQ 开放平台连接校验失败，请检查 AppID 与 AppSecret。";
-            return {
-              status: 200,
-              body: {
-                success: false,
-                saved: true,
-                probeOk: false,
-                connected: false,
-                installed: currentInstalled,
-                error: errMsg,
-                message: errMsg,
-              },
-            };
-          }
-        }
-
         const reconfigRes = (await worldHub.router.read("/world/qqbot/actions/reconfigure", {
           method: "POST",
           headers: { "content-type": "application/json" },
