@@ -181,6 +181,56 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
     expect(Array.isArray(routesRes.routes)).toBe(true);
   });
 
+  it("ignores ambient PENGUIN_API_URL/TOKEN when an explicit --config is selected", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-explicit-cfg-"));
+    disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+    const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
+
+    process.env.PENGUIN_API_URL = "http://127.0.0.1:9999";
+    process.env.PENGUIN_API_TOKEN = "other-instance-token";
+
+    let fetched = false;
+    const mockFetch: typeof fetch = async () => {
+      fetched = true;
+      return new Response(JSON.stringify({ routes: [] }), { status: 200 });
+    };
+
+    const resolved = await resolveWorldHubConnection({
+      configPath: cfg.configPath,
+      fetchImpl: mockFetch,
+    });
+    expect(fetched).toBe(false);
+    expect(resolved.mode).toBe("standalone");
+    expect(resolved.url).toBe(cfg.world.url.replace(/\/+$/, ""));
+  });
+
+  it("forces loopback host when server.lock contains a non-loopback LAN address", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-lan-lock-"));
+    disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+    fs.writeFileSync(
+      path.join(tmpRoot, "server.lock"),
+      JSON.stringify({ host: "192.168.1.50", port: 7364 }),
+      "utf8",
+    );
+    fs.writeFileSync(path.join(tmpRoot, "api-token"), "local-secret", "utf8");
+
+    let probedUrl = "";
+    const mockFetch: typeof fetch = async (url) => {
+      probedUrl = String(url);
+      return new Response(JSON.stringify({ routes: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const discovered = await discoverHostedWorldHub({
+      dataRoot: tmpRoot,
+      fetchImpl: mockFetch,
+    });
+    expect(probedUrl).toBe(`http://127.0.0.1:7364${USE_EMA_WORLD_ROUTE_PREFIX}/world/routes`);
+    expect(discovered?.mode).toBe("plugin-host");
+  });
+
   it("uses custom PENGUIN_HOME consistently for both discovery and standalone fallback", async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-custom-home-"));
     disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));

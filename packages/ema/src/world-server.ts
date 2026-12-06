@@ -101,6 +101,7 @@ export interface ResolveWorldHubConnectionOptions extends DiscoverHostedWorldHub
 
 const GLOBAL_HUBS_KEY = "__EMA_SHARED_WORLD_HUBS_V2__";
 const GLOBAL_HUB_LOCKS_KEY = "__EMA_SHARED_WORLD_HUB_LOCKS_V2__";
+const DISPOSED_HUBS = new WeakSet<SharedWorldHub>();
 
 function getGlobalHubMap(): Map<string, SharedWorldHub> {
   const g = globalThis as Record<string, unknown>;
@@ -240,6 +241,7 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
     url: world.url,
     listFormattedRoutes,
     dispose() {
+      DISPOSED_HUBS.add(hub);
       const key = path.resolve(cfg.configPath);
       const hubs = getGlobalHubMap();
       if (hubs.get(key) === hub) {
@@ -332,10 +334,18 @@ export async function discoverHostedWorldHub(
   options: DiscoverHostedWorldHubOptions = {},
 ): Promise<DiscoveredWorldHub | null> {
   const dataRoot = inferPenguinDataRoot(options);
-  const explicitApiUrl = (options.penguinApiUrl || process.env.PENGUIN_API_URL || "").trim();
+  const explicitTarget = Boolean(options.configPath || options.dataRoot);
+  const explicitApiUrl = (
+    options.penguinApiUrl ||
+    (explicitTarget ? "" : process.env.PENGUIN_API_URL) ||
+    ""
+  ).trim();
   let baseUrl = explicitApiUrl;
-  let fromLocalLock = false;
-  let token = (options.penguinApiToken || process.env.PENGUIN_API_TOKEN || "").trim();
+  let token = (
+    options.penguinApiToken ||
+    (explicitTarget ? "" : process.env.PENGUIN_API_TOKEN) ||
+    ""
+  ).trim();
 
   if (!baseUrl && dataRoot) {
     const lockPath = path.join(dataRoot, "server.lock");
@@ -346,12 +356,10 @@ export async function discoverHostedWorldHub(
           host?: string;
         };
         if (typeof lock?.port === "number" && lock.port > 0) {
-          const host =
-            typeof lock.host === "string" && lock.host.trim() && lock.host !== "0.0.0.0"
-              ? lock.host.trim()
-              : "127.0.0.1";
+          const rawHost = typeof lock.host === "string" ? lock.host.trim() : "";
+          const candidateUrl = rawHost ? `http://${rawHost}:${lock.port}` : "";
+          const host = candidateUrl && isLoopbackUrl(candidateUrl) ? rawHost : "127.0.0.1";
           baseUrl = `http://${host}:${lock.port}`;
-          fromLocalLock = true;
         }
       } catch {
         // Ignore malformed server.lock
@@ -363,8 +371,8 @@ export async function discoverHostedWorldHub(
     return null;
   }
 
-  // Only read the local Penguin admin token from disk when targeting the local instance.
-  if (!token && dataRoot && (fromLocalLock || isLoopbackUrl(baseUrl))) {
+  // Only read the local Penguin admin token from disk when targeting a verified loopback URL.
+  if (!token && dataRoot && isLoopbackUrl(baseUrl)) {
     const tokenPath = path.join(dataRoot, "api-token");
     if (fs.existsSync(tokenPath)) {
       try {
@@ -395,28 +403,25 @@ export async function discoverHostedWorldHub(
       headers,
       signal: controller.signal,
     });
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-
-  if (res.status === 401 || res.status === 403) {
-    throw new Error(
-      `[EMA World Auth Panic] Penguin host at ${normalizedOrigin} rejected credentials (HTTP ${res.status}). Check api-token or PENGUIN_API_TOKEN.`,
-    );
-  }
-  if (!res.ok) {
-    return null;
-  }
-
-  try {
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(
+        `[EMA World Auth Panic] Penguin host at ${normalizedOrigin} rejected credentials (HTTP ${res.status}). Check api-token or PENGUIN_API_TOKEN.`,
+      );
+    }
+    if (!res.ok) {
+      return null;
+    }
     const data = (await res.json()) as { routes?: unknown };
     if (!data || !Array.isArray(data.routes)) {
       return null;
     }
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("[EMA World Auth Panic]")) {
+      throw err;
+    }
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 
   return {
@@ -537,6 +542,10 @@ export async function ensureSharedWorldServer(
 
       try {
         await new Promise<void>((resolve, reject) => {
+          if (DISPOSED_HUBS.has(hub!)) {
+            reject(new Error("[EMA World Server Panic] SharedWorldHub was disposed before bind."));
+            return;
+          }
           server.once("error", (err) => {
             reject(
               new Error(
@@ -545,12 +554,22 @@ export async function ensureSharedWorldServer(
             );
           });
           server.listen(hub!.port, hub!.host, () => {
+            if (DISPOSED_HUBS.has(hub!)) {
+              server.close(() => {
+                reject(
+                  new Error(
+                    "[EMA World Server Panic] SharedWorldHub was disposed during HTTP bind.",
+                  ),
+                );
+              });
+              return;
+            }
             hub!.httpServer = server;
             resolve();
           });
         });
       } catch (err) {
-        if (createdHere) {
+        if (createdHere && !DISPOSED_HUBS.has(hub)) {
           hub.dispose();
         }
         throw err;

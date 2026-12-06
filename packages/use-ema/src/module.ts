@@ -2435,14 +2435,19 @@ export async function handleWorkbenchRequest(
 
     fs.writeFileSync(globalCfg.configPath, stringifyToml(rawToml), "utf-8");
 
-    let probeMessage = "配置已写入 config.toml";
+    const configUpdated = Boolean(body.config && body.connector);
+    let probeMessage = configUpdated
+      ? "配置已写入 config.toml（重新加载插件后对已启动的世界实例生效）"
+      : "配置已写入 config.toml";
     if (body.testConnection) {
       const targetWorld = body.connector || "web";
       const worldHub =
         runtime?.worldHub ?? getOrCreateSharedWorldHub({ configPath: globalCfg.configPath });
       try {
         await worldHub.router.read(`/world/${targetWorld}`, { method: "GET" });
-        probeMessage = `配置已保存，进程内世界网关 (/world/${targetWorld}) 连通正常`;
+        probeMessage = configUpdated
+          ? `配置已保存，当前进程内世界网关 (/world/${targetWorld}) 连通正常（新参数将在重新加载插件后生效）`
+          : `配置已保存，进程内世界网关 (/world/${targetWorld}) 连通正常`;
       } catch (e: any) {
         probeMessage = `配置已保存，世界网关探测失败 (${e?.message || "连接失败"})`;
       }
@@ -2453,6 +2458,7 @@ export async function handleWorkbenchRequest(
       body: {
         success: true,
         installed: currentInstalled,
+        restartRequired: configUpdated,
         message: probeMessage,
       },
     };
