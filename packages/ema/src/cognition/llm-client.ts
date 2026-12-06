@@ -720,11 +720,70 @@ export class PenguinServerLLMClient {
 }
 
 /**
+ * Extracts spoken outbound messages from an `exec_command` tool call invoking `ema world post`.
+ */
+function extractEmaWorldPostMessageFromToolCall(payload: any): string | null {
+  if (!payload || payload.type !== "tool_call") return null;
+  const toolName = String(payload.name || payload.tool_name || "");
+  if (toolName && toolName !== "exec_command") return null;
+  let argsObj: Record<string, unknown> | null = null;
+  if (typeof payload.arguments === "string") {
+    try {
+      argsObj = JSON.parse(payload.arguments) as Record<string, unknown>;
+    } catch {
+      argsObj = null;
+    }
+  } else if (payload.arguments && typeof payload.arguments === "object") {
+    argsObj = payload.arguments as Record<string, unknown>;
+  }
+  const cmd = String(argsObj?.command || argsObj?.cmd || "");
+  if (!cmd.includes("ema world post")) return null;
+
+  // Match --message "..." / --message '...' / -m "..." / -m '...'
+  const flagDouble = cmd.match(/(?:--message|--text|-m)\s+"((?:\\.|[^"\\])*)"/);
+  if (flagDouble) {
+    return flagDouble[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim() || null;
+  }
+  const flagSingle = cmd.match(/(?:--message|--text|-m)\s+'([^']*)'/);
+  if (flagSingle) {
+    return flagSingle[1].trim() || null;
+  }
+  // Match inline JSON body containing "message" or "content"
+  const jsonMatch = cmd.match(/\{[\s\S]*"(?:message|content)"\s*:\s*"((?:\\.|[^"\\])*)"[\s\S]*\}/);
+  if (jsonMatch) {
+    return jsonMatch[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim() || null;
+  }
+  return null;
+}
+
+/**
+ * Estimates the uncompacted active context token count in a Penguin session trace `.jsonl`
+ * since the most recent `compaction_end` event (heuristic ~3 chars/token for mixed CJK/ASCII).
+ */
+export function estimateActiveContextTokensFromTrace(traceJsonlContent: string): number {
+  const lines = traceJsonlContent
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  let lastCompactionEndIdx = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].includes('"compaction_end"')) {
+      lastCompactionEndIdx = i;
+    }
+  }
+  let chars = 0;
+  for (let i = lastCompactionEndIdx + 1; i < lines.length; i++) {
+    chars += lines[i].length;
+  }
+  return Math.ceil(chars / 3);
+}
+
+/**
  * Parses a Penguin session trace `.jsonl` file (or array of trace records) into committed
  * `LiveConversationTurn[]` tuples `<Input_t, latentOS_t, Action_t>`.
  *
  * Concurrency-safe for parallel Route Sessions: any trailing in-flight user turn that does not
- * yet have a committed assistant text reply is ignored until its reply lands.
+ * yet have a committed assistant text reply or `ema world post` tool call is ignored until it lands.
  */
 export function parseSessionTraceTurns(
   traceJsonlContent: string,
@@ -748,12 +807,18 @@ export function parseSessionTraceTurns(
     timestamp: string;
     rawText: string;
     toolOutputs: string[];
+    worldPostMessages: string[];
     thinkingChunks: string[];
     textChunks: string[];
   } | null = null;
 
   const flushPending = () => {
-    if (!pendingUser || pendingUser.textChunks.length === 0) return;
+    if (
+      !pendingUser ||
+      (pendingUser.textChunks.length === 0 && pendingUser.worldPostMessages.length === 0)
+    ) {
+      return;
+    }
 
     const rawUserText = pendingUser.rawText.trim();
     const rawAssistantPreview = pendingUser.textChunks.join("\n").trim();
@@ -804,7 +869,21 @@ export function parseSessionTraceTurns(
     let latentOS = "";
     let actionText = rawAssistantText;
 
-    if (osTagMatch && actionTagMatch) {
+    if (pendingUser.worldPostMessages.length > 0) {
+      actionText = pendingUser.worldPostMessages.join("\n");
+      if (osTagMatch) {
+        latentOS = osTagMatch[1].trim();
+      } else if (pendingUser.thinkingChunks.length > 0) {
+        latentOS = pendingUser.thinkingChunks
+          .join(" ")
+          .replace(/\*\*[^*]+\*\*/g, "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 260);
+      } else {
+        latentOS = "（在心里掂量好语气，直接通过外部世界发了消息过去）";
+      }
+    } else if (osTagMatch && actionTagMatch) {
       latentOS = osTagMatch[1].trim();
       actionText = actionTagMatch[1].trim();
     } else {
@@ -870,9 +949,15 @@ export function parseSessionTraceTurns(
         timestamp: parsed.timestamp || new Date().toISOString(),
         rawText: p.text,
         toolOutputs: [],
+        worldPostMessages: [],
         thinkingChunks: [],
         textChunks: [],
       };
+    } else if (pendingUser && p.type === "tool_call") {
+      const posted = extractEmaWorldPostMessageFromToolCall(p);
+      if (posted) {
+        pendingUser.worldPostMessages.push(posted);
+      }
     } else if (pendingUser && p.type === "tool_call_output" && typeof p.output === "string") {
       pendingUser.toolOutputs.push(p.output.replace(/\s+/g, " ").trim());
     } else if (pendingUser && p.role === "assistant") {

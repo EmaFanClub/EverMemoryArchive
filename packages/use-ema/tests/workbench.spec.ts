@@ -1021,8 +1021,12 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         const compiled = compileAndSyncPersona("sakana-kawaii", personasDir);
         const agentsMd = fs.readFileSync(compiled.personaAgentsMdPath, "utf8");
         expect(agentsMd).toContain("## 表达禁区（务必避免）");
-        expect(agentsMd).toContain("## 外部世界交互协议 (EMA World CLI)");
+        expect(agentsMd).toContain("<!-- EMA_WORLD_PROTOCOL_START -->");
+        expect(agentsMd).toContain("<!-- EMA_WORLD_PROTOCOL_END -->");
         expect(agentsMd).toContain("ema world post");
+        expect(agentsMd).toContain("penguin schedule add");
+        expect(agentsMd).toContain("run_subagent");
+        expect(agentsMd).not.toContain("sleep 60");
         expect(agentsMd).not.toContain("本大爷的车尾灯");
         expect(agentsMd).not.toContain("全天候响应指标维持在百分之九十九点九");
 
@@ -1036,6 +1040,9 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
             "  # Role",
             "  You are PenguinHarness, an agent that completes the user's requests.",
             "max_turns: -1",
+            "compaction:",
+            "  max_context_length: 256000",
+            "  mode: summarize",
             "tools:",
             "  builtin:",
             "    - name: exec_command",
@@ -1049,7 +1056,76 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         expect(patchedYaml).toContain("{{AGENTS_MD}}");
         expect(patchedYaml).toContain("{{SESSION_ID}}");
         expect(patchedYaml).toContain("max_turns: -1");
+        expect(patchedYaml).toContain("mode: discard");
+        expect(patchedYaml).not.toContain("mode: summarize");
         expect(patchedYaml).toContain("- name: exec_command");
+
+        // Verify parseSessionTraceTurns extracts real `ema world post` CLI replies & deferredAck InputBatcher
+        const { parseSessionTraceTurns, SimpleEmaInputBatcher } = await import(
+          "@prism-shadow/EverMemoryArchive"
+        );
+        const traceJsonl = [
+          JSON.stringify({
+            type: "model_msg",
+            timestamp: "2026-12-07T02:00:00Z",
+            payload: {
+              type: "text",
+              role: "user",
+              text: '<Input><World>qqbot</World><Channel>qqbot:c2c:u1</Channel><Name>纸夜</Name><Message id="m1">在嘛</Message></Input>',
+            },
+          }),
+          JSON.stringify({
+            type: "model_msg",
+            timestamp: "2026-12-07T02:00:02Z",
+            payload: {
+              type: "tool_call",
+              name: "exec_command",
+              arguments: JSON.stringify({
+                command: 'ema world post /world/qqbot/actions/message.post --channel "qqbot:c2c:u1" --message "在呢，这么晚还没睡呀"',
+              }),
+            },
+          }),
+          JSON.stringify({
+            type: "model_msg",
+            timestamp: "2026-12-07T02:00:03Z",
+            payload: { type: "text", role: "assistant", text: "已回复" },
+          }),
+        ].join("\n");
+        const parsedTurns = parseSessionTraceTurns(traceJsonl, { sessionId: "sess-1" });
+        expect(parsedTurns).toHaveLength(1);
+        expect(parsedTurns[0].channel).toBe("qqbot:c2c:u1");
+        expect(parsedTurns[0].sender).toBe("纸夜");
+        expect(parsedTurns[0].inputText).toBe("在嘛");
+        expect(parsedTurns[0].actionText).toBe("在呢，这么晚还没睡呀");
+
+        const batcher = new SimpleEmaInputBatcher({
+          dbPath: ":memory:",
+          debounceMs: 20,
+          maxWaitMs: 50,
+          deferredAck: true,
+        });
+        let attempts = 0;
+        const delivered: string[] = [];
+        batcher.onBatch(async (batch) => {
+          attempts += 1;
+          if (attempts === 1) {
+            throw new Error("transient failure");
+          }
+          delivered.push(...batch.map((b) => b.content));
+        });
+        batcher.push({
+          id: "deferred-1",
+          world: "qqbot",
+          partId: "qqbot:c2c:u1",
+          sender: { id: "u1", name: "纸夜" },
+          content: "别把我弄丢了",
+          timestamp: Date.now(),
+        });
+        await batcher.flush();
+        expect(delivered).toEqual([]);
+        await batcher.flush();
+        expect(delivered).toEqual(["别把我弄丢了"]);
+        batcher.dispose();
       } finally {
         fs.rmSync(tmpRoot, { recursive: true, force: true });
       }

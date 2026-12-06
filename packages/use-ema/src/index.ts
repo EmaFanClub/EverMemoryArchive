@@ -18,16 +18,19 @@ import type { Hono } from "hono";
 import {
   DEFAULT_PENGUIN_PROJECT_ID,
   EMA_APP_ID,
+  SimpleEmaInputBatcher,
   createWorldHubInstance,
   ensureEmaGlobalConfig,
   loadEmaGlobalConfig,
   SqliteWorldStore,
   type EmaInput,
   type EmaWorld,
+  type ParallelRouteSessionConsolidatorHandle,
   type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
 import {
   assertSafeId,
+  attachCompanionParallelConsolidator,
   dispatchWorldInputToAgentSession,
   listPersonas,
 } from "./module.js";
@@ -193,11 +196,53 @@ export class UseEmaPlugin {
       }
     };
 
-    // Per-persona serialized queue so concurrent inbound world messages never race chat-session.json.
+    // Durable SQLite input batcher (RFC-0001): coalesces bursty World messages per (world, channel)
+    // and uses deferredAck so messages survive restarts and never drop on transient delivery errors.
+    const batcherDbPath = path.join(emaConfig.world.dataDir, "input-batcher.sqlite");
+    const inputBatcher = new SimpleEmaInputBatcher({
+      dbPath: batcherDbPath,
+      debounceMs: 800,
+      maxWaitMs: 2500,
+      deferredAck: true,
+    });
+
+    // Per-persona serialized queue & parallel RFC-0006/RFC-0007 prefix consolidators
     const companionChains = new Map<string, Promise<unknown>>();
-    const dispatchToCompanion = async (
-      req: EmaWorldCompanionDispatchRequest,
-    ): Promise<EmaWorldCompanionDispatchResult | null> => {
+    const consolidators = new Map<string, { sessionId: string; handle: ParallelRouteSessionConsolidatorHandle }>();
+
+    const ensureConsolidator = (
+      personaId: string,
+      sessionId: string,
+      latestCfg: ReturnType<typeof loadEmaGlobalConfig>,
+    ) => {
+      if (!sessionId) return;
+      const existing = consolidators.get(personaId);
+      if (existing && existing.sessionId === sessionId) return;
+      if (existing) {
+        try {
+          existing.handle.dispose();
+        } catch {
+          // Ignore disposal error
+        }
+      }
+      try {
+        const handle = attachCompanionParallelConsolidator({
+          personaId,
+          routeSessionId: sessionId,
+          personasDir: latestCfg.personasDir,
+          globalCfg: latestCfg,
+          runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: this.worldHub },
+        });
+        consolidators.set(personaId, { sessionId, handle });
+      } catch {
+        // Non-fatal: foreground chat continues even if background consolidator fails to init.
+      }
+    };
+
+    const resolveTargetPersona = (
+      worldId: string,
+      preferredPersonaId?: string,
+    ): { personaId: string; latestCfg: ReturnType<typeof loadEmaGlobalConfig> } | null => {
       const latestCfg = (() => {
         try {
           return loadEmaGlobalConfig(emaConfig.configPath);
@@ -207,50 +252,81 @@ export class UseEmaPlugin {
       })();
       const personas = listPersonas(latestCfg.personasDir);
       const validIds = new Set(personas.map((p) => p.id));
-      // Explicit world-to-persona binding is required before auto-replying.
+      const boundInConfig =
+        latestCfg.world.bindings && Object.hasOwn(latestCfg.world.bindings, worldId)
+          ? latestCfg.world.bindings[worldId]
+          : undefined;
       const candidates = [
-        req.preferredPersonaId,
-        req.worldId === "qqbot" ? latestCfg.world.qqbot?.defaultPersona : undefined,
+        preferredPersonaId,
+        boundInConfig,
+        worldId === "qqbot" ? latestCfg.world.qqbot?.defaultPersona : undefined,
       ];
       const targetPersonaId = candidates.find(
         (id): id is string => typeof id === "string" && id.trim().length > 0 && validIds.has(id),
       );
-      if (!targetPersonaId) return null;
+      return targetPersonaId ? { personaId: targetPersonaId, latestCfg } : null;
+    };
 
-      const prev = companionChains.get(targetPersonaId) ?? Promise.resolve();
+    const batchSub = inputBatcher.onBatch(async (batch) => {
+      if (batch.length === 0) return;
+      const first = batch[0];
+      const preferred =
+        typeof first.metadata?.targetPersona === "string"
+          ? first.metadata.targetPersona
+          : undefined;
+      const resolved = resolveTargetPersona(first.world, preferred);
+      if (!resolved) return;
+
+      const { personaId, latestCfg } = resolved;
+      const prev = companionChains.get(personaId) ?? Promise.resolve();
       const task = prev
         .catch(() => {})
         .then(async () => {
-          const worldInput: EmaInput = {
-            id: req.messageId || `msg_${req.worldId}_${Date.now()}`,
-            world: req.worldId,
-            partId: req.channelId,
-            sender: {
-              id: req.senderId || req.senderName,
-              name: req.senderName,
-            },
-            content: req.content,
-            timestamp: req.timestamp ?? Date.now(),
-          };
           const res = await dispatchWorldInputToAgentSession(
-            targetPersonaId,
-            [worldInput],
+            personaId,
+            batch,
             latestCfg.personasDir,
             {
               runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: this.worldHub },
               globalCfg: latestCfg,
             },
           );
-          return {
-            personaId: res.personaId,
-            replyText: res.replyText,
-            handledByAgent: res.handledByAgent,
-            sessionId: res.sessionId,
-            toolCallsCount: res.toolCallsCount,
-          };
+          if (res.sessionId) {
+            ensureConsolidator(personaId, res.sessionId, latestCfg);
+          }
+          return res;
         });
-      companionChains.set(targetPersonaId, task);
-      return await task;
+      companionChains.set(personaId, task);
+      await task;
+    });
+
+    // Replay any pending/crashed items left in input-batcher.sqlite from a previous run.
+    void inputBatcher.flush().catch(() => {});
+
+    const dispatchToCompanion = async (
+      req: EmaWorldCompanionDispatchRequest,
+    ): Promise<EmaWorldCompanionDispatchResult | null> => {
+      const resolved = resolveTargetPersona(req.worldId, req.preferredPersonaId);
+      if (!resolved) return null;
+
+      const worldInput: EmaInput = {
+        id: req.messageId || `msg_${req.worldId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        world: req.worldId,
+        partId: req.channelId,
+        sender: {
+          id: req.senderId || req.senderName,
+          name: req.senderName,
+        },
+        content: req.content,
+        timestamp: req.timestamp ?? Date.now(),
+        metadata: { targetPersona: resolved.personaId },
+      };
+      inputBatcher.push(worldInput);
+      return {
+        personaId: resolved.personaId,
+        replyText: "",
+        handledByAgent: true,
+      };
     };
 
     const extraWorlds: Array<{ worldId: string; world: EmaWorld }> = [];
@@ -277,6 +353,8 @@ export class UseEmaPlugin {
         extraWorlds,
       });
     } catch (err) {
+      batchSub.dispose();
+      inputBatcher.dispose();
       closeStoresReverse(worldStores);
       throw err;
     }
@@ -284,6 +362,16 @@ export class UseEmaPlugin {
     this.worldHub = hub;
     effect(() => {
       try {
+        batchSub.dispose();
+        inputBatcher.dispose();
+        for (const { handle } of consolidators.values()) {
+          try {
+            handle.dispose();
+          } catch {
+            // Ignore disposal error
+          }
+        }
+        consolidators.clear();
         hub.dispose();
       } finally {
         closeStoresReverse(worldStores);

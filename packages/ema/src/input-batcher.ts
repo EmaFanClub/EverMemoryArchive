@@ -22,6 +22,12 @@ export interface EmaBatcherOptions {
   db?: DatabaseSync;
   /** Max batch size per flush (default: 50) */
   maxBatchSize?: number;
+  /**
+   * When true, `flush()` marks drained rows as `'batched'` instead of `'completed'`, awaits
+   * batch listeners, calls `markCompleted` only on success, and `requeue`s rows back to
+   * `'pending'` on listener failure (guaranteed zero-loss across restarts and transient errors).
+   */
+  deferredAck?: boolean;
 }
 
 const xmlBuilder = new XMLBuilder({
@@ -90,6 +96,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   private debounceMs: number;
   private maxWaitMs: number;
   private maxBatchSize: number;
+  private deferredAck: boolean;
   private dbPath: string;
   private db: DatabaseSync;
   private ownsDb = false;
@@ -109,6 +116,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
     this.debounceMs = options.debounceMs ?? 400;
     this.maxWaitMs = options.maxWaitMs ?? 1500;
     this.maxBatchSize = options.maxBatchSize ?? 50;
+    this.deferredAck = options.deferredAck === true;
 
     if (options.db) {
       this.db = options.db;
@@ -265,9 +273,15 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
         }
 
         for (const row of rows) {
-          this.updateCompletedStmt.run(row.id);
+          if (this.deferredAck) {
+            this.updateBatchedStmt.run(row.id);
+          } else {
+            this.updateCompletedStmt.run(row.id);
+          }
         }
-        this.pruneCompletedStmt.run(Date.now() - 3600000);
+        if (!this.deferredAck) {
+          this.pruneCompletedStmt.run(Date.now() - 3600000);
+        }
         this.db.exec("COMMIT");
       } catch (err) {
         try {
@@ -305,16 +319,34 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
           metadata: r.metadata ? (JSON.parse(r.metadata) as Record<string, unknown>) : undefined,
         }));
 
-        for (const listener of this.listeners) {
-          try {
-            const res = listener(batch);
-            if (res && typeof (res as Promise<void>).catch === "function") {
-              (res as Promise<void>).catch((err) => {
-                console.error("[SimpleEmaInputBatcher] Error in async batch listener:", err);
-              });
+        const ids = batch.map((b) => b.id);
+        if (this.deferredAck) {
+          let failed = false;
+          for (const listener of this.listeners) {
+            try {
+              await listener(batch);
+            } catch (err) {
+              failed = true;
+              console.error("[SimpleEmaInputBatcher] Error in deferred-ack batch listener:", err);
             }
-          } catch (err) {
-            console.error("[SimpleEmaInputBatcher] Error in batch listener:", err);
+          }
+          if (failed) {
+            this.requeue(ids);
+          } else {
+            this.markCompleted(ids);
+          }
+        } else {
+          for (const listener of this.listeners) {
+            try {
+              const res = listener(batch);
+              if (res && typeof (res as Promise<void>).catch === "function") {
+                (res as Promise<void>).catch((err) => {
+                  console.error("[SimpleEmaInputBatcher] Error in async batch listener:", err);
+                });
+              }
+            } catch (err) {
+              console.error("[SimpleEmaInputBatcher] Error in batch listener:", err);
+            }
           }
         }
 
@@ -327,6 +359,23 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
     }
 
     return allEmitted;
+  }
+
+  /**
+   * Requeues failed batch IDs back to `'pending'` in SQLite so they are retried safely.
+   */
+  requeue(ids: string[]): void {
+    if (ids.length === 0) return;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const id of ids) {
+        this.updatePendingStmt.run(id);
+      }
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      console.error("[SimpleEmaInputBatcher] Failed to requeue in SQLite:", err);
+    }
   }
 
   /**

@@ -18,6 +18,9 @@
  *   anchor benchmark score stays above threshold.
  */
 
+import fs from "node:fs";
+import path from "node:path";
+import { loadEmaGlobalConfig } from "../config.js";
 import type {
   CompanionCognitiveState,
   DreamCycleResult,
@@ -29,6 +32,7 @@ import type {
 import {
   type LlmCallOptions,
   PenguinServerLLMClient,
+  estimateActiveContextTokensFromTrace,
   sumMetrics,
 } from "../cognition/llm-client.js";
 import {
@@ -509,6 +513,17 @@ export interface ParallelRouteSessionConsolidatorOptions {
   minNewTurnsForCompact?: number;
   /** Trigger a full Dreaming cycle every N newly compacted scenes (default: 2) */
   dreamEveryNScenes?: number;
+  /**
+   * Context budget threshold (estimated tokens): when `trainedPrefixTokens(AGENTS.md) +
+   * uncompactedTailTokens(trace)` reaches this threshold, forces background prefix compaction,
+   * syncs the compact prefix into `AGENTS.md`, and rotates the Route Session context so
+   * `short_prefix + remaining_context < threshold`.
+   */
+  contextBudgetThresholdTokens?: number;
+  /** Whether to rotate the live Route Session context when budget is exceeded (default: true). */
+  refreshContextOnThreshold?: boolean;
+  /** Optional explicit Penguin project appDataDir for resolving `AGENTS.md`. */
+  appDataDir?: string;
   onCompact?: (res: DreamCycleResult["compactionResult"]) => void;
   onDream?: (res: DreamCycleResult) => void;
 }
@@ -540,6 +555,9 @@ export function startParallelRouteSessionConsolidator(
     pollIntervalMs = 10_000,
     minNewTurnsForCompact = 2,
     dreamEveryNScenes = 2,
+    contextBudgetThresholdTokens = 48_000,
+    refreshContextOnThreshold = true,
+    appDataDir,
     onCompact,
     onDream,
   } = options;
@@ -548,15 +566,68 @@ export function startParallelRouteSessionConsolidator(
   let pendingScenesSinceLastDream = 0;
   let runningChain: Promise<DreamCycleResult | null> = Promise.resolve(null);
 
+  const estimateCurrentContextBudget = async (): Promise<{
+    prefixTokens: number;
+    tailTokens: number;
+    totalTokens: number;
+  }> => {
+    let prefixTokens = 0;
+    try {
+      const resolvedAppDataDir = appDataDir || loadEmaGlobalConfig().appDataDir;
+      const agentsMdPath = path.join(
+        resolvedAppDataDir,
+        "agents",
+        dreamer.config.companionAgentId,
+        "agent_state",
+        "AGENTS.md",
+      );
+      if (fs.existsSync(agentsMdPath)) {
+        prefixTokens = Math.ceil(fs.readFileSync(agentsMdPath, "utf8").length / 3);
+      }
+    } catch {
+      // Ignore missing AGENTS.md
+    }
+
+    let tailTokens = 0;
+    try {
+      let latestTracePath = tracePathOverride;
+      if (!latestTracePath) {
+        const meta = await dreamer.client.resolveRouteSession(
+          dreamer.config.companionAgentId,
+          routeSessionId,
+        );
+        latestTracePath = meta.tracePath;
+      }
+      if (latestTracePath && fs.existsSync(latestTracePath)) {
+        tailTokens = estimateActiveContextTokensFromTrace(
+          fs.readFileSync(latestTracePath, "utf8"),
+        );
+      }
+    } catch {
+      // Ignore unreadable trace
+    }
+
+    return {
+      prefixTokens,
+      tailTokens,
+      totalTokens: prefixTokens + tailTokens,
+    };
+  };
+
   const executeTick = async (): Promise<DreamCycleResult | null> => {
     if (disposed) return null;
+
+    const budget = await estimateCurrentContextBudget();
+    const budgetExceeded =
+      contextBudgetThresholdTokens > 0 && budget.totalTokens >= contextBudgetThresholdTokens;
 
     const compacted = await dreamer.compactor.compactRouteSession(routeSessionId, state, {
       tracePathOverride,
       boundaryOptions: {
-        minTurnsToFlush: minNewTurnsForCompact,
+        minTurnsToFlush: budgetExceeded ? 1 : minNewTurnsForCompact,
         flushTrailing: true,
       },
+      refreshRouteSessionContext: false,
     });
 
     if (compacted.newL0Items.length > 0) {
@@ -568,23 +639,32 @@ export function startParallelRouteSessionConsolidator(
           l1MemoryIndex: state.l1MemoryIndex,
           agentId: dreamer.config.companionAgentId,
           protagonistName: state.protagonistName,
+          appDataDir,
         });
       }
       onCompact?.(compacted);
     }
 
+    let dreamRes: DreamCycleResult | null = null;
     if (pendingScenesSinceLastDream >= dreamEveryNScenes) {
       pendingScenesSinceLastDream = 0;
-      const dreamRes = await dreamer.runDreamCycle(state, {
+      dreamRes = await dreamer.runDreamCycle(state, {
         routeSessionId,
         tracePathOverride,
       });
       dreamRes.compactionResult = compacted;
       onDream?.(dreamRes);
-      return dreamRes;
     }
 
-    return null;
+    // Rotate live Route Session context AFTER trained prefix & memory index are synced to AGENTS.md
+    // so the new context starts with `short_prefix + remaining_context < threshold`.
+    if (budgetExceeded && refreshContextOnThreshold && !tracePathOverride) {
+      await dreamer.client
+        .triggerRouteSessionContextRefresh(routeSessionId, dreamer.config.companionAgentId)
+        .catch(() => false);
+    }
+
+    return dreamRes;
   };
 
   const tickNow = (): Promise<DreamCycleResult | null> => {

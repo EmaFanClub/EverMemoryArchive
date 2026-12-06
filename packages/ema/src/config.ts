@@ -207,6 +207,8 @@ export interface EmaGlobalConfig {
     channel: EmaWorldChannelConfig;
     /** Resolved `db_path` overrides for any horizontally contributed `[world.<id>]` tables. */
     customDbPaths?: Record<string, string>;
+    /** Explicit per-world companion bindings (`[world.bindings]`, e.g. `qqbot = "sakana-kawaii"`). */
+    bindings?: Record<string, string>;
   };
   sandbox?: EmaGlobalSandboxConfig;
 }
@@ -511,6 +513,7 @@ export function loadEmaGlobalConfig(
         ),
       },
       customDbPaths,
+      ...(parseStringRecord(world.bindings) ? { bindings: parseStringRecord(world.bindings) } : {}),
     },
     ...(parsed.sandbox && typeof parsed.sandbox === "object"
       ? {
