@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import {
@@ -646,9 +647,26 @@ function isOwnPersonaSpeaker(
   );
 }
 
-const EMA_WORLD_PROTOCOL_START = "<!-- EMA_WORLD_PROTOCOL_START -->";
-const EMA_WORLD_PROTOCOL_END = "<!-- EMA_WORLD_PROTOCOL_END -->";
-const EMA_WORLD_PROTOCOL_MARKER = "## 外部世界交互协议 (EMA World CLI · Schedule · Subagent)";
+const USE_EMA_PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const EMA_WORLD_SKILL_NAME = "ema-world";
+
+function resolveEmaWorldSkillSourcePath(): string {
+  return path.join(USE_EMA_PACKAGE_ROOT, "skills", EMA_WORLD_SKILL_NAME, "SKILL.md");
+}
+
+/**
+ * Installs/updates the official `ema-world` Penguin Skill into a companion agent's
+ * `agent_state/skills/ema-world/SKILL.md` (orthogonal to `AGENTS.md`, injected via `{{SKILLS}}`).
+ */
+export function syncCompanionWorldSkill(agentStateDir: string): string | null {
+  const srcPath = resolveEmaWorldSkillSourcePath();
+  if (!fs.existsSync(srcPath)) return null;
+  const targetDir = path.join(agentStateDir, "skills", EMA_WORLD_SKILL_NAME);
+  fs.mkdirSync(targetDir, { recursive: true });
+  const targetPath = path.join(targetDir, "SKILL.md");
+  fs.copyFileSync(srcPath, targetPath);
+  return targetPath;
+}
 
 function buildCompanionBaseSystemPrompt(displayName: string): string {
   return [
@@ -778,28 +796,6 @@ export function compileAndSyncPersona(
     .map((l: any) => `- 「${String(l.text).replace(/^[「“]+|[」”]+$/g, "")}」`)
     .join("\n");
 
-  const worldProtocolSection = [
-    EMA_WORLD_PROTOCOL_START,
-    EMA_WORLD_PROTOCOL_MARKER,
-    `- 外部世界的入站消息以标准 RFC-0001 XML \`<Input>\` 投递，包含 \`<World>\`、\`<Channel>\`、\`<Name>\` 与一条或多条 \`<Message>\`。`,
-    `- **主动调用 \`ema\` CLI 回复**：想向用户发消息时，使用 \`exec_command\` 执行：`,
-    `  \`ema world post /world/<World>/actions/message.post --channel "<Channel>" --message "你的自然口语回复"\``,
-    `- **像真人一样聊天**：`,
-    `  - 由你自己决定发 1 条简短回复、拆成几条自然短气泡，或在某些场景保持安静（不发）；`,
-    `  - 注意当前本地时间（例如凌晨熬夜要自然反应），不要每轮重复自我介绍、不要用中文分号或客服式总结腔；`,
-    `  - 不要把内心独白、括号动作描写或工具调用过程发到 QQ 里。`,
-    `- **定时提醒与自主作息（必须使用 Penguin 原生 \`penguin schedule\`，严禁在主会话里 \`sleep\`）**：`,
-    `  - 一次性定时（如「过一分钟发条消息给我」）：读取 Environment 里的 \`Session ID\`，执行：`,
-    `    \`penguin schedule add <短英文任务名> --agent-id ${details.agentId} --session-id "<Session ID>" --start-at "<未来ISO8601时间，含时区如+08:00>" --prompt "到时间了，请结合当前上下文通过 ema world post 给 <Channel> 发消息：<要做的事>"\``,
-    `  - 周期任务（如早安/晚安/巡检）：补充 \`--period 1d\`（或 \`30m\` 等，最小 \`5m\`）；查看用 \`penguin schedule ls --agent-id ${details.agentId}\`，取消用 \`penguin schedule rm <name> --agent-id ${details.agentId}\`；`,
-    `  - 若触发时距离对方上次发言已超过 60 分钟，\`ema world post\` 末尾加 \`--proactive\` 走主动推送配额。`,
-    `- **耗时任务异步委派（绝不阻塞主会话）**：`,
-    `  - 当对方请你查资料、写代码、整理文件或跑耗时操作时，先用 \`ema world post\` 轻快应一声，再调用 \`run_subagent\`（设置 \`run_in_background: true\`，也可指定合适的 \`agent_id\`）让子智能体在后台执行；主会话立刻结束当前轮以随时接收新消息；`,
-    `  - 子智能体完成后 Penguin 会自动把结果发回本会话，你消化后再用 \`ema world post\` 用自己的口吻转告对方。`,
-    `- 调用完 \`ema world post\` 后，本轮纯文本只需简短收尾即可（纯文本不会转发到外部世界）。`,
-    EMA_WORLD_PROTOCOL_END,
-  ].join("\n");
-
   const compiledAgentsMd = [
     `# ${profile.name} (${profile.displayName}) — EMA Companion Agent`,
     ``,
@@ -815,11 +811,10 @@ export function compileAndSyncPersona(
     `## 语言风格与行为不变量`,
     profile.tone ? `- **语调**: ${profile.tone}` : "",
     profile.rhythm ? `- **节奏**: ${profile.rhythm}` : "",
-    invLines || `- 每次回应前先以第一人称体察对方状态，再用自然口语通过外部世界回复。`,
+    invLines || `- 每次回应前先以第一人称体察对方状态，再用自然口语回应。`,
     ``,
     forbiddenLines ? `## 表达禁区（务必避免）\n${forbiddenLines}\n` : "",
     sampleDialogues ? `## 剧本语感参考\n${sampleDialogues}\n` : "",
-    worldProtocolSection,
   ]
     .filter(Boolean)
     .join("\n");
@@ -828,11 +823,13 @@ export function compileAndSyncPersona(
   fs.writeFileSync(personaAgentsMdPath, compiledAgentsMd, "utf-8");
 
   let syncedAgentPath: string | null = null;
+  let syncedSkillPath: string | null = null;
   if (cfg) {
     const agentStateDir = getAgentStateDir(details.id, cfg);
     fs.mkdirSync(agentStateDir, { recursive: true });
     syncedAgentPath = path.join(agentStateDir, "AGENTS.md");
     fs.writeFileSync(syncedAgentPath, compiledAgentsMd, "utf-8");
+    syncedSkillPath = syncCompanionWorldSkill(agentStateDir);
     const systemConfigPath = path.join(agentStateDir, "system_config.yaml");
     if (fs.existsSync(systemConfigPath)) {
       patchCompanionSystemConfigYaml(systemConfigPath, profile.displayName || profile.name);
@@ -844,6 +841,7 @@ export function compileAndSyncPersona(
     agentId: details.agentId,
     personaAgentsMdPath,
     syncedAgentPath,
+    syncedSkillPath,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -1561,18 +1559,18 @@ async function ensureRegisteredPenguinAgent(
   if (globalCfg) {
     const agentStateDir = getAgentStateDir(safeId, globalCfg);
     const agentAgentsMd = path.join(agentStateDir, "AGENTS.md");
+    const agentWorldSkill = path.join(agentStateDir, "skills", EMA_WORLD_SKILL_NAME, "SKILL.md");
     const agentSysCfg = path.join(agentStateDir, "system_config.yaml");
     const needsAgentsSync =
-      !fs.existsSync(agentAgentsMd) ||
-      fs.statSync(agentAgentsMd).size === 0 ||
-      !fs.readFileSync(agentAgentsMd, "utf8").includes(EMA_WORLD_PROTOCOL_MARKER);
+      !fs.existsSync(agentAgentsMd) || fs.statSync(agentAgentsMd).size === 0;
+    const needsSkillSync = !fs.existsSync(agentWorldSkill);
     const needsSysPromptPatch =
       fs.existsSync(agentSysCfg) &&
       (fs.readFileSync(agentSysCfg, "utf8").includes("You are PenguinHarness, an agent that completes") ||
         /compaction:\s*\n(?:[ \t]+[^\n]*\n)*?[ \t]+mode:\s*summarize\b/.test(
           fs.readFileSync(agentSysCfg, "utf8"),
         ));
-    if (needsAgentsSync || needsSysPromptPatch) {
+    if (needsAgentsSync || needsSkillSync || needsSysPromptPatch) {
       try {
         compileAndSyncPersona(safeId, personasDir, globalCfg);
       } catch {

@@ -91,6 +91,13 @@ export abstract class PenguinAppData {
         onboarding: "ema",
       },
     ],
+    "PluginLibraryModule.skills": [
+      {
+        id: "use-ema.skill.ema-world",
+        name: "ema-world",
+        path: "skills/ema-world",
+      },
+    ],
     "PluginLibraryModule.workbenches": [
       {
         id: "use-ema.workbench.ema",

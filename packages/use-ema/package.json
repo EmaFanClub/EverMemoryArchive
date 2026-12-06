@@ -38,6 +38,7 @@
   },
   "files": [
     "dist",
+    "skills",
     "workbenches",
     "icon.png",
     "ifaces.json",

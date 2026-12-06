@@ -1021,14 +1021,25 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         const compiled = compileAndSyncPersona("sakana-kawaii", personasDir);
         const agentsMd = fs.readFileSync(compiled.personaAgentsMdPath, "utf8");
         expect(agentsMd).toContain("## 表达禁区（务必避免）");
-        expect(agentsMd).toContain("<!-- EMA_WORLD_PROTOCOL_START -->");
-        expect(agentsMd).toContain("<!-- EMA_WORLD_PROTOCOL_END -->");
-        expect(agentsMd).toContain("ema world post");
-        expect(agentsMd).toContain("penguin schedule add");
-        expect(agentsMd).toContain("run_subagent");
+        // Operational World CLI docs live in Penguin's orthogonal `skills/ema-world/SKILL.md`
+        // slot — NEVER duct-taped into AGENTS.md with HTML comment markers.
+        expect(agentsMd).not.toContain("<!-- EMA_WORLD_PROTOCOL_START -->");
+        expect(agentsMd).not.toContain("ema world post");
         expect(agentsMd).not.toContain("sleep 60");
         expect(agentsMd).not.toContain("本大爷的车尾灯");
         expect(agentsMd).not.toContain("全天候响应指标维持在百分之九十九点九");
+
+        const { syncCompanionWorldSkill } = await import("../src/module.js");
+        const fakeAgentStateDir = path.join(tmpRoot, "agent_state");
+        const syncedSkillPath = syncCompanionWorldSkill(fakeAgentStateDir);
+        expect(syncedSkillPath).toBe(
+          path.join(fakeAgentStateDir, "skills", "ema-world", "SKILL.md"),
+        );
+        const skillText = fs.readFileSync(syncedSkillPath!, "utf8");
+        expect(skillText).toContain("name: ema-world");
+        expect(skillText).toContain("ema world post");
+        expect(skillText).toContain("penguin schedule add");
+        expect(skillText).toContain("run_subagent");
 
         const fakeYamlPath = path.join(tmpRoot, "system_config.yaml");
         fs.writeFileSync(

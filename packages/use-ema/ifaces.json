@@ -1,5 +1,5 @@
 {
- "hash": "e419648185088734bd58eb487e896b809ffc6e2a921045a4419dfe5ebfe99c3e",
+ "hash": "7728327f9903e146f03a7c419280287daad0670421762f0cdf7b21819fd5525b",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -424,6 +424,13 @@
       "icon": "icon.png",
       "preinstall": false,
       "onboarding": "ema"
+     }
+    ],
+    "PluginLibraryModule.skills": [
+     {
+      "id": "use-ema.skill.ema-world",
+      "name": "ema-world",
+      "path": "skills/ema-world"
      }
     ],
     "PluginLibraryModule.workbenches": [
