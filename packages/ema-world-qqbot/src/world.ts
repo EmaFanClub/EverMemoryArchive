@@ -44,13 +44,28 @@ export interface QQBotWorldOptions {
   auth?: QQBotTokenManager;
   rest?: QQBotRestClient;
   webSocketFactory?: (url: string) => WebSocket;
+  /**
+   * Optional list of available persona IDs used by `resolveQQBotTargetPersona`
+   * to annotate inbound events with `metadata.targetPersona`.
+   */
+  importedPersonas?: readonly string[];
+  /**
+   * Whether to also mount `/world/qqbot/webhook` on `ctx.router` when `transport === "webhook"`.
+   * Defaults to `false`: hosted `UseEmaPlugin` sits behind Penguin `auth: "user"`, so public
+   * Tencent webhook callbacks should terminate at the dedicated standalone listener
+   * (`ema qqbot run --transport webhook`) calling `handleWebhookRequest(...)` directly.
+   */
+  exposeRouterWebhook?: boolean;
   /** Optional hook fired after an official QQ event is persisted & normalized. */
   onInbound?: (input: EmaInput, envelope: QQBotEventEnvelope) => void | Promise<void>;
+  /** Optional error callback for async webhook/gateway dispatch failures. */
+  onError?: (err: Error) => void;
   /** Optional clock override for deterministic tests. */
   now?: () => number;
 }
 
 const PASSIVE_WINDOW_TTL_MS = 60 * 60 * 1000;
+const PASSIVE_MAX_REPLIES_PER_MSG = 5;
 
 /**
  * Resolves which imported persona should handle an inbound QQ Bot channel event:
@@ -131,20 +146,24 @@ export class QQBotWorld extends EmaWorld {
   private readonly auth: QQBotTokenManager | null;
   private readonly rest: QQBotRestClient | null;
   private readonly webSocketFactory?: (url: string) => WebSocket;
+  private readonly importedPersonas: readonly string[];
+  private readonly exposeRouterWebhook: boolean;
   private readonly onInbound?: (input: EmaInput, envelope: QQBotEventEnvelope) => void | Promise<void>;
+  private readonly onError?: (err: Error) => void;
   private readonly now: () => number;
 
   private gateway: QQBotGatewayClient | null = null;
   private ctx: EmaCtx | null = null;
-  private proactiveSentDate = "";
-  private proactiveSentToday = 0;
 
   constructor(options: QQBotWorldOptions) {
     super();
     this.config = options.config;
     this.store = options.store;
     this.webSocketFactory = options.webSocketFactory;
+    this.importedPersonas = options.importedPersonas ?? [];
+    this.exposeRouterWebhook = options.exposeRouterWebhook === true;
     this.onInbound = options.onInbound;
+    this.onError = options.onError;
     this.now = options.now ?? (() => Date.now());
 
     const secret = this.tryResolveSecret();
@@ -249,35 +268,45 @@ export class QQBotWorld extends EmaWorld {
           }
           const result = await this.replyToChannel(channelId, text, {
             attachment: body.attachment,
-            proactive: Boolean(body.proactive),
+            proactive: body.proactive === true,
           });
           return { ok: true, channelId, ...result };
         },
         "Send a passive or guarded proactive message via official QQ Bot API",
       ),
     );
-    handles.push(
-      ctx.router.serve(
-        "/world/qqbot/webhook",
-        async (routeCtx) => {
-          return await this.handleWebhookRequest(routeCtx.headers, routeCtx.rawBody ?? "");
-        },
-        "Official QQ Bot HTTPS Webhook endpoint (Ed25519 verified)",
-      ),
-    );
+    if (this.config.transport === "webhook" && this.exposeRouterWebhook) {
+      handles.push(
+        ctx.router.serve(
+          "/world/qqbot/webhook",
+          async (routeCtx) => {
+            if (routeCtx.method !== "POST") {
+              return new Response(JSON.stringify({ error: "Method not allowed" }), {
+                status: 405,
+                headers: { "content-type": "application/json" },
+              });
+            }
+            return await this.handleWebhookRequest(
+              routeCtx.headers,
+              routeCtx.rawBodyBytes ?? routeCtx.rawBody ?? "",
+            );
+          },
+          "Official QQ Bot HTTPS Webhook endpoint (Ed25519 verified)",
+        ),
+      );
+    }
 
     if (this.config.transport === "websocket" && this.auth && this.rest) {
       this.gateway = new QQBotGatewayClient({
         auth: this.auth,
         rest: this.rest,
         webSocketFactory: this.webSocketFactory,
+        onError: this.onError,
         onEvent: async (env) => {
           await this.handleInboundEvent(env);
         },
       });
-      void this.gateway.connect().catch(() => {
-        // Gateway client handles exponential reconnect; status reflects state.
-      });
+      void this.gateway.connect();
     }
 
     return {
@@ -311,16 +340,24 @@ export class QQBotWorld extends EmaWorld {
       transport: this.config.transport,
       sandbox: this.config.sandbox,
       gatewayState: this.gatewayState,
+      dispatchMode: this.onInbound ? "active-hook" : "storage-and-routes",
+      defaultPersona: this.config.defaultPersona || null,
       channelsCount: this.store.listChannels().length,
     };
   }
 
   /**
    * Handles an inbound official QQ Bot HTTP Webhook payload:
-   * - `op: 13`: signs `event_ts + plain_token` with Ed25519 and returns `{ plain_token, signature }`.
-   * - `op: 0`: verifies `X-Signature-Ed25519` + `X-Signature-Timestamp` fail-closed (`401` on failure) and dispatches event.
+   * - `op: 13`: strictly validates `event_ts` (digits) + `plain_token` (`[A-Za-z0-9._-]`) so the
+   *   signed domain is mathematically disjoint from `op: 0` JSON objects, and returns `{ plain_token, signature }`.
+   * - `op: 0`: verifies `X-Signature-Ed25519` + `X-Signature-Timestamp` against exact wire bytes
+   *   fail-closed (`401` on failure), persists durably in SQLite, returns `{ op: 12, d: 0 }` immediately,
+   *   and runs async `onInbound` hook outside the webhook ACK path.
    */
-  async handleWebhookRequest(headers: Headers | undefined, rawBody: string): Promise<Response> {
+  async handleWebhookRequest(
+    headers: Headers | undefined,
+    rawBody: string | Uint8Array,
+  ): Promise<Response> {
     const secret = this.tryResolveSecret();
     if (!secret) {
       return new Response(JSON.stringify({ error: "QQ Bot appSecret is not configured." }), {
@@ -329,21 +366,40 @@ export class QQBotWorld extends EmaWorld {
       });
     }
 
-    let payload: { op?: number; d?: Record<string, unknown>; t?: string; s?: number; id?: string };
+    const rawBytes = typeof rawBody === "string" ? Buffer.from(rawBody, "utf8") : rawBody;
+    const bodyText =
+      typeof rawBody === "string"
+        ? rawBody
+        : Buffer.from(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength).toString("utf8");
+
+    let parsed: unknown;
     try {
-      payload = JSON.parse(rawBody);
+      parsed = JSON.parse(bodyText);
     } catch {
       return new Response(JSON.stringify({ error: "Invalid JSON webhook payload." }), {
         status: 400,
         headers: { "content-type": "application/json" },
       });
     }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return new Response(JSON.stringify({ error: "Webhook payload must be a JSON object." }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    const payload = parsed as {
+      op?: number;
+      d?: Record<string, unknown>;
+      t?: string;
+      s?: number;
+      id?: string;
+    };
 
     if (payload.op === 13) {
       const plainToken = typeof payload.d?.plain_token === "string" ? payload.d.plain_token : "";
       const eventTs = typeof payload.d?.event_ts === "string" ? payload.d.event_ts : "";
-      if (!plainToken || !eventTs) {
-        return new Response(JSON.stringify({ error: "Missing plain_token or event_ts." }), {
+      if (!/^\d{1,20}$/.test(eventTs) || !/^[A-Za-z0-9._-]{1,256}$/.test(plainToken)) {
+        return new Response(JSON.stringify({ error: "Invalid plain_token or event_ts." }), {
           status: 400,
           headers: { "content-type": "application/json" },
         });
@@ -357,7 +413,7 @@ export class QQBotWorld extends EmaWorld {
 
     const sig = headers?.get("x-signature-ed25519") ?? headers?.get("X-Signature-Ed25519");
     const ts = headers?.get("x-signature-timestamp") ?? headers?.get("X-Signature-Timestamp");
-    if (!verifyQQBotWebhookSignature(secret, ts, rawBody, sig)) {
+    if (!verifyQQBotWebhookSignature(secret, ts, rawBytes, sig)) {
       return new Response(JSON.stringify({ error: "Invalid Ed25519 webhook signature." }), {
         status: 401,
         headers: { "content-type": "application/json" },
@@ -365,15 +421,18 @@ export class QQBotWorld extends EmaWorld {
     }
 
     if (payload.op === 0 && typeof payload.t === "string" && payload.d) {
-      await this.handleInboundEvent({
-        eventType: payload.t,
-        eventId: typeof payload.id === "string" ? payload.id : undefined,
-        seq: typeof payload.s === "number" ? payload.s : null,
-        data: payload.d,
-      });
+      await this.handleInboundEvent(
+        {
+          eventType: payload.t,
+          eventId: typeof payload.id === "string" ? payload.id : undefined,
+          seq: typeof payload.s === "number" ? payload.s : null,
+          data: payload.d,
+        },
+        { deferHook: true },
+      );
     }
 
-    return new Response(JSON.stringify({ op: 12 }), {
+    return new Response(JSON.stringify({ op: 12, d: 0 }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
@@ -381,10 +440,13 @@ export class QQBotWorld extends EmaWorld {
 
   /**
    * Normalizes an official `C2C_MESSAGE_CREATE` or `GROUP_AT_MESSAGE_CREATE` event
-   * into `EmaInput`, persists channel/message/reply-window in `SqliteWorldStore`,
-   * and pushes it into `ctx.inputBatcher`.
+   * into `EmaInput`, atomically persists channel/message/cursor/reply-window in
+   * `SqliteWorldStore`, and pushes newly accepted messages into `ctx.inputBatcher`.
    */
-  async handleInboundEvent(envelope: QQBotEventEnvelope): Promise<EmaInput | null> {
+  async handleInboundEvent(
+    envelope: QQBotEventEnvelope,
+    options: { deferHook?: boolean } = {},
+  ): Promise<EmaInput | null> {
     const { eventType, data } = envelope;
     if (eventType !== "C2C_MESSAGE_CREATE" && eventType !== "GROUP_AT_MESSAGE_CREATE") {
       return null;
@@ -411,10 +473,24 @@ export class QQBotWorld extends EmaWorld {
     const channelTitle = isGroup
       ? this.config.aliases?.[groupOpenId] || `QQ Group ${groupOpenId.slice(0, 8)}`
       : senderName;
+    const nowMs = this.now();
     const timestamp =
       typeof data.timestamp === "string" && !Number.isNaN(Date.parse(data.timestamp))
         ? Date.parse(data.timestamp)
-        : this.now();
+        : nowMs;
+
+    let targetPersona: string | undefined;
+    if (
+      this.config.defaultPersona ||
+      this.config.personaByOpenId ||
+      this.importedPersonas.length > 0
+    ) {
+      try {
+        targetPersona = resolveQQBotTargetPersona(this.config, channelId, this.importedPersonas);
+      } catch {
+        targetPersona = undefined;
+      }
+    }
 
     const input: EmaInput = {
       id: msgId,
@@ -431,23 +507,35 @@ export class QQBotWorld extends EmaWorld {
         eventType,
         groupOpenId: isGroup ? groupOpenId : undefined,
         userOpenId,
+        ...(targetPersona ? { targetPersona } : {}),
       },
     };
 
-    this.store.upsertChannel({
-      channelId,
-      kind: isGroup ? "group" : "c2c",
-      title: channelTitle,
-      updatedAt: timestamp,
-    });
-    const inserted = this.store.appendMessage(channelId, input);
-    this.store.recordReplyWindow(channelId, msgId, PASSIVE_WINDOW_TTL_MS, this.now());
-    this.store.advanceCursor(channelId, msgId, this.now());
+    const { inserted } = this.store.ingestInboundMessage(
+      {
+        channelId,
+        kind: isGroup ? "group" : "c2c",
+        title: channelTitle,
+        updatedAt: timestamp,
+      },
+      input,
+      {
+        ttlMs: PASSIVE_WINDOW_TTL_MS,
+        maxReplies: PASSIVE_MAX_REPLIES_PER_MSG,
+        nowMs,
+      },
+    );
 
     if (inserted) {
       this.ctx?.inputBatcher.push(input);
       if (this.onInbound) {
-        await this.onInbound(input, envelope);
+        if (options.deferHook) {
+          void Promise.resolve(this.onInbound(input, envelope)).catch((err) => {
+            this.onError?.(err instanceof Error ? err : new Error(String(err)));
+          });
+        } else {
+          await this.onInbound(input, envelope);
+        }
       }
     }
     return input;
@@ -456,8 +544,8 @@ export class QQBotWorld extends EmaWorld {
   /**
    * Sends a message to a `qqbot:c2c:<openid>` or `qqbot:group:<group_openid>` channel.
    * Automatically claims the next atomic `(msg_id, msg_seq)` from `SqliteWorldStore` when
-   * inside the 60-minute passive window; outside that window requires `proactive: true`
-   * and enforces `proactiveDailyLimit`.
+   * inside the 60-minute / 5-reply passive window; outside or once exhausted requires
+   * `proactive: true` and enforces a persistent atomic `proactiveDailyLimit` in SQLite.
    */
   async replyToChannel(
     channelId: string,
@@ -477,23 +565,19 @@ export class QQBotWorld extends EmaWorld {
     const now = this.now();
     const replyWindow = this.store.consumeReplyWindow(channelId, now);
     if (!replyWindow) {
-      if (!options.proactive) {
+      if (options.proactive !== true) {
         throw new Error(
           `[EMA QQBot] No active 60-minute passive reply window for '${channelId}'. Pass proactive=true to send an active message.`,
         );
       }
       const limit = this.config.proactiveDailyLimit ?? 4;
       const today = new Date(now).toISOString().slice(0, 10);
-      if (this.proactiveSentDate !== today) {
-        this.proactiveSentDate = today;
-        this.proactiveSentToday = 0;
-      }
-      if (this.proactiveSentToday >= limit) {
+      const scope = `qqbot:${this.config.appId || "default"}`;
+      if (!this.store.reserveDailyQuota(scope, today, limit)) {
         throw new Error(
           `[EMA QQBot] Proactive daily quota (${limit}) reached for ${today}. Refusing outbound active send.`,
         );
       }
-      this.proactiveSentToday += 1;
     }
 
     const result =

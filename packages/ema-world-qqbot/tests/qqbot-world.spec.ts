@@ -198,70 +198,122 @@ describe("@penguinharness/ema-world-qqbot", () => {
       msg_seq: 2,
     });
 
-    // 3. After 60 minutes, passive window expires -> refuses non-proactive send, allows 1 proactive, blocks 2nd
-    nowMs += 61 * 60 * 1000;
-    await expect(world.replyToChannel("qqbot:group:group-open-1", "还在吗")).rejects.toThrow(
+    // 3. Duplicate or older delayed events never reopen or rewind passive reply windows
+    const dupRes = await world.handleInboundEvent({
+      eventType: "GROUP_AT_MESSAGE_CREATE",
+      data: {
+        id: "msg-group-1",
+        group_openid: "group-open-1",
+        content: "duplicate delivery",
+        timestamp: "2026-12-06T12:00:00Z",
+        author: { member_openid: "user-open-1" },
+      },
+    });
+    expect(dupRes).not.toBeNull();
+    // Next passive reply is still seq=3 (not reset to 1!)
+    const rSeq3 = await world.replyToChannel("qqbot:group:group-open-1", "第3条被动回复");
+    expect(rSeq3.mode).toBe("passive");
+    expect(postedCalls[postedCalls.length - 1].body).toMatchObject({ msg_seq: 3 });
+
+    // Exhaust remaining passive allowance (seq 4 & 5); 6th reply must require proactive: true
+    await world.replyToChannel("qqbot:group:group-open-1", "第4条");
+    await world.replyToChannel("qqbot:group:group-open-1", "第5条");
+    await expect(world.replyToChannel("qqbot:group:group-open-1", "第6条超被动上限")).rejects.toThrow(
       /No active 60-minute passive reply window/,
     );
-    const r3 = await world.replyToChannel("qqbot:group:group-open-1", "主动问候", { proactive: true });
-    expect(r3.mode).toBe("proactive");
-    await expect(
-      world.replyToChannel("qqbot:group:group-open-1", "超配额", { proactive: true }),
-    ).rejects.toThrow(/Proactive daily quota/);
 
-    // 4. Webhook route handles op:13 challenge and rejects unsigned op:0 with HTTP 401
-    const challengeRes = await router.app.fetch(
-      new Request("http://localhost/world/qqbot/webhook", {
+    // 4. Persistent proactive quota is enforced across separate world instances (e.g. one-shot CLI sends)
+    //    and HTTP action requires strict literal proactive === true
+    const badProactiveRes = await router.app.fetch(
+      new Request("http://localhost/world/qqbot/actions/message.post", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ op: 13, d: { plain_token: "pt-1", event_ts: "1700000000" } }),
+        body: JSON.stringify({
+          channelId: "qqbot:group:group-open-1",
+          message: "falsy string",
+          proactive: "false",
+        }),
       }),
+    );
+    expect(badProactiveRes.status).toBe(500);
+
+    const r3 = await world.replyToChannel("qqbot:group:group-open-1", "主动问候", { proactive: true });
+    expect(r3.mode).toBe("proactive");
+
+    const secondWorldInstance = createQQBotWorld({
+      config: {
+        dbPath: ":memory:",
+        appId: "1020001",
+        appSecret: "test-secret",
+        transport: "passive",
+        sandbox: false,
+        proactiveDailyLimit: 1,
+      },
+      store,
+      auth,
+      rest,
+      now: () => nowMs,
+    });
+    await expect(
+      secondWorldInstance.replyToChannel("qqbot:group:group-open-1", "跨进程超配额", {
+        proactive: true,
+      }),
+    ).rejects.toThrow(/Proactive daily quota/);
+
+    // 5. Webhook handler enforces strict op:13 domain separation, rejects bad sig with 401, and ACKs { op: 12, d: 0 }
+    const forgedChallenge = await world.handleWebhookRequest(
+      new Headers({ "content-type": "application/json" }),
+      JSON.stringify({ op: 13, d: { plain_token: '{"op":0,"t":"C2C_MESSAGE_CREATE"}', event_ts: "1700000000" } }),
+    );
+    expect(forgedChallenge.status).toBe(400);
+
+    const challengeRes = await world.handleWebhookRequest(
+      new Headers({ "content-type": "application/json" }),
+      JSON.stringify({ op: 13, d: { plain_token: "pt-1", event_ts: "1700000000" } }),
     );
     expect(challengeRes.status).toBe(200);
     const challengeJson = (await challengeRes.json()) as { plain_token: string; signature: string };
     expect(challengeJson.plain_token).toBe("pt-1");
     expect(challengeJson.signature).toMatch(/^[0-9a-f]{128}$/);
 
-    const badSigRes = await router.app.fetch(
-      new Request("http://localhost/world/qqbot/webhook", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-signature-ed25519": "00".repeat(64),
-          "x-signature-timestamp": "1700000005",
-        },
-        body: JSON.stringify({
-          op: 0,
-          t: "C2C_MESSAGE_CREATE",
-          d: { id: "msg-bad", content: "hi", author: { user_openid: "u2" } },
-        }),
+    const badSigRes = await world.handleWebhookRequest(
+      new Headers({
+        "content-type": "application/json",
+        "x-signature-ed25519": "00".repeat(64),
+        "x-signature-timestamp": "1700000005",
+      }),
+      JSON.stringify({
+        op: 0,
+        t: "C2C_MESSAGE_CREATE",
+        d: { id: "msg-bad", content: "hi", author: { user_openid: "u2" } },
       }),
     );
     expect(badSigRes.status).toBe(401);
 
-    // Valid signed webhook op:0 succeeds and persists C2C message
-    const c2cPayload = JSON.stringify({
-      op: 0,
-      t: "C2C_MESSAGE_CREATE",
-      d: { id: "msg-c2c-1", content: "单聊测试", author: { user_openid: "user-open-2" } },
-    });
+    // Valid signed webhook op:0 succeeds with exact { op: 12, d: 0 } ACK and persists C2C message
+    const c2cPayload = Buffer.from(
+      JSON.stringify({
+        op: 0,
+        t: "C2C_MESSAGE_CREATE",
+        d: { id: "msg-c2c-1", content: "单聊测试", author: { user_openid: "user-open-2" } },
+      }),
+      "utf8",
+    );
     const ts = "1700000009";
     const { privateKey } = deriveQQBotEd25519KeyPair("test-secret");
     const validSig = crypto
-      .sign(null, Buffer.from(`${ts}${c2cPayload}`, "utf8"), privateKey)
+      .sign(null, Buffer.concat([Buffer.from(ts, "utf8"), c2cPayload]), privateKey)
       .toString("hex");
-    const goodSigRes = await router.app.fetch(
-      new Request("http://localhost/world/qqbot/webhook", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-signature-ed25519": validSig,
-          "x-signature-timestamp": ts,
-        },
-        body: c2cPayload,
+    const goodSigRes = await world.handleWebhookRequest(
+      new Headers({
+        "content-type": "application/json",
+        "x-signature-ed25519": validSig,
+        "x-signature-timestamp": ts,
       }),
+      c2cPayload,
     );
     expect(goodSigRes.status).toBe(200);
+    expect(await goodSigRes.json()).toEqual({ op: 12, d: 0 });
     expect(store.readRecent("qqbot:c2c:user-open-2", 10)).toHaveLength(1);
 
     handle.dispose();

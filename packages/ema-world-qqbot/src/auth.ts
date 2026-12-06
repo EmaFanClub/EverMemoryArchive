@@ -76,8 +76,10 @@ export class QQBotTokenManager {
     }
   }
 
-  invalidate(): void {
-    this.cached = null;
+  invalidate(expectedToken?: string): void {
+    if (!expectedToken || this.cached?.accessToken === expectedToken) {
+      this.cached = null;
+    }
   }
 
   private async fetchToken(): Promise<QQBotAccessToken> {
@@ -156,12 +158,18 @@ export function deriveQQBotEd25519KeyPair(appSecret: string): {
 
 /**
  * Signs an official QQ Bot Webhook `op: 13` callback URL validation challenge.
+ * Enforces strict format validation on `event_ts` (digits) and `plain_token`
+ * (`[A-Za-z0-9._-]`) so the signed domain is mathematically disjoint from `op: 0`
+ * JSON object payloads (`{...}`).
  */
 export function signQQBotWebhookChallenge(
   appSecret: string,
   eventTs: string,
   plainToken: string,
 ): { plain_token: string; signature: string } {
+  if (!/^\d{1,20}$/.test(eventTs) || !/^[A-Za-z0-9._-]{1,256}$/.test(plainToken)) {
+    throw new Error("[EMA QQBot Webhook] Invalid event_ts or plain_token format.");
+  }
   const { privateKey } = deriveQQBotEd25519KeyPair(appSecret);
   const msg = Buffer.from(`${eventTs}${plainToken}`, "utf8");
   const signature = crypto.sign(null, msg, privateKey).toString("hex");
@@ -170,12 +178,13 @@ export function signQQBotWebhookChallenge(
 
 /**
  * Verifies an inbound QQ Bot Webhook request signature (`X-Signature-Ed25519` + `X-Signature-Timestamp`).
+ * Accepts raw wire `Uint8Array` / `Buffer` bytes so UTF-8 decoding can never alter the signed payload.
  * Fail-closed: returns `false` on missing, malformed, or mismatched signatures.
  */
 export function verifyQQBotWebhookSignature(
   appSecret: string,
   timestamp: string | undefined | null,
-  rawBody: string | Buffer,
+  rawBody: string | Uint8Array,
   signatureHex: string | undefined | null,
 ): boolean {
   if (!appSecret.trim() || !timestamp || !signatureHex) {
@@ -187,7 +196,10 @@ export function verifyQQBotWebhookSignature(
   }
   try {
     const { publicKey } = deriveQQBotEd25519KeyPair(appSecret);
-    const bodyBuf = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(rawBody, "utf8");
+    const bodyBuf =
+      typeof rawBody === "string"
+        ? Buffer.from(rawBody, "utf8")
+        : Buffer.from(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
     const msg = Buffer.concat([Buffer.from(timestamp, "utf8"), bodyBuf]);
     const sigBuf = Buffer.from(trimmedSig, "hex");
     return crypto.verify(null, msg, publicKey, sigBuf);

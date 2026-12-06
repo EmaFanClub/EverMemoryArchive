@@ -24,6 +24,7 @@ export interface StoredReplyWindow {
   channelId: string;
   msgId: string;
   msgSeq: number;
+  maxSeq: number;
   expiresAt: number;
 }
 
@@ -83,9 +84,28 @@ export class SqliteWorldStore {
         channel_id TEXT PRIMARY KEY,
         msg_id     TEXT NOT NULL,
         next_seq   INTEGER NOT NULL,
+        max_seq    INTEGER NOT NULL DEFAULT 5,
+        created_at INTEGER NOT NULL DEFAULT 0,
         expires_at INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS quota_counters (
+        scope     TEXT NOT NULL,
+        quota_day TEXT NOT NULL,
+        used      INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (scope, quota_day)
+      );
     `);
+
+    // Migrate existing reply_windows tables created prior to max_seq / created_at columns.
+    const cols = this.db.prepare(`PRAGMA table_info(reply_windows)`).all() as Array<{ name?: string }>;
+    const colNames = new Set(cols.map((c) => c.name));
+    if (!colNames.has("max_seq")) {
+      this.db.exec(`ALTER TABLE reply_windows ADD COLUMN max_seq INTEGER NOT NULL DEFAULT 5;`);
+    }
+    if (!colNames.has("created_at")) {
+      this.db.exec(`ALTER TABLE reply_windows ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;`);
+    }
   }
 
   upsertChannel(channel: {
@@ -204,28 +224,106 @@ export class SqliteWorldStore {
   }
 
   /**
-   * Records (or replaces) the active passive reply window for a channel
-   * (e.g. official QQ Bot's 60-minute `msg_id` + monotonically increasing `msg_seq`).
+   * Atomically ingests an inbound message along with its channel upsert, cursor advance,
+   * and passive reply window update inside a single `BEGIN IMMEDIATE` transaction.
+   *
+   * - Duplicate `item_id`s return `{ inserted: false, windowUpdated: false }` without
+   *   rewinding cursors or reopening passive reply windows.
+   * - Out-of-order older deliveries (`input.timestamp < existing.created_at`) persist
+   *   to history without rewinding the current newer passive reply window.
+   * - Passive expiry is anchored to the message timestamp (clamped to `nowMs` against
+   *   future clock skew) and enforces `maxReplies` per message.
    */
-  recordReplyWindow(partId: string, msgId: string, ttlMs = 60 * 60 * 1000, now = Date.now()): void {
-    const expiresAt = now + Math.max(1000, ttlMs);
-    this.db
+  ingestInboundMessage(
+    channel: {
+      channelId: string;
+      kind: string;
+      title?: string;
+      meta?: Record<string, unknown>;
+      updatedAt?: number;
+    },
+    input: EmaInput,
+    replyWindow?: { ttlMs: number; maxReplies?: number; nowMs?: number },
+  ): { inserted: boolean; windowUpdated: boolean } {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.upsertChannel({
+        ...channel,
+        updatedAt: channel.updatedAt ?? input.timestamp,
+      });
+      const inserted = this.appendMessage(channel.channelId, input);
+      if (!inserted) {
+        this.db.exec("COMMIT");
+        return { inserted: false, windowUpdated: false };
+      }
+
+      let windowUpdated = false;
+      if (replyWindow) {
+        const nowMs = replyWindow.nowMs ?? Date.now();
+        const anchorMs = Math.min(nowMs, input.timestamp);
+        const expiresAt = anchorMs + Math.max(1000, replyWindow.ttlMs);
+        const maxReplies = Math.max(1, Math.floor(replyWindow.maxReplies ?? 5));
+        windowUpdated = this.recordReplyWindow(
+          channel.channelId,
+          input.id,
+          replyWindow.ttlMs,
+          anchorMs,
+          { maxReplies, eventTimestamp: input.timestamp, expiresAtOverride: expiresAt },
+        );
+        if (windowUpdated) {
+          this.advanceCursor(channel.channelId, input.id, input.timestamp);
+        }
+      } else {
+        this.advanceCursor(channel.channelId, input.id, input.timestamp);
+      }
+
+      this.db.exec("COMMIT");
+      return { inserted: true, windowUpdated };
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // Ignore rollback failure
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Records (or updates) the active passive reply window for a channel.
+   * Never rewinds an existing newer window (`eventTimestamp < existing.created_at`).
+   */
+  recordReplyWindow(
+    partId: string,
+    msgId: string,
+    ttlMs = 60 * 60 * 1000,
+    now = Date.now(),
+    options: { maxReplies?: number; eventTimestamp?: number; expiresAtOverride?: number } = {},
+  ): boolean {
+    const eventTs = options.eventTimestamp ?? now;
+    const expiresAt = options.expiresAtOverride ?? now + Math.max(1000, ttlMs);
+    const maxSeq = Math.max(1, Math.floor(options.maxReplies ?? 5));
+    const info = this.db
       .prepare(
-        `INSERT INTO reply_windows (channel_id, msg_id, next_seq, expires_at)
-         VALUES (?, ?, 1, ?)
+        `INSERT INTO reply_windows (channel_id, msg_id, next_seq, max_seq, created_at, expires_at)
+         VALUES (?, ?, 1, ?, ?, ?)
          ON CONFLICT(channel_id) DO UPDATE SET
            msg_id = excluded.msg_id,
            next_seq = CASE WHEN reply_windows.msg_id = excluded.msg_id THEN reply_windows.next_seq ELSE 1 END,
-           expires_at = excluded.expires_at`,
+           max_seq = excluded.max_seq,
+           created_at = excluded.created_at,
+           expires_at = excluded.expires_at
+         WHERE excluded.created_at >= reply_windows.created_at`,
       )
-      .run(partId, msgId, expiresAt);
+      .run(partId, msgId, maxSeq, eventTs, expiresAt);
+    return Number(info.changes) > 0;
   }
 
   getActiveReplyWindow(partId: string, now = Date.now()): StoredReplyWindow | null {
     const row = this.db
       .prepare(
-        `SELECT channel_id, msg_id, next_seq, expires_at
-         FROM reply_windows WHERE channel_id = ? AND expires_at > ?`,
+        `SELECT channel_id, msg_id, next_seq, max_seq, expires_at
+         FROM reply_windows WHERE channel_id = ? AND expires_at > ? AND next_seq <= max_seq`,
       )
       .get(partId, now) as Record<string, unknown> | undefined;
     if (!row) return null;
@@ -233,21 +331,23 @@ export class SqliteWorldStore {
       channelId: String(row.channel_id),
       msgId: String(row.msg_id),
       msgSeq: Number(row.next_seq),
+      maxSeq: Number(row.max_seq),
       expiresAt: Number(row.expires_at),
     };
   }
 
   /**
-   * Atomically claims the next `msg_seq` from an active passive reply window.
-   * Returns `null` when no unexpired reply window exists.
+   * Atomically claims the next `msg_seq` from an active passive reply window, enforcing
+   * both expiry and per-message reply capacity (`max_seq`).
+   * Returns `null` when no unexpired, unexhausted reply window exists.
    */
   consumeReplyWindow(partId: string, now = Date.now()): StoredReplyWindow | null {
     const row = this.db
       .prepare(
         `UPDATE reply_windows
          SET next_seq = next_seq + 1
-         WHERE channel_id = ? AND expires_at > ?
-         RETURNING channel_id, msg_id, next_seq - 1 AS claimed_seq, expires_at`,
+         WHERE channel_id = ? AND expires_at > ? AND next_seq <= max_seq
+         RETURNING channel_id, msg_id, next_seq - 1 AS claimed_seq, max_seq, expires_at`,
       )
       .get(partId, now) as Record<string, unknown> | undefined;
     if (!row) return null;
@@ -255,8 +355,41 @@ export class SqliteWorldStore {
       channelId: String(row.channel_id),
       msgId: String(row.msg_id),
       msgSeq: Number(row.claimed_seq),
+      maxSeq: Number(row.max_seq),
       expiresAt: Number(row.expires_at),
     };
+  }
+
+  /**
+   * Atomically reserves 1 unit of a persistent daily quota counter (e.g. proactive QQ Bot sends),
+   * shared across hosted plugin and one-shot CLI invocations.
+   */
+  reserveDailyQuota(scope: string, quotaDay: string, limit: number): boolean {
+    if (limit <= 0) return false;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO quota_counters (scope, quota_day, used) VALUES (?, ?, 0)`,
+        )
+        .run(scope, quotaDay);
+      const info = this.db
+        .prepare(
+          `UPDATE quota_counters
+           SET used = used + 1
+           WHERE scope = ? AND quota_day = ? AND used < ?`,
+        )
+        .run(scope, quotaDay, limit);
+      this.db.exec("COMMIT");
+      return Number(info.changes) > 0;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // Ignore rollback failure
+      }
+      throw err;
+    }
   }
 
   close(): void {

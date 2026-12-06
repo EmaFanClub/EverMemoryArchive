@@ -329,7 +329,12 @@ export async function runQQBotCli(
                 "--approve",
                 "deny-all",
               ],
-              { encoding: "utf8", env: process.env, maxBuffer: 4 * 1024 * 1024 },
+              {
+                encoding: "utf8",
+                env: process.env,
+                maxBuffer: 4 * 1024 * 1024,
+                timeout: 120_000,
+              },
             );
             const reply = stdout.trim();
             if (reply) {
@@ -357,6 +362,20 @@ export async function runQQBotCli(
       webhookServer = http.createServer(async (req, res) => {
         try {
           const reqUrl = new URL(req.url || "/", `http://${webhookHost}:${webhookPort}`);
+          // Strictly expose ONLY the Ed25519-verified webhook callback endpoint;
+          // never fall back to unauthenticated history/send routes on this listener.
+          if (reqUrl.pathname !== "/world/qqbot/webhook") {
+            res.statusCode = 404;
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify({ error: "Not found" }));
+            return;
+          }
+          if (req.method !== "POST") {
+            res.statusCode = 405;
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify({ error: "Method not allowed" }));
+            return;
+          }
           const chunks: Buffer[] = [];
           let totalBytes = 0;
           for await (const chunk of req) {
@@ -369,23 +388,13 @@ export async function runQQBotCli(
             }
             chunks.push(buf);
           }
-          const rawBody = Buffer.concat(chunks).toString("utf8");
+          const rawBytes = Buffer.concat(chunks);
           const headers = new Headers();
           for (const [k, v] of Object.entries(req.headers)) {
             if (typeof v === "string") headers.set(k, v);
             else if (Array.isArray(v)) headers.set(k, v.join(", "));
           }
-          const method = req.method || "GET";
-          const response =
-            reqUrl.pathname.endsWith("/webhook") && method === "POST"
-              ? await world.handleWebhookRequest(headers, rawBody)
-              : await router.app.fetch(
-                  new Request(reqUrl.toString(), {
-                    method,
-                    headers,
-                    body: method === "GET" || method === "HEAD" ? undefined : rawBody || undefined,
-                  }),
-                );
+          const response = await world.handleWebhookRequest(headers, rawBytes);
           res.statusCode = response.status;
           response.headers.forEach((v, k) => res.setHeader(k, v));
           res.end(Buffer.from(await response.arrayBuffer()));

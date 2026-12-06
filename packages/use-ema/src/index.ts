@@ -93,6 +93,7 @@ export class UseEmaPlugin {
     const dataRoot = this.paths.root;
     const emaConfig = ensureEmaGlobalConfig({ dataRoot });
 
+    const RESERVED_WORLD_IDS = new Set(["web", "bilibili", "channel", "routes"]);
     const worldsById = new Map<string, RegisteredWorldPluginEntry>();
     for (const entry of contributions.worlds ?? []) {
       const data = entry.data as unknown as EmaWorldContribution;
@@ -103,6 +104,16 @@ export class UseEmaPlugin {
         safeWorldId = assertSafeId(data.worldId, "worldId");
       } catch {
         continue;
+      }
+      if (RESERVED_WORLD_IDS.has(safeWorldId)) {
+        throw new Error(
+          `[use-ema] Contributed worldId '${safeWorldId}' collides with a reserved built-in world ID.`,
+        );
+      }
+      if (worldsById.has(safeWorldId)) {
+        throw new Error(
+          `[use-ema] Duplicate world contribution for worldId '${safeWorldId}'.`,
+        );
       }
       worldsById.set(safeWorldId, {
         contributionId: entry.id,
@@ -136,33 +147,49 @@ export class UseEmaPlugin {
       },
     };
 
+    const closeStoresReverse = (stores: SqliteWorldStore[]) => {
+      for (let i = stores.length - 1; i >= 0; i--) {
+        try {
+          stores[i].close();
+        } catch {
+          // Ignore already-closed store so every remaining store is still closed.
+        }
+      }
+    };
+
     const extraWorlds: Array<{ worldId: string; world: EmaWorld }> = [];
     const worldStores: SqliteWorldStore[] = [];
-    for (const [worldId, entry] of worldsById.entries()) {
-      const dbPath = path.join(emaConfig.world.dataDir, `${worldId}-world.sqlite`);
-      const store = SqliteWorldStore.open(dbPath, worldId);
-      try {
+    let hub: SharedWorldHub;
+    try {
+      for (const [worldId, entry] of worldsById.entries()) {
+        const configuredSection = (emaConfig.world as Record<string, unknown>)[worldId] as
+          | { dbPath?: string }
+          | undefined;
+        const dbPath =
+          configuredSection && typeof configuredSection.dbPath === "string" && configuredSection.dbPath.trim()
+            ? configuredSection.dbPath.trim()
+            : path.join(emaConfig.world.dataDir, `${worldId}-world.sqlite`);
+        const store = SqliteWorldStore.open(dbPath, worldId);
+        worldStores.push(store);
         const world = entry.create({ config: emaConfig, store, dbPath });
         extraWorlds.push({ worldId, world });
-        worldStores.push(store);
-      } catch {
-        store.close();
       }
+
+      hub = createWorldHubInstance({
+        configPath: emaConfig.configPath,
+        extraWorlds,
+      });
+    } catch (err) {
+      closeStoresReverse(worldStores);
+      throw err;
     }
 
-    const hub = createWorldHubInstance({
-      configPath: emaConfig.configPath,
-      extraWorlds,
-    });
     this.worldHub = hub;
     effect(() => {
-      hub.dispose();
-      for (const store of worldStores) {
-        try {
-          store.close();
-        } catch {
-          // Ignore already-closed store
-        }
+      try {
+        hub.dispose();
+      } finally {
+        closeStoresReverse(worldStores);
       }
     });
 

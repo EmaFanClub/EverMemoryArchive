@@ -135,14 +135,35 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
 
   fs.mkdirSync(world.dataDir, { recursive: true });
 
+  const RESERVED_WORLD_IDS = new Set(["web", "bilibili", "channel", "routes"]);
+  const seenExtraIds = new Set<string>();
+  for (const extra of options.extraWorlds ?? []) {
+    if (RESERVED_WORLD_IDS.has(extra.worldId)) {
+      throw new Error(
+        `[EMA World Panic] Contributed worldId '${extra.worldId}' collides with a reserved built-in world ID.`,
+      );
+    }
+    if (seenExtraIds.has(extra.worldId)) {
+      throw new Error(
+        `[EMA World Panic] Duplicate contributed worldId '${extra.worldId}'.`,
+      );
+    }
+    seenExtraIds.add(extra.worldId);
+  }
+
   const router = new SimpleEmaRouter();
   const worldsMap = new Map<string, unknown>();
   const registry: EmaWorldRegistry = {
     register: (name, w) => {
+      if (worldsMap.has(name)) {
+        throw new Error(`[EMA World Panic] World '${name}' is already registered.`);
+      }
       worldsMap.set(name, w);
       return {
         dispose: () => {
-          worldsMap.delete(name);
+          if (worldsMap.get(name) === w) {
+            worldsMap.delete(name);
+          }
         },
       };
     },
@@ -176,15 +197,29 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
     heartbeatIntervalMs: 0,
   });
 
-  const handles: Disposable[] = [
-    channelWorld.start(ctx),
-    bilibiliWorld.start(ctx),
-    webWorld.start(ctx),
-  ];
+  const disposeHandlesReverse = (list: Disposable[]) => {
+    for (let i = list.length - 1; i >= 0; i--) {
+      try {
+        list[i].dispose();
+      } catch {
+        // Continue unwinding remaining handles so one failure never strands others.
+      }
+    }
+  };
 
-  for (const extra of options.extraWorlds ?? []) {
-    handles.push(registry.register(extra.worldId, extra.world));
-    handles.push(extra.world.start(ctx));
+  const handles: Disposable[] = [];
+  try {
+    handles.push(channelWorld.start(ctx));
+    handles.push(bilibiliWorld.start(ctx));
+    handles.push(webWorld.start(ctx));
+
+    for (const extra of options.extraWorlds ?? []) {
+      handles.push(registry.register(extra.worldId, extra.world));
+      handles.push(extra.world.start(ctx));
+    }
+  } catch (err) {
+    disposeHandlesReverse(handles);
+    throw err;
   }
 
   const listFormattedRoutes = () => {
@@ -248,9 +283,7 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
         this.httpServer.close();
         this.httpServer = null;
       }
-      for (const h of handles) {
-        h.dispose();
-      }
+      disposeHandlesReverse(handles);
     },
   };
 

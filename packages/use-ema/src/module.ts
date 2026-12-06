@@ -25,6 +25,7 @@ import {
   getPersonalityPreset,
   getOrCreateSharedWorldHub,
   ensureEmaGlobalConfig,
+  updateEmaWorldSection,
   PenguinServerLLMClient,
   type EmaAgentConfig,
   type EmaGlobalConfig,
@@ -2363,16 +2364,21 @@ export async function handleWorkbenchRequest(
       ? [...rawToml.world.installed_by_persona[safeId]]
       : [];
 
+    const hasInlineSecret = Boolean(rawToml.world?.qqbot?.app_secret);
+
     if (body.action === "uninstall" && body.connector) {
-      rawToml.world.installed_by_persona[safeId] = currentInstalled.filter(
-        (c) => c !== body.connector,
+      const remaining = currentInstalled.filter((c) => c !== body.connector);
+      updateEmaWorldSection(
+        globalCfg.configPath,
+        "installed_by_persona",
+        (prev) => ({ ...prev, [safeId]: remaining }),
+        { chmod0600: hasInlineSecret },
       );
-      fs.writeFileSync(globalCfg.configPath, stringifyToml(rawToml), "utf-8");
       return {
         status: 200,
         body: {
           success: true,
-          installed: rawToml.world.installed_by_persona[safeId],
+          installed: remaining,
           message: "已移除该外部世界",
         },
       };
@@ -2381,10 +2387,14 @@ export async function handleWorkbenchRequest(
     if (body.connector && !currentInstalled.includes(body.connector)) {
       currentInstalled.push(body.connector);
     }
-    rawToml.world.installed_by_persona[safeId] = currentInstalled;
+    updateEmaWorldSection(
+      globalCfg.configPath,
+      "installed_by_persona",
+      (prev) => ({ ...prev, [safeId]: currentInstalled }),
+      { chmod0600: hasInlineSecret },
+    );
 
     if (body.action === "install") {
-      fs.writeFileSync(globalCfg.configPath, stringifyToml(rawToml), "utf-8");
       return {
         status: 200,
         body: {
@@ -2402,35 +2412,54 @@ export async function handleWorkbenchRequest(
       const rawTransport = String(body.config.transport || "websocket").trim();
       const transport =
         rawTransport === "webhook" || rawTransport === "passive" ? rawTransport : "websocket";
-      const nextQQBot: Record<string, unknown> = {
-        ...(rawToml.world.qqbot || {}),
-        db_path: rawToml.world.qqbot?.db_path || path.join(worldsDir, "qqbot-world.sqlite"),
-        app_id: appId,
-        transport,
-        sandbox: Boolean(body.config.sandbox),
-      };
-      if (rawSecret) {
-        nextQQBot.app_secret = rawSecret;
-      }
-      if (typeof body.config.defaultPersona === "string" && body.config.defaultPersona.trim()) {
-        nextQQBot.default_persona = body.config.defaultPersona.trim();
-      }
-      rawToml.world.qqbot = nextQQBot;
+      const updatedQQBot = updateEmaWorldSection(
+        globalCfg.configPath,
+        "qqbot",
+        (prev) => {
+          const nextQQBot: Record<string, unknown> = {
+            ...prev,
+            db_path: prev.db_path || path.join(worldsDir, "qqbot-world.sqlite"),
+            app_id: appId,
+            transport,
+            sandbox: Boolean(body.config.sandbox),
+          };
+          if (rawSecret) {
+            nextQQBot.app_secret = rawSecret;
+            delete nextQQBot.app_secret_file;
+          }
+          if (typeof body.config.defaultPersona === "string" && body.config.defaultPersona.trim()) {
+            nextQQBot.default_persona = body.config.defaultPersona.trim();
+          }
+          return nextQQBot;
+        },
+        { chmod0600: Boolean(rawSecret || rawToml.world?.qqbot?.app_secret) },
+      );
+      rawToml.world.qqbot = updatedQQBot;
     } else if (body.connector === "bilibili" && body.config) {
-      rawToml.world.bilibili = {
-        ...(rawToml.world.bilibili || {}),
-        db_path: rawToml.world.bilibili?.db_path || path.join(worldsDir, "bilibili-world.sqlite"),
-        rooms: splitList(body.config.rooms),
-        video_targets: splitList(body.config.videoTargets),
-        dm_targets: splitList(body.config.dmTargets),
-      };
+      updateEmaWorldSection(
+        globalCfg.configPath,
+        "bilibili",
+        (prev) => ({
+          ...prev,
+          db_path: prev.db_path || path.join(worldsDir, "bilibili-world.sqlite"),
+          rooms: splitList(body.config.rooms),
+          video_targets: splitList(body.config.videoTargets),
+          dm_targets: splitList(body.config.dmTargets),
+        }),
+        { chmod0600: Boolean(rawToml.world?.qqbot?.app_secret) },
+      );
     } else if (body.connector === "web" && body.config) {
       const chId = String(body.config.channelId || "web:chatroom:default").trim();
-      rawToml.world.web = {
-        ...(rawToml.world.web || {}),
-        db_path: rawToml.world.web?.db_path || path.join(worldsDir, "web-world.sqlite"),
-        initial_sessions: splitList(body.config.initialSessions || ["default"]),
-      };
+      updateEmaWorldSection(
+        globalCfg.configPath,
+        "web",
+        (prev) => ({
+          ...prev,
+          db_path: prev.db_path || path.join(worldsDir, "web-world.sqlite"),
+          initial_sessions: splitList(body.config.initialSessions || ["default"]),
+        }),
+        { chmod0600: Boolean(rawToml.world?.qqbot?.app_secret) },
+      );
       const agentStateDir = getAgentStateDir(safeId, globalCfg);
       fs.mkdirSync(agentStateDir, { recursive: true });
       const agentCfgPath = path.join(agentStateDir, "config.toml");
@@ -2446,14 +2475,17 @@ export async function handleWorkbenchRequest(
       agentCfg.world.web = { channel_id: chId };
       fs.writeFileSync(agentCfgPath, stringifyToml(agentCfg), "utf-8");
     } else if (body.connector === "channel" && body.config) {
-      rawToml.world.channel = {
-        ...(rawToml.world.channel || {}),
-        db_path: rawToml.world.channel?.db_path || path.join(worldsDir, "channel-world.sqlite"),
-        channels: splitList(body.config.channels),
-      };
+      updateEmaWorldSection(
+        globalCfg.configPath,
+        "channel",
+        (prev) => ({
+          ...prev,
+          db_path: prev.db_path || path.join(worldsDir, "channel-world.sqlite"),
+          channels: splitList(body.config.channels),
+        }),
+        { chmod0600: Boolean(rawToml.world?.qqbot?.app_secret) },
+      );
     }
-
-    fs.writeFileSync(globalCfg.configPath, stringifyToml(rawToml), "utf-8");
 
     const configUpdated = Boolean(body.config && body.connector);
     let probeMessage = configUpdated

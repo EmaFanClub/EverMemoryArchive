@@ -91,8 +91,10 @@ export interface EmaRouteContext {
   readonly params: Record<string, string>;
   readonly query: URLSearchParams;
   readonly body?: unknown;
-  /** Exact raw UTF-8 request body preserved for webhook signature verification. */
+  /** Raw UTF-8 request body string (preserved before JSON parsing). */
   readonly rawBody?: string;
+  /** Exact raw request body bytes (preserved untouched for cryptographic webhook verification). */
+  readonly rawBodyBytes?: Uint8Array;
   readonly method?: string;
   readonly headers?: Headers;
   readonly req?: Request;

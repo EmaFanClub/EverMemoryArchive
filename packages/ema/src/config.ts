@@ -8,6 +8,7 @@
  * 2. Fail fast (panic) on missing or malformed configuration instead of silent fallbacks.
  */
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -75,11 +76,26 @@ export function updateEmaWorldSection(
   rawToml.world[worldKey] = next;
   const serialized = stringifyToml(rawToml);
   if (options.chmod0600 && process.platform !== "win32") {
-    fs.writeFileSync(resolvedPath, serialized, { encoding: "utf8", mode: 0o600 });
+    // Atomically write into a freshly created 0600 temp file before renaming over config.toml
+    // so an inline secret is never readable by other local users even momentarily.
+    const dir = path.dirname(resolvedPath);
+    const tmpPath = path.join(dir, `.config.toml.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`);
     try {
-      fs.chmodSync(resolvedPath, 0o600);
-    } catch {
-      // Ignore chmod failure on restricted filesystems
+      const fd = fs.openSync(tmpPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
+      try {
+        fs.writeFileSync(fd, serialized, "utf8");
+      } finally {
+        fs.closeSync(fd);
+      }
+      fs.chmodSync(tmpPath, 0o600);
+      fs.renameSync(tmpPath, resolvedPath);
+    } catch (err) {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // Ignore cleanup failure
+      }
+      throw err;
     }
   } else {
     fs.writeFileSync(resolvedPath, serialized, "utf8");

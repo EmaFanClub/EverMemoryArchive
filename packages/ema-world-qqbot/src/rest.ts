@@ -171,7 +171,7 @@ export class QQBotRestClient {
 
       if (res.status === 401 && !retriedAuth) {
         res.body?.cancel().catch(() => {});
-        this.auth.invalidate();
+        this.auth.invalidate(accessToken);
         return await this.requestJson<T>(method, routePath, body, true);
       }
 
