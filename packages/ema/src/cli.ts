@@ -29,7 +29,11 @@ import {
 import { EmaMemoryCompactor, loadOrCreateCognitiveState } from "./compaction/index.js";
 import { EmaDreamEngine, startParallelRouteSessionConsolidator } from "./dreaming/index.js";
 import { loadEmaGlobalConfig, loadEmaAgentConfig, assertSandboxBinaryAllowed } from "./config.js";
-import { ensureSharedWorldServer, resolveWorldHubConnection } from "./world-server.js";
+import {
+  ensureSharedWorldServer,
+  resolveEffectiveWorldConfigPath,
+  resolveWorldHubConnection,
+} from "./world-server.js";
 import {
   getEmaSandboxStatus,
   buildLinuxBwrapWhitelistArgs,
@@ -232,7 +236,8 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
     }
 
     if (sub === "serve") {
-      const hub = await ensureSharedWorldServer({ configPath });
+      const effectiveConfigPath = resolveEffectiveWorldConfigPath({ configPath });
+      const hub = await ensureSharedWorldServer({ configPath: effectiveConfigPath });
       console.log(`=== EMA Shared World HTTP Server (Standalone) ===`);
       console.log(`Listening:  ${hub.url}`);
       console.log(`World Data: ${hub.worldDataDir}`);
@@ -261,14 +266,29 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
 
     const requestWorldOverHttp = async (routePath: string, init: RequestInit = {}): Promise<any> => {
       const normalizedPath = routePath.startsWith("/") ? routePath : `/${routePath}`;
-      const url = `${conn.url}${normalizedPath}`;
+      const base = new URL(`${conn.url}/`);
+      const target = new URL(normalizedPath.replace(/^\/+/, ""), base);
+      const expectedWorldPrefix = `${base.pathname}world`;
+      if (
+        target.origin !== base.origin ||
+        (target.pathname !== expectedWorldPrefix &&
+          !target.pathname.startsWith(`${expectedWorldPrefix}/`))
+      ) {
+        throw new Error(
+          `[EMA World Route Panic] Refusing route outside /world/ boundary: ${routePath}`,
+        );
+      }
       const headers = new Headers(init.headers);
       if (conn.token && !headers.has("Authorization")) {
         headers.set("Authorization", `Bearer ${conn.token}`);
       }
       let res: Response;
       try {
-        res = await fetch(url, { ...init, headers });
+        res = await fetch(target.toString(), {
+          ...init,
+          headers,
+          redirect: conn.token ? "error" : init.redirect,
+        });
       } catch (err: any) {
         throw new Error(
           `[EMA World Panic] Failed to connect to Shared World Hub (${conn.mode}) at ${conn.url}: ${err?.message || err}. Start PenguinHarness with @penguinharness/use-ema or run 'ema world serve'.`,

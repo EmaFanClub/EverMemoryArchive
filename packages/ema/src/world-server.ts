@@ -101,7 +101,7 @@ export interface ResolveWorldHubConnectionOptions extends DiscoverHostedWorldHub
 
 const GLOBAL_HUBS_KEY = "__EMA_SHARED_WORLD_HUBS_V2__";
 const GLOBAL_HUB_LOCKS_KEY = "__EMA_SHARED_WORLD_HUB_LOCKS_V2__";
-const DISPOSED_HUBS = new WeakSet<SharedWorldHub>();
+const GLOBAL_DISPOSED_HUBS_KEY = "__EMA_SHARED_WORLD_DISPOSED_HUBS_V2__";
 
 function getGlobalHubMap(): Map<string, SharedWorldHub> {
   const g = globalThis as Record<string, unknown>;
@@ -121,6 +121,16 @@ function getGlobalHubLockMap(): Map<string, Promise<SharedWorldHub>> {
     g[GLOBAL_HUB_LOCKS_KEY] = map;
   }
   return map;
+}
+
+function getGlobalDisposedHubSet(): WeakSet<SharedWorldHub> {
+  const g = globalThis as Record<string, unknown>;
+  let set = g[GLOBAL_DISPOSED_HUBS_KEY] as WeakSet<SharedWorldHub> | undefined;
+  if (!set) {
+    set = new WeakSet<SharedWorldHub>();
+    g[GLOBAL_DISPOSED_HUBS_KEY] = set;
+  }
+  return set;
 }
 
 export function createWorldHubInstance(options: SharedWorldHubOptions = {}): SharedWorldHub {
@@ -241,7 +251,7 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
     url: world.url,
     listFormattedRoutes,
     dispose() {
-      DISPOSED_HUBS.add(hub);
+      getGlobalDisposedHubSet().add(hub);
       const key = path.resolve(cfg.configPath);
       const hubs = getGlobalHubMap();
       if (hubs.get(key) === hub) {
@@ -279,10 +289,10 @@ export function getOrCreateSharedWorldHub(options: SharedWorldHubOptions = {}): 
   return hub;
 }
 
-function resolveEffectiveConfigPath(options: {
+export function resolveEffectiveWorldConfigPath(options: {
   configPath?: string;
   dataRoot?: string;
-}): string | undefined {
+} = {}): string | undefined {
   if (options.configPath) {
     return path.resolve(options.configPath);
   }
@@ -293,14 +303,11 @@ function resolveEffectiveConfigPath(options: {
   return undefined;
 }
 
-function isLoopbackUrl(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    const host = parsed.hostname.toLowerCase();
-    return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
-  } catch {
-    return false;
-  }
+function normalizeLoopbackHost(rawHost: string | undefined): string {
+  const host = (rawHost || "").trim().toLowerCase();
+  if (host === "localhost" || host === "127.0.0.1") return host;
+  if (host === "::1" || host === "[::1]") return "[::1]";
+  return "127.0.0.1";
 }
 
 function inferPenguinDataRoot(options: DiscoverHostedWorldHubOptions): string | null {
@@ -310,8 +317,10 @@ function inferPenguinDataRoot(options: DiscoverHostedWorldHubOptions): string | 
   if (options.configPath) {
     const resolved = path.resolve(options.configPath);
     const parentDir = path.dirname(resolved);
-    // Only associate an explicit --config with a Penguin dataRoot when it lives under <dataRoot>/ema/config.toml.
-    return path.basename(parentDir) === "ema" ? path.dirname(parentDir) : null;
+    // Only associate an explicit --config with a Penguin dataRoot when it is the canonical <dataRoot>/ema/config.toml.
+    return path.basename(resolved) === "config.toml" && path.basename(parentDir) === "ema"
+      ? path.dirname(parentDir)
+      : null;
   }
   if (process.env.PENGUIN_HOME) {
     return path.resolve(process.env.PENGUIN_HOME);
@@ -325,8 +334,9 @@ function inferPenguinDataRoot(options: DiscoverHostedWorldHubOptions): string | 
  * `/api/plugins/@penguinharness/use-ema/world/routes`.
  *
  * Security & fail-closed contracts:
- * - Local disk `<dataRoot>/api-token` is ONLY read for verified local/loopback targets,
- *   never sent to a remote `penguinApiUrl` / `PENGUIN_API_URL`.
+ * - Local disk `<dataRoot>/api-token` is ONLY read when the endpoint itself came from
+ *   that data root's `server.lock` (normalized to loopback); explicit URL overrides
+ *   require explicit credentials (`penguinApiToken` / `PENGUIN_API_TOKEN`).
  * - HTTP 401/403 from the Penguin host throws immediately instead of silently falling back
  *   to another standalone endpoint.
  */
@@ -341,6 +351,7 @@ export async function discoverHostedWorldHub(
     ""
   ).trim();
   let baseUrl = explicitApiUrl;
+  let fromLocalLock = false;
   let token = (
     options.penguinApiToken ||
     (explicitTarget ? "" : process.env.PENGUIN_API_TOKEN) ||
@@ -356,10 +367,9 @@ export async function discoverHostedWorldHub(
           host?: string;
         };
         if (typeof lock?.port === "number" && lock.port > 0) {
-          const rawHost = typeof lock.host === "string" ? lock.host.trim() : "";
-          const candidateUrl = rawHost ? `http://${rawHost}:${lock.port}` : "";
-          const host = candidateUrl && isLoopbackUrl(candidateUrl) ? rawHost : "127.0.0.1";
+          const host = normalizeLoopbackHost(lock.host);
           baseUrl = `http://${host}:${lock.port}`;
+          fromLocalLock = true;
         }
       } catch {
         // Ignore malformed server.lock
@@ -371,8 +381,8 @@ export async function discoverHostedWorldHub(
     return null;
   }
 
-  // Only read the local Penguin admin token from disk when targeting a verified loopback URL.
-  if (!token && dataRoot && isLoopbackUrl(baseUrl)) {
+  // Only read the local Penguin admin token from disk for the endpoint selected from that data root's server.lock.
+  if (!token && fromLocalLock && dataRoot) {
     const tokenPath = path.join(dataRoot, "api-token");
     if (fs.existsSync(tokenPath)) {
       try {
@@ -388,7 +398,7 @@ export async function discoverHostedWorldHub(
   const probeUrl = `${pluginBaseUrl}/world/routes`;
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? 1500;
-  const effectiveConfigPath = resolveEffectiveConfigPath(options);
+  const effectiveConfigPath = resolveEffectiveWorldConfigPath(options);
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -401,14 +411,17 @@ export async function discoverHostedWorldHub(
     res = await fetchImpl(probeUrl, {
       method: "GET",
       headers,
+      redirect: "error",
       signal: controller.signal,
     });
     if (res.status === 401 || res.status === 403) {
+      res.body?.cancel().catch(() => {});
       throw new Error(
         `[EMA World Auth Panic] Penguin host at ${normalizedOrigin} rejected credentials (HTTP ${res.status}). Check api-token or PENGUIN_API_TOKEN.`,
       );
     }
     if (!res.ok) {
+      res.body?.cancel().catch(() => {});
       return null;
     }
     const data = (await res.json()) as { routes?: unknown };
@@ -441,7 +454,7 @@ export async function discoverHostedWorldHub(
 export async function resolveWorldHubConnection(
   options: ResolveWorldHubConnectionOptions = {},
 ): Promise<DiscoveredWorldHub> {
-  const effectiveConfigPath = resolveEffectiveConfigPath(options);
+  const effectiveConfigPath = resolveEffectiveWorldConfigPath(options);
 
   if (options.explicitUrl && options.explicitUrl.trim()) {
     return {
@@ -451,10 +464,7 @@ export async function resolveWorldHubConnection(
     };
   }
 
-  const hosted = await discoverHostedWorldHub({
-    ...options,
-    configPath: effectiveConfigPath,
-  });
+  const hosted = await discoverHostedWorldHub(options);
   if (hosted) {
     return hosted;
   }
@@ -540,9 +550,10 @@ export async function ensureSharedWorldServer(
         }
       });
 
+      const disposedHubs = getGlobalDisposedHubSet();
       try {
         await new Promise<void>((resolve, reject) => {
-          if (DISPOSED_HUBS.has(hub!)) {
+          if (disposedHubs.has(hub!)) {
             reject(new Error("[EMA World Server Panic] SharedWorldHub was disposed before bind."));
             return;
           }
@@ -554,7 +565,7 @@ export async function ensureSharedWorldServer(
             );
           });
           server.listen(hub!.port, hub!.host, () => {
-            if (DISPOSED_HUBS.has(hub!)) {
+            if (disposedHubs.has(hub!)) {
               server.close(() => {
                 reject(
                   new Error(
@@ -569,7 +580,7 @@ export async function ensureSharedWorldServer(
           });
         });
       } catch (err) {
-        if (createdHere && !DISPOSED_HUBS.has(hub)) {
+        if (createdHere && !disposedHubs.has(hub)) {
           hub.dispose();
         }
         throw err;

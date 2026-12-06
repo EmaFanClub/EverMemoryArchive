@@ -109,15 +109,50 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
     expect(resolved.configPath).toBe(path.resolve(cfg.configPath));
   });
 
-  it("never sends local disk api-token to a remote penguinApiUrl", async () => {
-    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-remote-token-"));
+  it("never sends local disk api-token to any explicit penguinApiUrl override (remote or loopback tunnel)", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-override-token-"));
     disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
     fs.writeFileSync(path.join(tmpRoot, "api-token"), "local-admin-secret", "utf8");
 
-    let seenAuth: string | undefined;
-    const mockFetch: typeof fetch = async (_url, init) => {
-      const h = new Headers(init?.headers);
-      seenAuth = h.get("authorization") ?? undefined;
+    for (const overrideUrl of ["https://remote.example.com", "http://127.0.0.1:9999"]) {
+      let seenAuth: string | undefined;
+      const mockFetch: typeof fetch = async (_url, init) => {
+        const h = new Headers(init?.headers);
+        seenAuth = h.get("authorization") ?? undefined;
+        return new Response(JSON.stringify({ routes: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      };
+
+      const discovered = await discoverHostedWorldHub({
+        dataRoot: tmpRoot,
+        penguinApiUrl: overrideUrl,
+        fetchImpl: mockFetch,
+      });
+      expect(discovered?.mode).toBe("plugin-host");
+      expect(discovered?.token).toBeUndefined();
+      expect(seenAuth).toBeUndefined();
+    }
+  });
+
+  it("brackets IPv6 ::1 host from server.lock and refuses non-canonical config filenames for hosted discovery", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-ipv6-lock-"));
+    disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+    const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
+    const altConfig = path.join(path.dirname(cfg.configPath), "alt.toml");
+    fs.copyFileSync(cfg.configPath, altConfig);
+
+    fs.writeFileSync(
+      path.join(tmpRoot, "server.lock"),
+      JSON.stringify({ host: "::1", port: 7364 }),
+      "utf8",
+    );
+    fs.writeFileSync(path.join(tmpRoot, "api-token"), "local-secret", "utf8");
+
+    let probedUrl = "";
+    const mockFetch: typeof fetch = async (url) => {
+      probedUrl = String(url);
       return new Response(JSON.stringify({ routes: [] }), {
         status: 200,
         headers: { "content-type": "application/json" },
@@ -125,13 +160,18 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
     };
 
     const discovered = await discoverHostedWorldHub({
-      dataRoot: tmpRoot,
-      penguinApiUrl: "https://remote.example.com",
+      configPath: cfg.configPath,
       fetchImpl: mockFetch,
     });
-    expect(discovered?.mode).toBe("plugin-host");
-    expect(discovered?.token).toBeUndefined();
-    expect(seenAuth).toBeUndefined();
+    expect(probedUrl).toBe(`http://[::1]:7364${USE_EMA_WORLD_ROUTE_PREFIX}/world/routes`);
+    expect(discovered?.token).toBe("local-secret");
+
+    // Non-canonical alt.toml inside <dataRoot>/ema/ must NOT discover the canonical hosted plugin
+    const altDiscovered = await discoverHostedWorldHub({
+      configPath: altConfig,
+      fetchImpl: mockFetch,
+    });
+    expect(altDiscovered).toBeNull();
   });
 
   it("throws fail-closed on HTTP 401/403 instead of silently falling back to standalone", async () => {
