@@ -1,5 +1,5 @@
 {
- "hash": "e92ca94084794af4c1a8e05f1a872fdad143237e7acc8fee2e76c65beae56194",
+ "hash": "b4c4bdc15bf01a8713de006ec4680f916103cbfdff136045062ff2dd36b5813e",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -251,7 +251,10 @@
   },
   "@penguinharness/use-ema#EmaWorldCompanionDispatchResult": {
    "personaId": "string",
-   "replyText": "string"
+   "replyText": "string",
+   "handledByAgent?": "boolean",
+   "sessionId?": "string",
+   "toolCallsCount?": "number"
   },
   "@penguinharness/use-ema#EmaWorldConfigField": {
    "key": "string",

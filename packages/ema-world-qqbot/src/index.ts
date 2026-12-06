@@ -73,7 +73,13 @@ export class EmaWorldQQBotPlugin {
       messageId?: string;
       timestamp?: number;
       preferredPersonaId?: string;
-    }) => Promise<{ personaId: string; replyText: string } | null>;
+    }) => Promise<{
+      personaId: string;
+      replyText: string;
+      handledByAgent?: boolean;
+      sessionId?: string;
+      toolCallsCount?: number;
+    } | null>;
   }): EmaWorld => {
     const qqbotCfg = deps.config.world.qqbot ?? {
       dbPath: deps.dbPath,
@@ -104,7 +110,7 @@ export class EmaWorldQQBotPlugin {
             if (!res) {
               throw new Error("尚未绑定回复伴侣：请在 Studio 外部世界卡片中选择一位绑定伴侣。");
             }
-            if (res.replyText?.trim()) {
+            if (!res.handledByAgent && res.replyText?.trim()) {
               await world.replyToChannel(input.partId, res.replyText.trim(), {
                 replyToMsgId: input.id,
               });

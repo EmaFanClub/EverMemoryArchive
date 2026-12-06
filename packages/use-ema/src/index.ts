@@ -26,7 +26,11 @@ import {
   type EmaWorld,
   type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
-import { assertSafeId, listPersonas, sendPersonaChatMessage } from "./module.js";
+import {
+  assertSafeId,
+  dispatchWorldInputToAgentSession,
+  listPersonas,
+} from "./module.js";
 import {
   EmaPersonaRegistry,
   type BuiltinPersonaEntry,
@@ -228,19 +232,22 @@ export class UseEmaPlugin {
             content: req.content,
             timestamp: req.timestamp ?? Date.now(),
           };
-          const res = await sendPersonaChatMessage(
+          const res = await dispatchWorldInputToAgentSession(
             targetPersonaId,
-            req.content,
-            undefined,
+            [worldInput],
             latestCfg.personasDir,
             {
               runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: this.worldHub },
               globalCfg: latestCfg,
-              worldInput,
             },
           );
-          const replyText = res.reply.text?.trim() || "";
-          return replyText ? { personaId: targetPersonaId, replyText } : null;
+          return {
+            personaId: res.personaId,
+            replyText: res.replyText,
+            handledByAgent: res.handledByAgent,
+            sessionId: res.sessionId,
+            toolCallsCount: res.toolCallsCount,
+          };
         });
       companionChains.set(targetPersonaId, task);
       return await task;

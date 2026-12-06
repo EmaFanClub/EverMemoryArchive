@@ -142,6 +142,22 @@ async function* parseSseStream(
   }
 }
 
+export interface PersistentSessionOptions extends LlmCallOptions {
+  /** Reuse an existing Penguin session ID if available; creates a new one if omitted or 404. */
+  sessionId?: string;
+  /** Approval mode for the persistent companion session (default: "allow-all"). */
+  approvalMode?: "allow-all" | "deny-all" | "read-only" | "always-ask";
+  /** Optional title shown when creating a new persistent session. */
+  title?: string;
+}
+
+export interface PersistentSessionResponse extends LlmCallResponse {
+  /** Number of tool_call events executed during this turn. */
+  toolCallsCount: number;
+  /** True if a brand-new Penguin session had to be created. */
+  createdNewSession: boolean;
+}
+
 export class PenguinServerLLMClient {
   private readonly baseUrl: string;
   private readonly token: string;
@@ -491,6 +507,205 @@ export class PenguinServerLLMClient {
       text: texts.join("\n").trim(),
       thinking: thinkings.join("\n").trim(),
       sessionId,
+      metrics: {
+        latencyMs,
+        promptTokens,
+        cachedTokens,
+        thoughtsTokens,
+        responseTokens,
+        totalTokens,
+        costUsd,
+      },
+    };
+  }
+
+  /**
+   * Sends a turn into a persistent Penguin Agent Session (reusing `options.sessionId` across turns,
+   * creating a new one if missing or 404, and NEVER deleting it on completion).
+   *
+   * Enables real Agent tool execution (such as `ema world post` CLI and background timers)
+   * with KV cache continuity and Penguin native Traces.
+   */
+  async runInPersistentSession(
+    prompt: string,
+    options: PersistentSessionOptions = {},
+  ): Promise<PersistentSessionResponse> {
+    const startedAt = Date.now();
+    const projectId = options.projectId || this.defaultProjectId;
+    const agentId = options.agentId || "ema_minimal";
+    const workspace = options.workspace || this.defaultWorkspace;
+    const timeoutMs = options.timeoutMs ?? 180_000;
+    const approvalMode = options.approvalMode ?? "allow-all";
+
+    let sessionId = options.sessionId?.trim() || "";
+    let createdNewSession = false;
+
+    if (sessionId) {
+      try {
+        await this.requestJson("GET", `/api/sessions/${encodeURIComponent(sessionId)}`);
+      } catch {
+        sessionId = "";
+      }
+    }
+
+    if (!sessionId) {
+      const createBody: Record<string, unknown> = {
+        workspace,
+        approvalMode,
+        source: "api",
+        client: "api",
+      };
+      if (options.title) {
+        createBody.title = options.title;
+      }
+      if (options.provider && options.modelId) {
+        createBody.provider = options.provider;
+        createBody.modelId = options.modelId;
+      }
+      const created = await this.requestJson<{ session: { sessionId: string } }>(
+        "POST",
+        `/api/projects/${encodeURIComponent(projectId)}/agents/${encodeURIComponent(agentId)}/sessions`,
+        createBody,
+      );
+      sessionId = created.session.sessionId;
+      createdNewSession = true;
+    }
+
+    const abortController = new AbortController();
+    const timer = setTimeout(() => abortController.abort(), timeoutMs);
+
+    const texts: string[] = [];
+    const thinkings: string[] = [];
+    let toolCallsCount = 0;
+    let promptTokens = 0;
+    let cachedTokens = 0;
+    let thoughtsTokens = 0;
+    let responseTokens = 0;
+    let totalTokens = 0;
+    let costUsd = 0;
+
+    try {
+      if (createdNewSession && options.thinkingLevel) {
+        await this.requestJson(
+          "PATCH",
+          `/api/sessions/${encodeURIComponent(sessionId)}`,
+          { thinkingLevel: options.thinkingLevel },
+        ).catch(() => {});
+      }
+
+      const sseRes = await fetch(
+        `${this.baseUrl}/api/sessions/${encodeURIComponent(sessionId)}/stream`,
+        {
+          headers: this.headers({ accept: "text/event-stream" }),
+          signal: abortController.signal,
+        },
+      );
+      if (!sseRes.ok || !sseRes.body) {
+        throw new Error(`Failed to open SSE stream for ${sessionId}: HTTP ${sseRes.status}`);
+      }
+
+      const iterator = parseSseStream(sseRes.body, abortController.signal);
+
+      for (;;) {
+        const { done, value } = await iterator.next();
+        if (done || !value) throw new Error("SSE stream closed before ready");
+        if (value.event === "server_event") {
+          const ev = JSON.parse(value.data);
+          if (ev.type === "task_state") break;
+        }
+      }
+
+      await this.requestJson(
+        "POST",
+        `/api/sessions/${encodeURIComponent(sessionId)}/tasks`,
+        {
+          input: [{ type: "text", text: prompt }],
+        },
+      );
+
+      let sawRunningAfterSubmit = false;
+      for (;;) {
+        const { done, value: frame } = await iterator.next();
+        if (done || !frame) break;
+
+        if (frame.event === "server_event") {
+          const ev = JSON.parse(frame.data);
+          if (ev.type === "task_state") {
+            if (ev.state === "running") {
+              sawRunningAfterSubmit = true;
+            } else if (ev.state === "idle" && (sawRunningAfterSubmit || texts.length > 0 || toolCallsCount > 0)) {
+              break;
+            }
+          }
+          if (ev.type === "approval_request" && ev.toolCall?.payload?.tool_call_id) {
+            const decision = approvalMode === "allow-all" ? "allow" : "deny";
+            await this.requestJson(
+              "POST",
+              `/api/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(ev.toolCall.payload.tool_call_id)}`,
+              { decision },
+            ).catch(() => {});
+          }
+          continue;
+        }
+
+        if (frame.event !== undefined) continue;
+
+        try {
+          const msg = JSON.parse(frame.data);
+          const p = msg?.payload;
+          if (!p) continue;
+
+          if ((msg.origin?.length ?? 0) === 0) {
+            if (p.type === "text" && p.role !== "user" && typeof p.text === "string") {
+              texts.push(p.text);
+            } else if (p.type === "thinking" && typeof p.thinking === "string") {
+              thinkings.push(p.thinking);
+            } else if (p.type === "tool_call") {
+              toolCallsCount += 1;
+            } else if (p.type === "token_usage") {
+              const req = p.request || p.last_request || p.usage || p;
+              promptTokens += Number(
+                req.cache_write ?? req.prompt_tokens ?? req.input_tokens ?? req.input ?? 0,
+              );
+              cachedTokens += Number(
+                req.cache_read ?? req.cached_tokens ?? req.cache_read_tokens ?? req.cached ?? 0,
+              );
+              thoughtsTokens += Number(
+                req.thoughts_tokens ?? req.reasoning_tokens ?? req.thinking ?? 0,
+              );
+              responseTokens += Number(
+                req.output ?? req.response_tokens ?? req.output_tokens ?? 0,
+              );
+              totalTokens += Number(req.total ?? req.total_tokens ?? 0);
+            } else if (p.type === "request_end" && p.status && p.status === "fatal") {
+              throw new Error(
+                `Model request failed (${p.status}): ${p.error_message || p.error_code || "unknown error"}`,
+              );
+            }
+          }
+        } catch (err) {
+          if (err instanceof Error && err.message.startsWith("Model request failed")) {
+            throw err;
+          }
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+      abortController.abort();
+    }
+
+    const latencyMs = Date.now() - startedAt;
+    if (totalTokens === 0 && (promptTokens > 0 || cachedTokens > 0 || responseTokens > 0)) {
+      totalTokens = promptTokens + cachedTokens + thoughtsTokens + responseTokens;
+    }
+    costUsd = estimateCostUsd(options.modelId, cachedTokens, promptTokens, responseTokens);
+
+    return {
+      text: texts.join("\n").trim(),
+      thinking: thinkings.join("\n").trim(),
+      sessionId,
+      toolCallsCount,
+      createdNewSession,
       metrics: {
         latencyMs,
         promptTokens,

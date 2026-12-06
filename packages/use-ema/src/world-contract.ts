@@ -57,6 +57,14 @@ export interface EmaWorldCompanionDispatchRequest {
 export interface EmaWorldCompanionDispatchResult {
   personaId: string;
   replyText: string;
+  /**
+   * When true, the companion ran inside a persistent Penguin Agent Session and
+   * owns outbound world delivery directly via `ema world post` CLI calls
+   * (so the World plugin must NOT duplicate-send `replyText`).
+   */
+  handledByAgent?: boolean;
+  sessionId?: string;
+  toolCallsCount?: number;
 }
 
 /** Dependencies passed to a contributed world factory at plugin startup. */

@@ -206,6 +206,7 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
     let flagSender: string | undefined;
     let flagSenderName: string | undefined;
     let flagBody: string | undefined;
+    let flagProactive = false;
     const positional: string[] = [];
 
     for (let i = 2; i < args.length; i++) {
@@ -227,6 +228,8 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
         flagSenderName = args[++i];
       } else if ((args[i] === "--body" || args[i] === "-d") && i + 1 < args.length) {
         flagBody = args[++i];
+      } else if (args[i] === "--proactive") {
+        flagProactive = true;
       } else if (args[i].startsWith("--")) {
         throw new Error(`[EMA World CLI Panic] Unknown flag for 'ema world': ${args[i]}`);
       } else {
@@ -345,6 +348,7 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
       if (flagChannel !== undefined) payloadObj.channelId = flagChannel;
       if (flagMessage !== undefined) payloadObj.message = flagMessage;
       if (flagParent !== undefined) payloadObj.parentItemId = flagParent;
+      if (flagProactive) payloadObj.proactive = true;
       if (flagSender !== undefined) {
         payloadObj.sender = flagSender;
         payloadObj.actorId = `actor:${flagSender.replace(/^actor:/, "")}`;
