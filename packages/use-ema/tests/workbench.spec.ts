@@ -1137,6 +1137,57 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         await batcher.flush();
         expect(delivered).toEqual(["别把我弄丢了"]);
         batcher.dispose();
+
+        // Verify busy-turn coalescing: messages arriving while turn #1 is running merge into ONE batch
+        const coalesceBatcher = new SimpleEmaInputBatcher({
+          dbPath: ":memory:",
+          debounceMs: 15,
+          maxWaitMs: 40,
+          deferredAck: true,
+        });
+        const seenBatches: string[][] = [];
+        let releaseFirstTurn!: () => void;
+        const firstTurnGate = new Promise<void>((resolve) => {
+          releaseFirstTurn = resolve;
+        });
+        coalesceBatcher.onBatch(async (batch) => {
+          seenBatches.push(batch.map((b) => b.content));
+          if (seenBatches.length === 1) {
+            await firstTurnGate;
+          }
+        });
+        coalesceBatcher.push({
+          id: "c-1",
+          world: "qqbot",
+          partId: "qqbot:c2c:u1",
+          sender: { id: "u1", name: "纸夜" },
+          content: "过两分钟叫我",
+          timestamp: 1000,
+        });
+        const firstFlush = coalesceBatcher.flush();
+        // While turn #1 is busy, push 2 more messages & trigger flushes past debounce window
+        coalesceBatcher.push({
+          id: "c-2",
+          world: "qqbot",
+          partId: "qqbot:c2c:u1",
+          sender: { id: "u1", name: "纸夜" },
+          content: "小鱼小鱼～",
+          timestamp: 2000,
+        });
+        await coalesceBatcher.flush();
+        coalesceBatcher.push({
+          id: "c-3",
+          world: "qqbot",
+          partId: "qqbot:c2c:u1",
+          sender: { id: "u1", name: "纸夜" },
+          content: "rua~",
+          timestamp: 3000,
+        });
+        await coalesceBatcher.flush();
+        releaseFirstTurn();
+        await firstFlush;
+        expect(seenBatches).toEqual([["过两分钟叫我"], ["小鱼小鱼～", "rua~"]]);
+        coalesceBatcher.dispose();
       } finally {
         fs.rmSync(tmpRoot, { recursive: true, force: true });
       }

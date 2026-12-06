@@ -111,6 +111,8 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   private listeners: Set<(batch: ReadonlyArray<EmaInput>) => void | Promise<void>> = new Set();
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
+  private flushing = false;
+  private pendingFlushAfterDrain = false;
 
   constructor(options: EmaBatcherOptions = {}) {
     this.debounceMs = options.debounceMs ?? 400;
@@ -247,115 +249,134 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
       this.maxWaitTimer = null;
     }
 
+    // In deferredAck mode, never fire overlapping flushes while the consumer is still processing
+    // the previous batch; keep newly pushed messages in SQLite so they coalesce into a SINGLE
+    // combined <Input> batch the moment the current turn completes (preventing 1-to-1 backlog).
+    if (this.deferredAck && this.flushing) {
+      this.pendingFlushAfterDrain = true;
+      return [];
+    }
+
     const allEmitted: EmaInput[] = [];
+    this.flushing = true;
+    try {
+      while (true) {
+        this.pendingFlushAfterDrain = false;
+        // Atomic drain: read pending rows and mark them batched (deferredAck) or completed
+        let rows: Array<{
+          id: string;
+          world: string;
+          part_id: string;
+          sender_id: string;
+          sender_name: string;
+          is_owner: number;
+          content: string;
+          timestamp: number;
+          reply_to: string | null;
+          metadata: string | null;
+        }> = [];
 
-    while (true) {
-      // Atomic drain: read pending rows and immediately mark them completed in one instant transaction
-      let rows: Array<{
-        id: string;
-        world: string;
-        part_id: string;
-        sender_id: string;
-        sender_name: string;
-        is_owner: number;
-        content: string;
-        timestamp: number;
-        reply_to: string | null;
-        metadata: string | null;
-      }> = [];
+        try {
+          this.db.exec("BEGIN IMMEDIATE");
+          rows = this.selectPendingStmt.all(this.maxBatchSize) as typeof rows;
+          if (!rows || rows.length === 0) {
+            this.db.exec("COMMIT");
+            break;
+          }
 
-      try {
-        this.db.exec("BEGIN IMMEDIATE");
-        rows = this.selectPendingStmt.all(this.maxBatchSize) as typeof rows;
-        if (!rows || rows.length === 0) {
+          for (const row of rows) {
+            if (this.deferredAck) {
+              this.updateBatchedStmt.run(row.id);
+            } else {
+              this.updateCompletedStmt.run(row.id);
+            }
+          }
+          if (!this.deferredAck) {
+            this.pruneCompletedStmt.run(Date.now() - 3600000);
+          }
           this.db.exec("COMMIT");
+        } catch (err) {
+          try {
+            this.db.exec("ROLLBACK");
+          } catch {}
+          console.error("[SimpleEmaInputBatcher] Failed to atomically drain batch in SQLite:", err);
           break;
         }
 
+        // Partition pending rows by (world, part_id) so batches are strictly homogeneous
+        const partitions = new Map<string, typeof rows>();
         for (const row of rows) {
+          const key = `${row.world}:::${row.part_id}`;
+          let list = partitions.get(key);
+          if (!list) {
+            list = [];
+            partitions.set(key, list);
+          }
+          list.push(row);
+        }
+
+        let anyDeferredFailure = false;
+        for (const [, partitionRows] of partitions) {
+          const batch: EmaInput[] = partitionRows.map((r) => ({
+            id: r.id,
+            world: r.world,
+            partId: r.part_id,
+            sender: {
+              id: r.sender_id,
+              name: r.sender_name,
+              isOwner: Boolean(r.is_owner),
+            },
+            content: r.content,
+            timestamp: r.timestamp,
+            replyTo: r.reply_to ?? undefined,
+            metadata: r.metadata ? (JSON.parse(r.metadata) as Record<string, unknown>) : undefined,
+          }));
+
+          const ids = batch.map((b) => b.id);
           if (this.deferredAck) {
-            this.updateBatchedStmt.run(row.id);
-          } else {
-            this.updateCompletedStmt.run(row.id);
-          }
-        }
-        if (!this.deferredAck) {
-          this.pruneCompletedStmt.run(Date.now() - 3600000);
-        }
-        this.db.exec("COMMIT");
-      } catch (err) {
-        try {
-          this.db.exec("ROLLBACK");
-        } catch {}
-        console.error("[SimpleEmaInputBatcher] Failed to atomically drain batch in SQLite:", err);
-        break;
-      }
-
-      // Partition pending rows by (world, part_id) so batches are strictly homogeneous
-      const partitions = new Map<string, typeof rows>();
-      for (const row of rows) {
-        const key = `${row.world}:::${row.part_id}`;
-        let list = partitions.get(key);
-        if (!list) {
-          list = [];
-          partitions.set(key, list);
-        }
-        list.push(row);
-      }
-
-      for (const [, partitionRows] of partitions) {
-        const batch: EmaInput[] = partitionRows.map((r) => ({
-          id: r.id,
-          world: r.world,
-          partId: r.part_id,
-          sender: {
-            id: r.sender_id,
-            name: r.sender_name,
-            isOwner: Boolean(r.is_owner),
-          },
-          content: r.content,
-          timestamp: r.timestamp,
-          replyTo: r.reply_to ?? undefined,
-          metadata: r.metadata ? (JSON.parse(r.metadata) as Record<string, unknown>) : undefined,
-        }));
-
-        const ids = batch.map((b) => b.id);
-        if (this.deferredAck) {
-          let failed = false;
-          for (const listener of this.listeners) {
-            try {
-              await listener(batch);
-            } catch (err) {
-              failed = true;
-              console.error("[SimpleEmaInputBatcher] Error in deferred-ack batch listener:", err);
-            }
-          }
-          if (failed) {
-            this.requeue(ids);
-          } else {
-            this.markCompleted(ids);
-          }
-        } else {
-          for (const listener of this.listeners) {
-            try {
-              const res = listener(batch);
-              if (res && typeof (res as Promise<void>).catch === "function") {
-                (res as Promise<void>).catch((err) => {
-                  console.error("[SimpleEmaInputBatcher] Error in async batch listener:", err);
-                });
+            let failed = false;
+            for (const listener of this.listeners) {
+              try {
+                await listener(batch);
+              } catch (err) {
+                failed = true;
+                anyDeferredFailure = true;
+                console.error("[SimpleEmaInputBatcher] Error in deferred-ack batch listener:", err);
               }
-            } catch (err) {
-              console.error("[SimpleEmaInputBatcher] Error in batch listener:", err);
+            }
+            if (failed) {
+              this.requeue(ids);
+            } else {
+              this.markCompleted(ids);
+            }
+          } else {
+            for (const listener of this.listeners) {
+              try {
+                const res = listener(batch);
+                if (res && typeof (res as Promise<void>).catch === "function") {
+                  (res as Promise<void>).catch((err) => {
+                    console.error("[SimpleEmaInputBatcher] Error in async batch listener:", err);
+                  });
+                }
+              } catch (err) {
+                console.error("[SimpleEmaInputBatcher] Error in batch listener:", err);
+              }
             }
           }
+
+          allEmitted.push(...batch);
         }
 
-        allEmitted.push(...batch);
+        if (anyDeferredFailure) {
+          // Stop immediate spin-loop on transient failure; next push or retry flush will re-attempt.
+          break;
+        }
+        if (rows.length < this.maxBatchSize && !this.pendingFlushAfterDrain) {
+          break;
+        }
       }
-
-      if (rows.length < this.maxBatchSize) {
-        break;
-      }
+    } finally {
+      this.flushing = false;
     }
 
     return allEmitted;
