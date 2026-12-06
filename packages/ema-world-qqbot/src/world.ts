@@ -551,7 +551,7 @@ export class QQBotWorld extends EmaWorld {
   async replyToChannel(
     channelId: string,
     content: string,
-    options: { attachment?: EmaAttachment | null; proactive?: boolean } = {},
+    options: { attachment?: EmaAttachment | null; proactive?: boolean; replyToMsgId?: string } = {},
   ): Promise<{ mode: "passive" | "proactive"; result: QQBotSendResult }> {
     if (!this.rest) {
       throw new Error("[EMA QQBot] Cannot send message: appId/appSecret is not configured.");
@@ -564,7 +564,7 @@ export class QQBotWorld extends EmaWorld {
     }
 
     const now = this.now();
-    const replyWindow = this.store.consumeReplyWindow(channelId, now);
+    const replyWindow = this.store.consumeReplyWindow(channelId, now, options.replyToMsgId);
     if (!replyWindow) {
       if (options.proactive !== true) {
         throw new Error(

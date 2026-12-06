@@ -68,7 +68,9 @@ export function updateEmaWorldConfig(
   updater: (world: Record<string, unknown>) => void,
   options: { chmod0600?: boolean } = {},
 ): Record<string, unknown> {
-  const resolvedPath = path.resolve(configPath);
+  const initialPath = path.resolve(configPath);
+  // Follow existing symlinks so atomic rename updates the target file instead of replacing the link.
+  const resolvedPath = fs.existsSync(initialPath) ? fs.realpathSync(initialPath) : initialPath;
   const rawToml = parseToml(fs.readFileSync(resolvedPath, "utf8")) as Record<string, any>;
   if (!rawToml.world || typeof rawToml.world !== "object") {
     rawToml.world = {};
@@ -410,7 +412,7 @@ export function loadEmaGlobalConfig(
     throw new Error(`[EMA Config Panic] Missing [world.channel] section in ${resolvedPath}`);
   }
 
-  const customDbPaths: Record<string, string> = {};
+  const customDbPaths: Record<string, string> = Object.create(null);
   for (const [key, section] of Object.entries(world)) {
     if (
       section &&

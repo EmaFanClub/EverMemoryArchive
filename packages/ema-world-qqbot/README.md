@@ -14,5 +14,8 @@ Official Tencent QQ Bot horizontal World plugin for [EverMemoryArchive (EMA)](ht
 ema qqbot setup --app-id <AppID> --app-secret-file ~/.config/qqbot.secret --persona aoi_rei
 ema qqbot status
 ema qqbot run --session <penguin-session-id>
+# Passive reply (after receiving a message from that user within 60 minutes):
 ema qqbot send --user <user_openid> --message "Hello from EMA"
+# Or explicit proactive send outside an active reply window:
+ema qqbot send --user <user_openid> --message "Hello from EMA" --proactive
 ```

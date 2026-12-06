@@ -169,6 +169,9 @@ export class QQBotGatewayClient {
     this.ws = ws;
     this.awaitingHeartbeatAck = false;
     this.dispatchFailed = false;
+    // Fresh per-socket dispatch queue so a stalled handler on a retired socket
+    // can never block readiness or replay on the replacement socket.
+    this.dispatchChain = Promise.resolve();
 
     ws.addEventListener("message", (event) => {
       void this.handleMessage(ws, gen, String(event.data ?? ""));
@@ -248,14 +251,16 @@ export class QQBotGatewayClient {
         const eventType = typeof payload.t === "string" ? payload.t : "";
         const seq = typeof payload.s === "number" ? payload.s : null;
         if (eventType === "READY") {
-          const newSessionId = typeof payload.d?.session_id === "string" ? payload.d.session_id : null;
-          this.dispatchChain = this.dispatchChain.then(() => {
-            if (this.ws !== ws || gen !== this.socketGeneration || this.dispatchFailed) return;
-            if (newSessionId) this.sessionId = newSessionId;
-            if (seq !== null) this.lastAckedSeq = seq;
-            this.reconnectAttempt = 0;
-            this.setState("ready");
-          });
+          // Record READY session & initial seq immediately (nothing precedes READY on fresh Identify)
+          // so a co-delivered op:7 reconnect in the same TCP read still has a valid Resume checkpoint.
+          if (typeof payload.d?.session_id === "string") {
+            this.sessionId = payload.d.session_id;
+          }
+          if (seq !== null) {
+            this.lastAckedSeq = seq;
+          }
+          this.reconnectAttempt = 0;
+          this.setState("ready");
           break;
         }
         if (eventType === "RESUMED") {
@@ -299,8 +304,11 @@ export class QQBotGatewayClient {
         break;
       }
       case 7: {
-        // Reconnect requested by server
-        this.retireSocket(ws, gen, "server reconnect");
+        // Reconnect requested by server: drain already-buffered dispatches before retiring
+        // so co-delivered events persist and advance lastAckedSeq prior to Resume.
+        this.dispatchChain = this.dispatchChain.then(() => {
+          this.retireSocket(ws, gen, "server reconnect");
+        });
         break;
       }
       case 9: {

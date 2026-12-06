@@ -162,9 +162,14 @@ export class UseEmaPlugin {
     let hub: SharedWorldHub;
     try {
       for (const [worldId, entry] of worldsById.entries()) {
+        const configuredDbPath =
+          emaConfig.world.customDbPaths && Object.hasOwn(emaConfig.world.customDbPaths, worldId)
+            ? emaConfig.world.customDbPaths[worldId]
+            : undefined;
         const dbPath =
-          emaConfig.world.customDbPaths?.[worldId] ||
-          path.join(emaConfig.world.dataDir, `${worldId}-world.sqlite`);
+          typeof configuredDbPath === "string" && configuredDbPath.trim()
+            ? configuredDbPath
+            : path.join(emaConfig.world.dataDir, `${worldId}-world.sqlite`);
         const store = SqliteWorldStore.open(dbPath, worldId);
         worldStores.push(store);
         const world = entry.create({ config: emaConfig, store, dbPath });

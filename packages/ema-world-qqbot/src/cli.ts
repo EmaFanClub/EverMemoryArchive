@@ -338,7 +338,8 @@ export async function runQQBotCli(
             );
             const reply = stdout.trim();
             if (reply) {
-              await world.replyToChannel(input.partId, reply);
+              // Bind the auto-reply strictly to its triggering message's passive reply window.
+              await world.replyToChannel(input.partId, reply, { replyToMsgId: input.id });
             }
           } catch (err) {
             console.error(

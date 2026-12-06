@@ -90,13 +90,17 @@ export class SqliteWorldStore {
       );
 
       CREATE TABLE IF NOT EXISTS reply_windows (
-        channel_id TEXT PRIMARY KEY,
+        channel_id TEXT NOT NULL,
         msg_id     TEXT NOT NULL,
         next_seq   INTEGER NOT NULL,
         max_seq    INTEGER NOT NULL DEFAULT 5,
         created_at INTEGER NOT NULL DEFAULT 0,
-        expires_at INTEGER NOT NULL
+        expires_at INTEGER NOT NULL,
+        PRIMARY KEY (channel_id, msg_id)
       );
+
+      CREATE INDEX IF NOT EXISTS idx_reply_windows_channel_created
+        ON reply_windows(channel_id, created_at DESC);
 
       CREATE TABLE IF NOT EXISTS quota_counters (
         scope     TEXT NOT NULL,
@@ -107,16 +111,36 @@ export class SqliteWorldStore {
     `);
 
     // Serialize schema upgrades under BEGIN IMMEDIATE so concurrent CLI + host
-    // startups against a pre-upgrade DB cannot race on ALTER TABLE ADD COLUMN.
+    // startups against a pre-upgrade DB cannot race on table migration.
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      const cols = this.db.prepare(`PRAGMA table_info(reply_windows)`).all() as Array<{ name?: string }>;
+      const cols = this.db.prepare(`PRAGMA table_info(reply_windows)`).all() as Array<{
+        name?: string;
+        pk?: number;
+      }>;
+      const pkCols = cols.filter((c) => Number(c.pk) > 0).map((c) => c.name);
       const colNames = new Set(cols.map((c) => c.name));
-      if (!colNames.has("max_seq")) {
-        this.db.exec(`ALTER TABLE reply_windows ADD COLUMN max_seq INTEGER NOT NULL DEFAULT 5;`);
-      }
-      if (!colNames.has("created_at")) {
-        this.db.exec(`ALTER TABLE reply_windows ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;`);
+      if (pkCols.length === 1 && pkCols[0] === "channel_id") {
+        // Migrate legacy single-PK reply_windows(channel_id) -> composite PK(channel_id, msg_id).
+        const maxSeqExpr = colNames.has("max_seq") ? "max_seq" : "5";
+        const createdAtExpr = colNames.has("created_at") ? "created_at" : "0";
+        this.db.exec(`
+          CREATE TABLE reply_windows_v2 (
+            channel_id TEXT NOT NULL,
+            msg_id     TEXT NOT NULL,
+            next_seq   INTEGER NOT NULL,
+            max_seq    INTEGER NOT NULL DEFAULT 5,
+            created_at INTEGER NOT NULL DEFAULT 0,
+            expires_at INTEGER NOT NULL,
+            PRIMARY KEY (channel_id, msg_id)
+          );
+          INSERT OR IGNORE INTO reply_windows_v2 (channel_id, msg_id, next_seq, max_seq, created_at, expires_at)
+            SELECT channel_id, msg_id, next_seq, ${maxSeqExpr}, ${createdAtExpr}, expires_at FROM reply_windows;
+          DROP TABLE reply_windows;
+          ALTER TABLE reply_windows_v2 RENAME TO reply_windows;
+          CREATE INDEX IF NOT EXISTS idx_reply_windows_channel_created
+            ON reply_windows(channel_id, created_at DESC);
+        `);
       }
       this.db.exec("COMMIT");
     } catch (err) {
@@ -312,8 +336,9 @@ export class SqliteWorldStore {
   }
 
   /**
-   * Records (or updates) the active passive reply window for a channel.
-   * Never rewinds an existing newer window (`eventTimestamp < existing.created_at`).
+   * Records a passive reply window keyed by `(channel_id, msg_id)` so concurrent
+   * messages in the same channel each retain their own independent 5-reply allowance.
+   * Ignores duplicate `msg_id` entries so redeliveries never reset `next_seq` or reopen expiry.
    */
   recordReplyWindow(
     partId: string,
@@ -325,29 +350,42 @@ export class SqliteWorldStore {
     const eventTs = options.eventTimestamp ?? now;
     const expiresAt = options.expiresAtOverride ?? now + Math.max(1000, ttlMs);
     const maxSeq = Math.max(1, Math.floor(options.maxReplies ?? 5));
+    // Prune already-expired windows for this channel to keep the table bounded.
+    this.db
+      .prepare(`DELETE FROM reply_windows WHERE channel_id = ? AND expires_at <= ?`)
+      .run(partId, now);
     const info = this.db
       .prepare(
-        `INSERT INTO reply_windows (channel_id, msg_id, next_seq, max_seq, created_at, expires_at)
-         VALUES (?, ?, 1, ?, ?, ?)
-         ON CONFLICT(channel_id) DO UPDATE SET
-           msg_id = excluded.msg_id,
-           next_seq = CASE WHEN reply_windows.msg_id = excluded.msg_id THEN reply_windows.next_seq ELSE 1 END,
-           max_seq = excluded.max_seq,
-           created_at = excluded.created_at,
-           expires_at = excluded.expires_at
-         WHERE excluded.created_at >= reply_windows.created_at`,
+        `INSERT OR IGNORE INTO reply_windows (channel_id, msg_id, next_seq, max_seq, created_at, expires_at)
+         VALUES (?, ?, 1, ?, ?, ?)`,
       )
       .run(partId, msgId, maxSeq, eventTs, expiresAt);
     return Number(info.changes) > 0;
   }
 
-  getActiveReplyWindow(partId: string, now = Date.now()): StoredReplyWindow | null {
-    const row = this.db
-      .prepare(
-        `SELECT channel_id, msg_id, next_seq, max_seq, expires_at
-         FROM reply_windows WHERE channel_id = ? AND expires_at > ? AND next_seq <= max_seq`,
-      )
-      .get(partId, now) as Record<string, unknown> | undefined;
+  getActiveReplyWindow(
+    partId: string,
+    now = Date.now(),
+    targetMsgId?: string,
+  ): StoredReplyWindow | null {
+    const row = (
+      targetMsgId
+        ? this.db
+            .prepare(
+              `SELECT channel_id, msg_id, next_seq, max_seq, expires_at
+               FROM reply_windows
+               WHERE channel_id = ? AND msg_id = ? AND expires_at > ? AND next_seq <= max_seq`,
+            )
+            .get(partId, targetMsgId, now)
+        : this.db
+            .prepare(
+              `SELECT channel_id, msg_id, next_seq, max_seq, expires_at
+               FROM reply_windows
+               WHERE channel_id = ? AND expires_at > ? AND next_seq <= max_seq
+               ORDER BY created_at DESC LIMIT 1`,
+            )
+            .get(partId, now)
+    ) as Record<string, unknown> | undefined;
     if (!row) return null;
     return {
       channelId: String(row.channel_id),
@@ -361,17 +399,37 @@ export class SqliteWorldStore {
   /**
    * Atomically claims the next `msg_seq` from an active passive reply window, enforcing
    * both expiry and per-message reply capacity (`max_seq`).
-   * Returns `null` when no unexpired, unexhausted reply window exists.
+   * When `targetMsgId` is provided, claims strictly from that triggering message's window
+   * so concurrent auto-replies never steal another message's allowance.
    */
-  consumeReplyWindow(partId: string, now = Date.now()): StoredReplyWindow | null {
-    const row = this.db
-      .prepare(
-        `UPDATE reply_windows
-         SET next_seq = next_seq + 1
-         WHERE channel_id = ? AND expires_at > ? AND next_seq <= max_seq
-         RETURNING channel_id, msg_id, next_seq - 1 AS claimed_seq, max_seq, expires_at`,
-      )
-      .get(partId, now) as Record<string, unknown> | undefined;
+  consumeReplyWindow(
+    partId: string,
+    now = Date.now(),
+    targetMsgId?: string,
+  ): StoredReplyWindow | null {
+    const row = (
+      targetMsgId
+        ? this.db
+            .prepare(
+              `UPDATE reply_windows
+               SET next_seq = next_seq + 1
+               WHERE channel_id = ? AND msg_id = ? AND expires_at > ? AND next_seq <= max_seq
+               RETURNING channel_id, msg_id, next_seq - 1 AS claimed_seq, max_seq, expires_at`,
+            )
+            .get(partId, targetMsgId, now)
+        : this.db
+            .prepare(
+              `UPDATE reply_windows
+               SET next_seq = next_seq + 1
+               WHERE rowid = (
+                 SELECT rowid FROM reply_windows
+                 WHERE channel_id = ? AND expires_at > ? AND next_seq <= max_seq
+                 ORDER BY created_at DESC LIMIT 1
+               )
+               RETURNING channel_id, msg_id, next_seq - 1 AS claimed_seq, max_seq, expires_at`,
+            )
+            .get(partId, now)
+    ) as Record<string, unknown> | undefined;
     if (!row) return null;
     return {
       channelId: String(row.channel_id),
