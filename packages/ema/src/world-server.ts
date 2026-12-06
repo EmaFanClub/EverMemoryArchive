@@ -3,24 +3,31 @@
  *
  * Centralizes all EMA World state on the same machine under the unified directory
  * configured in global `config.toml` (`~/.penguin/data/ema/config.toml`) and serves
- * the unified `SimpleEmaRouter` over HTTP so that sandboxed EMA Agent sessions
- * (`ema.js world ls | get | post`) access all worlds (`WebWorld`, `QQWorld`,
- * `BilibiliWorld`, `PenguinChannelWorld`) over HTTP.
+ * the unified `SimpleEmaRouter`.
  *
- * Principles:
- * 1. Configuration is read strictly from `config.toml` (no `process.env` reads).
- * 2. Fail fast (panic) on configuration or server errors (no silent fallbacks).
+ * Deployment modes:
+ * 1. **Plugin-hosted (primary)**: `UseEmaPlugin` hosts the in-process `SharedWorldHub`
+ *    singleton via `getOrCreateSharedWorldHub()` and serves `/world/*` under
+ *    `/api/plugins/@penguinharness/use-ema/world/*` without opening a separate TCP port.
+ *    CLI calls (`ema world ls|get|post`) auto-discover this hosted hub via Penguin's
+ *    `server.lock` + `api-token` (`discoverHostedWorldHub()` / `resolveWorldHubConnection()`).
+ * 2. **Standalone fallback (headless)**: `ema world serve` or `ensureSharedWorldServer()`
+ *    binds a dedicated HTTP listener on `world.host:world.port` from `config.toml`.
  */
 
 import fs from "node:fs";
 import http from "node:http";
-import { loadEmaGlobalConfig } from "./config.js";
+import os from "node:os";
+import path from "node:path";
+import { loadEmaAgentConfig, loadEmaGlobalConfig } from "./config.js";
 import { SimpleEmaRouter } from "./router.js";
 import { PenguinChannelWorld } from "./worlds/penguin-channel-world.js";
 import { BilibiliWorld } from "./worlds/bilibili/index.js";
 import { WebWorld } from "./worlds/web/index.js";
 import { QQWorld } from "./worlds/qq/index.js";
 import type { Disposable, EmaWorldRegistry } from "./interfaces.js";
+
+export const USE_EMA_WORLD_ROUTE_PREFIX = "/api/plugins/@penguinharness/use-ema";
 
 export function getDefaultWorldDataDir(configPath?: string): string {
   return loadEmaGlobalConfig(configPath).world.dataDir;
@@ -51,6 +58,7 @@ export interface SharedWorldHubOptions {
 }
 
 export interface SharedWorldHub {
+  configPath: string;
   worldDataDir: string;
   webDbPath: string;
   qqDbPath: string;
@@ -69,8 +77,48 @@ export interface SharedWorldHub {
   dispose(): void;
 }
 
-const GLOBAL_HUB_KEY = "__EMA_SHARED_WORLD_HUB_V1__";
-const GLOBAL_HUB_LOCK_KEY = "__EMA_SHARED_WORLD_HUB_LOCK_V1__";
+export interface DiscoveredWorldHub {
+  url: string;
+  token?: string;
+  mode: "plugin-host" | "explicit" | "standalone";
+}
+
+export interface DiscoverHostedWorldHubOptions {
+  configPath?: string;
+  dataRoot?: string;
+  penguinApiUrl?: string;
+  penguinApiToken?: string;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}
+
+export interface ResolveWorldHubConnectionOptions extends DiscoverHostedWorldHubOptions {
+  explicitUrl?: string;
+  agentId?: string;
+}
+
+const GLOBAL_HUBS_KEY = "__EMA_SHARED_WORLD_HUBS_V2__";
+const GLOBAL_HUB_LOCKS_KEY = "__EMA_SHARED_WORLD_HUB_LOCKS_V2__";
+
+function getGlobalHubMap(): Map<string, SharedWorldHub> {
+  const g = globalThis as Record<string, unknown>;
+  let map = g[GLOBAL_HUBS_KEY] as Map<string, SharedWorldHub> | undefined;
+  if (!map) {
+    map = new Map<string, SharedWorldHub>();
+    g[GLOBAL_HUBS_KEY] = map;
+  }
+  return map;
+}
+
+function getGlobalHubLockMap(): Map<string, Promise<SharedWorldHub>> {
+  const g = globalThis as Record<string, unknown>;
+  let map = g[GLOBAL_HUB_LOCKS_KEY] as Map<string, Promise<SharedWorldHub>> | undefined;
+  if (!map) {
+    map = new Map<string, Promise<SharedWorldHub>>();
+    g[GLOBAL_HUB_LOCKS_KEY] = map;
+  }
+  return map;
+}
 
 export function createWorldHubInstance(options: SharedWorldHubOptions = {}): SharedWorldHub {
   const cfg = loadEmaGlobalConfig(options.configPath);
@@ -172,7 +220,8 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
     ),
   );
 
-  return {
+  const hub: SharedWorldHub = {
+    configPath: cfg.configPath,
     worldDataDir: world.dataDir,
     webDbPath: world.web.dbPath,
     qqDbPath: world.qq.dbPath,
@@ -189,6 +238,11 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
     url: world.url,
     listFormattedRoutes,
     dispose() {
+      const key = path.resolve(cfg.configPath);
+      const hubs = getGlobalHubMap();
+      if (hubs.get(key) === hub) {
+        hubs.delete(key);
+      }
       if (this.httpServer) {
         this.httpServer.close();
         this.httpServer = null;
@@ -198,31 +252,189 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
       }
     },
   };
+
+  return hub;
+}
+
+/**
+ * Returns (and lazily initializes) the process-wide in-process `SharedWorldHub`
+ * singleton WITHOUT binding a separate TCP port.
+ *
+ * Used by `UseEmaPlugin` to host EMA Worlds directly inside PenguinHarness.
+ */
+export function getOrCreateSharedWorldHub(options: SharedWorldHubOptions = {}): SharedWorldHub {
+  const cfg = loadEmaGlobalConfig(options.configPath);
+  const key = path.resolve(cfg.configPath);
+  const hubs = getGlobalHubMap();
+  const existing = hubs.get(key);
+  if (existing) {
+    return existing;
+  }
+  const hub = createWorldHubInstance({ configPath: cfg.configPath });
+  hubs.set(key, hub);
+  return hub;
+}
+
+function inferPenguinDataRoot(options: DiscoverHostedWorldHubOptions): string {
+  if (options.dataRoot) {
+    return path.resolve(options.dataRoot);
+  }
+  if (options.configPath) {
+    const resolved = path.resolve(options.configPath);
+    const parentDir = path.dirname(resolved);
+    if (path.basename(parentDir) === "ema") {
+      return path.dirname(parentDir);
+    }
+  }
+  if (process.env.PENGUIN_HOME) {
+    return path.resolve(process.env.PENGUIN_HOME);
+  }
+  return path.join(os.homedir(), ".penguin", "data");
+}
+
+/**
+ * Auto-discovers a live `UseEmaPlugin`-hosted World Hub inside PenguinHarness
+ * by reading `<dataRoot>/server.lock` and `<dataRoot>/api-token` and probing
+ * `/api/plugins/@penguinharness/use-ema/world/routes`.
+ */
+export async function discoverHostedWorldHub(
+  options: DiscoverHostedWorldHubOptions = {},
+): Promise<DiscoveredWorldHub | null> {
+  const dataRoot = inferPenguinDataRoot(options);
+  let baseUrl = (options.penguinApiUrl || process.env.PENGUIN_API_URL || "").trim();
+  let token = (options.penguinApiToken || process.env.PENGUIN_API_TOKEN || "").trim();
+
+  if (!baseUrl) {
+    const lockPath = path.join(dataRoot, "server.lock");
+    if (fs.existsSync(lockPath)) {
+      try {
+        const lock = JSON.parse(fs.readFileSync(lockPath, "utf8")) as {
+          port?: number;
+          host?: string;
+        };
+        if (typeof lock?.port === "number" && lock.port > 0) {
+          const host =
+            typeof lock.host === "string" && lock.host.trim() && lock.host !== "0.0.0.0"
+              ? lock.host.trim()
+              : "127.0.0.1";
+          baseUrl = `http://${host}:${lock.port}`;
+        }
+      } catch {
+        // Ignore malformed server.lock
+      }
+    }
+  }
+
+  if (!token) {
+    const tokenPath = path.join(dataRoot, "api-token");
+    if (fs.existsSync(tokenPath)) {
+      try {
+        token = fs.readFileSync(tokenPath, "utf8").trim();
+      } catch {
+        // Ignore unreadable api-token
+      }
+    }
+  }
+
+  if (!baseUrl) {
+    return null;
+  }
+
+  const normalizedOrigin = baseUrl.replace(/\/+$/, "");
+  const pluginBaseUrl = `${normalizedOrigin}${USE_EMA_WORLD_ROUTE_PREFIX}`;
+  const probeUrl = `${pluginBaseUrl}/world/routes`;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? 1500;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    const res = await fetchImpl(probeUrl, {
+      method: "GET",
+      headers,
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      return null;
+    }
+    const data = (await res.json()) as { routes?: unknown };
+    if (!data || !Array.isArray(data.routes)) {
+      return null;
+    }
+    return {
+      url: pluginBaseUrl,
+      token: token || undefined,
+      mode: "plugin-host",
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Resolves the target World Hub HTTP endpoint for CLI commands:
+ * 1. Explicit `--url` override (`mode: "explicit"`).
+ * 2. Live `UseEmaPlugin`-hosted hub inside PenguinHarness (`mode: "plugin-host"`).
+ * 3. Configured standalone `world.url` from agent/global `config.toml` (`mode: "standalone"`).
+ */
+export async function resolveWorldHubConnection(
+  options: ResolveWorldHubConnectionOptions = {},
+): Promise<DiscoveredWorldHub> {
+  if (options.explicitUrl && options.explicitUrl.trim()) {
+    return {
+      url: options.explicitUrl.trim().replace(/\/+$/, ""),
+      mode: "explicit",
+    };
+  }
+
+  const hosted = await discoverHostedWorldHub(options);
+  if (hosted) {
+    return hosted;
+  }
+
+  const globalCfg = loadEmaGlobalConfig(options.configPath);
+  const agentCfg = options.agentId
+    ? loadEmaAgentConfig(options.agentId, globalCfg.appDataDir)
+    : null;
+  const fallbackUrl = (agentCfg ? agentCfg.world.url : globalCfg.world.url).replace(/\/+$/, "");
+  return {
+    url: fallbackUrl,
+    mode: "standalone",
+  };
 }
 
 /**
  * Returns (and lazily initializes) the process-wide singleton `SharedWorldHub`,
- * binding an HTTP server on the host/port configured in `config.toml`.
+ * binding a standalone HTTP server on the host/port configured in `config.toml`.
  * Panics on bind error.
  */
 export async function ensureSharedWorldServer(
   options: SharedWorldHubOptions = {},
 ): Promise<SharedWorldHub> {
-  const g = globalThis as Record<string, unknown>;
+  const cfg = loadEmaGlobalConfig(options.configPath);
+  const key = path.resolve(cfg.configPath);
+  const hubs = getGlobalHubMap();
+  const locks = getGlobalHubLockMap();
 
-  if (g[GLOBAL_HUB_LOCK_KEY]) {
-    return await (g[GLOBAL_HUB_LOCK_KEY] as Promise<SharedWorldHub>);
+  const inflight = locks.get(key);
+  if (inflight) {
+    return await inflight;
   }
 
-  let hub = g[GLOBAL_HUB_KEY] as SharedWorldHub | undefined;
+  let hub = hubs.get(key);
   if (hub?.httpServer) {
     return hub;
   }
 
   const initPromise = (async () => {
     if (!hub) {
-      hub = createWorldHubInstance(options);
-      g[GLOBAL_HUB_KEY] = hub;
+      hub = getOrCreateSharedWorldHub({ configPath: cfg.configPath });
     }
 
     if (!hub.httpServer) {
@@ -281,7 +493,6 @@ export async function ensureSharedWorldServer(
         });
       } catch (err) {
         hub.dispose();
-        g[GLOBAL_HUB_KEY] = undefined;
         throw err;
       }
     }
@@ -289,10 +500,10 @@ export async function ensureSharedWorldServer(
     return hub;
   })();
 
-  g[GLOBAL_HUB_LOCK_KEY] = initPromise;
+  locks.set(key, initPromise);
   try {
     return await initPromise;
   } finally {
-    g[GLOBAL_HUB_LOCK_KEY] = undefined;
+    locks.delete(key);
   }
 }

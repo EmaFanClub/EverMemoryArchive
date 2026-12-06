@@ -23,14 +23,13 @@ import {
   generatePenguinSystemConfigYaml,
   getAgentPreset,
   getPersonalityPreset,
-  installWebWorkbench,
-  ensureSharedWorldServer,
+  getOrCreateSharedWorldHub,
   ensureEmaGlobalConfig,
   PenguinServerLLMClient,
   type EmaAgentConfig,
   type EmaGlobalConfig,
   type EmaPersonalityFeatureConfig,
-  type WebWorkbenchInstallOptions,
+  type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
 import type { BuiltinPersonaEntry } from "./persona-contract.js";
 
@@ -82,6 +81,8 @@ export interface UseEmaRuntimeOptions {
   appDataDir?: string;
   /** Built-in persona cards contributed via `UseEmaPlugin.personas`. */
   builtinPersonas?: readonly BuiltinPersonaEntry[];
+  /** In-process `SharedWorldHub` hosted by `UseEmaPlugin`. */
+  worldHub?: SharedWorldHub;
 }
 
 const SAFE_SEGMENT_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
@@ -1570,9 +1571,10 @@ export async function handleWorkbenchRequest(
   const personasDir = globalCfg.personasDir;
   const builtinPersonas = runtime?.builtinPersonas;
 
-  // Shared EMA World HTTP Router endpoints (/world/*)
+  // Shared EMA World HTTP Router endpoints (/world/*) — hosted in-process by UseEmaPlugin
   if (routePath === "/world" || routePath.startsWith("/world/")) {
-    const worldHub = await ensureSharedWorldServer({ configPath: globalCfg.configPath });
+    const worldHub =
+      runtime?.worldHub ?? getOrCreateSharedWorldHub({ configPath: globalCfg.configPath });
     try {
       const qs =
         req.query && Object.keys(req.query).length > 0
@@ -1612,6 +1614,8 @@ export async function handleWorkbenchRequest(
         service: USE_EMA_SERVICE,
         version: USE_EMA_VERSION,
         mission: "We build lifelong AI companions that grow, remember, and evolve with you.",
+        worldHubMode: "plugin-host",
+        worldApiPrefix: "/api/plugins/@penguinharness/use-ema/world",
         worldServerUrl: globalCfg.world.url,
         worldDataDir: globalCfg.world.dataDir,
         personasDir,
@@ -1693,32 +1697,6 @@ export async function handleWorkbenchRequest(
         wasUpdated: alreadyHad,
       },
     };
-  }
-
-  // Install Web Companion Portal Workbench into a Penguin Agent
-  if (req.method === "POST" && routePath === "/install-workbench") {
-    const body = (req.body || {}) as Partial<WebWorkbenchInstallOptions>;
-    if (!body.agentId || typeof body.agentId !== "string") {
-      return {
-        status: 400,
-        body: { error: "Missing required 'agentId' parameter." },
-      };
-    }
-    try {
-      const result = installWebWorkbench(body as WebWorkbenchInstallOptions);
-      return {
-        status: 200,
-        body: {
-          success: true,
-          workbench: result,
-        },
-      };
-    } catch (err) {
-      return {
-        status: 400,
-        body: { error: err instanceof Error ? err.message : String(err) },
-      };
-    }
   }
 
   // Quick Preset Generator

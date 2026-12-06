@@ -363,26 +363,32 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
     expect(body.updatedAgentsMd).toContain("<!-- EMA_PERSONALITY_FEATURE_END -->");
   });
 
-  it("installs companion_portal workbench via POST /api/install-workbench", async () => {
-    const tmpAppDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-test-wb-"));
+  it("serves /world/routes in-process without binding a separate TCP server", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-test-worldhub-"));
     try {
-      const res = await handleWorkbenchRequest({
-        method: "POST",
-        path: "/api/install-workbench",
-        body: {
-          agentId: "aoi_rei",
-          appDataDir: tmpAppDataDir,
-          companionName: "苍星怜",
+      const res = await handleWorkbenchRequest(
+        {
+          method: "GET",
+          path: "/world/routes",
         },
-      });
+        undefined,
+        { dataRoot: tmpRoot },
+      );
 
       expect(res.status).toBe(200);
-      const body = res.body as any;
-      expect(body.success).toBe(true);
-      expect(body.workbench.workbenchId).toBe("companion_portal");
-      expect(fs.existsSync(path.join(body.workbench.workbenchDir, "index.ts"))).toBe(true);
+      const body = res.body as { routes?: Array<{ worldName: string; prefix: string }> };
+      expect(Array.isArray(body.routes)).toBe(true);
+      expect(body.routes!.some((r) => r.prefix.startsWith("/world/web"))).toBe(true);
+
+      const health = await handleWorkbenchRequest(
+        { method: "GET", path: "/health" },
+        undefined,
+        { dataRoot: tmpRoot },
+      );
+      expect(health.status).toBe(200);
+      expect((health.body as any).worldHubMode).toBe("plugin-host");
     } finally {
-      fs.rmSync(tmpAppDataDir, { recursive: true, force: true });
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
 
