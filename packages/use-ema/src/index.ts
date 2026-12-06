@@ -15,7 +15,11 @@ import path from "node:path";
 import { Bind, Interface, Module, Provide, Use } from "@prismshadow/penguin-core/plugin";
 import type { ClassCtx, Plugin } from "@prismshadow/penguin-core/plugin";
 import type { Hono } from "hono";
-import { ensureEmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import {
+  createWorldHubInstance,
+  ensureEmaGlobalConfig,
+  type SharedWorldHub,
+} from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId } from "./module.js";
 import {
   EmaPersonaRegistry,
@@ -73,10 +77,16 @@ export class UseEmaPlugin {
   @Use() private readonly paths!: PenguinPaths;
   @Provide() personaRegistry!: EmaPersonaRegistry;
   @Bind("UseEmaRoutes.routes") routes!: Hono;
+  worldHub!: SharedWorldHub;
 
-  setup({ contributions }: ClassCtx) {
+  setup({ contributions, effect }: ClassCtx) {
     const dataRoot = this.paths.root;
-    ensureEmaGlobalConfig({ dataRoot });
+    const emaConfig = ensureEmaGlobalConfig({ dataRoot });
+    const hub = createWorldHubInstance({ configPath: emaConfig.configPath });
+    this.worldHub = hub;
+    effect(() => {
+      hub.dispose();
+    });
 
     const byId = new Map<string, BuiltinPersonaEntry>();
     for (const entry of contributions.personas ?? []) {
@@ -119,7 +129,11 @@ export class UseEmaPlugin {
       list: () => builtinPersonas,
       get: (personaId: string) => byId.get(personaId),
     };
-    this.routes = createUseEmaRoutes({ dataRoot, builtinPersonas });
+    this.routes = createUseEmaRoutes({
+      dataRoot,
+      builtinPersonas,
+      worldHub: this.worldHub,
+    });
   }
 }
 

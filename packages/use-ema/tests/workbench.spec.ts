@@ -363,26 +363,57 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
     expect(body.updatedAgentsMd).toContain("<!-- EMA_PERSONALITY_FEATURE_END -->");
   });
 
-  it("installs companion_portal workbench via POST /api/install-workbench", async () => {
-    const tmpAppDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-test-wb-"));
+  it("serves /world/routes and /world-config in-process without binding a separate TCP server", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-test-worldhub-"));
+    const { createWorldHubInstance, ensureEmaGlobalConfig } = await import(
+      "@prism-shadow/EverMemoryArchive"
+    );
+    const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
+    const worldHub = createWorldHubInstance({ configPath: cfg.configPath });
     try {
-      const res = await handleWorkbenchRequest({
-        method: "POST",
-        path: "/api/install-workbench",
-        body: {
-          agentId: "aoi_rei",
-          appDataDir: tmpAppDataDir,
-          companionName: "苍星怜",
-        },
-      });
+      const runtime = { dataRoot: tmpRoot, worldHub };
 
+      const res = await handleWorkbenchRequest(
+        { method: "GET", path: "/world/routes" },
+        undefined,
+        runtime,
+      );
       expect(res.status).toBe(200);
-      const body = res.body as any;
-      expect(body.success).toBe(true);
-      expect(body.workbench.workbenchId).toBe("companion_portal");
-      expect(fs.existsSync(path.join(body.workbench.workbenchDir, "index.ts"))).toBe(true);
+      const body = res.body as { routes?: Array<{ worldName: string; prefix: string }> };
+      expect(Array.isArray(body.routes)).toBe(true);
+      expect(body.routes!.some((r) => r.prefix.startsWith("/world/web"))).toBe(true);
+
+      const health = await handleWorkbenchRequest(
+        { method: "GET", path: "/health" },
+        undefined,
+        runtime,
+      );
+      expect(health.status).toBe(200);
+      expect((health.body as any).worldHubMode).toBe("plugin-host");
+
+      const wc = await handleWorkbenchRequest(
+        { method: "GET", path: "/world-config" },
+        undefined,
+        runtime,
+      );
+      expect(wc.status).toBe(200);
+      expect((wc.body as any).server.online).toBe(true);
+      expect((wc.body as any).server.activeWorlds).toContain("web");
+
+      const probe = await handleWorkbenchRequest(
+        {
+          method: "POST",
+          path: "/world-config",
+          body: { id: "test-companion", action: "configure", connector: "web", testConnection: true },
+        },
+        undefined,
+        runtime,
+      );
+      expect(probe.status).toBe(200);
+      expect((probe.body as any).message).toContain("连通正常");
     } finally {
-      fs.rmSync(tmpAppDataDir, { recursive: true, force: true });
+      worldHub.dispose();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
 
