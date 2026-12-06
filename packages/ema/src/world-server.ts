@@ -155,7 +155,12 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
   const worldsMap = new Map<string, unknown>();
   const registry: EmaWorldRegistry = {
     register: (name, w) => {
-      if (worldsMap.has(name)) {
+      const existing = worldsMap.get(name);
+      if (existing !== undefined) {
+        if (existing === w) {
+          // Idempotent self-registration by an already-registered world instance.
+          return { dispose: () => {} };
+        }
         throw new Error(`[EMA World Panic] World '${name}' is already registered.`);
       }
       worldsMap.set(name, w);

@@ -52,8 +52,77 @@ export function resolveQQBotAppSecret(cfg: Pick<EmaWorldQQBotConfig, "appSecret"
   return (cfg.appSecret || "").trim();
 }
 
+function resolveConfigRelativePath(rawPath: string, configPath: string): string {
+  const trimmed = rawPath.trim();
+  if (trimmed === ":memory:" || path.isAbsolute(trimmed)) return trimmed;
+  return path.resolve(path.dirname(path.resolve(configPath)), trimmed);
+}
+
 /**
- * Safely patches a `[world.<worldKey>]` table in `config.toml` and persists it.
+ * Atomically patches `[world]` in `config.toml` via same-directory temp file + rename.
+ * Always writes atomically (preventing truncated config files on crash/error) and applies
+ * `0600` permissions before rename whenever `chmod0600` is true.
+ */
+export function updateEmaWorldConfig(
+  configPath: string,
+  updater: (world: Record<string, unknown>) => void,
+  options: { chmod0600?: boolean } = {},
+): Record<string, unknown> {
+  const resolvedPath = path.resolve(configPath);
+  const rawToml = parseToml(fs.readFileSync(resolvedPath, "utf8")) as Record<string, any>;
+  if (!rawToml.world || typeof rawToml.world !== "object") {
+    rawToml.world = {};
+  }
+  updater(rawToml.world as Record<string, unknown>);
+  const serialized = stringifyToml(rawToml);
+
+  const dir = path.dirname(resolvedPath);
+  const tmpPath = path.join(
+    dir,
+    `.config.toml.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`,
+  );
+  let targetMode = 0o644;
+  if (options.chmod0600) {
+    targetMode = 0o600;
+  } else if (process.platform !== "win32") {
+    try {
+      targetMode = fs.statSync(resolvedPath).mode & 0o777;
+    } catch {
+      targetMode = 0o644;
+    }
+  }
+  try {
+    const fd = fs.openSync(
+      tmpPath,
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL,
+      targetMode,
+    );
+    try {
+      fs.writeFileSync(fd, serialized, "utf8");
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (process.platform !== "win32") {
+      try {
+        fs.chmodSync(tmpPath, targetMode);
+      } catch {
+        // Ignore chmod failure on restricted filesystems
+      }
+    }
+    fs.renameSync(tmpPath, resolvedPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // Ignore cleanup failure
+    }
+    throw err;
+  }
+  return rawToml.world as Record<string, unknown>;
+}
+
+/**
+ * Safely patches a single `[world.<worldKey>]` table in `config.toml` and persists it atomically.
  * Used by horizontal world plugins (e.g. `ema qqbot setup`) so they do not need
  * their own TOML parser dependency.
  */
@@ -63,44 +132,20 @@ export function updateEmaWorldSection(
   updater: (prev: Record<string, unknown>) => Record<string, unknown>,
   options: { chmod0600?: boolean } = {},
 ): Record<string, unknown> {
-  const resolvedPath = path.resolve(configPath);
-  const rawToml = parseToml(fs.readFileSync(resolvedPath, "utf8")) as Record<string, any>;
-  if (!rawToml.world || typeof rawToml.world !== "object") {
-    rawToml.world = {};
-  }
-  const prev =
-    rawToml.world[worldKey] && typeof rawToml.world[worldKey] === "object"
-      ? ({ ...rawToml.world[worldKey] } as Record<string, unknown>)
-      : {};
-  const next = updater(prev);
-  rawToml.world[worldKey] = next;
-  const serialized = stringifyToml(rawToml);
-  if (options.chmod0600 && process.platform !== "win32") {
-    // Atomically write into a freshly created 0600 temp file before renaming over config.toml
-    // so an inline secret is never readable by other local users even momentarily.
-    const dir = path.dirname(resolvedPath);
-    const tmpPath = path.join(dir, `.config.toml.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`);
-    try {
-      const fd = fs.openSync(tmpPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
-      try {
-        fs.writeFileSync(fd, serialized, "utf8");
-      } finally {
-        fs.closeSync(fd);
-      }
-      fs.chmodSync(tmpPath, 0o600);
-      fs.renameSync(tmpPath, resolvedPath);
-    } catch (err) {
-      try {
-        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-      } catch {
-        // Ignore cleanup failure
-      }
-      throw err;
-    }
-  } else {
-    fs.writeFileSync(resolvedPath, serialized, "utf8");
-  }
-  return next;
+  let result: Record<string, unknown> = {};
+  updateEmaWorldConfig(
+    configPath,
+    (world) => {
+      const prev =
+        world[worldKey] && typeof world[worldKey] === "object"
+          ? ({ ...(world[worldKey] as Record<string, unknown>) } as Record<string, unknown>)
+          : {};
+      result = updater(prev);
+      world[worldKey] = result;
+    },
+    options,
+  );
+  return result;
 }
 
 export interface EmaWorldBilibiliConfig {
@@ -135,6 +180,8 @@ export interface EmaGlobalConfig {
     qqbot?: EmaWorldQQBotConfig;
     bilibili: EmaWorldBilibiliConfig;
     channel: EmaWorldChannelConfig;
+    /** Resolved `db_path` overrides for any horizontally contributed `[world.<id>]` tables. */
+    customDbPaths?: Record<string, string>;
   };
   sandbox?: EmaGlobalSandboxConfig;
 }
@@ -212,7 +259,7 @@ function parseQQBotConfig(
   }
   const dbPath =
     typeof obj.db_path === "string" && obj.db_path.trim()
-      ? obj.db_path.trim()
+      ? resolveConfigRelativePath(obj.db_path, sourcePath)
       : path.join(worldsDir, "qqbot-world.sqlite");
   return {
     dbPath,
@@ -220,7 +267,7 @@ function parseQQBotConfig(
     appSecret: typeof obj.app_secret === "string" && obj.app_secret.trim() ? obj.app_secret.trim() : undefined,
     appSecretFile:
       typeof obj.app_secret_file === "string" && obj.app_secret_file.trim()
-        ? obj.app_secret_file.trim()
+        ? resolveConfigRelativePath(obj.app_secret_file, sourcePath)
         : undefined,
     transport: rawTransport,
     sandbox: Boolean(obj.sandbox),
@@ -363,6 +410,22 @@ export function loadEmaGlobalConfig(
     throw new Error(`[EMA Config Panic] Missing [world.channel] section in ${resolvedPath}`);
   }
 
+  const customDbPaths: Record<string, string> = {};
+  for (const [key, section] of Object.entries(world)) {
+    if (
+      section &&
+      typeof section === "object" &&
+      !Array.isArray(section) &&
+      typeof (section as Record<string, unknown>).db_path === "string" &&
+      ((section as Record<string, unknown>).db_path as string).trim()
+    ) {
+      customDbPaths[key] = resolveConfigRelativePath(
+        (section as Record<string, unknown>).db_path as string,
+        resolvedPath,
+      );
+    }
+  }
+
   return {
     configPath: resolvedPath,
     appDataDir,
@@ -373,7 +436,10 @@ export function loadEmaGlobalConfig(
       url,
       dataDir,
       web: {
-        dbPath: requireNonEmptyString(world.web.db_path, "world.web.db_path", resolvedPath),
+        dbPath: resolveConfigRelativePath(
+          requireNonEmptyString(world.web.db_path, "world.web.db_path", resolvedPath),
+          resolvedPath,
+        ),
         initialSessions: requireStringArray(
           world.web.initial_sessions,
           "world.web.initial_sessions",
@@ -382,9 +448,8 @@ export function loadEmaGlobalConfig(
       },
       qqbot: parseQQBotConfig(world.qqbot, dataDir, resolvedPath),
       bilibili: {
-        dbPath: requireNonEmptyString(
-          world.bilibili.db_path,
-          "world.bilibili.db_path",
+        dbPath: resolveConfigRelativePath(
+          requireNonEmptyString(world.bilibili.db_path, "world.bilibili.db_path", resolvedPath),
           resolvedPath,
         ),
         rooms: requireStringArray(world.bilibili.rooms, "world.bilibili.rooms", resolvedPath),
@@ -400,13 +465,17 @@ export function loadEmaGlobalConfig(
         ),
       },
       channel: {
-        dbPath: requireNonEmptyString(world.channel.db_path, "world.channel.db_path", resolvedPath),
+        dbPath: resolveConfigRelativePath(
+          requireNonEmptyString(world.channel.db_path, "world.channel.db_path", resolvedPath),
+          resolvedPath,
+        ),
         channels: requireStringArray(
           world.channel.channels,
           "world.channel.channels",
           resolvedPath,
         ),
       },
+      customDbPaths,
     },
     ...(parsed.sandbox && typeof parsed.sandbox === "object"
       ? {

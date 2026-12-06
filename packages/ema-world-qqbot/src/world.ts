@@ -286,10 +286,13 @@ export class QQBotWorld extends EmaWorld {
                 headers: { "content-type": "application/json" },
               });
             }
-            return await this.handleWebhookRequest(
-              routeCtx.headers,
-              routeCtx.rawBodyBytes ?? routeCtx.rawBody ?? "",
-            );
+            if (!routeCtx.rawBodyBytes) {
+              return new Response(
+                JSON.stringify({ error: "Router adapter did not supply raw request body bytes." }),
+                { status: 500, headers: { "content-type": "application/json" } },
+              );
+            }
+            return await this.handleWebhookRequest(routeCtx.headers, routeCtx.rawBodyBytes);
           },
           "Official QQ Bot HTTPS Webhook endpoint (Ed25519 verified)",
         ),
@@ -421,15 +424,12 @@ export class QQBotWorld extends EmaWorld {
     }
 
     if (payload.op === 0 && typeof payload.t === "string" && payload.d) {
-      await this.handleInboundEvent(
-        {
-          eventType: payload.t,
-          eventId: typeof payload.id === "string" ? payload.id : undefined,
-          seq: typeof payload.s === "number" ? payload.s : null,
-          data: payload.d,
-        },
-        { deferHook: true },
-      );
+      await this.handleInboundEvent({
+        eventType: payload.t,
+        eventId: typeof payload.id === "string" ? payload.id : undefined,
+        seq: typeof payload.s === "number" ? payload.s : null,
+        data: payload.d,
+      });
     }
 
     return new Response(JSON.stringify({ op: 12, d: 0 }), {
@@ -443,10 +443,7 @@ export class QQBotWorld extends EmaWorld {
    * into `EmaInput`, atomically persists channel/message/cursor/reply-window in
    * `SqliteWorldStore`, and pushes newly accepted messages into `ctx.inputBatcher`.
    */
-  async handleInboundEvent(
-    envelope: QQBotEventEnvelope,
-    options: { deferHook?: boolean } = {},
-  ): Promise<EmaInput | null> {
+  async handleInboundEvent(envelope: QQBotEventEnvelope): Promise<EmaInput | null> {
     const { eventType, data } = envelope;
     if (eventType !== "C2C_MESSAGE_CREATE" && eventType !== "GROUP_AT_MESSAGE_CREATE") {
       return null;
@@ -529,13 +526,17 @@ export class QQBotWorld extends EmaWorld {
     if (inserted) {
       this.ctx?.inputBatcher.push(input);
       if (this.onInbound) {
-        if (options.deferHook) {
-          void Promise.resolve(this.onInbound(input, envelope)).catch((err) => {
-            this.onError?.(err instanceof Error ? err : new Error(String(err)));
-          });
-        } else {
-          await this.onInbound(input, envelope);
-        }
+        // Durable SQLite persistence is the transport completion boundary for both WebSocket
+        // and Webhook; schedule onInbound asynchronously so slow hooks or synchronous throws
+        // never stall WebSocket ingestion or fail an already-committed Webhook ACK.
+        const hook = this.onInbound;
+        setImmediate(() => {
+          void Promise.resolve()
+            .then(() => hook(input, envelope))
+            .catch((err) => {
+              this.onError?.(err instanceof Error ? err : new Error(String(err)));
+            });
+        });
       }
     }
     return input;

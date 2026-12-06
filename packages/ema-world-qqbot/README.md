@@ -1,10 +1,18 @@
-# @penguinharness/ema-world-qqbot
+# `@penguinharness/ema-world-qqbot`
 
-Official Tencent QQ Bot horizontal World plugin for EverMemoryArchive (EMA), registered via `UseEmaPlugin.worlds`.
+Official Tencent QQ Bot horizontal World plugin for [EverMemoryArchive (EMA)](https://github.com/EmaFanClub/EverMemoryArchive).
 
-- **Zero external runtime dependencies**: uses Node 24 native `fetch`, `WebSocket`, `node:crypto` (Ed25519), and `node:sqlite`.
-- **Headless / remote-server friendly**: works over SSH without a browser or UI via `ema qqbot setup | status | run | send`.
-- **Dual inbound transport**:
-  - `websocket` (default): connects directly to QQ Bot Gateway (`GROUP_AND_C2C_EVENT`) with no public domain required.
-  - `webhook`: handles `op: 13` Ed25519 URL challenge and `op: 0` `X-Signature-Ed25519` fail-closed `401` verification at `/api/plugins/@penguinharness/use-ema/world/qqbot/webhook`.
-- **Passive reply windows**: persists 60-minute `msg_id` + atomic `msg_seq` windows in `SqliteWorldStore` and guards out-of-window proactive sends.
+- Registers onto `UseEmaPlugin.worlds` (`worldId: "qqbot"`), backed by EMA's shared `SqliteWorldStore`.
+- **Headless / Remote-Server First** (`ema qqbot` / `ema-qqbot`): zero UI, zero browser, zero external runtime dependencies (Node 24 native `fetch`, `WebSocket`, `node:crypto` Ed25519, `node:sqlite`).
+- **Dual Inbound Transport**:
+  - **WebSocket Gateway (default, zero public domain)**: connects directly to Tencent's official `/gateway` (`GROUP_AND_C2C_EVENT = 1 << 25`).
+  - **HTTPS Ed25519 Webhook (optional)**: run the dedicated standalone listener `ema qqbot run --transport webhook --webhook-host 127.0.0.1 --webhook-port 18080` behind an HTTPS reverse proxy (Caddy/Nginx) forwarding `POST /world/qqbot/webhook` (hosted `UseEmaPlugin` routes remain protected behind Penguin user authentication).
+
+## Headless Quickstart (SSH)
+
+```bash
+ema qqbot setup --app-id <AppID> --app-secret-file ~/.config/qqbot.secret --persona aoi_rei
+ema qqbot status
+ema qqbot run --session <penguin-session-id>
+ema qqbot send --user <user_openid> --message "Hello from EMA"
+```

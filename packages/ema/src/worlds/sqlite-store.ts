@@ -40,8 +40,17 @@ export class SqliteWorldStore {
       fs.mkdirSync(path.dirname(this.dbPath), { recursive: true });
     }
     this.db = new DatabaseSync(this.dbPath);
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
-    this.initSchema();
+    try {
+      this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+      this.initSchema();
+    } catch (err) {
+      try {
+        this.db.close();
+      } catch {
+        // Ignore close failure
+      }
+      throw err;
+    }
   }
 
   static open(dbPath: string, worldId: string): SqliteWorldStore {
@@ -97,14 +106,26 @@ export class SqliteWorldStore {
       );
     `);
 
-    // Migrate existing reply_windows tables created prior to max_seq / created_at columns.
-    const cols = this.db.prepare(`PRAGMA table_info(reply_windows)`).all() as Array<{ name?: string }>;
-    const colNames = new Set(cols.map((c) => c.name));
-    if (!colNames.has("max_seq")) {
-      this.db.exec(`ALTER TABLE reply_windows ADD COLUMN max_seq INTEGER NOT NULL DEFAULT 5;`);
-    }
-    if (!colNames.has("created_at")) {
-      this.db.exec(`ALTER TABLE reply_windows ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;`);
+    // Serialize schema upgrades under BEGIN IMMEDIATE so concurrent CLI + host
+    // startups against a pre-upgrade DB cannot race on ALTER TABLE ADD COLUMN.
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const cols = this.db.prepare(`PRAGMA table_info(reply_windows)`).all() as Array<{ name?: string }>;
+      const colNames = new Set(cols.map((c) => c.name));
+      if (!colNames.has("max_seq")) {
+        this.db.exec(`ALTER TABLE reply_windows ADD COLUMN max_seq INTEGER NOT NULL DEFAULT 5;`);
+      }
+      if (!colNames.has("created_at")) {
+        this.db.exec(`ALTER TABLE reply_windows ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;`);
+      }
+      this.db.exec("COMMIT");
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // Ignore rollback failure
+      }
+      throw err;
     }
   }
 
@@ -124,7 +145,7 @@ export class SqliteWorldStore {
            kind = excluded.kind,
            title = COALESCE(excluded.title, channels.title),
            meta_json = COALESCE(excluded.meta_json, channels.meta_json),
-           updated_at = excluded.updated_at`,
+           updated_at = MAX(channels.updated_at, excluded.updated_at)`,
       )
       .run(
         channel.channelId,
@@ -247,15 +268,16 @@ export class SqliteWorldStore {
   ): { inserted: boolean; windowUpdated: boolean } {
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      this.upsertChannel({
-        ...channel,
-        updatedAt: channel.updatedAt ?? input.timestamp,
-      });
       const inserted = this.appendMessage(channel.channelId, input);
       if (!inserted) {
         this.db.exec("COMMIT");
         return { inserted: false, windowUpdated: false };
       }
+
+      this.upsertChannel({
+        ...channel,
+        updatedAt: channel.updatedAt ?? input.timestamp,
+      });
 
       let windowUpdated = false;
       if (replyWindow) {

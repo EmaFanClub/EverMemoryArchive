@@ -361,10 +361,12 @@ export async function runQQBotCli(
     if (effectiveCfg.transport === "webhook") {
       webhookServer = http.createServer(async (req, res) => {
         try {
-          const reqUrl = new URL(req.url || "/", `http://${webhookHost}:${webhookPort}`);
-          // Strictly expose ONLY the Ed25519-verified webhook callback endpoint;
-          // never fall back to unauthenticated history/send routes on this listener.
-          if (reqUrl.pathname !== "/world/qqbot/webhook") {
+          // Match exact request-target pathname without URL normalization or host interpolation
+          // (supports IPv6 bind hosts like ::1 and rejects non-canonical paths like /world/qqbot/../qqbot/webhook).
+          const rawTarget = req.url || "/";
+          const qIdx = rawTarget.indexOf("?");
+          const rawPath = qIdx >= 0 ? rawTarget.slice(0, qIdx) : rawTarget;
+          if (rawPath !== "/world/qqbot/webhook") {
             res.statusCode = 404;
             res.setHeader("content-type", "application/json");
             res.end(JSON.stringify({ error: "Not found" }));
@@ -409,6 +411,9 @@ export async function runQQBotCli(
       });
     }
 
+    const formattedHost = webhookHost.includes(":") && !webhookHost.startsWith("[")
+      ? `[${webhookHost}]`
+      : webhookHost;
     console.log(
       JSON.stringify({
         event: "started",
@@ -416,7 +421,7 @@ export async function runQQBotCli(
         appId: effectiveCfg.appId,
         transport: effectiveCfg.transport,
         sandbox: effectiveCfg.sandbox,
-        webhookUrl: webhookServer ? `http://${webhookHost}:${webhookPort}/world/qqbot/webhook` : null,
+        webhookUrl: webhookServer ? `http://${formattedHost}:${webhookPort}/world/qqbot/webhook` : null,
         session: sessionId || null,
       }),
     );

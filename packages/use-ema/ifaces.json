@@ -1,5 +1,5 @@
 {
- "hash": "afb1858bafbad63ed0cf4ce386dc8543c28c531fd9ca77a0464018dc4c8b65ef",
+ "hash": "54f1df6d1347bf1727db2ffc3bdb8a0e555cf2cfc94f07bc48180d42b04c499d",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -212,6 +212,9 @@
     },
     "channel": {
      "$ref": "@prism-shadow/EverMemoryArchive#EmaWorldChannelConfig"
+    },
+    "customDbPaths?": {
+     "$ref": "typescript#Record<string,string>"
     }
    },
    "sandbox?": {
