@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { XMLBuilder, XMLValidator } from "fast-xml-parser";
-import type { EmaInput, EmaInputBatcher, Disposable } from "./interfaces.js";
+import type { EmaAttachment, EmaInput, EmaInputBatcher, Disposable } from "./interfaces.js";
 
 export interface EmaBatcherOptions {
   /** Debounce window for coalescing bursty inputs (ms, default: 400) */
@@ -46,22 +46,67 @@ export function validateInputXml(xml: string): boolean {
   return result === true;
 }
 
+export interface FormatBatchXmlOptions {
+  /**
+   * When true, includes a local wall-clock `time="HH:mm:ss"` attribute on each `<Message>`
+   * so the companion can distinguish crossing messages (sent before its previous reply).
+   */
+  includeMessageTime?: boolean;
+}
+
+function formatLocalHms(timestampMs: number): string {
+  const d = new Date(timestampMs);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const ss = String(d.getSeconds()).padStart(2, "0");
+  return `${hh}:${mm}:${ss}`;
+}
+
+function formatAttachmentXmlNode(att: EmaAttachment): Record<string, string | number> {
+  const node: Record<string, string | number> = {
+    "@_kind": att.kind,
+  };
+  if (att.mimeType) node["@_mime"] = att.mimeType;
+  if (att.width && att.height) node["@_orig"] = `${att.width}x${att.height}`;
+  if (att.size && att.size > 0) node["@_bytes"] = att.size;
+  if (att.fileName) node["@_name"] = att.fileName;
+  if (att.localPath) node["@_path"] = att.localPath;
+  if (att.sha256) node["@_sha256"] = att.sha256.slice(0, 16);
+  if (att.platformRef) node["@_status"] = att.platformRef;
+  return node;
+}
+
 /**
  * Serializes a batch of EmaInputs into a structured XML <Input> payload
  * using fast-xml-parser with automatic entity escaping and syntax validation.
  *
  * @throws {Error} if resulting XML fails validation.
  */
-export function formatBatchToXml(batch: ReadonlyArray<EmaInput>): string {
+export function formatBatchToXml(
+  batch: ReadonlyArray<EmaInput>,
+  options?: FormatBatchXmlOptions,
+): string {
   if (batch.length === 0) {
     return "<Input></Input>";
   }
 
   const primary = batch[0];
-  const messages = batch.map((item) => ({
-    "@_id": item.id,
-    "#text": item.content,
-  }));
+  const messages = batch.map((item) => {
+    const msgNode: Record<string, unknown> = {
+      "@_id": item.id,
+    };
+    if (options?.includeMessageTime && Number.isFinite(item.timestamp) && item.timestamp > 0) {
+      msgNode["@_time"] = formatLocalHms(item.timestamp);
+    }
+    if (item.attachments && item.attachments.length > 0) {
+      const attNodes = item.attachments.map(formatAttachmentXmlNode);
+      msgNode.Attachment = attNodes.length === 1 ? attNodes[0] : attNodes;
+    }
+    if (item.content || !item.attachments || item.attachments.length === 0) {
+      msgNode["#text"] = item.content;
+    }
+    return msgNode;
+  });
 
   const payloadObject = {
     Input: {
@@ -153,6 +198,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
         content TEXT NOT NULL,
         timestamp INTEGER NOT NULL,
         reply_to TEXT,
+        attachments TEXT,
         metadata TEXT,
         status TEXT DEFAULT 'pending',
         created_at INTEGER NOT NULL
@@ -160,11 +206,19 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
       CREATE INDEX IF NOT EXISTS idx_input_queue_status ON input_queue (status, timestamp);
     `);
 
+    // Backward-compatible schema migration for existing input-batcher.sqlite files
+    const columns = this.db.prepare("PRAGMA table_info(input_queue)").all() as Array<{
+      name?: string;
+    }>;
+    if (!columns.some((col) => col.name === "attachments")) {
+      this.db.exec("ALTER TABLE input_queue ADD COLUMN attachments TEXT");
+    }
+
     this.insertStmt = this.db.prepare(`
       INSERT OR IGNORE INTO input_queue (
         id, world, part_id, sender_id, sender_name, is_owner,
-        content, timestamp, reply_to, metadata, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+        content, timestamp, reply_to, attachments, metadata, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
     `);
 
     this.selectPendingStmt = this.db.prepare(`
@@ -209,6 +263,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
         input.content,
         input.timestamp,
         input.replyTo ?? null,
+        input.attachments && input.attachments.length > 0 ? JSON.stringify(input.attachments) : null,
         input.metadata ? JSON.stringify(input.metadata) : null,
         Date.now(),
       );
@@ -273,6 +328,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
           content: string;
           timestamp: number;
           reply_to: string | null;
+          attachments: string | null;
           metadata: string | null;
         }> = [];
 
@@ -329,6 +385,9 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
             content: r.content,
             timestamp: r.timestamp,
             replyTo: r.reply_to ?? undefined,
+            attachments: r.attachments
+              ? (JSON.parse(r.attachments) as EmaAttachment[])
+              : undefined,
             metadata: r.metadata ? (JSON.parse(r.metadata) as Record<string, unknown>) : undefined,
           }));
 

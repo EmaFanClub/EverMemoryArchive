@@ -7,7 +7,12 @@
 
 import { Bind, Module } from "@prismshadow/penguin-core/plugin";
 import type { Plugin } from "@prismshadow/penguin-core/plugin";
-import type { EmaGlobalConfig, EmaWorld, SqliteWorldStore } from "@prism-shadow/EverMemoryArchive";
+import type {
+  EmaAttachment,
+  EmaGlobalConfig,
+  EmaWorld,
+  SqliteWorldStore,
+} from "@prism-shadow/EverMemoryArchive";
 import { createQQBotWorld } from "./world.js";
 
 export const PACKAGE_NAME = "@penguinharness/ema-world-qqbot";
@@ -72,6 +77,7 @@ export class EmaWorldQQBotPlugin {
       senderId?: string;
       messageId?: string;
       timestamp?: number;
+      attachments?: ReadonlyArray<EmaAttachment>;
       preferredPersonaId?: string;
     }) => Promise<{
       personaId: string;
@@ -92,7 +98,9 @@ export class EmaWorldQQBotPlugin {
       store: deps.store,
       onInbound: deps.dispatchToCompanion
         ? async (input) => {
-            if (!input.content.trim()) return;
+            if (!input.content.trim() && (!input.attachments || input.attachments.length === 0)) {
+              return;
+            }
             const preferredPersonaId =
               typeof input.metadata?.targetPersona === "string"
                 ? input.metadata.targetPersona
@@ -105,6 +113,7 @@ export class EmaWorldQQBotPlugin {
               messageId: input.id,
               timestamp: input.timestamp,
               content: input.content,
+              attachments: input.attachments,
               preferredPersonaId,
             });
             if (!res) {

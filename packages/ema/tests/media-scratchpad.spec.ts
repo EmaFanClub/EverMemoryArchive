@@ -1,0 +1,241 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { afterEach, describe, expect, it } from "vitest";
+import { EmaMediaScratchpad } from "../src/media-scratchpad.js";
+import { SimpleEmaInputBatcher, formatBatchToXml } from "../src/input-batcher.js";
+import type { EmaInput } from "../src/interfaces.js";
+
+const tmpDirs: string[] = [];
+function mkTmpDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tmpDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tmpDirs.length > 0) {
+    const dir = tmpDirs.pop()!;
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+  }
+});
+
+describe("EmaMediaScratchpad & Multimodal InputBatcher", () => {
+  it("deduplicates identical images by SHA-256 and enforces LRU disk quota + TTL eviction", async () => {
+    const dir = mkTmpDir("ema-media-lru-");
+    let nowMs = 1_700_000_000_000;
+    const scratchpad = new EmaMediaScratchpad({
+      dir,
+      maxTotalBytes: 2_500, // Tight quota to exercise LRU eviction deterministically
+      maxAgeMs: 60_000,
+      now: () => nowMs,
+      compressor: async (_origPath, _mime, outPath) => {
+        const fakePreview = Buffer.alloc(100, 0xab);
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        fs.writeFileSync(outPath, fakePreview);
+        return { data: fakePreview, mimeType: "image/webp", origWidth: 1200, origHeight: 800 };
+      },
+    });
+
+    try {
+      const imgA = Buffer.alloc(1_000, 1);
+      const imgB = Buffer.alloc(1_000, 2);
+      const imgC = Buffer.alloc(1_000, 3);
+
+      const e1 = await scratchpad.ingestBuffer(imgA, {
+        mimeType: "image/png",
+        sourceUrl: "https://cdn.example.com/a1.png",
+        generatePreview: true,
+      });
+      expect(e1.deduplicated).toBe(false);
+      expect(e1.width).toBe(1200);
+      expect(e1.height).toBe(800);
+      expect(fs.existsSync(e1.origPath)).toBe(true);
+
+      // Re-ingesting identical bytes from a different URL deduplicates with 0 extra disk usage
+      nowMs += 1_000;
+      const e1Dup = await scratchpad.ingestBuffer(imgA, {
+        mimeType: "image/png",
+        sourceUrl: "https://cdn.example.com/a2.png",
+        generatePreview: true,
+      });
+      expect(e1Dup.deduplicated).toBe(true);
+      expect(e1Dup.sha256).toBe(e1.sha256);
+      expect(scratchpad.getStats().count).toBe(1);
+
+      // Add imgB (total ~2200 <= 2500)
+      nowMs += 1_000;
+      const e2 = await scratchpad.ingestBuffer(imgB, {
+        mimeType: "image/jpeg",
+        generatePreview: true,
+      });
+      expect(scratchpad.getStats().count).toBe(2);
+
+      // Touch imgA so imgB becomes LRU-oldest
+      nowMs += 1_000;
+      await scratchpad.ingestBuffer(imgA, { mimeType: "image/png", generatePreview: true });
+
+      // Add imgC -> total would be 3300 > 2500 -> imgB must be LRU-evicted, imgA & imgC retained
+      nowMs += 1_000;
+      const e3 = await scratchpad.ingestBuffer(imgC, {
+        mimeType: "image/webp",
+        generatePreview: true,
+      });
+      expect(scratchpad.getStats().count).toBe(2);
+      expect(scratchpad.getStats().totalBytes).toBeLessThanOrEqual(2_500);
+      expect(fs.existsSync(e2.origPath)).toBe(false);
+      expect(fs.existsSync(e1.origPath)).toBe(true);
+      expect(fs.existsSync(e3.origPath)).toBe(true);
+
+      // Advance past TTL (60_000ms) -> prune() evicts all expired objects
+      nowMs += 120_000;
+      const evicted = scratchpad.prune();
+      expect(evicted).toBe(2);
+      expect(scratchpad.getStats().count).toBe(0);
+      expect(fs.existsSync(e1.origPath)).toBe(false);
+      expect(fs.existsSync(e3.origPath)).toBe(false);
+    } finally {
+      scratchpad.dispose();
+    }
+  });
+
+  it("caps inline previews per batch at maxInlineImagesPerBatch while keeping all originals in scratchpad", async () => {
+    const dir = mkTmpDir("ema-media-cap-");
+    const scratchpad = new EmaMediaScratchpad({
+      dir,
+      maxInlineImagesPerBatch: 2,
+      maxDownloadBytes: 2_000,
+      fetchImpl: (async (url: string | URL | Request) => {
+        const s = String(url);
+        if (s.includes("too-big")) {
+          return new Response(Buffer.alloc(5_000, 9), {
+            status: 200,
+            headers: { "content-type": "image/png" },
+          });
+        }
+        const seed = Number(s.split("/").pop()?.replace(/\D/g, "") || "1");
+        return new Response(Buffer.alloc(300, seed), {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        });
+      }) as typeof fetch,
+      compressor: async (_origPath, _mime, outPath) => {
+        const preview = Buffer.from("webp-preview");
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        fs.writeFileSync(outPath, preview);
+        return { data: preview, mimeType: "image/webp", origWidth: 640, origHeight: 480 };
+      },
+    });
+
+    try {
+      const batch: EmaInput[] = [
+        {
+          id: "m1",
+          world: "qqbot",
+          partId: "qqbot:group:g1",
+          sender: { id: "u1", name: "Alice" },
+          content: "看这几张图",
+          timestamp: Date.parse("2026-12-07T02:54:42+08:00"),
+          attachments: [
+            { kind: "image", url: "https://cdn.example.com/1.png", mimeType: "image/png" },
+            { kind: "image", url: "https://cdn.example.com/2.png", mimeType: "image/png" },
+            { kind: "image", url: "https://cdn.example.com/3.png", mimeType: "image/png" },
+            { kind: "image", url: "https://cdn.example.com/too-big.png", mimeType: "image/png" },
+          ],
+        },
+      ];
+
+      const prepared = await scratchpad.prepareBatch(batch);
+      expect(prepared.inlineImages).toHaveLength(2);
+      expect(prepared.inlineImages[0].imageUrl).toMatch(/^data:image\/webp;base64,/);
+
+      const atts = prepared.batch[0].attachments!;
+      expect(atts[0].platformRef).toBe("inline_preview");
+      expect(atts[1].platformRef).toBe("inline_preview");
+      expect(atts[2].platformRef).toBe("scratchpad_only");
+      expect(atts[2].localPath && fs.existsSync(atts[2].localPath)).toBe(true);
+      expect(atts[3].platformRef).toBe("download_failed");
+
+      const xml = formatBatchToXml(prepared.batch, { includeMessageTime: true });
+      expect(xml).toContain('time="');
+      expect(xml).toContain('status="inline_preview"');
+      expect(xml).toContain('status="scratchpad_only"');
+      expect(xml).toContain('orig="640x480"');
+    } finally {
+      scratchpad.dispose();
+    }
+  });
+
+  it("compresses a real high-res PNG into a <= 512px preview using host Pillow/ImageMagick", async () => {
+    const dir = mkTmpDir("ema-media-real-");
+    const samplePng = path.join(dir, "big.png");
+    let created = false;
+    try {
+      execFileSync(
+        "python3",
+        [
+          "-c",
+          `from PIL import Image; Image.new("RGB", (1200, 800), (80, 140, 220)).save(${JSON.stringify(samplePng)}, "PNG")`,
+        ],
+        { timeout: 5_000 },
+      );
+      created = fs.existsSync(samplePng);
+    } catch {
+      created = false;
+    }
+    if (!created) return;
+
+    const scratchpad = new EmaMediaScratchpad({ dir, previewMaxDimension: 512 });
+    try {
+      const buf = fs.readFileSync(samplePng);
+      const entry = await scratchpad.ingestBuffer(buf, {
+        mimeType: "image/png",
+        generatePreview: true,
+      });
+      expect(entry.width).toBe(1200);
+      expect(entry.height).toBe(800);
+      expect(entry.previewPath && fs.existsSync(entry.previewPath)).toBe(true);
+      expect(entry.previewBytes).toBeGreaterThan(0);
+      expect(["image/webp", "image/jpeg"]).toContain(entry.previewMimeType);
+    } finally {
+      scratchpad.dispose();
+    }
+  });
+
+  it("persists and restores EmaInput attachments across SQLite SimpleEmaInputBatcher flush", async () => {
+    const dir = mkTmpDir("ema-batcher-att-");
+    const dbPath = path.join(dir, "batcher.sqlite");
+    const batcher = new SimpleEmaInputBatcher({ dbPath, debounceMs: 5000, maxWaitMs: 5000 });
+    try {
+      batcher.push({
+        id: "img-msg-1",
+        world: "qqbot",
+        partId: "qqbot:c2c:user1",
+        sender: { id: "user1", name: "User" },
+        content: "",
+        timestamp: 1_700_000_000_000,
+        attachments: [
+          {
+            kind: "image",
+            url: "https://cdn.example.com/cat.jpg",
+            mimeType: "image/jpeg",
+            width: 800,
+            height: 600,
+          },
+        ],
+      });
+      const flushed = await batcher.flush();
+      expect(flushed).toHaveLength(1);
+      expect(flushed[0].attachments).toHaveLength(1);
+      expect(flushed[0].attachments?.[0].url).toBe("https://cdn.example.com/cat.jpg");
+      expect(flushed[0].attachments?.[0].width).toBe(800);
+    } finally {
+      batcher.dispose();
+    }
+  });
+});

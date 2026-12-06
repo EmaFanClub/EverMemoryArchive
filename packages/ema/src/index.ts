@@ -10,6 +10,7 @@ export * from "./interfaces.js";
 export * from "./channel.js";
 export * from "./router.js";
 export * from "./input-batcher.js";
+export * from "./media-scratchpad.js";
 export * from "./worlds/sqlite-store.js";
 export * from "./worlds/penguin-channel-world.js";
 export * from "./worlds/bilibili/index.js";

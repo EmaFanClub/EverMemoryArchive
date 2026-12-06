@@ -18,6 +18,7 @@ import type { Hono } from "hono";
 import {
   DEFAULT_PENGUIN_PROJECT_ID,
   EMA_APP_ID,
+  EmaMediaScratchpad,
   SimpleEmaInputBatcher,
   createWorldHubInstance,
   ensureEmaGlobalConfig,
@@ -208,9 +209,15 @@ export class UseEmaPlugin {
     const batcherDbPath = path.join(emaConfig.world.dataDir, "input-batcher.sqlite");
     const inputBatcher = new SimpleEmaInputBatcher({
       dbPath: batcherDbPath,
-      debounceMs: 800,
-      maxWaitMs: 2500,
+      debounceMs: 1200,
+      maxWaitMs: 3000,
       deferredAck: true,
+    });
+
+    // Bounded content-addressed media scratchpad (SHA-256 dedup + 500 MiB / 7d LRU eviction)
+    // for multimodal image/sticker perception without unbounded disk or context growth.
+    const mediaScratchpad = new EmaMediaScratchpad({
+      dir: path.join(emaConfig.world.dataDir, "media-scratchpad"),
     });
 
     // Per-persona serialized queue & parallel RFC-0006/RFC-0007 prefix consolidators
@@ -296,6 +303,7 @@ export class UseEmaPlugin {
             {
               runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: this.worldHub },
               globalCfg: latestCfg,
+              mediaScratchpad,
             },
           );
           if (res.sessionId) {
@@ -326,6 +334,7 @@ export class UseEmaPlugin {
         },
         content: req.content,
         timestamp: req.timestamp ?? Date.now(),
+        ...(req.attachments && req.attachments.length > 0 ? { attachments: req.attachments } : {}),
         metadata: { targetPersona: resolved.personaId },
       };
       inputBatcher.push(worldInput);
@@ -362,6 +371,7 @@ export class UseEmaPlugin {
     } catch (err) {
       batchSub.dispose();
       inputBatcher.dispose();
+      mediaScratchpad.dispose();
       closeStoresReverse(worldStores);
       throw err;
     }
@@ -371,6 +381,7 @@ export class UseEmaPlugin {
       try {
         batchSub.dispose();
         inputBatcher.dispose();
+        mediaScratchpad.dispose();
         for (const { handle } of consolidators.values()) {
           try {
             handle.dispose();

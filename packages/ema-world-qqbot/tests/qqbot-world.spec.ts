@@ -14,6 +14,7 @@ import {
   createQQBotRestClient,
   createQQBotTokenManager,
   createQQBotWorld,
+  decodeQQFaceTags,
   deriveQQBotEd25519KeyPair,
   QQBotGatewayClient,
   QQBOT_INTENT_GROUP_AND_C2C,
@@ -493,6 +494,54 @@ describe("@penguinharness/ema-world-qqbot", () => {
     expect(receivedEvents[0].eventType).toBe("GROUP_AT_MESSAGE_CREATE");
     gateway.close();
     expect(gateway.state).toBe("closed");
+  });
+
+  it("decodes QQ <faceType=...> inline tags and preserves image attachment dimensions", async () => {
+    expect(
+      decodeQQFaceTags('<faceType=4,faceId="",ext="eyJ0ZXh0IjoiW+WRhl0ifQ=="> 怎么没喊我'),
+    ).toBe("[呆] 怎么没喊我");
+    expect(decodeQQFaceTags('<faceType=1,faceId="178",ext="invalid-base64">')).toBe("[QQ表情#178]");
+
+    const store = SqliteWorldStore.open(":memory:", "qqbot");
+    stores.push(store);
+    const received: EmaInput[] = [];
+    const world = createQQBotWorld({
+      config: { dbPath: ":memory:", appId: "102", appSecret: "sec", transport: "passive" },
+      store,
+      onInbound: (inp) => {
+        received.push(inp);
+      },
+    });
+    const parsed = await world.handleInboundEvent({
+      eventType: "C2C_MESSAGE_CREATE",
+      data: {
+        id: "msg-face-img-1",
+        content: '<faceType=4,faceId="",ext="eyJ0ZXh0IjoiW+WRhl0ifQ==">',
+        author: { user_openid: "u-open-1" },
+        attachments: [
+          {
+            content_type: "image/jpeg",
+            url: "//multimedia.nt.qq.com.cn/download?id=123",
+            filename: "sticker.jpg",
+            size: 12345,
+            width: 512,
+            height: 512,
+          },
+        ],
+      },
+    });
+
+    expect(parsed?.content).toBe("[呆]");
+    expect(parsed?.attachments).toHaveLength(1);
+    expect(parsed?.attachments?.[0]).toMatchObject({
+      kind: "image",
+      url: "https://multimedia.nt.qq.com.cn/download?id=123",
+      mimeType: "image/jpeg",
+      width: 512,
+      height: 512,
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(received).toHaveLength(1);
   });
 
   it("supports headless SSH setup and status --no-probe without ever printing appSecret", async () => {

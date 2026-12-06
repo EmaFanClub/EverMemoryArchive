@@ -23,6 +23,11 @@ export interface LlmCallOptions {
   thinkingLevel?: "low" | "medium" | "high" | "xhigh" | "max";
   workspace?: string;
   timeoutMs?: number;
+  /**
+   * Optional multimodal image URLs (`data:image/...;base64,...` or `http(s)://...`)
+   * passed alongside the text prompt via Penguin's native `image_url` input parts.
+   */
+  images?: ReadonlyArray<string>;
 }
 
 export interface LlmCallResponse {
@@ -422,11 +427,22 @@ export class PenguinServerLLMClient {
         }
       }
 
+      const taskInput: Array<
+        { type: "text"; text: string } | { type: "image_url"; imageUrl: string }
+      > = [{ type: "text", text: prompt }];
+      if (options.images && options.images.length > 0) {
+        for (const imageUrl of options.images) {
+          if (typeof imageUrl === "string" && imageUrl.trim()) {
+            taskInput.push({ type: "image_url", imageUrl: imageUrl.trim() });
+          }
+        }
+      }
+
       await this.requestJson(
         "POST",
         `/api/sessions/${encodeURIComponent(sessionId)}/tasks`,
         {
-          input: [{ type: "text", text: prompt }],
+          input: taskInput,
         },
       );
 
@@ -615,11 +631,22 @@ export class PenguinServerLLMClient {
         }
       }
 
+      const taskInput: Array<
+        { type: "text"; text: string } | { type: "image_url"; imageUrl: string }
+      > = [{ type: "text", text: prompt }];
+      if (options.images && options.images.length > 0) {
+        for (const imageUrl of options.images) {
+          if (typeof imageUrl === "string" && imageUrl.trim()) {
+            taskInput.push({ type: "image_url", imageUrl: imageUrl.trim() });
+          }
+        }
+      }
+
       await this.requestJson(
         "POST",
         `/api/sessions/${encodeURIComponent(sessionId)}/tasks`,
         {
-          input: [{ type: "text", text: prompt }],
+          input: taskInput,
         },
       );
 
@@ -856,7 +883,16 @@ export function parseSessionTraceTurns(
       }
       const msgMatches = [...rawUserText.matchAll(/<Message[^>]*>([\s\S]*?)<\/Message>/gi)];
       if (msgMatches.length > 0) {
-        inputText = msgMatches.map((m) => m[1].trim()).join(" / ");
+        inputText = msgMatches
+          .map((m) =>
+            m[1]
+              .replace(/<Attachment[^>]*kind=["'](image|sticker)["'][^>]*\/?>/gi, "[图片]")
+              .replace(/<Attachment[^>]*\/?>/gi, "[附件]")
+              .replace(/\s+/g, " ")
+              .trim(),
+          )
+          .filter(Boolean)
+          .join(" / ");
       } else if (rawUserText.includes("[RFC-0002 Channel Event]") && pendingUser.toolOutputs.length > 0) {
         inputText = `[频道消息事件 (${channel})]: ${pendingUser.toolOutputs.join(" ").slice(0, 360)}`;
       }

@@ -1,5 +1,5 @@
 {
- "hash": "7728327f9903e146f03a7c419280287daad0670421762f0cdf7b21819fd5525b",
+ "hash": "c853a412c2adb677aa6d68b96ff6c97eaccb28cd96f20382cf6ac66ccf7c991f",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -247,6 +247,9 @@
    "senderId?": "string",
    "messageId?": "string",
    "timestamp?": "number",
+   "attachments?": {
+    "$ref": "typescript#ReadonlyArray<EmaAttachment>"
+   },
    "preferredPersonaId?": "string"
   },
   "@penguinharness/use-ema#EmaWorldCompanionDispatchResult": {
@@ -286,6 +289,18 @@
    "dataDir": "string",
    "cacheDir": "string",
    "stateDir": "string"
+  },
+  "@prism-shadow/EverMemoryArchive#EmaAttachment": {
+   "kind": "'image'|'audio'|'video'|'file'|'sticker'",
+   "url?": "string",
+   "mimeType?": "string",
+   "fileName?": "string",
+   "size?": "number",
+   "width?": "number",
+   "height?": "number",
+   "localPath?": "string",
+   "sha256?": "string",
+   "platformRef?": "string"
   },
   "@prism-shadow/EverMemoryArchive#EmaGlobalConfig": {
    "configPath": "string",
@@ -382,6 +397,12 @@
   "typescript#ReadonlyArray<BuiltinPersonaEntry>": [
    {
     "$ref": "@penguinharness/use-ema#BuiltinPersonaEntry"
+   },
+   "[]"
+  ],
+  "typescript#ReadonlyArray<EmaAttachment>": [
+   {
+    "$ref": "@prism-shadow/EverMemoryArchive#EmaAttachment"
    },
    "[]"
   ],

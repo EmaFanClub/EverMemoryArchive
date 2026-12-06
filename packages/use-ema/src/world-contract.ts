@@ -7,7 +7,12 @@
  */
 
 import { Interface, type Opaque, type Slot } from "@prismshadow/penguin-core/kernel";
-import type { EmaGlobalConfig, EmaWorld, SqliteWorldStore } from "@prism-shadow/EverMemoryArchive";
+import type {
+  EmaAttachment,
+  EmaGlobalConfig,
+  EmaWorld,
+  SqliteWorldStore,
+} from "@prism-shadow/EverMemoryArchive";
 
 /** Declarative configuration field rendered dynamically by Studio Step 4 or inspected by CLI. */
 export interface EmaWorldConfigField {
@@ -50,6 +55,7 @@ export interface EmaWorldCompanionDispatchRequest {
   senderId?: string;
   messageId?: string;
   timestamp?: number;
+  attachments?: ReadonlyArray<EmaAttachment>;
   preferredPersonaId?: string;
 }
 

@@ -118,6 +118,45 @@ export function parseQQBotChannelId(
   return null;
 }
 
+/**
+ * Decodes Tencent QQ Bot inline system-face markup such as
+ * `<faceType=4,faceId="",ext="eyJ0ZXh0IjoiW+WRhl0ifQ==">` into readable text like `[呆]`.
+ *
+ * Official QQ Bot gateways do not send image URLs for built-in QQ faces; the human-readable
+ * label is Base64-encoded JSON inside the `ext` attribute (`{"text":"[呆]"}`).
+ */
+export function decodeQQFaceTags(raw: string): string {
+  if (!raw || !raw.includes("<faceType=")) return raw;
+  return raw.replace(/<faceType=\d+[^>]*>/g, (tag) => {
+    const extMatch = /ext=["']([^"']+)["']/.exec(tag);
+    if (extMatch?.[1]) {
+      try {
+        const decoded = Buffer.from(extMatch[1], "base64").toString("utf-8");
+        const parsed = JSON.parse(decoded) as { text?: unknown };
+        if (typeof parsed?.text === "string" && parsed.text.trim()) {
+          const label = parsed.text.trim();
+          return label.startsWith("[") && label.endsWith("]") ? label : `[${label}]`;
+        }
+      } catch {
+        // Fall through to faceId fallback
+      }
+    }
+    const idMatch = /faceId=["']([^"']+)["']/.exec(tag);
+    if (idMatch?.[1]?.trim()) {
+      return `[QQ表情#${idMatch[1].trim()}]`;
+    }
+    return "[表情]";
+  });
+}
+
+function normalizeAttachmentUrl(rawUrl: unknown): string | undefined {
+  if (typeof rawUrl !== "string") return undefined;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith("//")) return `https:${trimmed}`;
+  return trimmed;
+}
+
 function normalizeAttachments(raw: unknown): EmaAttachment[] | undefined {
   if (!Array.isArray(raw) || raw.length === 0) return undefined;
   const out: EmaAttachment[] = [];
@@ -129,12 +168,16 @@ function normalizeAttachments(raw: unknown): EmaAttachment[] | undefined {
     if (mime?.startsWith("image/")) kind = "image";
     else if (mime?.startsWith("audio/") || mime?.includes("silk")) kind = "audio";
     else if (mime?.startsWith("video/")) kind = "video";
+    const width = typeof obj.width === "number" && obj.width > 0 ? obj.width : undefined;
+    const height = typeof obj.height === "number" && obj.height > 0 ? obj.height : undefined;
     out.push({
       kind,
-      url: typeof obj.url === "string" ? obj.url : undefined,
+      url: normalizeAttachmentUrl(obj.url),
       mimeType: mime,
       fileName: typeof obj.filename === "string" ? obj.filename : undefined,
       size: typeof obj.size === "number" ? obj.size : undefined,
+      ...(width ? { width } : {}),
+      ...(height ? { height } : {}),
     });
   }
   return out.length > 0 ? out : undefined;
@@ -679,7 +722,8 @@ export class QQBotWorld extends EmaWorld {
 
     const isGroup = eventType === "GROUP_AT_MESSAGE_CREATE";
     const msgId = typeof data.id === "string" ? data.id : "";
-    const content = typeof data.content === "string" ? data.content.trim() : "";
+    const rawContent = typeof data.content === "string" ? data.content.trim() : "";
+    const content = decodeQQFaceTags(rawContent);
     const author = (data.author && typeof data.author === "object"
       ? data.author
       : {}) as Record<string, unknown>;
