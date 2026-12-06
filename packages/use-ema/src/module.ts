@@ -23,14 +23,13 @@ import {
   generatePenguinSystemConfigYaml,
   getAgentPreset,
   getPersonalityPreset,
-  installWebWorkbench,
-  ensureSharedWorldServer,
+  getOrCreateSharedWorldHub,
   ensureEmaGlobalConfig,
   PenguinServerLLMClient,
   type EmaAgentConfig,
   type EmaGlobalConfig,
   type EmaPersonalityFeatureConfig,
-  type WebWorkbenchInstallOptions,
+  type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
 import type { BuiltinPersonaEntry } from "./persona-contract.js";
 
@@ -82,6 +81,8 @@ export interface UseEmaRuntimeOptions {
   appDataDir?: string;
   /** Built-in persona cards contributed via `UseEmaPlugin.personas`. */
   builtinPersonas?: readonly BuiltinPersonaEntry[];
+  /** In-process `SharedWorldHub` hosted by `UseEmaPlugin`. */
+  worldHub?: SharedWorldHub;
 }
 
 const SAFE_SEGMENT_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
@@ -1570,9 +1571,10 @@ export async function handleWorkbenchRequest(
   const personasDir = globalCfg.personasDir;
   const builtinPersonas = runtime?.builtinPersonas;
 
-  // Shared EMA World HTTP Router endpoints (/world/*)
+  // Shared EMA World HTTP Router endpoints (/world/*) — hosted in-process by UseEmaPlugin
   if (routePath === "/world" || routePath.startsWith("/world/")) {
-    const worldHub = await ensureSharedWorldServer({ configPath: globalCfg.configPath });
+    const worldHub =
+      runtime?.worldHub ?? getOrCreateSharedWorldHub({ configPath: globalCfg.configPath });
     try {
       const qs =
         req.query && Object.keys(req.query).length > 0
@@ -1612,6 +1614,8 @@ export async function handleWorkbenchRequest(
         service: USE_EMA_SERVICE,
         version: USE_EMA_VERSION,
         mission: "We build lifelong AI companions that grow, remember, and evolve with you.",
+        worldHubMode: "plugin-host",
+        worldApiPrefix: "/api/plugins/@penguinharness/use-ema/world",
         worldServerUrl: globalCfg.world.url,
         worldDataDir: globalCfg.world.dataDir,
         personasDir,
@@ -1693,32 +1697,6 @@ export async function handleWorkbenchRequest(
         wasUpdated: alreadyHad,
       },
     };
-  }
-
-  // Install Web Companion Portal Workbench into a Penguin Agent
-  if (req.method === "POST" && routePath === "/install-workbench") {
-    const body = (req.body || {}) as Partial<WebWorkbenchInstallOptions>;
-    if (!body.agentId || typeof body.agentId !== "string") {
-      return {
-        status: 400,
-        body: { error: "Missing required 'agentId' parameter." },
-      };
-    }
-    try {
-      const result = installWebWorkbench(body as WebWorkbenchInstallOptions);
-      return {
-        status: 200,
-        body: {
-          success: true,
-          workbench: result,
-        },
-      };
-    } catch (err) {
-      return {
-        status: 400,
-        body: { error: err instanceof Error ? err.message : String(err) },
-      };
-    }
   }
 
   // Quick Preset Generator
@@ -2271,14 +2249,17 @@ export async function handleWorkbenchRequest(
   // World Configuration & Connection (Step 4: Connect World)
   if (req.method === "GET" && routePath === "/world-config") {
     const personaId = resolveTargetPersonaId(req.query?.id, personasDir);
-    const worldUrl = globalCfg.world.url;
+    const worldHub =
+      runtime?.worldHub ?? getOrCreateSharedWorldHub({ configPath: globalCfg.configPath });
     let serverOnline = false;
     const activeWorlds: string[] = [];
     try {
-      const res = await fetch(`${worldUrl}/world/web`, { signal: AbortSignal.timeout(1500) });
-      if (res.ok) {
-        serverOnline = true;
-        activeWorlds.push("web", "qq", "bilibili", "channel");
+      const mounted = worldHub.listFormattedRoutes();
+      serverOnline = true;
+      for (const name of ["web", "qq", "bilibili", "channel"]) {
+        if (mounted.some((r) => r.prefix.startsWith(`/world/${name}`))) {
+          activeWorlds.push(name);
+        }
       }
     } catch {
       serverOnline = false;
@@ -2314,7 +2295,9 @@ export async function handleWorkbenchRequest(
         success: true,
         installed,
         server: {
-          url: worldUrl,
+          url: globalCfg.world.url,
+          mode: "plugin-host",
+          apiPrefix: "/api/plugins/@penguinharness/use-ema/world",
           host: globalCfg.world.host,
           port: globalCfg.world.port,
           dataDir: globalCfg.world.dataDir,
@@ -2452,18 +2435,21 @@ export async function handleWorkbenchRequest(
 
     fs.writeFileSync(globalCfg.configPath, stringifyToml(rawToml), "utf-8");
 
-    let probeMessage = "配置已写入 config.toml";
+    const configUpdated = Boolean(body.config && body.connector);
+    let probeMessage = configUpdated
+      ? "配置已写入 config.toml（重新加载插件后对已启动的世界实例生效）"
+      : "配置已写入 config.toml";
     if (body.testConnection) {
       const targetWorld = body.connector || "web";
+      const worldHub =
+        runtime?.worldHub ?? getOrCreateSharedWorldHub({ configPath: globalCfg.configPath });
       try {
-        const r = await fetch(`${globalCfg.world.url}/world/${targetWorld}`, {
-          signal: AbortSignal.timeout(2000),
-        });
-        probeMessage = r.ok
-          ? `配置已保存，共享网关 (${globalCfg.world.url}/world/${targetWorld}) 连通正常`
-          : `配置已保存，但网关返回 HTTP ${r.status}`;
+        await worldHub.router.read(`/world/${targetWorld}`, { method: "GET" });
+        probeMessage = configUpdated
+          ? `配置已保存，当前进程内世界网关 (/world/${targetWorld}) 连通正常（新参数将在重新加载插件后生效）`
+          : `配置已保存，进程内世界网关 (/world/${targetWorld}) 连通正常`;
       } catch (e: any) {
-        probeMessage = `配置已保存，共享网关暂未响应 (${e?.message || "连接失败"})`;
+        probeMessage = `配置已保存，世界网关探测失败 (${e?.message || "连接失败"})`;
       }
     }
 
@@ -2472,6 +2458,7 @@ export async function handleWorkbenchRequest(
       body: {
         success: true,
         installed: currentInstalled,
+        restartRequired: configUpdated,
         message: probeMessage,
       },
     };

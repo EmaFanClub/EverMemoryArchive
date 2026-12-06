@@ -198,7 +198,7 @@ describe("Unified Single-TOML Training, Washing & Persona CLI", () => {
     });
     expect(personaRes.action).toBe("sync");
     expect(personaRes.checkpointExists).toBe(true);
-    expect(personaRes.workbenchInstalled).toBe(true);
+    expect(personaRes.syncedAgentPath && fs.existsSync(personaRes.syncedAgentPath)).toBe(true);
     const syncedMd = fs.readFileSync(personaRes.agentsMdPath, "utf8");
     expect(syncedMd).toContain(syncPrompt);
   });

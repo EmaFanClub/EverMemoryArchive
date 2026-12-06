@@ -6,7 +6,7 @@
  *   and outbound SSE token/expression/card streaming
  * - RFC-0002 Social Media Channel Architecture (EmaNode, WebChannel, EmaChannelItem,
  *   Read-Through SQLite indexing, relative temporal grounding, and message.post/reply actions)
- * - Installable Companion Portal Workbench (`companion_portal`) for Penguin agents
+ * - RFC-0002 AGENTS.md channel protocol helpers
  */
 
 export * from "./types.js";

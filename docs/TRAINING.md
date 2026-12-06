@@ -55,7 +55,7 @@ pnpm train \
 # 查看当前 Persona 状态、剧本章节数、训练检查点版本与 Agent 路径
 pnpm persona --config personas/sakana-kawaii/persona.toml
 
-# 附加自然语言微调指令，重新编译 AGENTS.md 并同步至 Penguin Agent 与 companion_portal 工作台
+# 附加自然语言微调指令，重新编译 AGENTS.md 并同步至 Penguin Agent
 pnpm persona sync \
   --config personas/sakana-kawaii/persona.toml \
   --prompt "保持温软乖巧的一逗到底语感，在主人深夜疲惫时优先关心眼睛酸不酸"

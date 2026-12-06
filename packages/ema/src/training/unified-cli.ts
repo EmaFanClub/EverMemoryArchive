@@ -23,7 +23,6 @@ import {
   renderCompanionAgentsMd,
   syncCompanionAgentState,
 } from "../cognition/persona-mutator.js";
-import { installWebWorkbench } from "../worlds/web/workbench.js";
 import {
   buildInitialPersonalityFromPersonaToml,
   buildPersonaTomlDataset,
@@ -145,7 +144,6 @@ export interface PersonaCommandResult {
   checkpointVersion?: string;
   agentsMdPath: string;
   syncedAgentPath?: string;
-  workbenchInstalled?: boolean;
 }
 
 /**
@@ -683,14 +681,13 @@ function appendWashDirectiveIfPresent(
  * - `init`: Scaffolds a new single-TOML config (`persona.toml`) and starter `script/chapters.toml`
  * - `show`: Inspects the persona configuration, script chapters, and trained checkpoint status
  * - `sync`: Compiles the persona (merging `trained-checkpoint.json` if present + optional `--prompt`),
- *           writes `<personaDir>/AGENTS.md`, and syncs to the Penguin agent + `companion_portal` workbench.
+ *           writes `<personaDir>/AGENTS.md`, and syncs to the Penguin agent.
  */
 export function managePersonaFromConfig(options: {
   configPath: string;
   action?: "show" | "init" | "sync";
   prompt?: string;
   appDataDir?: string;
-  installWorkbench?: boolean;
 }): PersonaCommandResult {
   const action: "show" | "init" | "sync" =
     options.action || (options.prompt ? "sync" : "show");
@@ -838,7 +835,6 @@ export function managePersonaFromConfig(options: {
   }
 
   let syncedAgentPath: string | undefined;
-  let workbenchInstalled = false;
 
   if (action === "sync") {
     let personality: CompanionPersonality;
@@ -905,16 +901,6 @@ export function managePersonaFromConfig(options: {
       appDataDir: options.appDataDir,
     });
     syncedAgentPath = syncRes.agentsMdPath;
-
-    if (options.installWorkbench !== false) {
-      installWebWorkbench({
-        agentId: cfg.agentId,
-        companionName: p.display_name || p.name || cfg.personaId,
-        ownerName: cfg.protagonistCharacter,
-        appDataDir: options.appDataDir,
-      });
-      workbenchInstalled = true;
-    }
   }
 
   return {
@@ -933,6 +919,5 @@ export function managePersonaFromConfig(options: {
       checkpointData?.trainedPersonality?.version || checkpointData?.personality?.version,
     agentsMdPath: cfg.agentsMdPath,
     syncedAgentPath,
-    workbenchInstalled,
   };
 }

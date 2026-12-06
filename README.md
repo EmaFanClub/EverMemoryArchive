@@ -77,7 +77,7 @@ pnpm train --config personas/sakana-kawaii/persona.toml --prompt "重点强化�
 
 # 3. Manage persona (init / show / sync from the single TOML config)
 pnpm persona --config personas/sakana-kawaii/persona.toml
-pnpm persona sync --config personas/sakana-kawaii/persona.toml --prompt "同步训练结果并安装 companion_portal 工作台"
+pnpm persona sync --config personas/sakana-kawaii/persona.toml --prompt "同步训练结果至 Penguin Agent"
 ```
 
 Workspace build & test scripts:
