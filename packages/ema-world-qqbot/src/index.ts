@@ -69,6 +69,9 @@ export class EmaWorldQQBotPlugin {
       channelId: string;
       senderName: string;
       content: string;
+      senderId?: string;
+      messageId?: string;
+      timestamp?: number;
       preferredPersonaId?: string;
     }) => Promise<{ personaId: string; replyText: string } | null>;
   }): EmaWorld => {
@@ -91,7 +94,10 @@ export class EmaWorldQQBotPlugin {
             const res = await deps.dispatchToCompanion!({
               worldId: WORLD_ID,
               channelId: input.partId,
+              senderId: input.sender.id,
               senderName: input.sender.name,
+              messageId: input.id,
+              timestamp: input.timestamp,
               content: input.content,
               preferredPersonaId,
             });

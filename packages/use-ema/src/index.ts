@@ -22,6 +22,7 @@ import {
   ensureEmaGlobalConfig,
   loadEmaGlobalConfig,
   SqliteWorldStore,
+  type EmaInput,
   type EmaWorld,
   type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
@@ -216,15 +217,26 @@ export class UseEmaPlugin {
       const task = prev
         .catch(() => {})
         .then(async () => {
-          const promptText = `[${req.worldId} · ${req.senderName}]: ${req.content}`;
+          const worldInput: EmaInput = {
+            id: req.messageId || `msg_${req.worldId}_${Date.now()}`,
+            world: req.worldId,
+            partId: req.channelId,
+            sender: {
+              id: req.senderId || req.senderName,
+              name: req.senderName,
+            },
+            content: req.content,
+            timestamp: req.timestamp ?? Date.now(),
+          };
           const res = await sendPersonaChatMessage(
             targetPersonaId,
-            promptText,
+            req.content,
             undefined,
             latestCfg.personasDir,
             {
               runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: this.worldHub },
               globalCfg: latestCfg,
+              worldInput,
             },
           );
           const replyText = res.reply.text?.trim() || "";

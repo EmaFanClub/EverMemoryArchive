@@ -1,5 +1,5 @@
 {
- "hash": "f649775d4b84f2cb3cfcec7052f20f12d5d88358d725ef8d82a511392c978e45",
+ "hash": "e92ca94084794af4c1a8e05f1a872fdad143237e7acc8fee2e76c65beae56194",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -244,6 +244,9 @@
    "channelId": "string",
    "senderName": "string",
    "content": "string",
+   "senderId?": "string",
+   "messageId?": "string",
+   "timestamp?": "number",
    "preferredPersonaId?": "string"
   },
   "@penguinharness/use-ema#EmaWorldCompanionDispatchResult": {

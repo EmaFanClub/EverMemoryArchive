@@ -47,6 +47,9 @@ export interface EmaWorldCompanionDispatchRequest {
   channelId: string;
   senderName: string;
   content: string;
+  senderId?: string;
+  messageId?: string;
+  timestamp?: number;
   preferredPersonaId?: string;
 }
 
