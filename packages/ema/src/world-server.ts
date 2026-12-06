@@ -338,6 +338,9 @@ export function resolveEffectiveWorldConfigPath(options: {
 
 function normalizeLoopbackHost(rawHost: string | undefined): string {
   const host = (rawHost || "").trim().toLowerCase();
+  // Penguin Server binds its API on `localhost` and rejects `127.0.0.1` as the preview host (HTTP 401).
+  // When server.lock omits `host`, default to `localhost`.
+  if (!host) return "localhost";
   if (host === "localhost" || host === "127.0.0.1") return host;
   if (host === "::1" || host === "[::1]") return "[::1]";
   return "127.0.0.1";
