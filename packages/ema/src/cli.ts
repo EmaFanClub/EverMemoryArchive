@@ -14,7 +14,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { createMinimalPrototype, parseWatchDuration, assertAgentIdentity, DEFAULT_MINIMAL_SYSTEM_PROMPT } from "./minimal.js";
-import { QQLoginManager, createQQCompanionRunner } from "./worlds/qq/index.js";
 import { BilibiliLoginManager, publishBilibiliDynamic } from "./worlds/bilibili/index.js";
 import {
   loadGalgameDataset,
@@ -70,8 +69,8 @@ World & Runtime Commands:
   ema world serve [--config <path>]
     Run a standalone Shared World HTTP Server for headless usage without PenguinHarness
 
-  ema qq [run|login] [options]
-    Run QQ companion bridge or interactive QR login for QQ / OneBot gateway
+  ema qqbot [setup|status|run|send] [options]
+    Official QQ Bot headless CLI (WebSocket Gateway / Ed25519 Webhook, via @penguinharness/ema-world-qqbot)
 
   ema bilibili [login|post-dynamic] [options]
     Interactive QR login or dynamic publishing for Bilibili
@@ -242,7 +241,6 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
       console.log(`Listening:  ${hub.url}`);
       console.log(`World Data: ${hub.worldDataDir}`);
       console.log(`Web DB:     ${hub.webDbPath}`);
-      console.log(`QQ DB:      ${hub.qqDbPath}`);
       for (const r of hub.listFormattedRoutes()) {
         console.log(`  - ${r.worldName} ${r.prefix}`);
       }
@@ -379,115 +377,27 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
     return;
   }
 
-  if (command === "qq" || command === "snowluma") {
+  if (command === "qqbot" || command === "qq") {
     const sub = args[1];
-    if (sub === "run") {
-      let configPath: string | undefined;
-      for (let i = 2; i < args.length; i++) {
-        if (args[i] === "--config" && i + 1 < args.length) configPath = args[++i];
+    const rest = args.slice(2);
+    let qqbotMod: { runQQBotCli?: (sub?: string, argv?: string[]) => Promise<void> } | null = null;
+    try {
+      const pkgName = "@penguinharness/ema-world-qqbot";
+      qqbotMod = await import(pkgName);
+    } catch {
+      try {
+        const siblingEntry = new URL("../../ema-world-qqbot/dist/index.js", import.meta.url).href;
+        qqbotMod = await import(siblingEntry);
+      } catch {
+        qqbotMod = null;
       }
-      const qqCfg = loadEmaGlobalConfig(configPath).world.qq;
-      let gateway = qqCfg.gatewayUrl;
-      let token = qqCfg.gatewayToken;
-      let group = qqCfg.groups[0];
-      let session = "619e98db";
-      let agent = "aoi_rei";
-      let pollInterval = 2000;
-      let watchFor = "";
-      let requireMention = true;
-      let dbPath = qqCfg.dbPath;
-
-      for (let i = 2; i < args.length; i++) {
-        if (args[i] === "--config") i++;
-        else if (args[i] === "--gateway" || args[i] === "--url") gateway = args[++i];
-        else if (args[i] === "--token") token = args[++i];
-        else if (args[i] === "--group") group = args[++i];
-        else if (args[i] === "--session") session = args[++i];
-        else if (args[i] === "--agent") agent = args[++i];
-        else if (args[i] === "--poll-interval") pollInterval = parseInt(args[++i], 10);
-        else if (args[i] === "--watch-for") watchFor = args[++i];
-        else if (args[i] === "--all-messages") requireMention = false;
-        else if (args[i] === "--db") dbPath = path.resolve(args[++i]);
-      }
-
-      const durationMs = watchFor ? parseWatchDuration(watchFor) : Infinity;
-      const endTime = Number.isFinite(durationMs) ? Date.now() + durationMs : Infinity;
-
-      console.log("=== EMA QQ Companion Runner (SnowLuma / OneBot 11) ===");
-      console.log(`Gateway:         ${gateway}`);
-      console.log(`Target Group:    ${group}`);
-      console.log(`Backend Session: ${session} (Agent: ${agent})`);
-      console.log(`Mention Filter:  ${requireMention ? "Only reply when @mentioned or replied to" : "Reply to all messages"}`);
-      console.log(`Poll Interval:   ${pollInterval} ms`);
-      console.log(`Watch Duration:  ${Number.isFinite(durationMs) ? `${watchFor} (until ${new Date(endTime).toISOString()})` : "Permanent (persistent companion mode)"}`);
-      console.log(`Local DB:        ${dbPath}`);
-      console.log("------------------------------------------------------");
-
-      const runner = createQQCompanionRunner({
-        gatewayUrl: gateway,
-        gatewayToken: token,
-        groupId: group,
-        session,
-        agentId: agent,
-        pollIntervalMs: pollInterval,
-        requireMentionInGroups: requireMention,
-        dbPath,
-      });
-
-      const shutdown = () => {
-        console.log("\n[QQ Runner] Shutting down companion bridge...");
-        runner.dispose();
-        process.exit(0);
-      };
-
-      process.on("SIGINT", shutdown);
-      process.on("SIGTERM", shutdown);
-
-      if (Number.isFinite(durationMs)) {
-        const waitInterval = setInterval(() => {
-          if (Date.now() >= endTime) {
-            clearInterval(waitInterval);
-            console.log(`\n[QQ Runner] Watch duration (${watchFor}) completed. Exiting.`);
-            runner.dispose();
-            process.exit(0);
-          }
-        }, 10000);
-      }
-      return;
     }
-
-    if (sub === "login") {
-      let configPath: string | undefined;
-      for (let i = 2; i < args.length; i++) {
-        if (args[i] === "--config" && i + 1 < args.length) configPath = args[++i];
-      }
-      let qrPath = path.resolve(process.cwd(), ".qq-login-qrcode.png");
-      let credentialPath = path.resolve(process.cwd(), "qq-credentials.json");
-      let gatewayUrl = loadEmaGlobalConfig(configPath).world.qq.gatewayUrl;
-      for (let i = 2; i < args.length; i++) {
-        if (args[i] === "--config") i++;
-        else if (args[i] === "--qr-path") qrPath = path.resolve(args[++i]);
-        else if (args[i] === "--credential-path") credentialPath = path.resolve(args[++i]);
-        else if (args[i] === "--gateway" || args[i] === "--url") gatewayUrl = args[++i];
-      }
-      const mgr = new QQLoginManager({
-        outputQrPath: qrPath,
-        credentialsSavePath: credentialPath,
-        gatewayUrl,
-      });
-      const result = await mgr.loginInteractive();
-      if (result.success) {
-        console.log(`\nLogin successful! Welcome, ${result.nickname} (QQ: ${result.uin})`);
-        console.log(`Credentials saved to: ${credentialPath}`);
-      } else {
-        console.error(`\nLogin failed: ${result.message}`);
-        process.exitCode = 1;
-      }
-      return;
+    if (!qqbotMod?.runQQBotCli) {
+      throw new Error(
+        "Official QQ Bot plugin (@penguinharness/ema-world-qqbot) is not installed. Install it via `penguin plugin install` or run `ema-qqbot`.",
+      );
     }
-
-    printEmaCliUsage();
-    process.exitCode = 1;
+    await qqbotMod.runQQBotCli(sub, rest);
     return;
   }
 

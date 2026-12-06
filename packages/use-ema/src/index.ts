@@ -18,6 +18,8 @@ import type { Hono } from "hono";
 import {
   createWorldHubInstance,
   ensureEmaGlobalConfig,
+  SqliteWorldStore,
+  type EmaWorld,
   type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId } from "./module.js";
@@ -27,6 +29,13 @@ import {
   type EmaPersonaCardContribution,
   type EmaPersonaCardSource,
 } from "./persona-contract.js";
+import {
+  EmaWorldPluginRegistry,
+  type EmaWorldContribution,
+  type EmaWorldFactory,
+  type EmaWorldFactoryDeps,
+  type RegisteredWorldPluginEntry,
+} from "./world-contract.js";
 import { createUseEmaRoutes } from "./routes.js";
 
 export const USE_EMA_PACKAGE = "@penguinharness/use-ema";
@@ -76,16 +85,85 @@ export abstract class PenguinPaths {
 export class UseEmaPlugin {
   @Use() private readonly paths!: PenguinPaths;
   @Provide() personaRegistry!: EmaPersonaRegistry;
+  @Provide() worldPluginRegistry!: EmaWorldPluginRegistry;
   @Bind("UseEmaRoutes.routes") routes!: Hono;
   worldHub!: SharedWorldHub;
 
   setup({ contributions, effect }: ClassCtx) {
     const dataRoot = this.paths.root;
     const emaConfig = ensureEmaGlobalConfig({ dataRoot });
-    const hub = createWorldHubInstance({ configPath: emaConfig.configPath });
+
+    const worldsById = new Map<string, RegisteredWorldPluginEntry>();
+    for (const entry of contributions.worlds ?? []) {
+      const data = entry.data as unknown as EmaWorldContribution;
+      const factory = entry.code as EmaWorldFactory | undefined;
+      if (typeof data?.worldId !== "string" || typeof factory !== "function") continue;
+      let safeWorldId: string;
+      try {
+        safeWorldId = assertSafeId(data.worldId, "worldId");
+      } catch {
+        continue;
+      }
+      worldsById.set(safeWorldId, {
+        contributionId: entry.id,
+        worldId: safeWorldId,
+        displayName:
+          typeof data.displayName === "string" && data.displayName.trim()
+            ? data.displayName.trim()
+            : safeWorldId,
+        description: typeof data.description === "string" ? data.description : undefined,
+        packageName: typeof data.packageName === "string" ? data.packageName : undefined,
+        capabilities: data.capabilities,
+        configFields: Array.isArray(data.configFields) ? data.configFields : undefined,
+        create: factory,
+      });
+    }
+
+    const contributedWorldMeta: EmaWorldContribution[] = [...worldsById.values()].map(
+      ({ create: _create, contributionId: _cid, ...meta }) => meta,
+    );
+    this.worldPluginRegistry = {
+      list: () => contributedWorldMeta,
+      get: (worldId: string) => {
+        const found = worldsById.get(worldId);
+        if (!found) return undefined;
+        const { create: _create, contributionId: _cid, ...meta } = found;
+        return meta;
+      },
+      createInstance: (worldId: string, deps: EmaWorldFactoryDeps) => {
+        const found = worldsById.get(worldId);
+        return found ? found.create(deps) : undefined;
+      },
+    };
+
+    const extraWorlds: Array<{ worldId: string; world: EmaWorld }> = [];
+    const worldStores: SqliteWorldStore[] = [];
+    for (const [worldId, entry] of worldsById.entries()) {
+      const dbPath = path.join(emaConfig.world.dataDir, `${worldId}-world.sqlite`);
+      const store = SqliteWorldStore.open(dbPath, worldId);
+      try {
+        const world = entry.create({ config: emaConfig, store, dbPath });
+        extraWorlds.push({ worldId, world });
+        worldStores.push(store);
+      } catch {
+        store.close();
+      }
+    }
+
+    const hub = createWorldHubInstance({
+      configPath: emaConfig.configPath,
+      extraWorlds,
+    });
     this.worldHub = hub;
     effect(() => {
       hub.dispose();
+      for (const store of worldStores) {
+        try {
+          store.close();
+        } catch {
+          // Ignore already-closed store
+        }
+      }
     });
 
     const byId = new Map<string, BuiltinPersonaEntry>();
@@ -132,6 +210,7 @@ export class UseEmaPlugin {
     this.routes = createUseEmaRoutes({
       dataRoot,
       builtinPersonas,
+      worldPlugins: contributedWorldMeta,
       worldHub: this.worldHub,
     });
   }
@@ -145,6 +224,15 @@ export type {
   EmaPersonaCardSource,
   EmaPersonaRegistrySlots,
 } from "./persona-contract.js";
+export { EmaWorldPluginRegistry } from "./world-contract.js";
+export type {
+  EmaWorldConfigField,
+  EmaWorldContribution,
+  EmaWorldFactory,
+  EmaWorldFactoryDeps,
+  EmaWorldPluginRegistrySlots,
+  RegisteredWorldPluginEntry,
+} from "./world-contract.js";
 export { createUseEmaRoutes } from "./routes.js";
 export type { UseEmaRoutesDeps } from "./routes.js";
 export * from "./module.js";

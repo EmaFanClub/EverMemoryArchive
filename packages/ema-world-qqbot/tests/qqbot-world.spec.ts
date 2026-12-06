@@ -1,0 +1,457 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import {
+  SimpleEmaInputBatcher,
+  SimpleEmaRouter,
+  SqliteWorldStore,
+  type EmaCtx,
+  type EmaInput,
+} from "@prism-shadow/EverMemoryArchive";
+import {
+  createQQBotRestClient,
+  createQQBotTokenManager,
+  createQQBotWorld,
+  deriveQQBotEd25519KeyPair,
+  QQBotGatewayClient,
+  QQBOT_INTENT_GROUP_AND_C2C,
+  resolveQQBotTargetPersona,
+  runQQBotCli,
+  signQQBotWebhookChallenge,
+  verifyQQBotWebhookSignature,
+  type QQBotEventEnvelope,
+  type QQBotWebSocketLike,
+} from "../src/index.js";
+
+describe("@penguinharness/ema-world-qqbot", () => {
+  const stores: SqliteWorldStore[] = [];
+
+  afterEach(() => {
+    while (stores.length > 0) {
+      stores.pop()!.close();
+    }
+  });
+
+  function openMemoryStore(): SqliteWorldStore {
+    const s = SqliteWorldStore.open(":memory:", "qqbot");
+    stores.push(s);
+    return s;
+  }
+
+  it("caches OAuth2 access_token with single-flight deduplication and refreshes after invalidate()", async () => {
+    let calls = 0;
+    let nowMs = 1_000_000;
+    const mockFetch: typeof fetch = async () => {
+      calls += 1;
+      return new Response(
+        JSON.stringify({ access_token: `tok-${calls}`, expires_in: 7200 }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const mgr = createQQBotTokenManager({
+      appId: "1020001",
+      appSecret: "super-secret-value",
+      fetchImpl: mockFetch,
+      now: () => nowMs,
+    });
+
+    const [t1, t2] = await Promise.all([mgr.getAccessToken(), mgr.getAccessToken()]);
+    expect(calls).toBe(1);
+    expect(t1.accessToken).toBe("tok-1");
+    expect(t2.accessToken).toBe("tok-1");
+
+    // Invalidate triggers refresh
+    mgr.invalidate();
+    const t3 = await mgr.getAccessToken();
+    expect(calls).toBe(2);
+    expect(t3.accessToken).toBe("tok-2");
+
+    // Advance within refresh skew window (expires_in - 60s)
+    nowMs += 7150 * 1000;
+    const t4 = await mgr.getAccessToken();
+    expect(calls).toBe(3);
+    expect(t4.accessToken).toBe("tok-3");
+  });
+
+  it("signs op:13 webhook challenge and verifies Ed25519 signatures fail-closed", () => {
+    const secret = "my-qqbot-app-secret";
+    const challenge = signQQBotWebhookChallenge(secret, "1700000000", "plain-token-abc");
+    expect(challenge.plain_token).toBe("plain-token-abc");
+    expect(challenge.signature).toMatch(/^[0-9a-f]{128}$/);
+
+    // Verify op:0 signature
+    const rawBody = JSON.stringify({ op: 0, t: "C2C_MESSAGE_CREATE", d: { id: "m1" } });
+    const ts = "1700000001";
+    const { privateKey } = deriveQQBotEd25519KeyPair(secret);
+    const sigHex = crypto.sign(null, Buffer.from(`${ts}${rawBody}`, "utf8"), privateKey).toString("hex");
+
+    expect(verifyQQBotWebhookSignature(secret, ts, rawBody, sigHex)).toBe(true);
+    expect(verifyQQBotWebhookSignature(secret, ts, `${rawBody} `, sigHex)).toBe(false);
+    expect(verifyQQBotWebhookSignature(secret, ts, rawBody, "00".repeat(64))).toBe(false);
+    expect(verifyQQBotWebhookSignature(secret, ts, rawBody, undefined)).toBe(false);
+  });
+
+  it("handles C2C & Group @ inbound events, passive msg_id/msg_seq windows, media upload, and proactive guard", async () => {
+    const store = openMemoryStore();
+    let nowMs = 1_700_000_000_000;
+    const postedCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+
+    const mockFetch: typeof fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes("getAppAccessToken")) {
+        return new Response(JSON.stringify({ access_token: "live-tok", expires_in: 7200 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      const parsedBody = init?.body ? JSON.parse(String(init.body)) : {};
+      postedCalls.push({ url: u, body: parsedBody });
+      if (u.endsWith("/files")) {
+        return new Response(JSON.stringify({ file_info: "uploaded-file-info-1" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ id: `sent-${postedCalls.length}`, timestamp: nowMs }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const auth = createQQBotTokenManager({
+      appId: "1020001",
+      appSecret: "test-secret",
+      fetchImpl: mockFetch,
+      now: () => nowMs,
+    });
+    const rest = createQQBotRestClient({ auth, fetchImpl: mockFetch });
+    const world = createQQBotWorld({
+      config: {
+        dbPath: ":memory:",
+        appId: "1020001",
+        appSecret: "test-secret",
+        transport: "passive",
+        sandbox: false,
+        aliases: { "user-open-1": "小明", "group-open-1": "EMA同好会" },
+        proactiveDailyLimit: 1,
+      },
+      store,
+      auth,
+      rest,
+      now: () => nowMs,
+    });
+
+    const router = new SimpleEmaRouter();
+    const batcher = new SimpleEmaInputBatcher({ debounceMs: 5, maxWaitMs: 20 });
+    const received: EmaInput[] = [];
+    batcher.onBatch((batch) => {
+      received.push(...batch);
+    });
+    const ctx: EmaCtx = {
+      router,
+      inputBatcher: batcher,
+      registry: { register: () => ({ dispose: () => {} }), get: () => undefined, list: () => [] },
+    };
+    const handle = world.start(ctx);
+
+    // 1. Group @ inbound event with image attachment
+    const input = await world.handleInboundEvent({
+      eventType: "GROUP_AT_MESSAGE_CREATE",
+      data: {
+        id: "msg-group-1",
+        group_openid: "group-open-1",
+        content: " 鱼鱼晚上好 ",
+        timestamp: "2026-12-06T12:00:00Z",
+        author: { member_openid: "user-open-1" },
+        attachments: [
+          { content_type: "image/png", filename: "sky.png", url: "https://cdn.example/sky.png", size: 1234 },
+        ],
+      },
+    });
+    expect(input?.partId).toBe("qqbot:group:group-open-1");
+    expect(input?.sender.name).toBe("小明");
+    expect(input?.attachments?.[0]).toMatchObject({ kind: "image", fileName: "sky.png" });
+
+    // 2. Two passive replies get atomic msg_seq = 1, then msg_seq = 2 (second with media upload)
+    const r1 = await world.replyToChannel("qqbot:group:group-open-1", "晚上好呀");
+    expect(r1.mode).toBe("passive");
+    expect(postedCalls[0].url).toContain("/v2/groups/group-open-1/messages");
+    expect(postedCalls[0].body).toMatchObject({
+      content: "晚上好呀",
+      msg_type: 0,
+      msg_id: "msg-group-1",
+      msg_seq: 1,
+    });
+
+    const r2 = await world.replyToChannel("qqbot:group:group-open-1", "看这张图", {
+      attachment: { kind: "image", url: "https://cdn.example/reply.png" },
+    });
+    expect(r2.mode).toBe("passive");
+    expect(postedCalls[1].url).toContain("/v2/groups/group-open-1/files");
+    expect(postedCalls[2].body).toMatchObject({
+      msg_type: 7,
+      media: { file_info: "uploaded-file-info-1" },
+      msg_id: "msg-group-1",
+      msg_seq: 2,
+    });
+
+    // 3. After 60 minutes, passive window expires -> refuses non-proactive send, allows 1 proactive, blocks 2nd
+    nowMs += 61 * 60 * 1000;
+    await expect(world.replyToChannel("qqbot:group:group-open-1", "还在吗")).rejects.toThrow(
+      /No active 60-minute passive reply window/,
+    );
+    const r3 = await world.replyToChannel("qqbot:group:group-open-1", "主动问候", { proactive: true });
+    expect(r3.mode).toBe("proactive");
+    await expect(
+      world.replyToChannel("qqbot:group:group-open-1", "超配额", { proactive: true }),
+    ).rejects.toThrow(/Proactive daily quota/);
+
+    // 4. Webhook route handles op:13 challenge and rejects unsigned op:0 with HTTP 401
+    const challengeRes = await router.app.fetch(
+      new Request("http://localhost/world/qqbot/webhook", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ op: 13, d: { plain_token: "pt-1", event_ts: "1700000000" } }),
+      }),
+    );
+    expect(challengeRes.status).toBe(200);
+    const challengeJson = (await challengeRes.json()) as { plain_token: string; signature: string };
+    expect(challengeJson.plain_token).toBe("pt-1");
+    expect(challengeJson.signature).toMatch(/^[0-9a-f]{128}$/);
+
+    const badSigRes = await router.app.fetch(
+      new Request("http://localhost/world/qqbot/webhook", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-signature-ed25519": "00".repeat(64),
+          "x-signature-timestamp": "1700000005",
+        },
+        body: JSON.stringify({
+          op: 0,
+          t: "C2C_MESSAGE_CREATE",
+          d: { id: "msg-bad", content: "hi", author: { user_openid: "u2" } },
+        }),
+      }),
+    );
+    expect(badSigRes.status).toBe(401);
+
+    // Valid signed webhook op:0 succeeds and persists C2C message
+    const c2cPayload = JSON.stringify({
+      op: 0,
+      t: "C2C_MESSAGE_CREATE",
+      d: { id: "msg-c2c-1", content: "单聊测试", author: { user_openid: "user-open-2" } },
+    });
+    const ts = "1700000009";
+    const { privateKey } = deriveQQBotEd25519KeyPair("test-secret");
+    const validSig = crypto
+      .sign(null, Buffer.from(`${ts}${c2cPayload}`, "utf8"), privateKey)
+      .toString("hex");
+    const goodSigRes = await router.app.fetch(
+      new Request("http://localhost/world/qqbot/webhook", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-signature-ed25519": validSig,
+          "x-signature-timestamp": ts,
+        },
+        body: c2cPayload,
+      }),
+    );
+    expect(goodSigRes.status).toBe(200);
+    expect(store.readRecent("qqbot:c2c:user-open-2", 10)).toHaveLength(1);
+
+    handle.dispose();
+  });
+
+  it("routes target persona deterministically and fails closed when ambiguous", () => {
+    expect(
+      resolveQQBotTargetPersona({ defaultPersona: "sakana-kawaii" }, "qqbot:c2c:u1", [
+        "aoi_rei",
+        "sakana-kawaii",
+      ]),
+    ).toBe("sakana-kawaii");
+
+    expect(
+      resolveQQBotTargetPersona(
+        { defaultPersona: "sakana-kawaii", personaByOpenId: { g1: "aoi_rei" } },
+        "qqbot:group:g1",
+        ["aoi_rei", "sakana-kawaii"],
+      ),
+    ).toBe("aoi_rei");
+
+    expect(resolveQQBotTargetPersona({}, "qqbot:c2c:u1", ["aoi_rei"])).toBe("aoi_rei");
+
+    expect(() =>
+      resolveQQBotTargetPersona({}, "qqbot:c2c:u1", ["aoi_rei", "sakana-kawaii"]),
+    ).toThrow(/Multiple personas exist/);
+  });
+
+  it("drives WebSocket Gateway op:10 Hello -> op:2 Identify (1<<25) -> op:0 Dispatch", async () => {
+    const sentPayloads: Array<Record<string, unknown>> = [];
+    const receivedEvents: QQBotEventEnvelope[] = [];
+    let fakeSocket: (QQBotWebSocketLike & { emitMessage: (obj: unknown) => void }) | null = null;
+
+    const mockFetch: typeof fetch = async (url) => {
+      const u = String(url);
+      if (u.includes("getAppAccessToken")) {
+        return new Response(JSON.stringify({ access_token: "gw-tok", expires_in: 7200 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ url: "wss://api.sgroup.qq.com/websocket" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const auth = createQQBotTokenManager({
+      appId: "1020001",
+      appSecret: "gw-secret",
+      fetchImpl: mockFetch,
+    });
+    const rest = createQQBotRestClient({ auth, fetchImpl: mockFetch });
+
+    const gateway = new QQBotGatewayClient({
+      auth,
+      rest,
+      onEvent: (env) => {
+        receivedEvents.push(env);
+      },
+      webSocketFactory: () => {
+        const listeners = new Map<string, Array<(ev: any) => void>>();
+        const sock: QQBotWebSocketLike & { emitMessage: (obj: unknown) => void } = {
+          readyState: 1,
+          send(data: string) {
+            sentPayloads.push(JSON.parse(data));
+          },
+          close() {
+            this.readyState = 3;
+          },
+          addEventListener(type: string, listener: (ev: any) => void) {
+            const list = listeners.get(type) ?? [];
+            list.push(listener);
+            listeners.set(type, list);
+          },
+          emitMessage(obj: unknown) {
+            for (const fn of listeners.get("message") ?? []) {
+              fn({ data: JSON.stringify(obj) });
+            }
+          },
+        };
+        fakeSocket = sock;
+        return sock;
+      },
+    });
+
+    await gateway.connect();
+    expect(fakeSocket).not.toBeNull();
+
+    fakeSocket!.emitMessage({ op: 10, d: { heartbeat_interval: 60_000 } });
+    // Identify is async because it fetches access token
+    await new Promise((r) => setTimeout(r, 15));
+    expect(sentPayloads[0]).toMatchObject({
+      op: 2,
+      d: {
+        token: "QQBot gw-tok",
+        intents: QQBOT_INTENT_GROUP_AND_C2C,
+      },
+    });
+
+    fakeSocket!.emitMessage({
+      op: 0,
+      s: 1,
+      t: "READY",
+      d: { session_id: "sess-123" },
+    });
+    fakeSocket!.emitMessage({
+      op: 0,
+      s: 2,
+      t: "GROUP_AT_MESSAGE_CREATE",
+      id: "evt-2",
+      d: { id: "m-2", group_openid: "g-1", content: "hi", author: { member_openid: "u-1" } },
+    });
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(gateway.state).toBe("ready");
+    expect(receivedEvents).toHaveLength(1);
+    expect(receivedEvents[0].eventType).toBe("GROUP_AT_MESSAGE_CREATE");
+    gateway.close();
+    expect(gateway.state).toBe("closed");
+  });
+
+  it("supports headless SSH setup and status --no-probe without ever printing appSecret", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-qqbot-cli-"));
+    const configPath = path.join(tmpDir, "config.toml");
+    const secretFile = path.join(tmpDir, "qqbot.secret");
+    const secretValue = "ultra-secret-token-never-print-999";
+    fs.writeFileSync(secretFile, `${secretValue}\n`, { mode: 0o600 });
+
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...a) => {
+      logs.push(a.map(String).join(" "));
+    });
+
+    try {
+      await runQQBotCli("setup", [
+        "--config",
+        configPath,
+        "--app-id",
+        "102999999",
+        "--app-secret-file",
+        secretFile,
+        "--transport",
+        "websocket",
+        "--persona",
+        "aoi_rei",
+      ]);
+
+      const setupOut = JSON.parse(logs.pop()!);
+      expect(setupOut).toMatchObject({
+        ok: true,
+        appId: "102999999",
+        secretMode: "file",
+        transport: "websocket",
+        defaultPersona: "aoi_rei",
+      });
+      expect(JSON.stringify(setupOut)).not.toContain(secretValue);
+
+      await runQQBotCli("status", ["--config", configPath, "--no-probe"]);
+      const statusOut = JSON.parse(logs.pop()!);
+      expect(statusOut).toMatchObject({
+        configured: true,
+        appId: "102999999",
+        hasSecret: true,
+        secretSource: "file",
+        transport: "websocket",
+        defaultPersona: "aoi_rei",
+        probed: false,
+      });
+      expect(JSON.stringify(statusOut)).not.toContain(secretValue);
+
+      // Inline secret mode sets 0600 permissions on POSIX
+      const inlineConfigPath = path.join(tmpDir, "inline-config.toml");
+      await runQQBotCli("setup", [
+        "--config",
+        inlineConfigPath,
+        "--app-id",
+        "102888888",
+        "--app-secret",
+        secretValue,
+      ]);
+      const inlineOut = logs.pop()!;
+      expect(inlineOut).not.toContain(secretValue);
+      if (process.platform !== "win32") {
+        const mode = fs.statSync(inlineConfigPath).mode & 0o777;
+        expect(mode).toBe(0o600);
+      }
+    } finally {
+      spy.mockRestore();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});

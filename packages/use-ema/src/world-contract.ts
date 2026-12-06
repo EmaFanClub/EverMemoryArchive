@@ -1,0 +1,74 @@
+/**
+ * Horizontal World plugin contribution contract for `@penguinharness/use-ema`.
+ *
+ * External world plugins (such as `@penguinharness/ema-world-qqbot`) contribute
+ * metadata to `UseEmaPlugin.worlds` and bind a factory returning an `EmaWorld`
+ * backed by the shared `SqliteWorldStore`.
+ */
+
+import { Interface, type Opaque, type Slot } from "@prismshadow/penguin-core/kernel";
+import type { EmaGlobalConfig, EmaWorld, SqliteWorldStore } from "@prism-shadow/EverMemoryArchive";
+
+/** Declarative configuration field rendered dynamically by Studio Step 4 or inspected by CLI. */
+export interface EmaWorldConfigField {
+  key: string;
+  label: string;
+  type: "text" | "secret" | "select" | "boolean";
+  placeholder?: string;
+  required?: boolean;
+  options?: string[];
+}
+
+/** Data half of a `UseEmaPlugin.worlds` slot contribution (emitted into `ifaces.json`). */
+export interface EmaWorldContribution {
+  /** World identifier & route segment under `/world/<worldId>` (e.g. `"qqbot"`, `"telegram"`). */
+  worldId: string;
+  /** Human-readable display name shown in Studio Step 4 and CLI. */
+  displayName: string;
+  /** Short description of the platform connector. */
+  description?: string;
+  /** Optional npm package name contributing this world. */
+  packageName?: string;
+  /** Optional capability flags for UI & routing. */
+  capabilities?: {
+    c2c?: boolean;
+    groupMention?: boolean;
+    media?: boolean;
+    webhook?: boolean;
+    websocket?: boolean;
+  };
+  /** Optional declarative config fields for Studio Step 4 dynamic rendering. */
+  configFields?: EmaWorldConfigField[];
+}
+
+/** Dependencies passed to a contributed world factory at plugin startup. */
+export interface EmaWorldFactoryDeps {
+  config: EmaGlobalConfig;
+  store: Opaque<"SqliteWorldStore", SqliteWorldStore>;
+  dbPath: string;
+}
+
+/** Code half bound by a world contributor on `UseEmaPlugin.worlds`. */
+export type EmaWorldFactory = (deps: EmaWorldFactoryDeps) => Opaque<"EmaWorld", EmaWorld>;
+
+/** Resolved external world plugin entry collected by `UseEmaPlugin`. */
+export interface RegisteredWorldPluginEntry extends EmaWorldContribution {
+  contributionId: string;
+  create: EmaWorldFactory;
+}
+
+export interface EmaWorldPluginRegistrySlots {
+  /** External worlds contributed by horizontal world plugin packages. */
+  worlds: Slot<EmaWorldContribution, EmaWorldFactory>;
+}
+
+/** Read-only registry of horizontal world plugins collected by `UseEmaPlugin`. */
+@Interface()
+export abstract class EmaWorldPluginRegistry {
+  abstract list(): readonly EmaWorldContribution[];
+  abstract get(worldId: string): EmaWorldContribution | undefined;
+  abstract createInstance(
+    worldId: string,
+    deps: EmaWorldFactoryDeps,
+  ): Opaque<"EmaWorld", EmaWorld> | undefined;
+}

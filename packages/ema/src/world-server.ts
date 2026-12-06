@@ -24,8 +24,7 @@ import { SimpleEmaRouter } from "./router.js";
 import { PenguinChannelWorld } from "./worlds/penguin-channel-world.js";
 import { BilibiliWorld } from "./worlds/bilibili/index.js";
 import { WebWorld } from "./worlds/web/index.js";
-import { QQWorld } from "./worlds/qq/index.js";
-import type { Disposable, EmaWorldRegistry } from "./interfaces.js";
+import type { Disposable, EmaWorld, EmaWorldRegistry } from "./interfaces.js";
 
 export const USE_EMA_WORLD_ROUTE_PREFIX = "/api/plugins/@penguinharness/use-ema";
 
@@ -35,10 +34,6 @@ export function getDefaultWorldDataDir(configPath?: string): string {
 
 export function getDefaultWebWorldDbPath(configPath?: string): string {
   return loadEmaGlobalConfig(configPath).world.web.dbPath;
-}
-
-export function getDefaultQQWorldDbPath(configPath?: string): string {
-  return loadEmaGlobalConfig(configPath).world.qq.dbPath;
 }
 
 export function getDefaultBilibiliWorldDbPath(configPath?: string): string {
@@ -55,20 +50,21 @@ export function getDefaultWorldServerUrl(configPath?: string): string {
 
 export interface SharedWorldHubOptions {
   configPath?: string;
+  /** Optional horizontally contributed worlds (from `UseEmaPlugin.worlds`) mounted into this hub. */
+  extraWorlds?: ReadonlyArray<{ worldId: string; world: EmaWorld }>;
 }
 
 export interface SharedWorldHub {
   configPath: string;
   worldDataDir: string;
   webDbPath: string;
-  qqDbPath: string;
   bilibiliDbPath: string;
   channelDbPath: string;
   router: SimpleEmaRouter;
+  registry: EmaWorldRegistry;
   channelWorld: PenguinChannelWorld;
   bilibiliWorld: BilibiliWorld;
   webWorld: WebWorld;
-  qqWorld: QQWorld;
   httpServer: http.Server | null;
   port: number;
   host: string;
@@ -180,24 +176,16 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
     heartbeatIntervalMs: 0,
   });
 
-  const qqWorld = new QQWorld({
-    selfId: world.qq.selfId,
-    gatewayUrl: world.qq.gatewayUrl,
-    gatewayToken: world.qq.gatewayToken,
-    allowedUsers: world.qq.allowedUsers,
-    allowedGroups: world.qq.allowedGroups,
-    groups: world.qq.groups,
-    privateUsers: world.qq.privateUsers,
-    passive: true,
-    dbPath: world.qq.dbPath,
-  });
-
   const handles: Disposable[] = [
     channelWorld.start(ctx),
     bilibiliWorld.start(ctx),
     webWorld.start(ctx),
-    qqWorld.start(ctx),
   ];
+
+  for (const extra of options.extraWorlds ?? []) {
+    handles.push(registry.register(extra.worldId, extra.world));
+    handles.push(extra.world.start(ctx));
+  }
 
   const listFormattedRoutes = () => {
     return router
@@ -209,9 +197,9 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
           if (r.prefix.startsWith("/world/channel")) worldName = "PenguinChannelWorld";
           else if (r.prefix.startsWith("/world/bilibili")) worldName = "BilibiliWorld";
           else if (r.prefix.startsWith("/world/web")) worldName = "WebWorld";
-          else if (r.prefix.startsWith("/world/qq")) worldName = "QQWorld";
           else {
-            throw new Error(`[EMA World Panic] Unknown world route prefix: ${r.prefix}`);
+            const seg = r.prefix.replace(/^\/world\//, "").split("/")[0] || "world";
+            worldName = `${seg}World`;
           }
         }
         return {
@@ -237,14 +225,13 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
     configPath: cfg.configPath,
     worldDataDir: world.dataDir,
     webDbPath: world.web.dbPath,
-    qqDbPath: world.qq.dbPath,
     bilibiliDbPath: world.bilibili.dbPath,
     channelDbPath: world.channel.dbPath,
     router,
+    registry,
     channelWorld,
     bilibiliWorld,
     webWorld,
-    qqWorld,
     httpServer: null,
     port: world.port,
     host: world.host,

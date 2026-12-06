@@ -32,6 +32,7 @@ import {
   type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
 import type { BuiltinPersonaEntry } from "./persona-contract.js";
+import type { EmaWorldContribution } from "./world-contract.js";
 
 export const USE_EMA_SERVICE = "@penguinharness/use-ema";
 export const USE_EMA_VERSION = "0.1.0";
@@ -81,6 +82,8 @@ export interface UseEmaRuntimeOptions {
   appDataDir?: string;
   /** Built-in persona cards contributed via `UseEmaPlugin.personas`. */
   builtinPersonas?: readonly BuiltinPersonaEntry[];
+  /** Horizontal world plugins contributed via `UseEmaPlugin.worlds`. */
+  worldPlugins?: readonly EmaWorldContribution[];
   /** In-process `SharedWorldHub` hosted by `UseEmaPlugin`. */
   worldHub?: SharedWorldHub;
 }
@@ -2256,9 +2259,12 @@ export async function handleWorkbenchRequest(
     try {
       const mounted = worldHub.listFormattedRoutes();
       serverOnline = true;
-      for (const name of ["web", "qq", "bilibili", "channel"]) {
-        if (mounted.some((r) => r.prefix.startsWith(`/world/${name}`))) {
-          activeWorlds.push(name);
+      const seen = new Set<string>();
+      for (const r of mounted) {
+        const seg = r.prefix.replace(/^\/world\//, "").split("/")[0];
+        if (seg && !seen.has(seg)) {
+          seen.add(seg);
+          activeWorlds.push(seg);
         }
       }
     } catch {
@@ -2304,12 +2310,16 @@ export async function handleWorkbenchRequest(
           online: serverOnline,
           activeWorlds,
         },
+        worldPlugins: runtime?.worldPlugins ?? [],
         connectors: {
-          qq: {
-            selfId: globalCfg.world.qq.selfId === "unconfigured" ? "" : globalCfg.world.qq.selfId,
-            gatewayUrl: globalCfg.world.qq.gatewayUrl,
-            groups: globalCfg.world.qq.groups,
-            privateUsers: globalCfg.world.qq.privateUsers,
+          qqbot: {
+            appId: globalCfg.world.qqbot?.appId || "",
+            hasAppSecret: Boolean(
+              globalCfg.world.qqbot?.appSecret || globalCfg.world.qqbot?.appSecretFile,
+            ),
+            transport: globalCfg.world.qqbot?.transport || "websocket",
+            sandbox: Boolean(globalCfg.world.qqbot?.sandbox),
+            defaultPersona: globalCfg.world.qqbot?.defaultPersona || "",
           },
           bilibili: {
             rooms: globalCfg.world.bilibili.rooms,
@@ -2332,7 +2342,7 @@ export async function handleWorkbenchRequest(
     const body = (req.body || {}) as {
       id?: string;
       action?: "install" | "uninstall" | "configure";
-      connector?: "qq" | "bilibili" | "web" | "channel";
+      connector?: "qqbot" | "bilibili" | "web" | "channel" | string;
       config?: any;
       testConnection?: boolean;
     };
@@ -2386,16 +2396,26 @@ export async function handleWorkbenchRequest(
     }
 
     const worldsDir = globalCfg.world.dataDir;
-    if (body.connector === "qq" && body.config) {
-      const selfIdVal = String(body.config.selfId || "").trim();
-      rawToml.world.qq = {
-        ...(rawToml.world.qq || {}),
-        db_path: rawToml.world.qq?.db_path || path.join(worldsDir, "qq-world.sqlite"),
-        self_id: selfIdVal || "unconfigured",
-        gateway_url: String(body.config.gatewayUrl || "http://127.0.0.1:6099").trim(),
-        groups: splitList(body.config.groups),
-        private_users: splitList(body.config.privateUsers),
+    if (body.connector === "qqbot" && body.config) {
+      const appId = String(body.config.appId || "").trim();
+      const rawSecret = typeof body.config.appSecret === "string" ? body.config.appSecret.trim() : "";
+      const rawTransport = String(body.config.transport || "websocket").trim();
+      const transport =
+        rawTransport === "webhook" || rawTransport === "passive" ? rawTransport : "websocket";
+      const nextQQBot: Record<string, unknown> = {
+        ...(rawToml.world.qqbot || {}),
+        db_path: rawToml.world.qqbot?.db_path || path.join(worldsDir, "qqbot-world.sqlite"),
+        app_id: appId,
+        transport,
+        sandbox: Boolean(body.config.sandbox),
       };
+      if (rawSecret) {
+        nextQQBot.app_secret = rawSecret;
+      }
+      if (typeof body.config.defaultPersona === "string" && body.config.defaultPersona.trim()) {
+        nextQQBot.default_persona = body.config.defaultPersona.trim();
+      }
+      rawToml.world.qqbot = nextQQBot;
     } else if (body.connector === "bilibili" && body.config) {
       rawToml.world.bilibili = {
         ...(rawToml.world.bilibili || {}),

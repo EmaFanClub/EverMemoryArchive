@@ -19,6 +19,26 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
 
   app.all("*", async (c) => {
     const reqUrl = new URL(c.req.url);
+    const prefix = "/api/plugins/@penguinharness/use-ema";
+    const subPath = c.req.path.startsWith(prefix)
+      ? c.req.path.slice(prefix.length) || "/"
+      : c.req.path || "/";
+
+    // Pass /world/* requests directly to the in-process SharedWorldHub Hono app so
+    // exact raw body bytes, signature headers (e.g. X-Signature-Ed25519), and streaming
+    // responses are preserved without JSON re-serialization.
+    if (deps.worldHub && (subPath === "/world" || subPath.startsWith("/world/"))) {
+      const targetUrl = new URL(`${subPath}${reqUrl.search}`, reqUrl.origin);
+      const rawReq = c.req.raw;
+      const hasBody = rawReq.method !== "GET" && rawReq.method !== "HEAD";
+      const forwarded = new Request(targetUrl.toString(), {
+        method: rawReq.method,
+        headers: rawReq.headers,
+        body: hasBody ? await rawReq.arrayBuffer() : undefined,
+      });
+      return await deps.worldHub.router.app.fetch(forwarded);
+    }
+
     const query: Record<string, string> = {};
     for (const [k, v] of reqUrl.searchParams.entries()) {
       query[k] = v;
@@ -35,14 +55,6 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
         }
       }
     }
-
-    // Hono sub-router mounted at `/api/plugins/@penguinharness/use-ema` receives the
-    // full pathname in `c.req.path` when nested via `app.route(...)` or the stripped path
-    // in standalone tests. Normalize both cleanly.
-    const prefix = "/api/plugins/@penguinharness/use-ema";
-    const subPath = c.req.path.startsWith(prefix)
-      ? c.req.path.slice(prefix.length) || "/"
-      : c.req.path || "/";
 
     const res = await handleWorkbenchRequest(
       {

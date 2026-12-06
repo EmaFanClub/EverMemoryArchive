@@ -1315,9 +1315,9 @@ async function consolidateRecentMemory() {
 
 const WORLD_CATALOG = [
   {
-    key: "qq",
-    name: "QQ",
-    desc: "接入 OneBot / NapCat 网关，在群聊或私聊中响应互动",
+    key: "qqbot",
+    name: "官方 QQ 机器人",
+    desc: "接入腾讯 QQ 开放平台官方 Bot API（WebSocket / Webhook），支持单聊与群聊 @ 互动",
     hasTest: true,
   },
   {
@@ -1348,11 +1348,12 @@ const worldState = {
 
 function getWorldSummaryAndStatus(key, c) {
   const cfg = c?.[key] || {};
-  if (key === "qq") {
-    const active = Boolean(cfg.selfId && (cfg.groups?.length || cfg.privateUsers?.length));
+  if (key === "qqbot") {
+    const active = Boolean(cfg.appId && cfg.hasAppSecret);
+    const modeLabel = cfg.transport === "webhook" ? "Webhook" : "WebSocket";
     const summary = active
-      ? `QQ ${cfg.selfId} · 监听 ${cfg.groups?.length || 0} 个群 / ${cfg.privateUsers?.length || 0} 位私聊`
-      : "尚未填写机器人 QQ 号与监听目标";
+      ? `AppID ${cfg.appId} · ${modeLabel}${cfg.sandbox ? " (沙箱)" : ""}`
+      : "尚未填写官方机器人 AppID 与 AppSecret";
     return { active, statusText: active ? "已启用" : "待配置", summary };
   }
   if (key === "bilibili") {
@@ -1382,25 +1383,33 @@ function getWorldSummaryAndStatus(key, c) {
 
 function renderWorldConfigFields(key, c) {
   const cfg = c?.[key] || {};
-  if (key === "qq") {
+  if (key === "qqbot") {
     return `
       <div class="field-grid-2">
         <div class="field-group">
-          <label for="qq-self-id" class="field-label">机器人 QQ 号</label>
-          <input type="text" id="qq-self-id" class="field-input field-input-sm" value="${escapeHtml(cfg.selfId || "")}" placeholder="10000001">
+          <label for="qqbot-app-id" class="field-label">AppID</label>
+          <input type="text" id="qqbot-app-id" class="field-input field-input-sm" value="${escapeHtml(cfg.appId || "")}" placeholder="102000000">
         </div>
         <div class="field-group">
-          <label for="qq-gateway-url" class="field-label">网关地址</label>
-          <input type="text" id="qq-gateway-url" class="field-input field-input-sm" value="${escapeHtml(cfg.gatewayUrl || "http://127.0.0.1:6099")}" placeholder="http://127.0.0.1:6099">
+          <label for="qqbot-app-secret" class="field-label">AppSecret${cfg.hasAppSecret ? "（已配置，留空保持不变）" : ""}</label>
+          <input type="password" id="qqbot-app-secret" class="field-input field-input-sm" value="" placeholder="${cfg.hasAppSecret ? "已保存" : "填写 QQ 开放平台 AppSecret"}">
         </div>
       </div>
-      <div class="field-group">
-        <label for="qq-groups" class="field-label">监听群号（逗号分隔）</label>
-        <input type="text" id="qq-groups" class="field-input field-input-sm" value="${escapeHtml((cfg.groups || []).join(", "))}" placeholder="20000001, 20000002">
-      </div>
-      <div class="field-group">
-        <label for="qq-private-users" class="field-label">私聊白名单（逗号分隔）</label>
-        <input type="text" id="qq-private-users" class="field-input field-input-sm" value="${escapeHtml((cfg.privateUsers || []).join(", "))}" placeholder="30000001">
+      <div class="field-grid-2">
+        <div class="field-group">
+          <label for="qqbot-transport" class="field-label">连接模式</label>
+          <select id="qqbot-transport" class="field-input field-input-sm">
+            <option value="websocket" ${cfg.transport !== "webhook" ? "selected" : ""}>WebSocket（零域名直连）</option>
+            <option value="webhook" ${cfg.transport === "webhook" ? "selected" : ""}>Webhook（公网 HTTPS + Ed25519）</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label for="qqbot-sandbox" class="field-label">环境</label>
+          <select id="qqbot-sandbox" class="field-input field-input-sm">
+            <option value="false" ${!cfg.sandbox ? "selected" : ""}>正式环境 (api.sgroup.qq.com)</option>
+            <option value="true" ${cfg.sandbox ? "selected" : ""}>沙箱环境 (sandbox.api.sgroup.qq.com)</option>
+          </select>
+        </div>
       </div>
     `;
   }
@@ -1629,12 +1638,12 @@ async function uninstallWorld(connector) {
 
 async function saveWorldConnector(connector, testConnection) {
   let config = {};
-  if (connector === "qq") {
+  if (connector === "qqbot") {
     config = {
-      selfId: document.getElementById("qq-self-id")?.value.trim() || "",
-      gatewayUrl: document.getElementById("qq-gateway-url")?.value.trim() || "",
-      groups: document.getElementById("qq-groups")?.value.trim() || "",
-      privateUsers: document.getElementById("qq-private-users")?.value.trim() || "",
+      appId: document.getElementById("qqbot-app-id")?.value.trim() || "",
+      appSecret: document.getElementById("qqbot-app-secret")?.value.trim() || "",
+      transport: document.getElementById("qqbot-transport")?.value || "websocket",
+      sandbox: document.getElementById("qqbot-sandbox")?.value === "true",
     };
   } else if (connector === "bilibili") {
     config = {

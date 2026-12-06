@@ -13,7 +13,16 @@ import {
   type WorkbenchHost,
 } from "../src/module.js";
 import { createUseEmaRoutes } from "../src/routes.js";
+import { UseEmaPlugin } from "../src/index.js";
 import type { BuiltinPersonaEntry } from "../src/persona-contract.js";
+import type { EmaWorldFactory } from "../src/world-contract.js";
+import {
+  EmaWorld,
+  type EmaCtx,
+  type EmaDisposable,
+  type EmaOutput,
+  type EmaWorldResult,
+} from "@prism-shadow/EverMemoryArchive";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgRoot = path.resolve(__dirname, "..");
@@ -673,6 +682,108 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(body.success).toBe(true);
       expect(body.session.label).toBe("剧本");
       expect(body.persona.training.sessions[0].label).toBe("剧本");
+    });
+
+    it("mounts horizontal world plugins contributed to UseEmaPlugin.worlds and forwards raw webhook payloads", async () => {
+      const qqbotDir = path.join(repoPackagesDir, "ema-world-qqbot");
+      const qqbotPkg = readLibraryPackage(qqbotDir, { strict: true });
+      expect(qqbotPkg.name).toBe("ema-world-qqbot");
+      expect(qqbotPkg.modules).toBe(true);
+
+      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-worlds-di-"));
+      const disposers: Array<() => void | Promise<void>> = [];
+
+      class StubExternalWorld extends EmaWorld {
+        readonly name = "qqbot";
+        constructor(private readonly dbPath: string) {
+          super();
+        }
+        start(ctx: EmaCtx): EmaDisposable {
+          const h1 = ctx.router.serve("/world/qqbot/status", () => ({
+            ok: true,
+            dbPath: this.dbPath,
+          }));
+          const h2 = ctx.router.serve("/world/qqbot/webhook", (routeCtx) => ({
+            receivedRaw: routeCtx.rawBody,
+            sig: routeCtx.headers?.get("x-signature-ed25519") ?? null,
+          }));
+          return {
+            dispose: () => {
+              h1.dispose();
+              h2.dispose();
+            },
+          };
+        }
+        async interact(_output: EmaOutput): Promise<EmaWorldResult> {
+          return { ok: true };
+        }
+      }
+
+      const factory: EmaWorldFactory = ({ dbPath }) => new StubExternalWorld(dbPath);
+      const plugin = new UseEmaPlugin();
+      (plugin as any).paths = { root: tmpRoot };
+      plugin.setup({
+        contributions: {
+          personas: [],
+          worlds: [
+            {
+              id: "ema-world-qqbot.world",
+              data: {
+                worldId: "qqbot",
+                displayName: "官方 QQ 机器人",
+                packageName: "@penguinharness/ema-world-qqbot",
+              },
+              code: factory,
+            },
+          ],
+        },
+        effect: (fn: () => void | Promise<void>) => {
+          disposers.push(fn);
+        },
+      } as any);
+
+      try {
+        expect(plugin.worldPluginRegistry.list().map((w) => w.worldId)).toEqual(["qqbot"]);
+        expect(plugin.worldHub.registry.list().map((w) => w.name)).toContain("qqbot");
+
+        const statusRes = await plugin.routes.fetch(
+          new Request("http://localhost/world/qqbot/status"),
+        );
+        expect(statusRes.status).toBe(200);
+        const statusJson = (await statusRes.json()) as { ok: boolean; dbPath: string };
+        expect(statusJson.ok).toBe(true);
+        expect(statusJson.dbPath).toContain("qqbot-world.sqlite");
+
+        const exactRawBody = '{"op":13,"d":{"plain_token":"tok-abc","event_ts":"1700000000"}}';
+        const webhookRes = await plugin.routes.fetch(
+          new Request("http://localhost/world/qqbot/webhook", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-signature-ed25519": "deadbeef",
+            },
+            body: exactRawBody,
+          }),
+        );
+        expect(webhookRes.status).toBe(200);
+        const webhookJson = (await webhookRes.json()) as { receivedRaw: string; sig: string };
+        expect(webhookJson.receivedRaw).toBe(exactRawBody);
+        expect(webhookJson.sig).toBe("deadbeef");
+
+        const cfgRes = await plugin.routes.fetch(new Request("http://localhost/world-config"));
+        expect(cfgRes.status).toBe(200);
+        const cfgJson = (await cfgRes.json()) as {
+          worldPlugins: Array<{ worldId: string }>;
+          server: { activeWorlds: string[] };
+        };
+        expect(cfgJson.worldPlugins.map((w) => w.worldId)).toEqual(["qqbot"]);
+        expect(cfgJson.server.activeWorlds).toContain("qqbot");
+      } finally {
+        for (const dispose of disposers) {
+          await dispose();
+        }
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+      }
     });
   });
 });

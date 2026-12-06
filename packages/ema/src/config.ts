@@ -27,15 +27,64 @@ export interface EmaWorldWebConfig {
   channelId?: string;
 }
 
-export interface EmaWorldQQConfig {
+export interface EmaWorldQQBotConfig {
   dbPath: string;
-  selfId: string;
-  gatewayUrl: string;
-  gatewayToken?: string;
-  allowedUsers?: string[];
-  allowedGroups?: string[];
-  groups: string[];
-  privateUsers: string[];
+  appId: string;
+  appSecret?: string;
+  appSecretFile?: string;
+  transport: "websocket" | "webhook" | "passive";
+  sandbox: boolean;
+  defaultPersona?: string;
+  personaByOpenId?: Record<string, string>;
+  aliases?: Record<string, string>;
+  proactiveDailyLimit?: number;
+}
+
+export function resolveQQBotAppSecret(cfg: Pick<EmaWorldQQBotConfig, "appSecret" | "appSecretFile">): string {
+  if (cfg.appSecretFile) {
+    const resolved = path.resolve(cfg.appSecretFile);
+    if (!fs.existsSync(resolved)) {
+      throw new Error(`[EMA Config Panic] qqbot.app_secret_file not found: ${resolved}`);
+    }
+    return fs.readFileSync(resolved, "utf8").trim();
+  }
+  return (cfg.appSecret || "").trim();
+}
+
+/**
+ * Safely patches a `[world.<worldKey>]` table in `config.toml` and persists it.
+ * Used by horizontal world plugins (e.g. `ema qqbot setup`) so they do not need
+ * their own TOML parser dependency.
+ */
+export function updateEmaWorldSection(
+  configPath: string,
+  worldKey: string,
+  updater: (prev: Record<string, unknown>) => Record<string, unknown>,
+  options: { chmod0600?: boolean } = {},
+): Record<string, unknown> {
+  const resolvedPath = path.resolve(configPath);
+  const rawToml = parseToml(fs.readFileSync(resolvedPath, "utf8")) as Record<string, any>;
+  if (!rawToml.world || typeof rawToml.world !== "object") {
+    rawToml.world = {};
+  }
+  const prev =
+    rawToml.world[worldKey] && typeof rawToml.world[worldKey] === "object"
+      ? ({ ...rawToml.world[worldKey] } as Record<string, unknown>)
+      : {};
+  const next = updater(prev);
+  rawToml.world[worldKey] = next;
+  const serialized = stringifyToml(rawToml);
+  if (options.chmod0600 && process.platform !== "win32") {
+    fs.writeFileSync(resolvedPath, serialized, { encoding: "utf8", mode: 0o600 });
+    try {
+      fs.chmodSync(resolvedPath, 0o600);
+    } catch {
+      // Ignore chmod failure on restricted filesystems
+    }
+  } else {
+    fs.writeFileSync(resolvedPath, serialized, "utf8");
+  }
+  return next;
 }
 
 export interface EmaWorldBilibiliConfig {
@@ -67,7 +116,7 @@ export interface EmaGlobalConfig {
     url: string;
     dataDir: string;
     web: EmaWorldWebConfig;
-    qq: EmaWorldQQConfig;
+    qqbot?: EmaWorldQQBotConfig;
     bilibili: EmaWorldBilibiliConfig;
     channel: EmaWorldChannelConfig;
   };
@@ -117,6 +166,61 @@ function requireStringArray(val: unknown, fieldName: string, sourcePath: string)
     );
   }
   return val.map((item) => item.trim());
+}
+
+function parseStringRecord(val: unknown): Record<string, string> | undefined {
+  if (!val || typeof val !== "object" || Array.isArray(val)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+    if (typeof v === "string" && v.trim()) {
+      out[k] = v.trim();
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function parseQQBotConfig(
+  raw: unknown,
+  worldsDir: string,
+  sourcePath: string,
+): EmaWorldQQBotConfig | undefined {
+  if (!raw || typeof raw !== "object") {
+    return undefined;
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawTransport = typeof obj.transport === "string" ? obj.transport.trim() : "websocket";
+  if (rawTransport !== "websocket" && rawTransport !== "webhook" && rawTransport !== "passive") {
+    throw new Error(
+      `[EMA Config Panic] Invalid world.qqbot.transport '${rawTransport}' in ${sourcePath} (expected websocket | webhook | passive)`,
+    );
+  }
+  const dbPath =
+    typeof obj.db_path === "string" && obj.db_path.trim()
+      ? obj.db_path.trim()
+      : path.join(worldsDir, "qqbot-world.sqlite");
+  return {
+    dbPath,
+    appId: typeof obj.app_id === "string" ? obj.app_id.trim() : "",
+    appSecret: typeof obj.app_secret === "string" && obj.app_secret.trim() ? obj.app_secret.trim() : undefined,
+    appSecretFile:
+      typeof obj.app_secret_file === "string" && obj.app_secret_file.trim()
+        ? obj.app_secret_file.trim()
+        : undefined,
+    transport: rawTransport,
+    sandbox: Boolean(obj.sandbox),
+    defaultPersona:
+      typeof obj.default_persona === "string" && obj.default_persona.trim()
+        ? obj.default_persona.trim()
+        : undefined,
+    personaByOpenId: parseStringRecord(obj.persona_by_openid),
+    aliases: parseStringRecord(obj.aliases),
+    proactiveDailyLimit:
+      typeof obj.proactive_daily_limit === "number" &&
+      Number.isInteger(obj.proactive_daily_limit) &&
+      obj.proactive_daily_limit >= 0
+        ? obj.proactive_daily_limit
+        : undefined,
+  };
 }
 
 export interface EnsureEmaGlobalConfigOptions {
@@ -178,12 +282,11 @@ export function ensureEmaGlobalConfig(
           db_path: path.join(worldsDir, "web-world.sqlite"),
           initial_sessions: ["default"],
         },
-        qq: {
-          db_path: path.join(worldsDir, "qq-world.sqlite"),
-          self_id: "unconfigured",
-          gateway_url: "http://127.0.0.1:6099",
-          groups: [],
-          private_users: [],
+        qqbot: {
+          db_path: path.join(worldsDir, "qqbot-world.sqlite"),
+          app_id: "",
+          transport: "websocket",
+          sandbox: false,
         },
         bilibili: {
           db_path: path.join(worldsDir, "bilibili-world.sqlite"),
@@ -237,9 +340,6 @@ export function loadEmaGlobalConfig(
   if (!world.web || typeof world.web !== "object") {
     throw new Error(`[EMA Config Panic] Missing [world.web] section in ${resolvedPath}`);
   }
-  if (!world.qq || typeof world.qq !== "object") {
-    throw new Error(`[EMA Config Panic] Missing [world.qq] section in ${resolvedPath}`);
-  }
   if (!world.bilibili || typeof world.bilibili !== "object") {
     throw new Error(`[EMA Config Panic] Missing [world.bilibili] section in ${resolvedPath}`);
   }
@@ -264,29 +364,7 @@ export function loadEmaGlobalConfig(
           resolvedPath,
         ),
       },
-      qq: {
-        dbPath: requireNonEmptyString(world.qq.db_path, "world.qq.db_path", resolvedPath),
-        selfId: requireNonEmptyString(world.qq.self_id, "world.qq.self_id", resolvedPath),
-        gatewayUrl: requireNonEmptyString(
-          world.qq.gateway_url,
-          "world.qq.gateway_url",
-          resolvedPath,
-        ),
-        gatewayToken:
-          typeof world.qq.gateway_token === "string" ? world.qq.gateway_token.trim() : undefined,
-        allowedUsers: Array.isArray(world.qq.allowed_users)
-          ? requireStringArray(world.qq.allowed_users, "world.qq.allowed_users", resolvedPath)
-          : undefined,
-        allowedGroups: Array.isArray(world.qq.allowed_groups)
-          ? requireStringArray(world.qq.allowed_groups, "world.qq.allowed_groups", resolvedPath)
-          : undefined,
-        groups: requireStringArray(world.qq.groups, "world.qq.groups", resolvedPath),
-        privateUsers: requireStringArray(
-          world.qq.private_users,
-          "world.qq.private_users",
-          resolvedPath,
-        ),
-      },
+      qqbot: parseQQBotConfig(world.qqbot, dataDir, resolvedPath),
       bilibili: {
         dbPath: requireNonEmptyString(
           world.bilibili.db_path,

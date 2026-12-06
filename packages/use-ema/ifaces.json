@@ -1,5 +1,5 @@
 {
- "hash": "66dc1ef4c19778bba52a347c3811c8dc237781453e1acebf7654daae185ebd10",
+ "hash": "afb1858bafbad63ed0cf4ce386dc8543c28c531fd9ca77a0464018dc4c8b65ef",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -47,6 +47,93 @@
     }
    }
   },
+  "@penguinharness/use-ema#EmaWorldPluginRegistry": {
+   "name": "EmaWorldPluginRegistry",
+   "methods": {
+    "list": {
+     "params": [],
+     "returns": {
+      "data": {
+       "$ref": "typescript#ReadonlyArray<EmaWorldContribution>"
+      }
+     }
+    },
+    "get": {
+     "params": [
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "data": [
+       "undefined",
+       "|",
+       {
+        "$ref": "@penguinharness/use-ema#EmaWorldContribution"
+       }
+      ]
+     }
+    },
+    "createInstance": {
+     "params": [
+      {
+       "data": "string"
+      },
+      {
+       "object": {
+        "config": {
+         "data": {
+          "$ref": "@prism-shadow/EverMemoryArchive#EmaGlobalConfig"
+         }
+        },
+        "store": {
+         "opaque": "@prism-shadow/EverMemoryArchive#SqliteWorldStore"
+        },
+        "dbPath": {
+         "data": "string"
+        }
+       }
+      }
+     ],
+     "returns": {
+      "maybe": {
+       "opaque": "@prism-shadow/EverMemoryArchive#EmaWorld"
+      }
+     }
+    }
+   },
+   "slots": {
+    "worlds": {
+     "data": {
+      "$ref": "@penguinharness/use-ema#EmaWorldContribution"
+     },
+     "code": {
+      "fn": {
+       "params": [
+        {
+         "object": {
+          "config": {
+           "data": {
+            "$ref": "@prism-shadow/EverMemoryArchive#EmaGlobalConfig"
+           }
+          },
+          "store": {
+           "opaque": "@prism-shadow/EverMemoryArchive#SqliteWorldStore"
+          },
+          "dbPath": {
+           "data": "string"
+          }
+         }
+        }
+       ],
+       "returns": {
+        "opaque": "@prism-shadow/EverMemoryArchive#EmaWorld"
+       }
+      }
+     }
+    }
+   }
+  },
   "@penguinharness/use-ema#PenguinPaths": {
    "name": "PenguinPaths",
    "methods": {},
@@ -79,12 +166,133 @@
    "description?": "string",
    "packageName?": "string"
   },
+  "@penguinharness/use-ema#EmaWorldConfigField": {
+   "key": "string",
+   "label": "string",
+   "type": "'boolean'|'text'|'secret'|'select'",
+   "placeholder?": "string",
+   "required?": "boolean",
+   "options?": {
+    "$ref": "typescript#Array<string>"
+   }
+  },
+  "@penguinharness/use-ema#EmaWorldContribution": {
+   "worldId": "string",
+   "displayName": "string",
+   "description?": "string",
+   "packageName?": "string",
+   "capabilities?": {
+    "c2c?": "boolean",
+    "groupMention?": "boolean",
+    "media?": "boolean",
+    "webhook?": "boolean",
+    "websocket?": "boolean"
+   },
+   "configFields?": {
+    "$ref": "typescript#Array<EmaWorldConfigField>"
+   }
+  },
+  "@prism-shadow/EverMemoryArchive#EmaGlobalConfig": {
+   "configPath": "string",
+   "appDataDir": "string",
+   "personasDir": "string",
+   "world": {
+    "host": "string",
+    "port": "number",
+    "url": "string",
+    "dataDir": "string",
+    "web": {
+     "$ref": "@prism-shadow/EverMemoryArchive#EmaWorldWebConfig"
+    },
+    "qqbot?": {
+     "$ref": "@prism-shadow/EverMemoryArchive#EmaWorldQQBotConfig"
+    },
+    "bilibili": {
+     "$ref": "@prism-shadow/EverMemoryArchive#EmaWorldBilibiliConfig"
+    },
+    "channel": {
+     "$ref": "@prism-shadow/EverMemoryArchive#EmaWorldChannelConfig"
+    }
+   },
+   "sandbox?": {
+    "$ref": "@prism-shadow/EverMemoryArchive#EmaGlobalSandboxConfig"
+   }
+  },
+  "@prism-shadow/EverMemoryArchive#EmaGlobalSandboxConfig": {
+   "owner": "string",
+   "allowedBins": {
+    "$ref": "typescript#Array<string>"
+   },
+   "roPaths?": {
+    "$ref": "typescript#Array<string>"
+   },
+   "emaAgents?": {
+    "$ref": "typescript#Array<string>"
+   }
+  },
+  "@prism-shadow/EverMemoryArchive#EmaWorldBilibiliConfig": {
+   "dbPath": "string",
+   "rooms": {
+    "$ref": "typescript#Array<string>"
+   },
+   "videoTargets": {
+    "$ref": "typescript#Array<string>"
+   },
+   "dmTargets": {
+    "$ref": "typescript#Array<string>"
+   }
+  },
+  "@prism-shadow/EverMemoryArchive#EmaWorldChannelConfig": {
+   "dbPath": "string",
+   "channels": {
+    "$ref": "typescript#Array<string>"
+   }
+  },
+  "@prism-shadow/EverMemoryArchive#EmaWorldQQBotConfig": {
+   "dbPath": "string",
+   "appId": "string",
+   "appSecret?": "string",
+   "appSecretFile?": "string",
+   "transport": "'websocket'|'webhook'|'passive'",
+   "sandbox": "boolean",
+   "defaultPersona?": "string",
+   "personaByOpenId?": {
+    "$ref": "typescript#Record<string,string>"
+   },
+   "aliases?": {
+    "$ref": "typescript#Record<string,string>"
+   },
+   "proactiveDailyLimit?": "number"
+  },
+  "@prism-shadow/EverMemoryArchive#EmaWorldWebConfig": {
+   "dbPath": "string",
+   "initialSessions": {
+    "$ref": "typescript#Array<string>"
+   },
+   "channelId?": "string"
+  },
+  "typescript#Array<EmaWorldConfigField>": [
+   {
+    "$ref": "@penguinharness/use-ema#EmaWorldConfigField"
+   },
+   "[]"
+  ],
+  "typescript#Array<string>": "string[]",
   "typescript#ReadonlyArray<BuiltinPersonaEntry>": [
    {
     "$ref": "@penguinharness/use-ema#BuiltinPersonaEntry"
    },
    "[]"
-  ]
+  ],
+  "typescript#ReadonlyArray<EmaWorldContribution>": [
+   {
+    "$ref": "@penguinharness/use-ema#EmaWorldContribution"
+   },
+   "[]"
+  ],
+  "typescript#Record<string,string>": {
+   "[string]": "string"
+  }
  },
  "modules": {
   "UseEmaPlugin": {
@@ -96,7 +304,8 @@
     }
    },
    "provides": {
-    "personaRegistry": "@penguinharness/use-ema#EmaPersonaRegistry"
+    "personaRegistry": "@penguinharness/use-ema#EmaPersonaRegistry",
+    "worldPluginRegistry": "@penguinharness/use-ema#EmaWorldPluginRegistry"
    },
    "contributes": {
     "PluginLibraryModule.cards": [
