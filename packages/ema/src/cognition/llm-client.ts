@@ -552,8 +552,8 @@ export class PenguinServerLLMClient {
       const createBody: Record<string, unknown> = {
         workspace,
         approvalMode,
-        source: "api",
-        client: "api",
+        source: "cli",
+        client: "cli",
       };
       if (options.title) {
         createBody.title = options.title;
