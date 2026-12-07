@@ -39,6 +39,7 @@ export interface StoredObserverFace {
   packageId?: string;
   emojiId?: string;
   sourceMsgId?: string;
+  matchedMsgId?: string;
   eventTime: number;
   createdAt: number;
 }
@@ -115,18 +116,19 @@ export class SqliteWorldStore {
       );
 
       CREATE TABLE IF NOT EXISTS observer_faces (
-        seq           INTEGER PRIMARY KEY AUTOINCREMENT,
-        channel_id    TEXT,
-        group_id      TEXT,
-        user_id       TEXT,
-        kind          TEXT NOT NULL,
-        summary       TEXT NOT NULL,
-        url           TEXT NOT NULL,
-        package_id    TEXT,
-        emoji_id      TEXT,
-        source_msg_id TEXT,
-        event_time    INTEGER NOT NULL,
-        created_at    INTEGER NOT NULL
+        seq            INTEGER PRIMARY KEY AUTOINCREMENT,
+        channel_id     TEXT,
+        group_id       TEXT,
+        user_id        TEXT,
+        kind           TEXT NOT NULL,
+        summary        TEXT NOT NULL,
+        url            TEXT NOT NULL,
+        package_id     TEXT,
+        emoji_id       TEXT,
+        source_msg_id  TEXT,
+        matched_msg_id TEXT,
+        event_time     INTEGER NOT NULL,
+        created_at     INTEGER NOT NULL
       );
 
       CREATE INDEX IF NOT EXISTS idx_observer_faces_time
@@ -134,6 +136,15 @@ export class SqliteWorldStore {
 
       CREATE INDEX IF NOT EXISTS idx_observer_faces_summary_time
         ON observer_faces(summary, event_time DESC);
+    `);
+
+    const obsCols = this.db.prepare("PRAGMA table_info(observer_faces)").all() as Array<{
+      name?: string;
+    }>;
+    if (!obsCols.some((c) => c.name === "matched_msg_id")) {
+      this.db.exec("ALTER TABLE observer_faces ADD COLUMN matched_msg_id TEXT");
+    }
+    this.db.exec(`
 
       CREATE INDEX IF NOT EXISTS idx_reply_windows_channel_created
         ON reply_windows(channel_id, created_at DESC);
@@ -588,9 +599,109 @@ export class SqliteWorldStore {
       packageId: typeof row.package_id === "string" ? row.package_id : undefined,
       emojiId: typeof row.emoji_id === "string" ? row.emoji_id : undefined,
       sourceMsgId: typeof row.source_msg_id === "string" ? row.source_msg_id : undefined,
+      matchedMsgId: typeof row.matched_msg_id === "string" ? row.matched_msg_id : undefined,
       eventTime: Number(row.event_time),
       createdAt: Number(row.created_at),
     };
+  }
+
+  markObserverFaceMatched(seq: number, msgId: string): void {
+    this.db
+      .prepare(`UPDATE observer_faces SET matched_msg_id = ? WHERE seq = ?`)
+      .run(msgId, seq);
+  }
+
+  /**
+   * Finds a recent inbound official message that contained the given `<faceType=4>` summary
+   * label (e.g. `[呆]`) within `aroundTimestamp ± windowMs` and has not yet received that
+   * attachment URL (for zero-timeout, push-driven late enrichment).
+   */
+  findRecentUnmatchedFaceMessage(options: {
+    summary: string;
+    aroundTimestamp: number;
+    windowMs?: number;
+    url?: string;
+  }): {
+    itemId: string;
+    channelId: string;
+    senderId: string;
+    senderName: string;
+    content: string;
+    createdAt: number;
+    targetPersona?: string;
+  } | null {
+    const windowMs = options.windowMs ?? 20_000;
+    const minT = options.aroundTimestamp - windowMs;
+    const maxT = options.aroundTimestamp + windowMs;
+    const rows = this.db
+      .prepare(
+        `SELECT item_id, channel_id, sender_id, sender_name, content, attachments_json, raw_meta_json, created_at
+         FROM messages
+         WHERE created_at BETWEEN ? AND ?
+           AND sender_id != 'ema-bot'
+         ORDER BY ABS(created_at - ?) ASC
+         LIMIT 20`,
+      )
+      .all(minT, maxT, options.aroundTimestamp) as Array<Record<string, unknown>>;
+
+    for (const row of rows) {
+      const content = String(row.content ?? "");
+      const meta =
+        typeof row.raw_meta_json === "string" ? safeJsonParse(row.raw_meta_json) : undefined;
+      const rawLabels = Array.isArray(meta?.rawMarketFaceLabels)
+        ? (meta.rawMarketFaceLabels as unknown[]).map(String)
+        : [];
+      const matchesLabel =
+        rawLabels.includes(options.summary) || content.includes(options.summary);
+      if (!matchesLabel) continue;
+
+      if (options.url && typeof row.attachments_json === "string") {
+        if (row.attachments_json.includes(options.url)) continue;
+      }
+
+      return {
+        itemId: String(row.item_id),
+        channelId: String(row.channel_id),
+        senderId: String(row.sender_id),
+        senderName: String(row.sender_name),
+        content,
+        createdAt: Number(row.created_at),
+        targetPersona:
+          typeof meta?.targetPersona === "string" ? meta.targetPersona : undefined,
+      };
+    }
+    return null;
+  }
+
+  /**
+   * Appends attachments (deduplicated by `url`) to an existing persisted `messages` row.
+   */
+  appendMessageAttachments(itemId: string, newAttachments: ReadonlyArray<EmaAttachment>): boolean {
+    if (!itemId || newAttachments.length === 0) return false;
+    const row = this.db
+      .prepare(`SELECT attachments_json FROM messages WHERE item_id = ? LIMIT 1`)
+      .get(itemId) as { attachments_json?: string | null } | undefined;
+    if (!row) return false;
+    let existing: EmaAttachment[] = [];
+    if (typeof row.attachments_json === "string") {
+      try {
+        const parsed = JSON.parse(row.attachments_json);
+        if (Array.isArray(parsed)) existing = parsed as EmaAttachment[];
+      } catch {
+        existing = [];
+      }
+    }
+    const seen = new Set(existing.map((a) => a.url).filter((u): u is string => Boolean(u)));
+    const merged = [...existing];
+    for (const att of newAttachments) {
+      if (att.url && seen.has(att.url)) continue;
+      if (att.url) seen.add(att.url);
+      merged.push(att);
+    }
+    const info = this.db
+      .prepare(`UPDATE messages SET attachments_json = ? WHERE item_id = ?`)
+      .run(JSON.stringify(merged), itemId);
+    return Number(info.changes) > 0;
   }
 
   /**
@@ -642,7 +753,7 @@ export class SqliteWorldStore {
     const rows = this.db
       .prepare(
         `SELECT seq, channel_id, group_id, user_id, kind, summary, url,
-                package_id, emoji_id, source_msg_id, event_time, created_at
+                package_id, emoji_id, source_msg_id, matched_msg_id, event_time, created_at
          FROM observer_faces
          WHERE ${clauses.join(" AND ")}
          ORDER BY event_time ASC, seq ASC
@@ -673,10 +784,10 @@ export class SqliteWorldStore {
     const rows = this.db
       .prepare(
         `SELECT seq, channel_id, group_id, user_id, kind, summary, url,
-                package_id, emoji_id, source_msg_id, event_time, created_at
+                package_id, emoji_id, source_msg_id, matched_msg_id, event_time, created_at
          FROM observer_faces
          WHERE summary = ? AND event_time BETWEEN ? AND ?
-         ORDER BY ABS(event_time - ?) ASC, seq DESC
+         ORDER BY (matched_msg_id IS NOT NULL) ASC, ABS(event_time - ?) ASC, seq DESC
          LIMIT 10`,
       )
       .all(options.summary, minT, maxT, options.aroundTimestamp) as Array<Record<string, unknown>>;

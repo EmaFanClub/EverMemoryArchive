@@ -154,6 +154,8 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   private pruneCompletedStmt!: StatementSync;
   private peekPendingByChannelStmt!: StatementSync;
   private peekPendingAllStmt!: StatementSync;
+  private selectPendingAttachmentsStmt!: StatementSync;
+  private updatePendingAttachmentsStmt!: StatementSync;
 
   private listeners: Set<(batch: ReadonlyArray<EmaInput>) => void | Promise<void>> = new Set();
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -260,6 +262,14 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
       WHERE status = 'pending'
       ORDER BY timestamp ASC
       LIMIT ?
+    `);
+
+    this.selectPendingAttachmentsStmt = this.db.prepare(`
+      SELECT attachments FROM input_queue WHERE id = ? AND status = 'pending' LIMIT 1
+    `);
+
+    this.updatePendingAttachmentsStmt = this.db.prepare(`
+      UPDATE input_queue SET attachments = ? WHERE id = ? AND status = 'pending'
     `);
 
     // Reset dangling batched records from prior crash/shutdown
@@ -556,6 +566,52 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
         attachmentsCount,
       };
     });
+  }
+
+  /**
+   * Atomically appends attachments (deduplicated by `url`) onto an existing `'pending'` row
+   * in SQLite before it is flushed to the Agent. Returns `true` if updated in-place, or `false`
+   * if the message was already flushed/completed (so the caller can push a follow-up item).
+   */
+  attachToPending(id: string, newAttachments: ReadonlyArray<EmaAttachment>): boolean {
+    if (!id || newAttachments.length === 0) return false;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = this.selectPendingAttachmentsStmt.get(id) as
+        | { attachments: string | null }
+        | undefined;
+      if (!row) {
+        this.db.exec("COMMIT");
+        return false;
+      }
+      let existing: EmaAttachment[] = [];
+      if (row.attachments) {
+        try {
+          const parsed = JSON.parse(row.attachments);
+          if (Array.isArray(parsed)) existing = parsed as EmaAttachment[];
+        } catch {
+          existing = [];
+        }
+      }
+      const seenUrls = new Set(existing.map((a) => a.url).filter((u): u is string => Boolean(u)));
+      const merged = [...existing];
+      for (const att of newAttachments) {
+        if (att.url && seenUrls.has(att.url)) continue;
+        if (att.url) seenUrls.add(att.url);
+        merged.push(att);
+      }
+      const info = this.updatePendingAttachmentsStmt.run(JSON.stringify(merged), id);
+      this.db.exec("COMMIT");
+      return Number(info.changes) > 0;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // ignore
+      }
+      console.error("[SimpleEmaInputBatcher] Failed to attach media to pending row:", err);
+      return false;
+    }
   }
 
   onBatch(listener: (batch: ReadonlyArray<EmaInput>) => void | Promise<void>): Disposable {

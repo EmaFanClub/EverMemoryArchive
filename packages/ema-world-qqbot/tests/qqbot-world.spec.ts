@@ -715,6 +715,76 @@ describe("@penguinharness/ema-world-qqbot", () => {
         url: "https://gxh.vip.qq.com/club/item/parcel/item/bf/bfe267541b157c979d28e4a335091626/200x200.png",
       });
 
+      // 3. Pure Push late arrival (zero timeout!): Official QQ Bot arrives FIRST, SnowLuma pushes 2s LATER
+      const lateMatches: Array<{ messageId: string; url?: string }> = [];
+      const lateBatcher = new SimpleEmaInputBatcher({ dbPath: ":memory:", debounceMs: 5000 });
+      const lateWorld = createQQBotWorld({
+        config: {
+          dbPath: ":memory:",
+          appId: "102",
+          appSecret: "sec",
+          transport: "passive",
+          observerToken: "snowluma-secret-123",
+        },
+        store,
+        onObserverFaceLateMatch: (m) => {
+          lateMatches.push({ messageId: m.messageId, url: m.attachment.url });
+          lateBatcher.attachToPending(m.messageId, [m.attachment]);
+        },
+      });
+      const lateRouter = new SimpleEmaRouter();
+      const lateDisp = lateWorld.start({
+        router: lateRouter,
+        inputBatcher: lateBatcher,
+      } as unknown as EmaCtx);
+
+      // Official QQ Bot arrives at 03:00:00 (0ms wait, enters lateBatcher pending queue without attachments)
+      const hugExt = Buffer.from(JSON.stringify({ text: "[抱抱]" })).toString("base64");
+      const firstIn = await lateWorld.handleInboundEvent({
+        eventType: "GROUP_MESSAGE_CREATE",
+        data: {
+          id: "msg-late-push-1",
+          group_openid: "group-open-9298",
+          content: `<faceType=4,faceId="",ext="${hugExt}">`,
+          timestamp: "2026-12-07T03:00:00+08:00",
+          author: { member_openid: "u-open-1" },
+        },
+      });
+      expect(firstIn?.content).toBe("[抱抱]");
+      expect(firstIn?.attachments).toBeUndefined();
+
+      // SnowLuma pushes the real GIF 2 seconds later -> patches the pending InputBatcher row in-place!
+      lateWorld.ingestObserverPush({
+        post_type: "message",
+        message_type: "group",
+        time: Math.floor(Date.parse("2026-12-07T03:00:02+08:00") / 1000),
+        group_id: "929821850",
+        user_id: "1113181943",
+        message: [
+          {
+            type: "image",
+            data: {
+              summary: "[抱抱]",
+              url: "https://gxh.vip.qq.com/club/item/parcel/item/8a/8aa49b0d8f536c3060d457e429cb1b1c/raw300.gif",
+            },
+          },
+        ],
+      });
+      expect(lateMatches).toEqual([
+        {
+          messageId: "msg-late-push-1",
+          url: "https://gxh.vip.qq.com/club/item/parcel/item/8a/8aa49b0d8f536c3060d457e429cb1b1c/raw300.gif",
+        },
+      ]);
+      const flushedLate = await lateBatcher.flush();
+      expect(flushedLate).toHaveLength(1);
+      expect(flushedLate[0].attachments).toHaveLength(1);
+      expect(flushedLate[0].attachments?.[0].url).toBe(
+        "https://gxh.vip.qq.com/club/item/parcel/item/8a/8aa49b0d8f536c3060d457e429cb1b1c/raw300.gif",
+      );
+
+      lateDisp.dispose();
+      lateBatcher.dispose();
       disp.dispose();
     } finally {
       warnSpy.mockRestore();

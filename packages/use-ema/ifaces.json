@@ -1,5 +1,5 @@
 {
- "hash": "1a9fc8bda173cc9867ffd43f252189de4fc3d38427b041c2cc85aaaf5e427d8f",
+ "hash": "aaba7a5f09fa6fcaf5622729aff189f96c99baaac94e81bf249a9e42c435a532",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -113,10 +113,33 @@
            }
           }
          }
+        },
+        "enrichPendingMessage": {
+         "fn": {
+          "params": [
+           {
+            "data": {
+             "$ref": "@penguinharness/use-ema#EmaWorldMediaEnrichRequest"
+            }
+           }
+          ],
+          "returns": {
+           "promise": {
+            "data": [
+             "null",
+             "|",
+             {
+              "updatedInPlace": "boolean"
+             }
+            ]
+           }
+          }
+         }
         }
        },
        "optional": [
-        "dispatchToCompanion"
+        "dispatchToCompanion",
+        "enrichPendingMessage"
        ]
       }
      ],
@@ -169,10 +192,33 @@
              }
             }
            }
+          },
+          "enrichPendingMessage": {
+           "fn": {
+            "params": [
+             {
+              "data": {
+               "$ref": "@penguinharness/use-ema#EmaWorldMediaEnrichRequest"
+              }
+             }
+            ],
+            "returns": {
+             "promise": {
+              "data": [
+               "null",
+               "|",
+               {
+                "updatedInPlace": "boolean"
+               }
+              ]
+             }
+            }
+           }
           }
          },
          "optional": [
-          "dispatchToCompanion"
+          "dispatchToCompanion",
+          "enrichPendingMessage"
          ]
         }
        ],
@@ -284,6 +330,19 @@
    "configFields?": {
     "$ref": "typescript#Array<EmaWorldConfigField>"
    }
+  },
+  "@penguinharness/use-ema#EmaWorldMediaEnrichRequest": {
+   "worldId": "string",
+   "channelId": "string",
+   "messageId": "string",
+   "summary": "string",
+   "attachment": {
+    "$ref": "@prism-shadow/EverMemoryArchive#EmaAttachment"
+   },
+   "senderId?": "string",
+   "senderName?": "string",
+   "timestamp?": "number",
+   "preferredPersonaId?": "string"
   },
   "@penguinharness/use-ema#PenguinAppDataPaths": {
    "dataDir": "string",

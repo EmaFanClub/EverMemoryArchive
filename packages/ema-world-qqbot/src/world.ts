@@ -67,6 +67,21 @@ export interface QQBotWorldOptions {
   exposeRouterWebhook?: boolean;
   /** Optional hook fired after an official QQ event is persisted & normalized. */
   onInbound?: (input: EmaInput, envelope: QQBotEventEnvelope) => void | Promise<void>;
+  /**
+   * Called reactively when a SnowLuma / OneBot observer push arrives AFTER an official
+   * `<faceType=4>` message was already ingested, delivering the matched sticker attachment
+   * via pure Push (zero timeout / zero pull).
+   */
+  onObserverFaceLateMatch?: (match: {
+    messageId: string;
+    channelId: string;
+    senderId: string;
+    senderName: string;
+    summary: string;
+    attachment: EmaAttachment;
+    timestamp: number;
+    targetPersona?: string;
+  }) => void | Promise<void>;
   /** Optional error callback for async webhook/gateway dispatch failures. */
   onError?: (err: Error) => void;
   /** Optional clock override for deterministic tests. */
@@ -201,6 +216,7 @@ export class QQBotWorld extends EmaWorld {
   private readonly importedPersonas: readonly string[];
   private readonly exposeRouterWebhook: boolean;
   private readonly onInbound?: (input: EmaInput, envelope: QQBotEventEnvelope) => void | Promise<void>;
+  private readonly onObserverFaceLateMatch?: QQBotWorldOptions["onObserverFaceLateMatch"];
   private readonly onError?: (err: Error) => void;
   private readonly now: () => number;
 
@@ -214,7 +230,6 @@ export class QQBotWorld extends EmaWorld {
   private lastInboundAt: number | null = null;
   private lastUnhandledEventType: string | null = null;
   private readyWaiters: Array<(result: { ready: boolean; error?: string }) => void> = [];
-  private observerPushWaiters: Array<(faces: StoredObserverFace[]) => void> = [];
   private observerPushCount = 0;
   private warnedNoObserverAtStartup = false;
   private warnedNoObserverOnFace = false;
@@ -227,6 +242,7 @@ export class QQBotWorld extends EmaWorld {
     this.importedPersonas = options.importedPersonas ?? [];
     this.exposeRouterWebhook = options.exposeRouterWebhook === true;
     this.onInbound = options.onInbound;
+    this.onObserverFaceLateMatch = options.onObserverFaceLateMatch;
     this.onError = options.onError;
     this.now = options.now ?? (() => Date.now());
 
@@ -586,8 +602,9 @@ export class QQBotWorld extends EmaWorld {
   }
 
   /**
-   * Ingests a pushed SnowLuma / OneBot 11 / custom observer face payload (zero pull),
-   * persists extracted faces into `observer_faces`, and wakes any in-flight face waiters.
+   * Ingests a pushed SnowLuma / OneBot 11 / custom observer face payload (zero pull, zero timeout),
+   * persists extracted faces into `observer_faces`, and immediately enriches any recently arrived
+   * official `<faceType=4>` message whose SnowLuma push landed slightly later.
    */
   ingestObserverPush(body: unknown): StoredObserverFace[] {
     const nowMs = this.now();
@@ -595,31 +612,49 @@ export class QQBotWorld extends EmaWorld {
     const extracted = extractObserverFacesFromPushPayload(body, nowMs);
     const saved: StoredObserverFace[] = [];
     for (const face of extracted) {
-      saved.push(this.store.recordObserverFace(face, { nowMs }));
-    }
-    if (saved.length > 0 && this.observerPushWaiters.length > 0) {
-      const waiters = this.observerPushWaiters.splice(0, this.observerPushWaiters.length);
-      for (const resolve of waiters) {
-        resolve(saved);
+      const record = this.store.recordObserverFace(face, { nowMs });
+      saved.push(record);
+
+      // Pure Push late-enrichment: if the official QQ Bot message arrived first (0ms wait),
+      // immediately patch its stored & queued attachments now that the real CDN URL has arrived.
+      const pendingMsg = this.store.findRecentUnmatchedFaceMessage({
+        summary: record.summary,
+        aroundTimestamp: record.eventTime,
+        windowMs: 20_000,
+        url: record.url,
+      });
+      if (pendingMsg) {
+        const attachment: EmaAttachment = {
+          kind: "sticker",
+          url: record.url,
+          mimeType: record.url.endsWith(".gif") ? "image/gif" : "image/png",
+          fileName: `${record.summary}.png`,
+          platformRef: record.packageId
+            ? `mface:${record.packageId}:${record.emojiId ?? ""}`
+            : "observer_mface",
+        };
+        this.store.appendMessageAttachments(pendingMsg.itemId, [attachment]);
+        this.store.markObserverFaceMatched(record.seq, pendingMsg.itemId);
+        record.matchedMsgId = pendingMsg.itemId;
+        if (this.onObserverFaceLateMatch) {
+          Promise.resolve(
+            this.onObserverFaceLateMatch({
+              messageId: pendingMsg.itemId,
+              channelId: pendingMsg.channelId,
+              senderId: pendingMsg.senderId,
+              senderName: pendingMsg.senderName,
+              summary: record.summary,
+              attachment,
+              timestamp: record.eventTime,
+              targetPersona: pendingMsg.targetPersona,
+            }),
+          ).catch((err) => {
+            console.error("[EMA QQBot] Error in onObserverFaceLateMatch:", err);
+          });
+        }
       }
     }
     return saved;
-  }
-
-  private waitForObserverPush(timeoutMs: number): Promise<StoredObserverFace[]> {
-    return new Promise((resolve) => {
-      let settled = false;
-      const done = (faces: StoredObserverFace[]) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        const idx = this.observerPushWaiters.indexOf(done);
-        if (idx >= 0) this.observerPushWaiters.splice(idx, 1);
-        resolve(faces);
-      };
-      const timer = setTimeout(() => done([]), timeoutMs);
-      this.observerPushWaiters.push(done);
-    });
   }
 
   getStatus(): Record<string, unknown> {
@@ -984,25 +1019,18 @@ export class QQBotWorld extends EmaWorld {
       );
 
       for (const label of marketFaceLabels) {
-        let matched = this.store.findRecentObserverFace({
+        // Pure 0ms synchronous check: if SnowLuma already pushed the real URL, attach immediately.
+        // If SnowLuma pushes slightly later, `ingestObserverPush` delivers it reactively via Push
+        // (patching the pending InputBatcher row in-place or pushing a late attachment event) with ZERO timeout!
+        const matched = this.store.findRecentObserverFace({
           summary: label,
           aroundTimestamp: timestamp,
-          windowMs: 15_000,
+          windowMs: 20_000,
           channelId,
         });
-        // Reactive push-only wait (max 700ms) when an observer listener is active/configured
-        // in case SnowLuma HTTP push arrives slightly after QQ Bot WebSocket frame. Never pulls.
-        if (!matched && (obsStatus.active || obsStatus.configured)) {
-          await this.waitForObserverPush(700);
-          matched = this.store.findRecentObserverFace({
-            summary: label,
-            aroundTimestamp: timestamp,
-            windowMs: 15_000,
-            channelId,
-          });
-        }
         if (matched && !matchedUrls.has(matched.url)) {
           matchedUrls.add(matched.url);
+          this.store.markObserverFaceMatched(matched.seq, msgId);
           baseAttachments.push({
             kind: "sticker",
             url: matched.url,
@@ -1012,7 +1040,7 @@ export class QQBotWorld extends EmaWorld {
               ? `mface:${matched.packageId}:${matched.emojiId ?? ""}`
               : "observer_mface",
           });
-        } else if (!matched && !obsStatus.active) {
+        } else if (!matched && !obsStatus.active && !obsStatus.configured) {
           faceEnrichmentWarning = QQBOT_OFFICIAL_FACE_LIMIT_WARNING;
           if (!this.warnedNoObserverOnFace) {
             this.warnedNoObserverOnFace = true;
@@ -1039,6 +1067,7 @@ export class QQBotWorld extends EmaWorld {
         eventType,
         groupOpenId: isGroup ? groupOpenId : undefined,
         userOpenId,
+        ...(marketFaceLabels.length > 0 ? { rawMarketFaceLabels: marketFaceLabels } : {}),
         ...(targetPersona ? { targetPersona } : {}),
         ...(faceEnrichmentWarning ? { faceEnrichmentWarning } : {}),
       },

@@ -50,6 +50,7 @@ import {
   type EmaWorldContribution,
   type EmaWorldFactory,
   type EmaWorldFactoryDeps,
+  type EmaWorldMediaEnrichRequest,
   type RegisteredWorldPluginEntry,
 } from "./world-contract.js";
 import { createUseEmaRoutes } from "./routes.js";
@@ -394,6 +395,35 @@ export class UseEmaPlugin {
       };
     };
 
+    const enrichPendingMessage = async (
+      req: EmaWorldMediaEnrichRequest,
+    ): Promise<{ updatedInPlace: boolean } | null> => {
+      // 1. Best case (0 extra turns): message is still pending in InputBatcher -> patch attachments in-place!
+      if (inputBatcher.attachToPending(req.messageId, [req.attachment])) {
+        return { updatedInPlace: true };
+      }
+      // 2. Message already flushed/started: push the late-arriving sticker image into the batcher
+      // linked to the original message ID so the Agent still sees the real image via pure Push.
+      const resolved = resolveTargetPersona(req.worldId, req.preferredPersonaId);
+      if (!resolved) return null;
+      deferManager.cancel(req.channelId);
+      inputBatcher.push({
+        id: `${req.messageId}:media:${Date.now().toString(36)}`,
+        world: req.worldId,
+        partId: req.channelId,
+        sender: {
+          id: req.senderId || "observer",
+          name: req.senderName || "observer",
+        },
+        content: `[补充表情原图: ${req.summary}]`,
+        timestamp: req.timestamp ?? Date.now(),
+        replyTo: req.messageId,
+        attachments: [req.attachment],
+        metadata: { targetPersona: resolved.personaId, lateMediaEnrichFor: req.messageId },
+      });
+      return { updatedInPlace: false };
+    };
+
     const extraWorlds: Array<{ worldId: string; world: EmaWorld }> = [];
     const worldStores: SqliteWorldStore[] = [];
     let hub: SharedWorldHub;
@@ -409,7 +439,13 @@ export class UseEmaPlugin {
             : path.join(emaConfig.world.dataDir, `${worldId}-world.sqlite`);
         const store = SqliteWorldStore.open(dbPath, worldId);
         worldStores.push(store);
-        const world = entry.create({ config: emaConfig, store, dbPath, dispatchToCompanion });
+        const world = entry.create({
+          config: emaConfig,
+          store,
+          dbPath,
+          dispatchToCompanion,
+          enrichPendingMessage,
+        });
         extraWorlds.push({ worldId, world });
       }
 
