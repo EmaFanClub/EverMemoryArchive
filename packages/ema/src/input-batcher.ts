@@ -761,8 +761,10 @@ export class EmaChannelDeferManager implements Disposable {
     this.maxSeconds = options.maxSeconds ?? 120;
   }
 
-  private keyFor(channelId: string): string {
-    return channelId.trim();
+  private keyFor(channelId: string, world?: string): string {
+    const ch = channelId.trim();
+    const w = world?.trim() || (ch.includes(":") ? ch.split(":")[0] : "world");
+    return `${w}|${ch}`;
   }
 
   schedule(params: {
@@ -783,11 +785,11 @@ export class EmaChannelDeferManager implements Disposable {
     const seconds = Math.max(this.minSeconds, Math.min(this.maxSeconds, rawSeconds));
     const reason = params.reason?.trim() || undefined;
 
-    // Cancel any previous defer on this channel first.
-    this.cancel(channelId);
+    // Cancel any previous defer on this exact (world, channelId) tuple first.
+    this.cancel(channelId, world);
 
-    // Factual check: if unread inbound messages are already queued, do not arm a stale timer.
-    const pending = this.peekPendingFn ? this.peekPendingFn(channelId) : [];
+    // Factual check: if unread inbound messages are already queued on this exact (world, channel), do not arm a stale timer.
+    const pending = this.peekPendingFn ? this.peekPendingFn(channelId, world) : [];
     if (pending.length > 0) {
       return {
         ok: true,
@@ -813,11 +815,11 @@ export class EmaChannelDeferManager implements Disposable {
       firesAt,
     };
 
-    const key = this.keyFor(channelId);
+    const key = this.keyFor(channelId, world);
     const timer = setTimeout(() => {
       this.timers.delete(key);
-      // Final check: if a real message arrived right before firing, stay quiet.
-      const latestPending = this.peekPendingFn ? this.peekPendingFn(channelId) : [];
+      // Final check: if a real message arrived right before firing on this exact (world, channel), stay quiet.
+      const latestPending = this.peekPendingFn ? this.peekPendingFn(channelId, world) : [];
       if (latestPending.length > 0) return;
       Promise.resolve(this.onExpire(entry)).catch((err) => {
         console.error("[EmaChannelDeferManager] Error in onExpire callback:", err);
@@ -836,13 +838,34 @@ export class EmaChannelDeferManager implements Disposable {
     };
   }
 
-  cancel(channelId: string): boolean {
-    const key = this.keyFor(channelId);
-    const existing = this.timers.get(key);
-    if (!existing) return false;
-    clearTimeout(existing.timer);
-    this.timers.delete(key);
-    return true;
+  cancel(channelId: string, world?: string): boolean {
+    const ch = channelId.trim();
+    if (!ch) return false;
+    if (world?.trim()) {
+      const key = this.keyFor(ch, world);
+      const existing = this.timers.get(key);
+      if (!existing) return false;
+      clearTimeout(existing.timer);
+      this.timers.delete(key);
+      return true;
+    }
+    // Backward-compatible fallback: if world omitted, cancel matching inferred key or any entry for ch.
+    const inferredKey = this.keyFor(ch);
+    const exact = this.timers.get(inferredKey);
+    if (exact) {
+      clearTimeout(exact.timer);
+      this.timers.delete(inferredKey);
+      return true;
+    }
+    let cancelled = false;
+    for (const [k, item] of [...this.timers.entries()]) {
+      if (item.entry.channelId === ch) {
+        clearTimeout(item.timer);
+        this.timers.delete(k);
+        cancelled = true;
+      }
+    }
+    return cancelled;
   }
 
   list(): ChannelDeferEntry[] {

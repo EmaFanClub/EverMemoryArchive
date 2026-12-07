@@ -188,6 +188,76 @@ export function readColdArchiveRecords(
 }
 
 /**
+ * Read-only bounded cold-archive reader for backup exports: opens SQLite `{ readOnly: true }`,
+ * applies SQL `LIMIT` and raw-column byte budget BEFORE calling `JSON.parse` so large archives
+ * cannot cause unbounded memory allocation during export.
+ */
+export function readColdArchiveRecordsBounded(
+  archiveDbPath: string,
+  options?: { maxScenes?: number; maxBytes?: number },
+): { records: ColdArchiveEntry[]; totalCount: number; truncated: boolean } {
+  if (archiveDbPath !== ":memory:" && !fs.existsSync(archiveDbPath)) {
+    return { records: [], totalCount: 0, truncated: false };
+  }
+  const maxScenes = Math.max(1, Math.min(500, options?.maxScenes ?? 500));
+  const maxBytes = Math.max(1024, Math.min(4 * 1024 * 1024, options?.maxBytes ?? 3 * 1024 * 1024));
+  const db = new DatabaseSync(archiveDbPath, { readOnly: true });
+  try {
+    const countRow = db
+      .prepare(`SELECT COUNT(*) AS cnt FROM cold_archive_scenes`)
+      .get() as { cnt: number };
+    const totalCount = Number(countRow?.cnt ?? 0);
+    const rows = db
+      .prepare(
+        `SELECT archive_id, scene_id, title, setting, archived_at, items_json,
+                length(CAST(items_json AS BLOB)) AS items_bytes
+         FROM cold_archive_scenes
+         ORDER BY rowid ASC
+         LIMIT ?`,
+      )
+      .all(maxScenes) as Array<{
+      archive_id: string;
+      scene_id: string;
+      title: string;
+      setting: string;
+      archived_at: string;
+      items_json: string;
+      items_bytes: number;
+    }>;
+
+    const records: ColdArchiveEntry[] = [];
+    let usedBytes = 0;
+    let truncated = totalCount > rows.length;
+    for (const row of rows) {
+      const estRowBytes =
+        Number(row.items_bytes || 0) +
+        Buffer.byteLength(row.archive_id + row.scene_id + row.title + row.setting + row.archived_at, "utf8") +
+        128;
+      if (usedBytes + estRowBytes > maxBytes) {
+        truncated = true;
+        break;
+      }
+      try {
+        records.push({
+          archiveId: row.archive_id,
+          sceneId: row.scene_id,
+          title: row.title,
+          setting: row.setting,
+          archivedAt: row.archived_at,
+          items: JSON.parse(row.items_json) as MemoryItem[],
+        });
+        usedBytes += estRowBytes;
+      } catch {
+        // Skip malformed entry
+      }
+    }
+    return { records, totalCount, truncated };
+  } finally {
+    db.close();
+  }
+}
+
+/**
  * Loads an existing `CompanionCognitiveState` from disk, or initializes a fresh one.
  */
 export function loadOrCreateCognitiveState(options: {

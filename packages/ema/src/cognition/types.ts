@@ -204,6 +204,8 @@ export interface SceneMemoryIndexItem {
   reflectionScore?: number;
   /** Optional logical pointer to the persistent cold archive record (RFC-0006) */
   archiveRef?: string;
+  /** Optional trusted origin scope (e.g. `qqbot:c2c:<id>`, `qqbot:group:<id>`) for cross-scope privacy isolation */
+  scope?: string;
   /** Optional parent Level-1 epoch ID once rolled up into MemoryIndex_{1,y} (RFC-0006) */
   rolledUpIntoEpochId?: string;
 }

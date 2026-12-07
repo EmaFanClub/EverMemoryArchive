@@ -1203,6 +1203,7 @@ export class EmaMicroDreamEngine {
       innerOSArc: innerOSArc || lastTurn.latentOS.slice(0, 60) || "",
       keyFacts,
       archiveRef,
+      ...(singleExplicitScope && primaryScope ? { scope: primaryScope } : {}),
     };
 
     // Apply idempotent Open-Loop delta BEFORE advancing D_0 cursor so a SQLite failure is retryable!
@@ -1710,7 +1711,7 @@ export class EmaMicroDreamCoordinator {
 
   private chain: Promise<unknown> = Promise.resolve();
   private running = false;
-  private pendingD0SessionId: string | null = null;
+  private readonly queuedD0Sessions = new Set<string>();
   private disposed = false;
   private routeSessionId: string | null = null;
   private activityGeneration = 0;
@@ -1752,7 +1753,8 @@ export class EmaMicroDreamCoordinator {
 
   /**
    * Non-blocking hook called right after the foreground agent finishes processing a message batch.
-   * Coalesces rapid triggers to at most 1 pending D_0 job behind an in-flight run.
+   * Coalesces duplicate triggers strictly WITHIN the same `routeSessionId` while preserving
+   * distinct routes (e.g. A, B, C) in FIFO order so no route's D_0 micro-dream is dropped.
    */
   notifyBatchProcessed(routeSessionId: string): void {
     if (this.disposed || !routeSessionId) return;
@@ -1760,13 +1762,11 @@ export class EmaMicroDreamCoordinator {
     this.routeSessionId = routeSessionId;
     this.scheduleIdleFlush();
 
-    // Coalesce: if a D_0 is already queued behind an in-flight run, just update its target session.
-    if (this.running && this.pendingD0SessionId !== null) {
-      this.pendingD0SessionId = routeSessionId;
+    if (this.queuedD0Sessions.has(routeSessionId)) {
       return;
     }
-    this.pendingD0SessionId = routeSessionId;
-    void this.triggerD0(routeSessionId);
+    this.queuedD0Sessions.add(routeSessionId);
+    void this.enqueueD0Job(routeSessionId, undefined, true);
   }
 
   triggerD0(
@@ -1776,18 +1776,26 @@ export class EmaMicroDreamCoordinator {
     const targetSessionId = routeSessionId || this.routeSessionId;
     if (this.disposed || !targetSessionId) return Promise.resolve(null);
     this.routeSessionId = targetSessionId;
+    return this.enqueueD0Job(targetSessionId, options, false);
+  }
 
+  private enqueueD0Job(
+    boundSessionId: string,
+    options: { forceSyncAgentsMd?: boolean; tracePathOverride?: string } | undefined,
+    fromNotifyQueue: boolean,
+  ): Promise<MicroDreamD0Result | null> {
     const job = this.chain
       .catch(() => {})
       .then(async () => {
+        if (fromNotifyQueue) {
+          this.queuedD0Sessions.delete(boundSessionId);
+        }
         if (this.disposed) return null;
-        const effectiveSessionId = this.pendingD0SessionId || targetSessionId;
-        this.pendingD0SessionId = null;
         this.running = true;
         const prevUpdatedAt = this.state.updatedAt;
         try {
           const res = await this.engine.runMicroDreamD0(this.state, {
-            routeSessionId: effectiveSessionId,
+            routeSessionId: boundSessionId,
             forceSyncAgentsMd: options?.forceSyncAgentsMd,
             tracePathOverride: options?.tracePathOverride,
           });
@@ -1816,7 +1824,6 @@ export class EmaMicroDreamCoordinator {
           }
           return res;
         } catch (err) {
-          // If D_0 committed state before a downstream D_1 or sync threw, keep dirty revision!
           if (this.state.updatedAt !== prevUpdatedAt) {
             this.stateRevision += 1;
             this.scheduleIdleFlush();
@@ -1965,7 +1972,7 @@ export class EmaMicroDreamCoordinator {
       agentId: this.engine.config.companionAgentId,
       routeSessionId: this.routeSessionId,
       running: this.running,
-      pendingD0: this.pendingD0SessionId !== null,
+      pendingD0: this.queuedD0Sessions.size > 0,
       indexBytes: measureMemoryIndexBytes(this.state.memoryIndex, this.state.l1MemoryIndex),
       maxIndexBytes: this.engine.config.maxIndexBytes,
       targetIndexBytes: this.engine.config.targetIndexBytes,
@@ -1986,7 +1993,7 @@ export class EmaMicroDreamCoordinator {
 
   dispose(): void {
     this.disposed = true;
-    this.pendingD0SessionId = null;
+    this.queuedD0Sessions.clear();
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
       this.idleTimer = null;

@@ -1077,7 +1077,28 @@ export class QQBotWorld extends EmaWorld {
   }
 
   getStatus(): Record<string, unknown> {
+    const nowMs = this.now();
     const observer = this.getObserverStatus();
+    const gatewayHealth = this.gateway ? this.gateway.getHealth(nowMs) : null;
+    const alerts: Array<{ source: "gateway" | "observer"; severity: "warning" | "critical"; message: string }> = [];
+    if (gatewayHealth?.alert && gatewayHealth.severity !== "ok") {
+      alerts.push({
+        source: "gateway",
+        severity: gatewayHealth.severity,
+        message: gatewayHealth.alert,
+      });
+    }
+    if (observer.ws.health !== "ok") {
+      alerts.push({
+        source: "observer",
+        severity: observer.ws.health,
+        message: `OneBot WS 观察者已断连 ${Math.round(observer.ws.disconnectedDurationMs / 1000)}s（重连失败 ${observer.ws.consecutiveFailures} 次）。`,
+      });
+    }
+    const warnings = [
+      ...(observer.warning ? [observer.warning] : []),
+      ...alerts.map((a) => a.message),
+    ];
     return {
       world: "qqbot",
       configured: this.isConfigured,
@@ -1085,6 +1106,7 @@ export class QQBotWorld extends EmaWorld {
       transport: this.config.transport,
       sandbox: this.config.sandbox,
       gatewayState: this.gatewayState,
+      gatewayHealth,
       dispatchMode: this.onInbound ? "active-hook" : "storage-and-routes",
       defaultPersona: this.config.defaultPersona || null,
       channelsCount: this.store.listChannels().length,
@@ -1097,7 +1119,8 @@ export class QQBotWorld extends EmaWorld {
       lastDispatchError: this.lastDispatchError,
       voiceCapable: Boolean(this.resolveTtsSynthesizer()?.isConfigured),
       observer,
-      warnings: observer.warning ? [observer.warning] : [],
+      alerts,
+      warnings,
     };
   }
 
@@ -1118,6 +1141,7 @@ export class QQBotWorld extends EmaWorld {
       auth: this.auth,
       rest: this.rest,
       webSocketFactory: this.webSocketFactory,
+      now: this.now,
       onStateChange: (state) => {
         if (state === "ready") {
           this.lastError = null;
