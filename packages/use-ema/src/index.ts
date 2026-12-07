@@ -37,6 +37,7 @@ import {
   dispatchWorldInputToAgentSession,
   getPersonaChatState,
   listPersonas,
+  readCompanionDreamStatusSnapshot,
 } from "./module.js";
 import {
   EmaPersonaRegistry,
@@ -561,6 +562,12 @@ export class UseEmaPlugin {
       hub.router.serve(
         "/world/dream/status",
         (ctx) => {
+          if (ctx.method !== "GET") {
+            return new Response(JSON.stringify({ error: "GET required." }), {
+              status: 405,
+              headers: { "content-type": "application/json" },
+            });
+          }
           const personaFilter = ctx.query.get("persona")?.trim() || undefined;
           const latestCfg = (() => {
             try {
@@ -570,12 +577,31 @@ export class UseEmaPlugin {
             }
           })();
           if (personaFilter) {
-            const coord = getOrCreateMicroDreamCoordinator(personaFilter, latestCfg);
-            return {
-              ok: true,
-              personaId: personaFilter,
-              status: coord ? coord.getStatus() : null,
-            };
+            let safeId: string;
+            try {
+              safeId = assertSafeId(personaFilter, "persona");
+            } catch (err) {
+              return new Response(
+                JSON.stringify({ error: err instanceof Error ? err.message : "Invalid persona id." }),
+                { status: 400, headers: { "content-type": "application/json" } },
+              );
+            }
+            const existing = microDreamCoordinators.get(safeId);
+            if (existing) {
+              return { ok: true, personaId: safeId, status: existing.getStatus() };
+            }
+            const snapshot = readCompanionDreamStatusSnapshot({
+              personaId: safeId,
+              personasDir: latestCfg.personasDir,
+              globalCfg: latestCfg,
+            });
+            if (!snapshot) {
+              return new Response(JSON.stringify({ error: `Persona "${safeId}" not found.` }), {
+                status: 404,
+                headers: { "content-type": "application/json" },
+              });
+            }
+            return { ok: true, personaId: safeId, status: snapshot };
           }
           const personas: Record<string, unknown> = {};
           for (const [pid, coord] of microDreamCoordinators.entries()) {
@@ -583,7 +609,7 @@ export class UseEmaPlugin {
           }
           return { ok: true, personas };
         },
-        "Inspect live D_0 / D_1 micro-dream status and Memory Index byte budget",
+        "Read-only inspection of D_0 / D_1 micro-dream status and Memory Index byte budget",
       );
 
       hub.router.serve(
@@ -595,12 +621,46 @@ export class UseEmaPlugin {
               headers: { "content-type": "application/json" },
             });
           }
-          const body = (ctx.body && typeof ctx.body === "object" ? ctx.body : {}) as {
-            personaId?: string;
-            mode?: "d0" | "d1" | "flush_idle";
-            routeSessionId?: string;
-            forceSyncAgentsMd?: boolean;
-          };
+          if (ctx.body !== undefined && (typeof ctx.body !== "object" || ctx.body === null || Array.isArray(ctx.body))) {
+            return new Response(JSON.stringify({ error: "JSON object body required." }), {
+              status: 400,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const body = (ctx.body ?? {}) as Record<string, unknown>;
+          if (body.personaId !== undefined && typeof body.personaId !== "string") {
+            return new Response(JSON.stringify({ error: "personaId must be a string." }), {
+              status: 400,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          if (
+            body.mode !== undefined &&
+            body.mode !== "d0" &&
+            body.mode !== "d1" &&
+            body.mode !== "flush_idle"
+          ) {
+            return new Response(
+              JSON.stringify({ error: "mode must be one of: d0, d1, flush_idle." }),
+              { status: 400, headers: { "content-type": "application/json" } },
+            );
+          }
+          if (
+            body.forceSyncAgentsMd !== undefined &&
+            typeof body.forceSyncAgentsMd !== "boolean"
+          ) {
+            return new Response(JSON.stringify({ error: "forceSyncAgentsMd must be a boolean." }), {
+              status: 400,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          if (body.routeSessionId !== undefined) {
+            return new Response(
+              JSON.stringify({ error: "routeSessionId override is not permitted on this endpoint." }),
+              { status: 400, headers: { "content-type": "application/json" } },
+            );
+          }
+
           const latestCfg = (() => {
             try {
               return loadEmaGlobalConfig(emaConfig.configPath);
@@ -608,48 +668,106 @@ export class UseEmaPlugin {
               return emaConfig;
             }
           })();
-          const personaId =
+          const rawPersonaId =
             (typeof body.personaId === "string" && body.personaId.trim()) ||
             latestCfg.world.qqbot?.defaultPersona ||
-            [...microDreamCoordinators.keys()][0] ||
             "";
-          if (!personaId) {
+          if (!rawPersonaId) {
             return new Response(JSON.stringify({ error: "personaId is required." }), {
               status: 400,
               headers: { "content-type": "application/json" },
             });
           }
-          const coord = getOrCreateMicroDreamCoordinator(personaId, latestCfg);
-          if (!coord) {
-            return new Response(JSON.stringify({ error: `Unable to initialize coordinator for ${personaId}.` }), {
+          let personaId: string;
+          try {
+            personaId = assertSafeId(rawPersonaId, "personaId");
+          } catch (err) {
+            return new Response(
+              JSON.stringify({ error: err instanceof Error ? err.message : "Invalid personaId." }),
+              { status: 400, headers: { "content-type": "application/json" } },
+            );
+          }
+          const validPersonaIds = new Set(listPersonas(latestCfg.personasDir).map((p) => p.id));
+          if (!validPersonaIds.has(personaId)) {
+            return new Response(JSON.stringify({ error: `Persona "${personaId}" not found.` }), {
               status: 404,
               headers: { "content-type": "application/json" },
             });
           }
-          const mode = body.mode || "d0";
+
+          const coord = getOrCreateMicroDreamCoordinator(personaId, latestCfg);
+          if (!coord) {
+            return new Response(
+              JSON.stringify({ error: `Unable to initialize coordinator for ${personaId}.` }),
+              { status: 500, headers: { "content-type": "application/json" } },
+            );
+          }
+
+          const mode = (body.mode as "d0" | "d1" | "flush_idle" | undefined) ?? "d0";
           if (mode === "d1") {
             const result = await coord.triggerD1({ force: true });
-            return { ok: true, personaId, mode, result, status: coord.getStatus() };
+            if (!result) {
+              return new Response(
+                JSON.stringify({ ok: false, personaId, mode, error: "D_1 execution failed." }),
+                { status: 500, headers: { "content-type": "application/json" } },
+              );
+            }
+            return {
+              ok: true,
+              personaId,
+              mode,
+              summary: {
+                skipped: result.skipped,
+                accepted: result.accepted,
+                reason: result.reason,
+                rejectReason: result.rejectReason,
+                bytesBefore: result.bytesBefore,
+                bytesAfter: result.bytesAfter,
+                attemptsRun: result.attemptsRun,
+                bestForgottenCount: result.bestForgottenCount,
+                bestAvgScore: result.bestAvgScore,
+              },
+              status: coord.getStatus(),
+            };
           }
           if (mode === "flush_idle") {
             await coord.flushOnIdle();
             return { ok: true, personaId, mode, status: coord.getStatus() };
           }
           const chat = getPersonaChatState(personaId, latestCfg.personasDir);
-          const sessionId =
-            (typeof body.routeSessionId === "string" && body.routeSessionId.trim()) ||
-            chat.worldRouteSessionId ||
-            "";
+          const sessionId = chat.worldRouteSessionId?.trim() || "";
           if (!sessionId) {
-            return new Response(JSON.stringify({ error: `No active routeSessionId found for ${personaId}.` }), {
-              status: 400,
-              headers: { "content-type": "application/json" },
-            });
+            return new Response(
+              JSON.stringify({ error: `No active routeSessionId bound for ${personaId}.` }),
+              { status: 400, headers: { "content-type": "application/json" } },
+            );
           }
           const result = await coord.triggerD0(sessionId, {
-            forceSyncAgentsMd: body.forceSyncAgentsMd,
+            forceSyncAgentsMd: body.forceSyncAgentsMd === true,
           });
-          return { ok: true, personaId, mode, result, status: coord.getStatus() };
+          if (!result) {
+            return new Response(
+              JSON.stringify({ ok: false, personaId, mode, error: "D_0 execution failed." }),
+              { status: 500, headers: { "content-type": "application/json" } },
+            );
+          }
+          return {
+            ok: true,
+            personaId,
+            mode,
+            summary: {
+              status: result.status,
+              skipped: result.skipped,
+              reason: result.reason,
+              usedFork: result.usedFork,
+              archivedTurnsCount: result.archivedTurnsCount,
+              indexBytesBefore: result.indexBytesBefore,
+              indexBytesAfter: result.indexBytesAfter,
+              agentsMdSynced: result.agentsMdSynced,
+              d1Triggered: result.d1Triggered,
+            },
+            status: coord.getStatus(),
+          };
         },
         "Manually trigger D_0 micro-dream, D_1 compression dream, or idle flush",
       );

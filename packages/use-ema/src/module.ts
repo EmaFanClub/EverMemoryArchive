@@ -38,6 +38,8 @@ import {
   DEFAULT_D1_MAX_INDEX_BYTES,
   DEFAULT_D1_TARGET_INDEX_BYTES,
   loadOrCreateCognitiveState,
+  measureMemoryIndexBytes,
+  readColdArchiveRecords,
   startParallelRouteSessionConsolidator,
   type EmaAgentConfig,
   type EmaGlobalConfig,
@@ -1813,6 +1815,61 @@ export function attachCompanionParallelConsolidator(options: {
  *   to <= 24 KB across multiple attempts verified by a Random Trajectory Selector + Blind Reader
  *   + Fact Teacher forgetting check.
  */
+export function readCompanionDreamStatusSnapshot(options: {
+  personaId: string;
+  personasDir: string;
+  globalCfg: EmaGlobalConfig;
+  maxIndexBytes?: number;
+  targetIndexBytes?: number;
+}): MicroDreamCoordinatorStatus | null {
+  const safeId = assertSafeId(options.personaId, "persona id");
+  const persona = getPersona(safeId, options.personasDir, options.globalCfg);
+  if (!persona) return null;
+
+  const agentId = toAgentId(safeId);
+  const personaDir = path.join(options.personasDir, safeId);
+  const statePath = path.join(personaDir, "cognitive-state.json");
+  const archiveDbPath = path.join(personaDir, "cold-archive.sqlite");
+
+  let memoryIndex: any[] = [];
+  let l1MemoryIndex: any[] = [];
+  if (fs.existsSync(statePath)) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(statePath, "utf8"));
+      if (Array.isArray(raw?.memoryIndex)) memoryIndex = raw.memoryIndex;
+      if (Array.isArray(raw?.l1MemoryIndex)) l1MemoryIndex = raw.l1MemoryIndex;
+    } catch {
+      // Malformed state file reported as empty snapshot without mutating disk
+    }
+  }
+  const activeL0Count = memoryIndex.filter((m) => !m?.rolledUpIntoEpochId).length;
+  const archiveSceneCount = fs.existsSync(archiveDbPath)
+    ? readColdArchiveRecords(archiveDbPath).length
+    : 0;
+
+  return {
+    agentId,
+    routeSessionId: null,
+    running: false,
+    pendingD0: false,
+    indexBytes: measureMemoryIndexBytes(memoryIndex, l1MemoryIndex),
+    maxIndexBytes: options.maxIndexBytes ?? DEFAULT_D1_MAX_INDEX_BYTES,
+    targetIndexBytes: options.targetIndexBytes ?? DEFAULT_D1_TARGET_INDEX_BYTES,
+    activeL0Count,
+    l1Count: l1MemoryIndex.length,
+    archiveSceneCount,
+    stateRevision: 0,
+    syncedRevision: 0,
+    agentsSyncPending: false,
+    d0Runs: 0,
+    d1Runs: 0,
+    selectorId: "random-trajectory-selector",
+    teacherId: "blind-reader-fact-teacher",
+    lastD0: null,
+    lastD1: null,
+  };
+}
+
 export function createCompanionMicroDreamCoordinator(options: {
   personaId: string;
   personasDir: string;
@@ -1829,11 +1886,14 @@ export function createCompanionMicroDreamCoordinator(options: {
 }): EmaMicroDreamCoordinator {
   const safeId = assertSafeId(options.personaId, "persona id");
   const persona = getPersona(safeId, options.personasDir, options.globalCfg);
+  if (!persona) {
+    throw new Error(`Persona "${safeId}" not found in ${options.personasDir}.`);
+  }
   const charName =
-    persona?.parsed?.persona?.persona?.display_name ||
-    persona?.parsed?.persona?.persona?.name ||
+    persona.parsed?.persona?.persona?.display_name ||
+    persona.parsed?.persona?.persona?.name ||
     safeId;
-  const protagonistName = persona?.profile?.owner || "主人";
+  const protagonistName = persona.profile?.owner || "主人";
   const agentId = toAgentId(safeId);
   const personaDir = path.join(options.personasDir, safeId);
   const statePath = path.join(personaDir, "cognitive-state.json");
@@ -1855,17 +1915,18 @@ export function createCompanionMicroDreamCoordinator(options: {
       targetCharacter: charName,
       protagonistCharacter: protagonistName,
       companionAgentId: agentId,
-      evaluatorAgentId: agentId,
+      // Neutral memory-free agent for Blind Reader & Fact Teacher (never companion agentId)
+      evaluatorAgentId: "default_agent",
       archiveDbPath,
       statePath,
       telemetryPath,
       appDataDir: options.globalCfg.appDataDir,
       syncAgentOnDisk: true,
       syncAgentsPolicy: options.syncAgentsPolicy ?? "on_idle_or_d1",
-      maxIndexBytes: options.maxIndexBytes ?? DEFAULT_D1_MAX_INDEX_BYTES,
-      targetIndexBytes: options.targetIndexBytes ?? DEFAULT_D1_TARGET_INDEX_BYTES,
-      d1MaxAttempts: options.d1MaxAttempts ?? 4,
-      d1SampleCount: options.d1SampleCount ?? 5,
+      maxIndexBytes: options.maxIndexBytes,
+      targetIndexBytes: options.targetIndexBytes,
+      d1MaxAttempts: options.d1MaxAttempts,
+      d1SampleCount: options.d1SampleCount,
     },
     { client },
   );
@@ -1875,7 +1936,7 @@ export function createCompanionMicroDreamCoordinator(options: {
     state,
     idleFlushMs: options.idleFlushMs ?? 5 * 60_000,
     tailRefreshThresholdTokens: options.tailRefreshThresholdTokens ?? 48_000,
-    refreshSessionOnIdle: true,
+    refreshSessionOnIdle: false,
   });
 }
 
