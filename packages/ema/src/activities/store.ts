@@ -1,0 +1,822 @@
+/**
+ * @prism-shadow/ema - SQLite Store for Open Loops, Dream Journal & Proactive Delivery Tracking
+ *
+ * Hardening guarantees:
+ * - Per-route `(world, channel_id, scope)` inbound watermark (monotonically advancing; out-of-order
+ *   or cross-scope inbound never clears another route's unanswered streak).
+ * - Atomic single-transaction commits for D_0 Open-Loop deltas and proactive delivery accounting.
+ * - True read-only cold snapshot (`{ readOnly: true }`) that never creates files or runs DDL on GET.
+ * - Exact `COUNT(*)` totals separated from paginated list queries; no `LIMIT 20` streak truncation.
+ */
+
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type {
+  DreamJournalEntry,
+  DreamJournalKind,
+  OpenLoopRecord,
+  OpenLoopStatus,
+  ProactiveDeliveryRecord,
+} from "./types.js";
+
+function openActivitiesDb(dbPath: string): DatabaseSync {
+  if (dbPath !== ":memory:") {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  }
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
+      PRAGMA busy_timeout = 3000;
+
+      CREATE TABLE IF NOT EXISTS open_loops (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        world TEXT NOT NULL,
+        channel_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        due_at_ms INTEGER,
+        source_ref TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL,
+        follow_up_count INTEGER NOT NULL DEFAULT 0,
+        last_followed_up_at_ms INTEGER
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_open_loops_due
+        ON open_loops(status, scope, due_at_ms);
+
+      CREATE TABLE IF NOT EXISTS dream_journal (
+        id TEXT PRIMARY KEY,
+        created_at_ms INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        mood TEXT NOT NULL,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        related_loop_id TEXT,
+        delivered INTEGER NOT NULL DEFAULT 0,
+        surfaced_at_ms INTEGER
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_dream_journal_created
+        ON dream_journal(created_at_ms DESC);
+
+      CREATE TABLE IF NOT EXISTS proactive_deliveries (
+        id TEXT PRIMARY KEY,
+        sent_at_ms INTEGER NOT NULL,
+        world TEXT NOT NULL,
+        channel_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        activity_id TEXT NOT NULL,
+        loop_id TEXT,
+        message_preview TEXT NOT NULL,
+        adapter_message_id TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_proactive_deliveries_sent
+        ON proactive_deliveries(sent_at_ms DESC);
+
+      CREATE INDEX IF NOT EXISTS idx_proactive_deliveries_route
+        ON proactive_deliveries(world, channel_id, scope, sent_at_ms DESC);
+
+      CREATE TABLE IF NOT EXISTS route_inbound_watermarks (
+        world TEXT NOT NULL,
+        channel_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        last_inbound_at_ms INTEGER NOT NULL,
+        inbound_seq INTEGER NOT NULL DEFAULT 1,
+        PRIMARY KEY (world, channel_id, scope)
+      );
+
+      CREATE TABLE IF NOT EXISTS d0_applied_batches (
+        batch_key TEXT PRIMARY KEY,
+        applied_at_ms INTEGER NOT NULL
+      );
+    `);
+  } catch (err) {
+    db.close();
+    throw err;
+  }
+  return db;
+}
+
+function mapLoopRow(row: any): OpenLoopRecord {
+  return {
+    id: String(row.id),
+    title: String(row.title),
+    summary: String(row.summary),
+    scope: String(row.scope),
+    world: String(row.world),
+    channelId: String(row.channel_id),
+    status: row.status as OpenLoopStatus,
+    dueAtMs: typeof row.due_at_ms === "number" ? row.due_at_ms : null,
+    sourceRef: String(row.source_ref),
+    createdAtMs: Number(row.created_at_ms),
+    updatedAtMs: Number(row.updated_at_ms),
+    followUpCount: Number(row.follow_up_count || 0),
+    lastFollowedUpAtMs:
+      typeof row.last_followed_up_at_ms === "number" ? row.last_followed_up_at_ms : null,
+  };
+}
+
+function mapJournalRow(row: any): DreamJournalEntry {
+  return {
+    id: String(row.id),
+    createdAtMs: Number(row.created_at_ms),
+    kind: row.kind as DreamJournalKind,
+    scope: String(row.scope),
+    mood: String(row.mood),
+    title: String(row.title),
+    content: String(row.content),
+    relatedLoopId: typeof row.related_loop_id === "string" ? row.related_loop_id : null,
+    delivered: Number(row.delivered) === 1,
+    surfacedAtMs: typeof row.surfaced_at_ms === "number" ? row.surfaced_at_ms : null,
+  };
+}
+
+export interface RouteKey {
+  world: string;
+  channelId: string;
+  scope: string;
+}
+
+export interface ActivityDeliveryStats {
+  /** Persona-wide proactive deliveries in `[dayStartMs, dayEndMs)`. */
+  personaSentTodayCount: number;
+  /** Most recent proactive delivery timestamp on `targetRoute` (or null). */
+  targetLastSentAtMs: number | null;
+  /** Consecutive deliveries on `targetRoute` strictly after `targetRoute`'s last qualified inbound. */
+  targetUnansweredStreak: number;
+  /** Last qualified user inbound timestamp on `targetRoute` (strictly per-route). */
+  targetLastInboundAtMs: number | null;
+  /** Monotonic inbound sequence counter on `targetRoute` (used to detect inbound arriving mid-tick). */
+  targetInboundSeq: number;
+  /** Most recently active route across the persona. */
+  lastActiveRoute: RouteKey | null;
+}
+
+function queryDeliveryStatsOnDb(
+  db: DatabaseSync,
+  dayStartMs: number,
+  dayEndMs: number,
+  explicitRoute?: RouteKey,
+): ActivityDeliveryStats {
+  const todayRow = db
+    .prepare(
+      `SELECT COUNT(*) AS cnt FROM proactive_deliveries WHERE sent_at_ms >= ? AND sent_at_ms < ?`,
+    )
+    .get(dayStartMs, dayEndMs) as { cnt: number };
+
+  const latestRouteRow = db
+    .prepare(
+      `SELECT world, channel_id, scope, last_inbound_at_ms, inbound_seq
+       FROM route_inbound_watermarks
+       ORDER BY last_inbound_at_ms DESC
+       LIMIT 1`,
+    )
+    .get() as
+    | {
+        world: string;
+        channel_id: string;
+        scope: string;
+        last_inbound_at_ms: number;
+        inbound_seq: number;
+      }
+    | undefined;
+
+  const lastActiveRoute: RouteKey | null = latestRouteRow
+    ? {
+        world: String(latestRouteRow.world),
+        channelId: String(latestRouteRow.channel_id),
+        scope: String(latestRouteRow.scope),
+      }
+    : null;
+
+  const target = explicitRoute || lastActiveRoute;
+  if (!target) {
+    return {
+      personaSentTodayCount: Number(todayRow?.cnt ?? 0),
+      targetLastSentAtMs: null,
+      targetUnansweredStreak: 0,
+      targetLastInboundAtMs: null,
+      targetInboundSeq: 0,
+      lastActiveRoute: null,
+    };
+  }
+
+  const wmRow = db
+    .prepare(
+      `SELECT last_inbound_at_ms, inbound_seq
+       FROM route_inbound_watermarks
+       WHERE world = ? AND channel_id = ? AND scope = ?`,
+    )
+    .get(target.world, target.channelId, target.scope) as
+    | { last_inbound_at_ms: number; inbound_seq: number }
+    | undefined;
+
+  const targetLastInboundAtMs = wmRow ? Number(wmRow.last_inbound_at_ms) : null;
+  const targetInboundSeq = wmRow ? Number(wmRow.inbound_seq) : 0;
+
+  const lastSentRow = db
+    .prepare(
+      `SELECT MAX(sent_at_ms) AS max_sent
+       FROM proactive_deliveries
+       WHERE world = ? AND channel_id = ? AND scope = ?`,
+    )
+    .get(target.world, target.channelId, target.scope) as { max_sent: number | null };
+
+  const streakRow = (
+    targetLastInboundAtMs !== null
+      ? db
+          .prepare(
+            `SELECT COUNT(*) AS cnt
+             FROM proactive_deliveries
+             WHERE world = ? AND channel_id = ? AND scope = ? AND sent_at_ms > ?`,
+          )
+          .get(target.world, target.channelId, target.scope, targetLastInboundAtMs)
+      : db
+          .prepare(
+            `SELECT COUNT(*) AS cnt
+             FROM proactive_deliveries
+             WHERE world = ? AND channel_id = ? AND scope = ?`,
+          )
+          .get(target.world, target.channelId, target.scope)
+  ) as { cnt: number };
+
+  return {
+    personaSentTodayCount: Number(todayRow?.cnt ?? 0),
+    targetLastSentAtMs:
+      typeof lastSentRow?.max_sent === "number" ? Number(lastSentRow.max_sent) : null,
+    targetUnansweredStreak: Number(streakRow?.cnt ?? 0),
+    targetLastInboundAtMs,
+    targetInboundSeq,
+    lastActiveRoute,
+  };
+}
+
+export class EmaActivityStore {
+  private readonly db: DatabaseSync;
+  public readonly dbPath: string;
+  private closed = false;
+
+  constructor(dbPath: string) {
+    this.dbPath = dbPath;
+    this.db = openActivitiesDb(dbPath);
+  }
+
+  private assertOpen(): void {
+    if (this.closed) {
+      throw new Error("EmaActivityStore is closed.");
+    }
+  }
+
+  upsertOpenLoop(input: {
+    id?: string;
+    title: string;
+    summary: string;
+    scope: string;
+    world: string;
+    channelId: string;
+    dueAtMs?: number | null;
+    sourceRef: string;
+    nowMs?: number;
+  }): OpenLoopRecord {
+    this.assertOpen();
+    const nowMs = input.nowMs ?? Date.now();
+    const normalizedTitle = input.title.trim().slice(0, 120);
+    // Include sourceRef in deterministic ID so same-title NEW events don't collide with resolved ones,
+    // while replaying the exact same D_0 sourceRef remains strictly idempotent!
+    const id =
+      input.id?.trim() ||
+      `loop_${crypto
+        .createHash("sha256")
+        .update(`${input.world}|${input.channelId}|${input.scope}|${input.sourceRef}|${normalizedTitle.toLowerCase()}`)
+        .digest("hex")
+        .slice(0, 12)}`;
+
+    const existing = this.db.prepare(`SELECT scope, world, channel_id FROM open_loops WHERE id = ?`).get(id) as
+      | { scope: string; world: string; channel_id: string }
+      | undefined;
+    if (
+      existing &&
+      (existing.scope !== input.scope ||
+        existing.world !== input.world ||
+        existing.channel_id !== input.channelId)
+    ) {
+      throw new Error(
+        `OpenLoop ID "${id}" belongs to a different route (${existing.world}/${existing.channel_id}/${existing.scope}).`,
+      );
+    }
+
+    this.db
+      .prepare(`
+        INSERT INTO open_loops (
+          id, title, summary, scope, world, channel_id, status, due_at_ms,
+          source_ref, created_at_ms, updated_at_ms, follow_up_count, last_followed_up_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, 0, NULL)
+        ON CONFLICT(id) DO UPDATE SET
+          title = excluded.title,
+          summary = excluded.summary,
+          due_at_ms = COALESCE(excluded.due_at_ms, open_loops.due_at_ms),
+          source_ref = excluded.source_ref,
+          updated_at_ms = excluded.updated_at_ms
+      `)
+      .run(
+        id,
+        normalizedTitle,
+        input.summary.trim().slice(0, 500),
+        input.scope,
+        input.world,
+        input.channelId,
+        input.dueAtMs ?? null,
+        input.sourceRef,
+        nowMs,
+        nowMs,
+      );
+
+    const row = this.db.prepare(`SELECT * FROM open_loops WHERE id = ?`).get(id);
+    return mapLoopRow(row);
+  }
+
+  /**
+   * Atomically applies a D_0 batch's Open-Loop resolutions and extractions in ONE transaction,
+   * deduplicated by `batchKey` (`${sourceRef}|${scope}`) so retries never double-apply.
+   */
+  applyD0OpenLoopDelta(params: {
+    batchKey: string;
+    world: string;
+    channelId: string;
+    scope: string;
+    sourceRef: string;
+    eventTimestampMs: number;
+    extracted: ReadonlyArray<{ title: string; summary: string; dueInMinutes?: number }>;
+    resolvedLoopIds: ReadonlyArray<string>;
+  }): { applied: boolean; upsertedCount: number; resolvedCount: number } {
+    this.assertOpen();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const already = this.db
+        .prepare(`SELECT 1 FROM d0_applied_batches WHERE batch_key = ?`)
+        .get(params.batchKey);
+      if (already) {
+        this.db.exec("COMMIT");
+        return { applied: false, upsertedCount: 0, resolvedCount: 0 };
+      }
+
+      let resolvedCount = 0;
+      const resolveStmt = this.db.prepare(`
+        UPDATE open_loops
+        SET status = 'resolved', updated_at_ms = ?
+        WHERE id = ? AND world = ? AND channel_id = ? AND scope = ? AND status IN ('open', 'followed_up')
+      `);
+      for (const loopId of params.resolvedLoopIds) {
+        const res = resolveStmt.run(
+          params.eventTimestampMs,
+          loopId,
+          params.world,
+          params.channelId,
+          params.scope,
+        );
+        if (Number(res.changes) > 0) resolvedCount += 1;
+      }
+
+      let upsertedCount = 0;
+      for (const draft of params.extracted) {
+        const dueAtMs =
+          typeof draft.dueInMinutes === "number" &&
+          Number.isFinite(draft.dueInMinutes) &&
+          draft.dueInMinutes > 0
+            ? params.eventTimestampMs + draft.dueInMinutes * 60_000
+            : null;
+        this.upsertOpenLoop({
+          title: draft.title,
+          summary: draft.summary,
+          scope: params.scope,
+          world: params.world,
+          channelId: params.channelId,
+          dueAtMs,
+          sourceRef: params.sourceRef,
+          nowMs: params.eventTimestampMs,
+        });
+        upsertedCount += 1;
+      }
+
+      this.db
+        .prepare(`INSERT INTO d0_applied_batches (batch_key, applied_at_ms) VALUES (?, ?)`)
+        .run(params.batchKey, Date.now());
+      this.db.exec("COMMIT");
+      return { applied: true, upsertedCount, resolvedCount };
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
+  getOpenLoop(id: string): OpenLoopRecord | null {
+    this.assertOpen();
+    const row = this.db.prepare(`SELECT * FROM open_loops WHERE id = ?`).get(id);
+    return row ? mapLoopRow(row) : null;
+  }
+
+  countOpenLoops(statuses: ReadonlyArray<OpenLoopStatus> = ["open", "followed_up"]): number {
+    this.assertOpen();
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM open_loops WHERE status IN (${statuses.map(() => "?").join(",")})`)
+      .get(...statuses) as { cnt: number };
+    return Number(row?.cnt ?? 0);
+  }
+
+  countJournalEntries(): number {
+    this.assertOpen();
+    const row = this.db.prepare(`SELECT COUNT(*) AS cnt FROM dream_journal`).get() as { cnt: number };
+    return Number(row?.cnt ?? 0);
+  }
+
+  /**
+   * Lists genuinely due loops (`due_at_ms IS NOT NULL AND due_at_ms <= dueBeforeMs`) separately
+   * from undated/upcoming loops so old undated loops can never crowd out due hooks.
+   */
+  listDueOpenLoops(params: {
+    world: string;
+    channelId: string;
+    scope: string;
+    dueBeforeMs: number;
+    limit?: number;
+  }): OpenLoopRecord[] {
+    this.assertOpen();
+    const limit = Math.max(1, Math.min(100, params.limit ?? 10));
+    const rows = this.db
+      .prepare(`
+        SELECT * FROM open_loops
+        WHERE status IN ('open', 'followed_up')
+          AND world = ? AND channel_id = ? AND scope = ?
+          AND due_at_ms IS NOT NULL AND due_at_ms <= ?
+        ORDER BY due_at_ms ASC
+        LIMIT ?
+      `)
+      .all(params.world, params.channelId, params.scope, params.dueBeforeMs, limit);
+    return rows.map(mapLoopRow);
+  }
+
+  listUpcomingOpenLoops(params: {
+    world: string;
+    channelId: string;
+    scope: string;
+    dueAfterMs: number;
+    limit?: number;
+  }): OpenLoopRecord[] {
+    this.assertOpen();
+    const limit = Math.max(1, Math.min(100, params.limit ?? 10));
+    const rows = this.db
+      .prepare(`
+        SELECT * FROM open_loops
+        WHERE status IN ('open', 'followed_up')
+          AND world = ? AND channel_id = ? AND scope = ?
+          AND (due_at_ms IS NULL OR due_at_ms > ?)
+        ORDER BY CASE WHEN due_at_ms IS NULL THEN 1 ELSE 0 END ASC,
+                 COALESCE(due_at_ms, created_at_ms) ASC
+        LIMIT ?
+      `)
+      .all(params.world, params.channelId, params.scope, params.dueAfterMs, limit);
+    return rows.map(mapLoopRow);
+  }
+
+  listOpenLoops(filter?: {
+    statuses?: ReadonlyArray<OpenLoopStatus>;
+    scope?: string;
+    world?: string;
+    channelId?: string;
+    limit?: number;
+  }): OpenLoopRecord[] {
+    this.assertOpen();
+    const clauses: string[] = [];
+    const params: any[] = [];
+    if (filter?.statuses && filter.statuses.length > 0) {
+      clauses.push(`status IN (${filter.statuses.map(() => "?").join(",")})`);
+      params.push(...filter.statuses);
+    }
+    if (filter?.world) {
+      clauses.push(`world = ?`);
+      params.push(filter.world);
+    }
+    if (filter?.channelId) {
+      clauses.push(`channel_id = ?`);
+      params.push(filter.channelId);
+    }
+    if (filter?.scope) {
+      clauses.push(`scope = ?`);
+      params.push(filter.scope);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const limit = Math.max(1, Math.min(200, filter?.limit ?? 50));
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM open_loops ${where} ORDER BY COALESCE(due_at_ms, created_at_ms) ASC LIMIT ?`,
+      )
+      .all(...params, limit);
+    return rows.map(mapLoopRow);
+  }
+
+  resolveOpenLoop(id: string, route: RouteKey, nowMs = Date.now()): boolean {
+    this.assertOpen();
+    const res = this.db
+      .prepare(`
+        UPDATE open_loops
+        SET status = 'resolved', updated_at_ms = ?
+        WHERE id = ? AND world = ? AND channel_id = ? AND scope = ? AND status IN ('open', 'followed_up')
+      `)
+      .run(nowMs, id, route.world, route.channelId, route.scope);
+    return Number(res.changes) > 0;
+  }
+
+  expireStaleOpenLoops(nowMs = Date.now(), maxOpenAgeMs = 14 * 24 * 3600_000): number {
+    this.assertOpen();
+    const cutoff = nowMs - maxOpenAgeMs;
+    const overdueCutoff = nowMs - 48 * 3600_000;
+    const res = this.db
+      .prepare(`
+        UPDATE open_loops
+        SET status = 'expired', updated_at_ms = ?
+        WHERE status IN ('open', 'followed_up')
+          AND (
+            (due_at_ms IS NOT NULL AND due_at_ms < ?)
+            OR (due_at_ms IS NULL AND updated_at_ms < ?)
+          )
+      `)
+      .run(nowMs, overdueCutoff, cutoff);
+    return Number(res.changes);
+  }
+
+  appendJournalEntry(input: {
+    kind: DreamJournalKind;
+    scope: string;
+    mood: string;
+    title: string;
+    content: string;
+    relatedLoopId?: string | null;
+    delivered?: boolean;
+    nowMs?: number;
+  }): DreamJournalEntry {
+    this.assertOpen();
+    const nowMs = input.nowMs ?? Date.now();
+    const id = `jrnl_${nowMs}_${crypto.randomBytes(3).toString("hex")}`;
+    this.db
+      .prepare(`
+        INSERT INTO dream_journal (
+          id, created_at_ms, kind, scope, mood, title, content, related_loop_id, delivered, surfaced_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+      `)
+      .run(
+        id,
+        nowMs,
+        input.kind,
+        input.scope,
+        input.mood.trim().slice(0, 60) || "calm",
+        input.title.trim().slice(0, 120),
+        input.content.trim().slice(0, 1200),
+        input.relatedLoopId ?? null,
+        input.delivered ? 1 : 0,
+      );
+    const row = this.db.prepare(`SELECT * FROM dream_journal WHERE id = ?`).get(id);
+    return mapJournalRow(row);
+  }
+
+  /**
+   * Atomically records a confirmed proactive delivery ACK, updates its related Open Loop (if any),
+   * and appends the corresponding delivered journal entry in ONE SQLite transaction.
+   */
+  commitProactiveDelivery(input: {
+    intentId: string;
+    world: string;
+    channelId: string;
+    scope: string;
+    activityId: string;
+    loopId?: string | null;
+    mood: string;
+    title: string;
+    messagePreview: string;
+    diaryNote: string;
+    adapterMessageId?: string | null;
+    nowMs?: number;
+  }): { delivery: ProactiveDeliveryRecord; journalEntry: DreamJournalEntry } {
+    this.assertOpen();
+    const nowMs = input.nowMs ?? Date.now();
+    const deliveryId = input.intentId || `pro_${nowMs}_${crypto.randomBytes(3).toString("hex")}`;
+    const journalId = `jrnl_${nowMs}_${crypto.randomBytes(3).toString("hex")}`;
+
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db
+        .prepare(`
+          INSERT INTO proactive_deliveries (
+            id, sent_at_ms, world, channel_id, scope, activity_id, loop_id, message_preview, adapter_message_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          deliveryId,
+          nowMs,
+          input.world,
+          input.channelId,
+          input.scope,
+          input.activityId,
+          input.loopId ?? null,
+          input.messagePreview.slice(0, 240),
+          input.adapterMessageId ?? null,
+        );
+
+      if (input.loopId) {
+        this.db
+          .prepare(`
+            UPDATE open_loops
+            SET status = 'followed_up',
+                follow_up_count = follow_up_count + 1,
+                last_followed_up_at_ms = ?,
+                updated_at_ms = ?
+            WHERE id = ? AND world = ? AND channel_id = ? AND scope = ? AND status IN ('open', 'followed_up')
+          `)
+          .run(nowMs, nowMs, input.loopId, input.world, input.channelId, input.scope);
+      }
+
+      this.db
+        .prepare(`
+          INSERT INTO dream_journal (
+            id, created_at_ms, kind, scope, mood, title, content, related_loop_id, delivered, surfaced_at_ms
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, NULL)
+        `)
+        .run(
+          journalId,
+          nowMs,
+          input.loopId ? "open_loop_note" : "activity_diary",
+          input.scope,
+          input.mood.trim().slice(0, 60) || "calm",
+          input.title.trim().slice(0, 120),
+          (input.diaryNote || input.messagePreview).trim().slice(0, 1200),
+          input.loopId ?? null,
+        );
+
+      const jRow = this.db.prepare(`SELECT * FROM dream_journal WHERE id = ?`).get(journalId);
+      this.db.exec("COMMIT");
+
+      return {
+        delivery: {
+          id: deliveryId,
+          sentAtMs: nowMs,
+          world: input.world,
+          channelId: input.channelId,
+          scope: input.scope,
+          activityId: input.activityId,
+          loopId: input.loopId ?? null,
+          messagePreview: input.messagePreview.slice(0, 240),
+          adapterMessageId: input.adapterMessageId ?? null,
+        },
+        journalEntry: mapJournalRow(jRow),
+      };
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
+  listJournalEntries(filter?: {
+    scope?: string;
+    unsurfacedOnly?: boolean;
+    limit?: number;
+  }): DreamJournalEntry[] {
+    this.assertOpen();
+    const clauses: string[] = [];
+    const params: any[] = [];
+    if (filter?.scope) {
+      clauses.push(`scope = ?`);
+      params.push(filter.scope);
+    }
+    if (filter?.unsurfacedOnly) {
+      clauses.push(`surfaced_at_ms IS NULL AND delivered = 0`);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const limit = Math.max(1, Math.min(100, filter?.limit ?? 20));
+    const rows = this.db
+      .prepare(`SELECT * FROM dream_journal ${where} ORDER BY created_at_ms DESC LIMIT ?`)
+      .all(...params, limit);
+    return rows.map(mapJournalRow);
+  }
+
+  markJournalEntriesSurfaced(ids: ReadonlyArray<string>, scope: string, nowMs = Date.now()): void {
+    this.assertOpen();
+    if (ids.length === 0) return;
+    const stmt = this.db.prepare(
+      `UPDATE dream_journal SET surfaced_at_ms = ? WHERE id = ? AND scope = ? AND surfaced_at_ms IS NULL`,
+    );
+    for (const id of ids) {
+      stmt.run(nowMs, id, scope);
+    }
+  }
+
+  /**
+   * Monotonically advances the inbound watermark for `(world, channelId, scope)`.
+   * Out-of-order timestamps older than the stored watermark do not regress it;
+   * only deliveries strictly before `last_inbound_at_ms` are considered answered.
+   */
+  recordUserInbound(input: RouteKey & { nowMs?: number }): void {
+    this.assertOpen();
+    const nowMs = input.nowMs ?? Date.now();
+    this.db
+      .prepare(`
+        INSERT INTO route_inbound_watermarks (world, channel_id, scope, last_inbound_at_ms, inbound_seq)
+        VALUES (?, ?, ?, ?, 1)
+        ON CONFLICT(world, channel_id, scope) DO UPDATE SET
+          last_inbound_at_ms = MAX(route_inbound_watermarks.last_inbound_at_ms, excluded.last_inbound_at_ms),
+          inbound_seq = route_inbound_watermarks.inbound_seq + 1
+      `)
+      .run(input.world, input.channelId, input.scope, nowMs);
+  }
+
+  getDeliveryStats(
+    dayStartMs: number,
+    dayEndMs: number,
+    targetRoute?: RouteKey,
+  ): ActivityDeliveryStats {
+    this.assertOpen();
+    return queryDeliveryStatsOnDb(this.db, dayStartMs, dayEndMs, targetRoute);
+  }
+
+  dispose(): void {
+    if (!this.closed) {
+      this.closed = true;
+      this.db.close();
+    }
+  }
+}
+
+/**
+ * Strictly read-only status snapshot helper for HTTP inspection:
+ * - Never creates a DB file if missing;
+ * - Opens existing DB with `{ readOnly: true }` inside a single `BEGIN` snapshot (no DDL/WAL writes).
+ */
+export function readActivityStoreSnapshot(
+  dbPath: string,
+  dayStartMs: number,
+  dayEndMs: number,
+): {
+  exists: boolean;
+  openLoopsCount: number;
+  journalCount: number;
+  openLoops: OpenLoopRecord[];
+  recentJournal: DreamJournalEntry[];
+  deliveryStats: ActivityDeliveryStats;
+} {
+  if (dbPath !== ":memory:" && !fs.existsSync(dbPath)) {
+    return {
+      exists: false,
+      openLoopsCount: 0,
+      journalCount: 0,
+      openLoops: [],
+      recentJournal: [],
+      deliveryStats: {
+        personaSentTodayCount: 0,
+        targetLastSentAtMs: null,
+        targetUnansweredStreak: 0,
+        targetLastInboundAtMs: null,
+        targetInboundSeq: 0,
+        lastActiveRoute: null,
+      },
+    };
+  }
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    db.exec("BEGIN");
+    const openLoopsCountRow = db
+      .prepare(`SELECT COUNT(*) AS cnt FROM open_loops WHERE status IN ('open', 'followed_up')`)
+      .get() as { cnt: number };
+    const journalCountRow = db.prepare(`SELECT COUNT(*) AS cnt FROM dream_journal`).get() as {
+      cnt: number;
+    };
+    const openLoops = db
+      .prepare(
+        `SELECT * FROM open_loops WHERE status IN ('open', 'followed_up') ORDER BY COALESCE(due_at_ms, created_at_ms) ASC LIMIT 20`,
+      )
+      .all()
+      .map(mapLoopRow);
+    const recentJournal = db
+      .prepare(`SELECT * FROM dream_journal ORDER BY created_at_ms DESC LIMIT 10`)
+      .all()
+      .map(mapJournalRow);
+    const deliveryStats = queryDeliveryStatsOnDb(db, dayStartMs, dayEndMs);
+    db.exec("COMMIT");
+    return {
+      exists: true,
+      openLoopsCount: Number(openLoopsCountRow?.cnt ?? 0),
+      journalCount: Number(journalCountRow?.cnt ?? 0),
+      openLoops,
+      recentJournal,
+      deliveryStats,
+    };
+  } finally {
+    db.close();
+  }
+}

@@ -725,6 +725,32 @@ export interface EmaMicroDreamConfig {
   /** Pluggable modules (RFC-0009 ready). */
   selector?: DreamSampleSelector;
   teacher?: DreamForgettingTeacher;
+  /** Optional hook: returns currently open loops for the exact single active scope. */
+  getOpenLoopsForScope?: (route: {
+    world: string;
+    channelId: string;
+    scope: string;
+  }) => ReadonlyArray<{ id: string; title: string; summary: string }>;
+  /**
+   * Optional hook: atomically persists newly extracted Open Loops & resolved IDs from a
+   * single-scope D_0 batch BEFORE D_0 commits its cursor. Must be idempotent by `batchKey`.
+   */
+  onOpenLoopsExtracted?: (payload: {
+    batchKey: string;
+    scope: string;
+    world: string;
+    channelId: string;
+    sourceRef: string;
+    eventTimestampMs: number;
+    extracted: ReadonlyArray<{ title: string; summary: string; dueInMinutes?: number }>;
+    resolvedLoopIds: ReadonlyArray<string>;
+  }) => void;
+}
+
+export interface ExtractedOpenLoopDraft {
+  title: string;
+  summary: string;
+  dueInMinutes?: number;
 }
 
 export interface MicroDreamD0Result {
@@ -735,6 +761,8 @@ export interface MicroDreamD0Result {
   usedFork: boolean;
   archivedTurnsCount: number;
   newSceneItem?: SceneMemoryIndexItem;
+  extractedOpenLoops?: ExtractedOpenLoopDraft[];
+  resolvedLoopIds?: string[];
   indexBytesBefore: number;
   indexBytesAfter: number;
   agentsMdSynced: boolean;
@@ -835,6 +863,8 @@ export class EmaMicroDreamEngine {
   public readonly client: PenguinServerLLMClient;
   public readonly selector: DreamSampleSelector;
   public readonly teacher: DreamForgettingTeacher;
+  private readonly getOpenLoopsForScope?: EmaMicroDreamConfig["getOpenLoopsForScope"];
+  private readonly onOpenLoopsExtracted?: EmaMicroDreamConfig["onOpenLoopsExtracted"];
 
   constructor(
     config: EmaMicroDreamConfig,
@@ -887,6 +917,8 @@ export class EmaMicroDreamEngine {
         evaluatorAgentId: this.config.evaluatorAgentId,
         model: this.config.model,
       });
+    this.getOpenLoopsForScope = config.getOpenLoopsForScope;
+    this.onOpenLoopsExtracted = config.onOpenLoopsExtracted;
   }
 
   private callOpts(agentId = this.config.evaluatorAgentId): LlmCallOptions {
@@ -971,17 +1003,56 @@ export class EmaMicroDreamEngine {
     });
 
     // 2. Fork at the exact snapshot forkPosition so fork prefix matches the archived batch.
-    const d0Prompt = [
-      `[EMA 后台微做梦 D_0 — 仅整理记忆索引，严禁调用任何工具或发送消息]`,
-      `你刚刚处理完一组新消息（回合 ${firstTurn.turnIndex}..${lastTurn.turnIndex}，频道：${channels.join(", ") || "direct"}，冷归档指针：${archiveRef}）。`,
-      `请以「${this.config.targetCharacter}」的第一人称视角，把刚刚这组新互动浓缩成一条极简、高信息密度的 Memory Index 项，要求保留所有关键事实、人物/频道上下文、时间约定、更正与情绪变化，绝不编造。`,
-      ``,
-      `【本组新增轨迹摘要】`,
-      formatTurnsSnippet(newTurns),
-      ``,
-      `请严格输出纯 JSON（不要多余文本）：`,
-      `{"title":"12字以内短标题","summary":"120字以内高密度摘要","innerOSArc":"60字以内内心情绪变化","keyFacts":["关键事实/约定/偏好1","关键事实2"]}`,
-    ].join("\n");
+    // Strict scope hygiene: ONLY enable Open-Loop extraction when ALL new turns belong to a single
+    // explicit `<world>:<channel>` scope (never on mixed DM+group batches or generic "direct").
+    const singleExplicitScope =
+      Boolean(this.onOpenLoopsExtracted) &&
+      channels.length === 1 &&
+      channels[0].includes(":");
+    const primaryChannel = singleExplicitScope ? channels[0] : "";
+    const primaryWorld = singleExplicitScope ? primaryChannel.split(":")[0] : "";
+    const existingOpenLoops =
+      singleExplicitScope && this.getOpenLoopsForScope
+        ? this.getOpenLoopsForScope({
+            world: primaryWorld,
+            channelId: primaryChannel,
+            scope: primaryChannel,
+          })
+        : [];
+    const existingLoopsHint =
+      existingOpenLoops.length > 0
+        ? [
+            ``,
+            `【当前该频道未闭合事件（如本组对话已明确完成/取消/答复结果，请把其 id 填入 resolvedLoopIds）】`,
+            ...existingOpenLoops.map((l) => `- [${l.id}] ${l.title}: ${l.summary}`),
+          ].join("\n")
+        : "";
+
+    const d0Prompt = singleExplicitScope
+      ? [
+          `[EMA 后台微做梦 D_0 — 仅整理记忆索引，严禁调用任何工具或发送消息]`,
+          `你刚刚处理完一组新消息（回合 ${firstTurn.turnIndex}..${lastTurn.turnIndex}，频道：${primaryChannel}，冷归档指针：${archiveRef}）。`,
+          `请以「${this.config.targetCharacter}」的第一人称视角，把刚刚这组新互动浓缩成一条极简、高信息密度的 Memory Index 项，要求保留所有关键事实、人物/频道上下文、时间约定、更正与情绪变化，绝不编造。`,
+          `同时仅基于下方【本组新增轨迹摘要】判断是否有值得后续顺口关心的「未闭合事件（openLoops）」（没有则填空数组，绝不要混入其他频道的历史）。`,
+          ``,
+          `【本组新增轨迹摘要】`,
+          formatTurnsSnippet(newTurns),
+          existingLoopsHint,
+          ``,
+          `请严格输出纯 JSON（不要多余文本）：`,
+          `{"title":"12字以内短标题","summary":"120字以内高密度摘要","innerOSArc":"60字以内内心情绪变化","keyFacts":["关键事实/约定/偏好1"],"openLoops":[{"title":"10字以内钩子","summary":"一句具体背景","dueInMinutes":180}],"resolvedLoopIds":[]}`,
+        ].join("\n")
+      : [
+          `[EMA 后台微做梦 D_0 — 仅整理记忆索引，严禁调用任何工具或发送消息]`,
+          `你刚刚处理完一组新消息（回合 ${firstTurn.turnIndex}..${lastTurn.turnIndex}，频道：${channels.join(", ") || "direct"}，冷归档指针：${archiveRef}）。`,
+          `请以「${this.config.targetCharacter}」的第一人称视角，把刚刚这组新互动浓缩成一条极简、高信息密度的 Memory Index 项，要求保留所有关键事实、人物/频道上下文、时间约定、更正与情绪变化，绝不编造。`,
+          ``,
+          `【本组新增轨迹摘要】`,
+          formatTurnsSnippet(newTurns),
+          ``,
+          `请严格输出纯 JSON（不要多余文本）：`,
+          `{"title":"12字以内短标题","summary":"120字以内高密度摘要","innerOSArc":"60字以内内心情绪变化","keyFacts":["关键事实/约定/偏好1","关键事实2"]}`,
+        ].join("\n");
 
     const forkRes = await this.client.completeInFork(canonicalSessionId, d0Prompt, {
       ...this.callOpts(this.config.companionAgentId),
@@ -992,6 +1063,8 @@ export class EmaMicroDreamEngine {
     let summary = "";
     let innerOSArc = "";
     let keyFacts: string[] = [];
+    let extractedOpenLoops: ExtractedOpenLoopDraft[] = [];
+    let resolvedLoopIds: string[] = [];
 
     try {
       const parsed = extractJsonFromLlm<{
@@ -999,6 +1072,8 @@ export class EmaMicroDreamEngine {
         summary?: unknown;
         innerOSArc?: unknown;
         keyFacts?: unknown;
+        openLoops?: unknown;
+        resolvedLoopIds?: unknown;
       }>(forkRes.text);
       title = typeof parsed?.title === "string" ? parsed.title.trim().slice(0, 40) : "";
       summary = typeof parsed?.summary === "string" ? parsed.summary.trim() : "";
@@ -1008,6 +1083,34 @@ export class EmaMicroDreamEngine {
           .map((f) => String(f || "").trim())
           .filter(Boolean)
           .slice(0, 5);
+      }
+      if (singleExplicitScope && Array.isArray(parsed?.openLoops)) {
+        extractedOpenLoops = parsed.openLoops
+          .filter(
+            (item: any) =>
+              item &&
+              typeof item === "object" &&
+              typeof item.title === "string" &&
+              item.title.trim() &&
+              typeof item.summary === "string" &&
+              item.summary.trim(),
+          )
+          .map((item: any) => ({
+            title: String(item.title).trim().slice(0, 80),
+            summary: String(item.summary).trim().slice(0, 300),
+            ...(typeof item.dueInMinutes === "number" &&
+            Number.isFinite(item.dueInMinutes) &&
+            item.dueInMinutes > 0
+              ? { dueInMinutes: Math.min(item.dueInMinutes, 14 * 24 * 60) }
+              : {}),
+          }))
+          .slice(0, 4);
+      }
+      if (singleExplicitScope && Array.isArray(parsed?.resolvedLoopIds)) {
+        const validIds = new Set(existingOpenLoops.map((l) => l.id));
+        resolvedLoopIds = parsed.resolvedLoopIds
+          .map((id) => String(id || "").trim())
+          .filter((id) => validIds.has(id));
       }
     } catch {
       // Handled by strict validation below
@@ -1050,6 +1153,26 @@ export class EmaMicroDreamEngine {
       keyFacts,
       archiveRef,
     };
+
+    // Apply idempotent Open-Loop delta BEFORE advancing D_0 cursor so a SQLite failure is retryable!
+    if (
+      singleExplicitScope &&
+      this.onOpenLoopsExtracted &&
+      (extractedOpenLoops.length > 0 || resolvedLoopIds.length > 0)
+    ) {
+      const parsedEventMs = Date.parse(lastTurn.timestamp);
+      const eventTimestampMs = Number.isFinite(parsedEventMs) ? parsedEventMs : Date.now();
+      this.onOpenLoopsExtracted({
+        batchKey: `${archiveRef}|${primaryChannel}`,
+        scope: primaryChannel,
+        world: primaryWorld,
+        channelId: primaryChannel,
+        sourceRef: archiveRef,
+        eventTimestampMs,
+        extracted: extractedOpenLoops,
+        resolvedLoopIds,
+      });
+    }
 
     // Transactional commit: persist a candidate state snapshot FIRST, mutate in-memory state AFTER.
     const nextMemoryIndex = [
@@ -1119,6 +1242,8 @@ export class EmaMicroDreamEngine {
       usedFork: forkRes.usedFork,
       archivedTurnsCount: newTurns.length,
       newSceneItem,
+      ...(extractedOpenLoops.length > 0 ? { extractedOpenLoops } : {}),
+      ...(resolvedLoopIds.length > 0 ? { resolvedLoopIds } : {}),
       indexBytesBefore,
       indexBytesAfter,
       agentsMdSynced,

@@ -18,6 +18,7 @@ import type { Hono } from "hono";
 import {
   DEFAULT_PENGUIN_PROJECT_ID,
   EMA_APP_ID,
+  EmaActivityScheduler,
   EmaChannelDeferManager,
   EmaMediaScratchpad,
   EmaMicroDreamCoordinator,
@@ -32,11 +33,14 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import {
   assertSafeId,
+  createCompanionActivityScheduler,
   createCompanionMicroDreamCoordinator,
+  deliverProactiveIntentToWorld,
   dispatchWorldDeferElapsedToAgentSession,
   dispatchWorldInputToAgentSession,
   getPersonaChatState,
   listPersonas,
+  readCompanionActivityStatusSnapshot,
   readCompanionDreamStatusSnapshot,
 } from "./module.js";
 import {
@@ -249,10 +253,57 @@ export class UseEmaPlugin {
       dir: path.join(emaConfig.world.dataDir, "media-scratchpad"),
     });
 
-    // Per-persona serialized foreground queue & non-blocking D_0 / D_1 Micro-Dream coordinators
+    // Per-persona serialized foreground queue, non-blocking D_0/D_1 Micro-Dream & Autonomous Activity schedulers
     const companionChains = new Map<string, Promise<unknown>>();
     const microDreamCoordinators = new Map<string, EmaMicroDreamCoordinator>();
+    const activitySchedulers = new Map<string, EmaActivityScheduler>();
     const channelLastPersona = new Map<string, string>();
+
+    const getOrCreateActivityScheduler = (
+      personaId: string,
+      latestCfg: ReturnType<typeof loadEmaGlobalConfig>,
+      options?: { startTimer?: boolean },
+    ): EmaActivityScheduler | null => {
+      const existing = activitySchedulers.get(personaId);
+      if (existing) {
+        if (options?.startTimer) existing.start();
+        return existing;
+      }
+      try {
+        const scheduler = createCompanionActivityScheduler({
+          personaId,
+          personasDir: latestCfg.personasDir,
+          globalCfg: latestCfg,
+          runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: this.worldHub },
+          deliverIntent: async (intent) => {
+            if (!this.worldHub) {
+              return { status: "failed", reason: "world_hub_unavailable" };
+            }
+            if (inputBatcher.peekPending({ partId: intent.channelId }).length > 0) {
+              return { status: "skipped_busy", reason: "pending_inbound_on_channel" };
+            }
+            return await deliverProactiveIntentToWorld(
+              personaId,
+              intent,
+              this.worldHub,
+              latestCfg.personasDir,
+              latestCfg,
+            );
+          },
+        });
+        if (options?.startTimer) {
+          scheduler.start();
+        }
+        activitySchedulers.set(personaId, scheduler);
+        return scheduler;
+      } catch (err) {
+        console.warn(
+          `[UseEmaPlugin] Failed to initialize ActivityScheduler for ${personaId}:`,
+          err instanceof Error ? err.message : String(err),
+        );
+        return null;
+      }
+    };
 
     const getOrCreateMicroDreamCoordinator = (
       personaId: string,
@@ -261,16 +312,23 @@ export class UseEmaPlugin {
       const existing = microDreamCoordinators.get(personaId);
       if (existing) return existing;
       try {
+        const activityScheduler = getOrCreateActivityScheduler(personaId, latestCfg, {
+          startTimer: true,
+        });
         const coordinator = createCompanionMicroDreamCoordinator({
           personaId,
           personasDir: latestCfg.personasDir,
           globalCfg: latestCfg,
           runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: this.worldHub },
+          activityStore: activityScheduler?.store,
         });
         microDreamCoordinators.set(personaId, coordinator);
         return coordinator;
-      } catch {
-        // Non-fatal: foreground chat continues even if background micro-dream fails to init.
+      } catch (err) {
+        console.warn(
+          `[UseEmaPlugin] Failed to initialize MicroDreamCoordinator for ${personaId}:`,
+          err instanceof Error ? err.message : String(err),
+        );
         return null;
       }
     };
@@ -385,6 +443,35 @@ export class UseEmaPlugin {
               // Non-fatal: proceed with original batch
             }
           }
+          // Record per-route inbound watermark safely (never block or fail foreground chat on SQLite error).
+          try {
+            const activityScheduler = getOrCreateActivityScheduler(personaId, latestCfg, {
+              startTimer: true,
+            });
+            const uniqueRoutes = new Map<string, { world: string; channelId: string; nowMs: number }>();
+            for (const item of enrichedBatch) {
+              const key = `${item.world}|${item.partId}`;
+              const ts = typeof item.timestamp === "number" && Number.isFinite(item.timestamp) ? item.timestamp : Date.now();
+              const prev = uniqueRoutes.get(key);
+              if (!prev || ts > prev.nowMs) {
+                uniqueRoutes.set(key, { world: item.world, channelId: item.partId, nowMs: ts });
+              }
+            }
+            for (const r of uniqueRoutes.values()) {
+              activityScheduler?.recordUserInbound({
+                world: r.world,
+                channelId: r.channelId,
+                scope: r.channelId,
+                nowMs: r.nowMs,
+              });
+            }
+          } catch (err) {
+            console.warn(
+              `[UseEmaPlugin] Non-fatal activity inbound watermark error:`,
+              err instanceof Error ? err.message : String(err),
+            );
+          }
+
           const res = await dispatchWorldInputToAgentSession(
             personaId,
             enrichedBatch,
@@ -771,13 +858,197 @@ export class UseEmaPlugin {
         },
         "Manually trigger D_0 micro-dream, D_1 compression dream, or idle flush",
       );
+      hub.router.serve(
+        "/world/activity/status",
+        (ctx) => {
+          if (ctx.method !== "GET") {
+            return new Response(JSON.stringify({ error: "GET required." }), {
+              status: 405,
+              headers: { "content-type": "application/json", "cache-control": "no-store" },
+            });
+          }
+          const personaFilter = ctx.query.get("persona")?.trim() || undefined;
+          const latestCfg = (() => {
+            try {
+              return loadEmaGlobalConfig(emaConfig.configPath);
+            } catch {
+              return emaConfig;
+            }
+          })();
+          if (personaFilter) {
+            let safeId: string;
+            try {
+              safeId = assertSafeId(personaFilter, "persona");
+            } catch (err) {
+              return new Response(
+                JSON.stringify({ error: err instanceof Error ? err.message : "Invalid persona id." }),
+                { status: 400, headers: { "content-type": "application/json", "cache-control": "no-store" } },
+              );
+            }
+            const existing = activitySchedulers.get(safeId);
+            if (existing) {
+              return new Response(
+                JSON.stringify({
+                  ok: true,
+                  personaId: safeId,
+                  status: existing.getStatus(),
+                }),
+                { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } },
+              );
+            }
+            const snap = readCompanionActivityStatusSnapshot({
+              personaId: safeId,
+              personasDir: latestCfg.personasDir,
+              globalCfg: latestCfg,
+            });
+            if (!snap) {
+              return new Response(JSON.stringify({ error: `Persona "${safeId}" not found.` }), {
+                status: 404,
+                headers: { "content-type": "application/json", "cache-control": "no-store" },
+              });
+            }
+            return new Response(
+              JSON.stringify({ ok: true, personaId: safeId, status: snap.status }),
+              { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } },
+            );
+          }
+          const personas: Record<string, unknown> = {};
+          for (const [pid, sched] of activitySchedulers.entries()) {
+            personas[pid] = sched.getStatus();
+          }
+          return new Response(JSON.stringify({ ok: true, personas }), {
+            status: 200,
+            headers: { "content-type": "application/json", "cache-control": "no-store" },
+          });
+        },
+        "Read-only summary inspection of Open Loops, Dream Journal & Quiet Policy status",
+      );
+
+      hub.router.serve(
+        "/world/activity/tick",
+        async (ctx) => {
+          if (ctx.method !== "POST") {
+            return new Response(JSON.stringify({ error: "POST required." }), {
+              status: 405,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          if (
+            ctx.body !== undefined &&
+            (typeof ctx.body !== "object" || ctx.body === null || Array.isArray(ctx.body))
+          ) {
+            return new Response(JSON.stringify({ error: "JSON object body required." }), {
+              status: 400,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const body = (ctx.body ?? {}) as Record<string, unknown>;
+          if (body.personaId !== undefined && typeof body.personaId !== "string") {
+            return new Response(JSON.stringify({ error: "personaId must be a string." }), {
+              status: 400,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          if (body.dryRun !== undefined && typeof body.dryRun !== "boolean") {
+            return new Response(JSON.stringify({ error: "dryRun must be a boolean." }), {
+              status: 400,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const latestCfg = (() => {
+            try {
+              return loadEmaGlobalConfig(emaConfig.configPath);
+            } catch {
+              return emaConfig;
+            }
+          })();
+          const rawPersonaId =
+            (typeof body.personaId === "string" && body.personaId.trim()) ||
+            latestCfg.world.qqbot?.defaultPersona ||
+            "";
+          if (!rawPersonaId) {
+            return new Response(JSON.stringify({ error: "personaId is required." }), {
+              status: 400,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          let personaId: string;
+          try {
+            personaId = assertSafeId(rawPersonaId, "personaId");
+          } catch (err) {
+            return new Response(
+              JSON.stringify({ error: err instanceof Error ? err.message : "Invalid personaId." }),
+              { status: 400, headers: { "content-type": "application/json" } },
+            );
+          }
+          const validIds = new Set(listPersonas(latestCfg.personasDir).map((p) => p.id));
+          if (!validIds.has(personaId)) {
+            return new Response(JSON.stringify({ error: `Persona "${personaId}" not found.` }), {
+              status: 404,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          // Default to safe side-effect-free dryRun=true; live execution requires explicit `dryRun: false`!
+          const dryRun = body.dryRun !== false;
+          const scheduler = getOrCreateActivityScheduler(personaId, latestCfg, {
+            startTimer: !dryRun,
+          });
+          if (!scheduler) {
+            return new Response(
+              JSON.stringify({ error: `Unable to initialize activity scheduler for ${personaId}.` }),
+              { status: 500, headers: { "content-type": "application/json" } },
+            );
+          }
+          const tick = await scheduler.runTick({ dryRun });
+          return {
+            ok: true,
+            personaId,
+            dryRun,
+            tick: {
+              skipped: tick.skipped,
+              reason: tick.reason,
+              delivered: tick.delivered,
+              deliveryStatus: tick.deliveryOutcome?.status ?? null,
+              expiredLoopsCount: tick.expiredLoopsCount,
+              intentKind: tick.intent?.kind ?? null,
+              intentMood: tick.intent?.mood ?? null,
+              policyDecision: tick.policyDecision ?? null,
+              journalEntryId: tick.journalEntry?.id ?? null,
+            },
+            status: scheduler.getStatus(),
+          };
+        },
+        "Manually trigger an autonomous Open-Loop & Ambient Activity tick (defaults to dryRun: true)",
+      );
     } catch (err) {
       batchSub.dispose();
       deferManager.dispose();
       inputBatcher.dispose();
       mediaScratchpad.dispose();
+      for (const coord of microDreamCoordinators.values()) {
+        try {
+          coord.dispose();
+        } catch {
+          // Ignore disposal error
+        }
+      }
+      for (const sched of activitySchedulers.values()) {
+        try {
+          sched.dispose();
+        } catch {
+          // Ignore disposal error
+        }
+      }
       closeStoresReverse(worldStores);
       throw err;
+    }
+
+    // Start autonomous daytime heartbeat for the default configured companion persona (if present).
+    if (emaConfig.world.qqbot?.defaultPersona) {
+      const defPersona = emaConfig.world.qqbot.defaultPersona.trim();
+      if (defPersona) {
+        getOrCreateActivityScheduler(defPersona, emaConfig, { startTimer: true });
+      }
     }
 
     this.worldHub = hub;
@@ -795,6 +1066,14 @@ export class UseEmaPlugin {
           }
         }
         microDreamCoordinators.clear();
+        for (const sched of activitySchedulers.values()) {
+          try {
+            sched.dispose();
+          } catch {
+            // Ignore disposal error
+          }
+        }
+        activitySchedulers.clear();
         hub.dispose();
       } finally {
         closeStoresReverse(worldStores);
