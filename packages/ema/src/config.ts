@@ -16,12 +16,16 @@ import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import type { EmaPersonaInterestConfig, QuietPolicyConfig } from "./activities/types.js";
 import { validatePublicHttpsFeedUrl } from "./activities/net-guard.js";
+import { MAX_OBSERVER_CONTEXT_MESSAGES } from "./input-batcher.js";
 import {
   DEFAULT_MINIMAX_TTS_MAX_CHARS,
   DEFAULT_MINIMAX_TTS_MODEL,
+  DEFAULT_STT_MODEL,
   type EmaSensesConfig,
+  type EmaSttConfig,
   type EmaTtsConfig,
   type EmaTtsTimberWeight,
+  validateSttEndpointUrl,
 } from "./senses/index.js";
 
 export const DEFAULT_PENGUIN_PROJECT_ID = "default_project";
@@ -77,6 +81,10 @@ export interface EmaWorldQQBotConfig {
   observerWsUrl?: string;
   /** Optional QQ group IDs observed by SnowLuma/OneBot for active `get_group_msg_history` WS lookup. */
   observerGroups?: string[];
+  /** Optional explicit map from official `group_openid` (or `qqbot:group:<openid>`) to OneBot numeric `group_id`. */
+  observerGroupMap?: Record<string, string>;
+  /** Max preceding observed group messages attached when @mentioned (0..15, default 6; 0 disables). */
+  observerContextMessages?: number;
 }
 
 export function resolveQQBotAppSecret(cfg: Pick<EmaWorldQQBotConfig, "appSecret" | "appSecretFile">): string {
@@ -101,7 +109,8 @@ function tomlContainsSecrets(rawToml: Record<string, any>): boolean {
   return Boolean(
     hasSecretStr(rawToml?.world?.qqbot?.app_secret) ||
       hasSecretStr(rawToml?.world?.qqbot?.observer_token) ||
-      hasSecretStr(rawToml?.senses?.tts?.api_key),
+      hasSecretStr(rawToml?.senses?.tts?.api_key) ||
+      hasSecretStr(rawToml?.senses?.stt?.api_key),
   );
 }
 
@@ -515,6 +524,20 @@ function parseQQBotConfig(
           .map((g) => String(g ?? "").trim())
           .filter(Boolean)
       : undefined,
+    observerGroupMap: parseStringRecord(obj.observer_group_map),
+    observerContextMessages:
+      obj.observer_context_messages === undefined
+        ? undefined
+        : typeof obj.observer_context_messages === "number" &&
+            Number.isInteger(obj.observer_context_messages) &&
+            obj.observer_context_messages >= 0 &&
+            obj.observer_context_messages <= MAX_OBSERVER_CONTEXT_MESSAGES
+          ? obj.observer_context_messages
+          : (() => {
+              throw new Error(
+                `[EMA Config Panic] Invalid world.qqbot.observer_context_messages in ${sourcePath} (expected integer 0..${MAX_OBSERVER_CONTEXT_MESSAGES})`,
+              );
+            })(),
   };
 }
 
@@ -671,7 +694,82 @@ function parseSensesConfig(raw: unknown, sourcePath: string): EmaSensesConfig | 
       maxChars,
     };
   }
-  return tts ? { tts } : undefined;
+
+  let stt: EmaSttConfig | undefined;
+  if (obj.stt !== undefined) {
+    if (!obj.stt || typeof obj.stt !== "object" || Array.isArray(obj.stt)) {
+      throw new Error(`[EMA Config Panic] Invalid [senses.stt] section in ${sourcePath}`);
+    }
+    const rawStt = obj.stt as Record<string, unknown>;
+    const provider = requireNonEmptyString(rawStt.provider, "senses.stt.provider", sourcePath);
+    if (provider !== "openai-compatible") {
+      throw new Error(
+        `[EMA Config Panic] Unsupported senses.stt.provider '${provider}' in ${sourcePath} (expected 'openai-compatible')`,
+      );
+    }
+    const rawBaseUrl = requireNonEmptyString(rawStt.base_url, "senses.stt.base_url", sourcePath);
+    // Validate clean HTTPS port 443 endpoint at config load time
+    validateSttEndpointUrl(rawBaseUrl);
+    if (rawStt.api_key !== undefined && typeof rawStt.api_key !== "string") {
+      throw new Error(`[EMA Config Panic] senses.stt.api_key must be a string in ${sourcePath}`);
+    }
+    if (rawStt.api_key_file !== undefined && typeof rawStt.api_key_file !== "string") {
+      throw new Error(`[EMA Config Panic] senses.stt.api_key_file must be a string in ${sourcePath}`);
+    }
+    if (rawStt.model !== undefined && typeof rawStt.model !== "string") {
+      throw new Error(`[EMA Config Panic] senses.stt.model must be a string in ${sourcePath}`);
+    }
+    if (rawStt.language !== undefined && typeof rawStt.language !== "string") {
+      throw new Error(`[EMA Config Panic] senses.stt.language must be a string in ${sourcePath}`);
+    }
+    if (
+      rawStt.timeout_ms !== undefined &&
+      (typeof rawStt.timeout_ms !== "number" ||
+        !Number.isInteger(rawStt.timeout_ms) ||
+        rawStt.timeout_ms < 2000 ||
+        rawStt.timeout_ms > 60_000)
+    ) {
+      throw new Error(
+        `[EMA Config Panic] Invalid senses.stt.timeout_ms in ${sourcePath} (expected integer 2000..60000)`,
+      );
+    }
+    if (
+      rawStt.max_duration_sec !== undefined &&
+      (typeof rawStt.max_duration_sec !== "number" ||
+        !Number.isInteger(rawStt.max_duration_sec) ||
+        rawStt.max_duration_sec < 5 ||
+        rawStt.max_duration_sec > 120)
+    ) {
+      throw new Error(
+        `[EMA Config Panic] Invalid senses.stt.max_duration_sec in ${sourcePath} (expected integer 5..120)`,
+      );
+    }
+    stt = {
+      provider: "openai-compatible",
+      apiKey:
+        typeof rawStt.api_key === "string" && rawStt.api_key.trim()
+          ? rawStt.api_key.trim()
+          : undefined,
+      apiKeyFile:
+        typeof rawStt.api_key_file === "string" && rawStt.api_key_file.trim()
+          ? resolveConfigRelativePath(rawStt.api_key_file, sourcePath)
+          : undefined,
+      baseUrl: rawBaseUrl.trim(),
+      model:
+        typeof rawStt.model === "string" && rawStt.model.trim()
+          ? rawStt.model.trim()
+          : DEFAULT_STT_MODEL,
+      ...(typeof rawStt.language === "string" && rawStt.language.trim()
+        ? { language: rawStt.language.trim() }
+        : {}),
+      ...(typeof rawStt.timeout_ms === "number" ? { timeoutMs: rawStt.timeout_ms } : {}),
+      ...(typeof rawStt.max_duration_sec === "number"
+        ? { maxDurationSec: rawStt.max_duration_sec }
+        : {}),
+    };
+  }
+
+  return tts || stt ? { ...(tts ? { tts } : {}), ...(stt ? { stt } : {}) } : undefined;
 }
 
 function parseActivitiesConfig(
@@ -705,6 +803,15 @@ function parseActivitiesConfig(
       `activities.personas.${personaId}.channel_id`,
       sourcePath,
     );
+    if (
+      world === "qqbot" &&
+      !channelId.startsWith("qqbot:c2c:") &&
+      !channelId.startsWith("qqbot:group:")
+    ) {
+      throw new Error(
+        `[EMA Config Panic] activities.personas.${personaId}.channel_id for world='qqbot' must start with 'qqbot:c2c:' or 'qqbot:group:' (got '${channelId}') in ${sourcePath}`,
+      );
+    }
     if (entry.scope !== undefined && typeof entry.scope !== "string") {
       throw new Error(
         `[EMA Config Panic] activities.personas.${personaId}.scope must be a string in ${sourcePath}`,
@@ -1033,6 +1140,18 @@ export function loadEmaGlobalConfig(
   }
 
   const rawText = fs.readFileSync(resolvedPath, "utf8");
+  return loadEmaGlobalConfigFromText(rawText, resolvedPath);
+}
+
+/**
+ * Parses and validates global EMA configuration from an already-read TOML snapshot
+ * so callers can hash and parse the exact same bytes without TOCTOU races.
+ */
+export function loadEmaGlobalConfigFromText(
+  rawText: string,
+  configPath: string = DEFAULT_GLOBAL_CONFIG_PATH,
+): EmaGlobalConfig {
+  const resolvedPath = path.resolve(configPath);
   const parsed = parseToml(rawText) as Record<string, any>;
 
   const appDataDir = requireNonEmptyString(parsed.app_data_dir, "app_data_dir", resolvedPath);

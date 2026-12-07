@@ -1,5 +1,5 @@
 {
- "hash": "9ea127f08fba641326b4805ecca10113b3ba5e51dbde26e7a8a9c5f6cbcc7128",
+ "hash": "744577b92246451c327a69de921ff716dcf93ceb3f3754b31c721ea2d88b81a0",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -468,6 +468,8 @@
    "size?": "number",
    "width?": "number",
    "height?": "number",
+   "durationMs?": "number",
+   "transcript?": "string",
    "localPath?": "string",
    "fileDataBase64?": "string",
    "sha256?": "string",
@@ -556,7 +558,20 @@
   "@prism-shadow/EverMemoryArchive#EmaSensesConfig": {
    "tts?": {
     "$ref": "@prism-shadow/EverMemoryArchive#EmaTtsConfig"
+   },
+   "stt?": {
+    "$ref": "@prism-shadow/EverMemoryArchive#EmaSttConfig"
    }
+  },
+  "@prism-shadow/EverMemoryArchive#EmaSttConfig": {
+   "provider": "'openai-compatible'",
+   "apiKey?": "string",
+   "apiKeyFile?": "string",
+   "baseUrl": "string",
+   "model": "string",
+   "language?": "string",
+   "timeoutMs?": "number",
+   "maxDurationSec?": "number"
   },
   "@prism-shadow/EverMemoryArchive#EmaTtsConfig": {
    "provider": "'minimax'",
@@ -640,7 +655,11 @@
    "observerWsUrl?": "string",
    "observerGroups?": {
     "$ref": "typescript#Array<string>"
-   }
+   },
+   "observerGroupMap?": {
+    "$ref": "typescript#Record<string,string>"
+   },
+   "observerContextMessages?": "number"
   },
   "@prism-shadow/EverMemoryArchive#EmaWorldWebConfig": {
    "dbPath": "string",

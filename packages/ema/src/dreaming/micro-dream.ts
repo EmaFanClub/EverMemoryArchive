@@ -950,6 +950,16 @@ export class EmaMicroDreamEngine {
       routeSessionId: string;
       tracePathOverride?: string;
       forceSyncAgentsMd?: boolean;
+      /**
+       * Optional explicit scope route used ONLY for non-XML single-scope sessions (e.g. CLI/Studio/MCP
+       * where turns carry no `<world>:<channel>` tags). Ignored whenever trace turns contain explicit
+       * `<world>:<channel>` routes so mixed-channel sessions never leak across scopes.
+       */
+      fallbackScopeRoute?: {
+        world: string;
+        channelId: string;
+        scope?: string;
+      };
     },
   ): Promise<MicroDreamD0Result> {
     const { routeSessionId, tracePathOverride } = options;
@@ -1010,19 +1020,54 @@ export class EmaMicroDreamEngine {
 
     // 2. Fork at the exact snapshot forkPosition so fork prefix matches the archived batch.
     // Strict scope hygiene: ONLY enable Open-Loop extraction when ALL new turns belong to a single
-    // explicit `<world>:<channel>` scope (never on mixed DM+group batches or generic "direct").
+    // explicit `<world>:<channel>` scope, OR when the ENTIRE session history (`snapshot.turns`)
+    // contains zero explicit `<world>:<channel>` tags and the caller binds a consistent `fallbackScopeRoute`.
+    const allSessionExplicitChannels = [
+      ...new Set(snapshot.turns.map((t) => t.channel).filter((c) => Boolean(c && c.includes(":")))),
+    ];
+    const entireSessionDirectOnly = allSessionExplicitChannels.length === 0;
+    const rawFallback = options.fallbackScopeRoute;
+    const fbWorld = typeof rawFallback?.world === "string" ? rawFallback.world.trim() : "";
+    const fbChannel = typeof rawFallback?.channelId === "string" ? rawFallback.channelId.trim() : "";
+    const fbScope =
+      typeof rawFallback?.scope === "string" && rawFallback.scope.trim()
+        ? rawFallback.scope.trim()
+        : fbChannel;
+    const fbSafe =
+      Boolean(fbWorld && fbChannel && fbScope) &&
+      !/[\s\x00-\x1f]/.test(fbWorld) &&
+      !/[\s\x00-\x1f]/.test(fbChannel) &&
+      !/[\s\x00-\x1f]/.test(fbScope) &&
+      (!fbChannel.includes(":") || fbChannel.startsWith(`${fbWorld}:`));
+    const validFallback =
+      entireSessionDirectOnly && fbSafe
+        ? { world: fbWorld, channelId: fbChannel, scope: fbScope }
+        : null;
+
     const singleExplicitScope =
       Boolean(this.onOpenLoopsExtracted) &&
-      channels.length === 1 &&
-      channels[0].includes(":");
-    const primaryChannel = singleExplicitScope ? channels[0] : "";
-    const primaryWorld = singleExplicitScope ? primaryChannel.split(":")[0] : "";
+      ((channels.length === 1 && channels[0].includes(":")) || Boolean(validFallback));
+    const primaryChannel = singleExplicitScope
+      ? validFallback
+        ? validFallback.channelId
+        : channels[0]
+      : "";
+    const primaryWorld = singleExplicitScope
+      ? validFallback
+        ? validFallback.world
+        : primaryChannel.split(":")[0]
+      : "";
+    const primaryScope = singleExplicitScope
+      ? validFallback
+        ? validFallback.scope
+        : primaryChannel
+      : "";
     const existingOpenLoops =
       singleExplicitScope && this.getOpenLoopsForScope
         ? this.getOpenLoopsForScope({
             world: primaryWorld,
             channelId: primaryChannel,
-            scope: primaryChannel,
+            scope: primaryScope,
           })
         : [];
     const existingLoopsHint =
@@ -1169,8 +1214,8 @@ export class EmaMicroDreamEngine {
       const parsedEventMs = Date.parse(lastTurn.timestamp);
       const eventTimestampMs = Number.isFinite(parsedEventMs) ? parsedEventMs : Date.now();
       this.onOpenLoopsExtracted({
-        batchKey: `${archiveRef}|${primaryChannel}`,
-        scope: primaryChannel,
+        batchKey: `${archiveRef}|${primaryWorld}|${primaryChannel}|${primaryScope}`,
+        scope: primaryScope,
         world: primaryWorld,
         channelId: primaryChannel,
         sourceRef: archiveRef,

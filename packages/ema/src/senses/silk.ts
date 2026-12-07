@@ -114,3 +114,54 @@ export async function decodeSilkToPcm(
     durationMs: decoded.duration,
   };
 }
+
+/**
+ * Wraps raw 16-bit signed little-endian mono PCM bytes in a standard 44-byte RIFF/WAVE header.
+ */
+export function encodePcmToWav(
+  pcm: Uint8Array,
+  sampleRate: number = DEFAULT_SILK_SAMPLE_RATE,
+): Buffer {
+  if (!(pcm instanceof Uint8Array) || pcm.byteLength === 0 || pcm.byteLength % 2 !== 0) {
+    throw new Error("[EMA SILK] PCM buffer must be non-empty 16-bit LE samples.");
+  }
+  if (!Number.isInteger(sampleRate) || !SUPPORTED_SILK_SAMPLE_RATES.has(sampleRate)) {
+    throw new Error("[EMA SILK] Unsupported WAV sampleRate.");
+  }
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+  const blockAlign = numChannels * (bitsPerSample / 8);
+  const dataSize = pcm.byteLength;
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0, "ascii");
+  header.writeUInt32LE(36 + dataSize, 4);
+  header.write("WAVE", 8, "ascii");
+  header.write("fmt ", 12, "ascii");
+  header.writeUInt32LE(16, 16); // PCM subchunk size
+  header.writeUInt16LE(1, 20); // PCM audio format
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write("data", 36, "ascii");
+  header.writeUInt32LE(dataSize, 40);
+  return Buffer.concat([header, Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength)]);
+}
+
+/**
+ * Decodes a Tencent SILK v3 stream directly into a playable RIFF/WAVE buffer (pure WASM, zero ffmpeg).
+ */
+export async function decodeSilkToWav(
+  silk: Uint8Array,
+  sampleRate: number = DEFAULT_SILK_SAMPLE_RATE,
+): Promise<{ wav: Buffer; durationMs: number; sampleRate: number }> {
+  const decoded = await decodeSilkToPcm(silk, sampleRate);
+  const wav = encodePcmToWav(decoded.data, sampleRate);
+  return {
+    wav,
+    durationMs: decoded.durationMs,
+    sampleRate,
+  };
+}

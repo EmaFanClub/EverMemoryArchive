@@ -58,6 +58,10 @@ export interface EmaAttachment {
   readonly size?: number;
   readonly width?: number;
   readonly height?: number;
+  /** Audio/video duration in milliseconds (when decoded/known). */
+  readonly durationMs?: number;
+  /** Optional untrusted speech-to-text transcript for inbound audio/voice attachments. */
+  readonly transcript?: string;
   /** Local scratchpad path for the original media file (when materialized on disk). */
   readonly localPath?: string;
   /** Optional raw Base64 payload for direct upload (e.g. QQ Bot `file_data`, <= 5 MiB). */
