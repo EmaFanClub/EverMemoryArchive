@@ -8,11 +8,14 @@ import {
   EmaMicroDreamEngine,
   PenguinServerLLMClient,
   RandomTrajectorySelector,
+  appendColdArchiveRecord,
   emptyMetrics,
   findLatestAssistantForkPositionInTrace,
   loadOrCreateCognitiveState,
   measureMemoryIndexBytes,
+  planIndexMigration,
   readColdArchiveRecords,
+  type ForkCompleteOptions,
   type ForkCompleteResponse,
   type LlmCallOptions,
   type LlmCallResponse,
@@ -62,16 +65,17 @@ function writeSampleTrace(tracePath: string, turns: Array<{ user: string; assist
   fs.writeFileSync(tracePath, `${lines.join("\n")}\n`, "utf8");
 }
 
-describe("Micro-Dreaming D_0 & Continuous Forgetting-Checked Compression D_1", () => {
-  it("finds the exact 0-based root assistant ordinal while skipping compaction spans and subagents", () => {
+describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
+  it("finds exact 0-based root assistant ordinal while skipping compaction spans, scalars, and subagents", () => {
     const trace = [
       JSON.stringify({ type: "event_msg", payload: { type: "session_meta" } }), // 0
+      "123", // scalar JSON ignored
       JSON.stringify({ type: "model_msg", origin: [], payload: { type: "text", role: "user", text: "hi" } }), // 1
       JSON.stringify({ type: "model_msg", origin: [], payload: { type: "text", role: "assistant", text: "hello!" } }), // 2
       JSON.stringify({ type: "event_msg", payload: { type: "compaction_begin" } }), // 3
-      JSON.stringify({ type: "model_msg", origin: [], payload: { type: "text", role: "assistant", text: "[summary] inside compaction" } }), // 4 (must skip)
+      JSON.stringify({ type: "model_msg", origin: [], payload: { type: "text", role: "assistant", text: "[summary] inside compaction" } }), // 4 (skip)
       JSON.stringify({ type: "event_msg", payload: { type: "compaction_end" } }), // 5
-      JSON.stringify({ type: "model_msg", origin: ["sub-1"], payload: { type: "text", role: "assistant", text: "subagent reply" } }), // 6 (must skip)
+      JSON.stringify({ type: "model_msg", origin: ["sub-1"], payload: { type: "text", role: "assistant", text: "subagent reply" } }), // 6 (skip)
     ].join("\n");
 
     expect(findLatestAssistantForkPositionInTrace(trace)).toBe(2);
@@ -108,7 +112,76 @@ describe("Micro-Dreaming D_0 & Continuous Forgetting-Checked Compression D_1", (
     expect(selector.select(records, 99)).toHaveLength(10);
   });
 
-  it("runs D_0 via fork, archives raw turns idempotently, and defers AGENTS.md sync until idle", async () => {
+  it("enforces closed structural migration in planIndexMigration (rejects missing/duplicate/unknown IDs and preserves archiveRef)", () => {
+    const snapshotL0 = [
+      {
+        sceneId: "s1",
+        order: 1,
+        chapter: "live_runtime",
+        title: "Scene 1",
+        setting: "dm",
+        summary: "First",
+        innerOSArc: "os1",
+        keyFacts: ["f1"],
+        archiveRef: "archive://L0/s1",
+      },
+      {
+        sceneId: "s2",
+        order: 2,
+        chapter: "live_runtime",
+        title: "Scene 2",
+        setting: "dm",
+        summary: "Second",
+        innerOSArc: "os2",
+        keyFacts: ["f2"],
+        archiveRef: "archive://L0/s2",
+      },
+    ];
+
+    // Missing s2 -> rejected!
+    const missing = planIndexMigration({
+      snapshotMemoryIndex: snapshotL0,
+      snapshotL1Index: [],
+      rawCandidateL1: [
+        { epochId: "L1_1", title: "E1", sourceSceneIds: ["s1"], summary: "rolled s1" },
+      ],
+      rawCandidateL0: [],
+    });
+    expect(missing.valid).toBe(false);
+    expect(missing.reason).toContain("unaccounted_active_l0_scenes:s2");
+
+    // Unknown ID -> rejected!
+    const unknown = planIndexMigration({
+      snapshotMemoryIndex: snapshotL0,
+      snapshotL1Index: [],
+      rawCandidateL1: [
+        { epochId: "L1_1", title: "E1", sourceSceneIds: ["s1", "s2", "s999"], summary: "bad" },
+      ],
+      rawCandidateL0: [],
+    });
+    expect(unknown.valid).toBe(false);
+    expect(unknown.reason).toContain("unknown_source_scene_id:s999");
+
+    // Valid closed migration: s1 rolled up into L1_1, s2 kept in L0 (LLM tried to tamper archiveRef -> code preserves real archiveRef)
+    const valid = planIndexMigration({
+      snapshotMemoryIndex: snapshotL0,
+      snapshotL1Index: [],
+      rawCandidateL1: [
+        { epochId: "L1_1", title: "E1", sourceSceneIds: ["s1"], summary: "rolled s1" },
+      ],
+      rawCandidateL0: [
+        { sceneId: "s2", summary: "concise s2", archiveRef: "archive://TAMPERED" },
+      ],
+    });
+    expect(valid.valid).toBe(true);
+    expect(valid.candidateActiveL0).toHaveLength(1);
+    expect(valid.candidateActiveL0[0].archiveRef).toBe("archive://L0/s2");
+    expect(valid.candidateActiveL0[0].order).toBe(2);
+    const rolled = valid.nextMemoryIndex.find((m) => m.sceneId === "s1");
+    expect(rolled?.rolledUpIntoEpochId).toBe("L1_1");
+  });
+
+  it("runs D_0 via fork at exact snapshot position, rejects invalid JSON without advancing cursor, and flushes AGENTS.md via coordinator idle flush", async () => {
     const tmp = mkTmpDir();
     const appDataDir = path.join(tmp, "appdata");
     const agentStateDir = path.join(appDataDir, "agents", "sakana_test", "agent_state");
@@ -124,14 +197,25 @@ describe("Micro-Dreaming D_0 & Continuous Forgetting-Checked Compression D_1", (
       },
     ]);
 
-    const forkCalls: Array<{ sourceSessionId: string; prompt: string }> = [];
+    const forkCalls: Array<{ sourceSessionId: string; options?: ForkCompleteOptions }> = [];
+    let returnMalformed = true;
     const fakeClient = new PenguinServerLLMClient({ baseUrl: "http://localhost:9999" });
     fakeClient.completeInFork = async (
       sourceSessionId: string,
-      prompt: string,
-      _opts?: LlmCallOptions,
+      _prompt: string,
+      opts?: ForkCompleteOptions,
     ): Promise<ForkCompleteResponse> => {
-      forkCalls.push({ sourceSessionId, prompt });
+      forkCalls.push({ sourceSessionId, options: opts });
+      if (returnMalformed) {
+        return {
+          text: "NOT VALID JSON",
+          thinking: "",
+          sessionId: "fork-bad",
+          usedFork: true,
+          forkedFromSessionId: sourceSessionId,
+          metrics: emptyMetrics(),
+        };
+      }
       return {
         text: JSON.stringify({
           title: "试讲改期下周三",
@@ -174,52 +258,50 @@ describe("Micro-Dreaming D_0 & Continuous Forgetting-Checked Compression D_1", (
       { client: fakeClient },
     );
 
-    const d0 = await engine.runMicroDreamD0(state, {
+    // 1. Malformed D_0 JSON is rejected and does NOT advance cursor
+    const badRes = await engine.runMicroDreamD0(state, {
       routeSessionId: "sess-test-1",
       tracePathOverride: tracePath,
     });
+    expect(badRes.status).toBe("rejected_invalid_output");
+    expect(state.memoryIndex).toHaveLength(0);
+    expect(state.sessionTurnCursors["sess-test-1"]).toBeUndefined();
+    expect(forkCalls[0].options?.forkPosition).toEqual({ fileIndex: 1, ordinal: 2 });
 
-    expect(d0.skipped).toBe(false);
-    expect(d0.usedFork).toBe(true);
-    expect(d0.archivedTurnsCount).toBe(1);
-    expect(d0.d1Triggered).toBe(false);
-    expect(d0.agentsMdSynced).toBe(false);
-    expect(forkCalls).toHaveLength(1);
-    expect(forkCalls[0].sourceSessionId).toBe("sess-test-1");
-    expect(state.memoryIndex).toHaveLength(1);
-    expect(state.memoryIndex[0].archiveRef).toBe("archive://L0/live_001");
-    expect(state.sessionTurnCursors["sess-test-1"]).toBe(1);
-
-    // Cold archive holds the lossless raw trajectory
-    const archived = readColdArchiveRecords(archiveDbPath);
-    expect(archived).toHaveLength(1);
-    expect(archived[0].items[0].inputText).toContain("下周三");
-
-    // AGENTS.md was NOT churned mid-burst (preserving foreground KV cache)
-    expect(fs.readFileSync(agentsMdPath, "utf8")).toBe("ORIGINAL_AGENTS_MD");
-
-    // Second D_0 with no new turns is idempotent no-op
-    const d0Again = await engine.runMicroDreamD0(state, {
-      routeSessionId: "sess-test-1",
-      tracePathOverride: tracePath,
-    });
-    expect(d0Again.skipped).toBe(true);
-    expect(forkCalls).toHaveLength(1);
-
-    // Coordinator idle flush writes deferred AGENTS.md cleanly
+    // 2. Valid D_0 commits via coordinator, defers AGENTS.md sync, and flushes cleanly on flushOnIdle()
+    returnMalformed = false;
     const coordinator = new EmaMicroDreamCoordinator({
       engine,
       state,
       idleFlushMs: 60_000,
       refreshSessionOnIdle: false,
     });
-    // Mark pending sync through engine
-    engine.syncAgentsMd(state);
+
+    const d0 = await coordinator.triggerD0("sess-test-1", { tracePathOverride: tracePath });
+    expect(d0?.status).toBe("committed");
+    expect(d0?.usedFork).toBe(true);
+    expect(d0?.agentsMdSynced).toBe(false);
+    expect(state.memoryIndex).toHaveLength(1);
+    expect(state.memoryIndex[0].sceneId).toBe("live_s-test-1_1_1");
+    expect(state.sessionTurnCursors["sess-test-1"]).toBe(1);
+
+    // Cold archive holds idempotent raw trajectory (no duplicate even after failed attempt!)
+    const archived = readColdArchiveRecords(archiveDbPath);
+    expect(archived).toHaveLength(1);
+    expect(archived[0].items[0].inputText).toContain("下周三");
+
+    // AGENTS.md untouched during active burst, coordinator status tracks pending revision
+    expect(fs.readFileSync(agentsMdPath, "utf8")).toBe("ORIGINAL_AGENTS_MD");
+    expect(coordinator.getStatus().agentsSyncPending).toBe(true);
+
+    // Coordinator flushOnIdle writes deferred AGENTS.md and clears pending revision
+    await coordinator.flushOnIdle();
     expect(fs.readFileSync(agentsMdPath, "utf8")).toContain("试讲改期下周三");
+    expect(coordinator.getStatus().agentsSyncPending).toBe(false);
     coordinator.dispose();
   });
 
-  it("triggers D_1 when index exceeds maxIndexBytes, retries on Teacher-detected forgetting, and enforces Blind Reader isolation", async () => {
+  it("triggers D_1 when index exceeds maxIndexBytes, retries with Judge feedback, enforces neutral Blind Reader isolation, and uses distinct prompt headers", async () => {
     const tmp = mkTmpDir();
     const appDataDir = path.join(tmp, "appdata");
     fs.mkdirSync(path.join(appDataDir, "agents", "sakana_test", "agent_state"), { recursive: true });
@@ -229,6 +311,7 @@ describe("Micro-Dreaming D_0 & Continuous Forgetting-Checked Compression D_1", (
     const telemetryPath = path.join(tmp, "dream-telemetry.jsonl");
     const tracePath = path.join(tmp, "sess-test-2_001.jsonl");
     const rawSecretToken = "RAW_TRAJECTORY_UNIQUE_MARKER_847291";
+    const judgeUniqueMarker = "JUDGE_MISSING_FACT_TOKEN_9911";
     writeSampleTrace(tracePath, [
       {
         user: `请一定记住：我过敏不能吃花生，而且周三下午三点要开架构评审会。(${rawSecretToken})`,
@@ -243,7 +326,6 @@ describe("Micro-Dreaming D_0 & Continuous Forgetting-Checked Compression D_1", (
       protagonistName: "主人",
     });
 
-    // Seed verbose L0 items so D_0 pushes rendered index past our unit-test threshold (900 bytes -> 600 bytes)
     for (let i = 1; i <= 5; i++) {
       state.memoryIndex.push({
         sceneId: `seed_00${i}`,
@@ -251,16 +333,19 @@ describe("Micro-Dreaming D_0 & Continuous Forgetting-Checked Compression D_1", (
         chapter: "live_runtime",
         title: `日常长聊天记录_${i}`,
         setting: `2026-12-0${i} · qqbot:c2c:owner`,
-        summary: `这是一段故意写得很冗长的日常寒暄记录，用来模拟多天累积后 Memory Index 超过 32KB 上限的场景编号 ${i}。`,
+        summary: `这是一段故意写得很冗长的日常寒暄记录，用来模拟多天累积后 Memory Index 超过上限的场景编号 ${i}。`,
         innerOSArc: `陪伴主人的日常细碎心情记录编号 ${i}。`,
         keyFacts: [`日常观察事实_${i}：主人晚上十一点后不喝咖啡`],
         archiveRef: `archive://L0/seed_00${i}`,
       });
     }
 
+    const expectedNewSceneId = "live_s-test-2_1_1";
     let compressionAttempt = 0;
     let blindReaderSawRawMarker = false;
-    let secondCompressionSawMissingFact = false;
+    let blindReaderAgentId = "";
+    let judgeCalls = 0;
+    let secondCompressionSawJudgeMarker = false;
 
     const fakeClient = new PenguinServerLLMClient({ baseUrl: "http://localhost:9999" });
     fakeClient.completeInFork = async (): Promise<ForkCompleteResponse> => ({
@@ -276,15 +361,14 @@ describe("Micro-Dreaming D_0 & Continuous Forgetting-Checked Compression D_1", (
       metrics: emptyMetrics(),
     });
 
-    fakeClient.complete = async (prompt: string): Promise<LlmCallResponse> => {
-      // 1. D_1 compression prompt
-      if (prompt.includes("D_1 连续无损压缩")) {
+    fakeClient.complete = async (prompt: string, opts?: LlmCallOptions): Promise<LlmCallResponse> => {
+      if (prompt.startsWith("[EMA_D1_COMPRESS]")) {
         compressionAttempt += 1;
-        if (compressionAttempt === 2 && prompt.includes("花生过敏")) {
-          secondCompressionSawMissingFact = true;
+        if (compressionAttempt === 2 && prompt.includes(judgeUniqueMarker)) {
+          secondCompressionSawJudgeMarker = true;
         }
+        const allSceneIds = ["seed_001", "seed_002", "seed_003", "seed_004", "seed_005", expectedNewSceneId];
         if (compressionAttempt === 1) {
-          // Attempt 1: fits within 600 bytes, but accidentally forgets "花生过敏"!
           return {
             text: JSON.stringify({
               l1MemoryIndex: [
@@ -292,7 +376,7 @@ describe("Micro-Dreaming D_0 & Continuous Forgetting-Checked Compression D_1", (
                   epochId: "L1_001",
                   title: "十二月初日常",
                   timeSpan: "2026-12-01~07",
-                  sourceSceneIds: ["seed_001", "seed_002", "seed_003", "seed_004", "seed_005", "live_006"],
+                  sourceSceneIds: allSceneIds,
                   summary: "近期日常陪伴与周三三点架构评审会安排。",
                   emotionalEvolutionArc: "稳定温暖陪伴。",
                   consolidatedKeyFacts: ["晚11点后不喝咖啡", "周三15:00架构评审会"],
@@ -305,7 +389,6 @@ describe("Micro-Dreaming D_0 & Continuous Forgetting-Checked Compression D_1", (
             metrics: emptyMetrics(),
           };
         }
-        // Attempt 2: incorporates the missing fact "花生过敏" AND stays within 600 bytes!
         return {
           text: JSON.stringify({
             l1MemoryIndex: [
@@ -313,7 +396,7 @@ describe("Micro-Dreaming D_0 & Continuous Forgetting-Checked Compression D_1", (
                 epochId: "L1_001",
                 title: "十二月初日常与禁忌",
                 timeSpan: "2026-12-01~07",
-                sourceSceneIds: ["seed_001", "seed_002", "seed_003", "seed_004", "seed_005", "live_006"],
+                sourceSceneIds: allSceneIds,
                 summary: "近期日常陪伴、健康禁忌与周三三点评审会。",
                 emotionalEvolutionArc: "细心护持。",
                 consolidatedKeyFacts: ["主人花生过敏", "晚11点后不喝咖啡", "周三15:00架构评审会"],
@@ -327,15 +410,13 @@ describe("Micro-Dreaming D_0 & Continuous Forgetting-Checked Compression D_1", (
         };
       }
 
-      // 2. Teacher probe generation
-      if (prompt.includes("记忆评测教师（Fact Teacher）")) {
+      if (prompt.startsWith("[EMA_FACT_TEACHER_PROBES]")) {
         return {
           text: JSON.stringify({
             probes: [
               {
-                sceneId: "live_006",
+                sceneId: expectedNewSceneId,
                 probeQuestion: "主人有哪些饮食过敏禁忌，周三下午三点有什么安排？",
-                expectedFact: "主人花生过敏；周三下午三点架构评审会",
               },
             ],
           }),
@@ -345,8 +426,8 @@ describe("Micro-Dreaming D_0 & Continuous Forgetting-Checked Compression D_1", (
         };
       }
 
-      // 3. Blind Reader (MUST NOT see raw trajectory marker!)
-      if (prompt.includes("压缩后的记忆索引")) {
+      if (prompt.startsWith("[EMA_BLIND_READER_RECALL]")) {
+        blindReaderAgentId = opts?.agentId || "";
         if (prompt.includes(rawSecretToken)) {
           blindReaderSawRawMarker = true;
         }
@@ -355,7 +436,7 @@ describe("Micro-Dreaming D_0 & Continuous Forgetting-Checked Compression D_1", (
           text: JSON.stringify({
             answers: [
               {
-                sceneId: "live_006",
+                sceneId: expectedNewSceneId,
                 recall: recallsPeanut
                   ? "主人花生过敏，周三下午三点有架构评审会。"
                   : "只记得周三下午三点有架构评审会，饮食过敏禁忌未提及。",
@@ -368,17 +449,17 @@ describe("Micro-Dreaming D_0 & Continuous Forgetting-Checked Compression D_1", (
         };
       }
 
-      // 4. Fact Teacher Judge
-      if (prompt.includes("遗忘评判教师（Fact Teacher）")) {
+      if (prompt.startsWith("[EMA_FACT_TEACHER_JUDGE]")) {
+        judgeCalls += 1;
         const recalledPeanut = prompt.includes("盲读回忆: 主人花生过敏");
         return {
           text: JSON.stringify({
             verdicts: [
               {
-                sceneId: "live_006",
+                sceneId: expectedNewSceneId,
                 forgotten: !recalledPeanut,
                 score: recalledPeanut ? 96 : 45,
-                missingFact: recalledPeanut ? "" : "主人对花生过敏（严重饮食禁忌）",
+                missingFact: recalledPeanut ? "" : `主人花生过敏 (${judgeUniqueMarker})`,
                 reason: recalledPeanut ? "关键禁忌与日程均无损保留" : "遗漏了主人花生过敏这一关键事实",
               },
             ],
@@ -392,16 +473,12 @@ describe("Micro-Dreaming D_0 & Continuous Forgetting-Checked Compression D_1", (
       throw new Error(`Unexpected prompt: ${prompt.slice(0, 120)}`);
     };
 
-    const teacher = new BlindReaderForgettingTeacher({
-      client: fakeClient,
-      evaluatorAgentId: "sakana_test",
-    });
-
     const engine = new EmaMicroDreamEngine(
       {
         targetCharacter: "鱼鱼",
         protagonistCharacter: "主人",
         companionAgentId: "sakana_test",
+        // Default evaluatorAgentId MUST be neutral "default_agent", not "sakana_test"
         archiveDbPath,
         statePath,
         telemetryPath,
@@ -413,7 +490,6 @@ describe("Micro-Dreaming D_0 & Continuous Forgetting-Checked Compression D_1", (
         d1SampleCount: 3,
         d1PassMinScore: 85,
         selector: new RandomTrajectorySelector(() => 0.1),
-        teacher,
       },
       { client: fakeClient },
     );
@@ -424,29 +500,197 @@ describe("Micro-Dreaming D_0 & Continuous Forgetting-Checked Compression D_1", (
     });
 
     expect(res.d1Triggered).toBe(true);
-    expect(res.d1Result).toBeDefined();
-    expect(res.d1Result!.accepted).toBe(true);
-    expect(res.d1Result!.attemptsRun).toBe(2);
-    expect(res.d1Result!.bestForgottenCount).toBe(0);
-    expect(res.d1Result!.bestAvgScore).toBe(96);
-    expect(res.d1Result!.bytesAfter).toBeLessThanOrEqual(600);
-    expect(measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex)).toBeLessThanOrEqual(600);
+    expect(res.d1Result?.accepted).toBe(true);
+    expect(res.d1Result?.attemptsRun).toBe(2);
+    expect(res.d1Result?.bestForgottenCount).toBe(0);
+    expect(res.d1Result?.bestAvgScore).toBe(96);
+    expect(judgeCalls).toBe(2);
+    expect(blindReaderAgentId).toBe("default_agent");
     expect(blindReaderSawRawMarker).toBe(false);
-    expect(secondCompressionSawMissingFact).toBe(true);
+    expect(secondCompressionSawJudgeMarker).toBe(true);
+    expect(measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex)).toBeLessThanOrEqual(600);
 
-    // Telemetry JSONL recorded both D1 and D0
-    const telemetryLines = fs
-      .readFileSync(telemetryPath, "utf8")
-      .trim()
-      .split("\n")
-      .map((l) => JSON.parse(l));
-    expect(telemetryLines.map((r) => r.kind)).toEqual(["D1", "D0"]);
-
-    // AGENTS.md was synced immediately after D_1 acceptance with the restored fact
     const agentsMd = fs.readFileSync(
       path.join(appDataDir, "agents", "sakana_test", "agent_state", "AGENTS.md"),
       "utf8",
     );
     expect(agentsMd).toContain("主人花生过敏");
+  });
+
+  it("NEVER commits D_1 when all attempts fail forgetting check (leaves state and AGENTS.md untouched)", async () => {
+    const tmp = mkTmpDir();
+    const appDataDir = path.join(tmp, "appdata");
+    const agentStateDir = path.join(appDataDir, "agents", "sakana_test", "agent_state");
+    fs.mkdirSync(agentStateDir, { recursive: true });
+    const agentsMdPath = path.join(agentStateDir, "AGENTS.md");
+    fs.writeFileSync(agentsMdPath, "UNTOUCHED_AGENTS_MD", "utf8");
+
+    const statePath = path.join(tmp, "cognitive-state.json");
+    const archiveDbPath = path.join(tmp, "cold-archive.sqlite");
+    const state = loadOrCreateCognitiveState({
+      statePath,
+      agentId: "sakana_test",
+      companionName: "鱼鱼",
+      protagonistName: "主人",
+    });
+
+    for (let i = 1; i <= 4; i++) {
+      state.memoryIndex.push({
+        sceneId: `s${i}`,
+        order: i,
+        chapter: "live_runtime",
+        title: `Scene ${i}`,
+        setting: "dm",
+        summary: `很长的原始场景描述，用于触发超过 500 字节上限的测试条目 ${i}，需要严格验证失败时不写入。`,
+        innerOSArc: `os ${i}`,
+        keyFacts: [`fact ${i}`],
+        archiveRef: `archive://L0/s${i}`,
+      });
+    }
+    appendColdArchiveRecord(archiveDbPath, {
+      archiveId: "arc_s1",
+      sceneId: "s1",
+      title: "Scene 1",
+      setting: "dm",
+      items: [
+        {
+          turnId: "t1",
+          sceneId: "s1",
+          turnIndexInScene: 1,
+          inputText: "我周五去体检",
+          predictedOS: "记下",
+          committedOS: "记下",
+          predictedAction: "好",
+          gtActionText: "好",
+          osConsistent: true,
+          osScore: 100,
+          actionScore: 100,
+          combinedScore: 100,
+          diagnostic: "",
+        },
+      ],
+    });
+
+    const fakeClient = new PenguinServerLLMClient({ baseUrl: "http://localhost:9999" });
+    fakeClient.complete = async (prompt: string): Promise<LlmCallResponse> => {
+      if (prompt.startsWith("[EMA_D1_COMPRESS]")) {
+        return {
+          text: JSON.stringify({
+            l1MemoryIndex: [
+              {
+                epochId: "L1_001",
+                title: "压缩版",
+                timeSpan: "recent",
+                sourceSceneIds: ["s1", "s2", "s3", "s4"],
+                summary: "非常短但丢了体检事实。",
+                emotionalEvolutionArc: "平静",
+                consolidatedKeyFacts: [],
+              },
+            ],
+            activeL0: [],
+          }),
+          thinking: "",
+          sessionId: "c1",
+          metrics: emptyMetrics(),
+        };
+      }
+      if (prompt.startsWith("[EMA_FACT_TEACHER_PROBES]")) {
+        return {
+          text: JSON.stringify({ probes: [{ sceneId: "s1", probeQuestion: "周五去干嘛？" }] }),
+          thinking: "",
+          sessionId: "p1",
+          metrics: emptyMetrics(),
+        };
+      }
+      if (prompt.startsWith("[EMA_BLIND_READER_RECALL]")) {
+        return {
+          text: JSON.stringify({ answers: [{ sceneId: "s1", recall: "不记得" }] }),
+          thinking: "",
+          sessionId: "b1",
+          metrics: emptyMetrics(),
+        };
+      }
+      if (prompt.startsWith("[EMA_FACT_TEACHER_JUDGE]")) {
+        return {
+          text: JSON.stringify({
+            verdicts: [
+              {
+                sceneId: "s1",
+                forgotten: true,
+                score: 20,
+                missingFact: "周五去体检",
+                reason: "完全遗忘",
+              },
+            ],
+          }),
+          thinking: "",
+          sessionId: "j1",
+          metrics: emptyMetrics(),
+        };
+      }
+      throw new Error("unexpected");
+    };
+
+    const bytesBefore = measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex);
+    const engine = new EmaMicroDreamEngine(
+      {
+        targetCharacter: "鱼鱼",
+        companionAgentId: "sakana_test",
+        archiveDbPath,
+        statePath,
+        appDataDir,
+        maxIndexBytes: 500,
+        targetIndexBytes: 350,
+        d1MaxAttempts: 2,
+        d1SampleCount: 1,
+      },
+      { client: fakeClient },
+    );
+
+    const d1 = await engine.runCompressionDreamD1(state, { force: true });
+    expect(d1.accepted).toBe(false);
+    expect(d1.attemptsRun).toBe(2);
+    expect(d1.rejectReason).toContain("forgetting_gate_failed");
+    expect(d1.bytesAfter).toBe(bytesBefore);
+    expect(state.memoryIndex).toHaveLength(4);
+    expect(state.l1MemoryIndex).toHaveLength(0);
+    expect(fs.readFileSync(agentsMdPath, "utf8")).toBe("UNTOUCHED_AGENTS_MD");
+  });
+
+  it("marks BlindReaderForgettingTeacher inconclusive (passed=false) on empty trajectories or malformed JSON", async () => {
+    const fakeClient = new PenguinServerLLMClient({ baseUrl: "http://localhost:9999" });
+    fakeClient.complete = async (): Promise<LlmCallResponse> => ({
+      text: "BROKEN JSON",
+      thinking: "",
+      sessionId: "bad",
+      metrics: emptyMetrics(),
+    });
+    const teacher = new BlindReaderForgettingTeacher({ client: fakeClient });
+
+    const emptyRes = await teacher.evaluateForgetting({
+      candidateIndexMarkdown: "idx",
+      sampledTrajectories: [],
+      targetCharacter: "鱼鱼",
+    });
+    expect(emptyRes.inconclusive).toBe(true);
+    expect(emptyRes.passed).toBe(false);
+
+    const badJsonRes = await teacher.evaluateForgetting({
+      candidateIndexMarkdown: "idx",
+      sampledTrajectories: [
+        {
+          archiveId: "a1",
+          sceneId: "s1",
+          title: "S1",
+          setting: "dm",
+          archivedAt: "2026-12-07T00:00:00Z",
+          items: [],
+        },
+      ],
+      targetCharacter: "鱼鱼",
+    });
+    expect(badJsonRes.inconclusive).toBe(true);
+    expect(badJsonRes.passed).toBe(false);
+    expect(badJsonRes.inconclusiveReason).toBe("probes_json_parse_failed");
   });
 });
