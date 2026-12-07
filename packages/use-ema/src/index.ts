@@ -27,12 +27,15 @@ import {
   EmaSenseRegistry,
   MiniMaxTtsSynthesizer,
   SimpleEmaInputBatcher,
+  createSttTranscriber,
   createWorldHubInstance,
   ensureEmaGlobalConfig,
   loadEmaGlobalConfig,
+  loadEmaGlobalConfigFromText,
   readPersonalMemoSnapshot,
   SqliteWorldStore,
   type EmaInput,
+  type EmaSttTranscriber,
   type EmaTtsSynthesizer,
   type EmaWorld,
   type SharedWorldHub,
@@ -253,10 +256,131 @@ export class UseEmaPlugin {
       deferredAck: true,
     });
 
+    // Senses registry (`UseEmaPlugin.senses`): single-snapshot content-hash hot-reload of
+    // `[senses.tts]` & `[senses.stt]` (including any referenced `api_key_file` contents),
+    // publishing an atomic snapshot so one disabled sense never overwrites a healthy sense,
+    // and failing closed immediately on deleted, unreadable, or malformed configs/key files.
+    const senseRegistry = new EmaSenseRegistry();
+    const MAX_SENSE_CONFIG_BYTES = 256 * 1024;
+    const hashOptionalKeyFile = (filePath?: string): string => {
+      if (!filePath || !filePath.trim()) return "none";
+      let fd: number | null = null;
+      try {
+        const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+        fd = fs.openSync(filePath.trim(), flags);
+        const st = fs.fstatSync(fd);
+        if (!st.isFile() || st.size > 4096) return "invalid";
+        const buf = Buffer.alloc(st.size);
+        const n = fs.readSync(fd, buf, 0, st.size, 0);
+        return crypto.createHash("sha256").update(buf.subarray(0, n)).digest("hex");
+      } catch (err: any) {
+        return err?.code === "ENOENT" ? "missing" : "error";
+      } finally {
+        if (fd !== null) {
+          try {
+            fs.closeSync(fd);
+          } catch {
+            // Ignore close error
+          }
+        }
+      }
+    };
+    let cachedSenseConfigHash = "";
+    let cachedTtsKeyFilePath: string | undefined;
+    let cachedSttKeyFilePath: string | undefined;
+    const refreshSensesFromConfig = (): EmaTtsSynthesizer | null => {
+      let rawBytes: Buffer;
+      let fd: number | null = null;
+      try {
+        fd = fs.openSync(emaConfig.configPath, fs.constants.O_RDONLY);
+        const st = fs.fstatSync(fd);
+        if (!st.isFile() || st.size > MAX_SENSE_CONFIG_BYTES) {
+          cachedSenseConfigHash = "";
+          senseRegistry.setSnapshot({
+            tts: null,
+            ttsState: "invalid",
+            stt: null,
+            sttState: "invalid",
+            configInvalid: true,
+          });
+          return null;
+        }
+        rawBytes = Buffer.alloc(st.size);
+        const n = fs.readSync(fd, rawBytes, 0, st.size, 0);
+        rawBytes = rawBytes.subarray(0, n);
+      } catch (err: any) {
+        cachedSenseConfigHash = "";
+        const stMode = err?.code === "ENOENT" ? "disabled" : "invalid";
+        senseRegistry.setSnapshot({
+          tts: null,
+          ttsState: stMode,
+          stt: null,
+          sttState: stMode,
+          configInvalid: stMode === "invalid",
+        });
+        return null;
+      } finally {
+        if (fd !== null) {
+          try {
+            fs.closeSync(fd);
+          } catch {
+            // Ignore close error
+          }
+        }
+      }
+
+      const fileHash = crypto.createHash("sha256").update(rawBytes).digest("hex");
+      const compositeCheckHash = `${fileHash}|${hashOptionalKeyFile(cachedTtsKeyFilePath)}|${hashOptionalKeyFile(cachedSttKeyFilePath)}`;
+      if (compositeCheckHash === cachedSenseConfigHash) {
+        return senseRegistry.getTts();
+      }
+
+      try {
+        // Parse the EXACT same byte snapshot we just hashed (zero TOCTOU between hash and parse).
+        const latest = loadEmaGlobalConfigFromText(rawBytes.toString("utf8"), emaConfig.configPath);
+        const nextTtsKeyFile = latest.senses?.tts?.apiKeyFile;
+        const nextSttKeyFile = latest.senses?.stt?.apiKeyFile;
+        const nextTts = latest.senses?.tts
+          ? new MiniMaxTtsSynthesizer({ config: latest.senses.tts })
+          : null;
+        const nextStt = latest.senses?.stt ? createSttTranscriber(latest.senses.stt) : null;
+        senseRegistry.setSnapshot({
+          tts: nextTts,
+          ttsState: nextTts ? (nextTts.isConfigured ? "ready" : "disabled") : "disabled",
+          stt: nextStt,
+          sttState: nextStt ? (nextStt.isConfigured ? "ready" : "disabled") : "disabled",
+          configInvalid: false,
+        });
+        cachedTtsKeyFilePath = nextTtsKeyFile;
+        cachedSttKeyFilePath = nextSttKeyFile;
+        cachedSenseConfigHash = `${fileHash}|${hashOptionalKeyFile(nextTtsKeyFile)}|${hashOptionalKeyFile(nextSttKeyFile)}`;
+      } catch {
+        // Fail closed: immediately revoke stale senses on invalid config so removed/corrupt
+        // credentials cannot persist indefinitely.
+        cachedSenseConfigHash = "";
+        cachedTtsKeyFilePath = undefined;
+        cachedSttKeyFilePath = undefined;
+        senseRegistry.setSnapshot({
+          tts: null,
+          ttsState: "invalid",
+          stt: null,
+          sttState: "invalid",
+          configInvalid: true,
+        });
+      }
+      return senseRegistry.getTts();
+    };
+    const getSttTranscriber = (): EmaSttTranscriber | null => {
+      refreshSensesFromConfig();
+      return senseRegistry.getStt();
+    };
+    refreshSensesFromConfig();
+
     // Bounded content-addressed media scratchpad (SHA-256 dedup + 500 MiB / 7d LRU eviction)
-    // for multimodal image/sticker perception without unbounded disk or context growth.
+    // for multimodal image/sticker perception & inbound SILK voice decoding + STT transcription.
     const mediaScratchpad = new EmaMediaScratchpad({
       dir: path.join(emaConfig.world.dataDir, "media-scratchpad"),
+      getAudioTranscriber: getSttTranscriber,
     });
 
     // Per-persona serialized foreground queue, non-blocking D_0/D_1 Micro-Dream & Autonomous Activity schedulers
@@ -586,52 +710,7 @@ export class UseEmaPlugin {
       return { updatedInPlace: false };
     };
 
-    // Senses registry (`UseEmaPlugin.senses`): content-hash hot-reload of `[senses.tts]` that
-    // immediately disables/revokes TTS if config is deleted, removed, unreadable, or malformed,
-    // and only commits the hash after successful parse & swap.
-    const senseRegistry = new EmaSenseRegistry();
-    const MAX_SENSE_CONFIG_BYTES = 256 * 1024;
-    let cachedTtsConfigHash = "";
-    const refreshSensesFromConfig = (): EmaTtsSynthesizer | null => {
-      let rawBytes: Buffer;
-      try {
-        const st = fs.statSync(emaConfig.configPath);
-        if (!st.isFile() || st.size > MAX_SENSE_CONFIG_BYTES) {
-          cachedTtsConfigHash = "";
-          senseRegistry.setTts(null, "invalid");
-          return null;
-        }
-        rawBytes = fs.readFileSync(emaConfig.configPath);
-      } catch (err: any) {
-        cachedTtsConfigHash = "";
-        senseRegistry.setTts(null, err?.code === "ENOENT" ? "disabled" : "invalid");
-        return null;
-      }
-
-      const contentHash = crypto.createHash("sha256").update(rawBytes).digest("hex");
-      if (contentHash === cachedTtsConfigHash) {
-        return senseRegistry.getTts();
-      }
-
-      try {
-        const latest = loadEmaGlobalConfig(emaConfig.configPath);
-        if (latest.senses?.tts) {
-          const nextSynth = new MiniMaxTtsSynthesizer({ config: latest.senses.tts });
-          senseRegistry.setTts(nextSynth, nextSynth.isConfigured ? "ready" : "disabled");
-        } else {
-          senseRegistry.setTts(null, "disabled");
-        }
-        // Only commit hash AFTER parse, validation, and registry swap succeed!
-        cachedTtsConfigHash = contentHash;
-      } catch {
-        // Fail closed: immediately revoke stale synthesizer on invalid config so removed/corrupt
-        // credentials cannot persist indefinitely.
-        cachedTtsConfigHash = "";
-        senseRegistry.setTts(null, "invalid");
-      }
-      return senseRegistry.getTts();
-    };
-    refreshSensesFromConfig();
+    // Senses registry is initialized above alongside mediaScratchpad (hot-reloaded on demand).
 
     const extraWorlds: Array<{ worldId: string; world: EmaWorld }> = [];
     const worldStores: SqliteWorldStore[] = [];
@@ -1019,7 +1098,7 @@ export class UseEmaPlugin {
             },
           );
         },
-        "Read-only secret-free status of configured Senses (TTS / SILK voice synthesis)",
+        "Read-only secret-free status of configured Senses (TTS & STT / SILK voice codecs)",
       );
 
       hub.router.serve(

@@ -319,3 +319,296 @@ export function extractObserverFacesFromPushPayload(
   }
   return out;
 }
+
+export interface ObserverGroupContextMessage {
+  groupId: string;
+  messageId: string;
+  userId: string;
+  senderName: string;
+  text: string;
+  eventTime: number;
+  receivedAt: number;
+}
+
+export const OBSERVER_CONTEXT_MAX_GROUPS = 64;
+export const OBSERVER_CONTEXT_MAX_MESSAGES_PER_GROUP = 25;
+export const OBSERVER_CONTEXT_TTL_MS = 60 * 60 * 1000;
+export const OBSERVER_CONTEXT_MAX_TEXT_CHARS = 240;
+export const OBSERVER_CONTEXT_MAX_ID_CHARS = 64;
+export const OBSERVER_CONTEXT_MAX_SEGMENTS = 32;
+export const OBSERVER_CONTEXT_MAX_FUTURE_SKEW_MS = 60_000;
+
+function coerceBoundedScalarId(raw: unknown, maxChars: number = OBSERVER_CONTEXT_MAX_ID_CHARS): string | null {
+  if (typeof raw !== "string" && typeof raw !== "number") return null;
+  if (typeof raw === "number" && !Number.isFinite(raw)) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed || trimmed.length > maxChars || /[\x00-\x1f\s]/.test(trimmed)) return null;
+  return trimmed;
+}
+
+function sanitizeObserverText(raw: string, maxChars: number): string {
+  const cleaned = raw
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\uFFFE\uFFFF]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const chars = Array.from(cleaned);
+  return chars.length > maxChars ? `${chars.slice(0, maxChars).join("")}...` : cleaned;
+}
+
+function summarizeOneBotSegmentsToText(segments: unknown[]): string {
+  const parts: string[] = [];
+  let charBudget = OBSERVER_CONTEXT_MAX_TEXT_CHARS + 32;
+  const maxSegs = Math.min(segments.length, OBSERVER_CONTEXT_MAX_SEGMENTS);
+  for (let i = 0; i < maxSegs && charBudget > 0; i++) {
+    const seg = segments[i];
+    if (!seg || typeof seg !== "object") continue;
+    const obj = seg as { type?: unknown; data?: Record<string, unknown> };
+    const type = typeof obj.type === "string" ? obj.type : "";
+    const data = (obj.data && typeof obj.data === "object" ? obj.data : {}) as Record<string, unknown>;
+    let piece = "";
+    if (type === "text") {
+      if (typeof data.text === "string" && data.text.trim()) {
+        piece = data.text.slice(0, charBudget).trim();
+      }
+    } else if (type === "at") {
+      const target =
+        typeof data.name === "string" && data.name.trim()
+          ? data.name.slice(0, 40).trim()
+          : coerceBoundedScalarId(data.qq, 32) ?? "";
+      if (target) piece = `@${target}`;
+    } else if (type === "mface" || type === "face") {
+      const summary =
+        typeof data.summary === "string"
+          ? data.summary.slice(0, 40)
+          : typeof data.text === "string"
+            ? data.text.slice(0, 40)
+            : "[表情]";
+      piece = normalizeFaceSummary(summary);
+    } else if (type === "image") {
+      piece =
+        typeof data.summary === "string" && data.summary.trim()
+          ? normalizeFaceSummary(data.summary.slice(0, 40))
+          : "[图片]";
+    } else if (type === "record") {
+      piece = "[语音]";
+    } else if (type === "video") {
+      piece = "[视频]";
+    } else if (type === "reply") {
+      piece = "[回复]";
+    }
+    if (piece) {
+      parts.push(piece);
+      charBudget -= piece.length + 1;
+    }
+  }
+  return parts.join(" ").trim();
+}
+
+function summarizeCqStringToText(raw: string): string {
+  // Bound raw input slice before regex processing to avoid large allocations on giant messages
+  const bounded = raw.slice(0, OBSERVER_CONTEXT_MAX_TEXT_CHARS * 6);
+  const replaced = bounded.replace(/\[CQ:([a-zA-Z0-9_-]+)(?:,([^\]]*))?\]/g, (_m, type: string, paramStr?: string) => {
+    const params = paramStr ? parseCqParams(paramStr.slice(0, 512)) : {};
+    if (type === "at") {
+      return params.name ? `@${params.name.slice(0, 40)}` : params.qq ? `@${params.qq.slice(0, 32)}` : "@某人";
+    }
+    if (type === "mface" || type === "face") {
+      return normalizeFaceSummary((params.summary || params.text || "[表情]").slice(0, 40));
+    }
+    if (type === "image") {
+      return params.summary ? normalizeFaceSummary(params.summary.slice(0, 40)) : "[图片]";
+    }
+    if (type === "record") return "[语音]";
+    if (type === "video") return "[视频]";
+    if (type === "reply") return "[回复]";
+    return "";
+  });
+  return unescapeCqParam(replaced).trim();
+}
+
+/**
+ * Extracts a bounded, sanitized group chat message from a OneBot 11 / SnowLuma observer event
+ * for the ephemeral group context ring buffer. Ignores self-echoes (`message_sent` or `self_id === user_id`),
+ * validates bounded scalar IDs, and separates receipt time from skew-clamped event time.
+ */
+export function extractObserverGroupMessageFromPushPayload(
+  body: unknown,
+  nowMs: number = Date.now(),
+): ObserverGroupContextMessage | null {
+  if (!body || typeof body !== "object") return null;
+  const obj = body as Record<string, unknown>;
+  if (obj.post_type !== "message") return null;
+  const groupId = coerceBoundedScalarId(obj.group_id);
+  if (!groupId) return null;
+  if (obj.message_type !== undefined && obj.message_type !== "group") return null;
+
+  const userId = coerceBoundedScalarId(obj.user_id);
+  const selfId = coerceBoundedScalarId(obj.self_id);
+  if (!userId || (selfId && userId === selfId)) return null;
+
+  const rawTime = typeof obj.time === "number" && Number.isFinite(obj.time) ? obj.time : undefined;
+  const parsedEventTime =
+    rawTime !== undefined ? (rawTime < 1e12 ? Math.round(rawTime * 1000) : Math.round(rawTime)) : nowMs;
+  // Clamp eventTime against future skew so hostile timestamps cannot manipulate ordering or retention.
+  const eventTime = Math.min(
+    nowMs + OBSERVER_CONTEXT_MAX_FUTURE_SKEW_MS,
+    Math.max(nowMs - OBSERVER_CONTEXT_TTL_MS, parsedEventTime),
+  );
+  const messageId =
+    coerceBoundedScalarId(obj.message_id) ??
+    `obs_${groupId.slice(0, 16)}_${eventTime}_${userId.slice(0, 16)}`;
+
+  const senderObj = (obj.sender && typeof obj.sender === "object"
+    ? obj.sender
+    : {}) as Record<string, unknown>;
+  const rawSenderName =
+    (typeof senderObj.card === "string" && senderObj.card.trim()) ||
+    (typeof senderObj.nickname === "string" && senderObj.nickname.trim()) ||
+    userId;
+  const senderName = sanitizeObserverText(rawSenderName, 40) || userId;
+
+  let text = "";
+  if (Array.isArray(obj.message)) {
+    text = summarizeOneBotSegmentsToText(obj.message);
+  } else if (typeof obj.message === "string") {
+    text = summarizeCqStringToText(obj.message);
+  } else if (typeof obj.raw_message === "string") {
+    text = summarizeCqStringToText(obj.raw_message);
+  }
+  const safeText = sanitizeObserverText(text, OBSERVER_CONTEXT_MAX_TEXT_CHARS);
+  if (!safeText) return null;
+
+  return {
+    groupId,
+    messageId,
+    userId,
+    senderName,
+    text: safeText,
+    eventTime,
+    receivedAt: nowMs,
+  };
+}
+
+/**
+ * Bounded per-group ring buffer for SnowLuma/OneBot observed group chatter.
+ * Keeps up to 25 recent messages per group (max 64 groups, 60-minute TTL enforced strictly by `receivedAt`),
+ * deduplicated by `messageId`, strictly ephemeral (never written to SQLite).
+ */
+export class ObserverGroupContextBuffer {
+  private readonly groups = new Map<string, ObserverGroupContextMessage[]>();
+  private readonly maxGroups: number;
+  private readonly maxPerGroup: number;
+  private readonly ttlMs: number;
+
+  constructor(options?: { maxGroups?: number; maxPerGroup?: number; ttlMs?: number }) {
+    this.maxGroups = options?.maxGroups ?? OBSERVER_CONTEXT_MAX_GROUPS;
+    this.maxPerGroup = options?.maxPerGroup ?? OBSERVER_CONTEXT_MAX_MESSAGES_PER_GROUP;
+    this.ttlMs = options?.ttlMs ?? OBSERVER_CONTEXT_TTL_MS;
+  }
+
+  private pruneGroup(groupId: string, nowMs: number): ObserverGroupContextMessage[] {
+    const list = this.groups.get(groupId);
+    if (!list) return [];
+    const cutoff = nowMs - this.ttlMs;
+    // Enforce retention strictly by wall-clock receipt time (`receivedAt`) so spoofed future eventTime never pins rows.
+    const kept = list.filter((m) => m.receivedAt >= cutoff && m.eventTime >= cutoff);
+    if (kept.length === 0) {
+      this.groups.delete(groupId);
+      return [];
+    }
+    this.groups.set(groupId, kept);
+    return kept;
+  }
+
+  clear(): void {
+    this.groups.clear();
+  }
+
+  record(msg: ObserverGroupContextMessage, nowMs: number = Date.now()): boolean {
+    if (!msg.groupId || !msg.text) return false;
+    if (msg.groupId.length > OBSERVER_CONTEXT_MAX_ID_CHARS || msg.messageId.length > OBSERVER_CONTEXT_MAX_ID_CHARS) {
+      return false;
+    }
+    const receivedAt = Number.isFinite(msg.receivedAt) ? Math.min(msg.receivedAt, nowMs) : nowMs;
+    if (receivedAt < nowMs - this.ttlMs) return false;
+    const clampedEventTime = Math.min(
+      nowMs + OBSERVER_CONTEXT_MAX_FUTURE_SKEW_MS,
+      Math.max(nowMs - this.ttlMs, msg.eventTime),
+    );
+    const normalized: ObserverGroupContextMessage = {
+      ...msg,
+      eventTime: clampedEventTime,
+      receivedAt,
+    };
+
+    let list = this.pruneGroup(normalized.groupId, nowMs);
+    if (!this.groups.has(normalized.groupId)) {
+      if (this.groups.size >= this.maxGroups) {
+        const oldestKey = this.groups.keys().next().value;
+        if (oldestKey !== undefined) this.groups.delete(oldestKey);
+      }
+      list = [];
+      this.groups.set(normalized.groupId, list);
+    }
+
+    if (list.some((existing) => existing.messageId === normalized.messageId)) {
+      return false;
+    }
+
+    list.push(normalized);
+    list.sort((a, b) => a.eventTime - b.eventTime);
+    if (list.length > this.maxPerGroup) {
+      list.splice(0, list.length - this.maxPerGroup);
+    }
+    // Refresh insertion order for LRU group eviction
+    this.groups.delete(normalized.groupId);
+    this.groups.set(normalized.groupId, list);
+    return true;
+  }
+
+  listGroupIds(nowMs: number = Date.now()): string[] {
+    const active: string[] = [];
+    for (const gid of [...this.groups.keys()]) {
+      if (this.pruneGroup(gid, nowMs).length > 0) {
+        active.push(gid);
+      }
+    }
+    return active;
+  }
+
+  getRecent(options: {
+    groupId: string;
+    limit?: number;
+    beforeMs?: number;
+    nowMs?: number;
+    excludeText?: string;
+  }): ObserverGroupContextMessage[] {
+    const nowMs = options.nowMs ?? Date.now();
+    const limit = Math.max(0, Math.min(this.maxPerGroup, options.limit ?? 6));
+    if (limit === 0) return [];
+    let list = this.pruneGroup(options.groupId, nowMs);
+    if (typeof options.beforeMs === "number") {
+      list = list.filter((m) => m.eventTime <= options.beforeMs!);
+    }
+    const excludeNorm = options.excludeText?.trim();
+    if (excludeNorm) {
+      // Drop the immediate duplicate of the current @-triggering message if it was just pushed
+      list = list.filter((m, idx) => {
+        if (idx !== list.length - 1) return true;
+        const mNorm = m.text.replace(/@\S+\s*/g, "").trim();
+        const curNorm = excludeNorm.replace(/@\S+\s*/g, "").trim();
+        return !(curNorm && mNorm === curNorm && Math.abs((options.beforeMs ?? nowMs) - m.eventTime) <= 15_000);
+      });
+    }
+    return list.slice(-limit);
+  }
+
+  getStats(nowMs: number = Date.now()): { groupCount: number; messageCount: number; groups: string[] } {
+    const groups = this.listGroupIds(nowMs);
+    let messageCount = 0;
+    for (const gid of groups) {
+      messageCount += this.groups.get(gid)?.length ?? 0;
+    }
+    return { groupCount: groups.length, messageCount, groups };
+  }
+}

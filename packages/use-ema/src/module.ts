@@ -3327,6 +3327,261 @@ export async function handleWorkbenchRequest(
     };
   }
 
+  // Portable Companion Snapshot Export (ArchiveView 1-Click Snapshot; excludes global config.toml)
+  if (req.method === "GET" && routePath === "/persona/backup") {
+    const rawId = (req.query?.id || req.query?.persona || "").trim();
+    if (!rawId) {
+      return { status: 400, body: { error: "id query parameter is required." } };
+    }
+    let safeId: string;
+    try {
+      safeId = assertSafeId(rawId, "persona id");
+    } catch (err) {
+      return {
+        status: 400,
+        body: { error: err instanceof Error ? err.message : "Invalid persona id." },
+      };
+    }
+
+    const readRegularFileBoundedNoFollow = (
+      trustedRoot: string,
+      relSegments: string[],
+      maxBytes: number,
+    ): { ok: true; text: string; bytes: number } | { ok: false; reason: string } => {
+      if (!fs.existsSync(trustedRoot)) return { ok: false, reason: "root_missing" };
+      let rootReal: string;
+      try {
+        rootReal = fs.realpathSync(trustedRoot);
+      } catch {
+        return { ok: false, reason: "root_unresolvable" };
+      }
+      const targetPath = path.resolve(rootReal, ...relSegments);
+      if (targetPath !== rootReal && !targetPath.startsWith(`${rootReal}${path.sep}`)) {
+        return { ok: false, reason: "outside_trusted_root" };
+      }
+      // Verify every ancestor directory under rootReal is not a symlink
+      let cursor = rootReal;
+      for (let i = 0; i < relSegments.length - 1; i++) {
+        cursor = path.join(cursor, relSegments[i]);
+        try {
+          const st = fs.lstatSync(cursor);
+          if (!st.isDirectory() || st.isSymbolicLink()) {
+            return { ok: false, reason: "ancestor_not_real_dir" };
+          }
+        } catch {
+          return { ok: false, reason: "missing" };
+        }
+      }
+      let fd: number | null = null;
+      try {
+        const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+        fd = fs.openSync(targetPath, flags);
+        const st = fs.fstatSync(fd);
+        if (!st.isFile()) return { ok: false, reason: "not_regular_file" };
+        if (st.size > maxBytes) return { ok: false, reason: "exceeds_byte_limit" };
+        const buf = Buffer.alloc(st.size);
+        const n = fs.readSync(fd, buf, 0, st.size, 0);
+        return { ok: true, text: buf.subarray(0, n).toString("utf-8"), bytes: n };
+      } catch (err: any) {
+        if (err?.code === "ENOENT") return { ok: false, reason: "missing" };
+        if (err?.code === "ELOOP") return { ok: false, reason: "symlink_rejected" };
+        return { ok: false, reason: "read_failed" };
+      } finally {
+        if (fd !== null) {
+          try {
+            fs.closeSync(fd);
+          } catch {
+            // Ignore close error
+          }
+        }
+      }
+    };
+
+    // Validate persona existence directly under personasDir (without loading all avatars/personas).
+    const personaDir = path.join(personasDir, safeId);
+    let personaExists = false;
+    try {
+      const rootReal = fs.realpathSync(personasDir);
+      const dirSt = fs.lstatSync(personaDir);
+      if (dirSt.isDirectory() && !dirSt.isSymbolicLink()) {
+        const dirReal = fs.realpathSync(personaDir);
+        if (dirReal.startsWith(`${rootReal}${path.sep}`)) {
+          personaExists =
+            fs.existsSync(path.join(dirReal, "package.json")) ||
+            fs.existsSync(path.join(dirReal, "persona.toml"));
+        }
+      }
+    } catch {
+      personaExists = false;
+    }
+    if (!personaExists) {
+      return { status: 404, body: { error: `Persona "${safeId}" not found.` } };
+    }
+
+    const exportedAt = new Date().toISOString();
+    const dateTag = exportedAt.slice(0, 10);
+    const warnings: string[] = [];
+
+    // 1. Read persona.toml (bounded, no-follow; NEVER reads config.toml / .vault.toml / API keys)
+    const tomlRes = readRegularFileBoundedNoFollow(personasDir, [safeId, "persona.toml"], 128 * 1024);
+    const personaToml = tomlRes.ok ? tomlRes.text : "";
+    if (!tomlRes.ok && tomlRes.reason !== "missing") {
+      warnings.push(`persona.toml skipped (${tomlRes.reason})`);
+    }
+
+    // 2. Read cognitive-state.json (bounded, no-follow, explicit field allowlist)
+    let cognitiveState: Record<string, unknown> | null = null;
+    const stateRes = readRegularFileBoundedNoFollow(
+      personasDir,
+      [safeId, "cognitive-state.json"],
+      2 * 1024 * 1024,
+    );
+    if (stateRes.ok) {
+      try {
+        const parsed = JSON.parse(stateRes.text) as Record<string, unknown>;
+        cognitiveState = {
+          agentId: typeof parsed.agentId === "string" ? parsed.agentId : toAgentId(safeId),
+          companionName: typeof parsed.companionName === "string" ? parsed.companionName : safeId,
+          protagonistName: typeof parsed.protagonistName === "string" ? parsed.protagonistName : "",
+          personality: parsed.personality ?? null,
+          memoryIndex: Array.isArray(parsed.memoryIndex) ? parsed.memoryIndex : [],
+          l1MemoryIndex: Array.isArray(parsed.l1MemoryIndex) ? parsed.l1MemoryIndex : [],
+          sessionTurnCursors:
+            parsed.sessionTurnCursors && typeof parsed.sessionTurnCursors === "object"
+              ? parsed.sessionTurnCursors
+              : {},
+          updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
+        };
+      } catch {
+        warnings.push("cognitive-state.json unreadable (invalid JSON)");
+      }
+    } else if (stateRes.reason !== "missing") {
+      warnings.push(`cognitive-state.json skipped (${stateRes.reason})`);
+    }
+
+    // 3. Activities snapshot (openLoops + recent dreamJournal)
+    let activities: { openLoops: unknown[]; dreamJournal: unknown[] } = {
+      openLoops: [],
+      dreamJournal: [],
+    };
+    try {
+      const actSnap = readCompanionActivityStatusSnapshot({
+        personaId: safeId,
+        personasDir,
+        globalCfg,
+      });
+      if (actSnap) {
+        activities = {
+          openLoops: actSnap.openLoops,
+          dreamJournal: actSnap.recentJournal,
+        };
+      }
+    } catch {
+      warnings.push("activities.sqlite snapshot failed");
+    }
+
+    // 4. Personal memos snapshot
+    let personalMemos: { items: unknown[]; summary: unknown } = {
+      items: [],
+      summary: { total: 0, openTodos: 0, doneTodos: 0, memos: 0, bookmarks: 0, overdueTodos: 0 },
+    };
+    const memoDbPath = path.join(personaDir, "personal-memo.sqlite");
+    try {
+      const memoSnap = readPersonalMemoSnapshot(memoDbPath, { limit: 200 });
+      personalMemos = {
+        items: memoSnap.items,
+        summary: memoSnap.summary,
+      };
+    } catch {
+      warnings.push("personal-memo.sqlite snapshot failed");
+    }
+
+    // 5. User memory notes (no-follow descriptor reads, 64 KiB/file, 1 MiB total cap, max 100 files)
+    const userMemoryNotes: Array<{ file: string; content: string }> = [];
+    let notesTruncated = false;
+    const MAX_NOTES_COUNT = 100;
+    const MAX_NOTE_BYTES = 64 * 1024;
+    const MAX_NOTES_TOTAL_BYTES = 1024 * 1024;
+    let notesBytesTotal = 0;
+    const agentStateRoot = getAgentStateDir(safeId, globalCfg);
+    const memDir = path.join(agentStateRoot, "memory", "user");
+    if (fs.existsSync(memDir)) {
+      try {
+        const memDirSt = fs.lstatSync(memDir);
+        if (memDirSt.isDirectory() && !memDirSt.isSymbolicLink()) {
+          const allFiles = fs
+            .readdirSync(memDir)
+            .filter((f) => f.endsWith(".md"))
+            .sort();
+          if (allFiles.length > MAX_NOTES_COUNT) notesTruncated = true;
+          for (const file of allFiles.slice(0, MAX_NOTES_COUNT)) {
+            const noteRes = readRegularFileBoundedNoFollow(
+              agentStateRoot,
+              ["memory", "user", file],
+              MAX_NOTE_BYTES,
+            );
+            if (!noteRes.ok) {
+              if (noteRes.reason !== "missing") {
+                warnings.push(`note '${file}' skipped (${noteRes.reason})`);
+              }
+              continue;
+            }
+            if (notesBytesTotal + noteRes.bytes > MAX_NOTES_TOTAL_BYTES) {
+              notesTruncated = true;
+              break;
+            }
+            notesBytesTotal += noteRes.bytes;
+            userMemoryNotes.push({ file, content: noteRes.text });
+          }
+        }
+      } catch {
+        warnings.push("memory/user directory unreadable");
+      }
+    }
+
+    const totalMemosCount = Number((personalMemos.summary as { total?: number } | null)?.total ?? personalMemos.items.length);
+    return {
+      status: 200,
+      headers: {
+        "cache-control": "no-store",
+        "content-disposition": `attachment; filename="ema-snapshot-${safeId}-${dateTag}.json"`,
+      },
+      body: {
+        schemaVersion: "ema-portable-snapshot/v1",
+        excludesGlobalConfig: true,
+        containsUserFreeText: true,
+        exportedAt,
+        personaId: safeId,
+        manifest: {
+          partialSnapshot: true,
+          coldArchiveIncluded: false,
+          counts: {
+            memoryIndexScenes: Array.isArray(cognitiveState?.memoryIndex)
+              ? cognitiveState.memoryIndex.length
+              : 0,
+            l1Epochs: Array.isArray(cognitiveState?.l1MemoryIndex)
+              ? cognitiveState.l1MemoryIndex.length
+              : 0,
+            openLoops: activities.openLoops.length,
+            dreamJournal: activities.dreamJournal.length,
+            personalMemos: personalMemos.items.length,
+            userMemoryNotes: userMemoryNotes.length,
+          },
+          truncated: {
+            personalMemos: totalMemosCount > personalMemos.items.length,
+            userMemoryNotes: notesTruncated,
+          },
+          warnings,
+        },
+        personaToml,
+        cognitiveState,
+        activities,
+        personalMemos,
+        userMemoryNotes,
+      },
+    };
+  }
+
   // ArchiveView serialized Memory Index correction or removal (cross-process locked CAS commit;
   // separates authoritative JSON commit from AGENTS.md projection sync).
   if (req.method === "POST" && routePath === "/persona/archive/memory-edit") {

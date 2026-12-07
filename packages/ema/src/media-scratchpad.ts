@@ -18,6 +18,8 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import type { Disposable, EmaAttachment, EmaInput } from "./interfaces.js";
+import { fetchHttpsPublicPinnedBytes } from "./activities/net-guard.js";
+import { inspectOrDecodeInboundAudio, type EmaSttTranscriber } from "./senses/index.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -53,10 +55,16 @@ export interface EmaMediaScratchpadOptions {
   previewQuality?: number;
   /** Maximum inline image previews attached to a single LLM turn batch (default: 4). */
   maxInlineImagesPerBatch?: number;
+  /** Maximum inbound audio attachments decoded/transcribed per turn batch (default: 2). */
+  maxAudioAttachmentsPerBatch?: number;
   /** Optional custom fetch implementation (useful for tests or authenticated bridges). */
   fetchImpl?: typeof fetch;
   /** Optional custom preview compressor (useful for deterministic unit tests). */
   compressor?: ImagePreviewCompressor;
+  /** Optional server-side STT transcriber for inbound audio / .silk voice attachments. */
+  audioTranscriber?: EmaSttTranscriber | null;
+  /** Optional dynamic getter for hot-reloaded STT transcriber instances. */
+  getAudioTranscriber?: () => EmaSttTranscriber | null;
   /** Optional clock override for deterministic TTL/LRU testing. */
   now?: () => number;
 }
@@ -107,6 +115,15 @@ const MIME_TO_EXT: Record<string, string> = {
   "image/bmp": ".bmp",
   "image/avif": ".avif",
   "image/heic": ".heic",
+  "audio/wav": ".wav",
+  "audio/x-wav": ".wav",
+  "audio/mpeg": ".mp3",
+  "audio/mp3": ".mp3",
+  "audio/ogg": ".ogg",
+  "audio/mp4": ".m4a",
+  "audio/webm": ".webm",
+  "audio/amr": ".amr",
+  "audio/silk": ".silk",
 };
 
 const EXT_TO_MIME: Record<string, string> = {
@@ -117,6 +134,14 @@ const EXT_TO_MIME: Record<string, string> = {
   ".gif": "image/gif",
   ".bmp": "image/bmp",
   ".avif": "image/avif",
+  ".wav": "audio/wav",
+  ".mp3": "audio/mpeg",
+  ".ogg": "audio/ogg",
+  ".m4a": "audio/mp4",
+  ".webm": "audio/webm",
+  ".amr": "audio/amr",
+  ".silk": "audio/silk",
+  ".slk": "audio/silk",
 };
 
 const PYTHON_PIL_COMPRESS_SCRIPT = `
@@ -166,6 +191,13 @@ function isImageAttachment(att: EmaAttachment): boolean {
   if (att.kind === "image" || att.kind === "sticker") return true;
   if (att.mimeType?.toLowerCase().startsWith("image/")) return true;
   return false;
+}
+
+function isAudioAttachment(att: EmaAttachment): boolean {
+  if (att.kind === "audio") return true;
+  if (att.mimeType?.toLowerCase().startsWith("audio/")) return true;
+  const candidate = (att.fileName || att.url?.split("?")[0] || att.localPath || "").toLowerCase();
+  return /\.(?:silk|slk|wav|mp3|ogg|m4a|amr|webm)$/.test(candidate);
 }
 
 function parseDataUrl(url: string): { buffer: Buffer; mimeType: string } | null {
@@ -271,8 +303,11 @@ export class EmaMediaScratchpad implements Disposable {
   private readonly previewMaxDimension: number;
   private readonly previewQuality: number;
   private readonly maxInlineImagesPerBatch: number;
-  private readonly fetchImpl: typeof fetch;
+  private readonly maxAudioAttachmentsPerBatch: number;
+  private readonly customFetchImpl?: typeof fetch;
   private readonly compressor: ImagePreviewCompressor;
+  private readonly audioTranscriber: EmaSttTranscriber | null;
+  private readonly getAudioTranscriber?: () => EmaSttTranscriber | null;
   private readonly now: () => number;
   private readonly db: DatabaseSync;
 
@@ -285,8 +320,11 @@ export class EmaMediaScratchpad implements Disposable {
     this.previewMaxDimension = options.previewMaxDimension ?? 512;
     this.previewQuality = options.previewQuality ?? 72;
     this.maxInlineImagesPerBatch = options.maxInlineImagesPerBatch ?? 4;
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.maxAudioAttachmentsPerBatch = Math.max(0, options.maxAudioAttachmentsPerBatch ?? 2);
+    this.customFetchImpl = options.fetchImpl;
     this.compressor = options.compressor ?? defaultCompressImagePreview;
+    this.audioTranscriber = options.audioTranscriber ?? null;
+    this.getAudioTranscriber = options.getAudioTranscriber;
     this.now = options.now ?? (() => Date.now());
 
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
@@ -389,10 +427,23 @@ export class EmaMediaScratchpad implements Disposable {
       throw new Error(`Unsupported media protocol: ${parsed.protocol}`);
     }
 
+    if (!this.customFetchImpl) {
+      // Production default: enforce clean HTTPS port-443 + connection-time public-IP DNS pinning,
+      // dedicated non-pooled socket, redirect rejection, and strict byte/timeout caps.
+      const res = await fetchHttpsPublicPinnedBytes(url, {
+        timeoutMs: this.downloadTimeoutMs,
+        maxBytes: this.maxDownloadBytes,
+      });
+      return { buffer: res.buffer, mimeType: res.contentType };
+    }
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.downloadTimeoutMs);
     try {
-      const res = await this.fetchImpl(url, { signal: controller.signal });
+      const res = await this.customFetchImpl(url, {
+        signal: controller.signal,
+        redirect: "error",
+      });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status} fetching media`);
       }
@@ -661,6 +712,7 @@ export class EmaMediaScratchpad implements Disposable {
   async prepareBatch(batch: ReadonlyArray<EmaInput>): Promise<PreparedBatchMedia> {
     const inlineImages: InlineBatchImage[] = [];
     const enrichedBatch: EmaInput[] = [];
+    let audioProcessedCount = 0;
 
     for (const item of batch) {
       if (!item.attachments || item.attachments.length === 0) {
@@ -670,6 +722,110 @@ export class EmaMediaScratchpad implements Disposable {
 
       const nextAttachments: EmaAttachment[] = [];
       for (const att of item.attachments) {
+        if (isAudioAttachment(att)) {
+          if (audioProcessedCount >= this.maxAudioAttachmentsPerBatch) {
+            nextAttachments.push({ ...att, kind: "audio", platformRef: "audio_batch_limit_exceeded" });
+            continue;
+          }
+          audioProcessedCount += 1;
+          try {
+            const entry = await this.ingestAttachment(att, { generatePreview: false });
+            if (!entry) {
+              nextAttachments.push({ ...att, platformRef: "unavailable" });
+              continue;
+            }
+            const rawBytes = fs.readFileSync(entry.origPath);
+            let playablePath = entry.origPath;
+            let playableMime = entry.mimeType;
+            let playableSha256 = entry.sha256;
+            let playableSize = entry.origBytes;
+            let durationMs = att.durationMs;
+            let decodedFromSilk = false;
+            let decodedBytes: Uint8Array = rawBytes;
+            let decodedFileName = att.fileName;
+
+            try {
+              const inspected = await inspectOrDecodeInboundAudio(rawBytes, {
+                mimeType: entry.mimeType,
+                fileName: att.fileName,
+              });
+              decodedFromSilk = inspected.decodedFromSilk;
+              decodedBytes = inspected.bytes;
+              decodedFileName = inspected.fileName;
+              if (typeof inspected.durationMs === "number") {
+                durationMs = inspected.durationMs;
+              }
+              if (inspected.decodedFromSilk) {
+                const wavEntry = await this.ingestBuffer(
+                  Buffer.from(
+                    inspected.bytes.buffer,
+                    inspected.bytes.byteOffset,
+                    inspected.bytes.byteLength,
+                  ),
+                  {
+                    mimeType: "audio/wav",
+                    fileName: `${entry.sha256.slice(0, 12)}.wav`,
+                    generatePreview: false,
+                  },
+                );
+                playablePath = wavEntry.origPath;
+                playableMime = "audio/wav";
+                playableSha256 = wavEntry.sha256;
+                playableSize = wavEntry.origBytes;
+              }
+            } catch {
+              // Keep raw audio materialized on disk if SILK decode fails
+            }
+
+            let transcript = att.transcript;
+            let status = decodedFromSilk ? "audio_decoded_no_stt" : "audio_no_stt";
+            // Authoritative dynamic getter: returning `null` revokes STT without falling back to a static instance.
+            const transcriber = this.getAudioTranscriber
+              ? this.getAudioTranscriber()
+              : this.audioTranscriber;
+            if (!transcript && transcriber?.isConfigured) {
+              try {
+                const sttRes = await transcriber.transcribe({
+                  bytes: decodedBytes,
+                  mimeType: playableMime,
+                  fileName: decodedFileName,
+                  ...(typeof durationMs === "number" ? { durationMs } : {}),
+                });
+                if (sttRes.transcript) {
+                  transcript = sttRes.transcript;
+                  status = "audio_transcribed";
+                } else {
+                  status = decodedFromSilk
+                    ? "audio_decoded_empty_transcript"
+                    : "audio_empty_transcript";
+                }
+                if (typeof sttRes.durationMs === "number" && !durationMs) {
+                  durationMs = sttRes.durationMs;
+                }
+              } catch {
+                status = decodedFromSilk ? "audio_decoded_stt_failed" : "audio_stt_failed";
+              }
+            } else if (transcript) {
+              status = "audio_transcribed";
+            }
+
+            nextAttachments.push({
+              ...att,
+              kind: "audio",
+              mimeType: playableMime,
+              size: playableSize,
+              localPath: playablePath,
+              sha256: playableSha256,
+              ...(typeof durationMs === "number" ? { durationMs } : {}),
+              ...(transcript ? { transcript } : {}),
+              platformRef: status,
+            });
+          } catch {
+            nextAttachments.push({ ...att, platformRef: "download_failed" });
+          }
+          continue;
+        }
+
         if (!isImageAttachment(att)) {
           nextAttachments.push(att);
           continue;

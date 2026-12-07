@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>EMA</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=15">
+  <link rel="stylesheet" href="./style.css?v=17">
 </head>
 <body>
   <div class="ema-shell">
@@ -281,26 +281,61 @@
             </div>
           </div>
 
-          <!-- Slide-over Memory Drawer -->
+          <!-- Slide-over ArchiveView Memory Drawer -->
           <aside id="memory-drawer" class="memory-drawer" style="display: none;">
             <div class="drawer-header">
               <div>
-                <h3 class="pane-title">记忆档案</h3>
-                <span id="memory-count-label" class="meta-label">0 条长期记录</span>
+                <h3 class="pane-title">记忆档案 · ArchiveView</h3>
+                <span id="memory-count-label" class="meta-label">加载中...</span>
               </div>
               <div class="drawer-header-actions">
-                <button id="btn-consolidate-memory" class="btn btn-secondary btn-sm" type="button">整理近期记忆</button>
+                <button id="btn-refresh-archive" class="btn btn-ghost btn-sm" type="button" title="刷新档案">刷新</button>
+                <button id="btn-export-backup" class="btn btn-secondary btn-sm" type="button" title="导出不含密钥的伴侣便携备份">导出备份</button>
                 <button id="btn-close-memory" class="btn btn-ghost btn-sm" type="button">关闭</button>
               </div>
             </div>
 
-            <div class="memory-add-box">
-              <input type="text" id="mem-title-input" class="field-input field-input-sm" placeholder="新增记忆标题（如：作息习惯）">
-              <textarea id="mem-content-input" class="field-textarea" rows="2" placeholder="记录需要伴侣长期记住的事实或约定..."></textarea>
-              <button id="btn-add-memory" class="btn btn-secondary btn-sm" type="button">写入记忆</button>
+            <div class="archive-budget-bar" id="archive-budget-bar">
+              <div class="archive-budget-row">
+                <span class="meta-label">记忆索引容量</span>
+                <span id="archive-budget-text" class="meta-label" style="font-family:var(--font-mono);">0 / 32 KB</span>
+              </div>
+              <div class="archive-budget-track">
+                <div id="archive-budget-fill" class="archive-budget-fill" style="width: 0%;"></div>
+              </div>
             </div>
 
-            <div id="memory-list" class="memory-list"></div>
+            <div class="archive-tabs" role="tablist" aria-label="记忆档案视图">
+              <button id="archive-tab-memory" class="archive-tab active" role="tab" aria-selected="true" aria-controls="archive-panel-memory" tabindex="0" data-archive-tab="memory" type="button">记忆索引</button>
+              <button id="archive-tab-loops" class="archive-tab" role="tab" aria-selected="false" aria-controls="archive-panel-loops" tabindex="-1" data-archive-tab="loops" type="button">未闭合</button>
+              <button id="archive-tab-journal" class="archive-tab" role="tab" aria-selected="false" aria-controls="archive-panel-journal" tabindex="-1" data-archive-tab="journal" type="button">梦境冲浪</button>
+              <button id="archive-tab-memos" class="archive-tab" role="tab" aria-selected="false" aria-controls="archive-panel-memos" tabindex="-1" data-archive-tab="memos" type="button">备忘</button>
+            </div>
+
+            <div id="archive-panel-memory" class="archive-panel" role="tabpanel" aria-labelledby="archive-tab-memory">
+              <div class="memory-add-box">
+                <div class="archive-quick-row">
+                  <span class="meta-label">手动写入长期笔记</span>
+                  <button id="btn-consolidate-memory" class="btn btn-ghost btn-sm" type="button" style="font-size:11px;padding:2px 6px;">整理近期对话</button>
+                </div>
+                <input type="text" id="mem-title-input" class="field-input field-input-sm" placeholder="新增记忆标题（如：作息习惯）">
+                <textarea id="mem-content-input" class="field-textarea" rows="2" placeholder="记录需要伴侣长期记住的事实或约定..."></textarea>
+                <button id="btn-add-memory" class="btn btn-secondary btn-sm" type="button">写入笔记</button>
+              </div>
+              <div id="memory-list" class="memory-list"></div>
+            </div>
+
+            <div id="archive-panel-loops" class="archive-panel" role="tabpanel" aria-labelledby="archive-tab-loops" style="display: none;">
+              <div id="archive-loops-list" class="memory-list"></div>
+            </div>
+
+            <div id="archive-panel-journal" class="archive-panel" role="tabpanel" aria-labelledby="archive-tab-journal" style="display: none;">
+              <div id="archive-journal-list" class="memory-list"></div>
+            </div>
+
+            <div id="archive-panel-memos" class="archive-panel" role="tabpanel" aria-labelledby="archive-tab-memos" style="display: none;">
+              <div id="archive-memos-list" class="memory-list"></div>
+            </div>
           </aside>
         </div>
       </section>
@@ -399,6 +434,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script src="./app.js?v=12"></script>
+  <script src="./app.js?v=14"></script>
 </body>
 </html>

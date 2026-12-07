@@ -29,7 +29,9 @@ import {
   resolveQQBotAppSecret,
 } from "@prism-shadow/EverMemoryArchive";
 import {
+  ObserverGroupContextBuffer,
   extractObserverFacesFromPushPayload,
+  extractObserverGroupMessageFromPushPayload,
   extractOfficialMarketFaceLabels,
   normalizeFaceSummary,
   QQBOT_OBSERVER_WAITING_NOTE,
@@ -251,6 +253,7 @@ export class QQBotWorld extends EmaWorld {
   private observerPushCount = 0;
   private warnedNoObserverAtStartup = false;
   private warnedNoObserverOnFace = false;
+  private readonly observerContext = new ObserverGroupContextBuffer();
 
   constructor(options: QQBotWorldOptions) {
     super();
@@ -735,6 +738,7 @@ export class QQBotWorld extends EmaWorld {
           message_type: typeof msg.message_type === "string" ? msg.message_type : "group",
           group_id: msg.group_id ?? gid,
         };
+        this.maybeRecordObserverGroupContext(normalizedPayload, nowMs, true);
         const extracted = extractObserverFacesFromPushPayload(normalizedPayload, nowMs);
         for (const face of extracted) {
           // Deduplicate against already stored rows for the same sourceMsgId + url
@@ -755,74 +759,111 @@ export class QQBotWorld extends EmaWorld {
   }
 
   /**
-   * Called right before an `InputBatcher` batch is dispatched to Gemini: if any message in the
-   * batch still has an unenriched `<faceType=4>` label (e.g. `[呆]` without sticker URL),
-   * checks local `observer_faces` and, if still missing, actively calls `get_group_msg_history`
-   * over the live OneBot 11 Universal WebSocket so the real sticker URL is attached BEFORE the turn runs.
+   * Called right before an `InputBatcher` batch is dispatched to Gemini:
+   *  1. If any message has unenriched `<faceType=4>` labels, enriches them via local observer/WS.
+   *  2. If observer group context is explicitly opted in (`observerContextMessages > 0` + explicit
+   *     `observerGroupMap`), attaches ephemeral recent chatter from the expiring ring buffer onto
+   *     the in-memory dispatch copy ONLY (never persisted to SQLite `messages` or history APIs!).
    */
   async ensureBatchFacesEnriched(batch: ReadonlyArray<EmaInput>): Promise<EmaInput[]> {
-    let anyNeedsEnrich = false;
+    const nowMs = this.now();
+    const contextLimit = this.getEffectiveObserverContextLimit();
+    let anyNeedsFaceEnrich = false;
     for (const item of batch) {
       const labels = Array.isArray(item.metadata?.rawMarketFaceLabels)
         ? (item.metadata.rawMarketFaceLabels as unknown[]).map(String)
         : [];
       if (labels.length > 0 && (!item.attachments || item.attachments.length === 0)) {
-        anyNeedsEnrich = true;
+        anyNeedsFaceEnrich = true;
         break;
       }
     }
-    if (!anyNeedsEnrich) return [...batch];
 
     let wsRefreshed = false;
     const enriched: EmaInput[] = [];
-    for (const item of batch) {
-      const labels = Array.isArray(item.metadata?.rawMarketFaceLabels)
-        ? (item.metadata.rawMarketFaceLabels as unknown[]).map(String)
-        : [];
-      if (labels.length === 0 || (item.attachments && item.attachments.length > 0)) {
-        enriched.push(item);
-        continue;
+    for (let idx = 0; idx < batch.length; idx++) {
+      const item = batch[idx];
+      let nextItem = item;
+      if (anyNeedsFaceEnrich) {
+        const labels = Array.isArray(item.metadata?.rawMarketFaceLabels)
+          ? (item.metadata.rawMarketFaceLabels as unknown[]).map(String)
+          : [];
+        if (labels.length > 0 && (!item.attachments || item.attachments.length === 0)) {
+          const nextAttachments: EmaAttachment[] = [];
+          const seenUrls = new Set<string>();
+          for (const label of labels) {
+            let matched = this.store.findRecentObserverFace({
+              summary: label,
+              aroundTimestamp: item.timestamp,
+              windowMs: 25_000,
+              channelId: item.partId,
+            });
+            if (!matched && !wsRefreshed && this.wsObserver.isConnected) {
+              wsRefreshed = true;
+              await this.refreshObserverFacesFromWs().catch(() => {});
+              matched = this.store.findRecentObserverFace({
+                summary: label,
+                aroundTimestamp: item.timestamp,
+                windowMs: 25_000,
+                channelId: item.partId,
+              });
+            }
+            if (matched && !seenUrls.has(matched.url)) {
+              seenUrls.add(matched.url);
+              this.store.markObserverFaceMatched(matched.seq, item.id);
+              const att: EmaAttachment = {
+                kind: "sticker",
+                url: matched.url,
+                mimeType: matched.url.endsWith(".gif") ? "image/gif" : "image/png",
+                fileName: `${label}.png`,
+                platformRef: matched.packageId
+                  ? `mface:${matched.packageId}:${matched.emojiId ?? ""}`
+                  : "observer_mface",
+              };
+              nextAttachments.push(att);
+              this.store.appendMessageAttachments(item.id, [att]);
+            }
+          }
+          if (nextAttachments.length > 0) {
+            nextItem = { ...nextItem, attachments: nextAttachments };
+          }
+        }
       }
 
-      const nextAttachments: EmaAttachment[] = [];
-      const seenUrls = new Set<string>();
-      for (const label of labels) {
-        let matched = this.store.findRecentObserverFace({
-          summary: label,
-          aroundTimestamp: item.timestamp,
-          windowMs: 25_000,
-          channelId: item.partId,
-        });
-        if (!matched && !wsRefreshed && this.wsObserver.isConnected) {
-          wsRefreshed = true;
-          await this.refreshObserverFacesFromWs().catch(() => {});
-          matched = this.store.findRecentObserverFace({
-            summary: label,
-            aroundTimestamp: item.timestamp,
-            windowMs: 25_000,
-            channelId: item.partId,
-          });
-        }
-        if (matched && !seenUrls.has(matched.url)) {
-          seenUrls.add(matched.url);
-          this.store.markObserverFaceMatched(matched.seq, item.id);
-          const att: EmaAttachment = {
-            kind: "sticker",
-            url: matched.url,
-            mimeType: matched.url.endsWith(".gif") ? "image/gif" : "image/png",
-            fileName: `${label}.png`,
-            platformRef: matched.packageId
-              ? `mface:${matched.packageId}:${matched.emojiId ?? ""}`
-              : "observer_mface",
-          };
-          nextAttachments.push(att);
-          this.store.appendMessageAttachments(item.id, [att]);
+      // Attach ephemeral observer group context onto the primary dispatch item ONLY (zero SQLite persistence)
+      if (idx === 0 && contextLimit > 0) {
+        const parsedCh = parseQQBotChannelId(nextItem.partId);
+        if (parsedCh?.scope === "group") {
+          const obsGroupId = this.resolveObserverGroupIdForOfficialGroup(
+            nextItem.partId,
+            parsedCh.openId,
+          );
+          if (obsGroupId) {
+            const recent = this.observerContext.getRecent({
+              groupId: obsGroupId,
+              limit: contextLimit,
+              beforeMs: nextItem.timestamp + 2_000,
+              nowMs,
+              excludeText: nextItem.content,
+            });
+            if (recent.length > 0) {
+              nextItem = {
+                ...nextItem,
+                metadata: {
+                  ...(nextItem.metadata ?? {}),
+                  recentGroupContext: recent.map((m) => ({
+                    sender: m.senderName,
+                    text: m.text,
+                    eventTime: m.eventTime,
+                  })),
+                },
+              };
+            }
+          }
         }
       }
 
-      enriched.push(
-        nextAttachments.length > 0 ? { ...item, attachments: nextAttachments } : item,
-      );
+      enriched.push(nextItem);
     }
     return enriched;
   }
@@ -835,11 +876,15 @@ export class QQBotWorld extends EmaWorld {
     queryEndpoint: string;
     pushCount: number;
     cachedFacesCount: number;
+    contextEnabled: boolean;
+    contextBufferedMessagesCount: number;
     lastPushAt: number | null;
     ws: ReturnType<OneBotWsObserver["getStatus"]>;
     warning: string | null;
   } {
     const stats = this.store.getObserverStats();
+    const ctxEnabled = this.getEffectiveObserverContextLimit() > 0;
+    const ctxStats = ctxEnabled ? this.observerContext.getStats(this.now()) : { messageCount: 0 };
     const ws = this.wsObserver.getStatus();
     const configured = Boolean(this.config.observerToken?.trim() || this.config.observerWsUrl?.trim());
     const active = ws.connected || this.observerPushCount > 0 || stats.lastPushAt !== null;
@@ -856,10 +901,78 @@ export class QQBotWorld extends EmaWorld {
       queryEndpoint: "/world/qqbot/observer/faces",
       pushCount: this.observerPushCount,
       cachedFacesCount: stats.cachedFacesCount,
+      contextEnabled: ctxEnabled,
+      contextBufferedMessagesCount: ctxStats.messageCount,
       lastPushAt: stats.lastPushAt,
       ws,
       warning,
     };
+  }
+
+  /**
+   * Observer group chatter capture is strictly opt-in: requires `observerContextMessages > 0`,
+   * an explicit `observerGroupMap` allowlist, and an authenticated observer source (`observerToken`
+   * or authenticated WS). Setting `observerContextMessages = 0` disables and clears the buffer.
+   */
+  private getEffectiveObserverContextLimit(): number {
+    const raw = this.config.observerContextMessages ?? 0;
+    if (!Number.isInteger(raw) || raw <= 0) {
+      this.observerContext.clear();
+      return 0;
+    }
+    const allowed = this.getAllowedObserverGroupIds();
+    if (allowed.size === 0) {
+      this.observerContext.clear();
+      return 0;
+    }
+    return Math.min(raw, 15);
+  }
+
+  private getAllowedObserverGroupIds(): Set<string> {
+    const allowed = new Set<string>();
+    const map = this.config.observerGroupMap;
+    if (map && typeof map === "object") {
+      for (const target of Object.values(map)) {
+        const clean = typeof target === "string" ? target.trim() : "";
+        if (clean) allowed.add(clean);
+      }
+    }
+    return allowed;
+  }
+
+  private maybeRecordObserverGroupContext(
+    body: unknown,
+    nowMs: number,
+    authenticatedSource: boolean,
+  ): void {
+    const limit = this.getEffectiveObserverContextLimit();
+    if (limit <= 0) return;
+    if (!authenticatedSource) return;
+    const allowedGroups = this.getAllowedObserverGroupIds();
+    if (allowedGroups.size === 0) return;
+    const ctxMsg = extractObserverGroupMessageFromPushPayload(body, nowMs);
+    if (!ctxMsg || !allowedGroups.has(ctxMsg.groupId)) return;
+    this.observerContext.record(ctxMsg, nowMs);
+  }
+
+  /**
+   * Strictly maps an official QQ Bot `group_openid` (or `qqbot:group:<openid>`) to a OneBot
+   * numeric `group_id` via the explicit `observerGroupMap` allowlist ONLY.
+   * Always fails closed (`null`) if no explicit mapping exists — never guesses group equivalence.
+   */
+  private resolveObserverGroupIdForOfficialGroup(
+    channelId: string,
+    groupOpenId: string,
+  ): string | null {
+    const map = this.config.observerGroupMap;
+    if (!map) return null;
+    if (Object.hasOwn(map, channelId) && map[channelId].trim()) {
+      return map[channelId].trim();
+    }
+    if (groupOpenId && Object.hasOwn(map, groupOpenId) && map[groupOpenId].trim()) {
+      return map[groupOpenId].trim();
+    }
+    return null;
   }
 
   private verifyObserverToken(
@@ -912,6 +1025,9 @@ export class QQBotWorld extends EmaWorld {
   ingestObserverPush(body: unknown): StoredObserverFace[] {
     const nowMs = this.now();
     this.observerPushCount += 1;
+    // Require configured observerToken or active WS observer before capturing any group chatter text.
+    const authenticatedSource = Boolean(this.config.observerToken?.trim() || this.wsObserver.isConnected);
+    this.maybeRecordObserverGroupContext(body, nowMs, authenticatedSource);
     const extracted = extractObserverFacesFromPushPayload(body, nowMs);
     const saved: StoredObserverFace[] = [];
     for (const face of extracted) {
