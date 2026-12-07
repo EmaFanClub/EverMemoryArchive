@@ -1433,12 +1433,16 @@ export class UseEmaPlugin {
       throw err;
     }
 
-    // Start autonomous daytime heartbeat for the default configured companion persona (if present).
-    if (emaConfig.world.qqbot?.defaultPersona) {
-      const defPersona = emaConfig.world.qqbot.defaultPersona.trim();
-      if (defPersona) {
-        getOrCreateActivityScheduler(defPersona, emaConfig, { startTimer: true });
-      }
+    // Start autonomous daytime heartbeat for all personas with pinned [activities.personas.<id>]
+    // config (plus the default configured QQ persona if not already listed).
+    const startupActivityPersonas = new Set<string>(
+      Object.keys(emaConfig.activities?.personas ?? {}),
+    );
+    if (emaConfig.world.qqbot?.defaultPersona?.trim()) {
+      startupActivityPersonas.add(emaConfig.world.qqbot.defaultPersona.trim());
+    }
+    for (const pid of startupActivityPersonas) {
+      getOrCreateActivityScheduler(pid, emaConfig, { startTimer: true });
     }
 
     this.worldHub = hub;

@@ -1,5 +1,5 @@
 {
- "hash": "9b1987bc87c435b36d43a47895487e62b0120a91208bcf074eb64554530a2530",
+ "hash": "33f31936217c1dfb709aa787ef6a204464cb69b42d9dc2dc90b21b71fb0a5f73",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -455,6 +455,11 @@
    "cacheDir": "string",
    "stateDir": "string"
   },
+  "@prism-shadow/EverMemoryArchive#EmaActivitiesConfig": {
+   "personas": {
+    "$ref": "typescript#Record<string,EmaPersonaActivityConfig>"
+   }
+  },
   "@prism-shadow/EverMemoryArchive#EmaAttachment": {
    "kind": "'image'|'audio'|'video'|'file'|'sticker'",
    "url?": "string",
@@ -499,6 +504,9 @@
    "senses?": {
     "$ref": "@prism-shadow/EverMemoryArchive#EmaSensesConfig"
    },
+   "activities?": {
+    "$ref": "@prism-shadow/EverMemoryArchive#EmaActivitiesConfig"
+   },
    "sandbox?": {
     "$ref": "@prism-shadow/EverMemoryArchive#EmaGlobalSandboxConfig"
    }
@@ -513,6 +521,17 @@
    },
    "emaAgents?": {
     "$ref": "typescript#Array<string>"
+   }
+  },
+  "@prism-shadow/EverMemoryArchive#EmaPersonaActivityConfig": {
+   "world": "string",
+   "channelId": "string",
+   "scope": "string",
+   "label?": "string",
+   "heartbeatIntervalMinutes?": "number",
+   "allowRouteDrift?": "boolean",
+   "quietPolicy?": {
+    "$ref": "typescript#Partial<QuietPolicyConfig>"
    }
   },
   "@prism-shadow/EverMemoryArchive#EmaSensesConfig": {
@@ -618,6 +637,15 @@
    "[]"
   ],
   "typescript#Array<string>": "string[]",
+  "typescript#Partial<QuietPolicyConfig>": {
+   "quietHoursStartMinute?": "number",
+   "quietHoursEndMinute?": "number",
+   "recentUserGraceMinutes?": "number",
+   "dailyProactiveCap?": "number",
+   "minCooldownMinutes?": "number",
+   "maxConsecutiveUnanswered?": "number",
+   "timeZone?": "string"
+  },
   "typescript#ReadonlyArray<BuiltinPersonaEntry>": [
    {
     "$ref": "@penguinharness/use-ema#BuiltinPersonaEntry"
@@ -642,6 +670,11 @@
    },
    "[]"
   ],
+  "typescript#Record<string,EmaPersonaActivityConfig>": {
+   "[string]": {
+    "$ref": "@prism-shadow/EverMemoryArchive#EmaPersonaActivityConfig"
+   }
+  },
   "typescript#Record<string,string>": {
    "[string]": "string"
   },

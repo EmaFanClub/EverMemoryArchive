@@ -808,6 +808,7 @@ export function readActivityStoreSnapshot(
   dbPath: string,
   dayStartMs: number,
   dayEndMs: number,
+  targetRoute?: RouteKey,
 ): {
   exists: boolean;
   openLoopsCount: number;
@@ -852,7 +853,7 @@ export function readActivityStoreSnapshot(
       .prepare(`SELECT * FROM dream_journal ORDER BY created_at_ms DESC LIMIT 10`)
       .all()
       .map(mapJournalRow);
-    const deliveryStats = queryDeliveryStatsOnDb(db, dayStartMs, dayEndMs);
+    const deliveryStats = queryDeliveryStatsOnDb(db, dayStartMs, dayEndMs, targetRoute);
     db.exec("COMMIT");
     return {
       exists: true,

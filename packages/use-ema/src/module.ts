@@ -1992,19 +1992,39 @@ export function readCompanionActivityStatusSnapshot(options: {
   if (!persona) return null;
 
   const dbPath = path.join(options.personasDir, safeId, "activities.sqlite");
-  const policy: QuietPolicyConfig = { ...DEFAULT_QUIET_POLICY, ...(options.policy || {}) };
+  const personaActivityCfg = options.globalCfg.activities?.personas?.[safeId];
+  const policy: QuietPolicyConfig = {
+    ...DEFAULT_QUIET_POLICY,
+    ...(personaActivityCfg?.quietPolicy || {}),
+    ...(options.policy || {}),
+  };
   const { dayStartMs, dayEndMs } = getLocalTimeParts(Date.now(), policy.timeZone);
-  const snap = readActivityStoreSnapshot(dbPath, dayStartMs, dayEndMs);
+  const pinnedRoute = personaActivityCfg
+    ? {
+        world: personaActivityCfg.world,
+        channelId: personaActivityCfg.channelId,
+        scope: personaActivityCfg.scope,
+      }
+    : undefined;
+  const snap = readActivityStoreSnapshot(dbPath, dayStartMs, dayEndMs, pinnedRoute);
 
   return {
     status: {
       running: false,
+      timerActive: false,
       tickCount: 0,
       openLoopsCount: snap.openLoopsCount,
       journalCount: snap.journalCount,
       personaSentTodayCount: snap.deliveryStats.personaSentTodayCount,
       targetUnansweredStreak: snap.deliveryStats.targetUnansweredStreak,
       targetLastInboundAtMs: snap.deliveryStats.targetLastInboundAtMs,
+      pinnedRoute: pinnedRoute
+        ? {
+            ...pinnedRoute,
+            ...(personaActivityCfg?.label ? { label: personaActivityCfg.label } : {}),
+          }
+        : null,
+      allowRouteDrift: personaActivityCfg ? false : false,
       lastActiveRoute: snap.deliveryStats.lastActiveRoute,
       quietPolicy: policy,
       registeredActivities: ["builtin-open-loop-ambient"],
@@ -2191,11 +2211,33 @@ export function createCompanionActivityScheduler(options: {
     }),
   );
 
+  const personaActivityCfg = options.globalCfg.activities?.personas?.[safeId];
+  const pinnedRoute = personaActivityCfg
+    ? {
+        world: personaActivityCfg.world,
+        channelId: personaActivityCfg.channelId,
+        scope: personaActivityCfg.scope,
+      }
+    : undefined;
+  const effectivePolicy: Partial<QuietPolicyConfig> = {
+    ...(personaActivityCfg?.quietPolicy || {}),
+    ...(options.policy || {}),
+  };
+  const effectiveHeartbeatMs =
+    options.heartbeatIntervalMs ??
+    (personaActivityCfg?.heartbeatIntervalMinutes
+      ? personaActivityCfg.heartbeatIntervalMinutes * 60_000
+      : 45 * 60_000);
+
   return new EmaActivityScheduler({
     store,
     registry,
-    policy: options.policy,
-    heartbeatIntervalMs: options.heartbeatIntervalMs ?? 45 * 60_000,
+    policy: effectivePolicy,
+    pinnedRoute,
+    pinnedLabel: personaActivityCfg?.label,
+    // Production never drifts silently: requires explicit [activities.personas.<id>] pinned route!
+    allowRouteDrift: personaActivityCfg?.allowRouteDrift === true,
+    heartbeatIntervalMs: effectiveHeartbeatMs,
     // Strictly filter to L0 items tagged with the exact target scope (never leak DM items to groups!)
     getScopedMemoryExcerpt: (scope: string) => {
       if (!scope || !fs.existsSync(statePath)) return "";

@@ -257,6 +257,18 @@ export interface ActivitySchedulerOptions {
   store: EmaActivityStore;
   registry: EmaActivityRegistry;
   policy?: Partial<QuietPolicyConfig>;
+  /**
+   * Explicitly configured pinned delivery route (`{ world, channelId, scope }`).
+   * When set, autonomous proactive ticks ALWAYS target this route and NEVER drift to other channels.
+   */
+  pinnedRoute?: RouteKey;
+  /** Optional display label for `pinnedRoute` (e.g. group name). */
+  pinnedLabel?: string;
+  /**
+   * Whether to fall back to `lastActiveRoute` when `pinnedRoute` is unset.
+   * Defaults to `false` when `pinnedRoute` is set (and `true` otherwise for legacy/test callers unless explicitly disabled).
+   */
+  allowRouteDrift?: boolean;
   /** Heartbeat interval in ms (default: 45 minutes). */
   heartbeatIntervalMs?: number;
   /** Supplies a strictly scope-filtered recent memory excerpt (must NEVER return unscoped DM content). */
@@ -272,12 +284,15 @@ export interface ActivitySchedulerOptions {
 
 export interface ActivitySchedulerStatus {
   running: boolean;
+  timerActive: boolean;
   tickCount: number;
   openLoopsCount: number;
   journalCount: number;
   personaSentTodayCount: number;
   targetUnansweredStreak: number;
   targetLastInboundAtMs: number | null;
+  pinnedRoute: (RouteKey & { label?: string }) | null;
+  allowRouteDrift: boolean;
   lastActiveRoute: RouteKey | null;
   quietPolicy: QuietPolicyConfig;
   registeredActivities: string[];
@@ -296,6 +311,9 @@ export class EmaActivityScheduler {
   public readonly policy: QuietPolicyConfig;
 
   private readonly heartbeatIntervalMs: number;
+  private readonly pinnedRoute?: RouteKey;
+  private readonly pinnedLabel?: string;
+  private readonly allowRouteDrift: boolean;
   private readonly getScopedMemoryExcerpt?: (scope: string) => string;
   private readonly deliverIntent?: (intent: ProactiveIntent) => Promise<DeliverIntentOutcome>;
   private readonly now: () => number;
@@ -312,6 +330,15 @@ export class EmaActivityScheduler {
     this.registry = options.registry;
     this.policy = validateQuietPolicyConfig(options.policy);
     this.heartbeatIntervalMs = Math.max(60_000, options.heartbeatIntervalMs ?? 45 * 60_000);
+    this.pinnedRoute = options.pinnedRoute
+      ? {
+          world: options.pinnedRoute.world.trim(),
+          channelId: options.pinnedRoute.channelId.trim(),
+          scope: options.pinnedRoute.scope.trim(),
+        }
+      : undefined;
+    this.pinnedLabel = options.pinnedLabel?.trim() || undefined;
+    this.allowRouteDrift = this.pinnedRoute ? false : (options.allowRouteDrift ?? true);
     this.getScopedMemoryExcerpt = options.getScopedMemoryExcerpt;
     this.deliverIntent = options.deliverIntent;
     this.now = options.now ?? (() => Date.now());
@@ -380,17 +407,19 @@ export class EmaActivityScheduler {
       // Dry run MUST NOT mutate DB (`expireStaleOpenLoops`, `tickCount`, `lastTick`, journal, deliveries).
       const expiredLoopsCount = dryRun ? 0 : this.store.expireStaleOpenLoops(startMs);
       const timeParts = getLocalTimeParts(startMs, this.policy.timeZone);
+      const configuredRoute = options?.targetRoute || this.pinnedRoute;
       const initialStats = this.store.getDeliveryStats(
         timeParts.dayStartMs,
         timeParts.dayEndMs,
-        options?.targetRoute,
+        configuredRoute,
       );
 
-      const targetRoute = options?.targetRoute || initialStats.lastActiveRoute;
+      const targetRoute =
+        configuredRoute || (this.allowRouteDrift ? initialStats.lastActiveRoute : null);
       if (!targetRoute || !targetRoute.channelId || !targetRoute.scope || !targetRoute.world) {
         return {
           skipped: true,
-          reason: "no_active_target_route",
+          reason: this.allowRouteDrift ? "no_active_target_route" : "no_pinned_target_route",
           evaluatedAtMs: startMs,
           delivered: false,
           expiredLoopsCount,
@@ -729,15 +758,20 @@ export class EmaActivityScheduler {
   getStatus(): ActivitySchedulerStatus {
     const nowMs = this.now();
     const { dayStartMs, dayEndMs } = getLocalTimeParts(nowMs, this.policy.timeZone);
-    const stats = this.store.getDeliveryStats(dayStartMs, dayEndMs);
+    const stats = this.store.getDeliveryStats(dayStartMs, dayEndMs, this.pinnedRoute);
     return {
       running: this.running,
+      timerActive: Boolean(this.timer),
       tickCount: this.tickCount,
       openLoopsCount: this.store.countOpenLoops(),
       journalCount: this.store.countJournalEntries(),
       personaSentTodayCount: stats.personaSentTodayCount,
       targetUnansweredStreak: stats.targetUnansweredStreak,
       targetLastInboundAtMs: stats.targetLastInboundAtMs,
+      pinnedRoute: this.pinnedRoute
+        ? { ...this.pinnedRoute, ...(this.pinnedLabel ? { label: this.pinnedLabel } : {}) }
+        : null,
+      allowRouteDrift: this.allowRouteDrift,
       lastActiveRoute: stats.lastActiveRoute,
       quietPolicy: this.policy,
       registeredActivities: this.registry.list().map((a) => a.id),

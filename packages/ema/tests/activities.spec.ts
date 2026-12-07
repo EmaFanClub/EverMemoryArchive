@@ -11,10 +11,13 @@ import {
   PenguinServerLLMClient,
   emptyMetrics,
   evaluateQuietPolicy,
+  ensureEmaGlobalConfig,
   getLocalTimeParts,
   isMinuteInQuietHours,
+  loadEmaGlobalConfig,
   loadOrCreateCognitiveState,
   readActivityStoreSnapshot,
+  updateEmaActivitiesPersonaSection,
   type DeliverIntentOutcome,
   type ForkCompleteResponse,
   type LlmCallResponse,
@@ -451,5 +454,108 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     expect(loops[0].dueAtMs).toBe(Date.parse("2026-12-07T06:02:00Z") + 180 * 60_000);
 
     store.dispose();
+  });
+
+  it("pins proactive route via config and refuses to drift to DM or other channels", async () => {
+    const dir = mkTmpDir();
+    const cfg = ensureEmaGlobalConfig({ dataRoot: dir, emaDataDir: path.join(dir, "ema") });
+    updateEmaActivitiesPersonaSection(cfg.configPath, "sakana-kawaii", () => ({
+      world: "qqbot",
+      channel_id: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
+      scope: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
+      label: "示例交流群",
+      heartbeat_interval_minutes: 45,
+      allow_route_drift: false,
+    }));
+    const reloadedCfg = loadEmaGlobalConfig(cfg.configPath);
+    expect(reloadedCfg.activities?.personas["sakana-kawaii"]).toMatchObject({
+      world: "qqbot",
+      channelId: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
+      scope: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
+      label: "示例交流群",
+      heartbeatIntervalMinutes: 45,
+      allowRouteDrift: false,
+    });
+
+    const dbPath = path.join(dir, "pinned.sqlite");
+    const store = new EmaActivityStore(dbPath);
+    const pinnedRoute = {
+      world: "qqbot",
+      channelId: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
+      scope: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
+    };
+
+    const nowMs = Date.UTC(2026, 11, 7, 7, 0, 0); // 15:00 Asia/Shanghai
+    // User sends inbound messages in DM and another group AFTER startup
+    store.recordUserInbound({
+      world: "qqbot",
+      channelId: "qqbot:c2c:owner_dm",
+      scope: "qqbot:c2c:owner_dm",
+      nowMs: nowMs - 120 * 60_000,
+    });
+    store.recordUserInbound({
+      world: "qqbot",
+      channelId: "qqbot:group:some_other_group",
+      scope: "qqbot:group:some_other_group",
+      nowMs: nowMs - 10 * 60_000,
+    });
+
+    const deliveredTargets: string[] = [];
+    const registry = new EmaActivityRegistry();
+    registry.register({
+      id: "test-pinned",
+      name: "Test Pinned",
+      evaluate: async (ctx) => ({
+        intent: {
+          id: "intent-pinned-1",
+          activityId: "test-pinned",
+          kind: "proactive_message",
+          scope: ctx.targetScope,
+          world: ctx.targetWorld,
+          channelId: ctx.targetChannelId,
+          mood: "warm",
+          title: "群里冒泡",
+          message: "下午好呀，示例交流群里今天安静悄悄的",
+          diaryNote: "去群里打了个招呼",
+          reason: "test",
+        },
+        metrics: emptyMetrics(),
+      }),
+    });
+
+    const scheduler = new EmaActivityScheduler({
+      store,
+      registry,
+      pinnedRoute,
+      pinnedLabel: "示例交流群",
+      allowRouteDrift: false,
+      now: () => nowMs,
+      deliverIntent: async (intent) => {
+        deliveredTargets.push(intent.channelId);
+        return { status: "delivered", adapterMessageId: "qq-grp-proactive-1" };
+      },
+    });
+
+    const tick = await scheduler.runTick({ dryRun: false });
+    expect(tick.delivered).toBe(true);
+    expect(deliveredTargets).toEqual(["qqbot:group:GROUP_OPENID_EXAMPLE_0001"]);
+    expect(scheduler.getStatus().pinnedRoute).toEqual({
+      ...pinnedRoute,
+      label: "示例交流群",
+    });
+
+    // Scheduler with NO pinnedRoute and allowRouteDrift: false refuses to drift!
+    const unpinnedScheduler = new EmaActivityScheduler({
+      store,
+      registry,
+      allowRouteDrift: false,
+      now: () => nowMs,
+      deliverIntent: async () => ({ status: "delivered", adapterMessageId: "nope" }),
+    });
+    const skipped = await unpinnedScheduler.runTick({ dryRun: false });
+    expect(skipped.skipped).toBe(true);
+    expect(skipped.reason).toBe("no_pinned_target_route");
+
+    await scheduler.disposeAsync();
   });
 });
