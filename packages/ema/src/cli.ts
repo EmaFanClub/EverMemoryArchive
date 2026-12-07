@@ -63,8 +63,8 @@ World & Runtime Commands:
   ema world get <path> [--config <path>] [--url <url>]
     Query resources from the EMA Router (e.g. /world/web/channels/web:chatroom:default/items)
 
-  ema world post <path> [jsonBody] [--channel <id>] [--message <text>] [--config <path>] [--url <url>]
-    Dispatch an action or post an item to an EMA Router endpoint
+  ema world post <path> [jsonBody] [--channel <id>] [--message <text>] [--voice <text>] [--emotion <auto|happy|calm|sad|surprised|angry>] [--image|--audio|--video|--file <path>] [--reply-to-msg-id <id>] [--message-id <id>] [--proactive] [--config <path>] [--url <url>]
+    Dispatch an action or post text, local media (<= 5 MiB), or native TTS voice to an EMA Router endpoint
 
   ema world defer --channel <id> [--seconds <n>] [--reason <text>] [--cancel] [--list] [--url <url>]
     Schedule (or cancel/list) a non-blocking, interruptible patience timer for a channel
@@ -210,6 +210,14 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
     let flagSenderName: string | undefined;
     let flagBody: string | undefined;
     let flagProactive = false;
+    let flagImage: string | undefined;
+    let flagAudio: string | undefined;
+    let flagVideo: string | undefined;
+    let flagFile: string | undefined;
+    let flagVoice: string | undefined;
+    let flagEmotion: string | undefined;
+    let flagMessageId: string | undefined;
+    let flagReplyToMsgId: string | undefined;
     let flagSeconds: number | undefined;
     let flagReason: string | undefined;
     let flagCancel = false;
@@ -238,6 +246,36 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
         flagBody = args[++i];
       } else if (args[i] === "--proactive") {
         flagProactive = true;
+      } else if (args[i] === "--image") {
+        if (i + 1 >= args.length) throw new Error("[EMA World CLI Panic] --image requires a file path.");
+        if (flagImage !== undefined) throw new Error("[EMA World CLI Panic] Duplicate --image flag.");
+        flagImage = args[++i];
+      } else if (args[i] === "--audio") {
+        if (i + 1 >= args.length) throw new Error("[EMA World CLI Panic] --audio requires a .silk file path.");
+        if (flagAudio !== undefined) throw new Error("[EMA World CLI Panic] Duplicate --audio flag.");
+        flagAudio = args[++i];
+      } else if (args[i] === "--video") {
+        if (i + 1 >= args.length) throw new Error("[EMA World CLI Panic] --video requires a file path.");
+        if (flagVideo !== undefined) throw new Error("[EMA World CLI Panic] Duplicate --video flag.");
+        flagVideo = args[++i];
+      } else if (args[i] === "--file") {
+        if (i + 1 >= args.length) throw new Error("[EMA World CLI Panic] --file requires a file path.");
+        if (flagFile !== undefined) throw new Error("[EMA World CLI Panic] Duplicate --file flag.");
+        flagFile = args[++i];
+      } else if (args[i] === "--voice") {
+        if (i + 1 >= args.length) throw new Error("[EMA World CLI Panic] --voice requires spoken text.");
+        if (flagVoice !== undefined) throw new Error("[EMA World CLI Panic] Duplicate --voice flag.");
+        flagVoice = args[++i];
+      } else if (args[i] === "--emotion" || args[i] === "--voice-emotion") {
+        if (i + 1 >= args.length) throw new Error("[EMA World CLI Panic] --emotion requires a value.");
+        if (flagEmotion !== undefined) throw new Error("[EMA World CLI Panic] Duplicate --emotion flag.");
+        flagEmotion = args[++i];
+      } else if (args[i] === "--message-id" || args[i] === "--msg-id") {
+        if (i + 1 >= args.length) throw new Error("[EMA World CLI Panic] --message-id requires a value.");
+        flagMessageId = args[++i];
+      } else if (args[i] === "--reply-to-msg-id") {
+        if (i + 1 >= args.length) throw new Error("[EMA World CLI Panic] --reply-to-msg-id requires a value.");
+        flagReplyToMsgId = args[++i];
       } else if ((args[i] === "--seconds" || args[i] === "-s") && i + 1 < args.length) {
         const parsedSec = Number(args[++i]);
         if (!Number.isFinite(parsedSec) || parsedSec <= 0) {
@@ -371,6 +409,138 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
       if (flagMessage !== undefined) payloadObj.message = flagMessage;
       if (flagParent !== undefined) payloadObj.parentItemId = flagParent;
       if (flagProactive) payloadObj.proactive = true;
+      if (flagMessageId !== undefined) payloadObj.messageId = flagMessageId;
+      if (flagReplyToMsgId !== undefined) payloadObj.replyToMsgId = flagReplyToMsgId;
+
+      const mediaSpecs: Array<{ kind: "image" | "audio" | "video" | "file"; filePath: string }> = [];
+      if (flagImage !== undefined) mediaSpecs.push({ kind: "image", filePath: flagImage });
+      if (flagAudio !== undefined) mediaSpecs.push({ kind: "audio", filePath: flagAudio });
+      if (flagVideo !== undefined) mediaSpecs.push({ kind: "video", filePath: flagVideo });
+      if (flagFile !== undefined) mediaSpecs.push({ kind: "file", filePath: flagFile });
+
+      // Validate merged flags + JSON body BEFORE opening any local file!
+      const hasJsonAttachment = payloadObj.attachment !== undefined;
+      const hasJsonVoice =
+        typeof payloadObj.voiceText === "string" && payloadObj.voiceText.trim().length > 0;
+      const totalMediaAndVoice =
+        mediaSpecs.length +
+        (flagVoice !== undefined ? 1 : 0) +
+        (hasJsonAttachment ? 1 : 0) +
+        (hasJsonVoice ? 1 : 0);
+      if (totalMediaAndVoice > 1) {
+        throw new Error(
+          "[EMA World CLI Panic] Specify at most one media attachment or voice payload per post (cannot combine flags with JSON attachment/voiceText).",
+        );
+      }
+      const effectiveVoiceText =
+        flagVoice !== undefined
+          ? flagVoice.trim()
+          : hasJsonVoice
+            ? String(payloadObj.voiceText).trim()
+            : "";
+      if (flagEmotion !== undefined && !effectiveVoiceText) {
+        throw new Error("[EMA World CLI Panic] --emotion requires --voice (or JSON voiceText).");
+      }
+      const hasTextMessage =
+        (typeof payloadObj.message === "string" && payloadObj.message.trim().length > 0) ||
+        (typeof payloadObj.content === "string" && payloadObj.content.trim().length > 0);
+      if ((effectiveVoiceText || flagAudio !== undefined) && hasTextMessage) {
+        throw new Error(
+          "[EMA World CLI Panic] QQ voice/audio bubbles cannot carry text content simultaneously; send text in a separate post.",
+        );
+      }
+
+      if (mediaSpecs.length === 1) {
+        const spec = mediaSpecs[0];
+        const resolvedMediaPath = path.resolve(spec.filePath);
+        const ext = path.extname(resolvedMediaPath).toLowerCase();
+        if (spec.kind === "audio" && ext !== ".silk" && ext !== ".slk") {
+          throw new Error(
+            `[EMA World CLI Panic] --audio only supports verified Tencent .silk/.slk files (got '${ext || "none"}'). Use --voice "<text>" for TTS voice bubbles.`,
+          );
+        }
+        const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
+        const openFlags =
+          fs.constants.O_RDONLY |
+          ((fs.constants as Record<string, number>).O_NOFOLLOW ?? 0) |
+          ((fs.constants as Record<string, number>).O_NONBLOCK ?? 0);
+        let fd: number | null = null;
+        let buf: Buffer;
+        try {
+          fd = fs.openSync(resolvedMediaPath, openFlags);
+          const stat = fs.fstatSync(fd);
+          if (!stat.isFile()) {
+            throw new Error(
+              `[EMA World CLI Panic] Media path is not a regular file: ${resolvedMediaPath}`,
+            );
+          }
+          const chunks: Buffer[] = [];
+          let totalRead = 0;
+          const chunk = Buffer.alloc(64 * 1024);
+          while (true) {
+            const bytesRead = fs.readSync(fd, chunk, 0, chunk.length, null);
+            if (bytesRead === 0) break;
+            totalRead += bytesRead;
+            if (totalRead > MAX_MEDIA_BYTES) {
+              throw new Error(
+                `[EMA World CLI Panic] Media file exceeds QQ Bot 5 MiB limit (> ${MAX_MEDIA_BYTES} bytes).`,
+              );
+            }
+            chunks.push(Buffer.from(chunk.subarray(0, bytesRead)));
+          }
+          if (totalRead === 0) {
+            throw new Error(
+              `[EMA World CLI Panic] Media file is empty: ${resolvedMediaPath}`,
+            );
+          }
+          buf = Buffer.concat(chunks, totalRead);
+        } catch (err: any) {
+          if (err instanceof Error && err.message.startsWith("[EMA World CLI Panic]")) {
+            throw err;
+          }
+          if (err?.code === "ELOOP") {
+            throw new Error(
+              `[EMA World CLI Panic] Refusing symlink media path: ${resolvedMediaPath}`,
+            );
+          }
+          throw new Error(
+            `[EMA World CLI Panic] Failed to read media file '${resolvedMediaPath}': ${err?.code || err?.message || err}`,
+          );
+        } finally {
+          if (fd !== null) {
+            try {
+              fs.closeSync(fd);
+            } catch {
+              // Ignore close error
+            }
+          }
+        }
+        const mimeByExt: Record<string, string> = {
+          ".png": "image/png",
+          ".jpg": "image/jpeg",
+          ".jpeg": "image/jpeg",
+          ".gif": "image/gif",
+          ".webp": "image/webp",
+          ".silk": "audio/silk",
+          ".slk": "audio/silk",
+          ".mp4": "video/mp4",
+          ".pdf": "application/pdf",
+          ".txt": "text/plain",
+        };
+        payloadObj.attachment = {
+          kind: spec.kind,
+          fileName: path.basename(resolvedMediaPath),
+          mimeType: mimeByExt[ext] ?? "application/octet-stream",
+          size: buf.byteLength,
+          fileDataBase64: buf.toString("base64"),
+        };
+      }
+      if (flagVoice !== undefined) {
+        payloadObj.voiceText = flagVoice;
+      }
+      if (flagEmotion !== undefined) {
+        payloadObj.voiceEmotion = flagEmotion;
+      }
       if (flagSender !== undefined) {
         payloadObj.sender = flagSender;
         payloadObj.actorId = `actor:${flagSender.replace(/^actor:/, "")}`;

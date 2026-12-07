@@ -10,6 +10,7 @@
  *   contributions from separate persona plugin packages.
  */
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Bind, Interface, Module, Provide, Use } from "@prismshadow/penguin-core/plugin";
@@ -22,12 +23,15 @@ import {
   EmaChannelDeferManager,
   EmaMediaScratchpad,
   EmaMicroDreamCoordinator,
+  EmaSenseRegistry,
+  MiniMaxTtsSynthesizer,
   SimpleEmaInputBatcher,
   createWorldHubInstance,
   ensureEmaGlobalConfig,
   loadEmaGlobalConfig,
   SqliteWorldStore,
   type EmaInput,
+  type EmaTtsSynthesizer,
   type EmaWorld,
   type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
@@ -557,6 +561,53 @@ export class UseEmaPlugin {
       return { updatedInPlace: false };
     };
 
+    // Senses registry (`UseEmaPlugin.senses`): content-hash hot-reload of `[senses.tts]` that
+    // immediately disables/revokes TTS if config is deleted, removed, unreadable, or malformed,
+    // and only commits the hash after successful parse & swap.
+    const senseRegistry = new EmaSenseRegistry();
+    const MAX_SENSE_CONFIG_BYTES = 256 * 1024;
+    let cachedTtsConfigHash = "";
+    const refreshSensesFromConfig = (): EmaTtsSynthesizer | null => {
+      let rawBytes: Buffer;
+      try {
+        const st = fs.statSync(emaConfig.configPath);
+        if (!st.isFile() || st.size > MAX_SENSE_CONFIG_BYTES) {
+          cachedTtsConfigHash = "";
+          senseRegistry.setTts(null, "invalid");
+          return null;
+        }
+        rawBytes = fs.readFileSync(emaConfig.configPath);
+      } catch (err: any) {
+        cachedTtsConfigHash = "";
+        senseRegistry.setTts(null, err?.code === "ENOENT" ? "disabled" : "invalid");
+        return null;
+      }
+
+      const contentHash = crypto.createHash("sha256").update(rawBytes).digest("hex");
+      if (contentHash === cachedTtsConfigHash) {
+        return senseRegistry.getTts();
+      }
+
+      try {
+        const latest = loadEmaGlobalConfig(emaConfig.configPath);
+        if (latest.senses?.tts) {
+          const nextSynth = new MiniMaxTtsSynthesizer({ config: latest.senses.tts });
+          senseRegistry.setTts(nextSynth, nextSynth.isConfigured ? "ready" : "disabled");
+        } else {
+          senseRegistry.setTts(null, "disabled");
+        }
+        // Only commit hash AFTER parse, validation, and registry swap succeed!
+        cachedTtsConfigHash = contentHash;
+      } catch {
+        // Fail closed: immediately revoke stale synthesizer on invalid config so removed/corrupt
+        // credentials cannot persist indefinitely.
+        cachedTtsConfigHash = "";
+        senseRegistry.setTts(null, "invalid");
+      }
+      return senseRegistry.getTts();
+    };
+    refreshSensesFromConfig();
+
     const extraWorlds: Array<{ worldId: string; world: EmaWorld }> = [];
     const worldStores: SqliteWorldStore[] = [];
     let hub: SharedWorldHub;
@@ -576,6 +627,7 @@ export class UseEmaPlugin {
           config: emaConfig,
           store,
           dbPath,
+          getTtsSynthesizer: refreshSensesFromConfig,
           dispatchToCompanion,
           enrichPendingMessage,
         });
@@ -922,6 +974,27 @@ export class UseEmaPlugin {
           });
         },
         "Read-only summary inspection of Open Loops, Dream Journal & Quiet Policy status",
+      );
+
+      hub.router.serve(
+        "/world/senses/status",
+        (ctx) => {
+          if (ctx.method !== "GET") {
+            return new Response(JSON.stringify({ error: "GET required." }), {
+              status: 405,
+              headers: { "content-type": "application/json", "cache-control": "no-store" },
+            });
+          }
+          refreshSensesFromConfig();
+          return new Response(
+            JSON.stringify({ ok: true, senses: senseRegistry.getPublicStatus() }),
+            {
+              status: 200,
+              headers: { "content-type": "application/json", "cache-control": "no-store" },
+            },
+          );
+        },
+        "Read-only secret-free status of configured Senses (TTS / SILK voice synthesis)",
       );
 
       hub.router.serve(

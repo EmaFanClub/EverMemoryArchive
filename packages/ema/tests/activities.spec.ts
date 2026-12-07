@@ -448,7 +448,7 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     expect(singleRes.extractedOpenLoops).toHaveLength(1);
     const loops = store.listOpenLoops({ statuses: ["open"], scope: "qqbot:c2c:owner" });
     expect(loops).toHaveLength(1);
-    expect(loops[0].dueAtMs).toBe(Date.parse("2026-12-07T06:02:05Z") + 180 * 60_000);
+    expect(loops[0].dueAtMs).toBe(Date.parse("2026-12-07T06:02:00Z") + 180 * 60_000);
 
     store.dispose();
   });

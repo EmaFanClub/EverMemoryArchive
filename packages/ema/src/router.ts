@@ -14,6 +14,57 @@ import type {
   Disposable,
 } from "./interfaces.js";
 
+/**
+ * Hard streaming request-body cap for all EMA Router POST/PUT/PATCH routes.
+ * Sized at 8 MiB to comfortably hold a 5 MiB Base64 upload (6,990,508 chars) plus JSON metadata,
+ * while rejecting oversized or unbounded chunked bodies with HTTP 413 BEFORE `JSON.parse`.
+ */
+export const EMA_ROUTER_MAX_BODY_BYTES = 8 * 1024 * 1024;
+
+export class PayloadTooLargeError extends Error {
+  constructor(maxBytes: number) {
+    super(`Request body exceeds ${maxBytes} byte limit.`);
+    this.name = "PayloadTooLargeError";
+  }
+}
+
+export async function readRequestBytesBounded(
+  req: Request,
+  maxBytes: number = EMA_ROUTER_MAX_BODY_BYTES,
+): Promise<Uint8Array> {
+  const cl = req.headers.get("content-length");
+  if (cl) {
+    const parsedLen = Number(cl);
+    if (Number.isFinite(parsedLen) && parsedLen > maxBytes) {
+      await req.body?.cancel().catch(() => {});
+      throw new PayloadTooLargeError(maxBytes);
+    }
+  }
+  if (!req.body) {
+    return new Uint8Array(0);
+  }
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new PayloadTooLargeError(maxBytes);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = Buffer.concat(chunks, total);
+  return new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength);
+}
+
 interface RouteRegistration {
   readonly path: string;
   readonly handler: EmaRouteHandler;
@@ -77,10 +128,20 @@ export class SimpleEmaRouter implements EmaRouter {
           let rawBodyBytes: Uint8Array | undefined;
           if (c.req.method === "POST" || c.req.method === "PUT" || c.req.method === "PATCH") {
             const contentType = c.req.header("content-type") || "";
-            const buf = await c.req.arrayBuffer().catch(() => undefined);
-            if (buf !== undefined) {
-              rawBodyBytes = new Uint8Array(buf);
-              rawBody = Buffer.from(rawBodyBytes).toString("utf8");
+            try {
+              rawBodyBytes = await readRequestBytesBounded(c.req.raw, EMA_ROUTER_MAX_BODY_BYTES);
+            } catch (err) {
+              if (err instanceof PayloadTooLargeError) {
+                return c.json({ error: "Payload too large." }, 413);
+              }
+              throw err;
+            }
+            if (rawBodyBytes.byteLength > 0) {
+              rawBody = Buffer.from(
+                rawBodyBytes.buffer,
+                rawBodyBytes.byteOffset,
+                rawBodyBytes.byteLength,
+              ).toString("utf8");
               if (contentType.includes("application/json")) {
                 try {
                   body = JSON.parse(rawBody);

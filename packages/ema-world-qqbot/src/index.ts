@@ -10,6 +10,7 @@ import type { Plugin } from "@prismshadow/penguin-core/plugin";
 import type {
   EmaAttachment,
   EmaGlobalConfig,
+  EmaTtsSynthesizer,
   EmaWorld,
   SqliteWorldStore,
 } from "@prism-shadow/EverMemoryArchive";
@@ -46,6 +47,8 @@ export const WORLD_ID = "qqbot";
           c2c: true,
           groupMention: true,
           media: true,
+          voice: true,
+          recall: true,
           websocket: true,
           webhook: true,
         },
@@ -69,6 +72,7 @@ export class EmaWorldQQBotPlugin {
     config: EmaGlobalConfig;
     store: SqliteWorldStore;
     dbPath: string;
+    getTtsSynthesizer?: () => EmaTtsSynthesizer | null;
     dispatchToCompanion?: (req: {
       worldId: string;
       channelId: string;
@@ -108,6 +112,7 @@ export class EmaWorldQQBotPlugin {
     const world = createQQBotWorld({
       config: qqbotCfg,
       store: deps.store,
+      getTtsSynthesizer: deps.getTtsSynthesizer,
       onInbound: deps.dispatchToCompanion
         ? async (input) => {
             if (!input.content.trim() && (!input.attachments || input.attachments.length === 0)) {
