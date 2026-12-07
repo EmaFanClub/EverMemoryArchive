@@ -96,6 +96,8 @@ export interface ProactiveIntent {
   message: string;
   diaryNote: string;
   reason: string;
+  /** Optional organic self-paced delay (minutes) before glancing at the channel next. */
+  nextCheckMinutes?: number;
 }
 
 export interface AmbientSenseSnapshot {
