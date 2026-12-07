@@ -33,12 +33,17 @@ import {
   PenguinServerLLMClient,
   EmaDreamEngine,
   EmaMediaScratchpad,
+  EmaMicroDreamEngine,
+  EmaMicroDreamCoordinator,
+  DEFAULT_D1_MAX_INDEX_BYTES,
+  DEFAULT_D1_TARGET_INDEX_BYTES,
   loadOrCreateCognitiveState,
   startParallelRouteSessionConsolidator,
   type EmaAgentConfig,
   type EmaGlobalConfig,
   type EmaInput,
   type EmaPersonalityFeatureConfig,
+  type MicroDreamCoordinatorStatus,
   type ParallelRouteSessionConsolidatorHandle,
   type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
@@ -1796,6 +1801,81 @@ export function attachCompanionParallelConsolidator(options: {
     contextBudgetThresholdTokens: options.contextBudgetThresholdTokens ?? 48_000,
     refreshContextOnThreshold: true,
     appDataDir: options.globalCfg.appDataDir,
+  });
+}
+
+/**
+ * Creates a non-blocking Step-1 Micro-Dream (D_0) & Continuous Compression Dream (D_1)
+ * coordinator for a live companion persona:
+ * - D_0 forks the live Route Session after each processed message batch, archives raw turns
+ *   losslessly into `cold-archive.sqlite`, and appends structured Memory Index entries.
+ * - D_1 triggers automatically when the rendered Memory Index exceeds 32 KB, compressing down
+ *   to <= 24 KB across multiple attempts verified by a Random Trajectory Selector + Blind Reader
+ *   + Fact Teacher forgetting check.
+ */
+export function createCompanionMicroDreamCoordinator(options: {
+  personaId: string;
+  personasDir: string;
+  globalCfg: EmaGlobalConfig;
+  runtime?: UseEmaRuntimeOptions;
+  projectId?: string;
+  maxIndexBytes?: number;
+  targetIndexBytes?: number;
+  d1MaxAttempts?: number;
+  d1SampleCount?: number;
+  idleFlushMs?: number;
+  tailRefreshThresholdTokens?: number;
+  syncAgentsPolicy?: "immediate" | "on_idle_or_d1";
+}): EmaMicroDreamCoordinator {
+  const safeId = assertSafeId(options.personaId, "persona id");
+  const persona = getPersona(safeId, options.personasDir, options.globalCfg);
+  const charName =
+    persona?.parsed?.persona?.persona?.display_name ||
+    persona?.parsed?.persona?.persona?.name ||
+    safeId;
+  const protagonistName = persona?.profile?.owner || "主人";
+  const agentId = toAgentId(safeId);
+  const personaDir = path.join(options.personasDir, safeId);
+  const statePath = path.join(personaDir, "cognitive-state.json");
+  const archiveDbPath = path.join(personaDir, "cold-archive.sqlite");
+  const telemetryPath = path.join(personaDir, "dream-telemetry.jsonl");
+  const projectId = options.projectId || "default_project";
+  const { baseUrl, token } = resolvePenguinServerConnection(options.runtime?.dataRoot);
+
+  const state = loadOrCreateCognitiveState({
+    statePath,
+    agentId,
+    companionName: charName,
+    protagonistName,
+  });
+
+  const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
+  const engine = new EmaMicroDreamEngine(
+    {
+      targetCharacter: charName,
+      protagonistCharacter: protagonistName,
+      companionAgentId: agentId,
+      evaluatorAgentId: agentId,
+      archiveDbPath,
+      statePath,
+      telemetryPath,
+      appDataDir: options.globalCfg.appDataDir,
+      syncAgentOnDisk: true,
+      syncAgentsPolicy: options.syncAgentsPolicy ?? "on_idle_or_d1",
+      maxIndexBytes: options.maxIndexBytes ?? DEFAULT_D1_MAX_INDEX_BYTES,
+      targetIndexBytes: options.targetIndexBytes ?? DEFAULT_D1_TARGET_INDEX_BYTES,
+      d1MaxAttempts: options.d1MaxAttempts ?? 4,
+      d1SampleCount: options.d1SampleCount ?? 5,
+    },
+    { client },
+  );
+
+  return new EmaMicroDreamCoordinator({
+    engine,
+    state,
+    idleFlushMs: options.idleFlushMs ?? 5 * 60_000,
+    tailRefreshThresholdTokens: options.tailRefreshThresholdTokens ?? 48_000,
+    refreshSessionOnIdle: true,
   });
 }
 

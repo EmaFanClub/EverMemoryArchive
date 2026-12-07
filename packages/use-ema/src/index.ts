@@ -20,6 +20,7 @@ import {
   EMA_APP_ID,
   EmaChannelDeferManager,
   EmaMediaScratchpad,
+  EmaMicroDreamCoordinator,
   SimpleEmaInputBatcher,
   createWorldHubInstance,
   ensureEmaGlobalConfig,
@@ -27,14 +28,14 @@ import {
   SqliteWorldStore,
   type EmaInput,
   type EmaWorld,
-  type ParallelRouteSessionConsolidatorHandle,
   type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
 import {
   assertSafeId,
-  attachCompanionParallelConsolidator,
+  createCompanionMicroDreamCoordinator,
   dispatchWorldDeferElapsedToAgentSession,
   dispatchWorldInputToAgentSession,
+  getPersonaChatState,
   listPersonas,
 } from "./module.js";
 import {
@@ -247,38 +248,40 @@ export class UseEmaPlugin {
       dir: path.join(emaConfig.world.dataDir, "media-scratchpad"),
     });
 
-    // Per-persona serialized queue & parallel RFC-0006/RFC-0007 prefix consolidators
+    // Per-persona serialized foreground queue & non-blocking D_0 / D_1 Micro-Dream coordinators
     const companionChains = new Map<string, Promise<unknown>>();
-    const consolidators = new Map<string, { sessionId: string; handle: ParallelRouteSessionConsolidatorHandle }>();
+    const microDreamCoordinators = new Map<string, EmaMicroDreamCoordinator>();
     const channelLastPersona = new Map<string, string>();
 
-    const ensureConsolidator = (
+    const getOrCreateMicroDreamCoordinator = (
+      personaId: string,
+      latestCfg: ReturnType<typeof loadEmaGlobalConfig>,
+    ): EmaMicroDreamCoordinator | null => {
+      const existing = microDreamCoordinators.get(personaId);
+      if (existing) return existing;
+      try {
+        const coordinator = createCompanionMicroDreamCoordinator({
+          personaId,
+          personasDir: latestCfg.personasDir,
+          globalCfg: latestCfg,
+          runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: this.worldHub },
+        });
+        microDreamCoordinators.set(personaId, coordinator);
+        return coordinator;
+      } catch {
+        // Non-fatal: foreground chat continues even if background micro-dream fails to init.
+        return null;
+      }
+    };
+
+    const scheduleMicroDreamAfterBatch = (
       personaId: string,
       sessionId: string,
       latestCfg: ReturnType<typeof loadEmaGlobalConfig>,
     ) => {
       if (!sessionId) return;
-      const existing = consolidators.get(personaId);
-      if (existing && existing.sessionId === sessionId) return;
-      if (existing) {
-        try {
-          existing.handle.dispose();
-        } catch {
-          // Ignore disposal error
-        }
-      }
-      try {
-        const handle = attachCompanionParallelConsolidator({
-          personaId,
-          routeSessionId: sessionId,
-          personasDir: latestCfg.personasDir,
-          globalCfg: latestCfg,
-          runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: this.worldHub },
-        });
-        consolidators.set(personaId, { sessionId, handle });
-      } catch {
-        // Non-fatal: foreground chat continues even if background consolidator fails to init.
-      }
+      const coordinator = getOrCreateMicroDreamCoordinator(personaId, latestCfg);
+      coordinator?.notifyBatchProcessed(sessionId);
     };
 
     const resolveTargetPersona = (
@@ -340,7 +343,7 @@ export class UseEmaPlugin {
               },
             );
             if (res.sessionId) {
-              ensureConsolidator(personaId, res.sessionId, latestCfg);
+              scheduleMicroDreamAfterBatch(personaId, res.sessionId, latestCfg);
             }
             return res;
           });
@@ -392,7 +395,7 @@ export class UseEmaPlugin {
             },
           );
           if (res.sessionId) {
-            ensureConsolidator(personaId, res.sessionId, latestCfg);
+            scheduleMicroDreamAfterBatch(personaId, res.sessionId, latestCfg);
           }
           return res;
         });
@@ -554,6 +557,102 @@ export class UseEmaPlugin {
         },
         "Inspect unread pending inbound messages in InputBatcher",
       );
+
+      hub.router.serve(
+        "/world/dream/status",
+        (ctx) => {
+          const personaFilter = ctx.query.get("persona")?.trim() || undefined;
+          const latestCfg = (() => {
+            try {
+              return loadEmaGlobalConfig(emaConfig.configPath);
+            } catch {
+              return emaConfig;
+            }
+          })();
+          if (personaFilter) {
+            const coord = getOrCreateMicroDreamCoordinator(personaFilter, latestCfg);
+            return {
+              ok: true,
+              personaId: personaFilter,
+              status: coord ? coord.getStatus() : null,
+            };
+          }
+          const personas: Record<string, unknown> = {};
+          for (const [pid, coord] of microDreamCoordinators.entries()) {
+            personas[pid] = coord.getStatus();
+          }
+          return { ok: true, personas };
+        },
+        "Inspect live D_0 / D_1 micro-dream status and Memory Index byte budget",
+      );
+
+      hub.router.serve(
+        "/world/dream/trigger",
+        async (ctx) => {
+          if (ctx.method !== "POST") {
+            return new Response(JSON.stringify({ error: "POST required." }), {
+              status: 405,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const body = (ctx.body && typeof ctx.body === "object" ? ctx.body : {}) as {
+            personaId?: string;
+            mode?: "d0" | "d1" | "flush_idle";
+            routeSessionId?: string;
+            forceSyncAgentsMd?: boolean;
+          };
+          const latestCfg = (() => {
+            try {
+              return loadEmaGlobalConfig(emaConfig.configPath);
+            } catch {
+              return emaConfig;
+            }
+          })();
+          const personaId =
+            (typeof body.personaId === "string" && body.personaId.trim()) ||
+            latestCfg.world.qqbot?.defaultPersona ||
+            [...microDreamCoordinators.keys()][0] ||
+            "";
+          if (!personaId) {
+            return new Response(JSON.stringify({ error: "personaId is required." }), {
+              status: 400,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const coord = getOrCreateMicroDreamCoordinator(personaId, latestCfg);
+          if (!coord) {
+            return new Response(JSON.stringify({ error: `Unable to initialize coordinator for ${personaId}.` }), {
+              status: 404,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const mode = body.mode || "d0";
+          if (mode === "d1") {
+            const result = await coord.triggerD1({ force: true });
+            return { ok: true, personaId, mode, result, status: coord.getStatus() };
+          }
+          if (mode === "flush_idle") {
+            await coord.flushOnIdle();
+            return { ok: true, personaId, mode, status: coord.getStatus() };
+          }
+          const chat = getPersonaChatState(personaId, latestCfg.personasDir);
+          const sessionId =
+            (typeof body.routeSessionId === "string" && body.routeSessionId.trim()) ||
+            chat.worldRouteSessionId ||
+            "";
+          if (!sessionId) {
+            return new Response(JSON.stringify({ error: `No active routeSessionId found for ${personaId}.` }), {
+              status: 400,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const result = await coord.triggerD0(sessionId, {
+            forceSyncAgentsMd: body.forceSyncAgentsMd,
+          });
+          return { ok: true, personaId, mode, result, status: coord.getStatus() };
+        },
+        "Manually trigger D_0 micro-dream, D_1 compression dream, or idle flush",
+      );
     } catch (err) {
       batchSub.dispose();
       deferManager.dispose();
@@ -570,14 +669,14 @@ export class UseEmaPlugin {
         deferManager.dispose();
         inputBatcher.dispose();
         mediaScratchpad.dispose();
-        for (const { handle } of consolidators.values()) {
+        for (const coord of microDreamCoordinators.values()) {
           try {
-            handle.dispose();
+            coord.dispose();
           } catch {
             // Ignore disposal error
           }
         }
-        consolidators.clear();
+        microDreamCoordinators.clear();
         hub.dispose();
       } finally {
         closeStoresReverse(worldStores);

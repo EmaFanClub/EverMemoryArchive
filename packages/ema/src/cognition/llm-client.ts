@@ -37,6 +37,18 @@ export interface LlmCallResponse {
   sessionId: string;
 }
 
+export interface ForkTracePosition {
+  fileIndex: number;
+  ordinal: number;
+}
+
+export interface ForkCompleteResponse extends LlmCallResponse {
+  /** True when the prompt actually executed inside a native Penguin session fork. */
+  usedFork: boolean;
+  /** Source session ID that was forked (when `usedFork === true`). */
+  forkedFromSessionId?: string;
+}
+
 export interface RouteSessionMetadata {
   sessionId: string;
   agentId: string;
@@ -336,6 +348,168 @@ export class PenguinServerLLMClient {
   }
 
   /**
+   * Reads committed `<Input_t, latentOS_t, Action_t>` turns from a live Penguin Route Session's
+   * trace shard(s) non-destructively (ignoring any in-flight incomplete user turn).
+   */
+  async readRouteSessionTurns(
+    agentId: string,
+    sessionIdOrSuffix: string,
+    options?: {
+      projectId?: string;
+      defaultSender?: string;
+      defaultChannel?: string;
+      tracePathOverride?: string;
+    },
+  ): Promise<{ sessionId: string; turns: LiveConversationTurn[]; tracePaths: string[] }> {
+    let resolvedSessionId = sessionIdOrSuffix;
+    let tracePaths: string[] = [];
+
+    if (options?.tracePathOverride) {
+      tracePaths = [options.tracePathOverride];
+    } else {
+      const meta = await this.resolveRouteSession(
+        agentId,
+        sessionIdOrSuffix,
+        options?.projectId ?? this.defaultProjectId,
+      );
+      resolvedSessionId = meta.sessionId || sessionIdOrSuffix;
+      if (meta.traceShardPaths && meta.traceShardPaths.length > 0) {
+        tracePaths = meta.traceShardPaths;
+      } else if (meta.tracePath) {
+        tracePaths = [meta.tracePath];
+      }
+    }
+
+    const existingPaths = tracePaths.filter((p) => p && fs.existsSync(p));
+    if (existingPaths.length === 0) {
+      return { sessionId: resolvedSessionId, turns: [], tracePaths: [] };
+    }
+
+    const combined = existingPaths.map((p) => fs.readFileSync(p, "utf8")).join("\n");
+    const turns = parseSessionTraceTurns(combined, {
+      sessionId: resolvedSessionId,
+      defaultSender: options?.defaultSender,
+      defaultChannel: options?.defaultChannel,
+    });
+    return { sessionId: resolvedSessionId, turns, tracePaths: existingPaths };
+  }
+
+  /**
+   * Finds the latest completed root-assistant text reply `{ fileIndex, ordinal }` in a live
+   * Penguin Route Session so `POST /api/sessions/:id/fork` can clone its exact trace prefix.
+   */
+  async findLatestForkPosition(
+    agentId: string,
+    sessionIdOrSuffix: string,
+    projectId = this.defaultProjectId,
+  ): Promise<{ sessionId: string; position: ForkTracePosition } | null> {
+    const meta = await this.resolveRouteSession(agentId, sessionIdOrSuffix, projectId);
+    const shardPaths =
+      meta.traceShardPaths && meta.traceShardPaths.length > 0
+        ? meta.traceShardPaths
+        : meta.tracePath
+          ? [meta.tracePath]
+          : [];
+    if (shardPaths.length === 0) return null;
+
+    // Scan from newest shard backwards to find the most recent completed root assistant reply.
+    for (let i = shardPaths.length - 1; i >= 0; i--) {
+      const shardPath = shardPaths[i];
+      if (!fs.existsSync(shardPath)) continue;
+      const idxMatch = path.basename(shardPath).match(/_(\d+)\.jsonl$/i);
+      const fileIndex = idxMatch ? Number.parseInt(idxMatch[1], 10) : i + 1;
+      if (!Number.isSafeInteger(fileIndex) || fileIndex < 1) continue;
+      try {
+        const content = fs.readFileSync(shardPath, "utf8");
+        const ordinal = findLatestAssistantForkPositionInTrace(content);
+        if (ordinal !== null) {
+          return {
+            sessionId: meta.sessionId,
+            position: { fileIndex, ordinal },
+          };
+        }
+      } catch {
+        // Ignore unreadable shard and try earlier shard
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Executes a single prompt inside a native Penguin session fork (`POST /api/sessions/:id/fork`)
+   * of `sourceSessionId` so the worker shares the live KV cache prefix and sees the latest turns
+   * without mutating or blocking the foreground Route Session.
+   *
+   * Safety guarantees:
+   * - Forces `approvalMode: "deny-all"` on the fork before dispatching the task so the background
+   *   worker can never invoke `ema world post` or any external side-effecting tool.
+   * - Unconditionally calls `DELETE /api/sessions/:forkId` in `finally`.
+   * - Falls back cleanly to a standalone ephemeral `complete()` call if the source session has no
+   *   forkable assistant reply yet (reporting `usedFork: false`).
+   */
+  async completeInFork(
+    sourceSessionId: string,
+    prompt: string,
+    options: LlmCallOptions = {},
+  ): Promise<ForkCompleteResponse> {
+    const agentId = options.agentId || "ema_minimal";
+    const projectId = options.projectId || this.defaultProjectId;
+
+    const forkTarget = await this.findLatestForkPosition(
+      agentId,
+      sourceSessionId,
+      projectId,
+    ).catch(() => null);
+
+    if (!forkTarget) {
+      const fallback = await this.complete(prompt, options);
+      return { ...fallback, usedFork: false };
+    }
+
+    const startedAt = Date.now();
+    let forkSessionId: string | null = null;
+    try {
+      const forked = await this.requestJson<{ session: { sessionId: string } }>(
+        "POST",
+        `/api/sessions/${encodeURIComponent(forkTarget.sessionId)}/fork`,
+        { position: forkTarget.position },
+      );
+      forkSessionId = forked?.session?.sessionId || null;
+    } catch {
+      const fallback = await this.complete(prompt, options);
+      return { ...fallback, usedFork: false };
+    }
+
+    if (!forkSessionId) {
+      const fallback = await this.complete(prompt, options);
+      return { ...fallback, usedFork: false };
+    }
+
+    // Lock down the forked session before sending the prompt: never allow tool execution.
+    const patchBody: Record<string, unknown> = {
+      approvalMode: "deny-all",
+    };
+    if (options.thinkingLevel) {
+      patchBody.thinkingLevel = options.thinkingLevel;
+    }
+    if (options.provider && options.modelId) {
+      patchBody.provider = options.provider;
+      patchBody.modelId = options.modelId;
+    }
+
+    const res = await this.runSingleTurnAndDelete(forkSessionId, prompt, {
+      ...options,
+      patchBeforeStream: patchBody,
+      startedAt,
+    });
+    return {
+      ...res,
+      usedFork: true,
+      forkedFromSessionId: forkTarget.sessionId,
+    };
+  }
+
+  /**
    * Executes a single prompt in an isolated ephemeral worker session with automatic retry
    * and guaranteed `DELETE /api/sessions/:id` cleanup so it never blocks or clutters
    * the Actor's primary Route Session.
@@ -364,7 +538,6 @@ export class PenguinServerLLMClient {
     const projectId = options.projectId || this.defaultProjectId;
     const agentId = options.agentId || "ema_minimal";
     const workspace = options.workspace || this.defaultWorkspace;
-    const timeoutMs = options.timeoutMs ?? 180_000;
 
     const createBody: Record<string, unknown> = {
       workspace,
@@ -383,6 +556,23 @@ export class PenguinServerLLMClient {
       createBody,
     );
     const sessionId = created.session.sessionId;
+    return this.runSingleTurnAndDelete(sessionId, prompt, {
+      ...options,
+      patchBeforeStream: options.thinkingLevel ? { thinkingLevel: options.thinkingLevel } : undefined,
+      startedAt,
+    });
+  }
+
+  private async runSingleTurnAndDelete(
+    sessionId: string,
+    prompt: string,
+    options: LlmCallOptions & {
+      patchBeforeStream?: Record<string, unknown>;
+      startedAt?: number;
+    } = {},
+  ): Promise<LlmCallResponse> {
+    const startedAt = options.startedAt ?? Date.now();
+    const timeoutMs = options.timeoutMs ?? 180_000;
 
     const abortController = new AbortController();
     const timer = setTimeout(() => abortController.abort(), timeoutMs);
@@ -397,11 +587,11 @@ export class PenguinServerLLMClient {
     let costUsd = 0;
 
     try {
-      if (options.thinkingLevel) {
+      if (options.patchBeforeStream && Object.keys(options.patchBeforeStream).length > 0) {
         await this.requestJson(
           "PATCH",
           `/api/sessions/${encodeURIComponent(sessionId)}`,
-          { thinkingLevel: options.thinkingLevel },
+          options.patchBeforeStream,
         );
       }
 
@@ -781,6 +971,56 @@ function extractEmaWorldPostMessageFromToolCall(payload: any): string | null {
     return jsonMatch[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim() || null;
   }
   return null;
+}
+
+/**
+ * Finds the 0-based JSONL record ordinal of the latest completed root-assistant text reply
+ * outside any compaction span, matching Penguin Server's `forkSessionTrace` validation.
+ */
+export function findLatestAssistantForkPositionInTrace(traceJsonlContent: string): number | null {
+  const lines = traceJsonlContent
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  let inCompaction = false;
+  let validOrdinal = 0;
+  let lastValidAssistantOrdinal: number | null = null;
+
+  for (const line of lines) {
+    let parsed: any;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const currentOrdinal = validOrdinal;
+    validOrdinal += 1;
+
+    if (parsed?.type === "event_msg") {
+      if (parsed.payload?.type === "compaction_begin") {
+        inCompaction = true;
+      } else if (parsed.payload?.type === "compaction_end") {
+        inCompaction = false;
+      }
+      continue;
+    }
+    if (inCompaction) continue;
+    if ((parsed?.origin?.length ?? 0) > 0) continue;
+
+    const p = parsed?.payload;
+    if (
+      parsed?.type === "model_msg" &&
+      p?.type === "text" &&
+      p?.role === "assistant" &&
+      typeof p?.text === "string" &&
+      p.text.trim() !== ""
+    ) {
+      lastValidAssistantOrdinal = currentOrdinal;
+    }
+  }
+
+  return lastValidAssistantOrdinal;
 }
 
 /**
