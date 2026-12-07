@@ -1261,192 +1261,18 @@ export interface PersonaChatMessage {
   senderName?: string;
 }
 
-export interface WorldRouteSessionSlot {
-  sessionId: string;
-  styleHash?: string;
-  world: string;
-  channelId: string;
-  projectId: string;
-  updatedAt: string;
-}
-
 export interface PersonaChatSession {
   personaId: string;
   agentId: string;
   sessionId?: string;
   hostSessionId?: string;
-  /**
-   * Diagnostic pointer to the most recently active route session ID.
-   * NEVER reused across different `(projectId, world, channelId)` routes — isolated per-route
-   * sessions live exclusively in `worldRouteSessions`.
-   */
+  /** Persistent Penguin Agent Session ID for this companion's unified foreground route session (`actor.session`). */
   worldRouteSessionId?: string;
-  /** Legacy global style hash (superseded by per-slot `worldRouteSessions[key].styleHash`). */
+  /** SHA-256 hash of `AGENTS.md` personality/style sections (before `## 7.`); triggers session rotation when style changes. */
   worldRouteStyleHash?: string;
-  /** Strictly isolated persistent Penguin session slots keyed by `${projectId}|${world}|${channelId}`. */
-  worldRouteSessions?: Record<string, WorldRouteSessionSlot>;
   title: string;
   updatedAt: string;
   messages: PersonaChatMessage[];
-}
-
-export function buildWorldRouteSessionKey(params: {
-  projectId: string;
-  world: string;
-  channelId: string;
-}): string {
-  const proj = params.projectId.trim() || "default_project";
-  const world = params.world.trim();
-  const channelId = params.channelId.trim();
-  if (!world || !channelId) {
-    throw new Error("[EMA Route Isolation] world and channelId are required for route session key.");
-  }
-  return `${proj}|${world}|${channelId}`;
-}
-
-export function resolveWorldRouteSessionSlot(
-  chat: PersonaChatSession,
-  params: { projectId: string; world: string; channelId: string },
-  personasDir?: string,
-): WorldRouteSessionSlot | null {
-  const key = buildWorldRouteSessionKey(params);
-  // Prefer dedicated transactional route-sessions.json store (immune to Studio chat-session overwrites)
-  if (personasDir && chat.personaId) {
-    const dedicated = readRouteSessionsStore(chat.personaId, personasDir);
-    if (Object.hasOwn(dedicated, key)) {
-      const slot = dedicated[key];
-      if (
-        slot &&
-        typeof slot.sessionId === "string" &&
-        slot.sessionId.trim() &&
-        slot.world === params.world.trim() &&
-        slot.channelId === params.channelId.trim() &&
-        slot.projectId === (params.projectId.trim() || "default_project")
-      ) {
-        return slot;
-      }
-    }
-  }
-  const map = chat.worldRouteSessions;
-  if (!map || typeof map !== "object") return null;
-  if (!Object.hasOwn(map, key)) return null;
-  const slot = map[key];
-  if (!slot || typeof slot.sessionId !== "string" || !slot.sessionId.trim()) return null;
-  if (
-    slot.world !== params.world.trim() ||
-    slot.channelId !== params.channelId.trim() ||
-    slot.projectId !== (params.projectId.trim() || "default_project")
-  ) {
-    return null;
-  }
-  return slot;
-}
-
-/**
- * Reads isolated per-route session slots from `<personaDir>/route-sessions.json`.
- * Kept strictly separate from `chat-session.json` so Studio UI chat writes/resets
- * can never erase or clobber active external World route slots.
- */
-export function readRouteSessionsStore(
-  personaId: string,
-  personasDir = getPersonasDir(),
-): Record<string, WorldRouteSessionSlot> {
-  const out: Record<string, WorldRouteSessionSlot> = Object.create(null);
-  let safeId: string;
-  try {
-    safeId = assertSafeId(personaId, "persona id");
-  } catch {
-    return out;
-  }
-  const filePath = path.join(personasDir, safeId, "route-sessions.json");
-  if (!fs.existsSync(filePath)) return out;
-  try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, "utf-8")) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return out;
-    for (const [k, v] of Object.entries(parsed)) {
-      if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
-      if (v && typeof v === "object" && typeof (v as any).sessionId === "string" && (v as any).sessionId.trim()) {
-        out[k] = v as WorldRouteSessionSlot;
-      }
-    }
-  } catch {
-    // Return empty map on unreadable store
-  }
-  return out;
-}
-
-/**
- * Atomically updates a single `(projectId, world, channelId)` slot inside
- * `<personaDir>/route-sessions.json` under a lockfile so concurrent writers never lose slots.
- */
-export function upsertRouteSessionSlotAtomic(
-  personaId: string,
-  personasDir: string,
-  routeKey: string,
-  slot: WorldRouteSessionSlot,
-): void {
-  const safeId = assertSafeId(personaId, "persona id");
-  const personaPath = path.join(personasDir, safeId);
-  if (!fs.existsSync(personaPath)) return;
-  const target = path.join(personaPath, "route-sessions.json");
-  const lockPath = `${target}.lock`;
-  const deadline = Date.now() + 5_000;
-  let lockFd: number | null = null;
-  while (lockFd === null) {
-    try {
-      lockFd = fs.openSync(
-        lockPath,
-        fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY,
-        0o600,
-      );
-      fs.writeFileSync(lockFd, `${process.pid}\n`, "utf8");
-    } catch (err: any) {
-      if (err?.code !== "EEXIST") throw err;
-      try {
-        const st = fs.statSync(lockPath);
-        if (Date.now() - st.mtimeMs > 15_000) {
-          fs.unlinkSync(lockPath);
-          continue;
-        }
-      } catch {
-        continue;
-      }
-      if (Date.now() >= deadline) {
-        throw new Error("[EMA Route Isolation] Timed out acquiring route-sessions lock.");
-      }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
-    }
-  }
-  try {
-    const current = readRouteSessionsStore(safeId, personasDir);
-    current[routeKey] = slot;
-    const tmp = path.join(
-      personaPath,
-      `.route-sessions.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`,
-    );
-    try {
-      fs.writeFileSync(tmp, JSON.stringify(current, null, 2), { encoding: "utf-8", mode: 0o600 });
-      fs.renameSync(tmp, target);
-    } catch (err) {
-      try {
-        if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
-      } catch {
-        // Ignore
-      }
-      throw err;
-    }
-  } finally {
-    try {
-      if (lockFd !== null) fs.closeSync(lockFd);
-    } catch {
-      // Ignore
-    }
-    try {
-      fs.unlinkSync(lockPath);
-    } catch {
-      // Ignore
-    }
-  }
 }
 
 function writeChatSessionAtomic(personaPath: string, chat: PersonaChatSession): void {
@@ -1964,28 +1790,14 @@ export async function dispatchWorldDeferElapsedToAgentSession(
   const agentsMdPath = path.join(effectiveAppDataDir, "agents", chat.agentId, "agent_state", "AGENTS.md");
   const currentStyleHash = computeAgentsStylePrefixHash(agentsMdPath);
 
-  // Strictly resolve isolated per-route session slot (never reuse legacy mixed or other-channel sessions).
-  const routeKey = buildWorldRouteSessionKey({
-    projectId,
-    world: event.world,
-    channelId: event.channelId,
-  });
-  const existingSlot = resolveWorldRouteSessionSlot(
-    chat,
-    {
-      projectId,
-      world: event.world,
-      channelId: event.channelId,
-    },
-    personasDir,
-  );
+  // Unified single-stream foreground route session (`actor.session`) per companion.
   const targetSessionId =
-    existingSlot?.sessionId &&
+    chat.worldRouteSessionId &&
     currentStyleHash &&
-    existingSlot.styleHash &&
-    existingSlot.styleHash !== currentStyleHash
+    chat.worldRouteStyleHash &&
+    chat.worldRouteStyleHash !== currentStyleHash
       ? undefined
-      : existingSlot?.sessionId;
+      : chat.worldRouteSessionId;
 
   const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
   const res = await client.runInPersistentSession(prompt, {
@@ -1996,20 +1808,17 @@ export async function dispatchWorldDeferElapsedToAgentSession(
     modelId,
     approvalMode: "allow-all",
     thinkingLevel: "low",
-    title: `${charName} · ${event.world || "world"} · ${event.channelId.slice(-12)}`,
+    title: `${charName} · ${event.world || "world"} 常驻会话`,
   });
 
-  if (res.sessionId) {
-    const nowIso = new Date(nowMs).toISOString();
-    const slot: WorldRouteSessionSlot = {
-      sessionId: res.sessionId,
-      ...(currentStyleHash ? { styleHash: currentStyleHash } : {}),
-      world: event.world,
-      channelId: event.channelId,
-      projectId,
-      updatedAt: nowIso,
-    };
-    upsertRouteSessionSlotAtomic(safeId, personasDir, routeKey, slot);
+  if (res.sessionId && (res.sessionId !== chat.worldRouteSessionId || currentStyleHash !== chat.worldRouteStyleHash)) {
+    const latestChat = getPersonaChatState(safeId, personasDir);
+    latestChat.worldRouteSessionId = res.sessionId;
+    if (currentStyleHash) {
+      latestChat.worldRouteStyleHash = currentStyleHash;
+    }
+    latestChat.updatedAt = new Date(nowMs).toISOString();
+    writeChatSessionAtomic(path.join(personasDir, safeId), latestChat);
   }
 
   return {
@@ -2669,30 +2478,15 @@ export async function dispatchWorldInputToAgentSession(
   const agentsMdPath = path.join(effectiveAppDataDir, "agents", chat.agentId, "agent_state", "AGENTS.md");
   const currentStyleHash = computeAgentsStylePrefixHash(agentsMdPath);
 
-  // Strict per-route session isolation: each `(projectId, world, channelId)` gets its own
-  // persistent Penguin session so Group A, Group B, and C2C DMs NEVER share prompt history.
-  // Also automatically rotates the route slot when AGENTS.md style/persona sections change.
-  const routeKey = buildWorldRouteSessionKey({
-    projectId,
-    world: primaryWorld,
-    channelId: primaryChannel,
-  });
-  const existingSlot = resolveWorldRouteSessionSlot(
-    chat,
-    {
-      projectId,
-      world: primaryWorld,
-      channelId: primaryChannel,
-    },
-    personasDir,
-  );
+  // Unified single-stream foreground route session (`actor.session`) per companion (RFC-0001 / RFC-0007).
+  // Automatically rotates when AGENTS.md style/persona sections change.
   const targetSessionId =
-    existingSlot?.sessionId &&
+    chat.worldRouteSessionId &&
     currentStyleHash &&
-    existingSlot.styleHash &&
-    existingSlot.styleHash !== currentStyleHash
+    chat.worldRouteStyleHash &&
+    chat.worldRouteStyleHash !== currentStyleHash
       ? undefined
-      : existingSlot?.sessionId;
+      : chat.worldRouteSessionId;
 
   const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
   const res = await client.runInPersistentSession(prompt, {
@@ -2703,23 +2497,12 @@ export async function dispatchWorldInputToAgentSession(
     modelId,
     approvalMode: "allow-all",
     thinkingLevel: "low",
-    title: `${charName} · ${primaryWorld} · ${primaryChannel.slice(-12)}`,
+    title: `${charName} · ${primaryWorld} 常驻会话`,
     ...(inlineImageUrls.length > 0 ? { images: inlineImageUrls } : {}),
   });
 
-  // Persist route slot atomically in dedicated route-sessions.json BEFORE updating chat visibility log.
-  const nowIso = new Date(nowMs).toISOString();
-  const nextSlot: WorldRouteSessionSlot = {
-    sessionId: res.sessionId,
-    ...(currentStyleHash ? { styleHash: currentStyleHash } : {}),
-    world: primaryWorld,
-    channelId: primaryChannel,
-    projectId,
-    updatedAt: nowIso,
-  };
-  upsertRouteSessionSlotAtomic(safeId, personasDir, routeKey, nextSlot);
-
   // Re-read latest chat-session.json right before appending visibility rows so Studio turns are not clobbered.
+  const nowIso = new Date(nowMs).toISOString();
   const latestChat = getPersonaChatState(safeId, personasDir);
   for (const item of effectiveBatch) {
     const attLabels = (item.attachments ?? []).map((att) =>

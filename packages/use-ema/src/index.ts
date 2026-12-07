@@ -51,7 +51,6 @@ import {
   listPersonas,
   readCompanionActivityStatusSnapshot,
   readCompanionDreamStatusSnapshot,
-  resolveWorldRouteSessionSlot,
 } from "./module.js";
 import {
   EmaPersonaRegistry,
@@ -993,54 +992,10 @@ export class UseEmaPlugin {
             return { ok: true, personaId, mode, status: coord.getStatus() };
           }
           const chat = getPersonaChatState(personaId, latestCfg.personasDir);
-          const hasWorldArg = body.world !== undefined;
-          const hasChannelArg = body.channelId !== undefined;
-          if (hasWorldArg !== hasChannelArg) {
-            return new Response(
-              JSON.stringify({ error: "Both world and channelId must be provided together." }),
-              { status: 400, headers: { "content-type": "application/json" } },
-            );
-          }
-          const reqWorld = typeof body.world === "string" ? body.world.trim() : "";
-          const reqChannelId = typeof body.channelId === "string" ? body.channelId.trim() : "";
-          if (hasWorldArg && (!reqWorld || !reqChannelId)) {
-            return new Response(
-              JSON.stringify({ error: "world and channelId must be non-empty strings." }),
-              { status: 400, headers: { "content-type": "application/json" } },
-            );
-          }
-          let sessionId = "";
-          if (reqWorld && reqChannelId) {
-            sessionId =
-              resolveWorldRouteSessionSlot(
-                chat,
-                {
-                  projectId: DEFAULT_PENGUIN_PROJECT_ID,
-                  world: reqWorld,
-                  channelId: reqChannelId,
-                },
-                latestCfg.personasDir,
-              )?.sessionId || "";
-          } else {
-            const pinned = latestCfg.activities?.personas?.[personaId];
-            if (pinned) {
-              sessionId =
-                resolveWorldRouteSessionSlot(
-                  chat,
-                  {
-                    projectId: DEFAULT_PENGUIN_PROJECT_ID,
-                    world: pinned.world,
-                    channelId: pinned.channelId,
-                  },
-                  latestCfg.personasDir,
-                )?.sessionId || "";
-            }
-          }
+          const sessionId = chat.worldRouteSessionId?.trim() || "";
           if (!sessionId) {
             return new Response(
-              JSON.stringify({
-                error: `No isolated route session bound for ${personaId}${reqChannelId ? ` on ${reqWorld}/${reqChannelId}` : ""}.`,
-              }),
+              JSON.stringify({ error: `No active routeSessionId bound for ${personaId}.` }),
               { status: 400, headers: { "content-type": "application/json" } },
             );
           }
