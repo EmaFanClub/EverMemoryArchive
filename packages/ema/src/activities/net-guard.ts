@@ -187,23 +187,39 @@ const defaultDnsLookupAll: PublicDnsLookupFn = (hostname) =>
  * preserving the original hostname for TLS SNI and certificate verification.
  * Rejects redirects (3xx), non-public IPs, timeouts, and responses exceeding `maxBytes`.
  */
-export async function fetchHttpsPublicPinned(
+export interface PinnedHttpsBinaryResponse {
+  readonly buffer: Buffer;
+  readonly contentType?: string;
+}
+
+/**
+ * Fetches or POSTs an HTTPS URL using connection-time DNS resolution pinned to a verified public IP,
+ * with a single end-to-end deadline started BEFORE DNS lookup, a dedicated non-pooled connection
+ * (`agent: false` so sockets are never reused across lookups), immediate `res.destroy()` on errors,
+ * and strict rejection of redirects (3xx), non-public IPs, timeouts, and responses exceeding `maxBytes`.
+ */
+export async function fetchHttpsPublicPinnedBytes(
   rawUrl: string,
   options?: {
+    method?: "GET" | "POST";
+    body?: Buffer;
     headers?: Record<string, string>;
     timeoutMs?: number;
     maxBytes?: number;
     lookupImpl?: PublicDnsLookupFn;
   },
-): Promise<string> {
+): Promise<PinnedHttpsBinaryResponse> {
   const safeUrl = validatePublicHttpsFeedUrl(rawUrl);
   const parsed = new URL(safeUrl);
+  const method = options?.method ?? "GET";
+  const body = options?.body;
   const maxBytes = options?.maxBytes ?? MAX_FEED_RESPONSE_BYTES;
-  const timeoutMs = options?.timeoutMs ?? FEED_TIMEOUT_MS;
+  const timeoutMs = Math.max(500, options?.timeoutMs ?? FEED_TIMEOUT_MS);
+  const deadlineMs = Date.now() + timeoutMs;
   const lookupImpl = options?.lookupImpl ?? defaultDnsLookupAll;
   const hostname = parsed.hostname.replace(/^\[|\]$/g, "");
 
-  // Resolve and verify ALL returned addresses before opening any socket.
+  // Resolve and verify ALL returned addresses under the single end-to-end deadline BEFORE opening any socket.
   let chosen: { address: string; family: number };
   if (net.isIP(hostname) !== 0) {
     if (!isPublicIpAddress(hostname)) {
@@ -211,7 +227,30 @@ export async function fetchHttpsPublicPinned(
     }
     chosen = { address: hostname, family: net.isIP(hostname) };
   } else {
-    const resolved = await lookupImpl(hostname);
+    const dnsRemaining = Math.max(1, deadlineMs - Date.now());
+    const resolved = await new Promise<ReadonlyArray<{ address: string; family: number }>>(
+      (resolve, reject) => {
+        let done = false;
+        const t = setTimeout(() => {
+          if (done) return;
+          done = true;
+          reject(new Error("FEED_TIMEOUT"));
+        }, dnsRemaining);
+        lookupImpl(hostname)
+          .then((res) => {
+            if (done) return;
+            done = true;
+            clearTimeout(t);
+            resolve(res);
+          })
+          .catch((err) => {
+            if (done) return;
+            done = true;
+            clearTimeout(t);
+            reject(err);
+          });
+      },
+    );
     if (!resolved || resolved.length === 0) {
       throw new Error("DNS_RESOLUTION_EMPTY");
     }
@@ -223,7 +262,12 @@ export async function fetchHttpsPublicPinned(
     chosen = { address: resolved[0].address, family: resolved[0].family };
   }
 
-  return new Promise<string>((resolve, reject) => {
+  const remainingMs = deadlineMs - Date.now();
+  if (remainingMs <= 0) {
+    throw new Error("FEED_TIMEOUT");
+  }
+
+  return new Promise<PinnedHttpsBinaryResponse>((resolve, reject) => {
     let settled = false;
     const finishErr = (err: Error) => {
       if (settled) return;
@@ -231,11 +275,11 @@ export async function fetchHttpsPublicPinned(
       clearTimeout(timer);
       reject(err);
     };
-    const finishOk = (text: string) => {
+    const finishOk = (res: PinnedHttpsBinaryResponse) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve(text);
+      resolve(res);
     };
 
     const req = https.request(
@@ -244,7 +288,8 @@ export async function fetchHttpsPublicPinned(
         hostname,
         port: 443,
         path: `${parsed.pathname}${parsed.search}`,
-        method: "GET",
+        method,
+        agent: false, // Dedicated connection: never reuse pooled sockets across DNS checks
         servername: net.isIP(hostname) === 0 ? hostname : undefined,
         rejectUnauthorized: true,
         lookup: (_host, _opts, cb) => {
@@ -258,27 +303,36 @@ export async function fetchHttpsPublicPinned(
         },
         headers: {
           "User-Agent":
-            "EverMemoryArchive/1.0 (SocialBrowse; +https://github.com/EmaFanClub/EverMemoryArchive)",
+            "EverMemoryArchive/1.0 (NetworkGuard; +https://github.com/EmaFanClub/EverMemoryArchive)",
           Host: parsed.host,
+          Connection: "close",
+          ...(body ? { "Content-Length": String(body.byteLength) } : {}),
           ...(options?.headers ?? {}),
         },
       },
       (res) => {
         const status = res.statusCode ?? 0;
         if (status >= 300 && status < 400) {
-          res.resume();
+          res.destroy();
           req.destroy();
           return finishErr(new Error(`REDIRECT_DISALLOWED_${status}`));
         }
         if (status < 200 || status >= 300) {
-          res.resume();
+          res.destroy();
+          req.destroy();
           return finishErr(new Error(`HTTP_${status}`));
         }
         const cl = res.headers["content-length"];
         if (cl && Number(cl) > maxBytes) {
           res.destroy();
+          req.destroy();
           return finishErr(new Error("FEED_TOO_LARGE"));
         }
+        const rawContentType = res.headers["content-type"];
+        const contentType =
+          typeof rawContentType === "string"
+            ? rawContentType.split(";")[0].trim().toLowerCase()
+            : undefined;
         const chunks: Buffer[] = [];
         let total = 0;
         res.on("data", (chunk: Buffer) => {
@@ -294,7 +348,7 @@ export async function fetchHttpsPublicPinned(
         });
         res.on("end", () => {
           if (!settled) {
-            finishOk(Buffer.concat(chunks, total).toString("utf8"));
+            finishOk({ buffer: Buffer.concat(chunks, total), contentType });
           }
         });
         res.on("error", (err) => finishErr(err));
@@ -304,10 +358,45 @@ export async function fetchHttpsPublicPinned(
     const timer = setTimeout(() => {
       req.destroy(new Error("FEED_TIMEOUT"));
       finishErr(new Error("FEED_TIMEOUT"));
-    }, timeoutMs);
+    }, remainingMs);
 
     req.on("error", (err) => finishErr(err));
-    req.end();
+    if (body) {
+      req.end(body);
+    } else {
+      req.end();
+    }
+  });
+}
+
+export async function fetchHttpsPublicPinned(
+  rawUrl: string,
+  options?: {
+    method?: "GET" | "POST";
+    body?: Buffer;
+    headers?: Record<string, string>;
+    timeoutMs?: number;
+    maxBytes?: number;
+    lookupImpl?: PublicDnsLookupFn;
+  },
+): Promise<string> {
+  const { buffer } = await fetchHttpsPublicPinnedBytes(rawUrl, options);
+  return buffer.toString("utf8");
+}
+
+export async function postHttpsPublicPinned(
+  rawUrl: string,
+  options: {
+    body: Buffer;
+    headers?: Record<string, string>;
+    timeoutMs?: number;
+    maxBytes?: number;
+    lookupImpl?: PublicDnsLookupFn;
+  },
+): Promise<string> {
+  return fetchHttpsPublicPinned(rawUrl, {
+    ...options,
+    method: "POST",
   });
 }
 

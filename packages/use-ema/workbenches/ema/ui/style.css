@@ -1491,10 +1491,11 @@ body {
   padding: 5px 15px;
 }
 
-/* Slide-over Memory Drawer */
+/* Slide-over Memory Drawer (ArchiveView) */
 .memory-drawer {
-  width: 340px;
-  flex-shrink: 0;
+  width: min(390px, 92vw);
+  max-width: 100%;
+  flex-shrink: 1;
   border-left: 1px solid var(--border);
   background: var(--surface);
   display: flex;
@@ -1502,6 +1503,152 @@ body {
   height: 100%;
   min-height: 0;
   overflow: hidden;
+}
+
+.archive-budget-bar {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.archive-budget-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.archive-budget-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.archive-budget-fill {
+  height: 100%;
+  background: var(--status-ok);
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.archive-budget-fill.over-budget {
+  background: var(--status-err);
+}
+
+.archive-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.archive-tab {
+  flex: 1;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 5px 4px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.archive-tab:hover {
+  color: var(--fg);
+  background: var(--surface-hover);
+}
+
+.archive-tab.active {
+  color: var(--fg);
+  background: var(--surface-elevated);
+  border-color: var(--border);
+}
+
+.archive-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.archive-quick-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.archive-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin-top: 4px;
+}
+
+.archive-l1-item {
+  border-left: 2px solid var(--border-focus);
+}
+
+.archive-facts-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.archive-fact-chip {
+  font-size: 11px;
+  color: var(--fg-secondary);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.archive-item-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.archive-mini-btn {
+  font-size: 11px;
+  padding: 2px 7px;
+}
+
+.archive-danger-btn:hover {
+  color: var(--status-err);
+}
+
+.archive-edit-card {
+  gap: 6px;
+}
+
+.archive-status-pill {
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  color: var(--fg-secondary);
+}
+
+.archive-status-pill.status-open,
+.archive-status-pill.status-due,
+.archive-status-pill.status-followed_up {
+  color: var(--status-ok);
+  border-color: rgba(16, 185, 129, 0.35);
 }
 
 .drawer-header {
