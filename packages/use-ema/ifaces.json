@@ -1,5 +1,5 @@
 {
- "hash": "aaba7a5f09fa6fcaf5622729aff189f96c99baaac94e81bf249a9e42c435a532",
+ "hash": "c99983f221dcd202c0f0d468ff5238e351b7b4ab707e6a28ec67b66cd1eb7366",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -296,6 +296,9 @@
    "attachments?": {
     "$ref": "typescript#ReadonlyArray<EmaAttachment>"
    },
+   "metadata?": {
+    "$ref": "typescript#Record<string,unknown>"
+   },
    "preferredPersonaId?": "string"
   },
   "@penguinharness/use-ema#EmaWorldCompanionDispatchResult": {
@@ -438,7 +441,11 @@
     "$ref": "typescript#Record<string,string>"
    },
    "proactiveDailyLimit?": "number",
-   "observerToken?": "string"
+   "observerToken?": "string",
+   "observerWsUrl?": "string",
+   "observerGroups?": {
+    "$ref": "typescript#Array<string>"
+   }
   },
   "@prism-shadow/EverMemoryArchive#EmaWorldWebConfig": {
    "dbPath": "string",
@@ -474,6 +481,9 @@
   ],
   "typescript#Record<string,string>": {
    "[string]": "string"
+  },
+  "typescript#Record<string,unknown>": {
+   "[string]": "unknown"
   }
  },
  "modules": {

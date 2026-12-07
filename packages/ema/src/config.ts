@@ -62,8 +62,12 @@ export interface EmaWorldQQBotConfig {
   personaByOpenId?: Record<string, string>;
   aliases?: Record<string, string>;
   proactiveDailyLimit?: number;
-  /** Optional Bearer / access token protecting `POST /world/qqbot/observer/push` (SnowLuma / OneBot 11 push). */
+  /** Optional Bearer / X-Signature / access_token protecting observer push & WS endpoints. */
   observerToken?: string;
+  /** Optional Forward OneBot 11 Universal WebSocket URL (e.g. `ws://127.0.0.1:13001/`). */
+  observerWsUrl?: string;
+  /** Optional QQ group IDs observed by SnowLuma/OneBot for active `get_group_msg_history` WS lookup. */
+  observerGroups?: string[];
 }
 
 export function resolveQQBotAppSecret(cfg: Pick<EmaWorldQQBotConfig, "appSecret" | "appSecretFile">): string {
@@ -316,6 +320,15 @@ function parseQQBotConfig(
       typeof obj.observer_token === "string" && obj.observer_token.trim()
         ? obj.observer_token.trim()
         : undefined,
+    observerWsUrl:
+      typeof obj.observer_ws_url === "string" && obj.observer_ws_url.trim()
+        ? obj.observer_ws_url.trim()
+        : undefined,
+    observerGroups: Array.isArray(obj.observer_groups)
+      ? obj.observer_groups
+          .map((g) => String(g ?? "").trim())
+          .filter(Boolean)
+      : undefined,
   };
 }
 

@@ -77,6 +77,7 @@ export class EmaWorldQQBotPlugin {
       senderId?: string;
       messageId?: string;
       timestamp?: number;
+      metadata?: Record<string, unknown>;
       attachments?: ReadonlyArray<EmaAttachment>;
       preferredPersonaId?: string;
     }) => Promise<{
@@ -125,6 +126,7 @@ export class EmaWorldQQBotPlugin {
               timestamp: input.timestamp,
               content: input.content,
               attachments: input.attachments,
+              metadata: input.metadata,
               preferredPersonaId,
             });
             if (!res) {
@@ -161,6 +163,7 @@ export * from "./auth.js";
 export * from "./rest.js";
 export * from "./gateway.js";
 export * from "./observer.js";
+export * from "./observer-ws.js";
 export * from "./world.js";
 export * from "./cli.js";
 

@@ -56,6 +56,7 @@ export interface EmaWorldCompanionDispatchRequest {
   messageId?: string;
   timestamp?: number;
   attachments?: ReadonlyArray<EmaAttachment>;
+  metadata?: Record<string, unknown>;
   preferredPersonaId?: string;
 }
 

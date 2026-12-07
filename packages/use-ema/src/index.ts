@@ -126,6 +126,30 @@ export class UseEmaPlugin {
   @Provide() worldPluginRegistry!: EmaWorldPluginRegistry;
   @Bind("UseEmaRoutes.routes") routes!: Hono;
   worldHub!: SharedWorldHub;
+  private mountedWorlds = new Map<string, EmaWorld>();
+
+  /**
+   * Optional HTTP Upgrade hook for worlds that accept inbound WebSocket connections
+   * (e.g. Reverse OneBot 11 Universal WebSocket at `/world/qqbot/observer/ws`).
+   */
+  handleUpgrade(req: any, socket: any, head: Buffer): boolean {
+    const pathname = (() => {
+      try {
+        return new URL(req.url || "/", "http://localhost").pathname;
+      } catch {
+        return "";
+      }
+    })();
+    if (pathname === "/world/qqbot/observer/ws") {
+      const qqbot = this.mountedWorlds.get("qqbot") as
+        | (EmaWorld & { handleObserverWsUpgrade?: (r: any, s: any, h: Buffer) => boolean })
+        | undefined;
+      if (qqbot?.handleObserverWsUpgrade) {
+        return qqbot.handleObserverWsUpgrade(req, socket, head);
+      }
+    }
+    return false;
+  }
 
   async setup({ contributions, effect }: ClassCtx) {
     const dataRoot = this.paths.root;
@@ -342,9 +366,24 @@ export class UseEmaPlugin {
       const task = prev
         .catch(() => {})
         .then(async () => {
+          // If the originating World supports pre-dispatch WS media enrichment (e.g. OneBot 11
+          // Universal WebSocket `get_group_msg_history`), enrich any unattached `<faceType=4>` now.
+          let enrichedBatch: ReadonlyArray<EmaInput> = batch;
+          const worldInst = this.mountedWorlds.get(first.world) as
+            | (EmaWorld & {
+                ensureBatchFacesEnriched?: (b: ReadonlyArray<EmaInput>) => Promise<EmaInput[]>;
+              })
+            | undefined;
+          if (worldInst?.ensureBatchFacesEnriched) {
+            try {
+              enrichedBatch = await worldInst.ensureBatchFacesEnriched(batch);
+            } catch {
+              // Non-fatal: proceed with original batch
+            }
+          }
           const res = await dispatchWorldInputToAgentSession(
             personaId,
-            batch,
+            enrichedBatch,
             latestCfg.personasDir,
             {
               runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: this.worldHub },
@@ -385,7 +424,10 @@ export class UseEmaPlugin {
         content: req.content,
         timestamp: req.timestamp ?? Date.now(),
         ...(req.attachments && req.attachments.length > 0 ? { attachments: req.attachments } : {}),
-        metadata: { targetPersona: resolved.personaId },
+        metadata: {
+          ...(req.metadata ?? {}),
+          targetPersona: resolved.personaId,
+        },
       };
       inputBatcher.push(worldInput);
       return {
@@ -446,6 +488,7 @@ export class UseEmaPlugin {
           dispatchToCompanion,
           enrichPendingMessage,
         });
+        this.mountedWorlds.set(worldId, world);
         extraWorlds.push({ worldId, world });
       }
 

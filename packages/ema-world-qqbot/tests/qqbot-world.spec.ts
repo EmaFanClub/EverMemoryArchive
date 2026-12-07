@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { describe, it, expect, afterEach, vi } from "vitest";
@@ -788,6 +789,118 @@ describe("@penguinharness/ema-world-qqbot", () => {
       disp.dispose();
     } finally {
       warnSpy.mockRestore();
+      batcher.dispose();
+    }
+  });
+
+  it("supports real bidirectional Reverse WebSocket (/world/qqbot/observer/ws) with active get_group_msg_history RPC enrichment", async () => {
+    const store = SqliteWorldStore.open(":memory:", "qqbot");
+    stores.push(store);
+    const router = new SimpleEmaRouter();
+    const batcher = new SimpleEmaInputBatcher({ dbPath: ":memory:", debounceMs: 5000 });
+    const world = createQQBotWorld({
+      config: {
+        dbPath: ":memory:",
+        appId: "102",
+        appSecret: "sec",
+        transport: "passive",
+        observerToken: "ws-secret-999",
+        observerGroups: ["929821850"],
+      },
+      store,
+    });
+    const disp = world.start({ router, inputBatcher: batcher } as unknown as EmaCtx);
+
+    const srv = http.createServer((_req, res) => {
+      res.statusCode = 404;
+      res.end();
+    });
+    srv.on("upgrade", (req, socket, head) => {
+      world.handleObserverWsUpgrade(req, socket, head);
+    });
+    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()));
+    const port = (srv.address() as { port: number }).port;
+
+    const receivedRpcActions: string[] = [];
+    const clientWs = new WebSocket(
+      `ws://127.0.0.1:${port}/world/qqbot/observer/ws?access_token=ws-secret-999`,
+    );
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        clientWs.addEventListener("open", () => resolve());
+        clientWs.addEventListener("error", (e) => reject(e));
+      });
+
+      // Mock SnowLuma answering get_group_msg_history over the exact same Reverse WebSocket
+      const faceTsSec = Math.floor(Date.parse("2026-12-07T04:00:00+08:00") / 1000);
+      clientWs.addEventListener("message", (evt) => {
+        const req = JSON.parse(String(evt.data)) as {
+          action?: string;
+          params?: Record<string, unknown>;
+          echo?: string;
+        };
+        if (req.action) receivedRpcActions.push(req.action);
+        if (req.action === "get_group_msg_history" && req.echo) {
+          clientWs.send(
+            JSON.stringify({
+              status: "ok",
+              retcode: 0,
+              echo: req.echo,
+              data: {
+                messages: [
+                  {
+                    time: faceTsSec,
+                    message_id: 77701,
+                    group_id: 929821850,
+                    user_id: 1113181943,
+                    message: [
+                      {
+                        type: "image",
+                        data: {
+                          summary: "[呆]",
+                          url: "https://gxh.vip.qq.com/club/item/parcel/item/8a/8aa49b0d8f536c3060d457e429cb1b1c/raw300.gif",
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            }),
+          );
+        }
+      });
+
+      expect(world.getObserverStatus().ws.connected).toBe(true);
+      expect(world.getObserverStatus().ws.mode).toBe("reverse-ws");
+      expect(world.getObserverStatus().active).toBe(true);
+      expect(world.getObserverStatus().warning).toBeNull();
+
+      // Official QQ Bot receives <faceType=4> [呆] with NO prior push cached locally
+      const inbound = await world.handleInboundEvent({
+        eventType: "GROUP_MESSAGE_CREATE",
+        data: {
+          id: "msg-ws-rpc-1",
+          group_openid: "group-open-9298",
+          content: '<faceType=4,faceId="",ext="eyJ0ZXh0IjoiW+WRhl0ifQ==">',
+          timestamp: "2026-12-07T04:00:01+08:00",
+          author: { member_openid: "u-open-1" },
+        },
+      });
+      expect(inbound?.attachments).toBeUndefined();
+
+      // Pre-dispatch enrichment actively calls get_group_msg_history over WebSocket and attaches the GIF!
+      const enrichedBatch = await world.ensureBatchFacesEnriched([inbound!]);
+      expect(receivedRpcActions).toContain("get_group_msg_history");
+      expect(enrichedBatch[0].attachments).toHaveLength(1);
+      expect(enrichedBatch[0].attachments?.[0]).toMatchObject({
+        kind: "sticker",
+        url: "https://gxh.vip.qq.com/club/item/parcel/item/8a/8aa49b0d8f536c3060d457e429cb1b1c/raw300.gif",
+      });
+    } finally {
+      clientWs.close();
+      srv.close();
+      disp.dispose();
       batcher.dispose();
     }
   });

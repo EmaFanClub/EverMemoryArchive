@@ -9,6 +9,8 @@
  */
 
 import crypto from "node:crypto";
+import type { IncomingMessage } from "node:http";
+import type { Duplex } from "node:stream";
 import {
   EmaWorld,
   type Disposable,
@@ -29,6 +31,7 @@ import {
   QQBOT_OBSERVER_WAITING_NOTE,
   QQBOT_OFFICIAL_FACE_LIMIT_WARNING,
 } from "./observer.js";
+import { OneBotWsObserver } from "./observer-ws.js";
 import {
   createQQBotTokenManager,
   signQQBotWebhookChallenge,
@@ -53,6 +56,8 @@ export interface QQBotWorldOptions {
   auth?: QQBotTokenManager;
   rest?: QQBotRestClient;
   webSocketFactory?: (url: string) => WebSocket;
+  /** Optional WebSocket factory override for the Forward OneBot WS observer (testing). */
+  observerWebSocketFactory?: (url: string) => WebSocket;
   /**
    * Optional list of available persona IDs used by `resolveQQBotTargetPersona`
    * to annotate inbound events with `metadata.targetPersona`.
@@ -219,6 +224,7 @@ export class QQBotWorld extends EmaWorld {
   private readonly onObserverFaceLateMatch?: QQBotWorldOptions["onObserverFaceLateMatch"];
   private readonly onError?: (err: Error) => void;
   private readonly now: () => number;
+  readonly wsObserver: OneBotWsObserver;
 
   private gateway: QQBotGatewayClient | null = null;
   private ctx: EmaCtx | null = null;
@@ -255,6 +261,16 @@ export class QQBotWorld extends EmaWorld {
     this.rest =
       options.rest ??
       (this.auth ? createQQBotRestClient({ auth: this.auth, sandbox: this.config.sandbox }) : null);
+    this.wsObserver = new OneBotWsObserver({
+      wsUrl: this.config.observerWsUrl,
+      accessToken: this.config.observerToken,
+      knownGroups: this.config.observerGroups,
+      onEvent: (ev) => {
+        this.ingestObserverPush(ev);
+      },
+      onError: (err) => this.onError?.(err),
+      webSocketFactory: options.observerWebSocketFactory,
+    });
   }
 
   private tryResolveSecret(): string {
@@ -452,7 +468,7 @@ export class QQBotWorld extends EmaWorld {
     handles.push(
       ctx.router.serve(
         "/world/qqbot/observer/faces",
-        (routeCtx) => {
+        async (routeCtx) => {
           const afterMessageId =
             routeCtx.query.get("afterMessageId")?.trim() ||
             routeCtx.query.get("after_message_id")?.trim() ||
@@ -465,10 +481,20 @@ export class QQBotWorld extends EmaWorld {
             routeCtx.query.get("channel")?.trim() ||
             routeCtx.query.get("channelId")?.trim() ||
             undefined;
+          const groupId =
+            routeCtx.query.get("groupId")?.trim() ||
+            routeCtx.query.get("group_id")?.trim() ||
+            undefined;
           const summaryRaw = routeCtx.query.get("summary")?.trim();
           const summary = summaryRaw ? normalizeFaceSummary(summaryRaw) : undefined;
           const limitRaw = Number(routeCtx.query.get("limit") || 30);
-          const result = this.store.queryObserverFacesAfter({
+          const refresh = routeCtx.query.get("refresh") === "1" || routeCtx.query.get("refresh") === "true";
+
+          if (refresh && this.wsObserver.isConnected) {
+            await this.refreshObserverFacesFromWs({ groupId }).catch(() => {});
+          }
+
+          let result = this.store.queryObserverFacesAfter({
             afterMessageId,
             afterTimestamp,
             channelId,
@@ -485,6 +511,19 @@ export class QQBotWorld extends EmaWorld {
               { status: 404, headers: { "content-type": "application/json" } },
             );
           }
+          // If no faces matched locally yet and Universal WS is live, actively query history once over WS.
+          if (!refresh && result.faces.length === 0 && this.wsObserver.isConnected) {
+            const added = await this.refreshObserverFacesFromWs({ groupId }).catch(() => 0);
+            if (added > 0) {
+              result = this.store.queryObserverFacesAfter({
+                afterMessageId,
+                afterTimestamp,
+                channelId,
+                summary,
+                limit: Number.isFinite(limitRaw) ? limitRaw : 30,
+              });
+            }
+          }
           return {
             world: "qqbot",
             anchorMessageId: result.anchorMessageId ?? null,
@@ -493,9 +532,11 @@ export class QQBotWorld extends EmaWorld {
             observer: this.getObserverStatus(),
           };
         },
-        "Query pushed QQ marketface/sticker events after a given message ID or timestamp",
+        "Query pushed/WS-fetched QQ marketface/sticker events after a given message ID or timestamp",
       ),
     );
+
+    this.wsObserver.start();
 
     if (!this.getObserverStatus().configured && !this.getObserverStatus().active && !this.warnedNoObserverAtStartup) {
       this.warnedNoObserverAtStartup = true;
@@ -508,6 +549,7 @@ export class QQBotWorld extends EmaWorld {
 
     return {
       dispose: () => {
+        this.wsObserver.dispose();
         if (this.gateway) {
           this.gateway.close();
           this.gateway = null;
@@ -529,19 +571,164 @@ export class QQBotWorld extends EmaWorld {
     return { dispose: () => {} };
   }
 
+  /**
+   * Accepts an inbound Reverse OneBot 11 Universal WebSocket upgrade from SnowLuma / NapCat
+   * (`wsClients` pointing at `/world/qqbot/observer/ws`).
+   */
+  handleObserverWsUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
+    return this.wsObserver.handleHttpUpgrade(req, socket, head);
+  }
+
+  /**
+   * Actively queries `get_group_msg_history` over the live OneBot 11 Universal WebSocket
+   * to pull recent group messages (with real `mface` / `image` CDN URLs) into `observer_faces`.
+   */
+  async refreshObserverFacesFromWs(options: {
+    groupId?: string;
+    count?: number;
+  } = {}): Promise<number> {
+    if (!this.wsObserver.isConnected) return 0;
+    const wsStatus = this.wsObserver.getStatus();
+    const targetGroups = new Set<string>();
+    if (options.groupId?.trim()) {
+      targetGroups.add(options.groupId.trim());
+    } else {
+      for (const g of wsStatus.observedGroups) targetGroups.add(g);
+      for (const g of this.config.observerGroups ?? []) {
+        if (g.trim()) targetGroups.add(g.trim());
+      }
+      // Also include any groupIds previously seen in observer_faces
+      const recent = this.store.queryObserverFacesAfter({ afterTimestamp: 0, limit: 50 });
+      for (const f of recent.faces) {
+        if (f.groupId) targetGroups.add(f.groupId);
+      }
+    }
+    if (targetGroups.size === 0) return 0;
+
+    let added = 0;
+    const nowMs = this.now();
+    for (const gid of targetGroups) {
+      let messages: Array<Record<string, unknown>>;
+      try {
+        messages = await this.wsObserver.fetchGroupHistory(gid, { count: options.count ?? 15 });
+      } catch {
+        continue;
+      }
+      for (const msg of messages) {
+        const normalizedPayload: Record<string, unknown> = {
+          ...msg,
+          post_type: typeof msg.post_type === "string" ? msg.post_type : "message",
+          message_type: typeof msg.message_type === "string" ? msg.message_type : "group",
+          group_id: msg.group_id ?? gid,
+        };
+        const extracted = extractObserverFacesFromPushPayload(normalizedPayload, nowMs);
+        for (const face of extracted) {
+          // Deduplicate against already stored rows for the same sourceMsgId + url
+          const existing = this.store.findRecentObserverFace({
+            summary: face.summary,
+            aroundTimestamp: face.eventTime,
+            windowMs: 5_000,
+          });
+          if (existing && existing.url === face.url && existing.sourceMsgId === face.sourceMsgId) {
+            continue;
+          }
+          this.store.recordObserverFace(face, { nowMs });
+          added += 1;
+        }
+      }
+    }
+    return added;
+  }
+
+  /**
+   * Called right before an `InputBatcher` batch is dispatched to Gemini: if any message in the
+   * batch still has an unenriched `<faceType=4>` label (e.g. `[呆]` without sticker URL),
+   * checks local `observer_faces` and, if still missing, actively calls `get_group_msg_history`
+   * over the live OneBot 11 Universal WebSocket so the real sticker URL is attached BEFORE the turn runs.
+   */
+  async ensureBatchFacesEnriched(batch: ReadonlyArray<EmaInput>): Promise<EmaInput[]> {
+    let anyNeedsEnrich = false;
+    for (const item of batch) {
+      const labels = Array.isArray(item.metadata?.rawMarketFaceLabels)
+        ? (item.metadata.rawMarketFaceLabels as unknown[]).map(String)
+        : [];
+      if (labels.length > 0 && (!item.attachments || item.attachments.length === 0)) {
+        anyNeedsEnrich = true;
+        break;
+      }
+    }
+    if (!anyNeedsEnrich) return [...batch];
+
+    let wsRefreshed = false;
+    const enriched: EmaInput[] = [];
+    for (const item of batch) {
+      const labels = Array.isArray(item.metadata?.rawMarketFaceLabels)
+        ? (item.metadata.rawMarketFaceLabels as unknown[]).map(String)
+        : [];
+      if (labels.length === 0 || (item.attachments && item.attachments.length > 0)) {
+        enriched.push(item);
+        continue;
+      }
+
+      const nextAttachments: EmaAttachment[] = [];
+      const seenUrls = new Set<string>();
+      for (const label of labels) {
+        let matched = this.store.findRecentObserverFace({
+          summary: label,
+          aroundTimestamp: item.timestamp,
+          windowMs: 25_000,
+          channelId: item.partId,
+        });
+        if (!matched && !wsRefreshed && this.wsObserver.isConnected) {
+          wsRefreshed = true;
+          await this.refreshObserverFacesFromWs().catch(() => {});
+          matched = this.store.findRecentObserverFace({
+            summary: label,
+            aroundTimestamp: item.timestamp,
+            windowMs: 25_000,
+            channelId: item.partId,
+          });
+        }
+        if (matched && !seenUrls.has(matched.url)) {
+          seenUrls.add(matched.url);
+          this.store.markObserverFaceMatched(matched.seq, item.id);
+          const att: EmaAttachment = {
+            kind: "sticker",
+            url: matched.url,
+            mimeType: matched.url.endsWith(".gif") ? "image/gif" : "image/png",
+            fileName: `${label}.png`,
+            platformRef: matched.packageId
+              ? `mface:${matched.packageId}:${matched.emojiId ?? ""}`
+              : "observer_mface",
+          };
+          nextAttachments.push(att);
+          this.store.appendMessageAttachments(item.id, [att]);
+        }
+      }
+
+      enriched.push(
+        nextAttachments.length > 0 ? { ...item, attachments: nextAttachments } : item,
+      );
+    }
+    return enriched;
+  }
+
   getObserverStatus(): {
     configured: boolean;
     active: boolean;
     pushEndpoint: string;
+    wsEndpoint: string;
     queryEndpoint: string;
     pushCount: number;
     cachedFacesCount: number;
     lastPushAt: number | null;
+    ws: ReturnType<OneBotWsObserver["getStatus"]>;
     warning: string | null;
   } {
     const stats = this.store.getObserverStats();
-    const configured = Boolean(this.config.observerToken?.trim());
-    const active = this.observerPushCount > 0 || stats.lastPushAt !== null;
+    const ws = this.wsObserver.getStatus();
+    const configured = Boolean(this.config.observerToken?.trim() || this.config.observerWsUrl?.trim());
+    const active = ws.connected || this.observerPushCount > 0 || stats.lastPushAt !== null;
     const warning = active
       ? null
       : configured
@@ -551,10 +738,12 @@ export class QQBotWorld extends EmaWorld {
       configured,
       active,
       pushEndpoint: "/world/qqbot/observer/push",
+      wsEndpoint: "/world/qqbot/observer/ws",
       queryEndpoint: "/world/qqbot/observer/faces",
       pushCount: this.observerPushCount,
       cachedFacesCount: stats.cachedFacesCount,
       lastPushAt: stats.lastPushAt,
+      ws,
       warning,
     };
   }
