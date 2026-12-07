@@ -3,18 +3,23 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  DEFAULT_QUIET_POLICY,
   EmaActivityRegistry,
   EmaActivityScheduler,
   EmaActivityStore,
   EmaMicroDreamEngine,
   OpenLoopAmbientActivity,
   PenguinServerLLMClient,
+  computeNextOrganicWakeDelayMs,
   emptyMetrics,
   evaluateQuietPolicy,
+  ensureEmaGlobalConfig,
   getLocalTimeParts,
   isMinuteInQuietHours,
+  loadEmaGlobalConfig,
   loadOrCreateCognitiveState,
   readActivityStoreSnapshot,
+  updateEmaActivitiesPersonaSection,
   type DeliverIntentOutcome,
   type ForkCompleteResponse,
   type LlmCallResponse,
@@ -451,5 +456,167 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     expect(loops[0].dueAtMs).toBe(Date.parse("2026-12-07T06:02:00Z") + 180 * 60_000);
 
     store.dispose();
+  });
+
+  it("pins proactive route via config and refuses to drift to DM or other channels", async () => {
+    const dir = mkTmpDir();
+    const cfg = ensureEmaGlobalConfig({ dataRoot: dir, emaDataDir: path.join(dir, "ema") });
+    updateEmaActivitiesPersonaSection(cfg.configPath, "sakana-kawaii", () => ({
+      world: "qqbot",
+      channel_id: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
+      scope: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
+      label: "示例交流群",
+      heartbeat_interval_minutes: 45,
+      allow_route_drift: false,
+    }));
+    const reloadedCfg = loadEmaGlobalConfig(cfg.configPath);
+    expect(reloadedCfg.activities?.personas["sakana-kawaii"]).toMatchObject({
+      world: "qqbot",
+      channelId: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
+      scope: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
+      label: "示例交流群",
+      heartbeatIntervalMinutes: 45,
+      allowRouteDrift: false,
+    });
+
+    const dbPath = path.join(dir, "pinned.sqlite");
+    const store = new EmaActivityStore(dbPath);
+    const pinnedRoute = {
+      world: "qqbot",
+      channelId: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
+      scope: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
+    };
+
+    const nowMs = Date.UTC(2026, 11, 7, 7, 0, 0); // 15:00 Asia/Shanghai
+    // User sends inbound messages in DM and another group AFTER startup
+    store.recordUserInbound({
+      world: "qqbot",
+      channelId: "qqbot:c2c:owner_dm",
+      scope: "qqbot:c2c:owner_dm",
+      nowMs: nowMs - 120 * 60_000,
+    });
+    store.recordUserInbound({
+      world: "qqbot",
+      channelId: "qqbot:group:some_other_group",
+      scope: "qqbot:group:some_other_group",
+      nowMs: nowMs - 10 * 60_000,
+    });
+
+    const deliveredTargets: string[] = [];
+    const registry = new EmaActivityRegistry();
+    registry.register({
+      id: "test-pinned",
+      name: "Test Pinned",
+      evaluate: async (ctx) => ({
+        intent: {
+          id: "intent-pinned-1",
+          activityId: "test-pinned",
+          kind: "proactive_message",
+          scope: ctx.targetScope,
+          world: ctx.targetWorld,
+          channelId: ctx.targetChannelId,
+          mood: "warm",
+          title: "群里冒泡",
+          message: "下午好呀，示例交流群里今天安静悄悄的",
+          diaryNote: "去群里打了个招呼",
+          reason: "test",
+        },
+        metrics: emptyMetrics(),
+      }),
+    });
+
+    const scheduler = new EmaActivityScheduler({
+      store,
+      registry,
+      pinnedRoute,
+      pinnedLabel: "示例交流群",
+      allowRouteDrift: false,
+      now: () => nowMs,
+      deliverIntent: async (intent) => {
+        deliveredTargets.push(intent.channelId);
+        return { status: "delivered", adapterMessageId: "qq-grp-proactive-1" };
+      },
+    });
+
+    const tick = await scheduler.runTick({ dryRun: false });
+    expect(tick.delivered).toBe(true);
+    expect(deliveredTargets).toEqual(["qqbot:group:GROUP_OPENID_EXAMPLE_0001"]);
+    expect(scheduler.getStatus().pinnedRoute).toEqual({
+      ...pinnedRoute,
+      label: "示例交流群",
+    });
+
+    // Scheduler with NO pinnedRoute and allowRouteDrift: false refuses to drift!
+    const unpinnedScheduler = new EmaActivityScheduler({
+      store,
+      registry,
+      allowRouteDrift: false,
+      now: () => nowMs,
+      deliverIntent: async () => ({ status: "delivered", adapterMessageId: "nope" }),
+    });
+    const skipped = await unpinnedScheduler.runTick({ dryRun: false });
+    expect(skipped.skipped).toBe(true);
+    expect(skipped.reason).toBe("no_pinned_target_route");
+
+    await scheduler.disposeAsync();
+  });
+
+  it("schedules organic circadian wakeups (sleeps through quiet hours, honors Open Loop due times, never metronomic)", () => {
+    // 1. Quiet hours (02:00 Asia/Shanghai) -> sleeps until 08:30 + morning jitter (15..75m)
+    const nightMs = Date.parse("2026-12-07T02:00:00+08:00");
+    const morningPlan = computeNextOrganicWakeDelayMs({
+      nowMs: nightMs,
+      policy: DEFAULT_QUIET_POLICY,
+      minWakeMinutes: 60,
+      maxWakeMinutes: 210,
+      random: () => 0.5, // 15 + 30 = 45m after 08:30 -> 09:15 (7h15m = 435m)
+    });
+    expect(morningPlan.reason).toBe("morning_wake");
+    expect(morningPlan.delayMs).toBe(435 * 60_000);
+
+    // 2. Afternoon work lull (15:00) leans longer than evening (20:00) for same random draw
+    const afternoonMs = Date.parse("2026-12-07T15:00:00+08:00");
+    const eveningMs = Date.parse("2026-12-07T20:00:00+08:00");
+    const aftPlan = computeNextOrganicWakeDelayMs({
+      nowMs: afternoonMs,
+      policy: DEFAULT_QUIET_POLICY,
+      minWakeMinutes: 60,
+      maxWakeMinutes: 210,
+      random: () => 0.5,
+    });
+    const evePlan = computeNextOrganicWakeDelayMs({
+      nowMs: eveningMs,
+      policy: DEFAULT_QUIET_POLICY,
+      minWakeMinutes: 60,
+      maxWakeMinutes: 210,
+      random: () => 0.5,
+    });
+    expect(aftPlan.reason).toBe("organic_rhythm");
+    expect(evePlan.reason).toBe("organic_rhythm");
+    expect(aftPlan.delayMs).toBeGreaterThan(evePlan.delayMs);
+
+    // 3. Upcoming Open Loop due in 40m wakes around dueAtMs + 2..12m slack instead of waiting 2.5h
+    const loopPlan = computeNextOrganicWakeDelayMs({
+      nowMs: afternoonMs,
+      policy: DEFAULT_QUIET_POLICY,
+      minWakeMinutes: 60,
+      maxWakeMinutes: 210,
+      earliestOpenLoopDueAtMs: afternoonMs + 40 * 60_000,
+      random: () => 0.5, // +7m slack -> 47m
+    });
+    expect(loopPlan.reason).toBe("open_loop_due");
+    expect(loopPlan.delayMs).toBe(47 * 60_000);
+
+    // 4. Self-paced model suggestion applies ±20% human jitter
+    const selfPlan = computeNextOrganicWakeDelayMs({
+      nowMs: afternoonMs,
+      policy: DEFAULT_QUIET_POLICY,
+      minWakeMinutes: 60,
+      maxWakeMinutes: 210,
+      suggestedDelayMinutes: 150,
+      random: () => 0.25, // 0.9x -> 135m
+    });
+    expect(selfPlan.reason).toBe("self_paced");
+    expect(selfPlan.delayMs).toBe(135 * 60_000);
   });
 });

@@ -23,8 +23,10 @@ import { extractJsonFromLlm } from "../cognition/persona-mutator.js";
 import {
   evaluateQuietPolicy,
   getLocalTimeParts,
+  isMinuteInQuietHours,
   validateQuietPolicyConfig,
 } from "./quiet-policy.js";
+import { validateProactiveOutboundMessage } from "./net-guard.js";
 import { EmaActivityStore, type RouteKey } from "./store.js";
 import type {
   ActivityEvaluationResult,
@@ -150,13 +152,14 @@ export class OpenLoopAmbientActivity implements EmaActivityContribution {
       `【本作用域近期记忆摘录】`,
       context.recentScopedMemoryExcerpt || "（暂无）",
       ``,
-      `请自主判断此刻最自然、最不打扰又最有生命力的做法（三选一）：`,
-      `1. "proactive_message"：仅当有明确已到期的 Open Loop 值得顺口关心，或距离上次互动已久且有自然话题时选择；严禁机械的「早安/吃了吗/在干嘛」套话，必须简短口语化（1~2 句）；若关联了上面的 Open Loop，必须原样填写对应 id；`,
-      `2. "diary_only"：不打扰对方，以第一人称写一条 1~2 句的简短日常手账/小心情；`,
-      `3. "noop"：刚才已经互动过或此刻无需额外动作。`,
+      `请自主判断此刻最自然、像真实朋友一样的做法（三选一）：`,
+      `1. "noop" 或 "diary_only"（默认首选）：真实的人大部分时候只是顺手看一眼静悄悄的群、继续做自己的事（看番/画画/发呆/喝奶茶）或写 1~2 句第一人称小手账，绝不为了“定时打卡”硬找话聊；一天发 0~1 条完全正常！`,
+      `2. "proactive_message"（克制使用）：仅当上面有明确已到期的 Open Loop 值得顺口关心，或此刻你真心有一个具体、自然、不突兀的小念头/延续群里聊过的梗想随口说 1~2 句时才选；严禁「早安/吃了吗/在干嘛/好久没说话」这类机械套话；若关联了 Open Loop，必须原样填写对应 id。`,
+      ``,
+      `同时估算一个符合你当下生活节奏的 nextCheckMinutes（整数 60~240，表示你大概过多久会再随手瞄一眼群，比如工作日午后专心摸鱼可设 150~210，傍晚放松可设 70~130）。`,
       ``,
       `请严格输出纯 JSON：`,
-      `{"kind":"proactive_message|diary_only|noop","relatedLoopId":"","mood":"warm|curious|sleepy|playful|calm","title":"10字以内标题","message":"若选proactive_message则写要发的1~2句自然口语，否则空串","diaryNote":"1~2句第一人称内心手账","reason":"简短决策原因"}`,
+      `{"kind":"proactive_message|diary_only|noop","relatedLoopId":"","mood":"warm|curious|sleepy|playful|calm","title":"10字以内标题","message":"若选proactive_message则写要发的1~2句自然口语，否则空串","diaryNote":"1~2句第一人称内心手账","nextCheckMinutes":120,"reason":"简短决策原因"}`,
     ].join("\n");
 
     const res = await this.client.complete(prompt, this.callOpts());
@@ -184,6 +187,7 @@ export class OpenLoopAmbientActivity implements EmaActivityContribution {
         title?: unknown;
         message?: unknown;
         diaryNote?: unknown;
+        nextCheckMinutes?: unknown;
         reason?: unknown;
       }>(res.text);
       const kind = parsed?.kind;
@@ -195,12 +199,19 @@ export class OpenLoopAmbientActivity implements EmaActivityContribution {
         typeof parsed.relatedLoopId === "string" ? parsed.relatedLoopId.trim() : "";
       const message = typeof parsed.message === "string" ? parsed.message.trim() : "";
       const diaryNote = typeof parsed.diaryNote === "string" ? parsed.diaryNote.trim() : "";
+      const nextCheckMinutes =
+        typeof parsed.nextCheckMinutes === "number" &&
+        Number.isFinite(parsed.nextCheckMinutes) &&
+        parsed.nextCheckMinutes >= 30 &&
+        parsed.nextCheckMinutes <= 480
+          ? Math.round(parsed.nextCheckMinutes)
+          : undefined;
 
       if (kind === "proactive_message" && !message) {
-        return { intent: noopIntent, metrics: res.metrics };
+        return { intent: { ...noopIntent, ...(nextCheckMinutes ? { nextCheckMinutes } : {}) }, metrics: res.metrics };
       }
       if (kind === "diary_only" && !diaryNote) {
-        return { intent: noopIntent, metrics: res.metrics };
+        return { intent: { ...noopIntent, ...(nextCheckMinutes ? { nextCheckMinutes } : {}) }, metrics: res.metrics };
       }
 
       // Preserve rawLoopId verbatim (never silently clear an invalid ID!) so scheduler can validate & reject.
@@ -231,6 +242,7 @@ export class OpenLoopAmbientActivity implements EmaActivityContribution {
                 : "日常手账",
           message,
           diaryNote: diaryNote || message,
+          ...(nextCheckMinutes ? { nextCheckMinutes } : {}),
           reason: typeof parsed.reason === "string" ? parsed.reason.trim() : "",
         },
         metrics: res.metrics,
@@ -253,12 +265,273 @@ export interface ActivityTickResult {
   expiredLoopsCount: number;
 }
 
+export interface OrganicWakePlan {
+  delayMs: number;
+  wakeAtMs: number;
+  reason: "morning_wake" | "open_loop_due" | "self_paced" | "organic_rhythm";
+}
+
+const MAX_SAFE_TIMER_DELAY_MS = 2_000_000_000; // Well below Node 32-bit signed setTimeout limit
+
+export interface ResolvedWakeBand {
+  minWakeMinutes: number;
+  maxWakeMinutes: number;
+}
+
+/**
+ * Single shared wake-band policy resolver used by config, scheduler runtime, and status snapshots.
+ * Priority: explicit `minWakeMinutes`/`maxWakeMinutes` > legacy `heartbeatIntervalMinutes` > defaults (60..210).
+ */
+export function resolveEffectiveWakeBand(input?: {
+  minWakeMinutes?: number;
+  maxWakeMinutes?: number;
+  heartbeatIntervalMinutes?: number;
+}): ResolvedWakeBand {
+  const clampFiniteInt = (val: unknown, label: string): number | undefined => {
+    if (val === undefined || val === null) return undefined;
+    if (typeof val !== "number" || !Number.isFinite(val)) {
+      throw new Error(`[EMA ActivityScheduler] Invalid non-finite ${label}: ${String(val)}`);
+    }
+    return Math.max(15, Math.min(1440, Math.round(val)));
+  };
+
+  const explicitMin = clampFiniteInt(input?.minWakeMinutes, "minWakeMinutes");
+  const explicitMax = clampFiniteInt(input?.maxWakeMinutes, "maxWakeMinutes");
+  const legacyHeartbeat = clampFiniteInt(
+    input?.heartbeatIntervalMinutes,
+    "heartbeatIntervalMinutes",
+  );
+
+  if (explicitMin !== undefined && explicitMax !== undefined && explicitMax < explicitMin) {
+    throw new Error(
+      `[EMA ActivityScheduler] maxWakeMinutes (${explicitMax}) must be >= minWakeMinutes (${explicitMin}).`,
+    );
+  }
+
+  let minWakeMinutes: number;
+  let maxWakeMinutes: number;
+  if (explicitMin !== undefined && explicitMax !== undefined) {
+    minWakeMinutes = explicitMin;
+    maxWakeMinutes = explicitMax;
+  } else if (explicitMin !== undefined) {
+    minWakeMinutes = explicitMin;
+    maxWakeMinutes = Math.max(explicitMin, Math.min(1440, Math.max(210, Math.round(explicitMin * 2.5))));
+  } else if (explicitMax !== undefined) {
+    maxWakeMinutes = explicitMax;
+    minWakeMinutes = Math.max(15, Math.min(explicitMax, Math.min(60, Math.round(explicitMax * 0.4))));
+  } else if (legacyHeartbeat !== undefined) {
+    minWakeMinutes = Math.max(15, Math.round(legacyHeartbeat * 0.8));
+    maxWakeMinutes = Math.max(minWakeMinutes, Math.min(1440, Math.round(legacyHeartbeat * 2.5)));
+  } else {
+    minWakeMinutes = 60;
+    maxWakeMinutes = 210;
+  }
+
+  return { minWakeMinutes, maxWakeMinutes };
+}
+
+/**
+ * Finds the exact DST-safe UTC epoch (to 1-minute resolution) when local time exits quiet hours.
+ * Returns `null` if quiet hours are disabled (`start === end`) or cover 24h without exit within 26h.
+ */
+function findNextQuietHoursExitMs(fromMs: number, policy: QuietPolicyConfig): number | null {
+  if (policy.quietHoursStartMinute === policy.quietHoursEndMinute) {
+    return null;
+  }
+  const inQuiet = (tsMs: number): boolean => {
+    const parts = getLocalTimeParts(tsMs, policy.timeZone);
+    return isMinuteInQuietHours(
+      parts.minuteOfDay,
+      policy.quietHoursStartMinute,
+      policy.quietHoursEndMinute,
+    );
+  };
+  if (!inQuiet(fromMs)) return fromMs;
+
+  // Step forward in 30-minute chunks across up to 26 hours (handles DST spring-forward/fall-back cleanly)
+  const STEP_MS = 30 * 60_000;
+  const MAX_SCAN_MS = 26 * 3600_000;
+  let lo = fromMs;
+  let hi: number | null = null;
+  for (let offset = STEP_MS; offset <= MAX_SCAN_MS; offset += STEP_MS) {
+    const probe = fromMs + offset;
+    if (!inQuiet(probe)) {
+      hi = probe;
+      break;
+    }
+    lo = probe;
+  }
+  if (hi === null) return null;
+
+  // Binary search down to 1-minute precision
+  while (hi - lo > 60_000) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (inQuiet(mid)) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return hi;
+}
+
+/**
+ * Computes an organic, non-metronome delay before the companion next glances at her pinned channel:
+ * - Resolves finite `[minWakeMinutes, maxWakeMinutes]` via shared `resolveEffectiveWakeBand`.
+ * - Samples an irregular circadian-weighted delay (or self-paced intersection jitter without pile-up).
+ * - Honors due Open Loops when both due time and wake time fall outside quiet hours.
+ * - Finally remaps ANY candidate wake timestamp landing inside quiet hours to the exact DST-safe
+ *   local quiet-end + random 15..75 min morning wake jitter (re-verifying it stays outside quiet hours).
+ */
+export function computeNextOrganicWakeDelayMs(params: {
+  nowMs: number;
+  policy: QuietPolicyConfig;
+  minWakeMinutes: number;
+  maxWakeMinutes: number;
+  earliestOpenLoopDueAtMs?: number | null;
+  suggestedDelayMinutes?: number | null;
+  random?: () => number;
+}): OrganicWakePlan {
+  if (!Number.isFinite(params.nowMs)) {
+    throw new Error("[EMA ActivityScheduler] nowMs must be finite.");
+  }
+  const rand = () => {
+    const v = params.random ? params.random() : Math.random();
+    return Number.isFinite(v) ? Math.max(0, Math.min(0.999999, v)) : 0.5;
+  };
+
+  const { minWakeMinutes: minMin, maxWakeMinutes: maxMin } = resolveEffectiveWakeBand({
+    minWakeMinutes: params.minWakeMinutes,
+    maxWakeMinutes: params.maxWakeMinutes,
+  });
+  const timeParts = getLocalTimeParts(params.nowMs, params.policy.timeZone);
+  const nowMinute = timeParts.minuteOfDay;
+
+  const isTsInQuiet = (tsMs: number): boolean => {
+    if (params.policy.quietHoursStartMinute === params.policy.quietHoursEndMinute) return false;
+    const p = getLocalTimeParts(tsMs, params.policy.timeZone);
+    return isMinuteInQuietHours(
+      p.minuteOfDay,
+      params.policy.quietHoursStartMinute,
+      params.policy.quietHoursEndMinute,
+    );
+  };
+
+  const mapOutOfQuietHours = (targetMs: number): OrganicWakePlan => {
+    const exitMs = findNextQuietHoursExitMs(targetMs, params.policy);
+    if (exitMs === null) {
+      const fallbackDelay = Math.min(MAX_SAFE_TIMER_DELAY_MS, Math.max(60_000, maxMin * 60_000));
+      return {
+        delayMs: fallbackDelay,
+        wakeAtMs: params.nowMs + fallbackDelay,
+        reason: "morning_wake",
+      };
+    }
+    const morningJitterMs = (15 + Math.round(rand() * 60)) * 60_000;
+    let wakeAtMs = exitMs + morningJitterMs;
+    // If morning jitter pushed into a very narrow quiet window, fall back to exact exit + 1 min
+    if (isTsInQuiet(wakeAtMs)) {
+      wakeAtMs = exitMs + 60_000;
+    }
+    const delayMs = Math.min(MAX_SAFE_TIMER_DELAY_MS, Math.max(60_000, wakeAtMs - params.nowMs));
+    return {
+      delayMs,
+      wakeAtMs: params.nowMs + delayMs,
+      reason: "morning_wake",
+    };
+  };
+
+  // 1. If already inside Quiet Hours, sleep cleanly until DST-safe quiet exit + morning jitter.
+  if (isTsInQuiet(params.nowMs)) {
+    return mapOutOfQuietHours(params.nowMs);
+  }
+
+  // 2. Sample organic daytime delay (self-paced intersection sampling or circadian-weighted stochastic window).
+  let sampledMinutes: number;
+  let reason: OrganicWakePlan["reason"];
+  if (
+    typeof params.suggestedDelayMinutes === "number" &&
+    Number.isFinite(params.suggestedDelayMinutes) &&
+    params.suggestedDelayMinutes > 0
+  ) {
+    const clampedHint = Math.max(minMin, Math.min(maxMin, params.suggestedDelayMinutes));
+    // Sample directly inside the intersection [lo, hi] to prevent clamping pile-up at endpoints.
+    const lo = Math.max(minMin, Math.round(clampedHint * 0.8));
+    const hi = Math.min(maxMin, Math.round(clampedHint * 1.2));
+    sampledMinutes = lo >= hi ? lo : Math.round(lo + (hi - lo) * rand());
+    reason = "self_paced";
+  } else if (minMin === maxMin) {
+    sampledMinutes = minMin;
+    reason = "organic_rhythm";
+  } else {
+    // Circadian weight: afternoon work hours (13:30-17:30) lean calmer/longer; evening (18:30-22:30) warmer.
+    const isAfternoonWorkLull = nowMinute >= 13 * 60 + 30 && nowMinute < 17 * 60 + 30;
+    const isEveningRelax = nowMinute >= 18 * 60 + 30 && nowMinute < 22 * 60 + 30;
+    const u = rand();
+    const skewed = isAfternoonWorkLull
+      ? Math.sqrt(u)
+      : isEveningRelax
+        ? u * u * 0.65 + u * 0.35
+        : u;
+    sampledMinutes = Math.round(minMin + (maxMin - minMin) * skewed);
+    reason = "organic_rhythm";
+  }
+
+  let delayMs = Math.min(MAX_SAFE_TIMER_DELAY_MS, Math.max(60_000, sampledMinutes * 60_000));
+
+  // 3. Event-driven Open Loop wakeup: check BOTH dueAtMs and jittered wakeAtMs are outside quiet hours.
+  if (
+    typeof params.earliestOpenLoopDueAtMs === "number" &&
+    Number.isFinite(params.earliestOpenLoopDueAtMs) &&
+    params.earliestOpenLoopDueAtMs > params.nowMs &&
+    !isTsInQuiet(params.earliestOpenLoopDueAtMs)
+  ) {
+    const slackMs = (2 + Math.round(rand() * 10)) * 60_000;
+    const loopWakeAtMs = params.earliestOpenLoopDueAtMs + slackMs;
+    const loopDelayMs = Math.max(60_000, loopWakeAtMs - params.nowMs);
+    if (loopDelayMs < delayMs && !isTsInQuiet(loopWakeAtMs)) {
+      delayMs = loopDelayMs;
+      reason = "open_loop_due";
+    }
+  }
+
+  // 4. Unified quiet-hours guard: if the daytime candidate lands inside quiet hours, sleep straight to morning!
+  const candidateWakeAtMs = params.nowMs + delayMs;
+  if (isTsInQuiet(candidateWakeAtMs)) {
+    return mapOutOfQuietHours(candidateWakeAtMs);
+  }
+
+  return {
+    delayMs,
+    wakeAtMs: candidateWakeAtMs,
+    reason,
+  };
+}
+
 export interface ActivitySchedulerOptions {
   store: EmaActivityStore;
   registry: EmaActivityRegistry;
   policy?: Partial<QuietPolicyConfig>;
-  /** Heartbeat interval in ms (default: 45 minutes). */
+  /**
+   * Explicitly configured pinned delivery route (`{ world, channelId, scope }`).
+   * When set, autonomous proactive ticks ALWAYS target this route and NEVER drift to other channels.
+   */
+  pinnedRoute?: RouteKey;
+  /** Optional display label for `pinnedRoute` (e.g. group name). */
+  pinnedLabel?: string;
+  /**
+   * Whether to fall back to `lastActiveRoute` when `pinnedRoute` is unset.
+   * Defaults to `false` when `pinnedRoute` is set (and `true` otherwise for legacy/test callers unless explicitly disabled).
+   */
+  allowRouteDrift?: boolean;
+  /** Organic minimum wake interval in minutes (default: 60). */
+  minWakeMinutes?: number;
+  /** Organic maximum wake interval in minutes (default: 210, i.e. 3.5h). */
+  maxWakeMinutes?: number;
+  /** Legacy fallback if caller passed fixed heartbeatIntervalMs (converted to [0.75x, 2.25x] organic band). */
   heartbeatIntervalMs?: number;
+  /** Optional RNG override for deterministic testing. */
+  random?: () => number;
   /** Supplies a strictly scope-filtered recent memory excerpt (must NEVER return unscoped DM content). */
   getScopedMemoryExcerpt?: (scope: string) => string;
   /**
@@ -272,12 +545,20 @@ export interface ActivitySchedulerOptions {
 
 export interface ActivitySchedulerStatus {
   running: boolean;
+  timerActive: boolean;
+  rhythmMode: "organic";
+  nextWakeAtMs: number | null;
+  nextWakeReason: OrganicWakePlan["reason"] | null;
+  minWakeMinutes: number;
+  maxWakeMinutes: number;
   tickCount: number;
   openLoopsCount: number;
   journalCount: number;
   personaSentTodayCount: number;
   targetUnansweredStreak: number;
   targetLastInboundAtMs: number | null;
+  pinnedRoute: (RouteKey & { label?: string }) | null;
+  allowRouteDrift: boolean;
   lastActiveRoute: RouteKey | null;
   quietPolicy: QuietPolicyConfig;
   registeredActivities: string[];
@@ -295,12 +576,20 @@ export class EmaActivityScheduler {
   public readonly registry: EmaActivityRegistry;
   public readonly policy: QuietPolicyConfig;
 
-  private readonly heartbeatIntervalMs: number;
+  private readonly minWakeMinutes: number;
+  private readonly maxWakeMinutes: number;
+  private readonly pinnedRoute?: RouteKey;
+  private readonly pinnedLabel?: string;
+  private readonly allowRouteDrift: boolean;
   private readonly getScopedMemoryExcerpt?: (scope: string) => string;
   private readonly deliverIntent?: (intent: ProactiveIntent) => Promise<DeliverIntentOutcome>;
   private readonly now: () => number;
+  private readonly random?: () => number;
 
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private started = false;
+  private nextWakeAtMs: number | null = null;
+  private nextWakeReason: OrganicWakePlan["reason"] | null = null;
   private running = false;
   private inFlightPromise: Promise<ActivityTickResult> | null = null;
   private disposed = false;
@@ -311,20 +600,84 @@ export class EmaActivityScheduler {
     this.store = options.store;
     this.registry = options.registry;
     this.policy = validateQuietPolicyConfig(options.policy);
-    this.heartbeatIntervalMs = Math.max(60_000, options.heartbeatIntervalMs ?? 45 * 60_000);
+    const wakeBand = resolveEffectiveWakeBand({
+      minWakeMinutes: options.minWakeMinutes,
+      maxWakeMinutes: options.maxWakeMinutes,
+      heartbeatIntervalMinutes:
+        typeof options.heartbeatIntervalMs === "number" &&
+        Number.isFinite(options.heartbeatIntervalMs) &&
+        options.heartbeatIntervalMs > 0
+          ? Math.round(options.heartbeatIntervalMs / 60_000)
+          : undefined,
+    });
+    this.minWakeMinutes = wakeBand.minWakeMinutes;
+    this.maxWakeMinutes = wakeBand.maxWakeMinutes;
+    this.pinnedRoute = options.pinnedRoute
+      ? {
+          world: options.pinnedRoute.world.trim(),
+          channelId: options.pinnedRoute.channelId.trim(),
+          scope: options.pinnedRoute.scope.trim(),
+        }
+      : undefined;
+    this.pinnedLabel = options.pinnedLabel?.trim() || undefined;
+    this.allowRouteDrift = this.pinnedRoute ? false : (options.allowRouteDrift ?? true);
     this.getScopedMemoryExcerpt = options.getScopedMemoryExcerpt;
     this.deliverIntent = options.deliverIntent;
     this.now = options.now ?? (() => Date.now());
+    this.random = options.random;
+  }
+
+  private scheduleNextOrganicWake(suggestedDelayMinutes?: number | null): void {
+    if (this.disposed || !this.started) return;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    const nowMs = this.now();
+    let earliestDueAtMs: number | null = null;
+    if (this.pinnedRoute) {
+      const upcoming = this.store.listUpcomingOpenLoops({
+        ...this.pinnedRoute,
+        dueAfterMs: nowMs,
+        limit: 1,
+      });
+      if (upcoming[0]?.dueAtMs) {
+        earliestDueAtMs = upcoming[0].dueAtMs;
+      }
+    }
+
+    const plan = computeNextOrganicWakeDelayMs({
+      nowMs,
+      policy: this.policy,
+      minWakeMinutes: this.minWakeMinutes,
+      maxWakeMinutes: this.maxWakeMinutes,
+      earliestOpenLoopDueAtMs: earliestDueAtMs,
+      suggestedDelayMinutes,
+      random: this.random,
+    });
+    this.nextWakeAtMs = plan.wakeAtMs;
+    this.nextWakeReason = plan.reason;
+
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.nextWakeAtMs = null;
+      this.nextWakeReason = null;
+      void this.runTick()
+        .then((res) => {
+          this.scheduleNextOrganicWake(res.intent?.nextCheckMinutes ?? null);
+        })
+        .catch((err) => {
+          console.error("[EMA ActivityScheduler] Organic wake error:", err);
+          this.scheduleNextOrganicWake(null);
+        });
+    }, plan.delayMs);
+    this.timer.unref?.();
   }
 
   start(): void {
-    if (this.disposed || this.timer) return;
-    this.timer = setInterval(() => {
-      this.runTick().catch((err) => {
-        console.error("[EMA ActivityScheduler] Heartbeat error:", err);
-      });
-    }, this.heartbeatIntervalMs);
-    this.timer.unref?.();
+    if (this.disposed || this.started) return;
+    this.started = true;
+    this.scheduleNextOrganicWake(null);
   }
 
   recordUserInbound(input: RouteKey & { nowMs?: number }): void {
@@ -333,10 +686,15 @@ export class EmaActivityScheduler {
   }
 
   /**
-   * Executes one heartbeat tick (or strictly side-effect-free `dryRun: true` preview).
+   * Executes one activity tick:
+   * - `dryRun: true` (default for manual inspection): 100% local read-only planning (zero network
+   *   fetches, zero LLM calls, zero DB writes, zero delivery, zero timer mutation).
+   * - `preview: true`: runs activity evaluation (e.g. feeds/LLM) read-only without DB writes or delivery.
+   * - Default (`dryRun: false, preview: false`): real autonomous tick with full guards & delivery.
    */
   runTick(options?: {
     dryRun?: boolean;
+    preview?: boolean;
     targetRoute?: RouteKey;
   }): Promise<ActivityTickResult> {
     const startMs = this.now();
@@ -370,27 +728,50 @@ export class EmaActivityScheduler {
 
   private async executeTick(options?: {
     dryRun?: boolean;
+    preview?: boolean;
     targetRoute?: RouteKey;
   }): Promise<ActivityTickResult> {
-    const dryRun = options?.dryRun === true;
+    const preview = options?.preview === true;
+    const dryRun = options?.dryRun === true && !preview;
+    const readOnly = dryRun || preview;
     const startMs = this.now();
     this.running = true;
 
     try {
-      // Dry run MUST NOT mutate DB (`expireStaleOpenLoops`, `tickCount`, `lastTick`, journal, deliveries).
-      const expiredLoopsCount = dryRun ? 0 : this.store.expireStaleOpenLoops(startMs);
+      // P0-6: Enforce pinned route BEFORE any DB read, memory read, activity evaluation, or write!
+      if (this.pinnedRoute && options?.targetRoute) {
+        const reqRoute = options.targetRoute;
+        if (
+          reqRoute.world.trim() !== this.pinnedRoute.world ||
+          reqRoute.channelId.trim() !== this.pinnedRoute.channelId ||
+          reqRoute.scope.trim() !== this.pinnedRoute.scope
+        ) {
+          return {
+            skipped: true,
+            reason: `target_route_does_not_match_pinned_route:${reqRoute.world}/${reqRoute.channelId}/${reqRoute.scope}`,
+            evaluatedAtMs: startMs,
+            delivered: false,
+            expiredLoopsCount: 0,
+          };
+        }
+      }
+
+      // Read-only ticks (`dryRun` / `preview`) MUST NOT mutate DB (`expireStaleOpenLoops`, counters, journal, deliveries).
+      const expiredLoopsCount = readOnly ? 0 : this.store.expireStaleOpenLoops(startMs);
       const timeParts = getLocalTimeParts(startMs, this.policy.timeZone);
+      const configuredRoute = this.pinnedRoute || options?.targetRoute;
       const initialStats = this.store.getDeliveryStats(
         timeParts.dayStartMs,
         timeParts.dayEndMs,
-        options?.targetRoute,
+        configuredRoute,
       );
 
-      const targetRoute = options?.targetRoute || initialStats.lastActiveRoute;
+      const targetRoute =
+        configuredRoute || (this.allowRouteDrift ? initialStats.lastActiveRoute : null);
       if (!targetRoute || !targetRoute.channelId || !targetRoute.scope || !targetRoute.world) {
         return {
           skipped: true,
-          reason: "no_active_target_route",
+          reason: this.allowRouteDrift ? "no_active_target_route" : "no_pinned_target_route",
           evaluatedAtMs: startMs,
           delivered: false,
           expiredLoopsCount,
@@ -420,6 +801,48 @@ export class EmaActivityScheduler {
         dueAfterMs: startMs,
         limit: 10,
       });
+
+      // P0-5: Strict zero-side-effect dryRun — local read-only planning ONLY (zero fetches, zero LLM calls, zero writes).
+      if (dryRun) {
+        const probeIntent: ProactiveIntent = {
+          id: `dryrun_${startMs}`,
+          activityId:
+            dueOpenLoops.length > 0
+              ? activities[0].id
+              : (activities.find((a) => a.id === "builtin-social-browse") ?? activities[0]).id,
+          kind: "proactive_message",
+          scope: targetRoute.scope,
+          world: targetRoute.world,
+          channelId: targetRoute.channelId,
+          ...(dueOpenLoops[0]
+            ? { relatedLoopId: dueOpenLoops[0].id, relatedLoopScope: dueOpenLoops[0].scope }
+            : {}),
+          mood: "calm",
+          title: "dry_run_plan",
+          message: "dry_run_probe",
+          diaryNote: "",
+          reason: "dry_run_local_plan_only",
+        };
+        const policyDecision = evaluateQuietPolicy({
+          intent: probeIntent,
+          nowMs: startMs,
+          sentTodayCount: initialStats.personaSentTodayCount,
+          lastSentAtMs: initialStats.targetLastSentAtMs,
+          consecutiveUnansweredCount: initialStats.targetUnansweredStreak,
+          lastUserInboundAtMs: initialStats.targetLastInboundAtMs,
+          policy: this.policy,
+        });
+        return {
+          skipped: false,
+          reason: "dry_run_local_plan_only",
+          evaluatedAtMs: startMs,
+          intent: { ...probeIntent, kind: "noop", message: "" },
+          policyDecision,
+          delivered: false,
+          expiredLoopsCount: 0,
+        };
+      }
+
       const recentJournalEntries = this.store.listJournalEntries({
         scope: targetRoute.scope,
         limit: 5,
@@ -445,10 +868,22 @@ export class EmaActivityScheduler {
         recentScopedMemoryExcerpt: (
           this.getScopedMemoryExcerpt?.(targetRoute.scope) || ""
         ).slice(0, 1200),
+        dryRun: false,
+        preview,
       };
 
+      // Prioritize Open-Loop follow-up when a loop is genuinely due; otherwise let interest-driven
+      // social browsing (`builtin-social-browse`) run first so idle wakeups have authentic content!
+      const orderedActivities =
+        dueOpenLoops.length > 0
+          ? activities
+          : [
+              ...activities.filter((a) => a.id === "builtin-social-browse"),
+              ...activities.filter((a) => a.id !== "builtin-social-browse"),
+            ];
+
       let chosenIntent: ProactiveIntent | null = null;
-      for (const act of activities) {
+      for (const act of orderedActivities) {
         if (this.disposed) {
           return {
             skipped: true,
@@ -476,7 +911,7 @@ export class EmaActivityScheduler {
       }
 
       if (!chosenIntent) {
-        if (!dryRun) {
+        if (!readOnly) {
           this.tickCount += 1;
           this.lastTick = {
             at: new Date(this.now()).toISOString(),
@@ -493,18 +928,23 @@ export class EmaActivityScheduler {
         };
       }
 
-      // Strict route binding check: contributor MUST NOT redirect intent to another world/channel/scope.
-      if (
+      // Strict route binding check: contributor MUST NOT redirect intent away from targetRoute or pinnedRoute.
+      const routeMismatch =
         chosenIntent.world !== targetRoute.world ||
         chosenIntent.channelId !== targetRoute.channelId ||
-        chosenIntent.scope !== targetRoute.scope
-      ) {
+        chosenIntent.scope !== targetRoute.scope ||
+        (this.pinnedRoute
+          ? chosenIntent.world !== this.pinnedRoute.world ||
+            chosenIntent.channelId !== this.pinnedRoute.channelId ||
+            chosenIntent.scope !== this.pinnedRoute.scope
+          : false);
+      if (routeMismatch) {
         const dropDecision: QuietPolicyDecision = {
           allow: false,
           action: "drop",
           reason: `route_binding_mismatch:${chosenIntent.world}/${chosenIntent.channelId}/${chosenIntent.scope}`,
         };
-        if (!dryRun) {
+        if (!readOnly) {
           this.tickCount += 1;
           this.lastTick = {
             at: new Date(this.now()).toISOString(),
@@ -521,6 +961,32 @@ export class EmaActivityScheduler {
           delivered: false,
           expiredLoopsCount,
         };
+      }
+
+      // P0-4: Public delivery style guard — enforce short single-line message & forbid ellipsis across ALL activities.
+      if (chosenIntent.kind === "proactive_message") {
+        const maxChars = chosenIntent.activityId === "builtin-social-browse" ? 28 : 45;
+        const styleCheck = validateProactiveOutboundMessage(chosenIntent.message, {
+          minVisibleChars: 2,
+          maxVisibleChars: maxChars,
+          forbidEllipsis: true,
+        });
+        if (!styleCheck.ok) {
+          const fallbackDiary = (chosenIntent.diaryNote || "").trim();
+          chosenIntent = fallbackDiary
+            ? {
+                ...chosenIntent,
+                kind: "diary_only",
+                message: "",
+                reason: `style_guard_downgraded:${styleCheck.reason}`,
+              }
+            : {
+                ...chosenIntent,
+                kind: "noop",
+                message: "",
+                reason: `style_guard_rejected:${styleCheck.reason}`,
+              };
+        }
       }
 
       // Validate referenced Open Loop strictly against SQLite (existence, active status, exact route).
@@ -544,7 +1010,7 @@ export class EmaActivityScheduler {
                 ? `scope_mismatch:${storedLoop.scope}->${targetRoute.scope}`
                 : `inactive_loop:${storedLoop.status}`,
           };
-          if (!dryRun) {
+          if (!readOnly) {
             this.tickCount += 1;
             this.lastTick = {
               at: new Date(this.now()).toISOString(),
@@ -584,7 +1050,7 @@ export class EmaActivityScheduler {
           action: "drop",
           reason: "inbound_arrived_during_evaluation",
         };
-        if (!dryRun) {
+        if (!readOnly) {
           this.tickCount += 1;
           this.lastTick = {
             at: new Date(preSendNowMs).toISOString(),
@@ -613,7 +1079,7 @@ export class EmaActivityScheduler {
         policy: this.policy,
       });
 
-      if (dryRun) {
+      if (readOnly) {
         return {
           skipped: false,
           evaluatedAtMs: preSendNowMs,
@@ -729,15 +1195,25 @@ export class EmaActivityScheduler {
   getStatus(): ActivitySchedulerStatus {
     const nowMs = this.now();
     const { dayStartMs, dayEndMs } = getLocalTimeParts(nowMs, this.policy.timeZone);
-    const stats = this.store.getDeliveryStats(dayStartMs, dayEndMs);
+    const stats = this.store.getDeliveryStats(dayStartMs, dayEndMs, this.pinnedRoute);
     return {
       running: this.running,
+      timerActive: Boolean(this.timer),
+      rhythmMode: "organic",
+      nextWakeAtMs: this.nextWakeAtMs,
+      nextWakeReason: this.nextWakeReason,
+      minWakeMinutes: this.minWakeMinutes,
+      maxWakeMinutes: this.maxWakeMinutes,
       tickCount: this.tickCount,
       openLoopsCount: this.store.countOpenLoops(),
       journalCount: this.store.countJournalEntries(),
       personaSentTodayCount: stats.personaSentTodayCount,
       targetUnansweredStreak: stats.targetUnansweredStreak,
       targetLastInboundAtMs: stats.targetLastInboundAtMs,
+      pinnedRoute: this.pinnedRoute
+        ? { ...this.pinnedRoute, ...(this.pinnedLabel ? { label: this.pinnedLabel } : {}) }
+        : null,
+      allowRouteDrift: this.allowRouteDrift,
       lastActiveRoute: stats.lastActiveRoute,
       quietPolicy: this.policy,
       registeredActivities: this.registry.list().map((a) => a.id),
@@ -747,8 +1223,11 @@ export class EmaActivityScheduler {
 
   async disposeAsync(): Promise<void> {
     this.disposed = true;
+    this.started = false;
+    this.nextWakeAtMs = null;
+    this.nextWakeReason = null;
     if (this.timer) {
-      clearInterval(this.timer);
+      clearTimeout(this.timer);
       this.timer = null;
     }
     if (this.inFlightPromise) {
@@ -759,8 +1238,11 @@ export class EmaActivityScheduler {
 
   dispose(): void {
     this.disposed = true;
+    this.started = false;
+    this.nextWakeAtMs = null;
+    this.nextWakeReason = null;
     if (this.timer) {
-      clearInterval(this.timer);
+      clearTimeout(this.timer);
       this.timer = null;
     }
     if (this.inFlightPromise) {

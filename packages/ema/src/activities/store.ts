@@ -98,6 +98,13 @@ function openActivitiesDb(dbPath: string): DatabaseSync {
         batch_key TEXT PRIMARY KEY,
         applied_at_ms INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS seen_social_items (
+        item_url TEXT PRIMARY KEY,
+        seen_at_ms INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_seen_social_items_seen_at
+        ON seen_social_items(seen_at_ms);
     `);
   } catch (err) {
     db.close();
@@ -791,6 +798,88 @@ export class EmaActivityStore {
     return queryDeliveryStatsOnDb(this.db, dayStartMs, dayEndMs, targetRoute);
   }
 
+  private normalizeSeenUrlKey(raw: string): string {
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    if (Buffer.byteLength(trimmed, "utf8") <= 512) return trimmed;
+    return `sha256:${crypto.createHash("sha256").update(trimmed, "utf8").digest("hex")}`;
+  }
+
+  /**
+   * Filters a candidate URL list down to URLs not yet seen within the 14-day retention window.
+   */
+  filterUnseenSocialUrls(urls: ReadonlyArray<string>, nowMs = Date.now()): string[] {
+    this.assertOpen();
+    const cutoffMs = nowMs - 14 * 86_400_000;
+    const stmt = this.db.prepare(
+      `SELECT 1 FROM seen_social_items WHERE item_url = ? AND seen_at_ms >= ?`,
+    );
+    const out: string[] = [];
+    const seenInBatch = new Set<string>();
+    for (const raw of urls.slice(0, 100)) {
+      const trimmed = raw.trim();
+      const key = this.normalizeSeenUrlKey(trimmed);
+      if (!key || seenInBatch.has(key)) continue;
+      seenInBatch.add(key);
+      if (!stmt.get(key, cutoffMs)) {
+        out.push(trimmed);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Marks browsed social URLs as seen, prunes records older than 14 days,
+   * and enforces a hard row cap (`maxRows`, default 5000) inside one atomic transaction.
+   */
+  markSocialItemsSeen(
+    urls: ReadonlyArray<string>,
+    nowMs = Date.now(),
+    maxRows = 5000,
+  ): void {
+    this.assertOpen();
+    const safeMaxRows = Math.max(1, Math.min(50_000, Math.floor(maxRows)));
+    const cutoffMs = nowMs - 14 * 86_400_000;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const upsert = this.db.prepare(
+        `INSERT INTO seen_social_items (item_url, seen_at_ms)
+         VALUES (?, ?)
+         ON CONFLICT(item_url) DO UPDATE SET seen_at_ms = excluded.seen_at_ms`,
+      );
+      for (const raw of urls.slice(0, 50)) {
+        const key = this.normalizeSeenUrlKey(raw);
+        if (key) upsert.run(key, nowMs);
+      }
+      this.db.prepare(`DELETE FROM seen_social_items WHERE seen_at_ms < ?`).run(cutoffMs);
+      const countRow = this.db
+        .prepare(`SELECT COUNT(*) AS cnt FROM seen_social_items`)
+        .get() as { cnt?: number };
+      const totalRows = Number(countRow?.cnt ?? 0);
+      if (totalRows > safeMaxRows) {
+        const excess = totalRows - safeMaxRows;
+        this.db
+          .prepare(
+            `DELETE FROM seen_social_items
+             WHERE item_url IN (
+               SELECT item_url FROM seen_social_items
+               ORDER BY seen_at_ms ASC, item_url ASC
+               LIMIT ?
+             )`,
+          )
+          .run(excess);
+      }
+      this.db.exec("COMMIT");
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // Ignore rollback error
+      }
+      throw err;
+    }
+  }
+
   dispose(): void {
     if (!this.closed) {
       this.closed = true;
@@ -808,6 +897,7 @@ export function readActivityStoreSnapshot(
   dbPath: string,
   dayStartMs: number,
   dayEndMs: number,
+  targetRoute?: RouteKey,
 ): {
   exists: boolean;
   openLoopsCount: number;
@@ -852,7 +942,7 @@ export function readActivityStoreSnapshot(
       .prepare(`SELECT * FROM dream_journal ORDER BY created_at_ms DESC LIMIT 10`)
       .all()
       .map(mapJournalRow);
-    const deliveryStats = queryDeliveryStatsOnDb(db, dayStartMs, dayEndMs);
+    const deliveryStats = queryDeliveryStatsOnDb(db, dayStartMs, dayEndMs, targetRoute);
     db.exec("COMMIT");
     return {
       exists: true,
