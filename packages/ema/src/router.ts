@@ -73,12 +73,23 @@ export class SimpleEmaRouter implements EmaRouter {
         app.all(entry.path, async (c: Context) => {
           const url = new URL(c.req.url);
           let body: unknown;
+          let rawBody: string | undefined;
+          let rawBodyBytes: Uint8Array | undefined;
           if (c.req.method === "POST" || c.req.method === "PUT" || c.req.method === "PATCH") {
             const contentType = c.req.header("content-type") || "";
-            if (contentType.includes("application/json")) {
-              body = await c.req.json().catch(() => undefined);
-            } else {
-              body = await c.req.text().catch(() => undefined);
+            const buf = await c.req.arrayBuffer().catch(() => undefined);
+            if (buf !== undefined) {
+              rawBodyBytes = new Uint8Array(buf);
+              rawBody = Buffer.from(rawBodyBytes).toString("utf8");
+              if (contentType.includes("application/json")) {
+                try {
+                  body = JSON.parse(rawBody);
+                } catch {
+                  body = undefined;
+                }
+              } else {
+                body = rawBody;
+              }
             }
           }
 
@@ -87,6 +98,8 @@ export class SimpleEmaRouter implements EmaRouter {
             params: (c.req.param() || {}) as Record<string, string>,
             query: url.searchParams,
             body,
+            rawBody,
+            rawBodyBytes,
             method: c.req.method,
             headers: c.req.raw.headers,
             req: c.req.raw,

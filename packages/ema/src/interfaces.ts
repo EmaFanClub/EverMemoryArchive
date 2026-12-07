@@ -48,14 +48,32 @@ export interface EmaSender {
 }
 
 /**
+ * Structured media attachment carried by an `EmaInput` or outbound reply.
+ */
+export interface EmaAttachment {
+  readonly kind: "image" | "audio" | "video" | "file" | "sticker";
+  readonly url?: string;
+  readonly mimeType?: string;
+  readonly fileName?: string;
+  readonly size?: number;
+  readonly width?: number;
+  readonly height?: number;
+  /** Local scratchpad path for the original media file (when materialized on disk). */
+  readonly localPath?: string;
+  /** SHA-256 content hash used for deduplication in the media scratchpad. */
+  readonly sha256?: string;
+  readonly platformRef?: string;
+}
+
+/**
  * Normalized input event arriving from a part within an EmaWorld.
  */
 export interface EmaInput {
   /** Unique message/event ID within the world */
   readonly id: Id;
-  /** World identifier, e.g. "telegram", "qq", "channel" */
+  /** World identifier, e.g. "qqbot", "telegram", "channel" */
   readonly world: string;
-  /** Specific part identifier within the world, e.g. "channel:1234", "group:567" */
+  /** Specific part identifier within the world, e.g. "group:openid", "c2c:openid" */
   readonly partId: string;
   /** Sender metadata */
   readonly sender: EmaSender;
@@ -65,6 +83,8 @@ export interface EmaInput {
   readonly timestamp: number;
   /** Optional referenced/quoted message ID */
   readonly replyTo?: Id;
+  /** Optional structured media attachments */
+  readonly attachments?: ReadonlyArray<EmaAttachment>;
   /** Optional raw platform metadata */
   readonly metadata?: Record<string, unknown>;
 }
@@ -77,6 +97,10 @@ export interface EmaRouteContext {
   readonly params: Record<string, string>;
   readonly query: URLSearchParams;
   readonly body?: unknown;
+  /** Raw UTF-8 request body string (preserved before JSON parsing). */
+  readonly rawBody?: string;
+  /** Exact raw request body bytes (preserved untouched for cryptographic webhook verification). */
+  readonly rawBodyBytes?: Uint8Array;
   readonly method?: string;
   readonly headers?: Headers;
   readonly req?: Request;

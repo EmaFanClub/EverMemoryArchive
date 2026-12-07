@@ -5,6 +5,7 @@ export default defineConfig({
     index: "src/index.ts",
     module: "src/module.ts",
     "persona-contract": "src/persona-contract.ts",
+    "world-contract": "src/world-contract.ts",
   },
   format: ["esm"],
   platform: "node",

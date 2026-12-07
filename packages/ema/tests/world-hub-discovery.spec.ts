@@ -46,6 +46,20 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
     disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
 
     const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
+    expect(cfg.configPath).toBe(
+      path.join(
+        tmpRoot,
+        "projects",
+        "default_project",
+        "agents",
+        "system_agent",
+        "app",
+        "data",
+        "ema",
+        "config.toml",
+      ),
+    );
+    expect(fs.existsSync(path.join(tmpRoot, "ema"))).toBe(false);
     const hub: SharedWorldHub = getOrCreateSharedWorldHub({ configPath: cfg.configPath });
     disposables.push(() => hub.dispose());
 
