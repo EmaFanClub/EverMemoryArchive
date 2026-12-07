@@ -31,6 +31,10 @@ import {
 import { createQQBotTokenManager } from "./auth.js";
 import { createQQBotRestClient } from "./rest.js";
 import { createQQBotWorld } from "./world.js";
+import {
+  QQBOT_OBSERVER_WAITING_NOTE,
+  QQBOT_OFFICIAL_FACE_LIMIT_WARNING,
+} from "./observer.js";
 
 export function printQQBotCliUsage(): void {
   console.log(`EMA Official QQ Bot CLI (Headless / Remote-Server Friendly)
@@ -98,6 +102,7 @@ export async function runQQBotCli(
   let sessionId = "";
   let webhookHost = "127.0.0.1";
   let webhookPort = 18080;
+  let observerToken = "";
 
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -105,6 +110,7 @@ export async function runQQBotCli(
     else if (a === "--app-id" && i + 1 < args.length) appId = args[++i].trim();
     else if (a === "--app-secret" && i + 1 < args.length) appSecret = args[++i].trim();
     else if (a === "--app-secret-file" && i + 1 < args.length) appSecretFile = path.resolve(args[++i]);
+    else if (a === "--observer-token" && i + 1 < args.length) observerToken = args[++i].trim();
     else if (a === "--transport" && i + 1 < args.length) {
       const v = args[++i].trim();
       if (v !== "websocket" && v !== "webhook" && v !== "passive") {
@@ -164,9 +170,12 @@ export async function runQQBotCli(
         if (defaultPersona) {
           updated.default_persona = defaultPersona;
         }
+        if (observerToken) {
+          updated.observer_token = observerToken;
+        }
         return updated;
       },
-      { chmod0600: Boolean(appSecret) },
+      { chmod0600: Boolean(appSecret || observerToken) },
     );
 
     console.log(
@@ -215,11 +224,21 @@ export async function runQQBotCli(
 
     const store = SqliteWorldStore.open(qqbot.dbPath, "qqbot");
     let channelsCount = 0;
+    let observerStats = { cachedFacesCount: 0, lastPushAt: null as number | null };
     try {
       channelsCount = store.listChannels().length;
+      observerStats = store.getObserverStats();
     } finally {
       store.close();
     }
+
+    const observerConfigured = Boolean(qqbot.observerToken);
+    const observerActive = observerStats.lastPushAt !== null;
+    const observerWarning = observerActive
+      ? null
+      : observerConfigured
+        ? QQBOT_OBSERVER_WAITING_NOTE
+        : QQBOT_OFFICIAL_FACE_LIMIT_WARNING;
 
     console.log(
       JSON.stringify(
@@ -237,6 +256,16 @@ export async function runQQBotCli(
           probed: !noProbe,
           tokenOk,
           gatewayUrl,
+          observer: {
+            configured: observerConfigured,
+            active: observerActive,
+            pushEndpoint: "/world/qqbot/observer/push",
+            queryEndpoint: "/world/qqbot/observer/faces",
+            cachedFacesCount: observerStats.cachedFacesCount,
+            lastPushAt: observerStats.lastPushAt,
+            warning: observerWarning,
+          },
+          warnings: observerWarning ? [observerWarning] : [],
           error: secretError || probeError || null,
         },
         null,

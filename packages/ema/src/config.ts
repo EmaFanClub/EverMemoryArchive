@@ -62,6 +62,8 @@ export interface EmaWorldQQBotConfig {
   personaByOpenId?: Record<string, string>;
   aliases?: Record<string, string>;
   proactiveDailyLimit?: number;
+  /** Optional Bearer / access token protecting `POST /world/qqbot/observer/push` (SnowLuma / OneBot 11 push). */
+  observerToken?: string;
 }
 
 export function resolveQQBotAppSecret(cfg: Pick<EmaWorldQQBotConfig, "appSecret" | "appSecretFile">): string {
@@ -309,6 +311,10 @@ function parseQQBotConfig(
       Number.isInteger(obj.proactive_daily_limit) &&
       obj.proactive_daily_limit >= 0
         ? obj.proactive_daily_limit
+        : undefined,
+    observerToken:
+      typeof obj.observer_token === "string" && obj.observer_token.trim()
+        ? obj.observer_token.trim()
         : undefined,
   };
 }

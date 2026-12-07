@@ -134,6 +134,7 @@ export class EmaWorldQQBotPlugin {
 export * from "./auth.js";
 export * from "./rest.js";
 export * from "./gateway.js";
+export * from "./observer.js";
 export * from "./world.js";
 export * from "./cli.js";
 

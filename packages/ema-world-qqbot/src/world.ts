@@ -8,6 +8,7 @@
  * - Proactive message guard when no unexpired passive reply window exists
  */
 
+import crypto from "node:crypto";
 import {
   EmaWorld,
   type Disposable,
@@ -18,8 +19,16 @@ import {
   type EmaWorldQQBotConfig,
   type Id,
   type SqliteWorldStore,
+  type StoredObserverFace,
   resolveQQBotAppSecret,
 } from "@prism-shadow/EverMemoryArchive";
+import {
+  extractObserverFacesFromPushPayload,
+  extractOfficialMarketFaceLabels,
+  normalizeFaceSummary,
+  QQBOT_OBSERVER_WAITING_NOTE,
+  QQBOT_OFFICIAL_FACE_LIMIT_WARNING,
+} from "./observer.js";
 import {
   createQQBotTokenManager,
   signQQBotWebhookChallenge,
@@ -204,6 +213,10 @@ export class QQBotWorld extends EmaWorld {
   private lastInboundSummary: string | null = null;
   private lastInboundAt: number | null = null;
   private readyWaiters: Array<(result: { ready: boolean; error?: string }) => void> = [];
+  private observerPushWaiters: Array<(faces: StoredObserverFace[]) => void> = [];
+  private observerPushCount = 0;
+  private warnedNoObserverAtStartup = false;
+  private warnedNoObserverOnFace = false;
 
   constructor(options: QQBotWorldOptions) {
     super();
@@ -392,6 +405,86 @@ export class QQBotWorld extends EmaWorld {
       );
     }
 
+    handles.push(
+      ctx.router.serve(
+        "/world/qqbot/observer/push",
+        async (routeCtx) => {
+          if (routeCtx.method !== "POST") {
+            return new Response(JSON.stringify({ error: "Method not allowed" }), {
+              status: 405,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          if (!this.verifyObserverToken(routeCtx.headers, routeCtx.query)) {
+            return new Response(JSON.stringify({ error: "Unauthorized observer push token" }), {
+              status: 401,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const faces = this.ingestObserverPush(routeCtx.body);
+          return {
+            ok: true,
+            accepted: faces.length,
+            faces,
+            observer: this.getObserverStatus(),
+          };
+        },
+        "Push-only SnowLuma / OneBot 11 observer event intake for QQ marketface enrichment",
+      ),
+    );
+    handles.push(
+      ctx.router.serve(
+        "/world/qqbot/observer/faces",
+        (routeCtx) => {
+          const afterMessageId =
+            routeCtx.query.get("afterMessageId")?.trim() ||
+            routeCtx.query.get("after_message_id")?.trim() ||
+            undefined;
+          const afterTsRaw =
+            routeCtx.query.get("afterTimestamp") || routeCtx.query.get("after_timestamp");
+          const afterTimestamp =
+            afterTsRaw && Number.isFinite(Number(afterTsRaw)) ? Number(afterTsRaw) : undefined;
+          const channelId =
+            routeCtx.query.get("channel")?.trim() ||
+            routeCtx.query.get("channelId")?.trim() ||
+            undefined;
+          const summaryRaw = routeCtx.query.get("summary")?.trim();
+          const summary = summaryRaw ? normalizeFaceSummary(summaryRaw) : undefined;
+          const limitRaw = Number(routeCtx.query.get("limit") || 30);
+          const result = this.store.queryObserverFacesAfter({
+            afterMessageId,
+            afterTimestamp,
+            channelId,
+            summary,
+            limit: Number.isFinite(limitRaw) ? limitRaw : 30,
+          });
+          if (afterMessageId && !result.foundAnchor) {
+            return new Response(
+              JSON.stringify({
+                error: `Message ID '${afterMessageId}' not found in qqbot world store.`,
+                afterMessageId,
+                observer: this.getObserverStatus(),
+              }),
+              { status: 404, headers: { "content-type": "application/json" } },
+            );
+          }
+          return {
+            world: "qqbot",
+            anchorMessageId: result.anchorMessageId ?? null,
+            anchorTimestamp: result.anchorTimestamp,
+            faces: result.faces,
+            observer: this.getObserverStatus(),
+          };
+        },
+        "Query pushed QQ marketface/sticker events after a given message ID or timestamp",
+      ),
+    );
+
+    if (!this.getObserverStatus().configured && !this.getObserverStatus().active && !this.warnedNoObserverAtStartup) {
+      this.warnedNoObserverAtStartup = true;
+      console.warn(`[EMA QQBot Warning] ${QQBOT_OFFICIAL_FACE_LIMIT_WARNING}`);
+    }
+
     if (this.config.transport === "websocket" && this.auth && this.rest) {
       this.startGateway();
     }
@@ -419,7 +512,95 @@ export class QQBotWorld extends EmaWorld {
     return { dispose: () => {} };
   }
 
+  getObserverStatus(): {
+    configured: boolean;
+    active: boolean;
+    pushEndpoint: string;
+    queryEndpoint: string;
+    pushCount: number;
+    cachedFacesCount: number;
+    lastPushAt: number | null;
+    warning: string | null;
+  } {
+    const stats = this.store.getObserverStats();
+    const configured = Boolean(this.config.observerToken?.trim());
+    const active = this.observerPushCount > 0 || stats.lastPushAt !== null;
+    const warning = active
+      ? null
+      : configured
+        ? QQBOT_OBSERVER_WAITING_NOTE
+        : QQBOT_OFFICIAL_FACE_LIMIT_WARNING;
+    return {
+      configured,
+      active,
+      pushEndpoint: "/world/qqbot/observer/push",
+      queryEndpoint: "/world/qqbot/observer/faces",
+      pushCount: this.observerPushCount,
+      cachedFacesCount: stats.cachedFacesCount,
+      lastPushAt: stats.lastPushAt,
+      warning,
+    };
+  }
+
+  private verifyObserverToken(headers?: Headers, query?: URLSearchParams): boolean {
+    const expected = this.config.observerToken?.trim();
+    if (!expected) return true;
+    const authHeader = headers?.get("authorization") || "";
+    const bearer = authHeader.toLowerCase().startsWith("bearer ")
+      ? authHeader.slice(7).trim()
+      : "";
+    const provided =
+      bearer ||
+      headers?.get("x-observer-token")?.trim() ||
+      query?.get("access_token")?.trim() ||
+      query?.get("token")?.trim() ||
+      "";
+    if (!provided) return false;
+    const a = Buffer.from(provided, "utf8");
+    const b = Buffer.from(expected, "utf8");
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  }
+
+  /**
+   * Ingests a pushed SnowLuma / OneBot 11 / custom observer face payload (zero pull),
+   * persists extracted faces into `observer_faces`, and wakes any in-flight face waiters.
+   */
+  ingestObserverPush(body: unknown): StoredObserverFace[] {
+    const nowMs = this.now();
+    this.observerPushCount += 1;
+    const extracted = extractObserverFacesFromPushPayload(body, nowMs);
+    const saved: StoredObserverFace[] = [];
+    for (const face of extracted) {
+      saved.push(this.store.recordObserverFace(face, { nowMs }));
+    }
+    if (saved.length > 0 && this.observerPushWaiters.length > 0) {
+      const waiters = this.observerPushWaiters.splice(0, this.observerPushWaiters.length);
+      for (const resolve of waiters) {
+        resolve(saved);
+      }
+    }
+    return saved;
+  }
+
+  private waitForObserverPush(timeoutMs: number): Promise<StoredObserverFace[]> {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (faces: StoredObserverFace[]) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        const idx = this.observerPushWaiters.indexOf(done);
+        if (idx >= 0) this.observerPushWaiters.splice(idx, 1);
+        resolve(faces);
+      };
+      const timer = setTimeout(() => done([]), timeoutMs);
+      this.observerPushWaiters.push(done);
+    });
+  }
+
   getStatus(): Record<string, unknown> {
+    const observer = this.getObserverStatus();
     return {
       world: "qqbot",
       configured: this.isConfigured,
@@ -436,6 +617,8 @@ export class QQBotWorld extends EmaWorld {
       lastInboundAt: this.lastInboundAt,
       lastError: this.lastError,
       lastDispatchError: this.lastDispatchError,
+      observer,
+      warnings: observer.warning ? [observer.warning] : [],
     };
   }
 
@@ -761,6 +944,57 @@ export class QQBotWorld extends EmaWorld {
       }
     }
 
+    const baseAttachments = normalizeAttachments(data.attachments) ?? [];
+    const marketFaceLabels = extractOfficialMarketFaceLabels(rawContent);
+    let faceEnrichmentWarning: string | undefined;
+
+    if (marketFaceLabels.length > 0) {
+      const obsStatus = this.getObserverStatus();
+      const matchedUrls = new Set<string>(
+        baseAttachments.map((a) => a.url).filter((u): u is string => Boolean(u)),
+      );
+
+      for (const label of marketFaceLabels) {
+        let matched = this.store.findRecentObserverFace({
+          summary: label,
+          aroundTimestamp: timestamp,
+          windowMs: 15_000,
+          channelId,
+        });
+        // Reactive push-only wait (max 700ms) when an observer listener is active/configured
+        // in case SnowLuma HTTP push arrives slightly after QQ Bot WebSocket frame. Never pulls.
+        if (!matched && (obsStatus.active || obsStatus.configured)) {
+          await this.waitForObserverPush(700);
+          matched = this.store.findRecentObserverFace({
+            summary: label,
+            aroundTimestamp: timestamp,
+            windowMs: 15_000,
+            channelId,
+          });
+        }
+        if (matched && !matchedUrls.has(matched.url)) {
+          matchedUrls.add(matched.url);
+          baseAttachments.push({
+            kind: "sticker",
+            url: matched.url,
+            mimeType: matched.url.endsWith(".gif") ? "image/gif" : "image/png",
+            fileName: `${label}.png`,
+            platformRef: matched.packageId
+              ? `mface:${matched.packageId}:${matched.emojiId ?? ""}`
+              : "observer_mface",
+          });
+        } else if (!matched && !obsStatus.active) {
+          faceEnrichmentWarning = QQBOT_OFFICIAL_FACE_LIMIT_WARNING;
+          if (!this.warnedNoObserverOnFace) {
+            this.warnedNoObserverOnFace = true;
+            console.warn(
+              `[EMA QQBot Warning] 收到官方协议脱敏表情 ${label}，但未检测到 SnowLuma/OneBot Push 监听器：${QQBOT_OFFICIAL_FACE_LIMIT_WARNING}`,
+            );
+          }
+        }
+      }
+    }
+
     const input: EmaInput = {
       id: msgId,
       world: "qqbot",
@@ -771,12 +1005,13 @@ export class QQBotWorld extends EmaWorld {
       },
       content,
       timestamp,
-      attachments: normalizeAttachments(data.attachments),
+      attachments: baseAttachments.length > 0 ? baseAttachments : undefined,
       metadata: {
         eventType,
         groupOpenId: isGroup ? groupOpenId : undefined,
         userOpenId,
         ...(targetPersona ? { targetPersona } : {}),
+        ...(faceEnrichmentWarning ? { faceEnrichmentWarning } : {}),
       },
     };
 

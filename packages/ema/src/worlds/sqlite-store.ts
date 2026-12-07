@@ -28,6 +28,21 @@ export interface StoredReplyWindow {
   expiresAt: number;
 }
 
+export interface StoredObserverFace {
+  seq: number;
+  channelId?: string;
+  groupId?: string;
+  userId?: string;
+  kind: "mface" | "face" | "image" | "sticker";
+  summary: string;
+  url: string;
+  packageId?: string;
+  emojiId?: string;
+  sourceMsgId?: string;
+  eventTime: number;
+  createdAt: number;
+}
+
 export class SqliteWorldStore {
   private readonly db: DatabaseSync;
   readonly dbPath: string;
@@ -98,6 +113,27 @@ export class SqliteWorldStore {
         expires_at INTEGER NOT NULL,
         PRIMARY KEY (channel_id, msg_id)
       );
+
+      CREATE TABLE IF NOT EXISTS observer_faces (
+        seq           INTEGER PRIMARY KEY AUTOINCREMENT,
+        channel_id    TEXT,
+        group_id      TEXT,
+        user_id       TEXT,
+        kind          TEXT NOT NULL,
+        summary       TEXT NOT NULL,
+        url           TEXT NOT NULL,
+        package_id    TEXT,
+        emoji_id      TEXT,
+        source_msg_id TEXT,
+        event_time    INTEGER NOT NULL,
+        created_at    INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_observer_faces_time
+        ON observer_faces(event_time DESC);
+
+      CREATE INDEX IF NOT EXISTS idx_observer_faces_summary_time
+        ON observer_faces(summary, event_time DESC);
 
       CREATE INDEX IF NOT EXISTS idx_reply_windows_channel_created
         ON reply_windows(channel_id, created_at DESC);
@@ -470,6 +506,197 @@ export class SqliteWorldStore {
       }
       throw err;
     }
+  }
+
+  /**
+   * Looks up a persisted message row by its `item_id` (used as cursor/time anchor for observer face queries).
+   */
+  getMessageById(itemId: string): {
+    itemId: string;
+    channelId: string;
+    senderId: string;
+    senderName: string;
+    content: string;
+    createdAt: number;
+  } | null {
+    const row = this.db
+      .prepare(
+        `SELECT item_id, channel_id, sender_id, sender_name, content, created_at
+         FROM messages WHERE item_id = ? LIMIT 1`,
+      )
+      .get(itemId) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      itemId: String(row.item_id),
+      channelId: String(row.channel_id),
+      senderId: String(row.sender_id),
+      senderName: String(row.sender_name),
+      content: String(row.content),
+      createdAt: Number(row.created_at),
+    };
+  }
+
+  /**
+   * Persists a pushed observer face/sticker event (e.g. SnowLuma / OneBot 11 `mface` push)
+   * and prunes rows older than `retentionMs` (default 24h) to keep SQLite bounded.
+   */
+  recordObserverFace(
+    entry: Omit<StoredObserverFace, "seq" | "createdAt">,
+    options: { nowMs?: number; retentionMs?: number } = {},
+  ): StoredObserverFace {
+    const nowMs = options.nowMs ?? Date.now();
+    const retentionMs = options.retentionMs ?? 24 * 60 * 60 * 1000;
+    const info = this.db
+      .prepare(
+        `INSERT INTO observer_faces (
+          channel_id, group_id, user_id, kind, summary, url,
+          package_id, emoji_id, source_msg_id, event_time, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        entry.channelId ?? null,
+        entry.groupId ?? null,
+        entry.userId ?? null,
+        entry.kind,
+        entry.summary,
+        entry.url,
+        entry.packageId ?? null,
+        entry.emojiId ?? null,
+        entry.sourceMsgId ?? null,
+        entry.eventTime,
+        nowMs,
+      );
+    this.db
+      .prepare(`DELETE FROM observer_faces WHERE created_at < ?`)
+      .run(nowMs - retentionMs);
+    return {
+      ...entry,
+      seq: Number(info.lastInsertRowid),
+      createdAt: nowMs,
+    };
+  }
+
+  private mapObserverFaceRow(row: Record<string, unknown>): StoredObserverFace {
+    return {
+      seq: Number(row.seq),
+      channelId: typeof row.channel_id === "string" ? row.channel_id : undefined,
+      groupId: typeof row.group_id === "string" ? row.group_id : undefined,
+      userId: typeof row.user_id === "string" ? row.user_id : undefined,
+      kind: String(row.kind) as StoredObserverFace["kind"],
+      summary: String(row.summary),
+      url: String(row.url),
+      packageId: typeof row.package_id === "string" ? row.package_id : undefined,
+      emojiId: typeof row.emoji_id === "string" ? row.emoji_id : undefined,
+      sourceMsgId: typeof row.source_msg_id === "string" ? row.source_msg_id : undefined,
+      eventTime: Number(row.event_time),
+      createdAt: Number(row.created_at),
+    };
+  }
+
+  /**
+   * Queries pushed observer faces arriving at or after an anchor message ID (or timestamp).
+   */
+  queryObserverFacesAfter(options: {
+    afterMessageId?: string;
+    afterTimestamp?: number;
+    channelId?: string;
+    summary?: string;
+    limit?: number;
+  }): {
+    foundAnchor: boolean;
+    anchorMessageId?: string;
+    anchorTimestamp: number;
+    faces: StoredObserverFace[];
+  } {
+    const limit = Math.max(1, Math.min(options.limit ?? 30, 200));
+    let anchorTimestamp = Number.isFinite(options.afterTimestamp)
+      ? Number(options.afterTimestamp)
+      : 0;
+    let foundAnchor = true;
+
+    if (options.afterMessageId) {
+      const msg = this.getMessageById(options.afterMessageId);
+      if (!msg) {
+        return {
+          foundAnchor: false,
+          anchorMessageId: options.afterMessageId,
+          anchorTimestamp: 0,
+          faces: [],
+        };
+      }
+      anchorTimestamp = msg.createdAt;
+    }
+
+    const clauses: string[] = ["event_time >= ?"];
+    const params: Array<string | number> = [anchorTimestamp];
+    if (options.channelId) {
+      clauses.push("(channel_id = ? OR channel_id IS NULL)");
+      params.push(options.channelId);
+    }
+    if (options.summary) {
+      clauses.push("summary = ?");
+      params.push(options.summary);
+    }
+    params.push(limit);
+
+    const rows = this.db
+      .prepare(
+        `SELECT seq, channel_id, group_id, user_id, kind, summary, url,
+                package_id, emoji_id, source_msg_id, event_time, created_at
+         FROM observer_faces
+         WHERE ${clauses.join(" AND ")}
+         ORDER BY event_time ASC, seq ASC
+         LIMIT ?`,
+      )
+      .all(...params) as Array<Record<string, unknown>>;
+
+    return {
+      foundAnchor,
+      ...(options.afterMessageId ? { anchorMessageId: options.afterMessageId } : {}),
+      anchorTimestamp,
+      faces: rows.map((r) => this.mapObserverFaceRow(r)),
+    };
+  }
+
+  /**
+   * Finds the closest pushed observer face matching `summary` around `aroundTimestamp` (±windowMs).
+   */
+  findRecentObserverFace(options: {
+    summary: string;
+    aroundTimestamp: number;
+    windowMs?: number;
+    channelId?: string;
+  }): StoredObserverFace | null {
+    const windowMs = options.windowMs ?? 15_000;
+    const minT = options.aroundTimestamp - windowMs;
+    const maxT = options.aroundTimestamp + windowMs;
+    const rows = this.db
+      .prepare(
+        `SELECT seq, channel_id, group_id, user_id, kind, summary, url,
+                package_id, emoji_id, source_msg_id, event_time, created_at
+         FROM observer_faces
+         WHERE summary = ? AND event_time BETWEEN ? AND ?
+         ORDER BY ABS(event_time - ?) ASC, seq DESC
+         LIMIT 10`,
+      )
+      .all(options.summary, minT, maxT, options.aroundTimestamp) as Array<Record<string, unknown>>;
+    if (rows.length === 0) return null;
+    const mapped = rows.map((r) => this.mapObserverFaceRow(r));
+    if (options.channelId) {
+      const exactChannel = mapped.find((f) => f.channelId === options.channelId);
+      if (exactChannel) return exactChannel;
+    }
+    return mapped[0];
+  }
+
+  getObserverStats(): { cachedFacesCount: number; lastPushAt: number | null } {
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS cnt, MAX(created_at) AS last_at FROM observer_faces`)
+      .get() as { cnt?: number; last_at?: number | null } | undefined;
+    return {
+      cachedFacesCount: Number(row?.cnt ?? 0),
+      lastPushAt: typeof row?.last_at === "number" ? row.last_at : null,
+    };
   }
 
   close(): void {

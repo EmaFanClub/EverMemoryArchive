@@ -1,5 +1,5 @@
 {
- "hash": "c853a412c2adb677aa6d68b96ff6c97eaccb28cd96f20382cf6ac66ccf7c991f",
+ "hash": "1a9fc8bda173cc9867ffd43f252189de4fc3d38427b041c2cc85aaaf5e427d8f",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -378,7 +378,8 @@
    "aliases?": {
     "$ref": "typescript#Record<string,string>"
    },
-   "proactiveDailyLimit?": "number"
+   "proactiveDailyLimit?": "number",
+   "observerToken?": "string"
   },
   "@prism-shadow/EverMemoryArchive#EmaWorldWebConfig": {
    "dbPath": "string",

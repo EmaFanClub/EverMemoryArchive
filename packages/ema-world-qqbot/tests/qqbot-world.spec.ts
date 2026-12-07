@@ -18,6 +18,7 @@ import {
   deriveQQBotEd25519KeyPair,
   QQBotGatewayClient,
   QQBOT_INTENT_GROUP_AND_C2C,
+  QQBOT_OFFICIAL_FACE_LIMIT_WARNING,
   resolveQQBotTargetPersona,
   runQQBotCli,
   signQQBotWebhookChallenge,
@@ -542,6 +543,160 @@ describe("@penguinharness/ema-world-qqbot", () => {
     });
     await new Promise((r) => setTimeout(r, 10));
     expect(received).toHaveLength(1);
+  });
+
+  it("supports push-only SnowLuma/OneBot observer faces, afterMessageId query, reactive faceType=4 enrichment, and official-limit warnings", async () => {
+    const store = SqliteWorldStore.open(":memory:", "qqbot");
+    stores.push(store);
+    const router = new SimpleEmaRouter();
+    const batcher = new SimpleEmaInputBatcher({ dbPath: ":memory:", debounceMs: 5000 });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    try {
+      // 1. Without observer configured: status warns clearly about Tencent official protocol limit
+      const unconfiguredWorld = createQQBotWorld({
+        config: { dbPath: ":memory:", appId: "102", appSecret: "sec", transport: "passive" },
+        store,
+      });
+      const statusBefore = unconfiguredWorld.getStatus() as {
+        observer: { active: boolean; configured: boolean; warning: string | null };
+        warnings: string[];
+      };
+      expect(statusBefore.observer.active).toBe(false);
+      expect(statusBefore.observer.warning).toBe(QQBOT_OFFICIAL_FACE_LIMIT_WARNING);
+      expect(statusBefore.warnings).toContain(QQBOT_OFFICIAL_FACE_LIMIT_WARNING);
+
+      const anchorMsg = await unconfiguredWorld.handleInboundEvent({
+        eventType: "C2C_MESSAGE_CREATE",
+        data: {
+          id: "msg-anchor-1",
+          content: "刚才怎么没喊我",
+          timestamp: "2026-12-07T02:54:30+08:00",
+          author: { user_openid: "u-open-1" },
+        },
+      });
+      expect(anchorMsg?.id).toBe("msg-anchor-1");
+
+      // faceType=4 without observer attaches faceEnrichmentWarning
+      const missedFace = await unconfiguredWorld.handleInboundEvent({
+        eventType: "C2C_MESSAGE_CREATE",
+        data: {
+          id: "msg-face-no-obs",
+          content: '<faceType=4,faceId="",ext="eyJ0ZXh0IjoiW+WRhl0ifQ==">',
+          timestamp: "2026-12-07T02:54:35+08:00",
+          author: { user_openid: "u-open-1" },
+        },
+      });
+      expect(missedFace?.content).toBe("[呆]");
+      expect(missedFace?.attachments).toBeUndefined();
+      expect(missedFace?.metadata?.faceEnrichmentWarning).toBe(QQBOT_OFFICIAL_FACE_LIMIT_WARNING);
+
+      // 2. With observerToken mounted on router: verifies Bearer auth, ingests SnowLuma OneBot 11 push,
+      // queries faces after anchorMessageId, and reactively enriches faceType=4 with gxh.vip.qq.com URL
+      const world = createQQBotWorld({
+        config: {
+          dbPath: ":memory:",
+          appId: "102",
+          appSecret: "sec",
+          transport: "passive",
+          observerToken: "snowluma-secret-123",
+        },
+        store,
+      });
+      const disp = world.start({ router, inputBatcher: batcher } as unknown as EmaCtx);
+
+      // Unauthorized push rejected with 401
+      const unauthRes = await router.app.request("/world/qqbot/observer/push", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ summary: "[呆]", emoji_id: "bfe267541b157c979d28e4a335091626" }),
+      });
+      expect(unauthRes.status).toBe(401);
+
+      // Authorized SnowLuma OneBot 11 message_sent push with mface segment (no explicit url -> auto gxh.vip.qq.com)
+      const faceTsSec = Math.floor(Date.parse("2026-12-07T02:54:40+08:00") / 1000);
+      const pushRes = await router.app.request("/world/qqbot/observer/push", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer snowluma-secret-123",
+        },
+        body: JSON.stringify({
+          post_type: "message_sent",
+          message_type: "private",
+          time: faceTsSec,
+          user_id: "1113181943",
+          message_id: 9001,
+          message: [
+            {
+              type: "mface",
+              data: {
+                emoji_package_id: 10020,
+                emoji_id: "bfe267541b157c979d28e4a335091626",
+                summary: "[呆]",
+              },
+            },
+          ],
+        }),
+      });
+      expect(pushRes.status).toBe(200);
+      const pushJson = (await pushRes.json()) as {
+        ok: boolean;
+        accepted: number;
+        observer: { active: boolean; warning: string | null };
+      };
+      expect(pushJson.ok).toBe(true);
+      expect(pushJson.accepted).toBe(1);
+      expect(pushJson.observer.active).toBe(true);
+      expect(pushJson.observer.warning).toBeNull();
+
+      // Query faces after anchorMessageId -> returns the pushed [呆] face with gxh.vip.qq.com URL
+      const queryRes = await router.app.request(
+        "/world/qqbot/observer/faces?afterMessageId=msg-anchor-1",
+      );
+      expect(queryRes.status).toBe(200);
+      const queryJson = (await queryRes.json()) as {
+        anchorMessageId: string;
+        faces: Array<{ summary: string; url: string; packageId?: string; emojiId?: string }>;
+      };
+      expect(queryJson.anchorMessageId).toBe("msg-anchor-1");
+      expect(queryJson.faces).toHaveLength(1);
+      expect(queryJson.faces[0]).toMatchObject({
+        summary: "[呆]",
+        url: "https://gxh.vip.qq.com/club/item/parcel/item/bf/bfe267541b157c979d28e4a335091626/200x200.png",
+        packageId: "10020",
+        emojiId: "bfe267541b157c979d28e4a335091626",
+      });
+
+      // Unknown afterMessageId returns 404
+      const missingRes = await router.app.request(
+        "/world/qqbot/observer/faces?afterMessageId=nonexistent-id",
+      );
+      expect(missingRes.status).toBe(404);
+
+      // Official QQ Bot receives <faceType=4> [呆] at 02:54:41 -> automatically enriched with sticker URL!
+      const enriched = await world.handleInboundEvent({
+        eventType: "C2C_MESSAGE_CREATE",
+        data: {
+          id: "msg-face-enriched-1",
+          content: '<faceType=4,faceId="",ext="eyJ0ZXh0IjoiW+WRhl0ifQ==">',
+          timestamp: "2026-12-07T02:54:41+08:00",
+          author: { user_openid: "u-open-1" },
+        },
+      });
+      expect(enriched?.content).toBe("[呆]");
+      expect(enriched?.attachments).toHaveLength(1);
+      expect(enriched?.attachments?.[0]).toMatchObject({
+        kind: "sticker",
+        url: "https://gxh.vip.qq.com/club/item/parcel/item/bf/bfe267541b157c979d28e4a335091626/200x200.png",
+        platformRef: "mface:10020:bfe267541b157c979d28e4a335091626",
+      });
+
+      disp.dispose();
+    } finally {
+      warnSpy.mockRestore();
+      batcher.dispose();
+    }
   });
 
   it("supports headless SSH setup and status --no-probe without ever printing appSecret", async () => {

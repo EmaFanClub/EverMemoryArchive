@@ -1398,10 +1398,15 @@ function getWorldSummaryAndStatus(key, c) {
         typeof live.inboundCount === "number" && live.inboundCount > 0
           ? ` · 已收 ${live.inboundCount} / 已回 ${live.replyCount || 0}${live.lastInboundSummary ? `（最近：${live.lastInboundSummary}）` : ""}`
           : " · 等待消息测试";
+      const obsWarn = live.observer?.warning
+        ? " · 提示：未接 SnowLuma/OneBot 观察者，受官方协议限制无法看见商城大表情"
+        : live.observer?.active
+          ? " · 表情观察者已接入"
+          : "";
       return {
         active: true,
         statusText: "在线",
-        summary: `AppID ${cfg.appId} · ${modeLabel}${envLabel} · 绑定「${boundName}」${msgPart}`,
+        summary: `AppID ${cfg.appId} · ${modeLabel}${envLabel} · 绑定「${boundName}」${msgPart}${obsWarn}`,
       };
     }
     if (live?.gatewayState === "connecting" || live?.gatewayState === "reconnecting") {
