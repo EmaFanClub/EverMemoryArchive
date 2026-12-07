@@ -1,7 +1,7 @@
 ---
 name: ema-world
 description: "Interact with external EMA Worlds (QQ Bot, Web, Bilibili, Channel) via `ema world`, judge natural human IM turn-taking with non-blocking `ema world defer`, perceive multimodal image/sticker attachments with scratchpad originals, manage reminders via Penguin's native `penguin schedule`, and delegate heavy tasks asynchronously via `run_subagent(run_in_background: true)`."
-version: 2026.12.07.4
+version: 2026.12.07.5
 ---
 
 # EMA World Interaction Skill
@@ -105,3 +105,24 @@ Keep the foreground companion session light and responsive:
 - When the user asks for research, coding, file analysis, or any long-running work, first send a brief natural acknowledgement via `ema world post`, then launch `run_subagent` with `run_in_background: true` (optionally targeting a specialized `agent_id`).
 - End the foreground turn immediately so you remain ready for new messages.
 - When the background subagent finishes, Penguin automatically delivers its result back into your session; digest it and share the answer in your own voice via `ema world post`.
+
+## 7. Personal Agent Operations: Memos, Todos & Bookmarks (`ema memo`)
+
+You are both a lifelong companion and a reliable personal assistant. Whenever the user casually asks you to remember a task, shopping item, link/bookmark, or personal note (e.g. "帮我记一下周五交报告", "待办还有啥", "那个牛奶买完了"), manage it cleanly via `ema memo` (always bind `--scope "<Channel>"` in group chats so private owner notes never leak to groups):
+
+```bash
+# Add a todo / memo / bookmark (--due accepts +30m, +2h, +3d, +1w, or ISO-8601)
+ema memo add --title "周五前提交季度报告" --kind todo --priority high --due +3d --tags work,report --scope "<Channel>"
+
+# List or search open items
+ema memo ls --status open --scope "<Channel>"
+ema memo ls --q "报告" --scope "<Channel>"
+
+# Mark complete, update, or remove
+ema memo done <memo_id> --scope "<Channel>"
+ema memo update <memo_id> --due +1d --priority normal --scope "<Channel>"
+ema memo rm <memo_id> --scope "<Channel>"
+```
+
+- **Combine `ema memo` + `penguin schedule`** for timed action items: record the todo in `ema memo add --scope "<Channel>"` AND schedule a reminder via `penguin schedule add` bound to the exact same `--session-id` and target `<Channel>`.
+- **Combine `run_subagent` + `ema world post --file` / `--image`** for research & workspace delivery: run heavy web/code research in the background, save key takeaways into `ema memo add --kind memo --scope "<Channel>"` (always inheriting the originating channel scope—never cross-posting private notes into groups), and send generated diagrams/files (<= 5 MiB) directly back over QQ.

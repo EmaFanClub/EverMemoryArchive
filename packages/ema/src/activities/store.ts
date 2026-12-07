@@ -535,6 +535,52 @@ export class EmaActivityStore {
     return Number(res.changes) > 0;
   }
 
+  /**
+   * Owner-initiated resolution or dismissal from Studio ArchiveView.
+   * Distinguishes updated / already-same-terminal (idempotent) / conflict-opposite-terminal / not-found.
+   */
+  setOpenLoopTerminalStatusById(
+    id: string,
+    status: "resolved" | "expired",
+    nowMs = Date.now(),
+  ): "updated" | "already_same" | "conflict_terminal" | "not_found" {
+    this.assertOpen();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const existing = this.db
+        .prepare(`SELECT status FROM open_loops WHERE id = ?`)
+        .get(id) as { status?: string } | undefined;
+      if (!existing) {
+        this.db.exec("COMMIT");
+        return "not_found";
+      }
+      if (existing.status === status) {
+        this.db.exec("COMMIT");
+        return "already_same";
+      }
+      if (existing.status !== "open" && existing.status !== "followed_up") {
+        this.db.exec("COMMIT");
+        return "conflict_terminal";
+      }
+      this.db
+        .prepare(`
+          UPDATE open_loops
+          SET status = ?, updated_at_ms = ?
+          WHERE id = ? AND status IN ('open', 'followed_up')
+        `)
+        .run(status, nowMs, id);
+      this.db.exec("COMMIT");
+      return "updated";
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // Ignore rollback error
+      }
+      throw err;
+    }
+  }
+
   expireStaleOpenLoops(nowMs = Date.now(), maxOpenAgeMs = 14 * 24 * 3600_000): number {
     this.assertOpen();
     const cutoff = nowMs - maxOpenAgeMs;
