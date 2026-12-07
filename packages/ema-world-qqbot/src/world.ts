@@ -212,6 +212,7 @@ export class QQBotWorld extends EmaWorld {
   private replyCount = 0;
   private lastInboundSummary: string | null = null;
   private lastInboundAt: number | null = null;
+  private lastUnhandledEventType: string | null = null;
   private readyWaiters: Array<(result: { ready: boolean; error?: string }) => void> = [];
   private observerPushWaiters: Array<(faces: StoredObserverFace[]) => void> = [];
   private observerPushCount = 0;
@@ -637,6 +638,7 @@ export class QQBotWorld extends EmaWorld {
       replyCount: this.replyCount,
       lastInboundSummary: this.lastInboundSummary,
       lastInboundAt: this.lastInboundAt,
+      lastUnhandledEventType: this.lastUnhandledEventType,
       lastError: this.lastError,
       lastDispatchError: this.lastDispatchError,
       observer,
@@ -915,17 +917,22 @@ export class QQBotWorld extends EmaWorld {
   }
 
   /**
-   * Normalizes an official `C2C_MESSAGE_CREATE` or `GROUP_AT_MESSAGE_CREATE` event
+   * Normalizes an official `C2C_MESSAGE_CREATE`, `GROUP_AT_MESSAGE_CREATE`, or
+   * `GROUP_MESSAGE_CREATE` (full group messages when enabled in QQ Open Platform) event
    * into `EmaInput`, atomically persists channel/message/cursor/reply-window in
    * `SqliteWorldStore`, and pushes newly accepted messages into `ctx.inputBatcher`.
    */
   async handleInboundEvent(envelope: QQBotEventEnvelope): Promise<EmaInput | null> {
     const { eventType, data } = envelope;
-    if (eventType !== "C2C_MESSAGE_CREATE" && eventType !== "GROUP_AT_MESSAGE_CREATE") {
+    const isGroup =
+      eventType === "GROUP_AT_MESSAGE_CREATE" || eventType === "GROUP_MESSAGE_CREATE";
+    if (eventType !== "C2C_MESSAGE_CREATE" && !isGroup) {
+      if (eventType && eventType !== "READY" && eventType !== "RESUMED") {
+        this.lastUnhandledEventType = eventType;
+      }
       return null;
     }
 
-    const isGroup = eventType === "GROUP_AT_MESSAGE_CREATE";
     const msgId = typeof data.id === "string" ? data.id : "";
     const rawContent = typeof data.content === "string" ? data.content.trim() : "";
     const content = decodeQQFaceTags(rawContent);

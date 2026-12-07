@@ -696,6 +696,25 @@ describe("@penguinharness/ema-world-qqbot", () => {
         platformRef: "mface:10020:bfe267541b157c979d28e4a335091626",
       });
 
+      // Official QQ Bot receives GROUP_MESSAGE_CREATE (non-@ full group message) with <faceType=4> [呆]
+      const enrichedGroup = await world.handleInboundEvent({
+        eventType: "GROUP_MESSAGE_CREATE",
+        data: {
+          id: "msg-group-full-face-1",
+          group_openid: "group-open-9298",
+          content: '<faceType=4,faceId="",ext="eyJ0ZXh0IjoiW+WRhl0ifQ==">',
+          timestamp: "2026-12-07T02:54:42+08:00",
+          author: { member_openid: "u-open-1" },
+        },
+      });
+      expect(enrichedGroup?.partId).toBe("qqbot:group:group-open-9298");
+      expect(enrichedGroup?.content).toBe("[呆]");
+      expect(enrichedGroup?.attachments).toHaveLength(1);
+      expect(enrichedGroup?.attachments?.[0]).toMatchObject({
+        kind: "sticker",
+        url: "https://gxh.vip.qq.com/club/item/parcel/item/bf/bfe267541b157c979d28e4a335091626/200x200.png",
+      });
+
       disp.dispose();
     } finally {
       warnSpy.mockRestore();
