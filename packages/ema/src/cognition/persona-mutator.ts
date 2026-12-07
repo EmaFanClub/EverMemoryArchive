@@ -166,12 +166,8 @@ export function isPrivateMemoryScope(scope?: string): boolean {
 export function formatMemoryIndexMarkdown(
   memoryIndex: SceneMemoryIndexItem[],
   l1MemoryIndex: EpochMemoryIndexItem[] = [],
-  options?: { excludePrivateScopes?: boolean },
 ): string {
-  const excludePrivate = options?.excludePrivateScopes === true;
-  const activeL0 = memoryIndex.filter(
-    (m) => !m.rolledUpIntoEpochId && (!excludePrivate || !isPrivateMemoryScope(m.scope)),
-  );
+  const activeL0 = memoryIndex.filter((m) => !m.rolledUpIntoEpochId);
 
   if (l1MemoryIndex.length === 0 && activeL0.length === 0) {
     return "（当前尚无已归档的场景记忆，处于初遇/序章阶段。）";
@@ -201,8 +197,9 @@ export function formatMemoryIndexMarkdown(
       item.keyFacts && item.keyFacts.length > 0
         ? ` | 关键记忆: ${item.keyFacts.join("；")}`
         : "";
+    const privacyTag = isPrivateMemoryScope(item.scope) ? " · 私域" : "";
     lines.push(
-      `- **[${item.sceneId} | ${item.title} (${item.setting})]**: ${item.summary} *(内心OS: ${item.innerOSArc})*${facts}`,
+      `- **[${item.sceneId} | ${item.title} (${item.setting}${privacyTag})]**: ${item.summary} *(内心OS: ${item.innerOSArc})*${facts}`,
     );
   }
 
@@ -391,9 +388,9 @@ ${exemplarsSection}
 ---
 
 ## 7. 情景记忆索引 (In-Context MemoryIndex — ${totalMemoryDesc})
-以下是你（${personality.name}）与${protagonist}及同伴们共同经历并沉淀的记忆索引。在回应${protagonist}或回忆往事时，请自然地调用这些记忆细节与情感脉络，绝不捏造与记忆冲突的经历：
+以下是你（${personality.name}）与${protagonist}及同伴们共同经历并沉淀的记忆索引。在回应${protagonist}或回忆往事时，请自然地调用这些记忆细节与情感脉络，绝不捏造与记忆冲突的经历；标注「私域」的记忆来自私聊场景，在公开群聊中请自行把握分寸、避免直接泄露对方私密内容：
 
-${formatMemoryIndexMarkdown(memoryIndex, l1MemoryIndex, { excludePrivateScopes: true })}
+${formatMemoryIndexMarkdown(memoryIndex, l1MemoryIndex)}
 
 ---
 

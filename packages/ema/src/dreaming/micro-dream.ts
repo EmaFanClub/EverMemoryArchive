@@ -1711,7 +1711,7 @@ export class EmaMicroDreamCoordinator {
 
   private chain: Promise<unknown> = Promise.resolve();
   private running = false;
-  private readonly queuedD0Sessions = new Set<string>();
+  private pendingD0SessionId: string | null = null;
   private disposed = false;
   private routeSessionId: string | null = null;
   private activityGeneration = 0;
@@ -1753,8 +1753,8 @@ export class EmaMicroDreamCoordinator {
 
   /**
    * Non-blocking hook called right after the foreground agent finishes processing a message batch.
-   * Coalesces duplicate triggers strictly WITHIN the same `routeSessionId` while preserving
-   * distinct routes (e.g. A, B, C) in FIFO order so no route's D_0 micro-dream is dropped.
+   * Coalesces rapid triggers to at most 1 pending D_0 job behind an in-flight run for this companion's
+   * single route session (`actor.session`).
    */
   notifyBatchProcessed(routeSessionId: string): void {
     if (this.disposed || !routeSessionId) return;
@@ -1762,11 +1762,12 @@ export class EmaMicroDreamCoordinator {
     this.routeSessionId = routeSessionId;
     this.scheduleIdleFlush();
 
-    if (this.queuedD0Sessions.has(routeSessionId)) {
+    if (this.running && this.pendingD0SessionId !== null) {
+      this.pendingD0SessionId = routeSessionId;
       return;
     }
-    this.queuedD0Sessions.add(routeSessionId);
-    void this.enqueueD0Job(routeSessionId, undefined, true);
+    this.pendingD0SessionId = routeSessionId;
+    void this.triggerD0(routeSessionId);
   }
 
   triggerD0(
@@ -1776,26 +1777,18 @@ export class EmaMicroDreamCoordinator {
     const targetSessionId = routeSessionId || this.routeSessionId;
     if (this.disposed || !targetSessionId) return Promise.resolve(null);
     this.routeSessionId = targetSessionId;
-    return this.enqueueD0Job(targetSessionId, options, false);
-  }
 
-  private enqueueD0Job(
-    boundSessionId: string,
-    options: { forceSyncAgentsMd?: boolean; tracePathOverride?: string } | undefined,
-    fromNotifyQueue: boolean,
-  ): Promise<MicroDreamD0Result | null> {
     const job = this.chain
       .catch(() => {})
       .then(async () => {
-        if (fromNotifyQueue) {
-          this.queuedD0Sessions.delete(boundSessionId);
-        }
+        const sid = this.pendingD0SessionId || targetSessionId;
+        this.pendingD0SessionId = null;
         if (this.disposed) return null;
         this.running = true;
         const prevUpdatedAt = this.state.updatedAt;
         try {
           const res = await this.engine.runMicroDreamD0(this.state, {
-            routeSessionId: boundSessionId,
+            routeSessionId: sid,
             forceSyncAgentsMd: options?.forceSyncAgentsMd,
             tracePathOverride: options?.tracePathOverride,
           });
@@ -1972,7 +1965,7 @@ export class EmaMicroDreamCoordinator {
       agentId: this.engine.config.companionAgentId,
       routeSessionId: this.routeSessionId,
       running: this.running,
-      pendingD0: this.queuedD0Sessions.size > 0,
+      pendingD0: this.pendingD0SessionId !== null,
       indexBytes: measureMemoryIndexBytes(this.state.memoryIndex, this.state.l1MemoryIndex),
       maxIndexBytes: this.engine.config.maxIndexBytes,
       targetIndexBytes: this.engine.config.targetIndexBytes,
@@ -1993,7 +1986,7 @@ export class EmaMicroDreamCoordinator {
 
   dispose(): void {
     this.disposed = true;
-    this.queuedD0Sessions.clear();
+    this.pendingD0SessionId = null;
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
       this.idleTimer = null;

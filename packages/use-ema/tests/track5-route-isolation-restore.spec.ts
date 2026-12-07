@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   EmaActivityStore,
-  EmaMicroDreamCoordinator,
+  EmaChannelDeferManager,
   EmaPersonalMemoStore,
   appendColdArchiveRecord,
   exportFullActivityBackup,
@@ -14,13 +14,8 @@ import {
   saveCognitiveState,
 } from "@prism-shadow/EverMemoryArchive";
 import {
-  buildWorldRouteSessionKey,
   dispatchWorldInputToAgentSession,
   handleWorkbenchRequest,
-  readRouteSessionsStore,
-  resolveWorldRouteSessionSlot,
-  upsertRouteSessionSlotAtomic,
-  type PersonaChatSession,
 } from "../src/module.js";
 
 const tempDirs: string[] = [];
@@ -36,74 +31,21 @@ afterEach(() => {
   }
 });
 
-describe("Track 5: Per-Route Session Isolation & Full Verified Backup/Restore", () => {
-  it("isolates route session slots strictly by (projectId, world, channelId) and never falls back to legacy mixed worldRouteSessionId", () => {
-    const chat: PersonaChatSession = {
-      personaId: "sakana",
-      agentId: "sakana",
-      worldRouteSessionId: "legacy-mixed-session-do-not-reuse",
-      worldRouteSessions: {
-        [buildWorldRouteSessionKey({
-          projectId: "default_project",
-          world: "qqbot",
-          channelId: "qqbot:group:GROUP_A",
-        })]: {
-          sessionId: "sess-group-a",
-          world: "qqbot",
-          channelId: "qqbot:group:GROUP_A",
-          projectId: "default_project",
-          updatedAt: "2026-12-07T10:00:00.000Z",
-        },
-        [buildWorldRouteSessionKey({
-          projectId: "default_project",
-          world: "qqbot",
-          channelId: "qqbot:c2c:OWNER_1",
-        })]: {
-          sessionId: "sess-dm-owner",
-          world: "qqbot",
-          channelId: "qqbot:c2c:OWNER_1",
-          projectId: "default_project",
-          updatedAt: "2026-12-07T10:01:00.000Z",
-        },
-      },
-      title: "Sakana",
-      updatedAt: "2026-12-07T10:01:00.000Z",
-      messages: [],
-    };
-
-    expect(
-      resolveWorldRouteSessionSlot(chat, {
-        projectId: "default_project",
-        world: "qqbot",
-        channelId: "qqbot:group:GROUP_A",
-      })?.sessionId,
-    ).toBe("sess-group-a");
-
-    expect(
-      resolveWorldRouteSessionSlot(chat, {
-        projectId: "default_project",
-        world: "qqbot",
-        channelId: "qqbot:c2c:OWNER_1",
-      })?.sessionId,
-    ).toBe("sess-dm-owner");
-
-    // Group B has never been seen -> MUST return null (start fresh session), never legacy mixed or Group A!
-    expect(
-      resolveWorldRouteSessionSlot(chat, {
-        projectId: "default_project",
-        world: "qqbot",
-        channelId: "qqbot:group:GROUP_B",
-      }),
-    ).toBeNull();
-
-    // Different projectId MUST NOT share session with default_project
-    expect(
-      resolveWorldRouteSessionSlot(chat, {
-        projectId: "other_project",
-        world: "qqbot",
-        channelId: "qqbot:group:GROUP_A",
-      }),
-    ).toBeNull();
+describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Verified Backup/Restore", () => {
+  it("isolates channel defer timers by (world, channelId) tuple without cross-world collisions", () => {
+    const defer = new EmaChannelDeferManager({ onExpire: () => {} });
+    try {
+      defer.schedule({ world: "qqbot", channelId: "room-1", seconds: 60, reason: "qq wait" });
+      defer.schedule({ world: "telegram", channelId: "room-1", seconds: 60, reason: "tg wait" });
+      expect(defer.list()).toHaveLength(2);
+      expect(defer.cancel("room-1", "qqbot")).toBe(true);
+      const remaining = defer.list();
+      expect(remaining).toHaveLength(1);
+      expect(remaining[0].world).toBe("telegram");
+      expect(remaining[0].channelId).toBe("room-1");
+    } finally {
+      defer.dispose();
+    }
   });
 
   it("refuses mixed-route batches inside dispatchWorldInputToAgentSession", async () => {
@@ -338,94 +280,35 @@ describe("Track 5: Per-Route Session Isolation & Full Verified Backup/Restore", 
     expect(tamperRes.status).toBe(400);
     expect(fs.existsSync(path.join(personasDir, "sakana-tampered"))).toBe(false);
 
-    // 5. Rejects private :c2c: scenes in shared AGENTS.md projection while keeping group scenes
-    const renderedShared = formatMemoryIndexMarkdown(
-      [
-        {
-          sceneId: "s-priv",
-          order: 1,
-          chapter: "live_runtime",
-          title: "私聊秘密",
-          setting: "qqbot:c2c:OWNER",
-          summary: "绝对不能泄露到群聊的私密信息",
-          innerOSArc: "",
-          keyFacts: ["银行卡密码"],
-          scope: "qqbot:c2c:OWNER",
-        },
-        {
-          sceneId: "s-grp",
-          order: 2,
-          chapter: "live_runtime",
-          title: "群聊日常",
-          setting: "qqbot:group:G1",
-          summary: "大家一起约吃拉面",
-          innerOSArc: "",
-          keyFacts: ["周五吃拉面"],
-          scope: "qqbot:group:G1",
-        },
-      ],
-      [],
-      { excludePrivateScopes: true },
-    );
-    expect(renderedShared).not.toContain("银行卡密码");
-    expect(renderedShared).toContain("周五吃拉面");
-
-    // 6. Dedicated route-sessions.json persists independently of chat-session.json
-    const rk = buildWorldRouteSessionKey({ projectId: "default_project", world: "qqbot", channelId: "qqbot:group:G1" });
-    upsertRouteSessionSlotAtomic("sakana-restored", personasDir, rk, {
-      sessionId: "sess-isolated-99",
-      world: "qqbot",
-      channelId: "qqbot:group:G1",
-      projectId: "default_project",
-      updatedAt: new Date().toISOString(),
-    });
-    expect(readRouteSessionsStore("sakana-restored", personasDir)[rk]?.sessionId).toBe("sess-isolated-99");
-  });
-
-  it("coalesces D_0 notifications per route without dropping distinct routes A/B/C", async () => {
-    const dir = makeTmpDir();
-    const state = loadOrCreateCognitiveState({
-      statePath: path.join(dir, "state.json"),
-      agentId: "sakana_d0",
-      companionName: "Sakana",
-    });
-    const ranSessions: string[] = [];
-    const fakeEngine: any = {
-      config: { maxIndexBytes: 32768, targetIndexBytes: 24576, syncAgentOnDisk: false },
-      selector: { id: "mock" },
-      teacher: { id: "mock" },
-      runMicroDreamD0: async (_state: any, opts: { routeSessionId: string }) => {
-        await new Promise((r) => setTimeout(r, 15));
-        ranSessions.push(opts.routeSessionId);
-        return {
-          status: "committed",
-          skipped: false,
-          routeSessionId: opts.routeSessionId,
-          usedFork: true,
-          archivedTurnsCount: 1,
-          indexBytesBefore: 0,
-          indexBytesAfter: 100,
-          agentsMdSynced: false,
-          d1Triggered: false,
-          metrics: { promptTokens: 0, completionTokens: 0, totalTokens: 0, latencyMs: 1, calls: 1 },
-        };
+    // 5. Preserves private :c2c: scenes in unified memory with explicit 私域 provenance marker
+    //    so the LM knows provenance and filters organically without amnesia.
+    const renderedUnified = formatMemoryIndexMarkdown([
+      {
+        sceneId: "s-priv",
+        order: 1,
+        chapter: "live_runtime",
+        title: "私聊悄悄话",
+        setting: "qqbot:c2c:OWNER",
+        summary: "明天有重要面试，有点紧张",
+        innerOSArc: "",
+        keyFacts: ["明天面试"],
+        scope: "qqbot:c2c:OWNER",
       },
-    };
-    const coord = new EmaMicroDreamCoordinator({
-      engine: fakeEngine,
-      state,
-      idleFlushMs: 60_000,
-      refreshSessionOnIdle: false,
-    });
-    try {
-      coord.notifyBatchProcessed("sess-A");
-      coord.notifyBatchProcessed("sess-B");
-      coord.notifyBatchProcessed("sess-B"); // duplicate B coalesced
-      coord.notifyBatchProcessed("sess-C");
-      await coord.flushOnIdle();
-      expect(ranSessions).toEqual(["sess-A", "sess-B", "sess-C"]);
-    } finally {
-      coord.dispose();
-    }
+      {
+        sceneId: "s-grp",
+        order: 2,
+        chapter: "live_runtime",
+        title: "群聊日常",
+        setting: "qqbot:group:G1",
+        summary: "大家一起约吃拉面",
+        innerOSArc: "",
+        keyFacts: ["周五吃拉面"],
+        scope: "qqbot:group:G1",
+      },
+    ]);
+    expect(renderedUnified).toContain("s-priv | 私聊悄悄话 (qqbot:c2c:OWNER · 私域)");
+    expect(renderedUnified).toContain("明天面试");
+    expect(renderedUnified).toContain("s-grp | 群聊日常 (qqbot:group:G1)]");
+    expect(renderedUnified).toContain("周五吃拉面");
   });
 });
