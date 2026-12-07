@@ -100,6 +100,21 @@ export interface ProactiveIntent {
   nextCheckMinutes?: number;
 }
 
+export interface EmaPersonaInterestConfig {
+  /** Combined companion & owner-cultivated interest topics (e.g. ["可爱动物", "深海生物", "AI Agent"]). */
+  readonly topics: ReadonlyArray<string>;
+  /** Browse public Bilibili popular feed (read-only, zero cookies required; explicit opt-in). */
+  readonly bilibiliEnabled?: boolean;
+  /** Optional keywords for ranking Bilibili items. */
+  readonly bilibiliKeywords?: ReadonlyArray<string>;
+  /** Browse Hacker News public top stories (read-only Firebase JSON API; explicit opt-in). */
+  readonly hnEnabled?: boolean;
+  /** Optional owner-configured HTTPS RSS/Atom feed URLs (standard port 443, public IPs only). */
+  readonly rssFeeds?: ReadonlyArray<string>;
+  /** Maximum fresh items evaluated per browse session (1..10, default 5). */
+  readonly maxItemsPerBrowse?: number;
+}
+
 export interface AmbientSenseSnapshot {
   nowMs: number;
   nowIso: string;
@@ -114,6 +129,10 @@ export interface AmbientSenseSnapshot {
   recentJournalEntries: ReadonlyArray<DreamJournalEntry>;
   /** Strictly scope-filtered recent memory excerpt (never unscoped global DM content). */
   recentScopedMemoryExcerpt: string;
+  /** When true, activities MUST NOT write any side effects or trigger external calls. */
+  dryRun?: boolean;
+  /** When true, preview mode may run read-only fetches/evaluation without writing DB state or delivering. */
+  preview?: boolean;
 }
 
 export interface ActivityEvaluationResult {

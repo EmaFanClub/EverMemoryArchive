@@ -14,7 +14,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import type { QuietPolicyConfig } from "./activities/types.js";
+import type { EmaPersonaInterestConfig, QuietPolicyConfig } from "./activities/types.js";
+import { validatePublicHttpsFeedUrl } from "./activities/net-guard.js";
 import {
   DEFAULT_MINIMAX_TTS_MAX_CHARS,
   DEFAULT_MINIMAX_TTS_MODEL,
@@ -373,6 +374,8 @@ export interface EmaPersonaActivityConfig {
   allowRouteDrift?: boolean;
   /** Optional per-persona Quiet Policy overrides. */
   quietPolicy?: Partial<QuietPolicyConfig>;
+  /** Optional interest profile for autonomous social media browsing (Bilibili / HN / RSS). */
+  interests?: EmaPersonaInterestConfig;
 }
 
 export interface EmaActivitiesConfig {
@@ -764,6 +767,11 @@ function parseActivitiesConfig(
         `[EMA Config Panic] activities.personas.${personaId}.allow_route_drift must be a boolean in ${sourcePath}`,
       );
     }
+    if (entry.allow_route_drift === true) {
+      throw new Error(
+        `[EMA Config Panic] activities.personas.${personaId}.allow_route_drift=true conflicts with pinned route (world/channel_id/scope) in ${sourcePath}`,
+      );
+    }
 
     let quietPolicy: Partial<QuietPolicyConfig> | undefined;
     if (entry.quiet_policy !== undefined) {
@@ -828,6 +836,72 @@ function parseActivitiesConfig(
       quietPolicy = parsedQp;
     }
 
+    let interests: EmaPersonaInterestConfig | undefined;
+    if (entry.interests !== undefined) {
+      if (!entry.interests || typeof entry.interests !== "object" || Array.isArray(entry.interests)) {
+        throw new Error(
+          `[EMA Config Panic] Invalid activities.personas.${personaId}.interests in ${sourcePath}`,
+        );
+      }
+      const rawInt = entry.interests as Record<string, unknown>;
+      const topics =
+        rawInt.topics !== undefined
+          ? requireStringArray(
+              rawInt.topics,
+              `activities.personas.${personaId}.interests.topics`,
+              sourcePath,
+            ).filter(Boolean)
+          : [];
+      const bilibiliKeywords =
+        rawInt.bilibili_keywords !== undefined
+          ? requireStringArray(
+              rawInt.bilibili_keywords,
+              `activities.personas.${personaId}.interests.bilibili_keywords`,
+              sourcePath,
+            ).filter(Boolean)
+          : undefined;
+      if (rawInt.bilibili_enabled !== undefined && typeof rawInt.bilibili_enabled !== "boolean") {
+        throw new Error(
+          `[EMA Config Panic] activities.personas.${personaId}.interests.bilibili_enabled must be boolean in ${sourcePath}`,
+        );
+      }
+      if (rawInt.hn_enabled !== undefined && typeof rawInt.hn_enabled !== "boolean") {
+        throw new Error(
+          `[EMA Config Panic] activities.personas.${personaId}.interests.hn_enabled must be boolean in ${sourcePath}`,
+        );
+      }
+      if (
+        rawInt.max_items_per_browse !== undefined &&
+        (typeof rawInt.max_items_per_browse !== "number" ||
+          !Number.isInteger(rawInt.max_items_per_browse) ||
+          rawInt.max_items_per_browse < 1 ||
+          rawInt.max_items_per_browse > 10)
+      ) {
+        throw new Error(
+          `[EMA Config Panic] Invalid max_items_per_browse in ${sourcePath} (expected integer 1..10)`,
+        );
+      }
+      let rssFeeds: string[] | undefined;
+      if (rawInt.rss_feeds !== undefined) {
+        const rawFeeds = requireStringArray(
+          rawInt.rss_feeds,
+          `activities.personas.${personaId}.interests.rss_feeds`,
+          sourcePath,
+        ).filter(Boolean);
+        rssFeeds = rawFeeds.map((u) => validatePublicHttpsFeedUrl(u));
+      }
+      interests = {
+        topics,
+        ...(rawInt.bilibili_enabled !== undefined ? { bilibiliEnabled: rawInt.bilibili_enabled } : {}),
+        ...(bilibiliKeywords ? { bilibiliKeywords } : {}),
+        ...(rawInt.hn_enabled !== undefined ? { hnEnabled: rawInt.hn_enabled } : {}),
+        ...(rssFeeds ? { rssFeeds } : {}),
+        ...(typeof rawInt.max_items_per_browse === "number"
+          ? { maxItemsPerBrowse: rawInt.max_items_per_browse }
+          : {}),
+      };
+    }
+
     personas[personaId] = {
       world,
       channelId,
@@ -842,8 +916,9 @@ function parseActivitiesConfig(
       ...(typeof entry.heartbeat_interval_minutes === "number"
         ? { heartbeatIntervalMinutes: entry.heartbeat_interval_minutes }
         : {}),
-      allowRouteDrift: entry.allow_route_drift === true,
+      allowRouteDrift: false,
       ...(quietPolicy ? { quietPolicy } : {}),
+      ...(interests ? { interests } : {}),
     };
   }
   return Object.keys(personas).length > 0 ? { personas } : undefined;
