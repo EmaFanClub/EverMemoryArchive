@@ -23,12 +23,14 @@ import {
   EmaChannelDeferManager,
   EmaMediaScratchpad,
   EmaMicroDreamCoordinator,
+  EmaPersonalMemoStore,
   EmaSenseRegistry,
   MiniMaxTtsSynthesizer,
   SimpleEmaInputBatcher,
   createWorldHubInstance,
   ensureEmaGlobalConfig,
   loadEmaGlobalConfig,
+  readPersonalMemoSnapshot,
   SqliteWorldStore,
   type EmaInput,
   type EmaTtsSynthesizer,
@@ -261,7 +263,30 @@ export class UseEmaPlugin {
     const companionChains = new Map<string, Promise<unknown>>();
     const microDreamCoordinators = new Map<string, EmaMicroDreamCoordinator>();
     const activitySchedulers = new Map<string, EmaActivityScheduler>();
+    const personalMemoStores = new Map<string, { dbPath: string; store: EmaPersonalMemoStore }>();
     const channelLastPersona = new Map<string, string>();
+
+    const getOrCreatePersonalMemoStore = (
+      personaId: string,
+      latestCfg: ReturnType<typeof loadEmaGlobalConfig>,
+    ): EmaPersonalMemoStore => {
+      const resolvedDbPath = path.resolve(latestCfg.personasDir, personaId, "personal-memo.sqlite");
+      const existing = personalMemoStores.get(personaId);
+      if (existing) {
+        if (existing.dbPath === resolvedDbPath) {
+          return existing.store;
+        }
+        try {
+          existing.store.dispose();
+        } catch {
+          // Ignore close error on personasDir change
+        }
+        personalMemoStores.delete(personaId);
+      }
+      const store = new EmaPersonalMemoStore(resolvedDbPath);
+      personalMemoStores.set(personaId, { dbPath: resolvedDbPath, store });
+      return store;
+    };
 
     const getOrCreateActivityScheduler = (
       personaId: string,
@@ -998,6 +1023,291 @@ export class UseEmaPlugin {
       );
 
       hub.router.serve(
+        "/world/personal/memos",
+        (ctx) => {
+          const noStoreHeaders = {
+            "content-type": "application/json",
+            "cache-control": "no-store",
+          };
+          const latestCfg = (() => {
+            try {
+              return loadEmaGlobalConfig(emaConfig.configPath);
+            } catch {
+              return emaConfig;
+            }
+          })();
+          const validIds = new Set(listPersonas(latestCfg.personasDir).map((p) => p.id));
+
+          if (ctx.method === "GET") {
+            const explicitScope = ctx.query.get("scope")?.trim() || "";
+            if (!explicitScope) {
+              return new Response(
+                JSON.stringify({ error: "Explicit non-empty scope query parameter is required." }),
+                { status: 400, headers: noStoreHeaders },
+              );
+            }
+            const rawPid =
+              ctx.query.get("persona")?.trim() ||
+              latestCfg.world.qqbot?.defaultPersona?.trim() ||
+              (validIds.size === 1 ? [...validIds][0] : "");
+            if (!rawPid) {
+              return new Response(JSON.stringify({ error: "persona query parameter is required." }), {
+                status: 400,
+                headers: noStoreHeaders,
+              });
+            }
+            let safeId: string;
+            try {
+              safeId = assertSafeId(rawPid, "persona");
+            } catch (err) {
+              return new Response(
+                JSON.stringify({ error: err instanceof Error ? err.message : "Invalid persona." }),
+                { status: 400, headers: noStoreHeaders },
+              );
+            }
+            if (!validIds.has(safeId)) {
+              return new Response(JSON.stringify({ error: `Persona "${safeId}" not found.` }), {
+                status: 404,
+                headers: noStoreHeaders,
+              });
+            }
+            const limitRaw = ctx.query.get("limit");
+            const limit = limitRaw ? Number(limitRaw) : undefined;
+            if (limitRaw && (!Number.isInteger(limit) || (limit as number) <= 0)) {
+              return new Response(JSON.stringify({ error: "limit must be a positive integer." }), {
+                status: 400,
+                headers: noStoreHeaders,
+              });
+            }
+            const dbPath = path.resolve(latestCfg.personasDir, safeId, "personal-memo.sqlite");
+            try {
+              const cached = personalMemoStores.get(safeId);
+              const query = {
+                kind: (ctx.query.get("kind")?.trim() || undefined) as any,
+                status: (ctx.query.get("status")?.trim() || undefined) as any,
+                tag: ctx.query.get("tag")?.trim() || undefined,
+                query: ctx.query.get("q")?.trim() || undefined,
+                scope: explicitScope,
+                limit,
+              };
+              const snap =
+                cached && cached.dbPath === dbPath
+                  ? cached.store.readConsistentSnapshot(query)
+                  : readPersonalMemoSnapshot(dbPath, query);
+              return new Response(
+                JSON.stringify({ ok: true, personaId: safeId, scope: explicitScope, ...snap }),
+                { status: 200, headers: noStoreHeaders },
+              );
+            } catch (err) {
+              return new Response(
+                JSON.stringify({ error: err instanceof Error ? err.message : "Invalid query." }),
+                { status: 400, headers: noStoreHeaders },
+              );
+            }
+          }
+
+          if (ctx.method !== "POST") {
+            return new Response(JSON.stringify({ error: "GET or POST required." }), {
+              status: 405,
+              headers: noStoreHeaders,
+            });
+          }
+          if (!ctx.body || typeof ctx.body !== "object" || Array.isArray(ctx.body)) {
+            return new Response(JSON.stringify({ error: "JSON object body required." }), {
+              status: 400,
+              headers: noStoreHeaders,
+            });
+          }
+          const body = ctx.body as Record<string, unknown>;
+          const explicitScope = typeof body.scope === "string" ? body.scope.trim() : "";
+          if (!explicitScope) {
+            return new Response(
+              JSON.stringify({ error: "Explicit non-empty scope string is required." }),
+              { status: 400, headers: noStoreHeaders },
+            );
+          }
+          const rawPid =
+            (typeof body.personaId === "string" && body.personaId.trim()) ||
+            latestCfg.world.qqbot?.defaultPersona?.trim() ||
+            (validIds.size === 1 ? [...validIds][0] : "");
+          if (!rawPid) {
+            return new Response(JSON.stringify({ error: "personaId is required." }), {
+              status: 400,
+              headers: noStoreHeaders,
+            });
+          }
+          let safeId: string;
+          try {
+            safeId = assertSafeId(rawPid, "personaId");
+          } catch (err) {
+            return new Response(
+              JSON.stringify({ error: err instanceof Error ? err.message : "Invalid personaId." }),
+              { status: 400, headers: noStoreHeaders },
+            );
+          }
+          if (!validIds.has(safeId)) {
+            return new Response(JSON.stringify({ error: `Persona "${safeId}" not found.` }), {
+              status: 404,
+              headers: noStoreHeaders,
+            });
+          }
+          try {
+            const store = getOrCreatePersonalMemoStore(safeId, latestCfg);
+            const item = store.addItem({
+              kind: body.kind as any,
+              title: body.title as string,
+              content: body.content as string | undefined,
+              tags: body.tags as string[] | undefined,
+              priority: body.priority as any,
+              dueAtMs: body.dueAtMs as number | null | undefined,
+              scope: explicitScope,
+            });
+            return new Response(
+              JSON.stringify({ ok: true, personaId: safeId, item }),
+              { status: 200, headers: noStoreHeaders },
+            );
+          } catch (err) {
+            return new Response(
+              JSON.stringify({ error: err instanceof Error ? err.message : "Invalid memo payload." }),
+              { status: 400, headers: noStoreHeaders },
+            );
+          }
+        },
+        "Scoped personal todos, memos, and bookmarks (strict explicit scope required)",
+      );
+
+      hub.router.serve(
+        "/world/personal/memos/:id/action",
+        (ctx) => {
+          const noStoreHeaders = {
+            "content-type": "application/json",
+            "cache-control": "no-store",
+          };
+          if (ctx.method !== "POST") {
+            return new Response(JSON.stringify({ error: "POST required." }), {
+              status: 405,
+              headers: noStoreHeaders,
+            });
+          }
+          if (!ctx.body || typeof ctx.body !== "object" || Array.isArray(ctx.body)) {
+            return new Response(JSON.stringify({ error: "JSON object body required." }), {
+              status: 400,
+              headers: noStoreHeaders,
+            });
+          }
+          const latestCfg = (() => {
+            try {
+              return loadEmaGlobalConfig(emaConfig.configPath);
+            } catch {
+              return emaConfig;
+            }
+          })();
+          const validIds = new Set(listPersonas(latestCfg.personasDir).map((p) => p.id));
+          const body = ctx.body as Record<string, unknown>;
+          const explicitScope = typeof body.scope === "string" ? body.scope.trim() : "";
+          if (!explicitScope) {
+            return new Response(
+              JSON.stringify({ error: "Explicit non-empty scope string is required for memo mutations." }),
+              { status: 400, headers: noStoreHeaders },
+            );
+          }
+          const rawPid =
+            (typeof body.personaId === "string" && body.personaId.trim()) ||
+            latestCfg.world.qqbot?.defaultPersona?.trim() ||
+            (validIds.size === 1 ? [...validIds][0] : "");
+          if (!rawPid) {
+            return new Response(JSON.stringify({ error: "personaId is required." }), {
+              status: 400,
+              headers: noStoreHeaders,
+            });
+          }
+          let safeId: string;
+          try {
+            safeId = assertSafeId(rawPid, "personaId");
+          } catch (err) {
+            return new Response(
+              JSON.stringify({ error: err instanceof Error ? err.message : "Invalid personaId." }),
+              { status: 400, headers: noStoreHeaders },
+            );
+          }
+          if (!validIds.has(safeId)) {
+            return new Response(JSON.stringify({ error: `Persona "${safeId}" not found.` }), {
+              status: 404,
+              headers: noStoreHeaders,
+            });
+          }
+          const memoId = decodeURIComponent(ctx.params.id || "").trim();
+          const action = typeof body.action === "string" ? body.action.trim() : "";
+          if (!memoId || !action) {
+            return new Response(JSON.stringify({ error: "memo id and action are required." }), {
+              status: 400,
+              headers: noStoreHeaders,
+            });
+          }
+          const store = getOrCreatePersonalMemoStore(safeId, latestCfg);
+          try {
+            if (action === "delete") {
+              const deleted = store.deleteItem(memoId, explicitScope);
+              if (!deleted) {
+                return new Response(JSON.stringify({ error: `Memo "${memoId}" not found.` }), {
+                  status: 404,
+                  headers: noStoreHeaders,
+                });
+              }
+              return new Response(
+                JSON.stringify({ ok: true, personaId: safeId, id: memoId, deleted: true }),
+                { status: 200, headers: noStoreHeaders },
+              );
+            }
+            let updated;
+            if (action === "complete") {
+              updated = store.completeItem(memoId, explicitScope);
+            } else if (action === "reopen") {
+              updated = store.reopenItem(memoId, explicitScope);
+            } else if (action === "archive") {
+              updated = store.archiveItem(memoId, explicitScope);
+            } else if (action === "update") {
+              updated = store.updateItem(
+                memoId,
+                {
+                  title: body.title as string | undefined,
+                  content: body.content as string | undefined,
+                  tags: body.tags as string[] | undefined,
+                  priority: body.priority as any,
+                  status: body.status as any,
+                  dueAtMs: body.dueAtMs as number | null | undefined,
+                },
+                explicitScope,
+              );
+            } else {
+              return new Response(
+                JSON.stringify({
+                  error: `Invalid action '${action}'. Expected complete, reopen, archive, update, or delete.`,
+                }),
+                { status: 400, headers: noStoreHeaders },
+              );
+            }
+            if (!updated) {
+              return new Response(JSON.stringify({ error: `Memo "${memoId}" not found.` }), {
+                status: 404,
+                headers: noStoreHeaders,
+              });
+            }
+            return new Response(
+              JSON.stringify({ ok: true, personaId: safeId, item: updated }),
+              { status: 200, headers: noStoreHeaders },
+            );
+          } catch (err) {
+            return new Response(
+              JSON.stringify({ error: err instanceof Error ? err.message : "Memo action failed." }),
+              { status: 400, headers: noStoreHeaders },
+            );
+          }
+        },
+        "Mutate a personal memo/todo with mandatory scope binding (uniform 404 on missing/cross-scope)",
+      );
+
+      hub.router.serve(
         "/world/activity/tick",
         async (ctx) => {
           if (ctx.method !== "POST") {
@@ -1112,6 +1422,13 @@ export class UseEmaPlugin {
           // Ignore disposal error
         }
       }
+      for (const entry of personalMemoStores.values()) {
+        try {
+          entry.store.dispose();
+        } catch {
+          // Ignore disposal error
+        }
+      }
       closeStoresReverse(worldStores);
       throw err;
     }
@@ -1147,6 +1464,14 @@ export class UseEmaPlugin {
           }
         }
         activitySchedulers.clear();
+        for (const entry of personalMemoStores.values()) {
+          try {
+            entry.store.dispose();
+          } catch {
+            // Ignore disposal error
+          }
+        }
+        personalMemoStores.clear();
         hub.dispose();
       } finally {
         closeStoresReverse(worldStores);

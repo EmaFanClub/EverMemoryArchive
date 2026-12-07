@@ -6,6 +6,7 @@
  * - Atomic loading and saving of `CompanionCognitiveState` (`ema-state.json`)
  */
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -250,16 +251,163 @@ export function loadOrCreateCognitiveState(options: {
   };
 }
 
+export class StaleCognitiveStateError extends Error {
+  constructor(message = "[EMA Cognitive State] Concurrent state modification detected (stale revision).") {
+    super(message);
+    this.name = "StaleCognitiveStateError";
+  }
+}
+
+function withCognitiveStateLock<T>(statePath: string, fn: () => T): T {
+  const resolved = path.resolve(statePath);
+  fs.mkdirSync(path.dirname(resolved), { recursive: true });
+  const lockPath = `${resolved}.lock`;
+  const deadline = Date.now() + 5_000;
+  const staleMs = 30_000;
+  let lockFd: number | null = null;
+
+  while (lockFd === null) {
+    try {
+      lockFd = fs.openSync(
+        lockPath,
+        fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY,
+        0o600,
+      );
+      fs.writeFileSync(lockFd, `${process.pid}\n${Date.now()}\n`, "utf8");
+    } catch (err: any) {
+      if (err?.code !== "EEXIST") throw err;
+      try {
+        const st = fs.statSync(lockPath);
+        if (Date.now() - st.mtimeMs > staleMs) {
+          fs.unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`[EMA Cognitive State] Timed out acquiring lock on ${resolved}`);
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+
+  try {
+    return fn();
+  } finally {
+    try {
+      if (lockFd !== null) fs.closeSync(lockFd);
+    } catch {
+      // Ignore close error
+    }
+    try {
+      fs.unlinkSync(lockPath);
+    } catch {
+      // Ignore unlink error
+    }
+  }
+}
+
+function writeCognitiveStateUnlocked(statePath: string, state: CompanionCognitiveState): void {
+  const resolved = path.resolve(statePath);
+  fs.mkdirSync(path.dirname(resolved), { recursive: true });
+  const tmpPath = `${resolved}.tmp-${process.pid}-${crypto.randomBytes(6).toString("hex")}`;
+  const fd = fs.openSync(
+    tmpPath,
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL,
+    0o600,
+  );
+  try {
+    fs.writeFileSync(fd, JSON.stringify(state, null, 2), "utf8");
+    try {
+      fs.fsyncSync(fd);
+    } catch {
+      // Ignore fsync failure on virtual FS
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(tmpPath, resolved);
+}
+
+function generateNextRevisionTimestamp(prevUpdatedAt?: string): string {
+  const nowIso = new Date().toISOString();
+  if (!prevUpdatedAt || nowIso !== prevUpdatedAt) {
+    return nowIso;
+  }
+  // Guarantee strictly distinct monotonic ISO revision even within the same millisecond.
+  const prevMs = Date.parse(prevUpdatedAt);
+  return new Date((Number.isFinite(prevMs) ? prevMs : Date.now()) + 1).toISOString();
+}
+
 /**
- * Atomically saves `CompanionCognitiveState` to disk (write temp + rename).
+ * Atomically saves `CompanionCognitiveState` to disk under cross-process lock (temp + fsync + rename).
  */
 export function saveCognitiveState(
   statePath: string,
   state: CompanionCognitiveState,
 ): void {
-  fs.mkdirSync(path.dirname(statePath), { recursive: true });
-  state.updatedAt = new Date().toISOString();
-  const tmpPath = `${statePath}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), "utf8");
-  fs.renameSync(tmpPath, statePath);
+  withCognitiveStateLock(statePath, () => {
+    state.updatedAt = generateNextRevisionTimestamp(state.updatedAt);
+    writeCognitiveStateUnlocked(statePath, state);
+  });
+}
+
+/**
+ * Compare-and-swap atomic save for `CompanionCognitiveState`: under the cross-process lock,
+ * verifies the on-disk `updatedAt` still equals `expectedUpdatedAt` before overwriting.
+ * Throws `StaleCognitiveStateError` if another writer (e.g. human ArchiveView edit or concurrent dream)
+ * modified the file in the meantime.
+ */
+export function saveCognitiveStateIfUnchanged(
+  statePath: string,
+  state: CompanionCognitiveState,
+  expectedUpdatedAt: string,
+): void {
+  withCognitiveStateLock(statePath, () => {
+    if (fs.existsSync(statePath)) {
+      const disk = JSON.parse(fs.readFileSync(statePath, "utf8")) as Partial<CompanionCognitiveState>;
+      if (typeof disk.updatedAt === "string" && disk.updatedAt !== expectedUpdatedAt) {
+        throw new StaleCognitiveStateError(
+          `[EMA Cognitive State] Disk revision (${disk.updatedAt}) != expected (${expectedUpdatedAt}).`,
+        );
+      }
+    }
+    state.updatedAt = generateNextRevisionTimestamp(expectedUpdatedAt);
+    writeCognitiveStateUnlocked(statePath, state);
+  });
+}
+
+/**
+ * Serialized read-modify-write mutation on `CompanionCognitiveState` under the shared cross-process
+ * lock. Always re-reads the latest disk state inside the lock so neither ArchiveView edits nor
+ * background D_0/D_1 commits can clobber each other.
+ */
+export function mutateCognitiveStateAtomic<T>(
+  statePath: string,
+  fallbackState: CompanionCognitiveState,
+  mutator: (latest: CompanionCognitiveState) => { nextState: CompanionCognitiveState; result: T },
+): { state: CompanionCognitiveState; result: T } {
+  return withCognitiveStateLock(statePath, () => {
+    let latest: CompanionCognitiveState = fallbackState;
+    if (fs.existsSync(statePath)) {
+      const parsed = JSON.parse(fs.readFileSync(statePath, "utf8")) as CompanionCognitiveState;
+      if (parsed && typeof parsed === "object" && parsed.personality) {
+        latest = {
+          ...fallbackState,
+          ...parsed,
+          memoryIndex: Array.isArray(parsed.memoryIndex) ? parsed.memoryIndex : [],
+          l1MemoryIndex: Array.isArray(parsed.l1MemoryIndex) ? parsed.l1MemoryIndex : [],
+          sessionTurnCursors:
+            parsed.sessionTurnCursors && typeof parsed.sessionTurnCursors === "object"
+              ? parsed.sessionTurnCursors
+              : {},
+        };
+      }
+    }
+    const { nextState, result } = mutator(latest);
+    nextState.updatedAt = generateNextRevisionTimestamp(latest.updatedAt);
+    writeCognitiveStateUnlocked(statePath, nextState);
+    return { state: nextState, result };
+  });
 }
