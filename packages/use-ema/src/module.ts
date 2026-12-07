@@ -39,6 +39,7 @@ import {
   EmaMicroDreamEngine,
   EmaMicroDreamCoordinator,
   OpenLoopAmbientActivity,
+  SocialBrowseActivity,
   DEFAULT_D1_MAX_INDEX_BYTES,
   DEFAULT_D1_TARGET_INDEX_BYTES,
   DEFAULT_QUIET_POLICY,
@@ -50,6 +51,7 @@ import {
   readActivityStoreSnapshot,
   readColdArchiveRecords,
   readPersonalMemoSnapshot,
+  resolveEffectiveWakeBand,
   startParallelRouteSessionConsolidator,
   syncCompanionAgentState,
   type ActivitySchedulerStatus,
@@ -514,9 +516,15 @@ export function getPersona(
 
   const pBlock = parsedPersona?.persona || {};
   const speechObj = parsedPersona?.speech_style || {};
-  const targetPronouns = Array.isArray(speechObj.pronouns_target) ? speechObj.pronouns_target : [];
-  const ownerLabel =
+  const targetPronouns = Array.isArray(speechObj.pronouns_target)
+    ? speechObj.pronouns_target
+        .filter((t: unknown): t is string => typeof t === "string" && t.trim().length > 0)
+        .map((t: string) => t.trim())
+    : [];
+  const rawOwnerLabel =
     targetPronouns.find((t: string) => t.includes("主人")) || targetPronouns[0] || "你";
+  const ownerLabel =
+    rawOwnerLabel.replace(/^(.+?)[（(][\s\S]*$/, "$1").trim() || rawOwnerLabel || "你";
 
   const round1 = (n: number) => Math.round(n * 10) / 10;
   const ov = trainedSummary?.overallSummary || {};
@@ -1912,6 +1920,7 @@ export function createCompanionMicroDreamCoordinator(options: {
   const protagonistName = persona.profile?.owner || "主人";
   const agentId = toAgentId(safeId);
   const personaDir = path.join(options.personasDir, safeId);
+  const personaTomlPath = path.join(personaDir, "persona.toml");
   const statePath = path.join(personaDir, "cognitive-state.json");
   const archiveDbPath = path.join(personaDir, "cold-archive.sqlite");
   const telemetryPath = path.join(personaDir, "dream-telemetry.jsonl");
@@ -1938,6 +1947,7 @@ export function createCompanionMicroDreamCoordinator(options: {
       statePath,
       telemetryPath,
       appDataDir: options.globalCfg.appDataDir,
+      personaTomlPath,
       syncAgentOnDisk: true,
       syncAgentsPolicy: options.syncAgentsPolicy ?? "on_idle_or_d1",
       maxIndexBytes: options.maxIndexBytes,
@@ -2007,6 +2017,15 @@ export function readCompanionActivityStatusSnapshot(options: {
       }
     : undefined;
   const snap = readActivityStoreSnapshot(dbPath, dayStartMs, dayEndMs, pinnedRoute);
+  const wakeBand = resolveEffectiveWakeBand({
+    minWakeMinutes: personaActivityCfg?.minWakeMinutes,
+    maxWakeMinutes: personaActivityCfg?.maxWakeMinutes,
+    heartbeatIntervalMinutes: personaActivityCfg?.heartbeatIntervalMinutes,
+  });
+  const registeredActivities = ["builtin-open-loop-ambient"];
+  if (personaActivityCfg?.interests) {
+    registeredActivities.push("builtin-social-browse");
+  }
 
   return {
     status: {
@@ -2015,8 +2034,8 @@ export function readCompanionActivityStatusSnapshot(options: {
       rhythmMode: "organic",
       nextWakeAtMs: null,
       nextWakeReason: null,
-      minWakeMinutes: personaActivityCfg?.minWakeMinutes ?? 60,
-      maxWakeMinutes: personaActivityCfg?.maxWakeMinutes ?? 210,
+      minWakeMinutes: wakeBand.minWakeMinutes,
+      maxWakeMinutes: wakeBand.maxWakeMinutes,
       tickCount: 0,
       openLoopsCount: snap.openLoopsCount,
       journalCount: snap.journalCount,
@@ -2029,10 +2048,10 @@ export function readCompanionActivityStatusSnapshot(options: {
             ...(personaActivityCfg?.label ? { label: personaActivityCfg.label } : {}),
           }
         : null,
-      allowRouteDrift: personaActivityCfg ? false : false,
+      allowRouteDrift: false,
       lastActiveRoute: snap.deliveryStats.lastActiveRoute,
       quietPolicy: policy,
-      registeredActivities: ["builtin-open-loop-ambient"],
+      registeredActivities,
       lastTick: null,
     },
     openLoops: snap.openLoops.map((l) => ({
@@ -2228,11 +2247,28 @@ export function createCompanionActivityScheduler(options: {
     ...(personaActivityCfg?.quietPolicy || {}),
     ...(options.policy || {}),
   };
-  const effectiveHeartbeatMs =
-    options.heartbeatIntervalMs ??
-    (personaActivityCfg?.heartbeatIntervalMinutes
-      ? personaActivityCfg.heartbeatIntervalMinutes * 60_000
-      : undefined);
+  const wakeBand = resolveEffectiveWakeBand({
+    minWakeMinutes: personaActivityCfg?.minWakeMinutes,
+    maxWakeMinutes: personaActivityCfg?.maxWakeMinutes,
+    heartbeatIntervalMinutes:
+      options.heartbeatIntervalMs && Number.isFinite(options.heartbeatIntervalMs) && options.heartbeatIntervalMs > 0
+        ? Math.round(options.heartbeatIntervalMs / 60_000)
+        : personaActivityCfg?.heartbeatIntervalMinutes,
+  });
+
+  if (personaActivityCfg?.interests) {
+    registry.register(
+      new SocialBrowseActivity({
+        client,
+        store,
+        interests: personaActivityCfg.interests,
+        targetCharacter: charName,
+        protagonistCharacter: protagonistName,
+        evaluatorAgentId: "default_agent",
+        fastModel: { thinkingLevel: "low" },
+      }),
+    );
+  }
 
   return new EmaActivityScheduler({
     store,
@@ -2241,10 +2277,9 @@ export function createCompanionActivityScheduler(options: {
     pinnedRoute,
     pinnedLabel: personaActivityCfg?.label,
     // Production never drifts silently: requires explicit [activities.personas.<id>] pinned route!
-    allowRouteDrift: personaActivityCfg?.allowRouteDrift === true,
-    minWakeMinutes: personaActivityCfg?.minWakeMinutes ?? 60,
-    maxWakeMinutes: personaActivityCfg?.maxWakeMinutes ?? 210,
-    ...(effectiveHeartbeatMs ? { heartbeatIntervalMs: effectiveHeartbeatMs } : {}),
+    allowRouteDrift: false,
+    minWakeMinutes: wakeBand.minWakeMinutes,
+    maxWakeMinutes: wakeBand.maxWakeMinutes,
     // Strictly filter to L0 items tagged with the exact target scope (never leak DM items to groups!)
     getScopedMemoryExcerpt: (scope: string) => {
       if (!scope || !fs.existsSync(statePath)) return "";
@@ -3411,7 +3446,9 @@ export async function handleWorkbenchRequest(
           memoryIndex: committed.memoryIndex,
           l1MemoryIndex: committed.l1MemoryIndex,
           agentId: toAgentId(safeId),
+          protagonistName: committed.protagonistName,
           appDataDir: globalCfg.appDataDir,
+          personaTomlPath: path.join(personaDir, "persona.toml"),
           preserveProtocolBlocks: true,
         });
       } catch {

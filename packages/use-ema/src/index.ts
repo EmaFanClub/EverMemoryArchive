@@ -1338,6 +1338,12 @@ export class UseEmaPlugin {
               headers: { "content-type": "application/json" },
             });
           }
+          if (body.preview !== undefined && typeof body.preview !== "boolean") {
+            return new Response(JSON.stringify({ error: "preview must be a boolean." }), {
+              status: 400,
+              headers: { "content-type": "application/json" },
+            });
+          }
           const latestCfg = (() => {
             try {
               return loadEmaGlobalConfig(emaConfig.configPath);
@@ -1371,10 +1377,11 @@ export class UseEmaPlugin {
               headers: { "content-type": "application/json" },
             });
           }
-          // Default to safe side-effect-free dryRun=true; live execution requires explicit `dryRun: false`!
-          const dryRun = body.dryRun !== false;
+          // Default to zero-side-effect local dryRun=true; `preview: true` runs read-only eval; live requires `dryRun: false`!
+          const preview = body.preview === true;
+          const dryRun = preview ? false : body.dryRun !== false;
           const scheduler = getOrCreateActivityScheduler(personaId, latestCfg, {
-            startTimer: !dryRun,
+            startTimer: !dryRun && !preview,
           });
           if (!scheduler) {
             return new Response(
@@ -1382,11 +1389,12 @@ export class UseEmaPlugin {
               { status: 500, headers: { "content-type": "application/json" } },
             );
           }
-          const tick = await scheduler.runTick({ dryRun });
+          const tick = await scheduler.runTick({ dryRun, preview });
           return {
             ok: true,
             personaId,
             dryRun,
+            preview,
             tick: {
               skipped: tick.skipped,
               reason: tick.reason,

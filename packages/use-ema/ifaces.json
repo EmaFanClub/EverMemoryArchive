@@ -1,5 +1,5 @@
 {
- "hash": "a07ea8621ab0198ba24d02494068f39e6819b7c4a9e436553d9c04f48ad45f27",
+ "hash": "9ea127f08fba641326b4805ecca10113b3ba5e51dbde26e7a8a9c5f6cbcc7128",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -534,7 +534,24 @@
    "allowRouteDrift?": "boolean",
    "quietPolicy?": {
     "$ref": "typescript#Partial<QuietPolicyConfig>"
+   },
+   "interests?": {
+    "$ref": "@prism-shadow/EverMemoryArchive#EmaPersonaInterestConfig"
    }
+  },
+  "@prism-shadow/EverMemoryArchive#EmaPersonaInterestConfig": {
+   "topics": {
+    "$ref": "typescript#ReadonlyArray<string>"
+   },
+   "bilibiliEnabled?": "boolean",
+   "bilibiliKeywords?": {
+    "$ref": "typescript#ReadonlyArray<string>"
+   },
+   "hnEnabled?": "boolean",
+   "rssFeeds?": {
+    "$ref": "typescript#ReadonlyArray<string>"
+   },
+   "maxItemsPerBrowse?": "number"
   },
   "@prism-shadow/EverMemoryArchive#EmaSensesConfig": {
    "tts?": {
@@ -672,6 +689,7 @@
    },
    "[]"
   ],
+  "typescript#ReadonlyArray<string>": "string[]",
   "typescript#Record<string,EmaPersonaActivityConfig>": {
    "[string]": {
     "$ref": "@prism-shadow/EverMemoryArchive#EmaPersonaActivityConfig"

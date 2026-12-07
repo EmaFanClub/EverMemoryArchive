@@ -700,6 +700,8 @@ export interface EmaMicroDreamConfig {
   statePath: string;
   telemetryPath?: string;
   appDataDir?: string;
+  /** Optional path to persona.toml so AGENTS.md sync refreshes immutable speech style anchors. */
+  personaTomlPath?: string;
   syncAgentOnDisk?: boolean;
   /**
    * When to overwrite `AGENTS.md` after D_0:
@@ -852,6 +854,7 @@ export class EmaMicroDreamEngine {
     statePath: string;
     telemetryPath: string;
     appDataDir?: string;
+    personaTomlPath?: string;
     syncAgentOnDisk: boolean;
     syncAgentsPolicy: "immediate" | "on_idle_or_d1";
     maxIndexBytes: number;
@@ -900,6 +903,7 @@ export class EmaMicroDreamEngine {
         config.telemetryPath ||
         path.join(path.dirname(config.statePath), "dream-telemetry.jsonl"),
       appDataDir: config.appDataDir,
+      personaTomlPath: config.personaTomlPath,
       syncAgentOnDisk: config.syncAgentOnDisk ?? true,
       syncAgentsPolicy: config.syncAgentsPolicy ?? "on_idle_or_d1",
       maxIndexBytes,
@@ -1590,6 +1594,7 @@ export class EmaMicroDreamEngine {
       agentId: this.config.companionAgentId,
       protagonistName: state.protagonistName,
       appDataDir: this.config.appDataDir,
+      ...(this.config.personaTomlPath ? { personaTomlPath: this.config.personaTomlPath } : {}),
     });
   }
 }

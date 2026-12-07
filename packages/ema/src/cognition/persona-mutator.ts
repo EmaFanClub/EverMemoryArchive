@@ -10,6 +10,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { parse as parseToml } from "smol-toml";
 import { loadEmaGlobalConfig } from "../config.js";
 import type {
   CompanionPersonality,
@@ -198,15 +199,120 @@ export function formatMemoryIndexMarkdown(
   return lines.join("\n");
 }
 
+export const PERSONA_STYLE_ANCHOR_ID = "EMA_PERSONA_STYLE_ANCHOR";
+export const PERSONA_STYLE_ANCHOR_START = `<!-- ${PERSONA_STYLE_ANCHOR_ID}_START -->`;
+export const PERSONA_STYLE_ANCHOR_END = `<!-- ${PERSONA_STYLE_ANCHOR_ID}_END -->`;
+
+function sanitizeAnchorFieldText(raw: unknown): string {
+  return String(raw ?? "")
+    .replace(/<!--\s*EMA_[A-Z0-9_]+_(?:START|END)\s*-->/g, "")
+    .replace(/\r?\n/g, " ")
+    .trim();
+}
+
 /**
- * Extracts comment-delimited protocol blocks (e.g. `<!-- EMA_WEB_CHANNEL_PROTOCOL_START -->...`)
- * from an existing `AGENTS.md` file so syncing never overwrites active World channel bindings.
+ * Builds an immutable `<!-- EMA_PERSONA_STYLE_ANCHOR_START -->` block directly from `persona.toml`
+ * (`[speech_style]` tone, rhythm, forbidden_quirks, pronouns + `[invariants]`).
+ * Because `extractPreservedProtocolBlocks` preserves all `<!-- EMA_*_START -->` blocks by ID,
+ * background `D_0`/`D_1`/`DreamEngine` syncs can NEVER erase these hard speech constraints.
+ */
+export function buildPersonaStyleAnchorBlock(personaTomlPath: string): string | null {
+  if (!personaTomlPath || !fs.existsSync(personaTomlPath)) return null;
+  let parsed: Record<string, any>;
+  try {
+    parsed = parseToml(fs.readFileSync(personaTomlPath, "utf8")) as Record<string, any>;
+  } catch {
+    return null;
+  }
+  const speech =
+    parsed?.speech_style && typeof parsed.speech_style === "object" ? parsed.speech_style : {};
+  const invariants =
+    parsed?.invariants && typeof parsed.invariants === "object" ? parsed.invariants : {};
+
+  const lines: string[] = [
+    PERSONA_STYLE_ANCHOR_START,
+    "### 硬性说话节奏与禁区铁律（来自 `persona.toml`，最高优先级，绝不可突破）",
+  ];
+
+  const tone = typeof speech.tone === "string" ? sanitizeAnchorFieldText(speech.tone) : "";
+  if (tone) {
+    lines.push(`- **口语语感**: ${tone}`);
+  }
+  const rhythm = typeof speech.rhythm === "string" ? sanitizeAnchorFieldText(speech.rhythm) : "";
+  if (rhythm) {
+    lines.push(`- **字数与弹性节奏（LSM 铁律，必须严格遵守）**: ${rhythm}`);
+  }
+  if (Array.isArray(speech.pronouns_self) && speech.pronouns_self.length > 0) {
+    const cleaned = speech.pronouns_self.map(sanitizeAnchorFieldText).filter(Boolean);
+    if (cleaned.length > 0) {
+      lines.push(`- **自称频率**: ${cleaned.join("；")}`);
+    }
+  }
+  if (Array.isArray(speech.pronouns_target) && speech.pronouns_target.length > 0) {
+    const cleaned = speech.pronouns_target.map(sanitizeAnchorFieldText).filter(Boolean);
+    if (cleaned.length > 0) {
+      lines.push(`- **称呼频率**: ${cleaned.join("；")}`);
+    }
+  }
+  if (Array.isArray(speech.forbidden_quirks) && speech.forbidden_quirks.length > 0) {
+    const quirks = speech.forbidden_quirks.map(sanitizeAnchorFieldText).filter(Boolean);
+    if (quirks.length > 0) {
+      lines.push("- **严禁口癖与雷区（绝对禁止出现）**:");
+      for (const s of quirks) {
+        lines.push(`  - 禁止：${s}`);
+      }
+    }
+  }
+  const invEntries = Object.entries(invariants)
+    .map(([k, v]) => [k, typeof v === "string" ? sanitizeAnchorFieldText(v) : ""] as const)
+    .filter(([, v]) => v.length > 0);
+  if (invEntries.length > 0) {
+    lines.push("- **行为不变量**:");
+    for (const [, v] of invEntries) {
+      lines.push(`  - ${v}`);
+    }
+  }
+  lines.push(PERSONA_STYLE_ANCHOR_END);
+  return lines.length > 3 ? lines.join("\n") : null;
+}
+
+function getProtocolBlockId(block: string): string | null {
+  const firstLine = block.trim().split(/\r?\n/, 1)[0]?.trim() || "";
+  const m = /^<!--\s*(EMA_[A-Z0-9_]+)_START\s*-->$/.exec(firstLine);
+  return m ? m[1] : null;
+}
+
+/**
+ * Extracts standalone line-delimited protocol blocks (e.g. `<!-- EMA_WEB_CHANNEL_PROTOCOL_START -->...`)
+ * matching each start marker with its own identical block ID end marker, so syncing preserves active
+ * World channel bindings and immutable persona style anchors without misclassifying inline mentions.
  */
 export function extractPreservedProtocolBlocks(existingAgentsMd: string): string[] {
   if (!existingAgentsMd) return [];
-  const regex = /<!--\s*EMA_[A-Z0-9_]+_START\s*-->[\s\S]*?<!--\s*EMA_[A-Z0-9_]+_END\s*-->/g;
-  const matches = existingAgentsMd.match(regex);
-  return matches ? matches.map((m) => m.trim()) : [];
+  const lines = existingAgentsMd.split(/\r?\n/);
+  const blocks: string[] = [];
+  let activeId: string | null = null;
+  let buf: string[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!activeId) {
+      const startMatch = /^<!--\s*(EMA_[A-Z0-9_]+)_START\s*-->$/.exec(trimmed);
+      if (startMatch) {
+        activeId = startMatch[1];
+        buf = [line];
+      }
+    } else {
+      buf.push(line);
+      const endMatch = /^<!--\s*(EMA_[A-Z0-9_]+)_END\s*-->$/.exec(trimmed);
+      if (endMatch && endMatch[1] === activeId) {
+        blocks.push(buf.join("\n").trim());
+        activeId = null;
+        buf = [];
+      }
+    }
+  }
+  return blocks;
 }
 
 /**
@@ -230,9 +336,16 @@ export function renderCompanionAgentsMd(
       ? `L1 阶段记忆 ${l1MemoryIndex.length} 卷 + L0 近期场景记忆 ${activeL0Count} 幕`
       : `共 ${activeL0Count} 个场景记忆`;
 
+  const allBlocks = options?.preservedProtocolBlocks ?? [];
+  // Keep at most ONE style anchor block (identified strictly by its own standalone block ID).
+  const firstStyleAnchor = allBlocks.find((b) => getProtocolBlockId(b) === PERSONA_STYLE_ANCHOR_ID);
+  const trailingProtocolBlocks = allBlocks.filter(
+    (b) => getProtocolBlockId(b) !== PERSONA_STYLE_ANCHOR_ID,
+  );
+  const styleAnchorSection = firstStyleAnchor ? `\n${firstStyleAnchor}\n` : "";
   const preservedSuffix =
-    options?.preservedProtocolBlocks && options.preservedProtocolBlocks.length > 0
-      ? `\n---\n\n${options.preservedProtocolBlocks.join("\n\n")}\n`
+    trailingProtocolBlocks.length > 0
+      ? `\n---\n\n${trailingProtocolBlocks.join("\n\n")}\n`
       : "";
 
   const exemplarsSection =
@@ -255,7 +368,7 @@ ${personality.emotionalDynamics.map((d) => `- ${d}`).join("\n")}
 
 ## 3. 语言风格与台词铁律 (Speech Style Rules)
 ${personality.speechStyleRules.map((r) => `- ${r}`).join("\n")}
-
+${styleAnchorSection}
 ## 4. 潜变量内心独白模式 (Latent \`<OS>\` Cognitive Patterns)
 ${personality.cognitiveOSPatterns.map((p) => `- ${p}`).join("\n")}
 
@@ -276,12 +389,12 @@ ${formatMemoryIndexMarkdown(memoryIndex, l1MemoryIndex)}
 
 ## 8. 对话交互与认知输出准则 (Interaction & \`<OS>\` -> \`<Action>\` Protocol)
 - 当用户（默认视作「${protagonist}」）或群聊好友与你日常对话时，直接以 **${personality.name}** 的身份回应（无需调用无关的文件/终端工具，不要输出任何系统元信息）。
-- 在每一次回复中，你**必须**严格遵循 \`Input -> <OS> -> <Action>\` 两阶段认知输出格式，先输出 \`<OS>...</OS>\` 第一人称中文内心独白，再输出 \`<Action>...</Action>\` 外显神态动作与台词：
+- 在每一次回复中，你**必须**严格遵循 \`Input -> <OS> -> <Action>\` 两阶段认知输出格式，先输出 \`<OS>...</OS>\` 第一人称中文内心独白，再输出 \`<Action>...</Action>\` 直接发出的自然口语台词：
 <OS>
 （第一人称内心独白：你在当前情境下的真实情绪波动、潜台词与被唤起的记忆联想）
 </OS>
 <Action>
-（外显神态动作与对对方的自然回复台词）
+（直接发出的自然口语台词，严格遵守上方语言风格、字数节奏与禁区铁律）
 </Action>
 ${preservedSuffix}`;
 }
@@ -298,6 +411,7 @@ export function syncCompanionAgentState(options: {
   agentId: string;
   protagonistName?: string;
   appDataDir?: string;
+  personaTomlPath?: string;
   thinkingLevel?: "low" | "medium" | "high" | "xhigh" | "max";
   preserveProtocolBlocks?: boolean;
 }): { agentsMdPath: string; systemConfigPath: string } {
@@ -315,6 +429,19 @@ export function syncCompanionAgentState(options: {
     const existingMd = fs.readFileSync(agentsMdPath, "utf8");
     preservedProtocolBlocks = extractPreservedProtocolBlocks(existingMd);
   }
+  const nonStyleBlocks = preservedProtocolBlocks.filter(
+    (b) => getProtocolBlockId(b) !== PERSONA_STYLE_ANCHOR_ID,
+  );
+  const existingStyleAnchor = preservedProtocolBlocks.find(
+    (b) => getProtocolBlockId(b) === PERSONA_STYLE_ANCHOR_ID,
+  );
+  const freshStyleAnchor = options.personaTomlPath
+    ? buildPersonaStyleAnchorBlock(options.personaTomlPath)
+    : null;
+  const effectiveStyleAnchor = freshStyleAnchor ?? existingStyleAnchor ?? null;
+  preservedProtocolBlocks = effectiveStyleAnchor
+    ? [effectiveStyleAnchor, ...nonStyleBlocks]
+    : nonStyleBlocks;
 
   const mdContent = renderCompanionAgentsMd(options.personality, options.memoryIndex, {
     protagonistName: options.protagonistName,
