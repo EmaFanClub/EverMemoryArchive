@@ -42,6 +42,11 @@ export interface ForkTracePosition {
   ordinal: number;
 }
 
+export interface ForkCompleteOptions extends LlmCallOptions {
+  /** Optional pre-resolved fork position captured from the exact trace snapshot being archived. */
+  forkPosition?: ForkTracePosition;
+}
+
 export interface ForkCompleteResponse extends LlmCallResponse {
   /** True when the prompt actually executed inside a native Penguin session fork. */
   usedFork: boolean;
@@ -349,7 +354,8 @@ export class PenguinServerLLMClient {
 
   /**
    * Reads committed `<Input_t, latentOS_t, Action_t>` turns from a live Penguin Route Session's
-   * trace shard(s) non-destructively (ignoring any in-flight incomplete user turn).
+   * trace shard(s) non-destructively (ignoring any in-flight incomplete user turn) AND captures
+   * the latest forkable root-assistant position from the exact same shard snapshot.
    */
   async readRouteSessionTurns(
     agentId: string,
@@ -360,7 +366,12 @@ export class PenguinServerLLMClient {
       defaultChannel?: string;
       tracePathOverride?: string;
     },
-  ): Promise<{ sessionId: string; turns: LiveConversationTurn[]; tracePaths: string[] }> {
+  ): Promise<{
+    sessionId: string;
+    turns: LiveConversationTurn[];
+    tracePaths: string[];
+    forkPosition: ForkTracePosition | null;
+  }> {
     let resolvedSessionId = sessionIdOrSuffix;
     let tracePaths: string[] = [];
 
@@ -382,16 +393,59 @@ export class PenguinServerLLMClient {
 
     const existingPaths = tracePaths.filter((p) => p && fs.existsSync(p));
     if (existingPaths.length === 0) {
-      return { sessionId: resolvedSessionId, turns: [], tracePaths: [] };
+      return { sessionId: resolvedSessionId, turns: [], tracePaths: [], forkPosition: null };
     }
 
-    const combined = existingPaths.map((p) => fs.readFileSync(p, "utf8")).join("\n");
+    // Sort shards strictly by parsed numeric shard suffix `_NNN.jsonl` when present so turn indices
+    // and cross-shard compaction spans are always deterministic.
+    const indexedShards = existingPaths
+      .map((p) => {
+        const m = path.basename(p).match(/_(\d+)\.jsonl$/i);
+        const fileIndex = m ? Number.parseInt(m[1], 10) : null;
+        return { path: p, fileIndex };
+      })
+      .sort((a, b) => {
+        if (a.fileIndex !== null && b.fileIndex !== null) return a.fileIndex - b.fileIndex;
+        return a.path.localeCompare(b.path);
+      });
+
+    const contents: Array<{ fileIndex: number | null; content: string }> = indexedShards.map((s) => ({
+      fileIndex: s.fileIndex,
+      content: fs.readFileSync(s.path, "utf8"),
+    }));
+
+    const combined = contents.map((c) => c.content).join("\n");
     const turns = parseSessionTraceTurns(combined, {
       sessionId: resolvedSessionId,
       defaultSender: options?.defaultSender,
       defaultChannel: options?.defaultChannel,
     });
-    return { sessionId: resolvedSessionId, turns, tracePaths: existingPaths };
+
+    // Compute latest forkable root-assistant position while tracking compaction spans across shards.
+    let inCompaction = false;
+    let forkPosition: ForkTracePosition | null = null;
+    for (const shard of contents) {
+      const scanned = scanTraceShardForForkPosition(shard.content, inCompaction);
+      inCompaction = scanned.inCompactionAtEnd;
+      if (
+        scanned.lastAssistantOrdinal !== null &&
+        shard.fileIndex !== null &&
+        Number.isSafeInteger(shard.fileIndex) &&
+        shard.fileIndex >= 1
+      ) {
+        forkPosition = {
+          fileIndex: shard.fileIndex,
+          ordinal: scanned.lastAssistantOrdinal,
+        };
+      }
+    }
+
+    return {
+      sessionId: resolvedSessionId,
+      turns,
+      tracePaths: indexedShards.map((s) => s.path),
+      forkPosition,
+    };
   }
 
   /**
@@ -403,36 +457,12 @@ export class PenguinServerLLMClient {
     sessionIdOrSuffix: string,
     projectId = this.defaultProjectId,
   ): Promise<{ sessionId: string; position: ForkTracePosition } | null> {
-    const meta = await this.resolveRouteSession(agentId, sessionIdOrSuffix, projectId);
-    const shardPaths =
-      meta.traceShardPaths && meta.traceShardPaths.length > 0
-        ? meta.traceShardPaths
-        : meta.tracePath
-          ? [meta.tracePath]
-          : [];
-    if (shardPaths.length === 0) return null;
-
-    // Scan from newest shard backwards to find the most recent completed root assistant reply.
-    for (let i = shardPaths.length - 1; i >= 0; i--) {
-      const shardPath = shardPaths[i];
-      if (!fs.existsSync(shardPath)) continue;
-      const idxMatch = path.basename(shardPath).match(/_(\d+)\.jsonl$/i);
-      const fileIndex = idxMatch ? Number.parseInt(idxMatch[1], 10) : i + 1;
-      if (!Number.isSafeInteger(fileIndex) || fileIndex < 1) continue;
-      try {
-        const content = fs.readFileSync(shardPath, "utf8");
-        const ordinal = findLatestAssistantForkPositionInTrace(content);
-        if (ordinal !== null) {
-          return {
-            sessionId: meta.sessionId,
-            position: { fileIndex, ordinal },
-          };
-        }
-      } catch {
-        // Ignore unreadable shard and try earlier shard
-      }
-    }
-    return null;
+    const snapshot = await this.readRouteSessionTurns(agentId, sessionIdOrSuffix, { projectId });
+    if (!snapshot.forkPosition) return null;
+    return {
+      sessionId: snapshot.sessionId,
+      position: snapshot.forkPosition,
+    };
   }
 
   /**
@@ -443,25 +473,36 @@ export class PenguinServerLLMClient {
    * Safety guarantees:
    * - Forces `approvalMode: "deny-all"` on the fork before dispatching the task so the background
    *   worker can never invoke `ema world post` or any external side-effecting tool.
-   * - Unconditionally calls `DELETE /api/sessions/:forkId` in `finally`.
-   * - Falls back cleanly to a standalone ephemeral `complete()` call if the source session has no
-   *   forkable assistant reply yet (reporting `usedFork: false`).
+   * - Best-effort deletes the temporary fork with an independent deadline in `finally` and logs
+   *   cleanup failures so they remain observable.
+   * - Only falls back to standalone `complete()` when there is definitively no forkable position
+   *   or the server explicitly rejected the fork request with HTTP 400/404 (never on ambiguous 5xx
+   *   or network timeout that may have left an orphan fork).
    */
   async completeInFork(
     sourceSessionId: string,
     prompt: string,
-    options: LlmCallOptions = {},
+    options: ForkCompleteOptions = {},
   ): Promise<ForkCompleteResponse> {
     const agentId = options.agentId || "ema_minimal";
     const projectId = options.projectId || this.defaultProjectId;
 
-    const forkTarget = await this.findLatestForkPosition(
-      agentId,
-      sourceSessionId,
-      projectId,
-    ).catch(() => null);
+    let resolvedSourceId = sourceSessionId;
+    let position: ForkTracePosition | null = options.forkPosition ?? null;
 
-    if (!forkTarget) {
+    if (!position) {
+      const forkTarget = await this.findLatestForkPosition(
+        agentId,
+        sourceSessionId,
+        projectId,
+      );
+      if (forkTarget) {
+        resolvedSourceId = forkTarget.sessionId;
+        position = forkTarget.position;
+      }
+    }
+
+    if (!position) {
       const fallback = await this.complete(prompt, options);
       return { ...fallback, usedFork: false };
     }
@@ -471,18 +512,23 @@ export class PenguinServerLLMClient {
     try {
       const forked = await this.requestJson<{ session: { sessionId: string } }>(
         "POST",
-        `/api/sessions/${encodeURIComponent(forkTarget.sessionId)}/fork`,
-        { position: forkTarget.position },
+        `/api/sessions/${encodeURIComponent(resolvedSourceId)}/fork`,
+        { position },
       );
       forkSessionId = forked?.session?.sessionId || null;
-    } catch {
-      const fallback = await this.complete(prompt, options);
-      return { ...fallback, usedFork: false };
-    }
-
-    if (!forkSessionId) {
-      const fallback = await this.complete(prompt, options);
-      return { ...fallback, usedFork: false };
+      if (!forkSessionId) {
+        throw new Error(
+          `Ambiguous fork creation response for ${resolvedSourceId}: missing session.sessionId`,
+        );
+      }
+    } catch (err: any) {
+      const msg = String(err?.message || "");
+      // Only fall back when the server definitively rejected the fork before creation (400/404).
+      if (msg.includes("HTTP 400 ") || msg.includes("HTTP 404 ")) {
+        const fallback = await this.complete(prompt, options);
+        return { ...fallback, usedFork: false };
+      }
+      throw err;
     }
 
     // Lock down the forked session before sending the prompt: never allow tool execution.
@@ -505,7 +551,7 @@ export class PenguinServerLLMClient {
     return {
       ...res,
       usedFork: true,
-      forkedFromSessionId: forkTarget.sessionId,
+      forkedFromSessionId: resolvedSourceId,
     };
   }
 
@@ -697,10 +743,30 @@ export class PenguinServerLLMClient {
     } finally {
       clearTimeout(timer);
       abortController.abort();
-      await fetch(`${this.baseUrl}/api/sessions/${encodeURIComponent(sessionId)}`, {
-        method: "DELETE",
-        headers: this.headers(),
-      }).catch(() => {});
+      const deleteCtrl = new AbortController();
+      const deleteTimer = setTimeout(() => deleteCtrl.abort(), 10_000);
+      try {
+        const delRes = await fetch(
+          `${this.baseUrl}/api/sessions/${encodeURIComponent(sessionId)}`,
+          {
+            method: "DELETE",
+            headers: this.headers(),
+            signal: deleteCtrl.signal,
+          },
+        );
+        if (!delRes.ok && delRes.status !== 404) {
+          console.warn(
+            `[PenguinServerLLMClient] Failed to delete ephemeral session ${sessionId}: HTTP ${delRes.status}`,
+          );
+        }
+      } catch (err) {
+        console.warn(
+          `[PenguinServerLLMClient] Cleanup DELETE error for ephemeral session ${sessionId}:`,
+          err instanceof Error ? err.message : String(err),
+        );
+      } finally {
+        clearTimeout(deleteTimer);
+      }
     }
 
     const latencyMs = Date.now() - startedAt;
@@ -973,17 +1039,16 @@ function extractEmaWorldPostMessageFromToolCall(payload: any): string | null {
   return null;
 }
 
-/**
- * Finds the 0-based JSONL record ordinal of the latest completed root-assistant text reply
- * outside any compaction span, matching Penguin Server's `forkSessionTrace` validation.
- */
-export function findLatestAssistantForkPositionInTrace(traceJsonlContent: string): number | null {
+function scanTraceShardForForkPosition(
+  traceJsonlContent: string,
+  initialInCompaction = false,
+): { lastAssistantOrdinal: number | null; inCompactionAtEnd: boolean } {
   const lines = traceJsonlContent
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
 
-  let inCompaction = false;
+  let inCompaction = initialInCompaction;
   let validOrdinal = 0;
   let lastValidAssistantOrdinal: number | null = null;
 
@@ -994,10 +1059,13 @@ export function findLatestAssistantForkPositionInTrace(traceJsonlContent: string
     } catch {
       continue;
     }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      continue;
+    }
     const currentOrdinal = validOrdinal;
     validOrdinal += 1;
 
-    if (parsed?.type === "event_msg") {
+    if (parsed.type === "event_msg") {
       if (parsed.payload?.type === "compaction_begin") {
         inCompaction = true;
       } else if (parsed.payload?.type === "compaction_end") {
@@ -1006,11 +1074,11 @@ export function findLatestAssistantForkPositionInTrace(traceJsonlContent: string
       continue;
     }
     if (inCompaction) continue;
-    if ((parsed?.origin?.length ?? 0) > 0) continue;
+    if ((parsed.origin?.length ?? 0) > 0) continue;
 
-    const p = parsed?.payload;
+    const p = parsed.payload;
     if (
-      parsed?.type === "model_msg" &&
+      parsed.type === "model_msg" &&
       p?.type === "text" &&
       p?.role === "assistant" &&
       typeof p?.text === "string" &&
@@ -1020,7 +1088,15 @@ export function findLatestAssistantForkPositionInTrace(traceJsonlContent: string
     }
   }
 
-  return lastValidAssistantOrdinal;
+  return { lastAssistantOrdinal: lastValidAssistantOrdinal, inCompactionAtEnd: inCompaction };
+}
+
+/**
+ * Finds the 0-based JSONL record ordinal of the latest completed root-assistant text reply
+ * outside any compaction span, matching Penguin Server's `forkSessionTrace` validation.
+ */
+export function findLatestAssistantForkPositionInTrace(traceJsonlContent: string): number | null {
+  return scanTraceShardForForkPosition(traceJsonlContent, false).lastAssistantOrdinal;
 }
 
 /**
