@@ -5,6 +5,7 @@
  * backed by @prism-shadow/EverMemoryArchive and explicit TOML configuration.
  */
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1261,6 +1262,8 @@ export interface PersonaChatSession {
   hostSessionId?: string;
   /** Persistent Penguin Agent Session ID for autonomous external World interactions (via `ema world post`). */
   worldRouteSessionId?: string;
+  /** SHA-256 hash of `AGENTS.md` personality/style sections (before `## 7.`); triggers session rotation when style changes. */
+  worldRouteStyleHash?: string;
   title: string;
   updatedAt: string;
   messages: PersonaChatMessage[];
@@ -1612,6 +1615,25 @@ async function ensureRegisteredPenguinAgent(
 }
 
 /**
+ * Computes a deterministic SHA-256 hash of the personality & style sections of `AGENTS.md`
+ * (everything before `## 7.`). Normal memory index updates in Section 7 do not change this hash
+ * (preserving KV cache), while edits to `persona.toml`, speech style rules, or `EMA_PERSONA_STYLE_ANCHOR`
+ * change it and automatically rotate the persistent World session so new style rules take effect immediately.
+ */
+export function computeAgentsStylePrefixHash(agentsMdPath: string): string | undefined {
+  if (!agentsMdPath || !fs.existsSync(agentsMdPath)) return undefined;
+  try {
+    const raw = fs.readFileSync(agentsMdPath, "utf8");
+    const memIdx = raw.indexOf("## 7.");
+    const stylePrefix = (memIdx >= 0 ? raw.slice(0, memIdx) : raw).trim();
+    if (!stylePrefix) return undefined;
+    return crypto.createHash("sha256").update(stylePrefix, "utf8").digest("hex").slice(0, 16);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Builds the RFC-0001 XML Input turn prompt delivered to a persistent Penguin Companion Agent Session.
  * The Agent decides autonomously whether and how to reply via `ema world post` CLI calls
  * (1 bubble, multiple short bubbles, delayed background reminder, or silence).
@@ -1640,6 +1662,7 @@ export function buildWorldAgentTurnPrompt(
     ...(mediaHint ? [mediaHint] : []),
     `请作为你自己在真实聊天中自然回应：如需发消息给对方，请直接调用 exec_command 执行：`,
     `ema world post${urlFlag} /world/${worldId}/actions/message.post --channel "${channelId}" --message "你的回复"`,
+    `（风格防漂移：保持自然真人短句，默认**不加颜文字、不用省略号「……」**、不播报肢体动作；颜文字只在少数回合偶尔点缀，绝不连续每轮都发。）`,
     `（若你判断对方大概率还没打完字——例如刚丢了张纯图/单表情/半截句——可不发消息，改调非阻塞的 ema world defer${urlFlag} --channel "${channelId}" --seconds 6 --reason "简短原因" 后立刻结束本轮，对方一发新消息会自动取消等待；注意每条 <Message time="HH:mm:ss"> 避免重复答擦肩消息；长定时用 penguin schedule add，严禁 sleep；耗时任务用 run_subagent(run_in_background: true)。）`,
   ].join("\n");
 }
@@ -2394,9 +2417,25 @@ export async function dispatchWorldInputToAgentSession(
   const prompt = buildWorldAgentTurnPrompt(effectiveBatch, nowMs, explicitWorldUrl, {
     inlineImagesCount: inlineImageUrls.length,
   });
+  const effectiveAppDataDir =
+    options?.globalCfg?.appDataDir ||
+    (options?.runtime?.dataRoot
+      ? path.join(options.runtime.dataRoot, "projects", projectId)
+      : loadEmaGlobalConfig().appDataDir);
+  const agentsMdPath = path.join(effectiveAppDataDir, "agents", chat.agentId, "agent_state", "AGENTS.md");
+  const currentStyleHash = computeAgentsStylePrefixHash(agentsMdPath);
+  // Automatically rotate persistent session when AGENTS.md style/persona sections changed so
+  // updated speech constraints take effect immediately instead of staying stuck on a stale snapshot.
+  const targetSessionId =
+    chat.worldRouteSessionId &&
+    currentStyleHash &&
+    chat.worldRouteStyleHash &&
+    chat.worldRouteStyleHash !== currentStyleHash
+      ? undefined
+      : chat.worldRouteSessionId;
   const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
   const res = await client.runInPersistentSession(prompt, {
-    sessionId: chat.worldRouteSessionId,
+    sessionId: targetSessionId,
     agentId: chat.agentId,
     projectId,
     provider,
@@ -2427,6 +2466,9 @@ export async function dispatchWorldInputToAgentSession(
     });
   }
   chat.worldRouteSessionId = res.sessionId;
+  if (currentStyleHash) {
+    chat.worldRouteStyleHash = currentStyleHash;
+  }
   chat.updatedAt = nowIso;
   const personaPath = path.join(personasDir, safeId);
   if (fs.existsSync(personaPath)) {
