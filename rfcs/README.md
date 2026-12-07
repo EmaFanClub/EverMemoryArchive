@@ -23,3 +23,4 @@ This directory is EverMemoryArchive's design RFC surface: one architectural desi
 | [RFC-0006-memory-compaction.md](RFC-0006-memory-compaction.md) / [.zh](RFC-0006-memory-compaction.zh.md) | Memory Compaction and Hierarchical Indexing Engine | In Review |
 | [RFC-0007-dreaming-and-background-consolidation.md](RFC-0007-dreaming-and-background-consolidation.md) / [.zh](RFC-0007-dreaming-and-background-consolidation.zh.md) | Dreaming and Parallel Background Consolidation Engine | In Review |
 | [RFC-0008-ema-data-and-config.md](RFC-0008-ema-data-and-config.md) / [.zh](RFC-0008-ema-data-and-config.zh.md) | EMA Data Layout, TOML Configuration, and Sandbox Isolation | In Review |
+| [RFC-0009-memory-model.md](RFC-0009-memory-model.md) / [.zh](RFC-0009-memory-model.zh.md) | Unified Memory Model Formalization (Memory Model) | Draft |

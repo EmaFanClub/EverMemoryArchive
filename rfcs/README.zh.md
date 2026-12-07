@@ -23,3 +23,4 @@
 | [RFC-0006-memory-compaction.zh.md](RFC-0006-memory-compaction.zh.md) / [EN](RFC-0006-memory-compaction.md) | 记忆压缩与多级索引引擎（Compact 算法） | In Review |
 | [RFC-0007-dreaming-and-background-consolidation.zh.md](RFC-0007-dreaming-and-background-consolidation.zh.md) / [EN](RFC-0007-dreaming-and-background-consolidation.md) | 梦境自省与后台并行记忆巩固引擎（Dreaming 算法） | In Review |
 | [RFC-0008-ema-data-and-config.zh.md](RFC-0008-ema-data-and-config.zh.md) / [EN](RFC-0008-ema-data-and-config.md) | EMA 数据布局、TOML 配置与沙箱隔离规范 | In Review |
+| [RFC-0009-memory-model.zh.md](RFC-0009-memory-model.zh.md) / [EN](RFC-0009-memory-model.md) | 记忆模型统一形式化规范（Memory Model） | Draft |
