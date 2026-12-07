@@ -30,10 +30,15 @@
     "./persona-contract": {
       "types": "./dist/persona-contract.d.ts",
       "default": "./dist/persona-contract.js"
+    },
+    "./world-contract": {
+      "types": "./dist/world-contract.d.ts",
+      "default": "./dist/world-contract.js"
     }
   },
   "files": [
     "dist",
+    "skills",
     "workbenches",
     "icon.png",
     "ifaces.json",

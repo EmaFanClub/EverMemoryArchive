@@ -2,8 +2,9 @@
  * @prism-shadow/ema - Shared World Data & HTTP Server Hub
  *
  * Centralizes all EMA World state on the same machine under the unified directory
- * configured in global `config.toml` (`~/.penguin/data/ema/config.toml`) and serves
- * the unified `SimpleEmaRouter`.
+ * configured in global `config.toml`
+ * (`~/.penguin/data/projects/default_project/agents/system_agent/app/data/ema/config.toml`)
+ * and serves the unified `SimpleEmaRouter`.
  *
  * Deployment modes:
  * 1. **Plugin-hosted (primary)**: `UseEmaPlugin` hosts the in-process `SharedWorldHub`
@@ -19,13 +20,18 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { loadEmaAgentConfig, loadEmaGlobalConfig } from "./config.js";
+import {
+  EMA_APP_ID,
+  PENGUIN_SYSTEM_AGENT_ID,
+  loadEmaAgentConfig,
+  loadEmaGlobalConfig,
+  resolveEmaPluginDataDir,
+} from "./config.js";
 import { SimpleEmaRouter } from "./router.js";
 import { PenguinChannelWorld } from "./worlds/penguin-channel-world.js";
 import { BilibiliWorld } from "./worlds/bilibili/index.js";
 import { WebWorld } from "./worlds/web/index.js";
-import { QQWorld } from "./worlds/qq/index.js";
-import type { Disposable, EmaWorldRegistry } from "./interfaces.js";
+import type { Disposable, EmaWorld, EmaWorldRegistry } from "./interfaces.js";
 
 export const USE_EMA_WORLD_ROUTE_PREFIX = "/api/plugins/@penguinharness/use-ema";
 
@@ -35,10 +41,6 @@ export function getDefaultWorldDataDir(configPath?: string): string {
 
 export function getDefaultWebWorldDbPath(configPath?: string): string {
   return loadEmaGlobalConfig(configPath).world.web.dbPath;
-}
-
-export function getDefaultQQWorldDbPath(configPath?: string): string {
-  return loadEmaGlobalConfig(configPath).world.qq.dbPath;
 }
 
 export function getDefaultBilibiliWorldDbPath(configPath?: string): string {
@@ -55,20 +57,21 @@ export function getDefaultWorldServerUrl(configPath?: string): string {
 
 export interface SharedWorldHubOptions {
   configPath?: string;
+  /** Optional horizontally contributed worlds (from `UseEmaPlugin.worlds`) mounted into this hub. */
+  extraWorlds?: ReadonlyArray<{ worldId: string; world: EmaWorld }>;
 }
 
 export interface SharedWorldHub {
   configPath: string;
   worldDataDir: string;
   webDbPath: string;
-  qqDbPath: string;
   bilibiliDbPath: string;
   channelDbPath: string;
   router: SimpleEmaRouter;
+  registry: EmaWorldRegistry;
   channelWorld: PenguinChannelWorld;
   bilibiliWorld: BilibiliWorld;
   webWorld: WebWorld;
-  qqWorld: QQWorld;
   httpServer: http.Server | null;
   port: number;
   host: string;
@@ -139,14 +142,40 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
 
   fs.mkdirSync(world.dataDir, { recursive: true });
 
+  const RESERVED_WORLD_IDS = new Set(["web", "bilibili", "channel", "routes"]);
+  const seenExtraIds = new Set<string>();
+  for (const extra of options.extraWorlds ?? []) {
+    if (RESERVED_WORLD_IDS.has(extra.worldId)) {
+      throw new Error(
+        `[EMA World Panic] Contributed worldId '${extra.worldId}' collides with a reserved built-in world ID.`,
+      );
+    }
+    if (seenExtraIds.has(extra.worldId)) {
+      throw new Error(
+        `[EMA World Panic] Duplicate contributed worldId '${extra.worldId}'.`,
+      );
+    }
+    seenExtraIds.add(extra.worldId);
+  }
+
   const router = new SimpleEmaRouter();
   const worldsMap = new Map<string, unknown>();
   const registry: EmaWorldRegistry = {
     register: (name, w) => {
+      const existing = worldsMap.get(name);
+      if (existing !== undefined) {
+        if (existing === w) {
+          // Idempotent self-registration by an already-registered world instance.
+          return { dispose: () => {} };
+        }
+        throw new Error(`[EMA World Panic] World '${name}' is already registered.`);
+      }
       worldsMap.set(name, w);
       return {
         dispose: () => {
-          worldsMap.delete(name);
+          if (worldsMap.get(name) === w) {
+            worldsMap.delete(name);
+          }
         },
       };
     },
@@ -180,24 +209,30 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
     heartbeatIntervalMs: 0,
   });
 
-  const qqWorld = new QQWorld({
-    selfId: world.qq.selfId,
-    gatewayUrl: world.qq.gatewayUrl,
-    gatewayToken: world.qq.gatewayToken,
-    allowedUsers: world.qq.allowedUsers,
-    allowedGroups: world.qq.allowedGroups,
-    groups: world.qq.groups,
-    privateUsers: world.qq.privateUsers,
-    passive: true,
-    dbPath: world.qq.dbPath,
-  });
+  const disposeHandlesReverse = (list: Disposable[]) => {
+    for (let i = list.length - 1; i >= 0; i--) {
+      try {
+        list[i].dispose();
+      } catch {
+        // Continue unwinding remaining handles so one failure never strands others.
+      }
+    }
+  };
 
-  const handles: Disposable[] = [
-    channelWorld.start(ctx),
-    bilibiliWorld.start(ctx),
-    webWorld.start(ctx),
-    qqWorld.start(ctx),
-  ];
+  const handles: Disposable[] = [];
+  try {
+    handles.push(channelWorld.start(ctx));
+    handles.push(bilibiliWorld.start(ctx));
+    handles.push(webWorld.start(ctx));
+
+    for (const extra of options.extraWorlds ?? []) {
+      handles.push(registry.register(extra.worldId, extra.world));
+      handles.push(extra.world.start(ctx));
+    }
+  } catch (err) {
+    disposeHandlesReverse(handles);
+    throw err;
+  }
 
   const listFormattedRoutes = () => {
     return router
@@ -209,9 +244,9 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
           if (r.prefix.startsWith("/world/channel")) worldName = "PenguinChannelWorld";
           else if (r.prefix.startsWith("/world/bilibili")) worldName = "BilibiliWorld";
           else if (r.prefix.startsWith("/world/web")) worldName = "WebWorld";
-          else if (r.prefix.startsWith("/world/qq")) worldName = "QQWorld";
           else {
-            throw new Error(`[EMA World Panic] Unknown world route prefix: ${r.prefix}`);
+            const seg = r.prefix.replace(/^\/world\//, "").split("/")[0] || "world";
+            worldName = `${seg}World`;
           }
         }
         return {
@@ -237,14 +272,13 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
     configPath: cfg.configPath,
     worldDataDir: world.dataDir,
     webDbPath: world.web.dbPath,
-    qqDbPath: world.qq.dbPath,
     bilibiliDbPath: world.bilibili.dbPath,
     channelDbPath: world.channel.dbPath,
     router,
+    registry,
     channelWorld,
     bilibiliWorld,
     webWorld,
-    qqWorld,
     httpServer: null,
     port: world.port,
     host: world.host,
@@ -261,9 +295,7 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
         this.httpServer.close();
         this.httpServer = null;
       }
-      for (const h of handles) {
-        h.dispose();
-      }
+      disposeHandlesReverse(handles);
     },
   };
 
@@ -292,22 +324,56 @@ export function getOrCreateSharedWorldHub(options: SharedWorldHubOptions = {}): 
 export function resolveEffectiveWorldConfigPath(options: {
   configPath?: string;
   dataRoot?: string;
+  projectId?: string;
 } = {}): string | undefined {
   if (options.configPath) {
     return path.resolve(options.configPath);
   }
   const explicitRoot = options.dataRoot || process.env.PENGUIN_HOME;
   if (explicitRoot) {
-    return path.join(path.resolve(explicitRoot), "ema", "config.toml");
+    return path.join(resolveEmaPluginDataDir(explicitRoot, options.projectId), "config.toml");
   }
   return undefined;
 }
 
 function normalizeLoopbackHost(rawHost: string | undefined): string {
   const host = (rawHost || "").trim().toLowerCase();
+  // Penguin Server binds its API on `localhost` and rejects `127.0.0.1` as the preview host (HTTP 401).
+  // When server.lock omits `host`, default to `localhost`.
+  if (!host) return "localhost";
   if (host === "localhost" || host === "127.0.0.1") return host;
   if (host === "::1" || host === "[::1]") return "[::1]";
   return "127.0.0.1";
+}
+
+function inferPenguinDataRootFromConfigPath(configPath: string): string | null {
+  const resolved = path.resolve(configPath);
+  if (path.basename(resolved) !== "config.toml") {
+    return null;
+  }
+  // Canonical Penguin PRFC-0032/0034/0036 system-app path:
+  // <dataRoot>/projects/<projectId>/agents/system_agent/app/data/ema/config.toml
+  const emaDir = path.dirname(resolved);
+  const dataDir = path.dirname(emaDir);
+  const appDir = path.dirname(dataDir);
+  const agentDir = path.dirname(appDir);
+  const agentsDir = path.dirname(agentDir);
+  const projectDir = path.dirname(agentsDir);
+  const projectsDir = path.dirname(projectDir);
+  const rootDir = path.dirname(projectsDir);
+  if (
+    path.basename(emaDir) === EMA_APP_ID &&
+    path.basename(dataDir) === "data" &&
+    path.basename(appDir) === "app" &&
+    path.basename(agentDir) === PENGUIN_SYSTEM_AGENT_ID &&
+    path.basename(agentsDir) === "agents" &&
+    path.basename(projectDir).length > 0 &&
+    path.basename(projectsDir) === "projects" &&
+    rootDir !== projectsDir
+  ) {
+    return rootDir;
+  }
+  return null;
 }
 
 function inferPenguinDataRoot(options: DiscoverHostedWorldHubOptions): string | null {
@@ -315,12 +381,9 @@ function inferPenguinDataRoot(options: DiscoverHostedWorldHubOptions): string | 
     return path.resolve(options.dataRoot);
   }
   if (options.configPath) {
-    const resolved = path.resolve(options.configPath);
-    const parentDir = path.dirname(resolved);
-    // Only associate an explicit --config with a Penguin dataRoot when it is the canonical <dataRoot>/ema/config.toml.
-    return path.basename(resolved) === "config.toml" && path.basename(parentDir) === "ema"
-      ? path.dirname(parentDir)
-      : null;
+    // Only associate an explicit --config with a Penguin dataRoot when it matches
+    // the canonical PRFC-0032/0034/0036 system-app path under <dataRoot>.
+    return inferPenguinDataRootFromConfigPath(options.configPath);
   }
   if (process.env.PENGUIN_HOME) {
     return path.resolve(process.env.PENGUIN_HOME);

@@ -3,7 +3,7 @@ set -euo pipefail
 
 REAL_BWRAP="${REAL_BWRAP:-/home/rei/.penguin/data/plugins/node_modules/@penguinharness/sandbox-bwrap/vendor/linux-x64/bin/bwrap}"
 HOME_DIR="${HOME_DIR:-${HOME:-/home/rei}}"
-GLOBAL_CONFIG="${GLOBAL_CONFIG:-$HOME_DIR/.penguin/data/ema/config.toml}"
+GLOBAL_CONFIG="${GLOBAL_CONFIG:-$HOME_DIR/.penguin/data/projects/default_project/agents/system_agent/app/data/ema/config.toml}"
 SANDBOX_PROFILE="${SANDBOX_PROFILE:-$HOME_DIR/.penguin/data/shell-startup/sandbox-profile}"
 
 has_arg_seq() {

@@ -2,22 +2,46 @@
  * @prism-shadow/ema - Global & Agent-Specific TOML Configuration Loader
  *
  * Principles:
- * 1. Configuration is driven by global `config.toml` (`~/.penguin/data/ema/config.toml`)
+ * 1. Configuration is driven by global `config.toml` under Penguin's PRFC-0032/0034/0036
+ *    system-app data folder (`~/.penguin/data/projects/default_project/agents/system_agent/app/data/ema/config.toml`)
  *    and agent-specific `config.toml` (`<app_data_dir>/agents/<agentId>/agent_state/config.toml`).
  *    No environment variable (`process.env`) lookups.
  * 2. Fail fast (panic) on missing or malformed configuration instead of silent fallbacks.
  */
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
+export const DEFAULT_PENGUIN_PROJECT_ID = "default_project";
+export const PENGUIN_SYSTEM_AGENT_ID = "system_agent";
+export const EMA_APP_ID = "ema";
+
+/**
+ * Resolves the Penguin PRFC-0032 / PRFC-0034 / PRFC-0036 compliant plugin data folder
+ * for EMA inside a Penguin data root:
+ * `<dataRoot>/projects/<projectId>/agents/system_agent/app/data/ema`
+ */
+export function resolveEmaPluginDataDir(
+  dataRoot: string = path.join(os.homedir(), ".penguin", "data"),
+  projectId: string = DEFAULT_PENGUIN_PROJECT_ID,
+): string {
+  return path.join(
+    path.resolve(dataRoot),
+    "projects",
+    projectId,
+    "agents",
+    PENGUIN_SYSTEM_AGENT_ID,
+    "app",
+    "data",
+    EMA_APP_ID,
+  );
+}
+
 export const DEFAULT_GLOBAL_CONFIG_PATH = path.join(
-  os.homedir(),
-  ".penguin",
-  "data",
-  "ema",
+  resolveEmaPluginDataDir(),
   "config.toml",
 );
 
@@ -27,15 +51,132 @@ export interface EmaWorldWebConfig {
   channelId?: string;
 }
 
-export interface EmaWorldQQConfig {
+export interface EmaWorldQQBotConfig {
   dbPath: string;
-  selfId: string;
-  gatewayUrl: string;
-  gatewayToken?: string;
-  allowedUsers?: string[];
-  allowedGroups?: string[];
-  groups: string[];
-  privateUsers: string[];
+  appId: string;
+  appSecret?: string;
+  appSecretFile?: string;
+  transport: "websocket" | "webhook" | "passive";
+  sandbox: boolean;
+  defaultPersona?: string;
+  personaByOpenId?: Record<string, string>;
+  aliases?: Record<string, string>;
+  proactiveDailyLimit?: number;
+  /** Optional Bearer / X-Signature / access_token protecting observer push & WS endpoints. */
+  observerToken?: string;
+  /** Optional Forward OneBot 11 Universal WebSocket URL (e.g. `ws://127.0.0.1:13001/`). */
+  observerWsUrl?: string;
+  /** Optional QQ group IDs observed by SnowLuma/OneBot for active `get_group_msg_history` WS lookup. */
+  observerGroups?: string[];
+}
+
+export function resolveQQBotAppSecret(cfg: Pick<EmaWorldQQBotConfig, "appSecret" | "appSecretFile">): string {
+  if (cfg.appSecretFile) {
+    const resolved = path.resolve(cfg.appSecretFile);
+    if (!fs.existsSync(resolved)) {
+      throw new Error(`[EMA Config Panic] qqbot.app_secret_file not found: ${resolved}`);
+    }
+    return fs.readFileSync(resolved, "utf8").trim();
+  }
+  return (cfg.appSecret || "").trim();
+}
+
+function resolveConfigRelativePath(rawPath: string, configPath: string): string {
+  const trimmed = rawPath.trim();
+  if (trimmed === ":memory:" || path.isAbsolute(trimmed)) return trimmed;
+  return path.resolve(path.dirname(path.resolve(configPath)), trimmed);
+}
+
+/**
+ * Atomically patches `[world]` in `config.toml` via same-directory temp file + rename.
+ * Always writes atomically (preventing truncated config files on crash/error) and applies
+ * `0600` permissions before rename whenever `chmod0600` is true.
+ */
+export function updateEmaWorldConfig(
+  configPath: string,
+  updater: (world: Record<string, unknown>) => void,
+  options: { chmod0600?: boolean } = {},
+): Record<string, unknown> {
+  const initialPath = path.resolve(configPath);
+  // Follow existing symlinks so atomic rename updates the target file instead of replacing the link.
+  const resolvedPath = fs.existsSync(initialPath) ? fs.realpathSync(initialPath) : initialPath;
+  const rawToml = parseToml(fs.readFileSync(resolvedPath, "utf8")) as Record<string, any>;
+  if (!rawToml.world || typeof rawToml.world !== "object") {
+    rawToml.world = {};
+  }
+  updater(rawToml.world as Record<string, unknown>);
+  const serialized = stringifyToml(rawToml);
+
+  const dir = path.dirname(resolvedPath);
+  const tmpPath = path.join(
+    dir,
+    `.config.toml.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`,
+  );
+  let targetMode = 0o644;
+  if (options.chmod0600) {
+    targetMode = 0o600;
+  } else if (process.platform !== "win32") {
+    try {
+      targetMode = fs.statSync(resolvedPath).mode & 0o777;
+    } catch {
+      targetMode = 0o644;
+    }
+  }
+  try {
+    const fd = fs.openSync(
+      tmpPath,
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL,
+      targetMode,
+    );
+    try {
+      fs.writeFileSync(fd, serialized, "utf8");
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (process.platform !== "win32") {
+      try {
+        fs.chmodSync(tmpPath, targetMode);
+      } catch {
+        // Ignore chmod failure on restricted filesystems
+      }
+    }
+    fs.renameSync(tmpPath, resolvedPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // Ignore cleanup failure
+    }
+    throw err;
+  }
+  return rawToml.world as Record<string, unknown>;
+}
+
+/**
+ * Safely patches a single `[world.<worldKey>]` table in `config.toml` and persists it atomically.
+ * Used by horizontal world plugins (e.g. `ema qqbot setup`) so they do not need
+ * their own TOML parser dependency.
+ */
+export function updateEmaWorldSection(
+  configPath: string,
+  worldKey: string,
+  updater: (prev: Record<string, unknown>) => Record<string, unknown>,
+  options: { chmod0600?: boolean } = {},
+): Record<string, unknown> {
+  let result: Record<string, unknown> = {};
+  updateEmaWorldConfig(
+    configPath,
+    (world) => {
+      const prev =
+        world[worldKey] && typeof world[worldKey] === "object"
+          ? ({ ...(world[worldKey] as Record<string, unknown>) } as Record<string, unknown>)
+          : {};
+      result = updater(prev);
+      world[worldKey] = result;
+    },
+    options,
+  );
+  return result;
 }
 
 export interface EmaWorldBilibiliConfig {
@@ -67,9 +208,13 @@ export interface EmaGlobalConfig {
     url: string;
     dataDir: string;
     web: EmaWorldWebConfig;
-    qq: EmaWorldQQConfig;
+    qqbot?: EmaWorldQQBotConfig;
     bilibili: EmaWorldBilibiliConfig;
     channel: EmaWorldChannelConfig;
+    /** Resolved `db_path` overrides for any horizontally contributed `[world.<id>]` tables. */
+    customDbPaths?: Record<string, string>;
+    /** Explicit per-world companion bindings (`[world.bindings]`, e.g. `qqbot = "sakana-kawaii"`). */
+    bindings?: Record<string, string>;
   };
   sandbox?: EmaGlobalSandboxConfig;
 }
@@ -119,14 +264,89 @@ function requireStringArray(val: unknown, fieldName: string, sourcePath: string)
   return val.map((item) => item.trim());
 }
 
+function parseStringRecord(val: unknown): Record<string, string> | undefined {
+  if (!val || typeof val !== "object" || Array.isArray(val)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+    if (typeof v === "string" && v.trim()) {
+      out[k] = v.trim();
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function parseQQBotConfig(
+  raw: unknown,
+  worldsDir: string,
+  sourcePath: string,
+): EmaWorldQQBotConfig | undefined {
+  if (!raw || typeof raw !== "object") {
+    return undefined;
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawTransport = typeof obj.transport === "string" ? obj.transport.trim() : "websocket";
+  if (rawTransport !== "websocket" && rawTransport !== "webhook" && rawTransport !== "passive") {
+    throw new Error(
+      `[EMA Config Panic] Invalid world.qqbot.transport '${rawTransport}' in ${sourcePath} (expected websocket | webhook | passive)`,
+    );
+  }
+  const dbPath =
+    typeof obj.db_path === "string" && obj.db_path.trim()
+      ? resolveConfigRelativePath(obj.db_path, sourcePath)
+      : path.join(worldsDir, "qqbot-world.sqlite");
+  return {
+    dbPath,
+    appId: typeof obj.app_id === "string" ? obj.app_id.trim() : "",
+    appSecret: typeof obj.app_secret === "string" && obj.app_secret.trim() ? obj.app_secret.trim() : undefined,
+    appSecretFile:
+      typeof obj.app_secret_file === "string" && obj.app_secret_file.trim()
+        ? resolveConfigRelativePath(obj.app_secret_file, sourcePath)
+        : undefined,
+    transport: rawTransport,
+    sandbox: Boolean(obj.sandbox),
+    defaultPersona:
+      typeof obj.default_persona === "string" && obj.default_persona.trim()
+        ? obj.default_persona.trim()
+        : undefined,
+    personaByOpenId: parseStringRecord(obj.persona_by_openid),
+    aliases: parseStringRecord(obj.aliases),
+    proactiveDailyLimit:
+      typeof obj.proactive_daily_limit === "number" &&
+      Number.isInteger(obj.proactive_daily_limit) &&
+      obj.proactive_daily_limit >= 0
+        ? obj.proactive_daily_limit
+        : undefined,
+    observerToken:
+      typeof obj.observer_token === "string" && obj.observer_token.trim()
+        ? obj.observer_token.trim()
+        : undefined,
+    observerWsUrl:
+      typeof obj.observer_ws_url === "string" && obj.observer_ws_url.trim()
+        ? obj.observer_ws_url.trim()
+        : undefined,
+    observerGroups: Array.isArray(obj.observer_groups)
+      ? obj.observer_groups
+          .map((g) => String(g ?? "").trim())
+          .filter(Boolean)
+      : undefined,
+  };
+}
+
 export interface EnsureEmaGlobalConfigOptions {
   /** Penguin server data root (e.g. `~/.penguin/data` or injected `Paths.root`). */
   dataRoot?: string;
-  /** Explicit path to global `config.toml` (defaults to `<dataRoot>/ema/config.toml`). */
+  /** Penguin project id owning this EMA app instance (defaults to `default_project`). */
+  projectId?: string;
+  /**
+   * Explicit EMA plugin data directory (e.g. from Penguin `AppData.dataPaths(projectId, "ema").dataDir`).
+   * Defaults to `<dataRoot>/projects/<projectId>/agents/system_agent/app/data/ema`.
+   */
+  emaDataDir?: string;
+  /** Explicit path to global `config.toml` (defaults to `<emaDataDir>/config.toml`). */
   configPath?: string;
-  /** Explicit Penguin project app data dir (defaults to `<dataRoot>/projects/default_project`). */
+  /** Explicit Penguin project app data dir (defaults to `<dataRoot>/projects/<projectId>`). */
   appDataDir?: string;
-  /** Explicit personas directory (defaults to `<dataRoot>/ema/personas`). */
+  /** Explicit personas directory (defaults to `<emaDataDir>/personas`). */
   personasDir?: string;
   /** Shared world server port (defaults to 17480). */
   worldPort?: number;
@@ -146,14 +366,17 @@ export function ensureEmaGlobalConfig(
   const dataRoot = path.resolve(
     options.dataRoot ?? path.join(os.homedir(), ".penguin", "data"),
   );
-  const emaRoot = path.join(dataRoot, "ema");
+  const projectId = options.projectId?.trim() || DEFAULT_PENGUIN_PROJECT_ID;
+  const emaRoot = path.resolve(
+    options.emaDataDir ?? resolveEmaPluginDataDir(dataRoot, projectId),
+  );
   const configPath = path.resolve(
     options.configPath ?? path.join(emaRoot, "config.toml"),
   );
 
   if (!fs.existsSync(configPath)) {
     const appDataDir = path.resolve(
-      options.appDataDir ?? path.join(dataRoot, "projects", "default_project"),
+      options.appDataDir ?? path.join(dataRoot, "projects", projectId),
     );
     const personasDir = path.resolve(
       options.personasDir ?? path.join(emaRoot, "personas"),
@@ -161,9 +384,9 @@ export function ensureEmaGlobalConfig(
     const worldsDir = path.join(emaRoot, "worlds");
     const port = options.worldPort ?? 17480;
 
-    fs.mkdirSync(path.dirname(configPath), { recursive: true });
-    fs.mkdirSync(personasDir, { recursive: true });
-    fs.mkdirSync(worldsDir, { recursive: true });
+    fs.mkdirSync(path.dirname(configPath), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(personasDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(worldsDir, { recursive: true, mode: 0o700 });
 
     const initialDoc = {
       app_data_dir: appDataDir,
@@ -178,12 +401,11 @@ export function ensureEmaGlobalConfig(
           db_path: path.join(worldsDir, "web-world.sqlite"),
           initial_sessions: ["default"],
         },
-        qq: {
-          db_path: path.join(worldsDir, "qq-world.sqlite"),
-          self_id: "unconfigured",
-          gateway_url: "http://127.0.0.1:6099",
-          groups: [],
-          private_users: [],
+        qqbot: {
+          db_path: path.join(worldsDir, "qqbot-world.sqlite"),
+          app_id: "",
+          transport: "websocket",
+          sandbox: false,
         },
         bilibili: {
           db_path: path.join(worldsDir, "bilibili-world.sqlite"),
@@ -237,14 +459,27 @@ export function loadEmaGlobalConfig(
   if (!world.web || typeof world.web !== "object") {
     throw new Error(`[EMA Config Panic] Missing [world.web] section in ${resolvedPath}`);
   }
-  if (!world.qq || typeof world.qq !== "object") {
-    throw new Error(`[EMA Config Panic] Missing [world.qq] section in ${resolvedPath}`);
-  }
   if (!world.bilibili || typeof world.bilibili !== "object") {
     throw new Error(`[EMA Config Panic] Missing [world.bilibili] section in ${resolvedPath}`);
   }
   if (!world.channel || typeof world.channel !== "object") {
     throw new Error(`[EMA Config Panic] Missing [world.channel] section in ${resolvedPath}`);
+  }
+
+  const customDbPaths: Record<string, string> = Object.create(null);
+  for (const [key, section] of Object.entries(world)) {
+    if (
+      section &&
+      typeof section === "object" &&
+      !Array.isArray(section) &&
+      typeof (section as Record<string, unknown>).db_path === "string" &&
+      ((section as Record<string, unknown>).db_path as string).trim()
+    ) {
+      customDbPaths[key] = resolveConfigRelativePath(
+        (section as Record<string, unknown>).db_path as string,
+        resolvedPath,
+      );
+    }
   }
 
   return {
@@ -257,40 +492,20 @@ export function loadEmaGlobalConfig(
       url,
       dataDir,
       web: {
-        dbPath: requireNonEmptyString(world.web.db_path, "world.web.db_path", resolvedPath),
+        dbPath: resolveConfigRelativePath(
+          requireNonEmptyString(world.web.db_path, "world.web.db_path", resolvedPath),
+          resolvedPath,
+        ),
         initialSessions: requireStringArray(
           world.web.initial_sessions,
           "world.web.initial_sessions",
           resolvedPath,
         ),
       },
-      qq: {
-        dbPath: requireNonEmptyString(world.qq.db_path, "world.qq.db_path", resolvedPath),
-        selfId: requireNonEmptyString(world.qq.self_id, "world.qq.self_id", resolvedPath),
-        gatewayUrl: requireNonEmptyString(
-          world.qq.gateway_url,
-          "world.qq.gateway_url",
-          resolvedPath,
-        ),
-        gatewayToken:
-          typeof world.qq.gateway_token === "string" ? world.qq.gateway_token.trim() : undefined,
-        allowedUsers: Array.isArray(world.qq.allowed_users)
-          ? requireStringArray(world.qq.allowed_users, "world.qq.allowed_users", resolvedPath)
-          : undefined,
-        allowedGroups: Array.isArray(world.qq.allowed_groups)
-          ? requireStringArray(world.qq.allowed_groups, "world.qq.allowed_groups", resolvedPath)
-          : undefined,
-        groups: requireStringArray(world.qq.groups, "world.qq.groups", resolvedPath),
-        privateUsers: requireStringArray(
-          world.qq.private_users,
-          "world.qq.private_users",
-          resolvedPath,
-        ),
-      },
+      qqbot: parseQQBotConfig(world.qqbot, dataDir, resolvedPath),
       bilibili: {
-        dbPath: requireNonEmptyString(
-          world.bilibili.db_path,
-          "world.bilibili.db_path",
+        dbPath: resolveConfigRelativePath(
+          requireNonEmptyString(world.bilibili.db_path, "world.bilibili.db_path", resolvedPath),
           resolvedPath,
         ),
         rooms: requireStringArray(world.bilibili.rooms, "world.bilibili.rooms", resolvedPath),
@@ -306,13 +521,18 @@ export function loadEmaGlobalConfig(
         ),
       },
       channel: {
-        dbPath: requireNonEmptyString(world.channel.db_path, "world.channel.db_path", resolvedPath),
+        dbPath: resolveConfigRelativePath(
+          requireNonEmptyString(world.channel.db_path, "world.channel.db_path", resolvedPath),
+          resolvedPath,
+        ),
         channels: requireStringArray(
           world.channel.channels,
           "world.channel.channels",
           resolvedPath,
         ),
       },
+      customDbPaths,
+      ...(parseStringRecord(world.bindings) ? { bindings: parseStringRecord(world.bindings) } : {}),
     },
     ...(parsed.sandbox && typeof parsed.sandbox === "object"
       ? {

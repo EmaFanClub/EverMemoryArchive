@@ -23,6 +23,11 @@ export interface LlmCallOptions {
   thinkingLevel?: "low" | "medium" | "high" | "xhigh" | "max";
   workspace?: string;
   timeoutMs?: number;
+  /**
+   * Optional multimodal image URLs (`data:image/...;base64,...` or `http(s)://...`)
+   * passed alongside the text prompt via Penguin's native `image_url` input parts.
+   */
+  images?: ReadonlyArray<string>;
 }
 
 export interface LlmCallResponse {
@@ -140,6 +145,22 @@ async function* parseSseStream(
       // ignore
     }
   }
+}
+
+export interface PersistentSessionOptions extends LlmCallOptions {
+  /** Reuse an existing Penguin session ID if available; creates a new one if omitted or 404. */
+  sessionId?: string;
+  /** Approval mode for the persistent companion session (default: "allow-all"). */
+  approvalMode?: "allow-all" | "deny-all" | "read-only" | "always-ask";
+  /** Optional title shown when creating a new persistent session. */
+  title?: string;
+}
+
+export interface PersistentSessionResponse extends LlmCallResponse {
+  /** Number of tool_call events executed during this turn. */
+  toolCallsCount: number;
+  /** True if a brand-new Penguin session had to be created. */
+  createdNewSession: boolean;
 }
 
 export class PenguinServerLLMClient {
@@ -406,11 +427,22 @@ export class PenguinServerLLMClient {
         }
       }
 
+      const taskInput: Array<
+        { type: "text"; text: string } | { type: "image_url"; imageUrl: string }
+      > = [{ type: "text", text: prompt }];
+      if (options.images && options.images.length > 0) {
+        for (const imageUrl of options.images) {
+          if (typeof imageUrl === "string" && imageUrl.trim()) {
+            taskInput.push({ type: "image_url", imageUrl: imageUrl.trim() });
+          }
+        }
+      }
+
       await this.requestJson(
         "POST",
         `/api/sessions/${encodeURIComponent(sessionId)}/tasks`,
         {
-          input: [{ type: "text", text: prompt }],
+          input: taskInput,
         },
       );
 
@@ -502,6 +534,275 @@ export class PenguinServerLLMClient {
       },
     };
   }
+
+  /**
+   * Sends a turn into a persistent Penguin Agent Session (reusing `options.sessionId` across turns,
+   * creating a new one if missing or 404, and NEVER deleting it on completion).
+   *
+   * Enables real Agent tool execution (such as `ema world post` CLI and background timers)
+   * with KV cache continuity and Penguin native Traces.
+   */
+  async runInPersistentSession(
+    prompt: string,
+    options: PersistentSessionOptions = {},
+  ): Promise<PersistentSessionResponse> {
+    const startedAt = Date.now();
+    const projectId = options.projectId || this.defaultProjectId;
+    const agentId = options.agentId || "ema_minimal";
+    const workspace = options.workspace || this.defaultWorkspace;
+    const timeoutMs = options.timeoutMs ?? 180_000;
+    const approvalMode = options.approvalMode ?? "allow-all";
+
+    let sessionId = options.sessionId?.trim() || "";
+    let createdNewSession = false;
+
+    if (sessionId) {
+      try {
+        await this.requestJson("GET", `/api/sessions/${encodeURIComponent(sessionId)}`);
+      } catch {
+        sessionId = "";
+      }
+    }
+
+    if (!sessionId) {
+      const createBody: Record<string, unknown> = {
+        workspace,
+        approvalMode,
+        source: "cli",
+        client: "cli",
+      };
+      if (options.title) {
+        createBody.title = options.title;
+      }
+      if (options.provider && options.modelId) {
+        createBody.provider = options.provider;
+        createBody.modelId = options.modelId;
+      }
+      const created = await this.requestJson<{ session: { sessionId: string } }>(
+        "POST",
+        `/api/projects/${encodeURIComponent(projectId)}/agents/${encodeURIComponent(agentId)}/sessions`,
+        createBody,
+      );
+      sessionId = created.session.sessionId;
+      createdNewSession = true;
+    }
+
+    const abortController = new AbortController();
+    const timer = setTimeout(() => abortController.abort(), timeoutMs);
+
+    const texts: string[] = [];
+    const thinkings: string[] = [];
+    let toolCallsCount = 0;
+    let promptTokens = 0;
+    let cachedTokens = 0;
+    let thoughtsTokens = 0;
+    let responseTokens = 0;
+    let totalTokens = 0;
+    let costUsd = 0;
+
+    try {
+      if (createdNewSession && options.thinkingLevel) {
+        await this.requestJson(
+          "PATCH",
+          `/api/sessions/${encodeURIComponent(sessionId)}`,
+          { thinkingLevel: options.thinkingLevel },
+        ).catch(() => {});
+      }
+
+      const sseRes = await fetch(
+        `${this.baseUrl}/api/sessions/${encodeURIComponent(sessionId)}/stream`,
+        {
+          headers: this.headers({ accept: "text/event-stream" }),
+          signal: abortController.signal,
+        },
+      );
+      if (!sseRes.ok || !sseRes.body) {
+        throw new Error(`Failed to open SSE stream for ${sessionId}: HTTP ${sseRes.status}`);
+      }
+
+      const iterator = parseSseStream(sseRes.body, abortController.signal);
+
+      for (;;) {
+        const { done, value } = await iterator.next();
+        if (done || !value) throw new Error("SSE stream closed before ready");
+        if (value.event === "server_event") {
+          const ev = JSON.parse(value.data);
+          if (ev.type === "task_state") break;
+        }
+      }
+
+      const taskInput: Array<
+        { type: "text"; text: string } | { type: "image_url"; imageUrl: string }
+      > = [{ type: "text", text: prompt }];
+      if (options.images && options.images.length > 0) {
+        for (const imageUrl of options.images) {
+          if (typeof imageUrl === "string" && imageUrl.trim()) {
+            taskInput.push({ type: "image_url", imageUrl: imageUrl.trim() });
+          }
+        }
+      }
+
+      await this.requestJson(
+        "POST",
+        `/api/sessions/${encodeURIComponent(sessionId)}/tasks`,
+        {
+          input: taskInput,
+        },
+      );
+
+      let sawRunningAfterSubmit = false;
+      for (;;) {
+        const { done, value: frame } = await iterator.next();
+        if (done || !frame) break;
+
+        if (frame.event === "server_event") {
+          const ev = JSON.parse(frame.data);
+          if (ev.type === "task_state") {
+            if (ev.state === "running") {
+              sawRunningAfterSubmit = true;
+            } else if (ev.state === "idle" && (sawRunningAfterSubmit || texts.length > 0 || toolCallsCount > 0)) {
+              break;
+            }
+          }
+          if (ev.type === "approval_request" && ev.toolCall?.payload?.tool_call_id) {
+            const decision = approvalMode === "allow-all" ? "allow" : "deny";
+            await this.requestJson(
+              "POST",
+              `/api/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(ev.toolCall.payload.tool_call_id)}`,
+              { decision },
+            ).catch(() => {});
+          }
+          continue;
+        }
+
+        if (frame.event !== undefined) continue;
+
+        try {
+          const msg = JSON.parse(frame.data);
+          const p = msg?.payload;
+          if (!p) continue;
+
+          if ((msg.origin?.length ?? 0) === 0) {
+            if (p.type === "text" && p.role !== "user" && typeof p.text === "string") {
+              texts.push(p.text);
+            } else if (p.type === "thinking" && typeof p.thinking === "string") {
+              thinkings.push(p.thinking);
+            } else if (p.type === "tool_call") {
+              toolCallsCount += 1;
+            } else if (p.type === "token_usage") {
+              const req = p.request || p.last_request || p.usage || p;
+              promptTokens += Number(
+                req.cache_write ?? req.prompt_tokens ?? req.input_tokens ?? req.input ?? 0,
+              );
+              cachedTokens += Number(
+                req.cache_read ?? req.cached_tokens ?? req.cache_read_tokens ?? req.cached ?? 0,
+              );
+              thoughtsTokens += Number(
+                req.thoughts_tokens ?? req.reasoning_tokens ?? req.thinking ?? 0,
+              );
+              responseTokens += Number(
+                req.output ?? req.response_tokens ?? req.output_tokens ?? 0,
+              );
+              totalTokens += Number(req.total ?? req.total_tokens ?? 0);
+            } else if (p.type === "request_end" && p.status && p.status === "fatal") {
+              throw new Error(
+                `Model request failed (${p.status}): ${p.error_message || p.error_code || "unknown error"}`,
+              );
+            }
+          }
+        } catch (err) {
+          if (err instanceof Error && err.message.startsWith("Model request failed")) {
+            throw err;
+          }
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+      abortController.abort();
+    }
+
+    const latencyMs = Date.now() - startedAt;
+    if (totalTokens === 0 && (promptTokens > 0 || cachedTokens > 0 || responseTokens > 0)) {
+      totalTokens = promptTokens + cachedTokens + thoughtsTokens + responseTokens;
+    }
+    costUsd = estimateCostUsd(options.modelId, cachedTokens, promptTokens, responseTokens);
+
+    return {
+      text: texts.join("\n").trim(),
+      thinking: thinkings.join("\n").trim(),
+      sessionId,
+      toolCallsCount,
+      createdNewSession,
+      metrics: {
+        latencyMs,
+        promptTokens,
+        cachedTokens,
+        thoughtsTokens,
+        responseTokens,
+        totalTokens,
+        costUsd,
+      },
+    };
+  }
+}
+
+/**
+ * Extracts spoken outbound messages from an `exec_command` tool call invoking `ema world post`.
+ */
+function extractEmaWorldPostMessageFromToolCall(payload: any): string | null {
+  if (!payload || payload.type !== "tool_call") return null;
+  const toolName = String(payload.name || payload.tool_name || "");
+  if (toolName && toolName !== "exec_command") return null;
+  let argsObj: Record<string, unknown> | null = null;
+  if (typeof payload.arguments === "string") {
+    try {
+      argsObj = JSON.parse(payload.arguments) as Record<string, unknown>;
+    } catch {
+      argsObj = null;
+    }
+  } else if (payload.arguments && typeof payload.arguments === "object") {
+    argsObj = payload.arguments as Record<string, unknown>;
+  }
+  const cmd = String(argsObj?.command || argsObj?.cmd || "");
+  if (!cmd.includes("ema world post")) return null;
+
+  // Match --message "..." / --message '...' / -m "..." / -m '...'
+  const flagDouble = cmd.match(/(?:--message|--text|-m)\s+"((?:\\.|[^"\\])*)"/);
+  if (flagDouble) {
+    return flagDouble[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim() || null;
+  }
+  const flagSingle = cmd.match(/(?:--message|--text|-m)\s+'([^']*)'/);
+  if (flagSingle) {
+    return flagSingle[1].trim() || null;
+  }
+  // Match inline JSON body containing "message" or "content"
+  const jsonMatch = cmd.match(/\{[\s\S]*"(?:message|content)"\s*:\s*"((?:\\.|[^"\\])*)"[\s\S]*\}/);
+  if (jsonMatch) {
+    return jsonMatch[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim() || null;
+  }
+  return null;
+}
+
+/**
+ * Estimates the uncompacted active context token count in a Penguin session trace `.jsonl`
+ * since the most recent `compaction_end` event (heuristic ~3 chars/token for mixed CJK/ASCII).
+ */
+export function estimateActiveContextTokensFromTrace(traceJsonlContent: string): number {
+  const lines = traceJsonlContent
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  let lastCompactionEndIdx = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].includes('"compaction_end"')) {
+      lastCompactionEndIdx = i;
+    }
+  }
+  let chars = 0;
+  for (let i = lastCompactionEndIdx + 1; i < lines.length; i++) {
+    chars += lines[i].length;
+  }
+  return Math.ceil(chars / 3);
 }
 
 /**
@@ -509,7 +810,7 @@ export class PenguinServerLLMClient {
  * `LiveConversationTurn[]` tuples `<Input_t, latentOS_t, Action_t>`.
  *
  * Concurrency-safe for parallel Route Sessions: any trailing in-flight user turn that does not
- * yet have a committed assistant text reply is ignored until its reply lands.
+ * yet have a committed assistant text reply or `ema world post` tool call is ignored until it lands.
  */
 export function parseSessionTraceTurns(
   traceJsonlContent: string,
@@ -533,12 +834,18 @@ export function parseSessionTraceTurns(
     timestamp: string;
     rawText: string;
     toolOutputs: string[];
+    worldPostMessages: string[];
     thinkingChunks: string[];
     textChunks: string[];
   } | null = null;
 
   const flushPending = () => {
-    if (!pendingUser || pendingUser.textChunks.length === 0) return;
+    if (
+      !pendingUser ||
+      (pendingUser.textChunks.length === 0 && pendingUser.worldPostMessages.length === 0)
+    ) {
+      return;
+    }
 
     const rawUserText = pendingUser.rawText.trim();
     const rawAssistantPreview = pendingUser.textChunks.join("\n").trim();
@@ -576,7 +883,16 @@ export function parseSessionTraceTurns(
       }
       const msgMatches = [...rawUserText.matchAll(/<Message[^>]*>([\s\S]*?)<\/Message>/gi)];
       if (msgMatches.length > 0) {
-        inputText = msgMatches.map((m) => m[1].trim()).join(" / ");
+        inputText = msgMatches
+          .map((m) =>
+            m[1]
+              .replace(/<Attachment[^>]*kind=["'](image|sticker)["'][^>]*\/?>/gi, "[图片]")
+              .replace(/<Attachment[^>]*\/?>/gi, "[附件]")
+              .replace(/\s+/g, " ")
+              .trim(),
+          )
+          .filter(Boolean)
+          .join(" / ");
       } else if (rawUserText.includes("[RFC-0002 Channel Event]") && pendingUser.toolOutputs.length > 0) {
         inputText = `[频道消息事件 (${channel})]: ${pendingUser.toolOutputs.join(" ").slice(0, 360)}`;
       }
@@ -589,7 +905,21 @@ export function parseSessionTraceTurns(
     let latentOS = "";
     let actionText = rawAssistantText;
 
-    if (osTagMatch && actionTagMatch) {
+    if (pendingUser.worldPostMessages.length > 0) {
+      actionText = pendingUser.worldPostMessages.join("\n");
+      if (osTagMatch) {
+        latentOS = osTagMatch[1].trim();
+      } else if (pendingUser.thinkingChunks.length > 0) {
+        latentOS = pendingUser.thinkingChunks
+          .join(" ")
+          .replace(/\*\*[^*]+\*\*/g, "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 260);
+      } else {
+        latentOS = "（在心里掂量好语气，直接通过外部世界发了消息过去）";
+      }
+    } else if (osTagMatch && actionTagMatch) {
       latentOS = osTagMatch[1].trim();
       actionText = actionTagMatch[1].trim();
     } else {
@@ -655,9 +985,15 @@ export function parseSessionTraceTurns(
         timestamp: parsed.timestamp || new Date().toISOString(),
         rawText: p.text,
         toolOutputs: [],
+        worldPostMessages: [],
         thinkingChunks: [],
         textChunks: [],
       };
+    } else if (pendingUser && p.type === "tool_call") {
+      const posted = extractEmaWorldPostMessageFromToolCall(p);
+      if (posted) {
+        pendingUser.worldPostMessages.push(posted);
+      }
     } else if (pendingUser && p.type === "tool_call_output" && typeof p.output === "string") {
       pendingUser.toolOutputs.push(p.output.replace(/\s+/g, " ").trim());
     } else if (pendingUser && p.role === "assistant") {
