@@ -4,7 +4,11 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import { EmaMediaScratchpad } from "../src/media-scratchpad.js";
-import { SimpleEmaInputBatcher, formatBatchToXml } from "../src/input-batcher.js";
+import {
+  EmaChannelDeferManager,
+  SimpleEmaInputBatcher,
+  formatBatchToXml,
+} from "../src/input-batcher.js";
 import type { EmaInput } from "../src/interfaces.js";
 
 const tmpDirs: string[] = [];
@@ -235,6 +239,75 @@ describe("EmaMediaScratchpad & Multimodal InputBatcher", () => {
       expect(flushed[0].attachments?.[0].url).toBe("https://cdn.example.com/cat.jpg");
       expect(flushed[0].attachments?.[0].width).toBe(800);
     } finally {
+      batcher.dispose();
+    }
+  });
+
+  it("supports EmaChannelDeferManager non-blocking expiry, inbound cancellation, and pendingInbound peek", async () => {
+    const dir = mkTmpDir("ema-defer-");
+    const batcher = new SimpleEmaInputBatcher({
+      dbPath: path.join(dir, "batcher.sqlite"),
+      debounceMs: 5000,
+      maxWaitMs: 5000,
+    });
+    const expired: string[] = [];
+    const deferMgr = new EmaChannelDeferManager({
+      minSeconds: 0.05,
+      peekPending: (channelId) => batcher.peekPending({ partId: channelId }),
+      onExpire: (entry) => {
+        expired.push(`${entry.channelId}:${entry.reason ?? ""}`);
+      },
+    });
+
+    try {
+      // 1. Schedule defer on quiet channel -> fires after ~60ms
+      const res1 = deferMgr.schedule({
+        channelId: "qqbot:c2c:u1",
+        world: "qqbot",
+        seconds: 0.06,
+        reason: "等待图片说明",
+      });
+      expect(res1.scheduled).toBe(true);
+      expect(deferMgr.list()).toHaveLength(1);
+      await new Promise((r) => setTimeout(r, 120));
+      expect(expired).toEqual(["qqbot:c2c:u1:等待图片说明"]);
+      expect(deferMgr.list()).toHaveLength(0);
+
+      // 2. Schedule defer -> cancelled before expiry when new inbound arrives
+      const res2 = deferMgr.schedule({
+        channelId: "qqbot:c2c:u1",
+        world: "qqbot",
+        seconds: 0.12,
+        reason: "等待半截句",
+      });
+      expect(res2.scheduled).toBe(true);
+      expect(deferMgr.cancel("qqbot:c2c:u1")).toBe(true);
+      await new Promise((r) => setTimeout(r, 160));
+      expect(expired).toHaveLength(1);
+
+      // 3. When unread message is already queued, peekPending detects it and schedule() refuses stale defer
+      batcher.push({
+        id: "unread-1",
+        world: "qqbot",
+        partId: "qqbot:c2c:u1",
+        sender: { id: "u1", name: "User" },
+        content: "你看这个报错",
+        timestamp: Date.parse("2026-12-07T09:35:10+08:00"),
+      });
+      const pending = batcher.peekPending({ partId: "qqbot:c2c:u1" });
+      expect(pending).toHaveLength(1);
+      expect(pending[0].content).toBe("你看这个报错");
+
+      const res3 = deferMgr.schedule({
+        channelId: "qqbot:c2c:u1",
+        world: "qqbot",
+        seconds: 0.06,
+      });
+      expect(res3.scheduled).toBe(false);
+      expect(res3.cancelledByInbound).toBe(true);
+      expect(res3.pendingInbound).toHaveLength(1);
+    } finally {
+      deferMgr.dispose();
       batcher.dispose();
     }
   });

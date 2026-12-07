@@ -152,6 +152,8 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   private updateCompletedStmt!: StatementSync;
   private updatePendingStmt!: StatementSync;
   private pruneCompletedStmt!: StatementSync;
+  private peekPendingByChannelStmt!: StatementSync;
+  private peekPendingAllStmt!: StatementSync;
 
   private listeners: Set<(batch: ReadonlyArray<EmaInput>) => void | Promise<void>> = new Set();
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -242,6 +244,22 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
 
     this.pruneCompletedStmt = this.db.prepare(`
       DELETE FROM input_queue WHERE status = 'completed' AND created_at < ?
+    `);
+
+    this.peekPendingByChannelStmt = this.db.prepare(`
+      SELECT id, world, part_id, sender_id, sender_name, content, timestamp, attachments
+      FROM input_queue
+      WHERE status = 'pending' AND part_id = ?
+      ORDER BY timestamp ASC
+      LIMIT ?
+    `);
+
+    this.peekPendingAllStmt = this.db.prepare(`
+      SELECT id, world, part_id, sender_id, sender_name, content, timestamp, attachments
+      FROM input_queue
+      WHERE status = 'pending'
+      ORDER BY timestamp ASC
+      LIMIT ?
     `);
 
     // Reset dangling batched records from prior crash/shutdown
@@ -476,6 +494,70 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
     }
   }
 
+  /**
+   * Non-destructively inspects currently queued (`'pending'`) inbound messages,
+   * optionally filtered by `partId` (channelId) and/or `world`.
+   * Used by `ema world post` / `ema world defer` for factual pre-send/pre-defer inbox awareness.
+   */
+  peekPending(options?: {
+    partId?: string;
+    world?: string;
+    limit?: number;
+  }): Array<{
+    id: string;
+    world: string;
+    partId: string;
+    senderId: string;
+    senderName: string;
+    content: string;
+    timestamp: number;
+    time: string;
+    attachmentsCount: number;
+  }> {
+    const limit = Math.max(1, Math.min(options?.limit ?? 20, 100));
+    const rawRows = (
+      options?.partId
+        ? this.peekPendingByChannelStmt.all(options.partId, limit)
+        : this.peekPendingAllStmt.all(limit)
+    ) as Array<{
+      id: string;
+      world: string;
+      part_id: string;
+      sender_id: string;
+      sender_name: string;
+      content: string;
+      timestamp: number;
+      attachments: string | null;
+    }>;
+
+    const filtered = options?.world
+      ? rawRows.filter((r) => r.world === options.world)
+      : rawRows;
+
+    return filtered.map((r) => {
+      let attachmentsCount = 0;
+      if (r.attachments) {
+        try {
+          const parsed = JSON.parse(r.attachments);
+          if (Array.isArray(parsed)) attachmentsCount = parsed.length;
+        } catch {
+          // ignore
+        }
+      }
+      return {
+        id: r.id,
+        world: r.world,
+        partId: r.part_id,
+        senderId: r.sender_id,
+        senderName: r.sender_name,
+        content: r.content,
+        timestamp: r.timestamp,
+        time: formatLocalHms(r.timestamp),
+        attachmentsCount,
+      };
+    });
+  }
+
   onBatch(listener: (batch: ReadonlyArray<EmaInput>) => void | Promise<void>): Disposable {
     this.listeners.add(listener);
     return {
@@ -494,5 +576,156 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
         this.db.close();
       } catch {}
     }
+  }
+}
+
+export interface ChannelDeferEntry {
+  readonly world: string;
+  readonly channelId: string;
+  readonly seconds: number;
+  readonly reason?: string;
+  readonly personaId?: string;
+  readonly scheduledAt: number;
+  readonly firesAt: number;
+}
+
+export interface ChannelDeferScheduleResult {
+  readonly ok: true;
+  readonly scheduled: boolean;
+  readonly cancelledByInbound?: boolean;
+  readonly world: string;
+  readonly channelId: string;
+  readonly seconds: number;
+  readonly firesAt?: number;
+  readonly reason?: string;
+  readonly pendingInbound?: ReturnType<SimpleEmaInputBatcher["peekPending"]>;
+}
+
+/**
+ * Non-blocking, interruptible per-channel patience timer driven by the Agent's own prompt judgment.
+ *
+ * Unlike brittle code heuristics or blocking `sleep`, when the Agent believes the user is still
+ * typing (e.g. just sent a bare screenshot or opening emoji), it calls `ema world defer --seconds N`
+ * and ends the foreground turn immediately:
+ *  - If any real inbound message arrives on that channel within N seconds -> timer is cancelled
+ *    silently and the new message wakes the Agent normally with prior context intact.
+ *  - If the channel remains quiet for N seconds -> `onExpire` fires once so the Agent can respond
+ *    naturally or stay silent.
+ */
+export class EmaChannelDeferManager implements Disposable {
+  private readonly timers = new Map<
+    string,
+    { timer: ReturnType<typeof setTimeout>; entry: ChannelDeferEntry }
+  >();
+  private readonly minSeconds: number;
+  private readonly maxSeconds: number;
+  private readonly peekPendingFn?: (channelId: string, world?: string) => ReturnType<SimpleEmaInputBatcher["peekPending"]>;
+  private readonly onExpire: (entry: ChannelDeferEntry) => void | Promise<void>;
+
+  constructor(options: {
+    onExpire: (entry: ChannelDeferEntry) => void | Promise<void>;
+    peekPending?: (channelId: string, world?: string) => ReturnType<SimpleEmaInputBatcher["peekPending"]>;
+    minSeconds?: number;
+    maxSeconds?: number;
+  }) {
+    this.onExpire = options.onExpire;
+    this.peekPendingFn = options.peekPending;
+    this.minSeconds = options.minSeconds ?? 1;
+    this.maxSeconds = options.maxSeconds ?? 120;
+  }
+
+  private keyFor(channelId: string): string {
+    return channelId.trim();
+  }
+
+  schedule(params: {
+    channelId: string;
+    world?: string;
+    seconds?: number;
+    reason?: string;
+    personaId?: string;
+  }): ChannelDeferScheduleResult {
+    const channelId = params.channelId.trim();
+    if (!channelId) {
+      throw new Error("channelId is required for defer.");
+    }
+    const world =
+      params.world?.trim() ||
+      (channelId.includes(":") ? channelId.split(":")[0] : "world");
+    const rawSeconds = Number.isFinite(params.seconds) ? Number(params.seconds) : 6;
+    const seconds = Math.max(this.minSeconds, Math.min(this.maxSeconds, rawSeconds));
+    const reason = params.reason?.trim() || undefined;
+
+    // Cancel any previous defer on this channel first.
+    this.cancel(channelId);
+
+    // Factual check: if unread inbound messages are already queued, do not arm a stale timer.
+    const pending = this.peekPendingFn ? this.peekPendingFn(channelId) : [];
+    if (pending.length > 0) {
+      return {
+        ok: true,
+        scheduled: false,
+        cancelledByInbound: true,
+        world,
+        channelId,
+        seconds,
+        reason,
+        pendingInbound: pending,
+      };
+    }
+
+    const scheduledAt = Date.now();
+    const firesAt = scheduledAt + Math.round(seconds * 1000);
+    const entry: ChannelDeferEntry = {
+      world,
+      channelId,
+      seconds,
+      reason,
+      personaId: params.personaId?.trim() || undefined,
+      scheduledAt,
+      firesAt,
+    };
+
+    const key = this.keyFor(channelId);
+    const timer = setTimeout(() => {
+      this.timers.delete(key);
+      // Final check: if a real message arrived right before firing, stay quiet.
+      const latestPending = this.peekPendingFn ? this.peekPendingFn(channelId) : [];
+      if (latestPending.length > 0) return;
+      Promise.resolve(this.onExpire(entry)).catch((err) => {
+        console.error("[EmaChannelDeferManager] Error in onExpire callback:", err);
+      });
+    }, Math.round(seconds * 1000));
+
+    this.timers.set(key, { timer, entry });
+    return {
+      ok: true,
+      scheduled: true,
+      world,
+      channelId,
+      seconds,
+      firesAt,
+      reason,
+    };
+  }
+
+  cancel(channelId: string): boolean {
+    const key = this.keyFor(channelId);
+    const existing = this.timers.get(key);
+    if (!existing) return false;
+    clearTimeout(existing.timer);
+    this.timers.delete(key);
+    return true;
+  }
+
+  list(): ChannelDeferEntry[] {
+    return [...this.timers.values()].map((item) => item.entry);
+  }
+
+  dispose(): void {
+    for (const { timer } of this.timers.values()) {
+      clearTimeout(timer);
+    }
+    this.timers.clear();
   }
 }

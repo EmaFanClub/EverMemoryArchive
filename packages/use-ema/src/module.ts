@@ -1610,8 +1610,131 @@ export function buildWorldAgentTurnPrompt(
     ...(mediaHint ? [mediaHint] : []),
     `请作为你自己在真实聊天中自然回应：如需发消息给对方，请直接调用 exec_command 执行：`,
     `ema world post${urlFlag} /world/${worldId}/actions/message.post --channel "${channelId}" --message "你的回复"`,
-    `（注意每条 <Message time="HH:mm:ss"> 的发送时刻：若对方消息发在你刚回完的话之前且已经答完，不必重复解释；定时提醒请用 penguin schedule add 绑定当前 Session ID，严禁 sleep；耗时任务用 run_subagent(run_in_background: true) 异步委派。）`,
+    `（若你判断对方大概率还没打完字——例如刚丢了张纯图/单表情/半截句——可不发消息，改调非阻塞的 ema world defer${urlFlag} --channel "${channelId}" --seconds 6 --reason "简短原因" 后立刻结束本轮，对方一发新消息会自动取消等待；注意每条 <Message time="HH:mm:ss"> 避免重复答擦肩消息；长定时用 penguin schedule add，严禁 sleep；耗时任务用 run_subagent(run_in_background: true)。）`,
   ].join("\n");
+}
+
+/**
+ * Builds the lightweight internal wakeup prompt when an Agent's non-blocking `ema world defer`
+ * patience timer elapses with no follow-up message from the user.
+ */
+export function buildWorldDeferElapsedPrompt(
+  params: {
+    world: string;
+    channelId: string;
+    waitedSeconds: number;
+    reason?: string;
+  },
+  nowMs: number = Date.now(),
+  worldUrl?: string,
+): string {
+  const urlFlag = worldUrl?.trim() ? ` --url "${worldUrl.trim()}"` : "";
+  const reasonLine = params.reason
+    ? `  <Reason>${escapeXml(params.reason)}</Reason>\n`
+    : "";
+  return [
+    `当前本地时间: ${formatLocalTimeContext(nowMs)}`,
+    ``,
+    `<Event type="defer_elapsed">`,
+    `  <World>${escapeXml(params.world)}</World>`,
+    `  <Channel>${escapeXml(params.channelId)}</Channel>`,
+    `  <WaitedSeconds>${Math.round(params.waitedSeconds)}</WaitedSeconds>`,
+    `${reasonLine}</Event>`,
+    ``,
+    `你刚才主动等待了 ${Math.round(params.waitedSeconds)} 秒，期间对方没有继续补充新消息。`,
+    `请结合上文（以及刚才收到的图片/表情/消息），现在用 ema world post${urlFlag} /world/${params.world}/actions/message.post --channel "${params.channelId}" --message "..." 自然回应，或者如果本来就不需要插话则直接结束本轮；请勿再次连续 defer。`,
+  ].join("\n");
+}
+
+/**
+ * Dispatches a lightweight `defer_elapsed` wakeup turn into the companion's persistent
+ * Penguin Agent Session without polluting `chat-session.json` with a synthetic user message.
+ */
+export async function dispatchWorldDeferElapsedToAgentSession(
+  personaId: string,
+  event: {
+    world: string;
+    channelId: string;
+    waitedSeconds: number;
+    reason?: string;
+  },
+  personasDir = getPersonasDir(),
+  options?: {
+    provider?: string;
+    modelId?: string;
+    projectId?: string;
+    runtime?: UseEmaRuntimeOptions;
+    globalCfg?: EmaGlobalConfig;
+  },
+): Promise<{
+  personaId: string;
+  sessionId: string;
+  replyText: string;
+  toolCallsCount: number;
+  handledByAgent: true;
+}> {
+  const safeId = assertSafeId(personaId, "persona id");
+  const chat = getPersonaChatState(safeId, personasDir);
+  const persona = getPersona(safeId, personasDir, options?.globalCfg);
+  const charName =
+    persona?.parsed?.persona?.persona?.display_name ||
+    persona?.parsed?.persona?.persona?.name ||
+    safeId;
+  const projectId = options?.projectId || "default_project";
+  const { baseUrl, token } = resolvePenguinServerConnection(options?.runtime?.dataRoot);
+
+  await ensureRegisteredPenguinAgent(
+    safeId,
+    charName,
+    personasDir,
+    options?.globalCfg,
+    options?.runtime,
+    projectId,
+  );
+
+  let provider = options?.provider?.trim();
+  let modelId = options?.modelId?.trim();
+  if (!provider || !modelId) {
+    const available = await listAvailableChatModels(options?.runtime, projectId);
+    provider = provider || available.recommended?.provider || "penguin-go";
+    modelId = modelId || available.recommended?.modelId || "gemini-4-argon";
+  }
+
+  const nowMs = Date.now();
+  const explicitWorldUrl = process.env.EMA_WORLD_URL?.trim() || undefined;
+  const prompt = buildWorldDeferElapsedPrompt(event, nowMs, explicitWorldUrl);
+  const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
+  const res = await client.runInPersistentSession(prompt, {
+    sessionId: chat.worldRouteSessionId,
+    agentId: chat.agentId,
+    projectId,
+    provider,
+    modelId,
+    approvalMode: "allow-all",
+    thinkingLevel: "low",
+    title: `${charName} · ${event.world || "world"} 常驻会话`,
+  });
+
+  if (res.sessionId && res.sessionId !== chat.worldRouteSessionId) {
+    chat.worldRouteSessionId = res.sessionId;
+    chat.updatedAt = new Date(nowMs).toISOString();
+    const personaPath = path.join(personasDir, safeId);
+    if (fs.existsSync(personaPath)) {
+      fs.writeFileSync(
+        path.join(personaPath, "chat-session.json"),
+        JSON.stringify(chat, null, 2),
+        "utf-8",
+      );
+    }
+  }
+
+  return {
+    personaId: safeId,
+    sessionId: res.sessionId,
+    replyText: res.text,
+    toolCallsCount: res.toolCallsCount,
+    handledByAgent: true,
+  };
 }
 
 /**

@@ -66,6 +66,9 @@ World & Runtime Commands:
   ema world post <path> [jsonBody] [--channel <id>] [--message <text>] [--config <path>] [--url <url>]
     Dispatch an action or post an item to an EMA Router endpoint
 
+  ema world defer --channel <id> [--seconds <n>] [--reason <text>] [--cancel] [--list] [--url <url>]
+    Schedule (or cancel/list) a non-blocking, interruptible patience timer for a channel
+
   ema world serve [--config <path>]
     Run a standalone Shared World HTTP Server for headless usage without PenguinHarness
 
@@ -207,6 +210,11 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
     let flagSenderName: string | undefined;
     let flagBody: string | undefined;
     let flagProactive = false;
+    let flagSeconds: number | undefined;
+    let flagReason: string | undefined;
+    let flagCancel = false;
+    let flagList = false;
+    let flagWorld: string | undefined;
     const positional: string[] = [];
 
     for (let i = 2; i < args.length; i++) {
@@ -230,6 +238,20 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
         flagBody = args[++i];
       } else if (args[i] === "--proactive") {
         flagProactive = true;
+      } else if ((args[i] === "--seconds" || args[i] === "-s") && i + 1 < args.length) {
+        const parsedSec = Number(args[++i]);
+        if (!Number.isFinite(parsedSec) || parsedSec <= 0) {
+          throw new Error("[EMA World CLI Panic] --seconds must be a positive number.");
+        }
+        flagSeconds = parsedSec;
+      } else if (args[i] === "--reason" && i + 1 < args.length) {
+        flagReason = args[++i];
+      } else if (args[i] === "--world" && i + 1 < args.length) {
+        flagWorld = args[++i];
+      } else if (args[i] === "--cancel") {
+        flagCancel = true;
+      } else if (args[i] === "--list") {
+        flagList = true;
       } else if (args[i].startsWith("--")) {
         throw new Error(`[EMA World CLI Panic] Unknown flag for 'ema world': ${args[i]}`);
       } else {
@@ -368,6 +390,57 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
       }
 
       const result = await requestWorldOverHttp(targetPath, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payloadObj),
+      });
+
+      // Best-effort factual check: clear any pending defer on this channel and surface any
+      // newly arrived unread messages that came in while the Agent was composing this reply.
+      const postedChannelId =
+        typeof payloadObj.channelId === "string" ? payloadObj.channelId.trim() : "";
+      if (postedChannelId && result && typeof result === "object") {
+        try {
+          const pendingRes = await requestWorldOverHttp(
+            `/world/pending?channel=${encodeURIComponent(postedChannelId)}&clearDefer=1`,
+            { method: "GET" },
+          );
+          if (
+            pendingRes &&
+            Array.isArray(pendingRes.pendingInbound) &&
+            pendingRes.pendingInbound.length > 0
+          ) {
+            (result as Record<string, unknown>).pendingInbound = pendingRes.pendingInbound;
+          }
+        } catch {
+          // Older hubs without /world/pending simply skip this optional enrichment
+        }
+      }
+
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+
+    if (sub === "defer") {
+      if (flagList || (!flagChannel && !positional[0] && !flagCancel)) {
+        const result = await requestWorldOverHttp("/world/defer", { method: "GET" });
+        console.log(JSON.stringify(result, null, 2));
+        return;
+      }
+      const channelId = (flagChannel || positional[0] || "").trim();
+      if (!channelId) {
+        throw new Error(
+          "Missing --channel for 'ema world defer'. Example: ema world defer --channel \"qqbot:c2c:...\" --seconds 6 --reason \"等待对方补完文字\"",
+        );
+      }
+      const payloadObj: Record<string, unknown> = {
+        channelId,
+        ...(flagWorld ? { world: flagWorld } : {}),
+        ...(flagSeconds !== undefined ? { seconds: flagSeconds } : {}),
+        ...(flagReason ? { reason: flagReason } : {}),
+        ...(flagCancel ? { cancel: true } : {}),
+      };
+      const result = await requestWorldOverHttp("/world/defer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payloadObj),

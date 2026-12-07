@@ -18,6 +18,7 @@ import type { Hono } from "hono";
 import {
   DEFAULT_PENGUIN_PROJECT_ID,
   EMA_APP_ID,
+  EmaChannelDeferManager,
   EmaMediaScratchpad,
   SimpleEmaInputBatcher,
   createWorldHubInstance,
@@ -32,6 +33,7 @@ import {
 import {
   assertSafeId,
   attachCompanionParallelConsolidator,
+  dispatchWorldDeferElapsedToAgentSession,
   dispatchWorldInputToAgentSession,
   listPersonas,
 } from "./module.js";
@@ -223,6 +225,7 @@ export class UseEmaPlugin {
     // Per-persona serialized queue & parallel RFC-0006/RFC-0007 prefix consolidators
     const companionChains = new Map<string, Promise<unknown>>();
     const consolidators = new Map<string, { sessionId: string; handle: ParallelRouteSessionConsolidatorHandle }>();
+    const channelLastPersona = new Map<string, string>();
 
     const ensureConsolidator = (
       personaId: string,
@@ -281,6 +284,46 @@ export class UseEmaPlugin {
       return targetPersonaId ? { personaId: targetPersonaId, latestCfg } : null;
     };
 
+    // Non-blocking, interruptible per-channel defer manager driven by Agent's own prompt judgment
+    const deferManager = new EmaChannelDeferManager({
+      peekPending: (channelId) => inputBatcher.peekPending({ partId: channelId }),
+      onExpire: async (entry) => {
+        const preferred = entry.personaId ?? channelLastPersona.get(entry.channelId);
+        const resolved = resolveTargetPersona(entry.world, preferred);
+        if (!resolved) return;
+        const { personaId, latestCfg } = resolved;
+        const prev = companionChains.get(personaId) ?? Promise.resolve();
+        const task = prev
+          .catch(() => {})
+          .then(async () => {
+            // Re-check inside serialized chain: skip wakeup if real inbound arrived while queued.
+            if (inputBatcher.peekPending({ partId: entry.channelId }).length > 0) {
+              return;
+            }
+            const res = await dispatchWorldDeferElapsedToAgentSession(
+              personaId,
+              {
+                world: entry.world,
+                channelId: entry.channelId,
+                waitedSeconds: entry.seconds,
+                reason: entry.reason,
+              },
+              latestCfg.personasDir,
+              {
+                runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: this.worldHub },
+                globalCfg: latestCfg,
+              },
+            );
+            if (res.sessionId) {
+              ensureConsolidator(personaId, res.sessionId, latestCfg);
+            }
+            return res;
+          });
+        companionChains.set(personaId, task);
+        await task;
+      },
+    });
+
     const batchSub = inputBatcher.onBatch(async (batch) => {
       if (batch.length === 0) return;
       const first = batch[0];
@@ -292,6 +335,8 @@ export class UseEmaPlugin {
       if (!resolved) return;
 
       const { personaId, latestCfg } = resolved;
+      channelLastPersona.set(first.partId, personaId);
+      deferManager.cancel(first.partId);
       const prev = companionChains.get(personaId) ?? Promise.resolve();
       const task = prev
         .catch(() => {})
@@ -323,6 +368,10 @@ export class UseEmaPlugin {
     ): Promise<EmaWorldCompanionDispatchResult | null> => {
       const resolved = resolveTargetPersona(req.worldId, req.preferredPersonaId);
       if (!resolved) return null;
+
+      // Cancel any pending patience defer on this channel immediately when real inbound arrives.
+      channelLastPersona.set(req.channelId, resolved.personaId);
+      deferManager.cancel(req.channelId);
 
       const worldInput: EmaInput = {
         id: req.messageId || `msg_${req.worldId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -368,8 +417,67 @@ export class UseEmaPlugin {
         configPath: emaConfig.configPath,
         extraWorlds,
       });
+
+      // Expose non-blocking `ema world defer` and factual `/world/pending` inbox peek on the hub.
+      hub.router.serve(
+        "/world/defer",
+        async (ctx) => {
+          if (ctx.method === "GET") {
+            return { ok: true, defers: deferManager.list() };
+          }
+          const body = (ctx.body && typeof ctx.body === "object" ? ctx.body : {}) as {
+            channelId?: string;
+            world?: string;
+            seconds?: number;
+            reason?: string;
+            personaId?: string;
+            cancel?: boolean;
+          };
+          const channelId = typeof body.channelId === "string" ? body.channelId.trim() : "";
+          if (!channelId) {
+            return new Response(JSON.stringify({ error: "channelId is required." }), {
+              status: 400,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          if (body.cancel === true) {
+            const cancelled = deferManager.cancel(channelId);
+            return { ok: true, cancelled, channelId };
+          }
+          return deferManager.schedule({
+            channelId,
+            world: typeof body.world === "string" ? body.world : undefined,
+            seconds: typeof body.seconds === "number" ? body.seconds : undefined,
+            reason: typeof body.reason === "string" ? body.reason : undefined,
+            personaId:
+              typeof body.personaId === "string"
+                ? body.personaId
+                : channelLastPersona.get(channelId),
+          });
+        },
+        "Non-blocking interruptible channel patience defer",
+      );
+
+      hub.router.serve(
+        "/world/pending",
+        (ctx) => {
+          const channelId = ctx.query.get("channel")?.trim() || undefined;
+          const world = ctx.query.get("world")?.trim() || undefined;
+          const clearDefer = ctx.query.get("clearDefer") === "1";
+          if (clearDefer && channelId) {
+            deferManager.cancel(channelId);
+          }
+          const pendingInbound = inputBatcher.peekPending({
+            ...(channelId ? { partId: channelId } : {}),
+            ...(world ? { world } : {}),
+          });
+          return { ok: true, channelId: channelId ?? null, pendingInbound };
+        },
+        "Inspect unread pending inbound messages in InputBatcher",
+      );
     } catch (err) {
       batchSub.dispose();
+      deferManager.dispose();
       inputBatcher.dispose();
       mediaScratchpad.dispose();
       closeStoresReverse(worldStores);
@@ -380,6 +488,7 @@ export class UseEmaPlugin {
     effect(() => {
       try {
         batchSub.dispose();
+        deferManager.dispose();
         inputBatcher.dispose();
         mediaScratchpad.dispose();
         for (const { handle } of consolidators.values()) {
