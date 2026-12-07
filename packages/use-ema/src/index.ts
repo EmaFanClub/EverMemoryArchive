@@ -524,11 +524,22 @@ export class UseEmaPlugin {
       return targetPersonaId ? { personaId: targetPersonaId, latestCfg } : null;
     };
 
-    // Non-blocking, interruptible per-channel defer manager driven by Agent's own prompt judgment
+    const routeTupleKey = (world: string | undefined, channelId: string): string => {
+      const ch = channelId.trim();
+      const w = world?.trim() || (ch.includes(":") ? ch.split(":")[0] : "world");
+      return `${w}|${ch}`;
+    };
+
+    // Non-blocking, interruptible per-(world, channel) defer manager driven by Agent's own prompt judgment
     const deferManager = new EmaChannelDeferManager({
-      peekPending: (channelId) => inputBatcher.peekPending({ partId: channelId }),
+      peekPending: (channelId, world) =>
+        inputBatcher.peekPending({
+          ...(world ? { world } : {}),
+          partId: channelId,
+        }),
       onExpire: async (entry) => {
-        const preferred = entry.personaId ?? channelLastPersona.get(entry.channelId);
+        const preferred =
+          entry.personaId ?? channelLastPersona.get(routeTupleKey(entry.world, entry.channelId));
         const resolved = resolveTargetPersona(entry.world, preferred);
         if (!resolved) return;
         const { personaId, latestCfg } = resolved;
@@ -536,8 +547,10 @@ export class UseEmaPlugin {
         const task = prev
           .catch(() => {})
           .then(async () => {
-            // Re-check inside serialized chain: skip wakeup if real inbound arrived while queued.
-            if (inputBatcher.peekPending({ partId: entry.channelId }).length > 0) {
+            // Re-check inside serialized chain: skip wakeup if real inbound arrived on this exact (world, channel).
+            if (
+              inputBatcher.peekPending({ world: entry.world, partId: entry.channelId }).length > 0
+            ) {
               return;
             }
             const res = await dispatchWorldDeferElapsedToAgentSession(
@@ -575,8 +588,8 @@ export class UseEmaPlugin {
       if (!resolved) return;
 
       const { personaId, latestCfg } = resolved;
-      channelLastPersona.set(first.partId, personaId);
-      deferManager.cancel(first.partId);
+      channelLastPersona.set(routeTupleKey(first.world, first.partId), personaId);
+      deferManager.cancel(first.partId, first.world);
       const prev = companionChains.get(personaId) ?? Promise.resolve();
       const task = prev
         .catch(() => {})
@@ -653,9 +666,9 @@ export class UseEmaPlugin {
       const resolved = resolveTargetPersona(req.worldId, req.preferredPersonaId);
       if (!resolved) return null;
 
-      // Cancel any pending patience defer on this channel immediately when real inbound arrives.
-      channelLastPersona.set(req.channelId, resolved.personaId);
-      deferManager.cancel(req.channelId);
+      // Cancel any pending patience defer on this exact (world, channel) immediately when real inbound arrives.
+      channelLastPersona.set(routeTupleKey(req.worldId, req.channelId), resolved.personaId);
+      deferManager.cancel(req.channelId, req.worldId);
 
       const worldInput: EmaInput = {
         id: req.messageId || `msg_${req.worldId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -692,7 +705,7 @@ export class UseEmaPlugin {
       // linked to the original message ID so the Agent still sees the real image via pure Push.
       const resolved = resolveTargetPersona(req.worldId, req.preferredPersonaId);
       if (!resolved) return null;
-      deferManager.cancel(req.channelId);
+      deferManager.cancel(req.channelId, req.worldId);
       inputBatcher.push({
         id: `${req.messageId}:media:${Date.now().toString(36)}`,
         world: req.worldId,
@@ -766,19 +779,20 @@ export class UseEmaPlugin {
               headers: { "content-type": "application/json" },
             });
           }
+          const world = typeof body.world === "string" ? body.world.trim() || undefined : undefined;
           if (body.cancel === true) {
-            const cancelled = deferManager.cancel(channelId);
-            return { ok: true, cancelled, channelId };
+            const cancelled = deferManager.cancel(channelId, world);
+            return { ok: true, cancelled, world: world ?? null, channelId };
           }
           return deferManager.schedule({
             channelId,
-            world: typeof body.world === "string" ? body.world : undefined,
+            world,
             seconds: typeof body.seconds === "number" ? body.seconds : undefined,
             reason: typeof body.reason === "string" ? body.reason : undefined,
             personaId:
               typeof body.personaId === "string"
                 ? body.personaId
-                : channelLastPersona.get(channelId),
+                : channelLastPersona.get(routeTupleKey(world, channelId)),
           });
         },
         "Non-blocking interruptible channel patience defer",
@@ -791,7 +805,7 @@ export class UseEmaPlugin {
           const world = ctx.query.get("world")?.trim() || undefined;
           const clearDefer = ctx.query.get("clearDefer") === "1";
           if (clearDefer && channelId) {
-            deferManager.cancel(channelId);
+            deferManager.cancel(channelId, world);
           }
           const pendingInbound = inputBatcher.peekPending({
             ...(channelId ? { partId: channelId } : {}),

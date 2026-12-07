@@ -62,7 +62,16 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
 
     let body: unknown = undefined;
     if (c.req.method !== "GET" && c.req.method !== "HEAD") {
-      const raw = await c.req.text();
+      let bodyBytes: Uint8Array;
+      try {
+        bodyBytes = await readRequestBytesBounded(c.req.raw, EMA_ROUTER_MAX_BODY_BYTES);
+      } catch (err) {
+        if (err instanceof PayloadTooLargeError) {
+          return c.json({ error: "Payload too large." }, 413);
+        }
+        throw err;
+      }
+      const raw = Buffer.from(bodyBytes).toString("utf8");
       if (raw.trim().length > 0) {
         try {
           body = JSON.parse(raw);

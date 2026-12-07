@@ -1203,6 +1203,7 @@ export class EmaMicroDreamEngine {
       innerOSArc: innerOSArc || lastTurn.latentOS.slice(0, 60) || "",
       keyFacts,
       archiveRef,
+      ...(singleExplicitScope && primaryScope ? { scope: primaryScope } : {}),
     };
 
     // Apply idempotent Open-Loop delta BEFORE advancing D_0 cursor so a SQLite failure is retryable!
@@ -1752,7 +1753,8 @@ export class EmaMicroDreamCoordinator {
 
   /**
    * Non-blocking hook called right after the foreground agent finishes processing a message batch.
-   * Coalesces rapid triggers to at most 1 pending D_0 job behind an in-flight run.
+   * Coalesces rapid triggers to at most 1 pending D_0 job behind an in-flight run for this companion's
+   * single route session (`actor.session`).
    */
   notifyBatchProcessed(routeSessionId: string): void {
     if (this.disposed || !routeSessionId) return;
@@ -1760,7 +1762,6 @@ export class EmaMicroDreamCoordinator {
     this.routeSessionId = routeSessionId;
     this.scheduleIdleFlush();
 
-    // Coalesce: if a D_0 is already queued behind an in-flight run, just update its target session.
     if (this.running && this.pendingD0SessionId !== null) {
       this.pendingD0SessionId = routeSessionId;
       return;
@@ -1780,14 +1781,14 @@ export class EmaMicroDreamCoordinator {
     const job = this.chain
       .catch(() => {})
       .then(async () => {
-        if (this.disposed) return null;
-        const effectiveSessionId = this.pendingD0SessionId || targetSessionId;
+        const sid = this.pendingD0SessionId || targetSessionId;
         this.pendingD0SessionId = null;
+        if (this.disposed) return null;
         this.running = true;
         const prevUpdatedAt = this.state.updatedAt;
         try {
           const res = await this.engine.runMicroDreamD0(this.state, {
-            routeSessionId: effectiveSessionId,
+            routeSessionId: sid,
             forceSyncAgentsMd: options?.forceSyncAgentsMd,
             tracePathOverride: options?.tracePathOverride,
           });
@@ -1816,7 +1817,6 @@ export class EmaMicroDreamCoordinator {
           }
           return res;
         } catch (err) {
-          // If D_0 committed state before a downstream D_1 or sync threw, keep dirty revision!
           if (this.state.updatedAt !== prevUpdatedAt) {
             this.stateRevision += 1;
             this.scheduleIdleFlush();
