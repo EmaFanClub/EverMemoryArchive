@@ -613,31 +613,35 @@ describe("@penguinharness/ema-world-qqbot", () => {
       });
       expect(unauthRes.status).toBe(401);
 
-      // Authorized SnowLuma OneBot 11 message_sent push with mface segment (no explicit url -> auto gxh.vip.qq.com)
+      // Authorized SnowLuma OneBot 11 message_sent push signed with X-Signature: sha1=<hmac>
       const faceTsSec = Math.floor(Date.parse("2026-12-07T02:54:40+08:00") / 1000);
+      const pushBodyStr = JSON.stringify({
+        post_type: "message_sent",
+        message_type: "private",
+        time: faceTsSec,
+        user_id: "1113181943",
+        message_id: 9001,
+        message: [
+          {
+            type: "mface",
+            data: {
+              emoji_package_id: 10020,
+              emoji_id: "bfe267541b157c979d28e4a335091626",
+              summary: "[呆]",
+            },
+          },
+        ],
+      });
+      const hmacSig =
+        "sha1=" +
+        crypto.createHmac("sha1", "snowluma-secret-123").update(pushBodyStr, "utf8").digest("hex");
       const pushRes = await router.app.request("/world/qqbot/observer/push", {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          authorization: "Bearer snowluma-secret-123",
+          "x-signature": hmacSig,
         },
-        body: JSON.stringify({
-          post_type: "message_sent",
-          message_type: "private",
-          time: faceTsSec,
-          user_id: "1113181943",
-          message_id: 9001,
-          message: [
-            {
-              type: "mface",
-              data: {
-                emoji_package_id: 10020,
-                emoji_id: "bfe267541b157c979d28e4a335091626",
-                summary: "[呆]",
-              },
-            },
-          ],
-        }),
+        body: pushBodyStr,
       });
       expect(pushRes.status).toBe(200);
       const pushJson = (await pushRes.json()) as {

@@ -415,7 +415,7 @@ export class QQBotWorld extends EmaWorld {
               headers: { "content-type": "application/json" },
             });
           }
-          if (!this.verifyObserverToken(routeCtx.headers, routeCtx.query)) {
+          if (!this.verifyObserverToken(routeCtx.headers, routeCtx.query, routeCtx.rawBody)) {
             return new Response(JSON.stringify({ error: "Unauthorized observer push token" }), {
               status: 401,
               headers: { "content-type": "application/json" },
@@ -542,9 +542,31 @@ export class QQBotWorld extends EmaWorld {
     };
   }
 
-  private verifyObserverToken(headers?: Headers, query?: URLSearchParams): boolean {
+  private verifyObserverToken(
+    headers?: Headers,
+    query?: URLSearchParams,
+    rawBody?: string,
+  ): boolean {
     const expected = this.config.observerToken?.trim();
     if (!expected) return true;
+
+    // 1. Standard OneBot 11 / SnowLuma HTTP POST HMAC-SHA1 signature (`X-Signature: sha1=<hex>`)
+    const sigHeader = headers?.get("x-signature")?.trim() || "";
+    if (sigHeader.toLowerCase().startsWith("sha1=") && typeof rawBody === "string") {
+      const providedHex = sigHeader.slice(5).trim().toLowerCase();
+      const expectedHex = crypto
+        .createHmac("sha1", expected)
+        .update(rawBody, "utf8")
+        .digest("hex");
+      const a = Buffer.from(providedHex, "utf8");
+      const b = Buffer.from(expectedHex, "utf8");
+      if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+        return true;
+      }
+      return false;
+    }
+
+    // 2. Direct Bearer / X-Observer-Token / access_token query auth
     const authHeader = headers?.get("authorization") || "";
     const bearer = authHeader.toLowerCase().startsWith("bearer ")
       ? authHeader.slice(7).trim()
