@@ -5,6 +5,11 @@
 
 import { Hono } from "hono";
 import {
+  EMA_ROUTER_MAX_BODY_BYTES,
+  PayloadTooLargeError,
+  readRequestBytesBounded,
+} from "@prism-shadow/EverMemoryArchive";
+import {
   handleWorkbenchRequest,
   type UseEmaRuntimeOptions,
   type WorkbenchHost,
@@ -31,10 +36,21 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
       const targetUrl = new URL(`${subPath}${reqUrl.search}`, reqUrl.origin);
       const rawReq = c.req.raw;
       const hasBody = rawReq.method !== "GET" && rawReq.method !== "HEAD";
+      let bodyBytes: Uint8Array | undefined;
+      if (hasBody) {
+        try {
+          bodyBytes = await readRequestBytesBounded(rawReq, EMA_ROUTER_MAX_BODY_BYTES);
+        } catch (err) {
+          if (err instanceof PayloadTooLargeError) {
+            return c.json({ error: "Payload too large." }, 413);
+          }
+          throw err;
+        }
+      }
       const forwarded = new Request(targetUrl.toString(), {
         method: rawReq.method,
         headers: rawReq.headers,
-        body: hasBody ? await rawReq.arrayBuffer() : undefined,
+        body: bodyBytes ? Buffer.from(bodyBytes) : undefined,
       });
       return await deps.worldHub.router.app.fetch(forwarded);
     }

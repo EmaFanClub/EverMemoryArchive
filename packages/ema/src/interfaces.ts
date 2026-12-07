@@ -60,6 +60,8 @@ export interface EmaAttachment {
   readonly height?: number;
   /** Local scratchpad path for the original media file (when materialized on disk). */
   readonly localPath?: string;
+  /** Optional raw Base64 payload for direct upload (e.g. QQ Bot `file_data`, <= 5 MiB). */
+  readonly fileDataBase64?: string;
   /** SHA-256 content hash used for deduplication in the media scratchpad. */
   readonly sha256?: string;
   readonly platformRef?: string;

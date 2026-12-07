@@ -14,6 +14,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+import {
+  DEFAULT_MINIMAX_TTS_MAX_CHARS,
+  DEFAULT_MINIMAX_TTS_MODEL,
+  type EmaSensesConfig,
+  type EmaTtsConfig,
+  type EmaTtsTimberWeight,
+} from "./senses/index.js";
 
 export const DEFAULT_PENGUIN_PROJECT_ID = "default_project";
 export const PENGUIN_SYSTEM_AGENT_ID = "system_agent";
@@ -87,33 +94,83 @@ function resolveConfigRelativePath(rawPath: string, configPath: string): string 
   return path.resolve(path.dirname(path.resolve(configPath)), trimmed);
 }
 
-/**
- * Atomically patches `[world]` in `config.toml` via same-directory temp file + rename.
- * Always writes atomically (preventing truncated config files on crash/error) and applies
- * `0600` permissions before rename whenever `chmod0600` is true.
- */
-export function updateEmaWorldConfig(
-  configPath: string,
-  updater: (world: Record<string, unknown>) => void,
-  options: { chmod0600?: boolean } = {},
-): Record<string, unknown> {
-  const initialPath = path.resolve(configPath);
-  // Follow existing symlinks so atomic rename updates the target file instead of replacing the link.
-  const resolvedPath = fs.existsSync(initialPath) ? fs.realpathSync(initialPath) : initialPath;
-  const rawToml = parseToml(fs.readFileSync(resolvedPath, "utf8")) as Record<string, any>;
-  if (!rawToml.world || typeof rawToml.world !== "object") {
-    rawToml.world = {};
-  }
-  updater(rawToml.world as Record<string, unknown>);
-  const serialized = stringifyToml(rawToml);
+function tomlContainsSecrets(rawToml: Record<string, any>): boolean {
+  const hasSecretStr = (v: unknown) => typeof v === "string" && v.trim().length > 0;
+  return Boolean(
+    hasSecretStr(rawToml?.world?.qqbot?.app_secret) ||
+      hasSecretStr(rawToml?.world?.qqbot?.observer_token) ||
+      hasSecretStr(rawToml?.senses?.tts?.api_key),
+  );
+}
 
+/**
+ * Cross-process atomic lockfile around read-modify-write config updates so concurrent
+ * writers cannot clobber each other or resurrect a freshly removed secret.
+ */
+function withConfigFileLock<T>(resolvedPath: string, fn: () => T): T {
+  const lockPath = `${resolvedPath}.lock`;
+  const maxWaitMs = 5_000;
+  const staleMs = 30_000;
+  const deadline = Date.now() + maxWaitMs;
+  let lockFd: number | null = null;
+
+  while (lockFd === null) {
+    try {
+      lockFd = fs.openSync(
+        lockPath,
+        fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY,
+        0o600,
+      );
+      fs.writeFileSync(lockFd, `${process.pid}\n${Date.now()}\n`, "utf8");
+    } catch (err: any) {
+      if (err?.code !== "EEXIST") throw err;
+      try {
+        const st = fs.statSync(lockPath);
+        if (Date.now() - st.mtimeMs > staleMs) {
+          fs.unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`[EMA Config Panic] Timed out acquiring lock on ${resolvedPath}`);
+      }
+      // Synchronous short yield (5ms) using Atomics.wait on a private buffer.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+
+  try {
+    return fn();
+  } finally {
+    try {
+      if (lockFd !== null) fs.closeSync(lockFd);
+    } catch {
+      // Ignore close error
+    }
+    try {
+      fs.unlinkSync(lockPath);
+    } catch {
+      // Ignore unlink error
+    }
+  }
+}
+
+function writeTomlDocumentAtomic(
+  resolvedPath: string,
+  rawToml: Record<string, any>,
+  options: { chmod0600?: boolean } = {},
+): void {
+  const serialized = stringifyToml(rawToml);
   const dir = path.dirname(resolvedPath);
   const tmpPath = path.join(
     dir,
     `.config.toml.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`,
   );
+  const mustBe0600 = Boolean(options.chmod0600) || tomlContainsSecrets(rawToml);
   let targetMode = 0o644;
-  if (options.chmod0600) {
+  if (mustBe0600) {
     targetMode = 0o600;
   } else if (process.platform !== "win32") {
     try {
@@ -130,15 +187,20 @@ export function updateEmaWorldConfig(
     );
     try {
       fs.writeFileSync(fd, serialized, "utf8");
+      if (process.platform !== "win32") {
+        try {
+          fs.fchmodSync(fd, targetMode);
+        } catch {
+          // Ignore fchmod failure on restricted filesystems
+        }
+      }
+      try {
+        fs.fsyncSync(fd);
+      } catch {
+        // Ignore fsync failure on virtual filesystems
+      }
     } finally {
       fs.closeSync(fd);
-    }
-    if (process.platform !== "win32") {
-      try {
-        fs.chmodSync(tmpPath, targetMode);
-      } catch {
-        // Ignore chmod failure on restricted filesystems
-      }
     }
     fs.renameSync(tmpPath, resolvedPath);
   } catch (err) {
@@ -149,7 +211,28 @@ export function updateEmaWorldConfig(
     }
     throw err;
   }
-  return rawToml.world as Record<string, unknown>;
+}
+
+/**
+ * Atomically patches `[world]` in `config.toml` under a cross-process lock via same-directory
+ * temp file + fsync + rename. Automatically enforces `0600` whenever any secret field is present.
+ */
+export function updateEmaWorldConfig(
+  configPath: string,
+  updater: (world: Record<string, unknown>) => void,
+  options: { chmod0600?: boolean } = {},
+): Record<string, unknown> {
+  const initialPath = path.resolve(configPath);
+  const resolvedPath = fs.existsSync(initialPath) ? fs.realpathSync(initialPath) : initialPath;
+  return withConfigFileLock(resolvedPath, () => {
+    const rawToml = parseToml(fs.readFileSync(resolvedPath, "utf8")) as Record<string, any>;
+    if (!rawToml.world || typeof rawToml.world !== "object") {
+      rawToml.world = {};
+    }
+    updater(rawToml.world as Record<string, unknown>);
+    writeTomlDocumentAtomic(resolvedPath, rawToml, options);
+    return rawToml.world as Record<string, unknown>;
+  });
 }
 
 /**
@@ -177,6 +260,36 @@ export function updateEmaWorldSection(
     options,
   );
   return result;
+}
+
+/**
+ * Atomically patches `[senses.<senseKey>]` in `config.toml` under the shared cross-process lock.
+ * Automatically enforces `0600` whenever secret fields are present.
+ */
+export function updateEmaSensesSection(
+  configPath: string,
+  senseKey: string,
+  updater: (prev: Record<string, unknown>) => Record<string, unknown>,
+  options: { chmod0600?: boolean } = {},
+): Record<string, unknown> {
+  const initialPath = path.resolve(configPath);
+  const resolvedPath = fs.existsSync(initialPath) ? fs.realpathSync(initialPath) : initialPath;
+  return withConfigFileLock(resolvedPath, () => {
+    const rawToml = parseToml(fs.readFileSync(resolvedPath, "utf8")) as Record<string, any>;
+    if (!rawToml.senses || typeof rawToml.senses !== "object" || Array.isArray(rawToml.senses)) {
+      rawToml.senses = {};
+    }
+    const prev =
+      rawToml.senses[senseKey] &&
+      typeof rawToml.senses[senseKey] === "object" &&
+      !Array.isArray(rawToml.senses[senseKey])
+        ? ({ ...(rawToml.senses[senseKey] as Record<string, unknown>) } as Record<string, unknown>)
+        : {};
+    const result = updater(prev);
+    rawToml.senses[senseKey] = result;
+    writeTomlDocumentAtomic(resolvedPath, rawToml, options);
+    return result;
+  });
 }
 
 export interface EmaWorldBilibiliConfig {
@@ -216,6 +329,7 @@ export interface EmaGlobalConfig {
     /** Explicit per-world companion bindings (`[world.bindings]`, e.g. `qqbot = "sakana-kawaii"`). */
     bindings?: Record<string, string>;
   };
+  senses?: EmaSensesConfig;
   sandbox?: EmaGlobalSandboxConfig;
 }
 
@@ -330,6 +444,162 @@ function parseQQBotConfig(
           .filter(Boolean)
       : undefined,
   };
+}
+
+function parseSensesConfig(raw: unknown, sourcePath: string): EmaSensesConfig | undefined {
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(`[EMA Config Panic] Invalid [senses] section in ${sourcePath}`);
+  }
+  const obj = raw as Record<string, unknown>;
+  let tts: EmaTtsConfig | undefined;
+  if (obj.tts !== undefined) {
+    if (!obj.tts || typeof obj.tts !== "object" || Array.isArray(obj.tts)) {
+      throw new Error(`[EMA Config Panic] Invalid [senses.tts] section in ${sourcePath}`);
+    }
+    const rawTts = obj.tts as Record<string, unknown>;
+    if (rawTts.base_url !== undefined) {
+      throw new Error(
+        `[EMA Config Panic] senses.tts.base_url is not permitted in ${sourcePath}; official MiniMax endpoints are pinned.`,
+      );
+    }
+    if (rawTts.provider !== undefined && typeof rawTts.provider !== "string") {
+      throw new Error(`[EMA Config Panic] Invalid senses.tts.provider in ${sourcePath}`);
+    }
+    const provider =
+      typeof rawTts.provider === "string" && rawTts.provider.trim()
+        ? rawTts.provider.trim().toLowerCase()
+        : "minimax";
+    if (provider !== "minimax") {
+      throw new Error(
+        `[EMA Config Panic] Unsupported senses.tts.provider '${provider}' in ${sourcePath} (expected minimax)`,
+      );
+    }
+    if (rawTts.speed !== undefined && typeof rawTts.speed !== "number") {
+      throw new Error(`[EMA Config Panic] senses.tts.speed must be a number in ${sourcePath}`);
+    }
+    const speed = rawTts.speed !== undefined ? rawTts.speed : 1.02;
+    if (!Number.isFinite(speed) || speed < 0.5 || speed > 2.0) {
+      throw new Error(
+        `[EMA Config Panic] Invalid senses.tts.speed in ${sourcePath} (expected 0.5..2.0)`,
+      );
+    }
+    if (rawTts.pitch !== undefined && typeof rawTts.pitch !== "number") {
+      throw new Error(`[EMA Config Panic] senses.tts.pitch must be an integer in ${sourcePath}`);
+    }
+    const pitch = rawTts.pitch !== undefined ? rawTts.pitch : 0;
+    if (!Number.isInteger(pitch) || pitch < -12 || pitch > 12) {
+      throw new Error(
+        `[EMA Config Panic] Invalid senses.tts.pitch in ${sourcePath} (expected integer -12..12)`,
+      );
+    }
+    if (rawTts.volume !== undefined && typeof rawTts.volume !== "number") {
+      throw new Error(`[EMA Config Panic] senses.tts.volume must be a number in ${sourcePath}`);
+    }
+    const volume = rawTts.volume !== undefined ? rawTts.volume : 1;
+    if (!Number.isFinite(volume) || volume <= 0 || volume > 10) {
+      throw new Error(
+        `[EMA Config Panic] Invalid senses.tts.volume in ${sourcePath} (expected (0, 10])`,
+      );
+    }
+    if (rawTts.max_chars !== undefined && typeof rawTts.max_chars !== "number") {
+      throw new Error(`[EMA Config Panic] senses.tts.max_chars must be an integer in ${sourcePath}`);
+    }
+    const maxChars =
+      rawTts.max_chars !== undefined ? rawTts.max_chars : DEFAULT_MINIMAX_TTS_MAX_CHARS;
+    if (!Number.isInteger(maxChars) || maxChars < 1 || maxChars > 2000) {
+      throw new Error(
+        `[EMA Config Panic] Invalid senses.tts.max_chars in ${sourcePath} (expected integer 1..2000)`,
+      );
+    }
+    if (
+      rawTts.allow_official_tags !== undefined &&
+      typeof rawTts.allow_official_tags !== "boolean"
+    ) {
+      throw new Error(
+        `[EMA Config Panic] senses.tts.allow_official_tags must be a boolean in ${sourcePath}`,
+      );
+    }
+    const allowOfficialTags =
+      rawTts.allow_official_tags !== undefined ? rawTts.allow_official_tags : true;
+
+    if (rawTts.voice_id !== undefined && typeof rawTts.voice_id !== "string") {
+      throw new Error(`[EMA Config Panic] senses.tts.voice_id must be a string in ${sourcePath}`);
+    }
+    const voiceId = typeof rawTts.voice_id === "string" ? rawTts.voice_id.trim() : "";
+    if (voiceId.length > 128) {
+      throw new Error(
+        `[EMA Config Panic] senses.tts.voice_id exceeds 128 character limit in ${sourcePath}`,
+      );
+    }
+
+    let timberWeights: EmaTtsTimberWeight[] | undefined;
+    if (rawTts.timber_weights !== undefined) {
+      if (!Array.isArray(rawTts.timber_weights) || rawTts.timber_weights.length > 4) {
+        throw new Error(
+          `[EMA Config Panic] Invalid senses.tts.timber_weights in ${sourcePath} (expected array of 1..4 entries)`,
+        );
+      }
+      timberWeights = rawTts.timber_weights.map((item, idx) => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) {
+          throw new Error(
+            `[EMA Config Panic] Invalid senses.tts.timber_weights[${idx}] in ${sourcePath}`,
+          );
+        }
+        const entry = item as Record<string, unknown>;
+        const entryVoiceId = requireNonEmptyString(
+          entry.voice_id,
+          `senses.tts.timber_weights[${idx}].voice_id`,
+          sourcePath,
+        );
+        if (entryVoiceId.length > 128) {
+          throw new Error(
+            `[EMA Config Panic] senses.tts.timber_weights[${idx}].voice_id exceeds 128 chars in ${sourcePath}`,
+          );
+        }
+        if (typeof entry.weight !== "number" || !Number.isInteger(entry.weight) || entry.weight < 1 || entry.weight > 100) {
+          throw new Error(
+            `[EMA Config Panic] Invalid senses.tts.timber_weights[${idx}].weight in ${sourcePath} (expected integer 1..100)`,
+          );
+        }
+        return { voiceId: entryVoiceId, weight: entry.weight };
+      });
+    }
+
+    if (rawTts.api_key !== undefined && typeof rawTts.api_key !== "string") {
+      throw new Error(`[EMA Config Panic] senses.tts.api_key must be a string in ${sourcePath}`);
+    }
+    if (rawTts.api_key_file !== undefined && typeof rawTts.api_key_file !== "string") {
+      throw new Error(`[EMA Config Panic] senses.tts.api_key_file must be a string in ${sourcePath}`);
+    }
+    if (rawTts.model !== undefined && typeof rawTts.model !== "string") {
+      throw new Error(`[EMA Config Panic] senses.tts.model must be a string in ${sourcePath}`);
+    }
+
+    tts = {
+      provider: "minimax",
+      apiKey:
+        typeof rawTts.api_key === "string" && rawTts.api_key.trim()
+          ? rawTts.api_key.trim()
+          : undefined,
+      apiKeyFile:
+        typeof rawTts.api_key_file === "string" && rawTts.api_key_file.trim()
+          ? resolveConfigRelativePath(rawTts.api_key_file, sourcePath)
+          : undefined,
+      model:
+        typeof rawTts.model === "string" && rawTts.model.trim()
+          ? rawTts.model.trim()
+          : DEFAULT_MINIMAX_TTS_MODEL,
+      voiceId,
+      ...(timberWeights && timberWeights.length > 0 ? { timberWeights } : {}),
+      speed,
+      pitch,
+      volume,
+      allowOfficialTags,
+      maxChars,
+    };
+  }
+  return tts ? { tts } : undefined;
 }
 
 export interface EnsureEmaGlobalConfigOptions {
@@ -482,6 +752,9 @@ export function loadEmaGlobalConfig(
     }
   }
 
+  const senses = parseSensesConfig(parsed.senses, resolvedPath);
+  const bindings = parseStringRecord(world.bindings);
+
   return {
     configPath: resolvedPath,
     appDataDir,
@@ -532,8 +805,9 @@ export function loadEmaGlobalConfig(
         ),
       },
       customDbPaths,
-      ...(parseStringRecord(world.bindings) ? { bindings: parseStringRecord(world.bindings) } : {}),
+      ...(bindings ? { bindings } : {}),
     },
+    ...(senses ? { senses } : {}),
     ...(parsed.sandbox && typeof parsed.sandbox === "object"
       ? {
           sandbox: {

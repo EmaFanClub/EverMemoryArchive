@@ -2038,16 +2038,24 @@ export async function deliverProactiveIntentToWorld(
   personasDir = getPersonasDir(),
   globalCfg?: EmaGlobalConfig,
 ): Promise<DeliverIntentOutcome> {
-  const safeId = assertSafeId(personaId, "persona id");
-  const persona = getPersona(safeId, personasDir, globalCfg);
-  const charName =
-    persona?.parsed?.persona?.persona?.display_name ||
-    persona?.parsed?.persona?.persona?.name ||
-    safeId;
+  let safeId: string;
+  let safeWorld: string;
+  try {
+    safeId = assertSafeId(personaId, "persona id");
+    safeWorld = assertSafeId(intent.world, "world id");
+  } catch {
+    return { status: "failed", reason: "invalid_route_identifier" };
+  }
 
-  const worldInst = worldHub.worlds.get(intent.world);
-  if (!worldInst) {
-    return { status: "failed", reason: `world_not_mounted:${intent.world}` };
+  let charName = safeId;
+  try {
+    const persona = getPersona(safeId, personasDir, globalCfg);
+    charName =
+      persona?.parsed?.persona?.persona?.display_name ||
+      persona?.parsed?.persona?.persona?.name ||
+      safeId;
+  } catch {
+    return { status: "failed", reason: "persona_lookup_failed" };
   }
 
   const text = intent.message.trim();
@@ -2055,41 +2063,85 @@ export async function deliverProactiveIntentToWorld(
     return { status: "abstained", reason: "empty_proactive_message" };
   }
 
+  const routePath = `/world/${encodeURIComponent(safeWorld)}/actions/message.post`;
+  const mountedRoutes = worldHub.router.listRoutes();
+  const hasPostRoute = mountedRoutes.some((r) => r.prefix === routePath);
+  if (!hasPostRoute) {
+    return { status: "failed", reason: `world_route_unavailable:${safeWorld}` };
+  }
+
   try {
-    const res = await worldInst.interact(
-      worldHub.ctx,
-      {
-        id: safeId,
-        name: charName,
-        session: `proactive:${intent.id}`,
-      },
-      intent.channelId,
-      "message.post",
-      {
-        content: text,
+    const raw = await worldHub.router.read<unknown>(routePath, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        channelId: intent.channelId,
         message: text,
+        content: text,
+        sender: safeId,
+        senderName: charName,
+        actorId: `actor:${safeId}`,
+        actorName: charName,
         proactive: true,
-      },
-    );
-    if (!res.ok) {
-      return {
-        status: "failed",
-        reason: res.error || "world_adapter_rejected_post",
-      };
+      }),
+    });
+
+    let payload: Record<string, unknown> | undefined;
+    if (raw instanceof Response) {
+      if (!raw.ok) {
+        await raw.body?.cancel().catch(() => {});
+        return { status: "failed", reason: `world_adapter_http_${raw.status}` };
+      }
+      const bodyText = await raw.text().catch(() => "");
+      if (bodyText.trim()) {
+        try {
+          payload = JSON.parse(bodyText) as Record<string, unknown>;
+        } catch {
+          return { status: "failed", reason: "world_adapter_invalid_ack" };
+        }
+      }
+    } else if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      payload = raw as Record<string, unknown>;
     }
-    const data = res.data as Record<string, unknown> | undefined;
+
+    if (!payload) {
+      return { status: "failed", reason: "world_adapter_missing_ack" };
+    }
+    if (payload.ok !== true) {
+      return { status: "failed", reason: "world_adapter_rejected_post" };
+    }
+
+    const nestedResult =
+      payload.result && typeof payload.result === "object" && !Array.isArray(payload.result)
+        ? (payload.result as Record<string, unknown>)
+        : undefined;
+    const nestedItem =
+      payload.item && typeof payload.item === "object" && !Array.isArray(payload.item)
+        ? (payload.item as Record<string, unknown>)
+        : undefined;
     const adapterMessageId =
-      typeof data?.id === "string"
-        ? data.id
-        : typeof data?.messageId === "string"
-          ? data.messageId
-          : undefined;
-    return { status: "delivered", ...(adapterMessageId ? { adapterMessageId } : {}) };
+      typeof nestedResult?.id === "string" && nestedResult.id.trim()
+        ? nestedResult.id.trim()
+        : typeof nestedItem?.id === "string" && nestedItem.id.trim()
+          ? nestedItem.id.trim()
+          : typeof payload.id === "string" && payload.id.trim()
+            ? payload.id.trim()
+            : typeof payload.messageId === "string" && payload.messageId.trim()
+              ? payload.messageId.trim()
+              : undefined;
+
+    if (!adapterMessageId) {
+      return { status: "failed", reason: "world_adapter_missing_message_id" };
+    }
+
+    return { status: "delivered", adapterMessageId };
   } catch (err) {
-    return {
-      status: "failed",
-      reason: err instanceof Error ? err.message : String(err),
-    };
+    const msg = err instanceof Error ? err.message : "";
+    const statusMatch = msg.match(/Route error \((\d{3})\)/);
+    if (statusMatch) {
+      return { status: "failed", reason: `world_adapter_http_${statusMatch[1]}` };
+    }
+    return { status: "failed", reason: "world_adapter_dispatch_error" };
   }
 }
 
