@@ -36,9 +36,11 @@ import {
 } from "../cognition/persona-mutator.js";
 import {
   type ColdArchiveEntry,
+  StaleCognitiveStateError,
   appendColdArchiveRecord,
+  mutateCognitiveStateAtomic,
   readColdArchiveRecords,
-  saveCognitiveState,
+  saveCognitiveStateIfUnchanged,
 } from "../compaction/archive-store.js";
 
 export const DEFAULT_D1_MAX_INDEX_BYTES = 32 * 1024; // 32 KB trigger threshold
@@ -1174,26 +1176,34 @@ export class EmaMicroDreamEngine {
       });
     }
 
-    // Transactional commit: persist a candidate state snapshot FIRST, mutate in-memory state AFTER.
-    const nextMemoryIndex = [
-      ...state.memoryIndex.filter((m) => m.sceneId !== sceneId),
-      newSceneItem,
-    ];
-    const nextCursors = {
-      ...state.sessionTurnCursors,
-      [canonicalSessionId]: lastTurn.turnIndex,
-    };
-    const nextUpdatedAt = new Date().toISOString();
-    const stagedState: CompanionCognitiveState = {
-      ...state,
-      memoryIndex: nextMemoryIndex,
-      sessionTurnCursors: nextCursors,
-      updatedAt: nextUpdatedAt,
-    };
-    saveCognitiveState(this.config.statePath, stagedState);
-    state.memoryIndex = nextMemoryIndex;
-    state.sessionTurnCursors = nextCursors;
-    state.updatedAt = nextUpdatedAt;
+    // Transactional commit under cross-process lock: re-reads latest disk state so any concurrent
+    // human ArchiveView edit/removal of older scenes is preserved while appending our new scene!
+    const { state: committedState } = mutateCognitiveStateAtomic(
+      this.config.statePath,
+      state,
+      (latest) => {
+        const nextMemoryIndex = [
+          ...latest.memoryIndex.filter((m) => m.sceneId !== sceneId),
+          newSceneItem,
+        ];
+        const nextCursors = {
+          ...latest.sessionTurnCursors,
+          [canonicalSessionId]: lastTurn.turnIndex,
+        };
+        return {
+          nextState: {
+            ...latest,
+            memoryIndex: nextMemoryIndex,
+            sessionTurnCursors: nextCursors,
+          },
+          result: undefined,
+        };
+      },
+    );
+    state.memoryIndex = committedState.memoryIndex;
+    state.l1MemoryIndex = committedState.l1MemoryIndex;
+    state.sessionTurnCursors = committedState.sessionTurnCursors;
+    state.updatedAt = committedState.updatedAt;
 
     let indexBytesAfter = measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex);
     const metricsList: LlmCallMetrics[] = [forkRes.metrics];
@@ -1492,26 +1502,38 @@ export class EmaMicroDreamEngine {
     let finalRejectReason: string | undefined;
 
     if (acceptedCandidate) {
-      // Optimistic revision check: refuse to overwrite if state mutated concurrently during D_1.
+      // Cross-process optimistic CAS revision check under lock: refuse to overwrite if disk or
+      // in-memory state mutated concurrently during D_1 (e.g. human ArchiveView edit/removal).
       if (state.updatedAt !== snapshotUpdatedAt) {
         finalRejectReason = "stale_state_revision_during_d1";
       } else {
-        const nextUpdatedAt = new Date().toISOString();
         const stagedState: CompanionCognitiveState = {
           ...state,
           l1MemoryIndex: acceptedCandidate.migration.nextL1,
           memoryIndex: acceptedCandidate.migration.nextMemoryIndex,
-          updatedAt: nextUpdatedAt,
+          updatedAt: snapshotUpdatedAt,
         };
-        saveCognitiveState(this.config.statePath, stagedState);
-        state.l1MemoryIndex = acceptedCandidate.migration.nextL1;
-        state.memoryIndex = acceptedCandidate.migration.nextMemoryIndex;
-        state.updatedAt = nextUpdatedAt;
-        if (this.config.syncAgentOnDisk) {
-          this.syncAgentsMd(state);
+        try {
+          saveCognitiveStateIfUnchanged(
+            this.config.statePath,
+            stagedState,
+            snapshotUpdatedAt,
+          );
+          state.l1MemoryIndex = acceptedCandidate.migration.nextL1;
+          state.memoryIndex = acceptedCandidate.migration.nextMemoryIndex;
+          state.updatedAt = stagedState.updatedAt;
+          if (this.config.syncAgentOnDisk) {
+            this.syncAgentsMd(state);
+          }
+          accepted = true;
+          bytesAfter = measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex);
+        } catch (err) {
+          if (err instanceof StaleCognitiveStateError) {
+            finalRejectReason = "stale_state_revision_during_d1";
+          } else {
+            throw err;
+          }
         }
-        accepted = true;
-        bytesAfter = measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex);
       }
     } else {
       finalRejectReason =
