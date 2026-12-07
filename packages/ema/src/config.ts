@@ -363,7 +363,11 @@ export interface EmaPersonaActivityConfig {
   scope: string;
   /** Optional human-readable target label (e.g. `"遗忘的魔法书"`). */
   label?: string;
-  /** Heartbeat interval in minutes (default 45). */
+  /** Organic minimum wake interval in minutes (default 60). */
+  minWakeMinutes?: number;
+  /** Organic maximum wake interval in minutes (default 210). */
+  maxWakeMinutes?: number;
+  /** Legacy alias for wake interval in minutes (converted to organic band if min/max omitted). */
   heartbeatIntervalMinutes?: number;
   /** Whether to allow drifting to `lastActiveRoute` if unpinned (default `false`). */
   allowRouteDrift?: boolean;
@@ -711,6 +715,37 @@ function parseActivitiesConfig(
       );
     }
     if (
+      entry.min_wake_minutes !== undefined &&
+      (typeof entry.min_wake_minutes !== "number" ||
+        !Number.isInteger(entry.min_wake_minutes) ||
+        entry.min_wake_minutes < 15 ||
+        entry.min_wake_minutes > 1440)
+    ) {
+      throw new Error(
+        `[EMA Config Panic] Invalid activities.personas.${personaId}.min_wake_minutes in ${sourcePath} (expected integer 15..1440)`,
+      );
+    }
+    if (
+      entry.max_wake_minutes !== undefined &&
+      (typeof entry.max_wake_minutes !== "number" ||
+        !Number.isInteger(entry.max_wake_minutes) ||
+        entry.max_wake_minutes < 15 ||
+        entry.max_wake_minutes > 1440)
+    ) {
+      throw new Error(
+        `[EMA Config Panic] Invalid activities.personas.${personaId}.max_wake_minutes in ${sourcePath} (expected integer 15..1440)`,
+      );
+    }
+    if (
+      typeof entry.min_wake_minutes === "number" &&
+      typeof entry.max_wake_minutes === "number" &&
+      entry.max_wake_minutes < entry.min_wake_minutes
+    ) {
+      throw new Error(
+        `[EMA Config Panic] activities.personas.${personaId}.max_wake_minutes must be >= min_wake_minutes in ${sourcePath}`,
+      );
+    }
+    if (
       entry.heartbeat_interval_minutes !== undefined &&
       (typeof entry.heartbeat_interval_minutes !== "number" ||
         !Number.isInteger(entry.heartbeat_interval_minutes) ||
@@ -798,6 +833,12 @@ function parseActivitiesConfig(
       channelId,
       scope,
       ...(typeof entry.label === "string" && entry.label.trim() ? { label: entry.label.trim() } : {}),
+      ...(typeof entry.min_wake_minutes === "number"
+        ? { minWakeMinutes: entry.min_wake_minutes }
+        : {}),
+      ...(typeof entry.max_wake_minutes === "number"
+        ? { maxWakeMinutes: entry.max_wake_minutes }
+        : {}),
       ...(typeof entry.heartbeat_interval_minutes === "number"
         ? { heartbeatIntervalMinutes: entry.heartbeat_interval_minutes }
         : {}),

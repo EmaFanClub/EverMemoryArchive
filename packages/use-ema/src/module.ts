@@ -2012,6 +2012,11 @@ export function readCompanionActivityStatusSnapshot(options: {
     status: {
       running: false,
       timerActive: false,
+      rhythmMode: "organic",
+      nextWakeAtMs: null,
+      nextWakeReason: null,
+      minWakeMinutes: personaActivityCfg?.minWakeMinutes ?? 60,
+      maxWakeMinutes: personaActivityCfg?.maxWakeMinutes ?? 210,
       tickCount: 0,
       openLoopsCount: snap.openLoopsCount,
       journalCount: snap.journalCount,
@@ -2227,7 +2232,7 @@ export function createCompanionActivityScheduler(options: {
     options.heartbeatIntervalMs ??
     (personaActivityCfg?.heartbeatIntervalMinutes
       ? personaActivityCfg.heartbeatIntervalMinutes * 60_000
-      : 45 * 60_000);
+      : undefined);
 
   return new EmaActivityScheduler({
     store,
@@ -2237,7 +2242,9 @@ export function createCompanionActivityScheduler(options: {
     pinnedLabel: personaActivityCfg?.label,
     // Production never drifts silently: requires explicit [activities.personas.<id>] pinned route!
     allowRouteDrift: personaActivityCfg?.allowRouteDrift === true,
-    heartbeatIntervalMs: effectiveHeartbeatMs,
+    minWakeMinutes: personaActivityCfg?.minWakeMinutes ?? 60,
+    maxWakeMinutes: personaActivityCfg?.maxWakeMinutes ?? 210,
+    ...(effectiveHeartbeatMs ? { heartbeatIntervalMs: effectiveHeartbeatMs } : {}),
     // Strictly filter to L0 items tagged with the exact target scope (never leak DM items to groups!)
     getScopedMemoryExcerpt: (scope: string) => {
       if (!scope || !fs.existsSync(statePath)) return "";

@@ -1,5 +1,5 @@
 {
- "hash": "33f31936217c1dfb709aa787ef6a204464cb69b42d9dc2dc90b21b71fb0a5f73",
+ "hash": "a07ea8621ab0198ba24d02494068f39e6819b7c4a9e436553d9c04f48ad45f27",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -528,6 +528,8 @@
    "channelId": "string",
    "scope": "string",
    "label?": "string",
+   "minWakeMinutes?": "number",
+   "maxWakeMinutes?": "number",
    "heartbeatIntervalMinutes?": "number",
    "allowRouteDrift?": "boolean",
    "quietPolicy?": {

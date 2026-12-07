@@ -3,12 +3,14 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  DEFAULT_QUIET_POLICY,
   EmaActivityRegistry,
   EmaActivityScheduler,
   EmaActivityStore,
   EmaMicroDreamEngine,
   OpenLoopAmbientActivity,
   PenguinServerLLMClient,
+  computeNextOrganicWakeDelayMs,
   emptyMetrics,
   evaluateQuietPolicy,
   ensureEmaGlobalConfig,
@@ -557,5 +559,64 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     expect(skipped.reason).toBe("no_pinned_target_route");
 
     await scheduler.disposeAsync();
+  });
+
+  it("schedules organic circadian wakeups (sleeps through quiet hours, honors Open Loop due times, never metronomic)", () => {
+    // 1. Quiet hours (02:00 Asia/Shanghai) -> sleeps until 08:30 + morning jitter (15..75m)
+    const nightMs = Date.parse("2026-12-07T02:00:00+08:00");
+    const morningPlan = computeNextOrganicWakeDelayMs({
+      nowMs: nightMs,
+      policy: DEFAULT_QUIET_POLICY,
+      minWakeMinutes: 60,
+      maxWakeMinutes: 210,
+      random: () => 0.5, // 15 + 30 = 45m after 08:30 -> 09:15 (7h15m = 435m)
+    });
+    expect(morningPlan.reason).toBe("morning_wake");
+    expect(morningPlan.delayMs).toBe(435 * 60_000);
+
+    // 2. Afternoon work lull (15:00) leans longer than evening (20:00) for same random draw
+    const afternoonMs = Date.parse("2026-12-07T15:00:00+08:00");
+    const eveningMs = Date.parse("2026-12-07T20:00:00+08:00");
+    const aftPlan = computeNextOrganicWakeDelayMs({
+      nowMs: afternoonMs,
+      policy: DEFAULT_QUIET_POLICY,
+      minWakeMinutes: 60,
+      maxWakeMinutes: 210,
+      random: () => 0.5,
+    });
+    const evePlan = computeNextOrganicWakeDelayMs({
+      nowMs: eveningMs,
+      policy: DEFAULT_QUIET_POLICY,
+      minWakeMinutes: 60,
+      maxWakeMinutes: 210,
+      random: () => 0.5,
+    });
+    expect(aftPlan.reason).toBe("organic_rhythm");
+    expect(evePlan.reason).toBe("organic_rhythm");
+    expect(aftPlan.delayMs).toBeGreaterThan(evePlan.delayMs);
+
+    // 3. Upcoming Open Loop due in 40m wakes around dueAtMs + 2..12m slack instead of waiting 2.5h
+    const loopPlan = computeNextOrganicWakeDelayMs({
+      nowMs: afternoonMs,
+      policy: DEFAULT_QUIET_POLICY,
+      minWakeMinutes: 60,
+      maxWakeMinutes: 210,
+      earliestOpenLoopDueAtMs: afternoonMs + 40 * 60_000,
+      random: () => 0.5, // +7m slack -> 47m
+    });
+    expect(loopPlan.reason).toBe("open_loop_due");
+    expect(loopPlan.delayMs).toBe(47 * 60_000);
+
+    // 4. Self-paced model suggestion applies ±20% human jitter
+    const selfPlan = computeNextOrganicWakeDelayMs({
+      nowMs: afternoonMs,
+      policy: DEFAULT_QUIET_POLICY,
+      minWakeMinutes: 60,
+      maxWakeMinutes: 210,
+      suggestedDelayMinutes: 150,
+      random: () => 0.25, // 0.9x -> 135m
+    });
+    expect(selfPlan.reason).toBe("self_paced");
+    expect(selfPlan.delayMs).toBe(135 * 60_000);
   });
 });
