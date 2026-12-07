@@ -31,22 +31,34 @@ import {
   escapeXml,
   formatBatchToXml,
   PenguinServerLLMClient,
+  EmaActivityRegistry,
+  EmaActivityScheduler,
+  EmaActivityStore,
   EmaDreamEngine,
   EmaMediaScratchpad,
   EmaMicroDreamEngine,
   EmaMicroDreamCoordinator,
+  OpenLoopAmbientActivity,
   DEFAULT_D1_MAX_INDEX_BYTES,
   DEFAULT_D1_TARGET_INDEX_BYTES,
+  DEFAULT_QUIET_POLICY,
+  formatMemoryIndexMarkdown,
+  getLocalTimeParts,
   loadOrCreateCognitiveState,
   measureMemoryIndexBytes,
+  readActivityStoreSnapshot,
   readColdArchiveRecords,
   startParallelRouteSessionConsolidator,
+  type ActivitySchedulerStatus,
+  type DeliverIntentOutcome,
   type EmaAgentConfig,
   type EmaGlobalConfig,
   type EmaInput,
   type EmaPersonalityFeatureConfig,
   type MicroDreamCoordinatorStatus,
   type ParallelRouteSessionConsolidatorHandle,
+  type ProactiveIntent,
+  type QuietPolicyConfig,
   type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
 import type { BuiltinPersonaEntry } from "./persona-contract.js";
@@ -1883,6 +1895,7 @@ export function createCompanionMicroDreamCoordinator(options: {
   idleFlushMs?: number;
   tailRefreshThresholdTokens?: number;
   syncAgentsPolicy?: "immediate" | "on_idle_or_d1";
+  activityStore?: EmaActivityStore;
 }): EmaMicroDreamCoordinator {
   const safeId = assertSafeId(options.personaId, "persona id");
   const persona = getPersona(safeId, options.personasDir, options.globalCfg);
@@ -1910,6 +1923,7 @@ export function createCompanionMicroDreamCoordinator(options: {
   });
 
   const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
+  const activityStore = options.activityStore;
   const engine = new EmaMicroDreamEngine(
     {
       targetCharacter: charName,
@@ -1927,6 +1941,23 @@ export function createCompanionMicroDreamCoordinator(options: {
       targetIndexBytes: options.targetIndexBytes,
       d1MaxAttempts: options.d1MaxAttempts,
       d1SampleCount: options.d1SampleCount,
+      ...(activityStore
+        ? {
+            getOpenLoopsForScope: (route) =>
+              activityStore
+                .listOpenLoops({
+                  statuses: ["open", "followed_up"],
+                  world: route.world,
+                  channelId: route.channelId,
+                  scope: route.scope,
+                  limit: 8,
+                })
+                .map((l) => ({ id: l.id, title: l.title, summary: l.summary })),
+            onOpenLoopsExtracted: (payload) => {
+              activityStore.applyD0OpenLoopDelta(payload);
+            },
+          }
+        : {}),
     },
     { client },
   );
@@ -1937,6 +1968,200 @@ export function createCompanionMicroDreamCoordinator(options: {
     idleFlushMs: options.idleFlushMs ?? 5 * 60_000,
     tailRefreshThresholdTokens: options.tailRefreshThresholdTokens ?? 48_000,
     refreshSessionOnIdle: false,
+  });
+}
+
+/**
+ * Strictly read-only status snapshot for a persona's Open Loops, Dream Journal & Quiet Policy.
+ */
+export function readCompanionActivityStatusSnapshot(options: {
+  personaId: string;
+  personasDir: string;
+  globalCfg: EmaGlobalConfig;
+  policy?: Partial<QuietPolicyConfig>;
+}): {
+  status: ActivitySchedulerStatus;
+  openLoops: Array<{ id: string; title: string; status: string; scope: string; dueAtMs: number | null }>;
+  recentJournal: Array<{ id: string; kind: string; mood: string; title: string; content: string; delivered: boolean; createdAtMs: number }>;
+} | null {
+  const safeId = assertSafeId(options.personaId, "persona id");
+  const persona = getPersona(safeId, options.personasDir, options.globalCfg);
+  if (!persona) return null;
+
+  const dbPath = path.join(options.personasDir, safeId, "activities.sqlite");
+  const policy: QuietPolicyConfig = { ...DEFAULT_QUIET_POLICY, ...(options.policy || {}) };
+  const { dayStartMs, dayEndMs } = getLocalTimeParts(Date.now(), policy.timeZone);
+  const snap = readActivityStoreSnapshot(dbPath, dayStartMs, dayEndMs);
+
+  return {
+    status: {
+      running: false,
+      tickCount: 0,
+      openLoopsCount: snap.openLoopsCount,
+      journalCount: snap.journalCount,
+      personaSentTodayCount: snap.deliveryStats.personaSentTodayCount,
+      targetUnansweredStreak: snap.deliveryStats.targetUnansweredStreak,
+      targetLastInboundAtMs: snap.deliveryStats.targetLastInboundAtMs,
+      lastActiveRoute: snap.deliveryStats.lastActiveRoute,
+      quietPolicy: policy,
+      registeredActivities: ["builtin-open-loop-ambient"],
+      lastTick: null,
+    },
+    openLoops: snap.openLoops.map((l) => ({
+      id: l.id,
+      title: l.title,
+      status: l.status,
+      scope: l.scope,
+      dueAtMs: l.dueAtMs,
+    })),
+    recentJournal: snap.recentJournal.map((j) => ({
+      id: j.id,
+      kind: j.kind,
+      mood: j.mood,
+      title: j.title,
+      content: j.content,
+      delivered: j.delivered,
+      createdAtMs: j.createdAtMs,
+    })),
+  };
+}
+
+/**
+ * Delivers an approved `ProactiveIntent` directly through the bound World adapter's controlled
+ * `message.post` endpoint (strictly 1 message, strictly bound to `intent.world` + `intent.channelId`,
+ * returning real adapter ACK). Never lets an unbounded `allow-all` session redirect the target.
+ */
+export async function deliverProactiveIntentToWorld(
+  personaId: string,
+  intent: ProactiveIntent,
+  worldHub: SharedWorldHub,
+  personasDir = getPersonasDir(),
+  globalCfg?: EmaGlobalConfig,
+): Promise<DeliverIntentOutcome> {
+  const safeId = assertSafeId(personaId, "persona id");
+  const persona = getPersona(safeId, personasDir, globalCfg);
+  const charName =
+    persona?.parsed?.persona?.persona?.display_name ||
+    persona?.parsed?.persona?.persona?.name ||
+    safeId;
+
+  const worldInst = worldHub.worlds.get(intent.world);
+  if (!worldInst) {
+    return { status: "failed", reason: `world_not_mounted:${intent.world}` };
+  }
+
+  const text = intent.message.trim();
+  if (!text) {
+    return { status: "abstained", reason: "empty_proactive_message" };
+  }
+
+  try {
+    const res = await worldInst.interact(
+      worldHub.ctx,
+      {
+        id: safeId,
+        name: charName,
+        session: `proactive:${intent.id}`,
+      },
+      intent.channelId,
+      "message.post",
+      {
+        content: text,
+        message: text,
+        proactive: true,
+      },
+    );
+    if (!res.ok) {
+      return {
+        status: "failed",
+        reason: res.error || "world_adapter_rejected_post",
+      };
+    }
+    const data = res.data as Record<string, unknown> | undefined;
+    const adapterMessageId =
+      typeof data?.id === "string"
+        ? data.id
+        : typeof data?.messageId === "string"
+          ? data.messageId
+          : undefined;
+    return { status: "delivered", ...(adapterMessageId ? { adapterMessageId } : {}) };
+  } catch (err) {
+    return {
+      status: "failed",
+      reason: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+/**
+ * Creates a per-persona `EmaActivityScheduler` with Open Loops, Dream Journal, Quiet Policy,
+ * and strictly scope-filtered memory excerpts.
+ */
+export function createCompanionActivityScheduler(options: {
+  personaId: string;
+  personasDir: string;
+  globalCfg: EmaGlobalConfig;
+  runtime?: UseEmaRuntimeOptions;
+  projectId?: string;
+  policy?: Partial<QuietPolicyConfig>;
+  heartbeatIntervalMs?: number;
+  deliverIntent?: (intent: ProactiveIntent) => Promise<DeliverIntentOutcome>;
+}): EmaActivityScheduler {
+  const safeId = assertSafeId(options.personaId, "persona id");
+  const persona = getPersona(safeId, options.personasDir, options.globalCfg);
+  if (!persona) {
+    throw new Error(`Persona "${safeId}" not found in ${options.personasDir}.`);
+  }
+  const charName =
+    persona.parsed?.persona?.persona?.display_name ||
+    persona.parsed?.persona?.persona?.name ||
+    safeId;
+  const protagonistName = persona.profile?.owner || "主人";
+  const personaDir = path.join(options.personasDir, safeId);
+  const statePath = path.join(personaDir, "cognitive-state.json");
+  const activitiesDbPath = path.join(personaDir, "activities.sqlite");
+  const projectId = options.projectId || "default_project";
+  const { baseUrl, token } = resolvePenguinServerConnection(options.runtime?.dataRoot);
+
+  const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
+  const store = new EmaActivityStore(activitiesDbPath);
+  const registry = new EmaActivityRegistry();
+  registry.register(
+    new OpenLoopAmbientActivity({
+      client,
+      targetCharacter: charName,
+      protagonistCharacter: protagonistName,
+      evaluatorAgentId: "default_agent",
+      fastModel: { thinkingLevel: "low" },
+    }),
+  );
+
+  return new EmaActivityScheduler({
+    store,
+    registry,
+    policy: options.policy,
+    heartbeatIntervalMs: options.heartbeatIntervalMs ?? 45 * 60_000,
+    // Strictly filter to L0 items tagged with the exact target scope (never leak DM items to groups!)
+    getScopedMemoryExcerpt: (scope: string) => {
+      if (!scope || !fs.existsSync(statePath)) return "";
+      try {
+        const raw = JSON.parse(fs.readFileSync(statePath, "utf8"));
+        const allL0 = Array.isArray(raw?.memoryIndex) ? raw.memoryIndex : [];
+        const scopedL0 = allL0
+          .filter(
+            (m: any) =>
+              typeof m?.setting === "string" &&
+              m.setting.includes(scope) &&
+              !m.rolledUpIntoEpochId,
+          )
+          .slice(-4);
+        if (scopedL0.length === 0) return "";
+        return formatMemoryIndexMarkdown(scopedL0, []);
+      } catch {
+        return "";
+      }
+    },
+    deliverIntent: options.deliverIntent,
   });
 }
 
