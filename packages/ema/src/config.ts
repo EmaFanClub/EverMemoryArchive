@@ -14,6 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+import type { QuietPolicyConfig } from "./activities/types.js";
 import {
   DEFAULT_MINIMAX_TTS_MAX_CHARS,
   DEFAULT_MINIMAX_TTS_MODEL,
@@ -292,6 +293,48 @@ export function updateEmaSensesSection(
   });
 }
 
+/**
+ * Atomically patches `[activities.personas.<personaId>]` in `config.toml` under the shared lock.
+ */
+export function updateEmaActivitiesPersonaSection(
+  configPath: string,
+  personaId: string,
+  updater: (prev: Record<string, unknown>) => Record<string, unknown>,
+): Record<string, unknown> {
+  const initialPath = path.resolve(configPath);
+  const resolvedPath = fs.existsSync(initialPath) ? fs.realpathSync(initialPath) : initialPath;
+  return withConfigFileLock(resolvedPath, () => {
+    const rawToml = parseToml(fs.readFileSync(resolvedPath, "utf8")) as Record<string, any>;
+    if (
+      !rawToml.activities ||
+      typeof rawToml.activities !== "object" ||
+      Array.isArray(rawToml.activities)
+    ) {
+      rawToml.activities = {};
+    }
+    if (
+      !rawToml.activities.personas ||
+      typeof rawToml.activities.personas !== "object" ||
+      Array.isArray(rawToml.activities.personas)
+    ) {
+      rawToml.activities.personas = {};
+    }
+    const prev =
+      rawToml.activities.personas[personaId] &&
+      typeof rawToml.activities.personas[personaId] === "object" &&
+      !Array.isArray(rawToml.activities.personas[personaId])
+        ? ({ ...(rawToml.activities.personas[personaId] as Record<string, unknown>) } as Record<
+            string,
+            unknown
+          >)
+        : {};
+    const result = updater(prev);
+    rawToml.activities.personas[personaId] = result;
+    writeTomlDocumentAtomic(resolvedPath, rawToml);
+    return result;
+  });
+}
+
 export interface EmaWorldBilibiliConfig {
   dbPath: string;
   rooms: string[];
@@ -309,6 +352,27 @@ export interface EmaGlobalSandboxConfig {
   allowedBins: string[];
   roPaths?: string[];
   emaAgents?: string[];
+}
+
+export interface EmaPersonaActivityConfig {
+  /** Pinned target world (e.g. `"qqbot"`). Proactive messages NEVER drift away from this target. */
+  world: string;
+  /** Pinned target channel ID (e.g. `"qqbot:group:8FBC7C..."`). */
+  channelId: string;
+  /** Scope tag for memory & Open Loops isolation (defaults to `channelId`). */
+  scope: string;
+  /** Optional human-readable target label (e.g. `"遗忘的魔法书"`). */
+  label?: string;
+  /** Heartbeat interval in minutes (default 45). */
+  heartbeatIntervalMinutes?: number;
+  /** Whether to allow drifting to `lastActiveRoute` if unpinned (default `false`). */
+  allowRouteDrift?: boolean;
+  /** Optional per-persona Quiet Policy overrides. */
+  quietPolicy?: Partial<QuietPolicyConfig>;
+}
+
+export interface EmaActivitiesConfig {
+  personas: Record<string, EmaPersonaActivityConfig>;
 }
 
 export interface EmaGlobalConfig {
@@ -330,6 +394,7 @@ export interface EmaGlobalConfig {
     bindings?: Record<string, string>;
   };
   senses?: EmaSensesConfig;
+  activities?: EmaActivitiesConfig;
   sandbox?: EmaGlobalSandboxConfig;
 }
 
@@ -602,6 +667,147 @@ function parseSensesConfig(raw: unknown, sourcePath: string): EmaSensesConfig | 
   return tts ? { tts } : undefined;
 }
 
+function parseActivitiesConfig(
+  raw: unknown,
+  sourcePath: string,
+): EmaActivitiesConfig | undefined {
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(`[EMA Config Panic] Invalid [activities] section in ${sourcePath}`);
+  }
+  const obj = raw as Record<string, unknown>;
+  if (obj.personas === undefined) return undefined;
+  if (!obj.personas || typeof obj.personas !== "object" || Array.isArray(obj.personas)) {
+    throw new Error(`[EMA Config Panic] Invalid [activities.personas] section in ${sourcePath}`);
+  }
+  const personas: Record<string, EmaPersonaActivityConfig> = Object.create(null);
+  for (const [personaId, entryRaw] of Object.entries(obj.personas as Record<string, unknown>)) {
+    if (!entryRaw || typeof entryRaw !== "object" || Array.isArray(entryRaw)) {
+      throw new Error(
+        `[EMA Config Panic] Invalid [activities.personas.${personaId}] in ${sourcePath}`,
+      );
+    }
+    const entry = entryRaw as Record<string, unknown>;
+    const world = requireNonEmptyString(
+      entry.world,
+      `activities.personas.${personaId}.world`,
+      sourcePath,
+    );
+    const channelId = requireNonEmptyString(
+      entry.channel_id,
+      `activities.personas.${personaId}.channel_id`,
+      sourcePath,
+    );
+    if (entry.scope !== undefined && typeof entry.scope !== "string") {
+      throw new Error(
+        `[EMA Config Panic] activities.personas.${personaId}.scope must be a string in ${sourcePath}`,
+      );
+    }
+    const scope =
+      typeof entry.scope === "string" && entry.scope.trim() ? entry.scope.trim() : channelId;
+    if (entry.label !== undefined && typeof entry.label !== "string") {
+      throw new Error(
+        `[EMA Config Panic] activities.personas.${personaId}.label must be a string in ${sourcePath}`,
+      );
+    }
+    if (
+      entry.heartbeat_interval_minutes !== undefined &&
+      (typeof entry.heartbeat_interval_minutes !== "number" ||
+        !Number.isInteger(entry.heartbeat_interval_minutes) ||
+        entry.heartbeat_interval_minutes < 1 ||
+        entry.heartbeat_interval_minutes > 1440)
+    ) {
+      throw new Error(
+        `[EMA Config Panic] Invalid activities.personas.${personaId}.heartbeat_interval_minutes in ${sourcePath} (expected integer 1..1440)`,
+      );
+    }
+    if (
+      entry.allow_route_drift !== undefined &&
+      typeof entry.allow_route_drift !== "boolean"
+    ) {
+      throw new Error(
+        `[EMA Config Panic] activities.personas.${personaId}.allow_route_drift must be a boolean in ${sourcePath}`,
+      );
+    }
+
+    let quietPolicy: Partial<QuietPolicyConfig> | undefined;
+    if (entry.quiet_policy !== undefined) {
+      if (
+        !entry.quiet_policy ||
+        typeof entry.quiet_policy !== "object" ||
+        Array.isArray(entry.quiet_policy)
+      ) {
+        throw new Error(
+          `[EMA Config Panic] Invalid activities.personas.${personaId}.quiet_policy in ${sourcePath}`,
+        );
+      }
+      const qp = entry.quiet_policy as Record<string, unknown>;
+      const parsedQp: Partial<QuietPolicyConfig> = {};
+      if (qp.time_zone !== undefined) {
+        parsedQp.timeZone = requireNonEmptyString(
+          qp.time_zone,
+          `activities.personas.${personaId}.quiet_policy.time_zone`,
+          sourcePath,
+        );
+      }
+      if (qp.quiet_hours_start_minute !== undefined) {
+        if (typeof qp.quiet_hours_start_minute !== "number" || !Number.isInteger(qp.quiet_hours_start_minute)) {
+          throw new Error(
+            `[EMA Config Panic] Invalid quiet_hours_start_minute in ${sourcePath}`,
+          );
+        }
+        parsedQp.quietHoursStartMinute = qp.quiet_hours_start_minute;
+      }
+      if (qp.quiet_hours_end_minute !== undefined) {
+        if (typeof qp.quiet_hours_end_minute !== "number" || !Number.isInteger(qp.quiet_hours_end_minute)) {
+          throw new Error(
+            `[EMA Config Panic] Invalid quiet_hours_end_minute in ${sourcePath}`,
+          );
+        }
+        parsedQp.quietHoursEndMinute = qp.quiet_hours_end_minute;
+      }
+      if (qp.daily_proactive_cap !== undefined) {
+        if (typeof qp.daily_proactive_cap !== "number" || !Number.isInteger(qp.daily_proactive_cap)) {
+          throw new Error(`[EMA Config Panic] Invalid daily_proactive_cap in ${sourcePath}`);
+        }
+        parsedQp.dailyProactiveCap = qp.daily_proactive_cap;
+      }
+      if (qp.min_cooldown_minutes !== undefined) {
+        if (typeof qp.min_cooldown_minutes !== "number" || !Number.isInteger(qp.min_cooldown_minutes)) {
+          throw new Error(`[EMA Config Panic] Invalid min_cooldown_minutes in ${sourcePath}`);
+        }
+        parsedQp.minCooldownMinutes = qp.min_cooldown_minutes;
+      }
+      if (qp.max_consecutive_unanswered !== undefined) {
+        if (typeof qp.max_consecutive_unanswered !== "number" || !Number.isInteger(qp.max_consecutive_unanswered)) {
+          throw new Error(`[EMA Config Panic] Invalid max_consecutive_unanswered in ${sourcePath}`);
+        }
+        parsedQp.maxConsecutiveUnanswered = qp.max_consecutive_unanswered;
+      }
+      if (qp.recent_user_grace_minutes !== undefined) {
+        if (typeof qp.recent_user_grace_minutes !== "number" || !Number.isInteger(qp.recent_user_grace_minutes)) {
+          throw new Error(`[EMA Config Panic] Invalid recent_user_grace_minutes in ${sourcePath}`);
+        }
+        parsedQp.recentUserGraceMinutes = qp.recent_user_grace_minutes;
+      }
+      quietPolicy = parsedQp;
+    }
+
+    personas[personaId] = {
+      world,
+      channelId,
+      scope,
+      ...(typeof entry.label === "string" && entry.label.trim() ? { label: entry.label.trim() } : {}),
+      ...(typeof entry.heartbeat_interval_minutes === "number"
+        ? { heartbeatIntervalMinutes: entry.heartbeat_interval_minutes }
+        : {}),
+      allowRouteDrift: entry.allow_route_drift === true,
+      ...(quietPolicy ? { quietPolicy } : {}),
+    };
+  }
+  return Object.keys(personas).length > 0 ? { personas } : undefined;
+}
+
 export interface EnsureEmaGlobalConfigOptions {
   /** Penguin server data root (e.g. `~/.penguin/data` or injected `Paths.root`). */
   dataRoot?: string;
@@ -753,6 +959,7 @@ export function loadEmaGlobalConfig(
   }
 
   const senses = parseSensesConfig(parsed.senses, resolvedPath);
+  const activities = parseActivitiesConfig(parsed.activities, resolvedPath);
   const bindings = parseStringRecord(world.bindings);
 
   return {
@@ -808,6 +1015,7 @@ export function loadEmaGlobalConfig(
       ...(bindings ? { bindings } : {}),
     },
     ...(senses ? { senses } : {}),
+    ...(activities ? { activities } : {}),
     ...(parsed.sandbox && typeof parsed.sandbox === "object"
       ? {
           sandbox: {
