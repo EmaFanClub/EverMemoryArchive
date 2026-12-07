@@ -153,6 +153,12 @@ export function createDefaultCompressionPrompt(
   };
 }
 
+export function isPrivateMemoryScope(scope?: string): boolean {
+  if (!scope || typeof scope !== "string") return false;
+  const s = scope.trim().toLowerCase();
+  return s.includes(":c2c:") || s.startsWith("private:") || s.includes(":dm:");
+}
+
 /**
  * Formats the In-Context MemoryIndex (supporting both L1 Epoch rollups and L0 Scene indices)
  * into a compact Markdown block.
@@ -160,8 +166,12 @@ export function createDefaultCompressionPrompt(
 export function formatMemoryIndexMarkdown(
   memoryIndex: SceneMemoryIndexItem[],
   l1MemoryIndex: EpochMemoryIndexItem[] = [],
+  options?: { excludePrivateScopes?: boolean },
 ): string {
-  const activeL0 = memoryIndex.filter((m) => !m.rolledUpIntoEpochId);
+  const excludePrivate = options?.excludePrivateScopes === true;
+  const activeL0 = memoryIndex.filter(
+    (m) => !m.rolledUpIntoEpochId && (!excludePrivate || !isPrivateMemoryScope(m.scope)),
+  );
 
   if (l1MemoryIndex.length === 0 && activeL0.length === 0) {
     return "（当前尚无已归档的场景记忆，处于初遇/序章阶段。）";
@@ -383,7 +393,7 @@ ${exemplarsSection}
 ## 7. 情景记忆索引 (In-Context MemoryIndex — ${totalMemoryDesc})
 以下是你（${personality.name}）与${protagonist}及同伴们共同经历并沉淀的记忆索引。在回应${protagonist}或回忆往事时，请自然地调用这些记忆细节与情感脉络，绝不捏造与记忆冲突的经历：
 
-${formatMemoryIndexMarkdown(memoryIndex, l1MemoryIndex)}
+${formatMemoryIndexMarkdown(memoryIndex, l1MemoryIndex, { excludePrivateScopes: true })}
 
 ---
 

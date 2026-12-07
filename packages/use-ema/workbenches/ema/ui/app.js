@@ -1277,16 +1277,29 @@ async function loadPersonaArchive(personaId = state.currentId) {
 async function exportPortableBackup() {
   const targetPersonaId = state.currentId;
   if (!targetPersonaId) return;
+  const includeCold = window.confirm(
+    "是否在备份中包含完整冷归档原始对话记录？（点击「确定」导出含冷归档的完整备份，点击「取消」仅导出轻量快照。注意：备份不含全局密钥，但自由文本可能包含私密对话内容，请妥善保管。）",
+  );
   try {
-    const res = await fetch(apiUrl(`persona/backup?id=${encodeURIComponent(targetPersonaId)}`));
+    const query = includeCold
+      ? `persona/backup?id=${encodeURIComponent(targetPersonaId)}&includeColdArchive=1`
+      : `persona/backup?id=${encodeURIComponent(targetPersonaId)}`;
+    const res = await fetch(apiUrl(query));
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
       throw new Error(errData.error || `HTTP ${res.status}`);
     }
-    const blob = await res.blob();
+    const text = await res.text();
+    let parsedManifest = null;
+    try {
+      parsedManifest = JSON.parse(text)?.manifest || null;
+    } catch {
+      parsedManifest = null;
+    }
+    const blob = new Blob([text], { type: "application/json;charset=utf-8" });
     const dateTag = new Date().toISOString().slice(0, 10);
     // Always bind downloaded filename to the captured persona ID from request launch (never currentId after await)
-    const filename = `ema-snapshot-${targetPersonaId}-${dateTag}.json`;
+    const filename = `ema-${includeCold ? "backup" : "snapshot"}-${targetPersonaId}-${dateTag}.json`;
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -1295,9 +1308,42 @@ async function exportPortableBackup() {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast(`已导出快照备份 (${filename})`);
+    const warnSuffix =
+      parsedManifest?.warnings?.length > 0
+        ? `（含 ${parsedManifest.warnings.length} 条告警）`
+        : parsedManifest?.partialSnapshot
+          ? "（部分快照）"
+          : "";
+    showToast(`已导出 ${filename}${warnSuffix}`);
   } catch (err) {
     showError(`导出备份失败: ${err.message}`);
+  }
+}
+
+async function importPortableBackupFile(file) {
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const backup = JSON.parse(text);
+    const suggestedId = `${String(backup?.personaId || "companion").replace(/[^a-zA-Z0-9_-]/g, "-")}-restored`;
+    const targetPersonaId = window.prompt("请输入恢复后的新角色 ID（仅限字母/数字/-/_，不会覆盖现有角色）：", suggestedId);
+    if (!targetPersonaId || !targetPersonaId.trim()) return;
+    const res = await fetch(apiUrl("persona/backup/restore"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetPersonaId: targetPersonaId.trim(), backup }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    const r = data.restored || {};
+    const syncNote = data.agentsMdSynced === false ? "（注意：AGENTS.md 同步未完成）" : "";
+    showToast(
+      `已恢复角色 ${data.personaId}：${r.memoryIndexScenes ?? 0} 条记忆、${r.coldArchiveScenes ?? 0} 条冷归档、${r.openLoops ?? 0} 条未闭合、${r.dreamJournal ?? 0} 条手账${syncNote}`,
+    );
+    const openNow = window.confirm(`角色 ${data.personaId} 已恢复成功。是否现在切换到该角色？`);
+    await fetchPersonasList(openNow ? data.personaId : state.currentId);
+  } catch (err) {
+    showError(`导入备份失败: ${err.message}`);
   }
 }
 
@@ -1770,6 +1816,33 @@ function getWorldSummaryAndStatus(key, c) {
     const boundName = getPersonaDisplayName(boundId);
     const modeLabel = cfg.transport === "webhook" ? "Webhook" : "WebSocket";
     const envLabel = cfg.sandbox ? " · 沙箱" : "";
+    // Render gateway health severity & phase FIRST so critical disconnect alerts are never hidden by lastError.
+    const observerAlert = Array.isArray(live?.alerts)
+      ? live.alerts.find((a) => a && a.source === "observer")
+      : null;
+    if (live?.gatewayHealth?.severity === "critical") {
+      const detail = live.lastError ? `（最近错误：${live.lastError}）` : "";
+      return {
+        active: false,
+        isError: true,
+        statusText: "断连告警",
+        summary: `${live.gatewayHealth.alert || "QQ 网关持续断连"}${detail}`,
+      };
+    }
+    if (live?.gatewayState === "connecting" || live?.gatewayState === "reconnecting") {
+      const retryNote =
+        live?.gatewayHealth?.alert ||
+        (live?.gatewayHealth?.reconnectAttempt > 0
+          ? `正在第 ${live.gatewayHealth.reconnectAttempt} 次自动重连腾讯网关…`
+          : "正在握手腾讯 WebSocket 网关…");
+      const detail = live.lastError ? `（${live.lastError}）` : "";
+      return {
+        active: true,
+        isError: live?.gatewayHealth?.severity === "warning",
+        statusText: live?.gatewayState === "reconnecting" ? "重连中" : "连接中",
+        summary: `AppID ${cfg.appId} · ${retryNote}${detail}`,
+      };
+    }
     if (live?.lastError) {
       return { active: false, isError: true, statusText: "连接异常", summary: live.lastError };
     }
@@ -1793,22 +1866,18 @@ function getWorldSummaryAndStatus(key, c) {
         typeof live.inboundCount === "number" && live.inboundCount > 0
           ? ` · 已收 ${live.inboundCount} / 已回 ${live.replyCount || 0}${live.lastInboundSummary ? `（最近：${live.lastInboundSummary}）` : ""}`
           : " · 等待消息测试";
-      const obsWarn = live.observer?.warning
-        ? " · 提示：未接 SnowLuma/OneBot 观察者，受官方协议限制无法看见商城大表情"
-        : live.observer?.active
-          ? " · 表情观察者已接入"
-          : "";
+      const obsPart = observerAlert
+        ? ` · 观察者告警：${observerAlert.message}`
+        : live.observer?.warning
+          ? " · 提示：未接 SnowLuma/OneBot 观察者，受官方协议限制无法看见商城大表情"
+          : live.observer?.active
+            ? " · 表情观察者已接入"
+            : "";
       return {
         active: true,
-        statusText: "在线",
-        summary: `AppID ${cfg.appId} · ${modeLabel}${envLabel} · 绑定「${boundName}」${msgPart}${obsWarn}`,
-      };
-    }
-    if (live?.gatewayState === "connecting" || live?.gatewayState === "reconnecting") {
-      return {
-        active: true,
-        statusText: "连接中",
-        summary: `AppID ${cfg.appId} · 正在握手腾讯 WebSocket 网关…`,
+        isError: Boolean(observerAlert && observerAlert.severity === "critical"),
+        statusText: observerAlert ? "在线(观察者异常)" : "在线",
+        summary: `AppID ${cfg.appId} · ${modeLabel}${envLabel} · 绑定「${boundName}」${msgPart}${obsPart}`,
       };
     }
     return {
@@ -2731,6 +2800,19 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("btn-export-backup")?.addEventListener("click", () => {
     void exportPortableBackup();
+  });
+
+  document.getElementById("btn-import-backup")?.addEventListener("click", () => {
+    const inp = document.getElementById("input-import-backup");
+    if (inp) {
+      inp.value = "";
+      inp.click();
+    }
+  });
+
+  document.getElementById("input-import-backup")?.addEventListener("change", (e) => {
+    const file = e.target?.files?.[0];
+    if (file) void importPortableBackupFile(file);
   });
 
   const archiveTabOrder = ["memory", "loops", "journal", "memos"];

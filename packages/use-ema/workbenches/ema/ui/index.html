@@ -290,7 +290,9 @@
               </div>
               <div class="drawer-header-actions">
                 <button id="btn-refresh-archive" class="btn btn-ghost btn-sm" type="button" title="刷新档案">刷新</button>
-                <button id="btn-export-backup" class="btn btn-secondary btn-sm" type="button" title="导出不含密钥的伴侣便携备份">导出备份</button>
+                <button id="btn-export-backup" class="btn btn-secondary btn-sm" type="button" title="导出伴侣备份（排除全局密钥；自由文本可能含敏感对话）">导出备份</button>
+                <button id="btn-import-backup" class="btn btn-ghost btn-sm" type="button" title="从备份 JSON 导入为新伴侣">导入</button>
+                <input type="file" id="input-import-backup" accept="application/json,.json" style="display: none;">
                 <button id="btn-close-memory" class="btn btn-ghost btn-sm" type="button">关闭</button>
               </div>
             </div>
@@ -434,6 +436,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script src="./app.js?v=14"></script>
+  <script src="./app.js?v=16"></script>
 </body>
 </html>

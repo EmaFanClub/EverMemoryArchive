@@ -75,9 +75,15 @@ function encodeServerFrame(opcode: number, payload: Buffer): Buffer {
  * (handles masked client frames, 16-bit & 64-bit extended lengths, fragmented text frames,
  * ping/pong, and close frames with zero external dependencies).
  */
+const MAX_WS_MESSAGE_BYTES = 16 * 1024 * 1024;
+const MAX_WS_FRAGMENTS = 256;
+const MAX_WS_ASSEMBLY_MS = 10_000;
+
 class Rfc6455ServerSocket implements OneBotWsSocketLike {
   private buffer: Buffer = Buffer.alloc(0);
   private fragChunks: Buffer[] = [];
+  private fragBytes = 0;
+  private fragStartedAtMs: number | null = null;
   private closed = false;
 
   constructor(
@@ -124,6 +130,10 @@ class Rfc6455ServerSocket implements OneBotWsSocketLike {
   private handleClose(): void {
     if (this.closed) return;
     this.closed = true;
+    this.buffer = Buffer.alloc(0);
+    this.fragChunks = [];
+    this.fragBytes = 0;
+    this.fragStartedAtMs = null;
     this.handlers.onClose();
   }
 
@@ -195,11 +205,40 @@ class Rfc6455ServerSocket implements OneBotWsSocketLike {
         continue;
       }
       if (opcode === 0x1 || opcode === 0x0) {
+        if (opcode === 0x0 && this.fragChunks.length === 0) {
+          this.close(1002, "Unexpected continuation frame");
+          return;
+        }
+        if (opcode === 0x1 && this.fragChunks.length > 0) {
+          this.close(1002, "Interleaved text frame during fragmentation");
+          return;
+        }
+        const now = Date.now();
+        if (this.fragChunks.length === 0) {
+          this.fragStartedAtMs = now;
+        } else if (this.fragStartedAtMs !== null && now - this.fragStartedAtMs > MAX_WS_ASSEMBLY_MS) {
+          this.close(1008, "Fragment assembly timeout");
+          return;
+        }
+        if (this.fragChunks.length + 1 > MAX_WS_FRAGMENTS) {
+          this.close(1009, "Too many fragments");
+          return;
+        }
+        this.fragBytes += payload.length;
+        if (this.fragBytes > MAX_WS_MESSAGE_BYTES) {
+          this.fragChunks = [];
+          this.fragBytes = 0;
+          this.fragStartedAtMs = null;
+          this.close(1009, "Message too large");
+          return;
+        }
         this.fragChunks.push(payload);
         if (fin) {
           const full =
-            this.fragChunks.length === 1 ? this.fragChunks[0] : Buffer.concat(this.fragChunks);
+            this.fragChunks.length === 1 ? this.fragChunks[0] : Buffer.concat(this.fragChunks, this.fragBytes);
           this.fragChunks = [];
+          this.fragBytes = 0;
+          this.fragStartedAtMs = null;
           this.handlers.onMessage(full.toString("utf8"));
         }
       }
@@ -217,6 +256,8 @@ export class OneBotWsObserver {
   private activeSocket: OneBotWsSocketLike | null = null;
   private mode: "forward-ws" | "reverse-ws" | "disconnected" = "disconnected";
   private forwardReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private forwardConnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private hadReverseConnection = false;
   private reconnectAttempt = 0;
   private disposed = false;
 
@@ -226,6 +267,8 @@ export class OneBotWsObserver {
   private eventsReceived = 0;
   private rpcCalls = 0;
   private lastConnectedAt: number | null = null;
+  private disconnectedSinceMs: number | null = null;
+  private consecutiveFailures = 0;
   private lastEventAt: number | null = null;
   private lastError: string | null = null;
 
@@ -245,7 +288,7 @@ export class OneBotWsObserver {
     return this.activeSocket !== null;
   }
 
-  getStatus(): {
+  getStatus(nowMs: number = Date.now()): {
     connected: boolean;
     mode: "forward-ws" | "reverse-ws" | "disconnected";
     wsUrl: string | null;
@@ -253,17 +296,39 @@ export class OneBotWsObserver {
     eventsReceived: number;
     rpcCalls: number;
     lastConnectedAt: number | null;
+    disconnectedSinceMs: number | null;
+    disconnectedDurationMs: number;
+    consecutiveFailures: number;
+    health: "ok" | "warning" | "critical";
     lastEventAt: number | null;
     lastError: string | null;
   } {
+    const connected = this.activeSocket !== null;
+    const disconnectedDurationMs =
+      !connected && this.disconnectedSinceMs !== null
+        ? Math.max(0, nowMs - this.disconnectedSinceMs)
+        : 0;
+    let health: "ok" | "warning" | "critical" = "ok";
+    const expectsConnection = Boolean(this.wsUrl) || this.hadReverseConnection;
+    if (expectsConnection && !connected) {
+      if (disconnectedDurationMs >= 120_000 || this.consecutiveFailures >= 5) {
+        health = "critical";
+      } else if (disconnectedDurationMs >= 30_000 || this.consecutiveFailures >= 2) {
+        health = "warning";
+      }
+    }
     return {
-      connected: this.activeSocket !== null,
+      connected,
       mode: this.mode,
       wsUrl: this.wsUrl ? this.wsUrl.replace(/access_token=[^&]+/gi, "access_token=***") : null,
       observedGroups: [...this.observedGroups],
       eventsReceived: this.eventsReceived,
       rpcCalls: this.rpcCalls,
       lastConnectedAt: this.lastConnectedAt,
+      disconnectedSinceMs: this.disconnectedSinceMs,
+      disconnectedDurationMs,
+      consecutiveFailures: this.consecutiveFailures,
+      health,
       lastEventAt: this.lastEventAt,
       lastError: this.lastError,
     };
@@ -353,13 +418,17 @@ export class OneBotWsObserver {
         if (this.activeSocket === serverSock) {
           this.activeSocket = null;
           this.mode = "disconnected";
+          this.disconnectedSinceMs = Date.now();
           this.rejectAllPendingRpcs("Reverse WebSocket closed");
         }
       },
     });
     this.activeSocket = serverSock;
     this.mode = "reverse-ws";
+    this.hadReverseConnection = true;
     this.lastConnectedAt = Date.now();
+    this.disconnectedSinceMs = null;
+    this.consecutiveFailures = 0;
     this.lastError = null;
     return true;
   }
@@ -369,6 +438,13 @@ export class OneBotWsObserver {
     if (this.forwardReconnectTimer) {
       clearTimeout(this.forwardReconnectTimer);
       this.forwardReconnectTimer = null;
+    }
+    if (this.forwardConnectTimer) {
+      clearTimeout(this.forwardConnectTimer);
+      this.forwardConnectTimer = null;
+    }
+    if (this.disconnectedSinceMs === null) {
+      this.disconnectedSinceMs = Date.now();
     }
 
     let targetUrl = this.wsUrl;
@@ -391,7 +467,25 @@ export class OneBotWsObserver {
       close: (code, reason) => ws.close(code, reason),
     };
 
+    let opened = false;
+    this.forwardConnectTimer = setTimeout(() => {
+      this.forwardConnectTimer = null;
+      if (opened || this.disposed) return;
+      this.lastError = "Forward WebSocket connect timeout";
+      try {
+        ws.close(4000, "connect timeout");
+      } catch {
+        // ignore
+      }
+      this.scheduleForwardReconnect();
+    }, 15_000);
+
     ws.addEventListener("open", () => {
+      opened = true;
+      if (this.forwardConnectTimer) {
+        clearTimeout(this.forwardConnectTimer);
+        this.forwardConnectTimer = null;
+      }
       if (this.disposed) {
         ws.close(1000);
         return;
@@ -399,12 +493,18 @@ export class OneBotWsObserver {
       this.activeSocket = adapter;
       this.mode = "forward-ws";
       this.reconnectAttempt = 0;
+      this.consecutiveFailures = 0;
+      this.disconnectedSinceMs = null;
       this.lastConnectedAt = Date.now();
       this.lastError = null;
     });
 
     ws.addEventListener("message", (evt) => {
       const raw = typeof evt.data === "string" ? evt.data : String(evt.data);
+      if (Buffer.byteLength(raw, "utf8") > MAX_WS_MESSAGE_BYTES) {
+        this.lastError = "Forward WebSocket message exceeded size cap";
+        return;
+      }
       this.handleIncomingText(raw);
     });
 
@@ -413,9 +513,16 @@ export class OneBotWsObserver {
     });
 
     ws.addEventListener("close", () => {
+      if (this.forwardConnectTimer) {
+        clearTimeout(this.forwardConnectTimer);
+        this.forwardConnectTimer = null;
+      }
       if (this.activeSocket === adapter) {
         this.activeSocket = null;
         this.mode = "disconnected";
+        if (this.disconnectedSinceMs === null) {
+          this.disconnectedSinceMs = Date.now();
+        }
         this.rejectAllPendingRpcs("Forward WebSocket closed");
       }
       if (!this.disposed) {
@@ -426,7 +533,12 @@ export class OneBotWsObserver {
 
   private scheduleForwardReconnect(): void {
     if (this.disposed || !this.wsUrl) return;
-    const delayMs = Math.min(30_000, 1_000 * Math.pow(2, Math.min(this.reconnectAttempt, 5)));
+    if (this.disconnectedSinceMs === null) {
+      this.disconnectedSinceMs = Date.now();
+    }
+    this.consecutiveFailures += 1;
+    const baseDelay = Math.min(30_000, 1_000 * Math.pow(2, Math.min(this.reconnectAttempt, 5)));
+    const delayMs = Math.max(500, Math.round(baseDelay * (0.8 + Math.random() * 0.4)));
     this.reconnectAttempt += 1;
     this.forwardReconnectTimer = setTimeout(() => {
       this.forwardReconnectTimer = null;
@@ -554,6 +666,10 @@ export class OneBotWsObserver {
     if (this.forwardReconnectTimer) {
       clearTimeout(this.forwardReconnectTimer);
       this.forwardReconnectTimer = null;
+    }
+    if (this.forwardConnectTimer) {
+      clearTimeout(this.forwardConnectTimer);
+      this.forwardConnectTimer = null;
     }
     this.rejectAllPendingRpcs("OneBotWsObserver disposed");
     if (this.activeSocket) {

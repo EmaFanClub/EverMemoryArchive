@@ -25,6 +25,20 @@ export interface QQBotEventEnvelope {
   data: Record<string, unknown>;
 }
 
+export interface QQBotGatewayHealth {
+  readonly state: "connecting" | "ready" | "reconnecting" | "closed";
+  readonly severity: "ok" | "warning" | "critical";
+  readonly alert: string | null;
+  readonly reconnectAttempt: number;
+  readonly consecutiveFailures: number;
+  readonly totalReconnects: number;
+  readonly lastReadyAt: number | null;
+  readonly lastHeartbeatAckAt: number | null;
+  readonly disconnectedSinceMs: number | null;
+  readonly disconnectedDurationMs: number;
+  readonly lastCloseCode: number | null;
+}
+
 export interface QQBotGatewayClientOptions {
   auth: QQBotTokenManager;
   rest: QQBotRestClient;
@@ -33,6 +47,10 @@ export interface QQBotGatewayClientOptions {
   onEvent: (envelope: QQBotEventEnvelope) => void | Promise<void>;
   onError?: (err: Error) => void;
   onStateChange?: (state: "connecting" | "ready" | "reconnecting" | "closed") => void;
+  /** Optional clock override for deterministic reconnect/health tests. */
+  now?: () => number;
+  /** Maximum ms allowed to complete WS open + HELLO + READY/RESUMED handshake (default 15000). */
+  handshakeTimeoutMs?: number;
 }
 
 export class QQBotGatewayClient {
@@ -45,10 +63,13 @@ export class QQBotGatewayClient {
   private readonly onStateChange?: (
     state: "connecting" | "ready" | "reconnecting" | "closed",
   ) => void;
+  private readonly now: () => number;
+  private readonly handshakeTimeoutMs: number;
 
   private ws: WebSocket | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private handshakeTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   private sessionId: string | null = null;
   /** Latest sequence number received from gateway (used for `op: 1` heartbeats). */
@@ -64,6 +85,12 @@ export class QQBotGatewayClient {
   /** Halts further `lastAckedSeq` advancement on the current socket after a handler failure. */
   private dispatchFailed = false;
   private reconnectAttempt = 0;
+  private consecutiveFailures = 0;
+  private totalReconnects = 0;
+  private lastReadyAt: number | null = null;
+  private lastHeartbeatAckAt: number | null = null;
+  private disconnectedSinceMs: number | null = null;
+  private lastCloseCode: number | null = null;
   private _state: "connecting" | "ready" | "reconnecting" | "closed" = "closed";
 
   constructor(options: QQBotGatewayClientOptions) {
@@ -74,14 +101,57 @@ export class QQBotGatewayClient {
     this.onEvent = options.onEvent;
     this.onError = options.onError;
     this.onStateChange = options.onStateChange;
+    this.now = options.now ?? (() => Date.now());
+    this.handshakeTimeoutMs = Math.max(1_000, options.handshakeTimeoutMs ?? 15_000);
   }
 
   get state(): "connecting" | "ready" | "reconnecting" | "closed" {
     return this._state;
   }
 
+  getHealth(nowMs: number = this.now()): QQBotGatewayHealth {
+    const disconnectedDurationMs =
+      this._state !== "ready" && this.disconnectedSinceMs !== null
+        ? Math.max(0, nowMs - this.disconnectedSinceMs)
+        : 0;
+    let severity: "ok" | "warning" | "critical" = "ok";
+    let alert: string | null = null;
+    if (this._state === "closed" && this.lastCloseCode !== null && this.lastCloseCode !== 1000) {
+      severity = "critical";
+      alert = `QQ 网关因终止码 ${this.lastCloseCode} 停止重连，请检查 AppID/AppSecret 或权限配置。`;
+    } else if (
+      this._state !== "ready" &&
+      (disconnectedDurationMs >= 120_000 || this.consecutiveFailures >= 5)
+    ) {
+      severity = "critical";
+      alert = `QQ 网关已持续断连 ${Math.round(disconnectedDurationMs / 1000)}s（连续重连失败 ${this.consecutiveFailures} 次），正在自动退避重连。`;
+    } else if (
+      this._state === "reconnecting" &&
+      (disconnectedDurationMs >= 30_000 || this.consecutiveFailures >= 2)
+    ) {
+      severity = "warning";
+      alert = `QQ 网关连接波动，正在第 ${this.reconnectAttempt} 次自动重连。`;
+    }
+    return {
+      state: this._state,
+      severity,
+      alert,
+      reconnectAttempt: this.reconnectAttempt,
+      consecutiveFailures: this.consecutiveFailures,
+      totalReconnects: this.totalReconnects,
+      lastReadyAt: this.lastReadyAt,
+      lastHeartbeatAckAt: this.lastHeartbeatAckAt,
+      disconnectedSinceMs: this.disconnectedSinceMs,
+      disconnectedDurationMs,
+      lastCloseCode: this.lastCloseCode,
+    };
+  }
+
   async connect(): Promise<void> {
     this.closed = false;
+    if (this.disconnectedSinceMs === null) {
+      this.disconnectedSinceMs = this.now();
+    }
     try {
       await this.openSocket();
     } catch (err) {
@@ -126,6 +196,10 @@ export class QQBotGatewayClient {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
+    if (this.handshakeTimer) {
+      clearTimeout(this.handshakeTimer);
+      this.handshakeTimer = null;
+    }
     if (options.resetSession) {
       this.sessionId = null;
       this.lastReceivedSeq = null;
@@ -142,7 +216,17 @@ export class QQBotGatewayClient {
   }
 
   private setState(next: "connecting" | "ready" | "reconnecting" | "closed"): void {
+    const prev = this._state;
     this._state = next;
+    if (next === "ready") {
+      this.lastReadyAt = this.now();
+      this.disconnectedSinceMs = null;
+      this.consecutiveFailures = 0;
+    } else if (prev === "ready" && this.disconnectedSinceMs === null) {
+      this.disconnectedSinceMs = this.now();
+    } else if ((next === "reconnecting" || next === "closed") && this.disconnectedSinceMs === null) {
+      this.disconnectedSinceMs = this.now();
+    }
     this.onStateChange?.(next);
   }
 
@@ -151,9 +235,38 @@ export class QQBotGatewayClient {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
+    if (this.handshakeTimer) {
+      clearTimeout(this.handshakeTimer);
+      this.handshakeTimer = null;
+    }
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
+    }
+    if (this.handshakeTimer) {
+      clearTimeout(this.handshakeTimer);
+      this.handshakeTimer = null;
+    }
+  }
+
+  private armHandshakeTimeout(ws: WebSocket, gen: number): void {
+    if (this.handshakeTimer) {
+      clearTimeout(this.handshakeTimer);
+    }
+    this.handshakeTimer = setTimeout(() => {
+      this.handshakeTimer = null;
+      if (this.closed || this.ws !== ws || gen !== this.socketGeneration || this._state === "ready") {
+        return;
+      }
+      this.onError?.(new Error("[EMA QQBot Gateway] Handshake timed out before READY; reconnecting."));
+      this.retireSocket(ws, gen, "handshake timeout");
+    }, this.handshakeTimeoutMs);
+  }
+
+  private clearHandshakeTimeout(): void {
+    if (this.handshakeTimer) {
+      clearTimeout(this.handshakeTimer);
+      this.handshakeTimer = null;
     }
   }
 
@@ -172,6 +285,7 @@ export class QQBotGatewayClient {
     // Fresh per-socket dispatch queue so a stalled handler on a retired socket
     // can never block readiness or replay on the replacement socket.
     this.dispatchChain = Promise.resolve();
+    this.armHandshakeTimeout(ws, gen);
 
     ws.addEventListener("message", (event) => {
       void this.handleMessage(ws, gen, String(event.data ?? ""));
@@ -197,6 +311,7 @@ export class QQBotGatewayClient {
       if (this.closed) return;
 
       const closeCode = typeof event?.code === "number" ? event.code : 0;
+      this.lastCloseCode = closeCode;
       // Official Tencent QQ Bot close code policy:
       // Terminal protocol/auth/config errors (4001/4002/4004/4010-4014/4914/4915): stop reconnecting.
       const TERMINAL_CODES = new Set([4001, 4002, 4004, 4010, 4011, 4012, 4013, 4014, 4914, 4915]);
@@ -267,6 +382,7 @@ export class QQBotGatewayClient {
             this.lastAckedSeq = seq;
           }
           this.reconnectAttempt = 0;
+          this.clearHandshakeTimeout();
           this.setState("ready");
           break;
         }
@@ -279,6 +395,7 @@ export class QQBotGatewayClient {
               this.lastAckedSeq = seq;
             }
             this.reconnectAttempt = 0;
+            this.clearHandshakeTimeout();
             this.setState("ready");
           });
           break;
@@ -319,13 +436,15 @@ export class QQBotGatewayClient {
         break;
       }
       case 9: {
-        // Invalid session: clear session and re-identify
+        // Invalid session: proactively invalidate OAuth token cache in case token expired, then re-identify.
+        this.auth.invalidate();
         this.retireSocket(ws, gen, "invalid session", { resetSession: true });
         break;
       }
       case 11:
         // Heartbeat ACK
         this.awaitingHeartbeatAck = false;
+        this.lastHeartbeatAckAt = this.now();
         break;
       default:
         break;
@@ -388,7 +507,12 @@ export class QQBotGatewayClient {
   private scheduleReconnect(): void {
     if (this.closed || this.reconnectTimer) return;
     this.reconnectAttempt += 1;
-    const delayMs = Math.min(30_000, 1000 * Math.pow(2, Math.min(this.reconnectAttempt - 1, 5)));
+    this.consecutiveFailures += 1;
+    this.totalReconnects += 1;
+    const baseDelay = Math.min(30_000, 1000 * Math.pow(2, Math.min(this.reconnectAttempt - 1, 5)));
+    // Jittered exponential backoff (±20%) to avoid synchronized reconnect storms
+    const jitterFactor = 0.8 + Math.random() * 0.4;
+    const delayMs = Math.max(500, Math.round(baseDelay * jitterFactor));
     this.setState("reconnecting");
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
