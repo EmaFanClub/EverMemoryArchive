@@ -42,6 +42,7 @@
     "@prismshadow/penguin-core": "^0.2.21",
     "fast-xml-parser": "^5.12.0",
     "hono": "^4.13.16",
+    "silk-wasm": "^3.7.1",
     "smol-toml": "^1.9.1"
   },
   "peerDependencies": {

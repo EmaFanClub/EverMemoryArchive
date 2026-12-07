@@ -268,7 +268,7 @@ export class SqliteWorldStore {
     return Number(info.changes) > 0;
   }
 
-  readRecent(partId: string, limit = 30): EmaInput[] {
+  readRecent(partId: string, limit = 30, options?: { includeRecalled?: boolean }): EmaInput[] {
     const safeLimit = Math.max(1, Math.min(limit, 500));
     const rows = this.db
       .prepare(
@@ -277,7 +277,7 @@ export class SqliteWorldStore {
       )
       .all(partId, safeLimit) as Array<Record<string, unknown>>;
 
-    return rows.reverse().map((row) => ({
+    const mapped = rows.reverse().map((row) => ({
       id: String(row.item_id),
       world: this.worldId,
       partId: String(row.channel_id),
@@ -294,6 +294,54 @@ export class SqliteWorldStore {
           : undefined,
       metadata: typeof row.raw_meta_json === "string" ? safeJsonParse(row.raw_meta_json) : undefined,
     }));
+
+    if (options?.includeRecalled) {
+      return mapped;
+    }
+    return mapped.filter((m) => m.metadata?.recalled !== true);
+  }
+
+  getChannelMessageById(partId: string, itemId: string): EmaInput | null {
+    const row = this.db
+      .prepare(
+        `SELECT item_id, channel_id, sender_id, sender_name, content, attachments_json, reply_to, raw_meta_json, created_at
+         FROM messages WHERE channel_id = ? AND item_id = ?`,
+      )
+      .get(partId, itemId) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      id: String(row.item_id),
+      world: this.worldId,
+      partId: String(row.channel_id),
+      sender: {
+        id: String(row.sender_id),
+        name: String(row.sender_name),
+      },
+      content: String(row.content),
+      timestamp: Number(row.created_at),
+      replyTo: typeof row.reply_to === "string" ? row.reply_to : undefined,
+      attachments:
+        typeof row.attachments_json === "string"
+          ? (safeJsonParse(row.attachments_json) as EmaAttachment[] | undefined)
+          : undefined,
+      metadata: typeof row.raw_meta_json === "string" ? safeJsonParse(row.raw_meta_json) : undefined,
+    };
+  }
+
+  markMessageRecalled(partId: string, itemId: string, recalledAt = Date.now()): boolean {
+    const existing = this.getChannelMessageById(partId, itemId);
+    if (!existing) return false;
+    const nextMeta = {
+      ...(existing.metadata ?? {}),
+      recalled: true,
+      recalledAt,
+    };
+    const info = this.db
+      .prepare(
+        `UPDATE messages SET raw_meta_json = ? WHERE channel_id = ? AND item_id = ?`,
+      )
+      .run(JSON.stringify(nextMeta), partId, itemId);
+    return Number(info.changes) > 0;
   }
 
   getCursor(partId: string): string | null {

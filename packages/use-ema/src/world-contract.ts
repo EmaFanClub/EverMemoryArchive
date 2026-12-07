@@ -10,6 +10,7 @@ import { Interface, type Opaque, type Slot } from "@prismshadow/penguin-core/ker
 import type {
   EmaAttachment,
   EmaGlobalConfig,
+  EmaTtsSynthesizer,
   EmaWorld,
   SqliteWorldStore,
 } from "@prism-shadow/EverMemoryArchive";
@@ -39,6 +40,8 @@ export interface EmaWorldContribution {
     c2c?: boolean;
     groupMention?: boolean;
     media?: boolean;
+    voice?: boolean;
+    recall?: boolean;
     webhook?: boolean;
     websocket?: boolean;
   };
@@ -92,6 +95,8 @@ export interface EmaWorldFactoryDeps {
   config: EmaGlobalConfig;
   store: Opaque<"SqliteWorldStore", SqliteWorldStore>;
   dbPath: string;
+  /** Optional dynamic getter for server-side TTS synthesis (keeps API keys out of agent sandbox). */
+  getTtsSynthesizer?: () => EmaTtsSynthesizer | null;
   /** Optional hosted companion auto-responder backed by Studio's chat pipeline. */
   dispatchToCompanion?: (
     req: EmaWorldCompanionDispatchRequest,

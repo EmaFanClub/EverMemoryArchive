@@ -1,7 +1,7 @@
 ---
 name: ema-world
 description: "Interact with external EMA Worlds (QQ Bot, Web, Bilibili, Channel) via `ema world`, judge natural human IM turn-taking with non-blocking `ema world defer`, perceive multimodal image/sticker attachments with scratchpad originals, manage reminders via Penguin's native `penguin schedule`, and delegate heavy tasks asynchronously via `run_subagent(run_in_background: true)`."
-version: 2026.12.07.3
+version: 2026.12.07.4
 ---
 
 # EMA World Interaction Skill
@@ -61,7 +61,23 @@ ema world post /world/<World>/actions/message.post --channel "<Channel>" --messa
   ema world ls
   ema world get /world/<World>/channels
   ```
-- If more than 60 minutes have passed since the user's last message on `qqbot`, append `--proactive` to use the proactive push quota.
+- If the 60-minute / 5-reply passive window on `qqbot` has expired or been exhausted, append `--proactive` to allow fallback to the proactive daily quota (text/image only; `--proactive` falls back when needed rather than forcing proactive mode).
+- **Native QQ Voice Bubbles (`--voice`, passive reply window only)**: When a moment feels warmer or more natural spoken aloud (e.g. goodnight, comfort, quick laugh, or when the user asks for a voice message), send a native `.silk` voice bubble directly (server-side MiniMax TTS — never look for API keys; cannot be combined with `--message` text in the same post):
+  ```bash
+  ema world post /world/qqbot/actions/message.post --channel "<Channel>" --voice "早安呀，昨晚睡得好吗？" --emotion happy
+  ```
+  Supported `--emotion`: `auto` (default), `happy`, `calm`, `sad`, `surprised`, `angry`. Keep voice lines concise and natural (no stage-direction brackets or unclosed `<OS>` tags; official vocal cues like `(chuckle)` or `(sighs)` are allowed sparingly).
+- **Local Images, Verified `.silk` Audio & Files (`--image` / `--audio` / `--video` / `--file`, <= 5 MiB)**:
+  ```bash
+  ema world post /world/qqbot/actions/message.post --channel "<Channel>" --image /path/to/pic.png --message "你看这张图"
+  ema world post /world/qqbot/actions/message.post --channel "<Channel>" --file /path/to/notes.pdf
+  ```
+  Note: `--audio` only accepts verified `.silk`/`.slk` files (for spoken replies, always use `--voice`); to anchor a reply to a specific inbound message, use `--reply-to-msg-id "<inboundMsgId>"`.
+- **Recall Your Own Sent QQ Message (`message.recall`)**:
+  ```bash
+  ema world post /world/qqbot/actions/message.recall --channel "<Channel>" --message-id "<outboundMessageId>"
+  ```
+  Only outbound messages sent by this bot in the exact target channel can be recalled.
 
 ## 5. Reminders & Autonomous Routines (`penguin schedule`)
 

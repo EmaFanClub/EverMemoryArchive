@@ -1,5 +1,5 @@
 {
- "hash": "c3a4a9b1a4de2ba70db6c10198fa1b840258848beb363a4ae1122fcd644107db",
+ "hash": "a478c7249475cf0b588429f9329e9fc1312858ea1dd8c1924f4937b60d71c863",
  "ifaces": {},
  "types": {},
  "modules": {
@@ -32,6 +32,8 @@
        "c2c": true,
        "groupMention": true,
        "media": true,
+       "voice": true,
+       "recall": true,
        "websocket": true,
        "webhook": true
       },

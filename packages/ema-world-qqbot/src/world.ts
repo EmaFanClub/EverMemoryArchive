@@ -13,11 +13,15 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import {
   EmaWorld,
+  MINIMAX_VALID_EMOTIONS,
+  sanitizeTextForMiniMaxTts,
   type Disposable,
   type EmaActor,
   type EmaAttachment,
   type EmaCtx,
   type EmaInput,
+  type EmaTtsEmotion,
+  type EmaTtsSynthesizer,
   type EmaWorldQQBotConfig,
   type Id,
   type SqliteWorldStore,
@@ -43,9 +47,12 @@ import {
   type QQBotEventEnvelope,
 } from "./gateway.js";
 import {
+  assertValidQQPathSegment,
   createQQBotRestClient,
+  validateQQBotAttachmentUpload,
   type QQBotRestClient,
   type QQBotSendResult,
+  type ValidatedQQBotAttachment,
 } from "./rest.js";
 
 export type QQBotWorldConfig = EmaWorldQQBotConfig;
@@ -91,6 +98,9 @@ export interface QQBotWorldOptions {
   onError?: (err: Error) => void;
   /** Optional clock override for deterministic tests. */
   now?: () => number;
+  /** Optional server-side TTS synthesizer (or dynamic getter) for native `.silk` voice bubbles. */
+  ttsSynthesizer?: EmaTtsSynthesizer | null;
+  getTtsSynthesizer?: () => EmaTtsSynthesizer | null;
 }
 
 const PASSIVE_WINDOW_TTL_MS = 60 * 60 * 1000;
@@ -224,6 +234,8 @@ export class QQBotWorld extends EmaWorld {
   private readonly onObserverFaceLateMatch?: QQBotWorldOptions["onObserverFaceLateMatch"];
   private readonly onError?: (err: Error) => void;
   private readonly now: () => number;
+  private readonly ttsSynthesizer?: EmaTtsSynthesizer | null;
+  private readonly getTtsSynthesizerFn?: () => EmaTtsSynthesizer | null;
   readonly wsObserver: OneBotWsObserver;
 
   private gateway: QQBotGatewayClient | null = null;
@@ -251,6 +263,8 @@ export class QQBotWorld extends EmaWorld {
     this.onObserverFaceLateMatch = options.onObserverFaceLateMatch;
     this.onError = options.onError;
     this.now = options.now ?? (() => Date.now());
+    this.ttsSynthesizer = options.ttsSynthesizer ?? null;
+    this.getTtsSynthesizerFn = options.getTtsSynthesizer;
 
     const secret = this.tryResolveSecret();
     this.auth =
@@ -279,6 +293,10 @@ export class QQBotWorld extends EmaWorld {
     } catch {
       return "";
     }
+  }
+
+  private resolveTtsSynthesizer(): EmaTtsSynthesizer | null {
+    return this.getTtsSynthesizerFn ? this.getTtsSynthesizerFn() : (this.ttsSynthesizer ?? null);
   }
 
   get isConfigured(): boolean {
@@ -352,23 +370,119 @@ export class QQBotWorld extends EmaWorld {
             message?: string;
             content?: string;
             attachment?: EmaAttachment;
+            voiceText?: string;
+            voiceEmotion?: string;
+            emotion?: string;
+            replyToMsgId?: string;
             proactive?: boolean;
           };
           const channelId = String(body.channelId || "").trim();
           const text = String(body.message ?? body.content ?? "").trim();
-          if (!channelId || (!text && !body.attachment)) {
+          const voiceText = typeof body.voiceText === "string" ? body.voiceText.trim() : "";
+          const rawEmotion =
+            typeof body.voiceEmotion === "string"
+              ? body.voiceEmotion.trim()
+              : typeof body.emotion === "string"
+                ? body.emotion.trim()
+                : "";
+          if (!channelId || (!text && !body.attachment && !voiceText)) {
             return new Response(
-              JSON.stringify({ error: "channelId and message (or attachment) are required." }),
+              JSON.stringify({
+                error: "channelId and message (or attachment / voiceText) are required.",
+              }),
               { status: 400, headers: { "content-type": "application/json" } },
             );
           }
+          if (voiceText && body.attachment) {
+            return new Response(
+              JSON.stringify({
+                error: "Cannot pass both voiceText and attachment in the same message.post call.",
+              }),
+              { status: 400, headers: { "content-type": "application/json" } },
+            );
+          }
+          if (body.attachment !== undefined) {
+            const validKinds = new Set(["image", "audio", "video", "file", "sticker"]);
+            if (
+              !body.attachment ||
+              typeof body.attachment !== "object" ||
+              Array.isArray(body.attachment) ||
+              !validKinds.has(body.attachment.kind)
+            ) {
+              return new Response(
+                JSON.stringify({
+                  error:
+                    "attachment must be an object with kind in image | audio | video | file | sticker.",
+                }),
+                { status: 400, headers: { "content-type": "application/json" } },
+              );
+            }
+          }
+          let voiceEmotion: EmaTtsEmotion | undefined;
+          if (rawEmotion) {
+            if (!MINIMAX_VALID_EMOTIONS.has(rawEmotion as EmaTtsEmotion)) {
+              return new Response(
+                JSON.stringify({
+                  error: `Invalid voiceEmotion '${rawEmotion}'. Expected one of: auto, happy, calm, sad, surprised, angry.`,
+                }),
+                { status: 400, headers: { "content-type": "application/json" } },
+              );
+            }
+            voiceEmotion = rawEmotion as EmaTtsEmotion;
+          }
           const result = await this.replyToChannel(channelId, text, {
             attachment: body.attachment,
+            voiceText: voiceText || undefined,
+            voiceEmotion,
+            replyToMsgId: typeof body.replyToMsgId === "string" ? body.replyToMsgId.trim() || undefined : undefined,
             proactive: body.proactive === true,
           });
           return { ok: true, channelId, ...result };
         },
-        "Send a passive or guarded proactive message via official QQ Bot API",
+        "Send a text, media (image/audio/video/file), or TTS SILK voice message via official QQ Bot API",
+      ),
+    );
+    handles.push(
+      ctx.router.serve(
+        "/world/qqbot/actions/message.recall",
+        async (routeCtx) => {
+          if (routeCtx.method !== "POST") {
+            return new Response(JSON.stringify({ error: "Method not allowed" }), {
+              status: 405,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          if (
+            routeCtx.body !== undefined &&
+            (typeof routeCtx.body !== "object" || routeCtx.body === null || Array.isArray(routeCtx.body))
+          ) {
+            return new Response(
+              JSON.stringify({ error: "JSON object body required." }),
+              { status: 400, headers: { "content-type": "application/json" } },
+            );
+          }
+          const body = (routeCtx.body || {}) as {
+            channelId?: unknown;
+            messageId?: unknown;
+          };
+          if (typeof body.channelId !== "string" || typeof body.messageId !== "string") {
+            return new Response(
+              JSON.stringify({ error: "channelId and messageId must be non-empty strings." }),
+              { status: 400, headers: { "content-type": "application/json" } },
+            );
+          }
+          const channelId = body.channelId.trim();
+          const messageId = body.messageId.trim();
+          if (!channelId || !messageId) {
+            return new Response(
+              JSON.stringify({ error: "channelId and messageId are required." }),
+              { status: 400, headers: { "content-type": "application/json" } },
+            );
+          }
+          await this.recallMessage(channelId, messageId);
+          return { ok: true, channelId, messageId, recalled: true };
+        },
+        "Recall a previously sent C2C or Group QQ Bot message",
       ),
     );
     handles.push(
@@ -865,6 +979,7 @@ export class QQBotWorld extends EmaWorld {
       lastUnhandledEventType: this.lastUnhandledEventType,
       lastError: this.lastError,
       lastDispatchError: this.lastDispatchError,
+      voiceCapable: Boolean(this.resolveTtsSynthesizer()?.isConfigured),
       observer,
       warnings: observer.warning ? [observer.warning] : [],
     };
@@ -1303,17 +1418,72 @@ export class QQBotWorld extends EmaWorld {
     return input;
   }
 
+  async recallMessage(channelId: string, messageId: string): Promise<void> {
+    if (!this.rest) {
+      throw new Error("[EMA QQBot] Cannot recall message: appId/appSecret is not configured.");
+    }
+    const parsed = parseQQBotChannelId(channelId);
+    if (!parsed) {
+      throw new Error(
+        `[EMA QQBot] Invalid channelId '${channelId}'. Expected 'qqbot:c2c:<openid>' or 'qqbot:group:<group_openid>'.`,
+      );
+    }
+    const safeOpenId = assertValidQQPathSegment(parsed.openId, "channel openId");
+    const safeMsgId = assertValidQQPathSegment(messageId, "messageId");
+
+    // Ownership & channel-binding gate: only allow recalling an outbound message that THIS bot
+    // actually sent in THIS exact channel (with a real persisted platform ID) and hasn't recalled yet.
+    const existing = this.store.getChannelMessageById(channelId, safeMsgId);
+    const expectedBotSender = `bot:${this.config.appId || "qqbot"}`;
+    if (
+      !existing ||
+      existing.metadata?.direction !== "outbound" ||
+      existing.sender.id !== expectedBotSender
+    ) {
+      throw new Error(
+        "[EMA QQBot] Refusing recall: messageId is not an outbound message sent by this bot in the target channel.",
+      );
+    }
+    if (existing.metadata?.recalled === true) {
+      throw new Error("[EMA QQBot] Message has already been recalled.");
+    }
+
+    if (parsed.scope === "group") {
+      await this.rest.recallGroupMessage(safeOpenId, safeMsgId);
+    } else {
+      await this.rest.recallC2CMessage(safeOpenId, safeMsgId);
+    }
+    this.store.markMessageRecalled(channelId, safeMsgId, this.now());
+  }
+
   /**
    * Sends a message to a `qqbot:c2c:<openid>` or `qqbot:group:<group_openid>` channel.
-   * Automatically claims the next atomic `(msg_id, msg_seq)` from `SqliteWorldStore` when
-   * inside the 60-minute / 5-reply passive window; outside or once exhausted requires
-   * `proactive: true` and enforces a persistent atomic `proactiveDailyLimit` in SQLite.
+   *
+   * Strict ordering (sol-reviewed):
+   * 1. Pure local validation (channel, attachment Base64/URL XOR & <= 5 MiB, TTS config & fail-closed
+   *    private-block sanitization, audio-no-text, audio passive-only gate).
+   * 2. Atomic SQLite reservation (`consumeReplyWindow` or `reserveDailyQuota`) BEFORE paying for TTS
+   *    or uploading media — prevents concurrent races on the last passive slot from double-calling TTS.
+   * 3. TTS synthesis (if `voiceText`) -> QQ REST upload & send -> verify positive platform `result.id`.
+   * 4. Persist strictly projected outbound record (no Base64, no unverified client paths/hashes) in an
+   *    isolated try/catch so a logging failure never masks a platform-sent message.
    */
   async replyToChannel(
     channelId: string,
     content: string,
-    options: { attachment?: EmaAttachment | null; proactive?: boolean; replyToMsgId?: string } = {},
-  ): Promise<{ mode: "passive" | "proactive"; result: QQBotSendResult }> {
+    options: {
+      attachment?: EmaAttachment | null;
+      voiceText?: string;
+      voiceEmotion?: EmaTtsEmotion;
+      proactive?: boolean;
+      replyToMsgId?: string;
+    } = {},
+  ): Promise<{
+    mode: "passive" | "proactive";
+    result: QQBotSendResult;
+    logPersisted: boolean;
+    voice?: { durationMs: number; bytes: number; sanitizedText: string; provider: string };
+  }> {
     if (!this.rest) {
       throw new Error("[EMA QQBot] Cannot send message: appId/appSecret is not configured.");
     }
@@ -1323,17 +1493,68 @@ export class QQBotWorld extends EmaWorld {
         `[EMA QQBot] Invalid channelId '${channelId}'. Expected 'qqbot:c2c:<openid>' or 'qqbot:group:<group_openid>'.`,
       );
     }
+    const safeOpenId = assertValidQQPathSegment(parsed.openId, "channel openId");
 
-    const now = this.now();
-    const replyWindow = this.store.consumeReplyWindow(channelId, now, options.replyToMsgId);
+    const trimmedContent = content.trim();
+    const trimmedVoiceText = typeof options.voiceText === "string" ? options.voiceText.trim() : "";
+    if (!trimmedContent && !options.attachment && !trimmedVoiceText) {
+      throw new Error("[EMA QQBot] Message content, attachment, or voiceText is required.");
+    }
+    if (trimmedVoiceText && options.attachment) {
+      throw new Error("[EMA QQBot] Cannot combine voiceText and attachment in the same send.");
+    }
+
+    // 1. Pure local validation BEFORE touching reply windows, proactive quotas, or paid TTS.
+    let validatedAttachment: ValidatedQQBotAttachment | null = null;
+    if (options.attachment) {
+      validatedAttachment = validateQQBotAttachmentUpload(options.attachment);
+    }
+
+    const isAudioSend = Boolean(trimmedVoiceText) || validatedAttachment?.kind === "audio";
+    if (isAudioSend && trimmedContent.length > 0) {
+      throw new Error(
+        "[EMA QQBot] QQ audio/voice bubbles do not carry simultaneous text content; send text separately.",
+      );
+    }
+
+    let tts: EmaTtsSynthesizer | null = null;
+    if (trimmedVoiceText) {
+      tts = this.resolveTtsSynthesizer();
+      if (!tts || !tts.isConfigured) {
+        throw new Error(
+          "[EMA QQBot] Voice message requested, but no TTS synthesizer is configured in [senses.tts].",
+        );
+      }
+      if (options.voiceEmotion && !MINIMAX_VALID_EMOTIONS.has(options.voiceEmotion)) {
+        throw new Error("[EMA QQBot] Invalid voiceEmotion.");
+      }
+      // Fail closed locally on unclosed <OS> blocks or empty sanitized text BEFORE claiming any slot!
+      const pub = tts.getPublicStatus();
+      const previewSanitized = sanitizeTextForMiniMaxTts(trimmedVoiceText, {
+        allowOfficialTags: pub.allowOfficialTags,
+        maxChars: pub.maxChars,
+      });
+      if (!previewSanitized) {
+        throw new Error("[EMA QQBot] voiceText is empty after sanitization.");
+      }
+    }
+
+    // 2. Atomic SQLite eligibility reservation BEFORE invoking paid TTS or network upload.
+    const reserveNow = this.now();
+    const replyWindow = this.store.consumeReplyWindow(channelId, reserveNow, options.replyToMsgId);
     if (!replyWindow) {
+      if (isAudioSend) {
+        throw new Error(
+          `[EMA QQBot] Audio/voice messages require an active 60-minute passive reply window for '${channelId}'; proactive audio push is disabled until scope contract is verified.`,
+        );
+      }
       if (options.proactive !== true) {
         throw new Error(
           `[EMA QQBot] No active 60-minute passive reply window for '${channelId}'. Pass proactive=true to send an active message.`,
         );
       }
       const limit = this.config.proactiveDailyLimit ?? 4;
-      const today = new Date(now).toISOString().slice(0, 10);
+      const today = new Date(reserveNow).toISOString().slice(0, 10);
       const scope = `qqbot:${this.config.appId || "default"}`;
       if (!this.store.reserveDailyQuota(scope, today, limit)) {
         throw new Error(
@@ -1342,32 +1563,100 @@ export class QQBotWorld extends EmaWorld {
       }
     }
 
+    // 3. Perform paid TTS synthesis (only after winning atomic slot!) and send via QQ REST.
+    let outboundAttachment: EmaAttachment | null = options.attachment ?? null;
+    let voiceMeta:
+      | { durationMs: number; bytes: number; sanitizedText: string; provider: string }
+      | undefined;
+
+    if (trimmedVoiceText && tts) {
+      const synthesized = await tts.synthesize({
+        text: trimmedVoiceText,
+        emotion: options.voiceEmotion,
+        outputFormat: "silk",
+      });
+      outboundAttachment = {
+        kind: "audio",
+        mimeType: synthesized.mimeType,
+        fileName: synthesized.fileName,
+        size: synthesized.bytes.byteLength,
+        fileDataBase64: Buffer.from(synthesized.bytes).toString("base64"),
+      };
+      validatedAttachment = validateQQBotAttachmentUpload(outboundAttachment);
+      voiceMeta = {
+        durationMs: synthesized.durationMs,
+        bytes: synthesized.bytes.byteLength,
+        sanitizedText: synthesized.sanitizedText,
+        provider: synthesized.provider,
+      };
+    }
+
+    const wireContent = isAudioSend ? "" : trimmedContent;
     const result =
       parsed.scope === "group"
-        ? await this.rest.sendGroupMessage(parsed.openId, content, replyWindow, options.attachment)
-        : await this.rest.sendC2CMessage(parsed.openId, content, replyWindow, options.attachment);
+        ? await this.rest.sendGroupMessage(safeOpenId, wireContent, replyWindow, outboundAttachment)
+        : await this.rest.sendC2CMessage(safeOpenId, wireContent, replyWindow, outboundAttachment);
 
-    // Record bot's own outbound reply in the shared channel log
-    this.store.appendMessage(channelId, {
-      id: result.id || `qqbot-out-${now}-${Math.random().toString(36).slice(2, 8)}`,
-      world: "qqbot",
-      partId: channelId,
-      sender: { id: `bot:${this.config.appId || "qqbot"}`, name: "EMA Bot" },
-      content,
-      timestamp: now,
-      replyTo: replyWindow?.msgId,
-      attachments: options.attachment ? [options.attachment] : undefined,
-      metadata: {
-        direction: "outbound",
-        mode: replyWindow ? "passive" : "proactive",
-        msgSeq: replyWindow?.msgSeq,
-      },
-    });
+    if (!result.id || !result.id.trim()) {
+      throw new Error("[EMA QQBot] Platform send did not return a positive message id.");
+    }
+
+    // 4. Clean projection for SQLite persistence (strictly verified fields only, never raw Base64
+    // or client-claimed localPath/sha256). Isolated try/catch so a DB error cannot falsely turn
+    // an already-delivered QQ message into a retryable send failure.
+    const persistedAttachment: EmaAttachment | undefined = validatedAttachment
+      ? {
+          kind: validatedAttachment.kind,
+          ...(validatedAttachment.source === "url" && validatedAttachment.url
+            ? { url: validatedAttachment.url }
+            : {}),
+          ...(validatedAttachment.mimeType ? { mimeType: validatedAttachment.mimeType } : {}),
+          ...(validatedAttachment.fileName ? { fileName: validatedAttachment.fileName } : {}),
+          ...(validatedAttachment.verifiedByteLength !== undefined
+            ? { size: validatedAttachment.verifiedByteLength }
+            : {}),
+        }
+      : undefined;
+
+    const sendNow = this.now();
+    let logPersisted = true;
+    try {
+      this.store.appendMessage(channelId, {
+        id: result.id,
+        world: "qqbot",
+        partId: channelId,
+        sender: { id: `bot:${this.config.appId || "qqbot"}`, name: "EMA Bot" },
+        content: voiceMeta ? `[语音] ${voiceMeta.sanitizedText}` : wireContent,
+        timestamp: sendNow,
+        replyTo: replyWindow?.msgId,
+        attachments: persistedAttachment ? [persistedAttachment] : undefined,
+        metadata: {
+          direction: "outbound",
+          mode: replyWindow ? "passive" : "proactive",
+          msgSeq: replyWindow?.msgSeq,
+          ...(voiceMeta
+            ? {
+                voiceDurationMs: voiceMeta.durationMs,
+                voiceProvider: voiceMeta.provider,
+              }
+            : {}),
+        },
+      });
+    } catch (err) {
+      logPersisted = false;
+      this.onError?.(
+        err instanceof Error
+          ? err
+          : new Error("[EMA QQBot] Failed to persist outbound message log after platform ACK."),
+      );
+    }
 
     this.replyCount += 1;
     return {
       mode: replyWindow ? "passive" : "proactive",
       result,
+      logPersisted,
+      ...(voiceMeta ? { voice: voiceMeta } : {}),
     };
   }
 }
