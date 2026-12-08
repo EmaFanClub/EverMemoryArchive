@@ -53,6 +53,7 @@ import { assertAgentIdentity } from "../../minimal.js";
 import {
   BilibiliLoginManager,
   type BilibiliLoginOptions,
+  type BilibiliLoginSession,
   type BilibiliAuthResult,
   type BilibiliBrowseFeedOptions,
   type BilibiliBrowseFeedResult,
@@ -181,10 +182,24 @@ export class BilibiliWorld extends EmaWorld {
   private feedBrowser: (
     options?: BilibiliBrowseFeedOptions,
   ) => Promise<BilibiliBrowseFeedResult>;
+  private loginSessionFactory?: (
+    options: BilibiliLoginOptions,
+  ) => Promise<BilibiliLoginSession>;
   private lastBrowseAt: number | null = null;
   private lastBrowseCount = 0;
   private lastBrowseError: string | null = null;
   private lastBrowseAuthenticated = false;
+  private authUid: string | null = null;
+  private authUname: string | null = null;
+  private authCheckedOnDisk = false;
+  private activeQrSession: {
+    session: BilibiliLoginSession | null;
+    state: "starting" | "not_scanned" | "scanned_waiting_confirm" | "success" | "expired" | "error";
+    qrDataUrl: string | null;
+    expiresAt: number | null;
+    message: string;
+    startedAt: number;
+  } | null = null;
 
   // Statements for social primitives (RFC-0002)
   private insertSocialNodeStmt: StatementSync | null = null;
@@ -345,6 +360,7 @@ export class BilibiliWorld extends EmaWorld {
           userDataDir: this.userDataDir,
           ...opt,
         }));
+    this.loginSessionFactory = options.loginSessionFactory;
     this.timezone = options.timezone ?? "Asia/Shanghai";
 
     this.dbPath = options.dbPath ?? "/tmp/ema-minimal-workspace/bilibili-state.sqlite";
@@ -991,12 +1007,279 @@ export class BilibiliWorld extends EmaWorld {
   }
 
   /**
+   * Resolves secret storage paths anchored beside `userDataDir` (never leaking cookies over HTTP).
+   */
+  private resolveAuthStoragePaths(): {
+    profileDir: string;
+    storageStatePath: string;
+    cookieSavePath: string;
+    qrImagePath: string;
+  } {
+    const profileDir = path.resolve(this.userDataDir || ".bilibili-profile");
+    const parentDir = path.dirname(profileDir);
+    return {
+      profileDir,
+      storageStatePath:
+        this.storageStatePath || path.join(parentDir, "bilibili-storage-state.json"),
+      cookieSavePath: path.join(parentDir, "bilibili-cookies.json"),
+      qrImagePath: path.join(parentDir, ".bilibili-login-qrcode.png"),
+    };
+  }
+
+  /**
+   * Inspects persisted Bilibili storageState / cookies (without launching Chrome) to hydrate
+   * authenticated uid/uname after daemon restarts.
+   */
+  private hydrateAuthSummaryFromDisk(): void {
+    if (this.authCheckedOnDisk) return;
+    this.authCheckedOnDisk = true;
+    try {
+      const { cookieSavePath, storageStatePath } = this.resolveAuthStoragePaths();
+      if (fs.existsSync(cookieSavePath)) {
+        const saved = JSON.parse(fs.readFileSync(cookieSavePath, "utf8")) as {
+          uid?: string;
+          uname?: string;
+          cookies?: Record<string, string>;
+        };
+        if (saved?.cookies?.SESSDATA && (saved?.cookies?.DedeUserID || saved?.uid)) {
+          this.lastBrowseAuthenticated = true;
+          this.authUid = String(saved.uid || saved.cookies.DedeUserID || "");
+          this.authUname = typeof saved.uname === "string" && saved.uname ? saved.uname : null;
+          return;
+        }
+      }
+      if (fs.existsSync(storageStatePath)) {
+        const state = JSON.parse(fs.readFileSync(storageStatePath, "utf8")) as {
+          cookies?: Array<{ name?: string; value?: string }>;
+        };
+        const sess = state?.cookies?.find((c) => c.name === "SESSDATA" && c.value);
+        const dede = state?.cookies?.find((c) => c.name === "DedeUserID" && c.value);
+        if (sess && dede) {
+          this.lastBrowseAuthenticated = true;
+          this.authUid = String(dede.value);
+        }
+      }
+    } catch {
+      // Ignore unreadable optional auth files
+    }
+  }
+
+  /**
+   * Returns secret-free auth & QR scan status for Studio Workbench.
+   */
+  getAuthStatus(): {
+    authenticated: boolean;
+    uid: string | null;
+    uname: string | null;
+    browserProfileDir: string | null;
+    qr: {
+      active: boolean;
+      state: "idle" | "starting" | "not_scanned" | "scanned_waiting_confirm" | "success" | "expired" | "error";
+      qrDataUrl: string | null;
+      expiresAt: number | null;
+      message: string;
+    };
+  } {
+    this.hydrateAuthSummaryFromDisk();
+    const qr = this.activeQrSession;
+    const isActive = Boolean(
+      qr && (qr.state === "starting" || qr.state === "not_scanned" || qr.state === "scanned_waiting_confirm"),
+    );
+    return {
+      authenticated: this.lastBrowseAuthenticated,
+      uid: this.authUid,
+      uname: this.authUname,
+      browserProfileDir: this.userDataDir || null,
+      qr: qr
+        ? {
+            active: isActive,
+            state: qr.state,
+            qrDataUrl: isActive ? qr.qrDataUrl : null,
+            expiresAt: qr.expiresAt,
+            message: qr.message,
+          }
+        : {
+            active: false,
+            state: "idle",
+            qrDataUrl: null,
+            expiresAt: null,
+            message: this.lastBrowseAuthenticated
+              ? "已登录 B 站浏览器 Profile"
+              : "尚未登录，当前以游客态浏览",
+          },
+    };
+  }
+
+  /**
+   * Starts a Workbench Bilibili QR code login session anchored to `bilibili-profile`,
+   * returning the base64 PNG QR data URL immediately while polling scan confirmation in the background.
+   */
+  async startQrLoginForWorkbench(): Promise<ReturnType<BilibiliWorld["getAuthStatus"]>> {
+    await this.cancelQrLoginForWorkbench();
+    const { profileDir, storageStatePath, cookieSavePath, qrImagePath } =
+      this.resolveAuthStoragePaths();
+
+    const qrRecord: NonNullable<BilibiliWorld["activeQrSession"]> = {
+      session: null,
+      state: "starting",
+      qrDataUrl: null,
+      expiresAt: null,
+      message: "正在启动真浏览器加载 B 站登录二维码…",
+      startedAt: Date.now(),
+    };
+    this.activeQrSession = qrRecord;
+
+    const loginOpts: BilibiliLoginOptions = {
+      headless: true,
+      userDataDir: profileDir,
+      storageStatePath,
+      cookieSavePath,
+      outputQrPath: qrImagePath,
+      timeoutMs: 180_000,
+      pollIntervalMs: 1_500,
+      onStatusChange: (st) => {
+        if (this.activeQrSession !== qrRecord) return;
+        if (st.status === "not_scanned") {
+          qrRecord.state = "not_scanned";
+          qrRecord.message = "请打开手机 B 站 App 扫描二维码";
+        } else if (st.status === "scanned_waiting_confirm") {
+          qrRecord.state = "scanned_waiting_confirm";
+          qrRecord.message = "已扫码，请在手机端点击确认登录";
+        } else if (st.status === "expired") {
+          qrRecord.state = "expired";
+          qrRecord.message = "二维码已过期，请重新生成";
+        } else if (st.status === "success") {
+          qrRecord.state = "success";
+          qrRecord.message = "登录成功，正在保存浏览器 Profile…";
+        }
+      },
+    };
+
+    try {
+      const session = this.loginSessionFactory
+        ? await this.loginSessionFactory(loginOpts)
+        : await new BilibiliLoginManager(loginOpts).createLoginSession();
+
+      if (this.activeQrSession !== qrRecord) {
+        await session.close().catch(() => {});
+        return this.getAuthStatus();
+      }
+
+      qrRecord.session = session;
+      qrRecord.qrDataUrl = session.info.qrDataUrl || null;
+      qrRecord.expiresAt = session.info.expiresAt || Date.now() + 180_000;
+      qrRecord.state = "not_scanned";
+      qrRecord.message = qrRecord.qrDataUrl
+        ? "请打开手机 B 站 App 扫描二维码"
+        : "二维码页面已就绪，但未能截取二维码图像，请重试";
+
+      // Poll scan confirmation asynchronously and always close browser context to release profile lock
+      void (async () => {
+        try {
+          const auth = await session.waitForScan(180_000);
+          if (this.activeQrSession !== qrRecord) return;
+          if (auth.success) {
+            this.lastBrowseAuthenticated = true;
+            this.authUid = auth.uid || this.authUid;
+            this.authUname = auth.uname || this.authUname;
+            this.authCheckedOnDisk = true;
+            if (auth.cookies) {
+              this.cookies = { ...this.cookies, ...auth.cookies };
+            }
+            qrRecord.state = "success";
+            qrRecord.qrDataUrl = null;
+            qrRecord.message = `登录成功：${auth.uname || auth.uid || "B站用户"}`;
+          } else {
+            qrRecord.state =
+              auth.message && auth.message.toLowerCase().includes("expired") ? "expired" : "error";
+            qrRecord.qrDataUrl = null;
+            qrRecord.message = auth.message || "扫码未完成或已超时";
+          }
+        } catch (err) {
+          if (this.activeQrSession === qrRecord) {
+            qrRecord.state = "error";
+            qrRecord.qrDataUrl = null;
+            qrRecord.message = err instanceof Error ? err.message : String(err);
+          }
+        } finally {
+          await session.close().catch(() => {});
+          if (qrRecord.session === session) {
+            qrRecord.session = null;
+          }
+        }
+      })();
+
+      return this.getAuthStatus();
+    } catch (err) {
+      if (this.activeQrSession === qrRecord) {
+        qrRecord.state = "error";
+        qrRecord.qrDataUrl = null;
+        qrRecord.message = err instanceof Error ? err.message : String(err);
+      }
+      return this.getAuthStatus();
+    }
+  }
+
+  /**
+   * Cancels any active Workbench QR login session and releases the Chrome profile lock immediately.
+   */
+  async cancelQrLoginForWorkbench(): Promise<ReturnType<BilibiliWorld["getAuthStatus"]>> {
+    const prev = this.activeQrSession;
+    this.activeQrSession = null;
+    if (prev?.session) {
+      await prev.session.close().catch(() => {});
+      prev.session = null;
+    }
+    return this.getAuthStatus();
+  }
+
+  /**
+   * Logs out Bilibili Workbench browser auth state (removes saved cookies/storageState and clears profile).
+   */
+  async logoutWorkbenchAuth(): Promise<ReturnType<BilibiliWorld["getAuthStatus"]>> {
+    await this.cancelQrLoginForWorkbench();
+    const { profileDir, storageStatePath, cookieSavePath, qrImagePath } =
+      this.resolveAuthStoragePaths();
+    for (const filePath of [storageStatePath, cookieSavePath, qrImagePath]) {
+      try {
+        if (fs.existsSync(filePath)) fs.rmSync(filePath, { force: true });
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+    try {
+      if (this.userDataDir && fs.existsSync(profileDir)) {
+        fs.rmSync(profileDir, { recursive: true, force: true });
+        fs.mkdirSync(profileDir, { recursive: true });
+      }
+    } catch {
+      // Ignore profile reset failure
+    }
+    this.cookies = undefined;
+    this.lastBrowseAuthenticated = false;
+    this.authUid = null;
+    this.authUname = null;
+    this.authCheckedOnDisk = true;
+    return this.getAuthStatus();
+  }
+
+  /**
    * Browses Bilibili via real Playwright browser profile and indexes the extracted
    * videos into this world's RFC-0002 `bilibili:feed:*` channel SQLite table.
    */
   async browseFeedViaBrowser(
     options: BilibiliBrowseFeedOptions = {},
   ): Promise<BilibiliBrowseFeedResult> {
+    if (this.activeQrSession?.session) {
+      return {
+        success: false,
+        authenticated: this.lastBrowseAuthenticated,
+        source: options.keyword?.trim() ? "search" : "home",
+        ...(options.keyword?.trim() ? { keyword: options.keyword.trim() } : {}),
+        items: [],
+        message: "Bilibili QR login is currently in progress; skipping browser browse to avoid profile lock conflict.",
+      };
+    }
     const result = await this.feedBrowser({
       userDataDir: this.userDataDir,
       ...options,
@@ -1285,15 +1568,43 @@ export class BilibiliWorld extends EmaWorld {
         return actionDoc;
       }
 
+      if (subpath === "auth/status") {
+        return { ok: true, ...this.getAuthStatus() };
+      }
+
+      if (subpath === "auth/qr/start") {
+        if (routeCtx.method !== "POST") {
+          throw new Error("POST required for /world/bilibili/auth/qr/start");
+        }
+        return this.startQrLoginForWorkbench().then((st) => ({ ok: true, ...st }));
+      }
+
+      if (subpath === "auth/qr/cancel") {
+        if (routeCtx.method !== "POST") {
+          throw new Error("POST required for /world/bilibili/auth/qr/cancel");
+        }
+        return this.cancelQrLoginForWorkbench().then((st) => ({ ok: true, ...st }));
+      }
+
+      if (subpath === "auth/logout") {
+        if (routeCtx.method !== "POST") {
+          throw new Error("POST required for /world/bilibili/auth/logout");
+        }
+        return this.logoutWorkbenchAuth().then((st) => ({ ok: true, ...st }));
+      }
+
       if (subpath === "status") {
-        const profileDir = this.userDataDir || null;
+        const auth = this.getAuthStatus();
         return {
           world: "bilibili",
           active: this.active,
           passive: this.passive,
           browserCapable: true,
-          browserProfileDir: profileDir,
-          authenticated: this.lastBrowseAuthenticated,
+          browserProfileDir: auth.browserProfileDir,
+          authenticated: auth.authenticated,
+          uid: auth.uid,
+          uname: auth.uname,
+          qrState: auth.qr.state,
           lastBrowseAt: this.lastBrowseAt,
           lastBrowseCount: this.lastBrowseCount,
           lastBrowseError: this.lastBrowseError,
@@ -1397,6 +1708,10 @@ export class BilibiliWorld extends EmaWorld {
    */
   dispose(): void {
     this.active = false;
+    if (this.activeQrSession?.session) {
+      void this.activeQrSession.session.close().catch(() => {});
+      this.activeQrSession = null;
+    }
     if (this.commentTimer) {
       clearInterval(this.commentTimer);
       this.commentTimer = null;

@@ -9,6 +9,8 @@ import type { EmaChannel, EmaNode, EmaChannelItem } from "../../channel.js";
 import type {
   BilibiliBrowseFeedOptions,
   BilibiliBrowseFeedResult,
+  BilibiliLoginOptions,
+  BilibiliLoginSession,
   BilibiliPublishDynamicResult,
 } from "./login.js";
 
@@ -251,6 +253,10 @@ export interface BilibiliWorldOptions {
   feedBrowser?: (
     options?: BilibiliBrowseFeedOptions,
   ) => Promise<BilibiliBrowseFeedResult>;
+  /** Custom QR login session factory for testing Workbench QR auth flow */
+  loginSessionFactory?: (
+    options: BilibiliLoginOptions,
+  ) => Promise<BilibiliLoginSession>;
   /** Custom comment like sender */
   commentLikeSender?: (
     targetId: string,

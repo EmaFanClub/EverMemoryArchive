@@ -1764,7 +1764,7 @@ const WORLD_CATALOG = [
   {
     key: "bilibili",
     name: "Bilibili",
-    desc: "接入直播间弹幕、视频评论区与私信互动",
+    desc: "真浏览器持久 Profile 刷推荐流、扫码登录养号，以及直播间/评论区/私信互动",
     hasTest: true,
   },
   {
@@ -1792,6 +1792,10 @@ const worldState = {
   draftByKey: {},
   savingKey: null,
   pollTimer: null,
+  biliAuth: null,
+  biliAuthBusy: false,
+  biliBrowseBusy: false,
+  biliQrPollTimer: null,
 };
 
 function getPersonaDisplayName(personaId) {
@@ -1887,26 +1891,60 @@ function getWorldSummaryAndStatus(key, c) {
     };
   }
   if (key === "bilibili") {
-    const active = Boolean(cfg.rooms?.length || cfg.videoTargets?.length || cfg.dmTargets?.length);
-    const summary = active
-      ? `直播间: ${(cfg.rooms || []).join(", ") || "无"} · 视频: ${(cfg.videoTargets || []).length} 个`
-      : "尚未填写直播间号或监听视频 BV 号";
-    return { active, statusText: active ? "已启用" : "待配置", summary };
+    const live = worldState.live?.bilibili || null;
+    const auth = worldState.biliAuth || null;
+    const authenticated = Boolean(auth?.authenticated ?? live?.authenticated);
+    const uname = auth?.uname || live?.uname || "";
+    const uid = auth?.uid || live?.uid || "";
+    const qrState = auth?.qr?.state || live?.qrState || "idle";
+    const browseCount = typeof live?.lastBrowseCount === "number" ? live.lastBrowseCount : 0;
+    const hasTargets = Boolean(cfg.rooms?.length || cfg.videoTargets?.length || cfg.dmTargets?.length);
+    if (qrState === "not_scanned" || qrState === "scanned_waiting_confirm" || qrState === "starting") {
+      return {
+        active: true,
+        statusText: qrState === "scanned_waiting_confirm" ? "待手机确认" : "扫码中",
+        summary: auth?.qr?.message || "正在使用真实浏览器扫码登录 bilibili-profile…",
+      };
+    }
+    if (authenticated) {
+      const accountLabel = uname ? `${uname}${uid ? ` (UID ${uid})` : ""}` : `UID ${uid || "已登录"}`;
+      const browseLabel = browseCount > 0 ? ` · 最近刷流 ${browseCount} 条` : " · 个性化推荐流就绪";
+      const extraLabel = hasTargets ? ` · 直播间 ${(cfg.rooms || []).length} / 视频 ${(cfg.videoTargets || []).length}` : "";
+      return {
+        active: true,
+        statusText: "已登录",
+        summary: `B站账号：${accountLabel}${browseLabel}${extraLabel}`,
+      };
+    }
+    const browsePart = live?.lastBrowseError
+      ? `浏览器提示：${live.lastBrowseError}`
+      : browseCount > 0
+        ? `游客态浏览器已就绪（最近刷流 ${browseCount} 条）· 点「配置」可扫码登录养号`
+        : "真浏览器游客态可用 · 点「配置」扫码登录 bilibili-profile 养专属推荐流";
+    return {
+      active: Boolean(live?.browserCapable || hasTargets),
+      isError: Boolean(live?.lastBrowseError),
+      statusText: live?.browserCapable ? "游客态" : "待配置",
+      summary: browsePart,
+    };
   }
   if (key === "web") {
+    const live = worldState.live?.web || null;
     const ch = cfg.channelId || "web:chatroom:default";
+    const compName = live?.companionName ? ` · 当前伴侣：${live.companionName}` : "";
     return {
       active: true,
-      statusText: "已启用",
-      summary: `绑定房间: ${ch}`,
+      statusText: "在线",
+      summary: `绑定房间: ${ch}${compName}`,
     };
   }
   if (key === "channel") {
-    const active = Boolean(cfg.channels?.length);
+    const live = worldState.live?.channel || null;
+    const active = Boolean(live?.configured || cfg.channels?.length);
     const summary = active
-      ? `已加入频道: ${(cfg.channels || []).join(", ")}`
-      : "尚未填写要加入的组织频道名称";
-    return { active, statusText: active ? "已启用" : "待配置", summary };
+      ? `已加入频道: ${(cfg.channels || live?.channels || []).join(", ")}`
+      : "未配置组织频道（需填写频道名并配置 PENGUIN_ORG_ID）";
+    return { active, statusText: active ? "已启用" : "未配置", summary };
   }
   return { active: false, statusText: "待配置", summary: "" };
 }
@@ -1974,19 +2012,82 @@ function renderWorldConfigFields(key, c) {
     `;
   }
   if (key === "bilibili") {
+    const live = worldState.live?.bilibili || {};
+    const auth = worldState.biliAuth || {
+      authenticated: Boolean(live.authenticated),
+      uid: live.uid || null,
+      uname: live.uname || null,
+      browserProfileDir: live.browserProfileDir || null,
+      qr: { active: false, state: live.qrState || "idle", qrDataUrl: null, message: "" },
+    };
+    const qr = auth.qr || { active: false, state: "idle", qrDataUrl: null, message: "" };
+    const isQrActive = Boolean(
+      qr.active || qr.state === "starting" || qr.state === "not_scanned" || qr.state === "scanned_waiting_confirm",
+    );
+    const accountDesc = auth.authenticated
+      ? `已登录：${auth.uname || "B站用户"}${auth.uid ? ` (UID ${auth.uid})` : ""}`
+      : "未登录（当前使用游客浏览器 Profile，扫码后可记住登录态与个性化推荐）";
     return `
-      <div class="field-group">
-        <label for="bili-rooms" class="field-label">直播间号（逗号分隔）</label>
-        <input type="text" id="bili-rooms" class="field-input field-input-sm" value="${escapeHtml((cfg.rooms || []).join(", "))}" placeholder="123456">
+      <div class="bili-auth-panel">
+        <div class="bili-auth-head">
+          <div class="bili-auth-meta">
+            <div class="bili-auth-title">
+              <span>B 站真浏览器扫码登录（bilibili-profile）</span>
+              <span class="status-badge ${auth.authenticated ? "active" : ""}">${auth.authenticated ? "已登录" : isQrActive ? "等待扫码" : "游客态"}</span>
+            </div>
+            <div class="bili-auth-sub">${escapeHtml(accountDesc)}</div>
+            ${auth.browserProfileDir ? `<div class="bili-auth-path">Profile: ${escapeHtml(auth.browserProfileDir)}</div>` : ""}
+          </div>
+          <div class="bili-auth-actions">
+            ${
+              isQrActive
+                ? `<button class="btn btn-secondary btn-sm" id="btn-bili-qr-cancel" type="button" ${worldState.biliAuthBusy ? "disabled" : ""}>取消扫码</button>`
+                : `<button class="btn btn-primary btn-sm" id="btn-bili-qr-start" type="button" ${worldState.biliAuthBusy ? "disabled" : ""}>${worldState.biliAuthBusy ? "启动浏览器…" : auth.authenticated ? "重新扫码切换账号" : "生成扫码二维码"}</button>`
+            }
+            ${
+              auth.authenticated && !isQrActive
+                ? `<button class="btn btn-ghost btn-sm" id="btn-bili-logout" type="button" ${worldState.biliAuthBusy ? "disabled" : ""}>退出登录</button>`
+                : ""
+            }
+            <button class="btn btn-secondary btn-sm" id="btn-bili-browse-now" type="button" ${worldState.biliBrowseBusy || isQrActive ? "disabled" : ""}>${worldState.biliBrowseBusy ? "浏览器刷新中…" : "测试刷推荐流"}</button>
+          </div>
+        </div>
+        ${
+          isQrActive || qr.state === "expired" || qr.state === "error" || qr.state === "success"
+            ? `
+          <div class="bili-qr-stage">
+            ${
+              qr.qrDataUrl
+                ? `<div class="bili-qr-frame"><img class="bili-qr-img" src="${escapeHtml(qr.qrDataUrl)}" alt="Bilibili 扫码登录二维码"></div>`
+                : isQrActive
+                  ? `<div class="bili-qr-placeholder">正在加载二维码…</div>`
+                  : ""
+            }
+            <div class="bili-qr-hint ${qr.state === "error" || qr.state === "expired" ? "is-error" : qr.state === "success" ? "is-ok" : ""}">
+              ${escapeHtml(qr.message || "请打开手机 B 站 App 扫码登录")}
+            </div>
+          </div>
+        `
+            : ""
+        }
       </div>
-      <div class="field-group">
-        <label for="bili-videos" class="field-label">监听视频 BV 号</label>
-        <input type="text" id="bili-videos" class="field-input field-input-sm" value="${escapeHtml((cfg.videoTargets || []).join(", "))}" placeholder="BV1xx411c7mD">
-      </div>
-      <div class="field-group">
-        <label for="bili-dms" class="field-label">私信用户 UID</label>
-        <input type="text" id="bili-dms" class="field-input field-input-sm" value="${escapeHtml((cfg.dmTargets || []).join(", "))}" placeholder="1001">
-      </div>
+      <details class="world-advanced-fold">
+        <summary>可选：直播间弹幕 / 视频评论 / 私信监听</summary>
+        <div class="world-advanced-grid">
+          <div class="field-group">
+            <label for="bili-rooms" class="field-label">直播间号（逗号分隔）</label>
+            <input type="text" id="bili-rooms" class="field-input field-input-sm" value="${escapeHtml((cfg.rooms || []).join(", "))}" placeholder="123456">
+          </div>
+          <div class="field-group">
+            <label for="bili-videos" class="field-label">监听视频 BV 号</label>
+            <input type="text" id="bili-videos" class="field-input field-input-sm" value="${escapeHtml((cfg.videoTargets || []).join(", "))}" placeholder="BV1xx411c7mD">
+          </div>
+          <div class="field-group">
+            <label for="bili-dms" class="field-label">私信用户 UID</label>
+            <input type="text" id="bili-dms" class="field-input field-input-sm" value="${escapeHtml((cfg.dmTargets || []).join(", "))}" placeholder="1001">
+          </div>
+        </div>
+      </details>
     `;
   }
   if (key === "web") {
@@ -2152,7 +2253,26 @@ function renderInstalledWorldsList() {
       const key = btn.getAttribute("data-toggle-world-cfg");
       worldState.expandedKey = worldState.expandedKey === key ? null : key;
       renderInstalledWorldsList();
+      if (worldState.expandedKey === "bilibili") {
+        void refreshBilibiliAuthStatus();
+      } else {
+        clearTimeout(worldState.biliQrPollTimer);
+        worldState.biliQrPollTimer = null;
+      }
     });
+  });
+
+  document.getElementById("btn-bili-qr-start")?.addEventListener("click", () => {
+    void startBilibiliQrLogin();
+  });
+  document.getElementById("btn-bili-qr-cancel")?.addEventListener("click", () => {
+    void cancelBilibiliQrLogin();
+  });
+  document.getElementById("btn-bili-logout")?.addEventListener("click", () => {
+    void logoutBilibiliProfile();
+  });
+  document.getElementById("btn-bili-browse-now")?.addEventListener("click", () => {
+    void testBilibiliBrowserBrowse();
   });
 
   listEl.querySelectorAll("[data-uninstall-world]").forEach((btn) => {
@@ -2230,6 +2350,131 @@ function scheduleWorldLivePoll() {
   }
 }
 
+async function refreshBilibiliAuthStatus() {
+  clearTimeout(worldState.biliQrPollTimer);
+  worldState.biliQrPollTimer = null;
+  try {
+    const res = await fetch(apiUrl("world/bilibili/auth/status"));
+    if (!res.ok) return;
+    const data = await res.json();
+    const prevState = worldState.biliAuth?.qr?.state;
+    worldState.biliAuth = data;
+    if (worldState.live?.bilibili) {
+      worldState.live.bilibili.authenticated = Boolean(data.authenticated);
+      worldState.live.bilibili.uid = data.uid || null;
+      worldState.live.bilibili.uname = data.uname || null;
+      worldState.live.bilibili.qrState = data.qr?.state || "idle";
+    }
+    if (prevState !== "success" && data.qr?.state === "success") {
+      showToast(data.qr.message || "B 站扫码登录成功");
+    }
+    if (worldState.expandedKey === "bilibili") {
+      renderInstalledWorldsList();
+      if (data.qr?.active) {
+        worldState.biliQrPollTimer = setTimeout(() => {
+          void refreshBilibiliAuthStatus();
+        }, 1500);
+      }
+    }
+  } catch {
+    // Ignore transient poll errors
+  }
+}
+
+async function startBilibiliQrLogin() {
+  worldState.biliAuthBusy = true;
+  worldState.biliAuth = {
+    ...(worldState.biliAuth || {}),
+    qr: { active: true, state: "starting", qrDataUrl: null, message: "正在启动真浏览器获取 B 站登录二维码…" },
+  };
+  renderInstalledWorldsList();
+  try {
+    const res = await fetch(apiUrl("world/bilibili/auth/qr/start"), { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    worldState.biliAuth = data;
+    worldState.biliAuthBusy = false;
+    renderInstalledWorldsList();
+    if (data.qr?.active) {
+      clearTimeout(worldState.biliQrPollTimer);
+      worldState.biliQrPollTimer = setTimeout(() => {
+        void refreshBilibiliAuthStatus();
+      }, 1500);
+    }
+  } catch (err) {
+    worldState.biliAuthBusy = false;
+    worldState.biliAuth = {
+      ...(worldState.biliAuth || {}),
+      qr: { active: false, state: "error", qrDataUrl: null, message: `获取二维码失败: ${err.message}` },
+    };
+    renderInstalledWorldsList();
+    showError(`获取 B 站二维码失败: ${err.message}`);
+  }
+}
+
+async function cancelBilibiliQrLogin() {
+  clearTimeout(worldState.biliQrPollTimer);
+  worldState.biliQrPollTimer = null;
+  worldState.biliAuthBusy = true;
+  renderInstalledWorldsList();
+  try {
+    const res = await fetch(apiUrl("world/bilibili/auth/qr/cancel"), { method: "POST" });
+    const data = await res.json();
+    if (res.ok) worldState.biliAuth = data;
+  } catch {
+    // Ignore cancel error
+  } finally {
+    worldState.biliAuthBusy = false;
+    renderInstalledWorldsList();
+  }
+}
+
+async function logoutBilibiliProfile() {
+  clearTimeout(worldState.biliQrPollTimer);
+  worldState.biliQrPollTimer = null;
+  worldState.biliAuthBusy = true;
+  renderInstalledWorldsList();
+  try {
+    const res = await fetch(apiUrl("world/bilibili/auth/logout"), { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    worldState.biliAuth = data;
+    showToast("已退出 B 站账号并重置浏览器 Profile");
+    await loadWorldConfig();
+  } catch (err) {
+    showError(`退出登录失败: ${err.message}`);
+  } finally {
+    worldState.biliAuthBusy = false;
+    renderInstalledWorldsList();
+  }
+}
+
+async function testBilibiliBrowserBrowse() {
+  worldState.biliBrowseBusy = true;
+  renderInstalledWorldsList();
+  try {
+    const res = await fetch(apiUrl("world/bilibili/actions/browse"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ maxItems: 6 }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || data.error || `HTTP ${res.status}`);
+    }
+    const items = data.result?.items || [];
+    const first = items[0]?.title ? `（如：${items[0].title.slice(0, 26)}）` : "";
+    showToast(`真浏览器刷新成功，获取 ${items.length} 条推荐${first}`);
+    await loadWorldConfig();
+    await refreshBilibiliAuthStatus();
+  } catch (err) {
+    showError(`B 站真浏览器刷流失败: ${err.message}`);
+  } finally {
+    worldState.biliBrowseBusy = false;
+    renderInstalledWorldsList();
+  }
+}
+
 async function bindWorldPersona(connector, personaId) {
   try {
     const res = await fetch(apiUrl("world-config"), {
@@ -2270,6 +2515,9 @@ async function installWorld(connector) {
     worldState.expandedKey = connector;
     showToast(data.message || "已安装外部世界");
     await loadWorldConfig();
+    if (connector === "bilibili") {
+      void refreshBilibiliAuthStatus();
+    }
   } catch (err) {
     showError(err.message);
   }

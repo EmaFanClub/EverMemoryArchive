@@ -232,12 +232,15 @@ export class BilibiliLoginManager {
       if (!fs.existsSync(profileDir)) {
         fs.mkdirSync(profileDir, { recursive: true });
       }
+      const executablePath = resolveChromeExecutablePath();
       context = await chromium.launchPersistentContext(profileDir, {
         headless: this.options.headless ?? true,
+        ...(executablePath ? { executablePath } : {}),
         viewport: { width: 1280, height: 800 },
+        locale: "zh-CN",
         userAgent:
           this.options.userAgent ??
-          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         args: [
           "--no-sandbox",
           "--disable-setuid-sandbox",
@@ -322,20 +325,44 @@ export class BilibiliLoginManager {
       }
     }
 
+    // Wait briefly for the QR code image/canvas to render on passport.bilibili.com/login
+    await page
+      .waitForSelector('img[alt="Scan me!"], .qrcode-login img, [class*="qrcode"] img, canvas', {
+        timeout: 8000,
+      })
+      .catch(() => {});
+
     // Extract QR code image (data URL or canvas) from Playwright page
-    const qrData = await page.evaluate(() => {
+    let qrData = await page.evaluate(() => {
       const img = document.querySelector(
-        'img[alt="Scan me!"], .qrcode-login img, [class*="qrcode"] img',
+        'img[alt="Scan me!"], .qrcode-login img, [class*="qrcode"] img, [class*="login-scan"] img',
       ) as HTMLImageElement | null;
       if (img && img.src && img.src.startsWith("data:image")) {
         return { dataUrl: img.src };
       }
-      const canvas = document.querySelector("canvas") as HTMLCanvasElement | null;
+      const canvas = document.querySelector(
+        '[class*="qrcode"] canvas, [class*="login-scan"] canvas, canvas',
+      ) as HTMLCanvasElement | null;
       if (canvas) {
         return { dataUrl: canvas.toDataURL("image/png") };
       }
       return null;
     });
+
+    // Fallback: screenshot the QR container element directly if dataUrl wasn't inline
+    if (!qrData?.dataUrl) {
+      try {
+        const qrLocator = page
+          .locator('[class*="qrcode-img"], .qrcode-login, [class*="login-scan-box"], canvas')
+          .first();
+        if (await qrLocator.isVisible({ timeout: 2000 }).catch(() => false)) {
+          const buf = await qrLocator.screenshot({ type: "png" });
+          qrData = { dataUrl: `data:image/png;base64,${buf.toString("base64")}` };
+        }
+      } catch {
+        // Ignore fallback screenshot error
+      }
+    }
 
     const qrImagePath =
       this.options.outputQrPath ?? path.resolve(process.cwd(), ".bilibili-login-qrcode.png");

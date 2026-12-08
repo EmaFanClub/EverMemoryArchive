@@ -4745,16 +4745,23 @@ export async function handleWorkbenchRequest(
       }
     }
 
-    let qqbotLiveStatus: Record<string, unknown> | null = null;
-    if (activeWorlds.includes("qqbot")) {
+    const readLiveStatusSafe = async (worldKey: string): Promise<Record<string, unknown> | null> => {
+      if (!activeWorlds.includes(worldKey)) return null;
       try {
-        qqbotLiveStatus = (await worldHub.router.read("/world/qqbot/status", {
+        return (await worldHub.router.read(`/world/${worldKey}/status`, {
           method: "GET",
         })) as Record<string, unknown>;
       } catch {
-        qqbotLiveStatus = null;
+        return null;
       }
-    }
+    };
+    const [qqbotLiveStatus, bilibiliLiveStatus, webLiveStatus, channelLiveStatus] =
+      await Promise.all([
+        readLiveStatusSafe("qqbot"),
+        readLiveStatusSafe("bilibili"),
+        readLiveStatusSafe("web"),
+        readLiveStatusSafe("channel"),
+      ]);
 
     return {
       status: 200,
@@ -4776,6 +4783,9 @@ export async function handleWorkbenchRequest(
         personas: availablePersonas,
         live: {
           qqbot: qqbotLiveStatus,
+          bilibili: bilibiliLiveStatus,
+          web: webLiveStatus,
+          channel: channelLiveStatus,
         },
         connectors: {
           qqbot: {
