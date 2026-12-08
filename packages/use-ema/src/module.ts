@@ -69,6 +69,9 @@ import {
   type EmaPersonalityFeatureConfig,
   type MicroDreamCoordinatorStatus,
   type ParallelRouteSessionConsolidatorHandle,
+  type IdleWakeupActorSessionInput,
+  type IdleWakeupActorSessionOutcome,
+  type OpenLoopRecord,
   type ProactiveIntent,
   type QuietPolicyConfig,
   type SharedWorldHub,
@@ -1839,6 +1842,194 @@ export async function dispatchWorldDeferElapsedToAgentSession(
 }
 
 /**
+ * Builds the `<Event type="idle_wakeup">` turn injected directly into the companion's ONE
+ * persistent `actor.session` so autonomous social browsing, open-loop follow-ups, and proactive
+ * check-ins share her full live memory, personality, and recent conversation history.
+ */
+export function buildWorldIdleWakeupPrompt(
+  event: {
+    targetWorld: string;
+    targetChannelId: string;
+    targetScope: string;
+    hoursSinceLastUserMessage: number | null;
+    canPostProactive: boolean;
+    policyReason: string;
+    dueOpenLoops?: ReadonlyArray<OpenLoopRecord>;
+    upcomingOpenLoops?: ReadonlyArray<OpenLoopRecord>;
+    interestsTopics?: ReadonlyArray<string>;
+    preview?: boolean;
+  },
+  nowMs: number = Date.now(),
+  worldUrl?: string,
+  personaId?: string,
+): string {
+  const urlFlag = worldUrl?.trim() ? ` --url "${worldUrl.trim()}"` : "";
+  const personaFlag = personaId?.trim() ? ` --persona "${personaId.trim()}"` : "";
+  const allLoops = [...(event.dueOpenLoops ?? []), ...(event.upcomingOpenLoops ?? [])].slice(0, 5);
+  const loopsXml =
+    allLoops.length > 0
+      ? [
+          `  <OpenLoops>`,
+          ...allLoops.map(
+            (l) =>
+              `    <Loop id="${escapeXml(l.id)}" title="${escapeXml(l.title)}">${escapeXml(l.summary)}</Loop>`,
+          ),
+          `  </OpenLoops>`,
+        ].join("\n")
+      : "";
+  const topicsHint =
+    event.interestsTopics && event.interestsTopics.length > 0
+      ? `（你平时感兴趣的领域参考：${event.interestsTopics.join("、")}；但始终优先听从大家最近在聊天里提过的偏好、请求与禁忌。）`
+      : "";
+  const silenceText =
+    typeof event.hoursSinceLastUserMessage === "number" &&
+    Number.isFinite(event.hoursSinceLastUserMessage)
+      ? `${event.hoursSinceLastUserMessage.toFixed(1)}h`
+      : "unknown";
+  const postPermissionLine = event.preview
+    ? `当前为只读预览模式（preview=true），**严禁**调用 message.post 发送消息。`
+    : event.canPostProactive
+      ? `当前允许在绑定频道主动冒泡 1 句自然短分享：若你真的找到了好玩、契合大家口味或兑现承诺的内容，执行：\nema world post${urlFlag} /world/${event.targetWorld}/actions/message.post --channel "${event.targetChannelId}" --proactive --message "你的自然短句"`
+      : `当前受静默策略限制（原因：${event.policyReason}），本轮**不要**发群消息，只自己逛逛并记住即可。`;
+
+  return [
+    `当前本地时间: ${formatLocalTimeContext(nowMs)}`,
+    ``,
+    `<Event type="idle_wakeup">`,
+    `  <World>${escapeXml(event.targetWorld)}</World>`,
+    `  <Channel>${escapeXml(event.targetChannelId)}</Channel>`,
+    `  <CanPostProactive>${event.canPostProactive && !event.preview ? "true" : "false"}</CanPostProactive>`,
+    `  <PolicyReason>${escapeXml(event.policyReason)}</PolicyReason>`,
+    `  <HoursSinceLastUserMessage>${escapeXml(silenceText)}</HoursSinceLastUserMessage>`,
+    ...(loopsXml ? [loopsXml] : []),
+    `</Event>`,
+    ``,
+    `这是你的空闲自主活动时刻（就在你自己的唯一常驻意识里）。请结合你最近跟大家的聊天记忆与上方的 <OpenLoops> 自主行动：`,
+    `1. 如果想逛 B 站或按大家最近提过的需求（比如找歌、看感兴趣的视频）搜索内容，直接调用 exec_command 执行：`,
+    `ema world post${urlFlag} /world/bilibili/actions/browse --body '{"keyword":"你想搜的词（省略则看你自己的B站首页推荐）","maxItems":8}'`,
+    `（如需核查冷归档原文细节，可用 ema memory read${urlFlag}${personaFlag} <sceneId>；如需查看备忘录，可用 ema memo ls --scope "${event.targetChannelId}"。）`,
+    ...(topicsHint ? [topicsHint] : []),
+    `2. ${postPermissionLine}`,
+    `3. 风格与分寸：像真实群友随口分享 1 句自然短句（严禁连发、严禁长篇大论、严禁省略号「……」、严禁舞台动作括号）；如果刚逛了一圈没什么值得打扰大家的，直接静默结束本轮（0 次 message.post）即可。`,
+  ].join("\n");
+}
+
+/**
+ * Dispatches an autonomous `<Event type="idle_wakeup">` turn directly into the companion's
+ * ONE persistent `actor.session` (`worldRouteSessionId`), upholding the Single-Actor Execution Invariant.
+ */
+export async function dispatchWorldIdleWakeupToAgentSession(
+  personaId: string,
+  event: IdleWakeupActorSessionInput & { interestsTopics?: ReadonlyArray<string> },
+  personasDir = getPersonasDir(),
+  options?: {
+    provider?: string;
+    modelId?: string;
+    projectId?: string;
+    runtime?: UseEmaRuntimeOptions;
+    globalCfg?: EmaGlobalConfig;
+  },
+): Promise<IdleWakeupActorSessionOutcome & { sessionId: string; replyText: string }> {
+  const safeId = assertSafeId(personaId, "persona id");
+  const chat = getPersonaChatState(safeId, personasDir);
+  const persona = getPersona(safeId, personasDir, options?.globalCfg);
+  const charName =
+    persona?.parsed?.persona?.persona?.display_name ||
+    persona?.parsed?.persona?.persona?.name ||
+    safeId;
+  const projectId = options?.projectId || "default_project";
+  const { baseUrl, token } = resolvePenguinServerConnection(options?.runtime?.dataRoot);
+
+  await ensureRegisteredPenguinAgent(
+    safeId,
+    charName,
+    personasDir,
+    options?.globalCfg,
+    options?.runtime,
+    projectId,
+  );
+
+  let provider = options?.provider?.trim();
+  let modelId = options?.modelId?.trim();
+  if (!provider || !modelId) {
+    const available = await listAvailableChatModels(options?.runtime, projectId);
+    provider = provider || available.recommended?.provider || "penguin-go";
+    modelId = modelId || available.recommended?.modelId || "gemini-4-argon";
+  }
+
+  const readLatestOutboundCount = async (): Promise<{ replyCount: number; lastMsgId?: string; lastText?: string }> => {
+    const hub = options?.runtime?.worldHub;
+    if (!hub) return { replyCount: 0 };
+    try {
+      const status = (await hub.router.read(`/world/${encodeURIComponent(event.targetWorld)}/status`, {
+        method: "GET",
+      })) as Record<string, unknown>;
+      const replyCount = typeof status?.replyCount === "number" ? status.replyCount : 0;
+      return { replyCount };
+    } catch {
+      return { replyCount: 0 };
+    }
+  };
+
+  const beforeOut = await readLatestOutboundCount();
+  const nowMs = Date.now();
+  const explicitWorldUrl = process.env.EMA_WORLD_URL?.trim() || undefined;
+  const prompt = buildWorldIdleWakeupPrompt(event, nowMs, explicitWorldUrl, safeId);
+  const effectiveAppDataDir =
+    options?.globalCfg?.appDataDir ||
+    (options?.runtime?.dataRoot
+      ? path.join(options.runtime.dataRoot, "projects", projectId)
+      : loadEmaGlobalConfig().appDataDir);
+  const agentsMdPath = path.join(effectiveAppDataDir, "agents", chat.agentId, "agent_state", "AGENTS.md");
+  const currentStyleHash = computeAgentsStylePrefixHash(agentsMdPath);
+
+  const targetSessionId =
+    chat.worldRouteSessionId &&
+    currentStyleHash &&
+    chat.worldRouteStyleHash &&
+    chat.worldRouteStyleHash !== currentStyleHash
+      ? undefined
+      : chat.worldRouteSessionId;
+
+  const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
+  const res = await client.runInPersistentSession(prompt, {
+    sessionId: targetSessionId,
+    agentId: chat.agentId,
+    projectId,
+    provider,
+    modelId,
+    approvalMode: "allow-all",
+    thinkingLevel: "low",
+    title: `${charName} · ${event.targetWorld || "world"} 常驻会话`,
+  });
+
+  if (res.sessionId && (res.sessionId !== chat.worldRouteSessionId || currentStyleHash !== chat.worldRouteStyleHash)) {
+    const latestChat = getPersonaChatState(safeId, personasDir);
+    latestChat.worldRouteSessionId = res.sessionId;
+    if (currentStyleHash) {
+      latestChat.worldRouteStyleHash = currentStyleHash;
+    }
+    latestChat.updatedAt = new Date(nowMs).toISOString();
+    writeChatSessionAtomic(path.join(personasDir, safeId), latestChat);
+  }
+
+  const afterOut = await readLatestOutboundCount();
+  const postedProactive = afterOut.replyCount > beforeOut.replyCount;
+  const parsed = parseCompanionChatReply(res.text || "");
+  const cleanSummary = (parsed.text || parsed.action || res.text || "").replace(/\s+/g, " ").trim().slice(0, 160);
+
+  return {
+    sessionId: res.sessionId,
+    replyText: res.text,
+    acted: (res.toolCallsCount ?? 0) > 0 || Boolean(cleanSummary),
+    postedProactive,
+    messagePreview: postedProactive ? cleanSummary : "",
+    summary: cleanSummary,
+    toolCallsCount: res.toolCallsCount,
+  };
+}
+
+/**
  * Attaches EMA's non-blocking RFC-0006/RFC-0007 parallel prefix compactor & dreaming engine
  * to a companion's live persistent Penguin Route Session so that `short_prefix + remaining_tail < threshold`.
  */
@@ -2280,35 +2471,20 @@ export function createCompanionActivityScheduler(options: {
   policy?: Partial<QuietPolicyConfig>;
   heartbeatIntervalMs?: number;
   deliverIntent?: (intent: ProactiveIntent) => Promise<DeliverIntentOutcome>;
+  onActorWakeupCompleted?: (sessionId: string) => void;
 }): EmaActivityScheduler {
   const safeId = assertSafeId(options.personaId, "persona id");
   const persona = getPersona(safeId, options.personasDir, options.globalCfg);
   if (!persona) {
     throw new Error(`Persona "${safeId}" not found in ${options.personasDir}.`);
   }
-  const charName =
-    persona.parsed?.persona?.persona?.display_name ||
-    persona.parsed?.persona?.persona?.name ||
-    safeId;
-  const protagonistName = persona.profile?.owner || "主人";
   const personaDir = path.join(options.personasDir, safeId);
   const statePath = path.join(personaDir, "cognitive-state.json");
   const activitiesDbPath = path.join(personaDir, "activities.sqlite");
   const projectId = options.projectId || "default_project";
-  const { baseUrl, token } = resolvePenguinServerConnection(options.runtime?.dataRoot);
 
-  const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
   const store = new EmaActivityStore(activitiesDbPath);
   const registry = new EmaActivityRegistry();
-  registry.register(
-    new OpenLoopAmbientActivity({
-      client,
-      targetCharacter: charName,
-      protagonistCharacter: protagonistName,
-      evaluatorAgentId: "default_agent",
-      fastModel: { thinkingLevel: "low" },
-    }),
-  );
 
   const personaActivityCfg = options.globalCfg.activities?.personas?.[safeId];
   const pinnedRoute = personaActivityCfg
@@ -2331,21 +2507,8 @@ export function createCompanionActivityScheduler(options: {
         : personaActivityCfg?.heartbeatIntervalMinutes,
   });
 
-  if (personaActivityCfg?.interests) {
-    registry.register(
-      new SocialBrowseActivity({
-        client,
-        store,
-        interests: personaActivityCfg.interests,
-        targetCharacter: charName,
-        protagonistCharacter: protagonistName,
-        evaluatorAgentId: "default_agent",
-        fastModel: { thinkingLevel: "low" },
-        worldRouter: options.runtime?.worldHub?.router,
-      }),
-    );
-  }
-
+  // Single-Actor Execution Invariant: route ALL idle wakeups directly into the companion's ONE
+  // persistent `actor.session` (zero `default_agent` split-brain surrogates).
   return new EmaActivityScheduler({
     store,
     registry,
@@ -2356,6 +2519,25 @@ export function createCompanionActivityScheduler(options: {
     allowRouteDrift: false,
     minWakeMinutes: wakeBand.minWakeMinutes,
     maxWakeMinutes: wakeBand.maxWakeMinutes,
+    runIdleWakeupInActorSession: async (input) => {
+      const outcome = await dispatchWorldIdleWakeupToAgentSession(
+        safeId,
+        {
+          ...input,
+          interestsTopics: personaActivityCfg?.interests?.topics,
+        },
+        options.personasDir,
+        {
+          projectId,
+          runtime: options.runtime,
+          globalCfg: options.globalCfg,
+        },
+      );
+      if (outcome.sessionId) {
+        options.onActorWakeupCompleted?.(outcome.sessionId);
+      }
+      return outcome;
+    },
     // Strictly filter to L0 items tagged with the exact target scope (never leak DM items to groups!)
     getScopedMemoryExcerpt: (scope: string) => {
       if (!scope || !fs.existsSync(statePath)) return "";
@@ -2753,14 +2935,40 @@ export async function sendPersonaChatMessage(
     }
     usedModel = { provider, modelId };
 
+    const effectiveAppDataDir =
+      options?.globalCfg?.appDataDir ||
+      (options?.runtime?.dataRoot
+        ? path.join(options.runtime.dataRoot, "projects", projectId)
+        : loadEmaGlobalConfig().appDataDir);
+    const agentsMdPath = path.join(effectiveAppDataDir, "agents", chat.agentId, "agent_state", "AGENTS.md");
+    const currentStyleHash = computeAgentsStylePrefixHash(agentsMdPath);
+    const targetSessionId =
+      chat.worldRouteSessionId &&
+      currentStyleHash &&
+      chat.worldRouteStyleHash &&
+      chat.worldRouteStyleHash !== currentStyleHash
+        ? undefined
+        : chat.worldRouteSessionId;
+
+    // Single-Actor Execution Invariant: Studio Web Chat runs inside the companion's ONE persistent
+    // `actor.session` (`worldRouteSessionId`) with full tool access (ema memory read, ema world, etc.).
     const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
-    const res = await client.complete(prompt, {
+    const res = await client.runInPersistentSession(prompt, {
+      sessionId: targetSessionId,
       agentId: chat.agentId,
       projectId,
       provider,
       modelId,
+      approvalMode: "allow-all",
       thinkingLevel: "low",
+      title: `${charName} · 常驻会话`,
     });
+    if (res.sessionId) {
+      chat.worldRouteSessionId = res.sessionId;
+      if (currentStyleHash) {
+        chat.worldRouteStyleHash = currentStyleHash;
+      }
+    }
     rawModelOutput = res.text;
   }
 

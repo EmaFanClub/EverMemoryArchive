@@ -1,7 +1,7 @@
 ---
 name: ema-world
 description: "Interact with external EMA Worlds (QQ Bot, Web, Bilibili, Channel) via `ema world`, judge natural human IM turn-taking with non-blocking `ema world defer`, perceive multimodal image/sticker attachments with scratchpad originals, manage reminders via Penguin's native `penguin schedule`, and delegate heavy tasks asynchronously via `run_subagent(run_in_background: true)`."
-version: 2026.12.08.2
+version: 2026.12.08.3
 ---
 
 # EMA World Interaction Skill
@@ -62,9 +62,14 @@ ema world post /world/<World>/actions/message.post --channel "<Channel>" --messa
   ```bash
   ema world ls
   ema world get /world/<World>/channels
-  ema world post /world/bilibili/actions/browse --body '{"keyword":"猫猫","maxItems":8}'
+  ema world post /world/bilibili/actions/browse --body '{"keyword":"好听的歌","maxItems":8}'
   ema world get /world/bilibili/channels/feed/items
   ```
+- **Autonomous Idle Wakeup (`<Event type="idle_wakeup">`) & Follow-Through**:
+  - When you receive `<Event type="idle_wakeup">`, you are awake inside your own single persistent session—you remember recent chats, user preferences, and promises (`<OpenLoops>`).
+  - Choose your own Bilibili browse query (`keyword` or omit for home feed) via `ema world post /world/bilibili/actions/browse` respecting what the user recently asked for or asked you to avoid.
+  - Only send a proactive message (`ema world post /world/<World>/actions/message.post --channel "<Channel>" --proactive --message "..."`) when `<CanPostProactive>true</CanPostProactive>` AND you found something genuinely worth sharing; otherwise end the turn quietly with 0 posts.
+  - When a user in live chat explicitly asks you to look up or browse a specific topic right now (e.g. "多刷点歌给我找几首"), you may browse via `ema world post /world/bilibili/actions/browse` directly or follow up cleanly on your next wakeup—never promise "这就去" and then forget!
 - If the 60-minute / 5-reply passive window on `qqbot` has expired or been exhausted, append `--proactive` to allow fallback to the proactive daily quota (text/image only; `--proactive` falls back when needed rather than forcing proactive mode).
 - **Native QQ Voice Bubbles (`--voice`, passive reply window only)**: When a moment feels warmer or more natural spoken aloud (e.g. goodnight, comfort, quick laugh, or when the user asks for a voice message), send a native `.silk` voice bubble directly (server-side MiniMax TTS — never look for API keys; cannot be combined with `--message` text in the same post):
   ```bash

@@ -551,4 +551,59 @@ describe("SocialBrowseActivity, Outbound Style Guard, Zero-Side-Effect DryRun & 
     });
     expect(nightWarmup.reason).toBe("morning_wake");
   });
+
+  it("routes idle wakeups directly into actor.session via runIdleWakeupInActorSession with QuietPolicy enforcement and zero surrogate activities", async () => {
+    const store = new EmaActivityStore(":memory:");
+    const registry = new EmaActivityRegistry();
+    const pinnedRoute = {
+      world: "qqbot",
+      channelId: "qqbot:group:TEST_GROUP",
+      scope: "qqbot:group:TEST_GROUP",
+    };
+    let nowMs = Date.UTC(2026, 11, 8, 12, 0); // 20:00 CST (daytime)
+    const wakeupCalls: any[] = [];
+
+    const scheduler = new EmaActivityScheduler({
+      store,
+      registry,
+      pinnedRoute,
+      allowRouteDrift: false,
+      policy: { timeZone: "Asia/Shanghai" },
+      now: () => nowMs,
+      runIdleWakeupInActorSession: async (input) => {
+        wakeupCalls.push(input);
+        return {
+          acted: true,
+          postedProactive: input.canPostProactive,
+          messagePreview: "刚在B站淘到一首超好听的歌分享给你们",
+          summary: "在自己常驻会话里搜完歌并分享到群里",
+          toolCallsCount: 2,
+        };
+      },
+    });
+
+    // 1. Dry-run returns plan without calling actor.session
+    const dryRes = await scheduler.runTick({ dryRun: true });
+    expect(dryRes.skipped).toBe(false);
+    expect(wakeupCalls).toHaveLength(0);
+
+    // 2. Daytime real tick calls actor.session directly, commits proactive delivery & activity tick
+    const liveRes = await scheduler.runTick({ dryRun: false });
+    expect(liveRes.delivered).toBe(true);
+    expect(wakeupCalls).toHaveLength(1);
+    expect(wakeupCalls[0].canPostProactive).toBe(true);
+    expect(scheduler.getStatus().personaSentTodayCount).toBe(1);
+    expect(scheduler.getStatus().registeredActivities).toEqual(["actor-session-idle-wakeup"]);
+    expect(scheduler.getStatus().recentTicks).toHaveLength(1);
+    expect(scheduler.getStatus().recentTicks[0].deliveryStatus).toBe("delivered");
+
+    // 3. Quiet hours (02:00 CST) skips waking actor.session altogether
+    nowMs = Date.UTC(2026, 11, 8, 18, 0); // 02:00 CST
+    const nightRes = await scheduler.runTick({ dryRun: false });
+    expect(nightRes.skipped).toBe(true);
+    expect(nightRes.reason).toBe("quiet_hours");
+    expect(wakeupCalls).toHaveLength(1);
+
+    await scheduler.disposeAsync();
+  });
 });

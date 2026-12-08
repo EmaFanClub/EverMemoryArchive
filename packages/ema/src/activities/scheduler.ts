@@ -34,6 +34,7 @@ import type {
   DeliverIntentOutcome,
   DreamJournalEntry,
   EmaActivityContribution,
+  OpenLoopRecord,
   ProactiveIntent,
   QuietPolicyConfig,
   QuietPolicyDecision,
@@ -566,10 +567,45 @@ export function computeNextOrganicWakeDelayMs(params: {
   };
 }
 
+export interface IdleWakeupActorSessionInput {
+  nowMs: number;
+  localTimeText: string;
+  dayOfWeek: string;
+  targetWorld: string;
+  targetChannelId: string;
+  targetScope: string;
+  hoursSinceLastUserMessage: number | null;
+  canPostProactive: boolean;
+  policyReason: string;
+  dueOpenLoops: OpenLoopRecord[];
+  upcomingOpenLoops: OpenLoopRecord[];
+  preview: boolean;
+}
+
+export interface IdleWakeupActorSessionOutcome {
+  acted: boolean;
+  postedProactive: boolean;
+  adapterMessageId?: string | null;
+  messagePreview?: string;
+  summary?: string;
+  toolCallsCount?: number;
+  resolvedLoopId?: string | null;
+  nextCheckMinutes?: number;
+  error?: string;
+}
+
 export interface ActivitySchedulerOptions {
   store: EmaActivityStore;
   registry: EmaActivityRegistry;
   policy?: Partial<QuietPolicyConfig>;
+  /**
+   * Single-Actor Execution Invariant (RFC-0001 / cognition.vil):
+   * When provided, idle wakeups run directly inside the companion's ONE persistent `actor.session`
+   * instead of invoking stateless `default_agent` surrogate activities.
+   */
+  runIdleWakeupInActorSession?: (
+    input: IdleWakeupActorSessionInput,
+  ) => Promise<IdleWakeupActorSessionOutcome>;
   /**
    * Explicitly configured pinned delivery route (`{ world, channelId, scope }`).
    * When set, autonomous proactive ticks ALWAYS target this route and NEVER drift to other channels.
@@ -655,6 +691,9 @@ export class EmaActivityScheduler {
   private readonly allowRouteDrift: boolean;
   private readonly getScopedMemoryExcerpt?: (scope: string) => string;
   private readonly deliverIntent?: (intent: ProactiveIntent) => Promise<DeliverIntentOutcome>;
+  private readonly runIdleWakeupInActorSession?: (
+    input: IdleWakeupActorSessionInput,
+  ) => Promise<IdleWakeupActorSessionOutcome>;
   private readonly now: () => number;
   private readonly random?: () => number;
 
@@ -695,6 +734,7 @@ export class EmaActivityScheduler {
     this.allowRouteDrift = this.pinnedRoute ? false : (options.allowRouteDrift ?? true);
     this.getScopedMemoryExcerpt = options.getScopedMemoryExcerpt;
     this.deliverIntent = options.deliverIntent;
+    this.runIdleWakeupInActorSession = options.runIdleWakeupInActorSession;
     this.now = options.now ?? (() => Date.now());
     this.random = options.random;
   }
@@ -869,7 +909,7 @@ export class EmaActivityScheduler {
 
       const capturedInboundSeq = initialStats.targetInboundSeq;
       const activities = this.registry.list();
-      if (activities.length === 0) {
+      if (!this.runIdleWakeupInActorSession && activities.length === 0) {
         return {
           skipped: true,
           reason: "no_registered_activities",
@@ -890,6 +930,174 @@ export class EmaActivityScheduler {
         dueAfterMs: startMs,
         limit: 10,
       });
+
+      const hoursSinceLastUserMessage =
+        initialStats.targetLastInboundAtMs !== null && startMs >= initialStats.targetLastInboundAtMs
+          ? (startMs - initialStats.targetLastInboundAtMs) / 3600_000
+          : null;
+
+      // Single-Actor Execution Path: inject `<Event type="idle_wakeup">` directly into the companion's
+      // ONE persistent `actor.session` (zero `default_agent` split-brain surrogates).
+      if (this.runIdleWakeupInActorSession) {
+        const probeIntent: ProactiveIntent = {
+          id: `wakeup_${startMs}`,
+          activityId: "actor-session-idle-wakeup",
+          kind: "proactive_message",
+          scope: targetRoute.scope,
+          world: targetRoute.world,
+          channelId: targetRoute.channelId,
+          ...(dueOpenLoops[0]
+            ? { relatedLoopId: dueOpenLoops[0].id, relatedLoopScope: dueOpenLoops[0].scope }
+            : {}),
+          mood: "calm",
+          title: "actor_session_idle_wakeup",
+          message: "",
+          diaryNote: "",
+          reason: "actor_session_idle_wakeup",
+        };
+        const policyDecision = evaluateQuietPolicy({
+          intent: probeIntent,
+          nowMs: startMs,
+          sentTodayCount: initialStats.personaSentTodayCount,
+          lastSentAtMs: initialStats.targetLastSentAtMs,
+          consecutiveUnansweredCount: initialStats.targetUnansweredStreak,
+          lastUserInboundAtMs: initialStats.targetLastInboundAtMs,
+          policy: this.policy,
+        });
+
+        if (dryRun) {
+          return {
+            skipped: false,
+            reason: "dry_run_local_plan_only",
+            evaluatedAtMs: startMs,
+            intent: { ...probeIntent, kind: "noop", message: "" },
+            policyDecision,
+            delivered: false,
+            expiredLoopsCount: 0,
+          };
+        }
+
+        // Sleep cleanly during quiet hours without burning tokens or waking actor.session
+        if (!preview && policyDecision.reason === "quiet_hours") {
+          return {
+            skipped: true,
+            reason: "quiet_hours",
+            evaluatedAtMs: startMs,
+            policyDecision,
+            delivered: false,
+            expiredLoopsCount,
+          };
+        }
+
+        const outcome = await this.runIdleWakeupInActorSession({
+          nowMs: startMs,
+          localTimeText: timeParts.localTimeText,
+          dayOfWeek: timeParts.dayOfWeek,
+          targetWorld: targetRoute.world,
+          targetChannelId: targetRoute.channelId,
+          targetScope: targetRoute.scope,
+          hoursSinceLastUserMessage,
+          canPostProactive: policyDecision.allow,
+          policyReason: policyDecision.reason,
+          dueOpenLoops,
+          upcomingOpenLoops,
+          preview,
+        }).catch((err): IdleWakeupActorSessionOutcome => ({
+          acted: false,
+          postedProactive: false,
+          error: err instanceof Error ? err.message : String(err),
+        }));
+
+        if (this.disposed) {
+          return {
+            skipped: true,
+            reason: "disposed_after_actor_wakeup",
+            evaluatedAtMs: this.now(),
+            policyDecision,
+            delivered: Boolean(outcome.postedProactive),
+            expiredLoopsCount,
+          };
+        }
+
+        const finishedAtMs = this.now();
+        const delivered = Boolean(outcome.postedProactive);
+        const resultIntent: ProactiveIntent = {
+          ...probeIntent,
+          kind: delivered ? "proactive_message" : "noop",
+          message: outcome.messagePreview || "",
+          diaryNote: outcome.summary || "",
+          ...(typeof outcome.nextCheckMinutes === "number"
+            ? { nextCheckMinutes: outcome.nextCheckMinutes }
+            : {}),
+          reason: outcome.error
+            ? `actor_wakeup_error:${outcome.error}`
+            : delivered
+              ? "actor_session_posted_proactive"
+              : outcome.acted
+                ? "actor_session_browsed_quietly"
+                : "actor_session_idle_noop",
+        };
+
+        let journalEntry: DreamJournalEntry | undefined;
+        if (!readOnly) {
+          if (delivered) {
+            const committed = this.store.commitProactiveDelivery({
+              intentId: resultIntent.id,
+              world: targetRoute.world,
+              channelId: targetRoute.channelId,
+              scope: targetRoute.scope,
+              activityId: "actor-session-idle-wakeup",
+              loopId: outcome.resolvedLoopId ?? dueOpenLoops[0]?.id ?? null,
+              mood: "calm",
+              title: "自主活动冒泡",
+              messagePreview: outcome.messagePreview || outcome.summary || "(proactive message)",
+              diaryNote: outcome.summary || outcome.messagePreview || "在空闲唤醒时主动在群里聊了一句。",
+              adapterMessageId: outcome.adapterMessageId ?? null,
+              nowMs: finishedAtMs,
+            });
+            journalEntry = committed.journalEntry;
+          }
+          this.tickCount += 1;
+          this.lastTick = {
+            at: new Date(finishedAtMs).toISOString(),
+            kind: resultIntent.kind,
+            delivered,
+            deliveryStatus: outcome.error ? "failed" : delivered ? "delivered" : "abstained",
+            policyReason: policyDecision.reason,
+          };
+          try {
+            this.store.appendActivityTick({
+              evaluatedAtMs: finishedAtMs,
+              activityId: "actor-session-idle-wakeup",
+              intentKind: resultIntent.kind,
+              intentReason: resultIntent.reason,
+              policyAction: policyDecision.action,
+              policyReason: policyDecision.reason,
+              deliveryStatus: outcome.error ? "failed" : delivered ? "delivered" : "abstained",
+              deliveryReason: outcome.error ?? null,
+              title: delivered ? "actor_session_proactive" : "actor_session_idle",
+              messagePreview: outcome.messagePreview || outcome.summary || "",
+            });
+          } catch {
+            // Non-fatal observability log failure
+          }
+        }
+
+        return {
+          skipped: false,
+          evaluatedAtMs: finishedAtMs,
+          intent: resultIntent,
+          policyDecision,
+          deliveryOutcome: outcome.error
+            ? { status: "failed", reason: outcome.error }
+            : delivered
+              ? { status: "delivered", adapterMessageId: outcome.adapterMessageId ?? undefined }
+              : { status: "abstained", reason: resultIntent.reason },
+          delivered,
+          journalEntry,
+          expiredLoopsCount,
+        };
+      }
 
       // P0-5: Strict zero-side-effect dryRun — local read-only planning ONLY (zero fetches, zero LLM calls, zero writes).
       if (dryRun) {
@@ -936,11 +1144,6 @@ export class EmaActivityScheduler {
         scope: targetRoute.scope,
         limit: 5,
       });
-
-      const hoursSinceLastUserMessage =
-        initialStats.targetLastInboundAtMs !== null && startMs >= initialStats.targetLastInboundAtMs
-          ? (startMs - initialStats.targetLastInboundAtMs) / 3600_000
-          : null;
 
       const context: AmbientSenseSnapshot = {
         nowMs: startMs,
@@ -1325,7 +1528,9 @@ export class EmaActivityScheduler {
       allowRouteDrift: this.allowRouteDrift,
       lastActiveRoute: stats.lastActiveRoute,
       quietPolicy: this.policy,
-      registeredActivities: this.registry.list().map((a) => a.id),
+      registeredActivities: this.runIdleWakeupInActorSession
+        ? ["actor-session-idle-wakeup"]
+        : this.registry.list().map((a) => a.id),
       lastTick: this.lastTick,
       recentTicks: this.store.listRecentActivityTicks(15),
     };

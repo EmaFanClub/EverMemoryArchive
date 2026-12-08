@@ -430,6 +430,11 @@ export class UseEmaPlugin {
           personasDir: latestCfg.personasDir,
           globalCfg: latestCfg,
           runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: this.worldHub },
+          onActorWakeupCompleted: (sessionId) => {
+            if (sessionId) {
+              scheduleMicroDreamAfterBatch(personaId, sessionId, latestCfg);
+            }
+          },
           deliverIntent: async (intent) => {
             if (!this.worldHub) {
               return { status: "failed", reason: "world_hub_unavailable" };
