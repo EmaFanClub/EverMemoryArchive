@@ -715,9 +715,11 @@ export class SocialBrowseActivity implements EmaActivityContribution {
         ? Number(context.hoursSinceLastUserMessage.toFixed(1))
         : null;
     const silenceHint =
-      silentHours !== null && silentHours >= 8
-        ? `你已经约 ${silentHours} 小时没在群里露面说话了。只要下面有一条真的有趣、贴合你或群友口味的内容，就可以自然冒泡丢 1 句真人分享，不必刻意沉默。`
-        : `群里最近刚聊过天（约 ${silentHours ?? 0} 小时前），只有看到真正眼前一亮的内容才主动发消息，否则优先写进手账。`;
+      silentHours === null
+        ? `你还没有在群里主动露面说过话。只要下面有一条真的有趣、贴合你或群友口味的内容，就可以自然冒泡丢 1 句真人分享，不必刻意沉默。`
+        : silentHours >= 8
+          ? `你已经约 ${silentHours} 小时没在群里露面说话了。只要下面有一条真的有趣、贴合你或群友口味的内容，就可以自然冒泡丢 1 句真人分享，不必刻意沉默。`
+          : `群里最近刚聊过天（约 ${silentHours} 小时前），只有看到真正眼前一亮的内容才主动发消息，否则优先写进手账。`;
 
     const prompt = [
       `[EMA_SOCIAL_BROWSE_ACTIVITY]`,

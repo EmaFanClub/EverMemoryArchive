@@ -455,4 +455,100 @@ describe("SocialBrowseActivity, Outbound Style Guard, Zero-Side-Effect DryRun & 
     expect(validateProactiveOutboundMessage("第一行\n第二行").ok).toBe(false);
     expect(validateProactiveOutboundMessage("<OS>偷跑</OS>你好").ok).toBe(false);
   });
+
+  it("wakes newly installed companions within 1-3 min (first_run_warmup) and overdue restarts within 3-8 min while honoring grace and quiet hours", () => {
+    const policy = {
+      ...DEFAULT_QUIET_POLICY,
+      timeZone: "Asia/Shanghai",
+      quietHoursStartMinute: 23 * 60 + 30,
+      quietHoursEndMinute: 8 * 60 + 30,
+      recentUserGraceMinutes: 30,
+    };
+    const daytimeMs = Date.UTC(2026, 11, 8, 7, 30); // 15:30 CST
+
+    // 1. Fresh install (0 proactive deliveries, no recent inbound) -> 1-3 min warmup
+    const warmup = computeNextOrganicWakeDelayMs({
+      nowMs: daytimeMs,
+      policy,
+      minWakeMinutes: 60,
+      maxWakeMinutes: 210,
+      startupContext: {
+        isInitialStart: true,
+        totalProactiveDeliveries: 0,
+        lastTickAtMs: null,
+        lastInboundAtMs: null,
+      },
+      random: () => 0.5,
+    });
+    expect(warmup.reason).toBe("first_run_warmup");
+    expect(warmup.delayMs).toBe(120_000); // 2 min
+
+    // 2. Fresh install right after user chatted 5 min ago -> respects remaining 25 min grace + 2 min
+    const warmupAfterChat = computeNextOrganicWakeDelayMs({
+      nowMs: daytimeMs,
+      policy,
+      minWakeMinutes: 60,
+      maxWakeMinutes: 210,
+      startupContext: {
+        isInitialStart: true,
+        totalProactiveDeliveries: 0,
+        lastTickAtMs: null,
+        lastInboundAtMs: daytimeMs - 5 * 60_000,
+      },
+      random: () => 0.5,
+    });
+    expect(warmupAfterChat.reason).toBe("first_run_warmup");
+    expect(warmupAfterChat.delayMs).toBe(27 * 60_000);
+
+    // 3. Restart after > maxWakeMinutes since last tick -> 3-8 min catch-up
+    const catchUp = computeNextOrganicWakeDelayMs({
+      nowMs: daytimeMs,
+      policy,
+      minWakeMinutes: 60,
+      maxWakeMinutes: 210,
+      startupContext: {
+        isInitialStart: true,
+        totalProactiveDeliveries: 2,
+        lastTickAtMs: daytimeMs - 240 * 60_000,
+        lastInboundAtMs: daytimeMs - 240 * 60_000,
+      },
+      random: () => 0.5,
+    });
+    expect(catchUp.reason).toBe("startup_catch_up");
+    expect(catchUp.delayMs).toBe(330_000); // 5.5 min
+
+    // 4. Rapid restart right after a recent tick (10 min ago) -> stays normal organic_rhythm
+    const recentRestart = computeNextOrganicWakeDelayMs({
+      nowMs: daytimeMs,
+      policy,
+      minWakeMinutes: 60,
+      maxWakeMinutes: 210,
+      startupContext: {
+        isInitialStart: true,
+        totalProactiveDeliveries: 0,
+        lastTickAtMs: daytimeMs - 10 * 60_000,
+        lastInboundAtMs: null,
+      },
+      random: () => 0.5,
+    });
+    expect(recentRestart.reason).toBe("organic_rhythm");
+    expect(recentRestart.delayMs).toBeGreaterThanOrEqual(60 * 60_000);
+
+    // 5. Quiet hours (02:00 CST) still blocks warmup -> morning_wake
+    const nightMs = Date.UTC(2026, 11, 7, 18, 0); // 02:00 CST
+    const nightWarmup = computeNextOrganicWakeDelayMs({
+      nowMs: nightMs,
+      policy,
+      minWakeMinutes: 60,
+      maxWakeMinutes: 210,
+      startupContext: {
+        isInitialStart: true,
+        totalProactiveDeliveries: 0,
+        lastTickAtMs: null,
+        lastInboundAtMs: null,
+      },
+      random: () => 0.5,
+    });
+    expect(nightWarmup.reason).toBe("morning_wake");
+  });
 });

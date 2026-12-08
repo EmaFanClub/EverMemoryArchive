@@ -268,7 +268,13 @@ export interface ActivityTickResult {
 export interface OrganicWakePlan {
   delayMs: number;
   wakeAtMs: number;
-  reason: "morning_wake" | "open_loop_due" | "self_paced" | "organic_rhythm";
+  reason:
+    | "morning_wake"
+    | "open_loop_due"
+    | "self_paced"
+    | "organic_rhythm"
+    | "first_run_warmup"
+    | "startup_catch_up";
 }
 
 const MAX_SAFE_TIMER_DELAY_MS = 2_000_000_000; // Well below Node 32-bit signed setTimeout limit
@@ -390,6 +396,12 @@ export function computeNextOrganicWakeDelayMs(params: {
   maxWakeMinutes: number;
   earliestOpenLoopDueAtMs?: number | null;
   suggestedDelayMinutes?: number | null;
+  startupContext?: {
+    isInitialStart: boolean;
+    totalProactiveDeliveries: number;
+    lastTickAtMs: number | null;
+    lastInboundAtMs: number | null;
+  };
   random?: () => number;
 }): OrganicWakePlan {
   if (!Number.isFinite(params.nowMs)) {
@@ -444,6 +456,52 @@ export function computeNextOrganicWakeDelayMs(params: {
   // 1. If already inside Quiet Hours, sleep cleanly until DST-safe quiet exit + morning jitter.
   if (isTsInQuiet(params.nowMs)) {
     return mapOutOfQuietHours(params.nowMs);
+  }
+
+  // 1b. Startup pacing: avoid forcing newly installed companions (or overdue restarts) to wait 2-3.5 hours.
+  if (params.startupContext?.isInitialStart) {
+    const { totalProactiveDeliveries, lastTickAtMs, lastInboundAtMs } = params.startupContext;
+    const graceMs = Math.max(0, params.policy.recentUserGraceMinutes) * 60_000;
+    const inboundRemainingGraceMs =
+      typeof lastInboundAtMs === "number" && lastInboundAtMs <= params.nowMs
+        ? Math.max(0, graceMs - (params.nowMs - lastInboundAtMs))
+        : 0;
+    const recentlyTicked =
+      typeof lastTickAtMs === "number" &&
+      lastTickAtMs <= params.nowMs &&
+      params.nowMs - lastTickAtMs < minMin * 60_000;
+
+    // First-run warmup: companion has never delivered a proactive message yet -> wake in 1-3 min (after any active chat grace)
+    if (totalProactiveDeliveries === 0 && !recentlyTicked) {
+      const warmupDelayMs = inboundRemainingGraceMs + Math.round((60 + rand() * 120) * 1000);
+      const wakeAtMs = params.nowMs + warmupDelayMs;
+      if (!isTsInQuiet(wakeAtMs)) {
+        return {
+          delayMs: Math.min(MAX_SAFE_TIMER_DELAY_MS, warmupDelayMs),
+          wakeAtMs,
+          reason: "first_run_warmup",
+        };
+      }
+      return mapOutOfQuietHours(wakeAtMs);
+    }
+
+    // Overdue restart catch-up: last tick was more than maxWakeMinutes ago -> catch up in 3-8 min
+    if (
+      typeof lastTickAtMs === "number" &&
+      lastTickAtMs <= params.nowMs &&
+      params.nowMs - lastTickAtMs >= maxMin * 60_000
+    ) {
+      const catchUpDelayMs = inboundRemainingGraceMs + Math.round((180 + rand() * 300) * 1000);
+      const wakeAtMs = params.nowMs + catchUpDelayMs;
+      if (!isTsInQuiet(wakeAtMs)) {
+        return {
+          delayMs: Math.min(MAX_SAFE_TIMER_DELAY_MS, catchUpDelayMs),
+          wakeAtMs,
+          reason: "startup_catch_up",
+        };
+      }
+      return mapOutOfQuietHours(wakeAtMs);
+    }
   }
 
   // 2. Sample organic daytime delay (self-paced intersection sampling or circadian-weighted stochastic window).
@@ -641,7 +699,10 @@ export class EmaActivityScheduler {
     this.random = options.random;
   }
 
-  private scheduleNextOrganicWake(suggestedDelayMinutes?: number | null): void {
+  private scheduleNextOrganicWake(
+    suggestedDelayMinutes?: number | null,
+    isInitialStart = false,
+  ): void {
     if (this.disposed || !this.started) return;
     if (this.timer) {
       clearTimeout(this.timer);
@@ -660,6 +721,10 @@ export class EmaActivityScheduler {
       }
     }
 
+    const startupHints = isInitialStart
+      ? this.store.getStartupPacingHints(this.pinnedRoute)
+      : undefined;
+
     const plan = computeNextOrganicWakeDelayMs({
       nowMs,
       policy: this.policy,
@@ -667,6 +732,16 @@ export class EmaActivityScheduler {
       maxWakeMinutes: this.maxWakeMinutes,
       earliestOpenLoopDueAtMs: earliestDueAtMs,
       suggestedDelayMinutes,
+      ...(startupHints
+        ? {
+            startupContext: {
+              isInitialStart: true,
+              totalProactiveDeliveries: startupHints.totalProactiveDeliveries,
+              lastTickAtMs: startupHints.lastTickAtMs,
+              lastInboundAtMs: startupHints.lastInboundAtMs,
+            },
+          }
+        : {}),
       random: this.random,
     });
     this.nextWakeAtMs = plan.wakeAtMs;
@@ -678,11 +753,11 @@ export class EmaActivityScheduler {
       this.nextWakeReason = null;
       void this.runTick()
         .then((res) => {
-          this.scheduleNextOrganicWake(res.intent?.nextCheckMinutes ?? null);
+          this.scheduleNextOrganicWake(res.intent?.nextCheckMinutes ?? null, false);
         })
         .catch((err) => {
           console.error("[EMA ActivityScheduler] Organic wake error:", err);
-          this.scheduleNextOrganicWake(null);
+          this.scheduleNextOrganicWake(null, false);
         });
     }, plan.delayMs);
     this.timer.unref?.();
@@ -691,7 +766,7 @@ export class EmaActivityScheduler {
   start(): void {
     if (this.disposed || this.started) return;
     this.started = true;
-    this.scheduleNextOrganicWake(null);
+    this.scheduleNextOrganicWake(null, true);
   }
 
   recordUserInbound(input: RouteKey & { nowMs?: number }): void {

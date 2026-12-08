@@ -1004,6 +1004,41 @@ export class EmaActivityStore {
     }));
   }
 
+  /**
+   * Returns lightweight historical timestamps for startup wake pacing (first-run warmup vs restart catch-up).
+   */
+  getStartupPacingHints(target?: RouteKey): {
+    totalProactiveDeliveries: number;
+    lastTickAtMs: number | null;
+    lastDeliveryAtMs: number | null;
+    lastInboundAtMs: number | null;
+  } {
+    this.assertOpen();
+    const totalRow = this.db
+      .prepare(`SELECT COUNT(*) AS cnt, MAX(sent_at_ms) AS last_sent FROM proactive_deliveries`)
+      .get() as { cnt?: number; last_sent?: number | null };
+    const tickRow = this.db
+      .prepare(`SELECT MAX(evaluated_at_ms) AS last_tick FROM activity_ticks`)
+      .get() as { last_tick?: number | null };
+    const inboundRow = target
+      ? (this.db
+          .prepare(
+            `SELECT last_inbound_at_ms AS last_in FROM route_inbound_watermarks
+             WHERE world = ? AND channel_id = ? AND scope = ?`,
+          )
+          .get(target.world, target.channelId, target.scope) as { last_in?: number | null } | undefined)
+      : (this.db
+          .prepare(`SELECT MAX(last_inbound_at_ms) AS last_in FROM route_inbound_watermarks`)
+          .get() as { last_in?: number | null } | undefined);
+
+    return {
+      totalProactiveDeliveries: Number(totalRow?.cnt ?? 0),
+      lastDeliveryAtMs: typeof totalRow?.last_sent === "number" ? totalRow.last_sent : null,
+      lastTickAtMs: typeof tickRow?.last_tick === "number" ? tickRow.last_tick : null,
+      lastInboundAtMs: typeof inboundRow?.last_in === "number" ? inboundRow.last_in : null,
+    };
+  }
+
   dispose(): void {
     if (!this.closed) {
       this.closed = true;
