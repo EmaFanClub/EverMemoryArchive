@@ -480,6 +480,27 @@ export class BilibiliLoginManager {
               }
             }
 
+            // 1b. Explicitly inject auth cookies captured from pollRes into the persistent Playwright context
+            // so `bilibili-profile` holds real logged-in cookies even when poll happened via Node fetch().
+            const authCookieEntries = Object.entries(cookieMap).filter(
+              ([name, val]) => Boolean(name && val),
+            );
+            if (authCookieEntries.length > 0) {
+              try {
+                await context.addCookies(
+                  authCookieEntries.map(([name, value]) => ({
+                    name,
+                    value,
+                    domain: ".bilibili.com",
+                    path: "/",
+                    secure: true,
+                    httpOnly: name === "SESSDATA",
+                    sameSite: "Lax" as const,
+                  })),
+                );
+              } catch {}
+            }
+
             // 2. If poll response returned cross-domain authentication URL, navigate to settle session
             if (pollJson?.data?.url) {
               try {
@@ -973,8 +994,44 @@ export async function browseBilibiliFeedViaBrowser(
       ownsContext = true;
     }
 
-    const cookies = await context.cookies("https://www.bilibili.com").catch(() => []);
-    const authenticated = cookies.some((c) => c.name === "SESSDATA" && Boolean(c.value));
+    let cookies = await context.cookies("https://www.bilibili.com").catch(() => []);
+    let authenticated = cookies.some((c) => c.name === "SESSDATA" && Boolean(c.value));
+
+    // If persistent profile lacks SESSDATA but sibling bilibili-cookies.json has valid QR-login cookies,
+    // hydrate them once into the persistent Chrome profile so personalized recommendations take effect.
+    if (!authenticated && options.userDataDir) {
+      const siblingCookieFile = path.join(
+        path.dirname(path.resolve(options.userDataDir)),
+        "bilibili-cookies.json",
+      );
+      if (fs.existsSync(siblingCookieFile)) {
+        try {
+          const saved = JSON.parse(fs.readFileSync(siblingCookieFile, "utf8")) as {
+            cookies?: Record<string, string>;
+          };
+          if (saved?.cookies?.SESSDATA) {
+            const toInject = Object.entries(saved.cookies)
+              .filter(([name, value]) => Boolean(name && value))
+              .map(([name, value]) => ({
+                name,
+                value,
+                domain: ".bilibili.com",
+                path: "/",
+                secure: true,
+                httpOnly: name === "SESSDATA",
+                sameSite: "Lax" as const,
+              }));
+            if (toInject.length > 0) {
+              await context.addCookies(toInject);
+              cookies = await context.cookies("https://www.bilibili.com").catch(() => []);
+              authenticated = cookies.some((c) => c.name === "SESSDATA" && Boolean(c.value));
+            }
+          }
+        } catch {
+          // Ignore unreadable optional cookie file
+        }
+      }
+    }
 
     const page = await context.newPage();
     try {
