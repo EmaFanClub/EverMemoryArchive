@@ -5,4 +5,3 @@
 export * from "./boundary-detector.js";
 export * from "./archive-store.js";
 export * from "./compactor.js";
-export * from "./pointer-activator.js";
