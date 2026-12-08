@@ -257,6 +257,10 @@ importers:
         version: 0.2.21(@aws-sdk/credential-provider-node@3.972.93)(@smithy/signature-v4@5.7.5)(ws@8.22.1)(zod@4.6.7)
 
   packages/use-ema:
+    dependencies:
+      playwright:
+        specifier: ^1.65.0
+        version: 1.65.0
     devDependencies:
       '@prism-shadow/EverMemoryArchive':
         specifier: workspace:*

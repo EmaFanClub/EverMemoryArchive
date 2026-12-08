@@ -50,6 +50,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
+  "dependencies": {
+    "playwright": "^1.65.0"
+  },
   "peerDependencies": {
     "@prismshadow/penguin-core": ">=0.2.21"
   },
