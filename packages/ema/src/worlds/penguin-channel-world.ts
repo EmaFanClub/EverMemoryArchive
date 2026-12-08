@@ -217,7 +217,22 @@ export class PenguinChannelWorld extends EmaWorld {
         if (subpath === "" || subpath === "parts") {
           return {
             world: "channel",
+            configured: this.channels.length > 0,
+            mode: this.channels.length > 0 && !this.passive ? "active" : "unconfigured",
             parts: this.listParts(),
+          };
+        }
+
+        if (subpath === "status") {
+          return {
+            world: "channel",
+            active: this.active,
+            configured: this.channels.length > 0,
+            passive: this.passive,
+            mode: this.channels.length > 0 && !this.passive ? "active" : "unconfigured",
+            channels: [...this.channels],
+            parts: this.listParts(),
+            messageHistoryCount: this.messageHistory.size,
           };
         }
 

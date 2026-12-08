@@ -2118,6 +2118,7 @@ export function readCompanionActivityStatusSnapshot(options: {
       quietPolicy: policy,
       registeredActivities,
       lastTick: null,
+      recentTicks: [],
     },
     openLoops: snap.openLoops.map((l) => ({
       id: l.id,
@@ -2331,6 +2332,7 @@ export function createCompanionActivityScheduler(options: {
         protagonistCharacter: protagonistName,
         evaluatorAgentId: "default_agent",
         fastModel: { thinkingLevel: "low" },
+        worldRouter: options.runtime?.worldHub?.router,
       }),
     );
   }
@@ -2774,6 +2776,17 @@ export async function sendPersonaChatMessage(
       JSON.stringify(chat, null, 2),
       "utf-8",
     );
+  }
+  try {
+    options?.runtime?.worldHub?.webWorld?.recordStudioTurn({
+      personaId: safeId,
+      personaName: charName,
+      userText: userMsg.text,
+      companionText: replyMsg.text || replyMsg.action || "",
+      timestamp: nowMs,
+    });
+  } catch {
+    // Non-fatal mirror to WebWorld
   }
 
   return {

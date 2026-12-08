@@ -6,14 +6,18 @@
 
 import type { Disposable } from "../../interfaces.js";
 import type { EmaChannel, EmaNode, EmaChannelItem } from "../../channel.js";
-import type { BilibiliPublishDynamicResult } from "./login.js";
+import type {
+  BilibiliBrowseFeedOptions,
+  BilibiliBrowseFeedResult,
+  BilibiliPublishDynamicResult,
+} from "./login.js";
 
 export * from "../../channel.js";
 
 /**
  * Bilibili Channel Kinds conforming to RFC-0002.
  */
-export type BilibiliChannelKind = "space" | "dynamic" | "video" | "live_room";
+export type BilibiliChannelKind = "space" | "dynamic" | "video" | "live_room" | "feed";
 
 export interface BilibiliChannel extends EmaChannel {
   readonly world: "bilibili";
@@ -243,6 +247,10 @@ export interface BilibiliWorldOptions {
     text: string,
     options?: Record<string, unknown>,
   ) => Promise<BilibiliPublishDynamicResult> | void;
+  /** Custom real-browser feed browser (defaults to Playwright `browseBilibiliFeedViaBrowser`) */
+  feedBrowser?: (
+    options?: BilibiliBrowseFeedOptions,
+  ) => Promise<BilibiliBrowseFeedResult>;
   /** Custom comment like sender */
   commentLikeSender?: (
     targetId: string,

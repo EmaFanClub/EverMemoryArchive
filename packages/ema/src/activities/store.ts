@@ -105,6 +105,22 @@ function openActivitiesDb(dbPath: string): DatabaseSync {
       );
       CREATE INDEX IF NOT EXISTS idx_seen_social_items_seen_at
         ON seen_social_items(seen_at_ms);
+
+      CREATE TABLE IF NOT EXISTS activity_ticks (
+        id TEXT PRIMARY KEY,
+        evaluated_at_ms INTEGER NOT NULL,
+        activity_id TEXT NOT NULL,
+        intent_kind TEXT NOT NULL,
+        intent_reason TEXT NOT NULL,
+        policy_action TEXT NOT NULL,
+        policy_reason TEXT NOT NULL,
+        delivery_status TEXT,
+        delivery_reason TEXT,
+        title TEXT NOT NULL,
+        message_preview TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_activity_ticks_evaluated
+        ON activity_ticks(evaluated_at_ms DESC);
     `);
   } catch (err) {
     db.close();
@@ -878,6 +894,114 @@ export class EmaActivityStore {
       }
       throw err;
     }
+  }
+
+  /**
+   * Persists a structured audit log of every activity scheduler tick (intent, style/policy decision,
+   * and delivery outcome) capped to the latest `maxRows` entries so silent failures are never hidden.
+   */
+  appendActivityTick(
+    input: {
+      evaluatedAtMs: number;
+      activityId: string;
+      intentKind: string;
+      intentReason?: string;
+      policyAction: string;
+      policyReason: string;
+      deliveryStatus?: string | null;
+      deliveryReason?: string | null;
+      title?: string;
+      messagePreview?: string;
+    },
+    maxRows = 200,
+  ): void {
+    this.assertOpen();
+    const id = `tick_${input.evaluatedAtMs}_${crypto.randomBytes(3).toString("hex")}`;
+    const safeMax = Math.max(10, Math.min(2000, Math.floor(maxRows)));
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO activity_ticks (
+            id, evaluated_at_ms, activity_id, intent_kind, intent_reason,
+            policy_action, policy_reason, delivery_status, delivery_reason,
+            title, message_preview
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          id,
+          Math.floor(input.evaluatedAtMs),
+          input.activityId || "unknown",
+          input.intentKind || "noop",
+          (input.intentReason || "").slice(0, 200),
+          input.policyAction || "noop",
+          (input.policyReason || "").slice(0, 200),
+          input.deliveryStatus ?? null,
+          input.deliveryReason ? input.deliveryReason.slice(0, 300) : null,
+          (input.title || "").slice(0, 80),
+          (input.messagePreview || "").slice(0, 160),
+        );
+      this.db
+        .prepare(
+          `DELETE FROM activity_ticks
+           WHERE id NOT IN (
+             SELECT id FROM activity_ticks
+             ORDER BY evaluated_at_ms DESC, id DESC
+             LIMIT ?
+           )`,
+        )
+        .run(safeMax);
+      this.db.exec("COMMIT");
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // Ignore rollback error
+      }
+      throw err;
+    }
+  }
+
+  listRecentActivityTicks(limit = 15): Array<{
+    id: string;
+    evaluatedAtMs: number;
+    at: string;
+    activityId: string;
+    intentKind: string;
+    intentReason: string;
+    policyAction: string;
+    policyReason: string;
+    deliveryStatus: string | null;
+    deliveryReason: string | null;
+    title: string;
+    messagePreview: string;
+  }> {
+    this.assertOpen();
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    const rows = this.db
+      .prepare(
+        `SELECT id, evaluated_at_ms, activity_id, intent_kind, intent_reason,
+                policy_action, policy_reason, delivery_status, delivery_reason,
+                title, message_preview
+         FROM activity_ticks
+         ORDER BY evaluated_at_ms DESC, id DESC
+         LIMIT ?`,
+      )
+      .all(safeLimit) as Array<Record<string, any>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      evaluatedAtMs: Number(r.evaluated_at_ms),
+      at: new Date(Number(r.evaluated_at_ms)).toISOString(),
+      activityId: String(r.activity_id),
+      intentKind: String(r.intent_kind),
+      intentReason: String(r.intent_reason || ""),
+      policyAction: String(r.policy_action || ""),
+      policyReason: String(r.policy_reason || ""),
+      deliveryStatus: r.delivery_status ? String(r.delivery_status) : null,
+      deliveryReason: r.delivery_reason ? String(r.delivery_reason) : null,
+      title: String(r.title || ""),
+      messagePreview: String(r.message_preview || ""),
+    }));
   }
 
   dispose(): void {

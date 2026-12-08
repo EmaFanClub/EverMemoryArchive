@@ -1,7 +1,7 @@
 ---
 name: ema-world
 description: "Interact with external EMA Worlds (QQ Bot, Web, Bilibili, Channel) via `ema world`, judge natural human IM turn-taking with non-blocking `ema world defer`, perceive multimodal image/sticker attachments with scratchpad originals, manage reminders via Penguin's native `penguin schedule`, and delegate heavy tasks asynchronously via `run_subagent(run_in_background: true)`."
-version: 2026.12.08.1
+version: 2026.12.08.2
 ---
 
 # EMA World Interaction Skill
@@ -58,10 +58,12 @@ ema world post /world/<World>/actions/message.post --channel "<Channel>" --messa
 - Decide naturally like a real person whether to send 1 short message, split into a few natural short bubbles, or stay silent (0 calls) when appropriate.
 - Never send internal monologue (`<OS>`), stage-direction brackets, or tool-call narration to the user.
 - **Stay in-character on transient transport glitches**: If `ema world post` fails briefly, do not mention internal ports, processes, or "channel restarts" to the user—retry quietly or explain naturally in-character (e.g. "刚才信号好像卡了一下").
-- To inspect World routes or recent channel items:
+- To inspect World routes or browse mounted Worlds (such as `BilibiliWorld` backed by a real Playwright browser):
   ```bash
   ema world ls
   ema world get /world/<World>/channels
+  ema world post /world/bilibili/actions/browse --body '{"keyword":"猫猫","maxItems":8}'
+  ema world get /world/bilibili/channels/feed/items
   ```
 - If the 60-minute / 5-reply passive window on `qqbot` has expired or been exhausted, append `--proactive` to allow fallback to the proactive daily quota (text/image only; `--proactive` falls back when needed rather than forcing proactive mode).
 - **Native QQ Voice Bubbles (`--voice`, passive reply window only)**: When a moment feels warmer or more natural spoken aloud (e.g. goodnight, comfort, quick laugh, or when the user asks for a voice message), send a native `.silk` voice bubble directly (server-side MiniMax TTS — never look for API keys; cannot be combined with `--message` text in the same post):
@@ -144,7 +146,7 @@ ema memory epoch <epochId>
 ema memory ls
 ```
 
-## 8. Pre-Action Grounding, Privacy Boundaries & Explicit Consent Gate
+## 9. Pre-Action Grounding, Privacy Boundaries & Explicit Consent Gate
 
 - **Ground Before Acting**: Before committing to dates, schedules, contacts, prices, or multi-step plans, verify facts against `ema memo ls --scope "<Channel>"`, existing conversation records, or available tools instead of guessing from memory.
 - **Strict Scope & Privacy Isolation**: Never leak private facts, memos, schedules, or personal details from a DM (`c2c`) or Studio chat into a public group chat (`group`), or from one group into another.

@@ -54,7 +54,10 @@ import {
   BilibiliLoginManager,
   type BilibiliLoginOptions,
   type BilibiliAuthResult,
+  type BilibiliBrowseFeedOptions,
+  type BilibiliBrowseFeedResult,
   type BilibiliPublishDynamicResult,
+  browseBilibiliFeedViaBrowser,
   publishBilibiliDynamic,
 } from "./login.js";
 
@@ -175,6 +178,13 @@ export class BilibiliWorld extends EmaWorld {
     targetId: string,
     commentId: string,
   ) => Promise<void> | void;
+  private feedBrowser: (
+    options?: BilibiliBrowseFeedOptions,
+  ) => Promise<BilibiliBrowseFeedResult>;
+  private lastBrowseAt: number | null = null;
+  private lastBrowseCount = 0;
+  private lastBrowseError: string | null = null;
+  private lastBrowseAuthenticated = false;
 
   // Statements for social primitives (RFC-0002)
   private insertSocialNodeStmt: StatementSync | null = null;
@@ -328,6 +338,13 @@ export class BilibiliWorld extends EmaWorld {
     this.commentFetcher = options.commentFetcher;
     this.dmFetcher = options.dmFetcher;
     this.commentLikeSender = options.commentLikeSender;
+    this.feedBrowser =
+      options.feedBrowser ??
+      ((opt?: BilibiliBrowseFeedOptions) =>
+        browseBilibiliFeedViaBrowser({
+          userDataDir: this.userDataDir,
+          ...opt,
+        }));
     this.timezone = options.timezone ?? "Asia/Shanghai";
 
     this.dbPath = options.dbPath ?? "/tmp/ema-minimal-workspace/bilibili-state.sqlite";
@@ -490,12 +507,14 @@ export class BilibiliWorld extends EmaWorld {
     const ownerNodeId = this.ownerUid ? `bilibili:person:${this.ownerUid}` : "bilibili:person:default";
     const spaceChannelId = `bilibili:space:${ownerUid}`;
     const dynamicChannelId = `bilibili:dynamic:${ownerUid}`;
+    const feedChannelId = `bilibili:feed:${ownerUid}`;
     const liveRoomChannelIds = this.rooms.map((r) => `bilibili:live_room:${r}`);
     const videoChannelIds = this.videoTargets.map((v) => `bilibili:video:${v.replace(/^(video|opus):/, "")}`);
 
     const allChannelIds = [
       spaceChannelId,
       dynamicChannelId,
+      feedChannelId,
       ...liveRoomChannelIds,
       ...videoChannelIds,
     ];
@@ -537,8 +556,19 @@ export class BilibiliWorld extends EmaWorld {
       ownerNodeId,
       name: `${ownerName}的动态`,
       description: "Bilibili 动态发布与交互流",
-      linkedChannelIds: [spaceChannelId, ...liveRoomChannelIds],
+      linkedChannelIds: [spaceChannelId, feedChannelId, ...liveRoomChannelIds],
       metadata: { ownerUid: this.ownerUid },
+    });
+
+    this.indexSocialChannel({
+      id: feedChannelId,
+      world: "bilibili",
+      channel_kind: "feed",
+      ownerNodeId,
+      name: `${ownerName}的B站推荐流`,
+      description: "通过真实 Playwright 浏览器浏览的 B 站首页推荐与关键词搜索信息流",
+      linkedChannelIds: [spaceChannelId, dynamicChannelId],
+      metadata: { ownerUid: this.ownerUid, userDataDir: this.userDataDir || null },
     });
 
     for (const room of this.rooms) {
@@ -646,6 +676,7 @@ export class BilibiliWorld extends EmaWorld {
       if (cIdLower === norm) return true;
       if (norm === "dynamic" && c.channel_kind === "dynamic") return true;
       if (norm === "space" && c.channel_kind === "space") return true;
+      if ((norm === "feed" || norm === "bilibili:feed" || norm === "bilibili:feed:default") && c.channel_kind === "feed") return true;
       if (
         (norm === "room" ||
           norm.startsWith("room:") ||
@@ -946,7 +977,73 @@ export class BilibiliWorld extends EmaWorld {
         rateLimit: "30/minute",
         example: { roomId: "123456", uname: "Sakana", guardLevel: 3 },
       },
+      {
+        name: "browse",
+        description: "Browses Bilibili home feed or keyword search via real Playwright browser profile and indexes items into RFC-0002 feed channel",
+        parameters: {
+          keyword: { type: "string", required: false, description: "Optional search keyword; omit for home recommendation feed" },
+          maxItems: { type: "number", required: false, description: "Maximum number of video cards to extract (default: 10, max: 20)" },
+        },
+        rateLimit: "6/minute",
+        example: { keyword: "猫猫", maxItems: 8 },
+      },
     ];
+  }
+
+  /**
+   * Browses Bilibili via real Playwright browser profile and indexes the extracted
+   * videos into this world's RFC-0002 `bilibili:feed:*` channel SQLite table.
+   */
+  async browseFeedViaBrowser(
+    options: BilibiliBrowseFeedOptions = {},
+  ): Promise<BilibiliBrowseFeedResult> {
+    const result = await this.feedBrowser({
+      userDataDir: this.userDataDir,
+      ...options,
+    });
+    const nowMs = Date.now();
+    this.lastBrowseAt = nowMs;
+    this.lastBrowseAuthenticated = result.authenticated;
+    this.lastBrowseCount = result.items.length;
+    this.lastBrowseError = result.success ? null : (result.message || "browse_failed");
+
+    if (result.items.length > 0) {
+      const ownerUid = this.ownerUid || "default";
+      const feedChannelId = `bilibili:feed:${ownerUid}`;
+      for (const item of result.items) {
+        const authorHandle = item.author || "bilibili_up";
+        const authorNodeId = `bilibili:person:${authorHandle}`;
+        this.indexSocialNode({
+          id: authorNodeId,
+          world: "bilibili",
+          node_kind: "person",
+          name: item.author || "B站UP主",
+          handle: authorHandle,
+          channelIds: [feedChannelId],
+          metadata: {},
+        });
+        this.indexSocialItem({
+          id: `bilibili:feed_video:${item.bvid}`,
+          channelId: feedChannelId,
+          authorNodeId,
+          name: item.title,
+          content: item.stats ? `${item.title} (${item.stats})` : item.title,
+          createdAtMs: nowMs,
+          url: item.url,
+          metadata: {
+            bvid: item.bvid,
+            title: item.title,
+            url: item.url,
+            author: item.author,
+            stats: item.stats,
+            coverUrl: item.coverUrl,
+            source: item.source,
+            ...(item.keyword ? { keyword: item.keyword } : {}),
+          },
+        });
+      }
+    }
+    return result;
   }
 
   getAction(name: string): EmaActionDoc | null {
@@ -969,6 +1066,24 @@ export class BilibiliWorld extends EmaWorld {
     const actionDoc = this.getAction(actionName);
     if (!actionDoc) {
       throw new Error(`Action not found: ${actionName}`);
+    }
+
+    if (actionName.toLowerCase() === "browse") {
+      const keyword = typeof body.keyword === "string" ? body.keyword.trim() : undefined;
+      const maxItems =
+        typeof body.maxItems === "number" && Number.isFinite(body.maxItems)
+          ? Math.max(1, Math.min(Math.round(body.maxItems), 20))
+          : 10;
+      const browseResult = await this.browseFeedViaBrowser({
+        ...(keyword ? { keyword } : {}),
+        maxItems,
+      });
+      return {
+        success: browseResult.success,
+        action: "browse",
+        message: browseResult.message,
+        result: browseResult,
+      };
     }
 
     for (const [paramName, paramDoc] of Object.entries(actionDoc.parameters)) {
@@ -1171,10 +1286,17 @@ export class BilibiliWorld extends EmaWorld {
       }
 
       if (subpath === "status") {
+        const profileDir = this.userDataDir || null;
         return {
           world: "bilibili",
           active: this.active,
           passive: this.passive,
+          browserCapable: true,
+          browserProfileDir: profileDir,
+          authenticated: this.lastBrowseAuthenticated,
+          lastBrowseAt: this.lastBrowseAt,
+          lastBrowseCount: this.lastBrowseCount,
+          lastBrowseError: this.lastBrowseError,
           rooms: this.rooms,
           videoTargets: this.videoTargets,
           dmTargets: this.dmTargets,

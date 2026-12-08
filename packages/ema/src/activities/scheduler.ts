@@ -569,6 +569,20 @@ export interface ActivitySchedulerStatus {
     deliveryStatus?: string;
     policyReason?: string;
   } | null;
+  recentTicks: Array<{
+    id: string;
+    evaluatedAtMs: number;
+    at: string;
+    activityId: string;
+    intentKind: string;
+    intentReason: string;
+    policyAction: string;
+    policyReason: string;
+    deliveryStatus: string | null;
+    deliveryReason: string | null;
+    title: string;
+    messagePreview: string;
+  }>;
 }
 
 export class EmaActivityScheduler {
@@ -1168,18 +1182,38 @@ export class EmaActivityScheduler {
         });
       }
 
+      const finishedAtMs = this.now();
       this.tickCount += 1;
       this.lastTick = {
-        at: new Date(this.now()).toISOString(),
+        at: new Date(finishedAtMs).toISOString(),
         kind: chosenIntent.kind,
         delivered,
         ...(deliveryOutcome ? { deliveryStatus: deliveryOutcome.status } : {}),
         policyReason: decision.reason,
       };
+      try {
+        this.store.appendActivityTick({
+          evaluatedAtMs: finishedAtMs,
+          activityId: chosenIntent.activityId,
+          intentKind: chosenIntent.kind,
+          intentReason: chosenIntent.reason,
+          policyAction: decision.action,
+          policyReason: decision.reason,
+          deliveryStatus: deliveryOutcome?.status ?? null,
+          deliveryReason:
+            deliveryOutcome && "reason" in deliveryOutcome && typeof deliveryOutcome.reason === "string"
+              ? deliveryOutcome.reason
+              : null,
+          title: chosenIntent.title,
+          messagePreview: chosenIntent.message || chosenIntent.diaryNote,
+        });
+      } catch {
+        // Non-fatal observability log failure
+      }
 
       return {
         skipped: false,
-        evaluatedAtMs: this.now(),
+        evaluatedAtMs: finishedAtMs,
         intent: chosenIntent,
         policyDecision: decision,
         deliveryOutcome,
@@ -1218,6 +1252,7 @@ export class EmaActivityScheduler {
       quietPolicy: this.policy,
       registeredActivities: this.registry.list().map((a) => a.id),
       lastTick: this.lastTick,
+      recentTicks: this.store.listRecentActivityTicks(15),
     };
   }
 

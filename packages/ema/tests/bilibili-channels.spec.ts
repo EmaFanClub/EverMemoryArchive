@@ -118,13 +118,14 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
       expect(ownerNode?.channelIds).toEqual([
         "bilibili:space:10000001",
         "bilibili:dynamic:10000001",
+        "bilibili:feed:10000001",
         "bilibili:live_room:123456",
         "bilibili:video:BV1xx411c7mD",
       ]);
 
       // Verify Channels
       const channels = world.listSocialChannels();
-      expect(channels.length).toBe(4);
+      expect(channels.length).toBe(5);
 
       const space = channels.find((c) => c.channel_kind === "space");
       expect(space?.id).toBe("bilibili:space:10000001");
@@ -161,9 +162,9 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
 
       const res = await router.read<{ channels: BilibiliChannel[] }>("/world/bilibili/channels");
       expect(Array.isArray(res.channels)).toBe(true);
-      expect(res.channels.length).toBe(3); // space, dynamic, live_room
+      expect(res.channels.length).toBe(4); // space, dynamic, feed, live_room
       expect(res.channels.map((c) => c.channel_kind).sort()).toEqual(
-        ["dynamic", "live_room", "space"].sort(),
+        ["dynamic", "feed", "live_room", "space"].sort(),
       );
 
       handle.dispose();

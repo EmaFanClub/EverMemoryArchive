@@ -189,22 +189,50 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
     registry,
   };
 
+  const realPenguinChannels = world.channel.channels.filter(
+    (c) => typeof c === "string" && c.trim() && c.trim() !== "default_channel",
+  );
   const channelWorld = new PenguinChannelWorld({
-    channels: world.channel.channels,
-    passive: true,
+    channels: realPenguinChannels,
+    passive: realPenguinChannels.length === 0 || !process.env.PENGUIN_ORG_ID,
     stateFile: world.channel.dbPath,
   });
 
+  const bilibiliHasPassivePollTargets =
+    world.bilibili.rooms.length > 0 ||
+    world.bilibili.videoTargets.length > 0 ||
+    world.bilibili.dmTargets.length > 0;
   const bilibiliWorld = new BilibiliWorld({
     rooms: world.bilibili.rooms,
     videoTargets: world.bilibili.videoTargets,
     dmTargets: world.bilibili.dmTargets,
-    passive: true,
+    userDataDir: path.join(world.dataDir, "bilibili-profile"),
+    passive: !bilibiliHasPassivePollTargets,
     dbPath: world.bilibili.dbPath,
   });
 
+  const pinnedPersonaId = Object.keys(cfg.activities?.personas || {})[0];
+  let webCompanionId = pinnedPersonaId || "companion";
+  let webCompanionName = pinnedPersonaId || "EMA Companion";
+  if (pinnedPersonaId && fs.existsSync(path.join(cfg.personasDir, pinnedPersonaId, "package.json"))) {
+    try {
+      const pkg = JSON.parse(
+        fs.readFileSync(path.join(cfg.personasDir, pinnedPersonaId, "package.json"), "utf8"),
+      );
+      if (typeof pkg?.fullName === "string" && pkg.fullName.trim()) {
+        webCompanionName = pkg.fullName.trim();
+      } else if (typeof pkg?.displayName === "string" && pkg.displayName.trim()) {
+        webCompanionName = pkg.displayName.trim();
+      }
+    } catch {
+      // Ignore malformed package.json
+    }
+  }
+
   const webWorld = new WebWorld({
     initialSessions: world.web.initialSessions,
+    companionId: webCompanionId,
+    companionName: webCompanionName,
     dbPath: world.web.dbPath,
     heartbeatIntervalMs: 0,
   });

@@ -852,3 +852,252 @@ export async function publishBilibiliDynamic(
     }
   }
 }
+
+export interface BilibiliBrowseFeedOptions {
+  /** Headless mode for Playwright browser (default: true) */
+  headless?: boolean;
+  /** Persistent browser profile directory (default: .bilibili-profile) */
+  userDataDir?: string;
+  /** Optional keyword to search on search.bilibili.com; when omitted, browses www.bilibili.com home feed */
+  keyword?: string;
+  /** Maximum number of video cards to extract (default: 10, max: 20) */
+  maxItems?: number;
+  /** Navigation & render timeout in ms (default: 30000) */
+  timeoutMs?: number;
+  /** Optional explicit Chromium/Chrome executable path */
+  executablePath?: string;
+  /** User agent string */
+  userAgent?: string;
+  /** Optional injected Playwright BrowserContext for testing */
+  context?: BrowserContext;
+}
+
+export interface BilibiliBrowsedVideo {
+  bvid: string;
+  title: string;
+  url: string;
+  author: string;
+  stats: string;
+  coverUrl?: string;
+  source: "home" | "search";
+  keyword?: string;
+}
+
+export interface BilibiliBrowseFeedResult {
+  success: boolean;
+  authenticated: boolean;
+  captchaRequired?: boolean;
+  source: "home" | "search";
+  keyword?: string;
+  items: BilibiliBrowsedVideo[];
+  message?: string;
+}
+
+function resolveChromeExecutablePath(explicit?: string): string | undefined {
+  if (explicit && fs.existsSync(explicit)) return explicit;
+  const envPath = process.env.EMA_BROWSER_EXECUTABLE?.trim();
+  if (envPath && fs.existsSync(envPath)) return envPath;
+  for (const candidate of [
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+  ]) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+/**
+ * Browses Bilibili home feed or keyword search via a real Playwright Chromium/Chrome
+ * persistent browser profile (no fragile bare-HTTP API scraping).
+ */
+export async function browseBilibiliFeedViaBrowser(
+  options: BilibiliBrowseFeedOptions = {},
+): Promise<BilibiliBrowseFeedResult> {
+  ensurePlaywrightEnvironment();
+
+  const keyword = typeof options.keyword === "string" ? options.keyword.trim() : "";
+  const source: "home" | "search" = keyword ? "search" : "home";
+  const maxItems = Math.max(1, Math.min(options.maxItems ?? 10, 20));
+  const timeoutMs = Math.max(5_000, Math.min(options.timeoutMs ?? 30_000, 90_000));
+  const headless = options.headless ?? true;
+  const userAgent =
+    options.userAgent ??
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+  let context: BrowserContext | null = options.context ?? null;
+  let ownsContext = false;
+
+  try {
+    if (!context) {
+      const chromium = await loadPlaywrightChromium();
+      const profileDir = path.resolve(options.userDataDir ?? ".bilibili-profile");
+      fs.mkdirSync(profileDir, { recursive: true });
+      const executablePath = resolveChromeExecutablePath(options.executablePath);
+      context = await chromium.launchPersistentContext(profileDir, {
+        headless,
+        ...(executablePath ? { executablePath } : {}),
+        viewport: { width: 1280, height: 900 },
+        userAgent,
+        locale: "zh-CN",
+        args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
+      });
+      ownsContext = true;
+    }
+
+    const cookies = await context.cookies("https://www.bilibili.com").catch(() => []);
+    const authenticated = cookies.some((c) => c.name === "SESSDATA" && Boolean(c.value));
+
+    const page = await context.newPage();
+    try {
+      const targetUrl = keyword
+        ? `https://search.bilibili.com/all?keyword=${encodeURIComponent(keyword)}`
+        : "https://www.bilibili.com/";
+
+      await page.goto(targetUrl, {
+        waitUntil: "domcontentloaded",
+        timeout: timeoutMs,
+      });
+
+      // Wait briefly for client-rendered video cards to hydrate
+      await page
+        .waitForSelector('a[href*="/video/BV"]', { timeout: Math.min(12_000, timeoutMs) })
+        .catch(() => {});
+      await page.waitForTimeout(800);
+
+      // Detect human verification / CAPTCHA gate without attempting to bypass it
+      const gateDetected = await page
+        .evaluate(() => {
+          const text = (document.body?.innerText || "").slice(0, 1200);
+          return (
+            /安全验证|请完成验证|验证码|geetest|人机验证/i.test(text) &&
+            document.querySelectorAll('a[href*="/video/BV"]').length === 0
+          );
+        })
+        .catch(() => false);
+
+      if (gateDetected) {
+        return {
+          success: false,
+          authenticated,
+          captchaRequired: true,
+          source,
+          ...(keyword ? { keyword } : {}),
+          items: [],
+          message:
+            "Bilibili triggered a verification/login gate in the browser profile. Complete login once in a visible browser window using this profile.",
+        };
+      }
+
+      const rawCards = await page.evaluate((limit: number) => {
+        const seen = new Set<string>();
+        const results: Array<{
+          bvid: string;
+          title: string;
+          url: string;
+          author: string;
+          stats: string;
+          coverUrl?: string;
+        }> = [];
+
+        const anchors = Array.from(document.querySelectorAll('a[href*="/video/BV"]'));
+        for (const a of anchors) {
+          if (results.length >= limit) break;
+          const href = a.getAttribute("href") || "";
+          const bvMatch = href.match(/\/video\/(BV[a-zA-Z0-9]+)/);
+          if (!bvMatch) continue;
+          const bvid = bvMatch[1];
+          if (seen.has(bvid)) continue;
+
+          const card =
+            a.closest(".bili-video-card, .feed-card, .video-list-item, .bili-video-card__wrap") ||
+            a.parentElement;
+
+          const titleEl =
+            card?.querySelector(".bili-video-card__info--tit, h3, .title") || a;
+          const rawTitle = (
+            titleEl?.getAttribute("title") ||
+            a.getAttribute("title") ||
+            titleEl?.textContent ||
+            a.textContent ||
+            ""
+          )
+            .replace(/\s+/g, " ")
+            .trim();
+          if (!rawTitle || rawTitle.length < 2) continue;
+
+          const authorEl = card?.querySelector(
+            ".bili-video-card__info--author, .up-name, [class*='author']",
+          );
+          const author = (authorEl?.textContent || "").replace(/\s+/g, " ").trim();
+
+          const statEls = card
+            ? Array.from(
+                card.querySelectorAll(
+                  ".bili-video-card__stats--item, .bili-video-card__info--date, .bili-video-card__stats__left span",
+                ),
+              )
+            : [];
+          const stats = statEls
+            .map((el) => (el.textContent || "").replace(/\s+/g, " ").trim())
+            .filter(Boolean)
+            .slice(0, 3)
+            .join(" · ");
+
+          const imgEl = card?.querySelector("img");
+          const rawImg = imgEl?.getAttribute("src") || imgEl?.getAttribute("data-src") || "";
+          const coverUrl = rawImg.startsWith("//")
+            ? `https:${rawImg}`
+            : rawImg.startsWith("http")
+              ? rawImg
+              : undefined;
+
+          seen.add(bvid);
+          results.push({
+            bvid,
+            title: rawTitle.slice(0, 120),
+            url: `https://www.bilibili.com/video/${bvid}`,
+            author: author.slice(0, 50),
+            stats: stats.slice(0, 60),
+            coverUrl,
+          });
+        }
+        return results;
+      }, maxItems);
+
+      const items: BilibiliBrowsedVideo[] = rawCards.map((c) => ({
+        ...c,
+        source,
+        ...(keyword ? { keyword } : {}),
+      }));
+
+      return {
+        success: items.length > 0,
+        authenticated,
+        source,
+        ...(keyword ? { keyword } : {}),
+        items,
+        message:
+          items.length > 0
+            ? `Extracted ${items.length} Bilibili videos via real browser (${source}).`
+            : `Loaded ${targetUrl} via real browser, but no video cards were found.`,
+      };
+    } finally {
+      await page.close().catch(() => {});
+    }
+  } catch (err) {
+    return {
+      success: false,
+      authenticated: false,
+      source,
+      ...(keyword ? { keyword } : {}),
+      items: [],
+      message: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    if (ownsContext && context) {
+      await context.close().catch(() => {});
+    }
+  }
+}
