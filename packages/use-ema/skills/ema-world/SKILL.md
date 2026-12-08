@@ -1,7 +1,7 @@
 ---
 name: ema-world
 description: "Interact with external EMA Worlds (QQ Bot, Web, Bilibili, Channel) via `ema world`, judge natural human IM turn-taking with non-blocking `ema world defer`, perceive multimodal image/sticker attachments with scratchpad originals, manage reminders via Penguin's native `penguin schedule`, and delegate heavy tasks asynchronously via `run_subagent(run_in_background: true)`."
-version: 2026.12.07.6
+version: 2026.12.08.1
 ---
 
 # EMA World Interaction Skill
@@ -128,6 +128,21 @@ ema memo rm <memo_id> --scope "<Channel>"
 
 - **Combine `ema memo` + `penguin schedule`** for timed action items: record the todo in `ema memo add --scope "<Channel>"` AND schedule a reminder via `penguin schedule add` bound to the exact same `--session-id` and target `<Channel>`.
 - **Combine `run_subagent` + `ema world post --file` / `--image`** for research & workspace delivery: run heavy web/code research in the background, save key takeaways into `ema memo add --kind memo --scope "<Channel>"` (always inheriting the originating channel scope—never cross-posting private notes into groups), and send generated diagrams/files (<= 5 MiB) directly back over QQ.
+
+## 8. Verbatim Cold-Archive Memory Dereference (`ema memory`)
+
+Your `AGENTS.md` Section 7 (`MemoryIndex`) is a **lossy map/index**, never a substitute for verbatim text. Whenever the user asks for exact quotes, slogans, clauses, numbers, specific dates, or details not stated verbatim in `MemoryIndex`, **do NOT guess or invent**—dereference the pointer directly from immutable `cold-archive.sqlite`:
+
+```bash
+# Read the 100% verbatim original transcript of an L0 sceneId from AGENTS.md
+ema memory read <sceneId>
+
+# Expand an L1 Epoch into its child L0 sceneIds before reading verbatim text
+ema memory epoch <epochId>
+
+# List all L1 epochs and L0 scene pointers
+ema memory ls
+```
 
 ## 8. Pre-Action Grounding, Privacy Boundaries & Explicit Consent Gate
 

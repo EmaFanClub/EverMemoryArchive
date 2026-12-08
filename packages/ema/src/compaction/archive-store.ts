@@ -13,7 +13,9 @@ import { DatabaseSync } from "node:sqlite";
 import type {
   CompanionCognitiveState,
   CompanionPersonality,
+  EpochMemoryIndexItem,
   MemoryItem,
+  SceneMemoryIndexItem,
 } from "../cognition/types.js";
 import {
   createDefaultCompressionPrompt,
@@ -255,6 +257,80 @@ export function readColdArchiveRecordsBounded(
   } finally {
     db.close();
   }
+}
+
+/**
+ * Strictly read-only verbatim cold-archive dereference for a single `sceneId` (RFC-0009 `r_k = retrieve`).
+ * Opens `cold-archive.sqlite` in `{ readOnly: true }` mode, never mutates or creates files,
+ * and returns the complete lossless turns sorted chronologically by `turnIndexInScene`, or `null`.
+ */
+export function readColdArchiveSceneVerbatim(
+  archiveDbPath: string,
+  sceneId: string,
+): ColdArchiveEntry | null {
+  const cleanId = typeof sceneId === "string" ? sceneId.trim() : "";
+  if (!cleanId || cleanId.length > 200 || /[\r\n\0]/.test(cleanId)) {
+    return null;
+  }
+  if (!archiveDbPath || (archiveDbPath !== ":memory:" && !fs.existsSync(archiveDbPath))) {
+    return null;
+  }
+  const db = new DatabaseSync(archiveDbPath, { readOnly: true });
+  try {
+    const row = db
+      .prepare(
+        `SELECT archive_id, scene_id, title, setting, archived_at, items_json
+         FROM cold_archive_scenes
+         WHERE scene_id = ?
+         LIMIT 1`,
+      )
+      .get(cleanId) as
+      | {
+          archive_id: string;
+          scene_id: string;
+          title: string;
+          setting: string;
+          archived_at: string;
+          items_json: string;
+        }
+      | undefined;
+    if (!row) return null;
+    const parsed = JSON.parse(row.items_json) as MemoryItem[];
+    const items = Array.isArray(parsed)
+      ? [...parsed].sort((a, b) => (a.turnIndexInScene ?? 0) - (b.turnIndexInScene ?? 0))
+      : [];
+    return {
+      archiveId: row.archive_id,
+      sceneId: row.scene_id,
+      title: row.title,
+      setting: row.setting,
+      archivedAt: row.archived_at,
+      items,
+    };
+  } catch {
+    return null;
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Expands an L1 Epoch pointer (`epochId`) into its child L0 `SceneMemoryIndexItem[]` pointers
+ * so the companion can navigate `L1 -> L0 -> cold-archive.sqlite` verbatim turns without RAG.
+ */
+export function resolveEpochChildScenes(
+  state: CompanionCognitiveState,
+  epochId: string,
+): { epoch: EpochMemoryIndexItem; childScenes: SceneMemoryIndexItem[] } | null {
+  const cleanId = typeof epochId === "string" ? epochId.trim() : "";
+  if (!cleanId) return null;
+  const epoch = (state.l1MemoryIndex || []).find((e) => e.epochId === cleanId);
+  if (!epoch) return null;
+  const childIdSet = new Set(epoch.sourceSceneIds || []);
+  const childScenes = (state.memoryIndex || [])
+    .filter((s) => childIdSet.has(s.sceneId) || s.rolledUpIntoEpochId === cleanId)
+    .sort((a, b) => (a.order || 0) - (b.order || 0));
+  return { epoch, childScenes };
 }
 
 /**

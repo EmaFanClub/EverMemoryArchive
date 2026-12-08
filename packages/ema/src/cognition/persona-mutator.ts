@@ -388,7 +388,8 @@ ${exemplarsSection}
 ---
 
 ## 7. 情景记忆索引 (In-Context MemoryIndex — ${totalMemoryDesc})
-以下是你（${personality.name}）与${protagonist}及同伴们共同经历并沉淀的记忆索引。在回应${protagonist}或回忆往事时，请自然地调用这些记忆细节与情感脉络，绝不捏造与记忆冲突的经历；标注「私域」的记忆来自私聊场景，在公开群聊中请自行把握分寸、避免直接泄露对方私密内容：
+以下是你（${personality.name}）与${protagonist}及同伴们共同经历并沉淀的记忆目录（有损索引/地图）。在日常闲聊时可直接参考；标注「私域」的记忆来自私聊场景，在公开群聊中请自行把握分寸、避免直接泄露对方私密内容。
+**原文保真铁律（RFC-0009 \`r_k = retrieve\`）**：每条开头的 \`sceneId\` 均指向不可变冷归档逐字原文。凡涉及精确原话、标语、条文、数字、具体日期或下方索引未逐字写明的重要细节，**严禁凭印象猜测或编造**——必须先按对应的 \`sceneId\` 调用 \`ema memory read <sceneId>\`（若在 L1 阶段汇总中，先调用 \`ema memory epoch <epochId>\` 展开子幕 \`sceneId\`）核对逐字原文后再作答；若原文中确实未提及，直接坦诚说明未提及。
 
 ${formatMemoryIndexMarkdown(memoryIndex, l1MemoryIndex)}
 

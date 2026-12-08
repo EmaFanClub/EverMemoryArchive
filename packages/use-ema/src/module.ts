@@ -1668,13 +1668,14 @@ export function buildWorldAgentTurnPrompt(
   batch: ReadonlyArray<EmaInput>,
   nowMs: number = Date.now(),
   worldUrl?: string,
-  options?: { inlineImagesCount?: number },
+  options?: { inlineImagesCount?: number; personaId?: string },
 ): string {
   const primary = batch[0];
   const worldId = primary?.world || "qqbot";
   const channelId = primary?.partId || "";
   const xmlPayload = formatBatchToXml(batch, { includeMessageTime: true });
   const urlFlag = worldUrl?.trim() ? ` --url "${worldUrl.trim()}"` : "";
+  const personaFlag = options?.personaId?.trim() ? ` --persona "${options.personaId.trim()}"` : "";
   const mediaHint =
     options?.inlineImagesCount && options.inlineImagesCount > 0
       ? `（本轮附带 ${options.inlineImagesCount} 张压缩预览图，可直接看图理解；如需看清小字或原图细节，原图保存在 <Attachment path="..."/> 对应的本地路径。）`
@@ -1688,6 +1689,7 @@ export function buildWorldAgentTurnPrompt(
     ...(mediaHint ? [mediaHint] : []),
     `请作为你自己在真实聊天中自然回应：如需发消息给对方，请直接调用 exec_command 执行：`,
     `ema world post${urlFlag} /world/${worldId}/actions/message.post --channel "${channelId}" --message "你的回复"`,
+    `（若问题涉及精确措辞/标语/数字/条款等原文事实，先用 exec_command 执行 ema memory read${urlFlag}${personaFlag} <sceneId> 核查冷归档原文后再回复，严禁凭摘要猜测。）`,
     `（风格防漂移：保持自然真人短句，默认**不加颜文字、不用省略号「……」**、不播报肢体动作；颜文字只在少数回合偶尔点缀，绝不连续每轮都发。）`,
     `（若你判断对方大概率还没打完字——例如刚丢了张纯图/单表情/半截句——可不发消息，改调非阻塞的 ema world defer${urlFlag} --channel "${channelId}" --seconds 6 --reason "简短原因" 后立刻结束本轮，对方一发新消息会自动取消等待；注意每条 <Message time="HH:mm:ss"> 避免重复答擦肩消息；长定时用 penguin schedule add，严禁 sleep；耗时任务用 run_subagent(run_in_background: true)。）`,
   ].join("\n");
@@ -2469,6 +2471,7 @@ export async function dispatchWorldInputToAgentSession(
 
   const prompt = buildWorldAgentTurnPrompt(effectiveBatch, nowMs, explicitWorldUrl, {
     inlineImagesCount: inlineImageUrls.length,
+    personaId: safeId,
   });
   const effectiveAppDataDir =
     options?.globalCfg?.appDataDir ||

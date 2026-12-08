@@ -32,7 +32,9 @@ import {
   ensureEmaGlobalConfig,
   loadEmaGlobalConfig,
   loadEmaGlobalConfigFromText,
+  readColdArchiveSceneVerbatim,
   readPersonalMemoSnapshot,
+  resolveEpochChildScenes,
   SqliteWorldStore,
   type EmaInput,
   type EmaSttTranscriber,
@@ -1027,6 +1029,164 @@ export class UseEmaPlugin {
           };
         },
         "Manually trigger D_0 micro-dream, D_1 compression dream, or idle flush",
+      );
+      const loadLatestMemCfg = () => {
+        try {
+          return loadEmaGlobalConfig(emaConfig.configPath);
+        } catch {
+          return emaConfig;
+        }
+      };
+      const resolveMemoryPersonaId = (rawPersona: string | null, latestCfg: ReturnType<typeof loadEmaGlobalConfig>): string | null => {
+        const validIds = new Set(listPersonas(latestCfg.personasDir).map((p) => p.id));
+        if (rawPersona && rawPersona.trim()) {
+          const safe = assertSafeId(rawPersona.trim(), "persona");
+          return validIds.has(safe) ? safe : null;
+        }
+        const pinned = Object.keys(latestCfg.activities?.personas || {}).find((id) => validIds.has(id));
+        if (pinned) return pinned;
+        const first = [...validIds][0];
+        return first || null;
+      };
+      hub.router.serve(
+        "/world/memory/scenes",
+        (ctx) => {
+          if (ctx.method !== "GET") {
+            return new Response(JSON.stringify({ error: "GET required." }), {
+              status: 405,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const latestCfg = loadLatestMemCfg();
+          let personaId: string | null;
+          try {
+            personaId = resolveMemoryPersonaId(ctx.query.get("persona"), latestCfg);
+          } catch (err) {
+            return new Response(
+              JSON.stringify({ error: err instanceof Error ? err.message : "Invalid persona." }),
+              { status: 400, headers: { "content-type": "application/json" } },
+            );
+          }
+          if (!personaId) {
+            return new Response(JSON.stringify({ error: "Persona not found." }), {
+              status: 404,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const statePath = path.join(latestCfg.personasDir, personaId, "cognitive-state.json");
+          const state = fs.existsSync(statePath)
+            ? JSON.parse(fs.readFileSync(statePath, "utf8"))
+            : { memoryIndex: [], l1MemoryIndex: [] };
+          return {
+            ok: true,
+            personaId,
+            l1Epochs: state.l1MemoryIndex || [],
+            scenes: (state.memoryIndex || []).map((s: any) => ({
+              sceneId: s.sceneId,
+              order: s.order,
+              title: s.title,
+              setting: s.setting,
+              scope: s.scope,
+              rolledUpIntoEpochId: s.rolledUpIntoEpochId,
+            })),
+          };
+        },
+        "List L1 epochs and L0 scene pointers for verbatim cold-archive lookup",
+      );
+      hub.router.serve(
+        "/world/memory/scene",
+        (ctx) => {
+          if (ctx.method !== "GET") {
+            return new Response(JSON.stringify({ error: "GET required." }), {
+              status: 405,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const latestCfg = loadLatestMemCfg();
+          let personaId: string | null;
+          try {
+            personaId = resolveMemoryPersonaId(ctx.query.get("persona"), latestCfg);
+          } catch (err) {
+            return new Response(
+              JSON.stringify({ error: err instanceof Error ? err.message : "Invalid persona." }),
+              { status: 400, headers: { "content-type": "application/json" } },
+            );
+          }
+          if (!personaId) {
+            return new Response(JSON.stringify({ error: "Persona not found." }), {
+              status: 404,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const sceneId = (ctx.query.get("sceneId") || ctx.path.replace(/^\/world\/memory\/scene\/?/, "")).trim();
+          if (!sceneId) {
+            return new Response(JSON.stringify({ error: "sceneId is required." }), {
+              status: 400,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const archiveDbPath = path.join(latestCfg.personasDir, personaId, "cold-archive.sqlite");
+          const scene = readColdArchiveSceneVerbatim(archiveDbPath, sceneId);
+          if (!scene) {
+            return new Response(JSON.stringify({ error: `Scene "${sceneId}" not found in cold archive.` }), {
+              status: 404,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          return { ok: true, personaId, scene };
+        },
+        "Read verbatim original turns for a cold-archive sceneId (RFC-0009 r_k=retrieve)",
+      );
+      hub.router.serve(
+        "/world/memory/epoch",
+        (ctx) => {
+          if (ctx.method !== "GET") {
+            return new Response(JSON.stringify({ error: "GET required." }), {
+              status: 405,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const latestCfg = loadLatestMemCfg();
+          let personaId: string | null;
+          try {
+            personaId = resolveMemoryPersonaId(ctx.query.get("persona"), latestCfg);
+          } catch (err) {
+            return new Response(
+              JSON.stringify({ error: err instanceof Error ? err.message : "Invalid persona." }),
+              { status: 400, headers: { "content-type": "application/json" } },
+            );
+          }
+          if (!personaId) {
+            return new Response(JSON.stringify({ error: "Persona not found." }), {
+              status: 404,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const epochId = (ctx.query.get("epochId") || ctx.path.replace(/^\/world\/memory\/epoch\/?/, "")).trim();
+          if (!epochId) {
+            return new Response(JSON.stringify({ error: "epochId is required." }), {
+              status: 400,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const statePath = path.join(latestCfg.personasDir, personaId, "cognitive-state.json");
+          if (!fs.existsSync(statePath)) {
+            return new Response(JSON.stringify({ error: `Epoch "${epochId}" not found.` }), {
+              status: 404,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
+          const resolved = resolveEpochChildScenes(state, epochId);
+          if (!resolved) {
+            return new Response(JSON.stringify({ error: `Epoch "${epochId}" not found.` }), {
+              status: 404,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          return { ok: true, personaId, epoch: resolved.epoch, childScenes: resolved.childScenes };
+        },
+        "Expand an L1 epochId into its child L0 scene pointers",
       );
       hub.router.serve(
         "/world/activity/status",
