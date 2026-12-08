@@ -52,10 +52,15 @@ export interface MemoryPointerActivatorOptions {
    */
   includeMemoryIndexOverview?: boolean;
   /**
-   * Maximum candidate scenes fed into the Path A strong-LM pointer selector prompt (default: 60).
+   * Maximum candidate scenes fed into the Path A strong-LM pointer selector prompt (default: 70).
    * When `memoryIndex` exceeds this count, pre-ranks scenes by lexical + recency overlap first.
    */
   maxScenesInSelectorPrompt?: number;
+  /**
+   * Soft character cap for an individual oversized turn (e.g. long assistant essays) when rendering
+   * cold-archive evidence, preserving head + query-relevant window + tail (default: 1600; 0 disables).
+   */
+  maxSingleTurnChars?: number;
 }
 
 export interface ActivatedEvidenceItem {
@@ -160,6 +165,53 @@ export function estimateTextTokens(text: string): number {
   }
   const nonCjk = text.length - cjk;
   return Math.ceil(nonCjk / 4 + cjk / 1.5);
+}
+
+/**
+ * Compacts an oversized single turn (e.g. a 4000-char assistant essay) while keeping short turns
+ * 100% verbatim: preserves the header/prefix, a query-centered middle snippet, and the tail.
+ */
+export function compactLongTurnText(
+  text: string,
+  queryTerms: ReadonlyArray<string>,
+  maxChars: number,
+): string {
+  if (!maxChars || maxChars <= 0 || text.length <= maxChars) return text;
+  const headLen = Math.floor(maxChars * 0.38);
+  const tailLen = Math.floor(maxChars * 0.18);
+  const midBudget = Math.max(120, maxChars - headLen - tailLen - 16);
+
+  const lower = text.toLowerCase();
+  let bestPos = -1;
+  let bestHits = 0;
+  for (const term of queryTerms) {
+    if (term.length < 3) continue;
+    const pos = lower.indexOf(term, headLen);
+    if (pos >= headLen && pos < text.length - tailLen) {
+      // Score local density of query terms around this hit
+      const winStart = Math.max(headLen, pos - Math.floor(midBudget / 2));
+      const winEnd = Math.min(text.length - tailLen, winStart + midBudget);
+      const slice = lower.slice(winStart, winEnd);
+      let hits = 0;
+      for (const t of queryTerms) {
+        if (t.length >= 3 && slice.includes(t)) hits += 1;
+      }
+      if (hits > bestHits) {
+        bestHits = hits;
+        bestPos = pos;
+      }
+    }
+  }
+
+  const head = text.slice(0, headLen).trimEnd();
+  const tail = text.slice(text.length - tailLen).trimStart();
+  if (bestPos < 0) {
+    return `${head} ... ${tail}`;
+  }
+  const midStart = Math.max(headLen, bestPos - Math.floor(midBudget / 2));
+  const midEnd = Math.min(text.length - tailLen, midStart + midBudget);
+  const mid = text.slice(midStart, midEnd).trim();
+  return `${head} ... ${mid} ... ${tail}`;
 }
 
 function loadRawColdArchiveTurns(archiveDbPath: string): {
@@ -383,6 +435,7 @@ export class MemoryPointerActivator {
   private readonly maxEvidenceTokens: number;
   private readonly includeMemoryIndexOverview: boolean;
   private readonly maxScenesInSelectorPrompt: number;
+  private readonly maxSingleTurnChars: number;
 
   private readonly sceneIndexById = new Map<string, SceneMemoryIndexItem>();
 
@@ -392,12 +445,13 @@ export class MemoryPointerActivator {
     this.l1MemoryIndex = options.l1MemoryIndex ?? [];
     this.llmClient = options.llmClient;
     this.llmOptions = options.llmOptions;
-    this.maxSelectedScenes = Math.max(1, options.maxSelectedScenes ?? 4);
-    this.maxTurnHits = Math.max(1, options.maxTurnHits ?? 10);
+    this.maxSelectedScenes = Math.max(1, options.maxSelectedScenes ?? 6);
+    this.maxTurnHits = Math.max(1, options.maxTurnHits ?? 12);
     this.neighborWindow = Math.max(0, options.neighborWindow ?? 2);
-    this.maxEvidenceTokens = Math.max(128, options.maxEvidenceTokens ?? 2800);
+    this.maxEvidenceTokens = Math.max(128, options.maxEvidenceTokens ?? 3500);
     this.includeMemoryIndexOverview = options.includeMemoryIndexOverview ?? false;
-    this.maxScenesInSelectorPrompt = Math.max(10, options.maxScenesInSelectorPrompt ?? 60);
+    this.maxScenesInSelectorPrompt = Math.max(10, options.maxScenesInSelectorPrompt ?? 70);
+    this.maxSingleTurnChars = options.maxSingleTurnChars ?? 1600;
 
     for (const item of this.memoryIndex) {
       this.sceneIndexById.set(item.sceneId, item);
@@ -522,18 +576,33 @@ export class MemoryPointerActivator {
     }
 
     // 2. Add turns from LM-selected scenes (dereferencing archive://L0/<sceneId>)
+    // Use a gentle rank slope and slight user-turn boost so later user turns across multi-session
+    // hits are not starved by verbose assistant essays in scene #1.
     for (let sIdx = 0; sIdx < selectedSceneIds.length; sIdx++) {
       const sid = selectedSceneIds[sIdx];
       const sceneTurns = turnsByScene.get(sid) ?? [];
-      const baseScenePriority = 500 - sIdx * 80;
+      const baseScenePriority = 700 - sIdx * 20;
       for (const turn of sceneTurns) {
-        const lexBoost = (bm25Scores.get(turn.turnId) ?? 0) * 15;
-        recordCandidate(turn, "lm_pointer", baseScenePriority + lexBoost);
+        const lexBoost = (bm25Scores.get(turn.turnId) ?? 0) * 18;
+        const userBoost = /\buser:/i.test(turn.text.slice(0, 64)) ? 45 : 0;
+        recordCandidate(turn, "lm_pointer", baseScenePriority + lexBoost + userBoost);
       }
     }
 
-    // Budget selection: pick highest-priority turns first until hitting maxEvidenceTokens,
-    // then sort the kept turns chronologically so temporal reasoning & updates stay coherent!
+    // Prepare compact turn texts so no single giant essay turn can starve multiple scenes
+    const queryTermsForExcerpt = [
+      ...new Set([
+        ...tokenizeForMemorySearch(trimmedQuery),
+        ...expandedKeywords.flatMap((kw) => tokenizeForMemorySearch(kw)),
+      ]),
+    ];
+    const renderTurnText = (turn: RawTurnRow): string =>
+      compactLongTurnText(turn.text, queryTermsForExcerpt, this.maxSingleTurnChars);
+
+    // Budget selection:
+    // Pass 1 (Fair Round-Robin Guarantee): reserve top turns across EVERY LM-selected scene so
+    // multi-session aggregation/counting queries never lose sessions #3..#7 to scene #1 bloat.
+    // Pass 2 (Greedy Fill): fill remaining budget by global priority (including BM25 hits outside LM scenes).
     const overviewBlock =
       this.includeMemoryIndexOverview && (this.memoryIndex.length > 0 || this.l1MemoryIndex.length > 0)
         ? formatMemoryIndexMarkdown([...this.memoryIndex], [...this.l1MemoryIndex])
@@ -542,16 +611,45 @@ export class MemoryPointerActivator {
     const rawTurnBudget = Math.max(128, this.maxEvidenceTokens);
 
     const prioritized = [...chosenByKey.values()].sort((a, b) => b.priority - a.priority);
-    const kept: typeof prioritized = [];
+    const kept: Array<{
+      turn: RawTurnRow;
+      renderedText: string;
+      source: "lm_pointer" | "lexical_hit" | "neighbor";
+      priority: number;
+    }> = [];
+    const keptKeys = new Set<string>();
     let usedEvidenceTokens = 0;
 
-    for (const cand of prioritized) {
-      const tTokens = estimateTextTokens(cand.turn.text) + 10;
+    const tryKeep = (cand: (typeof prioritized)[number]): boolean => {
+      const key = `${cand.turn.sceneId}#${cand.turn.turnIndex}`;
+      if (keptKeys.has(key)) return false;
+      const renderedText = renderTurnText(cand.turn);
+      const tTokens = estimateTextTokens(renderedText) + 10;
       if (kept.length > 0 && usedEvidenceTokens + tTokens > rawTurnBudget) {
-        continue;
+        return false;
       }
-      kept.push(cand);
+      keptKeys.add(key);
+      kept.push({ ...cand, renderedText });
       usedEvidenceTokens += tTokens;
+      return true;
+    };
+
+    if (selectedSceneIds.length > 1) {
+      const candsBySelectedScene = selectedSceneIds.map((sid) =>
+        prioritized.filter((c) => c.turn.sceneId === sid),
+      );
+      const maxFairRounds = 4;
+      for (let round = 0; round < maxFairRounds; round++) {
+        for (const list of candsBySelectedScene) {
+          if (round < list.length) {
+            tryKeep(list[round]);
+          }
+        }
+      }
+    }
+
+    for (const cand of prioritized) {
+      tryKeep(cand);
     }
 
     // Sort kept turns strictly chronologically: (sceneOrder, turnIndex)
@@ -562,7 +660,7 @@ export class MemoryPointerActivator {
       return a.turn.turnIndex - b.turn.turnIndex;
     });
 
-    const evidence: ActivatedEvidenceItem[] = kept.map(({ turn, source, priority }) => {
+    const evidence: ActivatedEvidenceItem[] = kept.map(({ turn, renderedText, source, priority }) => {
       const indexItem = this.sceneIndexById.get(turn.sceneId);
       const scope = indexItem?.scope;
       return {
@@ -574,7 +672,7 @@ export class MemoryPointerActivator {
         isPrivate: isPrivateMemoryScope(scope),
         turnIndex: turn.turnIndex,
         turnId: turn.turnId,
-        text: turn.text,
+        text: renderedText,
         source,
         score: Number(priority.toFixed(2)),
       };

@@ -178,4 +178,61 @@ describe("Memory Step 2: MemoryPointerActivator", () => {
     expect(res.evidence).toHaveLength(1);
     expect(res.renderedContext).toContain("Kyoto Cafe");
   });
+
+  it("prevents oversized assistant essays in scene #1 from starving later multi-session scenes", async () => {
+    const dir = makeTmpDir();
+    const archiveDbPath = path.join(dir, "cold-archive.sqlite");
+    const giantEssay = "assistant: " + "Here is a very long recipe list with detailed steps. ".repeat(120);
+
+    for (const [sid, userFact] of [
+      ["s1", "[2023/05/01] user: I spent $60 at Publix this week."],
+      ["s2", "[2023/05/05] user: I spent $80 at Trader Joe's with my sister."],
+      ["s3", "[2023/05/09] user: By the way I placed a $120 order at Thrive Market."],
+    ] as const) {
+      appendColdArchiveRecord(archiveDbPath, {
+        archiveId: `arc_${sid}`,
+        sceneId: sid,
+        title: sid,
+        setting: sid,
+        items: [
+          { turnId: `${sid}_0`, sceneId: sid, turnIndexInScene: 0, inputText: giantEssay, committedOS: "", gtActionText: "" },
+          { turnId: `${sid}_1`, sceneId: sid, turnIndexInScene: 1, inputText: giantEssay, committedOS: "", gtActionText: "" },
+          { turnId: `${sid}_2`, sceneId: sid, turnIndexInScene: 2, inputText: userFact, committedOS: "", gtActionText: "" },
+        ],
+      });
+    }
+
+    const fakeLlm = {
+      async complete() {
+        return {
+          text: JSON.stringify({ sceneIds: ["s1", "s2", "s3"], keywords: ["grocery", "spent", "order"] }),
+          metrics: { latencyMs: 1, promptTokens: 10, cachedTokens: 0, thoughtsTokens: 0, responseTokens: 10, totalTokens: 20, costUsd: 0 },
+        };
+      },
+    };
+
+    const activator = new MemoryPointerActivator({
+      archiveDbPath,
+      memoryIndex: ["s1", "s2", "s3"].map((sid, i) => ({
+        sceneId: sid,
+        order: i + 1,
+        chapter: "test",
+        title: sid,
+        setting: sid,
+        summary: sid,
+        innerOSArc: "",
+        keyFacts: [],
+        archiveRef: `archive://L0/${sid}`,
+      })),
+      llmClient: fakeLlm,
+      maxSelectedScenes: 3,
+      maxEvidenceTokens: 900,
+      maxSingleTurnChars: 600,
+    });
+
+    const res = await activator.activate("Which grocery store did I spend the most money at?");
+    expect(res.renderedContext).toContain("Publix");
+    expect(res.renderedContext).toContain("Trader Joe's");
+    expect(res.renderedContext).toContain("Thrive Market");
+  });
 });
