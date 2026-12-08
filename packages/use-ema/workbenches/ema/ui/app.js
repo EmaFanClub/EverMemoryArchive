@@ -1824,6 +1824,9 @@ function getWorldSummaryAndStatus(key, c) {
     const observerAlert = Array.isArray(live?.alerts)
       ? live.alerts.find((a) => a && a.source === "observer")
       : null;
+    const permissionAlert = Array.isArray(live?.alerts)
+      ? live.alerts.find((a) => a && a.source === "permission")
+      : null;
     if (live?.gatewayHealth?.severity === "critical") {
       const detail = live.lastError ? `（最近错误：${live.lastError}）` : "";
       return {
@@ -1877,11 +1880,16 @@ function getWorldSummaryAndStatus(key, c) {
           : live.observer?.active
             ? " · 表情观察者已接入"
             : "";
+      const permPart = permissionAlert ? ` · ${permissionAlert.message}` : "";
       return {
         active: true,
-        isError: Boolean(observerAlert && observerAlert.severity === "critical"),
-        statusText: observerAlert ? "在线(观察者异常)" : "在线",
-        summary: `AppID ${cfg.appId} · ${modeLabel}${envLabel} · 绑定「${boundName}」${msgPart}${obsPart}`,
+        isError: Boolean(permissionAlert || (observerAlert && observerAlert.severity === "critical")),
+        statusText: permissionAlert
+          ? "需开群主动权限"
+          : observerAlert
+            ? "在线(观察者异常)"
+            : "在线",
+        summary: `AppID ${cfg.appId} · ${modeLabel}${envLabel} · 绑定「${boundName}」${msgPart}${permPart}${obsPart}`,
       };
     }
     return {
@@ -2008,6 +2016,17 @@ function renderWorldConfigFields(key, c) {
           </div>
         </div>
       </details>
+      <div class="world-inline-notice">
+        <span>群主动冒泡权限提示：请群主在手机 QQ 群成员列表中点开机器人资料卡 → 右上角设置 → 开启「机器人主动在群聊内发言」（建议同步开启「获取群内全部消息」）。</span>
+      </div>
+      ${
+        Array.isArray(worldState.live?.qqbot?.alerts) &&
+        worldState.live.qqbot.alerts.some((a) => a && a.source === "permission")
+          ? `<div class="world-inline-error" role="alert">${escapeHtml(
+              worldState.live.qqbot.alerts.find((a) => a && a.source === "permission").message,
+            )}</div>`
+          : ""
+      }
       ${inlineErr ? `<div class="world-inline-error" role="alert">${escapeHtml(inlineErr)}</div>` : ""}
     `;
   }

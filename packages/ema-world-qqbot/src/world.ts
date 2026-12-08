@@ -244,6 +244,17 @@ export class QQBotWorld extends EmaWorld {
   private ctx: EmaCtx | null = null;
   private lastError: string | null = null;
   private lastDispatchError: string | null = null;
+  private readonly proactiveGroupPermissions = new Map<
+    string,
+    {
+      channelId: string;
+      status: "allowed" | "denied";
+      code: string;
+      detectedAt: number;
+      guidance: string;
+      passiveHintSent: boolean;
+    }
+  >();
   private inboundCount = 0;
   private replyCount = 0;
   private lastInboundSummary: string | null = null;
@@ -1080,7 +1091,13 @@ export class QQBotWorld extends EmaWorld {
     const nowMs = this.now();
     const observer = this.getObserverStatus();
     const gatewayHealth = this.gateway ? this.gateway.getHealth(nowMs) : null;
-    const alerts: Array<{ source: "gateway" | "observer"; severity: "warning" | "critical"; message: string }> = [];
+    const alerts: Array<{
+      source: "gateway" | "observer" | "permission";
+      severity: "warning" | "critical";
+      message: string;
+      code?: string;
+      channelId?: string;
+    }> = [];
     if (gatewayHealth?.alert && gatewayHealth.severity !== "ok") {
       alerts.push({
         source: "gateway",
@@ -1094,6 +1111,17 @@ export class QQBotWorld extends EmaWorld {
         severity: observer.ws.health,
         message: `OneBot WS 观察者已断连 ${Math.round(observer.ws.disconnectedDurationMs / 1000)}s（重连失败 ${observer.ws.consecutiveFailures} 次）。`,
       });
+    }
+    for (const perm of this.proactiveGroupPermissions.values()) {
+      if (perm.status === "denied") {
+        alerts.push({
+          source: "permission",
+          severity: "warning",
+          code: perm.code,
+          channelId: perm.channelId,
+          message: `群主动发言权限未开启（${perm.code}）：${perm.guidance}`,
+        });
+      }
     }
     const warnings = [
       ...(observer.warning ? [observer.warning] : []),
@@ -1118,6 +1146,13 @@ export class QQBotWorld extends EmaWorld {
       lastError: this.lastError,
       lastDispatchError: this.lastDispatchError,
       voiceCapable: Boolean(this.resolveTtsSynthesizer()?.isConfigured),
+      proactiveGroupPermissions: [...this.proactiveGroupPermissions.values()].map((p) => ({
+        channelId: p.channelId,
+        status: p.status,
+        code: p.code,
+        detectedAt: p.detectedAt,
+        guidance: p.guidance,
+      })),
       observer,
       alerts,
       warnings,
@@ -1403,6 +1438,34 @@ export class QQBotWorld extends EmaWorld {
    */
   async handleInboundEvent(envelope: QQBotEventEnvelope): Promise<EmaInput | null> {
     const { eventType, data } = envelope;
+    if (eventType === "GROUP_MSG_REJECT" || eventType === "GROUP_MSG_RECEIVE") {
+      const gId = typeof data.group_openid === "string" ? data.group_openid.trim() : "";
+      if (gId) {
+        const chId = `qqbot:group:${gId}`;
+        if (eventType === "GROUP_MSG_REJECT") {
+          const prev = this.proactiveGroupPermissions.get(chId);
+          this.proactiveGroupPermissions.set(chId, {
+            channelId: chId,
+            status: "denied",
+            code: "GROUP_MSG_REJECT",
+            detectedAt: this.now(),
+            guidance: "群主已关闭主动发言推送，请在手机 QQ 群成员列表中点开机器人资料卡 -> 右上角设置 -> 开启「机器人主动在群聊内发言」开关",
+            passiveHintSent: prev?.passiveHintSent ?? false,
+          });
+        } else {
+          this.proactiveGroupPermissions.set(chId, {
+            channelId: chId,
+            status: "allowed",
+            code: "GROUP_MSG_RECEIVE",
+            detectedAt: this.now(),
+            guidance: "群主已开启机器人主动发言权限",
+            passiveHintSent: false,
+          });
+        }
+      }
+      return null;
+    }
+
     const isGroup =
       eventType === "GROUP_AT_MESSAGE_CREATE" || eventType === "GROUP_MESSAGE_CREATE";
     if (eventType !== "C2C_MESSAGE_CREATE" && !isGroup) {
@@ -1496,6 +1559,15 @@ export class QQBotWorld extends EmaWorld {
       }
     }
 
+    let permissionHint: string | undefined;
+    if (isGroup) {
+      const perm = this.proactiveGroupPermissions.get(channelId);
+      if (perm && perm.status === "denied" && !perm.passiveHintSent) {
+        perm.passiveHintSent = true;
+        permissionHint = `（系统一次性提醒：之前在本群主动冒泡时因腾讯权限限制 ${perm.code} 被拦下，你可以在本轮回复里顺口自然提一句，请群主在手机 QQ 点开你的机器人资料卡 -> 右上角设置 -> 打开「机器人主动在群聊内发言」开关，之后不必重复提醒。）`;
+      }
+    }
+
     const input: EmaInput = {
       id: msgId,
       world: "qqbot",
@@ -1514,6 +1586,7 @@ export class QQBotWorld extends EmaWorld {
         ...(marketFaceLabels.length > 0 ? { rawMarketFaceLabels: marketFaceLabels } : {}),
         ...(targetPersona ? { targetPersona } : {}),
         ...(faceEnrichmentWarning ? { faceEnrichmentWarning } : {}),
+        ...(permissionHint ? { permissionHint } : {}),
       },
     };
 
@@ -1732,10 +1805,43 @@ export class QQBotWorld extends EmaWorld {
     }
 
     const wireContent = isAudioSend ? "" : trimmedContent;
-    const result =
-      parsed.scope === "group"
-        ? await this.rest.sendGroupMessage(safeOpenId, wireContent, replyWindow, outboundAttachment)
-        : await this.rest.sendC2CMessage(safeOpenId, wireContent, replyWindow, outboundAttachment);
+    let result: QQBotSendResult;
+    try {
+      result =
+        parsed.scope === "group"
+          ? await this.rest.sendGroupMessage(safeOpenId, wireContent, replyWindow, outboundAttachment)
+          : await this.rest.sendC2CMessage(safeOpenId, wireContent, replyWindow, outboundAttachment);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      if (
+        parsed.scope === "group" &&
+        !replyWindow &&
+        (errMsg.includes("40034105") || errMsg.includes("机器人主动在群聊内发言"))
+      ) {
+        const prev = this.proactiveGroupPermissions.get(channelId);
+        this.proactiveGroupPermissions.set(channelId, {
+          channelId,
+          status: "denied",
+          code: "40034105",
+          detectedAt: this.now(),
+          guidance:
+            "请在手机 QQ 群成员列表中点开机器人资料卡 -> 右上角设置 -> 开启「机器人主动在群聊内发言」开关",
+          passiveHintSent: prev?.passiveHintSent ?? false,
+        });
+      }
+      throw err;
+    }
+
+    if (parsed.scope === "group" && !replyWindow) {
+      this.proactiveGroupPermissions.set(channelId, {
+        channelId,
+        status: "allowed",
+        code: "OK",
+        detectedAt: this.now(),
+        guidance: "群主动发言权限正常",
+        passiveHintSent: false,
+      });
+    }
 
     if (!result.id || !result.id.trim()) {
       throw new Error("[EMA QQBot] Platform send did not return a positive message id.");
