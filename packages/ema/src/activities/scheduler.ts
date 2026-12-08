@@ -1052,9 +1052,9 @@ export class EmaActivityScheduler {
         };
       }
 
-      // P0-4: Public delivery style guard — enforce short single-line message & forbid ellipsis across ALL activities.
+      // P0-4: Public delivery style guard — enforce concise single-line message & forbid ellipsis across ALL activities.
       if (chosenIntent.kind === "proactive_message") {
-        const maxChars = chosenIntent.activityId === "builtin-social-browse" ? 28 : 45;
+        const maxChars = chosenIntent.activityId === "builtin-social-browse" ? 60 : 60;
         const styleCheck = validateProactiveOutboundMessage(chosenIntent.message, {
           minVisibleChars: 2,
           maxVisibleChars: maxChars,

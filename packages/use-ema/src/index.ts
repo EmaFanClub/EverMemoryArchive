@@ -1694,6 +1694,10 @@ export class UseEmaPlugin {
       throw err;
     }
 
+    // Assign `this.worldHub` BEFORE booting activity schedulers so `SocialBrowseActivity` receives
+    // a live `worldRouter` pointing to mounted Worlds (e.g. BilibiliWorld).
+    this.worldHub = hub;
+
     // Start autonomous daytime heartbeat for all personas with pinned [activities.personas.<id>]
     // config (plus the default configured QQ persona if not already listed).
     const startupActivityPersonas = new Set<string>(
@@ -1706,7 +1710,6 @@ export class UseEmaPlugin {
       getOrCreateActivityScheduler(pid, emaConfig, { startTimer: true });
     }
 
-    this.worldHub = hub;
     effect(() => {
       try {
         batchSub.dispose();
