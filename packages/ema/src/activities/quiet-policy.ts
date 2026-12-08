@@ -240,7 +240,15 @@ export function evaluateQuietPolicy(input: QuietPolicyEvalInput): QuietPolicyDec
   }
 
   // 5. Per-route minimum cooldown with exponential backoff (minCooldown * 2^unanswered).
-  if (input.lastSentAtMs !== null) {
+  // Exempt explicit promised follow-ups (`relatedLoopId`) when the user has already replied after
+  // our last proactive send (`consecutiveUnansweredCount === 0` & user inbound > lastSentAtMs).
+  const isUserAwaitedPromise =
+    Boolean(intent.relatedLoopId) &&
+    input.consecutiveUnansweredCount === 0 &&
+    input.lastUserInboundAtMs !== null &&
+    (input.lastSentAtMs === null || input.lastUserInboundAtMs > input.lastSentAtMs);
+
+  if (input.lastSentAtMs !== null && !isUserAwaitedPromise) {
     const backoffFactor = Math.pow(2, Math.max(0, input.consecutiveUnansweredCount));
     const effectiveCooldownMs = cfg.minCooldownMinutes * 60_000 * backoffFactor;
     const elapsedMs = nowMs - input.lastSentAtMs;

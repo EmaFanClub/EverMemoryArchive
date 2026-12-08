@@ -481,6 +481,9 @@ export class UseEmaPlugin {
           globalCfg: latestCfg,
           runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: this.worldHub },
           activityStore: activityScheduler?.store,
+          onOpenLoopsUpdated: () => {
+            activityScheduler?.rescheduleIfEarlierOpenLoop();
+          },
         });
         microDreamCoordinators.set(personaId, coordinator);
         return coordinator;

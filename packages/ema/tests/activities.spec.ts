@@ -595,17 +595,17 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     expect(evePlan.reason).toBe("organic_rhythm");
     expect(aftPlan.delayMs).toBeGreaterThan(evePlan.delayMs);
 
-    // 3. Upcoming Open Loop due in 40m wakes around dueAtMs + 2..12m slack instead of waiting 2.5h
+    // 3. Upcoming Open Loop due in 40m wakes around dueAtMs + 0..2m slack instead of waiting 2.5h
     const loopPlan = computeNextOrganicWakeDelayMs({
       nowMs: afternoonMs,
       policy: DEFAULT_QUIET_POLICY,
       minWakeMinutes: 60,
       maxWakeMinutes: 210,
       earliestOpenLoopDueAtMs: afternoonMs + 40 * 60_000,
-      random: () => 0.5, // +7m slack -> 47m
+      random: () => 0.5, // +1m slack -> 41m
     });
     expect(loopPlan.reason).toBe("open_loop_due");
-    expect(loopPlan.delayMs).toBe(47 * 60_000);
+    expect(loopPlan.delayMs).toBe(41 * 60_000);
 
     // 4. Self-paced model suggestion applies ±20% human jitter
     const selfPlan = computeNextOrganicWakeDelayMs({

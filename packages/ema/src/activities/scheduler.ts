@@ -538,16 +538,17 @@ export function computeNextOrganicWakeDelayMs(params: {
 
   let delayMs = Math.min(MAX_SAFE_TIMER_DELAY_MS, Math.max(60_000, sampledMinutes * 60_000));
 
-  // 3. Event-driven Open Loop wakeup: check BOTH dueAtMs and jittered wakeAtMs are outside quiet hours.
+  // 3. Event-driven Open Loop wakeup: honor due/upcoming promises promptly (0..2 min natural jitter,
+  // never forcing a 5-min promise to wait hours on the organic lottery).
   if (
     typeof params.earliestOpenLoopDueAtMs === "number" &&
     Number.isFinite(params.earliestOpenLoopDueAtMs) &&
     params.earliestOpenLoopDueAtMs > params.nowMs &&
     !isTsInQuiet(params.earliestOpenLoopDueAtMs)
   ) {
-    const slackMs = (2 + Math.round(rand() * 10)) * 60_000;
+    const slackMs = Math.round(rand() * 2 * 60_000);
     const loopWakeAtMs = params.earliestOpenLoopDueAtMs + slackMs;
-    const loopDelayMs = Math.max(60_000, loopWakeAtMs - params.nowMs);
+    const loopDelayMs = Math.max(30_000, loopWakeAtMs - params.nowMs);
     if (loopDelayMs < delayMs && !isTsInQuiet(loopWakeAtMs)) {
       delayMs = loopDelayMs;
       reason = "open_loop_due";
@@ -807,6 +808,74 @@ export class EmaActivityScheduler {
     if (this.disposed || this.started) return;
     this.started = true;
     this.scheduleNextOrganicWake(null, true);
+  }
+
+  /**
+   * Dynamically pulls the active wake timer forward whenever D_0 extracts a new due/upcoming
+   * `open_loop` (e.g. a 5-minute promise) whose `dueAtMs` is earlier than the current scheduled wake.
+   */
+  rescheduleIfEarlierOpenLoop(): boolean {
+    if (this.disposed || !this.started || !this.pinnedRoute) return false;
+    const nowMs = this.now();
+    const dueNow = this.store.listDueOpenLoops({
+      ...this.pinnedRoute,
+      dueBeforeMs: nowMs,
+      limit: 1,
+    });
+    const upcoming = this.store.listUpcomingOpenLoops({
+      ...this.pinnedRoute,
+      dueAfterMs: nowMs,
+      limit: 1,
+    });
+    const targetDueAtMs = dueNow[0]
+      ? nowMs + 45_000
+      : typeof upcoming[0]?.dueAtMs === "number"
+        ? upcoming[0].dueAtMs
+        : null;
+    if (targetDueAtMs === null) return false;
+    if (this.nextWakeAtMs !== null && targetDueAtMs >= this.nextWakeAtMs - 30_000) {
+      return false;
+    }
+
+    const { minuteOfDay } = getLocalTimeParts(targetDueAtMs, this.policy.timeZone);
+    const inQuiet = isMinuteInQuietHours(
+      minuteOfDay,
+      this.policy.quietHoursStartMinute,
+      this.policy.quietHoursEndMinute,
+    );
+    const stats = this.store.getDeliveryStats(nowMs - 86_400_000, nowMs + 86_400_000, this.pinnedRoute);
+    const withinGrace =
+      stats.targetLastInboundAtMs !== null &&
+      targetDueAtMs >= stats.targetLastInboundAtMs &&
+      targetDueAtMs - stats.targetLastInboundAtMs <= this.policy.recentUserGraceMinutes * 60_000;
+
+    // Allow waking right after a user just chatted (within grace) even near quiet hours, so explicit promises aren't stranded until morning!
+    if (inQuiet && !withinGrace) {
+      return false;
+    }
+
+    const delayMs = Math.max(30_000, targetDueAtMs - nowMs + 2_000);
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.nextWakeAtMs = nowMs + delayMs;
+    this.nextWakeReason = "open_loop_due";
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.nextWakeAtMs = null;
+      this.nextWakeReason = null;
+      void this.runTick()
+        .then((res) => {
+          this.scheduleNextOrganicWake(res.intent?.nextCheckMinutes ?? null, false);
+        })
+        .catch((err) => {
+          console.error("[EMA ActivityScheduler] Open-loop wakeup error:", err);
+          this.scheduleNextOrganicWake(null, false);
+        });
+    }, delayMs);
+    this.timer.unref?.();
+    return true;
   }
 
   recordUserInbound(input: RouteKey & { nowMs?: number }): void {

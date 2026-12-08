@@ -1698,6 +1698,7 @@ export function buildWorldAgentTurnPrompt(
     ...(permissionHint ? [permissionHint] : []),
     `请作为你自己在真实聊天中自然回应：如需发消息给对方，请直接调用 exec_command 执行：`,
     `ema world post${urlFlag} /world/${worldId}/actions/message.post --channel "${channelId}" --message "你的回复"`,
+    `（若对方明确让你现在去刷/找某个方向的内容或歌曲，别只嘴上说「这就去」然后让人干等几小时——可直接用 exec_command 调 ema world post${urlFlag} /world/bilibili/actions/browse 先刷一眼再聊，或若打算过几分钟再回他，顺手用 penguin schedule add 定一个 3~10 分钟提醒。）`,
     `（若问题涉及精确措辞/标语/数字/条款等原文事实，先用 exec_command 执行 ema memory read${urlFlag}${personaFlag} <sceneId> 核查冷归档原文后再回复，严禁凭摘要猜测。）`,
     `（风格防漂移：保持自然真人短句，默认**不加颜文字、不用省略号「……」**、不播报肢体动作；颜文字只在少数回合偶尔点缀，绝不连续每轮都发。）`,
     `（若你判断对方大概率还没打完字——例如刚丢了张纯图/单表情/半截句——可不发消息，改调非阻塞的 ema world defer${urlFlag} --channel "${channelId}" --seconds 6 --reason "简短原因" 后立刻结束本轮，对方一发新消息会自动取消等待；注意每条 <Message time="HH:mm:ss"> 避免重复答擦肩消息；长定时用 penguin schedule add，严禁 sleep；耗时任务用 run_subagent(run_in_background: true)。）`,
@@ -2169,6 +2170,7 @@ export function createCompanionMicroDreamCoordinator(options: {
   tailRefreshThresholdTokens?: number;
   syncAgentsPolicy?: "immediate" | "on_idle_or_d1";
   activityStore?: EmaActivityStore;
+  onOpenLoopsUpdated?: () => void;
 }): EmaMicroDreamCoordinator {
   const safeId = assertSafeId(options.personaId, "persona id");
   const persona = getPersona(safeId, options.personasDir, options.globalCfg);
@@ -2230,6 +2232,9 @@ export function createCompanionMicroDreamCoordinator(options: {
                 .map((l) => ({ id: l.id, title: l.title, summary: l.summary })),
             onOpenLoopsExtracted: (payload) => {
               activityStore.applyD0OpenLoopDelta(payload);
+              if (payload.extracted.length > 0) {
+                options.onOpenLoopsUpdated?.();
+              }
             },
           }
         : {}),

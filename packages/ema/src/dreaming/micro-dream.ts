@@ -1084,14 +1084,15 @@ export class EmaMicroDreamEngine {
           `[EMA 后台微做梦 D_0 — 仅整理记忆索引，严禁调用任何工具或发送消息]`,
           `你刚刚处理完一组新消息（回合 ${firstTurn.turnIndex}..${lastTurn.turnIndex}，频道：${primaryChannel}，冷归档指针：${archiveRef}）。`,
           `请以「${this.config.targetCharacter}」的第一人称视角，把刚刚这组新互动浓缩成一条极简、高信息密度的 Memory Index 项，要求保留所有关键事实、人物/频道上下文、时间约定、更正与情绪变化，绝不编造。`,
-          `同时仅基于下方【本组新增轨迹摘要】判断是否有值得后续顺口关心的「未闭合事件（openLoops）」（没有则填空数组，绝不要混入其他频道的历史）。`,
+          `同时仅基于下方【本组新增轨迹摘要】判断是否有值得后续跟进的「未闭合事件（openLoops）」（没有则填空数组，绝不要混入其他频道的历史）。`,
+          `注意 dueInMinutes 必须贴合语境：若刚答应对方「这就去/马上找/给你淘点歌/一会儿发你」等即时行动，dueInMinutes 填 3~10（几分钟内兑现，绝不要填 180）；若是明确约定稍后/明天的事，按实际分钟数填写。`,
           ``,
           `【本组新增轨迹摘要】`,
           formatTurnsSnippet(newTurns),
           existingLoopsHint,
           ``,
           `请严格输出纯 JSON（不要多余文本）：`,
-          `{"title":"12字以内短标题","summary":"120字以内高密度摘要","innerOSArc":"60字以内内心情绪变化","keyFacts":["关键事实/约定/偏好1"],"openLoops":[{"title":"10字以内钩子","summary":"一句具体背景","dueInMinutes":180}],"resolvedLoopIds":[]}`,
+          `{"title":"12字以内短标题","summary":"120字以内高密度摘要","innerOSArc":"60字以内内心情绪变化","keyFacts":["关键事实/约定/偏好1"],"openLoops":[{"title":"10字以内钩子","summary":"一句具体背景","dueInMinutes":5}],"resolvedLoopIds":[]}`,
         ].join("\n")
       : [
           `[EMA 后台微做梦 D_0 — 仅整理记忆索引，严禁调用任何工具或发送消息]`,

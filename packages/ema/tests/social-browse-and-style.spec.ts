@@ -15,6 +15,7 @@ import {
   buildPersonaStyleAnchorBlock,
   computeNextOrganicWakeDelayMs,
   createInitialPersonalityTemplate,
+  evaluateQuietPolicy,
   extractPreservedProtocolBlocks,
   fetchHttpsPublicPinned,
   fetchTextBounded,
@@ -603,6 +604,119 @@ describe("SocialBrowseActivity, Outbound Style Guard, Zero-Side-Effect DryRun & 
     expect(nightRes.skipped).toBe(true);
     expect(nightRes.reason).toBe("quiet_hours");
     expect(wakeupCalls).toHaveLength(1);
+
+    await scheduler.disposeAsync();
+  });
+
+  it("pulls a long organic timer forward immediately when D_0 writes a short promise open_loop and exempts user-awaited promises from unsolicited cooldown", async () => {
+    const store = new EmaActivityStore(":memory:");
+    const registry = new EmaActivityRegistry();
+    const pinnedRoute = {
+      world: "qqbot",
+      channelId: "qqbot:group:PROMISE_TEST",
+      scope: "qqbot:group:PROMISE_TEST",
+    };
+    const baseMs = Date.UTC(2026, 11, 8, 13, 12); // 21:12 CST
+
+    // Simulate: user just chatted asking for songs (so `targetLastInboundAtMs` is fresh)
+    store.recordUserInbound({ ...pinnedRoute, nowMs: baseMs });
+
+    const scheduler = new EmaActivityScheduler({
+      store,
+      registry,
+      pinnedRoute,
+      allowRouteDrift: false,
+      minWakeMinutes: 90,
+      maxWakeMinutes: 180,
+      policy: { timeZone: "Asia/Shanghai", minCooldownMinutes: 90 },
+      now: () => baseMs,
+      random: () => 0.5,
+      runIdleWakeupInActorSession: async () => ({
+        acted: false,
+        postedProactive: false,
+      }),
+    });
+
+    // Record a recent tick so startup warmup doesn't fire and initial wake uses normal organic_rhythm (hours away)
+    store.appendActivityTick({
+      evaluatedAtMs: baseMs - 5 * 60_000,
+      activityId: "actor-session-idle-wakeup",
+      intentKind: "proactive_message",
+      policyAction: "deliver",
+      policyReason: "allowed",
+      deliveryStatus: "delivered",
+      messagePreview: "刚刷到一条大肥鱼",
+    });
+
+    scheduler.start();
+    const initialWakeAt = scheduler.getStatus().nextWakeAtMs;
+    expect(initialWakeAt).not.toBeNull();
+    // Initial organic rhythm is hours away (> 60m)
+    expect((initialWakeAt as number) - baseMs).toBeGreaterThanOrEqual(60 * 60_000);
+
+    // D_0 extracts a 5-minute immediate promise open_loop ("给主人淘好听的歌")
+    const loop = store.upsertOpenLoop({
+      ...pinnedRoute,
+      title: "给主人淘好听的歌",
+      summary: "主人刚说别发大肥鱼，多刷点歌，我答应这就去淘歌",
+      dueAtMs: baseMs + 5 * 60_000,
+      sourceRef: "turn_song_1",
+      nowMs: baseMs,
+    });
+
+    const pulled = scheduler.rescheduleIfEarlierOpenLoop();
+    expect(pulled).toBe(true);
+    const pulledStatus = scheduler.getStatus();
+    expect(pulledStatus.nextWakeReason).toBe("open_loop_due");
+    expect(pulledStatus.nextWakeAtMs).not.toBeNull();
+    // Pulled forward from hours away to ~5 minutes!
+    expect((pulledStatus.nextWakeAtMs as number) - baseMs).toBeLessThanOrEqual(6 * 60_000);
+
+    // QuietPolicy: explicit user-awaited promise (`relatedLoopId`) is ALLOWED during 90m cooldown
+    const promiseCheck = evaluateQuietPolicy({
+      intent: {
+        id: "promise_follow_up",
+        activityId: "actor-session-idle-wakeup",
+        kind: "proactive_message",
+        ...pinnedRoute,
+        relatedLoopId: loop.id,
+        mood: "warm",
+        title: "share_songs",
+        message: "淘到两首很温柔的歌给你",
+        diaryNote: "",
+        reason: "open_loop_due",
+      },
+      nowMs: baseMs + 5 * 60_000,
+      sentTodayCount: 1,
+      lastSentAtMs: baseMs - 2 * 60_000,
+      consecutiveUnansweredCount: 0,
+      lastUserInboundAtMs: baseMs,
+      policy: { timeZone: "Asia/Shanghai", minCooldownMinutes: 90 },
+    });
+    expect(promiseCheck.allow).toBe(true);
+
+    // QuietPolicy: unsolicited chatter WITHOUT `relatedLoopId` is STILL blocked by 90m cooldown
+    const unsolicitedCheck = evaluateQuietPolicy({
+      intent: {
+        id: "unsolicited_chatter",
+        activityId: "actor-session-idle-wakeup",
+        kind: "proactive_message",
+        ...pinnedRoute,
+        mood: "calm",
+        title: "random_chatter",
+        message: "又刷到一条视频",
+        diaryNote: "",
+        reason: "organic_rhythm",
+      },
+      nowMs: baseMs + 5 * 60_000,
+      sentTodayCount: 1,
+      lastSentAtMs: baseMs - 2 * 60_000,
+      consecutiveUnansweredCount: 0,
+      lastUserInboundAtMs: baseMs,
+      policy: { timeZone: "Asia/Shanghai", minCooldownMinutes: 90 },
+    });
+    expect(unsolicitedCheck.allow).toBe(false);
+    expect(unsolicitedCheck.reason).toContain("cooldown_active");
 
     await scheduler.disposeAsync();
   });
