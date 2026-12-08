@@ -2202,8 +2202,11 @@ export async function deliverProactiveIntentToWorld(
     let payload: Record<string, unknown> | undefined;
     if (raw instanceof Response) {
       if (!raw.ok) {
-        await raw.body?.cancel().catch(() => {});
-        return { status: "failed", reason: `world_adapter_http_${raw.status}` };
+        const errBody = (await raw.text().catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 260);
+        return {
+          status: "failed",
+          reason: errBody ? `world_adapter_http_${raw.status}:${errBody}` : `world_adapter_http_${raw.status}`,
+        };
       }
       const bodyText = await raw.text().catch(() => "");
       if (bodyText.trim()) {
