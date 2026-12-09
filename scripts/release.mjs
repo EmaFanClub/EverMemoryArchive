@@ -191,7 +191,7 @@ function expectedPluginAssets(version) {
   return assets;
 }
 
-async function waitForGithubRelease(tagName, expectedAssets) {
+async function waitForGithubRelease(tagName, expectedAssets, expectedSha = "") {
   console.log(`\n==> Waiting for GitHub Release ${tagName} (${expectedAssets.length} plugin tarballs)...`);
   const deadline = Date.now() + 15 * 60_000;
   let lastNotice = "";
@@ -220,7 +220,7 @@ async function waitForGithubRelease(tagName, expectedAssets) {
         lastNotice = notice;
       }
     } catch {
-      // Check if release.yml workflow failed so we fail fast instead of waiting 15 minutes
+      // Check if release.yml workflow for THIS commit failed so we fail fast
       try {
         const runsRaw = capture("gh", [
           "run",
@@ -232,10 +232,12 @@ async function waitForGithubRelease(tagName, expectedAssets) {
           "--limit",
           "5",
           "--json",
-          "headBranch,status,conclusion,url",
+          "headBranch,headSha,status,conclusion,url",
         ]);
         const runs = JSON.parse(runsRaw);
-        const match = runs.find((r) => r.headBranch === tagName);
+        const match = runs.find(
+          (r) => r.headBranch === tagName && (!expectedSha || r.headSha === expectedSha),
+        );
         if (match) {
           if (match.status === "completed" && match.conclusion !== "success") {
             throw new Error(`release.yml failed (${match.conclusion}): ${match.url}`);
@@ -473,7 +475,13 @@ async function main() {
     return;
   }
 
-  await waitForGithubRelease(tagName, expectedAssets);
+  let expectedSha = "";
+  try {
+    expectedSha = capture("git", ["rev-list", "-n", "1", tagName]);
+  } catch {
+    expectedSha = "";
+  }
+  await waitForGithubRelease(tagName, expectedAssets, expectedSha);
   submitPluginsIndexPr({
     version,
     owner,
