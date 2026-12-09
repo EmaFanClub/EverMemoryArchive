@@ -47,7 +47,7 @@
   "scripts": {
     "gen:ifaces": "penguin-gen-ifaces --project tsconfig.json --out ifaces.json",
     "build": "pnpm run gen:ifaces && tsup",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.ui.json --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
