@@ -8,6 +8,7 @@ const state = {
   identityMode: "edit", // "edit" | "create"
   createTemplate: "",
   personas: [],
+  personasLoaded: false,
   personaCards: [],
   currentId: "",
   persona: null,
@@ -182,7 +183,22 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+function syncOnboardingMode() {
+  const isOnboarding = state.personasLoaded && Array.isArray(state.personas) && state.personas.length === 0;
+  const shell = document.querySelector(".ema-shell");
+  if (shell) {
+    shell.classList.toggle("onboarding-mode", isOnboarding);
+  }
+  const pill = document.getElementById("onboarding-header-pill");
+  if (pill) {
+    pill.style.display = isOnboarding ? "inline-flex" : "none";
+  }
+}
+
 function switchStep(step) {
+  if (state.personasLoaded && Array.isArray(state.personas) && state.personas.length === 0 && step !== "create") {
+    step = "create";
+  }
   let activeView = step;
   let activeNav = step;
   if (step === "persona") {
@@ -386,6 +402,7 @@ async function fetchPersonasList(preferredId) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     state.personas = data.personas || [];
+    state.personasLoaded = true;
 
     const select = document.getElementById("companion-select");
     if (select) {
@@ -394,6 +411,7 @@ async function fetchPersonasList(preferredId) {
         .join("");
     }
 
+    syncOnboardingMode();
     if (state.personas.length === 0) {
       setIdentityMode("create");
       switchStep("create");

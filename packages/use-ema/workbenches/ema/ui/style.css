@@ -2455,10 +2455,13 @@ body {
 }
 
 .life-stat-val {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--fg);
   font-family: var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .life-recent-ticks {
@@ -2527,7 +2530,8 @@ body {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
 }
 
 .budget-card-title {
@@ -2787,4 +2791,39 @@ body {
   .life-rhythm-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Adaptive First-Run Onboarding Mode (personas.length === 0) */
+.onboarding-header-pill {
+  justify-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 14px;
+  border-radius: 9999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--fg-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.onboarding-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--status-ok);
+  flex-shrink: 0;
+}
+
+.ema-shell.onboarding-mode .workspace-nav,
+.ema-shell.onboarding-mode #topbar-budget-pill,
+.ema-shell.onboarding-mode #topbar-use-actions,
+.ema-shell.onboarding-mode #persona-subnav,
+.ema-shell.onboarding-mode #step-create .mode-switch {
+  display: none !important;
+}
+
+.ema-shell.onboarding-mode #onboarding-header-pill {
+  display: inline-flex !important;
 }
