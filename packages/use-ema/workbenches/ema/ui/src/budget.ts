@@ -18,7 +18,8 @@ import type {
 } from "./types.js";
 
 const USD_TO_RMB = 7.25;
-const EMPIRICAL_MSG_COST_RMB = 0.25;
+
+const SHARE_PALETTE = ["#e4e4e7", "#a1a1aa", "#71717a", "#52525b", "#3f3f46"];
 
 export const BUDGET_CATEGORY_LABELS: Record<string, string> = {
   chat_reply: "陪聊对话",
@@ -116,98 +117,23 @@ function fmtRmbClean(usd: unknown): string {
   return `¥${rmb.toFixed(2)}`;
 }
 
-function fmtRmbRaw(rmb: number): string {
-  if (!Number.isFinite(rmb) || rmb <= 0) return "¥0.00";
-  if (rmb >= 100) return `¥${Math.round(rmb)}`;
-  return `¥${rmb.toFixed(2)}`;
+function rmbToUsd(rmb: number): number {
+  return Math.max(0, Math.round((rmb / USD_TO_RMB) * 1000) / 1000);
 }
 
-/**
- * Estimates per-message RMB cost from the user's real historical `chat_reply`
- * ledger entries when available, falling back to empirical average (¥0.25/msg).
- */
-function getPerMessageCostEstimate(summary: BudgetSummaryData | undefined): {
-  rmbPerMsg: number;
-  source: "history" | "empirical";
-} {
-  const todayChat = summary?.essential?.todayBreakdown?.find((b) => b.category === "chat_reply");
-  if (todayChat && todayChat.count >= 2 && todayChat.costUsd > 0) {
-    return {
-      rmbPerMsg: (todayChat.costUsd / todayChat.count) * USD_TO_RMB,
-      source: "history",
-    };
-  }
-  const chatEntries = (summary?.recentEntries || []).filter(
-    (e) => e.category === "chat_reply" && Number(e.costUsd) > 0,
+export function onDailyRmbCapInput(kind: "essential" | "leisure"): void {
+  const rmb = Math.max(
+    0,
+    Number(
+      inputById(kind === "essential" ? "input-ess-daily-rmb" : "input-leis-daily-rmb")?.value || 0,
+    ),
   );
-  if (chatEntries.length >= 2) {
-    const avgUsd =
-      chatEntries.reduce((sum, e) => sum + Number(e.costUsd || 0), 0) / chatEntries.length;
-    return { rmbPerMsg: avgUsd * USD_TO_RMB, source: "history" };
+  const usd = rmbToUsd(rmb);
+  const monthlyInput = inputById(kind === "essential" ? "input-ess-monthly" : "input-leis-monthly");
+  if (monthlyInput) {
+    monthlyInput.value = String(Math.round(usd * 20 * 100) / 100);
   }
-  return { rmbPerMsg: EMPIRICAL_MSG_COST_RMB, source: "empirical" };
-}
-
-export function updateBudgetMessagePreview(): void {
-  const rmbVal = Math.max(0, Number(inputById("input-daily-total-rmb")?.value || 0));
-  const summary = state.budget?.summary;
-  const { rmbPerMsg, source } = getPerMessageCostEstimate(summary);
-  const estMsgs = rmbPerMsg > 0 ? Math.floor(rmbVal / rmbPerMsg) : 0;
-
-  const msgEl = document.getElementById("budget-msg-preview");
-  if (msgEl) {
-    const basis =
-      source === "history"
-        ? `均价 ${fmtRmbRaw(rmbPerMsg)}/条`
-        : `经验 ${fmtRmbRaw(rmbPerMsg)}/条`;
-    msgEl.innerHTML = `<span class="budget-msg-count">约可聊 ${estMsgs} 条消息</span><span class="budget-msg-basis">${escapeHtml(basis)}</span>`;
-  }
-
-  const essUsd = Math.max(0, Number(inputById("input-ess-daily")?.value || 0));
-  const leisUsd = Math.max(0, Number(inputById("input-leis-daily")?.value || 0));
-  const splitEl = document.getElementById("budget-split-preview");
-  if (splitEl) {
-    splitEl.textContent = `基础 ${fmtRmbClean(essUsd)} · 零用 ${fmtRmbClean(leisUsd)}`;
-  }
-}
-
-export function applySimpleDailyBudgetRmb(): void {
-  const totalRmb = Math.max(0, Number(inputById("input-daily-total-rmb")?.value || 0));
-  const totalUsd = totalRmb / USD_TO_RMB;
-  // Preserve user's existing essential/leisure split ratio when sensible, otherwise default 80/20
-  const curEss = Math.max(0, Number(inputById("input-ess-daily")?.value || 0));
-  const curLeis = Math.max(0, Number(inputById("input-leis-daily")?.value || 0));
-  const curSum = curEss + curLeis;
-  const leisRatio =
-    state.budgetMode === "text_only"
-      ? 0
-      : curSum > 0.001
-        ? Math.min(0.4, Math.max(0.1, curLeis / curSum))
-        : 0.2;
-  const nextLeisUsd = Math.round(totalUsd * leisRatio * 100) / 100;
-  const nextEssUsd = Math.max(0, Math.round((totalUsd - nextLeisUsd) * 100) / 100);
-
-  const setNum = (id: string, v: number): void => {
-    const el = inputById(id);
-    if (el) el.value = String(v);
-  };
-  setNum("input-ess-daily", nextEssUsd);
-  setNum("input-leis-daily", nextLeisUsd);
-  setNum("input-ess-monthly", Math.round(nextEssUsd * 20 * 10) / 10);
-  setNum("input-leis-monthly", Math.round(nextLeisUsd * 20 * 10) / 10);
-
-  updateBudgetMessagePreview();
   markBudgetDirty(true);
-}
-
-export function syncTotalRmbFromAdvancedInputs(): void {
-  const essUsd = Math.max(0, Number(inputById("input-ess-daily")?.value || 0));
-  const leisUsd = Math.max(0, Number(inputById("input-leis-daily")?.value || 0));
-  const totalInput = inputById("input-daily-total-rmb");
-  if (totalInput) {
-    totalInput.value = ((essUsd + leisUsd) * USD_TO_RMB).toFixed(2);
-  }
-  updateBudgetMessagePreview();
 }
 
 export function setBudgetLedgerFilter(filter: LedgerFilter): void {
@@ -355,22 +281,38 @@ function renderMergedBreakdown(summary: BudgetSummaryData): void {
     ...(summary.leisure.todayBreakdown || []).map((b) => ({ track: "leisure" as const, ...b })),
   ].sort((a, b) => b.costUsd - a.costUsd);
 
-  if (rows.length === 0) {
+  const totalUsd = rows.reduce((sum, r) => sum + Math.max(0, r.costUsd), 0);
+  if (rows.length === 0 || totalUsd <= 0) {
     el.innerHTML = "";
     return;
   }
-  el.innerHTML = rows
-    .slice(0, 4)
-    .map((item) => {
+
+  const top = rows.slice(0, 5);
+  const segsHtml = top
+    .map((item, idx) => {
+      const pct = (Math.max(0, item.costUsd) / totalUsd) * 100;
+      const color = SHARE_PALETTE[idx % SHARE_PALETTE.length];
+      return `<div class="budget-share-seg" style="width:${pct.toFixed(2)}%;background:${color};"></div>`;
+    })
+    .join("");
+
+  const listHtml = top
+    .map((item, idx) => {
       const label = BUDGET_CATEGORY_LABELS[item.category] || item.category;
+      const pct = Math.round((Math.max(0, item.costUsd) / totalUsd) * 100);
+      const color = SHARE_PALETTE[idx % SHARE_PALETTE.length];
       return `<div class="budget-cat-row">
         <span class="budget-cat-name">
+          <span class="budget-cat-swatch" style="background:${color};" aria-hidden="true"></span>
           ${escapeHtml(label)}<span class="budget-cat-count">×${item.count}</span>
         </span>
+        <span class="budget-cat-pct">${pct}%</span>
         <span class="budget-cat-val">${fmtRmbClean(item.costUsd)}</span>
       </div>`;
     })
     .join("");
+
+  el.innerHTML = `<div class="budget-share-bar">${segsHtml}</div><div class="budget-breakdown-list">${listHtml}</div>`;
 }
 
 function renderLedgerRows(allEntries: BudgetLedgerEntry[]): void {
@@ -446,55 +388,59 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
 
   // Row 1: Essential
   const essToday = document.getElementById("budget-ess-today");
+  const essPctEl = document.getElementById("budget-ess-pct");
   const essFill = document.getElementById("budget-ess-today-fill");
-  const essDot = document.getElementById("budget-ess-dot");
   const essBadge = document.getElementById("budget-ess-badge");
   const essTone = ess.dailyWarnTriggered ? "warn" : "essential";
+  const essPct = ess.dailyWarnUsd > 0 ? Math.round((ess.todayUsd / ess.dailyWarnUsd) * 100) : 0;
   if (essToday) {
     essToday.innerHTML = `${escapeHtml(fmtRmbClean(ess.todayUsd))} <span class="budget-bar-cap">/ ${escapeHtml(fmtRmbClean(ess.dailyWarnUsd))}</span>`;
   }
-  if (essFill) {
-    essFill.style.width = `${Math.min(100, ess.todayPercent)}%`;
-    essFill.className = `budget-labeled-fill ${essTone}`;
+  if (essPctEl) {
+    essPctEl.textContent = `${essPct}%`;
+    essPctEl.className = `budget-bar-pct${ess.dailyWarnTriggered ? " warn" : ""}`;
   }
-  if (essDot) {
-    essDot.className = `budget-bar-dot ${essTone}`;
+  if (essFill) {
+    essFill.style.width = `${Math.min(100, essPct)}%`;
+    essFill.className = `budget-labeled-fill ${essTone}`;
   }
   if (essBadge) {
     const warn = Boolean(ess.dailyWarnTriggered || ess.monthlyWarnTriggered);
-    essBadge.style.display = warn ? "inline-flex" : "none";
+    essBadge.style.display = warn ? "inline" : "none";
     essBadge.textContent = "预警";
     essBadge.className = "budget-inline-status warn";
   }
 
   // Row 2: Leisure
   const leisToday = document.getElementById("budget-leis-today");
+  const leisPctEl = document.getElementById("budget-leis-pct");
   const leisFill = document.getElementById("budget-leis-today-fill");
-  const leisDot = document.getElementById("budget-leis-dot");
   const leisBadge = document.getElementById("budget-leis-badge");
+  const leisPct = leis.dailyCapUsd > 0 ? Math.round((leis.todayUsd / leis.dailyCapUsd) * 100) : 0;
   if (leisToday) {
     leisToday.innerHTML = `${escapeHtml(fmtRmbClean(leis.todayUsd))} <span class="budget-bar-cap">/ ${escapeHtml(fmtRmbClean(leis.dailyCapUsd))}</span>`;
   }
   const leisTone =
     leis.dailyCapped || leis.monthlyCapped
       ? "capped"
-      : leis.dailyPercent >= 75
+      : leisPct >= 75
         ? "warn"
         : "leisure";
-  if (leisFill) {
-    leisFill.style.width = `${Math.min(100, leis.dailyPercent)}%`;
-    leisFill.className = `budget-labeled-fill ${leisTone}`;
+  if (leisPctEl) {
+    leisPctEl.textContent = `${leisPct}%`;
+    leisPctEl.className = `budget-bar-pct${leisTone === "capped" ? " capped" : leisTone === "warn" ? " warn" : ""}`;
   }
-  if (leisDot) {
-    leisDot.className = `budget-bar-dot ${leisTone}`;
+  if (leisFill) {
+    leisFill.style.width = `${Math.min(100, leisPct)}%`;
+    leisFill.className = `budget-labeled-fill ${leisTone}`;
   }
   if (leisBadge) {
     if (policy.mode === "text_only") {
-      leisBadge.style.display = "inline-flex";
+      leisBadge.style.display = "inline";
       leisBadge.textContent = "仅文本";
       leisBadge.className = "budget-inline-status muted";
     } else if (leis.dailyCapped || leis.monthlyCapped) {
-      leisBadge.style.display = "inline-flex";
+      leisBadge.style.display = "inline";
       leisBadge.textContent = "超额";
       leisBadge.className = "budget-inline-status capped";
     } else {
@@ -502,14 +448,9 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
     }
   }
 
-  const countersEl = document.getElementById("budget-sense-counters");
-  if (countersEl) {
-    countersEl.textContent = `看帧 ${leis.watchFramesToday}/${leis.maxWatchFramesPerDay} · 听歌 ${leis.listenClipsToday}/${leis.maxListenClipsPerDay}`;
-  }
-
   renderMergedBreakdown(summary);
 
-  // Right Card: Authorization
+  // Right Pane: Separate RMB inputs for Essential & Leisure
   const modeSummary = document.getElementById("budget-mode-summary");
   if (modeSummary) {
     modeSummary.textContent = MODE_LABELS[policy.mode] || policy.mode;
@@ -523,20 +464,14 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
     const el = inputById(id);
     if (el) el.value = String(v);
   };
-  setVal("input-ess-daily", policy.essentialDailyWarnUsd);
-  setVal("input-leis-daily", policy.leisureDailyCapUsd);
+  setVal("input-ess-daily-rmb", (policy.essentialDailyWarnUsd * USD_TO_RMB).toFixed(2));
+  setVal("input-leis-daily-rmb", (policy.leisureDailyCapUsd * USD_TO_RMB).toFixed(2));
   setVal("input-ess-monthly", policy.essentialMonthlyWarnUsd);
   setVal("input-leis-monthly", policy.leisureMonthlyCapUsd);
   setVal("input-max-watch-day", policy.maxWatchFramesPerDay);
   setVal("input-max-listen-day", policy.maxListenClipsPerDay);
   setVal("input-max-listen-sec", policy.maxListenClipSeconds);
   setVal("input-confirm-usd", policy.confirmThresholdUsd);
-
-  const totalInput = inputById("input-daily-total-rmb");
-  if (totalInput) {
-    const totalRmb = (policy.essentialDailyWarnUsd + policy.leisureDailyCapUsd) * USD_TO_RMB;
-    totalInput.value = totalRmb.toFixed(2);
-  }
 
   const audioKey = `${policy.audioProvider}::${policy.audioModel}`;
   const visionKey = `${policy.visionProvider}::${policy.visionModel}`;
@@ -551,11 +486,10 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
 
   const advBrief = document.getElementById("budget-advanced-brief");
   if (advBrief) {
-    advBrief.textContent = "模式 · 上限 · 模型";
+    advBrief.textContent = "模式 · 月限 · 模型";
     advBrief.title = `${policy.audioModel} / ${policy.visionModel}`;
   }
 
-  updateBudgetMessagePreview();
   markBudgetDirty(false);
 
   // Pending approvals
@@ -616,9 +550,9 @@ export async function saveBudgetPolicy(): Promise<void> {
   const vision = splitModel("select-vision-model", "penguin-go", "gemini-3.8-flash");
   const policy = {
     mode: state.budgetMode || "allowance",
-    leisureDailyCapUsd: num("input-leis-daily", 0.05),
+    leisureDailyCapUsd: rmbToUsd(num("input-leis-daily-rmb", 0.36)),
     leisureMonthlyCapUsd: num("input-leis-monthly", 1.0),
-    essentialDailyWarnUsd: num("input-ess-daily", 1.0),
+    essentialDailyWarnUsd: rmbToUsd(num("input-ess-daily-rmb", 7.25)),
     essentialMonthlyWarnUsd: num("input-ess-monthly", 20.0),
     maxWatchFramesPerDay: num("input-max-watch-day", 4),
     maxListenClipsPerDay: num("input-max-listen-day", 3),

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>EMA</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=25">
+  <link rel="stylesheet" href="./style.css?v=26">
 </head>
 <body>
   <div class="ema-shell">
@@ -417,16 +417,15 @@
             <div id="budget-approvals-list" class="budget-approvals-list"></div>
           </div>
 
-          <!-- Unified Split Panel: Left = Usage & 2 In-Bar Rows, Right = Single-Input Authorization -->
+          <!-- Unified Split Panel: Left = Usage & Breakdown Share, Right = Separate Essential & Leisure Caps -->
           <div class="budget-panel">
             <!-- Left Pane: Budget Usage -->
             <div class="budget-pane budget-pane-usage">
               <div class="budget-hero-row">
                 <div class="budget-hero-metric">
-                  <span class="budget-eyebrow">今日已用</span>
-                  <div id="budget-today-total" class="budget-hero-num">¥0.00</div>
+                  <span class="budget-eyebrow">今日花费</span>
+                  <div id="budget-today-total" class="budget-hero-num"><span class="budget-hero-currency">¥</span>0.00</div>
                 </div>
-                <span id="budget-sense-counters" class="budget-hero-sub budget-mono"></span>
               </div>
 
               <div class="budget-bar-rows">
@@ -435,11 +434,13 @@
                   <div id="budget-ess-today-fill" class="budget-labeled-fill essential" style="width: 0%;"></div>
                   <div class="budget-labeled-content">
                     <span class="budget-bar-left">
-                      <span id="budget-ess-dot" class="budget-bar-dot essential" aria-hidden="true"></span>
                       <span class="budget-bar-name">基础</span>
                       <span id="budget-ess-badge" class="budget-inline-status" style="display: none;">预警</span>
                     </span>
-                    <span id="budget-ess-today" class="budget-bar-val">¥0.00 <span class="budget-bar-cap">/ ¥7.25</span></span>
+                    <span class="budget-bar-right">
+                      <span id="budget-ess-today" class="budget-bar-val">¥0.00 <span class="budget-bar-cap">/ ¥7.25</span></span>
+                      <span id="budget-ess-pct" class="budget-bar-pct">0%</span>
+                    </span>
                   </div>
                 </div>
 
@@ -448,42 +449,63 @@
                   <div id="budget-leis-today-fill" class="budget-labeled-fill leisure" style="width: 0%;"></div>
                   <div class="budget-labeled-content">
                     <span class="budget-bar-left">
-                      <span id="budget-leis-dot" class="budget-bar-dot leisure" aria-hidden="true"></span>
                       <span class="budget-bar-name">零用钱</span>
                       <span id="budget-leis-badge" class="budget-inline-status" style="display: none;">超额</span>
                     </span>
-                    <span id="budget-leis-today" class="budget-bar-val">¥0.00 <span class="budget-bar-cap">/ ¥0.36</span></span>
+                    <span class="budget-bar-right">
+                      <span id="budget-leis-today" class="budget-bar-val">¥0.00 <span class="budget-bar-cap">/ ¥0.36</span></span>
+                      <span id="budget-leis-pct" class="budget-bar-pct">0%</span>
+                    </span>
                   </div>
                 </div>
               </div>
 
-              <div id="budget-today-breakdown" class="budget-breakdown-list"></div>
+              <div id="budget-today-breakdown" class="budget-breakdown-wrap"></div>
             </div>
 
-            <!-- Right Pane: Authorization -->
+            <!-- Right Pane: Direct Essential & Leisure Daily Caps -->
             <div class="budget-pane budget-pane-auth">
-              <div class="budget-amount-field">
-                <div class="budget-auth-head">
-                  <label class="budget-eyebrow" for="input-daily-total-rmb">每日预算</label>
-                  <span id="budget-mode-summary" class="budget-mode-label">零用钱自主</span>
-                </div>
-                <div class="budget-amount-widget">
+              <div class="budget-auth-head">
+                <span class="budget-eyebrow">每日额度</span>
+                <span id="budget-mode-summary" class="budget-mode-label">零用钱自主</span>
+              </div>
+
+              <div class="budget-dual-inputs">
+                <div class="budget-rmb-field">
+                  <label class="budget-rmb-label" for="input-ess-daily-rmb">
+                    <span>基础</span>
+                    <span class="budget-rmb-sub">对话与记忆，超额仅提醒</span>
+                  </label>
                   <div class="budget-rmb-input-wrap">
                     <span class="budget-rmb-prefix">¥</span>
                     <input
                       type="number"
-                      id="input-daily-total-rmb"
+                      id="input-ess-daily-rmb"
                       class="budget-rmb-input"
                       step="0.5"
                       min="0"
-                      value="8.00"
-                      placeholder="5.00"
+                      value="7.25"
                     >
                     <span class="budget-rmb-unit">/ 天</span>
                   </div>
-                  <div class="budget-preview-strip">
-                    <div id="budget-msg-preview" class="budget-msg-preview"></div>
-                    <div id="budget-split-preview" class="budget-split-preview budget-mono">基础 ¥6.40 · 零用 ¥1.60</div>
+                </div>
+
+                <div class="budget-rmb-field">
+                  <label class="budget-rmb-label" for="input-leis-daily-rmb">
+                    <span>零用钱</span>
+                    <span class="budget-rmb-sub">自主逛逛、听歌、看视频硬上限</span>
+                  </label>
+                  <div class="budget-rmb-input-wrap">
+                    <span class="budget-rmb-prefix">¥</span>
+                    <input
+                      type="number"
+                      id="input-leis-daily-rmb"
+                      class="budget-rmb-input"
+                      step="0.5"
+                      min="0"
+                      value="0.36"
+                    >
+                    <span class="budget-rmb-unit">/ 天</span>
                   </div>
                 </div>
               </div>
@@ -491,8 +513,8 @@
               <!-- Collapsible Advanced Settings -->
               <details class="budget-advanced" id="budget-advanced-details">
                 <summary class="budget-advanced-summary">
-                  <span>高级设置</span>
-                  <span id="budget-advanced-brief" class="budget-mono">模式 · 上限 · 模型</span>
+                  <span>更多设置</span>
+                  <span id="budget-advanced-brief" class="meta-label">模式 · 月限 · 模型</span>
                 </summary>
                 <div class="budget-advanced-body">
                   <div class="budget-mode-row" id="budget-mode-selector" role="radiogroup" aria-label="授权模式">
@@ -503,14 +525,6 @@
 
                   <div class="budget-form-grid">
                     <div class="field-group">
-                      <label class="field-label" for="input-ess-daily">基础日预警 (USD)</label>
-                      <input type="number" id="input-ess-daily" class="field-input field-input-sm" step="0.1" min="0" value="1.00">
-                    </div>
-                    <div class="field-group">
-                      <label class="field-label" for="input-leis-daily">零用钱日顶 (USD)</label>
-                      <input type="number" id="input-leis-daily" class="field-input field-input-sm" step="0.01" min="0" value="0.05">
-                    </div>
-                    <div class="field-group">
                       <label class="field-label" for="input-ess-monthly">基础月预警 (USD)</label>
                       <input type="number" id="input-ess-monthly" class="field-input field-input-sm" step="1" min="0" value="20.00">
                     </div>
@@ -519,15 +533,15 @@
                       <input type="number" id="input-leis-monthly" class="field-input field-input-sm" step="0.1" min="0" value="1.00">
                     </div>
                     <div class="field-group">
-                      <label class="field-label" for="input-max-watch-day">日看帧上限</label>
+                      <label class="field-label" for="input-max-watch-day">每日看视频上限</label>
                       <input type="number" id="input-max-watch-day" class="field-input field-input-sm" step="1" min="0" max="100" value="4">
                     </div>
                     <div class="field-group">
-                      <label class="field-label" for="input-max-listen-day">日听歌上限</label>
+                      <label class="field-label" for="input-max-listen-day">每日听歌上限</label>
                       <input type="number" id="input-max-listen-day" class="field-input field-input-sm" step="1" min="0" max="100" value="3">
                     </div>
                     <div class="field-group">
-                      <label class="field-label" for="input-max-listen-sec">切片秒数上限</label>
+                      <label class="field-label" for="input-max-listen-sec">单次听歌秒数</label>
                       <input type="number" id="input-max-listen-sec" class="field-input field-input-sm" step="5" min="15" max="180" value="60">
                     </div>
                     <div class="field-group">

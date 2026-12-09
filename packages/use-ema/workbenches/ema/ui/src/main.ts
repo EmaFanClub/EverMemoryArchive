@@ -33,13 +33,12 @@ import {
 import { renderWorldCatalog } from "./worlds.js";
 import { initAvatarCropper } from "./cropper.js";
 import {
-  applySimpleDailyBudgetRmb,
   loadBudgetSummary,
   loadLifeRhythmSummary,
   markBudgetDirty,
+  onDailyRmbCapInput,
   saveBudgetPolicy,
   setBudgetLedgerFilter,
-  syncTotalRmbFromAdvancedInputs,
   toggleBudgetLedgerExpanded,
 } from "./budget.js";
 import type { ArchiveTab, SessionFilter } from "./types.js";
@@ -323,8 +322,12 @@ document.addEventListener("DOMContentLoaded", () => {
     void loadBudgetSummary();
   });
 
-  inputById("input-daily-total-rmb")?.addEventListener("input", () => {
-    applySimpleDailyBudgetRmb();
+  inputById("input-ess-daily-rmb")?.addEventListener("input", () => {
+    onDailyRmbCapInput("essential");
+  });
+
+  inputById("input-leis-daily-rmb")?.addEventListener("input", () => {
+    onDailyRmbCapInput("leisure");
   });
 
   document.querySelectorAll("#budget-mode-selector .budget-mode-btn").forEach((btn) => {
@@ -346,7 +349,6 @@ document.addEventListener("DOMContentLoaded", () => {
     .querySelectorAll("#budget-advanced-details input, #budget-advanced-details select")
     .forEach((el) => {
       el.addEventListener("change", () => {
-        syncTotalRmbFromAdvancedInputs();
         markBudgetDirty(true);
       });
     });
