@@ -117,7 +117,7 @@ export async function importPortableBackupFile(file: File | null | undefined): P
     const r = data.restored || {};
     const syncNote = data.agentsMdSynced === false ? "（注意：AGENTS.md 同步未完成）" : "";
     showToast(
-      `已恢复角色 ${data.personaId}：${r.memoryIndexScenes ?? 0} 条记忆、${r.coldArchiveScenes ?? 0} 条冷归档、${r.openLoops ?? 0} 条未闭合、${r.dreamJournal ?? 0} 条手账${syncNote}`,
+      `已恢复角色 ${data.personaId}：${r.memoryIndexScenes ?? 0} 条记忆、${r.coldArchiveScenes ?? 0} 条历史归档、${r.openLoops ?? 0} 条待办、${r.dreamJournal ?? 0} 篇日记${syncNote}`,
     );
     const openNow = window.confirm(`角色 ${data.personaId} 已恢复成功。是否现在切换到该角色？`);
     await fetchPersonasList(openNow ? data.personaId : state.currentId);
@@ -175,9 +175,9 @@ export async function submitOpenLoopAction(
     if (targetPersonaId === state.currentId) {
       await loadPersonaArchive(targetPersonaId);
     }
-    showToast(action === "resolve" ? "已标记为完成" : "已忽略该未闭合事件");
+    showToast(action === "resolve" ? "已标记为完成" : "已忽略该待办");
   } catch (err) {
-    showError(`操作未闭合事件失败: ${toErrorMessage(err)}`);
+    showError(`操作待办失败: ${toErrorMessage(err)}`);
   }
 }
 
@@ -202,7 +202,7 @@ export function renderMemoryDrawer() {
   const countLabel = document.getElementById("memory-count-label");
   if (countLabel) {
     if (arch) {
-      countLabel.textContent = `${scenes.length} 条记忆 · ${activeLoops.length} 条未闭合`;
+      countLabel.textContent = `${scenes.length} 条记忆 · ${activeLoops.length} 条待办`;
     } else {
       countLabel.textContent = `${userMemories.length} 条长期记录`;
     }
@@ -222,9 +222,9 @@ export function renderMemoryDrawer() {
   // Update tab badges
   document.querySelectorAll(".archive-tab").forEach((btn) => {
     const tab = btn.getAttribute("data-archive-tab");
-    if (tab === "memory") btn.textContent = `记忆索引 (${scenes.length})`;
-    else if (tab === "loops") btn.textContent = `未闭合 (${activeLoops.length})`;
-    else if (tab === "journal") btn.textContent = `梦境冲浪 (${(arch?.activities?.dreamJournal || []).length})`;
+    if (tab === "memory") btn.textContent = `记忆 (${scenes.length})`;
+    else if (tab === "loops") btn.textContent = `待办 (${activeLoops.length})`;
+    else if (tab === "journal") btn.textContent = `日记 (${(arch?.activities?.dreamJournal || []).length})`;
     else if (tab === "memos") btn.textContent = `备忘 (${(arch?.personalMemos?.items || []).length})`;
   });
 
@@ -388,11 +388,11 @@ export function renderArchivePanels() {
   const loopsEl = document.getElementById("archive-loops-list");
   if (loopsEl) {
     if (arch?.activities?.state === "read_error") {
-      loopsEl.innerHTML = `<div class="meta-label" style="color:var(--status-err);">读取未闭合事件失败。</div>`;
+      loopsEl.innerHTML = `<div class="meta-label" style="color:var(--status-err);">读取待办失败。</div>`;
     } else {
       const loops = arch?.activities?.openLoops || [];
       if (loops.length === 0) {
-        loopsEl.innerHTML = `<div class="meta-label">暂无未闭合事件。伴侣在聊天中察觉到约定或牵挂时会自动记录。</div>`;
+        loopsEl.innerHTML = `<div class="meta-label">暂无待办。聊天中提到约定或要跟进的事时会自动记下。</div>`;
       } else {
         loopsEl.innerHTML = loops
           .map((l) => {

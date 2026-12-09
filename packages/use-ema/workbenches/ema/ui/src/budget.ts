@@ -289,36 +289,36 @@ export async function loadLifeRhythmSummary(): Promise<void> {
         : Object.keys(personas)[0];
     const p = pid ? personas[pid] : null;
     if (!p) {
-      if (metaEl) metaEl.textContent = "暂未启用自主作息";
+      if (metaEl) metaEl.textContent = "暂未启用";
       gridEl.innerHTML = "";
       if (ticksEl) ticksEl.innerHTML = "";
       return;
     }
     const reasonMap: Record<string, string> = {
-      morning_wake: "明早自然醒",
-      open_loop_due: "待办承诺履约",
-      organic_rhythm: "自然节律巡检",
-      startup_catch_up: "重启后补巡检",
-      first_run_warmup: "首次启动热身",
+      morning_wake: "明早醒来",
+      open_loop_due: "约定提醒",
+      organic_rhythm: "日常看看",
+      startup_catch_up: "重启后检查",
+      first_run_warmup: "首次问候",
       self_paced: "自定节奏",
     };
     const nextReason = String(p.nextWakeReason || "");
     const nextStr = p.nextWakeAtMs
-      ? `${fmtClock(p.nextWakeAtMs)} (${reasonMap[nextReason] || nextReason || "排期"})`
-      : "未排期";
+      ? `${fmtClock(p.nextWakeAtMs)}（${reasonMap[nextReason] || nextReason || "排期"}）`
+      : "未安排";
     const quietStr = p.quietPolicy
       ? `${fmtMinutesToHHMM(p.quietPolicy.quietHoursStartMinute)} – ${fmtMinutesToHHMM(p.quietPolicy.quietHoursEndMinute)}`
       : "23:30 – 07:30";
     if (metaEl) {
       metaEl.textContent = p.pinnedRoute?.label
-        ? `绑定频道：${p.pinnedRoute.label}`
-        : `绑定路由：${p.pinnedRoute?.channelId || "未绑定"}`;
+        ? `所在群聊：${p.pinnedRoute.label}`
+        : `所在频道：${p.pinnedRoute?.channelId || "未绑定"}`;
     }
     gridEl.innerHTML = [
-      { label: "下次自主唤醒", val: nextStr },
-      { label: "安静时段", val: quietStr },
-      { label: "今日主动冒泡", val: `${p.personaSentTodayCount ?? 0} / ${p.quietPolicy?.dailyProactiveCap ?? 4}` },
-      { label: "未闭合承诺 / 手账", val: `${p.openLoopsCount ?? 0} 条 / ${p.journalCount ?? 0} 篇` },
+      { label: "下次醒来", val: nextStr },
+      { label: "休息时间", val: quietStr },
+      { label: "今日主动发消息", val: `${p.personaSentTodayCount ?? 0} / ${p.quietPolicy?.dailyProactiveCap ?? 4}` },
+      { label: "待办 / 日记", val: `${p.openLoopsCount ?? 0} 条 / ${p.journalCount ?? 0} 篇` },
     ]
       .map(
         (box) =>
@@ -333,20 +333,35 @@ export async function loadLifeRhythmSummary(): Promise<void> {
       ticksEl.innerHTML = ticks.length
         ? ticks
             .map((t) => {
+              const policyAction = String(t.policyAction || "");
+              const deliveryStatus = String(t.deliveryStatus || "");
+              const rawReason = String(t.intentReason || "");
+              const isSilentCap =
+                policyAction === "record_as_diary_only" || rawReason.includes("missing spoken text");
               const statusTag =
-                t.deliveryStatus === "delivered"
-                  ? "已发群"
+                deliveryStatus === "delivered"
+                  ? "已发送"
                   : t.intentKind === "diary_only"
-                    ? "记手账"
-                    : t.deliveryStatus || "静默";
-              const preview = t.messagePreview || t.title || t.intentReason || "自主巡检";
+                    ? "记了日记"
+                    : isSilentCap
+                      ? "没打扰"
+                      : deliveryStatus === "failed"
+                        ? "未发送"
+                        : "安静待着";
+              const rawTitle = String(t.messagePreview || t.title || "").trim();
+              const preview =
+                !rawTitle || rawTitle === "actor_session_idle"
+                  ? isSilentCap
+                    ? "今日主动消息已达上限，安静待着没打扰"
+                    : "醒来看了一眼，没有发消息"
+                  : rawTitle;
               return `<div class="life-tick-row"><span class="life-tick-main"><strong>[${escapeHtml(statusTag)}]</strong> ${escapeHtml(preview)}</span><span class="life-tick-time">${escapeHtml(fmtClock(t.evaluatedAtMs))}</span></div>`;
             })
             .join("")
-        : `<div class="meta-label">暂无近期自主动态记录</div>`;
+        : `<div class="meta-label">暂无近期动态</div>`;
     }
   } catch {
-    if (metaEl) metaEl.textContent = "自主作息状态暂不可用";
+    if (metaEl) metaEl.textContent = "作息状态暂不可用";
   }
 }
 
