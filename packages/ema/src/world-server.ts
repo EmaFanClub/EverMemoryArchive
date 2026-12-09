@@ -142,7 +142,7 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
 
   fs.mkdirSync(world.dataDir, { recursive: true });
 
-  const RESERVED_WORLD_IDS = new Set(["web", "bilibili", "channel", "routes"]);
+  const RESERVED_WORLD_IDS = new Set(["channel", "routes"]);
   const seenExtraIds = new Set<string>();
   for (const extra of options.extraWorlds ?? []) {
     if (RESERVED_WORLD_IDS.has(extra.worldId)) {

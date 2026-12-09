@@ -191,7 +191,7 @@ export class UseEmaPlugin {
     }
     const emaConfig = ensureEmaGlobalConfig({ dataRoot, emaDataDir });
 
-    const RESERVED_WORLD_IDS = new Set(["web", "bilibili", "channel", "routes"]);
+    const RESERVED_WORLD_IDS = new Set(["channel", "routes"]);
     const worldsById = new Map<string, RegisteredWorldPluginEntry>();
     for (const entry of contributions.worlds ?? []) {
       const data = entry.data as unknown as EmaWorldContribution;

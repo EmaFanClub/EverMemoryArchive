@@ -115,8 +115,14 @@ function resolveChromeExecutablePath(explicitPath?: string): string | undefined 
 }
 
 async function loadPlaywrightChromium(): Promise<any> {
-  const mod = await import("playwright");
-  return mod.chromium;
+  try {
+    const mod = await import("playwright");
+    return mod.chromium;
+  } catch (err) {
+    throw new Error(
+      `Playwright is required for Bilibili browser media sensing. Install '@penguinharness/ema-world-bilibili' (or 'playwright'). (${err instanceof Error ? err.message : String(err)})`,
+    );
+  }
 }
 
 function resolveProviderCredentials(

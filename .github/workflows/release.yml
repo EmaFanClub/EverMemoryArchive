@@ -52,7 +52,7 @@ jobs:
           pnpm test
 
       - name: Pack every package
-        run: pnpm -r exec npm pack --pack-destination "$RUNNER_TEMP"
+        run: pnpm -r exec pnpm pack --pack-destination "$RUNNER_TEMP"
 
       - name: Create GitHub release with changelog and tarballs
         env:
