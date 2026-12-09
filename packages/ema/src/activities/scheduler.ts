@@ -388,7 +388,8 @@ function findNextQuietHoursExitMs(fromMs: number, policy: QuietPolicyConfig): nu
  * - Samples an irregular circadian-weighted delay (or self-paced intersection jitter without pile-up).
  * - Honors due Open Loops when both due time and wake time fall outside quiet hours.
  * - Finally remaps ANY candidate wake timestamp landing inside quiet hours to the exact DST-safe
- *   local quiet-end + random 15..75 min morning wake jitter (re-verifying it stays outside quiet hours).
+ *   local quiet-end + random 0..60 min morning wake jitter (default 07:30..08:30 = 08:00 ± 30m,
+ *   re-verifying it stays outside quiet hours).
  */
 export function computeNextOrganicWakeDelayMs(params: {
   nowMs: number;
@@ -440,7 +441,7 @@ export function computeNextOrganicWakeDelayMs(params: {
         reason: "morning_wake",
       };
     }
-    const morningJitterMs = (15 + Math.round(rand() * 60)) * 60_000;
+    const morningJitterMs = Math.round(rand() * 60) * 60_000;
     let wakeAtMs = exitMs + morningJitterMs;
     // If morning jitter pushed into a very narrow quiet window, fall back to exact exit + 1 min
     if (isTsInQuiet(wakeAtMs)) {

@@ -562,17 +562,17 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
   });
 
   it("schedules organic circadian wakeups (sleeps through quiet hours, honors Open Loop due times, never metronomic)", () => {
-    // 1. Quiet hours (02:00 Asia/Shanghai) -> sleeps until 08:30 + morning jitter (15..75m)
+    // 1. Quiet hours (02:00 Asia/Shanghai) -> sleeps until 07:30 + morning jitter (0..60m, i.e. 08:00 ± 30m)
     const nightMs = Date.parse("2026-12-07T02:00:00+08:00");
     const morningPlan = computeNextOrganicWakeDelayMs({
       nowMs: nightMs,
       policy: DEFAULT_QUIET_POLICY,
       minWakeMinutes: 60,
       maxWakeMinutes: 210,
-      random: () => 0.5, // 15 + 30 = 45m after 08:30 -> 09:15 (7h15m = 435m)
+      random: () => 0.5, // +30m after 07:30 -> 08:00 (6h = 360m)
     });
     expect(morningPlan.reason).toBe("morning_wake");
-    expect(morningPlan.delayMs).toBe(435 * 60_000);
+    expect(morningPlan.delayMs).toBe(360 * 60_000);
 
     // 2. Afternoon work lull (15:00) leans longer than evening (20:00) for same random draw
     const afternoonMs = Date.parse("2026-12-07T15:00:00+08:00");

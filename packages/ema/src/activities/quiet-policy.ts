@@ -13,7 +13,7 @@ import type { ProactiveIntent, QuietPolicyConfig, QuietPolicyDecision } from "./
 
 export const DEFAULT_QUIET_POLICY: QuietPolicyConfig = {
   quietHoursStartMinute: 23 * 60 + 30, // 23:30
-  quietHoursEndMinute: 8 * 60 + 30, // 08:30
+  quietHoursEndMinute: 7 * 60 + 30, // 07:30 (morning wake window: 07:30..08:30, i.e. 08:00 ± 30m)
   recentUserGraceMinutes: 30,
   dailyProactiveCap: 3,
   minCooldownMinutes: 90,
