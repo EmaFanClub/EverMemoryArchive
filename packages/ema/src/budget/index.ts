@@ -459,11 +459,17 @@ function openBudgetDb(dbPath: string): DatabaseSync {
 export class EmaBudgetLedger {
   public readonly dbPath: string;
   private readonly db: DatabaseSync;
+  private readonly clockNow: () => number;
   private closed = false;
 
-  constructor(dbPath: string) {
+  constructor(dbPath: string, options?: { now?: () => number }) {
     this.dbPath = dbPath;
     this.db = openBudgetDb(dbPath);
+    this.clockNow = options?.now ?? (() => Date.now());
+  }
+
+  now(): number {
+    return this.clockNow();
   }
 
   private assertOpen(): void {
@@ -477,7 +483,7 @@ export class EmaBudgetLedger {
     const createdAtMs =
       typeof input.createdAtMs === "number" && Number.isFinite(input.createdAtMs)
         ? Math.floor(input.createdAtMs)
-        : Date.now();
+        : this.clockNow();
     const id = `bud_${createdAtMs}_${crypto.randomBytes(3).toString("hex")}`;
     const costUsd =
       typeof input.costUsd === "number" && Number.isFinite(input.costUsd) && input.costUsd >= 0
@@ -536,7 +542,7 @@ export class EmaBudgetLedger {
     itemId: string,
     modality: EmaMediaModality,
     maxAgeMs = 7 * 24 * 3600_000,
-    nowMs = Date.now(),
+    nowMs = this.clockNow(),
   ): MediaSenseCacheEntry | null {
     this.assertOpen();
     const row = this.db
@@ -575,7 +581,7 @@ export class EmaBudgetLedger {
     nowMs?: number;
   }): void {
     this.assertOpen();
-    const nowMs = input.nowMs ?? Date.now();
+    const nowMs = input.nowMs ?? this.clockNow();
     this.db
       .prepare(
         `INSERT INTO media_sense_cache (
@@ -616,7 +622,7 @@ export class EmaBudgetLedger {
     nowMs?: number;
   }): BudgetApprovalRequest {
     this.assertOpen();
-    const nowMs = input.nowMs ?? Date.now();
+    const nowMs = input.nowMs ?? this.clockNow();
     const ttlMs = Math.max(60_000, Math.min(24 * 3600_000, input.ttlMs ?? 2 * 3600_000));
     const existing = this.db
       .prepare(
@@ -675,7 +681,7 @@ export class EmaBudgetLedger {
   resolveApproval(
     id: string,
     decision: "approved" | "denied",
-    nowMs = Date.now(),
+    nowMs = this.clockNow(),
     note?: string,
   ): BudgetApprovalRequest | null {
     this.assertOpen();
@@ -701,7 +707,7 @@ export class EmaBudgetLedger {
     world: string,
     itemId: string,
     modality: EmaMediaModality,
-    nowMs = Date.now(),
+    nowMs = this.clockNow(),
   ): BudgetApprovalRequest | null {
     this.assertOpen();
     const row = this.db
@@ -722,7 +728,7 @@ export class EmaBudgetLedger {
     world: string,
     itemId: string,
     modality: EmaMediaModality,
-    nowMs = Date.now(),
+    nowMs = this.clockNow(),
   ): BudgetApprovalRequest | null {
     this.assertOpen();
     const row = this.db
@@ -735,7 +741,7 @@ export class EmaBudgetLedger {
     return row ? mapApprovalRow(row) : null;
   }
 
-  listPendingApprovals(nowMs = Date.now(), limit = 20): BudgetApprovalRequest[] {
+  listPendingApprovals(nowMs = this.clockNow(), limit = 20): BudgetApprovalRequest[] {
     this.assertOpen();
     this.db
       .prepare(
@@ -780,7 +786,7 @@ export class EmaBudgetLedger {
 
   getSummary(
     policyInput?: Partial<EmaBudgetPolicyConfig>,
-    nowMs = Date.now(),
+    nowMs = this.clockNow(),
   ): DualTrackBudgetSummary {
     this.assertOpen();
     const policy = validateBudgetPolicyConfig(policyInput);
@@ -931,7 +937,7 @@ export function authorizeBudgetSpend(
   policyInput: Partial<EmaBudgetPolicyConfig> | undefined,
   ledger: EmaBudgetLedger,
 ): BudgetAuthorizationDecision {
-  const nowMs = request.nowMs ?? Date.now();
+  const nowMs = request.nowMs ?? ledger.now();
   const policy = validateBudgetPolicyConfig(policyInput);
   const modality = request.modality ?? "metadata_only";
   const estimatedUsd = Number(Math.max(0, request.estimatedUsd).toFixed(6));

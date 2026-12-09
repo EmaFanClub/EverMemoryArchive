@@ -422,7 +422,7 @@ export class EmaTestHarness {
 
     const budgetDbPath = path.join(this.tmpDir, "budget.sqlite");
     const bilibiliDbPath = path.join(this.tmpDir, "bilibili-world.sqlite");
-    this.budgetLedger = new EmaBudgetLedger(budgetDbPath);
+    this.budgetLedger = new EmaBudgetLedger(budgetDbPath, { now: () => this.currentTimeMs });
 
     const fixtures = this.options.bilibiliFixtures ?? DEFAULT_BILIBILI_FIXTURES;
     const fixtureByBvid = new Map<string, BilibiliTestFixtureVideo>();
