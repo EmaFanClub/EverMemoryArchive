@@ -15,9 +15,11 @@ export const DEFAULT_QUIET_POLICY: QuietPolicyConfig = {
   quietHoursStartMinute: 23 * 60 + 30, // 23:30
   quietHoursEndMinute: 7 * 60 + 30, // 07:30 (morning wake window: 07:30..08:30, i.e. 08:00 ± 30m)
   recentUserGraceMinutes: 30,
-  dailyProactiveCap: 3,
+  dailyProactiveCap: 4,
   minCooldownMinutes: 90,
   maxConsecutiveUnanswered: 2,
+  unansweredDecayHours: 24,
+  nightlightIntervalHours: 48,
 };
 
 /**
@@ -230,12 +232,36 @@ export function evaluateQuietPolicy(input: QuietPolicyEvalInput): QuietPolicyDec
     };
   }
 
-  // 4. Consecutive unanswered suppression on this exact target route.
+  // 4. Consecutive unanswered graceful decay (NEVER permanently silences the companion for quiet users!).
+  // - At `maxConsecutiveUnanswered` (default 2): stop bothering for the rest of today, then unlock
+  //   one gentle zero-pressure check-in after `unansweredDecayHours` (default 24h).
+  // - At 3+: anneal to a gentle "nightlight" cadence (`nightlightIntervalHours` = 48h, capped at 72h)
+  //   so EMA never spams AND never fades out of an introverted user's life.
   if (input.consecutiveUnansweredCount >= cfg.maxConsecutiveUnanswered) {
+    const decayHours = Math.max(12, cfg.unansweredDecayHours ?? 24);
+    const nightlightBaseHours = Math.max(decayHours, cfg.nightlightIntervalHours ?? 48);
+    const overCount = input.consecutiveUnansweredCount - cfg.maxConsecutiveUnanswered;
+    const requiredWaitHours =
+      overCount === 0 ? decayHours : Math.min(72, nightlightBaseHours + (overCount - 1) * 24);
+    const requiredWaitMs = requiredWaitHours * 3600_000;
+    const elapsedSinceLastSendMs =
+      input.lastSentAtMs !== null ? nowMs - input.lastSentAtMs : Infinity;
+
+    if (elapsedSinceLastSendMs < requiredWaitMs) {
+      return {
+        allow: false,
+        action: "record_as_diary_only",
+        reason: `unanswered_suppressed:${input.consecutiveUnansweredCount}/${cfg.maxConsecutiveUnanswered}`,
+        ...(input.lastSentAtMs !== null
+          ? { nextAllowedAtMs: input.lastSentAtMs + requiredWaitMs }
+          : {}),
+      };
+    }
+
     return {
-      allow: false,
-      action: "record_as_diary_only",
-      reason: `unanswered_suppressed:${input.consecutiveUnansweredCount}/${cfg.maxConsecutiveUnanswered}`,
+      allow: true,
+      action: "deliver",
+      reason: overCount === 0 ? "allowed_graceful_decay_checkin" : "allowed_nightlight_checkin",
     };
   }
 

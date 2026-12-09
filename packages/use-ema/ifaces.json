@@ -1,5 +1,5 @@
 {
- "hash": "7da304a02ad1284b2d290c73aba9c717f6c5affdfafcd3f7ebdc7876ad54126b",
+ "hash": "5275c76ddae7d1fb5ac70c92ce1253821c8c9941143ab90a77b14ae15f3f2030",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -705,6 +705,8 @@
    "dailyProactiveCap?": "number",
    "minCooldownMinutes?": "number",
    "maxConsecutiveUnanswered?": "number",
+   "unansweredDecayHours?": "number",
+   "nightlightIntervalHours?": "number",
    "timeZone?": "string"
   },
   "typescript#ReadonlyArray<BuiltinPersonaEntry>": [

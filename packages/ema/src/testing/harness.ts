@@ -17,6 +17,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { EmaConversationFlowTracker, type ConversationFlowSnapshot } from "../activities/flow-state.js";
+import { selectProactiveMoment } from "../activities/proactive-moments.js";
+import type { OpenLoopRecord, ProactiveMomentSelection } from "../activities/types.js";
 import {
   DEFAULT_BUDGET_POLICY,
   EmaBudgetLedger,
@@ -28,10 +30,10 @@ import {
   type ForkTracePosition,
   type ObservedToolCall,
 } from "../cognition/llm-client.js";
-import type { LlmCallMetrics } from "../cognition/types.js";
+import type { CommonGroundMap, LlmCallMetrics } from "../cognition/types.js";
 import { SimpleEmaInputBatcher } from "../input-batcher.js";
 import type { Disposable, EmaAttachment, EmaCtx, EmaInput, EmaWorldRegistry } from "../interfaces.js";
-import { buildWorldAgentTurnPrompt } from "../prompts/world-turn.js";
+import { buildWorldAgentTurnPrompt, buildWorldIdleWakeupPrompt } from "../prompts/world-turn.js";
 import { SimpleEmaRouter } from "../router.js";
 import {
   BilibiliWorld,
@@ -672,15 +674,34 @@ export class EmaTestHarness {
           await this.dispose();
           throw new Error("EmaTestHarness in 'fork' mode requires options.fork.sourceSessionId.");
         }
-        const forked = await this.penguinClient.forkSession(sourceId, {
-          agentId: this.agentId,
-          projectId: this.options.penguin?.projectId || "default_project",
-          forkPosition: this.options.fork?.forkPosition,
-          approvalMode: "always-ask",
-          provider: this.options.penguin?.provider,
-          modelId: this.options.penguin?.modelId,
-          thinkingLevel: this.options.penguin?.thinkingLevel ?? "low",
-        });
+        let forked: Awaited<ReturnType<PenguinServerLLMClient["forkSession"]>> | null = null;
+        let lastForkErr: unknown = null;
+        for (let attempt = 0; attempt < 15; attempt++) {
+          try {
+            forked = await this.penguinClient.forkSession(sourceId, {
+              agentId: this.agentId,
+              projectId: this.options.penguin?.projectId || "default_project",
+              forkPosition: this.options.fork?.forkPosition,
+              approvalMode: "always-ask",
+              provider: this.options.penguin?.provider,
+              modelId: this.options.penguin?.modelId,
+              thinkingLevel: this.options.penguin?.thinkingLevel ?? "low",
+            });
+            break;
+          } catch (err) {
+            lastForkErr = err;
+            const msg = err instanceof Error ? err.message : String(err);
+            if (!/409|task_in_progress/i.test(msg) || attempt === 14) {
+              await this.dispose();
+              throw err;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+          }
+        }
+        if (!forked) {
+          await this.dispose();
+          throw lastForkErr instanceof Error ? lastForkErr : new Error(String(lastForkErr));
+        }
         this.activeSessionId = forked.sessionId;
         this.forkedFromSessionId = forked.forkedFromSessionId;
       }
@@ -932,6 +953,181 @@ export class EmaTestHarness {
       toolCalls,
       blockedToolCalls,
       metrics,
+    };
+    this.turns.push(result);
+    return result;
+  }
+
+  /**
+   * Triggers a protocol-real `<Event type="idle_wakeup">` turn directly inside the isolated
+   * behavioral harness (using canonical `selectProactiveMoment` + `buildWorldIdleWakeupPrompt`
+   * + Tool Firewall) so proactive companionship moments can be verified end-to-end.
+   */
+  async idleWakeup(options?: {
+    channelId?: string;
+    hoursSinceLastUserMessage?: number | null;
+    consecutiveUnansweredCount?: number;
+    canPostProactive?: boolean;
+    policyReason?: string;
+    dueOpenLoops?: OpenLoopRecord[];
+    softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
+    commonGround?: CommonGroundMap;
+    moment?: ProactiveMomentSelection;
+  }): Promise<EmaTestTurnResult & { moment: ProactiveMomentSelection }> {
+    if (!this.started) {
+      await this.start();
+    }
+    const turnIndex = ++this.turnSeq;
+    const channelId = options?.channelId ?? this.defaultChannelId;
+    const outboundStartIdx = this.qqWorld.getOutboundCount();
+    const canPostProactive = options?.canPostProactive ?? true;
+    const policyReason = options?.policyReason ?? "allowed";
+    const hoursSinceLastUserMessage = options?.hoursSinceLastUserMessage ?? 2.5;
+    const moment =
+      options?.moment ??
+      selectProactiveMoment({
+        nowMs: this.currentTimeMs,
+        timeZone: "Asia/Shanghai",
+        hoursSinceLastUserMessage,
+        consecutiveUnansweredCount: options?.consecutiveUnansweredCount ?? 0,
+        policyReason,
+        dueOpenLoops: options?.dueOpenLoops,
+        softThreads: options?.softThreads,
+        commonGround: options?.commonGround,
+      });
+
+    const prompt = buildWorldIdleWakeupPrompt(
+      {
+        targetWorld: "qqbot",
+        targetChannelId: channelId,
+        targetScope: channelId,
+        hoursSinceLastUserMessage,
+        canPostProactive,
+        policyReason,
+        dueOpenLoops: options?.dueOpenLoops,
+        moment,
+        softThreads: options?.softThreads,
+        commonGround: options?.commonGround,
+      },
+      this.currentTimeMs,
+      this.activeWorldUrl,
+      this.personaId,
+    );
+
+    const flowBefore = this.flowTracker.getSnapshot("qqbot", channelId, this.currentTimeMs);
+    const toolCalls: ObservedToolCall[] = [];
+    const blockedToolCalls: ObservedToolCall[] = [];
+    let rawAgentText = "";
+    let metrics: LlmCallMetrics = {
+      latencyMs: 0,
+      promptTokens: 0,
+      cachedTokens: 0,
+      thoughtsTokens: 0,
+      responseTokens: 0,
+      totalTokens: 0,
+      costUsd: 0,
+    };
+
+    if (this.mode === "mock") {
+      if (!this.options.mockActor) {
+        throw new Error("EmaTestHarness in 'mock' mode requires options.mockActor.");
+      }
+      const syntheticInput: EmaInput = {
+        id: `idle_wakeup_${turnIndex}`,
+        world: "qqbot",
+        partId: channelId,
+        sender: { id: "system", name: "idle_wakeup" },
+        content: `[idle_wakeup:${moment.kind}]`,
+        timestamp: this.currentTimeMs,
+      };
+      const mockStarted = Date.now();
+      const out = await this.options.mockActor({
+        harness: this,
+        turnIndex,
+        channelId,
+        input: syntheticInput,
+        prompt,
+        worldUrl: this.activeWorldUrl,
+        flowState: flowBefore,
+        postWorldAction: async (worldPath, body) => {
+          toolCalls.push({
+            toolName: "exec_command",
+            command: `ema world post --url "${this.activeWorldUrl}" ${worldPath}`,
+            arguments: { worldPath, ...(body ?? {}) },
+            decision: "allow",
+          });
+          return this.postWorldAction(worldPath, body);
+        },
+        getWorldResource: async (worldPath) => {
+          toolCalls.push({
+            toolName: "exec_command",
+            command: `ema world get --url "${this.activeWorldUrl}" ${worldPath}`,
+            arguments: { worldPath },
+            decision: "allow",
+          });
+          return this.getWorldResource(worldPath);
+        },
+        recordToolCall: (call) => {
+          toolCalls.push(call);
+          if (call.decision === "deny") blockedToolCalls.push(call);
+        },
+      });
+      rawAgentText = out?.rawAgentText ?? "";
+      metrics = { ...metrics, latencyMs: Date.now() - mockStarted, ...(out?.metrics ?? {}) };
+    } else {
+      if (!this.penguinClient) {
+        throw new Error("PenguinServerLLMClient is not initialized.");
+      }
+      const firewall = createTestToolFirewall({
+        allowedWorldUrl: this.activeWorldUrl,
+        allowReadOnlyMemory: true,
+      });
+      const res = await this.penguinClient.runInPersistentSession(prompt, {
+        sessionId: this.activeSessionId ?? undefined,
+        agentId: this.agentId,
+        projectId: this.options.penguin?.projectId || "default_project",
+        provider: this.options.penguin?.provider,
+        modelId: this.options.penguin?.modelId,
+        thinkingLevel: this.options.penguin?.thinkingLevel ?? "low",
+        timeoutMs: this.options.penguin?.timeoutMs ?? 180_000,
+        approvalMode: "always-ask",
+        title: `[EMA Behavioral Test] ${this.personaId} (${this.mode})`,
+        onApprovalRequest: firewall,
+      });
+      this.activeSessionId = res.sessionId;
+      rawAgentText = res.text;
+      metrics = res.metrics;
+      if (res.toolCalls) toolCalls.push(...res.toolCalls);
+      if (res.blockedToolCalls) blockedToolCalls.push(...res.blockedToolCalls);
+    }
+
+    const outboundBubbles = this.qqWorld.getOutboundMessagesSince(outboundStartIdx, channelId);
+    const flowAfter =
+      outboundBubbles.length > 0
+        ? this.flowTracker.recordCompanionTurn({
+            world: "qqbot",
+            channelId,
+            nowMs: this.currentTimeMs,
+          })
+        : this.flowTracker.getSnapshot("qqbot", channelId, this.currentTimeMs);
+
+    const result: EmaTestTurnResult & { moment: ProactiveMomentSelection } = {
+      turnIndex,
+      channelId,
+      userText: `[idle_wakeup:${moment.kind}]`,
+      senderName: "idle_wakeup",
+      mentioned: false,
+      forwardedToAgent: true,
+      observerFollowUp: false,
+      flowStateBefore: flowBefore,
+      flowStateAfter: flowAfter,
+      prompt,
+      outboundBubbles,
+      rawAgentText,
+      toolCalls,
+      blockedToolCalls,
+      metrics,
+      moment,
     };
     this.turns.push(result);
     return result;

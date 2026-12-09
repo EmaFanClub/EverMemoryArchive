@@ -20,6 +20,8 @@ import {
   emptyMetrics,
 } from "../cognition/llm-client.js";
 import { extractJsonFromLlm } from "../cognition/persona-mutator.js";
+import type { CommonGroundMap } from "../cognition/types.js";
+import { selectProactiveMoment } from "./proactive-moments.js";
 import {
   evaluateQuietPolicy,
   getLocalTimeParts,
@@ -36,6 +38,7 @@ import type {
   EmaActivityContribution,
   OpenLoopRecord,
   ProactiveIntent,
+  ProactiveMomentSelection,
   QuietPolicyConfig,
   QuietPolicyDecision,
 } from "./types.js";
@@ -581,6 +584,12 @@ export interface IdleWakeupActorSessionInput {
   policyReason: string;
   dueOpenLoops: OpenLoopRecord[];
   upcomingOpenLoops: OpenLoopRecord[];
+  /** Selected multi-moment companionship slot (Models 3/4/5/6). */
+  moment?: ProactiveMomentSelection;
+  /** Recent soft conversational threads from cognitive state (Model 5). */
+  softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
+  /** Shared Common Ground map from cognitive state (Model 3). */
+  commonGround?: CommonGroundMap;
   preview: boolean;
 }
 
@@ -630,6 +639,11 @@ export interface ActivitySchedulerOptions {
   random?: () => number;
   /** Supplies a strictly scope-filtered recent memory excerpt (must NEVER return unscoped DM content). */
   getScopedMemoryExcerpt?: (scope: string) => string;
+  /** Supplies live `softThreads` (Model 5) & `commonGround` (Model 3) from `cognitive-state.json`. */
+  getCognitiveSocialContext?: () => {
+    softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
+    commonGround?: CommonGroundMap;
+  };
   /**
    * Controlled outbound dispatcher for an approved proactive intent on the bound route.
    * Must return an explicit `DeliverIntentOutcome` (only `{ status: "delivered" }` increments counters).
@@ -692,6 +706,10 @@ export class EmaActivityScheduler {
   private readonly pinnedLabel?: string;
   private readonly allowRouteDrift: boolean;
   private readonly getScopedMemoryExcerpt?: (scope: string) => string;
+  private readonly getCognitiveSocialContext?: () => {
+    softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
+    commonGround?: CommonGroundMap;
+  };
   private readonly deliverIntent?: (intent: ProactiveIntent) => Promise<DeliverIntentOutcome>;
   private readonly runIdleWakeupInActorSession?: (
     input: IdleWakeupActorSessionInput,
@@ -735,6 +753,7 @@ export class EmaActivityScheduler {
     this.pinnedLabel = options.pinnedLabel?.trim() || undefined;
     this.allowRouteDrift = this.pinnedRoute ? false : (options.allowRouteDrift ?? true);
     this.getScopedMemoryExcerpt = options.getScopedMemoryExcerpt;
+    this.getCognitiveSocialContext = options.getCognitiveSocialContext;
     this.deliverIntent = options.deliverIntent;
     this.runIdleWakeupInActorSession = options.runIdleWakeupInActorSession;
     this.now = options.now ?? (() => Date.now());
@@ -1059,6 +1078,20 @@ export class EmaActivityScheduler {
           };
         }
 
+        const socialCtx = this.getCognitiveSocialContext?.() ?? {};
+        const recentDeliveries = this.store.listRecentProactiveDeliveries(6, targetRoute);
+        const selectedMoment = selectProactiveMoment({
+          nowMs: startMs,
+          timeZone: this.policy.timeZone,
+          hoursSinceLastUserMessage,
+          consecutiveUnansweredCount: initialStats.targetUnansweredStreak,
+          policyReason: policyDecision.reason,
+          dueOpenLoops,
+          softThreads: socialCtx.softThreads,
+          commonGround: socialCtx.commonGround,
+          recentDeliveries,
+        });
+
         const outcome = await this.runIdleWakeupInActorSession({
           nowMs: startMs,
           localTimeText: timeParts.localTimeText,
@@ -1071,6 +1104,9 @@ export class EmaActivityScheduler {
           policyReason: policyDecision.reason,
           dueOpenLoops,
           upcomingOpenLoops,
+          moment: selectedMoment,
+          softThreads: socialCtx.softThreads,
+          commonGround: socialCtx.commonGround,
           preview,
         }).catch((err): IdleWakeupActorSessionOutcome => ({
           acted: false,
@@ -1118,8 +1154,9 @@ export class EmaActivityScheduler {
               scope: targetRoute.scope,
               activityId: "actor-session-idle-wakeup",
               loopId: outcome.resolvedLoopId ?? dueOpenLoops[0]?.id ?? null,
+              momentKind: selectedMoment.kind,
               mood: "calm",
-              title: "自主活动冒泡",
+              title: `自主陪伴 · ${selectedMoment.kind}`,
               messagePreview: outcome.messagePreview || outcome.summary || "(proactive message)",
               diaryNote: outcome.summary || outcome.messagePreview || "在空闲唤醒时主动在群里聊了一句。",
               adapterMessageId: outcome.adapterMessageId ?? null,

@@ -372,6 +372,8 @@ export function loadOrCreateCognitiveState(options: {
         ? raw.relationshipPlaybook
         : undefined,
       softThreads: Array.isArray(raw.softThreads) ? raw.softThreads : undefined,
+      commonGround:
+        raw.commonGround && typeof raw.commonGround === "object" ? raw.commonGround : undefined,
       updatedAt: raw.updatedAt || new Date().toISOString(),
     };
   }

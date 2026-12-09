@@ -44,6 +44,25 @@ export interface DreamJournalEntry {
   surfacedAtMs: number | null;
 }
 
+export type ProactiveMomentKind =
+  | "care_checkin"
+  | "memory_callback"
+  | "life_snippet"
+  | "seeking_input"
+  | "world_discovery";
+
+export interface ProactiveMomentSelection {
+  kind: ProactiveMomentKind;
+  reason: string;
+  /** Only true on `world_discovery` moments; other moments are 0-link warm companionship. */
+  allowExternalBrowse: boolean;
+  /** True when waking via cross-day graceful decay / nightlight for a quiet user. */
+  isNightlightCheckin: boolean;
+  focusLoop?: OpenLoopRecord;
+  focusThread?: { topic: string; context: string; updatedAt?: string };
+  focusCommonGroundDimension?: string;
+}
+
 export interface ProactiveDeliveryRecord {
   id: string;
   sentAtMs: number;
@@ -52,6 +71,7 @@ export interface ProactiveDeliveryRecord {
   scope: string;
   activityId: string;
   loopId: string | null;
+  momentKind?: ProactiveMomentKind | null;
   messagePreview: string;
   adapterMessageId: string | null;
 }
@@ -67,8 +87,18 @@ export interface QuietPolicyConfig {
   dailyProactiveCap: number;
   /** Minimum minutes between proactive deliveries on the target route before exponential backoff (default: 90). */
   minCooldownMinutes: number;
-  /** Suppress proactive delivery once this many consecutive deliveries on the target route go unanswered (default: 2). */
+  /** Suppress proactive delivery for the current day once this many consecutive deliveries go unanswered (default: 2). */
   maxConsecutiveUnanswered: number;
+  /**
+   * Hours after the 2nd unanswered proactive delivery before unlocking a gentle next-day check-in
+   * instead of permanently silencing the companion (default: 24).
+   */
+  unansweredDecayHours?: number;
+  /**
+   * Base hours between ultra-gentle "nightlight" check-ins when a quiet user stays unanswered for
+   * 3+ consecutive proactive turns (48h at 3, capped at 72h at 4+; default: 48).
+   */
+  nightlightIntervalHours?: number;
   /** Optional explicit IANA timezone (default: system local timezone). */
   timeZone?: string;
 }

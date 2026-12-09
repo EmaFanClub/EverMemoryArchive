@@ -8,6 +8,9 @@
 
 import { formatBatchToXml } from "../input-batcher.js";
 import { formatFlowStateXml, type ConversationFlowSnapshot } from "../activities/flow-state.js";
+import { formatProactiveMomentXml } from "../activities/proactive-moments.js";
+import type { OpenLoopRecord, ProactiveMomentSelection } from "../activities/types.js";
+import type { CommonGroundMap } from "../cognition/types.js";
 import type { EmaInput } from "../interfaces.js";
 
 function escapeXml(raw: string): string {
@@ -126,5 +129,148 @@ export function buildWorldDeferElapsedPrompt(
     ``,
     `你刚才主动等待了 ${Math.round(params.waitedSeconds)} 秒，期间对方没有继续补充新消息。`,
     `请结合上文（以及刚才收到的图片/表情/消息），现在用 ema world post${urlFlag} /world/${params.world}/actions/message.post --channel "${params.channelId}" --message "..." 自然回应，或者如果本来就不需要插话则直接结束本轮；请勿再次连续 defer。`,
+  ].join("\n");
+}
+
+export interface BuildWorldIdleWakeupPromptEvent {
+  targetWorld: string;
+  targetChannelId: string;
+  targetScope: string;
+  hoursSinceLastUserMessage: number | null;
+  canPostProactive: boolean;
+  policyReason: string;
+  dueOpenLoops?: ReadonlyArray<OpenLoopRecord>;
+  upcomingOpenLoops?: ReadonlyArray<OpenLoopRecord>;
+  interestsTopics?: ReadonlyArray<string>;
+  moment?: ProactiveMomentSelection;
+  softThreads?: ReadonlyArray<{ topic: string; context: string; updatedAt?: string }>;
+  commonGround?: CommonGroundMap;
+  preview?: boolean;
+}
+
+/**
+ * Builds the canonical, factual `<Event type="idle_wakeup">` turn injected into the companion's
+ * ONE persistent `actor.session` (and shared identically by `EmaTestHarness`).
+ *
+ * Routes cleanly across all 5 proactive companionship moments (`care_checkin`, `memory_callback`,
+ * `life_snippet`, `seeking_input`, `world_discovery`) without hard-locking idle wakes to Bilibili
+ * link pushes or injecting ad-hoc style micro-management.
+ */
+export function buildWorldIdleWakeupPrompt(
+  event: BuildWorldIdleWakeupPromptEvent,
+  nowMs: number = Date.now(),
+  worldUrl?: string,
+  personaId?: string,
+): string {
+  const urlFlag = worldUrl?.trim() ? ` --url "${worldUrl.trim()}"` : "";
+  const personaFlag = personaId?.trim() ? ` --persona "${personaId.trim()}"` : "";
+  const allLoops = [...(event.dueOpenLoops ?? []), ...(event.upcomingOpenLoops ?? [])].slice(0, 5);
+  const loopsXml =
+    allLoops.length > 0
+      ? [
+          `  <OpenLoops>`,
+          ...allLoops.map(
+            (l) =>
+              `    <Loop id="${escapeXml(l.id)}" title="${escapeXml(l.title)}">${escapeXml(l.summary)}</Loop>`,
+          ),
+          `  </OpenLoops>`,
+        ].join("\n")
+      : "";
+  const threadsXml =
+    event.softThreads && event.softThreads.length > 0
+      ? [
+          `  <SoftThreads>`,
+          ...event.softThreads
+            .slice(-4)
+            .map((t) => `    <Thread topic="${escapeXml(t.topic)}">${escapeXml(t.context)}</Thread>`),
+          `  </SoftThreads>`,
+        ].join("\n")
+      : "";
+  const commonGroundXml =
+    event.commonGround && event.commonGround.explored.length > 0
+      ? [
+          `  <CommonGround>`,
+          ...event.commonGround.explored
+            .slice(-6)
+            .map(
+              (e) =>
+                `    <Known dimension="${escapeXml(e.dimension)}">${escapeXml(e.summary)}</Known>`,
+            ),
+          ...(event.commonGround.openDimensions.length > 0
+            ? [
+                `    <OpenDimensions>${escapeXml(event.commonGround.openDimensions.slice(0, 4).join("、"))}</OpenDimensions>`,
+              ]
+            : []),
+          `  </CommonGround>`,
+        ].join("\n")
+      : "";
+
+  const moment = event.moment;
+  const momentXml = moment ? formatProactiveMomentXml(moment) : "";
+  const allowExternalBrowse = moment ? moment.allowExternalBrowse : true;
+
+  const silenceText =
+    typeof event.hoursSinceLastUserMessage === "number" &&
+    Number.isFinite(event.hoursSinceLastUserMessage)
+      ? `${event.hoursSinceLastUserMessage.toFixed(1)}h`
+      : "unknown";
+
+  const momentFactualHint = (() => {
+    if (!moment) return "";
+    if (moment.isNightlightCheckin) {
+      return `本轮为跨日轻守候（nightlight=true）：对方近期可能较忙或偏安静，不要推外部链接，也不要催回复，以你自己的性格发 1 句零压力的温暖在场问候即可（或选择静默）。`;
+    }
+    switch (moment.kind) {
+      case "care_checkin":
+        return `本轮情境为日常/状态惦记（care_checkin，不推外部链接）：结合当前时间、最近聊过的状态或 <OpenLoops> 里的关怀点，自然过来轻声关心或打声招呼即可。`;
+      case "memory_callback":
+        return `本轮情境为跨日轻线索回响（memory_callback，不推外部链接）：可顺着 <FocusThread> 或近期共同记忆轻轻提起一句，自然来聊。`;
+      case "life_snippet":
+        return `本轮情境为分享日常小日子（life_snippet，不推外部链接）：随口分享 1 件你自己的小念头、手账趣事或温和呼应 <CommonGroundDimension>，让对方即使只回个表情包也能轻松接住。`;
+      case "seeking_input":
+        return `本轮情境为轻请教/小选择（seeking_input，不推外部链接）：以你自己的口吻自然问对方一个小意见或二选一小偏好，轻松无压力。`;
+      case "world_discovery":
+      default:
+        return `本轮允许逛逛外部世界（world_discovery）：可用 /world/bilibili/actions/browse|inspect|watch|listen 看看或听听契合口味的内容（未实际调用 listen 时严禁假装听过旋律或人声）。`;
+    }
+  })();
+
+  const browseBlock = allowExternalBrowse
+    ? [
+        `外部世界浏览命令参考：`,
+        `ema world post${urlFlag} /world/bilibili/actions/browse --body '{"keyword":"你想搜的词（省略看首页）","maxItems":8}'`,
+        `（挑中后可调 /world/bilibili/actions/inspect、/world/bilibili/actions/listen 或 /world/bilibili/actions/watch；受世界零用钱预算保护，未听过音频严禁假装听过。）`,
+        ...(event.interestsTopics && event.interestsTopics.length > 0
+          ? [`（平时兴趣参考：${event.interestsTopics.join("、")}；始终优先遵循最近聊天里对方提过的偏好与禁忌。）`]
+          : []),
+      ]
+    : [`（本轮无需刷 B 站或附带链接，纯粹像活在身边的伴侣一样自然过来打个招呼或聊一句即可。）`];
+
+  const postPermissionLine = event.preview
+    ? `当前为只读预览模式（preview=true），严禁调用 message.post 发送消息。`
+    : event.canPostProactive
+      ? `当前允许主动冒泡 1 条自然消息（如需发送请执行）：\nema world post${urlFlag} /world/${event.targetWorld}/actions/message.post --channel "${event.targetChannelId}" --proactive --message "你的回复"`
+      : `当前受静默策略限制（原因：${event.policyReason}），本轮不要发群消息，安静记在心里即可。`;
+
+  return [
+    `当前本地时间: ${formatWorldLocalTimeContext(nowMs)}`,
+    ``,
+    `<Event type="idle_wakeup">`,
+    `  <World>${escapeXml(event.targetWorld)}</World>`,
+    `  <Channel>${escapeXml(event.targetChannelId)}</Channel>`,
+    `  <CanPostProactive>${event.canPostProactive && !event.preview ? "true" : "false"}</CanPostProactive>`,
+    `  <PolicyReason>${escapeXml(event.policyReason)}</PolicyReason>`,
+    `  <HoursSinceLastUserMessage>${escapeXml(silenceText)}</HoursSinceLastUserMessage>`,
+    ...(momentXml ? [momentXml] : []),
+    ...(loopsXml ? [loopsXml] : []),
+    ...(threadsXml ? [threadsXml] : []),
+    ...(commonGroundXml ? [commonGroundXml] : []),
+    `</Event>`,
+    ``,
+    `这是你的空闲自主活动时刻（在你唯一的常驻意识中）。`,
+    ...(momentFactualHint ? [momentFactualHint] : []),
+    ...browseBlock,
+    `（如需核查冷归档原文细节，可调 ema memory read${urlFlag}${personaFlag} <sceneId>；查备忘录可调 ema memo ls --scope "${event.targetChannelId}"。）`,
+    postPermissionLine,
   ].join("\n");
 }

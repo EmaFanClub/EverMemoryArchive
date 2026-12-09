@@ -47,6 +47,7 @@ import {
   formatFlowStateXml,
   buildWorldAgentTurnPrompt,
   buildWorldDeferElapsedPrompt,
+  buildWorldIdleWakeupPrompt,
   type ConversationFlowSnapshot,
   EmaDreamEngine,
   EmaMediaScratchpad,
@@ -1869,9 +1870,9 @@ export function computeAgentsStylePrefixHash(agentsMdPath: string): string | und
   }
 }
 
-// Re-export canonical World-Agent turn prompt builders from `@prism-shadow/EverMemoryArchive`
+// Re-export canonical World-Agent turn & idle-wakeup prompt builders from `@prism-shadow/EverMemoryArchive`
 // so live `use-ema` runtime and the EMA behavioral test harness always share one source of truth.
-export { buildWorldAgentTurnPrompt, buildWorldDeferElapsedPrompt };
+export { buildWorldAgentTurnPrompt, buildWorldDeferElapsedPrompt, buildWorldIdleWakeupPrompt };
 
 /**
  * Dispatches a lightweight `defer_elapsed` wakeup turn into the companion's persistent
@@ -2000,80 +2001,6 @@ export async function dispatchWorldDeferElapsedToAgentSession(
     toolCallsCount: res.toolCallsCount,
     handledByAgent: true,
   };
-}
-
-/**
- * Builds the `<Event type="idle_wakeup">` turn injected directly into the companion's ONE
- * persistent `actor.session` so autonomous social browsing, open-loop follow-ups, and proactive
- * check-ins share her full live memory, personality, and recent conversation history.
- */
-export function buildWorldIdleWakeupPrompt(
-  event: {
-    targetWorld: string;
-    targetChannelId: string;
-    targetScope: string;
-    hoursSinceLastUserMessage: number | null;
-    canPostProactive: boolean;
-    policyReason: string;
-    dueOpenLoops?: ReadonlyArray<OpenLoopRecord>;
-    upcomingOpenLoops?: ReadonlyArray<OpenLoopRecord>;
-    interestsTopics?: ReadonlyArray<string>;
-    preview?: boolean;
-  },
-  nowMs: number = Date.now(),
-  worldUrl?: string,
-  personaId?: string,
-): string {
-  const urlFlag = worldUrl?.trim() ? ` --url "${worldUrl.trim()}"` : "";
-  const personaFlag = personaId?.trim() ? ` --persona "${personaId.trim()}"` : "";
-  const allLoops = [...(event.dueOpenLoops ?? []), ...(event.upcomingOpenLoops ?? [])].slice(0, 5);
-  const loopsXml =
-    allLoops.length > 0
-      ? [
-          `  <OpenLoops>`,
-          ...allLoops.map(
-            (l) =>
-              `    <Loop id="${escapeXml(l.id)}" title="${escapeXml(l.title)}">${escapeXml(l.summary)}</Loop>`,
-          ),
-          `  </OpenLoops>`,
-        ].join("\n")
-      : "";
-  const topicsHint =
-    event.interestsTopics && event.interestsTopics.length > 0
-      ? `（你平时感兴趣的领域参考：${event.interestsTopics.join("、")}；但始终优先听从大家最近在聊天里提过的偏好、请求与禁忌。）`
-      : "";
-  const silenceText =
-    typeof event.hoursSinceLastUserMessage === "number" &&
-    Number.isFinite(event.hoursSinceLastUserMessage)
-      ? `${event.hoursSinceLastUserMessage.toFixed(1)}h`
-      : "unknown";
-  const postPermissionLine = event.preview
-    ? `当前为只读预览模式（preview=true），**严禁**调用 message.post 发送消息。`
-    : event.canPostProactive
-      ? `当前允许在绑定频道主动冒泡 1 句自然短分享：若你真的找到了好玩、契合大家口味或兑现承诺的内容，执行：\nema world post${urlFlag} /world/${event.targetWorld}/actions/message.post --channel "${event.targetChannelId}" --proactive --message "你的自然短句"`
-      : `当前受静默策略限制（原因：${event.policyReason}），本轮**不要**发群消息，只自己逛逛并记住即可。`;
-
-  return [
-    `当前本地时间: ${formatLocalTimeContext(nowMs)}`,
-    ``,
-    `<Event type="idle_wakeup">`,
-    `  <World>${escapeXml(event.targetWorld)}</World>`,
-    `  <Channel>${escapeXml(event.targetChannelId)}</Channel>`,
-    `  <CanPostProactive>${event.canPostProactive && !event.preview ? "true" : "false"}</CanPostProactive>`,
-    `  <PolicyReason>${escapeXml(event.policyReason)}</PolicyReason>`,
-    `  <HoursSinceLastUserMessage>${escapeXml(silenceText)}</HoursSinceLastUserMessage>`,
-    ...(loopsXml ? [loopsXml] : []),
-    `</Event>`,
-    ``,
-    `这是你的空闲自主活动时刻（就在你自己的唯一常驻意识里）。请结合你最近跟大家的聊天记忆与上方的 <OpenLoops> 自主行动：`,
-    `1. 如果想逛 B 站或按大家最近提过的需求（比如找歌、看感兴趣的视频）搜索内容，直接调用 exec_command 执行：`,
-    `ema world post${urlFlag} /world/bilibili/actions/browse --body '{"keyword":"你想搜的词（省略则看你自己的B站首页推荐）","maxItems":8}'`,
-    `（刷列表只能看到标题与UP主；挑中想真正了解的视频后，可用 /world/bilibili/actions/inspect 读简介热评、/world/bilibili/actions/listen 听45秒片段、/world/bilibili/actions/watch 看关键帧；这些动作受你的世界零用钱预算保护，**未实际听过音频时绝不要假装听过旋律或声线**，如零用钱不够被降级请如实说「只看了简介/评论区」或轻声问主人要不要放行。）`,
-    `（如需核查冷归档原文细节，可用 ema memory read${urlFlag}${personaFlag} <sceneId>；如需查看备忘录，可用 ema memo ls --scope "${event.targetChannelId}"。）`,
-    ...(topicsHint ? [topicsHint] : []),
-    `2. ${postPermissionLine}`,
-    `3. 风格与聊天感：不要当冷冰冰的「链接推送机」——优先结合你刚真正听/看过的一个具体细节（比如某段旋律转折、某个有趣画面或评论）或自然回响记忆里的共同话题/轻线索（Soft Threads），顺口分享 1 句带真实观点或轻钩子的自然短句（严禁连发刷屏、严禁长篇大论、严禁省略号「……」、严禁舞台动作括号）；如果刚逛了一圈没什么值得打扰大家的，直接静默结束本轮（0 次 message.post）即可。`,
-  ].join("\n");
 }
 
 /**
@@ -2774,6 +2701,24 @@ export function createCompanionActivityScheduler(options: {
     allowRouteDrift: false,
     minWakeMinutes: wakeBand.minWakeMinutes,
     maxWakeMinutes: wakeBand.maxWakeMinutes,
+    getCognitiveSocialContext: () => {
+      try {
+        const stateFile = path.join(personaDir, "cognitive-state.json");
+        if (!fs.existsSync(stateFile)) return {};
+        const parsed = JSON.parse(fs.readFileSync(stateFile, "utf8")) as {
+          softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
+          commonGround?: any;
+        };
+        return {
+          ...(Array.isArray(parsed.softThreads) ? { softThreads: parsed.softThreads } : {}),
+          ...(parsed.commonGround && typeof parsed.commonGround === "object"
+            ? { commonGround: parsed.commonGround }
+            : {}),
+        };
+      } catch {
+        return {};
+      }
+    },
     runIdleWakeupInActorSession: async (input) => {
       const outcome = await dispatchWorldIdleWakeupToAgentSession(
         safeId,

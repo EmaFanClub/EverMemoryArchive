@@ -19,6 +19,7 @@ import type {
   OpenLoopRecord,
   OpenLoopStatus,
   ProactiveDeliveryRecord,
+  ProactiveMomentKind,
 } from "./types.js";
 
 function openActivitiesDb(dbPath: string): DatabaseSync {
@@ -122,6 +123,13 @@ function openActivitiesDb(dbPath: string): DatabaseSync {
       CREATE INDEX IF NOT EXISTS idx_activity_ticks_evaluated
         ON activity_ticks(evaluated_at_ms DESC);
     `);
+    // Idempotent migration: add `moment_kind` column to `proactive_deliveries` on existing DBs
+    const delCols = db
+      .prepare(`PRAGMA table_info(proactive_deliveries)`)
+      .all() as Array<{ name?: string }>;
+    if (!delCols.some((c) => c.name === "moment_kind")) {
+      db.exec(`ALTER TABLE proactive_deliveries ADD COLUMN moment_kind TEXT`);
+    }
   } catch (err) {
     db.close();
     throw err;
@@ -667,6 +675,7 @@ export class EmaActivityStore {
     scope: string;
     activityId: string;
     loopId?: string | null;
+    momentKind?: ProactiveMomentKind | null;
     mood: string;
     title: string;
     messagePreview: string;
@@ -684,8 +693,8 @@ export class EmaActivityStore {
       this.db
         .prepare(`
           INSERT INTO proactive_deliveries (
-            id, sent_at_ms, world, channel_id, scope, activity_id, loop_id, message_preview, adapter_message_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            id, sent_at_ms, world, channel_id, scope, activity_id, loop_id, moment_kind, message_preview, adapter_message_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `)
         .run(
           deliveryId,
@@ -695,6 +704,7 @@ export class EmaActivityStore {
           input.scope,
           input.activityId,
           input.loopId ?? null,
+          input.momentKind ?? null,
           input.messagePreview.slice(0, 240),
           input.adapterMessageId ?? null,
         );
@@ -812,6 +822,44 @@ export class EmaActivityStore {
   ): ActivityDeliveryStats {
     this.assertOpen();
     return queryDeliveryStatsOnDb(this.db, dayStartMs, dayEndMs, targetRoute);
+  }
+
+  listRecentProactiveDeliveries(
+    limit = 6,
+    route?: RouteKey,
+  ): ProactiveDeliveryRecord[] {
+    this.assertOpen();
+    const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
+    const rows = route
+      ? (this.db
+          .prepare(
+            `SELECT id, sent_at_ms, world, channel_id, scope, activity_id, loop_id, moment_kind, message_preview, adapter_message_id
+             FROM proactive_deliveries
+             WHERE world = ? AND channel_id = ? AND scope = ?
+             ORDER BY sent_at_ms DESC
+             LIMIT ?`,
+          )
+          .all(route.world, route.channelId, route.scope, safeLimit) as Array<Record<string, any>>)
+      : (this.db
+          .prepare(
+            `SELECT id, sent_at_ms, world, channel_id, scope, activity_id, loop_id, moment_kind, message_preview, adapter_message_id
+             FROM proactive_deliveries
+             ORDER BY sent_at_ms DESC
+             LIMIT ?`,
+          )
+          .all(safeLimit) as Array<Record<string, any>>);
+    return rows.map((r) => ({
+      id: String(r.id),
+      sentAtMs: Number(r.sent_at_ms),
+      world: String(r.world),
+      channelId: String(r.channel_id),
+      scope: String(r.scope),
+      activityId: String(r.activity_id),
+      loopId: r.loop_id ? String(r.loop_id) : null,
+      momentKind: r.moment_kind ? (String(r.moment_kind) as ProactiveMomentKind) : null,
+      messagePreview: String(r.message_preview || ""),
+      adapterMessageId: r.adapter_message_id ? String(r.adapter_message_id) : null,
+    }));
   }
 
   private normalizeSeenUrlKey(raw: string): string {

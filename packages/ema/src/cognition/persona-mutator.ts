@@ -13,6 +13,7 @@ import path from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { loadEmaGlobalConfig } from "../config.js";
 import type {
+  CommonGroundMap,
   CompanionPersonality,
   CompressionPromptConfig,
   EpochMemoryIndexItem,
@@ -335,6 +336,7 @@ export function renderCompanionAgentsMd(
     preservedProtocolBlocks?: string[];
     relationshipPlaybook?: string[];
     softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
+    commonGround?: CommonGroundMap;
   },
 ): string {
   const protagonist = options?.protagonistName || "对方";
@@ -380,6 +382,19 @@ export function renderCompanionAgentsMd(
     for (const t of options.softThreads.slice(-6)) {
       if (t?.topic && t?.context) {
         chemistryLines.push(`- **${t.topic}**：${t.context}`);
+      }
+    }
+  }
+  if (
+    options?.commonGround &&
+    Array.isArray(options.commonGround.explored) &&
+    options.commonGround.explored.length > 0
+  ) {
+    if (chemistryLines.length > 0) chemistryLines.push("");
+    chemistryLines.push(`### E. 共同生活地图 (Shared Common Ground)`);
+    for (const item of options.commonGround.explored.slice(-12)) {
+      if (item?.dimension && item?.summary) {
+        chemistryLines.push(`- **${item.dimension}**：${item.summary}`);
       }
     }
   }
@@ -438,6 +453,7 @@ export function syncCompanionAgentState(options: {
   l1MemoryIndex?: EpochMemoryIndexItem[];
   relationshipPlaybook?: string[];
   softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
+  commonGround?: CommonGroundMap;
   agentId: string;
   protagonistName?: string;
   appDataDir?: string;
@@ -479,6 +495,7 @@ export function syncCompanionAgentState(options: {
     preservedProtocolBlocks,
     relationshipPlaybook: options.relationshipPlaybook,
     softThreads: options.softThreads,
+    commonGround: options.commonGround,
   });
   fs.writeFileSync(agentsMdPath, mdContent, "utf8");
 

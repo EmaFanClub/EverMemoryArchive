@@ -14,13 +14,15 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import type {
-  CompanionCognitiveState,
-  EpochMemoryIndexItem,
-  LiveConversationTurn,
-  LlmCallMetrics,
-  MemoryItem,
-  SceneMemoryIndexItem,
+import {
+  DEFAULT_COMMON_GROUND_DIMENSIONS,
+  type CommonGroundMap,
+  type CompanionCognitiveState,
+  type EpochMemoryIndexItem,
+  type LiveConversationTurn,
+  type LlmCallMetrics,
+  type MemoryItem,
+  type SceneMemoryIndexItem,
 } from "../cognition/types.js";
 import {
   type LlmCallOptions,
@@ -1101,10 +1103,10 @@ export class EmaMicroDreamEngine {
           `[EMA 后台微做梦 D_0 — 仅整理记忆索引，严禁调用任何工具或发送消息]`,
           `你刚刚处理完一组新消息（回合 ${firstTurn.turnIndex}..${lastTurn.turnIndex}，频道：${primaryChannel}，冷归档指针：${archiveRef}）。`,
           `请以「${this.config.targetCharacter}」的第一人称视角，把刚刚这组新互动浓缩成一条极简、高信息密度的 Memory Index 项，要求保留所有关键事实、人物/频道上下文、时间约定、更正与情绪变化，绝不编造；提到关系主角时保持与人设一致的称呼（优先用「${state.protagonistName || "主人"}」，不要生硬改叫「对方」）。`,
-          `同时仅基于下方【本组新增轨迹摘要】判断是否有值得后续跟进的「未闭合事件（openLoops）」（没有则填空数组，绝不要混入其他频道的历史）。`,
-          `注意 dueInMinutes 必须贴合语境：若刚答应「这就去/马上找/给你淘点歌/一会儿发你」等即时行动，dueInMinutes 填 3~10（几分钟内兑现，绝不要填 180）；若是明确约定稍后/明天的事，按实际分钟数填写。`,
-          `另外可选提取两项轻社交沉淀（没有就留空，绝不硬凑）：`,
+          `同时仅基于下方【本组新增轨迹摘要】判断是否有值得后续跟进的「未闭合事件（openLoops）」（没有则填空数组，绝不要混入其他频道的历史）：既包含显式承诺（如「这就去淘歌」，dueInMinutes 填 3~10），也包含低门槛状态关怀（如 ${state.protagonistName || "主人"} 发了「[睡觉觉]/好困/好累/去忙一会儿」，可记 1 条 60~150 分钟后的温柔回访点，方便之后轻声问候）。`,
+          `另外可选提取三项轻社交沉淀（没有就留空，绝不硬凑）：`,
           `- softThreads：随口提过的偏好、正在忙的事、有趣小梗（供之后自然回响，不是硬承诺）；`,
+          `- commonGroundUpdates：从对话中新了解到的 ${state.protagonistName || "主人"} 生活维度（维度参考：作息与日常节奏/喜欢的音乐与曲风/日常饮食与小确幸/放松解压方式/最近在忙的事/爱看的作品与梗）；`,
           `- chemistryLesson：仅在出现明确的喜好边界或纠偏时，用 1 句 30 字以内、符合角色温软口吻的第一人称相处心得记下（严禁把乐评术语或社交技巧模板写成心得），没有则填 ""。`,
           ``,
           `【本组新增轨迹摘要】`,
@@ -1112,7 +1114,7 @@ export class EmaMicroDreamEngine {
           existingLoopsHint,
           ``,
           `请严格输出纯 JSON（不要多余文本）：`,
-          `{"title":"12字以内短标题","summary":"120字以内高密度摘要","innerOSArc":"60字以内内心情绪变化","keyFacts":["关键事实/约定/偏好1"],"openLoops":[{"title":"10字以内钩子","summary":"一句具体背景","dueInMinutes":5}],"resolvedLoopIds":[],"softThreads":[{"topic":"短主题","context":"一句背景"}],"chemistryLesson":""}`,
+          `{"title":"12字以内短标题","summary":"120字以内高密度摘要","innerOSArc":"60字以内内心情绪变化","keyFacts":["关键事实/约定/偏好1"],"openLoops":[{"title":"10字以内钩子","summary":"一句具体背景","dueInMinutes":5}],"resolvedLoopIds":[],"softThreads":[{"topic":"短主题","context":"一句背景"}],"commonGroundUpdates":[{"dimension":"维度名","summary":"一句具体了解"}],"chemistryLesson":""}`,
         ].join("\n")
       : [
           `[EMA 后台微做梦 D_0 — 仅整理记忆索引，严禁调用任何工具或发送消息]`,
@@ -1148,6 +1150,7 @@ export class EmaMicroDreamEngine {
     let extractedOpenLoops: ExtractedOpenLoopDraft[] = [];
     let resolvedLoopIds: string[] = [];
     let extractedSoftThreads: Array<{ topic: string; context: string; updatedAt: string }> = [];
+    let extractedCommonGround: Array<{ dimension: string; summary: string; updatedAt: string }> = [];
     let chemistryLesson = "";
 
     try {
@@ -1159,6 +1162,7 @@ export class EmaMicroDreamEngine {
         openLoops?: unknown;
         resolvedLoopIds?: unknown;
         softThreads?: unknown;
+        commonGroundUpdates?: unknown;
         chemistryLesson?: unknown;
       }>(forkRes.text);
       title = typeof parsed?.title === "string" ? parsed.title.trim().slice(0, 40) : "";
@@ -1213,6 +1217,25 @@ export class EmaMicroDreamEngine {
           .map((item: any) => ({
             topic: String(item.topic).trim().slice(0, 32),
             context: String(item.context).trim().slice(0, 120),
+            updatedAt: nowIso,
+          }))
+          .slice(0, 3);
+      }
+      if (Array.isArray(parsed?.commonGroundUpdates)) {
+        const nowIso = new Date().toISOString();
+        extractedCommonGround = parsed.commonGroundUpdates
+          .filter(
+            (item: any) =>
+              item &&
+              typeof item === "object" &&
+              typeof item.dimension === "string" &&
+              item.dimension.trim() &&
+              typeof item.summary === "string" &&
+              item.summary.trim(),
+          )
+          .map((item: any) => ({
+            dimension: String(item.dimension).trim().slice(0, 24),
+            summary: String(item.summary).trim().slice(0, 120),
             updatedAt: nowIso,
           }))
           .slice(0, 3);
@@ -1312,6 +1335,32 @@ export class EmaMicroDreamEngine {
           }
           if (nextSoftThreads.length > 6) nextSoftThreads = nextSoftThreads.slice(-6);
         }
+        let nextCommonGround: CommonGroundMap | undefined = latest.commonGround
+          ? {
+              explored: [...(latest.commonGround.explored || [])],
+              openDimensions: [...(latest.commonGround.openDimensions || [])],
+            }
+          : undefined;
+        if (extractedCommonGround.length > 0) {
+          if (!nextCommonGround) {
+            nextCommonGround = {
+              explored: [],
+              openDimensions: [...DEFAULT_COMMON_GROUND_DIMENSIONS],
+            };
+          }
+          for (const cg of extractedCommonGround) {
+            nextCommonGround.explored = nextCommonGround.explored.filter(
+              (x) => x.dimension !== cg.dimension,
+            );
+            nextCommonGround.explored.push(cg);
+            nextCommonGround.openDimensions = nextCommonGround.openDimensions.filter(
+              (d) => d !== cg.dimension,
+            );
+          }
+          if (nextCommonGround.explored.length > 12) {
+            nextCommonGround.explored = nextCommonGround.explored.slice(-12);
+          }
+        }
         return {
           nextState: {
             ...latest,
@@ -1319,6 +1368,7 @@ export class EmaMicroDreamEngine {
             sessionTurnCursors: nextCursors,
             ...(nextPlaybook.length > 0 ? { relationshipPlaybook: nextPlaybook } : {}),
             ...(nextSoftThreads.length > 0 ? { softThreads: nextSoftThreads } : {}),
+            ...(nextCommonGround ? { commonGround: nextCommonGround } : {}),
           },
           result: undefined,
         };
@@ -1329,6 +1379,7 @@ export class EmaMicroDreamEngine {
     state.sessionTurnCursors = committedState.sessionTurnCursors;
     state.relationshipPlaybook = committedState.relationshipPlaybook;
     state.softThreads = committedState.softThreads;
+    state.commonGround = committedState.commonGround;
     state.updatedAt = committedState.updatedAt;
 
     let indexBytesAfter = measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex);
@@ -1715,6 +1766,7 @@ export class EmaMicroDreamEngine {
       l1MemoryIndex: state.l1MemoryIndex,
       relationshipPlaybook: state.relationshipPlaybook,
       softThreads: state.softThreads,
+      commonGround: state.commonGround,
       agentId: this.config.companionAgentId,
       protagonistName: state.protagonistName,
       appDataDir: this.config.appDataDir,
