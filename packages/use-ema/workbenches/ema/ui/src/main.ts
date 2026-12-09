@@ -33,11 +33,11 @@ import {
 import { renderWorldCatalog } from "./worlds.js";
 import { initAvatarCropper } from "./cropper.js";
 import {
+  flushBudgetAutoSave,
   loadBudgetSummary,
   loadLifeRhythmSummary,
-  markBudgetDirty,
   onDailyRmbCapInput,
-  saveBudgetPolicy,
+  scheduleBudgetAutoSave,
   setBudgetLedgerFilter,
   toggleBudgetLedgerExpanded,
 } from "./budget.js";
@@ -322,13 +322,19 @@ document.addEventListener("DOMContentLoaded", () => {
     void loadBudgetSummary();
   });
 
-  inputById("input-ess-daily-rmb")?.addEventListener("input", () => {
-    onDailyRmbCapInput("essential");
-  });
-
-  inputById("input-leis-daily-rmb")?.addEventListener("input", () => {
-    onDailyRmbCapInput("leisure");
-  });
+  const wireInlineCap = (id: string, kind: "essential" | "leisure"): void => {
+    const el = inputById(id);
+    if (!el) return;
+    el.addEventListener("input", () => onDailyRmbCapInput(kind));
+    el.addEventListener("blur", () => flushBudgetAutoSave());
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        el.blur();
+      }
+    });
+  };
+  wireInlineCap("input-ess-daily-rmb", "essential");
+  wireInlineCap("input-leis-daily-rmb", "leisure");
 
   document.querySelectorAll("#budget-mode-selector .budget-mode-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -340,7 +346,7 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         const modeSummary = document.getElementById("budget-mode-summary");
         if (modeSummary) modeSummary.textContent = btn.textContent || mode;
-        markBudgetDirty(true);
+        scheduleBudgetAutoSave(250);
       }
     });
   });
@@ -349,7 +355,7 @@ document.addEventListener("DOMContentLoaded", () => {
     .querySelectorAll("#budget-advanced-details input, #budget-advanced-details select")
     .forEach((el) => {
       el.addEventListener("change", () => {
-        markBudgetDirty(true);
+        scheduleBudgetAutoSave(400);
       });
     });
 
@@ -364,10 +370,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("btn-budget-ledger-more")?.addEventListener("click", () => {
     toggleBudgetLedgerExpanded();
-  });
-
-  document.getElementById("btn-save-budget")?.addEventListener("click", () => {
-    void saveBudgetPolicy();
   });
 
   // Initial load (0 personas automatically opens Step 1 onboarding with built-in card catalog)

@@ -108,6 +108,8 @@ type LedgerFilter = "all" | "leisure" | "essential";
 
 let activeLedgerFilter: LedgerFilter = "all";
 let ledgerExpanded = false;
+let autoSaveTimer: number | null = null;
+let savedClearTimer: number | null = null;
 
 function fmtRmbClean(usd: unknown): string {
   const rmb = Number(usd || 0) * USD_TO_RMB;
@@ -121,19 +123,101 @@ function rmbToUsd(rmb: number): number {
   return Math.max(0, Math.round((rmb / USD_TO_RMB) * 1000) / 1000);
 }
 
+function setSaveStatus(text: string, saved = false): void {
+  const el = document.getElementById("budget-save-status");
+  if (!el) return;
+  if (savedClearTimer !== null) {
+    window.clearTimeout(savedClearTimer);
+    savedClearTimer = null;
+  }
+  el.textContent = text;
+  el.classList.toggle("saved", saved);
+  if (saved && text) {
+    savedClearTimer = window.setTimeout(() => {
+      el.textContent = "";
+      el.classList.remove("saved");
+      savedClearTimer = null;
+    }, 1800);
+  }
+}
+
+function updateLiveBarPreview(kind: "essential" | "leisure", capRmb: number): void {
+  const summary = state.budget?.summary;
+  if (!summary) return;
+  const spentUsd = kind === "essential" ? summary.essential.todayUsd : summary.leisure.todayUsd;
+  const spentRmb = spentUsd * USD_TO_RMB;
+  const pct = capRmb > 0 ? Math.round((spentRmb / capRmb) * 100) : 0;
+
+  if (kind === "essential") {
+    const pctEl = document.getElementById("budget-ess-pct");
+    const fill = document.getElementById("budget-ess-today-fill");
+    const badge = document.getElementById("budget-ess-badge");
+    const warn = capRmb > 0 && spentRmb >= capRmb;
+    if (pctEl) {
+      pctEl.textContent = `${pct}%`;
+      pctEl.className = `budget-bar-pct${warn ? " warn" : ""}`;
+    }
+    if (fill) {
+      fill.style.width = `${Math.min(100, pct)}%`;
+      fill.className = `budget-labeled-fill ${warn ? "warn" : "essential"}`;
+    }
+    if (badge) {
+      badge.style.display = warn ? "inline" : "none";
+    }
+  } else {
+    const pctEl = document.getElementById("budget-leis-pct");
+    const fill = document.getElementById("budget-leis-today-fill");
+    const badge = document.getElementById("budget-leis-badge");
+    const capped = capRmb > 0 && spentRmb >= capRmb;
+    const tone = capped ? "capped" : pct >= 75 ? "warn" : "leisure";
+    if (pctEl) {
+      pctEl.textContent = `${pct}%`;
+      pctEl.className = `budget-bar-pct${tone === "capped" ? " capped" : tone === "warn" ? " warn" : ""}`;
+    }
+    if (fill) {
+      fill.style.width = `${Math.min(100, pct)}%`;
+      fill.className = `budget-labeled-fill ${tone}`;
+    }
+    if (badge && state.budgetMode !== "text_only") {
+      badge.style.display = capped ? "inline" : "none";
+      badge.textContent = "超额";
+      badge.className = "budget-inline-status capped";
+    }
+  }
+}
+
+export function scheduleBudgetAutoSave(delayMs = 600): void {
+  if (autoSaveTimer !== null) {
+    window.clearTimeout(autoSaveTimer);
+  }
+  setSaveStatus("保存中…");
+  autoSaveTimer = window.setTimeout(() => {
+    autoSaveTimer = null;
+    void saveBudgetPolicy({ silent: true });
+  }, delayMs);
+}
+
+export function flushBudgetAutoSave(): void {
+  if (autoSaveTimer !== null) {
+    window.clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+    void saveBudgetPolicy({ silent: true });
+  }
+}
+
 export function onDailyRmbCapInput(kind: "essential" | "leisure"): void {
-  const rmb = Math.max(
-    0,
-    Number(
-      inputById(kind === "essential" ? "input-ess-daily-rmb" : "input-leis-daily-rmb")?.value || 0,
-    ),
-  );
+  const input = inputById(kind === "essential" ? "input-ess-daily-rmb" : "input-leis-daily-rmb");
+  if (!input || input.value.trim() === "") return;
+  const rmb = Number(input.value);
+  if (!Number.isFinite(rmb) || rmb < 0) return;
+
   const usd = rmbToUsd(rmb);
   const monthlyInput = inputById(kind === "essential" ? "input-ess-monthly" : "input-leis-monthly");
   if (monthlyInput) {
     monthlyInput.value = String(Math.round(usd * 20 * 100) / 100);
   }
-  markBudgetDirty(true);
+  updateLiveBarPreview(kind, rmb);
+  scheduleBudgetAutoSave(600);
 }
 
 export function setBudgetLedgerFilter(filter: LedgerFilter): void {
@@ -151,14 +235,8 @@ export function toggleBudgetLedgerExpanded(): void {
 }
 
 export function markBudgetDirty(dirty: boolean): void {
-  const hint = document.getElementById("budget-dirty-hint");
-  const btn = document.getElementById("btn-save-budget");
-  if (hint) {
-    hint.textContent = dirty ? "有未保存更改" : "";
-  }
-  if (btn) {
-    btn.classList.toggle("is-dirty", dirty);
-    btn.textContent = dirty ? "保存更改" : "保存";
+  if (dirty) {
+    scheduleBudgetAutoSave(400);
   }
 }
 
@@ -387,14 +465,14 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
   }
 
   // Row 1: Essential
-  const essToday = document.getElementById("budget-ess-today");
+  const essSpent = document.getElementById("budget-ess-spent");
   const essPctEl = document.getElementById("budget-ess-pct");
   const essFill = document.getElementById("budget-ess-today-fill");
   const essBadge = document.getElementById("budget-ess-badge");
   const essTone = ess.dailyWarnTriggered ? "warn" : "essential";
   const essPct = ess.dailyWarnUsd > 0 ? Math.round((ess.todayUsd / ess.dailyWarnUsd) * 100) : 0;
-  if (essToday) {
-    essToday.innerHTML = `${escapeHtml(fmtRmbClean(ess.todayUsd))} <span class="budget-bar-cap">/ ${escapeHtml(fmtRmbClean(ess.dailyWarnUsd))}</span>`;
+  if (essSpent) {
+    essSpent.textContent = fmtRmbClean(ess.todayUsd);
   }
   if (essPctEl) {
     essPctEl.textContent = `${essPct}%`;
@@ -412,13 +490,13 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
   }
 
   // Row 2: Leisure
-  const leisToday = document.getElementById("budget-leis-today");
+  const leisSpent = document.getElementById("budget-leis-spent");
   const leisPctEl = document.getElementById("budget-leis-pct");
   const leisFill = document.getElementById("budget-leis-today-fill");
   const leisBadge = document.getElementById("budget-leis-badge");
   const leisPct = leis.dailyCapUsd > 0 ? Math.round((leis.todayUsd / leis.dailyCapUsd) * 100) : 0;
-  if (leisToday) {
-    leisToday.innerHTML = `${escapeHtml(fmtRmbClean(leis.todayUsd))} <span class="budget-bar-cap">/ ${escapeHtml(fmtRmbClean(leis.dailyCapUsd))}</span>`;
+  if (leisSpent) {
+    leisSpent.textContent = fmtRmbClean(leis.todayUsd);
   }
   const leisTone =
     leis.dailyCapped || leis.monthlyCapped
@@ -450,7 +528,7 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
 
   renderMergedBreakdown(summary);
 
-  // Right Pane: Separate RMB inputs for Essential & Leisure
+  // Sync inline cap inputs & advanced settings (without clobbering active typing focus)
   const modeSummary = document.getElementById("budget-mode-summary");
   if (modeSummary) {
     modeSummary.textContent = MODE_LABELS[policy.mode] || policy.mode;
@@ -460,18 +538,20 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
     b.classList.toggle("active", b.getAttribute("data-budget-mode") === policy.mode);
   });
 
-  const setVal = (id: string, v: unknown): void => {
+  const setValIfNotFocused = (id: string, v: unknown): void => {
     const el = inputById(id);
-    if (el) el.value = String(v);
+    if (el && document.activeElement !== el) {
+      el.value = String(v);
+    }
   };
-  setVal("input-ess-daily-rmb", (policy.essentialDailyWarnUsd * USD_TO_RMB).toFixed(2));
-  setVal("input-leis-daily-rmb", (policy.leisureDailyCapUsd * USD_TO_RMB).toFixed(2));
-  setVal("input-ess-monthly", policy.essentialMonthlyWarnUsd);
-  setVal("input-leis-monthly", policy.leisureMonthlyCapUsd);
-  setVal("input-max-watch-day", policy.maxWatchFramesPerDay);
-  setVal("input-max-listen-day", policy.maxListenClipsPerDay);
-  setVal("input-max-listen-sec", policy.maxListenClipSeconds);
-  setVal("input-confirm-usd", policy.confirmThresholdUsd);
+  setValIfNotFocused("input-ess-daily-rmb", (policy.essentialDailyWarnUsd * USD_TO_RMB).toFixed(2));
+  setValIfNotFocused("input-leis-daily-rmb", (policy.leisureDailyCapUsd * USD_TO_RMB).toFixed(2));
+  setValIfNotFocused("input-ess-monthly", policy.essentialMonthlyWarnUsd);
+  setValIfNotFocused("input-leis-monthly", policy.leisureMonthlyCapUsd);
+  setValIfNotFocused("input-max-watch-day", policy.maxWatchFramesPerDay);
+  setValIfNotFocused("input-max-listen-day", policy.maxListenClipsPerDay);
+  setValIfNotFocused("input-max-listen-sec", policy.maxListenClipSeconds);
+  setValIfNotFocused("input-confirm-usd", policy.confirmThresholdUsd);
 
   const audioKey = `${policy.audioProvider}::${policy.audioModel}`;
   const visionKey = `${policy.visionProvider}::${policy.visionModel}`;
@@ -483,14 +563,6 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
   if (visionSel && Array.from(visionSel.options).some((o) => o.value === visionKey)) {
     visionSel.value = visionKey;
   }
-
-  const advBrief = document.getElementById("budget-advanced-brief");
-  if (advBrief) {
-    advBrief.textContent = "模式 · 月限 · 模型";
-    advBrief.title = `${policy.audioModel} / ${policy.visionModel}`;
-  }
-
-  markBudgetDirty(false);
 
   // Pending approvals
   const approvalsCard = document.getElementById("budget-approvals-card");
@@ -530,7 +602,7 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
   renderLedgerRows(Array.isArray(summary.recentEntries) ? summary.recentEntries : []);
 }
 
-export async function saveBudgetPolicy(): Promise<void> {
+export async function saveBudgetPolicy(opts: { silent?: boolean } = {}): Promise<void> {
   const num = (id: string, fallback: number): number => {
     const v = Number(inputById(id)?.value);
     return Number.isFinite(v) ? v : fallback;
@@ -574,8 +646,12 @@ export async function saveBudgetPolicy(): Promise<void> {
     state.budget = data;
     updateTopbarBudgetPill(data.summary);
     renderBudgetView(data);
-    showToast(data.message || "预算策略已保存");
+    setSaveStatus("已保存", true);
+    if (!opts.silent) {
+      showToast(data.message || "预算策略已保存");
+    }
   } catch (err) {
+    setSaveStatus("保存失败");
     showError(`保存预算策略失败: ${toErrorMessage(err)}`);
   }
 }
