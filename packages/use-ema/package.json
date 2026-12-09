@@ -1,6 +1,6 @@
 {
   "name": "@penguinharness/use-ema",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Penguin plugin & Multi-Companion Studio for EverMemoryArchive (EMA), with automatic post-install onboarding.",
   "keywords": [
     "penguin-plugin",
