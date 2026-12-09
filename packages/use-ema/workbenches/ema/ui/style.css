@@ -2434,8 +2434,8 @@ body {
 .budget-seg-track {
   display: flex;
   width: 100%;
-  height: 8px;
-  border-radius: 4px;
+  height: 4px;
+  border-radius: 2px;
   background: var(--surface-elevated);
   overflow: hidden;
   gap: 2px;
@@ -2485,29 +2485,28 @@ body {
   color: var(--fg-muted);
 }
 
-/* Minimal Inline Editable Cap */
+/* Clear Inline Editable Cap */
 .budget-inline-cap {
   display: inline-flex;
   align-items: center;
-  gap: 1px;
-  height: 22px;
-  padding: 0 5px;
-  border-radius: 4px;
-  background: transparent;
-  border: 1px solid transparent;
-  border-bottom-color: var(--border);
+  gap: 2px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: var(--bg);
+  border: 1px solid #3f3f46;
   cursor: text;
   transition: border-color 0.14s ease, background 0.14s ease;
 }
 
 .budget-inline-cap:hover {
+  border-color: #71717a;
   background: var(--surface-elevated);
-  border-color: var(--border);
 }
 
 .budget-inline-cap:focus-within {
   background: var(--bg);
-  border-color: var(--fg-muted);
+  border-color: var(--fg);
 }
 
 .budget-inline-yen {
@@ -2520,7 +2519,7 @@ body {
   width: 46px;
   border: none;
   background: transparent;
-  color: var(--fg-secondary);
+  color: var(--fg);
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
   font-size: 12.5px;
@@ -2529,10 +2528,6 @@ body {
   outline: none;
   padding: 0;
   -moz-appearance: textfield;
-}
-
-.budget-inline-cap:focus-within .budget-inline-input {
-  color: var(--fg);
 }
 
 .budget-inline-input::-webkit-outer-spin-button,
