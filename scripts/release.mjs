@@ -431,11 +431,11 @@ async function main() {
       console.log(`  Bumped ${path.relative(REPO_ROOT, manifestPath)} -> ${version}`);
     }
 
-    // 2. Full build, typecheck, test, and pack sanity check
-    console.log("\n==> Running build, typecheck, and test...");
+    // 2. Full build, typecheck, test (under TZ=UTC to match GitHub Actions), and pack sanity check
+    console.log("\n==> Running build, typecheck, and test (TZ=UTC)...");
     run("pnpm", ["build"]);
     run("pnpm", ["typecheck"]);
-    run("pnpm", ["test"]);
+    run("pnpm", ["test"], { env: { TZ: "UTC" } });
 
     const packCheck = capture("npm", ["pack", "--dry-run"], {
       cwd: path.join(REPO_ROOT, "packages/use-ema"),

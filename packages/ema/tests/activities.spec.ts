@@ -531,6 +531,7 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
       pinnedRoute,
       pinnedLabel: "示例交流群",
       allowRouteDrift: false,
+      policy: { timeZone: "Asia/Shanghai" },
       now: () => nowMs,
       deliverIntent: async (intent) => {
         deliveredTargets.push(intent.channelId);
@@ -562,11 +563,12 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
   });
 
   it("schedules organic circadian wakeups (sleeps through quiet hours, honors Open Loop due times, never metronomic)", () => {
+    const shanghaiPolicy = { ...DEFAULT_QUIET_POLICY, timeZone: "Asia/Shanghai" };
     // 1. Quiet hours (02:00 Asia/Shanghai) -> sleeps until 07:30 + morning jitter (0..60m, i.e. 08:00 ± 30m)
     const nightMs = Date.parse("2026-12-07T02:00:00+08:00");
     const morningPlan = computeNextOrganicWakeDelayMs({
       nowMs: nightMs,
-      policy: DEFAULT_QUIET_POLICY,
+      policy: shanghaiPolicy,
       minWakeMinutes: 60,
       maxWakeMinutes: 210,
       random: () => 0.5, // +30m after 07:30 -> 08:00 (6h = 360m)
@@ -579,14 +581,14 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     const eveningMs = Date.parse("2026-12-07T20:00:00+08:00");
     const aftPlan = computeNextOrganicWakeDelayMs({
       nowMs: afternoonMs,
-      policy: DEFAULT_QUIET_POLICY,
+      policy: shanghaiPolicy,
       minWakeMinutes: 60,
       maxWakeMinutes: 210,
       random: () => 0.5,
     });
     const evePlan = computeNextOrganicWakeDelayMs({
       nowMs: eveningMs,
-      policy: DEFAULT_QUIET_POLICY,
+      policy: shanghaiPolicy,
       minWakeMinutes: 60,
       maxWakeMinutes: 210,
       random: () => 0.5,
@@ -598,7 +600,7 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     // 3. Upcoming Open Loop due in 40m wakes around dueAtMs + 0..2m slack instead of waiting 2.5h
     const loopPlan = computeNextOrganicWakeDelayMs({
       nowMs: afternoonMs,
-      policy: DEFAULT_QUIET_POLICY,
+      policy: shanghaiPolicy,
       minWakeMinutes: 60,
       maxWakeMinutes: 210,
       earliestOpenLoopDueAtMs: afternoonMs + 40 * 60_000,
@@ -610,7 +612,7 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     // 4. Self-paced model suggestion applies ±20% human jitter
     const selfPlan = computeNextOrganicWakeDelayMs({
       nowMs: afternoonMs,
-      policy: DEFAULT_QUIET_POLICY,
+      policy: shanghaiPolicy,
       minWakeMinutes: 60,
       maxWakeMinutes: 210,
       suggestedDelayMinutes: 150,
