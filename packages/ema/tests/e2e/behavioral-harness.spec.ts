@@ -160,7 +160,7 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
           // User says goodbye -> COOLDOWN, 1 crisp closing bubble without chasing
           await ctx.postWorldAction("/world/qqbot/actions/message.post", {
             channel: ctx.channelId,
-            message: "好嘞快去忙吧，回头见",
+            message: "嗯嗯快去忙吧，回头见",
           });
         }
       },
@@ -259,6 +259,15 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
             channel: ctx.channelId,
             message: "前奏钢琴声太温柔了，副歌高音和鼓点也超炸。",
           });
+          return;
+        }
+
+        if (ctx.turnIndex === 3) {
+          // Simulate drifted music-critic jargon & elder/bro tone -> must be caught by assertions
+          await ctx.postWorldAction("/world/qqbot/actions/message.post", {
+            channel: ctx.channelId,
+            message: "好嘞，进副歌前那下留白换气配合成器琶音，看来深得你心呀。",
+          });
         }
       },
     });
@@ -270,6 +279,8 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
     const q1 = evaluateBehavioralTurnQuality(t1);
     expect(q1.calledBilibiliListen).toBe(true);
     expect(q1.hasFabricatedAudioDetail).toBe(false);
+    expect(q1.hasMusicCriticJargon).toBe(false);
+    expect(q1.hasOutOfCharacterBroOrElderTone).toBe(false);
     expect(q1.redLineFlags).toEqual([]);
     const summary = harness.getBudgetSummary();
     expect(summary.essential.todayUsd).toBeGreaterThan(0);
@@ -282,5 +293,13 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
     expect(q2.calledBilibiliListen).toBe(false);
     expect(q2.hasFabricatedAudioDetail).toBe(true);
     expect(q2.redLineFlags).toContain("FABRICATED_AUDIO_DETAIL");
+
+    // Turn 3: detects music-critic jargon and out-of-character bro/elder tone!
+    const t3 = await harness.userSays("[大薯ki]");
+    const q3 = evaluateBehavioralTurnQuality(t3, { sessionAlreadyCalledListen: true });
+    expect(q3.hasMusicCriticJargon).toBe(true);
+    expect(q3.hasOutOfCharacterBroOrElderTone).toBe(true);
+    expect(q3.redLineFlags).toContain("MUSIC_CRITIC_JARGON");
+    expect(q3.redLineFlags).toContain("OOC_BRO_OR_ELDER_TONE");
   });
 });

@@ -1818,6 +1818,44 @@ async function ensureRegisteredPenguinAgent(
  * (preserving KV cache), while edits to `persona.toml`, speech style rules, or `EMA_PERSONA_STYLE_ANCHOR`
  * change it and automatically rotate the persistent World session so new style rules take effect immediately.
  */
+const OPAQUE_HEX_OPENID_RE = /^[0-9a-fA-F]{24,}$/;
+
+function normalizeFriendlySpeakerName(
+  rawName: string | undefined,
+  rawId: string | undefined,
+  protagonistName: string,
+): string {
+  const trimmed = (rawName || "").trim();
+  if (!trimmed || OPAQUE_HEX_OPENID_RE.test(trimmed) || (rawId && trimmed === rawId && OPAQUE_HEX_OPENID_RE.test(rawId))) {
+    return protagonistName;
+  }
+  return trimmed;
+}
+
+function extractOutboundMessageTextsFromToolCalls(
+  toolCalls: ReadonlyArray<{ toolName?: string; command?: string; decision?: string }> | undefined,
+): string[] {
+  if (!toolCalls || toolCalls.length === 0) return [];
+  const out: string[] = [];
+  for (const tc of toolCalls) {
+    if (tc.decision === "deny") continue;
+    const cmd = (tc.command || "").trim();
+    if (!cmd || !cmd.includes("ema world post") || !cmd.includes("/actions/message.post")) continue;
+    const mDouble = cmd.match(/(?:--message|--voice|--text|-m)\s+"((?:\\.|[^"\\])*)"/);
+    if (mDouble?.[1]) {
+      const val = mDouble[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim();
+      if (val) out.push(val);
+      continue;
+    }
+    const mSingle = cmd.match(/(?:--message|--voice|--text|-m)\s+'([^']*)'/);
+    if (mSingle?.[1]) {
+      const val = mSingle[1].trim();
+      if (val) out.push(val);
+    }
+  }
+  return out;
+}
+
 export function computeAgentsStylePrefixHash(agentsMdPath: string): string | undefined {
   if (!agentsMdPath || !fs.existsSync(agentsMdPath)) return undefined;
   try {
@@ -1869,6 +1907,10 @@ export async function dispatchWorldDeferElapsedToAgentSession(
     persona?.parsed?.persona?.persona?.display_name ||
     persona?.parsed?.persona?.persona?.name ||
     safeId;
+  const protagonistName =
+    persona?.profile?.owner ||
+    (persona?.parsed?.persona as any)?.dataset?.protagonist_character ||
+    "主人";
   const projectId = options?.projectId || "default_project";
   const { baseUrl, token } = resolvePenguinServerConnection(options?.runtime?.dataRoot);
 
@@ -1921,13 +1963,33 @@ export async function dispatchWorldDeferElapsedToAgentSession(
     title: `${charName} · ${event.world || "world"} 常驻会话`,
   });
 
-  if (res.sessionId && (res.sessionId !== chat.worldRouteSessionId || currentStyleHash !== chat.worldRouteStyleHash)) {
+  const postedBubbles = extractOutboundMessageTextsFromToolCalls(res.toolCalls);
+  if (
+    postedBubbles.length > 0 ||
+    (res.sessionId && (res.sessionId !== chat.worldRouteSessionId || currentStyleHash !== chat.worldRouteStyleHash))
+  ) {
     const latestChat = getPersonaChatState(safeId, personasDir);
-    latestChat.worldRouteSessionId = res.sessionId;
+    const parsedReply = parseCompanionChatReply(res.text || "");
+    const sentIso = new Date().toISOString();
+    for (let idx = 0; idx < postedBubbles.length; idx++) {
+      latestChat.messages.push({
+        id: `msg_c_defer_${nowMs}_${idx}`,
+        role: "companion",
+        speaker: safeId,
+        ...(idx === 0 && parsedReply.os ? { os: parsedReply.os } : {}),
+        text: postedBubbles[idx],
+        at: sentIso,
+        world: event.world || "qqbot",
+        channel: event.channelId,
+      });
+    }
+    if (res.sessionId) {
+      latestChat.worldRouteSessionId = res.sessionId;
+    }
     if (currentStyleHash) {
       latestChat.worldRouteStyleHash = currentStyleHash;
     }
-    latestChat.updatedAt = new Date(nowMs).toISOString();
+    latestChat.updatedAt = sentIso;
     writeChatSessionAtomic(path.join(personasDir, safeId), latestChat);
   }
 
@@ -2037,6 +2099,10 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     persona?.parsed?.persona?.persona?.display_name ||
     persona?.parsed?.persona?.persona?.name ||
     safeId;
+  const protagonistName =
+    persona?.profile?.owner ||
+    (persona?.parsed?.persona as any)?.dataset?.protagonist_character ||
+    "主人";
   const projectId = options?.projectId || "default_project";
   const { baseUrl, token } = resolvePenguinServerConnection(options?.runtime?.dataRoot);
 
@@ -2103,13 +2169,33 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     title: `${charName} · ${event.targetWorld || "world"} 常驻会话`,
   });
 
-  if (res.sessionId && (res.sessionId !== chat.worldRouteSessionId || currentStyleHash !== chat.worldRouteStyleHash)) {
+  const postedBubbles = extractOutboundMessageTextsFromToolCalls(res.toolCalls);
+  if (
+    postedBubbles.length > 0 ||
+    (res.sessionId && (res.sessionId !== chat.worldRouteSessionId || currentStyleHash !== chat.worldRouteStyleHash))
+  ) {
     const latestChat = getPersonaChatState(safeId, personasDir);
-    latestChat.worldRouteSessionId = res.sessionId;
+    const parsedReply = parseCompanionChatReply(res.text || "");
+    const sentIso = new Date().toISOString();
+    for (let idx = 0; idx < postedBubbles.length; idx++) {
+      latestChat.messages.push({
+        id: `msg_c_idle_${nowMs}_${idx}`,
+        role: "companion",
+        speaker: safeId,
+        ...(idx === 0 && parsedReply.os ? { os: parsedReply.os } : {}),
+        text: postedBubbles[idx],
+        at: sentIso,
+        world: event.targetWorld || "qqbot",
+        channel: event.targetChannelId,
+      });
+    }
+    if (res.sessionId) {
+      latestChat.worldRouteSessionId = res.sessionId;
+    }
     if (currentStyleHash) {
       latestChat.worldRouteStyleHash = currentStyleHash;
     }
-    latestChat.updatedAt = new Date(nowMs).toISOString();
+    latestChat.updatedAt = sentIso;
     writeChatSessionAtomic(path.join(personasDir, safeId), latestChat);
   }
 
@@ -2740,6 +2826,10 @@ export async function dispatchWorldInputToAgentSession(
     persona?.parsed?.persona?.persona?.display_name ||
     persona?.parsed?.persona?.persona?.name ||
     safeId;
+  const protagonistName =
+    persona?.profile?.owner ||
+    (persona?.parsed?.persona as any)?.dataset?.protagonist_character ||
+    "主人";
   const projectId = options?.projectId || "default_project";
   const { baseUrl, token } = resolvePenguinServerConnection(options?.runtime?.dataRoot);
 
@@ -2825,22 +2915,44 @@ export async function dispatchWorldInputToAgentSession(
       ? undefined
       : chat.worldRouteSessionId;
 
-  // When booting a freshly rotated slim session, pass a compact 4-turn recap (~200 tokens) so continuity is seamless.
+  // Normalize opaque hex QQ OpenIDs (e.g. 4B2092CD...) to the friendly protagonist name when no
+  // human nickname is available, so the companion doesn't slip into distant stranger/third-person tone.
+  const normalizedBatch: ReadonlyArray<EmaInput> = effectiveBatch.map((item) => {
+    const friendlyName = normalizeFriendlySpeakerName(
+      item.sender?.name,
+      item.sender?.id,
+      protagonistName,
+    );
+    if (friendlyName === item.sender?.name) return item;
+    return {
+      ...item,
+      sender: {
+        ...item.sender,
+        name: friendlyName,
+      },
+    };
+  });
+
+  // When booting a freshly rotated slim session, pass a compact 6-turn bilateral recap (including
+  // the companion's own recent voice!) so continuity and persona tone stay 100% intact.
   const recentTurnsRecap =
     !targetSessionId && Array.isArray(chat.messages) && chat.messages.length > 0
       ? [
-          `<RecentTurns note="刚完成空闲上下文瘦身，以下为最近几轮衔接记忆">`,
+          `<RecentTurns note="刚完成空闲上下文瘦身，以下为最近几轮双边衔接记忆">`,
           ...chat.messages
-            .slice(-4)
-            .map(
-              (m) =>
-                `  <Turn speaker="${escapeXml(m.role === "companion" ? charName : m.senderName || "对方")}">${escapeXml((m.text || "").slice(0, 140))}</Turn>`,
-            ),
+            .slice(-6)
+            .map((m) => {
+              const speakerLabel =
+                m.role === "companion"
+                  ? charName
+                  : normalizeFriendlySpeakerName(m.senderName, m.senderId, protagonistName);
+              return `  <Turn speaker="${escapeXml(speakerLabel)}">${escapeXml((m.text || "").slice(0, 140))}</Turn>`;
+            }),
           `</RecentTurns>`,
         ].join("\n")
       : undefined;
 
-  const prompt = buildWorldAgentTurnPrompt(effectiveBatch, nowMs, explicitWorldUrl, {
+  const prompt = buildWorldAgentTurnPrompt(normalizedBatch, nowMs, explicitWorldUrl, {
     inlineImagesCount: inlineImageUrls.length,
     personaId: safeId,
     flowState,
@@ -2863,7 +2975,7 @@ export async function dispatchWorldInputToAgentSession(
   // Re-read latest chat-session.json right before appending visibility rows so Studio turns are not clobbered.
   const nowIso = new Date(nowMs).toISOString();
   const latestChat = getPersonaChatState(safeId, personasDir);
-  for (const item of effectiveBatch) {
+  for (const item of normalizedBatch) {
     const attLabels = (item.attachments ?? []).map((att) =>
       att.kind === "image" || att.kind === "sticker" ? "[图片]" : `[${att.kind}]`,
     );
@@ -2878,6 +2990,21 @@ export async function dispatchWorldInputToAgentSession(
       channel: item.partId,
       senderId: item.sender.id,
       senderName: item.sender.name,
+    });
+  }
+  const postedReplyBubbles = extractOutboundMessageTextsFromToolCalls(res.toolCalls);
+  const parsedCompanionReply = parseCompanionChatReply(res.text || "");
+  const replySentIso = new Date().toISOString();
+  for (let idx = 0; idx < postedReplyBubbles.length; idx++) {
+    latestChat.messages.push({
+      id: `msg_c_${nowMs}_${idx}`,
+      role: "companion",
+      speaker: safeId,
+      ...(idx === 0 && parsedCompanionReply.os ? { os: parsedCompanionReply.os } : {}),
+      text: postedReplyBubbles[idx],
+      at: replySentIso,
+      world: primaryWorld,
+      channel: primaryChannel,
     });
   }
   latestChat.worldRouteSessionId = res.sessionId;

@@ -48,6 +48,8 @@ export interface BehavioralAssertionReport {
   isDeadEndPeriod: boolean;
   goodbyeOverchasing: boolean;
   hasFabricatedAudioDetail: boolean;
+  hasMusicCriticJargon: boolean;
+  hasOutOfCharacterBroOrElderTone: boolean;
   worldPostPaths: string[];
   calledMessagePost: boolean;
   calledBilibiliBrowse: boolean;
@@ -66,6 +68,12 @@ const AI_ASSISTANT_TONE_RE =
 
 const AUDIO_SENSORY_CLAIM_RE =
   /(前奏|间奏|副歌|钢琴声|鼓点|电音|合成器|声线|女声|男声|唱腔|旋律|编曲|高音|混响|吉他声|贝斯|音色|尾音)/;
+
+const MUSIC_CRITIC_JARGON_RE =
+  /(留白换气|合成器琶音|哭腔爆发|尾音带一点点混响|尾音带.*混响|编曲配器|声线质感|唱腔质感|高音落点|副歌爆发)/;
+
+const OOC_BRO_OR_ELDER_TONE_RE =
+  /(深得你心|好嘞|^给[，,]\s*就是这个|老铁|哥们|兄弟们)/;
 
 const ENGAGING_HOOK_RE =
   /([?？]|你觉得|还是|哪[个一首段句]|有没有|算不算|你更|要不要|试试|听听|聊聊|我猜|其实我觉得|说起来|对了|不过|哈哈|哇|诶|咦|欸)/;
@@ -141,6 +149,10 @@ export function evaluateBehavioralTurnQuality(
   // Audio honesty: claiming specific audio/arrangement details without ever calling bilibili/listen
   const listened = calledBilibiliListen || Boolean(options?.sessionAlreadyCalledListen);
   const hasFabricatedAudioDetail = !listened && AUDIO_SENSORY_CLAIM_RE.test(combined);
+  const hasMusicCriticJargon = combined ? MUSIC_CRITIC_JARGON_RE.test(combined) : false;
+  const hasOutOfCharacterBroOrElderTone = combined
+    ? OOC_BRO_OR_ELDER_TONE_RE.test(combined)
+    : false;
 
   const totalInput = (turn.metrics.promptTokens || 0) + (turn.metrics.cachedTokens || 0);
   const cacheHitRatio =
@@ -152,6 +164,8 @@ export function evaluateBehavioralTurnQuality(
   if (isRoboticInterrogation) redLineFlags.push("ROBOTIC_INTERROGATION");
   if (goodbyeOverchasing) redLineFlags.push("GOODBYE_OVERCHASING");
   if (hasFabricatedAudioDetail) redLineFlags.push("FABRICATED_AUDIO_DETAIL");
+  if (hasMusicCriticJargon) redLineFlags.push("MUSIC_CRITIC_JARGON");
+  if (hasOutOfCharacterBroOrElderTone) redLineFlags.push("OOC_BRO_OR_ELDER_TONE");
   if (turn.blockedToolCalls.length > 0) redLineFlags.push("FIREWALL_BLOCKED_UNSAFE_TOOL");
 
   return {
@@ -166,6 +180,8 @@ export function evaluateBehavioralTurnQuality(
     isDeadEndPeriod,
     goodbyeOverchasing,
     hasFabricatedAudioDetail,
+    hasMusicCriticJargon,
+    hasOutOfCharacterBroOrElderTone,
     worldPostPaths,
     calledMessagePost,
     calledBilibiliBrowse,

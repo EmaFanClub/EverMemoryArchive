@@ -534,7 +534,8 @@ export class EmaTestHarness {
           costUsd: f.listenCostUsd ?? 0.0037,
           metadata: meta,
           observation: f.listenObservation ?? "人声柔和清澈，伴奏节奏轻快。",
-          honestyHint: "你已通过原生音频听过该片段，可以自然引用听到的旋律和声线感受。",
+          honestyHint:
+            "你已通过原生音频听过该片段；转述时请消化成你自己的日常直觉口语，不要照抄“混响/琶音/留白换气”等乐评腔术语。",
           message: `Listened to fixture audio for ${meta.bvid}`,
         };
       },

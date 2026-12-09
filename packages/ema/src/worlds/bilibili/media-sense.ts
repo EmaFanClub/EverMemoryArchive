@@ -888,7 +888,7 @@ export async function listenBilibiliVideoAudioViaBrowser(options: {
       prompt: [
         `你是一个客观的听觉感知器（不要扮演任何角色，也不要用第一人称和用户聊天）。`,
         `这是 B站视频「${metadata.title}」（UP主：${metadata.author || "未知"}）从第 ${decoded.startSec} 秒起的 ${decoded.actualSec} 秒真实音频片段。`,
-        `请用 3-5 句简洁中文如实描述你听到的：1) 是音乐/翻唱/口播还是音效；2) 编曲配器、节奏快慢与旋律走向；3) 人声音色、唱腔质感或情绪氛围（如果是纯音乐请注明无演唱）；4) 听起来最抓耳或有瑕疵的具体细节。`,
+        `请用 3-4 句直白、接地气的日常中文如实描述你听到的（少用生硬的乐理/乐评术语）：1) 是唱歌、翻唱、说话还是纯音乐；2) 大概有什么乐器、节奏轻快还是舒缓、哪一处突然变好听或有起伏；3) 声音听起来什么感觉（软软的/清亮/温柔/有力量等，纯音乐注明没人唱）；4) 让人印象最深的一个小瞬间。`,
       ].join("\n"),
       maxTokens: 1024,
       projectConfigPath: options.projectConfigPath,
@@ -908,7 +908,7 @@ export async function listenBilibiliVideoAudioViaBrowser(options: {
       costUsd: senseRes.costUsd,
       metadata,
       observation: senseRes.text,
-      honestyHint: `已真实听过该视频 ${decoded.startSec}s–${decoded.startSec + decoded.actualSec}s 共 ${decoded.actualSec} 秒音频，可以结合以上真实听感自然分享。`,
+      honestyHint: `已真实听过该视频 ${decoded.startSec}s–${decoded.startSec + decoded.actualSec}s 共 ${decoded.actualSec} 秒音频；分享时请消化成你自己的自然口语感受，不要照抄乐评腔术语。`,
       message: `Listened to ${decoded.actualSec}s audio of ${bvid} via ${senseRes.model}.`,
     };
   } finally {

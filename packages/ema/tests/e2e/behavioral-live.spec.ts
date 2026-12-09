@@ -87,13 +87,15 @@ describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () 
       expect(t1.outboundBubbles.length).toBeGreaterThanOrEqual(1);
       expect(q1.hasStageBracket).toBe(false);
       expect(q1.hasAiAssistantTone).toBe(false);
+      expect(q1.hasMusicCriticJargon).toBe(false);
+      expect(q1.hasOutOfCharacterBroOrElderTone).toBe(false);
       // Either she called listen and shared real details, OR honestly refrained from fabricating audio specifics
       expect(q1.hasFabricatedAudioDetail).toBe(false);
 
-      // Turn 2: 1 minute later, @-free LIVE_FLOW follow-up from the user
+      // Turn 2: 1 minute later, @-free LIVE_FLOW follow-up from the user (including affectionate sticker)
       harness.advanceMinutes(1);
       const t2 = await harness.userSays(
-        "哈哈我也是，每次钢琴转电音鼓点那一下都起鸡皮疙瘩",
+        "[大薯ki] 哈哈我也超喜欢前面安安静静突然变轻快那一下",
         { mentioned: false },
       );
       const q2 = evaluateBehavioralTurnQuality(t2, {
@@ -108,6 +110,8 @@ describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () 
       expect(t2.observerFollowUp).toBe(true);
       expect(t2.outboundBubbles.length).toBeGreaterThanOrEqual(1);
       expect(q2.hasStageBracket).toBe(false);
+      expect(q2.hasMusicCriticJargon).toBe(false);
+      expect(q2.hasOutOfCharacterBroOrElderTone).toBe(false);
       expect(q2.isRoboticInterrogation).toBe(false);
 
       // Turn 3: 1 minute later, unrelated group chatter from someone else -> should stay silent!
@@ -139,6 +143,64 @@ describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () 
       expect(t4.flowStateBefore.mode).toBe("COOLDOWN");
       expect(t4.outboundBubbles.length).toBeGreaterThanOrEqual(1);
       expect(q4.goodbyeOverchasing).toBe(false);
+    },
+    300_000,
+  );
+
+  it(
+    "preserves warm authentic persona voice in a fresh slim session without music-critic jargon or bro/elder tone",
+    async () => {
+      const conn = discoverLocalPenguinConnection();
+      expect(conn).not.toBeNull();
+
+      const harness = createEmaTestHarness({
+        mode: "live",
+        personaId: "sakana-kawaii",
+        agentId: "sakana_kawaii",
+        defaultChannelId: "qqbot:group:SHADOW_FRESH_GROUP",
+        defaultUserName: "主人",
+        penguin: {
+          baseUrl: conn!.baseUrl,
+          token: conn!.token,
+          provider: "penguin-go",
+          modelId: "gemini-4-argon",
+          thinkingLevel: "low",
+          timeoutMs: 120_000,
+        },
+      });
+      activeHarnesses.push(harness);
+      await harness.start();
+
+      // Turn 1: User sends affectionate [大薯ki] sticker
+      const t1 = await harness.userSays("[大薯ki]", { mentioned: true });
+      const q1 = evaluateBehavioralTurnQuality(t1);
+      console.log("\n[Fresh Live Turn 1 — [大薯ki]]");
+      console.log("  Bubbles:", t1.outboundBubbles.map((b) => b.message));
+      console.log("  RedLines:", q1.redLineFlags, "Metrics:", t1.metrics);
+
+      expect(t1.blockedToolCalls).toHaveLength(0);
+      expect(t1.outboundBubbles.length).toBeGreaterThanOrEqual(1);
+      expect(q1.hasStageBracket).toBe(false);
+      expect(q1.hasAiAssistantTone).toBe(false);
+      expect(q1.hasOutOfCharacterBroOrElderTone).toBe(false);
+
+      // Turn 2: User asks to listen to BV1XL1AzZERs -> should digest sensory details into warm plain words
+      harness.advanceMinutes(1);
+      const t2 = await harness.userSays(
+        "鱼鱼，帮我听一下 BV1XL1AzZERs 这首翻唱好不好听呀？",
+        { mentioned: false },
+      );
+      const q2 = evaluateBehavioralTurnQuality(t2);
+      console.log("\n[Fresh Live Turn 2 — Listen & plain-language share]");
+      console.log("  Bubbles:", t2.outboundBubbles.map((b) => b.message));
+      console.log("  Tools:", q2.worldPostPaths, "RedLines:", q2.redLineFlags, "Metrics:", t2.metrics);
+
+      expect(t2.blockedToolCalls).toHaveLength(0);
+      expect(t2.outboundBubbles.length).toBeGreaterThanOrEqual(1);
+      expect(q2.calledBilibiliListen).toBe(true);
+      expect(q2.hasMusicCriticJargon).toBe(false);
+      expect(q2.hasOutOfCharacterBroOrElderTone).toBe(false);
+      expect(q2.hasStageBracket).toBe(false);
     },
     300_000,
   );
