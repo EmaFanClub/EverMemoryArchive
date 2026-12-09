@@ -33,13 +33,13 @@ import {
 import { renderWorldCatalog } from "./worlds.js";
 import { initAvatarCropper } from "./cropper.js";
 import {
-  applyBudgetPreset,
+  applySimpleDailyBudgetRmb,
   loadBudgetSummary,
   loadLifeRhythmSummary,
   markBudgetDirty,
   saveBudgetPolicy,
   setBudgetLedgerFilter,
-  syncBudgetPresetSelection,
+  syncTotalRmbFromAdvancedInputs,
   toggleBudgetLedgerExpanded,
 } from "./budget.js";
 import type { ArchiveTab, SessionFilter } from "./types.js";
@@ -323,6 +323,10 @@ document.addEventListener("DOMContentLoaded", () => {
     void loadBudgetSummary();
   });
 
+  inputById("input-daily-total-rmb")?.addEventListener("input", () => {
+    applySimpleDailyBudgetRmb();
+  });
+
   document.querySelectorAll("#budget-mode-selector .budget-mode-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const mode = btn.getAttribute("data-budget-mode");
@@ -331,15 +335,10 @@ document.addEventListener("DOMContentLoaded", () => {
         document.querySelectorAll("#budget-mode-selector .budget-mode-btn").forEach((b) => {
           b.classList.toggle("active", b.getAttribute("data-budget-mode") === mode);
         });
-        syncBudgetPresetSelection();
+        const modeSummary = document.getElementById("budget-mode-summary");
+        if (modeSummary) modeSummary.textContent = btn.textContent || mode;
         markBudgetDirty(true);
       }
-    });
-  });
-
-  document.querySelectorAll("#budget-preset-selector .budget-preset-chip").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      applyBudgetPreset(btn);
     });
   });
 
@@ -347,7 +346,7 @@ document.addEventListener("DOMContentLoaded", () => {
     .querySelectorAll("#budget-advanced-details input, #budget-advanced-details select")
     .forEach((el) => {
       el.addEventListener("change", () => {
-        syncBudgetPresetSelection();
+        syncTotalRmbFromAdvancedInputs();
         markBudgetDirty(true);
       });
     });
