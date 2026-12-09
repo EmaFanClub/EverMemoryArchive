@@ -136,13 +136,19 @@ export function resetPersonaChatState(
   return seed;
 }
 
-export function parseCompanionChatReply(rawText: string): {
+export function parseCompanionChatReply(
+  rawText: string,
+  options?: { allowSilent?: boolean },
+): {
   os: string;
   action: string;
   text: string;
 } {
   const raw = (rawText || "").trim();
   if (!raw) {
+    if (options?.allowSilent) {
+      return { os: "", action: "", text: "" };
+    }
     throw new Error("Empty companion chat reply");
   }
   const osMatch = raw.match(/<OS>([\s\S]*?)<\/OS>/i);
@@ -174,6 +180,9 @@ export function parseCompanionChatReply(rawText: string): {
   }
 
   if (!text) {
+    if (options?.allowSilent) {
+      return { os: osText, action: "", text: "" };
+    }
     throw new Error(`Invalid companion chat reply: missing spoken text in ${raw.slice(0, 120)}`);
   }
 

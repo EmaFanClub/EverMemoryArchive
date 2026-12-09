@@ -71,7 +71,8 @@ export function switchStep(step: string | null | undefined): void {
 
   if (activeView === "world") {
     loadWorldConfig();
-    loadLifeRhythmSummary();
+  } else if (activeView === "create" && state.identityMode !== "create") {
+    void loadLifeRhythmSummary();
   } else if (activeView === "budget") {
     loadBudgetSummary();
   }
@@ -322,6 +323,8 @@ export async function loadPersona(personaId: string): Promise<void> {
     renderWorkspaceBar();
     if (state.step === "world") {
       await loadWorldConfig();
+    } else if (state.step === "create" && state.identityMode !== "create") {
+      void loadLifeRhythmSummary();
     }
     await loadChatSession(personaId);
   } catch (err) {
@@ -367,6 +370,14 @@ export function setIdentityMode(mode: IdentityMode): void {
   const editBtn = document.getElementById("btn-mode-edit");
   if (editBtn) {
     editBtn.style.display = state.personas.length === 0 ? "none" : "";
+  }
+  const rhythmCard = document.getElementById("persona-rhythm-card");
+  if (rhythmCard) {
+    const showRhythm = mode === "edit" && state.personas.length > 0;
+    rhythmCard.style.display = showRhythm ? "flex" : "none";
+    if (showRhythm) {
+      void loadLifeRhythmSummary();
+    }
   }
   renderPersonaCardsSection();
 }

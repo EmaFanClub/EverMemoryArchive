@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>EMA</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=29">
+  <link rel="stylesheet" href="./style.css?v=30">
 </head>
 <body>
   <div class="ema-shell">
@@ -133,6 +133,19 @@
                 <button id="btn-identity-to-use" class="btn btn-ghost" type="button">直接对话</button>
               </div>
             </div>
+          </div>
+
+          <!-- Autonomous Life Rhythm Summary Card (belongs to Persona) -->
+          <div id="persona-rhythm-card" class="life-rhythm-card">
+            <div class="life-rhythm-head">
+              <div>
+                <span class="pane-title">自主作息与动态</span>
+                <span id="life-rhythm-meta" class="meta-label" style="margin-left: 8px;">加载中...</span>
+              </div>
+              <button id="btn-refresh-activity" class="btn btn-ghost btn-sm" type="button">刷新</button>
+            </div>
+            <div id="life-rhythm-grid" class="life-rhythm-grid"></div>
+            <div id="life-recent-ticks" class="life-recent-ticks"></div>
           </div>
         </div>
       </section>
@@ -352,13 +365,13 @@
         </div>
       </section>
 
-      <!-- STEP 4: WORLDS & AUTONOMOUS LIFE -->
+      <!-- STEP 4: WORLDS -->
       <section id="step-world" class="step-view" style="display: none;">
         <div class="narrow-container">
           <div class="section-header">
             <div>
-              <h1 class="section-title">世界与日常</h1>
-              <p class="section-desc">管理伴侣连接的外部平台、感官登录态与自主作息动态。</p>
+              <h1 class="section-title">世界</h1>
+              <p class="section-desc">管理伴侣连接的外部平台与登录态。</p>
             </div>
             <div class="world-header-actions">
               <div class="gateway-status-box">
@@ -367,19 +380,6 @@
               </div>
               <button id="btn-open-world-catalog" class="btn btn-secondary btn-sm" type="button">+ 添加世界</button>
             </div>
-          </div>
-
-          <!-- Autonomous Life Rhythm Summary Card -->
-          <div id="world-activity-card" class="life-rhythm-card">
-            <div class="life-rhythm-head">
-              <div>
-                <span class="pane-title">自主作息与动态</span>
-                <span id="life-rhythm-meta" class="meta-label" style="margin-left: 8px;">加载中...</span>
-              </div>
-              <button id="btn-refresh-activity" class="btn btn-ghost btn-sm" type="button">刷新</button>
-            </div>
-            <div id="life-rhythm-grid" class="life-rhythm-grid"></div>
-            <div id="life-recent-ticks" class="life-recent-ticks"></div>
           </div>
 
           <!-- Install World Catalog Drawer (Hidden by default) -->

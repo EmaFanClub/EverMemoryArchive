@@ -218,7 +218,7 @@ export async function dispatchWorldDeferElapsedToAgentSession(
     (res.sessionId && (res.sessionId !== chat.worldRouteSessionId || currentStyleHash !== chat.worldRouteStyleHash))
   ) {
     const latestChat = getPersonaChatState(safeId, personasDir);
-    const parsedReply = parseCompanionChatReply(res.text || "");
+    const parsedReply = parseCompanionChatReply(res.text || "", { allowSilent: true });
     const sentIso = new Date().toISOString();
     for (let idx = 0; idx < postedBubbles.length; idx++) {
       latestChat.messages.push({
@@ -350,7 +350,7 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     (res.sessionId && (res.sessionId !== chat.worldRouteSessionId || currentStyleHash !== chat.worldRouteStyleHash))
   ) {
     const latestChat = getPersonaChatState(safeId, personasDir);
-    const parsedReply = parseCompanionChatReply(res.text || "");
+    const parsedReply = parseCompanionChatReply(res.text || "", { allowSilent: true });
     const sentIso = new Date().toISOString();
     for (let idx = 0; idx < postedBubbles.length; idx++) {
       latestChat.messages.push({
@@ -376,8 +376,8 @@ export async function dispatchWorldIdleWakeupToAgentSession(
 
   const afterOut = await readLatestOutboundCount();
   const postedProactive = afterOut.replyCount > beforeOut.replyCount;
-  const parsed = parseCompanionChatReply(res.text || "");
-  const cleanSummary = (parsed.text || parsed.action || res.text || "").replace(/\s+/g, " ").trim().slice(0, 160);
+  const parsed = parseCompanionChatReply(res.text || "", { allowSilent: true });
+  const cleanSummary = (parsed.text || parsed.action || parsed.os || res.text || "").replace(/\s+/g, " ").trim().slice(0, 160);
 
   recordSessionBudgetSpend({
     personaId: safeId,

@@ -2223,12 +2223,13 @@ body {
   border-color: #34343d;
 }
 
-/* Autonomous Life Rhythm Card inside Worlds View */
+/* Autonomous Life Rhythm Card inside Persona View */
 .life-rhythm-card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 14px 16px;
+  padding: 16px 18px;
+  margin-top: 16px;
   margin-bottom: 16px;
   display: flex;
   flex-direction: column;
@@ -2244,7 +2245,7 @@ body {
 
 .life-rhythm-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -2910,6 +2911,7 @@ body {
 .ema-shell.onboarding-mode #topbar-budget-pill,
 .ema-shell.onboarding-mode #topbar-use-actions,
 .ema-shell.onboarding-mode #persona-subnav,
+.ema-shell.onboarding-mode #persona-rhythm-card,
 .ema-shell.onboarding-mode #step-create .mode-switch {
   display: none !important;
 }
