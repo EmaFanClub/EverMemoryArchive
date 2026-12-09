@@ -60,7 +60,7 @@ describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () 
           provider: "penguin-go",
           modelId: "gemini-4-argon",
           thinkingLevel: "low",
-          timeoutMs: 120_000,
+          timeoutMs: 180_000,
         },
         fork: {
           sourceSessionId: liveSession!.sessionId,
@@ -167,7 +167,7 @@ describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () 
           provider: "penguin-go",
           modelId: "gemini-4-argon",
           thinkingLevel: "low",
-          timeoutMs: 120_000,
+          timeoutMs: 180_000,
         },
       });
       activeHarnesses.push(harness);

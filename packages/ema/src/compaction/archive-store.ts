@@ -368,6 +368,10 @@ export function loadOrCreateCognitiveState(options: {
       anchorBenchmarkScenes: Array.isArray(raw.anchorBenchmarkScenes)
         ? raw.anchorBenchmarkScenes
         : undefined,
+      relationshipPlaybook: Array.isArray(raw.relationshipPlaybook)
+        ? raw.relationshipPlaybook
+        : undefined,
+      softThreads: Array.isArray(raw.softThreads) ? raw.softThreads : undefined,
       updatedAt: raw.updatedAt || new Date().toISOString(),
     };
   }

@@ -2234,6 +2234,22 @@ export async function dispatchWorldIdleWakeupToAgentSession(
  * Attaches EMA's non-blocking RFC-0006/RFC-0007 parallel prefix compactor & dreaming engine
  * to a companion's live persistent Penguin Route Session so that `short_prefix + remaining_tail < threshold`.
  */
+function loadTrainedCheckpointPersonality(personaDir: string) {
+  const checkpointPath = path.join(personaDir, "trained-checkpoint.json");
+  if (!fs.existsSync(checkpointPath)) return undefined;
+  try {
+    const raw = JSON.parse(fs.readFileSync(checkpointPath, "utf8")) as {
+      personality?: any;
+    };
+    if (raw?.personality && typeof raw.personality === "object") {
+      return raw.personality;
+    }
+  } catch {
+    // ignore malformed checkpoint
+  }
+  return undefined;
+}
+
 export function attachCompanionParallelConsolidator(options: {
   personaId: string;
   routeSessionId: string;
@@ -2258,12 +2274,20 @@ export function attachCompanionParallelConsolidator(options: {
   const projectId = options.projectId || "default_project";
   const { baseUrl, token } = resolvePenguinServerConnection(options.runtime?.dataRoot);
 
+  const trainedPersonality = loadTrainedCheckpointPersonality(personaDir);
   const state = loadOrCreateCognitiveState({
     statePath,
     agentId,
     companionName: charName,
     protagonistName,
+    ...(trainedPersonality ? { initialPersonality: trainedPersonality } : {}),
   });
+  if (
+    trainedPersonality?.goldenExemplars?.length &&
+    (!state.personality.goldenExemplars || state.personality.goldenExemplars.length === 0)
+  ) {
+    state.personality.goldenExemplars = [...trainedPersonality.goldenExemplars];
+  }
 
   const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
   const dreamer = new EmaDreamEngine(
@@ -2391,12 +2415,20 @@ export function createCompanionMicroDreamCoordinator(options: {
   const projectId = options.projectId || "default_project";
   const { baseUrl, token } = resolvePenguinServerConnection(options.runtime?.dataRoot);
 
+  const trainedPersonality = loadTrainedCheckpointPersonality(personaDir);
   const state = loadOrCreateCognitiveState({
     statePath,
     agentId,
     companionName: charName,
     protagonistName,
+    ...(trainedPersonality ? { initialPersonality: trainedPersonality } : {}),
   });
+  if (
+    trainedPersonality?.goldenExemplars?.length &&
+    (!state.personality.goldenExemplars || state.personality.goldenExemplars.length === 0)
+  ) {
+    state.personality.goldenExemplars = [...trainedPersonality.goldenExemplars];
+  }
 
   const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
   const activityStore = options.activityStore;
