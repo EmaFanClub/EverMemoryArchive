@@ -2363,12 +2363,6 @@ body {
   letter-spacing: -0.01em;
 }
 
-.budget-card-sub {
-  font-size: 12px;
-  color: var(--fg-muted);
-  margin-top: 2px;
-}
-
 .budget-badge {
   font-size: 11px;
   font-weight: 500;
@@ -2402,41 +2396,31 @@ body {
   border: 1px solid rgba(239, 68, 68, 0.35);
 }
 
+.budget-page-head {
+  align-items: center;
+}
+
 .budget-hero-metric {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   margin-top: 2px;
-}
-
-.budget-hero-main {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  min-width: 0;
 }
 
 .budget-hero-num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 26px;
+  font-size: 28px;
   font-weight: 700;
-  line-height: 1.1;
+  line-height: 1.05;
   letter-spacing: -0.03em;
   color: var(--fg);
 }
 
 .budget-hero-cap {
-  font-size: 12px;
-  color: var(--fg-muted);
-  white-space: nowrap;
-}
-
-.budget-hero-usd {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 11.5px;
+  font-size: 13px;
   color: var(--fg-muted);
   white-space: nowrap;
 }
@@ -2461,11 +2445,6 @@ body {
   border-radius: 9999px;
   background: rgba(255, 255, 255, 0.06);
   overflow: hidden;
-}
-
-.budget-bar-track.budget-bar-thin {
-  height: 3.5px;
-  background: rgba(255, 255, 255, 0.04);
 }
 
 .budget-bar-fill {
@@ -2547,16 +2526,6 @@ body {
   color: var(--fg-secondary);
 }
 
-.budget-cache-pill {
-  font-size: 11px;
-  color: var(--fg-muted);
-  background: var(--bg);
-  border: 1px solid var(--border-subtle);
-  border-radius: 9999px;
-  padding: 3px 10px;
-  white-space: nowrap;
-}
-
 .budget-mode-row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2567,8 +2536,8 @@ body {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 5px;
-  padding: 12px 14px;
+  gap: 3px;
+  padding: 11px 13px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--bg);
@@ -2576,7 +2545,7 @@ body {
   text-align: left;
   cursor: pointer;
   font-family: inherit;
-  transition: border-color 0.16s ease, background 0.16s ease, transform 0.12s ease;
+  transition: border-color 0.16s ease, background 0.16s ease;
 }
 
 .budget-mode-btn:hover {
@@ -2590,30 +2559,13 @@ body {
   color: var(--fg);
 }
 
-.budget-mode-head {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
 .budget-mode-name {
   font-size: 13px;
   font-weight: 600;
 }
 
-.budget-mode-tag {
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 9999px;
-  background: rgba(16, 185, 129, 0.16);
-  color: #6ee7b7;
-}
-
 .budget-mode-desc {
   font-size: 11.5px;
-  line-height: 1.45;
   color: var(--fg-muted);
 }
 
@@ -2627,14 +2579,6 @@ body {
 .budget-preset-bar.dimmed {
   opacity: 0.42;
   pointer-events: none;
-}
-
-.budget-preset-label-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px;
 }
 
 .budget-preset-grid {
@@ -2679,11 +2623,6 @@ body {
   font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--fg);
-}
-
-.preset-sub {
-  font-size: 10.5px;
-  color: var(--fg-muted);
 }
 
 .budget-advanced {
@@ -2731,23 +2670,6 @@ body {
 .budget-advanced-body {
   padding: 12px 14px 14px;
   border-top: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.budget-adv-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.budget-adv-title {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--fg-muted);
 }
 
 .budget-form-grid {
@@ -2874,13 +2796,6 @@ body {
   font-family: var(--font-mono);
 }
 
-.budget-ledger-cost-col {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  flex-shrink: 0;
-}
-
 .budget-ledger-cost {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -2888,14 +2803,7 @@ body {
   font-weight: 500;
   color: var(--fg);
   white-space: nowrap;
-}
-
-.budget-ledger-cost-usd {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 10.5px;
-  color: var(--fg-muted);
-  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .budget-ledger-more-wrap {

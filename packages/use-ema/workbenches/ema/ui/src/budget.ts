@@ -3,7 +3,6 @@ import {
   escapeHtml,
   fmtClock,
   fmtMinutesToHHMM,
-  fmtRmbApprox,
   fmtUsd,
   inputById,
   selectById,
@@ -50,13 +49,6 @@ function fmtRmbClean(usd: unknown): string {
   return `¥${rmb.toFixed(2)}`;
 }
 
-function fmtUsdCompact(usd: unknown): string {
-  const n = Number(usd || 0);
-  if (n === 0) return "$0.00";
-  if (n < 0.01) return `$${n.toFixed(3)}`;
-  return `$${n.toFixed(2)}`;
-}
-
 export function setBudgetLedgerFilter(filter: LedgerFilter): void {
   activeLedgerFilter = filter;
   ledgerExpanded = false;
@@ -75,13 +67,12 @@ export function markBudgetDirty(dirty: boolean): void {
   const hint = document.getElementById("budget-dirty-hint");
   const btn = document.getElementById("btn-save-budget");
   if (hint) {
-    hint.textContent = dirty
-      ? "策略已调整，点击右侧保存后立即生效"
-      : "由内核 BudgetGate 实时执行，绝不静默超支";
+    const cacheCount = state.budget?.summary?.cacheCount ?? 0;
+    hint.textContent = dirty ? "未保存更改" : cacheCount > 0 ? `缓存 ${cacheCount} 条` : "";
     hint.style.color = dirty ? "#6ee7b7" : "";
   }
   if (btn) {
-    btn.textContent = dirty ? "保存更改" : "保存策略";
+    btn.textContent = dirty ? "保存更改" : "保存";
   }
 }
 
@@ -278,9 +269,9 @@ function renderLedgerRows(allEntries: BudgetLedgerEntry[]): void {
       const isEss = e.track === "essential";
       const dotCls = isEss ? "essential" : "leisure";
       const catLabel = BUDGET_CATEGORY_LABELS[e.category] || e.category;
-      const metaParts = [fmtClock(e.createdAtMs), isEss ? "必需" : "零用钱", catLabel];
+      const metaParts = [fmtClock(e.createdAtMs), catLabel];
       if (e.model) metaParts.push(e.model);
-      if (Number(e.audioSeconds) > 0) metaParts.push(`${e.audioSeconds}s音频`);
+      if (Number(e.audioSeconds) > 0) metaParts.push(`${e.audioSeconds}s`);
       if (Number(e.frameCount) > 0) metaParts.push(`${e.frameCount}帧`);
       return `<div class="budget-ledger-row">
         <div class="budget-ledger-left">
@@ -290,10 +281,7 @@ function renderLedgerRows(allEntries: BudgetLedgerEntry[]): void {
             <span class="budget-ledger-meta">${escapeHtml(metaParts.join(" · "))}</span>
           </div>
         </div>
-        <div class="budget-ledger-cost-col">
-          <span class="budget-ledger-cost">${fmtRmbClean(e.costUsd)}</span>
-          <span class="budget-ledger-cost-usd">${fmtUsdCompact(e.costUsd)}</span>
-        </div>
+        <span class="budget-ledger-cost">${fmtRmbClean(e.costUsd)}</span>
       </div>`;
     })
     .join("");
@@ -301,9 +289,7 @@ function renderLedgerRows(allEntries: BudgetLedgerEntry[]): void {
   if (moreWrap && moreBtn) {
     if (filtered.length > 8) {
       moreWrap.style.display = "flex";
-      moreBtn.textContent = ledgerExpanded
-        ? "收起记录"
-        : `查看全部 (${filtered.length} 条)`;
+      moreBtn.textContent = ledgerExpanded ? "收起" : `展开全部 (${filtered.length})`;
     } else {
       moreWrap.style.display = "none";
     }
@@ -319,31 +305,24 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
   // Leisure hero card
   const leisHero = document.getElementById("budget-leis-hero");
   const leisToday = document.getElementById("budget-leis-today");
-  const leisUsd = document.getElementById("budget-leis-usd");
   const leisMonth = document.getElementById("budget-leis-month");
   const leisTodayFill = document.getElementById("budget-leis-today-fill");
-  const leisMonthFill = document.getElementById("budget-leis-month-fill");
   const leisBadge = document.getElementById("budget-leis-badge");
   if (leisHero) leisHero.textContent = fmtRmbClean(leis.todayUsd);
-  if (leisToday) leisToday.textContent = `/ 日上限 ${fmtRmbClean(leis.dailyCapUsd)}`;
-  if (leisUsd) leisUsd.textContent = `${fmtUsdCompact(leis.todayUsd)} / ${fmtUsdCompact(leis.dailyCapUsd)}`;
+  if (leisToday) leisToday.textContent = `/ ${fmtRmbClean(leis.dailyCapUsd)}`;
   if (leisMonth) leisMonth.textContent = `${fmtRmbClean(leis.monthUsd)} / ${fmtRmbClean(leis.monthlyCapUsd)}`;
   const leisTone = leis.dailyCapped || leis.monthlyCapped ? "capped" : leis.dailyPercent >= 75 ? "warn" : "leisure";
   if (leisTodayFill) {
     leisTodayFill.style.width = `${Math.min(100, leis.dailyPercent)}%`;
     leisTodayFill.className = `budget-bar-fill ${leisTone}`;
   }
-  if (leisMonthFill) {
-    leisMonthFill.style.width = `${Math.min(100, leis.monthPercent)}%`;
-    leisMonthFill.className = `budget-bar-fill ${leis.monthlyCapped ? "capped" : leis.monthPercent >= 75 ? "warn" : "leisure"}`;
-  }
   if (leisBadge) {
     leisBadge.textContent =
       policy.mode === "text_only"
-        ? "仅文本省钱"
+        ? "仅文本"
         : leis.dailyCapped || leis.monthlyCapped
-          ? "已触顶 · 仅文本"
-          : "独立硬顶";
+          ? "已超额"
+          : "正常";
     leisBadge.className = `budget-badge ${leis.dailyCapped || leis.monthlyCapped ? "budget-badge-capped" : "budget-badge-leisure"}`;
   }
   const countersEl = document.getElementById("budget-sense-counters");
@@ -351,7 +330,6 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
     countersEl.innerHTML = [
       `看帧 ${leis.watchFramesToday}/${leis.maxWatchFramesPerDay}`,
       `听歌 ${leis.listenClipsToday}/${leis.maxListenClipsPerDay}`,
-      `今日余量 ${fmtRmbClean(leis.dailyRemainingUsd)}`,
     ]
       .map((t) => `<span class="budget-counter-chip">${escapeHtml(t)}</span>`)
       .join("");
@@ -361,25 +339,18 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
   // Essential hero card
   const essHero = document.getElementById("budget-ess-hero");
   const essToday = document.getElementById("budget-ess-today");
-  const essUsd = document.getElementById("budget-ess-usd");
   const essMonth = document.getElementById("budget-ess-month");
   const essTodayFill = document.getElementById("budget-ess-today-fill");
-  const essMonthFill = document.getElementById("budget-ess-month-fill");
   const essBadge = document.getElementById("budget-ess-badge");
   if (essHero) essHero.textContent = fmtRmbClean(ess.todayUsd);
-  if (essToday) essToday.textContent = `/ 预警 ${fmtRmbClean(ess.dailyWarnUsd)}`;
-  if (essUsd) essUsd.textContent = `${fmtUsdCompact(ess.todayUsd)} / ${fmtUsdCompact(ess.dailyWarnUsd)}`;
+  if (essToday) essToday.textContent = `/ ${fmtRmbClean(ess.dailyWarnUsd)}`;
   if (essMonth) essMonth.textContent = `${fmtRmbClean(ess.monthUsd)} / ${fmtRmbClean(ess.monthlyWarnUsd)}`;
   if (essTodayFill) {
     essTodayFill.style.width = `${Math.min(100, ess.todayPercent)}%`;
     essTodayFill.className = `budget-bar-fill ${ess.dailyWarnTriggered ? "warn" : "essential"}`;
   }
-  if (essMonthFill) {
-    essMonthFill.style.width = `${Math.min(100, ess.monthPercent)}%`;
-    essMonthFill.className = `budget-bar-fill ${ess.monthlyWarnTriggered ? "warn" : "essential"}`;
-  }
   if (essBadge) {
-    essBadge.textContent = ess.dailyWarnTriggered || ess.monthlyWarnTriggered ? "已达预警" : "永不阻断";
+    essBadge.textContent = ess.dailyWarnTriggered || ess.monthlyWarnTriggered ? "预警" : "正常";
     essBadge.className = `budget-badge ${ess.dailyWarnTriggered || ess.monthlyWarnTriggered ? "budget-badge-warn" : "budget-badge-essential"}`;
   }
   renderBreakdownChips("budget-ess-breakdown", ess.todayBreakdown);
@@ -414,16 +385,12 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
 
   const advBrief = document.getElementById("budget-advanced-brief");
   if (advBrief) {
-    advBrief.textContent = `听觉 ${policy.audioModel} · 视觉 ${policy.visionModel}`;
+    advBrief.textContent = `${policy.audioModel} / ${policy.visionModel}`;
   }
 
   const unitHint = document.getElementById("budget-unit-cost-hint");
   if (unitHint && unit) {
-    unitHint.textContent = `单次估算：看帧 ${fmtRmbClean(unit.watchFramesUsd)} · 听歌切片 ${fmtRmbClean(unit.listenClip45sUsd)}`;
-  }
-  const cacheHint = document.getElementById("budget-cache-hint");
-  if (cacheHint) {
-    cacheHint.textContent = `已缓存 ${summary.cacheCount ?? 0} 条 · 同视频不重复扣费`;
+    unitHint.textContent = `看帧 ${fmtRmbClean(unit.watchFramesUsd)} · 听歌 ${fmtRmbClean(unit.listenClip45sUsd)}`;
   }
 
   syncBudgetPresetSelection();
