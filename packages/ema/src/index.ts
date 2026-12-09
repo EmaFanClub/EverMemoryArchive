@@ -29,4 +29,5 @@ export * from "./budget/index.js";
 export * from "./personal/index.js";
 export * from "./senses/index.js";
 export * from "./training/index.js";
+export * from "./testing/index.js";
 export * from "./cli.js";

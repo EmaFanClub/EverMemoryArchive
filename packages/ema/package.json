@@ -36,7 +36,8 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:behavior": "EMA_LIVE_TEST=1 vitest run tests/e2e/behavioral-live.spec.ts"
   },
   "dependencies": {
     "@prismshadow/penguin-core": "^0.2.21",

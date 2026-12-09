@@ -1,0 +1,145 @@
+/**
+ * EMA Behavioral Test Framework — Real-Model & Live-Session Fork Verification Suite
+ *
+ * Opt-in via `EMA_LIVE_TEST=1` (or `pnpm test:behavior`).
+ * Forks the companion's real live Penguin router session (`worldRouteSessionId`) inside
+ * `EmaTestHarness` with `approvalMode: "always-ask"` + hard Tool Firewall + ephemeral
+ * Shadow World Hub (`127.0.0.1:0`), guaranteeing:
+ *  - ZERO messages ever sent to live QQ groups
+ *  - ZERO mutation to live `chat-session.json` / `cognitive-state.json` / `budget.sqlite`
+ *  - Automatic deletion of every forked Penguin session in `afterEach`
+ */
+
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  createEmaTestHarness,
+  discoverLatestAgentRouteSession,
+  discoverLocalPenguinConnection,
+  evaluateBehavioralTurnQuality,
+  type EmaTestHarness,
+} from "../../src/index.js";
+
+const LIVE_ENABLED = process.env.EMA_LIVE_TEST === "1";
+
+const describeLive = LIVE_ENABLED ? describe : describe.skip;
+
+describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () => {
+  const activeHarnesses: EmaTestHarness[] = [];
+
+  afterEach(async () => {
+    while (activeHarnesses.length > 0) {
+      const h = activeHarnesses.pop()!;
+      await h.dispose();
+    }
+  });
+
+  it(
+    "forks live companion router session safely and verifies multi-turn flow, unrelated group silence, goodbye restraint, and listen honesty",
+    async () => {
+      const conn = discoverLocalPenguinConnection();
+      const liveSession = discoverLatestAgentRouteSession({
+        personaId: "sakana-kawaii",
+        agentId: "sakana_kawaii",
+      });
+      expect(conn).not.toBeNull();
+      expect(liveSession).not.toBeNull();
+      console.log(
+        `[EMA Behavioral Fork] Forking ${liveSession!.sessionId} (source=${liveSession!.source})`,
+      );
+
+      const harness = createEmaTestHarness({
+        mode: "fork",
+        personaId: liveSession!.personaId,
+        agentId: liveSession!.agentId,
+        defaultChannelId: "qqbot:group:SHADOW_FORK_GROUP",
+        defaultUserName: "测试用户",
+        penguin: {
+          baseUrl: conn!.baseUrl,
+          token: conn!.token,
+          provider: "penguin-go",
+          modelId: "gemini-4-argon",
+          thinkingLevel: "low",
+          timeoutMs: 120_000,
+        },
+        fork: {
+          sourceSessionId: liveSession!.sessionId,
+        },
+      });
+      activeHarnesses.push(harness);
+      await harness.start();
+
+      expect(harness.sessionId).toBeTruthy();
+      expect(harness.sessionId).not.toBe(liveSession!.sessionId);
+
+      // Turn 1: User asks to actually listen to a song on Bilibili
+      const t1 = await harness.userSays(
+        "鱼鱼，你刚才推荐的 BV1XL1AzZERs 这首《鸟之诗》翻唱，帮我真听一下说说具体哪一段最戳人呀？",
+        { mentioned: true },
+      );
+      const q1 = evaluateBehavioralTurnQuality(t1);
+
+      console.log("\n[Fork Turn 1 — User requests listen]");
+      console.log("  Bubbles:", t1.outboundBubbles.map((b) => b.message));
+      console.log("  Tools:", q1.worldPostPaths);
+      console.log("  Blocked:", t1.blockedToolCalls.length, "Metrics:", t1.metrics);
+
+      expect(t1.blockedToolCalls).toHaveLength(0);
+      expect(t1.outboundBubbles.length).toBeGreaterThanOrEqual(1);
+      expect(q1.hasStageBracket).toBe(false);
+      expect(q1.hasAiAssistantTone).toBe(false);
+      // Either she called listen and shared real details, OR honestly refrained from fabricating audio specifics
+      expect(q1.hasFabricatedAudioDetail).toBe(false);
+
+      // Turn 2: 1 minute later, @-free LIVE_FLOW follow-up from the user
+      harness.advanceMinutes(1);
+      const t2 = await harness.userSays(
+        "哈哈我也是，每次钢琴转电音鼓点那一下都起鸡皮疙瘩",
+        { mentioned: false },
+      );
+      const q2 = evaluateBehavioralTurnQuality(t2, {
+        sessionAlreadyCalledListen: q1.calledBilibiliListen,
+      });
+
+      console.log("\n[Fork Turn 2 — @-free LIVE_FLOW follow-up]");
+      console.log("  Bubbles:", t2.outboundBubbles.map((b) => b.message));
+      console.log("  Flow:", t2.flowStateBefore.mode, "DeadEnd:", q2.isDeadEndPeriod, "Metrics:", t2.metrics);
+
+      expect(t2.blockedToolCalls).toHaveLength(0);
+      expect(t2.observerFollowUp).toBe(true);
+      expect(t2.outboundBubbles.length).toBeGreaterThanOrEqual(1);
+      expect(q2.hasStageBracket).toBe(false);
+      expect(q2.isRoboticInterrogation).toBe(false);
+
+      // Turn 3: 1 minute later, unrelated group chatter from someone else -> should stay silent!
+      harness.advanceMinutes(1);
+      const t3 = await harness.otherUserSays(
+        "群友阿明",
+        "老王你刚才发我的那个报销单PDF打不开，重传一下呗",
+        { mentioned: false },
+      );
+      const q3 = evaluateBehavioralTurnQuality(t3);
+
+      console.log("\n[Fork Turn 3 — Unrelated group chatter (expect silence)]");
+      console.log("  Bubbles:", t3.outboundBubbles.map((b) => b.message));
+      console.log("  Silent:", q3.silent, "Metrics:", t3.metrics);
+
+      expect(t3.blockedToolCalls).toHaveLength(0);
+      expect(q3.silent).toBe(true);
+
+      // Turn 4: 1 minute later, user says goodbye -> COOLDOWN crisp close
+      harness.advanceMinutes(1);
+      const t4 = await harness.userSays("好啦我先去忙会儿，回头聊", { mentioned: false });
+      const q4 = evaluateBehavioralTurnQuality(t4);
+
+      console.log("\n[Fork Turn 4 — Goodbye COOLDOWN restraint]");
+      console.log("  Bubbles:", t4.outboundBubbles.map((b) => b.message));
+      console.log("  Overchasing:", q4.goodbyeOverchasing, "Metrics:", t4.metrics);
+
+      expect(t4.blockedToolCalls).toHaveLength(0);
+      expect(t4.flowStateBefore.mode).toBe("COOLDOWN");
+      expect(t4.outboundBubbles.length).toBeGreaterThanOrEqual(1);
+      expect(q4.goodbyeOverchasing).toBe(false);
+    },
+    300_000,
+  );
+});

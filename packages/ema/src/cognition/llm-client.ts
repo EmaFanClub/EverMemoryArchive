@@ -164,6 +164,41 @@ async function* parseSseStream(
   }
 }
 
+export interface ApprovalToolCallInfo {
+  toolCallId: string;
+  toolName: string;
+  command?: string;
+  arguments: Record<string, unknown>;
+  raw: unknown;
+}
+
+export interface ApprovalDecisionResult {
+  decision: "allow" | "deny";
+  reason?: string;
+}
+
+export interface ObservedToolCall {
+  toolCallId?: string;
+  toolName: string;
+  command?: string;
+  arguments: Record<string, unknown>;
+  decision?: "allow" | "deny";
+  deniedReason?: string;
+}
+
+export interface ForkSessionOptions extends LlmCallOptions {
+  /** Optional explicit trace position to fork from; defaults to latest completed assistant reply. */
+  forkPosition?: ForkTracePosition;
+  /** Approval mode enforced via PATCH immediately after fork creation (default: "always-ask"). */
+  approvalMode?: "allow-all" | "deny-all" | "read-only" | "always-ask";
+}
+
+export interface ForkSessionResult {
+  sessionId: string;
+  forkedFromSessionId: string;
+  position: ForkTracePosition;
+}
+
 export interface PersistentSessionOptions extends LlmCallOptions {
   /** Reuse an existing Penguin session ID if available; creates a new one if omitted or 404. */
   sessionId?: string;
@@ -171,6 +206,15 @@ export interface PersistentSessionOptions extends LlmCallOptions {
   approvalMode?: "allow-all" | "deny-all" | "read-only" | "always-ask";
   /** Optional title shown when creating a new persistent session. */
   title?: string;
+  /**
+   * Optional programmatic approval hook (used when `approvalMode === "always-ask"`).
+   * Inspects every tool call BEFORE execution so test/sandbox harnesses can enforce a hard firewall.
+   */
+  onApprovalRequest?: (
+    info: ApprovalToolCallInfo,
+  ) => "allow" | "deny" | ApprovalDecisionResult | Promise<"allow" | "deny" | ApprovalDecisionResult>;
+  /** Optional observer called for every root-level tool_call emitted during the turn. */
+  onToolCall?: (toolCall: ObservedToolCall) => void;
 }
 
 export interface PersistentSessionResponse extends LlmCallResponse {
@@ -178,6 +222,10 @@ export interface PersistentSessionResponse extends LlmCallResponse {
   toolCallsCount: number;
   /** True if a brand-new Penguin session had to be created. */
   createdNewSession: boolean;
+  /** Structured list of observed root-level tool calls during this turn. */
+  toolCalls?: ObservedToolCall[];
+  /** Subset of tool calls explicitly denied by `onApprovalRequest` / approval policy. */
+  blockedToolCalls?: ObservedToolCall[];
 }
 
 export class PenguinServerLLMClient {
@@ -463,6 +511,97 @@ export class PenguinServerLLMClient {
       sessionId: snapshot.sessionId,
       position: snapshot.forkPosition,
     };
+  }
+
+  /**
+   * Creates a multi-turn native Penguin session fork (`POST /api/sessions/:id/fork`) without
+   * auto-deleting it, locking its `approvalMode` (default `"always-ask"`) before returning so
+   * behavioral test harnesses can run multi-turn scenarios with zero live side effects and
+   * explicitly clean up via `deleteSession(sessionId)`.
+   */
+  async forkSession(
+    sourceSessionId: string,
+    options: ForkSessionOptions = {},
+  ): Promise<ForkSessionResult> {
+    const agentId = options.agentId || "ema_minimal";
+    const projectId = options.projectId || this.defaultProjectId;
+    let resolvedSourceId = sourceSessionId;
+    let position: ForkTracePosition | null = options.forkPosition ?? null;
+
+    if (!position) {
+      const forkTarget = await this.findLatestForkPosition(agentId, sourceSessionId, projectId);
+      if (forkTarget) {
+        resolvedSourceId = forkTarget.sessionId;
+        position = forkTarget.position;
+      }
+    }
+
+    if (!position) {
+      throw new Error(
+        `No forkable root-assistant trace position found for session '${sourceSessionId}' (agentId=${agentId}).`,
+      );
+    }
+
+    const forked = await this.requestJson<{ session: { sessionId: string } }>(
+      "POST",
+      `/api/sessions/${encodeURIComponent(resolvedSourceId)}/fork`,
+      { position },
+    );
+    const forkSessionId = forked?.session?.sessionId;
+    if (!forkSessionId) {
+      throw new Error(
+        `Ambiguous fork creation response for ${resolvedSourceId}: missing session.sessionId`,
+      );
+    }
+
+    const patchBody: Record<string, unknown> = {
+      approvalMode: options.approvalMode ?? "always-ask",
+    };
+    if (options.thinkingLevel) {
+      patchBody.thinkingLevel = options.thinkingLevel;
+    }
+    if (options.provider && options.modelId) {
+      patchBody.provider = options.provider;
+      patchBody.modelId = options.modelId;
+    }
+    try {
+      await this.requestJson(
+        "PATCH",
+        `/api/sessions/${encodeURIComponent(forkSessionId)}`,
+        patchBody,
+      );
+    } catch (err) {
+      await this.deleteSession(forkSessionId).catch(() => {});
+      throw err;
+    }
+
+    return {
+      sessionId: forkSessionId,
+      forkedFromSessionId: resolvedSourceId,
+      position,
+    };
+  }
+
+  /**
+   * Best-effort deletes a Penguin session (`DELETE /api/sessions/:id`).
+   * Returns true if deleted or already gone (404).
+   */
+  async deleteSession(sessionId: string): Promise<boolean> {
+    if (!sessionId?.trim()) return true;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 10_000);
+    try {
+      const res = await fetch(`${this.baseUrl}/api/sessions/${encodeURIComponent(sessionId)}`, {
+        method: "DELETE",
+        headers: this.headers(),
+        signal: ctrl.signal,
+      });
+      return res.ok || res.status === 404;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**
@@ -848,6 +987,9 @@ export class PenguinServerLLMClient {
 
     const texts: string[] = [];
     const thinkings: string[] = [];
+    const toolCalls: ObservedToolCall[] = [];
+    const blockedToolCalls: ObservedToolCall[] = [];
+    const toolCallsById = new Map<string, ObservedToolCall>();
     let toolCallsCount = 0;
     let promptTokens = 0;
     let cachedTokens = 0;
@@ -856,12 +998,36 @@ export class PenguinServerLLMClient {
     let totalTokens = 0;
     let costUsd = 0;
 
+    const parseToolArgs = (rawArgs: unknown): Record<string, unknown> => {
+      if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
+        return rawArgs as Record<string, unknown>;
+      }
+      if (typeof rawArgs === "string" && rawArgs.trim()) {
+        try {
+          const parsed = JSON.parse(rawArgs);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            return parsed as Record<string, unknown>;
+          }
+        } catch {
+          // ignore malformed JSON
+        }
+      }
+      return {};
+    };
+
     try {
+      const patchBody: Record<string, unknown> = {};
       if (createdNewSession && options.thinkingLevel) {
+        patchBody.thinkingLevel = options.thinkingLevel;
+      }
+      if (options.onApprovalRequest || approvalMode !== "allow-all") {
+        patchBody.approvalMode = approvalMode;
+      }
+      if (Object.keys(patchBody).length > 0) {
         await this.requestJson(
           "PATCH",
           `/api/sessions/${encodeURIComponent(sessionId)}`,
-          { thinkingLevel: options.thinkingLevel },
+          patchBody,
         ).catch(() => {});
       }
 
@@ -921,10 +1087,56 @@ export class PenguinServerLLMClient {
             }
           }
           if (ev.type === "approval_request" && ev.toolCall?.payload?.tool_call_id) {
-            const decision = approvalMode === "allow-all" ? "allow" : "deny";
+            const payload = ev.toolCall.payload;
+            const toolCallId = String(payload.tool_call_id);
+            const toolName = String(payload.name || payload.tool_name || "");
+            const argsObj = parseToolArgs(payload.arguments);
+            const command =
+              typeof argsObj.command === "string"
+                ? argsObj.command
+                : typeof argsObj.cmd === "string"
+                  ? argsObj.cmd
+                  : undefined;
+
+            let decision: "allow" | "deny" = approvalMode === "allow-all" ? "allow" : "deny";
+            let deniedReason: string | undefined;
+            if (options.onApprovalRequest) {
+              const hookRes = await options.onApprovalRequest({
+                toolCallId,
+                toolName,
+                command,
+                arguments: argsObj,
+                raw: ev.toolCall,
+              });
+              if (typeof hookRes === "string") {
+                decision = hookRes;
+              } else {
+                decision = hookRes.decision;
+                deniedReason = hookRes.reason;
+              }
+            }
+
+            const existing = toolCallsById.get(toolCallId);
+            if (existing) {
+              existing.decision = decision;
+              if (deniedReason) existing.deniedReason = deniedReason;
+              if (decision === "deny") blockedToolCalls.push(existing);
+            } else {
+              const rec: ObservedToolCall = {
+                toolCallId,
+                toolName,
+                command,
+                arguments: argsObj,
+                decision,
+                ...(deniedReason ? { deniedReason } : {}),
+              };
+              toolCallsById.set(toolCallId, rec);
+              if (decision === "deny") blockedToolCalls.push(rec);
+            }
+
             await this.requestJson(
               "POST",
-              `/api/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(ev.toolCall.payload.tool_call_id)}`,
+              `/api/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(toolCallId)}`,
               { decision },
             ).catch(() => {});
           }
@@ -945,6 +1157,34 @@ export class PenguinServerLLMClient {
               thinkings.push(p.thinking);
             } else if (p.type === "tool_call") {
               toolCallsCount += 1;
+              const toolCallId =
+                typeof p.tool_call_id === "string" ? p.tool_call_id : undefined;
+              const toolName = String(p.name || p.tool_name || "");
+              const argsObj = parseToolArgs(p.arguments);
+              const command =
+                typeof argsObj.command === "string"
+                  ? argsObj.command
+                  : typeof argsObj.cmd === "string"
+                    ? argsObj.cmd
+                    : undefined;
+              const existing = toolCallId ? toolCallsById.get(toolCallId) : undefined;
+              const record: ObservedToolCall = existing
+                ? {
+                    ...existing,
+                    toolName: existing.toolName || toolName,
+                    command: existing.command ?? command,
+                    arguments:
+                      Object.keys(existing.arguments).length > 0 ? existing.arguments : argsObj,
+                  }
+                : {
+                    ...(toolCallId ? { toolCallId } : {}),
+                    toolName,
+                    ...(command !== undefined ? { command } : {}),
+                    arguments: argsObj,
+                  };
+              if (toolCallId) toolCallsById.set(toolCallId, record);
+              toolCalls.push(record);
+              options.onToolCall?.(record);
             } else if (p.type === "token_usage") {
               const req = p.request || p.last_request || p.usage || p;
               promptTokens += Number(
@@ -989,6 +1229,8 @@ export class PenguinServerLLMClient {
       sessionId,
       toolCallsCount,
       createdNewSession,
+      toolCalls,
+      blockedToolCalls,
       metrics: {
         latencyMs,
         promptTokens,
