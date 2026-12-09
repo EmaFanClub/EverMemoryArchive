@@ -78,6 +78,7 @@ describe("RFC-0002 Design QA - Agent Cognition, Multi-Channel Navigation & Actio
       const world = new BilibiliWorld({
         dbPath,
         ownerUid: "10000001",
+        ownerName: "DemoCreator",
         rooms: ["123456"],
         passive: true,
         env: mockEnv,
@@ -147,6 +148,7 @@ describe("RFC-0002 Design QA - Agent Cognition, Multi-Channel Navigation & Actio
       const world = new BilibiliWorld({
         dbPath,
         ownerUid: "10000001",
+        ownerName: "DemoCreator",
         passive: true,
         env: mockEnv,
       });
@@ -201,6 +203,7 @@ describe("RFC-0002 Design QA - Agent Cognition, Multi-Channel Navigation & Actio
       const world = new BilibiliWorld({
         dbPath,
         ownerUid: "10000001",
+        ownerName: "DemoCreator",
         rooms: ["123456"],
         videoTargets: ["BV1xx411c7mD"],
         passive: true,
@@ -251,6 +254,7 @@ describe("RFC-0002 Design QA - Agent Cognition, Multi-Channel Navigation & Actio
       const world = new BilibiliWorld({
         dbPath,
         ownerUid: "10000001",
+        ownerName: "DemoCreator",
         rooms: ["123456"],
         videoTargets: ["BV1xx411c7mD"],
         passive: true,
@@ -337,6 +341,7 @@ describe("RFC-0002 Design QA - Agent Cognition, Multi-Channel Navigation & Actio
       const bilibiliWorld = new BilibiliWorld({
         dbPath,
         ownerUid: "10000001",
+        ownerName: "DemoCreator",
         rooms: ["123456"],
         danmakuSender: (_room, msg) => {
           dispatchedBilibiliDanmaku.push(msg);
@@ -421,6 +426,7 @@ describe("RFC-0002 Design QA - Agent Cognition, Multi-Channel Navigation & Actio
       const world = new BilibiliWorld({
         dbPath,
         ownerUid: "10000001",
+        ownerName: "DemoCreator",
         rooms: ["123456"],
         videoTargets: ["BV1xx411c7mD"],
         dmTargets: ["1001"],

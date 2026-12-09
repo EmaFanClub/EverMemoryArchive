@@ -208,6 +208,8 @@ export interface BilibiliWorldOptions {
 
   /** Primary companion owner UID (e.g. "123456" or "user:123456") to mark isOwner: true */
   ownerUid?: string;
+  /** Optional display name for the primary companion owner node */
+  ownerName?: string;
 
   /** SESSDATA or raw cookie string for authenticated requests */
   cookies?: string | Record<string, string>;

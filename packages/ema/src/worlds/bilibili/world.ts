@@ -120,6 +120,7 @@ export class BilibiliWorld extends EmaWorld {
   private videoTargets: string[];
   private dmTargets: string[];
   private ownerUid?: string;
+  private ownerName?: string;
   private cookies?: Record<string, string>;
 
   private commentPollInterval: number;
@@ -284,6 +285,9 @@ export class BilibiliWorld extends EmaWorld {
 
     if (options.ownerUid) {
       this.ownerUid = options.ownerUid.replace(/^user:/, "").trim();
+    }
+    if (options.ownerName) {
+      this.ownerName = options.ownerName.trim() || undefined;
     }
 
     if (typeof options.cookies === "string") {
@@ -585,8 +589,8 @@ export class BilibiliWorld extends EmaWorld {
     ];
 
     const ownerName =
-      this.ownerUid === "10000001"
-        ? "DemoCreator"
+      this.ownerName
+        ? this.ownerName
         : this.ownerUid
           ? `Bilibili Creator (${this.ownerUid})`
           : "Bilibili Companion";

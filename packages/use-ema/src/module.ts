@@ -55,7 +55,6 @@ import {
   EmaMicroDreamCoordinator,
   EmaPersonalMemoStore,
   OpenLoopAmbientActivity,
-  SocialBrowseActivity,
   DEFAULT_D1_MAX_INDEX_BYTES,
   DEFAULT_D1_TARGET_INDEX_BYTES,
   DEFAULT_QUIET_POLICY,
@@ -2466,10 +2465,7 @@ export function readCompanionActivityStatusSnapshot(options: {
     maxWakeMinutes: personaActivityCfg?.maxWakeMinutes,
     heartbeatIntervalMinutes: personaActivityCfg?.heartbeatIntervalMinutes,
   });
-  const registeredActivities = ["builtin-open-loop-ambient"];
-  if (personaActivityCfg?.interests) {
-    registeredActivities.push("builtin-social-browse");
-  }
+  const registeredActivities = ["actor-session-idle-wakeup"];
 
   return {
     status: {

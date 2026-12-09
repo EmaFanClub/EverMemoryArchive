@@ -1210,10 +1210,7 @@ export class EmaActivityScheduler {
       if (dryRun) {
         const probeIntent: ProactiveIntent = {
           id: `dryrun_${startMs}`,
-          activityId:
-            dueOpenLoops.length > 0
-              ? activities[0].id
-              : (activities.find((a) => a.id === "builtin-social-browse") ?? activities[0]).id,
+          activityId: activities[0].id,
           kind: "proactive_message",
           scope: targetRoute.scope,
           world: targetRoute.world,
@@ -1271,15 +1268,7 @@ export class EmaActivityScheduler {
         preview,
       };
 
-      // Prioritize Open-Loop follow-up when a loop is genuinely due; otherwise let interest-driven
-      // social browsing (`builtin-social-browse`) run first so idle wakeups have authentic content!
-      const orderedActivities =
-        dueOpenLoops.length > 0
-          ? activities
-          : [
-              ...activities.filter((a) => a.id === "builtin-social-browse"),
-              ...activities.filter((a) => a.id !== "builtin-social-browse"),
-            ];
+      const orderedActivities = activities;
 
       let chosenIntent: ProactiveIntent | null = null;
       for (const act of orderedActivities) {
@@ -1364,10 +1353,9 @@ export class EmaActivityScheduler {
 
       // P0-4: Public delivery style guard — enforce concise single-line message & forbid ellipsis across ALL activities.
       if (chosenIntent.kind === "proactive_message") {
-        const maxChars = chosenIntent.activityId === "builtin-social-browse" ? 60 : 60;
         const styleCheck = validateProactiveOutboundMessage(chosenIntent.message, {
           minVisibleChars: 2,
-          maxVisibleChars: maxChars,
+          maxVisibleChars: 60,
           forbidEllipsis: true,
         });
         if (!styleCheck.ok) {

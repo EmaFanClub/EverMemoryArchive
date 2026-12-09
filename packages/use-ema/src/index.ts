@@ -1709,8 +1709,7 @@ export class UseEmaPlugin {
       throw err;
     }
 
-    // Assign `this.worldHub` BEFORE booting activity schedulers so `SocialBrowseActivity` receives
-    // a live `worldRouter` pointing to mounted Worlds (e.g. BilibiliWorld).
+    // Assign `this.worldHub` BEFORE booting activity schedulers so idle wakeups can reach mounted Worlds.
     this.worldHub = hub;
 
     // Attach dual-track BudgetGate & media sense ledger runtime to BilibiliWorld

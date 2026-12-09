@@ -71,6 +71,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
       const world = new BilibiliWorld({
         dbPath,
         ownerUid: "10000001",
+        ownerName: "DemoCreator",
         rooms: ["123456", "789012"],
         videoTargets: ["BV1xx411c7mD"],
         passive: true,
@@ -101,6 +102,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
       const world = new BilibiliWorld({
         dbPath,
         ownerUid: "10000001",
+        ownerName: "DemoCreator",
         rooms: ["123456"],
         videoTargets: ["BV1xx411c7mD"],
         passive: true,
@@ -154,6 +156,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
       const world = new BilibiliWorld({
         dbPath,
         ownerUid: "10000001",
+        ownerName: "DemoCreator",
         rooms: ["123456"],
         passive: true,
         env: mockEnv,
@@ -174,6 +177,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
       const world = new BilibiliWorld({
         dbPath,
         ownerUid: "10000001",
+        ownerName: "DemoCreator",
         rooms: ["123456"],
         videoTargets: ["BV1xx411c7mD"],
         passive: true,
@@ -228,6 +232,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
       const world = new BilibiliWorld({
         dbPath,
         ownerUid: "10000001",
+        ownerName: "DemoCreator",
         passive: true,
         env: mockEnv,
       });
@@ -253,6 +258,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
       const world = new BilibiliWorld({
         dbPath,
         ownerUid: "10000001",
+        ownerName: "DemoCreator",
         passive: true,
         env: mockEnv,
       });
@@ -310,6 +316,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
       const world = new BilibiliWorld({
         dbPath,
         ownerUid: "10000001",
+        ownerName: "DemoCreator",
         videoTargets: ["BV1xx411c7mD"],
         passive: true,
         env: mockEnv,
@@ -365,6 +372,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
       const world = new BilibiliWorld({
         dbPath,
         ownerUid: "10000001",
+        ownerName: "DemoCreator",
         rooms: ["123456"],
         videoTargets: ["BV1xx411c7mD"],
         commentFetcher: () => capturedComments,
@@ -430,6 +438,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
       const world = new BilibiliWorld({
         dbPath,
         ownerUid: "10000001",
+        ownerName: "DemoCreator",
         passive: true,
         env: mockEnv,
       });
@@ -519,6 +528,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
       const world = new BilibiliWorld({
         dbPath,
         ownerUid: "10000001",
+        ownerName: "DemoCreator",
         dynamicSender: (text) => {
           dispatchedDynamics.push(text);
         },
