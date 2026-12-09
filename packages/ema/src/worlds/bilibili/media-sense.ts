@@ -204,7 +204,7 @@ export async function callMmspMultimodalSense(
           },
         ],
         config: {
-          max_tokens: input.maxTokens ?? 320,
+          max_tokens: input.maxTokens ?? 1024,
         },
       }),
       signal: controller.signal,
@@ -663,7 +663,7 @@ export async function watchBilibiliVideoFramesViaBrowser(options: {
         `视频标题：${metadata.title}（UP主：${metadata.author || "未知"}）。`,
         `上面是该视频的 ${frames.length} 张关键帧截图。请用 2-4 句简明中文客观描述画面风格、主要内容、情绪氛围以及画面里出现的文字/歌词（如有）。`,
       ].join("\n"),
-      maxTokens: 280,
+      maxTokens: 1024,
       projectConfigPath: options.projectConfigPath,
     });
 
@@ -890,7 +890,7 @@ export async function listenBilibiliVideoAudioViaBrowser(options: {
         `这是 B站视频「${metadata.title}」（UP主：${metadata.author || "未知"}）从第 ${decoded.startSec} 秒起的 ${decoded.actualSec} 秒真实音频片段。`,
         `请用 3-5 句简洁中文如实描述你听到的：1) 是音乐/翻唱/口播还是音效；2) 编曲配器、节奏快慢与旋律走向；3) 人声音色、唱腔质感或情绪氛围（如果是纯音乐请注明无演唱）；4) 听起来最抓耳或有瑕疵的具体细节。`,
       ].join("\n"),
-      maxTokens: 340,
+      maxTokens: 1024,
       projectConfigPath: options.projectConfigPath,
     });
 

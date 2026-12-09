@@ -300,6 +300,8 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
         flagCancel = true;
       } else if (args[i] === "--list") {
         flagList = true;
+      } else if (args[i] === "--raw") {
+        // Handled by printWorldCliJson via args.includes("--raw")
       } else if (args[i].startsWith("--")) {
         throw new Error(`[EMA World CLI Panic] Unknown flag for 'ema world': ${args[i]}`);
       } else {
@@ -380,6 +382,107 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
       return await res.text();
     };
 
+    const formatWorldCliResultCompact = (targetPath: string, result: unknown): unknown => {
+      if (!result || typeof result !== "object" || Array.isArray(result)) return result;
+      const r = result as Record<string, any>;
+      if (/\/channels\/[^/]+\/items(?:\?|$)/i.test(targetPath) && Array.isArray(r.items)) {
+        const recent = r.items.slice(-12).map((item: any) => {
+          const ts =
+            typeof item?.timestamp === "number"
+              ? new Date(item.timestamp).toLocaleTimeString("zh-CN", { hour12: false })
+              : undefined;
+          const sender = item?.sender?.name || item?.author || item?.sender?.id || undefined;
+          const content = String(item?.content ?? item?.text ?? item?.name ?? "").slice(0, 240);
+          const bvid = item?.metadata?.bvid;
+          const url = item?.url || item?.metadata?.url;
+          return {
+            ...(ts ? { time: ts } : {}),
+            ...(sender ? { sender } : {}),
+            ...(bvid ? { bvid } : {}),
+            ...(url ? { url } : {}),
+            content,
+            ...(Array.isArray(item?.attachments) && item.attachments.length > 0
+              ? { attachmentsCount: item.attachments.length }
+              : {}),
+          };
+        });
+        return {
+          ...(r.world ? { world: r.world } : {}),
+          ...(r.channelId ? { channelId: r.channelId } : {}),
+          total: r.items.length,
+          showing: recent.length,
+          items: recent,
+        };
+      }
+      if (/\/world\/bilibili\/actions\/browse(?:\?|$)/i.test(targetPath) && r.result && typeof r.result === "object") {
+        const br = r.result as Record<string, any>;
+        return {
+          success: Boolean(r.success),
+          authenticated: Boolean(br.authenticated),
+          source: br.source,
+          ...(br.keyword ? { keyword: br.keyword } : {}),
+          items: Array.isArray(br.items)
+            ? br.items.map((it: any) => ({
+                bvid: it.bvid,
+                title: it.title,
+                author: it.author,
+                ...(it.stats ? { stats: it.stats } : {}),
+              }))
+            : [],
+        };
+      }
+      if (/\/world\/bilibili\/actions\/(?:inspect|watch|listen)(?:\?|$)/i.test(targetPath) && r.result && typeof r.result === "object") {
+        const sr = r.result as Record<string, any>;
+        const meta = sr.metadata && typeof sr.metadata === "object" ? sr.metadata : null;
+        return {
+          success: Boolean(r.success),
+          action: r.action,
+          modality: sr.modality,
+          bvid: sr.bvid,
+          ...(sr.cached ? { cached: true } : {}),
+          ...(sr.model ? { model: sr.model } : {}),
+          ...(sr.audioSeconds ? { audioSeconds: sr.audioSeconds } : {}),
+          ...(sr.frameCount ? { frameCount: sr.frameCount } : {}),
+          ...(typeof sr.costUsd === "number" ? { costUsd: sr.costUsd } : {}),
+          ...(meta
+            ? {
+                title: meta.title,
+                author: meta.author,
+                durationSec: meta.durationSec,
+                ...(meta.desc ? { desc: String(meta.desc).slice(0, 200) } : {}),
+                ...(Array.isArray(meta.tags) && meta.tags.length > 0 ? { tags: meta.tags.slice(0, 6) } : {}),
+                ...(Array.isArray(meta.topComments) && meta.topComments.length > 0
+                  ? { topComments: meta.topComments.slice(0, 4) }
+                  : {}),
+              }
+            : {}),
+          ...(sr.observation ? { observation: sr.observation } : {}),
+          ...(sr.honestyHint ? { honestyHint: sr.honestyHint } : {}),
+          ...(sr.approvalRequestId ? { approvalRequestId: sr.approvalRequestId } : {}),
+          ...(sr.budgetDecision ? { budgetReason: sr.budgetDecision.reason } : {}),
+        };
+      }
+      if (/\/actions\/message\.post(?:\?|$)/i.test(targetPath)) {
+        const out: Record<string, unknown> = {
+          ok: r.ok ?? r.success ?? true,
+          ...(r.mode ? { mode: r.mode } : {}),
+          ...(r.result?.id ? { messageId: r.result.id } : r.messageId ? { messageId: r.messageId } : {}),
+          ...(r.error ? { error: r.error } : {}),
+        };
+        if (Array.isArray(r.pendingInbound) && r.pendingInbound.length > 0) {
+          out.pendingInbound = r.pendingInbound;
+        }
+        return out;
+      }
+      return result;
+    };
+
+    const printWorldCliJson = (targetPath: string, result: unknown) => {
+      const rawFlag = args.includes("--raw");
+      const payload = rawFlag ? result : formatWorldCliResultCompact(targetPath, result);
+      console.log(rawFlag ? JSON.stringify(payload, null, 2) : JSON.stringify(payload));
+    };
+
     if (sub === "ls") {
       const data = await requestWorldOverHttp("/world/routes");
       if (!data || !Array.isArray(data.routes)) {
@@ -399,7 +502,7 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
         );
       }
       const result = await requestWorldOverHttp(targetPath, { method: "GET" });
-      console.log(JSON.stringify(result, null, 2));
+      printWorldCliJson(targetPath, result);
       return;
     }
 
@@ -597,7 +700,7 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
         }
       }
 
-      console.log(JSON.stringify(result, null, 2));
+      printWorldCliJson(targetPath, result);
       return;
     }
 

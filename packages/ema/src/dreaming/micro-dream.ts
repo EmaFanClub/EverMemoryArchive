@@ -726,6 +726,19 @@ export interface EmaMicroDreamConfig {
     modelId?: string;
     thinkingLevel?: "low" | "medium" | "high" | "xhigh" | "max";
   };
+  /**
+   * Execution mode for D_0 summarization:
+   * - `"fork"` (default for legacy tests): forks the entire foreground route session.
+   * - `"incremental"`: sends only the newly arrived turn snippet + active open loops to a stateless
+   *   background completion (~1.8k tokens instead of forking 49k+ stale tool outputs).
+   */
+  d0ExecutionMode?: "fork" | "incremental";
+  /** Optional model override specifically for incremental D_0 (e.g. `penguin-go` / `gemini-3.8-flash`). */
+  d0Model?: {
+    provider?: string;
+    modelId?: string;
+    thinkingLevel?: "low" | "medium" | "high" | "xhigh" | "max";
+  };
   /** Pluggable modules (RFC-0009 ready). */
   selector?: DreamSampleSelector;
   teacher?: DreamForgettingTeacher;
@@ -863,6 +876,8 @@ export class EmaMicroDreamEngine {
     d1SampleCount: number;
     d1PassMinScore: number;
     model?: EmaMicroDreamConfig["model"];
+    d0ExecutionMode: "fork" | "incremental";
+    d0Model?: EmaMicroDreamConfig["d0Model"];
   };
 
   public readonly client: PenguinServerLLMClient;
@@ -912,6 +927,8 @@ export class EmaMicroDreamEngine {
       d1SampleCount: Math.max(1, config.d1SampleCount ?? 5),
       d1PassMinScore: config.d1PassMinScore ?? 80,
       model: config.model,
+      d0ExecutionMode: config.d0ExecutionMode ?? "fork",
+      d0Model: config.d0Model,
     };
 
     this.client = options?.client || new PenguinServerLLMClient();
@@ -1109,10 +1126,20 @@ export class EmaMicroDreamEngine {
           `{"title":"12字以内短标题","summary":"120字以内高密度摘要","innerOSArc":"60字以内内心情绪变化","keyFacts":["关键事实/约定/偏好1","关键事实2"]}`,
         ].join("\n");
 
-    const forkRes = await this.client.completeInFork(canonicalSessionId, d0Prompt, {
-      ...this.callOpts(this.config.companionAgentId),
-      ...(snapshot.forkPosition ? { forkPosition: snapshot.forkPosition } : {}),
-    });
+    const forkRes =
+      this.config.d0ExecutionMode === "incremental"
+        ? await this.client
+            .complete(d0Prompt, {
+              agentId: this.config.evaluatorAgentId,
+              provider: this.config.d0Model?.provider ?? this.config.model?.provider,
+              modelId: this.config.d0Model?.modelId ?? this.config.model?.modelId,
+              thinkingLevel: this.config.d0Model?.thinkingLevel ?? "low",
+            })
+            .then((r) => ({ ...r, usedFork: false }))
+        : await this.client.completeInFork(canonicalSessionId, d0Prompt, {
+            ...this.callOpts(this.config.companionAgentId),
+            ...(snapshot.forkPosition ? { forkPosition: snapshot.forkPosition } : {}),
+          });
 
     let title = "";
     let summary = "";
@@ -1707,8 +1734,10 @@ export interface MicroDreamCoordinatorOptions {
   idleFlushMs?: number;
   /** Rotate foreground session on idle when active tail tokens reach this budget (default: 48K). */
   tailRefreshThresholdTokens?: number;
-  /** Whether to call Penguin's idle session refresh when tail exceeds budget or after D_1 (default: false until server-side atomic idle guard is enabled). */
+  /** Whether to rotate foreground session on idle when tail exceeds budget or after D_1. */
   refreshSessionOnIdle?: boolean;
+  /** Optional EMA-native session rotation hook (clears bloated routeSessionId after AGENTS.md sync without calling Penguin /compact). */
+  onIdleSessionRotate?: (oldSessionId: string, tailTokens: number) => void | Promise<void>;
   onD0?: (res: MicroDreamD0Result) => void;
   onD1?: (res: CompressionDreamD1Result) => void;
 }
@@ -1757,6 +1786,7 @@ export class EmaMicroDreamCoordinator {
   private readonly idleFlushMs: number;
   private readonly tailRefreshThresholdTokens: number;
   private readonly refreshSessionOnIdle: boolean;
+  private readonly onIdleSessionRotate?: (oldSessionId: string, tailTokens: number) => void | Promise<void>;
   private readonly onD0?: (res: MicroDreamD0Result) => void;
   private readonly onD1?: (res: CompressionDreamD1Result) => void;
 
@@ -1782,6 +1812,7 @@ export class EmaMicroDreamCoordinator {
     this.idleFlushMs = options.idleFlushMs ?? 5 * 60_000;
     this.tailRefreshThresholdTokens = options.tailRefreshThresholdTokens ?? 48_000;
     this.refreshSessionOnIdle = options.refreshSessionOnIdle ?? false;
+    this.onIdleSessionRotate = options.onIdleSessionRotate;
     this.onD0 = options.onD0;
     this.onD1 = options.onD1;
   }
@@ -1966,13 +1997,14 @@ export class EmaMicroDreamCoordinator {
         if (!this.refreshSessionOnIdle || !targetSessionId) return;
 
         let tailExceeded = false;
+        let tailTokens = 0;
         try {
           const meta = await this.engine.client.resolveRouteSession(
             this.engine.config.companionAgentId,
             targetSessionId,
           );
           if (meta.tracePath && fs.existsSync(meta.tracePath)) {
-            const tailTokens = estimateActiveContextTokensFromTrace(
+            tailTokens = estimateActiveContextTokensFromTrace(
               fs.readFileSync(meta.tracePath, "utf8"),
             );
             tailExceeded =
@@ -1993,14 +2025,25 @@ export class EmaMicroDreamCoordinator {
         }
 
         if (tailExceeded || this.refreshPendingAfterD1) {
-          const refreshed = await this.engine.client
-            .triggerRouteSessionContextRefresh(
-              targetSessionId,
-              this.engine.config.companionAgentId,
-            )
-            .catch(() => false);
+          let refreshed = false;
+          if (this.onIdleSessionRotate) {
+            try {
+              await this.onIdleSessionRotate(targetSessionId, tailTokens);
+              refreshed = true;
+            } catch {
+              refreshed = false;
+            }
+          } else {
+            refreshed = await this.engine.client
+              .triggerRouteSessionContextRefresh(
+                targetSessionId,
+                this.engine.config.companionAgentId,
+              )
+              .catch(() => false);
+          }
           if (refreshed) {
             this.refreshPendingAfterD1 = false;
+            this.routeSessionId = null;
           }
         }
       });
