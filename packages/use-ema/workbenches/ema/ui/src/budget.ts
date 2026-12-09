@@ -97,9 +97,9 @@ export function updateBudgetMessagePreview(): void {
   if (msgEl) {
     const basis =
       source === "history"
-        ? `按你的历史均价 ${fmtRmbRaw(rmbPerMsg)}/条`
+        ? `按历史均价 ${fmtRmbRaw(rmbPerMsg)}/条`
         : `按经验均价 ${fmtRmbRaw(rmbPerMsg)}/条`;
-    msgEl.textContent = `≈ ${estMsgs} 条消息（${basis}）`;
+    msgEl.innerHTML = `<span class="budget-msg-count">≈ ${estMsgs} 条消息</span><span class="budget-msg-basis">${escapeHtml(basis)}</span>`;
   }
 
   const essUsd = Math.max(0, Number(inputById("input-ess-daily")?.value || 0));
@@ -167,11 +167,10 @@ export function markBudgetDirty(dirty: boolean): void {
   const hint = document.getElementById("budget-dirty-hint");
   const btn = document.getElementById("btn-save-budget");
   if (hint) {
-    const cacheCount = state.budget?.summary?.cacheCount ?? 0;
-    hint.textContent = dirty ? "未保存更改" : cacheCount > 0 ? `缓存 ${cacheCount} 条` : "";
-    hint.style.color = dirty ? "#6ee7b7" : "";
+    hint.textContent = dirty ? "有未保存更改" : "";
   }
   if (btn) {
+    btn.classList.toggle("is-dirty", dirty);
     btn.textContent = dirty ? "保存更改" : "保存";
   }
 }
@@ -305,7 +304,6 @@ function renderMergedBreakdown(summary: BudgetSummaryData): void {
       const label = BUDGET_CATEGORY_LABELS[item.category] || item.category;
       return `<div class="budget-cat-row">
         <span class="budget-cat-name">
-          <span class="budget-bar-dot ${item.track}" aria-hidden="true"></span>
           ${escapeHtml(label)}<span class="budget-cat-count">×${item.count}</span>
         </span>
         <span class="budget-cat-val">${fmtRmbClean(item.costUsd)}</span>
@@ -371,33 +369,44 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
   const { essential: ess, leisure: leis, policy } = summary;
   state.budgetMode = policy.mode;
 
-  // Left Card: Unified Budget (2 labeled bars)
+  // Left Pane: Unified Budget (hero total + 2 in-bar rows)
   const monthTotal = document.getElementById("budget-month-total");
   if (monthTotal) {
     monthTotal.textContent = `本月 ${fmtRmbClean(ess.monthUsd + leis.monthUsd)}`;
+  }
+
+  const todayTotal = document.getElementById("budget-today-total");
+  if (todayTotal) {
+    const formatted = fmtRmbClean(ess.todayUsd + leis.todayUsd);
+    const numPart = formatted.replace(/^¥/, "");
+    todayTotal.innerHTML = `<span class="budget-hero-currency">¥</span>${escapeHtml(numPart)}`;
   }
 
   // Row 1: Essential
   const essToday = document.getElementById("budget-ess-today");
   const essFill = document.getElementById("budget-ess-today-fill");
   const essBadge = document.getElementById("budget-ess-badge");
-  if (essToday) essToday.textContent = `${fmtRmbClean(ess.todayUsd)} / ${fmtRmbClean(ess.dailyWarnUsd)}`;
+  if (essToday) {
+    essToday.innerHTML = `${escapeHtml(fmtRmbClean(ess.todayUsd))} <span class="budget-bar-cap">/ ${escapeHtml(fmtRmbClean(ess.dailyWarnUsd))}</span>`;
+  }
   if (essFill) {
     essFill.style.width = `${Math.min(100, ess.todayPercent)}%`;
     essFill.className = `budget-labeled-fill ${ess.dailyWarnTriggered ? "warn" : "essential"}`;
   }
   if (essBadge) {
     const warn = Boolean(ess.dailyWarnTriggered || ess.monthlyWarnTriggered);
-    essBadge.style.display = warn ? "inline-flex" : "none";
+    essBadge.style.display = warn ? "inline" : "none";
     essBadge.textContent = "预警";
-    essBadge.className = "budget-inline-tag";
+    essBadge.className = "budget-inline-status warn";
   }
 
   // Row 2: Leisure
   const leisToday = document.getElementById("budget-leis-today");
   const leisFill = document.getElementById("budget-leis-today-fill");
   const leisBadge = document.getElementById("budget-leis-badge");
-  if (leisToday) leisToday.textContent = `${fmtRmbClean(leis.todayUsd)} / ${fmtRmbClean(leis.dailyCapUsd)}`;
+  if (leisToday) {
+    leisToday.innerHTML = `${escapeHtml(fmtRmbClean(leis.todayUsd))} <span class="budget-bar-cap">/ ${escapeHtml(fmtRmbClean(leis.dailyCapUsd))}</span>`;
+  }
   const leisTone =
     leis.dailyCapped || leis.monthlyCapped
       ? "capped"
@@ -410,21 +419,16 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
   }
   if (leisBadge) {
     if (policy.mode === "text_only") {
-      leisBadge.style.display = "inline-flex";
+      leisBadge.style.display = "inline";
       leisBadge.textContent = "仅文本";
-      leisBadge.className = "budget-inline-tag";
+      leisBadge.className = "budget-inline-status muted";
     } else if (leis.dailyCapped || leis.monthlyCapped) {
-      leisBadge.style.display = "inline-flex";
+      leisBadge.style.display = "inline";
       leisBadge.textContent = "超额";
-      leisBadge.className = "budget-inline-tag capped";
+      leisBadge.className = "budget-inline-status capped";
     } else {
       leisBadge.style.display = "none";
     }
-  }
-
-  const monthDetail = document.getElementById("budget-month-detail");
-  if (monthDetail) {
-    monthDetail.textContent = `本月 基础 ${fmtRmbClean(ess.monthUsd)} · 零用 ${fmtRmbClean(leis.monthUsd)}`;
   }
 
   const countersEl = document.getElementById("budget-sense-counters");

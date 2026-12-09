@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>EMA</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=19">
+  <link rel="stylesheet" href="./style.css?v=24">
 </head>
 <body>
   <div class="ema-shell">
@@ -400,27 +400,33 @@
       <section id="step-budget" class="step-view" style="display: none;">
         <div class="narrow-container budget-container">
           <div class="section-header budget-page-head">
-            <h1 class="section-title">预算</h1>
+            <div class="budget-page-title-group">
+              <h1 class="section-title">预算</h1>
+              <span id="budget-month-total" class="budget-page-month">本月 ¥0.00</span>
+            </div>
             <div class="world-header-actions">
-              <button id="btn-refresh-budget" class="btn btn-secondary btn-sm" type="button">刷新</button>
+              <button id="btn-refresh-budget" class="btn btn-ghost btn-sm" type="button">刷新</button>
             </div>
           </div>
 
           <!-- Pending Approval Queue (visible only when approvals exist) -->
-          <div id="budget-approvals-card" class="budget-card budget-approvals-card" style="display: none;">
-            <div class="budget-card-head">
-              <h2 class="budget-card-title">待确认</h2>
+          <div id="budget-approvals-card" class="budget-approvals-banner" style="display: none;">
+            <div class="budget-approvals-head">
+              <span class="budget-approvals-title">待确认</span>
             </div>
             <div id="budget-approvals-list" class="budget-approvals-list"></div>
           </div>
 
-          <!-- Main 2-Column Grid: Left = Budget (2 in-bar rows), Right = Authorization (1 input + message preview) -->
-          <div class="budget-main-grid">
-            <!-- Left Card: Unified Budget -->
-            <div class="budget-card budget-overview-card">
-              <div class="budget-card-head">
-                <h2 class="budget-card-title">预算</h2>
-                <span id="budget-month-total" class="budget-mono">本月 ¥0.00</span>
+          <!-- Unified Split Panel: Left = Usage & 2 In-Bar Rows, Right = Single-Input Authorization -->
+          <div class="budget-panel">
+            <!-- Left Pane: Budget Usage -->
+            <div class="budget-pane budget-pane-usage">
+              <div class="budget-hero-row">
+                <div class="budget-hero-metric">
+                  <span class="budget-eyebrow">今日已用</span>
+                  <div id="budget-today-total" class="budget-hero-num">¥0.00</div>
+                </div>
+                <span id="budget-sense-counters" class="budget-hero-sub budget-mono"></span>
               </div>
 
               <div class="budget-bar-rows">
@@ -429,11 +435,10 @@
                   <div id="budget-ess-today-fill" class="budget-labeled-fill essential" style="width: 0%;"></div>
                   <div class="budget-labeled-content">
                     <span class="budget-bar-left">
-                      <span class="budget-bar-dot essential" aria-hidden="true"></span>
                       <span class="budget-bar-name">基础</span>
-                      <span id="budget-ess-badge" class="budget-inline-tag" style="display: none;">预警</span>
+                      <span id="budget-ess-badge" class="budget-inline-status" style="display: none;">预警</span>
                     </span>
-                    <span id="budget-ess-today" class="budget-bar-val">¥0.00 / ¥7.25</span>
+                    <span id="budget-ess-today" class="budget-bar-val">¥0.00 <span class="budget-bar-cap">/ ¥7.25</span></span>
                   </div>
                 </div>
 
@@ -442,53 +447,45 @@
                   <div id="budget-leis-today-fill" class="budget-labeled-fill leisure" style="width: 0%;"></div>
                   <div class="budget-labeled-content">
                     <span class="budget-bar-left">
-                      <span class="budget-bar-dot leisure" aria-hidden="true"></span>
                       <span class="budget-bar-name">零用钱</span>
-                      <span id="budget-leis-badge" class="budget-inline-tag" style="display: none;">超额</span>
+                      <span id="budget-leis-badge" class="budget-inline-status" style="display: none;">超额</span>
                     </span>
-                    <span id="budget-leis-today" class="budget-bar-val">¥0.00 / ¥0.36</span>
+                    <span id="budget-leis-today" class="budget-bar-val">¥0.00 <span class="budget-bar-cap">/ ¥0.36</span></span>
                   </div>
                 </div>
               </div>
 
-              <div class="budget-meta-strip">
-                <span id="budget-month-detail" class="meta-label budget-mono">本月 基础 ¥0.00 · 零用 ¥0.00</span>
-                <span id="budget-sense-counters" class="meta-label budget-mono"></span>
-              </div>
-
-              <div id="budget-today-breakdown" class="budget-breakdown-chips"></div>
+              <div id="budget-today-breakdown" class="budget-breakdown-list"></div>
             </div>
 
-            <!-- Right Card: Authorization (Single Budget Input + Live Message Estimate) -->
-            <div class="budget-card budget-auth-card">
-              <div class="budget-card-head">
-                <h2 class="budget-card-title">授权</h2>
-                <span id="budget-mode-summary" class="meta-label">零用钱自主</span>
-              </div>
-
-              <div class="budget-simple-field">
-                <label class="field-label" for="input-daily-total-rmb">每日预算 (¥)</label>
+            <!-- Right Pane: Authorization -->
+            <div class="budget-pane budget-pane-auth">
+              <div class="budget-amount-field">
+                <div class="budget-auth-head">
+                  <label class="budget-eyebrow" for="input-daily-total-rmb">每日预算</label>
+                  <span id="budget-mode-summary" class="budget-mode-label">零用钱自主</span>
+                </div>
                 <div class="budget-rmb-input-wrap">
                   <span class="budget-rmb-prefix">¥</span>
                   <input
                     type="number"
                     id="input-daily-total-rmb"
-                    class="field-input budget-rmb-input"
+                    class="budget-rmb-input"
                     step="0.5"
                     min="0"
                     value="8.00"
-                    placeholder="例如 5.00"
+                    placeholder="5.00"
                   >
                 </div>
-                <div id="budget-msg-preview" class="budget-msg-preview">≈ 32 条消息（按经验均价）</div>
-                <div id="budget-split-preview" class="meta-label budget-mono">基础 ¥6.40 · 零用 ¥1.60</div>
+                <div id="budget-msg-preview" class="budget-msg-preview"></div>
+                <div id="budget-split-preview" class="budget-split-preview budget-mono">基础 ¥6.40 · 零用 ¥1.60</div>
               </div>
 
               <!-- Collapsible Advanced Settings -->
               <details class="budget-advanced" id="budget-advanced-details">
                 <summary class="budget-advanced-summary">
                   <span>高级</span>
-                  <span id="budget-advanced-brief" class="meta-label budget-mono"></span>
+                  <span id="budget-advanced-brief" class="budget-mono"></span>
                 </summary>
                 <div class="budget-advanced-body">
                   <div class="budget-mode-row" id="budget-mode-selector" role="radiogroup" aria-label="授权模式">
@@ -551,16 +548,16 @@
               </details>
 
               <div class="budget-form-footer">
-                <span id="budget-dirty-hint" class="meta-label"></span>
-                <button id="btn-save-budget" class="btn btn-primary btn-sm" type="button">保存</button>
+                <span id="budget-dirty-hint" class="budget-dirty-hint"></span>
+                <button id="btn-save-budget" class="btn btn-sm budget-save-btn" type="button">保存</button>
               </div>
             </div>
           </div>
 
-          <!-- Recent Ledger Entries -->
-          <div class="budget-card">
-            <div class="budget-card-head budget-ledger-head">
-              <h2 class="budget-card-title">消费记录</h2>
+          <!-- Recent Ledger Entries (Borderless Minimal List) -->
+          <div class="budget-ledger-section">
+            <div class="budget-ledger-head">
+              <h2 class="budget-section-label">消费记录</h2>
               <div class="budget-filter-tabs" id="budget-ledger-filters" role="tablist" aria-label="消费筛选">
                 <button class="budget-filter-btn active" data-ledger-filter="all" type="button">全部</button>
                 <button class="budget-filter-btn" data-ledger-filter="essential" type="button">基础</button>
