@@ -21,20 +21,81 @@ const USD_TO_RMB = 7.25;
 const EMPIRICAL_MSG_COST_RMB = 0.25;
 
 export const BUDGET_CATEGORY_LABELS: Record<string, string> = {
-  chat_reply: "聊天回复",
-  dream_d0: "短期归档 D0",
-  dream_d1: "长期压缩 D1",
-  user_media_inspect: "点名查详情",
-  user_media_watch: "点名看关键帧",
-  user_media_listen: "点名听音频",
-  system_maintenance: "系统维护",
-  world_browse: "B站刷列表",
-  world_inspect: "自主看详情",
-  world_watch_frames: "自主看关键帧",
-  world_listen_clip: "自主听歌切片",
-  world_listen_full: "自主完整听歌",
-  world_proactive: "自主活动巡检",
+  chat_reply: "陪聊对话",
+  dream_d0: "短期记忆整理",
+  dream_d1: "长期记忆整理",
+  user_media_inspect: "查看内容详情",
+  user_media_watch: "看视频画面",
+  user_media_listen: "听歌",
+  system_maintenance: "系统整理",
+  world_browse: "逛逛动态",
+  world_inspect: "查看视频详情",
+  world_watch_frames: "看视频画面",
+  world_listen_clip: "听歌片段",
+  world_listen_full: "完整听歌",
+  world_proactive: "自主逛逛",
 };
+
+function humanizeLedgerTitle(entry: BudgetLedgerEntry): string {
+  const raw = String(entry.summary || "").trim();
+  if (/^后台短期记忆归档/.test(raw)) return "整理短期记忆";
+  if (/^后台长期记忆压缩/.test(raw)) return "整理长期记忆";
+  const qqMatch = raw.match(/^回复\s+\w+\s+消息(?:\s*\((\d+)\s*条\))?/);
+  if (qqMatch) {
+    return qqMatch[1] ? `回复消息 · ${qqMatch[1]} 条` : "回复消息";
+  }
+  return raw || BUDGET_CATEGORY_LABELS[entry.category] || entry.category;
+}
+
+function formatFriendlyTime(tsMs: unknown): string {
+  const n = Number(tsMs || 0);
+  if (!Number.isFinite(n) || n <= 0) return fmtClock(tsMs);
+  const d = new Date(n);
+  const now = new Date();
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  if (
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  ) {
+    return `今天 ${hh}:${mm}`;
+  }
+  const mo = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${mo}-${day} ${hh}:${mm}`;
+}
+
+function getLedgerIconSpec(category: string): { cls: string; svg: string } {
+  if (category === "chat_reply") {
+    return {
+      cls: "chat",
+      svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`,
+    };
+  }
+  if (category === "dream_d0" || category === "dream_d1" || category === "system_maintenance") {
+    return {
+      cls: "memory",
+      svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>`,
+    };
+  }
+  if (category.includes("listen")) {
+    return {
+      cls: "audio",
+      svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`,
+    };
+  }
+  if (category.includes("watch") || category.includes("inspect")) {
+    return {
+      cls: "vision",
+      svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><polygon points="10 9 15 12 10 15 10 9"/></svg>`,
+    };
+  }
+  return {
+    cls: "world",
+    svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>`,
+  };
+}
 
 const MODE_LABELS: Record<string, string> = {
   allowance: "零用钱自主",
@@ -97,9 +158,9 @@ export function updateBudgetMessagePreview(): void {
   if (msgEl) {
     const basis =
       source === "history"
-        ? `按历史均价 ${fmtRmbRaw(rmbPerMsg)}/条`
-        : `按经验均价 ${fmtRmbRaw(rmbPerMsg)}/条`;
-    msgEl.innerHTML = `<span class="budget-msg-count">≈ ${estMsgs} 条消息</span><span class="budget-msg-basis">${escapeHtml(basis)}</span>`;
+        ? `均价 ${fmtRmbRaw(rmbPerMsg)}/条`
+        : `经验 ${fmtRmbRaw(rmbPerMsg)}/条`;
+    msgEl.innerHTML = `<span class="budget-msg-count">约可聊 ${estMsgs} 条消息</span><span class="budget-msg-basis">${escapeHtml(basis)}</span>`;
   }
 
   const essUsd = Math.max(0, Number(inputById("input-ess-daily")?.value || 0));
@@ -324,7 +385,7 @@ function renderLedgerRows(allEntries: BudgetLedgerEntry[]): void {
       : allEntries.filter((e) => e.track === activeLedgerFilter);
 
   if (filtered.length === 0) {
-    ledgerEl.innerHTML = `<div class="meta-label" style="padding: 12px 2px;">暂无消费记录。</div>`;
+    ledgerEl.innerHTML = `<div class="meta-label" style="padding: 20px; text-align: center;">暂无消费记录</div>`;
     if (moreWrap) moreWrap.style.display = "none";
     return;
   }
@@ -333,18 +394,19 @@ function renderLedgerRows(allEntries: BudgetLedgerEntry[]): void {
   const visible = filtered.slice(0, limit);
   ledgerEl.innerHTML = visible
     .map((e) => {
-      const isEss = e.track === "essential";
-      const dotCls = isEss ? "essential" : "leisure";
-      const catLabel = BUDGET_CATEGORY_LABELS[e.category] || e.category;
-      const metaParts = [fmtClock(e.createdAtMs), catLabel];
-      if (e.model) metaParts.push(e.model);
-      if (Number(e.audioSeconds) > 0) metaParts.push(`${e.audioSeconds}s`);
-      if (Number(e.frameCount) > 0) metaParts.push(`${e.frameCount}帧`);
-      return `<div class="budget-ledger-row">
+      const trackLabel = e.track === "essential" ? "基础" : "零用钱";
+      const icon = getLedgerIconSpec(e.category);
+      const title = humanizeLedgerTitle(e);
+      const metaParts = [formatFriendlyTime(e.createdAtMs), trackLabel];
+      if (Number(e.audioSeconds) > 0) metaParts.push(`${e.audioSeconds} 秒`);
+      if (Number(e.frameCount) > 0) metaParts.push(`${e.frameCount} 帧`);
+      const tooltipParts = [e.summary || e.category];
+      if (e.model) tooltipParts.push(e.model);
+      return `<div class="budget-ledger-row" title="${escapeHtml(tooltipParts.join(" · "))}">
         <div class="budget-ledger-left">
-          <span class="budget-ledger-dot ${dotCls}" aria-hidden="true"></span>
+          <span class="budget-ledger-icon ${icon.cls}" aria-hidden="true">${icon.svg}</span>
           <div class="budget-ledger-text">
-            <span class="budget-ledger-summary">${escapeHtml(e.summary || catLabel)}</span>
+            <span class="budget-ledger-summary">${escapeHtml(title)}</span>
             <span class="budget-ledger-meta">${escapeHtml(metaParts.join(" · "))}</span>
           </div>
         </div>
@@ -385,17 +447,22 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
   // Row 1: Essential
   const essToday = document.getElementById("budget-ess-today");
   const essFill = document.getElementById("budget-ess-today-fill");
+  const essDot = document.getElementById("budget-ess-dot");
   const essBadge = document.getElementById("budget-ess-badge");
+  const essTone = ess.dailyWarnTriggered ? "warn" : "essential";
   if (essToday) {
     essToday.innerHTML = `${escapeHtml(fmtRmbClean(ess.todayUsd))} <span class="budget-bar-cap">/ ${escapeHtml(fmtRmbClean(ess.dailyWarnUsd))}</span>`;
   }
   if (essFill) {
     essFill.style.width = `${Math.min(100, ess.todayPercent)}%`;
-    essFill.className = `budget-labeled-fill ${ess.dailyWarnTriggered ? "warn" : "essential"}`;
+    essFill.className = `budget-labeled-fill ${essTone}`;
+  }
+  if (essDot) {
+    essDot.className = `budget-bar-dot ${essTone}`;
   }
   if (essBadge) {
     const warn = Boolean(ess.dailyWarnTriggered || ess.monthlyWarnTriggered);
-    essBadge.style.display = warn ? "inline" : "none";
+    essBadge.style.display = warn ? "inline-flex" : "none";
     essBadge.textContent = "预警";
     essBadge.className = "budget-inline-status warn";
   }
@@ -403,6 +470,7 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
   // Row 2: Leisure
   const leisToday = document.getElementById("budget-leis-today");
   const leisFill = document.getElementById("budget-leis-today-fill");
+  const leisDot = document.getElementById("budget-leis-dot");
   const leisBadge = document.getElementById("budget-leis-badge");
   if (leisToday) {
     leisToday.innerHTML = `${escapeHtml(fmtRmbClean(leis.todayUsd))} <span class="budget-bar-cap">/ ${escapeHtml(fmtRmbClean(leis.dailyCapUsd))}</span>`;
@@ -417,13 +485,16 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
     leisFill.style.width = `${Math.min(100, leis.dailyPercent)}%`;
     leisFill.className = `budget-labeled-fill ${leisTone}`;
   }
+  if (leisDot) {
+    leisDot.className = `budget-bar-dot ${leisTone}`;
+  }
   if (leisBadge) {
     if (policy.mode === "text_only") {
-      leisBadge.style.display = "inline";
+      leisBadge.style.display = "inline-flex";
       leisBadge.textContent = "仅文本";
       leisBadge.className = "budget-inline-status muted";
     } else if (leis.dailyCapped || leis.monthlyCapped) {
-      leisBadge.style.display = "inline";
+      leisBadge.style.display = "inline-flex";
       leisBadge.textContent = "超额";
       leisBadge.className = "budget-inline-status capped";
     } else {
@@ -480,10 +551,8 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
 
   const advBrief = document.getElementById("budget-advanced-brief");
   if (advBrief) {
-    const shortModel = (m: string): string => m.replace(/^gemini-/, "");
-    const full = `${policy.audioModel} / ${policy.visionModel}`;
-    advBrief.textContent = `${shortModel(policy.audioModel)} / ${shortModel(policy.visionModel)}`;
-    advBrief.title = full;
+    advBrief.textContent = "模式 · 上限 · 模型";
+    advBrief.title = `${policy.audioModel} / ${policy.visionModel}`;
   }
 
   updateBudgetMessagePreview();

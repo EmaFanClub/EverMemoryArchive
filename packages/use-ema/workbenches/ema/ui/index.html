@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>EMA</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=24">
+  <link rel="stylesheet" href="./style.css?v=25">
 </head>
 <body>
   <div class="ema-shell">
@@ -435,6 +435,7 @@
                   <div id="budget-ess-today-fill" class="budget-labeled-fill essential" style="width: 0%;"></div>
                   <div class="budget-labeled-content">
                     <span class="budget-bar-left">
+                      <span id="budget-ess-dot" class="budget-bar-dot essential" aria-hidden="true"></span>
                       <span class="budget-bar-name">基础</span>
                       <span id="budget-ess-badge" class="budget-inline-status" style="display: none;">预警</span>
                     </span>
@@ -447,6 +448,7 @@
                   <div id="budget-leis-today-fill" class="budget-labeled-fill leisure" style="width: 0%;"></div>
                   <div class="budget-labeled-content">
                     <span class="budget-bar-left">
+                      <span id="budget-leis-dot" class="budget-bar-dot leisure" aria-hidden="true"></span>
                       <span class="budget-bar-name">零用钱</span>
                       <span id="budget-leis-badge" class="budget-inline-status" style="display: none;">超额</span>
                     </span>
@@ -465,27 +467,32 @@
                   <label class="budget-eyebrow" for="input-daily-total-rmb">每日预算</label>
                   <span id="budget-mode-summary" class="budget-mode-label">零用钱自主</span>
                 </div>
-                <div class="budget-rmb-input-wrap">
-                  <span class="budget-rmb-prefix">¥</span>
-                  <input
-                    type="number"
-                    id="input-daily-total-rmb"
-                    class="budget-rmb-input"
-                    step="0.5"
-                    min="0"
-                    value="8.00"
-                    placeholder="5.00"
-                  >
+                <div class="budget-amount-widget">
+                  <div class="budget-rmb-input-wrap">
+                    <span class="budget-rmb-prefix">¥</span>
+                    <input
+                      type="number"
+                      id="input-daily-total-rmb"
+                      class="budget-rmb-input"
+                      step="0.5"
+                      min="0"
+                      value="8.00"
+                      placeholder="5.00"
+                    >
+                    <span class="budget-rmb-unit">/ 天</span>
+                  </div>
+                  <div class="budget-preview-strip">
+                    <div id="budget-msg-preview" class="budget-msg-preview"></div>
+                    <div id="budget-split-preview" class="budget-split-preview budget-mono">基础 ¥6.40 · 零用 ¥1.60</div>
+                  </div>
                 </div>
-                <div id="budget-msg-preview" class="budget-msg-preview"></div>
-                <div id="budget-split-preview" class="budget-split-preview budget-mono">基础 ¥6.40 · 零用 ¥1.60</div>
               </div>
 
               <!-- Collapsible Advanced Settings -->
               <details class="budget-advanced" id="budget-advanced-details">
                 <summary class="budget-advanced-summary">
-                  <span>高级</span>
-                  <span id="budget-advanced-brief" class="budget-mono"></span>
+                  <span>高级设置</span>
+                  <span id="budget-advanced-brief" class="budget-mono">模式 · 上限 · 模型</span>
                 </summary>
                 <div class="budget-advanced-body">
                   <div class="budget-mode-row" id="budget-mode-selector" role="radiogroup" aria-label="授权模式">
@@ -554,7 +561,7 @@
             </div>
           </div>
 
-          <!-- Recent Ledger Entries (Borderless Minimal List) -->
+          <!-- Recent Ledger Entries (Apple Wallet-Style Transaction Card) -->
           <div class="budget-ledger-section">
             <div class="budget-ledger-head">
               <h2 class="budget-section-label">消费记录</h2>
@@ -564,9 +571,11 @@
                 <button class="budget-filter-btn" data-ledger-filter="leisure" type="button">零用钱</button>
               </div>
             </div>
-            <div id="budget-ledger-list" class="budget-ledger-list"></div>
-            <div id="budget-ledger-more-wrap" class="budget-ledger-more-wrap" style="display: none;">
-              <button id="btn-budget-ledger-more" class="btn btn-ghost btn-sm" type="button">展开全部</button>
+            <div class="budget-ledger-card">
+              <div id="budget-ledger-list" class="budget-ledger-list"></div>
+              <div id="budget-ledger-more-wrap" class="budget-ledger-more-wrap" style="display: none;">
+                <button id="btn-budget-ledger-more" class="btn btn-ghost btn-sm" type="button">展开全部</button>
+              </div>
             </div>
           </div>
         </div>
