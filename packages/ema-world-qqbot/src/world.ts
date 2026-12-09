@@ -255,6 +255,21 @@ export class QQBotWorld extends EmaWorld {
       passiveHintSent: boolean;
     }
   >();
+  private readonly liveFlowByChannel = new Map<
+    string,
+    {
+      channelId: string;
+      groupOpenId: string;
+      lastAtMs: number;
+      lastBotReplyMs: number;
+      lastOfficialText: string;
+      lastBotReplyText: string;
+      targetPersona?: string;
+      closingCueSeen: boolean;
+    }
+  >();
+  private readonly seenObserverFlowIds = new Set<string>();
+  private observerLiveFlowForwardedCount = 0;
   private inboundCount = 0;
   private replyCount = 0;
   private lastInboundSummary: string | null = null;
@@ -889,6 +904,7 @@ export class QQBotWorld extends EmaWorld {
     cachedFacesCount: number;
     contextEnabled: boolean;
     contextBufferedMessagesCount: number;
+    liveFlowForwardedCount: number;
     lastPushAt: number | null;
     ws: ReturnType<OneBotWsObserver["getStatus"]>;
     warning: string | null;
@@ -914,6 +930,7 @@ export class QQBotWorld extends EmaWorld {
       cachedFacesCount: stats.cachedFacesCount,
       contextEnabled: ctxEnabled,
       contextBufferedMessagesCount: ctxStats.messageCount,
+      liveFlowForwardedCount: this.observerLiveFlowForwardedCount,
       lastPushAt: stats.lastPushAt,
       ws,
       warning,
@@ -964,6 +981,152 @@ export class QQBotWorld extends EmaWorld {
     const ctxMsg = extractObserverGroupMessageFromPushPayload(body, nowMs);
     if (!ctxMsg || !allowedGroups.has(ctxMsg.groupId)) return;
     this.observerContext.record(ctxMsg, nowMs);
+    this.maybeForwardObserverLiveFlow(ctxMsg, body, nowMs);
+  }
+
+  private resolveOfficialChannelForObserverGroup(
+    observerGroupId: string,
+  ): { channelId: string; groupOpenId: string } | null {
+    const map = this.config.observerGroupMap;
+    if (!map || typeof map !== "object") return null;
+    for (const [k, v] of Object.entries(map)) {
+      if (typeof v === "string" && v.trim() === observerGroupId) {
+        const cleanKey = k.trim();
+        if (cleanKey.startsWith("qqbot:group:")) {
+          return { channelId: cleanKey, groupOpenId: cleanKey.slice("qqbot:group:".length) };
+        }
+        return { channelId: `qqbot:group:${cleanKey}`, groupOpenId: cleanKey };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * QQ Group `@`-free Live-Flow Follow-Up:
+   * When a user recently `@`-mentioned the companion in a mapped group (within 8 minutes) and an
+   * active passive reply window still has quota, forwards subsequent non-`@` observer messages into
+   * `inputBatcher` tagged with `observerFollowUp: true` so the companion can sustain a natural
+   * back-and-forth conversation without forcing the user to `@` on every single bubble.
+   */
+  private maybeForwardObserverLiveFlow(
+    ctxMsg: {
+      groupId: string;
+      userId: string;
+      senderName: string;
+      text: string;
+      messageId: string;
+      eventTime: number;
+    },
+    rawBody: unknown,
+    nowMs: number,
+  ): void {
+    const LIVE_FLOW_WINDOW_MS = 8 * 60_000;
+    const mapped = this.resolveOfficialChannelForObserverGroup(ctxMsg.groupId);
+    if (!mapped) return;
+    const flow = this.liveFlowByChannel.get(mapped.channelId);
+    if (!flow || flow.closingCueSeen) return;
+
+    const anchorMs = Math.max(flow.lastAtMs, flow.lastBotReplyMs || 0);
+    if (nowMs - anchorMs > LIVE_FLOW_WINDOW_MS) return;
+
+    const raw = (rawBody && typeof rawBody === "object" ? rawBody : {}) as Record<string, any>;
+    // Ignore bot's own self-echo
+    if (raw.user_id !== undefined && raw.self_id !== undefined && String(raw.user_id) === String(raw.self_id)) {
+      return;
+    }
+
+    const content = (ctxMsg.text || "").trim();
+    if (!content) return;
+
+    // Ignore explicit `@` mentions (already delivered via official QQ Gateway `GROUP_AT_MESSAGE_CREATE`)
+    const hasExplicitAtSegment =
+      Array.isArray(raw.message) &&
+      raw.message.some((seg: any) => seg && typeof seg === "object" && seg.type === "at");
+    const rawMsgStr = typeof raw.raw_message === "string" ? raw.raw_message : "";
+    if (hasExplicitAtSegment || /\[CQ:at,/i.test(rawMsgStr)) {
+      return;
+    }
+
+    // Ignore echo of our own outbound reply (within 20s)
+    if (
+      flow.lastBotReplyText &&
+      nowMs - flow.lastBotReplyMs <= 20_000 &&
+      content === flow.lastBotReplyText
+    ) {
+      return;
+    }
+
+    // Ignore duplicate of official gateway inbound message (within 8s)
+    if (
+      flow.lastOfficialText &&
+      nowMs - flow.lastAtMs <= 8_000 &&
+      content === flow.lastOfficialText
+    ) {
+      return;
+    }
+
+    // Require an active unexpired passive reply window so the companion can reply cleanly without burning proactive quota
+    const activeWindow = this.store.getActiveReplyWindow(mapped.channelId, nowMs);
+    if (!activeWindow) return;
+
+    const dedupeKey = ctxMsg.messageId
+      ? `msg:${ctxMsg.groupId}:${ctxMsg.messageId}`
+      : `txt:${ctxMsg.groupId}:${ctxMsg.userId}:${Math.floor(nowMs / 2000)}:${content.slice(0, 40)}`;
+    if (this.seenObserverFlowIds.has(dedupeKey)) return;
+    this.seenObserverFlowIds.add(dedupeKey);
+    if (this.seenObserverFlowIds.size > 300) {
+      const oldest = this.seenObserverFlowIds.values().next().value;
+      if (oldest) this.seenObserverFlowIds.delete(oldest);
+    }
+
+    // If user signals goodbye/busy, forward this final message so she can say goodbye, then close the flow window.
+    if (/(晚安|去睡了|睡啦|先去忙|去忙了|忙去了|回头聊|下次聊|拜拜|先撤了|先下了)/i.test(content)) {
+      flow.closingCueSeen = true;
+    } else {
+      flow.lastAtMs = nowMs;
+    }
+
+    const obsInput: EmaInput = {
+      id: `obs_flow_${ctxMsg.messageId || nowMs}_${crypto.randomBytes(2).toString("hex")}`,
+      world: "qqbot",
+      partId: mapped.channelId,
+      sender: {
+        id: `obs:${ctxMsg.userId || "member"}`,
+        name: ctxMsg.senderName || "群友",
+      },
+      content,
+      timestamp: nowMs,
+      metadata: {
+        eventType: "OBSERVER_LIVE_FLOW",
+        observerFollowUp: true,
+        observerGroupId: ctxMsg.groupId,
+        groupOpenId: mapped.groupOpenId,
+        ...(flow.targetPersona ? { targetPersona: flow.targetPersona } : {}),
+      },
+    };
+
+    this.observerLiveFlowForwardedCount += 1;
+    this.inboundCount += 1;
+    this.lastInboundAt = nowMs;
+    this.lastInboundSummary = `[热聊] ${obsInput.sender.name}: ${obsInput.content.slice(0, 44)}`;
+    this.ctx?.inputBatcher.push(obsInput);
+    if (this.onInbound) {
+      const hook = this.onInbound;
+      setImmediate(() => {
+        void Promise.resolve()
+          .then(async () => {
+            await hook(obsInput, {
+              eventType: "OBSERVER_LIVE_FLOW",
+              data: { group_openid: mapped.groupOpenId, content, observer: true },
+            });
+            this.lastDispatchError = null;
+          })
+          .catch((err) => {
+            this.lastDispatchError = formatFriendlyQQBotError(err);
+            this.onError?.(err instanceof Error ? err : new Error(String(err)));
+          });
+      });
+    }
   }
 
   /**
@@ -1609,6 +1772,19 @@ export class QQBotWorld extends EmaWorld {
       this.inboundCount += 1;
       this.lastInboundAt = nowMs;
       this.lastInboundSummary = `${input.sender.name}: ${input.content.slice(0, 48)}`;
+      if (isGroup && groupOpenId) {
+        const prevFlow = this.liveFlowByChannel.get(channelId);
+        this.liveFlowByChannel.set(channelId, {
+          channelId,
+          groupOpenId,
+          lastAtMs: nowMs,
+          lastBotReplyMs: prevFlow?.lastBotReplyMs ?? 0,
+          lastOfficialText: content.trim(),
+          lastBotReplyText: prevFlow?.lastBotReplyText ?? "",
+          targetPersona,
+          closingCueSeen: false,
+        });
+      }
       this.ctx?.inputBatcher.push(input);
       if (this.onInbound) {
         // Durable SQLite persistence is the transport completion boundary for both WebSocket
@@ -1898,6 +2074,25 @@ export class QQBotWorld extends EmaWorld {
     }
 
     this.replyCount += 1;
+    if (channelId.startsWith("qqbot:group:")) {
+      const flow = this.liveFlowByChannel.get(channelId);
+      const sentText = (voiceMeta ? voiceMeta.sanitizedText : wireContent).trim();
+      if (flow) {
+        flow.lastBotReplyMs = sendNow;
+        flow.lastBotReplyText = sentText;
+      } else {
+        this.liveFlowByChannel.set(channelId, {
+          channelId,
+          groupOpenId: channelId.slice("qqbot:group:".length),
+          lastAtMs: sendNow,
+          lastBotReplyMs: sendNow,
+          lastOfficialText: "",
+          lastBotReplyText: sentText,
+          targetPersona: this.config.defaultPersona,
+          closingCueSeen: false,
+        });
+      }
+    }
     return {
       mode: replyWindow ? "passive" : "proactive",
       result,

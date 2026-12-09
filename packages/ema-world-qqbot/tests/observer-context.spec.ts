@@ -257,4 +257,128 @@ describe("SnowLuma / OneBot Observer Group Context Buffer & Strict Fail-Closed I
       batcher.dispose();
     }
   });
+
+  it("forwards @-free observer group follow-up messages during an active 8-minute Live Flow window while skipping self-echoes and explicit @ duplicates", async () => {
+    const router = new SimpleEmaRouter();
+    const batcher = new SimpleEmaInputBatcher({ dbPath: ":memory:", debounceMs: 5, maxWaitMs: 10 });
+    const receivedBatches: any[][] = [];
+    batcher.onBatch((b) => {
+      receivedBatches.push([...b]);
+    });
+    const ctx: EmaCtx = { router, inputBatcher: batcher };
+    const store = openMemoryStore();
+    let nowMs = 1_760_000_000_000;
+    const world = createQQBotWorld({
+      config: {
+        dbPath: ":memory:",
+        appId: "1900000001",
+        appSecret: "secret",
+        transport: "passive",
+        sandbox: true,
+        defaultPersona: "sakana-kawaii",
+        observerToken: "obs-live-flow-secret",
+        observerContextMessages: 6,
+        observerGroupMap: { GRP_FLOW_1: "929821850" },
+      },
+      store,
+      now: () => nowMs,
+    });
+    const disp = world.start(ctx);
+    try {
+      // 1. User @-mentions the bot -> opens passive reply window + 8-min live flow window
+      await world.handleInboundEvent({
+        eventType: "GROUP_AT_MESSAGE_CREATE",
+        data: {
+          id: "qq-at-1",
+          content: "刚听完那首鸟之诗",
+          group_openid: "GRP_FLOW_1",
+          author: { member_openid: "USR_1" },
+          timestamp: new Date(nowMs).toISOString(),
+        },
+      });
+      await new Promise((r) => setTimeout(r, 25));
+      expect(receivedBatches.length).toBe(1);
+
+      // 2. 30s later, user sends follow-up WITHOUT @ -> observer forwards it seamlessly!
+      nowMs += 30_000;
+      world.ingestObserverPush({
+        post_type: "message",
+        message_type: "group",
+        group_id: 929821850,
+        self_id: 999999,
+        user_id: 1001,
+        message_id: 201,
+        time: Math.floor(nowMs / 1000),
+        sender: { nickname: "测试用户" },
+        raw_message: "22秒突然转电音那下好惊喜",
+      });
+      await new Promise((r) => setTimeout(r, 25));
+      expect(receivedBatches.length).toBe(2);
+      expect(receivedBatches[1][0].metadata?.observerFollowUp).toBe(true);
+      expect(receivedBatches[1][0].content).toBe("22秒突然转电音那下好惊喜");
+      expect(world.getObserverStatus().liveFlowForwardedCount).toBe(1);
+
+      // 3. Explicit @ message or bot self-echo MUST NOT be double-forwarded
+      nowMs += 5_000;
+      world.ingestObserverPush({
+        post_type: "message",
+        message_type: "group",
+        group_id: 929821850,
+        self_id: 999999,
+        user_id: 999999,
+        message_id: 202,
+        time: Math.floor(nowMs / 1000),
+        sender: { nickname: "Sakana" },
+        raw_message: "我自己的回复回声",
+      });
+      world.ingestObserverPush({
+        post_type: "message",
+        message_type: "group",
+        group_id: 929821850,
+        self_id: 999999,
+        user_id: 1001,
+        message_id: 203,
+        time: Math.floor(nowMs / 1000),
+        sender: { nickname: "测试用户" },
+        raw_message: "[CQ:at,qq=999999] 显式艾特消息",
+      });
+      await new Promise((r) => setTimeout(r, 25));
+      expect(receivedBatches.length).toBe(2);
+
+      // 4. Goodbye closes flow window after forwarding the farewell
+      nowMs += 10_000;
+      world.ingestObserverPush({
+        post_type: "message",
+        message_type: "group",
+        group_id: 929821850,
+        self_id: 999999,
+        user_id: 1001,
+        message_id: 204,
+        time: Math.floor(nowMs / 1000),
+        sender: { nickname: "测试用户" },
+        raw_message: "好啦先去忙了回头聊",
+      });
+      await new Promise((r) => setTimeout(r, 25));
+      expect(receivedBatches.length).toBe(3);
+
+      // Subsequent message after goodbye is NOT forwarded
+      nowMs += 10_000;
+      world.ingestObserverPush({
+        post_type: "message",
+        message_type: "group",
+        group_id: 929821850,
+        self_id: 999999,
+        user_id: 1002,
+        message_id: 205,
+        time: Math.floor(nowMs / 1000),
+        sender: { nickname: "路人" },
+        raw_message: "群里随便聊聊",
+      });
+      await new Promise((r) => setTimeout(r, 25));
+      expect(receivedBatches.length).toBe(3);
+    } finally {
+      disp.dispose();
+      batcher.dispose();
+    }
+  });
 });

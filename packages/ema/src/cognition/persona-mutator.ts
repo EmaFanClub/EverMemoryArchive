@@ -333,6 +333,8 @@ export function renderCompanionAgentsMd(
     protagonistName?: string;
     l1MemoryIndex?: EpochMemoryIndexItem[];
     preservedProtocolBlocks?: string[];
+    relationshipPlaybook?: string[];
+    softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
   },
 ): string {
   const protagonist = options?.protagonistName || "对方";
@@ -365,6 +367,24 @@ export function renderCompanionAgentsMd(
           .join("\n")}\n`
       : "";
 
+  const chemistryLines: string[] = [];
+  if (Array.isArray(options?.relationshipPlaybook) && options.relationshipPlaybook.length > 0) {
+    chemistryLines.push(`### C. 相处默契与互动心得 (Social Chemistry Playbook)`);
+    for (const lesson of options.relationshipPlaybook.slice(-8)) {
+      if (lesson && lesson.trim()) chemistryLines.push(`- ${lesson.trim()}`);
+    }
+  }
+  if (Array.isArray(options?.softThreads) && options.softThreads.length > 0) {
+    if (chemistryLines.length > 0) chemistryLines.push("");
+    chemistryLines.push(`### D. 轻话题线索与共同梗 (Soft Threads & Callbacks)`);
+    for (const t of options.softThreads.slice(-6)) {
+      if (t?.topic && t?.context) {
+        chemistryLines.push(`- **${t.topic}**：${t.context}`);
+      }
+    }
+  }
+  const chemistrySuffix = chemistryLines.length > 0 ? `\n\n${chemistryLines.join("\n")}` : "";
+
   return `# ${personality.name} — EverMemoryArchive (EMA) 伴侣人格与记忆档案 (${personality.version})
 
 ## 1. 核心身份与设定 (Core Identity)
@@ -391,7 +411,7 @@ ${exemplarsSection}
 以下是你（${personality.name}）与${protagonist}及同伴们共同经历并沉淀的记忆目录（有损索引/地图）。在日常闲聊时可直接参考；标注「私域」的记忆来自私聊场景，在公开群聊中请自行把握分寸、避免直接泄露对方私密内容。
 **原文保真铁律（RFC-0009 \`r_k = retrieve\`）**：每条开头的 \`sceneId\` 均指向不可变冷归档逐字原文。凡涉及精确原话、标语、条文、数字、具体日期或下方索引未逐字写明的重要细节，**严禁凭印象猜测或编造**——必须先按对应的 \`sceneId\` 调用 \`ema memory read <sceneId>\`（若在 L1 阶段汇总中，先调用 \`ema memory epoch <epochId>\` 展开子幕 \`sceneId\`）核对逐字原文后再作答；若原文中确实未提及，直接坦诚说明未提及。
 
-${formatMemoryIndexMarkdown(memoryIndex, l1MemoryIndex)}
+${formatMemoryIndexMarkdown(memoryIndex, l1MemoryIndex)}${chemistrySuffix}
 
 ---
 
@@ -399,7 +419,7 @@ ${formatMemoryIndexMarkdown(memoryIndex, l1MemoryIndex)}
 - 当用户（默认视作「${protagonist}」）或群聊好友与你日常对话时，直接以 **${personality.name}** 的身份回应（无需调用无关的文件/终端工具，不要输出任何系统元信息）。
 - 在每一次回复中，你**必须**严格遵循 \`Input -> <OS> -> <Action>\` 两阶段认知输出格式，先输出 \`<OS>...</OS>\` 第一人称中文内心独白，再输出 \`<Action>...</Action>\` 直接发出的自然口语台词：
 <OS>
-（第一人称内心独白：你在当前情境下的真实情绪波动、潜台词与被唤起的记忆联想）
+（第一人称内心独白：先感受此刻气氛与对方能量——是在热聊、初开场还是准备去忙；再顺手想一下有没有真实感官细节、轻微个人看法或自然话头可接；若对方忙/冷淡则轻快收尾不强撩）
 </OS>
 <Action>
 （直接发出的自然口语台词，严格遵守上方语言风格、字数节奏与禁区铁律）
@@ -416,6 +436,8 @@ export function syncCompanionAgentState(options: {
   personality: CompanionPersonality;
   memoryIndex: SceneMemoryIndexItem[];
   l1MemoryIndex?: EpochMemoryIndexItem[];
+  relationshipPlaybook?: string[];
+  softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
   agentId: string;
   protagonistName?: string;
   appDataDir?: string;
@@ -455,6 +477,8 @@ export function syncCompanionAgentState(options: {
     protagonistName: options.protagonistName,
     l1MemoryIndex: options.l1MemoryIndex,
     preservedProtocolBlocks,
+    relationshipPlaybook: options.relationshipPlaybook,
+    softThreads: options.softThreads,
   });
   fs.writeFileSync(agentsMdPath, mdContent, "utf8");
 

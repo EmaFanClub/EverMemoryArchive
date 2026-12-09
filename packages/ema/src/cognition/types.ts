@@ -425,6 +425,10 @@ export interface CompanionCognitiveState {
   sessionTurnCursors: Record<string, number>;
   /** Scene IDs that have already undergone dreaming hindsight consolidation */
   dreamedSceneIds: string[];
+  /** Bounded social-chemistry lessons distilled by D_0/D_1 from real interaction feedback (max 8) */
+  relationshipPlaybook?: string[];
+  /** Lightweight shared conversational threads / inside jokes for natural cross-day callbacks (max 6) */
+  softThreads?: Array<{ topic: string; context: string; updatedAt: string }>;
   /** Optional anchor benchmark windows used as regression gate during dreaming */
   anchorBenchmarkScenes?: SceneWindow[];
   updatedAt: string;

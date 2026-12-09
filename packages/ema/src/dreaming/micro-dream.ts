@@ -1086,13 +1086,16 @@ export class EmaMicroDreamEngine {
           `请以「${this.config.targetCharacter}」的第一人称视角，把刚刚这组新互动浓缩成一条极简、高信息密度的 Memory Index 项，要求保留所有关键事实、人物/频道上下文、时间约定、更正与情绪变化，绝不编造。`,
           `同时仅基于下方【本组新增轨迹摘要】判断是否有值得后续跟进的「未闭合事件（openLoops）」（没有则填空数组，绝不要混入其他频道的历史）。`,
           `注意 dueInMinutes 必须贴合语境：若刚答应对方「这就去/马上找/给你淘点歌/一会儿发你」等即时行动，dueInMinutes 填 3~10（几分钟内兑现，绝不要填 180）；若是明确约定稍后/明天的事，按实际分钟数填写。`,
+          `另外可选提取两项轻社交沉淀（没有就留空，绝不硬凑）：`,
+          `- softThreads：对方随口提过的偏好、正在忙的事、有趣小梗（供之后自然回响，不是硬承诺）；`,
+          `- chemistryLesson：若本组对话出现了明显的正/负反馈（例如对方秒回很开心、对某类细节很有共鸣，或直接纠偏/冷场），用 1 句 30 字以内的第一人称相处心得记下，没有则填 ""。`,
           ``,
           `【本组新增轨迹摘要】`,
           formatTurnsSnippet(newTurns),
           existingLoopsHint,
           ``,
           `请严格输出纯 JSON（不要多余文本）：`,
-          `{"title":"12字以内短标题","summary":"120字以内高密度摘要","innerOSArc":"60字以内内心情绪变化","keyFacts":["关键事实/约定/偏好1"],"openLoops":[{"title":"10字以内钩子","summary":"一句具体背景","dueInMinutes":5}],"resolvedLoopIds":[]}`,
+          `{"title":"12字以内短标题","summary":"120字以内高密度摘要","innerOSArc":"60字以内内心情绪变化","keyFacts":["关键事实/约定/偏好1"],"openLoops":[{"title":"10字以内钩子","summary":"一句具体背景","dueInMinutes":5}],"resolvedLoopIds":[],"softThreads":[{"topic":"短主题","context":"一句背景"}],"chemistryLesson":""}`,
         ].join("\n")
       : [
           `[EMA 后台微做梦 D_0 — 仅整理记忆索引，严禁调用任何工具或发送消息]`,
@@ -1117,6 +1120,8 @@ export class EmaMicroDreamEngine {
     let keyFacts: string[] = [];
     let extractedOpenLoops: ExtractedOpenLoopDraft[] = [];
     let resolvedLoopIds: string[] = [];
+    let extractedSoftThreads: Array<{ topic: string; context: string; updatedAt: string }> = [];
+    let chemistryLesson = "";
 
     try {
       const parsed = extractJsonFromLlm<{
@@ -1126,6 +1131,8 @@ export class EmaMicroDreamEngine {
         keyFacts?: unknown;
         openLoops?: unknown;
         resolvedLoopIds?: unknown;
+        softThreads?: unknown;
+        chemistryLesson?: unknown;
       }>(forkRes.text);
       title = typeof parsed?.title === "string" ? parsed.title.trim().slice(0, 40) : "";
       summary = typeof parsed?.summary === "string" ? parsed.summary.trim() : "";
@@ -1163,6 +1170,28 @@ export class EmaMicroDreamEngine {
         resolvedLoopIds = parsed.resolvedLoopIds
           .map((id) => String(id || "").trim())
           .filter((id) => validIds.has(id));
+      }
+      if (Array.isArray(parsed?.softThreads)) {
+        const nowIso = new Date().toISOString();
+        extractedSoftThreads = parsed.softThreads
+          .filter(
+            (item: any) =>
+              item &&
+              typeof item === "object" &&
+              typeof item.topic === "string" &&
+              item.topic.trim() &&
+              typeof item.context === "string" &&
+              item.context.trim(),
+          )
+          .map((item: any) => ({
+            topic: String(item.topic).trim().slice(0, 32),
+            context: String(item.context).trim().slice(0, 120),
+            updatedAt: nowIso,
+          }))
+          .slice(0, 3);
+      }
+      if (typeof parsed?.chemistryLesson === "string" && parsed.chemistryLesson.trim()) {
+        chemistryLesson = parsed.chemistryLesson.trim().slice(0, 80);
       }
     } catch {
       // Handled by strict validation below
@@ -1241,11 +1270,28 @@ export class EmaMicroDreamEngine {
           ...latest.sessionTurnCursors,
           [canonicalSessionId]: lastTurn.turnIndex,
         };
+        let nextPlaybook = Array.isArray(latest.relationshipPlaybook)
+          ? [...latest.relationshipPlaybook]
+          : [];
+        if (chemistryLesson && !nextPlaybook.includes(chemistryLesson)) {
+          nextPlaybook.push(chemistryLesson);
+          if (nextPlaybook.length > 8) nextPlaybook = nextPlaybook.slice(-8);
+        }
+        let nextSoftThreads = Array.isArray(latest.softThreads) ? [...latest.softThreads] : [];
+        if (extractedSoftThreads.length > 0) {
+          for (const st of extractedSoftThreads) {
+            nextSoftThreads = nextSoftThreads.filter((x) => x.topic !== st.topic);
+            nextSoftThreads.push(st);
+          }
+          if (nextSoftThreads.length > 6) nextSoftThreads = nextSoftThreads.slice(-6);
+        }
         return {
           nextState: {
             ...latest,
             memoryIndex: nextMemoryIndex,
             sessionTurnCursors: nextCursors,
+            ...(nextPlaybook.length > 0 ? { relationshipPlaybook: nextPlaybook } : {}),
+            ...(nextSoftThreads.length > 0 ? { softThreads: nextSoftThreads } : {}),
           },
           result: undefined,
         };
@@ -1254,6 +1300,8 @@ export class EmaMicroDreamEngine {
     state.memoryIndex = committedState.memoryIndex;
     state.l1MemoryIndex = committedState.l1MemoryIndex;
     state.sessionTurnCursors = committedState.sessionTurnCursors;
+    state.relationshipPlaybook = committedState.relationshipPlaybook;
+    state.softThreads = committedState.softThreads;
     state.updatedAt = committedState.updatedAt;
 
     let indexBytesAfter = measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex);
@@ -1638,6 +1686,8 @@ export class EmaMicroDreamEngine {
       personality: state.personality,
       memoryIndex: state.memoryIndex,
       l1MemoryIndex: state.l1MemoryIndex,
+      relationshipPlaybook: state.relationshipPlaybook,
+      softThreads: state.softThreads,
       agentId: this.config.companionAgentId,
       protagonistName: state.protagonistName,
       appDataDir: this.config.appDataDir,
