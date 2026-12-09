@@ -16,6 +16,7 @@ import {
   discoverLatestAgentRouteSession,
   discoverLocalPenguinConnection,
   evaluateBehavioralTurnQuality,
+  evaluateConversationRhythm,
   type EmaTestHarness,
 } from "../../src/index.js";
 
@@ -143,6 +144,7 @@ describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () 
       expect(t4.flowStateBefore.mode).toBe("COOLDOWN");
       expect(t4.outboundBubbles.length).toBeGreaterThanOrEqual(1);
       expect(q4.goodbyeOverchasing).toBe(false);
+      console.log("[Fork Multi-Turn Rhythm]", evaluateConversationRhythm(harness.getTurns()));
     },
     300_000,
   );
@@ -201,6 +203,7 @@ describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () 
       expect(q2.hasMusicCriticJargon).toBe(false);
       expect(q2.hasOutOfCharacterBroOrElderTone).toBe(false);
       expect(q2.hasStageBracket).toBe(false);
+      console.log("[Fresh Live Multi-Turn Rhythm]", evaluateConversationRhythm(harness.getTurns()));
     },
     300_000,
   );

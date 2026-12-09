@@ -16,6 +16,7 @@ export interface ObjectiveTurnMetrics {
   commaCount: number;
   periodCount: number;
   hasKaomoji: boolean;
+  hasTrailingQuestion: boolean;
   adjacentBigramJaccard: number;
   nameCallingHit: boolean;
   unpromptedLoreHit: boolean;
@@ -42,6 +43,7 @@ export interface WindowObjectiveSummary {
   unpromptedLoreRate: number;
   commaChainingRate: number;
   doubleBubbleRate: number;
+  trailingQuestionRate: number;
   flagCounts: Record<string, number>;
 }
 
@@ -80,6 +82,19 @@ const CAUSAL_OVEREXPLAIN_REGEX =
 
 export function stripKaomoji(text: string): string {
   return (text || "").replace(KAOMOJI_REGEX, "").trim();
+}
+
+const TRAILING_QUESTION_CLAUSE_RE =
+  /(?:[?？]|(?:有没有|是不是|喜不喜欢|好不好|要不要|行不行|能不能|会不会|你更|你觉得|还是|哪[个一首段句种]|什么|怎么|为啥|为什么|几[点个])[^，。！!?\n]{0,24}(?:呀|吗|嘛|呢|哦|吧)?)$/;
+
+export function detectTrailingQuestion(raw: string): boolean {
+  const cleaned = stripKaomoji(raw || "")
+    .replace(/[」』"'\s~～]+$/g, "")
+    .trim();
+  if (!cleaned) return false;
+  if (/[?？]$/.test(cleaned)) return true;
+  const tail = cleaned.split(/[，。！!；;\n]/).pop()?.trim() || cleaned;
+  return TRAILING_QUESTION_CLAUSE_RE.test(tail);
 }
 
 export function detectKaomoji(text: string): boolean {
@@ -219,6 +234,7 @@ export function evaluateTurnObjectiveMetrics(options: {
   const commaCount = (strippedPred.match(/，/g) || []).length;
   const periodCount = (strippedPred.match(/。/g) || []).length;
   const hasKaomoji = detectKaomoji(predictedAction);
+  const hasTrailingQuestion = detectTrailingQuestion(predictedAction);
 
   const prevPred =
     priorPredictions.length > 0
@@ -346,6 +362,22 @@ export function evaluateTurnObjectiveMetrics(options: {
       }
     }
 
+    // Consecutive trailing-question reflex:
+    // - 2 consecutive turns BOTH inventing trailing questions when neither GT was a question, OR
+    // - 3 consecutive turns ALL ending in trailing questions when current GT is not a question.
+    if (hasTrailingQuestion && !detectTrailingQuestion(gtActionText) && priorPredictions.length >= 1) {
+      const prev1 = priorPredictions[priorPredictions.length - 1];
+      const prev1PredQ = detectTrailingQuestion(prev1.predictedAction);
+      const prev1GtQ = detectTrailingQuestion(prev1.gtActionText);
+      const prev2PredQ =
+        priorPredictions.length >= 2 &&
+        detectTrailingQuestion(priorPredictions[priorPredictions.length - 2].predictedAction);
+      if (prev1PredQ && (!prev1GtQ || prev2PredQ)) {
+        flags.push("TRAILING_QUESTION_STREAK");
+        penalty += 12;
+      }
+    }
+
     // Unprompted lore stuffing (>= 2 prior turns already used lore unprompted in this scene)
     if (unpromptedLoreHit) {
       const priorLoreHits = priorPredictions.filter((pp) =>
@@ -377,6 +409,7 @@ export function evaluateTurnObjectiveMetrics(options: {
       commaCount,
       periodCount,
       hasKaomoji,
+      hasTrailingQuestion,
       adjacentBigramJaccard,
       nameCallingHit,
       unpromptedLoreHit,
@@ -485,6 +518,9 @@ export function evaluateSceneObjectiveMetrics(options: {
       ),
       commaChainingRate: Number(((flagCounts["COMMA_CHAINING"] || 0) / n).toFixed(3)),
       doubleBubbleRate: Number(((flagCounts["DOUBLE_BUBBLE"] || 0) / n).toFixed(3)),
+      trailingQuestionRate: Number(
+        (perTurn.filter((r) => r.metrics.hasTrailingQuestion).length / n).toFixed(3),
+      ),
       flagCounts,
     },
   };

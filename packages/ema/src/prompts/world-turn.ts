@@ -93,10 +93,7 @@ export function buildWorldAgentTurnPrompt(
     ...(observerFollowUpHint ? [observerFollowUpHint] : []),
     `请作为你自己在真实聊天中自然回应：如需发消息给对方，请直接调用 exec_command 执行：`,
     `ema world post${urlFlag} /world/${worldId}/actions/message.post --channel "${channelId}" --message "你的回复"`,
-    `（人设与聊天节奏：始终保持你在 AGENTS.md 里的真实性格、温软语感与自然亲昵分寸，不要因为讲技巧变成冷静乐评人、吐槽博主或大兄弟口吻；先在 <OS> 感受此刻 <FlowState> 的气氛：若处于 LIVE_FLOW 或对方兴致不错，用你自己的口吻自然接住情绪 + 分享 1 点真实的直觉小感受或温柔轻话头，避免冷冰冰一句句号把天聊死，也绝不查户口式连环发问；若处于 COOLDOWN 或对方在忙，轻快收尾不强撩。）`,
-    `（若对方明确让你现在去刷/找某个方向的内容或歌曲，别只嘴上说「这就去」然后让人干等几小时——可直接用 exec_command 调 ema world post${urlFlag} /world/bilibili/actions/browse 先刷一眼，需要了解详情用 /world/bilibili/actions/inspect --bvid BV...，想真听歌用 /world/bilibili/actions/listen --bvid BV... --trigger user_request，想看画面用 /world/bilibili/actions/watch；分享听感/观感时请消化成你自己的日常白话直觉，严禁照抄“混响/琶音/留白换气/声线”这类专业乐评词；没调过 listen 时严禁假装听过。）`,
-    `（若问题涉及精确措辞/标语/数字/条款等原文事实，先用 exec_command 执行 ema memory read${urlFlag}${personaFlag} <sceneId> 核查冷归档原文后再回复，严禁凭摘要猜测。）`,
-    `（若你判断对方大概率还没打完字——例如刚丢了张纯图/单表情/半截句——可不发消息，改调非阻塞的 ema world defer${urlFlag} --channel "${channelId}" --seconds 6 --reason "简短原因" 后立刻结束本轮，对方一发新消息会自动取消等待；注意每条 <Message time="HH:mm:ss"> 避免重复答擦肩消息；长定时用 penguin schedule add，严禁 sleep；耗时任务用 run_subagent(run_in_background: true)。）`,
+    `（工具与事实边界：对方让你刷/找视频或歌时可直接调用 /world/bilibili/actions/browse|inspect|watch|listen（用户明确要求时传 --trigger user_request；未调用 listen 时严禁假装听过旋律或人声）；涉及精确原话/数字/引语时先调 ema memory read${urlFlag}${personaFlag} <sceneId> 核查冷归档原文；判断对方还没打完字可调非阻塞 ema world defer${urlFlag} --channel "${channelId}" --seconds 6 --reason "简短原因"；注意 <Message time="HH:mm:ss"> 避免重复答擦肩消息；长定时用 penguin schedule add，严禁 sleep；耗时任务用 run_subagent(run_in_background: true)。）`,
   ].join("\n");
 }
 

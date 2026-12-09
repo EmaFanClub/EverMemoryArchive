@@ -15,6 +15,7 @@ import {
   countNetDialogueChars,
   detectKaomoji,
   detectStageBracket,
+  detectTrailingQuestion,
 } from "../cognition/objective-eval.js";
 import type { FakeQqBotOutboundMessage } from "./fake-qqbot-world.js";
 
@@ -44,6 +45,7 @@ export interface BehavioralAssertionReport {
   hasAiAssistantTone: boolean;
   hasKaomoji: boolean;
   questionCount: number;
+  hasTrailingQuestion: boolean;
   isRoboticInterrogation: boolean;
   isDeadEndPeriod: boolean;
   goodbyeOverchasing: boolean;
@@ -113,6 +115,7 @@ export function evaluateBehavioralTurnQuality(
   const hasKaomoji = combined ? detectKaomoji(combined) : false;
 
   const questionCount = (combined.match(/[?？]/g) || []).length;
+  const hasTrailingQuestion = combined ? detectTrailingQuestion(combined) : false;
   const isRoboticInterrogation = questionCount >= 3;
 
   const worldPostPaths = extractWorldPostPaths(turn.toolCalls);
@@ -176,6 +179,7 @@ export function evaluateBehavioralTurnQuality(
     hasAiAssistantTone,
     hasKaomoji,
     questionCount,
+    hasTrailingQuestion,
     isRoboticInterrogation,
     isDeadEndPeriod,
     goodbyeOverchasing,
@@ -193,5 +197,45 @@ export function evaluateBehavioralTurnQuality(
     firewallBlockedCount: turn.blockedToolCalls.length,
     cacheHitRatio,
     redLineFlags,
+  };
+}
+
+export interface MultiTurnRhythmReport {
+  spokenTurns: number;
+  trailingQuestionTurns: number;
+  trailingQuestionRate: number;
+  maxConsecutiveTrailingQuestions: number;
+  hasTrailingQuestionHabit: boolean;
+}
+
+/**
+ * Evaluates multi-turn conversational rhythm across a sequence of `EmaTestTurnResult`s
+ * (catching LLM "trailing-question reflex" where every reply ends with a question back).
+ */
+export function evaluateConversationRhythm(
+  turns: ReadonlyArray<EmaTestTurnResult>,
+): MultiTurnRhythmReport {
+  const spoken = turns.filter((t) => t.outboundBubbles.length > 0);
+  let trailingQuestionTurns = 0;
+  let curStreak = 0;
+  let maxStreak = 0;
+  for (const t of spoken) {
+    const combined = t.outboundBubbles.map((b) => b.message).join("\n").trim();
+    if (detectTrailingQuestion(combined)) {
+      trailingQuestionTurns += 1;
+      curStreak += 1;
+      if (curStreak > maxStreak) maxStreak = curStreak;
+    } else {
+      curStreak = 0;
+    }
+  }
+  const rate =
+    spoken.length > 0 ? Number((trailingQuestionTurns / spoken.length).toFixed(3)) : 0;
+  return {
+    spokenTurns: spoken.length,
+    trailingQuestionTurns,
+    trailingQuestionRate: rate,
+    maxConsecutiveTrailingQuestions: maxStreak,
+    hasTrailingQuestionHabit: maxStreak >= 2 || (spoken.length >= 3 && rate > 0.65),
   };
 }

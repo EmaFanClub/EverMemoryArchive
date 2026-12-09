@@ -18,7 +18,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   createEmaTestHarness,
   createTestToolFirewall,
+  detectTrailingQuestion,
   evaluateBehavioralTurnQuality,
+  evaluateConversationRhythm,
   type EmaTestHarness,
 } from "../../src/index.js";
 
@@ -301,5 +303,16 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
     expect(q3.hasOutOfCharacterBroOrElderTone).toBe(true);
     expect(q3.redLineFlags).toContain("MUSIC_CRITIC_JARGON");
     expect(q3.redLineFlags).toContain("OOC_BRO_OR_ELDER_TONE");
+
+    // Trailing-question reflex detection (catches both explicit `?` and Chinese trailing question phrasing,
+    // without false-positiving on warm statements ending in 呀/啦/呢)
+    expect(detectTrailingQuestion("你听到那儿有没有起鸡皮疙瘩呀")).toBe(true);
+    expect(detectTrailingQuestion("你也喜欢这版的节奏嘛？")).toBe(true);
+    expect(detectTrailingQuestion("一大早就投喂大薯条呀，我也超喜欢主人的~")).toBe(false);
+    expect(detectTrailingQuestion("开头钢琴安安静静的，听得心情都变好啦")).toBe(false);
+    const rhythm = evaluateConversationRhythm([t1, t2, t3]);
+    expect(rhythm.spokenTurns).toBe(3);
+    expect(rhythm.maxConsecutiveTrailingQuestions).toBe(1);
+    expect(rhythm.hasTrailingQuestionHabit).toBe(false);
   });
 });
