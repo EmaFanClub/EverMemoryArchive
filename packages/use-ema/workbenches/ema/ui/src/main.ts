@@ -33,9 +33,14 @@ import {
 import { renderWorldCatalog } from "./worlds.js";
 import { initAvatarCropper } from "./cropper.js";
 import {
+  applyBudgetPreset,
   loadBudgetSummary,
   loadLifeRhythmSummary,
+  markBudgetDirty,
   saveBudgetPolicy,
+  setBudgetLedgerFilter,
+  syncBudgetPresetSelection,
+  toggleBudgetLedgerExpanded,
 } from "./budget.js";
 import type { ArchiveTab, SessionFilter } from "./types.js";
 
@@ -326,8 +331,38 @@ document.addEventListener("DOMContentLoaded", () => {
         document.querySelectorAll("#budget-mode-selector .budget-mode-btn").forEach((b) => {
           b.classList.toggle("active", b.getAttribute("data-budget-mode") === mode);
         });
+        syncBudgetPresetSelection();
+        markBudgetDirty(true);
       }
     });
+  });
+
+  document.querySelectorAll("#budget-preset-selector .budget-preset-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyBudgetPreset(btn);
+    });
+  });
+
+  document
+    .querySelectorAll("#budget-advanced-details input, #budget-advanced-details select")
+    .forEach((el) => {
+      el.addEventListener("change", () => {
+        syncBudgetPresetSelection();
+        markBudgetDirty(true);
+      });
+    });
+
+  document.querySelectorAll("#budget-ledger-filters .budget-filter-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const f = btn.getAttribute("data-ledger-filter");
+      if (f === "all" || f === "leisure" || f === "essential") {
+        setBudgetLedgerFilter(f);
+      }
+    });
+  });
+
+  document.getElementById("btn-budget-ledger-more")?.addEventListener("click", () => {
+    toggleBudgetLedgerExpanded();
   });
 
   document.getElementById("btn-save-budget")?.addEventListener("click", () => {

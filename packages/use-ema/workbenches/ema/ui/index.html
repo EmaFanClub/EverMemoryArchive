@@ -401,11 +401,11 @@
         <div class="narrow-container budget-container">
           <div class="section-header">
             <div>
-              <h1 class="section-title">预算与感官授权</h1>
-              <p class="section-desc">「必需运行」与「世界零用钱」严格分账：去外部世界玩绝不挤占日常对话与记忆整理。</p>
+              <h1 class="section-title">预算与零用钱</h1>
+              <p class="section-desc">日常对话与外部世界独立分账，玩耍超额自动降级为纯文本，绝不打断陪伴。</p>
             </div>
             <div class="world-header-actions">
-              <button id="btn-refresh-budget" class="btn btn-secondary btn-sm" type="button">刷新账本</button>
+              <button id="btn-refresh-budget" class="btn btn-secondary btn-sm" type="button">刷新</button>
             </div>
           </div>
 
@@ -413,174 +413,237 @@
           <div id="budget-approvals-card" class="budget-card budget-approvals-card" style="display: none;">
             <div class="budget-card-head">
               <div>
-                <span class="pane-title">待审批的临时加额请求</span>
-                <span class="meta-label" style="margin-left: 8px;">放行后签发一次性临时授权票据</span>
+                <h2 class="budget-card-title">待确认的加额请求</h2>
+                <p class="budget-card-sub">放行后仅本次生效，不改动你的默认上限</p>
               </div>
             </div>
             <div id="budget-approvals-list" class="budget-approvals-list"></div>
           </div>
 
-          <!-- Dual-Track Budget Summary Grid -->
+          <!-- Dual-Track Hero Accounts -->
           <div class="budget-dual-grid">
-            <!-- Track 1: Essential Operations -->
-            <div class="budget-card">
-              <div class="budget-card-head">
-                <div>
-                  <h2 class="budget-card-title">必需运行</h2>
-                  <p class="budget-card-sub">对话回复 · D0/D1 记忆归档 · 点名看听</p>
-                </div>
-                <span class="budget-badge budget-badge-essential" id="budget-ess-badge">永不阻断</span>
-              </div>
-
-              <div class="budget-meter-block">
-                <div class="budget-meter-row">
-                  <span class="meta-label">今日消耗 / 预警线</span>
-                  <span id="budget-ess-today" class="budget-mono">$0.0000 / $1.00</span>
-                </div>
-                <div class="budget-bar-track">
-                  <div id="budget-ess-today-fill" class="budget-bar-fill essential" style="width: 0%;"></div>
-                </div>
-              </div>
-
-              <div class="budget-meter-block">
-                <div class="budget-meter-row">
-                  <span class="meta-label">本月累计 / 月预警线</span>
-                  <span id="budget-ess-month" class="budget-mono">$0.0000 / $20.00</span>
-                </div>
-                <div class="budget-bar-track">
-                  <div id="budget-ess-month-fill" class="budget-bar-fill essential" style="width: 0%;"></div>
-                </div>
-              </div>
-
-              <div id="budget-ess-breakdown" class="budget-breakdown-chips"></div>
-            </div>
-
-            <!-- Track 2: World Leisure Allowance -->
-            <div class="budget-card">
+            <!-- Track 1 (Primary focus): World Leisure Allowance -->
+            <div class="budget-card budget-hero-card budget-hero-leisure">
               <div class="budget-card-head">
                 <div>
                   <h2 class="budget-card-title">世界零用钱</h2>
-                  <p class="budget-card-sub">自主刷 B 站 · 看关键帧 · 听歌切片 · 主动互动</p>
+                  <p class="budget-card-sub">自主刷 B 站 · 看帧 · 听歌切片</p>
                 </div>
                 <span class="budget-badge budget-badge-leisure" id="budget-leis-badge">独立硬顶</span>
               </div>
 
-              <div class="budget-meter-block">
-                <div class="budget-meter-row">
-                  <span class="meta-label">今日已用 / 日硬顶</span>
-                  <span id="budget-leis-today" class="budget-mono">$0.0000 / $0.05</span>
+              <div class="budget-hero-metric">
+                <div class="budget-hero-main">
+                  <span id="budget-leis-hero" class="budget-hero-num">¥0.00</span>
+                  <span id="budget-leis-today" class="budget-hero-cap">/ 日上限 ¥0.36</span>
                 </div>
-                <div class="budget-bar-track">
-                  <div id="budget-leis-today-fill" class="budget-bar-fill leisure" style="width: 0%;"></div>
-                </div>
+                <span id="budget-leis-usd" class="budget-hero-usd">$0.00 / $0.05</span>
               </div>
 
-              <div class="budget-meter-block">
-                <div class="budget-meter-row">
-                  <span class="meta-label">本月已用 / 月硬顶</span>
-                  <span id="budget-leis-month" class="budget-mono">$0.0000 / $1.00</span>
-                </div>
-                <div class="budget-bar-track">
-                  <div id="budget-leis-month-fill" class="budget-bar-fill leisure" style="width: 0%;"></div>
-                </div>
+              <div class="budget-bar-track">
+                <div id="budget-leis-today-fill" class="budget-bar-fill leisure" style="width: 0%;"></div>
+              </div>
+
+              <div class="budget-sub-row">
+                <span class="meta-label">本月累计</span>
+                <span id="budget-leis-month" class="budget-mono">¥0.00 / ¥7.25</span>
+              </div>
+              <div class="budget-bar-track budget-bar-thin">
+                <div id="budget-leis-month-fill" class="budget-bar-fill leisure" style="width: 0%;"></div>
               </div>
 
               <div id="budget-sense-counters" class="budget-sense-counters"></div>
               <div id="budget-leis-breakdown" class="budget-breakdown-chips"></div>
             </div>
+
+            <!-- Track 2: Essential Operations -->
+            <div class="budget-card budget-hero-card budget-hero-essential">
+              <div class="budget-card-head">
+                <div>
+                  <h2 class="budget-card-title">必需运行</h2>
+                  <p class="budget-card-sub">聊天回复 · 记忆归档 · 点名看听</p>
+                </div>
+                <span class="budget-badge budget-badge-essential" id="budget-ess-badge">永不阻断</span>
+              </div>
+
+              <div class="budget-hero-metric">
+                <div class="budget-hero-main">
+                  <span id="budget-ess-hero" class="budget-hero-num">¥0.00</span>
+                  <span id="budget-ess-today" class="budget-hero-cap">/ 预警 ¥7.25</span>
+                </div>
+                <span id="budget-ess-usd" class="budget-hero-usd">$0.00 / $1.00</span>
+              </div>
+
+              <div class="budget-bar-track">
+                <div id="budget-ess-today-fill" class="budget-bar-fill essential" style="width: 0%;"></div>
+              </div>
+
+              <div class="budget-sub-row">
+                <span class="meta-label">本月累计</span>
+                <span id="budget-ess-month" class="budget-mono">¥0.00 / ¥145</span>
+              </div>
+              <div class="budget-bar-track budget-bar-thin">
+                <div id="budget-ess-month-fill" class="budget-bar-fill essential" style="width: 0%;"></div>
+              </div>
+
+              <div id="budget-ess-breakdown" class="budget-breakdown-chips"></div>
+            </div>
           </div>
 
-          <!-- Authorization Policy & Sensory Model Config -->
-          <div class="budget-card">
+          <!-- Simple Mode + Quick Presets + Collapsible Advanced Config -->
+          <div class="budget-card budget-policy-card">
             <div class="budget-card-head">
               <div>
-                <h2 class="budget-card-title">感官授权与额度配置</h2>
-                <p class="budget-card-sub">由内核 BudgetGate 强制执行；超额自动平滑降级为仅文本详情，绝不静默超支。</p>
+                <h2 class="budget-card-title">零用钱与感官授权</h2>
+                <p class="budget-card-sub">选一个顺手的模式即可，精细阈值和模型已收进下方高级设置。</p>
               </div>
-              <span id="budget-unit-cost-hint" class="meta-label budget-mono"></span>
+              <span id="budget-cache-hint" class="budget-cache-pill">缓存 0 条 · 不重复扣费</span>
             </div>
 
             <div class="budget-mode-row" id="budget-mode-selector" role="radiogroup" aria-label="授权模式">
-              <button class="budget-mode-btn" data-budget-mode="text_only" type="button">
-                <span class="budget-mode-name">仅文本</span>
-                <span class="budget-mode-desc">只读简介/热评，零音视频费用</span>
-              </button>
               <button class="budget-mode-btn active" data-budget-mode="allowance" type="button">
-                <span class="budget-mode-name">零用钱自主</span>
-                <span class="budget-mode-desc">额度内自主看帧/听歌切片</span>
+                <div class="budget-mode-head">
+                  <span class="budget-mode-name">零用钱自主</span>
+                  <span class="budget-mode-tag">推荐</span>
+                </div>
+                <span class="budget-mode-desc">每日额度内自主看视频和听歌，花完自动降级为纯文本</span>
+              </button>
+              <button class="budget-mode-btn" data-budget-mode="text_only" type="button">
+                <div class="budget-mode-head">
+                  <span class="budget-mode-name">仅文本省钱</span>
+                </div>
+                <span class="budget-mode-desc">只读标题、简介和热评，零音视频额外费用</span>
               </button>
               <button class="budget-mode-btn" data-budget-mode="ask_before_heavy" type="button">
-                <span class="budget-mode-name">重消费先问我</span>
-                <span class="budget-mode-desc">超单次阈值先征求同意</span>
+                <div class="budget-mode-head">
+                  <span class="budget-mode-name">重消费先问我</span>
+                </div>
+                <span class="budget-mode-desc">超过单次阈值时先征求你的同意再看/听</span>
               </button>
             </div>
 
-            <div class="budget-form-grid">
-              <div class="field-group">
-                <label class="field-label" for="input-leis-daily">世界零用钱 · 日上限 (USD)</label>
-                <input type="number" id="input-leis-daily" class="field-input field-input-sm" step="0.01" min="0" value="0.05">
+            <!-- Quick 1-click Allowance Tiers -->
+            <div id="budget-preset-bar" class="budget-preset-bar">
+              <div class="budget-preset-label-row">
+                <span class="field-label">每日零用钱档位</span>
+                <span id="budget-unit-cost-hint" class="meta-label budget-mono"></span>
               </div>
-              <div class="field-group">
-                <label class="field-label" for="input-leis-monthly">世界零用钱 · 月上限 (USD)</label>
-                <input type="number" id="input-leis-monthly" class="field-input field-input-sm" step="0.1" min="0" value="1.00">
-              </div>
-              <div class="field-group">
-                <label class="field-label" for="input-ess-daily">必需运行 · 日预警线 (USD)</label>
-                <input type="number" id="input-ess-daily" class="field-input field-input-sm" step="0.1" min="0" value="1.00">
-              </div>
-              <div class="field-group">
-                <label class="field-label" for="input-ess-monthly">必需运行 · 月预警线 (USD)</label>
-                <input type="number" id="input-ess-monthly" class="field-input field-input-sm" step="1" min="0" value="20.00">
-              </div>
-              <div class="field-group">
-                <label class="field-label" for="input-max-watch-day">每日自主看关键帧上限 (次)</label>
-                <input type="number" id="input-max-watch-day" class="field-input field-input-sm" step="1" min="0" max="100" value="4">
-              </div>
-              <div class="field-group">
-                <label class="field-label" for="input-max-listen-day">每日自主听歌切片上限 (次)</label>
-                <input type="number" id="input-max-listen-day" class="field-input field-input-sm" step="1" min="0" max="100" value="3">
-              </div>
-              <div class="field-group">
-                <label class="field-label" for="input-max-listen-sec">单次切片时长上限 (秒)</label>
-                <input type="number" id="input-max-listen-sec" class="field-input field-input-sm" step="5" min="15" max="180" value="60">
-              </div>
-              <div class="field-group">
-                <label class="field-label" for="input-confirm-usd">重消费确认阈值 (USD)</label>
-                <input type="number" id="input-confirm-usd" class="field-input field-input-sm" step="0.005" min="0" value="0.01">
-              </div>
-              <div class="field-group">
-                <label class="field-label" for="select-audio-model">听觉模型（原生听歌）</label>
-                <select id="select-audio-model" class="field-select-sm budget-select">
-                  <option value="penguin-go::gemini-4-argon">gemini-4-argon (旗舰听觉 · ~¥0.038/首切片)</option>
-                  <option value="penguin-go::gemini-3.8-flash">gemini-3.8-flash (均衡听觉 · ~¥0.014/首切片)</option>
-                  <option value="penguin-go::gemini-3.5-flash-lite">gemini-3.5-flash-lite (超省听觉 · ~¥0.007/首切片)</option>
-                </select>
-              </div>
-              <div class="field-group">
-                <label class="field-label" for="select-vision-model">视觉模型（视频关键帧）</label>
-                <select id="select-vision-model" class="field-select-sm budget-select">
-                  <option value="penguin-go::gemini-3.8-flash">gemini-3.8-flash (推荐视觉 · ~¥0.01/次)</option>
-                  <option value="penguin-go::gemini-4-argon">gemini-4-argon (高精度视觉 · ~¥0.03/次)</option>
-                  <option value="penguin-go::gemini-3.5-flash-lite">gemini-3.5-flash-lite (超省视觉 · ~¥0.005/次)</option>
-                </select>
+              <div class="budget-preset-grid" id="budget-preset-selector" role="group" aria-label="每日零用钱快捷档位">
+                <button class="budget-preset-chip" data-preset-daily="0.02" data-preset-monthly="0.5" data-preset-watch="2" data-preset-listen="1" type="button">
+                  <span class="preset-title">极省</span>
+                  <span class="preset-val">≈ ¥0.15/天</span>
+                  <span class="preset-sub">约 1 首歌 / 天</span>
+                </button>
+                <button class="budget-preset-chip active" data-preset-daily="0.05" data-preset-monthly="1" data-preset-watch="4" data-preset-listen="3" type="button">
+                  <span class="preset-title">日常</span>
+                  <span class="preset-val">≈ ¥0.36/天</span>
+                  <span class="preset-sub">约 3 首歌 / 天</span>
+                </button>
+                <button class="budget-preset-chip" data-preset-daily="0.2" data-preset-monthly="4" data-preset-watch="10" data-preset-listen="8" type="button">
+                  <span class="preset-title">宽松</span>
+                  <span class="preset-val">≈ ¥1.45/天</span>
+                  <span class="preset-sub">约 8 首歌 / 天</span>
+                </button>
+                <button class="budget-preset-chip" data-preset-daily="0.5" data-preset-monthly="10" data-preset-watch="20" data-preset-listen="15" type="button">
+                  <span class="preset-title">畅玩</span>
+                  <span class="preset-val">≈ ¥3.60/天</span>
+                  <span class="preset-sub">高自由度探索</span>
+                </button>
               </div>
             </div>
 
+            <!-- Collapsible Advanced Settings -->
+            <details class="budget-advanced" id="budget-advanced-details">
+              <summary class="budget-advanced-summary">
+                <span>高级额度与感官模型</span>
+                <span id="budget-advanced-brief" class="meta-label budget-mono">听觉 gemini-4-argon · 视觉 gemini-3.8-flash</span>
+              </summary>
+              <div class="budget-advanced-body">
+                <div class="budget-adv-section">
+                  <div class="budget-adv-title">额度与预警 (USD)</div>
+                  <div class="budget-form-grid">
+                    <div class="field-group">
+                      <label class="field-label" for="input-leis-daily">零用钱 · 日硬顶</label>
+                      <input type="number" id="input-leis-daily" class="field-input field-input-sm" step="0.01" min="0" value="0.05">
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="input-leis-monthly">零用钱 · 月硬顶</label>
+                      <input type="number" id="input-leis-monthly" class="field-input field-input-sm" step="0.1" min="0" value="1.00">
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="input-ess-daily">必需运行 · 日预警</label>
+                      <input type="number" id="input-ess-daily" class="field-input field-input-sm" step="0.1" min="0" value="1.00">
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="input-ess-monthly">必需运行 · 月预警</label>
+                      <input type="number" id="input-ess-monthly" class="field-input field-input-sm" step="1" min="0" value="20.00">
+                    </div>
+                  </div>
+                </div>
+
+                <div class="budget-adv-section">
+                  <div class="budget-adv-title">感官次数与模型</div>
+                  <div class="budget-form-grid">
+                    <div class="field-group">
+                      <label class="field-label" for="input-max-watch-day">每日看关键帧上限 (次)</label>
+                      <input type="number" id="input-max-watch-day" class="field-input field-input-sm" step="1" min="0" max="100" value="4">
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="input-max-listen-day">每日听歌切片上限 (次)</label>
+                      <input type="number" id="input-max-listen-day" class="field-input field-input-sm" step="1" min="0" max="100" value="3">
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="input-max-listen-sec">单次切片时长上限 (秒)</label>
+                      <input type="number" id="input-max-listen-sec" class="field-input field-input-sm" step="5" min="15" max="180" value="60">
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="input-confirm-usd">重消费确认阈值 (USD)</label>
+                      <input type="number" id="input-confirm-usd" class="field-input field-input-sm" step="0.005" min="0" value="0.01">
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="select-audio-model">听觉模型（原生听歌）</label>
+                      <select id="select-audio-model" class="field-select-sm budget-select">
+                        <option value="penguin-go::gemini-4-argon">gemini-4-argon · 旗舰听觉 (~¥0.038/首)</option>
+                        <option value="penguin-go::gemini-3.8-flash">gemini-3.8-flash · 均衡听觉 (~¥0.014/首)</option>
+                        <option value="penguin-go::gemini-3.5-flash-lite">gemini-3.5-flash-lite · 超省听觉 (~¥0.007/首)</option>
+                      </select>
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="select-vision-model">视觉模型（视频关键帧）</label>
+                      <select id="select-vision-model" class="field-select-sm budget-select">
+                        <option value="penguin-go::gemini-3.8-flash">gemini-3.8-flash · 推荐视觉 (~¥0.01/次)</option>
+                        <option value="penguin-go::gemini-4-argon">gemini-4-argon · 高精度视觉 (~¥0.03/次)</option>
+                        <option value="penguin-go::gemini-3.5-flash-lite">gemini-3.5-flash-lite · 超省视觉 (~¥0.005/次)</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </details>
+
             <div class="budget-form-footer">
-              <span id="budget-cache-hint" class="meta-label">已缓存 0 条视频感官记录（同视频不重复扣费）</span>
+              <span id="budget-dirty-hint" class="meta-label">由内核 BudgetGate 实时执行，绝不静默超支</span>
               <button id="btn-save-budget" class="btn btn-primary btn-sm" type="button">保存策略</button>
             </div>
           </div>
 
-          <!-- Recent Ledger Entries -->
+          <!-- Recent Ledger Entries with Track Filter -->
           <div class="budget-card">
-            <div class="budget-card-head">
+            <div class="budget-card-head budget-ledger-head">
               <div>
-                <h2 class="budget-card-title">近期收支流水</h2>
-                <p class="budget-card-sub">按「必需」与「零用钱」实时入账，透明可查。</p>
+                <h2 class="budget-card-title">近期消费记录</h2>
+                <p class="budget-card-sub">每笔聊天、记忆整理和看听花费均实时可查</p>
+              </div>
+              <div class="budget-filter-tabs" id="budget-ledger-filters" role="tablist" aria-label="消费类型筛选">
+                <button class="budget-filter-btn active" data-ledger-filter="all" type="button">全部</button>
+                <button class="budget-filter-btn" data-ledger-filter="leisure" type="button">零用钱</button>
+                <button class="budget-filter-btn" data-ledger-filter="essential" type="button">必需</button>
               </div>
             </div>
             <div id="budget-ledger-list" class="budget-ledger-list"></div>
+            <div id="budget-ledger-more-wrap" class="budget-ledger-more-wrap" style="display: none;">
+              <button id="btn-budget-ledger-more" class="btn btn-ghost btn-sm" type="button">展开全部记录</button>
+            </div>
           </div>
         </div>
       </section>
@@ -648,6 +711,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script src="./dist/app.js?v=20"></script>
+  <script src="./dist/app.js?v=21"></script>
 </body>
 </html>
