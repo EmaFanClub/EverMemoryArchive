@@ -1,0 +1,46 @@
+{
+  "name": "@penguinharness/ema-world-web",
+  "version": "0.1.1",
+  "description": "Official Web Chatroom horizontal World plugin for EverMemoryArchive (EMA), registered via UseEmaPlugin.worlds for shared browser chatrooms and multi-companion web sessions.",
+  "keywords": [
+    "penguin-plugin",
+    "penguinharness",
+    "ema",
+    "ema-world",
+    "web"
+  ],
+  "author": "Ema Fan Club",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EmaFanClub/EverMemoryArchive.git",
+    "directory": "packages/ema-world-web"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "ifaces.json",
+    "README.md"
+  ],
+  "scripts": {
+    "gen:ifaces": "penguin-gen-ifaces --project tsconfig.json --out ifaces.json",
+    "build": "pnpm run gen:ifaces && tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "@prismshadow/penguin-core": ">=0.2.21"
+  },
+  "devDependencies": {
+    "@prism-shadow/EverMemoryArchive": "workspace:*",
+    "@prismshadow/penguin-core": "^0.2.21"
+  }
+}

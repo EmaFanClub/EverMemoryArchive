@@ -1,4 +1,20 @@
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
 import { defineConfig } from "tsup";
+
+const require = createRequire(import.meta.url);
+
+function copySilkWasmToDist(): void {
+  try {
+    const wasmSrc = require.resolve("silk-wasm/lib/silk.wasm");
+    const wasmDest = path.resolve(process.cwd(), "dist", "silk.wasm");
+    fs.mkdirSync(path.dirname(wasmDest), { recursive: true });
+    fs.copyFileSync(wasmSrc, wasmDest);
+  } catch (err) {
+    console.warn("[use-ema tsup] Warning: could not copy silk.wasm into dist/:", err);
+  }
+}
 
 export default defineConfig([
   {
@@ -22,6 +38,9 @@ export default defineConfig([
       "fast-xml-parser",
     ],
     external: ["playwright", "qrcode-terminal"],
+    onSuccess: async () => {
+      copySilkWasmToDist();
+    },
   },
   {
     entry: {

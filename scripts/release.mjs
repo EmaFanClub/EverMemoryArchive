@@ -63,6 +63,20 @@ const PLUGIN_CATALOG_META = {
       "EverMemoryArchive (EMA) 官方 QQ 机器人世界插件，支持 WebSocket 网关与 HTTPS Ed25519 Webhook，自动注册到 EMA 工作台。",
     categories: ["utilities", "learning-life"],
   },
+  "@penguinharness/ema-world-bilibili": {
+    title: "EMA World: Bilibili",
+    title_zh: "EMA 世界插件：Bilibili 哔哩哔哩",
+    description_zh:
+      "EverMemoryArchive (EMA) 官方 B 站世界插件，支持扫码登录与持久浏览器 Profile、刷推荐流、弹幕/评论/私信及受双轨预算管理的看视频与听歌能力。",
+    categories: ["entertainment", "learning-life"],
+  },
+  "@penguinharness/ema-world-web": {
+    title: "EMA World: Web Room",
+    title_zh: "EMA 世界插件：Web 聊天室",
+    description_zh:
+      "EverMemoryArchive (EMA) 官方 Web 聊天室世界插件，提供零外部依赖的本地共享网页聊天室与多伴侣房间。",
+    categories: ["learning-life", "utilities"],
+  },
 };
 
 function childEnv(extra = {}) {

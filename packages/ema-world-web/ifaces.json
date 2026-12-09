@@ -1,0 +1,56 @@
+{
+ "hash": "8447b570c2c4872c27e9aecf42122225ae74f902244f52062db0affd68fc37ea",
+ "ifaces": {},
+ "types": {},
+ "modules": {
+  "EmaWorldWebPlugin": {
+   "name": "EmaWorldWebPlugin",
+   "kind": "module",
+   "requires": {},
+   "provides": {},
+   "contributes": {
+    "PluginLibraryModule.cards": [
+     {
+      "id": "ema-world-web.card",
+      "title": "EMA World · Web Room",
+      "titleZh": "EMA 世界 · Web 聊天室",
+      "descriptionZh": "Web 聊天室水平世界插件：提供本地共享网页聊天室与多伴侣公共房间，零外部依赖，开箱即用。",
+      "shortDescription": "Official Web Chatroom World plugin for EMA (shared browser rooms).",
+      "shortDescriptionZh": "官方 Web 聊天室世界插件（本地多伴侣房间）。",
+      "category": "learning-life",
+      "preinstall": false
+     }
+    ],
+    "UseEmaPlugin.worlds": [
+     {
+      "id": "ema-world-web.world",
+      "worldId": "web",
+      "displayName": "Web 房间",
+      "description": "本地共享网页聊天室与多角色公共房间。",
+      "packageName": "@penguinharness/ema-world-web",
+      "capabilities": {
+       "c2c": true,
+       "groupMention": true,
+       "media": true
+      },
+      "configFields": [
+       {
+        "key": "initialSessions",
+        "label": "初始房间列表",
+        "type": "text",
+        "placeholder": "default"
+       }
+      ]
+     }
+    ]
+   },
+   "children": []
+  }
+ },
+ "plugin": {
+  "modules": [
+   "EmaWorldWebPlugin"
+  ],
+  "replaces": []
+ }
+}

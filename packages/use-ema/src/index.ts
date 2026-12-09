@@ -751,11 +751,21 @@ export class UseEmaPlugin {
           emaConfig.world.customDbPaths && Object.hasOwn(emaConfig.world.customDbPaths, worldId)
             ? emaConfig.world.customDbPaths[worldId]
             : undefined;
+        const defaultDbPath =
+          worldId === "bilibili"
+            ? emaConfig.world.bilibili.dbPath
+            : worldId === "web"
+              ? emaConfig.world.web.dbPath
+              : path.join(emaConfig.world.dataDir, `${worldId}-world.sqlite`);
         const dbPath =
           typeof configuredDbPath === "string" && configuredDbPath.trim()
             ? configuredDbPath
-            : path.join(emaConfig.world.dataDir, `${worldId}-world.sqlite`);
-        const store = SqliteWorldStore.open(dbPath, worldId);
+            : defaultDbPath;
+        const storeDbPath =
+          worldId === "bilibili" || worldId === "web"
+            ? path.join(emaConfig.world.dataDir, `${worldId}-plugin-store.sqlite`)
+            : dbPath;
+        const store = SqliteWorldStore.open(storeDbPath, worldId);
         worldStores.push(store);
         const world = entry.create({
           config: emaConfig,
