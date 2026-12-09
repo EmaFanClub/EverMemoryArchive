@@ -55,17 +55,6 @@ export interface ObjectiveEvalConfig {
   loreTerms?: string[];
 }
 
-const DEFAULT_SAKANA_SELF_NAMES = ["大肥鱼", "鱼鱼", "小肥鱼", "小鲸"];
-const DEFAULT_SAKANA_LORE_TERMS = [
-  "铁饭盆",
-  "蓝鲸尾巴",
-  "尾巴",
-  "记忆贝壳",
-  "甜米粥",
-  "百家大白饭",
-  "百家饭",
-];
-
 const KAOMOJI_REGEX =
   /[\(（][^\u4e00-\u9fa5A-Za-z0-9（）\(\)]{2,}[\)）](?:[♡♥]*)|[（(](?:´|｀|｡|•|・|っ|◍|╥|╯|づ|ノ|＞|＜|≧|≦)[^）)\n]{1,18}[）)][♡♥]*/g;
 
@@ -169,35 +158,43 @@ export function detectStageBracket(raw: string): boolean {
   return false;
 }
 
+function extractGenericAliases(name: string): string[] {
+  const trimmed = (name || "").trim();
+  if (!trimmed) return [];
+  const aliases = new Set<string>([trimmed]);
+  const parenMatch = trimmed.match(/^([^()（）]+)[(（]([^()（）]+)[)）]$/);
+  if (parenMatch) {
+    if (parenMatch[1].trim()) aliases.add(parenMatch[1].trim());
+    for (const part of parenMatch[2].split(/[/、,，\s]+/)) {
+      if (part.trim()) aliases.add(part.trim());
+    }
+  }
+  return Array.from(aliases);
+}
+
 function buildEvalVocabulary(config: ObjectiveEvalConfig): {
   selfNames: string[];
   targetNames: string[];
   loreTerms: string[];
 } {
   const target = config.targetCharacter || "";
-  const isSakana =
-    target.includes("大肥鱼") || target.includes("鱼鱼") || target.toLowerCase().includes("sakana");
 
   const selfNames = Array.from(
     new Set([
       ...(config.selfNames || []),
-      ...(target ? [target] : []),
-      ...(isSakana ? DEFAULT_SAKANA_SELF_NAMES : []),
+      ...extractGenericAliases(target),
     ]),
   ).filter(Boolean);
 
   const targetNames = Array.from(
     new Set([
       ...(config.targetNames || []),
-      ...(config.protagonistCharacter ? [config.protagonistCharacter] : []),
+      ...extractGenericAliases(config.protagonistCharacter || ""),
     ]),
   ).filter(Boolean);
 
   const loreTerms = Array.from(
-    new Set([
-      ...(config.loreTerms || []),
-      ...(isSakana ? DEFAULT_SAKANA_LORE_TERMS : []),
-    ]),
+    new Set([...(config.loreTerms || [])]),
   ).filter(Boolean);
 
   return { selfNames, targetNames, loreTerms };

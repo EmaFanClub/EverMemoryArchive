@@ -47,6 +47,8 @@ describe("Deterministic Objective Style & IM Naturalness Evaluator", () => {
   const sakanaConfig = {
     targetCharacter: "大肥鱼",
     protagonistCharacter: "主人",
+    selfNames: ["大肥鱼", "鱼鱼", "小肥鱼", "小鲸"],
+    loreTerms: ["铁饭盆", "蓝鲸尾巴", "尾巴", "记忆贝壳", "甜米粥", "百家大白饭", "百家饭"],
   };
 
   it("distinguishes kaomoji from third-person stage-bracket narration", () => {
