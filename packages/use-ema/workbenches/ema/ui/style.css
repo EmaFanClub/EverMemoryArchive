@@ -2411,59 +2411,40 @@ body {
   color: var(--status-ok);
 }
 
-/* Flat Solid In-Bar Meter Rows (Zero Gradients) */
-.budget-bar-rows {
+/* Containerless 2-Row Segmented Category Progress Bars */
+.budget-track-rows {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 16px;
 }
 
-.budget-labeled-bar {
-  position: relative;
-  height: 40px;
-  border-radius: var(--radius-md);
-  background: var(--bg);
-  border: 1px solid var(--border-subtle);
-  overflow: hidden;
+.budget-track-row {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
 }
 
-.budget-labeled-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  transition: width 0.2s ease;
-  pointer-events: none;
-  background: #1c1c21;
-}
-
-.budget-labeled-fill.essential {
-  background: #1d1e24;
-  border-left: 3px solid #a1a1aa;
-}
-
-.budget-labeled-fill.leisure {
-  background: #1b1f1e;
-  border-left: 3px solid #34d399;
-}
-
-.budget-labeled-fill.warn {
-  background: #1e1d1a;
-  border-left: 3px solid #eab308;
-}
-
-.budget-labeled-fill.capped {
-  background: #201a1b;
-  border-left: 3px solid #ef4444;
-}
-
-.budget-labeled-content {
-  position: relative;
-  z-index: 1;
-  height: 100%;
-  padding: 0 13px;
+.budget-track-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+.budget-seg-track {
+  display: flex;
+  width: 100%;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--surface-elevated);
+  overflow: hidden;
+  gap: 2px;
+}
+
+.budget-seg {
+  height: 100%;
+  min-width: 3px;
+  transition: width 0.2s ease;
 }
 
 .budget-bar-left {
@@ -2482,24 +2463,13 @@ body {
 .budget-inline-status {
   font-size: 11px;
   font-weight: 500;
-}
-
-.budget-inline-status.warn {
-  color: #eab308;
-}
-
-.budget-inline-status.capped {
-  color: #f87171;
-}
-
-.budget-inline-status.muted {
   color: var(--fg-muted);
 }
 
 .budget-bar-right {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -2515,28 +2485,29 @@ body {
   color: var(--fg-muted);
 }
 
-/* Inline Editable Cap Inside Bar */
+/* Minimal Inline Editable Cap */
 .budget-inline-cap {
   display: inline-flex;
   align-items: center;
   gap: 1px;
-  height: 24px;
-  padding: 0 6px;
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--border);
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom-color: var(--border);
   cursor: text;
   transition: border-color 0.14s ease, background 0.14s ease;
 }
 
 .budget-inline-cap:hover {
-  border-color: var(--border-focus);
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--surface-elevated);
+  border-color: var(--border);
 }
 
 .budget-inline-cap:focus-within {
-  border-color: var(--fg-secondary);
   background: var(--bg);
+  border-color: var(--fg-muted);
 }
 
 .budget-inline-yen {
@@ -2546,10 +2517,10 @@ body {
 }
 
 .budget-inline-input {
-  width: 48px;
+  width: 46px;
   border: none;
   background: transparent;
-  color: var(--fg);
+  color: var(--fg-secondary);
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
   font-size: 12.5px;
@@ -2558,6 +2529,10 @@ body {
   outline: none;
   padding: 0;
   -moz-appearance: textfield;
+}
+
+.budget-inline-cap:focus-within .budget-inline-input {
+  color: var(--fg);
 }
 
 .budget-inline-input::-webkit-outer-spin-button,
@@ -2573,39 +2548,17 @@ body {
   text-align: right;
 }
 
-.budget-bar-pct.warn {
-  color: #eab308;
-}
-
-.budget-bar-pct.capped {
-  color: #f87171;
-}
-
-/* Segmented Composition Bar + Share Breakdown */
+/* Breakdown Legend (Color-Matched to Bars Above) */
 .budget-breakdown-wrap {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   padding-top: 14px;
   border-top: 1px solid var(--border-subtle);
 }
 
 .budget-breakdown-wrap:empty {
   display: none;
-}
-
-.budget-share-bar {
-  display: flex;
-  height: 6px;
-  border-radius: 3px;
-  overflow: hidden;
-  background: var(--bg);
-  gap: 2px;
-}
-
-.budget-share-seg {
-  height: 100%;
-  min-width: 3px;
 }
 
 .budget-breakdown-list {

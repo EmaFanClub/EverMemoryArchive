@@ -19,7 +19,57 @@ import type {
 
 const USD_TO_RMB = 7.25;
 
-const SHARE_PALETTE = ["#e4e4e7", "#a1a1aa", "#71717a", "#52525b", "#3f3f46"];
+const CATEGORY_COLORS: Record<string, string> = {
+  chat_reply: "#3b82f6",
+  dream_d0: "#8b5cf6",
+  dream_d1: "#a855f7",
+  user_media_listen: "#10b981",
+  user_media_watch: "#f59e0b",
+  user_media_inspect: "#ec4899",
+  system_maintenance: "#64748b",
+  world_proactive: "#06b6d4",
+  world_browse: "#0ea5e9",
+  world_listen_clip: "#34d399",
+  world_listen_full: "#2dd4bf",
+  world_watch_frames: "#fb923c",
+  world_inspect: "#f472b6",
+};
+
+function getCategoryColor(category: string): string {
+  return CATEGORY_COLORS[category] || "#71717a";
+}
+
+function renderTrackSegments(
+  containerId: string,
+  breakdown: Array<{ category: string; count: number; costUsd: number }> | undefined,
+  spentUsd: number,
+  capUsd: number,
+): void {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  const fillPct =
+    capUsd > 0 ? Math.min(100, (spentUsd / capUsd) * 100) : spentUsd > 0 ? 100 : 0;
+  const items = (breakdown || [])
+    .filter((b) => Number(b.costUsd) > 0)
+    .sort((a, b) => b.costUsd - a.costUsd);
+  const sumUsd = items.reduce((s, b) => s + Number(b.costUsd || 0), 0);
+
+  if (fillPct <= 0 || sumUsd <= 0) {
+    el.innerHTML = "";
+    return;
+  }
+
+  el.innerHTML = items
+    .map((item) => {
+      const share = Number(item.costUsd) / sumUsd;
+      const w = fillPct * share;
+      const color = getCategoryColor(item.category);
+      const label = BUDGET_CATEGORY_LABELS[item.category] || item.category;
+      const pctLabel = Math.round(share * 100);
+      return `<div class="budget-seg" style="width:${w.toFixed(2)}%;background:${color};" title="${escapeHtml(`${label} · ${fmtRmbClean(item.costUsd)} (${pctLabel}%)`)}"></div>`;
+    })
+    .join("");
+}
 
 export const BUDGET_CATEGORY_LABELS: Record<string, string> = {
   chat_reply: "陪聊对话",
@@ -144,45 +194,28 @@ function setSaveStatus(text: string, saved = false): void {
 function updateLiveBarPreview(kind: "essential" | "leisure", capRmb: number): void {
   const summary = state.budget?.summary;
   if (!summary) return;
+  const capUsd = rmbToUsd(capRmb);
   const spentUsd = kind === "essential" ? summary.essential.todayUsd : summary.leisure.todayUsd;
   const spentRmb = spentUsd * USD_TO_RMB;
   const pct = capRmb > 0 ? Math.round((spentRmb / capRmb) * 100) : 0;
 
   if (kind === "essential") {
     const pctEl = document.getElementById("budget-ess-pct");
-    const fill = document.getElementById("budget-ess-today-fill");
     const badge = document.getElementById("budget-ess-badge");
     const warn = capRmb > 0 && spentRmb >= capRmb;
-    if (pctEl) {
-      pctEl.textContent = `${pct}%`;
-      pctEl.className = `budget-bar-pct${warn ? " warn" : ""}`;
-    }
-    if (fill) {
-      fill.style.width = `${Math.min(100, pct)}%`;
-      fill.className = `budget-labeled-fill ${warn ? "warn" : "essential"}`;
-    }
-    if (badge) {
-      badge.style.display = warn ? "inline" : "none";
-    }
+    if (pctEl) pctEl.textContent = `${pct}%`;
+    if (badge) badge.style.display = warn ? "inline" : "none";
+    renderTrackSegments("budget-ess-segments", summary.essential.todayBreakdown, spentUsd, capUsd);
   } else {
     const pctEl = document.getElementById("budget-leis-pct");
-    const fill = document.getElementById("budget-leis-today-fill");
     const badge = document.getElementById("budget-leis-badge");
     const capped = capRmb > 0 && spentRmb >= capRmb;
-    const tone = capped ? "capped" : pct >= 75 ? "warn" : "leisure";
-    if (pctEl) {
-      pctEl.textContent = `${pct}%`;
-      pctEl.className = `budget-bar-pct${tone === "capped" ? " capped" : tone === "warn" ? " warn" : ""}`;
-    }
-    if (fill) {
-      fill.style.width = `${Math.min(100, pct)}%`;
-      fill.className = `budget-labeled-fill ${tone}`;
-    }
+    if (pctEl) pctEl.textContent = `${pct}%`;
     if (badge && state.budgetMode !== "text_only") {
       badge.style.display = capped ? "inline" : "none";
       badge.textContent = "超额";
-      badge.className = "budget-inline-status capped";
     }
+    renderTrackSegments("budget-leis-segments", summary.leisure.todayBreakdown, spentUsd, capUsd);
   }
 }
 
@@ -365,20 +398,12 @@ function renderMergedBreakdown(summary: BudgetSummaryData): void {
     return;
   }
 
-  const top = rows.slice(0, 5);
-  const segsHtml = top
-    .map((item, idx) => {
-      const pct = (Math.max(0, item.costUsd) / totalUsd) * 100;
-      const color = SHARE_PALETTE[idx % SHARE_PALETTE.length];
-      return `<div class="budget-share-seg" style="width:${pct.toFixed(2)}%;background:${color};"></div>`;
-    })
-    .join("");
-
+  const top = rows.slice(0, 6);
   const listHtml = top
-    .map((item, idx) => {
+    .map((item) => {
       const label = BUDGET_CATEGORY_LABELS[item.category] || item.category;
       const pct = Math.round((Math.max(0, item.costUsd) / totalUsd) * 100);
-      const color = SHARE_PALETTE[idx % SHARE_PALETTE.length];
+      const color = getCategoryColor(item.category);
       return `<div class="budget-cat-row">
         <span class="budget-cat-name">
           <span class="budget-cat-swatch" style="background:${color};" aria-hidden="true"></span>
@@ -390,7 +415,7 @@ function renderMergedBreakdown(summary: BudgetSummaryData): void {
     })
     .join("");
 
-  el.innerHTML = `<div class="budget-share-bar">${segsHtml}</div><div class="budget-breakdown-list">${listHtml}</div>`;
+  el.innerHTML = `<div class="budget-breakdown-list">${listHtml}</div>`;
 }
 
 function renderLedgerRows(allEntries: BudgetLedgerEntry[]): void {
@@ -467,64 +492,36 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
   // Row 1: Essential
   const essSpent = document.getElementById("budget-ess-spent");
   const essPctEl = document.getElementById("budget-ess-pct");
-  const essFill = document.getElementById("budget-ess-today-fill");
   const essBadge = document.getElementById("budget-ess-badge");
-  const essTone = ess.dailyWarnTriggered ? "warn" : "essential";
   const essPct = ess.dailyWarnUsd > 0 ? Math.round((ess.todayUsd / ess.dailyWarnUsd) * 100) : 0;
-  if (essSpent) {
-    essSpent.textContent = fmtRmbClean(ess.todayUsd);
-  }
-  if (essPctEl) {
-    essPctEl.textContent = `${essPct}%`;
-    essPctEl.className = `budget-bar-pct${ess.dailyWarnTriggered ? " warn" : ""}`;
-  }
-  if (essFill) {
-    essFill.style.width = `${Math.min(100, essPct)}%`;
-    essFill.className = `budget-labeled-fill ${essTone}`;
-  }
+  if (essSpent) essSpent.textContent = fmtRmbClean(ess.todayUsd);
+  if (essPctEl) essPctEl.textContent = `${essPct}%`;
   if (essBadge) {
     const warn = Boolean(ess.dailyWarnTriggered || ess.monthlyWarnTriggered);
     essBadge.style.display = warn ? "inline" : "none";
     essBadge.textContent = "预警";
-    essBadge.className = "budget-inline-status warn";
   }
+  renderTrackSegments("budget-ess-segments", ess.todayBreakdown, ess.todayUsd, ess.dailyWarnUsd);
 
   // Row 2: Leisure
   const leisSpent = document.getElementById("budget-leis-spent");
   const leisPctEl = document.getElementById("budget-leis-pct");
-  const leisFill = document.getElementById("budget-leis-today-fill");
   const leisBadge = document.getElementById("budget-leis-badge");
   const leisPct = leis.dailyCapUsd > 0 ? Math.round((leis.todayUsd / leis.dailyCapUsd) * 100) : 0;
-  if (leisSpent) {
-    leisSpent.textContent = fmtRmbClean(leis.todayUsd);
-  }
-  const leisTone =
-    leis.dailyCapped || leis.monthlyCapped
-      ? "capped"
-      : leisPct >= 75
-        ? "warn"
-        : "leisure";
-  if (leisPctEl) {
-    leisPctEl.textContent = `${leisPct}%`;
-    leisPctEl.className = `budget-bar-pct${leisTone === "capped" ? " capped" : leisTone === "warn" ? " warn" : ""}`;
-  }
-  if (leisFill) {
-    leisFill.style.width = `${Math.min(100, leisPct)}%`;
-    leisFill.className = `budget-labeled-fill ${leisTone}`;
-  }
+  if (leisSpent) leisSpent.textContent = fmtRmbClean(leis.todayUsd);
+  if (leisPctEl) leisPctEl.textContent = `${leisPct}%`;
   if (leisBadge) {
     if (policy.mode === "text_only") {
       leisBadge.style.display = "inline";
       leisBadge.textContent = "仅文本";
-      leisBadge.className = "budget-inline-status muted";
     } else if (leis.dailyCapped || leis.monthlyCapped) {
       leisBadge.style.display = "inline";
       leisBadge.textContent = "超额";
-      leisBadge.className = "budget-inline-status capped";
     } else {
       leisBadge.style.display = "none";
     }
   }
+  renderTrackSegments("budget-leis-segments", leis.todayBreakdown, leis.todayUsd, leis.dailyCapUsd);
 
   renderMergedBreakdown(summary);
 

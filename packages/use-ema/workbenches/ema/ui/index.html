@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>EMA</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=27">
+  <link rel="stylesheet" href="./style.css?v=28">
 </head>
 <body>
   <div class="ema-shell">
@@ -427,11 +427,10 @@
               <span id="budget-save-status" class="budget-save-status" aria-live="polite"></span>
             </div>
 
-            <div class="budget-bar-rows">
+            <div class="budget-track-rows">
               <!-- Row 1: Essential (基础) -->
-              <div class="budget-labeled-bar" id="budget-ess-bar-wrap">
-                <div id="budget-ess-today-fill" class="budget-labeled-fill essential" style="width: 0%;"></div>
-                <div class="budget-labeled-content">
+              <div class="budget-track-row" id="budget-ess-bar-wrap">
+                <div class="budget-track-head">
                   <span class="budget-bar-left">
                     <span class="budget-bar-name">基础</span>
                     <span id="budget-ess-badge" class="budget-inline-status" style="display: none;">预警</span>
@@ -454,12 +453,12 @@
                     <span id="budget-ess-pct" class="budget-bar-pct">0%</span>
                   </span>
                 </div>
+                <div id="budget-ess-segments" class="budget-seg-track"></div>
               </div>
 
               <!-- Row 2: Leisure (零用钱) -->
-              <div class="budget-labeled-bar" id="budget-leis-bar-wrap">
-                <div id="budget-leis-today-fill" class="budget-labeled-fill leisure" style="width: 0%;"></div>
-                <div class="budget-labeled-content">
+              <div class="budget-track-row" id="budget-leis-bar-wrap">
+                <div class="budget-track-head">
                   <span class="budget-bar-left">
                     <span class="budget-bar-name">零用钱</span>
                     <span id="budget-leis-badge" class="budget-inline-status" style="display: none;">超额</span>
@@ -482,6 +481,7 @@
                     <span id="budget-leis-pct" class="budget-bar-pct">0%</span>
                   </span>
                 </div>
+                <div id="budget-leis-segments" class="budget-seg-track"></div>
               </div>
             </div>
 
