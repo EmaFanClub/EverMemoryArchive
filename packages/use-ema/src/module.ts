@@ -28,7 +28,15 @@ import {
   getOrCreateSharedWorldHub,
   ensureEmaGlobalConfig,
   loadEmaGlobalConfig,
+  updateEmaBudgetConfig,
   updateEmaWorldConfig,
+  EmaBudgetLedger,
+  DEFAULT_BUDGET_POLICY,
+  validateBudgetPolicyConfig,
+  computeActualTokenCostUsd,
+  type EmaBudgetPolicyConfig,
+  type EmaBudgetTrack,
+  type EmaBudgetCategory,
   escapeXml,
   formatBatchToXml,
   PenguinServerLLMClient,
@@ -131,6 +139,161 @@ export interface UseEmaRuntimeOptions {
   worldPlugins?: readonly EmaWorldContribution[];
   /** In-process `SharedWorldHub` hosted by `UseEmaPlugin`. */
   worldHub?: SharedWorldHub;
+}
+
+const budgetLedgersByPath = new Map<string, EmaBudgetLedger>();
+const syncedDreamTelemetryOffsetByPath = new Map<string, number>();
+
+export function getOrCreateBudgetLedgerForPersona(
+  personaId: string,
+  personasDir: string,
+): EmaBudgetLedger | null {
+  const safeId = assertSafeId(personaId, "persona id");
+  const personaDir = path.join(personasDir, safeId);
+  if (!fs.existsSync(personaDir)) return null;
+  const dbPath = path.join(personaDir, "budget.sqlite");
+  let ledger = budgetLedgersByPath.get(dbPath);
+  if (!ledger) {
+    ledger = new EmaBudgetLedger(dbPath);
+    budgetLedgersByPath.set(dbPath, ledger);
+  }
+  return ledger;
+}
+
+export function closeAllBudgetLedgers(): void {
+  for (const ledger of budgetLedgersByPath.values()) {
+    try {
+      ledger.close();
+    } catch {
+      // Ignore close error
+    }
+  }
+  budgetLedgersByPath.clear();
+  syncedDreamTelemetryOffsetByPath.clear();
+}
+
+export function syncDreamTelemetryIntoBudgetLedger(
+  personaId: string,
+  personasDir: string,
+  ledger: EmaBudgetLedger,
+): void {
+  try {
+    const safeId = assertSafeId(personaId, "persona id");
+    const telemetryPath = path.join(personasDir, safeId, "dream-telemetry.jsonl");
+    if (!fs.existsSync(telemetryPath)) return;
+    const stat = fs.statSync(telemetryPath);
+    const prevOffset = syncedDreamTelemetryOffsetByPath.get(telemetryPath) ?? 0;
+    if (stat.size <= prevOffset) return;
+
+    const raw = fs.readFileSync(telemetryPath, "utf8");
+    const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    const existingKeys = new Set(
+      ledger
+        .listRecentEntries(200)
+        .filter((e) => e.category === "dream_d0" || e.category === "dream_d1")
+        .map((e) => `${e.category}:${e.createdAtMs}`),
+    );
+    for (const line of lines.slice(-100)) {
+      try {
+        const rec = JSON.parse(line) as Record<string, any>;
+        const ts =
+          typeof rec.timestamp === "string"
+            ? Date.parse(rec.timestamp)
+            : typeof rec.atMs === "number"
+              ? rec.atMs
+              : Date.now();
+        if (!Number.isFinite(ts)) continue;
+        const kindRaw = String(rec.kind || rec.phase || rec.stage || "").toLowerCase();
+        const category: EmaBudgetCategory = kindRaw.includes("d1") ? "dream_d1" : "dream_d0";
+        const key = `${category}:${Math.floor(ts)}`;
+        if (existingKeys.has(key)) continue;
+
+        const promptTokens = Number(rec.promptTokens || rec.metrics?.promptTokens || 0);
+        const responseTokens = Number(rec.responseTokens || rec.metrics?.responseTokens || 0);
+        const costUsd =
+          typeof rec.costUsd === "number" && rec.costUsd > 0
+            ? rec.costUsd
+            : typeof rec.metrics?.costUsd === "number" && rec.metrics.costUsd > 0
+              ? rec.metrics.costUsd
+              : computeActualTokenCostUsd({
+                  modelId: String(rec.modelId || rec.model || "deepseek-flash"),
+                  promptTokens: promptTokens || 1200,
+                  responseTokens: responseTokens || 240,
+                });
+
+        ledger.recordSpend({
+          track: "essential",
+          category,
+          createdAtMs: Math.floor(ts),
+          provider: rec.provider ? String(rec.provider) : null,
+          model: rec.modelId || rec.model ? String(rec.modelId || rec.model) : null,
+          promptTokens,
+          responseTokens,
+          costUsd,
+          summary: category === "dream_d1" ? "后台长期记忆压缩 (D1)" : "后台短期记忆归档 (D0)",
+          trigger: "background_dream",
+        });
+        existingKeys.add(key);
+      } catch {
+        // Ignore malformed telemetry line
+      }
+    }
+    syncedDreamTelemetryOffsetByPath.set(telemetryPath, stat.size);
+  } catch {
+    // Best-effort telemetry sync
+  }
+}
+
+export function recordSessionBudgetSpend(input: {
+  personaId: string;
+  personasDir: string;
+  track: EmaBudgetTrack;
+  category: EmaBudgetCategory;
+  world?: string;
+  provider?: string;
+  model?: string;
+  metrics?: {
+    promptTokens?: number;
+    responseTokens?: number;
+    costUsd?: number;
+  };
+  summary: string;
+  trigger: "user_request" | "idle_wakeup" | "background_dream" | "manual_test";
+}): void {
+  try {
+    const ledger = getOrCreateBudgetLedgerForPersona(input.personaId, input.personasDir);
+    if (!ledger) return;
+    const promptTokens = Number(input.metrics?.promptTokens || 0);
+    const responseTokens = Number(input.metrics?.responseTokens || 0);
+    const rawCost =
+      typeof input.metrics?.costUsd === "number" && input.metrics.costUsd > 0
+        ? input.metrics.costUsd
+        : promptTokens > 0 || responseTokens > 0
+          ? computeActualTokenCostUsd({
+              modelId: input.model,
+              promptTokens,
+              responseTokens,
+            })
+          : computeActualTokenCostUsd({
+              modelId: input.model,
+              promptTokens: 1500,
+              responseTokens: 180,
+            });
+    ledger.recordSpend({
+      track: input.track,
+      category: input.category,
+      world: input.world ?? null,
+      provider: input.provider ?? null,
+      model: input.model ?? null,
+      promptTokens,
+      responseTokens,
+      costUsd: rawCost,
+      summary: input.summary,
+      trigger: input.trigger,
+    });
+  } catch {
+    // Non-fatal spend accounting
+  }
 }
 
 const SAFE_SEGMENT_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
@@ -1698,7 +1861,7 @@ export function buildWorldAgentTurnPrompt(
     ...(permissionHint ? [permissionHint] : []),
     `请作为你自己在真实聊天中自然回应：如需发消息给对方，请直接调用 exec_command 执行：`,
     `ema world post${urlFlag} /world/${worldId}/actions/message.post --channel "${channelId}" --message "你的回复"`,
-    `（若对方明确让你现在去刷/找某个方向的内容或歌曲，别只嘴上说「这就去」然后让人干等几小时——可直接用 exec_command 调 ema world post${urlFlag} /world/bilibili/actions/browse 先刷一眼再聊，或若打算过几分钟再回他，顺手用 penguin schedule add 定一个 3~10 分钟提醒。）`,
+    `（若对方明确让你现在去刷/找某个方向的内容或歌曲，别只嘴上说「这就去」然后让人干等几小时——可直接用 exec_command 调 ema world post${urlFlag} /world/bilibili/actions/browse 先刷一眼，需要了解详情用 /world/bilibili/actions/inspect --bvid BV...，想真听歌用 /world/bilibili/actions/listen --bvid BV... --trigger user_request，想看画面用 /world/bilibili/actions/watch；严禁在没调过 listen 听音频的情况下假装听过旋律或声线。）`,
     `（若问题涉及精确措辞/标语/数字/条款等原文事实，先用 exec_command 执行 ema memory read${urlFlag}${personaFlag} <sceneId> 核查冷归档原文后再回复，严禁凭摘要猜测。）`,
     `（风格防漂移：保持自然真人短句，默认**不加颜文字、不用省略号「……」**、不播报肢体动作；颜文字只在少数回合偶尔点缀，绝不连续每轮都发。）`,
     `（若你判断对方大概率还没打完字——例如刚丢了张纯图/单表情/半截句——可不发消息，改调非阻塞的 ema world defer${urlFlag} --channel "${channelId}" --seconds 6 --reason "简短原因" 后立刻结束本轮，对方一发新消息会自动取消等待；注意每条 <Message time="HH:mm:ss"> 避免重复答擦肩消息；长定时用 penguin schedule add，严禁 sleep；耗时任务用 run_subagent(run_in_background: true)。）`,
@@ -1908,6 +2071,7 @@ export function buildWorldIdleWakeupPrompt(
     `这是你的空闲自主活动时刻（就在你自己的唯一常驻意识里）。请结合你最近跟大家的聊天记忆与上方的 <OpenLoops> 自主行动：`,
     `1. 如果想逛 B 站或按大家最近提过的需求（比如找歌、看感兴趣的视频）搜索内容，直接调用 exec_command 执行：`,
     `ema world post${urlFlag} /world/bilibili/actions/browse --body '{"keyword":"你想搜的词（省略则看你自己的B站首页推荐）","maxItems":8}'`,
+    `（刷列表只能看到标题与UP主；挑中想真正了解的视频后，可用 /world/bilibili/actions/inspect 读简介热评、/world/bilibili/actions/listen 听45秒片段、/world/bilibili/actions/watch 看关键帧；这些动作受你的世界零用钱预算保护，**未实际听过音频时绝不要假装听过旋律或声线**，如零用钱不够被降级请如实说「只看了简介/评论区」或轻声问主人要不要放行。）`,
     `（如需核查冷归档原文细节，可用 ema memory read${urlFlag}${personaFlag} <sceneId>；如需查看备忘录，可用 ema memo ls --scope "${event.targetChannelId}"。）`,
     ...(topicsHint ? [topicsHint] : []),
     `2. ${postPermissionLine}`,
@@ -2018,6 +2182,21 @@ export async function dispatchWorldIdleWakeupToAgentSession(
   const postedProactive = afterOut.replyCount > beforeOut.replyCount;
   const parsed = parseCompanionChatReply(res.text || "");
   const cleanSummary = (parsed.text || parsed.action || res.text || "").replace(/\s+/g, " ").trim().slice(0, 160);
+
+  recordSessionBudgetSpend({
+    personaId: safeId,
+    personasDir,
+    track: "leisure",
+    category: "world_proactive",
+    world: event.targetWorld || "qqbot",
+    provider,
+    model: modelId,
+    metrics: (res as any).metrics,
+    summary: postedProactive
+      ? `自主活动并冒泡：${cleanSummary.slice(0, 60)}`
+      : `自主巡检活动（静默）：${cleanSummary.slice(0, 60) || "无主动发言"}`,
+    trigger: "idle_wakeup",
+  });
 
   return {
     sessionId: res.sessionId,
@@ -2729,6 +2908,19 @@ export async function dispatchWorldInputToAgentSession(
   latestChat.updatedAt = nowIso;
   writeChatSessionAtomic(path.join(personasDir, safeId), latestChat);
 
+  recordSessionBudgetSpend({
+    personaId: safeId,
+    personasDir,
+    track: "essential",
+    category: "chat_reply",
+    world: batch[0]?.world || "qqbot",
+    provider,
+    model: modelId,
+    metrics: (res as any).metrics,
+    summary: `回复 ${batch[0]?.world || "外部世界"} 消息 (${batch.length} 条)`,
+    trigger: "user_request",
+  });
+
   return {
     personaId: safeId,
     sessionId: res.sessionId,
@@ -2975,6 +3167,18 @@ export async function sendPersonaChatMessage(
       }
     }
     rawModelOutput = res.text;
+    recordSessionBudgetSpend({
+      personaId: safeId,
+      personasDir,
+      track: "essential",
+      category: "chat_reply",
+      world: "web",
+      provider,
+      model: modelId,
+      metrics: (res as any).metrics,
+      summary: `对话回复：${userMessage.trim().slice(0, 40)}`,
+      trigger: "user_request",
+    });
   }
 
   const parsed = parseCompanionChatReply(rawModelOutput);
@@ -5442,6 +5646,130 @@ export async function handleWorkbenchRequest(
         installed: currentInstalled,
         restartRequired: configUpdated,
         message: probeMessage,
+      },
+    };
+  }
+
+  // ---- Dual-Track Budget & Multimodal Sense Authorization API ----
+  if (routePath === "/budget" && req.method === "GET") {
+    const rawPid =
+      (req.query?.personaId || "").trim() ||
+      globalCfg.world.qqbot?.defaultPersona ||
+      listPersonas(personasDir)[0]?.id ||
+      "";
+    let safePid = "";
+    try {
+      safePid = rawPid ? assertSafeId(rawPid, "personaId") : "";
+    } catch {
+      return { status: 400, body: { error: "Invalid personaId." } };
+    }
+    const latestCfg = (() => {
+      try {
+        return loadEmaGlobalConfig(globalCfg.configPath);
+      } catch {
+        return globalCfg;
+      }
+    })();
+    const policy = validateBudgetPolicyConfig(latestCfg.budget);
+    const ledger = safePid ? getOrCreateBudgetLedgerForPersona(safePid, personasDir) : null;
+    if (ledger && safePid) {
+      syncDreamTelemetryIntoBudgetLedger(safePid, personasDir, ledger);
+    }
+    const summary = ledger
+      ? ledger.getSummary(policy)
+      : new EmaBudgetLedger(":memory:").getSummary(policy);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        personaId: safePid || null,
+        summary,
+        recommendedSenseModels: {
+          audio: [
+            { provider: "penguin-go", modelId: "gemini-4-argon", label: "gemini-4-argon (旗舰听觉 · ~¥0.038/首切片)" },
+            { provider: "penguin-go", modelId: "gemini-3.8-flash", label: "gemini-3.8-flash (均衡听觉 · ~¥0.014/首切片)" },
+            { provider: "penguin-go", modelId: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (超省听觉 · ~¥0.007/首切片)" },
+          ],
+          vision: [
+            { provider: "penguin-go", modelId: "gemini-3.8-flash", label: "gemini-3.8-flash (推荐视觉 · ~¥0.01/次)" },
+            { provider: "penguin-go", modelId: "gemini-4-argon", label: "gemini-4-argon (高精度视觉 · ~¥0.03/次)" },
+            { provider: "penguin-go", modelId: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (超省视觉 · ~¥0.005/次)" },
+          ],
+        },
+      },
+    };
+  }
+
+  if (routePath === "/budget" && (req.method === "PUT" || req.method === "POST")) {
+    const body = (req.body || {}) as { personaId?: string; policy?: Partial<EmaBudgetPolicyConfig> };
+    const patch = body.policy && typeof body.policy === "object" ? body.policy : (body as Partial<EmaBudgetPolicyConfig>);
+    let savedPolicy: EmaBudgetPolicyConfig;
+    try {
+      savedPolicy = updateEmaBudgetConfig(globalCfg.configPath, patch);
+    } catch (err: any) {
+      return { status: 400, body: { error: err?.message || "Invalid budget policy." } };
+    }
+    const rawPid =
+      (body.personaId || req.query?.personaId || "").trim() ||
+      globalCfg.world.qqbot?.defaultPersona ||
+      listPersonas(personasDir)[0]?.id ||
+      "";
+    const safePid = rawPid ? assertSafeId(rawPid, "personaId") : "";
+    const ledger = safePid ? getOrCreateBudgetLedgerForPersona(safePid, personasDir) : null;
+    const summary = ledger
+      ? ledger.getSummary(savedPolicy)
+      : new EmaBudgetLedger(":memory:").getSummary(savedPolicy);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        personaId: safePid || null,
+        policy: savedPolicy,
+        summary,
+        message: "预算与感官授权策略已保存生效",
+      },
+    };
+  }
+
+  const budgetApprovalMatch = routePath.match(/^\/budget\/approvals\/([^/]+)$/);
+  if (budgetApprovalMatch && req.method === "POST") {
+    const approvalId = decodeURIComponent(budgetApprovalMatch[1]);
+    const body = (req.body || {}) as { decision?: string; personaId?: string; note?: string };
+    const decision = body.decision === "approved" || body.decision === "denied" ? body.decision : null;
+    if (!decision) {
+      return { status: 400, body: { error: "decision must be 'approved' or 'denied'." } };
+    }
+    const rawPid =
+      (body.personaId || req.query?.personaId || "").trim() ||
+      globalCfg.world.qqbot?.defaultPersona ||
+      listPersonas(personasDir)[0]?.id ||
+      "";
+    if (!rawPid) {
+      return { status: 400, body: { error: "personaId is required." } };
+    }
+    const safePid = assertSafeId(rawPid, "personaId");
+    const ledger = getOrCreateBudgetLedgerForPersona(safePid, personasDir);
+    if (!ledger) {
+      return { status: 404, body: { error: `Persona "${safePid}" not found.` } };
+    }
+    const resolved = ledger.resolveApproval(approvalId, decision, Date.now(), body.note);
+    if (!resolved) {
+      return { status: 404, body: { error: `Approval request "${approvalId}" not found.` } };
+    }
+    const latestCfg = (() => {
+      try {
+        return loadEmaGlobalConfig(globalCfg.configPath);
+      } catch {
+        return globalCfg;
+      }
+    })();
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        personaId: safePid,
+        approval: resolved,
+        summary: ledger.getSummary(latestCfg.budget),
       },
     };
   }

@@ -13,4 +13,5 @@
 export * from "./types.js";
 export * from "./filter.js";
 export * from "./login.js";
+export * from "./media-sense.js";
 export * from "./world.js";

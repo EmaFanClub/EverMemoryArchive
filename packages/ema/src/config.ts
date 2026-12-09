@@ -16,6 +16,10 @@ import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import type { EmaPersonaInterestConfig, QuietPolicyConfig } from "./activities/types.js";
 import { validatePublicHttpsFeedUrl } from "./activities/net-guard.js";
+import {
+  validateBudgetPolicyConfig,
+  type EmaBudgetPolicyConfig,
+} from "./budget/index.js";
 import { MAX_OBSERVER_CONTEXT_MESSAGES } from "./input-batcher.js";
 import {
   DEFAULT_MINIMAX_TTS_MAX_CHARS,
@@ -345,6 +349,60 @@ export function updateEmaActivitiesPersonaSection(
   });
 }
 
+export function updateEmaBudgetConfig(
+  configPath: string,
+  patch: Partial<EmaBudgetPolicyConfig>,
+): EmaBudgetPolicyConfig {
+  const initialPath = path.resolve(configPath);
+  const resolvedPath = fs.existsSync(initialPath) ? fs.realpathSync(initialPath) : initialPath;
+  return withConfigFileLock(resolvedPath, () => {
+    const rawToml = parseToml(fs.readFileSync(resolvedPath, "utf8")) as Record<string, any>;
+    const existing = parseBudgetConfig(rawToml.budget);
+    const next = validateBudgetPolicyConfig({ ...(existing || {}), ...patch });
+    rawToml.budget = {
+      mode: next.mode,
+      time_zone: next.timeZone,
+      essential_daily_warn_usd: next.essentialDailyWarnUsd,
+      essential_monthly_warn_usd: next.essentialMonthlyWarnUsd,
+      leisure_daily_cap_usd: next.leisureDailyCapUsd,
+      leisure_monthly_cap_usd: next.leisureMonthlyCapUsd,
+      max_watch_frames_per_day: next.maxWatchFramesPerDay,
+      max_frames_per_watch: next.maxFramesPerWatch,
+      max_listen_clips_per_day: next.maxListenClipsPerDay,
+      max_listen_clip_seconds: next.maxListenClipSeconds,
+      confirm_threshold_usd: next.confirmThresholdUsd,
+      audio_provider: next.audioProvider,
+      audio_model: next.audioModel,
+      vision_provider: next.visionProvider,
+      vision_model: next.visionModel,
+    };
+    writeTomlDocumentAtomic(resolvedPath, rawToml);
+    return next;
+  });
+}
+
+function parseBudgetConfig(raw: unknown): EmaBudgetPolicyConfig | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const out: Partial<EmaBudgetPolicyConfig> = {};
+  if (typeof r.mode === "string") out.mode = r.mode as EmaBudgetPolicyConfig["mode"];
+  if (typeof r.time_zone === "string") out.timeZone = r.time_zone;
+  if (typeof r.essential_daily_warn_usd === "number") out.essentialDailyWarnUsd = r.essential_daily_warn_usd;
+  if (typeof r.essential_monthly_warn_usd === "number") out.essentialMonthlyWarnUsd = r.essential_monthly_warn_usd;
+  if (typeof r.leisure_daily_cap_usd === "number") out.leisureDailyCapUsd = r.leisure_daily_cap_usd;
+  if (typeof r.leisure_monthly_cap_usd === "number") out.leisureMonthlyCapUsd = r.leisure_monthly_cap_usd;
+  if (typeof r.max_watch_frames_per_day === "number") out.maxWatchFramesPerDay = r.max_watch_frames_per_day;
+  if (typeof r.max_frames_per_watch === "number") out.maxFramesPerWatch = r.max_frames_per_watch;
+  if (typeof r.max_listen_clips_per_day === "number") out.maxListenClipsPerDay = r.max_listen_clips_per_day;
+  if (typeof r.max_listen_clip_seconds === "number") out.maxListenClipSeconds = r.max_listen_clip_seconds;
+  if (typeof r.confirm_threshold_usd === "number") out.confirmThresholdUsd = r.confirm_threshold_usd;
+  if (typeof r.audio_provider === "string") out.audioProvider = r.audio_provider;
+  if (typeof r.audio_model === "string") out.audioModel = r.audio_model;
+  if (typeof r.vision_provider === "string") out.visionProvider = r.vision_provider;
+  if (typeof r.vision_model === "string") out.visionModel = r.vision_model;
+  return validateBudgetPolicyConfig(out);
+}
+
 export interface EmaWorldBilibiliConfig {
   dbPath: string;
   rooms: string[];
@@ -411,6 +469,7 @@ export interface EmaGlobalConfig {
   };
   senses?: EmaSensesConfig;
   activities?: EmaActivitiesConfig;
+  budget?: EmaBudgetPolicyConfig;
   sandbox?: EmaGlobalSandboxConfig;
 }
 
@@ -1195,6 +1254,7 @@ export function loadEmaGlobalConfigFromText(
 
   const senses = parseSensesConfig(parsed.senses, resolvedPath);
   const activities = parseActivitiesConfig(parsed.activities, resolvedPath);
+  const budget = parseBudgetConfig(parsed.budget);
   const bindings = parseStringRecord(world.bindings);
 
   return {
@@ -1251,6 +1311,7 @@ export function loadEmaGlobalConfigFromText(
     },
     ...(senses ? { senses } : {}),
     ...(activities ? { activities } : {}),
+    ...(budget ? { budget } : {}),
     ...(parsed.sandbox && typeof parsed.sandbox === "object"
       ? {
           sandbox: {

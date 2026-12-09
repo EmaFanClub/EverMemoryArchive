@@ -17,6 +17,8 @@ import { Bind, Interface, Module, Provide, Use } from "@prismshadow/penguin-core
 import type { ClassCtx, Plugin } from "@prismshadow/penguin-core/plugin";
 import type { Hono } from "hono";
 import {
+  BilibiliWorld,
+  DEFAULT_BUDGET_POLICY,
   DEFAULT_PENGUIN_PROJECT_ID,
   EMA_APP_ID,
   EmaActivityScheduler,
@@ -36,6 +38,8 @@ import {
   readPersonalMemoSnapshot,
   resolveEpochChildScenes,
   SqliteWorldStore,
+  validateBudgetPolicyConfig,
+  type EmaBudgetPolicyConfig,
   type EmaInput,
   type EmaSttTranscriber,
   type EmaTtsSynthesizer,
@@ -44,15 +48,18 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import {
   assertSafeId,
+  closeAllBudgetLedgers,
   createCompanionActivityScheduler,
   createCompanionMicroDreamCoordinator,
   deliverProactiveIntentToWorld,
   dispatchWorldDeferElapsedToAgentSession,
   dispatchWorldInputToAgentSession,
+  getOrCreateBudgetLedgerForPersona,
   getPersonaChatState,
   listPersonas,
   readCompanionActivityStatusSnapshot,
   readCompanionDreamStatusSnapshot,
+  syncDreamTelemetryIntoBudgetLedger,
 } from "./module.js";
 import {
   EmaPersonaRegistry,
@@ -1706,6 +1713,74 @@ export class UseEmaPlugin {
     // a live `worldRouter` pointing to mounted Worlds (e.g. BilibiliWorld).
     this.worldHub = hub;
 
+    // Attach dual-track BudgetGate & media sense ledger runtime to BilibiliWorld
+    const bilibiliWorldInstance = hub.registry?.get("bilibili");
+    if (
+      bilibiliWorldInstance &&
+      typeof (bilibiliWorldInstance as BilibiliWorld).attachBudgetRuntime === "function"
+    ) {
+      const projectConfigPath = path.join(
+        dataRoot,
+        "projects",
+        DEFAULT_PENGUIN_PROJECT_ID,
+        ".project_config.toml",
+      );
+      (bilibiliWorldInstance as BilibiliWorld).attachBudgetRuntime({
+        projectConfigPath,
+        getPolicy: (): EmaBudgetPolicyConfig => {
+          try {
+            const latest = loadEmaGlobalConfig(emaConfig.configPath);
+            return validateBudgetPolicyConfig(latest.budget);
+          } catch {
+            return validateBudgetPolicyConfig(emaConfig.budget ?? DEFAULT_BUDGET_POLICY);
+          }
+        },
+        getLedger: () => {
+          try {
+            const latest = loadEmaGlobalConfig(emaConfig.configPath);
+            const pid =
+              latest.world.bindings?.bilibili ||
+              latest.world.qqbot?.defaultPersona ||
+              listPersonas(latest.personasDir)[0]?.id;
+            if (!pid) return null;
+            return getOrCreateBudgetLedgerForPersona(pid, latest.personasDir);
+          } catch {
+            return null;
+          }
+        },
+      });
+    }
+
+    // Expose read-only dual-track budget status on WorldHub for CLI/agent introspection
+    hub.router.serve(
+      "/world/budget/status",
+      (ctx) => {
+        const latest = (() => {
+          try {
+            return loadEmaGlobalConfig(emaConfig.configPath);
+          } catch {
+            return emaConfig;
+          }
+        })();
+        const rawPid =
+          ctx.query?.get("personaId")?.trim() ||
+          latest.world.qqbot?.defaultPersona ||
+          listPersonas(latest.personasDir)[0]?.id ||
+          "";
+        const policy = validateBudgetPolicyConfig(latest.budget);
+        const ledger = rawPid ? getOrCreateBudgetLedgerForPersona(rawPid, latest.personasDir) : null;
+        if (ledger && rawPid) {
+          syncDreamTelemetryIntoBudgetLedger(rawPid, latest.personasDir, ledger);
+        }
+        return {
+          ok: true,
+          personaId: rawPid || null,
+          summary: ledger ? ledger.getSummary(policy) : null,
+        };
+      },
+      "Inspect dual-track companion budget summary (essential vs leisure)",
+    );
+
     // Start autonomous daytime heartbeat for all personas with pinned [activities.personas.<id>]
     // config (plus the default configured QQ persona if not already listed).
     const startupActivityPersonas = new Set<string>(
@@ -1748,6 +1823,7 @@ export class UseEmaPlugin {
           }
         }
         personalMemoStores.clear();
+        closeAllBudgetLedgers();
         hub.dispose();
       } finally {
         closeStoresReverse(worldStores);

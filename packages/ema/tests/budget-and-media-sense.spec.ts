@@ -1,0 +1,300 @@
+import { describe, expect, it } from "vitest";
+import {
+  BilibiliWorld,
+  DEFAULT_BUDGET_POLICY,
+  EmaBudgetLedger,
+  SimpleEmaRouter,
+  authorizeBudgetSpend,
+  estimateMediaSenseCostUsd,
+  type EmaBudgetPolicyConfig,
+} from "../src/index.js";
+
+describe("Dual-Track Budget Ledger, Gate & Bilibili Watch/Listen Senses", () => {
+  it("isolates essential operations from leisure hard caps, enforces per-sense caps, caches repeat calls, and honors one-time approvals", () => {
+    const ledger = new EmaBudgetLedger(":memory:");
+    const baseMs = Date.UTC(2026, 11, 9, 2, 0); // 10:00 CST
+    const policy: EmaBudgetPolicyConfig = {
+      ...DEFAULT_BUDGET_POLICY,
+      mode: "allowance",
+      leisureDailyCapUsd: 0.01,
+      leisureMonthlyCapUsd: 0.5,
+      maxListenClipsPerDay: 2,
+      maxWatchFramesPerDay: 2,
+      essentialDailyWarnUsd: 0.02,
+    };
+
+    // 1. Spend leisure allowance up to cap ($0.008)
+    ledger.recordSpend({
+      track: "leisure",
+      category: "world_listen_clip",
+      world: "bilibili",
+      itemId: "BV1song0001",
+      modality: "audio_clip",
+      audioSeconds: 45,
+      costUsd: 0.008,
+      createdAtMs: baseMs,
+      summary: "听歌切片 1",
+      trigger: "idle_wakeup",
+    });
+
+    // 2. Another leisure listen ($0.005) exceeds $0.01 daily cap -> BLOCKED with L1 fallback!
+    const denied = authorizeBudgetSpend(
+      {
+        track: "leisure",
+        category: "world_listen_clip",
+        world: "bilibili",
+        itemId: "BV1song0002",
+        modality: "audio_clip",
+        estimatedUsd: 0.005,
+        trigger: "idle_wakeup",
+        nowMs: baseMs + 60_000,
+      },
+      policy,
+      ledger,
+    );
+    expect(denied.allow).toBe(false);
+    expect(denied.reason).toContain("leisure_daily_cap_reached");
+    expect(denied.fallbackModality).toBe("metadata_only");
+    expect(denied.canRequestApproval).toBe(true);
+
+    // 3. Essential chat/memory operations are NEVER blocked even though leisure is capped!
+    const essChat = authorizeBudgetSpend(
+      {
+        track: "essential",
+        category: "chat_reply",
+        estimatedUsd: 0.05,
+        trigger: "user_request",
+        nowMs: baseMs + 60_000,
+      },
+      policy,
+      ledger,
+    );
+    expect(essChat.allow).toBe(true);
+    expect(essChat.warning).toBe("essential_daily_warn");
+
+    // 4. Scoped approval ticket unlocks the specific (bilibili, BV1song0002, audio_clip) once
+    const req = ledger.createApprovalRequest({
+      track: "leisure",
+      category: "world_listen_clip",
+      world: "bilibili",
+      itemId: "BV1song0002",
+      modality: "audio_clip",
+      estimatedUsd: 0.005,
+      reason: denied.reason,
+      title: "听歌切片：BV1song0002",
+      nowMs: baseMs + 60_000,
+    });
+    expect(ledger.listPendingApprovals(baseMs + 60_000)).toHaveLength(1);
+    ledger.resolveApproval(req.id, "approved", baseMs + 70_000);
+
+    const approved = authorizeBudgetSpend(
+      {
+        track: "leisure",
+        category: "world_listen_clip",
+        world: "bilibili",
+        itemId: "BV1song0002",
+        modality: "audio_clip",
+        estimatedUsd: 0.005,
+        trigger: "idle_wakeup",
+        nowMs: baseMs + 75_000,
+      },
+      policy,
+      ledger,
+    );
+    expect(approved.allow).toBe(true);
+    expect(approved.usedApprovalId).toBe(req.id);
+
+    // Consuming the ticket prevents replay
+    ledger.consumeActiveApproval("bilibili", "BV1song0002", "audio_clip", baseMs + 80_000);
+    const replay = authorizeBudgetSpend(
+      {
+        track: "leisure",
+        category: "world_listen_clip",
+        world: "bilibili",
+        itemId: "BV1song0002",
+        modality: "audio_clip",
+        estimatedUsd: 0.005,
+        trigger: "idle_wakeup",
+        nowMs: baseMs + 85_000,
+      },
+      policy,
+      ledger,
+    );
+    expect(replay.allow).toBe(false);
+
+    // 5. Cache hit is ALWAYS free & allowed even when leisure cap is exhausted
+    ledger.putCachedMediaSense({
+      world: "bilibili",
+      itemId: "BV1song0001",
+      modality: "audio_clip",
+      provider: "penguin-go",
+      model: "gemini-4-argon",
+      costUsd: 0.005,
+      payload: { observation: "钢琴伴奏温柔女声翻唱" },
+      nowMs: baseMs,
+    });
+    const cacheDecision = authorizeBudgetSpend(
+      {
+        track: "leisure",
+        category: "world_listen_clip",
+        world: "bilibili",
+        itemId: "BV1song0001",
+        modality: "audio_clip",
+        estimatedUsd: 0.005,
+        trigger: "idle_wakeup",
+        nowMs: baseMs + 90_000,
+      },
+      policy,
+      ledger,
+    );
+    expect(cacheDecision.allow).toBe(true);
+    expect(cacheDecision.cached).toBe(true);
+    expect(cacheDecision.estimatedUsd).toBe(0);
+
+    // 6. Autonomous full-length audio requires approval even under generous cap
+    const fullBlocked = authorizeBudgetSpend(
+      {
+        track: "leisure",
+        category: "world_listen_full",
+        world: "bilibili",
+        itemId: "BV1song9999",
+        modality: "audio_full",
+        estimatedUsd: 0.018,
+        trigger: "idle_wakeup",
+        nowMs: baseMs + 95_000,
+      },
+      { ...policy, leisureDailyCapUsd: 1.0 },
+      ledger,
+    );
+    expect(fullBlocked.allow).toBe(false);
+    expect(fullBlocked.reason).toBe("leisure_full_audio_requires_approval");
+
+    ledger.close();
+  });
+
+  it("gates BilibiliWorld listen/watch actions with graceful L1 fallback, caching, and dual-track spend recording", async () => {
+    const ledger = new EmaBudgetLedger(":memory:");
+    let policy: EmaBudgetPolicyConfig = {
+      ...DEFAULT_BUDGET_POLICY,
+      mode: "allowance",
+      leisureDailyCapUsd: 0.05,
+      audioModel: "gemini-4-argon",
+    };
+
+    const router = new SimpleEmaRouter();
+    const world = new BilibiliWorld({ dbPath: ":memory:", passive: true });
+    let listenCalls = 0;
+    let inspectCalls = 0;
+    world.attachBudgetRuntime({
+      getLedger: () => ledger,
+      getPolicy: () => policy,
+      videoInspector: async ({ bvid }) => {
+        inspectCalls += 1;
+        return {
+          success: true,
+          authenticated: true,
+          modality: "metadata_only",
+          bvid,
+          url: `https://www.bilibili.com/video/${bvid}`,
+          metadata: {
+            bvid,
+            url: `https://www.bilibili.com/video/${bvid}`,
+            title: "《鸟之诗》温柔钢琴翻唱",
+            author: "星海音乐屋",
+            desc: "深夜钢琴翻唱版",
+            tname: "翻唱",
+            durationSec: 245,
+            tags: ["鸟之诗", "翻唱"],
+            stats: { view: 12000, like: 900 },
+            topComments: [{ author: "听众A", content: "副歌转调好温柔" }],
+            hasAudioStream: true,
+          },
+          message: "inspected",
+        };
+      },
+      videoListener: async ({ bvid, modality, clipSeconds }) => {
+        listenCalls += 1;
+        const est = estimateMediaSenseCostUsd({
+          modality,
+          modelId: policy.audioModel,
+          audioSeconds: clipSeconds,
+        });
+        return {
+          success: true,
+          authenticated: true,
+          modality,
+          bvid,
+          url: `https://www.bilibili.com/video/${bvid}`,
+          provider: "penguin-go",
+          model: "gemini-4-argon",
+          audioSeconds: clipSeconds ?? 45,
+          promptTokens: 1600,
+          responseTokens: 180,
+          costUsd: est,
+          observation: "纯钢琴伴奏搭配轻柔通透的女声，节奏舒缓，副歌情绪渐进非常治愈。",
+          honestyHint: "已真实听过 45 秒音频。",
+          message: "listened",
+        };
+      },
+    });
+
+    const handle = world.start({
+      router,
+      registry: {
+        register: () => ({ dispose: () => {} }),
+        get: () => undefined,
+        list: () => [],
+      } as any,
+      batcher: { push: () => {}, onBatch: () => ({ dispose: () => {} }) } as any,
+    });
+
+    // 1. First listen succeeds, records leisure spend & caches result
+    const res1 = (await router.read("/world/bilibili/actions/listen", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ bvid: "BV1XL1AzZERs", mode: "clip", clipSeconds: 45, trigger: "idle_wakeup" }),
+    })) as any;
+    expect(res1.success).toBe(true);
+    expect(res1.result.modality).toBe("audio_clip");
+    expect(listenCalls).toBe(1);
+
+    // 2. Second listen on same BV hits cache -> 0 new listen calls, 0 extra cost!
+    const res2 = (await router.read("/world/bilibili/actions/listen", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ bvid: "BV1XL1AzZERs", mode: "clip", clipSeconds: 45, trigger: "idle_wakeup" }),
+    })) as any;
+    expect(res2.result.cached).toBe(true);
+    expect(listenCalls).toBe(1);
+
+    // 3. Switch policy to `text_only` -> new BV listen degrades gracefully to L1 metadata_only + creates approval request
+    policy = { ...policy, mode: "text_only" };
+    const res3 = (await router.read("/world/bilibili/actions/listen", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ bvid: "BV1NewSong99", mode: "clip", trigger: "idle_wakeup" }),
+    })) as any;
+    expect(res3.result.modality).toBe("metadata_only");
+    expect(res3.result.budgetDecision.reason).toBe("policy_text_only");
+    expect(res3.result.approvalRequestId).toBeTruthy();
+    expect(res3.result.honestyHint).toContain("严禁声称听过旋律");
+    expect(inspectCalls).toBe(1);
+
+    // 4. User-requested listen (`trigger: "user_request"`) bills to `essential` track and succeeds even in `text_only` mode!
+    const res4 = (await router.read("/world/bilibili/actions/listen", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ bvid: "BV1UserAsk88", mode: "clip", trigger: "user_request" }),
+    })) as any;
+    expect(res4.result.modality).toBe("audio_clip");
+    expect(listenCalls).toBe(2);
+
+    const summary = ledger.getSummary(policy);
+    expect(summary.essential.todayUsd).toBeGreaterThan(0);
+    expect(summary.leisure.todayUsd).toBeGreaterThan(0);
+    expect(summary.pendingApprovals).toHaveLength(1);
+
+    handle.dispose();
+    ledger.close();
+  });
+});

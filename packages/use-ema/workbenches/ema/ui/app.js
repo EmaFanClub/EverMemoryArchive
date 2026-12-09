@@ -3,7 +3,8 @@
  */
 
 const state = {
-  step: "use", // "create" | "train" | "use" | "world"
+  step: "use", // "use" | "world" | "budget" | "persona" ("create" | "train")
+  personaSubTab: "create", // "create" | "train"
   identityMode: "edit", // "edit" | "create"
   createTemplate: "",
   personas: [],
@@ -25,6 +26,9 @@ const state = {
   archiveRequestSeq: 0,
   archiveAbortController: null,
   editingSceneId: null,
+  budget: null,
+  budgetMode: "allowance",
+  activitySummary: null,
 };
 
 function resolveCurrentProjectId() {
@@ -179,22 +183,45 @@ function escapeHtml(str) {
 }
 
 function switchStep(step) {
-  state.step = step;
+  let activeView = step;
+  let activeNav = step;
+  if (step === "persona") {
+    activeView = state.personaSubTab || "create";
+    activeNav = "persona";
+  } else if (step === "create" || step === "train") {
+    state.personaSubTab = step;
+    activeView = step;
+    activeNav = "persona";
+  }
+
+  state.step = activeView;
   document.querySelectorAll(".wf-step").forEach((btn) => {
-    btn.classList.toggle("active", btn.getAttribute("data-step") === step);
+    btn.classList.toggle("active", btn.getAttribute("data-step") === activeNav);
   });
-  ["create", "train", "use", "world"].forEach((s) => {
+
+  const subnav = document.getElementById("persona-subnav");
+  if (subnav) {
+    subnav.style.display = activeNav === "persona" ? "flex" : "none";
+    subnav.querySelectorAll(".persona-subtab").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-persona-sub") === activeView);
+    });
+  }
+
+  ["create", "train", "use", "world", "budget"].forEach((s) => {
     const view = document.getElementById(`step-${s}`);
-    if (view) view.style.display = s === step ? "block" : "none";
+    if (view) view.style.display = s === activeView ? "block" : "none";
   });
 
   const useActions = document.getElementById("topbar-use-actions");
   const trainActions = document.getElementById("topbar-train-actions");
-  if (useActions) useActions.style.display = step === "use" ? "flex" : "none";
-  if (trainActions) trainActions.style.display = step === "train" ? "flex" : "none";
+  if (useActions) useActions.style.display = activeView === "use" ? "flex" : "none";
+  if (trainActions) trainActions.style.display = activeView === "train" ? "flex" : "none";
 
-  if (step === "world") {
+  if (activeView === "world") {
     loadWorldConfig();
+    loadLifeRhythmSummary();
+  } else if (activeView === "budget") {
+    loadBudgetSummary();
   }
 }
 
@@ -3152,8 +3179,446 @@ document.addEventListener("DOMContentLoaded", () => {
     if (panel) panel.style.display = "none";
   });
 
+  // Unified Persona sub-tabs
+  document.querySelectorAll(".persona-subtab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sub = btn.getAttribute("data-persona-sub");
+      if (sub === "create" || sub === "train") {
+        switchStep(sub);
+      }
+    });
+  });
+
+  // Topbar Budget Pill -> jump straight to Budget view
+  document.getElementById("topbar-budget-pill")?.addEventListener("click", () => {
+    switchStep("budget");
+  });
+
+  // World Autonomous Life Rhythm refresh
+  document.getElementById("btn-refresh-activity")?.addEventListener("click", () => {
+    void loadLifeRhythmSummary();
+  });
+
+  // Budget view actions
+  document.getElementById("btn-refresh-budget")?.addEventListener("click", () => {
+    void loadBudgetSummary();
+  });
+
+  document.querySelectorAll("#budget-mode-selector .budget-mode-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.getAttribute("data-budget-mode");
+      if (mode) {
+        state.budgetMode = mode;
+        document.querySelectorAll("#budget-mode-selector .budget-mode-btn").forEach((b) => {
+          b.classList.toggle("active", b.getAttribute("data-budget-mode") === mode);
+        });
+      }
+    });
+  });
+
+  document.getElementById("btn-save-budget")?.addEventListener("click", () => {
+    void saveBudgetPolicy();
+  });
+
   // Initial load (0 personas automatically opens Step 1 onboarding with built-in card catalog)
   loadAvailableModels();
   fetchPersonaCards();
   fetchPersonasList();
+  setTimeout(() => {
+    void loadBudgetSummary({ silent: true });
+  }, 600);
 });
+
+/* ============================================================================
+ * AUTONOMOUS LIFE RHYTHM & DUAL-TRACK BUDGET VIEW
+ * ========================================================================== */
+
+const BUDGET_CATEGORY_LABELS = {
+  chat_reply: "聊天回复",
+  dream_d0: "短期归档 D0",
+  dream_d1: "长期压缩 D1",
+  user_media_inspect: "点名查详情",
+  user_media_watch: "点名看关键帧",
+  user_media_listen: "点名听音频",
+  system_maintenance: "系统维护",
+  world_browse: "B站刷列表",
+  world_inspect: "自主看详情",
+  world_watch_frames: "自主看关键帧",
+  world_listen_clip: "自主听歌切片",
+  world_listen_full: "自主完整听歌",
+  world_proactive: "自主活动巡检",
+};
+
+function fmtUsd(val) {
+  const n = Number(val || 0);
+  return `$${n.toFixed(n < 0.1 && n > 0 ? 4 : 2)}`;
+}
+
+function fmtRmbApprox(usd) {
+  return `≈¥${(Number(usd || 0) * 7.25).toFixed(2)}`;
+}
+
+function fmtClock(ms) {
+  if (!ms) return "--";
+  try {
+    return new Date(ms).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return "--";
+  }
+}
+
+function fmtMinutesToHHMM(min) {
+  const m = Number(min || 0);
+  const hh = String(Math.floor(m / 60) % 24).padStart(2, "0");
+  const mm = String(m % 60).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+async function loadLifeRhythmSummary() {
+  const metaEl = document.getElementById("life-rhythm-meta");
+  const gridEl = document.getElementById("life-rhythm-grid");
+  const ticksEl = document.getElementById("life-recent-ticks");
+  if (!gridEl) return;
+  try {
+    const res = await fetch(apiUrl("world/activity/status"));
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const personas = data?.personas || {};
+    const pid = state.currentId && personas[state.currentId]
+      ? state.currentId
+      : Object.keys(personas)[0];
+    const p = pid ? personas[pid] : null;
+    if (!p) {
+      if (metaEl) metaEl.textContent = "暂未启用自主作息";
+      gridEl.innerHTML = "";
+      if (ticksEl) ticksEl.innerHTML = "";
+      return;
+    }
+    const reasonMap = {
+      morning_wake: "明早自然醒",
+      open_loop_due: "待办承诺履约",
+      organic_rhythm: "自然节律巡检",
+      startup_catch_up: "重启后补巡检",
+      first_run_warmup: "首次启动热身",
+      self_paced: "自定节奏",
+    };
+    const nextStr = p.nextWakeAtMs
+      ? `${fmtClock(p.nextWakeAtMs)} (${reasonMap[p.nextWakeReason] || p.nextWakeReason || "排期"})`
+      : "未排期";
+    const quietStr = p.quietPolicy
+      ? `${fmtMinutesToHHMM(p.quietPolicy.quietHoursStartMinute)} – ${fmtMinutesToHHMM(p.quietPolicy.quietHoursEndMinute)}`
+      : "23:30 – 07:30";
+    if (metaEl) {
+      metaEl.textContent = p.pinnedRoute?.label
+        ? `绑定频道：${p.pinnedRoute.label}`
+        : `绑定路由：${p.pinnedRoute?.channelId || "未绑定"}`;
+    }
+    gridEl.innerHTML = [
+      { label: "下次自主唤醒", val: nextStr },
+      { label: "安静时段", val: quietStr },
+      { label: "今日主动冒泡", val: `${p.personaSentTodayCount ?? 0} / ${p.quietPolicy?.dailyProactiveCap ?? 3}` },
+      { label: "未闭合承诺 / 手账", val: `${p.openLoopsCount ?? 0} 条 / ${p.journalCount ?? 0} 篇` },
+    ]
+      .map(
+        (box) =>
+          `<div class="life-stat-box"><span class="life-stat-label">${escapeHtml(box.label)}</span><span class="life-stat-val">${escapeHtml(box.val)}</span></div>`,
+      )
+      .join("");
+
+    const ticks = Array.isArray(p.recentTicks) ? p.recentTicks.slice(0, 3) : [];
+    if (ticksEl) {
+      ticksEl.innerHTML = ticks.length
+        ? ticks
+            .map((t) => {
+              const statusTag =
+                t.deliveryStatus === "delivered"
+                  ? "已发群"
+                  : t.intentKind === "diary_only"
+                    ? "记手账"
+                    : t.deliveryStatus || "静默";
+              const preview = t.messagePreview || t.title || t.intentReason || "自主巡检";
+              return `<div class="life-tick-row"><span class="life-tick-main"><strong>[${escapeHtml(statusTag)}]</strong> ${escapeHtml(preview)}</span><span class="life-tick-time">${escapeHtml(fmtClock(t.evaluatedAtMs))}</span></div>`;
+            })
+            .join("")
+        : `<div class="meta-label">暂无近期自主动态记录</div>`;
+    }
+  } catch {
+    if (metaEl) metaEl.textContent = "自主作息状态暂不可用";
+  }
+}
+
+function updateTopbarBudgetPill(summary) {
+  const pillText = document.getElementById("topbar-budget-text");
+  const pillDot = document.getElementById("topbar-budget-dot");
+  if (!pillText || !summary?.leisure) return;
+  const l = summary.leisure;
+  pillText.textContent = `零用钱 ${fmtUsd(l.todayUsd)} / ${fmtUsd(l.dailyCapUsd)}`;
+  if (pillDot) {
+    pillDot.classList.remove("warn", "capped");
+    if (l.dailyCapped || l.monthlyCapped) {
+      pillDot.classList.add("capped");
+    } else if (l.dailyPercent >= 75 || (summary.pendingApprovals || []).length > 0) {
+      pillDot.classList.add("warn");
+    }
+  }
+}
+
+async function loadBudgetSummary(opts = {}) {
+  try {
+    const q = state.currentId ? `?personaId=${encodeURIComponent(state.currentId)}` : "";
+    const res = await fetch(apiUrl(`budget${q}`));
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    state.budget = data;
+    updateTopbarBudgetPill(data.summary);
+    if (!opts.silent) {
+      renderBudgetView(data);
+    }
+  } catch (err) {
+    if (!opts.silent) {
+      showError(`加载预算账本失败: ${err.message}`);
+    }
+  }
+}
+
+function renderBreakdownChips(containerId, items) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  if (!Array.isArray(items) || items.length === 0) {
+    el.innerHTML = `<span class="meta-label">今日暂无分项消费</span>`;
+    return;
+  }
+  el.innerHTML = items
+    .map((item) => {
+      const label = BUDGET_CATEGORY_LABELS[item.category] || item.category;
+      return `<span class="budget-cat-chip">${escapeHtml(label)} · ${item.count}次 · ${fmtUsd(item.costUsd)}</span>`;
+    })
+    .join("");
+}
+
+function renderBudgetView(data) {
+  const summary = data?.summary;
+  if (!summary) return;
+  const { essential: ess, leisure: leis, policy, estimatedUnitCosts: unit } = summary;
+  state.budgetMode = policy.mode;
+
+  // Essential card
+  const essToday = document.getElementById("budget-ess-today");
+  const essMonth = document.getElementById("budget-ess-month");
+  const essTodayFill = document.getElementById("budget-ess-today-fill");
+  const essMonthFill = document.getElementById("budget-ess-month-fill");
+  const essBadge = document.getElementById("budget-ess-badge");
+  if (essToday) essToday.textContent = `${fmtUsd(ess.todayUsd)} / ${fmtUsd(ess.dailyWarnUsd)} (${fmtRmbApprox(ess.todayUsd)})`;
+  if (essMonth) essMonth.textContent = `${fmtUsd(ess.monthUsd)} / ${fmtUsd(ess.monthlyWarnUsd)} (${fmtRmbApprox(ess.monthUsd)})`;
+  if (essTodayFill) {
+    essTodayFill.style.width = `${Math.min(100, ess.todayPercent)}%`;
+    essTodayFill.className = `budget-bar-fill ${ess.dailyWarnTriggered ? "warn" : "essential"}`;
+  }
+  if (essMonthFill) {
+    essMonthFill.style.width = `${Math.min(100, ess.monthPercent)}%`;
+    essMonthFill.className = `budget-bar-fill ${ess.monthlyWarnTriggered ? "warn" : "essential"}`;
+  }
+  if (essBadge) {
+    essBadge.textContent = ess.dailyWarnTriggered || ess.monthlyWarnTriggered ? "已达预警线（不阻断）" : "永不阻断";
+    essBadge.className = `budget-badge ${ess.dailyWarnTriggered || ess.monthlyWarnTriggered ? "budget-badge-warn" : "budget-badge-essential"}`;
+  }
+  renderBreakdownChips("budget-ess-breakdown", ess.todayBreakdown);
+
+  // Leisure card
+  const leisToday = document.getElementById("budget-leis-today");
+  const leisMonth = document.getElementById("budget-leis-month");
+  const leisTodayFill = document.getElementById("budget-leis-today-fill");
+  const leisMonthFill = document.getElementById("budget-leis-month-fill");
+  const leisBadge = document.getElementById("budget-leis-badge");
+  if (leisToday) leisToday.textContent = `${fmtUsd(leis.todayUsd)} / ${fmtUsd(leis.dailyCapUsd)} (${fmtRmbApprox(leis.todayUsd)})`;
+  if (leisMonth) leisMonth.textContent = `${fmtUsd(leis.monthUsd)} / ${fmtUsd(leis.monthlyCapUsd)} (${fmtRmbApprox(leis.monthUsd)})`;
+  const leisTone = leis.dailyCapped || leis.monthlyCapped ? "capped" : leis.dailyPercent >= 75 ? "warn" : "leisure";
+  if (leisTodayFill) {
+    leisTodayFill.style.width = `${Math.min(100, leis.dailyPercent)}%`;
+    leisTodayFill.className = `budget-bar-fill ${leisTone}`;
+  }
+  if (leisMonthFill) {
+    leisMonthFill.style.width = `${Math.min(100, leis.monthPercent)}%`;
+    leisMonthFill.className = `budget-bar-fill ${leis.monthlyCapped ? "capped" : leis.monthPercent >= 75 ? "warn" : "leisure"}`;
+  }
+  if (leisBadge) {
+    leisBadge.textContent = leis.dailyCapped || leis.monthlyCapped ? "已触顶 · 仅文本降级" : "独立硬顶";
+    leisBadge.className = `budget-badge ${leis.dailyCapped || leis.monthlyCapped ? "budget-badge-capped" : "budget-badge-leisure"}`;
+  }
+  const countersEl = document.getElementById("budget-sense-counters");
+  if (countersEl) {
+    countersEl.innerHTML = [
+      `看关键帧 ${leis.watchFramesToday}/${leis.maxWatchFramesPerDay} 次`,
+      `听歌切片 ${leis.listenClipsToday}/${leis.maxListenClipsPerDay} 次 (${leis.listenSecondsToday}s)`,
+      `今日剩余 ${fmtUsd(leis.dailyRemainingUsd)}`,
+    ]
+      .map((t) => `<span class="budget-counter-chip">${escapeHtml(t)}</span>`)
+      .join("");
+  }
+  renderBreakdownChips("budget-leis-breakdown", leis.todayBreakdown);
+
+  // Mode buttons & form inputs
+  document.querySelectorAll("#budget-mode-selector .budget-mode-btn").forEach((b) => {
+    b.classList.toggle("active", b.getAttribute("data-budget-mode") === policy.mode);
+  });
+  const setVal = (id, v) => {
+    const el = document.getElementById(id);
+    if (el) el.value = String(v);
+  };
+  setVal("input-leis-daily", policy.leisureDailyCapUsd);
+  setVal("input-leis-monthly", policy.leisureMonthlyCapUsd);
+  setVal("input-ess-daily", policy.essentialDailyWarnUsd);
+  setVal("input-ess-monthly", policy.essentialMonthlyWarnUsd);
+  setVal("input-max-watch-day", policy.maxWatchFramesPerDay);
+  setVal("input-max-listen-day", policy.maxListenClipsPerDay);
+  setVal("input-max-listen-sec", policy.maxListenClipSeconds);
+  setVal("input-confirm-usd", policy.confirmThresholdUsd);
+
+  const audioKey = `${policy.audioProvider}::${policy.audioModel}`;
+  const visionKey = `${policy.visionProvider}::${policy.visionModel}`;
+  const audioSel = document.getElementById("select-audio-model");
+  const visionSel = document.getElementById("select-vision-model");
+  if (audioSel && Array.from(audioSel.options).some((o) => o.value === audioKey)) {
+    audioSel.value = audioKey;
+  }
+  if (visionSel && Array.from(visionSel.options).some((o) => o.value === visionKey)) {
+    visionSel.value = visionKey;
+  }
+
+  const unitHint = document.getElementById("budget-unit-cost-hint");
+  if (unitHint && unit) {
+    unitHint.textContent = `单次估算：看帧 ${fmtUsd(unit.watchFramesUsd)} · 听45s切片 ${fmtUsd(unit.listenClip45sUsd)} · 完整听 ${fmtUsd(unit.listenFull240sUsd)}`;
+  }
+  const cacheHint = document.getElementById("budget-cache-hint");
+  if (cacheHint) {
+    cacheHint.textContent = `已缓存 ${summary.cacheCount ?? 0} 条视频感官记录（同一视频不重复扣费）`;
+  }
+
+  // Pending approvals
+  const approvalsCard = document.getElementById("budget-approvals-card");
+  const approvalsList = document.getElementById("budget-approvals-list");
+  const pending = Array.isArray(summary.pendingApprovals) ? summary.pendingApprovals : [];
+  if (approvalsCard && approvalsList) {
+    if (pending.length === 0) {
+      approvalsCard.style.display = "none";
+      approvalsList.innerHTML = "";
+    } else {
+      approvalsCard.style.display = "flex";
+      approvalsList.innerHTML = pending
+        .map(
+          (req) => `<div class="budget-approval-row">
+            <div class="budget-ledger-text">
+              <span class="budget-ledger-summary">${escapeHtml(req.title || req.itemId)} (${escapeHtml(req.modality)})</span>
+              <span class="budget-ledger-meta">预估 ${fmtUsd(req.estimatedUsd)} (${fmtRmbApprox(req.estimatedUsd)}) · 原因: ${escapeHtml(req.reason)}</span>
+            </div>
+            <div style="display:flex;gap:6px;flex-shrink:0;">
+              <button class="btn btn-primary btn-sm" data-approve-id="${escapeHtml(req.id)}" data-decision="approved" type="button">放行本次</button>
+              <button class="btn btn-ghost btn-sm" data-approve-id="${escapeHtml(req.id)}" data-decision="denied" type="button">拒绝</button>
+            </div>
+          </div>`,
+        )
+        .join("");
+      approvalsList.querySelectorAll("button[data-approve-id]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          void resolveBudgetApproval(
+            btn.getAttribute("data-approve-id"),
+            btn.getAttribute("data-decision"),
+          );
+        });
+      });
+    }
+  }
+
+  // Recent ledger entries
+  const ledgerEl = document.getElementById("budget-ledger-list");
+  const entries = Array.isArray(summary.recentEntries) ? summary.recentEntries : [];
+  if (ledgerEl) {
+    ledgerEl.innerHTML = entries.length
+      ? entries
+          .map((e) => {
+            const isEss = e.track === "essential";
+            const badgeCls = isEss ? "budget-badge-essential" : "budget-badge-leisure";
+            const badgeText = isEss ? "必需" : "零用钱";
+            const catLabel = BUDGET_CATEGORY_LABELS[e.category] || e.category;
+            const metaParts = [fmtClock(e.createdAtMs), catLabel];
+            if (e.model) metaParts.push(e.model);
+            if (e.audioSeconds > 0) metaParts.push(`${e.audioSeconds}s音频`);
+            if (e.frameCount > 0) metaParts.push(`${e.frameCount}帧`);
+            return `<div class="budget-ledger-row">
+              <div class="budget-ledger-left">
+                <span class="budget-badge ${badgeCls}">${badgeText}</span>
+                <div class="budget-ledger-text">
+                  <span class="budget-ledger-summary">${escapeHtml(e.summary || catLabel)}</span>
+                  <span class="budget-ledger-meta">${escapeHtml(metaParts.join(" · "))}</span>
+                </div>
+              </div>
+              <span class="budget-ledger-cost">${fmtUsd(e.costUsd)}</span>
+            </div>`;
+          })
+          .join("")
+      : `<div class="meta-label">暂无记账流水，聊天、记忆整理或 B 站看听后会自动入账。</div>`;
+  }
+}
+
+async function saveBudgetPolicy() {
+  const num = (id, fallback) => {
+    const v = Number(document.getElementById(id)?.value);
+    return Number.isFinite(v) ? v : fallback;
+  };
+  const splitModel = (id, defP, defM) => {
+    const raw = String(document.getElementById(id)?.value || "");
+    const idx = raw.indexOf("::");
+    return idx > 0 ? { provider: raw.slice(0, idx), model: raw.slice(idx + 2) } : { provider: defP, model: defM };
+  };
+  const audio = splitModel("select-audio-model", "penguin-go", "gemini-4-argon");
+  const vision = splitModel("select-vision-model", "penguin-go", "gemini-3.8-flash");
+  const policy = {
+    mode: state.budgetMode || "allowance",
+    leisureDailyCapUsd: num("input-leis-daily", 0.05),
+    leisureMonthlyCapUsd: num("input-leis-monthly", 1.0),
+    essentialDailyWarnUsd: num("input-ess-daily", 1.0),
+    essentialMonthlyWarnUsd: num("input-ess-monthly", 20.0),
+    maxWatchFramesPerDay: num("input-max-watch-day", 4),
+    maxListenClipsPerDay: num("input-max-listen-day", 3),
+    maxListenClipSeconds: num("input-max-listen-sec", 60),
+    confirmThresholdUsd: num("input-confirm-usd", 0.01),
+    audioProvider: audio.provider,
+    audioModel: audio.model,
+    visionProvider: vision.provider,
+    visionModel: vision.model,
+  };
+  try {
+    const res = await fetch(apiUrl("budget"), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ personaId: state.currentId, policy }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    state.budget = data;
+    updateTopbarBudgetPill(data.summary);
+    renderBudgetView(data);
+    showToast(data.message || "预算与授权策略已保存");
+  } catch (err) {
+    showError(`保存预算策略失败: ${err.message}`);
+  }
+}
+
+async function resolveBudgetApproval(approvalId, decision) {
+  if (!approvalId || !decision) return;
+  try {
+    const res = await fetch(apiUrl(`budget/approvals/${encodeURIComponent(approvalId)}`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ personaId: state.currentId, decision }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    state.budget = { ...(state.budget || {}), summary: data.summary };
+    updateTopbarBudgetPill(data.summary);
+    renderBudgetView(state.budget);
+    showToast(decision === "approved" ? "已签发本次临时授权" : "已拒绝本次请求");
+  } catch (err) {
+    showError(`审批处理失败: ${err.message}`);
+  }
+}

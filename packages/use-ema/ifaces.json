@@ -1,5 +1,5 @@
 {
- "hash": "744577b92246451c327a69de921ff716dcf93ceb3f3754b31c721ea2d88b81a0",
+ "hash": "7da304a02ad1284b2d290c73aba9c717f6c5affdfafcd3f7ebdc7876ad54126b",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -475,6 +475,26 @@
    "sha256?": "string",
    "platformRef?": "string"
   },
+  "@prism-shadow/EverMemoryArchive#EmaBudgetPolicyConfig": {
+   "mode": {
+    "$ref": "@prism-shadow/EverMemoryArchive#EmaBudgetPolicyMode"
+   },
+   "timeZone": "string",
+   "essentialDailyWarnUsd": "number",
+   "essentialMonthlyWarnUsd": "number",
+   "leisureDailyCapUsd": "number",
+   "leisureMonthlyCapUsd": "number",
+   "maxWatchFramesPerDay": "number",
+   "maxFramesPerWatch": "number",
+   "maxListenClipsPerDay": "number",
+   "maxListenClipSeconds": "number",
+   "confirmThresholdUsd": "number",
+   "audioProvider": "string",
+   "audioModel": "string",
+   "visionProvider": "string",
+   "visionModel": "string"
+  },
+  "@prism-shadow/EverMemoryArchive#EmaBudgetPolicyMode": "'text_only'|'allowance'|'ask_before_heavy'",
   "@prism-shadow/EverMemoryArchive#EmaGlobalConfig": {
    "configPath": "string",
    "appDataDir": "string",
@@ -508,6 +528,9 @@
    },
    "activities?": {
     "$ref": "@prism-shadow/EverMemoryArchive#EmaActivitiesConfig"
+   },
+   "budget?": {
+    "$ref": "@prism-shadow/EverMemoryArchive#EmaBudgetPolicyConfig"
    },
    "sandbox?": {
     "$ref": "@prism-shadow/EverMemoryArchive#EmaGlobalSandboxConfig"

@@ -1,7 +1,7 @@
 ---
 name: ema-world
 description: "Interact with external EMA Worlds (QQ Bot, Web, Bilibili, Channel) via `ema world`, judge natural human IM turn-taking with non-blocking `ema world defer`, perceive multimodal image/sticker attachments with scratchpad originals, manage reminders via Penguin's native `penguin schedule`, and delegate heavy tasks asynchronously via `run_subagent(run_in_background: true)`."
-version: 2026.12.08.3
+version: 2026.12.09.1
 ---
 
 # EMA World Interaction Skill
@@ -63,8 +63,15 @@ ema world post /world/<World>/actions/message.post --channel "<Channel>" --messa
   ema world ls
   ema world get /world/<World>/channels
   ema world post /world/bilibili/actions/browse --body '{"keyword":"好听的歌","maxItems":8}'
+  ema world post /world/bilibili/actions/inspect --body '{"bvid":"BV1XL1AzZERs","trigger":"idle_wakeup"}'
+  ema world post /world/bilibili/actions/listen --body '{"bvid":"BV1XL1AzZERs","mode":"clip","clipSeconds":45,"trigger":"user_request"}'
+  ema world post /world/bilibili/actions/watch --body '{"bvid":"BV1XL1AzZERs","maxFrames":4,"trigger":"idle_wakeup"}'
   ema world get /world/bilibili/channels/feed/items
   ```
+- **Honest Media Perception & Dual-Track Budget Awareness**:
+  - `browse` only reads feed titles/UP names; `inspect` reads L1 description/tags/top comments (`modality: "metadata_only"`); `watch` inspects keyframes (`modality: "frames"`); `listen` actually listens to the audio stream (`modality: "audio_clip" | "audio_full"`).
+  - **Never pretend you listened to a song's melody/vocals or watched a video if you only got `modality: "metadata_only"`!** Be honest ("看评论区大家都在推这首" / "今天零用钱额度用完啦，要不要我完整听听看").
+  - Autonomous exploration uses your `leisure` allowance (separate from `essential` chat/memory). When `user_request` is explicitly asked by the user (e.g. "帮我听听这首歌"), pass `"trigger":"user_request"`.
 - **Autonomous Idle Wakeup (`<Event type="idle_wakeup">`) & Follow-Through**:
   - When you receive `<Event type="idle_wakeup">`, you are awake inside your own single persistent session—you remember recent chats, user preferences, and promises (`<OpenLoops>`).
   - Choose your own Bilibili browse query (`keyword` or omit for home feed) via `ema world post /world/bilibili/actions/browse` respecting what the user recently asked for or asked you to avoid.
