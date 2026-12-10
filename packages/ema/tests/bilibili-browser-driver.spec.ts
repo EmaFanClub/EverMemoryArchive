@@ -1,10 +1,14 @@
+import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   createPenguinBuiltinBrowserLauncher,
   loadChromiumLauncher,
   probePenguinBuiltinBrowser,
 } from "../src/worlds/bilibili/cdp-browser.js";
+import { BilibiliLoginManager } from "../src/worlds/bilibili/login.js";
 
 interface RecordedCall {
   method: string;
@@ -181,6 +185,106 @@ describe("PenguinHarness /api/builtin-browser zero-dep adapter", () => {
       expect(probe.available).toBe(false);
     } finally {
       await mock.close();
+    }
+  });
+
+  it("completes BilibiliLoginManager QR login via /api/builtin-browser without page.on('response')", async () => {
+    let cookiePollCount = 0;
+    const statuses: string[] = [];
+    const server = http.createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+      const raw = Buffer.concat(chunks).toString("utf8");
+      const body = raw ? JSON.parse(raw) : undefined;
+      const json = (status: number, payload: unknown) => {
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(payload));
+      };
+      if (req.method === "GET" && req.url === "/api/builtin-browser/status") {
+        return json(200, { available: true, backend: "builtin", backends: [], tabs: [], activeTabId: null });
+      }
+      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs") {
+        return json(200, { tab: { id: 99, url: "about:blank", title: "", loading: false } });
+      }
+      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/99/viewport") {
+        return json(200, { width: 1280, height: 800, scale: 1 });
+      }
+      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/99/navigate") {
+        return json(200, { tab: { id: 99, url: body?.url, title: "Login", loading: false } });
+      }
+      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/99/exec") {
+        const script = String(body?.script || "");
+        if (script.includes("toDataURL")) {
+          return json(200, {
+            status: "success",
+            tabId: 99,
+            value: { dataUrl: "data:image/png;base64,iVBORw0KGgo=" },
+          });
+        }
+        if (script.includes("已扫描")) {
+          return json(200, { status: "success", tabId: 99, value: "scanned" });
+        }
+        return json(200, { status: "success", tabId: 99, value: { visible: true, x: 0, y: 0, width: 100, height: 100 } });
+      }
+      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/99/cdp") {
+        if (body?.method === "Storage.getCookies") {
+          cookiePollCount++;
+          if (cookiePollCount >= 2) {
+            return json(200, {
+              result: {
+                cookies: [
+                  { name: "SESSDATA", value: "mock-sess", domain: ".bilibili.com", path: "/" },
+                  { name: "DedeUserID", value: "10001", domain: ".bilibili.com", path: "/" },
+                  { name: "bili_jct", value: "mock-csrf", domain: ".bilibili.com", path: "/" },
+                ],
+              },
+            });
+          }
+          return json(200, { result: { cookies: [] } });
+        }
+        return json(200, { result: {} });
+      }
+      if (req.method === "DELETE" && req.url === "/api/builtin-browser/tabs/99") {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      return json(404, { error: "not_found" });
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-bili-login-test-"));
+    try {
+      process.env.PENGUIN_API_URL = `http://127.0.0.1:${port}`;
+      process.env.PENGUIN_API_TOKEN = "mock-token";
+
+      const mgr = new BilibiliLoginManager({
+        userDataDir: path.join(tmpDir, "profile"),
+        cookieSavePath: path.join(tmpDir, "cookies.json"),
+        storageStatePath: path.join(tmpDir, "state.json"),
+        outputQrPath: path.join(tmpDir, "qr.png"),
+        pollIntervalMs: 50,
+        timeoutMs: 5000,
+        onStatusChange: (st) => statuses.push(st.status),
+      });
+
+      const session = await mgr.createLoginSession();
+      expect(session.info.qrDataUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
+      const result = await session.waitForScan(5000);
+      await session.close();
+
+      expect(result.success).toBe(true);
+      expect(result.uid).toBe("10001");
+      expect(result.sessData).toBe("mock-sess");
+      expect(statuses).toContain("scanned_waiting_confirm");
+      expect(statuses).toContain("success");
+      expect(fs.existsSync(path.join(tmpDir, "cookies.json"))).toBe(true);
+      expect(fs.existsSync(path.join(tmpDir, "state.json"))).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

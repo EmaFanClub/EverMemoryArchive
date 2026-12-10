@@ -267,6 +267,7 @@ export class BilibiliLoginManager {
       });
     }
 
+    let keyFromPageResponse = false;
     const page = context.pages().length > 0 ? context.pages()[0] : await context.newPage();
 
     // Listen for Bilibili passport QR code generation API response
@@ -278,6 +279,7 @@ export class BilibiliLoginManager {
           if (json?.data) {
             capturedKey = json.data.qrcode_key || capturedKey;
             capturedUrl = json.data.url || capturedUrl;
+            if (capturedKey) keyFromPageResponse = true;
           }
         } catch {}
       }
@@ -422,28 +424,72 @@ export class BilibiliLoginManager {
 
       while (Date.now() - startTime < maxWait && !isClosed) {
         try {
-          const pollUrl = `https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=${encodeURIComponent(
-            capturedKey,
-          )}`;
-          const pollRes = await fetch(pollUrl, {
-            headers: {
-              "User-Agent":
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-              Referer: "https://passport.bilibili.com/login",
-            },
-          });
-          const pollJson = (await pollRes.json()) as {
-            code: number;
-            data?: {
-              code: number;
-              message: string;
-              url?: string;
-              refresh_token?: string;
-            };
-          };
+          let dataCode = 86101;
+          let dataMessage = "Waiting for scan";
+          let pollSetCookieHeaders: string[] = [];
+          let pollRedirectUrl: string | undefined;
 
-          const dataCode = pollJson?.data?.code ?? pollJson.code;
-          const dataMessage = pollJson?.data?.message || "Unknown";
+          // Authoritative check #1: browser context cookies (works seamlessly with
+          // PenguinHarness /api/builtin-browser, paired Chrome, and DOM-scanned QR codes
+          // even when HTTP response interception is unavailable).
+          const browserCookies = await context.cookies().catch(() => []);
+          const hasBrowserSession =
+            browserCookies.some((c) => c.name === "SESSDATA" && Boolean(c.value)) &&
+            browserCookies.some((c) => c.name === "DedeUserID" && Boolean(c.value));
+
+          if (hasBrowserSession) {
+            dataCode = 0;
+            dataMessage = "Login confirmed in browser session";
+          } else if (keyFromPageResponse && capturedKey) {
+            const pollUrl = `https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=${encodeURIComponent(
+              capturedKey,
+            )}`;
+            const pollRes = await fetch(pollUrl, {
+              headers: {
+                "User-Agent":
+                  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                Referer: "https://passport.bilibili.com/login",
+              },
+            });
+            const pollJson = (await pollRes.json()) as {
+              code: number;
+              data?: {
+                code: number;
+                message: string;
+                url?: string;
+                refresh_token?: string;
+              };
+            };
+
+            dataCode = pollJson?.data?.code ?? pollJson.code;
+            dataMessage = pollJson?.data?.message || "Unknown";
+            pollRedirectUrl = pollJson?.data?.url;
+            pollSetCookieHeaders =
+              typeof pollRes.headers.getSetCookie === "function"
+                ? pollRes.headers.getSetCookie()
+                : [];
+          } else {
+            // Inspect page DOM for scanned / expired states when polling via builtin-browser
+            const domState = await page
+              .evaluate(() => {
+                const txt = (document.body?.innerText || "").slice(0, 2000);
+                if (txt.includes("已扫描") || txt.includes("请在手机") || txt.includes("确认登录")) {
+                  return "scanned";
+                }
+                if (txt.includes("二维码已失效") || txt.includes("已过期")) {
+                  return "expired";
+                }
+                return "waiting";
+              })
+              .catch(() => "waiting");
+            if (domState === "scanned") {
+              dataCode = 86090;
+              dataMessage = "Scanned, waiting for confirmation on phone";
+            } else if (domState === "expired") {
+              dataCode = 86038;
+              dataMessage = "QR code expired";
+            }
+          }
 
           let statusType: BilibiliScanStatus["status"] = "unknown";
           if (dataCode === 86101) statusType = "not_scanned";
@@ -460,15 +506,11 @@ export class BilibiliLoginManager {
           }
 
           if (dataCode === 0) {
-            // Login confirmed! Extract cookies from response headers and Playwright context
+            // Login confirmed! Extract cookies from response headers and browser context
             const cookieMap: Record<string, string> = {};
 
             // 1. Extract from poll response Set-Cookie headers
-            const setCookieHeaders =
-              typeof pollRes.headers.getSetCookie === "function"
-                ? pollRes.headers.getSetCookie()
-                : [];
-            for (const sc of setCookieHeaders) {
+            for (const sc of pollSetCookieHeaders) {
               const [nv] = sc.split(";");
               if (nv) {
                 const [name, ...val] = nv.split("=");
@@ -478,7 +520,7 @@ export class BilibiliLoginManager {
               }
             }
 
-            // 1b. Explicitly inject auth cookies captured from pollRes into the persistent Playwright context
+            // 1b. Explicitly inject auth cookies captured from pollRes into the persistent context
             // so `bilibili-profile` holds real logged-in cookies even when poll happened via Node fetch().
             const authCookieEntries = Object.entries(cookieMap).filter(
               ([name, val]) => Boolean(name && val),
@@ -500,9 +542,9 @@ export class BilibiliLoginManager {
             }
 
             // 2. If poll response returned cross-domain authentication URL, navigate to settle session
-            if (pollJson?.data?.url) {
+            if (pollRedirectUrl) {
               try {
-                await page.goto(pollJson.data.url, { waitUntil: "domcontentloaded", timeout: 15000 });
+                await page.goto(pollRedirectUrl, { waitUntil: "domcontentloaded", timeout: 15000 });
               } catch {}
             }
 
@@ -835,6 +877,46 @@ export async function publishBilibiliDynamic(
     const editor = page.locator(".bili-rich-textarea__inner");
     await editor.waitFor({ state: "visible", timeout: 20000 });
 
+    // Install in-page fetch/XHR hook so dynamic publish confirmation also works on
+    // request/response HTTP browser backends (e.g. PenguinHarness /api/builtin-browser).
+    await page
+      .evaluate(() => {
+        const w = window as any;
+        if (w.__emaDynHookInstalled) return;
+        w.__emaDynHookInstalled = true;
+        w.__emaLastDynPublish = null;
+        const origFetch = window.fetch.bind(window);
+        window.fetch = async (...args: any[]) => {
+          const res = await origFetch(...(args as [RequestInfo | URL, RequestInit?]));
+          try {
+            const reqUrl = typeof args[0] === "string" ? args[0] : (args[0]?.url || "");
+            if (reqUrl.includes("/dynamic/feed/create/dyn")) {
+              const cloned = res.clone();
+              cloned
+                .json()
+                .then((json: any) => {
+                  w.__emaLastDynPublish = json;
+                })
+                .catch(() => {});
+            }
+          } catch {}
+          return res;
+        };
+        const origOpen = XMLHttpRequest.prototype.open;
+        XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...rest: any[]) {
+          (this as any).__emaUrl = String(url || "");
+          this.addEventListener("load", () => {
+            try {
+              if (String((this as any).__emaUrl || "").includes("/dynamic/feed/create/dyn")) {
+                w.__emaLastDynPublish = JSON.parse(this.responseText || "{}");
+              }
+            } catch {}
+          });
+          return origOpen.apply(this, [method, url, ...rest] as any);
+        };
+      })
+      .catch(() => {});
+
     await editor.click();
     await page.keyboard.press("Control+A");
     await page.keyboard.press("Backspace");
@@ -859,6 +941,20 @@ export async function publishBilibiliDynamic(
     const timeoutAt = Date.now() + (options.timeoutMs ?? 30000);
     while (Date.now() < timeoutAt) {
       if (capturedDynId) break;
+      const inPage = await page
+        .evaluate(() => (window as any).__emaLastDynPublish || null)
+        .catch(() => null);
+      if (inPage && typeof inPage === "object") {
+        capturedCode = typeof inPage.code === "number" ? inPage.code : capturedCode;
+        capturedMessage = typeof inPage.message === "string" ? inPage.message : capturedMessage;
+        if (inPage.code === 0 && (inPage.data?.dyn_id_str || inPage.data?.dyn_id)) {
+          capturedDynId = String(inPage.data.dyn_id_str || inPage.data.dyn_id);
+          break;
+        }
+        if (typeof inPage.code === "number" && inPage.code !== 0) {
+          break;
+        }
+      }
       await page.waitForTimeout(800);
     }
 
