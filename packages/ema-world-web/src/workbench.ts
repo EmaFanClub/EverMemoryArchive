@@ -19,8 +19,8 @@ export const WEB_CHANNEL_PROTOCOL_END_MARKER = "<!-- EMA_WEB_CHANNEL_PROTOCOL_EN
  */
 export function resolveEmaPackageRoot(): string {
   const currentFile = fileURLToPath(import.meta.url);
-  // currentFile is either <pkg>/src/worlds/web/workbench.ts or <pkg>/dist/worlds/web/workbench.js
-  return path.resolve(path.dirname(currentFile), "../../..");
+  // currentFile is either <pkg>/src/workbench.ts or <pkg>/dist/index.js; resolve sibling packages/ema
+  return path.resolve(path.dirname(currentFile), "../../ema");
 }
 
 /**

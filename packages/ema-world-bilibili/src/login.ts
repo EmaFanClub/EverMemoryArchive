@@ -8,15 +8,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { Browser, BrowserContext, Page } from "playwright";
+type Browser = any;
+type BrowserContext = any;
+type Page = any;
 import { loadChromiumLauncher, resolveSystemChromeExecutablePath } from "./cdp-browser.js";
 
-async function loadPlaywrightChromium(
-  explicitExecutablePath?: string,
-): Promise<typeof import("playwright").chromium> {
-  return loadChromiumLauncher(explicitExecutablePath) as Promise<
-    typeof import("playwright").chromium
-  >;
+async function loadPlaywrightChromium(explicitExecutablePath?: string): Promise<any> {
+  return loadChromiumLauncher(explicitExecutablePath);
 }
 
 /**
@@ -304,7 +302,7 @@ export class BilibiliLoginManager {
     const page = context.pages().length > 0 ? context.pages()[0] : await context.newPage();
 
     // Listen for Bilibili passport QR code generation API response
-    page.on("response", async (res) => {
+    page.on("response", async (res: any) => {
       const url = res.url();
       if (url.includes("qrcode/generate")) {
         try {
@@ -417,8 +415,9 @@ export class BilibiliLoginManager {
     let terminalQr = "";
     if (capturedUrl) {
       try {
-        const mod = await import("qrcode-terminal");
-        const q = (mod as any).default || mod;
+        const qrModuleName = "qrcode-terminal";
+        const mod: any = await import(qrModuleName);
+        const q = mod.default || mod;
         q.generate(capturedUrl, { small: true }, (qrStr: string) => {
           terminalQr = qrStr;
         });
@@ -470,8 +469,8 @@ export class BilibiliLoginManager {
           // PenguinHarness `chrome` / `hub` backends where raw cookie CDP is refused by design).
           const browserCookies = await context.cookies().catch(() => []);
           const hasBrowserSession =
-            browserCookies.some((c) => c.name === "SESSDATA" && Boolean(c.value)) &&
-            browserCookies.some((c) => c.name === "DedeUserID" && Boolean(c.value));
+            browserCookies.some((c: any) => c.name === "SESSDATA" && Boolean(c.value)) &&
+            browserCookies.some((c: any) => c.name === "DedeUserID" && Boolean(c.value));
           const inPageNav = hasBrowserSession
             ? { authenticated: true as const }
             : await checkInPageBilibiliNav(page);
@@ -897,7 +896,7 @@ export async function publishBilibiliDynamic(
     let capturedCode = -1;
     let capturedMessage = "";
 
-    page.on("response", async (res) => {
+    page.on("response", async (res: any) => {
       const url = res.url();
       if (url.includes("/dynamic/feed/create/dyn")) {
         try {
@@ -1120,7 +1119,7 @@ export async function browseBilibiliFeedViaBrowser(
     }
 
     let cookies = await context.cookies("https://www.bilibili.com").catch(() => []);
-    let authenticated = cookies.some((c) => c.name === "SESSDATA" && Boolean(c.value));
+    let authenticated = cookies.some((c: any) => c.name === "SESSDATA" && Boolean(c.value));
 
     // If persistent profile lacks SESSDATA but sibling bilibili-cookies.json has valid QR-login cookies,
     // hydrate them once into the persistent Chrome profile so personalized recommendations take effect.
@@ -1149,7 +1148,7 @@ export async function browseBilibiliFeedViaBrowser(
             if (toInject.length > 0) {
               await context.addCookies(toInject);
               cookies = await context.cookies("https://www.bilibili.com").catch(() => []);
-              authenticated = cookies.some((c) => c.name === "SESSDATA" && Boolean(c.value));
+              authenticated = cookies.some((c: any) => c.name === "SESSDATA" && Boolean(c.value));
             }
           }
         } catch {
@@ -1282,7 +1281,7 @@ export async function browseBilibiliFeedViaBrowser(
         return results;
       }, maxItems);
 
-      const items: BilibiliBrowsedVideo[] = rawCards.map((c) => ({
+      const items: BilibiliBrowsedVideo[] = rawCards.map((c: any) => ({
         ...c,
         source,
         ...(keyword ? { keyword } : {}),

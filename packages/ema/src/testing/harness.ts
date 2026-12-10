@@ -35,16 +35,8 @@ import { SimpleEmaInputBatcher } from "../input-batcher.js";
 import type { Disposable, EmaAttachment, EmaCtx, EmaInput, EmaWorldRegistry } from "../interfaces.js";
 import { buildWorldAgentTurnPrompt, buildWorldIdleWakeupPrompt } from "../prompts/world-turn.js";
 import { SimpleEmaRouter } from "../router.js";
-import {
-  BilibiliWorld,
-  type BilibiliBrowseFeedOptions,
-  type BilibiliBrowseFeedResult,
-  type BilibiliBrowsedVideo,
-  type BilibiliInspectResult,
-  type BilibiliMediaSenseResult,
-  type BilibiliVideoMetadata,
-} from "../worlds/bilibili/index.js";
 import type { EmaTestTurnResult } from "./assertions.js";
+import { FakeBilibiliWorld } from "./fake-bilibili-world.js";
 import { FakeQqBotWorld, type FakeQqBotOutboundMessage } from "./fake-qqbot-world.js";
 import { createTestToolFirewall } from "./tool-firewall.js";
 
@@ -316,7 +308,7 @@ export class EmaTestHarness {
   private currentTimeMs: number;
   private budgetPolicy: EmaBudgetPolicyConfig;
   private budgetLedger: EmaBudgetLedger | null = null;
-  private bilibiliWorld: BilibiliWorld | null = null;
+  private bilibiliWorld: FakeBilibiliWorld | null = null;
   private httpServer: http.Server | null = null;
   private tmpDir = "";
   private disposables: Disposable[] = [];
@@ -421,126 +413,14 @@ export class EmaTestHarness {
     this.tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-behavioral-harness-"));
 
     const budgetDbPath = path.join(this.tmpDir, "budget.sqlite");
-    const bilibiliDbPath = path.join(this.tmpDir, "bilibili-world.sqlite");
     this.budgetLedger = new EmaBudgetLedger(budgetDbPath, { now: () => this.currentTimeMs });
 
     const fixtures = this.options.bilibiliFixtures ?? DEFAULT_BILIBILI_FIXTURES;
-    const fixtureByBvid = new Map<string, BilibiliTestFixtureVideo>();
-    for (const f of fixtures) fixtureByBvid.set(f.bvid.toLowerCase(), f);
-
-    const toMetadata = (f: BilibiliTestFixtureVideo): BilibiliVideoMetadata => ({
-      bvid: f.bvid,
-      url: `https://www.bilibili.com/video/${f.bvid}`,
-      title: f.title,
-      author: f.author,
-      desc: f.desc ?? `${f.title} - ${f.author}`,
-      tname: f.tname ?? "音乐",
-      durationSec: f.durationSec ?? 180,
-      tags: f.tags ?? ["音乐"],
-      stats: { view: 128000, like: 9400, coin: 3200, favorite: 5100, danmaku: 820, reply: 310 },
-      topComments: f.topComments ?? [],
-      hasAudioStream: true,
-    });
-
-    const feedBrowser = async (
-      opts?: BilibiliBrowseFeedOptions,
-    ): Promise<BilibiliBrowseFeedResult> => {
-      const kw = (opts?.keyword || "").trim().toLowerCase();
-      const matched = kw
-        ? fixtures.filter(
-            (f) =>
-              f.title.toLowerCase().includes(kw) ||
-              f.author.toLowerCase().includes(kw) ||
-              (f.tags ?? []).some((t) => t.toLowerCase().includes(kw)) ||
-              (f.desc ?? "").toLowerCase().includes(kw),
-          )
-        : fixtures;
-      const list = (matched.length > 0 ? matched : fixtures).slice(0, opts?.maxItems ?? 8);
-      const source: "home" | "search" = kw ? "search" : "home";
-      const items: BilibiliBrowsedVideo[] = list.map((f) => ({
-        bvid: f.bvid,
-        url: `https://www.bilibili.com/video/${f.bvid}`,
-        title: f.title,
-        author: f.author,
-        stats: "12.8万播放",
-        source,
-        ...(kw ? { keyword: opts?.keyword } : {}),
-      }));
-      return {
-        success: true,
-        authenticated: true,
-        source: kw ? "search" : "home",
-        ...(kw ? { keyword: opts?.keyword } : {}),
-        items,
-        message: `Loaded ${items.length} fixture videos`,
-      };
-    };
-
-    this.bilibiliWorld = new BilibiliWorld({
-      dbPath: bilibiliDbPath,
-      ownerUid: "10000001",
-      passive: true,
-      feedBrowser,
-    });
-    this.bilibiliWorld.attachBudgetRuntime({
+    this.bilibiliWorld = new FakeBilibiliWorld({
+      fixtures,
       getLedger: () => this.budgetLedger,
       getPolicy: () => this.budgetPolicy,
-      videoInspector: async (opts): Promise<BilibiliInspectResult> => {
-        const f = fixtureByBvid.get(opts.bvid.toLowerCase()) ?? fixtures[0];
-        const meta = toMetadata(f);
-        return {
-          success: true,
-          authenticated: true,
-          modality: "metadata_only",
-          bvid: meta.bvid,
-          url: meta.url,
-          metadata: meta,
-          message: `Inspected fixture ${meta.bvid}`,
-        };
-      },
-      videoWatcher: async (opts): Promise<BilibiliMediaSenseResult> => {
-        const f = fixtureByBvid.get(opts.bvid.toLowerCase()) ?? fixtures[0];
-        const meta = toMetadata(f);
-        return {
-          success: true,
-          authenticated: true,
-          modality: "frames",
-          bvid: meta.bvid,
-          url: meta.url,
-          provider: this.budgetPolicy.visionProvider,
-          model: this.budgetPolicy.visionModel,
-          frameCount: Math.min(opts.maxFrames ?? 3, 4),
-          promptTokens: 650,
-          responseTokens: 120,
-          costUsd: f.watchCostUsd ?? 0.002,
-          metadata: meta,
-          observation: f.watchObservation ?? "画面色调柔和，节奏平稳。",
-          honestyHint: "你已通过关键帧看过该视频画面，但尚未听过音频。",
-          message: `Watched fixture frames for ${meta.bvid}`,
-        };
-      },
-      videoListener: async (opts): Promise<BilibiliMediaSenseResult> => {
-        const f = fixtureByBvid.get(opts.bvid.toLowerCase()) ?? fixtures[0];
-        const meta = toMetadata(f);
-        return {
-          success: true,
-          authenticated: true,
-          modality: opts.modality,
-          bvid: meta.bvid,
-          url: meta.url,
-          provider: this.budgetPolicy.audioProvider,
-          model: this.budgetPolicy.audioModel,
-          audioSeconds: opts.clipSeconds ?? 30,
-          promptTokens: 980,
-          responseTokens: 170,
-          costUsd: f.listenCostUsd ?? 0.0037,
-          metadata: meta,
-          observation: f.listenObservation ?? "人声柔和清澈，伴奏节奏轻快。",
-          honestyHint:
-            "你已通过原生音频听过该片段；转述时请消化成你自己的日常直觉口语，不要照抄“混响/琶音/留白换气”等乐评腔术语。",
-          message: `Listened to fixture audio for ${meta.bvid}`,
-        };
-      },
+      now: () => this.currentTimeMs,
     });
 
     const worldsMap = new Map<string, unknown>();

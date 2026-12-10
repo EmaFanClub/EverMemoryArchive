@@ -408,7 +408,18 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       "@prism-shadow/EverMemoryArchive"
     );
     const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
-    const worldHub = createWorldHubInstance({ configPath: cfg.configPath });
+    const worldHub = createWorldHubInstance({
+      configPath: cfg.configPath,
+      extraWorlds: [
+        {
+          worldId: "web",
+          world: {
+            start: (ctx) => ctx.router.serve("/world/web", () => ({ ok: true, world: "web" }), "Stub WebWorld"),
+            interact: () => ({ dispose: () => {} }),
+          } as any,
+        },
+      ],
+    });
     try {
       const runtime = { dataRoot: tmpRoot, worldHub };
 
@@ -420,6 +431,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(res.status).toBe(200);
       const body = res.body as { routes?: Array<{ worldName: string; prefix: string }> };
       expect(Array.isArray(body.routes)).toBe(true);
+      expect(body.routes!.some((r) => r.prefix.startsWith("/world/channel"))).toBe(true);
       expect(body.routes!.some((r) => r.prefix.startsWith("/world/web"))).toBe(true);
 
       const health = await handleWorkbenchRequest(
@@ -437,6 +449,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       );
       expect(wc.status).toBe(200);
       expect((wc.body as any).server.online).toBe(true);
+      expect((wc.body as any).server.activeWorlds).toContain("channel");
       expect((wc.body as any).server.activeWorlds).toContain("web");
 
       const probe = await handleWorkbenchRequest(

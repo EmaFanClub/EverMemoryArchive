@@ -18,12 +18,14 @@ import { DatabaseSync } from "node:sqlite";
 import {
   SimpleEmaRouter,
   SimpleEmaInputBatcher,
-  BilibiliWorld,
   PenguinChannelWorld,
-  BilibiliContentFilterError,
-  BilibiliRateLimitError,
   formatAgentRelativeTime,
 } from "../../../../packages/ema/dist/index.js";
+import {
+  BilibiliWorld,
+  BilibiliContentFilterError,
+  BilibiliRateLimitError,
+} from "../../../../packages/ema-world-bilibili/dist/index.js";
 
 const DEFAULT_OWNER_UID = "10000001";
 

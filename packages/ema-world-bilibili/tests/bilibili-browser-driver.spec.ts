@@ -7,9 +7,9 @@ import {
   createPenguinBuiltinBrowserLauncher,
   loadChromiumLauncher,
   probePenguinBuiltinBrowser,
-} from "../src/worlds/bilibili/cdp-browser.js";
-import { BilibiliLoginManager, browseBilibiliFeedViaBrowser } from "../src/worlds/bilibili/login.js";
-import { BilibiliWorld } from "../src/worlds/bilibili/world.js";
+} from "../src/cdp-browser.js";
+import { BilibiliLoginManager, browseBilibiliFeedViaBrowser } from "../src/login.js";
+import { BilibiliWorld } from "../src/world.js";
 
 interface RecordedCall {
   method: string;

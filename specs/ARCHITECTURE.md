@@ -29,13 +29,14 @@ All core EMA cognitive, memory, training, world, and runtime invariants are defi
 
 ## 2. Monorepo Package Topology
 
-| Package                                                        | Role                                                                                                                                       | Dependency Direction                                                        |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| `packages/ema` (`@prism-shadow/EverMemoryArchive`)             | Core cognitive engine, memory/compaction/dreaming, training & eval harness, World SDK (`EmaWorld`, `WorldServer`, `SqliteWorldStore`), CLI | Must **never** depend on any `@penguinharness/*` package                    |
-| `packages/use-ema` (`@penguinharness/use-ema`)                 | PenguinHarness host plugin, HTTP routes, Studio Workbench UI, onboarding & backup services                                                 | Bundles core runtime + UI assets; integrates worlds via `EmaWorld` contract |
-| `packages/ema-world-qqbot` (`@penguinharness/ema-world-qqbot`) | Standalone QQ Bot World plugin (reference pattern for external worlds)                                                                     | Depends on core SDK types only; zero runtime npm deps                       |
-| `packages/ema-world-bilibili` / `packages/ema-world-web`       | World plugins (currently thin wrappers over `packages/ema/src/worlds/{bilibili,web}`; see Rule G-5)                                        | Target: own their full implementations outside `packages/ema`               |
-| `packages/ema-persona-*`                                       | Built-in Persona catalog plugins (`sakana`, `aoi-rei`)                                                                                     | Data + minimal registration only; zero runtime npm deps                     |
+| Package                                                              | Role                                                                                                                                       | Dependency Direction                                                        |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| `packages/ema` (`@prism-shadow/EverMemoryArchive`)                   | Core cognitive engine, memory/compaction/dreaming, training & eval harness, World SDK (`EmaWorld`, `WorldServer`, `SqliteWorldStore`), CLI | Must **never** depend on any `@penguinharness/*` package                    |
+| `packages/use-ema` (`@penguinharness/use-ema`)                       | PenguinHarness host plugin, HTTP routes, Studio Workbench UI, onboarding & backup services                                                 | Bundles core runtime + UI assets; integrates worlds via `EmaWorld` contract |
+| `packages/ema-world-qqbot` (`@penguinharness/ema-world-qqbot`)       | Standalone QQ Bot World plugin                                                                                                             | Depends on core SDK types only; zero runtime npm deps                       |
+| `packages/ema-world-bilibili` (`@penguinharness/ema-world-bilibili`) | Standalone Bilibili World plugin (native CDP browser, QR login, channels, multimodal video/audio sense)                                    | Depends on core SDK only; zero runtime npm deps                             |
+| `packages/ema-world-web` (`@penguinharness/ema-world-web`)           | Standalone Web Room World plugin (shared browser chatrooms & SSE)                                                                          | Depends on core SDK only; zero runtime npm deps                             |
+| `packages/ema-persona-*`                                             | Built-in Persona catalog plugins (`sakana`, `aoi-rei`)                                                                                     | Data + minimal registration only; zero runtime npm deps                     |
 
 ---
 
@@ -73,17 +74,16 @@ The following rules are **not yet codified in RFC-0001..RFC-0009**. Each rule is
   2. Never execute page scripts via string-spliced expression evaluation (`await (${expr})`) or `/tabs/:id/exec`; all page evaluations must use structured CDP `Runtime.callFunctionOn` with `functionDeclaration` and structured `arguments`.
   3. Respect PenguinHarness CDP refusal boundaries: never invoke `Storage.*` CDP methods, and never assume cookie CDP succeeds on `chrome`/`hub` backends (`403 cdp_refused`)—use in-page authenticated navigation checks and persist `browser_managed` auth state across daemon restarts.
 - **Why necessary**: String-spliced JS evaluation creates injection and wrapper-syntax failure surfaces; `Storage.*` and `chrome`/`hub` cookie CDP calls fail with `403 cdp_refused` in production Harness hosts; and dropping Playwright is required to satisfy G-3.
-- **Enforcement**: E2E regression suite in [packages/ema/tests/bilibili-browser-driver.spec.ts](../packages/ema/tests/bilibili-browser-driver.spec.ts).
+- **Enforcement**: E2E regression suite in [packages/ema-world-bilibili/tests/bilibili-browser-driver.spec.ts](../packages/ema-world-bilibili/tests/bilibili-browser-driver.spec.ts).
 - **Status**: Candidate for a future RFC (_Browser-Backed Worlds_) if additional browser worlds are added.
 
-### G-5 `[Not in RFC]` Package Boundary Isolation & World Extraction Ratchet
+### G-5 `[Not in RFC]` Package Boundary Isolation & World Plugin Ownership
 
 - **Rule**:
-  1. `packages/ema` must **never** import from or depend on any `@penguinharness/*` package (strict acyclic core -> plugin direction).
-  2. Concrete platform World implementations belong in dedicated `packages/ema-world-*` packages (following `packages/ema-world-qqbot`), not inside `packages/ema/src/worlds/`.
-  3. No new platform World directories may be added under `packages/ema/src/worlds/`; legacy `packages/ema/src/worlds/{bilibili,web}` are frozen under the LOC ratchet until migrated out into `packages/ema-world-bilibili` and `packages/ema-world-web`.
-- **Why necessary**: `packages/ema/src/worlds/` currently accounts for over 25% of core source lines, forcing core & `use-ema` rebuilds for platform-specific changes and bloating the main plugin bundle.
-- **Enforcement**: Automated dependency direction & world-directory check in `pnpm check:governance` ([scripts/check-governance.mjs](../scripts/check-governance.mjs)).
+  1. `packages/ema` must **never** statically import from or depend on any `@penguinharness/*` package (strict acyclic core -> plugin direction).
+  2. Concrete platform World implementations must live in dedicated `packages/ema-world-*` packages (`ema-world-qqbot`, `ema-world-bilibili`, `ema-world-web`), never inside `packages/ema/src/worlds/`. `packages/ema/src/worlds/` is restricted to core World SDK primitives (`sqlite-store.ts`, `penguin-channel-world.ts`).
+- **Why necessary**: Keeping concrete platform Worlds inside `packages/ema` bloats `@penguinharness/use-ema`, couples core releases to platform-specific fixes, and encourages leaking platform details into core runtime modules.
+- **Enforcement**: Automated dependency direction & zero-subdirectory check on `packages/ema/src/worlds/` in `pnpm check:governance` ([scripts/check-governance.mjs](../scripts/check-governance.mjs)).
 - **Status**: Monorepo engineering governance rule (keep in `specs/ARCHITECTURE.md`).
 
 ### G-6 `[Not in RFC]` Single-File Complexity Ratchet

@@ -10,11 +10,11 @@ import path from "node:path";
 import { Bind, Module } from "@prismshadow/penguin-core/plugin";
 import type { Plugin } from "@prismshadow/penguin-core/plugin";
 import {
-  WebWorld,
   type EmaGlobalConfig,
   type EmaWorld,
   type SqliteWorldStore,
 } from "@prism-shadow/EverMemoryArchive";
+import { WebWorld } from "./world.js";
 
 export const PACKAGE_NAME = "@penguinharness/ema-world-web";
 export const WORLD_ID = "web";
@@ -100,7 +100,9 @@ export class EmaWorldWebPlugin {
   };
 }
 
-export { WebWorld, type WebWorldOptions } from "@prism-shadow/EverMemoryArchive";
+export * from "./types.js";
+export * from "./workbench.js";
+export * from "./world.js";
 
 const plugin: Plugin = { modules: [EmaWorldWebPlugin] };
 export default plugin;

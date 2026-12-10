@@ -64,7 +64,7 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
     disposables.push(() => hub.dispose());
 
     expect(hub.httpServer).toBeNull();
-    expect(hub.listFormattedRoutes().some((r) => r.prefix.startsWith("/world/web"))).toBe(true);
+    expect(hub.listFormattedRoutes().some((r) => r.prefix.startsWith("/world/channel"))).toBe(true);
     expect(getOrCreateSharedWorldHub({ configPath: cfg.configPath })).toBe(hub);
   });
 

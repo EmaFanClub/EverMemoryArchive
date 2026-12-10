@@ -48,8 +48,8 @@ import {
   type EmaWorldPart,
   type Id,
   type EmaRouteContext,
-} from "../../interfaces.js";
-import { assertAgentIdentity } from "../../minimal.js";
+} from "@prism-shadow/EverMemoryArchive";
+import { assertAgentIdentity } from "@prism-shadow/EverMemoryArchive";
 import {
   BilibiliLoginManager,
   type BilibiliLoginOptions,
@@ -79,7 +79,7 @@ import {
   type EmaBudgetLedger,
   type EmaBudgetPolicyConfig,
   type EmaBudgetTrack,
-} from "../../budget/index.js";
+} from "@prism-shadow/EverMemoryArchive";
 
 export * from "./login.js";
 export * from "./media-sense.js";

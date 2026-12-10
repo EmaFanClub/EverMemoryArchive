@@ -4,8 +4,8 @@
  * Conforms to RFC-0001 (Ema Worlds and Actors).
  */
 
-import type { Disposable } from "../../interfaces.js";
-import type { EmaChannel, EmaNode, EmaChannelItem } from "../../channel.js";
+import type { Disposable } from "@prism-shadow/EverMemoryArchive";
+import type { EmaChannel, EmaNode, EmaChannelItem } from "@prism-shadow/EverMemoryArchive";
 import type {
   BilibiliBrowseFeedOptions,
   BilibiliBrowseFeedResult,
@@ -14,7 +14,7 @@ import type {
   BilibiliPublishDynamicResult,
 } from "./login.js";
 
-export * from "../../channel.js";
+export * from "@prism-shadow/EverMemoryArchive";
 
 /**
  * Bilibili Channel Kinds conforming to RFC-0002.

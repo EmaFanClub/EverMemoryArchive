@@ -2,16 +2,18 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  WebWorld,
-  installWebChannelProtocolToAgentsMd,
-  WEB_CHANNEL_PROTOCOL_START_MARKER,
-  WEB_CHANNEL_PROTOCOL_END_MARKER,
   SimpleEmaRouter,
   SimpleEmaInputBatcher,
   formatBatchToXml,
   type EmaCtx,
   type EmaActor,
   type EmaInput,
+} from "@prism-shadow/EverMemoryArchive";
+import {
+  WebWorld,
+  installWebChannelProtocolToAgentsMd,
+  WEB_CHANNEL_PROTOCOL_START_MARKER,
+  WEB_CHANNEL_PROTOCOL_END_MARKER,
   type WebOutboundEvent,
   type WebInboundEventPayload,
 } from "../src/index.js";

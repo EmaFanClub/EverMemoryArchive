@@ -2,7 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { BilibiliWorld, SimpleEmaRouter } from "../src/index.js";
+import { SimpleEmaRouter } from "@prism-shadow/EverMemoryArchive";
+import { BilibiliWorld } from "../src/index.js";
 
 const tmpDirs: string[] = [];
 

@@ -6,18 +6,20 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   SimpleEmaRouter,
   SimpleEmaInputBatcher,
-  BilibiliWorld,
-  BilibiliRateLimitError,
-  BilibiliContentFilterError,
   formatAgentRelativeTime,
   type EmaCtx,
   type EmaActor,
   type EmaWorldRegistry,
-  type BilibiliChannel,
   type EmaNode,
   type EmaChannelItem,
   type EmaTemporalEnvelope,
   type EmaActionDoc,
+} from "@prism-shadow/EverMemoryArchive";
+import {
+  BilibiliWorld,
+  BilibiliRateLimitError,
+  BilibiliContentFilterError,
+  type BilibiliChannel,
 } from "../src/index.js";
 
 describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () => {

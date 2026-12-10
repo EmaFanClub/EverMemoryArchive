@@ -21,8 +21,7 @@ import {
   type EmaWorldPart,
   type Id,
   type EmaRouteContext,
-  Interface,
-} from "../../interfaces.js";
+} from "@prism-shadow/EverMemoryArchive";
 import {
   type EmaNode,
   type EmaChannelItem,
@@ -30,8 +29,8 @@ import {
   type EmaActionDoc,
   createTemporalEnvelope,
   formatAgentRelativeTime,
-} from "../../channel.js";
-import { assertAgentIdentity } from "../../minimal.js";
+} from "@prism-shadow/EverMemoryArchive";
+import { assertAgentIdentity } from "@prism-shadow/EverMemoryArchive";
 import type {
   WebChannel,
   WebChannelKind,
@@ -47,7 +46,6 @@ import type {
   WebWorldOptions,
 } from "./types.js";
 
-@Interface()
 export class WebWorld extends EmaWorld {
   private routePrefix: string;
   private bufferSize: number;

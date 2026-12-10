@@ -6,10 +6,10 @@
  * - RFC-0002 (Social Media Channel Architecture: EmaNode, EmaChannel, EmaChannelItem)
  */
 
-import type { EmaWorldPart, Id } from "../../interfaces.js";
-import type { EmaChannel } from "../../channel.js";
+import type { EmaWorldPart, Id } from "@prism-shadow/EverMemoryArchive";
+import type { EmaChannel } from "@prism-shadow/EverMemoryArchive";
 
-export * from "../../channel.js";
+export * from "@prism-shadow/EverMemoryArchive";
 
 // ============================================================================
 // RFC-0002 Channel Types for WebWorld

@@ -2,31 +2,27 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { chromium } from "playwright";
 import {
   BilibiliLoginManager,
   ensurePlaywrightEnvironment,
   BilibiliWorld,
   type BilibiliQrCodeInfo,
+  resolveSystemChromeExecutablePath,
   type BilibiliScanStatus,
 } from "../src/index.js";
 
-const hasPlaywrightChromium = (() => {
-  try {
-    return fs.existsSync(chromium.executablePath());
-  } catch {
-    return false;
-  }
-})();
+const hasPlaywrightChromium = Boolean(resolveSystemChromeExecutablePath());
 
 describe("BilibiliLoginManager - Playwright QR Code Login", () => {
   const testQrPath = path.join(os.tmpdir(), "test-bilibili-qr.png");
   const testCookiePath = path.join(os.tmpdir(), "test-bilibili-cookies.json");
+  const testStatePath = path.join(os.tmpdir(), "test-bilibili-storage-state.json");
 
   afterEach(() => {
     try {
       if (fs.existsSync(testQrPath)) fs.unlinkSync(testQrPath);
       if (fs.existsSync(testCookiePath)) fs.unlinkSync(testCookiePath);
+      if (fs.existsSync(testStatePath)) fs.unlinkSync(testStatePath);
     } catch {}
   });
 
@@ -63,6 +59,7 @@ describe("BilibiliLoginManager - Playwright QR Code Login", () => {
       headless: true,
       outputQrPath: testQrPath,
       cookieSavePath: testCookiePath,
+      storageStatePath: testStatePath,
     });
 
     let reportedInfo: BilibiliQrCodeInfo | null = null;
@@ -98,6 +95,7 @@ describe("BilibiliLoginManager - Playwright QR Code Login", () => {
       headless: true,
       outputQrPath: testQrPath,
       cookieSavePath: testCookiePath,
+      storageStatePath: testStatePath,
       pollIntervalMs: 100,
     });
 
@@ -165,6 +163,7 @@ describe("BilibiliLoginManager - Playwright QR Code Login", () => {
       headless: true,
       outputQrPath: testQrPath,
       cookieSavePath: testCookiePath,
+      storageStatePath: testStatePath,
       pollIntervalMs: 50,
     });
 

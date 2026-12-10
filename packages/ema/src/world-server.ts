@@ -29,8 +29,6 @@ import {
 } from "./config.js";
 import { SimpleEmaRouter } from "./router.js";
 import { PenguinChannelWorld } from "./worlds/penguin-channel-world.js";
-import { BilibiliWorld } from "./worlds/bilibili/index.js";
-import { WebWorld } from "./worlds/web/index.js";
 import type { Disposable, EmaWorld, EmaWorldRegistry } from "./interfaces.js";
 
 export const USE_EMA_WORLD_ROUTE_PREFIX = "/api/plugins/@penguinharness/use-ema";
@@ -70,8 +68,8 @@ export interface SharedWorldHub {
   router: SimpleEmaRouter;
   registry: EmaWorldRegistry;
   channelWorld: PenguinChannelWorld;
-  bilibiliWorld: BilibiliWorld;
-  webWorld: WebWorld;
+  bilibiliWorld?: EmaWorld;
+  webWorld?: EmaWorld;
   httpServer: http.Server | null;
   port: number;
   host: string;
@@ -199,55 +197,8 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
   });
 
   const extraWorldsList = options.extraWorlds ?? [];
-  const contributedBilibili = extraWorldsList.find((e) => e.worldId === "bilibili")?.world as
-    | BilibiliWorld
-    | undefined;
-  const contributedWeb = extraWorldsList.find((e) => e.worldId === "web")?.world as
-    | WebWorld
-    | undefined;
-
-  const bilibiliHasPassivePollTargets =
-    world.bilibili.rooms.length > 0 ||
-    world.bilibili.videoTargets.length > 0 ||
-    world.bilibili.dmTargets.length > 0;
-  const bilibiliWorld =
-    contributedBilibili ??
-    new BilibiliWorld({
-      rooms: world.bilibili.rooms,
-      videoTargets: world.bilibili.videoTargets,
-      dmTargets: world.bilibili.dmTargets,
-      userDataDir: path.join(world.dataDir, "bilibili-profile"),
-      passive: !bilibiliHasPassivePollTargets,
-      dbPath: world.bilibili.dbPath,
-    });
-
-  const pinnedPersonaId = Object.keys(cfg.activities?.personas || {})[0];
-  let webCompanionId = pinnedPersonaId || "companion";
-  let webCompanionName = pinnedPersonaId || "EMA Companion";
-  if (pinnedPersonaId && fs.existsSync(path.join(cfg.personasDir, pinnedPersonaId, "package.json"))) {
-    try {
-      const pkg = JSON.parse(
-        fs.readFileSync(path.join(cfg.personasDir, pinnedPersonaId, "package.json"), "utf8"),
-      );
-      if (typeof pkg?.fullName === "string" && pkg.fullName.trim()) {
-        webCompanionName = pkg.fullName.trim();
-      } else if (typeof pkg?.displayName === "string" && pkg.displayName.trim()) {
-        webCompanionName = pkg.displayName.trim();
-      }
-    } catch {
-      // Ignore malformed package.json
-    }
-  }
-
-  const webWorld =
-    contributedWeb ??
-    new WebWorld({
-      initialSessions: world.web.initialSessions,
-      companionId: webCompanionId,
-      companionName: webCompanionName,
-      dbPath: world.web.dbPath,
-      heartbeatIntervalMs: 0,
-    });
+  const contributedBilibili = extraWorldsList.find((e) => e.worldId === "bilibili")?.world;
+  const contributedWeb = extraWorldsList.find((e) => e.worldId === "web")?.world;
 
   const disposeHandlesReverse = (list: Disposable[]) => {
     for (let i = list.length - 1; i >= 0; i--) {
@@ -262,12 +213,6 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
   const handles: Disposable[] = [];
   try {
     handles.push(channelWorld.start(ctx));
-    if (!contributedBilibili) {
-      handles.push(bilibiliWorld.start(ctx));
-    }
-    if (!contributedWeb) {
-      handles.push(webWorld.start(ctx));
-    }
 
     for (const extra of extraWorldsList) {
       handles.push(registry.register(extra.worldId, extra.world));
@@ -321,8 +266,8 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
     router,
     registry,
     channelWorld,
-    bilibiliWorld,
-    webWorld,
+    bilibiliWorld: contributedBilibili,
+    webWorld: contributedWeb,
     httpServer: null,
     port: world.port,
     host: world.host,

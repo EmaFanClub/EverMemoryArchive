@@ -4,12 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import {
   SqliteWorldStore,
-  WebWorld,
   ensureEmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
 import plugin, {
   EmaWorldWebPlugin,
   PACKAGE_NAME,
+  WebWorld,
   WORLD_ID,
 } from "../src/index.js";
 

@@ -421,7 +421,18 @@ export async function sendPersonaChatMessage(
     );
   }
   try {
-    options?.runtime?.worldHub?.webWorld?.recordStudioTurn({
+    const webWorld = options?.runtime?.worldHub?.webWorld as
+      | {
+          recordStudioTurn?: (turn: {
+            personaId: string;
+            personaName: string;
+            userText: string;
+            companionText: string;
+            timestamp: number;
+          }) => void;
+        }
+      | undefined;
+    webWorld?.recordStudioTurn?.({
       personaId: safeId,
       personaName: charName,
       userText: userMsg.text,

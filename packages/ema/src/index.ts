@@ -13,8 +13,6 @@ export * from "./input-batcher.js";
 export * from "./media-scratchpad.js";
 export * from "./worlds/sqlite-store.js";
 export * from "./worlds/penguin-channel-world.js";
-export * from "./worlds/bilibili/index.js";
-export * from "./worlds/web/index.js";
 export * from "./config.js";
 export * from "./sandbox/index.js";
 export * from "./world-server.js";

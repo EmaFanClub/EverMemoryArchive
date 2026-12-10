@@ -10,11 +10,11 @@ import path from "node:path";
 import { Bind, Module } from "@prismshadow/penguin-core/plugin";
 import type { Plugin } from "@prismshadow/penguin-core/plugin";
 import {
-  BilibiliWorld,
   type EmaGlobalConfig,
   type EmaWorld,
   type SqliteWorldStore,
 } from "@prism-shadow/EverMemoryArchive";
+import { BilibiliWorld } from "./world.js";
 
 export const PACKAGE_NAME = "@penguinharness/ema-world-bilibili";
 export const WORLD_ID = "bilibili";
@@ -79,12 +79,9 @@ export class EmaWorldBilibiliPlugin {
   };
 }
 
-export {
-  BilibiliWorld,
-  BilibiliLoginManager,
-  publishBilibiliDynamic,
-  type BilibiliWorldOptions,
-} from "@prism-shadow/EverMemoryArchive";
+export * from "./cdp-browser.js";
+export * from "./cli.js";
+export * from "./world.js";
 
 const plugin: Plugin = { modules: [EmaWorldBilibiliPlugin] };
 export default plugin;

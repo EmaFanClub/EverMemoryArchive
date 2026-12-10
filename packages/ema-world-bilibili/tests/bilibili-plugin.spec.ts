@@ -3,11 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  BilibiliWorld,
   SqliteWorldStore,
   ensureEmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
 import plugin, {
+  BilibiliWorld,
   EmaWorldBilibiliPlugin,
   PACKAGE_NAME,
   WORLD_ID,

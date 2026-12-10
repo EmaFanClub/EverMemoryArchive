@@ -49,6 +49,7 @@
   },
   "devDependencies": {
     "@prism-shadow/EverMemoryArchive": "workspace:*",
-    "@prismshadow/penguin-core": "^0.2.21"
+    "@prismshadow/penguin-core": "^0.2.21",
+    "smol-toml": "^1.9.1"
   }
 }

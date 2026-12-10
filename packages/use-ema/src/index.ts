@@ -16,7 +16,6 @@ import { Bind, Interface, Module, Provide, Use } from "@prismshadow/penguin-core
 import type { ClassCtx, Plugin } from "@prismshadow/penguin-core/plugin";
 import type { Hono } from "hono";
 import {
-  BilibiliWorld,
   DEFAULT_BUDGET_POLICY,
   DEFAULT_PENGUIN_PROJECT_ID,
   EMA_APP_ID,
@@ -26,6 +25,7 @@ import {
   ensureEmaGlobalConfig,
   loadEmaGlobalConfig,
   validateBudgetPolicyConfig,
+  type EmaBudgetLedger,
   type EmaBudgetPolicyConfig,
   type EmaWorld,
   type SharedWorldHub,
@@ -361,19 +361,24 @@ export class UseEmaPlugin {
     // Assign `this.worldHub` BEFORE booting activity schedulers so idle wakeups can reach mounted Worlds.
     this.worldHub = hub;
 
-    // Attach dual-track BudgetGate & media sense ledger runtime to BilibiliWorld
-    const bilibiliWorldInstance = hub.registry?.get("bilibili");
-    if (
-      bilibiliWorldInstance &&
-      typeof (bilibiliWorldInstance as BilibiliWorld).attachBudgetRuntime === "function"
-    ) {
+    // Attach dual-track BudgetGate & media sense ledger runtime to any budget-aware mounted World (e.g. BilibiliWorld)
+    const bilibiliWorldInstance = hub.registry?.get("bilibili") as
+      | (EmaWorld & {
+          attachBudgetRuntime?: (deps: {
+            projectConfigPath: string;
+            getPolicy: () => EmaBudgetPolicyConfig;
+            getLedger: () => EmaBudgetLedger | null;
+          }) => void;
+        })
+      | undefined;
+    if (bilibiliWorldInstance && typeof bilibiliWorldInstance.attachBudgetRuntime === "function") {
       const projectConfigPath = path.join(
         dataRoot,
         "projects",
         DEFAULT_PENGUIN_PROJECT_ID,
         ".project_config.toml",
       );
-      (bilibiliWorldInstance as BilibiliWorld).attachBudgetRuntime({
+      bilibiliWorldInstance.attachBudgetRuntime({
         projectConfigPath,
         getPolicy: (): EmaBudgetPolicyConfig => {
           try {

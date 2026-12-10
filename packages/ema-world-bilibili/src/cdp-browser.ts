@@ -1364,7 +1364,7 @@ export async function loadChromiumLauncher(explicitExecutablePath?: string): Pro
     return createNativeCdpChromiumLauncher();
   }
   try {
-    const mod = await import("playwright");
+    const mod: any = await import("playwright" as string);
     if (mod?.chromium) return mod.chromium;
   } catch {
     // No playwright installed either
