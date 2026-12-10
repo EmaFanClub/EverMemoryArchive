@@ -135,15 +135,17 @@ export {
 } from "./services/chat-session.js";
 export {
   attachCompanionParallelConsolidator,
-  computeAgentsStylePrefixHash,
   createCompanionActivityScheduler,
   createCompanionMicroDreamCoordinator,
+  readCompanionActivityStatusSnapshot,
+  readCompanionDreamStatusSnapshot,
+} from "./services/companion-lifecycle.js";
+export {
+  computeAgentsStylePrefixHash,
   deliverProactiveIntentToWorld,
   dispatchWorldDeferElapsedToAgentSession,
   dispatchWorldIdleWakeupToAgentSession,
   dispatchWorldInputToAgentSession,
-  readCompanionActivityStatusSnapshot,
-  readCompanionDreamStatusSnapshot,
   sharedConversationFlowTracker,
 } from "./services/world-dispatch.js";
 
