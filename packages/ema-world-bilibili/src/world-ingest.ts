@@ -101,6 +101,16 @@ export class BilibiliInboundIngestor {
         if (lastSeen && now - lastSeen < 5000) {
           return;
         }
+        if (this.recentBarrageBursts.size >= 512) {
+          for (const [k, ts] of this.recentBarrageBursts) {
+            if (now - ts >= 5000) this.recentBarrageBursts.delete(k);
+          }
+          while (this.recentBarrageBursts.size >= 1024) {
+            const oldest = this.recentBarrageBursts.keys().next().value;
+            if (!oldest) break;
+            this.recentBarrageBursts.delete(oldest);
+          }
+        }
         this.recentBarrageBursts.set(burstKey, now);
 
         // Deduplication ID

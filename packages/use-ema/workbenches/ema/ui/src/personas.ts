@@ -14,7 +14,7 @@ import {
 import { loadChatSession, renderWorkspaceBar } from "./chat.js";
 import { loadPersonaArchive, renderMemoryDrawer } from "./archive.js";
 import { renderTrainView } from "./train.js";
-import { loadWorldConfig } from "./worlds.js";
+import { loadWorldConfig, stopWorldPolling } from "./worlds.js";
 import { cancelPendingBudgetAutoSave, loadBudgetSummary, loadLifeRhythmSummary } from "./budget.js";
 import type { IdentityMode, PersonaDetail, StudioStep } from "./types.js";
 
@@ -70,11 +70,14 @@ export function switchStep(step: string | null | undefined): void {
   if (trainActions) trainActions.style.display = activeView === "train" ? "flex" : "none";
 
   if (activeView === "world") {
-    loadWorldConfig();
-  } else if (activeView === "create" && state.identityMode !== "create") {
-    void loadLifeRhythmSummary();
-  } else if (activeView === "budget") {
-    loadBudgetSummary();
+    void loadWorldConfig();
+  } else {
+    stopWorldPolling();
+    if (activeView === "create" && state.identityMode !== "create") {
+      void loadLifeRhythmSummary();
+    } else if (activeView === "budget") {
+      void loadBudgetSummary();
+    }
   }
 }
 

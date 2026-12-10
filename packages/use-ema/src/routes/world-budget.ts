@@ -681,9 +681,15 @@ export async function handleWorldAndBudgetRoute(
     if (ledger && safePid) {
       syncDreamTelemetryIntoBudgetLedger(safePid, personasDir, ledger);
     }
-    const summary = ledger
-      ? ledger.getSummary(policy)
-      : new EmaBudgetLedger(":memory:").getSummary(policy);
+    const summary = (() => {
+      if (ledger) return ledger.getSummary(policy);
+      const tempLedger = new EmaBudgetLedger(":memory:");
+      try {
+        return tempLedger.getSummary(policy);
+      } finally {
+        tempLedger.close();
+      }
+    })();
     return {
       status: 200,
       body: {
@@ -722,9 +728,15 @@ export async function handleWorldAndBudgetRoute(
       "";
     const safePid = rawPid ? assertSafeId(rawPid, "personaId") : "";
     const ledger = safePid ? getOrCreateBudgetLedgerForPersona(safePid, personasDir) : null;
-    const summary = ledger
-      ? ledger.getSummary(savedPolicy)
-      : new EmaBudgetLedger(":memory:").getSummary(savedPolicy);
+    const summary = (() => {
+      if (ledger) return ledger.getSummary(savedPolicy);
+      const tempLedger = new EmaBudgetLedger(":memory:");
+      try {
+        return tempLedger.getSummary(savedPolicy);
+      } finally {
+        tempLedger.close();
+      }
+    })();
     return {
       status: 200,
       body: {

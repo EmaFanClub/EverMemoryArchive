@@ -196,6 +196,11 @@ export class BilibiliSocialStore {
 
   saveState(id: string, type: string, partId: string): void {
     this.seenIds.add(id);
+    while (this.seenIds.size > 50_000) {
+      const oldest = this.seenIds.values().next().value;
+      if (!oldest) break;
+      this.seenIds.delete(oldest);
+    }
     if (!this.db || !this.insertSeenStmt) return;
     try {
       this.insertSeenStmt.run(id, type, partId, Date.now());

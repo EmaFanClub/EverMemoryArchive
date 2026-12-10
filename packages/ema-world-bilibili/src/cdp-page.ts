@@ -83,24 +83,28 @@ export async function callFunctionViaCdp<T = any>(
 
   const fnSource = Function.prototype.toString.call(fn);
   const functionDeclaration = `async function(...__emaArgs) { return await (${fnSource})(...__emaArgs); }`;
-  const callRes = await transport.cdp<{
-    result?: { value?: T; type?: string };
-    exceptionDetails?: { text?: string; exception?: { description?: string } };
-  }>("Runtime.callFunctionOn", {
-    objectId,
-    functionDeclaration,
-    arguments: arg === undefined ? [] : [{ value: arg }],
-    awaitPromise: true,
-    returnByValue: true,
-  });
-  if (callRes?.exceptionDetails) {
-    const msg =
-      callRes.exceptionDetails.exception?.description ||
-      callRes.exceptionDetails.text ||
-      "CDP Runtime.callFunctionOn exception";
-    throw new Error(msg);
+  try {
+    const callRes = await transport.cdp<{
+      result?: { value?: T; type?: string };
+      exceptionDetails?: { text?: string; exception?: { description?: string } };
+    }>("Runtime.callFunctionOn", {
+      objectId,
+      functionDeclaration,
+      arguments: arg === undefined ? [] : [{ value: arg }],
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (callRes?.exceptionDetails) {
+      const msg =
+        callRes.exceptionDetails.exception?.description ||
+        callRes.exceptionDetails.text ||
+        "CDP Runtime.callFunctionOn exception";
+      throw new Error(msg);
+    }
+    return callRes?.result?.value as T;
+  } finally {
+    await transport.cdp("Runtime.releaseObject", { objectId }).catch(() => {});
   }
-  return callRes?.result?.value as T;
 }
 
 function parseSelectorSpecs(rawSelector: string): SelectorSpec[] {

@@ -577,6 +577,33 @@ export class SqliteWorldStore {
   }
 
   /**
+   * Refunds a previously claimed passive reply sequence when a failure occurs locally
+   * (e.g. TTS synthesis error) before the outbound request reaches the platform API.
+   */
+  refundReplyWindow(partId: string, msgId: string, claimedSeq: number): void {
+    this.db
+      .prepare(
+        `UPDATE reply_windows
+         SET next_seq = next_seq - 1
+         WHERE channel_id = ? AND msg_id = ? AND next_seq = ?`,
+      )
+      .run(partId, msgId, claimedSeq + 1);
+  }
+
+  /**
+   * Refunds 1 unit of a reserved daily quota counter when a local pre-send failure occurs.
+   */
+  refundDailyQuota(scope: string, quotaDay: string): void {
+    this.db
+      .prepare(
+        `UPDATE quota_counters
+         SET used = CASE WHEN used > 0 THEN used - 1 ELSE 0 END
+         WHERE scope = ? AND quota_day = ?`,
+      )
+      .run(scope, quotaDay);
+  }
+
+  /**
    * Looks up a persisted message row by its `item_id` (used as cursor/time anchor for observer face queries).
    */
   getMessageById(itemId: string): {

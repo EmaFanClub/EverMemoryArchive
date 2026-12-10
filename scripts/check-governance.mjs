@@ -31,7 +31,18 @@ const REPO_ROOT = path.resolve(__dirname, "..");
 const RATCHET_PATH = path.join(REPO_ROOT, "specs/loc-ratchet.json");
 const ARCH_DOC_PATH = path.join(REPO_ROOT, "specs/ARCHITECTURE.md");
 
-const CODE_EXTS = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs", ".css", ".html"]);
+const CODE_EXTS = new Set([
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".css",
+  ".html",
+]);
 const SKIP_SCAN_EXTS = new Set([
   ".wasm",
   ".png",
@@ -39,7 +50,6 @@ const SKIP_SCAN_EXTS = new Set([
   ".jpeg",
   ".gif",
   ".ico",
-  ".svg",
   ".woff",
   ".woff2",
   ".ttf",
@@ -82,11 +92,14 @@ const SECRET_PATTERNS = [
   { name: "GitHub fine-grained PAT", re: /\bgithub_pat_[A-Za-z0-9_]{30,}\b/g },
   { name: "Google API key", re: /\bAIza[0-9A-Za-z_-]{35}\b/g },
   { name: "AWS Access Key ID", re: /\bAKIA[0-9A-Z]{16}\b/g },
-  { name: "PEM private key block", re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/g },
-  { name: "Bilibili SESSDATA cookie value", re: /\bSESSDATA=[0-9a-fA-F%]{24,}\b/g },
+  {
+    name: "PEM/PGP private key block",
+    re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----/g,
+  },
+  { name: "Bilibili SESSDATA cookie value", re: /\bSESSDATA=[0-9a-fA-F%,*]{24,}/g },
 ];
 
-const HOME_PATH_RE = /(?:\/home\/|\/Users\/|C:\\\\Users\\\\|C:\\Users\\)([A-Za-z0-9._-]+)/g;
+const HOME_PATH_RE = /(?:\/home\/|\/Users\/|[A-Za-z]:[/\\]{1,2}Users[/\\]{1,2})([A-Za-z0-9._-]+)/g;
 
 function listTrackedFiles() {
   const out = execFileSync(
@@ -128,7 +141,7 @@ function isTestFile(rel) {
   );
 }
 
-const JS_TS_EXTS = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs"]);
+const JS_TS_EXTS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
 
 const FORBIDDEN_CORE_MODULES_IN_WORLD_PLUGINS = [
   /^index\.(?:d\.ts|ts|js)$/,
@@ -201,21 +214,77 @@ export function extractModuleReferencesFromSource(fileName, sourceText) {
     if (v === null) constStrings.delete(k);
   }
 
+  const createRequireFns = new Set(["createRequire"]);
+  const collectCreateRequireAliases = (node) => {
+    if (
+      ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      (node.moduleSpecifier.text === "node:module" || node.moduleSpecifier.text === "module") &&
+      node.importClause?.namedBindings &&
+      ts.isNamedImports(node.importClause.namedBindings)
+    ) {
+      for (const spec of node.importClause.namedBindings.elements) {
+        const importedName = spec.propertyName ? spec.propertyName.text : spec.name.text;
+        if (importedName === "createRequire") {
+          createRequireFns.add(spec.name.text);
+        }
+      }
+    } else if (ts.isVariableDeclaration(node) && node.initializer) {
+      const init = unwrapTsExpression(node.initializer);
+      if (ts.isIdentifier(node.name)) {
+        if (
+          (ts.isIdentifier(init) && createRequireFns.has(init.text)) ||
+          (ts.isPropertyAccessExpression(init) && init.name.text === "createRequire") ||
+          (ts.isElementAccessExpression(init) &&
+            resolveStaticStringExpr(init.argumentExpression, constStrings) === "createRequire")
+        ) {
+          createRequireFns.add(node.name.text);
+        }
+      } else if (ts.isObjectBindingPattern(node.name)) {
+        for (const el of node.name.elements) {
+          const propName =
+            el.propertyName && ts.isIdentifier(el.propertyName)
+              ? el.propertyName.text
+              : ts.isIdentifier(el.name)
+                ? el.name.text
+                : null;
+          if (propName === "createRequire" && ts.isIdentifier(el.name)) {
+            createRequireFns.add(el.name.text);
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, collectCreateRequireAliases);
+  };
+  collectCreateRequireAliases(sf);
+
+  const isCreateRequireCallee = (expr) => {
+    const callee = unwrapTsExpression(expr);
+    if (ts.isIdentifier(callee) && createRequireFns.has(callee.text)) return true;
+    if (ts.isPropertyAccessExpression(callee) && callee.name.text === "createRequire") return true;
+    if (
+      ts.isElementAccessExpression(callee) &&
+      resolveStaticStringExpr(callee.argumentExpression, constStrings) === "createRequire"
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  const isCreateRequireCall = (expr) => {
+    const unwrapped = unwrapTsExpression(expr);
+    return ts.isCallExpression(unwrapped) && isCreateRequireCallee(unwrapped.expression);
+  };
+
   const requireAliases = new Set(["require"]);
   const collectAliases = (node) => {
     if (
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
       node.initializer &&
-      ts.isCallExpression(node.initializer)
+      isCreateRequireCall(node.initializer)
     ) {
-      const callee = node.initializer.expression;
-      const isCreateRequire =
-        (ts.isIdentifier(callee) && callee.text === "createRequire") ||
-        (ts.isPropertyAccessExpression(callee) && callee.name.text === "createRequire");
-      if (isCreateRequire) {
-        requireAliases.add(node.name.text);
-      }
+      requireAliases.add(node.name.text);
     }
     ts.forEachChild(node, collectAliases);
   };
@@ -244,14 +313,22 @@ export function extractModuleReferencesFromSource(fileName, sourceText) {
     ) {
       refs.push({ kind: "type", specifier: node.argument.literal.text });
     } else if (ts.isCallExpression(node)) {
-      const isDynamicImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
+      const callee = unwrapTsExpression(node.expression);
+      const isDynamicImport = callee.kind === ts.SyntaxKind.ImportKeyword;
+      const isImportMetaResolve =
+        ts.isPropertyAccessExpression(callee) &&
+        callee.name.text === "resolve" &&
+        ts.isMetaProperty(unwrapTsExpression(callee.expression)) &&
+        unwrapTsExpression(callee.expression).keywordToken === ts.SyntaxKind.ImportKeyword;
       const isRequire =
-        (ts.isIdentifier(node.expression) && requireAliases.has(node.expression.text)) ||
-        (ts.isPropertyAccessExpression(node.expression) &&
-          ts.isIdentifier(node.expression.expression) &&
-          requireAliases.has(node.expression.expression.text) &&
-          node.expression.name.text === "resolve");
-      if ((isDynamicImport || isRequire) && node.arguments.length > 0) {
+        (ts.isIdentifier(callee) && requireAliases.has(callee.text)) ||
+        isCreateRequireCall(callee) ||
+        (ts.isPropertyAccessExpression(callee) &&
+          callee.name.text === "resolve" &&
+          ((ts.isIdentifier(unwrapTsExpression(callee.expression)) &&
+            requireAliases.has(unwrapTsExpression(callee.expression).text)) ||
+            isCreateRequireCall(callee.expression)));
+      if ((isDynamicImport || isImportMetaResolve || isRequire) && node.arguments.length > 0) {
         const arg = node.arguments[0];
         const resolved = resolveStaticStringExpr(arg, constStrings);
         refs.push({
@@ -305,7 +382,12 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
       /(?:^|\/)(?:ema-world-[^/]+|use-ema|ema-persona-[^/]+)(?:\/|$)/.test(spec));
 
   for (const rel of trackedFiles) {
-    if (!rel.startsWith("packages/ema/src/") || !JS_TS_EXTS.has(path.extname(rel))) continue;
+    if (
+      !(rel.startsWith("packages/ema/src/") || rel.startsWith("packages/ema/bin/")) ||
+      !JS_TS_EXTS.has(path.extname(rel).toLowerCase())
+    ) {
+      continue;
+    }
     const text = fs.readFileSync(path.join(repoRoot, rel), "utf8");
     const refs = extractModuleReferencesFromSource(rel, text);
     for (const ref of refs) {
@@ -341,23 +423,47 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
     }
   }
 
-  // 1d. AST check on packages/ema-world-*/src/**: forbid root @prism-shadow/EverMemoryArchive barrel
+  // 1d. AST check on packages/ema-world-*/src/**: only "@prism-shadow/EverMemoryArchive/world-sdk" allowed
+  const emaPkgRootResolved = path.resolve(repoRoot, "packages/ema");
   for (const rel of trackedFiles) {
-    if (!/^packages\/ema-world-[^/]+\/src\//.test(rel) || !JS_TS_EXTS.has(path.extname(rel))) {
+    if (
+      !/^packages\/ema-world-[^/]+\/src\//.test(rel) ||
+      !JS_TS_EXTS.has(path.extname(rel).toLowerCase())
+    ) {
       continue;
     }
-    const text = fs.readFileSync(path.join(repoRoot, rel), "utf8");
+    const absFile = path.join(repoRoot, rel);
+    const text = fs.readFileSync(absFile, "utf8");
     const refs = extractModuleReferencesFromSource(rel, text);
     for (const ref of refs) {
-      if (ref.specifier === "@prism-shadow/EverMemoryArchive") {
+      if (ref.kind === "dynamic" && ref.specifier === null) {
         errors.push(
-          `[G-5] ${rel} imports the root "@prism-shadow/EverMemoryArchive" barrel (${ref.kind}); ` +
+          `[G-5] ${rel} uses non-literal dynamic import/require (${ref.expressionText}); world plugins must use static or literal module specifiers.`,
+        );
+        continue;
+      }
+      if (typeof ref.specifier !== "string") continue;
+      if (
+        (ref.specifier === "@prism-shadow/EverMemoryArchive" ||
+          ref.specifier.startsWith("@prism-shadow/EverMemoryArchive/")) &&
+        ref.specifier !== "@prism-shadow/EverMemoryArchive/world-sdk"
+      ) {
+        errors.push(
+          `[G-5] ${rel} imports non-SDK core entrypoint "${ref.specifier}" (${ref.kind}); ` +
             `import from "@prism-shadow/EverMemoryArchive/world-sdk" instead to prevent bundling core runtime into world plugins.`,
         );
-      } else if (typeof ref.specifier === "string" && /(?:^|\/)packages\/ema\//.test(ref.specifier)) {
+      } else if (/(?:^|\/)packages\/ema\//.test(ref.specifier)) {
         errors.push(
           `[G-5] ${rel} bypasses package exports via direct path "${ref.specifier}"; import from "@prism-shadow/EverMemoryArchive/world-sdk".`,
         );
+      } else if (ref.specifier.startsWith(".")) {
+        const resolvedTarget = path.resolve(path.dirname(absFile), ref.specifier);
+        const relToEma = path.relative(emaPkgRootResolved, resolvedTarget);
+        if (relToEma === "" || (!relToEma.startsWith("..") && !path.isAbsolute(relToEma))) {
+          errors.push(
+            `[G-5] ${rel} escapes into packages/ema via relative path "${ref.specifier}"; import from "@prism-shadow/EverMemoryArchive/world-sdk".`,
+          );
+        }
       }
     }
   }
@@ -367,6 +473,12 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
   const emaPkgDir = path.join(packagesDir, "ema");
   const emaDistPrefix = `${path.join(emaPkgDir, "dist")}${path.sep}`;
   const emaSrcPrefix = `${path.join(emaPkgDir, "src")}${path.sep}`;
+  const worldSdkDts = path.join(emaPkgDir, "dist", "world-sdk.d.ts");
+  if (!fs.existsSync(worldSdkDts)) {
+    errors.push(
+      `[G-5] Missing packages/ema/dist/world-sdk.d.ts — run "pnpm build" before "pnpm check:governance" so transitive module graph checks run against built types.`,
+    );
+  }
 
   if (fs.existsSync(path.join(emaPkgDir, "tsconfig.json"))) {
     const coreFiles = loadTsProgramSourceFiles(emaPkgDir);
@@ -488,7 +600,7 @@ function isSyntheticTestSecret(hit, isTest) {
   );
 }
 
-function checkPrivacyAndSecrets(trackedFiles, errors) {
+function checkPrivacyAndSecrets(trackedFiles, errors, notes = []) {
   const localDeny = loadLocalDenylist();
 
   for (const rel of trackedFiles) {
@@ -498,7 +610,10 @@ function checkPrivacyAndSecrets(trackedFiles, errors) {
 
     const abs = path.join(REPO_ROOT, rel);
     const stat = fs.statSync(abs);
-    if (stat.size > 2 * 1024 * 1024) continue;
+    if (stat.size > 2 * 1024 * 1024) {
+      notes.push(`[G-7] Skipped large file (>2 MiB): ${rel} (${stat.size} bytes)`);
+      continue;
+    }
 
     const text = fs.readFileSync(abs, "utf8");
     const inTest = isTestFile(rel);
@@ -567,7 +682,7 @@ function main() {
 
   checkPackageBoundaries(trackedFiles, ratchet, errors);
   checkLocRatchet(trackedFiles, ratchet, tighten, errors, notes);
-  checkPrivacyAndSecrets(trackedFiles, errors);
+  checkPrivacyAndSecrets(trackedFiles, errors, notes);
   checkArchitectureLinks(errors);
 
   for (const n of notes) console.log(n);

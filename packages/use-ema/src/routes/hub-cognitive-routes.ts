@@ -398,14 +398,20 @@ export function registerHubCognitiveRoutes(
         latest.world.qqbot?.defaultPersona ||
         listPersonas(latest.personasDir)[0]?.id ||
         "";
+      let safePid = "";
+      try {
+        safePid = rawPid ? assertSafeId(rawPid, "personaId") : "";
+      } catch (err) {
+        return jsonRes({ error: err instanceof Error ? err.message : "Invalid personaId." }, 400);
+      }
       const policy = validateBudgetPolicyConfig(latest.budget);
-      const ledger = rawPid ? getOrCreateBudgetLedgerForPersona(rawPid, latest.personasDir) : null;
-      if (ledger && rawPid) {
-        syncDreamTelemetryIntoBudgetLedger(rawPid, latest.personasDir, ledger);
+      const ledger = safePid ? getOrCreateBudgetLedgerForPersona(safePid, latest.personasDir) : null;
+      if (ledger && safePid) {
+        syncDreamTelemetryIntoBudgetLedger(safePid, latest.personasDir, ledger);
       }
       return {
         ok: true,
-        personaId: rawPid || null,
+        personaId: safePid || null,
         summary: ledger ? ledger.getSummary(policy) : null,
       };
     },

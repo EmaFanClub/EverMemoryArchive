@@ -9,7 +9,10 @@ import {
 import { asRecord, assertSafeId, warnNonFatal } from "../shared.js";
 
 const budgetLedgersByPath = new Map<string, EmaBudgetLedger>();
-const syncedDreamTelemetryOffsetByPath = new Map<string, number>();
+const syncedDreamTelemetryCursorByPath = new Map<
+  string,
+  { ino: number; offset: number; remainder: string }
+>();
 
 export function getOrCreateBudgetLedgerForPersona(
   personaId: string,
@@ -36,7 +39,7 @@ export function closeAllBudgetLedgers(): void {
     }
   }
   budgetLedgersByPath.clear();
-  syncedDreamTelemetryOffsetByPath.clear();
+  syncedDreamTelemetryCursorByPath.clear();
 }
 
 export function syncDreamTelemetryIntoBudgetLedger(
@@ -49,11 +52,27 @@ export function syncDreamTelemetryIntoBudgetLedger(
     const telemetryPath = path.join(personasDir, safeId, "dream-telemetry.jsonl");
     if (!fs.existsSync(telemetryPath)) return;
     const stat = fs.statSync(telemetryPath);
-    const prevOffset = syncedDreamTelemetryOffsetByPath.get(telemetryPath) ?? 0;
-    if (stat.size <= prevOffset) return;
+    const prev = syncedDreamTelemetryCursorByPath.get(telemetryPath);
+    const rotatedOrTruncated = !prev || prev.ino !== stat.ino || stat.size < prev.offset;
+    const startOffset = rotatedOrTruncated ? 0 : prev.offset;
+    if (stat.size <= startOffset) return;
 
-    const raw = fs.readFileSync(telemetryPath, "utf8");
-    const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    const bytesToRead = stat.size - startOffset;
+    const buf = Buffer.allocUnsafe(bytesToRead);
+    const fd = fs.openSync(telemetryPath, "r");
+    let bytesRead = 0;
+    try {
+      bytesRead = fs.readSync(fd, buf, 0, bytesToRead, startOffset);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const chunk = (rotatedOrTruncated ? "" : prev.remainder) + buf.subarray(0, bytesRead).toString("utf8");
+    const lastNewlineIdx = chunk.lastIndexOf("\n");
+    const completePortion = lastNewlineIdx >= 0 ? chunk.slice(0, lastNewlineIdx) : "";
+    const nextRemainder = lastNewlineIdx >= 0 ? chunk.slice(lastNewlineIdx + 1) : chunk;
+    const lines = completePortion
+      .split(/\r?\n/)
+      .filter((l) => l.trim().length > 0);
     const existingKeys = new Set(
       ledger
         .listRecentEntries(200)
@@ -108,7 +127,11 @@ export function syncDreamTelemetryIntoBudgetLedger(
         warnNonFatal("budget-ledger:telemetry-line", err);
       }
     }
-    syncedDreamTelemetryOffsetByPath.set(telemetryPath, stat.size);
+    syncedDreamTelemetryCursorByPath.set(telemetryPath, {
+      ino: stat.ino,
+      offset: startOffset + bytesRead,
+      remainder: nextRemainder,
+    });
   } catch (err) {
     warnNonFatal("budget-ledger:telemetry-sync", err);
   }

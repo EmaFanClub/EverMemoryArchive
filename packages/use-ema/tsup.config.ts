@@ -8,14 +8,10 @@ const require = createRequire(import.meta.url);
 const PKG_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 function copySilkWasmToDist(): void {
-  try {
-    const wasmSrc = require.resolve("silk-wasm/lib/silk.wasm");
-    const wasmDest = path.resolve(PKG_DIR, "dist", "silk.wasm");
-    fs.mkdirSync(path.dirname(wasmDest), { recursive: true });
-    fs.copyFileSync(wasmSrc, wasmDest);
-  } catch (err) {
-    console.warn("[use-ema tsup] Warning: could not copy silk.wasm into dist/:", err);
-  }
+  const wasmSrc = require.resolve("silk-wasm/lib/silk.wasm");
+  const wasmDest = path.resolve(PKG_DIR, "dist", "silk.wasm");
+  fs.mkdirSync(path.dirname(wasmDest), { recursive: true });
+  fs.copyFileSync(wasmSrc, wasmDest);
 }
 
 const UI_STYLE_MODULES = [

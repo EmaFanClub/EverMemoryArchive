@@ -151,10 +151,18 @@ export function renderTrainSessionsList() {
   if (!listEl || !state.persona) return;
 
   const backendSessions = state.persona.training?.sessions;
-  const allSessions =
+  const unfilteredSessions =
     Array.isArray(backendSessions) && backendSessions.length > 0
       ? backendSessions
       : FALLBACK_SESSIONS[state.currentId] || [];
+  const filter = state.sessionFilter || "all";
+  const allSessions =
+    filter === "all"
+      ? unfilteredSessions
+      : unfilteredSessions.filter((s) => {
+          const isTrain = s.label === "训练" || s.type === "training";
+          return filter === "training" ? isTrain : !isTrain;
+        });
 
   const countLabel = document.getElementById("session-count-label");
   if (countLabel) {

@@ -8,8 +8,8 @@
  * - Never exposes raw provider API keys or upstream error bodies in public status or exceptions.
  */
 
-import fs from "node:fs";
 import path from "node:path";
+import { readRegularFileBounded } from "../safe-file-read.js";
 import {
   postHttpsPublicPinned,
   validatePublicHttpsFeedUrl,
@@ -183,27 +183,17 @@ function resolveSttApiKey(cfg: EmaSttConfig): string | null {
     return cfg.apiKey.trim();
   }
   if (typeof cfg.apiKeyFile === "string" && cfg.apiKeyFile.trim()) {
-    const filePath = cfg.apiKeyFile.trim();
-    let fd: number | null = null;
     try {
-      const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
-      fd = fs.openSync(filePath, flags);
-      const st = fs.fstatSync(fd);
-      if (!st.isFile() || st.size <= 0 || st.size > 4096) return null;
-      const buf = Buffer.alloc(st.size);
-      const bytesRead = fs.readSync(fd, buf, 0, st.size, 0);
-      const content = buf.subarray(0, bytesRead).toString("utf8").trim();
+      const content = readRegularFileBounded(
+        cfg.apiKeyFile.trim(),
+        4096,
+        "stt.api_key_file",
+      )
+        .toString("utf8")
+        .trim();
       return content || null;
     } catch {
       return null;
-    } finally {
-      if (fd !== null) {
-        try {
-          fs.closeSync(fd);
-        } catch {
-          // Ignore close error
-        }
-      }
     }
   }
   return null;

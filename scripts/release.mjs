@@ -133,8 +133,19 @@ function parseArgs(argv) {
     if (a === "--dry-run") dryRun = true;
     else if (a === "--index-only") indexOnly = true;
     else if (a === "--skip-index") skipIndex = true;
-    else if (a === "--plugins-repo" && args[i + 1]) pluginsRepo = path.resolve(args[++i]);
-    else if (a === "--owner" && args[i + 1]) owner = args[++i];
+    else if (a === "--plugins-repo") {
+      const next = args[++i];
+      if (!next || next.startsWith("-")) {
+        throw new Error("--plugins-repo requires a directory path value.");
+      }
+      pluginsRepo = path.resolve(next);
+    } else if (a === "--owner") {
+      const next = args[++i];
+      if (!next || next.startsWith("-")) {
+        throw new Error("--owner requires a GitHub handle value.");
+      }
+      owner = next;
+    }
     else if (a === "-h" || a === "--help") {
       console.log(
         "Usage: pnpm release <version> [--dry-run] [--index-only] [--skip-index] [--plugins-repo <dir>] [--owner <github-login>]",
@@ -302,132 +313,147 @@ function enrichManifestToml(manifestPath, pkgName, owner) {
       .map((s) => s.trim().replace(/^"|"$/g, ""))
       .filter(Boolean)
       .slice(0, 5);
-    text = text.replace(/^keywords\s*=\s*\[[^\]]*\]/m, `keywords = ${tomlStringArray(items)}`);
+    const replacement = `keywords = ${tomlStringArray(items)}`;
+    text = text.replace(/^keywords\s*=\s*\[[^\]]*\]/m, () => replacement);
   }
 
-  // Insert title / title_zh / description_zh right before keywords (or categories) if not present
-  const extraLines = [
-    `title = ${tomlQuote(meta.title)}`,
-    `title_zh = ${tomlQuote(meta.title_zh)}`,
-    `description_zh = ${tomlQuote(meta.description_zh)}`,
-  ].join("\n");
-
+  // Insert any missing title / title_zh / description_zh independently before keywords/categories
+  const missingExtraLines = [];
   if (!/^title\s*=/m.test(text)) {
+    missingExtraLines.push(`title = ${tomlQuote(meta.title)}`);
+  }
+  if (!/^title_zh\s*=/m.test(text)) {
+    missingExtraLines.push(`title_zh = ${tomlQuote(meta.title_zh)}`);
+  }
+  if (!/^description_zh\s*=/m.test(text)) {
+    missingExtraLines.push(`description_zh = ${tomlQuote(meta.description_zh)}`);
+  }
+  if (missingExtraLines.length > 0) {
+    const extraBlock = missingExtraLines.join("\n");
     if (/^keywords\s*=/m.test(text)) {
-      text = text.replace(/^keywords\s*=/m, `${extraLines}\nkeywords =`);
+      text = text.replace(/^keywords\s*=/m, () => `${extraBlock}\nkeywords =`);
+    } else if (/^categories\s*=/m.test(text)) {
+      text = text.replace(/^categories\s*=/m, () => `${extraBlock}\ncategories =`);
     } else {
-      text = text.replace(/^categories\s*=/m, `${extraLines}\ncategories =`);
+      text = `${text.trimEnd()}\n${extraBlock}\n`;
     }
   }
 
-  text = text.replace(
-    /^categories\s*=\s*\[[^\]]*\]/m,
-    `categories = ${tomlStringArray(meta.categories)}`,
-  );
-  text = text.replace(/^owners\s*=\s*\[[^\]]*\]/m, `owners = ${tomlStringArray([owner])}`);
+  const categoriesLine = `categories = ${tomlStringArray(meta.categories)}`;
+  text = text.replace(/^categories\s*=\s*\[[^\]]*\]/m, () => categoriesLine);
+  const ownersLine = `owners = ${tomlStringArray([owner])}`;
+  text = text.replace(/^owners\s*=\s*\[[^\]]*\]/m, () => ownersLine);
   fs.writeFileSync(manifestPath, text, "utf8");
 }
 
 function submitPluginsIndexPr({ version, owner, pluginsRepoDir, expectedAssets, dryRun }) {
-  const repoDir = pluginsRepoDir || path.join(os.tmpdir(), "penguin-harness-plugins-release");
+  const ownedTempDir = !pluginsRepoDir;
+  const repoDir =
+    pluginsRepoDir || fs.mkdtempSync(path.join(os.tmpdir(), "penguin-harness-plugins-release-"));
   const branchName = `ema/v${version}`;
 
-  console.log(`\n==> Preparing ${PLUGINS_INDEX_REPO} PR on branch ${branchName}...`);
-  if (!fs.existsSync(path.join(repoDir, ".git"))) {
-    run("git", ["clone", PLUGINS_INDEX_GIT_URL, repoDir], { cwd: os.tmpdir() });
-  } else {
-    run("git", ["fetch", "origin"], { cwd: repoDir });
-  }
-
-  run("git", ["checkout", "-B", branchName, "origin/main"], { cwd: repoDir });
-  run("pnpm", ["install", "--frozen-lockfile"], { cwd: repoDir });
-
-  const writtenDirs = [];
-  for (const asset of expectedAssets) {
-    console.log(`  Generating index entry for ${asset.name}@${version}...`);
-    const out = run("pnpm", ["new-entry", asset.url], { cwd: repoDir, inherit: false });
-    console.log(out);
-    const dirMatch = out.match(/Wrote\s+(\S+?)\/\s+\(/);
-    if (!dirMatch) {
-      throw new Error(`Failed to parse new-entry output directory for ${asset.name}:\n${out}`);
+  try {
+    console.log(`\n==> Preparing ${PLUGINS_INDEX_REPO} PR on branch ${branchName}...`);
+    if (!fs.existsSync(path.join(repoDir, ".git"))) {
+      run("git", ["clone", PLUGINS_INDEX_GIT_URL, repoDir], { cwd: os.tmpdir() });
+    } else {
+      run("git", ["fetch", "origin"], { cwd: repoDir });
     }
-    const relDir = dirMatch[1];
-    const manifestPath = path.join(repoDir, relDir, "manifest.toml");
-    enrichManifestToml(manifestPath, asset.name, owner);
-    writtenDirs.push(relDir);
-  }
 
-  const pkgNames = expectedAssets.map((a) => a.name).join(", ");
-  run("git", ["add", ...writtenDirs], { cwd: repoDir });
-  run("git", ["commit", "-m", `Add EMA v${version} plugins (${pkgNames})`], { cwd: repoDir });
+    run("git", ["checkout", "-B", branchName, "origin/main"], { cwd: repoDir });
+    run("pnpm", ["install", "--frozen-lockfile"], { cwd: repoDir });
 
-  console.log("==> Running full penguin-harness-plugins CI verification...");
-  run("pnpm", ["format:check"], { cwd: repoDir });
-  run("pnpm", ["validate"], {
-    cwd: repoDir,
-    env: { BASE_REF: "origin/main", PR_AUTHOR: owner },
-  });
-  run("pnpm", ["check-npm"], {
-    cwd: repoDir,
-    env: { BASE_REF: "origin/main" },
-  });
-  run("pnpm", ["build"], { cwd: repoDir });
-  run("pnpm", ["check-harness"], { cwd: repoDir });
+    const writtenDirs = [];
+    for (const asset of expectedAssets) {
+      console.log(`  Generating index entry for ${asset.name}@${version}...`);
+      const out = run("pnpm", ["new-entry", asset.url], { cwd: repoDir, inherit: false });
+      console.log(out);
+      const dirMatch = out.match(/Wrote\s+(\S+?)\/\s+\(/);
+      if (!dirMatch) {
+        throw new Error(`Failed to parse new-entry output directory for ${asset.name}:\n${out}`);
+      }
+      const relDir = dirMatch[1];
+      const manifestPath = path.join(repoDir, relDir, "manifest.toml");
+      enrichManifestToml(manifestPath, asset.name, owner);
+      writtenDirs.push(relDir);
+    }
 
-  if (dryRun) {
-    console.log(`\n[dry-run] Skipping push & PR creation for ${branchName}.`);
-    return;
-  }
+    const pkgNames = expectedAssets.map((a) => a.name).join(", ");
+    run("git", ["add", ...writtenDirs], { cwd: repoDir });
+    run("git", ["commit", "-m", `Add EMA v${version} plugins (${pkgNames})`], { cwd: repoDir });
 
-  run("git", ["push", "-u", "origin", branchName, "--force-with-lease"], { cwd: repoDir });
+    console.log("==> Running full penguin-harness-plugins CI verification...");
+    run("pnpm", ["format:check"], { cwd: repoDir });
+    run("pnpm", ["validate"], {
+      cwd: repoDir,
+      env: { BASE_REF: "origin/main", PR_AUTHOR: owner },
+    });
+    run("pnpm", ["check-npm"], {
+      cwd: repoDir,
+      env: { BASE_REF: "origin/main" },
+    });
+    run("pnpm", ["build"], { cwd: repoDir });
+    run("pnpm", ["check-harness"], { cwd: repoDir });
 
-  // Check if a PR for this branch already exists
-  const existingPr = capture("gh", [
-    "pr",
-    "list",
-    "--repo",
-    PLUGINS_INDEX_REPO,
-    "--head",
-    branchName,
-    "--state",
-    "open",
-    "--json",
-    "url",
-    "--jq",
-    ".[0].url // empty",
-  ]);
-  if (existingPr) {
-    console.log(`Updated existing PR: ${existingPr}`);
-    return;
-  }
+    if (dryRun) {
+      console.log(`\n[dry-run] Skipping push & PR creation for ${branchName}.`);
+      return;
+    }
 
-  const prTitle = `Add EMA v${version} plugins (${expectedAssets.map((a) => a.name.replace("@penguinharness/", "")).join(", ")})`;
-  const prBody = [
-    `Registers the v${version} GitHub Release plugin tarballs from [${SOURCE_REPO} v${version}](https://github.com/${SOURCE_REPO}/releases/tag/v${version}):`,
-    "",
-    ...expectedAssets.map((a) => `- \`${a.name}@${version}\``),
-    "",
-    "Verified locally with `pnpm format:check`, `pnpm validate`, `pnpm check-npm`, `pnpm build`, and `pnpm check-harness`.",
-  ].join("\n");
+    run("git", ["push", "-u", "origin", branchName, "--force-with-lease"], { cwd: repoDir });
 
-  run(
-    "gh",
-    [
+    // Check if a PR for this branch already exists
+    const existingPr = capture("gh", [
       "pr",
-      "create",
+      "list",
       "--repo",
       PLUGINS_INDEX_REPO,
-      "--base",
-      "main",
       "--head",
       branchName,
-      "--title",
-      prTitle,
-      "--body",
-      prBody,
-    ],
-    { cwd: repoDir },
-  );
+      "--state",
+      "open",
+      "--json",
+      "url",
+      "--jq",
+      ".[0].url // empty",
+    ]);
+    if (existingPr) {
+      console.log(`Updated existing PR: ${existingPr}`);
+      return;
+    }
+
+    const prTitle = `Add EMA v${version} plugins (${expectedAssets.map((a) => a.name.replace("@penguinharness/", "")).join(", ")})`;
+    const prBody = [
+      `Registers the v${version} GitHub Release plugin tarballs from [${SOURCE_REPO} v${version}](https://github.com/${SOURCE_REPO}/releases/tag/v${version}):`,
+      "",
+      ...expectedAssets.map((a) => `- \`${a.name}@${version}\``),
+      "",
+      "Verified locally with `pnpm format:check`, `pnpm validate`, `pnpm check-npm`, `pnpm build`, and `pnpm check-harness`.",
+    ].join("\n");
+
+    run(
+      "gh",
+      [
+        "pr",
+        "create",
+        "--repo",
+        PLUGINS_INDEX_REPO,
+        "--base",
+        "main",
+        "--head",
+        branchName,
+        "--title",
+        prTitle,
+        "--body",
+        prBody,
+      ],
+      { cwd: repoDir },
+    );
+  } finally {
+    if (ownedTempDir) {
+      fs.rmSync(repoDir, { recursive: true, force: true });
+    }
+  }
 }
 
 async function main() {
@@ -446,10 +472,31 @@ async function main() {
   if (expectedAssets.length === 0) {
     throw new Error("No @penguinharness/* plugin packages found under packages/.");
   }
+  const missingCatalog = expectedAssets.filter((a) => !PLUGIN_CATALOG_META[a.name]);
+  if (missingCatalog.length > 0) {
+    throw new Error(
+      `Missing PLUGIN_CATALOG_META entry in scripts/release.mjs for: ${missingCatalog.map((a) => a.name).join(", ")}`,
+    );
+  }
 
   if (!indexOnly) {
     console.log(`==> Releasing ${SOURCE_REPO} ${tagName}${dryRun ? " [DRY RUN]" : ""}...`);
     assertChangelogHasVersion(version);
+
+    const branch = capture("git", ["branch", "--show-current"]);
+    if (!branch) {
+      throw new Error("Cannot release from detached HEAD. Checkout a branch first.");
+    }
+
+    const dirtyLines = capture("git", ["status", "--porcelain"])
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .filter((line) => line.slice(3).trim() !== "CHANGELOG.md");
+    if (dirtyLines.length > 0) {
+      throw new Error(
+        `Git working tree has uncommitted changes outside CHANGELOG.md:\n${dirtyLines.join("\n")}\nCommit or stash them before running release.`,
+      );
+    }
 
     const existingTag = capture("git", ["tag", "-l", tagName]);
     if (existingTag === tagName) {
@@ -457,51 +504,71 @@ async function main() {
         `Git tag ${tagName} already exists locally. Use --index-only to register its plugins PR.`,
       );
     }
-
-    // 1. Bump all workspace package versions
-    const manifests = listWorkspacePackageManifests();
-    for (const manifestPath of manifests) {
-      const pkg = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-      pkg.version = version;
-      fs.writeFileSync(manifestPath, `${JSON.stringify(pkg, null, 2)}\n`, "utf8");
-      console.log(`  Bumped ${path.relative(REPO_ROOT, manifestPath)} -> ${version}`);
-    }
-
-    // 2. Full build, typecheck, test (under TZ=UTC to match GitHub Actions), and governance checks
-    console.log("\n==> Running build, typecheck, test (TZ=UTC), and governance checks...");
-    run("pnpm", ["build"]);
-    run("pnpm", ["typecheck"]);
-    run("pnpm", ["test"], { env: { TZ: "UTC" } });
-    run("pnpm", ["check:governance"]);
-
-    // 2b. Verify zero-npm direct-install eligibility for every @penguinharness/* plugin
-    verifyZeroNpmPlugins(REPO_ROOT);
-    console.log("  Verified all @penguinharness/* plugins satisfy zero-npm direct-install rules.");
-
-    // 2c. Verify every @penguinharness/* tarball (no workspace: leaks, entry + use-ema UI/WASM assets)
-    const packedPlugins = verifyAllPluginTarballs(REPO_ROOT, childEnv());
-    console.log(
-      `  Verified ${packedPlugins.length} plugin tarballs (zero workspace: leaks, all entries & use-ema app.js/style.css/silk.wasm present).`,
-    );
-
-    if (dryRun) {
-      console.log(
-        `\n[dry-run] Skipping git commit, tag ${tagName}, push, GitHub Release wait, and PR.`,
+    const remoteTag = capture("git", ["ls-remote", "--tags", "origin", `refs/tags/${tagName}`]);
+    if (remoteTag) {
+      throw new Error(
+        `Git tag ${tagName} already exists on origin. Use --index-only to register its plugins PR.`,
       );
-      return;
     }
 
-    // 3. Commit, tag, push
-    const branch = capture("git", ["branch", "--show-current"]);
-    run("git", ["add", "CHANGELOG.md", ...manifests.map((p) => path.relative(REPO_ROOT, p))]);
-    const diffStatus = capture("git", ["diff", "--cached", "--name-only"]);
-    if (diffStatus) {
-      run("git", ["commit", "-m", `release(${tagName}): bump workspace packages and changelog`]);
+    // 1. Snapshot and bump all workspace package versions (restored on --dry-run or failure)
+    const manifests = listWorkspacePackageManifests();
+    const originalManifests = new Map(
+      manifests.map((p) => [p, fs.readFileSync(p, "utf8")]),
+    );
+    let committed = false;
+    try {
+      for (const manifestPath of manifests) {
+        const pkg = JSON.parse(originalManifests.get(manifestPath));
+        pkg.version = version;
+        fs.writeFileSync(manifestPath, `${JSON.stringify(pkg, null, 2)}\n`, "utf8");
+        console.log(`  Bumped ${path.relative(REPO_ROOT, manifestPath)} -> ${version}`);
+      }
+
+      // 2. Full build, typecheck, test (under TZ=UTC to match GitHub Actions), and governance checks
+      console.log("\n==> Running build, typecheck, test (TZ=UTC), and governance checks...");
+      run("pnpm", ["build"]);
+      run("pnpm", ["typecheck"]);
+      run("pnpm", ["test"], { env: { TZ: "UTC" } });
+      run("pnpm", ["check:governance"]);
+
+      // 2b. Verify zero-npm direct-install eligibility for every @penguinharness/* plugin
+      verifyZeroNpmPlugins(REPO_ROOT);
+      console.log("  Verified all @penguinharness/* plugins satisfy zero-npm direct-install rules.");
+
+      // 2c. Verify every @penguinharness/* tarball (no workspace: leaks, entry + use-ema UI/WASM assets)
+      const packedPlugins = verifyAllPluginTarballs(REPO_ROOT, childEnv());
+      console.log(
+        `  Verified ${packedPlugins.length} plugin tarballs (zero workspace: leaks, all entries & use-ema app.js/style.css/silk.wasm present).`,
+      );
+
+      if (dryRun) {
+        console.log(
+          `\n[dry-run] Skipping git commit, tag ${tagName}, push, GitHub Release wait, and PR.`,
+        );
+        return;
+      }
+
+      // 3. Commit, tag, and atomically push branch + tag
+      run("git", ["add", "CHANGELOG.md", ...manifests.map((p) => path.relative(REPO_ROOT, p))]);
+      const diffStatus = capture("git", ["diff", "--cached", "--name-only"]);
+      if (diffStatus) {
+        run("git", ["commit", "-m", `release(${tagName}): bump workspace packages and changelog`]);
+      }
+      committed = true;
+      run("git", ["tag", "-a", tagName, "-m", `EverMemoryArchive ${tagName}`]);
+      run("git", ["push", "--atomic", "origin", branch, tagName]);
+      console.log(`\nAtomically pushed branch ${branch} and tag ${tagName}.`);
+    } finally {
+      if (!committed) {
+        for (const [manifestPath, content] of originalManifests.entries()) {
+          fs.writeFileSync(manifestPath, content, "utf8");
+        }
+        if (dryRun) {
+          console.log("  [dry-run] Restored package.json versions to pre-run state.");
+        }
+      }
     }
-    run("git", ["tag", "-a", tagName, "-m", `EverMemoryArchive ${tagName}`]);
-    run("git", ["push", "origin", branch]);
-    run("git", ["push", "origin", tagName]);
-    console.log(`\nPushed branch ${branch} and tag ${tagName}.`);
   }
 
   if (skipIndex) {

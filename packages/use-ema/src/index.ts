@@ -415,12 +415,17 @@ export class UseEmaPlugin {
     companion.startConfiguredActivitySchedulers();
 
     effect(() => {
-      try {
-        companion.dispose();
-        closeAllBudgetLedgers();
-        hub.dispose();
-      } finally {
-        closeStoresReverse(worldStores);
+      for (const step of [
+        () => companion.dispose(),
+        () => closeAllBudgetLedgers(),
+        () => hub.dispose(),
+        () => closeStoresReverse(worldStores),
+      ]) {
+        try {
+          step();
+        } catch (err) {
+          console.warn("[use-ema] Warning during plugin teardown:", err);
+        }
       }
     });
 

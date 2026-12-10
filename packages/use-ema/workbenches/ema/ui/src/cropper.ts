@@ -6,6 +6,7 @@ import {
   showError,
   showToast,
   state,
+  toErrorMessage,
 } from "./state.js";
 import { loadPersona } from "./personas.js";
 import type { CropperState } from "./types.js";
@@ -273,17 +274,24 @@ export function initAvatarCropper(): void {
       state.pendingCreateAvatarDataUrl = dataUrl;
       showToast("已应用裁剪后的头像");
     } else {
-      const res = await fetch(apiUrl("persona/avatar"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: state.currentId, dataUrl }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        showToast("头像已裁剪并保存");
-        await loadPersona(state.currentId);
-      } else {
-        showError(data.error || "头像保存失败");
+      const targetId = state.currentId;
+      try {
+        const res = await fetch(apiUrl("persona/avatar"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: targetId, dataUrl }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          showToast("头像已裁剪并保存");
+          if (targetId === state.currentId) {
+            await loadPersona(targetId);
+          }
+        } else {
+          showError(data.error || `头像保存失败 (HTTP ${res.status})`);
+        }
+      } catch (err) {
+        showError(`头像保存失败: ${toErrorMessage(err)}`);
       }
     }
   });

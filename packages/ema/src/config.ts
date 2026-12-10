@@ -287,6 +287,11 @@ export function loadEmaAgentConfig(
       } = {},
 ): EmaAgentSpecificConfig {
   const opts = typeof options === "string" ? { appDataDir: options } : options;
+  if (!opts.agentConfigPath) {
+    if (!agentId || agentId === "." || agentId === ".." || !/^[A-Za-z0-9._-]+$/.test(agentId)) {
+      throw new Error(`[EMA Config Panic] Invalid agentId '${agentId}'.`);
+    }
+  }
   const appDataDir = opts.appDataDir || loadEmaGlobalConfig(opts.globalConfigPath).appDataDir;
   const resolvedAgentPath = opts.agentConfigPath
     ? path.resolve(opts.agentConfigPath)

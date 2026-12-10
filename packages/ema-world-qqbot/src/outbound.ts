@@ -163,6 +163,7 @@ export async function replyToQQBotChannel(
   const cfg = deps.getConfig();
   const reserveNow = deps.now();
   const replyWindow = deps.store.consumeReplyWindow(channelId, reserveNow, options.replyToMsgId);
+  let reservedProactiveQuota: { scope: string; day: string } | null = null;
   if (!replyWindow) {
     if (isAudioSend) {
       throw new Error(
@@ -182,7 +183,20 @@ export async function replyToQQBotChannel(
         `[EMA QQBot] Proactive daily quota (${limit}) reached for ${today}. Refusing outbound active send.`,
       );
     }
+    reservedProactiveQuota = { scope, day: today };
   }
+
+  const refundPreSendReservation = () => {
+    try {
+      if (replyWindow) {
+        deps.store.refundReplyWindow(replyWindow.channelId, replyWindow.msgId, replyWindow.msgSeq);
+      } else if (reservedProactiveQuota) {
+        deps.store.refundDailyQuota(reservedProactiveQuota.scope, reservedProactiveQuota.day);
+      }
+    } catch {
+      // Best-effort refund on local pre-send failure
+    }
+  };
 
   let outboundAttachment: EmaAttachment | null = options.attachment ?? null;
   let voiceMeta:
@@ -190,25 +204,30 @@ export async function replyToQQBotChannel(
     | undefined;
 
   if (trimmedVoiceText && tts) {
-    const synthesized = await tts.synthesize({
-      text: trimmedVoiceText,
-      emotion: options.voiceEmotion,
-      outputFormat: "silk",
-    });
-    outboundAttachment = {
-      kind: "audio",
-      mimeType: synthesized.mimeType,
-      fileName: synthesized.fileName,
-      size: synthesized.bytes.byteLength,
-      fileDataBase64: Buffer.from(synthesized.bytes).toString("base64"),
-    };
-    validatedAttachment = validateQQBotAttachmentUpload(outboundAttachment);
-    voiceMeta = {
-      durationMs: synthesized.durationMs,
-      bytes: synthesized.bytes.byteLength,
-      sanitizedText: synthesized.sanitizedText,
-      provider: synthesized.provider,
-    };
+    try {
+      const synthesized = await tts.synthesize({
+        text: trimmedVoiceText,
+        emotion: options.voiceEmotion,
+        outputFormat: "silk",
+      });
+      outboundAttachment = {
+        kind: "audio",
+        mimeType: synthesized.mimeType,
+        fileName: synthesized.fileName,
+        size: synthesized.bytes.byteLength,
+        fileDataBase64: Buffer.from(synthesized.bytes).toString("base64"),
+      };
+      validatedAttachment = validateQQBotAttachmentUpload(outboundAttachment);
+      voiceMeta = {
+        durationMs: synthesized.durationMs,
+        bytes: synthesized.bytes.byteLength,
+        sanitizedText: synthesized.sanitizedText,
+        provider: synthesized.provider,
+      };
+    } catch (err) {
+      refundPreSendReservation();
+      throw err;
+    }
   }
 
   const wireContent = isAudioSend ? "" : trimmedContent;

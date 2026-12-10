@@ -68,6 +68,7 @@ export class WebWorld extends EmaWorld {
   private ctx: EmaCtx | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private readonly storage: WebWorldStorage;
+  private lastCreatedSocialItem: EmaChannelItem | null = null;
 
   constructor(options: WebWorldOptions = {}) {
     super();
@@ -330,14 +331,19 @@ export class WebWorld extends EmaWorld {
       registry: { register: () => ({ dispose: () => {} }), get: () => undefined, list: () => [] },
     };
 
+    this.lastCreatedSocialItem = null;
     this.interact(dummyCtx, actor, actionName, {
       channelId: canonicalChannelId,
       message: messageText,
       parentItemId,
     });
 
-    const items = this.listSocialItems(canonicalChannelId);
-    const latestItem = items[items.length - 1]!;
+    const latestItem =
+      this.lastCreatedSocialItem ??
+      (() => {
+        const items = this.listSocialItems(canonicalChannelId);
+        return items[items.length - 1]!;
+      })();
 
     return {
       success: true,
@@ -638,7 +644,7 @@ export class WebWorld extends EmaWorld {
         metadata: { agentId: actor.agentId, session: actor.session },
       });
 
-      this.indexSocialItem({
+      this.lastCreatedSocialItem = this.indexSocialItem({
         id: eventId,
         channelId: canonicalChannelId,
         authorNodeId,

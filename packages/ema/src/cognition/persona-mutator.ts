@@ -497,7 +497,18 @@ export function syncCompanionAgentState(options: {
     softThreads: options.softThreads,
     commonGround: options.commonGround,
   });
-  fs.writeFileSync(agentsMdPath, mdContent, "utf8");
+  const agentsTmp = `${agentsMdPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    fs.writeFileSync(agentsTmp, mdContent, "utf8");
+    fs.renameSync(agentsTmp, agentsMdPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(agentsTmp)) fs.unlinkSync(agentsTmp);
+    } catch {
+      // Ignore cleanup error
+    }
+    throw err;
+  }
 
   if (options.thinkingLevel && fs.existsSync(systemConfigPath)) {
     const rawYaml = fs.readFileSync(systemConfigPath, "utf8");
@@ -506,7 +517,18 @@ export function syncCompanionAgentState(options: {
       `$1${options.thinkingLevel}`,
     );
     if (updatedYaml !== rawYaml) {
-      fs.writeFileSync(systemConfigPath, updatedYaml, "utf8");
+      const yamlTmp = `${systemConfigPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      try {
+        fs.writeFileSync(yamlTmp, updatedYaml, "utf8");
+        fs.renameSync(yamlTmp, systemConfigPath);
+      } catch (err) {
+        try {
+          if (fs.existsSync(yamlTmp)) fs.unlinkSync(yamlTmp);
+        } catch {
+          // Ignore cleanup error
+        }
+        throw err;
+      }
     }
   }
 

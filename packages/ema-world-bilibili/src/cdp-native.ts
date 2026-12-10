@@ -398,6 +398,7 @@ class NativeCdpTransport implements BrowserPageTransport {
           : null;
     waiterSet?.add(resolveWait);
 
+    let navTimer: ReturnType<typeof setTimeout> | null = null;
     try {
       const nav = await this.cdp<{ errorText?: string }>("Page.navigate", { url });
       if (nav?.errorText) {
@@ -407,14 +408,18 @@ class NativeCdpTransport implements BrowserPageTransport {
 
       await Promise.race([
         waitPromise,
-        new Promise<void>((_resolve, reject) =>
-          setTimeout(() => reject(new Error(`Navigation timeout (${timeoutMs}ms): ${url}`)), timeoutMs),
-        ),
+        new Promise<void>((_resolve, reject) => {
+          navTimer = setTimeout(
+            () => reject(new Error(`Navigation timeout (${timeoutMs}ms): ${url}`)),
+            timeoutMs,
+          );
+        }),
       ]);
       if (waitUntil === "networkidle") {
         await new Promise((r) => setTimeout(r, 800));
       }
     } finally {
+      if (navTimer) clearTimeout(navTimer);
       waiterSet?.delete(resolveWait);
     }
   }

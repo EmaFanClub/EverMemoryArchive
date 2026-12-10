@@ -205,6 +205,15 @@ export function importPersonaCard(
   if (fs.existsSync(targetDir) && !options?.overwrite) {
     throw new Error(`Persona '${targetId}' already exists`);
   }
+  const targetAgentId = toAgentId(targetId);
+  const collidingPersona = listPersonas(personasDir).find(
+    (p) => p.id !== targetId && toAgentId(p.id) === targetAgentId,
+  );
+  if (collidingPersona) {
+    throw new Error(
+      `Persona '${targetId}' maps to the same agent ID '${targetAgentId}' as existing persona '${collidingPersona.id}'`,
+    );
+  }
 
   fs.mkdirSync(personasDir, { recursive: true });
   if (fs.existsSync(targetDir)) {
@@ -612,6 +621,15 @@ export function createPersona(
   const targetDir = path.join(personasDir, normalizedId);
   if (fs.existsSync(targetDir)) {
     throw new Error(`角色 ID '${normalizedId}' 已存在，请换一个标识`);
+  }
+  const targetAgentId = toAgentId(normalizedId);
+  const collidingPersona = listPersonas(personasDir).find(
+    (p) => p.id !== normalizedId && toAgentId(p.id) === targetAgentId,
+  );
+  if (collidingPersona) {
+    throw new Error(
+      `角色 ID '${normalizedId}' 与已有角色 '${collidingPersona.id}' 映射到相同的 Agent ID '${targetAgentId}'，请换一个标识`,
+    );
   }
 
   const displayName = sanitizeSingleLineText(body.name || "", normalizedId);

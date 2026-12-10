@@ -39,7 +39,7 @@
     "node": ">=22.5.0"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:behavior": "EMA_LIVE_TEST=1 vitest run tests/e2e/behavioral-live.spec.ts"

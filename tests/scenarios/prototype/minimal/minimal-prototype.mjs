@@ -19,11 +19,11 @@
  */
 
 import { execFileSync } from "node:child_process";
-import fs from "node:fs";
 import {
   DEFAULT_MINIMAL_SYSTEM_PROMPT,
   createMinimalPrototype,
   assertAgentIdentity,
+  escapeXml,
   parseWatchDuration,
   SimpleEmaRouter,
   PenguinChannelWorld,
@@ -123,7 +123,11 @@ async function runWatchMode(opts) {
     pollInterval: opts.pollInterval,
     stateFile: opts.stateFile,
     systemPrompt: DEFAULT_MINIMAL_SYSTEM_PROMPT,
-    batcherOptions: { debounceMs: 400, maxWaitMs: 1500 },
+    batcherOptions: {
+      debounceMs: 400,
+      maxWaitMs: 1500,
+      ...(opts.dryRun ? { dbPath: ":memory:" } : {}),
+    },
     actor: {
       id: "actor-ema-minimal",
       name: "Ema Minimal",
@@ -132,6 +136,11 @@ async function runWatchMode(opts) {
     },
     llmInvoker: async (xmlPayload) => {
       console.log(`\n[Watcher] Ingesting Transactional XML Input:\n${xmlPayload}`);
+      if (opts.dryRun) {
+        const reply = `[dry-run] Simulated LLM reply for ${opts.channel}`;
+        console.log(`[Watcher] Dry-Run Output:\n${reply}`);
+        return reply;
+      }
       const reply = runLlm(xmlPayload, opts.session);
       console.log(`[Watcher] Session Output:\n${reply}`);
       return reply;
@@ -202,13 +211,42 @@ async function runSingleShotMode(opts) {
   const parts = await router.read(`/world/channel/parts`);
   console.log("Queried Router /world/channel/parts:", JSON.stringify(parts));
 
-  const promptText = opts.prompt || "Status check for Minimal EMA Prototype.";
-  const xmlPayload = `<Input>\n  <World>channel</World>\n  <Channel>${opts.channel}</Channel>\n  <Name>${opts.sender}</Name>\n  <Message id="cli-test">${promptText}</Message>\n</Input>`;
+  let promptText = opts.prompt || "Status check for Minimal EMA Prototype.";
+  let sender = opts.sender;
+  if (opts.readLatest && !opts.prompt) {
+    try {
+      const latest = await router.read(
+        `/world/channel/parts/${encodeURIComponent(opts.channel)}/messages?limit=1`,
+      );
+      const list = Array.isArray(latest)
+        ? latest
+        : Array.isArray(latest?.messages)
+          ? latest.messages
+          : [];
+      const newest = list[list.length - 1];
+      if (newest && typeof newest === "object") {
+        if (typeof newest.content === "string" && newest.content.trim()) {
+          promptText = newest.content;
+        } else if (typeof newest.text === "string" && newest.text.trim()) {
+          promptText = newest.text;
+        }
+        if (typeof newest.sender === "string" && newest.sender.trim()) {
+          sender = newest.sender;
+        }
+      }
+    } catch (err) {
+      console.warn(`[Warning] Failed to read latest message from ${opts.channel}: ${err.message}`);
+    }
+  }
+
+  const xmlPayload = `<Input>\n  <World>channel</World>\n  <Channel>${escapeXml(opts.channel)}</Channel>\n  <Name>${escapeXml(sender)}</Name>\n  <Message id="cli-test">${escapeXml(promptText)}</Message>\n</Input>`;
 
   console.log(`\nInput XML Payload:\n${xmlPayload}`);
 
   let reply = "";
-  if (opts.session) {
+  if (opts.dryRun) {
+    reply = `[dry-run] Status check OK. Zero personality & zero memory verified. Channel part: ${opts.channel}.`;
+  } else if (opts.session) {
     reply = runLlm(xmlPayload, opts.session);
   } else {
     reply = `Status check OK. Zero personality & zero memory verified. Channel part: ${opts.channel}.`;

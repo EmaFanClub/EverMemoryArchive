@@ -198,10 +198,43 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
     "WebWorld list of parts/sessions",
   );
 
+  const safeDecode = (raw: string | undefined): string => {
+    try {
+      return decodeURIComponent(raw || "");
+    } catch {
+      throw new Error("Malformed URL parameter encoding");
+    }
+  };
+
+  const parseReferenceMs = (raw: string | null | undefined): number => {
+    if (!raw) return Date.now();
+    const ms = new Date(raw).getTime();
+    if (!Number.isFinite(ms)) {
+      throw new Error(`Invalid time parameter: ${raw}`);
+    }
+    return ms;
+  };
+
+  const requirePost = (method: string | undefined): Response | null => {
+    if (method && method !== "POST") {
+      return new Response(JSON.stringify({ error: "POST required." }), {
+        status: 405,
+        headers: { "Content-Type": "application/json", Allow: "POST" },
+      });
+    }
+    if (!method) {
+      return new Response(JSON.stringify({ error: "POST required." }), {
+        status: 405,
+        headers: { "Content-Type": "application/json", Allow: "POST" },
+      });
+    }
+    return null;
+  };
+
   serve(
     `${base}/parts/:id`,
     (routeCtx) => {
-      const id = decodeURIComponent(routeCtx.params.id);
+      const id = safeDecode(routeCtx.params.id);
       const part = host.getPart(id);
       if (!part) throw new Error(`Part not found: ${id}`);
       return part;
@@ -212,7 +245,7 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
   serve(
     `${base}/nodes/:id`,
     (routeCtx) => {
-      const id = decodeURIComponent(routeCtx.params.id);
+      const id = safeDecode(routeCtx.params.id);
       const node = host.getSocialNode(id);
       if (!node) throw new Error(`Node not found: ${id}`);
       return node;
@@ -231,7 +264,7 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
   serve(
     `${base}/channels/:id`,
     (routeCtx) => {
-      const id = decodeURIComponent(routeCtx.params.id);
+      const id = safeDecode(routeCtx.params.id);
       const channel = host.getSocialChannel(id);
       if (!channel) throw new Error(`Channel not found: ${id}`);
       return channel;
@@ -242,7 +275,7 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
   serve(
     `${base}/channels/:id/items`,
     (routeCtx) => {
-      const rawChannelId = decodeURIComponent(routeCtx.params.id);
+      const rawChannelId = safeDecode(routeCtx.params.id);
       const channel = host.getSocialChannel(rawChannelId);
       if (!channel) throw new Error(`Channel not found: ${rawChannelId}`);
 
@@ -272,9 +305,7 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
         return { success: true, channel, item };
       }
 
-      const referenceMs = routeCtx.query?.get("time")
-        ? new Date(routeCtx.query.get("time")!).getTime()
-        : Date.now();
+      const referenceMs = parseReferenceMs(routeCtx.query?.get("time"));
       const items = host.listSocialItems(channel.id, referenceMs);
       const envelope = createTemporalEnvelope(items, referenceMs, host.timezone);
       return {
@@ -289,10 +320,8 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
   serve(
     `${base}/items/:id`,
     (routeCtx) => {
-      const id = decodeURIComponent(routeCtx.params.id);
-      const referenceMs = routeCtx.query?.get("time")
-        ? new Date(routeCtx.query.get("time")!).getTime()
-        : Date.now();
+      const id = safeDecode(routeCtx.params.id);
+      const referenceMs = parseReferenceMs(routeCtx.query?.get("time"));
       const item = host.getSocialItemWithReplies(id, referenceMs);
       if (!item) throw new Error(`Item not found: ${id}`);
       return item;
@@ -309,7 +338,7 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
   serve(
     `${base}/actions/:actionName`,
     (routeCtx) => {
-      const actionName = decodeURIComponent(routeCtx.params.actionName);
+      const actionName = safeDecode(routeCtx.params.actionName);
       if (routeCtx.method === "POST") {
         const body = (routeCtx.body || {}) as Record<string, unknown>;
         return host.dispatchActionEndpoint(actionName, body, routeCtx);
@@ -324,7 +353,7 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
   serve(
     `${base}/sessions/:id`,
     (routeCtx) => {
-      const id = decodeURIComponent(routeCtx.params.id);
+      const id = safeDecode(routeCtx.params.id);
       if (routeCtx.method === "DELETE") {
         const removed = host.unregisterPart(id);
         return { success: removed, sessionId: id };
@@ -339,7 +368,7 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
   serve(
     `${base}/messages/:id`,
     (routeCtx) => {
-      const id = decodeURIComponent(routeCtx.params.id);
+      const id = safeDecode(routeCtx.params.id);
       const item = host.getHistoryItem(id);
       if (!item) throw new Error(`Message not found: ${id}`);
       return item;
@@ -350,7 +379,7 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
   serve(
     `${base}/events/:id`,
     (routeCtx) => {
-      const id = decodeURIComponent(routeCtx.params.id);
+      const id = safeDecode(routeCtx.params.id);
       const item = host.getHistoryItem(id);
       if (!item) throw new Error(`Event not found: ${id}`);
       return item;
@@ -358,15 +387,9 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
     "WebWorld event lookup",
   );
 
-  const safeDecode = (raw: string | undefined): string => {
-    try {
-      return decodeURIComponent(raw || "");
-    } catch {
-      throw new Error("Malformed URL parameter encoding");
-    }
-  };
-
-  const handleInputIngest = (routeCtx: { body?: unknown }) => {
+  const handleInputIngest = (routeCtx: { method?: string; body?: unknown }) => {
+    const blocked = requirePost(routeCtx.method);
+    if (blocked) return blocked;
     const body = (routeCtx.body || {}) as WebInboundEventPayload;
     if (!body.sessionId || !body.modality) {
       throw new Error("Invalid payload: sessionId and modality are required");
@@ -388,7 +411,9 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
   serve(
     `${base}/sessions/:id/messages`,
     (routeCtx) => {
-      const sessionId = decodeURIComponent(routeCtx.params.id);
+      const blocked = requirePost(routeCtx.method);
+      if (blocked) return blocked;
+      const sessionId = safeDecode(routeCtx.params.id);
       const body = (routeCtx.body || {}) as {
         text?: string;
         sender?: { id: string; name: string; isOwner?: boolean };
@@ -408,7 +433,9 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
   serve(
     `${base}/sessions/:id/touch`,
     (routeCtx) => {
-      const sessionId = decodeURIComponent(routeCtx.params.id);
+      const blocked = requirePost(routeCtx.method);
+      if (blocked) return blocked;
+      const sessionId = safeDecode(routeCtx.params.id);
       const body = (routeCtx.body || {}) as {
         touch?: WebTouchData;
         sender?: { id: string; name: string; isOwner?: boolean };
@@ -424,7 +451,9 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
   serve(
     `${base}/sessions/:id/telemetry`,
     (routeCtx) => {
-      const sessionId = decodeURIComponent(routeCtx.params.id);
+      const blocked = requirePost(routeCtx.method);
+      if (blocked) return blocked;
+      const sessionId = safeDecode(routeCtx.params.id);
       const body = (routeCtx.body || {}) as {
         telemetry?: WebTelemetryData;
         sender?: { id: string; name: string; isOwner?: boolean };
@@ -445,7 +474,7 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
   serve(
     `${base}/sessions/:id/history`,
     (routeCtx) => {
-      const sessionId = decodeURIComponent(routeCtx.params.id);
+      const sessionId = safeDecode(routeCtx.params.id);
       const buffer = host.getEventBuffer(sessionId);
       return {
         sessionId,

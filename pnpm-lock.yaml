@@ -291,6 +291,9 @@ importers:
       playwright:
         specifier: ^1.65.0
         version: 1.65.0
+      silk-wasm:
+        specifier: ^3.7.1
+        version: 3.7.1
       smol-toml:
         specifier: ^1.9.1
         version: 1.9.1

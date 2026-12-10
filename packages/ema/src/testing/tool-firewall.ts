@@ -18,7 +18,7 @@ export interface ToolFirewallPolicy {
   extraAllowedCommandPrefixes?: ReadonlyArray<string>;
 }
 
-const SHELL_CHAIN_RE = /(?:&&|\|\||[;|`]|\$\(|>>?|<|\n|\r)/;
+const SHELL_CHAIN_RE = /(?:&&|\|\||[;|&`]|\$\(|>>?|<|\n|\r)/;
 const READ_ONLY_TOOL_NAMES = new Set(["read_file", "view_file", "grep_search", "find_by_name", "list_dir"]);
 
 function normalizeUrl(raw: string): string {
@@ -27,7 +27,7 @@ function normalizeUrl(raw: string): string {
 
 function extractUrlFlagValues(command: string): string[] {
   const urls: string[] = [];
-  const re = /--url(?:=|\s+)(?:"([^"]+)"|'([^']+)'|(\S+))/g;
+  const re = /--(?:world-)?url(?:=|\s+)(?:"([^"]+)"|'([^']+)'|(\S+))/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(command)) !== null) {
     const val = m[1] ?? m[2] ?? m[3];

@@ -224,7 +224,6 @@ export function renderWorldConfigFields(
   if (key === "qqbot") {
     const draft: LooseRecord | null = (worldState.draftByKey?.qqbot as LooseRecord | null) || null;
     const appIdVal = draft ? draft.appId : cfg.appId || "";
-    const secretVal = draft ? draft.appSecret : "";
     const transportVal = draft ? draft.transport : cfg.transport || "websocket";
     const sandboxVal = draft ? Boolean(draft.sandbox) : Boolean(cfg.sandbox);
     const boundPersonaVal = draft
@@ -248,8 +247,8 @@ export function renderWorldConfigFields(
           <input type="text" id="qqbot-app-id" class="field-input field-input-sm" value="${escapeHtml(appIdVal)}" placeholder="例如 102000000" autocomplete="off">
         </div>
         <div class="field-group">
-          <label for="qqbot-app-secret" class="field-label">AppSecret${cfg.hasAppSecret && !secretVal ? "（留空保持不变）" : ""}</label>
-          <input type="password" id="qqbot-app-secret" class="field-input field-input-sm" value="${escapeHtml(secretVal)}" placeholder="${cfg.hasAppSecret ? "已安全保存" : "粘贴 AppSecret"}" autocomplete="new-password">
+          <label for="qqbot-app-secret" class="field-label">AppSecret${cfg.hasAppSecret ? "（留空保持不变）" : ""}</label>
+          <input type="password" id="qqbot-app-secret" class="field-input field-input-sm" value="" placeholder="${cfg.hasAppSecret ? "已安全保存" : "粘贴 AppSecret"}" autocomplete="new-password">
         </div>
       </div>
       <div class="field-group">
@@ -533,7 +532,12 @@ export function renderInstalledWorldsList() {
   listEl.querySelectorAll("[data-toggle-world-cfg]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const key = btn.getAttribute("data-toggle-world-cfg");
-      worldState.expandedKey = worldState.expandedKey === key ? null : key;
+      const closing = worldState.expandedKey === key;
+      if (closing && key) {
+        delete worldState.draftByKey[key];
+        delete worldState.inlineErrorByKey[key];
+      }
+      worldState.expandedKey = closing ? null : key;
       renderInstalledWorldsList();
       if (worldState.expandedKey === "bilibili") {
         void refreshBilibiliAuthStatus();
@@ -588,7 +592,18 @@ export function renderInstalledWorldsList() {
   }
 }
 
-export async function loadWorldConfig(): Promise<void> {
+export function stopWorldPolling(): void {
+  if (worldState.pollTimer) {
+    clearTimeout(worldState.pollTimer);
+    worldState.pollTimer = null;
+  }
+  if (worldState.biliQrPollTimer) {
+    clearTimeout(worldState.biliQrPollTimer);
+    worldState.biliQrPollTimer = null;
+  }
+}
+
+export async function loadWorldConfig(fromPoll = false): Promise<void> {
   try {
     const res = await fetch(apiUrl(`world-config?id=${encodeURIComponent(state.currentId)}`));
     const data = await res.json();
@@ -608,7 +623,9 @@ export async function loadWorldConfig(): Promise<void> {
     worldState.live = data.live || {};
 
     renderWorldCatalog();
-    renderInstalledWorldsList();
+    if (!(fromPoll && worldState.expandedKey)) {
+      renderInstalledWorldsList();
+    }
     scheduleWorldLivePoll();
   } catch (err) {
     showError(`加载世界配置失败: ${toErrorMessage(err)}`);
@@ -627,7 +644,7 @@ export function scheduleWorldLivePoll(): void {
   const gwState = worldState.live?.qqbot?.gatewayState;
   if (gwState === "connecting" || gwState === "reconnecting" || gwState === "ready") {
     worldState.pollTimer = setTimeout(() => {
-      void loadWorldConfig();
+      void loadWorldConfig(true);
     }, 2500);
   }
 }
@@ -822,6 +839,8 @@ export async function uninstallWorld(connector: string): Promise<void> {
     if (worldState.expandedKey === connector) {
       worldState.expandedKey = null;
     }
+    delete worldState.draftByKey[connector];
+    delete worldState.inlineErrorByKey[connector];
     showToast(data.message || "已移除外部世界");
     await loadWorldConfig();
   } catch (err) {
@@ -859,7 +878,8 @@ export async function saveWorldConnector(connector: string, testConnection: bool
   worldState.savingKey = connector;
   worldState.inlineErrorByKey[connector] = "";
   if (connector === "qqbot") {
-    worldState.draftByKey.qqbot = { ...config };
+    const { appSecret: _omitSecret, ...safeDraft } = config;
+    worldState.draftByKey.qqbot = safeDraft;
   }
   renderInstalledWorldsList();
 

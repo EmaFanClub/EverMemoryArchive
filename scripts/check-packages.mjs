@@ -20,9 +20,11 @@
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { isBuiltin } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { extractModuleReferencesFromSource } from "./check-governance.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(__dirname, "..");
@@ -32,6 +34,87 @@ const REQUIRED_USE_EMA_ASSETS = [
   "workbenches/ema/ui/dist/style.css",
   "dist/silk.wasm",
 ];
+
+const ALLOWED_OPTIONAL_DYNAMIC_BARE_IMPORTS = new Set(["playwright", "qrcode-terminal"]);
+
+function collectExportTargets(value, out) {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed) out.add(trimmed.replace(/^\.\//, ""));
+    return;
+  }
+  if (value && typeof value === "object") {
+    for (const v of Object.values(value)) {
+      collectExportTargets(v, out);
+    }
+  }
+}
+
+function collectDeclaredPackageFiles(pkg) {
+  const required = new Set();
+  if (typeof pkg.main === "string" && pkg.main.trim()) {
+    required.add(pkg.main.trim().replace(/^\.\//, ""));
+  }
+  if (typeof pkg.types === "string" && pkg.types.trim()) {
+    required.add(pkg.types.trim().replace(/^\.\//, ""));
+  }
+  if (pkg.exports) {
+    collectExportTargets(pkg.exports, required);
+  }
+  if (typeof pkg.bin === "string" && pkg.bin.trim()) {
+    required.add(pkg.bin.trim().replace(/^\.\//, ""));
+  } else if (pkg.bin && typeof pkg.bin === "object") {
+    for (const v of Object.values(pkg.bin)) {
+      if (typeof v === "string" && v.trim()) {
+        required.add(v.trim().replace(/^\.\//, ""));
+      }
+    }
+  }
+  if (Array.isArray(pkg.files) && pkg.files.includes("ifaces.json")) {
+    required.add("ifaces.json");
+  }
+  return Array.from(required);
+}
+
+function isBareNonNodeSpecifier(spec) {
+  if (typeof spec !== "string" || spec.length === 0) return false;
+  if (spec.startsWith("node:") || isBuiltin(spec)) return false;
+  if (spec.startsWith(".") || spec.startsWith("/") || spec.startsWith("file:")) return false;
+  return true;
+}
+
+function verifyBundledPluginSelfContained(pkgName, tgzPath, entries) {
+  const jsEntries = Array.from(entries).filter((e) =>
+    /^package\/dist\/.*\.(?:js|mjs|cjs)$/.test(e),
+  );
+  for (const entry of jsEntries) {
+    const fileRes = spawnSync("tar", ["-xOf", tgzPath, entry], {
+      encoding: "utf8",
+      maxBuffer: 32 * 1024 * 1024,
+    });
+    if (fileRes.status !== 0) {
+      throw new Error(`Failed to read ${entry} from ${pkgName} tarball: ${fileRes.stderr || ""}`);
+    }
+    const refs = extractModuleReferencesFromSource(entry, fileRes.stdout || "");
+    for (const ref of refs) {
+      if (ref.kind === "static" && isBareNonNodeSpecifier(ref.specifier)) {
+        throw new Error(
+          `${pkgName} tarball entry "${entry}" has unbundled bare static import "${ref.specifier}" (violates G-3 zero-npm self-containment).`,
+        );
+      }
+      if (
+        ref.kind === "dynamic" &&
+        typeof ref.specifier === "string" &&
+        isBareNonNodeSpecifier(ref.specifier) &&
+        !ALLOWED_OPTIONAL_DYNAMIC_BARE_IMPORTS.has(ref.specifier)
+      ) {
+        throw new Error(
+          `${pkgName} tarball entry "${entry}" has unbundled bare dynamic import "${ref.specifier}" (violates G-3 zero-npm self-containment).`,
+        );
+      }
+    }
+  }
+}
 
 export function listWorkspacePackageManifests(repoRoot = REPO_ROOT) {
   const packagesDir = path.join(repoRoot, "packages");
@@ -107,6 +190,83 @@ export function verifyZeroNpmPlugins(repoRoot = REPO_ROOT) {
   return checked;
 }
 
+function verifySingleTarball(manifestPath, env) {
+  const pkg = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  const pkgDir = path.dirname(manifestPath);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-pack-check-"));
+  try {
+    const packRes = spawnSync("pnpm", ["pack", "--pack-destination", tmpDir], {
+      cwd: pkgDir,
+      encoding: "utf8",
+      env,
+    });
+    const combinedPack = `${packRes.stdout || ""}\n${packRes.stderr || ""}`;
+    if (packRes.status !== 0) {
+      throw new Error(`pnpm pack failed for ${pkg.name}:\n${combinedPack}`);
+    }
+    const tarballs = fs.readdirSync(tmpDir).filter((f) => f.endsWith(".tgz"));
+    if (tarballs.length !== 1) {
+      throw new Error(`Expected 1 tarball from ${pkg.name} pack, found ${tarballs.length}.`);
+    }
+    const tgzPath = path.join(tmpDir, tarballs[0]);
+    const listRes = spawnSync("tar", ["-tzf", tgzPath], { encoding: "utf8" });
+    if (listRes.status !== 0) {
+      throw new Error(`tar -tzf failed on ${tgzPath}:\n${listRes.stderr || ""}`);
+    }
+    const entries = new Set(
+      (listRes.stdout || "")
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
+
+    const declaredFiles = collectDeclaredPackageFiles(pkg);
+    const missingDeclared = declaredFiles.filter((rel) => !entries.has(`package/${rel}`));
+    if (missingDeclared.length > 0) {
+      throw new Error(
+        `${pkg.name} tarball is missing declared package entry/asset(s): ${missingDeclared.join(", ")} (run pnpm build first).`,
+      );
+    }
+
+    if (pkg.name === "@penguinharness/use-ema") {
+      const missing = REQUIRED_USE_EMA_ASSETS.filter((asset) => !entries.has(`package/${asset}`));
+      if (missing.length > 0) {
+        throw new Error(
+          `packages/use-ema tarball is missing required asset(s): ${missing.join(", ")} (run pnpm build first).`,
+        );
+      }
+    }
+
+    if (typeof pkg.name === "string" && pkg.name.startsWith("@penguinharness/ema-persona-")) {
+      const hasPersonaToml = Array.from(entries).some((e) =>
+        /^package\/persona\/.*persona\.toml$/.test(e),
+      );
+      if (!hasPersonaToml) {
+        throw new Error(`${pkg.name} tarball is missing persona/**/persona.toml.`);
+      }
+    }
+
+    const pkgRes = spawnSync("tar", ["-xOf", tgzPath, "package/package.json"], {
+      encoding: "utf8",
+    });
+    if (pkgRes.status !== 0) {
+      throw new Error(`${pkg.name} tarball is missing package/package.json.`);
+    }
+    if (/"workspace:/.test(pkgRes.stdout || "")) {
+      throw new Error(
+        `${pkg.name} tarball leaked unresolved "workspace:" protocol in package.json!`,
+      );
+    }
+
+    if (typeof pkg.name === "string" && pkg.name.startsWith("@penguinharness/")) {
+      verifyBundledPluginSelfContained(pkg.name, tgzPath, entries);
+    }
+    return pkg.name;
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 export function verifyAllPluginTarballs(repoRoot = REPO_ROOT, env = process.env) {
   const manifests = listWorkspacePackageManifests(repoRoot);
   const verified = [];
@@ -114,70 +274,18 @@ export function verifyAllPluginTarballs(repoRoot = REPO_ROOT, env = process.env)
   for (const manifestPath of manifests) {
     const pkg = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
     if (typeof pkg.name !== "string" || !pkg.name.startsWith("@penguinharness/")) continue;
-
-    const pkgDir = path.dirname(manifestPath);
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-pack-check-"));
-    try {
-      const packRes = spawnSync("pnpm", ["pack", "--pack-destination", tmpDir], {
-        cwd: pkgDir,
-        encoding: "utf8",
-        env,
-      });
-      const combinedPack = `${packRes.stdout || ""}\n${packRes.stderr || ""}`;
-      if (packRes.status !== 0) {
-        throw new Error(`pnpm pack failed for ${pkg.name}:\n${combinedPack}`);
-      }
-      const tarballs = fs.readdirSync(tmpDir).filter((f) => f.endsWith(".tgz"));
-      if (tarballs.length !== 1) {
-        throw new Error(`Expected 1 tarball from ${pkg.name} pack, found ${tarballs.length}.`);
-      }
-      const tgzPath = path.join(tmpDir, tarballs[0]);
-      const listRes = spawnSync("tar", ["-tzf", tgzPath], { encoding: "utf8" });
-      if (listRes.status !== 0) {
-        throw new Error(`tar -tzf failed on ${tgzPath}:\n${listRes.stderr || ""}`);
-      }
-      const entries = new Set(
-        (listRes.stdout || "")
-          .split(/\r?\n/)
-          .map((s) => s.trim())
-          .filter(Boolean),
-      );
-
-      if (typeof pkg.main === "string" && pkg.main.trim()) {
-        const normalizedMain = pkg.main.replace(/^\.\//, "");
-        if (!entries.has(`package/${normalizedMain}`)) {
-          throw new Error(
-            `${pkg.name} tarball is missing declared main entry "${normalizedMain}" (run pnpm build first).`,
-          );
-        }
-      }
-
-      if (pkg.name === "@penguinharness/use-ema") {
-        const missing = REQUIRED_USE_EMA_ASSETS.filter((asset) => !entries.has(`package/${asset}`));
-        if (missing.length > 0) {
-          throw new Error(
-            `packages/use-ema tarball is missing required asset(s): ${missing.join(", ")} (run pnpm build first).`,
-          );
-        }
-      }
-
-      const pkgRes = spawnSync("tar", ["-xOf", tgzPath, "package/package.json"], {
-        encoding: "utf8",
-      });
-      if (pkgRes.status !== 0) {
-        throw new Error(`${pkg.name} tarball is missing package/package.json.`);
-      }
-      if (/"workspace:/.test(pkgRes.stdout || "")) {
-        throw new Error(
-          `${pkg.name} tarball leaked unresolved "workspace:" protocol in package.json!`,
-        );
-      }
-      verified.push(pkg.name);
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+    verified.push(verifySingleTarball(manifestPath, env));
   }
 
+  return verified;
+}
+
+export function verifyAllWorkspaceTarballs(repoRoot = REPO_ROOT, env = process.env) {
+  const manifests = listWorkspacePackageManifests(repoRoot);
+  const verified = [];
+  for (const manifestPath of manifests) {
+    verified.push(verifySingleTarball(manifestPath, env));
+  }
   return verified;
 }
 
@@ -190,9 +298,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     `[check:packages] Verified ${checked.length} @penguinharness/* plugin manifests (G-3 zero-npm).`,
   );
   if (!manifestsOnly) {
-    const packed = verifyAllPluginTarballs(REPO_ROOT);
+    const packed = verifyAllWorkspaceTarballs(REPO_ROOT);
     console.log(
-      `[check:packages] Verified ${packed.length} plugin tarballs (zero workspace: leaks, all entry & use-ema UI/WASM assets present).`,
+      `[check:packages] Verified ${packed.length} workspace tarballs (zero workspace: leaks, all exports/types/bin/assets & G-3 AST zero-bare-import verified).`,
     );
   }
 }

@@ -36,7 +36,7 @@
     "gen:ifaces": "penguin-gen-ifaces --project tsconfig.json --out ifaces.json",
     "build": "pnpm run gen:ifaces && tsup",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
   },
   "engines": {
     "node": ">=24"

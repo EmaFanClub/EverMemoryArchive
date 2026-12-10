@@ -99,17 +99,22 @@ async function withBoundedTtsSlot<T>(fn: () => Promise<T>): Promise<T> {
     if (ttsWaitQueue.length >= MAX_QUEUED_TTS_JOBS) {
       throw new Error("[EMA MiniMax TTS] Concurrency queue full (tts_concurrency_limit).");
     }
+    // Slot ownership is handed off directly by the releasing job without decrementing activeTtsJobs.
     await new Promise<void>((resolve) => {
       ttsWaitQueue.push(resolve);
     });
+  } else {
+    activeTtsJobs += 1;
   }
-  activeTtsJobs += 1;
   try {
     return await fn();
   } finally {
-    activeTtsJobs -= 1;
     const next = ttsWaitQueue.shift();
-    if (next) next();
+    if (next) {
+      next();
+    } else {
+      activeTtsJobs = Math.max(0, activeTtsJobs - 1);
+    }
   }
 }
 
