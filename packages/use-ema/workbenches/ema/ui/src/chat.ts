@@ -11,10 +11,14 @@ import {
   toErrorMessage,
 } from "./state.js";
 
+let chatLoadSeq = 0;
+
 export async function loadChatSession(personaId: string): Promise<void> {
+  const seq = ++chatLoadSeq;
   try {
     const res = await fetch(apiUrl(`persona/chat?id=${encodeURIComponent(personaId)}`));
     const data = await res.json();
+    if (seq !== chatLoadSeq || personaId !== state.currentId) return;
     if (res.ok && data.chat) {
       state.chat = data.chat;
       renderUseChatStream();
@@ -106,12 +110,13 @@ export async function sendChatMessage(rawText: string): Promise<void> {
     renderUseChatStream();
   }
 
+  const targetId = state.currentId;
   try {
     const res = await fetch(apiUrl("persona/chat"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        id: state.currentId,
+        id: targetId,
         message: text,
         projectId: CURRENT_PROJECT_ID,
         ...(state.selectedModel
@@ -124,11 +129,13 @@ export async function sendChatMessage(rawText: string): Promise<void> {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (targetId !== state.currentId) return;
     state.chat = data.chat;
     renderUseChatStream();
   } catch (err) {
+    if (targetId !== state.currentId) return;
     showError(`对话请求失败: ${toErrorMessage(err)}`);
-    await loadChatSession(state.currentId);
+    await loadChatSession(targetId);
   } finally {
     state.chatSending = false;
     if (useBtn) {
@@ -139,19 +146,22 @@ export async function sendChatMessage(rawText: string): Promise<void> {
 }
 
 export async function resetChatSession() {
+  const targetId = state.currentId;
   try {
     const res = await fetch(apiUrl("persona/chat"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: state.currentId, reset: true }),
+      body: JSON.stringify({ id: targetId, reset: true }),
     });
     const data = await res.json();
+    if (targetId !== state.currentId) return;
     if (res.ok && data.chat) {
       state.chat = data.chat;
       renderUseChatStream();
       showToast("会话已重置");
     }
   } catch (err) {
+    if (targetId !== state.currentId) return;
     showError(toErrorMessage(err));
   }
 }

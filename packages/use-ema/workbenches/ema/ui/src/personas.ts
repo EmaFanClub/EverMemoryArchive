@@ -15,7 +15,7 @@ import { loadChatSession, renderWorkspaceBar } from "./chat.js";
 import { loadPersonaArchive, renderMemoryDrawer } from "./archive.js";
 import { renderTrainView } from "./train.js";
 import { loadWorldConfig } from "./worlds.js";
-import { loadBudgetSummary, loadLifeRhythmSummary } from "./budget.js";
+import { cancelPendingBudgetAutoSave, loadBudgetSummary, loadLifeRhythmSummary } from "./budget.js";
 import type { IdentityMode, PersonaDetail, StudioStep } from "./types.js";
 
 export function syncOnboardingMode() {
@@ -271,11 +271,24 @@ export async function fetchPersonasList(preferredId?: string): Promise<void> {
   }
 }
 
+let personaLoadSeq = 0;
+let personaAbortController: AbortController | null = null;
+
 export async function loadPersona(personaId: string): Promise<void> {
   showError("");
+  cancelPendingBudgetAutoSave();
+  const seq = ++personaLoadSeq;
+  if (personaAbortController) {
+    personaAbortController.abort();
+  }
+  const ac = new AbortController();
+  personaAbortController = ac;
   try {
-    const res = await fetch(apiUrl(`persona?id=${encodeURIComponent(personaId)}`));
+    const res = await fetch(apiUrl(`persona?id=${encodeURIComponent(personaId)}`), {
+      signal: ac.signal,
+    });
     const data = await res.json();
+    if (seq !== personaLoadSeq) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
     const persona: PersonaDetail = data.persona;
@@ -321,13 +334,16 @@ export async function loadPersona(personaId: string): Promise<void> {
       void loadPersonaArchive(personaId);
     }
     renderWorkspaceBar();
+    void loadBudgetSummary({ silent: true });
     if (state.step === "world") {
       await loadWorldConfig();
+      if (seq !== personaLoadSeq) return;
     } else if (state.step === "create" && state.identityMode !== "create") {
       void loadLifeRhythmSummary();
     }
     await loadChatSession(personaId);
   } catch (err) {
+    if (ac.signal.aborted || seq !== personaLoadSeq) return;
     showError(`加载角色失败: ${toErrorMessage(err)}`);
   }
 }

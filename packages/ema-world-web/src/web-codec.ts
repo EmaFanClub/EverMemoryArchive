@@ -163,7 +163,18 @@ export function parseWebInteractArgs(id: string, args: unknown[]): ParsedWebInte
       }
     } else if (typeof first === "object" && first !== null) {
       const obj = first as Record<string, unknown>;
-      if (typeof obj.type === "string") eventType = obj.type as WebOutboundModality;
+      const ALLOWED_MODALITIES = new Set<WebOutboundModality>([
+        "stream_start",
+        "token",
+        "stream_end",
+        "reply",
+        "expression",
+        "card",
+        "system",
+      ]);
+      if (typeof obj.type === "string" && ALLOWED_MODALITIES.has(obj.type as WebOutboundModality)) {
+        eventType = obj.type as WebOutboundModality;
+      }
       if (typeof obj.token === "string") token = obj.token;
       if (typeof obj.fullText === "string") fullText = obj.fullText;
       else if (typeof obj.text === "string") fullText = obj.text;

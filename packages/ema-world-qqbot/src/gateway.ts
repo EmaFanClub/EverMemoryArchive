@@ -272,13 +272,19 @@ export class QQBotGatewayClient {
 
   private async openSocket(): Promise<void> {
     if (this.closed) return;
+    const gen = ++this.socketGeneration;
     this.setState(this.reconnectAttempt > 0 ? "reconnecting" : "connecting");
 
     const gatewayUrl = await this.rest.getGatewayUrl();
-    if (this.closed) return;
+    if (this.closed || gen !== this.socketGeneration) return;
+
+    if (this.ws) {
+      try {
+        this.ws.close(1000, "superseded");
+      } catch {}
+    }
 
     const ws = this.webSocketFactory(gatewayUrl);
-    const gen = ++this.socketGeneration;
     this.ws = ws;
     this.awaitingHeartbeatAck = false;
     this.dispatchFailed = false;
@@ -303,6 +309,7 @@ export class QQBotGatewayClient {
       this.socketGeneration += 1;
       this.ws = null;
       this.awaitingHeartbeatAck = false;
+      this.clearHandshakeTimeout();
       if (this.heartbeatTimer) {
         clearInterval(this.heartbeatTimer);
         this.heartbeatTimer = null;
@@ -499,8 +506,13 @@ export class QQBotGatewayClient {
   }
 
   private sendJson(payload: Record<string, unknown>): void {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(payload));
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    try {
+      ws.send(JSON.stringify(payload));
+    } catch (err) {
+      this.onError?.(err instanceof Error ? err : new Error(String(err)));
+      this.retireSocket(ws, this.socketGeneration, "ws send error");
     }
   }
 

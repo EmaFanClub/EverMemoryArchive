@@ -219,6 +219,17 @@ function updateLiveBarPreview(kind: "essential" | "leisure", capRmb: number): vo
   }
 }
 
+let budgetLoadSeq = 0;
+let budgetSaveSeq = 0;
+
+export function cancelPendingBudgetAutoSave(): void {
+  if (autoSaveTimer !== null) {
+    window.clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+  }
+  setSaveStatus("");
+}
+
 export function scheduleBudgetAutoSave(delayMs = 600): void {
   if (autoSaveTimer !== null) {
     window.clearTimeout(autoSaveTimer);
@@ -382,10 +393,13 @@ export function updateTopbarBudgetPill(summary: BudgetSummaryData | null | undef
 }
 
 export async function loadBudgetSummary(opts: { silent?: boolean } = {}): Promise<void> {
+  const targetPersonaId = state.currentId;
+  const seq = ++budgetLoadSeq;
   try {
-    const q = state.currentId ? `?personaId=${encodeURIComponent(state.currentId)}` : "";
+    const q = targetPersonaId ? `?personaId=${encodeURIComponent(targetPersonaId)}` : "";
     const res = await fetch(apiUrl(`budget${q}`));
     const data = (await res.json()) as BudgetSummaryPayload;
+    if (seq !== budgetLoadSeq || targetPersonaId !== state.currentId) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     state.budget = data;
     updateTopbarBudgetPill(data.summary);
@@ -647,13 +661,16 @@ export async function saveBudgetPolicy(opts: { silent?: boolean } = {}): Promise
     visionProvider: vision.provider,
     visionModel: vision.model,
   };
+  const targetPersonaId = state.currentId;
+  const saveSeq = ++budgetSaveSeq;
   try {
     const res = await fetch(apiUrl("budget"), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ personaId: state.currentId, policy }),
+      body: JSON.stringify({ personaId: targetPersonaId, policy }),
     });
     const data = await res.json();
+    if (saveSeq !== budgetSaveSeq || targetPersonaId !== state.currentId) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     state.budget = data;
     updateTopbarBudgetPill(data.summary);
@@ -663,6 +680,7 @@ export async function saveBudgetPolicy(opts: { silent?: boolean } = {}): Promise
       showToast(data.message || "预算策略已保存");
     }
   } catch (err) {
+    if (targetPersonaId !== state.currentId) return;
     setSaveStatus("保存失败");
     showError(`保存预算策略失败: ${toErrorMessage(err)}`);
   }
@@ -673,19 +691,22 @@ export async function resolveBudgetApproval(
   decision: string | null,
 ): Promise<void> {
   if (!approvalId || !decision) return;
+  const targetPersonaId = state.currentId;
   try {
     const res = await fetch(apiUrl(`budget/approvals/${encodeURIComponent(approvalId)}`), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ personaId: state.currentId, decision }),
+      body: JSON.stringify({ personaId: targetPersonaId, decision }),
     });
     const data = await res.json();
+    if (targetPersonaId !== state.currentId) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     state.budget = { ...(state.budget || {}), summary: data.summary };
     updateTopbarBudgetPill(data.summary);
     renderBudgetView(state.budget);
     showToast(decision === "approved" ? "已放行本次请求" : "已拒绝本次请求");
   } catch (err) {
+    if (targetPersonaId !== state.currentId) return;
     showError(`审批处理失败: ${toErrorMessage(err)}`);
   }
 }

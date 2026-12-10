@@ -251,7 +251,7 @@ export class BilibiliWorld extends EmaWorld {
 
     this.rateLimiter = new BilibiliRateLimiter(this.rateLimits);
 
-    const dbPath = options.dbPath ?? "/tmp/ema-minimal-workspace/bilibili-state.sqlite";
+    const dbPath = options.dbPath ?? ":memory:";
     this.socialStore = new BilibiliSocialStore({
       dbPath,
       userDataDir: this.userDataDir,

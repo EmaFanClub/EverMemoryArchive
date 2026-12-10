@@ -358,12 +358,22 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
     "WebWorld event lookup",
   );
 
+  const safeDecode = (raw: string | undefined): string => {
+    try {
+      return decodeURIComponent(raw || "");
+    } catch {
+      throw new Error("Malformed URL parameter encoding");
+    }
+  };
+
   const handleInputIngest = (routeCtx: { body?: unknown }) => {
     const body = (routeCtx.body || {}) as WebInboundEventPayload;
     if (!body.sessionId || !body.modality) {
       throw new Error("Invalid payload: sessionId and modality are required");
     }
-    const input = host.ingest(body);
+    // Never trust caller-supplied `id` over HTTP to prevent cross-session message overwrite.
+    const { id: _ignoredId, ...safeBody } = body;
+    const input = host.ingest(safeBody);
     return {
       success: true,
       eventId: input.id,
@@ -472,7 +482,7 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
   serve(
     `${base}/sessions/:id/stream`,
     (routeCtx) => {
-      const sessionId = decodeURIComponent(routeCtx.params.id);
+      const sessionId = safeDecode(routeCtx.params.id);
       const lastEventId =
         routeCtx.headers?.get("last-event-id") || routeCtx.query.get("lastEventId");
       return handleSseStream(sessionId, lastEventId);

@@ -25,6 +25,8 @@ export class WebWorldStorage {
   private insertSocialNodeStmt: StatementSync | null = null;
   private selectSocialNodeStmt: StatementSync | null = null;
   private selectSocialNodeByHandleStmt: StatementSync | null = null;
+  private selectSocialChannelsByOwnerStmt: StatementSync | null = null;
+  private selectSocialChannelByIdStmt: StatementSync | null = null;
   private insertSocialChannelStmt: StatementSync | null = null;
   private selectAllSocialChannelsStmt: StatementSync | null = null;
   private insertSocialItemStmt: StatementSync | null = null;
@@ -156,6 +158,12 @@ export class WebWorldStorage {
       this.selectSocialRepliesStmt = this.db.prepare(
         "SELECT * FROM seen_social_items WHERE parent_item_id = ? ORDER BY created_at_ms ASC",
       );
+      this.selectSocialChannelsByOwnerStmt = this.db.prepare(
+        "SELECT id FROM seen_social_channels WHERE owner_node_id = ?",
+      );
+      this.selectSocialChannelByIdStmt = this.db.prepare(
+        "SELECT * FROM seen_social_channels WHERE id = ? LIMIT 1",
+      );
     } catch (err) {
       console.error("[WebWorld] Failed to initialize SQLite database:", err);
     }
@@ -210,12 +218,14 @@ export class WebWorldStorage {
     return next;
   }
 
-  loadPersistedSessions(): WebSessionPart[] {
+  loadPersistedSessions(limit = 500): WebSessionPart[] {
     if (!this.db) return [];
     const out: WebSessionPart[] = [];
     try {
-      const stmt = this.db.prepare("SELECT * FROM web_sessions");
-      const rows = stmt.all() as Array<{
+      const stmt = this.db.prepare(
+        "SELECT * FROM web_sessions ORDER BY last_active_at DESC LIMIT ?",
+      );
+      const rows = stmt.all(Math.max(1, limit)) as Array<{
         id: string;
         session_id: string;
         name: string;
@@ -330,12 +340,10 @@ export class WebWorldStorage {
       row = this.selectSocialNodeByHandleStmt.get(id) as Record<string, unknown> | undefined;
     }
     if (!row) return null;
-    const channelRows = this.selectAllSocialChannelsStmt?.all() as
-      | Array<Record<string, unknown>>
+    const channelRows = this.selectSocialChannelsByOwnerStmt?.all(String(row.id)) as
+      | Array<{ id?: unknown }>
       | undefined;
-    const channelIds = (channelRows || [])
-      .filter((c) => c.owner_node_id === row!.id)
-      .map((c) => String(c.id));
+    const channelIds = (channelRows || []).map((c) => String(c.id));
 
     return {
       id: String(row.id),
@@ -365,6 +373,42 @@ export class WebWorldStorage {
       );
     }
     return channel;
+  }
+
+  getSocialChannelById(id: string): WebChannel | null {
+    if (!this.db || !this.selectSocialChannelByIdStmt) return null;
+    const row = this.selectSocialChannelByIdStmt.get(id) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      world: "web" as const,
+      channel_kind: String(row.channel_kind) as WebChannelKind,
+      ownerNodeId: row.owner_node_id ? String(row.owner_node_id) : undefined,
+      name: String(row.name),
+      description: row.description ? String(row.description) : undefined,
+      linkedChannelIds: row.linked_channels_json
+        ? JSON.parse(String(row.linked_channels_json))
+        : undefined,
+      metadata: row.metadata_json ? JSON.parse(String(row.metadata_json)) : undefined,
+    };
+  }
+
+  loadMaxEventSeqByPart(): Map<string, number> {
+    const out = new Map<string, number>();
+    if (!this.db) return out;
+    try {
+      const rows = this.db
+        .prepare("SELECT part_id, MAX(seq_id) AS max_seq FROM web_events GROUP BY part_id")
+        .all() as Array<{ part_id?: string; max_seq?: number }>;
+      for (const r of rows) {
+        if (typeof r.part_id === "string" && typeof r.max_seq === "number" && r.max_seq > 0) {
+          out.set(r.part_id, r.max_seq);
+        }
+      }
+    } catch {
+      // Ignore if table unavailable
+    }
+    return out;
   }
 
   listSocialChannels(): WebChannel[] {

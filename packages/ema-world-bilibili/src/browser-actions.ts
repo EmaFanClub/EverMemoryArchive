@@ -107,48 +107,54 @@ export async function publishBilibiliDynamic(
   );
 
   let browser: Browser | null = null;
-  let context: BrowserContext;
+  let context: BrowserContext | null = null;
   let ownsContext = false;
 
-  if (options.context) {
-    context = options.context;
-  } else if (storageStatePath && fs.existsSync(storageStatePath)) {
-    const chromium = await loadChromiumLauncher();
-    ownsContext = true;
-    browser = await chromium.launch({
-      headless: options.headless ?? true,
-      args: [
-        "--no-sandbox",
-        "--disable-setuid-sandbox",
-        "--disable-dev-shm-usage",
-        "--disable-gpu",
-      ],
-    });
-    context = await browser.newContext({
-      storageState: storageStatePath,
-      viewport: { width: 1280, height: 800 },
-      locale: "zh-CN",
-      userAgent:
-        options.userAgent ??
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-    });
-  } else {
-    const chromium = await loadChromiumLauncher();
-    ownsContext = true;
-    context = await chromium.launchPersistentContext(profileDir, {
-      headless: options.headless ?? true,
-      viewport: { width: 1280, height: 800 },
-      locale: "zh-CN",
-      userAgent:
-        options.userAgent ??
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-      args: [
-        "--no-sandbox",
-        "--disable-setuid-sandbox",
-        "--disable-dev-shm-usage",
-        "--disable-gpu",
-      ],
-    });
+  try {
+    if (options.context) {
+      context = options.context;
+    } else if (storageStatePath && fs.existsSync(storageStatePath)) {
+      const chromium = await loadChromiumLauncher();
+      ownsContext = true;
+      browser = await chromium.launch({
+        headless: options.headless ?? true,
+        args: [
+          "--no-sandbox",
+          "--disable-setuid-sandbox",
+          "--disable-dev-shm-usage",
+          "--disable-gpu",
+        ],
+      });
+      context = await browser.newContext({
+        storageState: storageStatePath,
+        viewport: { width: 1280, height: 800 },
+        locale: "zh-CN",
+        userAgent:
+          options.userAgent ??
+          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      });
+    } else {
+      const chromium = await loadChromiumLauncher();
+      ownsContext = true;
+      context = await chromium.launchPersistentContext(profileDir, {
+        headless: options.headless ?? true,
+        viewport: { width: 1280, height: 800 },
+        locale: "zh-CN",
+        userAgent:
+          options.userAgent ??
+          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        args: [
+          "--no-sandbox",
+          "--disable-setuid-sandbox",
+          "--disable-dev-shm-usage",
+          "--disable-gpu",
+        ],
+      });
+    }
+  } catch (err) {
+    if (ownsContext && context) await context.close().catch(() => {});
+    if (browser) await browser.close().catch(() => {});
+    throw err;
   }
 
   try {

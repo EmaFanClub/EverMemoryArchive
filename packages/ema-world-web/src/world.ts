@@ -61,6 +61,8 @@ export class WebWorld extends EmaWorld {
   private sessionSeqMap: Map<string, number> = new Map();
   private listeners: Map<string, Set<(event: WebOutboundEvent) => void>> = new Map();
   private messageHistory: Map<string, EmaInput | WebOutboundEvent> = new Map();
+  private readonly sseControllers = new Set<ReadableStreamDefaultController<Uint8Array>>();
+  private readonly maxSessions = 500;
 
   private active = false;
   private ctx: EmaCtx | null = null;
@@ -82,8 +84,11 @@ export class WebWorld extends EmaWorld {
     this.timezone = options.timezone ?? "UTC";
 
     this.storage = new WebWorldStorage(dbPath);
-    for (const part of this.storage.loadPersistedSessions()) {
+    for (const part of this.storage.loadPersistedSessions(this.maxSessions)) {
       this.sessions.set(part.id, part);
+    }
+    for (const [partId, maxSeq] of this.storage.loadMaxEventSeqByPart()) {
+      this.sessionSeqMap.set(partId, maxSeq);
     }
     const hydrated = this.storage.hydrateIdentity(options, {
       companionId: this.companionId,
@@ -174,14 +179,8 @@ export class WebWorld extends EmaWorld {
   }
 
   public getSocialChannel(id: string): WebChannel | null {
-    const channels = this.listSocialChannels();
     const canonical = this.normalizeChannelId(id);
-    const shortId = this.extractSessionId(id);
-    return (
-      channels.find(
-        (c) => c.id === id || c.id === canonical || this.extractSessionId(c.id) === shortId,
-      ) || null
-    );
+    return this.storage.getSocialChannelById(id) ?? this.storage.getSocialChannelById(canonical);
   }
 
   public indexSocialItem(item: {
@@ -397,6 +396,23 @@ export class WebWorld extends EmaWorld {
       existing.lastActiveAt = now;
       this.storage.persistSession(existing);
       return existing;
+    }
+
+    // Enforce maxSessions bound with LRU eviction of idle sessions so unbounded session IDs cannot OOM.
+    if (this.sessions.size >= this.maxSessions) {
+      let oldestIdleId: string | null = null;
+      let oldestAt = Infinity;
+      for (const [sid, sess] of this.sessions) {
+        if (sess.activeConnections === 0 && sess.lastActiveAt < oldestAt) {
+          oldestAt = sess.lastActiveAt;
+          oldestIdleId = sid;
+        }
+      }
+      if (oldestIdleId) {
+        this.sessions.delete(oldestIdleId);
+        this.eventBuffers.delete(oldestIdleId);
+        this.sessionSeqMap.delete(oldestIdleId);
+      }
     }
 
     const newPart: WebSessionPart = {
@@ -710,11 +726,11 @@ export class WebWorld extends EmaWorld {
   ): Disposable {
     const canonicalPartId = this.normalizePartId(sessionId);
 
-    let part = this.sessions.get(canonicalPartId);
-    if (!part) {
-      part = this.registerPart({ id: canonicalPartId });
+    // Do NOT auto-persist a brand new SQLite session on read-only SSE subscribe (prevents GET /stream DB-flood DoS).
+    const existingPart = this.sessions.get(canonicalPartId);
+    if (existingPart) {
+      existingPart.activeConnections++;
     }
-    part.activeConnections++;
 
     let set = this.listeners.get(canonicalPartId);
     if (!set) {
@@ -723,29 +739,38 @@ export class WebWorld extends EmaWorld {
     }
     set.add(listener);
 
+    let disposed = false;
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      set?.delete(listener);
+      if (set && set.size === 0) {
+        this.listeners.delete(canonicalPartId);
+      }
+      if (existingPart && existingPart.activeConnections > 0) {
+        existingPart.activeConnections--;
+      }
+    };
+
     if (lastEventId !== undefined && lastEventId !== null && lastEventId !== "") {
       const targetSeq =
         typeof lastEventId === "number" ? lastEventId : parseInt(String(lastEventId), 10);
       const buffer = this.eventBuffers.get(canonicalPartId) || [];
       for (const ev of buffer) {
+        if (disposed) break;
         if (!isNaN(targetSeq) && ev.seqId > targetSeq) {
           try {
             listener(ev);
           } catch (err) {
             console.error(`[WebWorld] Error during replay to session ${canonicalPartId}:`, err);
+            dispose();
+            break;
           }
         }
       }
     }
 
-    return {
-      dispose: () => {
-        set?.delete(listener);
-        if (part && part.activeConnections > 0) {
-          part.activeConnections--;
-        }
-      },
-    };
+    return { dispose };
   }
 
   public createSseStream(
@@ -754,28 +779,49 @@ export class WebWorld extends EmaWorld {
   ): ReadableStream<Uint8Array> {
     const encoder = new TextEncoder();
     let subscription: Disposable | null = null;
+    let activeController: ReadableStreamDefaultController<Uint8Array> | null = null;
+
+    const cleanup = () => {
+      if (subscription) {
+        subscription.dispose();
+        subscription = null;
+      }
+      if (activeController) {
+        this.sseControllers.delete(activeController);
+        activeController = null;
+      }
+    };
 
     return new ReadableStream<Uint8Array>({
       start: (controller) => {
-        controller.enqueue(encoder.encode(": connected to WebWorld SSE stream\n\n"));
+        activeController = controller;
+        this.sseControllers.add(controller);
+        try {
+          controller.enqueue(encoder.encode(": connected to WebWorld SSE stream\n\n"));
+        } catch {
+          cleanup();
+          return;
+        }
         subscription = this.subscribeSession(
           sessionId,
           (event) => {
             try {
-              const payload = `id: ${event.seqId}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+              const safeType = String(event.type || "message").replace(/[\r\n]+/g, "");
+              const payload = `id: ${event.seqId}\nevent: ${safeType}\ndata: ${JSON.stringify(event)}\n\n`;
               controller.enqueue(encoder.encode(payload));
             } catch (err) {
               console.error("[WebWorld] SSE enqueue error:", err);
+              cleanup();
+              try {
+                controller.close();
+              } catch {}
             }
           },
           lastEventId,
         );
       },
       cancel: () => {
-        if (subscription) {
-          subscription.dispose();
-          subscription = null;
-        }
+        cleanup();
       },
     });
   }
@@ -927,6 +973,12 @@ export class WebWorld extends EmaWorld {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
+    for (const ctrl of [...this.sseControllers]) {
+      try {
+        ctrl.close();
+      } catch {}
+    }
+    this.sseControllers.clear();
     this.listeners.clear();
     this.storage.dispose();
   }

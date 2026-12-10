@@ -2,6 +2,7 @@
  * @penguinharness/ema-world-bilibili - Local Chrome/Edge Native Node 24 CDP Transport
  */
 
+import crypto from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -127,7 +128,7 @@ class CdpConnection {
   private nextId = 1;
   private pending = new Map<
     number,
-    { resolve: (val: any) => void; reject: (err: Error) => void }
+    { resolve: (val: any) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }
   >();
   private eventListeners = new Map<string, Set<(params: any, sessionId?: string) => void>>();
   private closed = false;
@@ -144,6 +145,7 @@ class CdpConnection {
       if (typeof msg.id === "number") {
         const slot = this.pending.get(msg.id);
         if (slot) {
+          clearTimeout(slot.timer);
           this.pending.delete(msg.id);
           if (msg.error) {
             slot.reject(
@@ -171,6 +173,7 @@ class CdpConnection {
     const onClose = () => {
       this.closed = true;
       for (const [, slot] of this.pending) {
+        clearTimeout(slot.timer);
         slot.reject(new Error("CDP WebSocket closed"));
       }
       this.pending.clear();
@@ -207,17 +210,29 @@ class CdpConnection {
     });
   }
 
-  send<T = any>(method: string, params?: Record<string, unknown>, sessionId?: string): Promise<T> {
+  send<T = any>(
+    method: string,
+    params?: Record<string, unknown>,
+    sessionId?: string,
+    timeoutMs = 30_000,
+  ): Promise<T> {
     if (this.closed) return Promise.reject(new Error("CDP connection is closed"));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        if (this.pending.delete(id)) {
+          reject(new Error(`CDP command '${method}' timed out after ${timeoutMs}ms`));
+        }
+      }, timeoutMs);
+      timer.unref?.();
+      this.pending.set(id, { resolve, reject, timer });
       const payload: Record<string, unknown> = { id, method };
       if (params !== undefined) payload.params = params;
       if (sessionId) payload.sessionId = sessionId;
       try {
         this.ws.send(JSON.stringify(payload));
       } catch (err) {
+        clearTimeout(timer);
         this.pending.delete(id);
         reject(err instanceof Error ? err : new Error(String(err)));
       }
@@ -519,8 +534,24 @@ export class CdpBrowserContext {
     const cookies = await this.cookies();
     const state = { cookies, origins: [] as [] };
     if (opts?.path) {
-      fs.mkdirSync(path.dirname(opts.path), { recursive: true });
-      fs.writeFileSync(opts.path, JSON.stringify(state, null, 2), "utf8");
+      const targetPath = path.resolve(opts.path);
+      const dir = path.dirname(targetPath);
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const tmpPath = `${targetPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString("hex")}`;
+      try {
+        fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), { encoding: "utf8", mode: 0o600 });
+        if (process.platform !== "win32") {
+          try {
+            fs.chmodSync(tmpPath, 0o600);
+          } catch {}
+        }
+        fs.renameSync(tmpPath, targetPath);
+      } catch (err) {
+        try {
+          fs.rmSync(tmpPath, { force: true });
+        } catch {}
+        throw err;
+      }
     }
     return state;
   }

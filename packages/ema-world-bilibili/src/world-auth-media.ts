@@ -115,6 +115,23 @@ export class BilibiliAuthMediaController {
   private videoInspector = inspectBilibiliVideoViaBrowser;
   private videoWatcher = watchBilibiliVideoFramesViaBrowser;
   private videoListener = listenBilibiliVideoAudioViaBrowser;
+  private browserOpChain: Promise<unknown> = Promise.resolve();
+
+  private isQrLoginActive(): boolean {
+    if (!this.activeQrSession) return false;
+    return (
+      Boolean(this.activeQrSession.session) ||
+      this.activeQrSession.state === "starting" ||
+      this.activeQrSession.state === "not_scanned" ||
+      this.activeQrSession.state === "scanned_waiting_confirm"
+    );
+  }
+
+  private runSerializedBrowserOp<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.browserOpChain.catch(() => {}).then(fn);
+    this.browserOpChain = next.catch(() => {});
+    return next;
+  }
 
   constructor(options: BilibiliAuthMediaControllerOptions) {
     this.ownerUid = options.ownerUid;
@@ -425,7 +442,7 @@ export class BilibiliAuthMediaController {
   async browseFeedViaBrowser(
     options: BilibiliBrowseFeedOptions = {},
   ): Promise<BilibiliBrowseFeedResult> {
-    if (this.activeQrSession?.session) {
+    if (this.isQrLoginActive()) {
       return {
         success: false,
         authenticated: this.lastBrowseAuthenticated,
@@ -436,70 +453,83 @@ export class BilibiliAuthMediaController {
           "Bilibili QR login is currently in progress; skipping browser browse to avoid profile lock conflict.",
       };
     }
-    const result = await this.feedBrowser({
-      userDataDir: this.userDataDir,
-      ...options,
-    });
-    const nowMs = Date.now();
-    this.lastBrowseAt = nowMs;
-    this.lastBrowseAuthenticated = result.authenticated;
-    this.lastBrowseCount = result.items.length;
-    this.lastBrowseError = result.success ? null : result.message || "browse_failed";
+    return this.runSerializedBrowserOp(async () => {
+      if (this.isQrLoginActive()) {
+        return {
+          success: false,
+          authenticated: this.lastBrowseAuthenticated,
+          source: options.keyword?.trim() ? "search" : "home",
+          ...(options.keyword?.trim() ? { keyword: options.keyword.trim() } : {}),
+          items: [],
+          message:
+            "Bilibili QR login is currently in progress; skipping browser browse to avoid profile lock conflict.",
+        };
+      }
+      const result = await this.feedBrowser({
+        userDataDir: this.userDataDir,
+        ...options,
+      });
+      const nowMs = Date.now();
+      this.lastBrowseAt = nowMs;
+      this.lastBrowseAuthenticated = result.authenticated;
+      this.lastBrowseCount = result.items.length;
+      this.lastBrowseError = result.success ? null : result.message || "browse_failed";
 
-    if (result.items.length > 0) {
-      const ownerUid = this.ownerUid || "default";
-      const feedChannelId = `bilibili:feed:${ownerUid}`;
-      for (const item of result.items) {
-        const authorHandle = item.author || "bilibili_up";
-        const authorNodeId = `bilibili:person:${authorHandle}`;
-        this.socialStore.indexSocialNode({
-          id: authorNodeId,
-          world: "bilibili",
-          node_kind: "person",
-          name: item.author || "B站UP主",
-          handle: authorHandle,
-          channelIds: [feedChannelId],
-          metadata: {},
-        });
-        this.socialStore.indexSocialItem({
-          id: `bilibili:feed_video:${item.bvid}`,
-          channelId: feedChannelId,
-          authorNodeId,
-          name: item.title,
-          content: item.stats ? `${item.title} (${item.stats})` : item.title,
-          createdAtMs: nowMs,
-          url: item.url,
-          metadata: {
-            bvid: item.bvid,
-            title: item.title,
+      if (result.items.length > 0) {
+        const ownerUid = this.ownerUid || "default";
+        const feedChannelId = `bilibili:feed:${ownerUid}`;
+        for (const item of result.items) {
+          const authorHandle = item.author || "bilibili_up";
+          const authorNodeId = `bilibili:person:${authorHandle}`;
+          this.socialStore.indexSocialNode({
+            id: authorNodeId,
+            world: "bilibili",
+            node_kind: "person",
+            name: item.author || "B站UP主",
+            handle: authorHandle,
+            channelIds: [feedChannelId],
+            metadata: {},
+          });
+          this.socialStore.indexSocialItem({
+            id: `bilibili:feed_video:${item.bvid}`,
+            channelId: feedChannelId,
+            authorNodeId,
+            name: item.title,
+            content: item.stats ? `${item.title} (${item.stats})` : item.title,
+            createdAtMs: nowMs,
             url: item.url,
-            author: item.author,
-            stats: item.stats,
-            coverUrl: item.coverUrl,
-            source: item.source,
-            ...(item.keyword ? { keyword: item.keyword } : {}),
-          },
-        });
+            metadata: {
+              bvid: item.bvid,
+              title: item.title,
+              url: item.url,
+              author: item.author,
+              stats: item.stats,
+              coverUrl: item.coverUrl,
+              source: item.source,
+              ...(item.keyword ? { keyword: item.keyword } : {}),
+            },
+          });
+        }
       }
-    }
-    if (result.items.length > 0 && this.budgetRuntime) {
-      const ledger = this.budgetRuntime.getLedger();
-      if (ledger) {
-        ledger.recordSpend({
-          track: "leisure",
-          category: "world_browse",
-          world: "bilibili",
-          itemId: options.keyword?.trim() || "home",
-          modality: "metadata_only",
-          costUsd: 0.0002,
-          summary: options.keyword?.trim()
-            ? `B站搜索「${options.keyword.trim()}」(${result.items.length} 条)`
-            : `B站首页推荐流 (${result.items.length} 条)`,
-          trigger: "idle_wakeup",
-        });
+      if (result.items.length > 0 && this.budgetRuntime) {
+        const ledger = this.budgetRuntime.getLedger();
+        if (ledger) {
+          ledger.recordSpend({
+            track: "leisure",
+            category: "world_browse",
+            world: "bilibili",
+            itemId: options.keyword?.trim() || "home",
+            modality: "metadata_only",
+            costUsd: 0.0002,
+            summary: options.keyword?.trim()
+              ? `B站搜索「${options.keyword.trim()}」(${result.items.length} 条)`
+              : `B站首页推荐流 (${result.items.length} 条)`,
+            trigger: "idle_wakeup",
+          });
+        }
       }
-    }
-    return result;
+      return result;
+    });
   }
 
   /**
@@ -522,7 +552,7 @@ export class BilibiliAuthMediaController {
         message: `Invalid BV id or URL: ${options.bvid}`,
       };
     }
-    if (this.activeQrSession?.session) {
+    if (this.isQrLoginActive()) {
       return {
         success: false,
         authenticated: this.lastBrowseAuthenticated,
@@ -596,7 +626,7 @@ export class BilibiliAuthMediaController {
         message: `Invalid BV id or URL: ${options.bvid}`,
       };
     }
-    if (this.activeQrSession?.session) {
+    if (this.isQrLoginActive()) {
       return {
         success: false,
         authenticated: this.lastBrowseAuthenticated,
@@ -608,111 +638,124 @@ export class BilibiliAuthMediaController {
       };
     }
 
-    const trigger = options.trigger || "idle_wakeup";
-    const track: EmaBudgetTrack = trigger === "user_request" ? "essential" : "leisure";
-    const policy = this.budgetRuntime?.getPolicy() || DEFAULT_BUDGET_POLICY;
-    const ledger = this.budgetRuntime?.getLedger() || null;
-    const frameCount = Math.max(
-      1,
-      Math.min(options.maxFrames ?? policy.maxFramesPerWatch, policy.maxFramesPerWatch),
-    );
-    const estUsd = estimateMediaSenseCostUsd({
-      modality: "frames",
-      modelId: policy.visionModel,
-      frameCount,
-    });
-
-    if (ledger) {
-      const cached = ledger.getCachedMediaSense("bilibili", bvid, "frames");
-      if (cached) {
+    return this.runSerializedBrowserOp(async () => {
+      if (this.isQrLoginActive()) {
         return {
-          ...(cached.payload as unknown as BilibiliMediaSenseResult),
-          cached: true,
+          success: false,
+          authenticated: this.lastBrowseAuthenticated,
+          modality: "metadata_only",
+          bvid,
+          url: `https://www.bilibili.com/video/${bvid}`,
+          honestyHint: "B站正在扫码登录，未查看画面。",
+          message: "Bilibili QR login is currently in progress; skipping watch.",
         };
       }
-      const decision = authorizeBudgetSpend(
-        {
+      const trigger = options.trigger || "idle_wakeup";
+      const track: EmaBudgetTrack = trigger === "user_request" ? "essential" : "leisure";
+      const policy = this.budgetRuntime?.getPolicy() || DEFAULT_BUDGET_POLICY;
+      const ledger = this.budgetRuntime?.getLedger() || null;
+      const frameCount = Math.max(
+        1,
+        Math.min(options.maxFrames ?? policy.maxFramesPerWatch, policy.maxFramesPerWatch),
+      );
+      const estUsd = estimateMediaSenseCostUsd({
+        modality: "frames",
+        modelId: policy.visionModel,
+        frameCount,
+      });
+
+      if (ledger) {
+        const cached = ledger.getCachedMediaSense("bilibili", bvid, "frames");
+        if (cached) {
+          return {
+            ...(cached.payload as unknown as BilibiliMediaSenseResult),
+            cached: true,
+          };
+        }
+        const decision = authorizeBudgetSpend(
+          {
+            track,
+            category: track === "essential" ? "user_media_watch" : "world_watch_frames",
+            world: "bilibili",
+            itemId: bvid,
+            modality: "frames",
+            estimatedUsd: estUsd,
+            frameCount,
+            trigger,
+          },
+          policy,
+          ledger,
+        );
+        if (!decision.allow) {
+          let approvalRequestId: string | undefined;
+          if (decision.canRequestApproval || decision.requiresApproval) {
+            const req = ledger.createApprovalRequest({
+              track,
+              category: "world_watch_frames",
+              world: "bilibili",
+              itemId: bvid,
+              modality: "frames",
+              estimatedUsd: estUsd,
+              reason: decision.reason,
+              title: `看关键帧：${bvid}`,
+            });
+            approvalRequestId = req.id;
+          }
+          const fallback = await this.inspectVideo({ bvid, trigger });
+          return {
+            success: fallback.success,
+            authenticated: fallback.authenticated,
+            modality: "metadata_only",
+            bvid,
+            url: fallback.url || `https://www.bilibili.com/video/${bvid}`,
+            metadata: fallback.metadata,
+            budgetDecision: decision,
+            ...(approvalRequestId ? { approvalRequestId } : {}),
+            honestyHint: `因预算/授权策略（${decision.reason}）降级为仅文本详情，未查看画面，严禁声称看过视频画面。`,
+            message: `Watch frames blocked by budget policy (${decision.reason}); degraded to L1 inspect.`,
+          };
+        }
+        ledger.consumeActiveApproval("bilibili", bvid, "frames");
+      }
+
+      const res = await this.videoWatcher({
+        bvid,
+        maxFrames: frameCount,
+        userDataDir: this.userDataDir,
+        provider: policy.visionProvider,
+        model: policy.visionModel,
+        projectConfigPath: this.budgetRuntime?.projectConfigPath,
+        senseCaller: this.budgetRuntime?.senseCaller,
+      });
+
+      if (res.success && ledger) {
+        ledger.putCachedMediaSense({
+          world: "bilibili",
+          itemId: bvid,
+          modality: "frames",
+          provider: res.provider,
+          model: res.model,
+          costUsd: res.costUsd,
+          payload: res as unknown as Record<string, unknown>,
+        });
+        ledger.recordSpend({
           track,
           category: track === "essential" ? "user_media_watch" : "world_watch_frames",
           world: "bilibili",
           itemId: bvid,
           modality: "frames",
-          estimatedUsd: estUsd,
-          frameCount,
+          provider: res.provider,
+          model: res.model,
+          promptTokens: res.promptTokens,
+          responseTokens: res.responseTokens,
+          frameCount: res.frameCount,
+          costUsd: res.costUsd ?? estUsd,
+          summary: `看B站关键帧(${res.frameCount}帧)：${res.metadata?.title || bvid}`,
           trigger,
-        },
-        policy,
-        ledger,
-      );
-      if (!decision.allow) {
-        let approvalRequestId: string | undefined;
-        if (decision.canRequestApproval || decision.requiresApproval) {
-          const req = ledger.createApprovalRequest({
-            track,
-            category: "world_watch_frames",
-            world: "bilibili",
-            itemId: bvid,
-            modality: "frames",
-            estimatedUsd: estUsd,
-            reason: decision.reason,
-            title: `看关键帧：${bvid}`,
-          });
-          approvalRequestId = req.id;
-        }
-        const fallback = await this.inspectVideo({ bvid, trigger });
-        return {
-          success: fallback.success,
-          authenticated: fallback.authenticated,
-          modality: "metadata_only",
-          bvid,
-          url: fallback.url || `https://www.bilibili.com/video/${bvid}`,
-          metadata: fallback.metadata,
-          budgetDecision: decision,
-          ...(approvalRequestId ? { approvalRequestId } : {}),
-          honestyHint: `因预算/授权策略（${decision.reason}）降级为仅文本详情，未查看画面，严禁声称看过视频画面。`,
-          message: `Watch frames blocked by budget policy (${decision.reason}); degraded to L1 inspect.`,
-        };
+        });
       }
-    }
-
-    const res = await this.videoWatcher({
-      bvid,
-      maxFrames: frameCount,
-      userDataDir: this.userDataDir,
-      provider: policy.visionProvider,
-      model: policy.visionModel,
-      projectConfigPath: this.budgetRuntime?.projectConfigPath,
-      senseCaller: this.budgetRuntime?.senseCaller,
+      return res;
     });
-
-    if (res.success && ledger) {
-      ledger.consumeActiveApproval("bilibili", bvid, "frames");
-      ledger.putCachedMediaSense({
-        world: "bilibili",
-        itemId: bvid,
-        modality: "frames",
-        provider: res.provider,
-        model: res.model,
-        costUsd: res.costUsd,
-        payload: res as unknown as Record<string, unknown>,
-      });
-      ledger.recordSpend({
-        track,
-        category: track === "essential" ? "user_media_watch" : "world_watch_frames",
-        world: "bilibili",
-        itemId: bvid,
-        modality: "frames",
-        provider: res.provider,
-        model: res.model,
-        promptTokens: res.promptTokens,
-        responseTokens: res.responseTokens,
-        frameCount: res.frameCount,
-        costUsd: res.costUsd ?? estUsd,
-        summary: `看B站关键帧(${res.frameCount}帧)：${res.metadata?.title || bvid}`,
-        trigger,
-      });
-    }
-    return res;
   }
 
   /**
@@ -742,7 +785,7 @@ export class BilibiliAuthMediaController {
         message: `Invalid BV id or URL: ${options.bvid}`,
       };
     }
-    if (this.activeQrSession?.session) {
+    if (this.isQrLoginActive()) {
       return {
         success: false,
         authenticated: this.lastBrowseAuthenticated,
@@ -754,31 +797,118 @@ export class BilibiliAuthMediaController {
       };
     }
 
-    const trigger = options.trigger || "idle_wakeup";
-    const track: EmaBudgetTrack = trigger === "user_request" ? "essential" : "leisure";
-    const policy = this.budgetRuntime?.getPolicy() || DEFAULT_BUDGET_POLICY;
-    const ledger = this.budgetRuntime?.getLedger() || null;
-    const modality = options.mode === "full" ? "audio_full" : "audio_clip";
-    const clipSeconds =
-      modality === "audio_full"
-        ? Math.max(60, Math.min(options.clipSeconds ?? 240, 300))
-        : Math.max(15, Math.min(options.clipSeconds ?? 45, policy.maxListenClipSeconds));
-    const estUsd = estimateMediaSenseCostUsd({
-      modality,
-      modelId: policy.audioModel,
-      audioSeconds: clipSeconds,
-    });
-
-    if (ledger) {
-      const cached = ledger.getCachedMediaSense("bilibili", bvid, modality);
-      if (cached) {
+    return this.runSerializedBrowserOp(async () => {
+      if (this.isQrLoginActive()) {
         return {
-          ...(cached.payload as unknown as BilibiliMediaSenseResult),
-          cached: true,
+          success: false,
+          authenticated: this.lastBrowseAuthenticated,
+          modality: "metadata_only",
+          bvid,
+          url: `https://www.bilibili.com/video/${bvid}`,
+          honestyHint: "B站正在扫码登录，未听过音频。",
+          message: "Bilibili QR login is currently in progress; skipping listen.",
         };
       }
-      const decision = authorizeBudgetSpend(
-        {
+      const trigger = options.trigger || "idle_wakeup";
+      const track: EmaBudgetTrack = trigger === "user_request" ? "essential" : "leisure";
+      const policy = this.budgetRuntime?.getPolicy() || DEFAULT_BUDGET_POLICY;
+      const ledger = this.budgetRuntime?.getLedger() || null;
+      const modality = options.mode === "full" ? "audio_full" : "audio_clip";
+      const clipSeconds =
+        modality === "audio_full"
+          ? Math.max(60, Math.min(options.clipSeconds ?? 240, 300))
+          : Math.max(15, Math.min(options.clipSeconds ?? 45, policy.maxListenClipSeconds));
+      const estUsd = estimateMediaSenseCostUsd({
+        modality,
+        modelId: policy.audioModel,
+        audioSeconds: clipSeconds,
+      });
+
+      if (ledger) {
+        const cached = ledger.getCachedMediaSense("bilibili", bvid, modality);
+        if (cached) {
+          return {
+            ...(cached.payload as unknown as BilibiliMediaSenseResult),
+            cached: true,
+          };
+        }
+        const decision = authorizeBudgetSpend(
+          {
+            track,
+            category:
+              track === "essential"
+                ? "user_media_listen"
+                : modality === "audio_full"
+                  ? "world_listen_full"
+                  : "world_listen_clip",
+            world: "bilibili",
+            itemId: bvid,
+            modality,
+            estimatedUsd: estUsd,
+            audioSeconds: clipSeconds,
+            trigger,
+          },
+          policy,
+          ledger,
+        );
+        if (!decision.allow) {
+          let approvalRequestId: string | undefined;
+          if (decision.canRequestApproval || decision.requiresApproval) {
+            const req = ledger.createApprovalRequest({
+              track,
+              category: modality === "audio_full" ? "world_listen_full" : "world_listen_clip",
+              world: "bilibili",
+              itemId: bvid,
+              modality,
+              estimatedUsd: estUsd,
+              reason: decision.reason,
+              title:
+                modality === "audio_full"
+                  ? `完整听歌：${bvid}`
+                  : `听歌切片(${clipSeconds}s)：${bvid}`,
+            });
+            approvalRequestId = req.id;
+          }
+          const fallback = await this.inspectVideo({ bvid, trigger });
+          return {
+            success: fallback.success,
+            authenticated: fallback.authenticated,
+            modality: "metadata_only",
+            bvid,
+            url: fallback.url || `https://www.bilibili.com/video/${bvid}`,
+            metadata: fallback.metadata,
+            budgetDecision: decision,
+            ...(approvalRequestId ? { approvalRequestId } : {}),
+            honestyHint: `因预算/授权策略（${decision.reason}）降级为仅文本详情，未实际听过音频，严禁声称听过旋律或声线！`,
+            message: `Listen blocked by budget policy (${decision.reason}); degraded to L1 inspect.`,
+          };
+        }
+        ledger.consumeActiveApproval("bilibili", bvid, modality);
+      }
+
+      const res = await this.videoListener({
+        bvid,
+        modality,
+        clipSeconds,
+        startSeconds: options.startSeconds,
+        userDataDir: this.userDataDir,
+        provider: policy.audioProvider,
+        model: policy.audioModel,
+        projectConfigPath: this.budgetRuntime?.projectConfigPath,
+        senseCaller: this.budgetRuntime?.senseCaller,
+      });
+
+      if (res.success && ledger) {
+        ledger.putCachedMediaSense({
+          world: "bilibili",
+          itemId: bvid,
+          modality,
+          provider: res.provider,
+          model: res.model,
+          costUsd: res.costUsd,
+          payload: res as unknown as Record<string, unknown>,
+        });
+        ledger.recordSpend({
           track,
           category:
             track === "essential"
@@ -789,91 +919,17 @@ export class BilibiliAuthMediaController {
           world: "bilibili",
           itemId: bvid,
           modality,
-          estimatedUsd: estUsd,
-          audioSeconds: clipSeconds,
+          provider: res.provider,
+          model: res.model,
+          promptTokens: res.promptTokens,
+          responseTokens: res.responseTokens,
+          audioSeconds: res.audioSeconds ?? clipSeconds,
+          costUsd: res.costUsd ?? estUsd,
+          summary: `听B站音频(${res.audioSeconds ?? clipSeconds}s)：${res.metadata?.title || bvid}`,
           trigger,
-        },
-        policy,
-        ledger,
-      );
-      if (!decision.allow) {
-        let approvalRequestId: string | undefined;
-        if (decision.canRequestApproval || decision.requiresApproval) {
-          const req = ledger.createApprovalRequest({
-            track,
-            category: modality === "audio_full" ? "world_listen_full" : "world_listen_clip",
-            world: "bilibili",
-            itemId: bvid,
-            modality,
-            estimatedUsd: estUsd,
-            reason: decision.reason,
-            title:
-              modality === "audio_full"
-                ? `完整听歌：${bvid}`
-                : `听歌切片(${clipSeconds}s)：${bvid}`,
-          });
-          approvalRequestId = req.id;
-        }
-        const fallback = await this.inspectVideo({ bvid, trigger });
-        return {
-          success: fallback.success,
-          authenticated: fallback.authenticated,
-          modality: "metadata_only",
-          bvid,
-          url: fallback.url || `https://www.bilibili.com/video/${bvid}`,
-          metadata: fallback.metadata,
-          budgetDecision: decision,
-          ...(approvalRequestId ? { approvalRequestId } : {}),
-          honestyHint: `因预算/授权策略（${decision.reason}）降级为仅文本详情，未实际听过音频，严禁声称听过旋律或声线！`,
-          message: `Listen blocked by budget policy (${decision.reason}); degraded to L1 inspect.`,
-        };
+        });
       }
-    }
-
-    const res = await this.videoListener({
-      bvid,
-      modality,
-      clipSeconds,
-      startSeconds: options.startSeconds,
-      userDataDir: this.userDataDir,
-      provider: policy.audioProvider,
-      model: policy.audioModel,
-      projectConfigPath: this.budgetRuntime?.projectConfigPath,
-      senseCaller: this.budgetRuntime?.senseCaller,
+      return res;
     });
-
-    if (res.success && ledger) {
-      ledger.consumeActiveApproval("bilibili", bvid, modality);
-      ledger.putCachedMediaSense({
-        world: "bilibili",
-        itemId: bvid,
-        modality,
-        provider: res.provider,
-        model: res.model,
-        costUsd: res.costUsd,
-        payload: res as unknown as Record<string, unknown>,
-      });
-      ledger.recordSpend({
-        track,
-        category:
-          track === "essential"
-            ? "user_media_listen"
-            : modality === "audio_full"
-              ? "world_listen_full"
-              : "world_listen_clip",
-        world: "bilibili",
-        itemId: bvid,
-        modality,
-        provider: res.provider,
-        model: res.model,
-        promptTokens: res.promptTokens,
-        responseTokens: res.responseTokens,
-        audioSeconds: res.audioSeconds ?? clipSeconds,
-        costUsd: res.costUsd ?? estUsd,
-        summary: `听B站音频(${res.audioSeconds ?? clipSeconds}s)：${res.metadata?.title || bvid}`,
-        trigger,
-      });
-    }
-    return res;
   }
 }

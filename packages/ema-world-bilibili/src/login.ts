@@ -119,11 +119,18 @@ export class BilibiliLoginManager {
   async checkExistingSession(): Promise<BilibiliAuthResult | null> {
     // 1. Check storageState file if present
     if (this.options.storageStatePath && fs.existsSync(this.options.storageStatePath)) {
-      const state = JSON.parse(fs.readFileSync(this.options.storageStatePath, "utf8"));
-      if (Array.isArray(state.cookies)) {
+      let state: any = null;
+      try {
+        state = JSON.parse(fs.readFileSync(this.options.storageStatePath, "utf8"));
+      } catch {
+        state = null;
+      }
+      if (state && Array.isArray(state.cookies)) {
         const cookieMap: Record<string, string> = {};
         for (const c of state.cookies) {
-          cookieMap[c.name] = c.value;
+          if (c && typeof c.name === "string" && typeof c.value === "string") {
+            cookieMap[c.name] = c.value;
+          }
         }
         if (cookieMap["SESSDATA"] && cookieMap["DedeUserID"]) {
           const check = await BilibiliLoginManager.verifySession(cookieMap);
@@ -149,8 +156,13 @@ export class BilibiliLoginManager {
 
     // 2. Check cookieSavePath if present
     if (this.options.cookieSavePath && fs.existsSync(this.options.cookieSavePath)) {
-      const saved = JSON.parse(fs.readFileSync(this.options.cookieSavePath, "utf8"));
-      if (saved.cookies?.SESSDATA && (saved.cookies?.DedeUserID || saved.uid)) {
+      let saved: any = null;
+      try {
+        saved = JSON.parse(fs.readFileSync(this.options.cookieSavePath, "utf8"));
+      } catch {
+        saved = null;
+      }
+      if (saved?.cookies?.SESSDATA && (saved?.cookies?.DedeUserID || saved?.uid)) {
         const check = await BilibiliLoginManager.verifySession(saved.cookies);
         if (check.valid) {
           return {
@@ -184,36 +196,27 @@ export class BilibiliLoginManager {
 
     let context: BrowserContext;
     let browser: Browser | undefined = this.options.browser;
+    let ownsContext = false;
+    let ownsBrowser = false;
 
-    if (this.options.context) {
-      context = this.options.context;
-    } else if (this.options.userDataDir) {
-      const chromium = await loadChromiumLauncher();
-      const profileDir = path.resolve(this.options.userDataDir);
-      if (!fs.existsSync(profileDir)) {
-        fs.mkdirSync(profileDir, { recursive: true });
-      }
-      const executablePath = resolveSystemChromeExecutablePath();
-      context = await chromium.launchPersistentContext(profileDir, {
-        headless: this.options.headless ?? true,
-        ...(executablePath ? { executablePath } : {}),
-        viewport: { width: 1280, height: 800 },
-        locale: "zh-CN",
-        userAgent:
-          this.options.userAgent ??
-          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        args: [
-          "--no-sandbox",
-          "--disable-setuid-sandbox",
-          "--disable-dev-shm-usage",
-          "--disable-gpu",
-        ],
-      });
-    } else {
-      if (!browser) {
+    try {
+      if (this.options.context) {
+        context = this.options.context;
+      } else if (this.options.userDataDir) {
         const chromium = await loadChromiumLauncher();
-        browser = await chromium.launch({
+        const profileDir = path.resolve(this.options.userDataDir);
+        if (!fs.existsSync(profileDir)) {
+          fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+        }
+        const executablePath = resolveSystemChromeExecutablePath();
+        context = await chromium.launchPersistentContext(profileDir, {
           headless: this.options.headless ?? true,
+          ...(executablePath ? { executablePath } : {}),
+          viewport: { width: 1280, height: 800 },
+          locale: "zh-CN",
+          userAgent:
+            this.options.userAgent ??
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
           args: [
             "--no-sandbox",
             "--disable-setuid-sandbox",
@@ -221,85 +224,113 @@ export class BilibiliLoginManager {
             "--disable-gpu",
           ],
         });
+        ownsContext = true;
+      } else {
+        if (!browser) {
+          const chromium = await loadChromiumLauncher();
+          browser = await chromium.launch({
+            headless: this.options.headless ?? true,
+            args: [
+              "--no-sandbox",
+              "--disable-setuid-sandbox",
+              "--disable-dev-shm-usage",
+              "--disable-gpu",
+            ],
+          });
+          ownsBrowser = true;
+        }
+        context = await browser.newContext({
+          viewport: { width: 1280, height: 800 },
+          userAgent:
+            this.options.userAgent ??
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        });
+        ownsContext = true;
       }
-      context = await browser.newContext({
-        viewport: { width: 1280, height: 800 },
-        userAgent:
-          this.options.userAgent ??
-          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-      });
+    } catch (err) {
+      if (ownsBrowser && browser) await browser.close().catch(() => {});
+      throw err;
     }
 
     let keyFromPageResponse = false;
-    const page = context.pages().length > 0 ? context.pages()[0] : await context.newPage();
-
-    // Listen for Bilibili passport QR code generation API response
-    page.on("response", async (res: any) => {
-      const url = res.url();
-      if (url.includes("qrcode/generate")) {
-        try {
-          const json = await res.json();
-          if (json?.data) {
-            capturedKey = json.data.qrcode_key || capturedKey;
-            capturedUrl = json.data.url || capturedUrl;
-            if (capturedKey) keyFromPageResponse = true;
-          }
-        } catch {}
-      }
-    });
-
+    let page: any = null;
+    let qrData: { dataUrl: string } | null = null;
     try {
-      await page.goto("https://passport.bilibili.com/login", {
-        waitUntil: "networkidle",
-        timeout: 30000,
-      });
-    } catch {
-      // In case networkidle times out on background analytics, fallback to domcontentloaded
-      await page.goto("https://passport.bilibili.com/login", {
-        waitUntil: "domcontentloaded",
-        timeout: 15000,
-      });
-      await page.waitForTimeout(2000);
-    }
+      page = context.pages().length > 0 ? context.pages()[0] : await context.newPage();
 
-    // Wait briefly for the QR code image/canvas to render on passport.bilibili.com/login
-    await page
-      .waitForSelector('img[alt="Scan me!"], .qrcode-login img, [class*="qrcode"] img, canvas', {
-        timeout: 8000,
-      })
-      .catch(() => {});
-
-    // Extract QR code image (data URL or canvas) from the browser page FIRST so Studio always
-    // shows the exact QR code hosted by the page (never mismatched with a separately fetched key).
-    let qrData = await page.evaluate(() => {
-      const img = document.querySelector(
-        'img[alt="Scan me!"], .qrcode-login img, [class*="qrcode"] img, [class*="login-scan"] img',
-      ) as HTMLImageElement | null;
-      if (img && img.src && img.src.startsWith("data:image")) {
-        return { dataUrl: img.src };
-      }
-      const canvas = document.querySelector(
-        '[class*="qrcode"] canvas, [class*="login-scan"] canvas, canvas',
-      ) as HTMLCanvasElement | null;
-      if (canvas) {
-        return { dataUrl: canvas.toDataURL("image/png") };
-      }
-      return null;
-    });
-
-    // Fallback: screenshot the QR container element directly if dataUrl wasn't inline
-    if (!qrData?.dataUrl) {
-      try {
-        const qrLocator = page
-          .locator('[class*="qrcode-img"], .qrcode-login, [class*="login-scan-box"], canvas')
-          .first();
-        if (await qrLocator.isVisible({ timeout: 2000 }).catch(() => false)) {
-          const buf = await qrLocator.screenshot({ type: "png" });
-          qrData = { dataUrl: `data:image/png;base64,${buf.toString("base64")}` };
+      // Listen for Bilibili passport QR code generation API response
+      page.on("response", async (res: any) => {
+        const url = res.url();
+        if (url.includes("qrcode/generate")) {
+          try {
+            const json = await res.json();
+            if (json?.data) {
+              capturedKey = json.data.qrcode_key || capturedKey;
+              capturedUrl = json.data.url || capturedUrl;
+              if (capturedKey) keyFromPageResponse = true;
+            }
+          } catch {}
         }
+      });
+
+      try {
+        await page.goto("https://passport.bilibili.com/login", {
+          waitUntil: "networkidle",
+          timeout: 30000,
+        });
       } catch {
-        // Ignore fallback screenshot error
+        // In case networkidle times out on background analytics, fallback to domcontentloaded
+        await page.goto("https://passport.bilibili.com/login", {
+          waitUntil: "domcontentloaded",
+          timeout: 15000,
+        });
+        await page.waitForTimeout(2000);
       }
+
+      // Wait briefly for the QR code image/canvas to render on passport.bilibili.com/login
+      await page
+        .waitForSelector('img[alt="Scan me!"], .qrcode-login img, [class*="qrcode"] img, canvas', {
+          timeout: 8000,
+        })
+        .catch(() => {});
+
+      // Extract QR code image (data URL or canvas) from the browser page FIRST so Studio always
+      // shows the exact QR code hosted by the page (never mismatched with a separately fetched key).
+      qrData = await page.evaluate(() => {
+        const img = document.querySelector(
+          'img[alt="Scan me!"], .qrcode-login img, [class*="qrcode"] img, [class*="login-scan"] img',
+        ) as HTMLImageElement | null;
+        if (img && img.src && img.src.startsWith("data:image")) {
+          return { dataUrl: img.src };
+        }
+        const canvas = document.querySelector(
+          '[class*="qrcode"] canvas, [class*="login-scan"] canvas, canvas',
+        ) as HTMLCanvasElement | null;
+        if (canvas) {
+          return { dataUrl: canvas.toDataURL("image/png") };
+        }
+        return null;
+      });
+
+      // Fallback: screenshot the QR container element directly if dataUrl wasn't inline
+      if (!qrData?.dataUrl) {
+        try {
+          const qrLocator = page
+            .locator('[class*="qrcode-img"], .qrcode-login, [class*="login-scan-box"], canvas')
+            .first();
+          if (await qrLocator.isVisible({ timeout: 2000 }).catch(() => false)) {
+            const buf = await qrLocator.screenshot({ type: "png" });
+            qrData = { dataUrl: `data:image/png;base64,${buf.toString("base64")}` };
+          }
+        } catch {
+          // Ignore fallback screenshot error
+        }
+      }
+    } catch (err) {
+      if (page) await page.close().catch(() => {});
+      if (ownsContext) await context.close().catch(() => {});
+      if (ownsBrowser && browser) await browser.close().catch(() => {});
+      throw err;
     }
 
     // Only fall back to standalone passport qrcode/generate API when neither response interception
@@ -590,6 +621,11 @@ export class BilibiliLoginManager {
                 ),
                 { mode: 0o600 },
               );
+              if (process.platform !== "win32") {
+                try {
+                  fs.chmodSync(this.options.cookieSavePath, 0o600);
+                } catch {}
+              }
               result.savedPath = this.options.cookieSavePath;
             }
 
@@ -597,22 +633,29 @@ export class BilibiliLoginManager {
             if (this.options.storageStatePath) {
               const stateDir = path.dirname(this.options.storageStatePath);
               if (!fs.existsSync(stateDir)) {
-                fs.mkdirSync(stateDir, { recursive: true });
+                fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
               }
               try {
-                const cookiesToAdd = [];
-                for (const [name, value] of Object.entries(cookieMap)) {
-                  cookiesToAdd.push({
+                const cookiesToAdd = Object.entries(cookieMap)
+                  .filter(([name, value]) => Boolean(name && value))
+                  .map(([name, value]) => ({
                     name,
                     value,
                     domain: ".bilibili.com",
                     path: "/",
-                  });
-                }
+                    secure: true,
+                    httpOnly: name === "SESSDATA",
+                    sameSite: "Lax" as const,
+                  }));
                 if (cookiesToAdd.length > 0 && typeof context.addCookies === "function") {
                   await context.addCookies(cookiesToAdd).catch(() => {});
                 }
                 await context.storageState({ path: this.options.storageStatePath });
+                if (process.platform !== "win32") {
+                  try {
+                    fs.chmodSync(this.options.storageStatePath, 0o600);
+                  } catch {}
+                }
               } catch {}
             }
 

@@ -211,6 +211,7 @@ export async function callMmspMultimodalSense(
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
+    const MAX_MMSP_SSE_BUFFER_BYTES = 4 * 1024 * 1024;
     let buffer = "";
     let dataLines: string[] = [];
     let text = "";
@@ -238,26 +239,33 @@ export async function callMmspMultimodalSense(
       }
     };
 
-    for (;;) {
-      const { done, value } = await reader.read();
-      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = done ? "" : (lines.pop() ?? "");
-      for (const rawLine of lines) {
-        const line = rawLine.replace(/\r$/, "");
-        if (line === "") {
-          if (dataLines.length > 0) {
-            processBlock(dataLines.join("\n"));
-            dataLines = [];
-          }
-        } else if (line.startsWith("data:")) {
-          dataLines.push(line.slice(5).replace(/^ /, ""));
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+        if (buffer.length > MAX_MMSP_SSE_BUFFER_BYTES) {
+          throw new Error("MMSP SSE stream buffer exceeded safety limit");
         }
+        const lines = buffer.split("\n");
+        buffer = done ? "" : (lines.pop() ?? "");
+        for (const rawLine of lines) {
+          const line = rawLine.replace(/\r$/, "");
+          if (line === "") {
+            if (dataLines.length > 0) {
+              processBlock(dataLines.join("\n"));
+              dataLines = [];
+            }
+          } else if (line.startsWith("data:")) {
+            dataLines.push(line.slice(5).replace(/^ /, ""));
+          }
+        }
+        if (done) break;
       }
-      if (done) break;
-    }
-    if (dataLines.length > 0) {
-      processBlock(dataLines.join("\n"));
+      if (dataLines.length > 0) {
+        processBlock(dataLines.join("\n"));
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
     }
 
     const costUsd = computeActualTokenCostUsd({
@@ -306,63 +314,70 @@ async function openAuthenticatedBilibiliPage(options: {
     args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
   });
 
-  let cookies = await context.cookies("https://www.bilibili.com").catch(() => []);
-  let authenticated = cookies.some((c: any) => c.name === "SESSDATA" && Boolean(c.value));
-  if (!authenticated && options.userDataDir) {
-    const siblingCookieFile = path.join(path.dirname(profileDir), "bilibili-cookies.json");
-    if (fs.existsSync(siblingCookieFile)) {
-      try {
-        const saved = JSON.parse(fs.readFileSync(siblingCookieFile, "utf8")) as {
-          cookies?: Record<string, string>;
-        };
-        if (saved?.cookies?.SESSDATA) {
-          const toInject = Object.entries(saved.cookies)
-            .filter(([name, value]) => Boolean(name && value))
-            .map(([name, value]) => ({
-              name,
-              value,
-              domain: ".bilibili.com",
-              path: "/",
-              secure: true,
-              httpOnly: name === "SESSDATA",
-              sameSite: "Lax" as const,
-            }));
-          if (toInject.length > 0) {
-            await context.addCookies(toInject);
-            cookies = await context.cookies("https://www.bilibili.com").catch(() => []);
-            authenticated = cookies.some((c: any) => c.name === "SESSDATA" && Boolean(c.value));
+  let page: any = null;
+  try {
+    let cookies = await context.cookies("https://www.bilibili.com").catch(() => []);
+    let authenticated = cookies.some((c: any) => c.name === "SESSDATA" && Boolean(c.value));
+    if (!authenticated && options.userDataDir) {
+      const siblingCookieFile = path.join(path.dirname(profileDir), "bilibili-cookies.json");
+      if (fs.existsSync(siblingCookieFile)) {
+        try {
+          const saved = JSON.parse(fs.readFileSync(siblingCookieFile, "utf8")) as {
+            cookies?: Record<string, string>;
+          };
+          if (saved?.cookies?.SESSDATA) {
+            const toInject = Object.entries(saved.cookies)
+              .filter(([name, value]) => Boolean(name && value))
+              .map(([name, value]) => ({
+                name,
+                value,
+                domain: ".bilibili.com",
+                path: "/",
+                secure: true,
+                httpOnly: name === "SESSDATA",
+                sameSite: "Lax" as const,
+              }));
+            if (toInject.length > 0) {
+              await context.addCookies(toInject);
+              cookies = await context.cookies("https://www.bilibili.com").catch(() => []);
+              authenticated = cookies.some((c: any) => c.name === "SESSDATA" && Boolean(c.value));
+            }
           }
+        } catch {
+          // Ignore optional cookie hydration errors
         }
-      } catch {
-        // Ignore optional cookie hydration errors
       }
     }
+
+    const existingPages = context.pages();
+    page = existingPages.length > 0 ? existingPages[0] : await context.newPage();
+    const url = `https://www.bilibili.com/video/${options.bvid}`;
+    await page.goto(url, {
+      waitUntil: "domcontentloaded",
+      timeout: Math.max(10_000, options.timeoutMs ?? 30_000),
+    });
+    await page.waitForTimeout(1500);
+
+    if (!authenticated) {
+      const nav = await checkInPageBilibiliNav(page);
+      if (nav.authenticated) authenticated = true;
+    }
+
+    return {
+      context,
+      page,
+      authenticated,
+      url,
+      close: async () => {
+        await page.close().catch(() => {});
+        await context.close().catch(() => {});
+      },
+    };
+  } catch (err) {
+    if (page) await page.close().catch(() => {});
+    await context.close().catch(() => {});
+    throw err;
   }
-
-  const existingPages = context.pages();
-  const page = existingPages.length > 0 ? existingPages[0] : await context.newPage();
-  const url = `https://www.bilibili.com/video/${options.bvid}`;
-  await page.goto(url, {
-    waitUntil: "domcontentloaded",
-    timeout: Math.max(10_000, options.timeoutMs ?? 30_000),
-  });
-  await page.waitForTimeout(1500);
-
-  if (!authenticated) {
-    const nav = await checkInPageBilibiliNav(page);
-    if (nav.authenticated) authenticated = true;
-  }
-
-  return {
-    context,
-    page,
-    authenticated,
-    url,
-    close: async () => {
-      await page.close().catch(() => {});
-      await context.close().catch(() => {});
-    },
-  };
 }
 
 async function extractVideoMetadataFromPage(
@@ -755,7 +770,37 @@ export async function listenBilibiliVideoAudioViaBrowser(options: {
       };
     }
 
-    // Fetch DASH audio inside authenticated Chrome context and slice to 16kHz mono WAV via Web Audio API
+    // Validate DASH audio URL host before fetching inside browser context
+    let validatedAudioUrl = "";
+    try {
+      const parsedAudio = new URL(audioUrl);
+      const host = parsedAudio.hostname.toLowerCase();
+      const allowedHost =
+        parsedAudio.protocol === "https:" &&
+        (host.endsWith(".bilivideo.com") ||
+          host.endsWith(".bilivideo.cn") ||
+          host.endsWith(".hdslb.com") ||
+          host.endsWith(".akamaized.net") ||
+          host.endsWith(".szbdyd.com") ||
+          host.endsWith(".bilibili.com"));
+      if (allowedHost) validatedAudioUrl = parsedAudio.toString();
+    } catch {
+      validatedAudioUrl = "";
+    }
+    if (!validatedAudioUrl) {
+      return {
+        success: false,
+        authenticated: session.authenticated,
+        modality: "metadata_only",
+        bvid,
+        url: session.url,
+        metadata,
+        honestyHint: "音频流域名未通过白名单校验，仅读取了页面元数据（未实际听过音频）。",
+        message: `Blocked untrusted DASH audio stream URL for ${bvid}.`,
+      };
+    }
+
+    // Fetch DASH audio inside authenticated Chrome context with a hard 25 MiB cap and slice via Web Audio API
     const decoded = await session.page.evaluate(
       async ({
         streamUrl,
@@ -768,6 +813,7 @@ export async function listenBilibiliVideoAudioViaBrowser(options: {
         explicitStart: number | null;
         isFull: boolean;
       }) => {
+        const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
         try {
           const resp = await fetch(streamUrl, {
             credentials: "omit",
@@ -776,7 +822,44 @@ export async function listenBilibiliVideoAudioViaBrowser(options: {
           if (!resp.ok) {
             return { ok: false, error: `Audio stream HTTP ${resp.status}` };
           }
-          const rawBuf = await resp.arrayBuffer();
+          const cl = Number.parseInt(resp.headers.get("content-length") || "", 10);
+          if (Number.isFinite(cl) && cl > MAX_AUDIO_BYTES) {
+            return { ok: false, error: `Audio stream too large (${cl} bytes > 25 MiB cap)` };
+          }
+          let rawBuf: ArrayBuffer;
+          if (resp.body) {
+            const reader = resp.body.getReader();
+            const chunks: Uint8Array[] = [];
+            let total = 0;
+            try {
+              for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (value) {
+                  total += value.byteLength;
+                  if (total > MAX_AUDIO_BYTES) {
+                    await reader.cancel().catch(() => {});
+                    return { ok: false, error: "Audio stream exceeded 25 MiB safety cap" };
+                  }
+                  chunks.push(value);
+                }
+              }
+            } finally {
+              await reader.cancel().catch(() => {});
+            }
+            const merged = new Uint8Array(total);
+            let offset = 0;
+            for (const c of chunks) {
+              merged.set(c, offset);
+              offset += c.byteLength;
+            }
+            rawBuf = merged.buffer;
+          } else {
+            rawBuf = await resp.arrayBuffer();
+            if (rawBuf.byteLength > MAX_AUDIO_BYTES) {
+              return { ok: false, error: "Audio stream exceeded 25 MiB safety cap" };
+            }
+          }
           if (rawBuf.byteLength === 0) {
             return { ok: false, error: "Empty audio stream buffer" };
           }

@@ -91,10 +91,12 @@ describe("@penguinharness/ema-world-qqbot", () => {
     const { privateKey } = deriveQQBotEd25519KeyPair(secret);
     const sigHex = crypto.sign(null, Buffer.from(`${ts}${rawBody}`, "utf8"), privateKey).toString("hex");
 
-    expect(verifyQQBotWebhookSignature(secret, ts, rawBody, sigHex)).toBe(true);
-    expect(verifyQQBotWebhookSignature(secret, ts, `${rawBody} `, sigHex)).toBe(false);
-    expect(verifyQQBotWebhookSignature(secret, ts, rawBody, "00".repeat(64))).toBe(false);
-    expect(verifyQQBotWebhookSignature(secret, ts, rawBody, undefined)).toBe(false);
+    expect(verifyQQBotWebhookSignature(secret, ts, rawBody, sigHex, { nowMs: 1_700_000_001_000 })).toBe(true);
+    expect(verifyQQBotWebhookSignature(secret, ts, `${rawBody} `, sigHex, { nowMs: 1_700_000_001_000 })).toBe(false);
+    expect(verifyQQBotWebhookSignature(secret, ts, rawBody, "00".repeat(64), { nowMs: 1_700_000_001_000 })).toBe(false);
+    expect(verifyQQBotWebhookSignature(secret, ts, rawBody, undefined, { nowMs: 1_700_000_001_000 })).toBe(false);
+    // Stale replay (> 300s skew) must be rejected
+    expect(verifyQQBotWebhookSignature(secret, ts, rawBody, sigHex, { nowMs: 1_700_001_000_000 })).toBe(false);
   });
 
   it("handles C2C & Group @ inbound events, passive msg_id/msg_seq windows, media upload, and proactive guard", async () => {

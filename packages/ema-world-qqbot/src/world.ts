@@ -527,6 +527,28 @@ export class QQBotWorld extends EmaWorld {
     }
 
     const rawBytes = typeof rawBody === "string" ? Buffer.from(rawBody, "utf8") : rawBody;
+    const sig = headers?.get("x-signature-ed25519") ?? headers?.get("X-Signature-Ed25519");
+    const ts = headers?.get("x-signature-timestamp") ?? headers?.get("X-Signature-Timestamp");
+    const hasSigHeaders = Boolean(sig || ts);
+    let signatureVerified = false;
+
+    // Verify Ed25519 signature + timestamp freshness BEFORE parsing arbitrary JSON payloads.
+    if (hasSigHeaders) {
+      if (!verifyQQBotWebhookSignature(secret, ts, rawBytes, sig, { nowMs: this.now() })) {
+        return new Response(JSON.stringify({ error: "Invalid Ed25519 webhook signature." }), {
+          status: 401,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      signatureVerified = true;
+    } else if (rawBytes.byteLength > 4096) {
+      // Unauthenticated op:13 validation challenges are tiny; reject oversized unsigned payloads immediately.
+      return new Response(JSON.stringify({ error: "Missing Ed25519 webhook signature." }), {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      });
+    }
+
     const bodyText =
       typeof rawBody === "string"
         ? rawBody
@@ -571,9 +593,7 @@ export class QQBotWorld extends EmaWorld {
       });
     }
 
-    const sig = headers?.get("x-signature-ed25519") ?? headers?.get("X-Signature-Ed25519");
-    const ts = headers?.get("x-signature-timestamp") ?? headers?.get("X-Signature-Timestamp");
-    if (!verifyQQBotWebhookSignature(secret, ts, rawBytes, sig)) {
+    if (!signatureVerified) {
       return new Response(JSON.stringify({ error: "Invalid Ed25519 webhook signature." }), {
         status: 401,
         headers: { "content-type": "application/json" },

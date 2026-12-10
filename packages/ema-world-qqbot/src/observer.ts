@@ -63,13 +63,63 @@ export function buildMarketFaceCdnUrl(emojiId: string): string | null {
   return `https://gxh.vip.qq.com/club/item/parcel/item/${clean.slice(0, 2)}/${clean}/200x200.png`;
 }
 
+const MAX_FACES_PER_PUSH = 32;
+
+function isPrivateOrLocalHostname(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!h || h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local")) {
+    return true;
+  }
+  // IPv4 literal checks (loopback, RFC1918, link-local, 0.0.0.0/8, CGNAT 100.64.0.0/10)
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    ) {
+      return true;
+    }
+    return false;
+  }
+  // IPv6 loopback / ULA / link-local / IPv4-mapped loopback or private
+  if (
+    h === "::1" ||
+    h === "::" ||
+    h.startsWith("fc") ||
+    h.startsWith("fd") ||
+    h.startsWith("fe80") ||
+    h.startsWith("::ffff:127.") ||
+    h.startsWith("::ffff:10.") ||
+    h.startsWith("::ffff:192.168.") ||
+    h.startsWith("::ffff:169.254.") ||
+    /^::ffff:172\.(1[6-9]|2\d|3[0-1])\./.test(h)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function normalizeUrl(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
-  if (trimmed.startsWith("//")) return `https:${trimmed}`;
-  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed;
-  return undefined;
+  const candidate = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== "https:") return undefined;
+  if (parsed.username || parsed.password) return undefined;
+  if (isPrivateOrLocalHostname(parsed.hostname)) return undefined;
+  return parsed.toString();
 }
 
 function unescapeCqParam(v: string): string {
@@ -99,6 +149,7 @@ function extractFromCqString(
   const out: ExtractedObserverFace[] = [];
   const cqRe = /\[CQ:(mface|image|face),([^\]]+)\]/g;
   for (const match of rawMessage.matchAll(cqRe)) {
+    if (out.length >= MAX_FACES_PER_PUSH) break;
     const cqType = match[1];
     const params = parseCqParams(match[2]);
     if (cqType === "mface") {
@@ -144,6 +195,7 @@ function extractFromOneBotSegments(
 ): ExtractedObserverFace[] {
   const out: ExtractedObserverFace[] = [];
   for (const seg of segments) {
+    if (out.length >= MAX_FACES_PER_PUSH) break;
     if (!seg || typeof seg !== "object") continue;
     const obj = seg as { type?: unknown; data?: Record<string, unknown> };
     const segType = typeof obj.type === "string" ? obj.type : "";
@@ -259,7 +311,7 @@ export function extractObserverFacesFromPushPayload(
   }
 
   // Format 2: Custom JSON push (single object or `{ faces: [...] }` batch)
-  const items = Array.isArray(obj.faces) ? obj.faces : [obj];
+  const items = (Array.isArray(obj.faces) ? obj.faces : [obj]).slice(0, MAX_FACES_PER_PUSH);
   const out: ExtractedObserverFace[] = [];
   for (const item of items) {
     if (!item || typeof item !== "object") continue;

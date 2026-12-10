@@ -186,8 +186,19 @@ export function verifyQQBotWebhookSignature(
   timestamp: string | undefined | null,
   rawBody: string | Uint8Array,
   signatureHex: string | undefined | null,
+  options?: { nowMs?: number; maxSkewSec?: number },
 ): boolean {
   if (!appSecret.trim() || !timestamp || !signatureHex) {
+    return false;
+  }
+  const trimmedTs = timestamp.trim();
+  if (!/^\d{1,20}$/.test(trimmedTs)) {
+    return false;
+  }
+  const tsSec = Number(trimmedTs);
+  const nowSec = Math.floor((options?.nowMs ?? Date.now()) / 1000);
+  const maxSkewSec = options?.maxSkewSec ?? 300;
+  if (!Number.isFinite(tsSec) || Math.abs(nowSec - tsSec) > maxSkewSec) {
     return false;
   }
   const trimmedSig = signatureHex.trim();
@@ -200,7 +211,7 @@ export function verifyQQBotWebhookSignature(
       typeof rawBody === "string"
         ? Buffer.from(rawBody, "utf8")
         : Buffer.from(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
-    const msg = Buffer.concat([Buffer.from(timestamp, "utf8"), bodyBuf]);
+    const msg = Buffer.concat([Buffer.from(trimmedTs, "utf8"), bodyBuf]);
     const sigBuf = Buffer.from(trimmedSig, "hex");
     return crypto.verify(null, msg, publicKey, sigBuf);
   } catch {

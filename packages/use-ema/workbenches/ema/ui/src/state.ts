@@ -71,7 +71,16 @@ export function showToast(msg: string): void {
 export function showError(msg: string): void {
   const el = document.getElementById("toast");
   if (!el) return;
-  el.textContent = msg || "请求失败";
+  if (!msg || !msg.trim()) {
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    el.classList.remove("show");
+    el.classList.remove("toast-error");
+    return;
+  }
+  el.textContent = msg;
   el.classList.add("toast-error");
   el.classList.add("show");
   if (toastTimer) clearTimeout(toastTimer);
