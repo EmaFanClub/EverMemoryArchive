@@ -393,6 +393,47 @@
             <div id="world-stage-controls" class="fh-controls world-controls-bar" aria-label="房间与场景快捷控制"></div>
           </div>
 
+          <!-- Dynamic World Expansion + Penguin t2i Auto Texture Generation -->
+          <details id="kernel-builder-wrap" class="kernel-card kernel-cycle-wrap">
+            <summary class="kernel-cycle-summary">
+              <span class="kernel-cycle-summary-title">扩建轻世界 · 自动调用 Penguin 生图插件生成 UI 贴图</span>
+              <span id="kernel-builder-budget-pill" class="kernel-status-pill">生图预算待加载</span>
+            </summary>
+            <div class="kernel-builder-body" style="padding: 12px 4px 4px; display: grid; gap: 14px;">
+              <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between;">
+                <span class="meta-label">创建新地点、新物品或新交互动作时，将自动调用 Penguin 生图插件（t2i）生成对应像素手绘 UI 贴图并记入「生图」预算。</span>
+                <span id="kernel-builder-status" class="meta-label"></span>
+              </div>
+              <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px;">
+                <div class="kernel-card" style="padding: 12px; display:grid; gap:8px;">
+                  <div style="font-weight:600; font-size:13px;">+ 新建地点（自动生成场景背景图）</div>
+                  <input id="input-new-place-name" class="field-input field-input-sm" type="text" placeholder="地点名称，例如：海边咖啡馆">
+                  <input id="input-new-place-desc" class="field-input field-input-sm" type="text" placeholder="场景描述（用于生图与内核），例如：木质露台与海风窗景">
+                  <button id="btn-create-world-place" class="btn btn-primary btn-sm" type="button">创建地点并生图</button>
+                </div>
+                <div class="kernel-card" style="padding: 12px; display:grid; gap:8px;">
+                  <div style="font-weight:600; font-size:13px;">+ 新建物品（自动生成透明物品贴图）</div>
+                  <select id="select-new-object-place" class="field-select-sm"></select>
+                  <input id="input-new-object-name" class="field-input field-input-sm" type="text" placeholder="物品名称，例如：复古留声机">
+                  <input id="input-new-object-desc" class="field-input field-input-sm" type="text" placeholder="外观/状态描述，例如：黄铜喇叭木盒，放着轻柔黑胶">
+                  <button id="btn-create-world-object" class="btn btn-primary btn-sm" type="button">创建物品并生图</button>
+                </div>
+                <div class="kernel-card" style="padding: 12px; display:grid; gap:8px;">
+                  <div style="font-weight:600; font-size:13px;">+ 新建动作（自动生成 Atori 状态贴图）</div>
+                  <input id="input-new-action-title" class="field-input field-input-sm" type="text" placeholder="动作名称，例如：画水彩画">
+                  <select id="select-new-action-posture" class="field-select-sm">
+                    <option value="idle">基础姿态：站立陪伴 (idle)</option>
+                    <option value="resting">基础姿态：静坐歇息 (resting)</option>
+                    <option value="reading">基础姿态：专注阅读/创作 (reading)</option>
+                    <option value="organizing">基础姿态：整理/互动 (organizing)</option>
+                    <option value="walking">基础姿态：散步观察 (walking)</option>
+                  </select>
+                  <button id="btn-create-world-action" class="btn btn-primary btn-sm" type="button">创建动作并生图</button>
+                </div>
+              </div>
+            </div>
+          </details>
+
           <details id="kernel-cycle-wrap" class="kernel-card kernel-cycle-wrap" style="display: none;" open>
             <summary class="kernel-cycle-summary">
               <span class="kernel-cycle-summary-title">自主行动 / 主动分享回执</span>
@@ -685,6 +726,35 @@
                 </div>
                 <div id="budget-leis-segments" class="budget-seg-track"></div>
               </div>
+
+              <!-- Row 3: Image Generation (生图) -->
+              <div class="budget-track-row" id="budget-img-bar-wrap">
+                <div class="budget-track-head">
+                  <span class="budget-bar-left">
+                    <span class="budget-bar-name">生图</span>
+                    <span id="budget-img-count" class="meta-label" style="font-size:11px;">0/20 张</span>
+                    <span id="budget-img-badge" class="budget-inline-status" style="display: none;">超额</span>
+                  </span>
+                  <span class="budget-bar-right">
+                    <span id="budget-img-spent" class="budget-bar-val">¥0.00</span>
+                    <span class="budget-bar-slash">/</span>
+                    <label class="budget-inline-cap" title="点击修改生图每日上限（自动保存）">
+                      <span class="budget-inline-yen">¥</span>
+                      <input
+                        type="number"
+                        id="input-img-daily-rmb"
+                        class="budget-inline-input"
+                        step="0.5"
+                        min="0"
+                        value="3.63"
+                        aria-label="生图每日上限（元）"
+                      >
+                    </label>
+                    <span id="budget-img-pct" class="budget-bar-pct">0%</span>
+                  </span>
+                </div>
+                <div id="budget-img-segments" class="budget-seg-track"></div>
+              </div>
             </div>
 
             <div id="budget-today-breakdown" class="budget-breakdown-wrap"></div>
@@ -743,6 +813,26 @@
                       <option value="penguin-go::gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
                     </select>
                   </div>
+                  <div class="field-group">
+                    <label class="field-label" for="input-img-monthly">生图月上限 (USD)</label>
+                    <input type="number" id="input-img-monthly" class="field-input field-input-sm" step="0.5" min="0" value="5.00">
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="input-img-max-day">每日生图上限 (张)</label>
+                    <input type="number" id="input-img-max-day" class="field-input field-input-sm" step="1" min="0" max="500" value="20">
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="select-img-model">生图模型 (Penguin t2i)</label>
+                    <select id="select-img-model" class="field-select-sm budget-select">
+                      <option value="penguin-go::gemini-nano-banana-2.1">gemini-nano-banana-2.1</option>
+                    </select>
+                  </div>
+                  <div class="field-group" style="justify-content: flex-end;">
+                    <label class="field-label" style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                      <input type="checkbox" id="input-img-enabled" checked>
+                      <span>新增地点/物品/动作自动生图</span>
+                    </label>
+                  </div>
                 </div>
               </div>
             </details>
@@ -756,6 +846,7 @@
                 <button class="budget-filter-btn active" data-ledger-filter="all" type="button">全部</button>
                 <button class="budget-filter-btn" data-ledger-filter="essential" type="button">基础</button>
                 <button class="budget-filter-btn" data-ledger-filter="leisure" type="button">零用钱</button>
+                <button class="budget-filter-btn" data-ledger-filter="image_gen" type="button">生图</button>
               </div>
             </div>
             <div class="budget-ledger-card">

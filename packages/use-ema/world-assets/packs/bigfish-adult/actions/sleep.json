@@ -1,68 +1,27 @@
 {
   "id": "sleep",
-  "name": "sleep",
+  "name": "安心睡觉",
   "tags": [
-    "sleep"
+    "sleep",
+    "sleeping",
+    "nap"
   ],
-  "asset": "sheetSleep",
+  "asset": "atoriSleep",
   "cell": [
-    359,
+    320,
     360
   ],
   "frames": [
     {
+      "asset": "atoriSleep",
       "rect": [
         0,
         0,
-        359,
+        320,
         360
       ],
-      "durationMs": 2600
-    },
-    {
-      "rect": [
-        359,
-        0,
-        359,
-        360
-      ],
-      "durationMs": 2600
-    },
-    {
-      "rect": [
-        718,
-        0,
-        359,
-        360
-      ],
-      "durationMs": 2600
-    },
-    {
-      "rect": [
-        0,
-        360,
-        359,
-        360
-      ],
-      "durationMs": 2600
-    },
-    {
-      "rect": [
-        359,
-        360,
-        359,
-        360
-      ],
-      "durationMs": 2600
-    },
-    {
-      "rect": [
-        718,
-        360,
-        359,
-        360
-      ],
-      "durationMs": 2600
+      "durationMs": 4000
     }
-  ]
+  ],
+  "loop": true
 }

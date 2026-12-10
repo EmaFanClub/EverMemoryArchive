@@ -1,64 +1,59 @@
 {
   "id": "swing",
-  "name": "swing",
+  "name": "荡秋千",
   "tags": [
     "swing"
   ],
-  "asset": "sheetSwing",
+  "asset": "atoriSwing",
   "cell": [
-    435,
-    539
+    320,
+    360
   ],
   "frames": [
     {
+      "asset": "atoriSwing",
       "rect": [
         0,
         0,
-        435,
-        539
+        320,
+        360
       ],
       "durationMs": 1200,
       "phase": "center"
     },
     {
+      "asset": "atoriSwing",
       "rect": [
-        435,
         0,
-        435,
-        539
+        0,
+        320,
+        360
       ],
       "durationMs": 1000,
       "phase": "front"
     },
     {
+      "asset": "atoriSwing",
       "rect": [
         0,
         0,
-        435,
-        539
+        320,
+        360
       ],
       "durationMs": 1000,
       "phase": "center"
     },
     {
+      "asset": "atoriSwing",
       "rect": [
-        870,
         0,
-        435,
-        539
+        0,
+        320,
+        360
       ],
       "durationMs": 1000,
       "phase": "back"
-    },
-    {
-      "rect": [
-        0,
-        0,
-        435,
-        539
-      ],
-      "durationMs": 1000,
-      "phase": "center"
     }
-  ]
+  ],
+  "loop": true
 }

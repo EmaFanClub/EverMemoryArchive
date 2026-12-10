@@ -1,28 +1,24 @@
 {
   "id": "hug",
-  "name": "抱鲸鱼",
+  "name": "抱鲸鱼玩偶",
   "tags": [
     "hug"
   ],
-  "asset": "sheet",
+  "asset": "atoriPlay",
+  "cell": [
+    320,
+    360
+  ],
   "frames": [
     {
+      "asset": "atoriPlay",
       "rect": [
-        2051,
-        450,
-        293,
-        225
+        0,
+        0,
+        320,
+        360
       ],
-      "durationMs": 1200
-    },
-    {
-      "rect": [
-        2051,
-        900,
-        293,
-        225
-      ],
-      "durationMs": 1200
+      "durationMs": 4000
     }
   ],
   "loop": true

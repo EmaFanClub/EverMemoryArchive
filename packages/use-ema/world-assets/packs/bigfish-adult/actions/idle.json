@@ -1,42 +1,27 @@
 {
   "id": "idle",
-  "name": "idle",
+  "name": "陪伴站立",
   "tags": [
-    "idle"
+    "idle",
+    "tidy_room",
+    "organizing"
   ],
-  "asset": "sheetIdle",
+  "asset": "atoriIdle",
   "cell": [
-    339,
+    320,
     360
   ],
-  "randomStart": true,
   "frames": [
     {
+      "asset": "atoriIdle",
       "rect": [
         0,
         0,
-        339,
-        360
-      ],
-      "durationMs": 4000
-    },
-    {
-      "rect": [
-        339,
-        0,
-        339,
-        360
-      ],
-      "durationMs": 4000
-    },
-    {
-      "rect": [
-        678,
-        0,
-        339,
+        320,
         360
       ],
       "durationMs": 4000
     }
-  ]
+  ],
+  "loop": true
 }

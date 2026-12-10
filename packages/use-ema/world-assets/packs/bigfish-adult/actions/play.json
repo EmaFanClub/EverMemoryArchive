@@ -1,52 +1,28 @@
 {
   "id": "play",
-  "name": "play",
+  "name": "开心玩耍",
   "tags": [
     "play",
+    "playing",
     "success",
     "happy"
   ],
-  "asset": "sheetPlay",
+  "asset": "atoriPlay",
   "cell": [
-    332,
+    320,
     360
   ],
   "frames": [
     {
-      "rect": [
-        664,
-        0,
-        332,
-        360
-      ],
-      "durationMs": 1500
-    },
-    {
+      "asset": "atoriPlay",
       "rect": [
         0,
         0,
-        332,
+        320,
         360
       ],
-      "durationMs": 1500
-    },
-    {
-      "rect": [
-        332,
-        0,
-        332,
-        360
-      ],
-      "durationMs": 1500
-    },
-    {
-      "rect": [
-        664,
-        360,
-        332,
-        360
-      ],
-      "durationMs": 1500
+      "durationMs": 4000
     }
-  ]
+  ],
+  "loop": true
 }

@@ -1,30 +1,27 @@
 {
   "id": "stretch",
-  "name": "伸懒腰",
+  "name": "照料绿植/伸懒腰",
   "tags": [
     "stretch",
     "greeting",
-    "wave"
+    "wave",
+    "plant"
   ],
-  "asset": "sheet",
+  "asset": "atoriStretch",
+  "cell": [
+    320,
+    360
+  ],
   "frames": [
     {
+      "asset": "atoriStretch",
       "rect": [
-        1172,
-        225,
-        293,
-        225
+        0,
+        0,
+        320,
+        360
       ],
-      "durationMs": 520
-    },
-    {
-      "rect": [
-        1465,
-        225,
-        293,
-        225
-      ],
-      "durationMs": 520
+      "durationMs": 4000
     }
   ],
   "loop": true

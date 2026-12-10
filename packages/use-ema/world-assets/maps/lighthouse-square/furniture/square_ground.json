@@ -1,9 +1,13 @@
 {
   "id": "square_ground",
-  "name": { "zh": "石板广场地面", "en": "Plaza ground" },
+  "name": { "zh": "灯塔广场实景", "en": "Lighthouse Square" },
   "type": "decor",
   "parts": [
-    { "id": "plaza", "z": -1500, "preset": "plaza_ground" }
+    {
+      "id": "backdrop",
+      "z": -1000,
+      "sprite": { "src": "lighthouse-square-bg.png", "rect": [0, 0, 1200, 675] }
+    }
   ],
   "locked": true
 }

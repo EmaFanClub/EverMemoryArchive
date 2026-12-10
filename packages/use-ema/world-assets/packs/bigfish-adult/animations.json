@@ -1,509 +1,690 @@
 [
   {
     "id": "fish:idle",
-    "name": "idle",
+    "name": "陪伴站立",
     "tags": [
-      "idle"
+      "idle",
+      "tidy_room",
+      "organizing"
     ],
-    "frames": [
-      {
-        "asset": "sheetIdle",
-        "rect": [
-          0,
-          0,
-          339,
-          360
-        ],
-        "durationMs": 4000
-      },
-      {
-        "asset": "sheetIdle",
-        "rect": [
-          339,
-          0,
-          339,
-          360
-        ],
-        "durationMs": 4000
-      },
-      {
-        "asset": "sheetIdle",
-        "rect": [
-          678,
-          0,
-          339,
-          360
-        ],
-        "durationMs": 4000
-      }
-    ],
-    "loop": true,
-    "version": "3.8.0",
+    "asset": "atoriIdle",
     "cell": [
-      339,
+      320,
       360
     ],
-    "randomStart": true
-  },
-  {
-    "id": "fish:read",
-    "name": "看书",
-    "tags": [
-      "read",
-      "reading"
-    ],
     "frames": [
       {
-        "asset": "sheetRead",
+        "asset": "atoriIdle",
         "rect": [
           0,
           0,
-          350,
+          320,
           360
         ],
         "durationMs": 4000
-      },
-      {
-        "asset": "sheetRead",
-        "rect": [
-          350,
-          0,
-          350,
-          360
-        ],
-        "durationMs": 4000
-      },
-      {
-        "asset": "sheetRead",
-        "rect": [
-          700,
-          0,
-          350,
-          360
-        ],
-        "durationMs": 4000
-      }
-    ],
-    "loop": true,
-    "version": "3.8.0",
-    "cell": [
-      350,
-      360
-    ],
-    "randomStart": true
-  },
-  {
-    "id": "fish:sit",
-    "name": "坐着",
-    "tags": [
-      "sit",
-      "sit_idle"
-    ],
-    "frames": [
-      {
-        "asset": "sheet",
-        "rect": [
-          0,
-          205,
-          192,
-          205
-        ],
-        "durationMs": 900
-      },
-      {
-        "asset": "sheet",
-        "rect": [
-          192,
-          205,
-          192,
-          205
-        ],
-        "durationMs": 900
-      },
-      {
-        "asset": "sheet",
-        "rect": [
-          384,
-          205,
-          192,
-          205
-        ],
-        "durationMs": 900
-      },
-      {
-        "asset": "sheet",
-        "rect": [
-          576,
-          205,
-          192,
-          205
-        ],
-        "durationMs": 900
-      }
-    ],
-    "loop": true
-  },
-  {
-    "id": "fish:work",
-    "name": "用电脑",
-    "tags": [
-      "work",
-      "working",
-      "typing"
-    ],
-    "frames": [
-      {
-        "asset": "sheet",
-        "rect": [
-          768,
-          820,
-          192,
-          205
-        ],
-        "durationMs": 760
-      },
-      {
-        "asset": "sheet",
-        "rect": [
-          768,
-          820,
-          192,
-          205
-        ],
-        "durationMs": 760
-      }
-    ],
-    "loop": true
-  },
-  {
-    "id": "fish:play",
-    "name": "玩",
-    "tags": [
-      "play",
-      "success",
-      "happy"
-    ],
-    "frames": [
-      {
-        "asset": "sheetPlay",
-        "rect": [
-          664,
-          0,
-          332,
-          360
-        ],
-        "durationMs": 1500
-      },
-      {
-        "asset": "sheetPlay",
-        "rect": [
-          0,
-          0,
-          332,
-          360
-        ],
-        "durationMs": 1500
-      },
-      {
-        "asset": "sheetPlay",
-        "rect": [
-          332,
-          0,
-          332,
-          360
-        ],
-        "durationMs": 1500
-      },
-      {
-        "asset": "sheetPlay",
-        "rect": [
-          664,
-          360,
-          332,
-          360
-        ],
-        "durationMs": 1500
-      }
-    ],
-    "loop": true,
-    "version": "3.8.0",
-    "cell": [
-      332,
-      360
-    ]
-  },
-  {
-    "id": "fish:stretch",
-    "name": "伸懒腰",
-    "tags": [
-      "stretch",
-      "greeting",
-      "wave"
-    ],
-    "frames": [
-      {
-        "asset": "sheet",
-        "rect": [
-          768,
-          205,
-          192,
-          205
-        ],
-        "durationMs": 520
-      },
-      {
-        "asset": "sheet",
-        "rect": [
-          960,
-          205,
-          192,
-          205
-        ],
-        "durationMs": 520
-      }
-    ],
-    "loop": true
-  },
-  {
-    "id": "fish:sleep",
-    "name": "睡觉",
-    "tags": [
-      "sleep"
-    ],
-    "frames": [
-      {
-        "asset": "sheetSleep",
-        "rect": [
-          0,
-          0,
-          359,
-          360
-        ],
-        "durationMs": 2600
-      },
-      {
-        "asset": "sheetSleep",
-        "rect": [
-          359,
-          0,
-          359,
-          360
-        ],
-        "durationMs": 2600
-      },
-      {
-        "asset": "sheetSleep",
-        "rect": [
-          718,
-          0,
-          359,
-          360
-        ],
-        "durationMs": 2600
-      },
-      {
-        "asset": "sheetSleep",
-        "rect": [
-          0,
-          360,
-          359,
-          360
-        ],
-        "durationMs": 2600
-      },
-      {
-        "asset": "sheetSleep",
-        "rect": [
-          359,
-          360,
-          359,
-          360
-        ],
-        "durationMs": 2600
-      },
-      {
-        "asset": "sheetSleep",
-        "rect": [
-          718,
-          360,
-          359,
-          360
-        ],
-        "durationMs": 2600
-      }
-    ],
-    "loop": true,
-    "version": "3.8.0",
-    "cell": [
-      359,
-      360
-    ]
-  },
-  {
-    "id": "fish:inbed",
-    "name": "躺床上",
-    "tags": [
-      "inbed",
-      "in_bed"
-    ],
-    "frames": [
-      {
-        "asset": "sheet",
-        "rect": [
-          576,
-          820,
-          192,
-          205
-        ],
-        "durationMs": 1100
-      },
-      {
-        "asset": "sheet",
-        "rect": [
-          1152,
-          820,
-          192,
-          205
-        ],
-        "durationMs": 1100
-      }
-    ],
-    "loop": true
-  },
-  {
-    "id": "fish:hug",
-    "name": "抱鲸鱼",
-    "tags": [
-      "hug"
-    ],
-    "frames": [
-      {
-        "asset": "sheet",
-        "rect": [
-          1344,
-          410,
-          192,
-          205
-        ],
-        "durationMs": 1200
-      },
-      {
-        "asset": "sheet",
-        "rect": [
-          1344,
-          820,
-          192,
-          205
-        ],
-        "durationMs": 1200
-      }
-    ],
-    "loop": true
-  },
-  {
-    "id": "fish:eat",
-    "name": "吃东西",
-    "tags": [
-      "eat"
-    ],
-    "frames": [
-      {
-        "asset": "sheet",
-        "rect": [
-          0,
-          820,
-          192,
-          205
-        ],
-        "durationMs": 900
-      },
-      {
-        "asset": "sheet",
-        "rect": [
-          0,
-          820,
-          192,
-          205
-        ],
-        "durationMs": 900
-      }
-    ],
-    "loop": true
-  },
-  {
-    "id": "fish:back",
-    "name": "背影",
-    "tags": [
-      "back"
-    ],
-    "frames": [
-      {
-        "asset": "sheet",
-        "rect": [
-          1152,
-          0,
-          192,
-          205
-        ],
-        "durationMs": 700
-      },
-      {
-        "asset": "sheet",
-        "rect": [
-          1344,
-          0,
-          192,
-          205
-        ],
-        "durationMs": 700
       }
     ],
     "loop": true
   },
   {
     "id": "fish:idle_tired",
+    "name": "略显疲惫",
     "tags": [
       "idle_tired"
     ],
-    "version": "3.8.0",
+    "asset": "atoriDoze",
     "cell": [
-      339,
+      320,
       360
     ],
     "frames": [
       {
-        "asset": "sheetIdle",
+        "asset": "atoriDoze",
         "rect": [
-          678,
-          360,
-          339,
+          0,
+          0,
+          320,
           360
         ],
-        "durationMs": 6000
+        "durationMs": 4000
       }
-    ]
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:walk",
+    "name": "散步中",
+    "tags": [
+      "walk",
+      "walking",
+      "stroll"
+    ],
+    "asset": "atoriWalk",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriWalk",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:back",
+    "name": "散步背影",
+    "tags": [
+      "back"
+    ],
+    "asset": "atoriWalk",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriWalk",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:sit",
+    "name": "坐着歇息",
+    "tags": [
+      "sit",
+      "sit_idle",
+      "rest",
+      "resting"
+    ],
+    "asset": "atoriSit",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriSit",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:lounge45",
+    "name": "沙发休憩",
+    "tags": [
+      "lounge",
+      "lounge45",
+      "sofa"
+    ],
+    "asset": "atoriLounge",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriLounge",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:lounge45_quiet",
+    "name": "沙发静憩",
+    "tags": [
+      "lounge45_quiet"
+    ],
+    "asset": "atoriLounge",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriLounge",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:read",
+    "name": "阅读书籍",
+    "tags": [
+      "read",
+      "reading",
+      "read_book"
+    ],
+    "asset": "atoriRead",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriRead",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
   },
   {
     "id": "fish:read_tired",
+    "name": "困倦阅读",
     "tags": [
       "read_tired"
     ],
-    "version": "3.8.0",
+    "asset": "atoriDoze",
     "cell": [
-      350,
+      320,
       360
     ],
     "frames": [
       {
-        "asset": "sheetRead",
+        "asset": "atoriDoze",
         "rect": [
-          700,
-          360,
-          350,
+          0,
+          0,
+          320,
           360
         ],
-        "durationMs": 6000
+        "durationMs": 4000
       }
-    ]
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:work",
+    "name": "书桌笔记",
+    "tags": [
+      "work",
+      "working",
+      "typing"
+    ],
+    "asset": "atoriWork",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriWork",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:work45",
+    "name": "整理随笔",
+    "tags": [
+      "work45",
+      "journal"
+    ],
+    "asset": "atoriWork",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriWork",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:sofa_work45",
+    "name": "沙发记录",
+    "tags": [
+      "sofa_work45"
+    ],
+    "asset": "atoriWork",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriWork",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:sleep",
+    "name": "安心睡觉",
+    "tags": [
+      "sleep",
+      "sleeping",
+      "nap"
+    ],
+    "asset": "atoriSleep",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriSleep",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:inbed",
+    "name": "床上休息",
+    "tags": [
+      "inbed",
+      "in_bed"
+    ],
+    "asset": "atoriSleep",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriSleep",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:doze45",
+    "name": "打盹小憩",
+    "tags": [
+      "doze",
+      "doze45"
+    ],
+    "asset": "atoriDoze",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriDoze",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:play",
+    "name": "开心玩耍",
+    "tags": [
+      "play",
+      "playing",
+      "success",
+      "happy"
+    ],
+    "asset": "atoriPlay",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriPlay",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:hug",
+    "name": "抱鲸鱼玩偶",
+    "tags": [
+      "hug"
+    ],
+    "asset": "atoriPlay",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriPlay",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:stretch",
+    "name": "照料绿植/伸懒腰",
+    "tags": [
+      "stretch",
+      "greeting",
+      "wave",
+      "plant"
+    ],
+    "asset": "atoriStretch",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriStretch",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:stargaze",
+    "name": "仰望星辰/风向标",
+    "tags": [
+      "stargaze",
+      "vane"
+    ],
+    "asset": "atoriStargaze",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriStargaze",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:cook",
+    "name": "准备热茶点心",
+    "tags": [
+      "cook"
+    ],
+    "asset": "atoriCook",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriCook",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:eat",
+    "name": "享用暖餐",
+    "tags": [
+      "eat",
+      "meal"
+    ],
+    "asset": "atoriEat",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriEat",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:eat_main",
+    "name": "正餐时间",
+    "tags": [
+      "eat_main"
+    ],
+    "asset": "atoriEat",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriEat",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:eat_snack",
+    "name": "小点心时间",
+    "tags": [
+      "eat_snack",
+      "snack"
+    ],
+    "asset": "atoriEat",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriEat",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:sit_tea",
+    "name": "品茶小憩",
+    "tags": [
+      "tea",
+      "sit_tea",
+      "brew_tea"
+    ],
+    "asset": "atoriTea",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriTea",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:swing",
+    "name": "荡秋千",
+    "tags": [
+      "swing"
+    ],
+    "asset": "atoriSwing",
+    "cell": [
+      320,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "atoriSwing",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 1200,
+        "phase": "center"
+      },
+      {
+        "asset": "atoriSwing",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 1000,
+        "phase": "front"
+      },
+      {
+        "asset": "atoriSwing",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 1000,
+        "phase": "center"
+      },
+      {
+        "asset": "atoriSwing",
+        "rect": [
+          0,
+          0,
+          320,
+          360
+        ],
+        "durationMs": 1000,
+        "phase": "back"
+      }
+    ],
+    "loop": true
   }
 ]

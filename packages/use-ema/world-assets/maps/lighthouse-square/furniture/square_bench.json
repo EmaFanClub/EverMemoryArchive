@@ -1,9 +1,44 @@
 {
   "id": "square_bench",
-  "name": { "zh": "广场长椅", "en": "Plaza Bench" },
+  "name": {
+    "zh": "广场长椅",
+    "en": "Plaza Bench"
+  },
   "type": "furniture",
   "parts": [
-    { "id": "body", "z": 115, "preset": "square_bench" }
+    {
+      "id": "body",
+      "z": 115,
+      "sprite": {
+        "src": "square-bench.png",
+        "rect": [
+          635,
+          425,
+          186,
+          180
+        ]
+      }
+    }
   ],
-  "click": { "type": "kernel_interact", "objectId": "obj:square-bench" }
+  "click": {
+    "type": "kernel_interact",
+    "objectId": "obj:square-bench"
+  },
+  "interactionAnchors": [
+    {
+      "id": "sit",
+      "part": "body",
+      "position": {
+        "x": 0.46,
+        "y": 0.56
+      },
+      "pivot": [
+        0,
+        26
+      ],
+      "renderLayer": "on_furniture",
+      "pose": "sit",
+      "animation": "sit"
+    }
+  ]
 }

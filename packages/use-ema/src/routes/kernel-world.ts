@@ -42,6 +42,14 @@ import {
   type BilibiliSenseMode,
   type BilibiliSensingFixtureItem,
 } from "../services/bilibili-sensing.js";
+import {
+  closeSystemImageBudgetLedgers,
+  generateAndRegisterWorldAsset,
+  loadCustomWorldManifest,
+  registerCustomPlaceInManifest,
+  resolveCustomAssetsRoot,
+  slugifyAssetId,
+} from "../services/world-asset-gen.js";
 const kernelStores = new Map<string, EmaBetaWorldKernelStore>();
 
 const WORLD_SCENE_MAP_ID_RE = /^[a-z0-9-]+$/;
@@ -126,6 +134,7 @@ export function getOrCreateKernelStore(globalCfg: EmaGlobalConfig): EmaBetaWorld
 }
 
 export function closeAllKernelStores(): void {
+  closeSystemImageBudgetLedgers();
   for (const store of kernelStores.values()) {
     try {
       store.close();
@@ -681,44 +690,126 @@ export async function handleKernelWorldRoute(
     }
     const realAssetsRoot = fs.realpathSync(assetsRoot);
     const mapsIndexPath = path.join(realAssetsRoot, "maps", "index.json");
-    const mapsIndex = fs.existsSync(mapsIndexPath)
-      ? readJsonFile<{ maps?: Array<{ id?: unknown }> } & Record<string, unknown>>(mapsIndexPath)
+    const rawMapsIndex = fs.existsSync(mapsIndexPath)
+      ? readJsonFile<{ maps?: Array<{ id?: string; kernelPlaceId?: string; label?: string; shortLabel?: string; icon?: string }> } & Record<string, unknown>>(mapsIndexPath)
       : { maps: [] };
-    const allowedMapIds = new Set(
-      (Array.isArray(mapsIndex.maps) ? mapsIndex.maps : [])
+    const baseMaps = Array.isArray(rawMapsIndex.maps) ? [...rawMapsIndex.maps] : [];
+    const customRoot = resolveCustomAssetsRoot(globalCfg);
+    const manifest = loadCustomWorldManifest(customRoot);
+
+    for (const cp of Object.values(manifest.places)) {
+      if (!baseMaps.some((m) => m.id === cp.mapId)) {
+        baseMaps.push({
+          id: cp.mapId,
+          kernelPlaceId: cp.placeId,
+          label: cp.label,
+          shortLabel: cp.shortLabel,
+          icon: cp.icon || "🗺️",
+        });
+      }
+    }
+    const mapsIndex = { ...rawMapsIndex, maps: baseMaps };
+    const matchedCustomPlace = Object.values(manifest.places).find((p) => p.mapId === mapId);
+
+    const allowedBuiltinIds = new Set(
+      (Array.isArray(rawMapsIndex.maps) ? rawMapsIndex.maps : [])
         .map((m) => (m && typeof m.id === "string" ? m.id : ""))
         .filter(Boolean),
     );
-    if (!allowedMapIds.has(mapId)) {
+
+    let scene: Record<string, unknown>;
+    let background: Record<string, unknown>;
+    const furniture: unknown[] = [];
+
+    if (allowedBuiltinIds.has(mapId)) {
+      const mapDir = path.join(realAssetsRoot, "maps", mapId);
+      const scenePath = path.join(mapDir, "scene.json");
+      const backgroundPath = path.join(mapDir, "background.json");
+      if (!fs.existsSync(scenePath) || !fs.existsSync(backgroundPath)) {
+        return { status: 404, body: { ok: false, error: `Map '${mapId}' not found.` } };
+      }
+      const realMapDir = fs.realpathSync(mapDir);
+      if (!realMapDir.startsWith(realAssetsRoot + path.sep)) {
+        return { status: 403, body: { ok: false, error: "Forbidden map directory." } };
+      }
+      scene = readJsonFile<Record<string, unknown>>(scenePath);
+      background = readJsonFile<Record<string, unknown>>(backgroundPath);
+      const furnitureIds = Array.isArray(scene.furniture) ? scene.furniture : [];
+      for (const fid of furnitureIds) {
+        if (typeof fid !== "string" || !WORLD_SCENE_FURNITURE_ID_RE.test(fid)) continue;
+        const fPath = path.join(mapDir, "furniture", `${fid}.json`);
+        if (fs.existsSync(fPath)) {
+          furniture.push(readJsonFile(fPath));
+        }
+      }
+    } else if (matchedCustomPlace) {
+      const w = matchedCustomPlace.width || 1000;
+      const h = matchedCustomPlace.height || 563;
+      const hasBg = Boolean(matchedCustomPlace.bgFile);
+      scene = {
+        id: matchedCustomPlace.mapId,
+        name: { zh: matchedCustomPlace.label },
+        room: {
+          cols: 12,
+          rows: 10,
+          wallHeight: 260,
+          canvas: [w, h],
+          margin: { x: 24, top: 4 },
+          projection: 0.375,
+          camera: { mode: "fixed" },
+        },
+        spots: {
+          center: { fx: 6.0, fy: 5.8 },
+        },
+        furniture: hasBg ? [`custom_bg_${matchedCustomPlace.mapId}`] : [],
+        controls: [{ kind: "reset", label: { zh: "回到中间", en: "Back to centre" } }],
+        characterHeight: 190,
+      };
+      background = hasBg ? { layers: [] } : { layers: [{ preset: "floor", z: -100 }] };
+      if (hasBg) {
+        furniture.push({
+          id: `custom_bg_${matchedCustomPlace.mapId}`,
+          name: { zh: matchedCustomPlace.label },
+          type: "surface",
+          parts: [
+            {
+              id: "backdrop",
+              z: -100,
+              sprite: { src: matchedCustomPlace.bgFile, rect: [0, 0, w, h] },
+            },
+          ],
+        });
+      }
+    } else {
       return { status: 404, body: { ok: false, error: `Map '${mapId}' not in index.` } };
     }
-    const mapDir = path.join(realAssetsRoot, "maps", mapId);
-    const scenePath = path.join(mapDir, "scene.json");
-    const backgroundPath = path.join(mapDir, "background.json");
-    if (!fs.existsSync(scenePath) || !fs.existsSync(backgroundPath)) {
-      return { status: 404, body: { ok: false, error: `Map '${mapId}' not found.` } };
-    }
-    const realMapDir = fs.realpathSync(mapDir);
-    if (!realMapDir.startsWith(realAssetsRoot + path.sep)) {
-      return { status: 403, body: { ok: false, error: "Forbidden map directory." } };
-    }
-    const scene = readJsonFile<Record<string, unknown>>(scenePath);
-    const background = readJsonFile<Record<string, unknown>>(backgroundPath);
 
-    const furnitureIds = Array.isArray(scene.furniture) ? scene.furniture : [];
-    const furniture: unknown[] = [];
-    for (const fid of furnitureIds) {
-      if (typeof fid !== "string" || !WORLD_SCENE_FURNITURE_ID_RE.test(fid)) continue;
-      const fPath = path.join(mapDir, "furniture", `${fid}.json`);
-      if (fs.existsSync(fPath)) {
-        furniture.push(readJsonFile(fPath));
+    const targetKernelPlaceId =
+      matchedCustomPlace?.placeId ||
+      baseMaps.find((m) => m.id === mapId)?.kernelPlaceId ||
+      "";
+    for (const co of Object.values(manifest.objects)) {
+      if (co.mapId === mapId || (targetKernelPlaceId && co.placeId === targetKernelPlaceId)) {
+        furniture.push({
+          id: co.furnitureId,
+          name: { zh: co.name },
+          type: "furniture",
+          parts: [
+            {
+              id: "body",
+              z: co.z || 95,
+              sprite: { src: co.spriteFile, rect: co.rect },
+            },
+          ],
+          click: { type: "kernel_interact", objectId: co.objectId },
+        });
       }
     }
 
     const packDir = path.join(realAssetsRoot, "packs", "bigfish-adult");
     const petPath = path.join(packDir, "pet.json");
     const animationsPath = path.join(packDir, "animations.json");
-    const pet = fs.existsSync(petPath) ? readJsonFile(petPath) : null;
+    const pet = (fs.existsSync(petPath) ? readJsonFile<Record<string, any>>(petPath) : null) || { assets: {} };
     const animations = fs.existsSync(animationsPath) ? readJsonFile(animationsPath) : [];
 
     const actionsDir = path.join(packDir, "actions");
@@ -737,6 +828,24 @@ export async function handleKernelWorldRoute(
       }
     }
 
+    pet.assets = pet.assets || {};
+    for (const ca of Object.values(manifest.actions)) {
+      pet.assets[ca.assetKey] = {
+        path: ca.spriteFile,
+        width: ca.width || 320,
+        height: ca.height || 360,
+      };
+      actions[ca.animId] = {
+        id: ca.animId,
+        name: ca.title,
+        tags: [ca.animId, ca.actionId],
+        asset: ca.assetKey,
+        cell: [ca.width || 320, ca.height || 360],
+        frames: [{ asset: ca.assetKey, rect: [0, 0, ca.width || 320, ca.height || 360], durationMs: 4000 }],
+        loop: true,
+      };
+    }
+
     return {
       status: 200,
       body: {
@@ -749,6 +858,7 @@ export async function handleKernelWorldRoute(
         pet,
         animations,
         actions,
+        customActions: store.listCustomActions(),
       },
     };
   }
@@ -887,6 +997,255 @@ export async function handleKernelWorldRoute(
         path: hops,
         receipts,
         snapshot: store.getSnapshot(safePid),
+      },
+    };
+  }
+
+  // ---- Dynamic World Expansion with Auto Penguin t2i Texture Generation ----
+  if (req.method === "POST" && routePath === "/kernel/places") {
+    const body = (req.body || {}) as {
+      placeId?: string;
+      name?: string;
+      kind?: string;
+      description?: string;
+      connections?: string[];
+      autoGenerateAsset?: boolean;
+      personaId?: string;
+      id?: string;
+    };
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    if (!name) {
+      return { status: 400, body: { ok: false, error: "name is required." } };
+    }
+    const rawPlaceId = typeof body.placeId === "string" && body.placeId.trim()
+      ? body.placeId.trim()
+      : slugifyAssetId(name, "place");
+    if (!/^[a-z0-9-]+$/.test(rawPlaceId)) {
+      return { status: 400, body: { ok: false, error: "Invalid placeId: must match /^[a-z0-9-]+$/." } };
+    }
+    const existingPlace = store.getPlace(rawPlaceId);
+    if (existingPlace?.isPrivate || rawPlaceId === "private-storage") {
+      return { status: 403, body: { ok: false, error: "FORBIDDEN_PRIVATE_PLACE" } };
+    }
+    const mapId = slugifyAssetId(rawPlaceId, "place");
+    const placeId = rawPlaceId;
+    const description = (typeof body.description === "string" && body.description.trim()) || `温柔舒适的新地点「${name}」。`;
+    const place = store.upsertPlace({
+      placeId,
+      name,
+      kind: typeof body.kind === "string" ? body.kind.trim() : "outdoor",
+      description,
+      connections: Array.isArray(body.connections) ? body.connections : ["home-living-room"],
+    });
+    const personaId = resolveTargetPersonaId(body.personaId || body.id, personasDir);
+
+    let assetGen: Record<string, unknown> = { generated: false, skippedReason: "auto_disabled_by_request" };
+    if (body.autoGenerateAsset !== false) {
+      assetGen = await generateAndRegisterWorldAsset({
+        kind: "place",
+        entityId: place.placeId,
+        mapId,
+        title: place.name,
+        description: place.description,
+        personaId: personaId || undefined,
+        personasDir,
+        globalCfg,
+        runtime,
+      }) as unknown as Record<string, unknown>;
+    }
+    if (!assetGen.generated) {
+      await registerCustomPlaceInManifest({
+        placeId: place.placeId,
+        mapId,
+        label: place.name,
+        globalCfg,
+      });
+    }
+    const snapshot = personaId ? store.getSnapshot(personaId) : null;
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        place,
+        mapId,
+        assetGen,
+        snapshot,
+      },
+    };
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/objects") {
+    const body = (req.body || {}) as {
+      objectId?: string;
+      placeId?: string;
+      mapId?: string;
+      name?: string;
+      description?: string;
+      stateText?: string;
+      autoGenerateAsset?: boolean;
+      personaId?: string;
+      id?: string;
+    };
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const placeId = typeof body.placeId === "string" ? body.placeId.trim() : "";
+    if (!name || !placeId) {
+      return { status: 400, body: { ok: false, error: "name and placeId are required." } };
+    }
+    const rawObjId = typeof body.objectId === "string" && body.objectId.trim()
+      ? body.objectId.trim()
+      : `obj:${slugifyAssetId(name, "obj")}`;
+    const objectId = rawObjId.startsWith("obj:") ? rawObjId : `obj:${rawObjId}`;
+    const description = (typeof body.description === "string" && body.description.trim()) || `放置在场景中的「${name}」。`;
+
+    let obj;
+    try {
+      obj = store.upsertObject({
+        objectId,
+        placeId,
+        name,
+        description,
+        stateText: typeof body.stateText === "string" ? body.stateText : undefined,
+      });
+    } catch (err) {
+      return { status: 400, body: { ok: false, error: toErrorMessage(err) } };
+    }
+
+    const placeToMap: Record<string, string> = {
+      "home-living-room": "living",
+      "study-desk": "bedroom",
+      "balcony": "garden",
+      "lighthouse-square": "lighthouse-square",
+      "bookshop": "bookshop",
+    };
+    const customManifest = loadCustomWorldManifest(resolveCustomAssetsRoot(globalCfg));
+    const resolvedMapId =
+      (typeof body.mapId === "string" && body.mapId.trim()) ||
+      customManifest.places[placeId]?.mapId ||
+      placeToMap[placeId] ||
+      slugifyAssetId(placeId, "place");
+
+    const personaId = resolveTargetPersonaId(body.personaId || body.id, personasDir);
+    let assetGen: Record<string, unknown> = { generated: false, skippedReason: "auto_disabled_by_request" };
+    if (body.autoGenerateAsset !== false) {
+      assetGen = await generateAndRegisterWorldAsset({
+        kind: "object",
+        entityId: obj.objectId,
+        placeId: obj.placeId,
+        mapId: resolvedMapId,
+        title: obj.name,
+        description: obj.description,
+        personaId: personaId || undefined,
+        personasDir,
+        globalCfg,
+        runtime,
+      }) as unknown as Record<string, unknown>;
+    }
+    const snapshot = personaId ? store.getSnapshot(personaId) : null;
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        object: obj,
+        mapId: resolvedMapId,
+        assetGen,
+        snapshot,
+      },
+    };
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/actions") {
+    const body = (req.body || {}) as {
+      actionId?: string;
+      title?: string;
+      posture?: "idle" | "reading" | "resting" | "walking" | "organizing";
+      allowedLocations?: string[];
+      description?: string;
+      autoGenerateAsset?: boolean;
+      personaId?: string;
+      id?: string;
+    };
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    if (!title) {
+      return { status: 400, body: { ok: false, error: "title is required." } };
+    }
+    const rawId = typeof body.actionId === "string" && body.actionId.trim()
+      ? body.actionId.trim()
+      : slugifyAssetId(title, "act");
+    const actionId = rawId.startsWith("action:") ? rawId : `action:${rawId}`;
+    const animId = slugifyAssetId(actionId.replace(/^action:/, ""), "act").replace(/-/g, "_");
+    const action = store.upsertCustomAction({
+      actionId,
+      title,
+      posture: body.posture || "idle",
+      allowedLocations: Array.isArray(body.allowedLocations) ? body.allowedLocations : undefined,
+      animId,
+    });
+    const personaId = resolveTargetPersonaId(body.personaId || body.id, personasDir);
+    let assetGen: Record<string, unknown> = { generated: false, skippedReason: "auto_disabled_by_request" };
+    if (body.autoGenerateAsset !== false) {
+      assetGen = await generateAndRegisterWorldAsset({
+        kind: "action",
+        entityId: action.actionId,
+        title: action.title,
+        description: typeof body.description === "string" ? body.description : undefined,
+        posture: action.posture,
+        personaId: personaId || undefined,
+        personasDir,
+        globalCfg,
+        runtime,
+      }) as unknown as Record<string, unknown>;
+    }
+    const snapshot = personaId ? store.getSnapshot(personaId) : null;
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        action,
+        assetGen,
+        snapshot,
+      },
+    };
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/assets/generate") {
+    const body = (req.body || {}) as {
+      kind?: "place" | "object" | "action";
+      entityId?: string;
+      title?: string;
+      description?: string;
+      placeId?: string;
+      mapId?: string;
+      posture?: string;
+      personaId?: string;
+      id?: string;
+    };
+    if (body.kind !== "place" && body.kind !== "object" && body.kind !== "action") {
+      return { status: 400, body: { ok: false, error: "kind must be 'place', 'object', or 'action'." } };
+    }
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    const entityId = typeof body.entityId === "string" ? body.entityId.trim() : "";
+    if (!title || !entityId) {
+      return { status: 400, body: { ok: false, error: "entityId and title are required." } };
+    }
+    const personaId = resolveTargetPersonaId(body.personaId || body.id, personasDir);
+    const assetGen = await generateAndRegisterWorldAsset({
+      kind: body.kind,
+      entityId,
+      title,
+      description: body.description,
+      placeId: body.placeId,
+      mapId: body.mapId,
+      posture: body.posture,
+      personaId: personaId || undefined,
+      personasDir,
+      globalCfg,
+      runtime,
+    });
+    return {
+      status: assetGen.generated ? 200 : 409,
+      body: {
+        ok: assetGen.generated,
+        ...assetGen,
       },
     };
   }

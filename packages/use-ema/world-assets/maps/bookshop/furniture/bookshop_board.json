@@ -1,9 +1,13 @@
 {
   "id": "bookshop_board",
-  "name": { "zh": "店长留言板" },
+  "name": { "zh": "店长留言板", "en": "Owner Board" },
   "type": "furniture",
   "parts": [
-    { "id": "body", "z": 72, "preset": "bookstore_board" }
+    {
+      "id": "body",
+      "z": 78,
+      "sprite": { "src": "bookshop-board.png", "rect": [665, 290, 130, 182] }
+    }
   ],
   "click": { "type": "kernel_interact", "objectId": "obj:bookstore-board" }
 }

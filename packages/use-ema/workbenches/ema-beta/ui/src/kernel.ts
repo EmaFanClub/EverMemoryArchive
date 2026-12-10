@@ -1,5 +1,6 @@
 import { apiUrl, fmtClock, showError, showToast, state, toErrorMessage } from "./state.js";
 import { WorldStageController } from "./world-stage.js";
+import { loadBudgetSummary } from "./budget.js";
 
 interface KernelWorldObject {
   objectId: string;
@@ -77,6 +78,7 @@ interface KernelSnapshotPayload {
   killSwitches?: Record<string, boolean>;
   proactivePreferences?: KernelProactivePreference[];
   snapshot: {
+    places?: Array<{ placeId: string; name: string; isPrivate?: boolean }>;
     presence: {
       personaId: string;
       currentLocationId: string;
@@ -208,9 +210,12 @@ async function kernelFetch<T>(subPath: string, init?: RequestInit): Promise<T> {
       ...(init?.headers || {}),
     },
   });
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string | { message?: string; code?: string } };
   if (!res.ok && !(data as { receipt?: unknown }).receipt) {
-    throw new Error(data.error || `HTTP ${res.status}`);
+    const errMsg = typeof data.error === "string"
+      ? data.error
+      : (data.error && typeof data.error === "object" ? (data.error.message || data.error.code) : "");
+    throw new Error(errMsg || `HTTP ${res.status}`);
   }
   return data;
 }
@@ -920,6 +925,17 @@ function renderSnapshot(snap: KernelSnapshotPayload["snapshot"]): void {
   }
 
   renderObjects(snap);
+  const objPlaceSel = document.getElementById("select-new-object-place") as HTMLSelectElement | null;
+  if (objPlaceSel && snap?.places) {
+    const prevVal = objPlaceSel.value;
+    objPlaceSel.innerHTML = snap.places
+      .filter((pl) => !pl.isPrivate)
+      .map((pl) => `<option value="${esc(pl.placeId)}">${esc(pl.name)} (${esc(pl.placeId)})</option>`)
+      .join("");
+    if (prevVal && Array.from(objPlaceSel.options).some((o) => o.value === prevVal)) {
+      objPlaceSel.value = prevVal;
+    }
+  }
 
   if (!snap) {
     cards.innerHTML = `<div class="kernel-stat"><div class="kernel-stat-label">状态</div><div class="kernel-stat-val">请先创建或导入一位角色</div></div>`;
@@ -1349,6 +1365,148 @@ export function bindKernelControls(): void {
   window.addEventListener("beforeunload", () => {
     worldStage.unmount();
     closeKernelStream();
+  });
+
+  // Dynamic World Expansion + Penguin t2i Auto Texture Generation
+  const setBuilderStatus = (text: string) => {
+    const el = document.getElementById("kernel-builder-status");
+    if (el) el.textContent = text;
+  };
+
+  document.getElementById("btn-create-world-place")?.addEventListener("click", async () => {
+    const nameEl = document.getElementById("input-new-place-name") as HTMLInputElement | null;
+    const descEl = document.getElementById("input-new-place-desc") as HTMLInputElement | null;
+    const btn = document.getElementById("btn-create-world-place") as HTMLButtonElement | null;
+    const name = nameEl?.value.trim() || "";
+    if (!name) {
+      showError("请填写新地点名称");
+      return;
+    }
+    if (btn) btn.disabled = true;
+    setBuilderStatus("正在创建地点并调用 Penguin t2i 生成场景贴图...");
+    try {
+      const res = await kernelFetch<{
+        ok?: boolean;
+        mapId?: string;
+        assetGen?: { generated?: boolean; skippedReason?: string; costUsd?: number };
+        snapshot?: KernelSnapshotPayload["snapshot"];
+      }>("/kernel/places", {
+        method: "POST",
+        body: JSON.stringify({
+          name,
+          description: descEl?.value.trim() || undefined,
+          personaId: state.currentId,
+        }),
+      });
+      if (nameEl) nameEl.value = "";
+      if (descEl) descEl.value = "";
+      if (res.snapshot) renderSnapshot(res.snapshot);
+      worldStage.invalidateMapCache();
+      if (res.mapId) worldStage.selectMap(res.mapId, true);
+      void loadBudgetSummary({ silent: true });
+      const genText = res.assetGen?.generated
+        ? "已生成地点场景贴图并计入生图预算"
+        : `地点已创建（未生图：${res.assetGen?.skippedReason || "skipped"}）`;
+      setBuilderStatus(genText);
+      showToast(genText);
+    } catch (err) {
+      setBuilderStatus(`失败：${toErrorMessage(err)}`);
+      showError(`创建地点失败：${toErrorMessage(err)}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  document.getElementById("btn-create-world-object")?.addEventListener("click", async () => {
+    const placeEl = document.getElementById("select-new-object-place") as HTMLSelectElement | null;
+    const nameEl = document.getElementById("input-new-object-name") as HTMLInputElement | null;
+    const descEl = document.getElementById("input-new-object-desc") as HTMLInputElement | null;
+    const btn = document.getElementById("btn-create-world-object") as HTMLButtonElement | null;
+    const placeId = placeEl?.value.trim() || "";
+    const name = nameEl?.value.trim() || "";
+    if (!placeId || !name) {
+      showError("请选择所在地点并填写物品名称");
+      return;
+    }
+    if (btn) btn.disabled = true;
+    setBuilderStatus("正在创建物品并调用 Penguin t2i 生成透明贴图...");
+    try {
+      const res = await kernelFetch<{
+        ok?: boolean;
+        mapId?: string;
+        assetGen?: { generated?: boolean; skippedReason?: string };
+        snapshot?: KernelSnapshotPayload["snapshot"];
+      }>("/kernel/objects", {
+        method: "POST",
+        body: JSON.stringify({
+          placeId,
+          name,
+          description: descEl?.value.trim() || undefined,
+          personaId: state.currentId,
+        }),
+      });
+      if (nameEl) nameEl.value = "";
+      if (descEl) descEl.value = "";
+      if (res.snapshot) renderSnapshot(res.snapshot);
+      worldStage.invalidateMapCache(res.mapId);
+      if (res.mapId) worldStage.selectMap(res.mapId, true);
+      void loadBudgetSummary({ silent: true });
+      const genText = res.assetGen?.generated
+        ? "已生成物品 UI 贴图并计入生图预算"
+        : `物品已创建（未生图：${res.assetGen?.skippedReason || "skipped"}）`;
+      setBuilderStatus(genText);
+      showToast(genText);
+    } catch (err) {
+      setBuilderStatus(`失败：${toErrorMessage(err)}`);
+      showError(`创建物品失败：${toErrorMessage(err)}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  document.getElementById("btn-create-world-action")?.addEventListener("click", async () => {
+    const titleEl = document.getElementById("input-new-action-title") as HTMLInputElement | null;
+    const postureEl = document.getElementById("select-new-action-posture") as HTMLSelectElement | null;
+    const btn = document.getElementById("btn-create-world-action") as HTMLButtonElement | null;
+    const title = titleEl?.value.trim() || "";
+    if (!title) {
+      showError("请填写动作名称");
+      return;
+    }
+    if (btn) btn.disabled = true;
+    setBuilderStatus("正在创建交互动作并调用 Penguin t2i 生成 Atori 状态贴图...");
+    try {
+      const res = await kernelFetch<{
+        ok?: boolean;
+        action?: { actionId: string };
+        assetGen?: { generated?: boolean; skippedReason?: string };
+        snapshot?: KernelSnapshotPayload["snapshot"];
+      }>("/kernel/actions", {
+        method: "POST",
+        body: JSON.stringify({
+          title,
+          posture: postureEl?.value || "idle",
+          personaId: state.currentId,
+        }),
+      });
+      if (titleEl) titleEl.value = "";
+      if (res.snapshot) renderSnapshot(res.snapshot);
+      worldStage.invalidateMapCache();
+      if (res.action?.actionId) {
+        await submitKernelIntent(res.action.actionId);
+      }
+      void loadBudgetSummary({ silent: true });
+      const genText = res.assetGen?.generated
+        ? "已生成动作状态贴图并计入生图预算"
+        : `动作已创建（未生图：${res.assetGen?.skippedReason || "skipped"}）`;
+      setBuilderStatus(genText);
+      showToast(genText);
+    } catch (err) {
+      setBuilderStatus(`失败：${toErrorMessage(err)}`);
+      showError(`创建动作失败：${toErrorMessage(err)}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   });
 
   document.getElementById("btn-kernel-refresh")?.addEventListener("click", () => {

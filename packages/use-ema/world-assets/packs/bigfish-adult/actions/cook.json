@@ -1,0 +1,25 @@
+{
+  "id": "cook",
+  "name": "准备热茶点心",
+  "tags": [
+    "cook"
+  ],
+  "asset": "atoriCook",
+  "cell": [
+    320,
+    360
+  ],
+  "frames": [
+    {
+      "asset": "atoriCook",
+      "rect": [
+        0,
+        0,
+        320,
+        360
+      ],
+      "durationMs": 4000
+    }
+  ],
+  "loop": true
+}

@@ -272,6 +272,24 @@ export interface BudgetSummaryData {
     listenSecondsToday: number;
     todayBreakdown?: BudgetBreakdownItem[];
   };
+  imageGen?: {
+    enabled: boolean;
+    todayUsd: number;
+    monthUsd: number;
+    countToday: number;
+    maxPerDay: number;
+    dailyCapUsd: number;
+    monthlyCapUsd: number;
+    dailyRemainingUsd: number;
+    monthlyRemainingUsd: number;
+    dailyPercent: number;
+    monthPercent: number;
+    dailyCapped?: boolean;
+    monthlyCapped?: boolean;
+    countCapped?: boolean;
+    unitCostUsd?: number;
+    todayBreakdown?: BudgetBreakdownItem[];
+  };
   policy: {
     mode: string;
     leisureDailyCapUsd: number;
@@ -286,6 +304,13 @@ export interface BudgetSummaryData {
     audioModel: string;
     visionProvider: string;
     visionModel: string;
+    imageGenEnabled?: boolean;
+    imageGenDailyCapUsd?: number;
+    imageGenMonthlyCapUsd?: number;
+    maxImageGenPerDay?: number;
+    imageGenUnitCostUsd?: number;
+    imageGenProvider?: string;
+    imageGenModel?: string;
   };
   estimatedUnitCosts?: {
     watchFramesUsd?: number;

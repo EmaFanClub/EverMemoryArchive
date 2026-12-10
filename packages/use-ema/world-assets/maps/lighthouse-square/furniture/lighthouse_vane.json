@@ -3,7 +3,11 @@
   "name": { "zh": "夜光风向标", "en": "Wind Vane" },
   "type": "furniture",
   "parts": [
-    { "id": "body", "z": 85, "preset": "lighthouse_vane" }
+    {
+      "id": "body",
+      "z": 85,
+      "sprite": { "src": "lighthouse-vane.png", "rect": [220, 275, 92, 240] }
+    }
   ],
   "click": { "type": "kernel_interact", "objectId": "obj:lighthouse-vane" }
 }

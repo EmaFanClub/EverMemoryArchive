@@ -1,58 +1,25 @@
 {
   "id": "eat_main",
-  "name": "吃白饭",
+  "name": "正餐时间",
   "tags": [
-    "eat",
-    "eat_main",
-    "meal"
+    "eat_main"
   ],
-  "asset": "sheetEat",
+  "asset": "atoriEat",
+  "cell": [
+    320,
+    360
+  ],
   "frames": [
     {
+      "asset": "atoriEat",
       "rect": [
         0,
         0,
-        424,
-        510
+        320,
+        360
       ],
-      "durationMs": 1200,
-      "squash": 0
-    },
-    {
-      "rect": [
-        0,
-        0,
-        424,
-        510
-      ],
-      "durationMs": 1200,
-      "squash": 5
-    },
-    {
-      "rect": [
-        424,
-        0,
-        424,
-        510
-      ],
-      "durationMs": 1200,
-      "squash": 0
-    },
-    {
-      "rect": [
-        424,
-        0,
-        424,
-        510
-      ],
-      "durationMs": 1200,
-      "squash": 5
+      "durationMs": 4000
     }
   ],
-  "loop": true,
-  "cell": [
-    424,
-    510
-  ],
-  "groupSize": 4
+  "loop": true
 }

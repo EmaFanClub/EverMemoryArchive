@@ -1,5 +1,5 @@
 {
- "hash": "09aa6b66c8be4f04d2bb245f216998f29e39f43cf274f97e57cf238a1f3d6068",
+ "hash": "960a5153a7a6a10fde38c7d44502af244f0fa488f17574beebbcc890d40463d1",
  "ifaces": {
   "@local/ema-beta#EmaBetaAppData": {
    "name": "EmaBetaAppData",
@@ -492,7 +492,14 @@
    "audioProvider": "string",
    "audioModel": "string",
    "visionProvider": "string",
-   "visionModel": "string"
+   "visionModel": "string",
+   "imageGenEnabled": "boolean",
+   "imageGenDailyCapUsd": "number",
+   "imageGenMonthlyCapUsd": "number",
+   "maxImageGenPerDay": "number",
+   "imageGenUnitCostUsd": "number",
+   "imageGenProvider": "string",
+   "imageGenModel": "string"
   },
   "@prism-shadow/EverMemoryArchive#EmaBudgetPolicyMode": "'text_only'|'allowance'|'ask_before_heavy'",
   "@prism-shadow/EverMemoryArchive#EmaGlobalConfig": {

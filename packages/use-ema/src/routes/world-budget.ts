@@ -638,6 +638,9 @@ export async function handleWorldAndBudgetRoute(
             { provider: "penguin-go", modelId: "gemini-4-argon", label: "gemini-4-argon (高精度视觉 · ~¥0.03/次)" },
             { provider: "penguin-go", modelId: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (超省视觉 · ~¥0.005/次)" },
           ],
+          imageGen: [
+            { provider: "penguin-go", modelId: "gemini-nano-banana-2.1", label: "gemini-nano-banana-2.1 (生图模型 · ~¥0.14/张)" },
+          ],
         },
       },
     };

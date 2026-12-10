@@ -1,28 +1,25 @@
 {
   "id": "eat",
-  "name": "吃东西",
+  "name": "享用暖餐",
   "tags": [
-    "eat"
+    "eat",
+    "meal"
   ],
-  "asset": "sheet",
+  "asset": "atoriEat",
+  "cell": [
+    320,
+    360
+  ],
   "frames": [
     {
+      "asset": "atoriEat",
       "rect": [
         0,
-        900,
-        293,
-        225
-      ],
-      "durationMs": 900
-    },
-    {
-      "rect": [
         0,
-        900,
-        293,
-        225
+        320,
+        360
       ],
-      "durationMs": 900
+      "durationMs": 4000
     }
   ],
   "loop": true

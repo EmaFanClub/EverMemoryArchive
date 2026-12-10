@@ -1,99 +1,26 @@
 {
   "id": "eat_snack",
-  "name": "吃点心",
+  "name": "小点心时间",
   "tags": [
     "eat_snack",
-    "snack",
-    "dessert"
+    "snack"
   ],
-  "asset": "sheetEat",
-  "randomStart": true,
-  "groupSize": 2,
-  "loop": true,
+  "asset": "atoriEat",
   "cell": [
-    424,
-    510
+    320,
+    360
   ],
   "frames": [
     {
-      "rect": [
-        848,
-        0,
-        424,
-        510
-      ],
-      "durationMs": 1200,
-      "squash": 0
-    },
-    {
-      "rect": [
-        848,
-        0,
-        424,
-        510
-      ],
-      "durationMs": 1200,
-      "squash": 5
-    },
-    {
+      "asset": "atoriEat",
       "rect": [
         0,
-        510,
-        424,
-        510
-      ],
-      "durationMs": 1200,
-      "squash": 0
-    },
-    {
-      "rect": [
         0,
-        510,
-        424,
-        510
+        320,
+        360
       ],
-      "durationMs": 1200,
-      "squash": 5
-    },
-    {
-      "rect": [
-        424,
-        510,
-        424,
-        510
-      ],
-      "durationMs": 1200,
-      "squash": 0
-    },
-    {
-      "rect": [
-        424,
-        510,
-        424,
-        510
-      ],
-      "durationMs": 1200,
-      "squash": 5
-    },
-    {
-      "rect": [
-        848,
-        510,
-        424,
-        510
-      ],
-      "durationMs": 1200,
-      "squash": 0
-    },
-    {
-      "rect": [
-        848,
-        510,
-        424,
-        510
-      ],
-      "durationMs": 1200,
-      "squash": 5
+      "durationMs": 4000
     }
-  ]
+  ],
+  "loop": true
 }

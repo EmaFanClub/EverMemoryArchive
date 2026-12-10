@@ -252,6 +252,15 @@ export interface WorldPlace {
   connections: string[];
 }
 
+export interface CustomWorldAction {
+  actionId: string;
+  title: string;
+  posture: ActorPosture;
+  allowedLocations?: string[];
+  animId?: string;
+  createdAt: number;
+}
+
 export interface WorldObject {
   objectId: string;
   placeId: string;
@@ -853,6 +862,15 @@ export class EmaBetaWorldKernelStore {
         value TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS custom_world_actions (
+        action_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        posture TEXT NOT NULL,
+        allowed_locations_json TEXT,
+        anim_id TEXT,
+        created_at INTEGER NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS kill_switches (
         switch_key TEXT PRIMARY KEY,
         disabled INTEGER NOT NULL DEFAULT 0,
@@ -1111,6 +1129,144 @@ export class EmaBetaWorldKernelStore {
       .prepare(`SELECT * FROM world_objects WHERE object_id = ?`)
       .get(objectId) as Record<string, unknown> | undefined;
     return row ? this.mapObject(row) : null;
+  }
+
+  listCustomActions(): CustomWorldAction[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM custom_world_actions ORDER BY created_at ASC, action_id ASC`)
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      actionId: String(r.action_id),
+      title: String(r.title),
+      posture: (String(r.posture || "idle") as ActorPosture),
+      allowedLocations: r.allowed_locations_json ? (JSON.parse(String(r.allowed_locations_json)) as string[]) : undefined,
+      animId: r.anim_id ? String(r.anim_id) : undefined,
+      createdAt: Number(r.created_at || 0),
+    }));
+  }
+
+  upsertPlace(input: {
+    placeId: string;
+    name: string;
+    kind?: string;
+    description: string;
+    connections?: string[];
+    isPrivate?: boolean;
+  }): WorldPlace {
+    const placeId = input.placeId.trim();
+    if (!placeId || !/^[a-z0-9-]+$/.test(placeId)) {
+      throw new Error("Invalid placeId: must match /^[a-z0-9-]+$/");
+    }
+    const existing = this.getPlace(placeId);
+    if (existing?.isPrivate || placeId === "private-storage" || input.isPrivate) {
+      throw new Error("FORBIDDEN_PRIVATE_PLACE");
+    }
+    const connections = Array.from(
+      new Set((input.connections && input.connections.length ? input.connections : ["home-living-room"]).map((c) => c.trim()).filter(Boolean)),
+    );
+    this.runInTx(() => {
+      this.db
+        .prepare(
+          `INSERT INTO world_places (place_id, name, kind, description, is_private, connections_json)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(place_id) DO UPDATE SET
+             name = excluded.name,
+             kind = excluded.kind,
+             description = excluded.description,
+             connections_json = excluded.connections_json`,
+        )
+        .run(
+          placeId,
+          input.name.trim().slice(0, 60),
+          (input.kind || "outdoor").trim().slice(0, 40),
+          input.description.trim().slice(0, 220),
+          input.isPrivate ? 1 : 0,
+          JSON.stringify(connections),
+        );
+      if (!input.isPrivate) {
+        for (const neighborId of connections) {
+          const neighbor = this.getPlace(neighborId);
+          if (neighbor && !neighbor.isPrivate && !neighbor.connections.includes(placeId)) {
+            const nextConns = [...neighbor.connections, placeId];
+            this.db
+              .prepare(`UPDATE world_places SET connections_json = ? WHERE place_id = ?`)
+              .run(JSON.stringify(nextConns), neighborId);
+          }
+        }
+      }
+    });
+    return this.getPlace(placeId)!;
+  }
+
+  upsertObject(input: {
+    objectId: string;
+    placeId: string;
+    name: string;
+    description: string;
+    stateText?: string;
+  }): WorldObject {
+    const objectId = input.objectId.trim();
+    const placeId = input.placeId.trim();
+    if (!objectId || objectId === "obj:") throw new Error("objectId is required");
+    if (!input.name || !input.name.trim()) throw new Error("object name is required");
+    const place = this.getPlace(placeId);
+    if (!place || place.isPrivate) {
+      throw new Error(`Unknown or private place: ${placeId}`);
+    }
+    this.db
+      .prepare(
+        `INSERT INTO world_objects (object_id, place_id, name, description, state_text, interaction_count)
+         VALUES (?, ?, ?, ?, ?, 0)
+         ON CONFLICT(object_id) DO UPDATE SET
+           place_id = excluded.place_id,
+           name = excluded.name,
+           description = excluded.description,
+           state_text = excluded.state_text`,
+      )
+      .run(
+        objectId,
+        placeId,
+        input.name.trim().slice(0, 60),
+        input.description.trim().slice(0, 220),
+        (input.stateText || "安静摆放着，等待互动").trim().slice(0, 120),
+      );
+    return this.getObjectRaw(objectId)!;
+  }
+
+  upsertCustomAction(input: {
+    actionId: string;
+    title: string;
+    posture?: ActorPosture;
+    allowedLocations?: string[];
+    animId?: string;
+  }): CustomWorldAction {
+    const rawId = input.actionId.trim();
+    if (!rawId || rawId === "action:") throw new Error("actionId is required");
+    if (!input.title || !input.title.trim()) throw new Error("action title is required");
+    const actionId = rawId.startsWith("action:") ? rawId : `action:${rawId}`;
+    const posture: ActorPosture = input.posture || "idle";
+    const allowed = input.allowedLocations && input.allowedLocations.length ? input.allowedLocations : null;
+    const animId = (input.animId || actionId.replace(/^action:/, "")).trim();
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO custom_world_actions (action_id, title, posture, allowed_locations_json, anim_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(action_id) DO UPDATE SET
+           title = excluded.title,
+           posture = excluded.posture,
+           allowed_locations_json = excluded.allowed_locations_json,
+           anim_id = excluded.anim_id`,
+      )
+      .run(
+        actionId,
+        input.title.trim().slice(0, 80),
+        posture,
+        allowed ? JSON.stringify(allowed) : null,
+        animId,
+        now,
+      );
+    return this.listCustomActions().find((a) => a.actionId === actionId)!;
   }
 
   listObjects(placeId?: string, options?: { includePrivate?: boolean }): WorldObject[] {
@@ -1524,6 +1680,17 @@ export class EmaBetaWorldKernelStore {
         });
       }
     }
+    for (const customAct of this.listCustomActions()) {
+      if (!customAct.allowedLocations || customAct.allowedLocations.includes(currentLocation.placeId)) {
+        if (!allowed.some((a) => a.actionId === customAct.actionId)) {
+          allowed.push({
+            actionId: customAct.actionId,
+            kind: "activity",
+            label: customAct.title,
+          });
+        }
+      }
+    }
 
     if (!currentLocation.isPrivate) {
       const locationObjects = this.listObjects(currentLocation.placeId);
@@ -1816,7 +1983,8 @@ export class EmaBetaWorldKernelStore {
         );
       } else {
         const meta = ACTIVITY_META[matched.actionId];
-        nextPosture = meta?.posture ?? "idle";
+        const customMeta = meta ? undefined : this.listCustomActions().find((a) => a.actionId === matched.actionId);
+        nextPosture = meta?.posture ?? customMeta?.posture ?? "idle";
       }
 
       this.db

@@ -324,7 +324,7 @@ document.addEventListener("DOMContentLoaded", () => {
     void loadBudgetSummary();
   });
 
-  const wireInlineCap = (id: string, kind: "essential" | "leisure"): void => {
+  const wireInlineCap = (id: string, kind: "essential" | "leisure" | "image_gen"): void => {
     const el = inputById(id);
     if (!el) return;
     el.addEventListener("input", () => onDailyRmbCapInput(kind));
@@ -337,6 +337,7 @@ document.addEventListener("DOMContentLoaded", () => {
   };
   wireInlineCap("input-ess-daily-rmb", "essential");
   wireInlineCap("input-leis-daily-rmb", "leisure");
+  wireInlineCap("input-img-daily-rmb", "image_gen");
 
   document.querySelectorAll("#budget-mode-selector .budget-mode-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -364,7 +365,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll("#budget-ledger-filters .budget-filter-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const f = btn.getAttribute("data-ledger-filter");
-      if (f === "all" || f === "leisure" || f === "essential") {
+      if (f === "all" || f === "leisure" || f === "essential" || f === "image_gen") {
         setBudgetLedgerFilter(f);
       }
     });

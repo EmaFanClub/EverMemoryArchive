@@ -1,6 +1,6 @@
 {
   "name": "@local/ema-beta",
-  "version": "0.6.1",
+  "version": "0.6.4",
   "description": "测试版EMA：基于 Penguin 内核与 EMA 伴侣工坊重做的确定性轻世界/目标/防风暴伴侣系统（与市场版 @penguinharness/use-ema 完全隔离）。",
   "keywords": [
     "penguin-plugin",

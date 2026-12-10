@@ -1,47 +1,27 @@
 {
   "id": "sit",
-  "name": "坐着",
+  "name": "坐着歇息",
   "tags": [
     "sit",
-    "sit_idle"
+    "sit_idle",
+    "rest",
+    "resting"
   ],
-  "asset": "sheet",
+  "asset": "atoriSit",
+  "cell": [
+    320,
+    360
+  ],
   "frames": [
     {
+      "asset": "atoriSit",
       "rect": [
         0,
-        225,
-        293,
-        225
+        0,
+        320,
+        360
       ],
-      "durationMs": 900
-    },
-    {
-      "rect": [
-        293,
-        225,
-        293,
-        225
-      ],
-      "durationMs": 900
-    },
-    {
-      "rect": [
-        586,
-        225,
-        293,
-        225
-      ],
-      "durationMs": 900
-    },
-    {
-      "rect": [
-        879,
-        225,
-        293,
-        225
-      ],
-      "durationMs": 900
+      "durationMs": 4000
     }
   ],
   "loop": true

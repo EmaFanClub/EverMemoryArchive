@@ -1,78 +1,25 @@
 {
   "id": "sofa_work45",
-  "name": "沙发工作(45°)",
+  "name": "沙发记录",
   "tags": [
-    "sofa_work45",
-    "work_sofa",
-    "laptop"
+    "sofa_work45"
   ],
-  "asset": "sheet45",
+  "asset": "atoriWork",
+  "cell": [
+    320,
+    360
+  ],
   "frames": [
     {
+      "asset": "atoriWork",
       "rect": [
         0,
-        662,
-        233,
-        331
+        0,
+        320,
+        360
       ],
-      "durationMs": 640
-    },
-    {
-      "rect": [
-        233,
-        662,
-        233,
-        331
-      ],
-      "durationMs": 480
-    },
-    {
-      "rect": [
-        466,
-        662,
-        233,
-        331
-      ],
-      "durationMs": 640
-    },
-    {
-      "rect": [
-        699,
-        662,
-        233,
-        331
-      ],
-      "durationMs": 480
-    },
-    {
-      "rect": [
-        932,
-        662,
-        233,
-        331
-      ],
-      "durationMs": 640
-    },
-    {
-      "rect": [
-        1165,
-        662,
-        233,
-        331
-      ],
-      "durationMs": 480
+      "durationMs": 4000
     }
   ],
-  "loop": true,
-  "cell": [
-    233,
-    331
-  ],
-  "bubble": {
-    "src": "bubble-laptop.png",
-    "size": 118,
-    "dx": 46,
-    "dy": 4,
-    "aspect": 0.77
-  }
+  "loop": true
 }

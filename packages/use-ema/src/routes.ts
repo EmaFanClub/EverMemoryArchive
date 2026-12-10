@@ -20,6 +20,7 @@ import {
   type WorkbenchHost,
 } from "./module.js";
 import { resolveWorldAssetsRoot } from "./routes/kernel-world.js";
+import { resolveCustomAssetsRoot } from "./services/world-asset-gen.js";
 
 export interface EmaBetaRoutesDeps extends UseEmaRuntimeOptions {
   host?: WorkbenchHost;
@@ -70,41 +71,58 @@ export function createEmaBetaRoutes(deps: EmaBetaRoutesDeps = {}): Hono {
       if (segments.some((seg) => seg === "." || seg === ".." || seg === "")) {
         return c.json({ error: "Forbidden asset path." }, 403);
       }
+      const rootsToTry: Array<{ dir: string; custom: boolean }> = [];
+      try {
+        const cfg = resolveEmaConfig(deps);
+        const customRoot = resolveCustomAssetsRoot(cfg);
+        if (fs.existsSync(customRoot)) {
+          rootsToTry.push({ dir: customRoot, custom: true });
+        }
+      } catch {
+        // fallback cleanly to built-in assetsRoot
+      }
       const assetsRoot = resolveWorldAssetsRoot();
-      if (!assetsRoot) {
+      if (assetsRoot) {
+        rootsToTry.push({ dir: assetsRoot, custom: false });
+      }
+      if (rootsToTry.length === 0) {
         return c.json({ error: "World assets directory not found." }, 404);
       }
-      let realRoot: string;
-      try {
-        realRoot = fs.realpathSync(assetsRoot);
-      } catch {
-        return c.json({ error: "World assets directory not found." }, 404);
+
+      for (const entry of rootsToTry) {
+        let realRoot: string;
+        try {
+          realRoot = fs.realpathSync(entry.dir);
+        } catch {
+          continue;
+        }
+        const candidate = path.resolve(realRoot, rel);
+        let stat: fs.Stats;
+        let realCandidate: string;
+        try {
+          stat = fs.statSync(candidate);
+          realCandidate = fs.realpathSync(candidate);
+        } catch {
+          continue;
+        }
+        if (!realCandidate.startsWith(realRoot + path.sep)) {
+          return c.json({ error: "Forbidden asset path." }, 403);
+        }
+        if (!stat.isFile()) {
+          continue;
+        }
+        const ext = path.extname(realCandidate).toLowerCase();
+        const contentType = ASSET_CONTENT_TYPES[ext] ?? "application/octet-stream";
+        const bytes = fs.readFileSync(realCandidate);
+        return new Response(new Uint8Array(bytes), {
+          status: 200,
+          headers: {
+            "content-type": contentType,
+            "cache-control": entry.custom ? "no-cache" : "public, max-age=3600",
+          },
+        });
       }
-      const candidate = path.resolve(realRoot, rel);
-      let stat: fs.Stats;
-      let realCandidate: string;
-      try {
-        stat = fs.statSync(candidate);
-        realCandidate = fs.realpathSync(candidate);
-      } catch {
-        return c.json({ error: "Asset not found." }, 404);
-      }
-      if (!realCandidate.startsWith(realRoot + path.sep)) {
-        return c.json({ error: "Forbidden asset path." }, 403);
-      }
-      if (!stat.isFile()) {
-        return c.json({ error: "Asset not found." }, 404);
-      }
-      const ext = path.extname(realCandidate).toLowerCase();
-      const contentType = ASSET_CONTENT_TYPES[ext] ?? "application/octet-stream";
-      const bytes = fs.readFileSync(realCandidate);
-      return new Response(new Uint8Array(bytes), {
-        status: 200,
-        headers: {
-          "content-type": contentType,
-          "cache-control": "public, max-age=3600",
-        },
-      });
+      return c.json({ error: "Asset not found." }, 404);
     }
 
     // S3-PK-6 Invalidation-only SSE stream (ZERO private memory/message text!)

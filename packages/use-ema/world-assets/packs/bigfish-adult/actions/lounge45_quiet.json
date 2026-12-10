@@ -1,72 +1,25 @@
 {
   "id": "lounge45_quiet",
-  "name": "沙发发呆(45°)",
+  "name": "沙发静憩",
   "tags": [
-    "lounge",
-    "lounge45",
-    "sofa",
-    "quiet"
+    "lounge45_quiet"
   ],
-  "asset": "sheet45",
+  "asset": "atoriLounge",
+  "cell": [
+    320,
+    360
+  ],
   "frames": [
     {
+      "asset": "atoriLounge",
       "rect": [
         0,
-        662,
-        233,
-        331
+        0,
+        320,
+        360
       ],
-      "durationMs": 640
-    },
-    {
-      "rect": [
-        233,
-        662,
-        233,
-        331
-      ],
-      "durationMs": 480
-    },
-    {
-      "rect": [
-        466,
-        662,
-        233,
-        331
-      ],
-      "durationMs": 640
-    },
-    {
-      "rect": [
-        699,
-        662,
-        233,
-        331
-      ],
-      "durationMs": 480
-    },
-    {
-      "rect": [
-        932,
-        662,
-        233,
-        331
-      ],
-      "durationMs": 640
-    },
-    {
-      "rect": [
-        1165,
-        662,
-        233,
-        331
-      ],
-      "durationMs": 480
+      "durationMs": 4000
     }
   ],
-  "loop": true,
-  "cell": [
-    233,
-    331
-  ]
+  "loop": true
 }

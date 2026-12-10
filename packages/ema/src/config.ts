@@ -375,6 +375,13 @@ export function updateEmaBudgetConfig(
       audio_model: next.audioModel,
       vision_provider: next.visionProvider,
       vision_model: next.visionModel,
+      image_gen_enabled: next.imageGenEnabled,
+      image_gen_daily_cap_usd: next.imageGenDailyCapUsd,
+      image_gen_monthly_cap_usd: next.imageGenMonthlyCapUsd,
+      max_image_gen_per_day: next.maxImageGenPerDay,
+      image_gen_unit_cost_usd: next.imageGenUnitCostUsd,
+      image_gen_provider: next.imageGenProvider,
+      image_gen_model: next.imageGenModel,
     };
     writeTomlDocumentAtomic(resolvedPath, rawToml);
     return next;
@@ -400,6 +407,13 @@ function parseBudgetConfig(raw: unknown): EmaBudgetPolicyConfig | undefined {
   if (typeof r.audio_model === "string") out.audioModel = r.audio_model;
   if (typeof r.vision_provider === "string") out.visionProvider = r.vision_provider;
   if (typeof r.vision_model === "string") out.visionModel = r.vision_model;
+  if (typeof r.image_gen_enabled === "boolean") out.imageGenEnabled = r.image_gen_enabled;
+  if (typeof r.image_gen_daily_cap_usd === "number") out.imageGenDailyCapUsd = r.image_gen_daily_cap_usd;
+  if (typeof r.image_gen_monthly_cap_usd === "number") out.imageGenMonthlyCapUsd = r.image_gen_monthly_cap_usd;
+  if (typeof r.max_image_gen_per_day === "number") out.maxImageGenPerDay = r.max_image_gen_per_day;
+  if (typeof r.image_gen_unit_cost_usd === "number") out.imageGenUnitCostUsd = r.image_gen_unit_cost_usd;
+  if (typeof r.image_gen_provider === "string") out.imageGenProvider = r.image_gen_provider;
+  if (typeof r.image_gen_model === "string") out.imageGenModel = r.image_gen_model;
   return validateBudgetPolicyConfig(out);
 }
 

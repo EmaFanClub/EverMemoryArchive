@@ -33,6 +33,10 @@ const CATEGORY_COLORS: Record<string, string> = {
   world_listen_full: "#2dd4bf",
   world_watch_frames: "#fb923c",
   world_inspect: "#f472b6",
+  image_gen_place: "#6366f1",
+  image_gen_object: "#ec4899",
+  image_gen_action: "#f97316",
+  image_gen_manual: "#a855f7",
 };
 
 function getCategoryColor(category: string): string {
@@ -85,6 +89,10 @@ export const BUDGET_CATEGORY_LABELS: Record<string, string> = {
   world_listen_clip: "听歌片段",
   world_listen_full: "完整听歌",
   world_proactive: "自主逛逛",
+  image_gen_place: "新地点贴图",
+  image_gen_object: "新物品贴图",
+  image_gen_action: "新动作贴图",
+  image_gen_manual: "状态贴图补绘",
 };
 
 function humanizeLedgerTitle(entry: BudgetLedgerEntry): string {
@@ -154,7 +162,7 @@ const MODE_LABELS: Record<string, string> = {
   ask_before_heavy: "重消费询问",
 };
 
-type LedgerFilter = "all" | "leisure" | "essential";
+type LedgerFilter = "all" | "leisure" | "essential" | "image_gen";
 
 let activeLedgerFilter: LedgerFilter = "all";
 let ledgerExpanded = false;
@@ -191,11 +199,11 @@ function setSaveStatus(text: string, saved = false): void {
   }
 }
 
-function updateLiveBarPreview(kind: "essential" | "leisure", capRmb: number): void {
+function updateLiveBarPreview(kind: "essential" | "leisure" | "image_gen", capRmb: number): void {
   const summary = state.budget?.summary;
   if (!summary) return;
   const capUsd = rmbToUsd(capRmb);
-  const spentUsd = kind === "essential" ? summary.essential.todayUsd : summary.leisure.todayUsd;
+  const spentUsd = kind === "essential" ? summary.essential.todayUsd : kind === "image_gen" ? (summary.imageGen?.todayUsd ?? 0) : summary.leisure.todayUsd;
   const spentRmb = spentUsd * USD_TO_RMB;
   const pct = capRmb > 0 ? Math.round((spentRmb / capRmb) * 100) : 0;
 
@@ -206,6 +214,16 @@ function updateLiveBarPreview(kind: "essential" | "leisure", capRmb: number): vo
     if (pctEl) pctEl.textContent = `${pct}%`;
     if (badge) badge.style.display = warn ? "inline" : "none";
     renderTrackSegments("budget-ess-segments", summary.essential.todayBreakdown, spentUsd, capUsd);
+  } else if (kind === "image_gen") {
+    const pctEl = document.getElementById("budget-img-pct");
+    const badge = document.getElementById("budget-img-badge");
+    const capped = capRmb > 0 && spentRmb >= capRmb;
+    if (pctEl) pctEl.textContent = `${pct}%`;
+    if (badge) {
+      badge.style.display = capped ? "inline" : "none";
+      badge.textContent = "超额";
+    }
+    renderTrackSegments("budget-img-segments", summary.imageGen?.todayBreakdown, spentUsd, capUsd);
   } else {
     const pctEl = document.getElementById("budget-leis-pct");
     const badge = document.getElementById("budget-leis-badge");
@@ -238,14 +256,26 @@ export function flushBudgetAutoSave(): void {
   }
 }
 
-export function onDailyRmbCapInput(kind: "essential" | "leisure"): void {
-  const input = inputById(kind === "essential" ? "input-ess-daily-rmb" : "input-leis-daily-rmb");
+export function onDailyRmbCapInput(kind: "essential" | "leisure" | "image_gen"): void {
+  const input = inputById(
+    kind === "essential"
+      ? "input-ess-daily-rmb"
+      : kind === "image_gen"
+        ? "input-img-daily-rmb"
+        : "input-leis-daily-rmb",
+  );
   if (!input || input.value.trim() === "") return;
   const rmb = Number(input.value);
   if (!Number.isFinite(rmb) || rmb < 0) return;
 
   const usd = rmbToUsd(rmb);
-  const monthlyInput = inputById(kind === "essential" ? "input-ess-monthly" : "input-leis-monthly");
+  const monthlyInput = inputById(
+    kind === "essential"
+      ? "input-ess-monthly"
+      : kind === "image_gen"
+        ? "input-img-monthly"
+        : "input-leis-monthly",
+  );
   if (monthlyInput) {
     monthlyInput.value = String(Math.round(usd * 20 * 100) / 100);
   }
@@ -370,12 +400,13 @@ export function updateTopbarBudgetPill(summary: BudgetSummaryData | null | undef
   const pillDot = document.getElementById("topbar-budget-dot");
   if (!pillText || !summary?.leisure) return;
   const l = summary.leisure;
-  pillText.textContent = `零用钱 ${fmtRmbClean(l.todayUsd)} / ${fmtRmbClean(l.dailyCapUsd)}`;
+  const img = summary.imageGen;
+  pillText.textContent = img ? `零用钱 ${fmtRmbClean(l.todayUsd)}/${fmtRmbClean(l.dailyCapUsd)} · 生图 ${fmtRmbClean(img.todayUsd)}/${fmtRmbClean(img.dailyCapUsd)}` : `零用钱 ${fmtRmbClean(l.todayUsd)} / ${fmtRmbClean(l.dailyCapUsd)}`;
   if (pillDot) {
     pillDot.classList.remove("warn", "capped");
-    if (l.dailyCapped || l.monthlyCapped) {
+    if (l.dailyCapped || l.monthlyCapped || img?.dailyCapped || img?.monthlyCapped || img?.countCapped) {
       pillDot.classList.add("capped");
-    } else if (l.dailyPercent >= 75 || (summary.pendingApprovals || []).length > 0) {
+    } else if (l.dailyPercent >= 75 || (img?.dailyPercent ?? 0) >= 75 || (summary.pendingApprovals || []).length > 0) {
       pillDot.classList.add("warn");
     }
   }
@@ -402,9 +433,10 @@ export async function loadBudgetSummary(opts: { silent?: boolean } = {}): Promis
 function renderMergedBreakdown(summary: BudgetSummaryData): void {
   const el = document.getElementById("budget-today-breakdown");
   if (!el) return;
-  const rows: Array<{ track: "essential" | "leisure"; category: string; count: number; costUsd: number }> = [
+  const rows: Array<{ track: "essential" | "leisure" | "image_gen"; category: string; count: number; costUsd: number }> = [
     ...(summary.essential.todayBreakdown || []).map((b) => ({ track: "essential" as const, ...b })),
     ...(summary.leisure.todayBreakdown || []).map((b) => ({ track: "leisure" as const, ...b })),
+    ...(summary.imageGen?.todayBreakdown || []).map((b) => ({ track: "image_gen" as const, ...b })),
   ].sort((a, b) => b.costUsd - a.costUsd);
 
   const totalUsd = rows.reduce((sum, r) => sum + Math.max(0, r.costUsd), 0);
@@ -454,7 +486,7 @@ function renderLedgerRows(allEntries: BudgetLedgerEntry[]): void {
   const visible = filtered.slice(0, limit);
   ledgerEl.innerHTML = visible
     .map((e) => {
-      const trackLabel = e.track === "essential" ? "基础" : "零用钱";
+      const trackLabel = e.track === "essential" ? "基础" : e.track === "image_gen" ? "生图" : "零用钱";
       const icon = getLedgerIconSpec(e.category);
       const title = humanizeLedgerTitle(e);
       const metaParts = [formatFriendlyTime(e.createdAtMs), trackLabel];
@@ -488,18 +520,18 @@ function renderLedgerRows(allEntries: BudgetLedgerEntry[]): void {
 export function renderBudgetView(data: BudgetSummaryPayload | null | undefined): void {
   const summary = data?.summary;
   if (!summary) return;
-  const { essential: ess, leisure: leis, policy } = summary;
+  const { essential: ess, leisure: leis, imageGen: img, policy } = summary;
   state.budgetMode = policy.mode;
 
-  // Left Pane: Unified Budget (hero total + 2 in-bar rows)
+  // Left Pane: Unified Budget (hero total + 3 in-bar rows)
   const monthTotal = document.getElementById("budget-month-total");
   if (monthTotal) {
-    monthTotal.textContent = `本月 ${fmtRmbClean(ess.monthUsd + leis.monthUsd)}`;
+    monthTotal.textContent = `本月 ${fmtRmbClean(ess.monthUsd + leis.monthUsd + (img?.monthUsd ?? 0))}`;
   }
 
   const todayTotal = document.getElementById("budget-today-total");
   if (todayTotal) {
-    const formatted = fmtRmbClean(ess.todayUsd + leis.todayUsd);
+    const formatted = fmtRmbClean(ess.todayUsd + leis.todayUsd + (img?.todayUsd ?? 0));
     const numPart = formatted.replace(/^¥/, "");
     todayTotal.innerHTML = `<span class="budget-hero-currency">¥</span>${escapeHtml(numPart)}`;
   }
@@ -538,6 +570,35 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
   }
   renderTrackSegments("budget-leis-segments", leis.todayBreakdown, leis.todayUsd, leis.dailyCapUsd);
 
+  // Row 3: Image Generation
+  const imgSpent = document.getElementById("budget-img-spent");
+  const imgPctEl = document.getElementById("budget-img-pct");
+  const imgBadge = document.getElementById("budget-img-badge");
+  const imgCountEl = document.getElementById("budget-img-count");
+  const imgTodayUsd = img?.todayUsd ?? 0;
+  const imgDailyCap = img?.dailyCapUsd ?? policy.imageGenDailyCapUsd ?? 0.5;
+  const imgPct = imgDailyCap > 0 ? Math.round((imgTodayUsd / imgDailyCap) * 100) : 0;
+  if (imgSpent) imgSpent.textContent = fmtRmbClean(imgTodayUsd);
+  if (imgPctEl) imgPctEl.textContent = `${imgPct}%`;
+  if (imgCountEl) imgCountEl.textContent = `${img?.countToday ?? 0}/${img?.maxPerDay ?? policy.maxImageGenPerDay ?? 20} 张`;
+  if (imgBadge) {
+    if (policy.imageGenEnabled === false || img?.enabled === false) {
+      imgBadge.style.display = "inline";
+      imgBadge.textContent = "已关闭";
+    } else if (img?.dailyCapped || img?.monthlyCapped || img?.countCapped) {
+      imgBadge.style.display = "inline";
+      imgBadge.textContent = "超额";
+    } else {
+      imgBadge.style.display = "none";
+    }
+  }
+  renderTrackSegments("budget-img-segments", img?.todayBreakdown, imgTodayUsd, imgDailyCap);
+
+  const builderPill = document.getElementById("kernel-builder-budget-pill");
+  if (builderPill) {
+    builderPill.textContent = `生图 ${fmtRmbClean(imgTodayUsd)} / ${fmtRmbClean(imgDailyCap)} · ${img?.countToday ?? 0}/${img?.maxPerDay ?? 20} 张`;
+  }
+
   renderMergedBreakdown(summary);
 
   // Sync inline cap inputs & advanced settings (without clobbering active typing focus)
@@ -564,6 +625,11 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
   setValIfNotFocused("input-max-listen-day", policy.maxListenClipsPerDay);
   setValIfNotFocused("input-max-listen-sec", policy.maxListenClipSeconds);
   setValIfNotFocused("input-confirm-usd", policy.confirmThresholdUsd);
+  setValIfNotFocused("input-img-daily-rmb", ((policy.imageGenDailyCapUsd ?? 0.5) * USD_TO_RMB).toFixed(2));
+  setValIfNotFocused("input-img-monthly", policy.imageGenMonthlyCapUsd ?? 5.0);
+  setValIfNotFocused("input-img-max-day", policy.maxImageGenPerDay ?? 20);
+  const imgEnabledEl = inputById("input-img-enabled");
+  if (imgEnabledEl) imgEnabledEl.checked = policy.imageGenEnabled !== false;
 
   const audioKey = `${policy.audioProvider}::${policy.audioModel}`;
   const visionKey = `${policy.visionProvider}::${policy.visionModel}`;
@@ -632,6 +698,8 @@ export async function saveBudgetPolicy(opts: { silent?: boolean } = {}): Promise
   };
   const audio = splitModel("select-audio-model", "penguin-go", "gemini-4-argon");
   const vision = splitModel("select-vision-model", "penguin-go", "gemini-3.8-flash");
+  const imgModel = splitModel("select-img-model", "penguin-go", "gemini-nano-banana-2.1");
+  const imgEnabledEl = inputById("input-img-enabled");
   const policy = {
     mode: state.budgetMode || "allowance",
     leisureDailyCapUsd: rmbToUsd(num("input-leis-daily-rmb", 0.36)),
@@ -646,6 +714,12 @@ export async function saveBudgetPolicy(opts: { silent?: boolean } = {}): Promise
     audioModel: audio.model,
     visionProvider: vision.provider,
     visionModel: vision.model,
+    imageGenEnabled: imgEnabledEl ? imgEnabledEl.checked : true,
+    imageGenDailyCapUsd: rmbToUsd(num("input-img-daily-rmb", 3.63)),
+    imageGenMonthlyCapUsd: num("input-img-monthly", 5.0),
+    maxImageGenPerDay: num("input-img-max-day", 20),
+    imageGenProvider: imgModel.provider,
+    imageGenModel: imgModel.model,
   };
   try {
     const res = await fetch(apiUrl("budget"), {

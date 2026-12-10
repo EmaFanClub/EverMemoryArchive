@@ -1,9 +1,13 @@
 {
   "id": "bookshop_display_table",
-  "name": { "zh": "新书展示台" },
+  "name": { "zh": "新书展示台", "en": "New Books Display" },
   "type": "furniture",
   "parts": [
-    { "id": "body", "z": 102, "preset": "new_books_shelf" }
+    {
+      "id": "body",
+      "z": 102,
+      "sprite": { "src": "bookshop-display.png", "rect": [365, 310, 220, 182] }
+    }
   ],
   "click": { "type": "kernel_interact", "objectId": "obj:new-books-shelf" }
 }

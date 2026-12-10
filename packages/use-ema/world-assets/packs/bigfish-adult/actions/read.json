@@ -1,43 +1,27 @@
 {
   "id": "read",
-  "name": "read",
+  "name": "阅读书籍",
   "tags": [
     "read",
-    "reading"
+    "reading",
+    "read_book"
   ],
-  "asset": "sheetRead",
+  "asset": "atoriRead",
   "cell": [
-    350,
+    320,
     360
   ],
-  "randomStart": true,
   "frames": [
     {
+      "asset": "atoriRead",
       "rect": [
         0,
         0,
-        350,
-        360
-      ],
-      "durationMs": 4000
-    },
-    {
-      "rect": [
-        350,
-        0,
-        350,
-        360
-      ],
-      "durationMs": 4000
-    },
-    {
-      "rect": [
-        700,
-        0,
-        350,
+        320,
         360
       ],
       "durationMs": 4000
     }
-  ]
+  ],
+  "loop": true
 }

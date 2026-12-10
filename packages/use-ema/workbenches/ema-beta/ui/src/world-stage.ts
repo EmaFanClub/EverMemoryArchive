@@ -5,7 +5,8 @@ export type WorldMapId =
   | "bedroom"
   | "garden"
   | "lighthouse-square"
-  | "bookshop";
+  | "bookshop"
+  | (string & {});
 
 export type PeriodId =
   | "deepNight"
@@ -36,10 +37,10 @@ export const MAP_DEFINITIONS: WorldMapDef[] = [
 
 export const FURNITURE_KERNEL_OBJECT_MAP: Record<string, string> = {
   living_plant: "obj:window-plant",
-  kitchen_counter: "obj:tea-set",
-  bookshelf: "obj:short-story-book",
-  desk: "obj:journal-book",
   whale_toy: "obj:piano",
+  wall_mural: "obj:piano",
+  desk: "obj:journal-book",
+  wall_decor: "obj:short-story-book",
   garden_tea: "obj:rattan-chair",
   garden_swing: "obj:wind-chime",
   lighthouse_vane: "obj:lighthouse-vane",
@@ -254,6 +255,7 @@ export interface WorldScenePayload {
   pet?: PetDef;
   animations?: ActionDef[];
   actions?: Record<string, ActionDef> | ActionDef[];
+  customActions?: Array<{ actionId: string; title: string; posture: string; animId?: string }>;
 }
 
 export interface GeomState {
@@ -1357,12 +1359,11 @@ const PRESETS: Record<string, PresetFn> = {
 
   square_lamp_glow: (ctx) => {
     if (!ctx.roomProps.squareLamp) return null;
-    const p = project(ctx.geom, 5.5, 2.0);
     return hSvg(
       "g",
       { className: "fh-light-source", "pointer-events": "none" },
-      hSvg("circle", { cx: p[0], cy: p[1] - 144, r: 95, fill: "url(#fh-lamp-glow)", opacity: 0.72 }),
-      hSvg("ellipse", { cx: p[0], cy: p[1] + 6, rx: 135, ry: 52, fill: "url(#fh-lamp-glow)", opacity: 0.4 }),
+      hSvg("circle", { cx: 460, cy: 268, r: 95, fill: "url(#fh-lamp-glow)", opacity: 0.72 }),
+      hSvg("ellipse", { cx: 460, cy: 485, rx: 135, ry: 48, fill: "url(#fh-lamp-glow)", opacity: 0.36 }),
     );
   },
 
@@ -1436,12 +1437,11 @@ const PRESETS: Record<string, PresetFn> = {
 
   bookshop_pendant_glow: (ctx) => {
     if (!ctx.roomProps.bookshopLamp) return null;
-    const p = project(ctx.geom, 6.2, 6.4);
     return hSvg(
       "g",
       { className: "fh-light-source", "pointer-events": "none" },
-      hSvg("circle", { cx: p[0], cy: 175, r: 120, fill: "url(#fh-lamp-glow)", opacity: 0.62 }),
-      hSvg("ellipse", { cx: p[0], cy: p[1] - 20, rx: 190, ry: 78, fill: "url(#fh-lamp-glow)", opacity: 0.36 }),
+      hSvg("circle", { cx: 499, cy: 118, r: 130, fill: "url(#fh-lamp-glow)", opacity: 0.64 }),
+      hSvg("ellipse", { cx: 499, cy: 375, rx: 220, ry: 85, fill: "url(#fh-lamp-glow)", opacity: 0.36 }),
     );
   },
 };
@@ -1613,6 +1613,7 @@ function resolveCharacterAnchor(
   } else if (b === "sit" || b === "watch_tv" || b.startsWith("lounge")) {
     if (mapId === "living" && findDef("sofa")) ref = "sofa:sit";
     else if (mapId === "garden" && findDef("garden_tea")) ref = "garden_tea:sit";
+    else if (mapId === "lighthouse-square" && findDef("square_bench")) ref = "square_bench:sit";
   } else if (b === "tea" || b === "snack_tea") {
     if (mapId === "garden" && findDef("garden_tea")) ref = "garden_tea:sit";
   } else if (b === "swing" || b === "swing_sleep") {
@@ -1671,6 +1672,7 @@ function resolveSpotForBehavior(geom: GeomState, behaviorId: string, mapId: Worl
   const b = behaviorId.toLowerCase();
   const s = geom.spots;
   if (b.includes("stargaze") || b.includes("vane")) return s.vane ? project(geom, s.vane.fx, s.vane.fy) : s.window ? project(geom, s.window.fx, s.window.fy) : project(geom, geom.cols / 2, geom.rows / 2);
+  if (b.includes("stretch") || b.includes("plant")) return s.plant ? project(geom, s.plant.fx, s.plant.fy) : project(geom, geom.cols / 2, geom.rows / 2);
   if (b.includes("bench")) return s.bench ? project(geom, s.bench.fx, s.bench.fy) : project(geom, geom.cols / 2, geom.rows / 2);
   if (b.includes("board")) return s.board ? project(geom, s.board.fx, s.board.fy) : project(geom, geom.cols / 2, geom.rows / 2);
   if (b.includes("work") || b.includes("journal")) return s.desk ? project(geom, s.desk.fx, s.desk.fy) : s.table ? project(geom, s.table.fx, s.table.fy) : project(geom, geom.cols / 2, geom.rows / 2);
@@ -1783,6 +1785,8 @@ const POSTURE_LABELS: Record<string, string> = {
   working: "专心记录中",
   work: "专心记录中",
   walking: "漫步观察中",
+  walk: "漫步观察中",
+  tea: "品茶小憩中",
   playing: "开心玩耍中",
   play: "开心玩耍中",
   stargaze: "仰望星空中",
@@ -1796,39 +1800,64 @@ const POSTURE_LABELS: Record<string, string> = {
 };
 
 function mapActionToAnimationId(behaviorId: string, anchorAnim: string | null): string {
+  const b0 = behaviorId.toLowerCase();
+  if (b0.includes("tea") || b0.includes("brew_tea")) return "sit_tea";
+  if (b0.includes("swing")) return "swing";
   if (anchorAnim) return anchorAnim;
   const b = behaviorId.toLowerCase();
-  if (b.includes("sleep") || b.includes("nap") || b === "resting") return "sleep";
+  if (b.startsWith("custom:")) return b.slice("custom:".length);
+  if (b.includes("sleep") || b.includes("nap")) return "sleep";
   if (b.includes("doze")) return "doze45";
+  if (b.includes("lounge")) return "lounge45";
   if (b.includes("read") || b.includes("book")) return "read";
-  if (b.includes("work") || b.includes("journal") || b.includes("organizing")) return "work45";
+  if (b.includes("work") || b.includes("journal")) return "work45";
   if (b.includes("play") || b.includes("piano") || b.includes("whale")) return "play";
   if (b.includes("stargaze") || b.includes("vane")) return "stargaze";
   if (b.includes("swing")) return "swing";
+  if (b.includes("cook")) return "cook";
+  if (b.includes("tea") || b.includes("brew_tea")) return "sit_tea";
   if (b.includes("snack")) return "eat_snack";
-  if (b.includes("meal") || b.includes("eat") || b.includes("cook")) return "eat_main";
-  if (b.includes("sit") || b.includes("bench") || b.includes("tea") || b.includes("watch_tv")) return "sit";
+  if (b.includes("meal") || b.includes("eat")) return "eat_main";
+  if (b.includes("walk") || b.includes("stroll")) return "walk";
+  if (b.includes("sit") || b.includes("bench") || b.includes("watch_tv") || b === "resting") return "sit";
   if (b.includes("stretch") || b.includes("plant")) return "stretch";
+  if (b.includes("organizing") || b.includes("tidy")) return "idle";
   return "idle";
 }
 
+const BUILTIN_KERNEL_ACTIONS = new Set([
+  "action:read_book",
+  "action:journal",
+  "action:tidy_room",
+  "action:brew_tea",
+  "action:stroll_square",
+  "action:rest",
+  "action:no_action",
+]);
+
 function mapSnapshotPostureToBehavior(posture?: string, lastAction?: string): string {
   if (lastAction) {
+    if (lastAction.startsWith("action:") && !BUILTIN_KERNEL_ACTIONS.has(lastAction)) {
+      const slug = lastAction.slice("action:".length).toLowerCase().replace(/[^a-z0-9_]+/g, "_");
+      return `custom:${slug}`;
+    }
     if (lastAction.includes("window-plant")) return "stretch";
-    if (lastAction.includes("tea-set") || lastAction.includes("rattan-chair") || lastAction.includes("brew_tea")) return "tea";
-    if (lastAction.includes("short-story-book") || lastAction.includes("new-books-shelf") || lastAction.includes("bookstore-board") || lastAction.includes("read_book")) return "read";
-    if (lastAction.includes("journal")) return "work";
+    if (lastAction.includes("tea-set") || lastAction.includes("rattan-chair") || lastAction === "action:brew_tea") return "tea";
+    if (lastAction.includes("short-story-book") || lastAction.includes("new-books-shelf") || lastAction.includes("bookstore-board") || lastAction === "action:read_book") return "read";
+    if (lastAction === "action:journal" || lastAction.includes("journal-book")) return "work";
     if (lastAction.includes("piano")) return "play";
     if (lastAction.includes("wind-chime")) return "swing";
     if (lastAction.includes("lighthouse-vane")) return "stargaze";
-    if (lastAction.includes("square-bench")) return "sit";
+    if (lastAction.includes("square-bench") || lastAction === "action:rest") return "sit";
+    if (lastAction === "action:stroll_square") return "walk";
+    if (lastAction === "action:tidy_room") return "idle";
   }
   const p = (posture || "").toLowerCase();
   if (p === "reading") return "read";
-  if (p === "working" || p === "organizing") return "work";
+  if (p === "working") return "work";
   if (p === "sleeping") return "sleep";
   if (p === "resting") return "sit";
-  if (p === "walking") return "stretch";
+  if (p === "walking") return "walk";
   if (p === "playing") return "play";
   return "idle";
 }
@@ -1840,8 +1869,11 @@ export class WorldStageController {
   private errorByMap = new Map<WorldMapId, string>();
 
   private viewedMapId: WorldMapId = "living";
+  private dynamicMaps: WorldMapDef[] = [];
   private userSelectedMap = false;
   private lastPersonaId: string | null = null;
+  private lastLocationId: string | null = null;
+  private lastFactToken: string | null = null;
   private snapshot: WorldSceneSnapshotInput | null = null;
 
   private behaviorId = "idle";
@@ -1854,8 +1886,9 @@ export class WorldStageController {
   private swingTimer: ReturnType<typeof setTimeout> | null = null;
   private clockTimer: ReturnType<typeof setInterval> | null = null;
   private swingPhase: "empty" | "center" | "front" | "back" = "center";
-  private zoomMode: "default" | "fit" = "default";
+  private zoomMode: "default" | "fit" = "fit";
   private movingToPlace = false;
+  private intentInFlight = false;
 
   private roomProps: RoomPropsState = {
     deskLamp: false,
@@ -1872,6 +1905,10 @@ export class WorldStageController {
   };
   private seasonOverride: SeasonId | null = null;
   private mounted = false;
+  private activeCharSvg: SVGElement | null = null;
+  private activeActionDef: ActionDef | null = null;
+  private activePetAssets: Record<string, PetAssetDef> | null = null;
+  private activeCharHeight = 160;
 
   constructor(callbacks: WorldStageCallbacks) {
     this.callbacks = callbacks;
@@ -1894,6 +1931,9 @@ export class WorldStageController {
   public unmount(): void {
     this.mounted = false;
     this.clearAnimTimer();
+    this.activeCharSvg = null;
+    this.activeActionDef = null;
+    this.activePetAssets = null;
     this.clearSwingTimer();
     if (this.clockTimer) {
       clearInterval(this.clockTimer);
@@ -1904,21 +1944,47 @@ export class WorldStageController {
   public setSnapshot(snap: WorldSceneSnapshotInput | null): void {
     this.snapshot = snap;
     const pid = snap?.presence?.personaId || null;
+    const locId = snap?.presence?.currentLocationId || null;
+    const factToken = snap?.presence?.factToken || null;
+    let forceRefreshBehavior = false;
     if (pid !== this.lastPersonaId) {
       this.lastPersonaId = pid;
+      this.lastLocationId = locId;
+      this.lastFactToken = factToken;
       this.userSelectedMap = false;
       this.lastKernelAction = "";
+      this.behaviorThought = "";
+      forceRefreshBehavior = true;
+    } else if (locId && locId !== this.lastLocationId) {
+      this.lastLocationId = locId;
+      this.lastFactToken = factToken;
+      this.lastKernelAction = "";
+      this.behaviorThought = "";
+      forceRefreshBehavior = true;
+      if (!this.userSelectedMap) {
+        const matched = this.getMapList().find((m) => m.kernelPlaceId === locId);
+        if (matched && matched.id !== this.viewedMapId) {
+          this.viewedMapId = matched.id;
+          void this.ensureMapLoaded(this.viewedMapId);
+        }
+      }
     }
 
     if (snap?.presence?.currentLocationId && !this.userSelectedMap) {
-      const matched = MAP_DEFINITIONS.find((m) => m.kernelPlaceId === snap.presence.currentLocationId);
+      const matched = this.getMapList().find((m) => m.kernelPlaceId === snap.presence.currentLocationId);
       if (matched && matched.id !== this.viewedMapId) {
         this.viewedMapId = matched.id;
         void this.ensureMapLoaded(this.viewedMapId);
       }
     }
 
-    if (snap?.presence) {
+    const factChanged = Boolean(factToken && factToken !== this.lastFactToken);
+    if (factChanged) {
+      this.lastFactToken = factToken;
+      this.lastKernelAction = "";
+    }
+
+    if (snap?.presence && (factChanged || forceRefreshBehavior || !this.behaviorId)) {
       const nextBehavior = mapSnapshotPostureToBehavior(snap.presence.posture, this.lastKernelAction);
       if (nextBehavior !== this.behaviorId) {
         this.setBehavior(nextBehavior);
@@ -1936,11 +2002,22 @@ export class WorldStageController {
     if (isUserClick) this.userSelectedMap = true;
     if (this.viewedMapId !== mapId) {
       this.viewedMapId = mapId;
-      this.zoomMode = "default";
+      this.zoomMode = "fit";
       this.renderTabs();
       this.renderStageOnly();
       this.renderControls();
       void this.ensureMapLoaded(mapId);
+    }
+  }
+
+  public invalidateMapCache(mapId?: WorldMapId): void {
+    if (mapId) {
+      this.cache.delete(mapId);
+    } else {
+      this.cache.clear();
+    }
+    if (this.mounted) {
+      void this.ensureMapLoaded(this.viewedMapId);
     }
   }
 
@@ -1952,6 +2029,8 @@ export class WorldStageController {
   }
 
   private friendlyReactionForAction(actionId: string): string {
+    const customTitle = this.cache.get(this.viewedMapId)?.customActions?.find((a) => a.actionId === actionId)?.title;
+    if (customTitle) return customTitle;
     if (actionId.includes("window-plant")) return "给窗台绿植浇了点水";
     if (actionId.includes("tea-set")) return "泡好了一壶热茶";
     if (actionId.includes("short-story-book") || actionId.includes("new-books-shelf")) return "翻开新书看了起来";
@@ -1978,6 +2057,42 @@ export class WorldStageController {
     }
   }
 
+  private updateCharacterFrameOnly(): void {
+    const svgEl = this.activeCharSvg;
+    const actionDef = this.activeActionDef;
+    const assets = this.activePetAssets;
+    if (!svgEl || !actionDef || !assets || !this.mounted) return;
+    const frames = actionDef.frames;
+    if (!frames.length) return;
+    const curFrame = frames[this.animFrameIdx % frames.length];
+    const assetKey = curFrame.asset || actionDef.asset || "sheetIdle";
+    const assetInfo = assets[assetKey];
+    if (!assetInfo?.path) return;
+    const cellW = actionDef.cell?.[0] || curFrame.rect[2];
+    const cellH = actionDef.cell?.[1] || curFrame.rect[3];
+    const h = this.activeCharHeight - (curFrame.squash || 0);
+    const w = h * (cellW / cellH);
+    svgEl.setAttribute("x", (-w / 2).toFixed(1));
+    svgEl.setAttribute("y", (-h).toFixed(1));
+    svgEl.setAttribute("width", w.toFixed(1));
+    svgEl.setAttribute("height", h.toFixed(1));
+    svgEl.setAttribute("viewBox", `${curFrame.rect[0]} ${curFrame.rect[1]} ${curFrame.rect[2]} ${curFrame.rect[3]}`);
+    const imgEl = svgEl.querySelector("image");
+    if (imgEl) {
+      imgEl.setAttribute("href", assetUrl(assetInfo.path));
+      imgEl.setAttribute("width", String(assetInfo.width));
+      imgEl.setAttribute("height", String(assetInfo.height));
+    }
+    if (frames.length > 1) {
+      const delayMs = clampNumber(curFrame.durationMs, 250, 8000, 1200);
+      this.animTimer = setTimeout(() => {
+        if (!this.mounted) return;
+        this.animFrameIdx = (this.animFrameIdx + 1) % frames.length;
+        this.updateCharacterFrameOnly();
+      }, delayMs);
+    }
+  }
+
   private clearAnimTimer(): void {
     if (this.animTimer) {
       clearTimeout(this.animTimer);
@@ -1998,7 +2113,7 @@ export class WorldStageController {
       this.swingPhase = "center";
       return;
     }
-    const seq: Array<"center" | "front" | "center" | "back"> = ["center", "front", "center", "back"];
+    const seq: Array<"empty"> = ["empty"];
     let step = 0;
     this.swingPhase = seq[0];
     const tick = () => {
@@ -2008,7 +2123,7 @@ export class WorldStageController {
       this.renderStageOnly();
       this.swingTimer = setTimeout(tick, 1000);
     };
-    this.swingTimer = setTimeout(tick, 1100);
+    // swing renders atori-swing sprite over empty hanging seat
   }
 
   private async ensureMapLoaded(mapId: WorldMapId): Promise<void> {
@@ -2025,9 +2140,22 @@ export class WorldStageController {
 
     try {
       const res = await fetch(apiUrl(`/kernel/world-scene?map=${encodeURIComponent(mapId)}`));
-      const data = (await res.json().catch(() => ({}))) as WorldScenePayload & { error?: string };
+      const data = (await res.json().catch(() => ({}))) as WorldScenePayload & {
+        error?: string | { message?: string; code?: string };
+      };
       if (!res.ok || data.ok === false) {
-        throw new Error(data.error || `HTTP ${res.status}`);
+        const errMsg = typeof data.error === "string"
+          ? data.error
+          : (data.error && typeof data.error === "object" ? (data.error.message || data.error.code) : "");
+        throw new Error(errMsg || `HTTP ${res.status}`);
+      }
+      if (Array.isArray(data.mapsIndex?.maps)) {
+        this.dynamicMaps = data.mapsIndex.maps.filter((m) => m && m.id && m.kernelPlaceId);
+      }
+      if (data.pet?.assets) {
+        for (const asset of Object.values(data.pet.assets)) {
+          if (asset?.path) probeAssetImage(asset.path);
+        }
       }
       this.cache.set(mapId, data);
     } catch (err) {
@@ -2042,8 +2170,17 @@ export class WorldStageController {
     }
   }
 
+  private getMapList(): WorldMapDef[] {
+    const out = [...MAP_DEFINITIONS];
+    for (const dm of this.dynamicMaps) {
+      if (!out.some((m) => m.id === dm.id)) out.push(dm);
+    }
+    return out;
+  }
+
   private getActiveMapDef(): WorldMapDef {
-    return MAP_DEFINITIONS.find((m) => m.id === this.viewedMapId) || MAP_DEFINITIONS[0];
+    const list = this.getMapList();
+    return list.find((m) => m.id === this.viewedMapId) || list[0];
   }
 
   private isAtoriHere(): boolean {
@@ -2052,7 +2189,7 @@ export class WorldStageController {
   }
 
   private resolveLocationDisplayName(placeId: string): string {
-    const def = MAP_DEFINITIONS.find((m) => m.kernelPlaceId === placeId);
+    const def = this.getMapList().find((m) => m.kernelPlaceId === placeId);
     if (def) return def.label;
     if (this.snapshot?.opportunity?.currentLocation?.placeId === placeId) {
       return this.snapshot.opportunity.currentLocation.name;
@@ -2065,7 +2202,7 @@ export class WorldStageController {
     if (!tabsEl) return;
     const currentPlaceId = this.snapshot?.presence?.currentLocationId || "";
 
-    tabsEl.innerHTML = MAP_DEFINITIONS.map((m) => {
+    tabsEl.innerHTML = this.getMapList().map((m) => {
       const isSelected = m.id === this.viewedMapId;
       const isHere = Boolean(currentPlaceId) && m.kernelPlaceId === currentPlaceId;
       return `
@@ -2074,10 +2211,10 @@ export class WorldStageController {
           role="tab"
           aria-selected="${isSelected ? "true" : "false"}"
           class="world-map-tab ${isSelected ? "is-active" : ""} ${isHere ? "has-atori" : ""}"
-          data-world-map-tab="${m.id}"
+          data-world-map-tab="${escHtml(m.id)}"
         >
-          <span class="world-tab-icon" aria-hidden="true">${m.icon}</span>
-          <span class="world-tab-label">${m.label}</span>
+          <span class="world-tab-icon" aria-hidden="true">${escHtml(m.icon)}</span>
+          <span class="world-tab-label">${escHtml(m.label)}</span>
           ${isHere ? `<span class="world-tab-here-badge" title="Atori 当前所在地">● Atori 在这里</span>` : ""}
         </button>`;
     }).join("");
@@ -2092,11 +2229,11 @@ export class WorldStageController {
 
   private resolveActionDef(payload: WorldScenePayload, animId: string): ActionDef | null {
     const animList: ActionDef[] = [];
-    if (Array.isArray(payload.animations)) animList.push(...payload.animations);
     if (Array.isArray(payload.actions)) animList.push(...payload.actions);
     else if (payload.actions && typeof payload.actions === "object") {
       animList.push(...Object.values(payload.actions));
     }
+    if (Array.isArray(payload.animations)) animList.push(...payload.animations);
     const candidates = [animId, `fish:${animId}`, animId.replace(/^fish:/, "")];
     for (const key of candidates) {
       const found = animList.find((a) => a && (a.id === key || a.tags?.includes(key)));
@@ -2111,6 +2248,9 @@ export class WorldStageController {
     if (!container) return;
 
     this.clearAnimTimer();
+    this.activeCharSvg = null;
+    this.activeActionDef = null;
+    this.activePetAssets = null;
     const mapDef = this.getActiveMapDef();
     const payload = this.cache.get(this.viewedMapId);
     const err = this.errorByMap.get(this.viewedMapId);
@@ -2195,7 +2335,7 @@ export class WorldStageController {
     // Build SVG DOM
     const svg = hSvg("svg", {
       viewBox: `0 0 ${camW} ${camH}`,
-      preserveAspectRatio: "xMidYMid slice",
+      preserveAspectRatio: "xMidYMid meet",
       className: "fh-scene",
       role: "img",
       "aria-label": `${mapDef.label} 等距立体场景`,
@@ -2280,10 +2420,22 @@ export class WorldStageController {
           content = wrapOffset;
         }
 
-        const clickable = Boolean(def.click) || Boolean(FURNITURE_KERNEL_OBJECT_MAP[def.id]);
+        const isLightLayer = part.layer === "light";
+        const clickable = !isLightLayer && (Boolean(def.click) || Boolean(FURNITURE_KERNEL_OBJECT_MAP[def.id]));
         const propG = hSvg("g", {
           className: clickable ? `fh-prop fh-prop-${def.id}` : `fh-prop-static fh-prop-${def.id}`,
-          ...(clickable ? { "data-furniture-id": def.id, role: "button", tabindex: "0", "aria-label": localizeText(def.name, def.id) } : {}),
+          ...(clickable
+            ? {
+                "data-furniture-id": def.id,
+                role: "button",
+                tabindex: "0",
+                "pointer-events": "bounding-box",
+                style: "cursor:pointer",
+                "aria-label": localizeText(def.name, def.id),
+              }
+            : isLightLayer
+              ? { "pointer-events": "none" }
+              : {}),
         }, content);
 
         if (clickable) {
@@ -2317,7 +2469,7 @@ export class WorldStageController {
 
     // Animated Atori Sprite (ONLY when petHere)
     if (petHere) {
-      const hideBodyForSwing = this.behaviorId.startsWith("swing") && this.swingPhase !== "empty";
+      const hideBodyForSwing = false;
       if (!hideBodyForSwing) {
         const animId = mapActionToAnimationId(this.behaviorId, charAnchor?.animation || null);
         const actionDef = this.resolveActionDef(payload, animId);
@@ -2340,7 +2492,7 @@ export class WorldStageController {
           const assetInfo = payload.pet.assets[assetKey];
           if (assetInfo?.path) {
             const st = probeAssetImage(assetInfo.path);
-            if (st === "ok") {
+            if (st !== "error") {
               usedSpriteSheet = true;
               const cellW = actionDef.cell?.[0] || curFrame.rect[2];
               const cellH = actionDef.cell?.[1] || curFrame.rect[3];
@@ -2364,6 +2516,10 @@ export class WorldStageController {
                 preserveAspectRatio: "none",
               }));
               breatheG.appendChild(nestedSvg);
+              this.activeCharSvg = nestedSvg;
+              this.activeActionDef = actionDef;
+              this.activePetAssets = payload.pet.assets;
+              this.activeCharHeight = charHeight;
             }
           }
           if (frames.length > 1) {
@@ -2371,7 +2527,7 @@ export class WorldStageController {
             this.animTimer = setTimeout(() => {
               if (!this.mounted) return;
               this.animFrameIdx = (this.animFrameIdx + 1) % frames.length;
-              this.renderStageOnly();
+              this.updateCharacterFrameOnly();
             }, delayMs);
           }
         }
@@ -2427,6 +2583,7 @@ export class WorldStageController {
     stageEl.setAttribute("data-map", this.viewedMapId);
     stageEl.setAttribute("data-room-light", roomLit ? "on" : "off");
     stageEl.style.aspectRatio = `${camW} / ${camH}`;
+    stageEl.style.maxWidth = `${Math.round(580 * (camW / camH))}px`;
     stageEl.style.setProperty("--fh-ambient-alpha", ambientAlpha.toFixed(3));
     stageEl.appendChild(svg);
 
@@ -2459,7 +2616,10 @@ export class WorldStageController {
       const relX = clampNumber(((charX - camX) / camW) * 100, 14, 86, 50);
       const relY = clampNumber(((charY - camY - 190) / camH) * 100, 14, 78, 35);
       const activeThought = Date.now() < this.thoughtExpiresAt ? this.behaviorThought : "";
-      const postureText = POSTURE_LABELS[this.behaviorId] || POSTURE_LABELS[this.snapshot?.presence?.posture || ""] || "轻声陪伴中";
+      const customActionTitle = this.behaviorId.startsWith("custom:")
+        ? this.cache.get(this.viewedMapId)?.customActions?.find((a) => a.animId === this.behaviorId.slice("custom:".length) || a.actionId === `action:${this.behaviorId.slice("custom:".length)}`)?.title
+        : "";
+      const postureText = customActionTitle || POSTURE_LABELS[this.behaviorId] || POSTURE_LABELS[this.snapshot?.presence?.posture || ""] || "轻声陪伴中";
       const pillText = activeThought || postureText;
 
       const pill = document.createElement("div");
@@ -2527,13 +2687,21 @@ export class WorldStageController {
 
     if (mappedObjectId) {
       const inObjects = Boolean(this.snapshot?.objects?.some((o) => o.objectId === mappedObjectId));
-      if (!this.isAtoriHere()) {
-        this.callbacks.onNotify?.(`Atori 不在当前地点，点击右上「让 Atori 来这里」即可与${localizeText(def.name, def.id)}互动`);
-        return;
-      }
       if (inObjects || click?.type === "kernel_interact") {
-        this.setLastAction(`interact:${mappedObjectId}`);
-        await this.callbacks.onInteractObject(mappedObjectId);
+        if (!this.isAtoriHere()) {
+          this.callbacks.onNotify?.(`Atori 不在当前地点，点击上方「让 Atori 来这里」即可与${localizeText(def.name, def.id)}互动`);
+          return;
+        }
+        if (this.intentInFlight) return;
+        this.intentInFlight = true;
+        try {
+          const ok = await this.callbacks.onInteractObject(mappedObjectId);
+          if (ok) {
+            this.setLastAction(`interact:${mappedObjectId}`);
+          }
+        } finally {
+          this.intentInFlight = false;
+        }
         return;
       }
     }
@@ -2544,27 +2712,27 @@ export class WorldStageController {
         this.callbacks.onNotify?.("Atori 不在当前地点，点击「让 Atori 来这里」即可互动");
         return;
       }
-      this.handleCozyEvent(click.id, localizeText(def.name, def.id));
+      await this.handleCozyEvent(click.id, localizeText(def.name, def.id));
     }
   }
 
-  private handleCozyEvent(eventId: string, label: string): void {
+  private async handleCozyEvent(eventId: string, label: string): Promise<void> {
     const reactionMap: Record<string, { behavior: string; thought: string; action?: string }> = {
-      nap_bedroom: { behavior: "sleep", thought: "钻进被窝小憩一会儿 ~" },
-      sleep_bedroom: { behavior: "sleep", thought: "盖好被子安心休息中…" },
+      nap_bedroom: { behavior: "sleep", thought: "钻进被窝小憩一会儿 ~", action: "action:rest" },
+      sleep_bedroom: { behavior: "sleep", thought: "盖好被子安心休息中…", action: "action:rest" },
       work_bedroom: { behavior: "work", thought: "在书桌前整理笔记", action: "action:journal" },
       play_bedroom: { behavior: "play", thought: "抱起软绵绵的小鲸鱼玩偶 ~" },
       read_bedroom: { behavior: "read", thought: "靠在床边翻几页短篇", action: "action:read_book" },
       stargaze: { behavior: "stargaze", thought: "透过望远镜看看夜空星辰" },
-      sit: { behavior: "sit", thought: "窝在沙发上歇一会儿 ~" },
+      sit: { behavior: "sit", thought: "窝在沙发上歇一会儿 ~", action: "action:rest" },
       watch_tv: { behavior: "watch_tv", thought: "打开客厅电视看一会儿" },
       cook: { behavior: "cook", thought: "在厨房台面准备热茶点心", action: "action:brew_tea" },
-      meal: { behavior: "meal", thought: "乖乖坐在餐桌前享用暖餐" },
-      eat: { behavior: "meal", thought: "认真吃顿暖乎乎的饭" },
-      play_living: { behavior: "play", thought: "在茶几旁发现小惊喜 ~" },
+      meal: { behavior: "meal", thought: "乖乖坐在餐桌前享用暖餐", action: "action:brew_tea" },
+      eat: { behavior: "meal", thought: "认真吃顿暖乎乎的饭", action: "action:brew_tea" },
+      play_living: { behavior: "play", thought: "在茶几旁发现小惊喜 ~", action: "action:tidy_room" },
       stretch_living: { behavior: "stretch", thought: "伸个懒腰看看绿植" },
       window_living: { behavior: "stargaze", thought: "看着客厅鲸鱼挂画发会儿呆" },
-      idle_living: { behavior: "read", thought: "从书架挑了一本小册子", action: "action:read_book" },
+      idle_living: { behavior: "idle", thought: "在客厅书架前整理了一下书脊 ~", action: "action:tidy_room" },
       swing: { behavior: "swing", thought: "在阳台吊椅里轻轻晃呀晃 ~" },
       tea: { behavior: "tea", thought: "在阳台藤椅旁泡杯热茶", action: "action:brew_tea" },
       stretch_garden: { behavior: "stretch", thought: "呼吸一下花园阳台的新鲜空气" },
@@ -2576,16 +2744,29 @@ export class WorldStageController {
     if (eventId === "watch_tv") {
       this.roomProps.tvOn = !this.roomProps.tvOn;
     }
-    this.setBehavior(entry.behavior, entry.thought);
-    this.renderStageOnly();
-    this.renderControls();
 
     if (entry.action && this.isAtoriHere()) {
       const allowed = this.snapshot?.opportunity?.allowedTransitions?.some((t) => t.actionId === entry.action);
       if (allowed && this.callbacks.onTriggerTransition) {
-        void this.callbacks.onTriggerTransition(entry.action);
+        if (this.intentInFlight) return;
+        this.intentInFlight = true;
+        try {
+          const ok = await this.callbacks.onTriggerTransition(entry.action);
+          if (!ok) {
+            this.renderStageOnly();
+            this.renderControls();
+            return;
+          }
+          this.lastKernelAction = entry.action;
+        } finally {
+          this.intentInFlight = false;
+        }
       }
     }
+
+    this.setBehavior(entry.behavior, entry.thought);
+    this.renderStageOnly();
+    this.renderControls();
   }
 
   private renderControls(): void {
@@ -2658,15 +2839,24 @@ export class WorldStageController {
             this.callbacks.onNotify?.("Atori 不在当前地点，点击「让 Atori 来这里」即可互动");
             return;
           }
-          this.setLastAction(`interact:${ctrl.objectId}`);
-          await this.callbacks.onInteractObject(ctrl.objectId);
+          if (this.intentInFlight) return;
+          this.intentInFlight = true;
+          try {
+            const ok = await this.callbacks.onInteractObject(ctrl.objectId);
+            if (ok) {
+              this.setLastAction(`interact:${ctrl.objectId}`);
+            }
+          } finally {
+            this.intentInFlight = false;
+          }
         } else if (ctrl.kind === "event" && ctrl.id) {
           if (!this.isAtoriHere()) {
             this.callbacks.onNotify?.("Atori 不在当前地点，点击「让 Atori 来这里」即可互动");
             return;
           }
-          this.handleCozyEvent(ctrl.id, localizeText(ctrl.label, ctrl.id));
+          await this.handleCozyEvent(ctrl.id, localizeText(ctrl.label, ctrl.id));
         } else if (ctrl.kind === "reset") {
+          this.lastKernelAction = "";
           this.setBehavior("idle", "回到房间中央站好 ~");
           this.renderStageOnly();
           this.renderControls();

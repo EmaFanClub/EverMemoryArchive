@@ -17,7 +17,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { getLocalTimeParts } from "../activities/quiet-policy.js";
 
-export type EmaBudgetTrack = "essential" | "leisure";
+export type EmaBudgetTrack = "essential" | "leisure" | "image_gen";
 
 export type EmaBudgetCategory =
   | "chat_reply"
@@ -32,7 +32,11 @@ export type EmaBudgetCategory =
   | "world_watch_frames"
   | "world_listen_clip"
   | "world_listen_full"
-  | "world_proactive";
+  | "world_proactive"
+  | "image_gen_place"
+  | "image_gen_object"
+  | "image_gen_action"
+  | "image_gen_manual";
 
 export type EmaMediaModality = "metadata_only" | "frames" | "audio_clip" | "audio_full";
 
@@ -59,6 +63,14 @@ export interface EmaBudgetPolicyConfig {
   audioModel: string;
   visionProvider: string;
   visionModel: string;
+  /** Image generation budget track (auto-generating textures for new places/objects/actions). */
+  imageGenEnabled: boolean;
+  imageGenDailyCapUsd: number;
+  imageGenMonthlyCapUsd: number;
+  maxImageGenPerDay: number;
+  imageGenUnitCostUsd: number;
+  imageGenProvider: string;
+  imageGenModel: string;
 }
 
 export const DEFAULT_BUDGET_POLICY: EmaBudgetPolicyConfig = {
@@ -77,6 +89,13 @@ export const DEFAULT_BUDGET_POLICY: EmaBudgetPolicyConfig = {
   audioModel: "gemini-4-argon",
   visionProvider: "penguin-go",
   visionModel: "gemini-3.8-flash",
+  imageGenEnabled: true,
+  imageGenDailyCapUsd: 0.5,
+  imageGenMonthlyCapUsd: 5.0,
+  maxImageGenPerDay: 20,
+  imageGenUnitCostUsd: 0.02,
+  imageGenProvider: "penguin-go",
+  imageGenModel: "gemini-nano-banana-2.1",
 };
 
 export interface ModelPricingEstimate {
@@ -217,6 +236,13 @@ export function validateBudgetPolicyConfig(
     audioModel: String(merged.audioModel || DEFAULT_BUDGET_POLICY.audioModel).trim() || "gemini-4-argon",
     visionProvider: String(merged.visionProvider || DEFAULT_BUDGET_POLICY.visionProvider).trim() || "penguin-go",
     visionModel: String(merged.visionModel || DEFAULT_BUDGET_POLICY.visionModel).trim() || "gemini-3.8-flash",
+    imageGenEnabled: merged.imageGenEnabled !== false,
+    imageGenDailyCapUsd: clampUsd(merged.imageGenDailyCapUsd, DEFAULT_BUDGET_POLICY.imageGenDailyCapUsd),
+    imageGenMonthlyCapUsd: clampUsd(merged.imageGenMonthlyCapUsd, DEFAULT_BUDGET_POLICY.imageGenMonthlyCapUsd),
+    maxImageGenPerDay: clampInt(merged.maxImageGenPerDay, DEFAULT_BUDGET_POLICY.maxImageGenPerDay, 0, 500),
+    imageGenUnitCostUsd: clampUsd(merged.imageGenUnitCostUsd, DEFAULT_BUDGET_POLICY.imageGenUnitCostUsd, 10),
+    imageGenProvider: String(merged.imageGenProvider || DEFAULT_BUDGET_POLICY.imageGenProvider).trim() || "penguin-go",
+    imageGenModel: String(merged.imageGenModel || DEFAULT_BUDGET_POLICY.imageGenModel).trim() || "gemini-nano-banana-2.1",
   };
 }
 
@@ -309,6 +335,25 @@ export interface DualTrackBudgetSummary {
     listenClipsToday: number;
     maxListenClipsPerDay: number;
     listenSecondsToday: number;
+    todayBreakdown: TrackBreakdown[];
+    monthBreakdown: TrackBreakdown[];
+  };
+  imageGen: {
+    enabled: boolean;
+    todayUsd: number;
+    monthUsd: number;
+    countToday: number;
+    maxPerDay: number;
+    dailyCapUsd: number;
+    monthlyCapUsd: number;
+    dailyRemainingUsd: number;
+    monthlyRemainingUsd: number;
+    dailyPercent: number;
+    monthPercent: number;
+    dailyCapped: boolean;
+    monthlyCapped: boolean;
+    countCapped: boolean;
+    unitCostUsd: number;
     todayBreakdown: TrackBreakdown[];
     monthBreakdown: TrackBreakdown[];
   };
@@ -817,11 +862,16 @@ export class EmaBudgetLedger {
     const essMonthBreakdown = queryBreakdown("essential", monthStartMs, monthEndMs);
     const leisTodayBreakdown = queryBreakdown("leisure", dayStartMs, dayEndMs);
     const leisMonthBreakdown = queryBreakdown("leisure", monthStartMs, monthEndMs);
+    const imgTodayBreakdown = queryBreakdown("image_gen", dayStartMs, dayEndMs);
+    const imgMonthBreakdown = queryBreakdown("image_gen", monthStartMs, monthEndMs);
 
     const essTodayUsd = sumTrack(essTodayBreakdown);
     const essMonthUsd = sumTrack(essMonthBreakdown);
     const leisTodayUsd = sumTrack(leisTodayBreakdown);
     const leisMonthUsd = sumTrack(leisMonthBreakdown);
+    const imgTodayUsd = sumTrack(imgTodayBreakdown);
+    const imgMonthUsd = sumTrack(imgMonthBreakdown);
+    const imgCountToday = imgTodayBreakdown.reduce((acc, r) => acc + r.count, 0);
 
     const senseRow = this.db
       .prepare(
@@ -874,6 +924,25 @@ export class EmaBudgetLedger {
         listenSecondsToday: Number(senseRow?.listen_sec || 0),
         todayBreakdown: leisTodayBreakdown,
         monthBreakdown: leisMonthBreakdown,
+      },
+      imageGen: {
+        enabled: policy.imageGenEnabled,
+        todayUsd: imgTodayUsd,
+        monthUsd: imgMonthUsd,
+        countToday: imgCountToday,
+        maxPerDay: policy.maxImageGenPerDay,
+        dailyCapUsd: policy.imageGenDailyCapUsd,
+        monthlyCapUsd: policy.imageGenMonthlyCapUsd,
+        dailyRemainingUsd: Number(Math.max(0, policy.imageGenDailyCapUsd - imgTodayUsd).toFixed(6)),
+        monthlyRemainingUsd: Number(Math.max(0, policy.imageGenMonthlyCapUsd - imgMonthUsd).toFixed(6)),
+        dailyPercent: pct(imgTodayUsd, policy.imageGenDailyCapUsd),
+        monthPercent: pct(imgMonthUsd, policy.imageGenMonthlyCapUsd),
+        dailyCapped: policy.imageGenDailyCapUsd > 0 ? imgTodayUsd >= policy.imageGenDailyCapUsd : imgTodayUsd > 0,
+        monthlyCapped: policy.imageGenMonthlyCapUsd > 0 ? imgMonthUsd >= policy.imageGenMonthlyCapUsd : imgMonthUsd > 0,
+        countCapped: imgCountToday >= policy.maxImageGenPerDay,
+        unitCostUsd: policy.imageGenUnitCostUsd,
+        todayBreakdown: imgTodayBreakdown,
+        monthBreakdown: imgMonthBreakdown,
       },
       estimatedUnitCosts: {
         inspectTextUsd: estimateMediaSenseCostUsd({ modality: "metadata_only" }),
@@ -975,6 +1044,43 @@ export function authorizeBudgetSpend(
       allow: true,
       reason: "essential_allowed",
       ...(warning ? { warning } : {}),
+      estimatedUsd,
+    };
+  }
+
+  // 2.5 Image Generation track ("生图预算"): dedicated daily/monthly USD + image count caps.
+  if (request.track === "image_gen") {
+    if (!policy.imageGenEnabled) {
+      return {
+        allow: false,
+        reason: "image_gen_disabled",
+        estimatedUsd,
+      };
+    }
+    if (summary.imageGen.countToday >= policy.maxImageGenPerDay) {
+      return {
+        allow: false,
+        reason: `image_gen_count_cap_reached:${summary.imageGen.countToday}/${policy.maxImageGenPerDay}`,
+        estimatedUsd,
+      };
+    }
+    if (summary.imageGen.todayUsd + estimatedUsd > policy.imageGenDailyCapUsd + 1e-9) {
+      return {
+        allow: false,
+        reason: `image_gen_daily_cap_reached:${summary.imageGen.todayUsd.toFixed(4)}/${policy.imageGenDailyCapUsd.toFixed(4)}`,
+        estimatedUsd,
+      };
+    }
+    if (summary.imageGen.monthUsd + estimatedUsd > policy.imageGenMonthlyCapUsd + 1e-9) {
+      return {
+        allow: false,
+        reason: `image_gen_monthly_cap_reached:${summary.imageGen.monthUsd.toFixed(4)}/${policy.imageGenMonthlyCapUsd.toFixed(4)}`,
+        estimatedUsd,
+      };
+    }
+    return {
+      allow: true,
+      reason: "image_gen_allowed",
       estimatedUsd,
     };
   }

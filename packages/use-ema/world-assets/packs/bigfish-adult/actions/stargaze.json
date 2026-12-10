@@ -1,52 +1,26 @@
 {
   "id": "stargaze",
-  "name": "stargaze",
+  "name": "仰望星辰/风向标",
   "tags": [
     "stargaze",
-    "lookup"
+    "vane"
   ],
-  "asset": "sheetStargaze",
+  "asset": "atoriStargaze",
   "cell": [
-    518,
-    504
+    320,
+    360
   ],
   "frames": [
     {
+      "asset": "atoriStargaze",
       "rect": [
         0,
         0,
-        518,
-        504
+        320,
+        360
       ],
-      "durationMs": 1400
-    },
-    {
-      "rect": [
-        518,
-        0,
-        518,
-        504
-      ],
-      "durationMs": 1400
-    },
-    {
-      "rect": [
-        0,
-        504,
-        518,
-        504
-      ],
-      "durationMs": 1400
-    },
-    {
-      "rect": [
-        518,
-        504,
-        518,
-        504
-      ],
-      "durationMs": 1400
+      "durationMs": 4000
     }
   ],
-  "scale": 0.96
+  "loop": true
 }

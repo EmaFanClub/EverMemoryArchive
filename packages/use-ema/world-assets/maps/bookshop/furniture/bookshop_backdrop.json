@@ -1,0 +1,13 @@
+{
+  "id": "bookshop_backdrop",
+  "name": { "zh": "街角书店实景", "en": "Corner Bookshop" },
+  "type": "decor",
+  "parts": [
+    {
+      "id": "backdrop",
+      "z": -1000,
+      "sprite": { "src": "bookshop-bg.png", "rect": [0, 0, 1000, 563] }
+    }
+  ],
+  "locked": true
+}

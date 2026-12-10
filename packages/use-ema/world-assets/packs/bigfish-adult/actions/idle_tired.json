@@ -1,23 +1,25 @@
 {
   "id": "idle_tired",
-  "name": "idle_tired",
+  "name": "略显疲惫",
   "tags": [
     "idle_tired"
   ],
-  "asset": "sheetIdle",
+  "asset": "atoriDoze",
   "cell": [
-    339,
+    320,
     360
   ],
   "frames": [
     {
+      "asset": "atoriDoze",
       "rect": [
-        678,
-        360,
-        339,
+        0,
+        0,
+        320,
         360
       ],
-      "durationMs": 6000
+      "durationMs": 4000
     }
-  ]
+  ],
+  "loop": true
 }

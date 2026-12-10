@@ -1,23 +1,27 @@
 {
   "id": "sit_tea",
-  "name": "sit_tea",
+  "name": "品茶小憩",
   "tags": [
-    "sit_tea"
+    "tea",
+    "sit_tea",
+    "brew_tea"
   ],
-  "asset": "sheetSwing",
+  "asset": "atoriTea",
   "cell": [
-    435,
-    539
+    320,
+    360
   ],
   "frames": [
     {
+      "asset": "atoriTea",
       "rect": [
         0,
         0,
-        435,
-        539
+        320,
+        360
       ],
-      "durationMs": 100000
+      "durationMs": 4000
     }
-  ]
+  ],
+  "loop": true
 }

@@ -2,13 +2,13 @@
   "format": "dsh-pet",
   "formatVersion": 1,
   "id": "bigfish-adult",
-  "name": "大肥鱼",
+  "name": "亚托莉 (Atori)",
   "version": "4.3.0",
   "author": "大肥鱼家园",
   "description": "Q 版立绘：站姿 8×5 全 40 格（192×205）+ 45° 图纸 + 吃饭图纸；3.7.0 起 idle / read / sleep 用新绘的 3×2 图纸（每格更大，每 4 秒换一张，精力不足自动换成打盹那张）。",
   "canvas": {
-    "width": 293,
-    "height": 225
+    "width": 320,
+    "height": 360
   },
   "assets": {
     "sheet": {
@@ -60,14 +60,89 @@
       "path": "stargaze-sheet.png",
       "width": 1036,
       "height": 1008
+    },
+    "atoriIdle": {
+      "path": "atori-idle.png",
+      "width": 320,
+      "height": 360
+    },
+    "atoriWalk": {
+      "path": "atori-walk.png",
+      "width": 320,
+      "height": 360
+    },
+    "atoriSit": {
+      "path": "atori-sit.png",
+      "width": 320,
+      "height": 360
+    },
+    "atoriLounge": {
+      "path": "atori-lounge.png",
+      "width": 320,
+      "height": 360
+    },
+    "atoriRead": {
+      "path": "atori-read.png",
+      "width": 320,
+      "height": 360
+    },
+    "atoriWork": {
+      "path": "atori-work.png",
+      "width": 320,
+      "height": 360
+    },
+    "atoriSleep": {
+      "path": "atori-sleep.png",
+      "width": 320,
+      "height": 360
+    },
+    "atoriDoze": {
+      "path": "atori-doze.png",
+      "width": 320,
+      "height": 360
+    },
+    "atoriPlay": {
+      "path": "atori-play.png",
+      "width": 320,
+      "height": 360
+    },
+    "atoriStretch": {
+      "path": "atori-stretch.png",
+      "width": 320,
+      "height": 360
+    },
+    "atoriStargaze": {
+      "path": "atori-stargaze.png",
+      "width": 320,
+      "height": 360
+    },
+    "atoriCook": {
+      "path": "atori-cook.png",
+      "width": 320,
+      "height": 360
+    },
+    "atoriEat": {
+      "path": "atori-eat.png",
+      "width": 320,
+      "height": 360
+    },
+    "atoriTea": {
+      "path": "atori-tea.png",
+      "width": 320,
+      "height": 360
+    },
+    "atoriSwing": {
+      "path": "atori-swing.png",
+      "width": 320,
+      "height": 360
     }
   },
   "animations": "animations.json",
   "fallbacks": {
-    "idle": "fish:idle",
-    "working": "fish:work",
-    "attention": "fish:idle",
-    "success": "fish:play",
-    "error": "fish:idle"
+    "idle": "idle",
+    "working": "work45",
+    "attention": "idle",
+    "success": "play",
+    "error": "idle"
   }
 }
