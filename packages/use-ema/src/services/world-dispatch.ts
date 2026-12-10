@@ -51,6 +51,7 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import {
   assertSafeId,
+  getDataRootOverride,
   getPersonasDir,
   toAgentId,
   toErrorMessage,
@@ -138,7 +139,7 @@ function assertKernelActorEnabled(
   const effectiveCfg =
     globalCfg ??
     ensureEmaGlobalConfig({
-      dataRoot: runtime?.dataRoot,
+      dataRoot: runtime?.dataRoot ?? getDataRootOverride() ?? undefined,
       configPath: runtime?.configPath,
       personasDir,
     });
@@ -158,7 +159,7 @@ function acquireWorldExecutionGate(
   const effectiveCfg =
     globalCfg ??
     ensureEmaGlobalConfig({
-      dataRoot: runtime?.dataRoot,
+      dataRoot: runtime?.dataRoot ?? getDataRootOverride() ?? undefined,
       configPath: runtime?.configPath,
       personasDir,
     });
@@ -856,11 +857,15 @@ export async function deliverProactiveIntentToWorld(
     return { status: "failed", reason: "invalid_route_identifier" };
   }
 
-  if (globalCfg) {
-    const presence = getOrCreateKernelStore(globalCfg).ensurePresence(safeId);
-    if (!presence.enabled) {
-      return { status: "abstained", reason: "actor_disabled" };
-    }
+  const effectiveCfg =
+    globalCfg ??
+    ensureEmaGlobalConfig({
+      dataRoot: getDataRootOverride() ?? undefined,
+      personasDir,
+    });
+  const presence = getOrCreateKernelStore(effectiveCfg).ensurePresence(safeId);
+  if (!presence.enabled) {
+    return { status: "abstained", reason: "actor_disabled" };
   }
   let charName = safeId;
   try {

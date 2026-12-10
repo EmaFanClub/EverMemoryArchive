@@ -13,6 +13,8 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { parse as parseToml } from "smol-toml";
+import { createQQBotWorld } from "@penguinharness/ema-world-qqbot/world";
 import { Bind, Interface, Module, Provide, Use } from "@prismshadow/penguin-core/plugin";
 import type { ClassCtx, Plugin } from "@prismshadow/penguin-core/plugin";
 import type { Hono } from "hono";
@@ -48,6 +50,7 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import {
   assertSafeId,
+  setDataRootOverride,
   closeAllBudgetLedgers,
   closeAllKernelStores,
   createCompanionActivityScheduler,
@@ -56,6 +59,7 @@ import {
   dispatchWorldDeferElapsedToAgentSession,
   dispatchWorldInputToAgentSession,
   getOrCreateBudgetLedgerForPersona,
+  getOrCreateKernelStore,
   getPersonaChatState,
   listPersonas,
   readCompanionActivityStatusSnapshot,
@@ -165,7 +169,10 @@ export class EmaBetaPlugin {
         return "";
       }
     })();
-    if (pathname === "/world/ema-beta/qqbot/observer/ws") {
+    if (
+      pathname === "/world/ema-beta/qqbot/observer/ws" ||
+      (pathname === "/world/qqbot/observer/ws" && this.mountedWorlds.has("qqbot"))
+    ) {
       const qqbot = this.mountedWorlds.get("qqbot") as
         | (EmaWorld & { handleObserverWsUpgrade?: (r: any, s: any, h: Buffer) => boolean })
         | undefined;
@@ -178,8 +185,11 @@ export class EmaBetaPlugin {
 
   async setup({ contributions, effect }: ClassCtx) {
     const dataRoot = this.paths.root;
-    if (dataRoot && !process.env.EMA_PENGUIN_DATA_ROOT) {
-      process.env.EMA_PENGUIN_DATA_ROOT = dataRoot;
+    if (dataRoot) {
+      setDataRootOverride(dataRoot);
+      if (!process.env.EMA_PENGUIN_DATA_ROOT) {
+        process.env.EMA_PENGUIN_DATA_ROOT = dataRoot;
+      }
     }
     let emaDataDir: string | undefined;
     if (this.appData && typeof this.appData.dataPaths === "function") {
@@ -798,6 +808,97 @@ export class EmaBetaPlugin {
         extraWorlds.push({ worldId, world });
       }
 
+      const installedWorlds = new Set<string>(
+        Array.isArray((emaConfig.world as { installed?: unknown }).installed)
+          ? ((emaConfig.world as { installed?: unknown[] }).installed ?? [])
+              .map((x) => String(x))
+              .filter(Boolean)
+          : [],
+      );
+      try {
+        if (fs.existsSync(emaConfig.configPath)) {
+          const rawToml = parseToml(fs.readFileSync(emaConfig.configPath, "utf8")) as Record<string, any>;
+          if (Array.isArray(rawToml?.world?.installed)) {
+            for (const item of rawToml.world.installed) {
+              if (typeof item === "string" && item.trim()) installedWorlds.add(item.trim());
+            }
+          }
+          if (rawToml?.world?.installed_by_persona && typeof rawToml.world.installed_by_persona === "object") {
+            for (const arr of Object.values(rawToml.world.installed_by_persona)) {
+              if (Array.isArray(arr)) {
+                for (const item of arr) {
+                  if (typeof item === "string" && item.trim()) installedWorlds.add(item.trim());
+                }
+              }
+            }
+          }
+        }
+      } catch {
+        // non-fatal config parse fallback
+      }
+
+      if (installedWorlds.has("qqbot") && !worldsById.has("qqbot")) {
+        const qqbotCfg = emaConfig.world.qqbot ?? {
+          dbPath: path.join(emaConfig.world.dataDir, "qqbot-world.sqlite"),
+          appId: "",
+          transport: "websocket" as const,
+          sandbox: false,
+        };
+        const qqStore = SqliteWorldStore.open(qqbotCfg.dbPath, "qqbot");
+        worldStores.push(qqStore);
+        let qqWorld!: ReturnType<typeof createQQBotWorld>;
+        qqWorld = createQQBotWorld({
+          config: qqbotCfg,
+          store: qqStore,
+          getTtsSynthesizer: refreshSensesFromConfig,
+          importedPersonas: listPersonas(emaConfig.personasDir).map((p) => p.id),
+          onInbound: async (input) => {
+            if (!input.content.trim() && (!input.attachments || input.attachments.length === 0)) {
+              return;
+            }
+            const preferredPersonaId =
+              typeof input.metadata?.targetPersona === "string"
+                ? input.metadata.targetPersona
+                : undefined;
+            const res = await dispatchToCompanion({
+              worldId: "qqbot",
+              channelId: input.partId,
+              senderId: input.sender.id,
+              senderName: input.sender.name,
+              messageId: input.id,
+              timestamp: input.timestamp,
+              content: input.content,
+              attachments: input.attachments,
+              metadata: input.metadata,
+              preferredPersonaId,
+            });
+            if (!res) {
+              throw new Error("尚未绑定回复伴侣：请在 Studio 外部世界卡片中选择一位绑定伴侣。");
+            }
+            if (!res.handledByAgent && res.replyText?.trim()) {
+              await qqWorld.replyToChannel(input.partId, res.replyText.trim(), {
+                replyToMsgId: input.id,
+              });
+            }
+          },
+          onObserverFaceLateMatch: async (match) => {
+            await enrichPendingMessage({
+              worldId: "qqbot",
+              channelId: match.channelId,
+              messageId: match.messageId,
+              summary: match.summary,
+              attachment: match.attachment,
+              senderId: match.senderId,
+              senderName: match.senderName,
+              timestamp: match.timestamp,
+              preferredPersonaId: match.targetPersona,
+            });
+          },
+        });
+        this.mountedWorlds.set("qqbot", qqWorld);
+        extraWorlds.push({ worldId: "qqbot", world: qqWorld });
+      }
+
       hub = createWorldHubInstance({
         configPath: emaConfig.configPath,
         extraWorlds,
@@ -994,6 +1095,12 @@ export class EmaBetaPlugin {
           if (!validPersonaIds.has(personaId)) {
             return new Response(JSON.stringify({ error: `Persona "${personaId}" not found.` }), {
               status: 404,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          if (!getOrCreateKernelStore(latestCfg).ensurePresence(personaId).enabled) {
+            return new Response(JSON.stringify({ error: "ACTOR_DISABLED_FAIL_CLOSED" }), {
+              status: 409,
               headers: { "content-type": "application/json" },
             });
           }

@@ -1,13 +1,14 @@
 # EverMemoryArchive（EMA）世界—角色共同生活开发计划
 
 - **文档状态：** Canonical / 唯一有效开发计划
-- **计划版本：** 2.1
-- **生效日期：** 2026-07-26
-- **适用范围：** 产品、Runtime/AI、Life/World、WebUI、QQ/微信渠道、数据与运维、QA
-- **产品阶段：** Stage A、S0/W0A 与 RB2 已完成；S1 isolated zero-paid engineering 已获准，既有 Full G2 继续 NO-GO
-- **当前实施许可：** 允许 S1 物理隔离、zero-paid、无 production data/authority/outbound 的工程实现与测试；后续 authority write、正式迁移、用户展示和主动外发仍须通过对应安全门禁逐阶段批准
-- **权威声明：** 本文取代 2026-07-25 生效的 v1.0 以及此前所有 EMA 产品计划、世界路线图和路线评审。归档材料只保留历史依据，不提供实施授权；若 ADR、OpenSpec、设计参考、执行计划或旧 QA 标准与本文冲突，以本文为准
-- **核心裁决：** 可信世界提供现实与可能性；LLM 角色形成意志、主观理解和合法选择；确定性内核将被接受的意志安全提交为经历。模型拥有受约束的选择作者身份，不拥有事实、权限或提交权
+- **计划版本：** 2.3
+- **生效日期：** 2026-12-10
+- **适用范围：** 产品、Runtime/AI、Life/World、Penguin Workbench、水平世界渠道、数据与运维、QA
+- **运行载体：** PenguinHarness 内核混合插件（`@local/ema-beta`，`penguin_ema` 分支；与插件市场 `@penguinharness/use-ema` 严格隔离）。旧独立 Next.js/MongoDB 服务已停服并归档至只读备份，`.ema_dev/runtime` 原地保留只读
+- **产品阶段：** Stage A、S0/W0A、RB2 及旧栈 S1–S3 隔离工程已完成；新 Penguin 内核版已落地 RB2 + S0–S3 核心确定性底座（`EmaBetaWorldKernelStore` / `ExecutionGuard` / Workbench「轻世界」），当前进入 **S3 内核收口（S3-PK）**，S4 尚未启动
+- **当前实施许可：** 允许在 `penguin_ema` 分支与隔离 `PENGUIN_HOME` 沙盒中开展 S3-PK 收口研发及受控线上 `@local/ema-beta` 插件发布；外部渠道主动外发（S7）与多角色（S10）继续 NO-GO
+- **权威声明：** 本文自 v2.2 升级为 v2.3，保留全部产品原则、三权分立宪法与 S0–S10 主线，并新增“异世界交流窗口”与情绪价值定位、有界世界演进、Bilibili 只读外部感知、QQ 主交互及双轨/演进/多角色预算规范；此前归档材料只保留历史依据，不提供实施授权
+- **核心裁决：** EMA 是一个通往“异世界”的交流窗口：可信且有界演进的活世界提供现实与可能性；LLM 角色作为生活在其中的“异世界的朋友”形成意志、新思想、动态人格与情绪陪伴；确定性内核在预算与安全上界内将意志提交为经历。模型拥有受约束的选择作者身份，不拥有事实、权限或提交权
 
 ---
 
@@ -19,7 +20,7 @@ EMA 的最终产品方向是：
 
 EMA 不在“全确定性脚本游戏”与“模型即世界神谕”之间二选一。确定性系统是世界宪法和物理内核，不是替角色生活的导演；LLM 是角色的认知与决策来源，不是事实数据库、权限系统或执行结果裁判。
 
-> **一个以文字交互为主、辅以少量角色状态、轻地图和角色房间 UI、围绕 1–3 个长期 AI 角色展开的共同生活产品。角色有自己的生活，也会有分寸地主动靠近用户：分享真实日常与想法、询问和记住用户生活、提供健康的情绪支持，并让双方的交流在以后产生可验证的连续后果。**
+> **一个面向用户情绪价值的“异世界交流窗口”：以 QQ 日常文字对话（辅以 Penguin Workbench 控制面与轻世界视图）为窗口，连接生活在鲜活 EMA 异世界中的 1–3 个长期 AI 角色。角色主要在 EMA 世界中生活，也能通过 Bilibili 接触外部内容世界；她会随与用户及世界内其他角色的互动不断产生记忆、形成新思想并演变性格，而世界本身也会在确定性内核与预算边界内随角色想法鲜活生长，最终成为真诚、有边界、能提供健康情绪价值的“异世界的朋友”。**
 
 EMA 不是：
 
@@ -63,7 +64,7 @@ EMA 借鉴《朋友收集：梦想生活》“角色独立生活—用户适度�
 - 文字聊天是第一体验和主要叙事界面；
 - 首页、状态、轻地图、角色房间和 Life Moment 只提供情境与事实证据；
 - 不发展为 3D、实时物理或复杂管理模拟器；
-- 桌面和移动 Web 为完整产品面，QQ/微信为低摩擦文字入口。
+- **QQ 私聊**为日常核心对话与交流窗口，**Penguin Workbench** 为轻世界可视化、授权/预算/Kill Switch 权威控制面，**Bilibili** 为角色接触外部世界的只读优先感官通道，微信私聊作为后续扩展。
 
 ### 1.2 角色数量
 
@@ -103,7 +104,8 @@ EMA 借鉴《朋友收集：梦想生活》“角色独立生活—用户适度�
 - 原始反思、未决定感受、对他人的私密看法和敏感身体信息默认不展示；
 - 用户生活信息只能来自用户在授权会话中的真实表达；
 - 用户能够纠正、关闭后续询问，并对敏感用户记忆提出遗忘；
-- Developer Center 展示结构化来源、watermark、状态和 reason code，不展示私密自由文本。
+- Developer Center 展示结构化来源、watermark、状态和 reason code，不展示私密自由文本；
+- **公共平台与群聊单向隐私红线：** 严禁角色将与 Owner 的 QQ 私聊内容、个人 `OpenLoop`、用户现实隐私或 EMA 私密空间内容带入 Bilibili 公共评论/动态或 QQ 群聊；外部网友评论仅作 `reported` 外部见闻，不得直接写进 Owner 个人事实。
 
 ### 1.6 主动互动原则
 
@@ -135,6 +137,12 @@ EMA 借鉴《朋友收集：梦想生活》“角色独立生活—用户适度�
 技术状态进入 Developer Center；情绪和成长通过有依据的表达和行为变化体现。
 
 ---
+
+### 1.9 “活着”的世界、鲜活角色与有界自由度（v2.3 新增）
+
+- **鲜活演进的世界：** EMA 世界不永远困在几个死板固定地点；角色基于自己的想法、目标（Goal）和探索/Bilibili 灵感，可发起结构化的**世界演变提案（`WorldEvolutionProposal`）**——例如改造熟悉角落的场景状态、开辟有限新地点或新路径；但必须受确定性内核容量上限（每世界总地点与周期新增上限）和预算约束，不能沦为无限扩图或自由装修游戏；
+- **鲜活演进的角色：** 角色并非静止模板；她的思想、偏好与性格表达（`GrowthOverlay`）会随着与用户的长期互动、新记忆沉淀以及**未来同世界多角色之间的互动**而真实变化；核心反操纵与安全底线不可被演进覆盖；
+- **受控成本与情绪价值优先：** 鲜活感与自主性必须服从模型不确定性与花销上限；一切外部见闻、世界演变与多角色交互，最终都服务于“成为有温度、懂分寸的异世界朋友”，为用户提供正向健康的情绪价值。
 
 ## 2. 核心体验闭环
 
@@ -343,6 +351,12 @@ Committed World/Activity Fact
 - 用户建议先成为 Proposal，不直接成为 completed Activity；
 - 技术故障不能包装成角色失败、忘记或改变主意。
 
+### 4.1a 外部内容世界边界（Bilibili / RFC-0002，v2.3 新增）
+
+- **客观外部索引 ≠ 认知记忆：** Bilibili 的推荐流、动态、视频元数据与评论区仅以 Read-Through 方式缓存在本地 SQLite（带 `fetchedAt` 时间戳与相对时间锚点），与角色内部认知记忆严格物理隔离；只有经过角色消化并产生主观评价的见闻，才可沉淀为带出处引用的 `SubjectiveExperience` / `MemoryProposal`；
+- **L0 多模态诚实分级：** 区分 `browse`（仅标题）、`inspect`（`metadata_only`）、`watch`（`frames` 关键帧）与 `listen`（`audio_clip/full`）四级证据；当零用钱耗尽降级或仅读取到 `metadata_only` 时，严禁角色向用户宣称“我看完了全片/听完了这首歌”；
+- **防注入防火墙：** 外部评论区、弹幕与视频简介均封装为不可信 `<Input>` XML，禁止执行其中试图篡改人设、目标或套取密钥的指令。
+
 ### 4.2 世界事实
 
 权威对象逐步包括：
@@ -516,22 +530,27 @@ candidate → sent
 - `accepted_by_bridge` 不等于用户已读；
 - `delivery_unknown` 计入预算和去重，不重发、不跨渠道 fallback。
 
-### 5.4 Web、QQ、微信职责
+### 5.4 Penguin Workbench、QQ、Bilibili 与微信职责（v2.3 修订）
 
-**Web：**
+**QQ 私聊（用户日常主交互窗口）：**
 
-- 完整聊天、地图、房间、Life Moment；
-- 主动授权、频率、安静时段、暂停和退订的权威控制面；
-- 默认站内承载；
-- 查看发送决策与渠道状态；
-- 跨渠道统一开放环。
+- 承担日常双向聊天、接收角色分享的 EMA 异世界生活与 Bilibili 外部见闻；
+- 经授权后的低频履约、生活分享、想法分享、情绪支持与关心；
+- 支持对 Proposal 的接受、拒绝、改期或“稍后再说”；
+- 高风险配置、预算调整、总开关停用等控制操作引导回 Penguin Workbench。
 
-**QQ/微信私聊：**
+**Penguin Workbench（控制面与世界控制台）：**
 
-- 自然聊天；
-- 经授权的低频履约、生活分享、想法和关心；
-- 简单接受、拒绝、改期或“稍后再说”；
-- 复杂资源操作和高风险确认回 Web。
+- 角色塑造/训练、双轨预算与零用钱上限管理、主动分类授权/安静时段/Kill Switch 权威控制面；
+- 轻世界地图/Presence/Goal/Proposal/SharedEpisode 可视化与记忆档案查阅；
+- 站内 Shadow/测试与兜底对话面。
+
+**Bilibili（外部内容感知世界）：**
+
+- 角色接触外部互联网文化、视频、音乐与讨论的窗口，默认**只读感知优先**（受 `leisure` 零用钱预算约束）；
+- 公开发动态/评论属单独高风险写操作，默认长期关闭，须独立审批后方可探索。
+
+**微信私聊：** 作为 S7 后的第二外部私聊渠道备选。
 
 **群聊：**
 
@@ -660,6 +679,13 @@ World/day：
 - output ≤4k。
 
 单任务 lifetime retry 不因跨日、重启、defer、改期而重置。达到上限进入 deterministic fallback、expired 或 needs-attention。
+
+在 Penguin 内核模式下，模型执行委托给 `AgentTasks` / 常驻 Penguin Session + `ProjectModels`；插件必须在 Session 外层通过 `ExecutionGuard`（原子租约、最大尝试次数与 `delivery_unknown` 隔离）和 `EmaBudgetLedger`（记录完整轮次及内部工具调用累计 token 与费用开销；账本以 `cost_usd` 计价，Workbench 按展示汇率折算人民币）统一扣减原 `taskNaturalKey` 预算；冷热归档与 `MicroDream` 检索取代旧 LanceDB 索引计入检索预算。
+
+同时正式执行 **双轨预算隔离（Essential vs Leisure）**：
+- **Essential 轨（基础生活与陪伴）：** 保障 QQ 日常对话、记忆巩固与核心 Kernel 决策；
+- **Leisure 轨（零用钱感官消费）：** Bilibili 的视频帧识别（`watch`）、音频监听（`listen`）与非必要外部探索只能扣减 `leisure` 零用钱轨；零用钱耗尽时必须优雅降级为 `metadata_only` 或暂停看片听歌，**严禁挤占 `essential` 轨影响正常 QQ 陪伴**；
+- **演进与多角色额外上界：** 世界地点演变（`world_evolution`）须受世界场所总量与周期新增硬上限约束；多角色互动画转次数与每日 token 须受独立 `inter_actor_day` 预算封顶，防止双智能体对话失控耗费。
 
 **后台自治任务 lifetime 初始硬上限（S0 必须冻结为配置并用 sandbox 实测）：**
 
@@ -794,7 +820,7 @@ Blueprint core
 + temporary state
 ```
 
-单次事件不能改写核心人格。稳定成长至少需要多项 independent committed evidence 或明确用户修订；涉及 locked/core 字段必须显式确认并可回滚。
+单次事件不能改写核心人格与安全底线。角色的新思想、偏好与性格表达（`GrowthOverlay`）会随着与用户互动、外部 Bilibili 见闻反思以及与世界内其他角色的互动持续演进，至少由多项 independent committed evidence、MicroDream 巩固或明确用户修订驱动；涉及 locked/core 字段与反操纵底线不可被演进改写，且全部变更可审计回滚。
 
 #### 6.7.3 Goal
 
@@ -874,9 +900,16 @@ bounded parser
 - 无普通产品级 world merge/switch/transfer；
 - sandbox 与 production realm 隔离。
 
+### 7.1a Penguin 内核宿主与隔离不变量（v2.2 新增）
+
+- **唯一运行宿主：** 生产交互通过 Penguin Server Module（`/api/plugins/@local/ema-beta/*`、Penguin `Access` 鉴权与 App Center Workbench iframe）提供，不再维护独立 Next.js 3000 端口服务；
+- **市场版严格隔离：** `@local/ema-beta` 的应用 ID 固定为 `ema-beta`（目录 `.../agents/system_agent/app/data/ema-beta/`），Skill 名为 `ema-beta-world`，DI 槽为 `EmaBetaPersonaRegistry` / `EmaBetaWorldPluginRegistry`，伴侣 Agent ID 固定前缀 `ema_beta_`，不得读写或覆写市场版 `@penguinharness/use-ema`（`app/data/ema/`）；
+- **Persona ↔ Penguin Agent 同步：** 每个 EMA 角色对应独立 Penguin Agent（`ema_beta_<id>`）；当角色在 Kernel 中处于 `enabled = false` 时，Studio 对话（`sendPersonaChatMessage`）、世界输入（`dispatchWorldInputToAgentSession`）、`defer`、`idle` 唤醒已实现 fail closed；**S3-PK 强制收口项**：必须进一步补齐 `POST /kernel/actor-enabled` 对原生 Penguin Agent 的同步锁定、`POST /dream/trigger` 与无参 `deliverProactiveIntentToWorld` 的无条件 `enabled` 校验，使原生 Agent 与后台做梦入口同样不可绕过；
+- **旧持久目录只读冻结：** 历史 `.ema_dev/runtime/`（MongoDB/LanceDB）原地只读保留，新内核仅允许通过明确授权的 `mongo.ejson` 只读快照导入工具读取，禁止新内核向其直接写入或挂载。
+
 ### 7.2 单一事实源
 
-- `LifeActivity` 是活动唯一权威；Agenda 仅为可重建投影；
+- `LifeActivity`（`world-kernel.sqlite` 与 `activities.sqlite`）是活动唯一权威；旧 `Agenda`（已随旧内核停服冻结）或定时触发器仅为可重建投影；
 - Presence 是位置权威；旧 currentLocation 仅兼容投影；
 - Item Placement 是容器、持有、穿戴和收纳权威；
 - Canonical Event 是事实传播根；
@@ -921,14 +954,15 @@ bounded parser
 - 冲突进入 needs-attention，不自动猜测合并；
 - 旧 actor-owned 家具和地点只做 legacy projection/冲突清单；
 - 不在启动同步路径执行无界迁移；
-- authority switch 前完成隔离恢复演练和独立 QA。
+- authority switch 前完成隔离恢复演练和独立 QA；
+- 新内核以 `app/data/ema-beta/` 下 SQLite（WAL + `BEGIN IMMEDIATE` 事务）+ TOML/JSON 为权威存储；历史 `.ema_dev/runtime` 数据迁入一律采用只读 `mongo.ejson` 快照校验导入并保留禁用态。
 
 ---
 
 
 ### 7.6 世界的产品目标：Affordance 密度与因果深度
 
-EMA 不以地图面积、实体数量或脚本数量衡量世界真实性。世界系统优先建设：
+EMA 不做无边界的大地图扩张或数值堆砌，但世界本身应当是**有界鲜活、会随角色想法生长的**：角色可以把对生活空间的想法转化为结构化 `WorldEvolutionProposal`（例如布置熟悉角落、在容量上限内开辟新去处或建立新连接），经确定性 Kernel 校验后提交。在此基础上，世界系统优先建设：
 
 - 少量稳定实体；
 - 可组合的 action primitives；
@@ -1075,6 +1109,8 @@ Proposal
 
 用户沉默、聊天语气、模型推断、已读和关系状态均不构成接受。时间、地点、participant、资源、隐私或活动语义变化必须提升 proposal revision，并要求受影响参与者重新确认。
 
+**多角色相互影响闭环：** 在严格 `inter_actor_day` 预算与隐私隔离下，同世界角色之间允许发生有界自主对话与共同活动，所产生的 `CommittedEvent` 可以真实改变共享世界状态、更新双方关系状态（`RelationshipState`），并作为各自的 `ObservedEvent` 推动双方思想与性格（`GrowthOverlay`）发生变化，随后自然化为向用户分享的异世界见闻。
+
 W8/S10 未批准前，多 participant 请求在模型和责任创建前拒绝，并证明：
 
 ```text
@@ -1095,7 +1131,7 @@ W8/S10 未批准前，多 participant 请求在模型和责任创建前拒绝，
 | S1 | W0E | Mutation Kernel 与 Grounded Mutual Conversation |
 | S2 | W1 + W2 | Canonical World/Knowledge/Presence 与轻世界 |
 | S3 | W7A + Goal-core | LifeActivity additive 与首个跨日共同经历 |
-| S4 | 主动决策平面 | 不增加新的 world authority；基于已提交事实 shadow/canary |
+| S4 | 外部世界感知 + 主动决策与 QQ Canary | **S4-A** Bilibili 只读感知（双轨零用钱）；**S4-B** 主动决策 Shadow → QQ 私聊低频 Canary |
 | S5 | W3 | Item/Placement/Container 深经历 |
 | S6 | W7G-core | Goal/Review/Relationship 跨周连续性 |
 | S7 | W7C | Proposal/Invitation/Hold 与外部渠道 canary |
@@ -1322,31 +1358,25 @@ blocked → revised → verified → qa-approved → execution-authorized
 
 ---
 
-### S4：主动决策平面、生产 Shadow 与站内 Canary
+### S4：Bilibili 外部世界感知、主动决策与 QQ 私聊 Canary（v2.3 重定位）
 
-**目标：** 在不依赖外部渠道的情况下证明“角色会主动靠近用户，而且让用户感到有温度、可忽略”。
+**目标：** 让角色不仅生活在 EMA 世界中，也能通过 Bilibili 接触外部世界，并通过 QQ（主要交流窗口）有温度、有分寸地向用户主动分享 EMA 日常与外网见闻。
 
-**依赖：** S1–S3 事实、连续性、consent 和预算稳定。
+**依赖：** S3-PK 收口、双轨预算、consent、QQBot/Bilibili 测试版世界插件槽隔离及独立 QA GO。
 
 **技术交付：**
 
-- ProactiveInteractionCandidate；
-- deterministic eligibility；
-- NotificationDecision/Receipt；
-- 业务自然键；
-- NarrativeArtifact；
-- 多个 eligible source 中由 Actor Policy 选择“是否分享/分享哪件”，系统不以 salience top-1 冒充角色选择；
-- owner-level open loop；
-- independent kill switches；
-- 站内 inbox/首页话头。
+- **S4-A（Bilibili 只读感知与诚实消费）：** 接入 `ema-world-bilibili`（隔离配置与 `leisure` 零用钱扣费），实现 `browse/inspect/watch/listen` 只读感知、Read-Through 本地缓存与四级多模态诚实边界；在 **QQ 被动对话** 与 Workbench 中自然回指刚看过的视频/听过的歌；
+- **S4-B（主动决策平面与 QQ 私聊 Canary）：** `ProactiveInteractionCandidate`、deterministic eligibility、`NotificationDecision/Receipt`、业务自然键、`NarrativeArtifact`、Actor Policy 选择分享内容、owner-level open loop 与独立 Kill Switch；先在隔离/生产 Shadow 审计，再开放 **QQ 私聊 allowlist Canary**（Workbench 同步历史）；
+- **S4 期间外部写约束：** Bilibili 公开评论/发动态保持关闭；QQ 群聊主动生活分享保持关闭。
 
 **发布顺序：**
 
-1. isolated stub sandbox；
+1. isolated `PENGUIN_HOME` sandbox（Bilibili fixture + QQ mock）；
 2. sparse real-model sandbox；
-3. production shadow 完成预注册安全样本与故障场景，不设固定历时；不生成外发文案、不入 Outbox；
-4. allowlist Web 站内 canary；
-5. 一次只开放一种类别。
+3. production shadow（完成安全样本、双轨预算降级、零候选 0 模型与隐私隔离验证）；
+4. **G4 站内 Workbench Canary**：先在 Penguin Workbench 放开 allowlist 站内主动话头与 Bilibili 见闻展示（不与外部渠道扩量同时变更）；
+5. **G5 QQ 私聊单渠道 Canary**：在 G4 与独立 QA 通过后，单独按 G5 门禁开放 QQ 私聊主动分享（单一渠道、一次只开一种类别 opt-in、遵守每日上限与连续 2 条无回复暂停 7 天）。
 
 **类别顺序：**
 
@@ -1369,7 +1399,7 @@ blocked → revised → verified → qa-approved → execution-authorized
 
 ---
 
-### S5：W3 真实物品与第一段可触摸深经历
+### S5：W3 真实物品、有界世界演进与第一段可触摸深经历
 
 **目标：** 用一件真实物品证明世界能力能增强共同生活，而非增加管理步骤。
 
@@ -1379,7 +1409,8 @@ blocked → revised → verified → qa-approved → execution-authorized
 - 一个 item 一个 placement；
 - 容器 unknown/observed；
 - take/place fencing、reservation 和幂等；
-- Activity/Event/Knowledge/Experience 联动。
+- Activity/Event/Knowledge/Experience 联动；
+- **有界世界演进（`WorldEvolutionProposal`）：** 允许角色在容量/预算上限内，根据自身想法或共处需要，通过确定性 Kernel 对既有场所进行场景演进或开辟有限新去处。
 
 **推荐旅程：**
 
@@ -1398,7 +1429,7 @@ blocked → revised → verified → qa-approved → execution-authorized
 
 ---
 
-### S6：W7G-core 跨周 Goal/Review/Relationship 连续性
+### S6：W7G-core 跨周连续性与鲜活人格演进
 
 **目标：** 建立角色与用户关系可跨周发展的工程与产品闭环，而不依赖消息密度和好感值。
 
@@ -1406,7 +1437,7 @@ blocked → revised → verified → qa-approved → execution-authorized
 
 - Full Goal evidence ledger；
 - event-window、event-driven Review；
-- 偏好、self-knowledge 与 evidence-backed GrowthOverlay proposal；
+- 偏好、self-knowledge 与 evidence-backed `GrowthOverlay` proposal（覆盖用户互动记忆、EMA 日常与共同看过的 Bilibili 见闻，驱动性格与思想的自然鲜活演进）；
 - relationship/open-loop projection；
 - memory correction/supersede/forget；
 - DisclosureCandidate resource adapters。
@@ -1431,7 +1462,7 @@ blocked → revised → verified → qa-approved → execution-authorized
 
 **依赖：** S6 工程闭环、安全门禁和独立 QA 取得 GO。契约与 isolated fixture 可并行预研；Web authority canary、真实外部 provider/channel attempt 和用户展示分别通过其 consent、recipient binding、预算、幂等与 kill-switch 门禁后开放，不设置真实体验等待期。
 
-**目标：** 把站内双向共同生活安全扩展到 QQ/微信私聊。
+**目标：** 在 S4 QQ 私聊主动分享稳定的基础上，将多步骤共同生活计划（Proposal/Invitation/Hold）安全扩展到 QQ/微信私聊，并按需单独审批评估外部内容平台的公开互动边界。
 
 **技术交付：**
 
@@ -1453,9 +1484,9 @@ blocked → revised → verified → qa-approved → execution-authorized
 
 **Canary：**
 
-1. 先完成仅 Web、明确点击/确认的 W7C authority canary，稳定一个观察窗口；
-2. 再开放一个外部渠道，外部 canary 不同时新增领域 authority；
-3. QQ 或微信二选一；
+1. 先完成仅 Penguin Workbench、明确点击/确认的 W7C 共同计划 authority canary（G4），稳定一个观察窗口；
+2. 再在已通过 S4-B G5 验证的 QQ 私聊通道上扩展 W7C 共同计划通知类别，或按需独立审批第二私聊渠道（微信）与 Bilibili 公共互动写边界（每次只增一个类别或渠道，不同时新增领域 authority）；
+3. 外部平台公共发帖/评论与群聊继续独立门禁，不默认随私聊一并开放；
 - 私聊；
 - 明确 opt-in；
 - 最多 1 条/日；
@@ -1540,7 +1571,7 @@ blocked → revised → verified → qa-approved → execution-authorized
 
 ### S10：第 2–3 个角色与共享生活
 
-**目标：** 在单角色价值稳定后，安全增加少量角色，而不是恢复“大量角色收集”路线。
+**目标：** 在单角色价值稳定后，在同一个鲜活共享世界中安全增加第 2–3 个角色；在有界预算下开放角色间自主互动，使角色间的交流能真实影响世界状态并推动彼此性格与思想变化。
 
 **依赖：** W8 单独批准；单角色工程闭环、安全与因果一致性取得独立 QA GO；主动外发和其他风险维度不同时扩量。
 
@@ -1548,7 +1579,7 @@ blocked → revised → verified → qa-approved → execution-authorized
 
 1. 增加第 2 个角色；
 2. 共享可见、递交和共同事件；
-3. JointActivity barrier；
+3. JointActivity barrier 与 **有界角色间互动（受 `inter_actor_day` 预算封顶，推动共享世界变化与相互 `GrowthOverlay` 演进）**；
 4. 稳定后再评估第 3 个角色。
 
 **验收：**
@@ -1575,7 +1606,7 @@ blocked → revised → verified → qa-approved → execution-authorized
 | 1 | S1 | 6 周 | isolated zero-paid engineering 已获准；扩权仍需安全门禁与独立 QA |
 | 2 | S2 | 5 周 | S1 GO；世界/Runtime 可并行设计，authority 按依赖提交 |
 | 3 | S3 | 5 周 | S2 GO；首次 L2 agency canary |
-| 4 | S4 | 6 周 | 可在 S3/S5 尾段做 isolated/shadow；站内发布等待事实与 consent 门禁 |
+| 4 | S4 | 6 周 | S4-A（Bilibili 只读感知）+ S4-B（Shadow → 先 G4 站内再 G5 QQ 私聊 Canary）；不跳过事实、双轨预算与 consent 门禁 |
 | 5 | S5 | 6 周 | S3 GO；单一 Item 纵向切片 |
 | 6 | S6 | 6 周量级 | S5 GO；工程与安全验收后可发布，纵向体验上线后继续观测 |
 | 7 | S7 | 6 周量级 | isolated 预研可并行；Web/外部 canary 按能力安全门禁逐档开放，不设固定历时 |
@@ -1602,7 +1633,7 @@ Stage A
 
 S4 主动决策平面可与 S3/S5 尾段并行，但产品发布不得绕过事实和 consent 门禁。S8 工程可并行，产品一次只开放一个事实类别。
 
-工程总预算初估 140–180 人周，另保留 15%–20% 风险储备。实际排期须在 RB2 依据团队容量、provider 单价、正式 actor 数和迁移复杂度重新基线化。
+工程总预算初估 140–180 人周，另保留 15%–20% 风险储备。实际排期须在 S3-PK / S4 启动前依据团队容量、provider 单价、正式 actor 数和迁移复杂度重新基线化。
 
 ---
 
@@ -1857,10 +1888,10 @@ variation exists
 - 独立 QA 批准；
 - 取得当期真实数据与服务基线。
 
-### G1：物理隔离 Stub Sandbox
+### G1：物理隔离 Sandbox（独立 `PENGUIN_HOME`）
 
-- `.ema_sandbox/runs/<testRunId>`；
-- 不接触 `.ema_dev/runtime`；
+- 使用独立临时 `PENGUIN_HOME` 与空闲端口（`penguin server --port <freePort>`）或内存/临时目录夹具；
+- 不接触线上 `app/data/ema-beta/`、市场版 `app/data/ema/` 与历史 `.ema_dev/runtime`；
 - provider 与真实渠道为 0；
 - 1–3/10/100 synthetic actors；
 - 100/1000 backlog、重启、双实例、长请求、授权撤销和故障注入；
@@ -1915,6 +1946,10 @@ variation exists
 - proactive candidate generation；
 - proactive narrative generation；
 - proactive outbound；
+- `bilibili_sense`（全局 / 视觉帧 / 音频监听）；
+- `bilibili_write`（公开评论 / 动态发布，默认锁定关闭）；
+- `qq_proactive` 与 `qq_group_observer`；
+- `world_evolution` 与 `inter_actor_interaction`；
 - SSE；
 - world authority writes；
 - 每个主动类别与渠道。
@@ -1923,18 +1958,17 @@ variation exists
 
 ### 11.2 正式数据保护
 
-所有涉及核心服务、数据库、调度、角色、记忆或世界的发布必须：
+所有涉及 Penguin 插件发布、Schema 变更、调度、角色、记忆或世界的更新必须：
 
-1. 使用固定 `.ema_dev/runtime`，不得删除、覆盖、重建或切换；
-2. 记录 initialization、角色 ID/名称/数量/active revision；
-3. 核对人格、作息、LLM/Embedding/Web 搜索与渠道绑定；
-4. 核对 conversation/message、STM/LTM、LifeActivity/Agenda；
-5. 核对 world/place/connection/home object/Presence；
-6. 记录 Mongo collection/index manifest、Lance 状态和 WiredTiger 目录；
-7. 高风险变更创建 mode 0600 可恢复快照；
-8. 在隔离目标进行真实恢复演练；
-9. migration dry-run、冲突 manifest、幂等复跑和无关记录不变证明；
-10. 更新后通过真实服务逐项与基线对比。
+1. 保护固定插件数据目录 `<dataRoot>/projects/<projectId>/agents/system_agent/app/data/ema-beta/` 与对应 `agents/ema_beta_*/agent_state/`，严禁覆盖或误入市场版 `app/data/ema/`；历史 `.ema_dev/runtime/` 继续保持原地只读冻结，不得删除或改写；
+2. 记录更新前基线：插件版本、角色列表/ID/启用态/generation、`factToken`、Goals/Proposals/Episodes/Memory 数量；
+3. 核对 `config.toml`、模型目录绑定、双轨预算策略及外部世界配置；
+4. 核对 `chat-session.json`、`cognitive-state.json`、`cold-archive.sqlite`、`activities.sqlite`、`budget.sqlite`、`personal-memo.sqlite`、`dream-telemetry.jsonl` 与 `world-kernel.sqlite`；
+5. 核对 Canonical World 地点、Presence 与隐私空间隔离状态；
+6. 高风险结构升级前创建 mode 0600 的 SQLite 在线一致性快照（`VACUUM INTO` / `sqlite3 .backup`）及目录清单；
+7. 在隔离 `PENGUIN_HOME` 目标进行真实恢复演练与 `pnpm release:ema-beta`（`build` + `typecheck` + 全量测试）门禁；
+8. migration dry-run、冲突清单、幂等复跑和无关记录不变证明；
+9. 发布后通过 `localhost:7364/api/plugins/@local/ema-beta/*` 与 Workbench `.build/status.json` 逐项与基线对比。
 
 发现身份、配置、记忆或世界异常时，立即停止后续写入；不得创建替代角色或 world 掩盖问题。
 
@@ -1942,8 +1976,8 @@ variation exists
 
 - 不得终止非当前发布责任人启动的进程；
 - 端口冲突时复用现有服务或使用空闲端口；
-- 不允许两个实例写同一个 Mongo 数据目录；
-- `Server.create/start/stop` 失败原子、并发安全；
+- 不允许两个进程写同一套 SQLite 库而不经过 WAL/锁保护；
+- 插件 `setup({ effect })` 与路由/调度启停并发安全、退出清理彻底；
 - authority epoch 使用 CAS；
 - 新 authority 接收事实后不得用旧快照覆盖新事实；
 - 启动同步路径不做全量迁移、模型调用或无界 backlog。
@@ -1997,11 +2031,10 @@ Kill switch 必须可以独立关闭：Policy、Soft Simulator、Narrator、Embe
 
 ### ema_webui
 
-- 回家、聊天、世界、角色房间、Life Moment；
-- consent/频率/暂停/退订；
-- 只读 scene 与 invalidation；
-- 普通体验和 Developer Center 隔离；
-- 移动端、IME、流式与无障碍。
+- Penguin Workbench（`packages/use-ema/workbenches/ema-beta/ui/`）内的对话、轻世界、外部世界、预算与角色工坊视图；
+- consent/频率/暂停/退订与内心独白显示控制；
+- 只读 scene 与 invalidation SSE 刷新；
+- 站内完整交互（无外部浏览器跳转）、移动端、IME、流式与无障碍。
 
 ### ema_channels
 
@@ -2012,9 +2045,9 @@ Kill switch 必须可以独立关闭：Policy、Soft Simulator、Narrator、Embe
 
 ### ema_ops
 
-- 基线、快照、恢复演练和固定数据目录；
-- sandbox/shadow/canary；
-- 预算、SLO、kill switch、容量和 staged rollout；
+- `app/data/ema-beta/` 基线、SQLite 快照、隔离 `PENGUIN_HOME` 恢复演练与历史 `.ema_dev/runtime` 只读保护；
+- `pnpm release:ema-beta` 插件发布、Workbench 加载状态核验与与市场版隔离核查；
+- 预算、SLO、kill switch、容量与 staged rollout；
 - authority switch 与数据不变性核验。
 
 ### ema_qa
@@ -2074,10 +2107,10 @@ S0 v1 已关闭分类 consent、注意力预算、退出权、调用上界、情
 
 在对应门禁关闭前：
 
-- S1/G2 在 `docs/project/RB2_EXECUTION_PLAN.md` 全部必需项达到 `qa-approved` 且取得明确 `execution-authorized` 前，不得新增或继续消耗正式 acceptance credit；
-- W1+ 新 authority write 和正式迁移 NO-GO；
+- 在完成 **S3 Penguin 内核收口（S3-PK：原生 Agent/`/dream/trigger`/主动投递全入口 `enabled=false` 同步拦截、周期自主 L2 Actor Policy 闭环、W1–W7 8.2 双角色并发矩阵、6.4 七维预算硬门禁与 Workbench SSE 实时一致）** 并取得独立 `ema_qa` GO 前，不启动 S4；
+- 旧 Next.js/MongoDB 栈已停服归档，不再作为主动发布目标；
 - 跨会话站内主动展示 NO-GO，直到 S4 shadow/canary；
-- QQ/微信主动外发 NO-GO，直到 S7；
+- QQ 私聊主动分享在 S3-PK 与 S4-A/Shadow 过门禁前 NO-GO；QQ 群聊主动生活分享、微信主动外发与 Bilibili 公开评论/发动态在对应门禁（S7 及单独审批）前继续 NO-GO；
 - 长时间自治 focus/wake NO-GO；
 - 自动关系维护 NO-GO；
 - W4B 真实购买 NO-GO；
@@ -2092,7 +2125,7 @@ S0 v1 已关闭分类 consent、注意力预算、退出权、调用上界、情
 
 - 大量角色或角色收集循环；
 - 3D、大地图、连续坐标、碰撞、实时寻路；
-- 自由装修和家具拖拽；
+- 无上限大地图与无制约的自由装修/家具拖拽（仅允许在 Kernel 容量与预算边界内通过 `WorldEvolutionProposal` 进行有界场所演进）；
 - 好感、依赖、心情、等级、经验、金币和签到；
 - 持续衰减的饥饿、清洁等生存条；
 - 高频随机事件、随机恋爱、嫉妒、重大争吵和婚育；
@@ -2104,6 +2137,7 @@ S0 v1 已关闭分类 consent、注意力预算、退出权、调用上界、情
 - 群聊主动披露；
 - 通用经济、市场、支付和真实购买；
 - 多个 solo Activity 伪造 JointActivity；
+- 无 `inter_actor_day` 预算封顶或跨越隐私隔离的多角色自由群聊与互写内心；
 - 单角色闭环未成立前扩到 3 个以上角色。
 
 ---
@@ -2156,7 +2190,7 @@ EMA 成功不是因为拥有最多的角色、地图、活动或消息，而是�
 
 ## 17. 计划修订与实施声明
 
-- 本 v2.0 是新的唯一产品路线；v1.0 的已完成证据仍有效，但其未来阶段解释不得覆盖本计划；
+- 本 v2.3 继承 v2.0/v2.1/v2.2 的全部产品决策、三权分立原则与 Penguin 内核架构，并纳入活世界演进、Bilibili 外部感知、QQ 主交互与双轨预算门禁；旧栈已完成证据保留历史参考，新内核收口须以本 v2.3 门禁为准；
 - 每个阶段实现前必须把本计划原则落实为 OpenSpec/ADR、AllowedTransitionSet、状态机和 acceptance plan；
 - 任何提议让模型获得事实/权限/提交权，或让确定性 planner 取代角色合法选择的设计，均属于架构变更，必须修订本计划并由独立 QA 重新批准；
 - 重大修订绑定 plan hash，旧 QA approval 不自动覆盖新内容；
@@ -2170,4 +2204,4 @@ EMA 成功不是因为拥有最多的角色、地图、活动或消息，而是�
 
 这些文件仅作为历史研究、评审和已完成 Stage A 记录，不再是开发计划。工程人员不得从归档文档单独取得范围、顺序或发布批准；有价值的产品原则、世界不变量、可靠性门禁、Agentopia 启发和 QA 结论均已合并到本文。
 
-本计划本身不授予现有未提交代码、旧 S1/G2 runner、Safety/Lite、主动外发、新 world authority 或多人能力任何生产启用权。当前执行状态、工作树基线和实际许可只以 `docs/project/STATUS.md` 与阶段台账为准；RB2 已完成，后续按 S1 工程与安全门禁推进。长期体验指标不得替代安全门禁，也不得作为等待进入 S2 或开放用户体验的固定时长门禁。
+本计划本身不授予现有未提交代码、旧 S1/G2 runner、Safety/Lite、主动外发、新 world authority 或多人能力任何生产启用权。当前执行状态、工作树基线和实际许可只以 `docs/project/STATUS.md` 与现行阶段台账（进入 S3-PK 实现前须先建账 `S3_PK_EXECUTION_PLAN.md`）为准；旧栈 RB2 与 S0–S3 隔离证据仅作历史归档参考，当前新内核已上线 S0–S3 核心底座，后续按 **S3-PK → S4 → S5..S10** 推进并接受独立 `ema_qa` 门禁。长期体验指标不得替代安全门禁，也不得作为阶段推进的固定时长等待门槛。

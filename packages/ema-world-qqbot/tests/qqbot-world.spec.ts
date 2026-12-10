@@ -975,4 +975,93 @@ describe("@penguinharness/ema-world-qqbot", () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("persists qqbot:c2c:<openid> channel on FRIEND_ADD without emitting a synthetic inbound message", async () => {
+    const store = openMemoryStore();
+    const router = new SimpleEmaRouter();
+    const batcher = new SimpleEmaInputBatcher({ dbPath: ":memory:", debounceMs: 5000 });
+    const pushSpy = vi.spyOn(batcher, "push");
+    const received: EmaInput[] = [];
+    let nowMs = 1_700_000_123_000;
+
+    const world = createQQBotWorld({
+      config: {
+        dbPath: ":memory:",
+        appId: "102",
+        appSecret: "sec",
+        transport: "passive",
+        aliases: {
+          "friend-open-1": "Alice",
+        },
+      },
+      store,
+      now: () => nowMs,
+      onInbound: (inp) => {
+        received.push(inp);
+      },
+    });
+    const disp = world.start({ router, inputBatcher: batcher } as unknown as EmaCtx);
+
+    try {
+      const res1 = await world.handleInboundEvent({
+        eventType: "FRIEND_ADD",
+        data: { openid: "friend-open-1" },
+      });
+      expect(res1).toBeNull();
+
+      nowMs += 1_000;
+      const res2 = await world.handleInboundEvent({
+        eventType: "FRIEND_ADD",
+        data: { user_openid: "friend-open-2" },
+      });
+      expect(res2).toBeNull();
+
+      nowMs += 1_000;
+      const res3 = await world.handleInboundEvent({
+        eventType: "FRIEND_ADD",
+        data: { author: { user_openid: "friend-open-3" } },
+      });
+      expect(res3).toBeNull();
+
+      // Missing openid is safely ignored without throwing or creating empty channel
+      const resEmpty = await world.handleInboundEvent({
+        eventType: "FRIEND_ADD",
+        data: {},
+      });
+      expect(resEmpty).toBeNull();
+
+      const channels = store.listChannels();
+      expect(channels).toHaveLength(3);
+      expect(channels.find((c) => c.channelId === "qqbot:c2c:friend-open-1")).toMatchObject({
+        channelId: "qqbot:c2c:friend-open-1",
+        worldId: "qqbot",
+        kind: "c2c",
+        title: "Alice",
+        updatedAt: 1_700_000_123_000,
+      });
+      expect(channels.find((c) => c.channelId === "qqbot:c2c:friend-open-2")).toMatchObject({
+        channelId: "qqbot:c2c:friend-open-2",
+        worldId: "qqbot",
+        kind: "c2c",
+        title: "friend-open-2",
+        updatedAt: 1_700_000_124_000,
+      });
+      expect(channels.find((c) => c.channelId === "qqbot:c2c:friend-open-3")).toMatchObject({
+        channelId: "qqbot:c2c:friend-open-3",
+        worldId: "qqbot",
+        kind: "c2c",
+        title: "friend-open-3",
+        updatedAt: 1_700_000_125_000,
+      });
+
+      // Ensure no synthetic message was emitted into inputBatcher / onInbound or stored in messages
+      expect(received).toHaveLength(0);
+      expect(pushSpy).not.toHaveBeenCalled();
+      expect(batcher.peekPending()).toHaveLength(0);
+      expect(store.readRecent("qqbot:c2c:friend-open-1")).toHaveLength(0);
+    } finally {
+      disp.dispose();
+      batcher.dispose();
+    }
+  });
 });

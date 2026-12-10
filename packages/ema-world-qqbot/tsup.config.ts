@@ -3,6 +3,7 @@ import { defineConfig } from "tsup";
 export default defineConfig({
   entry: {
     index: "src/index.ts",
+    world: "src/world.ts",
   },
   format: ["esm"],
   platform: "node",

@@ -32,6 +32,7 @@ export default defineConfig([
     removeNodeProtocol: false,
     noExternal: [
       "@prism-shadow/EverMemoryArchive",
+      "@penguinharness/ema-world-qqbot",
       "@prismshadow/penguin-core",
       "hono",
       "smol-toml",

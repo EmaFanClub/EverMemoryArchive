@@ -5,10 +5,14 @@ import {
   inspectLegacyEjsonSnapshot,
   type EmaGlobalConfig,
   type GoalStatus,
+  type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
 import {
   assertSafeId,
+  getAgentStateDir,
   toErrorMessage,
+  type UseEmaRuntimeOptions,
+  type WorkbenchHost,
   type WorkbenchRequest,
   type WorkbenchResponse,
 } from "../shared.js";
@@ -20,8 +24,76 @@ import {
   updatePersonaProfile,
 } from "../services/persona-store.js";
 import { getPersonaChatState, writeChatSessionAtomic } from "../services/chat-session.js";
+import {
+  runAutonomousWorldCycle,
+  triggerProactiveWorldShare,
+  type AutonomousWorldChoiceInput,
+} from "../services/autonomous-life.js";
 
 const kernelStores = new Map<string, EmaBetaWorldKernelStore>();
+
+const ACTOR_DISABLED_BANNER_START = "<!-- EMA_ACTOR_DISABLED_BANNER_START -->";
+const ACTOR_DISABLED_BANNER_END = "<!-- EMA_ACTOR_DISABLED_BANNER_END -->";
+const ACTOR_DISABLED_BANNER = [
+  ACTOR_DISABLED_BANNER_START,
+  "# [ACTOR_DISABLED] FAIL-CLOSED",
+  "",
+  "> **当前角色已被管理员禁用 (`enabled=false`)**。所有自主行动、主动消息与普通对话均已停用；若本会话被意外唤醒，必须立即拒绝执行任何现实动作或发送任何对外消息，并仅返回 `[ACTOR_DISABLED]`。",
+  ACTOR_DISABLED_BANNER_END,
+].join("\n");
+
+function stripActorDisabledBanner(raw: string): string {
+  const escapedStart = ACTOR_DISABLED_BANNER_START.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escapedEnd = ACTOR_DISABLED_BANNER_END.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return raw
+    .replace(new RegExp(`${escapedStart}[\\s\\S]*?${escapedEnd}\\s*`, "g"), "")
+    .replace(/^# \[ACTOR_DISABLED\][^\n]*\n*(?:>[^\n]*\n*)*/gm, "")
+    .replace(/^\s+/, "");
+}
+
+export function syncActorDisabledMarkers(
+  safePid: string,
+  enabled: boolean,
+  globalCfg: EmaGlobalConfig,
+): void {
+  const agentStateDir = getAgentStateDir(safePid, globalCfg);
+  const disabledLockPath = path.join(agentStateDir, ".ema_disabled");
+  const agentsMdPath = path.join(agentStateDir, "AGENTS.md");
+
+  if (!enabled) {
+    fs.mkdirSync(agentStateDir, { recursive: true });
+    fs.writeFileSync(
+      disabledLockPath,
+      JSON.stringify(
+        {
+          personaId: safePid,
+          disabled: true,
+          updatedAt: new Date().toISOString(),
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+    const existing = fs.existsSync(agentsMdPath) ? fs.readFileSync(agentsMdPath, "utf8") : "";
+    const cleaned = stripActorDisabledBanner(existing);
+    const nextAgentsMd = cleaned
+      ? `${ACTOR_DISABLED_BANNER}\n\n${cleaned}`
+      : `${ACTOR_DISABLED_BANNER}\n`;
+    fs.writeFileSync(agentsMdPath, nextAgentsMd, "utf8");
+  } else {
+    if (fs.existsSync(disabledLockPath)) {
+      fs.rmSync(disabledLockPath, { force: true });
+    }
+    if (fs.existsSync(agentsMdPath)) {
+      const existing = fs.readFileSync(agentsMdPath, "utf8");
+      const cleaned = stripActorDisabledBanner(existing);
+      if (cleaned !== existing) {
+        fs.writeFileSync(agentsMdPath, cleaned, "utf8");
+      }
+    }
+  }
+}
 
 export function getOrCreateKernelStore(globalCfg: EmaGlobalConfig): EmaBetaWorldKernelStore {
   const dbPath = path.resolve(path.join(globalCfg.world.dataDir, "world-kernel.sqlite"));
@@ -48,12 +120,15 @@ export interface KernelWorldRouteContext {
   routePath: string;
   personasDir: string;
   globalCfg: EmaGlobalConfig;
+  host?: WorkbenchHost;
+  runtime?: UseEmaRuntimeOptions;
+  worldHub?: SharedWorldHub;
 }
 
 export async function handleKernelWorldRoute(
   ctx: KernelWorldRouteContext,
 ): Promise<WorkbenchResponse | null> {
-  const { req, routePath, personasDir, globalCfg } = ctx;
+  const { req, routePath, personasDir, globalCfg, host, runtime, worldHub } = ctx;
   if (!routePath.startsWith("/kernel")) return null;
 
   const store = getOrCreateKernelStore(globalCfg);
@@ -138,6 +213,7 @@ export async function handleKernelWorldRoute(
     }
     const safePid = assertSafeId(personaId, "personaId");
     const presence = store.setActorEnabled(safePid, body.enabled);
+    syncActorDisabledMarkers(safePid, body.enabled, globalCfg);
     return {
       status: 200,
       body: {
@@ -146,6 +222,96 @@ export async function handleKernelWorldRoute(
         snapshot: store.getSnapshot(safePid),
       },
     };
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/autonomous-cycle") {
+    const body = (req.body || {}) as {
+      id?: string;
+      personaId?: string;
+      cycleKey?: string;
+      explicitChoices?: AutonomousWorldChoiceInput[];
+      provider?: string;
+      modelId?: string;
+      projectId?: string;
+    };
+    const personaId = resolveTargetPersonaId(body.id || body.personaId, personasDir);
+    if (!personaId) return { status: 400, body: { error: "personaId is required." } };
+    const safePid = assertSafeId(personaId, "personaId");
+    try {
+      const result = await runAutonomousWorldCycle(safePid, {
+        personasDir,
+        globalCfg,
+        runtime,
+        host,
+        provider: body.provider,
+        modelId: body.modelId,
+        projectId: body.projectId,
+        cycleKey: body.cycleKey,
+        explicitChoices: body.explicitChoices,
+      });
+      return {
+        status: result.ok ? 200 : 409,
+        body: {
+          ...result,
+          ...(result.ok ? {} : { error: result.reasonCode || "invalid_model_choice" }),
+        },
+      };
+    } catch (err) {
+      const msg = toErrorMessage(err);
+      const status =
+        msg.includes("ACTOR_DISABLED_FAIL_CLOSED") || msg.includes("EXECUTION_GUARD_BLOCKED")
+          ? 409
+          : 500;
+      return { status, body: { ok: false, error: msg } };
+    }
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/proactive-share") {
+    const body = (req.body || {}) as {
+      id?: string;
+      personaId?: string;
+      channelId?: string;
+      force?: boolean;
+      naturalKey?: string;
+      explicitMessage?: string;
+      provider?: string;
+      modelId?: string;
+      projectId?: string;
+    };
+    const personaId = resolveTargetPersonaId(body.id || body.personaId, personasDir);
+    if (!personaId) return { status: 400, body: { error: "personaId is required." } };
+    const safePid = assertSafeId(personaId, "personaId");
+    try {
+      const result = await triggerProactiveWorldShare(safePid, {
+        personasDir,
+        globalCfg,
+        runtime,
+        worldHub: worldHub ?? runtime?.worldHub,
+        host,
+        provider: body.provider,
+        modelId: body.modelId,
+        projectId: body.projectId,
+        channelId: body.channelId,
+        force: body.force,
+        naturalKey: body.naturalKey,
+        explicitMessage: body.explicitMessage,
+      });
+      if (result.status === "abstained" && result.reason === "actor_disabled") {
+        return {
+          status: 409,
+          body: { ok: false, error: "ACTOR_DISABLED_FAIL_CLOSED", ...result },
+        };
+      }
+      return {
+        status: 200,
+        body: {
+          ok: result.status === "delivered",
+          ...result,
+        },
+      };
+    } catch (err) {
+      return { status: 500, body: { ok: false, error: toErrorMessage(err) } };
+    }
   }
 
   if (req.method === "POST" && routePath === "/kernel/goals") {
@@ -324,6 +490,7 @@ export async function handleKernelWorldRoute(
       }
       // Preserve source disabled boundary (`enabled=false` stays disabled).
       const presence = store.setActorEnabled(targetId, summary.enabled);
+      syncActorDisabledMarkers(targetId, summary.enabled, globalCfg);
       for (let i = 0; i < Math.min(8, summary.memories.length); i++) {
         store.upsertKnowledge(
           targetId,

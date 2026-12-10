@@ -276,6 +276,9 @@ importers:
 
   packages/use-ema:
     devDependencies:
+      '@penguinharness/ema-world-qqbot':
+        specifier: workspace:*
+        version: link:../ema-world-qqbot
       '@prism-shadow/EverMemoryArchive':
         specifier: workspace:*
         version: link:../ema

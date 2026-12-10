@@ -72,6 +72,15 @@ import {
   type PersonaChatSession,
 } from "./services/chat-session.js";
 import { computeAgentsStylePrefixHash } from "./services/world-dispatch.js";
+export {
+  runAutonomousWorldCycle,
+  triggerProactiveWorldShare,
+  type AutonomousWorldChoiceInput,
+  type RunAutonomousWorldCycleOptions,
+  type RunAutonomousWorldCycleResult,
+  type TriggerProactiveWorldShareOptions,
+  type TriggerProactiveWorldShareResult,
+} from "./services/autonomous-life.js";
 import { handleArchiveAndBackupRoute } from "./routes/archive-backup.js";
 import { handleWorldAndBudgetRoute } from "./routes/world-budget.js";
 import { closeAllKernelStores, getOrCreateKernelStore, handleKernelWorldRoute } from "./routes/kernel-world.js";
@@ -913,6 +922,9 @@ export async function handleWorkbenchRequest(
     routePath,
     personasDir,
     globalCfg,
+    host,
+    runtime,
+    worldHub: runtime?.worldHub,
   });
   if (kernelRes) return kernelRes;
 

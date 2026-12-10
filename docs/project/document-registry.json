@@ -7,13 +7,13 @@
       "path": "EMA_PRODUCT_DEVELOPMENT_PLAN.md",
       "status": "canonical",
       "owner": "ema_leader",
-      "purpose": "v2.1 唯一产品开发计划：可信世界、LLM 角色意志、确定性提交内核与非阻断长期体验观测"
+      "purpose": "v2.3 唯一产品开发计划：异世界交流窗口、有界活世界与动态人格演进、Bilibili 外部感知、QQ 主交互与双轨预算安全门禁"
     },
     {
       "path": "docs/project/STATUS.md",
       "status": "active",
       "owner": "ema_leader",
-      "purpose": "当前阶段、许可和阻断摘要"
+      "purpose": "Penguin 内核迁移后的项目当前阶段、允许/禁止范围与 S3-PK 收口状态摘要"
     },
     {
       "path": "docs/project/EXPERIENCE_OBSERVATION_POLICY.md",
@@ -895,6 +895,12 @@
       "status": "reference",
       "owner": "ema_runtime",
       "purpose": "EMA 伴侣工坊训练流程与适配说明（随内核迁移合入）"
+    },
+    {
+      "path": "docs/project/S3_PK_EXECUTION_PLAN.md",
+      "status": "active",
+      "owner": "ema_leader",
+      "purpose": "S3-PK 执行台账：安全闭合、活世界物体互动、L2 自主行动与 QQ 主动分享闭环"
     }
   ]
 }

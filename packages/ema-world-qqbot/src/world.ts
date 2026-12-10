@@ -1629,6 +1629,28 @@ export class QQBotWorld extends EmaWorld {
       return null;
     }
 
+    if (eventType === "FRIEND_ADD") {
+      const author =
+        data.author && typeof data.author === "object"
+          ? (data.author as Record<string, unknown>)
+          : {};
+      const openId =
+        [data.openid, data.user_openid, author.user_openid]
+          .map((v) => (typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : ""))
+          .find((v) => v.length > 0) ?? "";
+      if (openId) {
+        const channelId = `qqbot:c2c:${openId}`;
+        const nowMs = this.now();
+        this.store.upsertChannel({
+          channelId,
+          kind: "c2c",
+          title: this.config.aliases?.[openId] || openId,
+          updatedAt: nowMs,
+        });
+      }
+      return null;
+    }
+
     const isGroup =
       eventType === "GROUP_AT_MESSAGE_CREATE" || eventType === "GROUP_MESSAGE_CREATE";
     if (eventType !== "C2C_MESSAGE_CREATE" && !isGroup) {

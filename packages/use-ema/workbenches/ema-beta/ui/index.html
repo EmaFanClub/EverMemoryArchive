@@ -378,12 +378,45 @@
               <p class="section-desc">World–Actor–Kernel 三权分立：所有地点、目标进度、提案物化与防风暴门禁均由确定性内核校验落库。</p>
             </div>
             <div class="world-header-actions">
+              <button id="btn-kernel-auto-cycle" class="btn btn-primary btn-sm" type="button">自主行动一轮</button>
+              <button id="btn-kernel-proactive-qq" class="btn btn-secondary btn-sm" type="button">主动 QQ 分享今日</button>
               <button id="btn-kernel-refresh" class="btn btn-secondary btn-sm" type="button">刷新快照</button>
               <button id="btn-kernel-toggle-enabled" class="btn btn-ghost btn-sm" type="button">切换启用态</button>
             </div>
           </div>
 
+          <details id="kernel-cycle-wrap" class="kernel-card kernel-cycle-wrap" style="display: none;" open>
+            <summary class="kernel-cycle-summary">
+              <span class="kernel-cycle-summary-title">自主行动 / 主动分享回执</span>
+              <span id="kernel-cycle-status" class="kernel-status-pill">待命</span>
+            </summary>
+            <pre id="kernel-cycle-output" class="kernel-pre"></pre>
+          </details>
+
           <div id="kernel-presence-cards" class="kernel-grid"></div>
+
+          <div id="kernel-objects-card" class="kernel-card">
+            <div class="kernel-card-head">
+              <div>
+                <h3>当前地点可交互事物与状态（世界变化）</h3>
+                <div id="kernel-objects-place-meta" class="meta-label"></div>
+              </div>
+              <span id="kernel-objects-count" class="meta-label kernel-tabular">0 项事物</span>
+            </div>
+            <div id="kernel-objects-list" class="kernel-objects-grid"></div>
+            <form id="kernel-evolve-form" class="kernel-inline-form kernel-evolve-form">
+              <label for="kernel-evolve-note" class="sr-only">当前角落布置或演变想法</label>
+              <input
+                id="kernel-evolve-note"
+                type="text"
+                class="field-input"
+                maxlength="120"
+                placeholder="写下对当前角落的布置/演变想法..."
+                required
+              />
+              <button id="btn-kernel-evolve" class="btn btn-primary btn-sm" type="submit">演变当前角落</button>
+            </form>
+          </div>
 
           <div class="kernel-card">
             <div class="kernel-card-head">

@@ -19,6 +19,17 @@ export interface WorldPlace {
   connections: string[];
 }
 
+export interface WorldObject {
+  objectId: string;
+  placeId: string;
+  name: string;
+  description: string;
+  stateText: string;
+  interactionCount: number;
+  lastInteractedBy?: string;
+  lastInteractedAt?: number;
+}
+
 export interface ActorPresence {
   personaId: string;
   currentLocationId: string;
@@ -32,9 +43,10 @@ export interface ActorPresence {
 
 export interface AllowedTransition {
   actionId: string;
-  kind: "move" | "activity" | "rest" | "no_action";
+  kind: "move" | "activity" | "interact" | "evolve" | "rest" | "no_action";
   label: string;
   targetLocationId?: string;
+  targetObjectId?: string;
 }
 
 export interface DecisionOpportunity {
@@ -133,6 +145,7 @@ export interface SubmitIntentInput {
   opportunityId?: string;
   actionId: string;
   targetLocationId?: string;
+  targetObjectId?: string;
   goalId?: string;
   proposalId?: string;
   idempotencyKey: string;
@@ -160,6 +173,8 @@ export interface CommitReceipt {
   activity?: KernelActivity;
   event?: KernelCommittedEvent;
   episode?: KernelSharedEpisode;
+  updatedObject?: WorldObject;
+  updatedPlace?: WorldPlace;
   createdAt: number;
 }
 
@@ -176,6 +191,8 @@ export interface KernelSnapshot {
   places: WorldPlace[];
   presence: ActorPresence;
   opportunity: DecisionOpportunity;
+  objects: WorldObject[];
+  allPublicObjects: WorldObject[];
   goals: KernelGoal[];
   proposals: KernelProposal[];
   recentActivities: KernelActivity[];
@@ -250,6 +267,122 @@ const DEFAULT_PLACES: WorldPlace[] = [
   },
 ];
 
+interface DefaultObjectSeed {
+  objectId: string;
+  placeId: string;
+  name: string;
+  description: string;
+  stateText: string;
+}
+
+const DEFAULT_OBJECTS: DefaultObjectSeed[] = [
+  {
+    objectId: "obj:window-plant",
+    placeId: "home-living-room",
+    name: "窗台绿植",
+    description: "摆在客厅窗台的一盆常绿小盆栽，阳光照过来时叶片很精神。",
+    stateText: "叶片舒展，泥土微微湿润",
+  },
+  {
+    objectId: "obj:floor-lamp",
+    placeId: "home-living-room",
+    name: "暖黄落地灯",
+    description: "沙发旁的米白色布艺灯罩落地灯。",
+    stateText: "灯开关合着，静静立在沙发一侧",
+  },
+  {
+    objectId: "obj:piano",
+    placeId: "home-living-room",
+    name: "旧钢琴",
+    description: "客厅角落里陪伴多年的立式旧钢琴，琴盖擦得很干净。",
+    stateText: "琴盖合着，谱架上放着翻旧的乐谱",
+  },
+  {
+    objectId: "obj:desk-lamp",
+    placeId: "study-desk",
+    name: "台灯",
+    description: "书桌左上角的金属折叠台灯。",
+    stateText: "灯头朝向桌面，处于待用状态",
+  },
+  {
+    objectId: "obj:short-story-book",
+    placeId: "study-desk",
+    name: "短篇集",
+    description: "摊在书桌上的日常短篇小说集。",
+    stateText: "夹着一枚纸质书签，停在第三章",
+  },
+  {
+    objectId: "obj:journal-book",
+    placeId: "study-desk",
+    name: "牛皮纸手账本",
+    description: "用来记录每日零碎念头与发现的厚实手账本。",
+    stateText: "摊开在空白新页旁，钢笔压在折痕上",
+  },
+  {
+    objectId: "obj:tea-set",
+    placeId: "kitchen",
+    name: "陶瓷茶具",
+    description: "一套素雅的米色陶瓷茶壶与两个小茶杯。",
+    stateText: "洗净晾干，整齐摆在木质茶盘上",
+  },
+  {
+    objectId: "obj:dessert-plate",
+    placeId: "kitchen",
+    name: "点心盘",
+    description: "餐台中央的小白瓷盘，常用来放小饼干或水果。",
+    stateText: "盘面干净，放在餐台一角",
+  },
+  {
+    objectId: "obj:rattan-chair",
+    placeId: "balcony",
+    name: "藤椅",
+    description: "阳台角落一把编织细密的休闲藤椅。",
+    stateText: "椅垫蓬松，面向街区灯光的方向",
+  },
+  {
+    objectId: "obj:wind-chime",
+    placeId: "balcony",
+    name: "玻璃风铃",
+    description: "挂在阳台屋檐下的透明玻璃风铃。",
+    stateText: "随微风轻轻晃动，偶尔发出清脆声响",
+  },
+  {
+    objectId: "obj:lighthouse-vane",
+    placeId: "lighthouse-square",
+    name: "夜光风向标",
+    description: "灯塔广场边缘带有淡青夜光涂层的铁艺风向标。",
+    stateText: "指针平稳地朝向东南方",
+  },
+  {
+    objectId: "obj:square-bench",
+    placeId: "lighthouse-square",
+    name: "广场长椅",
+    description: "面对广场中央灯塔的木质长椅。",
+    stateText: "木面干净，上面落着几片树叶",
+  },
+  {
+    objectId: "obj:new-books-shelf",
+    placeId: "bookshop",
+    name: "新书展示台",
+    description: "书店入口处陈列近期推荐书目的木质展示台。",
+    stateText: "新书按主题码放得整整齐齐",
+  },
+  {
+    objectId: "obj:bookstore-board",
+    placeId: "bookshop",
+    name: "店长留言板",
+    description: "贴着手写书评与近期读书会预告的小黑板。",
+    stateText: "写着本周推荐的几句手写随笔",
+  },
+  {
+    objectId: "obj:private-box",
+    placeId: "private-storage",
+    name: "私密收纳盒",
+    description: "受权限隔离的私密收纳盒，禁止对外暴露或交互。",
+    stateText: "上锁封存中",
+  },
+];
+
 const ACTIVITY_META: Record<
   string,
   { title: string; posture: ActorPosture; allowedLocations?: string[] }
@@ -301,6 +434,23 @@ function dayString(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
+function sanitizeBoundedNote(raw: string | undefined, maxLen = 120): string {
+  if (typeof raw !== "string") return "";
+  const normalized = raw
+    .replace(/[\r\n\t\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!normalized) return "";
+  return normalized.slice(0, maxLen).trim();
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
 export class EmaBetaWorldKernelStore {
   private readonly db: DatabaseSync;
 
@@ -315,6 +465,7 @@ export class EmaBetaWorldKernelStore {
     this.db.exec("PRAGMA busy_timeout = 5000;");
     this.initSchema();
     this.seedDefaultPlaces();
+    this.seedDefaultObjects();
   }
 
   close(): void {
@@ -330,6 +481,17 @@ export class EmaBetaWorldKernelStore {
         description TEXT NOT NULL,
         is_private INTEGER NOT NULL DEFAULT 0,
         connections_json TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS world_objects (
+        object_id TEXT PRIMARY KEY,
+        place_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        state_text TEXT NOT NULL,
+        interaction_count INTEGER NOT NULL DEFAULT 0,
+        last_interacted_by TEXT,
+        last_interacted_at INTEGER
       );
 
       CREATE TABLE IF NOT EXISTS actor_presence (
@@ -460,6 +622,16 @@ export class EmaBetaWorldKernelStore {
     }
   }
 
+  private seedDefaultObjects(): void {
+    const stmt = this.db.prepare(`
+      INSERT OR IGNORE INTO world_objects (object_id, place_id, name, description, state_text, interaction_count, last_interacted_by, last_interacted_at)
+      VALUES (?, ?, ?, ?, ?, 0, NULL, NULL)
+    `);
+    for (const o of DEFAULT_OBJECTS) {
+      stmt.run(o.objectId, o.placeId, o.name, o.description, o.stateText);
+    }
+  }
+
   private runInTx<T>(fn: () => T): T {
     this.db.exec("BEGIN IMMEDIATE;");
     try {
@@ -510,6 +682,82 @@ export class EmaBetaWorldKernelStore {
       isPrivate: Number(row.is_private) === 1,
       connections: JSON.parse(String(row.connections_json)) as string[],
     };
+  }
+
+  private mapObject(row: Record<string, unknown>): WorldObject {
+    return {
+      objectId: String(row.object_id),
+      placeId: String(row.place_id),
+      name: String(row.name),
+      description: String(row.description),
+      stateText: String(row.state_text),
+      interactionCount: Number(row.interaction_count),
+      lastInteractedBy: row.last_interacted_by ? String(row.last_interacted_by) : undefined,
+      lastInteractedAt:
+        row.last_interacted_at !== null && row.last_interacted_at !== undefined
+          ? Number(row.last_interacted_at)
+          : undefined,
+    };
+  }
+
+  private getObjectRaw(objectId: string): WorldObject | null {
+    const row = this.db
+      .prepare(`SELECT * FROM world_objects WHERE object_id = ?`)
+      .get(objectId) as Record<string, unknown> | undefined;
+    return row ? this.mapObject(row) : null;
+  }
+
+  listObjects(placeId?: string, options?: { includePrivate?: boolean }): WorldObject[] {
+    const includePrivate = options?.includePrivate ?? false;
+    const rows = (
+      placeId
+        ? this.db
+            .prepare(
+              `SELECT o.* FROM world_objects o
+               JOIN world_places p ON p.place_id = o.place_id
+               WHERE o.place_id = ? AND (? = 1 OR p.is_private = 0)
+               ORDER BY o.object_id`,
+            )
+            .all(placeId, includePrivate ? 1 : 0)
+        : this.db
+            .prepare(
+              `SELECT o.* FROM world_objects o
+               JOIN world_places p ON p.place_id = o.place_id
+               WHERE (? = 1 OR p.is_private = 0)
+               ORDER BY o.object_id`,
+            )
+            .all(includePrivate ? 1 : 0)
+    ) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapObject(r));
+  }
+
+  private mapCommittedEvent(r: Record<string, unknown>): KernelCommittedEvent {
+    return {
+      eventId: String(r.event_id),
+      personaId: String(r.persona_id),
+      kind: String(r.kind),
+      summary: String(r.summary),
+      locationId: String(r.location_id),
+      factToken: String(r.fact_token),
+      authorityEpoch: Number(r.authority_epoch),
+      activityId: r.activity_id ? String(r.activity_id) : undefined,
+      goalId: r.goal_id ? String(r.goal_id) : undefined,
+      occurredAt: Number(r.occurred_at),
+    };
+  }
+
+  listTodayCommittedEvents(personaId: string, nowMs = Date.now()): KernelCommittedEvent[] {
+    const today = dayString(nowMs);
+    const startMs = Date.parse(`${today}T00:00:00.000Z`);
+    const endMs = startMs + 86_400_000;
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM committed_events
+         WHERE persona_id = ? AND occurred_at >= ? AND occurred_at < ?
+         ORDER BY occurred_at DESC, rowid DESC`,
+      )
+      .all(personaId, startMs, endMs) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapCommittedEvent(r));
   }
 
   ensurePresence(personaId: string, defaults?: { enabled?: boolean }): ActorPresence {
@@ -850,6 +1098,23 @@ export class EmaBetaWorldKernelStore {
       }
     }
 
+    if (!currentLocation.isPrivate) {
+      const locationObjects = this.listObjects(currentLocation.placeId);
+      for (const obj of locationObjects) {
+        allowed.push({
+          actionId: `interact:${obj.objectId}`,
+          kind: "interact",
+          label: `与「${obj.name}」互动（当前：${obj.stateText}）`,
+          targetObjectId: obj.objectId,
+        });
+      }
+      allowed.push({
+        actionId: `evolve:${currentLocation.placeId}`,
+        kind: "evolve",
+        label: `按自己的想法布置/改变「${currentLocation.name}」的角落状态`,
+      });
+    }
+
     allowed.push(
       { actionId: "action:rest", kind: "rest", label: "保持当前位置小憩" },
       { actionId: "action:no_action", kind: "no_action", label: "暂不行动（无替代活动）" },
@@ -883,6 +1148,7 @@ export class EmaBetaWorldKernelStore {
         personaId: input.personaId,
         actionId: input.actionId,
         targetLocationId: input.targetLocationId ?? null,
+        ...(input.targetObjectId !== undefined ? { targetObjectId: input.targetObjectId } : {}),
         goalId: input.goalId ?? null,
         proposalId: input.proposalId ?? null,
         note: input.note ?? null,
@@ -942,7 +1208,8 @@ export class EmaBetaWorldKernelStore {
       const matched = opportunity.allowedTransitions.find(
         (t) =>
           t.actionId === input.actionId &&
-          (!input.targetLocationId || t.targetLocationId === input.targetLocationId),
+          (!input.targetLocationId || t.targetLocationId === input.targetLocationId) &&
+          (!input.targetObjectId || t.targetObjectId === input.targetObjectId),
       );
       if (!matched) {
         return this.failReceipt(
@@ -989,6 +1256,8 @@ export class EmaBetaWorldKernelStore {
       let nextPosture: ActorPosture = presence.posture;
       let eventKind = "activity_completed";
       let summary = input.note?.trim() || matched.label;
+      let updatedObject: WorldObject | undefined;
+      let updatedPlace: WorldPlace | undefined;
 
       if (matched.kind === "move" && matched.targetLocationId) {
         const dest = this.getPlace(matched.targetLocationId);
@@ -1009,6 +1278,98 @@ export class EmaBetaWorldKernelStore {
           input.personaId,
           `place:${dest.placeId}`,
           `已亲自到达「${dest.name}」：${dest.description}`,
+          "observed",
+          nextToken,
+        );
+      } else if (matched.kind === "interact") {
+        const targetObjectId =
+          matched.targetObjectId ?? matched.actionId.replace(/^interact:/, "");
+        const obj = this.getObjectRaw(targetObjectId);
+        const objPlace = obj ? this.getPlace(obj.placeId) : null;
+        if (
+          !obj ||
+          !objPlace ||
+          objPlace.isPrivate ||
+          obj.placeId !== presence.currentLocationId
+        ) {
+          return this.failReceipt(
+            presence,
+            input.idempotencyKey,
+            input.actionId,
+            "FORBIDDEN_OR_UNKNOWN_TRANSITION",
+            forgedAttemptIgnored,
+          );
+        }
+        const sanitizedNote = sanitizeBoundedNote(input.note, 120);
+        const nextStateText =
+          sanitizedNote || `刚刚被${input.personaId}照料/互动过`.slice(0, 120);
+        this.db
+          .prepare(
+            `UPDATE world_objects
+             SET state_text = ?, interaction_count = interaction_count + 1, last_interacted_by = ?, last_interacted_at = ?
+             WHERE object_id = ?`,
+          )
+          .run(nextStateText, input.personaId, now, obj.objectId);
+        updatedObject = this.getObjectRaw(obj.objectId) ?? undefined;
+        nextPosture = "organizing";
+        eventKind = "object_interacted";
+        summary = `在「${objPlace.name}」与「${obj.name}」互动：${nextStateText}`;
+        this.upsertKnowledge(
+          input.personaId,
+          `object:${obj.objectId}`,
+          `在「${objPlace.name}」与「${obj.name}」互动，当前状态：${nextStateText}`,
+          "observed",
+          nextToken,
+        );
+      } else if (matched.kind === "evolve") {
+        const targetPlaceId = matched.actionId.replace(/^evolve:/, "");
+        const place = this.getPlace(targetPlaceId);
+        if (!place || place.isPrivate || place.placeId !== presence.currentLocationId) {
+          return this.failReceipt(
+            presence,
+            input.idempotencyKey,
+            input.actionId,
+            "FORBIDDEN_OR_UNKNOWN_TRANSITION",
+            forgedAttemptIgnored,
+          );
+        }
+        const sanitizedNote = sanitizeBoundedNote(input.note, 120);
+        if (!sanitizedNote) {
+          return this.failReceipt(
+            presence,
+            input.idempotencyKey,
+            input.actionId,
+            "INVALID_EVOLVE_NOTE",
+            forgedAttemptIgnored,
+          );
+        }
+        const cleanedBase = place.description
+          .replace(/\s*\[近期变化:[^\]]*\]/g, "")
+          .trim();
+        const boundedNote = sanitizedNote.replace(/[\[\]]/g, (ch) =>
+          ch === "[" ? "【" : "】",
+        );
+        const wrapperOverhead = " [近期变化: ]".length;
+        const maxBaseLen = 220 - wrapperOverhead - 1;
+        const safeBase = cleanedBase.slice(0, maxBaseLen).trim();
+        const remainingForNote = Math.min(
+          120,
+          Math.max(1, 220 - safeBase.length - wrapperOverhead),
+        );
+        const finalNote = boundedNote.slice(0, remainingForNote).trim();
+        const nextDescription = `${safeBase} [近期变化: ${finalNote}]`;
+
+        this.db
+          .prepare(`UPDATE world_places SET description = ? WHERE place_id = ?`)
+          .run(nextDescription, place.placeId);
+        updatedPlace = this.getPlace(place.placeId) ?? undefined;
+        nextPosture = "organizing";
+        eventKind = "place_evolved";
+        summary = `在「${place.name}」布置了角落：${finalNote}`;
+        this.upsertKnowledge(
+          input.personaId,
+          `place:${place.placeId}`,
+          `亲自布置了「${place.name}」：${nextDescription}`,
           "observed",
           nextToken,
         );
@@ -1181,6 +1542,8 @@ export class EmaBetaWorldKernelStore {
         activity,
         event,
         episode,
+        ...(updatedObject ? { updatedObject } : {}),
+        ...(updatedPlace ? { updatedPlace } : {}),
         createdAt: now,
       };
       this.saveReceipt(receipt, payloadDigest);
@@ -1375,24 +1738,17 @@ export class EmaBetaWorldKernelStore {
         )
         .all(personaId) as Array<Record<string, unknown>>
     ).map((r) => this.mapActivity(r));
+    const objects = opportunity.currentLocation.isPrivate
+      ? []
+      : this.listObjects(opportunity.currentLocation.placeId);
+    const allPublicObjects = this.listObjects();
     const recentEvents = (
       this.db
         .prepare(
-          `SELECT * FROM committed_events WHERE persona_id = ? ORDER BY occurred_at DESC LIMIT 20`,
+          `SELECT * FROM committed_events WHERE persona_id = ? ORDER BY occurred_at DESC, rowid DESC LIMIT 20`,
         )
         .all(personaId) as Array<Record<string, unknown>>
-    ).map((r) => ({
-      eventId: String(r.event_id),
-      personaId: String(r.persona_id),
-      kind: String(r.kind),
-      summary: String(r.summary),
-      locationId: String(r.location_id),
-      factToken: String(r.fact_token),
-      authorityEpoch: Number(r.authority_epoch),
-      activityId: r.activity_id ? String(r.activity_id) : undefined,
-      goalId: r.goal_id ? String(r.goal_id) : undefined,
-      occurredAt: Number(r.occurred_at),
-    }));
+    ).map((r) => this.mapCommittedEvent(r));
     const episodes = (
       this.db
         .prepare(
@@ -1433,6 +1789,8 @@ export class EmaBetaWorldKernelStore {
       places,
       presence,
       opportunity,
+      objects,
+      allPublicObjects,
       goals,
       proposals,
       recentActivities,
@@ -1456,8 +1814,15 @@ export class EmaBetaWorldKernelStore {
       .slice(0, 5)
       .map((g) => `${g.title} (${g.progressCount}/${g.targetCount})`)
       .join("；");
+    const currentLocationObjects = snap.objects
+      .map((o) => `${o.name}：${o.stateText}`)
+      .join("；");
     const recentEvents = snap.recentEvents
       .slice(0, 5)
+      .map((e) => `[${e.factToken}] ${e.summary}`)
+      .join("；");
+    const todayEvents = this.listTodayCommittedEvents(personaId)
+      .slice(0, 10)
       .map((e) => `[${e.factToken}] ${e.summary}`)
       .join("；");
     const pendingProposals = snap.proposals
@@ -1469,12 +1834,14 @@ export class EmaBetaWorldKernelStore {
     return [
       "<KernelRealityManifest>",
       `  <FactToken>${snap.presence.factToken}</FactToken>`,
-      `  <Location id="${snap.opportunity.currentLocation.placeId}">${snap.opportunity.currentLocation.name}</Location>`,
+      `  <Location id="${snap.opportunity.currentLocation.placeId}">${escapeXml(snap.opportunity.currentLocation.name)}</Location>`,
       `  <Posture>${snap.presence.posture}</Posture>`,
       `  <ActorEnabled>${snap.presence.enabled ? "true" : "false"}</ActorEnabled>`,
-      `  <ActiveGoals>${activeGoals || "无"}</ActiveGoals>`,
-      `  <RecentCommittedEvents>${recentEvents || "暂无已提交事件"}</RecentCommittedEvents>`,
-      `  <PendingProposals>${pendingProposals || "无"}</PendingProposals>`,
+      `  <CurrentLocationObjects>${escapeXml(currentLocationObjects) || "无"}</CurrentLocationObjects>`,
+      `  <ActiveGoals>${escapeXml(activeGoals) || "无"}</ActiveGoals>`,
+      `  <TodayEvents>${escapeXml(todayEvents) || "今日暂无已提交事件"}</TodayEvents>`,
+      `  <RecentCommittedEvents>${escapeXml(recentEvents) || "暂无已提交事件"}</RecentCommittedEvents>`,
+      `  <PendingProposals>${escapeXml(pendingProposals) || "无"}</PendingProposals>`,
       "  <EpistemicBoundary>禁止把未观察到的地点、未接受的 Proposal 或主观想法表述为已发生的现实事实。</EpistemicBoundary>",
       "</KernelRealityManifest>",
     ].join("\n");
