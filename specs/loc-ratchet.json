@@ -11,7 +11,6 @@
     "packages/ema/src/activities/store.ts": 1353,
     "packages/ema/src/budget/index.ts": 1089,
     "packages/ema/src/cli.ts": 1776,
-    "packages/ema/src/cognition/llm-client.ts": 1595,
     "packages/ema/src/config.ts": 1486,
     "packages/ema/src/testing/harness.ts": 1066,
     "packages/use-ema/src/routes/archive-backup.ts": 1478,
