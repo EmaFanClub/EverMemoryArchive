@@ -5,7 +5,6 @@
   "ceilings": {
     "packages/ema-world-bilibili/src/cdp-browser.ts": 1375,
     "packages/ema-world-bilibili/src/login.ts": 1323,
-    "packages/ema-world-bilibili/src/world.ts": 3208,
     "packages/ema-world-qqbot/src/world.ts": 2139,
     "packages/ema-world-web/src/world.ts": 2014,
     "packages/ema/src/activities/scheduler.ts": 1668,
@@ -14,7 +13,6 @@
     "packages/ema/src/cli.ts": 1776,
     "packages/ema/src/cognition/llm-client.ts": 1595,
     "packages/ema/src/config.ts": 1486,
-    "packages/ema/src/dreaming/micro-dream.ts": 2141,
     "packages/ema/src/testing/harness.ts": 1066,
     "packages/use-ema/src/routes/archive-backup.ts": 1478,
     "packages/use-ema/src/services/persona-store.ts": 1102,
