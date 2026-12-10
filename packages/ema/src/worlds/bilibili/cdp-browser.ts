@@ -44,6 +44,11 @@ export interface CdpResponseEvent {
   json(): Promise<any>;
 }
 
+export interface PenguinBrowserConnection {
+  baseUrl: string;
+  token: string;
+}
+
 /**
  * Discovers a locally installed Chromium-family browser across Linux, macOS, and Windows,
  * including optional environment overrides and any existing Playwright browser cache.
@@ -151,6 +156,624 @@ export function resolveSystemChromeExecutablePath(explicitPath?: string): string
 
   return undefined;
 }
+
+/**
+ * Resolves the local PenguinHarness server URL and bearer token for `/api/builtin-browser`.
+ * Reads `api-token` fresh per call so token rotations across Harness restarts are honored.
+ */
+export function resolvePenguinBrowserConnection(): PenguinBrowserConnection | null {
+  let baseUrl = (process.env.PENGUIN_API_URL || "").trim();
+  let token = (process.env.PENGUIN_API_TOKEN || "").trim();
+
+  const candidateRoots = [
+    process.env.EMA_PENGUIN_DATA_ROOT,
+    process.env.PENGUIN_HOME,
+    path.join(os.homedir(), ".penguin"),
+  ].filter((p): p is string => Boolean(p && p.trim()));
+
+  for (const root of candidateRoots) {
+    if (!baseUrl) {
+      const lockPath = path.join(root, "server.lock");
+      if (fs.existsSync(lockPath)) {
+        try {
+          const lock = JSON.parse(fs.readFileSync(lockPath, "utf8")) as { port?: number };
+          if (lock?.port) baseUrl = `http://localhost:${lock.port}`;
+        } catch {
+          // Ignore malformed lock file
+        }
+      }
+    }
+    if (!token) {
+      const tokenPath = path.join(root, "api-token");
+      if (fs.existsSync(tokenPath)) {
+        try {
+          token = fs.readFileSync(tokenPath, "utf8").trim();
+        } catch {
+          // Ignore unreadable token file
+        }
+      }
+    }
+    if (baseUrl && token) break;
+  }
+
+  if (!baseUrl) return null;
+  return {
+    baseUrl: baseUrl.replace(/\/+$/, ""),
+    token,
+  };
+}
+
+/**
+ * Probes PenguinHarness `/api/builtin-browser/status` to see if the host's built-in browser
+ * or user's paired Chrome extension is currently available.
+ */
+export async function probePenguinBuiltinBrowser(
+  conn?: PenguinBrowserConnection | null,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ available: boolean; backend?: string; connection?: PenguinBrowserConnection }> {
+  const resolved = conn ?? resolvePenguinBrowserConnection();
+  if (!resolved) return { available: false };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1500);
+  try {
+    const res = await fetchImpl(`${resolved.baseUrl}/api/builtin-browser/status`, {
+      method: "GET",
+      headers: {
+        ...(resolved.token ? { Authorization: `Bearer ${resolved.token}` } : {}),
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) return { available: false };
+    const data = (await res.json().catch(() => null)) as {
+      available?: boolean;
+      backend?: string;
+    } | null;
+    if (data?.available === true) {
+      return { available: true, backend: data.backend, connection: resolved };
+    }
+    return { available: false };
+  } catch {
+    return { available: false };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ============================================================================
+// Shared DOM Locator, Keyboard & Page Adapter (shared by Native CDP & Penguin)
+// ============================================================================
+
+interface BrowserPageTransport {
+  cdp<T = any>(method: string, params?: Record<string, unknown>): Promise<T>;
+  evaluateExpression<T = any>(expression: string): Promise<T>;
+  navigate(
+    url: string,
+    opts?: { waitUntil?: "domcontentloaded" | "load" | "networkidle" | "commit"; timeout?: number },
+  ): Promise<void>;
+  clickSelector?(selector: string): Promise<boolean>;
+  clickPoint(x: number, y: number): Promise<void>;
+  typeText(text: string): Promise<void>;
+  captureNativeScreenshot?(): Promise<Buffer>;
+  onResponse?(handler: (res: CdpResponseEvent) => void): void;
+  close(): Promise<void>;
+}
+
+/**
+ * Generates an in-page JS helper that queries elements matching a selector string,
+ * supporting comma-separated lists and Playwright's `:has-text('...')` pseudo-selector.
+ */
+function buildSelectorQueryExpression(rawSelector: string): string {
+  const parts = rawSelector
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const parsedParts = parts.map((part) => {
+    const m = part.match(/^(.*?):has-text\(\s*(['"])(.*?)\2\s*\)\s*$/);
+    if (m) {
+      return { css: m[1].trim() || "*", hasText: m[3] };
+    }
+    return { css: part, hasText: null as string | null };
+  });
+  return `(() => {
+    const specs = ${JSON.stringify(parsedParts)};
+    const seen = new Set();
+    const out = [];
+    for (const spec of specs) {
+      let nodes = [];
+      try { nodes = Array.from(document.querySelectorAll(spec.css)); } catch { continue; }
+      for (const el of nodes) {
+        if (spec.hasText !== null) {
+          const txt = (el.innerText || el.textContent || "");
+          if (!txt.includes(spec.hasText)) continue;
+        }
+        if (!seen.has(el)) {
+          seen.add(el);
+          out.push(el);
+        }
+      }
+    }
+    return out;
+  })()`;
+}
+
+class DomLocator {
+  constructor(
+    private readonly page: UnifiedBrowserPage,
+    private readonly selector: string,
+    private readonly firstOnly = false,
+  ) {}
+
+  first(): DomLocator {
+    return new DomLocator(this.page, this.selector, true);
+  }
+
+  async count(): Promise<number> {
+    const queryExpr = buildSelectorQueryExpression(this.selector);
+    const n = await this.page.evaluateExpression<number>(`(() => {
+      const els = ${queryExpr};
+      return ${this.firstOnly ? "els.length > 0 ? 1 : 0" : "els.length"};
+    })()`);
+    return Number(n) || 0;
+  }
+
+  private async getRect(): Promise<{
+    visible: boolean;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null> {
+    const queryExpr = buildSelectorQueryExpression(this.selector);
+    return this.page.evaluateExpression(`(() => {
+      const els = ${queryExpr};
+      const el = els[0];
+      if (!el) return null;
+      const st = window.getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      const visible = st.display !== "none" && st.visibility !== "hidden" && Number(st.opacity || "1") > 0 && r.width > 0 && r.height > 0;
+      return { visible, x: r.x, y: r.y, width: r.width, height: r.height };
+    })()`);
+  }
+
+  async isVisible(opts?: { timeout?: number }): Promise<boolean> {
+    const deadline = Date.now() + Math.max(0, opts?.timeout ?? 0);
+    for (;;) {
+      const rect = await this.getRect().catch(() => null);
+      if (rect?.visible) return true;
+      if (Date.now() >= deadline) return false;
+      await this.page.waitForTimeout(150);
+    }
+  }
+
+  async waitFor(opts?: { state?: "visible" | "attached"; timeout?: number }): Promise<void> {
+    const state = opts?.state ?? "visible";
+    const deadline = Date.now() + (opts?.timeout ?? 15_000);
+    while (Date.now() < deadline) {
+      const rect = await this.getRect().catch(() => null);
+      if (rect && (state === "attached" || rect.visible)) return;
+      await this.page.waitForTimeout(150);
+    }
+    throw new Error(`Timed out waiting for selector "${this.selector}" (${state})`);
+  }
+
+  async click(): Promise<void> {
+    if (!this.selector.includes(":has-text(") && this.page.transport.clickSelector) {
+      const handled = await this.page.transport.clickSelector(this.selector).catch(() => false);
+      if (handled) return;
+    }
+    const queryExpr = buildSelectorQueryExpression(this.selector);
+    const pt = await this.page.evaluateExpression<{ x: number; y: number } | null>(`(() => {
+      const els = ${queryExpr};
+      const el = els[0];
+      if (!el) return null;
+      el.scrollIntoView({ block: "center", inline: "center" });
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    if (!pt) {
+      throw new Error(`Cannot click selector "${this.selector}": element not found`);
+    }
+    await this.page.transport.clickPoint(pt.x, pt.y);
+  }
+
+  async screenshot(opts?: { type?: "png" | "jpeg"; quality?: number }): Promise<Buffer> {
+    const queryExpr = buildSelectorQueryExpression(this.selector);
+    const clip = await this.page.evaluateExpression<{
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    } | null>(`(() => {
+      const els = ${queryExpr};
+      const el = els[0];
+      if (!el) return null;
+      el.scrollIntoView({ block: "center", inline: "center" });
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return null;
+      return {
+        x: Math.max(0, r.left + window.scrollX),
+        y: Math.max(0, r.top + window.scrollY),
+        width: r.width,
+        height: r.height,
+      };
+    })()`);
+    if (!clip) {
+      throw new Error(`Cannot screenshot selector "${this.selector}": element not visible`);
+    }
+    return this.page.screenshot({
+      type: opts?.type,
+      quality: opts?.quality,
+      clip: { ...clip, scale: 1 },
+    });
+  }
+}
+
+class UnifiedBrowserPage {
+  readonly keyboard = {
+    type: async (text: string): Promise<void> => {
+      await this.transport.typeText(text);
+    },
+    press: async (keySpec: string): Promise<void> => {
+      const parts = keySpec.split("+");
+      const mainKey = parts[parts.length - 1] || keySpec;
+      let modifiers = 0;
+      for (const mod of parts.slice(0, -1)) {
+        const m = mod.toLowerCase();
+        if (m === "alt") modifiers |= 1;
+        else if (m === "control" || m === "ctrl") modifiers |= 2;
+        else if (m === "meta" || m === "cmd") modifiers |= 4;
+        else if (m === "shift") modifiers |= 8;
+      }
+      if (modifiers === 2 && mainKey.toLowerCase() === "a") {
+        await this.evaluateExpression(`document.execCommand("selectAll")`).catch(() => {});
+        return;
+      }
+      const keyMap: Record<string, { key: string; code: string; vk: number }> = {
+        Backspace: { key: "Backspace", code: "Backspace", vk: 8 },
+        Tab: { key: "Tab", code: "Tab", vk: 9 },
+        Enter: { key: "Enter", code: "Enter", vk: 13 },
+        Escape: { key: "Escape", code: "Escape", vk: 27 },
+        Delete: { key: "Delete", code: "Delete", vk: 46 },
+      };
+      const info = keyMap[mainKey] ?? {
+        key: mainKey,
+        code: mainKey.length === 1 ? `Key${mainKey.toUpperCase()}` : mainKey,
+        vk: mainKey.length === 1 ? mainKey.toUpperCase().charCodeAt(0) : 0,
+      };
+      await this.transport.cdp("Input.dispatchKeyEvent", {
+        type: "keyDown",
+        modifiers,
+        key: info.key,
+        code: info.code,
+        windowsVirtualKeyCode: info.vk,
+        nativeVirtualKeyCode: info.vk,
+      });
+      await this.transport.cdp("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        modifiers,
+        key: info.key,
+        code: info.code,
+        windowsVirtualKeyCode: info.vk,
+        nativeVirtualKeyCode: info.vk,
+      });
+    },
+  };
+
+  constructor(readonly transport: BrowserPageTransport) {}
+
+  on(event: string, handler: (res: CdpResponseEvent) => void): void {
+    if (event === "response" && this.transport.onResponse) {
+      this.transport.onResponse(handler);
+    }
+  }
+
+  async setExtraHTTPHeaders(headers: Record<string, string>): Promise<void> {
+    await this.transport.cdp("Network.setExtraHTTPHeaders", { headers }).catch(() => {});
+  }
+
+  async goto(
+    url: string,
+    opts?: { waitUntil?: "domcontentloaded" | "load" | "networkidle" | "commit"; timeout?: number },
+  ): Promise<void> {
+    await this.transport.navigate(url, opts);
+  }
+
+  evaluateExpression<T = any>(expression: string): Promise<T> {
+    return this.transport.evaluateExpression<T>(expression);
+  }
+
+  async evaluate<T = any>(fnOrExpr: string | ((...args: any[]) => T), arg?: unknown): Promise<T> {
+    if (typeof fnOrExpr === "string") {
+      return this.evaluateExpression<T>(fnOrExpr);
+    }
+    const serializedArg = arg === undefined ? "" : JSON.stringify(arg);
+    return this.evaluateExpression<T>(`(${fnOrExpr.toString()})(${serializedArg})`);
+  }
+
+  locator(selector: string): DomLocator {
+    return new DomLocator(this, selector, false);
+  }
+
+  async waitForSelector(
+    selector: string,
+    opts?: { state?: "visible" | "attached"; timeout?: number },
+  ): Promise<void> {
+    await this.locator(selector).waitFor(opts);
+  }
+
+  async screenshot(opts?: {
+    type?: "png" | "jpeg";
+    quality?: number;
+    clip?: { x: number; y: number; width: number; height: number; scale: number };
+  }): Promise<Buffer> {
+    const wantsCdp = opts?.type === "jpeg" || Boolean(opts?.clip) || !this.transport.captureNativeScreenshot;
+    if (wantsCdp) {
+      try {
+        const format = opts?.type === "jpeg" ? "jpeg" : "png";
+        const params: Record<string, unknown> = { format };
+        if (format === "jpeg" && typeof opts?.quality === "number") {
+          params.quality = opts.quality;
+        }
+        if (opts?.clip) {
+          params.clip = opts.clip;
+        }
+        const res = await this.transport.cdp<{ data: string }>("Page.captureScreenshot", params);
+        if (res?.data) return Buffer.from(res.data, "base64");
+      } catch (err) {
+        if (!this.transport.captureNativeScreenshot) throw err;
+      }
+    }
+    return this.transport.captureNativeScreenshot!();
+  }
+
+  waitForTimeout(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+  }
+
+  close(): Promise<void> {
+    return this.transport.close();
+  }
+}
+
+function normalizeCookies(cookies: CdpCookie[]) {
+  return cookies.map((c) => ({
+    name: c.name,
+    value: c.value,
+    domain: c.domain,
+    path: c.path || "/",
+    ...(c.url ? { url: c.url } : {}),
+    ...(typeof c.expires === "number" ? { expires: c.expires } : {}),
+    ...(typeof c.httpOnly === "boolean" ? { httpOnly: c.httpOnly } : {}),
+    ...(typeof c.secure === "boolean" ? { secure: c.secure } : {}),
+    ...(c.sameSite ? { sameSite: c.sameSite } : {}),
+  }));
+}
+
+// ============================================================================
+// Transport 1: PenguinHarness `/api/builtin-browser` (Primary)
+// ============================================================================
+
+class PenguinBrowserTransport implements BrowserPageTransport {
+  private closed = false;
+
+  constructor(
+    private readonly conn: PenguinBrowserConnection,
+    readonly tabId: number,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  async api<T = any>(method: string, subPath: string, body?: Record<string, unknown>): Promise<T> {
+    const res = await this.fetchImpl(`${this.conn.baseUrl}/api/builtin-browser${subPath}`, {
+      method,
+      headers: {
+        ...(this.conn.token ? { Authorization: `Bearer ${this.conn.token}` } : {}),
+        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    if (res.status === 204) return undefined as T;
+    const text = await res.text();
+    let json: any = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {
+      json = null;
+    }
+    if (!res.ok) {
+      const msg = json?.error?.message || json?.message || text || `HTTP ${res.status}`;
+      throw new Error(`[PenguinBrowser] ${method} ${subPath} failed (${res.status}): ${msg}`);
+    }
+    return json as T;
+  }
+
+  async cdp<T = any>(method: string, params?: Record<string, unknown>): Promise<T> {
+    const res = await this.api<{ result: T }>("POST", `/tabs/${this.tabId}/cdp`, {
+      method,
+      ...(params !== undefined ? { params } : {}),
+    });
+    return res?.result;
+  }
+
+  async evaluateExpression<T = any>(expression: string): Promise<T> {
+    const res = await this.api<{
+      status: "success" | "failed";
+      value?: T;
+      error?: string;
+    }>("POST", `/tabs/${this.tabId}/exec`, {
+      script: `return await (${expression});`,
+      noMonitor: true,
+      timeoutMs: 30_000,
+    });
+    if (res?.status === "failed") {
+      throw new Error(res.error || "PenguinBrowser exec failed");
+    }
+    return res?.value as T;
+  }
+
+  async navigate(
+    url: string,
+    opts?: { waitUntil?: "domcontentloaded" | "load" | "networkidle" | "commit"; timeout?: number },
+  ): Promise<void> {
+    await this.api("POST", `/tabs/${this.tabId}/navigate`, { url });
+    if (opts?.waitUntil === "networkidle") {
+      await new Promise((r) => setTimeout(r, 800));
+    }
+  }
+
+  async clickSelector(selector: string): Promise<boolean> {
+    await this.api("POST", `/tabs/${this.tabId}/click`, { selector, index: 0 });
+    return true;
+  }
+
+  async clickPoint(x: number, y: number): Promise<void> {
+    await this.api("POST", `/tabs/${this.tabId}/click`, { x, y });
+  }
+
+  async typeText(text: string): Promise<void> {
+    await this.api("POST", `/tabs/${this.tabId}/type`, { text });
+  }
+
+  async captureNativeScreenshot(): Promise<Buffer> {
+    const shot = await this.api<{ mime: string; data: string }>(
+      "POST",
+      `/tabs/${this.tabId}/screenshot`,
+      {},
+    );
+    return Buffer.from(shot.data, "base64");
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    await this.api("DELETE", `/tabs/${this.tabId}`).catch(() => {});
+  }
+}
+
+class PenguinBrowserContext {
+  private openPages: UnifiedBrowserPage[] = [];
+  private closed = false;
+
+  constructor(
+    private readonly conn: PenguinBrowserConnection,
+    private readonly launchOpts: CdpLaunchOptions,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  pages(): UnifiedBrowserPage[] {
+    return [...this.openPages];
+  }
+
+  async newPage(): Promise<UnifiedBrowserPage> {
+    const res = await this.fetchImpl(`${this.conn.baseUrl}/api/builtin-browser/tabs`, {
+      method: "POST",
+      headers: {
+        ...(this.conn.token ? { Authorization: `Bearer ${this.conn.token}` } : {}),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ url: "about:blank", activate: false }),
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      throw new Error(`[PenguinBrowser] Failed to open tab (${res.status}): ${txt}`);
+    }
+    const data = (await res.json()) as { tab?: { id: number } };
+    if (typeof data?.tab?.id !== "number") {
+      throw new Error("[PenguinBrowser] POST /tabs returned no tab id");
+    }
+    const transport = new PenguinBrowserTransport(this.conn, data.tab.id, this.fetchImpl);
+    if (this.launchOpts.viewport) {
+      await transport
+        .api("POST", `/tabs/${transport.tabId}/viewport`, {
+          width: this.launchOpts.viewport.width,
+          height: this.launchOpts.viewport.height,
+        })
+        .catch(() => {});
+    }
+    const page = new UnifiedBrowserPage(transport);
+    this.openPages.push(page);
+    return page;
+  }
+
+  /**
+   * Uses `Network.getAllCookies` (NOT `Storage.getCookies`, which PenguinHarness's
+   * `builtin` backend explicitly refuses with HTTP 403 `cdp_refused`).
+   * On `chrome` / `hub` backends where cookie CDP is refused by design, returns `[]` cleanly.
+   */
+  async cookies(): Promise<CdpCookie[]> {
+    const page = this.openPages[0];
+    if (!page) return [];
+    const res = await page.transport
+      .cdp<{ cookies?: CdpCookie[] }>("Network.getAllCookies")
+      .catch(() => ({ cookies: [] }));
+    return Array.isArray(res?.cookies) ? res.cookies : [];
+  }
+
+  async addCookies(cookies: CdpCookie[]): Promise<void> {
+    const page = this.openPages[0];
+    if (!page || !Array.isArray(cookies) || cookies.length === 0) return;
+    await page.transport
+      .cdp("Network.setCookies", { cookies: normalizeCookies(cookies) })
+      .catch(() => {});
+  }
+
+  async storageState(opts?: { path?: string }): Promise<{ cookies: CdpCookie[]; origins: [] }> {
+    const cookies = await this.cookies();
+    const state = { cookies, origins: [] as [] };
+    if (opts?.path) {
+      fs.mkdirSync(path.dirname(opts.path), { recursive: true });
+      fs.writeFileSync(opts.path, JSON.stringify(state, null, 2), "utf8");
+    }
+    return state;
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    for (const p of this.openPages.splice(0)) {
+      await p.close().catch(() => {});
+    }
+  }
+}
+
+export function createPenguinBuiltinBrowserLauncher(
+  conn: PenguinBrowserConnection,
+  fetchImpl: typeof fetch = fetch,
+): {
+  launchPersistentContext: (_userDataDir: string, options?: CdpLaunchOptions) => Promise<PenguinBrowserContext>;
+  launch: (options?: CdpLaunchOptions) => Promise<{
+    newContext: (ctxOpts?: CdpLaunchOptions) => Promise<PenguinBrowserContext>;
+    close: () => Promise<void>;
+  }>;
+} {
+  return {
+    async launchPersistentContext(_userDataDir: string, options: CdpLaunchOptions = {}) {
+      const ctx = new PenguinBrowserContext(conn, options, fetchImpl);
+      await ctx.newPage();
+      return ctx;
+    },
+    async launch(options: CdpLaunchOptions = {}) {
+      let activeCtx: PenguinBrowserContext | null = null;
+      return {
+        async newContext(ctxOpts: CdpLaunchOptions = {}) {
+          activeCtx = new PenguinBrowserContext(conn, { ...options, ...ctxOpts }, fetchImpl);
+          await activeCtx.newPage();
+          return activeCtx;
+        },
+        async close() {
+          if (activeCtx) {
+            await activeCtx.close();
+            activeCtx = null;
+          }
+        },
+      };
+    },
+  };
+}
+
+// ============================================================================
+// Transport 2: Direct Local Chrome/Edge Native Node 24 CDP (Headless Fallback)
+// ============================================================================
 
 class CdpConnection {
   private ws: WebSocket;
@@ -274,228 +897,12 @@ class CdpConnection {
   }
 }
 
-/**
- * Generates an in-page JS helper that queries elements matching a selector string,
- * supporting comma-separated lists and Playwright's `:has-text('...')` pseudo-selector.
- */
-function buildSelectorQueryExpression(rawSelector: string): string {
-  const parts = rawSelector
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const parsedParts = parts.map((part) => {
-    const m = part.match(/^(.*?):has-text\(\s*(['"])(.*?)\2\s*\)\s*$/);
-    if (m) {
-      return { css: m[1].trim() || "*", hasText: m[3] };
-    }
-    return { css: part, hasText: null as string | null };
-  });
-  return `(() => {
-    const specs = ${JSON.stringify(parsedParts)};
-    const seen = new Set();
-    const out = [];
-    for (const spec of specs) {
-      let nodes = [];
-      try { nodes = Array.from(document.querySelectorAll(spec.css)); } catch { continue; }
-      for (const el of nodes) {
-        if (spec.hasText !== null) {
-          const txt = (el.innerText || el.textContent || "");
-          if (!txt.includes(spec.hasText)) continue;
-        }
-        if (!seen.has(el)) {
-          seen.add(el);
-          out.push(el);
-        }
-      }
-    }
-    return out;
-  })()`;
-}
-
-class CdpLocator {
-  constructor(
-    private readonly page: CdpPage,
-    private readonly selector: string,
-    private readonly firstOnly = false,
-  ) {}
-
-  first(): CdpLocator {
-    return new CdpLocator(this.page, this.selector, true);
-  }
-
-  async count(): Promise<number> {
-    const queryExpr = buildSelectorQueryExpression(this.selector);
-    const n = await this.page.evaluateExpression<number>(`(() => {
-      const els = ${queryExpr};
-      return ${this.firstOnly ? "els.length > 0 ? 1 : 0" : "els.length"};
-    })()`);
-    return Number(n) || 0;
-  }
-
-  private async getRect(): Promise<{
-    visible: boolean;
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  } | null> {
-    const queryExpr = buildSelectorQueryExpression(this.selector);
-    return this.page.evaluateExpression(`(() => {
-      const els = ${queryExpr};
-      const el = els[0];
-      if (!el) return null;
-      const st = window.getComputedStyle(el);
-      const r = el.getBoundingClientRect();
-      const visible = st.display !== "none" && st.visibility !== "hidden" && Number(st.opacity || "1") > 0 && r.width > 0 && r.height > 0;
-      return { visible, x: r.x, y: r.y, width: r.width, height: r.height };
-    })()`);
-  }
-
-  async isVisible(opts?: { timeout?: number }): Promise<boolean> {
-    const deadline = Date.now() + Math.max(0, opts?.timeout ?? 0);
-    for (;;) {
-      const rect = await this.getRect().catch(() => null);
-      if (rect?.visible) return true;
-      if (Date.now() >= deadline) return false;
-      await this.page.waitForTimeout(150);
-    }
-  }
-
-  async waitFor(opts?: { state?: "visible" | "attached"; timeout?: number }): Promise<void> {
-    const state = opts?.state ?? "visible";
-    const deadline = Date.now() + (opts?.timeout ?? 15_000);
-    while (Date.now() < deadline) {
-      const rect = await this.getRect().catch(() => null);
-      if (rect && (state === "attached" || rect.visible)) return;
-      await this.page.waitForTimeout(150);
-    }
-    throw new Error(`Timed out waiting for selector "${this.selector}" (${state})`);
-  }
-
-  async click(): Promise<void> {
-    const queryExpr = buildSelectorQueryExpression(this.selector);
-    const pt = await this.page.evaluateExpression<{ x: number; y: number } | null>(`(() => {
-      const els = ${queryExpr};
-      const el = els[0];
-      if (!el) return null;
-      el.scrollIntoView({ block: "center", inline: "center" });
-      const r = el.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    })()`);
-    if (!pt) {
-      throw new Error(`Cannot click selector "${this.selector}": element not found`);
-    }
-    await this.page.cdp("Input.dispatchMouseEvent", {
-      type: "mouseMoved",
-      x: pt.x,
-      y: pt.y,
-    });
-    await this.page.cdp("Input.dispatchMouseEvent", {
-      type: "mousePressed",
-      x: pt.x,
-      y: pt.y,
-      button: "left",
-      clickCount: 1,
-    });
-    await this.page.cdp("Input.dispatchMouseEvent", {
-      type: "mouseReleased",
-      x: pt.x,
-      y: pt.y,
-      button: "left",
-      clickCount: 1,
-    });
-  }
-
-  async screenshot(opts?: { type?: "png" | "jpeg"; quality?: number }): Promise<Buffer> {
-    const queryExpr = buildSelectorQueryExpression(this.selector);
-    const clip = await this.page.evaluateExpression<{
-      x: number;
-      y: number;
-      width: number;
-      height: number;
-    } | null>(`(() => {
-      const els = ${queryExpr};
-      const el = els[0];
-      if (!el) return null;
-      el.scrollIntoView({ block: "center", inline: "center" });
-      const r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) return null;
-      return {
-        x: Math.max(0, r.left + window.scrollX),
-        y: Math.max(0, r.top + window.scrollY),
-        width: r.width,
-        height: r.height,
-      };
-    })()`);
-    if (!clip) {
-      throw new Error(`Cannot screenshot selector "${this.selector}": element not visible`);
-    }
-    return this.page.screenshot({
-      type: opts?.type,
-      quality: opts?.quality,
-      clip: { ...clip, scale: 1 },
-    });
-  }
-}
-
-class CdpPage {
+class NativeCdpTransport implements BrowserPageTransport {
   private responseHandlers = new Set<(res: CdpResponseEvent) => void>();
   private requestMeta = new Map<string, { url: string; status: number }>();
   private unsubs: Array<() => void> = [];
-  private domLoadedWaiters: Array<() => void> = [];
-  private loadWaiters: Array<() => void> = [];
-
-  readonly keyboard = {
-    type: async (text: string): Promise<void> => {
-      await this.cdp("Input.insertText", { text });
-    },
-    press: async (keySpec: string): Promise<void> => {
-      const parts = keySpec.split("+");
-      const mainKey = parts[parts.length - 1] || keySpec;
-      let modifiers = 0;
-      for (const mod of parts.slice(0, -1)) {
-        const m = mod.toLowerCase();
-        if (m === "alt") modifiers |= 1;
-        else if (m === "control" || m === "ctrl") modifiers |= 2;
-        else if (m === "meta" || m === "cmd") modifiers |= 4;
-        else if (m === "shift") modifiers |= 8;
-      }
-
-      if (modifiers === 2 && mainKey.toLowerCase() === "a") {
-        await this.evaluateExpression(`document.execCommand("selectAll")`).catch(() => {});
-        return;
-      }
-
-      const keyMap: Record<string, { key: string; code: string; vk: number }> = {
-        Backspace: { key: "Backspace", code: "Backspace", vk: 8 },
-        Tab: { key: "Tab", code: "Tab", vk: 9 },
-        Enter: { key: "Enter", code: "Enter", vk: 13 },
-        Escape: { key: "Escape", code: "Escape", vk: 27 },
-        Delete: { key: "Delete", code: "Delete", vk: 46 },
-      };
-      const info = keyMap[mainKey] ?? {
-        key: mainKey,
-        code: mainKey.length === 1 ? `Key${mainKey.toUpperCase()}` : mainKey,
-        vk: mainKey.length === 1 ? mainKey.toUpperCase().charCodeAt(0) : 0,
-      };
-      await this.cdp("Input.dispatchKeyEvent", {
-        type: "keyDown",
-        modifiers,
-        key: info.key,
-        code: info.code,
-        windowsVirtualKeyCode: info.vk,
-        nativeVirtualKeyCode: info.vk,
-      });
-      await this.cdp("Input.dispatchKeyEvent", {
-        type: "keyUp",
-        modifiers,
-        key: info.key,
-        code: info.code,
-        windowsVirtualKeyCode: info.vk,
-        nativeVirtualKeyCode: info.vk,
-      });
-    },
-  };
+  private domLoadedWaiters = new Set<() => void>();
+  private loadWaiters = new Set<() => void>();
 
   constructor(
     private readonly conn: CdpConnection,
@@ -505,13 +912,19 @@ class CdpPage {
     this.unsubs.push(
       conn.on("Page.domContentEventFired", (_params, sid) => {
         if (sid !== this.sessionId) return;
-        for (const fn of this.domLoadedWaiters.splice(0)) fn();
+        for (const fn of [...this.domLoadedWaiters]) {
+          this.domLoadedWaiters.delete(fn);
+          fn();
+        }
       }),
     );
     this.unsubs.push(
       conn.on("Page.loadEventFired", (_params, sid) => {
         if (sid !== this.sessionId) return;
-        for (const fn of this.loadWaiters.splice(0)) fn();
+        for (const fn of [...this.loadWaiters]) {
+          this.loadWaiters.delete(fn);
+          fn();
+        }
       }),
     );
     this.unsubs.push(
@@ -520,9 +933,14 @@ class CdpPage {
         const reqId = String(params?.requestId || "");
         const url = String(params?.response?.url || "");
         const status = Number(params?.response?.status ?? 200);
-        if (reqId) {
-          this.requestMeta.set(reqId, { url, status });
-        }
+        if (reqId) this.requestMeta.set(reqId, { url, status });
+      }),
+    );
+    this.unsubs.push(
+      conn.on("Network.loadingFailed", (params, sid) => {
+        if (sid !== this.sessionId) return;
+        const reqId = String(params?.requestId || "");
+        if (reqId) this.requestMeta.delete(reqId);
       }),
     );
     this.unsubs.push(
@@ -595,17 +1013,11 @@ class CdpPage {
     return this.conn.send<T>(method, params, this.sessionId);
   }
 
-  on(event: string, handler: (res: CdpResponseEvent) => void): void {
-    if (event === "response") {
-      this.responseHandlers.add(handler);
-    }
+  onResponse(handler: (res: CdpResponseEvent) => void): void {
+    this.responseHandlers.add(handler);
   }
 
-  async setExtraHTTPHeaders(headers: Record<string, string>): Promise<void> {
-    await this.cdp("Network.setExtraHTTPHeaders", { headers });
-  }
-
-  async goto(
+  async navigate(
     url: string,
     opts?: { waitUntil?: "domcontentloaded" | "load" | "networkidle" | "commit"; timeout?: number },
   ): Promise<void> {
@@ -616,26 +1028,32 @@ class CdpPage {
     const waitPromise = new Promise<void>((resolve) => {
       resolveWait = resolve;
     });
-    if (waitUntil === "domcontentloaded") {
-      this.domLoadedWaiters.push(resolveWait);
-    } else if (waitUntil !== "commit") {
-      this.loadWaiters.push(resolveWait);
-    }
+    const waiterSet =
+      waitUntil === "domcontentloaded"
+        ? this.domLoadedWaiters
+        : waitUntil !== "commit"
+          ? this.loadWaiters
+          : null;
+    waiterSet?.add(resolveWait);
 
-    const nav = await this.cdp<{ errorText?: string }>("Page.navigate", { url });
-    if (nav?.errorText) {
-      throw new Error(`Navigation failed (${nav.errorText}): ${url}`);
-    }
-    if (waitUntil === "commit") return;
+    try {
+      const nav = await this.cdp<{ errorText?: string }>("Page.navigate", { url });
+      if (nav?.errorText) {
+        throw new Error(`Navigation failed (${nav.errorText}): ${url}`);
+      }
+      if (waitUntil === "commit") return;
 
-    await Promise.race([
-      waitPromise,
-      new Promise<void>((_resolve, reject) =>
-        setTimeout(() => reject(new Error(`Navigation timeout (${timeoutMs}ms): ${url}`)), timeoutMs),
-      ),
-    ]);
-    if (waitUntil === "networkidle") {
-      await this.waitForTimeout(800);
+      await Promise.race([
+        waitPromise,
+        new Promise<void>((_resolve, reject) =>
+          setTimeout(() => reject(new Error(`Navigation timeout (${timeoutMs}ms): ${url}`)), timeoutMs),
+        ),
+      ]);
+      if (waitUntil === "networkidle") {
+        await new Promise((r) => setTimeout(r, 800));
+      }
+    } finally {
+      waiterSet?.delete(resolveWait);
     }
   }
 
@@ -658,56 +1076,40 @@ class CdpPage {
     return res?.result?.value as T;
   }
 
-  async evaluate<T = any>(fnOrExpr: string | ((...args: any[]) => T), arg?: unknown): Promise<T> {
-    if (typeof fnOrExpr === "string") {
-      return this.evaluateExpression<T>(fnOrExpr);
-    }
-    const serializedArg = arg === undefined ? "" : JSON.stringify(arg);
-    const expr = `(${fnOrExpr.toString()})(${serializedArg})`;
-    return this.evaluateExpression<T>(expr);
+  async clickPoint(x: number, y: number): Promise<void> {
+    await this.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    await this.cdp("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x,
+      y,
+      button: "left",
+      clickCount: 1,
+    });
+    await this.cdp("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x,
+      y,
+      button: "left",
+      clickCount: 1,
+    });
   }
 
-  locator(selector: string): CdpLocator {
-    return new CdpLocator(this, selector, false);
-  }
-
-  async waitForSelector(
-    selector: string,
-    opts?: { state?: "visible" | "attached"; timeout?: number },
-  ): Promise<void> {
-    await this.locator(selector).waitFor(opts);
-  }
-
-  async screenshot(opts?: {
-    type?: "png" | "jpeg";
-    quality?: number;
-    clip?: { x: number; y: number; width: number; height: number; scale: number };
-  }): Promise<Buffer> {
-    const format = opts?.type === "jpeg" ? "jpeg" : "png";
-    const params: Record<string, unknown> = { format };
-    if (format === "jpeg" && typeof opts?.quality === "number") {
-      params.quality = opts.quality;
-    }
-    if (opts?.clip) {
-      params.clip = opts.clip;
-    }
-    const res = await this.cdp<{ data: string }>("Page.captureScreenshot", params);
-    return Buffer.from(res.data, "base64");
-  }
-
-  waitForTimeout(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+  async typeText(text: string): Promise<void> {
+    await this.cdp("Input.insertText", { text });
   }
 
   async close(): Promise<void> {
     for (const u of this.unsubs.splice(0)) u();
     this.responseHandlers.clear();
+    this.requestMeta.clear();
+    this.domLoadedWaiters.clear();
+    this.loadWaiters.clear();
     await this.conn.send("Target.closeTarget", { targetId: this.targetId }).catch(() => {});
   }
 }
 
 class CdpBrowserContext {
-  private openPages: CdpPage[] = [];
+  private openPages: UnifiedBrowserPage[] = [];
   private closed = false;
 
   constructor(
@@ -727,9 +1129,9 @@ class CdpBrowserContext {
         targetId: existing.targetId,
         flatten: true,
       });
-      const page = new CdpPage(this.conn, existing.targetId, attached.sessionId);
-      await page.init(this.launchOpts);
-      this.openPages.push(page);
+      const transport = new NativeCdpTransport(this.conn, existing.targetId, attached.sessionId);
+      await transport.init(this.launchOpts);
+      this.openPages.push(new UnifiedBrowserPage(transport));
     }
 
     if (this.launchOpts.storageState && fs.existsSync(this.launchOpts.storageState)) {
@@ -746,11 +1148,11 @@ class CdpBrowserContext {
     }
   }
 
-  pages(): CdpPage[] {
+  pages(): UnifiedBrowserPage[] {
     return [...this.openPages];
   }
 
-  async newPage(): Promise<CdpPage> {
+  async newPage(): Promise<UnifiedBrowserPage> {
     const created = await this.conn.send<{ targetId: string }>("Target.createTarget", {
       url: "about:blank",
     });
@@ -758,8 +1160,9 @@ class CdpBrowserContext {
       targetId: created.targetId,
       flatten: true,
     });
-    const page = new CdpPage(this.conn, created.targetId, attached.sessionId);
-    await page.init(this.launchOpts);
+    const transport = new NativeCdpTransport(this.conn, created.targetId, attached.sessionId);
+    await transport.init(this.launchOpts);
+    const page = new UnifiedBrowserPage(transport);
     this.openPages.push(page);
     return page;
   }
@@ -770,27 +1173,17 @@ class CdpBrowserContext {
       .catch(async () => {
         const p = this.openPages[0];
         if (!p) return { cookies: [] };
-        return p.cdp<{ cookies?: CdpCookie[] }>("Network.getAllCookies");
+        return p.transport.cdp<{ cookies?: CdpCookie[] }>("Network.getAllCookies");
       });
     return Array.isArray(res?.cookies) ? res.cookies : [];
   }
 
   async addCookies(cookies: CdpCookie[]): Promise<void> {
     if (!Array.isArray(cookies) || cookies.length === 0) return;
-    const normalized = cookies.map((c) => ({
-      name: c.name,
-      value: c.value,
-      domain: c.domain,
-      path: c.path || "/",
-      ...(c.url ? { url: c.url } : {}),
-      ...(typeof c.expires === "number" ? { expires: c.expires } : {}),
-      ...(typeof c.httpOnly === "boolean" ? { httpOnly: c.httpOnly } : {}),
-      ...(typeof c.secure === "boolean" ? { secure: c.secure } : {}),
-      ...(c.sameSite ? { sameSite: c.sameSite } : {}),
-    }));
+    const normalized = normalizeCookies(cookies);
     await this.conn.send("Storage.setCookies", { cookies: normalized }).catch(async () => {
       const p = this.openPages[0];
-      if (p) await p.cdp("Network.setCookies", { cookies: normalized }).catch(() => {});
+      if (p) await p.transport.cdp("Network.setCookies", { cookies: normalized }).catch(() => {});
     });
   }
 
@@ -880,11 +1273,7 @@ async function launchChromeWithCdp(
       }
     };
     const timer = setTimeout(() => {
-      done(
-        new Error(
-          `Chrome DevTools 启动超时 (15s)。stderr: ${stderrBuf.slice(-400)}`,
-        ),
-      );
+      done(new Error(`Chrome DevTools 启动超时 (15s)。stderr: ${stderrBuf.slice(-400)}`));
     }, 15_000);
 
     proc.stderr?.on("data", (chunk: Buffer) => {
@@ -895,11 +1284,7 @@ async function launchChromeWithCdp(
     proc.on("error", (err) => done(err));
     proc.on("exit", (code) => {
       if (!settled) {
-        done(
-          new Error(
-            `Chrome 进程异常退出 (code=${code})。stderr: ${stderrBuf.slice(-400)}`,
-          ),
-        );
+        done(new Error(`Chrome 进程异常退出 (code=${code})。stderr: ${stderrBuf.slice(-400)}`));
       }
     });
   });
@@ -910,9 +1295,6 @@ async function launchChromeWithCdp(
   return ctx;
 }
 
-/**
- * Creates a Playwright-compatible `chromium` launcher backed by zero-dep native Node 24 CDP.
- */
 export function createNativeCdpChromiumLauncher(): {
   launchPersistentContext: (userDataDir: string, options?: CdpLaunchOptions) => Promise<CdpBrowserContext>;
   launch: (options?: CdpLaunchOptions) => Promise<{
@@ -929,533 +1311,7 @@ export function createNativeCdpChromiumLauncher(): {
       return {
         async newContext(ctxOpts: CdpLaunchOptions = {}) {
           const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-cdp-profile-"));
-          activeCtx = await launchChromeWithCdp(
-            tempDir,
-            { ...options, ...ctxOpts },
-            tempDir,
-          );
-          return activeCtx;
-        },
-        async close() {
-          if (activeCtx) {
-            await activeCtx.close();
-            activeCtx = null;
-          }
-        },
-      };
-    },
-  };
-}
-
-export interface PenguinBrowserConnection {
-  baseUrl: string;
-  token: string;
-}
-
-/**
- * Resolves the local PenguinHarness server URL and bearer token for `/api/builtin-browser`.
- */
-export function resolvePenguinBrowserConnection(): PenguinBrowserConnection | null {
-  let baseUrl = (process.env.PENGUIN_API_URL || "").trim();
-  let token = (process.env.PENGUIN_API_TOKEN || "").trim();
-
-  const candidateRoots = [
-    process.env.EMA_PENGUIN_DATA_ROOT,
-    process.env.PENGUIN_HOME,
-    path.join(os.homedir(), ".penguin"),
-  ].filter((p): p is string => Boolean(p && p.trim()));
-
-  for (const root of candidateRoots) {
-    if (!baseUrl) {
-      const lockPath = path.join(root, "server.lock");
-      if (fs.existsSync(lockPath)) {
-        try {
-          const lock = JSON.parse(fs.readFileSync(lockPath, "utf8")) as { port?: number };
-          if (lock?.port) baseUrl = `http://localhost:${lock.port}`;
-        } catch {
-          // Ignore malformed lock file
-        }
-      }
-    }
-    if (!token) {
-      const tokenPath = path.join(root, "api-token");
-      if (fs.existsSync(tokenPath)) {
-        try {
-          token = fs.readFileSync(tokenPath, "utf8").trim();
-        } catch {
-          // Ignore unreadable token file
-        }
-      }
-    }
-    if (baseUrl && token) break;
-  }
-
-  if (!baseUrl) return null;
-  return {
-    baseUrl: baseUrl.replace(/\/+$/, ""),
-    token,
-  };
-}
-
-/**
- * Probes PenguinHarness `/api/builtin-browser/status` to see if the host's built-in browser
- * or user's paired Chrome extension is currently available.
- */
-export async function probePenguinBuiltinBrowser(
-  conn?: PenguinBrowserConnection | null,
-  fetchImpl: typeof fetch = fetch,
-): Promise<{ available: boolean; backend?: string; connection?: PenguinBrowserConnection }> {
-  const resolved = conn ?? resolvePenguinBrowserConnection();
-  if (!resolved) return { available: false };
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 1500);
-  try {
-    const res = await fetchImpl(`${resolved.baseUrl}/api/builtin-browser/status`, {
-      method: "GET",
-      headers: {
-        ...(resolved.token ? { Authorization: `Bearer ${resolved.token}` } : {}),
-      },
-      signal: controller.signal,
-    });
-    if (!res.ok) return { available: false };
-    const data = (await res.json().catch(() => null)) as {
-      available?: boolean;
-      backend?: string;
-    } | null;
-    if (data?.available === true) {
-      return { available: true, backend: data.backend, connection: resolved };
-    }
-    return { available: false };
-  } catch {
-    return { available: false };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-class PenguinBrowserLocator {
-  constructor(
-    private readonly page: PenguinBrowserPage,
-    private readonly selector: string,
-    private readonly firstOnly = false,
-  ) {}
-
-  first(): PenguinBrowserLocator {
-    return new PenguinBrowserLocator(this.page, this.selector, true);
-  }
-
-  async count(): Promise<number> {
-    const queryExpr = buildSelectorQueryExpression(this.selector);
-    const n = await this.page.evaluateExpression<number>(`(() => {
-      const els = ${queryExpr};
-      return ${this.firstOnly ? "els.length > 0 ? 1 : 0" : "els.length"};
-    })()`);
-    return Number(n) || 0;
-  }
-
-  private async getRect(): Promise<{
-    visible: boolean;
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  } | null> {
-    const queryExpr = buildSelectorQueryExpression(this.selector);
-    return this.page.evaluateExpression(`(() => {
-      const els = ${queryExpr};
-      const el = els[0];
-      if (!el) return null;
-      const st = window.getComputedStyle(el);
-      const r = el.getBoundingClientRect();
-      const visible = st.display !== "none" && st.visibility !== "hidden" && Number(st.opacity || "1") > 0 && r.width > 0 && r.height > 0;
-      return { visible, x: r.x, y: r.y, width: r.width, height: r.height };
-    })()`);
-  }
-
-  async isVisible(opts?: { timeout?: number }): Promise<boolean> {
-    const deadline = Date.now() + Math.max(0, opts?.timeout ?? 0);
-    for (;;) {
-      const rect = await this.getRect().catch(() => null);
-      if (rect?.visible) return true;
-      if (Date.now() >= deadline) return false;
-      await this.page.waitForTimeout(150);
-    }
-  }
-
-  async waitFor(opts?: { state?: "visible" | "attached"; timeout?: number }): Promise<void> {
-    const state = opts?.state ?? "visible";
-    const deadline = Date.now() + (opts?.timeout ?? 15_000);
-    while (Date.now() < deadline) {
-      const rect = await this.getRect().catch(() => null);
-      if (rect && (state === "attached" || rect.visible)) return;
-      await this.page.waitForTimeout(150);
-    }
-    throw new Error(`Timed out waiting for selector "${this.selector}" (${state})`);
-  }
-
-  async click(): Promise<void> {
-    if (!this.selector.includes(":has-text(")) {
-      try {
-        await this.page.api("POST", `/tabs/${this.page.tabId}/click`, {
-          selector: this.selector,
-          index: 0,
-        });
-        return;
-      } catch {
-        // Fall back to coordinate click below
-      }
-    }
-    const queryExpr = buildSelectorQueryExpression(this.selector);
-    const pt = await this.page.evaluateExpression<{ x: number; y: number } | null>(`(() => {
-      const els = ${queryExpr};
-      const el = els[0];
-      if (!el) return null;
-      el.scrollIntoView({ block: "center", inline: "center" });
-      const r = el.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    })()`);
-    if (!pt) {
-      throw new Error(`Cannot click selector "${this.selector}": element not found`);
-    }
-    await this.page.api("POST", `/tabs/${this.page.tabId}/click`, { x: pt.x, y: pt.y });
-  }
-
-  async screenshot(opts?: { type?: "png" | "jpeg"; quality?: number }): Promise<Buffer> {
-    const queryExpr = buildSelectorQueryExpression(this.selector);
-    const clip = await this.page.evaluateExpression<{
-      x: number;
-      y: number;
-      width: number;
-      height: number;
-    } | null>(`(() => {
-      const els = ${queryExpr};
-      const el = els[0];
-      if (!el) return null;
-      el.scrollIntoView({ block: "center", inline: "center" });
-      const r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) return null;
-      return {
-        x: Math.max(0, r.left + window.scrollX),
-        y: Math.max(0, r.top + window.scrollY),
-        width: r.width,
-        height: r.height,
-      };
-    })()`);
-    if (!clip) {
-      throw new Error(`Cannot screenshot selector "${this.selector}": element not visible`);
-    }
-    return this.page.screenshot({
-      type: opts?.type,
-      quality: opts?.quality,
-      clip: { ...clip, scale: 1 },
-    });
-  }
-}
-
-class PenguinBrowserPage {
-  private closed = false;
-
-  readonly keyboard = {
-    type: async (text: string): Promise<void> => {
-      await this.api("POST", `/tabs/${this.tabId}/type`, { text });
-    },
-    press: async (keySpec: string): Promise<void> => {
-      const parts = keySpec.split("+");
-      const mainKey = parts[parts.length - 1] || keySpec;
-      let modifiers = 0;
-      for (const mod of parts.slice(0, -1)) {
-        const m = mod.toLowerCase();
-        if (m === "alt") modifiers |= 1;
-        else if (m === "control" || m === "ctrl") modifiers |= 2;
-        else if (m === "meta" || m === "cmd") modifiers |= 4;
-        else if (m === "shift") modifiers |= 8;
-      }
-      if (modifiers === 2 && mainKey.toLowerCase() === "a") {
-        await this.evaluateExpression(`document.execCommand("selectAll")`).catch(() => {});
-        return;
-      }
-      const keyMap: Record<string, { key: string; code: string; vk: number }> = {
-        Backspace: { key: "Backspace", code: "Backspace", vk: 8 },
-        Tab: { key: "Tab", code: "Tab", vk: 9 },
-        Enter: { key: "Enter", code: "Enter", vk: 13 },
-        Escape: { key: "Escape", code: "Escape", vk: 27 },
-        Delete: { key: "Delete", code: "Delete", vk: 46 },
-      };
-      const info = keyMap[mainKey] ?? {
-        key: mainKey,
-        code: mainKey.length === 1 ? `Key${mainKey.toUpperCase()}` : mainKey,
-        vk: mainKey.length === 1 ? mainKey.toUpperCase().charCodeAt(0) : 0,
-      };
-      await this.cdp("Input.dispatchKeyEvent", {
-        type: "keyDown",
-        modifiers,
-        key: info.key,
-        code: info.code,
-        windowsVirtualKeyCode: info.vk,
-        nativeVirtualKeyCode: info.vk,
-      });
-      await this.cdp("Input.dispatchKeyEvent", {
-        type: "keyUp",
-        modifiers,
-        key: info.key,
-        code: info.code,
-        windowsVirtualKeyCode: info.vk,
-        nativeVirtualKeyCode: info.vk,
-      });
-    },
-  };
-
-  constructor(
-    private readonly conn: PenguinBrowserConnection,
-    readonly tabId: number,
-    private readonly fetchImpl: typeof fetch = fetch,
-  ) {}
-
-  async api<T = any>(method: string, subPath: string, body?: Record<string, unknown>): Promise<T> {
-    const res = await this.fetchImpl(`${this.conn.baseUrl}/api/builtin-browser${subPath}`, {
-      method,
-      headers: {
-        ...(this.conn.token ? { Authorization: `Bearer ${this.conn.token}` } : {}),
-        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-      },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    });
-    if (res.status === 204) return undefined as T;
-    const text = await res.text();
-    let json: any = null;
-    try {
-      json = text ? JSON.parse(text) : null;
-    } catch {
-      json = null;
-    }
-    if (!res.ok) {
-      const msg = json?.error?.message || json?.message || text || `HTTP ${res.status}`;
-      throw new Error(`[PenguinBrowser] ${method} ${subPath} failed (${res.status}): ${msg}`);
-    }
-    return json as T;
-  }
-
-  async cdp<T = any>(method: string, params?: Record<string, unknown>): Promise<T> {
-    const res = await this.api<{ result: T }>("POST", `/tabs/${this.tabId}/cdp`, {
-      method,
-      ...(params !== undefined ? { params } : {}),
-    });
-    return res?.result;
-  }
-
-  on(_event: string, _handler: (res: CdpResponseEvent) => void): void {
-    // Penguin's /api/builtin-browser is request/response HTTP; callers already fall back to DOM/cookie polling.
-  }
-
-  async setExtraHTTPHeaders(headers: Record<string, string>): Promise<void> {
-    await this.cdp("Network.setExtraHTTPHeaders", { headers }).catch(() => {});
-  }
-
-  async goto(
-    url: string,
-    opts?: { waitUntil?: "domcontentloaded" | "load" | "networkidle" | "commit"; timeout?: number },
-  ): Promise<void> {
-    await this.api("POST", `/tabs/${this.tabId}/navigate`, { url });
-    if (opts?.waitUntil === "networkidle") {
-      await this.waitForTimeout(800);
-    }
-  }
-
-  async evaluateExpression<T = any>(expression: string): Promise<T> {
-    const res = await this.api<{
-      status: "success" | "failed";
-      value?: T;
-      error?: string;
-    }>("POST", `/tabs/${this.tabId}/exec`, {
-      script: `return await (${expression});`,
-      noMonitor: true,
-      timeoutMs: 30_000,
-    });
-    if (res?.status === "failed") {
-      throw new Error(res.error || "PenguinBrowser exec failed");
-    }
-    return res?.value as T;
-  }
-
-  async evaluate<T = any>(fnOrExpr: string | ((...args: any[]) => T), arg?: unknown): Promise<T> {
-    if (typeof fnOrExpr === "string") {
-      return this.evaluateExpression<T>(fnOrExpr);
-    }
-    const serializedArg = arg === undefined ? "" : JSON.stringify(arg);
-    return this.evaluateExpression<T>(`(${fnOrExpr.toString()})(${serializedArg})`);
-  }
-
-  locator(selector: string): PenguinBrowserLocator {
-    return new PenguinBrowserLocator(this, selector, false);
-  }
-
-  async waitForSelector(
-    selector: string,
-    opts?: { state?: "visible" | "attached"; timeout?: number },
-  ): Promise<void> {
-    await this.locator(selector).waitFor(opts);
-  }
-
-  async screenshot(opts?: {
-    type?: "png" | "jpeg";
-    quality?: number;
-    clip?: { x: number; y: number; width: number; height: number; scale: number };
-  }): Promise<Buffer> {
-    // Prefer CDP captureScreenshot when jpeg quality or element clip is requested
-    if (opts?.type === "jpeg" || opts?.clip) {
-      try {
-        const format = opts?.type === "jpeg" ? "jpeg" : "png";
-        const params: Record<string, unknown> = { format };
-        if (format === "jpeg" && typeof opts?.quality === "number") {
-          params.quality = opts.quality;
-        }
-        if (opts?.clip) {
-          params.clip = opts.clip;
-        }
-        const res = await this.cdp<{ data: string }>("Page.captureScreenshot", params);
-        if (res?.data) return Buffer.from(res.data, "base64");
-      } catch {
-        // Fall back to Penguin's /screenshot endpoint below
-      }
-    }
-    const shot = await this.api<{ mime: string; data: string }>(
-      "POST",
-      `/tabs/${this.tabId}/screenshot`,
-      {},
-    );
-    return Buffer.from(shot.data, "base64");
-  }
-
-  waitForTimeout(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
-  }
-
-  async close(): Promise<void> {
-    if (this.closed) return;
-    this.closed = true;
-    await this.api("DELETE", `/tabs/${this.tabId}`).catch(() => {});
-  }
-}
-
-class PenguinBrowserContext {
-  private openPages: PenguinBrowserPage[] = [];
-  private closed = false;
-
-  constructor(
-    private readonly conn: PenguinBrowserConnection,
-    private readonly launchOpts: CdpLaunchOptions,
-    private readonly fetchImpl: typeof fetch = fetch,
-  ) {}
-
-  pages(): PenguinBrowserPage[] {
-    return [...this.openPages];
-  }
-
-  async newPage(): Promise<PenguinBrowserPage> {
-    const res = await this.fetchImpl(`${this.conn.baseUrl}/api/builtin-browser/tabs`, {
-      method: "POST",
-      headers: {
-        ...(this.conn.token ? { Authorization: `Bearer ${this.conn.token}` } : {}),
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ url: "about:blank", activate: false }),
-    });
-    if (!res.ok) {
-      const txt = await res.text().catch(() => "");
-      throw new Error(`[PenguinBrowser] Failed to open tab (${res.status}): ${txt}`);
-    }
-    const data = (await res.json()) as { tab?: { id: number } };
-    if (typeof data?.tab?.id !== "number") {
-      throw new Error("[PenguinBrowser] POST /tabs returned no tab id");
-    }
-    const page = new PenguinBrowserPage(this.conn, data.tab.id, this.fetchImpl);
-    if (this.launchOpts.viewport) {
-      await page
-        .api("POST", `/tabs/${page.tabId}/viewport`, {
-          width: this.launchOpts.viewport.width,
-          height: this.launchOpts.viewport.height,
-        })
-        .catch(() => {});
-    }
-    this.openPages.push(page);
-    return page;
-  }
-
-  async cookies(): Promise<CdpCookie[]> {
-    const page = this.openPages[0];
-    if (!page) return [];
-    const res = await page
-      .cdp<{ cookies?: CdpCookie[] }>("Storage.getCookies")
-      .catch(() => page.cdp<{ cookies?: CdpCookie[] }>("Network.getAllCookies"))
-      .catch(() => ({ cookies: [] }));
-    return Array.isArray(res?.cookies) ? res.cookies : [];
-  }
-
-  async addCookies(cookies: CdpCookie[]): Promise<void> {
-    const page = this.openPages[0];
-    if (!page || !Array.isArray(cookies) || cookies.length === 0) return;
-    const normalized = cookies.map((c) => ({
-      name: c.name,
-      value: c.value,
-      domain: c.domain,
-      path: c.path || "/",
-      ...(c.url ? { url: c.url } : {}),
-      ...(typeof c.expires === "number" ? { expires: c.expires } : {}),
-      ...(typeof c.httpOnly === "boolean" ? { httpOnly: c.httpOnly } : {}),
-      ...(typeof c.secure === "boolean" ? { secure: c.secure } : {}),
-      ...(c.sameSite ? { sameSite: c.sameSite } : {}),
-    }));
-    await page
-      .cdp("Storage.setCookies", { cookies: normalized })
-      .catch(() => page.cdp("Network.setCookies", { cookies: normalized }))
-      .catch(() => {});
-  }
-
-  async storageState(opts?: { path?: string }): Promise<{ cookies: CdpCookie[]; origins: [] }> {
-    const cookies = await this.cookies();
-    const state = { cookies, origins: [] as [] };
-    if (opts?.path) {
-      fs.mkdirSync(path.dirname(opts.path), { recursive: true });
-      fs.writeFileSync(opts.path, JSON.stringify(state, null, 2), "utf8");
-    }
-    return state;
-  }
-
-  async close(): Promise<void> {
-    if (this.closed) return;
-    this.closed = true;
-    for (const p of this.openPages.splice(0)) {
-      await p.close().catch(() => {});
-    }
-  }
-}
-
-/**
- * Creates a Playwright-compatible launcher backed by PenguinHarness's `/api/builtin-browser`.
- */
-export function createPenguinBuiltinBrowserLauncher(
-  conn: PenguinBrowserConnection,
-  fetchImpl: typeof fetch = fetch,
-): {
-  launchPersistentContext: (_userDataDir: string, options?: CdpLaunchOptions) => Promise<PenguinBrowserContext>;
-  launch: (options?: CdpLaunchOptions) => Promise<{
-    newContext: (ctxOpts?: CdpLaunchOptions) => Promise<PenguinBrowserContext>;
-    close: () => Promise<void>;
-  }>;
-} {
-  return {
-    async launchPersistentContext(_userDataDir: string, options: CdpLaunchOptions = {}) {
-      const ctx = new PenguinBrowserContext(conn, options, fetchImpl);
-      await ctx.newPage();
-      return ctx;
-    },
-    async launch(options: CdpLaunchOptions = {}) {
-      let activeCtx: PenguinBrowserContext | null = null;
-      return {
-        async newContext(ctxOpts: CdpLaunchOptions = {}) {
-          activeCtx = new PenguinBrowserContext(conn, { ...options, ...ctxOpts }, fetchImpl);
-          await activeCtx.newPage();
+          activeCtx = await launchChromeWithCdp(tempDir, { ...options, ...ctxOpts }, tempDir);
           return activeCtx;
         },
         async close() {

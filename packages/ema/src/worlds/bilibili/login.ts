@@ -19,6 +19,39 @@ async function loadPlaywrightChromium(
   >;
 }
 
+/**
+ * Checks Bilibili login state inside the browser page via credentialed `/x/web-interface/nav`.
+ * Works across ALL backends (including PenguinHarness's `chrome` and `hub` backends where raw
+ * cookie CDP reads are intentionally refused to keep user cookies isolated inside Chrome).
+ */
+export async function checkInPageBilibiliNav(
+  page: Pick<Page, "evaluate">,
+): Promise<{ authenticated: boolean; uid?: string; uname?: string }> {
+  try {
+    const res = await page.evaluate(async () => {
+      try {
+        const r = await fetch("https://api.bilibili.com/x/web-interface/nav", {
+          credentials: "include",
+        });
+        if (!r.ok) return null;
+        return await r.json();
+      } catch {
+        return null;
+      }
+    });
+    if (res && res.code === 0 && res.data?.isLogin === true) {
+      return {
+        authenticated: true,
+        uid: res.data.mid ? String(res.data.mid) : undefined,
+        uname: typeof res.data.uname === "string" && res.data.uname ? res.data.uname : undefined,
+      };
+    }
+  } catch {
+    // Ignore cross-origin / unloaded page errors
+  }
+  return { authenticated: false };
+}
+
 export interface BilibiliLoginOptions {
   /** Headless mode for Playwright browser (default: true) */
   headless?: boolean;
@@ -299,32 +332,6 @@ export class BilibiliLoginManager {
       await page.waitForTimeout(2000);
     }
 
-    // If API response was not captured by interceptor, generate directly via API
-    if (!capturedKey || !capturedUrl) {
-      try {
-        const apiRes = await fetch(
-          "https://passport.bilibili.com/x/passport-login/web/qrcode/generate",
-          {
-            headers: {
-              "User-Agent":
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-              Referer: "https://passport.bilibili.com/login",
-            },
-          },
-        );
-        const apiJson = (await apiRes.json()) as {
-          code: number;
-          data?: { qrcode_key: string; url: string };
-        };
-        if (apiJson.code === 0 && apiJson.data) {
-          capturedKey = apiJson.data.qrcode_key;
-          capturedUrl = apiJson.data.url;
-        }
-      } catch (apiErr) {
-        console.error("[BilibiliLoginManager] Failed to fetch qrcode generate API:", apiErr);
-      }
-    }
-
     // Wait briefly for the QR code image/canvas to render on passport.bilibili.com/login
     await page
       .waitForSelector('img[alt="Scan me!"], .qrcode-login img, [class*="qrcode"] img, canvas', {
@@ -332,7 +339,8 @@ export class BilibiliLoginManager {
       })
       .catch(() => {});
 
-    // Extract QR code image (data URL or canvas) from Playwright page
+    // Extract QR code image (data URL or canvas) from the browser page FIRST so Studio always
+    // shows the exact QR code hosted by the page (never mismatched with a separately fetched key).
     let qrData = await page.evaluate(() => {
       const img = document.querySelector(
         'img[alt="Scan me!"], .qrcode-login img, [class*="qrcode"] img, [class*="login-scan"] img',
@@ -361,6 +369,34 @@ export class BilibiliLoginManager {
         }
       } catch {
         // Ignore fallback screenshot error
+      }
+    }
+
+    // Only fall back to standalone passport qrcode/generate API when neither response interception
+    // NOR DOM QR extraction succeeded (avoids generating a second mismatched QR code).
+    if ((!capturedKey || !capturedUrl) && !qrData?.dataUrl) {
+      try {
+        const apiRes = await fetch(
+          "https://passport.bilibili.com/x/passport-login/web/qrcode/generate",
+          {
+            headers: {
+              "User-Agent":
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+              Referer: "https://passport.bilibili.com/login",
+            },
+          },
+        );
+        const apiJson = (await apiRes.json()) as {
+          code: number;
+          data?: { qrcode_key: string; url: string };
+        };
+        if (apiJson.code === 0 && apiJson.data) {
+          capturedKey = apiJson.data.qrcode_key;
+          capturedUrl = apiJson.data.url;
+          keyFromPageResponse = true;
+        }
+      } catch (apiErr) {
+        console.error("[BilibiliLoginManager] Failed to fetch qrcode generate API:", apiErr);
       }
     }
 
@@ -429,15 +465,18 @@ export class BilibiliLoginManager {
           let pollSetCookieHeaders: string[] = [];
           let pollRedirectUrl: string | undefined;
 
-          // Authoritative check #1: browser context cookies (works seamlessly with
-          // PenguinHarness /api/builtin-browser, paired Chrome, and DOM-scanned QR codes
-          // even when HTTP response interception is unavailable).
+          // Authoritative check #1: browser context cookies (works on builtin, native CDP, Playwright)
+          // Authoritative check #2: in-page credentialed `/x/web-interface/nav` (works even on
+          // PenguinHarness `chrome` / `hub` backends where raw cookie CDP is refused by design).
           const browserCookies = await context.cookies().catch(() => []);
           const hasBrowserSession =
             browserCookies.some((c) => c.name === "SESSDATA" && Boolean(c.value)) &&
             browserCookies.some((c) => c.name === "DedeUserID" && Boolean(c.value));
+          const inPageNav = hasBrowserSession
+            ? { authenticated: true as const }
+            : await checkInPageBilibiliNav(page);
 
-          if (hasBrowserSession) {
+          if (hasBrowserSession || inPageNav.authenticated) {
             dataCode = 0;
             dataMessage = "Login confirmed in browser session";
           } else if (keyFromPageResponse && capturedKey) {
@@ -561,29 +600,31 @@ export class BilibiliLoginManager {
               .map(([k, v]) => `${k}=${v}`)
               .join("; ");
 
-            const uid = cookieMap["DedeUserID"];
+            const uid = cookieMap["DedeUserID"] || inPageNav.uid;
             const sessData = cookieMap["SESSDATA"];
             const biliJct = cookieMap["bili_jct"];
 
             // Fetch user display name
-            let uname = `User_${uid || "bilibili"}`;
-            try {
-              const userRes = await fetch("https://api.bilibili.com/x/web-interface/nav", {
-                headers: {
-                  Cookie: cookieString,
-                  "User-Agent":
-                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                  Referer: "https://www.bilibili.com",
-                },
-              });
-              const userJson = (await userRes.json()) as {
-                code: number;
-                data?: { uname?: string };
-              };
-              if (userJson.code === 0 && userJson.data?.uname) {
-                uname = userJson.data.uname;
-              }
-            } catch {}
+            let uname = inPageNav.uname || `User_${uid || "bilibili"}`;
+            if (!inPageNav.uname && cookieString) {
+              try {
+                const userRes = await fetch("https://api.bilibili.com/x/web-interface/nav", {
+                  headers: {
+                    Cookie: cookieString,
+                    "User-Agent":
+                      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                    Referer: "https://www.bilibili.com",
+                  },
+                });
+                const userJson = (await userRes.json()) as {
+                  code: number;
+                  data?: { uname?: string };
+                };
+                if (userJson.code === 0 && userJson.data?.uname) {
+                  uname = userJson.data.uname;
+                }
+              } catch {}
+            }
 
             const result: BilibiliAuthResult = {
               success: true,
@@ -1126,6 +1167,11 @@ export async function browseBilibiliFeedViaBrowser(
         waitUntil: "domcontentloaded",
         timeout: timeoutMs,
       });
+
+      if (!authenticated) {
+        const nav = await checkInPageBilibiliNav(page);
+        if (nav.authenticated) authenticated = true;
+      }
 
       // Wait briefly for client-rendered video cards to hydrate
       await page

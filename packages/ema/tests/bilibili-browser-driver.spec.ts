@@ -76,12 +76,16 @@ async function startMockPenguinBrowserServer(options: { available: boolean; back
       });
     }
     if (req.method === "POST" && /^\/api\/builtin-browser\/tabs\/\d+\/cdp$/.test(req.url || "")) {
+      // Mirror real PenguinHarness backend-runtime.ts: Storage.* is ALWAYS refused (403 cdp_refused)
+      if (String(body?.method || "").startsWith("Storage.")) {
+        return json(403, { error: { code: "cdp_refused", message: `${body.method} is refused` } });
+      }
       if (body?.method === "Page.captureScreenshot") {
         return json(200, {
           result: { data: Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString("base64") },
         });
       }
-      if (body?.method === "Storage.getCookies") {
+      if (body?.method === "Network.getAllCookies") {
         return json(200, {
           result: { cookies: [{ name: "SESSDATA", value: "abc", domain: ".bilibili.com", path: "/" }] },
         });
@@ -153,6 +157,11 @@ describe("PenguinHarness /api/builtin-browser zero-dep adapter", () => {
 
       expect(mock.calls.some((c) => c.method === "POST" && c.url === "/api/builtin-browser/tabs")).toBe(true);
       expect(mock.calls.some((c) => c.method === "DELETE" && c.url === "/api/builtin-browser/tabs/42")).toBe(true);
+      expect(
+        mock.calls.some(
+          (c) => c.url.endsWith("/cdp") && String(c.body?.method || "").startsWith("Storage."),
+        ),
+      ).toBe(false);
       expect(mock.calls.every((c) => c.auth === "Bearer test-token-xyz")).toBe(true);
     } finally {
       await mock.close();
@@ -227,7 +236,10 @@ describe("PenguinHarness /api/builtin-browser zero-dep adapter", () => {
         return json(200, { status: "success", tabId: 99, value: { visible: true, x: 0, y: 0, width: 100, height: 100 } });
       }
       if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/99/cdp") {
-        if (body?.method === "Storage.getCookies") {
+        if (String(body?.method || "").startsWith("Storage.")) {
+          return json(403, { error: { code: "cdp_refused", message: "Storage.* refused on builtin" } });
+        }
+        if (body?.method === "Network.getAllCookies") {
           cookiePollCount++;
           if (cookiePollCount >= 2) {
             return json(200, {
@@ -282,6 +294,103 @@ describe("PenguinHarness /api/builtin-browser zero-dep adapter", () => {
       expect(statuses).toContain("success");
       expect(fs.existsSync(path.join(tmpDir, "cookies.json"))).toBe(true);
       expect(fs.existsSync(path.join(tmpDir, "state.json"))).toBe(true);
+      expect(session.info.qrcodeKey).toBe("");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("completes BilibiliLoginManager QR login on Penguin chrome/hub backend when ALL cookie CDP methods return 403 cdp_refused", async () => {
+    let navPollCount = 0;
+    const server = http.createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+      const raw = Buffer.concat(chunks).toString("utf8");
+      const body = raw ? JSON.parse(raw) : undefined;
+      const json = (status: number, payload: unknown) => {
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(payload));
+      };
+      if (req.method === "GET" && req.url === "/api/builtin-browser/status") {
+        return json(200, { available: true, backend: "chrome", backends: [], tabs: [], activeTabId: null });
+      }
+      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs") {
+        return json(200, { tab: { id: 77, url: "about:blank", title: "", loading: false } });
+      }
+      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/77/viewport") {
+        return json(200, { width: 1280, height: 800, scale: 1 });
+      }
+      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/77/navigate") {
+        return json(200, { tab: { id: 77, url: body?.url, title: "Login", loading: false } });
+      }
+      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/77/exec") {
+        const script = String(body?.script || "");
+        if (script.includes("toDataURL")) {
+          return json(200, {
+            status: "success",
+            tabId: 77,
+            value: { dataUrl: "data:image/png;base64,iVBORw0KGgo=" },
+          });
+        }
+        if (script.includes("/x/web-interface/nav")) {
+          navPollCount++;
+          if (navPollCount >= 2) {
+            return json(200, {
+              status: "success",
+              tabId: 77,
+              value: { code: 0, data: { isLogin: true, mid: 20002, uname: "ChromeUser" } },
+            });
+          }
+          return json(200, { status: "success", tabId: 77, value: { code: 0, data: { isLogin: false } } });
+        }
+        if (script.includes("getBoundingClientRect")) {
+          return json(200, {
+            status: "success",
+            tabId: 77,
+            value: { visible: true, x: 0, y: 0, width: 100, height: 100 },
+          });
+        }
+        return json(200, { status: "success", tabId: 77, value: "waiting" });
+      }
+      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/77/cdp") {
+        // Real PenguinHarness chrome/hub backend refuses ALL cookie CDP calls with 403 cdp_refused!
+        return json(403, { error: { code: "cdp_refused", message: "Cookies stay in Chrome." } });
+      }
+      if (req.method === "DELETE" && req.url === "/api/builtin-browser/tabs/77") {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      return json(404, { error: "not_found" });
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-bili-chrome-403-test-"));
+    try {
+      process.env.PENGUIN_API_URL = `http://127.0.0.1:${port}`;
+      process.env.PENGUIN_API_TOKEN = "mock-token";
+
+      const mgr = new BilibiliLoginManager({
+        userDataDir: path.join(tmpDir, "profile"),
+        cookieSavePath: path.join(tmpDir, "cookies.json"),
+        storageStatePath: path.join(tmpDir, "state.json"),
+        outputQrPath: path.join(tmpDir, "qr.png"),
+        pollIntervalMs: 50,
+        timeoutMs: 5000,
+      });
+
+      const session = await mgr.createLoginSession();
+      expect(session.info.qrDataUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
+      expect(session.info.qrcodeKey).toBe("");
+      const result = await session.waitForScan(5000);
+      await session.close();
+
+      expect(result.success).toBe(true);
+      expect(result.uid).toBe("20002");
+      expect(result.uname).toBe("ChromeUser");
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       fs.rmSync(tmpDir, { recursive: true, force: true });

@@ -20,6 +20,7 @@ import {
   type EmaMediaModality,
 } from "../../budget/index.js";
 import { loadChromiumLauncher, resolveSystemChromeExecutablePath } from "./cdp-browser.js";
+import { checkInPageBilibiliNav } from "./login.js";
 
 export interface BilibiliVideoMetadata {
   bvid: string;
@@ -345,6 +346,11 @@ async function openAuthenticatedBilibiliPage(options: {
     timeout: Math.max(10_000, options.timeoutMs ?? 30_000),
   });
   await page.waitForTimeout(1500);
+
+  if (!authenticated) {
+    const nav = await checkInPageBilibiliNav(page);
+    if (nav.authenticated) authenticated = true;
+  }
 
   return {
     context,

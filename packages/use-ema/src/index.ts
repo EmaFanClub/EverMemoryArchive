@@ -764,12 +764,27 @@ export class UseEmaPlugin {
           typeof configuredDbPath === "string" && configuredDbPath.trim()
             ? configuredDbPath
             : defaultDbPath;
-        const storeDbPath =
-          worldId === "bilibili" || worldId === "web"
-            ? path.join(emaConfig.world.dataDir, `${worldId}-plugin-store.sqlite`)
-            : dbPath;
-        const store = SqliteWorldStore.open(storeDbPath, worldId);
-        worldStores.push(store);
+        const isSelfManagedDbWorld = worldId === "bilibili" || worldId === "web";
+        const storeDbPath = isSelfManagedDbWorld
+          ? path.join(emaConfig.world.dataDir, `${worldId}-plugin-store.sqlite`)
+          : dbPath;
+        let lazyStore: SqliteWorldStore | null = null;
+        const store: SqliteWorldStore = isSelfManagedDbWorld
+          ? new Proxy({} as SqliteWorldStore, {
+              get(_target, prop) {
+                if (!lazyStore) {
+                  lazyStore = SqliteWorldStore.open(storeDbPath, worldId);
+                  worldStores.push(lazyStore);
+                }
+                const val = (lazyStore as any)[prop];
+                return typeof val === "function" ? val.bind(lazyStore) : val;
+              },
+            })
+          : (() => {
+              const opened = SqliteWorldStore.open(storeDbPath, worldId);
+              worldStores.push(opened);
+              return opened;
+            })();
         const world = entry.create({
           config: emaConfig,
           store,
