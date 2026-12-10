@@ -57,13 +57,6 @@ async function startMockPenguinBrowserServer(options: { available: boolean; back
     if (req.method === "POST" && /^\/api\/builtin-browser\/tabs\/\d+\/navigate$/.test(req.url || "")) {
       return json(200, { tab: { id: 42, url: body?.url, title: "Bilibili", loading: false } });
     }
-    if (req.method === "POST" && /^\/api\/builtin-browser\/tabs\/\d+\/exec$/.test(req.url || "")) {
-      const script = String(body?.script || "");
-      if (script.includes("title")) {
-        return json(200, { status: "success", tabId: 42, value: { title: "Demo Video", ok: true } });
-      }
-      return json(200, { status: "success", tabId: 42, value: 1 });
-    }
     if (req.method === "POST" && /^\/api\/builtin-browser\/tabs\/\d+\/click$/.test(req.url || "")) {
       return json(200, { status: "success", tabId: 42 });
     }
@@ -77,16 +70,30 @@ async function startMockPenguinBrowserServer(options: { available: boolean; back
       });
     }
     if (req.method === "POST" && /^\/api\/builtin-browser\/tabs\/\d+\/cdp$/.test(req.url || "")) {
+      const cdpMethod = String(body?.method || "");
       // Mirror real PenguinHarness backend-runtime.ts: Storage.* is ALWAYS refused (403 cdp_refused)
-      if (String(body?.method || "").startsWith("Storage.")) {
-        return json(403, { error: { code: "cdp_refused", message: `${body.method} is refused` } });
+      if (cdpMethod.startsWith("Storage.")) {
+        return json(403, { error: { code: "cdp_refused", message: `${cdpMethod} is refused` } });
       }
-      if (body?.method === "Page.captureScreenshot") {
+      if (cdpMethod === "Runtime.evaluate" && body?.params?.expression === "globalThis") {
+        return json(200, { result: { result: { objectId: "global-obj-42" } } });
+      }
+      if (cdpMethod === "Runtime.callFunctionOn") {
+        const decl = String(body?.params?.functionDeclaration || "");
+        const arg0 = body?.params?.arguments?.[0]?.value;
+        if (decl.includes("title")) {
+          return json(200, {
+            result: { result: { value: { title: "Demo Video", echo: arg0, ok: true } } },
+          });
+        }
+        return json(200, { result: { result: { value: 1 } } });
+      }
+      if (cdpMethod === "Page.captureScreenshot") {
         return json(200, {
           result: { data: Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString("base64") },
         });
       }
-      if (body?.method === "Network.getAllCookies") {
+      if (cdpMethod === "Network.getAllCookies") {
         return json(200, {
           result: { cookies: [{ name: "SESSDATA", value: "abc", domain: ".bilibili.com", path: "/" }] },
         });
@@ -111,7 +118,7 @@ async function startMockPenguinBrowserServer(options: { available: boolean; back
   };
 }
 
-describe("PenguinHarness /api/builtin-browser zero-dep adapter", () => {
+describe("PenguinHarness /api/builtin-browser zero-dep Runtime.callFunctionOn adapter", () => {
   const origApiUrl = process.env.PENGUIN_API_URL;
   const origApiToken = process.env.PENGUIN_API_TOKEN;
 
@@ -122,7 +129,7 @@ describe("PenguinHarness /api/builtin-browser zero-dep adapter", () => {
     else process.env.PENGUIN_API_TOKEN = origApiToken;
   });
 
-  it("probes /api/builtin-browser/status and drives tabs, exec, click, type, screenshot, cdp, and cleanup", async () => {
+  it("drives tabs via standard CDP Runtime.callFunctionOn (structured args, zero /exec, rejects raw strings)", async () => {
     const mock = await startMockPenguinBrowserServer({ available: true, backend: "builtin" });
     try {
       const conn = { baseUrl: mock.baseUrl, token: "test-token-xyz" };
@@ -138,8 +145,17 @@ describe("PenguinHarness /api/builtin-browser zero-dep adapter", () => {
       const page = ctx.pages()[0];
 
       await page.goto("https://www.bilibili.com/video/BV1test", { waitUntil: "domcontentloaded" });
-      const evalRes = await page.evaluate(() => ({ title: document.title, ok: true }));
-      expect(evalRes).toEqual({ title: "Demo Video", ok: true });
+
+      // Structured argument containing injection-like characters must stay purely in CDP params.arguments
+      const trickyPayload = { raw: "0); alert(1); (0" };
+      const evalRes = await page.evaluate(
+        (p: { raw: string }) => ({ title: document.title, echo: p, ok: true }),
+        trickyPayload,
+      );
+      expect(evalRes).toEqual({ title: "Demo Video", echo: trickyPayload, ok: true });
+
+      // Raw string evaluation must be rejected at runtime
+      await expect((page as any).evaluate("0); alert(1); (0")).rejects.toThrow(TypeError);
 
       await page.locator(".play-btn").click();
       await page.keyboard.type("hello");
@@ -156,13 +172,20 @@ describe("PenguinHarness /api/builtin-browser zero-dep adapter", () => {
 
       await ctx.close();
 
-      expect(mock.calls.some((c) => c.method === "POST" && c.url === "/api/builtin-browser/tabs")).toBe(true);
-      expect(mock.calls.some((c) => c.method === "DELETE" && c.url === "/api/builtin-browser/tabs/42")).toBe(true);
+      // Verify zero /exec calls, zero Storage.* calls, and structured Runtime.callFunctionOn args
+      expect(mock.calls.some((c) => c.url.endsWith("/exec"))).toBe(false);
       expect(
         mock.calls.some(
           (c) => c.url.endsWith("/cdp") && String(c.body?.method || "").startsWith("Storage."),
         ),
       ).toBe(false);
+      const callFnReq = mock.calls.find(
+        (c) => c.url.endsWith("/cdp") && c.body?.method === "Runtime.callFunctionOn",
+      );
+      expect(callFnReq).toBeDefined();
+      expect(callFnReq?.body?.params?.arguments).toEqual([{ value: trickyPayload }]);
+      expect(String(callFnReq?.body?.params?.functionDeclaration || "")).not.toContain("alert(1)");
+      expect(mock.calls.some((c) => c.method === "DELETE" && c.url === "/api/builtin-browser/tabs/42")).toBe(true);
       expect(mock.calls.every((c) => c.auth === "Bearer test-token-xyz")).toBe(true);
     } finally {
       await mock.close();
@@ -222,25 +245,32 @@ describe("PenguinHarness /api/builtin-browser zero-dep adapter", () => {
       if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/99/navigate") {
         return json(200, { tab: { id: 99, url: body?.url, title: "Login", loading: false } });
       }
-      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/99/exec") {
-        const script = String(body?.script || "");
-        if (script.includes("toDataURL")) {
-          return json(200, {
-            status: "success",
-            tabId: 99,
-            value: { dataUrl: "data:image/png;base64,iVBORw0KGgo=" },
-          });
-        }
-        if (script.includes("已扫描")) {
-          return json(200, { status: "success", tabId: 99, value: "scanned" });
-        }
-        return json(200, { status: "success", tabId: 99, value: { visible: true, x: 0, y: 0, width: 100, height: 100 } });
-      }
       if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/99/cdp") {
-        if (String(body?.method || "").startsWith("Storage.")) {
+        const m = String(body?.method || "");
+        if (m.startsWith("Storage.")) {
           return json(403, { error: { code: "cdp_refused", message: "Storage.* refused on builtin" } });
         }
-        if (body?.method === "Network.getAllCookies") {
+        if (m === "Runtime.evaluate" && body?.params?.expression === "globalThis") {
+          return json(200, { result: { result: { objectId: "global-99" } } });
+        }
+        if (m === "Runtime.callFunctionOn") {
+          const decl = String(body?.params?.functionDeclaration || "");
+          if (decl.includes("toDataURL")) {
+            return json(200, {
+              result: { result: { value: { dataUrl: "data:image/png;base64,iVBORw0KGgo=" } } },
+            });
+          }
+          if (decl.includes("已扫描")) {
+            return json(200, { result: { result: { value: "scanned" } } });
+          }
+          if (decl.includes("/x/web-interface/nav")) {
+            return json(200, { result: { result: { value: { code: 0, data: { isLogin: false } } } } });
+          }
+          return json(200, {
+            result: { result: { value: { visible: true, x: 0, y: 0, width: 100, height: 100 } } },
+          });
+        }
+        if (m === "Network.getAllCookies") {
           cookiePollCount++;
           if (cookiePollCount >= 2) {
             return json(200, {
@@ -300,130 +330,130 @@ describe("PenguinHarness /api/builtin-browser zero-dep adapter", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
-  }, 12_000);
+  });
 
-  it("completes BilibiliLoginManager QR login on Penguin chrome/hub backend when ALL cookie CDP methods return 403 cdp_refused", async () => {
-    let navPollCount = 0;
-    const server = http.createServer(async (req, res) => {
-      const chunks: Buffer[] = [];
-      for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
-      const raw = Buffer.concat(chunks).toString("utf8");
-      const body = raw ? JSON.parse(raw) : undefined;
-      const json = (status: number, payload: unknown) => {
-        res.writeHead(status, { "Content-Type": "application/json" });
-        res.end(JSON.stringify(payload));
-      };
-      if (req.method === "GET" && req.url === "/api/builtin-browser/status") {
-        return json(200, { available: true, backend: "chrome", backends: [], tabs: [], activeTabId: null });
-      }
-      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs") {
-        return json(200, { tab: { id: 77, url: "about:blank", title: "", loading: false } });
-      }
-      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/77/viewport") {
-        return json(200, { width: 1280, height: 800, scale: 1 });
-      }
-      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/77/navigate") {
-        return json(200, { tab: { id: 77, url: body?.url, title: "Login", loading: false } });
-      }
-      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/77/exec") {
-        const script = String(body?.script || "");
-        if (script.includes("toDataURL")) {
-          return json(200, {
-            status: "success",
-            tabId: 77,
-            value: { dataUrl: "data:image/png;base64,iVBORw0KGgo=" },
-          });
+  it(
+    "completes BilibiliWorld.startQrLoginForWorkbench() and persists browser_managed auth across restart under chrome/hub 403 cdp_refused",
+    async () => {
+      let navPollCount = 0;
+      const server = http.createServer(async (req, res) => {
+        const chunks: Buffer[] = [];
+        for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+        const raw = Buffer.concat(chunks).toString("utf8");
+        const body = raw ? JSON.parse(raw) : undefined;
+        const json = (status: number, payload: unknown) => {
+          res.writeHead(status, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(payload));
+        };
+        if (req.method === "GET" && req.url === "/api/builtin-browser/status") {
+          return json(200, { available: true, backend: "chrome", backends: [], tabs: [], activeTabId: null });
         }
-        if (script.includes("/x/web-interface/nav")) {
-          navPollCount++;
-          if (navPollCount >= 2) {
-            return json(200, {
-              status: "success",
-              tabId: 77,
-              value: { code: 0, data: { isLogin: true, mid: 20002, uname: "ChromeUser" } },
-            });
+        if (req.method === "POST" && req.url === "/api/builtin-browser/tabs") {
+          return json(200, { tab: { id: 77, url: "about:blank", title: "", loading: false } });
+        }
+        if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/77/viewport") {
+          return json(200, { width: 1280, height: 800, scale: 1 });
+        }
+        if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/77/navigate") {
+          return json(200, { tab: { id: 77, url: body?.url, title: "Login", loading: false } });
+        }
+        if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/77/cdp") {
+          const m = String(body?.method || "");
+          if (m === "Runtime.evaluate" && body?.params?.expression === "globalThis") {
+            return json(200, { result: { result: { objectId: "global-77" } } });
           }
-          return json(200, { status: "success", tabId: 77, value: { code: 0, data: { isLogin: false } } });
+          if (m === "Runtime.callFunctionOn") {
+            const decl = String(body?.params?.functionDeclaration || "");
+            if (decl.includes("toDataURL")) {
+              return json(200, {
+                result: { result: { value: { dataUrl: "data:image/png;base64,iVBORw0KGgo=" } } },
+              });
+            }
+            if (decl.includes("/x/web-interface/nav")) {
+              navPollCount++;
+              if (navPollCount >= 2) {
+                return json(200, {
+                  result: {
+                    result: { value: { code: 0, data: { isLogin: true, mid: 20002, uname: "ChromeUser" } } },
+                  },
+                });
+              }
+              return json(200, { result: { result: { value: { code: 0, data: { isLogin: false } } } } });
+            }
+            if (decl.includes("getBoundingClientRect")) {
+              return json(200, {
+                result: { result: { value: { visible: true, x: 0, y: 0, width: 100, height: 100 } } },
+              });
+            }
+            return json(200, { result: { result: { value: "waiting" } } });
+          }
+          // Real PenguinHarness chrome/hub backend refuses ALL cookie CDP calls with 403 cdp_refused!
+          return json(403, { error: { code: "cdp_refused", message: "Cookies stay in Chrome." } });
         }
-        if (script.includes("getBoundingClientRect")) {
-          return json(200, {
-            status: "success",
-            tabId: 77,
-            value: { visible: true, x: 0, y: 0, width: 100, height: 100 },
-          });
+        if (req.method === "DELETE" && req.url === "/api/builtin-browser/tabs/77") {
+          res.writeHead(204);
+          res.end();
+          return;
         }
-        return json(200, { status: "success", tabId: 77, value: "waiting" });
-      }
-      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/77/cdp") {
-        // Real PenguinHarness chrome/hub backend refuses ALL cookie CDP calls with 403 cdp_refused!
-        return json(403, { error: { code: "cdp_refused", message: "Cookies stay in Chrome." } });
-      }
-      if (req.method === "DELETE" && req.url === "/api/builtin-browser/tabs/77") {
-        res.writeHead(204);
-        res.end();
-        return;
-      }
-      return json(404, { error: "not_found" });
-    });
-
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
-    const addr = server.address();
-    const port = typeof addr === "object" && addr ? addr.port : 0;
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-bili-chrome-403-test-"));
-    let serverClosed = false;
-    try {
-      process.env.PENGUIN_API_URL = `http://127.0.0.1:${port}`;
-      process.env.PENGUIN_API_TOKEN = "mock-token";
-
-      // Exercise the REAL BilibiliWorld.startQrLoginForWorkbench() -> disk persistence -> full restart path
-      // (no manual file copying, no real Bilibili network calls).
-      const profileDir = path.join(tmpDir, "bilibili-profile");
-      const world1 = new BilibiliWorld({
-        userDataDir: profileDir,
-        dbPath: path.join(tmpDir, "bili-1.sqlite"),
-        passive: true,
+        return json(404, { error: "not_found" });
       });
 
-      const initial = await world1.startQrLoginForWorkbench();
-      expect(initial.qr.qrDataUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+      const addr = server.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-bili-chrome-403-test-"));
+      let serverClosed = false;
+      try {
+        process.env.PENGUIN_API_URL = `http://127.0.0.1:${port}`;
+        process.env.PENGUIN_API_TOKEN = "mock-token";
 
-      // Wait for world1's background poll to observe in-page nav login and persist bilibili-cookies.json
-      const deadline = Date.now() + 8000;
-      while (Date.now() < deadline) {
-        const st = world1.getAuthStatus();
-        if (st.qr.state === "success" && st.authenticated) break;
-        await new Promise((r) => setTimeout(r, 150));
-      }
-      const afterLogin = world1.getAuthStatus();
-      expect(afterLogin.authenticated).toBe(true);
-      expect(afterLogin.uid).toBe("20002");
-      expect(afterLogin.uname).toBe("ChromeUser");
+        const profileDir = path.join(tmpDir, "bilibili-profile");
+        const world1 = new BilibiliWorld({
+          userDataDir: profileDir,
+          dbPath: path.join(tmpDir, "bili-1.sqlite"),
+          passive: true,
+        });
 
-      const persistedPath = path.join(tmpDir, "bilibili-cookies.json");
-      expect(fs.existsSync(persistedPath)).toBe(true);
-      const savedDisk = JSON.parse(fs.readFileSync(persistedPath, "utf8"));
-      expect(savedDisk.authMode).toBe("browser_managed");
+        const initial = await world1.startQrLoginForWorkbench();
+        expect(initial.qr.qrDataUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
 
-      // Simulate full daemon restart: brand-new BilibiliWorld reading only from disk (stop mock server first!)
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-      serverClosed = true;
+        const deadline = Date.now() + 8000;
+        while (Date.now() < deadline) {
+          const st = world1.getAuthStatus();
+          if (st.qr.state === "success" && st.authenticated) break;
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        const afterLogin = world1.getAuthStatus();
+        expect(afterLogin.authenticated).toBe(true);
+        expect(afterLogin.uid).toBe("20002");
+        expect(afterLogin.uname).toBe("ChromeUser");
 
-      const restartedWorld = new BilibiliWorld({
-        userDataDir: profileDir,
-        dbPath: path.join(tmpDir, "bili-2.sqlite"),
-        passive: true,
-      });
-      const statusAfterRestart = restartedWorld.getAuthStatus();
-      expect(statusAfterRestart.authenticated).toBe(true);
-      expect(statusAfterRestart.uid).toBe("20002");
-      expect(statusAfterRestart.uname).toBe("ChromeUser");
-    } finally {
-      if (!serverClosed) {
+        const persistedPath = path.join(tmpDir, "bilibili-cookies.json");
+        expect(fs.existsSync(persistedPath)).toBe(true);
+        const savedDisk = JSON.parse(fs.readFileSync(persistedPath, "utf8"));
+        expect(savedDisk.authMode).toBe("browser_managed");
+
         await new Promise<void>((resolve) => server.close(() => resolve()));
+        serverClosed = true;
+
+        const restartedWorld = new BilibiliWorld({
+          userDataDir: profileDir,
+          dbPath: path.join(tmpDir, "bili-2.sqlite"),
+          passive: true,
+        });
+        const statusAfterRestart = restartedWorld.getAuthStatus();
+        expect(statusAfterRestart.authenticated).toBe(true);
+        expect(statusAfterRestart.uid).toBe("20002");
+        expect(statusAfterRestart.uname).toBe("ChromeUser");
+      } finally {
+        if (!serverClosed) {
+          await new Promise<void>((resolve) => server.close(() => resolve()));
+        }
+        fs.rmSync(tmpDir, { recursive: true, force: true });
       }
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  }, 12_000);
+    },
+    12_000,
+  );
 
   it("reuses a single tab (no blank tab leak) and detects in-page nav auth during browseBilibiliFeedViaBrowser under chrome 403", async () => {
     let tabsOpened = 0;
@@ -451,40 +481,44 @@ describe("PenguinHarness /api/builtin-browser zero-dep adapter", () => {
         return json(200, { tab: { id: 55, url: body?.url, title: "Bilibili", loading: false } });
       }
       if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/55/cdp") {
-        return json(403, { error: { code: "cdp_refused", message: "Cookies stay in Chrome." } });
-      }
-      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/55/exec") {
-        const script = String(body?.script || "");
-        if (script.includes("/x/web-interface/nav")) {
+        const m = String(body?.method || "");
+        if (m === "Runtime.evaluate" && body?.params?.expression === "globalThis") {
+          return json(200, { result: { result: { objectId: "global-55" } } });
+        }
+        if (m === "Runtime.callFunctionOn") {
+          const decl = String(body?.params?.functionDeclaration || "");
+          if (decl.includes("/x/web-interface/nav")) {
+            return json(200, {
+              result: {
+                result: { value: { code: 0, data: { isLogin: true, mid: 30003, uname: "FeedUser" } } },
+              },
+            });
+          }
+          if (decl.includes("getBoundingClientRect")) {
+            return json(200, {
+              result: { result: { value: { visible: true, x: 0, y: 0, width: 200, height: 120 } } },
+            });
+          }
+          if (decl.includes("geetest")) {
+            return json(200, { result: { result: { value: false } } });
+          }
           return json(200, {
-            status: "success",
-            tabId: 55,
-            value: { code: 0, data: { isLogin: true, mid: 30003, uname: "FeedUser" } },
-          });
-        }
-        if (script.includes("getBoundingClientRect")) {
-          return json(200, {
-            status: "success",
-            tabId: 55,
-            value: { visible: true, x: 0, y: 0, width: 200, height: 120 },
-          });
-        }
-        if (script.includes("geetest")) {
-          return json(200, { status: "success", tabId: 55, value: false });
-        }
-        return json(200, {
-          status: "success",
-          tabId: 55,
-          value: [
-            {
-              bvid: "BV1MockTest01",
-              title: "Mock Single Tab Video",
-              url: "https://www.bilibili.com/video/BV1MockTest01",
-              author: "MockUP",
-              stats: "1.2万",
+            result: {
+              result: {
+                value: [
+                  {
+                    bvid: "BV1MockTest01",
+                    title: "Mock Single Tab Video",
+                    url: "https://www.bilibili.com/video/BV1MockTest01",
+                    author: "MockUP",
+                    stats: "1.2万",
+                  },
+                ],
+              },
             },
-          ],
-        });
+          });
+        }
+        return json(403, { error: { code: "cdp_refused", message: "Cookies stay in Chrome." } });
       }
       if (req.method === "DELETE" && req.url === "/api/builtin-browser/tabs/55") {
         tabsClosed++;
@@ -513,12 +547,11 @@ describe("PenguinHarness /api/builtin-browser zero-dep adapter", () => {
       expect(res.authenticated).toBe(true);
       expect(res.items).toHaveLength(1);
       expect(res.items[0].bvid).toBe("BV1MockTest01");
-      // Regression guard: must open and close EXACTLY ONE tab (no orphan about:blank tab!)
       expect(tabsOpened).toBe(1);
       expect(tabsClosed).toBe(1);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
-  }, 12_000);
+  });
 });

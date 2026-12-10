@@ -8,6 +8,9 @@
  * 2. **Local Chrome / Chromium / Edge via Node 24 native CDP**: fallback for headless servers
  *    without a desktop window or paired extension, or standalone EMA CLI usage.
  * 3. **Optional `playwright`**: last-resort fallback if installed in the environment.
+ *
+ * All page execution uses standard CDP `Runtime.callFunctionOn` with structured protocol `arguments`
+ * (zero string-spliced `evaluateExpression` / zero `arg` interpolation into JS source).
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
@@ -47,6 +50,11 @@ export interface CdpResponseEvent {
 export interface PenguinBrowserConnection {
   baseUrl: string;
   token: string;
+}
+
+interface SelectorSpec {
+  css: string;
+  hasText: string | null;
 }
 
 /**
@@ -241,12 +249,11 @@ export async function probePenguinBuiltinBrowser(
 }
 
 // ============================================================================
-// Shared DOM Locator, Keyboard & Page Adapter (shared by Native CDP & Penguin)
+// Shared CDP `Runtime.callFunctionOn` Helper, DomLocator & UnifiedBrowserPage
 // ============================================================================
 
 interface BrowserPageTransport {
   cdp<T = any>(method: string, params?: Record<string, unknown>): Promise<T>;
-  evaluateExpression<T = any>(expression: string): Promise<T>;
   navigate(
     url: string,
     opts?: { waitUntil?: "domcontentloaded" | "load" | "networkidle" | "commit"; timeout?: number },
@@ -260,86 +267,167 @@ interface BrowserPageTransport {
 }
 
 /**
- * Generates an in-page JS helper that queries elements matching a selector string,
- * supporting comma-separated lists and Playwright's `:has-text('...')` pseudo-selector.
+ * Invokes a compiled JS function inside the page using standard CDP `Runtime.callFunctionOn`
+ * with structured protocol `arguments` — zero string interpolation of arguments into JS source.
+ * Works identically over PenguinHarness `/api/builtin-browser/tabs/:id/cdp` and direct local CDP.
  */
-function buildSelectorQueryExpression(rawSelector: string): string {
-  const parts = rawSelector
+async function callFunctionViaCdp<T = any>(
+  transport: BrowserPageTransport,
+  fn: (...args: any[]) => T | Promise<T>,
+  arg?: unknown,
+): Promise<T> {
+  if (typeof fn !== "function") {
+    throw new TypeError("Browser page.evaluate() requires a function (raw string evaluation is disabled).");
+  }
+  const globalEval = await transport.cdp<{
+    result?: { objectId?: string };
+    exceptionDetails?: { text?: string };
+  }>("Runtime.evaluate", {
+    expression: "globalThis",
+    returnByValue: false,
+  });
+  const objectId = globalEval?.result?.objectId;
+  if (!objectId) {
+    throw new Error("CDP Runtime.evaluate(globalThis) did not return an objectId.");
+  }
+
+  const fnSource = Function.prototype.toString.call(fn);
+  const functionDeclaration = `async function(...__emaArgs) { return await (${fnSource})(...__emaArgs); }`;
+  const callRes = await transport.cdp<{
+    result?: { value?: T; type?: string };
+    exceptionDetails?: { text?: string; exception?: { description?: string } };
+  }>("Runtime.callFunctionOn", {
+    objectId,
+    functionDeclaration,
+    arguments: arg === undefined ? [] : [{ value: arg }],
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  if (callRes?.exceptionDetails) {
+    const msg =
+      callRes.exceptionDetails.exception?.description ||
+      callRes.exceptionDetails.text ||
+      "CDP Runtime.callFunctionOn exception";
+    throw new Error(msg);
+  }
+  return callRes?.result?.value as T;
+}
+
+function parseSelectorSpecs(rawSelector: string): SelectorSpec[] {
+  return rawSelector
     .split(",")
     .map((s) => s.trim())
-    .filter(Boolean);
-  const parsedParts = parts.map((part) => {
-    const m = part.match(/^(.*?):has-text\(\s*(['"])(.*?)\2\s*\)\s*$/);
-    if (m) {
-      return { css: m[1].trim() || "*", hasText: m[3] };
-    }
-    return { css: part, hasText: null as string | null };
-  });
-  return `(() => {
-    const specs = ${JSON.stringify(parsedParts)};
-    const seen = new Set();
-    const out = [];
-    for (const spec of specs) {
-      let nodes = [];
-      try { nodes = Array.from(document.querySelectorAll(spec.css)); } catch { continue; }
-      for (const el of nodes) {
-        if (spec.hasText !== null) {
-          const txt = (el.innerText || el.textContent || "");
-          if (!txt.includes(spec.hasText)) continue;
-        }
-        if (!seen.has(el)) {
-          seen.add(el);
-          out.push(el);
-        }
+    .filter(Boolean)
+    .map((part) => {
+      const m = part.match(/^(.*?):has-text\(\s*(['"])(.*?)\2\s*\)\s*$/);
+      if (m) {
+        return { css: m[1].trim() || "*", hasText: m[3] };
       }
-    }
-    return out;
-  })()`;
+      return { css: part, hasText: null };
+    });
 }
 
 class DomLocator {
+  private readonly specs: SelectorSpec[];
+
   constructor(
     private readonly page: UnifiedBrowserPage,
     private readonly selector: string,
     private readonly firstOnly = false,
-  ) {}
+  ) {
+    this.specs = parseSelectorSpecs(selector);
+  }
 
   first(): DomLocator {
     return new DomLocator(this.page, this.selector, true);
   }
 
   async count(): Promise<number> {
-    const queryExpr = buildSelectorQueryExpression(this.selector);
-    const n = await this.page.evaluateExpression<number>(`(() => {
-      const els = ${queryExpr};
-      return ${this.firstOnly ? "els.length > 0 ? 1 : 0" : "els.length"};
-    })()`);
+    const n = await this.page.evaluate(
+      ({ specs, firstOnly }: { specs: SelectorSpec[]; firstOnly: boolean }) => {
+        const seen = new Set<Element>();
+        for (const spec of specs) {
+          let nodes: Element[] = [];
+          try {
+            nodes = Array.from(document.querySelectorAll(spec.css));
+          } catch {
+            continue;
+          }
+          for (const el of nodes) {
+            if (spec.hasText !== null) {
+              const txt = (el as HTMLElement).innerText || el.textContent || "";
+              if (!txt.includes(spec.hasText)) continue;
+            }
+            seen.add(el);
+          }
+        }
+        return firstOnly ? (seen.size > 0 ? 1 : 0) : seen.size;
+      },
+      { specs: this.specs, firstOnly: this.firstOnly },
+    );
     return Number(n) || 0;
   }
 
-  private async getRect(): Promise<{
-    visible: boolean;
+  private async queryFirstMetrics(mode: "rect" | "click" | "clip"): Promise<{
+    visible?: boolean;
     x: number;
     y: number;
-    width: number;
-    height: number;
+    width?: number;
+    height?: number;
   } | null> {
-    const queryExpr = buildSelectorQueryExpression(this.selector);
-    return this.page.evaluateExpression(`(() => {
-      const els = ${queryExpr};
-      const el = els[0];
-      if (!el) return null;
-      const st = window.getComputedStyle(el);
-      const r = el.getBoundingClientRect();
-      const visible = st.display !== "none" && st.visibility !== "hidden" && Number(st.opacity || "1") > 0 && r.width > 0 && r.height > 0;
-      return { visible, x: r.x, y: r.y, width: r.width, height: r.height };
-    })()`);
+    return this.page.evaluate(
+      ({ specs, queryMode }: { specs: SelectorSpec[]; queryMode: "rect" | "click" | "clip" }) => {
+        let el: Element | null = null;
+        outer: for (const spec of specs) {
+          let nodes: Element[] = [];
+          try {
+            nodes = Array.from(document.querySelectorAll(spec.css));
+          } catch {
+            continue;
+          }
+          for (const node of nodes) {
+            if (spec.hasText !== null) {
+              const txt = (node as HTMLElement).innerText || node.textContent || "";
+              if (!txt.includes(spec.hasText)) continue;
+            }
+            el = node;
+            break outer;
+          }
+        }
+        if (!el) return null;
+        if (queryMode === "click" || queryMode === "clip") {
+          el.scrollIntoView({ block: "center", inline: "center" });
+        }
+        const st = window.getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        const visible =
+          st.display !== "none" &&
+          st.visibility !== "hidden" &&
+          Number(st.opacity || "1") > 0 &&
+          r.width > 0 &&
+          r.height > 0;
+        if (queryMode === "click") {
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }
+        if (queryMode === "clip") {
+          if (r.width <= 0 || r.height <= 0) return null;
+          return {
+            x: Math.max(0, r.left + window.scrollX),
+            y: Math.max(0, r.top + window.scrollY),
+            width: r.width,
+            height: r.height,
+          };
+        }
+        return { visible, x: r.x, y: r.y, width: r.width, height: r.height };
+      },
+      { specs: this.specs, queryMode: mode },
+    );
   }
 
   async isVisible(opts?: { timeout?: number }): Promise<boolean> {
     const deadline = Date.now() + Math.max(0, opts?.timeout ?? 0);
     for (;;) {
-      const rect = await this.getRect().catch(() => null);
+      const rect = await this.queryFirstMetrics("rect").catch(() => null);
       if (rect?.visible) return true;
       if (Date.now() >= deadline) return false;
       await this.page.waitForTimeout(150);
@@ -350,7 +438,7 @@ class DomLocator {
     const state = opts?.state ?? "visible";
     const deadline = Date.now() + (opts?.timeout ?? 15_000);
     while (Date.now() < deadline) {
-      const rect = await this.getRect().catch(() => null);
+      const rect = await this.queryFirstMetrics("rect").catch(() => null);
       if (rect && (state === "attached" || rect.visible)) return;
       await this.page.waitForTimeout(150);
     }
@@ -362,15 +450,7 @@ class DomLocator {
       const handled = await this.page.transport.clickSelector(this.selector).catch(() => false);
       if (handled) return;
     }
-    const queryExpr = buildSelectorQueryExpression(this.selector);
-    const pt = await this.page.evaluateExpression<{ x: number; y: number } | null>(`(() => {
-      const els = ${queryExpr};
-      const el = els[0];
-      if (!el) return null;
-      el.scrollIntoView({ block: "center", inline: "center" });
-      const r = el.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    })()`);
+    const pt = await this.queryFirstMetrics("click");
     if (!pt) {
       throw new Error(`Cannot click selector "${this.selector}": element not found`);
     }
@@ -378,33 +458,14 @@ class DomLocator {
   }
 
   async screenshot(opts?: { type?: "png" | "jpeg"; quality?: number }): Promise<Buffer> {
-    const queryExpr = buildSelectorQueryExpression(this.selector);
-    const clip = await this.page.evaluateExpression<{
-      x: number;
-      y: number;
-      width: number;
-      height: number;
-    } | null>(`(() => {
-      const els = ${queryExpr};
-      const el = els[0];
-      if (!el) return null;
-      el.scrollIntoView({ block: "center", inline: "center" });
-      const r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) return null;
-      return {
-        x: Math.max(0, r.left + window.scrollX),
-        y: Math.max(0, r.top + window.scrollY),
-        width: r.width,
-        height: r.height,
-      };
-    })()`);
-    if (!clip) {
+    const clip = await this.queryFirstMetrics("clip");
+    if (!clip || typeof clip.width !== "number" || typeof clip.height !== "number") {
       throw new Error(`Cannot screenshot selector "${this.selector}": element not visible`);
     }
     return this.page.screenshot({
       type: opts?.type,
       quality: opts?.quality,
-      clip: { ...clip, scale: 1 },
+      clip: { x: clip.x, y: clip.y, width: clip.width, height: clip.height, scale: 1 },
     });
   }
 }
@@ -426,7 +487,7 @@ class UnifiedBrowserPage {
         else if (m === "shift") modifiers |= 8;
       }
       if (modifiers === 2 && mainKey.toLowerCase() === "a") {
-        await this.evaluateExpression(`document.execCommand("selectAll")`).catch(() => {});
+        await this.evaluate(() => document.execCommand("selectAll")).catch(() => {});
         return;
       }
       const keyMap: Record<string, { key: string; code: string; vk: number }> = {
@@ -479,16 +540,8 @@ class UnifiedBrowserPage {
     await this.transport.navigate(url, opts);
   }
 
-  evaluateExpression<T = any>(expression: string): Promise<T> {
-    return this.transport.evaluateExpression<T>(expression);
-  }
-
-  async evaluate<T = any>(fnOrExpr: string | ((...args: any[]) => T), arg?: unknown): Promise<T> {
-    if (typeof fnOrExpr === "string") {
-      return this.evaluateExpression<T>(fnOrExpr);
-    }
-    const serializedArg = arg === undefined ? "" : JSON.stringify(arg);
-    return this.evaluateExpression<T>(`(${fnOrExpr.toString()})(${serializedArg})`);
+  async evaluate<T = any>(fn: (...args: any[]) => T | Promise<T>, arg?: unknown): Promise<T> {
+    return callFunctionViaCdp<T>(this.transport, fn, arg);
   }
 
   locator(selector: string): DomLocator {
@@ -507,7 +560,8 @@ class UnifiedBrowserPage {
     quality?: number;
     clip?: { x: number; y: number; width: number; height: number; scale: number };
   }): Promise<Buffer> {
-    const wantsCdp = opts?.type === "jpeg" || Boolean(opts?.clip) || !this.transport.captureNativeScreenshot;
+    const wantsCdp =
+      opts?.type === "jpeg" || Boolean(opts?.clip) || !this.transport.captureNativeScreenshot;
     if (wantsCdp) {
       try {
         const format = opts?.type === "jpeg" ? "jpeg" : "png";
@@ -593,22 +647,6 @@ class PenguinBrowserTransport implements BrowserPageTransport {
       ...(params !== undefined ? { params } : {}),
     });
     return res?.result;
-  }
-
-  async evaluateExpression<T = any>(expression: string): Promise<T> {
-    const res = await this.api<{
-      status: "success" | "failed";
-      value?: T;
-      error?: string;
-    }>("POST", `/tabs/${this.tabId}/exec`, {
-      script: `return await (${expression});`,
-      noMonitor: true,
-      timeoutMs: 30_000,
-    });
-    if (res?.status === "failed") {
-      throw new Error(res.error || "PenguinBrowser exec failed");
-    }
-    return res?.value as T;
   }
 
   async navigate(
@@ -1055,25 +1093,6 @@ class NativeCdpTransport implements BrowserPageTransport {
     } finally {
       waiterSet?.delete(resolveWait);
     }
-  }
-
-  async evaluateExpression<T = any>(expression: string): Promise<T> {
-    const res = await this.cdp<{
-      result?: { value?: T; type?: string };
-      exceptionDetails?: { text?: string; exception?: { description?: string } };
-    }>("Runtime.evaluate", {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
-    });
-    if (res?.exceptionDetails) {
-      const msg =
-        res.exceptionDetails.exception?.description ||
-        res.exceptionDetails.text ||
-        "Runtime.evaluate exception";
-      throw new Error(msg);
-    }
-    return res?.result?.value as T;
   }
 
   async clickPoint(x: number, y: number): Promise<void> {
