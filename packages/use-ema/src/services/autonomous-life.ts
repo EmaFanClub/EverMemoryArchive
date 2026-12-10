@@ -4,8 +4,14 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   PenguinServerLLMClient,
+  DEFAULT_QUIET_POLICY,
   ensureEmaGlobalConfig,
+  getLocalTimeParts,
   getOrCreateSharedWorldHub,
+  isMinuteInQuietHours,
+  validateQuietPolicyConfig,
+  type EmaMicroDreamCoordinator,
+  type QuietPolicyConfig,
   type AllowedTransition,
   type CommitReceipt,
   type DeliverIntentOutcome,
@@ -21,6 +27,7 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import {
   assertSafeId,
+  getAgentStateDir,
   getDataRootOverride,
   getPersonasDir,
   resolveEmaConfig,
@@ -38,7 +45,7 @@ import {
 } from "./chat-session.js";
 import { listAvailableChatModels, resolvePenguinServerConnection } from "./model-catalog.js";
 import { getPersona } from "./persona-store.js";
-import { deliverProactiveIntentToWorld } from "./world-dispatch.js";
+import { deliverProactiveIntentToWorld, readStoredSleepScheduleOverride } from "./world-dispatch.js";
 
 export interface AutonomousWorldChoiceInput {
   actionId: string;
@@ -343,6 +350,176 @@ async function invokeActorSessionText(options: {
  * validates every choice against `AllowedTransitionSet`, and applies them sequentially via
  * `kernelStore.submitIntent`.
  */
+
+export function resolveEffectivePersonaSleepPolicy(
+  personaId: string,
+  globalCfg: EmaGlobalConfig,
+): QuietPolicyConfig {
+  const safeId = assertSafeId(personaId, "personaId");
+  const cfgPolicy = globalCfg.activities?.personas?.[safeId]?.quietPolicy || {};
+  const stored = readStoredSleepScheduleOverride(safeId, globalCfg);
+  return validateQuietPolicyConfig({
+    ...DEFAULT_QUIET_POLICY,
+    ...cfgPolicy,
+    ...stored,
+  });
+}
+
+function findShortestPublicPath(
+  places: Array<{ placeId: string; isPrivate: boolean; connections: string[] }>,
+  fromId: string,
+  targetId: string,
+): string[] {
+  if (fromId === targetId) return [];
+  const placeMap = new Map(places.map((p) => [p.placeId, p]));
+  const visited = new Set<string>([fromId]);
+  const parent = new Map<string, string>();
+  const queue: string[] = [fromId];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur === targetId) {
+      const hops: string[] = [];
+      let curr: string | undefined = targetId;
+      while (curr && curr !== fromId) {
+        hops.push(curr);
+        curr = parent.get(curr);
+      }
+      return hops.reverse();
+    }
+    const p = placeMap.get(cur);
+    if (!p) continue;
+    for (const next of p.connections) {
+      const nextPlace = placeMap.get(next);
+      if (nextPlace && !nextPlace.isPrivate && !visited.has(next)) {
+        visited.add(next);
+        parent.set(next, cur);
+        queue.push(next);
+      }
+    }
+  }
+  return [];
+}
+
+export async function syncActorSleepScheduleTransition(
+  personaId: string,
+  options: {
+    inQuietHours: boolean;
+    nowMs?: number;
+    globalCfg: EmaGlobalConfig;
+    personasDir: string;
+    coordinator?: EmaMicroDreamCoordinator | null;
+    forceSleepDream?: boolean;
+  },
+): Promise<{
+  ok: boolean;
+  action: "entered_sleep" | "already_sleeping" | "woke_up" | "awake_noop" | "skipped_disabled";
+  dreamTriggered: boolean;
+  snapshot: KernelSnapshot;
+}> {
+  const safeId = assertSafeId(personaId, "personaId");
+  const nowMs = options.nowMs ?? Date.now();
+  const store = getOrCreateKernelStore(options.globalCfg);
+  const presence = store.ensurePresence(safeId);
+  const disabledMarkerPath = path.join(getAgentStateDir(safeId, options.globalCfg), ".ema_disabled");
+  if (!presence.enabled || fs.existsSync(disabledMarkerPath)) {
+    return {
+      ok: false,
+      action: "skipped_disabled",
+      dreamTriggered: false,
+      snapshot: store.getSnapshot(safeId),
+    };
+  }
+
+  const policy = resolveEffectivePersonaSleepPolicy(safeId, options.globalCfg);
+  const { minuteOfDay, localTimeText } = getLocalTimeParts(nowMs, policy.timeZone);
+  const localDay = localTimeText.slice(0, 10);
+  const wrapsMidnight = policy.quietHoursStartMinute > policy.quietHoursEndMinute;
+  const anchorMs =
+    wrapsMidnight && minuteOfDay < policy.quietHoursEndMinute ? nowMs - 24 * 3600_000 : nowMs;
+  const sleepCycleAnchorDay = getLocalTimeParts(anchorMs, policy.timeZone).localTimeText.slice(0, 10);
+
+  if (options.inQuietHours) {
+    let changed = false;
+    let cur = store.ensurePresence(safeId);
+    if (cur.currentLocationId !== "study-desk") {
+      const hops = findShortestPublicPath(store.listPlaces(), cur.currentLocationId, "study-desk");
+      for (const hop of hops) {
+        const moveRcpt = store.submitIntent({
+          personaId: safeId,
+          actionId: `move:${hop}`,
+          targetLocationId: hop,
+          idempotencyKey: `sleep-move:${safeId}:${localDay}:${nowMs}:${hop}`,
+          expectedFactToken: cur.factToken,
+        });
+        if (!moveRcpt.accepted) break;
+        cur = store.ensurePresence(safeId);
+        changed = true;
+      }
+    }
+
+    if (cur.currentLocationId === "study-desk" && cur.posture !== "sleeping") {
+      const sleepRcpt = store.submitIntent({
+        personaId: safeId,
+        actionId: "action:sleep",
+        idempotencyKey: `sleep-enter:${safeId}:${localDay}:${nowMs}`,
+        expectedFactToken: cur.factToken,
+        note: "夜深了，回卧室上床安心入睡并整理今日记忆",
+      });
+      if (sleepRcpt.accepted) {
+        changed = true;
+      }
+    }
+
+    let dreamTriggered = false;
+    const dreamKey = `sleep_dream_day:${safeId}`;
+    const lastDreamDay = store.getMeta(dreamKey);
+    if (options.coordinator && (options.forceSleepDream || lastDreamDay !== sleepCycleAnchorDay)) {
+      try {
+        const chat = getPersonaChatState(safeId, options.personasDir);
+        if (chat.worldRouteSessionId) {
+          await options.coordinator.triggerD0(chat.worldRouteSessionId, { forceSyncAgentsMd: true });
+        }
+        await options.coordinator.triggerD1({ force: false });
+        store.setMeta(dreamKey, sleepCycleAnchorDay);
+        dreamTriggered = true;
+      } catch (err) {
+        warnNonFatal("sleep-transition:micro-dream", err);
+      }
+    }
+
+    return {
+      ok: true,
+      action: changed ? "entered_sleep" : "already_sleeping",
+      dreamTriggered,
+      snapshot: store.getSnapshot(safeId),
+    };
+  }
+
+  // Daytime / wake transition
+  if (presence.posture === "sleeping") {
+    store.submitIntent({
+      personaId: safeId,
+      actionId: "action:wake_up",
+      idempotencyKey: `sleep-wake:${safeId}:${localDay}:${nowMs}`,
+      expectedFactToken: presence.factToken,
+      note: "清晨醒来，准备开启新的一天",
+    });
+    return {
+      ok: true,
+      action: "woke_up",
+      dreamTriggered: false,
+      snapshot: store.getSnapshot(safeId),
+    };
+  }
+
+  return {
+    ok: true,
+    action: "awake_noop",
+    dreamTriggered: false,
+    snapshot: store.getSnapshot(safeId),
+  };
+}
+
 export async function runAutonomousWorldCycle(
   personaId: string,
   options: RunAutonomousWorldCycleOptions = {},
@@ -407,11 +584,18 @@ export async function runAutonomousWorldCycle(
     if (options.explicitChoices !== undefined) {
       choices = [...options.explicitChoices];
     } else {
+      const sleepPolicy = resolveEffectivePersonaSleepPolicy(safeId, effectiveCfg);
+      const { minuteOfDay, localTimeText } = getLocalTimeParts(Date.now(), sleepPolicy.timeZone);
+      const inQuietNow = isMinuteInQuietHours(
+        minuteOfDay,
+        sleepPolicy.quietHoursStartMinute,
+        sleepPolicy.quietHoursEndMinute,
+      );
       const prompt = buildL2ActorPolicyPrompt({
         charName,
         manifestXml: kernelStore.buildContextManifestXml(safeId),
         allowedTransitions: initialOpportunity.allowedTransitions,
-      });
+      }) + (inQuietNow ? `\n\n[作息提示] 当前本地时间为 ${localTimeText}，已进入夜间睡眠时段，如白名单中有前往「书房与书桌」或 "action:sleep"，请优先回卧室入睡休息。` : "");
       const llmRes = await invokeActorSessionText({
         safeId,
         charName,

@@ -135,6 +135,11 @@
       "path": "atori-swing.png",
       "width": 320,
       "height": 360
+    },
+    "atoriInbed": {
+      "path": "atori-inbed.png",
+      "width": 320,
+      "height": 360
     }
   },
   "animations": "animations.json",

@@ -359,7 +359,7 @@ function findNextQuietHoursExitMs(fromMs: number, policy: QuietPolicyConfig): nu
   if (!inQuiet(fromMs)) return fromMs;
 
   // Step forward in 30-minute chunks across up to 26 hours (handles DST spring-forward/fall-back cleanly)
-  const STEP_MS = 30 * 60_000;
+  const STEP_MS = 5 * 60_000;
   const MAX_SCAN_MS = 26 * 3600_000;
   let lo = fromMs;
   let hi: number | null = null;
@@ -377,6 +377,45 @@ function findNextQuietHoursExitMs(fromMs: number, policy: QuietPolicyConfig): nu
   while (hi - lo > 60_000) {
     const mid = Math.floor((lo + hi) / 2);
     if (inQuiet(mid)) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return hi;
+}
+
+export function findNextQuietHoursStartMs(fromMs: number, policy: QuietPolicyConfig): number | null {
+  if (policy.quietHoursStartMinute === policy.quietHoursEndMinute) {
+    return null;
+  }
+  const inQuiet = (tsMs: number): boolean => {
+    const parts = getLocalTimeParts(tsMs, policy.timeZone);
+    return isMinuteInQuietHours(
+      parts.minuteOfDay,
+      policy.quietHoursStartMinute,
+      policy.quietHoursEndMinute,
+    );
+  };
+  if (inQuiet(fromMs)) return fromMs;
+
+  const STEP_MS = 5 * 60_000;
+  const MAX_SCAN_MS = 26 * 3600_000;
+  let lo = fromMs;
+  let hi: number | null = null;
+  for (let offset = STEP_MS; offset <= MAX_SCAN_MS; offset += STEP_MS) {
+    const probe = fromMs + offset;
+    if (inQuiet(probe)) {
+      hi = probe;
+      break;
+    }
+    lo = probe;
+  }
+  if (hi === null) return null;
+
+  while (hi - lo > 60_000) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (!inQuiet(mid)) {
       lo = mid;
     } else {
       hi = mid;
@@ -649,6 +688,8 @@ export interface ActivitySchedulerOptions {
    * Must return an explicit `DeliverIntentOutcome` (only `{ status: "delivered" }` increments counters).
    */
   deliverIntent?: (intent: ProactiveIntent) => Promise<DeliverIntentOutcome>;
+  /** Hook invoked on startup (if inside quiet hours) and whenever quiet/sleep hours start or end. */
+  onQuietHoursTransition?: (event: { inQuietHours: boolean; nowMs: number; isInitialStart: boolean }) => void | Promise<void>;
   /** Clock override for deterministic unit testing. */
   now?: () => number;
 }
@@ -698,7 +739,7 @@ export interface ActivitySchedulerStatus {
 export class EmaActivityScheduler {
   public readonly store: EmaActivityStore;
   public readonly registry: EmaActivityRegistry;
-  public readonly policy: QuietPolicyConfig;
+  public policy: QuietPolicyConfig;
 
   private readonly minWakeMinutes: number;
   private readonly maxWakeMinutes: number;
@@ -710,6 +751,7 @@ export class EmaActivityScheduler {
     softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
     commonGround?: CommonGroundMap;
   };
+  private readonly onQuietHoursTransition?: (event: { inQuietHours: boolean; nowMs: number; isInitialStart: boolean }) => void | Promise<void>;
   private readonly deliverIntent?: (intent: ProactiveIntent) => Promise<DeliverIntentOutcome>;
   private readonly runIdleWakeupInActorSession?: (
     input: IdleWakeupActorSessionInput,
@@ -718,6 +760,8 @@ export class EmaActivityScheduler {
   private readonly random?: () => number;
 
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private quietBoundaryTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastQuietState: boolean | null = null;
   private started = false;
   private nextWakeAtMs: number | null = null;
   private nextWakeReason: OrganicWakePlan["reason"] | null = null;
@@ -754,6 +798,7 @@ export class EmaActivityScheduler {
     this.allowRouteDrift = this.pinnedRoute ? false : (options.allowRouteDrift ?? true);
     this.getScopedMemoryExcerpt = options.getScopedMemoryExcerpt;
     this.getCognitiveSocialContext = options.getCognitiveSocialContext;
+    this.onQuietHoursTransition = options.onQuietHoursTransition;
     this.deliverIntent = options.deliverIntent;
     this.runIdleWakeupInActorSession = options.runIdleWakeupInActorSession;
     this.now = options.now ?? (() => Date.now());
@@ -824,9 +869,74 @@ export class EmaActivityScheduler {
     this.timer.unref?.();
   }
 
+  private scheduleQuietBoundaryCheck(): void {
+    if (this.disposed || !this.started) return;
+    if (this.quietBoundaryTimer) {
+      clearTimeout(this.quietBoundaryTimer);
+      this.quietBoundaryTimer = null;
+    }
+    const nowMs = this.now();
+    if (this.policy.quietHoursStartMinute === this.policy.quietHoursEndMinute) {
+      return;
+    }
+    const { minuteOfDay } = getLocalTimeParts(nowMs, this.policy.timeZone);
+    const inQuietNow = isMinuteInQuietHours(
+      minuteOfDay,
+      this.policy.quietHoursStartMinute,
+      this.policy.quietHoursEndMinute,
+    );
+
+    if (this.lastQuietState !== inQuietNow) {
+      const prevState = this.lastQuietState;
+      this.lastQuietState = inQuietNow;
+      // Fire on startup when already inside quiet hours, or on any quiet <-> awake boundary crossing
+      if (prevState !== null || inQuietNow) {
+        void Promise.resolve(this.onQuietHoursTransition?.({ inQuietHours: inQuietNow, nowMs, isInitialStart: prevState === null })).catch((err) => {
+          console.error("[EMA ActivityScheduler] Quiet hours transition hook error:", err);
+        });
+      }
+    }
+
+    const nextBoundaryMs = inQuietNow
+      ? findNextQuietHoursExitMs(nowMs, this.policy)
+      : findNextQuietHoursStartMs(nowMs, this.policy);
+    if (nextBoundaryMs === null) return;
+
+    const delayMs = Math.min(MAX_SAFE_TIMER_DELAY_MS, Math.max(5_000, nextBoundaryMs - nowMs + 1_000));
+    this.quietBoundaryTimer = setTimeout(() => {
+      this.quietBoundaryTimer = null;
+      this.scheduleQuietBoundaryCheck();
+    }, delayMs);
+    this.quietBoundaryTimer.unref?.();
+  }
+
+  updatePolicy(
+    patch: Partial<QuietPolicyConfig>,
+    options?: { emitTransition?: boolean },
+  ): QuietPolicyConfig {
+    this.policy = validateQuietPolicyConfig({ ...this.policy, ...patch });
+    if (options?.emitTransition) {
+      this.lastQuietState = null;
+    } else {
+      const nowMs = this.now();
+      const { minuteOfDay } = getLocalTimeParts(nowMs, this.policy.timeZone);
+      this.lastQuietState = isMinuteInQuietHours(
+        minuteOfDay,
+        this.policy.quietHoursStartMinute,
+        this.policy.quietHoursEndMinute,
+      );
+    }
+    if (this.started && !this.disposed) {
+      this.scheduleQuietBoundaryCheck();
+      this.scheduleNextOrganicWake(null, false);
+    }
+    return this.policy;
+  }
+
   start(): void {
     if (this.disposed || this.started) return;
     this.started = true;
+    this.scheduleQuietBoundaryCheck();
     this.scheduleNextOrganicWake(null, true);
   }
 
@@ -1640,6 +1750,10 @@ export class EmaActivityScheduler {
       clearTimeout(this.timer);
       this.timer = null;
     }
+    if (this.quietBoundaryTimer) {
+      clearTimeout(this.quietBoundaryTimer);
+      this.quietBoundaryTimer = null;
+    }
     if (this.inFlightPromise) {
       await this.inFlightPromise.catch(() => {});
     }
@@ -1654,6 +1768,10 @@ export class EmaActivityScheduler {
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
+    }
+    if (this.quietBoundaryTimer) {
+      clearTimeout(this.quietBoundaryTimer);
+      this.quietBoundaryTimer = null;
     }
     if (this.inFlightPromise) {
       void this.inFlightPromise.finally(() => {

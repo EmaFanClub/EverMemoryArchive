@@ -1,18 +1,19 @@
 {
   "id": "inbed",
-  "name": "床上休息",
+  "name": "安稳入睡",
   "tags": [
     "inbed",
-    "in_bed"
+    "in_bed",
+    "sleep_inbed"
   ],
-  "asset": "atoriSleep",
+  "asset": "atoriInbed",
   "cell": [
     320,
     360
   ],
   "frames": [
     {
-      "asset": "atoriSleep",
+      "asset": "atoriInbed",
       "rect": [
         0,
         0,

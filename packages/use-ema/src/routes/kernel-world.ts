@@ -6,7 +6,10 @@ import {
   EmaBetaWorldKernelStore,
   KILL_SWITCH_KEYS,
   PROACTIVE_CATEGORIES,
+  getLocalTimeParts,
   inspectLegacyEjsonSnapshot,
+  isMinuteInQuietHours,
+  validateQuietPolicyConfig,
   type EmaGlobalConfig,
   type GoalStatus,
   type KillSwitchKey,
@@ -33,10 +36,13 @@ import {
 } from "../services/persona-store.js";
 import { getPersonaChatState, writeChatSessionAtomic } from "../services/chat-session.js";
 import {
+  resolveEffectivePersonaSleepPolicy,
   runAutonomousWorldCycle,
+  syncActorSleepScheduleTransition,
   triggerProactiveWorldShare,
   type AutonomousWorldChoiceInput,
 } from "../services/autonomous-life.js";
+import { getActiveActivityScheduler } from "../services/world-dispatch.js";
 import {
   runBilibiliSensingTurn,
   type BilibiliSenseMode,
@@ -75,7 +81,6 @@ export function resolveWorldAssetsRoot(): string | null {
   }
   return null;
 }
-
 function readJsonFile<T = unknown>(filePath: string): T {
   return JSON.parse(fs.readFileSync(filePath, "utf8")) as T;
 }
@@ -233,6 +238,7 @@ export async function handleKernelWorldRoute(
       status: receipt.accepted ? 200 : 409,
       body: {
         ok: receipt.accepted,
+        ...(receipt.accepted ? {} : { error: receipt.reasonCode, reasonCode: receipt.reasonCode }),
         receipt,
         snapshot: store.getSnapshot(safePid),
       },
@@ -272,6 +278,18 @@ export async function handleKernelWorldRoute(
     const personaId = resolveTargetPersonaId(body.id || body.personaId, personasDir);
     if (!personaId) return { status: 400, body: { error: "personaId is required." } };
     const safePid = assertSafeId(personaId, "personaId");
+    const preSnap = store.getSnapshot(safePid);
+    if (preSnap.presence.posture === "sleeping") {
+      return {
+        status: 409,
+        body: {
+          ok: false,
+          error: "ACTOR_SLEEPING_LOCKED",
+          reasonCode: "ACTOR_SLEEPING_LOCKED",
+          snapshot: preSnap,
+        },
+      };
+    }
     try {
       const result = await runAutonomousWorldCycle(safePid, {
         personasDir,
@@ -846,6 +864,21 @@ export async function handleKernelWorldRoute(
       };
     }
 
+    const placeThumbs: Record<string, string> = {
+      "home-living-room": "thumb-living.png",
+      "study-desk": "thumb-bedroom.png",
+      balcony: "thumb-garden.png",
+      kitchen: "thumb-kitchen.png",
+      "lighthouse-square": "thumb-lighthouse-square.png",
+      bookshop: "thumb-bookshop.png",
+    };
+    for (const cp of Object.values(manifest.places)) {
+      const thumb = cp.thumbFile || cp.bgFile;
+      if (thumb) {
+        placeThumbs[cp.placeId] = thumb;
+      }
+    }
+
     return {
       status: 200,
       body: {
@@ -858,6 +891,8 @@ export async function handleKernelWorldRoute(
         pet,
         animations,
         actions,
+        placeThumbs,
+        characterThumb: "thumb-atori-pin.png",
         customActions: store.listCustomActions(),
       },
     };
@@ -885,6 +920,18 @@ export async function handleKernelWorldRoute(
           ok: false,
           error: "ACTOR_DISABLED_FAIL_CLOSED",
           reasonCode: "ACTOR_DISABLED_FAIL_CLOSED",
+          authorityDelta: 0,
+          snapshot: initialSnapshot,
+        },
+      };
+    }
+    if (initialSnapshot.presence.posture === "sleeping") {
+      return {
+        status: 409,
+        body: {
+          ok: false,
+          error: "ACTOR_SLEEPING_LOCKED",
+          reasonCode: "ACTOR_SLEEPING_LOCKED",
           authorityDelta: 0,
           snapshot: initialSnapshot,
         },
@@ -1249,6 +1296,143 @@ export async function handleKernelWorldRoute(
       },
     };
   }
+
+  // ---- Sleep Schedule & Automatic Dream/Bedtime Sync ----
+  if (req.method === "GET" && routePath === "/kernel/sleep-schedule") {
+    const personaId = resolveTargetPersonaId(req.query?.id, personasDir);
+    if (!personaId) {
+      return { status: 400, body: { ok: false, error: "personaId is required." } };
+    }
+    const safePid = assertSafeId(personaId, "personaId");
+    const policy = resolveEffectivePersonaSleepPolicy(safePid, globalCfg);
+    const nowMs = Date.now();
+    const { minuteOfDay } = getLocalTimeParts(nowMs, policy.timeZone);
+    const isInQuietHours = isMinuteInQuietHours(
+      minuteOfDay,
+      policy.quietHoursStartMinute,
+      policy.quietHoursEndMinute,
+    );
+    const presence = store.ensurePresence(safePid);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        personaId: safePid,
+        quietHoursStartMinute: policy.quietHoursStartMinute,
+        quietHoursEndMinute: policy.quietHoursEndMinute,
+        timeZone: policy.timeZone,
+        isInQuietHours,
+        posture: presence.posture,
+        currentLocationId: presence.currentLocationId,
+        lastSleepDreamDay: store.getMeta(`sleep_dream_day:${safePid}`),
+      },
+    };
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/sleep-schedule") {
+    const body = (req.body || {}) as {
+      id?: string;
+      personaId?: string;
+      quietHoursStartMinute?: number;
+      quietHoursEndMinute?: number;
+      timeZone?: string;
+      applyNow?: boolean;
+    };
+    const personaId = resolveTargetPersonaId(body.id || body.personaId, personasDir);
+    if (!personaId) {
+      return { status: 400, body: { ok: false, error: "personaId is required." } };
+    }
+    const safePid = assertSafeId(personaId, "personaId");
+    const presenceBefore = store.ensurePresence(safePid);
+    const disabledMarkerPath = path.join(getAgentStateDir(safePid, globalCfg), ".ema_disabled");
+    if (!presenceBefore.enabled || fs.existsSync(disabledMarkerPath)) {
+      return {
+        status: 409,
+        body: {
+          ok: false,
+          error: "ACTOR_DISABLED_FAIL_CLOSED",
+          reasonCode: "ACTOR_DISABLED_FAIL_CLOSED",
+          snapshot: store.getSnapshot(safePid),
+        },
+      };
+    }
+    const prevPolicy = resolveEffectivePersonaSleepPolicy(safePid, globalCfg);
+    const nextStart =
+      typeof body.quietHoursStartMinute === "number"
+        ? Math.round(body.quietHoursStartMinute)
+        : prevPolicy.quietHoursStartMinute;
+    const nextEnd =
+      typeof body.quietHoursEndMinute === "number"
+        ? Math.round(body.quietHoursEndMinute)
+        : prevPolicy.quietHoursEndMinute;
+    let validated;
+    try {
+      validated = validateQuietPolicyConfig({
+        ...prevPolicy,
+        quietHoursStartMinute: nextStart,
+        quietHoursEndMinute: nextEnd,
+        ...(typeof body.timeZone === "string" && body.timeZone.trim()
+          ? { timeZone: body.timeZone.trim() }
+          : {}),
+      });
+    } catch (err) {
+      return { status: 400, body: { ok: false, error: toErrorMessage(err) } };
+    }
+
+    store.setMeta(
+      `sleep_schedule:${safePid}`,
+      JSON.stringify({
+        quietHoursStartMinute: validated.quietHoursStartMinute,
+        quietHoursEndMinute: validated.quietHoursEndMinute,
+        timeZone: validated.timeZone,
+      }),
+    );
+
+    const activeSched = getActiveActivityScheduler(safePid);
+    if (activeSched) {
+      activeSched.updatePolicy(
+        {
+          quietHoursStartMinute: validated.quietHoursStartMinute,
+          quietHoursEndMinute: validated.quietHoursEndMinute,
+          timeZone: validated.timeZone,
+        },
+        { emitTransition: false },
+      );
+    }
+
+    const nowMs = Date.now();
+    const { minuteOfDay } = getLocalTimeParts(nowMs, validated.timeZone);
+    const isInQuietHours = isMinuteInQuietHours(
+      minuteOfDay,
+      validated.quietHoursStartMinute,
+      validated.quietHoursEndMinute,
+    );
+
+    let sleepTransition: Record<string, unknown> | null = null;
+    if (body.applyNow !== false) {
+      sleepTransition = await syncActorSleepScheduleTransition(safePid, {
+        inQuietHours: isInQuietHours,
+        nowMs,
+        globalCfg,
+        personasDir,
+      }) as unknown as Record<string, unknown>;
+    }
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        personaId: safePid,
+        quietHoursStartMinute: validated.quietHoursStartMinute,
+        quietHoursEndMinute: validated.quietHoursEndMinute,
+        timeZone: validated.timeZone,
+        isInQuietHours,
+        sleepTransition,
+        snapshot: store.getSnapshot(safePid),
+      },
+    };
+  }
+
 
   return null;
 }

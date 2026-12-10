@@ -64,7 +64,10 @@ import {
   listPersonas,
   readCompanionActivityStatusSnapshot,
   readCompanionDreamStatusSnapshot,
+  registerActiveActivityScheduler,
+  unregisterActiveActivityScheduler,
   runAutonomousWorldCycle,
+  syncActorSleepScheduleTransition,
   syncDreamTelemetryIntoBudgetLedger,
   warnNonFatal,
 } from "./module.js";
@@ -455,6 +458,24 @@ export class EmaBetaPlugin {
           personasDir: latestCfg.personasDir,
           globalCfg: latestCfg,
           runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: this.worldHub },
+          onQuietHoursTransition: async ({ inQuietHours, nowMs, isInitialStart }) => {
+            const freshCfg = (() => {
+              try {
+                return loadEmaGlobalConfig(emaConfig.configPath);
+              } catch {
+                return latestCfg;
+              }
+            })();
+            // Boot invariant: zero model calls during setup() initial boot; schedule dream consolidation on timer crossing only
+            const coordinator = isInitialStart ? null : getOrCreateMicroDreamCoordinator(personaId, freshCfg);
+            await syncActorSleepScheduleTransition(personaId, {
+              inQuietHours,
+              nowMs,
+              globalCfg: freshCfg,
+              personasDir: freshCfg.personasDir,
+              coordinator,
+            });
+          },
           onActorWakeupCompleted: (sessionId) => {
             if (sessionId) {
               scheduleMicroDreamAfterBatch(personaId, sessionId, latestCfg);
@@ -495,6 +516,7 @@ export class EmaBetaPlugin {
           scheduler.start();
         }
         activitySchedulers.set(personaId, scheduler);
+        registerActiveActivityScheduler(personaId, scheduler);
         return scheduler;
       } catch (err) {
         console.warn(
@@ -1973,12 +1995,13 @@ export class EmaBetaPlugin {
           }
         }
         microDreamCoordinators.clear();
-        for (const sched of activitySchedulers.values()) {
+        for (const [pid, sched] of activitySchedulers.entries()) {
           try {
             sched.dispose();
           } catch {
             // Ignore disposal error
           }
+          unregisterActiveActivityScheduler(pid);
         }
         activitySchedulers.clear();
         for (const entry of personalMemoStores.values()) {

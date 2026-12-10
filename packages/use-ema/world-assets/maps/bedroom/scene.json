@@ -76,6 +76,24 @@
   "controls": [
     {
       "kind": "toggle",
+      "key": "bedroomLight",
+      "label": {
+        "zh": "卧室灯",
+        "en": "Bedroom light"
+      },
+      "variants": {
+        "on": {
+          "zh": "💡 卧室灯：开（熄灯）",
+          "en": "Light on"
+        },
+        "off": {
+          "zh": "🌙 卧室灯：已熄灯",
+          "en": "Lights off"
+        }
+      }
+    },
+    {
+      "kind": "toggle",
       "key": "deskLamp",
       "label": {
         "zh": "台灯",
@@ -150,5 +168,9 @@
       }
     }
   ],
-  "characterScale": 1
+  "characterScale": 1,
+  "roomLight": {
+    "mode": "prop",
+    "prop": "bedroomLight"
+  }
 }

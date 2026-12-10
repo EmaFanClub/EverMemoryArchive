@@ -26,6 +26,7 @@ export interface CustomPlaceAssetRecord {
   shortLabel: string;
   icon: string;
   bgFile: string;
+  thumbFile?: string;
   width: number;
   height: number;
   createdAt: number;
@@ -245,6 +246,7 @@ async function postProcessGeneratedPng(
   rawPng: Buffer,
   kind: "place" | "object" | "action",
   destPath: string,
+  thumbDestPath?: string,
 ): Promise<{ width: number; height: number }> {
   fs.mkdirSync(path.dirname(destPath), { recursive: true });
   const tmpIn = `${destPath}.raw.${crypto.randomUUID()}.png`;
@@ -262,6 +264,9 @@ if kind == "place":
     im = im.resize((1000, 563), Image.Resampling.LANCZOS)
     q = im.convert("RGB").quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
     q.save(dst, optimize=True)
+    if len(sys.argv) > 4 and sys.argv[4]:
+        th = im.resize((200, 113), Image.Resampling.LANCZOS).convert("RGB").quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        th.save(sys.argv[4], optimize=True)
     print(f"{im.size[0]}x{im.size[1]}")
     sys.exit(0)
 
@@ -321,7 +326,8 @@ print(f"{tw}x{th}")
 `;
 
   try {
-    const { stdout } = await execFileAsync("python3", ["-c", pyScript, tmpIn, destPath, kind], {
+    const pyArgs = ["-c", pyScript, tmpIn, destPath, kind, ...(thumbDestPath ? [thumbDestPath] : [])];
+    const { stdout } = await execFileAsync("python3", pyArgs, {
       timeout: 30_000,
     });
     const m = stdout.trim().match(/^(\d+)x(\d+)$/);
@@ -416,6 +422,7 @@ export async function registerCustomPlaceInManifest(input: {
       shortLabel: input.label.slice(0, 12),
       icon: "🗺️",
       bgFile: input.bgFile ?? existing?.bgFile ?? "",
+      ...(existing?.thumbFile ? { thumbFile: existing.thumbFile } : {}),
       width: input.width ?? existing?.width ?? 1000,
       height: input.height ?? existing?.height ?? 563,
       createdAt: existing?.createdAt ?? Date.now(),
@@ -519,8 +526,10 @@ export async function generateAndRegisterWorldAsset(
           ? `custom-obj-${slug}.png`
           : `custom-act-${slug}.png`;
 
+    const thumbFileName = input.kind === "place" ? `custom-thumb-${slug}.png` : undefined;
+    const thumbDestPath = thumbFileName ? path.join(packOutDir, thumbFileName) : undefined;
     const destPath = path.join(packOutDir, fileName);
-    const dims = await postProcessGeneratedPng(runOut.pngBytes, input.kind, destPath);
+    const dims = await postProcessGeneratedPng(runOut.pngBytes, input.kind, destPath, thumbDestPath);
 
     const actualCostUsd =
       typeof runOut.costUsd === "number" && runOut.costUsd >= 0
@@ -559,6 +568,7 @@ export async function generateAndRegisterWorldAsset(
         shortLabel: input.title.slice(0, 12),
         icon: "🗺️",
         bgFile: fileName,
+        ...(thumbFileName && fs.existsSync(path.join(packOutDir, thumbFileName)) ? { thumbFile: thumbFileName } : {}),
         width: dims.width,
         height: dims.height,
         createdAt: now,

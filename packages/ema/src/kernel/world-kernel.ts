@@ -4,7 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 export type EpistemicStatus = "observed" | "reported" | "unknown";
-export type ActorPosture = "idle" | "reading" | "resting" | "walking" | "organizing";
+export type ActorPosture = "idle" | "reading" | "resting" | "walking" | "organizing" | "sleeping";
 export type GoalStatus = "active" | "paused" | "achieved" | "abandoned";
 export type ProposalStatus = "pending" | "accepted" | "rejected" | "rescheduled";
 export type ActivityStatus = "planned" | "completed" | "partial" | "cancelled" | "needs_attention";
@@ -655,6 +655,16 @@ const ACTIVITY_META: Record<
     posture: "walking",
     allowedLocations: ["lighthouse-square", "balcony"],
   },
+  "action:sleep": {
+    title: "回卧室上床安心入睡",
+    posture: "sleeping",
+    allowedLocations: ["study-desk"],
+  },
+  "action:wake_up": {
+    title: "清晨醒来整理精神",
+    posture: "idle",
+    allowedLocations: ["study-desk", "home-living-room"],
+  },
 };
 
 function stableDigest(value: unknown): string {
@@ -1089,6 +1099,22 @@ export class EmaBetaWorldKernelStore {
         isPrivate: Number(r.is_private) === 1,
         connections: JSON.parse(String(r.connections_json)) as string[],
       }));
+  }
+
+  getMeta(key: string): string | null {
+    const row = this.db
+      .prepare(`SELECT value FROM kernel_meta WHERE key = ?`)
+      .get(key) as { value?: string } | undefined;
+    return row && typeof row.value === "string" ? row.value : null;
+  }
+
+  setMeta(key: string, value: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO kernel_meta (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .run(key, value);
   }
 
   getPlace(placeId: string): WorldPlace | null {
@@ -1659,6 +1685,28 @@ export class EmaBetaWorldKernelStore {
       this.getPlace(presence.currentLocationId) ?? this.listPlaces()[0]!;
     const allowed: AllowedTransition[] = [];
 
+    if (presence.posture === "sleeping") {
+      allowed.push({
+        actionId: "action:wake_up",
+        kind: "activity",
+        label: "清晨醒来整理精神",
+      });
+      return {
+        opportunityId: newToken("opp"),
+        personaId,
+        factToken: presence.factToken,
+        authorityEpoch: presence.authorityEpoch,
+        runtimeGeneration: presence.runtimeGeneration,
+        enabled: presence.enabled,
+        currentLocation,
+        posture: presence.posture,
+        allowedTransitions: allowed,
+        activeGoals: this.listGoals(personaId).filter((g) => g.status === "active"),
+        pendingProposals: this.listProposals(personaId).filter((p) => p.status === "pending"),
+        createdAt: Date.now(),
+      };
+    }
+
     for (const neighborId of currentLocation.connections) {
       const neighbor = this.getPlace(neighborId);
       if (neighbor && !neighbor.isPrivate) {
@@ -1771,6 +1819,16 @@ export class EmaBetaWorldKernelStore {
           input.idempotencyKey,
           input.actionId,
           "ACTOR_DISABLED_FAIL_CLOSED",
+          forgedAttemptIgnored,
+        );
+      }
+
+      if (presence.posture === "sleeping" && input.actionId !== "action:wake_up") {
+        return this.failReceipt(
+          presence,
+          input.idempotencyKey,
+          input.actionId,
+          "ACTOR_SLEEPING_LOCKED",
           forgedAttemptIgnored,
         );
       }

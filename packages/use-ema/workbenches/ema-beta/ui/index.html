@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>测试版EMA · EMA (Beta)</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=31">
+  <link rel="stylesheet" href="./style.css?v=33">
 </head>
 <body>
   <div class="ema-shell">
@@ -393,7 +393,22 @@
             <div id="world-stage-controls" class="fh-controls world-controls-bar" aria-label="房间与场景快捷控制"></div>
           </div>
 
-          <!-- Dynamic World Expansion + Penguin t2i Auto Texture Generation -->
+          <!-- Companion Sleep Schedule & Dream/Memory Sync -->
+          <div id="kernel-sleep-schedule-bar" class="kernel-card" style="padding: 10px 14px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span style="font-weight:600; font-size:13px;">🌙 作息与入睡时间</span>
+              <span id="kernel-sleep-status" class="kernel-status-pill">23:30 入睡 · 07:30 起床</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <label class="meta-label" for="input-sleep-start">入睡</label>
+              <input id="input-sleep-start" type="time" class="field-input field-input-sm" style="width:auto;" value="23:30">
+              <label class="meta-label" for="input-sleep-end">起床</label>
+              <input id="input-sleep-end" type="time" class="field-input field-input-sm" style="width:auto;" value="07:30">
+              <button id="btn-save-sleep-schedule" class="btn btn-secondary btn-sm" type="button">保存作息</button>
+            </div>
+          </div>
+
+                    <!-- Dynamic World Expansion + Penguin t2i Auto Texture Generation -->
           <details id="kernel-builder-wrap" class="kernel-card kernel-cycle-wrap">
             <summary class="kernel-cycle-summary">
               <span class="kernel-cycle-summary-title">扩建轻世界 · 自动调用 Penguin 生图插件生成 UI 贴图</span>
@@ -922,6 +937,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script src="./dist/app.js?v=23"></script>
+  <script src="./dist/app.js?v=26"></script>
 </body>
 </html>

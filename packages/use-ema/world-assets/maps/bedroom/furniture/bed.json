@@ -40,27 +40,6 @@
           "nap"
         ]
       }
-    },
-    {
-      "id": "quilt-full",
-      "z": 102,
-      "group": "bed",
-      "sprite": {
-        "rect": [
-          461.38786964482824,
-          291.35343439868416,
-          344,
-          198
-        ],
-        "src": "quilt-full.png",
-        "skew": 0.03
-      },
-      "visibleWhen": {
-        "characterEvent": [
-          "sleep",
-          "nap"
-        ]
-      }
     }
   ],
   "click": {
@@ -70,10 +49,10 @@
   "animations": [
     {
       "id": "sleep",
-      "animation": "sleep",
+      "animation": "inbed",
       "position": {
-        "x": 0.62,
-        "y": 0.6
+        "x": 0.56,
+        "y": 0.72
       },
       "pivot": [
         0,
@@ -81,15 +60,15 @@
       ],
       "facing": "front_left",
       "pose": "sleep",
-      "renderLayer": "front",
+      "renderLayer": 104,
       "part": "frame"
     },
     {
       "id": "nap",
-      "animation": "sleep",
+      "animation": "inbed",
       "position": {
-        "x": 0.62,
-        "y": 0.6
+        "x": 0.56,
+        "y": 0.72
       },
       "pivot": [
         0,
@@ -97,7 +76,7 @@
       ],
       "facing": "front_left",
       "pose": "sleep",
-      "renderLayer": "front",
+      "renderLayer": 104,
       "part": "frame"
     },
     {

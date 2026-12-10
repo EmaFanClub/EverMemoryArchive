@@ -81,6 +81,7 @@ export {
 } from "./services/bilibili-sensing.js";
 export {
   runAutonomousWorldCycle,
+  syncActorSleepScheduleTransition,
   triggerProactiveWorldShare,
   type AutonomousWorldChoiceInput,
   type RunAutonomousWorldCycleOptions,
@@ -156,6 +157,8 @@ export {
   attachCompanionParallelConsolidator,
   computeAgentsStylePrefixHash,
   createCompanionActivityScheduler,
+  registerActiveActivityScheduler,
+  unregisterActiveActivityScheduler,
   createCompanionMicroDreamCoordinator,
   deliverProactiveIntentToWorld,
   dispatchWorldDeferElapsedToAgentSession,
@@ -899,6 +902,21 @@ export async function handleWorkbenchRequest(
     const msgText = (body.message || body.text || "").trim();
     if (!msgText) {
       return { status: 400, body: { error: "Missing required 'message' parameter." } };
+    }
+    try {
+      const kStore = getOrCreateKernelStore(globalCfg);
+      const presence = kStore.ensurePresence(personaId);
+      if (presence.posture === "sleeping") {
+        return {
+          status: 409,
+          body: {
+            error: "角色正在安睡中，入睡期间暂不可操作 (ACTOR_SLEEPING_LOCKED)",
+            reasonCode: "ACTOR_SLEEPING_LOCKED",
+          },
+        };
+      }
+    } catch {
+      // ignore non-kernel persona lookup fallback
     }
     try {
       const res = await sendPersonaChatMessage(personaId, msgText, host, personasDir, {

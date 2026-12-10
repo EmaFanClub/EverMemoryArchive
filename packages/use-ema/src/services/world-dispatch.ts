@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
 import { ensureEmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
-import { getOrCreateKernelStore } from "../routes/kernel-world.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parse as parseToml } from "smol-toml";
@@ -61,6 +60,7 @@ import {
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
 import { listAvailableChatModels, resolvePenguinServerConnection } from "./model-catalog.js";
 import { getPersona } from "./persona-store.js";
+import { getOrCreateKernelStore } from "../routes/kernel-world.js";
 import {
   ensureRegisteredPenguinAgent,
   getPersonaChatState,
@@ -815,9 +815,11 @@ export function readCompanionActivityStatusSnapshot(options: {
 
   const dbPath = path.join(options.personasDir, safeId, "activities.sqlite");
   const personaActivityCfg = options.globalCfg.activities?.personas?.[safeId];
+  const storedSleep = readStoredSleepScheduleOverride(safeId, options.globalCfg);
   const policy: QuietPolicyConfig = {
     ...DEFAULT_QUIET_POLICY,
     ...(personaActivityCfg?.quietPolicy || {}),
+    ...storedSleep,
     ...(options.policy || {}),
   };
   const { dayStartMs, dayEndMs } = getLocalTimeParts(Date.now(), policy.timeZone);
@@ -1042,6 +1044,45 @@ export async function deliverProactiveIntentToWorld(
  * Creates a per-persona `EmaActivityScheduler` with Open Loops, Dream Journal, Quiet Policy,
  * and strictly scope-filtered memory excerpts.
  */
+const activeActivitySchedulers = new Map<string, EmaActivityScheduler>();
+
+export function registerActiveActivityScheduler(personaId: string, scheduler: EmaActivityScheduler): void {
+  activeActivitySchedulers.set(personaId, scheduler);
+}
+
+export function getActiveActivityScheduler(personaId: string): EmaActivityScheduler | undefined {
+  return activeActivitySchedulers.get(personaId);
+}
+
+export function unregisterActiveActivityScheduler(personaId: string): void {
+  activeActivitySchedulers.delete(personaId);
+}
+
+export function readStoredSleepScheduleOverride(
+  personaId: string,
+  globalCfg: EmaGlobalConfig,
+): Partial<QuietPolicyConfig> {
+  try {
+    const store = getOrCreateKernelStore(globalCfg);
+    const raw = store.getMeta(`sleep_schedule:${personaId}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Partial<QuietPolicyConfig>;
+    const out: Partial<QuietPolicyConfig> = {};
+    if (typeof parsed.quietHoursStartMinute === "number") {
+      out.quietHoursStartMinute = parsed.quietHoursStartMinute;
+    }
+    if (typeof parsed.quietHoursEndMinute === "number") {
+      out.quietHoursEndMinute = parsed.quietHoursEndMinute;
+    }
+    if (typeof parsed.timeZone === "string" && parsed.timeZone.trim()) {
+      out.timeZone = parsed.timeZone.trim();
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 export function createCompanionActivityScheduler(options: {
   personaId: string;
   personasDir: string;
@@ -1052,6 +1093,7 @@ export function createCompanionActivityScheduler(options: {
   heartbeatIntervalMs?: number;
   deliverIntent?: (intent: ProactiveIntent) => Promise<DeliverIntentOutcome>;
   onActorWakeupCompleted?: (sessionId: string) => void;
+  onQuietHoursTransition?: (event: { inQuietHours: boolean; nowMs: number; isInitialStart: boolean }) => void | Promise<void>;
 }): EmaActivityScheduler {
   const safeId = assertSafeId(options.personaId, "persona id");
   const persona = getPersona(safeId, options.personasDir, options.globalCfg);
@@ -1074,8 +1116,10 @@ export function createCompanionActivityScheduler(options: {
         scope: personaActivityCfg.scope,
       }
     : undefined;
+  const storedSleep = readStoredSleepScheduleOverride(safeId, options.globalCfg);
   const effectivePolicy: Partial<QuietPolicyConfig> = {
     ...(personaActivityCfg?.quietPolicy || {}),
+    ...storedSleep,
     ...(options.policy || {}),
   };
   const wakeBand = resolveEffectiveWakeBand({
@@ -1156,6 +1200,7 @@ export function createCompanionActivityScheduler(options: {
         return "";
       }
     },
+    onQuietHoursTransition: options.onQuietHoursTransition,
     deliverIntent: options.deliverIntent,
   });
 }

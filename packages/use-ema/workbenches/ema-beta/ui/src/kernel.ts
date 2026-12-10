@@ -818,8 +818,9 @@ function renderObjects(snap: KernelSnapshotPayload["snapshot"]): void {
     return;
   }
 
-  if (evolveBtn) evolveBtn.disabled = false;
-  if (evolveInput) evolveInput.disabled = false;
+  const isSleeping = snap.presence?.posture === "sleeping";
+  if (evolveBtn) evolveBtn.disabled = isSleeping;
+  if (evolveInput) evolveInput.disabled = isSleeping;
 
   const loc = snap.opportunity.currentLocation;
   if (placeMetaEl) {
@@ -855,12 +856,14 @@ function renderObjects(snap: KernelSnapshotPayload["snapshot"]): void {
             data-object-note="${esc(obj.objectId)}"
             aria-label="${esc(obj.name)} 互动附言"
             maxlength="120"
-            placeholder="附言（可选，直接点互动使用默认）"
+            placeholder="${isSleeping ? "入睡期间暂不可互动" : "附言（可选，直接点互动使用默认）"}"
+            ${isSleeping ? "disabled" : ""}
           />
           <button
             class="btn btn-secondary btn-sm"
             type="button"
             data-object-interact="${esc(obj.objectId)}"
+            ${isSleeping ? 'disabled title="Atori 入睡期间不可操作角色"' : ""}
           >互动</button>
         </div>
       </div>`,
@@ -965,15 +968,32 @@ function renderSnapshot(snap: KernelSnapshotPayload["snapshot"]): void {
 
   tokenEl.textContent = `factToken: ${p.factToken}`;
 
+  const isSleeping = p.posture === "sleeping";
+  const autoCycleBtn = document.getElementById("btn-kernel-auto-cycle") as HTMLButtonElement | null;
+  const proactiveBtn = document.getElementById("btn-kernel-proactive-qq") as HTMLButtonElement | null;
+  const chatSendBtn = document.getElementById("btn-use-send") as HTMLButtonElement | null;
+  const chatInput = document.getElementById("use-chat-input") as HTMLTextAreaElement | null;
+  if (autoCycleBtn) autoCycleBtn.disabled = isSleeping;
+  if (proactiveBtn) proactiveBtn.disabled = isSleeping;
+  if (chatSendBtn) chatSendBtn.disabled = isSleeping;
+  if (chatInput) {
+    chatInput.disabled = isSleeping;
+    chatInput.placeholder = isSleeping
+      ? "Atori 正在安睡中（入睡期间不可操作角色）..."
+      : "输入消息... (Enter 发送，Shift+Enter 换行)";
+  }
+
   const directTransitions = snap.opportunity.allowedTransitions.filter(
     (t) => t.kind !== "interact" && t.kind !== "evolve",
   );
-  transEl.innerHTML = directTransitions
-    .map(
-      (t) =>
-        `<button class="btn btn-secondary btn-sm" type="button" data-kernel-action="${esc(t.actionId)}" data-kernel-target="${esc(t.targetLocationId || "")}">${esc(t.label)}</button>`,
-    )
-    .join("");
+  transEl.innerHTML = isSleeping
+    ? `<span class="meta-label">🌙 角色正在安睡整理记忆中，入睡期间暂不可操作角色。</span>`
+    : directTransitions
+        .map(
+          (t) =>
+            `<button class="btn btn-secondary btn-sm" type="button" data-kernel-action="${esc(t.actionId)}" data-kernel-target="${esc(t.targetLocationId || "")}">${esc(t.label)}</button>`,
+        )
+        .join("");
 
   transEl.querySelectorAll<HTMLButtonElement>("[data-kernel-action]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1066,6 +1086,49 @@ function renderSnapshot(snap: KernelSnapshotPayload["snapshot"]): void {
     : `<div class="meta-label">暂无已提交事件</div>`;
 }
 
+function minutesToTimeInput(min: number): string {
+  const m = ((Math.round(min) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}
+
+function timeInputToMinutes(val: string, fallback: number): number {
+  const m = /^(\d{1,2}):(\d{2})$/.exec((val || "").trim());
+  if (!m) return fallback;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return fallback;
+  }
+  return hh * 60 + mm;
+}
+
+async function loadSleepSchedule(): Promise<void> {
+  if (!state.currentId) return;
+  try {
+    const res = await kernelFetch<{
+      ok?: boolean;
+      quietHoursStartMinute: number;
+      quietHoursEndMinute: number;
+      isInQuietHours: boolean;
+      posture: string;
+    }>(`/kernel/sleep-schedule?id=${encodeURIComponent(state.currentId)}`);
+    const startEl = document.getElementById("input-sleep-start") as HTMLInputElement | null;
+    const endEl = document.getElementById("input-sleep-end") as HTMLInputElement | null;
+    const pillEl = document.getElementById("kernel-sleep-status");
+    const sStr = minutesToTimeInput(res.quietHoursStartMinute);
+    const eStr = minutesToTimeInput(res.quietHoursEndMinute);
+    if (startEl && document.activeElement !== startEl) startEl.value = sStr;
+    if (endEl && document.activeElement !== endEl) endEl.value = eStr;
+    if (pillEl) {
+      pillEl.textContent = res.isInQuietHours
+        ? `${sStr}–${eStr} · 夜间入睡/整理记忆时段`
+        : `${sStr} 入睡 · ${eStr} 起床`;
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
 export async function loadKernelSnapshot(): Promise<void> {
   const pid = state.currentId;
   if (pid !== lastRenderedPersonaId) {
@@ -1093,6 +1156,7 @@ export async function loadKernelSnapshot(): Promise<void> {
         renderProactivePreferences([]);
         renderProactiveAudit(null);
       }),
+      pid ? loadSleepSchedule() : Promise.resolve(),
     ]);
 
     if (typeof payload.revision === "number") {
@@ -1506,6 +1570,45 @@ export function bindKernelControls(): void {
       showError(`创建动作失败：${toErrorMessage(err)}`);
     } finally {
       if (btn) btn.disabled = false;
+    }
+  });
+
+  document.getElementById("btn-save-sleep-schedule")?.addEventListener("click", async () => {
+    if (!state.currentId) {
+      showError("请先创建或选择一位角色");
+      return;
+    }
+    const startEl = document.getElementById("input-sleep-start") as HTMLInputElement | null;
+    const endEl = document.getElementById("input-sleep-end") as HTMLInputElement | null;
+    const startMin = timeInputToMinutes(startEl?.value || "23:30", 23 * 60 + 30);
+    const endMin = timeInputToMinutes(endEl?.value || "07:30", 7 * 60 + 30);
+    try {
+      const res = await kernelFetch<{
+        ok?: boolean;
+        isInQuietHours?: boolean;
+        sleepTransition?: { action?: string; dreamTriggered?: boolean } | null;
+        snapshot?: KernelSnapshotPayload["snapshot"];
+      }>("/kernel/sleep-schedule", {
+        method: "POST",
+        body: JSON.stringify({
+          id: state.currentId,
+          quietHoursStartMinute: startMin,
+          quietHoursEndMinute: endMin,
+          applyNow: true,
+        }),
+      });
+      if (res.snapshot) renderSnapshot(res.snapshot);
+      await loadSleepSchedule();
+      const trAction = res.sleepTransition?.action;
+      if (trAction === "entered_sleep" || trAction === "already_sleeping") {
+        showToast(res.sleepTransition?.dreamTriggered ? "已保存作息，已回卧室熄灯入睡并触发记忆整理" : "已保存作息，已回卧室熄灯入睡");
+      } else if (trAction === "woke_up") {
+        showToast("已保存作息，已切换为清晨清醒状态");
+      } else {
+        showToast("已保存作息时间");
+      }
+    } catch (err) {
+      showError(`保存作息失败：${toErrorMessage(err)}`);
     }
   });
 

@@ -84,6 +84,11 @@ describe("Dynamic World Expansion, Auto Penguin t2i Texture Generation & Image-G
       expect(fs.existsSync(p), `Missing atori-${st}.png`).toBe(true);
       expect(fs.statSync(p).size).toBeGreaterThan(1000);
     }
+    for (const th of ["living", "bedroom", "garden", "kitchen", "lighthouse-square", "bookshop", "atori-pin"]) {
+      const tp = path.join(packDir, `thumb-${th}.png`);
+      expect(fs.existsSync(tp), `Missing thumb-${th}.png`).toBe(true);
+      expect(fs.statSync(tp).size).toBeGreaterThan(1000);
+    }
     const animations = JSON.parse(
       fs.readFileSync(path.join(packDir, "animations.json"), "utf8"),
     ) as Array<{ id: string; frames: Array<{ rect: number[] }> }>;
@@ -137,6 +142,9 @@ describe("Dynamic World Expansion, Auto Penguin t2i Texture Generation & Image-G
     expect(
       customSceneRes.data.mapsIndex.maps.some((m: { id: string }) => m.id === "seaside-cafe"),
     ).toBe(true);
+    expect(customSceneRes.data.characterThumb).toBe("thumb-atori-pin.png");
+    expect(customSceneRes.data.placeThumbs?.["home-living-room"]).toBe("thumb-living.png");
+    expect(customSceneRes.data.placeThumbs?.["seaside-cafe"]).toBeTruthy();
 
     // 2. Create a new object in that place -> auto-generates object sprite & serves via /assets/*
     const objRes = await reqJson(app, "POST", "/kernel/objects", {

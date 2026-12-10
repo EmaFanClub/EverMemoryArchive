@@ -50,6 +50,14 @@ export const FURNITURE_KERNEL_OBJECT_MAP: Record<string, string> = {
 };
 
 export interface WorldSceneSnapshotInput {
+  places?: Array<{
+    placeId: string;
+    name: string;
+    kind?: string;
+    description?: string;
+    isPrivate?: boolean;
+    connections?: string[];
+  }>;
   presence: {
     personaId: string;
     currentLocationId: string;
@@ -255,6 +263,8 @@ export interface WorldScenePayload {
   pet?: PetDef;
   animations?: ActionDef[];
   actions?: Record<string, ActionDef> | ActionDef[];
+  placeThumbs?: Record<string, string>;
+  characterThumb?: string;
   customActions?: Array<{ actionId: string; title: string; posture: string; animId?: string }>;
 }
 
@@ -1849,6 +1859,8 @@ function mapSnapshotPostureToBehavior(posture?: string, lastAction?: string): st
     if (lastAction.includes("wind-chime")) return "swing";
     if (lastAction.includes("lighthouse-vane")) return "stargaze";
     if (lastAction.includes("square-bench") || lastAction === "action:rest") return "sit";
+    if (lastAction === "action:sleep") return "sleep";
+    if (lastAction === "action:wake_up") return "idle";
     if (lastAction === "action:stroll_square") return "walk";
     if (lastAction === "action:tidy_room") return "idle";
   }
@@ -1869,7 +1881,18 @@ export class WorldStageController {
   private errorByMap = new Map<WorldMapId, string>();
 
   private viewedMapId: WorldMapId = "living";
+  private viewedPlaceId: string = "home-living-room";
+  private minimapCollapsed = false;
   private dynamicMaps: WorldMapDef[] = [];
+  private placeThumbs: Record<string, string> = {
+    "home-living-room": "thumb-living.png",
+    "study-desk": "thumb-bedroom.png",
+    balcony: "thumb-garden.png",
+    kitchen: "thumb-kitchen.png",
+    "lighthouse-square": "thumb-lighthouse-square.png",
+    bookshop: "thumb-bookshop.png",
+  };
+  private characterThumb = "thumb-atori-pin.png";
   private userSelectedMap = false;
   private lastPersonaId: string | null = null;
   private lastLocationId: string | null = null;
@@ -1891,6 +1914,7 @@ export class WorldStageController {
   private intentInFlight = false;
 
   private roomProps: RoomPropsState = {
+    bedroomLight: true,
     deskLamp: false,
     bedLamp: false,
     curtainOpen: true,
@@ -1962,7 +1986,8 @@ export class WorldStageController {
       this.behaviorThought = "";
       forceRefreshBehavior = true;
       if (!this.userSelectedMap) {
-        const matched = this.getMapList().find((m) => m.kernelPlaceId === locId);
+        this.viewedPlaceId = locId;
+        const matched = this.resolveMapForPlace(locId);
         if (matched && matched.id !== this.viewedMapId) {
           this.viewedMapId = matched.id;
           void this.ensureMapLoaded(this.viewedMapId);
@@ -1971,7 +1996,8 @@ export class WorldStageController {
     }
 
     if (snap?.presence?.currentLocationId && !this.userSelectedMap) {
-      const matched = this.getMapList().find((m) => m.kernelPlaceId === snap.presence.currentLocationId);
+      this.viewedPlaceId = snap.presence.currentLocationId;
+      const matched = this.resolveMapForPlace(snap.presence.currentLocationId);
       if (matched && matched.id !== this.viewedMapId) {
         this.viewedMapId = matched.id;
         void this.ensureMapLoaded(this.viewedMapId);
@@ -1998,10 +2024,14 @@ export class WorldStageController {
     }
   }
 
-  public selectMap(mapId: WorldMapId, isUserClick = true): void {
+  public selectMap(mapId: WorldMapId, isUserClick = true, placeIdOverride?: string): void {
     if (isUserClick) this.userSelectedMap = true;
-    if (this.viewedMapId !== mapId) {
-      this.viewedMapId = mapId;
+    const def = this.getMapList().find((m) => m.id === mapId);
+    const nextPlaceId = placeIdOverride || def?.kernelPlaceId || this.viewedPlaceId;
+    const changed = this.viewedMapId !== mapId || this.viewedPlaceId !== nextPlaceId;
+    this.viewedMapId = mapId;
+    this.viewedPlaceId = nextPlaceId;
+    if (changed) {
       this.zoomMode = "fit";
       this.renderTabs();
       this.renderStageOnly();
@@ -2045,13 +2075,19 @@ export class WorldStageController {
   }
 
   private setBehavior(next: string, thought = ""): void {
-    const changed = this.behaviorId !== next;
+    const prevBehaviorId = this.behaviorId;
+    const changed = prevBehaviorId !== next;
     this.behaviorId = next;
     if (thought) {
       this.behaviorThought = thought;
       this.thoughtExpiresAt = Date.now() + 7000;
     }
     if (changed) {
+      if (next.startsWith("sleep") || next.startsWith("nap")) {
+        this.roomProps.bedroomLight = false;
+      } else if (prevBehaviorId.startsWith("sleep") || prevBehaviorId.startsWith("nap")) {
+        this.roomProps.bedroomLight = true;
+      }
       this.animFrameIdx = 0;
       this.restartSwingCycle();
     }
@@ -2152,6 +2188,12 @@ export class WorldStageController {
       if (Array.isArray(data.mapsIndex?.maps)) {
         this.dynamicMaps = data.mapsIndex.maps.filter((m) => m && m.id && m.kernelPlaceId);
       }
+      if (data.placeThumbs && typeof data.placeThumbs === "object") {
+        this.placeThumbs = { ...this.placeThumbs, ...data.placeThumbs };
+      }
+      if (typeof data.characterThumb === "string" && data.characterThumb.trim()) {
+        this.characterThumb = data.characterThumb.trim();
+      }
       if (data.pet?.assets) {
         for (const asset of Object.values(data.pet.assets)) {
           if (asset?.path) probeAssetImage(asset.path);
@@ -2183,12 +2225,27 @@ export class WorldStageController {
     return list.find((m) => m.id === this.viewedMapId) || list[0];
   }
 
+  private resolveMapForPlace(placeId: string): WorldMapDef {
+    const normalized = placeId === "kitchen" ? "home-living-room" : placeId;
+    const list = this.getMapList();
+    return list.find((m) => m.kernelPlaceId === normalized) || list.find((m) => m.id === placeId) || list[0];
+  }
+
+  private isAtoriSleeping(): boolean {
+    return this.snapshot?.presence?.posture === "sleeping";
+  }
+
   private isAtoriHere(): boolean {
-    if (!this.snapshot?.presence?.currentLocationId) return false;
-    return this.getActiveMapDef().kernelPlaceId === this.snapshot.presence.currentLocationId;
+    const locId = this.snapshot?.presence?.currentLocationId;
+    if (!locId) return false;
+    const activePlace = this.getActiveMapDef().kernelPlaceId;
+    if (activePlace === locId) return true;
+    if (activePlace === "home-living-room" && locId === "kitchen") return true;
+    return false;
   }
 
   private resolveLocationDisplayName(placeId: string): string {
+    if (placeId === "kitchen") return "Atori的家 · 厨房与餐台";
     const def = this.getMapList().find((m) => m.kernelPlaceId === placeId);
     if (def) return def.label;
     if (this.snapshot?.opportunity?.currentLocation?.placeId === placeId) {
@@ -2201,28 +2258,229 @@ export class WorldStageController {
     const tabsEl = document.getElementById("world-map-tabs");
     if (!tabsEl) return;
     const currentPlaceId = this.snapshot?.presence?.currentLocationId || "";
+    const mapList = this.getMapList();
 
-    tabsEl.innerHTML = this.getMapList().map((m) => {
-      const isSelected = m.id === this.viewedMapId;
-      const isHere = Boolean(currentPlaceId) && m.kernelPlaceId === currentPlaceId;
-      return `
-        <button
-          type="button"
-          role="tab"
-          aria-selected="${isSelected ? "true" : "false"}"
-          class="world-map-tab ${isSelected ? "is-active" : ""} ${isHere ? "has-atori" : ""}"
-          data-world-map-tab="${escHtml(m.id)}"
-        >
-          <span class="world-tab-icon" aria-hidden="true">${escHtml(m.icon)}</span>
-          <span class="world-tab-label">${escHtml(m.label)}</span>
-          ${isHere ? `<span class="world-tab-here-badge" title="Atori 当前所在地">● Atori 在这里</span>` : ""}
-        </button>`;
-    }).join("");
+    // Build public place list from Kernel snapshot (fallback to default topology if snapshot not yet loaded)
+    const fallbackPlaces: Array<{ placeId: string; name: string; connections: string[] }> = [
+      { placeId: "study-desk", name: "卧室书房", connections: ["home-living-room"] },
+      { placeId: "kitchen", name: "厨房餐台", connections: ["home-living-room"] },
+      { placeId: "balcony", name: "花园阳台", connections: ["home-living-room"] },
+      { placeId: "home-living-room", name: "客厅", connections: ["study-desk", "kitchen", "balcony", "lighthouse-square"] },
+      { placeId: "lighthouse-square", name: "灯塔广场", connections: ["home-living-room", "bookshop"] },
+      { placeId: "bookshop", name: "街角书店", connections: ["lighthouse-square"] },
+    ];
+
+    const rawPlaces = Array.isArray(this.snapshot?.places) && this.snapshot.places.length > 0
+      ? this.snapshot.places.filter((pl) => !pl.isPrivate)
+      : fallbackPlaces;
+
+    // Ensure every map in mapList has a node even if places list lags behind
+    const placeMap = new Map<string, { placeId: string; name: string; connections: string[] }>();
+    for (const pl of rawPlaces) {
+      placeMap.set(pl.placeId, {
+        placeId: pl.placeId,
+        name: pl.name,
+        connections: Array.isArray(pl.connections) ? pl.connections : [],
+      });
+    }
+    for (const m of mapList) {
+      if (!placeMap.has(m.kernelPlaceId)) {
+        placeMap.set(m.kernelPlaceId, {
+          placeId: m.kernelPlaceId,
+          name: m.shortLabel || m.label,
+          connections: ["home-living-room"],
+        });
+      }
+    }
+
+    // Curated non-overlapping positions (percentage 0..100) for core topology
+    const extraPlaceCount = Array.from(placeMap.keys()).filter(
+      (id) => !["study-desk", "kitchen", "balcony", "home-living-room", "lighthouse-square", "bookshop"].includes(id),
+    ).length;
+    const totalRows = Math.max(2, 2 + Math.ceil(Math.max(0, extraPlaceCount - 2) / 4));
+    const canvasHeightPx = totalRows * 108;
+    const svgViewHeight = totalRows * 150;
+
+    const rowY = (rowIdx: number): number => Number((((rowIdx + 0.5) / totalRows) * 100).toFixed(1));
+    const FIXED_COORDS: Record<string, [number, number]> = {
+      "study-desk": [12, rowY(0)],
+      "home-living-room": [37, rowY(0)],
+      "lighthouse-square": [63, rowY(0)],
+      bookshop: [88, rowY(0)],
+      kitchen: [12, rowY(1)],
+      balcony: [37, rowY(1)],
+    };
+
+    const EXTRA_SLOTS: Array<[number, number]> = [
+      [63, rowY(1)],
+      [88, rowY(1)],
+    ];
+    for (let r = 2; r < totalRows; r++) {
+      for (const cx of [12, 37, 63, 88]) {
+        EXTRA_SLOTS.push([cx, rowY(r)]);
+      }
+    }
+
+    const coords = new Map<string, [number, number]>();
+    const occupied = new Set<string>();
+    const markOccupied = (pt: [number, number]) => occupied.add(`${pt[0]},${pt[1]}`);
+
+    for (const [pid, pt] of Object.entries(FIXED_COORDS)) {
+      if (placeMap.has(pid)) {
+        coords.set(pid, pt);
+        markOccupied(pt);
+      }
+    }
+
+    let extraIdx = 0;
+    for (const pl of placeMap.values()) {
+      if (coords.has(pl.placeId)) continue;
+      const parentPt = pl.connections.map((c) => coords.get(c)).find(Boolean);
+      let chosen: [number, number] | null = null;
+      const freeSlots = EXTRA_SLOTS.filter((slot) => !occupied.has(`${slot[0]},${slot[1]}`));
+      if (parentPt && freeSlots.length > 0) {
+        freeSlots.sort((a, b) => {
+          const da = (a[0] - parentPt[0]) ** 2 + (a[1] - parentPt[1]) ** 2;
+          const db = (b[0] - parentPt[0]) ** 2 + (b[1] - parentPt[1]) ** 2;
+          return da - db;
+        });
+        chosen = freeSlots[0];
+      } else if (freeSlots.length > 0) {
+        chosen = freeSlots[0];
+      } else {
+        chosen = [12 + ((extraIdx * 25) % 76), rowY(totalRows - 1)];
+        extraIdx += 1;
+      }
+      coords.set(pl.placeId, chosen);
+      markOccupied(chosen);
+    }
+
+    const activeMapDef = this.getActiveMapDef();
+    const activePlaceFocus =
+      this.viewedPlaceId && this.resolveMapForPlace(this.viewedPlaceId).id === this.viewedMapId
+        ? this.viewedPlaceId
+        : activeMapDef.kernelPlaceId;
+
+    // Build deduplicated bidirectional edges using activePlaceFocus
+    const edgeSet = new Set<string>();
+    const edges: Array<{ a: string; b: string; highlighted: boolean }> = [];
+    for (const pl of placeMap.values()) {
+      for (const target of pl.connections) {
+        if (!placeMap.has(target) || target === pl.placeId) continue;
+        const key = [pl.placeId, target].sort().join("<->");
+        if (edgeSet.has(key)) continue;
+        edgeSet.add(key);
+        const highlighted =
+          pl.placeId === activePlaceFocus ||
+          target === activePlaceFocus ||
+          pl.placeId === currentPlaceId ||
+          target === currentPlaceId;
+        edges.push({ a: pl.placeId, b: target, highlighted });
+      }
+    }
+
+    const svgLines = edges
+      .map((e) => {
+        const p1 = coords.get(e.a);
+        const p2 = coords.get(e.b);
+        if (!p1 || !p2) return "";
+        return `<line class="world-minimap-edge ${e.highlighted ? "is-highlighted" : ""}" x1="${p1[0] * 10}" y1="${((p1[1] / 100) * svgViewHeight).toFixed(1)}" x2="${p2[0] * 10}" y2="${((p2[1] / 100) * svgViewHeight).toFixed(1)}" />`;
+      })
+      .join("");
+
+    const charPinSrc = assetUrl(this.characterThumb || "thumb-atori-pin.png");
+
+    const nodesHtml = Array.from(placeMap.values())
+      .map((pl) => {
+        const pt = coords.get(pl.placeId) || [50, 50];
+        const mapDef = this.resolveMapForPlace(pl.placeId);
+        const isSelected = pl.placeId === activePlaceFocus;
+        const isHere = Boolean(currentPlaceId) && pl.placeId === currentPlaceId;
+        const thumbFile = this.placeThumbs[pl.placeId];
+        const shortName =
+          pl.placeId === "home-living-room"
+            ? "客厅"
+            : pl.placeId === "study-desk"
+              ? "卧室书房"
+              : pl.placeId === "balcony"
+                ? "花园阳台"
+                : pl.placeId === "kitchen"
+                  ? "厨房餐台"
+                  : pl.placeId === "lighthouse-square"
+                    ? "灯塔广场"
+                    : pl.placeId === "bookshop"
+                      ? "街角书店"
+                      : pl.name;
+
+        const thumbHtml = thumbFile
+          ? `<img class="world-minimap-thumb" src="${escHtml(assetUrl(thumbFile))}" alt="${escHtml(shortName)}" loading="lazy">`
+          : `<div class="world-minimap-thumb-fallback" aria-hidden="true">${escHtml(mapDef.icon || "🗺️")}</div>`;
+
+        const actorPinHtml = isHere
+          ? `<span class="world-minimap-actor-pin" title="Atori 当前在「${escHtml(shortName)}」"><img src="${escHtml(charPinSrc)}" alt="Atori"></span>`
+          : "";
+
+        return `
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${isSelected ? "true" : "false"}"
+            class="world-minimap-node ${isSelected ? "is-active" : ""} ${isHere ? "has-atori" : ""}"
+            style="left:${pt[0]}%;top:${pt[1]}%;"
+            data-world-map-tab="${escHtml(mapDef.id)}"
+            data-place-id="${escHtml(pl.placeId)}"
+            title="${escHtml(pl.name)}${isHere ? "（Atori 当前在这里）" : " · 点击切换视角"}"
+          >
+            ${actorPinHtml}
+            <span class="world-minimap-thumb-wrap">${thumbHtml}</span>
+            <span class="world-minimap-label">${escHtml(shortName)}</span>
+          </button>`;
+      })
+      .join("");
+
+    const compactStripHtml = this.minimapCollapsed
+      ? `<div class="world-minimap-strip">${Array.from(placeMap.values())
+          .map((pl) => {
+            const mapDef = this.resolveMapForPlace(pl.placeId);
+            const isSelected = pl.placeId === activePlaceFocus;
+            const isHere = Boolean(currentPlaceId) && pl.placeId === currentPlaceId;
+            return `<button type="button" role="tab" aria-selected="${isSelected ? "true" : "false"}" class="world-map-tab ${isSelected ? "is-active" : ""}" data-world-map-tab="${escHtml(mapDef.id)}" data-place-id="${escHtml(pl.placeId)}"><span>${escHtml(mapDef.icon || "🗺️")}</span><span>${escHtml(pl.name)}</span>${isHere ? '<span class="world-tab-here-badge">● Atori</span>' : ""}</button>`;
+          })
+          .join("")}</div>`
+      : "";
+
+    const curLocName = currentPlaceId ? this.resolveLocationDisplayName(currentPlaceId) : "未选择角色";
+    tabsEl.className = "world-minimap-host";
+    tabsEl.innerHTML = `
+      <div class="world-minimap-shell ${this.minimapCollapsed ? "is-collapsed" : ""}">
+        <div class="world-minimap-header">
+          <div class="world-minimap-title-group">
+            <span>🗺️ 世界拓扑小地图</span>
+            <span class="world-minimap-sub">· Atori 当前在「${escHtml(curLocName)}」</span>
+          </div>
+          <button type="button" class="world-minimap-toggle" id="btn-toggle-minimap">
+            ${this.minimapCollapsed ? "展开拓扑小地图" : "收起为紧凑列表"}
+          </button>
+        </div>
+        <div class="world-minimap-canvas" style="height:${canvasHeightPx}px;" aria-label="世界地点拓扑小地图">
+          <svg class="world-minimap-edges" viewBox="0 0 1000 ${svgViewHeight}" preserveAspectRatio="none" aria-hidden="true">
+            ${svgLines}
+          </svg>
+          ${nodesHtml}
+        </div>
+        ${compactStripHtml}
+      </div>`;
+
+    document.getElementById("btn-toggle-minimap")?.addEventListener("click", () => {
+      this.minimapCollapsed = !this.minimapCollapsed;
+      this.renderTabs();
+    });
 
     tabsEl.querySelectorAll<HTMLButtonElement>("[data-world-map-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const id = btn.getAttribute("data-world-map-tab") as WorldMapId | null;
-        if (id) this.selectMap(id, true);
+        const pid = btn.getAttribute("data-place-id") || undefined;
+        if (id) this.selectMap(id, true, pid);
       });
     });
   }
@@ -2298,7 +2556,10 @@ export class WorldStageController {
     else if (this.roomProps.curtainOpen === false) curtainFactor = 0.38;
 
     const lightDay = clamp01(day * curtainFactor);
-    const ambientAlpha = (0.01 + (1 - lightDay) * 0.14) * (roomLit ? 0.4 : 1);
+    const isBedroomLightsOff = this.viewedMapId === "bedroom" && !roomLit;
+    const ambientAlpha = isBedroomLightsOff
+      ? Math.max(0.56, 0.52 + (1 - lightDay) * 0.16)
+      : (0.01 + (1 - lightDay) * 0.14) * (roomLit ? 0.4 : 1);
 
     const petHere = this.isAtoriHere();
     const ctx: RenderContext = {
@@ -2548,6 +2809,18 @@ export class WorldStageController {
         });
         breatheG.appendChild(animTransform);
         charG.appendChild(breatheG);
+        if (this.behaviorId.startsWith("sleep") || this.behaviorId.startsWith("nap")) {
+          const zNode = hSvg("text", {
+            x: "34",
+            y: String(-Math.round(charHeight * 0.72)),
+            "font-size": "15",
+            "font-weight": "700",
+            fill: isBedroomLightsOff ? "#d9e6ff" : "#8b7da8",
+            className: "fh-zzz",
+          });
+          zNode.textContent = "Zzz";
+          charG.appendChild(zNode);
+        }
         sceneItems.push({ key: "character", z: charZ, layer: "scene", node: charG });
       }
     }
@@ -2619,7 +2892,9 @@ export class WorldStageController {
       const customActionTitle = this.behaviorId.startsWith("custom:")
         ? this.cache.get(this.viewedMapId)?.customActions?.find((a) => a.animId === this.behaviorId.slice("custom:".length) || a.actionId === `action:${this.behaviorId.slice("custom:".length)}`)?.title
         : "";
-      const postureText = customActionTitle || POSTURE_LABELS[this.behaviorId] || POSTURE_LABELS[this.snapshot?.presence?.posture || ""] || "轻声陪伴中";
+      const postureText = this.isAtoriSleeping()
+        ? "安稳入睡中 · Zzz（不可打扰）"
+        : customActionTitle || POSTURE_LABELS[this.behaviorId] || POSTURE_LABELS[this.snapshot?.presence?.posture || ""] || "轻声陪伴中";
       const pillText = activeThought || postureText;
 
       const pill = document.createElement("div");
@@ -2634,8 +2909,8 @@ export class WorldStageController {
       away.className = "world-away-banner";
       away.innerHTML = `
         <span class="world-away-text">Atori 当前在「${escHtml(actualName)}」</span>
-        <button type="button" class="btn btn-primary btn-sm" id="btn-world-summon-atori" ${this.movingToPlace ? "disabled" : ""}>
-          ${this.movingToPlace ? "移动中..." : "让 Atori 来这里"}
+        <button type="button" class="btn btn-primary btn-sm" id="btn-world-summon-atori" ${this.movingToPlace || this.isAtoriSleeping() ? "disabled" : ""}>
+          ${this.isAtoriSleeping() ? "Atori 安睡中（不可操作）" : this.movingToPlace ? "移动中..." : "让 Atori 来这里"}
         </button>`;
       stageEl.appendChild(away);
       away.querySelector("#btn-world-summon-atori")?.addEventListener("click", async () => {
@@ -2643,7 +2918,8 @@ export class WorldStageController {
         this.movingToPlace = true;
         this.renderStageOnly();
         try {
-          await this.callbacks.onMoveTo(mapDef.kernelPlaceId);
+          const targetPlaceId = this.viewedPlaceId && this.resolveMapForPlace(this.viewedPlaceId).id === mapDef.id ? this.viewedPlaceId : mapDef.kernelPlaceId;
+          await this.callbacks.onMoveTo(targetPlaceId);
         } finally {
           this.movingToPlace = false;
           if (this.mounted) {
@@ -2678,6 +2954,11 @@ export class WorldStageController {
         this.selectMap(nextMap, true);
         return;
       }
+    }
+
+    if (this.isAtoriSleeping()) {
+      this.callbacks.onNotify?.("Atori 正在安睡中，入睡期间不可操作角色哦 ~");
+      return;
     }
 
     const mappedObjectId =
@@ -2718,8 +2999,8 @@ export class WorldStageController {
 
   private async handleCozyEvent(eventId: string, label: string): Promise<void> {
     const reactionMap: Record<string, { behavior: string; thought: string; action?: string }> = {
-      nap_bedroom: { behavior: "sleep", thought: "钻进被窝小憩一会儿 ~", action: "action:rest" },
-      sleep_bedroom: { behavior: "sleep", thought: "盖好被子安心休息中…", action: "action:rest" },
+      nap_bedroom: { behavior: "sleep", thought: "熄灯钻进被窝安心入睡 ~", action: "action:sleep" },
+      sleep_bedroom: { behavior: "sleep", thought: "熄灯盖好被子安心入睡…", action: "action:sleep" },
       work_bedroom: { behavior: "work", thought: "在书桌前整理笔记", action: "action:journal" },
       play_bedroom: { behavior: "play", thought: "抱起软绵绵的小鲸鱼玩偶 ~" },
       read_bedroom: { behavior: "read", thought: "靠在床边翻几页短篇", action: "action:read_book" },
@@ -2792,19 +3073,22 @@ export class WorldStageController {
             ${escHtml(text)}
           </button>`);
       } else if (ctrl.kind === "kernel_interact" && ctrl.objectId) {
+        const dis = this.isAtoriSleeping() ? 'disabled title="Atori 入睡期间不可操作"' : "";
         parts.push(`
-          <button type="button" class="fh-toggle" data-stage-ctrl="${idx}">
+          <button type="button" class="fh-toggle" data-stage-ctrl="${idx}" ${dis}>
             ${escHtml(baseLabel)}
           </button>`);
       } else if (ctrl.kind === "event" && ctrl.id) {
         const isAct = this.behaviorId === ctrl.id;
+        const dis = this.isAtoriSleeping() ? 'disabled title="Atori 入睡期间不可操作"' : "";
         parts.push(`
-          <button type="button" class="fh-toggle ${isAct ? "is-on" : ""}" data-stage-ctrl="${idx}">
+          <button type="button" class="fh-toggle ${isAct ? "is-on" : ""}" data-stage-ctrl="${idx}" ${dis}>
             ${escHtml(baseLabel)}
           </button>`);
       } else if (ctrl.kind === "reset") {
+        const dis = this.isAtoriSleeping() ? 'disabled title="Atori 入睡期间不可操作"' : "";
         parts.push(`
-          <button type="button" class="fh-toggle" data-stage-ctrl="${idx}">
+          <button type="button" class="fh-toggle" data-stage-ctrl="${idx}" ${dis}>
             ${escHtml(baseLabel)}
           </button>`);
       }
@@ -2835,6 +3119,10 @@ export class WorldStageController {
           this.renderStageOnly();
           this.renderControls();
         } else if (ctrl.kind === "kernel_interact" && ctrl.objectId) {
+          if (this.isAtoriSleeping()) {
+            this.callbacks.onNotify?.("Atori 正在安睡中，入睡期间不可操作角色哦 ~");
+            return;
+          }
           if (!this.isAtoriHere()) {
             this.callbacks.onNotify?.("Atori 不在当前地点，点击「让 Atori 来这里」即可互动");
             return;
@@ -2850,13 +3138,22 @@ export class WorldStageController {
             this.intentInFlight = false;
           }
         } else if (ctrl.kind === "event" && ctrl.id) {
+          if (this.isAtoriSleeping()) {
+            this.callbacks.onNotify?.("Atori 正在安睡中，入睡期间不可操作角色哦 ~");
+            return;
+          }
           if (!this.isAtoriHere()) {
             this.callbacks.onNotify?.("Atori 不在当前地点，点击「让 Atori 来这里」即可互动");
             return;
           }
           await this.handleCozyEvent(ctrl.id, localizeText(ctrl.label, ctrl.id));
         } else if (ctrl.kind === "reset") {
+          if (this.isAtoriSleeping()) {
+            this.callbacks.onNotify?.("Atori 正在安睡中，入睡期间不可操作角色哦 ~");
+            return;
+          }
           this.lastKernelAction = "";
+          this.roomProps.bedroomLight = true;
           this.setBehavior("idle", "回到房间中央站好 ~");
           this.renderStageOnly();
           this.renderControls();
