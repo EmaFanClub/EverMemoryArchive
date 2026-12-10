@@ -300,7 +300,7 @@ describe("PenguinHarness /api/builtin-browser zero-dep adapter", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
-  });
+  }, 12_000);
 
   it("completes BilibiliLoginManager QR login on Penguin chrome/hub backend when ALL cookie CDP methods return 403 cdp_refused", async () => {
     let navPollCount = 0;
@@ -370,53 +370,60 @@ describe("PenguinHarness /api/builtin-browser zero-dep adapter", () => {
     const addr = server.address();
     const port = typeof addr === "object" && addr ? addr.port : 0;
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-bili-chrome-403-test-"));
+    let serverClosed = false;
     try {
       process.env.PENGUIN_API_URL = `http://127.0.0.1:${port}`;
       process.env.PENGUIN_API_TOKEN = "mock-token";
 
-      const mgr = new BilibiliLoginManager({
-        userDataDir: path.join(tmpDir, "profile"),
-        cookieSavePath: path.join(tmpDir, "cookies.json"),
-        storageStatePath: path.join(tmpDir, "state.json"),
-        outputQrPath: path.join(tmpDir, "qr.png"),
-        pollIntervalMs: 50,
-        timeoutMs: 5000,
-      });
-
-      const session = await mgr.createLoginSession();
-      expect(session.info.qrDataUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
-      expect(session.info.qrcodeKey).toBe("");
-      const result = await session.waitForScan(5000);
-      await session.close();
-
-      expect(result.success).toBe(true);
-      expect(result.uid).toBe("20002");
-      expect(result.uname).toBe("ChromeUser");
-
-      // Verify browser_managed persistence survives a full BilibiliWorld daemon restart
-      // without requiring raw SESSDATA cookies or hitting real Bilibili servers.
-      const savedDisk = JSON.parse(fs.readFileSync(path.join(tmpDir, "cookies.json"), "utf8"));
-      expect(savedDisk.authMode).toBe("browser_managed");
-
-      const restartedWorld = new BilibiliWorld({
-        userDataDir: path.join(tmpDir, "profile"),
-        dbPath: path.join(tmpDir, "bili-restart.sqlite"),
+      // Exercise the REAL BilibiliWorld.startQrLoginForWorkbench() -> disk persistence -> full restart path
+      // (no manual file copying, no real Bilibili network calls).
+      const profileDir = path.join(tmpDir, "bilibili-profile");
+      const world1 = new BilibiliWorld({
+        userDataDir: profileDir,
+        dbPath: path.join(tmpDir, "bili-1.sqlite"),
         passive: true,
       });
-      // `profile` dir -> sibling `bilibili-cookies.json` used by BilibiliWorld.resolveAuthStoragePaths()
-      fs.copyFileSync(
-        path.join(tmpDir, "cookies.json"),
-        path.join(tmpDir, "bilibili-cookies.json"),
-      );
+
+      const initial = await world1.startQrLoginForWorkbench();
+      expect(initial.qr.qrDataUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
+
+      // Wait for world1's background poll to observe in-page nav login and persist bilibili-cookies.json
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline) {
+        const st = world1.getAuthStatus();
+        if (st.qr.state === "success" && st.authenticated) break;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      const afterLogin = world1.getAuthStatus();
+      expect(afterLogin.authenticated).toBe(true);
+      expect(afterLogin.uid).toBe("20002");
+      expect(afterLogin.uname).toBe("ChromeUser");
+
+      const persistedPath = path.join(tmpDir, "bilibili-cookies.json");
+      expect(fs.existsSync(persistedPath)).toBe(true);
+      const savedDisk = JSON.parse(fs.readFileSync(persistedPath, "utf8"));
+      expect(savedDisk.authMode).toBe("browser_managed");
+
+      // Simulate full daemon restart: brand-new BilibiliWorld reading only from disk (stop mock server first!)
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      serverClosed = true;
+
+      const restartedWorld = new BilibiliWorld({
+        userDataDir: profileDir,
+        dbPath: path.join(tmpDir, "bili-2.sqlite"),
+        passive: true,
+      });
       const statusAfterRestart = restartedWorld.getAuthStatus();
       expect(statusAfterRestart.authenticated).toBe(true);
       expect(statusAfterRestart.uid).toBe("20002");
       expect(statusAfterRestart.uname).toBe("ChromeUser");
     } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      if (!serverClosed) {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
-  });
+  }, 12_000);
 
   it("reuses a single tab (no blank tab leak) and detects in-page nav auth during browseBilibiliFeedViaBrowser under chrome 403", async () => {
     let tabsOpened = 0;
@@ -513,5 +520,5 @@ describe("PenguinHarness /api/builtin-browser zero-dep adapter", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
-  });
+  }, 12_000);
 });
