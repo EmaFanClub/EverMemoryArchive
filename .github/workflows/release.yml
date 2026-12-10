@@ -45,11 +45,15 @@ jobs:
             fi
           done
 
-      - name: Build, typecheck, and test
+      - name: Build, typecheck, test, and governance checks
+        env:
+          TZ: UTC
         run: |
           pnpm build
           pnpm typecheck
           pnpm test
+          pnpm check:packages
+          pnpm check:governance
 
       - name: Pack every package
         run: pnpm -r exec pnpm pack --pack-destination "$RUNNER_TEMP"

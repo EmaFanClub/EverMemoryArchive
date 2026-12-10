@@ -38,3 +38,6 @@ Thumbs.db
 *bilibili-storage-state*.json
 *bilibili*qr*.png
 *bilibili*qrcode*.png
+
+# Local developer privacy denylist (never commit personal identifiers)
+.ema-privacy-denylist.local

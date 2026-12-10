@@ -23,6 +23,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { verifyUseEmaTarball, verifyZeroNpmPlugins } from "./check-packages.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -81,7 +82,10 @@ const PLUGIN_CATALOG_META = {
 
 function childEnv(extra = {}) {
   const env = { ...process.env, ...extra };
-  if ((env.HTTP_PROXY || env.HTTPS_PROXY || env.http_proxy || env.https_proxy) && !env.NODE_USE_ENV_PROXY) {
+  if (
+    (env.HTTP_PROXY || env.HTTPS_PROXY || env.http_proxy || env.https_proxy) &&
+    !env.NODE_USE_ENV_PROXY
+  ) {
     env.NODE_USE_ENV_PROXY = "1";
   }
   return env;
@@ -164,7 +168,9 @@ function resolveGithubOwner(explicitOwner) {
   const combined = `${status.stdout || ""}\n${status.stderr || ""}`;
   const m = combined.match(/account\s+([A-Za-z0-9-]+)\s/);
   if (m && m[1]) return m[1];
-  throw new Error("Unable to determine GitHub login. Pass --owner <github-handle> or run `gh auth login`.");
+  throw new Error(
+    "Unable to determine GitHub login. Pass --owner <github-handle> or run `gh auth login`.",
+  );
 }
 
 function listWorkspacePackageManifests() {
@@ -206,7 +212,9 @@ function expectedPluginAssets(version) {
 }
 
 async function waitForGithubRelease(tagName, expectedAssets, expectedSha = "") {
-  console.log(`\n==> Waiting for GitHub Release ${tagName} (${expectedAssets.length} plugin tarballs)...`);
+  console.log(
+    `\n==> Waiting for GitHub Release ${tagName} (${expectedAssets.length} plugin tarballs)...`,
+  );
   const deadline = Date.now() + 15 * 60_000;
   let lastNotice = "";
 
@@ -312,7 +320,10 @@ function enrichManifestToml(manifestPath, pkgName, owner) {
     }
   }
 
-  text = text.replace(/^categories\s*=\s*\[[^\]]*\]/m, `categories = ${tomlStringArray(meta.categories)}`);
+  text = text.replace(
+    /^categories\s*=\s*\[[^\]]*\]/m,
+    `categories = ${tomlStringArray(meta.categories)}`,
+  );
   text = text.replace(/^owners\s*=\s*\[[^\]]*\]/m, `owners = ${tomlStringArray([owner])}`);
   fs.writeFileSync(manifestPath, text, "utf8");
 }
@@ -420,7 +431,14 @@ function submitPluginsIndexPr({ version, owner, pluginsRepoDir, expectedAssets, 
 }
 
 async function main() {
-  const { version, dryRun, indexOnly, skipIndex, pluginsRepo, owner: explicitOwner } = parseArgs(process.argv);
+  const {
+    version,
+    dryRun,
+    indexOnly,
+    skipIndex,
+    pluginsRepo,
+    owner: explicitOwner,
+  } = parseArgs(process.argv);
   const tagName = `v${version}`;
   const owner = skipIndex ? "" : resolveGithubOwner(explicitOwner);
   const expectedAssets = expectedPluginAssets(version);
@@ -435,7 +453,9 @@ async function main() {
 
     const existingTag = capture("git", ["tag", "-l", tagName]);
     if (existingTag === tagName) {
-      throw new Error(`Git tag ${tagName} already exists locally. Use --index-only to register its plugins PR.`);
+      throw new Error(
+        `Git tag ${tagName} already exists locally. Use --index-only to register its plugins PR.`,
+      );
     }
 
     // 1. Bump all workspace package versions
@@ -447,55 +467,27 @@ async function main() {
       console.log(`  Bumped ${path.relative(REPO_ROOT, manifestPath)} -> ${version}`);
     }
 
-    // 2. Full build, typecheck, test (under TZ=UTC to match GitHub Actions), and pack sanity check
-    console.log("\n==> Running build, typecheck, and test (TZ=UTC)...");
+    // 2. Full build, typecheck, test (under TZ=UTC to match GitHub Actions), and governance checks
+    console.log("\n==> Running build, typecheck, test (TZ=UTC), and governance checks...");
     run("pnpm", ["build"]);
     run("pnpm", ["typecheck"]);
     run("pnpm", ["test"], { env: { TZ: "UTC" } });
+    run("pnpm", ["check:governance"]);
 
     // 2b. Verify zero-npm direct-install eligibility for every @penguinharness/* plugin
-    for (const manifestPath of manifests) {
-      const pkg = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-      if (typeof pkg.name !== "string" || !pkg.name.startsWith("@penguinharness/")) continue;
-      const deps = Object.keys(pkg.dependencies || {});
-      const optDeps = Object.keys(pkg.optionalDependencies || {});
-      const optionalPeers = new Set(
-        Object.entries(pkg.peerDependenciesMeta || {})
-          .filter(([, meta]) => meta?.optional === true)
-          .map(([k]) => k),
-      );
-      const requiredPeers = Object.keys(pkg.peerDependencies || {}).filter((k) => !optionalPeers.has(k));
-      const installScripts = ["preinstall", "install", "postinstall"].filter(
-        (s) => typeof pkg.scripts?.[s] === "string" && pkg.scripts[s].trim() !== "",
-      );
-      if (deps.length || optDeps.length || requiredPeers.length || installScripts.length) {
-        throw new Error(
-          `${pkg.name} violates PenguinHarness zero-npm direct-install rule: ` +
-            JSON.stringify({ deps, optDeps, requiredPeers, installScripts }),
-        );
-      }
-    }
+    verifyZeroNpmPlugins(REPO_ROOT);
     console.log("  Verified all @penguinharness/* plugins satisfy zero-npm direct-install rules.");
 
     // 2c. Verify packages/use-ema tarball ships both Studio UI bundle and silk.wasm
-    const packRes = spawnSync("pnpm", ["pack", "--dry-run"], {
-      cwd: path.join(REPO_ROOT, "packages/use-ema"),
-      encoding: "utf8",
-      env: childEnv(),
-    });
-    const combinedPack = `${packRes.stdout || ""}\n${packRes.stderr || ""}`;
-    if (packRes.status !== 0) {
-      throw new Error(`pnpm pack --dry-run failed for packages/use-ema:\n${combinedPack}`);
-    }
-    for (const requiredAsset of ["workbenches/ema/ui/dist/app.js", "dist/silk.wasm"]) {
-      if (!combinedPack.includes(requiredAsset)) {
-        throw new Error(`packages/use-ema tarball is missing ${requiredAsset}!`);
-      }
-    }
-    console.log("  Verified packages/use-ema tarball includes workbenches/ema/ui/dist/app.js and dist/silk.wasm.");
+    verifyUseEmaTarball(REPO_ROOT, childEnv());
+    console.log(
+      "  Verified packages/use-ema tarball includes workbenches/ema/ui/dist/app.js and dist/silk.wasm.",
+    );
 
     if (dryRun) {
-      console.log(`\n[dry-run] Skipping git commit, tag ${tagName}, push, GitHub Release wait, and PR.`);
+      console.log(
+        `\n[dry-run] Skipping git commit, tag ${tagName}, push, GitHub Release wait, and PR.`,
+      );
       return;
     }
 
