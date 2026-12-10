@@ -12,35 +12,29 @@
  */
 
 import crypto from "node:crypto";
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { promisify } from "node:util";
 import type { Disposable, EmaAttachment, EmaInput } from "./interfaces.js";
 import { fetchHttpsPublicPinnedBytes } from "./activities/net-guard.js";
+import {
+  defaultCompressImagePreview,
+  type ImagePreviewCompressor,
+} from "./media-preview.js";
+import { isPathWithinAllowedRoots, readRegularFileBounded } from "./safe-file-read.js";
 import { inspectOrDecodeInboundAudio, type EmaSttTranscriber } from "./senses/index.js";
 
-const execFileAsync = promisify(execFile);
-
-export interface CompressedImagePreview {
-  data: Buffer;
-  mimeType: string;
-  origWidth?: number;
-  origHeight?: number;
-}
-
-export type ImagePreviewCompressor = (
-  origPath: string,
-  origMimeType: string,
-  outPath: string,
-  maxDimension: number,
-  quality: number,
-) => Promise<CompressedImagePreview | null>;
+export {
+  defaultCompressImagePreview,
+  type CompressedImagePreview,
+  type ImagePreviewCompressor,
+} from "./media-preview.js";
 
 export interface EmaMediaScratchpadOptions {
   /** Root directory for the media scratchpad (stores index.sqlite, orig/, preview/). */
   dir: string;
+  /** Trusted directories from which `att.localPath` may be read (default: `[dir]`). */
+  allowedLocalRoots?: readonly string[];
   /** Maximum total bytes across all stored originals + previews (default: 500 MiB). */
   maxTotalBytes?: number;
   /** Maximum retention age since last access in ms (default: 7 days). */
@@ -144,30 +138,6 @@ const EXT_TO_MIME: Record<string, string> = {
   ".slk": "audio/silk",
 };
 
-const PYTHON_PIL_COMPRESS_SCRIPT = `
-import json, sys
-from PIL import Image, ImageOps
-src, dst, max_dim, quality = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
-with Image.open(src) as im:
-    try:
-        im.seek(0)
-    except Exception:
-        pass
-    im = ImageOps.exif_transpose(im)
-    ow, oh = im.size
-    if im.mode not in ("RGB", "RGBA"):
-        im = im.convert("RGBA" if "A" in im.getbands() else "RGB")
-    im.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
-    try:
-        im.save(dst, format="WEBP", quality=quality, method=4)
-        mime = "image/webp"
-    except Exception:
-        rgb = im.convert("RGB")
-        rgb.save(dst, format="JPEG", quality=quality, optimize=True)
-        mime = "image/jpeg"
-print(json.dumps({"width": ow, "height": oh, "mime": mime}))
-`.trim();
-
 function inferExt(mimeType?: string, fileName?: string, url?: string): string {
   const normalizedMime = mimeType?.split(";")[0].trim().toLowerCase();
   if (normalizedMime && MIME_TO_EXT[normalizedMime]) {
@@ -209,93 +179,9 @@ function parseDataUrl(url: string): { buffer: Buffer; mimeType: string } | null 
   };
 }
 
-/**
- * Default preview compressor: tries Python Pillow first (fast, EXIF-aware, GIF first-frame),
- * then falls back to ImageMagick `convert`, and finally falls back to raw original only when
- * the original is already tiny (<= 128 KiB).
- */
-export async function defaultCompressImagePreview(
-  origPath: string,
-  origMimeType: string,
-  outPath: string,
-  maxDimension: number,
-  quality: number,
-): Promise<CompressedImagePreview | null> {
-  fs.mkdirSync(path.dirname(outPath), { recursive: true });
-
-  // 1. Try Python Pillow
-  try {
-    const { stdout } = await execFileAsync(
-      "python3",
-      ["-c", PYTHON_PIL_COMPRESS_SCRIPT, origPath, outPath, String(maxDimension), String(quality)],
-      { timeout: 10_000, maxBuffer: 256 * 1024 },
-    );
-    const meta = JSON.parse(stdout.trim()) as {
-      width?: number;
-      height?: number;
-      mime?: string;
-    };
-    if (fs.existsSync(outPath)) {
-      const data = fs.readFileSync(outPath);
-      if (data.length > 0) {
-        return {
-          data,
-          mimeType: meta.mime || "image/webp",
-          origWidth: typeof meta.width === "number" ? meta.width : undefined,
-          origHeight: typeof meta.height === "number" ? meta.height : undefined,
-        };
-      }
-    }
-  } catch {
-    // Fall through to ImageMagick
-  }
-
-  // 2. Try ImageMagick `convert`
-  try {
-    await execFileAsync(
-      "convert",
-      [
-        `${origPath}[0]`,
-        "-auto-orient",
-        "-thumbnail",
-        `${maxDimension}x${maxDimension}>`,
-        "-quality",
-        String(quality),
-        `webp:${outPath}`,
-      ],
-      { timeout: 10_000, maxBuffer: 256 * 1024 },
-    );
-    if (fs.existsSync(outPath)) {
-      const data = fs.readFileSync(outPath);
-      if (data.length > 0) {
-        return { data, mimeType: "image/webp" };
-      }
-    }
-  } catch {
-    // Fall through to small-original fallback
-  }
-
-  // 3. Safe small-original fallback (never inline huge uncompressed images)
-  try {
-    const raw = fs.readFileSync(origPath);
-    const cleanMime = origMimeType.split(";")[0].trim().toLowerCase();
-    if (
-      raw.length > 0 &&
-      raw.length <= 128 * 1024 &&
-      ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(cleanMime)
-    ) {
-      fs.writeFileSync(outPath, raw);
-      return { data: raw, mimeType: cleanMime };
-    }
-  } catch {
-    // Ignore
-  }
-
-  return null;
-}
-
 export class EmaMediaScratchpad implements Disposable {
   readonly dir: string;
+  private readonly allowedLocalRoots: string[];
   private readonly maxTotalBytes: number;
   private readonly maxAgeMs: number;
   private readonly maxDownloadBytes: number;
@@ -330,6 +216,10 @@ export class EmaMediaScratchpad implements Disposable {
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     fs.mkdirSync(path.join(this.dir, "orig"), { recursive: true, mode: 0o700 });
     fs.mkdirSync(path.join(this.dir, "preview"), { recursive: true, mode: 0o700 });
+    this.allowedLocalRoots = [
+      this.dir,
+      ...(options.allowedLocalRoots ?? []).map((r) => path.resolve(r)),
+    ];
 
     this.db = new DatabaseSync(path.join(this.dir, "index.sqlite"));
     this.initSchema();
@@ -657,9 +547,19 @@ export class EmaMediaScratchpad implements Disposable {
     options: { generatePreview?: boolean } = {},
   ): Promise<MaterializedMediaEntry | null> {
     const nowMs = this.now();
-    // 1. Reuse already-materialized local file if valid
-    if (att.localPath && fs.existsSync(att.localPath)) {
-      const buf = fs.readFileSync(att.localPath);
+    // 1. Reuse already-materialized local file ONLY if strictly inside allowedLocalRoots
+    if (att.localPath) {
+      const safeLocalPath = isPathWithinAllowedRoots(att.localPath, this.allowedLocalRoots);
+      if (!safeLocalPath) {
+        throw new Error(
+          `Refusing to read local attachment outside allowed media scratchpad roots: ${att.localPath}`,
+        );
+      }
+      const buf = readRegularFileBounded(
+        path.resolve(att.localPath),
+        this.maxDownloadBytes,
+        "local attachment",
+      );
       return await this.ingestBuffer(buf, {
         mimeType: att.mimeType,
         fileName: att.fileName,

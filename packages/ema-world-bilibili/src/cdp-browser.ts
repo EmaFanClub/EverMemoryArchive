@@ -294,18 +294,24 @@ export function createPenguinBuiltinBrowserLauncher(
       return ctx;
     },
     async launch(options: CdpLaunchOptions = {}) {
-      let activeCtx: PenguinBrowserContext | null = null;
+      const openContexts = new Set<PenguinBrowserContext>();
       return {
         async newContext(ctxOpts: CdpLaunchOptions = {}) {
-          activeCtx = new PenguinBrowserContext(conn, { ...options, ...ctxOpts }, fetchImpl);
-          await activeCtx.newPage();
-          return activeCtx;
+          const ctx = new PenguinBrowserContext(conn, { ...options, ...ctxOpts }, fetchImpl);
+          await ctx.newPage();
+          openContexts.add(ctx);
+          const origClose = ctx.close.bind(ctx);
+          ctx.close = async () => {
+            openContexts.delete(ctx);
+            await origClose();
+          };
+          return ctx;
         },
         async close() {
-          if (activeCtx) {
-            await activeCtx.close();
-            activeCtx = null;
+          for (const ctx of [...openContexts]) {
+            await ctx.close().catch(() => {});
           }
+          openContexts.clear();
         },
       };
     },

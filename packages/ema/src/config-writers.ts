@@ -12,6 +12,9 @@ import {
 } from "./budget/index.js";
 import { parseBudgetConfig } from "./config-parsers.js";
 import type { EmaWorldQQBotConfig } from "./config-types.js";
+import { readRegularFileBounded } from "./safe-file-read.js";
+
+const MAX_APP_SECRET_FILE_BYTES = 4096;
 
 export function resolveQQBotAppSecret(
   cfg: Pick<EmaWorldQQBotConfig, "appSecret" | "appSecretFile">,
@@ -21,7 +24,9 @@ export function resolveQQBotAppSecret(
     if (!fs.existsSync(resolved)) {
       throw new Error(`[EMA Config Panic] qqbot.app_secret_file not found: ${resolved}`);
     }
-    return fs.readFileSync(resolved, "utf8").trim();
+    return readRegularFileBounded(resolved, MAX_APP_SECRET_FILE_BYTES, "qqbot.app_secret_file")
+      .toString("utf8")
+      .trim();
   }
   return (cfg.appSecret || "").trim();
 }

@@ -17,28 +17,109 @@ import { compileAndSyncPersonaDetails } from "./persona-sync.js";
 
 export { patchCompanionSystemConfigYaml, syncCompanionWorldSkill } from "./persona-sync.js";
 
-export function readAvatarDataUrl(filePath: string): string | null {
-  if (!fs.existsSync(filePath)) return null;
+const MAX_AVATAR_BYTES = 512 * 1024;
+const ALLOWED_AVATAR_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
+
+export function sanitizeSingleLineText(value: string, fallback = ""): string {
+  const cleaned = String(value ?? "")
+    .replace(/[\r\n\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned || fallback;
+}
+
+export function personaExists(personaId: string, personasDir = getPersonasDir()): boolean {
+  const trimmed = (personaId || "").trim();
+  if (!trimmed || !SAFE_SEGMENT_RE.test(trimmed)) return false;
+  const dir = path.join(personasDir, trimmed);
+  try {
+    if (!fs.statSync(dir).isDirectory()) return false;
+  } catch {
+    return false;
+  }
+  return (
+    fs.existsSync(path.join(dir, "persona.toml")) ||
+    fs.existsSync(path.join(dir, "package.json"))
+  );
+}
+
+export function readAvatarDataUrl(filePath: string, allowedRootDir?: string): string | null {
+  if (typeof filePath !== "string" || !filePath.trim()) return null;
   const ext = path.extname(filePath).toLowerCase();
-  const mime =
-    ext === ".webp"
-      ? "image/webp"
-      : ext === ".jpg" || ext === ".jpeg"
-        ? "image/jpeg"
-        : "image/png";
-  const buf = fs.readFileSync(filePath);
-  return `data:${mime};base64,${buf.toString("base64")}`;
+  if (!ALLOWED_AVATAR_EXTS.has(ext)) return null;
+
+  const resolvedPath = path.resolve(filePath);
+  if (allowedRootDir) {
+    try {
+      const realRoot = fs.realpathSync(path.resolve(allowedRootDir));
+      const realFile = fs.realpathSync(resolvedPath);
+      const rel = path.relative(realRoot, realFile);
+      if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
+    } catch {
+      return null;
+    }
+  }
+
+  let fd: number;
+  try {
+    const flags =
+      fs.constants.O_RDONLY |
+      (fs.constants.O_NOFOLLOW ?? 0) |
+      (fs.constants.O_NONBLOCK ?? 0);
+    fd = fs.openSync(resolvedPath, flags);
+  } catch {
+    return null;
+  }
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_AVATAR_BYTES) return null;
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const tmp = Buffer.allocUnsafe(Math.min(64 * 1024, MAX_AVATAR_BYTES + 1));
+    for (;;) {
+      const n = fs.readSync(fd, tmp, 0, tmp.length, null);
+      if (n <= 0) break;
+      total += n;
+      if (total > MAX_AVATAR_BYTES) return null;
+      chunks.push(Buffer.from(tmp.subarray(0, n)));
+    }
+    const mime =
+      ext === ".webp"
+        ? "image/webp"
+        : ext === ".jpg" || ext === ".jpeg"
+          ? "image/jpeg"
+          : "image/png";
+    return `data:${mime};base64,${Buffer.concat(chunks, total).toString("base64")}`;
+  } catch {
+    return null;
+  } finally {
+    try {
+      fs.closeSync(fd);
+    } catch {
+      // Ignore close error
+    }
+  }
 }
 
 export function resolvePersonaAvatarDataUrl(personaPath: string, pkg?: any): string | null {
-  const candidates = [
-    pkg?.avatar ? path.join(personaPath, pkg.avatar) : "",
+  const candidates: string[] = [];
+  if (typeof pkg?.avatar === "string") {
+    const rawAvatar = pkg.avatar.trim();
+    if (
+      rawAvatar &&
+      !/[/\\]|\.\.|\0/.test(rawAvatar) &&
+      ALLOWED_AVATAR_EXTS.has(path.extname(rawAvatar).toLowerCase())
+    ) {
+      candidates.push(path.join(personaPath, rawAvatar));
+    }
+  }
+  candidates.push(
     path.join(personaPath, "avatar.png"),
     path.join(personaPath, "avatar.webp"),
     path.join(personaPath, "avatar.jpg"),
-  ].filter(Boolean);
+  );
   for (const c of candidates) {
-    const dataUrl = readAvatarDataUrl(c);
+    const dataUrl = readAvatarDataUrl(c, personaPath);
     if (dataUrl) return dataUrl;
   }
   return null;
@@ -533,7 +614,7 @@ export function createPersona(
     throw new Error(`角色 ID '${normalizedId}' 已存在，请换一个标识`);
   }
 
-  const displayName = (body.name || normalizedId).trim();
+  const displayName = sanitizeSingleLineText(body.name || "", normalizedId);
   const ownerName = (body.owner || "主人").trim();
   const summary = (body.summary || "安静陪伴、共同成长的终身 AI 伴侣。").trim();
   const tone = (body.tone || "自然温和、真诚克制，像熟悉的老朋友一样交流。").trim();
@@ -686,8 +767,9 @@ export function updatePersonaProfile(
   if (!pToml.invariants) pToml.invariants = {};
 
   if (body.displayName !== undefined) {
-    pToml.persona.display_name = body.displayName.trim();
-    pkg.fullName = body.displayName.trim();
+    const cleanDisplayName = sanitizeSingleLineText(body.displayName, details.id);
+    pToml.persona.display_name = cleanDisplayName;
+    pkg.fullName = cleanDisplayName;
   }
   if (body.summary !== undefined) {
     pToml.persona.summary = body.summary.trim();

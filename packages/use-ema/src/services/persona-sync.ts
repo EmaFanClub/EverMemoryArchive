@@ -81,11 +81,20 @@ export function syncCompanionWorldSkill(agentStateDir: string): string | null {
   return targetPath;
 }
 
+function sanitizeDisplayName(displayName: string): string {
+  const cleaned = String(displayName ?? "")
+    .replace(/[\r\n\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned || "EMA 伴侣";
+}
+
 function buildCompanionBaseSystemPrompt(displayName: string): string {
+  const safeDisplayName = sanitizeDisplayName(displayName);
   return [
     `# Role`,
     ``,
-    `你是 **${displayName}**，一位活在 EverMemoryArchive (EMA) 与 PenguinHarness 中的长期 AI 伴侣。`,
+    `你是 **${safeDisplayName}**，一位活在 EverMemoryArchive (EMA) 与 PenguinHarness 中的长期 AI 伴侣。`,
     `你不是冷冰冰的编程助手或客服机器人，而是拥有真实情绪节奏、记忆连续性与工具行动能力的陪伴者。`,
     ``,
     `# Core Operating Principles`,
@@ -136,7 +145,7 @@ function buildCompanionBaseSystemPrompt(displayName: string): string {
 export function patchCompanionSystemConfigYaml(yamlPath: string, displayName: string): boolean {
   if (!fs.existsSync(yamlPath)) return false;
   const raw = fs.readFileSync(yamlPath, "utf8");
-  const lines = raw.split(/\r?\n/);
+  const lines = raw.split(/\r\n|\r|\n/);
   const startIdx = lines.findIndex((line) => /^system_prompt\s*:/.test(line));
   if (startIdx < 0) return false;
   let endIdx = startIdx + 1;
@@ -150,7 +159,7 @@ export function patchCompanionSystemConfigYaml(yamlPath: string, displayName: st
   const replacementPrompt = buildCompanionBaseSystemPrompt(displayName);
   const indentedBlock = [
     "system_prompt: |",
-    ...replacementPrompt.split("\n").map((l) => (l.length > 0 ? `  ${l}` : "")),
+    ...replacementPrompt.split(/\r\n|\r|\n/).map((l) => (l.length > 0 ? `  ${l}` : "")),
   ];
   const nextLines = [...lines.slice(0, startIdx), ...indentedBlock, ...lines.slice(endIdx)];
 

@@ -204,7 +204,7 @@ export class QQBotWorld extends EmaWorld {
       getStatus: () => this.getStatus(),
       getObserverStatus: () => this.getObserverStatus(),
       verifyObserverToken: (h, q, b) => this.observerBridge.verifyToken(h, q, b),
-      ingestObserverPush: (body) => this.ingestObserverPush(body),
+      ingestObserverPush: (body, opts) => this.ingestObserverPush(body, opts),
       refreshObserverFacesFromWs: (opts) => this.refreshObserverFacesFromWs(opts),
       replyToChannel: (ch, text, opts) => this.replyToChannel(ch, text, opts),
       recallMessage: (ch, msgId) => this.recallMessage(ch, msgId),
@@ -265,8 +265,11 @@ export class QQBotWorld extends EmaWorld {
     return this.observerBridge.getStatus();
   }
 
-  ingestObserverPush(body: unknown): StoredObserverFace[] {
-    return this.observerBridge.ingestObserverPush(body);
+  ingestObserverPush(
+    body: unknown,
+    options?: { authenticatedSource?: boolean },
+  ): StoredObserverFace[] {
+    return this.observerBridge.ingestObserverPush(body, options);
   }
 
   getStatus(): Record<string, unknown> {
@@ -428,6 +431,9 @@ export class QQBotWorld extends EmaWorld {
     const nextConfig: QQBotWorldConfig = {
       ...this.config,
       ...next,
+      ...(typeof next.appSecret === "string" && next.appSecret.trim() && next.appSecretFile === undefined
+        ? { appSecretFile: undefined }
+        : {}),
       appId: typeof next.appId === "string" ? next.appId.trim() : this.config.appId,
       transport: next.transport ?? this.config.transport,
       sandbox: next.sandbox !== undefined ? Boolean(next.sandbox) : this.config.sandbox,

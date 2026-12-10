@@ -225,7 +225,10 @@ describe("Track 4: Bidirectional SILK Voice, STT Sense, GroupContext XML & D0 fa
     fs.writeFileSync(silkPath, silk.data);
 
     // 1. Offline SILK decode without STT
-    const scratchNoStt = new EmaMediaScratchpad({ dir: path.join(dir, "pad-no-stt") });
+    const scratchNoStt = new EmaMediaScratchpad({
+      dir: path.join(dir, "pad-no-stt"),
+      allowedLocalRoots: [dir],
+    });
     const input: EmaInput = {
       id: "msg-voice-1",
       world: "qqbot",
@@ -256,6 +259,7 @@ describe("Track 4: Bidirectional SILK Voice, STT Sense, GroupContext XML & D0 fa
     );
     const scratchWithStt = new EmaMediaScratchpad({
       dir: path.join(dir, "pad-with-stt"),
+      allowedLocalRoots: [dir],
       getAudioTranscriber: () => mockStt,
     });
     const prepWithStt = await scratchWithStt.prepareBatch([input]);
@@ -277,6 +281,7 @@ describe("Track 4: Bidirectional SILK Voice, STT Sense, GroupContext XML & D0 fa
     );
     const scratchFail = new EmaMediaScratchpad({
       dir: path.join(dir, "pad-fail-stt"),
+      allowedLocalRoots: [dir],
       audioTranscriber: failingStt,
       maxAudioAttachmentsPerBatch: 1,
     });
@@ -294,6 +299,7 @@ describe("Track 4: Bidirectional SILK Voice, STT Sense, GroupContext XML & D0 fa
 
     const scratchRevoked = new EmaMediaScratchpad({
       dir: path.join(dir, "pad-revoked-stt"),
+      allowedLocalRoots: [dir],
       audioTranscriber: mockStt,
       getAudioTranscriber: () => null, // Authoritative revocation
     });

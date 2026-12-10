@@ -24,7 +24,13 @@ import {
   type WorkbenchRequest,
   type WorkbenchResponse,
 } from "../shared.js";
-import { getPersona, listPersonas, resolveTargetPersonaId } from "../services/persona-store.js";
+import {
+  getPersona,
+  listPersonas,
+  personaExists,
+  resolveTargetPersonaId,
+  sanitizeSingleLineText,
+} from "../services/persona-store.js";
 import { getPersonaChatState } from "../services/chat-session.js";
 import { readCompanionActivityStatusSnapshot } from "../services/companion-lifecycle.js";
 import { handleBackupSnapshotRoute } from "./backup-snapshot.js";
@@ -477,11 +483,42 @@ export async function handleArchiveAndBackupRoute(
     }
     try {
       const safeId = assertSafeId(personaId, "persona id");
+      if (!personaExists(safeId, personasDir)) {
+        return { status: 404, body: { error: `Persona '${safeId}' not found.` } };
+      }
       const agentStateDir = getAgentStateDir(safeId, globalCfg);
       const memDir = path.join(agentStateDir, "memory", "user");
       fs.mkdirSync(memDir, { recursive: true });
 
       if (body.action === "workspace") {
+        const rawWorkspace = (body.workspacePath || "").trim();
+        const candidateWorkspace = rawWorkspace
+          ? path.resolve(rawWorkspace)
+          : path.join(os.homedir(), "work", "ema-gallery", safeId);
+        const parsedRoot = path.parse(candidateWorkspace).root;
+        const resolvedHome = path.resolve(os.homedir());
+        const forbiddenRoots = [
+          path.resolve(globalCfg.appDataDir),
+          path.resolve(personasDir),
+          path.join(resolvedHome, ".penguin"),
+          path.join(resolvedHome, ".ssh"),
+          "/etc",
+        ];
+        const isInside = (child: string, parent: string) => {
+          const rel = path.relative(parent, child);
+          return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+        };
+        if (
+          candidateWorkspace === parsedRoot ||
+          candidateWorkspace === resolvedHome ||
+          forbiddenRoots.some((f) => isInside(candidateWorkspace, f))
+        ) {
+          return {
+            status: 400,
+            body: { error: "Workspace path cannot point to system root, home root, or Penguin/EMA internal directories." },
+          };
+        }
+
         const agentCfgPath = path.join(agentStateDir, "config.toml");
         let cfg: any = {};
         if (fs.existsSync(agentCfgPath)) {
@@ -492,9 +529,7 @@ export async function handleArchiveAndBackupRoute(
           }
         }
         cfg.workspace = {
-          path:
-            (body.workspacePath || "").trim() ||
-            path.join(os.homedir(), "work", "ema-gallery", safeId),
+          path: candidateWorkspace,
           mode: body.workspaceMode === "repo" ? "repo" : "gallery",
         };
         fs.writeFileSync(agentCfgPath, stringifyToml(cfg), "utf-8");
@@ -520,7 +555,7 @@ export async function handleArchiveAndBackupRoute(
         const today = new Date().toISOString().slice(0, 10);
         const summaryText =
           userTurns.length > 0
-            ? `近期与用户进行了 ${chat.messages.length} 轮对话。用户最近提到：「${userTurns[userTurns.length - 1].text.slice(0, 60)}」。`
+            ? `近期与用户进行了 ${chat.messages.length} 轮对话。用户最近提到：「${sanitizeSingleLineText(userTurns[userTurns.length - 1].text.slice(0, 60))}」。`
             : `完成了日常状态自省与记忆归档。`;
         const md = [
           `---`,
@@ -539,7 +574,7 @@ export async function handleArchiveAndBackupRoute(
       }
 
       // Default: add memory
-      const title = (body.title || "").trim();
+      const title = sanitizeSingleLineText(body.title || "");
       const content = (body.content || "").trim();
       if (!title || !content) {
         return { status: 400, body: { error: "请填写记忆标题与内容" } };
@@ -549,7 +584,7 @@ export async function handleArchiveAndBackupRoute(
       const md = [
         `---`,
         `name: ${title}`,
-        `description: ${content.slice(0, 100).replace(/\n/g, " ")}`,
+        `description: ${sanitizeSingleLineText(content.slice(0, 100))}`,
         `updated_at: ${today}`,
         `---`,
         ``,

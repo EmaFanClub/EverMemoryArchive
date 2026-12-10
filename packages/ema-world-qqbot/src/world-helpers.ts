@@ -199,7 +199,8 @@ export function verifyObserverTokenValue(
   rawBody?: string,
 ): boolean {
   const expected = expectedToken?.trim();
-  if (!expected) return true;
+  // Fail closed: observer HTTP push requires an explicit non-empty observerToken.
+  if (!expected) return false;
 
   const sigHeader = headers?.get("x-signature")?.trim() || "";
   if (sigHeader.toLowerCase().startsWith("sha1=") && typeof rawBody === "string") {

@@ -55,9 +55,18 @@ export class QQBotObserverBridge {
     this.wsObserver = new OneBotWsObserver({
       wsUrl: cfg.observerWsUrl,
       accessToken: cfg.observerToken,
+      getAccessToken: () => deps.getConfig().observerToken,
       knownGroups: cfg.observerGroups,
       onEvent: (ev) => {
-        this.ingestObserverPush(ev);
+        const wsStatus = this.wsObserver.getStatus();
+        const curCfg = deps.getConfig();
+        const authenticatedSource =
+          wsStatus.mode === "reverse-ws"
+            ? Boolean(curCfg.observerToken?.trim())
+            : wsStatus.mode === "forward-ws"
+              ? Boolean(curCfg.observerWsUrl?.trim())
+              : false;
+        this.ingestObserverPush(ev, { authenticatedSource });
       },
       onError: (err) => deps.onError?.(err),
       webSocketFactory: deps.observerWebSocketFactory,
@@ -283,12 +292,14 @@ export class QQBotObserverBridge {
     };
   }
 
-  ingestObserverPush(body: unknown): StoredObserverFace[] {
+  ingestObserverPush(
+    body: unknown,
+    options?: { authenticatedSource?: boolean },
+  ): StoredObserverFace[] {
     const nowMs = this.deps.now();
     this.observerPushCount += 1;
-    const authenticatedSource = Boolean(
-      this.deps.getConfig().observerToken?.trim() || this.wsObserver.isConnected,
-    );
+    const authenticatedSource =
+      options?.authenticatedSource ?? Boolean(this.deps.getConfig().observerToken?.trim());
     this.maybeRecordGroupContext(body, nowMs, authenticatedSource);
     const extracted = extractObserverFacesFromPushPayload(body, nowMs);
     const saved: StoredObserverFace[] = [];

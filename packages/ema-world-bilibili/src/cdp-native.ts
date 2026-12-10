@@ -531,10 +531,10 @@ export class CdpBrowserContext {
     await this.conn.send("Browser.close").catch(() => {});
     this.conn.close();
     try {
-      if (this.proc.exitCode === null && !this.proc.killed) {
+      if (this.proc.exitCode === null && this.proc.signalCode === null) {
         this.proc.kill("SIGTERM");
         await new Promise((r) => setTimeout(r, 250));
-        if (this.proc.exitCode === null && !this.proc.killed) {
+        if (this.proc.exitCode === null && this.proc.signalCode === null) {
           this.proc.kill("SIGKILL");
         }
       }
@@ -584,43 +584,79 @@ async function launchChromeWithCdp(
     stdio: ["ignore", "ignore", "pipe"],
   });
 
-  const wsUrl = await new Promise<string>((resolve, reject) => {
-    let stderrBuf = "";
-    let settled = false;
-    const done = (err?: Error, url?: string) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (err) {
-        try {
-          proc.kill("SIGKILL");
-        } catch {}
-        reject(err);
-      } else {
-        resolve(url!);
-      }
-    };
-    const timer = setTimeout(() => {
-      done(new Error(`Chrome DevTools 启动超时 (15s)。stderr: ${stderrBuf.slice(-400)}`));
-    }, 15_000);
+  let wsUrl: string;
+  try {
+    wsUrl = await new Promise<string>((resolve, reject) => {
+      let stderrBuf = "";
+      let settled = false;
+      const onStderrData = (chunk: Buffer) => {
+        if (settled) return;
+        stderrBuf += chunk.toString("utf8");
+        if (stderrBuf.length > 8192) {
+          stderrBuf = stderrBuf.slice(-4096);
+        }
+        const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m) done(undefined, m[1]);
+      };
+      const done = (err?: Error, url?: string) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        proc.stderr?.off("data", onStderrData);
+        if (err) {
+          try {
+            if (proc.exitCode === null && proc.signalCode === null) {
+              proc.kill("SIGKILL");
+            }
+          } catch {}
+          reject(err);
+        } else {
+          resolve(url!);
+        }
+      };
+      const timer = setTimeout(() => {
+        done(new Error(`Chrome DevTools 启动超时 (15s)。stderr: ${stderrBuf.slice(-400)}`));
+      }, 15_000);
 
-    proc.stderr?.on("data", (chunk: Buffer) => {
-      stderrBuf += chunk.toString("utf8");
-      const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m) done(undefined, m[1]);
+      proc.stderr?.on("data", onStderrData);
+      proc.on("error", (err) => done(err));
+      proc.on("exit", (code) => {
+        if (!settled) {
+          done(new Error(`Chrome 进程异常退出 (code=${code})。stderr: ${stderrBuf.slice(-400)}`));
+        }
+      });
     });
-    proc.on("error", (err) => done(err));
-    proc.on("exit", (code) => {
-      if (!settled) {
-        done(new Error(`Chrome 进程异常退出 (code=${code})。stderr: ${stderrBuf.slice(-400)}`));
-      }
-    });
-  });
+  } catch (err) {
+    if (tempProfileDir) {
+      try {
+        fs.rmSync(tempProfileDir, { recursive: true, force: true });
+      } catch {}
+    }
+    throw err;
+  }
 
-  const conn = await CdpConnection.connect(wsUrl);
-  const ctx = new CdpBrowserContext(proc, conn, options, tempProfileDir);
-  await ctx.initInitialPage();
-  return ctx;
+  let conn: CdpConnection | null = null;
+  try {
+    conn = await CdpConnection.connect(wsUrl);
+    const ctx = new CdpBrowserContext(proc, conn, options, tempProfileDir);
+    await ctx.initInitialPage();
+    return ctx;
+  } catch (err) {
+    try {
+      conn?.close();
+    } catch {}
+    try {
+      if (proc.exitCode === null && proc.signalCode === null) {
+        proc.kill("SIGKILL");
+      }
+    } catch {}
+    if (tempProfileDir) {
+      try {
+        fs.rmSync(tempProfileDir, { recursive: true, force: true });
+      } catch {}
+    }
+    throw err;
+  }
 }
 
 export function createNativeCdpChromiumLauncher(): {
@@ -635,18 +671,24 @@ export function createNativeCdpChromiumLauncher(): {
       return launchChromeWithCdp(userDataDir, options);
     },
     async launch(options: CdpLaunchOptions = {}) {
-      let activeCtx: CdpBrowserContext | null = null;
+      const openContexts = new Set<CdpBrowserContext>();
       return {
         async newContext(ctxOpts: CdpLaunchOptions = {}) {
           const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-cdp-profile-"));
-          activeCtx = await launchChromeWithCdp(tempDir, { ...options, ...ctxOpts }, tempDir);
-          return activeCtx;
+          const ctx = await launchChromeWithCdp(tempDir, { ...options, ...ctxOpts }, tempDir);
+          openContexts.add(ctx);
+          const origClose = ctx.close.bind(ctx);
+          ctx.close = async () => {
+            openContexts.delete(ctx);
+            await origClose();
+          };
+          return ctx;
         },
         async close() {
-          if (activeCtx) {
-            await activeCtx.close();
-            activeCtx = null;
+          for (const ctx of [...openContexts]) {
+            await ctx.close().catch(() => {});
           }
+          openContexts.clear();
         },
       };
     },

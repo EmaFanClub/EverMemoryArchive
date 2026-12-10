@@ -54,6 +54,7 @@ import {
   importPersonaCard,
   listPersonaCards,
   listPersonas,
+  personaExists,
   resolveTargetPersonaId,
   updatePersona,
   updatePersonaAvatar,
@@ -252,8 +253,11 @@ export async function sendPersonaChatMessage(
   model?: { provider: string; modelId: string };
 }> {
   const safeId = assertSafeId(personaId, "persona id");
-  const chat = getPersonaChatState(safeId, personasDir);
   const persona = getPersona(safeId, personasDir, options?.globalCfg);
+  if (!persona) {
+    throw new Error(`Persona '${safeId}' not found.`);
+  }
+  const chat = getPersonaChatState(safeId, personasDir);
   const charName =
     persona?.parsed?.persona?.persona?.display_name ||
     persona?.parsed?.persona?.persona?.name ||
@@ -326,7 +330,9 @@ export async function sendPersonaChatMessage(
       throw new Error("Host session timed out waiting for completion");
     }
   } else {
-    const projectId = options?.projectId || "default_project";
+    const projectId = options?.projectId
+      ? assertSafeId(options.projectId, "projectId")
+      : "default_project";
     const { baseUrl, token } = resolvePenguinServerConnection(options?.runtime?.dataRoot);
 
     await ensureRegisteredPenguinAgent(
@@ -836,7 +842,11 @@ export async function handleWorkbenchRequest(
       return { status: 404, body: { error: "No persona found." } };
     }
     try {
-      const chat = getPersonaChatState(personaId, personasDir);
+      const safeId = assertSafeId(personaId, "persona id");
+      if (!personaExists(safeId, personasDir)) {
+        return { status: 404, body: { error: `Persona '${safeId}' not found.` } };
+      }
+      const chat = getPersonaChatState(safeId, personasDir);
       return { status: 200, body: { success: true, chat } };
     } catch (err: unknown) {
       return { status: 400, body: { error: toErrorMessage(err) } };
@@ -859,9 +869,18 @@ export async function handleWorkbenchRequest(
     if (!personaId) {
       return { status: 400, body: { error: "Missing required 'id' parameter." } };
     }
+    let safeId: string;
+    try {
+      safeId = assertSafeId(personaId, "persona id");
+    } catch (err: unknown) {
+      return { status: 400, body: { error: toErrorMessage(err) } };
+    }
+    if (!personaExists(safeId, personasDir)) {
+      return { status: 404, body: { error: `Persona '${safeId}' not found.` } };
+    }
     if (body.reset || body.action === "reset") {
       try {
-        const chat = resetPersonaChatState(personaId, personasDir);
+        const chat = resetPersonaChatState(safeId, personasDir);
         return { status: 200, body: { success: true, chat } };
       } catch (err: unknown) {
         return { status: 400, body: { error: toErrorMessage(err) } };
@@ -872,7 +891,7 @@ export async function handleWorkbenchRequest(
       return { status: 400, body: { error: "Missing required 'message' parameter." } };
     }
     try {
-      const res = await sendPersonaChatMessage(personaId, msgText, host, personasDir, {
+      const res = await sendPersonaChatMessage(safeId, msgText, host, personasDir, {
         provider: body.provider,
         modelId: body.modelId,
         projectId: body.projectId,
@@ -881,7 +900,9 @@ export async function handleWorkbenchRequest(
       });
       return { status: 200, body: { success: true, ...res } };
     } catch (err: unknown) {
-      return { status: 500, body: { error: toErrorMessage(err) } };
+      const msg = toErrorMessage(err);
+      const status = msg.includes("not found") ? 404 : msg.includes("Invalid") ? 400 : 500;
+      return { status, body: { error: msg } };
     }
   }
 

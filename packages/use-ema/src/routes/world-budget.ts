@@ -26,7 +26,7 @@ import {
   getOrCreateBudgetLedgerForPersona,
   syncDreamTelemetryIntoBudgetLedger,
 } from "../services/budget-ledger.js";
-import { listPersonas, resolveTargetPersonaId } from "../services/persona-store.js";
+import { listPersonas, personaExists, resolveTargetPersonaId } from "../services/persona-store.js";
 
 export interface WorldBudgetRouteContext {
   req: WorkbenchRequest;
@@ -490,6 +490,9 @@ export async function handleWorldAndBudgetRoute(
     );
 
     if (body.connector === "web" && body.config && safeId) {
+      if (!personaExists(safeId, personasDir)) {
+        return { status: 404, body: { error: `Persona '${safeId}' not found.` } };
+      }
       const chId = String(body.config.channelId || "web:chatroom:default").trim();
       const agentStateDir = getAgentStateDir(safeId, globalCfg);
       fs.mkdirSync(agentStateDir, { recursive: true });

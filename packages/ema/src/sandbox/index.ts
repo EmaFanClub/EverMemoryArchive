@@ -46,9 +46,11 @@ export interface EmaWindowsWslSandboxOptions extends EmaSandboxProfileOptions {
   distro: string;
 }
 
+const SAFE_BIN_NAME_RE = /^[A-Za-z0-9._+\-[\]]+$/;
+
 /**
  * Returns the deduplicated list of binaries allowed in the sandbox (`allowed_bins` + `owner_approved_bins`).
- * Panics immediately if `[sandbox].allowed_bins` is missing or empty.
+ * Panics immediately if `[sandbox].allowed_bins` is missing or empty or contains invalid binary names.
  */
 export function resolveEffectiveAllowedBins(
   globalCfg: EmaGlobalConfig,
@@ -65,6 +67,11 @@ export function resolveEffectiveAllowedBins(
   ]
     .map((b) => b.trim())
     .filter(Boolean);
+  for (const bin of combined) {
+    if (bin === "." || bin === ".." || !SAFE_BIN_NAME_RE.test(bin)) {
+      throw new Error(`[EMA Sandbox Panic] Invalid binary name in whitelist: '${bin}'`);
+    }
+  }
   return [...new Set(combined)];
 }
 
@@ -126,6 +133,10 @@ export function buildLinuxBwrapWhitelistArgs(options: EmaSandboxProfileOptions):
     options.resolveHostBin ?? ((bin: string) => defaultResolvePosixHostBin(bin, homeDir));
 
   const args: string[] = [
+    "--unshare-pid",
+    "--unshare-ipc",
+    "--unshare-uts",
+    "--new-session",
     "--ro-bind",
     "/",
     "/",
@@ -179,6 +190,9 @@ export function buildLinuxBwrapWhitelistArgs(options: EmaSandboxProfileOptions):
 
   const penguinHome = path.posix.join(homeDir, ".penguin", "data");
   const sandboxProfile = path.posix.join(penguinHome, "shell-startup", "sandbox-profile");
+  // Never mount global config.toml into the sandbox because it may contain host-level
+  // credentials (QQBot app_secret, observer_token, TTS/STT api_key). Agents only receive
+  // their own non-secret agent_state/config.toml plus runtime shell-startup assets.
   args.push(
     "--ro-bind-try",
     sandboxProfile,
@@ -186,9 +200,6 @@ export function buildLinuxBwrapWhitelistArgs(options: EmaSandboxProfileOptions):
     "--ro-bind-try",
     path.posix.join(penguinHome, "shell-startup"),
     path.posix.join(penguinHome, "shell-startup"),
-    "--ro-bind",
-    options.globalCfg.configPath,
-    options.globalCfg.configPath,
   );
 
   if (options.agentCfg) {
@@ -332,19 +343,25 @@ export function buildWindowsWslBwrapWhitelistArgs(
     args.push("--remount-ro", dir);
   }
 
-  // 2. Blank out WSL Linux user home to protect ~/.ssh, ~/.penguin, etc.
+  // 2. Blank out /mnt (all Windows drives, C:\Users\<user>\.ssh, etc.) and WSL Linux home FIRST,
+  //    so subsequent agent_state / workspace / scratchpad mounts under /mnt or /home are never wiped.
   const homeDir = options.homeDir
     ? toWslLinuxPath(options.homeDir)
     : toWslLinuxPath(os.homedir());
-  args.push("--tmpfs", homeDir);
+  const homeInsideMnt = homeDir === "/mnt" || homeDir.startsWith("/mnt/");
+  const wslLinuxHomeMask = homeInsideMnt ? "/home" : homeDir;
 
+  args.push("--tmpfs", "/mnt");
+  args.push("--tmpfs", wslLinuxHomeMask);
+
+  // 3. Mount read-only agent state assets and writable workspace & scratchpad AFTER tmpfs masks
   if (options.agentCfg) {
     const wslCfgPath = toWslLinuxPath(options.agentCfg.configPath);
     args.push("--ro-bind", wslCfgPath, wslCfgPath);
-    const agentStateDir = path.dirname(options.agentCfg.configPath);
-    const agentsMd = toWslLinuxPath(path.join(agentStateDir, "AGENTS.md"));
-    const skillsDir = toWslLinuxPath(path.join(agentStateDir, "skills"));
-    const memoryDir = toWslLinuxPath(path.join(agentStateDir, "memory"));
+    const wslAgentStateDir = path.posix.dirname(wslCfgPath);
+    const agentsMd = path.posix.join(wslAgentStateDir, "AGENTS.md");
+    const skillsDir = path.posix.join(wslAgentStateDir, "skills");
+    const memoryDir = path.posix.join(wslAgentStateDir, "memory");
     args.push(
       "--ro-bind-try",
       agentsMd,
@@ -358,8 +375,6 @@ export function buildWindowsWslBwrapWhitelistArgs(
     );
   }
 
-  // 3. Blank out /mnt (all Windows drives, C:\Users\<user>\.ssh, etc.) and mount ONLY workspace & scratchpad
-  args.push("--tmpfs", "/mnt");
   args.push("--bind", wslWorkspace, wslWorkspace);
   if (wslScratchpad && wslScratchpad !== wslWorkspace) {
     args.push("--bind", wslScratchpad, wslScratchpad);
@@ -372,8 +387,8 @@ export function buildWindowsWslBwrapWhitelistArgs(
     "/mnt",
   );
 
-  // 4. Lock homeDir skeleton read-only
-  args.push("--remount-ro", homeDir);
+  // 4. Lock WSL Linux home skeleton read-only
+  args.push("--remount-ro", wslLinuxHomeMask);
 
   return args;
 }
@@ -419,12 +434,13 @@ export function buildMacosSeatbeltWhitelistProfile(options: EmaSandboxProfileOpt
     `(allow file-write* ${writeSinks.map((s) => `(literal ${sbplString(s)})`).join(" ")})`,
     // 1. Deny all reads and writes to the user's home directory and /private/etc/ssh
     `(deny file-read* file-write* (subpath ${sbplString(homeDir)}) (subpath "/private/etc/ssh"))`,
-    // 2. Allow read-only access strictly to minimal runtime and config.toml files
-    `(allow file-read* (literal ${sbplString(homeDir)}) (subpath ${sbplString(path.posix.join(homeDir, ".local", "node"))}) (literal ${sbplString(options.globalCfg.configPath)})${
+    // 2. Allow read-only access strictly to minimal runtime and non-secret agent files
+    //    (never expose host global config.toml which may store API keys / app_secret).
+    `(allow file-read* (literal ${sbplString(homeDir)}) (subpath ${sbplString(path.posix.join(homeDir, ".local", "node"))}) ${
       options.agentCfg
-        ? ` (literal ${sbplString(options.agentCfg.configPath)}) (literal ${sbplString(path.join(path.dirname(options.agentCfg.configPath), "AGENTS.md"))}) (subpath ${sbplString(path.join(path.dirname(options.agentCfg.configPath), "skills"))}) (subpath ${sbplString(path.join(path.dirname(options.agentCfg.configPath), "memory"))})`
+        ? `(literal ${sbplString(options.agentCfg.configPath)}) (literal ${sbplString(path.join(path.dirname(options.agentCfg.configPath), "AGENTS.md"))}) (subpath ${sbplString(path.join(path.dirname(options.agentCfg.configPath), "skills"))}) (subpath ${sbplString(path.join(path.dirname(options.agentCfg.configPath), "memory"))})`
         : ""
-    })`,
+    })`.replace(/\s+\)/g, ")"),
   ];
 
   // 3. Allow read-write access strictly to workspace, scratchpad, and /private/tmp

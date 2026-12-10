@@ -27,7 +27,7 @@ import {
   loadEmaGlobalConfig,
   resolveEmaPluginDataDir,
 } from "./config.js";
-import { SimpleEmaRouter } from "./router.js";
+import { EMA_ROUTER_MAX_BODY_BYTES, SimpleEmaRouter } from "./router.js";
 import { PenguinChannelWorld } from "./worlds/penguin-channel-world.js";
 import type { Disposable, EmaWorld, EmaWorldRegistry } from "./interfaces.js";
 
@@ -681,11 +681,41 @@ export async function ensureSharedWorldServer(
           const method = req.method || "GET";
           let bodyBuf: Buffer | undefined;
           if (method === "POST" || method === "PUT" || method === "PATCH") {
-            const chunks: Buffer[] = [];
-            for await (const chunk of req) {
-              chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+            const contentLengthHeader = req.headers["content-length"];
+            const declaredLength =
+              typeof contentLengthHeader === "string"
+                ? Number.parseInt(contentLengthHeader, 10)
+                : NaN;
+            if (Number.isFinite(declaredLength) && declaredLength > EMA_ROUTER_MAX_BODY_BYTES) {
+              res.statusCode = 413;
+              res.setHeader("content-type", "application/json; charset=utf-8");
+              res.end(
+                JSON.stringify({
+                  error: `Request body exceeds maximum size (${EMA_ROUTER_MAX_BODY_BYTES} bytes).`,
+                }),
+              );
+              req.destroy();
+              return;
             }
-            bodyBuf = Buffer.concat(chunks);
+            const chunks: Buffer[] = [];
+            let totalBytes = 0;
+            for await (const chunk of req) {
+              const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+              totalBytes += buf.length;
+              if (totalBytes > EMA_ROUTER_MAX_BODY_BYTES) {
+                res.statusCode = 413;
+                res.setHeader("content-type", "application/json; charset=utf-8");
+                res.end(
+                  JSON.stringify({
+                    error: `Request body exceeds maximum size (${EMA_ROUTER_MAX_BODY_BYTES} bytes).`,
+                  }),
+                );
+                req.destroy();
+                return;
+              }
+              chunks.push(buf);
+            }
+            bodyBuf = Buffer.concat(chunks, totalBytes);
           }
 
           const headers = new Headers();

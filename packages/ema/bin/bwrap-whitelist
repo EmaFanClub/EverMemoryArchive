@@ -282,10 +282,9 @@ for bin in "${ALLOWED_BINS[@]}"; do
   done
 done
 
-# 4. Whitelist read-only runtime data/code paths under /home/rei from config.toml
+# 4. Whitelist read-only runtime data/code paths under home dir (never expose host global config.toml)
 RO_WHITELIST=(
   "$HOME_DIR/.penguin/data/shell-startup"
-  "$GLOBAL_CONFIG"
 )
 
 if [[ -n "$AGENT_DIR" ]]; then
@@ -319,6 +318,10 @@ for p in "${RO_WHITELIST[@]}"; do
 done
 
 FINAL_ARGS=(
+  "--unshare-pid"
+  "--unshare-ipc"
+  "--unshare-uts"
+  "--new-session"
   "${BWRAP_BASE[@]}"
   "${BIN_MOUNTS[@]}"
   "${BIN_REMOUNT_RO[@]}"

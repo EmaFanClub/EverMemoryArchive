@@ -30,6 +30,8 @@ export interface OneBotWsObserverOptions {
   wsUrl?: string;
   /** Shared access token for Forward WS (`?access_token=...`) and Reverse WS auth verification. */
   accessToken?: string;
+  /** Optional dynamic getter for hot-reconfigured access tokens (takes precedence over static `accessToken`). */
+  getAccessToken?: () => string | undefined;
   /** Initial known QQ group IDs (additional groups are learned automatically from incoming events). */
   knownGroups?: readonly string[];
   /** Callback invoked for every inbound OneBot 11 event frame (without `echo`). */
@@ -249,6 +251,7 @@ class Rfc6455ServerSocket implements OneBotWsSocketLike {
 export class OneBotWsObserver {
   private readonly wsUrl?: string;
   private readonly accessToken?: string;
+  private readonly getAccessToken?: () => string | undefined;
   private readonly onEvent: (event: Record<string, unknown>) => void;
   private readonly onError?: (err: Error) => void;
   private readonly webSocketFactory?: (url: string) => WebSocket;
@@ -275,6 +278,7 @@ export class OneBotWsObserver {
   constructor(options: OneBotWsObserverOptions) {
     this.wsUrl = options.wsUrl?.trim() || undefined;
     this.accessToken = options.accessToken?.trim() || undefined;
+    this.getAccessToken = options.getAccessToken;
     this.onEvent = options.onEvent;
     this.onError = options.onError;
     this.webSocketFactory = options.webSocketFactory;
@@ -341,8 +345,15 @@ export class OneBotWsObserver {
     }
   }
 
+  private resolveAccessToken(): string | undefined {
+    const raw = this.getAccessToken ? this.getAccessToken() : this.accessToken;
+    return raw?.trim() || undefined;
+  }
+
   private verifyUpgradeToken(req: IncomingMessage): boolean {
-    if (!this.accessToken) return true;
+    const expected = this.resolveAccessToken();
+    // Fail closed: Reverse WS observer requires an explicit non-empty access token.
+    if (!expected) return false;
     const authHeader = String(req.headers.authorization || "");
     const bearer = authHeader.toLowerCase().startsWith("bearer ")
       ? authHeader.slice(7).trim()
@@ -360,7 +371,7 @@ export class OneBotWsObserver {
     const provided = bearer || queryToken;
     if (!provided) return false;
     const a = Buffer.from(provided, "utf8");
-    const b = Buffer.from(this.accessToken, "utf8");
+    const b = Buffer.from(expected, "utf8");
     if (a.length !== b.length) return false;
     return crypto.timingSafeEqual(a, b);
   }
@@ -448,9 +459,10 @@ export class OneBotWsObserver {
     }
 
     let targetUrl = this.wsUrl;
-    if (this.accessToken && !targetUrl.includes("access_token=")) {
+    const token = this.resolveAccessToken();
+    if (token && !targetUrl.includes("access_token=")) {
       const sep = targetUrl.includes("?") ? "&" : "?";
-      targetUrl = `${targetUrl}${sep}access_token=${encodeURIComponent(this.accessToken)}`;
+      targetUrl = `${targetUrl}${sep}access_token=${encodeURIComponent(token)}`;
     }
 
     let ws: WebSocket;

@@ -23,7 +23,10 @@ export interface QQBotRouteHost {
   getStatus(): Record<string, unknown>;
   getObserverStatus(): Record<string, unknown>;
   verifyObserverToken(headers?: Headers, query?: URLSearchParams, rawBody?: string): boolean;
-  ingestObserverPush(body: unknown): StoredObserverFace[];
+  ingestObserverPush(
+    body: unknown,
+    options?: { authenticatedSource?: boolean },
+  ): StoredObserverFace[];
   refreshObserverFacesFromWs(options?: { groupId?: string; count?: number }): Promise<number>;
   replyToChannel(
     channelId: string,
@@ -45,6 +48,40 @@ export interface QQBotRouteHost {
     timeoutMs?: number,
   ): Promise<{ ok: boolean; ready: boolean; error?: string }>;
   handleWebhookRequest(headers: Headers | undefined, rawBody: string | Uint8Array): Promise<Response>;
+}
+
+function sanitizeHttpQQBotConfigPatch(raw: unknown): Partial<QQBotWorldConfig> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const src = raw as Record<string, unknown>;
+  const patch: Partial<QQBotWorldConfig> = {};
+  if (typeof src.appId === "string") patch.appId = src.appId.trim();
+  if (typeof src.appSecret === "string") patch.appSecret = src.appSecret;
+  if (src.transport === "websocket" || src.transport === "webhook" || src.transport === "passive") {
+    patch.transport = src.transport;
+  }
+  if (typeof src.sandbox === "boolean") patch.sandbox = src.sandbox;
+  if (typeof src.defaultPersona === "string") patch.defaultPersona = src.defaultPersona.trim();
+  if (typeof src.observerToken === "string") patch.observerToken = src.observerToken.trim();
+  if (typeof src.observerWsUrl === "string") patch.observerWsUrl = src.observerWsUrl.trim();
+  if (Array.isArray(src.observerGroups)) {
+    patch.observerGroups = src.observerGroups
+      .filter((g): g is string => typeof g === "string" && g.trim().length > 0)
+      .map((g) => g.trim());
+  }
+  if (src.observerGroupMap && typeof src.observerGroupMap === "object" && !Array.isArray(src.observerGroupMap)) {
+    const cleanMap: Record<string, string> = {};
+    for (const [k, v] of Object.entries(src.observerGroupMap as Record<string, unknown>)) {
+      if (typeof v === "string" && k.trim() && v.trim()) {
+        cleanMap[k.trim()] = v.trim();
+      }
+    }
+    patch.observerGroupMap = cleanMap;
+  }
+  if (typeof src.observerContextMessages === "number" && Number.isFinite(src.observerContextMessages)) {
+    patch.observerContextMessages = Math.max(0, Math.min(50, Math.floor(src.observerContextMessages)));
+  }
+  // Explicitly refuse to accept `appSecretFile` or `dbPath` over HTTP to prevent local file disclosure / DB hijacking.
+  return patch;
 }
 
 function jsonError(status: number, body: Record<string, unknown>): Response {
@@ -214,7 +251,7 @@ export function registerQQBotWorldRoutes(ctx: EmaCtx, host: QQBotRouteHost): Dis
         if (routeCtx.method !== "POST") {
           return jsonError(405, { error: "Method not allowed" });
         }
-        const body = (routeCtx.body || {}) as Partial<QQBotWorldConfig>;
+        const body = sanitizeHttpQQBotConfigPatch(routeCtx.body);
         return await host.probeConnection(body);
       },
       "Live-verify QQ Bot OAuth2 token exchange and official /gateway reachability",
@@ -227,14 +264,13 @@ export function registerQQBotWorldRoutes(ctx: EmaCtx, host: QQBotRouteHost): Dis
         if (routeCtx.method !== "POST") {
           return jsonError(405, { error: "Method not allowed" });
         }
-        const body = (routeCtx.body || {}) as Partial<QQBotWorldConfig> & {
-          waitReadyMs?: number;
-        };
+        const rawBody = (routeCtx.body || {}) as { waitReadyMs?: unknown };
+        const patch = sanitizeHttpQQBotConfigPatch(routeCtx.body);
         const waitReadyMs =
-          typeof body.waitReadyMs === "number" && body.waitReadyMs >= 0
-            ? Math.min(body.waitReadyMs, 15_000)
+          typeof rawBody.waitReadyMs === "number" && rawBody.waitReadyMs >= 0
+            ? Math.min(rawBody.waitReadyMs, 15_000)
             : 6_000;
-        const result = await host.reconfigureAndWait(body, waitReadyMs);
+        const result = await host.reconfigureAndWait(patch, waitReadyMs);
         return {
           ok: result.ok,
           error: result.error,
@@ -271,7 +307,7 @@ export function registerQQBotWorldRoutes(ctx: EmaCtx, host: QQBotRouteHost): Dis
         if (!host.verifyObserverToken(routeCtx.headers, routeCtx.query, routeCtx.rawBody)) {
           return jsonError(401, { error: "Unauthorized observer push token" });
         }
-        const faces = host.ingestObserverPush(routeCtx.body);
+        const faces = host.ingestObserverPush(routeCtx.body, { authenticatedSource: true });
         return {
           ok: true,
           accepted: faces.length,
