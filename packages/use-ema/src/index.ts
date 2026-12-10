@@ -353,6 +353,14 @@ export class UseEmaPlugin {
       registerHubCognitiveRoutes(hub, { companion, senses });
       registerHubMemoryAndMemoRoutes(hub, companion);
     } catch (err) {
+      this.mountedWorlds.clear();
+      for (let i = extraWorlds.length - 1; i >= 0; i--) {
+        try {
+          (extraWorlds[i].world as EmaWorld & { dispose?: () => void }).dispose?.();
+        } catch {
+          // Continue unwinding remaining worlds so no SQLite handle is leaked.
+        }
+      }
       companion.dispose();
       closeStoresReverse(worldStores);
       throw err;

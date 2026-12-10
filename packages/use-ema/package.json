@@ -39,7 +39,11 @@
   "files": [
     "dist",
     "skills",
-    "workbenches",
+    "workbenches/ema/index.ts",
+    "workbenches/ema/package.json",
+    "workbenches/ema/ui/index.html",
+    "workbenches/ema/ui/icon.svg",
+    "workbenches/ema/ui/dist",
     "icon.png",
     "ifaces.json",
     "README.md"

@@ -143,4 +143,57 @@ describe("BilibiliWorld Workbench QR Login Flow (bilibili-profile)", () => {
       handle.dispose();
     }
   });
+
+  it("honors custom options.cookiePath consistently across hydration, QR login, and logout", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-bili-cookie-path-"));
+    tmpDirs.push(tmpDir);
+    const customCookiePath = path.join(tmpDir, "nested", "custom-bili-cookies.json");
+    const customStatePath = path.join(tmpDir, "nested", "custom-state.json");
+    fs.mkdirSync(path.dirname(customCookiePath), { recursive: true });
+    fs.writeFileSync(
+      customCookiePath,
+      JSON.stringify({
+        uid: "777888",
+        uname: "CustomPathUser",
+        authMode: "browser_managed",
+      }),
+      "utf8",
+    );
+
+    let capturedCookieSavePath: string | undefined;
+    const world = new BilibiliWorld({
+      passive: true,
+      dbPath: path.join(tmpDir, "bili.sqlite"),
+      userDataDir: path.join(tmpDir, "bilibili-profile"),
+      cookiePath: customCookiePath,
+      storageStatePath: customStatePath,
+      loginSessionFactory: async (opts) => {
+        capturedCookieSavePath = opts.cookieSavePath;
+        return {
+          info: {
+            qrDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+            expiresAt: Date.now() + 60_000,
+          },
+          waitForScan: async () => ({ success: false, message: "cancelled" }),
+          close: async () => {},
+        };
+      },
+    });
+
+    try {
+      const hydrated = world.getAuthStatus();
+      expect(hydrated.authenticated).toBe(true);
+      expect(hydrated.uid).toBe("777888");
+      expect(hydrated.uname).toBe("CustomPathUser");
+
+      await world.startQrLoginForWorkbench();
+      expect(capturedCookieSavePath).toBe(customCookiePath);
+
+      const afterLogout = await world.logoutWorkbenchAuth();
+      expect(afterLogout.authenticated).toBe(false);
+      expect(fs.existsSync(customCookiePath)).toBe(false);
+    } finally {
+      world.dispose();
+    }
+  });
 });

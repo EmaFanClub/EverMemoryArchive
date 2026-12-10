@@ -62,7 +62,7 @@ The following rules are **not yet codified in RFC-0001..RFC-0009**. Each rule is
   1. Zero `dependencies`, `optionalDependencies`, and `bundleDependencies`.
   2. Every entry in `peerDependencies` must be marked `"optional": true` in `peerDependenciesMeta`.
   3. Zero `preinstall`, `install`, or `postinstall` lifecycle scripts.
-  4. All runtime code and required assets (e.g., `workbenches/ema/ui/dist/app.js` and `dist/silk.wasm` in `use-ema`) must be pre-bundled into the published `.tgz` tarball.
+  4. All runtime code and required assets (e.g., `workbenches/ema/ui/dist/app.js`, `workbenches/ema/ui/dist/style.css`, and `dist/silk.wasm` in `use-ema`) must be pre-bundled into the published `.tgz` tarball.
 - **Why necessary**: PenguinHarness Desktop runs plugins inside an Electron `utilityProcess` where end users frequently lack `npm` or build toolchains. Violating any condition above causes `npmNeededBecause()` in PenguinHarness to reject direct installation and breaks out-of-the-box onboarding.
 - **Enforcement**: Automated by `pnpm check:packages` ([scripts/check-packages.mjs](../scripts/check-packages.mjs)), `.github/workflows/ci.yml`, and `scripts/release.mjs`.
 - **Status**: Packaging/distribution contract (keep in `specs/ARCHITECTURE.md`; promote to RFC only if plugin packaging becomes a cross-repo standard).
@@ -84,7 +84,7 @@ The following rules are **not yet codified in RFC-0001..RFC-0009**. Each rule is
   2. Concrete platform World implementations must live in dedicated `packages/ema-world-*` packages (`ema-world-qqbot`, `ema-world-bilibili`, `ema-world-web`), never inside `packages/ema/src/worlds/`. `packages/ema/src/worlds/` is restricted to core World SDK primitives (`sqlite-store.ts`, `penguin-channel-world.ts`).
   3. Standalone World plugins must import from `@prism-shadow/EverMemoryArchive/world-sdk` (never the root barrel) so bundled zero-npm plugin tarballs do not duplicate core training, dreaming, or CLI code.
 - **Why necessary**: Keeping concrete platform Worlds inside `packages/ema` bloats `@penguinharness/use-ema` and couples core releases to platform-specific fixes; conversely, importing the root barrel into bundled zero-npm world plugins duplicates > 1 MB of unused core runtime per plugin.
-- **Enforcement**: Automated dependency direction, allowlisted runtime-loader check, and zero-subdirectory check on `packages/ema/src/worlds/` in `pnpm check:governance` ([scripts/check-governance.mjs](../scripts/check-governance.mjs)).
+- **Enforcement**: Automated TypeScript AST specifier inspection and `ts.createProgram` transitive module-graph checks (no regexes on code syntax), plus zero-subdirectory check on `packages/ema/src/worlds/` in `pnpm check:governance` ([scripts/check-governance.mjs](../scripts/check-governance.mjs)).
 - **Status**: Monorepo engineering governance rule (keep in `specs/ARCHITECTURE.md`).
 
 ### G-6 `[Not in RFC]` Single-File Complexity Ratchet

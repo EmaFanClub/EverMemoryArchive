@@ -361,7 +361,3 @@ export function dispatchBilibiliInteraction(
     dispose: () => {},
   };
 }
-
-/**
- * Formats a thank-you greeting for live room gift donations.
- */

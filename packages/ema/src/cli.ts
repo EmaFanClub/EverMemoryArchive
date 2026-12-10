@@ -314,7 +314,8 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
       console.log(`=== EMA Shared World HTTP Server (Standalone) ===`);
       console.log(`Listening:  ${hub.url}`);
       console.log(`World Data: ${hub.worldDataDir}`);
-      console.log(`Web DB:     ${hub.webDbPath}`);
+      if (hub.webWorld) console.log(`Web DB:     ${hub.webDbPath}`);
+      if (hub.bilibiliWorld) console.log(`Bili DB:    ${hub.bilibiliDbPath}`);
       for (const r of hub.listFormattedRoutes()) {
         console.log(`  - ${r.worldName} ${r.prefix}`);
       }

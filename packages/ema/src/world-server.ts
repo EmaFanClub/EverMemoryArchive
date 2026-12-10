@@ -211,15 +211,26 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
   };
 
   const handles: Disposable[] = [];
+  const startedExtras = new Set<EmaWorld>();
   try {
     handles.push(channelWorld.start(ctx));
 
     for (const extra of extraWorldsList) {
       handles.push(registry.register(extra.worldId, extra.world));
       handles.push(extra.world.start(ctx));
+      startedExtras.add(extra.world);
     }
   } catch (err) {
     disposeHandlesReverse(handles);
+    for (let i = extraWorldsList.length - 1; i >= 0; i--) {
+      const w = extraWorldsList[i].world;
+      if (startedExtras.has(w)) continue;
+      try {
+        (w as EmaWorld & { dispose?: () => void }).dispose?.();
+      } catch {
+        // Ignore cleanup failure for unstarted world
+      }
+    }
     throw err;
   }
 
@@ -291,6 +302,16 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
   return hub;
 }
 
+function disposeWorldsReverse(worlds: ReadonlyArray<{ world: EmaWorld }>): void {
+  for (let i = worlds.length - 1; i >= 0; i--) {
+    try {
+      (worlds[i].world as EmaWorld & { dispose?: () => void }).dispose?.();
+    } catch {
+      // Continue unwinding remaining worlds so one failure never leaks handles.
+    }
+  }
+}
+
 /**
  * Returns (and lazily initializes) the process-wide in-process `SharedWorldHub`
  * singleton WITHOUT binding a separate TCP port.
@@ -303,6 +324,16 @@ export function getOrCreateSharedWorldHub(options: SharedWorldHubOptions = {}): 
   const hubs = getGlobalHubMap();
   const existing = hubs.get(key);
   if (existing) {
+    if (options.extraWorlds && options.extraWorlds.length > 0) {
+      const missing = options.extraWorlds.filter(
+        (e) => existing.registry.get(e.worldId) !== e.world,
+      );
+      if (missing.length > 0) {
+        throw new Error(
+          `[EMA World Panic] SharedWorldHub for '${cfg.configPath}' already exists; cannot silently ignore extraWorlds (${missing.map((m) => m.worldId).join(", ")}). Dispose the existing hub first or pass extraWorlds on initial creation.`,
+        );
+      }
+    }
     return existing;
   }
   const hub = createWorldHubInstance({
@@ -329,44 +360,49 @@ async function discoverStandaloneWorldPlugins(
     }
   };
 
-  const webMod = await loadOptionalPlugin(
-    "@penguinharness/ema-world-web",
-    "../../ema-world-web/dist/index.js",
-  );
-  if (typeof webMod?.WebWorld === "function") {
-    const pinnedPersonaId = Object.keys(cfg.activities?.personas || {})[0];
-    discovered.push({
-      worldId: "web",
-      world: new webMod.WebWorld({
-        initialSessions: cfg.world.web.initialSessions,
-        companionId: pinnedPersonaId || "companion",
-        companionName: pinnedPersonaId || "EMA Companion",
-        dbPath: cfg.world.web.dbPath,
-        heartbeatIntervalMs: 0,
-      }),
-    });
-  }
+  try {
+    const webMod = await loadOptionalPlugin(
+      "@penguinharness/ema-world-web",
+      "../../ema-world-web/dist/index.js",
+    );
+    if (typeof webMod?.WebWorld === "function") {
+      const pinnedPersonaId = Object.keys(cfg.activities?.personas || {})[0];
+      discovered.push({
+        worldId: "web",
+        world: new webMod.WebWorld({
+          initialSessions: cfg.world.web.initialSessions,
+          companionId: pinnedPersonaId || "companion",
+          companionName: pinnedPersonaId || "EMA Companion",
+          dbPath: cfg.world.web.dbPath,
+          heartbeatIntervalMs: 0,
+        }),
+      });
+    }
 
-  const biliMod = await loadOptionalPlugin(
-    "@penguinharness/ema-world-bilibili",
-    "../../ema-world-bilibili/dist/index.js",
-  );
-  if (typeof biliMod?.BilibiliWorld === "function") {
-    const hasPollTargets =
-      cfg.world.bilibili.rooms.length > 0 ||
-      cfg.world.bilibili.videoTargets.length > 0 ||
-      cfg.world.bilibili.dmTargets.length > 0;
-    discovered.push({
-      worldId: "bilibili",
-      world: new biliMod.BilibiliWorld({
-        rooms: cfg.world.bilibili.rooms,
-        videoTargets: cfg.world.bilibili.videoTargets,
-        dmTargets: cfg.world.bilibili.dmTargets,
-        userDataDir: path.join(cfg.world.dataDir, "bilibili-profile"),
-        passive: !hasPollTargets,
-        dbPath: cfg.world.bilibili.dbPath,
-      }),
-    });
+    const biliMod = await loadOptionalPlugin(
+      "@penguinharness/ema-world-bilibili",
+      "../../ema-world-bilibili/dist/index.js",
+    );
+    if (typeof biliMod?.BilibiliWorld === "function") {
+      const hasPollTargets =
+        cfg.world.bilibili.rooms.length > 0 ||
+        cfg.world.bilibili.videoTargets.length > 0 ||
+        cfg.world.bilibili.dmTargets.length > 0;
+      discovered.push({
+        worldId: "bilibili",
+        world: new biliMod.BilibiliWorld({
+          rooms: cfg.world.bilibili.rooms,
+          videoTargets: cfg.world.bilibili.videoTargets,
+          dmTargets: cfg.world.bilibili.dmTargets,
+          userDataDir: path.join(cfg.world.dataDir, "bilibili-profile"),
+          passive: !hasPollTargets,
+          dbPath: cfg.world.bilibili.dbPath,
+        }),
+      });
+    }
+  } catch (err) {
+    disposeWorldsReverse(discovered);
+    throw err;
   }
 
   return discovered;
@@ -619,16 +655,23 @@ export async function ensureSharedWorldServer(
   }
 
   const initPromise = (async () => {
-    const createdHere = !hub;
+    let createdHere = !hub;
     if (!hub) {
-      const extraWorlds =
-        options.extraWorlds !== undefined
-          ? options.extraWorlds
-          : await discoverStandaloneWorldPlugins(cfg);
-      hub = getOrCreateSharedWorldHub({
-        configPath: cfg.configPath,
-        ...(extraWorlds.length > 0 ? { extraWorlds } : {}),
-      });
+      const discoveredHere = options.extraWorlds === undefined;
+      const extraWorlds = discoveredHere
+        ? await discoverStandaloneWorldPlugins(cfg)
+        : options.extraWorlds!;
+      const racedHub = hubs.get(key);
+      if (racedHub && discoveredHere) {
+        disposeWorldsReverse(extraWorlds);
+        hub = racedHub;
+        createdHere = false;
+      } else {
+        hub = getOrCreateSharedWorldHub({
+          configPath: cfg.configPath,
+          ...(extraWorlds.length > 0 ? { extraWorlds } : {}),
+        });
+      }
     }
 
     if (!hub.httpServer) {

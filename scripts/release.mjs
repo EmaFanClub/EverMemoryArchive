@@ -23,7 +23,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { verifyUseEmaTarball, verifyZeroNpmPlugins } from "./check-packages.mjs";
+import { verifyAllPluginTarballs, verifyZeroNpmPlugins } from "./check-packages.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -478,10 +478,10 @@ async function main() {
     verifyZeroNpmPlugins(REPO_ROOT);
     console.log("  Verified all @penguinharness/* plugins satisfy zero-npm direct-install rules.");
 
-    // 2c. Verify packages/use-ema tarball ships both Studio UI bundle and silk.wasm
-    verifyUseEmaTarball(REPO_ROOT, childEnv());
+    // 2c. Verify every @penguinharness/* tarball (no workspace: leaks, entry + use-ema UI/WASM assets)
+    const packedPlugins = verifyAllPluginTarballs(REPO_ROOT, childEnv());
     console.log(
-      "  Verified packages/use-ema tarball includes workbenches/ema/ui/dist/app.js and dist/silk.wasm.",
+      `  Verified ${packedPlugins.length} plugin tarballs (zero workspace: leaks, all entries & use-ema app.js/style.css/silk.wasm present).`,
     );
 
     if (dryRun) {

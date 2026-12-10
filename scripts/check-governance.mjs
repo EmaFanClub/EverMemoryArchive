@@ -24,6 +24,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -127,9 +128,158 @@ function isTestFile(rel) {
   );
 }
 
-function checkPackageBoundaries(trackedFiles, ratchet, errors) {
+const JS_TS_EXTS = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs"]);
+
+const FORBIDDEN_CORE_MODULES_IN_WORLD_PLUGINS = [
+  /^index\.(?:d\.ts|ts|js)$/,
+  /^cli\.(?:d\.ts|ts|js)$/,
+  /^training\//,
+  /^dreaming\//,
+  /^compaction\//,
+  /^testing\//,
+  /^prompts\//,
+  /^cognition\/(?:llm-client|persona-mutator)\./,
+];
+
+function unwrapTsExpression(expr) {
+  let cur = expr;
+  while (
+    ts.isParenthesizedExpression(cur) ||
+    ts.isAsExpression(cur) ||
+    ts.isTypeAssertionExpression(cur) ||
+    ts.isSatisfiesExpression(cur) ||
+    ts.isNonNullExpression(cur)
+  ) {
+    cur = cur.expression;
+  }
+  return cur;
+}
+
+function resolveStaticStringExpr(expr, constStrings) {
+  const unwrapped = unwrapTsExpression(expr);
+  if (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) {
+    return unwrapped.text;
+  }
+  if (ts.isIdentifier(unwrapped) && constStrings.has(unwrapped.text)) {
+    return constStrings.get(unwrapped.text);
+  }
+  return null;
+}
+
+/**
+ * Extracts all static, type, and dynamic module references from a TS/JS file
+ * using the TypeScript Compiler API AST (never regexes on source syntax).
+ */
+export function extractModuleReferencesFromSource(fileName, sourceText) {
+  const sf = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true);
+  const constStrings = new Map();
+
+  // First pass: collect top-level & block-local `const name = "literal"` bindings
+  const collectConsts = (node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      node.parent &&
+      ts.isVariableDeclarationList(node.parent) &&
+      (node.parent.flags & ts.NodeFlags.Const) !== 0
+    ) {
+      const unwrapped = unwrapTsExpression(node.initializer);
+      if (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) {
+        // Only record unambiguous bindings (if shadowed later, delete to stay conservative)
+        if (constStrings.has(node.name.text)) {
+          constStrings.set(node.name.text, null);
+        } else {
+          constStrings.set(node.name.text, unwrapped.text);
+        }
+      }
+    }
+    ts.forEachChild(node, collectConsts);
+  };
+  collectConsts(sf);
+  for (const [k, v] of constStrings.entries()) {
+    if (v === null) constStrings.delete(k);
+  }
+
+  const requireAliases = new Set(["require"]);
+  const collectAliases = (node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      ts.isCallExpression(node.initializer)
+    ) {
+      const callee = node.initializer.expression;
+      const isCreateRequire =
+        (ts.isIdentifier(callee) && callee.text === "createRequire") ||
+        (ts.isPropertyAccessExpression(callee) && callee.name.text === "createRequire");
+      if (isCreateRequire) {
+        requireAliases.add(node.name.text);
+      }
+    }
+    ts.forEachChild(node, collectAliases);
+  };
+  collectAliases(sf);
+
+  const refs = [];
+  const visit = (node) => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      refs.push({ kind: "static", specifier: node.moduleSpecifier.text });
+    } else if (
+      ts.isExportDeclaration(node) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      refs.push({ kind: "static", specifier: node.moduleSpecifier.text });
+    } else if (
+      ts.isImportEqualsDeclaration(node) &&
+      ts.isExternalModuleReference(node.moduleReference) &&
+      ts.isStringLiteral(node.moduleReference.expression)
+    ) {
+      refs.push({ kind: "static", specifier: node.moduleReference.expression.text });
+    } else if (
+      ts.isImportTypeNode(node) &&
+      ts.isLiteralTypeNode(node.argument) &&
+      ts.isStringLiteral(node.argument.literal)
+    ) {
+      refs.push({ kind: "type", specifier: node.argument.literal.text });
+    } else if (ts.isCallExpression(node)) {
+      const isDynamicImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
+      const isRequire =
+        (ts.isIdentifier(node.expression) && requireAliases.has(node.expression.text)) ||
+        (ts.isPropertyAccessExpression(node.expression) &&
+          ts.isIdentifier(node.expression.expression) &&
+          requireAliases.has(node.expression.expression.text) &&
+          node.expression.name.text === "resolve");
+      if ((isDynamicImport || isRequire) && node.arguments.length > 0) {
+        const arg = node.arguments[0];
+        const resolved = resolveStaticStringExpr(arg, constStrings);
+        refs.push({
+          kind: "dynamic",
+          specifier: resolved,
+          expressionText: arg.getText(sf),
+        });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return refs;
+}
+
+function loadTsProgramSourceFiles(pkgDir) {
+  const tsconfigPath = path.join(pkgDir, "tsconfig.json");
+  if (!fs.existsSync(tsconfigPath)) return [];
+  const readRes = ts.readConfigFile(tsconfigPath, ts.sys.readFile);
+  if (readRes.error) return [];
+  const parsed = ts.parseJsonConfigFileContent(readRes.config, ts.sys, pkgDir);
+  const program = ts.createProgram(parsed.fileNames, parsed.options);
+  return program.getSourceFiles().map((sf) => path.resolve(sf.fileName));
+}
+
+export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot = REPO_ROOT) {
   // 1a. packages/ema/package.json must never depend on @penguinharness/*
-  const emaPkgPath = path.join(REPO_ROOT, "packages/ema/package.json");
+  const emaPkgPath = path.join(repoRoot, "packages/ema/package.json");
   const emaPkg = JSON.parse(fs.readFileSync(emaPkgPath, "utf8"));
   for (const field of [
     "dependencies",
@@ -144,36 +294,42 @@ function checkPackageBoundaries(trackedFiles, ratchet, errors) {
     }
   }
 
-  // 1b. packages/ema/src/** must never reference @penguinharness/* (except explicit CLI / standalone hub loaders)
+  // 1b. AST check on packages/ema/src/**: zero static/type plugin imports; dynamic loading allowlisted
   const ALLOWED_RUNTIME_PLUGIN_LOADERS = new Set([
     "packages/ema/src/cli.ts",
     "packages/ema/src/world-server.ts",
   ]);
-  const staticImportRe =
-    /(?:from\s+|import\s*\(\s*|require\s*\(\s*)["'](@penguinharness\/[^"']+)["']/g;
-  const anyPluginPkgRe = /["'](@penguinharness\/[^"']+)["']/g;
+  const isPluginSpecifier = (spec) =>
+    typeof spec === "string" &&
+    (spec.startsWith("@penguinharness/") ||
+      /(?:^|\/)(?:ema-world-[^/]+|use-ema|ema-persona-[^/]+)(?:\/|$)/.test(spec));
+
   for (const rel of trackedFiles) {
-    if (!rel.startsWith("packages/ema/src/") || !CODE_EXTS.has(path.extname(rel))) continue;
-    const text = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
-    for (const m of text.matchAll(staticImportRe)) {
-      errors.push(
-        `[G-5] ${rel} statically imports plugin package "${m[1]}" (core -> plugin dependency forbidden)`,
-      );
-    }
-    if (!ALLOWED_RUNTIME_PLUGIN_LOADERS.has(rel)) {
-      for (const m of text.matchAll(anyPluginPkgRe)) {
-        // Allow HTTP route prefix constant "/api/plugins/@penguinharness/use-ema" only when prefixed by /api/plugins/
-        if (text.includes(`/api/plugins/${m[1]}`)) continue;
+    if (!rel.startsWith("packages/ema/src/") || !JS_TS_EXTS.has(path.extname(rel))) continue;
+    const text = fs.readFileSync(path.join(repoRoot, rel), "utf8");
+    const refs = extractModuleReferencesFromSource(rel, text);
+    for (const ref of refs) {
+      if (ref.kind !== "dynamic" && isPluginSpecifier(ref.specifier)) {
         errors.push(
-          `[G-5] ${rel} references plugin package "${m[1]}" outside allowed runtime discovery entrypoints (cli.ts, world-server.ts)`,
+          `[G-5] ${rel} statically imports plugin module "${ref.specifier}" (core -> plugin dependency forbidden)`,
         );
+      } else if (ref.kind === "dynamic" && !ALLOWED_RUNTIME_PLUGIN_LOADERS.has(rel)) {
+        if (ref.specifier === null) {
+          errors.push(
+            `[G-5] ${rel} uses non-literal dynamic import/require (${ref.expressionText}) outside allowed runtime discovery entrypoints (cli.ts, world-server.ts)`,
+          );
+        } else if (isPluginSpecifier(ref.specifier)) {
+          errors.push(
+            `[G-5] ${rel} dynamically loads plugin module "${ref.specifier}" outside allowed runtime discovery entrypoints (cli.ts, world-server.ts)`,
+          );
+        }
       }
     }
   }
 
   // 1c. No new concrete world directories under packages/ema/src/worlds/
   const allowedLegacy = new Set(ratchet.allowedLegacyCoreWorlds || []);
-  const worldsDir = path.join(REPO_ROOT, "packages/ema/src/worlds");
+  const worldsDir = path.join(repoRoot, "packages/ema/src/worlds");
   if (fs.existsSync(worldsDir)) {
     for (const entry of fs.readdirSync(worldsDir, { withFileTypes: true })) {
       if (entry.isDirectory() && !allowedLegacy.has(entry.name)) {
@@ -184,18 +340,64 @@ function checkPackageBoundaries(trackedFiles, ratchet, errors) {
       }
     }
   }
-  // 1d. Standalone world plugin sources must import from @prism-shadow/EverMemoryArchive/world-sdk (never the root barrel)
-  const rootBarrelRe = /from\s+["']@prism-shadow\/EverMemoryArchive["']/g;
+
+  // 1d. AST check on packages/ema-world-*/src/**: forbid root @prism-shadow/EverMemoryArchive barrel
   for (const rel of trackedFiles) {
-    if (!/^packages\/ema-world-[^/]+\/src\//.test(rel) || !CODE_EXTS.has(path.extname(rel))) {
+    if (!/^packages\/ema-world-[^/]+\/src\//.test(rel) || !JS_TS_EXTS.has(path.extname(rel))) {
       continue;
     }
-    const text = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
-    if (rootBarrelRe.test(text)) {
-      errors.push(
-        `[G-5] ${rel} imports the root "@prism-shadow/EverMemoryArchive" barrel; ` +
-          `import from "@prism-shadow/EverMemoryArchive/world-sdk" instead to prevent bundling core runtime into world plugins.`,
-      );
+    const text = fs.readFileSync(path.join(repoRoot, rel), "utf8");
+    const refs = extractModuleReferencesFromSource(rel, text);
+    for (const ref of refs) {
+      if (ref.specifier === "@prism-shadow/EverMemoryArchive") {
+        errors.push(
+          `[G-5] ${rel} imports the root "@prism-shadow/EverMemoryArchive" barrel (${ref.kind}); ` +
+            `import from "@prism-shadow/EverMemoryArchive/world-sdk" instead to prevent bundling core runtime into world plugins.`,
+        );
+      } else if (typeof ref.specifier === "string" && /(?:^|\/)packages\/ema\//.test(ref.specifier)) {
+        errors.push(
+          `[G-5] ${rel} bypasses package exports via direct path "${ref.specifier}"; import from "@prism-shadow/EverMemoryArchive/world-sdk".`,
+        );
+      }
+    }
+  }
+
+  // 1e. Compiler transitive module graph check (ts.createProgram) — catches indirect/transitive leaks
+  const packagesDir = path.join(repoRoot, "packages");
+  const emaPkgDir = path.join(packagesDir, "ema");
+  const emaDistPrefix = `${path.join(emaPkgDir, "dist")}${path.sep}`;
+  const emaSrcPrefix = `${path.join(emaPkgDir, "src")}${path.sep}`;
+
+  if (fs.existsSync(path.join(emaPkgDir, "tsconfig.json"))) {
+    const coreFiles = loadTsProgramSourceFiles(emaPkgDir);
+    for (const absFile of coreFiles) {
+      const relFromPackages = path.relative(packagesDir, absFile).replace(/\\/g, "/");
+      if (/^(?:ema-world-[^/]+|use-ema|ema-persona-[^/]+)\//.test(relFromPackages)) {
+        errors.push(
+          `[G-5] Core packages/ema TypeScript module graph transitively includes plugin file "packages/${relFromPackages}".`,
+        );
+      }
+    }
+  }
+
+  if (fs.existsSync(packagesDir)) {
+    for (const entry of fs.readdirSync(packagesDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith("ema-world-")) continue;
+      const worldPkgDir = path.join(packagesDir, entry.name);
+      const sourceFiles = loadTsProgramSourceFiles(worldPkgDir);
+      for (const absFile of sourceFiles) {
+        let innerRel = null;
+        if (absFile.startsWith(emaDistPrefix)) {
+          innerRel = absFile.slice(emaDistPrefix.length).replace(/\\/g, "/");
+        } else if (absFile.startsWith(emaSrcPrefix)) {
+          innerRel = absFile.slice(emaSrcPrefix.length).replace(/\\/g, "/");
+        }
+        if (innerRel && FORBIDDEN_CORE_MODULES_IN_WORLD_PLUGINS.some((re) => re.test(innerRel))) {
+          errors.push(
+            `[G-5] packages/${entry.name} TypeScript module graph transitively pulls non-SDK core module "packages/ema/${innerRel}".`,
+          );
+        }
+      }
     }
   }
 }
@@ -381,4 +583,6 @@ function main() {
   );
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

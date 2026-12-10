@@ -297,4 +297,58 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
     expect(resolved.configPath).toBe(path.resolve(cfg.configPath));
     expect(resolved.url).toBe(cfg.world.url.replace(/\/+$/, ""));
   });
+
+  it("panics instead of silently dropping extraWorlds on an already-created SharedWorldHub", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-hub-extra-conflict-"));
+    disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+    const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
+
+    const hub = getOrCreateSharedWorldHub({ configPath: cfg.configPath });
+    disposables.push(() => hub.dispose());
+
+    const dummyWorld = {
+      start: () => ({ dispose: () => {} }),
+      interact: () => ({ dispose: () => {} }),
+    } as any;
+
+    expect(() =>
+      getOrCreateSharedWorldHub({
+        configPath: cfg.configPath,
+        extraWorlds: [{ worldId: "web", world: dummyWorld }],
+      }),
+    ).toThrow(/cannot silently ignore extraWorlds/);
+  });
+
+  it("disposes unstarted trailing extraWorlds when an earlier world fails to start", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-hub-start-unwind-"));
+    disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+    const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
+
+    const { createWorldHubInstance } = await import("../src/world-server.js");
+    let trailingDisposed = 0;
+    const failingWorld = {
+      start: () => {
+        throw new Error("boom-on-start");
+      },
+      interact: () => ({ dispose: () => {} }),
+    } as any;
+    const trailingWorld = {
+      start: () => ({ dispose: () => {} }),
+      interact: () => ({ dispose: () => {} }),
+      dispose: () => {
+        trailingDisposed++;
+      },
+    } as any;
+
+    expect(() =>
+      createWorldHubInstance({
+        configPath: cfg.configPath,
+        extraWorlds: [
+          { worldId: "alpha", world: failingWorld },
+          { worldId: "beta", world: trailingWorld },
+        ],
+      }),
+    ).toThrow(/boom-on-start/);
+    expect(trailingDisposed).toBe(1);
+  });
 });

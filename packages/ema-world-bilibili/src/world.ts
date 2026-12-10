@@ -114,6 +114,7 @@ export class BilibiliWorld extends EmaWorld {
   private passive: boolean;
   private timezone: string;
   private storageStatePath?: string;
+  private cookiePath?: string;
   private userDataDir?: string;
 
   private dispatchesHistory: BilibiliDispatchRecord[] = [];
@@ -201,6 +202,7 @@ export class BilibiliWorld extends EmaWorld {
     }
 
     this.storageStatePath = statePath;
+    this.cookiePath = cookiePath;
     this.userDataDir = options.userDataDir;
     this.commentPollInterval = options.commentPollInterval ?? 10000;
     this.dmPollInterval = options.dmPollInterval ?? 10000;
@@ -272,6 +274,7 @@ export class BilibiliWorld extends EmaWorld {
       ownerUid: this.ownerUid,
       userDataDir: this.userDataDir,
       storageStatePath: this.storageStatePath,
+      cookiePath: this.cookiePath,
       feedBrowser,
       loginSessionFactory: options.loginSessionFactory,
       socialStore: this.socialStore,

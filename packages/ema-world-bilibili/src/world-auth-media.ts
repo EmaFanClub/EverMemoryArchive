@@ -63,6 +63,7 @@ export interface BilibiliAuthMediaControllerOptions {
   ownerUid?: string;
   userDataDir?: string;
   storageStatePath?: string;
+  cookiePath?: string;
   feedBrowser: (options?: BilibiliBrowseFeedOptions) => Promise<BilibiliBrowseFeedResult>;
   loginSessionFactory?: (options: BilibiliLoginOptions) => Promise<BilibiliLoginSession>;
   socialStore: BilibiliSocialStore;
@@ -78,6 +79,7 @@ export class BilibiliAuthMediaController {
   private readonly ownerUid?: string;
   private readonly userDataDir?: string;
   private readonly storageStatePath?: string;
+  private readonly cookiePath?: string;
   private readonly feedBrowser: (
     options?: BilibiliBrowseFeedOptions,
   ) => Promise<BilibiliBrowseFeedResult>;
@@ -118,6 +120,7 @@ export class BilibiliAuthMediaController {
     this.ownerUid = options.ownerUid;
     this.userDataDir = options.userDataDir;
     this.storageStatePath = options.storageStatePath;
+    this.cookiePath = options.cookiePath;
     this.feedBrowser = options.feedBrowser;
     this.loginSessionFactory = options.loginSessionFactory;
     this.socialStore = options.socialStore;
@@ -159,7 +162,7 @@ export class BilibiliAuthMediaController {
       profileDir,
       storageStatePath:
         this.storageStatePath || path.join(parentDir, "bilibili-storage-state.json"),
-      cookieSavePath: path.join(parentDir, "bilibili-cookies.json"),
+      cookieSavePath: this.cookiePath || path.join(parentDir, "bilibili-cookies.json"),
       qrImagePath: path.join(parentDir, ".bilibili-login-qrcode.png"),
     };
   }

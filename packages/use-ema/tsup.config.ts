@@ -1,14 +1,16 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "tsup";
 
 const require = createRequire(import.meta.url);
+const PKG_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 function copySilkWasmToDist(): void {
   try {
     const wasmSrc = require.resolve("silk-wasm/lib/silk.wasm");
-    const wasmDest = path.resolve(process.cwd(), "dist", "silk.wasm");
+    const wasmDest = path.resolve(PKG_DIR, "dist", "silk.wasm");
     fs.mkdirSync(path.dirname(wasmDest), { recursive: true });
     fs.copyFileSync(wasmSrc, wasmDest);
   } catch (err) {
@@ -25,8 +27,8 @@ const UI_STYLE_MODULES = [
 ];
 
 function bundleUiStylesheet(): void {
-  const stylesDir = path.resolve(process.cwd(), "workbenches/ema/ui/styles");
-  const outPath = path.resolve(process.cwd(), "workbenches/ema/ui/dist/style.css");
+  const stylesDir = path.resolve(PKG_DIR, "workbenches/ema/ui/styles");
+  const outPath = path.resolve(PKG_DIR, "workbenches/ema/ui/dist/style.css");
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   const parts = UI_STYLE_MODULES.map((name) => {
     const filePath = path.join(stylesDir, name);
