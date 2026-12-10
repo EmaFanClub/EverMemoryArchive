@@ -21,7 +21,7 @@ import {
   type EmaWorldPart,
   type Id,
   type EmaRouteContext,
-} from "@prism-shadow/EverMemoryArchive";
+} from "@prism-shadow/EverMemoryArchive/world-sdk";
 import {
   type EmaNode,
   type EmaChannelItem,
@@ -29,8 +29,8 @@ import {
   type EmaActionDoc,
   createTemporalEnvelope,
   formatAgentRelativeTime,
-} from "@prism-shadow/EverMemoryArchive";
-import { assertAgentIdentity } from "@prism-shadow/EverMemoryArchive";
+} from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { assertAgentIdentity } from "@prism-shadow/EverMemoryArchive/world-sdk";
 import type {
   WebChannel,
   WebChannelKind,

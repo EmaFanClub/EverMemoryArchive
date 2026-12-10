@@ -6,10 +6,19 @@
  * - RFC-0002 (Social Media Channel Architecture: EmaNode, EmaChannel, EmaChannelItem)
  */
 
-import type { EmaWorldPart, Id } from "@prism-shadow/EverMemoryArchive";
-import type { EmaChannel } from "@prism-shadow/EverMemoryArchive";
+import type { EmaWorldPart, Id } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import type { EmaChannel } from "@prism-shadow/EverMemoryArchive/world-sdk";
 
-export * from "@prism-shadow/EverMemoryArchive";
+export {
+  createTemporalEnvelope,
+  formatAgentRelativeTime,
+  type EmaActionDoc,
+  type EmaChannel,
+  type EmaChannelItem,
+  type EmaNode,
+  type EmaTemporalContext,
+  type EmaTemporalEnvelope,
+} from "@prism-shadow/EverMemoryArchive/world-sdk";
 
 // ============================================================================
 // RFC-0002 Channel Types for WebWorld

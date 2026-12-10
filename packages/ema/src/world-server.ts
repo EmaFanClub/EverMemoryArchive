@@ -305,9 +305,71 @@ export function getOrCreateSharedWorldHub(options: SharedWorldHubOptions = {}): 
   if (existing) {
     return existing;
   }
-  const hub = createWorldHubInstance({ configPath: cfg.configPath });
+  const hub = createWorldHubInstance({
+    configPath: cfg.configPath,
+    ...(options.extraWorlds ? { extraWorlds: options.extraWorlds } : {}),
+  });
   hubs.set(key, hub);
   return hub;
+}
+
+async function discoverStandaloneWorldPlugins(
+  cfg: ReturnType<typeof loadEmaGlobalConfig>,
+): Promise<Array<{ worldId: string; world: EmaWorld }>> {
+  const discovered: Array<{ worldId: string; world: EmaWorld }> = [];
+  const loadOptionalPlugin = async (pkgName: string, siblingRel: string): Promise<any> => {
+    try {
+      return await import(pkgName);
+    } catch {
+      try {
+        return await import(new URL(siblingRel, import.meta.url).href);
+      } catch {
+        return null;
+      }
+    }
+  };
+
+  const webMod = await loadOptionalPlugin(
+    "@penguinharness/ema-world-web",
+    "../../ema-world-web/dist/index.js",
+  );
+  if (typeof webMod?.WebWorld === "function") {
+    const pinnedPersonaId = Object.keys(cfg.activities?.personas || {})[0];
+    discovered.push({
+      worldId: "web",
+      world: new webMod.WebWorld({
+        initialSessions: cfg.world.web.initialSessions,
+        companionId: pinnedPersonaId || "companion",
+        companionName: pinnedPersonaId || "EMA Companion",
+        dbPath: cfg.world.web.dbPath,
+        heartbeatIntervalMs: 0,
+      }),
+    });
+  }
+
+  const biliMod = await loadOptionalPlugin(
+    "@penguinharness/ema-world-bilibili",
+    "../../ema-world-bilibili/dist/index.js",
+  );
+  if (typeof biliMod?.BilibiliWorld === "function") {
+    const hasPollTargets =
+      cfg.world.bilibili.rooms.length > 0 ||
+      cfg.world.bilibili.videoTargets.length > 0 ||
+      cfg.world.bilibili.dmTargets.length > 0;
+    discovered.push({
+      worldId: "bilibili",
+      world: new biliMod.BilibiliWorld({
+        rooms: cfg.world.bilibili.rooms,
+        videoTargets: cfg.world.bilibili.videoTargets,
+        dmTargets: cfg.world.bilibili.dmTargets,
+        userDataDir: path.join(cfg.world.dataDir, "bilibili-profile"),
+        passive: !hasPollTargets,
+        dbPath: cfg.world.bilibili.dbPath,
+      }),
+    });
+  }
+
+  return discovered;
 }
 
 export function resolveEffectiveWorldConfigPath(options: {
@@ -559,7 +621,14 @@ export async function ensureSharedWorldServer(
   const initPromise = (async () => {
     const createdHere = !hub;
     if (!hub) {
-      hub = getOrCreateSharedWorldHub({ configPath: cfg.configPath });
+      const extraWorlds =
+        options.extraWorlds !== undefined
+          ? options.extraWorlds
+          : await discoverStandaloneWorldPlugins(cfg);
+      hub = getOrCreateSharedWorldHub({
+        configPath: cfg.configPath,
+        ...(extraWorlds.length > 0 ? { extraWorlds } : {}),
+      });
     }
 
     if (!hub.httpServer) {

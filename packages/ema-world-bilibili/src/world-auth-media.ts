@@ -8,7 +8,7 @@ import {
   type EmaBudgetLedger,
   type EmaBudgetPolicyConfig,
   type EmaBudgetTrack,
-} from "@prism-shadow/EverMemoryArchive";
+} from "@prism-shadow/EverMemoryArchive/world-sdk";
 import {
   BilibiliLoginManager,
   type BilibiliBrowseFeedOptions,

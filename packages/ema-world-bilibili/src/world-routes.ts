@@ -6,7 +6,7 @@ import type {
   EmaRouteContext,
   EmaWorldPart,
   Id,
-} from "@prism-shadow/EverMemoryArchive";
+} from "@prism-shadow/EverMemoryArchive/world-sdk";
 import {
   createTemporalEnvelope,
   type BilibiliChannel,

@@ -11,9 +11,6 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import {
   WebWorld,
-  installWebChannelProtocolToAgentsMd,
-  WEB_CHANNEL_PROTOCOL_START_MARKER,
-  WEB_CHANNEL_PROTOCOL_END_MARKER,
   type WebOutboundEvent,
   type WebInboundEventPayload,
 } from "../src/index.js";
@@ -885,25 +882,7 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
     });
   });
 
-  describe("10. RFC-0002 Web Channel Protocol & Identity Hydration", () => {
-    it("injects RFC-0002 channel protocol into AGENTS.md idempotently", () => {
-      const initial = "# Aoi Rei\n\nGentle companion.\n";
-      const updatedAgentsMd = installWebChannelProtocolToAgentsMd(initial, {
-        dbPath: "/tmp/ema-test-web.sqlite",
-      });
-
-      expect(updatedAgentsMd).toContain(WEB_CHANNEL_PROTOCOL_START_MARKER);
-      expect(updatedAgentsMd).toContain(WEB_CHANNEL_PROTOCOL_END_MARKER);
-      expect(updatedAgentsMd).toContain("/world/web/channels/web:chatroom:default/items");
-      expect(updatedAgentsMd).toContain("/world/web/actions/message.post");
-
-      // Idempotent re-injection
-      const secondPass = installWebChannelProtocolToAgentsMd(updatedAgentsMd, {
-        dbPath: "/tmp/ema-test-web.sqlite",
-      });
-      expect(secondPass.split(WEB_CHANNEL_PROTOCOL_START_MARKER).length - 1).toBe(1);
-    });
-
+  describe("10. WebWorld Identity Hydration", () => {
     it("hydrates companion and owner identity from existing SQLite seen_social_nodes when options omit them", () => {
       const tmpDir = fs.mkdtempSync("/tmp/ema-web-identity-test-");
       const dbPath = path.join(tmpDir, "web-world.sqlite");

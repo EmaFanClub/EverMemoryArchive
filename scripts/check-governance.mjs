@@ -144,15 +144,30 @@ function checkPackageBoundaries(trackedFiles, ratchet, errors) {
     }
   }
 
-  // 1b. packages/ema/src/** must never import @penguinharness/*
-  const importRe = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)["'](@penguinharness\/[^"']+)["']/g;
+  // 1b. packages/ema/src/** must never reference @penguinharness/* (except explicit CLI / standalone hub loaders)
+  const ALLOWED_RUNTIME_PLUGIN_LOADERS = new Set([
+    "packages/ema/src/cli.ts",
+    "packages/ema/src/world-server.ts",
+  ]);
+  const staticImportRe =
+    /(?:from\s+|import\s*\(\s*|require\s*\(\s*)["'](@penguinharness\/[^"']+)["']/g;
+  const anyPluginPkgRe = /["'](@penguinharness\/[^"']+)["']/g;
   for (const rel of trackedFiles) {
     if (!rel.startsWith("packages/ema/src/") || !CODE_EXTS.has(path.extname(rel))) continue;
     const text = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
-    for (const m of text.matchAll(importRe)) {
+    for (const m of text.matchAll(staticImportRe)) {
       errors.push(
-        `[G-5] ${rel} imports plugin package "${m[1]}" (core -> plugin dependency forbidden)`,
+        `[G-5] ${rel} statically imports plugin package "${m[1]}" (core -> plugin dependency forbidden)`,
       );
+    }
+    if (!ALLOWED_RUNTIME_PLUGIN_LOADERS.has(rel)) {
+      for (const m of text.matchAll(anyPluginPkgRe)) {
+        // Allow HTTP route prefix constant "/api/plugins/@penguinharness/use-ema" only when prefixed by /api/plugins/
+        if (text.includes(`/api/plugins/${m[1]}`)) continue;
+        errors.push(
+          `[G-5] ${rel} references plugin package "${m[1]}" outside allowed runtime discovery entrypoints (cli.ts, world-server.ts)`,
+        );
+      }
     }
   }
 
@@ -167,6 +182,20 @@ function checkPackageBoundaries(trackedFiles, ratchet, errors) {
             `create a standalone package under packages/ema-world-${entry.name}/ instead.`,
         );
       }
+    }
+  }
+  // 1d. Standalone world plugin sources must import from @prism-shadow/EverMemoryArchive/world-sdk (never the root barrel)
+  const rootBarrelRe = /from\s+["']@prism-shadow\/EverMemoryArchive["']/g;
+  for (const rel of trackedFiles) {
+    if (!/^packages\/ema-world-[^/]+\/src\//.test(rel) || !CODE_EXTS.has(path.extname(rel))) {
+      continue;
+    }
+    const text = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+    if (rootBarrelRe.test(text)) {
+      errors.push(
+        `[G-5] ${rel} imports the root "@prism-shadow/EverMemoryArchive" barrel; ` +
+          `import from "@prism-shadow/EverMemoryArchive/world-sdk" instead to prevent bundling core runtime into world plugins.`,
+      );
     }
   }
 }

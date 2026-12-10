@@ -1,0 +1,252 @@
+import type { LiveConversationTurn, SceneMemoryIndexItem } from "../cognition/types.js";
+import { extractJsonFromLlm } from "../cognition/persona-mutator.js";
+import { formatTurnsSnippet, type ExtractedOpenLoopDraft } from "./micro-dream-types.js";
+
+export interface ParsedMicroDreamD0Output {
+  title: string;
+  summary: string;
+  innerOSArc: string;
+  keyFacts: string[];
+  extractedOpenLoops: ExtractedOpenLoopDraft[];
+  resolvedLoopIds: string[];
+  extractedSoftThreads: Array<{ topic: string; context: string; updatedAt: string }>;
+  extractedCommonGround: Array<{ dimension: string; summary: string; updatedAt: string }>;
+  chemistryLesson: string;
+}
+
+export function buildMicroDreamD0Prompt(params: {
+  singleExplicitScope: boolean;
+  targetCharacter: string;
+  protagonistName?: string;
+  firstTurnIndex: number;
+  lastTurnIndex: number;
+  primaryChannel: string;
+  channels: string[];
+  archiveRef: string;
+  newTurns: LiveConversationTurn[];
+  existingOpenLoops: ReadonlyArray<{ id: string; title: string; summary: string }>;
+}): string {
+  const {
+    singleExplicitScope,
+    targetCharacter,
+    protagonistName,
+    firstTurnIndex,
+    lastTurnIndex,
+    primaryChannel,
+    channels,
+    archiveRef,
+    newTurns,
+    existingOpenLoops,
+  } = params;
+  const protagonistLabel = protagonistName || "主人";
+  const existingLoopsHint =
+    singleExplicitScope && existingOpenLoops.length > 0
+      ? [
+          ``,
+          `【当前该频道未闭合事件（如本组对话已明确完成/取消/答复结果，请把其 id 填入 resolvedLoopIds）】`,
+          ...existingOpenLoops.map((l) => `- [${l.id}] ${l.title}: ${l.summary}`),
+        ].join("\n")
+      : "";
+
+  return singleExplicitScope
+    ? [
+        `[EMA 后台微做梦 D_0 — 仅整理记忆索引，严禁调用任何工具或发送消息]`,
+        `你刚刚处理完一组新消息（回合 ${firstTurnIndex}..${lastTurnIndex}，频道：${primaryChannel}，冷归档指针：${archiveRef}）。`,
+        `请以「${targetCharacter}」的第一人称视角，把刚刚这组新互动浓缩成一条极简、高信息密度的 Memory Index 项，要求保留所有关键事实、人物/频道上下文、时间约定、更正与情绪变化，绝不编造；提到关系主角时保持与人设一致的称呼（优先用「${protagonistLabel}」，不要生硬改叫「对方」）。`,
+        `同时仅基于下方【本组新增轨迹摘要】判断是否有值得后续跟进的「未闭合事件（openLoops）」（没有则填空数组，绝不要混入其他频道的历史）：既包含显式承诺（如「这就去淘歌」，dueInMinutes 填 3~10），也包含低门槛状态关怀（如 ${protagonistLabel} 发了「[睡觉觉]/好困/好累/去忙一会儿」，可记 1 条 60~150 分钟后的温柔回访点，方便之后轻声问候）。`,
+        `另外可选提取三项轻社交沉淀（没有就留空，绝不硬凑）：`,
+        `- softThreads：随口提过的偏好、正在忙的事、有趣小梗（供之后自然回响，不是硬承诺）；`,
+        `- commonGroundUpdates：从对话中新了解到的 ${protagonistLabel} 生活维度（维度参考：作息与日常节奏/喜欢的音乐与曲风/日常饮食与小确幸/放松解压方式/最近在忙的事/爱看的作品与梗）；`,
+        `- chemistryLesson：仅在出现明确的喜好边界或纠偏时，用 1 句 30 字以内、符合角色温软口吻的第一人称相处心得记下（严禁把乐评术语或社交技巧模板写成心得），没有则填 ""。`,
+        ``,
+        `【本组新增轨迹摘要】`,
+        formatTurnsSnippet(newTurns),
+        existingLoopsHint,
+        ``,
+        `请严格输出纯 JSON（不要多余文本）：`,
+        `{"title":"12字以内短标题","summary":"120字以内高密度摘要","innerOSArc":"60字以内内心情绪变化","keyFacts":["关键事实/约定/偏好1"],"openLoops":[{"title":"10字以内钩子","summary":"一句具体背景","dueInMinutes":5}],"resolvedLoopIds":[],"softThreads":[{"topic":"短主题","context":"一句背景"}],"commonGroundUpdates":[{"dimension":"维度名","summary":"一句具体了解"}],"chemistryLesson":""}`,
+      ].join("\n")
+    : [
+        `[EMA 后台微做梦 D_0 — 仅整理记忆索引，严禁调用任何工具或发送消息]`,
+        `你刚刚处理完一组新消息（回合 ${firstTurnIndex}..${lastTurnIndex}，频道：${channels.join(", ") || "direct"}，冷归档指针：${archiveRef}）。`,
+        `请以「${targetCharacter}」的第一人称视角，把刚刚这组新互动浓缩成一条极简、高信息密度的 Memory Index 项，要求保留所有关键事实、人物/频道上下文、时间约定、更正与情绪变化，绝不编造。`,
+        ``,
+        `【本组新增轨迹摘要】`,
+        formatTurnsSnippet(newTurns),
+        ``,
+        `请严格输出纯 JSON（不要多余文本）：`,
+        `{"title":"12字以内短标题","summary":"120字以内高密度摘要","innerOSArc":"60字以内内心情绪变化","keyFacts":["关键事实/约定/偏好1","关键事实2"]}`,
+      ].join("\n");
+}
+
+export function parseMicroDreamD0Output(
+  rawText: string,
+  singleExplicitScope: boolean,
+  existingOpenLoops: ReadonlyArray<{ id: string; title: string; summary: string }>,
+): ParsedMicroDreamD0Output {
+  let title = "";
+  let summary = "";
+  let innerOSArc = "";
+  let keyFacts: string[] = [];
+  let extractedOpenLoops: ExtractedOpenLoopDraft[] = [];
+  let resolvedLoopIds: string[] = [];
+  let extractedSoftThreads: Array<{ topic: string; context: string; updatedAt: string }> = [];
+  let extractedCommonGround: Array<{ dimension: string; summary: string; updatedAt: string }> = [];
+  let chemistryLesson = "";
+
+  try {
+    const parsed = extractJsonFromLlm<{
+      title?: unknown;
+      summary?: unknown;
+      innerOSArc?: unknown;
+      keyFacts?: unknown;
+      openLoops?: unknown;
+      resolvedLoopIds?: unknown;
+      softThreads?: unknown;
+      commonGroundUpdates?: unknown;
+      chemistryLesson?: unknown;
+    }>(rawText);
+    title = typeof parsed?.title === "string" ? parsed.title.trim().slice(0, 40) : "";
+    summary = typeof parsed?.summary === "string" ? parsed.summary.trim() : "";
+    innerOSArc = typeof parsed?.innerOSArc === "string" ? parsed.innerOSArc.trim() : "";
+    if (Array.isArray(parsed?.keyFacts)) {
+      keyFacts = parsed.keyFacts
+        .map((f) => String(f || "").trim())
+        .filter(Boolean)
+        .slice(0, 5);
+    }
+    if (singleExplicitScope && Array.isArray(parsed?.openLoops)) {
+      extractedOpenLoops = parsed.openLoops
+        .filter(
+          (item: any) =>
+            item &&
+            typeof item === "object" &&
+            typeof item.title === "string" &&
+            item.title.trim() &&
+            typeof item.summary === "string" &&
+            item.summary.trim(),
+        )
+        .map((item: any) => ({
+          title: String(item.title).trim().slice(0, 80),
+          summary: String(item.summary).trim().slice(0, 300),
+          ...(typeof item.dueInMinutes === "number" &&
+          Number.isFinite(item.dueInMinutes) &&
+          item.dueInMinutes > 0
+            ? { dueInMinutes: Math.min(item.dueInMinutes, 14 * 24 * 60) }
+            : {}),
+        }))
+        .slice(0, 4);
+    }
+    if (singleExplicitScope && Array.isArray(parsed?.resolvedLoopIds)) {
+      const validIds = new Set(existingOpenLoops.map((l) => l.id));
+      resolvedLoopIds = parsed.resolvedLoopIds
+        .map((id) => String(id || "").trim())
+        .filter((id) => validIds.has(id));
+    }
+    if (Array.isArray(parsed?.softThreads)) {
+      const nowIso = new Date().toISOString();
+      extractedSoftThreads = parsed.softThreads
+        .filter(
+          (item: any) =>
+            item &&
+            typeof item === "object" &&
+            typeof item.topic === "string" &&
+            item.topic.trim() &&
+            typeof item.context === "string" &&
+            item.context.trim(),
+        )
+        .map((item: any) => ({
+          topic: String(item.topic).trim().slice(0, 32),
+          context: String(item.context).trim().slice(0, 120),
+          updatedAt: nowIso,
+        }))
+        .slice(0, 3);
+    }
+    if (Array.isArray(parsed?.commonGroundUpdates)) {
+      const nowIso = new Date().toISOString();
+      extractedCommonGround = parsed.commonGroundUpdates
+        .filter(
+          (item: any) =>
+            item &&
+            typeof item === "object" &&
+            typeof item.dimension === "string" &&
+            item.dimension.trim() &&
+            typeof item.summary === "string" &&
+            item.summary.trim(),
+        )
+        .map((item: any) => ({
+          dimension: String(item.dimension).trim().slice(0, 24),
+          summary: String(item.summary).trim().slice(0, 120),
+          updatedAt: nowIso,
+        }))
+        .slice(0, 3);
+    }
+    if (typeof parsed?.chemistryLesson === "string" && parsed.chemistryLesson.trim()) {
+      chemistryLesson = parsed.chemistryLesson.trim().slice(0, 80);
+    }
+  } catch {
+    // Handled by caller strict validation
+  }
+
+  return {
+    title,
+    summary,
+    innerOSArc,
+    keyFacts,
+    extractedOpenLoops,
+    resolvedLoopIds,
+    extractedSoftThreads,
+    extractedCommonGround,
+    chemistryLesson,
+  };
+}
+
+export function buildCompressionDreamD1Prompt(params: {
+  attempt: number;
+  maxAttempts: number;
+  bytesBefore: number;
+  maxIndexBytes: number;
+  targetIndexBytes: number;
+  lastRejectHint: string;
+  feedbackMissingFacts: string[];
+  currentIndexMarkdown: string;
+  activeL0: ReadonlyArray<SceneMemoryIndexItem>;
+}): string {
+  const {
+    attempt,
+    maxAttempts,
+    bytesBefore,
+    maxIndexBytes,
+    targetIndexBytes,
+    lastRejectHint,
+    feedbackMissingFacts,
+    currentIndexMarkdown,
+    activeL0,
+  } = params;
+  const targetCharsHint = Math.floor(targetIndexBytes / 3);
+  return [
+    `[EMA_D1_COMPRESS]`,
+    `你是 EverMemoryArchive (EMA) 的记忆压缩与整理引擎（D_1 遗忘门控压缩，第 ${attempt}/${maxAttempts} 轮）。`,
+    `当前记忆索引体积为 ${bytesBefore} 字节（触发上限 ${maxIndexBytes} 字节）。`,
+    `请将下面的全部记忆整理压缩至 **严格不超过 ${targetIndexBytes} 字节（且严格小于 ${bytesBefore} 字节，约 ${targetCharsHint} 个汉字/字符以内）**：`,
+    `1. 把较早的连续 L0 场景归并整理为紧凑的 L1 阶段记忆（l1MemoryIndex），保留近期重要场景为 L0（activeL0）；`,
+    `2. **严格闭包要求**：下方列出的每一个现有活跃 L0 sceneId，必须且仅能出现在 \`activeL0\` 或某个 \`l1MemoryIndex[].sourceSceneIds\` 中一次（绝不遗漏、不重复、不编造新 ID）；`,
+    `3. 合并重复事实时保留最新有效值，保留关键人物、频道/受众边界、承诺约定、喜好禁忌与核心情绪脉络。`,
+    ...(lastRejectHint ? [`\n【上一轮未通过原因】\n${lastRejectHint}`] : []),
+    ...(feedbackMissingFacts.length > 0
+      ? [
+          `\n【上一轮 Fact Teacher 检出的遗忘事实（本轮必须补回）】`,
+          ...feedbackMissingFacts.map((f, idx) => `${idx + 1}. ${f}`),
+        ]
+      : []),
+    ``,
+    `【当前完整记忆索引（${bytesBefore} bytes）】`,
+    currentIndexMarkdown,
+    ``,
+    `【必须完整覆盖的活跃 L0 sceneId 列表】`,
+    activeL0.map((s) => `${s.sceneId} (${s.archiveRef || `archive://L0/${s.sceneId}`})`).join(", "),
+    ``,
+    `请严格输出纯 JSON：`,
+    `{"l1MemoryIndex":[{"epochId":"L1_001","title":"...","timeSpan":"...","sourceSceneIds":["..."],"summary":"...","emotionalEvolutionArc":"...","consolidatedKeyFacts":["..."]}],"activeL0":[{"sceneId":"...","title":"...","setting":"...","summary":"...","innerOSArc":"...","keyFacts":["..."]}]}`,
+  ].join("\n");
+}

@@ -34,6 +34,8 @@ describe("BilibiliWorld Workbench QR Login Flow (bilibili-profile)", () => {
       userDataDir: profileDir,
       passive: true,
       loginSessionFactory: async (opts) => {
+        expect(opts.storageStatePath).toBe(path.join(tmpDir, "bilibili-storage-state.json"));
+        expect(opts.cookieSavePath).toBe(path.join(tmpDir, "bilibili-cookies.json"));
         statusCb = opts.onStatusChange;
         return {
           context: {} as any,

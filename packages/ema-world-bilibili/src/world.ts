@@ -8,13 +8,12 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   EmaWorld,
-  assertAgentIdentity,
   type Disposable,
   type EmaActor,
   type EmaCtx,
   type EmaWorldPart,
   type Id,
-} from "@prism-shadow/EverMemoryArchive";
+} from "@prism-shadow/EverMemoryArchive/world-sdk";
 import {
   BilibiliLoginManager,
   browseBilibiliFeedViaBrowser,
@@ -27,8 +26,6 @@ import {
 } from "./login.js";
 import type { BilibiliInspectResult, BilibiliMediaSenseResult } from "./media-sense.js";
 import {
-  BilibiliContentFilterError,
-  BilibiliRateLimitError,
   type BilibiliChannel,
   type BilibiliCommentSendOptions,
   type BilibiliContentFilterConfig,
@@ -61,6 +58,7 @@ import {
   normalizeBilibiliPartTarget,
 } from "./world-guards.js";
 import { BilibiliInboundIngestor } from "./world-ingest.js";
+import { dispatchBilibiliInteraction } from "./world-outbound.js";
 import { createBilibiliRouteHandler } from "./world-routes.js";
 import { BilibiliSocialStore } from "./world-social-store.js";
 
@@ -160,9 +158,12 @@ export class BilibiliWorld extends EmaWorld {
       this.cookies = { ...options.cookies };
     }
 
-    const defaultStatePath = path.resolve(process.cwd(), "bilibili-storage-state.json");
+    const authBaseDir = options.userDataDir
+      ? path.dirname(path.resolve(options.userDataDir))
+      : process.cwd();
+    const defaultStatePath = path.join(authBaseDir, "bilibili-storage-state.json");
     const statePath = options.storageStatePath ?? defaultStatePath;
-    const defaultCookiePath = path.resolve(process.cwd(), "bilibili-cookies.json");
+    const defaultCookiePath = path.join(authBaseDir, "bilibili-cookies.json");
     const cookiePath = options.cookiePath ?? defaultCookiePath;
 
     if (!this.cookies) {
@@ -567,314 +568,38 @@ export class BilibiliWorld extends EmaWorld {
     this.socialStore.close();
   }
 
-  interact(_ctx: EmaCtx, actor: EmaActor, id: Id, ...args: unknown[]): Disposable {
-    // 1. Strictly verify operating agent identity and actor credentials
-    assertAgentIdentity(this.env);
-    if (!actor || !actor.id || !actor.agentId || !actor.session) {
-      throw new Error("Invalid or unauthenticated EmaActor credentials");
-    }
-
-    let normId = this.normalizePartTarget(id);
-
-    // 2. Parse action and payload
-    let action = "reply";
-    let messageText = "";
-    let actionOptions: Record<string, unknown> = {};
-
-    const isDirectHierarchicalAction =
-      normId === "comment.like" ||
-      normId === "post.publish" ||
-      normId === "dynamic.publish" ||
-      normId === "comment.reply" ||
-      normId === "danmaku.send" ||
-      normId === "dm.send" ||
-      normId === "danmaku.thank_gift" ||
-      normId === "danmaku.thank_superchat" ||
-      normId === "danmaku.thank_guard";
-
-    if (isDirectHierarchicalAction) {
-      action = normId;
-      if (typeof args[0] === "string") {
-        messageText = args[0];
-        if (typeof args[1] === "object" && args[1] !== null) {
-          actionOptions = args[1] as Record<string, unknown>;
-        }
-      } else if (typeof args[0] === "object" && args[0] !== null) {
-        actionOptions = args[0] as Record<string, unknown>;
-        messageText = String(
-          actionOptions.message || actionOptions.text || actionOptions.content || "",
-        );
-      }
-
-      if (action === "comment.like") {
-        normId = String(
-          actionOptions.postId || actionOptions.targetId || this.videoTargets[0] || "video:default",
-        );
-      } else if (action === "post.publish" || action === "dynamic.publish") {
-        normId = "dynamic";
-      } else if (action === "danmaku.send" || action.startsWith("danmaku.thank_")) {
-        const r = actionOptions.roomId ? String(actionOptions.roomId) : this.rooms[0] || "123456";
-        normId = r.startsWith("room:") ? r : `room:${r}`;
-      } else if (action === "comment.reply") {
-        const t =
-          actionOptions.targetId || actionOptions.postId
-            ? String(actionOptions.targetId || actionOptions.postId)
-            : this.videoTargets[0] || "default";
-        normId = t.startsWith("video:") || t.startsWith("opus:") ? t : `video:${t}`;
-      } else if (action === "dm.send") {
-        const m = actionOptions.mid ? String(actionOptions.mid) : this.dmTargets[0] || "default";
-        normId = m.startsWith("dm:") ? m : `dm:${m}`;
-      }
-    } else {
-      if (args.length > 0) {
-        const first = args[0];
-        if (typeof first === "string") {
-          const lower = first.toLowerCase();
-          if (
-            lower === "danmaku" ||
-            lower === "danmaku.send" ||
-            lower === "send_danmaku" ||
-            lower === "barrage" ||
-            lower === "thank_gift" ||
-            lower === "danmaku.thank_gift" ||
-            lower === "thank_superchat" ||
-            lower === "danmaku.thank_superchat" ||
-            lower === "thank_guard" ||
-            lower === "danmaku.thank_guard" ||
-            lower === "comment" ||
-            lower === "comment.reply" ||
-            lower === "reply_comment" ||
-            lower === "comment.like" ||
-            lower === "pin_comment" ||
-            lower === "dm" ||
-            lower === "dm.send" ||
-            lower === "send_dm" ||
-            lower === "reply" ||
-            lower === "post" ||
-            lower === "post.publish" ||
-            lower === "dynamic.publish" ||
-            lower === "dynamic" ||
-            lower === "post_dynamic" ||
-            lower === "publish" ||
-            lower === "publish_dynamic"
-          ) {
-            action = lower;
-            if (typeof args[1] === "string") {
-              messageText = args[1];
-            } else if (typeof args[1] === "object" && args[1] !== null) {
-              actionOptions = args[1] as Record<string, unknown>;
-              messageText = String(
-                actionOptions.message || actionOptions.text || actionOptions.content || "",
-              );
-            }
-          } else {
-            // If not a recognized action verb, treat first argument as the message text
-            messageText = first;
-            if (typeof args[1] === "object" && args[1] !== null) {
-              actionOptions = args[1] as Record<string, unknown>;
-            }
-          }
-        } else if (typeof first === "object" && first !== null) {
-          const obj = first as Record<string, unknown>;
-          if (typeof obj.action === "string") {
-            action = obj.action.toLowerCase();
-          }
-          actionOptions = obj;
-          messageText = String(obj.message || obj.text || obj.content || "");
-        }
-      }
-    }
-
-    // 3. Handle specialized thank-you actions
-    if (action === "thank_gift" || action === "danmaku.thank_gift") {
-      messageText = this.formatThankGift(actionOptions as unknown as ThankGiftOptions);
-    } else if (action === "thank_superchat" || action === "danmaku.thank_superchat") {
-      messageText = this.formatThankSuperChat(actionOptions as unknown as ThankSuperChatOptions);
-    } else if (action === "thank_guard" || action === "danmaku.thank_guard") {
-      messageText = this.formatThankGuard(actionOptions as unknown as ThankGuardOptions);
-    }
-
-    if (!messageText && action !== "pin_comment" && action !== "comment.like") {
-      throw new Error(`No message text provided for Bilibili interaction on ${id}`);
-    }
-
-    // 4. Content safety check (Banned / sensitive words)
-    const sanitizedText = messageText ? this.checkContentFilter(messageText) : "";
-
-    // 5. Anti-flooding rate limit check & Dispatch execution
-    const now = Date.now();
-
-    if (action === "comment.like") {
-      const commentId = String(actionOptions.commentId || "");
-      if (!commentId) {
-        throw new Error("Missing required parameter 'commentId' for comment.like");
-      }
-      this.checkCommentRateLimit(normId, now);
-
-      try {
-        const res = this.commentLikeSender ? this.commentLikeSender(normId, commentId) : undefined;
-        if (res && typeof (res as Promise<void>).catch === "function") {
-          (res as Promise<void>).catch((err) => {
-            console.error(`[BilibiliWorld] Failed to like comment ${commentId} on ${normId}:`, err);
-          });
-        }
-      } catch (err) {
-        console.error(`[BilibiliWorld] Failed to like comment ${commentId} on ${normId}:`, err);
-      }
-    } else if (normId.startsWith("room:")) {
-      const roomId = normId.replace(/^room:/, "");
-      this.checkDanmakuRateLimit(roomId, now);
-
-      try {
-        const res = this.danmakuSender(roomId, sanitizedText, actionOptions);
-        if (res && typeof (res as Promise<void>).catch === "function") {
-          (res as Promise<void>).catch((err) => {
-            console.error(`[BilibiliWorld] Failed to dispatch danmaku to room ${roomId}:`, err);
-          });
-        }
-      } catch (err) {
-        console.error(`[BilibiliWorld] Failed to dispatch danmaku to room ${roomId}:`, err);
-      }
-
-      this.indexSocialItem({
-        id: `danmaku-out-${now}-${Math.random().toString(36).slice(2, 7)}`,
-        channelId: `bilibili:live_room:${roomId}`,
-        authorNodeId: this.ownerUid
-          ? `bilibili:person:${this.ownerUid}`
-          : "bilibili:person:default",
-        content: sanitizedText,
-        createdAtMs: now,
-        fetchedAtMs: now,
-        metadata: { type: "outbound_danmaku", roomId, actorId: actor.id },
-      });
-    } else if (normId.startsWith("video:") || normId.startsWith("opus:")) {
-      this.checkCommentRateLimit(normId, now);
-
-      try {
-        const res = this.commentSender(normId, sanitizedText, actionOptions);
-        if (res && typeof (res as Promise<void>).catch === "function") {
-          (res as Promise<void>).catch((err) => {
-            console.error(`[BilibiliWorld] Failed to dispatch comment to ${normId}:`, err);
-          });
-        }
-      } catch (err) {
-        console.error(`[BilibiliWorld] Failed to dispatch comment to ${normId}:`, err);
-      }
-
-      const cleanBvid = normId.replace(/^(video|opus):/, "");
-      this.indexSocialItem({
-        id: `comment-out-${now}-${Math.random().toString(36).slice(2, 7)}`,
-        channelId: `bilibili:video:${cleanBvid}`,
-        authorNodeId: this.ownerUid
-          ? `bilibili:person:${this.ownerUid}`
-          : "bilibili:person:default",
-        content: sanitizedText,
-        createdAtMs: now,
-        fetchedAtMs: now,
-        parentItemId: actionOptions.rootId
-          ? String(actionOptions.rootId)
-          : actionOptions.parentRpid
-            ? String(actionOptions.parentRpid)
-            : undefined,
-        metadata: { type: "outbound_comment", targetId: normId, actorId: actor.id },
-      });
-    } else if (normId.startsWith("dm:")) {
-      const mid = normId.replace(/^dm:/, "");
-      this.checkDmRateLimit(mid, now);
-
-      try {
-        const res = this.dmSender(mid, sanitizedText, actionOptions);
-        if (res && typeof (res as Promise<void>).catch === "function") {
-          (res as Promise<void>).catch((err) => {
-            console.error(`[BilibiliWorld] Failed to dispatch DM to ${mid}:`, err);
-          });
-        }
-      } catch (err) {
-        console.error(`[BilibiliWorld] Failed to dispatch DM to ${mid}:`, err);
-      }
-    } else if (
-      normId === "dynamic" ||
-      normId === "feed" ||
-      normId.startsWith("dynamic:") ||
-      normId.startsWith("feed:") ||
-      action === "post_dynamic" ||
-      action === "dynamic" ||
-      action === "publish_dynamic" ||
-      action === "post.publish" ||
-      action === "dynamic.publish"
-    ) {
-      this.checkDynamicRateLimit(now);
-
-      try {
-        const res = this.dynamicSender(sanitizedText, actionOptions);
-        if (res && typeof (res as unknown as Promise<unknown>).catch === "function") {
-          (res as unknown as Promise<unknown>).catch((err) => {
-            console.error(`[BilibiliWorld] Failed to dispatch dynamic:`, err);
-          });
-        }
-      } catch (err) {
-        console.error(`[BilibiliWorld] Failed to dispatch dynamic:`, err);
-      }
-
-      const dynamicChannelId = `bilibili:dynamic:${this.ownerUid || "default"}`;
-      const itemId = `dynamic-${now}-${Math.random().toString(36).slice(2, 7)}`;
-      this.indexSocialItem({
-        id: itemId,
-        channelId: dynamicChannelId,
-        authorNodeId: this.ownerUid
-          ? `bilibili:person:${this.ownerUid}`
-          : "bilibili:person:default",
-        name: sanitizedText.slice(0, 30),
-        content: sanitizedText,
-        createdAtMs: now,
-        fetchedAtMs: now,
-        url: `https://t.bilibili.com/${itemId}`,
-        metadata: {
-          action,
-          actorId: actor.id,
-        },
-      });
-    } else {
-      // Fallback: default to danmaku broadcast
-      this.checkDanmakuRateLimit(normId, now);
-      try {
-        const res = this.danmakuSender(normId, sanitizedText, actionOptions);
-        if (res && typeof (res as Promise<void>).catch === "function") {
-          (res as Promise<void>).catch((err) => {
-            console.error(`[BilibiliWorld] Failed to dispatch danmaku to ${normId}:`, err);
-          });
-        }
-      } catch (err) {
-        console.error(`[BilibiliWorld] Failed to dispatch danmaku to ${normId}:`, err);
-      }
-    }
-
-    // 6. Record outbound dispatch for auditing and router inspection
-    const dispatchRecord: BilibiliDispatchRecord = {
-      id: `disp-${now}-${Math.random().toString(36).slice(2, 7)}`,
-      target: normId,
-      action,
-      message:
-        action === "comment.like"
-          ? `like: comment ${actionOptions.commentId} on ${normId}`
-          : sanitizedText,
-      options: actionOptions,
-      timestamp: now,
-      actorId: actor.id,
-    };
-    if (this.dispatchesHistory.length >= 200) {
-      this.dispatchesHistory.shift();
-    }
-    this.dispatchesHistory.push(dispatchRecord);
-
-    return {
-      dispose: () => {},
-    };
+  interact(ctx: EmaCtx, actor: EmaActor, id: Id, ...args: unknown[]): Disposable {
+    return dispatchBilibiliInteraction(
+      {
+        env: this.env,
+        ownerUid: this.ownerUid,
+        rooms: this.rooms,
+        videoTargets: this.videoTargets,
+        dmTargets: this.dmTargets,
+        dispatchesHistory: this.dispatchesHistory,
+        danmakuSender: this.danmakuSender,
+        commentSender: this.commentSender,
+        dmSender: this.dmSender,
+        dynamicSender: this.dynamicSender,
+        commentLikeSender: this.commentLikeSender,
+        normalizePartTarget: (raw) => this.normalizePartTarget(raw),
+        formatThankGift: (opts) => this.formatThankGift(opts),
+        formatThankSuperChat: (opts) => this.formatThankSuperChat(opts),
+        formatThankGuard: (opts) => this.formatThankGuard(opts),
+        checkContentFilter: (text) => this.checkContentFilter(text),
+        checkDanmakuRateLimit: (roomId, now) => this.checkDanmakuRateLimit(roomId, now),
+        checkCommentRateLimit: (targetId, now) => this.checkCommentRateLimit(targetId, now),
+        checkDmRateLimit: (mid, now) => this.checkDmRateLimit(mid, now),
+        checkDynamicRateLimit: (now) => this.checkDynamicRateLimit(now),
+        indexSocialItem: (item) => this.indexSocialItem(item),
+      },
+      ctx,
+      actor,
+      id,
+      ...args,
+    );
   }
 
-  /**
-   * Formats a thank-you greeting for live room gift donations.
-   */
   formatThankGift(opts: ThankGiftOptions): string {
     return formatBilibiliThankGift(opts);
   }

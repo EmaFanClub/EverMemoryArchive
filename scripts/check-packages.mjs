@@ -9,8 +9,11 @@
  *        - every `peerDependencies` entry marked `optional: true` in `peerDependenciesMeta`
  *        - zero `preinstall` / `install` / `postinstall` scripts
  *        - `engines.node` declared
- *   2. `packages/use-ema` `pnpm pack --dry-run` tarball includes required pre-built assets
- *      (`workbenches/ema/ui/dist/app.js` and `dist/silk.wasm`).
+ *   2. Every `@penguinharness/*` `.tgz` tarball produced by `pnpm pack`:
+ *        - ships its declared `main` entry (e.g. `dist/index.js`)
+ *        - contains zero unresolved `"workspace:"` protocol specifiers in packed `package.json`
+ *        - for `@penguinharness/use-ema`, ships `workbenches/ema/ui/dist/app.js`,
+ *          `workbenches/ema/ui/dist/style.css`, and `dist/silk.wasm`
  *
  * Usage:
  *   node scripts/check-packages.mjs [--manifests-only]
@@ -24,7 +27,11 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(__dirname, "..");
 
-const REQUIRED_USE_EMA_ASSETS = ["workbenches/ema/ui/dist/app.js", "dist/silk.wasm"];
+const REQUIRED_USE_EMA_ASSETS = [
+  "workbenches/ema/ui/dist/app.js",
+  "workbenches/ema/ui/dist/style.css",
+  "dist/silk.wasm",
+];
 
 export function listWorkspacePackageManifests(repoRoot = REPO_ROOT) {
   const packagesDir = path.join(repoRoot, "packages");
@@ -100,52 +107,81 @@ export function verifyZeroNpmPlugins(repoRoot = REPO_ROOT) {
   return checked;
 }
 
-export function verifyUseEmaTarball(repoRoot = REPO_ROOT, env = process.env) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-pack-check-"));
-  try {
-    const packRes = spawnSync("pnpm", ["pack", "--pack-destination", tmpDir], {
-      cwd: path.join(repoRoot, "packages/use-ema"),
-      encoding: "utf8",
-      env,
-    });
-    const combinedPack = `${packRes.stdout || ""}\n${packRes.stderr || ""}`;
-    if (packRes.status !== 0) {
-      throw new Error(`pnpm pack failed for packages/use-ema:\n${combinedPack}`);
-    }
-    const tarballs = fs.readdirSync(tmpDir).filter((f) => f.endsWith(".tgz"));
-    if (tarballs.length !== 1) {
-      throw new Error(`Expected 1 tarball from packages/use-ema pack, found ${tarballs.length}.`);
-    }
-    const tgzPath = path.join(tmpDir, tarballs[0]);
-    const listRes = spawnSync("tar", ["-tzf", tgzPath], { encoding: "utf8" });
-    if (listRes.status !== 0) {
-      throw new Error(`tar -tzf failed on ${tgzPath}:\n${listRes.stderr || ""}`);
-    }
-    const entries = new Set(
-      (listRes.stdout || "")
-        .split(/\r?\n/)
-        .map((s) => s.trim())
-        .filter(Boolean),
-    );
-    const missing = REQUIRED_USE_EMA_ASSETS.filter((asset) => !entries.has(`package/${asset}`));
-    if (missing.length > 0) {
-      throw new Error(
-        `packages/use-ema tarball is missing required asset(s): ${missing.join(", ")} (run pnpm build first).`,
+export function verifyAllPluginTarballs(repoRoot = REPO_ROOT, env = process.env) {
+  const manifests = listWorkspacePackageManifests(repoRoot);
+  const verified = [];
+
+  for (const manifestPath of manifests) {
+    const pkg = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    if (typeof pkg.name !== "string" || !pkg.name.startsWith("@penguinharness/")) continue;
+
+    const pkgDir = path.dirname(manifestPath);
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-pack-check-"));
+    try {
+      const packRes = spawnSync("pnpm", ["pack", "--pack-destination", tmpDir], {
+        cwd: pkgDir,
+        encoding: "utf8",
+        env,
+      });
+      const combinedPack = `${packRes.stdout || ""}\n${packRes.stderr || ""}`;
+      if (packRes.status !== 0) {
+        throw new Error(`pnpm pack failed for ${pkg.name}:\n${combinedPack}`);
+      }
+      const tarballs = fs.readdirSync(tmpDir).filter((f) => f.endsWith(".tgz"));
+      if (tarballs.length !== 1) {
+        throw new Error(`Expected 1 tarball from ${pkg.name} pack, found ${tarballs.length}.`);
+      }
+      const tgzPath = path.join(tmpDir, tarballs[0]);
+      const listRes = spawnSync("tar", ["-tzf", tgzPath], { encoding: "utf8" });
+      if (listRes.status !== 0) {
+        throw new Error(`tar -tzf failed on ${tgzPath}:\n${listRes.stderr || ""}`);
+      }
+      const entries = new Set(
+        (listRes.stdout || "")
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean),
       );
+
+      if (typeof pkg.main === "string" && pkg.main.trim()) {
+        const normalizedMain = pkg.main.replace(/^\.\//, "");
+        if (!entries.has(`package/${normalizedMain}`)) {
+          throw new Error(
+            `${pkg.name} tarball is missing declared main entry "${normalizedMain}" (run pnpm build first).`,
+          );
+        }
+      }
+
+      if (pkg.name === "@penguinharness/use-ema") {
+        const missing = REQUIRED_USE_EMA_ASSETS.filter((asset) => !entries.has(`package/${asset}`));
+        if (missing.length > 0) {
+          throw new Error(
+            `packages/use-ema tarball is missing required asset(s): ${missing.join(", ")} (run pnpm build first).`,
+          );
+        }
+      }
+
+      const pkgRes = spawnSync("tar", ["-xOf", tgzPath, "package/package.json"], {
+        encoding: "utf8",
+      });
+      if (pkgRes.status !== 0) {
+        throw new Error(`${pkg.name} tarball is missing package/package.json.`);
+      }
+      if (/"workspace:/.test(pkgRes.stdout || "")) {
+        throw new Error(
+          `${pkg.name} tarball leaked unresolved "workspace:" protocol in package.json!`,
+        );
+      }
+      verified.push(pkg.name);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
-    const pkgRes = spawnSync("tar", ["-xOf", tgzPath, "package/package.json"], {
-      encoding: "utf8",
-    });
-    if (pkgRes.status === 0 && /"workspace:/.test(pkgRes.stdout || "")) {
-      throw new Error(
-        `packages/use-ema tarball leaked unresolved "workspace:" protocol in package.json!`,
-      );
-    }
-    return REQUIRED_USE_EMA_ASSETS;
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+
+  return verified;
 }
+
+export const verifyUseEmaTarball = verifyAllPluginTarballs;
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const manifestsOnly = process.argv.includes("--manifests-only");
@@ -154,7 +190,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     `[check:packages] Verified ${checked.length} @penguinharness/* plugin manifests (G-3 zero-npm).`,
   );
   if (!manifestsOnly) {
-    const assets = verifyUseEmaTarball(REPO_ROOT);
-    console.log(`[check:packages] Verified packages/use-ema tarball ships: ${assets.join(", ")}.`);
+    const packed = verifyAllPluginTarballs(REPO_ROOT);
+    console.log(
+      `[check:packages] Verified ${packed.length} plugin tarballs (zero workspace: leaks, all entry & use-ema UI/WASM assets present).`,
+    );
   }
 }

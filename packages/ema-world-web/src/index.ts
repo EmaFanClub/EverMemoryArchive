@@ -13,7 +13,7 @@ import {
   type EmaGlobalConfig,
   type EmaWorld,
   type SqliteWorldStore,
-} from "@prism-shadow/EverMemoryArchive";
+} from "@prism-shadow/EverMemoryArchive/world-sdk";
 import { WebWorld } from "./world.js";
 
 export const PACKAGE_NAME = "@penguinharness/ema-world-web";
@@ -101,7 +101,6 @@ export class EmaWorldWebPlugin {
 }
 
 export * from "./types.js";
-export * from "./workbench.js";
 export * from "./world.js";
 
 const plugin: Plugin = { modules: [EmaWorldWebPlugin] };

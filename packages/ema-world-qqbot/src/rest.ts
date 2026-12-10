@@ -5,7 +5,7 @@
  * `/v2/groups/{group_openid}/messages`, `/files` media upload, and `/gateway`).
  */
 
-import type { EmaAttachment, StoredReplyWindow } from "@prism-shadow/EverMemoryArchive";
+import type { EmaAttachment, StoredReplyWindow } from "@prism-shadow/EverMemoryArchive/world-sdk";
 import {
   QQBOT_PROD_API_BASE,
   QQBOT_SANDBOX_API_BASE,

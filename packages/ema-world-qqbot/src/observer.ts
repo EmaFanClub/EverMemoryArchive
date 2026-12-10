@@ -14,7 +14,7 @@
  *    any persisted message ID.
  */
 
-import type { StoredObserverFace } from "@prism-shadow/EverMemoryArchive";
+import type { StoredObserverFace } from "@prism-shadow/EverMemoryArchive/world-sdk";
 
 export const QQBOT_OFFICIAL_FACE_LIMIT_WARNING =
   "未检测到 SnowLuma / OneBot 表情观察者 Push 监听器：受腾讯 QQ 官方 Bot 协议限制，商城大表情（faceType=4）仅下发文字标签（如 [呆]）而不含图片链接，无法直接看到表情画面。请将 SnowLuma / OneBot HTTP 上报指向 POST /world/qqbot/observer/push。";

@@ -13,7 +13,7 @@ import {
   type EmaGlobalConfig,
   type EmaWorld,
   type SqliteWorldStore,
-} from "@prism-shadow/EverMemoryArchive";
+} from "@prism-shadow/EverMemoryArchive/world-sdk";
 import { BilibiliWorld } from "./world.js";
 
 export const PACKAGE_NAME = "@penguinharness/ema-world-bilibili";

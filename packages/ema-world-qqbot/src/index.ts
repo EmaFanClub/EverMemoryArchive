@@ -13,7 +13,7 @@ import type {
   EmaTtsSynthesizer,
   EmaWorld,
   SqliteWorldStore,
-} from "@prism-shadow/EverMemoryArchive";
+} from "@prism-shadow/EverMemoryArchive/world-sdk";
 import { createQQBotWorld } from "./world.js";
 
 export const PACKAGE_NAME = "@penguinharness/ema-world-qqbot";

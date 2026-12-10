@@ -27,7 +27,7 @@ import {
   updateEmaWorldSection,
   type EmaCtx,
   type EmaWorldQQBotConfig,
-} from "@prism-shadow/EverMemoryArchive";
+} from "@prism-shadow/EverMemoryArchive/world-sdk";
 import { createQQBotTokenManager } from "./auth.js";
 import { createQQBotRestClient } from "./rest.js";
 import { createQQBotWorld } from "./world.js";

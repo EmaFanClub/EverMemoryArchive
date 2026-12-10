@@ -28,7 +28,7 @@ jobs:
           node-version: 24
 
       - name: Install
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       - name: Read version from tag
         id: tag

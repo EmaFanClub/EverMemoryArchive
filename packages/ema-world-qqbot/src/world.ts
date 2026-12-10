@@ -27,7 +27,7 @@ import {
   type SqliteWorldStore,
   type StoredObserverFace,
   resolveQQBotAppSecret,
-} from "@prism-shadow/EverMemoryArchive";
+} from "@prism-shadow/EverMemoryArchive/world-sdk";
 import {
   ObserverGroupContextBuffer,
   extractObserverFacesFromPushPayload,

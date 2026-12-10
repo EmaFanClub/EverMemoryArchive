@@ -572,13 +572,19 @@ export async function handleWorldAndBudgetRoute(
       : "配置已写入 config.toml";
     if (body.testConnection) {
       const targetWorld = body.connector || "web";
-      try {
-        await worldHub.router.read(`/world/${targetWorld}`, { method: "GET" });
-        probeMessage = configUpdated
-          ? `配置已保存，当前进程内世界网关 (/world/${targetWorld}) 连通正常（新参数将在重新加载插件后生效）`
-          : `配置已保存，进程内世界网关 (/world/${targetWorld}) 连通正常`;
-      } catch (e: unknown) {
-        probeMessage = `配置已保存，世界网关探测失败 (${(toErrorMessage(e) || "连接失败")})`;
+      const mountedRoutes = worldHub.listFormattedRoutes();
+      const targetMounted = mountedRoutes.some((r) => r.prefix.startsWith(`/world/${targetWorld}`));
+      if (!targetMounted) {
+        probeMessage = `配置已保存，但尚未挂载 ${targetWorld} 世界插件（请在 Penguin 插件市场安装并启用 @penguinharness/ema-world-${targetWorld}）`;
+      } else {
+        try {
+          await worldHub.router.read(`/world/${targetWorld}`, { method: "GET" });
+          probeMessage = configUpdated
+            ? `配置已保存，当前进程内世界网关 (/world/${targetWorld}) 连通正常（新参数将在重新加载插件后生效）`
+            : `配置已保存，进程内世界网关 (/world/${targetWorld}) 连通正常`;
+        } catch (e: unknown) {
+          probeMessage = `配置已保存，世界网关探测失败 (${(toErrorMessage(e) || "连接失败")})`;
+        }
       }
     }
 

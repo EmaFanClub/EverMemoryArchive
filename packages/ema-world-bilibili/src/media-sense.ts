@@ -18,7 +18,7 @@ import { parse as parseToml } from "smol-toml";
 import {
   computeActualTokenCostUsd,
   type EmaMediaModality,
-} from "@prism-shadow/EverMemoryArchive";
+} from "@prism-shadow/EverMemoryArchive/world-sdk";
 import { loadChromiumLauncher, resolveSystemChromeExecutablePath } from "./cdp-browser.js";
 import { checkInPageBilibiliNav } from "./login.js";
 
