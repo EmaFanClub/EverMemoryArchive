@@ -1,14 +1,13 @@
 /**
- * @prism-shadow/ema - Zero-Dependency Native Chrome DevTools Protocol (CDP) Browser Driver
+ * @prism-shadow/ema - Zero-Dependency Browser Driver (PenguinHarness Browser-Use First + Local CDP Fallback)
  *
- * Drives locally installed Chrome / Chromium / Microsoft Edge / Brave directly over loopback
- * WebSocket using Node 24 built-ins (`node:child_process`, global `WebSocket`, `fetch`).
- *
- * Why this exists:
- * PenguinHarness Desktop App runs plugins under Electron's `utilityProcess` with NO `npm` CLI
- * (`direct-install.ts` refuses any plugin that declares runtime `dependencies`). By driving
- * local Chromium via native CDP, `@penguinharness/ema-world-bilibili` has ZERO external npm
- * dependencies, installs cleanly without `npm`, and works out of the box on Linux/macOS/Windows.
+ * Priority order (zero external npm dependencies, works without `npm` or `playwright`):
+ * 1. **PenguinHarness built-in browser / paired Chrome extension** (`/api/builtin-browser` from
+ *    `@penguinharness/browser-automation`): reuses the desktop app's built-in Electron browser or
+ *    the user's own Chrome (including over remote machine hub relays) without spawning a duplicate browser.
+ * 2. **Local Chrome / Chromium / Edge via Node 24 native CDP**: fallback for headless servers
+ *    without a desktop window or paired extension, or standalone EMA CLI usage.
+ * 3. **Optional `playwright`**: last-resort fallback if installed in the environment.
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
@@ -948,13 +947,543 @@ export function createNativeCdpChromiumLauncher(): {
   };
 }
 
+export interface PenguinBrowserConnection {
+  baseUrl: string;
+  token: string;
+}
+
 /**
- * Resolves a Chromium launcher with zero required external dependencies:
- * 1. If a local Chrome / Chromium / Edge binary is available on disk (Linux / macOS / Windows
+ * Resolves the local PenguinHarness server URL and bearer token for `/api/builtin-browser`.
+ */
+export function resolvePenguinBrowserConnection(): PenguinBrowserConnection | null {
+  let baseUrl = (process.env.PENGUIN_API_URL || "").trim();
+  let token = (process.env.PENGUIN_API_TOKEN || "").trim();
+
+  const candidateRoots = [
+    process.env.EMA_PENGUIN_DATA_ROOT,
+    process.env.PENGUIN_HOME,
+    path.join(os.homedir(), ".penguin"),
+  ].filter((p): p is string => Boolean(p && p.trim()));
+
+  for (const root of candidateRoots) {
+    if (!baseUrl) {
+      const lockPath = path.join(root, "server.lock");
+      if (fs.existsSync(lockPath)) {
+        try {
+          const lock = JSON.parse(fs.readFileSync(lockPath, "utf8")) as { port?: number };
+          if (lock?.port) baseUrl = `http://localhost:${lock.port}`;
+        } catch {
+          // Ignore malformed lock file
+        }
+      }
+    }
+    if (!token) {
+      const tokenPath = path.join(root, "api-token");
+      if (fs.existsSync(tokenPath)) {
+        try {
+          token = fs.readFileSync(tokenPath, "utf8").trim();
+        } catch {
+          // Ignore unreadable token file
+        }
+      }
+    }
+    if (baseUrl && token) break;
+  }
+
+  if (!baseUrl) return null;
+  return {
+    baseUrl: baseUrl.replace(/\/+$/, ""),
+    token,
+  };
+}
+
+/**
+ * Probes PenguinHarness `/api/builtin-browser/status` to see if the host's built-in browser
+ * or user's paired Chrome extension is currently available.
+ */
+export async function probePenguinBuiltinBrowser(
+  conn?: PenguinBrowserConnection | null,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ available: boolean; backend?: string; connection?: PenguinBrowserConnection }> {
+  const resolved = conn ?? resolvePenguinBrowserConnection();
+  if (!resolved) return { available: false };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1500);
+  try {
+    const res = await fetchImpl(`${resolved.baseUrl}/api/builtin-browser/status`, {
+      method: "GET",
+      headers: {
+        ...(resolved.token ? { Authorization: `Bearer ${resolved.token}` } : {}),
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) return { available: false };
+    const data = (await res.json().catch(() => null)) as {
+      available?: boolean;
+      backend?: string;
+    } | null;
+    if (data?.available === true) {
+      return { available: true, backend: data.backend, connection: resolved };
+    }
+    return { available: false };
+  } catch {
+    return { available: false };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+class PenguinBrowserLocator {
+  constructor(
+    private readonly page: PenguinBrowserPage,
+    private readonly selector: string,
+    private readonly firstOnly = false,
+  ) {}
+
+  first(): PenguinBrowserLocator {
+    return new PenguinBrowserLocator(this.page, this.selector, true);
+  }
+
+  async count(): Promise<number> {
+    const queryExpr = buildSelectorQueryExpression(this.selector);
+    const n = await this.page.evaluateExpression<number>(`(() => {
+      const els = ${queryExpr};
+      return ${this.firstOnly ? "els.length > 0 ? 1 : 0" : "els.length"};
+    })()`);
+    return Number(n) || 0;
+  }
+
+  private async getRect(): Promise<{
+    visible: boolean;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null> {
+    const queryExpr = buildSelectorQueryExpression(this.selector);
+    return this.page.evaluateExpression(`(() => {
+      const els = ${queryExpr};
+      const el = els[0];
+      if (!el) return null;
+      const st = window.getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      const visible = st.display !== "none" && st.visibility !== "hidden" && Number(st.opacity || "1") > 0 && r.width > 0 && r.height > 0;
+      return { visible, x: r.x, y: r.y, width: r.width, height: r.height };
+    })()`);
+  }
+
+  async isVisible(opts?: { timeout?: number }): Promise<boolean> {
+    const deadline = Date.now() + Math.max(0, opts?.timeout ?? 0);
+    for (;;) {
+      const rect = await this.getRect().catch(() => null);
+      if (rect?.visible) return true;
+      if (Date.now() >= deadline) return false;
+      await this.page.waitForTimeout(150);
+    }
+  }
+
+  async waitFor(opts?: { state?: "visible" | "attached"; timeout?: number }): Promise<void> {
+    const state = opts?.state ?? "visible";
+    const deadline = Date.now() + (opts?.timeout ?? 15_000);
+    while (Date.now() < deadline) {
+      const rect = await this.getRect().catch(() => null);
+      if (rect && (state === "attached" || rect.visible)) return;
+      await this.page.waitForTimeout(150);
+    }
+    throw new Error(`Timed out waiting for selector "${this.selector}" (${state})`);
+  }
+
+  async click(): Promise<void> {
+    if (!this.selector.includes(":has-text(")) {
+      try {
+        await this.page.api("POST", `/tabs/${this.page.tabId}/click`, {
+          selector: this.selector,
+          index: 0,
+        });
+        return;
+      } catch {
+        // Fall back to coordinate click below
+      }
+    }
+    const queryExpr = buildSelectorQueryExpression(this.selector);
+    const pt = await this.page.evaluateExpression<{ x: number; y: number } | null>(`(() => {
+      const els = ${queryExpr};
+      const el = els[0];
+      if (!el) return null;
+      el.scrollIntoView({ block: "center", inline: "center" });
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    if (!pt) {
+      throw new Error(`Cannot click selector "${this.selector}": element not found`);
+    }
+    await this.page.api("POST", `/tabs/${this.page.tabId}/click`, { x: pt.x, y: pt.y });
+  }
+
+  async screenshot(opts?: { type?: "png" | "jpeg"; quality?: number }): Promise<Buffer> {
+    const queryExpr = buildSelectorQueryExpression(this.selector);
+    const clip = await this.page.evaluateExpression<{
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    } | null>(`(() => {
+      const els = ${queryExpr};
+      const el = els[0];
+      if (!el) return null;
+      el.scrollIntoView({ block: "center", inline: "center" });
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return null;
+      return {
+        x: Math.max(0, r.left + window.scrollX),
+        y: Math.max(0, r.top + window.scrollY),
+        width: r.width,
+        height: r.height,
+      };
+    })()`);
+    if (!clip) {
+      throw new Error(`Cannot screenshot selector "${this.selector}": element not visible`);
+    }
+    return this.page.screenshot({
+      type: opts?.type,
+      quality: opts?.quality,
+      clip: { ...clip, scale: 1 },
+    });
+  }
+}
+
+class PenguinBrowserPage {
+  private closed = false;
+
+  readonly keyboard = {
+    type: async (text: string): Promise<void> => {
+      await this.api("POST", `/tabs/${this.tabId}/type`, { text });
+    },
+    press: async (keySpec: string): Promise<void> => {
+      const parts = keySpec.split("+");
+      const mainKey = parts[parts.length - 1] || keySpec;
+      let modifiers = 0;
+      for (const mod of parts.slice(0, -1)) {
+        const m = mod.toLowerCase();
+        if (m === "alt") modifiers |= 1;
+        else if (m === "control" || m === "ctrl") modifiers |= 2;
+        else if (m === "meta" || m === "cmd") modifiers |= 4;
+        else if (m === "shift") modifiers |= 8;
+      }
+      if (modifiers === 2 && mainKey.toLowerCase() === "a") {
+        await this.evaluateExpression(`document.execCommand("selectAll")`).catch(() => {});
+        return;
+      }
+      const keyMap: Record<string, { key: string; code: string; vk: number }> = {
+        Backspace: { key: "Backspace", code: "Backspace", vk: 8 },
+        Tab: { key: "Tab", code: "Tab", vk: 9 },
+        Enter: { key: "Enter", code: "Enter", vk: 13 },
+        Escape: { key: "Escape", code: "Escape", vk: 27 },
+        Delete: { key: "Delete", code: "Delete", vk: 46 },
+      };
+      const info = keyMap[mainKey] ?? {
+        key: mainKey,
+        code: mainKey.length === 1 ? `Key${mainKey.toUpperCase()}` : mainKey,
+        vk: mainKey.length === 1 ? mainKey.toUpperCase().charCodeAt(0) : 0,
+      };
+      await this.cdp("Input.dispatchKeyEvent", {
+        type: "keyDown",
+        modifiers,
+        key: info.key,
+        code: info.code,
+        windowsVirtualKeyCode: info.vk,
+        nativeVirtualKeyCode: info.vk,
+      });
+      await this.cdp("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        modifiers,
+        key: info.key,
+        code: info.code,
+        windowsVirtualKeyCode: info.vk,
+        nativeVirtualKeyCode: info.vk,
+      });
+    },
+  };
+
+  constructor(
+    private readonly conn: PenguinBrowserConnection,
+    readonly tabId: number,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  async api<T = any>(method: string, subPath: string, body?: Record<string, unknown>): Promise<T> {
+    const res = await this.fetchImpl(`${this.conn.baseUrl}/api/builtin-browser${subPath}`, {
+      method,
+      headers: {
+        ...(this.conn.token ? { Authorization: `Bearer ${this.conn.token}` } : {}),
+        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    if (res.status === 204) return undefined as T;
+    const text = await res.text();
+    let json: any = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {
+      json = null;
+    }
+    if (!res.ok) {
+      const msg = json?.error?.message || json?.message || text || `HTTP ${res.status}`;
+      throw new Error(`[PenguinBrowser] ${method} ${subPath} failed (${res.status}): ${msg}`);
+    }
+    return json as T;
+  }
+
+  async cdp<T = any>(method: string, params?: Record<string, unknown>): Promise<T> {
+    const res = await this.api<{ result: T }>("POST", `/tabs/${this.tabId}/cdp`, {
+      method,
+      ...(params !== undefined ? { params } : {}),
+    });
+    return res?.result;
+  }
+
+  on(_event: string, _handler: (res: CdpResponseEvent) => void): void {
+    // Penguin's /api/builtin-browser is request/response HTTP; callers already fall back to DOM/cookie polling.
+  }
+
+  async setExtraHTTPHeaders(headers: Record<string, string>): Promise<void> {
+    await this.cdp("Network.setExtraHTTPHeaders", { headers }).catch(() => {});
+  }
+
+  async goto(
+    url: string,
+    opts?: { waitUntil?: "domcontentloaded" | "load" | "networkidle" | "commit"; timeout?: number },
+  ): Promise<void> {
+    await this.api("POST", `/tabs/${this.tabId}/navigate`, { url });
+    if (opts?.waitUntil === "networkidle") {
+      await this.waitForTimeout(800);
+    }
+  }
+
+  async evaluateExpression<T = any>(expression: string): Promise<T> {
+    const res = await this.api<{
+      status: "success" | "failed";
+      value?: T;
+      error?: string;
+    }>("POST", `/tabs/${this.tabId}/exec`, {
+      script: `return await (${expression});`,
+      noMonitor: true,
+      timeoutMs: 30_000,
+    });
+    if (res?.status === "failed") {
+      throw new Error(res.error || "PenguinBrowser exec failed");
+    }
+    return res?.value as T;
+  }
+
+  async evaluate<T = any>(fnOrExpr: string | ((...args: any[]) => T), arg?: unknown): Promise<T> {
+    if (typeof fnOrExpr === "string") {
+      return this.evaluateExpression<T>(fnOrExpr);
+    }
+    const serializedArg = arg === undefined ? "" : JSON.stringify(arg);
+    return this.evaluateExpression<T>(`(${fnOrExpr.toString()})(${serializedArg})`);
+  }
+
+  locator(selector: string): PenguinBrowserLocator {
+    return new PenguinBrowserLocator(this, selector, false);
+  }
+
+  async waitForSelector(
+    selector: string,
+    opts?: { state?: "visible" | "attached"; timeout?: number },
+  ): Promise<void> {
+    await this.locator(selector).waitFor(opts);
+  }
+
+  async screenshot(opts?: {
+    type?: "png" | "jpeg";
+    quality?: number;
+    clip?: { x: number; y: number; width: number; height: number; scale: number };
+  }): Promise<Buffer> {
+    // Prefer CDP captureScreenshot when jpeg quality or element clip is requested
+    if (opts?.type === "jpeg" || opts?.clip) {
+      try {
+        const format = opts?.type === "jpeg" ? "jpeg" : "png";
+        const params: Record<string, unknown> = { format };
+        if (format === "jpeg" && typeof opts?.quality === "number") {
+          params.quality = opts.quality;
+        }
+        if (opts?.clip) {
+          params.clip = opts.clip;
+        }
+        const res = await this.cdp<{ data: string }>("Page.captureScreenshot", params);
+        if (res?.data) return Buffer.from(res.data, "base64");
+      } catch {
+        // Fall back to Penguin's /screenshot endpoint below
+      }
+    }
+    const shot = await this.api<{ mime: string; data: string }>(
+      "POST",
+      `/tabs/${this.tabId}/screenshot`,
+      {},
+    );
+    return Buffer.from(shot.data, "base64");
+  }
+
+  waitForTimeout(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    await this.api("DELETE", `/tabs/${this.tabId}`).catch(() => {});
+  }
+}
+
+class PenguinBrowserContext {
+  private openPages: PenguinBrowserPage[] = [];
+  private closed = false;
+
+  constructor(
+    private readonly conn: PenguinBrowserConnection,
+    private readonly launchOpts: CdpLaunchOptions,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  pages(): PenguinBrowserPage[] {
+    return [...this.openPages];
+  }
+
+  async newPage(): Promise<PenguinBrowserPage> {
+    const res = await this.fetchImpl(`${this.conn.baseUrl}/api/builtin-browser/tabs`, {
+      method: "POST",
+      headers: {
+        ...(this.conn.token ? { Authorization: `Bearer ${this.conn.token}` } : {}),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ url: "about:blank", activate: false }),
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      throw new Error(`[PenguinBrowser] Failed to open tab (${res.status}): ${txt}`);
+    }
+    const data = (await res.json()) as { tab?: { id: number } };
+    if (typeof data?.tab?.id !== "number") {
+      throw new Error("[PenguinBrowser] POST /tabs returned no tab id");
+    }
+    const page = new PenguinBrowserPage(this.conn, data.tab.id, this.fetchImpl);
+    if (this.launchOpts.viewport) {
+      await page
+        .api("POST", `/tabs/${page.tabId}/viewport`, {
+          width: this.launchOpts.viewport.width,
+          height: this.launchOpts.viewport.height,
+        })
+        .catch(() => {});
+    }
+    this.openPages.push(page);
+    return page;
+  }
+
+  async cookies(): Promise<CdpCookie[]> {
+    const page = this.openPages[0];
+    if (!page) return [];
+    const res = await page
+      .cdp<{ cookies?: CdpCookie[] }>("Storage.getCookies")
+      .catch(() => page.cdp<{ cookies?: CdpCookie[] }>("Network.getAllCookies"))
+      .catch(() => ({ cookies: [] }));
+    return Array.isArray(res?.cookies) ? res.cookies : [];
+  }
+
+  async addCookies(cookies: CdpCookie[]): Promise<void> {
+    const page = this.openPages[0];
+    if (!page || !Array.isArray(cookies) || cookies.length === 0) return;
+    const normalized = cookies.map((c) => ({
+      name: c.name,
+      value: c.value,
+      domain: c.domain,
+      path: c.path || "/",
+      ...(c.url ? { url: c.url } : {}),
+      ...(typeof c.expires === "number" ? { expires: c.expires } : {}),
+      ...(typeof c.httpOnly === "boolean" ? { httpOnly: c.httpOnly } : {}),
+      ...(typeof c.secure === "boolean" ? { secure: c.secure } : {}),
+      ...(c.sameSite ? { sameSite: c.sameSite } : {}),
+    }));
+    await page
+      .cdp("Storage.setCookies", { cookies: normalized })
+      .catch(() => page.cdp("Network.setCookies", { cookies: normalized }))
+      .catch(() => {});
+  }
+
+  async storageState(opts?: { path?: string }): Promise<{ cookies: CdpCookie[]; origins: [] }> {
+    const cookies = await this.cookies();
+    const state = { cookies, origins: [] as [] };
+    if (opts?.path) {
+      fs.mkdirSync(path.dirname(opts.path), { recursive: true });
+      fs.writeFileSync(opts.path, JSON.stringify(state, null, 2), "utf8");
+    }
+    return state;
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    for (const p of this.openPages.splice(0)) {
+      await p.close().catch(() => {});
+    }
+  }
+}
+
+/**
+ * Creates a Playwright-compatible launcher backed by PenguinHarness's `/api/builtin-browser`.
+ */
+export function createPenguinBuiltinBrowserLauncher(
+  conn: PenguinBrowserConnection,
+  fetchImpl: typeof fetch = fetch,
+): {
+  launchPersistentContext: (_userDataDir: string, options?: CdpLaunchOptions) => Promise<PenguinBrowserContext>;
+  launch: (options?: CdpLaunchOptions) => Promise<{
+    newContext: (ctxOpts?: CdpLaunchOptions) => Promise<PenguinBrowserContext>;
+    close: () => Promise<void>;
+  }>;
+} {
+  return {
+    async launchPersistentContext(_userDataDir: string, options: CdpLaunchOptions = {}) {
+      const ctx = new PenguinBrowserContext(conn, options, fetchImpl);
+      await ctx.newPage();
+      return ctx;
+    },
+    async launch(options: CdpLaunchOptions = {}) {
+      let activeCtx: PenguinBrowserContext | null = null;
+      return {
+        async newContext(ctxOpts: CdpLaunchOptions = {}) {
+          activeCtx = new PenguinBrowserContext(conn, { ...options, ...ctxOpts }, fetchImpl);
+          await activeCtx.newPage();
+          return activeCtx;
+        },
+        async close() {
+          if (activeCtx) {
+            await activeCtx.close();
+            activeCtx = null;
+          }
+        },
+      };
+    },
+  };
+}
+
+/**
+ * Resolves a browser launcher with zero required external dependencies:
+ * 1. If PenguinHarness `/api/builtin-browser` (Desktop built-in browser or paired Chrome extension)
+ *    is available, reuses it directly — no duplicate browser process, works even without local Chrome.
+ * 2. Otherwise if a local Chrome / Chromium / Edge binary is available on disk (Linux / macOS / Windows
  *    or existing Playwright cache), uses the zero-dependency native Node 24 CDP driver.
- * 2. Otherwise falls back to optional `playwright` if installed in the environment.
+ * 3. Otherwise falls back to optional `playwright` if installed in the environment.
  */
 export async function loadChromiumLauncher(explicitExecutablePath?: string): Promise<any> {
+  if (!explicitExecutablePath && process.env.EMA_DISABLE_PENGUIN_BROWSER !== "1") {
+    const probe = await probePenguinBuiltinBrowser();
+    if (probe.available && probe.connection) {
+      return createPenguinBuiltinBrowserLauncher(probe.connection);
+    }
+  }
   const localChrome = resolveSystemChromeExecutablePath(explicitExecutablePath);
   if (localChrome) {
     return createNativeCdpChromiumLauncher();
@@ -966,6 +1495,6 @@ export async function loadChromiumLauncher(explicitExecutablePath?: string): Pro
     // No playwright installed either
   }
   throw new Error(
-    "未检测到本机 Chrome / Chromium / Edge 浏览器（也未安装 playwright）。请安装 Chrome 或 Microsoft Edge，或设置环境变量 EMA_CHROME_PATH 后重试。",
+    "未检测到可用的 Penguin 内置浏览器 / 已配对 Chrome 扩展，也未在本机找到 Chrome / Chromium / Edge。请在 PenguinHarness 中开启浏览器插件或安装 Chrome / Edge 后重试。",
   );
 }

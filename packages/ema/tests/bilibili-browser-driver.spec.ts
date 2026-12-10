@@ -1,0 +1,186 @@
+import http from "node:http";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  createPenguinBuiltinBrowserLauncher,
+  loadChromiumLauncher,
+  probePenguinBuiltinBrowser,
+} from "../src/worlds/bilibili/cdp-browser.js";
+
+interface RecordedCall {
+  method: string;
+  url: string;
+  auth?: string;
+  body?: any;
+}
+
+async function startMockPenguinBrowserServer(options: { available: boolean; backend?: string }) {
+  const calls: RecordedCall[] = [];
+  let nextTabId = 42;
+  const server = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+    const raw = Buffer.concat(chunks).toString("utf8");
+    const body = raw ? JSON.parse(raw) : undefined;
+    calls.push({
+      method: req.method || "GET",
+      url: req.url || "/",
+      auth: req.headers.authorization,
+      body,
+    });
+
+    const json = (status: number, payload: unknown) => {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(payload));
+    };
+
+    if (req.method === "GET" && req.url === "/api/builtin-browser/status") {
+      return json(200, {
+        available: options.available,
+        backend: options.backend ?? "builtin",
+        backends: [{ backend: options.backend ?? "builtin", available: options.available }],
+        tabs: [],
+        activeTabId: null,
+      });
+    }
+    if (req.method === "POST" && req.url === "/api/builtin-browser/tabs") {
+      const id = nextTabId++;
+      return json(200, { tab: { id, url: body?.url ?? "about:blank", title: "", loading: false } });
+    }
+    if (req.method === "POST" && /^\/api\/builtin-browser\/tabs\/\d+\/viewport$/.test(req.url || "")) {
+      return json(200, { width: body?.width ?? 1280, height: body?.height ?? 800, scale: 1 });
+    }
+    if (req.method === "POST" && /^\/api\/builtin-browser\/tabs\/\d+\/navigate$/.test(req.url || "")) {
+      return json(200, { tab: { id: 42, url: body?.url, title: "Bilibili", loading: false } });
+    }
+    if (req.method === "POST" && /^\/api\/builtin-browser\/tabs\/\d+\/exec$/.test(req.url || "")) {
+      const script = String(body?.script || "");
+      if (script.includes("title")) {
+        return json(200, { status: "success", tabId: 42, value: { title: "Demo Video", ok: true } });
+      }
+      return json(200, { status: "success", tabId: 42, value: 1 });
+    }
+    if (req.method === "POST" && /^\/api\/builtin-browser\/tabs\/\d+\/click$/.test(req.url || "")) {
+      return json(200, { status: "success", tabId: 42 });
+    }
+    if (req.method === "POST" && /^\/api\/builtin-browser\/tabs\/\d+\/type$/.test(req.url || "")) {
+      return json(200, { status: "success", tabId: 42 });
+    }
+    if (req.method === "POST" && /^\/api\/builtin-browser\/tabs\/\d+\/screenshot$/.test(req.url || "")) {
+      return json(200, {
+        mime: "image/png",
+        data: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64"),
+      });
+    }
+    if (req.method === "POST" && /^\/api\/builtin-browser\/tabs\/\d+\/cdp$/.test(req.url || "")) {
+      if (body?.method === "Page.captureScreenshot") {
+        return json(200, {
+          result: { data: Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString("base64") },
+        });
+      }
+      if (body?.method === "Storage.getCookies") {
+        return json(200, {
+          result: { cookies: [{ name: "SESSDATA", value: "abc", domain: ".bilibili.com", path: "/" }] },
+        });
+      }
+      return json(200, { result: {} });
+    }
+    if (req.method === "DELETE" && /^\/api\/builtin-browser\/tabs\/\d+$/.test(req.url || "")) {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    return json(404, { error: "not_found" });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const addr = server.address();
+  const port = typeof addr === "object" && addr ? addr.port : 0;
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    calls,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+describe("PenguinHarness /api/builtin-browser zero-dep adapter", () => {
+  const origApiUrl = process.env.PENGUIN_API_URL;
+  const origApiToken = process.env.PENGUIN_API_TOKEN;
+
+  afterEach(() => {
+    if (origApiUrl === undefined) delete process.env.PENGUIN_API_URL;
+    else process.env.PENGUIN_API_URL = origApiUrl;
+    if (origApiToken === undefined) delete process.env.PENGUIN_API_TOKEN;
+    else process.env.PENGUIN_API_TOKEN = origApiToken;
+  });
+
+  it("probes /api/builtin-browser/status and drives tabs, exec, click, type, screenshot, cdp, and cleanup", async () => {
+    const mock = await startMockPenguinBrowserServer({ available: true, backend: "builtin" });
+    try {
+      const conn = { baseUrl: mock.baseUrl, token: "test-token-xyz" };
+      const probe = await probePenguinBuiltinBrowser(conn);
+      expect(probe.available).toBe(true);
+      expect(probe.backend).toBe("builtin");
+
+      const launcher = createPenguinBuiltinBrowserLauncher(conn);
+      const ctx = await launcher.launchPersistentContext("/unused-profile", {
+        viewport: { width: 1280, height: 800 },
+      });
+      expect(ctx.pages().length).toBe(1);
+      const page = ctx.pages()[0];
+
+      await page.goto("https://www.bilibili.com/video/BV1test", { waitUntil: "domcontentloaded" });
+      const evalRes = await page.evaluate(() => ({ title: document.title, ok: true }));
+      expect(evalRes).toEqual({ title: "Demo Video", ok: true });
+
+      await page.locator(".play-btn").click();
+      await page.keyboard.type("hello");
+
+      const png = await page.screenshot({ type: "png" });
+      expect(png.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true);
+
+      const jpeg = await page.screenshot({ type: "jpeg", quality: 70 });
+      expect(jpeg.subarray(0, 2).equals(Buffer.from([0xff, 0xd8]))).toBe(true);
+
+      const cookies = await ctx.cookies();
+      expect(cookies).toHaveLength(1);
+      expect(cookies[0].name).toBe("SESSDATA");
+
+      await ctx.close();
+
+      expect(mock.calls.some((c) => c.method === "POST" && c.url === "/api/builtin-browser/tabs")).toBe(true);
+      expect(mock.calls.some((c) => c.method === "DELETE" && c.url === "/api/builtin-browser/tabs/42")).toBe(true);
+      expect(mock.calls.every((c) => c.auth === "Bearer test-token-xyz")).toBe(true);
+    } finally {
+      await mock.close();
+    }
+  });
+
+  it("prioritizes Penguin /api/builtin-browser in loadChromiumLauncher() when available", async () => {
+    const mock = await startMockPenguinBrowserServer({ available: true, backend: "chrome" });
+    try {
+      process.env.PENGUIN_API_URL = mock.baseUrl;
+      process.env.PENGUIN_API_TOKEN = "bearer-abc";
+
+      const launcher = await loadChromiumLauncher();
+      const ctx = await launcher.launchPersistentContext("/unused");
+      await ctx.pages()[0].goto("https://www.bilibili.com");
+      await ctx.close();
+
+      expect(mock.calls.some((c) => c.url === "/api/builtin-browser/status")).toBe(true);
+      expect(mock.calls.some((c) => c.url === "/api/builtin-browser/tabs")).toBe(true);
+      expect(mock.calls.some((c) => c.method === "DELETE" && c.url === "/api/builtin-browser/tabs/42")).toBe(true);
+    } finally {
+      await mock.close();
+    }
+  });
+
+  it("returns available=false cleanly when Penguin /api/builtin-browser is unavailable", async () => {
+    const mock = await startMockPenguinBrowserServer({ available: false, backend: "chrome" });
+    try {
+      const probe = await probePenguinBuiltinBrowser({ baseUrl: mock.baseUrl, token: "t" });
+      expect(probe.available).toBe(false);
+    } finally {
+      await mock.close();
+    }
+  });
+});

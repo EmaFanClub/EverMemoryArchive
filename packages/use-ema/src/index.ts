@@ -177,6 +177,9 @@ export class UseEmaPlugin {
 
   async setup({ contributions, effect }: ClassCtx) {
     const dataRoot = this.paths.root;
+    if (dataRoot && !process.env.EMA_PENGUIN_DATA_ROOT) {
+      process.env.EMA_PENGUIN_DATA_ROOT = dataRoot;
+    }
     let emaDataDir: string | undefined;
     if (this.appData && typeof this.appData.dataPaths === "function") {
       try {
