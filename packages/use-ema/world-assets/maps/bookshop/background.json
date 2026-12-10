@@ -1,0 +1,26 @@
+{
+  "layers": [
+    {
+      "id": "floor",
+      "kind": "floor",
+      "tile": { "art": "floor-1.png", "size": [3, 3], "repeat": "uv" },
+      "fill": { "type": "linear", "angle": 90, "stops": [{ "at": 0, "color": "#d4b58f" }, { "at": 1, "color": "#be9a70" }] },
+      "grid": { "color": "#8f6b47", "opacity": 0.14, "step": 1 }
+    },
+    {
+      "id": "wall_left",
+      "kind": "wall",
+      "side": "fx0",
+      "fill": { "type": "linear", "angle": 27, "stops": [{ "at": 0, "color": "#f3e5cf" }, { "at": 1, "color": "#e5d1b2" }] },
+      "trim": { "top": { "color": "#6d4c33", "height": 18 }, "base": { "color": "#a8825a", "height": 10 } }
+    },
+    {
+      "id": "wall_right",
+      "kind": "wall",
+      "side": "fy0",
+      "fill": { "type": "linear", "angle": 27, "stops": [{ "at": 0, "color": "#f7ecda" }, { "at": 1, "color": "#ebd9bd" }] },
+      "trim": { "top": { "color": "#583c26", "height": 18 }, "base": { "color": "#b28c63", "height": 10 } }
+    }
+  ],
+  "renderOrder": ["floor", "wall_left", "wall_right"]
+}

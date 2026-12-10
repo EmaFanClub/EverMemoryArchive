@@ -1,0 +1,79 @@
+{
+  "kind": "autonomous",
+  "anim": "sleep",
+  "duration": [
+    3600,
+    5400
+  ],
+  "log": "sleep",
+  "cooldown": 0,
+  "onTick": {
+    "energy": 0.0046,
+    "satiety": -0.0005
+  },
+  "weight": {
+    "base": 1,
+    "mods": [
+      {
+        "when": "fullMoon",
+        "mul": 0.55
+      }
+    ]
+  },
+  "id": "sleep_bedroom",
+  "template": "sleep",
+  "map": "bedroom",
+  "room": "bedroom",
+  "label": {
+    "zh": "睡觉"
+  },
+  "spot": "bed",
+  "request": {
+    "accept": [
+      "night",
+      "energyLow",
+      "energyUnder35"
+    ],
+    "refuse": {
+      "lines": [
+        {
+          "zh": "{user}，还不困呢～",
+          "en": "Not sleepy yet~"
+        },
+        {
+          "zh": "{user}，现在睡也太早了吧？",
+          "en": "Too early to sleep!"
+        },
+        {
+          "zh": "精力还满满的！",
+          "en": "I'm full of energy!"
+        }
+      ],
+      "anim": "idle",
+      "mood": -1
+    }
+  },
+  "say": {
+    "chance": 0.6,
+    "lines": [
+      {
+        "zh": "那我睡啦…",
+        "en": "I'll sleep now..."
+      },
+      {
+        "zh": "晚安～",
+        "en": "Good night~"
+      }
+    ]
+  },
+  "anchor": "bed:sleep",
+  "uninterruptible": true,
+  "disturb": {
+    "chance": 0.45,
+    "say": [
+      "say.sleepDreamWork",
+      "say.sleepDreamWork2"
+    ]
+  },
+  "furniture": "bed"
+}

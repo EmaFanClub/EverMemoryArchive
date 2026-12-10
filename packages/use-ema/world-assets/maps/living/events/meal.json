@@ -1,0 +1,65 @@
+{
+  "id": "meal",
+  "label": {
+    "zh": "吃饭"
+  },
+  "kind": "autonomous",
+  "spot": "dining",
+  "anim": "eat_main",
+  "duration": [
+    60,
+    90
+  ],
+  "log": "meal",
+  "cooldown": 5400,
+  "onTick": {
+    "satiety": 0.05,
+    "mood": 0.03
+  },
+  "weight": {
+    "base": 1.4,
+    "mods": [
+      {
+        "factor": "hungerUrge"
+      },
+      {
+        "when": "hungry",
+        "mul": 2
+      },
+      {
+        "when": "starving",
+        "mul": 2.5
+      },
+      {
+        "when": "starvingHard",
+        "mul": 3.5
+      },
+      {
+        "when": "mealWindowPeckish",
+        "mul": 2.2
+      },
+      {
+        "when": "offMealPeckish",
+        "mul": 0.45
+      }
+    ]
+  },
+  "say": {
+    "chance": 0.4,
+    "lines": [
+      {
+        "zh": "该吃饭了～",
+        "en": "Time to eat~"
+      }
+    ]
+  },
+  "request": null,
+  "restoreSatietyTo": 70,
+  "uninterruptible": true,
+  "disturb": {
+    "chance": 1,
+    "say": [
+      "say.mealHurry"
+    ]
+  }
+}

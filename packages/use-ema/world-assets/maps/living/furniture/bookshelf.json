@@ -1,0 +1,28 @@
+{
+  "id": "bookshelf",
+  "name": {
+    "zh": "bookshelf",
+    "en": "bookshelf"
+  },
+  "type": "furniture",
+  "parts": [
+    {
+      "id": "body",
+      "z": 78,
+      "sprite": {
+        "src": "act-bookshelf.png",
+        "rect": [
+          161.94957721612013,
+          217.84411060835464,
+          149,
+          315
+        ]
+      }
+    }
+  ],
+  "click": {
+    "type": "event",
+    "id": "idle_living"
+  },
+  "__scene": "living"
+}

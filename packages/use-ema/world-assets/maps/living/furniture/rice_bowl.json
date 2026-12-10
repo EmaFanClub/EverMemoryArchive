@@ -1,0 +1,51 @@
+{
+  "id": "rice_bowl",
+  "name": {
+    "zh": "饭盆",
+    "en": "Rice bowl"
+  },
+  "type": "furniture",
+  "parts": [
+    {
+      "id": "empty",
+      "z": 78,
+      "sprite": {
+        "src": "rice-bowl-empty.png",
+        "rect": [
+          1142.40949209608,
+          647.698354610974,
+          80,
+          53
+        ]
+      },
+      "visibleWhen": {
+        "characterEventNot": [
+          "eat"
+        ]
+      }
+    },
+    {
+      "id": "full",
+      "z": 79,
+      "sprite": {
+        "src": "rice-bowl-full.png",
+        "rect": [
+          1147.9783775487485,
+          639.3449733221305,
+          80,
+          60
+        ]
+      },
+      "visibleWhen": {
+        "characterEvent": [
+          "eat"
+        ]
+      }
+    }
+  ],
+  "click": {
+    "type": "event",
+    "id": "meal"
+  },
+  "__scene": "living"
+}

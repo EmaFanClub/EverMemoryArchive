@@ -1,0 +1,52 @@
+{
+  "id": "stargaze",
+  "name": "stargaze",
+  "tags": [
+    "stargaze",
+    "lookup"
+  ],
+  "asset": "sheetStargaze",
+  "cell": [
+    518,
+    504
+  ],
+  "frames": [
+    {
+      "rect": [
+        0,
+        0,
+        518,
+        504
+      ],
+      "durationMs": 1400
+    },
+    {
+      "rect": [
+        518,
+        0,
+        518,
+        504
+      ],
+      "durationMs": 1400
+    },
+    {
+      "rect": [
+        0,
+        504,
+        518,
+        504
+      ],
+      "durationMs": 1400
+    },
+    {
+      "rect": [
+        518,
+        504,
+        518,
+        504
+      ],
+      "durationMs": 1400
+    }
+  ],
+  "scale": 0.96
+}

@@ -1,0 +1,31 @@
+{
+  "id": "work_living",
+  "template": "work",
+  "map": "living",
+  "room": "bedroom",
+  "label": {
+    "zh": "写字"
+  },
+  "spot": "desk",
+  "say": {
+    "chance": 0.45,
+    "lines": [
+      {
+        "zh": "开始干活咯～",
+        "en": "Time to work~"
+      },
+      {
+        "zh": "键盘好吵…",
+        "en": "This keyboard is loud..."
+      },
+      {
+        "zh": "摸鱼一下下",
+        "en": "Quick break~"
+      }
+    ]
+  },
+  "request": null,
+  "anchor": "desk:sit",
+  "anim": "work",
+  "furniture": "desk"
+}

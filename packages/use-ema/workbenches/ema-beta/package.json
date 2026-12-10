@@ -1,9 +1,9 @@
 {
   "name": "ema-beta-workbench",
-  "version": "0.5.0",
+  "version": "0.6.1",
   "type": "module",
   "penguin": {
-    "version": "2026.12.10.7",
+    "version": "2026.12.10.9",
     "appCenter": {
       "show": true,
       "title": "EMA (Beta)",

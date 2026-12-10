@@ -1,0 +1,38 @@
+{
+  "id": "doze",
+  "label": {
+    "zh": "趴在桌上打盹",
+    "en": "Doze at desk"
+  },
+  "kind": "autonomous",
+  "spot": "desk",
+  "anim": "doze45",
+  "duration": [
+    60,
+    140
+  ],
+  "log": "doze",
+  "cooldown": 300,
+  "onTick": {
+    "energy": 0.02,
+    "mood": 0.002
+  },
+  "weight": null,
+  "say": {
+    "chance": 0.5,
+    "lines": [
+      {
+        "zh": "就趴一下下…",
+        "en": "Just a tiny nap..."
+      },
+      {
+        "zh": "好困…",
+        "en": "So sleepy..."
+      }
+    ]
+  },
+  "anchor": "desk:doze",
+  "request": null,
+  "map": "bedroom",
+  "room": "bedroom"
+}

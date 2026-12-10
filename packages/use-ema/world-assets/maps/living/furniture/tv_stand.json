@@ -1,0 +1,1 @@
+{"id":"tv_stand","name":{"zh":"电视柜"},"type":"furniture","parts":[{"id":"body","z":74,"sprite":{"src":"act-tv_unit.png","rect":[296.9979472365799,200.1328263608384,336,305]}}],"click":{"type":"toggle","key":"tvOn"},"screenGlow":{"prop":"tvOn","behavior":"watch_tv","screen":[0.22,0.02,0.58,0.46],"width":1.5,"reach":2.4,"alpha":0.55,"offset":[135,45]},"__scene":"living"}

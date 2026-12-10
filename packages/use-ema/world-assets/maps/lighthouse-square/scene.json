@@ -1,0 +1,36 @@
+{
+  "id": "lighthouse-square",
+  "name": { "zh": "不打烊的灯塔广场", "en": "Lighthouse Square" },
+  "room": {
+    "cols": 14,
+    "rows": 10,
+    "wallHeight": 420,
+    "canvas": [1200, 760],
+    "margin": { "x": 24, "top": 4 },
+    "projection": 0.375,
+    "camera": { "mode": "fixed" }
+  },
+  "background": "background.json",
+  "spots": {
+    "center": { "fx": 7, "fy": 5 },
+    "vane": { "fx": 3.4, "fy": 3.2 },
+    "bench": { "fx": 8.6, "fy": 5.4 },
+    "tower": { "fx": 10.6, "fy": 2.4 }
+  },
+  "spawn": { "fx": 7, "fy": 5 },
+  "furniture": [
+    "square_sky",
+    "square_ground",
+    "lighthouse_tower",
+    "lighthouse_vane",
+    "square_bench",
+    "square_lamp"
+  ],
+  "controls": [
+    { "kind": "toggle", "key": "squareLamp", "label": { "zh": "广场路灯", "en": "Square lamp" }, "suffix": "state" },
+    { "kind": "kernel_interact", "objectId": "obj:lighthouse-vane", "label": { "zh": "照料夜光风向标", "en": "Check wind vane" } },
+    { "kind": "kernel_interact", "objectId": "obj:square-bench", "label": { "zh": "在长椅歇息", "en": "Sit on bench" } }
+  ],
+  "characterScale": 0.85,
+  "characterHeight": 230
+}

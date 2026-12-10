@@ -1,0 +1,9 @@
+{
+  "id": "square_ground",
+  "name": { "zh": "石板广场地面", "en": "Plaza ground" },
+  "type": "decor",
+  "parts": [
+    { "id": "plaza", "z": -1500, "preset": "plaza_ground" }
+  ],
+  "locked": true
+}

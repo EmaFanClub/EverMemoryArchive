@@ -1,0 +1,54 @@
+{
+  "id": "swing_sleep",
+  "label": {
+    "zh": "在吊椅上打盹"
+  },
+  "kind": "autonomous",
+  "spot": "center",
+  "anchor": "garden_swing:swing",
+  "anim": "blank",
+  "duration": [
+    40,
+    90
+  ],
+  "cooldown": 900,
+  "log": "nap",
+  "say": {
+    "chance": 1,
+    "lines": [
+      {
+        "zh": "Zzz…",
+        "en": "Zzz…"
+      }
+    ]
+  },
+  "onTick": {
+    "energy": 0.02,
+    "satiety": -0.0003
+  },
+  "weight": {
+    "base": 1.1,
+    "mods": [
+      {
+        "factor": "outdoorComfort"
+      },
+      {
+        "when": "daylight",
+        "mul": 1.2
+      },
+      {
+        "when": "energyLow",
+        "mul": 1.8
+      },
+      {
+        "when": "energyUnder35",
+        "mul": 2.2
+      },
+      {
+        "when": "mealWindow",
+        "mul": 0.5
+      }
+    ]
+  },
+  "request": null
+}

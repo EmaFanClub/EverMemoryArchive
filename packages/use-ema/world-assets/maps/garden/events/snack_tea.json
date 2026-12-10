@@ -1,0 +1,51 @@
+{
+  "id": "snack_tea",
+  "label": {
+    "zh": "在花园吃零食"
+  },
+  "kind": "autonomous",
+  "spot": "center",
+  "anim": "sit_tea",
+  "duration": [
+    30,
+    50
+  ],
+  "log": "snack",
+  "cooldown": 2400,
+  "onTick": {
+    "satiety": 0.03,
+    "mood": 0.03
+  },
+  "weight": {
+    "base": 1.2,
+    "mods": [
+      {
+        "factor": "outdoorComfort"
+      },
+      {
+        "when": "daylight",
+        "mul": 1.5
+      },
+      {
+        "when": "offMealPeckish",
+        "mul": 1.8
+      },
+      {
+        "when": "mealWindow",
+        "mul": 0.15
+      }
+    ]
+  },
+  "say": {
+    "chance": 0.5,
+    "lines": [
+      {
+        "zh": "在花园里吃点小零食～",
+        "en": "A little snack in the garden~"
+      }
+    ]
+  },
+  "request": null,
+  "anchor": "garden_tea:sit",
+  "restoreSatietyTo": 60
+}

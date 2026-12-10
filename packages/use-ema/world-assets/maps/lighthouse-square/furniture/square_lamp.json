@@ -1,0 +1,10 @@
+{
+  "id": "square_lamp",
+  "name": { "zh": "广场路灯", "en": "Street Lamp" },
+  "type": "furniture",
+  "parts": [
+    { "id": "body", "z": 95, "preset": "square_lamp" },
+    { "id": "glow", "z": 96, "layer": "light", "preset": "square_lamp_glow", "visibleWhen": { "state": { "squareLamp": true } } }
+  ],
+  "click": { "type": "toggle", "key": "squareLamp" }
+}

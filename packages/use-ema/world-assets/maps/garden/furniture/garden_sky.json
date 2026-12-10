@@ -1,0 +1,50 @@
+{
+  "id": "garden_sky",
+  "name": {
+    "zh": "天空",
+    "en": "Sky"
+  },
+  "type": "decor",
+  "parts": [
+    {
+      "id": "sky",
+      "z": -2000,
+      "preset": "garden_sky"
+    },
+    {
+      "id": "stars",
+      "z": -1950,
+      "preset": "garden_stars",
+      "band": 223
+    },
+    {
+      "id": "moon",
+      "z": -1900,
+      "preset": "garden_moon",
+      "layer": "light",
+      "band": 223
+    },
+    {
+      "id": "sun",
+      "z": -1899,
+      "preset": "garden_sun",
+      "layer": "light",
+      "band": 223
+    },
+    {
+      "id": "clouds",
+      "z": -1898,
+      "preset": "garden_clouds",
+      "band": 223,
+      "clouds": [
+        "cloud-1.png",
+        "cloud-3.png",
+        "cloud-5.png",
+        "cloud-7.png",
+        "cloud-9.png"
+      ],
+      "speed": 1
+    }
+  ],
+  "locked": true
+}

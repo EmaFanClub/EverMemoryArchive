@@ -1,0 +1,26 @@
+{
+  "id": "read_living",
+  "template": "read",
+  "map": "living",
+  "room": "living",
+  "label": {
+    "zh": "看书"
+  },
+  "spot": "sofa",
+  "say": {
+    "chance": 0.5,
+    "lines": [
+      {
+        "zh": "这页好好笑",
+        "en": "This page is funny"
+      },
+      {
+        "zh": "看到精彩的地方了",
+        "en": "It's getting good!"
+      }
+    ]
+  },
+  "anchor": "sofa:sit",
+  "request": null,
+  "furniture": "sofa"
+}

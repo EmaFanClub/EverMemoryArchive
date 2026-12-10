@@ -1,0 +1,23 @@
+{
+  "id": "plant-copy",
+  "name": {
+    "zh": "绿植",
+    "en": "Plant"
+  },
+  "type": "furniture",
+  "parts": [
+    {
+      "id": "body",
+      "z": 120,
+      "sprite": {
+        "src": "plant-1.png",
+        "rect": [
+          9.818877972478504,
+          325.06040941573406,
+          140,
+          163
+        ]
+      }
+    }
+  ]
+}

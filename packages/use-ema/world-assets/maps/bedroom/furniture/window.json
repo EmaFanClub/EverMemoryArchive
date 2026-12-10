@@ -1,0 +1,108 @@
+{
+  "id": "window",
+  "name": {
+    "zh": "窗户",
+    "en": "Window"
+  },
+  "type": "surface",
+  "parts": [
+    {
+      "id": "day",
+      "z": -106,
+      "sprite": {
+        "src": "win-day.png",
+        "rect": [
+          423.2155572736656,
+          37.939643694106394,
+          134,
+          195
+        ]
+      },
+      "visibleWhen": {
+        "period": [
+          "morning",
+          "noon",
+          "afternoon"
+        ]
+      }
+    },
+    {
+      "id": "sunset",
+      "z": -106,
+      "sprite": {
+        "src": "win-sunset.png",
+        "rect": [
+          423.2155572736656,
+          37.939643694106394,
+          134,
+          195
+        ]
+      },
+      "visibleWhen": {
+        "period": [
+          "dawn",
+          "evening"
+        ]
+      }
+    },
+    {
+      "id": "night",
+      "z": -106,
+      "sprite": {
+        "src": "win-night.png",
+        "rect": [
+          423.2155572736656,
+          37.939643694106394,
+          134,
+          195
+        ]
+      },
+      "visibleWhen": {
+        "period": [
+          "night",
+          "deepNight"
+        ]
+      }
+    },
+    {
+      "id": "curtain-closed",
+      "z": -96,
+      "sprite": {
+        "src": "curtain-closed.png",
+        "rect": [
+          412,
+          27,
+          158,
+          239
+        ]
+      },
+      "visibleWhen": {
+        "state": {
+          "curtainOpen": false
+        }
+      }
+    },
+    {
+      "id": "curtain-open",
+      "z": -96,
+      "sprite": {
+        "src": "curtain-open.png",
+        "rect": [
+          412,
+          27,
+          158,
+          228
+        ]
+      },
+      "visibleWhen": {
+        "state": {
+          "curtainOpen": true
+        }
+      }
+    }
+  ],
+  "click": {
+    "type": "toggle",
+    "key": "curtainOpen"
+  }
+}

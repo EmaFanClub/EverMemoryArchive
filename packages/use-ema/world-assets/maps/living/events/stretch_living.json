@@ -1,0 +1,12 @@
+{
+  "id": "stretch_living",
+  "template": "stretch",
+  "map": "living",
+  "room": "living",
+  "label": {
+    "zh": "伸懒腰"
+  },
+  "spot": "center",
+  "request": null,
+  "say": null
+}

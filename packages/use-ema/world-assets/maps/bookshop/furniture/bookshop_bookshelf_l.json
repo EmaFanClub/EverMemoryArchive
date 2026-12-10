@@ -1,0 +1,13 @@
+{
+  "id": "bookshop_bookshelf_l",
+  "name": { "zh": "高木书架" },
+  "type": "furniture",
+  "parts": [
+    {
+      "id": "body",
+      "z": 62,
+      "sprite": { "src": "act-bookshelf.png", "rect": [320, 108, 128, 255] }
+    }
+  ],
+  "click": { "type": "kernel_interact", "objectId": "obj:new-books-shelf" }
+}

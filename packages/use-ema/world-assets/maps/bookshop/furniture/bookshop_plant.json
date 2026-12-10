@@ -1,0 +1,8 @@
+{
+  "id": "bookshop_plant",
+  "name": { "zh": "书店盆栽" },
+  "type": "furniture",
+  "parts": [
+    { "id": "body", "z": 118, "sprite": { "src": "act-plant.png", "rect": [755, 295, 90, 145] } }
+  ]
+}

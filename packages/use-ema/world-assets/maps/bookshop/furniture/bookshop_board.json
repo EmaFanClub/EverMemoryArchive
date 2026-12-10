@@ -1,0 +1,9 @@
+{
+  "id": "bookshop_board",
+  "name": { "zh": "店长留言板" },
+  "type": "furniture",
+  "parts": [
+    { "id": "body", "z": 72, "preset": "bookstore_board" }
+  ],
+  "click": { "type": "kernel_interact", "objectId": "obj:bookstore-board" }
+}

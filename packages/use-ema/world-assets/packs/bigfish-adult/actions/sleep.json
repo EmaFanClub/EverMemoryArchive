@@ -1,0 +1,68 @@
+{
+  "id": "sleep",
+  "name": "sleep",
+  "tags": [
+    "sleep"
+  ],
+  "asset": "sheetSleep",
+  "cell": [
+    359,
+    360
+  ],
+  "frames": [
+    {
+      "rect": [
+        0,
+        0,
+        359,
+        360
+      ],
+      "durationMs": 2600
+    },
+    {
+      "rect": [
+        359,
+        0,
+        359,
+        360
+      ],
+      "durationMs": 2600
+    },
+    {
+      "rect": [
+        718,
+        0,
+        359,
+        360
+      ],
+      "durationMs": 2600
+    },
+    {
+      "rect": [
+        0,
+        360,
+        359,
+        360
+      ],
+      "durationMs": 2600
+    },
+    {
+      "rect": [
+        359,
+        360,
+        359,
+        360
+      ],
+      "durationMs": 2600
+    },
+    {
+      "rect": [
+        718,
+        360,
+        359,
+        360
+      ],
+      "durationMs": 2600
+    }
+  ]
+}

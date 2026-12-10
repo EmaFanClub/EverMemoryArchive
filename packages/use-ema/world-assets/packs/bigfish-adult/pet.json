@@ -1,0 +1,73 @@
+{
+  "format": "dsh-pet",
+  "formatVersion": 1,
+  "id": "bigfish-adult",
+  "name": "大肥鱼",
+  "version": "4.3.0",
+  "author": "大肥鱼家园",
+  "description": "Q 版立绘：站姿 8×5 全 40 格（192×205）+ 45° 图纸 + 吃饭图纸；3.7.0 起 idle / read / sleep 用新绘的 3×2 图纸（每格更大，每 4 秒换一张，精力不足自动换成打盹那张）。",
+  "canvas": {
+    "width": 293,
+    "height": 225
+  },
+  "assets": {
+    "sheet": {
+      "path": "fish-sheet.png",
+      "width": 2344,
+      "height": 1125
+    },
+    "sheet45": {
+      "path": "fish45-sheet.png",
+      "width": 1398,
+      "height": 993
+    },
+    "sheetEat": {
+      "path": "fish-eat-sheet.png",
+      "width": 1272,
+      "height": 1020
+    },
+    "sheetIdle": {
+      "path": "fish-idle-sheet.png",
+      "width": 1017,
+      "height": 720
+    },
+    "sheetRead": {
+      "path": "fish-read-sheet.png",
+      "width": 1050,
+      "height": 720
+    },
+    "sheetSleep": {
+      "path": "fish-sleep-sheet.png",
+      "width": 1077,
+      "height": 720
+    },
+    "sheetPlay": {
+      "path": "fish-play-whale-sheet.png",
+      "width": 996,
+      "height": 720
+    },
+    "sheetSwing": {
+      "path": "fish-swing-sheet.png",
+      "width": 1305,
+      "height": 539
+    },
+    "blank": {
+      "path": "blank.png",
+      "width": 8,
+      "height": 8
+    },
+    "sheetStargaze": {
+      "path": "stargaze-sheet.png",
+      "width": 1036,
+      "height": 1008
+    }
+  },
+  "animations": "animations.json",
+  "fallbacks": {
+    "idle": "fish:idle",
+    "working": "fish:work",
+    "attention": "fish:idle",
+    "success": "fish:play",
+    "error": "fish:idle"
+  }
+}

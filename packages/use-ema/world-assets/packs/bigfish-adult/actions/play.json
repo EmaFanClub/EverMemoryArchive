@@ -1,0 +1,52 @@
+{
+  "id": "play",
+  "name": "play",
+  "tags": [
+    "play",
+    "success",
+    "happy"
+  ],
+  "asset": "sheetPlay",
+  "cell": [
+    332,
+    360
+  ],
+  "frames": [
+    {
+      "rect": [
+        664,
+        0,
+        332,
+        360
+      ],
+      "durationMs": 1500
+    },
+    {
+      "rect": [
+        0,
+        0,
+        332,
+        360
+      ],
+      "durationMs": 1500
+    },
+    {
+      "rect": [
+        332,
+        0,
+        332,
+        360
+      ],
+      "durationMs": 1500
+    },
+    {
+      "rect": [
+        664,
+        360,
+        332,
+        360
+      ],
+      "durationMs": 1500
+    }
+  ]
+}

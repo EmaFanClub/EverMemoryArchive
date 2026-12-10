@@ -1,0 +1,42 @@
+{
+  "id": "idle",
+  "name": "idle",
+  "tags": [
+    "idle"
+  ],
+  "asset": "sheetIdle",
+  "cell": [
+    339,
+    360
+  ],
+  "randomStart": true,
+  "frames": [
+    {
+      "rect": [
+        0,
+        0,
+        339,
+        360
+      ],
+      "durationMs": 4000
+    },
+    {
+      "rect": [
+        339,
+        0,
+        339,
+        360
+      ],
+      "durationMs": 4000
+    },
+    {
+      "rect": [
+        678,
+        0,
+        339,
+        360
+      ],
+      "durationMs": 4000
+    }
+  ]
+}

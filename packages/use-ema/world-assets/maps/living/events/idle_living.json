@@ -1,0 +1,14 @@
+{
+  "id": "idle_living",
+  "template": "idle",
+  "map": "living",
+  "room": "living",
+  "label": {
+    "zh": "发呆"
+  },
+  "spot": "sofa",
+  "request": null,
+  "say": null,
+  "anchor": "sofa:sit",
+  "anim": "lounge45_quiet"
+}

@@ -1,0 +1,25 @@
+{
+  "id": "play_living",
+  "template": "play",
+  "map": "living",
+  "room": "living",
+  "label": {
+    "zh": "玩鲸鱼"
+  },
+  "spot": "table",
+  "say": {
+    "chance": 0.5,
+    "lines": [
+      {
+        "zh": "鲸鱼先生，出发！",
+        "en": "Let's go, Mr. Whale!"
+      },
+      {
+        "zh": "接住你啦！",
+        "en": "Gotcha!"
+      }
+    ]
+  },
+  "request": null,
+  "furniture": "whale_toy"
+}

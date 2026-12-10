@@ -1,0 +1,24 @@
+{
+  "id": "play_garden",
+  "template": "play",
+  "map": "garden",
+  "room": "garden",
+  "label": {
+    "zh": "玩鲸鱼"
+  },
+  "spot": "lawn",
+  "say": {
+    "chance": 0.5,
+    "lines": [
+      {
+        "zh": "鲸鱼先生，出发！",
+        "en": "Let's go, Mr. Whale!"
+      },
+      {
+        "zh": "接住你啦！",
+        "en": "Gotcha!"
+      }
+    ]
+  },
+  "request": null
+}

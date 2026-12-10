@@ -1,0 +1,33 @@
+{
+  "id": "swing",
+  "spot": "center",
+  "anchor": "garden_swing:swing",
+  "anim": "idle",
+  "duration": [
+    24,
+    60
+  ],
+  "cooldown": 180,
+  "onTick": {
+    "energy": -0.002,
+    "mood": 0.02
+  },
+  "weight": {
+    "base": 1.4,
+    "mods": [
+      {
+        "when": "daylight",
+        "mul": 1.2
+      },
+      {
+        "factor": "outdoorComfort",
+        "gain": 1
+      }
+    ]
+  },
+  "say": null,
+  "log": "swing",
+  "kind": "autonomous",
+  "label": null,
+  "request": null
+}

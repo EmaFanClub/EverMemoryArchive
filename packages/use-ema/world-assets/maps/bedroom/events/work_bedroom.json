@@ -1,0 +1,43 @@
+{
+  "kind": "autonomous",
+  "anim": "work45",
+  "duration": [
+    240,
+    480
+  ],
+  "log": "work",
+  "cooldown": 180,
+  "onTick": {
+    "energy": -0.005,
+    "mood": 0.002
+  },
+  "weight": null,
+  "id": "work_bedroom",
+  "template": "work",
+  "map": "bedroom",
+  "room": "bedroom",
+  "label": {
+    "zh": "写字"
+  },
+  "spot": "desk",
+  "say": {
+    "chance": 0.45,
+    "lines": [
+      {
+        "zh": "开始干活咯～",
+        "en": "Time to work~"
+      },
+      {
+        "zh": "键盘好吵…",
+        "en": "This keyboard is loud..."
+      },
+      {
+        "zh": "摸鱼一下下",
+        "en": "Quick break~"
+      }
+    ]
+  },
+  "anchor": "desk:sit",
+  "request": null,
+  "furniture": "desk"
+}

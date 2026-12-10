@@ -1,0 +1,58 @@
+{
+  "id": "sleep_living",
+  "template": "sleep",
+  "map": "living",
+  "room": "bedroom",
+  "label": {
+    "zh": "睡觉"
+  },
+  "spot": "bed",
+  "request": {
+    "accept": [
+      "night",
+      "energyLow",
+      "energyUnder35"
+    ],
+    "refuse": {
+      "lines": [
+        {
+          "zh": "{user}，还不困呢～",
+          "en": "Not sleepy yet~"
+        },
+        {
+          "zh": "{user}，现在睡也太早了吧？",
+          "en": "Too early to sleep!"
+        },
+        {
+          "zh": "精力还满满的！",
+          "en": "I'm full of energy!"
+        }
+      ],
+      "anim": "idle",
+      "mood": -1
+    }
+  },
+  "say": {
+    "chance": 0.7,
+    "lines": [
+      {
+        "zh": "沙发上将就一晚…",
+        "en": "I'll make do on the sofa..."
+      },
+      {
+        "zh": "困了，就在这儿睡吧…",
+        "en": "Sleepy... I'll doze here."
+      }
+    ]
+  },
+  "uninterruptible": true,
+  "disturb": {
+    "chance": 0.45,
+    "say": [
+      "say.sleepDreamWork",
+      "say.sleepDreamWork2"
+    ]
+  },
+  "anchor": "bed:sleep",
+  "furniture": "bed"
+}

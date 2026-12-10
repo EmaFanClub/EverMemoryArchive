@@ -1,0 +1,38 @@
+{
+  "id": "wall_decor",
+  "name": {
+    "zh": "墙面挂饰",
+    "en": "Wall decor"
+  },
+  "type": "decor",
+  "parts": [
+    {
+      "id": "frames",
+      "z": -85,
+      "sprite": {
+        "src": "wall-frames.png",
+        "rect": [
+          577.5734496103698,
+          32.09479155203769,
+          136,
+          101
+        ],
+        "attach": "wallRight"
+      }
+    },
+    {
+      "id": "banner",
+      "z": -85,
+      "sprite": {
+        "src": "wall-banner.png",
+        "rect": [
+          51.66813494272651,
+          207.53009848818579,
+          110,
+          103
+        ],
+        "attach": "wallLeft"
+      }
+    }
+  ]
+}

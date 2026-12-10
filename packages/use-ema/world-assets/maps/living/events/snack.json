@@ -1,0 +1,50 @@
+{
+  "id": "snack",
+  "label": {
+    "zh": "在吧台吃点零食"
+  },
+  "kind": "autonomous",
+  "spot": "dining",
+  "anim": "eat_snack",
+  "duration": [
+    30,
+    50
+  ],
+  "log": "snack",
+  "cooldown": 2400,
+  "onTick": {
+    "satiety": 0.03,
+    "mood": 0.03
+  },
+  "weight": {
+    "base": 1.2,
+    "mods": [
+      {
+        "factor": "hungerUrge"
+      },
+      {
+        "when": "offMealPeckish",
+        "mul": 2.6
+      },
+      {
+        "when": "night",
+        "mul": 0.5
+      },
+      {
+        "when": "mealWindow",
+        "mul": 0.15
+      }
+    ]
+  },
+  "say": {
+    "chance": 0.4,
+    "lines": [
+      {
+        "zh": "饿死啦～",
+        "en": "So hungry~"
+      }
+    ]
+  },
+  "request": null,
+  "restoreSatietyTo": 60
+}

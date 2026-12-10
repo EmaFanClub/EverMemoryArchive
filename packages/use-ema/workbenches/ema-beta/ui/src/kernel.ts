@@ -1,4 +1,5 @@
 import { apiUrl, fmtClock, showError, showToast, state, toErrorMessage } from "./state.js";
+import { WorldStageController } from "./world-stage.js";
 
 interface KernelWorldObject {
   objectId: string;
@@ -175,6 +176,21 @@ let sseReconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let sseReconnectAttempts = 0;
 let snapshotRefreshInFlight = false;
 let snapshotRefreshQueued = false;
+
+const worldStage = new WorldStageController({
+  onMoveTo: async (targetLocationId: string) => {
+    await moveToLocation(targetLocationId);
+  },
+  onInteractObject: async (objectId: string) => {
+    return await submitKernelIntent(`interact:${objectId}`);
+  },
+  onTriggerTransition: async (actionId: string) => {
+    return await submitKernelIntent(actionId);
+  },
+  onNotify: (msg: string) => {
+    showToast(msg);
+  },
+});
 
 function esc(text: string): string {
   return text
@@ -889,6 +905,7 @@ function renderObjects(snap: KernelSnapshotPayload["snapshot"]): void {
 
 function renderSnapshot(snap: KernelSnapshotPayload["snapshot"]): void {
   latestSnapshot = snap;
+  worldStage.setSnapshot(snap);
   const cards = document.getElementById("kernel-presence-cards");
   const tokenEl = document.getElementById("kernel-fact-token");
   const transEl = document.getElementById("kernel-transitions");
@@ -1253,6 +1270,7 @@ async function submitKernelIntent(
       showError(`动作未提交：${res.receipt.reasonCode || "REJECTED"}`);
       return false;
     }
+    worldStage.setLastAction(actionId);
     if (actionId.startsWith("interact:")) {
       showToast("已完成事物互动并记录世界变化");
     } else if (actionId.startsWith("evolve:")) {
@@ -1262,6 +1280,35 @@ async function submitKernelIntent(
   } catch (err) {
     showError(`提交动作失败：${toErrorMessage(err)}`);
     return false;
+  }
+}
+
+
+async function moveToLocation(targetLocationId: string): Promise<void> {
+  if (!state.currentId) {
+    showError("请先创建或选择一位角色");
+    return;
+  }
+  try {
+    const res = await kernelFetch<{
+      ok?: boolean;
+      receipt?: KernelCommitReceipt;
+      snapshot?: KernelSnapshotPayload["snapshot"];
+    }>("/kernel/move-to", {
+      method: "POST",
+      body: JSON.stringify({
+        id: state.currentId,
+        targetLocationId,
+      }),
+    });
+    if (res.snapshot) {
+      renderSnapshot(res.snapshot);
+    } else {
+      await loadKernelSnapshot();
+    }
+    showToast("Atori 已来到这里");
+  } catch (err) {
+    showError(`移动失败：${toErrorMessage(err)}`);
   }
 }
 
@@ -1296,9 +1343,11 @@ export function bindKernelControls(): void {
   renderBilibiliResult(null);
   renderProactivePreferences([]);
   renderProactiveAudit(null);
+  worldStage.mount();
   connectKernelStream();
 
   window.addEventListener("beforeunload", () => {
+    worldStage.unmount();
     closeKernelStream();
   });
 

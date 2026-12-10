@@ -1,0 +1,43 @@
+{
+  "id": "telescope",
+  "name": {
+    "zh": "望远镜",
+    "en": "Telescope"
+  },
+  "type": "furniture",
+  "parts": [
+    {
+      "id": "body",
+      "z": 12,
+      "sprite": {
+        "src": "telescope.png",
+        "rect": [
+          481.6077786368328,
+          141.70686879736866,
+          97,
+          198
+        ]
+      }
+    }
+  ],
+  "click": {
+    "type": "event",
+    "id": "stargaze"
+  },
+  "animations": [
+    {
+      "id": "use",
+      "position": {
+        "x": 1.06,
+        "y": 1.1
+      },
+      "pivot": [
+        65,
+        0
+      ],
+      "facing": "front",
+      "pose": null,
+      "renderLayer": "front"
+    }
+  ]
+}

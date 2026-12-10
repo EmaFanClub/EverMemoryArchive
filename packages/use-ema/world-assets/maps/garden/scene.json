@@ -1,0 +1,129 @@
+{
+  "id": "garden",
+  "name": {
+    "zh": "花园",
+    "en": "Garden"
+  },
+  "room": {
+    "cols": 14,
+    "rows": 10,
+    "wallHeight": 433,
+    "canvas": [
+      1200,
+      900
+    ],
+    "margin": {
+      "x": 24,
+      "top": 4
+    },
+    "projection": 0.375,
+    "camera": {
+      "mode": "fixed"
+    }
+  },
+  "spots": {
+    "center": {
+      "fx": 7,
+      "fy": 5
+    },
+    "lawn": {
+      "fx": 5.2,
+      "fy": 6.4
+    },
+    "door": {
+      "fx": 7,
+      "fy": 2.4
+    }
+  },
+  "spawn": [
+    7,
+    5
+  ],
+  "furniture": [
+    "garden_sky",
+    "garden_scene",
+    "garden_light",
+    "garden_weather",
+    "garden_swing",
+    "garden_tea",
+    "garden_path"
+  ],
+  "events": [
+    "idle_garden",
+    "stretch_garden",
+    "play_garden",
+    "swing",
+    "tea",
+    "snack_tea",
+    "swing_sleep"
+  ],
+  "controls": [
+    {
+      "kind": "toggle",
+      "key": "teaUmbrella",
+      "label": {
+        "zh": "遮阳伞",
+        "en": "Parasol"
+      },
+      "suffix": "state"
+    },
+    {
+      "kind": "event",
+      "id": "tea",
+      "label": {
+        "zh": "喝杯茶",
+        "en": "Have tea"
+      }
+    },
+    {
+      "kind": "event",
+      "id": "swing",
+      "label": {
+        "zh": "荡秋千",
+        "en": "Swing"
+      }
+    },
+    {
+      "kind": "toggle",
+      "key": "gardenSnow",
+      "label": {
+        "zh": "积雪",
+        "en": "Snow"
+      },
+      "suffix": "state"
+    },
+    {
+      "kind": "event",
+      "id": "stretch_garden",
+      "label": {
+        "zh": "伸个懒腰",
+        "en": "Stretch"
+      }
+    },
+    {
+      "kind": "event",
+      "id": "play_garden",
+      "label": {
+        "zh": "玩一会儿",
+        "en": "Play"
+      }
+    },
+    {
+      "kind": "event",
+      "id": "idle_garden",
+      "label": {
+        "zh": "发会儿呆",
+        "en": "Space out"
+      }
+    },
+    {
+      "kind": "reset",
+      "label": {
+        "zh": "回到中间",
+        "en": "Back to centre"
+      }
+    }
+  ],
+  "characterHeight": 196,
+  "characterScale": 0.6
+}

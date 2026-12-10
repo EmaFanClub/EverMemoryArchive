@@ -3,6 +3,8 @@
  * `/api/plugins/@local/ema-beta`.
  */
 
+import fs from "node:fs";
+import path from "node:path";
 import { Hono } from "hono";
 import {
   EMA_ROUTER_MAX_BODY_BYTES,
@@ -17,10 +19,18 @@ import {
   type UseEmaRuntimeOptions,
   type WorkbenchHost,
 } from "./module.js";
+import { resolveWorldAssetsRoot } from "./routes/kernel-world.js";
 
 export interface EmaBetaRoutesDeps extends UseEmaRuntimeOptions {
   host?: WorkbenchHost;
 }
+
+const ASSET_CONTENT_TYPES: Record<string, string> = {
+  ".png": "image/png",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".txt": "text/plain; charset=utf-8",
+};
 
 const BILIBILI_WRITE_ACTION_RE =
   /^\/world\/bilibili\/actions\/(?:comment|dynamic|dm|post|reply|like|danmaku)(?:$|[./])/i;
@@ -39,6 +49,62 @@ export function createEmaBetaRoutes(deps: EmaBetaRoutesDeps = {}): Hono {
       subPath = decodeURIComponent(rawSubPath).replace(/\/+/g, "/");
     } catch {
       return c.json({ error: "Malformed request path encoding." }, 400);
+    }
+
+    // Static world-assets serving with strict traversal & symlink confinement
+    if (c.req.method === "GET" && subPath.startsWith("/assets/")) {
+      const rawRel = rawSubPath.startsWith("/assets/")
+        ? rawSubPath.slice("/assets/".length)
+        : "";
+      const rel = subPath.slice("/assets/".length);
+      if (
+        !rel ||
+        rawRel.startsWith("/") ||
+        rel.startsWith("/") ||
+        rel.includes("\\") ||
+        rel.includes("\0")
+      ) {
+        return c.json({ error: "Invalid asset path." }, 400);
+      }
+      const segments = rel.split("/");
+      if (segments.some((seg) => seg === "." || seg === ".." || seg === "")) {
+        return c.json({ error: "Forbidden asset path." }, 403);
+      }
+      const assetsRoot = resolveWorldAssetsRoot();
+      if (!assetsRoot) {
+        return c.json({ error: "World assets directory not found." }, 404);
+      }
+      let realRoot: string;
+      try {
+        realRoot = fs.realpathSync(assetsRoot);
+      } catch {
+        return c.json({ error: "World assets directory not found." }, 404);
+      }
+      const candidate = path.resolve(realRoot, rel);
+      let stat: fs.Stats;
+      let realCandidate: string;
+      try {
+        stat = fs.statSync(candidate);
+        realCandidate = fs.realpathSync(candidate);
+      } catch {
+        return c.json({ error: "Asset not found." }, 404);
+      }
+      if (!realCandidate.startsWith(realRoot + path.sep)) {
+        return c.json({ error: "Forbidden asset path." }, 403);
+      }
+      if (!stat.isFile()) {
+        return c.json({ error: "Asset not found." }, 404);
+      }
+      const ext = path.extname(realCandidate).toLowerCase();
+      const contentType = ASSET_CONTENT_TYPES[ext] ?? "application/octet-stream";
+      const bytes = fs.readFileSync(realCandidate);
+      return new Response(new Uint8Array(bytes), {
+        status: 200,
+        headers: {
+          "content-type": contentType,
+          "cache-control": "public, max-age=3600",
+        },
+      });
     }
 
     // S3-PK-6 Invalidation-only SSE stream (ZERO private memory/message text!)

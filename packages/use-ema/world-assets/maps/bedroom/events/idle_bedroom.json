@@ -1,0 +1,24 @@
+{
+  "kind": "autonomous",
+  "anim": "idle",
+  "duration": [
+    60,
+    140
+  ],
+  "log": null,
+  "cooldown": 0,
+  "onTick": {
+    "mood": 0.003
+  },
+  "weight": null,
+  "id": "idle_bedroom",
+  "template": "idle",
+  "map": "bedroom",
+  "room": "bedroom",
+  "label": {
+    "zh": "发呆"
+  },
+  "spot": "window",
+  "request": null,
+  "say": null
+}

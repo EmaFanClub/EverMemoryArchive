@@ -1,0 +1,9 @@
+{
+  "id": "lighthouse_vane",
+  "name": { "zh": "夜光风向标", "en": "Wind Vane" },
+  "type": "furniture",
+  "parts": [
+    { "id": "body", "z": 85, "preset": "lighthouse_vane" }
+  ],
+  "click": { "type": "kernel_interact", "objectId": "obj:lighthouse-vane" }
+}

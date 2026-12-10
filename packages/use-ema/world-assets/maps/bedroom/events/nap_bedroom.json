@@ -1,0 +1,70 @@
+{
+  "kind": "autonomous",
+  "anim": "sleep",
+  "duration": [
+    900,
+    1500
+  ],
+  "log": "nap",
+  "cooldown": 900,
+  "onTick": {
+    "energy": 0.02,
+    "satiety": -0.0003
+  },
+  "weight": {
+    "base": 1,
+    "mods": [
+      {
+        "when": "fullMoon",
+        "mul": 0.55
+      }
+    ]
+  },
+  "id": "nap_bedroom",
+  "template": "nap",
+  "map": "bedroom",
+  "room": "bedroom",
+  "label": {
+    "zh": "打盹"
+  },
+  "spot": "bed",
+  "request": {
+    "accept": [
+      "energyLow",
+      "energyUnder35",
+      "night"
+    ],
+    "refuse": {
+      "lines": [
+        {
+          "zh": "{user}，我不困啦！",
+          "en": "Not tired at all!"
+        },
+        {
+          "zh": "{user}，现在睡不着啦～",
+          "en": "Can't nap right now~"
+        }
+      ],
+      "anim": "idle",
+      "mood": 0
+    }
+  },
+  "say": {
+    "chance": 0.5,
+    "lines": [
+      {
+        "zh": "眯一小会儿就好",
+        "en": "Just a short nap"
+      }
+    ]
+  },
+  "anchor": "bed:nap",
+  "uninterruptible": true,
+  "disturb": {
+    "chance": 0.25,
+    "say": [
+      "say.sleepDreamWork"
+    ]
+  },
+  "furniture": "bed"
+}

@@ -1,0 +1,12 @@
+{
+  "id": "stretch_garden",
+  "template": "stretch",
+  "map": "garden",
+  "room": "garden",
+  "label": {
+    "zh": "伸懒腰"
+  },
+  "spot": "lawn",
+  "request": null,
+  "say": null
+}

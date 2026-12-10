@@ -1,0 +1,9 @@
+{
+  "maps": [
+    { "id": "living", "kernelPlaceId": "home-living-room", "label": "Atori的家 · 客厅", "icon": "🛋️" },
+    { "id": "bedroom", "kernelPlaceId": "study-desk", "label": "Atori的家 · 卧室书房", "icon": "🛏️" },
+    { "id": "garden", "kernelPlaceId": "balcony", "label": "Atori的家 · 花园阳台", "icon": "🌿" },
+    { "id": "lighthouse-square", "kernelPlaceId": "lighthouse-square", "label": "灯塔广场", "icon": "🗼" },
+    { "id": "bookshop", "kernelPlaceId": "bookshop", "label": "街角书店", "icon": "📚" }
+  ]
+}

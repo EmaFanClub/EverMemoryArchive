@@ -531,4 +531,156 @@ describe("测试版EMA Kernel Routes (/api/plugins/@local/ema-beta/kernel/*)", (
       fs.rmSync(plugRoot, { recursive: true, force: true });
     }
   });
+
+  it("serves world-assets safely, bundles world-scene maps, and executes multi-hop move-to with private-place fail-closed", async () => {
+    const app = createUseEmaRoutes({ dataRoot: tmpRoot });
+    const prefix = "/api/plugins/@local/ema-beta";
+
+    // 1. Static asset serving: JSON, PNG, TXT + Cache-Control + 404
+    const petRes = await app.request(`${prefix}/assets/packs/bigfish-adult/pet.json`);
+    expect(petRes.status).toBe(200);
+    expect(petRes.headers.get("content-type")).toBe("application/json; charset=utf-8");
+    expect(petRes.headers.get("cache-control")).toBe("public, max-age=3600");
+    const petJson = (await petRes.json()) as any;
+    expect(petJson.id).toBe("bigfish-adult");
+
+    const pngRes = await app.request(`${prefix}/assets/packs/bigfish-adult/whale-toy.png`);
+    expect(pngRes.status).toBe(200);
+    expect(pngRes.headers.get("content-type")).toBe("image/png");
+    expect(pngRes.headers.get("cache-control")).toBe("public, max-age=3600");
+    const pngBuf = Buffer.from(await pngRes.arrayBuffer());
+    expect(pngBuf.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true);
+
+    const txtRes = await app.request(`${prefix}/assets/THIRD_PARTY_LICENSE_dsh_fishhome.txt`);
+    expect(txtRes.status).toBe(200);
+    expect(txtRes.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+
+    const missingAssetRes = await app.request(`${prefix}/assets/packs/bigfish-adult/does-not-exist.png`);
+    expect(missingAssetRes.status).toBe(404);
+
+    // 2. Path traversal attempts must never leak outside world-assets
+    const dotDotRawRes = await app.request(`${prefix}/assets/../../package.json`);
+    expect([400, 403, 404]).toContain(dotDotRawRes.status);
+    const dotDotRawText = await dotDotRawRes.text();
+    expect(dotDotRawText).not.toContain(`"name": "@local/ema-beta"`);
+
+    for (const badPath of [
+      `${prefix}/assets/%2e%2e%2f%2e%2e%2fpackage.json`,
+      `${prefix}/assets/..%2f..%2fpackage.json`,
+      `${prefix}/assets/packs/%2e%2e%2f%2e%2e%2fpackage.json`,
+      `${prefix}/assets/%2e%2fpackage.json`,
+      `${prefix}/assets/packs/bigfish-adult/%2e%2e%2f%2e%2e%2f%2e%2e%2fpackage.json`,
+      `${prefix}/assets/%2e%2e%5cpackage.json`,
+      `${prefix}/assets/foo/%00bar`,
+      `${prefix}/assets/`,
+    ]) {
+      const badRes = await app.request(badPath);
+      expect([400, 403]).toContain(badRes.status);
+      const badText = await badRes.text();
+      expect(badText).not.toContain(`"name": "@local/ema-beta"`);
+    }
+
+    // 3. Single-shot world-scene bundle across all 5 maps + default + error cases
+    for (const mapId of ["living", "bedroom", "garden", "lighthouse-square", "bookshop"]) {
+      const sceneRes = await app.request(`${prefix}/kernel/world-scene?map=${mapId}`);
+      expect(sceneRes.status).toBe(200);
+      const sceneJson = (await sceneRes.json()) as any;
+      expect(sceneJson.ok).toBe(true);
+      expect(sceneJson.mapId).toBe(mapId);
+      expect(Array.isArray(sceneJson.mapsIndex?.maps)).toBe(true);
+      expect(sceneJson.scene?.id).toBe(mapId);
+      expect(Array.isArray(sceneJson.background?.layers)).toBe(true);
+      expect(Array.isArray(sceneJson.furniture)).toBe(true);
+      expect(sceneJson.furniture.length).toBeGreaterThan(0);
+      expect(sceneJson.pet?.id).toBe("bigfish-adult");
+      expect(Array.isArray(sceneJson.animations)).toBe(true);
+      expect(sceneJson.actions?.idle?.id).toBe("idle");
+    }
+
+    const defaultSceneRes = await app.request(`${prefix}/kernel/world-scene`);
+    expect(defaultSceneRes.status).toBe(200);
+    expect(((await defaultSceneRes.json()) as any).mapId).toBe("living");
+
+    const invalidMapRes = await app.request(`${prefix}/kernel/world-scene?map=../secret`);
+    expect(invalidMapRes.status).toBe(400);
+
+    const missingMapRes = await app.request(`${prefix}/kernel/world-scene?map=nonexistent-map`);
+    expect(missingMapRes.status).toBe(404);
+
+    // 4. Multi-hop public movement (study-desk -> home-living-room -> lighthouse-square -> bookshop)
+    const createRes = await app.request(`${prefix}/persona/create`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "move_tester", name: "远行", owner: "主人" }),
+    });
+    expect(createRes.status).toBe(200);
+
+    // Move first from default home-living-room -> study-desk
+    const toDeskRes = await app.request(`${prefix}/kernel/move-to`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "move_tester", targetLocationId: "study-desk" }),
+    });
+    expect(toDeskRes.status).toBe(200);
+    const toDeskJson = (await toDeskRes.json()) as any;
+    expect(toDeskJson.ok).toBe(true);
+    expect(toDeskJson.path).toEqual(["study-desk"]);
+    expect(toDeskJson.snapshot.presence.currentLocationId).toBe("study-desk");
+
+    // Multi-hop study-desk -> bookshop
+    const toBookshopRes = await app.request(`${prefix}/kernel/move-to`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "move_tester", targetLocationId: "bookshop" }),
+    });
+    expect(toBookshopRes.status).toBe(200);
+    const toBookshopJson = (await toBookshopRes.json()) as any;
+    expect(toBookshopJson.ok).toBe(true);
+    expect(toBookshopJson.path).toEqual(["home-living-room", "lighthouse-square", "bookshop"]);
+    expect(toBookshopJson.receipts).toHaveLength(3);
+    expect(toBookshopJson.receipts.every((r: any) => r.accepted === true)).toBe(true);
+    expect(toBookshopJson.snapshot.presence.currentLocationId).toBe("bookshop");
+
+    // Already there -> alreadyThere: true, receipts: []
+    const alreadyRes = await app.request(`${prefix}/kernel/move-to`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "move_tester", targetLocationId: "bookshop" }),
+    });
+    expect(alreadyRes.status).toBe(200);
+    const alreadyJson = (await alreadyRes.json()) as any;
+    expect(alreadyJson.ok).toBe(true);
+    expect(alreadyJson.alreadyThere).toBe(true);
+    expect(alreadyJson.receipts).toEqual([]);
+
+    // Private target fails closed (403, authorityDelta: 0)
+    const privateRes = await app.request(`${prefix}/kernel/move-to`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "move_tester", targetLocationId: "private-storage" }),
+    });
+    expect(privateRes.status).toBe(403);
+    const privateJson = (await privateRes.json()) as any;
+    expect(privateJson.ok).toBe(false);
+    expect(privateJson.reasonCode).toBe("FORBIDDEN_OR_UNKNOWN_TARGET");
+    expect(privateJson.authorityDelta).toBe(0);
+    expect(privateJson.snapshot.presence.currentLocationId).toBe("bookshop");
+
+    // Disabled actor fails closed (409, ACTOR_DISABLED_FAIL_CLOSED)
+    await app.request(`${prefix}/kernel/actor-enabled`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "move_tester", enabled: false }),
+    });
+    const disabledMoveRes = await app.request(`${prefix}/kernel/move-to`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "move_tester", targetLocationId: "lighthouse-square" }),
+    });
+    expect(disabledMoveRes.status).toBe(409);
+    const disabledMoveJson = (await disabledMoveRes.json()) as any;
+    expect(disabledMoveJson.ok).toBe(false);
+    expect(disabledMoveJson.error).toBe("ACTOR_DISABLED_FAIL_CLOSED");
+    expect(disabledMoveJson.authorityDelta).toBe(0);
+  });
 });

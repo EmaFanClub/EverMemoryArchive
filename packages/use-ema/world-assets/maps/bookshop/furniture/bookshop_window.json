@@ -1,0 +1,17 @@
+{
+  "id": "bookshop_window",
+  "name": { "zh": "落地橱窗" },
+  "type": "furniture",
+  "parts": [
+    {
+      "id": "sky",
+      "z": 18,
+      "sprite": { "src": "win-sky-sunny.png", "rect": [140, 120, 150, 145], "skew": 0.42 }
+    },
+    {
+      "id": "frame",
+      "z": 20,
+      "sprite": { "src": "win-frame.png", "rect": [140, 120, 150, 145], "skew": 0.42 }
+    }
+  ]
+}

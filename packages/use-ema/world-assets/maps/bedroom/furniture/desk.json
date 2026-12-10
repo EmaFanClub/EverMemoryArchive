@@ -1,0 +1,152 @@
+{
+  "id": "desk",
+  "name": {
+    "zh": "书桌",
+    "en": "Desk"
+  },
+  "type": "furniture",
+  "parts": [
+    {
+      "id": "body-off",
+      "z": 70,
+      "sprite": {
+        "src": "desk-off.png",
+        "rect": [
+          132.84044731388929,
+          163.53031092754838,
+          218,
+          290
+        ],
+        "rotate": 0,
+        "group": "body",
+        "skew": -0.1
+      },
+      "visibleWhen": {
+        "state": {
+          "deskLamp": false
+        },
+        "characterEventNot": [
+          "work"
+        ]
+      }
+    },
+    {
+      "id": "body-on",
+      "z": 70,
+      "sprite": {
+        "src": "desk-on-screen.png",
+        "rect": [
+          132.84044731388929,
+          163.53031092754838,
+          218,
+          290
+        ],
+        "rotate": 0,
+        "group": "body",
+        "skew": -0.1
+      },
+      "visibleWhen": {
+        "any": [
+          {
+            "state": {
+              "deskLamp": true
+            }
+          },
+          {
+            "characterEvent": [
+              "work"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "glow",
+      "preset": "lamp_glow",
+      "layer": "light",
+      "z": 71,
+      "rect": [
+        386,
+        231,
+        51,
+        44
+      ],
+      "visibleWhen": {
+        "any": [
+          {
+            "state": {
+              "deskLamp": true
+            }
+          },
+          {
+            "characterEvent": [
+              "work"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "chair",
+      "z": 128,
+      "sprite": {
+        "src": "bedroom-chair.png",
+        "rect": [
+          241.31029571586282,
+          369.8060651775859,
+          91,
+          121
+        ]
+      }
+    }
+  ],
+  "click": {
+    "type": "event",
+    "id": "work_bedroom"
+  },
+  "interactionAnchors": [
+    {
+      "id": "sit",
+      "position": {
+        "x": 0.5,
+        "y": 0.855
+      },
+      "facing": "front",
+      "pose": "sit",
+      "renderLayer": "front",
+      "animation": "work"
+    }
+  ],
+  "animations": [
+    {
+      "id": "sit",
+      "animation": "work45",
+      "position": {
+        "x": 0.5,
+        "y": 0.46
+      },
+      "pivot": [
+        0,
+        0
+      ],
+      "facing": "front",
+      "renderLayer": "front",
+      "part": "chair"
+    },
+    {
+      "id": "doze",
+      "animation": "doze45",
+      "position": {
+        "x": 0.5,
+        "y": 0.46
+      },
+      "pivot": [
+        0,
+        0
+      ],
+      "facing": "front",
+      "renderLayer": "front",
+      "part": "chair"
+    }
+  ]
+}

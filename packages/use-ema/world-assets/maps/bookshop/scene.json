@@ -1,0 +1,41 @@
+{
+  "id": "bookshop",
+  "name": { "zh": "街角书店", "en": "Corner Bookshop" },
+  "room": {
+    "cols": 12,
+    "rows": 12,
+    "wallHeight": 280,
+    "canvas": [1000, 643],
+    "margin": { "x": 24, "top": 4 },
+    "projection": 0.375,
+    "camera": { "mode": "fixed" }
+  },
+  "background": "background.json",
+  "spots": {
+    "center": { "fx": 6.2, "fy": 6.2 },
+    "shelf": { "fx": 3.2, "fy": 4.2 },
+    "board": { "fx": 7.6, "fy": 3.0 },
+    "table": { "fx": 6.2, "fy": 6.6 }
+  },
+  "spawn": { "fx": 6.2, "fy": 6.2 },
+  "furniture": [
+    "bookshop_rug",
+    "bookshop_window",
+    "bookshop_bookshelf_l",
+    "bookshop_bookshelf_r",
+    "bookshop_board",
+    "bookshop_display_table",
+    "bookshop_plant",
+    "bookshop_pendant"
+  ],
+  "controls": [
+    { "kind": "toggle", "key": "bookshopLamp", "label": { "zh": "书店暖灯", "en": "Bookshop lamp" }, "suffix": "state" },
+    { "kind": "kernel_interact", "objectId": "obj:new-books-shelf", "label": { "zh": "翻看新书展示台", "en": "Browse new books" } },
+    { "kind": "kernel_interact", "objectId": "obj:bookstore-board", "label": { "zh": "读店长留言板", "en": "Read owner board" } }
+  ],
+  "light": {
+    "window": { "from": "left", "at": 0.55, "spread": 3.2, "reach": 3.8, "alpha": 0.45, "wallGlow": 100 }
+  },
+  "roomLight": { "mode": "prop", "prop": "bookshopLamp" },
+  "characterScale": 1
+}

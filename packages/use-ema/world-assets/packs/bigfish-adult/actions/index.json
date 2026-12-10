@@ -1,0 +1,29 @@
+{
+  "actions": [
+    "idle",
+    "read",
+    "sit",
+    "work",
+    "play",
+    "stretch",
+    "sleep",
+    "inbed",
+    "hug",
+    "eat",
+    "back",
+    "blanket",
+    "work45",
+    "doze45",
+    "lounge45",
+    "eat_main",
+    "eat_snack",
+    "sofa_work45",
+    "idle_tired",
+    "read_tired",
+    "swing",
+    "blank",
+    "sit_tea",
+    "stargaze",
+    "lounge45_quiet"
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "id": "whale_toy",
+  "name": {
+    "zh": "小鲸鱼玩偶",
+    "en": "Whale plush"
+  },
+  "type": "furniture",
+  "parts": [
+    {
+      "id": "body",
+      "z": 9,
+      "sprite": {
+        "src": "whale-toy.png",
+        "rect": [
+          390,
+          570,
+          100,
+          76
+        ]
+      },
+      "visibleWhen": {
+        "any": [
+          {
+            "characterEventNot": [
+              "play"
+            ]
+          },
+          {
+            "characterEvent": [
+              "play"
+            ],
+            "room": [
+              "bedroom",
+              "garden"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "click": {
+    "type": "event",
+    "id": "play_living"
+  }
+}

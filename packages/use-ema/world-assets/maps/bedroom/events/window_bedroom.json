@@ -1,0 +1,40 @@
+{
+  "kind": "autonomous",
+  "anim": "idle",
+  "duration": [
+    90,
+    180
+  ],
+  "log": "window",
+  "cooldown": 200,
+  "onTick": {
+    "mood": 0.012
+  },
+  "weight": null,
+  "id": "window_bedroom",
+  "template": "window",
+  "map": "bedroom",
+  "room": "bedroom",
+  "label": {
+    "zh": "看窗外"
+  },
+  "spot": "window",
+  "say": {
+    "chance": 0.5,
+    "lines": [
+      {
+        "zh": "外面好像下雨了？",
+        "en": "Is it raining out?"
+      },
+      {
+        "zh": "今晚星星好多",
+        "en": "So many stars tonight"
+      },
+      {
+        "zh": "月亮好圆呀",
+        "en": "The moon is so round"
+      }
+    ]
+  },
+  "request": null
+}

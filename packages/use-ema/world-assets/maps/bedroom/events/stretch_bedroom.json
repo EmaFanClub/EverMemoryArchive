@@ -1,0 +1,25 @@
+{
+  "kind": "autonomous",
+  "anim": "stretch",
+  "duration": [
+    14,
+    22
+  ],
+  "log": null,
+  "cooldown": 420,
+  "onTick": {
+    "energy": 0.3,
+    "mood": 0.02
+  },
+  "weight": null,
+  "id": "stretch_bedroom",
+  "template": "stretch",
+  "map": "bedroom",
+  "room": "bedroom",
+  "label": {
+    "zh": "伸懒腰"
+  },
+  "spot": "center",
+  "request": null,
+  "say": null
+}

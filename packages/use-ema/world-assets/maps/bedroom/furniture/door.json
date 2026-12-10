@@ -1,0 +1,28 @@
+{
+  "id": "door",
+  "name": {
+    "zh": "门",
+    "en": "Door"
+  },
+  "type": "furniture",
+  "parts": [
+    {
+      "id": "body",
+      "z": 94,
+      "sprite": {
+        "src": "door-whale.png",
+        "rect": [
+          441.8965581211255,
+          457.9612130355172,
+          134,
+          200
+        ],
+        "skew": -0.375
+      }
+    }
+  ],
+  "click": {
+    "type": "scene",
+    "id": "living"
+  }
+}

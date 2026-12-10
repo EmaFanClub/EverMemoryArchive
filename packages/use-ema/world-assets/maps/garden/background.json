@@ -1,0 +1,25 @@
+{
+  "layers": [
+    {
+      "id": "floor",
+      "kind": "floor",
+      "fill": {
+        "type": "linear",
+        "angle": 90,
+        "stops": [
+          {
+            "at": 0,
+            "color": "#e9eff6"
+          },
+          {
+            "at": 1,
+            "color": "#d7e2ee"
+          }
+        ]
+      }
+    }
+  ],
+  "renderOrder": [
+    "floor"
+  ]
+}

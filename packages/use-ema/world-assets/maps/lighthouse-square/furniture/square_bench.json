@@ -1,0 +1,9 @@
+{
+  "id": "square_bench",
+  "name": { "zh": "广场长椅", "en": "Plaza Bench" },
+  "type": "furniture",
+  "parts": [
+    { "id": "body", "z": 115, "preset": "square_bench" }
+  ],
+  "click": { "type": "kernel_interact", "objectId": "obj:square-bench" }
+}

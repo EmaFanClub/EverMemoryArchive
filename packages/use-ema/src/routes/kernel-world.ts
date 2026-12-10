@@ -1,5 +1,7 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   EmaBetaWorldKernelStore,
   KILL_SWITCH_KEYS,
@@ -41,6 +43,34 @@ import {
   type BilibiliSensingFixtureItem,
 } from "../services/bilibili-sensing.js";
 const kernelStores = new Map<string, EmaBetaWorldKernelStore>();
+
+const WORLD_SCENE_MAP_ID_RE = /^[a-z0-9-]+$/;
+const WORLD_SCENE_FURNITURE_ID_RE = /^[a-zA-Z0-9_-]+$/;
+
+export function resolveWorldAssetsRoot(): string | null {
+  let dir = path.dirname(fileURLToPath(import.meta.url));
+  for (let i = 0; i < 8; i++) {
+    const pkgPath = path.join(dir, "package.json");
+    const assetsDir = path.join(dir, "world-assets");
+    if (fs.existsSync(pkgPath) && fs.existsSync(assetsDir)) {
+      try {
+        if (fs.statSync(assetsDir).isDirectory()) {
+          return assetsDir;
+        }
+      } catch {
+        // continue walking
+      }
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return null;
+}
+
+function readJsonFile<T = unknown>(filePath: string): T {
+  return JSON.parse(fs.readFileSync(filePath, "utf8")) as T;
+}
 
 export function syncActorDisabledMarkers(
   safePid: string,
@@ -637,6 +667,228 @@ export async function handleKernelWorldRoute(
     } catch (err) {
       return { status: 400, body: { error: toErrorMessage(err) } };
     }
+  }
+
+  if (req.method === "GET" && routePath === "/kernel/world-scene") {
+    const rawMap = typeof req.query?.map === "string" ? req.query.map.trim() : "";
+    const mapId = rawMap || "living";
+    if (!WORLD_SCENE_MAP_ID_RE.test(mapId)) {
+      return { status: 400, body: { ok: false, error: "Invalid mapId." } };
+    }
+    const assetsRoot = resolveWorldAssetsRoot();
+    if (!assetsRoot) {
+      return { status: 404, body: { ok: false, error: "World assets directory not found." } };
+    }
+    const realAssetsRoot = fs.realpathSync(assetsRoot);
+    const mapsIndexPath = path.join(realAssetsRoot, "maps", "index.json");
+    const mapsIndex = fs.existsSync(mapsIndexPath)
+      ? readJsonFile<{ maps?: Array<{ id?: unknown }> } & Record<string, unknown>>(mapsIndexPath)
+      : { maps: [] };
+    const allowedMapIds = new Set(
+      (Array.isArray(mapsIndex.maps) ? mapsIndex.maps : [])
+        .map((m) => (m && typeof m.id === "string" ? m.id : ""))
+        .filter(Boolean),
+    );
+    if (!allowedMapIds.has(mapId)) {
+      return { status: 404, body: { ok: false, error: `Map '${mapId}' not in index.` } };
+    }
+    const mapDir = path.join(realAssetsRoot, "maps", mapId);
+    const scenePath = path.join(mapDir, "scene.json");
+    const backgroundPath = path.join(mapDir, "background.json");
+    if (!fs.existsSync(scenePath) || !fs.existsSync(backgroundPath)) {
+      return { status: 404, body: { ok: false, error: `Map '${mapId}' not found.` } };
+    }
+    const realMapDir = fs.realpathSync(mapDir);
+    if (!realMapDir.startsWith(realAssetsRoot + path.sep)) {
+      return { status: 403, body: { ok: false, error: "Forbidden map directory." } };
+    }
+    const scene = readJsonFile<Record<string, unknown>>(scenePath);
+    const background = readJsonFile<Record<string, unknown>>(backgroundPath);
+
+    const furnitureIds = Array.isArray(scene.furniture) ? scene.furniture : [];
+    const furniture: unknown[] = [];
+    for (const fid of furnitureIds) {
+      if (typeof fid !== "string" || !WORLD_SCENE_FURNITURE_ID_RE.test(fid)) continue;
+      const fPath = path.join(mapDir, "furniture", `${fid}.json`);
+      if (fs.existsSync(fPath)) {
+        furniture.push(readJsonFile(fPath));
+      }
+    }
+
+    const packDir = path.join(realAssetsRoot, "packs", "bigfish-adult");
+    const petPath = path.join(packDir, "pet.json");
+    const animationsPath = path.join(packDir, "animations.json");
+    const pet = fs.existsSync(petPath) ? readJsonFile(petPath) : null;
+    const animations = fs.existsSync(animationsPath) ? readJsonFile(animationsPath) : [];
+
+    const actionsDir = path.join(packDir, "actions");
+    const actions: Record<string, unknown> = {};
+    if (fs.existsSync(actionsDir)) {
+      try {
+        if (fs.statSync(actionsDir).isDirectory()) {
+          for (const entry of fs.readdirSync(actionsDir).sort()) {
+            if (!entry.endsWith(".json") || entry === "index.json") continue;
+            const actionId = entry.slice(0, -".json".length);
+            actions[actionId] = readJsonFile(path.join(actionsDir, entry));
+          }
+        }
+      } catch {
+        // ignore actions directory read errors
+      }
+    }
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        mapsIndex,
+        mapId,
+        scene,
+        background,
+        furniture,
+        pet,
+        animations,
+        actions,
+      },
+    };
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/move-to") {
+    const body = (req.body || {}) as {
+      id?: string;
+      personaId?: string;
+      targetLocationId?: string;
+    };
+    const personaId = resolveTargetPersonaId(body.id || body.personaId, personasDir);
+    if (!personaId) return { status: 400, body: { ok: false, error: "personaId is required." } };
+    const targetLocationId =
+      typeof body.targetLocationId === "string" ? body.targetLocationId.trim() : "";
+    if (!targetLocationId) {
+      return { status: 400, body: { ok: false, error: "targetLocationId is required." } };
+    }
+    const safePid = assertSafeId(personaId, "personaId");
+    const initialSnapshot = store.getSnapshot(safePid);
+    if (!initialSnapshot.presence.enabled) {
+      return {
+        status: 409,
+        body: {
+          ok: false,
+          error: "ACTOR_DISABLED_FAIL_CLOSED",
+          reasonCode: "ACTOR_DISABLED_FAIL_CLOSED",
+          authorityDelta: 0,
+          snapshot: initialSnapshot,
+        },
+      };
+    }
+
+    const publicPlaces = store.listPlaces();
+    const placeMap = new Map(publicPlaces.map((p) => [p.placeId, p]));
+    if (!placeMap.has(targetLocationId)) {
+      return {
+        status: 403,
+        body: {
+          ok: false,
+          error: "FORBIDDEN_OR_UNKNOWN_TARGET",
+          reasonCode: "FORBIDDEN_OR_UNKNOWN_TARGET",
+          authorityDelta: 0,
+          snapshot: initialSnapshot,
+        },
+      };
+    }
+
+    const startLocationId = initialSnapshot.presence.currentLocationId;
+    if (startLocationId === targetLocationId) {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          alreadyThere: true,
+          receipts: [],
+          snapshot: initialSnapshot,
+        },
+      };
+    }
+
+    const visited = new Set<string>([startLocationId]);
+    const parent = new Map<string, string>();
+    const queue: string[] = [startLocationId];
+    let found = false;
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      if (cur === targetLocationId) {
+        found = true;
+        break;
+      }
+      const place = placeMap.get(cur);
+      if (!place) continue;
+      for (const nextId of place.connections) {
+        if (!placeMap.has(nextId) || visited.has(nextId)) continue;
+        visited.add(nextId);
+        parent.set(nextId, cur);
+        queue.push(nextId);
+      }
+    }
+
+    if (!found) {
+      return {
+        status: 409,
+        body: {
+          ok: false,
+          error: "NO_PATH_TO_TARGET",
+          reasonCode: "NO_PATH_TO_TARGET",
+          authorityDelta: 0,
+          snapshot: initialSnapshot,
+        },
+      };
+    }
+
+    const hops: string[] = [];
+    let curr: string | undefined = targetLocationId;
+    while (curr && curr !== startLocationId) {
+      hops.push(curr);
+      curr = parent.get(curr);
+    }
+    hops.reverse();
+
+    const batchId = crypto.randomUUID();
+    let expectedFactToken = initialSnapshot.presence.factToken;
+    const receipts = [];
+    for (let i = 0; i < hops.length; i++) {
+      const hop = hops[i]!;
+      const receipt = store.submitIntent({
+        personaId: safePid,
+        actionId: `move:${hop}`,
+        targetLocationId: hop,
+        idempotencyKey: `move-to:${safePid}:${batchId}:${i}:${hop}`,
+        expectedFactToken,
+      });
+      receipts.push(receipt);
+      if (!receipt.accepted) {
+        return {
+          status: 409,
+          body: {
+            ok: false,
+            error: receipt.reasonCode,
+            reasonCode: receipt.reasonCode,
+            authorityDelta: 0,
+            path: hops,
+            receipts,
+            snapshot: store.getSnapshot(safePid),
+          },
+        };
+      }
+      expectedFactToken = receipt.factToken;
+    }
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        path: hops,
+        receipts,
+        snapshot: store.getSnapshot(safePid),
+      },
+    };
   }
 
   return null;

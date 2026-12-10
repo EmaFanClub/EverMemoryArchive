@@ -1,0 +1,39 @@
+{
+  "kind": "autonomous",
+  "anim": "play",
+  "duration": [
+    60,
+    120
+  ],
+  "log": "play",
+  "cooldown": 300,
+  "onTick": {
+    "energy": -0.02,
+    "satiety": -0.0015,
+    "mood": 0.035
+  },
+  "weight": null,
+  "id": "play_bedroom",
+  "template": "play",
+  "map": "bedroom",
+  "room": "bedroom",
+  "label": {
+    "zh": "玩鲸鱼"
+  },
+  "spot": "rug",
+  "say": {
+    "chance": 0.5,
+    "lines": [
+      {
+        "zh": "鲸鱼先生，出发！",
+        "en": "Let's go, Mr. Whale!"
+      },
+      {
+        "zh": "接住你啦！",
+        "en": "Gotcha!"
+      }
+    ]
+  },
+  "request": null,
+  "furniture": "whale_toy"
+}

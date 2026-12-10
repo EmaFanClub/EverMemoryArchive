@@ -1,0 +1,10 @@
+{
+  "id": "bookshop_pendant",
+  "name": { "zh": "书店吊灯" },
+  "type": "furniture",
+  "parts": [
+    { "id": "body", "z": 150, "preset": "bookshop_pendant" },
+    { "id": "glow", "z": 151, "layer": "light", "preset": "bookshop_pendant_glow", "visibleWhen": { "state": { "bookshopLamp": true } } }
+  ],
+  "click": { "type": "toggle", "key": "bookshopLamp" }
+}

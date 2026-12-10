@@ -1,0 +1,509 @@
+[
+  {
+    "id": "fish:idle",
+    "name": "idle",
+    "tags": [
+      "idle"
+    ],
+    "frames": [
+      {
+        "asset": "sheetIdle",
+        "rect": [
+          0,
+          0,
+          339,
+          360
+        ],
+        "durationMs": 4000
+      },
+      {
+        "asset": "sheetIdle",
+        "rect": [
+          339,
+          0,
+          339,
+          360
+        ],
+        "durationMs": 4000
+      },
+      {
+        "asset": "sheetIdle",
+        "rect": [
+          678,
+          0,
+          339,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true,
+    "version": "3.8.0",
+    "cell": [
+      339,
+      360
+    ],
+    "randomStart": true
+  },
+  {
+    "id": "fish:read",
+    "name": "看书",
+    "tags": [
+      "read",
+      "reading"
+    ],
+    "frames": [
+      {
+        "asset": "sheetRead",
+        "rect": [
+          0,
+          0,
+          350,
+          360
+        ],
+        "durationMs": 4000
+      },
+      {
+        "asset": "sheetRead",
+        "rect": [
+          350,
+          0,
+          350,
+          360
+        ],
+        "durationMs": 4000
+      },
+      {
+        "asset": "sheetRead",
+        "rect": [
+          700,
+          0,
+          350,
+          360
+        ],
+        "durationMs": 4000
+      }
+    ],
+    "loop": true,
+    "version": "3.8.0",
+    "cell": [
+      350,
+      360
+    ],
+    "randomStart": true
+  },
+  {
+    "id": "fish:sit",
+    "name": "坐着",
+    "tags": [
+      "sit",
+      "sit_idle"
+    ],
+    "frames": [
+      {
+        "asset": "sheet",
+        "rect": [
+          0,
+          205,
+          192,
+          205
+        ],
+        "durationMs": 900
+      },
+      {
+        "asset": "sheet",
+        "rect": [
+          192,
+          205,
+          192,
+          205
+        ],
+        "durationMs": 900
+      },
+      {
+        "asset": "sheet",
+        "rect": [
+          384,
+          205,
+          192,
+          205
+        ],
+        "durationMs": 900
+      },
+      {
+        "asset": "sheet",
+        "rect": [
+          576,
+          205,
+          192,
+          205
+        ],
+        "durationMs": 900
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:work",
+    "name": "用电脑",
+    "tags": [
+      "work",
+      "working",
+      "typing"
+    ],
+    "frames": [
+      {
+        "asset": "sheet",
+        "rect": [
+          768,
+          820,
+          192,
+          205
+        ],
+        "durationMs": 760
+      },
+      {
+        "asset": "sheet",
+        "rect": [
+          768,
+          820,
+          192,
+          205
+        ],
+        "durationMs": 760
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:play",
+    "name": "玩",
+    "tags": [
+      "play",
+      "success",
+      "happy"
+    ],
+    "frames": [
+      {
+        "asset": "sheetPlay",
+        "rect": [
+          664,
+          0,
+          332,
+          360
+        ],
+        "durationMs": 1500
+      },
+      {
+        "asset": "sheetPlay",
+        "rect": [
+          0,
+          0,
+          332,
+          360
+        ],
+        "durationMs": 1500
+      },
+      {
+        "asset": "sheetPlay",
+        "rect": [
+          332,
+          0,
+          332,
+          360
+        ],
+        "durationMs": 1500
+      },
+      {
+        "asset": "sheetPlay",
+        "rect": [
+          664,
+          360,
+          332,
+          360
+        ],
+        "durationMs": 1500
+      }
+    ],
+    "loop": true,
+    "version": "3.8.0",
+    "cell": [
+      332,
+      360
+    ]
+  },
+  {
+    "id": "fish:stretch",
+    "name": "伸懒腰",
+    "tags": [
+      "stretch",
+      "greeting",
+      "wave"
+    ],
+    "frames": [
+      {
+        "asset": "sheet",
+        "rect": [
+          768,
+          205,
+          192,
+          205
+        ],
+        "durationMs": 520
+      },
+      {
+        "asset": "sheet",
+        "rect": [
+          960,
+          205,
+          192,
+          205
+        ],
+        "durationMs": 520
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:sleep",
+    "name": "睡觉",
+    "tags": [
+      "sleep"
+    ],
+    "frames": [
+      {
+        "asset": "sheetSleep",
+        "rect": [
+          0,
+          0,
+          359,
+          360
+        ],
+        "durationMs": 2600
+      },
+      {
+        "asset": "sheetSleep",
+        "rect": [
+          359,
+          0,
+          359,
+          360
+        ],
+        "durationMs": 2600
+      },
+      {
+        "asset": "sheetSleep",
+        "rect": [
+          718,
+          0,
+          359,
+          360
+        ],
+        "durationMs": 2600
+      },
+      {
+        "asset": "sheetSleep",
+        "rect": [
+          0,
+          360,
+          359,
+          360
+        ],
+        "durationMs": 2600
+      },
+      {
+        "asset": "sheetSleep",
+        "rect": [
+          359,
+          360,
+          359,
+          360
+        ],
+        "durationMs": 2600
+      },
+      {
+        "asset": "sheetSleep",
+        "rect": [
+          718,
+          360,
+          359,
+          360
+        ],
+        "durationMs": 2600
+      }
+    ],
+    "loop": true,
+    "version": "3.8.0",
+    "cell": [
+      359,
+      360
+    ]
+  },
+  {
+    "id": "fish:inbed",
+    "name": "躺床上",
+    "tags": [
+      "inbed",
+      "in_bed"
+    ],
+    "frames": [
+      {
+        "asset": "sheet",
+        "rect": [
+          576,
+          820,
+          192,
+          205
+        ],
+        "durationMs": 1100
+      },
+      {
+        "asset": "sheet",
+        "rect": [
+          1152,
+          820,
+          192,
+          205
+        ],
+        "durationMs": 1100
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:hug",
+    "name": "抱鲸鱼",
+    "tags": [
+      "hug"
+    ],
+    "frames": [
+      {
+        "asset": "sheet",
+        "rect": [
+          1344,
+          410,
+          192,
+          205
+        ],
+        "durationMs": 1200
+      },
+      {
+        "asset": "sheet",
+        "rect": [
+          1344,
+          820,
+          192,
+          205
+        ],
+        "durationMs": 1200
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:eat",
+    "name": "吃东西",
+    "tags": [
+      "eat"
+    ],
+    "frames": [
+      {
+        "asset": "sheet",
+        "rect": [
+          0,
+          820,
+          192,
+          205
+        ],
+        "durationMs": 900
+      },
+      {
+        "asset": "sheet",
+        "rect": [
+          0,
+          820,
+          192,
+          205
+        ],
+        "durationMs": 900
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:back",
+    "name": "背影",
+    "tags": [
+      "back"
+    ],
+    "frames": [
+      {
+        "asset": "sheet",
+        "rect": [
+          1152,
+          0,
+          192,
+          205
+        ],
+        "durationMs": 700
+      },
+      {
+        "asset": "sheet",
+        "rect": [
+          1344,
+          0,
+          192,
+          205
+        ],
+        "durationMs": 700
+      }
+    ],
+    "loop": true
+  },
+  {
+    "id": "fish:idle_tired",
+    "tags": [
+      "idle_tired"
+    ],
+    "version": "3.8.0",
+    "cell": [
+      339,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "sheetIdle",
+        "rect": [
+          678,
+          360,
+          339,
+          360
+        ],
+        "durationMs": 6000
+      }
+    ]
+  },
+  {
+    "id": "fish:read_tired",
+    "tags": [
+      "read_tired"
+    ],
+    "version": "3.8.0",
+    "cell": [
+      350,
+      360
+    ],
+    "frames": [
+      {
+        "asset": "sheetRead",
+        "rect": [
+          700,
+          360,
+          350,
+          360
+        ],
+        "durationMs": 6000
+      }
+    ]
+  }
+]

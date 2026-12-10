@@ -1,0 +1,6 @@
+{
+  "id": "bookshop_rug",
+  "name": { "zh": "书店地毯" },
+  "type": "decor",
+  "parts": [{ "id": "body", "z": 5, "preset": "rug" }]
+}

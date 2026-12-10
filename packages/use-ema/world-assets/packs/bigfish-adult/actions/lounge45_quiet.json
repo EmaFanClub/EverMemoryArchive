@@ -1,0 +1,72 @@
+{
+  "id": "lounge45_quiet",
+  "name": "沙发发呆(45°)",
+  "tags": [
+    "lounge",
+    "lounge45",
+    "sofa",
+    "quiet"
+  ],
+  "asset": "sheet45",
+  "frames": [
+    {
+      "rect": [
+        0,
+        662,
+        233,
+        331
+      ],
+      "durationMs": 640
+    },
+    {
+      "rect": [
+        233,
+        662,
+        233,
+        331
+      ],
+      "durationMs": 480
+    },
+    {
+      "rect": [
+        466,
+        662,
+        233,
+        331
+      ],
+      "durationMs": 640
+    },
+    {
+      "rect": [
+        699,
+        662,
+        233,
+        331
+      ],
+      "durationMs": 480
+    },
+    {
+      "rect": [
+        932,
+        662,
+        233,
+        331
+      ],
+      "durationMs": 640
+    },
+    {
+      "rect": [
+        1165,
+        662,
+        233,
+        331
+      ],
+      "durationMs": 480
+    }
+  ],
+  "loop": true,
+  "cell": [
+    233,
+    331
+  ]
+}

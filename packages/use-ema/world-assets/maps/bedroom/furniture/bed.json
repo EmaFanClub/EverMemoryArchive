@@ -1,0 +1,119 @@
+{
+  "id": "bed",
+  "name": {
+    "zh": "床",
+    "en": "Bed"
+  },
+  "type": "furniture",
+  "parts": [
+    {
+      "id": "frame",
+      "z": 85,
+      "sprite": {
+        "src": "bed-new.png",
+        "rect": [
+          460.2327217868972,
+          212.06030319605304,
+          410,
+          319
+        ]
+      },
+      "group": "bed"
+    },
+    {
+      "id": "quilt-empty",
+      "z": 95,
+      "group": "bed",
+      "sprite": {
+        "rect": [
+          461.38786964482824,
+          291.35343439868416,
+          344,
+          198
+        ],
+        "src": "quilt-empty.png",
+        "skew": 0.03
+      },
+      "visibleWhen": {
+        "characterEventNot": [
+          "sleep",
+          "nap"
+        ]
+      }
+    },
+    {
+      "id": "quilt-full",
+      "z": 102,
+      "group": "bed",
+      "sprite": {
+        "rect": [
+          461.38786964482824,
+          291.35343439868416,
+          344,
+          198
+        ],
+        "src": "quilt-full.png",
+        "skew": 0.03
+      },
+      "visibleWhen": {
+        "characterEvent": [
+          "sleep",
+          "nap"
+        ]
+      }
+    }
+  ],
+  "click": {
+    "type": "event",
+    "id": "nap_bedroom"
+  },
+  "animations": [
+    {
+      "id": "sleep",
+      "animation": "sleep",
+      "position": {
+        "x": 0.62,
+        "y": 0.6
+      },
+      "pivot": [
+        0,
+        0
+      ],
+      "facing": "front_left",
+      "pose": "sleep",
+      "renderLayer": "front",
+      "part": "frame"
+    },
+    {
+      "id": "nap",
+      "animation": "sleep",
+      "position": {
+        "x": 0.62,
+        "y": 0.6
+      },
+      "pivot": [
+        0,
+        0
+      ],
+      "facing": "front_left",
+      "pose": "sleep",
+      "renderLayer": "front",
+      "part": "frame"
+    },
+    {
+      "id": "read",
+      "animation": "read",
+      "position": {
+        "x": 0.3,
+        "y": 0.653
+      },
+      "pivot": [
+        0,
+        0
+      ],
+      "facing": "front",
+      "pose": "sit",
+      "renderLayer": "front"
+    }
+  ]
+}

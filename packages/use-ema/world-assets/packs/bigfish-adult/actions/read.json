@@ -1,0 +1,43 @@
+{
+  "id": "read",
+  "name": "read",
+  "tags": [
+    "read",
+    "reading"
+  ],
+  "asset": "sheetRead",
+  "cell": [
+    350,
+    360
+  ],
+  "randomStart": true,
+  "frames": [
+    {
+      "rect": [
+        0,
+        0,
+        350,
+        360
+      ],
+      "durationMs": 4000
+    },
+    {
+      "rect": [
+        350,
+        0,
+        350,
+        360
+      ],
+      "durationMs": 4000
+    },
+    {
+      "rect": [
+        700,
+        0,
+        350,
+        360
+      ],
+      "durationMs": 4000
+    }
+  ]
+}
