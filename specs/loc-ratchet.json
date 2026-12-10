@@ -2,9 +2,5 @@
   "defaultMaxLines": 1000,
   "softTargetLines": 600,
   "allowedLegacyCoreWorlds": [],
-  "ceilings": {
-    "packages/ema-world-bilibili/src/cdp-browser.ts": 1375,
-    "packages/ema-world-bilibili/src/login.ts": 1323,
-    "packages/ema-world-web/src/world.ts": 1057
-  }
+  "ceilings": {}
 }
