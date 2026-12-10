@@ -43,7 +43,6 @@ import {
   decodeQQFaceTags,
   formatFriendlyQQBotError,
   normalizeAttachments,
-  parseQQBotChannelId,
   resolveQQBotTargetPersona,
   type LiveFlowChannelState,
   type ProactiveGroupPermissionState,

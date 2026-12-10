@@ -45,7 +45,6 @@ export class BilibiliSocialStore {
   private selectSocialNodeByHandleStmt: StatementSync | null = null;
 
   private insertSocialChannelStmt: StatementSync | null = null;
-  private selectSocialChannelStmt: StatementSync | null = null;
   private selectAllSocialChannelsStmt: StatementSync | null = null;
 
   private insertSocialItemStmt: StatementSync | null = null;
@@ -155,9 +154,6 @@ export class BilibiliSocialStore {
            linked_channels_json=COALESCE(excluded.linked_channels_json, seen_social_channels.linked_channels_json),
            metadata_json=COALESCE(excluded.metadata_json, seen_social_channels.metadata_json),
            fetched_at_ms=excluded.fetched_at_ms`,
-      );
-      this.selectSocialChannelStmt = this.db.prepare(
-        "SELECT * FROM seen_social_channels WHERE id = ?",
       );
       this.selectAllSocialChannelsStmt = this.db.prepare("SELECT * FROM seen_social_channels");
 

@@ -71,7 +71,6 @@ export function buildInitialPersonalityFromPersonaToml(
       : [];
   const peers = parsedPersona.peer_relations || {};
   const invariants = parsedPersona.invariants || {};
-  const autonomy = parsedPersona.autonomy_rubric || {};
 
   const name = p.display_name || p.name || "大肥鱼";
   const summary = p.summary || "";

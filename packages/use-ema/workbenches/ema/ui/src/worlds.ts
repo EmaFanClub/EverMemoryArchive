@@ -9,7 +9,6 @@ import {
   toErrorMessage,
 } from "./state.js";
 import { switchStep } from "./personas.js";
-import { loadLifeRhythmSummary } from "./budget.js";
 import type { WorldCatalogEntry, WorldState, WorldSummaryStatus } from "./types.js";
 
 export const WORLD_CATALOG: WorldCatalogEntry[] = [

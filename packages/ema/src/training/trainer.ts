@@ -503,7 +503,6 @@ export class EmaPersonaTrainer {
     metrics: LlmCallMetrics;
   }> {
     const target = this.config.targetCharacter;
-    const protagonist = this.config.protagonistCharacter;
     const payload = scenes.map((s) => ({
       sceneId: s.sceneId,
       order: s.order,

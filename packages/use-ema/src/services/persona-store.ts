@@ -13,11 +13,7 @@ import {
   toErrorMessage,
   warnNonFatal,
 } from "../shared.js";
-import {
-  compileAndSyncPersonaDetails,
-  patchCompanionSystemConfigYaml,
-  syncCompanionWorldSkill,
-} from "./persona-sync.js";
+import { compileAndSyncPersonaDetails } from "./persona-sync.js";
 
 export { patchCompanionSystemConfigYaml, syncCompanionWorldSkill } from "./persona-sync.js";
 

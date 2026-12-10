@@ -4,12 +4,7 @@
  * Conforms to RFC-0001 (Ema Worlds and Actors).
  */
 
-import type { Disposable } from "@prism-shadow/EverMemoryArchive/world-sdk";
-import type {
-  EmaChannel,
-  EmaChannelItem,
-  EmaNode,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+import type { Disposable, EmaChannel } from "@prism-shadow/EverMemoryArchive/world-sdk";
 import type {
   BilibiliBrowseFeedOptions,
   BilibiliBrowseFeedResult,

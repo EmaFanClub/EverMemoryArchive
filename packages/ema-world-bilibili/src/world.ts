@@ -722,7 +722,7 @@ export class BilibiliWorld extends EmaWorld {
   }
 
   /** @internal */
-  private get db() {
+  get db() {
     return this.socialStore.getDb();
   }
 }

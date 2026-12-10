@@ -368,7 +368,7 @@ function querySummarySql(
 }
 
 export class EmaPersonalMemoStore {
-  private readonly dbPath: string;
+  public readonly dbPath: string;
   private readonly db: DatabaseSync;
   private readonly now: () => number;
   private closed = false;

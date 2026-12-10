@@ -40,7 +40,6 @@ import { FakeBilibiliWorld } from "./fake-bilibili-world.js";
 import { FakeQqBotWorld, type FakeQqBotOutboundMessage } from "./fake-qqbot-world.js";
 import {
   DEFAULT_BILIBILI_FIXTURES,
-  discoverLatestAgentRouteSession,
   discoverLocalPenguinConnection,
   type BilibiliTestFixtureVideo,
 } from "./session-discovery.js";

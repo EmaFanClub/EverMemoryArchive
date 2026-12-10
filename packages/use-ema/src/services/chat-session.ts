@@ -8,15 +8,10 @@ import {
   getAgentStateDir,
   getPersonasDir,
   toAgentId,
-  toErrorMessage,
   warnNonFatal,
   type UseEmaRuntimeOptions,
 } from "../shared.js";
-import {
-  compileAndSyncPersona,
-  getPersona,
-  patchCompanionSystemConfigYaml,
-} from "./persona-store.js";
+import { compileAndSyncPersona, getPersona } from "./persona-store.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 
 export interface PersonaChatMessage {

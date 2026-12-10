@@ -15,15 +15,12 @@
 import {
   type EmaCtx,
   type EmaActor,
-  type EmaInput,
-  type Disposable,
   type EmaWorldRegistry,
 } from "./interfaces.js";
 import { SimpleEmaRouter } from "./router.js";
 import {
   SimpleEmaInputBatcher,
   formatBatchToXml,
-  escapeXml,
   type EmaBatcherOptions,
 } from "./input-batcher.js";
 import {

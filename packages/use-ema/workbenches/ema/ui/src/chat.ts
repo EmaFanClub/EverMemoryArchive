@@ -10,8 +10,6 @@ import {
   state,
   toErrorMessage,
 } from "./state.js";
-import { renderModelSelector } from "./models.js";
-import { renderMemoryDrawer } from "./archive.js";
 
 export async function loadChatSession(personaId: string): Promise<void> {
   try {

@@ -2,7 +2,7 @@
  * @prism-shadow/ema - Agent building utilities & configuration helpers.
  */
 
-import type { EmaAgentConfig, EmaPersonalityFeatureConfig, GeneratedAgentPrompt } from "./types.js";
+import type { EmaAgentConfig } from "./types.js";
 import {
   DEFAULT_EMA_CONFIG,
   buildEmaSystemPrompt,

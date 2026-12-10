@@ -12,14 +12,12 @@
  *   structural verifier. Never commits failing, inconclusive, unclosed, or larger candidates.
  */
 
-import fs from "node:fs";
 import path from "node:path";
 import {
   DEFAULT_COMMON_GROUND_DIMENSIONS,
   type CommonGroundMap,
   type CompanionCognitiveState,
   type EpochMemoryIndexItem,
-  type LiveConversationTurn,
   type LlmCallMetrics,
   type SceneMemoryIndexItem,
 } from "../cognition/types.js";
@@ -60,7 +58,6 @@ import {
   type DreamForgettingTeacher,
   type DreamSampleSelector,
   type EmaMicroDreamConfig,
-  type ExtractedOpenLoopDraft,
   type ForgettingEvalResult,
   type IndexMigrationPlan,
   type MicroDreamD0Result,

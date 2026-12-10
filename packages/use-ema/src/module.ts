@@ -30,7 +30,6 @@ import {
   type EmaGlobalConfig,
   type EmaInput,
   type EmaPersonalityFeatureConfig,
-  type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
 import {
   USE_EMA_SERVICE,
@@ -38,8 +37,6 @@ import {
   assertSafeId,
   getPersonasDir,
   resolveEmaConfig,
-  splitList,
-  toAgentId,
   toErrorMessage,
   warnNonFatal,
   type UseEmaRuntimeOptions,
@@ -67,7 +64,6 @@ import {
   getPersonaChatState,
   parseCompanionChatReply,
   resetPersonaChatState,
-  writeChatSessionAtomic,
   type PersonaChatMessage,
   type PersonaChatSession,
 } from "./services/chat-session.js";

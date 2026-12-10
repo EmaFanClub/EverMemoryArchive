@@ -136,7 +136,6 @@ export class EmaMemoryCompactor {
     metrics: LlmCallMetrics[];
   }> {
     const target = this.config.targetCharacter;
-    const protagonist = this.config.protagonistCharacter;
     const callMetrics: LlmCallMetrics[] = [];
 
     const trajectoryText = items

@@ -8,7 +8,6 @@ import {
   state,
   toErrorMessage,
 } from "./state.js";
-import { loadPersona } from "./personas.js";
 import { renderMemoryDrawer } from "./archive.js";
 import type { TrainingSessionItem } from "./types.js";
 

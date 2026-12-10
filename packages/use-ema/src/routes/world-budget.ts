@@ -2,7 +2,6 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import {
-  DEFAULT_BUDGET_POLICY,
   EmaBudgetLedger,
   getOrCreateSharedWorldHub,
   loadEmaGlobalConfig,
@@ -27,7 +26,7 @@ import {
   getOrCreateBudgetLedgerForPersona,
   syncDreamTelemetryIntoBudgetLedger,
 } from "../services/budget-ledger.js";
-import { getPersona, listPersonas, resolveTargetPersonaId } from "../services/persona-store.js";
+import { listPersonas, resolveTargetPersonaId } from "../services/persona-store.js";
 
 export interface WorldBudgetRouteContext {
   req: WorkbenchRequest;

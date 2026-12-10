@@ -1,15 +1,11 @@
-import type {
-  EpochMemoryIndexItem,
-  LlmCallMetrics,
-  SceneMemoryIndexItem,
-} from "../cognition/types.js";
+import type { LlmCallMetrics } from "../cognition/types.js";
 import {
   type LlmCallOptions,
   PenguinServerLLMClient,
   emptyMetrics,
   sumMetrics,
 } from "../cognition/llm-client.js";
-import { extractJsonFromLlm, formatMemoryIndexMarkdown } from "../cognition/persona-mutator.js";
+import { extractJsonFromLlm } from "../cognition/persona-mutator.js";
 import type { ColdArchiveEntry } from "../compaction/archive-store.js";
 import type {
   DreamForgettingTeacher,

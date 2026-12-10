@@ -87,13 +87,13 @@ The following rules are **not yet codified in RFC-0001..RFC-0009**. Each rule is
 - **Enforcement**: Automated TypeScript AST specifier inspection and `ts.createProgram` transitive module-graph checks (no regexes on code syntax), plus zero-subdirectory check on `packages/ema/src/worlds/` in `pnpm check:governance` ([scripts/check-governance.mjs](../scripts/check-governance.mjs)).
 - **Status**: Monorepo engineering governance rule (keep in `specs/ARCHITECTURE.md`).
 
-### G-6 `[Not in RFC]` Single-File Complexity Ratchet
+### G-6 `[Not in RFC]` Single-File Complexity Cap & Compiler Hygiene
 
 - **Rule**:
-  - **Hard cap for new or non-grandfathered production source files**: `<= 1000` lines (soft target `<= 600` lines).
-  - **Grandfathered files (> 1000 lines)**: recorded in [specs/loc-ratchet.json](loc-ratchet.json) with their current line count as a ceiling. They may shrink (and should have their ceiling lowered as refactoring progresses), but **must not grow** beyond their recorded ceiling.
-- **Why necessary**: Large monolithic files (> 1,500–3,200 lines) mix transport, routing, state machines, and policy, encouraging ad-hoc patches, duplicated abstractions, and silent regressions. A ratchet stops bloat immediately without requiring a risky stop-the-world rewrite.
-- **Enforcement**: Automated by `pnpm check:governance` ([scripts/check-governance.mjs](../scripts/check-governance.mjs)) in CI.
+  - **Hard cap for all production source files**: `<= 1000` lines (soft target `<= 600` lines). [specs/loc-ratchet.json](loc-ratchet.json) has **zero** grandfathered ceilings (`"ceilings": {}`).
+  - **Zero unused locals/imports**: `noUnusedLocals: true` is enforced across all packages via `tsconfig.base.json`.
+- **Why necessary**: Large monolithic files (> 1,500–3,200 lines) mix transport, routing, state machines, and policy, encouraging ad-hoc patches, duplicated abstractions, and silent regressions; compiler-enforced unused-local hygiene prevents dead code from accumulating across refactors.
+- **Enforcement**: Automated by `pnpm typecheck` and `pnpm check:governance` ([scripts/check-governance.mjs](../scripts/check-governance.mjs)) in CI.
 - **Status**: Engineering hygiene rule (keep in `specs/ARCHITECTURE.md`).
 
 ### G-7 `[Not in RFC]` Zero-PII & Secret Repository Red-Line
