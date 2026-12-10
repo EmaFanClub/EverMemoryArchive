@@ -64,7 +64,9 @@ import {
   listPersonas,
   readCompanionActivityStatusSnapshot,
   readCompanionDreamStatusSnapshot,
+  runAutonomousWorldCycle,
   syncDreamTelemetryIntoBudgetLedger,
+  warnNonFatal,
 } from "./module.js";
 import {
   EmaBetaPersonaRegistry,
@@ -440,9 +442,11 @@ export class EmaBetaPlugin {
       latestCfg: ReturnType<typeof loadEmaGlobalConfig>,
       options?: { startTimer?: boolean },
     ): EmaActivityScheduler | null => {
+      const kStore = getOrCreateKernelStore(latestCfg);
+      const actorEnabled = kStore.ensurePresence(personaId).enabled;
       const existing = activitySchedulers.get(personaId);
       if (existing) {
-        if (options?.startTimer) existing.start();
+        if (options?.startTimer && actorEnabled) existing.start();
         return existing;
       }
       try {
@@ -454,6 +458,21 @@ export class EmaBetaPlugin {
           onActorWakeupCompleted: (sessionId) => {
             if (sessionId) {
               scheduleMicroDreamAfterBatch(personaId, sessionId, latestCfg);
+            }
+            const storeNow = getOrCreateKernelStore(latestCfg);
+            if (
+              storeNow.ensurePresence(personaId).enabled &&
+              !storeNow.isKillSwitchDisabled("autonomous_cycle")
+            ) {
+              const hourKey = new Date().toISOString().slice(0, 13);
+              void runAutonomousWorldCycle(personaId, {
+                personasDir: latestCfg.personasDir,
+                globalCfg: latestCfg,
+                runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: this.worldHub },
+                cycleKey: `organic_${sessionId || hourKey}`,
+              }).catch((err) => {
+                warnNonFatal("index:organic-autonomous-cycle", err);
+              });
             }
           },
           deliverIntent: async (intent) => {
@@ -472,7 +491,7 @@ export class EmaBetaPlugin {
             );
           },
         });
-        if (options?.startTimer) {
+        if (options?.startTimer && actorEnabled) {
           scheduler.start();
         }
         activitySchedulers.set(personaId, scheduler);
@@ -1098,8 +1117,15 @@ export class EmaBetaPlugin {
               headers: { "content-type": "application/json" },
             });
           }
-          if (!getOrCreateKernelStore(latestCfg).ensurePresence(personaId).enabled) {
+          const dreamKernel = getOrCreateKernelStore(latestCfg);
+          if (!dreamKernel.ensurePresence(personaId).enabled) {
             return new Response(JSON.stringify({ error: "ACTOR_DISABLED_FAIL_CLOSED" }), {
+              status: 409,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          if (dreamKernel.isKillSwitchDisabled("dreaming")) {
+            return new Response(JSON.stringify({ error: "KILL_SWITCH_ACTIVE:dreaming" }), {
               status: 409,
               headers: { "content-type": "application/json" },
             });
@@ -1916,16 +1942,21 @@ export class EmaBetaPlugin {
       "Inspect dual-track companion budget summary (essential vs leisure)",
     );
 
-    // Start autonomous daytime heartbeat for all personas with pinned [activities.personas.<id>]
-    // config (plus the default configured QQ persona if not already listed).
+    // Start autonomous daytime heartbeat for all enabled personas (plus pinned config / default QQ).
     const startupActivityPersonas = new Set<string>(
       Object.keys(emaConfig.activities?.personas ?? {}),
     );
     if (emaConfig.world.qqbot?.defaultPersona?.trim()) {
       startupActivityPersonas.add(emaConfig.world.qqbot.defaultPersona.trim());
     }
+    for (const p of listPersonas(emaConfig.personasDir)) {
+      startupActivityPersonas.add(p.id);
+    }
+    const bootKernelStore = getOrCreateKernelStore(emaConfig);
     for (const pid of startupActivityPersonas) {
-      getOrCreateActivityScheduler(pid, emaConfig, { startTimer: true });
+      if (bootKernelStore.ensurePresence(pid).enabled) {
+        getOrCreateActivityScheduler(pid, emaConfig, { startTimer: true });
+      }
     }
 
     effect(() => {

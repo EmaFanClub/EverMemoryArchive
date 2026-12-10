@@ -73,6 +73,13 @@ import {
 } from "./services/chat-session.js";
 import { computeAgentsStylePrefixHash } from "./services/world-dispatch.js";
 export {
+  runBilibiliSensingTurn,
+  type BilibiliSenseMode,
+  type BilibiliSensingFixtureItem,
+  type RunBilibiliSensingTurnOptions,
+  type RunBilibiliSensingTurnResult,
+} from "./services/bilibili-sensing.js";
+export {
   runAutonomousWorldCycle,
   triggerProactiveWorldShare,
   type AutonomousWorldChoiceInput,
@@ -100,6 +107,7 @@ export {
   resolveEmaConfig,
   setDataRootOverride,
   setPersonasDirOverride,
+  warnNonFatal,
   type UseEmaRuntimeOptions,
   type WorkbenchHost,
   type WorkbenchRequest,

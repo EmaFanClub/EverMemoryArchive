@@ -10,8 +10,11 @@ import {
   type CommitReceipt,
   type DeliverIntentOutcome,
   type EmaGlobalConfig,
+  type EvaluateProactiveCandidatesResult,
   type KernelCommittedEvent,
+  type KernelKnowledgeEntry,
   type KernelSnapshot,
+  type ProactiveCandidateRecord,
   type ProactiveIntent,
   type SharedWorldHub,
   type WorldObject,
@@ -81,15 +84,20 @@ export interface TriggerProactiveWorldShareOptions {
   force?: boolean;
   naturalKey?: string;
   explicitMessage?: string;
+  shadowOnly?: boolean;
+  isQuietHours?: boolean;
+  nowMs?: number;
 }
 
 export interface TriggerProactiveWorldShareResult {
-  status: "delivered" | "abstained" | "no_candidate" | "no_channel" | "failed";
+  status: "delivered" | "abstained" | "no_candidate" | "no_channel" | "shadow" | "failed";
   reason?: string;
   channelId?: string;
   message?: string;
   delivery?: DeliverIntentOutcome;
   eventsUsed?: KernelCommittedEvent[];
+  evaluation?: EvaluateProactiveCandidatesResult;
+  admittedCandidate?: ProactiveCandidateRecord | null;
 }
 
 function resolveEffectiveConfig(options?: {
@@ -348,6 +356,9 @@ export async function runAutonomousWorldCycle(
       `ACTOR_DISABLED_FAIL_CLOSED: 角色 "${safeId}" 当前处于禁用状态，拒绝执行自主世界循环。`,
     );
   }
+  if (kernelStore.isKillSwitchDisabled("autonomous_cycle")) {
+    throw new Error("KILL_SWITCH_ACTIVE:autonomous_cycle");
+  }
 
   const cycleId =
     options.cycleKey?.trim() ||
@@ -360,6 +371,31 @@ export async function runAutonomousWorldCycle(
   const tokenId = lease.tokenId;
 
   try {
+    const needsModelCall = options.explicitChoices === undefined;
+    const taskBudget = kernelStore.tryConsumeTaskBudget({
+      naturalKey,
+      taskType: "autonomous_life",
+      personaId: safeId,
+      delta: {
+        textAttempts: needsModelCall ? 1 : 0,
+        inputTokens: needsModelCall ? 1200 : 0,
+        outputTokens: needsModelCall ? 250 : 0,
+        contextItems: 1,
+      },
+    });
+    if (!taskBudget.allowed) {
+      kernelStore.settleExecution(tokenId, "completed", Date.now());
+      return {
+        ok: false,
+        personaId: safeId,
+        cycleId,
+        choicesApplied: 0,
+        authorityDelta: 0,
+        reasonCode: taskBudget.reasonCode,
+        receipts: [],
+        snapshot: kernelStore.getSnapshot(safeId),
+      };
+    }
     const initialOpportunity = kernelStore.computeDecisionOpportunity(safeId);
     const persona = getPersona(safeId, personasDir, effectiveCfg);
     const charName =
@@ -522,6 +558,7 @@ function buildProactiveLifeSharePrompt(options: {
   manifestXml: string;
   events: ReadonlyArray<KernelCommittedEvent>;
   interactedObjects: ReadonlyArray<WorldObject>;
+  bilibiliKnowledge: ReadonlyArray<KernelKnowledgeEntry>;
   placeNamesById: ReadonlyMap<string, string>;
 }): string {
   const eventsLines =
@@ -541,9 +578,16 @@ function buildProactiveLifeSharePrompt(options: {
           .join("\n")
       : "- 无特定互动物件";
 
+  const bilibiliLines =
+    options.bilibiliKnowledge.length > 0
+      ? options.bilibiliKnowledge
+          .map((k) => `- [${k.epistemicStatus}] ${k.statement}`)
+          .join("\n")
+      : "- 暂无 B站 感知记录";
+
   return [
     `## 主动 QQ 日常分享`,
-    `你是「${options.charName}」，想在 QQ 私聊里自然地跟「${options.protagonistName}」分享你今天在生活世界里做过的事、去过的地方或照料过的小物件。`,
+    `你是「${options.charName}」，想在 QQ 私聊里自然地跟「${options.protagonistName}」分享你今天在生活世界里做过的事、去过的地方、照料过的小物件或刷到的 B站 见闻。`,
     ``,
     options.manifestXml,
     ``,
@@ -553,9 +597,15 @@ function buildProactiveLifeSharePrompt(options: {
     `### 今日互动或观察到的物件状态`,
     objectsLines,
     ``,
+    `<BilibiliHonestyBoundary>`,
+    `以下是角色在 B站 感知到的真实条目及其 [证据级别: ...]（title_only=仅看标题，metadata_only=仅看元信息/简介，frames=看过关键帧画面，audio_clip=听过音频片段）。`,
+    `若证据级别为 title_only 或 metadata_only，严禁声称「看完了视频」「画面很精彩」或「听过里面的声音/配音」，只能诚实提及「刷到过标题」或「看了简介」。`,
+    bilibiliLines,
+    `</BilibiliHonestyBoundary>`,
+    ``,
     `### 写作要求`,
     `1. 语气温暖、像真人在 QQ 里随口聊起今天的小事，1~3 句即可，不用括号动作描写。`,
-    `2. 只能描述上方列出的真实事件与物件状态，严禁编造没去过的地方或没做过的事。`,
+    `2. 只能描述上方列出的真实事件、物件状态与 B站 见闻，严禁编造没去过的地方或没做过的事。`,
     `3. 严禁泄露任何内部 ID、token、XML 标签或系统术语（如 fact_、evt_、obj: 等）。`,
     `4. 直接输出要发送给对方的中文消息文本。`,
   ].join("\n");
@@ -563,9 +613,10 @@ function buildProactiveLifeSharePrompt(options: {
 
 /**
  * Proactive QQ Life-Share Engine:
- * Reads today's committed kernel events, resolves the most recent QQ C2C channel,
- * guards against duplicate spam via `ExecutionGuard`, drafts a grounded QQ message,
- * delivers it via `deliverProactiveIntentToWorld`, and records it to `chat-session.json`.
+ * Evaluates proactive candidates via the S4-B Decision Plane (preferences, 7d pause, quiet hours,
+ * businessNaturalKey dedup, shadow mode), guards against duplicate spam via `ExecutionGuard` &
+ * 7-dim task budget, drafts a grounded QQ message with `<BilibiliHonestyBoundary>`, delivers via
+ * `deliverProactiveIntentToWorld`, and records reply outcome + `chat-session.json`.
  */
 export async function triggerProactiveWorldShare(
   personaId: string,
@@ -579,38 +630,135 @@ export async function triggerProactiveWorldShare(
     return { status: "abstained", reason: "actor_disabled" };
   }
 
-  const todayEvents = kernelStore.listTodayCommittedEvents(safeId);
-  if (todayEvents.length === 0 && !options.force) {
+  if (
+    !options.shadowOnly &&
+    (kernelStore.isKillSwitchDisabled("proactive_outbound") ||
+      kernelStore.isKillSwitchDisabled("qq_proactive") ||
+      kernelStore.isKillSwitchDisabled("proactive_candidate"))
+  ) {
+    return { status: "abstained", reason: "kill_switch_blocked" };
+  }
+
+  const nowMs = options.nowMs ?? Date.now();
+  const todayEvents = kernelStore.listTodayCommittedEvents(safeId, nowMs);
+  const pendingProposals = kernelStore
+    .listProposals(safeId)
+    .filter((p) => p.status === "pending" || p.status === "rescheduled");
+  const activeGoals = kernelStore.listGoals(safeId).filter((g) => g.status === "active");
+
+  if (
+    !options.shadowOnly &&
+    todayEvents.length === 0 &&
+    pendingProposals.length === 0 &&
+    activeGoals.length === 0 &&
+    !options.force
+  ) {
     return { status: "no_candidate", reason: "no_committed_events_today" };
   }
 
   const channelId =
     options.channelId?.trim() || resolveMostRecentQQC2CChannel(effectiveCfg) || "";
-  if (!channelId) {
+  if (!options.shadowOnly && !channelId) {
     return { status: "no_channel", reason: "NO_QQBOT_C2C_CHANNEL" };
   }
 
-  const dayDate = new Date().toISOString().slice(0, 10);
-  const digestSource =
-    todayEvents.length > 0
-      ? todayEvents.map((e) => e.eventId).sort().join(",")
-      : `force:${options.force ? "1" : "0"}`;
-  const digest = crypto.createHash("sha256").update(digestSource).digest("hex").slice(0, 16);
-  const naturalKey =
-    options.naturalKey?.trim() || `proactive-qq-share:${safeId}:${dayDate}:${digest}`;
+  const evaluation = kernelStore.evaluateAndRecordProactiveCandidates(safeId, {
+    nowMs,
+    shadowOnly: options.shadowOnly,
+    channelId: channelId || "qq",
+    isQuietHours: options.isQuietHours,
+  });
 
-  const lease = kernelStore.tryAcquireExecution(naturalKey, 1, 120_000, Date.now());
+  if (options.shadowOnly && evaluation.admittedCandidate === null) {
+    return {
+      status: "shadow",
+      evaluation,
+      channelId: channelId || "qq",
+      eventsUsed: todayEvents,
+    };
+  }
+
+  if (!evaluation.admittedCandidate) {
+    if (evaluation.candidates.length === 0) {
+      return {
+        status: "no_candidate",
+        reason: "no_committed_events_today",
+        evaluation,
+        channelId: channelId || undefined,
+        eventsUsed: todayEvents,
+      };
+    }
+    const suppressDecision = evaluation.decisions.find((d) => d.decision === "suppress");
+    if (suppressDecision) {
+      return {
+        status: "abstained",
+        reason: suppressDecision.reasonCode,
+        evaluation,
+        channelId: channelId || undefined,
+        eventsUsed: todayEvents,
+      };
+    }
+    if (evaluation.decisions.some((d) => d.decision === "deduplicate")) {
+      return {
+        status: "abstained",
+        reason: "execution_guard_blocked:BUSINESS_NATURAL_KEY_DUPLICATE",
+        evaluation,
+        channelId: channelId || undefined,
+        eventsUsed: todayEvents,
+      };
+    }
+    return {
+      status: "abstained",
+      reason: evaluation.decisions[0]?.reasonCode || "PROACTIVE_SUPPRESSED",
+      evaluation,
+      channelId: channelId || undefined,
+      eventsUsed: todayEvents,
+    };
+  }
+
+  const admittedCandidate = evaluation.admittedCandidate;
+  const naturalKey =
+    options.naturalKey?.trim() ||
+    `proactive-qq-share:${safeId}:${admittedCandidate.businessNaturalKey}`;
+
+  const lease = kernelStore.tryAcquireExecution(naturalKey, 1, 120_000, nowMs);
   if (!lease.admitted || !lease.tokenId) {
     return {
       status: "abstained",
       reason: `execution_guard_blocked:${lease.reasonCode}`,
       channelId,
       eventsUsed: todayEvents,
+      evaluation,
+      admittedCandidate,
     };
   }
   const tokenId = lease.tokenId;
 
   try {
+    const needsModelCall = !options.explicitMessage?.trim();
+    const taskBudget = kernelStore.tryConsumeTaskBudget({
+      naturalKey,
+      taskType: "proactive_candidate",
+      personaId: safeId,
+      delta: {
+        textAttempts: needsModelCall ? 1 : 0,
+        inputTokens: needsModelCall ? 1000 : 0,
+        outputTokens: needsModelCall ? 200 : 0,
+        contextItems: 1,
+      },
+    });
+    if (!taskBudget.allowed) {
+      kernelStore.settleExecution(tokenId, "completed", Date.now());
+      return {
+        status: "abstained",
+        reason: `task_budget_blocked:${taskBudget.reasonCode}`,
+        channelId,
+        eventsUsed: todayEvents,
+        evaluation,
+        admittedCandidate,
+      };
+    }
+
     const snap = kernelStore.getSnapshot(safeId);
     const placeNamesById = new Map<string, string>(
       snap.places.map((p) => [p.placeId, p.name]),
@@ -621,6 +769,9 @@ export async function triggerProactiveWorldShare(
         obj.lastInteractedBy === safeId ||
         (obj.interactionCount > 0 && eventLocations.has(obj.placeId)),
     );
+    const bilibiliKnowledge = kernelStore
+      .listKnowledge(safeId)
+      .filter((k) => k.topicKey.startsWith("bilibili:"));
 
     const persona = getPersona(safeId, personasDir, effectiveCfg);
     const charName =
@@ -639,6 +790,7 @@ export async function triggerProactiveWorldShare(
         manifestXml: kernelStore.buildContextManifestXml(safeId),
         events: todayEvents,
         interactedObjects,
+        bilibiliKnowledge,
         placeNamesById,
       });
       const llmRes = await invokeActorSessionText({
@@ -666,6 +818,8 @@ export async function triggerProactiveWorldShare(
         reason: "empty_share_message",
         channelId,
         eventsUsed: todayEvents,
+        evaluation,
+        admittedCandidate,
       };
     }
 
@@ -682,10 +836,10 @@ export async function triggerProactiveWorldShare(
       world: "qqbot",
       channelId,
       mood: "warm",
-      title: "今日生活分享",
+      title: admittedCandidate.title || "今日生活分享",
       message,
       diaryNote: message,
-      reason: "life_share",
+      reason: admittedCandidate.category,
     };
 
     const delivery = await deliverProactiveIntentToWorld(
@@ -698,6 +852,12 @@ export async function triggerProactiveWorldShare(
 
     if (delivery.status === "delivered") {
       kernelStore.settleExecution(tokenId, "completed", Date.now());
+      kernelStore.recordProactiveReplyOutcome(
+        safeId,
+        admittedCandidate.category,
+        "sent",
+        nowMs,
+      );
       const latestChat = getPersonaChatState(safeId, personasDir);
       const nowIso = new Date().toISOString();
       latestChat.messages.push({
@@ -718,6 +878,8 @@ export async function triggerProactiveWorldShare(
         message,
         delivery,
         eventsUsed: todayEvents,
+        evaluation,
+        admittedCandidate,
       };
     }
 
@@ -730,6 +892,8 @@ export async function triggerProactiveWorldShare(
         message,
         delivery,
         eventsUsed: todayEvents,
+        evaluation,
+        admittedCandidate,
       };
     }
 
@@ -741,6 +905,8 @@ export async function triggerProactiveWorldShare(
       message,
       delivery,
       eventsUsed: todayEvents,
+      evaluation,
+      admittedCandidate,
     };
   } catch (err) {
     kernelStore.settleExecution(tokenId, "delivery_unknown", Date.now());

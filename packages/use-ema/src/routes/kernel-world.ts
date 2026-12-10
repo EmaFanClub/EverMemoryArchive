@@ -2,9 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   EmaBetaWorldKernelStore,
+  KILL_SWITCH_KEYS,
+  PROACTIVE_CATEGORIES,
   inspectLegacyEjsonSnapshot,
   type EmaGlobalConfig,
   type GoalStatus,
+  type KillSwitchKey,
+  type ProactiveCategory,
   type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
 import {
@@ -17,9 +21,11 @@ import {
   type WorkbenchResponse,
 } from "../shared.js";
 import {
+  ACTOR_DISABLED_BANNER,
   getPersona,
   listPersonas,
   resolveTargetPersonaId,
+  stripActorDisabledBanner,
   createPersona,
   updatePersonaProfile,
 } from "../services/persona-store.js";
@@ -29,27 +35,12 @@ import {
   triggerProactiveWorldShare,
   type AutonomousWorldChoiceInput,
 } from "../services/autonomous-life.js";
-
+import {
+  runBilibiliSensingTurn,
+  type BilibiliSenseMode,
+  type BilibiliSensingFixtureItem,
+} from "../services/bilibili-sensing.js";
 const kernelStores = new Map<string, EmaBetaWorldKernelStore>();
-
-const ACTOR_DISABLED_BANNER_START = "<!-- EMA_ACTOR_DISABLED_BANNER_START -->";
-const ACTOR_DISABLED_BANNER_END = "<!-- EMA_ACTOR_DISABLED_BANNER_END -->";
-const ACTOR_DISABLED_BANNER = [
-  ACTOR_DISABLED_BANNER_START,
-  "# [ACTOR_DISABLED] FAIL-CLOSED",
-  "",
-  "> **当前角色已被管理员禁用 (`enabled=false`)**。所有自主行动、主动消息与普通对话均已停用；若本会话被意外唤醒，必须立即拒绝执行任何现实动作或发送任何对外消息，并仅返回 `[ACTOR_DISABLED]`。",
-  ACTOR_DISABLED_BANNER_END,
-].join("\n");
-
-function stripActorDisabledBanner(raw: string): string {
-  const escapedStart = ACTOR_DISABLED_BANNER_START.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const escapedEnd = ACTOR_DISABLED_BANNER_END.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return raw
-    .replace(new RegExp(`${escapedStart}[\\s\\S]*?${escapedEnd}\\s*`, "g"), "")
-    .replace(/^# \[ACTOR_DISABLED\][^\n]*\n*(?:>[^\n]*\n*)*/gm, "")
-    .replace(/^\s+/, "");
-}
 
 export function syncActorDisabledMarkers(
   safePid: string,
@@ -143,6 +134,8 @@ export async function handleKernelWorldRoute(
           personaId: null,
           places: store.listPlaces(),
           snapshot: null,
+          revision: store.getRevision(),
+          killSwitches: store.getKillSwitches(),
         },
       };
     }
@@ -153,6 +146,9 @@ export async function handleKernelWorldRoute(
         ok: true,
         personaId: safePid,
         snapshot: store.getSnapshot(safePid),
+        revision: store.getRevision(),
+        killSwitches: store.getKillSwitches(),
+        proactivePreferences: store.getProactivePreferences(safePid),
       },
     };
   }
@@ -258,12 +254,133 @@ export async function handleKernelWorldRoute(
       };
     } catch (err) {
       const msg = toErrorMessage(err);
-      const status =
-        msg.includes("ACTOR_DISABLED_FAIL_CLOSED") || msg.includes("EXECUTION_GUARD_BLOCKED")
+      const status = msg.includes("KILL_SWITCH_ACTIVE")
+        ? 403
+        : msg.includes("ACTOR_DISABLED_FAIL_CLOSED") || msg.includes("EXECUTION_GUARD_BLOCKED")
           ? 409
           : 500;
       return { status, body: { ok: false, error: msg } };
     }
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/kill-switch") {
+    const body = (req.body || {}) as { key?: string; disabled?: boolean };
+    const key = typeof body.key === "string" ? body.key.trim() : "";
+    if (!KILL_SWITCH_KEYS.includes(key as KillSwitchKey) || typeof body.disabled !== "boolean") {
+      return {
+        status: 400,
+        body: { error: "Valid kill-switch key and boolean disabled are required." },
+      };
+    }
+    const killSwitches = store.setKillSwitch(key as KillSwitchKey, body.disabled);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        key,
+        disabled: body.disabled,
+        killSwitches,
+        revision: store.getRevision(),
+      },
+    };
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/bilibili-sense") {
+    const body = (req.body || {}) as {
+      id?: string;
+      personaId?: string;
+      keyword?: string;
+      bvid?: string;
+      mode?: BilibiliSenseMode;
+      trigger?: "user_request" | "idle_wakeup" | "manual_test";
+      idempotencyKey?: string;
+      naturalKey?: string;
+      fixtureItem?: BilibiliSensingFixtureItem;
+    };
+    const personaId = resolveTargetPersonaId(body.id || body.personaId, personasDir);
+    if (!personaId) return { status: 400, body: { error: "personaId is required." } };
+    const safePid = assertSafeId(personaId, "personaId");
+    try {
+      const result = await runBilibiliSensingTurn(safePid, {
+        personasDir,
+        globalCfg,
+        runtime,
+        worldHub: worldHub ?? runtime?.worldHub,
+        keyword: body.keyword,
+        bvid: body.bvid,
+        mode: body.mode,
+        trigger: body.trigger,
+        idempotencyKey: body.idempotencyKey,
+        naturalKey: body.naturalKey,
+        fixtureItem: body.fixtureItem,
+      });
+      if (result.status === "actor_disabled") {
+        return {
+          status: 409,
+          body: { error: "ACTOR_DISABLED_FAIL_CLOSED", ...result },
+        };
+      }
+      if (result.status === "kill_switch_blocked") {
+        return {
+          status: 403,
+          body: { error: result.reason || "KILL_SWITCH_ACTIVE:bilibili_sense", ...result },
+        };
+      }
+      return {
+        status: 200,
+        body: { ...result },
+      };
+    } catch (err) {
+      return { status: 500, body: { ok: false, error: toErrorMessage(err) } };
+    }
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/proactive-preferences") {
+    const body = (req.body || {}) as {
+      id?: string;
+      personaId?: string;
+      category?: ProactiveCategory;
+      enabled?: boolean;
+      pausedUntilMs?: number | null;
+      pauseReason?: string;
+    };
+    const personaId = resolveTargetPersonaId(body.id || body.personaId, personasDir);
+    if (!personaId) return { status: 400, body: { error: "personaId is required." } };
+    if (!body.category || !PROACTIVE_CATEGORIES.includes(body.category)) {
+      return { status: 400, body: { error: "Valid proactive category is required." } };
+    }
+    const safePid = assertSafeId(personaId, "personaId");
+    const preference = store.updateProactivePreference(safePid, body.category, {
+      enabled: body.enabled,
+      pausedUntilMs: body.pausedUntilMs,
+      pauseReason: body.pauseReason,
+    });
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        preference,
+        proactivePreferences: store.getProactivePreferences(safePid),
+      },
+    };
+  }
+
+  if (req.method === "GET" && routePath === "/kernel/proactive-audit") {
+    const personaId = resolveTargetPersonaId(req.query?.id, personasDir);
+    if (!personaId) return { status: 400, body: { error: "personaId is required." } };
+    const safePid = assertSafeId(personaId, "personaId");
+    const rawLimit = Number(req.query?.limit);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : 50;
+    const audit = store.listProactiveAudit(safePid, limit);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        personaId: safePid,
+        ...audit,
+        audit,
+      },
+    };
   }
 
   if (req.method === "POST" && routePath === "/kernel/proactive-share") {
@@ -274,6 +391,9 @@ export async function handleKernelWorldRoute(
       force?: boolean;
       naturalKey?: string;
       explicitMessage?: string;
+      shadowOnly?: boolean;
+      isQuietHours?: boolean;
+      nowMs?: number;
       provider?: string;
       modelId?: string;
       projectId?: string;
@@ -295,6 +415,9 @@ export async function handleKernelWorldRoute(
         force: body.force,
         naturalKey: body.naturalKey,
         explicitMessage: body.explicitMessage,
+        shadowOnly: body.shadowOnly,
+        isQuietHours: body.isQuietHours,
+        nowMs: body.nowMs,
       });
       if (result.status === "abstained" && result.reason === "actor_disabled") {
         return {
@@ -305,7 +428,7 @@ export async function handleKernelWorldRoute(
       return {
         status: 200,
         body: {
-          ok: result.status === "delivered",
+          ok: result.status === "delivered" || result.status === "shadow",
           ...result,
         },
       };

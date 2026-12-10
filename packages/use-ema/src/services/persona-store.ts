@@ -645,6 +645,26 @@ export function patchCompanionSystemConfigYaml(yamlPath: string, displayName: st
   return true;
 }
 
+export const ACTOR_DISABLED_BANNER_START = "<!-- EMA_ACTOR_DISABLED_BANNER_START -->";
+export const ACTOR_DISABLED_BANNER_END = "<!-- EMA_ACTOR_DISABLED_BANNER_END -->";
+export const ACTOR_DISABLED_BANNER = [
+  ACTOR_DISABLED_BANNER_START,
+  "# [ACTOR_DISABLED] FAIL-CLOSED",
+  "",
+  "> **当前角色已被管理员禁用 (`enabled=false`)**。所有自主行动、主动消息与普通对话均已停用；若本会话被意外唤醒，必须立即拒绝执行任何现实动作或发送任何对外消息，并仅返回 `[ACTOR_DISABLED]`。",
+  ACTOR_DISABLED_BANNER_END,
+].join("\n");
+
+export function stripActorDisabledBanner(raw: string): string {
+  const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, (m) => "\\" + m);
+  const escapedStart = escapeRe(ACTOR_DISABLED_BANNER_START);
+  const escapedEnd = escapeRe(ACTOR_DISABLED_BANNER_END);
+  return raw
+    .replace(new RegExp(`${escapedStart}[\\s\\S]*?${escapedEnd}\\s*`, "g"), "")
+    .replace(/^# \[ACTOR_DISABLED\][^\n]*\n*(?:>[^\n]*\n*)*/gm, "")
+    .replace(/^\s+/, "");
+}
+
 export function compileAndSyncPersona(
   personaId: string,
   personasDir: string,
@@ -710,7 +730,11 @@ export function compileAndSyncPersona(
     const agentStateDir = getAgentStateDir(details.id, cfg);
     fs.mkdirSync(agentStateDir, { recursive: true });
     syncedAgentPath = path.join(agentStateDir, "AGENTS.md");
-    fs.writeFileSync(syncedAgentPath, compiledAgentsMd, "utf-8");
+    const disabledLockPath = path.join(agentStateDir, ".ema_disabled");
+    const syncedContent = fs.existsSync(disabledLockPath)
+      ? `${ACTOR_DISABLED_BANNER}\n\n${compiledAgentsMd}`
+      : compiledAgentsMd;
+    fs.writeFileSync(syncedAgentPath, syncedContent, "utf-8");
     syncedSkillPath = syncCompanionWorldSkill(agentStateDir);
     const systemConfigPath = path.join(agentStateDir, "system_config.yaml");
     if (fs.existsSync(systemConfigPath)) {

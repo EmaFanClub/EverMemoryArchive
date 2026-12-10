@@ -130,12 +130,13 @@ export { buildWorldAgentTurnPrompt, buildWorldDeferElapsedPrompt, buildWorldIdle
  * Penguin Agent Session without polluting `chat-session.json` with a synthetic user message.
  */
 
-function assertKernelActorEnabled(
-  safeId: string,
+const NATURAL_PROACTIVE_UNSUBSCRIBE_RE = /(?:别再发这类|不要再发|少发点这类|停止主动分享|别主动发了)/;
+
+function resolveKernelStoreForDispatch(
   personasDir: string,
   globalCfg?: EmaGlobalConfig,
   runtime?: UseEmaRuntimeOptions,
-): void {
+) {
   const effectiveCfg =
     globalCfg ??
     ensureEmaGlobalConfig({
@@ -143,7 +144,16 @@ function assertKernelActorEnabled(
       configPath: runtime?.configPath,
       personasDir,
     });
-  const presence = getOrCreateKernelStore(effectiveCfg).ensurePresence(safeId);
+  return getOrCreateKernelStore(effectiveCfg);
+}
+
+function assertKernelActorEnabled(
+  safeId: string,
+  personasDir: string,
+  globalCfg?: EmaGlobalConfig,
+  runtime?: UseEmaRuntimeOptions,
+): void {
+  const presence = resolveKernelStoreForDispatch(personasDir, globalCfg, runtime).ensurePresence(safeId);
   if (!presence.enabled) {
     throw new Error(`ACTOR_DISABLED_FAIL_CLOSED: 角色 "${safeId}" 当前处于禁用状态，拒绝世界调度与模型调用。`);
   }
@@ -396,8 +406,41 @@ export async function dispatchWorldIdleWakeupToAgentSession(
       ? undefined
       : chat.worldRouteSessionId;
 
+  const effectiveIdleCfg =
+    options?.globalCfg ??
+    ensureEmaGlobalConfig({
+      dataRoot: options?.runtime?.dataRoot,
+      configPath: options?.runtime?.configPath,
+      personasDir,
+    });
+  const idleKernel = getOrCreateKernelStore(effectiveIdleCfg);
+  if (
+    idleKernel.isKillSwitchDisabled("autonomous_cycle") ||
+    idleKernel.isKillSwitchDisabled("proactive_outbound") ||
+    ((event.targetWorld === "qqbot" || event.targetWorld.startsWith("qq")) &&
+      idleKernel.isKillSwitchDisabled("qq_proactive"))
+  ) {
+    throw new Error("KILL_SWITCH_ACTIVE: idle wakeup blocked.");
+  }
+  const idlePrefs = idleKernel.getProactivePreferences(safeId);
+  const lifePref = idlePrefs.find((p) => p.category === "life_share");
+  if (lifePref && (!lifePref.enabled || (lifePref.pausedUntilMs !== null && lifePref.pausedUntilMs > nowMs))) {
+    throw new Error(`PROACTIVE_PREFERENCE_BLOCKED: ${lifePref.pauseReason || "paused_or_disabled"}`);
+  }
   const idleKey = `world-idle:${safeId}:${event.targetWorld}:${event.targetChannelId}:${(event as { trigger?: string; wakeupKey?: string }).wakeupKey || nowMs}`;
-  const idleGate = acquireWorldExecutionGate(safeId, idleKey, personasDir, options?.globalCfg, options?.runtime);
+  const idleBudget = idleKernel.tryConsumeTaskBudget({
+    naturalKey: idleKey,
+    taskType: "autonomous_life",
+    personaId: safeId,
+    delta: {
+      textAttempts: 1,
+      inputTokens: Math.max(1, Math.ceil(prompt.length / 3)),
+    },
+  });
+  if (!idleBudget.allowed) {
+    throw new Error(`TASK_BUDGET_EXHAUSTED: ${idleBudget.reasonCode}`);
+  }
+  const idleGate = acquireWorldExecutionGate(safeId, idleKey, personasDir, effectiveIdleCfg, options?.runtime);
   const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
   let res: Awaited<ReturnType<PenguinServerLLMClient["runInPersistentSession"]>>;
   try {
@@ -731,6 +774,10 @@ export function createCompanionMicroDreamCoordinator(options: {
   return new EmaMicroDreamCoordinator({
     engine,
     state,
+    isActorEnabled: () => {
+      const ks = getOrCreateKernelStore(options.globalCfg);
+      return ks.ensurePresence(safeId).enabled && !ks.isKillSwitchDisabled("dreaming");
+    },
     idleFlushMs: options.idleFlushMs ?? 10 * 60_000,
     tailRefreshThresholdTokens: options.tailRefreshThresholdTokens ?? 18_000,
     refreshSessionOnIdle: true,
@@ -863,9 +910,32 @@ export async function deliverProactiveIntentToWorld(
       dataRoot: getDataRootOverride() ?? undefined,
       personasDir,
     });
-  const presence = getOrCreateKernelStore(effectiveCfg).ensurePresence(safeId);
+  const deliverKernel = getOrCreateKernelStore(effectiveCfg);
+  const presence = deliverKernel.ensurePresence(safeId);
   if (!presence.enabled) {
     return { status: "abstained", reason: "actor_disabled" };
+  }
+  if (
+    deliverKernel.isKillSwitchDisabled("proactive_outbound") ||
+    ((safeWorld === "qqbot" || safeWorld.startsWith("qq")) &&
+      deliverKernel.isKillSwitchDisabled("qq_proactive"))
+  ) {
+    return { status: "abstained", reason: "kill_switch_blocked" };
+  }
+  const prefCat =
+    intent.reason === "thought_share"
+      ? "thought_share"
+      : intent.reason === "commitment_followup"
+        ? "commitment_followup"
+        : intent.reason === "user_checkin"
+          ? "user_checkin"
+          : "life_share";
+  const deliverPref = deliverKernel.getProactivePreferences(safeId).find((p) => p.category === prefCat);
+  if (
+    deliverPref &&
+    (!deliverPref.enabled || (deliverPref.pausedUntilMs !== null && deliverPref.pausedUntilMs > Date.now()))
+  ) {
+    return { status: "abstained", reason: deliverPref.pauseReason || "proactive_preference_blocked" };
   }
   let charName = safeId;
   try {
@@ -1125,6 +1195,35 @@ export async function dispatchWorldInputToAgentSession(
       toolCallsCount: 0,
       handledByAgent: true,
     };
+  }
+  const rawPrimaryWorld = batch[0]?.world?.trim() || "";
+  const rawPrimaryChannel = batch[0]?.partId?.trim() || "";
+  if (!rawPrimaryWorld || !rawPrimaryChannel) {
+    throw new Error("[EMA Route Isolation] Cannot dispatch batch without world and channelId.");
+  }
+  for (const item of batch) {
+    if (item.world !== rawPrimaryWorld || item.partId !== rawPrimaryChannel) {
+      throw new Error(
+        "[EMA Route Isolation] Refusing mixed-route batch dispatch across multiple worlds or channels.",
+      );
+    }
+  }
+  const inboundNowMs = Date.now();
+  const rawJoinedText = batch.map((m) => m.content || "").join(" ").trim();
+  try {
+    const kStore = resolveKernelStoreForDispatch(personasDir, options?.globalCfg, options?.runtime);
+    const activePrefs = kStore.getProactivePreferences(safeId);
+    for (const pref of activePrefs) {
+      if (pref.enabled || pref.pauseReason === "consecutive_unanswered_7d") {
+        kStore.recordProactiveReplyOutcome(safeId, pref.category, "user_replied", inboundNowMs);
+      }
+    }
+    if (NATURAL_PROACTIVE_UNSUBSCRIBE_RE.test(rawJoinedText)) {
+      kStore.recordProactiveReplyOutcome(safeId, "life_share", "natural_unsubscribe", inboundNowMs);
+      kStore.recordProactiveReplyOutcome(safeId, "thought_share", "natural_unsubscribe", inboundNowMs);
+    }
+  } catch (err) {
+    warnNonFatal("world-dispatch:proactive-outcome", err);
   }
   const chat = getPersonaChatState(safeId, personasDir);
   const persona = getPersona(safeId, personasDir, options?.globalCfg);

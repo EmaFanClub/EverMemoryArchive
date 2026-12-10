@@ -1,4 +1,4 @@
-import { apiUrl, showError, showToast, state, toErrorMessage } from "./state.js";
+import { apiUrl, fmtClock, showError, showToast, state, toErrorMessage } from "./state.js";
 
 interface KernelWorldObject {
   objectId: string;
@@ -18,9 +18,63 @@ interface KernelCommitReceipt {
   [key: string]: unknown;
 }
 
+interface KernelProactivePreference {
+  personaId?: string;
+  category: string;
+  enabled: boolean;
+  pausedUntilMs: number | null;
+  consecutiveUnanswered?: number;
+  pauseReason?: string | null;
+  updatedAt?: number;
+}
+
+interface KernelProactiveCandidate {
+  candidateId: string;
+  category: string;
+  dayDate?: string;
+  sourceType?: string;
+  title?: string;
+  reason?: string;
+  status: string;
+  createdAt?: number;
+}
+
+interface KernelProactiveDecision {
+  decisionId: string;
+  candidateId?: string;
+  category: string;
+  channelId?: string;
+  decision: string;
+  reasonCode?: string;
+  requiresModelCall?: boolean;
+  shadowOnly?: boolean;
+  createdAt?: number;
+}
+
+interface KernelProactiveAudit {
+  preferences?: KernelProactivePreference[];
+  candidates?: KernelProactiveCandidate[];
+  decisions?: KernelProactiveDecision[];
+}
+
+interface KernelBilibiliSenseResponse {
+  ok?: boolean;
+  status?: string;
+  evidenceTier?: string;
+  degradedByBudget?: boolean;
+  bvid?: string;
+  title?: string;
+  summary?: string;
+  error?: string;
+  snapshot?: KernelSnapshotPayload["snapshot"];
+}
+
 interface KernelSnapshotPayload {
   ok: boolean;
   personaId: string | null;
+  revision?: number;
+  killSwitches?: Record<string, boolean>;
+  proactivePreferences?: KernelProactivePreference[];
   snapshot: {
     presence: {
       personaId: string;
@@ -79,7 +133,48 @@ interface KernelSnapshotPayload {
   } | null;
 }
 
+const KILL_SWITCH_ITEMS: Array<{
+  key: string;
+  label: string;
+  desc: string;
+  defaultDisabled: boolean;
+}> = [
+  { key: "autonomous_cycle", label: "自主行动周期", desc: "定时/手动世界行动", defaultDisabled: false },
+  { key: "proactive_outbound", label: "主动外发总闸", desc: "跨渠道主动消息总开关", defaultDisabled: false },
+  { key: "bilibili_sense", label: "B站只读感知", desc: "浏览/查看/画面/音频", defaultDisabled: false },
+  { key: "bilibili_write", label: "B站公开发布", desc: "默认锁定·禁发评论动态", defaultDisabled: true },
+  { key: "qq_proactive", label: "QQ 主动私聊", desc: "QQ 主动分享触达", defaultDisabled: false },
+  { key: "world_evolution", label: "角落世界演变", desc: "环境与事物状态演变", defaultDisabled: false },
+  { key: "proactive_candidate", label: "主动候选评估", desc: "筛选与生成主动分享候选", defaultDisabled: false },
+  { key: "qq_group_observer", label: "QQ 群主动观察", desc: "默认锁定·禁群聊主动发言", defaultDisabled: true },
+  { key: "dreaming", label: "记忆做梦整理", desc: "D0/D1 记忆巩固与归纳", defaultDisabled: false },
+  { key: "sse", label: "SSE 实时推送", desc: "内核无效化自动刷新", defaultDisabled: false },
+];
+
+const PROACTIVE_CATEGORY_META: Record<string, { label: string; desc: string }> = {
+  commitment_followup: { label: "约定跟进", desc: "已接受提案与目标提醒" },
+  life_share: { label: "日常分享", desc: "世界见闻与 B 站感知分享" },
+  thought_share: { label: "灵感随想", desc: "阶段性感受与随笔想法" },
+  user_checkin: { label: "轻声问候", desc: "日常关心与状态问候" },
+  social_chat: { label: "闲聊互动", desc: "轻松话题与日常闲聊" },
+};
+
+const DEFAULT_KILL_SWITCHES: Record<string, boolean> = Object.fromEntries(
+  KILL_SWITCH_ITEMS.map((item) => [item.key, item.defaultDisabled]),
+);
+
 let latestSnapshot: KernelSnapshotPayload["snapshot"] = null;
+let latestRevision: number | null = null;
+let latestKillSwitches: Record<string, boolean> = { ...DEFAULT_KILL_SWITCHES };
+let latestProactivePrefs: KernelProactivePreference[] = [];
+let latestProactiveAudit: KernelProactiveAudit | null = null;
+let lastRenderedPersonaId: string | null = null;
+
+let kernelEventSource: EventSource | null = null;
+let sseReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let sseReconnectAttempts = 0;
+let snapshotRefreshInFlight = false;
+let snapshotRefreshQueued = false;
 
 function esc(text: string): string {
   return text
@@ -104,6 +199,153 @@ async function kernelFetch<T>(subPath: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
+function isKernelViewActive(): boolean {
+  if (state.step === "kernel") return true;
+  const view = document.getElementById("step-kernel");
+  return Boolean(view && view.style.display !== "none");
+}
+
+function setSseStatus(
+  mode: "connecting" | "connected" | "reconnecting" | "disabled" | "unsupported",
+  detail?: string,
+): void {
+  const el = document.getElementById("kernel-sse-status");
+  if (!el) return;
+  el.classList.remove("is-ok", "is-err", "is-warn");
+  if (mode === "connected") {
+    el.textContent = latestRevision != null ? `SSE 实时 · #${latestRevision}` : "SSE 实时同步";
+    el.classList.add("is-ok");
+  } else if (mode === "connecting") {
+    el.textContent = "SSE 连接中...";
+  } else if (mode === "reconnecting") {
+    el.textContent = "SSE 重连中...";
+    el.classList.add("is-warn");
+  } else if (mode === "disabled") {
+    el.textContent = "SSE 已熔断";
+    el.classList.add("is-err");
+  } else {
+    el.textContent = "SSE 不可用";
+  }
+  el.title = detail || el.textContent || "";
+}
+
+function closeKernelStream(): void {
+  if (sseReconnectTimer) {
+    clearTimeout(sseReconnectTimer);
+    sseReconnectTimer = null;
+  }
+  if (kernelEventSource) {
+    try {
+      kernelEventSource.close();
+    } catch {
+      // ignore close errors
+    }
+    kernelEventSource = null;
+  }
+}
+
+function scheduleSnapshotRefresh(): void {
+  if (snapshotRefreshInFlight) {
+    snapshotRefreshQueued = true;
+    return;
+  }
+  snapshotRefreshInFlight = true;
+  void loadKernelSnapshot()
+    .catch(() => {
+      // errors are surfaced by loadKernelSnapshot
+    })
+    .finally(() => {
+      snapshotRefreshInFlight = false;
+      if (snapshotRefreshQueued) {
+        snapshotRefreshQueued = false;
+        scheduleSnapshotRefresh();
+      }
+    });
+}
+
+function connectKernelStream(force = false): void {
+  if (typeof EventSource === "undefined") {
+    setSseStatus("unsupported");
+    return;
+  }
+  if (latestKillSwitches.sse === true) {
+    closeKernelStream();
+    setSseStatus("disabled", "sse Kill Switch 已关闭");
+    return;
+  }
+  if (!force && kernelEventSource && kernelEventSource.readyState !== EventSource.CLOSED) {
+    return;
+  }
+  closeKernelStream();
+  setSseStatus("connecting");
+
+  const es = new EventSource(apiUrl("/kernel/stream"));
+  kernelEventSource = es;
+
+  es.onopen = () => {
+    if (kernelEventSource !== es) return;
+    sseReconnectAttempts = 0;
+    setSseStatus("connected");
+  };
+
+  es.addEventListener("invalidate", (evt: Event) => {
+    if (kernelEventSource !== es) return;
+    const msg = evt as MessageEvent<string>;
+    let payload: {
+      personaId?: string;
+      revision?: number;
+      factToken?: string;
+      reason?: string;
+    } = {};
+    try {
+      payload = msg.data ? (JSON.parse(msg.data) as typeof payload) : {};
+    } catch {
+      payload = {};
+    }
+    if (typeof payload.revision === "number" && Number.isFinite(payload.revision)) {
+      latestRevision = payload.revision;
+    }
+    const detailParts = [payload.reason, payload.factToken].filter(Boolean);
+    setSseStatus("connected", detailParts.length ? detailParts.join(" · ") : undefined);
+
+    const targetPid = payload.personaId;
+    const matchesCurrentPersona =
+      !targetPid ||
+      targetPid === "*" ||
+      (Boolean(state.currentId) && targetPid === state.currentId);
+
+    if (matchesCurrentPersona && isKernelViewActive()) {
+      scheduleSnapshotRefresh();
+    }
+  });
+
+  es.onerror = () => {
+    if (kernelEventSource !== es) return;
+    if (latestKillSwitches.sse === true) {
+      closeKernelStream();
+      setSseStatus("disabled", "sse Kill Switch 已关闭");
+      return;
+    }
+    setSseStatus("reconnecting");
+    if (es.readyState === EventSource.CLOSED) {
+      try {
+        es.close();
+      } catch {
+        // ignore close errors
+      }
+      kernelEventSource = null;
+      if (!sseReconnectTimer) {
+        const delayMs = Math.min(15000, 1500 * Math.pow(2, sseReconnectAttempts));
+        sseReconnectAttempts += 1;
+        sseReconnectTimer = setTimeout(() => {
+          sseReconnectTimer = null;
+          connectKernelStream(true);
+        }, delayMs);
+      }
+    }
+  };
+}
+
 function setCycleOutput(opts: {
   text: string;
   statusText: string;
@@ -124,6 +366,416 @@ function setCycleOutput(opts: {
     statusEl.classList.remove("is-ok", "is-err");
     if (opts.tone === "ok") statusEl.classList.add("is-ok");
     if (opts.tone === "err") statusEl.classList.add("is-err");
+  }
+}
+
+function renderKillSwitches(switches?: Record<string, boolean>): void {
+  if (switches) {
+    latestKillSwitches = { ...DEFAULT_KILL_SWITCHES, ...switches };
+  }
+  const container = document.getElementById("kernel-kill-switches");
+  const summaryEl = document.getElementById("kernel-kill-switch-summary");
+  if (!container) return;
+
+  const disabledCount = KILL_SWITCH_ITEMS.filter((item) => Boolean(latestKillSwitches[item.key])).length;
+  const activeCount = KILL_SWITCH_ITEMS.length - disabledCount;
+  if (summaryEl) {
+    summaryEl.textContent = `放行 ${activeCount} · 熔断/锁定 ${disabledCount}`;
+  }
+
+  container.innerHTML = KILL_SWITCH_ITEMS.map((item) => {
+    const isDisabled = Boolean(latestKillSwitches[item.key]);
+    const stateLabel = isDisabled
+      ? item.defaultDisabled
+        ? "已锁定"
+        : "已熔断"
+      : "已放行";
+    const lockTag =
+      item.defaultDisabled && isDisabled
+        ? `<span class="kernel-mini-tag is-lock">默认锁定</span>`
+        : "";
+    return `
+      <div class="kernel-switch-item ${isDisabled ? "is-disabled" : "is-enabled"}">
+        <div class="kernel-switch-meta">
+          <div class="kernel-switch-title-row">
+            <span class="kernel-switch-label">${esc(item.label)}</span>
+            ${lockTag}
+          </div>
+          <div class="kernel-switch-key-row">
+            <code class="kernel-switch-key">${esc(item.key)}</code>
+            <span class="kernel-switch-desc">${esc(item.desc)}</span>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="kernel-switch-btn ${isDisabled ? "is-off" : "is-on"}"
+          role="switch"
+          aria-checked="${isDisabled ? "false" : "true"}"
+          aria-label="${esc(item.label)} (${esc(item.key)})"
+          data-kill-switch="${esc(item.key)}"
+          data-disabled="${isDisabled ? "true" : "false"}"
+        >
+          <span class="kernel-switch-dot" aria-hidden="true"></span>
+          <span>${stateLabel}</span>
+        </button>
+      </div>`;
+  }).join("");
+
+  container.querySelectorAll<HTMLButtonElement>("[data-kill-switch]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const key = btn.getAttribute("data-kill-switch") || "";
+      if (!key) return;
+      const curDisabled = btn.getAttribute("data-disabled") === "true";
+      const nextDisabled = !curDisabled;
+      btn.disabled = true;
+      try {
+        const res = await kernelFetch<{ ok: boolean; killSwitches?: Record<string, boolean> }>(
+          "/kernel/kill-switch",
+          {
+            method: "POST",
+            body: JSON.stringify({ key, disabled: nextDisabled }),
+          },
+        );
+        if (res.killSwitches) {
+          renderKillSwitches(res.killSwitches);
+        } else {
+          latestKillSwitches[key] = nextDisabled;
+          renderKillSwitches();
+        }
+        if (key === "sse") {
+          if (latestKillSwitches.sse) {
+            closeKernelStream();
+            setSseStatus("disabled", "sse Kill Switch 已关闭");
+          } else {
+            connectKernelStream(true);
+          }
+        }
+        const itemLabel = KILL_SWITCH_ITEMS.find((i) => i.key === key)?.label || key;
+        showToast(`${itemLabel}已${nextDisabled ? "关闭/锁定" : "放行"}`);
+      } catch (err) {
+        showError(`切换开关失败：${toErrorMessage(err)}`);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+function renderBilibiliResult(res: KernelBilibiliSenseResponse | null, errorMsg?: string): void {
+  const resultEl = document.getElementById("kernel-bilibili-result");
+  const statusPill = document.getElementById("kernel-bilibili-status");
+  if (!resultEl) return;
+
+  if (errorMsg) {
+    if (statusPill) {
+      statusPill.textContent = "失败";
+      statusPill.classList.remove("is-ok");
+      statusPill.classList.add("is-err");
+    }
+    resultEl.innerHTML = `<div class="kernel-empty-state is-error">感知失败：${esc(errorMsg)}</div>`;
+    return;
+  }
+
+  if (!res) {
+    if (statusPill) {
+      statusPill.textContent = "待命";
+      statusPill.classList.remove("is-ok", "is-err");
+    }
+    resultEl.innerHTML = `<div class="kernel-empty-state">选择模式后点击「逛 B 站感知」，展示真实 evidenceTier 与预算降级状态。</div>`;
+    return;
+  }
+
+  const isFailed = res.ok === false || res.status === "blocked" || res.status === "error";
+  if (statusPill) {
+    statusPill.textContent = res.status || (isFailed ? "未完成" : "已完成");
+    statusPill.classList.remove("is-ok", "is-err");
+    statusPill.classList.add(isFailed ? "is-err" : "is-ok");
+  }
+
+  const tierText = res.evidenceTier || "unknown";
+  const degradedBadge = res.degradedByBudget
+    ? `<span class="kernel-mini-tag is-warn">degradedByBudget · 预算降级</span>`
+    : `<span class="kernel-mini-tag is-ok">预算正常</span>`;
+  const bvidTag = res.bvid ? `<code class="kernel-switch-key">${esc(res.bvid)}</code>` : "";
+
+  resultEl.innerHTML = `
+    <div class="kernel-bilibili-card-inner">
+      <div class="kernel-bilibili-badges">
+        <span class="kernel-mini-tag">${esc(res.status || "observed")}</span>
+        <span class="kernel-mini-tag is-tier">evidenceTier: ${esc(tierText)}</span>
+        ${degradedBadge}
+        ${bvidTag}
+      </div>
+      <div class="kernel-bilibili-title">${esc(res.title || "未获取到视频标题")}</div>
+      <div class="kernel-bilibili-summary">${esc(res.summary || "暂无感知摘要")}</div>
+    </div>`;
+}
+
+function renderProactivePreferences(prefs?: KernelProactivePreference[]): void {
+  if (prefs) {
+    latestProactivePrefs = prefs;
+  }
+  const listEl = document.getElementById("kernel-proactive-prefs");
+  const countEl = document.getElementById("kernel-proactive-prefs-count");
+  if (!listEl) return;
+
+  if (!state.currentId) {
+    if (countEl) countEl.textContent = "0 类";
+    listEl.innerHTML = `<div class="kernel-empty-state">请先创建或选择一位角色。</div>`;
+    return;
+  }
+
+  const items = latestProactivePrefs;
+  if (countEl) countEl.textContent = `${items.length} 类`;
+
+  if (!items.length) {
+    listEl.innerHTML = `<div class="kernel-empty-state">暂无主动分享偏好记录（等待审计接口返回）。</div>`;
+    return;
+  }
+
+  const now = Date.now();
+  listEl.innerHTML = items
+    .map((pref) => {
+      const meta = PROACTIVE_CATEGORY_META[pref.category] || {
+        label: pref.category,
+        desc: "主动触达分类",
+      };
+      const isPaused = typeof pref.pausedUntilMs === "number" && pref.pausedUntilMs > now;
+      const statusText = !pref.enabled
+        ? "已关闭"
+        : isPaused
+          ? `暂停至 ${fmtClock(pref.pausedUntilMs)}${pref.pauseReason ? ` (${pref.pauseReason})` : ""}`
+          : "已开启";
+      const unansweredText =
+        typeof pref.consecutiveUnanswered === "number" && pref.consecutiveUnanswered > 0
+          ? ` · 连续未回复 ${pref.consecutiveUnanswered}`
+          : "";
+
+      return `
+        <div class="kernel-pref-row" data-pref-category="${esc(pref.category)}">
+          <div class="kernel-pref-info">
+            <div class="kernel-pref-title-row">
+              <strong>${esc(meta.label)}</strong>
+              <code class="kernel-switch-key">${esc(pref.category)}</code>
+            </div>
+            <div class="meta-label">${esc(meta.desc)} · ${esc(statusText)}${esc(unansweredText)}</div>
+          </div>
+          <div class="kernel-actions-row">
+            ${
+              isPaused
+                ? `<button class="btn btn-secondary btn-sm" type="button" data-pref-reset="${esc(pref.category)}">解除 1 周暂停</button>`
+                : pref.enabled
+                  ? `<button class="btn btn-ghost btn-sm" type="button" data-pref-pause="${esc(pref.category)}">暂停 1 周</button>`
+                  : ""
+            }
+            <button
+              class="btn ${pref.enabled ? "btn-secondary" : "btn-primary"} btn-sm"
+              type="button"
+              data-pref-toggle="${esc(pref.category)}"
+              data-pref-enabled="${pref.enabled ? "true" : "false"}"
+            >${pref.enabled ? "关闭" : "开启"}</button>
+          </div>
+        </div>`;
+    })
+    .join("");
+
+  listEl.querySelectorAll<HTMLButtonElement>("[data-pref-toggle]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!state.currentId) return;
+      const category = btn.getAttribute("data-pref-toggle") || "";
+      const curEnabled = btn.getAttribute("data-pref-enabled") === "true";
+      btn.disabled = true;
+      try {
+        await updateProactivePreference({ category, enabled: !curEnabled });
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  listEl.querySelectorAll<HTMLButtonElement>("[data-pref-reset]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!state.currentId) return;
+      const category = btn.getAttribute("data-pref-reset") || "";
+      btn.disabled = true;
+      try {
+        await updateProactivePreference({
+          category,
+          enabled: true,
+          pausedUntilMs: null,
+          pauseReason: "",
+        });
+        showToast("已解除 1 周暂停");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  listEl.querySelectorAll<HTMLButtonElement>("[data-pref-pause]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!state.currentId) return;
+      const category = btn.getAttribute("data-pref-pause") || "";
+      btn.disabled = true;
+      try {
+        await updateProactivePreference({
+          category,
+          pausedUntilMs: Date.now() + 7 * 86_400_000,
+          pauseReason: "manual_pause_7d",
+        });
+        showToast("已暂停该分类 1 周");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+function renderProactiveAudit(audit: KernelProactiveAudit | null, errorMsg?: string): void {
+  latestProactiveAudit = audit;
+  const el = document.getElementById("kernel-proactive-audit");
+  const countEl = document.getElementById("kernel-proactive-audit-count");
+  if (!el) return;
+
+  if (!state.currentId) {
+    if (countEl) countEl.textContent = "0 条";
+    el.innerHTML = `<div class="kernel-empty-state">请先创建或选择一位角色。</div>`;
+    return;
+  }
+
+  if (errorMsg) {
+    if (countEl) countEl.textContent = "不可用";
+    el.innerHTML = `<div class="kernel-empty-state">审计加载暂不可用：${esc(errorMsg)}</div>`;
+    return;
+  }
+
+  const candidates = Array.isArray(audit?.candidates) ? audit.candidates : [];
+  const decisions = Array.isArray(audit?.decisions) ? audit.decisions : [];
+
+  if (countEl) {
+    countEl.textContent = `候选 ${candidates.length} · 决策 ${decisions.length}`;
+  }
+
+  if (candidates.length === 0 && decisions.length === 0) {
+    el.innerHTML = `<div class="kernel-empty-state">暂无候选或主动决策审计记录，可点击右上角「Shadow 预演」试运行（0 真实外发）。</div>`;
+    return;
+  }
+
+  const recentDecisions = decisions.slice(0, 8);
+  const recentCandidates = candidates.slice(0, 6);
+
+  const decisionsHtml = recentDecisions.length
+    ? recentDecisions
+        .map((d) => {
+          const catLabel = PROACTIVE_CATEGORY_META[d.category]?.label || d.category;
+          const decisionTone =
+            d.decision === "admit"
+              ? "is-ok"
+              : d.decision === "shadow"
+                ? "is-tier"
+                : d.decision === "suppress"
+                  ? "is-warn"
+                  : "";
+          return `
+            <div class="kernel-audit-row">
+              <div class="kernel-audit-top">
+                <span class="kernel-mini-tag ${decisionTone}">${esc(d.decision)}</span>
+                <strong>${esc(catLabel)}</strong>
+                ${d.shadowOnly ? `<span class="kernel-mini-tag is-tier">Shadow</span>` : ""}
+                <span class="kernel-mini-tag">${d.requiresModelCall ? "模型生成" : "0 模型"}</span>
+                ${d.channelId ? `<span class="meta-label">${esc(d.channelId)}</span>` : ""}
+              </div>
+              <div class="kernel-audit-meta">
+                <code class="kernel-switch-key">${esc(d.reasonCode || "-")}</code>
+                ${d.createdAt ? `<span class="meta-label">${esc(fmtClock(d.createdAt))}</span>` : ""}
+              </div>
+            </div>`;
+        })
+        .join("")
+    : `<div class="meta-label">暂无近期决策记录</div>`;
+
+  const candidatesHtml = recentCandidates.length
+    ? recentCandidates
+        .map((c) => {
+          const catLabel = PROACTIVE_CATEGORY_META[c.category]?.label || c.category;
+          return `
+            <div class="kernel-audit-row">
+              <div class="kernel-audit-top">
+                <span class="kernel-mini-tag">${esc(c.status)}</span>
+                <strong>${esc(c.title || catLabel)}</strong>
+                <span class="meta-label">${esc(catLabel)}${c.sourceType ? ` · ${esc(c.sourceType)}` : ""}</span>
+              </div>
+              <div class="kernel-audit-meta">
+                <span>${esc(c.reason || "-")}</span>
+                ${c.dayDate ? `<span class="meta-label">${esc(c.dayDate)}</span>` : ""}
+              </div>
+            </div>`;
+        })
+        .join("")
+    : `<div class="meta-label">暂无近期候选记录</div>`;
+
+  el.innerHTML = `
+    <div class="kernel-audit-group">
+      <div class="kernel-audit-group-label">近期决策 (${decisions.length})</div>
+      <div class="kernel-audit-items">${decisionsHtml}</div>
+    </div>
+    <div class="kernel-audit-group">
+      <div class="kernel-audit-group-label">近期候选 (${candidates.length})</div>
+      <div class="kernel-audit-items">${candidatesHtml}</div>
+    </div>`;
+}
+
+async function updateProactivePreference(input: {
+  category: string;
+  enabled?: boolean;
+  pausedUntilMs?: number | null;
+  pauseReason?: string;
+}): Promise<void> {
+  if (!state.currentId) return;
+  try {
+    const res = await kernelFetch<{
+      ok: boolean;
+      preferences?: KernelProactivePreference[];
+      preference?: KernelProactivePreference;
+    }>("/kernel/proactive-preferences", {
+      method: "POST",
+      body: JSON.stringify({
+        id: state.currentId,
+        ...input,
+      }),
+    });
+    if (Array.isArray(res.preferences)) {
+      renderProactivePreferences(res.preferences);
+    } else if (res.preference) {
+      const next = [...latestProactivePrefs];
+      const idx = next.findIndex((p) => p.category === res.preference?.category);
+      if (idx >= 0) next[idx] = res.preference;
+      else next.push(res.preference);
+      renderProactivePreferences(next);
+    }
+    await loadProactiveAudit(state.currentId);
+  } catch (err) {
+    showError(`更新主动偏好失败：${toErrorMessage(err)}`);
+  }
+}
+
+async function loadProactiveAudit(personaId: string): Promise<void> {
+  if (!personaId) {
+    renderProactivePreferences([]);
+    renderProactiveAudit(null);
+    return;
+  }
+  try {
+    const res = await kernelFetch<{ ok: boolean; audit?: KernelProactiveAudit }>(
+      `/kernel/proactive-audit?id=${encodeURIComponent(personaId)}`,
+    );
+    const audit = res.audit || null;
+    if (Array.isArray(audit?.preferences)) {
+      renderProactivePreferences(audit.preferences);
+    }
+    renderProactiveAudit(audit);
+  } catch (err) {
+    renderProactiveAudit(null, toErrorMessage(err));
   }
 }
 
@@ -383,12 +1035,184 @@ function renderSnapshot(snap: KernelSnapshotPayload["snapshot"]): void {
 
 export async function loadKernelSnapshot(): Promise<void> {
   const pid = state.currentId;
+  if (pid !== lastRenderedPersonaId) {
+    lastRenderedPersonaId = pid || null;
+    renderBilibiliResult(null);
+    const shadowOut = document.getElementById("kernel-proactive-shadow-output");
+    if (shadowOut) {
+      shadowOut.style.display = "none";
+      shadowOut.innerHTML = "";
+    }
+    const lastReceipt = document.getElementById("kernel-last-receipt");
+    if (lastReceipt) {
+      lastReceipt.style.display = "none";
+      lastReceipt.textContent = "";
+    }
+    const cycleWrap = document.getElementById("kernel-cycle-wrap") as HTMLDetailsElement | null;
+    if (cycleWrap) cycleWrap.style.display = "none";
+  }
+
   const query = pid ? `?id=${encodeURIComponent(pid)}` : "";
   try {
-    const payload = await kernelFetch<KernelSnapshotPayload>(`/kernel/snapshot${query}`);
+    const [payload] = await Promise.all([
+      kernelFetch<KernelSnapshotPayload>(`/kernel/snapshot${query}`),
+      pid ? loadProactiveAudit(pid) : Promise.resolve().then(() => {
+        renderProactivePreferences([]);
+        renderProactiveAudit(null);
+      }),
+    ]);
+
+    if (typeof payload.revision === "number") {
+      latestRevision = payload.revision;
+      if (kernelEventSource && kernelEventSource.readyState === EventSource.OPEN) {
+        setSseStatus("connected");
+      }
+    }
+    if (payload.killSwitches) {
+      renderKillSwitches(payload.killSwitches);
+    } else {
+      renderKillSwitches();
+    }
+    if (Array.isArray(payload.proactivePreferences)) {
+      renderProactivePreferences(payload.proactivePreferences);
+    }
     renderSnapshot(payload.snapshot);
+    connectKernelStream();
   } catch (err) {
     showError(`加载轻世界失败：${toErrorMessage(err)}`);
+  }
+}
+
+async function triggerBilibiliSense(): Promise<void> {
+  if (!state.currentId) {
+    showError("请先创建或选择一位角色");
+    return;
+  }
+  const btn = document.getElementById("btn-kernel-bilibili-sense") as HTMLButtonElement | null;
+  const modeEl = document.getElementById("kernel-bilibili-mode") as HTMLSelectElement | null;
+  const keywordEl = document.getElementById("kernel-bilibili-keyword") as HTMLInputElement | null;
+  const statusPill = document.getElementById("kernel-bilibili-status");
+  const resultEl = document.getElementById("kernel-bilibili-result");
+
+  const mode = (modeEl?.value || "browse") as "browse" | "inspect" | "watch" | "listen";
+  const rawInput = keywordEl?.value.trim() || "";
+  const isBvid = /^BV[0-9A-Za-z]{8,}$/i.test(rawInput);
+
+  const body: {
+    id: string;
+    mode: "browse" | "inspect" | "watch" | "listen";
+    keyword?: string;
+    bvid?: string;
+  } = {
+    id: state.currentId,
+    mode,
+  };
+  if (rawInput) {
+    if (isBvid) body.bvid = rawInput;
+    else body.keyword = rawInput;
+  }
+
+  const prevLabel = btn?.textContent || "逛 B 站感知";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "感知中...";
+  }
+  if (statusPill) {
+    statusPill.textContent = "感知中";
+    statusPill.classList.remove("is-ok", "is-err");
+  }
+  if (resultEl) {
+    resultEl.innerHTML = `<div class="kernel-empty-state">正在执行 B 站 ${esc(mode)} 只读感知，请稍候...</div>`;
+  }
+
+  try {
+    const res = await kernelFetch<KernelBilibiliSenseResponse>("/kernel/bilibili-sense", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    renderBilibiliResult(res);
+    if (res.snapshot) {
+      renderSnapshot(res.snapshot);
+    }
+    await loadKernelSnapshot();
+    showToast(res.degradedByBudget ? "已完成感知（零用钱已达上限，已自动降级）" : "已完成 B 站只读感知");
+  } catch (err) {
+    const msg = toErrorMessage(err);
+    renderBilibiliResult(null, msg);
+    showError(`B 站感知失败：${msg}`);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = prevLabel;
+    }
+  }
+}
+
+async function triggerProactiveShadowPreview(): Promise<void> {
+  if (!state.currentId) {
+    showError("请先创建或选择一位角色");
+    return;
+  }
+  const btn = document.getElementById("btn-kernel-proactive-shadow") as HTMLButtonElement | null;
+  const shadowOut = document.getElementById("kernel-proactive-shadow-output");
+  const prevLabel = btn?.textContent || "Shadow 预演";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "预演中...";
+  }
+  if (shadowOut) {
+    shadowOut.style.display = "block";
+    shadowOut.innerHTML = `<div class="meta-label">正在执行 Shadow 预演（仅评估候选与策略门禁，0 真实外发）...</div>`;
+  }
+  try {
+    const res = await kernelFetch<{
+      ok?: boolean;
+      status?: string;
+      message?: string;
+      evaluation?: unknown;
+      snapshot?: KernelSnapshotPayload["snapshot"];
+      [key: string]: unknown;
+    }>("/kernel/proactive-share", {
+      method: "POST",
+      body: JSON.stringify({ id: state.currentId, shadowOnly: true }),
+    });
+
+    if (shadowOut) {
+      const statusText = res.status || (res.ok === false ? "blocked" : "shadow");
+      const msgText = res.message || "已完成 Shadow 评估（无真实外发）";
+      shadowOut.style.display = "block";
+      shadowOut.innerHTML = `
+        <div class="kernel-shadow-head">
+          <span class="kernel-mini-tag is-tier">Shadow 预演 · ${esc(statusText)}</span>
+          <span class="meta-label">0 真实外发</span>
+        </div>
+        <div class="kernel-shadow-msg">${esc(msgText)}</div>
+        ${res.evaluation ? `<pre class="kernel-pre">${esc(JSON.stringify(res.evaluation, null, 2))}</pre>` : ""}`;
+    }
+
+    setCycleOutput({
+      text: JSON.stringify(res, null, 2),
+      statusText: `Shadow 预演 · ${res.status || "完成"}`,
+      tone: res.ok === false ? "err" : "ok",
+    });
+
+    if (res.snapshot) {
+      renderSnapshot(res.snapshot);
+    }
+    await loadKernelSnapshot();
+    showToast("已完成 Shadow 预演（0 真实外发）");
+  } catch (err) {
+    const msg = toErrorMessage(err);
+    if (shadowOut) {
+      shadowOut.style.display = "block";
+      shadowOut.innerHTML = `<div class="kernel-empty-state is-error">Shadow 预演失败：${esc(msg)}</div>`;
+    }
+    showError(`Shadow 预演失败：${msg}`);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = prevLabel;
+    }
   }
 }
 
@@ -468,8 +1292,43 @@ async function respondProposal(proposalId: string, decision: "accept" | "reject"
 }
 
 export function bindKernelControls(): void {
+  renderKillSwitches();
+  renderBilibiliResult(null);
+  renderProactivePreferences([]);
+  renderProactiveAudit(null);
+  connectKernelStream();
+
+  window.addEventListener("beforeunload", () => {
+    closeKernelStream();
+  });
+
   document.getElementById("btn-kernel-refresh")?.addEventListener("click", () => {
     void loadKernelSnapshot();
+  });
+
+  document.getElementById("btn-kernel-bilibili-sense")?.addEventListener("click", () => {
+    void triggerBilibiliSense();
+  });
+
+  const bilibiliKeywordEl = document.getElementById("kernel-bilibili-keyword") as HTMLInputElement | null;
+  bilibiliKeywordEl?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      if (e.isComposing || e.keyCode === 229) {
+        e.preventDefault();
+        return;
+      }
+      e.preventDefault();
+      void triggerBilibiliSense();
+    }
+  });
+
+  document.getElementById("kernel-bilibili-form")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    void triggerBilibiliSense();
+  });
+
+  document.getElementById("btn-kernel-proactive-shadow")?.addEventListener("click", () => {
+    void triggerProactiveShadowPreview();
   });
 
   document.getElementById("btn-kernel-auto-cycle")?.addEventListener("click", async (e) => {

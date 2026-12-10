@@ -901,6 +901,12 @@
       "status": "active",
       "owner": "ema_leader",
       "purpose": "S3-PK 执行台账：安全闭合、活世界物体互动、L2 自主行动与 QQ 主动分享闭环"
+    },
+    {
+      "path": "docs/project/S4_EXECUTION_PLAN.md",
+      "status": "active",
+      "owner": "ema_leader",
+      "purpose": "S3-PK 全面收口与 S4（Bilibili 外部感知 + 主动决策平面 + QQ 私聊 Canary）执行台账"
     }
   ]
 }

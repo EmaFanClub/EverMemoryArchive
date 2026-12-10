@@ -497,7 +497,11 @@ export function syncCompanionAgentState(options: {
     softThreads: options.softThreads,
     commonGround: options.commonGround,
   });
-  fs.writeFileSync(agentsMdPath, mdContent, "utf8");
+  const disabledMarkerPath = path.join(agentStateDir, ".ema_disabled");
+  const finalMdContent = fs.existsSync(disabledMarkerPath)
+    ? `<!-- EMA_ACTOR_DISABLED_BANNER_START -->\n# [ACTOR_DISABLED] FAIL-CLOSED\n\n> **当前角色已被管理员禁用 (\`enabled=false\`)**。所有自主行动、主动消息与普通对话均已停用；若本会话被意外唤醒，必须立即拒绝执行任何现实动作或发送任何对外消息，并仅返回 \`[ACTOR_DISABLED]\`。\n<!-- EMA_ACTOR_DISABLED_BANNER_END -->\n\n${mdContent}`
+    : mdContent;
+  fs.writeFileSync(agentsMdPath, finalMdContent, "utf8");
 
   if (options.thinkingLevel && fs.existsSync(systemConfigPath)) {
     const rawYaml = fs.readFileSync(systemConfigPath, "utf8");

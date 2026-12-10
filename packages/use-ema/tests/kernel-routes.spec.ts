@@ -130,6 +130,17 @@ describe("测试版EMA Kernel Routes (/api/plugins/@local/ema-beta/kernel/*)", (
       "[ACTOR_DISABLED]",
     );
 
+    // S3-PK-4: POST /persona/train (compileAndSyncPersona) must preserve [ACTOR_DISABLED] banner while .ema_disabled exists
+    const trainDisabledRes = await app.request(`${prefix}/persona/train`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "beta_rei" }),
+    });
+    expect(trainDisabledRes.status).toBe(200);
+    expect(fs.readFileSync(path.join(agentStateDir, "AGENTS.md"), "utf8")).toContain(
+      "[ACTOR_DISABLED]",
+    );
+
     const blockedRes = await app.request(`${prefix}/kernel/intent`, {
       method: "POST",
       headers: { "content-type": "application/json" },

@@ -369,15 +369,16 @@
       </section>
 
       
-      <!-- LIGHT WORLD & DETERMINISTIC KERNEL (S0-S3) -->
+      <!-- LIGHT WORLD & DETERMINISTIC KERNEL (S0-S4) -->
       <section id="step-kernel" class="step-view" style="display: none;">
         <div class="narrow-container">
           <div class="section-header">
             <div>
-              <h1 class="section-title">轻世界与确定性内核 <span class="kernel-beta-tag">测试版EMA · S0–S3</span></h1>
+              <h1 class="section-title">轻世界与确定性内核 <span class="kernel-beta-tag">测试版EMA · S0–S4</span></h1>
               <p class="section-desc">World–Actor–Kernel 三权分立：所有地点、目标进度、提案物化与防风暴门禁均由确定性内核校验落库。</p>
             </div>
             <div class="world-header-actions">
+              <span id="kernel-sse-status" class="kernel-status-pill kernel-sse-pill" role="status" aria-live="polite">SSE 待连接</span>
               <button id="btn-kernel-auto-cycle" class="btn btn-primary btn-sm" type="button">自主行动一轮</button>
               <button id="btn-kernel-proactive-qq" class="btn btn-secondary btn-sm" type="button">主动 QQ 分享今日</button>
               <button id="btn-kernel-refresh" class="btn btn-secondary btn-sm" type="button">刷新快照</button>
@@ -394,6 +395,48 @@
           </details>
 
           <div id="kernel-presence-cards" class="kernel-grid"></div>
+
+          <div id="kernel-kill-switch-card" class="kernel-card">
+            <div class="kernel-card-head">
+              <div>
+                <h3>独立 Kill Switch 开关</h3>
+                <div class="meta-label">按功能域独立熔断或放行；公开 B 站写入默认锁定。</div>
+              </div>
+              <span id="kernel-kill-switch-summary" class="meta-label kernel-tabular">7 项域控</span>
+            </div>
+            <div id="kernel-kill-switches" class="kernel-kill-switches-grid" role="group" aria-label="独立 Kill Switch 开关"></div>
+          </div>
+
+          <div id="kernel-bilibili-card" class="kernel-card">
+            <div class="kernel-card-head">
+              <div>
+                <h3>逛 B 站感知</h3>
+                <div class="meta-label">走零用钱（leisure）预算轨，只读感知并诚实记录证据等级。</div>
+              </div>
+              <span id="kernel-bilibili-status" class="kernel-status-pill">待命</span>
+            </div>
+            <form id="kernel-bilibili-form" class="kernel-inline-form kernel-bilibili-form">
+              <label for="kernel-bilibili-mode" class="sr-only">感知模式</label>
+              <select id="kernel-bilibili-mode" class="field-select-sm kernel-bilibili-mode" aria-label="B站感知模式">
+                <option value="browse">browse · 随便逛逛</option>
+                <option value="inspect">inspect · 查看详情</option>
+                <option value="watch">watch · 看视频画面</option>
+                <option value="listen">listen · 听音频片段</option>
+              </select>
+              <label for="kernel-bilibili-keyword" class="sr-only">关键词或 BV 号（可选）</label>
+              <input
+                id="kernel-bilibili-keyword"
+                type="text"
+                class="field-input"
+                maxlength="120"
+                placeholder="关键词或 BV 号（可选，留空自选）"
+              />
+              <button id="btn-kernel-bilibili-sense" class="btn btn-primary btn-sm" type="button">逛 B 站感知</button>
+            </form>
+            <div id="kernel-bilibili-result" class="kernel-bilibili-result">
+              <div class="kernel-empty-state">选择模式后点击「逛 B 站感知」，展示真实 evidenceTier 与预算降级状态。</div>
+            </div>
+          </div>
 
           <div id="kernel-objects-card" class="kernel-card">
             <div class="kernel-card-head">
@@ -455,6 +498,35 @@
                 <button class="btn btn-primary btn-sm" type="submit">发起提案</button>
               </form>
               <div id="kernel-proposals-list" class="kernel-list"></div>
+            </div>
+          </div>
+
+          <div id="kernel-proactive-card" class="kernel-card">
+            <div class="kernel-card-head">
+              <div>
+                <h3>主动分享偏好与 Shadow 审计</h3>
+                <div class="meta-label">分类开关、连续未回复 7 天暂停重置，以及无外发 Shadow 预演与审计轨迹。</div>
+              </div>
+              <div class="kernel-actions-row">
+                <button id="btn-kernel-proactive-shadow" class="btn btn-secondary btn-sm" type="button">Shadow 预演</button>
+              </div>
+            </div>
+            <div id="kernel-proactive-shadow-output" class="kernel-shadow-banner" style="display: none;"></div>
+            <div class="kernel-proactive-layout">
+              <div class="kernel-proactive-col">
+                <div class="kernel-subhead">
+                  <span class="kernel-subhead-title">分类偏好与暂停控制</span>
+                  <span id="kernel-proactive-prefs-count" class="meta-label kernel-tabular">0 类</span>
+                </div>
+                <div id="kernel-proactive-prefs" class="kernel-proactive-prefs-list"></div>
+              </div>
+              <div class="kernel-proactive-col">
+                <div class="kernel-subhead">
+                  <span class="kernel-subhead-title">近期候选与决策审计</span>
+                  <span id="kernel-proactive-audit-count" class="meta-label kernel-tabular">0 条</span>
+                </div>
+                <div id="kernel-proactive-audit" class="kernel-proactive-audit-list"></div>
+              </div>
             </div>
           </div>
 

@@ -1791,6 +1791,8 @@ export interface MicroDreamCoordinatorOptions {
   /** Optional EMA-native session rotation hook (clears bloated routeSessionId after AGENTS.md sync without calling Penguin /compact). */
   onIdleSessionRotate?: (oldSessionId: string, tailTokens: number) => void | Promise<void>;
   onD0?: (res: MicroDreamD0Result) => void;
+  /** Optional actor enabled predicate; when false, idle/D0/D1 background work skips fail-closed. */
+  isActorEnabled?: () => boolean;
   onD1?: (res: CompressionDreamD1Result) => void;
 }
 
@@ -1840,6 +1842,7 @@ export class EmaMicroDreamCoordinator {
   private readonly refreshSessionOnIdle: boolean;
   private readonly onIdleSessionRotate?: (oldSessionId: string, tailTokens: number) => void | Promise<void>;
   private readonly onD0?: (res: MicroDreamD0Result) => void;
+  private readonly isActorEnabled?: () => boolean;
   private readonly onD1?: (res: CompressionDreamD1Result) => void;
 
   private chain: Promise<unknown> = Promise.resolve();
@@ -1866,11 +1869,16 @@ export class EmaMicroDreamCoordinator {
     this.refreshSessionOnIdle = options.refreshSessionOnIdle ?? false;
     this.onIdleSessionRotate = options.onIdleSessionRotate;
     this.onD0 = options.onD0;
+    this.isActorEnabled = options.isActorEnabled;
     this.onD1 = options.onD1;
   }
 
+  private isActorDisabled(): boolean {
+    return Boolean(this.isActorEnabled && !this.isActorEnabled());
+  }
+
   private scheduleIdleFlush(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.isActorDisabled()) return;
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
       this.idleTimer = null;
@@ -1891,7 +1899,7 @@ export class EmaMicroDreamCoordinator {
    * single route session (`actor.session`).
    */
   notifyBatchProcessed(routeSessionId: string): void {
-    if (this.disposed || !routeSessionId) return;
+    if (this.disposed || !routeSessionId || this.isActorDisabled()) return;
     this.activityGeneration += 1;
     this.routeSessionId = routeSessionId;
     this.scheduleIdleFlush();
@@ -1909,7 +1917,7 @@ export class EmaMicroDreamCoordinator {
     options?: { forceSyncAgentsMd?: boolean; tracePathOverride?: string },
   ): Promise<MicroDreamD0Result | null> {
     const targetSessionId = routeSessionId || this.routeSessionId;
-    if (this.disposed || !targetSessionId) return Promise.resolve(null);
+    if (this.disposed || !targetSessionId || this.isActorDisabled()) return Promise.resolve(null);
     this.routeSessionId = targetSessionId;
 
     const job = this.chain
@@ -1917,7 +1925,7 @@ export class EmaMicroDreamCoordinator {
       .then(async () => {
         const sid = this.pendingD0SessionId || targetSessionId;
         this.pendingD0SessionId = null;
-        if (this.disposed) return null;
+        if (this.disposed || this.isActorDisabled()) return null;
         this.running = true;
         const prevUpdatedAt = this.state.updatedAt;
         try {
@@ -1967,11 +1975,11 @@ export class EmaMicroDreamCoordinator {
   }
 
   triggerD1(options?: { force?: boolean }): Promise<CompressionDreamD1Result | null> {
-    if (this.disposed) return Promise.resolve(null);
+    if (this.disposed || this.isActorDisabled()) return Promise.resolve(null);
     const job = this.chain
       .catch(() => {})
       .then(async () => {
-        if (this.disposed) return null;
+        if (this.disposed || this.isActorDisabled()) return null;
         this.running = true;
         const prevUpdatedAt = this.state.updatedAt;
         try {
@@ -2027,11 +2035,11 @@ export class EmaMicroDreamCoordinator {
    * if new foreground activity arrived in the meantime.
    */
   flushOnIdle(expectedGeneration?: number): Promise<void> {
-    if (this.disposed) return Promise.resolve();
+    if (this.disposed || this.isActorDisabled()) return Promise.resolve();
     const job = this.chain
       .catch(() => {})
       .then(async () => {
-        if (this.disposed) return;
+        if (this.disposed || this.isActorDisabled()) return;
         if (
           expectedGeneration !== undefined &&
           this.activityGeneration !== expectedGeneration
@@ -2070,6 +2078,7 @@ export class EmaMicroDreamCoordinator {
         // Re-verify quiet generation and session identity after async I/O before rotating context.
         if (
           this.disposed ||
+          this.isActorDisabled() ||
           this.activityGeneration !== capturedGen ||
           this.routeSessionId !== targetSessionId
         ) {
