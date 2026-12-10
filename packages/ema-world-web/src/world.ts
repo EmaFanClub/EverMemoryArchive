@@ -1,50 +1,44 @@
 /**
- * @prism-shadow/ema - WebWorld Implementation
+ * @penguinharness/ema-world-web - WebWorld Implementation
  *
  * Web / WebSocket Companion Portal Input and Action Adapter for EverMemoryArchive.
- * Conforms to:
- * - RFC-0001 (EmaWorld and EmaActor interfaces, multi-part topology, transactional input batching)
- * - RFC-0002 (Social Media Channel Architecture: EmaNode, EmaChannel, EmaChannelItem,
- *   Read-Through SQLite indexing, anchored temporal perception, and hierarchical action introspection)
+ * Conforms to RFC-0001 (EmaWorld / EmaActor, multi-part topology, transactional input batching)
+ * and RFC-0002 (Social Media Channel Architecture, Read-Through SQLite indexing, anchored time).
  */
 
-import fs from "node:fs";
-import path from "node:path";
-import { DatabaseSync, type StatementSync } from "node:sqlite";
 import {
   EmaWorld,
-  type EmaCtx,
-  type EmaActor,
-  type EmaInput,
-  type EmaSender,
-  type Disposable,
-  type EmaWorldPart,
-  type Id,
-  type EmaRouteContext,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
-import {
-  type EmaNode,
-  type EmaChannelItem,
-  type EmaTemporalContext,
-  type EmaActionDoc,
+  assertAgentIdentity,
   createTemporalEnvelope,
   formatAgentRelativeTime,
+  type Disposable,
+  type EmaActionDoc,
+  type EmaActor,
+  type EmaChannelItem,
+  type EmaCtx,
+  type EmaInput,
+  type EmaNode,
+  type EmaRouteContext,
+  type EmaSender,
+  type EmaTemporalContext,
+  type EmaWorldPart,
+  type Id,
 } from "@prism-shadow/EverMemoryArchive/world-sdk";
-import { assertAgentIdentity } from "@prism-shadow/EverMemoryArchive/world-sdk";
 import type {
-  WebChannel,
-  WebChannelKind,
-  WebClientMetadata,
-  WebTouchData,
-  WebTelemetryData,
-  WebInboundEventPayload,
-  WebOutboundModality,
   WebAvatarTrigger,
-  WebUiCard,
+  WebChannel,
+  WebClientMetadata,
+  WebInboundEventPayload,
   WebOutboundEvent,
+  WebOutboundModality,
   WebSessionPart,
+  WebTelemetryData,
+  WebTouchData,
+  WebUiCard,
   WebWorldOptions,
 } from "./types.js";
+import { WEB_WORLD_ACTIONS, registerWebWorldRoutes } from "./web-routes.js";
+import { WebWorldStorage } from "./web-storage.js";
 
 export class WebWorld extends EmaWorld {
   private routePrefix: string;
@@ -52,7 +46,6 @@ export class WebWorld extends EmaWorld {
   private heartbeatIntervalMs: number;
   private env: Record<string, string | undefined>;
   private requireAgentIdentity: boolean;
-  private dbPath: string;
   private ownerId: string;
   private ownerName: string;
   private companionId: string;
@@ -68,23 +61,7 @@ export class WebWorld extends EmaWorld {
   private active = false;
   private ctx: EmaCtx | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-
-  private db: DatabaseSync | null = null;
-  private insertSessionStmt: StatementSync | null = null;
-  private updateSessionStmt: StatementSync | null = null;
-  private insertEventStmt: StatementSync | null = null;
-
-  // RFC-0002 SQLite prepared statements
-  private insertSocialNodeStmt: StatementSync | null = null;
-  private selectSocialNodeStmt: StatementSync | null = null;
-  private selectSocialNodeByHandleStmt: StatementSync | null = null;
-  private insertSocialChannelStmt: StatementSync | null = null;
-  private selectSocialChannelStmt: StatementSync | null = null;
-  private selectAllSocialChannelsStmt: StatementSync | null = null;
-  private insertSocialItemStmt: StatementSync | null = null;
-  private selectSocialItemStmt: StatementSync | null = null;
-  private selectSocialItemsByChannelStmt: StatementSync | null = null;
-  private selectSocialRepliesStmt: StatementSync | null = null;
+  private readonly storage: WebWorldStorage;
 
   constructor(options: WebWorldOptions = {}) {
     super();
@@ -93,212 +70,32 @@ export class WebWorld extends EmaWorld {
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 30000;
     this.env = options.env ?? process.env;
     this.requireAgentIdentity = options.requireAgentIdentity ?? Boolean(this.env.PENGUIN_AGENT_ID);
-    this.dbPath = options.dbPath ?? this.env.EMA_WEB_DB_PATH ?? ":memory:";
+    const dbPath = options.dbPath ?? this.env.EMA_WEB_DB_PATH ?? ":memory:";
     this.ownerId = options.ownerId ?? "owner";
     this.ownerName = options.ownerName ?? "Rei";
     this.companionId = options.companionId ?? "aoi_rei";
     this.companionName = options.companionName ?? "苍星怜";
     this.timezone = options.timezone ?? "UTC";
 
-    this.initSqlite();
-    this.hydrateIdentityFromDb(options);
+    this.storage = new WebWorldStorage(dbPath);
+    for (const part of this.storage.loadPersistedSessions()) {
+      this.sessions.set(part.id, part);
+    }
+    const hydrated = this.storage.hydrateIdentity(options, {
+      companionId: this.companionId,
+      companionName: this.companionName,
+      ownerName: this.ownerName,
+    });
+    this.companionId = hydrated.companionId;
+    this.companionName = hydrated.companionName;
+    this.ownerName = hydrated.ownerName;
+
     this.initSocialPrimitives(options.initialSessions ?? ["default"]);
 
-    // Register initial sessions if provided
     if (options.initialSessions) {
       for (const sess of options.initialSessions) {
         this.registerPart({ id: sess });
       }
-    }
-  }
-
-  // ==========================================================================
-  // Database & State Management (RFC-0001 + RFC-0002)
-  // ==========================================================================
-
-  private initSqlite(): void {
-    if (!this.dbPath) return;
-    try {
-      if (this.dbPath !== ":memory:") {
-        const dir = path.dirname(this.dbPath);
-        if (!fs.existsSync(dir)) {
-          fs.mkdirSync(dir, { recursive: true });
-        }
-      }
-      this.db = new DatabaseSync(this.dbPath);
-      this.db.exec(`
-        PRAGMA journal_mode = WAL;
-        PRAGMA busy_timeout = 5000;
-        CREATE TABLE IF NOT EXISTS web_sessions (
-          id TEXT PRIMARY KEY,
-          session_id TEXT NOT NULL,
-          name TEXT NOT NULL,
-          type TEXT NOT NULL,
-          client_metadata TEXT,
-          created_at INTEGER NOT NULL,
-          last_active_at INTEGER NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS web_events (
-          id TEXT PRIMARY KEY,
-          seq_id INTEGER NOT NULL,
-          part_id TEXT NOT NULL,
-          session_id TEXT NOT NULL,
-          direction TEXT NOT NULL,
-          modality TEXT NOT NULL,
-          payload TEXT NOT NULL,
-          timestamp INTEGER NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_web_events_part ON web_events(part_id, seq_id);
-
-        CREATE TABLE IF NOT EXISTS seen_social_nodes (
-          id TEXT PRIMARY KEY,
-          world TEXT NOT NULL,
-          node_kind TEXT NOT NULL,
-          name TEXT NOT NULL,
-          handle TEXT,
-          avatar_url TEXT,
-          metadata_json TEXT,
-          fetched_at_ms INTEGER NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS seen_social_channels (
-          id TEXT PRIMARY KEY,
-          world TEXT NOT NULL,
-          channel_kind TEXT NOT NULL,
-          owner_node_id TEXT,
-          name TEXT NOT NULL,
-          description TEXT,
-          linked_channels_json TEXT,
-          metadata_json TEXT,
-          fetched_at_ms INTEGER NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS seen_social_items (
-          id TEXT PRIMARY KEY,
-          channel_id TEXT NOT NULL,
-          author_node_id TEXT NOT NULL,
-          name TEXT,
-          content TEXT NOT NULL,
-          created_at_iso TEXT NOT NULL,
-          created_at_ms INTEGER NOT NULL,
-          fetched_at_ms INTEGER NOT NULL,
-          parent_item_id TEXT,
-          url TEXT,
-          metadata_json TEXT
-        );
-        CREATE INDEX IF NOT EXISTS idx_social_items_channel ON seen_social_items(channel_id, created_at_ms DESC);
-      `);
-
-      this.insertSessionStmt = this.db.prepare(`
-        INSERT OR REPLACE INTO web_sessions (
-          id, session_id, name, type, client_metadata, created_at, last_active_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
-      `);
-
-      this.updateSessionStmt = this.db.prepare(`
-        UPDATE web_sessions SET client_metadata = ?, last_active_at = ? WHERE id = ?
-      `);
-
-      this.insertEventStmt = this.db.prepare(`
-        INSERT OR REPLACE INTO web_events (
-          id, seq_id, part_id, session_id, direction, modality, payload, timestamp
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-
-      this.insertSocialNodeStmt = this.db.prepare(
-        `INSERT INTO seen_social_nodes (id, world, node_kind, name, handle, avatar_url, metadata_json, fetched_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           name=excluded.name,
-           handle=COALESCE(excluded.handle, seen_social_nodes.handle),
-           avatar_url=COALESCE(excluded.avatar_url, seen_social_nodes.avatar_url),
-           metadata_json=COALESCE(excluded.metadata_json, seen_social_nodes.metadata_json),
-           fetched_at_ms=excluded.fetched_at_ms`,
-      );
-      this.selectSocialNodeStmt = this.db.prepare("SELECT * FROM seen_social_nodes WHERE id = ?");
-      this.selectSocialNodeByHandleStmt = this.db.prepare(
-        "SELECT * FROM seen_social_nodes WHERE handle = ?",
-      );
-
-      this.insertSocialChannelStmt = this.db.prepare(
-        `INSERT INTO seen_social_channels (id, world, channel_kind, owner_node_id, name, description, linked_channels_json, metadata_json, fetched_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           name=excluded.name,
-           description=COALESCE(excluded.description, seen_social_channels.description),
-           linked_channels_json=COALESCE(excluded.linked_channels_json, seen_social_channels.linked_channels_json),
-           metadata_json=COALESCE(excluded.metadata_json, seen_social_channels.metadata_json),
-           fetched_at_ms=excluded.fetched_at_ms`,
-      );
-      this.selectSocialChannelStmt = this.db.prepare(
-        "SELECT * FROM seen_social_channels WHERE id = ?",
-      );
-      this.selectAllSocialChannelsStmt = this.db.prepare("SELECT * FROM seen_social_channels");
-
-      this.insertSocialItemStmt = this.db.prepare(
-        `INSERT INTO seen_social_items (id, channel_id, author_node_id, name, content, created_at_iso, created_at_ms, fetched_at_ms, parent_item_id, url, metadata_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           content=excluded.content,
-           name=COALESCE(excluded.name, seen_social_items.name),
-           parent_item_id=COALESCE(excluded.parent_item_id, seen_social_items.parent_item_id),
-           url=COALESCE(excluded.url, seen_social_items.url),
-           metadata_json=COALESCE(excluded.metadata_json, seen_social_items.metadata_json),
-           fetched_at_ms=excluded.fetched_at_ms`,
-      );
-      this.selectSocialItemStmt = this.db.prepare("SELECT * FROM seen_social_items WHERE id = ?");
-      this.selectSocialItemsByChannelStmt = this.db.prepare(
-        "SELECT * FROM seen_social_items WHERE channel_id = ? ORDER BY created_at_ms ASC",
-      );
-      this.selectSocialRepliesStmt = this.db.prepare(
-        "SELECT * FROM seen_social_items WHERE parent_item_id = ? ORDER BY created_at_ms ASC",
-      );
-
-      this.loadPersistedSessions();
-    } catch (err) {
-      console.error("[WebWorld] Failed to initialize SQLite database:", err);
-    }
-  }
-
-  private hydrateIdentityFromDb(options: WebWorldOptions): void {
-    if (!this.db) return;
-    try {
-      if (options.companionId) {
-        this.db
-          .prepare(
-            "DELETE FROM seen_social_nodes WHERE world = 'web' AND node_kind = 'bot' AND id != ?",
-          )
-          .run(`web:bot:${options.companionId}`);
-      }
-      if (!options.companionId || !options.companionName) {
-        const botRow = this.db
-          .prepare(
-            "SELECT id, name, handle FROM seen_social_nodes WHERE world = 'web' AND node_kind = 'bot' ORDER BY CASE WHEN handle = 'aoi_rei' THEN 1 ELSE 0 END ASC, fetched_at_ms DESC LIMIT 1",
-          )
-          .get() as { id?: string; name?: string; handle?: string } | undefined;
-        if (botRow) {
-          if (!options.companionId) {
-            const derivedId =
-              typeof botRow.id === "string" && botRow.id.startsWith("web:bot:")
-                ? botRow.id.slice("web:bot:".length)
-                : botRow.handle || "";
-            if (derivedId) this.companionId = derivedId;
-          }
-          if (!options.companionName && botRow.name) {
-            this.companionName = String(botRow.name);
-          }
-        }
-      }
-      if (!options.ownerName) {
-        const ownerRow = this.db
-          .prepare(
-            "SELECT name FROM seen_social_nodes WHERE world = 'web' AND node_kind = 'person' ORDER BY CASE WHEN name = 'Rei' THEN 1 ELSE 0 END ASC, fetched_at_ms DESC LIMIT 1",
-          )
-          .get() as { name?: string } | undefined;
-        if (ownerRow?.name) {
-          this.ownerName = String(ownerRow.name);
-        }
-      }
-    } catch {
-      // ignore if table is empty or unavailable
     }
   }
 
@@ -344,134 +141,24 @@ export class WebWorld extends EmaWorld {
     }
   }
 
-  private loadPersistedSessions(): void {
-    if (!this.db) return;
-    try {
-      const stmt = this.db.prepare("SELECT * FROM web_sessions");
-      const rows = stmt.all() as Array<{
-        id: string;
-        session_id: string;
-        name: string;
-        type: string;
-        client_metadata: string | null;
-        created_at: number;
-        last_active_at: number;
-      }>;
-
-      for (const row of rows) {
-        let meta: WebClientMetadata | undefined;
-        if (row.client_metadata) {
-          try {
-            meta = JSON.parse(row.client_metadata) as WebClientMetadata;
-          } catch {}
-        }
-        this.sessions.set(row.id, {
-          id: row.id,
-          sessionId: row.session_id,
-          name: row.name,
-          type: (row.type as "session" | "room" | "channel") || "session",
-          clientMetadata: meta,
-          createdAt: row.created_at,
-          lastActiveAt: row.last_active_at,
-          activeConnections: 0,
-        });
-      }
-    } catch (err) {
-      console.error("[WebWorld] Failed to load sessions from SQLite:", err);
-    }
-  }
-
-  private persistSession(part: WebSessionPart): void {
-    if (!this.db || !this.insertSessionStmt) return;
-    try {
-      this.insertSessionStmt.run(
-        part.id,
-        part.sessionId,
-        part.name,
-        part.type,
-        part.clientMetadata ? JSON.stringify(part.clientMetadata) : null,
-        part.createdAt,
-        part.lastActiveAt,
-      );
-    } catch (err) {
-      console.error("[WebWorld] Failed to persist session to SQLite:", err);
-    }
-  }
-
-  private persistEvent(
-    direction: "inbound" | "outbound",
-    id: string,
-    seqId: number,
-    partId: string,
-    sessionId: string,
-    modality: string,
-    payload: unknown,
-    timestamp: number,
-  ): void {
-    if (!this.db || !this.insertEventStmt) return;
-    try {
-      this.insertEventStmt.run(
-        id,
-        seqId,
-        partId,
-        sessionId,
-        direction,
-        modality,
-        JSON.stringify(payload),
-        timestamp,
-      );
-    } catch (err) {
-      console.error("[WebWorld] Failed to persist event to SQLite:", err);
-    }
-  }
-
-  // ==========================================================================
-  // Session, Part & Channel ID Normalization
-  // ==========================================================================
-
-  /**
-   * Normalizes an ID into a canonical Part ID (`web:session:<id>`).
-   */
   public normalizePartId(id: string): string {
     const clean = id.trim();
-    if (clean.startsWith("web:session:")) {
-      return clean;
-    }
-    if (clean.startsWith("web:chatroom:")) {
-      return `web:session:${clean.replace(/^web:chatroom:/, "")}`;
-    }
-    if (clean.startsWith("chatroom:")) {
-      return `web:session:${clean.replace(/^chatroom:/, "")}`;
-    }
-    if (clean.startsWith("web:")) {
-      return `web:session:${clean.replace(/^web:/, "")}`;
-    }
+    if (clean.startsWith("web:session:")) return clean;
+    if (clean.startsWith("web:chatroom:")) return `web:session:${clean.replace(/^web:chatroom:/, "")}`;
+    if (clean.startsWith("chatroom:")) return `web:session:${clean.replace(/^chatroom:/, "")}`;
+    if (clean.startsWith("web:")) return `web:session:${clean.replace(/^web:/, "")}`;
     return `web:session:${clean}`;
   }
 
-  /**
-   * Normalizes an ID into a canonical RFC-0002 Channel ID (`web:chatroom:<id>`).
-   */
   public normalizeChannelId(id: string): string {
     const clean = id.trim();
-    if (clean.startsWith("web:chatroom:")) {
-      return clean;
-    }
-    if (clean.startsWith("web:session:")) {
-      return `web:chatroom:${clean.replace(/^web:session:/, "")}`;
-    }
-    if (clean.startsWith("chatroom:")) {
-      return `web:chatroom:${clean.replace(/^chatroom:/, "")}`;
-    }
-    if (clean.startsWith("web:")) {
-      return `web:chatroom:${clean.replace(/^web:/, "")}`;
-    }
+    if (clean.startsWith("web:chatroom:")) return clean;
+    if (clean.startsWith("web:session:")) return `web:chatroom:${clean.replace(/^web:session:/, "")}`;
+    if (clean.startsWith("chatroom:")) return `web:chatroom:${clean.replace(/^chatroom:/, "")}`;
+    if (clean.startsWith("web:")) return `web:chatroom:${clean.replace(/^web:/, "")}`;
     return `web:chatroom:${clean}`;
   }
 
-  /**
-   * Extracts the raw session ID from a Part ID or Channel ID.
-   */
   public extractSessionId(partOrChannelId: string): string {
     return partOrChannelId
       .replace(/^web:session:/, "")
@@ -480,98 +167,20 @@ export class WebWorld extends EmaWorld {
       .replace(/^web:/, "");
   }
 
-  // ==========================================================================
-  // RFC-0002 Social Media Primitives (Nodes, Channels, Items, Actions)
-  // ==========================================================================
-
   public indexSocialNode(node: EmaNode): EmaNode {
-    const fetchedAtMs = Date.now();
-    if (this.db && this.insertSocialNodeStmt) {
-      this.insertSocialNodeStmt.run(
-        node.id,
-        node.world,
-        node.node_kind,
-        node.name,
-        node.handle ?? null,
-        node.avatarUrl ?? null,
-        node.metadata ? JSON.stringify(node.metadata) : null,
-        fetchedAtMs,
-      );
-    }
-    return node;
+    return this.storage.indexSocialNode(node);
   }
 
   public getSocialNode(id: string): EmaNode | null {
-    if (this.db && this.selectSocialNodeStmt) {
-      let row = this.selectSocialNodeStmt.get(id) as Record<string, unknown> | undefined;
-      if (!row && !id.startsWith("web:")) {
-        row =
-          (this.selectSocialNodeStmt.get(`web:person:${id}`) as
-            Record<string, unknown> | undefined) ??
-          (this.selectSocialNodeStmt.get(`web:bot:${id}`) as Record<string, unknown> | undefined);
-      }
-      if (!row && this.selectSocialNodeByHandleStmt) {
-        row = this.selectSocialNodeByHandleStmt.get(id) as Record<string, unknown> | undefined;
-      }
-      if (row) {
-        const channelRows = this.selectAllSocialChannelsStmt?.all() as
-          Array<Record<string, unknown>> | undefined;
-        const channelIds = (channelRows || [])
-          .filter((c) => c.owner_node_id === row!.id)
-          .map((c) => String(c.id));
-
-        return {
-          id: String(row.id),
-          world: String(row.world),
-          node_kind: String(row.node_kind),
-          name: String(row.name),
-          handle: row.handle ? String(row.handle) : undefined,
-          avatarUrl: row.avatar_url ? String(row.avatar_url) : undefined,
-          channelIds: channelIds.length > 0 ? channelIds : undefined,
-          metadata: row.metadata_json ? JSON.parse(String(row.metadata_json)) : undefined,
-        };
-      }
-    }
-    return null;
+    return this.storage.getSocialNode(id);
   }
 
   public indexSocialChannel(channel: WebChannel): WebChannel {
-    const fetchedAtMs = Date.now();
-    if (this.db && this.insertSocialChannelStmt) {
-      this.insertSocialChannelStmt.run(
-        channel.id,
-        channel.world,
-        channel.channel_kind,
-        channel.ownerNodeId ?? null,
-        channel.name,
-        channel.description ?? null,
-        channel.linkedChannelIds ? JSON.stringify(channel.linkedChannelIds) : null,
-        channel.metadata ? JSON.stringify(channel.metadata) : null,
-        fetchedAtMs,
-      );
-    }
-    return channel;
+    return this.storage.indexSocialChannel(channel);
   }
 
   public listSocialChannels(): WebChannel[] {
-    if (this.db && this.selectAllSocialChannelsStmt) {
-      const rows = this.selectAllSocialChannelsStmt.all() as Array<Record<string, unknown>>;
-      if (rows && rows.length > 0) {
-        return rows.map((row) => ({
-          id: String(row.id),
-          world: "web" as const,
-          channel_kind: String(row.channel_kind) as WebChannelKind,
-          ownerNodeId: row.owner_node_id ? String(row.owner_node_id) : undefined,
-          name: String(row.name),
-          description: row.description ? String(row.description) : undefined,
-          linkedChannelIds: row.linked_channels_json
-            ? JSON.parse(String(row.linked_channels_json))
-            : undefined,
-          metadata: row.metadata_json ? JSON.parse(String(row.metadata_json)) : undefined,
-        }));
-      }
-    }
-    return [];
+    return this.storage.listSocialChannels();
   }
 
   public getSocialChannel(id: string): WebChannel | null {
@@ -601,7 +210,6 @@ export class WebWorld extends EmaWorld {
     const canonicalChannelId = this.normalizeChannelId(item.channelId);
     const shortId = this.extractSessionId(canonicalChannelId);
 
-    // Ensure channel exists
     if (!this.getSocialChannel(canonicalChannelId)) {
       this.indexSocialChannel({
         id: canonicalChannelId,
@@ -619,23 +227,21 @@ export class WebWorld extends EmaWorld {
     const createdAtIso = item.createdAtIso ?? new Date(createdAtMs).toISOString();
     const fetchedAtMs = item.fetchedAtMs ?? Date.now();
 
-    if (this.db && this.insertSocialItemStmt) {
-      this.insertSocialItemStmt.run(
-        item.id,
-        canonicalChannelId,
-        item.authorNodeId,
-        item.name ?? null,
-        item.content,
-        createdAtIso,
-        createdAtMs,
-        fetchedAtMs,
-        item.parentItemId ?? null,
-        item.url ?? null,
-        item.metadata ? JSON.stringify(item.metadata) : null,
-      );
-    }
+    this.storage.insertSocialItem({
+      id: item.id,
+      canonicalChannelId,
+      authorNodeId: item.authorNodeId,
+      name: item.name,
+      content: item.content,
+      createdAtIso,
+      createdAtMs,
+      fetchedAtMs,
+      parentItemId: item.parentItemId,
+      url: item.url,
+      metadata: item.metadata,
+    });
 
-    const resultItem: EmaChannelItem = {
+    return {
       id: item.id,
       channelId: canonicalChannelId,
       authorNodeId: item.authorNodeId,
@@ -649,30 +255,14 @@ export class WebWorld extends EmaWorld {
       url: item.url,
       metadata: item.metadata,
     };
-    return resultItem;
   }
 
   public listSocialItems(channelId: string, referenceMs: number = Date.now()): EmaChannelItem[] {
-    const canonicalChannelId = this.normalizeChannelId(channelId);
-    if (this.db && this.selectSocialItemsByChannelStmt) {
-      const rows = this.selectSocialItemsByChannelStmt.all(canonicalChannelId) as Array<
-        Record<string, unknown>
-      >;
-      if (rows) {
-        return rows.map((row) => this.mapRowToChannelItem(row, referenceMs));
-      }
-    }
-    return [];
+    return this.storage.listSocialItems(this.normalizeChannelId(channelId), referenceMs);
   }
 
   public getSocialItem(id: string, referenceMs: number = Date.now()): EmaChannelItem | null {
-    if (this.db && this.selectSocialItemStmt) {
-      const row = this.selectSocialItemStmt.get(id) as Record<string, unknown> | undefined;
-      if (row) {
-        return this.mapRowToChannelItem(row, referenceMs);
-      }
-    }
-    return null;
+    return this.storage.getSocialItem(id, referenceMs);
   }
 
   public getSocialItemWithReplies(
@@ -687,19 +277,7 @@ export class WebWorld extends EmaWorld {
     | null {
     const item = this.getSocialItem(id, referenceMs);
     if (!item) return null;
-
-    let replies: EmaChannelItem[] = [];
-    if (this.db && this.selectSocialRepliesStmt) {
-      try {
-        const rows = this.selectSocialRepliesStmt.all(id) as Array<Record<string, unknown>>;
-        if (rows) {
-          replies = rows.map((r) => this.mapRowToChannelItem(r, referenceMs));
-        }
-      } catch (err) {
-        console.error("[WebWorld] Failed to get replies for item:", err);
-      }
-    }
-
+    const replies = this.storage.getSocialReplies(id, referenceMs);
     const envelope = createTemporalEnvelope([item], referenceMs, this.timezone);
     return {
       ...item,
@@ -709,85 +287,8 @@ export class WebWorld extends EmaWorld {
     };
   }
 
-  private mapRowToChannelItem(row: Record<string, unknown>, referenceMs: number): EmaChannelItem {
-    const createdAtMs = Number(row.created_at_ms || Date.now());
-    const fetchedAtMs = Number(row.fetched_at_ms || Date.now());
-    const createdAtIso = String(row.created_at_iso || new Date(createdAtMs).toISOString());
-
-    return {
-      id: String(row.id),
-      channelId: String(row.channel_id),
-      authorNodeId: String(row.author_node_id),
-      name: row.name ? String(row.name) : undefined,
-      content: String(row.content),
-      createdAtIso,
-      createdAt: formatAgentRelativeTime(createdAtMs, referenceMs),
-      fetchedAtMs,
-      fetchedAt: formatAgentRelativeTime(fetchedAtMs, referenceMs),
-      parentItemId: row.parent_item_id ? String(row.parent_item_id) : undefined,
-      url: row.url ? String(row.url) : undefined,
-      metadata: row.metadata_json ? JSON.parse(String(row.metadata_json)) : undefined,
-    };
-  }
-
   public listActions(): EmaActionDoc[] {
-    return [
-      {
-        name: "message.post",
-        description: "Posts a message to a Web chatroom channel",
-        parameters: {
-          channelId: {
-            type: "string",
-            required: false,
-            description: "Target chatroom channel ID (default: 'web:chatroom:default')",
-            default: "web:chatroom:default",
-          },
-          message: {
-            type: "string",
-            required: true,
-            description: "Message text content to post to the chatroom channel",
-          },
-          parentItemId: {
-            type: "string",
-            required: false,
-            description: "Optional message ID being replied to",
-          },
-        },
-        rateLimit: "60/minute",
-        example: {
-          channelId: "web:chatroom:default",
-          message: "你好呀，很高兴在这个时刻遇见你，今天也让我安静地陪在你身边吧。",
-        },
-      },
-      {
-        name: "message.reply",
-        description: "Replies to a specific message item inside a Web chatroom channel",
-        parameters: {
-          channelId: {
-            type: "string",
-            required: false,
-            description: "Target chatroom channel ID (default: 'web:chatroom:default')",
-            default: "web:chatroom:default",
-          },
-          parentItemId: {
-            type: "string",
-            required: true,
-            description: "Target message item ID to reply to",
-          },
-          message: {
-            type: "string",
-            required: true,
-            description: "Reply message text content",
-          },
-        },
-        rateLimit: "60/minute",
-        example: {
-          channelId: "web:chatroom:default",
-          parentItemId: "msg_123",
-          message: "收到你的消息啦，我一直在这里听你说。",
-        },
-      },
-    ];
+    return [...WEB_WORLD_ACTIONS];
   }
 
   public getAction(name: string): EmaActionDoc | null {
@@ -858,10 +359,6 @@ export class WebWorld extends EmaWorld {
     };
   }
 
-  // ==========================================================================
-  // Multi-Part Topology Management
-  // ==========================================================================
-
   public listParts(): EmaWorldPart[] {
     return Array.from(this.sessions.values()).map((s) => ({
       id: s.id,
@@ -871,8 +368,7 @@ export class WebWorld extends EmaWorld {
   }
 
   public getPart(id: string): WebSessionPart | undefined {
-    const canonical = this.normalizePartId(id);
-    return this.sessions.get(canonical);
+    return this.sessions.get(this.normalizePartId(id));
   }
 
   public registerPart(part: {
@@ -887,7 +383,6 @@ export class WebWorld extends EmaWorld {
     const existing = this.sessions.get(canonicalId);
     const now = Date.now();
 
-    // Ensure corresponding RFC-0002 chatroom channel is indexed
     this.indexSocialChannel({
       id: canonicalChannelId,
       world: "web",
@@ -904,16 +399,13 @@ export class WebWorld extends EmaWorld {
 
     if (existing) {
       if (part.clientMetadata) {
-        existing.clientMetadata = {
-          ...existing.clientMetadata,
-          ...part.clientMetadata,
-        };
+        existing.clientMetadata = { ...existing.clientMetadata, ...part.clientMetadata };
       }
       if (part.name) {
         (existing as { name: string }).name = part.name;
       }
       existing.lastActiveAt = now;
-      this.persistSession(existing);
+      this.storage.persistSession(existing);
       return existing;
     }
 
@@ -929,7 +421,7 @@ export class WebWorld extends EmaWorld {
     };
 
     this.sessions.set(canonicalId, newPart);
-    this.persistSession(newPart);
+    this.storage.persistSession(newPart);
     return newPart;
   }
 
@@ -943,11 +435,7 @@ export class WebWorld extends EmaWorld {
       set.clear();
       this.listeners.delete(canonicalId);
     }
-    if (this.db) {
-      try {
-        this.db.prepare("DELETE FROM web_sessions WHERE id = ?").run(canonicalId);
-      } catch {}
-    }
+    this.storage.deleteSession(canonicalId);
     return existed;
   }
 
@@ -957,25 +445,13 @@ export class WebWorld extends EmaWorld {
     if (!part) {
       part = this.registerPart({ id, clientMetadata: metadata });
     } else {
-      part.clientMetadata = {
-        ...part.clientMetadata,
-        ...metadata,
-      };
+      part.clientMetadata = { ...part.clientMetadata, ...metadata };
       part.lastActiveAt = Date.now();
-      this.persistSession(part);
+      this.storage.persistSession(part);
     }
     return part;
   }
 
-  // ==========================================================================
-  // Inbound Ingestion & Modalities (node-mw7row3c-pdfz)
-  // ==========================================================================
-
-  /**
-   * Primary ingestion gateway for inbound web events.
-   * Enriches client telemetry, normalizes into EmaInput, indexes into RFC-0002
-   * Read-Through channel storage, and pushes to EmaInputBatcher.
-   */
   public ingest(payload: WebInboundEventPayload): EmaInput {
     if (!payload.sessionId) {
       throw new Error("Missing sessionId in web inbound event payload");
@@ -988,7 +464,6 @@ export class WebWorld extends EmaWorld {
     const shortSessionId = this.extractSessionId(canonicalPartId);
     const canonicalChannelId = this.normalizeChannelId(shortSessionId);
 
-    // Update or register session part
     let sessionPart = this.sessions.get(canonicalPartId);
     if (!sessionPart) {
       sessionPart = this.registerPart({
@@ -999,7 +474,7 @@ export class WebWorld extends EmaWorld {
       this.updateClientMetadata(canonicalPartId, payload.clientMetadata);
     } else {
       sessionPart.lastActiveAt = Date.now();
-      this.persistSession(sessionPart);
+      this.storage.persistSession(sessionPart);
     }
 
     const eventId = payload.id || `web_in_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -1014,9 +489,7 @@ export class WebWorld extends EmaWorld {
     switch (payload.modality) {
       case "chat": {
         content = (payload.text || "").trim();
-        if (!content) {
-          throw new Error("Empty text content for chat modality");
-        }
+        if (!content) throw new Error("Empty text content for chat modality");
         break;
       }
       case "touch": {
@@ -1030,20 +503,17 @@ export class WebWorld extends EmaWorld {
       }
       case "telemetry": {
         const tel = payload.telemetry;
-        if (!tel) {
-          throw new Error("Telemetry modality requires telemetry payload object");
-        }
+        if (!tel) throw new Error("Telemetry modality requires telemetry payload object");
         extraMetadata.telemetry = tel;
-
         const parts: string[] = [];
         if (tel.visibility) parts.push(`visibility=${tel.visibility}`);
         if (tel.windowFocus) parts.push(`focus=${tel.windowFocus}`);
-        if (tel.idleState)
+        if (tel.idleState) {
           parts.push(
             `idle=${tel.idleState}${tel.idleDurationMs ? ` (${tel.idleDurationMs}ms)` : ""}`,
           );
+        }
         if (tel.activeTab) parts.push(`tab=${tel.activeTab}`);
-
         content = payload.text?.trim() || `[Telemetry: ${parts.join(", ") || "heartbeat"}]`;
         break;
       }
@@ -1057,7 +527,6 @@ export class WebWorld extends EmaWorld {
       isOwner: payload.sender?.isOwner ?? false,
     };
 
-    // RFC-0002 Read-Through indexing for chat messages
     if (payload.modality === "chat") {
       const cleanSenderHandle = sender.id.replace(/^(web:person:|user:)/, "");
       const authorNodeId = `web:person:${cleanSenderHandle}`;
@@ -1104,7 +573,7 @@ export class WebWorld extends EmaWorld {
     }
     this.messageHistory.set(eventId, input);
 
-    this.persistEvent(
+    this.storage.persistEvent(
       "inbound",
       eventId,
       0,
@@ -1128,13 +597,7 @@ export class WebWorld extends EmaWorld {
     sender?: { id: string; name: string; isOwner?: boolean },
     clientMetadata?: WebClientMetadata,
   ): EmaInput {
-    return this.ingest({
-      sessionId,
-      modality: "chat",
-      text,
-      sender,
-      clientMetadata,
-    });
+    return this.ingest({ sessionId, modality: "chat", text, sender, clientMetadata });
   }
 
   public ingestTouch(
@@ -1143,13 +606,7 @@ export class WebWorld extends EmaWorld {
     sender?: { id: string; name: string; isOwner?: boolean },
     clientMetadata?: WebClientMetadata,
   ): EmaInput {
-    return this.ingest({
-      sessionId,
-      modality: "touch",
-      touch,
-      sender,
-      clientMetadata,
-    });
+    return this.ingest({ sessionId, modality: "touch", touch, sender, clientMetadata });
   }
 
   public ingestTelemetry(
@@ -1158,25 +615,10 @@ export class WebWorld extends EmaWorld {
     sender?: { id: string; name: string; isOwner?: boolean },
     clientMetadata?: WebClientMetadata,
   ): EmaInput {
-    return this.ingest({
-      sessionId,
-      modality: "telemetry",
-      telemetry,
-      sender,
-      clientMetadata,
-    });
+    return this.ingest({ sessionId, modality: "telemetry", telemetry, sender, clientMetadata });
   }
 
-  // ==========================================================================
-  // Outbound Streaming & Action Dispatcher (node-mw7rpkq4-jwez & RFC-0002)
-  // ==========================================================================
-
-  /**
-   * Interacts with a specific web session part or executes an RFC-0002 hierarchical action
-   * (`message.post`, `message.reply`) on behalf of an EMA Actor.
-   */
   public interact(_ctx: EmaCtx, actor: EmaActor, id: Id, ...args: unknown[]): Disposable {
-    // 1. Authenticate Actor credentials per RFC-0001 authenticated-actor-interaction
     if (!actor || !actor.id || !actor.session) {
       throw new Error(
         "[WebWorld] Missing actor credentials: actor id and session are required for interaction",
@@ -1201,7 +643,6 @@ export class WebWorld extends EmaWorld {
     let parentItemId: string | undefined;
     let data: unknown;
 
-    // Support RFC-0002 hierarchical action names as `id` (e.g. interact(ctx, actor, "message.post", { channelId, message }))
     const normAction = id.trim().toLowerCase();
     if (normAction === "message.post" || normAction === "message.reply") {
       const payload = (args[0] && typeof args[0] === "object" ? args[0] : {}) as Record<
@@ -1210,13 +651,10 @@ export class WebWorld extends EmaWorld {
       >;
       targetSessionOrPart = String(payload.channelId ?? payload.sessionId ?? "default");
       fullText = String(payload.message ?? payload.content ?? payload.text ?? "");
-      if (typeof payload.parentItemId === "string") {
-        parentItemId = payload.parentItemId;
-      }
+      if (typeof payload.parentItemId === "string") parentItemId = payload.parentItemId;
       eventType = "reply";
     } else if (args.length > 0) {
       const first = args[0];
-
       if (typeof first === "string") {
         switch (first) {
           case "stream_start":
@@ -1264,18 +702,13 @@ export class WebWorld extends EmaWorld {
         }
       } else if (typeof first === "object" && first !== null) {
         const obj = first as Record<string, unknown>;
-        if (typeof obj.type === "string") {
-          eventType = obj.type as WebOutboundModality;
-        }
-
+        if (typeof obj.type === "string") eventType = obj.type as WebOutboundModality;
         if (typeof obj.token === "string") token = obj.token;
         if (typeof obj.fullText === "string") fullText = obj.fullText;
         else if (typeof obj.text === "string") fullText = obj.text;
         else if (typeof obj.message === "string") fullText = obj.message;
         else if (typeof obj.content === "string") fullText = obj.content;
-
         if (typeof obj.parentItemId === "string") parentItemId = obj.parentItemId;
-
         if (obj.expression && typeof obj.expression === "object") {
           expression = obj.expression as WebAvatarTrigger;
         }
@@ -1290,20 +723,16 @@ export class WebWorld extends EmaWorld {
     const shortSessionId = this.extractSessionId(canonicalPartId);
     const canonicalChannelId = this.normalizeChannelId(shortSessionId);
 
-    // Auto-register part if not yet present
-    let sessionPart = this.sessions.get(canonicalPartId);
-    if (!sessionPart) {
-      sessionPart = this.registerPart({ id: canonicalPartId });
+    if (!this.sessions.get(canonicalPartId)) {
+      this.registerPart({ id: canonicalPartId });
     }
 
-    // 3. Monotonically increment session sequence ID
     const currentSeq = (this.sessionSeqMap.get(canonicalPartId) ?? 0) + 1;
     this.sessionSeqMap.set(canonicalPartId, currentSeq);
 
     const eventId = `web_out_${currentSeq}_${Date.now()}`;
     const timestamp = Date.now();
 
-    // RFC-0002 Read-Through indexing when posting a reply/message to the chatroom channel
     if ((eventType === "reply" || eventType === "stream_end") && fullText && fullText.trim()) {
       const cleanActorHandle = actor.id.replace(/^(web:bot:|actor:)/, "");
       const authorNodeId = `web:bot:${cleanActorHandle}`;
@@ -1349,7 +778,6 @@ export class WebWorld extends EmaWorld {
       data,
     };
 
-    // 4. Update circular replay buffer for heartbeat and reconnection
     let buffer = this.eventBuffers.get(canonicalPartId);
     if (!buffer) {
       buffer = [];
@@ -1366,7 +794,7 @@ export class WebWorld extends EmaWorld {
     }
     this.messageHistory.set(eventId, outboundEvent);
 
-    this.persistEvent(
+    this.storage.persistEvent(
       "outbound",
       eventId,
       currentSeq,
@@ -1377,7 +805,6 @@ export class WebWorld extends EmaWorld {
       timestamp,
     );
 
-    // 5. Broadcast to connected listeners / SSE streams
     const sessionListeners = this.listeners.get(canonicalPartId);
     if (sessionListeners && sessionListeners.size > 0) {
       for (const listener of sessionListeners) {
@@ -1392,14 +819,8 @@ export class WebWorld extends EmaWorld {
       }
     }
 
-    return {
-      dispose: () => {},
-    };
+    return { dispose: () => {} };
   }
-
-  // ==========================================================================
-  // Client Reconnection & Stream Buffering
-  // ==========================================================================
 
   public getEventBuffer(sessionId: string): WebOutboundEvent[] {
     const canonicalPartId = this.normalizePartId(sessionId);
@@ -1461,7 +882,6 @@ export class WebWorld extends EmaWorld {
     return new ReadableStream<Uint8Array>({
       start: (controller) => {
         controller.enqueue(encoder.encode(": connected to WebWorld SSE stream\n\n"));
-
         subscription = this.subscribeSession(
           sessionId,
           (event) => {
@@ -1484,394 +904,43 @@ export class WebWorld extends EmaWorld {
     });
   }
 
-  // ==========================================================================
-  // Lifecycle & Router Mounting (RFC-0001 & RFC-0002)
-  // ==========================================================================
-
   public start(ctx: EmaCtx): Disposable {
     this.active = true;
     this.ctx = ctx;
 
-    const base = this.routePrefix;
-    const routeHandles: Disposable[] = [];
     const registryHandle = ctx.registry?.register ? ctx.registry.register("web", this) : null;
+    const routeHandles = registerWebWorldRoutes(ctx, {
+      routePrefix: this.routePrefix,
+      isActive: () => this.active,
+      companionId: this.companionId,
+      companionName: this.companionName,
+      ownerId: this.ownerId,
+      ownerName: this.ownerName,
+      timezone: this.timezone,
+      activeSessionsCount: () => this.sessions.size,
+      getHistoryItem: (id) => this.messageHistory.get(id),
+      listParts: () => this.listParts(),
+      getPart: (id) => this.getPart(id),
+      unregisterPart: (id) => this.unregisterPart(id),
+      normalizePartId: (id) => this.normalizePartId(id),
+      extractSessionId: (id) => this.extractSessionId(id),
+      getSocialNode: (id) => this.getSocialNode(id),
+      listSocialChannels: () => this.listSocialChannels(),
+      getSocialChannel: (id) => this.getSocialChannel(id),
+      listSocialItems: (ch, refMs) => this.listSocialItems(ch, refMs),
+      getSocialItem: (id, refMs) => this.getSocialItem(id, refMs),
+      getSocialItemWithReplies: (id, refMs) => this.getSocialItemWithReplies(id, refMs),
+      listActions: () => this.listActions(),
+      getAction: (name) => this.getAction(name),
+      dispatchActionEndpoint: (name, body, rCtx) => this.dispatchActionEndpoint(name, body, rCtx),
+      ingest: (payload) => this.ingest(payload),
+      ingestMessage: (sid, text, sender, meta) => this.ingestMessage(sid, text, sender, meta),
+      ingestTouch: (sid, touch, sender, meta) => this.ingestTouch(sid, touch, sender, meta),
+      ingestTelemetry: (sid, tel, sender, meta) => this.ingestTelemetry(sid, tel, sender, meta),
+      getEventBuffer: (sid) => this.getEventBuffer(sid),
+      createSseStream: (sid, lastId) => this.createSseStream(sid, lastId),
+    });
 
-    const serve = (path: string, handler: Parameters<typeof ctx.router.serve>[1], desc: string) => {
-      routeHandles.push(ctx.router.serve(path, handler, desc));
-    };
-
-    // 1. Root, Status & Parts List
-    serve(
-      `${base}`,
-      () => ({
-        world: "web",
-        prefix: base,
-        active: this.active,
-        companionId: this.companionId,
-        companionName: this.companionName,
-        activeSessions: this.sessions.size,
-        parts: this.listParts(),
-        channels: this.listSocialChannels(),
-      }),
-      "WebWorld overview and topology status",
-    );
-
-    serve(
-      `${base}/status`,
-      () => ({
-        world: "web",
-        active: this.active,
-        companionId: this.companionId,
-        companionName: this.companionName,
-        activeSessions: this.sessions.size,
-        channelsCount: this.listSocialChannels().length,
-        parts: this.listParts(),
-      }),
-      "WebWorld health and status summary",
-    );
-
-    serve(
-      `${base}/parts`,
-      () => ({
-        world: "web",
-        parts: this.listParts(),
-      }),
-      "WebWorld list of parts/sessions",
-    );
-
-    // 2. Specific Part Lookup
-    serve(
-      `${base}/parts/:id`,
-      (routeCtx) => {
-        const id = decodeURIComponent(routeCtx.params.id);
-        const part = this.getPart(id);
-        if (!part) {
-          throw new Error(`Part not found: ${id}`);
-        }
-        return part;
-      },
-      "WebWorld part details",
-    );
-
-    // 3. RFC-0002 Nodes Endpoint
-    serve(
-      `${base}/nodes/:id`,
-      (routeCtx) => {
-        const id = decodeURIComponent(routeCtx.params.id);
-        const node = this.getSocialNode(id);
-        if (!node) {
-          throw new Error(`Node not found: ${id}`);
-        }
-        return node;
-      },
-      "WebWorld RFC-0002 social node lookup",
-    );
-
-    // 4. RFC-0002 Channels Endpoints
-    serve(
-      `${base}/channels`,
-      () => ({
-        channels: this.listSocialChannels(),
-      }),
-      "WebWorld RFC-0002 list of chatroom channels",
-    );
-
-    serve(
-      `${base}/channels/:id`,
-      (routeCtx) => {
-        const id = decodeURIComponent(routeCtx.params.id);
-        const channel = this.getSocialChannel(id);
-        if (!channel) {
-          throw new Error(`Channel not found: ${id}`);
-        }
-        return channel;
-      },
-      "WebWorld RFC-0002 channel details",
-    );
-
-    serve(
-      `${base}/channels/:id/items`,
-      (routeCtx) => {
-        const rawChannelId = decodeURIComponent(routeCtx.params.id);
-        const channel = this.getSocialChannel(rawChannelId);
-        if (!channel) {
-          throw new Error(`Channel not found: ${rawChannelId}`);
-        }
-
-        if (routeCtx.method === "POST") {
-          const body = (routeCtx.body || {}) as Record<string, unknown>;
-          const content = String(body.content ?? body.message ?? body.text ?? "").trim();
-          if (!content) {
-            throw new Error("Empty message content");
-          }
-          const role =
-            body.role === "aoi" || body.role === "bot" || body.role === "actor" ? "bot" : "person";
-          if (role === "bot") {
-            return this.dispatchActionEndpoint(
-              "message.post",
-              {
-                ...body,
-                channelId: channel.id,
-                message: content,
-              },
-              routeCtx,
-            );
-          }
-          const senderId = String(body.senderId ?? this.ownerId);
-          const senderName = String(body.senderName ?? body.name ?? this.ownerName);
-          const input = this.ingest({
-            sessionId: this.extractSessionId(channel.id),
-            modality: "chat",
-            text: content,
-            replyTo: typeof body.parentItemId === "string" ? body.parentItemId : undefined,
-            sender: {
-              id: senderId,
-              name: senderName,
-              isOwner: true,
-            },
-          });
-          const item = this.getSocialItem(input.id)!;
-          return {
-            success: true,
-            channel,
-            item,
-          };
-        }
-
-        const referenceMs = routeCtx.query?.get("time")
-          ? new Date(routeCtx.query.get("time")!).getTime()
-          : Date.now();
-        const items = this.listSocialItems(channel.id, referenceMs);
-        const envelope = createTemporalEnvelope(items, referenceMs, this.timezone);
-        return {
-          context: envelope.context,
-          channel,
-          items: envelope.items,
-        };
-      },
-      "WebWorld RFC-0002 channel items read and post",
-    );
-
-    // 5. RFC-0002 Single Item Lookup with Replies
-    serve(
-      `${base}/items/:id`,
-      (routeCtx) => {
-        const id = decodeURIComponent(routeCtx.params.id);
-        const referenceMs = routeCtx.query?.get("time")
-          ? new Date(routeCtx.query.get("time")!).getTime()
-          : Date.now();
-        const item = this.getSocialItemWithReplies(id, referenceMs);
-        if (!item) {
-          throw new Error(`Item not found: ${id}`);
-        }
-        return item;
-      },
-      "WebWorld RFC-0002 item lookup with replies",
-    );
-
-    // 6. RFC-0002 Actions Introspection & Execution
-    serve(
-      `${base}/actions`,
-      () => ({
-        actions: this.listActions(),
-      }),
-      "WebWorld RFC-0002 action schema list",
-    );
-
-    serve(
-      `${base}/actions/:actionName`,
-      (routeCtx) => {
-        const actionName = decodeURIComponent(routeCtx.params.actionName);
-        if (routeCtx.method === "POST") {
-          const body = (routeCtx.body || {}) as Record<string, unknown>;
-          return this.dispatchActionEndpoint(actionName, body, routeCtx);
-        }
-        const doc = this.getAction(actionName);
-        if (!doc) {
-          throw new Error(`Action not found: ${actionName}`);
-        }
-        return doc;
-      },
-      "WebWorld RFC-0002 action introspection and execution",
-    );
-
-    // 7. Sessions Endpoint (alias to parts)
-    serve(
-      `${base}/sessions/:id`,
-      (routeCtx) => {
-        if (routeCtx.method === "DELETE") {
-          const id = decodeURIComponent(routeCtx.params.id);
-          const removed = this.unregisterPart(id);
-          return { success: removed, sessionId: id };
-        }
-        const id = decodeURIComponent(routeCtx.params.id);
-        const part = this.getPart(id);
-        if (!part) {
-          throw new Error(`Session not found: ${id}`);
-        }
-        return part;
-      },
-      "WebWorld session details or deletion",
-    );
-
-    // 8. Message / Event Lookup by ID
-    serve(
-      `${base}/messages/:id`,
-      (routeCtx) => {
-        const id = decodeURIComponent(routeCtx.params.id);
-        const item = this.messageHistory.get(id);
-        if (!item) {
-          throw new Error(`Message not found: ${id}`);
-        }
-        return item;
-      },
-      "WebWorld message lookup",
-    );
-
-    serve(
-      `${base}/events/:id`,
-      (routeCtx) => {
-        const id = decodeURIComponent(routeCtx.params.id);
-        const item = this.messageHistory.get(id);
-        if (!item) {
-          throw new Error(`Event not found: ${id}`);
-        }
-        return item;
-      },
-      "WebWorld event lookup",
-    );
-
-    // 9. Inbound Ingestion Endpoint (POST /world/web/input or POST /world/web/events)
-    const handleInputIngest = (routeCtx: { body?: unknown }) => {
-      const body = (routeCtx.body || {}) as WebInboundEventPayload;
-      if (!body.sessionId || !body.modality) {
-        throw new Error("Invalid payload: sessionId and modality are required");
-      }
-      const input = this.ingest(body);
-      return {
-        success: true,
-        eventId: input.id,
-        partId: input.partId,
-        batched: true,
-      };
-    };
-
-    serve(`${base}/input`, handleInputIngest, "WebWorld inbound input ingestion");
-    serve(`${base}/events`, handleInputIngest, "WebWorld inbound event ingestion");
-
-    // 10. Shortcut Ingestion Endpoints per Session
-    serve(
-      `${base}/sessions/:id/messages`,
-      (routeCtx) => {
-        const sessionId = decodeURIComponent(routeCtx.params.id);
-        const body = (routeCtx.body || {}) as {
-          text?: string;
-          sender?: { id: string; name: string; isOwner?: boolean };
-          clientMetadata?: WebClientMetadata;
-        };
-        const input = this.ingestMessage(
-          sessionId,
-          body.text || "",
-          body.sender,
-          body.clientMetadata,
-        );
-        return { success: true, eventId: input.id, partId: input.partId };
-      },
-      "WebWorld post chat message to session",
-    );
-
-    serve(
-      `${base}/sessions/:id/touch`,
-      (routeCtx) => {
-        const sessionId = decodeURIComponent(routeCtx.params.id);
-        const body = (routeCtx.body || {}) as {
-          touch?: WebTouchData;
-          sender?: { id: string; name: string; isOwner?: boolean };
-          clientMetadata?: WebClientMetadata;
-        };
-        if (!body.touch) {
-          throw new Error("Missing touch data payload");
-        }
-        const input = this.ingestTouch(sessionId, body.touch, body.sender, body.clientMetadata);
-        return { success: true, eventId: input.id, partId: input.partId };
-      },
-      "WebWorld post avatar touch gesture to session",
-    );
-
-    serve(
-      `${base}/sessions/:id/telemetry`,
-      (routeCtx) => {
-        const sessionId = decodeURIComponent(routeCtx.params.id);
-        const body = (routeCtx.body || {}) as {
-          telemetry?: WebTelemetryData;
-          sender?: { id: string; name: string; isOwner?: boolean };
-          clientMetadata?: WebClientMetadata;
-        };
-        if (!body.telemetry) {
-          throw new Error("Missing telemetry data payload");
-        }
-        const input = this.ingestTelemetry(
-          sessionId,
-          body.telemetry,
-          body.sender,
-          body.clientMetadata,
-        );
-        return { success: true, eventId: input.id, partId: input.partId };
-      },
-      "WebWorld post telemetry update to session",
-    );
-
-    // 11. Session Event History
-    serve(
-      `${base}/sessions/:id/history`,
-      (routeCtx) => {
-        const sessionId = decodeURIComponent(routeCtx.params.id);
-        const buffer = this.getEventBuffer(sessionId);
-        return {
-          sessionId,
-          partId: this.normalizePartId(sessionId),
-          count: buffer.length,
-          events: buffer,
-        };
-      },
-      "WebWorld session outbound event history",
-    );
-
-    // 12. Server-Sent Events (SSE) Streaming Endpoints
-    const handleSseStream = (sessionId: string, lastEventIdHeader?: string | null) => {
-      const stream = this.createSseStream(sessionId, lastEventIdHeader ?? undefined);
-      return new Response(stream, {
-        headers: {
-          "Content-Type": "text/event-stream",
-          "Cache-Control": "no-cache",
-          Connection: "keep-alive",
-        },
-      });
-    };
-
-    serve(
-      `${base}/stream`,
-      (routeCtx) => {
-        const sessionId = routeCtx.query.get("session") || "default";
-        const lastEventId =
-          routeCtx.headers?.get("last-event-id") || routeCtx.query.get("lastEventId");
-        return handleSseStream(sessionId, lastEventId);
-      },
-      "WebWorld SSE stream by query parameter",
-    );
-
-    serve(
-      `${base}/sessions/:id/stream`,
-      (routeCtx) => {
-        const sessionId = decodeURIComponent(routeCtx.params.id);
-        const lastEventId =
-          routeCtx.headers?.get("last-event-id") || routeCtx.query.get("lastEventId");
-        return handleSseStream(sessionId, lastEventId);
-      },
-      "WebWorld SSE stream by session ID",
-    );
-
-    // 13. Periodic Heartbeat Timer
     if (this.heartbeatIntervalMs > 0) {
       this.heartbeatTimer = setInterval(() => {
         if (!this.active) return;
@@ -1917,10 +986,6 @@ export class WebWorld extends EmaWorld {
     };
   }
 
-  /**
-   * Mirrors a Studio Web Chat turn into WebWorld's RFC-0002 chatroom channel (`web:chatroom:<personaId>`)
-   * so Studio Web Chat and WebWorld stay unified rather than diverging into isolated silos.
-   */
   public recordStudioTurn(params: {
     personaId: string;
     personaName: string;
@@ -1987,26 +1052,6 @@ export class WebWorld extends EmaWorld {
       this.heartbeatTimer = null;
     }
     this.listeners.clear();
-    if (this.db) {
-      try {
-        this.insertSessionStmt = null;
-        this.updateSessionStmt = null;
-        this.insertEventStmt = null;
-        this.insertSocialNodeStmt = null;
-        this.selectSocialNodeStmt = null;
-        this.selectSocialNodeByHandleStmt = null;
-        this.insertSocialChannelStmt = null;
-        this.selectSocialChannelStmt = null;
-        this.selectAllSocialChannelsStmt = null;
-        this.insertSocialItemStmt = null;
-        this.selectSocialItemStmt = null;
-        this.selectSocialItemsByChannelStmt = null;
-        this.selectSocialRepliesStmt = null;
-        this.db.close();
-      } catch (err) {
-        console.error("[WebWorld] Error closing SQLite database:", err);
-      }
-      this.db = null;
-    }
+    this.storage.dispose();
   }
 }

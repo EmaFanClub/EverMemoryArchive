@@ -1,0 +1,512 @@
+/**
+ * @penguinharness/ema-world-qqbot - SnowLuma / OneBot 11 Observer Bridge
+ *
+ * Encapsulates marketface sticker enrichment, ephemeral opt-in group chatter ring buffer,
+ * and `@`-free live-flow follow-up forwarding.
+ */
+
+import crypto from "node:crypto";
+import type { IncomingMessage } from "node:http";
+import type { Duplex } from "node:stream";
+import type {
+  EmaAttachment,
+  EmaInput,
+  SqliteWorldStore,
+  StoredObserverFace,
+} from "@prism-shadow/EverMemoryArchive/world-sdk";
+import {
+  ObserverGroupContextBuffer,
+  QQBOT_OBSERVER_WAITING_NOTE,
+  QQBOT_OFFICIAL_FACE_LIMIT_WARNING,
+  extractObserverFacesFromPushPayload,
+  extractObserverGroupMessageFromPushPayload,
+} from "./observer.js";
+import { OneBotWsObserver } from "./observer-ws.js";
+import {
+  parseQQBotChannelId,
+  verifyObserverTokenValue,
+  type LiveFlowChannelState,
+  type QQBotWorldConfig,
+  type QQBotWorldOptions,
+} from "./world-helpers.js";
+
+export interface QQBotObserverBridgeDeps {
+  readonly getConfig: () => QQBotWorldConfig;
+  readonly store: SqliteWorldStore;
+  readonly now: () => number;
+  readonly liveFlowByChannel: Map<string, LiveFlowChannelState>;
+  readonly observerWebSocketFactory?: (url: string) => WebSocket;
+  readonly onObserverFaceLateMatch?: QQBotWorldOptions["onObserverFaceLateMatch"];
+  readonly onError?: (err: Error) => void;
+  readonly onLiveFlowInbound: (input: EmaInput, groupOpenId: string, nowMs: number) => void;
+}
+
+export class QQBotObserverBridge {
+  readonly wsObserver: OneBotWsObserver;
+  private readonly deps: QQBotObserverBridgeDeps;
+  private readonly observerContext = new ObserverGroupContextBuffer();
+  private readonly seenObserverFlowIds = new Set<string>();
+  private observerPushCount = 0;
+  private observerLiveFlowForwardedCount = 0;
+
+  constructor(deps: QQBotObserverBridgeDeps) {
+    this.deps = deps;
+    const cfg = deps.getConfig();
+    this.wsObserver = new OneBotWsObserver({
+      wsUrl: cfg.observerWsUrl,
+      accessToken: cfg.observerToken,
+      knownGroups: cfg.observerGroups,
+      onEvent: (ev) => {
+        this.ingestObserverPush(ev);
+      },
+      onError: (err) => deps.onError?.(err),
+      webSocketFactory: deps.observerWebSocketFactory,
+    });
+  }
+
+  start(): void {
+    this.wsObserver.start();
+  }
+
+  dispose(): void {
+    this.wsObserver.dispose();
+  }
+
+  get isWsConnected(): boolean {
+    return this.wsObserver.isConnected;
+  }
+
+  handleWsUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
+    return this.wsObserver.handleHttpUpgrade(req, socket, head);
+  }
+
+  verifyToken(headers?: Headers, query?: URLSearchParams, rawBody?: string): boolean {
+    return verifyObserverTokenValue(this.deps.getConfig().observerToken, headers, query, rawBody);
+  }
+
+  async refreshFacesFromWs(options: { groupId?: string; count?: number } = {}): Promise<number> {
+    if (!this.wsObserver.isConnected) return 0;
+    const wsStatus = this.wsObserver.getStatus();
+    const targetGroups = new Set<string>();
+    if (options.groupId?.trim()) {
+      targetGroups.add(options.groupId.trim());
+    } else {
+      for (const g of wsStatus.observedGroups) targetGroups.add(g);
+      for (const g of this.deps.getConfig().observerGroups ?? []) {
+        if (g.trim()) targetGroups.add(g.trim());
+      }
+      const recent = this.deps.store.queryObserverFacesAfter({ afterTimestamp: 0, limit: 50 });
+      for (const f of recent.faces) {
+        if (f.groupId) targetGroups.add(f.groupId);
+      }
+    }
+    if (targetGroups.size === 0) return 0;
+
+    let added = 0;
+    const nowMs = this.deps.now();
+    for (const gid of targetGroups) {
+      let messages: Array<Record<string, unknown>>;
+      try {
+        messages = await this.wsObserver.fetchGroupHistory(gid, { count: options.count ?? 15 });
+      } catch {
+        continue;
+      }
+      for (const msg of messages) {
+        const normalizedPayload: Record<string, unknown> = {
+          ...msg,
+          post_type: typeof msg.post_type === "string" ? msg.post_type : "message",
+          message_type: typeof msg.message_type === "string" ? msg.message_type : "group",
+          group_id: msg.group_id ?? gid,
+        };
+        this.maybeRecordGroupContext(normalizedPayload, nowMs, true);
+        const extracted = extractObserverFacesFromPushPayload(normalizedPayload, nowMs);
+        for (const face of extracted) {
+          const existing = this.deps.store.findRecentObserverFace({
+            summary: face.summary,
+            aroundTimestamp: face.eventTime,
+            windowMs: 5_000,
+          });
+          if (existing && existing.url === face.url && existing.sourceMsgId === face.sourceMsgId) {
+            continue;
+          }
+          this.deps.store.recordObserverFace(face, { nowMs });
+          added += 1;
+        }
+      }
+    }
+    return added;
+  }
+
+  async ensureBatchFacesEnriched(batch: ReadonlyArray<EmaInput>): Promise<EmaInput[]> {
+    const nowMs = this.deps.now();
+    const contextLimit = this.getEffectiveObserverContextLimit();
+    let anyNeedsFaceEnrich = false;
+    for (const item of batch) {
+      const labels = Array.isArray(item.metadata?.rawMarketFaceLabels)
+        ? (item.metadata.rawMarketFaceLabels as unknown[]).map(String)
+        : [];
+      if (labels.length > 0 && (!item.attachments || item.attachments.length === 0)) {
+        anyNeedsFaceEnrich = true;
+        break;
+      }
+    }
+
+    let wsRefreshed = false;
+    const enriched: EmaInput[] = [];
+    for (let idx = 0; idx < batch.length; idx++) {
+      const item = batch[idx];
+      let nextItem = item;
+      if (anyNeedsFaceEnrich) {
+        const labels = Array.isArray(item.metadata?.rawMarketFaceLabels)
+          ? (item.metadata.rawMarketFaceLabels as unknown[]).map(String)
+          : [];
+        if (labels.length > 0 && (!item.attachments || item.attachments.length === 0)) {
+          const nextAttachments: EmaAttachment[] = [];
+          const seenUrls = new Set<string>();
+          for (const label of labels) {
+            let matched = this.deps.store.findRecentObserverFace({
+              summary: label,
+              aroundTimestamp: item.timestamp,
+              windowMs: 25_000,
+              channelId: item.partId,
+            });
+            if (!matched && !wsRefreshed && this.wsObserver.isConnected) {
+              wsRefreshed = true;
+              await this.refreshFacesFromWs().catch(() => {});
+              matched = this.deps.store.findRecentObserverFace({
+                summary: label,
+                aroundTimestamp: item.timestamp,
+                windowMs: 25_000,
+                channelId: item.partId,
+              });
+            }
+            if (matched && !seenUrls.has(matched.url)) {
+              seenUrls.add(matched.url);
+              this.deps.store.markObserverFaceMatched(matched.seq, item.id);
+              const att: EmaAttachment = {
+                kind: "sticker",
+                url: matched.url,
+                mimeType: matched.url.endsWith(".gif") ? "image/gif" : "image/png",
+                fileName: `${label}.png`,
+                platformRef: matched.packageId
+                  ? `mface:${matched.packageId}:${matched.emojiId ?? ""}`
+                  : "observer_mface",
+              };
+              nextAttachments.push(att);
+              this.deps.store.appendMessageAttachments(item.id, [att]);
+            }
+          }
+          if (nextAttachments.length > 0) {
+            nextItem = { ...nextItem, attachments: nextAttachments };
+          }
+        }
+      }
+
+      if (idx === 0 && contextLimit > 0) {
+        const parsedCh = parseQQBotChannelId(nextItem.partId);
+        if (parsedCh?.scope === "group") {
+          const obsGroupId = this.resolveObserverGroupIdForOfficialGroup(
+            nextItem.partId,
+            parsedCh.openId,
+          );
+          if (obsGroupId) {
+            const recent = this.observerContext.getRecent({
+              groupId: obsGroupId,
+              limit: contextLimit,
+              beforeMs: nextItem.timestamp + 2_000,
+              nowMs,
+              excludeText: nextItem.content,
+            });
+            if (recent.length > 0) {
+              nextItem = {
+                ...nextItem,
+                metadata: {
+                  ...(nextItem.metadata ?? {}),
+                  recentGroupContext: recent.map((m) => ({
+                    sender: m.senderName,
+                    text: m.text,
+                    eventTime: m.eventTime,
+                  })),
+                },
+              };
+            }
+          }
+        }
+      }
+
+      enriched.push(nextItem);
+    }
+    return enriched;
+  }
+
+  getStatus(): {
+    configured: boolean;
+    active: boolean;
+    pushEndpoint: string;
+    wsEndpoint: string;
+    queryEndpoint: string;
+    pushCount: number;
+    cachedFacesCount: number;
+    contextEnabled: boolean;
+    contextBufferedMessagesCount: number;
+    liveFlowForwardedCount: number;
+    lastPushAt: number | null;
+    ws: ReturnType<OneBotWsObserver["getStatus"]>;
+    warning: string | null;
+  } {
+    const cfg = this.deps.getConfig();
+    const stats = this.deps.store.getObserverStats();
+    const ctxEnabled = this.getEffectiveObserverContextLimit() > 0;
+    const ctxStats = ctxEnabled ? this.observerContext.getStats(this.deps.now()) : { messageCount: 0 };
+    const ws = this.wsObserver.getStatus();
+    const configured = Boolean(cfg.observerToken?.trim() || cfg.observerWsUrl?.trim());
+    const active = ws.connected || this.observerPushCount > 0 || stats.lastPushAt !== null;
+    const warning = active
+      ? null
+      : configured
+        ? QQBOT_OBSERVER_WAITING_NOTE
+        : QQBOT_OFFICIAL_FACE_LIMIT_WARNING;
+    return {
+      configured,
+      active,
+      pushEndpoint: "/world/qqbot/observer/push",
+      wsEndpoint: "/world/qqbot/observer/ws",
+      queryEndpoint: "/world/qqbot/observer/faces",
+      pushCount: this.observerPushCount,
+      cachedFacesCount: stats.cachedFacesCount,
+      contextEnabled: ctxEnabled,
+      contextBufferedMessagesCount: ctxStats.messageCount,
+      liveFlowForwardedCount: this.observerLiveFlowForwardedCount,
+      lastPushAt: stats.lastPushAt,
+      ws,
+      warning,
+    };
+  }
+
+  ingestObserverPush(body: unknown): StoredObserverFace[] {
+    const nowMs = this.deps.now();
+    this.observerPushCount += 1;
+    const authenticatedSource = Boolean(
+      this.deps.getConfig().observerToken?.trim() || this.wsObserver.isConnected,
+    );
+    this.maybeRecordGroupContext(body, nowMs, authenticatedSource);
+    const extracted = extractObserverFacesFromPushPayload(body, nowMs);
+    const saved: StoredObserverFace[] = [];
+    for (const face of extracted) {
+      const record = this.deps.store.recordObserverFace(face, { nowMs });
+      saved.push(record);
+
+      const pendingMsg = this.deps.store.findRecentUnmatchedFaceMessage({
+        summary: record.summary,
+        aroundTimestamp: record.eventTime,
+        windowMs: 20_000,
+        url: record.url,
+      });
+      if (pendingMsg) {
+        const attachment: EmaAttachment = {
+          kind: "sticker",
+          url: record.url,
+          mimeType: record.url.endsWith(".gif") ? "image/gif" : "image/png",
+          fileName: `${record.summary}.png`,
+          platformRef: record.packageId
+            ? `mface:${record.packageId}:${record.emojiId ?? ""}`
+            : "observer_mface",
+        };
+        this.deps.store.appendMessageAttachments(pendingMsg.itemId, [attachment]);
+        this.deps.store.markObserverFaceMatched(record.seq, pendingMsg.itemId);
+        record.matchedMsgId = pendingMsg.itemId;
+        if (this.deps.onObserverFaceLateMatch) {
+          Promise.resolve(
+            this.deps.onObserverFaceLateMatch({
+              messageId: pendingMsg.itemId,
+              channelId: pendingMsg.channelId,
+              senderId: pendingMsg.senderId,
+              senderName: pendingMsg.senderName,
+              summary: record.summary,
+              attachment,
+              timestamp: record.eventTime,
+              targetPersona: pendingMsg.targetPersona,
+            }),
+          ).catch((err) => {
+            console.error("[EMA QQBot] Error in onObserverFaceLateMatch:", err);
+          });
+        }
+      }
+    }
+    return saved;
+  }
+
+  private getEffectiveObserverContextLimit(): number {
+    const raw = this.deps.getConfig().observerContextMessages ?? 0;
+    if (!Number.isInteger(raw) || raw <= 0) {
+      this.observerContext.clear();
+      return 0;
+    }
+    const allowed = this.getAllowedObserverGroupIds();
+    if (allowed.size === 0) {
+      this.observerContext.clear();
+      return 0;
+    }
+    return Math.min(raw, 15);
+  }
+
+  private getAllowedObserverGroupIds(): Set<string> {
+    const allowed = new Set<string>();
+    const map = this.deps.getConfig().observerGroupMap;
+    if (map && typeof map === "object") {
+      for (const target of Object.values(map)) {
+        const clean = typeof target === "string" ? target.trim() : "";
+        if (clean) allowed.add(clean);
+      }
+    }
+    return allowed;
+  }
+
+  private maybeRecordGroupContext(
+    body: unknown,
+    nowMs: number,
+    authenticatedSource: boolean,
+  ): void {
+    const limit = this.getEffectiveObserverContextLimit();
+    if (limit <= 0 || !authenticatedSource) return;
+    const allowedGroups = this.getAllowedObserverGroupIds();
+    if (allowedGroups.size === 0) return;
+    const ctxMsg = extractObserverGroupMessageFromPushPayload(body, nowMs);
+    if (!ctxMsg || !allowedGroups.has(ctxMsg.groupId)) return;
+    this.observerContext.record(ctxMsg, nowMs);
+    this.maybeForwardLiveFlow(ctxMsg, body, nowMs);
+  }
+
+  private resolveOfficialChannelForObserverGroup(
+    observerGroupId: string,
+  ): { channelId: string; groupOpenId: string } | null {
+    const map = this.deps.getConfig().observerGroupMap;
+    if (!map || typeof map !== "object") return null;
+    for (const [k, v] of Object.entries(map)) {
+      if (typeof v === "string" && v.trim() === observerGroupId) {
+        const cleanKey = k.trim();
+        if (cleanKey.startsWith("qqbot:group:")) {
+          return { channelId: cleanKey, groupOpenId: cleanKey.slice("qqbot:group:".length) };
+        }
+        return { channelId: `qqbot:group:${cleanKey}`, groupOpenId: cleanKey };
+      }
+    }
+    return null;
+  }
+
+  private maybeForwardLiveFlow(
+    ctxMsg: {
+      groupId: string;
+      userId: string;
+      senderName: string;
+      text: string;
+      messageId: string;
+      eventTime: number;
+    },
+    rawBody: unknown,
+    nowMs: number,
+  ): void {
+    const LIVE_FLOW_WINDOW_MS = 8 * 60_000;
+    const mapped = this.resolveOfficialChannelForObserverGroup(ctxMsg.groupId);
+    if (!mapped) return;
+    const flow = this.deps.liveFlowByChannel.get(mapped.channelId);
+    if (!flow || flow.closingCueSeen) return;
+
+    const anchorMs = Math.max(flow.lastAtMs, flow.lastBotReplyMs || 0);
+    if (nowMs - anchorMs > LIVE_FLOW_WINDOW_MS) return;
+
+    const raw = (rawBody && typeof rawBody === "object" ? rawBody : {}) as Record<string, any>;
+    if (
+      raw.user_id !== undefined &&
+      raw.self_id !== undefined &&
+      String(raw.user_id) === String(raw.self_id)
+    ) {
+      return;
+    }
+
+    const content = (ctxMsg.text || "").trim();
+    if (!content) return;
+
+    const hasExplicitAtSegment =
+      Array.isArray(raw.message) &&
+      raw.message.some((seg: any) => seg && typeof seg === "object" && seg.type === "at");
+    const rawMsgStr = typeof raw.raw_message === "string" ? raw.raw_message : "";
+    if (hasExplicitAtSegment || /\[CQ:at,/i.test(rawMsgStr)) {
+      return;
+    }
+
+    if (
+      flow.lastBotReplyText &&
+      nowMs - flow.lastBotReplyMs <= 20_000 &&
+      content === flow.lastBotReplyText
+    ) {
+      return;
+    }
+
+    if (
+      flow.lastOfficialText &&
+      nowMs - flow.lastAtMs <= 8_000 &&
+      content === flow.lastOfficialText
+    ) {
+      return;
+    }
+
+    const activeWindow = this.deps.store.getActiveReplyWindow(mapped.channelId, nowMs);
+    if (!activeWindow) return;
+
+    const dedupeKey = ctxMsg.messageId
+      ? `msg:${ctxMsg.groupId}:${ctxMsg.messageId}`
+      : `txt:${ctxMsg.groupId}:${ctxMsg.userId}:${Math.floor(nowMs / 2000)}:${content.slice(0, 40)}`;
+    if (this.seenObserverFlowIds.has(dedupeKey)) return;
+    this.seenObserverFlowIds.add(dedupeKey);
+    if (this.seenObserverFlowIds.size > 300) {
+      const oldest = this.seenObserverFlowIds.values().next().value;
+      if (oldest) this.seenObserverFlowIds.delete(oldest);
+    }
+
+    if (
+      /(晚安|去睡了|睡啦|先去忙|去忙了|忙去了|回头聊|下次聊|拜拜|先撤了|先下了)/i.test(content)
+    ) {
+      flow.closingCueSeen = true;
+    } else {
+      flow.lastAtMs = nowMs;
+    }
+
+    const obsInput: EmaInput = {
+      id: `obs_flow_${ctxMsg.messageId || nowMs}_${crypto.randomBytes(2).toString("hex")}`,
+      world: "qqbot",
+      partId: mapped.channelId,
+      sender: {
+        id: `obs:${ctxMsg.userId || "member"}`,
+        name: ctxMsg.senderName || "群友",
+      },
+      content,
+      timestamp: nowMs,
+      metadata: {
+        eventType: "OBSERVER_LIVE_FLOW",
+        observerFollowUp: true,
+        observerGroupId: ctxMsg.groupId,
+        groupOpenId: mapped.groupOpenId,
+        ...(flow.targetPersona ? { targetPersona: flow.targetPersona } : {}),
+      },
+    };
+
+    this.observerLiveFlowForwardedCount += 1;
+    this.deps.onLiveFlowInbound(obsInput, mapped.groupOpenId, nowMs);
+  }
+
+  private resolveObserverGroupIdForOfficialGroup(
+    channelId: string,
+    groupOpenId: string,
+  ): string | null {
+    const map = this.deps.getConfig().observerGroupMap;
+    if (!map) return null;
+    if (Object.hasOwn(map, channelId) && map[channelId].trim()) {
+      return map[channelId].trim();
+    }
+    if (groupOpenId && Object.hasOwn(map, groupOpenId) && map[groupOpenId].trim()) {
+      return map[groupOpenId].trim();
+    }
+    return null;
+  }
+}

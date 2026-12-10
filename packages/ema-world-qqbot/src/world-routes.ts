@@ -1,0 +1,354 @@
+/**
+ * @penguinharness/ema-world-qqbot - Router Endpoints for QQBotWorld
+ */
+
+import {
+  MINIMAX_VALID_EMOTIONS,
+  type Disposable,
+  type EmaAttachment,
+  type EmaCtx,
+  type EmaTtsEmotion,
+  type SqliteWorldStore,
+  type StoredObserverFace,
+} from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { normalizeFaceSummary } from "./observer.js";
+import type { QQBotWorldConfig } from "./world-helpers.js";
+
+export interface QQBotRouteHost {
+  readonly config: QQBotWorldConfig;
+  readonly store: SqliteWorldStore;
+  readonly exposeRouterWebhook: boolean;
+  readonly now: () => number;
+  readonly isObserverWsConnected: () => boolean;
+  getStatus(): Record<string, unknown>;
+  getObserverStatus(): Record<string, unknown>;
+  verifyObserverToken(headers?: Headers, query?: URLSearchParams, rawBody?: string): boolean;
+  ingestObserverPush(body: unknown): StoredObserverFace[];
+  refreshObserverFacesFromWs(options?: { groupId?: string; count?: number }): Promise<number>;
+  replyToChannel(
+    channelId: string,
+    content: string,
+    options?: {
+      attachment?: EmaAttachment | null;
+      voiceText?: string;
+      voiceEmotion?: EmaTtsEmotion;
+      proactive?: boolean;
+      replyToMsgId?: string;
+    },
+  ): Promise<Record<string, unknown>>;
+  recallMessage(channelId: string, messageId: string): Promise<void>;
+  probeConnection(
+    override?: Partial<QQBotWorldConfig>,
+  ): Promise<{ ok: boolean; gatewayUrl?: string; error?: string }>;
+  reconfigureAndWait(
+    next: Partial<QQBotWorldConfig>,
+    timeoutMs?: number,
+  ): Promise<{ ok: boolean; ready: boolean; error?: string }>;
+  handleWebhookRequest(headers: Headers | undefined, rawBody: string | Uint8Array): Promise<Response>;
+}
+
+function jsonError(status: number, body: Record<string, unknown>): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+export function registerQQBotWorldRoutes(ctx: EmaCtx, host: QQBotRouteHost): Disposable[] {
+  const handles: Disposable[] = [];
+
+  handles.push(
+    ctx.router.serve(
+      "/world/qqbot",
+      () => host.getStatus(),
+      "Official QQ Bot world overview and status",
+    ),
+  );
+  handles.push(
+    ctx.router.serve(
+      "/world/qqbot/status",
+      () => host.getStatus(),
+      "Official QQ Bot connection & configuration status",
+    ),
+  );
+  handles.push(
+    ctx.router.serve(
+      "/world/qqbot/channels",
+      () => {
+        const now = host.now();
+        const channels = host.store.listChannels().map((ch) => {
+          const win = host.store.getActiveReplyWindow(ch.channelId, now);
+          return {
+            ...ch,
+            passiveReplyActive: Boolean(win),
+            passiveReplyExpiresAt: win?.expiresAt ?? null,
+          };
+        });
+        return { world: "qqbot", channels };
+      },
+      "List persisted QQ Bot C2C and Group channels",
+    ),
+  );
+  handles.push(
+    ctx.router.serve(
+      "/world/qqbot/channels/:channelId/items",
+      (routeCtx) => {
+        const channelId = decodeURIComponent(routeCtx.params.channelId || "");
+        const limit = Number(routeCtx.query.get("limit") || 30);
+        const items = host.store.readRecent(channelId, Number.isFinite(limit) ? limit : 30);
+        return { world: "qqbot", channelId, items };
+      },
+      "Read recent messages for a QQ Bot channel",
+    ),
+  );
+  handles.push(
+    ctx.router.serve(
+      "/world/qqbot/actions/message.post",
+      async (routeCtx) => {
+        if (routeCtx.method !== "POST") {
+          return jsonError(405, { error: "Method not allowed" });
+        }
+        const body = (routeCtx.body || {}) as {
+          channelId?: string;
+          message?: string;
+          content?: string;
+          attachment?: EmaAttachment;
+          voiceText?: string;
+          voiceEmotion?: string;
+          emotion?: string;
+          replyToMsgId?: string;
+          proactive?: boolean;
+        };
+        const channelId = String(body.channelId || "").trim();
+        const text = String(body.message ?? body.content ?? "").trim();
+        const voiceText = typeof body.voiceText === "string" ? body.voiceText.trim() : "";
+        const rawEmotion =
+          typeof body.voiceEmotion === "string"
+            ? body.voiceEmotion.trim()
+            : typeof body.emotion === "string"
+              ? body.emotion.trim()
+              : "";
+        if (!channelId || (!text && !body.attachment && !voiceText)) {
+          return jsonError(400, {
+            error: "channelId and message (or attachment / voiceText) are required.",
+          });
+        }
+        if (voiceText && body.attachment) {
+          return jsonError(400, {
+            error: "Cannot pass both voiceText and attachment in the same message.post call.",
+          });
+        }
+        if (body.attachment !== undefined) {
+          const validKinds = new Set(["image", "audio", "video", "file", "sticker"]);
+          if (
+            !body.attachment ||
+            typeof body.attachment !== "object" ||
+            Array.isArray(body.attachment) ||
+            !validKinds.has(body.attachment.kind)
+          ) {
+            return jsonError(400, {
+              error:
+                "attachment must be an object with kind in image | audio | video | file | sticker.",
+            });
+          }
+        }
+        let voiceEmotion: EmaTtsEmotion | undefined;
+        if (rawEmotion) {
+          if (!MINIMAX_VALID_EMOTIONS.has(rawEmotion as EmaTtsEmotion)) {
+            return jsonError(400, {
+              error: `Invalid voiceEmotion '${rawEmotion}'. Expected one of: auto, happy, calm, sad, surprised, angry.`,
+            });
+          }
+          voiceEmotion = rawEmotion as EmaTtsEmotion;
+        }
+        const result = await host.replyToChannel(channelId, text, {
+          attachment: body.attachment,
+          voiceText: voiceText || undefined,
+          voiceEmotion,
+          replyToMsgId:
+            typeof body.replyToMsgId === "string" ? body.replyToMsgId.trim() || undefined : undefined,
+          proactive: body.proactive === true,
+        });
+        return { ok: true, channelId, ...result };
+      },
+      "Send a text, media (image/audio/video/file), or TTS SILK voice message via official QQ Bot API",
+    ),
+  );
+  handles.push(
+    ctx.router.serve(
+      "/world/qqbot/actions/message.recall",
+      async (routeCtx) => {
+        if (routeCtx.method !== "POST") {
+          return jsonError(405, { error: "Method not allowed" });
+        }
+        if (
+          routeCtx.body !== undefined &&
+          (typeof routeCtx.body !== "object" ||
+            routeCtx.body === null ||
+            Array.isArray(routeCtx.body))
+        ) {
+          return jsonError(400, { error: "JSON object body required." });
+        }
+        const body = (routeCtx.body || {}) as {
+          channelId?: unknown;
+          messageId?: unknown;
+        };
+        if (typeof body.channelId !== "string" || typeof body.messageId !== "string") {
+          return jsonError(400, { error: "channelId and messageId must be non-empty strings." });
+        }
+        const channelId = body.channelId.trim();
+        const messageId = body.messageId.trim();
+        if (!channelId || !messageId) {
+          return jsonError(400, { error: "channelId and messageId are required." });
+        }
+        await host.recallMessage(channelId, messageId);
+        return { ok: true, channelId, messageId, recalled: true };
+      },
+      "Recall a previously sent C2C or Group QQ Bot message",
+    ),
+  );
+  handles.push(
+    ctx.router.serve(
+      "/world/qqbot/actions/probe",
+      async (routeCtx) => {
+        if (routeCtx.method !== "POST") {
+          return jsonError(405, { error: "Method not allowed" });
+        }
+        const body = (routeCtx.body || {}) as Partial<QQBotWorldConfig>;
+        return await host.probeConnection(body);
+      },
+      "Live-verify QQ Bot OAuth2 token exchange and official /gateway reachability",
+    ),
+  );
+  handles.push(
+    ctx.router.serve(
+      "/world/qqbot/actions/reconfigure",
+      async (routeCtx) => {
+        if (routeCtx.method !== "POST") {
+          return jsonError(405, { error: "Method not allowed" });
+        }
+        const body = (routeCtx.body || {}) as Partial<QQBotWorldConfig> & {
+          waitReadyMs?: number;
+        };
+        const waitReadyMs =
+          typeof body.waitReadyMs === "number" && body.waitReadyMs >= 0
+            ? Math.min(body.waitReadyMs, 15_000)
+            : 6_000;
+        const result = await host.reconfigureAndWait(body, waitReadyMs);
+        return {
+          ok: result.ok,
+          error: result.error,
+          status: host.getStatus(),
+        };
+      },
+      "Hot-reconfigure QQ Bot credentials/transport and wait briefly for WebSocket READY",
+    ),
+  );
+  if (host.config.transport === "webhook" && host.exposeRouterWebhook) {
+    handles.push(
+      ctx.router.serve(
+        "/world/qqbot/webhook",
+        async (routeCtx) => {
+          if (routeCtx.method !== "POST") {
+            return jsonError(405, { error: "Method not allowed" });
+          }
+          if (!routeCtx.rawBodyBytes) {
+            return jsonError(500, { error: "Router adapter did not supply raw request body bytes." });
+          }
+          return await host.handleWebhookRequest(routeCtx.headers, routeCtx.rawBodyBytes);
+        },
+        "Official QQ Bot HTTPS Webhook endpoint (Ed25519 verified)",
+      ),
+    );
+  }
+  handles.push(
+    ctx.router.serve(
+      "/world/qqbot/observer/push",
+      async (routeCtx) => {
+        if (routeCtx.method !== "POST") {
+          return jsonError(405, { error: "Method not allowed" });
+        }
+        if (!host.verifyObserverToken(routeCtx.headers, routeCtx.query, routeCtx.rawBody)) {
+          return jsonError(401, { error: "Unauthorized observer push token" });
+        }
+        const faces = host.ingestObserverPush(routeCtx.body);
+        return {
+          ok: true,
+          accepted: faces.length,
+          faces,
+          observer: host.getObserverStatus(),
+        };
+      },
+      "Push-only SnowLuma / OneBot 11 observer event intake for QQ marketface enrichment",
+    ),
+  );
+  handles.push(
+    ctx.router.serve(
+      "/world/qqbot/observer/faces",
+      async (routeCtx) => {
+        const afterMessageId =
+          routeCtx.query.get("afterMessageId")?.trim() ||
+          routeCtx.query.get("after_message_id")?.trim() ||
+          undefined;
+        const afterTsRaw =
+          routeCtx.query.get("afterTimestamp") || routeCtx.query.get("after_timestamp");
+        const afterTimestamp =
+          afterTsRaw && Number.isFinite(Number(afterTsRaw)) ? Number(afterTsRaw) : undefined;
+        const channelId =
+          routeCtx.query.get("channel")?.trim() ||
+          routeCtx.query.get("channelId")?.trim() ||
+          undefined;
+        const groupId =
+          routeCtx.query.get("groupId")?.trim() ||
+          routeCtx.query.get("group_id")?.trim() ||
+          undefined;
+        const summaryRaw = routeCtx.query.get("summary")?.trim();
+        const summary = summaryRaw ? normalizeFaceSummary(summaryRaw) : undefined;
+        const limitRaw = Number(routeCtx.query.get("limit") || 30);
+        const refresh =
+          routeCtx.query.get("refresh") === "1" || routeCtx.query.get("refresh") === "true";
+
+        if (refresh && host.isObserverWsConnected()) {
+          await host.refreshObserverFacesFromWs({ groupId }).catch(() => {});
+        }
+
+        let result = host.store.queryObserverFacesAfter({
+          afterMessageId,
+          afterTimestamp,
+          channelId,
+          summary,
+          limit: Number.isFinite(limitRaw) ? limitRaw : 30,
+        });
+        if (afterMessageId && !result.foundAnchor) {
+          return jsonError(404, {
+            error: `Message ID '${afterMessageId}' not found in qqbot world store.`,
+            afterMessageId,
+            observer: host.getObserverStatus(),
+          });
+        }
+        if (!refresh && result.faces.length === 0 && host.isObserverWsConnected()) {
+          const added = await host.refreshObserverFacesFromWs({ groupId }).catch(() => 0);
+          if (added > 0) {
+            result = host.store.queryObserverFacesAfter({
+              afterMessageId,
+              afterTimestamp,
+              channelId,
+              summary,
+              limit: Number.isFinite(limitRaw) ? limitRaw : 30,
+            });
+          }
+        }
+        return {
+          world: "qqbot",
+          anchorMessageId: result.anchorMessageId ?? null,
+          anchorTimestamp: result.anchorTimestamp,
+          faces: result.faces,
+          observer: host.getObserverStatus(),
+        };
+      },
+      "Query pushed/WS-fetched QQ marketface/sticker events after a given message ID or timestamp",
+    ),
+  );
+
+  return handles;
+}
