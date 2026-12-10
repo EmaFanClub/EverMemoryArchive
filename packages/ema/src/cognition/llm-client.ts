@@ -104,11 +104,17 @@ export class PenguinServerLLMClient {
     method: string,
     apiPath: string,
     body?: unknown,
+    signal?: AbortSignal,
+    timeoutMs = 30_000,
   ): Promise<T> {
+    const reqSignal = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+      : AbortSignal.timeout(timeoutMs);
     const res = await fetch(`${this.baseUrl}${apiPath}`, {
       method,
       headers: this.headers(body !== undefined ? { "content-type": "application/json" } : {}),
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      signal: reqSignal,
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
@@ -631,7 +637,8 @@ export class PenguinServerLLMClient {
     const res = await this.streamSessionTurn(sessionId, prompt, {
       ...options,
       patchBeforeStream: Object.keys(patchBody).length > 0 ? patchBody : undefined,
-      swallowPatchError: true,
+      // Security-critical approvalMode downgrades must fail closed rather than silently keeping allow-all.
+      swallowPatchError: !("approvalMode" in patchBody),
       startedAt,
       deleteAfter: false,
       requireRunningOrOutputBeforeIdle: true,
@@ -673,12 +680,15 @@ export class PenguinServerLLMClient {
     let responseTokens = 0;
     let totalTokens = 0;
 
+    let iterator: AsyncGenerator<{ id?: string; event?: string; data: string }> | null = null;
+    let completedIdle = false;
     try {
       if (options.patchBeforeStream && Object.keys(options.patchBeforeStream).length > 0) {
         const patchPromise = this.requestJson(
           "PATCH",
           `/api/sessions/${encodeURIComponent(sessionId)}`,
           options.patchBeforeStream,
+          abortController.signal,
         );
         if (options.swallowPatchError) {
           await patchPromise.catch(() => {});
@@ -698,7 +708,7 @@ export class PenguinServerLLMClient {
         throw new Error(`Failed to open SSE stream for ${sessionId}: HTTP ${sseRes.status}`);
       }
 
-      const iterator = parseSseStream(sseRes.body, abortController.signal);
+      iterator = parseSseStream(sseRes.body, abortController.signal);
       for (;;) {
         const { done, value } = await iterator.next();
         if (done || !value) throw new Error("SSE stream closed before ready");
@@ -723,6 +733,7 @@ export class PenguinServerLLMClient {
         "POST",
         `/api/sessions/${encodeURIComponent(sessionId)}/tasks`,
         { input: taskInput },
+        abortController.signal,
       );
 
       let sawRunningAfterSubmit = false;
@@ -742,6 +753,7 @@ export class PenguinServerLLMClient {
                 texts.length > 0 ||
                 toolCallsCount > 0)
             ) {
+              completedIdle = true;
               break;
             }
           }
@@ -871,9 +883,18 @@ export class PenguinServerLLMClient {
           }
         }
       }
+      if (!completedIdle) {
+        if (abortController.signal.aborted) {
+          throw new Error(`SSE stream timed out after ${timeoutMs}ms for session ${sessionId}`);
+        }
+        throw new Error(`SSE stream closed prematurely before task completed for session ${sessionId}`);
+      }
     } finally {
       clearTimeout(timer);
       abortController.abort();
+      if (iterator) {
+        await iterator.return(undefined).catch(() => {});
+      }
       if (options.deleteAfter) {
         const deleted = await this.deleteSession(sessionId);
         if (!deleted) {

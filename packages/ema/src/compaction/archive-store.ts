@@ -36,33 +36,64 @@ function openColdArchiveDb(archiveDbPath: string): DatabaseSync {
     fs.mkdirSync(path.dirname(archiveDbPath), { recursive: true });
   }
   const db = new DatabaseSync(archiveDbPath);
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA synchronous = NORMAL;
+  try {
+    db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
+      PRAGMA busy_timeout = 5000;
 
-    CREATE TABLE IF NOT EXISTS cold_archive_scenes (
-      archive_id TEXT PRIMARY KEY,
-      scene_id TEXT NOT NULL UNIQUE,
-      title TEXT NOT NULL,
-      setting TEXT NOT NULL,
-      archived_at TEXT NOT NULL,
-      items_json TEXT NOT NULL
-    );
+      CREATE TABLE IF NOT EXISTS cold_archive_scenes (
+        archive_id TEXT PRIMARY KEY,
+        scene_id TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL,
+        setting TEXT NOT NULL,
+        archived_at TEXT NOT NULL,
+        items_json TEXT NOT NULL
+      );
 
-    CREATE TABLE IF NOT EXISTS cold_archive_items (
-      turn_id TEXT PRIMARY KEY,
-      scene_id TEXT NOT NULL,
-      turn_index_in_scene INTEGER NOT NULL,
-      input_text TEXT NOT NULL,
-      committed_os TEXT NOT NULL,
-      action_text TEXT NOT NULL,
-      archived_at TEXT NOT NULL
-    );
+      CREATE TABLE IF NOT EXISTS cold_archive_items (
+        turn_id TEXT PRIMARY KEY,
+        scene_id TEXT NOT NULL,
+        turn_index_in_scene INTEGER NOT NULL,
+        input_text TEXT NOT NULL,
+        committed_os TEXT NOT NULL,
+        action_text TEXT NOT NULL,
+        archived_at TEXT NOT NULL
+      );
 
-    CREATE INDEX IF NOT EXISTS idx_cold_archive_items_scene_id
-      ON cold_archive_items(scene_id, turn_index_in_scene);
-  `);
+      CREATE INDEX IF NOT EXISTS idx_cold_archive_items_scene_id
+        ON cold_archive_items(scene_id, turn_index_in_scene);
+    `);
+  } catch (err) {
+    try {
+      db.close();
+    } catch {}
+    throw err;
+  }
   return db;
+}
+
+/**
+ * Lightweight read-only count of archived scenes without deserializing `items_json` or creating a DB file.
+ */
+export function countColdArchiveScenes(archiveDbPath: string): number {
+  if (archiveDbPath === ":memory:" || !fs.existsSync(archiveDbPath)) {
+    return 0;
+  }
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(archiveDbPath, { readOnly: true });
+    const row = db.prepare(`SELECT COUNT(*) AS cnt FROM cold_archive_scenes`).get() as
+      | { cnt?: number }
+      | undefined;
+    return Number(row?.cnt ?? 0);
+  } catch {
+    return 0;
+  } finally {
+    try {
+      db?.close();
+    } catch {}
+  }
 }
 
 /**
@@ -470,16 +501,23 @@ function writeCognitiveStateUnlocked(statePath: string, state: CompanionCognitiv
     0o600,
   );
   try {
-    fs.writeFileSync(fd, JSON.stringify(state, null, 2), "utf8");
     try {
-      fs.fsyncSync(fd);
-    } catch {
-      // Ignore fsync failure on virtual FS
+      fs.writeFileSync(fd, JSON.stringify(state, null, 2), "utf8");
+      try {
+        fs.fsyncSync(fd);
+      } catch {
+        // Ignore fsync failure on virtual FS
+      }
+    } finally {
+      fs.closeSync(fd);
     }
-  } finally {
-    fs.closeSync(fd);
+    fs.renameSync(tmpPath, resolved);
+  } catch (err) {
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch {}
+    throw err;
   }
-  fs.renameSync(tmpPath, resolved);
 }
 
 function generateNextRevisionTimestamp(prevUpdatedAt?: string): string {

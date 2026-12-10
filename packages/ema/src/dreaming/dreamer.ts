@@ -564,7 +564,6 @@ export function startParallelRouteSessionConsolidator(
 
   let disposed = false;
   let pendingScenesSinceLastDream = 0;
-  let runningChain: Promise<DreamCycleResult | null> = Promise.resolve(null);
 
   const estimateCurrentContextBudget = async (): Promise<{
     prefixTokens: number;
@@ -667,24 +666,45 @@ export function startParallelRouteSessionConsolidator(
     return dreamRes;
   };
 
+  let inFlight: Promise<DreamCycleResult | null> | null = null;
+  let pendingTick = false;
+
   const tickNow = (): Promise<DreamCycleResult | null> => {
-    runningChain = runningChain
-      .then(() => executeTick())
-      .catch((err) => {
-        console.error(`[EMA Parallel Consolidator] Background tick error:`, err);
-        return null;
-      });
-    return runningChain;
+    if (disposed) return Promise.resolve(null);
+    if (inFlight) {
+      pendingTick = true;
+      return inFlight;
+    }
+    const run = (async (): Promise<DreamCycleResult | null> => {
+      let last: DreamCycleResult | null = null;
+      do {
+        pendingTick = false;
+        if (disposed) break;
+        try {
+          last = await executeTick();
+        } catch (err) {
+          console.error(`[EMA Parallel Consolidator] Background tick error:`, err);
+          last = null;
+        }
+      } while (pendingTick && !disposed);
+      return last;
+    })();
+    inFlight = run.finally(() => {
+      inFlight = null;
+    });
+    return inFlight;
   };
 
   const timer = setInterval(() => {
     void tickNow();
   }, pollIntervalMs);
+  timer.unref?.();
 
   return {
     tickNow,
     dispose: () => {
       disposed = true;
+      pendingTick = false;
       clearInterval(timer);
     },
   };

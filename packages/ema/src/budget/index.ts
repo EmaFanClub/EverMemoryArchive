@@ -83,7 +83,8 @@ function openBudgetDb(dbPath: string): DatabaseSync {
     fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
   }
   const db = new DatabaseSync(dbPath);
-  db.exec(`
+  try {
+    db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
 
@@ -140,6 +141,12 @@ function openBudgetDb(dbPath: string): DatabaseSync {
       PRIMARY KEY (world, item_id, modality)
     );
   `);
+  } catch (err) {
+    try {
+      db.close();
+    } catch {}
+    throw err;
+  }
   return db;
 }
 
@@ -372,21 +379,26 @@ export class EmaBudgetLedger {
     note?: string,
   ): BudgetApprovalRequest | null {
     this.assertOpen();
-    const row = this.db
-      .prepare(`SELECT * FROM budget_approvals WHERE id = ?`)
-      .get(id) as Record<string, any> | undefined;
-    if (!row) return null;
-    const expiresAtMs = decision === "approved" ? Math.max(Number(row.expires_at_ms), nowMs + 2 * 3600_000) : Number(row.expires_at_ms);
-    this.db
+    const minApprovedExpiry = nowMs + 2 * 3600_000;
+    const updated = this.db
       .prepare(
         `UPDATE budget_approvals
-         SET status = ?, updated_at_ms = ?, expires_at_ms = ?, note = COALESCE(?, note)
-         WHERE id = ?`,
+         SET status = ?,
+             updated_at_ms = ?,
+             expires_at_ms = CASE WHEN ? = 'approved' THEN MAX(expires_at_ms, ?) ELSE expires_at_ms END,
+             note = COALESCE(?, note)
+         WHERE id = ? AND status = 'pending'
+         RETURNING *`,
       )
-      .run(decision, nowMs, expiresAtMs, note !== undefined ? note.slice(0, 240) : null, id);
-    const updated = this.db
-      .prepare(`SELECT * FROM budget_approvals WHERE id = ?`)
-      .get(id) as Record<string, any>;
+      .get(
+        decision,
+        nowMs,
+        decision,
+        minApprovedExpiry,
+        note !== undefined ? note.slice(0, 240) : null,
+        id,
+      ) as Record<string, any> | undefined;
+    if (!updated) return null;
     return mapApprovalRow(updated);
   }
 
@@ -397,18 +409,20 @@ export class EmaBudgetLedger {
     nowMs = this.clockNow(),
   ): BudgetApprovalRequest | null {
     this.assertOpen();
-    const row = this.db
+    const consumed = this.db
       .prepare(
-        `SELECT * FROM budget_approvals
-         WHERE world = ? AND item_id = ? AND modality = ? AND status = 'approved' AND expires_at_ms > ?
-         ORDER BY updated_at_ms DESC LIMIT 1`,
+        `UPDATE budget_approvals
+         SET status = 'consumed', updated_at_ms = ?
+         WHERE id = (
+           SELECT id FROM budget_approvals
+           WHERE world = ? AND item_id = ? AND modality = ? AND status = 'approved' AND expires_at_ms > ?
+           ORDER BY updated_at_ms DESC LIMIT 1
+         ) AND status = 'approved'
+         RETURNING *`,
       )
-      .get(world, itemId, modality, nowMs) as Record<string, any> | undefined;
-    if (!row) return null;
-    this.db
-      .prepare(`UPDATE budget_approvals SET status = 'consumed', updated_at_ms = ? WHERE id = ?`)
-      .run(nowMs, String(row.id));
-    return mapApprovalRow({ ...row, status: "consumed", updated_at_ms: nowMs });
+      .get(nowMs, world, itemId, modality, nowMs) as Record<string, any> | undefined;
+    if (!consumed) return null;
+    return mapApprovalRow(consumed);
   }
 
   findActiveApproval(

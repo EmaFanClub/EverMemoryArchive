@@ -212,17 +212,28 @@ function ensurePrivateSqlitePath(dbPath: string): void {
       fs.chmodSync(resolved, 0o600);
     }
   } else {
-    const fd = fs.openSync(
-      resolved,
-      fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_RDWR,
-      0o600,
-    );
     try {
-      if (process.platform !== "win32") {
-        fs.fchmodSync(fd, 0o600);
+      const fd = fs.openSync(
+        resolved,
+        fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_RDWR,
+        0o600,
+      );
+      try {
+        if (process.platform !== "win32") {
+          fs.fchmodSync(fd, 0o600);
+        }
+      } finally {
+        fs.closeSync(fd);
       }
-    } finally {
-      fs.closeSync(fd);
+    } catch (err: any) {
+      if (err?.code !== "EEXIST") throw err;
+      const st = fs.lstatSync(resolved);
+      if (st.isSymbolicLink() || !st.isFile()) {
+        throw new Error("[EMA Personal Memo] Refusing symlink or non-regular file for private DB.");
+      }
+      if (process.platform !== "win32") {
+        fs.chmodSync(resolved, 0o600);
+      }
     }
   }
 }
@@ -378,12 +389,19 @@ export class EmaPersonalMemoStore {
     this.now = options?.now ?? (() => Date.now());
     ensurePrivateSqlitePath(dbPath);
     this.db = new DatabaseSync(dbPath);
-    if (dbPath !== ":memory:") {
-      this.db.exec("PRAGMA journal_mode = WAL;");
+    try {
+      if (dbPath !== ":memory:") {
+        this.db.exec("PRAGMA journal_mode = WAL;");
+      }
+      this.db.exec("PRAGMA busy_timeout = 5000;");
+      this.initSchema();
+      tightenSqliteSidecarPermissions(dbPath);
+    } catch (err) {
+      try {
+        this.db.close();
+      } catch {}
+      throw err;
     }
-    this.db.exec("PRAGMA busy_timeout = 5000;");
-    this.initSchema();
-    tightenSqliteSidecarPermissions(dbPath);
   }
 
   private initSchema(): void {

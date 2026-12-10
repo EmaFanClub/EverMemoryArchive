@@ -20,6 +20,7 @@ import {
   dispatchWorldInputToAgentSession,
   listPersonas,
 } from "../module.js";
+import { enqueueCompanionTurn } from "./chat-session.js";
 import type {
   EmaWorldCompanionDispatchRequest,
   EmaWorldCompanionDispatchResult,
@@ -87,7 +88,6 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     deferredAck: true,
   });
 
-  const companionChains = new Map<string, Promise<unknown>>();
   const microDreamCoordinators = new Map<string, EmaMicroDreamCoordinator>();
   const activitySchedulers = new Map<string, EmaActivityScheduler>();
   const personalMemoStores = new Map<string, { dbPath: string; store: EmaPersonalMemoStore }>();
@@ -250,37 +250,32 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
       const resolved = resolveTargetPersona(entry.world, preferred);
       if (!resolved) return;
       const { personaId, latestCfg } = resolved;
-      const prev = companionChains.get(personaId) ?? Promise.resolve();
-      const task = prev
-        .catch(() => {})
-        .then(async () => {
-          // Re-check inside serialized chain: skip wakeup if real inbound arrived on this exact (world, channel).
-          if (
-            inputBatcher.peekPending({ world: entry.world, partId: entry.channelId }).length > 0
-          ) {
-            return;
-          }
-          const res = await dispatchWorldDeferElapsedToAgentSession(
-            personaId,
-            {
-              world: entry.world,
-              channelId: entry.channelId,
-              waitedSeconds: entry.seconds,
-              reason: entry.reason,
-            },
-            latestCfg.personasDir,
-            {
-              runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: getWorldHub() },
-              globalCfg: latestCfg,
-            },
-          );
-          if (res.sessionId) {
-            scheduleMicroDreamAfterBatch(personaId, res.sessionId, latestCfg);
-          }
-          return res;
-        });
-      companionChains.set(personaId, task);
-      await task;
+      await enqueueCompanionTurn(personaId, async () => {
+        // Re-check inside serialized chain: skip wakeup if real inbound arrived on this exact (world, channel).
+        if (
+          inputBatcher.peekPending({ world: entry.world, partId: entry.channelId }).length > 0
+        ) {
+          return;
+        }
+        const res = await dispatchWorldDeferElapsedToAgentSession(
+          personaId,
+          {
+            world: entry.world,
+            channelId: entry.channelId,
+            waitedSeconds: entry.seconds,
+            reason: entry.reason,
+          },
+          latestCfg.personasDir,
+          {
+            runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: getWorldHub() },
+            globalCfg: latestCfg,
+          },
+        );
+        if (res.sessionId) {
+          scheduleMicroDreamAfterBatch(personaId, res.sessionId, latestCfg);
+        }
+        return res;
+      });
     },
   });
 
@@ -295,10 +290,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     const { personaId, latestCfg } = resolved;
     channelLastPersona.set(routeTupleKey(first.world, first.partId), personaId);
     deferManager.cancel(first.partId, first.world);
-    const prev = companionChains.get(personaId) ?? Promise.resolve();
-    const task = prev
-      .catch(() => {})
-      .then(async () => {
+    await enqueueCompanionTurn(personaId, async () => {
         let enrichedBatch: ReadonlyArray<EmaInput> = batch;
         const worldInst = mountedWorlds.get(first.world) as
           | (EmaWorld & {
@@ -361,8 +353,6 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
         }
         return res;
       });
-    companionChains.set(personaId, task);
-    await task;
   });
 
   // Replay any pending/crashed items left in input-batcher.sqlite from a previous run.

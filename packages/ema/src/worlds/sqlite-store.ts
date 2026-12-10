@@ -136,15 +136,6 @@ export class SqliteWorldStore {
 
       CREATE INDEX IF NOT EXISTS idx_observer_faces_summary_time
         ON observer_faces(summary, event_time DESC);
-    `);
-
-    const obsCols = this.db.prepare("PRAGMA table_info(observer_faces)").all() as Array<{
-      name?: string;
-    }>;
-    if (!obsCols.some((c) => c.name === "matched_msg_id")) {
-      this.db.exec("ALTER TABLE observer_faces ADD COLUMN matched_msg_id TEXT");
-    }
-    this.db.exec(`
 
       CREATE INDEX IF NOT EXISTS idx_reply_windows_channel_created
         ON reply_windows(channel_id, created_at DESC);
@@ -161,6 +152,12 @@ export class SqliteWorldStore {
     // startups against a pre-upgrade DB cannot race on table migration.
     this.db.exec("BEGIN IMMEDIATE");
     try {
+      const obsCols = this.db.prepare("PRAGMA table_info(observer_faces)").all() as Array<{
+        name?: string;
+      }>;
+      if (!obsCols.some((c) => c.name === "matched_msg_id")) {
+        this.db.exec("ALTER TABLE observer_faces ADD COLUMN matched_msg_id TEXT");
+      }
       const cols = this.db.prepare(`PRAGMA table_info(reply_windows)`).all() as Array<{
         name?: string;
         pk?: number;
@@ -329,19 +326,31 @@ export class SqliteWorldStore {
   }
 
   markMessageRecalled(partId: string, itemId: string, recalledAt = Date.now()): boolean {
-    const existing = this.getChannelMessageById(partId, itemId);
-    if (!existing) return false;
-    const nextMeta = {
-      ...(existing.metadata ?? {}),
-      recalled: true,
-      recalledAt,
-    };
-    const info = this.db
-      .prepare(
-        `UPDATE messages SET raw_meta_json = ? WHERE channel_id = ? AND item_id = ?`,
-      )
-      .run(JSON.stringify(nextMeta), partId, itemId);
-    return Number(info.changes) > 0;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const existing = this.getChannelMessageById(partId, itemId);
+      if (!existing) {
+        this.db.exec("COMMIT");
+        return false;
+      }
+      const nextMeta = {
+        ...(existing.metadata ?? {}),
+        recalled: true,
+        recalledAt,
+      };
+      const info = this.db
+        .prepare(
+          `UPDATE messages SET raw_meta_json = ? WHERE channel_id = ? AND item_id = ?`,
+        )
+        .run(JSON.stringify(nextMeta), partId, itemId);
+      this.db.exec("COMMIT");
+      return Number(info.changes) > 0;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {}
+      throw err;
+    }
   }
 
   getCursor(partId: string): string | null {
@@ -726,30 +735,42 @@ export class SqliteWorldStore {
    */
   appendMessageAttachments(itemId: string, newAttachments: ReadonlyArray<EmaAttachment>): boolean {
     if (!itemId || newAttachments.length === 0) return false;
-    const row = this.db
-      .prepare(`SELECT attachments_json FROM messages WHERE item_id = ? LIMIT 1`)
-      .get(itemId) as { attachments_json?: string | null } | undefined;
-    if (!row) return false;
-    let existing: EmaAttachment[] = [];
-    if (typeof row.attachments_json === "string") {
-      try {
-        const parsed = JSON.parse(row.attachments_json);
-        if (Array.isArray(parsed)) existing = parsed as EmaAttachment[];
-      } catch {
-        existing = [];
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = this.db
+        .prepare(`SELECT attachments_json FROM messages WHERE item_id = ? LIMIT 1`)
+        .get(itemId) as { attachments_json?: string | null } | undefined;
+      if (!row) {
+        this.db.exec("COMMIT");
+        return false;
       }
+      let existing: EmaAttachment[] = [];
+      if (typeof row.attachments_json === "string") {
+        try {
+          const parsed = JSON.parse(row.attachments_json);
+          if (Array.isArray(parsed)) existing = parsed as EmaAttachment[];
+        } catch {
+          existing = [];
+        }
+      }
+      const seen = new Set(existing.map((a) => a.url).filter((u): u is string => Boolean(u)));
+      const merged = [...existing];
+      for (const att of newAttachments) {
+        if (att.url && seen.has(att.url)) continue;
+        if (att.url) seen.add(att.url);
+        merged.push(att);
+      }
+      const info = this.db
+        .prepare(`UPDATE messages SET attachments_json = ? WHERE item_id = ?`)
+        .run(JSON.stringify(merged), itemId);
+      this.db.exec("COMMIT");
+      return Number(info.changes) > 0;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {}
+      throw err;
     }
-    const seen = new Set(existing.map((a) => a.url).filter((u): u is string => Boolean(u)));
-    const merged = [...existing];
-    for (const att of newAttachments) {
-      if (att.url && seen.has(att.url)) continue;
-      if (att.url) seen.add(att.url);
-      merged.push(att);
-    }
-    const info = this.db
-      .prepare(`UPDATE messages SET attachments_json = ? WHERE item_id = ?`)
-      .run(JSON.stringify(merged), itemId);
-    return Number(info.changes) > 0;
   }
 
   /**

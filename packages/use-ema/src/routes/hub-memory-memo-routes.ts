@@ -90,9 +90,20 @@ export function registerHubMemoryAndMemoRoutes(
         return jsonRes({ error: "Persona not found." }, 404);
       }
       const statePath = path.join(latestCfg.personasDir, personaId, "cognitive-state.json");
-      const state = fs.existsSync(statePath)
-        ? JSON.parse(fs.readFileSync(statePath, "utf8"))
-        : { memoryIndex: [], l1MemoryIndex: [] };
+      let state: { memoryIndex?: any[]; l1MemoryIndex?: any[] } = {
+        memoryIndex: [],
+        l1MemoryIndex: [],
+      };
+      if (fs.existsSync(statePath)) {
+        try {
+          state = JSON.parse(fs.readFileSync(statePath, "utf8")) as {
+            memoryIndex?: any[];
+            l1MemoryIndex?: any[];
+          };
+        } catch {
+          return jsonRes({ error: "Corrupted cognitive-state.json." }, 500);
+        }
+      }
       return {
         ok: true,
         personaId,
@@ -168,7 +179,12 @@ export function registerHubMemoryAndMemoRoutes(
       if (!fs.existsSync(statePath)) {
         return jsonRes({ error: `Epoch "${epochId}" not found.` }, 404);
       }
-      const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
+      let state: any;
+      try {
+        state = JSON.parse(fs.readFileSync(statePath, "utf8"));
+      } catch {
+        return jsonRes({ error: "Corrupted cognitive-state.json." }, 500);
+      }
       const resolved = resolveEpochChildScenes(state, epochId);
       if (!resolved) {
         return jsonRes({ error: `Epoch "${epochId}" not found.` }, 404);
@@ -306,7 +322,12 @@ export function registerHubMemoryAndMemoRoutes(
       const resolved = resolveScopedMemoPersona(rawPid, "personaId", validIds);
       if (!resolved.ok) return resolved.response;
 
-      const memoId = decodeURIComponent(ctx.params.id || "").trim();
+      let memoId = "";
+      try {
+        memoId = decodeURIComponent(ctx.params.id || "").trim();
+      } catch {
+        return jsonRes({ error: "Malformed memo id encoding." }, 400, true);
+      }
       const action = typeof body.action === "string" ? body.action.trim() : "";
       if (!memoId || !action) {
         return jsonRes({ error: "memo id and action are required." }, 400, true);

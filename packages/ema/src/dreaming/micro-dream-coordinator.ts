@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import type { CompanionCognitiveState } from "../cognition/types.js";
 import { estimateActiveContextTokensFromTrace } from "../cognition/llm-client.js";
-import { readColdArchiveRecords } from "../compaction/archive-store.js";
+import { countColdArchiveScenes } from "../compaction/archive-store.js";
 import {
   measureMemoryIndexBytes,
   type CompressionDreamD1Result,
@@ -339,7 +339,7 @@ export class EmaMicroDreamCoordinator {
 
   getStatus(): MicroDreamCoordinatorStatus {
     const activeL0Count = this.state.memoryIndex.filter((m) => !m.rolledUpIntoEpochId).length;
-    const archiveSceneCount = readColdArchiveRecords(this.engine.config.archiveDbPath).length;
+    const archiveSceneCount = countColdArchiveScenes(this.engine.config.archiveDbPath);
     return {
       agentId: this.engine.config.companionAgentId,
       routeSessionId: this.routeSessionId,

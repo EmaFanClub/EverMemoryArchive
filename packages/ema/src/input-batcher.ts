@@ -233,6 +233,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   private maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
   private flushing = false;
   private pendingFlushAfterDrain = false;
+  private disposed = false;
 
   constructor(options: EmaBatcherOptions = {}) {
     this.debounceMs = options.debounceMs ?? 400;
@@ -256,7 +257,16 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
       this.ownsDb = true;
     }
 
-    this.initSchema();
+    try {
+      this.initSchema();
+    } catch (err) {
+      if (this.ownsDb) {
+        try {
+          this.db.close();
+        } catch {}
+      }
+      throw err;
+    }
   }
 
   private initSchema(): void {
@@ -394,14 +404,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
    * in instantaneous atomic drain transactions until the queue is fully drained.
    */
   async flush(): Promise<ReadonlyArray<EmaInput>> {
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
-    }
-    if (this.maxWaitTimer) {
-      clearTimeout(this.maxWaitTimer);
-      this.maxWaitTimer = null;
-    }
+    if (this.disposed) return [];
 
     // In deferredAck mode, never fire overlapping flushes while the consumer is still processing
     // the previous batch; keep newly pushed messages in SQLite so they coalesce into a SINGLE
@@ -411,10 +414,29 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
       return [];
     }
 
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+    if (this.maxWaitTimer) {
+      clearTimeout(this.maxWaitTimer);
+      this.maxWaitTimer = null;
+    }
+
+    const safeParseJson = <T>(raw: string | null): T | undefined => {
+      if (!raw) return undefined;
+      try {
+        return JSON.parse(raw) as T;
+      } catch {
+        return undefined;
+      }
+    };
+
     const allEmitted: EmaInput[] = [];
     this.flushing = true;
+    let shouldScheduleRetry = false;
     try {
-      while (true) {
+      while (!this.disposed) {
         this.pendingFlushAfterDrain = false;
         // Atomic drain: read pending rows and mark them batched (deferredAck) or completed
         let rows: Array<{
@@ -454,7 +476,9 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
           try {
             this.db.exec("ROLLBACK");
           } catch {}
-          console.error("[SimpleEmaInputBatcher] Failed to atomically drain batch in SQLite:", err);
+          if (!this.disposed) {
+            console.error("[SimpleEmaInputBatcher] Failed to atomically drain batch in SQLite:", err);
+          }
           break;
         }
 
@@ -484,10 +508,8 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
             content: r.content,
             timestamp: r.timestamp,
             replyTo: r.reply_to ?? undefined,
-            attachments: r.attachments
-              ? (JSON.parse(r.attachments) as EmaAttachment[])
-              : undefined,
-            metadata: r.metadata ? (JSON.parse(r.metadata) as Record<string, unknown>) : undefined,
+            attachments: safeParseJson<EmaAttachment[]>(r.attachments),
+            metadata: safeParseJson<Record<string, unknown>>(r.metadata),
           }));
 
           const ids = batch.map((b) => b.id);
@@ -526,7 +548,11 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
         }
 
         if (anyDeferredFailure) {
-          // Stop immediate spin-loop on transient failure; next push or retry flush will re-attempt.
+          // Stop immediate spin-loop on transient failure; re-arm timer if newer pushes arrived
+          // during this turn so they are never stranded in SQLite.
+          if (this.pendingFlushAfterDrain) {
+            shouldScheduleRetry = true;
+          }
           break;
         }
         if (rows.length < this.maxBatchSize && !this.pendingFlushAfterDrain) {
@@ -535,6 +561,15 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
       }
     } finally {
       this.flushing = false;
+      if (shouldScheduleRetry && !this.disposed && !this.debounceTimer) {
+        this.debounceTimer = setTimeout(() => {
+          this.debounceTimer = null;
+          this.flush().catch((err) => {
+            console.error("[SimpleEmaInputBatcher] Error in deferred retry flush:", err);
+          });
+        }, Math.max(this.debounceMs, 250));
+        this.debounceTimer.unref?.();
+      }
     }
 
     return allEmitted;
@@ -544,16 +579,24 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
    * Requeues failed batch IDs back to `'pending'` in SQLite so they are retried safely.
    */
   requeue(ids: string[]): void {
-    if (ids.length === 0) return;
-    this.db.exec("BEGIN IMMEDIATE");
+    if (this.disposed || ids.length === 0) return;
     try {
-      for (const id of ids) {
-        this.updatePendingStmt.run(id);
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        for (const id of ids) {
+          this.updatePendingStmt.run(id);
+        }
+        this.db.exec("COMMIT");
+      } catch (err) {
+        try {
+          this.db.exec("ROLLBACK");
+        } catch {}
+        throw err;
       }
-      this.db.exec("COMMIT");
     } catch (err) {
-      this.db.exec("ROLLBACK");
-      console.error("[SimpleEmaInputBatcher] Failed to requeue in SQLite:", err);
+      if (!this.disposed) {
+        console.error("[SimpleEmaInputBatcher] Failed to requeue in SQLite:", err);
+      }
     }
   }
 
@@ -561,17 +604,25 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
    * Marks processed batch IDs as completed in SQLite and prunes expired records.
    */
   markCompleted(ids: string[]): void {
-    if (ids.length === 0) return;
-    this.db.exec("BEGIN IMMEDIATE");
+    if (this.disposed || ids.length === 0) return;
     try {
-      for (const id of ids) {
-        this.updateCompletedStmt.run(id);
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        for (const id of ids) {
+          this.updateCompletedStmt.run(id);
+        }
+        this.pruneCompletedStmt.run(Date.now() - 3600000);
+        this.db.exec("COMMIT");
+      } catch (err) {
+        try {
+          this.db.exec("ROLLBACK");
+        } catch {}
+        throw err;
       }
-      this.pruneCompletedStmt.run(Date.now() - 3600000);
-      this.db.exec("COMMIT");
     } catch (err) {
-      this.db.exec("ROLLBACK");
-      console.error("[SimpleEmaInputBatcher] Failed to mark completed in SQLite:", err);
+      if (!this.disposed) {
+        console.error("[SimpleEmaInputBatcher] Failed to mark completed in SQLite:", err);
+      }
     }
   }
 
@@ -695,8 +746,15 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   }
 
   dispose(): void {
-    if (this.debounceTimer) clearTimeout(this.debounceTimer);
-    if (this.maxWaitTimer) clearTimeout(this.maxWaitTimer);
+    this.disposed = true;
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+    if (this.maxWaitTimer) {
+      clearTimeout(this.maxWaitTimer);
+      this.maxWaitTimer = null;
+    }
     this.listeners.clear();
     if (this.ownsDb) {
       try {

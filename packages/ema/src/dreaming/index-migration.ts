@@ -150,7 +150,7 @@ export function planIndexMigration(params: {
     }
     seenActiveSceneIds.add(sceneId);
 
-    // Code preserves immutable provenance fields (`sceneId`, `order`, `chapter`, `archiveRef`).
+    // Code preserves immutable provenance fields (`sceneId`, `order`, `chapter`, `archiveRef`, `scope`).
     candidateActiveL0.push({
       sceneId: orig.sceneId,
       order: orig.order,
@@ -168,6 +168,7 @@ export function planIndexMigration(params: {
         : orig.keyFacts,
       archiveRef: orig.archiveRef || `archive://L0/${orig.sceneId}`,
       reflectionScore: orig.reflectionScore,
+      ...(orig.scope ? { scope: orig.scope } : {}),
     });
   }
 

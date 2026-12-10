@@ -1,7 +1,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import {
+  syncCompanionAgentState,
+  type CompanionCognitiveState,
+  type EmaGlobalConfig,
+} from "@prism-shadow/EverMemoryArchive";
 import { EMA_WORLD_SKILL_NAME, getAgentStateDir } from "../shared.js";
 
 export interface CompilablePersonaDetails {
@@ -243,7 +247,33 @@ export function compileAndSyncPersonaDetails(
     const agentStateDir = getAgentStateDir(details.id, cfg);
     fs.mkdirSync(agentStateDir, { recursive: true });
     syncedAgentPath = path.join(agentStateDir, "AGENTS.md");
-    fs.writeFileSync(syncedAgentPath, compiledAgentsMd, "utf-8");
+
+    // Preserve trained/restored cognitive state memory index (L0/L1) in AGENTS.md if present.
+    const cogStatePath = path.join(details.path, "cognitive-state.json");
+    let syncedFromCognitive = false;
+    if (fs.existsSync(cogStatePath)) {
+      try {
+        const cog = JSON.parse(fs.readFileSync(cogStatePath, "utf8")) as CompanionCognitiveState;
+        if (cog && cog.personality && Array.isArray(cog.memoryIndex)) {
+          syncCompanionAgentState({
+            personality: cog.personality,
+            memoryIndex: cog.memoryIndex,
+            l1MemoryIndex: Array.isArray(cog.l1MemoryIndex) ? cog.l1MemoryIndex : [],
+            agentId: details.agentId,
+            protagonistName: profile.displayName || profile.name || cog.protagonistName,
+            appDataDir: cfg.appDataDir,
+            personaTomlPath: path.join(details.path, "persona.toml"),
+            preserveProtocolBlocks: true,
+          });
+          syncedFromCognitive = true;
+        }
+      } catch {
+        // Fall back to compiled starter template below if cognitive-state.json is unreadable
+      }
+    }
+    if (!syncedFromCognitive) {
+      fs.writeFileSync(syncedAgentPath, compiledAgentsMd, "utf-8");
+    }
     syncedSkillPath = syncCompanionWorldSkill(agentStateDir);
     const systemConfigPath = path.join(agentStateDir, "system_config.yaml");
     if (fs.existsSync(systemConfigPath)) {

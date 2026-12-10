@@ -61,10 +61,12 @@ import {
   updatePersonaProfile,
 } from "./services/persona-store.js";
 import {
+  enqueueCompanionTurn,
   ensureRegisteredPenguinAgent,
   getPersonaChatState,
   parseCompanionChatReply,
   resetPersonaChatState,
+  writeChatSessionAtomic,
   type PersonaChatMessage,
   type PersonaChatSession,
 } from "./services/chat-session.js";
@@ -253,11 +255,19 @@ export async function sendPersonaChatMessage(
   model?: { provider: string; modelId: string };
 }> {
   const safeId = assertSafeId(personaId, "persona id");
-  const persona = getPersona(safeId, personasDir, options?.globalCfg);
-  if (!persona) {
+  if (options?.projectId) {
+    assertSafeId(options.projectId, "projectId");
+  }
+  const personaCheck = getPersona(safeId, personasDir, options?.globalCfg);
+  if (!personaCheck) {
     throw new Error(`Persona '${safeId}' not found.`);
   }
-  const chat = getPersonaChatState(safeId, personasDir);
+  return enqueueCompanionTurn(safeId, async () => {
+    const persona = getPersona(safeId, personasDir, options?.globalCfg);
+    if (!persona) {
+      throw new Error(`Persona '${safeId}' not found.`);
+    }
+    const chat = getPersonaChatState(safeId, personasDir);
   const charName =
     persona?.parsed?.persona?.persona?.display_name ||
     persona?.parsed?.persona?.persona?.name ||
@@ -413,16 +423,17 @@ export async function sendPersonaChatMessage(
     at: new Date().toISOString(),
   };
 
-  chat.messages.push(replyMsg);
-  chat.updatedAt = replyMsg.at;
+  // Re-read latest chat-session.json before atomic save so concurrent metadata updates aren't clobbered.
+  const latestChat = getPersonaChatState(safeId, personasDir);
+  if (chat.hostSessionId) latestChat.hostSessionId = chat.hostSessionId;
+  if (chat.worldRouteSessionId) latestChat.worldRouteSessionId = chat.worldRouteSessionId;
+  if (chat.worldRouteStyleHash) latestChat.worldRouteStyleHash = chat.worldRouteStyleHash;
+  latestChat.messages.push(userMsg, replyMsg);
+  latestChat.updatedAt = replyMsg.at;
 
   const personaPath = path.join(personasDir, safeId);
   if (fs.existsSync(personaPath)) {
-    fs.writeFileSync(
-      path.join(personaPath, "chat-session.json"),
-      JSON.stringify(chat, null, 2),
-      "utf-8",
-    );
+    writeChatSessionAtomic(personaPath, latestChat);
   }
   try {
     const webWorld = options?.runtime?.worldHub?.webWorld as
@@ -449,9 +460,10 @@ export async function sendPersonaChatMessage(
 
   return {
     reply: replyMsg,
-    chat,
+    chat: latestChat,
     ...(usedModel ? { model: usedModel } : {}),
   };
+  });
 }
 
 /**
@@ -880,7 +892,9 @@ export async function handleWorkbenchRequest(
     }
     if (body.reset || body.action === "reset") {
       try {
-        const chat = resetPersonaChatState(safeId, personasDir);
+        const chat = await enqueueCompanionTurn(safeId, async () =>
+          resetPersonaChatState(safeId, personasDir),
+        );
         return { status: 200, body: { success: true, chat } };
       } catch (err: unknown) {
         return { status: 400, body: { error: toErrorMessage(err) } };

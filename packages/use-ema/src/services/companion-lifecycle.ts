@@ -33,7 +33,7 @@ import {
   warnNonFatal,
   type UseEmaRuntimeOptions,
 } from "../shared.js";
-import { getPersonaChatState, writeChatSessionAtomic } from "./chat-session.js";
+import { enqueueCompanionTurn, getPersonaChatState, writeChatSessionAtomic } from "./chat-session.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 import { getPersona } from "./persona-store.js";
 import { dispatchWorldIdleWakeupToAgentSession } from "./world-dispatch.js";
@@ -480,23 +480,25 @@ export function createCompanionActivityScheduler(options: {
       }
     },
     runIdleWakeupInActorSession: async (input) => {
-      const outcome = await dispatchWorldIdleWakeupToAgentSession(
-        safeId,
-        {
-          ...input,
-          interestsTopics: personaActivityCfg?.interests?.topics,
-        },
-        options.personasDir,
-        {
-          projectId,
-          runtime: options.runtime,
-          globalCfg: options.globalCfg,
-        },
-      );
-      if (outcome.sessionId) {
-        options.onActorWakeupCompleted?.(outcome.sessionId);
-      }
-      return outcome;
+      return enqueueCompanionTurn(safeId, async () => {
+        const outcome = await dispatchWorldIdleWakeupToAgentSession(
+          safeId,
+          {
+            ...input,
+            interestsTopics: personaActivityCfg?.interests?.topics,
+          },
+          options.personasDir,
+          {
+            projectId,
+            runtime: options.runtime,
+            globalCfg: options.globalCfg,
+          },
+        );
+        if (outcome.sessionId) {
+          options.onActorWakeupCompleted?.(outcome.sessionId);
+        }
+        return outcome;
+      });
     },
     getScopedMemoryExcerpt: (scope: string) => {
       if (!scope || !fs.existsSync(statePath)) return "";

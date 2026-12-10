@@ -340,7 +340,8 @@ export class EmaActivityScheduler {
       return false;
     }
 
-    const delayMs = Math.max(30_000, targetDueAtMs - nowMs + 2_000);
+    // Cap at ~23.1 days to prevent 32-bit signed setTimeout overflow (~24.85 days -> 1ms immediate fire).
+    const delayMs = Math.min(2_000_000_000, Math.max(30_000, targetDueAtMs - nowMs + 2_000));
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -969,9 +970,11 @@ export class EmaActivityScheduler {
       this.timer = null;
     }
     if (this.inFlightPromise) {
-      void this.inFlightPromise.finally(() => {
-        this.store.dispose();
-      });
+      void this.inFlightPromise
+        .catch(() => {})
+        .finally(() => {
+          this.store.dispose();
+        });
     } else {
       this.store.dispose();
     }

@@ -192,8 +192,25 @@ export async function handleWorldAndBudgetRoute(
       testConnection?: boolean;
     };
     const personaId = resolveTargetPersonaId(body.id, personasDir);
-    const safeId = personaId ? assertSafeId(personaId, "persona id") : "";
-    const rawToml = parseToml(fs.readFileSync(globalCfg.configPath, "utf-8")) as any;
+    let safeId = "";
+    try {
+      safeId = personaId ? assertSafeId(personaId, "persona id") : "";
+    } catch (err: unknown) {
+      return { status: 400, body: { error: toErrorMessage(err) } };
+    }
+    const rawConnector = typeof body.connector === "string" ? body.connector.trim() : "";
+    if (body.connector !== undefined && (!rawConnector || !SAFE_SEGMENT_RE.test(rawConnector))) {
+      return { status: 400, body: { error: "Invalid world connector identifier." } };
+    }
+    const connector = rawConnector || undefined;
+    body.connector = connector;
+
+    let rawToml: any;
+    try {
+      rawToml = parseToml(fs.readFileSync(globalCfg.configPath, "utf-8")) as any;
+    } catch (err: unknown) {
+      return { status: 500, body: { error: `Failed to read config.toml: ${toErrorMessage(err)}` } };
+    }
     if (!rawToml.world || typeof rawToml.world !== "object") rawToml.world = {};
     const installedSet = new Set<string>(
       Array.isArray(rawToml.world.installed)
@@ -269,10 +286,17 @@ export async function handleWorldAndBudgetRoute(
     }
 
     if (body.action === "bind" && body.connector) {
-      const targetPersona =
-        typeof body.personaId === "string" && body.personaId.trim()
-          ? assertSafeId(body.personaId.trim(), "persona id")
-          : "";
+      let targetPersona = "";
+      if (typeof body.personaId === "string" && body.personaId.trim()) {
+        try {
+          targetPersona = assertSafeId(body.personaId.trim(), "persona id");
+        } catch (err: unknown) {
+          return { status: 400, body: { error: toErrorMessage(err) } };
+        }
+        if (!personaExists(targetPersona, personasDir)) {
+          return { status: 404, body: { error: `Persona '${targetPersona}' not found.` } };
+        }
+      }
       updateEmaWorldConfig(
         globalCfg.configPath,
         (world) => {
@@ -402,6 +426,21 @@ export async function handleWorldAndBudgetRoute(
       }
     }
 
+    if (body.connector === "qqbot" && body.config && typeof body.config.defaultPersona === "string") {
+      const rawDefaultPersona = body.config.defaultPersona.trim();
+      if (rawDefaultPersona) {
+        try {
+          const validDefault = assertSafeId(rawDefaultPersona, "defaultPersona");
+          if (!personaExists(validDefault, personasDir)) {
+            return { status: 404, body: { error: `Persona '${validDefault}' not found.` } };
+          }
+          body.config.defaultPersona = validDefault;
+        } catch (err: unknown) {
+          return { status: 400, body: { error: toErrorMessage(err) } };
+        }
+      }
+    }
+
     // Stage global installed list + bindings + connector config in a single atomic TOML replacement.
     updateEmaWorldConfig(
       globalCfg.configPath,
@@ -518,11 +557,27 @@ export async function handleWorldAndBudgetRoute(
       const latestQQBot = latestCfg.world.qqbot;
       const qqbotMounted = Boolean(worldHub.registry?.get("qqbot"));
       if (qqbotMounted && latestQQBot) {
-        const reconfigRes = (await worldHub.router.read("/world/qqbot/actions/reconfigure", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ ...latestQQBot, waitReadyMs: 6_000 }),
-        })) as { ok?: boolean; error?: string; status?: Record<string, unknown> };
+        let reconfigRes: { ok?: boolean; error?: string; status?: Record<string, unknown> } | null = null;
+        try {
+          reconfigRes = (await worldHub.router.read("/world/qqbot/actions/reconfigure", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ ...latestQQBot, waitReadyMs: 6_000 }),
+          })) as { ok?: boolean; error?: string; status?: Record<string, unknown> };
+        } catch (err: unknown) {
+          return {
+            status: 200,
+            body: {
+              success: false,
+              saved: true,
+              probeOk: true,
+              connected: false,
+              installed: currentInstalled,
+              error: toErrorMessage(err),
+              message: `配置已保存，但热重载 QQ 网关失败：${toErrorMessage(err)}`,
+            },
+          };
+        }
 
         if (reconfigRes?.ok === false) {
           const errMsg =

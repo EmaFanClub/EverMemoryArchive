@@ -657,7 +657,7 @@ export async function dispatchWorldInputToAgentSession(
     });
   }
   const postedReplyBubbles = extractOutboundMessageTextsFromToolCalls(res.toolCalls);
-  const parsedCompanionReply = parseCompanionChatReply(res.text || "");
+  const parsedCompanionReply = parseCompanionChatReply(res.text || "", { allowSilent: true });
   const replySentIso = new Date().toISOString();
   for (let idx = 0; idx < postedReplyBubbles.length; idx++) {
     latestChat.messages.push({

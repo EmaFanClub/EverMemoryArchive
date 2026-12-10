@@ -28,6 +28,7 @@ import {
   warnNonFatal,
   type WorkbenchResponse,
 } from "../shared.js";
+import { syncCompanionWorldSkill } from "../services/persona-sync.js";
 import type { ArchiveRouteContext } from "./archive-backup.js";
 
 function isPlainRecord(val: unknown): val is Record<string, unknown> {
@@ -749,6 +750,7 @@ export async function handleBackupSnapshotRoute(
         personaTomlPath: path.join(stagingDir, "persona.toml"),
         preserveProtocolBlocks: false,
       });
+      syncCompanionWorldSkill(path.join(stagingAgentRoot, "agent_state"));
 
       if (fs.existsSync(finalPersonaDir) || fs.existsSync(targetAgentRoot)) {
         throw new Error(`CONFLICT:${safeTargetId}`);
