@@ -19,6 +19,7 @@ import {
   computeActualTokenCostUsd,
   type EmaMediaModality,
 } from "../../budget/index.js";
+import { loadChromiumLauncher, resolveSystemChromeExecutablePath } from "./cdp-browser.js";
 
 export interface BilibiliVideoMetadata {
   bvid: string;
@@ -101,28 +102,11 @@ export function extractBvidFromInput(raw: string): string | null {
 }
 
 function resolveChromeExecutablePath(explicitPath?: string): string | undefined {
-  if (explicitPath && fs.existsSync(explicitPath)) return explicitPath;
-  const candidates = [
-    "/usr/bin/google-chrome",
-    "/usr/bin/google-chrome-stable",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-  ];
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
-  }
-  return undefined;
+  return resolveSystemChromeExecutablePath(explicitPath);
 }
 
-async function loadPlaywrightChromium(): Promise<any> {
-  try {
-    const mod = await import("playwright");
-    return mod.chromium;
-  } catch (err) {
-    throw new Error(
-      `Playwright is required for Bilibili browser media sensing. Install '@penguinharness/ema-world-bilibili' (or 'playwright'). (${err instanceof Error ? err.message : String(err)})`,
-    );
-  }
+async function loadPlaywrightChromium(explicitPath?: string): Promise<any> {
+  return loadChromiumLauncher(explicitPath);
 }
 
 function resolveProviderCredentials(

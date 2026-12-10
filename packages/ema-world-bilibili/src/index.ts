@@ -2,8 +2,8 @@
  * @penguinharness/ema-world-bilibili — Official Bilibili horizontal World plugin.
  *
  * Contributes to `UseEmaPlugin.worlds` (`worldId: "bilibili"`) so `@penguinharness/use-ema`
- * mounts `/world/bilibili/*` onto the in-process `SharedWorldHub` and isolates the
- * `playwright` dependency outside the core Studio plugin.
+ * mounts `/world/bilibili/*` onto the in-process `SharedWorldHub` using zero-dependency
+ * native Node 24 Chrome DevTools Protocol (no npm / Playwright required at install time).
  */
 
 import path from "node:path";

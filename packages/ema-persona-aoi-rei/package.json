@@ -38,8 +38,16 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests"
   },
+  "engines": {
+    "node": ">=24"
+  },
   "peerDependencies": {
     "@prismshadow/penguin-core": ">=0.2.21"
+  },
+  "peerDependenciesMeta": {
+    "@prismshadow/penguin-core": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@prismshadow/penguin-core": "^0.2.21"

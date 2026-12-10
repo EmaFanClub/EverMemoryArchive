@@ -50,12 +50,14 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.ui.json --noEmit",
     "test": "vitest run"
   },
+  "engines": {
+    "node": ">=24"
+  },
   "peerDependencies": {
-    "@prismshadow/penguin-core": ">=0.2.21",
-    "playwright": ">=1.50.0"
+    "@prismshadow/penguin-core": ">=0.2.21"
   },
   "peerDependenciesMeta": {
-    "playwright": {
+    "@prismshadow/penguin-core": {
       "optional": true
     }
   },

@@ -9,16 +9,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright";
+import { loadChromiumLauncher, resolveSystemChromeExecutablePath } from "./cdp-browser.js";
 
-async function loadPlaywrightChromium() {
-  try {
-    const pw = await import("playwright");
-    return pw.chromium;
-  } catch (err) {
-    throw new Error(
-      `Optional peer dependency 'playwright' is required for Bilibili browser login/publishing. Install it with 'pnpm add playwright'. (${err instanceof Error ? err.message : String(err)})`,
-    );
-  }
+async function loadPlaywrightChromium(
+  explicitExecutablePath?: string,
+): Promise<typeof import("playwright").chromium> {
+  return loadChromiumLauncher(explicitExecutablePath) as Promise<
+    typeof import("playwright").chromium
+  >;
 }
 
 export interface BilibiliLoginOptions {
@@ -942,18 +940,7 @@ export interface BilibiliBrowseFeedResult {
 }
 
 function resolveChromeExecutablePath(explicit?: string): string | undefined {
-  if (explicit && fs.existsSync(explicit)) return explicit;
-  const envPath = process.env.EMA_BROWSER_EXECUTABLE?.trim();
-  if (envPath && fs.existsSync(envPath)) return envPath;
-  for (const candidate of [
-    "/usr/bin/google-chrome",
-    "/usr/bin/google-chrome-stable",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-  ]) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return undefined;
+  return resolveSystemChromeExecutablePath(explicit);
 }
 
 /**
