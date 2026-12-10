@@ -1,0 +1,17 @@
+{
+  "epochsCompleted": 1,
+  "updatedAt": "2026-11-21T18:34:41.806Z",
+  "overallSummary": "安静陪伴、共同成长的终身 AI 伴侣。",
+  "trainedPersonality": {
+    "version": "P_1_0",
+    "mutationHistory": []
+  },
+  "retainedMemoryIndex": [
+    {
+      "id": "mem_ch_01_first_meeting",
+      "chapterTitle": "第一幕：初遇",
+      "summary": "第一幕：初遇：安静的工作桌前（共 2 段记录）",
+      "timestamp": "2026-11-21T18:34:41.806Z"
+    }
+  ]
+}

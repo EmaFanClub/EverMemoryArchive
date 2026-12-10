@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>测试版EMA · EMA (Beta)</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css?v=31">
+</head>
+<body>
+  <div class="ema-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="companion-menu-wrap" id="companion-menu-wrap">
+          <button id="companion-trigger" class="companion-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
+            <img id="nav-avatar" class="nav-avatar" src="./icon.svg" alt="">
+            <span id="nav-companion-name" class="nav-companion-name">测试版EMA</span>
+          </button>
+          <select id="companion-select" class="companion-select" aria-label="选择角色" style="display: none;"></select>
+          <div id="companion-dropdown" class="companion-dropdown" role="listbox" aria-label="切换角色" style="display: none;">
+            <div id="companion-dropdown-list" class="companion-dropdown-list"></div>
+            <div class="companion-dropdown-footer">
+              <button id="btn-new-companion" class="companion-dropdown-new" type="button">+ 新建角色</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <nav class="workflow-nav workspace-nav" role="tablist" aria-label="EMA 伴侣控制台">
+        <button class="wf-step active" data-step="use" role="tab" type="button">
+          <span class="wf-label">对话</span>
+        </button>
+        <button class="wf-step" data-step="kernel" role="tab" type="button">
+          <span class="wf-label">轻世界</span>
+        </button>
+        <button class="wf-step" data-step="world" role="tab" type="button">
+          <span class="wf-label">外部世界</span>
+        </button>
+        <button class="wf-step" data-step="budget" role="tab" type="button">
+          <span class="wf-label">预算</span>
+        </button>
+        <button class="wf-step" data-step="persona" role="tab" type="button">
+          <span class="wf-label">角色</span>
+        </button>
+      </nav>
+
+      <div id="onboarding-header-pill" class="onboarding-header-pill" style="display: none;">
+        <span class="onboarding-dot"></span>
+        <span>首次引导 · 挑选或创建你的第一位伴侣</span>
+      </div>
+
+      <div class="topbar-right">
+        <button id="topbar-budget-pill" class="budget-pill" type="button" title="查看双轨预算与感官授权">
+          <span class="budget-pill-dot" id="topbar-budget-dot"></span>
+          <span id="topbar-budget-text">零用钱 --</span>
+        </button>
+        <!-- Contextual actions for "Use" step -->
+        <div id="topbar-use-actions" class="context-actions">
+          <label class="toggle-inline">
+            <input type="checkbox" id="toggle-show-os" checked>
+            <span>显示独白</span>
+          </label>
+          <button id="btn-toggle-memory" class="btn btn-secondary btn-sm" type="button">记忆档案</button>
+          <button id="btn-reset-chat" class="btn btn-ghost btn-sm" type="button">重置会话</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Global Error Banner -->
+    <div id="error-banner" class="error-banner" style="display: none;"></div>
+
+    <!-- Main Stage -->
+    <main class="stage-main">
+      <!-- Unified Persona Sub-Navigation (shown when in "角色" view) -->
+      <div id="persona-subnav" class="persona-subnav" style="display: none;">
+        <div class="persona-subnav-inner">
+          <button class="persona-subtab active" data-persona-sub="create" type="button">基础身份</button>
+          <button class="persona-subtab" data-persona-sub="train" type="button">塑造与训练</button>
+        </div>
+      </div>
+
+      <!-- STEP 1: CREATE / IDENTITY -->
+      <section id="step-create" class="step-view" style="display: none;">
+        <div class="narrow-container compact">
+          <div class="section-header">
+            <div>
+              <h1 id="identity-heading" class="section-title">基础身份</h1>
+              <p id="identity-subheading" class="section-desc">先确立对方的名字、标识与称呼，即可进入下一步。</p>
+            </div>
+            <div class="mode-switch">
+              <button id="btn-mode-edit" class="mode-btn active" type="button">当前角色</button>
+              <button id="btn-mode-create" class="mode-btn" type="button">新建角色</button>
+            </div>
+          </div>
+
+          <div id="persona-cards-section" class="persona-cards-section" style="display: none;">
+            <div class="persona-cards-header">
+              <span class="field-label">从角色卡导入</span>
+            </div>
+            <div id="persona-cards-grid" class="persona-cards-grid"></div>
+          </div>
+
+          <div class="identity-card">
+            <div class="identity-avatar-col">
+              <span class="field-label">4. 对方的头像</span>
+              <div class="avatar-preview-wrap" id="avatar-preview-trigger" title="点击上传或裁剪头像">
+                <img id="identity-avatar-preview" class="identity-avatar" src="./icon.svg" alt="">
+              </div>
+              <div class="avatar-btn-row">
+                <button id="btn-change-avatar" class="btn btn-secondary btn-sm" type="button">上传图片</button>
+                <button id="btn-recrop-avatar" class="btn btn-ghost btn-sm" type="button">裁剪</button>
+              </div>
+              <input type="file" id="avatar-input" accept="image/png,image/jpeg,image/webp" style="display: none;">
+            </div>
+
+            <div class="identity-form-col">
+              <div class="field-group">
+                <label for="input-persona-name" class="field-label">1. 对方是谁</label>
+                <input type="text" id="input-persona-name" class="field-input" placeholder="输入对方的名字，例如：大肥鱼">
+              </div>
+
+              <div class="field-group">
+                <label for="input-persona-id" class="field-label">2. 对方 ID</label>
+                <input type="text" id="input-persona-id" class="field-input" placeholder="英文或数字标识，例如：sakana-kawaii" readonly>
+              </div>
+
+              <div class="field-group">
+                <label for="input-persona-owner" class="field-label">3. 对方怎么叫我</label>
+                <input type="text" id="input-persona-owner" class="field-input" placeholder="例如：主人 / 阿怜 / 你">
+              </div>
+
+              <div class="form-footer">
+                <button id="btn-identity-to-train" class="btn btn-primary" type="button">下一步</button>
+                <button id="btn-save-identity" class="btn btn-secondary" type="button">仅保存</button>
+                <button id="btn-identity-to-use" class="btn btn-ghost" type="button">直接对话</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Autonomous Life Rhythm Summary Card (belongs to Persona) -->
+          <div id="persona-rhythm-card" class="life-rhythm-card">
+            <div class="life-rhythm-head">
+              <div>
+                <span class="pane-title">日常作息</span>
+                <span id="life-rhythm-meta" class="meta-label" style="margin-left: 8px;">加载中...</span>
+              </div>
+              <button id="btn-refresh-activity" class="btn btn-ghost btn-sm" type="button">刷新</button>
+            </div>
+            <div id="life-rhythm-grid" class="life-rhythm-grid"></div>
+            <div id="life-recent-ticks" class="life-recent-ticks"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 2: TRAIN (LEFT: OVERVIEW & ARTIFACTS, RIGHT: SESSIONS) -->
+      <section id="step-train" class="step-view" style="display: none;">
+        <div class="train-split">
+          <!-- Left: 3-Stage Training Pipeline -->
+          <div class="train-col train-col-left">
+            <div class="train-left-body train-pipeline-stack">
+              <!-- Stage 1 -->
+              <div class="train-panel-card pipeline-stage-card">
+                <div class="train-card-header">
+                  <h3 class="train-card-title">剧本和约束</h3>
+                </div>
+                <div class="train-artifacts-list">
+                  <div class="artifact-row">
+                    <div class="artifact-info">
+                      <div class="artifact-title-row">
+                        <span class="pane-title">剧本</span>
+                        <span id="setup-corpus-scale" class="meta-label">20 幕剧情</span>
+                      </div>
+                    </div>
+                    <button class="btn btn-secondary btn-sm" data-preview-artifact="script-chapters" type="button">查看</button>
+                  </div>
+                  <div class="artifact-row">
+                    <div class="artifact-info">
+                      <div class="artifact-title-row">
+                        <span class="pane-title">约束</span>
+                      </div>
+                    </div>
+                    <button class="btn btn-secondary btn-sm" data-preview-artifact="training-constraints" type="button">查看</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Pipeline Arrow 1 -> 2 -->
+              <div class="pipeline-arrow-connector" aria-hidden="true">
+                <svg class="pipeline-arrow-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M8 2.5v11M4.5 10L8 13.5 11.5 10"/>
+                </svg>
+              </div>
+
+              <!-- Stage 2 -->
+              <div class="train-panel-card pipeline-stage-card">
+                <div class="train-card-header">
+                  <h3 class="train-card-title">训练分数</h3>
+                  <div class="pane-header-right">
+                    <span id="score-overall-val" class="bench-score-pill">82.1 分</span>
+                    <button class="btn btn-secondary btn-sm" data-preview-artifact="bench-scores" type="button">查看</button>
+                  </div>
+                </div>
+                <div id="bench-curve-container" class="bench-curve-container"></div>
+              </div>
+
+              <!-- Pipeline Arrow 2 -> 3 -->
+              <div class="pipeline-arrow-connector" aria-hidden="true">
+                <svg class="pipeline-arrow-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M8 2.5v11M4.5 10L8 13.5 11.5 10"/>
+                </svg>
+              </div>
+
+              <!-- Stage 3 -->
+              <div class="train-panel-card pipeline-stage-card">
+                <div class="train-card-header">
+                  <h3 class="train-card-title">训练产物</h3>
+                </div>
+                <div id="train-artifacts-list" class="train-artifacts-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Persona Shaping Sessions -->
+          <div class="train-col train-col-right">
+            <div class="pane-header">
+              <div class="pane-header-left">
+                <h2 class="pane-title">塑造记录</h2>
+                <span id="session-count-label" class="meta-label">0 条记录</span>
+              </div>
+              <div class="pane-header-right">
+                <button id="btn-toggle-new-playscript" class="btn btn-primary btn-sm" type="button">塑造人格</button>
+              </div>
+            </div>
+
+            <!-- Collapsible Persona Shaping Session Bar -->
+            <div id="new-playscript-drawer" class="inline-drawer" style="display: none;">
+              <div class="field-group">
+                <input type="text" id="new-playscript-prompt" class="field-input field-input-sm" placeholder="可选：一句话描述想塑造的性格、新增剧情或训练方向，留空直接开始...">
+              </div>
+              <div class="drawer-actions">
+                <button id="btn-cancel-playscript" class="btn btn-ghost btn-sm" type="button">取消</button>
+                <button id="btn-create-playscript" class="btn btn-primary btn-sm" type="button">开始塑造</button>
+              </div>
+            </div>
+
+            <!-- Sessions List -->
+            <div id="train-sessions-list" class="train-sessions-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 3: USE (COMPANION STAGE) -->
+      <section id="step-use" class="step-view">
+        <div class="use-layout">
+          <div class="chat-stage">
+            <!-- Messages Stream -->
+            <div id="use-messages-stream" class="use-messages-stream"></div>
+
+            <!-- Composer Area -->
+            <div class="composer-container">
+              <!-- Quick Prompts -->
+              <div id="quick-prompts-row" class="quick-prompts-row">
+                <button class="prompt-chip" data-prompt="今天连续调了一下午代码，脑子有点转不动了。" type="button">今天调了一下午代码</button>
+                <button class="prompt-chip" data-prompt="在认识我之前，你平时都在做些什么？" type="button">询问相遇前的日常</button>
+                <button class="prompt-chip" data-prompt="现在凌晨两点了，我准备再写两个小时。" type="button">深夜加班测试</button>
+              </div>
+
+              <!-- Workspace Selector Bar -->
+              <div class="workspace-bar">
+                <div class="workspace-bar-summary">
+                  <span class="meta-label">工作区</span>
+                  <button id="btn-toggle-workspace" class="workspace-pill" type="button">
+                    <span id="workspace-mode-label">相册与交付目录</span>
+                    <span class="workspace-sep">·</span>
+                    <span id="workspace-path-label">~/work/ema-gallery</span>
+                  </button>
+                </div>
+                <div id="workspace-editor" class="workspace-editor" style="display: none;">
+                  <select id="workspace-mode-select" class="field-select-sm">
+                    <option value="gallery">日常交付目录 (保存生成图片与文件)</option>
+                    <option value="repo">代码仓库模式 (作为编程搭档协作)</option>
+                  </select>
+                  <input type="text" id="workspace-path-input" class="field-input field-input-sm" placeholder="/home/rei/work/...">
+                  <button id="btn-save-workspace" class="btn btn-secondary btn-sm" type="button">保存</button>
+                </div>
+              </div>
+
+              <!-- Input Box -->
+              <div class="composer-box">
+                <textarea id="use-chat-input" class="composer-textarea" rows="2" placeholder="输入消息... (Enter 发送，Shift+Enter 换行)"></textarea>
+                <div class="composer-footer">
+                  <div class="model-picker-wrap" id="model-picker-wrap">
+                    <button id="model-trigger" class="model-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
+                      <span id="model-trigger-label" class="model-trigger-label">加载模型...</span>
+                      <svg class="model-trigger-caret" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                        <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+                      </svg>
+                    </button>
+                    <div id="model-dropdown" class="model-dropdown" role="listbox" aria-label="选择对话模型" style="display: none;">
+                      <div id="model-dropdown-list" class="model-dropdown-list"></div>
+                    </div>
+                  </div>
+                  <button id="btn-use-send" class="btn btn-primary composer-send-btn" type="button">发送</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Slide-over ArchiveView Memory Drawer -->
+          <aside id="memory-drawer" class="memory-drawer" style="display: none;">
+            <div class="drawer-header">
+              <div>
+                <h3 class="pane-title">记忆档案 · ArchiveView</h3>
+                <span id="memory-count-label" class="meta-label">加载中...</span>
+              </div>
+              <div class="drawer-header-actions">
+                <button id="btn-refresh-archive" class="btn btn-ghost btn-sm" type="button" title="刷新档案">刷新</button>
+                <button id="btn-export-backup" class="btn btn-secondary btn-sm" type="button" title="导出伴侣备份（排除全局密钥；自由文本可能含敏感对话）">导出备份</button>
+                <button id="btn-import-backup" class="btn btn-ghost btn-sm" type="button" title="从备份 JSON 导入为新伴侣">导入</button>
+                <input type="file" id="input-import-backup" accept="application/json,.json" style="display: none;">
+                <button id="btn-close-memory" class="btn btn-ghost btn-sm" type="button">关闭</button>
+              </div>
+            </div>
+
+            <div class="archive-budget-bar" id="archive-budget-bar">
+              <div class="archive-budget-row">
+                <span class="meta-label">记忆索引容量</span>
+                <span id="archive-budget-text" class="meta-label" style="font-family:var(--font-mono);">0 / 32 KB</span>
+              </div>
+              <div class="archive-budget-track">
+                <div id="archive-budget-fill" class="archive-budget-fill" style="width: 0%;"></div>
+              </div>
+            </div>
+
+            <div class="archive-tabs" role="tablist" aria-label="记忆档案视图">
+              <button id="archive-tab-memory" class="archive-tab active" role="tab" aria-selected="true" aria-controls="archive-panel-memory" tabindex="0" data-archive-tab="memory" type="button">记忆</button>
+              <button id="archive-tab-loops" class="archive-tab" role="tab" aria-selected="false" aria-controls="archive-panel-loops" tabindex="-1" data-archive-tab="loops" type="button">待办</button>
+              <button id="archive-tab-journal" class="archive-tab" role="tab" aria-selected="false" aria-controls="archive-panel-journal" tabindex="-1" data-archive-tab="journal" type="button">日记</button>
+              <button id="archive-tab-memos" class="archive-tab" role="tab" aria-selected="false" aria-controls="archive-panel-memos" tabindex="-1" data-archive-tab="memos" type="button">备忘</button>
+            </div>
+
+            <div id="archive-panel-memory" class="archive-panel" role="tabpanel" aria-labelledby="archive-tab-memory">
+              <div class="memory-add-box">
+                <div class="archive-quick-row">
+                  <span class="meta-label">手动写入长期笔记</span>
+                  <button id="btn-consolidate-memory" class="btn btn-ghost btn-sm" type="button" style="font-size:11px;padding:2px 6px;">整理近期对话</button>
+                </div>
+                <input type="text" id="mem-title-input" class="field-input field-input-sm" placeholder="新增记忆标题（如：作息习惯）">
+                <textarea id="mem-content-input" class="field-textarea" rows="2" placeholder="记录需要伴侣长期记住的事实或约定..."></textarea>
+                <button id="btn-add-memory" class="btn btn-secondary btn-sm" type="button">写入笔记</button>
+              </div>
+              <div id="memory-list" class="memory-list"></div>
+            </div>
+
+            <div id="archive-panel-loops" class="archive-panel" role="tabpanel" aria-labelledby="archive-tab-loops" style="display: none;">
+              <div id="archive-loops-list" class="memory-list"></div>
+            </div>
+
+            <div id="archive-panel-journal" class="archive-panel" role="tabpanel" aria-labelledby="archive-tab-journal" style="display: none;">
+              <div id="archive-journal-list" class="memory-list"></div>
+            </div>
+
+            <div id="archive-panel-memos" class="archive-panel" role="tabpanel" aria-labelledby="archive-tab-memos" style="display: none;">
+              <div id="archive-memos-list" class="memory-list"></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      
+      <!-- LIGHT WORLD & DETERMINISTIC KERNEL (S0-S3) -->
+      <section id="step-kernel" class="step-view" style="display: none;">
+        <div class="narrow-container">
+          <div class="section-header">
+            <div>
+              <h1 class="section-title">轻世界与确定性内核 <span class="kernel-beta-tag">测试版EMA · S0–S3</span></h1>
+              <p class="section-desc">World–Actor–Kernel 三权分立：所有地点、目标进度、提案物化与防风暴门禁均由确定性内核校验落库。</p>
+            </div>
+            <div class="world-header-actions">
+              <button id="btn-kernel-refresh" class="btn btn-secondary btn-sm" type="button">刷新快照</button>
+              <button id="btn-kernel-toggle-enabled" class="btn btn-ghost btn-sm" type="button">切换启用态</button>
+            </div>
+          </div>
+
+          <div id="kernel-presence-cards" class="kernel-grid"></div>
+
+          <div class="kernel-card">
+            <div class="kernel-card-head">
+              <h3>合法行动集合（Affordance / DecisionOpportunity）</h3>
+              <span id="kernel-fact-token" class="meta-label">factToken: -</span>
+            </div>
+            <div id="kernel-transitions" class="kernel-actions-row"></div>
+            <pre id="kernel-last-receipt" class="kernel-pre" style="display: none;"></pre>
+          </div>
+
+          <div class="kernel-two-col">
+            <div class="kernel-card">
+              <div class="kernel-card-head">
+                <h3>长期目标（Goal-core）</h3>
+              </div>
+              <form id="kernel-goal-form" class="kernel-inline-form">
+                <input id="kernel-goal-title" type="text" class="field-input" placeholder="输入目标，例如：晚上读完短篇集" required />
+                <input id="kernel-goal-target" type="number" class="field-input" min="1" max="30" value="3" style="width: 72px;" />
+                <button class="btn btn-primary btn-sm" type="submit">新建目标</button>
+              </form>
+              <div id="kernel-goals-list" class="kernel-list"></div>
+            </div>
+
+            <div class="kernel-card">
+              <div class="kernel-card-head">
+                <h3>共同提案（Proposal-lite）</h3>
+              </div>
+              <form id="kernel-proposal-form" class="kernel-inline-form">
+                <input id="kernel-proposal-title" type="text" class="field-input" placeholder="提案内容，例如：去阳台喝热茶" required />
+                <select id="kernel-proposal-action" class="field-select-sm">
+                  <option value="action:read_book">阅读短篇书籍</option>
+                  <option value="action:brew_tea">泡热茶休息</option>
+                  <option value="action:journal">整理随笔</option>
+                  <option value="action:tidy_room">整理房间</option>
+                </select>
+                <button class="btn btn-primary btn-sm" type="submit">发起提案</button>
+              </form>
+              <div id="kernel-proposals-list" class="kernel-list"></div>
+            </div>
+          </div>
+
+          <div class="kernel-two-col">
+            <div class="kernel-card">
+              <div class="kernel-card-head">
+                <h3>跨表面共享经历（SharedEpisode）</h3>
+              </div>
+              <div id="kernel-episodes-list" class="kernel-list"></div>
+            </div>
+            <div class="kernel-card">
+              <div class="kernel-card-head">
+                <h3>防风暴门禁与近期事件（Guard & Events）</h3>
+              </div>
+              <div id="kernel-guard-summary" class="meta-label" style="margin-bottom: 8px;"></div>
+              <div id="kernel-events-list" class="kernel-list"></div>
+            </div>
+          </div>
+
+          <div class="kernel-card">
+            <div class="kernel-card-head">
+              <h3>只读快照导入（从保护快照安全导入角色与历史记忆，不接触实库）</h3>
+            </div>
+            <form id="kernel-import-form" class="kernel-inline-form">
+              <input id="kernel-snapshot-path" type="text" class="field-input" placeholder="输入 mongo.ejson 快照文件路径" />
+              <button id="btn-kernel-import-preview" class="btn btn-secondary btn-sm" type="button">只读预览</button>
+              <button id="btn-kernel-import-apply" class="btn btn-primary btn-sm" type="submit">安全导入副本</button>
+            </form>
+            <pre id="kernel-import-output" class="kernel-pre" style="display: none;"></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 4: WORLDS -->
+      <section id="step-world" class="step-view" style="display: none;">
+        <div class="narrow-container">
+          <div class="section-header">
+            <div>
+              <h1 class="section-title">世界</h1>
+              <p class="section-desc">管理伴侣连接的外部平台与登录态。</p>
+            </div>
+            <div class="world-header-actions">
+              <div class="gateway-status-box">
+                <span id="world-status-dot" class="status-dot"></span>
+                <span id="world-status-text" class="meta-label">网关检测中...</span>
+              </div>
+              <button id="btn-open-world-catalog" class="btn btn-secondary btn-sm" type="button">+ 添加世界</button>
+            </div>
+          </div>
+
+          <!-- Install World Catalog Drawer (Hidden by default) -->
+          <div id="world-catalog-panel" class="world-catalog-panel" style="display: none;">
+            <div class="world-catalog-header">
+              <span class="pane-title">选择要接入的外部世界</span>
+              <button id="btn-close-world-catalog" class="btn btn-ghost btn-sm" type="button">收起</button>
+            </div>
+            <div id="world-catalog-list" class="world-catalog-list"></div>
+          </div>
+
+          <!-- Installed Worlds List -->
+          <div id="world-installed-list" class="world-installed-list"></div>
+        </div>
+      </section>
+
+      <!-- BUDGET & MULTIMODAL SENSES VIEW -->
+      <section id="step-budget" class="step-view" style="display: none;">
+        <div class="narrow-container budget-container">
+          <div class="section-header budget-page-head">
+            <div class="budget-page-title-group">
+              <h1 class="section-title">预算</h1>
+              <span id="budget-month-total" class="budget-page-month">本月 ¥0.00</span>
+            </div>
+            <div class="world-header-actions">
+              <button id="btn-refresh-budget" class="btn btn-ghost btn-sm" type="button">刷新</button>
+            </div>
+          </div>
+
+          <!-- Pending Approval Queue (visible only when approvals exist) -->
+          <div id="budget-approvals-card" class="budget-approvals-banner" style="display: none;">
+            <div class="budget-approvals-head">
+              <span class="budget-approvals-title">待确认</span>
+            </div>
+            <div id="budget-approvals-list" class="budget-approvals-list"></div>
+          </div>
+
+          <!-- Single-Column Budget Card: Usage + Inline Editable Caps + Breakdown + Advanced Below -->
+          <div class="budget-panel">
+            <div class="budget-hero-row">
+              <div class="budget-hero-metric">
+                <span class="budget-eyebrow">今日花费</span>
+                <div id="budget-today-total" class="budget-hero-num"><span class="budget-hero-currency">¥</span>0.00</div>
+              </div>
+              <span id="budget-save-status" class="budget-save-status" aria-live="polite"></span>
+            </div>
+
+            <div class="budget-track-rows">
+              <!-- Row 1: Essential (基础) -->
+              <div class="budget-track-row" id="budget-ess-bar-wrap">
+                <div class="budget-track-head">
+                  <span class="budget-bar-left">
+                    <span class="budget-bar-name">基础</span>
+                    <span id="budget-ess-badge" class="budget-inline-status" style="display: none;">预警</span>
+                  </span>
+                  <span class="budget-bar-right">
+                    <span id="budget-ess-spent" class="budget-bar-val">¥0.00</span>
+                    <span class="budget-bar-slash">/</span>
+                    <label class="budget-inline-cap" title="点击修改基础每日上限（自动保存）">
+                      <span class="budget-inline-yen">¥</span>
+                      <input
+                        type="number"
+                        id="input-ess-daily-rmb"
+                        class="budget-inline-input"
+                        step="0.5"
+                        min="0"
+                        value="7.25"
+                        aria-label="基础每日上限（元）"
+                      >
+                    </label>
+                    <span id="budget-ess-pct" class="budget-bar-pct">0%</span>
+                  </span>
+                </div>
+                <div id="budget-ess-segments" class="budget-seg-track"></div>
+              </div>
+
+              <!-- Row 2: Leisure (零用钱) -->
+              <div class="budget-track-row" id="budget-leis-bar-wrap">
+                <div class="budget-track-head">
+                  <span class="budget-bar-left">
+                    <span class="budget-bar-name">零用钱</span>
+                    <span id="budget-leis-badge" class="budget-inline-status" style="display: none;">超额</span>
+                  </span>
+                  <span class="budget-bar-right">
+                    <span id="budget-leis-spent" class="budget-bar-val">¥0.00</span>
+                    <span class="budget-bar-slash">/</span>
+                    <label class="budget-inline-cap" title="点击修改零用钱每日上限（自动保存）">
+                      <span class="budget-inline-yen">¥</span>
+                      <input
+                        type="number"
+                        id="input-leis-daily-rmb"
+                        class="budget-inline-input"
+                        step="0.5"
+                        min="0"
+                        value="0.36"
+                        aria-label="零用钱每日上限（元）"
+                      >
+                    </label>
+                    <span id="budget-leis-pct" class="budget-bar-pct">0%</span>
+                  </span>
+                </div>
+                <div id="budget-leis-segments" class="budget-seg-track"></div>
+              </div>
+            </div>
+
+            <div id="budget-today-breakdown" class="budget-breakdown-wrap"></div>
+
+            <!-- Collapsible Advanced Settings (Below) -->
+            <details class="budget-advanced" id="budget-advanced-details">
+              <summary class="budget-advanced-summary">
+                <span>高级设置</span>
+                <span id="budget-mode-summary" class="meta-label">零用钱自主</span>
+              </summary>
+              <div class="budget-advanced-body">
+                <div class="budget-mode-row" id="budget-mode-selector" role="radiogroup" aria-label="授权模式">
+                  <button class="budget-mode-btn active" data-budget-mode="allowance" type="button">零用钱自主</button>
+                  <button class="budget-mode-btn" data-budget-mode="text_only" type="button">仅文本</button>
+                  <button class="budget-mode-btn" data-budget-mode="ask_before_heavy" type="button">重消费询问</button>
+                </div>
+
+                <div class="budget-form-grid">
+                  <div class="field-group">
+                    <label class="field-label" for="input-ess-monthly">基础月预警 (USD)</label>
+                    <input type="number" id="input-ess-monthly" class="field-input field-input-sm" step="1" min="0" value="20.00">
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="input-leis-monthly">零用钱月顶 (USD)</label>
+                    <input type="number" id="input-leis-monthly" class="field-input field-input-sm" step="0.1" min="0" value="1.00">
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="input-max-watch-day">每日看视频上限</label>
+                    <input type="number" id="input-max-watch-day" class="field-input field-input-sm" step="1" min="0" max="100" value="4">
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="input-max-listen-day">每日听歌上限</label>
+                    <input type="number" id="input-max-listen-day" class="field-input field-input-sm" step="1" min="0" max="100" value="3">
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="input-max-listen-sec">单次听歌秒数</label>
+                    <input type="number" id="input-max-listen-sec" class="field-input field-input-sm" step="5" min="15" max="180" value="60">
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="input-confirm-usd">询问阈值 (USD)</label>
+                    <input type="number" id="input-confirm-usd" class="field-input field-input-sm" step="0.005" min="0" value="0.01">
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="select-audio-model">听觉模型</label>
+                    <select id="select-audio-model" class="field-select-sm budget-select">
+                      <option value="penguin-go::gemini-4-argon">gemini-4-argon</option>
+                      <option value="penguin-go::gemini-3.8-flash">gemini-3.8-flash</option>
+                      <option value="penguin-go::gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="select-vision-model">视觉模型</label>
+                    <select id="select-vision-model" class="field-select-sm budget-select">
+                      <option value="penguin-go::gemini-3.8-flash">gemini-3.8-flash</option>
+                      <option value="penguin-go::gemini-4-argon">gemini-4-argon</option>
+                      <option value="penguin-go::gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <!-- Recent Ledger Entries (Apple Wallet-Style Transaction Card) -->
+          <div class="budget-ledger-section">
+            <div class="budget-ledger-head">
+              <h2 class="budget-section-label">消费记录</h2>
+              <div class="budget-filter-tabs" id="budget-ledger-filters" role="tablist" aria-label="消费筛选">
+                <button class="budget-filter-btn active" data-ledger-filter="all" type="button">全部</button>
+                <button class="budget-filter-btn" data-ledger-filter="essential" type="button">基础</button>
+                <button class="budget-filter-btn" data-ledger-filter="leisure" type="button">零用钱</button>
+              </div>
+            </div>
+            <div class="budget-ledger-card">
+              <div id="budget-ledger-list" class="budget-ledger-list"></div>
+              <div id="budget-ledger-more-wrap" class="budget-ledger-more-wrap" style="display: none;">
+                <button id="btn-budget-ledger-more" class="btn btn-ghost btn-sm" type="button">展开全部</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Avatar Cropper Modal -->
+    <div id="avatar-crop-modal" class="modal-backdrop" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="crop-modal-title">
+      <div class="modal-card crop-modal-card">
+        <div class="modal-header">
+          <h3 id="crop-modal-title" class="pane-title">编辑与裁剪头像</h3>
+          <button id="btn-crop-close" class="btn btn-ghost btn-sm" type="button">关闭</button>
+        </div>
+
+        <div class="crop-modal-body">
+          <div class="crop-stage-wrap">
+            <canvas id="avatar-crop-canvas" width="280" height="280" class="crop-canvas"></canvas>
+            <div class="crop-hint">拖拽调整位置 · 滚轮缩放</div>
+          </div>
+
+          <div class="crop-side-col">
+            <div class="crop-preview-block">
+              <span class="field-label">预览效果</span>
+              <canvas id="avatar-preview-canvas" width="96" height="96" class="crop-preview-canvas"></canvas>
+            </div>
+
+            <div class="crop-tools-list">
+              <button id="btn-crop-rotate" class="btn btn-secondary btn-sm" type="button">旋转 90°</button>
+              <button id="btn-crop-flip" class="btn btn-secondary btn-sm" type="button">水平翻转</button>
+              <button id="btn-crop-reset" class="btn btn-ghost btn-sm" type="button">重置位置</button>
+              <button id="btn-crop-reselect" class="btn btn-ghost btn-sm" type="button">重新选图</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="crop-zoom-bar">
+          <span class="field-label">缩放比例</span>
+          <input type="range" id="crop-zoom-range" class="crop-range" min="100" max="400" step="2" value="100">
+          <span id="crop-zoom-val" class="meta-label" style="min-width: 40px; text-align: right;">100%</span>
+        </div>
+
+        <div class="modal-footer">
+          <button id="btn-crop-cancel" class="btn btn-ghost" type="button">取消</button>
+          <button id="btn-crop-confirm" class="btn btn-primary" type="button">确认使用</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Artifact Preview Modal -->
+    <div id="artifact-preview-modal" class="modal-backdrop" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="artifact-modal-title">
+      <div class="modal-card artifact-modal-card">
+        <div class="modal-header">
+          <div>
+            <h3 id="artifact-modal-title" class="pane-title">产物预览</h3>
+            <span id="artifact-modal-path" class="meta-label" style="font-family: var(--font-mono); font-size: 11px;"></span>
+          </div>
+          <button id="btn-artifact-close" class="btn btn-ghost btn-sm" type="button">关闭</button>
+        </div>
+        <div class="artifact-modal-body">
+          <pre id="artifact-modal-content" class="artifact-pre"></pre>
+        </div>
+      </div>
+    </div>
+
+    <!-- Subtle Notification Toast -->
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="./dist/app.js?v=23"></script>
+</body>
+</html>

@@ -1,0 +1,706 @@
+/**
+ * @prism-shadow/ema - Shared World Data & HTTP Server Hub
+ *
+ * Centralizes all EMA World state on the same machine under the unified directory
+ * configured in global `config.toml`
+ * (`~/.penguin/data/projects/default_project/agents/system_agent/app/data/ema/config.toml`)
+ * and serves the unified `SimpleEmaRouter`.
+ *
+ * Deployment modes:
+ * 1. **Plugin-hosted (primary)**: `UseEmaPlugin` hosts the in-process `SharedWorldHub`
+ *    singleton via `getOrCreateSharedWorldHub()` and serves `/world/*` under
+ *    `/api/plugins/@local/ema-beta/world/*` without opening a separate TCP port.
+ *    CLI calls (`ema world ls|get|post`) auto-discover this hosted hub via Penguin's
+ *    `server.lock` + `api-token` (`discoverHostedWorldHub()` / `resolveWorldHubConnection()`).
+ * 2. **Standalone fallback (headless)**: `ema world serve` or `ensureSharedWorldServer()`
+ *    binds a dedicated HTTP listener on `world.host:world.port` from `config.toml`.
+ */
+
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import {
+  EMA_APP_ID,
+  PENGUIN_SYSTEM_AGENT_ID,
+  loadEmaAgentConfig,
+  loadEmaGlobalConfig,
+  resolveEmaPluginDataDir,
+} from "./config.js";
+import { SimpleEmaRouter } from "./router.js";
+import { PenguinChannelWorld } from "./worlds/penguin-channel-world.js";
+import { BilibiliWorld } from "./worlds/bilibili/index.js";
+import { WebWorld } from "./worlds/web/index.js";
+import type { Disposable, EmaWorld, EmaWorldRegistry } from "./interfaces.js";
+
+export const USE_EMA_WORLD_ROUTE_PREFIX = "/api/plugins/@local/ema-beta";
+
+export function getDefaultWorldDataDir(configPath?: string): string {
+  return loadEmaGlobalConfig(configPath).world.dataDir;
+}
+
+export function getDefaultWebWorldDbPath(configPath?: string): string {
+  return loadEmaGlobalConfig(configPath).world.web.dbPath;
+}
+
+export function getDefaultBilibiliWorldDbPath(configPath?: string): string {
+  return loadEmaGlobalConfig(configPath).world.bilibili.dbPath;
+}
+
+export function getDefaultChannelWorldDbPath(configPath?: string): string {
+  return loadEmaGlobalConfig(configPath).world.channel.dbPath;
+}
+
+export function getDefaultWorldServerUrl(configPath?: string): string {
+  return loadEmaGlobalConfig(configPath).world.url;
+}
+
+export interface SharedWorldHubOptions {
+  configPath?: string;
+  /** Optional horizontally contributed worlds (from `UseEmaPlugin.worlds`) mounted into this hub. */
+  extraWorlds?: ReadonlyArray<{ worldId: string; world: EmaWorld }>;
+}
+
+export interface SharedWorldHub {
+  configPath: string;
+  worldDataDir: string;
+  webDbPath: string;
+  bilibiliDbPath: string;
+  channelDbPath: string;
+  router: SimpleEmaRouter;
+  registry: EmaWorldRegistry;
+  channelWorld: PenguinChannelWorld;
+  bilibiliWorld: BilibiliWorld;
+  webWorld: WebWorld;
+  httpServer: http.Server | null;
+  port: number;
+  host: string;
+  url: string;
+  listFormattedRoutes(): Array<{ worldName: string; prefix: string; description?: string }>;
+  dispose(): void;
+}
+
+export interface DiscoveredWorldHub {
+  url: string;
+  token?: string;
+  mode: "plugin-host" | "explicit" | "standalone";
+  /** Effective `config.toml` path aligned with discovery / fallback target. */
+  configPath?: string;
+}
+
+export interface DiscoverHostedWorldHubOptions {
+  configPath?: string;
+  dataRoot?: string;
+  penguinApiUrl?: string;
+  penguinApiToken?: string;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}
+
+export interface ResolveWorldHubConnectionOptions extends DiscoverHostedWorldHubOptions {
+  explicitUrl?: string;
+  agentId?: string;
+}
+
+const GLOBAL_HUBS_KEY = "__EMA_SHARED_WORLD_HUBS_V2__";
+const GLOBAL_HUB_LOCKS_KEY = "__EMA_SHARED_WORLD_HUB_LOCKS_V2__";
+const GLOBAL_DISPOSED_HUBS_KEY = "__EMA_SHARED_WORLD_DISPOSED_HUBS_V2__";
+
+function getGlobalHubMap(): Map<string, SharedWorldHub> {
+  const g = globalThis as Record<string, unknown>;
+  let map = g[GLOBAL_HUBS_KEY] as Map<string, SharedWorldHub> | undefined;
+  if (!map) {
+    map = new Map<string, SharedWorldHub>();
+    g[GLOBAL_HUBS_KEY] = map;
+  }
+  return map;
+}
+
+function getGlobalHubLockMap(): Map<string, Promise<SharedWorldHub>> {
+  const g = globalThis as Record<string, unknown>;
+  let map = g[GLOBAL_HUB_LOCKS_KEY] as Map<string, Promise<SharedWorldHub>> | undefined;
+  if (!map) {
+    map = new Map<string, Promise<SharedWorldHub>>();
+    g[GLOBAL_HUB_LOCKS_KEY] = map;
+  }
+  return map;
+}
+
+function getGlobalDisposedHubSet(): WeakSet<SharedWorldHub> {
+  const g = globalThis as Record<string, unknown>;
+  let set = g[GLOBAL_DISPOSED_HUBS_KEY] as WeakSet<SharedWorldHub> | undefined;
+  if (!set) {
+    set = new WeakSet<SharedWorldHub>();
+    g[GLOBAL_DISPOSED_HUBS_KEY] = set;
+  }
+  return set;
+}
+
+export function createWorldHubInstance(options: SharedWorldHubOptions = {}): SharedWorldHub {
+  const cfg = loadEmaGlobalConfig(options.configPath);
+  const { world } = cfg;
+
+  fs.mkdirSync(world.dataDir, { recursive: true });
+
+  const RESERVED_WORLD_IDS = new Set(["channel", "routes"]);
+  const seenExtraIds = new Set<string>();
+  for (const extra of options.extraWorlds ?? []) {
+    if (RESERVED_WORLD_IDS.has(extra.worldId)) {
+      throw new Error(
+        `[EMA World Panic] Contributed worldId '${extra.worldId}' collides with a reserved built-in world ID.`,
+      );
+    }
+    if (seenExtraIds.has(extra.worldId)) {
+      throw new Error(
+        `[EMA World Panic] Duplicate contributed worldId '${extra.worldId}'.`,
+      );
+    }
+    seenExtraIds.add(extra.worldId);
+  }
+
+  const router = new SimpleEmaRouter();
+  const worldsMap = new Map<string, unknown>();
+  const registry: EmaWorldRegistry = {
+    register: (name, w) => {
+      const existing = worldsMap.get(name);
+      if (existing !== undefined) {
+        if (existing === w) {
+          // Idempotent self-registration by an already-registered world instance.
+          return { dispose: () => {} };
+        }
+        throw new Error(`[EMA World Panic] World '${name}' is already registered.`);
+      }
+      worldsMap.set(name, w);
+      return {
+        dispose: () => {
+          if (worldsMap.get(name) === w) {
+            worldsMap.delete(name);
+          }
+        },
+      };
+    },
+    get: (name) => worldsMap.get(name) as any,
+    list: () => [...worldsMap.entries()].map(([name, w]) => ({ name, world: w as any })),
+  };
+
+  const ctx = {
+    router,
+    inputBatcher: { push: () => {}, onBatch: () => ({ dispose: () => {} }) },
+    registry,
+  };
+
+  const realPenguinChannels = world.channel.channels.filter(
+    (c) => typeof c === "string" && c.trim() && c.trim() !== "default_channel",
+  );
+  const channelWorld = new PenguinChannelWorld({
+    channels: realPenguinChannels,
+    passive: realPenguinChannels.length === 0 || !process.env.PENGUIN_ORG_ID,
+    stateFile: world.channel.dbPath,
+  });
+
+  const extraWorldsList = options.extraWorlds ?? [];
+  const contributedBilibili = extraWorldsList.find((e) => e.worldId === "bilibili")?.world as
+    | BilibiliWorld
+    | undefined;
+  const contributedWeb = extraWorldsList.find((e) => e.worldId === "web")?.world as
+    | WebWorld
+    | undefined;
+
+  const bilibiliHasPassivePollTargets =
+    world.bilibili.rooms.length > 0 ||
+    world.bilibili.videoTargets.length > 0 ||
+    world.bilibili.dmTargets.length > 0;
+  const bilibiliWorld =
+    contributedBilibili ??
+    new BilibiliWorld({
+      rooms: world.bilibili.rooms,
+      videoTargets: world.bilibili.videoTargets,
+      dmTargets: world.bilibili.dmTargets,
+      userDataDir: path.join(world.dataDir, "bilibili-profile"),
+      passive: !bilibiliHasPassivePollTargets,
+      dbPath: world.bilibili.dbPath,
+    });
+
+  const pinnedPersonaId = Object.keys(cfg.activities?.personas || {})[0];
+  let webCompanionId = pinnedPersonaId || "companion";
+  let webCompanionName = pinnedPersonaId || "EMA Companion";
+  if (pinnedPersonaId && fs.existsSync(path.join(cfg.personasDir, pinnedPersonaId, "package.json"))) {
+    try {
+      const pkg = JSON.parse(
+        fs.readFileSync(path.join(cfg.personasDir, pinnedPersonaId, "package.json"), "utf8"),
+      );
+      if (typeof pkg?.fullName === "string" && pkg.fullName.trim()) {
+        webCompanionName = pkg.fullName.trim();
+      } else if (typeof pkg?.displayName === "string" && pkg.displayName.trim()) {
+        webCompanionName = pkg.displayName.trim();
+      }
+    } catch {
+      // Ignore malformed package.json
+    }
+  }
+
+  const webWorld =
+    contributedWeb ??
+    new WebWorld({
+      initialSessions: world.web.initialSessions,
+      companionId: webCompanionId,
+      companionName: webCompanionName,
+      dbPath: world.web.dbPath,
+      heartbeatIntervalMs: 0,
+    });
+
+  const disposeHandlesReverse = (list: Disposable[]) => {
+    for (let i = list.length - 1; i >= 0; i--) {
+      try {
+        list[i].dispose();
+      } catch {
+        // Continue unwinding remaining handles so one failure never strands others.
+      }
+    }
+  };
+
+  const handles: Disposable[] = [];
+  try {
+    handles.push(channelWorld.start(ctx));
+    if (!contributedBilibili) {
+      handles.push(bilibiliWorld.start(ctx));
+    }
+    if (!contributedWeb) {
+      handles.push(webWorld.start(ctx));
+    }
+
+    for (const extra of extraWorldsList) {
+      handles.push(registry.register(extra.worldId, extra.world));
+      handles.push(extra.world.start(ctx));
+    }
+  } catch (err) {
+    disposeHandlesReverse(handles);
+    throw err;
+  }
+
+  const listFormattedRoutes = () => {
+    return router
+      .listRoutes()
+      .filter((r) => r.prefix !== "/world/routes")
+      .map((r) => {
+        let worldName = r.worldName;
+        if (!worldName) {
+          if (r.prefix.startsWith("/world/channel")) worldName = "PenguinChannelWorld";
+          else if (r.prefix.startsWith("/world/bilibili")) worldName = "BilibiliWorld";
+          else if (r.prefix.startsWith("/world/web")) worldName = "WebWorld";
+          else {
+            const seg = r.prefix.replace(/^\/world\//, "").split("/")[0] || "world";
+            worldName = `${seg}World`;
+          }
+        }
+        return {
+          worldName,
+          prefix: r.prefix,
+          description: r.description,
+        };
+      });
+  };
+
+  handles.push(
+    router.serve(
+      "/world/routes",
+      () => ({
+        worldDataDir: world.dataDir,
+        routes: listFormattedRoutes(),
+      }),
+      "Lists all active worlds and their mounted route prefixes",
+    ),
+  );
+
+  const hub: SharedWorldHub = {
+    configPath: cfg.configPath,
+    worldDataDir: world.dataDir,
+    webDbPath: world.web.dbPath,
+    bilibiliDbPath: world.bilibili.dbPath,
+    channelDbPath: world.channel.dbPath,
+    router,
+    registry,
+    channelWorld,
+    bilibiliWorld,
+    webWorld,
+    httpServer: null,
+    port: world.port,
+    host: world.host,
+    url: world.url,
+    listFormattedRoutes,
+    dispose() {
+      getGlobalDisposedHubSet().add(hub);
+      const key = path.resolve(cfg.configPath);
+      const hubs = getGlobalHubMap();
+      if (hubs.get(key) === hub) {
+        hubs.delete(key);
+      }
+      if (this.httpServer) {
+        this.httpServer.close();
+        this.httpServer = null;
+      }
+      disposeHandlesReverse(handles);
+    },
+  };
+
+  return hub;
+}
+
+/**
+ * Returns (and lazily initializes) the process-wide in-process `SharedWorldHub`
+ * singleton WITHOUT binding a separate TCP port.
+ *
+ * Used by `UseEmaPlugin` to host EMA Worlds directly inside PenguinHarness.
+ */
+export function getOrCreateSharedWorldHub(options: SharedWorldHubOptions = {}): SharedWorldHub {
+  const cfg = loadEmaGlobalConfig(options.configPath);
+  const key = path.resolve(cfg.configPath);
+  const hubs = getGlobalHubMap();
+  const existing = hubs.get(key);
+  if (existing) {
+    return existing;
+  }
+  const hub = createWorldHubInstance({ configPath: cfg.configPath });
+  hubs.set(key, hub);
+  return hub;
+}
+
+export function resolveEffectiveWorldConfigPath(options: {
+  configPath?: string;
+  dataRoot?: string;
+  projectId?: string;
+} = {}): string | undefined {
+  if (options.configPath) {
+    return path.resolve(options.configPath);
+  }
+  const explicitRoot = options.dataRoot || process.env.PENGUIN_HOME;
+  if (explicitRoot) {
+    return path.join(resolveEmaPluginDataDir(explicitRoot, options.projectId), "config.toml");
+  }
+  return undefined;
+}
+
+function normalizeLoopbackHost(rawHost: string | undefined): string {
+  const host = (rawHost || "").trim().toLowerCase();
+  // Penguin Server binds its API on `localhost` and rejects `127.0.0.1` as the preview host (HTTP 401).
+  // When server.lock omits `host`, default to `localhost`.
+  if (!host) return "localhost";
+  if (host === "localhost" || host === "127.0.0.1") return host;
+  if (host === "::1" || host === "[::1]") return "[::1]";
+  return "127.0.0.1";
+}
+
+function inferPenguinDataRootFromConfigPath(configPath: string): string | null {
+  const resolved = path.resolve(configPath);
+  if (path.basename(resolved) !== "config.toml") {
+    return null;
+  }
+  // Canonical Penguin PRFC-0032/0034/0036 system-app path:
+  // <dataRoot>/projects/<projectId>/agents/system_agent/app/data/ema/config.toml
+  const emaDir = path.dirname(resolved);
+  const dataDir = path.dirname(emaDir);
+  const appDir = path.dirname(dataDir);
+  const agentDir = path.dirname(appDir);
+  const agentsDir = path.dirname(agentDir);
+  const projectDir = path.dirname(agentsDir);
+  const projectsDir = path.dirname(projectDir);
+  const rootDir = path.dirname(projectsDir);
+  if (
+    path.basename(emaDir) === EMA_APP_ID &&
+    path.basename(dataDir) === "data" &&
+    path.basename(appDir) === "app" &&
+    path.basename(agentDir) === PENGUIN_SYSTEM_AGENT_ID &&
+    path.basename(agentsDir) === "agents" &&
+    path.basename(projectDir).length > 0 &&
+    path.basename(projectsDir) === "projects" &&
+    rootDir !== projectsDir
+  ) {
+    return rootDir;
+  }
+  return null;
+}
+
+function inferPenguinDataRoot(options: DiscoverHostedWorldHubOptions): string | null {
+  if (options.dataRoot) {
+    return path.resolve(options.dataRoot);
+  }
+  if (options.configPath) {
+    // Only associate an explicit --config with a Penguin dataRoot when it matches
+    // the canonical PRFC-0032/0034/0036 system-app path under <dataRoot>.
+    return inferPenguinDataRootFromConfigPath(options.configPath);
+  }
+  if (process.env.PENGUIN_HOME) {
+    return path.resolve(process.env.PENGUIN_HOME);
+  }
+  return path.join(os.homedir(), ".penguin", "data");
+}
+
+/**
+ * Auto-discovers a live `UseEmaPlugin`-hosted World Hub inside PenguinHarness
+ * by reading `<dataRoot>/server.lock` and `<dataRoot>/api-token` and probing
+ * `/api/plugins/@local/ema-beta/world/routes`.
+ *
+ * Security & fail-closed contracts:
+ * - Local disk `<dataRoot>/api-token` is ONLY read when the endpoint itself came from
+ *   that data root's `server.lock` (normalized to loopback); explicit URL overrides
+ *   require explicit credentials (`penguinApiToken` / `PENGUIN_API_TOKEN`).
+ * - HTTP 401/403 from the Penguin host throws immediately instead of silently falling back
+ *   to another standalone endpoint.
+ */
+export async function discoverHostedWorldHub(
+  options: DiscoverHostedWorldHubOptions = {},
+): Promise<DiscoveredWorldHub | null> {
+  const dataRoot = inferPenguinDataRoot(options);
+  const explicitTarget = Boolean(options.configPath || options.dataRoot);
+  const explicitApiUrl = (
+    options.penguinApiUrl ||
+    (explicitTarget ? "" : process.env.PENGUIN_API_URL) ||
+    ""
+  ).trim();
+  let baseUrl = explicitApiUrl;
+  let fromLocalLock = false;
+  let token = (
+    options.penguinApiToken ||
+    (explicitTarget ? "" : process.env.PENGUIN_API_TOKEN) ||
+    ""
+  ).trim();
+
+  if (!baseUrl && dataRoot) {
+    const lockPath = path.join(dataRoot, "server.lock");
+    if (fs.existsSync(lockPath)) {
+      try {
+        const lock = JSON.parse(fs.readFileSync(lockPath, "utf8")) as {
+          port?: number;
+          host?: string;
+        };
+        if (typeof lock?.port === "number" && lock.port > 0) {
+          const host = normalizeLoopbackHost(lock.host);
+          baseUrl = `http://${host}:${lock.port}`;
+          fromLocalLock = true;
+        }
+      } catch {
+        // Ignore malformed server.lock
+      }
+    }
+  }
+
+  if (!baseUrl) {
+    return null;
+  }
+
+  // Only read the local Penguin admin token from disk for the endpoint selected from that data root's server.lock.
+  if (!token && fromLocalLock && dataRoot) {
+    const tokenPath = path.join(dataRoot, "api-token");
+    if (fs.existsSync(tokenPath)) {
+      try {
+        token = fs.readFileSync(tokenPath, "utf8").trim();
+      } catch {
+        // Ignore unreadable api-token
+      }
+    }
+  }
+
+  const normalizedOrigin = baseUrl.replace(/\/+$/, "");
+  const pluginBaseUrl = `${normalizedOrigin}${USE_EMA_WORLD_ROUTE_PREFIX}`;
+  const probeUrl = `${pluginBaseUrl}/world/routes`;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? 1500;
+  const effectiveConfigPath = resolveEffectiveWorldConfigPath(options);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let res: Response;
+  try {
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    res = await fetchImpl(probeUrl, {
+      method: "GET",
+      headers,
+      redirect: "error",
+      signal: controller.signal,
+    });
+    if (res.status === 401 || res.status === 403) {
+      res.body?.cancel().catch(() => {});
+      throw new Error(
+        `[EMA World Auth Panic] Penguin host at ${normalizedOrigin} rejected credentials (HTTP ${res.status}). Check api-token or PENGUIN_API_TOKEN.`,
+      );
+    }
+    if (!res.ok) {
+      res.body?.cancel().catch(() => {});
+      return null;
+    }
+    const data = (await res.json()) as { routes?: unknown };
+    if (!data || !Array.isArray(data.routes)) {
+      return null;
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("[EMA World Auth Panic]")) {
+      throw err;
+    }
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+
+  return {
+    url: pluginBaseUrl,
+    token: token || undefined,
+    mode: "plugin-host",
+    configPath: effectiveConfigPath,
+  };
+}
+
+/**
+ * Resolves the target World Hub HTTP endpoint for CLI commands:
+ * 1. Explicit `--url` override (`mode: "explicit"`).
+ * 2. Live `UseEmaPlugin`-hosted hub inside PenguinHarness (`mode: "plugin-host"`).
+ * 3. Configured standalone `world.url` from agent/global `config.toml` (`mode: "standalone"`).
+ */
+export async function resolveWorldHubConnection(
+  options: ResolveWorldHubConnectionOptions = {},
+): Promise<DiscoveredWorldHub> {
+  const effectiveConfigPath = resolveEffectiveWorldConfigPath(options);
+
+  if (options.explicitUrl && options.explicitUrl.trim()) {
+    return {
+      url: options.explicitUrl.trim().replace(/\/+$/, ""),
+      mode: "explicit",
+      configPath: effectiveConfigPath,
+    };
+  }
+
+  const hosted = await discoverHostedWorldHub(options);
+  if (hosted) {
+    return hosted;
+  }
+
+  const globalCfg = loadEmaGlobalConfig(effectiveConfigPath);
+  const agentCfg = options.agentId
+    ? loadEmaAgentConfig(options.agentId, { globalConfigPath: globalCfg.configPath })
+    : null;
+  const fallbackUrl = (agentCfg ? agentCfg.world.url : globalCfg.world.url).replace(/\/+$/, "");
+  return {
+    url: fallbackUrl,
+    mode: "standalone",
+    configPath: globalCfg.configPath,
+  };
+}
+
+/**
+ * Returns (and lazily initializes) the process-wide singleton `SharedWorldHub`,
+ * binding a standalone HTTP server on the host/port configured in `config.toml`.
+ * Panics on bind error.
+ */
+export async function ensureSharedWorldServer(
+  options: SharedWorldHubOptions = {},
+): Promise<SharedWorldHub> {
+  const cfg = loadEmaGlobalConfig(options.configPath);
+  const key = path.resolve(cfg.configPath);
+  const hubs = getGlobalHubMap();
+  const locks = getGlobalHubLockMap();
+
+  const inflight = locks.get(key);
+  if (inflight) {
+    return await inflight;
+  }
+
+  let hub = hubs.get(key);
+  if (hub?.httpServer) {
+    return hub;
+  }
+
+  const initPromise = (async () => {
+    const createdHere = !hub;
+    if (!hub) {
+      hub = getOrCreateSharedWorldHub({ configPath: cfg.configPath });
+    }
+
+    if (!hub.httpServer) {
+      const server = http.createServer(async (req, res) => {
+        try {
+          const reqUrl = new URL(req.url || "/", `http://${hub!.host}:${hub!.port}`);
+          const method = req.method || "GET";
+          let bodyBuf: Buffer | undefined;
+          if (method === "POST" || method === "PUT" || method === "PATCH") {
+            const chunks: Buffer[] = [];
+            for await (const chunk of req) {
+              chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+            }
+            bodyBuf = Buffer.concat(chunks);
+          }
+
+          const headers = new Headers();
+          for (const [k, v] of Object.entries(req.headers)) {
+            if (typeof v === "string") headers.set(k, v);
+            else if (Array.isArray(v)) headers.set(k, v.join(", "));
+          }
+
+          const webReq = new Request(reqUrl.toString(), {
+            method,
+            headers,
+            body: bodyBuf && bodyBuf.length > 0 ? new Uint8Array(bodyBuf) : undefined,
+          });
+
+          const webRes = await hub!.router.app.fetch(webReq);
+          res.statusCode = webRes.status;
+          webRes.headers.forEach((val, key) => {
+            res.setHeader(key, val);
+          });
+          const arrayBuf = await webRes.arrayBuffer();
+          res.end(Buffer.from(arrayBuf));
+        } catch (err: any) {
+          res.statusCode = 500;
+          res.setHeader("content-type", "text/plain; charset=utf-8");
+          res.end(err?.message || String(err));
+        }
+      });
+
+      const disposedHubs = getGlobalDisposedHubSet();
+      try {
+        await new Promise<void>((resolve, reject) => {
+          if (disposedHubs.has(hub!)) {
+            reject(new Error("[EMA World Server Panic] SharedWorldHub was disposed before bind."));
+            return;
+          }
+          server.once("error", (err) => {
+            reject(
+              new Error(
+                `[EMA World Server Panic] Failed to bind HTTP server on ${hub!.host}:${hub!.port}: ${err.message}`,
+              ),
+            );
+          });
+          server.listen(hub!.port, hub!.host, () => {
+            if (disposedHubs.has(hub!)) {
+              server.close(() => {
+                reject(
+                  new Error(
+                    "[EMA World Server Panic] SharedWorldHub was disposed during HTTP bind.",
+                  ),
+                );
+              });
+              return;
+            }
+            hub!.httpServer = server;
+            resolve();
+          });
+        });
+      } catch (err) {
+        if (createdHere && !disposedHubs.has(hub)) {
+          hub.dispose();
+        }
+        throw err;
+      }
+    }
+
+    return hub;
+  })();
+
+  locks.set(key, initPromise);
+  try {
+    return await initPromise;
+  } finally {
+    locks.delete(key);
+  }
+}

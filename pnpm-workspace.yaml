@@ -1,5 +1,7 @@
 packages:
-  - packages/*
+  - "packages/*"
 
-patchedDependencies:
-  '@hokify/agenda@6.3.0': patches/@hokify__agenda@6.3.0.patch
+allowBuilds:
+  '@google/genai': true
+  esbuild: true
+  protobufjs: true

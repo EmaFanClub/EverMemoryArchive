@@ -1,0 +1,44 @@
+{
+  "name": "ema-beta-workbench",
+  "version": "1.0.0",
+  "type": "module",
+  "penguin": {
+    "version": "2026.12.10.4",
+    "appCenter": {
+      "show": true,
+      "title": "EMA (Beta)",
+      "titleZh": "测试版EMA",
+      "icon": "ui/icon.svg",
+      "tab": "ema-beta"
+    },
+    "modules": [
+      {
+        "name": "Workbench",
+        "requires": {
+          "host": {
+            "iface": "@prismshadow/penguin-server#WorkbenchHost",
+            "from": "Host"
+          }
+        },
+        "provides": {
+          "main": "@prismshadow/penguin-server#WorkbenchMain"
+        },
+        "contributes": {
+          "WebModule.sessionTabs": [
+            {
+              "id": "ema-beta.main",
+              "key": "ema-beta",
+              "title": "EMA (Beta)",
+              "titleZh": "测试版EMA",
+              "renderer": {
+                "iframe": {
+                  "src": "ui/index.html"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

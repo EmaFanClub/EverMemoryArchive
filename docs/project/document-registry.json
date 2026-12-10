@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-07-26",
+  "updatedAt": "2026-12-10",
   "canonicalPlan": "EMA_PRODUCT_DEVELOPMENT_PLAN.md",
   "entries": [
     {
@@ -835,6 +835,66 @@
       "status": "living",
       "owner": "ema_ops",
       "purpose": "S3 完成后 production 不变性、writer 与隔离 artifact 核验"
+    },
+    {
+      "path": "docs/operations/s3-production-completion-read-only-baseline-2026-07-28.md",
+      "status": "reference",
+      "owner": "ema_ops",
+      "purpose": "S3 production completion 只读身份、配置、受保护数据、writer 与运行态基线"
+    },
+    {
+      "path": "docs/operations/s3-production-rollout.md",
+      "status": "living",
+      "owner": "ema_ops",
+      "purpose": "S3 production 上线前只读基线、私密快照、全栈恢复/migration 演练、actor 3 冻结与 GO/NO-GO 门禁"
+    },
+    {
+      "path": "docs/operations/g5-protected-data-rollout-2026-07-29.md",
+      "status": "reference",
+      "owner": "ema_ops",
+      "purpose": "G5 immutable artifact, protected-data snapshot, migration/vector gates, deployment attempt, post-comparison and G6 blockers"
+    },
+    {
+      "path": "docs/operations/s3-production-mongo-authority.md",
+      "status": "living",
+      "owner": "ema_life_world",
+      "purpose": "S3 production Mongo authority 与 additive migration 运维契约"
+    },
+    {
+      "path": "docs/quality/s3-production-readiness-qa-report.md",
+      "status": "reference",
+      "owner": "ema_qa",
+      "purpose": "S3 production readiness independent QA and rollout authorization evidence"
+    },
+    {
+      "path": "docs/operations/sleep-wake-p0-production-baseline.md",
+      "status": "living",
+      "owner": "ema_ops",
+      "purpose": "Sleep/Wake P0 与 lifecycle persistence production 基线、快照、上线及持久数据核验"
+    },
+    {
+      "path": "docs/operations/production-composition-release-gates.md",
+      "status": "living",
+      "owner": "ema_leader",
+      "purpose": "生产组合清单、实际路由 E2E、语义迁移、不可变工件与受保护数据发布门禁"
+    },
+    {
+      "path": "docs/contracts/s3/production-authority-executor-bridge.md",
+      "status": "active",
+      "owner": "ema_life_world/ema_runtime",
+      "purpose": "S3 生产活动权威、兼容桥、执行与证据提交契约"
+    },
+    {
+      "path": "docs/operations/web-service-restore-2026-12-10.md",
+      "status": "reference",
+      "owner": "ema_ops",
+      "purpose": "Phase 2 Web 基础服务不可变工件重建、隔离演练、快照与恢复验证证据"
+    },
+    {
+      "path": "docs/TRAINING.md",
+      "status": "reference",
+      "owner": "ema_runtime",
+      "purpose": "EMA 伴侣工坊训练流程与适配说明（随内核迁移合入）"
     }
   ]
 }

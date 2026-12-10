@@ -1,0 +1,353 @@
+import fs from "node:fs";
+import path from "node:path";
+import {
+  EmaBetaWorldKernelStore,
+  inspectLegacyEjsonSnapshot,
+  type EmaGlobalConfig,
+  type GoalStatus,
+} from "@prism-shadow/EverMemoryArchive";
+import {
+  assertSafeId,
+  toErrorMessage,
+  type WorkbenchRequest,
+  type WorkbenchResponse,
+} from "../shared.js";
+import {
+  getPersona,
+  listPersonas,
+  resolveTargetPersonaId,
+  createPersona,
+  updatePersonaProfile,
+} from "../services/persona-store.js";
+import { getPersonaChatState, writeChatSessionAtomic } from "../services/chat-session.js";
+
+const kernelStores = new Map<string, EmaBetaWorldKernelStore>();
+
+export function getOrCreateKernelStore(globalCfg: EmaGlobalConfig): EmaBetaWorldKernelStore {
+  const dbPath = path.resolve(path.join(globalCfg.world.dataDir, "world-kernel.sqlite"));
+  const existing = kernelStores.get(dbPath);
+  if (existing) return existing;
+  const created = new EmaBetaWorldKernelStore(dbPath);
+  kernelStores.set(dbPath, created);
+  return created;
+}
+
+export function closeAllKernelStores(): void {
+  for (const store of kernelStores.values()) {
+    try {
+      store.close();
+    } catch {
+      // ignore close failures on shutdown
+    }
+  }
+  kernelStores.clear();
+}
+
+export interface KernelWorldRouteContext {
+  req: WorkbenchRequest;
+  routePath: string;
+  personasDir: string;
+  globalCfg: EmaGlobalConfig;
+}
+
+export async function handleKernelWorldRoute(
+  ctx: KernelWorldRouteContext,
+): Promise<WorkbenchResponse | null> {
+  const { req, routePath, personasDir, globalCfg } = ctx;
+  if (!routePath.startsWith("/kernel")) return null;
+
+  const store = getOrCreateKernelStore(globalCfg);
+
+  if (req.method === "GET" && routePath === "/kernel/snapshot") {
+    const personaId = resolveTargetPersonaId(req.query?.id, personasDir);
+    if (!personaId) {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          personaId: null,
+          places: store.listPlaces(),
+          snapshot: null,
+        },
+      };
+    }
+    const safePid = assertSafeId(personaId, "personaId");
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        personaId: safePid,
+        snapshot: store.getSnapshot(safePid),
+      },
+    };
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/intent") {
+    const body = (req.body || {}) as {
+      id?: string;
+      personaId?: string;
+      actionId?: string;
+      targetLocationId?: string;
+      goalId?: string;
+      proposalId?: string;
+      idempotencyKey?: string;
+      expectedFactToken?: string;
+      expectedGeneration?: number;
+      note?: string;
+      forgedOutcome?: unknown;
+      forgedRetryAt?: unknown;
+    };
+    const personaId = resolveTargetPersonaId(body.id || body.personaId, personasDir);
+    if (!personaId) return { status: 400, body: { error: "personaId is required." } };
+    if (!body.actionId || !body.expectedFactToken || !body.idempotencyKey) {
+      return {
+        status: 400,
+        body: { error: "actionId, expectedFactToken, and idempotencyKey are required." },
+      };
+    }
+    const safePid = assertSafeId(personaId, "personaId");
+    const receipt = store.submitIntent({
+      personaId: safePid,
+      actionId: body.actionId.trim(),
+      targetLocationId: body.targetLocationId?.trim() || undefined,
+      goalId: body.goalId?.trim() || undefined,
+      proposalId: body.proposalId?.trim() || undefined,
+      idempotencyKey: body.idempotencyKey.trim(),
+      expectedFactToken: body.expectedFactToken.trim(),
+      expectedGeneration: body.expectedGeneration,
+      note: body.note?.trim() || undefined,
+      forgedOutcome: body.forgedOutcome,
+      forgedRetryAt: body.forgedRetryAt,
+    });
+    return {
+      status: receipt.accepted ? 200 : 409,
+      body: {
+        ok: receipt.accepted,
+        receipt,
+        snapshot: store.getSnapshot(safePid),
+      },
+    };
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/actor-enabled") {
+    const body = (req.body || {}) as { id?: string; personaId?: string; enabled?: boolean };
+    const personaId = resolveTargetPersonaId(body.id || body.personaId, personasDir);
+    if (!personaId) return { status: 400, body: { error: "personaId is required." } };
+    if (typeof body.enabled !== "boolean") {
+      return { status: 400, body: { error: "enabled boolean is required." } };
+    }
+    const safePid = assertSafeId(personaId, "personaId");
+    const presence = store.setActorEnabled(safePid, body.enabled);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        presence,
+        snapshot: store.getSnapshot(safePid),
+      },
+    };
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/goals") {
+    const body = (req.body || {}) as {
+      id?: string;
+      personaId?: string;
+      title?: string;
+      category?: string;
+      targetCount?: number;
+    };
+    const personaId = resolveTargetPersonaId(body.id || body.personaId, personasDir);
+    if (!personaId) return { status: 400, body: { error: "personaId is required." } };
+    if (!body.title?.trim()) return { status: 400, body: { error: "title is required." } };
+    const safePid = assertSafeId(personaId, "personaId");
+    const goal = store.createGoal({
+      personaId: safePid,
+      title: body.title,
+      category: body.category,
+      targetCount: body.targetCount,
+    });
+    return { status: 200, body: { ok: true, goal, snapshot: store.getSnapshot(safePid) } };
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/goals/status") {
+    const body = (req.body || {}) as {
+      id?: string;
+      personaId?: string;
+      goalId?: string;
+      status?: GoalStatus;
+    };
+    const personaId = resolveTargetPersonaId(body.id || body.personaId, personasDir);
+    if (!personaId || !body.goalId || !body.status) {
+      return { status: 400, body: { error: "personaId, goalId, and status are required." } };
+    }
+    const safePid = assertSafeId(personaId, "personaId");
+    const goal = store.setGoalStatus(safePid, body.goalId, body.status);
+    if (!goal) return { status: 404, body: { error: "Goal not found." } };
+    return { status: 200, body: { ok: true, goal, snapshot: store.getSnapshot(safePid) } };
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/proposals") {
+    const body = (req.body || {}) as {
+      id?: string;
+      personaId?: string;
+      title?: string;
+      suggestedActionId?: string;
+      targetLocationId?: string;
+      reason?: string;
+    };
+    const personaId = resolveTargetPersonaId(body.id || body.personaId, personasDir);
+    if (!personaId || !body.title?.trim() || !body.suggestedActionId?.trim()) {
+      return {
+        status: 400,
+        body: { error: "personaId, title, and suggestedActionId are required." },
+      };
+    }
+    const safePid = assertSafeId(personaId, "personaId");
+    const proposal = store.createProposal({
+      personaId: safePid,
+      title: body.title,
+      suggestedActionId: body.suggestedActionId,
+      targetLocationId: body.targetLocationId,
+      reason: body.reason,
+    });
+    return { status: 200, body: { ok: true, proposal, snapshot: store.getSnapshot(safePid) } };
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/proposals/respond") {
+    const body = (req.body || {}) as {
+      id?: string;
+      personaId?: string;
+      proposalId?: string;
+      decision?: "accept" | "reject" | "reschedule";
+      rescheduledNote?: string;
+      idempotencyKey?: string;
+    };
+    const personaId = resolveTargetPersonaId(body.id || body.personaId, personasDir);
+    if (!personaId || !body.proposalId || !body.decision) {
+      return {
+        status: 400,
+        body: { error: "personaId, proposalId, and decision are required." },
+      };
+    }
+    const safePid = assertSafeId(personaId, "personaId");
+    try {
+      const outcome = store.respondProposal({
+        personaId: safePid,
+        proposalId: body.proposalId,
+        decision: body.decision,
+        rescheduledNote: body.rescheduledNote,
+        idempotencyKey: body.idempotencyKey,
+      });
+      return {
+        status: 200,
+        body: { ok: true, ...outcome, snapshot: store.getSnapshot(safePid) },
+      };
+    } catch (err) {
+      return { status: 409, body: { error: toErrorMessage(err) } };
+    }
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/import-legacy-preview") {
+    const body = (req.body || {}) as { snapshotPath?: string; actorId?: number };
+    if (!body.snapshotPath?.trim()) {
+      return { status: 400, body: { error: "snapshotPath is required." } };
+    }
+    try {
+      const summary = inspectLegacyEjsonSnapshot(body.snapshotPath.trim(), body.actorId ?? 1);
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          summary: {
+            actorId: summary.actorId,
+            name: summary.name,
+            enabled: summary.enabled,
+            messageCount: summary.messageCount,
+            shortTermMemories: summary.shortTermMemories,
+            longTermMemories: summary.longTermMemories,
+          },
+        },
+      };
+    } catch (err) {
+      return { status: 400, body: { error: toErrorMessage(err) } };
+    }
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/import-legacy-apply") {
+    const body = (req.body || {}) as {
+      snapshotPath?: string;
+      actorId?: number;
+      targetPersonaId?: string;
+    };
+    if (!body.snapshotPath?.trim()) {
+      return { status: 400, body: { error: "snapshotPath is required." } };
+    }
+    try {
+      const summary = inspectLegacyEjsonSnapshot(body.snapshotPath.trim(), body.actorId ?? 1);
+      const targetId = assertSafeId(
+        (body.targetPersonaId || `legacy_${summary.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "_")}`).trim(),
+        "personaId",
+      );
+      if (!getPersona(targetId, personasDir, globalCfg)) {
+        createPersona(
+          {
+            id: targetId,
+            name: summary.name,
+            owner: "主人",
+          },
+          personasDir,
+          globalCfg,
+        );
+      }
+      if (summary.memories.length > 0) {
+        updatePersonaProfile(
+          {
+            id: targetId,
+            displayName: `${summary.name} (导入副本)`,
+            summary: summary.memories.slice(0, 6).join("；"),
+          },
+          personasDir,
+          globalCfg,
+        );
+      }
+      const chat = getPersonaChatState(targetId, personasDir);
+      if (summary.messages.length > 0) {
+        chat.messages = summary.messages.map((m, i) => ({
+          id: `legacy_msg_${i + 1}`,
+          role: m.role === "user" ? "user" : "companion",
+          speaker: m.role === "user" ? "player" : targetId,
+          text: m.text,
+          at: new Date(m.timestamp ?? Date.now()).toISOString(),
+        }));
+        chat.updatedAt = new Date().toISOString();
+        writeChatSessionAtomic(path.join(personasDir, targetId), chat);
+      }
+      // Preserve source disabled boundary (`enabled=false` stays disabled).
+      const presence = store.setActorEnabled(targetId, summary.enabled);
+      for (let i = 0; i < Math.min(8, summary.memories.length); i++) {
+        store.upsertKnowledge(
+          targetId,
+          `legacy:memory:${i + 1}`,
+          summary.memories[i],
+          "reported",
+          `snapshot:actor:${summary.actorId}`,
+        );
+      }
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          personaId: targetId,
+          importedMessages: summary.messages.length,
+          importedMemories: summary.memories.length,
+          presence,
+          personas: listPersonas(personasDir),
+        },
+      };
+    } catch (err) {
+      return { status: 400, body: { error: toErrorMessage(err) } };
+    }
+  }
+
+  return null;
+}

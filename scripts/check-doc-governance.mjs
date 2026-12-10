@@ -8,6 +8,7 @@ const allowedRootMarkdown = new Set([
   "AGENTS.md",
   "EMA_PRODUCT_DEVELOPMENT_PLAN.md",
   "README.md",
+  "CHANGELOG.md",
 ]);
 const registryPath = "docs/project/document-registry.json";
 const requiredPaths = [

@@ -1,36 +1,34 @@
 /**
- * This is the core package of the EverMemoryArchive.
+ * @prism-shadow/ema - Core Entry Point
  *
- * @module ema
+ * EverMemoryArchive System Prompt & Personality Configuration Library.
+ * Mission: We build lifelong AI companions that grow, remember, and evolve with you.
  */
 
-export type {
-  ConversationMessage,
-  ConversationUserMessage,
-  ConversationActorMessage,
-  VectorIndexStatus,
-  LifeActivityEntity,
-} from "./db";
-export * from "./server";
-export * from "./shared/schema";
-export * from "./config/index";
-export * from "./agent";
-export * from "./actor";
-export * from "./bus";
-export * from "./channel";
-export * from "./controller";
-export * from "./gateway";
-export type { ModelExecutionSnapshot } from "./llm/execution_guard";
-export * from "./memory/base";
-export * from "./memory/embedding_client";
-export * from "./memory/embedding_models";
-export * from "./memory/remediation";
-export * from "./token_usage";
-export * from "./trainer";
-export * from "./workspace";
-export * from "./stickers";
-export * from "./world";
-export * from "./life";
-export * from "./interests";
-export type { Tool } from "./tools/base";
-export * from "./sandbox";
+export * from "./types.js";
+export * from "./interfaces.js";
+export * from "./channel.js";
+export * from "./router.js";
+export * from "./input-batcher.js";
+export * from "./media-scratchpad.js";
+export * from "./worlds/sqlite-store.js";
+export * from "./worlds/penguin-channel-world.js";
+export * from "./worlds/bilibili/index.js";
+export * from "./worlds/web/index.js";
+export * from "./config.js";
+export * from "./sandbox/index.js";
+export * from "./world-server.js";
+export * from "./prompts/index.js";
+export * from "./builder.js";
+export * from "./minimal.js";
+export * from "./cognition/index.js";
+export * from "./compaction/index.js";
+export * from "./dreaming/index.js";
+export * from "./activities/index.js";
+export * from "./budget/index.js";
+export * from "./personal/index.js";
+export * from "./senses/index.js";
+export * from "./training/index.js";
+export * from "./testing/index.js";
+export * from "./cli.js";
+export * from "./kernel/index.js";

@@ -1,9 +1,0 @@
-# 对话（Conversation）
-
-## 会话列表
-
-{CONVERSATIONS}
-
-## 当前会话：{CURRENT_CONVERSATION}
-
-{CONVERSATION_WINDOW}

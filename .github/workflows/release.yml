@@ -1,0 +1,71 @@
+# Release: cut one GitHub release for EverMemoryArchive and its PenguinHarness plugins.
+#
+# Tag the release as `v<version>`, e.g. `v0.1.0`. The workflow checks every package manifest
+# matches `<version>`, builds, typechecks, runs unit tests, packs every package into a `.tgz`
+# tarball, and attaches all tarballs to a GitHub Release with the matching CHANGELOG section.
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Read version from tag
+        id: tag
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify every package carries the tag version
+        run: |
+          version="${{ steps.tag.outputs.version }}"
+          for manifest in packages/*/package.json; do
+            declared=$(node -p "require('./' + process.argv[1]).version" "$manifest")
+            if [ "$declared" != "$version" ]; then
+              echo "$manifest says $declared, tag says $version" >&2
+              exit 1
+            fi
+          done
+
+      - name: Build, typecheck, and test
+        run: |
+          pnpm build
+          pnpm typecheck
+          pnpm test
+
+      - name: Pack every package
+        run: pnpm -r exec pnpm pack --pack-destination "$RUNNER_TEMP"
+
+      - name: Create GitHub release with changelog and tarballs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          awk -v ver="$VERSION" '
+            $0 ~ "^## \\[" ver "\\]" { on=1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md | sed '/./,$!d' > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "v$VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            "$RUNNER_TEMP"/*.tgz

@@ -1,0 +1,72 @@
+{
+  "name": "@local/ema-beta",
+  "version": "0.3.0",
+  "description": "测试版EMA：基于 Penguin 内核与 EMA 伴侣工坊重做的确定性轻世界/目标/防风暴伴侣系统（与市场版 @penguinharness/use-ema 完全隔离）。",
+  "keywords": [
+    "penguin-plugin",
+    "penguinharness",
+    "ema",
+    "evermemoryarchive"
+  ],
+  "author": "Ema Fan Club",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EmaFanClub/EverMemoryArchive.git",
+    "directory": "packages/use-ema"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./module": {
+      "types": "./dist/module.d.ts",
+      "default": "./dist/module.js"
+    },
+    "./persona-contract": {
+      "types": "./dist/persona-contract.d.ts",
+      "default": "./dist/persona-contract.js"
+    },
+    "./world-contract": {
+      "types": "./dist/world-contract.d.ts",
+      "default": "./dist/world-contract.js"
+    }
+  },
+  "files": [
+    "dist",
+    "skills",
+    "workbenches",
+    "icon.svg",
+    "icon.png",
+    "ifaces.json",
+    "README.md"
+  ],
+  "scripts": {
+    "gen:ifaces": "penguin-gen-ifaces --project tsconfig.json --out ifaces.json",
+    "build": "pnpm run gen:ifaces && tsup",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.ui.json --noEmit",
+    "test": "vitest run"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "peerDependencies": {
+    "@prismshadow/penguin-core": ">=0.2.21"
+  },
+  "peerDependenciesMeta": {
+    "@prismshadow/penguin-core": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@prism-shadow/EverMemoryArchive": "workspace:*",
+    "@prismshadow/penguin-core": "^0.2.21",
+    "hono": "^4.13.16",
+    "playwright": "^1.65.0",
+    "smol-toml": "^1.9.1"
+  }
+}

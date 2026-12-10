@@ -1,0 +1,82 @@
+{
+ "hash": "a478c7249475cf0b588429f9329e9fc1312858ea1dd8c1924f4937b60d71c863",
+ "ifaces": {},
+ "types": {},
+ "modules": {
+  "EmaWorldQQBotPlugin": {
+   "name": "EmaWorldQQBotPlugin",
+   "kind": "module",
+   "requires": {},
+   "provides": {},
+   "contributes": {
+    "PluginLibraryModule.cards": [
+     {
+      "id": "ema-world-qqbot.card",
+      "title": "EMA World · Official QQ Bot",
+      "titleZh": "EMA 世界 · 官方 QQ 机器人",
+      "descriptionZh": "基于腾讯 QQ 开放平台官方 Bot API（WebSocket 零域名直连 + HTTPS Ed25519 Webhook）的水平世界插件，支持单聊、群聊 @ 与富媒体收发。",
+      "shortDescription": "Official Tencent QQ Bot World plugin for EMA (WebSocket + Ed25519 Webhook).",
+      "shortDescriptionZh": "官方 QQ 机器人世界插件（WebSocket / Webhook）。",
+      "category": "learning-life",
+      "preinstall": false
+     }
+    ],
+    "UseEmaPlugin.worlds": [
+     {
+      "id": "ema-world-qqbot.world",
+      "worldId": "qqbot",
+      "displayName": "官方 QQ 机器人",
+      "description": "腾讯 QQ 开放平台官方机器人通道（C2C 单聊 + 群聊 @ + 富媒体，支持无 UI 远程服务器 WebSocket 直连与 Webhook 回调）。",
+      "packageName": "@penguinharness/ema-world-qqbot",
+      "capabilities": {
+       "c2c": true,
+       "groupMention": true,
+       "media": true,
+       "voice": true,
+       "recall": true,
+       "websocket": true,
+       "webhook": true
+      },
+      "configFields": [
+       {
+        "key": "appId",
+        "label": "AppID",
+        "type": "text",
+        "placeholder": "102000000",
+        "required": true
+       },
+       {
+        "key": "appSecret",
+        "label": "AppSecret",
+        "type": "secret",
+        "required": true
+       },
+       {
+        "key": "transport",
+        "label": "连接模式",
+        "type": "select",
+        "options": [
+         "websocket",
+         "webhook",
+         "passive"
+        ]
+       },
+       {
+        "key": "sandbox",
+        "label": "沙箱环境",
+        "type": "boolean"
+       }
+      ]
+     }
+    ]
+   },
+   "children": []
+  }
+ },
+ "plugin": {
+  "modules": [
+   "EmaWorldQQBotPlugin"
+  ],
+  "replaces": []
+ }
+}
