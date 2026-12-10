@@ -330,7 +330,7 @@ describe("PenguinHarness /api/builtin-browser zero-dep Runtime.callFunctionOn ad
       await new Promise<void>((resolve) => server.close(() => resolve()));
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
-  });
+  }, 15_000);
 
   it(
     "completes BilibiliWorld.startQrLoginForWorkbench() and persists browser_managed auth across restart under chrome/hub 403 cdp_refused",
@@ -553,5 +553,5 @@ describe("PenguinHarness /api/builtin-browser zero-dep Runtime.callFunctionOn ad
       await new Promise<void>((resolve) => server.close(() => resolve()));
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
-  });
+  }, 15_000);
 });

@@ -120,25 +120,48 @@ export function estimateActiveContextTokensFromTrace(traceJsonlContent: string):
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
-  let lastCompactionEndIdx = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].includes('"compaction_end"')) {
-      lastCompactionEndIdx = i;
-    }
-  }
-  const records: any[] = [];
-  let fallbackTokens = 0;
-  for (let i = lastCompactionEndIdx + 1; i < lines.length; i++) {
+
+  const parsedLines = lines.map((line) => {
     try {
-      const parsed = JSON.parse(lines[i]);
+      const parsed = JSON.parse(line);
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        records.push(parsed);
-        continue;
+        return { line, parsed: parsed as Record<string, unknown> };
       }
     } catch {
       // Malformed/partial line — fall back to Penguin character heuristic
     }
-    fallbackTokens += approximateTokens(lines[i]);
+    return { line, parsed: null };
+  });
+
+  let lastCompactionEndIdx = -1;
+  for (let i = 0; i < parsedLines.length; i++) {
+    const rec = parsedLines[i].parsed;
+    const payload = rec?.payload;
+    if (
+      rec?.type === "event_msg" &&
+      payload &&
+      typeof payload === "object" &&
+      !Array.isArray(payload) &&
+      (payload as Record<string, unknown>).type === "compaction_end"
+    ) {
+      lastCompactionEndIdx = i;
+    }
+  }
+
+  const records: any[] = [];
+  let fallbackTokens = 0;
+  for (let i = lastCompactionEndIdx + 1; i < parsedLines.length; i++) {
+    const { line, parsed } = parsedLines[i];
+    if (
+      parsed &&
+      parsed.payload &&
+      typeof parsed.payload === "object" &&
+      !Array.isArray(parsed.payload)
+    ) {
+      records.push(parsed);
+    } else {
+      fallbackTokens += approximateTokens(line);
+    }
   }
   return approximateMessagesTokens(records) + fallbackTokens;
 }

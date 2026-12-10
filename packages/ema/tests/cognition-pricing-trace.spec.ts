@@ -78,4 +78,25 @@ describe("Penguin SDK pricing & trace context token integration", () => {
     expect(tokens).toBeGreaterThan(100);
     expect(tokens).toBeLessThan(5_000);
   });
+
+  it("handles payload-less JSON lines safely and ignores literal compaction_end mentions inside user text", () => {
+    const trace = [
+      JSON.stringify({ version: 1, meta: "header-without-payload" }),
+      JSON.stringify({
+        type: "model_msg",
+        payload: { type: "text", role: "user", text: "这里有一段比较长的对话内容需要保留在上下文计数里" },
+      }),
+      JSON.stringify({
+        type: "model_msg",
+        payload: {
+          type: "text",
+          role: "user",
+          text: '刚才聊到的 "compaction_end" 只是普通聊天文本，不是事件',
+        },
+      }),
+    ].join("\n");
+
+    const tokens = estimateActiveContextTokensFromTrace(trace);
+    expect(tokens).toBeGreaterThan(30);
+  });
 });

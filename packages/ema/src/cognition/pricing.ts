@@ -34,6 +34,7 @@ const FALLBACK_MODEL_PRICING_PER_M: Record<string, ModelPricingRates> = {
 let cachedProjectPricing: {
   configPath: string;
   mtimeMs: number;
+  size: number;
   byModelId: Map<string, ModelPricingRates>;
   byProviderModel: Map<string, ModelPricingRates>;
 } | null = null;
@@ -59,7 +60,8 @@ function loadProjectPricingTable(projectConfigPath?: string): {
     if (
       cachedProjectPricing &&
       cachedProjectPricing.configPath === cfgPath &&
-      cachedProjectPricing.mtimeMs === stat.mtimeMs
+      cachedProjectPricing.mtimeMs === stat.mtimeMs &&
+      cachedProjectPricing.size === stat.size
     ) {
       return cachedProjectPricing;
     }
@@ -85,8 +87,14 @@ function loadProjectPricingTable(projectConfigPath?: string): {
           modelId &&
           pr &&
           typeof pr.cache_read === "number" &&
+          Number.isFinite(pr.cache_read) &&
+          pr.cache_read >= 0 &&
           typeof pr.cache_write === "number" &&
-          typeof pr.output === "number"
+          Number.isFinite(pr.cache_write) &&
+          pr.cache_write >= 0 &&
+          typeof pr.output === "number" &&
+          Number.isFinite(pr.output) &&
+          pr.output >= 0
         ) {
           const rates: ModelPricingRates = {
             cacheRead: pr.cache_read,
@@ -101,6 +109,7 @@ function loadProjectPricingTable(projectConfigPath?: string): {
     cachedProjectPricing = {
       configPath: cfgPath,
       mtimeMs: stat.mtimeMs,
+      size: stat.size,
       byModelId,
       byProviderModel,
     };
