@@ -13,15 +13,14 @@
  * - `dispose()` waits for any in-flight tick to finish cleanly before closing SQLite.
  */
 
-import crypto from "node:crypto";
-import {
-  type LlmCallOptions,
-  PenguinServerLLMClient,
-  emptyMetrics,
-} from "../cognition/llm-client.js";
-import { extractJsonFromLlm } from "../cognition/persona-mutator.js";
+import { emptyMetrics } from "../cognition/llm-client.js";
 import type { CommonGroundMap } from "../cognition/types.js";
-import { selectProactiveMoment } from "./proactive-moments.js";
+import {
+  runSingleActorIdleWakeupTick,
+  type IdleWakeupActorSessionInput,
+  type IdleWakeupActorSessionOutcome,
+} from "./actor-wakeup-runner.js";
+import { EmaActivityRegistry } from "./open-loop-activity.js";
 import {
   evaluateQuietPolicy,
   getLocalTimeParts,
@@ -31,231 +30,34 @@ import {
 import { validateProactiveOutboundMessage } from "./net-guard.js";
 import { EmaActivityStore, type RouteKey } from "./store.js";
 import type {
-  ActivityEvaluationResult,
   AmbientSenseSnapshot,
   DeliverIntentOutcome,
   DreamJournalEntry,
-  EmaActivityContribution,
-  OpenLoopRecord,
   ProactiveIntent,
-  ProactiveMomentSelection,
   QuietPolicyConfig,
   QuietPolicyDecision,
 } from "./types.js";
+import {
+  computeNextOrganicWakeDelayMs,
+  resolveEffectiveWakeBand,
+  type OrganicWakePlan,
+} from "./wake-planner.js";
 
-export class EmaActivityRegistry {
-  private readonly items = new Map<string, EmaActivityContribution>();
-
-  register(contribution: EmaActivityContribution): void {
-    this.items.set(contribution.id, contribution);
-  }
-
-  unregister(id: string): boolean {
-    return this.items.delete(id);
-  }
-
-  get(id: string): EmaActivityContribution | undefined {
-    return this.items.get(id);
-  }
-
-  list(): EmaActivityContribution[] {
-    return [...this.items.values()];
-  }
-}
-
-export interface OpenLoopAmbientActivityOptions {
-  client: PenguinServerLLMClient;
-  targetCharacter: string;
-  protagonistCharacter?: string;
-  /** Neutral evaluator agent ID (default: "default_agent"). */
-  evaluatorAgentId?: string;
-  /** Cost-tiered fast model for periodic ambient evaluation (optional; uses agent default if omitted). */
-  fastModel?: {
-    provider?: string;
-    modelId?: string;
-    thinkingLevel?: "low" | "medium" | "high" | "xhigh" | "max";
-  };
-}
-
-/**
- * Built-in activity plugin: inspects due/upcoming Open Loops and strictly scoped ambient context,
- * choosing naturally between `proactive_message`, `diary_only`, or `noop`.
- */
-export class OpenLoopAmbientActivity implements EmaActivityContribution {
-  public readonly id = "builtin-open-loop-ambient";
-  public readonly name = "Open-Loop & Ambient Daily Activity";
-  public readonly description =
-    "Follows up naturally on due Open Loops or writes quiet first-person diary entries.";
-
-  private readonly client: PenguinServerLLMClient;
-  private readonly targetCharacter: string;
-  private readonly protagonistCharacter: string;
-  private readonly evaluatorAgentId: string;
-  private readonly fastModel?: OpenLoopAmbientActivityOptions["fastModel"];
-
-  constructor(options: OpenLoopAmbientActivityOptions) {
-    this.client = options.client;
-    this.targetCharacter = options.targetCharacter || "Companion";
-    this.protagonistCharacter = options.protagonistCharacter || "主人";
-    this.evaluatorAgentId = options.evaluatorAgentId || "default_agent";
-    this.fastModel = options.fastModel;
-  }
-
-  private callOpts(): LlmCallOptions {
-    return {
-      agentId: this.evaluatorAgentId,
-      ...(this.fastModel?.provider && this.fastModel?.modelId
-        ? { provider: this.fastModel.provider, modelId: this.fastModel.modelId }
-        : {}),
-      thinkingLevel: this.fastModel?.thinkingLevel ?? "low",
-    };
-  }
-
-  async evaluate(context: AmbientSenseSnapshot): Promise<ActivityEvaluationResult> {
-    const dueSummary =
-      context.dueOpenLoops.length > 0
-        ? context.dueOpenLoops
-            .map((l) => `- [${l.id}] ${l.title}: ${l.summary} (已跟进 ${l.followUpCount} 次)`)
-            .join("\n")
-        : "（当前无已到期钩子）";
-
-    const upcomingSummary =
-      context.upcomingOpenLoops.length > 0
-        ? context.upcomingOpenLoops
-            .map((l) => `- [${l.id}] ${l.title}: ${l.summary}`)
-            .join("\n")
-        : "（无）";
-
-    const recentDiary =
-      context.recentJournalEntries.length > 0
-        ? context.recentJournalEntries
-            .slice(0, 3)
-            .map((j) => `- [${j.kind} · ${j.mood}] ${j.title}: ${j.content.slice(0, 120)}`)
-            .join("\n")
-        : "（近期无手账）";
-
-    const gapDesc =
-      context.hoursSinceLastUserMessage !== null
-        ? `${context.hoursSinceLastUserMessage.toFixed(1)} 小时`
-        : "尚未记录";
-
-    const prompt = [
-      `[EMA_AMBIENT_ACTIVITY]`,
-      `你是伴侣「${this.targetCharacter}」的内在自主活动心智（面向「${this.protagonistCharacter}」）。`,
-      `当前本地时间：${context.localTimeText}（${context.dayOfWeek}），距离本频道上次互动：${gapDesc}，目标作用域：${context.targetScope}。`,
-      ``,
-      `【本作用域已到期的未闭合事件（Open Loops）】`,
-      dueSummary,
-      ``,
-      `【本作用域即将到来/待跟进事件】`,
-      upcomingSummary,
-      ``,
-      `【最近写过的日常手账（避免重复）】`,
-      recentDiary,
-      ``,
-      `【本作用域近期记忆摘录】`,
-      context.recentScopedMemoryExcerpt || "（暂无）",
-      ``,
-      `请自主判断此刻最自然、像真实朋友一样的做法（三选一）：`,
-      `1. "noop" 或 "diary_only"（默认首选）：真实的人大部分时候只是顺手看一眼静悄悄的群、继续做自己的事（看番/画画/发呆/喝奶茶）或写 1~2 句第一人称小手账，绝不为了“定时打卡”硬找话聊；一天发 0~1 条完全正常！`,
-      `2. "proactive_message"（克制使用）：仅当上面有明确已到期的 Open Loop 值得顺口关心，或此刻你真心有一个具体、自然、不突兀的小念头/延续群里聊过的梗想随口说 1~2 句时才选；严禁「早安/吃了吗/在干嘛/好久没说话」这类机械套话；若关联了 Open Loop，必须原样填写对应 id。`,
-      ``,
-      `同时估算一个符合你当下生活节奏的 nextCheckMinutes（整数 60~240，表示你大概过多久会再随手瞄一眼群，比如工作日午后专心摸鱼可设 150~210，傍晚放松可设 70~130）。`,
-      ``,
-      `请严格输出纯 JSON：`,
-      `{"kind":"proactive_message|diary_only|noop","relatedLoopId":"","mood":"warm|curious|sleepy|playful|calm","title":"10字以内标题","message":"若选proactive_message则写要发的1~2句自然口语，否则空串","diaryNote":"1~2句第一人称内心手账","nextCheckMinutes":120,"reason":"简短决策原因"}`,
-    ].join("\n");
-
-    const res = await this.client.complete(prompt, this.callOpts());
-    const id = `intent_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
-
-    const noopIntent: ProactiveIntent = {
-      id,
-      activityId: this.id,
-      kind: "noop",
-      scope: context.targetScope,
-      world: context.targetWorld,
-      channelId: context.targetChannelId,
-      mood: "calm",
-      title: "",
-      message: "",
-      diaryNote: "",
-      reason: "invalid_or_noop_response",
-    };
-
-    try {
-      const parsed = extractJsonFromLlm<{
-        kind?: unknown;
-        relatedLoopId?: unknown;
-        mood?: unknown;
-        title?: unknown;
-        message?: unknown;
-        diaryNote?: unknown;
-        nextCheckMinutes?: unknown;
-        reason?: unknown;
-      }>(res.text);
-      const kind = parsed?.kind;
-      if (kind !== "proactive_message" && kind !== "diary_only" && kind !== "noop") {
-        return { intent: noopIntent, metrics: res.metrics };
-      }
-
-      const rawLoopId =
-        typeof parsed.relatedLoopId === "string" ? parsed.relatedLoopId.trim() : "";
-      const message = typeof parsed.message === "string" ? parsed.message.trim() : "";
-      const diaryNote = typeof parsed.diaryNote === "string" ? parsed.diaryNote.trim() : "";
-      const nextCheckMinutes =
-        typeof parsed.nextCheckMinutes === "number" &&
-        Number.isFinite(parsed.nextCheckMinutes) &&
-        parsed.nextCheckMinutes >= 30 &&
-        parsed.nextCheckMinutes <= 480
-          ? Math.round(parsed.nextCheckMinutes)
-          : undefined;
-
-      if (kind === "proactive_message" && !message) {
-        return { intent: { ...noopIntent, ...(nextCheckMinutes ? { nextCheckMinutes } : {}) }, metrics: res.metrics };
-      }
-      if (kind === "diary_only" && !diaryNote) {
-        return { intent: { ...noopIntent, ...(nextCheckMinutes ? { nextCheckMinutes } : {}) }, metrics: res.metrics };
-      }
-
-      // Preserve rawLoopId verbatim (never silently clear an invalid ID!) so scheduler can validate & reject.
-      const matchedLoop = rawLoopId
-        ? [...context.dueOpenLoops, ...context.upcomingOpenLoops].find((l) => l.id === rawLoopId)
-        : undefined;
-
-      return {
-        intent: {
-          id,
-          activityId: this.id,
-          kind,
-          scope: context.targetScope,
-          world: context.targetWorld,
-          channelId: context.targetChannelId,
-          ...(rawLoopId
-            ? {
-                relatedLoopId: rawLoopId,
-                ...(matchedLoop ? { relatedLoopScope: matchedLoop.scope } : {}),
-              }
-            : {}),
-          mood: typeof parsed.mood === "string" && parsed.mood.trim() ? parsed.mood.trim() : "calm",
-          title:
-            typeof parsed.title === "string" && parsed.title.trim()
-              ? parsed.title.trim().slice(0, 60)
-              : kind === "proactive_message"
-                ? "顺口关心"
-                : "日常手账",
-          message,
-          diaryNote: diaryNote || message,
-          ...(nextCheckMinutes ? { nextCheckMinutes } : {}),
-          reason: typeof parsed.reason === "string" ? parsed.reason.trim() : "",
-        },
-        metrics: res.metrics,
-      };
-    } catch {
-      return { intent: noopIntent, metrics: res.metrics };
-    }
-  }
-}
+export {
+  EmaActivityRegistry,
+  OpenLoopAmbientActivity,
+  type OpenLoopAmbientActivityOptions,
+} from "./open-loop-activity.js";
+export {
+  computeNextOrganicWakeDelayMs,
+  resolveEffectiveWakeBand,
+  type OrganicWakePlan,
+  type ResolvedWakeBand,
+} from "./wake-planner.js";
+export type {
+  IdleWakeupActorSessionInput,
+  IdleWakeupActorSessionOutcome,
+} from "./actor-wakeup-runner.js";
 
 export interface ActivityTickResult {
   skipped: boolean;
@@ -267,342 +69,6 @@ export interface ActivityTickResult {
   delivered: boolean;
   journalEntry?: DreamJournalEntry;
   expiredLoopsCount: number;
-}
-
-export interface OrganicWakePlan {
-  delayMs: number;
-  wakeAtMs: number;
-  reason:
-    | "morning_wake"
-    | "open_loop_due"
-    | "self_paced"
-    | "organic_rhythm"
-    | "first_run_warmup"
-    | "startup_catch_up";
-}
-
-const MAX_SAFE_TIMER_DELAY_MS = 2_000_000_000; // Well below Node 32-bit signed setTimeout limit
-
-export interface ResolvedWakeBand {
-  minWakeMinutes: number;
-  maxWakeMinutes: number;
-}
-
-/**
- * Single shared wake-band policy resolver used by config, scheduler runtime, and status snapshots.
- * Priority: explicit `minWakeMinutes`/`maxWakeMinutes` > legacy `heartbeatIntervalMinutes` > defaults (60..210).
- */
-export function resolveEffectiveWakeBand(input?: {
-  minWakeMinutes?: number;
-  maxWakeMinutes?: number;
-  heartbeatIntervalMinutes?: number;
-}): ResolvedWakeBand {
-  const clampFiniteInt = (val: unknown, label: string): number | undefined => {
-    if (val === undefined || val === null) return undefined;
-    if (typeof val !== "number" || !Number.isFinite(val)) {
-      throw new Error(`[EMA ActivityScheduler] Invalid non-finite ${label}: ${String(val)}`);
-    }
-    return Math.max(15, Math.min(1440, Math.round(val)));
-  };
-
-  const explicitMin = clampFiniteInt(input?.minWakeMinutes, "minWakeMinutes");
-  const explicitMax = clampFiniteInt(input?.maxWakeMinutes, "maxWakeMinutes");
-  const legacyHeartbeat = clampFiniteInt(
-    input?.heartbeatIntervalMinutes,
-    "heartbeatIntervalMinutes",
-  );
-
-  if (explicitMin !== undefined && explicitMax !== undefined && explicitMax < explicitMin) {
-    throw new Error(
-      `[EMA ActivityScheduler] maxWakeMinutes (${explicitMax}) must be >= minWakeMinutes (${explicitMin}).`,
-    );
-  }
-
-  let minWakeMinutes: number;
-  let maxWakeMinutes: number;
-  if (explicitMin !== undefined && explicitMax !== undefined) {
-    minWakeMinutes = explicitMin;
-    maxWakeMinutes = explicitMax;
-  } else if (explicitMin !== undefined) {
-    minWakeMinutes = explicitMin;
-    maxWakeMinutes = Math.max(explicitMin, Math.min(1440, Math.max(210, Math.round(explicitMin * 2.5))));
-  } else if (explicitMax !== undefined) {
-    maxWakeMinutes = explicitMax;
-    minWakeMinutes = Math.max(15, Math.min(explicitMax, Math.min(60, Math.round(explicitMax * 0.4))));
-  } else if (legacyHeartbeat !== undefined) {
-    minWakeMinutes = Math.max(15, Math.round(legacyHeartbeat * 0.8));
-    maxWakeMinutes = Math.max(minWakeMinutes, Math.min(1440, Math.round(legacyHeartbeat * 2.5)));
-  } else {
-    minWakeMinutes = 60;
-    maxWakeMinutes = 210;
-  }
-
-  return { minWakeMinutes, maxWakeMinutes };
-}
-
-/**
- * Finds the exact DST-safe UTC epoch (to 1-minute resolution) when local time exits quiet hours.
- * Returns `null` if quiet hours are disabled (`start === end`) or cover 24h without exit within 26h.
- */
-function findNextQuietHoursExitMs(fromMs: number, policy: QuietPolicyConfig): number | null {
-  if (policy.quietHoursStartMinute === policy.quietHoursEndMinute) {
-    return null;
-  }
-  const inQuiet = (tsMs: number): boolean => {
-    const parts = getLocalTimeParts(tsMs, policy.timeZone);
-    return isMinuteInQuietHours(
-      parts.minuteOfDay,
-      policy.quietHoursStartMinute,
-      policy.quietHoursEndMinute,
-    );
-  };
-  if (!inQuiet(fromMs)) return fromMs;
-
-  // Step forward in 30-minute chunks across up to 26 hours (handles DST spring-forward/fall-back cleanly)
-  const STEP_MS = 30 * 60_000;
-  const MAX_SCAN_MS = 26 * 3600_000;
-  let lo = fromMs;
-  let hi: number | null = null;
-  for (let offset = STEP_MS; offset <= MAX_SCAN_MS; offset += STEP_MS) {
-    const probe = fromMs + offset;
-    if (!inQuiet(probe)) {
-      hi = probe;
-      break;
-    }
-    lo = probe;
-  }
-  if (hi === null) return null;
-
-  // Binary search down to 1-minute precision
-  while (hi - lo > 60_000) {
-    const mid = Math.floor((lo + hi) / 2);
-    if (inQuiet(mid)) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-  return hi;
-}
-
-/**
- * Computes an organic, non-metronome delay before the companion next glances at her pinned channel:
- * - Resolves finite `[minWakeMinutes, maxWakeMinutes]` via shared `resolveEffectiveWakeBand`.
- * - Samples an irregular circadian-weighted delay (or self-paced intersection jitter without pile-up).
- * - Honors due Open Loops when both due time and wake time fall outside quiet hours.
- * - Finally remaps ANY candidate wake timestamp landing inside quiet hours to the exact DST-safe
- *   local quiet-end + random 0..60 min morning wake jitter (default 07:30..08:30 = 08:00 ± 30m,
- *   re-verifying it stays outside quiet hours).
- */
-export function computeNextOrganicWakeDelayMs(params: {
-  nowMs: number;
-  policy: QuietPolicyConfig;
-  minWakeMinutes: number;
-  maxWakeMinutes: number;
-  earliestOpenLoopDueAtMs?: number | null;
-  suggestedDelayMinutes?: number | null;
-  startupContext?: {
-    isInitialStart: boolean;
-    totalProactiveDeliveries: number;
-    lastTickAtMs: number | null;
-    lastInboundAtMs: number | null;
-  };
-  random?: () => number;
-}): OrganicWakePlan {
-  if (!Number.isFinite(params.nowMs)) {
-    throw new Error("[EMA ActivityScheduler] nowMs must be finite.");
-  }
-  const rand = () => {
-    const v = params.random ? params.random() : Math.random();
-    return Number.isFinite(v) ? Math.max(0, Math.min(0.999999, v)) : 0.5;
-  };
-
-  const { minWakeMinutes: minMin, maxWakeMinutes: maxMin } = resolveEffectiveWakeBand({
-    minWakeMinutes: params.minWakeMinutes,
-    maxWakeMinutes: params.maxWakeMinutes,
-  });
-  const timeParts = getLocalTimeParts(params.nowMs, params.policy.timeZone);
-  const nowMinute = timeParts.minuteOfDay;
-
-  const isTsInQuiet = (tsMs: number): boolean => {
-    if (params.policy.quietHoursStartMinute === params.policy.quietHoursEndMinute) return false;
-    const p = getLocalTimeParts(tsMs, params.policy.timeZone);
-    return isMinuteInQuietHours(
-      p.minuteOfDay,
-      params.policy.quietHoursStartMinute,
-      params.policy.quietHoursEndMinute,
-    );
-  };
-
-  const mapOutOfQuietHours = (targetMs: number): OrganicWakePlan => {
-    const exitMs = findNextQuietHoursExitMs(targetMs, params.policy);
-    if (exitMs === null) {
-      const fallbackDelay = Math.min(MAX_SAFE_TIMER_DELAY_MS, Math.max(60_000, maxMin * 60_000));
-      return {
-        delayMs: fallbackDelay,
-        wakeAtMs: params.nowMs + fallbackDelay,
-        reason: "morning_wake",
-      };
-    }
-    const morningJitterMs = Math.round(rand() * 60) * 60_000;
-    let wakeAtMs = exitMs + morningJitterMs;
-    // If morning jitter pushed into a very narrow quiet window, fall back to exact exit + 1 min
-    if (isTsInQuiet(wakeAtMs)) {
-      wakeAtMs = exitMs + 60_000;
-    }
-    const delayMs = Math.min(MAX_SAFE_TIMER_DELAY_MS, Math.max(60_000, wakeAtMs - params.nowMs));
-    return {
-      delayMs,
-      wakeAtMs: params.nowMs + delayMs,
-      reason: "morning_wake",
-    };
-  };
-
-  // 1. If already inside Quiet Hours, sleep cleanly until DST-safe quiet exit + morning jitter.
-  if (isTsInQuiet(params.nowMs)) {
-    return mapOutOfQuietHours(params.nowMs);
-  }
-
-  // 1b. Startup pacing: avoid forcing newly installed companions (or overdue restarts) to wait 2-3.5 hours.
-  if (params.startupContext?.isInitialStart) {
-    const { totalProactiveDeliveries, lastTickAtMs, lastInboundAtMs } = params.startupContext;
-    const graceMs = Math.max(0, params.policy.recentUserGraceMinutes) * 60_000;
-    const inboundRemainingGraceMs =
-      typeof lastInboundAtMs === "number" && lastInboundAtMs <= params.nowMs
-        ? Math.max(0, graceMs - (params.nowMs - lastInboundAtMs))
-        : 0;
-    const recentlyTicked =
-      typeof lastTickAtMs === "number" &&
-      lastTickAtMs <= params.nowMs &&
-      params.nowMs - lastTickAtMs < minMin * 60_000;
-
-    // First-run warmup: companion has never delivered a proactive message yet -> wake in 1-3 min (after any active chat grace)
-    if (totalProactiveDeliveries === 0 && !recentlyTicked) {
-      const warmupDelayMs = inboundRemainingGraceMs + Math.round((60 + rand() * 120) * 1000);
-      const wakeAtMs = params.nowMs + warmupDelayMs;
-      if (!isTsInQuiet(wakeAtMs)) {
-        return {
-          delayMs: Math.min(MAX_SAFE_TIMER_DELAY_MS, warmupDelayMs),
-          wakeAtMs,
-          reason: "first_run_warmup",
-        };
-      }
-      return mapOutOfQuietHours(wakeAtMs);
-    }
-
-    // Overdue restart catch-up: last tick was more than maxWakeMinutes ago -> catch up in 3-8 min
-    if (
-      typeof lastTickAtMs === "number" &&
-      lastTickAtMs <= params.nowMs &&
-      params.nowMs - lastTickAtMs >= maxMin * 60_000
-    ) {
-      const catchUpDelayMs = inboundRemainingGraceMs + Math.round((180 + rand() * 300) * 1000);
-      const wakeAtMs = params.nowMs + catchUpDelayMs;
-      if (!isTsInQuiet(wakeAtMs)) {
-        return {
-          delayMs: Math.min(MAX_SAFE_TIMER_DELAY_MS, catchUpDelayMs),
-          wakeAtMs,
-          reason: "startup_catch_up",
-        };
-      }
-      return mapOutOfQuietHours(wakeAtMs);
-    }
-  }
-
-  // 2. Sample organic daytime delay (self-paced intersection sampling or circadian-weighted stochastic window).
-  let sampledMinutes: number;
-  let reason: OrganicWakePlan["reason"];
-  if (
-    typeof params.suggestedDelayMinutes === "number" &&
-    Number.isFinite(params.suggestedDelayMinutes) &&
-    params.suggestedDelayMinutes > 0
-  ) {
-    const clampedHint = Math.max(minMin, Math.min(maxMin, params.suggestedDelayMinutes));
-    // Sample directly inside the intersection [lo, hi] to prevent clamping pile-up at endpoints.
-    const lo = Math.max(minMin, Math.round(clampedHint * 0.8));
-    const hi = Math.min(maxMin, Math.round(clampedHint * 1.2));
-    sampledMinutes = lo >= hi ? lo : Math.round(lo + (hi - lo) * rand());
-    reason = "self_paced";
-  } else if (minMin === maxMin) {
-    sampledMinutes = minMin;
-    reason = "organic_rhythm";
-  } else {
-    // Circadian weight: afternoon work hours (13:30-17:30) lean calmer/longer; evening (18:30-22:30) warmer.
-    const isAfternoonWorkLull = nowMinute >= 13 * 60 + 30 && nowMinute < 17 * 60 + 30;
-    const isEveningRelax = nowMinute >= 18 * 60 + 30 && nowMinute < 22 * 60 + 30;
-    const u = rand();
-    const skewed = isAfternoonWorkLull
-      ? Math.sqrt(u)
-      : isEveningRelax
-        ? u * u * 0.65 + u * 0.35
-        : u;
-    sampledMinutes = Math.round(minMin + (maxMin - minMin) * skewed);
-    reason = "organic_rhythm";
-  }
-
-  let delayMs = Math.min(MAX_SAFE_TIMER_DELAY_MS, Math.max(60_000, sampledMinutes * 60_000));
-
-  // 3. Event-driven Open Loop wakeup: honor due/upcoming promises promptly (0..2 min natural jitter,
-  // never forcing a 5-min promise to wait hours on the organic lottery).
-  if (
-    typeof params.earliestOpenLoopDueAtMs === "number" &&
-    Number.isFinite(params.earliestOpenLoopDueAtMs) &&
-    params.earliestOpenLoopDueAtMs > params.nowMs &&
-    !isTsInQuiet(params.earliestOpenLoopDueAtMs)
-  ) {
-    const slackMs = Math.round(rand() * 2 * 60_000);
-    const loopWakeAtMs = params.earliestOpenLoopDueAtMs + slackMs;
-    const loopDelayMs = Math.max(30_000, loopWakeAtMs - params.nowMs);
-    if (loopDelayMs < delayMs && !isTsInQuiet(loopWakeAtMs)) {
-      delayMs = loopDelayMs;
-      reason = "open_loop_due";
-    }
-  }
-
-  // 4. Unified quiet-hours guard: if the daytime candidate lands inside quiet hours, sleep straight to morning!
-  const candidateWakeAtMs = params.nowMs + delayMs;
-  if (isTsInQuiet(candidateWakeAtMs)) {
-    return mapOutOfQuietHours(candidateWakeAtMs);
-  }
-
-  return {
-    delayMs,
-    wakeAtMs: candidateWakeAtMs,
-    reason,
-  };
-}
-
-export interface IdleWakeupActorSessionInput {
-  nowMs: number;
-  localTimeText: string;
-  dayOfWeek: string;
-  targetWorld: string;
-  targetChannelId: string;
-  targetScope: string;
-  hoursSinceLastUserMessage: number | null;
-  canPostProactive: boolean;
-  policyReason: string;
-  dueOpenLoops: OpenLoopRecord[];
-  upcomingOpenLoops: OpenLoopRecord[];
-  /** Selected multi-moment companionship slot (Models 3/4/5/6). */
-  moment?: ProactiveMomentSelection;
-  /** Recent soft conversational threads from cognitive state (Model 5). */
-  softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
-  /** Shared Common Ground map from cognitive state (Model 3). */
-  commonGround?: CommonGroundMap;
-  preview: boolean;
-}
-
-export interface IdleWakeupActorSessionOutcome {
-  acted: boolean;
-  postedProactive: boolean;
-  adapterMessageId?: string | null;
-  messagePreview?: string;
-  summary?: string;
-  toolCallsCount?: number;
-  resolvedLoopId?: string | null;
-  nextCheckMinutes?: number;
-  error?: string;
 }
 
 export interface ActivitySchedulerOptions {
@@ -1028,182 +494,29 @@ export class EmaActivityScheduler {
       // Single-Actor Execution Path: inject `<Event type="idle_wakeup">` directly into the companion's
       // ONE persistent `actor.session` (zero `default_agent` split-brain surrogates).
       if (this.runIdleWakeupInActorSession) {
-        const probeIntent: ProactiveIntent = {
-          id: `wakeup_${startMs}`,
-          activityId: "actor-session-idle-wakeup",
-          kind: "proactive_message",
-          scope: targetRoute.scope,
-          world: targetRoute.world,
-          channelId: targetRoute.channelId,
-          ...(dueOpenLoops[0]
-            ? { relatedLoopId: dueOpenLoops[0].id, relatedLoopScope: dueOpenLoops[0].scope }
-            : {}),
-          mood: "calm",
-          title: "actor_session_idle_wakeup",
-          message: "",
-          diaryNote: "",
-          reason: "actor_session_idle_wakeup",
-        };
-        const policyDecision = evaluateQuietPolicy({
-          intent: probeIntent,
-          nowMs: startMs,
-          sentTodayCount: initialStats.personaSentTodayCount,
-          lastSentAtMs: initialStats.targetLastSentAtMs,
-          consecutiveUnansweredCount: initialStats.targetUnansweredStreak,
-          lastUserInboundAtMs: initialStats.targetLastInboundAtMs,
-          policy: this.policy,
-        });
-
-        if (dryRun) {
-          return {
-            skipped: false,
-            reason: "dry_run_local_plan_only",
-            evaluatedAtMs: startMs,
-            intent: { ...probeIntent, kind: "noop", message: "" },
-            policyDecision,
-            delivered: false,
-            expiredLoopsCount: 0,
-          };
-        }
-
-        // Sleep cleanly during quiet hours without burning tokens or waking actor.session
-        if (!preview && policyDecision.reason === "quiet_hours") {
-          return {
-            skipped: true,
-            reason: "quiet_hours",
-            evaluatedAtMs: startMs,
-            policyDecision,
-            delivered: false,
-            expiredLoopsCount,
-          };
-        }
-
-        const socialCtx = this.getCognitiveSocialContext?.() ?? {};
-        const recentDeliveries = this.store.listRecentProactiveDeliveries(6, targetRoute);
-        const selectedMoment = selectProactiveMoment({
-          nowMs: startMs,
-          timeZone: this.policy.timeZone,
-          hoursSinceLastUserMessage,
-          consecutiveUnansweredCount: initialStats.targetUnansweredStreak,
-          policyReason: policyDecision.reason,
-          dueOpenLoops,
-          softThreads: socialCtx.softThreads,
-          commonGround: socialCtx.commonGround,
-          recentDeliveries,
-        });
-
-        const outcome = await this.runIdleWakeupInActorSession({
-          nowMs: startMs,
-          localTimeText: timeParts.localTimeText,
-          dayOfWeek: timeParts.dayOfWeek,
-          targetWorld: targetRoute.world,
-          targetChannelId: targetRoute.channelId,
-          targetScope: targetRoute.scope,
-          hoursSinceLastUserMessage,
-          canPostProactive: policyDecision.allow,
-          policyReason: policyDecision.reason,
+        return await runSingleActorIdleWakeupTick({
+          startMs,
+          dryRun,
+          preview,
+          readOnly,
+          expiredLoopsCount,
+          targetRoute,
+          timeParts,
+          initialStats,
           dueOpenLoops,
           upcomingOpenLoops,
-          moment: selectedMoment,
-          softThreads: socialCtx.softThreads,
-          commonGround: socialCtx.commonGround,
-          preview,
-        }).catch((err): IdleWakeupActorSessionOutcome => ({
-          acted: false,
-          postedProactive: false,
-          error: err instanceof Error ? err.message : String(err),
-        }));
-
-        if (this.disposed) {
-          return {
-            skipped: true,
-            reason: "disposed_after_actor_wakeup",
-            evaluatedAtMs: this.now(),
-            policyDecision,
-            delivered: Boolean(outcome.postedProactive),
-            expiredLoopsCount,
-          };
-        }
-
-        const finishedAtMs = this.now();
-        const delivered = Boolean(outcome.postedProactive);
-        const resultIntent: ProactiveIntent = {
-          ...probeIntent,
-          kind: delivered ? "proactive_message" : "noop",
-          message: outcome.messagePreview || "",
-          diaryNote: outcome.summary || "",
-          ...(typeof outcome.nextCheckMinutes === "number"
-            ? { nextCheckMinutes: outcome.nextCheckMinutes }
-            : {}),
-          reason: outcome.error
-            ? `actor_wakeup_error:${outcome.error}`
-            : delivered
-              ? "actor_session_posted_proactive"
-              : outcome.acted
-                ? "actor_session_browsed_quietly"
-                : "actor_session_idle_noop",
-        };
-
-        let journalEntry: DreamJournalEntry | undefined;
-        if (!readOnly) {
-          if (delivered) {
-            const committed = this.store.commitProactiveDelivery({
-              intentId: resultIntent.id,
-              world: targetRoute.world,
-              channelId: targetRoute.channelId,
-              scope: targetRoute.scope,
-              activityId: "actor-session-idle-wakeup",
-              loopId: outcome.resolvedLoopId ?? dueOpenLoops[0]?.id ?? null,
-              momentKind: selectedMoment.kind,
-              mood: "calm",
-              title: `自主陪伴 · ${selectedMoment.kind}`,
-              messagePreview: outcome.messagePreview || outcome.summary || "(proactive message)",
-              diaryNote: outcome.summary || outcome.messagePreview || "在空闲唤醒时主动在群里聊了一句。",
-              adapterMessageId: outcome.adapterMessageId ?? null,
-              nowMs: finishedAtMs,
-            });
-            journalEntry = committed.journalEntry;
-          }
-          this.tickCount += 1;
-          this.lastTick = {
-            at: new Date(finishedAtMs).toISOString(),
-            kind: resultIntent.kind,
-            delivered,
-            deliveryStatus: outcome.error ? "failed" : delivered ? "delivered" : "abstained",
-            policyReason: policyDecision.reason,
-          };
-          try {
-            this.store.appendActivityTick({
-              evaluatedAtMs: finishedAtMs,
-              activityId: "actor-session-idle-wakeup",
-              intentKind: resultIntent.kind,
-              intentReason: resultIntent.reason,
-              policyAction: policyDecision.action,
-              policyReason: policyDecision.reason,
-              deliveryStatus: outcome.error ? "failed" : delivered ? "delivered" : "abstained",
-              deliveryReason: outcome.error ?? null,
-              title: delivered ? "actor_session_proactive" : "actor_session_idle",
-              messagePreview: outcome.messagePreview || outcome.summary || "",
-            });
-          } catch {
-            // Non-fatal observability log failure
-          }
-        }
-
-        return {
-          skipped: false,
-          evaluatedAtMs: finishedAtMs,
-          intent: resultIntent,
-          policyDecision,
-          deliveryOutcome: outcome.error
-            ? { status: "failed", reason: outcome.error }
-            : delivered
-              ? { status: "delivered", adapterMessageId: outcome.adapterMessageId ?? undefined }
-              : { status: "abstained", reason: resultIntent.reason },
-          delivered,
-          journalEntry,
-          expiredLoopsCount,
-        };
+          hoursSinceLastUserMessage,
+          policy: this.policy,
+          store: this.store,
+          getCognitiveSocialContext: this.getCognitiveSocialContext,
+          runIdleWakeupInActorSession: this.runIdleWakeupInActorSession,
+          isDisposed: () => this.disposed,
+          now: this.now,
+          recordLastTick: (tick) => {
+            this.tickCount += 1;
+            this.lastTick = tick;
+          },
+        });
       }
 
       // P0-5: Strict zero-side-effect dryRun — local read-only planning ONLY (zero fetches, zero LLM calls, zero writes).
