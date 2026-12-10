@@ -8,7 +8,8 @@ import {
   loadChromiumLauncher,
   probePenguinBuiltinBrowser,
 } from "../src/worlds/bilibili/cdp-browser.js";
-import { BilibiliLoginManager } from "../src/worlds/bilibili/login.js";
+import { BilibiliLoginManager, browseBilibiliFeedViaBrowser } from "../src/worlds/bilibili/login.js";
+import { BilibiliWorld } from "../src/worlds/bilibili/world.js";
 
 interface RecordedCall {
   method: string;
@@ -391,6 +392,123 @@ describe("PenguinHarness /api/builtin-browser zero-dep adapter", () => {
       expect(result.success).toBe(true);
       expect(result.uid).toBe("20002");
       expect(result.uname).toBe("ChromeUser");
+
+      // Verify browser_managed persistence survives a full BilibiliWorld daemon restart
+      // without requiring raw SESSDATA cookies or hitting real Bilibili servers.
+      const savedDisk = JSON.parse(fs.readFileSync(path.join(tmpDir, "cookies.json"), "utf8"));
+      expect(savedDisk.authMode).toBe("browser_managed");
+
+      const restartedWorld = new BilibiliWorld({
+        userDataDir: path.join(tmpDir, "profile"),
+        dbPath: path.join(tmpDir, "bili-restart.sqlite"),
+        passive: true,
+      });
+      // `profile` dir -> sibling `bilibili-cookies.json` used by BilibiliWorld.resolveAuthStoragePaths()
+      fs.copyFileSync(
+        path.join(tmpDir, "cookies.json"),
+        path.join(tmpDir, "bilibili-cookies.json"),
+      );
+      const statusAfterRestart = restartedWorld.getAuthStatus();
+      expect(statusAfterRestart.authenticated).toBe(true);
+      expect(statusAfterRestart.uid).toBe("20002");
+      expect(statusAfterRestart.uname).toBe("ChromeUser");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("reuses a single tab (no blank tab leak) and detects in-page nav auth during browseBilibiliFeedViaBrowser under chrome 403", async () => {
+    let tabsOpened = 0;
+    let tabsClosed = 0;
+    const server = http.createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+      const raw = Buffer.concat(chunks).toString("utf8");
+      const body = raw ? JSON.parse(raw) : undefined;
+      const json = (status: number, payload: unknown) => {
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(payload));
+      };
+      if (req.method === "GET" && req.url === "/api/builtin-browser/status") {
+        return json(200, { available: true, backend: "chrome", backends: [], tabs: [], activeTabId: null });
+      }
+      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs") {
+        tabsOpened++;
+        return json(200, { tab: { id: 55, url: "about:blank", title: "", loading: false } });
+      }
+      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/55/viewport") {
+        return json(200, { width: 1280, height: 900, scale: 1 });
+      }
+      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/55/navigate") {
+        return json(200, { tab: { id: 55, url: body?.url, title: "Bilibili", loading: false } });
+      }
+      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/55/cdp") {
+        return json(403, { error: { code: "cdp_refused", message: "Cookies stay in Chrome." } });
+      }
+      if (req.method === "POST" && req.url === "/api/builtin-browser/tabs/55/exec") {
+        const script = String(body?.script || "");
+        if (script.includes("/x/web-interface/nav")) {
+          return json(200, {
+            status: "success",
+            tabId: 55,
+            value: { code: 0, data: { isLogin: true, mid: 30003, uname: "FeedUser" } },
+          });
+        }
+        if (script.includes("getBoundingClientRect")) {
+          return json(200, {
+            status: "success",
+            tabId: 55,
+            value: { visible: true, x: 0, y: 0, width: 200, height: 120 },
+          });
+        }
+        if (script.includes("geetest")) {
+          return json(200, { status: "success", tabId: 55, value: false });
+        }
+        return json(200, {
+          status: "success",
+          tabId: 55,
+          value: [
+            {
+              bvid: "BV1MockTest01",
+              title: "Mock Single Tab Video",
+              url: "https://www.bilibili.com/video/BV1MockTest01",
+              author: "MockUP",
+              stats: "1.2万",
+            },
+          ],
+        });
+      }
+      if (req.method === "DELETE" && req.url === "/api/builtin-browser/tabs/55") {
+        tabsClosed++;
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      return json(404, { error: "not_found" });
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-bili-single-tab-"));
+    try {
+      process.env.PENGUIN_API_URL = `http://127.0.0.1:${port}`;
+      process.env.PENGUIN_API_TOKEN = "mock-token";
+
+      const res = await browseBilibiliFeedViaBrowser({
+        userDataDir: path.join(tmpDir, "profile"),
+        maxItems: 5,
+        timeoutMs: 5000,
+      });
+
+      expect(res.success).toBe(true);
+      expect(res.authenticated).toBe(true);
+      expect(res.items).toHaveLength(1);
+      expect(res.items[0].bvid).toBe("BV1MockTest01");
+      // Regression guard: must open and close EXACTLY ONE tab (no orphan about:blank tab!)
+      expect(tabsOpened).toBe(1);
+      expect(tabsClosed).toBe(1);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       fs.rmSync(tmpDir, { recursive: true, force: true });

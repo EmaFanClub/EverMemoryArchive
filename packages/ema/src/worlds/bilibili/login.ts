@@ -649,6 +649,7 @@ export class BilibiliLoginManager {
                   {
                     uid,
                     uname,
+                    authMode: sessData ? "cookies" : "browser_managed",
                     savedAt: new Date().toISOString(),
                     cookies: cookieMap,
                     cookieString,
@@ -1157,7 +1158,9 @@ export async function browseBilibiliFeedViaBrowser(
       }
     }
 
-    const page = await context.newPage();
+    const existingPages = context.pages();
+    const page = existingPages.length > 0 ? existingPages[0] : await context.newPage();
+    const ownsPage = existingPages.length === 0;
     try {
       const targetUrl = keyword
         ? `https://search.bilibili.com/all?keyword=${encodeURIComponent(keyword)}`
@@ -1297,7 +1300,9 @@ export async function browseBilibiliFeedViaBrowser(
             : `Loaded ${targetUrl} via real browser, but no video cards were found.`,
       };
     } finally {
-      await page.close().catch(() => {});
+      if (ownsPage || ownsContext) {
+        await page.close().catch(() => {});
+      }
     }
   } catch (err) {
     return {

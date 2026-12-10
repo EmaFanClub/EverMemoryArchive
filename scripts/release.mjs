@@ -453,18 +453,46 @@ async function main() {
     run("pnpm", ["typecheck"]);
     run("pnpm", ["test"], { env: { TZ: "UTC" } });
 
-    const packCheck = capture("npm", ["pack", "--dry-run"], {
-      cwd: path.join(REPO_ROOT, "packages/use-ema"),
-    });
-    const packCheckErr = spawnSync("npm", ["pack", "--dry-run"], {
+    // 2b. Verify zero-npm direct-install eligibility for every @penguinharness/* plugin
+    for (const manifestPath of manifests) {
+      const pkg = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      if (typeof pkg.name !== "string" || !pkg.name.startsWith("@penguinharness/")) continue;
+      const deps = Object.keys(pkg.dependencies || {});
+      const optDeps = Object.keys(pkg.optionalDependencies || {});
+      const optionalPeers = new Set(
+        Object.entries(pkg.peerDependenciesMeta || {})
+          .filter(([, meta]) => meta?.optional === true)
+          .map(([k]) => k),
+      );
+      const requiredPeers = Object.keys(pkg.peerDependencies || {}).filter((k) => !optionalPeers.has(k));
+      const installScripts = ["preinstall", "install", "postinstall"].filter(
+        (s) => typeof pkg.scripts?.[s] === "string" && pkg.scripts[s].trim() !== "",
+      );
+      if (deps.length || optDeps.length || requiredPeers.length || installScripts.length) {
+        throw new Error(
+          `${pkg.name} violates PenguinHarness zero-npm direct-install rule: ` +
+            JSON.stringify({ deps, optDeps, requiredPeers, installScripts }),
+        );
+      }
+    }
+    console.log("  Verified all @penguinharness/* plugins satisfy zero-npm direct-install rules.");
+
+    // 2c. Verify packages/use-ema tarball ships both Studio UI bundle and silk.wasm
+    const packRes = spawnSync("pnpm", ["pack", "--dry-run"], {
       cwd: path.join(REPO_ROOT, "packages/use-ema"),
       encoding: "utf8",
+      env: childEnv(),
     });
-    const combinedPack = `${packCheck}\n${packCheckErr.stderr || ""}`;
-    if (!combinedPack.includes("workbenches/ema/ui/dist/app.js")) {
-      throw new Error("packages/use-ema tarball is missing workbenches/ema/ui/dist/app.js!");
+    const combinedPack = `${packRes.stdout || ""}\n${packRes.stderr || ""}`;
+    if (packRes.status !== 0) {
+      throw new Error(`pnpm pack --dry-run failed for packages/use-ema:\n${combinedPack}`);
     }
-    console.log("  Verified packages/use-ema tarball includes workbenches/ema/ui/dist/app.js.");
+    for (const requiredAsset of ["workbenches/ema/ui/dist/app.js", "dist/silk.wasm"]) {
+      if (!combinedPack.includes(requiredAsset)) {
+        throw new Error(`packages/use-ema tarball is missing ${requiredAsset}!`);
+      }
+    }
+    console.log("  Verified packages/use-ema tarball includes workbenches/ema/ui/dist/app.js and dist/silk.wasm.");
 
     if (dryRun) {
       console.log(`\n[dry-run] Skipping git commit, tag ${tagName}, push, GitHub Release wait, and PR.`);

@@ -339,7 +339,8 @@ async function openAuthenticatedBilibiliPage(options: {
     }
   }
 
-  const page = await context.newPage();
+  const existingPages = context.pages();
+  const page = existingPages.length > 0 ? existingPages[0] : await context.newPage();
   const url = `https://www.bilibili.com/video/${options.bvid}`;
   await page.goto(url, {
     waitUntil: "domcontentloaded",

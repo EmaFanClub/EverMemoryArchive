@@ -1125,11 +1125,15 @@ export class BilibiliWorld extends EmaWorld {
         const saved = JSON.parse(fs.readFileSync(cookieSavePath, "utf8")) as {
           uid?: string;
           uname?: string;
+          authMode?: string;
           cookies?: Record<string, string>;
         };
-        if (saved?.cookies?.SESSDATA && (saved?.cookies?.DedeUserID || saved?.uid)) {
+        if (
+          (saved?.cookies?.SESSDATA || saved?.authMode === "browser_managed") &&
+          (saved?.cookies?.DedeUserID || saved?.uid)
+        ) {
           this.lastBrowseAuthenticated = true;
-          this.authUid = String(saved.uid || saved.cookies.DedeUserID || "");
+          this.authUid = String(saved.uid || saved.cookies?.DedeUserID || "");
           this.authUname = typeof saved.uname === "string" && saved.uname ? saved.uname : null;
           return;
         }

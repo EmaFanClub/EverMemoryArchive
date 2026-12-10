@@ -2,6 +2,16 @@
 
 All notable changes to EverMemoryArchive (EMA) and its PenguinHarness plugins are documented here.
 
+## [0.1.2] - 2026-12-10
+
+### Highlights
+
+- **Horizontal World Plugins (`@penguinharness/ema-world-bilibili` & `@penguinharness/ema-world-web`)**: extracted Bilibili and Web Room into official horizontal World plugins registered via `UseEmaPlugin.worlds`, allowing `bilibili` and `web` contributions to cleanly override built-in fallbacks without route duplication or unused plugin-store SQLite files.
+- **Zero-npm Direct Install Across All 6 Plugins**: cleared all runtime `dependencies` and marked `@prismshadow/penguin-core` as optional peer across all 6 `@penguinharness/*` packages so PenguinHarness Desktop App environments without `npm` can install every EMA plugin directly (`npmNeededBecause === []`).
+- **PenguinHarness Built-in Browser Integration + Native Node 24 CDP Driver**: Bilibili World now reuses PenguinHarness's `/api/builtin-browser` (Desktop Electron browser or paired Chrome extension / remote hub relay) first, with a zero-dependency Node 24 native CDP fallback on headless servers and optional `playwright` fallback — zero `playwright` install required.
+- **Bilibili Auth & Multi-Backend Robustness**: added in-page `/x/web-interface/nav` auth verification and `browser_managed` persistence across daemon restarts for Penguin `chrome`/`hub` backends where raw cookie CDP is refused (`403 cdp_refused`), fixed QR code key alignment, single-tab reuse, and in-page dynamic publish capture.
+- **Packaging & Release Reliability**: bundled `dist/silk.wasm` in `@penguinharness/use-ema` for offline SILK v3 voice encode/decode, switched `.github/workflows/release.yml` to `pnpm pack` (resolving `workspace:*`), and added zero-npm + `silk.wasm` pre-flight gates in `scripts/release.mjs`.
+
 ## [0.1.1] - 2026-12-10
 
 ### Highlights
