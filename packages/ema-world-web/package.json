@@ -1,6 +1,6 @@
 {
   "name": "@penguinharness/ema-world-web",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Official Web Chatroom horizontal World plugin for EverMemoryArchive (EMA), registered via UseEmaPlugin.worlds for shared browser chatrooms and multi-companion web sessions.",
   "keywords": [
     "penguin-plugin",

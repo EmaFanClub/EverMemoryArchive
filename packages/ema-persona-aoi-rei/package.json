@@ -1,6 +1,6 @@
 {
   "name": "@penguinharness/ema-persona-aoi-rei",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Built-in EMA character card plugin: Aoi Rei (苍星怜), registered via UseEmaPlugin.personas contribution slot.",
   "keywords": [
     "penguin-plugin",

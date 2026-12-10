@@ -1,6 +1,6 @@
 {
   "name": "@penguinharness/ema-persona-sakana",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Built-in EMA character card plugin: Sakana (大肥鱼 / sakana-kawaii), registered via UseEmaPlugin.personas contribution slot.",
   "keywords": [
     "penguin-plugin",

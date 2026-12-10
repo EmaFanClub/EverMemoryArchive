@@ -1,6 +1,6 @@
 {
   "name": "@penguinharness/ema-world-bilibili",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Official Bilibili horizontal World plugin for EverMemoryArchive (EMA), registered via UseEmaPlugin.worlds with zero-dependency native CDP browser profile, QR login, live danmaku, comments, DMs, and multimodal video/audio sense.",
   "keywords": [
     "penguin-plugin",
