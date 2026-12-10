@@ -16,10 +16,8 @@
     "packages/ema/src/worlds/bilibili/login.ts": 1321,
     "packages/ema/src/worlds/bilibili/world.ts": 3208,
     "packages/ema/src/worlds/web/world.ts": 2014,
-    "packages/use-ema/src/index.ts": 1935,
     "packages/use-ema/src/routes/archive-backup.ts": 1478,
     "packages/use-ema/src/services/persona-store.ts": 1102,
-    "packages/use-ema/src/services/world-dispatch.ts": 1265,
-    "packages/use-ema/workbenches/ema/ui/style.css": 2922
+    "packages/use-ema/src/services/world-dispatch.ts": 1265
   }
 }

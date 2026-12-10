@@ -1,0 +1,443 @@
+/* Step 1: Create / Identity */
+.mode-switch {
+  display: inline-flex;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+}
+
+.mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.mode-btn.active {
+  background: var(--surface-elevated);
+  color: var(--fg);
+}
+
+.pill-btn.active, .pill-btn:hover {
+  border-color: var(--fg-secondary);
+  color: var(--fg);
+}
+
+.identity-card {
+  display: grid;
+  grid-template-columns: 128px 1fr;
+  gap: 28px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 24px;
+}
+
+.identity-avatar-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.avatar-preview-wrap {
+  cursor: pointer;
+  border-radius: var(--radius-md);
+  transition: opacity 0.12s ease;
+}
+
+.avatar-preview-wrap:hover {
+  opacity: 0.88;
+}
+
+.avatar-btn-row {
+  display: flex;
+  gap: 4px;
+}
+
+.identity-avatar {
+  width: 104px;
+  height: 104px;
+  border-radius: var(--radius-md);
+  object-fit: cover;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  display: block;
+}
+
+.identity-form-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.field-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.field-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg-secondary);
+}
+
+.field-input, .field-textarea, .field-select-sm {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 13px;
+  padding: 7px 10px;
+  outline: none;
+  transition: border-color 0.12s ease;
+}
+
+.field-input:focus, .field-textarea:focus, .field-select-sm:focus {
+  border-color: var(--border-focus);
+}
+
+.field-input[readonly] {
+  color: var(--fg-muted);
+  background: var(--surface-elevated);
+}
+
+.field-input-sm {
+  padding: 5px 8px;
+  font-size: 12.5px;
+}
+
+.field-select-sm {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.field-textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.form-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Step 2: Train Split Studio (Sessions & Skills Workflow) */
+.train-split {
+  display: grid;
+  grid-template-columns: 400px 1fr;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 20px;
+  max-width: 1040px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0 auto;
+  padding: 24px;
+  overflow: hidden;
+}
+
+.train-col {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.train-col-left {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+}
+
+.train-col-left .pane-header {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  margin-bottom: 12px;
+}
+
+.pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  gap: 12px;
+}
+
+.pane-header-left, .pane-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pane-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.inline-drawer {
+  padding: 14px 16px;
+  background: var(--surface-elevated);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.drawer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Right Column: Sessions List */
+.train-sessions-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.session-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.12s ease;
+}
+
+.session-card:hover {
+  border-color: var(--border-focus);
+}
+
+.session-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.session-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.session-type-tag {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.session-type-tag.training {
+  background: var(--surface-elevated);
+  border-color: var(--border-focus);
+}
+
+.session-time {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.session-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.session-summary {
+  font-size: 12.5px;
+  color: var(--fg-secondary);
+  line-height: 1.5;
+}
+
+.session-score-pill {
+  font-size: 11px;
+  color: var(--fg);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-open-link {
+  text-decoration: none;
+}
+
+/* Left Column: Setup, Epochs, Scores & Artifacts */
+.train-left-body,
+
+.train-panel-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+}
+
+.train-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px 8px;
+}
+
+.train-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg-secondary);
+}
+
+.train-left-body.train-pipeline-stack {
+  gap: 0;
+}
+
+.pipeline-stage-card .train-card-header {
+  padding: 12px 16px;
+}
+
+.pipeline-arrow-connector {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 0;
+  user-select: none;
+}
+
+.pipeline-arrow-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--fg-muted);
+}
+
+.bench-score-pill {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  padding: 2px 9px;
+  border-radius: var(--radius-sm);
+}
+
+.bench-curve-container {
+  padding: 0 16px 14px;
+}
+
+.bench-curve-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.bench-curve-container.pulse-checkpoint .ckpt-ring {
+  r: 10px;
+  stroke-width: 2px;
+  opacity: 1;
+}
+
+.artifact-row.is-checkpoint-row {
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.artifact-row.is-checkpoint-row:hover {
+  border-color: rgba(56, 189, 248, 0.7);
+}
+
+.train-artifacts-list {
+  padding: 0 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.artifact-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.artifact-row:hover {
+  border-color: var(--border);
+}
+
+.artifact-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.artifact-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Artifact Preview Modal */
+.artifact-modal-card {
+  max-width: 720px;
+  max-height: 82vh;
+}
+
+.artifact-modal-body {
+  padding: 14px 16px;
+  overflow-y: auto;
+  flex: 1;
+  background: var(--bg);
+}
+
+.artifact-pre {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--fg);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
