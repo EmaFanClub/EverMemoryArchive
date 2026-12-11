@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { getLocalTimeParts } from "../activities/quiet-policy.js";
 
 export type EpistemicStatus = "observed" | "reported" | "unknown";
 export type ActorPosture = "idle" | "reading" | "resting" | "walking" | "organizing" | "sleeping";
@@ -250,6 +251,30 @@ export interface WorldPlace {
   description: string;
   isPrivate: boolean;
   connections: string[];
+}
+
+export interface DailyPlanItem {
+  itemId: string;
+  scheduledMinute: number;
+  timeLabel: string;
+  placeId: string;
+  actionId: string;
+  note: string;
+  status: "pending" | "completed" | "rejected";
+  rejectReason?: string;
+  executedAt?: number;
+  receiptFactToken?: string;
+}
+
+export interface DailyPlanRecord {
+  planId: string;
+  personaId: string;
+  dayDate: string;
+  items: DailyPlanItem[];
+  model?: string;
+  source: "llm" | "fallback";
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface CustomWorldAction {
@@ -683,8 +708,8 @@ function newToken(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
 }
 
-function dayString(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10);
+function dayString(ms: number, timeZone = "Asia/Shanghai"): string {
+  return getLocalTimeParts(ms, timeZone).localTimeText.slice(0, 10);
 }
 
 function sanitizeBoundedNote(raw: string | undefined, maxLen = 120): string {
@@ -870,6 +895,18 @@ export class EmaBetaWorldKernelStore {
       CREATE TABLE IF NOT EXISTS kernel_meta (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS daily_plans (
+        plan_id TEXT PRIMARY KEY,
+        persona_id TEXT NOT NULL,
+        day_date TEXT NOT NULL,
+        items_json TEXT NOT NULL,
+        model TEXT,
+        source TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE (persona_id, day_date)
       );
 
       CREATE TABLE IF NOT EXISTS custom_world_actions (
@@ -1157,6 +1194,187 @@ export class EmaBetaWorldKernelStore {
     return row ? this.mapObject(row) : null;
   }
 
+  getDailyPlan(personaId: string, dayDate: string): DailyPlanRecord | null {
+    const row = this.db
+      .prepare(`SELECT * FROM daily_plans WHERE persona_id = ? AND day_date = ?`)
+      .get(personaId, dayDate) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      planId: String(row.plan_id),
+      personaId: String(row.persona_id),
+      dayDate: String(row.day_date),
+      items: JSON.parse(String(row.items_json || "[]")) as DailyPlanItem[],
+      model: row.model ? String(row.model) : undefined,
+      source: (String(row.source) === "llm" ? "llm" : "fallback"),
+      createdAt: Number(row.created_at || 0),
+      updatedAt: Number(row.updated_at || 0),
+    };
+  }
+
+  adjudicateAndSaveDailyPlan(
+    personaId: string,
+    dayDate: string,
+    rawItems: Array<{
+      scheduledMinute?: number;
+      timeLabel?: string;
+      placeId?: string;
+      actionId?: string;
+      note?: string;
+    }>,
+    metadata?: { model?: string; source?: "llm" | "fallback"; replace?: boolean },
+  ): DailyPlanRecord {
+    return this.runInTx(() => {
+      const existing = this.getDailyPlan(personaId, dayDate);
+      if (existing && !metadata?.replace) {
+        return existing;
+      }
+
+      const publicPlaces = new Map(
+        this.listPlaces().map((pl) => [pl.placeId, pl]),
+      );
+      const customActions = new Map(
+        this.listCustomActions().map((ca) => [ca.actionId, ca]),
+      );
+
+      const adjudicated: DailyPlanItem[] = [];
+      for (let i = 0; i < Math.min(12, rawItems.length); i++) {
+        const raw = rawItems[i] || {};
+        const placeId = String(raw.placeId || "").trim();
+        const actionId = String(raw.actionId || "").trim();
+        const rawMin =
+          typeof raw.scheduledMinute === "number" && Number.isFinite(raw.scheduledMinute)
+            ? Math.max(0, Math.min(1439, Math.round(raw.scheduledMinute)))
+            : 8 * 60 + i * 90;
+        const hh = String(Math.floor(rawMin / 60)).padStart(2, "0");
+        const mm = String(rawMin % 60).padStart(2, "0");
+        const timeLabel = hh + ":" + mm;
+        const note = sanitizeBoundedNote(raw.note, 100) || actionId;
+
+        let status: DailyPlanItem["status"] = "pending";
+        let rejectReason: string | undefined;
+
+        const place = publicPlaces.get(placeId);
+        if (!place || place.isPrivate) {
+          status = "rejected";
+          rejectReason = "FORBIDDEN_OR_UNKNOWN_PLACE";
+        } else if (actionId.startsWith("interact:")) {
+          const objId = actionId.slice("interact:".length);
+          const obj = this.getObjectRaw(objId);
+          if (!obj || obj.placeId !== placeId) {
+            status = "rejected";
+            rejectReason = "OBJECT_NOT_IN_PLACE";
+          }
+        } else if (actionId === "action:sleep" || actionId === "action:wake_up" || actionId === "action:no_action") {
+          status = "rejected";
+          rejectReason = "RESERVED_SYSTEM_ACTION";
+        } else if (actionId in ACTIVITY_META) {
+          const meta = ACTIVITY_META[actionId]!;
+          if (meta.allowedLocations && !meta.allowedLocations.includes(placeId)) {
+            status = "rejected";
+            rejectReason = "ACTION_LOCATION_MISMATCH";
+          }
+        } else if (customActions.has(actionId)) {
+          const ca = customActions.get(actionId)!;
+          if (ca.allowedLocations && !ca.allowedLocations.includes(placeId)) {
+            status = "rejected";
+            rejectReason = "CUSTOM_ACTION_LOCATION_MISMATCH";
+          }
+        } else if (actionId === "action:rest") {
+          // allowed everywhere
+        } else {
+          status = "rejected";
+          rejectReason = "UNKNOWN_ACTION_ID";
+        }
+
+        adjudicated.push({
+          itemId: "dplan_" + (i + 1) + "_" + newToken("it"),
+          scheduledMinute: rawMin,
+          timeLabel,
+          placeId,
+          actionId,
+          note,
+          status,
+          ...(rejectReason ? { rejectReason } : {}),
+        });
+      }
+
+      adjudicated.sort((a, b) => a.scheduledMinute - b.scheduledMinute);
+
+      const now = Date.now();
+      const planId = existing?.planId || newToken("plan");
+      const source = metadata?.source === "llm" ? "llm" : "fallback";
+      this.db
+        .prepare(
+          `INSERT INTO daily_plans (plan_id, persona_id, day_date, items_json, model, source, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(persona_id, day_date) DO UPDATE SET
+             items_json = excluded.items_json,
+             model = excluded.model,
+             source = excluded.source,
+             updated_at = excluded.updated_at`,
+        )
+        .run(
+          planId,
+          personaId,
+          dayDate,
+          JSON.stringify(adjudicated),
+          metadata?.model ?? null,
+          source,
+          existing?.createdAt ?? now,
+          now,
+        );
+      return this.getDailyPlan(personaId, dayDate)!;
+    });
+  }
+
+  markDailyPlanItemRejected(
+    personaId: string,
+    dayDate: string,
+    itemId: string,
+    rejectReason: string,
+  ): DailyPlanRecord | null {
+    return this.runInTx(() => {
+      const plan = this.getDailyPlan(personaId, dayDate);
+      if (!plan) return null;
+      const now = Date.now();
+      const nextItems = plan.items.map((it) =>
+        it.itemId === itemId && it.status === "pending"
+          ? { ...it, status: "rejected" as const, rejectReason }
+          : it,
+      );
+      this.db
+        .prepare(`UPDATE daily_plans SET items_json = ?, updated_at = ? WHERE plan_id = ?`)
+        .run(JSON.stringify(nextItems), now, plan.planId);
+      return this.getDailyPlan(personaId, dayDate);
+    });
+  }
+
+  markDailyPlanItemCompleted(
+    personaId: string,
+    dayDate: string,
+    itemId: string,
+    factToken: string,
+  ): DailyPlanRecord | null {
+    return this.runInTx(() => {
+      const plan = this.getDailyPlan(personaId, dayDate);
+      if (!plan) return null;
+      const now = Date.now();
+      let changed = false;
+      const nextItems = plan.items.map((it) => {
+        if (it.itemId === itemId && it.status === "pending") {
+          changed = true;
+          return { ...it, status: "completed" as const, executedAt: now, receiptFactToken: factToken };
+        }
+        return it;
+      });
+      if (!changed) return plan;
+      this.db
+        .prepare(`UPDATE daily_plans SET items_json = ?, updated_at = ? WHERE plan_id = ?`)
+        .run(JSON.stringify(nextItems), now, plan.planId);
+      return this.getDailyPlan(personaId, dayDate);
+    });
+  }
+
   listCustomActions(): CustomWorldAction[] {
     const rows = this.db
       .prepare(`SELECT * FROM custom_world_actions ORDER BY created_at ASC, action_id ASC`)
@@ -1334,10 +1552,12 @@ export class EmaBetaWorldKernelStore {
     };
   }
 
-  listTodayCommittedEvents(personaId: string, nowMs = Date.now()): KernelCommittedEvent[] {
-    const today = dayString(nowMs);
-    const startMs = Date.parse(`${today}T00:00:00.000Z`);
-    const endMs = startMs + 86_400_000;
+  listTodayCommittedEvents(
+    personaId: string,
+    nowMs = Date.now(),
+    timeZone = "Asia/Shanghai",
+  ): KernelCommittedEvent[] {
+    const { dayStartMs: startMs, dayEndMs: endMs } = getLocalTimeParts(nowMs, timeZone);
     const rows = this.db
       .prepare(
         `SELECT * FROM committed_events

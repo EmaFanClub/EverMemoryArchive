@@ -65,6 +65,22 @@
       }
     },
     {
+      "id": "season-weather",
+      "z": -105.5,
+      "preset": "window_weather",
+      "rect": [
+        423.2155572736656,
+        37.939643694106394,
+        134,
+        195
+      ],
+      "visibleWhen": {
+        "state": {
+          "curtainOpen": true
+        }
+      }
+    },
+    {
       "id": "curtain-closed",
       "z": -96,
       "sprite": {

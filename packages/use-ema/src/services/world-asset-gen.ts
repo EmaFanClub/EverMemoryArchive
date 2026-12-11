@@ -22,6 +22,7 @@ const execFileAsync = promisify(execFile);
 export interface CustomPlaceAssetRecord {
   placeId: string;
   mapId: string;
+  kind?: string;
   label: string;
   shortLabel: string;
   icon: string;
@@ -361,6 +362,7 @@ export interface AutoGenerateWorldAssetInput {
   description?: string;
   placeId?: string;
   mapId?: string;
+  placeKind?: string;
   posture?: string;
   personaId?: string;
   personasDir: string;
@@ -405,6 +407,7 @@ export function buildImagePromptForEntity(input: AutoGenerateWorldAssetInput): {
 export async function registerCustomPlaceInManifest(input: {
   placeId: string;
   mapId: string;
+  kind?: string;
   label: string;
   globalCfg: EmaGlobalConfig;
   bgFile?: string;
@@ -418,6 +421,7 @@ export async function registerCustomPlaceInManifest(input: {
     manifest.places[input.placeId] = {
       placeId: input.placeId,
       mapId: input.mapId,
+      kind: input.kind || existing?.kind || "outdoor",
       label: input.label,
       shortLabel: input.label.slice(0, 12),
       icon: "🗺️",
@@ -564,6 +568,7 @@ export async function generateAndRegisterWorldAsset(
       manifest.places[input.entityId] = {
         placeId: input.entityId,
         mapId,
+        kind: input.placeKind || manifest.places[input.entityId]?.kind || "outdoor",
         label: input.title,
         shortLabel: input.title.slice(0, 12),
         icon: "🗺️",

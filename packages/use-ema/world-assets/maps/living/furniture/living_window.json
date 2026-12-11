@@ -1,1 +1,319 @@
-{"id":"living_window","name":{"zh":"落地窗","en":"Big window"},"type":"surface","surface":{"attach":"wallRight"},"editAsOne":true,"click":{"type":"toggle","key":"curtainBlueClosed"},"parts":[{"id":"sky-morning","z":-106,"sprite":{"src":"win-sky-wide-sunny.png","rect":[730,36,411,300]},"visibleWhen":{"period":["morning","noon","afternoon"]}},{"id":"sky-evening","z":-106,"sprite":{"src":"win-sky-wide-sunset.png","rect":[730,36,411,300]},"visibleWhen":{"period":["evening","dawn"]}},{"id":"sky-night","z":-106,"sprite":{"src":"win-sky-wide-night.png","rect":[730,36,411,300]},"visibleWhen":{"period":["night","deepNight"]}},{"id":"frame-left","z":-105,"sprite":{"src":"win-panel.png","rect":[730,36,137,300]}},{"id":"frame-mid","z":-105,"sprite":{"src":"win-door.png","rect":[867,36,137,300]}},{"id":"frame-right","z":-105,"sprite":{"src":"win-panel.png","rect":[1004,36,137,300]}},{"id":"rod-left","z":-104.5,"sprite":{"src":"win-rod-end.png","rect":[714,8,34,34]}},{"id":"rod-mid","z":-104.5,"sprite":{"src":"win-rod-mid.png","rect":[748,8,125,34],"repeat":{"count":3,"dx":125,"dy":0}}},{"id":"rod-right","z":-104.5,"sprite":{"src":"win-rod-end.png","rect":[1123,8,34,34],"flipX":true}},{"id":"curtain-white-closed-left","z":-104,"sprite":{"src":"win-curtain-white-closed.png","rect":[718,30,223,300]},"visibleWhen":{"state":{"curtainWhiteClosed":true}}},{"id":"curtain-white-closed-right","z":-104,"sprite":{"src":"win-curtain-white-closed.png","rect":[925,30,227,300]},"visibleWhen":{"state":{"curtainWhiteClosed":true}}},{"id":"curtain-white-left","z":-103,"sprite":{"src":"win-curtain-white.png","rect":[744,32,92,288]},"visibleWhen":{"state":{"curtainWhiteClosed":false}}},{"id":"curtain-white-right","z":-103,"sprite":{"src":"win-curtain-white.png","rect":[1035,32,92,288]},"visibleWhen":{"state":{"curtainWhiteClosed":false}}},{"id":"curtain-blue-closed-left","z":-102,"sprite":{"src":"win-curtain-blue-closed.png","rect":[709,26,242,304]},"visibleWhen":{"state":{"curtainBlueClosed":true}}},{"id":"curtain-blue-closed-right","z":-102,"sprite":{"src":"win-curtain-blue-closed.png","rect":[916,26,245,304]},"visibleWhen":{"state":{"curtainBlueClosed":true}}},{"id":"curtain-blue-left","z":-101,"sprite":{"src":"win-curtain-blue.png","rect":[726,24,106,296]},"visibleWhen":{"state":{"curtainBlueClosed":false}}},{"id":"curtain-blue-right","z":-101,"sprite":{"src":"win-curtain-blue.png","rect":[1029,24,106,296]},"visibleWhen":{"state":{"curtainBlueClosed":false}}}],"__scene":"living"}
+{
+  "id": "living_window",
+  "name": {
+    "zh": "落地窗",
+    "en": "Big window"
+  },
+  "type": "surface",
+  "surface": {
+    "attach": "wallRight"
+  },
+  "editAsOne": true,
+  "click": {
+    "type": "toggle",
+    "key": "curtainBlueClosed"
+  },
+  "parts": [
+    {
+      "id": "sky-morning",
+      "z": -106,
+      "sprite": {
+        "src": "win-sky-wide-sunny.png",
+        "rect": [
+          730,
+          36,
+          411,
+          300
+        ]
+      },
+      "visibleWhen": {
+        "period": [
+          "morning",
+          "noon",
+          "afternoon"
+        ]
+      }
+    },
+    {
+      "id": "sky-evening",
+      "z": -106,
+      "sprite": {
+        "src": "win-sky-wide-sunset.png",
+        "rect": [
+          730,
+          36,
+          411,
+          300
+        ]
+      },
+      "visibleWhen": {
+        "period": [
+          "evening",
+          "dawn"
+        ]
+      }
+    },
+    {
+      "id": "sky-night",
+      "z": -106,
+      "sprite": {
+        "src": "win-sky-wide-night.png",
+        "rect": [
+          730,
+          36,
+          411,
+          300
+        ]
+      },
+      "visibleWhen": {
+        "period": [
+          "night",
+          "deepNight"
+        ]
+      }
+    },
+    {
+      "id": "season-weather",
+      "z": -105.5,
+      "preset": "window_weather",
+      "rect": [
+        730,
+        36,
+        411,
+        300
+      ],
+      "sprite": {
+        "attach": "wallRight"
+      }
+    },
+    {
+      "id": "frame-left",
+      "z": -105,
+      "sprite": {
+        "src": "win-panel.png",
+        "rect": [
+          730,
+          36,
+          137,
+          300
+        ]
+      }
+    },
+    {
+      "id": "frame-mid",
+      "z": -105,
+      "sprite": {
+        "src": "win-door.png",
+        "rect": [
+          867,
+          36,
+          137,
+          300
+        ]
+      }
+    },
+    {
+      "id": "frame-right",
+      "z": -105,
+      "sprite": {
+        "src": "win-panel.png",
+        "rect": [
+          1004,
+          36,
+          137,
+          300
+        ]
+      }
+    },
+    {
+      "id": "rod-left",
+      "z": -104.5,
+      "sprite": {
+        "src": "win-rod-end.png",
+        "rect": [
+          714,
+          8,
+          34,
+          34
+        ]
+      }
+    },
+    {
+      "id": "rod-mid",
+      "z": -104.5,
+      "sprite": {
+        "src": "win-rod-mid.png",
+        "rect": [
+          748,
+          8,
+          125,
+          34
+        ],
+        "repeat": {
+          "count": 3,
+          "dx": 125,
+          "dy": 0
+        }
+      }
+    },
+    {
+      "id": "rod-right",
+      "z": -104.5,
+      "sprite": {
+        "src": "win-rod-end.png",
+        "rect": [
+          1123,
+          8,
+          34,
+          34
+        ],
+        "flipX": true
+      }
+    },
+    {
+      "id": "curtain-white-closed-left",
+      "z": -104,
+      "sprite": {
+        "src": "win-curtain-white-closed.png",
+        "rect": [
+          718,
+          30,
+          223,
+          300
+        ]
+      },
+      "visibleWhen": {
+        "state": {
+          "curtainWhiteClosed": true
+        }
+      }
+    },
+    {
+      "id": "curtain-white-closed-right",
+      "z": -104,
+      "sprite": {
+        "src": "win-curtain-white-closed.png",
+        "rect": [
+          925,
+          30,
+          227,
+          300
+        ]
+      },
+      "visibleWhen": {
+        "state": {
+          "curtainWhiteClosed": true
+        }
+      }
+    },
+    {
+      "id": "curtain-white-left",
+      "z": -103,
+      "sprite": {
+        "src": "win-curtain-white.png",
+        "rect": [
+          744,
+          32,
+          92,
+          288
+        ]
+      },
+      "visibleWhen": {
+        "state": {
+          "curtainWhiteClosed": false
+        }
+      }
+    },
+    {
+      "id": "curtain-white-right",
+      "z": -103,
+      "sprite": {
+        "src": "win-curtain-white.png",
+        "rect": [
+          1035,
+          32,
+          92,
+          288
+        ]
+      },
+      "visibleWhen": {
+        "state": {
+          "curtainWhiteClosed": false
+        }
+      }
+    },
+    {
+      "id": "curtain-blue-closed-left",
+      "z": -102,
+      "sprite": {
+        "src": "win-curtain-blue-closed.png",
+        "rect": [
+          709,
+          26,
+          242,
+          304
+        ]
+      },
+      "visibleWhen": {
+        "state": {
+          "curtainBlueClosed": true
+        }
+      }
+    },
+    {
+      "id": "curtain-blue-closed-right",
+      "z": -102,
+      "sprite": {
+        "src": "win-curtain-blue-closed.png",
+        "rect": [
+          916,
+          26,
+          245,
+          304
+        ]
+      },
+      "visibleWhen": {
+        "state": {
+          "curtainBlueClosed": true
+        }
+      }
+    },
+    {
+      "id": "curtain-blue-left",
+      "z": -101,
+      "sprite": {
+        "src": "win-curtain-blue.png",
+        "rect": [
+          726,
+          24,
+          106,
+          296
+        ]
+      },
+      "visibleWhen": {
+        "state": {
+          "curtainBlueClosed": false
+        }
+      }
+    },
+    {
+      "id": "curtain-blue-right",
+      "z": -101,
+      "sprite": {
+        "src": "win-curtain-blue.png",
+        "rect": [
+          1029,
+          24,
+          106,
+          296
+        ]
+      },
+      "visibleWhen": {
+        "state": {
+          "curtainBlueClosed": false
+        }
+      }
+    }
+  ],
+  "__scene": "living"
+}

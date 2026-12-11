@@ -125,6 +125,7 @@ export interface SceneDef {
   characterHeight?: number;
   characterScale?: number;
   effects?: boolean;
+  isOutdoor?: boolean;
 }
 
 export interface WindowLightSpec {
@@ -1200,12 +1201,15 @@ const PRESETS: Record<string, PresetFn> = {
     const isNight = ctx.period === "night" || ctx.period === "deepNight";
     const rnd = seededRandom(ctx.season.charCodeAt(0) * 97 + Math.floor(ctx.nowMs / 30_000));
     const g = hSvg("g", { className: `fh-season-weather is-${ctx.season}`, "pointer-events": "none" });
+    const winBox = ctx.mapId === "bookshop" ? { x0: 78, x1: 176, y0: 78, y1: 295 } : null;
+    const rx = () => (winBox ? winBox.x0 + rnd() * (winBox.x1 - winBox.x0) : rnd() * W);
+    const ry = () => (winBox ? winBox.y0 + rnd() * (winBox.y1 - winBox.y0) : rnd() * H * 0.88);
 
     if (ctx.season === "winter") {
       if (ctx.mapId === "garden" && ctx.roomProps.gardenSnow === false) return null;
       for (let i = 0; i < 36; i++) {
-        const cx = (rnd() * W).toFixed(1);
-        const cy = (rnd() * H * 0.88).toFixed(1);
+        const cx = rx().toFixed(1);
+        const cy = ry().toFixed(1);
         const r = (1.5 + rnd() * 2.4).toFixed(1);
         g.appendChild(hSvg("circle", {
           cx,
@@ -1221,8 +1225,8 @@ const PRESETS: Record<string, PresetFn> = {
     if (ctx.season === "spring") {
       const colors = ["#fbcfe8", "#f9a8d4", "#f472b6"];
       for (let i = 0; i < 24; i++) {
-        const cx = (rnd() * W).toFixed(1);
-        const cy = (rnd() * H * 0.88).toFixed(1);
+        const cx = rx().toFixed(1);
+        const cy = ry().toFixed(1);
         const rot = Math.round(rnd() * 180);
         g.appendChild(hSvg("ellipse", {
           cx,
@@ -1240,8 +1244,8 @@ const PRESETS: Record<string, PresetFn> = {
     if (ctx.season === "autumn") {
       const colors = ["#fb923c", "#ea580c", "#f59e0b", "#d97706"];
       for (let i = 0; i < 24; i++) {
-        const cx = (rnd() * W).toFixed(1);
-        const cy = (rnd() * H * 0.88).toFixed(1);
+        const cx = rx().toFixed(1);
+        const cy = ry().toFixed(1);
         const rot = Math.round(rnd() * 180);
         g.appendChild(hSvg("ellipse", {
           cx,
@@ -1258,8 +1262,8 @@ const PRESETS: Record<string, PresetFn> = {
 
     // Summer: glowing fireflies at night, warm sun motes by day
     for (let i = 0; i < 20; i++) {
-      const cx = (rnd() * W).toFixed(1);
-      const cy = (H * 0.28 + rnd() * H * 0.62).toFixed(1);
+      const cx = rx().toFixed(1);
+      const cy = (winBox ? ry() : H * 0.28 + rnd() * H * 0.62).toFixed(1);
       g.appendChild(hSvg("circle", {
         cx,
         cy,
@@ -1270,6 +1274,89 @@ const PRESETS: Record<string, PresetFn> = {
       }));
     }
     return g;
+  },
+
+
+  window_weather: (ctx, part) => {
+    const r = Array.isArray(part.rect) ? part.rect.map(Number) : null;
+    if (!r) return null;
+    const [x, y, w, h] = r;
+    const isNight = ctx.period === "night" || ctx.period === "deepNight";
+    const rnd = seededRandom(ctx.season.charCodeAt(0) * 131 + Math.floor(ctx.nowMs / 30_000));
+    const inner = hSvg("svg", {
+      x: x.toFixed(1),
+      y: y.toFixed(1),
+      width: w.toFixed(1),
+      height: h.toFixed(1),
+      viewBox: `0 0 ${w} ${h}`,
+      overflow: "hidden",
+      className: `fh-window-weather is-${ctx.season}`,
+      "pointer-events": "none",
+    });
+
+    if (ctx.season === "winter") {
+      for (let i = 0; i < 24; i++) {
+        inner.appendChild(hSvg("circle", {
+          cx: (rnd() * w).toFixed(1),
+          cy: (rnd() * h).toFixed(1),
+          r: (1.5 + rnd() * 2.0).toFixed(1),
+          fill: isNight ? "#dbeafe" : "#ffffff",
+          opacity: (0.55 + rnd() * 0.35).toFixed(2),
+        }));
+      }
+    } else if (ctx.season === "spring") {
+      const cols = ["#fbcfe8", "#f9a8d4", "#f472b6"];
+      for (let i = 0; i < 16; i++) {
+        const px = (rnd() * w).toFixed(1);
+        const py = (rnd() * h).toFixed(1);
+        inner.appendChild(hSvg("ellipse", {
+          cx: px,
+          cy: py,
+          rx: (3.0 + rnd() * 1.8).toFixed(1),
+          ry: (1.5 + rnd() * 1.0).toFixed(1),
+          fill: cols[i % cols.length],
+          opacity: "0.78",
+          transform: `rotate(${Math.round(rnd() * 180)} ${px} ${py})`,
+        }));
+      }
+    } else if (ctx.season === "autumn") {
+      const cols = ["#fb923c", "#ea580c", "#f59e0b"];
+      for (let i = 0; i < 16; i++) {
+        const px = (rnd() * w).toFixed(1);
+        const py = (rnd() * h).toFixed(1);
+        inner.appendChild(hSvg("ellipse", {
+          cx: px,
+          cy: py,
+          rx: (3.4 + rnd() * 2.0).toFixed(1),
+          ry: (1.8 + rnd() * 1.2).toFixed(1),
+          fill: cols[i % cols.length],
+          opacity: "0.82",
+          transform: `rotate(${Math.round(rnd() * 180)} ${px} ${py})`,
+        }));
+      }
+    } else {
+      for (let i = 0; i < 14; i++) {
+        inner.appendChild(hSvg("circle", {
+          cx: (rnd() * w).toFixed(1),
+          cy: (rnd() * h).toFixed(1),
+          r: (isNight ? 2.2 + rnd() * 1.8 : 1.5 + rnd() * 1.2).toFixed(1),
+          fill: isNight ? "#fef08a" : "#fff7cc",
+          opacity: isNight ? "0.78" : "0.42",
+        }));
+      }
+    }
+
+    const attach = typeof part.sprite?.attach === "string" ? part.sprite.attach.toLowerCase() : "";
+    if (attach === "wallright" || attach === "wallleft") {
+      const projNow = ctx.geom.kx ? ctx.geom.ky / ctx.geom.kx : 0.375;
+      const tan = attach === "wallleft" ? -projNow : projNow;
+      const deg = (Math.atan(tan) * 180) / Math.PI;
+      return hSvg("g", {
+        transform: `translate(${x.toFixed(1)}, ${y.toFixed(1)}) skewY(${deg.toFixed(3)}) translate(${(-x).toFixed(1)}, ${(-y).toFixed(1)})`,
+        "pointer-events": "none",
+      }, inner);
+    }
+    return inner;
   },
 
   garden_night: (ctx, part) => {
@@ -2022,6 +2109,7 @@ export class WorldStageController {
 
   private lastInteractedFurnitureId = "";
   private roomProps: RoomPropsState = {
+    customRoomLight: true,
     livingLight: true,
     bedroomLight: true,
     deskLamp: false,
@@ -2687,7 +2775,7 @@ export class WorldStageController {
     else if (this.roomProps.curtainOpen === false) curtainFactor = 0.38;
 
     const lightDay = clamp01(day * curtainFactor);
-    const isOutdoorMap = this.viewedMapId === "garden" || this.viewedMapId === "lighthouse-square";
+    const isOutdoorMap = Boolean(scene.isOutdoor) || this.viewedMapId === "garden" || this.viewedMapId === "lighthouse-square";
     const isIndoorLightsOff = !isOutdoorMap && !roomLit && (this.viewedMapId === "bedroom" || isNightPeriod || isDuskPeriod);
     const isBedroomLightsOff = isIndoorLightsOff;
     let ambientAlpha = 0.02;

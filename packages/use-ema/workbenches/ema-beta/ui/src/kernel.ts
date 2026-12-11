@@ -975,6 +975,10 @@ function renderSnapshot(snap: KernelSnapshotPayload["snapshot"]): void {
   const chatInput = document.getElementById("use-chat-input") as HTMLTextAreaElement | null;
   if (autoCycleBtn) autoCycleBtn.disabled = isSleeping;
   if (proactiveBtn) proactiveBtn.disabled = isSleeping;
+  const lifeStepBtn = document.getElementById("btn-trigger-life-step") as HTMLButtonElement | null;
+  if (lifeStepBtn) lifeStepBtn.disabled = isSleeping;
+  const genPlanBtn = document.getElementById("btn-generate-daily-plan") as HTMLButtonElement | null;
+  if (genPlanBtn) genPlanBtn.disabled = isSleeping;
   if (chatSendBtn) chatSendBtn.disabled = isSleeping;
   if (chatInput) {
     chatInput.disabled = isSleeping;
@@ -1102,6 +1106,110 @@ function timeInputToMinutes(val: string, fallback: number): number {
   return hh * 60 + mm;
 }
 
+async function loadDailyPlan(): Promise<void> {
+  if (!state.currentId) return;
+  const listEl = document.getElementById("kernel-daily-plan-list");
+  const metaEl = document.getElementById("kernel-daily-plan-meta");
+  if (!listEl) return;
+  try {
+    const res = await kernelFetch<{
+      ok?: boolean;
+      dayDate?: string;
+      plan?: {
+        source?: string;
+        model?: string;
+        items?: Array<{
+          itemId: string;
+          timeLabel: string;
+          placeId: string;
+          actionId: string;
+          note: string;
+          status: string;
+          rejectReason?: string;
+        }>;
+      } | null;
+    }>(`/kernel/daily-plan?id=${encodeURIComponent(state.currentId)}`);
+    renderDailyPlan(res.plan || null);
+  } catch {
+    if (metaEl) metaEl.textContent = "加载失败";
+  }
+}
+
+function renderDailyPlan(plan: {
+  source?: string;
+  model?: string;
+  items?: Array<{
+    itemId: string;
+    timeLabel: string;
+    placeId: string;
+    actionId: string;
+    note: string;
+    status: string;
+    rejectReason?: string;
+  }>;
+} | null): void {
+  const listEl = document.getElementById("kernel-daily-plan-list");
+  const metaEl = document.getElementById("kernel-daily-plan-meta");
+  if (!listEl) return;
+  if (!plan || !Array.isArray(plan.items) || plan.items.length === 0) {
+    if (metaEl) metaEl.textContent = "今日尚未规划";
+    listEl.innerHTML = `<div class="meta-label">今天还没有日程，点击「生成 / 重排今日日程」或等待晨间唤醒后自动规划。</div>`;
+    return;
+  }
+  const doneCnt = plan.items.filter((i) => i.status === "completed").length;
+  const validCnt = plan.items.filter((i) => i.status !== "rejected").length;
+  if (metaEl) {
+    metaEl.textContent = `${plan.source === "llm" ? "大模型规划" : "兜底日程"} · ${doneCnt}/${validCnt} 完成`;
+  }
+  listEl.innerHTML = plan.items
+    .map((it) => {
+      const badge =
+        it.status === "completed"
+          ? "✅ 已完成"
+          : it.status === "rejected"
+            ? `⛔ 内核驳回(${it.rejectReason || "无效"})`
+            : "🕒 待执行";
+      return `<div class="kernel-row" style="padding:6px 10px;">
+        <div><strong>[${esc(it.timeLabel)}]</strong> <span>${esc(it.note)}</span> <span class="meta-label">@ ${esc(it.placeId)}</span></div>
+        <span class="meta-label">${esc(badge)}</span>
+      </div>`;
+    })
+    .join("");
+}
+
+async function loadLifeRhythm(): Promise<void> {
+  if (!state.currentId) return;
+  try {
+    const res = await kernelFetch<{
+      ok?: boolean;
+      enabled: boolean;
+      minIntervalMinutes: number;
+      maxIntervalMinutes: number;
+      nextLifeStepAtMs?: number | null;
+    }>(`/kernel/life-rhythm?id=${encodeURIComponent(state.currentId)}`);
+    const sel = document.getElementById("select-life-rhythm-preset") as HTMLSelectElement | null;
+    const pill = document.getElementById("kernel-life-rhythm-status");
+    if (sel && document.activeElement !== sel) {
+      if (!res.enabled) sel.value = "off";
+      else if (res.maxIntervalMinutes <= 4) sel.value = "2-4";
+      else if (res.maxIntervalMinutes <= 6) sel.value = "3-5";
+      else sel.value = "8-15";
+    }
+    if (pill) {
+      if (!res.enabled) {
+        pill.textContent = "已暂停自动漫步";
+      } else {
+        const nextText = res.nextLifeStepAtMs
+          ? ` · 下次约 ${new Date(res.nextLifeStepAtMs).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`
+          : "";
+        pill.textContent = `每 ${res.minIntervalMinutes}–${res.maxIntervalMinutes} 分钟自主漫步${nextText}`;
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
 async function loadSleepSchedule(): Promise<void> {
   if (!state.currentId) return;
   try {
@@ -1157,6 +1265,8 @@ export async function loadKernelSnapshot(): Promise<void> {
         renderProactiveAudit(null);
       }),
       pid ? loadSleepSchedule() : Promise.resolve(),
+      pid ? loadLifeRhythm() : Promise.resolve(),
+      pid ? loadDailyPlan() : Promise.resolve(),
     ]);
 
     if (typeof payload.revision === "number") {
@@ -1440,6 +1550,7 @@ export function bindKernelControls(): void {
   document.getElementById("btn-create-world-place")?.addEventListener("click", async () => {
     const nameEl = document.getElementById("input-new-place-name") as HTMLInputElement | null;
     const descEl = document.getElementById("input-new-place-desc") as HTMLInputElement | null;
+    const kindEl = document.getElementById("select-new-place-kind") as HTMLSelectElement | null;
     const btn = document.getElementById("btn-create-world-place") as HTMLButtonElement | null;
     const name = nameEl?.value.trim() || "";
     if (!name) {
@@ -1458,6 +1569,7 @@ export function bindKernelControls(): void {
         method: "POST",
         body: JSON.stringify({
           name,
+          kind: kindEl?.value || "outdoor",
           description: descEl?.value.trim() || undefined,
           personaId: state.currentId,
         }),
@@ -1572,6 +1684,67 @@ export function bindKernelControls(): void {
       if (btn) btn.disabled = false;
     }
   });
+
+  const applyLifeRhythm = async (triggerNow: boolean) => {
+    if (!state.currentId) {
+      showError("请先创建或选择一位角色");
+      return;
+    }
+    const sel = document.getElementById("select-life-rhythm-preset") as HTMLSelectElement | null;
+    const val = sel?.value || "3-5";
+    const enabled = val !== "off";
+    const [minStr, maxStr] = val === "off" ? ["3", "5"] : val.split("-");
+    try {
+      const res = await kernelFetch<{
+        ok?: boolean;
+        snapshot?: KernelSnapshotPayload["snapshot"];
+        stepResult?: { ok?: boolean; reason?: string };
+      }>("/kernel/life-rhythm", {
+        method: "POST",
+        body: JSON.stringify({
+          id: state.currentId,
+          enabled,
+          minIntervalMinutes: Number(minStr) || 3,
+          maxIntervalMinutes: Number(maxStr) || 5,
+          triggerNow,
+        }),
+      });
+      if (res.snapshot) renderSnapshot(res.snapshot);
+      await loadLifeRhythm();
+      if (triggerNow) {
+        showToast(res.stepResult?.ok ? "Atori 刚完成了一次自由活动" : `未执行活动：${res.stepResult?.reason || "skipped"}`);
+      } else {
+        showToast(enabled ? `已设置每 ${minStr}–${maxStr} 分钟自主活动` : "已暂停自动漫步");
+      }
+    } catch (err) {
+      showError(`更新自主活动频率失败：${toErrorMessage(err)}`);
+    }
+  };
+  document.getElementById("btn-generate-daily-plan")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    if (!state.currentId) {
+      showError("请先创建或选择一位角色");
+      return;
+    }
+    btn.disabled = true;
+    const prev = btn.textContent || "生成 / 重排今日日程";
+    btn.textContent = "规划中...";
+    try {
+      const res = await kernelFetch<{ ok?: boolean; reason?: string; plan?: any }>("/kernel/daily-plan", {
+        method: "POST",
+        body: JSON.stringify({ id: state.currentId, force: true }),
+      });
+      if (res.plan) renderDailyPlan(res.plan);
+      showToast(res.reason === "planned_by_llm" ? "已通过大模型生成今日日程并完成内核裁决" : "已生成今日兜底日程");
+    } catch (err) {
+      showError(`生成日程失败：${toErrorMessage(err)}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = prev;
+    }
+  });
+  document.getElementById("btn-save-life-rhythm")?.addEventListener("click", () => void applyLifeRhythm(false));
+  document.getElementById("btn-trigger-life-step")?.addEventListener("click", () => void applyLifeRhythm(true));
 
   document.getElementById("btn-save-sleep-schedule")?.addEventListener("click", async () => {
     if (!state.currentId) {
@@ -1716,7 +1889,7 @@ export function bindKernelControls(): void {
         [key: string]: unknown;
       }>("/kernel/proactive-share", {
         method: "POST",
-        body: JSON.stringify({ id: state.currentId }),
+        body: JSON.stringify({ id: state.currentId, force: true }),
       });
       if (res.snapshot) {
         renderSnapshot(res.snapshot);
@@ -1728,7 +1901,8 @@ export function bindKernelControls(): void {
         res.delivered === false ||
         res.skipped === true;
       const isDelivered = res.status === "delivered" || (res.ok !== false && !isSkipped);
-      const statusText = isDelivered ? "已发送 QQ 分享" : isSkipped ? "已跳过 / 未发送" : "投递失败";
+      const reasonSuffix = res.reason ? `（${res.reason}）` : "";
+      const statusText = isDelivered ? "已发送 QQ 分享" : isSkipped ? `已跳过${reasonSuffix}` : `投递失败${reasonSuffix}`;
       setCycleOutput({
         text: JSON.stringify(res, null, 2),
         statusText,

@@ -66,6 +66,10 @@ import {
   readCompanionDreamStatusSnapshot,
   registerActiveActivityScheduler,
   unregisterActiveActivityScheduler,
+  executeScheduledDailyStepOrLifeStep,
+  readPersonaLifeRhythmConfig,
+  registerLifeRhythmRescheduler,
+  unregisterLifeRhythmRescheduler,
   runAutonomousWorldCycle,
   syncActorSleepScheduleTransition,
   syncDreamTelemetryIntoBudgetLedger,
@@ -1974,14 +1978,96 @@ export class EmaBetaPlugin {
     for (const p of listPersonas(emaConfig.personasDir)) {
       startupActivityPersonas.add(p.id);
     }
+    let pluginDisposed = false;
+    const registeredLifePersonas = new Set<string>();
+    const lifeLoopTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+    const startOrRescheduleLifeLoop = (
+      personaId: string,
+      latestCfg: ReturnType<typeof loadEmaGlobalConfig>,
+    ): void => {
+      if (pluginDisposed) return;
+      const prevTimer = lifeLoopTimers.get(personaId);
+      if (prevTimer) {
+        clearTimeout(prevTimer);
+        lifeLoopTimers.delete(personaId);
+      }
+      const kStore = getOrCreateKernelStore(latestCfg);
+      const presence = kStore.ensurePresence(personaId);
+      const lifeCfg = readPersonaLifeRhythmConfig(personaId, latestCfg);
+      if (!presence.enabled || !lifeCfg.enabled) {
+        kStore.setMeta(`life_rhythm_next:${personaId}`, "");
+        return;
+      }
+
+      const scheduleNext = (initialDelayMs?: number) => {
+        const minMs = Math.max(60_000, lifeCfg.minIntervalMinutes * 60_000);
+        const maxMs = Math.max(minMs, lifeCfg.maxIntervalMinutes * 60_000);
+        const delayMs =
+          typeof initialDelayMs === "number"
+            ? initialDelayMs
+            : Math.round(minMs + Math.random() * (maxMs - minMs));
+        const nextAtMs = Date.now() + delayMs;
+        try {
+          getOrCreateKernelStore(latestCfg).setMeta(`life_rhythm_next:${personaId}`, String(nextAtMs));
+        } catch {
+          // ignore
+        }
+        const timer = setTimeout(() => {
+          lifeLoopTimers.delete(personaId);
+          if (pluginDisposed) return;
+          const freshCfg = (() => {
+            try {
+              return loadEmaGlobalConfig(emaConfig.configPath);
+            } catch {
+              return latestCfg;
+            }
+          })();
+          const latestLifeCfg = readPersonaLifeRhythmConfig(personaId, freshCfg);
+          if (!latestLifeCfg.enabled) return;
+          try {
+            executeScheduledDailyStepOrLifeStep(personaId, {
+              globalCfg: freshCfg,
+              personasDir: freshCfg.personasDir,
+              runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: this.worldHub },
+              allowBackgroundDailyPlan: true,
+            });
+          } catch (err) {
+            warnNonFatal("index:life-loop-step", err);
+          }
+          startOrRescheduleLifeLoop(personaId, freshCfg);
+        }, delayMs);
+        timer.unref?.();
+        lifeLoopTimers.set(personaId, timer);
+      };
+
+      // Non-blocking warmup step 25s after boot (0 LLM calls) so companions quickly come alive
+      const existingNext = kStore.getMeta(`life_rhythm_next:${personaId}`);
+      scheduleNext(existingNext ? undefined : 25_000);
+    };
+
     const bootKernelStore = getOrCreateKernelStore(emaConfig);
     for (const pid of startupActivityPersonas) {
       if (bootKernelStore.ensurePresence(pid).enabled) {
         getOrCreateActivityScheduler(pid, emaConfig, { startTimer: true });
+        registeredLifePersonas.add(pid);
+        registerLifeRhythmRescheduler(pid, () => {
+          if (pluginDisposed) return;
+          const freshCfg = (() => {
+            try {
+              return loadEmaGlobalConfig(emaConfig.configPath);
+            } catch {
+              return emaConfig;
+            }
+          })();
+          startOrRescheduleLifeLoop(pid, freshCfg);
+        });
+        startOrRescheduleLifeLoop(pid, emaConfig);
       }
     }
 
     effect(() => {
+      pluginDisposed = true;
       try {
         batchSub.dispose();
         deferManager.dispose();
@@ -2004,6 +2090,14 @@ export class EmaBetaPlugin {
           unregisterActiveActivityScheduler(pid);
         }
         activitySchedulers.clear();
+        for (const t of lifeLoopTimers.values()) {
+          clearTimeout(t);
+        }
+        lifeLoopTimers.clear();
+        for (const pid of registeredLifePersonas) {
+          unregisterLifeRhythmRescheduler(pid);
+        }
+        registeredLifePersonas.clear();
         for (const entry of personalMemoStores.values()) {
           try {
             entry.store.dispose();

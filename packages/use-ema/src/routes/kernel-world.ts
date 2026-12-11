@@ -36,8 +36,13 @@ import {
 } from "../services/persona-store.js";
 import { getPersonaChatState, writeChatSessionAtomic } from "../services/chat-session.js";
 import {
+  executeScheduledDailyStepOrLifeStep,
+  generateDailyWorldPlan,
+  getLifeRhythmRescheduler,
+  readPersonaLifeRhythmConfig,
   resolveEffectivePersonaSleepPolicy,
   runAutonomousWorldCycle,
+  savePersonaLifeRhythmConfig,
   syncActorSleepScheduleTransition,
   triggerProactiveWorldShare,
   type AutonomousWorldChoiceInput,
@@ -764,9 +769,16 @@ export async function handleKernelWorldRoute(
       const w = matchedCustomPlace.width || 1000;
       const h = matchedCustomPlace.height || 563;
       const hasBg = Boolean(matchedCustomPlace.bgFile);
+      const placeKind = (matchedCustomPlace.kind || store.getPlace(matchedCustomPlace.placeId)?.kind || "outdoor").toLowerCase();
+      const isOutdoor = !["room", "indoor", "home", "shop"].includes(placeKind);
+      const fList: string[] = [];
+      if (hasBg) fList.push(`custom_bg_${matchedCustomPlace.mapId}`);
+      if (isOutdoor) fList.push(`custom_weather_${matchedCustomPlace.mapId}`);
       scene = {
         id: matchedCustomPlace.mapId,
         name: { zh: matchedCustomPlace.label },
+        isOutdoor,
+        ...(!isOutdoor ? { roomLight: { mode: "prop", prop: "customRoomLight" } } : {}),
         room: {
           cols: 12,
           rows: 10,
@@ -779,8 +791,23 @@ export async function handleKernelWorldRoute(
         spots: {
           center: { fx: 6.0, fy: 5.8 },
         },
-        furniture: hasBg ? [`custom_bg_${matchedCustomPlace.mapId}`] : [],
-        controls: [{ kind: "reset", label: { zh: "回到中间", en: "Back to centre" } }],
+        furniture: fList,
+        controls: [
+          ...(!isOutdoor
+            ? [
+                {
+                  kind: "toggle",
+                  key: "customRoomLight",
+                  label: { zh: "室内灯", en: "Room light" },
+                  variants: {
+                    on: { zh: "💡 室内灯：开", en: "Light on" },
+                    off: { zh: "🌙 室内灯：已熄灯", en: "Lights off" },
+                  },
+                },
+              ]
+            : []),
+          { kind: "reset", label: { zh: "回到中间", en: "Back to centre" } },
+        ],
         characterHeight: 190,
       };
       background = hasBg ? { layers: [] } : { layers: [{ preset: "floor", z: -100 }] };
@@ -796,6 +823,15 @@ export async function handleKernelWorldRoute(
               sprite: { src: matchedCustomPlace.bgFile, rect: [0, 0, w, h] },
             },
           ],
+        });
+      }
+      if (isOutdoor) {
+        furniture.push({
+          id: `custom_weather_${matchedCustomPlace.mapId}`,
+          name: { zh: "四季天气", en: "Seasonal Weather" },
+          type: "decor",
+          parts: [{ id: "fx", z: 160, preset: "garden_weather" }],
+          locked: true,
         });
       }
     } else {
@@ -1092,6 +1128,7 @@ export async function handleKernelWorldRoute(
         kind: "place",
         entityId: place.placeId,
         mapId,
+        placeKind: place.kind,
         title: place.name,
         description: place.description,
         personaId: personaId || undefined,
@@ -1104,6 +1141,7 @@ export async function handleKernelWorldRoute(
       await registerCustomPlaceInManifest({
         placeId: place.placeId,
         mapId,
+        kind: place.kind,
         label: place.name,
         globalCfg,
       });
@@ -1433,6 +1471,132 @@ export async function handleKernelWorldRoute(
     };
   }
 
+
+  // ---- Autonomous World Life Rhythm (Frequent 0-LLM world strolling & object care) ----
+  if (req.method === "GET" && routePath === "/kernel/life-rhythm") {
+    const personaId = resolveTargetPersonaId(req.query?.id, personasDir);
+    if (!personaId) {
+      return { status: 400, body: { ok: false, error: "personaId is required." } };
+    }
+    const safePid = assertSafeId(personaId, "personaId");
+    const cfg = readPersonaLifeRhythmConfig(safePid, globalCfg);
+    const nextStepAtRaw = store.getMeta(`life_rhythm_next:${safePid}`);
+    const nextLifeStepAtMs = nextStepAtRaw ? Number(nextStepAtRaw) : null;
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        personaId: safePid,
+        ...cfg,
+        nextLifeStepAtMs: Number.isFinite(nextLifeStepAtMs) ? nextLifeStepAtMs : null,
+      },
+    };
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/life-rhythm") {
+    const body = (req.body || {}) as {
+      id?: string;
+      personaId?: string;
+      enabled?: boolean;
+      minIntervalMinutes?: number;
+      maxIntervalMinutes?: number;
+      triggerNow?: boolean;
+    };
+    const personaId = resolveTargetPersonaId(body.id || body.personaId, personasDir);
+    if (!personaId) {
+      return { status: 400, body: { ok: false, error: "personaId is required." } };
+    }
+    const safePid = assertSafeId(personaId, "personaId");
+    const saved = savePersonaLifeRhythmConfig(safePid, globalCfg, {
+      enabled: body.enabled,
+      minIntervalMinutes: body.minIntervalMinutes,
+      maxIntervalMinutes: body.maxIntervalMinutes,
+    });
+
+    let stepResult: Record<string, unknown> | null = null;
+    if (body.triggerNow) {
+      const res = executeScheduledDailyStepOrLifeStep(safePid, {
+        globalCfg,
+        personasDir,
+        runtime,
+        nowMs: Date.now(),
+        ignoreQuietHours: true,
+      });
+      stepResult = { ok: res.ok, reason: res.reason, planItemId: res.planItemId, receipt: res.receipt };
+    }
+
+    const resched = getLifeRhythmRescheduler(safePid);
+    if (resched) {
+      await Promise.resolve(resched(false));
+    }
+
+    const nextStepAtRaw = store.getMeta(`life_rhythm_next:${safePid}`);
+    const nextLifeStepAtMs = nextStepAtRaw ? Number(nextStepAtRaw) : null;
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        personaId: safePid,
+        ...saved,
+        nextLifeStepAtMs: Number.isFinite(nextLifeStepAtMs) ? nextLifeStepAtMs : null,
+        stepResult,
+        snapshot: store.getSnapshot(safePid),
+      },
+    };
+  }
+
+  // ---- Morning Daily LLM Plan + Kernel Adjudication ----
+  if (req.method === "GET" && routePath === "/kernel/daily-plan") {
+    const personaId = resolveTargetPersonaId(req.query?.id, personasDir);
+    if (!personaId) {
+      return { status: 400, body: { ok: false, error: "personaId is required." } };
+    }
+    const safePid = assertSafeId(personaId, "personaId");
+    const policy = resolveEffectivePersonaSleepPolicy(safePid, globalCfg);
+    const dayDate = getLocalTimeParts(Date.now(), policy.timeZone).localTimeText.slice(0, 10);
+    const plan = store.getDailyPlan(safePid, dayDate);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        personaId: safePid,
+        dayDate,
+        plan,
+      },
+    };
+  }
+
+  if (req.method === "POST" && routePath === "/kernel/daily-plan") {
+    const body = (req.body || {}) as { id?: string; personaId?: string; force?: boolean };
+    const personaId = resolveTargetPersonaId(body.id || body.personaId, personasDir);
+    if (!personaId) {
+      return { status: 400, body: { ok: false, error: "personaId is required." } };
+    }
+    const safePid = assertSafeId(personaId, "personaId");
+    const res = await generateDailyWorldPlan(safePid, {
+      globalCfg,
+      personasDir,
+      runtime,
+      host,
+      force: body.force === true,
+    });
+    if (!res.ok && res.reason === "ACTOR_DISABLED_FAIL_CLOSED") {
+      return {
+        status: 409,
+        body: { ok: false, error: "ACTOR_DISABLED_FAIL_CLOSED", reasonCode: "ACTOR_DISABLED_FAIL_CLOSED" },
+      };
+    }
+    return {
+      status: 200,
+      body: {
+        ok: res.ok,
+        reason: res.reason,
+        usedModel: res.usedModel,
+        plan: res.plan,
+        snapshot: store.getSnapshot(safePid),
+      },
+    };
+  }
 
   return null;
 }

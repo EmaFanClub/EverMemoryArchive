@@ -80,8 +80,14 @@ export {
   type RunBilibiliSensingTurnResult,
 } from "./services/bilibili-sensing.js";
 export {
+  executeScheduledDailyStepOrLifeStep,
+  generateDailyWorldPlan,
+  performDeterministicLifeStep,
+  readPersonaLifeRhythmConfig,
+  registerLifeRhythmRescheduler,
   runAutonomousWorldCycle,
   syncActorSleepScheduleTransition,
+  unregisterLifeRhythmRescheduler,
   triggerProactiveWorldShare,
   type AutonomousWorldChoiceInput,
   type RunAutonomousWorldCycleOptions,

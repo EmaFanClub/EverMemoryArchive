@@ -408,6 +408,39 @@
             </div>
           </div>
 
+          <!-- Autonomous World Life Rhythm Bar -->
+          <div id="kernel-life-rhythm-bar" class="kernel-card" style="padding: 10px 14px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span style="font-weight:600; font-size:13px;">🌿 自主活动频率</span>
+              <span id="kernel-life-rhythm-status" class="kernel-status-pill">每 3–5 分钟自主漫步与互动</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <select id="select-life-rhythm-preset" class="field-select-sm" aria-label="自主活动频率">
+                <option value="2-4">活跃（2–4 分钟）</option>
+                <option value="3-5" selected>标准（3–5 分钟）</option>
+                <option value="8-15">舒缓（8–15 分钟）</option>
+                <option value="off">暂停自动漫步</option>
+              </select>
+              <button id="btn-save-life-rhythm" class="btn btn-secondary btn-sm" type="button">应用频率</button>
+              <button id="btn-trigger-life-step" class="btn btn-primary btn-sm" type="button">立即自由活动</button>
+            </div>
+          </div>
+
+          <!-- Morning Daily LLM Plan + Kernel Adjudication Card -->
+          <details id="kernel-daily-plan-wrap" class="kernel-card kernel-cycle-wrap" open>
+            <summary class="kernel-cycle-summary">
+              <span class="kernel-cycle-summary-title">📅 今日日程规划（晨间一次大模型选择 · 内核裁决执行）</span>
+              <span id="kernel-daily-plan-meta" class="kernel-status-pill">待规划</span>
+            </summary>
+            <div style="padding: 10px 4px 4px; display: grid; gap: 10px;">
+              <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
+                <span class="meta-label">每日醒来后由角色大模型一次性选定当天想做的事，经世界内核验证裁决后在日间 0 模型消耗逐项执行。</span>
+                <button id="btn-generate-daily-plan" class="btn btn-secondary btn-sm" type="button">生成 / 重排今日日程</button>
+              </div>
+              <div id="kernel-daily-plan-list" style="display:grid; gap:6px;"></div>
+            </div>
+          </details>
+
                     <!-- Dynamic World Expansion + Penguin t2i Auto Texture Generation -->
           <details id="kernel-builder-wrap" class="kernel-card kernel-cycle-wrap">
             <summary class="kernel-cycle-summary">
@@ -423,6 +456,10 @@
                 <div class="kernel-card" style="padding: 12px; display:grid; gap:8px;">
                   <div style="font-weight:600; font-size:13px;">+ 新建地点（自动生成场景背景图）</div>
                   <input id="input-new-place-name" class="field-input field-input-sm" type="text" placeholder="地点名称，例如：海边咖啡馆">
+                  <select id="select-new-place-kind" class="field-select-sm" aria-label="地点类型">
+                    <option value="outdoor">户外场景（支持昼夜星空与四季天气）</option>
+                    <option value="room">室内场景（支持开关灯与夜晚暗度）</option>
+                  </select>
                   <input id="input-new-place-desc" class="field-input field-input-sm" type="text" placeholder="场景描述（用于生图与内核），例如：木质露台与海风窗景">
                   <button id="btn-create-world-place" class="btn btn-primary btn-sm" type="button">创建地点并生图</button>
                 </div>
@@ -937,6 +974,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script src="./dist/app.js?v=27"></script>
+  <script src="./dist/app.js?v=29"></script>
 </body>
 </html>

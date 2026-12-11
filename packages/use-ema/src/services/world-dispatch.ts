@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { ensureEmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { parse as parseToml } from "smol-toml";
 import {
   DEFAULT_D1_MAX_INDEX_BYTES,
@@ -46,6 +47,7 @@ import {
   type ParallelRouteSessionConsolidatorHandle,
   type ProactiveIntent,
   type QuietPolicyConfig,
+  type RouteKey,
   type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
 import {
@@ -799,6 +801,42 @@ export function createCompanionMicroDreamCoordinator(options: {
 /**
  * Strictly read-only status snapshot for a persona's Open Loops, Dream Journal & Quiet Policy.
  */
+function resolveFallbackPinnedQQRoute(
+  personaId: string,
+  globalCfg: EmaGlobalConfig,
+): RouteKey | undefined {
+  const qqDefault = globalCfg.world.qqbot?.defaultPersona?.trim();
+  const qqBinding = globalCfg.world.bindings?.qqbot?.trim();
+  const primaryBoundPersona = qqBinding || qqDefault;
+  const isBoundToQQ = primaryBoundPersona === personaId;
+  if (!isBoundToQQ) return undefined;
+  const qqDbPath = globalCfg.world.qqbot?.dbPath;
+  if (!qqDbPath || !fs.existsSync(qqDbPath)) return undefined;
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(qqDbPath, { readOnly: true });
+    const row = db
+      .prepare(
+        `SELECT channel_id FROM channels
+         WHERE channel_id LIKE 'qqbot:c2c:%'
+         ORDER BY updated_at DESC
+         LIMIT 1`,
+      )
+      .get() as { channel_id?: string } | undefined;
+    const ch = typeof row?.channel_id === "string" ? row.channel_id.trim() : "";
+    if (!ch) return undefined;
+    return { world: "qqbot", channelId: ch, scope: ch };
+  } catch {
+    return undefined;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export function readCompanionActivityStatusSnapshot(options: {
   personaId: string;
   personasDir: string;
@@ -829,11 +867,11 @@ export function readCompanionActivityStatusSnapshot(options: {
         channelId: personaActivityCfg.channelId,
         scope: personaActivityCfg.scope,
       }
-    : undefined;
+    : resolveFallbackPinnedQQRoute(safeId, options.globalCfg);
   const snap = readActivityStoreSnapshot(dbPath, dayStartMs, dayEndMs, pinnedRoute);
   const wakeBand = resolveEffectiveWakeBand({
-    minWakeMinutes: personaActivityCfg?.minWakeMinutes,
-    maxWakeMinutes: personaActivityCfg?.maxWakeMinutes,
+    minWakeMinutes: personaActivityCfg?.minWakeMinutes ?? (personaActivityCfg?.heartbeatIntervalMinutes ? undefined : 20),
+    maxWakeMinutes: personaActivityCfg?.maxWakeMinutes ?? (personaActivityCfg?.heartbeatIntervalMinutes ? undefined : 45),
     heartbeatIntervalMinutes: personaActivityCfg?.heartbeatIntervalMinutes,
   });
   const registeredActivities = ["actor-session-idle-wakeup"];
@@ -1115,16 +1153,19 @@ export function createCompanionActivityScheduler(options: {
         channelId: personaActivityCfg.channelId,
         scope: personaActivityCfg.scope,
       }
-    : undefined;
+    : resolveFallbackPinnedQQRoute(safeId, options.globalCfg);
   const storedSleep = readStoredSleepScheduleOverride(safeId, options.globalCfg);
   const effectivePolicy: Partial<QuietPolicyConfig> = {
     ...(personaActivityCfg?.quietPolicy || {}),
     ...storedSleep,
     ...(options.policy || {}),
   };
+  const hasExplicitHeartbeat =
+    (options.heartbeatIntervalMs && Number.isFinite(options.heartbeatIntervalMs) && options.heartbeatIntervalMs > 0) ||
+    Boolean(personaActivityCfg?.heartbeatIntervalMinutes);
   const wakeBand = resolveEffectiveWakeBand({
-    minWakeMinutes: personaActivityCfg?.minWakeMinutes,
-    maxWakeMinutes: personaActivityCfg?.maxWakeMinutes,
+    minWakeMinutes: personaActivityCfg?.minWakeMinutes ?? (hasExplicitHeartbeat ? undefined : 20),
+    maxWakeMinutes: personaActivityCfg?.maxWakeMinutes ?? (hasExplicitHeartbeat ? undefined : 45),
     heartbeatIntervalMinutes:
       options.heartbeatIntervalMs && Number.isFinite(options.heartbeatIntervalMs) && options.heartbeatIntervalMs > 0
         ? Math.round(options.heartbeatIntervalMs / 60_000)
