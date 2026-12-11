@@ -578,9 +578,18 @@ export class EmaTestHarness {
       nowMs: this.currentTimeMs,
     });
 
+    const pendingSelfSchedules = this.activityStore.listSelfSchedules({
+      world: "qqbot",
+      channelId: params.channelId,
+      scope: params.channelId,
+      statuses: ["pending"],
+      limit: 3,
+    });
+
     const prompt = buildWorldAgentTurnPrompt([injected.input], this.currentTimeMs, this.activeWorldUrl, {
       personaId: this.personaId,
       flowState: flowBefore,
+      pendingSelfSchedules,
     });
 
     const toolCalls: ObservedToolCall[] = [];

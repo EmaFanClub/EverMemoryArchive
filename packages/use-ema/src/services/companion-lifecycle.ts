@@ -327,8 +327,8 @@ export function readCompanionActivityStatusSnapshot(options: {
     : undefined;
   const snap = readActivityStoreSnapshot(dbPath, dayStartMs, dayEndMs, pinnedRoute);
   const wakeBand = resolveEffectiveWakeBand({
-    minWakeMinutes: personaActivityCfg?.minWakeMinutes ?? 480,
-    maxWakeMinutes: personaActivityCfg?.maxWakeMinutes ?? 720,
+    minWakeMinutes: personaActivityCfg?.minWakeMinutes ?? 120,
+    maxWakeMinutes: personaActivityCfg?.maxWakeMinutes ?? 240,
     heartbeatIntervalMinutes: personaActivityCfg?.heartbeatIntervalMinutes,
   });
   const registeredActivities = ["self-schedule", "ambient-safety-net"];
@@ -440,8 +440,8 @@ export function createCompanionActivityScheduler(options: {
               : personaActivityCfg?.heartbeatIntervalMinutes,
         }
       : {
-          minWakeMinutes: 480,
-          maxWakeMinutes: 720,
+          minWakeMinutes: 120,
+          maxWakeMinutes: 240,
         },
   );
 

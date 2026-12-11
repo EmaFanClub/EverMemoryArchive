@@ -334,6 +334,12 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
             // Non-fatal: proceed with original batch
           }
         }
+        let pendingSelfSchedules: Array<{
+          id: string;
+          kind: string;
+          fireAtMs: number;
+          note: string;
+        }> = [];
         try {
           const activityScheduler = getOrCreateActivityScheduler(personaId, latestCfg, {
             startTimer: true,
@@ -361,6 +367,15 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
               nowMs: r.nowMs,
             });
           }
+          if (activityScheduler) {
+            pendingSelfSchedules = activityScheduler.store.listSelfSchedules({
+              world: first.world,
+              channelId: first.partId,
+              scope: first.partId,
+              statuses: ["pending"],
+              limit: 3,
+            });
+          }
         } catch (err) {
           console.warn(
             `[UseEmaPlugin] Non-fatal activity inbound watermark error:`,
@@ -376,6 +391,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
             runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: getWorldHub() },
             globalCfg: latestCfg,
             mediaScratchpad,
+            pendingSelfSchedules,
           },
         );
         if (res.sessionId) {

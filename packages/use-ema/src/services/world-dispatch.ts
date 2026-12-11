@@ -96,6 +96,12 @@ interface CompanionSessionDispatchOptions {
   projectId?: string;
   runtime?: UseEmaRuntimeOptions;
   globalCfg?: EmaGlobalConfig;
+  pendingSelfSchedules?: ReadonlyArray<{
+    id: string;
+    kind: string;
+    fireAtMs: number;
+    note: string;
+  }>;
 }
 
 interface ResolvedCompanionRouteSession {
@@ -642,6 +648,7 @@ export async function dispatchWorldInputToAgentSession(
     personaId: ctx.safeId,
     flowState,
     recentTurnsRecap,
+    ...(options?.pendingSelfSchedules ? { pendingSelfSchedules: options.pendingSelfSchedules } : {}),
   });
 
   const res = await ctx.client.runInPersistentSession(prompt, {
