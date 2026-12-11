@@ -8,12 +8,12 @@
   "parts": [
     {
       "id": "body",
-      "z": 115,
+      "z": 105,
       "sprite": {
         "src": "square-bench.png",
         "rect": [
-          635,
-          425,
+          620,
+          415,
           186,
           180
         ]
@@ -29,14 +29,14 @@
       "id": "sit",
       "part": "body",
       "position": {
-        "x": 0.46,
-        "y": 0.56
+        "x": 0.48,
+        "y": 0.58
       },
       "pivot": [
         0,
         26
       ],
-      "renderLayer": "on_furniture",
+      "renderLayer": 108,
       "pose": "sit",
       "animation": "sit"
     }

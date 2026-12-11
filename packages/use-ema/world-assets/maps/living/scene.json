@@ -56,12 +56,12 @@
       "fy": 1.8
     },
     "plant": {
-      "fx": 13.8,
-      "fy": 7.4
+      "fx": 13,
+      "fy": 6.4
     },
     "shelf": {
-      "fx": 10.6,
-      "fy": 2.2
+      "fx": 1.9,
+      "fy": 4
     }
   },
   "spawn": [
@@ -124,6 +124,24 @@
     ]
   },
   "controls": [
+    {
+      "kind": "toggle",
+      "key": "livingLight",
+      "label": {
+        "zh": "客厅照明",
+        "en": "Living light"
+      },
+      "variants": {
+        "on": {
+          "zh": "💡 客厅灯：开（熄灯）",
+          "en": "Living light on"
+        },
+        "off": {
+          "zh": "🌙 客厅灯：已熄灯",
+          "en": "Living light off"
+        }
+      }
+    },
     {
       "kind": "toggle",
       "key": "curtainBlueClosed",
@@ -204,5 +222,9 @@
     "blue": 0.42,
     "white": 0.94
   },
-  "characterScale": 1
+  "characterScale": 1,
+  "roomLight": {
+    "mode": "prop",
+    "prop": "livingLight"
+  }
 }

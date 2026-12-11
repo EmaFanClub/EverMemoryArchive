@@ -8,12 +8,12 @@
   "parts": [
     {
       "id": "body",
-      "z": 12,
+      "z": 86,
       "sprite": {
         "src": "telescope.png",
         "rect": [
-          481.6077786368328,
-          141.70686879736866,
+          405,
+          132,
           97,
           198
         ]
@@ -28,16 +28,17 @@
     {
       "id": "use",
       "position": {
-        "x": 1.06,
-        "y": 1.1
+        "x": 1.04,
+        "y": 0.96
       },
       "pivot": [
-        65,
-        0
+        16,
+        4
       ],
       "facing": "front",
-      "pose": null,
-      "renderLayer": "front"
+      "pose": "stargaze",
+      "animation": "stargaze",
+      "renderLayer": 88
     }
   ]
 }

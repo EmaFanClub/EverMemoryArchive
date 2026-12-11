@@ -1,0 +1,39 @@
+{
+  "id": "bookshop_sky",
+  "name": {
+    "zh": "书店窗外天色",
+    "en": "Bookshop Window Sky"
+  },
+  "type": "decor",
+  "parts": [
+    {
+      "id": "sky",
+      "z": -1500,
+      "preset": "garden_sky"
+    },
+    {
+      "id": "stars",
+      "z": -1450,
+      "preset": "garden_stars",
+      "band": 280
+    },
+    {
+      "id": "moon",
+      "z": -1400,
+      "preset": "garden_moon",
+      "band": 280
+    },
+    {
+      "id": "sun",
+      "z": -1399,
+      "preset": "garden_sun",
+      "band": 280
+    },
+    {
+      "id": "weather",
+      "z": -1350,
+      "preset": "garden_weather"
+    }
+  ],
+  "locked": true
+}

@@ -4181,3 +4181,26 @@ body {
     rgba(8, 10, 22, 0.62) 100%
   );
 }
+
+
+.fh-stage[data-period="night"][data-map="garden"],
+.fh-stage[data-period="deepNight"][data-map="garden"],
+.fh-stage[data-period="night"][data-map="lighthouse-square"],
+.fh-stage[data-period="deepNight"][data-map="lighthouse-square"] {
+  --fh-ambient-tint: #131833;
+}
+
+.fh-stage[data-period="evening"][data-map="garden"],
+.fh-stage[data-period="dawn"][data-map="garden"],
+.fh-stage[data-period="evening"][data-map="lighthouse-square"],
+.fh-stage[data-period="dawn"][data-map="lighthouse-square"] {
+  --fh-ambient-tint: #583146;
+}
+
+.fh-stage[data-season="autumn"] {
+  filter: sepia(0.08) saturate(1.06);
+}
+
+.fh-stage[data-season="winter"] {
+  filter: saturate(0.88) hue-rotate(-4deg);
+}

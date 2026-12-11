@@ -135,14 +135,14 @@
       "part": "anchor",
       "position": {
         "x": 0.5,
-        "y": 0.62
+        "y": 0.68
       },
       "pivot": [
         0,
         0
       ],
       "facing": "front_left",
-      "renderLayer": "front",
+      "renderLayer": 92,
       "pose": "sit",
       "animation": "sit_tea"
     }

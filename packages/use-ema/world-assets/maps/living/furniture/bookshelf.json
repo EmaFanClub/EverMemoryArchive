@@ -24,5 +24,21 @@
     "type": "event",
     "id": "idle_living"
   },
-  "__scene": "living"
+  "__scene": "living",
+  "interactionAnchors": [
+    {
+      "id": "tidy",
+      "part": "body",
+      "position": {
+        "x": 1.15,
+        "y": 0.98
+      },
+      "pivot": [
+        0,
+        0
+      ],
+      "renderLayer": 82,
+      "animation": "idle"
+    }
+  ]
 }

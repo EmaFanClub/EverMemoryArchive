@@ -1,13 +1,43 @@
 {
   "id": "bookshop_display_table",
-  "name": { "zh": "新书展示台", "en": "New Books Display" },
+  "name": {
+    "zh": "新书展示台",
+    "en": "New Books Display"
+  },
   "type": "furniture",
   "parts": [
     {
       "id": "body",
-      "z": 102,
-      "sprite": { "src": "bookshop-display.png", "rect": [365, 310, 220, 182] }
+      "z": 95,
+      "sprite": {
+        "src": "bookshop-display.png",
+        "rect": [
+          390,
+          325,
+          220,
+          182
+        ]
+      }
     }
   ],
-  "click": { "type": "kernel_interact", "objectId": "obj:new-books-shelf" }
+  "click": {
+    "type": "kernel_interact",
+    "objectId": "obj:new-books-shelf"
+  },
+  "interactionAnchors": [
+    {
+      "id": "browse",
+      "part": "body",
+      "position": {
+        "x": 0.5,
+        "y": 1.04
+      },
+      "pivot": [
+        0,
+        8
+      ],
+      "renderLayer": 102,
+      "animation": "read"
+    }
+  ]
 }

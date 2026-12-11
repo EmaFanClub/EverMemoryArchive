@@ -1,35 +1,87 @@
 {
   "id": "bookshop",
-  "name": { "zh": "街角书店", "en": "Corner Bookshop" },
+  "name": {
+    "zh": "街角书店",
+    "en": "Corner Bookshop"
+  },
   "room": {
     "cols": 12,
     "rows": 12,
     "wallHeight": 260,
-    "canvas": [1000, 563],
-    "margin": { "x": 24, "top": 4 },
+    "canvas": [
+      1000,
+      563
+    ],
+    "margin": {
+      "x": 24,
+      "top": 4
+    },
     "projection": 0.375,
-    "camera": { "mode": "fixed" }
+    "camera": {
+      "mode": "fixed"
+    }
   },
   "background": "background.json",
   "spots": {
-    "center": { "fx": 6.0, "fy": 6.4 },
-    "shelf": { "fx": 4.4, "fy": 5.6 },
-    "board": { "fx": 7.4, "fy": 4.8 },
-    "table": { "fx": 5.4, "fy": 6.2 }
+    "center": {
+      "fx": 6,
+      "fy": 6.4
+    },
+    "shelf": {
+      "fx": 4.4,
+      "fy": 5.6
+    },
+    "board": {
+      "fx": 7.4,
+      "fy": 4.8
+    },
+    "table": {
+      "fx": 5.4,
+      "fy": 6.2
+    }
   },
-  "spawn": { "fx": 6.0, "fy": 6.4 },
+  "spawn": {
+    "fx": 6,
+    "fy": 6.4
+  },
   "furniture": [
+    "bookshop_sky",
     "bookshop_backdrop",
     "bookshop_board",
     "bookshop_display_table",
     "bookshop_pendant"
   ],
   "controls": [
-    { "kind": "toggle", "key": "bookshopLamp", "label": { "zh": "书店暖灯", "en": "Bookshop lamp" }, "suffix": "state" },
-    { "kind": "kernel_interact", "objectId": "obj:new-books-shelf", "label": { "zh": "翻看新书展示台", "en": "Browse new books" } },
-    { "kind": "kernel_interact", "objectId": "obj:bookstore-board", "label": { "zh": "读店长留言板", "en": "Read owner board" } }
+    {
+      "kind": "toggle",
+      "key": "bookshopLamp",
+      "label": {
+        "zh": "书店暖灯",
+        "en": "Bookshop lamp"
+      },
+      "suffix": "state"
+    },
+    {
+      "kind": "kernel_interact",
+      "objectId": "obj:new-books-shelf",
+      "label": {
+        "zh": "翻看新书展示台",
+        "en": "Browse new books"
+      }
+    },
+    {
+      "kind": "kernel_interact",
+      "objectId": "obj:bookstore-board",
+      "label": {
+        "zh": "读店长留言板",
+        "en": "Read owner board"
+      }
+    }
   ],
-  "roomLight": { "mode": "prop", "prop": "bookshopLamp" },
+  "roomLight": {
+    "mode": "prop",
+    "prop": "bookshopLamp"
+  },
   "characterScale": 0.92,
   "characterHeight": 195
 }

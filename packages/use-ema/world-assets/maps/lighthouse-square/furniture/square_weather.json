@@ -1,0 +1,16 @@
+{
+  "id": "square_weather",
+  "name": {
+    "zh": "广场四季天气",
+    "en": "Seasonal Weather"
+  },
+  "type": "decor",
+  "parts": [
+    {
+      "id": "fx",
+      "z": 160,
+      "preset": "garden_weather"
+    }
+  ],
+  "locked": true
+}

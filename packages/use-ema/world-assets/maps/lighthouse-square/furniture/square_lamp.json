@@ -1,20 +1,38 @@
 {
   "id": "square_lamp",
-  "name": { "zh": "广场路灯", "en": "Street Lamp" },
+  "name": {
+    "zh": "广场路灯",
+    "en": "Street Lamp"
+  },
   "type": "furniture",
   "parts": [
     {
       "id": "body",
-      "z": 95,
-      "sprite": { "src": "square-lamp.png", "rect": [425, 225, 71, 260] }
+      "z": 96,
+      "sprite": {
+        "src": "square-lamp.png",
+        "rect": [
+          465,
+          225,
+          71,
+          260
+        ]
+      }
     },
     {
       "id": "glow",
-      "z": 96,
+      "z": 97,
       "layer": "light",
       "preset": "square_lamp_glow",
-      "visibleWhen": { "state": { "squareLamp": true } }
+      "visibleWhen": {
+        "state": {
+          "squareLamp": true
+        }
+      }
     }
   ],
-  "click": { "type": "toggle", "key": "squareLamp" }
+  "click": {
+    "type": "toggle",
+    "key": "squareLamp"
+  }
 }

@@ -38,7 +38,6 @@ export const MAP_DEFINITIONS: WorldMapDef[] = [
 export const FURNITURE_KERNEL_OBJECT_MAP: Record<string, string> = {
   living_plant: "obj:window-plant",
   whale_toy: "obj:piano",
-  wall_mural: "obj:piano",
   desk: "obj:journal-book",
   wall_decor: "obj:short-story-book",
   garden_tea: "obj:rattan-chair",
@@ -1116,10 +1115,18 @@ const PRESETS: Record<string, PresetFn> = {
 
   garden_moon: (ctx, part) => {
     if (ctx.period !== "evening" && ctx.period !== "night" && ctx.period !== "deepNight") return null;
-    const info = moonPhase(ctx.nowMs);
-    if (info.illumination < 0.05) return null;
-    const body = gardenBody(ctx.geom, "moon", ctx.nowMs, part.band);
-    if (!body) return null;
+    const rawInfo = moonPhase(ctx.nowMs);
+    const info = rawInfo.illumination < 0.16 ? { ...rawInfo, illumination: 0.16 } : rawInfo;
+    const strip = part.band && part.band > 0 ? part.band : Math.round(ctx.geom.canvasH * 0.16);
+    let body = gardenBody(ctx.geom, "moon", ctx.nowMs, part.band) || {
+      x: ctx.geom.canvasW * 0.22,
+      y: Math.max(28, strip * 0.36),
+      r: Math.min(Math.max(12, strip * 0.22), Math.max(12, ctx.geom.canvasW * 0.022)),
+      alpha: 0.85,
+    };
+    if (ctx.mapId === "bookshop") {
+      body = { x: 128, y: 150, r: 16, alpha: 0.9 };
+    }
     const r = body.r * 0.92;
     const g = hSvg("g", { className: "fh-garden-moon", "pointer-events": "none" });
     g.appendChild(hSvg("circle", { cx: body.x, cy: body.y, r: body.r * 3.4, fill: "url(#fh-moon-light)", opacity: (body.alpha * (0.35 + info.illumination * 0.65)).toFixed(3) }));
@@ -1133,8 +1140,11 @@ const PRESETS: Record<string, PresetFn> = {
   },
 
   garden_sun: (ctx, part) => {
-    const body = gardenBody(ctx.geom, "sun", ctx.nowMs, part.band);
+    let body = gardenBody(ctx.geom, "sun", ctx.nowMs, part.band);
     if (!body) return null;
+    if (ctx.mapId === "bookshop") {
+      body = { x: 128, y: 150, r: 14, alpha: body.alpha };
+    }
     const st = probeAssetImage("sun-flare.png");
     const g = hSvg("g", { className: "fh-garden-sun", opacity: body.alpha.toFixed(3), style: "mix-blend-mode:screen", "pointer-events": "none" });
     if (st === "ok") {
@@ -1184,7 +1194,83 @@ const PRESETS: Record<string, PresetFn> = {
     return g;
   },
 
-  garden_weather: () => null,
+  garden_weather: (ctx) => {
+    const W = ctx.geom.canvasW;
+    const H = ctx.geom.canvasH;
+    const isNight = ctx.period === "night" || ctx.period === "deepNight";
+    const rnd = seededRandom(ctx.season.charCodeAt(0) * 97 + Math.floor(ctx.nowMs / 30_000));
+    const g = hSvg("g", { className: `fh-season-weather is-${ctx.season}`, "pointer-events": "none" });
+
+    if (ctx.season === "winter") {
+      if (ctx.mapId === "garden" && ctx.roomProps.gardenSnow === false) return null;
+      for (let i = 0; i < 36; i++) {
+        const cx = (rnd() * W).toFixed(1);
+        const cy = (rnd() * H * 0.88).toFixed(1);
+        const r = (1.5 + rnd() * 2.4).toFixed(1);
+        g.appendChild(hSvg("circle", {
+          cx,
+          cy,
+          r,
+          fill: isNight ? "#dbeafe" : "#ffffff",
+          opacity: (0.45 + rnd() * 0.4).toFixed(2),
+        }));
+      }
+      return g;
+    }
+
+    if (ctx.season === "spring") {
+      const colors = ["#fbcfe8", "#f9a8d4", "#f472b6"];
+      for (let i = 0; i < 24; i++) {
+        const cx = (rnd() * W).toFixed(1);
+        const cy = (rnd() * H * 0.88).toFixed(1);
+        const rot = Math.round(rnd() * 180);
+        g.appendChild(hSvg("ellipse", {
+          cx,
+          cy,
+          rx: (3.2 + rnd() * 2.4).toFixed(1),
+          ry: (1.6 + rnd() * 1.2).toFixed(1),
+          fill: colors[i % colors.length],
+          opacity: (isNight ? 0.45 : 0.72).toFixed(2),
+          transform: `rotate(${rot} ${cx} ${cy})`,
+        }));
+      }
+      return g;
+    }
+
+    if (ctx.season === "autumn") {
+      const colors = ["#fb923c", "#ea580c", "#f59e0b", "#d97706"];
+      for (let i = 0; i < 24; i++) {
+        const cx = (rnd() * W).toFixed(1);
+        const cy = (rnd() * H * 0.88).toFixed(1);
+        const rot = Math.round(rnd() * 180);
+        g.appendChild(hSvg("ellipse", {
+          cx,
+          cy,
+          rx: (3.8 + rnd() * 2.5).toFixed(1),
+          ry: (2.0 + rnd() * 1.4).toFixed(1),
+          fill: colors[i % colors.length],
+          opacity: (isNight ? 0.45 : 0.78).toFixed(2),
+          transform: `rotate(${rot} ${cx} ${cy})`,
+        }));
+      }
+      return g;
+    }
+
+    // Summer: glowing fireflies at night, warm sun motes by day
+    for (let i = 0; i < 20; i++) {
+      const cx = (rnd() * W).toFixed(1);
+      const cy = (H * 0.28 + rnd() * H * 0.62).toFixed(1);
+      g.appendChild(hSvg("circle", {
+        cx,
+        cy,
+        r: (isNight ? 2.4 + rnd() * 2.2 : 1.6 + rnd() * 1.4).toFixed(1),
+        fill: isNight ? "#fef08a" : "#fff7cc",
+        opacity: (isNight ? 0.78 : 0.35).toFixed(2),
+        filter: isNight ? "url(#fh-soft)" : undefined,
+      }));
+    }
+    return g;
+  },
 
   garden_night: (ctx, part) => {
     const hour = new Date(ctx.nowMs).getHours() + new Date(ctx.nowMs).getMinutes() / 60;
@@ -1303,11 +1389,10 @@ const PRESETS: Record<string, PresetFn> = {
   },
 
   lighthouse_beam: (ctx) => {
-    const base = project(ctx.geom, 10.6, 2.4);
-    const lx = base[0];
-    const ly = base[1] - 258;
+    const lx = 1096;
+    const ly = 112;
     const isNight = ctx.period === "night" || ctx.period === "deepNight" || ctx.period === "evening" || ctx.period === "dawn";
-    const alpha = isNight ? 0.55 : 0.16;
+    const alpha = isNight ? 0.65 : 0.14;
     const g = hSvg("g", { className: "fh-lighthouse-beam", "pointer-events": "none", opacity: alpha.toFixed(2) });
     g.appendChild(hSvg("circle", { cx: lx, cy: ly, r: 58, fill: "url(#fh-lighthouse-beam)" }));
     g.appendChild(hSvg("polygon", { points: `${lx},${ly} ${lx - 320},${ly - 72} ${lx - 295},${ly + 65}`, fill: "url(#fh-lighthouse-beam)", filter: "url(#fh-soft)" }));
@@ -1372,8 +1457,8 @@ const PRESETS: Record<string, PresetFn> = {
     return hSvg(
       "g",
       { className: "fh-light-source", "pointer-events": "none" },
-      hSvg("circle", { cx: 460, cy: 268, r: 95, fill: "url(#fh-lamp-glow)", opacity: 0.72 }),
-      hSvg("ellipse", { cx: 460, cy: 485, rx: 135, ry: 48, fill: "url(#fh-lamp-glow)", opacity: 0.36 }),
+      hSvg("circle", { cx: 500, cy: 268, r: 105, fill: "url(#fh-lamp-glow)", opacity: 0.78 }),
+      hSvg("ellipse", { cx: 500, cy: 485, rx: 145, ry: 52, fill: "url(#fh-lamp-glow)", opacity: 0.42 }),
     );
   },
 
@@ -1606,6 +1691,7 @@ function resolveCharacterAnchor(
   furniture: FurnitureDef[],
   behaviorId: string,
   mapId: WorldMapId,
+  lastInteractedFurnitureId?: string,
 ): ResolvedAnchor | null {
   const b = behaviorId.toLowerCase();
   const findDef = (id: string) => furniture.find((f) => f.id === id);
@@ -1613,13 +1699,32 @@ function resolveCharacterAnchor(
   let ref: string | null = null;
   if (b.startsWith("sleep") || b.startsWith("nap")) {
     if (mapId === "bedroom" && findDef("bed")) ref = "bed:sleep";
-    else if (mapId === "living" && findDef("sofa")) ref = "sofa:sit";
+    else if (mapId === "living" && findDef("sofa")) ref = "sofa:lie";
   } else if (b.startsWith("work")) {
     if (mapId === "bedroom" && findDef("desk")) ref = "desk:sit";
   } else if (b.startsWith("doze")) {
     if (mapId === "bedroom" && findDef("desk")) ref = "desk:doze";
   } else if (b === "stargaze") {
     if (mapId === "bedroom" && findDef("telescope")) ref = "telescope:use";
+    else if (mapId === "lighthouse-square" && findDef("lighthouse_vane")) ref = "lighthouse_vane:use";
+    else if (mapId === "living" && findDef("wall_mural")) ref = "wall_mural:admire";
+  } else if (b === "stretch") {
+    if (mapId === "living" && findDef("living_plant")) ref = "living_plant:water";
+  } else if (b === "cook") {
+    if (mapId === "living" && findDef("kitchen_counter")) ref = "kitchen_counter:cook";
+  } else if (b === "play") {
+    if (mapId === "living" && findDef("whale_toy")) ref = "whale_toy:play";
+    else if (mapId === "bedroom" && findDef("whale_toy")) ref = "whale_toy:play";
+  } else if (b === "read") {
+    if (mapId === "bookshop") {
+      if (lastInteractedFurnitureId === "bookshop_board" && findDef("bookshop_board")) {
+        ref = "bookshop_board:read_board";
+      } else if (findDef("bookshop_display_table")) {
+        ref = "bookshop_display_table:browse";
+      }
+    } else if (mapId === "bedroom" && findDef("bed")) {
+      ref = "bed:read";
+    }
   } else if (b === "sit" || b === "watch_tv" || b.startsWith("lounge")) {
     if (mapId === "living" && findDef("sofa")) ref = "sofa:sit";
     else if (mapId === "garden" && findDef("garden_tea")) ref = "garden_tea:sit";
@@ -1632,6 +1737,8 @@ function resolveCharacterAnchor(
     if (mapId === "living" && findDef("dining_table")) ref = "dining_table:eat";
   } else if (b === "snack") {
     if (mapId === "living" && findDef("dining_table")) ref = "dining_table:snack";
+  } else if (b === "idle" && lastInteractedFurnitureId === "bookshelf" && mapId === "living" && findDef("bookshelf")) {
+    ref = "bookshelf:tidy";
   }
 
   if (!ref) return null;
@@ -1913,7 +2020,9 @@ export class WorldStageController {
   private movingToPlace = false;
   private intentInFlight = false;
 
+  private lastInteractedFurnitureId = "";
   private roomProps: RoomPropsState = {
+    livingLight: true,
     bedroomLight: true,
     deskLamp: false,
     bedLamp: false,
@@ -1928,6 +2037,7 @@ export class WorldStageController {
     bookshopLamp: true,
   };
   private seasonOverride: SeasonId | null = null;
+  private periodOverride: PeriodId | null = null;
   private mounted = false;
   private activeCharSvg: SVGElement | null = null;
   private activeActionDef: ActionDef | null = null;
@@ -1977,12 +2087,14 @@ export class WorldStageController {
       this.lastFactToken = factToken;
       this.userSelectedMap = false;
       this.lastKernelAction = "";
+      this.lastInteractedFurnitureId = "";
       this.behaviorThought = "";
       forceRefreshBehavior = true;
     } else if (locId && locId !== this.lastLocationId) {
       this.lastLocationId = locId;
       this.lastFactToken = factToken;
       this.lastKernelAction = "";
+      this.lastInteractedFurnitureId = "";
       this.behaviorThought = "";
       forceRefreshBehavior = true;
       if (!this.userSelectedMap) {
@@ -2008,6 +2120,7 @@ export class WorldStageController {
     if (factChanged) {
       this.lastFactToken = factToken;
       this.lastKernelAction = "";
+      this.lastInteractedFurnitureId = "";
     }
 
     if (snap?.presence && (factChanged || forceRefreshBehavior || !this.behaviorId)) {
@@ -2053,6 +2166,8 @@ export class WorldStageController {
 
   public setLastAction(actionId: string): void {
     this.lastKernelAction = actionId;
+    if (actionId.includes("bookstore-board")) this.lastInteractedFurnitureId = "bookshop_board";
+    else if (actionId.includes("new-books-shelf")) this.lastInteractedFurnitureId = "bookshop_display_table";
     const nextBehavior = mapSnapshotPostureToBehavior(this.snapshot?.presence?.posture, actionId);
     this.setBehavior(nextBehavior, this.friendlyReactionForAction(actionId));
     if (this.mounted) this.renderStageOnly();
@@ -2535,19 +2650,35 @@ export class WorldStageController {
     const furniture = Array.isArray(payload.furniture) ? payload.furniture : [];
     const geom = applySceneGeom(scene);
 
-    const nowMs = Date.now();
-    const nowDate = new Date(nowMs);
-    const hour = nowDate.getHours() + nowDate.getMinutes() / 60;
-    const period = periodOf(hour);
-    const season = this.viewedMapId === "garden" && this.seasonOverride ? this.seasonOverride : seasonOf(nowDate);
+    const PERIOD_HOUR_MAP: Record<PeriodId, number> = {
+      deepNight: 2,
+      dawn: 6,
+      morning: 9,
+      noon: 12.5,
+      afternoon: 15.5,
+      evening: 18.5,
+      night: 22,
+    };
+    const realDate = new Date();
+    const effectiveDate = new Date(realDate.getTime());
+    if (this.periodOverride) {
+      const hVal = PERIOD_HOUR_MAP[this.periodOverride];
+      effectiveDate.setHours(Math.floor(hVal), Math.round((hVal % 1) * 60), 0, 0);
+    }
+    const nowMs = effectiveDate.getTime();
+    const hour = effectiveDate.getHours() + effectiveDate.getMinutes() / 60;
+    const period = this.periodOverride || periodOf(hour);
+    const season = this.seasonOverride || seasonOf(effectiveDate);
     const day = daylightOf(hour);
+    const isNightPeriod = period === "night" || period === "deepNight";
+    const isDuskPeriod = period === "dawn" || period === "evening";
 
     // Room lighting state
     let roomLit = false;
     if (scene.roomLight?.mode === "prop" && scene.roomLight.prop) {
       roomLit = Boolean(this.roomProps[scene.roomLight.prop]);
     } else if (!this.behaviorId.startsWith("sleep") && !this.behaviorId.startsWith("nap")) {
-      roomLit = period === "night" || period === "deepNight" || day < 0.25;
+      roomLit = isNightPeriod || day < 0.25;
     }
 
     let curtainFactor = 1;
@@ -2556,10 +2687,25 @@ export class WorldStageController {
     else if (this.roomProps.curtainOpen === false) curtainFactor = 0.38;
 
     const lightDay = clamp01(day * curtainFactor);
-    const isBedroomLightsOff = this.viewedMapId === "bedroom" && !roomLit;
-    const ambientAlpha = isBedroomLightsOff
-      ? Math.max(0.56, 0.52 + (1 - lightDay) * 0.16)
-      : (0.01 + (1 - lightDay) * 0.14) * (roomLit ? 0.4 : 1);
+    const isOutdoorMap = this.viewedMapId === "garden" || this.viewedMapId === "lighthouse-square";
+    const isIndoorLightsOff = !isOutdoorMap && !roomLit && (this.viewedMapId === "bedroom" || isNightPeriod || isDuskPeriod);
+    const isBedroomLightsOff = isIndoorLightsOff;
+    let ambientAlpha = 0.02;
+    if (isOutdoorMap) {
+      ambientAlpha = isNightPeriod
+        ? 0.46
+        : isDuskPeriod
+          ? 0.22
+          : season === "autumn"
+            ? 0.1
+            : season === "winter"
+              ? 0.08
+              : 0.02;
+    } else if (isIndoorLightsOff) {
+      ambientAlpha = Math.max(0.48, 0.44 + (1 - lightDay) * 0.16);
+    } else {
+      ambientAlpha = isNightPeriod ? 0.18 : (0.01 + (1 - lightDay) * 0.14) * (roomLit ? 0.45 : 1);
+    }
 
     const petHere = this.isAtoriHere();
     const ctx: RenderContext = {
@@ -2580,7 +2726,7 @@ export class WorldStageController {
     const cam = geom.camera;
     const camW = this.zoomMode === "fit" ? geom.canvasW : Math.min(geom.canvasW, cam.windowW);
     const camH = this.zoomMode === "fit" ? geom.canvasH : Math.min(geom.canvasH, cam.windowH);
-    const charAnchor = petHere ? resolveCharacterAnchor(geom, furniture, this.behaviorId, this.viewedMapId) : null;
+    const charAnchor = petHere ? resolveCharacterAnchor(geom, furniture, this.behaviorId, this.viewedMapId, this.lastInteractedFurnitureId) : null;
     const fallbackSpot = resolveSpotForBehavior(geom, this.behaviorId, this.viewedMapId);
     const charX = charAnchor ? charAnchor.x : fallbackSpot[0];
     const charY = charAnchor ? charAnchor.y : fallbackSpot[1];
@@ -2724,9 +2870,10 @@ export class WorldStageController {
       }
     }
 
-    if (roomLit && this.viewedMapId !== "garden" && this.viewedMapId !== "lighthouse-square") {
+    if (roomLit && !isOutdoorMap) {
       lightItems.push({ key: "room-light", z: -1000, layer: "light", node: renderRoomGlow(geom) });
     }
+
 
     // Animated Atori Sprite (ONLY when petHere)
     if (petHere) {
@@ -2847,8 +2994,8 @@ export class WorldStageController {
     }));
 
     // Build stage wrapper
-    const hh = String(nowDate.getHours()).padStart(2, "0");
-    const mm = String(nowDate.getMinutes()).padStart(2, "0");
+    const hh = String(effectiveDate.getHours()).padStart(2, "0");
+    const mm = String(effectiveDate.getMinutes()).padStart(2, "0");
     const stageEl = document.createElement("div");
     stageEl.className = "fh-stage";
     stageEl.setAttribute("data-period", period);
@@ -2940,6 +3087,7 @@ export class WorldStageController {
   }
 
   private async handleFurnitureActivate(def: FurnitureDef): Promise<void> {
+    this.lastInteractedFurnitureId = def.id;
     const click = def.click;
     if (click?.type === "toggle" && click.key) {
       this.roomProps[click.key] = !this.roomProps[click.key];
@@ -2978,6 +3126,7 @@ export class WorldStageController {
         try {
           const ok = await this.callbacks.onInteractObject(mappedObjectId);
           if (ok) {
+            this.lastInteractedFurnitureId = def.id;
             this.setLastAction(`interact:${mappedObjectId}`);
           }
         } finally {
@@ -2993,11 +3142,11 @@ export class WorldStageController {
         this.callbacks.onNotify?.("Atori 不在当前地点，点击「让 Atori 来这里」即可互动");
         return;
       }
-      await this.handleCozyEvent(click.id, localizeText(def.name, def.id));
+      await this.handleCozyEvent(click.id, localizeText(def.name, def.id), def.id);
     }
   }
 
-  private async handleCozyEvent(eventId: string, label: string): Promise<void> {
+  private async handleCozyEvent(eventId: string, label: string, furnitureId = ""): Promise<void> {
     const reactionMap: Record<string, { behavior: string; thought: string; action?: string }> = {
       nap_bedroom: { behavior: "sleep", thought: "熄灯钻进被窝安心入睡 ~", action: "action:sleep" },
       sleep_bedroom: { behavior: "sleep", thought: "熄灯盖好被子安心入睡…", action: "action:sleep" },
@@ -3045,6 +3194,9 @@ export class WorldStageController {
       }
     }
 
+    if (furnitureId) {
+      this.lastInteractedFurnitureId = furnitureId;
+    }
     this.setBehavior(entry.behavior, entry.thought);
     this.renderStageOnly();
     this.renderControls();
@@ -3094,15 +3246,23 @@ export class WorldStageController {
       }
     });
 
-    if (this.viewedMapId === "garden") {
-      const activeSeason = this.seasonOverride || seasonOf();
-      const seasons: Array<[SeasonId, string]> = [["spring", "春"], ["summer", "夏"], ["autumn", "秋"], ["winter", "冬"]];
+    {
+      const seasons: Array<[SeasonId | "auto", string]> = [["auto", "实时"], ["spring", "春"], ["summer", "夏"], ["autumn", "秋"], ["winter", "冬"]];
+      const activePeriod = this.periodOverride || "auto";
+      const periods: Array<[PeriodId | "auto", string]> = [["auto", "实时"], ["dawn", "清晨"], ["noon", "正午"], ["evening", "黄昏"], ["night", "夜晚"]];
       parts.push(`
-        <div class="world-season-picker" role="group" aria-label="花园季节切换">
+        <div class="world-season-picker" role="group" aria-label="全局季节切换">
           <span class="world-season-label">季节</span>
           ${seasons.map(([sid, sLabel]) => `
-            <button type="button" class="fh-toggle fh-toggle-sm ${activeSeason === sid ? "is-on" : ""}" data-garden-season="${sid}">
+            <button type="button" class="fh-toggle fh-toggle-sm ${(sid === "auto" ? !this.seasonOverride : this.seasonOverride === sid) ? "is-on" : ""}" data-world-season="${sid}">
               ${sLabel}
+            </button>`).join("")}
+        </div>
+        <div class="world-season-picker" role="group" aria-label="昼夜时段切换">
+          <span class="world-season-label">时段</span>
+          ${periods.map(([pid, pLabel]) => `
+            <button type="button" class="fh-toggle fh-toggle-sm ${activePeriod === pid ? "is-on" : ""}" data-world-period="${pid}">
+              ${pLabel}
             </button>`).join("")}
         </div>`);
     }
@@ -3153,6 +3313,7 @@ export class WorldStageController {
             return;
           }
           this.lastKernelAction = "";
+          this.lastInteractedFurnitureId = "";
           this.roomProps.bedroomLight = true;
           this.setBehavior("idle", "回到房间中央站好 ~");
           this.renderStageOnly();
@@ -3161,11 +3322,21 @@ export class WorldStageController {
       });
     });
 
-    controlsEl.querySelectorAll<HTMLButtonElement>("[data-garden-season]").forEach((btn) => {
+    controlsEl.querySelectorAll<HTMLButtonElement>("[data-world-season]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const sid = btn.getAttribute("data-garden-season") as SeasonId | null;
+        const sid = btn.getAttribute("data-world-season") as SeasonId | "auto" | null;
         if (sid) {
-          this.seasonOverride = sid;
+          this.seasonOverride = sid === "auto" ? null : sid;
+          this.renderStageOnly();
+          this.renderControls();
+        }
+      });
+    });
+    controlsEl.querySelectorAll<HTMLButtonElement>("[data-world-period]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pid = btn.getAttribute("data-world-period") as PeriodId | "auto" | null;
+        if (pid) {
+          this.periodOverride = pid === "auto" ? null : pid;
           this.renderStageOnly();
           this.renderControls();
         }

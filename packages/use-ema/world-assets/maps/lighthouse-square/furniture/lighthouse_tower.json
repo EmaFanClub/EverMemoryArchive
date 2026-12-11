@@ -1,9 +1,17 @@
 {
   "id": "lighthouse_tower",
-  "name": { "zh": "广场灯塔", "en": "Lighthouse" },
-  "type": "furniture",
+  "name": {
+    "zh": "灯塔光束",
+    "en": "Lighthouse Beam"
+  },
+  "type": "decor",
   "parts": [
-    { "id": "body", "z": 60, "preset": "lighthouse_tower" },
-    { "id": "beam", "z": 61, "layer": "light", "preset": "lighthouse_beam" }
-  ]
+    {
+      "id": "beam",
+      "z": 61,
+      "layer": "light",
+      "preset": "lighthouse_beam"
+    }
+  ],
+  "locked": true
 }

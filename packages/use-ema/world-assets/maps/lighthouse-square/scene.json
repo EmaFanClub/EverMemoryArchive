@@ -1,33 +1,84 @@
 {
   "id": "lighthouse-square",
-  "name": { "zh": "不打烊的灯塔广场", "en": "Lighthouse Square" },
+  "name": {
+    "zh": "不打烊的灯塔广场",
+    "en": "Lighthouse Square"
+  },
   "room": {
     "cols": 14,
     "rows": 10,
     "wallHeight": 380,
-    "canvas": [1200, 675],
-    "margin": { "x": 24, "top": 4 },
+    "canvas": [
+      1200,
+      675
+    ],
+    "margin": {
+      "x": 24,
+      "top": 4
+    },
     "projection": 0.375,
-    "camera": { "mode": "fixed" }
+    "camera": {
+      "mode": "fixed"
+    }
   },
   "background": "background.json",
   "spots": {
-    "center": { "fx": 6.4, "fy": 5.2 },
-    "vane": { "fx": 3.8, "fy": 4.2 },
-    "bench": { "fx": 8.0, "fy": 5.6 },
-    "tower": { "fx": 9.8, "fy": 3.4 }
+    "center": {
+      "fx": 6.4,
+      "fy": 5.8
+    },
+    "vane": {
+      "fx": 3.2,
+      "fy": 5
+    },
+    "bench": {
+      "fx": 8,
+      "fy": 5.8
+    },
+    "tower": {
+      "fx": 9.8,
+      "fy": 3.6
+    }
   },
-  "spawn": { "fx": 6.4, "fy": 5.2 },
+  "spawn": {
+    "fx": 6.4,
+    "fy": 5.2
+  },
   "furniture": [
+    "square_sky",
     "square_ground",
+    "lighthouse_tower",
     "lighthouse_vane",
+    "square_lamp",
     "square_bench",
-    "square_lamp"
+    "square_weather"
   ],
   "controls": [
-    { "kind": "toggle", "key": "squareLamp", "label": { "zh": "广场路灯", "en": "Square lamp" }, "suffix": "state" },
-    { "kind": "kernel_interact", "objectId": "obj:lighthouse-vane", "label": { "zh": "照料夜光风向标", "en": "Check wind vane" } },
-    { "kind": "kernel_interact", "objectId": "obj:square-bench", "label": { "zh": "在长椅歇息", "en": "Sit on bench" } }
+    {
+      "kind": "toggle",
+      "key": "squareLamp",
+      "label": {
+        "zh": "广场路灯",
+        "en": "Square lamp"
+      },
+      "suffix": "state"
+    },
+    {
+      "kind": "kernel_interact",
+      "objectId": "obj:lighthouse-vane",
+      "label": {
+        "zh": "照料夜光风向标",
+        "en": "Check wind vane"
+      }
+    },
+    {
+      "kind": "kernel_interact",
+      "objectId": "obj:square-bench",
+      "label": {
+        "zh": "在长椅歇息",
+        "en": "Sit on bench"
+      }
+    }
   ],
   "characterScale": 0.88,
   "characterHeight": 215

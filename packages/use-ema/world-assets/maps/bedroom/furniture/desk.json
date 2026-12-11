@@ -88,7 +88,7 @@
     },
     {
       "id": "chair",
-      "z": 128,
+      "z": 82,
       "sprite": {
         "src": "bedroom-chair.png",
         "rect": [
@@ -104,19 +104,6 @@
     "type": "event",
     "id": "work_bedroom"
   },
-  "interactionAnchors": [
-    {
-      "id": "sit",
-      "position": {
-        "x": 0.5,
-        "y": 0.855
-      },
-      "facing": "front",
-      "pose": "sit",
-      "renderLayer": "front",
-      "animation": "work"
-    }
-  ],
   "animations": [
     {
       "id": "sit",
@@ -130,7 +117,7 @@
         0
       ],
       "facing": "front",
-      "renderLayer": "front",
+      "renderLayer": 94,
       "part": "chair"
     },
     {
@@ -145,7 +132,7 @@
         0
       ],
       "facing": "front",
-      "renderLayer": "front",
+      "renderLayer": 94,
       "part": "chair"
     }
   ]

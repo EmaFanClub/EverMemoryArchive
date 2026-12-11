@@ -1,18 +1,45 @@
 {
   "id": "square_sky",
-  "name": { "zh": "广场夜空", "en": "Sky" },
+  "name": {
+    "zh": "广场夜空",
+    "en": "Sky"
+  },
   "type": "decor",
   "parts": [
-    { "id": "sky", "z": -2000, "preset": "garden_sky" },
-    { "id": "stars", "z": -1950, "preset": "garden_stars", "band": 260 },
-    { "id": "moon", "z": -1900, "preset": "garden_moon", "layer": "light", "band": 260 },
-    { "id": "sun", "z": -1899, "preset": "garden_sun", "layer": "light", "band": 260 },
+    {
+      "id": "sky",
+      "z": -2000,
+      "preset": "garden_sky"
+    },
+    {
+      "id": "stars",
+      "z": -1950,
+      "preset": "garden_stars",
+      "band": 260
+    },
+    {
+      "id": "moon",
+      "z": -1900,
+      "preset": "garden_moon",
+      "band": 260
+    },
+    {
+      "id": "sun",
+      "z": -1899,
+      "preset": "garden_sun",
+      "band": 260
+    },
     {
       "id": "clouds",
       "z": -1898,
       "preset": "garden_clouds",
       "band": 260,
-      "clouds": ["cloud-1.png", "cloud-3.png", "cloud-5.png", "cloud-7.png"],
+      "clouds": [
+        "cloud-1.png",
+        "cloud-3.png",
+        "cloud-5.png",
+        "cloud-7.png"
+      ],
       "speed": 1
     }
   ],

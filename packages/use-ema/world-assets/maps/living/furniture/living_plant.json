@@ -23,5 +23,21 @@
     "type": "event",
     "id": "stretch_living"
   },
-  "__scene": "living"
+  "__scene": "living",
+  "interactionAnchors": [
+    {
+      "id": "water",
+      "part": "body",
+      "position": {
+        "x": -0.15,
+        "y": 0.94
+      },
+      "pivot": [
+        0,
+        0
+      ],
+      "renderLayer": 94,
+      "animation": "stretch"
+    }
+  ]
 }

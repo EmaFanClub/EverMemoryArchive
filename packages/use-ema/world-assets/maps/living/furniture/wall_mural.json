@@ -27,5 +27,21 @@
     "type": "event",
     "id": "window_living"
   },
-  "__scene": "living"
+  "__scene": "living",
+  "interactionAnchors": [
+    {
+      "id": "admire",
+      "part": "body",
+      "position": {
+        "x": 0.56,
+        "y": 1
+      },
+      "pivot": [
+        0,
+        215
+      ],
+      "renderLayer": 80,
+      "animation": "stargaze"
+    }
+  ]
 }

@@ -134,15 +134,15 @@
       "id": "swing",
       "part": "anchor",
       "position": {
-        "x": 0.33,
-        "y": 0.86
+        "x": 0.5,
+        "y": 0.8
       },
       "pivot": [
         0,
         0
       ],
       "facing": "front",
-      "renderLayer": "front",
+      "renderLayer": 65,
       "pose": "sit",
       "animation": "swing"
     }

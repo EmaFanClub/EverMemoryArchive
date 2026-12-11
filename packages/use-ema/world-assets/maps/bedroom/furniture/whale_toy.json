@@ -41,5 +41,21 @@
   "click": {
     "type": "event",
     "id": "play_bedroom"
-  }
+  },
+  "interactionAnchors": [
+    {
+      "id": "play",
+      "part": "body",
+      "position": {
+        "x": 0.55,
+        "y": 0.96
+      },
+      "pivot": [
+        0,
+        0
+      ],
+      "renderLayer": 20,
+      "animation": "play"
+    }
+  ]
 }

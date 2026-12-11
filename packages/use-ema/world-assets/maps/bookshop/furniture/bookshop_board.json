@@ -1,13 +1,43 @@
 {
   "id": "bookshop_board",
-  "name": { "zh": "店长留言板", "en": "Owner Board" },
+  "name": {
+    "zh": "店长留言板",
+    "en": "Owner Board"
+  },
   "type": "furniture",
   "parts": [
     {
       "id": "body",
-      "z": 78,
-      "sprite": { "src": "bookshop-board.png", "rect": [665, 290, 130, 182] }
+      "z": 88,
+      "sprite": {
+        "src": "bookshop-board.png",
+        "rect": [
+          690,
+          285,
+          130,
+          182
+        ]
+      }
     }
   ],
-  "click": { "type": "kernel_interact", "objectId": "obj:bookstore-board" }
+  "click": {
+    "type": "kernel_interact",
+    "objectId": "obj:bookstore-board"
+  },
+  "interactionAnchors": [
+    {
+      "id": "read_board",
+      "part": "body",
+      "position": {
+        "x": 0.16,
+        "y": 0.98
+      },
+      "pivot": [
+        -24,
+        6
+      ],
+      "renderLayer": 92,
+      "animation": "read"
+    }
+  ]
 }
