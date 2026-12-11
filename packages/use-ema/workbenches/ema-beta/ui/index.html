@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>测试版EMA · EMA (Beta)</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=36">
+  <link rel="stylesheet" href="./style.css?v=37">
 </head>
 <body>
   <div class="ema-shell">
@@ -142,15 +142,29 @@
           <div id="persona-model-card" class="life-rhythm-card persona-model-card">
             <div class="life-rhythm-head">
               <div class="persona-model-title-row">
-                <span class="pane-title">默认模型</span>
-                <span id="persona-model-status" class="archive-status-pill persona-model-status">加载中...</span>
+                <span class="pane-title">模型配置</span>
+                <span class="meta-label">分离配置主对话与后台轻量模型</span>
               </div>
-            </div>
-            <p class="persona-model-desc">统一生效于网页对话、QQ/外部世界回复、晨间日程规划与主动分享</p>
-            <div class="persona-model-controls">
-              <label for="select-persona-model" class="sr-only">选择默认模型</label>
-              <select id="select-persona-model" class="field-input persona-model-select" aria-label="默认模型"></select>
               <button id="btn-save-persona-model" class="btn btn-secondary btn-sm" type="button">保存模型</button>
+            </div>
+            <div class="persona-model-rows">
+              <div class="persona-model-row">
+                <div class="persona-model-row-head">
+                  <label for="select-persona-model" class="persona-model-row-label">主对话模型（网页对话与 QQ 回复）</label>
+                  <span id="persona-model-status" class="archive-status-pill persona-model-status">加载中...</span>
+                </div>
+                <select id="select-persona-model" class="field-input persona-model-select" aria-label="主对话模型（网页对话与 QQ 回复）"></select>
+              </div>
+              <div class="persona-model-row">
+                <div class="persona-model-row-head">
+                  <label for="select-persona-light-model" class="persona-model-row-label">后台轻量模型（记忆归档 D0 / 日程规划 / 主动冒泡）</label>
+                  <span id="persona-light-model-status" class="archive-status-pill persona-model-status">加载中...</span>
+                </div>
+                <select id="select-persona-light-model" class="field-input persona-model-select" aria-label="后台轻量模型（记忆归档 D0 / 日程规划 / 主动冒泡）">
+                  <option value="auto">自动选择低价模型</option>
+                </select>
+                <p id="persona-light-model-hint" class="persona-model-desc" style="display: none;">新建角色创建后默认自动使用低价模型，创建完成即可单独指定</p>
+              </div>
             </div>
           </div>
 
@@ -993,6 +1007,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script src="./dist/app.js?v=32"></script>
+  <script src="./dist/app.js?v=33"></script>
 </body>
 </html>

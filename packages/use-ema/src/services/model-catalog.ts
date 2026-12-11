@@ -100,12 +100,57 @@ export function resolvePenguinServerConnection(dataRoot?: string): {
   };
 }
 
+const LIGHT_MODEL_TIERS: ReadonlyArray<string> = [
+  "deepseek-flash",
+  "gemini-3.1-flash-lite",
+  "gemini-3.5-flash-lite",
+  "deepseek-v4-flash",
+  "gemini-3.8-flash",
+];
+
+function normalizeCatalogModelId(modelId: string): string {
+  return (modelId || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:google|penguin-go)\//, "");
+}
+
+function getLightModelTierIndex(modelId: string): number {
+  const norm = normalizeCatalogModelId(modelId);
+  const exactIdx = LIGHT_MODEL_TIERS.indexOf(norm);
+  if (exactIdx >= 0) return exactIdx;
+  for (let i = 0; i < LIGHT_MODEL_TIERS.length; i++) {
+    if (norm.includes(LIGHT_MODEL_TIERS[i])) return i;
+  }
+  return -1;
+}
+
+export function pickRecommendedLightModel<T extends ChatModelOption>(
+  models: readonly T[],
+): T | null {
+  const chatCapable = models.filter((m) => isChatCapableModelId(m.modelId));
+  if (chatCapable.length === 0) return null;
+  const configuredModels = chatCapable.filter((m) => m.configured);
+  const pool = configuredModels.length > 0 ? configuredModels : chatCapable;
+
+  for (let tierIdx = 0; tierIdx < LIGHT_MODEL_TIERS.length; tierIdx++) {
+    const matches = pool.filter((m) => getLightModelTierIndex(m.modelId) === tierIdx);
+    if (matches.length > 0) {
+      const penguinGo = matches.find((m) => m.provider === "penguin-go");
+      return penguinGo ?? matches[0];
+    }
+  }
+
+  return sortChatModels(pool)[0] ?? null;
+}
+
 export async function listAvailableChatModels(
   runtime?: UseEmaRuntimeOptions,
   projectId = "default_project",
 ): Promise<{
   models: ChatModelOption[];
   recommended: ChatModelOption | null;
+  recommendedLight: ChatModelOption | null;
 }> {
   const { baseUrl, token } = resolvePenguinServerConnection(runtime?.dataRoot);
   try {
@@ -117,7 +162,7 @@ export async function listAvailableChatModels(
       },
     );
     if (!res.ok) {
-      return { models: [], recommended: null };
+      return { models: [], recommended: null, recommendedLight: null };
     }
     const payload = (await res.json()) as {
       providers?: Record<string, { apiKeyMasked?: string; apiKey?: string }>;
@@ -155,10 +200,11 @@ export async function listAvailableChatModels(
     return {
       models: sorted,
       recommended: sorted[0] ?? null,
+      recommendedLight: pickRecommendedLightModel(sorted),
     };
   } catch (err) {
     warnNonFatal("model-catalog:list", err);
-    return { models: [], recommended: null };
+    return { models: [], recommended: null, recommendedLight: null };
   }
 }
 
@@ -189,7 +235,7 @@ export async function resolveEffectivePersonaModel(
 
   const available = preloadedAvailable ?? (await listAvailableChatModels(runtime, projectId));
   const configured = getPersonaModelConfig(personaId, personasDir);
-  if (configured) {
+  if (configured?.provider && configured?.modelId) {
     if (available.models.length === 0) {
       return {
         provider: configured.provider,
@@ -224,6 +270,93 @@ export async function resolveEffectivePersonaModel(
   return {
     provider: "penguin-go",
     modelId: "gemini-4-argon",
+    source: "fallback",
+  };
+}
+
+
+export type EffectiveLightModelSource =
+  | "override"
+  | "configured"
+  | "auto_light"
+  | "recommended"
+  | "fallback";
+
+export interface EffectivePersonaLightModel {
+  provider: string;
+  modelId: string;
+  source: EffectiveLightModelSource;
+}
+
+export async function resolveEffectivePersonaLightModel(
+  personaId: string,
+  personasDir: string,
+  runtime?: UseEmaRuntimeOptions,
+  projectId = "default_project",
+  override?: { provider?: string; modelId?: string },
+  preloadedAvailable?: {
+    models: ChatModelOption[];
+    recommended: ChatModelOption | null;
+    recommendedLight?: ChatModelOption | null;
+  },
+): Promise<EffectivePersonaLightModel> {
+  const ovProvider = typeof override?.provider === "string" ? override.provider.trim() : "";
+  const ovModelId = typeof override?.modelId === "string" ? override.modelId.trim() : "";
+  if (ovProvider && ovModelId) {
+    return { provider: ovProvider, modelId: ovModelId, source: "override" };
+  }
+
+  const available = preloadedAvailable ?? (await listAvailableChatModels(runtime, projectId));
+  const configured = getPersonaModelConfig(personaId, personasDir);
+  if (configured?.lightProvider && configured?.lightModelId) {
+    if (available.models.length === 0) {
+      return {
+        provider: configured.lightProvider,
+        modelId: configured.lightModelId,
+        source: "configured",
+      };
+    }
+    const stillAvailable = available.models.some(
+      (m) =>
+        m.provider === configured.lightProvider && m.modelId === configured.lightModelId,
+    );
+    if (stillAvailable) {
+      return {
+        provider: configured.lightProvider,
+        modelId: configured.lightModelId,
+        source: "configured",
+      };
+    }
+    warnNonFatal(
+      "model-catalog:resolveEffectivePersonaLightModel",
+      `Configured light model ${configured.lightProvider}/${configured.lightModelId} for persona ${personaId} is not in available models; falling back.`,
+    );
+  }
+
+  const picked =
+    available.recommendedLight !== undefined
+      ? available.recommendedLight
+      : pickRecommendedLightModel(available.models);
+  if (picked?.provider && picked?.modelId) {
+    const isAutoLightTier = getLightModelTierIndex(picked.modelId) >= 0;
+    return {
+      provider: picked.provider,
+      modelId: picked.modelId,
+      source: isAutoLightTier ? "auto_light" : "recommended",
+    };
+  }
+
+  if (available.recommended?.provider && available.recommended?.modelId) {
+    return {
+      provider: available.recommended.provider,
+      modelId: available.recommended.modelId,
+      source: "recommended",
+    };
+  }
+
+  return {
+    provider: "penguin-go",
+    modelId: "gemini-3.8-flash",
     source: "fallback",
   };
 }

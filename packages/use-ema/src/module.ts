@@ -53,6 +53,7 @@ import {
 import { recordSessionBudgetSpend } from "./services/budget-ledger.js";
 import {
   listAvailableChatModels,
+  resolveEffectivePersonaLightModel,
   resolveEffectivePersonaModel,
   resolvePenguinServerConnection,
 } from "./services/model-catalog.js";
@@ -142,17 +143,24 @@ export {
 export {
   isChatCapableModelId,
   listAvailableChatModels,
+  pickRecommendedLightModel,
   rankChatModel,
+  resolveEffectivePersonaLightModel,
   resolveEffectivePersonaModel,
   resolvePenguinServerConnection,
   sortChatModels,
   type ChatModelOption,
+  type EffectiveLightModelSource,
   type EffectiveModelSource,
+  type EffectivePersonaLightModel,
   type EffectivePersonaModel,
 } from "./services/model-catalog.js";
 export {
+  EMA_D0_SUMMARIZER_AGENT_ID,
   appendChapterLine,
+  buildMinimalD0SystemConfigYaml,
   compileAndSyncPersona,
+  ensureMinimalD0EvaluatorAgentSync,
   createPersona,
   getPersona,
   getPersonaModelConfig,
@@ -189,6 +197,7 @@ export {
   dispatchWorldDeferElapsedToAgentSession,
   dispatchWorldIdleWakeupToAgentSession,
   dispatchWorldInputToAgentSession,
+  ensureMinimalD0EvaluatorAgent,
   readCompanionActivityStatusSnapshot,
   readCompanionDreamStatusSnapshot,
   sharedConversationFlowTracker,
@@ -505,7 +514,12 @@ export async function sendPersonaChatMessage(
       world: "web",
       provider,
       model: modelId,
-      metrics: (res as any).metrics,
+      metrics: {
+        promptTokens: res.metrics?.promptTokens,
+        cachedTokens: res.metrics?.cachedTokens,
+        responseTokens: res.metrics?.responseTokens,
+        costUsd: res.metrics?.costUsd,
+      },
       summary: `对话回复：${userMessage.trim().slice(0, 40)}`,
       trigger: "user_request",
     });
@@ -798,12 +812,21 @@ export async function handleWorkbenchRequest(
         undefined,
         available,
       );
+      const lightModel = await resolveEffectivePersonaLightModel(
+        safeId,
+        personasDir,
+        runtime,
+        projectId,
+        undefined,
+        available,
+      );
       return {
         status: 200,
         body: {
           success: true,
           personaId: safeId,
           model,
+          lightModel,
           available,
         },
       };
@@ -812,37 +835,124 @@ export async function handleWorkbenchRequest(
     }
   }
 
-  // Persist & switch active chat model for a persona
+  // Persist & switch active chat model and/or background light model for a persona
   if (req.method === "POST" && routePath === "/persona/model") {
     const rawBody =
       req.body && typeof req.body === "object" && !Array.isArray(req.body)
         ? (req.body as Record<string, unknown>)
         : {};
-    if (
-      typeof rawBody.id !== "string" ||
-      typeof rawBody.provider !== "string" ||
-      typeof rawBody.modelId !== "string"
-    ) {
+    if (typeof rawBody.id !== "string" || !rawBody.id.trim()) {
       return {
         status: 400,
-        body: {
-          error: "Invalid 'id', 'provider', or 'modelId' parameter: expected non-empty strings.",
-        },
+        body: { error: "Invalid or missing 'id' parameter: expected non-empty string." },
       };
     }
     const rawId = rawBody.id.trim();
-    const provider = rawBody.provider.trim();
-    const modelId = rawBody.modelId.trim();
-    if (!rawId || !provider || !modelId) {
-      return {
-        status: 400,
-        body: { error: "Missing required 'id', 'provider', or 'modelId' parameter." },
-      };
-    }
     if (rawBody.projectId !== undefined && typeof rawBody.projectId !== "string") {
       return {
         status: 400,
         body: { error: "Invalid 'projectId' parameter: expected string." },
+      };
+    }
+
+    const hasPrimaryInput = rawBody.provider !== undefined || rawBody.modelId !== undefined;
+    let provider = "";
+    let modelId = "";
+    if (hasPrimaryInput) {
+      if (typeof rawBody.provider !== "string" || typeof rawBody.modelId !== "string") {
+        return {
+          status: 400,
+          body: {
+            error: "Invalid 'provider' or 'modelId' parameter: expected non-empty strings.",
+          },
+        };
+      }
+      provider = rawBody.provider.trim();
+      modelId = rawBody.modelId.trim();
+      if (!provider || !modelId) {
+        return {
+          status: 400,
+          body: { error: "Missing required 'provider' or 'modelId' parameter." },
+        };
+      }
+    }
+
+    const rawLightMode = rawBody.lightMode;
+    if (rawLightMode !== undefined && rawLightMode !== "auto" && rawLightMode !== "custom") {
+      return {
+        status: 400,
+        body: { error: "Invalid 'lightMode' parameter: expected 'auto' or 'custom'." },
+      };
+    }
+    const hasLightInput =
+      rawLightMode !== undefined ||
+      rawBody.lightProvider !== undefined ||
+      rawBody.lightModelId !== undefined;
+    let clearLightModel = false;
+    let lightProvider = "";
+    let lightModelId = "";
+    if (hasLightInput) {
+      if (rawLightMode === "auto") {
+        if (
+          (rawBody.lightProvider !== undefined &&
+            rawBody.lightProvider !== null &&
+            typeof rawBody.lightProvider !== "string") ||
+          (rawBody.lightModelId !== undefined &&
+            rawBody.lightModelId !== null &&
+            typeof rawBody.lightModelId !== "string")
+        ) {
+          return {
+            status: 400,
+            body: {
+              error: "Invalid 'lightProvider' or 'lightModelId' parameter.",
+            },
+          };
+        }
+        clearLightModel = true;
+      } else if (
+        rawLightMode === undefined &&
+        (rawBody.lightProvider === null || rawBody.lightModelId === null)
+      ) {
+        if (rawBody.lightProvider !== null || rawBody.lightModelId !== null) {
+          return {
+            status: 400,
+            body: {
+              error:
+                "Invalid light model parameters: both 'lightProvider' and 'lightModelId' must be null to clear.",
+            },
+          };
+        }
+        clearLightModel = true;
+      } else {
+        if (typeof rawBody.lightProvider !== "string" || typeof rawBody.lightModelId !== "string") {
+          return {
+            status: 400,
+            body: {
+              error:
+                "Invalid 'lightProvider' or 'lightModelId' parameter: expected non-empty strings.",
+            },
+          };
+        }
+        lightProvider = rawBody.lightProvider.trim();
+        lightModelId = rawBody.lightModelId.trim();
+        if (!lightProvider || !lightModelId) {
+          return {
+            status: 400,
+            body: {
+              error: "Missing required 'lightProvider' or 'lightModelId' parameter.",
+            },
+          };
+        }
+      }
+    }
+
+    if (!hasPrimaryInput && !hasLightInput) {
+      return {
+        status: 400,
+        body: {
+          error:
+            "Missing model parameters: provide primary ('provider', 'modelId') or light model fields.",
+        },
       };
     }
 
@@ -862,73 +972,141 @@ export async function handleWorkbenchRequest(
       (typeof rawBody.projectId === "string" ? rawBody.projectId.trim() : "") || "default_project";
     const available = await listAvailableChatModels(runtime, projectId);
     if (available.models.length > 0) {
-      const isAllowed = available.models.some(
-        (m) => m.provider === provider && m.modelId === modelId,
-      );
-      if (!isAllowed) {
-        return {
-          status: 400,
-          body: { error: `Model '${provider}/${modelId}' is not in available chat models.` },
-        };
+      if (hasPrimaryInput) {
+        const isAllowed = available.models.some(
+          (m) => m.provider === provider && m.modelId === modelId,
+        );
+        if (!isAllowed) {
+          return {
+            status: 400,
+            body: { error: `Model '${provider}/${modelId}' is not in available chat models.` },
+          };
+        }
+      }
+      if (hasLightInput && !clearLightModel) {
+        const isLightAllowed = available.models.some(
+          (m) => m.provider === lightProvider && m.modelId === lightModelId,
+        );
+        if (!isLightAllowed) {
+          return {
+            status: 400,
+            body: {
+              error: `Light model '${lightProvider}/${lightModelId}' is not in available chat models.`,
+            },
+          };
+        }
       }
     }
+
+    const existingCfg = getPersonaModelConfig(safeId, personasDir);
+    const currentEffectivePrimary = await resolveEffectivePersonaModel(
+      safeId,
+      personasDir,
+      runtime,
+      projectId,
+      undefined,
+      available,
+    );
+    const primaryMatchesCurrent =
+      hasPrimaryInput &&
+      currentEffectivePrimary.provider === provider &&
+      currentEffectivePrimary.modelId === modelId;
+    const shouldSwitchSession =
+      hasPrimaryInput && (!primaryMatchesCurrent || !hasLightInput);
 
     let switchedSession = false;
-    const chat = getPersonaChatState(safeId, personasDir);
-    if (chat.worldRouteSessionId) {
-      const { baseUrl, token } = resolvePenguinServerConnection(runtime?.dataRoot);
-      const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
-      try {
-        const switchRes = await client.switchSessionModel(chat.worldRouteSessionId, {
-          provider,
-          modelId,
-          whenIdle: true,
-        });
-        switchedSession = switchRes.switched;
-        if (switchRes.sessionId && switchRes.sessionId !== chat.worldRouteSessionId) {
-          const latestChat = getPersonaChatState(safeId, personasDir);
-          latestChat.worldRouteSessionId = switchRes.sessionId;
-          latestChat.updatedAt = new Date().toISOString();
-          writeChatSessionAtomic(path.join(personasDir, safeId), latestChat);
-        }
-      } catch (err: unknown) {
-        if (err instanceof PenguinServerHttpError && err.status === 404) {
-          switchedSession = false;
-          warnNonFatal("persona-model:switch-session-404", err);
-        } else if (err instanceof PenguinServerHttpError && err.status === 409) {
-          return {
-            status: 409,
-            body: {
-              error: err.message,
-              code: err.code || "model_unavailable",
-              personaId: safeId,
-            },
-          };
-        } else {
-          const upstreamStatus =
-            err instanceof PenguinServerHttpError && err.status >= 400 && err.status < 600
-              ? err.status
-              : 502;
-          return {
-            status: upstreamStatus,
-            body: {
-              error: toErrorMessage(err),
-              ...(err instanceof PenguinServerHttpError && err.code ? { code: err.code } : {}),
-              personaId: safeId,
-            },
-          };
+    if (shouldSwitchSession) {
+      const chat = getPersonaChatState(safeId, personasDir);
+      if (chat.worldRouteSessionId) {
+        const { baseUrl, token } = resolvePenguinServerConnection(runtime?.dataRoot);
+        const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
+        try {
+          const switchRes = await client.switchSessionModel(chat.worldRouteSessionId, {
+            provider,
+            modelId,
+            whenIdle: true,
+          });
+          switchedSession = switchRes.switched;
+          if (switchRes.sessionId && switchRes.sessionId !== chat.worldRouteSessionId) {
+            const latestChat = getPersonaChatState(safeId, personasDir);
+            latestChat.worldRouteSessionId = switchRes.sessionId;
+            latestChat.updatedAt = new Date().toISOString();
+            writeChatSessionAtomic(path.join(personasDir, safeId), latestChat);
+          }
+        } catch (err: unknown) {
+          if (err instanceof PenguinServerHttpError && err.status === 404) {
+            switchedSession = false;
+            warnNonFatal("persona-model:switch-session-404", err);
+          } else if (err instanceof PenguinServerHttpError && err.status === 409) {
+            return {
+              status: 409,
+              body: {
+                error: err.message,
+                code: err.code || "model_unavailable",
+                personaId: safeId,
+              },
+            };
+          } else {
+            const upstreamStatus =
+              err instanceof PenguinServerHttpError && err.status >= 400 && err.status < 600
+                ? err.status
+                : 502;
+            return {
+              status: upstreamStatus,
+              body: {
+                error: toErrorMessage(err),
+                ...(err instanceof PenguinServerHttpError && err.code ? { code: err.code } : {}),
+                personaId: safeId,
+              },
+            };
+          }
         }
       }
     }
 
-    setPersonaModelConfig(safeId, { provider, modelId }, personasDir);
+    const shouldPersistPrimary =
+      hasPrimaryInput &&
+      (!hasLightInput ||
+        !primaryMatchesCurrent ||
+        Boolean(existingCfg?.provider && existingCfg?.modelId));
+
+    setPersonaModelConfig(
+      safeId,
+      {
+        ...(shouldPersistPrimary ? { provider, modelId } : {}),
+        ...(hasLightInput
+          ? clearLightModel
+            ? { lightProvider: null, lightModelId: null }
+            : { lightProvider, lightModelId }
+          : {}),
+      },
+      personasDir,
+    );
+
+    const effectiveModel = await resolveEffectivePersonaModel(
+      safeId,
+      personasDir,
+      runtime,
+      projectId,
+      undefined,
+      available,
+    );
+    const effectiveLightModel = await resolveEffectivePersonaLightModel(
+      safeId,
+      personasDir,
+      runtime,
+      projectId,
+      undefined,
+      available,
+    );
 
     return {
       status: 200,
       body: {
         success: true,
         personaId: safeId,
-        model: { provider, modelId, source: "configured" as const },
+        model: effectiveModel,
+        lightModel: effectiveLightModel,
         switchedSession,
         persona: getPersona(safeId, personasDir, globalCfg),
       },

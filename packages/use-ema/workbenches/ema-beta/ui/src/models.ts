@@ -11,10 +11,17 @@ import {
 } from "./state.js";
 import type {
   ChatModelOption,
+  PersonaDetail,
+  PersonaEffectiveLightModel,
   PersonaEffectiveModel,
+  PersonaLightModelSource,
   PersonaModelConfig,
   PersonaModelSource,
 } from "./types.js";
+
+export type LightModelSelection =
+  | { mode: "auto" }
+  | { mode: "custom"; provider: string; modelId: string };
 
 export function isPersonaModelSaving(personaId: string = state.currentId): boolean {
   return Boolean(personaId && state.savingModelPersonaIds.has(personaId));
@@ -103,6 +110,44 @@ function getPersonaModelBadgeMeta(
   return { text: "加载中...", toneClass: "" };
 }
 
+function getPersonaLightModelBadgeMeta(
+  pendingChanges: boolean,
+): { text: string; toneClass: "" | "status-configured" | "status-pending" | "status-auto" } {
+  const autoTarget = state.recommendedLight || state.recommendedModel || state.models[0] || null;
+  const autoTargetName = autoTarget ? modelDisplayName(autoTarget) : "";
+
+  if (state.identityMode === "create") {
+    if (!state.models.length) {
+      return { text: "未配置模型", toneClass: "" };
+    }
+    return {
+      text: autoTargetName ? `自动低价 (${autoTargetName})` : "自动低价",
+      toneClass: "status-auto",
+    };
+  }
+
+  if (isPersonaModelSaving()) {
+    return { text: "保存中...", toneClass: "" };
+  }
+  if (pendingChanges) {
+    return { text: "待保存", toneClass: "status-pending" };
+  }
+  const source = state.personaLightModelSource;
+  if (source === "configured" && state.selectedLightModel) {
+    return { text: "已指定", toneClass: "status-configured" };
+  }
+  if (source === "auto_light" || source === "recommended" || source === "fallback") {
+    return {
+      text: autoTargetName ? `自动低价 (${autoTargetName})` : "自动低价",
+      toneClass: "status-auto",
+    };
+  }
+  if (!state.models.length) {
+    return { text: "未配置模型", toneClass: "" };
+  }
+  return { text: "加载中...", toneClass: "" };
+}
+
 export function renderPersonaModelSettings(preserveSelectValue = false): void {
   const select = selectById("select-persona-model");
   const statusEl = document.getElementById("persona-model-status");
@@ -164,6 +209,59 @@ export function renderPersonaModelSettings(preserveSelectValue = false): void {
   if (badge.toneClass) {
     statusEl.classList.add(badge.toneClass);
   }
+
+  const lightSelect = selectById("select-persona-light-model");
+  const lightStatusEl = document.getElementById("persona-light-model-status");
+  const lightHintEl = document.getElementById("persona-light-model-hint");
+  if (lightSelect && lightStatusEl) {
+    const autoTarget = state.recommendedLight || state.recommendedModel || state.models[0] || null;
+    const autoLabel = autoTarget
+      ? `自动选择低价模型（推荐：${modelDisplayName(autoTarget)}）`
+      : "自动选择低价模型";
+
+    const activeLightKey =
+      !isCreate && state.selectedLightModel ? modelKeyOf(state.selectedLightModel) : "auto";
+    const currentLightVal = preserveSelectValue ? lightSelect.value : "";
+    const chosenLightKey = isCreate
+      ? "auto"
+      : preserveSelectValue &&
+          (currentLightVal === "auto" || Boolean(parseModelKey(currentLightVal)))
+        ? currentLightVal
+        : activeLightKey;
+
+    const lightOptions: ChatModelOption[] = [...state.models];
+    const parsedChosenLight = chosenLightKey !== "auto" ? parseModelKey(chosenLightKey) : null;
+    if (parsedChosenLight && !lightOptions.some((m) => modelKeyOf(m) === chosenLightKey)) {
+      lightOptions.push({
+        provider: parsedChosenLight.provider,
+        modelId: parsedChosenLight.modelId,
+      });
+    }
+
+    lightSelect.innerHTML = [
+      `<option value="auto">${escapeHtml(autoLabel)}</option>`,
+      ...lightOptions.map((m) => {
+        const key = modelKeyOf(m);
+        const label = `${m.displayName || m.modelId} (${m.provider})`;
+        return `<option value="${escapeHtml(key)}">${escapeHtml(label)}</option>`;
+      }),
+    ].join("");
+    lightSelect.value = chosenLightKey || "auto";
+    lightSelect.disabled = isCreate || savingCurrent || !state.currentId || !state.models.length;
+
+    if (lightHintEl) {
+      lightHintEl.style.display = isCreate ? "block" : "none";
+    }
+
+    const pendingLightChanges =
+      !isCreate && Boolean(lightSelect.value) && lightSelect.value !== activeLightKey;
+    const lightBadge = getPersonaLightModelBadgeMeta(pendingLightChanges);
+    lightStatusEl.textContent = lightBadge.text;
+    lightStatusEl.classList.remove("status-configured", "status-pending", "status-auto");
+    if (lightBadge.toneClass) {
+      lightStatusEl.classList.add(lightBadge.toneClass);
+    }
+  }
 }
 
 export function onPersonaModelSelectChange(): void {
@@ -179,19 +277,43 @@ export function onPersonaModelSelectChange(): void {
   renderPersonaModelSettings(true);
 }
 
+export function onPersonaLightModelSelectChange(): void {
+  if (state.identityMode === "create") {
+    renderPersonaModelSettings();
+    return;
+  }
+  renderPersonaModelSettings(true);
+}
+
 export async function persistPersonaModel(
   personaId: string,
   model: PersonaModelConfig,
-): Promise<{ model: PersonaEffectiveModel; switchedSession: boolean }> {
+  lightSelection?: LightModelSelection,
+): Promise<{
+  model: PersonaEffectiveModel;
+  lightModel: PersonaEffectiveLightModel | null;
+  switchedSession: boolean;
+}> {
+  const payload: Record<string, unknown> = {
+    id: personaId,
+    provider: model.provider,
+    modelId: model.modelId,
+    projectId: CURRENT_PROJECT_ID,
+  };
+  if (lightSelection) {
+    if (lightSelection.mode === "auto") {
+      payload.lightMode = "auto";
+    } else {
+      payload.lightMode = "custom";
+      payload.lightProvider = lightSelection.provider;
+      payload.lightModelId = lightSelection.modelId;
+    }
+  }
+
   const res = await fetch(apiUrl("persona/model"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: personaId,
-      provider: model.provider,
-      modelId: model.modelId,
-      projectId: CURRENT_PROJECT_ID,
-    }),
+    body: JSON.stringify(payload),
   });
   const data = await res.json();
   if (!res.ok) {
@@ -203,6 +325,14 @@ export async function persistPersonaModel(
     modelId: data.model?.modelId || model.modelId,
     source: (data.model?.source as PersonaModelSource) || "configured",
   };
+  const effectiveLight: PersonaEffectiveLightModel | null =
+    data.lightModel?.provider && data.lightModel?.modelId
+      ? {
+          provider: data.lightModel.provider,
+          modelId: data.lightModel.modelId,
+          source: (data.lightModel.source as PersonaLightModelSource) || "auto_light",
+        }
+      : null;
 
   if (state.currentId === personaId) {
     state.selectedModel = {
@@ -210,21 +340,39 @@ export async function persistPersonaModel(
       modelId: effective.modelId,
     };
     state.personaModelSource = effective.source;
-    if (data.persona && typeof data.persona === "object") {
-      state.persona = {
-        ...(state.persona || {}),
-        ...data.persona,
-        model: {
-          provider: effective.provider,
-          modelId: effective.modelId,
-        },
-      };
-    } else if (state.persona) {
-      state.persona.model = {
-        provider: effective.provider,
-        modelId: effective.modelId,
-      };
+
+    if (effectiveLight) {
+      state.personaLightModelSource = effectiveLight.source;
+      state.selectedLightModel =
+        effectiveLight.source === "configured"
+          ? { provider: effectiveLight.provider, modelId: effectiveLight.modelId }
+          : null;
+    } else if (lightSelection?.mode === "auto") {
+      state.selectedLightModel = null;
+      state.personaLightModelSource = state.recommendedLight ? "auto_light" : "recommended";
     }
+
+    const nextPersona: PersonaDetail =
+      data.persona && typeof data.persona === "object"
+        ? { ...(state.persona || {}), ...data.persona }
+        : { ...(state.persona || { id: personaId, name: personaId }) };
+    nextPersona.model = {
+      provider: effective.provider,
+      modelId: effective.modelId,
+    };
+    if (effectiveLight && effectiveLight.source === "configured") {
+      nextPersona.lightModel = {
+        provider: effectiveLight.provider,
+        modelId: effectiveLight.modelId,
+      };
+    } else if (
+      (data.persona && typeof data.persona === "object" && !("lightModel" in data.persona)) ||
+      lightSelection?.mode === "auto" ||
+      (effectiveLight && effectiveLight.source !== "configured")
+    ) {
+      delete nextPersona.lightModel;
+    }
+    state.persona = nextPersona;
   }
 
   const listEntry = state.personas.find((p) => p.id === personaId);
@@ -233,10 +381,23 @@ export async function persistPersonaModel(
       provider: effective.provider,
       modelId: effective.modelId,
     };
+    if (effectiveLight && effectiveLight.source === "configured") {
+      listEntry.lightModel = {
+        provider: effectiveLight.provider,
+        modelId: effectiveLight.modelId,
+      };
+    } else if (
+      (data.persona && typeof data.persona === "object" && !("lightModel" in data.persona)) ||
+      lightSelection?.mode === "auto" ||
+      (effectiveLight && effectiveLight.source !== "configured")
+    ) {
+      delete listEntry.lightModel;
+    }
   }
 
   return {
     model: effective,
+    lightModel: effectiveLight,
     switchedSession: Boolean(data.switchedSession),
   };
 }
@@ -257,6 +418,24 @@ export async function savePersonaModelFromSettings(): Promise<void> {
     return;
   }
 
+  const lightSelect = selectById("select-persona-light-model");
+  const lightVal = lightSelect?.value || "auto";
+  let lightSelection: LightModelSelection;
+  if (lightVal === "auto" || !lightVal) {
+    lightSelection = { mode: "auto" };
+  } else {
+    const pickedLight = parseModelKey(lightVal);
+    if (!pickedLight) {
+      showError("请选择一个可用的后台轻量模型");
+      return;
+    }
+    lightSelection = {
+      mode: "custom",
+      provider: pickedLight.provider,
+      modelId: pickedLight.modelId,
+    };
+  }
+
   const targetPersonaId = state.currentId;
   if (!targetPersonaId) {
     showError("请先选择或创建角色");
@@ -267,22 +446,40 @@ export async function savePersonaModelFromSettings(): Promise<void> {
   const prevModel = state.selectedModel ? { ...state.selectedModel } : null;
   const prevSource = state.personaModelSource;
   const prevPersonaModel = state.persona?.model ? { ...state.persona.model } : undefined;
+  const prevLightModel = state.selectedLightModel ? { ...state.selectedLightModel } : null;
+  const prevLightSource = state.personaLightModelSource;
+  const prevPersonaLightModel = state.persona?.lightModel
+    ? { ...state.persona.lightModel }
+    : undefined;
 
   state.savingModelPersonaIds.add(targetPersonaId);
   renderModelSelector();
   renderPersonaModelSettings(true);
 
   try {
-    const result = await persistPersonaModel(targetPersonaId, picked);
+    await persistPersonaModel(targetPersonaId, picked, lightSelection);
     if (state.currentId === targetPersonaId) {
-      showToast(`已保存角色默认模型：${modelDisplayName(result.model)}`);
+      const pEntry = state.personas.find((p) => p.id === targetPersonaId);
+      const personaName =
+        state.persona?.profile?.displayName ||
+        state.persona?.profile?.name ||
+        pEntry?.name ||
+        targetPersonaId;
+      showToast(`已保存「${personaName}」的模型配置`);
     }
   } catch (err) {
     if (state.currentId === targetPersonaId) {
       state.selectedModel = prevModel;
       state.personaModelSource = prevSource;
+      state.selectedLightModel = prevLightModel;
+      state.personaLightModelSource = prevLightSource;
       if (state.persona) {
         state.persona.model = prevPersonaModel;
+        if (prevPersonaLightModel) {
+          state.persona.lightModel = prevPersonaLightModel;
+        } else {
+          delete state.persona.lightModel;
+        }
       }
       showError(`保存模型失败: ${toErrorMessage(err)}`);
     }
@@ -443,17 +640,69 @@ export async function loadPersonaModel(personaId: string): Promise<void> {
     if (data.available && "recommended" in data.available) {
       state.recommendedModel = data.available.recommended || null;
     }
-    if (!isPersonaModelSaving(personaId) && data.model?.provider && data.model?.modelId) {
-      state.selectedModel = {
-        provider: data.model.provider,
-        modelId: data.model.modelId,
-      };
-      state.personaModelSource = (data.model.source as PersonaModelSource) || "recommended";
-      if (state.persona && state.personaModelSource === "configured") {
-        state.persona.model = {
+    if (data.available && "recommendedLight" in data.available) {
+      state.recommendedLight = data.available.recommendedLight || null;
+    }
+    if (!isPersonaModelSaving(personaId)) {
+      if (data.model?.provider && data.model?.modelId) {
+        state.selectedModel = {
           provider: data.model.provider,
           modelId: data.model.modelId,
         };
+        state.personaModelSource = (data.model.source as PersonaModelSource) || "recommended";
+        if (state.persona && state.personaModelSource === "configured") {
+          state.persona.model = {
+            provider: data.model.provider,
+            modelId: data.model.modelId,
+          };
+        }
+      }
+
+      if (data.lightModel && typeof data.lightModel === "object") {
+        const lightSource =
+          (data.lightModel.source as PersonaLightModelSource) || "auto_light";
+        state.personaLightModelSource = lightSource;
+        if (
+          lightSource === "configured" &&
+          data.lightModel.provider &&
+          data.lightModel.modelId
+        ) {
+          state.selectedLightModel = {
+            provider: data.lightModel.provider,
+            modelId: data.lightModel.modelId,
+          };
+          if (state.persona) {
+            state.persona.lightModel = {
+              provider: data.lightModel.provider,
+              modelId: data.lightModel.modelId,
+            };
+          }
+        } else {
+          state.selectedLightModel = null;
+          if (
+            !state.recommendedLight &&
+            lightSource === "auto_light" &&
+            data.lightModel.provider &&
+            data.lightModel.modelId
+          ) {
+            state.recommendedLight = {
+              provider: data.lightModel.provider,
+              modelId: data.lightModel.modelId,
+            };
+          }
+          if (state.persona) {
+            delete state.persona.lightModel;
+          }
+        }
+      } else {
+        state.selectedLightModel = null;
+        state.personaLightModelSource = state.recommendedLight
+          ? "auto_light"
+          : state.recommendedModel
+            ? "recommended"
+            : state.models[0]
+              ? "fallback"
+              : null;
       }
     }
   } catch (err) {
@@ -476,6 +725,20 @@ export async function loadPersonaModel(personaId: string): Promise<void> {
         };
         state.personaModelSource = "fallback";
       }
+
+      if (state.persona?.lightModel?.provider && state.persona?.lightModel?.modelId) {
+        state.selectedLightModel = { ...state.persona.lightModel };
+        state.personaLightModelSource = "configured";
+      } else {
+        state.selectedLightModel = null;
+        state.personaLightModelSource = state.recommendedLight
+          ? "auto_light"
+          : state.recommendedModel
+            ? "recommended"
+            : state.models[0]
+              ? "fallback"
+              : null;
+      }
     }
   }
 
@@ -493,6 +756,7 @@ export async function loadAvailableModels(): Promise<void> {
     const data = await res.json();
     state.models = Array.isArray(data.models) ? data.models : [];
     state.recommendedModel = data.recommended || null;
+    state.recommendedLight = data.recommendedLight || null;
 
     if (!state.selectedModel) {
       if (state.currentId && state.persona?.model) {
@@ -503,6 +767,26 @@ export async function loadAvailableModels(): Promise<void> {
         state.selectedModel = pick ? { provider: pick.provider, modelId: pick.modelId } : null;
         if (!state.personaModelSource && pick) {
           state.personaModelSource = state.recommendedModel ? "recommended" : "fallback";
+        }
+      }
+    }
+
+    if (!state.personaLightModelSource) {
+      if (
+        state.currentId &&
+        state.persona?.lightModel?.provider &&
+        state.persona?.lightModel?.modelId
+      ) {
+        state.selectedLightModel = { ...state.persona.lightModel };
+        state.personaLightModelSource = "configured";
+      } else {
+        state.selectedLightModel = null;
+        if (state.recommendedLight) {
+          state.personaLightModelSource = "auto_light";
+        } else if (state.recommendedModel) {
+          state.personaLightModelSource = "recommended";
+        } else if (state.models[0]) {
+          state.personaLightModelSource = "fallback";
         }
       }
     }

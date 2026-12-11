@@ -639,8 +639,8 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
         archiveDbPath,
         statePath,
         appDataDir,
-        maxIndexBytes: 500,
-        targetIndexBytes: 350,
+        maxIndexBytes: 900,
+        targetIndexBytes: 700,
         d1MaxAttempts: 2,
         d1SampleCount: 1,
       },
@@ -692,5 +692,518 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
     expect(badJsonRes.inconclusive).toBe(true);
     expect(badJsonRes.passed).toBe(false);
     expect(badJsonRes.inconclusiveReason).toBe("probes_json_parse_failed");
+  });
+
+  it("coalesces D0 runs with d0MinBatchTurns=4, triggers after d0BatchDelayMs debounce, flushes pending D0 on flushOnIdle, resolves dynamic d0ModelResolver, and records provider/modelId in dream-telemetry.jsonl", async () => {
+    const tmp = mkTmpDir();
+    const appDataDir = path.join(tmp, "appdata");
+    const agentStateDir = path.join(appDataDir, "agents", "sakana_test", "agent_state");
+    fs.mkdirSync(agentStateDir, { recursive: true });
+    const agentsMdPath = path.join(agentStateDir, "AGENTS.md");
+    fs.writeFileSync(agentsMdPath, "INITIAL_AGENTS_MD", "utf8");
+
+    const tracePath = path.join(tmp, "sess-batch_001.jsonl");
+    let turnCounter = 0;
+    const appendTurn = () => {
+      turnCounter += 1;
+      const lines = fs.existsSync(tracePath) ? fs.readFileSync(tracePath, "utf8") : "";
+      const newLines = [
+        JSON.stringify({
+          type: "model_msg",
+          timestamp: new Date(Date.UTC(2026, 11, 11, 1, turnCounter)).toISOString(),
+          payload: {
+            type: "text",
+            role: "user",
+            text: `<Input><World>qqbot</World><Channel>qqbot:c2c:owner</Channel><Name>主人</Name><Message id="m${turnCounter}">第${turnCounter}轮消息</Message></Input>`,
+          },
+        }),
+        JSON.stringify({
+          type: "model_msg",
+          timestamp: new Date(Date.UTC(2026, 11, 11, 1, turnCounter, 2)).toISOString(),
+          payload: {
+            type: "text",
+            role: "assistant",
+            text: `<OS>记住第${turnCounter}轮</OS><Action>收到第${turnCounter}轮啦</Action>`,
+          },
+        }),
+      ].join("\n") + "\n";
+      fs.writeFileSync(tracePath, lines + newLines, "utf8");
+    };
+
+    const completeCalls: Array<{ options?: LlmCallOptions }> = [];
+    let currentDynamicModel = {
+      provider: "penguin-go",
+      modelId: "deepseek-flash",
+      thinkingLevel: "low" as const,
+    };
+    const fakeClient = new PenguinServerLLMClient({ baseUrl: "http://localhost:9999" });
+    fakeClient.resolveRouteSession = async (_agentId, sid) => ({
+      sessionId: sid,
+      agentId: "sakana_test",
+      projectId: "default_project",
+      status: "idle",
+      tracePath,
+    });
+    fakeClient.complete = async (_prompt, opts) => {
+      completeCalls.push({ options: opts });
+      return {
+        text: JSON.stringify({
+          title: `归档#${completeCalls.length}`,
+          summary: `合并归档第${completeCalls.length}批`,
+          innerOSArc: "稳定记录",
+          keyFacts: [`事实${completeCalls.length}`],
+        }),
+        thinking: "",
+        sessionId: `d0-ep-${completeCalls.length}`,
+        metrics: {
+          ...emptyMetrics(),
+          promptTokens: 1100,
+          cachedTokens: 400,
+          responseTokens: 150,
+        },
+      };
+    };
+
+    const statePath = path.join(tmp, "cognitive-state.json");
+    const archiveDbPath = path.join(tmp, "cold-archive.sqlite");
+    const telemetryPath = path.join(tmp, "dream-telemetry.jsonl");
+    const state = loadOrCreateCognitiveState({
+      statePath,
+      agentId: "sakana_test",
+      companionName: "鱼鱼",
+      protagonistName: "主人",
+    });
+
+    const engine = new EmaMicroDreamEngine(
+      {
+        targetCharacter: "鱼鱼",
+        protagonistCharacter: "主人",
+        companionAgentId: "sakana_test",
+        evaluatorAgentId: "ema_d0_summarizer",
+        archiveDbPath,
+        statePath,
+        telemetryPath,
+        appDataDir,
+        syncAgentOnDisk: true,
+        syncAgentsPolicy: "on_idle_or_d1",
+        d0ExecutionMode: "incremental",
+        d0ModelResolver: () => currentDynamicModel,
+      },
+      { client: fakeClient },
+    );
+
+    const coordinator = new EmaMicroDreamCoordinator({
+      engine,
+      state,
+      d0MinBatchTurns: 4,
+      d0BatchDelayMs: 60,
+      idleFlushMs: 60_000,
+      refreshSessionOnIdle: false,
+    });
+
+    try {
+      // 1. 3 notifications (< 4) do not trigger D0 immediately
+      appendTurn();
+      coordinator.notifyBatchProcessed("sess-batch");
+      appendTurn();
+      coordinator.notifyBatchProcessed("sess-batch");
+      appendTurn();
+      coordinator.notifyBatchProcessed("sess-batch");
+      await new Promise((r) => setTimeout(r, 15));
+      expect(completeCalls).toHaveLength(0);
+
+      // 2. 4th notification immediately triggers 1 coalesced D0 run (not 4!)
+      appendTurn();
+      coordinator.notifyBatchProcessed("sess-batch");
+      await new Promise((r) => setTimeout(r, 40));
+      expect(completeCalls).toHaveLength(1);
+      expect(completeCalls[0].options?.agentId).toBe("ema_d0_summarizer");
+      expect(completeCalls[0].options?.provider).toBe("penguin-go");
+      expect(completeCalls[0].options?.modelId).toBe("deepseek-flash");
+
+      // 3. 2 notifications (< 4) trigger after d0BatchDelayMs debounce using updated d0ModelResolver
+      currentDynamicModel = {
+        provider: "penguin-go",
+        modelId: "gemini-3.1-flash-lite",
+        thinkingLevel: "low",
+      };
+      appendTurn();
+      coordinator.notifyBatchProcessed("sess-batch");
+      appendTurn();
+      coordinator.notifyBatchProcessed("sess-batch");
+      expect(completeCalls).toHaveLength(1);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(completeCalls).toHaveLength(2);
+      expect(completeCalls[1].options?.modelId).toBe("gemini-3.1-flash-lite");
+
+      // 4. Pending batch notifications (< 4) are flushed immediately by flushOnIdle() before AGENTS.md sync
+      appendTurn();
+      coordinator.notifyBatchProcessed("sess-batch");
+      expect(completeCalls).toHaveLength(2);
+      await coordinator.flushOnIdle();
+      expect(completeCalls).toHaveLength(3);
+      expect(fs.readFileSync(agentsMdPath, "utf8")).toContain("归档#3");
+
+      // 5. dream-telemetry.jsonl writes provider and modelId on every D0 entry
+      const telemetryLines = fs
+        .readFileSync(telemetryPath, "utf8")
+        .trim()
+        .split(/\r?\n/)
+        .map((l) => JSON.parse(l));
+      expect(telemetryLines).toHaveLength(3);
+      expect(telemetryLines[0].provider).toBe("penguin-go");
+      expect(telemetryLines[0].modelId).toBe("deepseek-flash");
+      expect(telemetryLines[1].provider).toBe("penguin-go");
+      expect(telemetryLines[1].modelId).toBe("gemini-3.1-flash-lite");
+    } finally {
+      coordinator.dispose();
+    }
+  });
+
+  it("queues a second D0 run when 4 notifyBatchProcessed calls arrive while a previous D0 is still in-flight without losing turns or sticking pendingD0", async () => {
+    const tmp = mkTmpDir();
+    const appDataDir = path.join(tmp, "appdata");
+    fs.mkdirSync(path.join(appDataDir, "agents", "sakana_test", "agent_state"), { recursive: true });
+    const tracePath = path.join(tmp, "sess-overlap_001.jsonl");
+    let turnCounter = 0;
+    const appendTurn = () => {
+      turnCounter += 1;
+      const prev = fs.existsSync(tracePath) ? fs.readFileSync(tracePath, "utf8") : "";
+      fs.writeFileSync(
+        tracePath,
+        prev +
+          [
+            JSON.stringify({
+              type: "model_msg",
+              timestamp: new Date(Date.UTC(2026, 11, 11, 2, turnCounter)).toISOString(),
+              payload: {
+                type: "text",
+                role: "user",
+                text: `<Input><World>qqbot</World><Channel>qqbot:c2c:owner</Channel><Name>主人</Name><Message id="o${turnCounter}">并发消息${turnCounter}</Message></Input>`,
+              },
+            }),
+            JSON.stringify({
+              type: "model_msg",
+              timestamp: new Date(Date.UTC(2026, 11, 11, 2, turnCounter, 1)).toISOString(),
+              payload: {
+                type: "text",
+                role: "assistant",
+                text: `<OS>收到${turnCounter}</OS><Action>回复${turnCounter}</Action>`,
+              },
+            }),
+          ].join("\n") + "\n",
+        "utf8",
+      );
+    };
+
+    let releaseFirstD0!: () => void;
+    const firstD0Gate = new Promise<void>((resolve) => {
+      releaseFirstD0 = resolve;
+    });
+    let firstD0EnteredResolve!: () => void;
+    const firstD0Entered = new Promise<void>((resolve) => {
+      firstD0EnteredResolve = resolve;
+    });
+
+    let callSeq = 0;
+    const fakeClient = new PenguinServerLLMClient({ baseUrl: "http://localhost:9999" });
+    fakeClient.resolveRouteSession = async (_agentId, sid) => ({
+      sessionId: sid,
+      agentId: "sakana_test",
+      projectId: "default_project",
+      status: "idle",
+      tracePath,
+    });
+    fakeClient.complete = async (): Promise<LlmCallResponse> => {
+      callSeq += 1;
+      const mySeq = callSeq;
+      if (mySeq === 1) {
+        firstD0EnteredResolve();
+        await firstD0Gate;
+      }
+      return {
+        text: JSON.stringify({
+          title: `并发归档#${mySeq}`,
+          summary: `归档批次#${mySeq}`,
+          innerOSArc: "稳定",
+          keyFacts: [`事实${mySeq}`],
+        }),
+        thinking: "",
+        sessionId: `d0-ov-${mySeq}`,
+        metrics: emptyMetrics(),
+      };
+    };
+
+    const statePath = path.join(tmp, "cognitive-state.json");
+    const archiveDbPath = path.join(tmp, "cold-archive.sqlite");
+    const telemetryPath = path.join(tmp, "dream-telemetry.jsonl");
+    const state = loadOrCreateCognitiveState({
+      statePath,
+      agentId: "sakana_test",
+      companionName: "鱼鱼",
+      protagonistName: "主人",
+    });
+
+    const engine = new EmaMicroDreamEngine(
+      {
+        targetCharacter: "鱼鱼",
+        protagonistCharacter: "主人",
+        companionAgentId: "sakana_test",
+        evaluatorAgentId: "ema_d0_summarizer",
+        archiveDbPath,
+        statePath,
+        telemetryPath,
+        appDataDir,
+        syncAgentOnDisk: false,
+        d0ExecutionMode: "incremental",
+      },
+      { client: fakeClient },
+    );
+
+    const coordinator = new EmaMicroDreamCoordinator({
+      engine,
+      state,
+      d0MinBatchTurns: 4,
+      d0BatchDelayMs: 60_000,
+      idleFlushMs: 60_000,
+      refreshSessionOnIdle: false,
+    });
+
+    try {
+      // Seed turn 1 and start D0 #1 (blocks inside complete)
+      appendTurn();
+      const firstRunPromise = coordinator.triggerD0("sess-overlap");
+      await firstD0Entered;
+      expect(coordinator.getStatus().running).toBe(true);
+
+      // While D0 #1 is still in-flight, 4 new batches arrive
+      for (let i = 0; i < 4; i++) {
+        appendTurn();
+        coordinator.notifyBatchProcessed("sess-overlap");
+      }
+      expect(coordinator.getStatus().pendingD0).toBe(true);
+
+      // Release D0 #1 -> queued D0 #2 MUST execute automatically and clear pendingD0
+      releaseFirstD0();
+      await firstRunPromise;
+      await coordinator.flushOnIdle();
+
+      expect(callSeq).toBe(2);
+      expect(coordinator.getStatus().d0Runs).toBe(2);
+      expect(coordinator.getStatus().pendingD0).toBe(false);
+      expect(state.sessionTurnCursors["sess-overlap"]).toBe(5);
+    } finally {
+      coordinator.dispose();
+    }
+  });
+
+  it("flushes buffered turns of previous session on routeSessionId switch and passes explicit d0ModelResolver model to D1", async () => {
+    const tmp = mkTmpDir();
+    const appDataDir = path.join(tmp, "appdata");
+    fs.mkdirSync(path.join(appDataDir, "agents", "sakana_test", "agent_state"), { recursive: true });
+    const traceA = path.join(tmp, "sess-A_001.jsonl");
+    const traceB = path.join(tmp, "sess-B_001.jsonl");
+    const writeTrace = (filePath: string, prefix: string) => {
+      fs.writeFileSync(
+        filePath,
+        [
+          JSON.stringify({
+            type: "model_msg",
+            timestamp: "2026-12-11T03:00:00Z",
+            payload: {
+              type: "text",
+              role: "user",
+              text: `<Input><World>qqbot</World><Channel>qqbot:c2c:owner</Channel><Name>主人</Name><Message id="${prefix}1">${prefix}内容</Message></Input>`,
+            },
+          }),
+          JSON.stringify({
+            type: "model_msg",
+            timestamp: "2026-12-11T03:00:01Z",
+            payload: {
+              type: "text",
+              role: "assistant",
+              text: `<OS>记住${prefix}</OS><Action>好的${prefix}</Action>`,
+            },
+          }),
+        ].join("\n") + "\n",
+        "utf8",
+      );
+    };
+    writeTrace(traceA, "A");
+    writeTrace(traceB, "B");
+
+    const seenCalls: Array<{ promptHead: string; provider?: string; modelId?: string }> = [];
+    let lastProbedSceneId = "";
+    const fakeClient = new PenguinServerLLMClient({ baseUrl: "http://localhost:9999" });
+    fakeClient.resolveRouteSession = async (_agentId, sid) => ({
+      sessionId: sid,
+      agentId: "sakana_test",
+      projectId: "default_project",
+      status: "idle",
+      tracePath: sid === "sess-A" ? traceA : traceB,
+    });
+    fakeClient.complete = async (prompt, opts): Promise<LlmCallResponse> => {
+      seenCalls.push({
+        promptHead: prompt.slice(0, 24),
+        provider: opts?.provider,
+        modelId: opts?.modelId,
+      });
+      if (prompt.startsWith("[EMA_D1_COMPRESS]")) {
+        return {
+          text: JSON.stringify({
+            l1MemoryIndex: [
+              {
+                epochId: "L1_001",
+                title: "合并阶段",
+                timeSpan: "今天",
+                sourceSceneIds: state.memoryIndex.map((m) => m.sceneId),
+                summary: "浓缩记忆",
+                emotionalEvolutionArc: "平稳",
+                consolidatedKeyFacts: ["核心事实"],
+              },
+            ],
+            activeL0: [],
+          }),
+          thinking: "",
+          sessionId: "d1-comp",
+          metrics: emptyMetrics(),
+        };
+      }
+      if (prompt.startsWith("[EMA_FACT_TEACHER_PROBES]")) {
+        const sceneMatch = prompt.match(/### Scene ([^\s(]+)/);
+        lastProbedSceneId = sceneMatch ? sceneMatch[1] : state.memoryIndex[0].sceneId;
+        return {
+          text: JSON.stringify({
+            probes: [{ sceneId: lastProbedSceneId, probeQuestion: "发生了什么？" }],
+          }),
+          thinking: "",
+          sessionId: "p1",
+          metrics: emptyMetrics(),
+        };
+      }
+      if (prompt.startsWith("[EMA_BLIND_READER_RECALL]")) {
+        return {
+          text: JSON.stringify({
+            answers: [{ sceneId: lastProbedSceneId || state.memoryIndex[0].sceneId, recall: "浓缩记忆与核心事实" }],
+          }),
+          thinking: "",
+          sessionId: "b1",
+          metrics: emptyMetrics(),
+        };
+      }
+      if (prompt.startsWith("[EMA_FACT_TEACHER_JUDGE]")) {
+        return {
+          text: JSON.stringify({
+            verdicts: [
+              {
+                sceneId: lastProbedSceneId || state.memoryIndex[0].sceneId,
+                forgotten: false,
+                score: 95,
+                reason: "一致",
+              },
+            ],
+          }),
+          thinking: "",
+          sessionId: "j1",
+          metrics: emptyMetrics(),
+        };
+      }
+      return {
+        text: JSON.stringify({
+          title: prompt.includes("A内容") ? "归档A" : "归档B",
+          summary: prompt.includes("A内容") ? "来自会话A的事实" : "来自会话B的事实",
+          innerOSArc: "记住",
+          keyFacts: [prompt.includes("A内容") ? "A事实" : "B事实"],
+        }),
+        thinking: "",
+        sessionId: "d0-ok",
+        metrics: emptyMetrics(),
+      };
+    };
+
+    const statePath = path.join(tmp, "cognitive-state.json");
+    const archiveDbPath = path.join(tmp, "cold-archive.sqlite");
+    const telemetryPath = path.join(tmp, "dream-telemetry.jsonl");
+    const state = loadOrCreateCognitiveState({
+      statePath,
+      agentId: "sakana_test",
+      companionName: "鱼鱼",
+      protagonistName: "主人",
+    });
+
+    const engine = new EmaMicroDreamEngine(
+      {
+        targetCharacter: "鱼鱼",
+        protagonistCharacter: "主人",
+        companionAgentId: "sakana_test",
+        evaluatorAgentId: "ema_d0_summarizer",
+        archiveDbPath,
+        statePath,
+        telemetryPath,
+        appDataDir,
+        syncAgentOnDisk: false,
+        maxIndexBytes: 500,
+        targetIndexBytes: 350,
+        d1SampleCount: 1,
+        d0ExecutionMode: "incremental",
+        d0ModelResolver: () => ({
+          provider: "penguin-go",
+          modelId: "deepseek-flash",
+          thinkingLevel: "low",
+        }),
+      },
+      { client: fakeClient },
+    );
+
+    const coordinator = new EmaMicroDreamCoordinator({
+      engine,
+      state,
+      d0MinBatchTurns: 4,
+      d0BatchDelayMs: 60_000,
+      idleFlushMs: 60_000,
+      refreshSessionOnIdle: false,
+    });
+
+    try {
+      // Buffer 1 turn on sess-A (< 4), then switch directly to sess-B
+      coordinator.notifyBatchProcessed("sess-A");
+      coordinator.notifyBatchProcessed("sess-B");
+      await coordinator.flushOnIdle();
+
+      expect(state.sessionTurnCursors["sess-A"]).toBe(1);
+      expect(state.sessionTurnCursors["sess-B"]).toBe(1);
+      expect(state.memoryIndex.map((m) => m.title)).toEqual(["归档A", "归档B"]);
+
+      // Also verify D1 passes the explicit resolved model to client.complete + telemetry
+      state.memoryIndex.push(
+        {
+          sceneId: "extra_pad_1",
+          order: 3,
+          chapter: "live_runtime",
+          title: "填充长度用于触发D1压缩阈值检查",
+          setting: "dm",
+          summary: "这是一段足够长的摘要文本用于超过900字节触发D1压缩阈值".repeat(12),
+          innerOSArc: "记录",
+          keyFacts: ["事实X", "事实Y"],
+        },
+      );
+      seenCalls.length = 0;
+      const d1 = await engine.runCompressionDreamD1(state, { force: true });
+      expect(d1.accepted).toBe(true);
+      const d1CompCall = seenCalls.find((c) => c.promptHead.startsWith("[EMA_D1_COMPRESS]"));
+      expect(d1CompCall?.provider).toBe("penguin-go");
+      expect(d1CompCall?.modelId).toBe("deepseek-flash");
+
+      const telemetryLines = fs
+        .readFileSync(telemetryPath, "utf8")
+        .trim()
+        .split(/\r?\n/)
+        .map((l) => JSON.parse(l));
+      const d1Record = telemetryLines.find((r) => r.kind === "D1");
+      expect(d1Record?.provider).toBe("penguin-go");
+      expect(d1Record?.modelId).toBe("deepseek-flash");
+    } finally {
+      coordinator.dispose();
+    }
   });
 });

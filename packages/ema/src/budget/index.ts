@@ -100,55 +100,157 @@ export const DEFAULT_BUDGET_POLICY: EmaBudgetPolicyConfig = {
 
 export interface ModelPricingEstimate {
   inputUsdPerMtok: number;
+  cacheReadUsdPerMtok: number;
   outputUsdPerMtok: number;
   audioTokensPerSec: number;
   imageTokensPerFrame: number;
 }
 
-const KNOWN_SENSE_MODEL_PRICING: Record<string, ModelPricingEstimate> = {
+export const KNOWN_MODEL_PRICING: Record<string, ModelPricingEstimate> = {
   "gemini-4-argon": {
     inputUsdPerMtok: 2.0,
+    cacheReadUsdPerMtok: 0.1,
     outputUsdPerMtok: 10.0,
+    audioTokensPerSec: 32,
+    imageTokensPerFrame: 300,
+  },
+  "gemini-4-hydrogen": {
+    inputUsdPerMtok: 1.25,
+    cacheReadUsdPerMtok: 0.125,
+    outputUsdPerMtok: 7.5,
     audioTokensPerSec: 32,
     imageTokensPerFrame: 300,
   },
   "gemini-3.8-flash": {
     inputUsdPerMtok: 0.75,
+    cacheReadUsdPerMtok: 0.075,
     outputUsdPerMtok: 3.75,
     audioTokensPerSec: 32,
     imageTokensPerFrame: 300,
   },
   "gemini-3.7-flash": {
     inputUsdPerMtok: 0.75,
+    cacheReadUsdPerMtok: 0.075,
     outputUsdPerMtok: 3.75,
+    audioTokensPerSec: 32,
+    imageTokensPerFrame: 300,
+  },
+  "gemini-3.6-flash": {
+    inputUsdPerMtok: 0.75,
+    cacheReadUsdPerMtok: 0.075,
+    outputUsdPerMtok: 3.75,
+    audioTokensPerSec: 32,
+    imageTokensPerFrame: 300,
+  },
+  "gemini-3.5-flash": {
+    inputUsdPerMtok: 1.5,
+    cacheReadUsdPerMtok: 0.15,
+    outputUsdPerMtok: 9.0,
     audioTokensPerSec: 32,
     imageTokensPerFrame: 300,
   },
   "gemini-3.5-flash-lite": {
     inputUsdPerMtok: 0.3,
+    cacheReadUsdPerMtok: 0.03,
     outputUsdPerMtok: 2.5,
     audioTokensPerSec: 32,
     imageTokensPerFrame: 300,
   },
   "gemini-3.1-flash-lite": {
     inputUsdPerMtok: 0.25,
+    cacheReadUsdPerMtok: 0.025,
     outputUsdPerMtok: 1.5,
     audioTokensPerSec: 32,
     imageTokensPerFrame: 300,
   },
+  "gemini-3.1-pro-preview": {
+    inputUsdPerMtok: 2.0,
+    cacheReadUsdPerMtok: 0.2,
+    outputUsdPerMtok: 12.0,
+    audioTokensPerSec: 32,
+    imageTokensPerFrame: 300,
+  },
   "deepseek-flash": {
-    inputUsdPerMtok: 0.3,
-    outputUsdPerMtok: 1.2,
+    inputUsdPerMtok: 0.285714,
+    cacheReadUsdPerMtok: 0.005714,
+    outputUsdPerMtok: 1.142857,
+    audioTokensPerSec: 32,
+    imageTokensPerFrame: 300,
+  },
+  "deepseek-v4-flash": {
+    inputUsdPerMtok: 0.285714,
+    cacheReadUsdPerMtok: 0.028571,
+    outputUsdPerMtok: 1.142857,
+    audioTokensPerSec: 32,
+    imageTokensPerFrame: 300,
+  },
+  "deepseek-v4-pro": {
+    inputUsdPerMtok: 1.285714,
+    cacheReadUsdPerMtok: 0.042857,
+    outputUsdPerMtok: 3.857143,
+    audioTokensPerSec: 32,
+    imageTokensPerFrame: 300,
+  },
+  "kimi-k2.5": {
+    inputUsdPerMtok: 0.6,
+    cacheReadUsdPerMtok: 0.1,
+    outputUsdPerMtok: 2.5,
+    audioTokensPerSec: 32,
+    imageTokensPerFrame: 300,
+  },
+  "kimi-k2.6": {
+    inputUsdPerMtok: 0.6,
+    cacheReadUsdPerMtok: 0.1,
+    outputUsdPerMtok: 3.0,
+    audioTokensPerSec: 32,
+    imageTokensPerFrame: 300,
+  },
+  "kimi-k3": {
+    inputUsdPerMtok: 0.8,
+    cacheReadUsdPerMtok: 0.15,
+    outputUsdPerMtok: 3.5,
+    audioTokensPerSec: 32,
+    imageTokensPerFrame: 300,
+  },
+  "kimi-k3.1-pro": {
+    inputUsdPerMtok: 1.0,
+    cacheReadUsdPerMtok: 0.15,
+    outputUsdPerMtok: 4.5,
+    audioTokensPerSec: 32,
+    imageTokensPerFrame: 300,
+  },
+  "kimi-k3.1-pro-highspeed": {
+    inputUsdPerMtok: 1.2,
+    cacheReadUsdPerMtok: 0.2,
+    outputUsdPerMtok: 5.0,
+    audioTokensPerSec: 32,
+    imageTokensPerFrame: 300,
+  },
+  "gpt-5.5": {
+    inputUsdPerMtok: 1.75,
+    cacheReadUsdPerMtok: 0.175,
+    outputUsdPerMtok: 14.0,
+    audioTokensPerSec: 32,
+    imageTokensPerFrame: 300,
+  },
+  "gpt-5.6-sol": {
+    inputUsdPerMtok: 2.0,
+    cacheReadUsdPerMtok: 0.2,
+    outputUsdPerMtok: 12.0,
     audioTokensPerSec: 32,
     imageTokensPerFrame: 300,
   },
 };
 
 export function resolveSenseModelPricing(modelId?: string): ModelPricingEstimate {
-  const clean = (modelId || "").trim().toLowerCase().replace(/^google\//, "");
+  const clean = (modelId || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:google|penguin-go)\//, "");
   return (
-    KNOWN_SENSE_MODEL_PRICING[clean] || {
+    KNOWN_MODEL_PRICING[clean] || {
       inputUsdPerMtok: 1.5,
+      cacheReadUsdPerMtok: 0.15,
       outputUsdPerMtok: 7.5,
       audioTokensPerSec: 32,
       imageTokensPerFrame: 300,
@@ -184,16 +286,26 @@ export function estimateMediaSenseCostUsd(input: {
   return Number(raw.toFixed(6));
 }
 
+function safeFiniteTokens(val: unknown): number {
+  const n = typeof val === "number" ? val : Number(val ?? 0);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 export function computeActualTokenCostUsd(input: {
   modelId?: string;
   promptTokens: number;
+  cachedTokens?: number;
   responseTokens: number;
 }): number {
   const pricing = resolveSenseModelPricing(input.modelId);
+  const promptTokens = safeFiniteTokens(input.promptTokens);
+  const cachedTokens = safeFiniteTokens(input.cachedTokens);
+  const responseTokens = safeFiniteTokens(input.responseTokens);
   const raw =
-    (Math.max(0, input.promptTokens) / 1_000_000) * pricing.inputUsdPerMtok +
-    (Math.max(0, input.responseTokens) / 1_000_000) * pricing.outputUsdPerMtok;
-  return Number(raw.toFixed(6));
+    (promptTokens / 1_000_000) * pricing.inputUsdPerMtok +
+    (cachedTokens / 1_000_000) * pricing.cacheReadUsdPerMtok +
+    (responseTokens / 1_000_000) * pricing.outputUsdPerMtok;
+  return Number.isFinite(raw) ? Number(raw.toFixed(6)) : 0;
 }
 
 export function validateBudgetPolicyConfig(

@@ -407,6 +407,25 @@ export async function loadPersona(personaId: string): Promise<void> {
         state.selectedModel = null;
         state.personaModelSource = null;
       }
+
+      if (persona.lightModel?.provider && persona.lightModel?.modelId) {
+        state.selectedLightModel = {
+          provider: persona.lightModel.provider,
+          modelId: persona.lightModel.modelId,
+        };
+        state.personaLightModelSource = "configured";
+      } else {
+        state.selectedLightModel = null;
+        if (state.recommendedLight) {
+          state.personaLightModelSource = "auto_light";
+        } else if (state.recommendedModel) {
+          state.personaLightModelSource = "recommended";
+        } else if (state.models[0]) {
+          state.personaLightModelSource = "fallback";
+        } else {
+          state.personaLightModelSource = null;
+        }
+      }
     }
     renderModelSelector();
     renderPersonaModelSettings();

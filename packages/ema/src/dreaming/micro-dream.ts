@@ -135,6 +135,7 @@ export interface DreamForgettingTeacher {
     sampledTrajectories: ReadonlyArray<ColdArchiveEntry>;
     targetCharacter: string;
     passMinScore?: number;
+    modelOverride?: BlindReaderTeacherOptions["model"];
   }): Promise<ForgettingEvalResult>;
 }
 
@@ -434,13 +435,15 @@ export class BlindReaderForgettingTeacher implements DreamForgettingTeacher {
     this.model = options.model;
   }
 
-  private callOpts(): LlmCallOptions {
+  private callOpts(override?: BlindReaderTeacherOptions["model"]): LlmCallOptions {
+    const activeModel =
+      override?.provider && override?.modelId ? override : this.model;
     return {
       agentId: this.evaluatorAgentId,
-      ...(this.model?.provider && this.model?.modelId
-        ? { provider: this.model.provider, modelId: this.model.modelId }
+      ...(activeModel?.provider && activeModel?.modelId
+        ? { provider: activeModel.provider, modelId: activeModel.modelId }
         : {}),
-      thinkingLevel: this.model?.thinkingLevel ?? "low",
+      thinkingLevel: activeModel?.thinkingLevel ?? "low",
     };
   }
 
@@ -449,6 +452,7 @@ export class BlindReaderForgettingTeacher implements DreamForgettingTeacher {
     sampledTrajectories: ReadonlyArray<ColdArchiveEntry>;
     targetCharacter: string;
     passMinScore?: number;
+    modelOverride?: BlindReaderTeacherOptions["model"];
   }): Promise<ForgettingEvalResult> {
     const passMinScore = params.passMinScore ?? 80;
     if (params.sampledTrajectories.length === 0) {
@@ -498,7 +502,7 @@ export class BlindReaderForgettingTeacher implements DreamForgettingTeacher {
       `{"probes":[{"sceneId":"...","probeQuestion":"..."}]}`,
     ].join("\n");
 
-    const probeRes = await this.client.complete(probePrompt, this.callOpts());
+    const probeRes = await this.client.complete(probePrompt, this.callOpts(params.modelOverride));
     metricsList.push(probeRes.metrics);
 
     const probeByScene = new Map<string, string>();
@@ -547,7 +551,7 @@ export class BlindReaderForgettingTeacher implements DreamForgettingTeacher {
       `{"answers":[{"sceneId":"...","recall":"..."}]}`,
     ].join("\n");
 
-    const blindRes = await this.client.complete(blindPrompt, this.callOpts());
+    const blindRes = await this.client.complete(blindPrompt, this.callOpts(params.modelOverride));
     metricsList.push(blindRes.metrics);
 
     const answerMap = new Map<string, string>();
@@ -601,7 +605,7 @@ export class BlindReaderForgettingTeacher implements DreamForgettingTeacher {
       `{"verdicts":[{"sceneId":"...","forgotten":false,"score":90,"missingFact":"","reason":"..."}]}`,
     ].join("\n");
 
-    const judgeRes = await this.client.complete(judgePrompt, this.callOpts());
+    const judgeRes = await this.client.complete(judgePrompt, this.callOpts(params.modelOverride));
     metricsList.push(judgeRes.metrics);
 
     const verdictByScene = new Map<
@@ -741,6 +745,11 @@ export interface EmaMicroDreamConfig {
     modelId?: string;
     thinkingLevel?: "low" | "medium" | "high" | "xhigh" | "max";
   };
+  /** Optional dynamic resolver called before each D_0 run to pick the latest light model. */
+  d0ModelResolver?: () =>
+    | Promise<EmaMicroDreamConfig["d0Model"] | undefined>
+    | EmaMicroDreamConfig["d0Model"]
+    | undefined;
   /** Pluggable modules (RFC-0009 ready). */
   selector?: DreamSampleSelector;
   teacher?: DreamForgettingTeacher;
@@ -885,6 +894,7 @@ export class EmaMicroDreamEngine {
   public readonly client: PenguinServerLLMClient;
   public readonly selector: DreamSampleSelector;
   public readonly teacher: DreamForgettingTeacher;
+  private readonly d0ModelResolver?: EmaMicroDreamConfig["d0ModelResolver"];
   private readonly getOpenLoopsForScope?: EmaMicroDreamConfig["getOpenLoopsForScope"];
   private readonly onOpenLoopsExtracted?: EmaMicroDreamConfig["onOpenLoopsExtracted"];
 
@@ -942,6 +952,7 @@ export class EmaMicroDreamEngine {
         evaluatorAgentId: this.config.evaluatorAgentId,
         model: this.config.model,
       });
+    this.d0ModelResolver = config.d0ModelResolver;
     this.getOpenLoopsForScope = config.getOpenLoopsForScope;
     this.onOpenLoopsExtracted = config.onOpenLoopsExtracted;
   }
@@ -954,6 +965,20 @@ export class EmaMicroDreamEngine {
         : {}),
       thinkingLevel: this.config.model?.thinkingLevel ?? "low",
     };
+  }
+
+  private async resolveD0ModelConfig(): Promise<EmaMicroDreamConfig["d0Model"] | undefined> {
+    if (this.d0ModelResolver) {
+      try {
+        const dynamicModel = await this.d0ModelResolver();
+        if (dynamicModel?.provider && dynamicModel?.modelId) {
+          return dynamicModel;
+        }
+      } catch {
+        // Fall back to static d0Model / model config
+      }
+    }
+    return this.config.d0Model;
   }
 
   /**
@@ -1128,20 +1153,33 @@ export class EmaMicroDreamEngine {
           `{"title":"12字以内短标题","summary":"120字以内高密度摘要","innerOSArc":"60字以内内心情绪变化","keyFacts":["关键事实/约定/偏好1","关键事实2"]}`,
         ].join("\n");
 
+    const resolvedD0Model = await this.resolveD0ModelConfig();
+    const effectiveD0Provider = resolvedD0Model?.provider ?? this.config.model?.provider;
+    const effectiveD0ModelId = resolvedD0Model?.modelId ?? this.config.model?.modelId;
+    const effectiveD0ThinkingLevel =
+      resolvedD0Model?.thinkingLevel ?? this.config.model?.thinkingLevel ?? "low";
+
     const forkRes =
       this.config.d0ExecutionMode === "incremental"
         ? await this.client
             .complete(d0Prompt, {
               agentId: this.config.evaluatorAgentId,
-              provider: this.config.d0Model?.provider ?? this.config.model?.provider,
-              modelId: this.config.d0Model?.modelId ?? this.config.model?.modelId,
-              thinkingLevel: this.config.d0Model?.thinkingLevel ?? "low",
+              provider: effectiveD0Provider,
+              modelId: effectiveD0ModelId,
+              thinkingLevel: effectiveD0ThinkingLevel,
             })
             .then((r) => ({ ...r, usedFork: false }))
         : await this.client.completeInFork(canonicalSessionId, d0Prompt, {
             ...this.callOpts(this.config.companionAgentId),
+            ...(effectiveD0Provider && effectiveD0ModelId
+              ? { provider: effectiveD0Provider, modelId: effectiveD0ModelId }
+              : {}),
             ...(snapshot.forkPosition ? { forkPosition: snapshot.forkPosition } : {}),
           });
+    const d0TelemetryProvider =
+      (forkRes as { provider?: string }).provider ?? effectiveD0Provider;
+    const d0TelemetryModelId =
+      (forkRes as { modelId?: string }).modelId ?? effectiveD0ModelId;
 
     let title = "";
     let summary = "";
@@ -1254,6 +1292,8 @@ export class EmaMicroDreamEngine {
         status: "rejected_invalid_output",
         routeSessionId: canonicalSessionId,
         usedFork: forkRes.usedFork,
+        ...(d0TelemetryProvider ? { provider: d0TelemetryProvider } : {}),
+        ...(d0TelemetryModelId ? { modelId: d0TelemetryModelId } : {}),
         sceneId,
         archivedTurnsCount: newTurns.length,
         metrics: forkRes.metrics,
@@ -1412,6 +1452,8 @@ export class EmaMicroDreamEngine {
       status: "committed",
       routeSessionId: canonicalSessionId,
       usedFork: forkRes.usedFork,
+      ...(d0TelemetryProvider ? { provider: d0TelemetryProvider } : {}),
+      ...(d0TelemetryModelId ? { modelId: d0TelemetryModelId } : {}),
       sceneId,
       archiveRef,
       archivedTurnsCount: newTurns.length,
@@ -1519,6 +1561,18 @@ export class EmaMicroDreamEngine {
 
     let bestObservedForgotten = fixedSampledTrajectories.length;
     let bestObservedAvgScore = 0;
+    const d1EffectiveModel = this.config.model?.provider && this.config.model?.modelId
+      ? this.config.model
+      : await this.resolveD0ModelConfig();
+    const d1CallOpts: LlmCallOptions = {
+      agentId: this.config.evaluatorAgentId,
+      ...(d1EffectiveModel?.provider && d1EffectiveModel?.modelId
+        ? { provider: d1EffectiveModel.provider, modelId: d1EffectiveModel.modelId }
+        : {}),
+      thinkingLevel: d1EffectiveModel?.thinkingLevel ?? this.config.model?.thinkingLevel ?? "low",
+    };
+    let lastCompProvider = d1EffectiveModel?.provider;
+    let lastCompModelId = d1EffectiveModel?.modelId;
 
     for (let attempt = 1; attempt <= this.config.d1MaxAttempts; attempt++) {
       const targetCharsHint = Math.floor(this.config.targetIndexBytes / 3);
@@ -1548,7 +1602,13 @@ export class EmaMicroDreamEngine {
         `{"l1MemoryIndex":[{"epochId":"L1_001","title":"...","timeSpan":"...","sourceSceneIds":["..."],"summary":"...","emotionalEvolutionArc":"...","consolidatedKeyFacts":["..."]}],"activeL0":[{"sceneId":"...","title":"...","setting":"...","summary":"...","innerOSArc":"...","keyFacts":["..."]}]}`,
       ].join("\n");
 
-      const compRes = await this.client.complete(compressPrompt, this.callOpts());
+      const compRes = await this.client.complete(compressPrompt, d1CallOpts);
+      if ((compRes as { provider?: string }).provider) {
+        lastCompProvider = (compRes as { provider?: string }).provider;
+      }
+      if ((compRes as { modelId?: string }).modelId) {
+        lastCompModelId = (compRes as { modelId?: string }).modelId;
+      }
       metricsList.push(compRes.metrics);
 
       let rawL1: Array<Partial<EpochMemoryIndexItem>> = [];
@@ -1616,6 +1676,9 @@ export class EmaMicroDreamEngine {
         sampledTrajectories: fixedSampledTrajectories,
         targetCharacter: this.config.targetCharacter,
         passMinScore: this.config.d1PassMinScore,
+        ...(d1EffectiveModel?.provider && d1EffectiveModel?.modelId
+          ? { modelOverride: d1EffectiveModel }
+          : {}),
       });
       metricsList.push(evalResult.metrics);
 
@@ -1722,6 +1785,8 @@ export class EmaMicroDreamEngine {
       kind: "D1",
       selectorId: this.selector.id,
       teacherId: this.teacher.id,
+      ...(lastCompProvider ? { provider: lastCompProvider } : {}),
+      ...(lastCompModelId ? { modelId: lastCompModelId } : {}),
       bytesBefore,
       bytesAfter,
       maxIndexBytes: this.config.maxIndexBytes,
@@ -1782,6 +1847,10 @@ export class EmaMicroDreamEngine {
 export interface MicroDreamCoordinatorOptions {
   engine: EmaMicroDreamEngine;
   state: CompanionCognitiveState;
+  /** Minimum batch notifications required before triggering D_0 immediately (default: 1). */
+  d0MinBatchTurns?: number;
+  /** Debounce window in ms when pending batches < d0MinBatchTurns (default: 150_000 ms). */
+  d0BatchDelayMs?: number;
   /** Idle quiet window before flushing deferred AGENTS.md sync / tail rotation (default: 5 min). */
   idleFlushMs?: number;
   /** Rotate foreground session on idle when active tail tokens reach this budget (default: 48K). */
@@ -1837,6 +1906,8 @@ export interface MicroDreamCoordinatorStatus {
 export class EmaMicroDreamCoordinator {
   private readonly engine: EmaMicroDreamEngine;
   private readonly state: CompanionCognitiveState;
+  private readonly d0MinBatchTurns: number;
+  private readonly d0BatchDelayMs: number;
   private readonly idleFlushMs: number;
   private readonly tailRefreshThresholdTokens: number;
   private readonly refreshSessionOnIdle: boolean;
@@ -1848,6 +1919,10 @@ export class EmaMicroDreamCoordinator {
   private chain: Promise<unknown> = Promise.resolve();
   private running = false;
   private pendingD0SessionId: string | null = null;
+  private d0Queued = false;
+  private d0QueuedCount = 0;
+  private pendingBatchNotifications = 0;
+  private d0DebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
   private routeSessionId: string | null = null;
   private activityGeneration = 0;
@@ -1864,6 +1939,8 @@ export class EmaMicroDreamCoordinator {
   constructor(options: MicroDreamCoordinatorOptions) {
     this.engine = options.engine;
     this.state = options.state;
+    this.d0MinBatchTurns = Math.max(1, Math.round(options.d0MinBatchTurns ?? 1));
+    this.d0BatchDelayMs = Math.max(0, Math.round(options.d0BatchDelayMs ?? 150_000));
     this.idleFlushMs = options.idleFlushMs ?? 5 * 60_000;
     this.tailRefreshThresholdTokens = options.tailRefreshThresholdTokens ?? 48_000;
     this.refreshSessionOnIdle = options.refreshSessionOnIdle ?? false;
@@ -1898,76 +1975,138 @@ export class EmaMicroDreamCoordinator {
    * Coalesces rapid triggers to at most 1 pending D_0 job behind an in-flight run for this companion's
    * single route session (`actor.session`).
    */
+  private clearD0DebounceTimer(): void {
+    if (this.d0DebounceTimer) {
+      clearTimeout(this.d0DebounceTimer);
+      this.d0DebounceTimer = null;
+    }
+  }
+
+  private async executeD0Run(
+    sid: string,
+    options?: { forceSyncAgentsMd?: boolean; tracePathOverride?: string },
+  ): Promise<MicroDreamD0Result | null> {
+    if (this.disposed || this.isActorDisabled()) return null;
+    this.running = true;
+    const prevUpdatedAt = this.state.updatedAt;
+    try {
+      const res = await this.engine.runMicroDreamD0(this.state, {
+        routeSessionId: sid,
+        forceSyncAgentsMd: options?.forceSyncAgentsMd,
+        tracePathOverride: options?.tracePathOverride,
+      });
+      if (this.state.updatedAt !== prevUpdatedAt) {
+        this.stateRevision += 1;
+      }
+      if (!res.skipped) {
+        this.d0Runs += 1;
+        this.lastD0 = {
+          at: new Date().toISOString(),
+          status: res.status,
+          usedFork: res.usedFork,
+          archivedTurnsCount: res.archivedTurnsCount,
+          indexBytesAfter: res.indexBytesAfter,
+          d1Triggered: res.d1Triggered,
+        };
+        if (res.agentsMdSynced) {
+          this.syncedRevision = this.stateRevision;
+        } else if (this.stateRevision > this.syncedRevision) {
+          this.scheduleIdleFlush();
+        }
+        if (res.d1Triggered && res.d1Result) {
+          this.recordD1Result(res.d1Result);
+        }
+        this.onD0?.(res);
+      }
+      return res;
+    } catch (err) {
+      if (this.state.updatedAt !== prevUpdatedAt) {
+        this.stateRevision += 1;
+        this.scheduleIdleFlush();
+      }
+      console.error(`[EMA MicroDream D_0] Background error:`, err);
+      return null;
+    } finally {
+      this.running = false;
+    }
+  }
+
   notifyBatchProcessed(routeSessionId: string): void {
     if (this.disposed || !routeSessionId || this.isActorDisabled()) return;
+
+    // P2-1: Flush any buffered tail turns for a previous session before switching buffer to new routeSessionId
+    if (this.pendingD0SessionId && this.pendingD0SessionId !== routeSessionId) {
+      const staleSessionId = this.pendingD0SessionId;
+      this.clearD0DebounceTimer();
+      this.pendingBatchNotifications = 0;
+      this.pendingD0SessionId = null;
+      void this.triggerD0(staleSessionId, { explicitSessionOnly: true });
+    }
+
     this.activityGeneration += 1;
     this.routeSessionId = routeSessionId;
+    this.pendingBatchNotifications += 1;
     this.scheduleIdleFlush();
 
-    if (this.running && this.pendingD0SessionId !== null) {
+    if (this.pendingBatchNotifications >= this.d0MinBatchTurns) {
+      this.clearD0DebounceTimer();
+      this.pendingBatchNotifications = 0;
       this.pendingD0SessionId = routeSessionId;
+      if (this.d0Queued) {
+        return;
+      }
+      void this.triggerD0(routeSessionId);
       return;
     }
+
     this.pendingD0SessionId = routeSessionId;
-    void this.triggerD0(routeSessionId);
+    this.clearD0DebounceTimer();
+    const targetSid = routeSessionId;
+    this.d0DebounceTimer = setTimeout(() => {
+      this.d0DebounceTimer = null;
+      if (this.disposed || this.isActorDisabled()) return;
+      this.pendingBatchNotifications = 0;
+      if (this.d0Queued) {
+        return;
+      }
+      void this.triggerD0(targetSid);
+    }, this.d0BatchDelayMs);
+    this.d0DebounceTimer.unref?.();
   }
 
   triggerD0(
     routeSessionId?: string,
-    options?: { forceSyncAgentsMd?: boolean; tracePathOverride?: string },
+    options?: {
+      forceSyncAgentsMd?: boolean;
+      tracePathOverride?: string;
+      explicitSessionOnly?: boolean;
+    },
   ): Promise<MicroDreamD0Result | null> {
     const targetSessionId = routeSessionId || this.routeSessionId;
     if (this.disposed || !targetSessionId || this.isActorDisabled()) return Promise.resolve(null);
+
+    if (options?.explicitSessionOnly) {
+      const explicitJob = this.chain
+        .catch(() => {})
+        .then(async () => this.executeD0Run(targetSessionId, options));
+      this.chain = explicitJob;
+      return explicitJob;
+    }
+
     this.routeSessionId = targetSessionId;
+    this.d0QueuedCount += 1;
+    this.d0Queued = true;
 
     const job = this.chain
       .catch(() => {})
       .then(async () => {
+        this.d0QueuedCount = Math.max(0, this.d0QueuedCount - 1);
+        this.d0Queued = this.d0QueuedCount > 0;
+        this.clearD0DebounceTimer();
+        this.pendingBatchNotifications = 0;
         const sid = this.pendingD0SessionId || targetSessionId;
         this.pendingD0SessionId = null;
-        if (this.disposed || this.isActorDisabled()) return null;
-        this.running = true;
-        const prevUpdatedAt = this.state.updatedAt;
-        try {
-          const res = await this.engine.runMicroDreamD0(this.state, {
-            routeSessionId: sid,
-            forceSyncAgentsMd: options?.forceSyncAgentsMd,
-            tracePathOverride: options?.tracePathOverride,
-          });
-          if (this.state.updatedAt !== prevUpdatedAt) {
-            this.stateRevision += 1;
-          }
-          if (!res.skipped) {
-            this.d0Runs += 1;
-            this.lastD0 = {
-              at: new Date().toISOString(),
-              status: res.status,
-              usedFork: res.usedFork,
-              archivedTurnsCount: res.archivedTurnsCount,
-              indexBytesAfter: res.indexBytesAfter,
-              d1Triggered: res.d1Triggered,
-            };
-            if (res.agentsMdSynced) {
-              this.syncedRevision = this.stateRevision;
-            } else if (this.stateRevision > this.syncedRevision) {
-              this.scheduleIdleFlush();
-            }
-            if (res.d1Triggered && res.d1Result) {
-              this.recordD1Result(res.d1Result);
-            }
-            this.onD0?.(res);
-          }
-          return res;
-        } catch (err) {
-          if (this.state.updatedAt !== prevUpdatedAt) {
-            this.stateRevision += 1;
-            this.scheduleIdleFlush();
-          }
-          console.error(`[EMA MicroDream D_0] Background error:`, err);
-          return null;
-        } finally {
-          this.running = false;
-        }
+        return this.executeD0Run(sid, options);
       });
 
     this.chain = job;
@@ -2047,6 +2186,22 @@ export class EmaMicroDreamCoordinator {
           return;
         }
 
+        if (
+          this.pendingBatchNotifications > 0 ||
+          this.d0DebounceTimer !== null ||
+          (this.pendingD0SessionId !== null && !this.d0Queued)
+        ) {
+          this.clearD0DebounceTimer();
+          const pendingSid = this.pendingD0SessionId || this.routeSessionId;
+          this.pendingBatchNotifications = 0;
+          this.pendingD0SessionId = null;
+          if (pendingSid) {
+            await this.executeD0Run(pendingSid);
+          }
+        }
+
+        if (this.disposed || this.isActorDisabled()) return;
+
         if (this.stateRevision > this.syncedRevision && this.engine.config.syncAgentOnDisk) {
           this.engine.syncAgentsMd(this.state);
           this.syncedRevision = this.stateRevision;
@@ -2120,7 +2275,7 @@ export class EmaMicroDreamCoordinator {
       agentId: this.engine.config.companionAgentId,
       routeSessionId: this.routeSessionId,
       running: this.running,
-      pendingD0: this.pendingD0SessionId !== null,
+      pendingD0: this.pendingD0SessionId !== null || this.d0Queued,
       indexBytes: measureMemoryIndexBytes(this.state.memoryIndex, this.state.l1MemoryIndex),
       maxIndexBytes: this.engine.config.maxIndexBytes,
       targetIndexBytes: this.engine.config.targetIndexBytes,
@@ -2142,6 +2297,10 @@ export class EmaMicroDreamCoordinator {
   dispose(): void {
     this.disposed = true;
     this.pendingD0SessionId = null;
+    this.d0QueuedCount = 0;
+    this.d0Queued = false;
+    this.pendingBatchNotifications = 0;
+    this.clearD0DebounceTimer();
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
       this.idleTimer = null;

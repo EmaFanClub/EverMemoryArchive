@@ -293,12 +293,12 @@ export async function ensureRegisteredPenguinAgent(
     const needsAgentsSync =
       !fs.existsSync(agentAgentsMd) || fs.statSync(agentAgentsMd).size === 0;
     const needsSkillSync = !fs.existsSync(agentWorldSkill);
+    const sysCfgText = fs.existsSync(agentSysCfg) ? fs.readFileSync(agentSysCfg, "utf8") : "";
     const needsSysPromptPatch =
-      fs.existsSync(agentSysCfg) &&
-      (fs.readFileSync(agentSysCfg, "utf8").includes("You are PenguinHarness, an agent that completes") ||
-        /compaction:\s*\n(?:[ \t]+[^\n]*\n)*?[ \t]+mode:\s*summarize\b/.test(
-          fs.readFileSync(agentSysCfg, "utf8"),
-        ));
+      Boolean(sysCfgText) &&
+      (sysCfgText.includes("You are PenguinHarness, an agent that completes") ||
+        /compaction:\s*\n(?:[ \t]+[^\n]*\n)*?[ \t]+mode:\s*summarize\b/.test(sysCfgText) ||
+        /^memory:\s*\n(?:[ \t]+[^\n]*\n)*?[ \t]+enabled:\s*true\b/m.test(sysCfgText));
     if (needsAgentsSync || needsSkillSync || needsSysPromptPatch) {
       try {
         compileAndSyncPersona(safeId, personasDir, globalCfg);

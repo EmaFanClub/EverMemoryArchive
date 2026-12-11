@@ -4,6 +4,7 @@ export type IdentityMode = "edit" | "create";
 export type ArchiveTab = "memory" | "loops" | "journal" | "memos";
 export type SessionFilter = "all" | "playscript" | "training";
 export type PersonaModelSource = "override" | "configured" | "recommended" | "fallback";
+export type PersonaLightModelSource = "configured" | "auto_light" | "recommended" | "fallback";
 
 export interface PersonaModelConfig {
   provider: string;
@@ -12,6 +13,10 @@ export interface PersonaModelConfig {
 
 export interface PersonaEffectiveModel extends PersonaModelConfig {
   source: PersonaModelSource;
+}
+
+export interface PersonaEffectiveLightModel extends PersonaModelConfig {
+  source: PersonaLightModelSource;
 }
 
 export interface ChatModelOption {
@@ -43,6 +48,7 @@ export interface PersonaListItem {
   summary?: string;
   trained?: boolean;
   model?: PersonaModelConfig;
+  lightModel?: PersonaModelConfig;
   [key: string]: unknown;
 }
 
@@ -434,8 +440,11 @@ export interface AppState {
   personaModelRequestSeq: number;
   personaModelAbortController: AbortController | null;
   recommendedModel: ChatModelOption | null;
+  recommendedLight: ChatModelOption | null;
   selectedModel: ChatModelOption | null;
+  selectedLightModel: PersonaModelConfig | null;
   personaModelSource: PersonaModelSource | null;
+  personaLightModelSource: PersonaLightModelSource | null;
   savingModelPersonaIds: Set<string>;
   createModel: ChatModelOption | null;
   createModelPreset: boolean;

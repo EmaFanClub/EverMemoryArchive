@@ -19,11 +19,13 @@ import {
   SAFE_SEGMENT_RE,
   assertSafeId,
   getAgentStateDir,
+  getDataRootOverride,
   getPersonasDir,
   resolveEmaConfig,
   toAgentId,
   toErrorMessage,
   warnNonFatal,
+  type UseEmaRuntimeOptions,
 } from "../shared.js";
 
 export function readAvatarDataUrl(filePath: string): string | null {
@@ -54,8 +56,10 @@ export function resolvePersonaAvatarDataUrl(personaPath: string, pkg?: any): str
 }
 
 export interface PersonaModelConfig {
-  provider: string;
-  modelId: string;
+  provider?: string;
+  modelId?: string;
+  lightProvider?: string;
+  lightModelId?: string;
   updatedAt: string;
 }
 
@@ -72,9 +76,19 @@ export function getPersonaModelConfig(
     const parsed = JSON.parse(fs.readFileSync(configPath, "utf-8")) as Record<string, unknown>;
     const provider = typeof parsed?.provider === "string" ? parsed.provider.trim() : "";
     const modelId = typeof parsed?.modelId === "string" ? parsed.modelId.trim() : "";
-    if (!provider || !modelId) return null;
+    const lightProvider =
+      typeof parsed?.lightProvider === "string" ? parsed.lightProvider.trim() : "";
+    const lightModelId =
+      typeof parsed?.lightModelId === "string" ? parsed.lightModelId.trim() : "";
+    const hasPrimary = Boolean(provider && modelId);
+    const hasLight = Boolean(lightProvider && lightModelId);
+    if (!hasPrimary && !hasLight) return null;
     const updatedAt = typeof parsed?.updatedAt === "string" ? parsed.updatedAt : "";
-    return { provider, modelId, updatedAt };
+    return {
+      ...(hasPrimary ? { provider, modelId } : {}),
+      ...(hasLight ? { lightProvider, lightModelId } : {}),
+      updatedAt,
+    };
   } catch (err) {
     warnNonFatal("persona-store:model-config", err);
     return null;
@@ -83,28 +97,98 @@ export function getPersonaModelConfig(
 
 export function setPersonaModelConfig(
   personaId: string,
-  model: { provider: string; modelId: string },
+  model: {
+    provider?: string;
+    modelId?: string;
+    lightProvider?: string | null;
+    lightModelId?: string | null;
+  },
   personasDir = getPersonasDir(),
 ): PersonaModelConfig {
   const safeId = assertSafeId(personaId, "persona id");
-  if (!model || typeof model.provider !== "string" || typeof model.modelId !== "string") {
-    throw new Error("Invalid model config: expected non-empty string 'provider' and 'modelId'.");
+  if (!model || typeof model !== "object") {
+    throw new Error("Invalid model config: expected object.");
   }
-  const provider = model.provider.trim();
-  const modelId = model.modelId.trim();
-  if (!provider || !modelId) {
-    throw new Error("Invalid model config: 'provider' and 'modelId' must be non-empty strings.");
-  }
+
   const personaPath = path.join(personasDir, safeId);
   if (!fs.existsSync(personaPath)) {
     throw new Error(`Persona '${safeId}' not found`);
   }
-  const next: PersonaModelConfig = {
-    provider,
-    modelId,
-    updatedAt: new Date().toISOString(),
-  };
+
+  const existing = getPersonaModelConfig(safeId, personasDir);
+
+  let nextProvider = existing?.provider;
+  let nextModelId = existing?.modelId;
+  const hasPrimaryInput = model.provider !== undefined || model.modelId !== undefined;
+  if (hasPrimaryInput) {
+    if (typeof model.provider !== "string" || typeof model.modelId !== "string") {
+      throw new Error("Invalid model config: expected non-empty string 'provider' and 'modelId'.");
+    }
+    const pTrim = model.provider.trim();
+    const mTrim = model.modelId.trim();
+    if (!pTrim || !mTrim) {
+      throw new Error("Invalid model config: 'provider' and 'modelId' must be non-empty strings.");
+    }
+    nextProvider = pTrim;
+    nextModelId = mTrim;
+  }
+
+  let nextLightProvider = existing?.lightProvider;
+  let nextLightModelId = existing?.lightModelId;
+  const hasLightInput = model.lightProvider !== undefined || model.lightModelId !== undefined;
+  if (hasLightInput) {
+    if (model.lightProvider === null || model.lightModelId === null) {
+      if (
+        (model.lightProvider !== null && model.lightProvider !== undefined) ||
+        (model.lightModelId !== null && model.lightModelId !== undefined)
+      ) {
+        throw new Error(
+          "Invalid light model config: pass both 'lightProvider' and 'lightModelId' as null to clear.",
+        );
+      }
+      nextLightProvider = undefined;
+      nextLightModelId = undefined;
+    } else {
+      if (typeof model.lightProvider !== "string" || typeof model.lightModelId !== "string") {
+        throw new Error(
+          "Invalid light model config: expected non-empty string 'lightProvider' and 'lightModelId'.",
+        );
+      }
+      const lpTrim = model.lightProvider.trim();
+      const lmTrim = model.lightModelId.trim();
+      if (!lpTrim || !lmTrim) {
+        throw new Error(
+          "Invalid light model config: 'lightProvider' and 'lightModelId' must be non-empty strings.",
+        );
+      }
+      nextLightProvider = lpTrim;
+      nextLightModelId = lmTrim;
+    }
+  }
+
+  if (!hasPrimaryInput && !hasLightInput) {
+    throw new Error("Invalid model config: expected primary or light model fields.");
+  }
+
   const target = path.join(personaPath, PERSONA_MODEL_CONFIG_FILE);
+  const updatedAt = new Date().toISOString();
+  if ((!nextProvider || !nextModelId) && (!nextLightProvider || !nextLightModelId)) {
+    try {
+      if (fs.existsSync(target)) fs.unlinkSync(target);
+    } catch (cleanupErr) {
+      warnNonFatal("persona-store:model-config-unlink", cleanupErr);
+    }
+    return { updatedAt };
+  }
+
+  const next: PersonaModelConfig = {
+    ...(nextProvider && nextModelId ? { provider: nextProvider, modelId: nextModelId } : {}),
+    ...(nextLightProvider && nextLightModelId
+      ? { lightProvider: nextLightProvider, lightModelId: nextLightModelId }
+      : {}),
+    updatedAt,
+  };
+
   const tmp = path.join(
     personaPath,
     `.${PERSONA_MODEL_CONFIG_FILE}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`,
@@ -493,7 +577,12 @@ export function listPersonas(personasDir = getPersonasDir()) {
       description: pkg.description || "",
       archetype: pkg.archetype || "",
       avatarDataUrl: resolvePersonaAvatarDataUrl(personaPath, pkg),
-      ...(modelCfg ? { model: { provider: modelCfg.provider, modelId: modelCfg.modelId } } : {}),
+      ...(modelCfg?.provider && modelCfg?.modelId
+        ? { model: { provider: modelCfg.provider, modelId: modelCfg.modelId } }
+        : {}),
+      ...(modelCfg?.lightProvider && modelCfg?.lightModelId
+        ? { lightModel: { provider: modelCfg.lightProvider, modelId: modelCfg.lightModelId } }
+        : {}),
       hasScript: fs.existsSync(scriptIndexPath) && fs.existsSync(scriptChaptersPath),
       hasConstraints: fs.existsSync(personaTomlPath),
       path: personaPath,
@@ -717,7 +806,12 @@ export function getPersona(
     id: safeId,
     agentId: toAgentId(safeId),
     path: personaPath,
-    ...(modelCfg ? { model: { provider: modelCfg.provider, modelId: modelCfg.modelId } } : {}),
+    ...(modelCfg?.provider && modelCfg?.modelId
+      ? { model: { provider: modelCfg.provider, modelId: modelCfg.modelId } }
+      : {}),
+    ...(modelCfg?.lightProvider && modelCfg?.lightModelId
+      ? { lightModel: { provider: modelCfg.lightProvider, modelId: modelCfg.lightModelId } }
+      : {}),
     avatarDataUrl: resolvePersonaAvatarDataUrl(personaPath, parsedPackageJson),
     speakerAvatars: getSpeakerAvatarsMap(personasDir),
     profile: {
@@ -924,21 +1018,39 @@ export function patchCompanionSystemConfigYaml(yamlPath: string, displayName: st
   const nextLines = [...lines.slice(0, startIdx), ...indentedBlock, ...lines.slice(endIdx)];
 
   // Ensure Penguin compaction uses `discard` mode so EMA's own trained prefix (AGENTS.md)
-  // is loaded cleanly on context rotation without Penguin's engineering-handoff summary.
+  // is loaded cleanly on context rotation without Penguin's engineering-handoff summary,
+  // and disable Penguin's redundant coding Markdown memory block when present.
   let inCompaction = false;
+  let inMemory = false;
+  let memoryHeaderIdx = -1;
+  let memoryEnabledLineIdx = -1;
   for (let i = 0; i < nextLines.length; i++) {
     const line = nextLines[i];
     if (/^compaction\s*:/.test(line)) {
       inCompaction = true;
+      inMemory = false;
       continue;
     }
-    if (inCompaction && line.length > 0 && !/^\s/.test(line)) {
+    if (/^memory\s*:/.test(line)) {
+      inMemory = true;
       inCompaction = false;
+      memoryHeaderIdx = i;
+      continue;
+    }
+    if ((inCompaction || inMemory) && line.length > 0 && !/^\s/.test(line)) {
+      inCompaction = false;
+      inMemory = false;
     }
     if (inCompaction && /^\s+mode\s*:\s*summarize\b/.test(line)) {
       nextLines[i] = line.replace(/summarize\b/, "discard");
-      break;
     }
+    if (inMemory && /^\s+enabled\s*:\s*(true|false)\b/.test(line)) {
+      memoryEnabledLineIdx = i;
+      nextLines[i] = line.replace(/:\s*true\b/, ": false");
+    }
+  }
+  if (memoryHeaderIdx >= 0 && memoryEnabledLineIdx < 0) {
+    nextLines.splice(memoryHeaderIdx + 1, 0, "  enabled: false");
   }
 
   fs.writeFileSync(yamlPath, nextLines.join("\n"), "utf8");
@@ -1657,4 +1769,85 @@ export function resolveTargetPersonaId(
   if (trimmed) return trimmed;
   const list = listPersonas(personasDir);
   return list[0]?.id ?? null;
+}
+
+
+export const EMA_D0_SUMMARIZER_AGENT_ID = "ema_d0_summarizer";
+
+export function buildMinimalD0SystemConfigYaml(): string {
+  return [
+    "version: 1",
+    "kernel_version: 2026-11-26",
+    "system_prompt: |",
+    "  You are EMA's stateless background memory & evaluation summarizer.",
+    "  Follow the user prompt instructions strictly and return only valid JSON with no tool calls or extra prose.",
+    "max_turns: 1",
+    "compaction:",
+    "  mode: discard",
+    "tools:",
+    "  builtin: []",
+    "memory:",
+    "  enabled: false",
+    "vault:",
+    "  enabled: false",
+    "skills:",
+    "  enabled: false",
+    "schedules:",
+    "  enabled: false",
+    "",
+  ].join("\n");
+}
+
+export function resolveMinimalD0EvaluatorAppDataDir(
+  globalCfg?: EmaGlobalConfig,
+  runtime?: UseEmaRuntimeOptions,
+  projectId = "default_project",
+): string | null {
+  if (globalCfg?.appDataDir) return globalCfg.appDataDir;
+  const dataRoot = runtime?.dataRoot ?? getDataRootOverride();
+  if (dataRoot) {
+    return path.join(dataRoot, "projects", projectId);
+  }
+  return null;
+}
+
+export function writeMinimalD0EvaluatorDiskFiles(appDataDir: string): boolean {
+  try {
+    const agentStateDir = path.join(
+      appDataDir,
+      "agents",
+      EMA_D0_SUMMARIZER_AGENT_ID,
+      "agent_state",
+    );
+    fs.mkdirSync(agentStateDir, { recursive: true });
+    const sysCfgPath = path.join(agentStateDir, "system_config.yaml");
+    const expectedYaml = buildMinimalD0SystemConfigYaml();
+    if (!fs.existsSync(sysCfgPath) || fs.readFileSync(sysCfgPath, "utf8") !== expectedYaml) {
+      fs.writeFileSync(sysCfgPath, expectedYaml, "utf8");
+    }
+    const agentsMdPath = path.join(agentStateDir, "AGENTS.md");
+    if (!fs.existsSync(agentsMdPath) || fs.readFileSync(agentsMdPath, "utf8") !== "") {
+      fs.writeFileSync(agentsMdPath, "", "utf8");
+    }
+    const skillsDir = path.join(agentStateDir, "skills");
+    if (fs.existsSync(skillsDir)) {
+      fs.rmSync(skillsDir, { recursive: true, force: true });
+    }
+    return true;
+  } catch (err) {
+    warnNonFatal("persona-store:writeMinimalD0EvaluatorDiskFiles", err);
+    return false;
+  }
+}
+
+export function ensureMinimalD0EvaluatorAgentSync(
+  globalCfg?: EmaGlobalConfig,
+  runtime?: UseEmaRuntimeOptions,
+  projectId = "default_project",
+): string {
+  const appDataDir = resolveMinimalD0EvaluatorAppDataDir(globalCfg, runtime, projectId);
+  if (!appDataDir) return "default_agent";
+  return writeMinimalD0EvaluatorDiskFiles(appDataDir)
+    ? EMA_D0_SUMMARIZER_AGENT_ID
+    : "default_agent";
 }

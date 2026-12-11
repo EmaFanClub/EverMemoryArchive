@@ -44,7 +44,7 @@ import {
   parseCompanionChatReply,
   writeChatSessionAtomic,
 } from "./chat-session.js";
-import { resolveEffectivePersonaModel, resolvePenguinServerConnection } from "./model-catalog.js";
+import { resolveEffectivePersonaLightModel, resolvePenguinServerConnection } from "./model-catalog.js";
 import { getPersona } from "./persona-store.js";
 import { deliverProactiveIntentToWorld, readStoredSleepScheduleOverride } from "./world-dispatch.js";
 
@@ -306,7 +306,7 @@ async function invokeActorSessionText(options: {
   );
   const { baseUrl, token } = resolvePenguinServerConnection(runtime?.dataRoot ?? getDataRootOverride() ?? undefined);
 
-  const resolvedModel = await resolveEffectivePersonaModel(
+  const resolvedModel = await resolveEffectivePersonaLightModel(
     safeId,
     personasDir,
     runtime,
@@ -343,7 +343,12 @@ async function invokeActorSessionText(options: {
     world: "qqbot",
     provider,
     model: modelId,
-    metrics: (res as any).metrics,
+    metrics: {
+      promptTokens: res.metrics?.promptTokens,
+      cachedTokens: res.metrics?.cachedTokens,
+      responseTokens: res.metrics?.responseTokens,
+      costUsd: res.metrics?.costUsd,
+    },
     summary: budgetSummary,
     trigger: "idle_wakeup",
   });

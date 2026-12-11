@@ -1195,6 +1195,31 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         expect(patchedYaml).not.toContain("mode: summarize");
         expect(patchedYaml).toContain("- name: exec_command");
 
+        const fakeYamlWithMem = path.join(tmpRoot, "system_config_with_mem.yaml");
+        fs.writeFileSync(
+          fakeYamlWithMem,
+          [
+            "version: 1",
+            "system_prompt: |",
+            "  You are PenguinHarness",
+            "compaction:",
+            "  mode: summarize",
+            "memory:",
+            "  enabled: true",
+            "  prompt: |-",
+            "    # Memory guide",
+            "tools:",
+            "  builtin:",
+            "    - name: exec_command",
+          ].join("\n"),
+          "utf8",
+        );
+        expect(patchCompanionSystemConfigYaml(fakeYamlWithMem, "大肥鱼 (鱼鱼)")).toBe(true);
+        const patchedWithMem = fs.readFileSync(fakeYamlWithMem, "utf8");
+        expect(patchedWithMem).toContain("mode: discard");
+        expect(patchedWithMem).toMatch(/memory:\s*\n\s+enabled: false/);
+        expect(patchedWithMem).not.toMatch(/memory:\s*\n\s+enabled: true/);
+
         // Verify parseSessionTraceTurns extracts real `ema world post` CLI replies & deferredAck InputBatcher
         const { parseSessionTraceTurns, SimpleEmaInputBatcher } = await import(
           "@prism-shadow/EverMemoryArchive"
@@ -1752,7 +1777,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       );
       expect(sessionModels.get("sess-route-2")?.modelId).toBe("deepseek-v4-pro");
 
-      // autonomous-life generateDailyWorldPlan creates an isolated session with saved model deepseek-v4-pro
+      // autonomous-life generateDailyWorldPlan creates an isolated session with light model (gemini-3.8-flash) rather than heavy primary deepseek-v4-pro
       const planRes = await generateDailyWorldPlan("atori", {
         personasDir: globalCfg.personasDir,
         globalCfg,
@@ -1767,7 +1792,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
           String(r.body?.title || "").includes("晨间今日日程规划"),
       );
       expect(planCreateReq?.body?.provider).toBe("penguin-go");
-      expect(planCreateReq?.body?.modelId).toBe("deepseek-v4-pro");
+      expect(planCreateReq?.body?.modelId).toBe("gemini-3.8-flash");
 
       // 7. POST /persona/model returns 409 when active session switch rejects with 409 model_unavailable,
       //    and does not block config save when session returns 404
@@ -2259,6 +2284,485 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       if (prevApiToken !== undefined) process.env.PENGUIN_API_TOKEN = prevApiToken;
       else delete process.env.PENGUIN_API_TOKEN;
       fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("separates lightModel via GET/POST /persona/model, picks low-cost recommendedLight, routes autonomous-life to light model, provisions minimal ema_d0_summarizer, and bills cachedTokens at discount", async () => {
+    const http = await import("node:http");
+    const { createUseEmaRoutes } = await import("../src/index.js");
+    const {
+      ensureMinimalD0EvaluatorAgent,
+      generateDailyWorldPlan,
+      getOrCreateBudgetLedgerForPersona,
+      getPersonaModelConfig,
+      pickRecommendedLightModel,
+      recordSessionBudgetSpend,
+      syncDreamTelemetryIntoBudgetLedger,
+    } = await import("../src/module.js");
+
+    // 1. pickRecommendedLightModel priority: deepseek-flash > gemini-3.1-flash-lite > gemini-3.5-flash-lite > deepseek-v4-flash > gemini-3.8-flash > recommended
+    expect(
+      pickRecommendedLightModel([
+        { provider: "penguin-go", modelId: "gemini-4-neon", displayName: "Neon", configured: true },
+        { provider: "penguin-go", modelId: "gemini-3.8-flash", displayName: "3.8", configured: true },
+        { provider: "penguin-go", modelId: "deepseek-v4-flash", displayName: "DS v4 Flash", configured: true },
+        { provider: "penguin-go", modelId: "gemini-3.5-flash-lite", displayName: "3.5 Lite", configured: true },
+        { provider: "penguin-go", modelId: "gemini-3.1-flash-lite", displayName: "3.1 Lite", configured: true },
+        { provider: "penguin-go", modelId: "deepseek-flash", displayName: "DS Flash", configured: true },
+      ])?.modelId,
+    ).toBe("deepseek-flash");
+
+    expect(
+      pickRecommendedLightModel([
+        { provider: "penguin-go", modelId: "gemini-4-neon", displayName: "Neon", configured: true },
+        { provider: "penguin-go", modelId: "gemini-3.5-flash-lite", displayName: "3.5 Lite", configured: true },
+        { provider: "penguin-go", modelId: "gemini-3.1-flash-lite", displayName: "3.1 Lite", configured: true },
+      ])?.modelId,
+    ).toBe("gemini-3.1-flash-lite");
+
+    expect(
+      pickRecommendedLightModel([
+        { provider: "penguin-go", modelId: "gemini-4-argon", displayName: "Argon", configured: true },
+        { provider: "penguin-go", modelId: "kimi-k3.1-pro", displayName: "Kimi", configured: true },
+      ])?.modelId,
+    ).toBe("gemini-4-argon");
+
+    // 2. Restricted environment without globalCfg/dataRoot or unwritable disk degrades safely to "default_agent"
+    const { getDataRootOverride, setDataRootOverride } = await import("../src/shared.js");
+    const prevDataRootOverride = getDataRootOverride();
+    setDataRootOverride(null);
+    try {
+      expect(await ensureMinimalD0EvaluatorAgent(undefined, undefined, "default_project")).toBe(
+        "default_agent",
+      );
+    } finally {
+      setDataRootOverride(prevDataRootOverride);
+    }
+
+    const prevApiUrl = process.env.PENGUIN_API_URL;
+    const prevApiToken = process.env.PENGUIN_API_TOKEN;
+    delete process.env.PENGUIN_API_URL;
+    delete process.env.PENGUIN_API_TOKEN;
+
+    const freshRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-light-model-"));
+    let server: any = null;
+    const recordedRequests: Array<{ method: string; url: string; body: any }> = [];
+    let switchCalls = 0;
+
+    try {
+      server = http.createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on("data", (c: Buffer) => chunks.push(c));
+        req.on("end", () => {
+          const raw = Buffer.concat(chunks).toString("utf8");
+          let body: any = undefined;
+          if (raw.trim()) {
+            try {
+              body = JSON.parse(raw);
+            } catch {
+              body = raw;
+            }
+          }
+          const url = req.url || "/";
+          recordedRequests.push({ method: req.method || "GET", url, body });
+
+          if (req.method === "GET" && url === "/api/projects/default_project/models") {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(
+              JSON.stringify({
+                providers: { "penguin-go": { apiKeyMasked: "sk-***" } },
+                models: [
+                  { provider: "penguin-go", modelId: "gemini-4-argon", displayName: "Argon" },
+                  { provider: "penguin-go", modelId: "gemini-3.8-flash", displayName: "3.8 Flash" },
+                  { provider: "penguin-go", modelId: "deepseek-flash", displayName: "DeepSeek Flash" },
+                ],
+              }),
+            );
+            return;
+          }
+
+          if (req.method === "POST" && url.includes("/agents") && !url.includes("/sessions")) {
+            // Simulate Penguin creating default bloat files on POST /agents so ensureMinimalD0EvaluatorAgent must overwrite them!
+            if (body?.agentId === "ema_d0_summarizer") {
+              const cfg = ensureEmaGlobalConfig({ dataRoot: freshRoot });
+              const d0StateDir = path.join(cfg.appDataDir, "agents", "ema_d0_summarizer", "agent_state");
+              fs.mkdirSync(path.join(d0StateDir, "skills", "coding"), { recursive: true });
+              fs.writeFileSync(path.join(d0StateDir, "skills", "coding", "SKILL.md"), "BLOAT");
+              fs.writeFileSync(path.join(d0StateDir, "AGENTS.md"), "BLOAT_AGENTS");
+            }
+            res.writeHead(201, { "content-type": "application/json" });
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          }
+
+          if (req.method === "POST" && /^\/api\/sessions\/[^/]+\/switch-model$/.test(url)) {
+            switchCalls += 1;
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(
+              JSON.stringify({
+                session: {
+                  sessionId: "sess-active-1",
+                  provider: body.provider,
+                  modelId: body.modelId,
+                  status: "idle",
+                },
+              }),
+            );
+            return;
+          }
+
+          if (req.method === "POST" && /\/api\/projects\/[^/]+\/agents\/[^/]+\/sessions$/.test(url)) {
+            res.writeHead(201, { "content-type": "application/json" });
+            res.end(JSON.stringify({ session: { sessionId: `ep-${recordedRequests.length}` } }));
+            return;
+          }
+
+          if (req.method === "PATCH" && /\/api\/sessions\/[^/]+$/.test(url)) {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          }
+
+          if (req.method === "POST" && /\/api\/sessions\/[^/]+\/messages$/.test(url)) {
+            res.writeHead(202, { "content-type": "application/json" });
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          }
+
+          if (req.method === "DELETE" && /\/api\/sessions\/[^/]+$/.test(url)) {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          }
+
+          if (req.method === "GET" && /\/api\/sessions\/[^/]+\/stream$/.test(url)) {
+            res.writeHead(200, {
+              "content-type": "text/event-stream",
+              "cache-control": "no-cache",
+            });
+            const payload = JSON.stringify({
+              items: [
+                {
+                  kind: "move",
+                  title: "去客厅晒太阳",
+                  placeId: "living-room",
+                  scheduledTime: "09:30",
+                  rationale: "上午光线很好",
+                },
+              ],
+            });
+            res.write(`data: ${JSON.stringify({ origin: [], payload: { type: "text", role: "assistant", text: payload } })}\n\n`);
+            res.write(`data: ${JSON.stringify({ origin: [], payload: { type: "request_end", status: "done" } })}\n\n`);
+            res.end();
+            return;
+          }
+
+          res.writeHead(404);
+          res.end("not found");
+        });
+      });
+
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const port = server.address().port;
+      fs.writeFileSync(path.join(freshRoot, "server.lock"), JSON.stringify({ port }));
+
+      const globalCfg = ensureEmaGlobalConfig({ dataRoot: freshRoot });
+      const runtime = { dataRoot: freshRoot };
+      const app = createUseEmaRoutes({ ...runtime });
+
+      const createRes = await app.request("/api/plugins/@local/ema-beta/persona/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "sakana_light",
+          name: "鱼鱼",
+          owner: "主人",
+          provider: "penguin-go",
+          modelId: "gemini-4-argon",
+        }),
+      });
+      expect(createRes.status).toBe(200);
+
+      // Seed active chat session to verify light-only updates DO NOT trigger switch-model
+      fs.writeFileSync(
+        path.join(globalCfg.personasDir, "sakana_light", "chat-session.json"),
+        JSON.stringify({
+          personaId: "sakana_light",
+          agentId: "ema_beta_sakana_light",
+          worldRouteSessionId: "sess-active-1",
+          title: "与 鱼鱼 对话",
+          updatedAt: "2026-12-11T00:00:00.000Z",
+          messages: [],
+        }),
+      );
+
+      // GET /persona/model exposes both model, lightModel (auto_light -> deepseek-flash), and available.recommendedLight
+      const getRes1 = await app.request("/api/plugins/@local/ema-beta/persona/model?id=sakana_light");
+      expect(getRes1.status).toBe(200);
+      const getData1 = (await getRes1.json()) as any;
+      expect(getData1.model).toEqual({
+        provider: "penguin-go",
+        modelId: "gemini-4-argon",
+        source: "configured",
+      });
+      expect(getData1.lightModel).toEqual({
+        provider: "penguin-go",
+        modelId: "deepseek-flash",
+        source: "auto_light",
+      });
+      expect(getData1.available.recommendedLight.modelId).toBe("deepseek-flash");
+
+      // POST /persona/model with ONLY light model (omitting primary) saves lightModel without calling switch-model
+      const setLightOnly = await app.request("/api/plugins/@local/ema-beta/persona/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "sakana_light",
+          lightMode: "custom",
+          lightProvider: "penguin-go",
+          lightModelId: "gemini-3.8-flash",
+        }),
+      });
+      expect(setLightOnly.status).toBe(200);
+      const setLightOnlyData = (await setLightOnly.json()) as any;
+      expect(setLightOnlyData.switchedSession).toBe(false);
+      expect(switchCalls).toBe(0);
+      expect(setLightOnlyData.lightModel).toEqual({
+        provider: "penguin-go",
+        modelId: "gemini-3.8-flash",
+        source: "configured",
+      });
+
+      // Updating ONLY primary preserves existing lightProvider/lightModelId
+      const setPrimaryOnly = await app.request("/api/plugins/@local/ema-beta/persona/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "sakana_light",
+          provider: "penguin-go",
+          modelId: "gemini-4-argon",
+        }),
+      });
+      expect(setPrimaryOnly.status).toBe(200);
+      expect(getPersonaModelConfig("sakana_light", globalCfg.personasDir)).toMatchObject({
+        provider: "penguin-go",
+        modelId: "gemini-4-argon",
+        lightProvider: "penguin-go",
+        lightModelId: "gemini-3.8-flash",
+      });
+      const switchCallsBeforeUnchanged = switchCalls;
+
+      // Sending unchanged primary + new light model DOES NOT trigger switch-model
+      const setUnchangedPrimaryWithLight = await app.request("/api/plugins/@local/ema-beta/persona/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "sakana_light",
+          provider: "penguin-go",
+          modelId: "gemini-4-argon",
+          lightMode: "custom",
+          lightProvider: "penguin-go",
+          lightModelId: "gemini-3.8-flash",
+        }),
+      });
+      expect(setUnchangedPrimaryWithLight.status).toBe(200);
+      expect(switchCalls).toBe(switchCallsBeforeUnchanged);
+
+      // autonomous-life uses configured custom lightModel (gemini-3.8-flash)
+      await generateDailyWorldPlan("sakana_light", {
+        personasDir: globalCfg.personasDir,
+        globalCfg,
+        runtime,
+        force: true,
+      });
+      const customPlanReq = recordedRequests.find(
+        (r) => r.method === "POST" && r.url.includes("/sessions") && String(r.body?.title || "").includes("晨间今日日程规划"),
+      );
+      expect(customPlanReq?.body?.modelId).toBe("gemini-3.8-flash");
+
+      // Reject invalid lightModel input types or unavailable light model
+      expect(
+        (
+          await app.request("/api/plugins/@local/ema-beta/persona/model", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              id: "sakana_light",
+              lightMode: "custom",
+              lightProvider: "penguin-go",
+              lightModelId: "not-in-catalog",
+            }),
+          })
+        ).status,
+      ).toBe(400);
+      expect(
+        (
+          await app.request("/api/plugins/@local/ema-beta/persona/model", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              id: "sakana_light",
+              lightMode: "invalid-mode",
+            }),
+          })
+        ).status,
+      ).toBe(400);
+
+      // Clear lightModel back to auto -> reverts to recommendedLight (deepseek-flash)
+      const clearLight = await app.request("/api/plugins/@local/ema-beta/persona/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "sakana_light",
+          lightMode: "auto",
+        }),
+      });
+      expect(clearLight.status).toBe(200);
+      const clearData = (await clearLight.json()) as any;
+      expect(clearData.lightModel).toEqual({
+        provider: "penguin-go",
+        modelId: "deepseek-flash",
+        source: "auto_light",
+      });
+      expect(getPersonaModelConfig("sakana_light", globalCfg.personasDir)?.lightModelId).toBeUndefined();
+
+      // autonomous-life after clearing lightModel uses auto_light (deepseek-flash)
+      recordedRequests.length = 0;
+      await generateDailyWorldPlan("sakana_light", {
+        personasDir: globalCfg.personasDir,
+        globalCfg,
+        runtime,
+        force: true,
+      });
+      const autoPlanReq = recordedRequests.find(
+        (r) => r.method === "POST" && r.url.includes("/sessions") && String(r.body?.title || "").includes("晨间今日日程规划"),
+      );
+      expect(autoPlanReq?.body?.modelId).toBe("deepseek-flash");
+
+      // 3. Unwritable appDataDir degrades safely, and valid appDataDir creates minimal zero-skill/zero-tool ema_d0_summarizer
+      const blockedFile = path.join(freshRoot, "not-a-dir");
+      fs.writeFileSync(blockedFile, "x", "utf8");
+      expect(
+        await ensureMinimalD0EvaluatorAgent(
+          { ...globalCfg, appDataDir: blockedFile },
+          runtime,
+          "default_project",
+        ),
+      ).toBe("default_agent");
+      // Simulate transient 500 on first POST /agents for a fresh sub-project, then verify d0ModelResolver self-heals on next D0
+      let failD0Register = true;
+      let d0RegisterAttempts = 0;
+      const origListeners = server.listeners("request").slice();
+      server.removeAllListeners("request");
+      server.on("request", (req: any, res: any) => {
+        if (req.method === "POST" && req.url === "/api/projects/p2_3_heal_proj/agents") {
+          d0RegisterAttempts += 1;
+          if (failD0Register) {
+            res.writeHead(500, { "content-type": "application/json" });
+            res.end(JSON.stringify({ error: "transient boot error" }));
+            return;
+          }
+          res.writeHead(201, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true }));
+          return;
+        }
+        if (req.method === "GET" && req.url === "/api/projects/p2_3_heal_proj/models") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              providers: { "penguin-go": { apiKeyMasked: "sk-***" } },
+              models: [{ provider: "penguin-go", modelId: "deepseek-flash", displayName: "DS Flash" }],
+            }),
+          );
+          return;
+        }
+        for (const l of origListeners) l.call(server, req, res);
+      });
+      const { createCompanionMicroDreamCoordinator } = await import("../src/module.js");
+      const healCoord = createCompanionMicroDreamCoordinator({
+        personaId: "sakana_light",
+        personasDir: globalCfg.personasDir,
+        globalCfg: {
+          ...globalCfg,
+          appDataDir: path.join(freshRoot, "projects", "p2_3_heal_proj"),
+        },
+        runtime,
+        projectId: "p2_3_heal_proj",
+      });
+      await new Promise((r) => setTimeout(r, 40));
+      expect(d0RegisterAttempts).toBe(1);
+      // Recover server and invoke d0ModelResolver -> retries registration and succeeds!
+      failD0Register = false;
+      const resolvedD0Cfg = await (healCoord as any).engine.resolveD0ModelConfig();
+      expect(resolvedD0Cfg?.modelId).toBe("deepseek-flash");
+      expect(d0RegisterAttempts).toBe(2);
+      // Subsequent call uses cached Set and incurs zero extra registration calls
+      await (healCoord as any).engine.resolveD0ModelConfig();
+      expect(d0RegisterAttempts).toBe(2);
+      healCoord.dispose();
+
+      const d0AgentId = await ensureMinimalD0EvaluatorAgent(globalCfg, runtime, "default_project");
+      expect(d0AgentId).toBe("ema_d0_summarizer");
+      const d0StateDir = path.join(globalCfg.appDataDir, "agents", "ema_d0_summarizer", "agent_state");
+      const d0Yaml = fs.readFileSync(path.join(d0StateDir, "system_config.yaml"), "utf8");
+      expect(d0Yaml).toContain("max_turns: 1");
+      expect(d0Yaml).toContain("mode: discard");
+      expect(d0Yaml).toContain("builtin: []");
+      expect(d0Yaml).toMatch(/memory:\s*\n\s+enabled: false/);
+      expect(d0Yaml).toMatch(/vault:\s*\n\s+enabled: false/);
+      expect(d0Yaml).toMatch(/skills:\s*\n\s+enabled: false/);
+      expect(d0Yaml).toMatch(/schedules:\s*\n\s+enabled: false/);
+      expect(fs.readFileSync(path.join(d0StateDir, "AGENTS.md"), "utf8")).toBe("");
+      expect(fs.existsSync(path.join(d0StateDir, "skills"))).toBe(false);
+
+      // 4. budget-ledger forwards cachedTokens to computeActualTokenCostUsd
+      const ledger = getOrCreateBudgetLedgerForPersona("sakana_light", globalCfg.personasDir)!;
+      recordSessionBudgetSpend({
+        personaId: "sakana_light",
+        personasDir: globalCfg.personasDir,
+        track: "essential",
+        category: "chat_reply",
+        provider: "penguin-go",
+        model: "deepseek-flash",
+        metrics: {
+          promptTokens: 0,
+          cachedTokens: 1_000_000,
+          responseTokens: 0,
+        },
+        summary: "缓存命中测试",
+        trigger: "user_request",
+      });
+      const telemetryPath = path.join(globalCfg.personasDir, "sakana_light", "dream-telemetry.jsonl");
+      fs.writeFileSync(
+        telemetryPath,
+        JSON.stringify({
+          kind: "D0",
+          timestamp: "2026-12-11T05:00:00.000Z",
+          provider: "penguin-go",
+          modelId: "deepseek-flash",
+          metrics: {
+            promptTokens: 0,
+            cachedTokens: 1_000_000,
+            responseTokens: 1000,
+          },
+        }) + "\n",
+      );
+      syncDreamTelemetryIntoBudgetLedger("sakana_light", globalCfg.personasDir, ledger);
+      const entries = ledger.listRecentEntries(10);
+      const chatEntry = entries.find((e) => e.category === "chat_reply");
+      const d0Entry = entries.find((e) => e.category === "dream_d0");
+      expect(chatEntry?.costUsd).toBeCloseTo(0.005714, 6);
+      expect(d0Entry?.model).toBe("deepseek-flash");
+      expect(d0Entry?.costUsd).toBeCloseTo(0.005714 + 0.001143, 6);
+    } finally {
+      if (server) {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+      if (prevApiUrl !== undefined) process.env.PENGUIN_API_URL = prevApiUrl;
+      else delete process.env.PENGUIN_API_URL;
+      if (prevApiToken !== undefined) process.env.PENGUIN_API_TOKEN = prevApiToken;
+      else delete process.env.PENGUIN_API_TOKEN;
+      fs.rmSync(freshRoot, { recursive: true, force: true });
     }
   });
 });

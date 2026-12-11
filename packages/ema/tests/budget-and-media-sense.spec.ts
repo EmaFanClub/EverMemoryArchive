@@ -6,6 +6,7 @@ import {
   EmaConversationFlowTracker,
   SimpleEmaRouter,
   authorizeBudgetSpend,
+  computeActualTokenCostUsd,
   createInitialPersonalityTemplate,
   estimateMediaSenseCostUsd,
   formatFlowStateXml,
@@ -435,5 +436,78 @@ describe("Dual-Track Budget Ledger, Gate & Bilibili Watch/Listen Senses", () => 
     });
     expect(uCool.mode).toBe("COOLDOWN");
     expect(formatFlowStateXml(uCool)).toContain('questionThrottle="avoid_closing_question"');
+  });
+
+  it("prices cachedTokens at cacheReadUsdPerMtok discount and covers expanded model pricing table", () => {
+    // 1. deepseek-flash: 1M uncached input ($0.285714) vs 1M cached input ($0.005714) + 1M output ($1.142857)
+    const uncachedCost = computeActualTokenCostUsd({
+      modelId: "deepseek-flash",
+      promptTokens: 1_000_000,
+      cachedTokens: 0,
+      responseTokens: 0,
+    });
+    const cachedCost = computeActualTokenCostUsd({
+      modelId: "deepseek-flash",
+      promptTokens: 0,
+      cachedTokens: 1_000_000,
+      responseTokens: 0,
+    });
+    expect(uncachedCost).toBeCloseTo(0.285714, 6);
+    expect(cachedCost).toBeCloseTo(0.005714, 6);
+    expect(cachedCost).toBeLessThan(uncachedCost * 0.05);
+
+    const mixedCost = computeActualTokenCostUsd({
+      modelId: "deepseek-flash",
+      promptTokens: 500_000,
+      cachedTokens: 500_000,
+      responseTokens: 250_000,
+    });
+    expect(mixedCost).toBeCloseTo(
+      0.5 * 0.285714 + 0.5 * 0.005714 + 0.25 * 1.142857,
+      6,
+    );
+
+    // 2. Newly added models in pricing table resolve distinct rates (not fallback $1.5 / $7.5)
+    const hydrogenCost = computeActualTokenCostUsd({
+      modelId: "gemini-4-hydrogen",
+      promptTokens: 1_000_000,
+      cachedTokens: 1_000_000,
+      responseTokens: 1_000_000,
+    });
+    expect(hydrogenCost).toBeCloseTo(1.25 + 0.125 + 7.5, 6);
+
+    const kimiCost = computeActualTokenCostUsd({
+      modelId: "kimi-k3.1-pro",
+      promptTokens: 1_000_000,
+      cachedTokens: 1_000_000,
+      responseTokens: 1_000_000,
+    });
+    expect(kimiCost).toBeCloseTo(1.0 + 0.15 + 4.5, 6);
+
+    const gptSolCost = computeActualTokenCostUsd({
+      modelId: "gpt-5.6-sol",
+      promptTokens: 1_000_000,
+      cachedTokens: 1_000_000,
+      responseTokens: 1_000_000,
+    });
+    expect(gptSolCost).toBeCloseTo(2.0 + 0.2 + 12.0, 6);
+
+    const dsV4FlashCost = computeActualTokenCostUsd({
+      modelId: "deepseek-v4-flash",
+      promptTokens: 1_000_000,
+      cachedTokens: 1_000_000,
+      responseTokens: 1_000_000,
+    });
+    expect(dsV4FlashCost).toBeCloseTo(0.285714 + 0.028571 + 1.142857, 6);
+
+    // 3. Non-finite / NaN / negative token counts never produce NaN
+    const nanSafeCost = computeActualTokenCostUsd({
+      modelId: "deepseek-flash",
+      promptTokens: Number.NaN,
+      cachedTokens: Number.POSITIVE_INFINITY,
+      responseTokens: -500,
+    });
+    expect(Number.isFinite(nanSafeCost)).toBe(true);
+    expect(nanSafeCost).toBe(0);
   });
 });

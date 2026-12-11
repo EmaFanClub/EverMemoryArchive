@@ -9,7 +9,7 @@ import type { BuiltinPersonaEntry } from "./persona-contract.js";
 import type { EmaWorldContribution } from "./world-contract.js";
 
 export const USE_EMA_SERVICE = "@local/ema-beta";
-export const USE_EMA_VERSION = "0.7.2";
+export const USE_EMA_VERSION = "0.7.3";
 
 export interface WorkbenchHost {
   listAgents?: () => Array<{ agentId: string }>;

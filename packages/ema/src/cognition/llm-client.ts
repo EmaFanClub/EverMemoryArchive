@@ -12,6 +12,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { computeActualTokenCostUsd } from "../budget/index.js";
 import { loadEmaGlobalConfig } from "../config.js";
 import type { LiveConversationTurn, LlmCallMetrics } from "./types.js";
 
@@ -64,20 +65,10 @@ export interface RouteSessionMetadata {
   traceShardPaths?: string[];
 }
 
-const MODEL_PRICING_PER_M: Record<
-  string,
-  { cacheRead: number; cacheWrite: number; output: number }
-> = {
-  "gemini-3.8-flash": { cacheRead: 0.075, cacheWrite: 0.75, output: 3.75 },
-  "gemini-3.6-flash": { cacheRead: 0.075, cacheWrite: 0.75, output: 3.75 },
-  "gemini-4-argon": { cacheRead: 0.1, cacheWrite: 2.0, output: 10.0 },
-  "gemini-3.5-flash": { cacheRead: 0.15, cacheWrite: 1.5, output: 9.0 },
-  "gemini-3.5-flash-lite": { cacheRead: 0.03, cacheWrite: 0.3, output: 2.5 },
-  "gemini-3.1-flash-lite": { cacheRead: 0.025, cacheWrite: 0.25, output: 1.5 },
-  "gemini-3.1-pro-preview": { cacheRead: 0.2, cacheWrite: 2.0, output: 12.0 },
-  "deepseek-flash": { cacheRead: 0.005714, cacheWrite: 0.285714, output: 1.142857 },
-  "deepseek-v4-pro": { cacheRead: 0.042857, cacheWrite: 1.285714, output: 3.857143 },
-};
+function safeFiniteNonNeg(value: unknown): number {
+  const n = Number(value ?? 0);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
 
 export function estimateCostUsd(
   modelId: string | undefined,
@@ -85,14 +76,12 @@ export function estimateCostUsd(
   promptTokens: number,
   outputTokens: number,
 ): number {
-  const pricing =
-    MODEL_PRICING_PER_M[modelId || "gemini-3.8-flash"] ||
-    MODEL_PRICING_PER_M["gemini-3.8-flash"];
-  const cost =
-    (cachedTokens / 1_000_000) * pricing.cacheRead +
-    (promptTokens / 1_000_000) * pricing.cacheWrite +
-    (outputTokens / 1_000_000) * pricing.output;
-  return Number(cost.toFixed(6));
+  return computeActualTokenCostUsd({
+    modelId: modelId || "gemini-3.8-flash",
+    promptTokens,
+    cachedTokens,
+    responseTokens: outputTokens,
+  });
 }
 
 interface SseFrame {
@@ -949,19 +938,19 @@ export class PenguinServerLLMClient {
               thinkings.push(p.thinking);
             } else if (p.type === "token_usage") {
               const req = p.request || p.last_request || p.usage || p;
-              promptTokens += Number(
+              promptTokens += safeFiniteNonNeg(
                 req.cache_write ?? req.prompt_tokens ?? req.input_tokens ?? req.input ?? 0,
               );
-              cachedTokens += Number(
+              cachedTokens += safeFiniteNonNeg(
                 req.cache_read ?? req.cached_tokens ?? req.cache_read_tokens ?? req.cached ?? 0,
               );
-              thoughtsTokens += Number(
+              thoughtsTokens += safeFiniteNonNeg(
                 req.thoughts_tokens ?? req.reasoning_tokens ?? req.thinking ?? 0,
               );
-              responseTokens += Number(
+              responseTokens += safeFiniteNonNeg(
                 req.output ?? req.response_tokens ?? req.output_tokens ?? 0,
               );
-              totalTokens += Number(req.total ?? req.total_tokens ?? 0);
+              totalTokens += safeFiniteNonNeg(req.total ?? req.total_tokens ?? 0);
             } else if (p.type === "request_end" && p.status && p.status === "fatal") {
               throw new Error(
                 `Model request failed (${p.status}): ${p.error_message || p.error_code || "unknown error"}`,
@@ -1516,19 +1505,19 @@ export class PenguinServerLLMClient {
               options.onToolCall?.(record);
             } else if (p.type === "token_usage") {
               const req = p.request || p.last_request || p.usage || p;
-              promptTokens += Number(
+              promptTokens += safeFiniteNonNeg(
                 req.cache_write ?? req.prompt_tokens ?? req.input_tokens ?? req.input ?? 0,
               );
-              cachedTokens += Number(
+              cachedTokens += safeFiniteNonNeg(
                 req.cache_read ?? req.cached_tokens ?? req.cache_read_tokens ?? req.cached ?? 0,
               );
-              thoughtsTokens += Number(
+              thoughtsTokens += safeFiniteNonNeg(
                 req.thoughts_tokens ?? req.reasoning_tokens ?? req.thinking ?? 0,
               );
-              responseTokens += Number(
+              responseTokens += safeFiniteNonNeg(
                 req.output ?? req.response_tokens ?? req.output_tokens ?? 0,
               );
-              totalTokens += Number(req.total ?? req.total_tokens ?? 0);
+              totalTokens += safeFiniteNonNeg(req.total ?? req.total_tokens ?? 0);
             } else if (p.type === "request_end" && p.status && p.status === "fatal") {
               throw new Error(
                 `Model request failed (${p.status}): ${p.error_message || p.error_code || "unknown error"}`,

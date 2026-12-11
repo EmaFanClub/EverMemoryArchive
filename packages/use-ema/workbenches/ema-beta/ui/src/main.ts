@@ -2,6 +2,7 @@ import { buttonById, inputById, selectById, state, textAreaById } from "./state.
 import {
   closeModelDropdown,
   loadAvailableModels,
+  onPersonaLightModelSelectChange,
   onPersonaModelSelectChange,
   savePersonaModelFromSettings,
 } from "./models.js";
@@ -99,6 +100,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
   selectById("select-persona-model")?.addEventListener("change", () => {
     onPersonaModelSelectChange();
+  });
+  selectById("select-persona-light-model")?.addEventListener("change", () => {
+    onPersonaLightModelSelectChange();
   });
   document.getElementById("btn-save-persona-model")?.addEventListener("click", () => {
     void savePersonaModelFromSettings();

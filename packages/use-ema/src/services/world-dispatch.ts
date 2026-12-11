@@ -60,8 +60,18 @@ import {
   type UseEmaRuntimeOptions,
 } from "../shared.js";
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
-import { resolveEffectivePersonaModel, resolvePenguinServerConnection } from "./model-catalog.js";
-import { getPersona } from "./persona-store.js";
+import {
+  resolveEffectivePersonaLightModel,
+  resolveEffectivePersonaModel,
+  resolvePenguinServerConnection,
+} from "./model-catalog.js";
+import {
+  EMA_D0_SUMMARIZER_AGENT_ID,
+  ensureMinimalD0EvaluatorAgentSync,
+  getPersona,
+  resolveMinimalD0EvaluatorAppDataDir,
+  writeMinimalD0EvaluatorDiskFiles,
+} from "./persona-store.js";
 import { getOrCreateKernelStore } from "../routes/kernel-world.js";
 import {
   ensureRegisteredPenguinAgent,
@@ -529,7 +539,12 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     world: event.targetWorld || "qqbot",
     provider,
     model: modelId,
-    metrics: (res as any).metrics,
+    metrics: {
+      promptTokens: res.metrics?.promptTokens,
+      cachedTokens: res.metrics?.cachedTokens,
+      responseTokens: res.metrics?.responseTokens,
+      costUsd: res.metrics?.costUsd,
+    },
     summary: postedProactive
       ? `自主活动并冒泡：${cleanSummary.slice(0, 60)}`
       : `自主巡检活动（静默）：${cleanSummary.slice(0, 60) || "无主动发言"}`,
@@ -697,6 +712,51 @@ export function readCompanionDreamStatusSnapshot(options: {
   };
 }
 
+const registeredMinimalD0Agents = new Set<string>();
+
+export async function ensureMinimalD0EvaluatorAgent(
+  globalCfg?: EmaGlobalConfig,
+  runtime?: UseEmaRuntimeOptions,
+  projectId = "default_project",
+): Promise<string> {
+  const appDataDir = resolveMinimalD0EvaluatorAppDataDir(globalCfg, runtime, projectId);
+  if (!appDataDir) {
+    return "default_agent";
+  }
+
+  const { baseUrl, token } = resolvePenguinServerConnection(runtime?.dataRoot);
+  const regKey = `${baseUrl}::${projectId}::${appDataDir}`;
+  if (!registeredMinimalD0Agents.has(regKey)) {
+    try {
+      const createRes = await fetch(
+        `${baseUrl}/api/projects/${encodeURIComponent(projectId)}/agents`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            ...(token ? { authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            agentId: EMA_D0_SUMMARIZER_AGENT_ID,
+            name: "EMA D0 Summarizer",
+            defaultPlugins: false,
+          }),
+          signal: AbortSignal.timeout(4000),
+        },
+      );
+      if (createRes.ok || createRes.status === 409) {
+        registeredMinimalD0Agents.add(regKey);
+      }
+    } catch (err) {
+      warnNonFatal("world-dispatch:ensureMinimalD0EvaluatorAgent", err);
+    }
+  }
+
+  return writeMinimalD0EvaluatorDiskFiles(appDataDir)
+    ? EMA_D0_SUMMARIZER_AGENT_ID
+    : "default_agent";
+}
+
 export function createCompanionMicroDreamCoordinator(options: {
   personaId: string;
   personasDir: string;
@@ -707,6 +767,8 @@ export function createCompanionMicroDreamCoordinator(options: {
   targetIndexBytes?: number;
   d1MaxAttempts?: number;
   d1SampleCount?: number;
+  d0MinBatchTurns?: number;
+  d0BatchDelayMs?: number;
   idleFlushMs?: number;
   tailRefreshThresholdTokens?: number;
   syncAgentsPolicy?: "immediate" | "on_idle_or_d1";
@@ -732,6 +794,18 @@ export function createCompanionMicroDreamCoordinator(options: {
   const projectId = options.projectId || "default_project";
   const { baseUrl, token } = resolvePenguinServerConnection(options.runtime?.dataRoot);
 
+  const evaluatorAgentId = ensureMinimalD0EvaluatorAgentSync(
+    options.globalCfg,
+    options.runtime,
+    projectId,
+  );
+  const ensureEvaluatorPromise =
+    evaluatorAgentId === EMA_D0_SUMMARIZER_AGENT_ID
+      ? ensureMinimalD0EvaluatorAgent(options.globalCfg, options.runtime, projectId).catch(
+          () => evaluatorAgentId,
+        )
+      : Promise.resolve(evaluatorAgentId);
+
   const trainedPersonality = loadTrainedCheckpointPersonality(personaDir);
   const state = loadOrCreateCognitiveState({
     statePath,
@@ -754,8 +828,8 @@ export function createCompanionMicroDreamCoordinator(options: {
       targetCharacter: charName,
       protagonistCharacter: protagonistName,
       companionAgentId: agentId,
-      // Neutral memory-free agent for Blind Reader & Fact Teacher (never companion agentId)
-      evaluatorAgentId: "default_agent",
+      // Minimal zero-skill/zero-tool stateless agent for D0 & Blind Reader / Fact Teacher
+      evaluatorAgentId,
       archiveDbPath,
       statePath,
       telemetryPath,
@@ -763,11 +837,50 @@ export function createCompanionMicroDreamCoordinator(options: {
       personaTomlPath,
       syncAgentOnDisk: true,
       syncAgentsPolicy: options.syncAgentsPolicy ?? "on_idle_or_d1",
+      model: {
+        provider: "penguin-go",
+        modelId: "gemini-3.8-flash",
+        thinkingLevel: "low",
+      },
       d0ExecutionMode: "incremental",
       d0Model: {
         provider: "penguin-go",
         modelId: "gemini-3.8-flash",
         thinkingLevel: "low",
+      },
+      d0ModelResolver: async () => {
+        await ensureEvaluatorPromise;
+        if (evaluatorAgentId === EMA_D0_SUMMARIZER_AGENT_ID) {
+          const appDataDir = resolveMinimalD0EvaluatorAppDataDir(
+            options.globalCfg,
+            options.runtime,
+            projectId,
+          );
+          if (appDataDir) {
+            const { baseUrl: currentBaseUrl } = resolvePenguinServerConnection(
+              options.runtime?.dataRoot,
+            );
+            const regKey = `${currentBaseUrl}::${projectId}::${appDataDir}`;
+            if (!registeredMinimalD0Agents.has(regKey)) {
+              await ensureMinimalD0EvaluatorAgent(
+                options.globalCfg,
+                options.runtime,
+                projectId,
+              ).catch(() => evaluatorAgentId);
+            }
+          }
+        }
+        const light = await resolveEffectivePersonaLightModel(
+          safeId,
+          options.personasDir,
+          options.runtime,
+          projectId,
+        );
+        return {
+          provider: light.provider,
+          modelId: light.modelId,
+          thinkingLevel: "low",
+        };
       },
       maxIndexBytes: options.maxIndexBytes,
       targetIndexBytes: options.targetIndexBytes,
@@ -800,6 +913,8 @@ export function createCompanionMicroDreamCoordinator(options: {
   return new EmaMicroDreamCoordinator({
     engine,
     state,
+    d0MinBatchTurns: options.d0MinBatchTurns ?? 4,
+    d0BatchDelayMs: options.d0BatchDelayMs ?? 150_000,
     isActorEnabled: () => {
       const ks = getOrCreateKernelStore(options.globalCfg);
       return ks.ensurePresence(safeId).enabled && !ks.isKillSwitchDisabled("dreaming");
@@ -1560,7 +1675,12 @@ export async function dispatchWorldInputToAgentSession(
     world: batch[0]?.world || "qqbot",
     provider,
     model: modelId,
-    metrics: (res as any).metrics,
+    metrics: {
+      promptTokens: res.metrics?.promptTokens,
+      cachedTokens: res.metrics?.cachedTokens,
+      responseTokens: res.metrics?.responseTokens,
+      costUsd: res.metrics?.costUsd,
+    },
     summary: `回复 ${batch[0]?.world || "外部世界"} 消息 (${batch.length} 条)`,
     trigger: "user_request",
   });

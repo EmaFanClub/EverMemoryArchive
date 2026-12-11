@@ -77,6 +77,7 @@ export function syncDreamTelemetryIntoBudgetLedger(
         if (existingKeys.has(key)) continue;
 
         const promptTokens = Number(rec.promptTokens || metrics.promptTokens || 0);
+        const cachedTokens = Number(rec.cachedTokens || metrics.cachedTokens || 0);
         const responseTokens = Number(rec.responseTokens || metrics.responseTokens || 0);
         const recCost = typeof rec.costUsd === "number" ? rec.costUsd : 0;
         const metricCost = typeof metrics.costUsd === "number" ? metrics.costUsd : 0;
@@ -87,7 +88,8 @@ export function syncDreamTelemetryIntoBudgetLedger(
               ? metricCost
               : computeActualTokenCostUsd({
                   modelId: String(rec.modelId || rec.model || "deepseek-flash"),
-                  promptTokens: promptTokens || 1200,
+                  promptTokens: promptTokens === 0 && cachedTokens === 0 ? 1200 : promptTokens,
+                  cachedTokens,
                   responseTokens: responseTokens || 240,
                 });
 
@@ -124,6 +126,7 @@ export function recordSessionBudgetSpend(input: {
   model?: string;
   metrics?: {
     promptTokens?: number;
+    cachedTokens?: number;
     responseTokens?: number;
     costUsd?: number;
   };
@@ -134,14 +137,16 @@ export function recordSessionBudgetSpend(input: {
     const ledger = getOrCreateBudgetLedgerForPersona(input.personaId, input.personasDir);
     if (!ledger) return;
     const promptTokens = Number(input.metrics?.promptTokens || 0);
+    const cachedTokens = Number(input.metrics?.cachedTokens || 0);
     const responseTokens = Number(input.metrics?.responseTokens || 0);
     const rawCost =
       typeof input.metrics?.costUsd === "number" && input.metrics.costUsd > 0
         ? input.metrics.costUsd
-        : promptTokens > 0 || responseTokens > 0
+        : promptTokens > 0 || cachedTokens > 0 || responseTokens > 0
           ? computeActualTokenCostUsd({
               modelId: input.model,
               promptTokens,
+              cachedTokens,
               responseTokens,
             })
           : computeActualTokenCostUsd({
