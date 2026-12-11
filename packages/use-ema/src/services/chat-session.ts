@@ -27,7 +27,7 @@ export function enqueueCompanionTurn<T>(personaId: string, fn: () => Promise<T>)
   const key = (personaId || "").trim() || "__default__";
   const prev = companionTurnChains.get(key) ?? Promise.resolve();
   const next = prev.catch(() => {}).then(fn);
-  const tracked = next.finally(() => {
+  const tracked = next.catch(() => {}).finally(() => {
     if (companionTurnChains.get(key) === tracked) {
       companionTurnChains.delete(key);
     }

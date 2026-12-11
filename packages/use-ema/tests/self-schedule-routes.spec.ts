@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { SimpleEmaRouter, type SharedWorldHub } from "@prism-shadow/EverMemoryArchive";
 import { createUseEmaRoutes } from "../src/routes.js";
+import { enqueueCompanionTurn } from "../src/services/chat-session.js";
 
 function createFakeWorldHub(): { hub: SharedWorldHub; posted: Array<Record<string, unknown>> } {
   const router = new SimpleEmaRouter();
@@ -94,5 +95,24 @@ describe("Use-EMA Outbound Proactive HTTP Hard Brake", () => {
     expect(allowedRes.status).toBe(200);
     expect(posted).toHaveLength(2);
     expect(recordedCount).toBe(1);
+  });
+
+  it("enqueueCompanionTurn propagates caller rejection without leaking an unhandled rejection on the tracked chain", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      await expect(
+        enqueueCompanionTurn("test-unhandled-persona", async () => {
+          throw new Error("HTTP 503: penguin-server is starting");
+        }),
+      ).rejects.toThrow(/penguin-server is starting/);
+      await new Promise((r) => setTimeout(r, 25));
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
   });
 });
