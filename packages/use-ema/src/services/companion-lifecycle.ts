@@ -289,7 +289,7 @@ export function createCompanionMicroDreamCoordinator(options: {
     engine,
     state,
     idleFlushMs: options.idleFlushMs ?? 10 * 60_000,
-    tailRefreshThresholdTokens: options.tailRefreshThresholdTokens ?? 18_000,
+    tailRefreshThresholdTokens: options.tailRefreshThresholdTokens ?? 96_000,
     refreshSessionOnIdle: true,
     onIdleSessionRotate: (oldSessionId) => {
       try {
@@ -494,7 +494,7 @@ export function createCompanionActivityScheduler(options: {
             globalCfg: options.globalCfg,
           },
         );
-        if (outcome.sessionId) {
+        if (outcome.sessionId && outcome.postedProactive) {
           options.onActorWakeupCompleted?.(outcome.sessionId);
         }
         return outcome;

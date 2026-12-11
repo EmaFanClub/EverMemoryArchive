@@ -54,6 +54,7 @@ export function selectProactiveMoment(input: SelectProactiveMomentInput): Proact
   const recentKinds = recent.slice(0, 4).map(inferDeliveryMomentKind);
   const lastKind = recentKinds[0] ?? null;
   const recentWorldCount = recentKinds.slice(0, 3).filter((k) => k === "world_discovery").length;
+  const recentCareCount = recentKinds.slice(0, 2).filter((k) => k === "care_checkin").length;
 
   const isNightlightCheckin =
     input.consecutiveUnansweredCount >= 2 ||
@@ -106,9 +107,10 @@ export function selectProactiveMoment(input: SelectProactiveMomentInput): Proact
     };
   }
 
-  // 3. Morning (07:30..09:59) or late evening (21:00..23:29) favors warm 0-link care_checkin
+  // 3. Morning (07:30..09:59) or late evening (21:00..23:29) allows a warm 0-link care_checkin
+  //    ONLY when no care_checkin occurred in the last 2 proactive deliveries (prevents meal/water nanny loops).
   if ((hour >= 7 && hour < 10) || (hour >= 21 && hour < 23)) {
-    if (lastKind !== "care_checkin") {
+    if (recentCareCount === 0) {
       return {
         kind: "care_checkin",
         reason: hour < 10 ? "morning_warm_checkin" : "evening_winddown_checkin",
@@ -134,7 +136,7 @@ export function selectProactiveMoment(input: SelectProactiveMomentInput): Proact
   if (lastKind !== "seeking_input") {
     candidates.push("seeking_input");
   }
-  if (lastKind !== "care_checkin") {
+  if (recentCareCount === 0) {
     candidates.push("care_checkin");
   }
   if (canPickWorld) {

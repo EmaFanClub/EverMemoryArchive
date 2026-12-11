@@ -18,7 +18,7 @@ export interface MicroDreamCoordinatorOptions {
   state: CompanionCognitiveState;
   /** Idle quiet window before flushing deferred AGENTS.md sync / tail rotation (default: 5 min). */
   idleFlushMs?: number;
-  /** Rotate foreground session on idle when active tail tokens reach this budget (default: 48K). */
+  /** Rotate foreground session on idle when active context reaches this budget (default: 96K). */
   tailRefreshThresholdTokens?: number;
   /** Whether to rotate foreground session on idle when tail exceeds budget or after D_1. */
   refreshSessionOnIdle?: boolean;
@@ -99,7 +99,7 @@ export class EmaMicroDreamCoordinator {
     this.engine = options.engine;
     this.state = options.state;
     this.idleFlushMs = options.idleFlushMs ?? 5 * 60_000;
-    this.tailRefreshThresholdTokens = options.tailRefreshThresholdTokens ?? 48_000;
+    this.tailRefreshThresholdTokens = options.tailRefreshThresholdTokens ?? 96_000;
     this.refreshSessionOnIdle = options.refreshSessionOnIdle ?? false;
     this.onIdleSessionRotate = options.onIdleSessionRotate;
     this.onD0 = options.onD0;

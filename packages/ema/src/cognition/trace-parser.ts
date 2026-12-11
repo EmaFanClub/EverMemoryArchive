@@ -220,6 +220,16 @@ export function parseSessionTraceTurns(
       return;
     }
 
+    // Skip silent synthetic wakeup turns (`idle_wakeup` / `defer_elapsed`) that sent no outbound message
+    // so quiet no-op ticks never pollute L0 episodic memory, SoftThreads, or cold archive.
+    if (
+      pendingUser.worldPostMessages.length === 0 &&
+      /<Event\s+type=["'](?:idle_wakeup|defer_elapsed)["']>/i.test(rawUserText)
+    ) {
+      pendingUser = null;
+      return;
+    }
+
     let sender = defaultSender;
     let channel = defaultChannel;
     let inputText = rawUserText;

@@ -400,25 +400,45 @@ export function renderCompanionAgentsMd(
   }
   const chemistrySuffix = chemistryLines.length > 0 ? `\n\n${chemistryLines.join("\n")}` : "";
 
+  const dedupeLines = (items: ReadonlyArray<string>, skipIfIn?: string): string[] => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of items) {
+      const trimmed = (raw || "").trim();
+      if (!trimmed) continue;
+      const norm = trimmed.replace(/\s+/g, " ");
+      if (seen.has(norm)) continue;
+      if (skipIfIn && skipIfIn.includes(trimmed)) continue;
+      seen.add(norm);
+      out.push(trimmed);
+    }
+    return out;
+  };
+
+  const emotionalLines = dedupeLines(personality.emotionalDynamics);
+  const speechLines = dedupeLines(personality.speechStyleRules, firstStyleAnchor);
+  const osLines = dedupeLines(personality.cognitiveOSPatterns);
+  const habitLines = dedupeLines(personality.behavioralHabits);
+  const antiOocLines = dedupeLines(personality.antiOocConstraints, firstStyleAnchor);
+
   return `# ${personality.name} — EverMemoryArchive (EMA) 伴侣人格与记忆档案 (${personality.version})
 
 ## 1. 核心身份与设定 (Core Identity)
 ${personality.coreIdentity}
 
 ## 2. 情感动力学与性格特质 (Emotional Dynamics)
-${personality.emotionalDynamics.map((d) => `- ${d}`).join("\n")}
+${emotionalLines.map((d) => `- ${d}`).join("\n")}
 
 ## 3. 语言风格与台词铁律 (Speech Style Rules)
-${personality.speechStyleRules.map((r) => `- ${r}`).join("\n")}
-${styleAnchorSection}
+${speechLines.map((r) => `- ${r}`).join("\n")}${styleAnchorSection}
 ## 4. 潜变量内心独白模式 (Latent \`<OS>\` Cognitive Patterns)
-${personality.cognitiveOSPatterns.map((p) => `- ${p}`).join("\n")}
+${osLines.map((p) => `- ${p}`).join("\n")}
 
 ## 5. 标志性动作与习惯 (Behavioral Habits)
-${personality.behavioralHabits.map((h) => `- ${h}`).join("\n")}
+${habitLines.map((h) => `- ${h}`).join("\n")}
 
 ## 6. 反 OOC 负向约束 (Anti-OOC Constraints)
-${personality.antiOocConstraints.map((c) => `- ${c}`).join("\n")}
+${antiOocLines.map((c) => `- ${c}`).join("\n")}
 ${exemplarsSection}
 ---
 

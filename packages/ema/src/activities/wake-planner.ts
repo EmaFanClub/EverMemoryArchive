@@ -181,7 +181,7 @@ export function computeNextOrganicWakeDelayMs(params: {
         reason: "morning_wake",
       };
     }
-    const morningJitterMs = Math.round(rand() * 60) * 60_000;
+    const morningJitterMs = (15 + Math.round(rand() * 75)) * 60_000;
     let wakeAtMs = exitMs + morningJitterMs;
     if (isTsInQuiet(wakeAtMs)) {
       wakeAtMs = exitMs + 60_000;

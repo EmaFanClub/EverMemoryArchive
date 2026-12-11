@@ -160,10 +160,10 @@ export async function runSingleActorIdleWakeupTick(params: {
     };
   }
 
-  if (!preview && policyDecision.reason === "quiet_hours") {
+  if (!preview && !policyDecision.allow) {
     return {
       skipped: true,
-      reason: "quiet_hours",
+      reason: policyDecision.reason,
       evaluatedAtMs: startMs,
       policyDecision,
       delivered: false,

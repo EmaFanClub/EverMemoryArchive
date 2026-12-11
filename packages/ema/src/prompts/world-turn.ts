@@ -145,6 +145,7 @@ export interface BuildWorldIdleWakeupPromptEvent {
   moment?: ProactiveMomentSelection;
   softThreads?: ReadonlyArray<{ topic: string; context: string; updatedAt?: string }>;
   commonGround?: CommonGroundMap;
+  recentTurnsRecap?: string;
   preview?: boolean;
 }
 
@@ -254,6 +255,7 @@ export function buildWorldIdleWakeupPrompt(
 
   return [
     `当前本地时间: ${formatWorldLocalTimeContext(nowMs)}`,
+    ...(event.recentTurnsRecap ? [event.recentTurnsRecap] : []),
     ``,
     `<Event type="idle_wakeup">`,
     `  <World>${escapeXml(event.targetWorld)}</World>`,

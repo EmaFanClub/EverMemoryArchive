@@ -53,11 +53,11 @@ export function buildMicroDreamD0Prompt(params: {
         `[EMA 后台微做梦 D_0 — 仅整理记忆索引，严禁调用任何工具或发送消息]`,
         `你刚刚处理完一组新消息（回合 ${firstTurnIndex}..${lastTurnIndex}，频道：${primaryChannel}，冷归档指针：${archiveRef}）。`,
         `请以「${targetCharacter}」的第一人称视角，把刚刚这组新互动浓缩成一条极简、高信息密度的 Memory Index 项，要求保留所有关键事实、人物/频道上下文、时间约定、更正与情绪变化，绝不编造；提到关系主角时保持与人设一致的称呼（优先用「${protagonistLabel}」，不要生硬改叫「对方」）。`,
-        `同时仅基于下方【本组新增轨迹摘要】判断是否有值得后续跟进的「未闭合事件（openLoops）」（没有则填空数组，绝不要混入其他频道的历史）：既包含显式承诺（如「这就去淘歌」，dueInMinutes 填 3~10），也包含低门槛状态关怀（如 ${protagonistLabel} 发了「[睡觉觉]/好困/好累/去忙一会儿」，可记 1 条 60~150 分钟后的温柔回访点，方便之后轻声问候）。`,
+        `同时仅基于下方【本组新增轨迹摘要】判断是否有明确的「未闭合承诺（openLoops）」（没有则填空数组，绝不要混入其他频道的历史）：仅记录双方明确约定的待办或请求（如「帮我淘几首歌」「两分钟后喊我」，dueInMinutes 填实际约定时长或 3~15）；不要把「忙/没吃饭/困/委屈/静默守候」自动拆成定时催促钩子。`,
         `另外可选提取三项轻社交沉淀（没有就留空，绝不硬凑）：`,
-        `- softThreads：随口提过的偏好、正在忙的事、有趣小梗（供之后自然回响，不是硬承诺）；`,
-        `- commonGroundUpdates：从对话中新了解到的 ${protagonistLabel} 生活维度（维度参考：作息与日常节奏/喜欢的音乐与曲风/日常饮食与小确幸/放松解压方式/最近在忙的事/爱看的作品与梗）；`,
-        `- chemistryLesson：仅在出现明确的喜好边界或纠偏时，用 1 句 30 字以内、符合角色温软口吻的第一人称相处心得记下（严禁把乐评术语或社交技巧模板写成心得），没有则填 ""。`,
+        `- softThreads：用户随口提过的持续兴趣、正在做的事或具体共同梗（严禁记录「静默守候/不打扰/等外卖/喝温水/早安叮嘱」等保姆式状态）；`,
+        `- commonGroundUpdates：从对话中新了解到的 ${protagonistLabel} 长期偏好或生活维度（维度参考：作息与日常节奏/喜欢的音乐与曲风/日常饮食与小确幸/放松解压方式/最近在忙的事/爱看的作品与梗）；`,
+        `- chemistryLesson：仅在用户明确提出纠偏或喜好边界时记录 1 句客观事实（如「不要总发同一位歌手的老歌」）；严禁把「早安话术固定」「先抱住摸摸头/喝温水最管用」「催饭说法」这类话术模板或自我总结写成心得，没有明确纠偏时必须填 ""。`,
         ``,
         `【本组新增轨迹摘要】`,
         formatTurnsSnippet(newTurns),
@@ -145,6 +145,7 @@ export function parseMicroDreamD0Output(
     }
     if (Array.isArray(parsed?.softThreads)) {
       const nowIso = new Date().toISOString();
+      const NOOP_THREAD_RE = /(?:静默守候|安静守候|静候|不打扰|配额已满|冷却期)/;
       extractedSoftThreads = parsed.softThreads
         .filter(
           (item: any) =>
@@ -153,7 +154,8 @@ export function parseMicroDreamD0Output(
             typeof item.topic === "string" &&
             item.topic.trim() &&
             typeof item.context === "string" &&
-            item.context.trim(),
+            item.context.trim() &&
+            !NOOP_THREAD_RE.test(`${item.topic} ${item.context}`),
         )
         .map((item: any) => ({
           topic: String(item.topic).trim().slice(0, 32),

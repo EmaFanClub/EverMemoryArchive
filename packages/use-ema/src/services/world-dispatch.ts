@@ -322,7 +322,26 @@ export async function dispatchWorldIdleWakeupToAgentSession(
   const beforeOut = await readLatestOutboundCount();
   const nowMs = Date.now();
   const explicitWorldUrl = process.env.EMA_WORLD_URL?.trim() || undefined;
-  const prompt = buildWorldIdleWakeupPrompt(event, nowMs, explicitWorldUrl, ctx.safeId);
+  const recentTurnsRecap =
+    !ctx.targetSessionId && Array.isArray(ctx.chat.messages) && ctx.chat.messages.length > 0
+      ? [
+          `<RecentTurns note="最近几轮真实对话衔接">`,
+          ...ctx.chat.messages.slice(-6).map((m) => {
+            const speakerLabel =
+              m.role === "companion"
+                ? ctx.charName
+                : normalizeFriendlySpeakerName(m.senderName, m.senderId, ctx.protagonistName);
+            return `  <Turn speaker="${escapeXml(speakerLabel)}">${escapeXml((m.text || "").slice(0, 140))}</Turn>`;
+          }),
+          `</RecentTurns>`,
+        ].join("\n")
+      : undefined;
+  const prompt = buildWorldIdleWakeupPrompt(
+    { ...event, ...(recentTurnsRecap ? { recentTurnsRecap } : {}) },
+    nowMs,
+    explicitWorldUrl,
+    ctx.safeId,
+  );
 
   const res = await ctx.client.runInPersistentSession(prompt, {
     sessionId: ctx.targetSessionId,
