@@ -42,7 +42,10 @@ import { createQQBotRestClient, type QQBotRestClient, type QQBotSendResult } fro
 import {
   decodeQQFaceTags,
   formatFriendlyQQBotError,
+  hasRecentFlowMessage,
   normalizeAttachments,
+  normalizeFlowDedupeText,
+  recordRecentFlowMessage,
   resolveQQBotTargetPersona,
   type LiveFlowChannelState,
   type ProactiveGroupPermissionState,
@@ -783,8 +786,16 @@ export class QQBotWorld extends EmaWorld {
       this.inboundCount += 1;
       this.lastInboundAt = nowMs;
       this.lastInboundSummary = `${input.sender.name}: ${input.content.slice(0, 48)}`;
+      let duplicateOfRecentObserverFlow = false;
       if (isGroup && groupOpenId) {
         const prevFlow = this.liveFlowByChannel.get(channelId);
+        const normOfficial = normalizeFlowDedupeText(content);
+        duplicateOfRecentObserverFlow = hasRecentFlowMessage(
+          prevFlow?.recentObserverMessages,
+          normOfficial,
+          nowMs,
+          5_000,
+        );
         this.liveFlowByChannel.set(channelId, {
           channelId,
           groupOpenId,
@@ -792,11 +803,19 @@ export class QQBotWorld extends EmaWorld {
           lastBotReplyMs: prevFlow?.lastBotReplyMs ?? 0,
           lastOfficialText: content.trim(),
           lastBotReplyText: prevFlow?.lastBotReplyText ?? "",
+          recentOfficialMessages: recordRecentFlowMessage(
+            prevFlow?.recentOfficialMessages,
+            normOfficial,
+            nowMs,
+          ),
+          recentObserverMessages: prevFlow?.recentObserverMessages,
           targetPersona,
           closingCueSeen: false,
         });
       }
-      this.ctx?.inputBatcher.push(input);
+      if (!duplicateOfRecentObserverFlow) {
+        this.ctx?.inputBatcher.push(input);
+      }
       this.scheduleOnInboundHook(input, envelope);
     }
     return input;

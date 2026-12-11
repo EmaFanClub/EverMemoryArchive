@@ -290,7 +290,7 @@ export function createCompanionMicroDreamCoordinator(options: {
     state,
     idleFlushMs: options.idleFlushMs ?? 10 * 60_000,
     tailRefreshThresholdTokens: options.tailRefreshThresholdTokens ?? 96_000,
-    refreshSessionOnIdle: true,
+    refreshSessionOnIdle: false,
     onIdleSessionRotate: (oldSessionId) => {
       try {
         const latestChat = getPersonaChatState(safeId, options.personasDir);

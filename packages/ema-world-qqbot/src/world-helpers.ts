@@ -68,6 +68,11 @@ export interface ProactiveGroupPermissionState {
   passiveHintSent: boolean;
 }
 
+export interface LiveFlowRecentMessage {
+  normText: string;
+  atMs: number;
+}
+
 export interface LiveFlowChannelState {
   channelId: string;
   groupOpenId: string;
@@ -75,8 +80,54 @@ export interface LiveFlowChannelState {
   lastBotReplyMs: number;
   lastOfficialText: string;
   lastBotReplyText: string;
+  recentOfficialMessages?: LiveFlowRecentMessage[];
+  recentObserverMessages?: LiveFlowRecentMessage[];
   targetPersona?: string;
   closingCueSeen: boolean;
+}
+
+/**
+ * Normalizes inbound group text for bidirectional deduplication between Official QQ Gateway
+ * and OneBot Observer (collapsing whitespace, repeated bracketed face tags, and `[图片]` placeholders).
+ */
+export function normalizeFlowDedupeText(raw: string): string {
+  const collapsed = (raw || "")
+    .replace(/\[图片\]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const tokens = collapsed.split(" ").filter(Boolean);
+  const dedupedTokens: string[] = [];
+  for (const t of tokens) {
+    if (dedupedTokens.length === 0 || dedupedTokens[dedupedTokens.length - 1] !== t) {
+      dedupedTokens.push(t);
+    }
+  }
+  return dedupedTokens.join(" ").toLowerCase();
+}
+
+export function recordRecentFlowMessage(
+  list: LiveFlowRecentMessage[] | undefined,
+  normText: string,
+  nowMs: number,
+  windowMs = 10_000,
+): LiveFlowRecentMessage[] {
+  const cutoff = nowMs - windowMs;
+  const next = (list ?? []).filter((e) => e.atMs >= cutoff).slice(-15);
+  if (normText) {
+    next.push({ normText, atMs: nowMs });
+  }
+  return next;
+}
+
+export function hasRecentFlowMessage(
+  list: LiveFlowRecentMessage[] | undefined,
+  normText: string,
+  nowMs: number,
+  windowMs: number,
+): boolean {
+  if (!normText || !list || list.length === 0) return false;
+  const cutoff = nowMs - windowMs;
+  return list.some((e) => e.atMs >= cutoff && e.normText === normText);
 }
 
 /**

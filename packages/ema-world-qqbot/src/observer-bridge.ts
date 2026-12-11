@@ -23,7 +23,10 @@ import {
 } from "./observer.js";
 import { OneBotWsObserver } from "./observer-ws.js";
 import {
+  hasRecentFlowMessage,
+  normalizeFlowDedupeText,
   parseQQBotChannelId,
+  recordRecentFlowMessage,
   verifyObserverTokenValue,
   type LiveFlowChannelState,
   type QQBotWorldConfig,
@@ -454,10 +457,12 @@ export class QQBotObserverBridge {
       return;
     }
 
+    const normContent = normalizeFlowDedupeText(content);
     if (
-      flow.lastOfficialText &&
-      nowMs - flow.lastAtMs <= 8_000 &&
-      content === flow.lastOfficialText
+      (flow.lastOfficialText &&
+        nowMs - flow.lastAtMs <= 8_000 &&
+        normalizeFlowDedupeText(flow.lastOfficialText) === normContent) ||
+      hasRecentFlowMessage(flow.recentOfficialMessages, normContent, nowMs, 8_000)
     ) {
       return;
     }
@@ -474,6 +479,12 @@ export class QQBotObserverBridge {
       const oldest = this.seenObserverFlowIds.values().next().value;
       if (oldest) this.seenObserverFlowIds.delete(oldest);
     }
+
+    flow.recentObserverMessages = recordRecentFlowMessage(
+      flow.recentObserverMessages,
+      normContent,
+      nowMs,
+    );
 
     if (
       /(晚安|去睡了|睡啦|先去忙|去忙了|忙去了|回头聊|下次聊|拜拜|先撤了|先下了)/i.test(content)

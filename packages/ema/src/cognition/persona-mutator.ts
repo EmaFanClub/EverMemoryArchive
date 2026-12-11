@@ -400,12 +400,20 @@ export function renderCompanionAgentsMd(
   }
   const chemistrySuffix = chemistryLines.length > 0 ? `\n\n${chemistryLines.join("\n")}` : "";
 
-  const dedupeLines = (items: ReadonlyArray<string>, skipIfIn?: string): string[] => {
+  const COMPILED_ANCHOR_PREFIX_RE = /^(?:语调与口语表达准则|标点与节奏分布准则|禁用表达习惯)[：:]/;
+  const dedupeLines = (
+    items: ReadonlyArray<string>,
+    skipIfIn?: string,
+    dropCompiledAnchorPrefixes = false,
+  ): string[] => {
     const seen = new Set<string>();
     const out: string[] = [];
     for (const raw of items) {
       const trimmed = (raw || "").trim();
       if (!trimmed) continue;
+      if (dropCompiledAnchorPrefixes && skipIfIn && COMPILED_ANCHOR_PREFIX_RE.test(trimmed)) {
+        continue;
+      }
       const norm = trimmed.replace(/\s+/g, " ");
       if (seen.has(norm)) continue;
       if (skipIfIn && skipIfIn.includes(trimmed)) continue;
@@ -416,7 +424,7 @@ export function renderCompanionAgentsMd(
   };
 
   const emotionalLines = dedupeLines(personality.emotionalDynamics);
-  const speechLines = dedupeLines(personality.speechStyleRules, firstStyleAnchor);
+  const speechLines = dedupeLines(personality.speechStyleRules, firstStyleAnchor, true);
   const osLines = dedupeLines(personality.cognitiveOSPatterns);
   const habitLines = dedupeLines(personality.behavioralHabits);
   const antiOocLines = dedupeLines(personality.antiOocConstraints, firstStyleAnchor);

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { extractObserverFacesFromPushPayload } from "../src/observer.js";
+import {
+  hasRecentFlowMessage,
+  normalizeFlowDedupeText,
+  recordRecentFlowMessage,
+} from "../src/world-helpers.js";
 
 describe("Sol-Review Wave S3 Stability Regressions (packages/ema-world-qqbot)", () => {
   it("caps observer push batch size at 32 and rejects non-HTTPS / private SSRF URLs", () => {
@@ -22,5 +27,17 @@ describe("Sol-Review Wave S3 Stability Regressions (packages/ema-world-qqbot)", 
     });
     expect(ssrf).toHaveLength(1);
     expect(ssrf[0].summary).toBe("[valid]");
+  });
+
+  it("deduplicates identical official and observer group messages across [图片] and repeated face tags", () => {
+    const t0 = 1_700_000_000_000;
+    const normOfficial = normalizeFlowDedupeText("[委屈] [图片]");
+    const normObserver = normalizeFlowDedupeText("[委屈] [委屈]");
+    expect(normOfficial).toBe("[委屈]");
+    expect(normObserver).toBe("[委屈]");
+
+    const ring = recordRecentFlowMessage(undefined, normObserver, t0);
+    expect(hasRecentFlowMessage(ring, normOfficial, t0 + 700, 5_000)).toBe(true);
+    expect(hasRecentFlowMessage(ring, normOfficial, t0 + 6_000, 5_000)).toBe(false);
   });
 });
