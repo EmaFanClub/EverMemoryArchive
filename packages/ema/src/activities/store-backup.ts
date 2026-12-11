@@ -13,7 +13,8 @@ import {
   type ActivityDeliveryStats,
   type RouteKey,
 } from "./store-schema.js";
-import type { DreamJournalEntry, OpenLoopRecord } from "./types.js";
+import { listSelfSchedulesOnDb } from "./self-schedule.js";
+import type { DreamJournalEntry, OpenLoopRecord, SelfScheduleRecord } from "./types.js";
 
 /**
  * Strictly read-only status snapshot helper for HTTP inspection:
@@ -31,6 +32,7 @@ export function readActivityStoreSnapshot(
   journalCount: number;
   openLoops: OpenLoopRecord[];
   recentJournal: DreamJournalEntry[];
+  pendingSelfSchedules: SelfScheduleRecord[];
   deliveryStats: ActivityDeliveryStats;
 } {
   if (dbPath !== ":memory:" && !fs.existsSync(dbPath)) {
@@ -40,6 +42,7 @@ export function readActivityStoreSnapshot(
       journalCount: 0,
       openLoops: [],
       recentJournal: [],
+      pendingSelfSchedules: [],
       deliveryStats: {
         personaSentTodayCount: 0,
         targetLastSentAtMs: null,
@@ -69,6 +72,18 @@ export function readActivityStoreSnapshot(
       .prepare(`SELECT * FROM dream_journal ORDER BY created_at_ms DESC LIMIT 10`)
       .all()
       .map(mapJournalRow);
+    const hasSelfSchedulesTable = Boolean(
+      db
+        .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'self_schedules'`)
+        .get(),
+    );
+    const pendingSelfSchedules = hasSelfSchedulesTable
+      ? listSelfSchedulesOnDb(db, {
+          ...(targetRoute ? targetRoute : {}),
+          statuses: ["pending"],
+          limit: 10,
+        })
+      : [];
     const deliveryStats = queryDeliveryStatsOnDb(db, dayStartMs, dayEndMs, targetRoute);
     db.exec("COMMIT");
     return {
@@ -77,6 +92,7 @@ export function readActivityStoreSnapshot(
       journalCount: Number(journalCountRow?.cnt ?? 0),
       openLoops,
       recentJournal,
+      pendingSelfSchedules,
       deliveryStats,
     };
   } finally {

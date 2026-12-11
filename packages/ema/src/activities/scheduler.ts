@@ -36,12 +36,18 @@ import type {
   ProactiveIntent,
   QuietPolicyConfig,
   QuietPolicyDecision,
+  SelfScheduleKind,
 } from "./types.js";
 import {
   computeNextOrganicWakeDelayMs,
   resolveEffectiveWakeBand,
   type OrganicWakePlan,
 } from "./wake-planner.js";
+import type {
+  ActivitySchedulerOptions,
+  ActivitySchedulerStatus,
+  ActivityTickResult,
+} from "./scheduler-types.js";
 
 export {
   EmaActivityRegistry,
@@ -58,108 +64,11 @@ export type {
   IdleWakeupActorSessionInput,
   IdleWakeupActorSessionOutcome,
 } from "./actor-wakeup-runner.js";
-
-export interface ActivityTickResult {
-  skipped: boolean;
-  reason?: string;
-  evaluatedAtMs: number;
-  intent?: ProactiveIntent;
-  policyDecision?: QuietPolicyDecision;
-  deliveryOutcome?: DeliverIntentOutcome;
-  delivered: boolean;
-  journalEntry?: DreamJournalEntry;
-  expiredLoopsCount: number;
-}
-
-export interface ActivitySchedulerOptions {
-  store: EmaActivityStore;
-  registry: EmaActivityRegistry;
-  policy?: Partial<QuietPolicyConfig>;
-  /**
-   * Single-Actor Execution Invariant (RFC-0001 / cognition.vil):
-   * When provided, idle wakeups run directly inside the companion's ONE persistent `actor.session`
-   * instead of invoking stateless `default_agent` surrogate activities.
-   */
-  runIdleWakeupInActorSession?: (
-    input: IdleWakeupActorSessionInput,
-  ) => Promise<IdleWakeupActorSessionOutcome>;
-  /**
-   * Explicitly configured pinned delivery route (`{ world, channelId, scope }`).
-   * When set, autonomous proactive ticks ALWAYS target this route and NEVER drift to other channels.
-   */
-  pinnedRoute?: RouteKey;
-  /** Optional display label for `pinnedRoute` (e.g. group name). */
-  pinnedLabel?: string;
-  /**
-   * Whether to fall back to `lastActiveRoute` when `pinnedRoute` is unset.
-   * Defaults to `false` when `pinnedRoute` is set (and `true` otherwise for legacy/test callers unless explicitly disabled).
-   */
-  allowRouteDrift?: boolean;
-  /** Organic minimum wake interval in minutes (default: 60). */
-  minWakeMinutes?: number;
-  /** Organic maximum wake interval in minutes (default: 210, i.e. 3.5h). */
-  maxWakeMinutes?: number;
-  /** Legacy fallback if caller passed fixed heartbeatIntervalMs (converted to [0.75x, 2.25x] organic band). */
-  heartbeatIntervalMs?: number;
-  /** Optional RNG override for deterministic testing. */
-  random?: () => number;
-  /** Supplies a strictly scope-filtered recent memory excerpt (must NEVER return unscoped DM content). */
-  getScopedMemoryExcerpt?: (scope: string) => string;
-  /** Supplies live `softThreads` (Model 5) & `commonGround` (Model 3) from `cognitive-state.json`. */
-  getCognitiveSocialContext?: () => {
-    softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
-    commonGround?: CommonGroundMap;
-  };
-  /**
-   * Controlled outbound dispatcher for an approved proactive intent on the bound route.
-   * Must return an explicit `DeliverIntentOutcome` (only `{ status: "delivered" }` increments counters).
-   */
-  deliverIntent?: (intent: ProactiveIntent) => Promise<DeliverIntentOutcome>;
-  /** Clock override for deterministic unit testing. */
-  now?: () => number;
-}
-
-export interface ActivitySchedulerStatus {
-  running: boolean;
-  timerActive: boolean;
-  rhythmMode: "organic";
-  nextWakeAtMs: number | null;
-  nextWakeReason: OrganicWakePlan["reason"] | null;
-  minWakeMinutes: number;
-  maxWakeMinutes: number;
-  tickCount: number;
-  openLoopsCount: number;
-  journalCount: number;
-  personaSentTodayCount: number;
-  targetUnansweredStreak: number;
-  targetLastInboundAtMs: number | null;
-  pinnedRoute: (RouteKey & { label?: string }) | null;
-  allowRouteDrift: boolean;
-  lastActiveRoute: RouteKey | null;
-  quietPolicy: QuietPolicyConfig;
-  registeredActivities: string[];
-  lastTick: {
-    at: string;
-    kind: string;
-    delivered: boolean;
-    deliveryStatus?: string;
-    policyReason?: string;
-  } | null;
-  recentTicks: Array<{
-    id: string;
-    evaluatedAtMs: number;
-    at: string;
-    activityId: string;
-    intentKind: string;
-    intentReason: string;
-    policyAction: string;
-    policyReason: string;
-    deliveryStatus: string | null;
-    deliveryReason: string | null;
-    title: string;
-    messagePreview: string;
-  }>;
-}
+export type {
+  ActivitySchedulerOptions,
+  ActivitySchedulerStatus,
+  ActivityTickResult,
+} from "./scheduler-types.js";
 
 export class EmaActivityScheduler {
   public readonly store: EmaActivityStore;
@@ -188,6 +97,7 @@ export class EmaActivityScheduler {
   private nextWakeAtMs: number | null = null;
   private nextWakeReason: OrganicWakePlan["reason"] | null = null;
   private running = false;
+  private activeWakeupKind: SelfScheduleKind | "ambient" | null = null;
   private inFlightPromise: Promise<ActivityTickResult> | null = null;
   private disposed = false;
   private tickCount = 0;
@@ -236,6 +146,7 @@ export class EmaActivityScheduler {
       this.timer = null;
     }
     const nowMs = this.now();
+    const nextSelfSchedule = this.store.getNextPendingSelfSchedule(this.pinnedRoute);
     let earliestDueAtMs: number | null = null;
     if (this.pinnedRoute) {
       const upcoming = this.store.listUpcomingOpenLoops({
@@ -257,6 +168,8 @@ export class EmaActivityScheduler {
       policy: this.policy,
       minWakeMinutes: this.minWakeMinutes,
       maxWakeMinutes: this.maxWakeMinutes,
+      earliestSelfScheduleAtMs: nextSelfSchedule?.fireAtMs ?? null,
+      earliestSelfScheduleIsCommitment: nextSelfSchedule?.kind === "commitment",
       earliestOpenLoopDueAtMs: earliestDueAtMs,
       suggestedDelayMinutes,
       ...(startupHints
@@ -365,9 +278,21 @@ export class EmaActivityScheduler {
     return true;
   }
 
+  /**
+   * Recomputes the active wakeup timer whenever companion self-schedules are added, cancelled,
+   * or superseded so the next wake always matches the earliest valid self-schedule or safety net.
+   */
+  rescheduleForSelfSchedules(): void {
+    if (this.disposed || !this.started) return;
+    this.scheduleNextOrganicWake(null, false);
+  }
+
   recordUserInbound(input: RouteKey & { nowMs?: number }): void {
     if (this.disposed) return;
     this.store.recordUserInbound({ ...input, nowMs: input.nowMs ?? this.now() });
+    if (this.started && this.nextWakeReason === "self_schedule_due") {
+      this.scheduleNextOrganicWake(null, false);
+    }
   }
 
   /**
@@ -443,6 +368,9 @@ export class EmaActivityScheduler {
 
       // Read-only ticks (`dryRun` / `preview`) MUST NOT mutate DB (`expireStaleOpenLoops`, counters, journal, deliveries).
       const expiredLoopsCount = readOnly ? 0 : this.store.expireStaleOpenLoops(startMs);
+      if (!readOnly) {
+        this.store.expireStaleSelfSchedules(startMs);
+      }
       const timeParts = getLocalTimeParts(startMs, this.policy.timeZone);
       const configuredRoute = this.pinnedRoute || options?.targetRoute;
       const initialStats = this.store.getDeliveryStats(
@@ -492,9 +420,19 @@ export class EmaActivityScheduler {
           ? (startMs - initialStats.targetLastInboundAtMs) / 3600_000
           : null;
 
-      // Single-Actor Execution Path: inject `<Event type="idle_wakeup">` directly into the companion's
-      // ONE persistent `actor.session` (zero `default_agent` split-brain surrogates).
+      // Single-Actor Execution Path: inject `<Event type="self_schedule">` or `<Event type="ambient_check">`
+      // directly into the companion's ONE persistent `actor.session`.
       if (this.runIdleWakeupInActorSession) {
+        const dueSelfSchedules = this.store.listDueSelfSchedules(targetRoute, startMs, 3);
+        const dueSelfSchedule = dueSelfSchedules[0] ?? null;
+        this.activeWakeupKind = dueSelfSchedule ? dueSelfSchedule.kind : "ambient";
+        const upcomingSelfSchedules = this.store
+          .listSelfSchedules({
+            ...targetRoute,
+            statuses: ["pending"],
+            limit: 6,
+          })
+          .filter((s) => s.id !== dueSelfSchedule?.id);
         return await runSingleActorIdleWakeupTick({
           startMs,
           dryRun,
@@ -504,6 +442,8 @@ export class EmaActivityScheduler {
           targetRoute,
           timeParts,
           initialStats,
+          dueSelfSchedule,
+          upcomingSelfSchedules,
           dueOpenLoops,
           upcomingOpenLoops,
           hoursSinceLastUserMessage,
@@ -513,6 +453,7 @@ export class EmaActivityScheduler {
           runIdleWakeupInActorSession: this.runIdleWakeupInActorSession,
           isDisposed: () => this.disposed,
           now: this.now,
+          random: this.random,
           recordLastTick: (tick) => {
             this.tickCount += 1;
             this.lastTick = tick;
@@ -910,23 +851,79 @@ export class EmaActivityScheduler {
       };
     } finally {
       this.running = false;
+      this.activeWakeupKind = null;
     }
+  }
+
+  /**
+   * Evaluates the physical `QuietPolicy` brake for an outbound `--proactive` message on `route`.
+   * Used by the World Hub HTTP boundary so even out-of-band or disobedient LLM `--proactive` posts
+   * cannot violate quiet hours, daily caps, or cooldowns.
+   */
+  evaluateProactiveOutbound(
+    route: RouteKey,
+    nowMs = this.now(),
+  ): {
+    allow: boolean;
+    reason: string;
+    nextAllowedAtMs?: number;
+    managedByActiveTick: boolean;
+  } {
+    const timeParts = getLocalTimeParts(nowMs, this.policy.timeZone);
+    const stats = this.store.getDeliveryStats(timeParts.dayStartMs, timeParts.dayEndMs, route);
+    const decision = evaluateQuietPolicy({
+      intent: {
+        id: `outbound_probe_${nowMs}`,
+        activityId: "outbound-proactive-guard",
+        kind: "proactive_message",
+        scope: route.scope,
+        world: route.world,
+        channelId: route.channelId,
+        ...(this.activeWakeupKind === "commitment" ? { commitment: true } : {}),
+        mood: "calm",
+        title: "outbound_proactive_guard",
+        message: "",
+        diaryNote: "",
+        reason: "outbound_proactive_guard",
+      },
+      nowMs,
+      sentTodayCount: stats.personaSentTodayCount,
+      lastSentAtMs: stats.targetLastSentAtMs,
+      consecutiveUnansweredCount: stats.targetUnansweredStreak,
+      lastUserInboundAtMs: stats.targetLastInboundAtMs,
+      policy: this.policy,
+    });
+    return {
+      allow: decision.allow,
+      reason: decision.reason,
+      ...(decision.nextAllowedAtMs !== undefined
+        ? { nextAllowedAtMs: decision.nextAllowedAtMs }
+        : {}),
+      managedByActiveTick: this.running,
+    };
   }
 
   getStatus(): ActivitySchedulerStatus {
     const nowMs = this.now();
     const { dayStartMs, dayEndMs } = getLocalTimeParts(nowMs, this.policy.timeZone);
     const stats = this.store.getDeliveryStats(dayStartMs, dayEndMs, this.pinnedRoute);
+    const upcomingSelfSchedules = this.store.listSelfSchedules({
+      ...(this.pinnedRoute ? this.pinnedRoute : {}),
+      statuses: ["pending"],
+      limit: 8,
+    });
     return {
       running: this.running,
       timerActive: Boolean(this.timer),
-      rhythmMode: "organic",
+      rhythmMode: this.runIdleWakeupInActorSession ? "self_schedule" : "organic",
       nextWakeAtMs: this.nextWakeAtMs,
       nextWakeReason: this.nextWakeReason,
       minWakeMinutes: this.minWakeMinutes,
       maxWakeMinutes: this.maxWakeMinutes,
       tickCount: this.tickCount,
       openLoopsCount: this.store.countOpenLoops(),
+      pendingSelfSchedulesCount: this.store.countPendingSelfSchedules(this.pinnedRoute),
+      upcomingSelfSchedules,
       journalCount: this.store.countJournalEntries(),
       personaSentTodayCount: stats.personaSentTodayCount,
       targetUnansweredStreak: stats.targetUnansweredStreak,

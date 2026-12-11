@@ -10,6 +10,7 @@
 
 import { execFileSync } from "node:child_process";
 import { runMemoCliCommand, runMemoryCliCommand } from "./cli/memory-memo-commands.js";
+import { runScheduleCliCommand } from "./cli/schedule-commands.js";
 import {
   runCompactCliCommand,
   runDreamCliCommand,
@@ -61,6 +62,9 @@ World & Runtime Commands:
 
   ema world defer --channel <id> [--seconds <n>] [--reason <text>] [--cancel] [--list] [--url <url>]
     Schedule (or cancel/list) a non-blocking, interruptible patience timer for a channel
+
+  ema schedule [set|ls|cancel] (--in <dur> | --at <time>) --note "<text>" [--kind thought|commitment|self_activity]
+    Companion-owned Self-Schedule for intentional future wakeups & commitments
 
   ema memo [add|ls|done|reopen|archive|update|rm] [options]
     Manage scoped personal todos, memos, and bookmarks via the hosted EMA Hub
@@ -299,6 +303,8 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
       return runSandboxCliCommand(args);
     case "world":
       return runWorldCliCommand(args, printEmaCliUsage);
+    case "schedule":
+      return runScheduleCliCommand(args);
     case "memory":
       return runMemoryCliCommand(args);
     case "memo":

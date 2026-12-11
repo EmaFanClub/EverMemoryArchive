@@ -306,9 +306,11 @@ export async function loadLifeRhythmSummary(): Promise<void> {
       return;
     }
     const reasonMap: Record<string, string> = {
+      self_schedule_due: "自己定下的",
       morning_wake: "明早醒来",
+      safety_net: "长周期兜底",
       open_loop_due: "约定提醒",
-      organic_rhythm: "日常看看",
+      organic_rhythm: "兜底看看",
       startup_catch_up: "重启后检查",
       first_run_warmup: "首次问候",
       self_paced: "自定节奏",
@@ -329,7 +331,10 @@ export async function loadLifeRhythmSummary(): Promise<void> {
       { label: "下次醒来", val: nextStr },
       { label: "休息时间", val: quietStr },
       { label: "今日主动发消息", val: `${p.personaSentTodayCount ?? 0} / ${p.quietPolicy?.dailyProactiveCap ?? 4}` },
-      { label: "待办 / 日记", val: `${p.openLoopsCount ?? 0} 条 / ${p.journalCount ?? 0} 篇` },
+      {
+        label: "自排期 / 日记",
+        val: `${p.pendingSelfSchedulesCount ?? 0} 条 / ${p.journalCount ?? 0} 篇`,
+      },
     ]
       .map(
         (box) =>
@@ -337,39 +342,53 @@ export async function loadLifeRhythmSummary(): Promise<void> {
       )
       .join("");
 
+    const upcomingSchedules: Array<Record<string, unknown>> = Array.isArray(p.upcomingSelfSchedules)
+      ? p.upcomingSelfSchedules.slice(0, 4)
+      : [];
+    const kindMap: Record<string, string> = {
+      thought: "念头",
+      commitment: "约定",
+      self_activity: "小安排",
+    };
+    const scheduleRows = upcomingSchedules.map((s) => {
+      const kindLabel = kindMap[String(s.kind || "thought")] || "安排";
+      const noteText = String(s.note || "").trim() || "待定";
+      return `<div class="life-tick-row"><span class="life-tick-main"><strong>[计划·${escapeHtml(kindLabel)}]</strong> ${escapeHtml(noteText)}</span><span class="life-tick-time">${escapeHtml(fmtClock(s.fireAtMs))}</span></div>`;
+    });
+
     const ticks: Array<Record<string, unknown>> = Array.isArray(p.recentTicks)
       ? p.recentTicks.slice(0, 3)
       : [];
     if (ticksEl) {
-      ticksEl.innerHTML = ticks.length
-        ? ticks
-            .map((t) => {
-              const policyAction = String(t.policyAction || "");
-              const deliveryStatus = String(t.deliveryStatus || "");
-              const rawReason = String(t.intentReason || "");
-              const isSilentCap =
-                policyAction === "record_as_diary_only" || rawReason.includes("missing spoken text");
-              const statusTag =
-                deliveryStatus === "delivered"
-                  ? "已发送"
-                  : t.intentKind === "diary_only"
-                    ? "记了日记"
-                    : isSilentCap
-                      ? "没打扰"
-                      : deliveryStatus === "failed"
-                        ? "未发送"
-                        : "安静待着";
-              const rawTitle = String(t.messagePreview || t.title || "").trim();
-              const preview =
-                !rawTitle || rawTitle === "actor_session_idle"
-                  ? isSilentCap
-                    ? "今日主动消息已达上限，安静待着没打扰"
-                    : "醒来看了一眼，没有发消息"
-                  : rawTitle;
-              return `<div class="life-tick-row"><span class="life-tick-main"><strong>[${escapeHtml(statusTag)}]</strong> ${escapeHtml(preview)}</span><span class="life-tick-time">${escapeHtml(fmtClock(t.evaluatedAtMs))}</span></div>`;
-            })
-            .join("")
-        : `<div class="meta-label">暂无近期动态</div>`;
+      const tickRows = ticks.map((t) => {
+        const policyAction = String(t.policyAction || "");
+        const deliveryStatus = String(t.deliveryStatus || "");
+        const rawReason = String(t.intentReason || "");
+        const isSilentCap =
+          policyAction === "record_as_diary_only" || rawReason.includes("missing spoken text");
+        const statusTag =
+          deliveryStatus === "delivered"
+            ? "已发送"
+            : t.intentKind === "diary_only"
+              ? "记了日记"
+              : isSilentCap
+                ? "没打扰"
+                : deliveryStatus === "failed"
+                  ? "未发送"
+                  : "安静待着";
+        const rawTitle = String(t.messagePreview || t.title || "").trim();
+        const preview =
+          !rawTitle || rawTitle === "actor_session_idle" || rawTitle === "ambient_check"
+            ? isSilentCap
+              ? "今日主动消息已达上限，安静待着没打扰"
+              : "醒来看了一眼，没有发消息"
+            : rawTitle;
+        return `<div class="life-tick-row"><span class="life-tick-main"><strong>[${escapeHtml(statusTag)}]</strong> ${escapeHtml(preview)}</span><span class="life-tick-time">${escapeHtml(fmtClock(t.evaluatedAtMs))}</span></div>`;
+      });
+      ticksEl.innerHTML =
+        scheduleRows.length > 0 || tickRows.length > 0
+          ? [...scheduleRows, ...tickRows].join("")
+          : `<div class="meta-label">暂无安排与近期动态</div>`;
     }
   } catch {
     if (metaEl) metaEl.textContent = "作息状态暂不可用";

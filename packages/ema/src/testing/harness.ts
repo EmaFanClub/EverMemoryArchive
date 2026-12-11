@@ -18,7 +18,12 @@ import os from "node:os";
 import path from "node:path";
 import { EmaConversationFlowTracker, type ConversationFlowSnapshot } from "../activities/flow-state.js";
 import { selectProactiveMoment } from "../activities/proactive-moments.js";
-import type { OpenLoopRecord, ProactiveMomentSelection } from "../activities/types.js";
+import { EmaActivityStore } from "../activities/store.js";
+import type {
+  OpenLoopRecord,
+  ProactiveMomentSelection,
+  SelfScheduleRecord,
+} from "../activities/types.js";
 import {
   DEFAULT_BUDGET_POLICY,
   EmaBudgetLedger,
@@ -44,6 +49,7 @@ import {
   type BilibiliTestFixtureVideo,
 } from "./session-discovery.js";
 import { createTestToolFirewall } from "./tool-firewall.js";
+import { mountHarnessScheduleRoutes } from "./harness-schedule-routes.js";
 
 export {
   discoverLatestAgentRouteSession,
@@ -123,6 +129,7 @@ export class EmaTestHarness {
   readonly inputBatcher: SimpleEmaInputBatcher;
   readonly flowTracker: EmaConversationFlowTracker;
   readonly qqWorld: FakeQqBotWorld;
+  readonly activityStore: EmaActivityStore;
 
   private readonly options: EmaTestHarnessOptions;
   private currentTimeMs: number;
@@ -168,6 +175,7 @@ export class EmaTestHarness {
       liveFlowWindowMs: options.liveFlowWindowMs ?? 8 * 60_000,
       botName: options.botName ?? "大肥鱼",
     });
+    this.activityStore = new EmaActivityStore(":memory:");
   }
 
   get worldUrl(): string {
@@ -218,6 +226,13 @@ export class EmaTestHarness {
 
   getDeferredTimers() {
     return [...this.deferredTimers];
+  }
+
+  listSelfSchedules(includeAll = false): SelfScheduleRecord[] {
+    return this.activityStore.listSelfSchedules({
+      ...(!includeAll ? { statuses: ["pending"] } : {}),
+      limit: 20,
+    });
   }
 
   getTurns(): EmaTestTurnResult[] {
@@ -284,6 +299,17 @@ export class EmaTestHarness {
         },
         "Test harness defer endpoint",
       ),
+    );
+
+    this.disposables.push(
+      ...mountHarnessScheduleRoutes({
+        router: this.router,
+        activityStore: this.activityStore,
+        personaId: this.personaId,
+        defaultChannelId: this.defaultChannelId,
+        now: () => this.currentTimeMs,
+        timeZone: "Asia/Shanghai",
+      }),
     );
 
     this.disposables.push(
@@ -538,6 +564,13 @@ export class EmaTestHarness {
       return droppedTurn;
     }
 
+    this.activityStore.recordUserInbound({
+      world: "qqbot",
+      channelId: params.channelId,
+      scope: params.channelId,
+      nowMs: this.currentTimeMs,
+    });
+
     const flowBefore = this.flowTracker.recordUserTurn({
       world: "qqbot",
       channelId: params.channelId,
@@ -669,6 +702,8 @@ export class EmaTestHarness {
     consecutiveUnansweredCount?: number;
     canPostProactive?: boolean;
     policyReason?: string;
+    dueSelfSchedule?: SelfScheduleRecord | null;
+    isNightlightCheckin?: boolean;
     dueOpenLoops?: OpenLoopRecord[];
     softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
     commonGround?: CommonGroundMap;
@@ -696,6 +731,17 @@ export class EmaTestHarness {
         commonGround: options?.commonGround,
       });
 
+    const dueSelfSchedule = options?.dueSelfSchedule ?? null;
+    const upcomingSelfSchedules = this.activityStore
+      .listSelfSchedules({
+        world: "qqbot",
+        channelId,
+        scope: channelId,
+        statuses: ["pending"],
+        limit: 5,
+      })
+      .filter((s) => s.id !== dueSelfSchedule?.id);
+
     const prompt = buildWorldIdleWakeupPrompt(
       {
         targetWorld: "qqbot",
@@ -704,6 +750,9 @@ export class EmaTestHarness {
         hoursSinceLastUserMessage,
         canPostProactive,
         policyReason,
+        dueSelfSchedule,
+        upcomingSelfSchedules,
+        isNightlightCheckin: options?.isNightlightCheckin,
         dueOpenLoops: options?.dueOpenLoops,
         moment,
         softThreads: options?.softThreads,
@@ -811,10 +860,14 @@ export class EmaTestHarness {
           })
         : this.flowTracker.getSnapshot("qqbot", channelId, this.currentTimeMs);
 
+    if (dueSelfSchedule) {
+      this.activityStore.markSelfScheduleFired(dueSelfSchedule.id, this.currentTimeMs);
+    }
+
     const result: EmaTestTurnResult & { moment: ProactiveMomentSelection } = {
       turnIndex,
       channelId,
-      userText: `[idle_wakeup:${moment.kind}]`,
+      userText: dueSelfSchedule ? `[self_schedule:${dueSelfSchedule.kind}]` : `[ambient_check]`,
       senderName: "idle_wakeup",
       mentioned: false,
       forwardedToAgent: true,
@@ -831,6 +884,51 @@ export class EmaTestHarness {
     };
     this.turns.push(result);
     return result;
+  }
+
+  /**
+   * Advances virtual clock to the next pending self-schedule (when `advanceToNext` is true)
+   * and fires it through the canonical `<Event type="self_schedule">` path.
+   */
+  async runDueSelfSchedule(options?: {
+    channelId?: string;
+    advanceToNext?: boolean;
+    canPostProactive?: boolean;
+    policyReason?: string;
+  }): Promise<(EmaTestTurnResult & { firedSchedule: SelfScheduleRecord }) | null> {
+    if (!this.started) {
+      await this.start();
+    }
+    const channelId = options?.channelId ?? this.defaultChannelId;
+    const route = { world: "qqbot", channelId, scope: channelId };
+    let due = this.activityStore.listDueSelfSchedules(route, this.currentTimeMs, 1)[0] ?? null;
+    if (!due && options?.advanceToNext) {
+      const next = this.activityStore.getNextPendingSelfSchedule(route);
+      if (next) {
+        if (next.fireAtMs > this.currentTimeMs) {
+          this.setTime(next.fireAtMs);
+        }
+        due = next;
+      }
+    }
+    if (!due) return null;
+    const stats = this.activityStore.getDeliveryStats(
+      this.currentTimeMs - 86_400_000,
+      this.currentTimeMs + 86_400_000,
+      route,
+    );
+    const hoursSinceLastUserMessage =
+      stats.targetLastInboundAtMs !== null
+        ? Math.max(0, (this.currentTimeMs - stats.targetLastInboundAtMs) / 3600_000)
+        : 2.0;
+    const turn = await this.idleWakeup({
+      channelId,
+      dueSelfSchedule: due,
+      hoursSinceLastUserMessage,
+      canPostProactive: options?.canPostProactive ?? true,
+      policyReason: options?.policyReason ?? "allowed",
+    });
+    return { ...turn, firedSchedule: due };
   }
 
   async dispose(): Promise<void> {
@@ -868,6 +966,12 @@ export class EmaTestHarness {
         // ignore
       }
       this.budgetLedger = null;
+    }
+
+    try {
+      this.activityStore.dispose();
+    } catch {
+      // ignore
     }
 
     // 4. Remove isolated temp directory

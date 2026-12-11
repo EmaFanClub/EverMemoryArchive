@@ -224,8 +224,51 @@ export async function runMemoryCliCommand(args: string[]): Promise<void> {
     return;
   }
 
+  if (sub === "context" || sub === "ctx") {
+    const hubData = await tryHubGet(`/world/memory/context${personaQuery}`);
+    let ctxData: { commonGround?: any; softThreads?: any[] } | null = hubData
+      ? { commonGround: hubData.commonGround, softThreads: hubData.softThreads }
+      : null;
+    if (!ctxData) {
+      const localDir = resolveLocalPersonaDir();
+      if (localDir && fs.existsSync(path.join(localDir, "cognitive-state.json"))) {
+        const state = JSON.parse(
+          fs.readFileSync(path.join(localDir, "cognitive-state.json"), "utf8"),
+        );
+        ctxData = {
+          commonGround: state.commonGround || { explored: [], openDimensions: [] },
+          softThreads: Array.isArray(state.softThreads) ? state.softThreads : [],
+        };
+      }
+    }
+    if (!ctxData) {
+      throw new Error(
+        "[EMA Memory CLI] Unable to locate World Hub or local cognitive-state.json.",
+      );
+    }
+    if (asJson) {
+      console.log(JSON.stringify(ctxData, null, 2));
+      return;
+    }
+    const explored = Array.isArray(ctxData.commonGround?.explored)
+      ? ctxData.commonGround.explored
+      : [];
+    const threads = Array.isArray(ctxData.softThreads) ? ctxData.softThreads : [];
+    console.log("=== Common Ground ===");
+    if (explored.length === 0) console.log("(none)");
+    for (const item of explored) {
+      console.log(`- [${item.dimension}] ${item.summary}`);
+    }
+    console.log("=== Soft Threads ===");
+    if (threads.length === 0) console.log("(none)");
+    for (const t of threads) {
+      console.log(`- ${t.topic}: ${t.context}`);
+    }
+    return;
+  }
+
   throw new Error(
-    `[EMA Memory CLI] Unknown subcommand "${sub}". Use: ls | read <sceneId> | epoch <epochId>.`,
+    `[EMA Memory CLI] Unknown subcommand "${sub}". Use: ls | read <sceneId> | epoch <epochId> | context.`,
   );
 }
 

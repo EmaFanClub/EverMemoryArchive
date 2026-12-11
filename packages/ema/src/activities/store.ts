@@ -19,6 +19,19 @@ import {
   type ActivityDeliveryStats,
   type RouteKey,
 } from "./store-schema.js";
+import {
+  cancelSelfScheduleOnDb,
+  countPendingSelfSchedulesOnDb,
+  createSelfScheduleOnDb,
+  expireStaleSelfSchedulesOnDb,
+  getNextPendingSelfScheduleOnDb,
+  getSelfScheduleByIdOnDb,
+  listDueSelfSchedulesOnDb,
+  listSelfSchedulesOnDb,
+  markSelfScheduleFiredOnDb,
+  postponeSelfScheduleOnDb,
+  supersedeSelfSchedulesOnInboundOnDb,
+} from "./self-schedule.js";
 import type {
   DreamJournalEntry,
   DreamJournalKind,
@@ -26,6 +39,9 @@ import type {
   OpenLoopStatus,
   ProactiveDeliveryRecord,
   ProactiveMomentKind,
+  SelfScheduleKind,
+  SelfScheduleRecord,
+  SelfScheduleStatus,
 } from "./types.js";
 
 export type { ActivityDeliveryStats, RouteKey } from "./store-schema.js";
@@ -558,6 +574,7 @@ export class EmaActivityStore {
           inbound_seq = route_inbound_watermarks.inbound_seq + 1
       `)
       .run(input.world, input.channelId, input.scope, nowMs);
+    supersedeSelfSchedulesOnInboundOnDb(this.db, input, nowMs);
   }
 
   getDeliveryStats(
@@ -830,6 +847,78 @@ export class EmaActivityStore {
       lastTickAtMs: typeof tickRow?.last_tick === "number" ? tickRow.last_tick : null,
       lastInboundAtMs: typeof inboundRow?.last_in === "number" ? inboundRow.last_in : null,
     };
+  }
+
+  createSelfSchedule(input: {
+    id?: string;
+    personaId: string;
+    world: string;
+    channelId: string;
+    scope: string;
+    kind?: SelfScheduleKind;
+    fireAtMs: number;
+    note: string;
+    cancelOnUserReply?: boolean;
+    nowMs?: number;
+  }): SelfScheduleRecord {
+    this.assertOpen();
+    return createSelfScheduleOnDb(this.db, input);
+  }
+
+  getSelfScheduleById(id: string): SelfScheduleRecord | null {
+    this.assertOpen();
+    return getSelfScheduleByIdOnDb(this.db, id);
+  }
+
+  listSelfSchedules(filter?: {
+    world?: string;
+    channelId?: string;
+    scope?: string;
+    statuses?: SelfScheduleStatus[];
+    limit?: number;
+  }): SelfScheduleRecord[] {
+    this.assertOpen();
+    return listSelfSchedulesOnDb(this.db, filter);
+  }
+
+  getNextPendingSelfSchedule(route?: RouteKey): SelfScheduleRecord | null {
+    this.assertOpen();
+    return getNextPendingSelfScheduleOnDb(this.db, route);
+  }
+
+  listDueSelfSchedules(route: RouteKey, dueBeforeMs: number, limit = 5): SelfScheduleRecord[] {
+    this.assertOpen();
+    return listDueSelfSchedulesOnDb(this.db, route, dueBeforeMs, limit);
+  }
+
+  cancelSelfSchedule(id: string, nowMs = Date.now()): boolean {
+    this.assertOpen();
+    return cancelSelfScheduleOnDb(this.db, id, nowMs);
+  }
+
+  markSelfScheduleFired(id: string, nowMs = Date.now()): boolean {
+    this.assertOpen();
+    return markSelfScheduleFiredOnDb(this.db, id, nowMs);
+  }
+
+  postponeSelfSchedule(id: string, newFireAtMs: number, nowMs = Date.now()): boolean {
+    this.assertOpen();
+    return postponeSelfScheduleOnDb(this.db, id, newFireAtMs, nowMs);
+  }
+
+  supersedeSelfSchedulesOnInbound(route: RouteKey, nowMs = Date.now()): number {
+    this.assertOpen();
+    return supersedeSelfSchedulesOnInboundOnDb(this.db, route, nowMs);
+  }
+
+  expireStaleSelfSchedules(nowMs = Date.now()): number {
+    this.assertOpen();
+    return expireStaleSelfSchedulesOnDb(this.db, nowMs);
+  }
+
+  countPendingSelfSchedules(route?: RouteKey): number {
+    this.assertOpen();
+    return countPendingSelfSchedulesOnDb(this.db, route);
   }
 
   dispose(): void {

@@ -445,34 +445,54 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
     expect(seenKinds.has("life_snippet")).toBe(true);
     expect(seenKinds.has("seeking_input")).toBe(true);
 
-    // 5. EmaTestHarness.idleWakeup renders factual <Moment> + <SoftThreads> + <CommonGround> without link pressure
+    // 5. EmaTestHarness.idleWakeup renders clean <Event type="ambient_check"> (zero <Moment> roulette)
+    //    and <Event type="self_schedule"> when companion schedules her own wakeup via /world/schedule
     const harness = createEmaTestHarness({
       mode: "mock",
       initialTimeMs: Date.parse("2026-12-09T17:30:00+08:00"),
       mockActor: async (ctx) => {
-        expect(ctx.prompt).toContain('<Moment kind="care_checkin" allowExternalBrowse="false"');
-        expect(ctx.prompt).toContain("不推外部链接");
-        expect(ctx.prompt).not.toContain("/world/bilibili/actions/browse");
+        if (ctx.prompt.includes('type="self_schedule"')) {
+          expect(ctx.prompt).toContain("<MyNote>问问主人开完会没</MyNote>");
+          expect(ctx.prompt).not.toContain("<Moment ");
+        } else {
+          expect(ctx.prompt).toContain('<Event type="ambient_check">');
+          expect(ctx.prompt).toContain("<RecentThreads>");
+          expect(ctx.prompt).toContain("<CommonGround>");
+          expect(ctx.prompt).not.toContain("<Moment ");
+        }
         await ctx.postWorldAction("/world/qqbot/actions/message.post", {
           channel: ctx.channelId,
           proactive: true,
-          message: "傍晚啦，刚才眯那一会儿醒了没呀，要是还迷糊就先喝口温水缓一缓",
+          message: "傍晚啦，刚才忙完那一阵没呀",
         });
       },
     });
     activeHarnesses.push(harness);
     await harness.start();
     const wake = await harness.idleWakeup({
-      moment: {
-        kind: "care_checkin",
-        reason: "afternoon_nap_followup",
-        allowExternalBrowse: false,
-        isNightlightCheckin: false,
-      },
       softThreads,
       commonGround,
     });
     expect(wake.outboundBubbles).toHaveLength(1);
     expect(wake.outboundBubbles[0].message).not.toMatch(/https?:\/\/|BV1/);
+
+    // Self-Schedule round-trip through isolated /world/schedule + virtual clock fast-forward
+    const schRes = await fetch(`${harness.worldUrl}/world/schedule`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        channelId: harness.defaultChannelId,
+        in: "2h",
+        kind: "thought",
+        note: "问问主人开完会没",
+      }),
+    });
+    expect(schRes.ok).toBe(true);
+    expect(harness.listSelfSchedules()).toHaveLength(1);
+    const fired = await harness.runDueSelfSchedule({ advanceToNext: true });
+    expect(fired).not.toBeNull();
+    expect(fired?.firedSchedule.note).toBe("问问主人开完会没");
+    expect(fired?.outboundBubbles).toHaveLength(1);
+    expect(harness.listSelfSchedules()).toHaveLength(0);
   });
 });

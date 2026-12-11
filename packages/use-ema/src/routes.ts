@@ -15,8 +15,16 @@ import {
   type WorkbenchHost,
 } from "./module.js";
 
+import type {
+  ProactiveOutboundBrakeDecision,
+  ProactiveOutboundBrakeRequest,
+} from "./services/companion-runtime.js";
+
 export interface UseEmaRoutesDeps extends UseEmaRuntimeOptions {
   host?: WorkbenchHost;
+  checkProactiveOutboundBrake?: (
+    req: ProactiveOutboundBrakeRequest,
+  ) => ProactiveOutboundBrakeDecision;
 }
 
 export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
@@ -47,12 +55,58 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
           throw err;
         }
       }
+      let proactiveBrake: ProactiveOutboundBrakeDecision | null = null;
+      const msgPostMatch =
+        rawReq.method === "POST"
+          ? subPath.match(/^\/world\/([^/]+)\/actions\/message\.post$/)
+          : null;
+      if (msgPostMatch && bodyBytes && deps.checkProactiveOutboundBrake) {
+        try {
+          const parsed = JSON.parse(Buffer.from(bodyBytes).toString("utf8")) as Record<
+            string,
+            unknown
+          >;
+          if (parsed && parsed.proactive === true && typeof parsed.channelId === "string") {
+            const worldId = decodeURIComponent(msgPostMatch[1]);
+            const msgPreview =
+              typeof parsed.message === "string"
+                ? parsed.message
+                : typeof parsed.voice === "string"
+                  ? parsed.voice
+                  : "";
+            proactiveBrake = deps.checkProactiveOutboundBrake({
+              world: worldId,
+              channelId: parsed.channelId,
+              messagePreview: msgPreview,
+            });
+            if (!proactiveBrake.allow) {
+              return c.json(
+                {
+                  ok: false,
+                  blocked: true,
+                  error: proactiveBrake.reason,
+                  ...(proactiveBrake.nextAllowedAtMs !== undefined
+                    ? { nextAllowedAtMs: proactiveBrake.nextAllowedAtMs }
+                    : {}),
+                },
+                429,
+              );
+            }
+          }
+        } catch {
+          // Let downstream router validate malformed JSON bodies
+        }
+      }
       const forwarded = new Request(targetUrl.toString(), {
         method: rawReq.method,
         headers: rawReq.headers,
         body: bodyBytes ? Buffer.from(bodyBytes) : undefined,
       });
-      return await deps.worldHub.router.app.fetch(forwarded);
+      const response = await deps.worldHub.router.app.fetch(forwarded);
+      if (response.ok && proactiveBrake?.recordDeliveryAfterSend) {
+        proactiveBrake.recordDeliveryAfterSend();
+      }
+      return response;
     }
 
     const query: Record<string, string> = {};

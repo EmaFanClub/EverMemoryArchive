@@ -74,6 +74,56 @@ export function registerHubMemoryAndMemoRoutes(
   const { loadLatestConfig, personalMemoStores, getOrCreatePersonalMemoStore } = companion;
 
   hub.router.serve(
+    "/world/memory/context",
+    (ctx) => {
+      if (ctx.method !== "GET") {
+        return jsonRes({ error: "GET required." }, 405);
+      }
+      const latestCfg = loadLatestConfig();
+      let personaId: string | null;
+      try {
+        personaId = resolveMemoryPersonaId(ctx.query.get("persona"), latestCfg);
+      } catch (err) {
+        return jsonRes({ error: err instanceof Error ? err.message : "Invalid persona." }, 400);
+      }
+      if (!personaId) {
+        return jsonRes({ error: "Persona not found." }, 404);
+      }
+      const statePath = path.join(latestCfg.personasDir, personaId, "cognitive-state.json");
+      let commonGround: { explored: any[]; openDimensions: string[] } = {
+        explored: [],
+        openDimensions: [],
+      };
+      let softThreads: any[] = [];
+      if (fs.existsSync(statePath)) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(statePath, "utf8")) as {
+            commonGround?: { explored?: any[]; openDimensions?: string[] };
+            softThreads?: any[];
+          };
+          if (parsed.commonGround && typeof parsed.commonGround === "object") {
+            commonGround = {
+              explored: Array.isArray(parsed.commonGround.explored)
+                ? parsed.commonGround.explored
+                : [],
+              openDimensions: Array.isArray(parsed.commonGround.openDimensions)
+                ? parsed.commonGround.openDimensions
+                : [],
+            };
+          }
+          if (Array.isArray(parsed.softThreads)) {
+            softThreads = parsed.softThreads;
+          }
+        } catch {
+          // Ignore malformed JSON
+        }
+      }
+      return jsonRes({ ok: true, personaId, commonGround, softThreads }, 200, true);
+    },
+    "Read-only on-demand lookup of companion Common Ground and Soft Threads",
+  );
+
+  hub.router.serve(
     "/world/memory/scenes",
     (ctx) => {
       if (ctx.method !== "GET") {

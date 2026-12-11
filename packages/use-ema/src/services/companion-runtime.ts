@@ -41,6 +41,28 @@ export interface CompanionRuntimeDeps {
   mediaScratchpad: EmaMediaScratchpad;
 }
 
+export interface ProactiveOutboundBrakeRequest {
+  world: string;
+  channelId: string;
+  messagePreview?: string;
+}
+
+export interface ProactiveOutboundBrakeDecision {
+  allow: boolean;
+  reason: string;
+  nextAllowedAtMs?: number;
+  recordDeliveryAfterSend?: (adapterMessageId?: string) => void;
+}
+
+export interface CompanionWorldEventTrigger {
+  world: string;
+  channelId?: string;
+  personaId?: string;
+  title: string;
+  note: string;
+  delaySeconds?: number;
+}
+
 export interface CompanionRuntime {
   readonly inputBatcher: SimpleEmaInputBatcher;
   readonly deferManager: EmaChannelDeferManager;
@@ -68,6 +90,14 @@ export interface CompanionRuntime {
   enrichPendingMessage: (
     req: EmaWorldMediaEnrichRequest,
   ) => Promise<{ updatedInPlace: boolean } | null>;
+  checkProactiveOutboundBrake: (
+    req: ProactiveOutboundBrakeRequest,
+  ) => ProactiveOutboundBrakeDecision;
+  triggerWorldEvent: (event: CompanionWorldEventTrigger) => {
+    accepted: boolean;
+    scheduleId?: string;
+    reason?: string;
+  };
   startConfiguredActivitySchedulers: () => void;
   dispose: () => void;
 }
@@ -419,6 +449,113 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     return { updatedInPlace: false };
   };
 
+  const checkProactiveOutboundBrake = (
+    req: ProactiveOutboundBrakeRequest,
+  ): ProactiveOutboundBrakeDecision => {
+    const world = req.world.trim();
+    const channelId = req.channelId.trim();
+    if (!world || !channelId) {
+      return { allow: true, reason: "no_route" };
+    }
+    const preferred = channelLastPersona.get(routeTupleKey(world, channelId));
+    const resolved = resolveTargetPersona(world, preferred);
+    if (!resolved) {
+      return { allow: true, reason: "no_bound_persona" };
+    }
+    const scheduler = getOrCreateActivityScheduler(resolved.personaId, resolved.latestCfg, {
+      startTimer: true,
+    });
+    if (!scheduler) {
+      return { allow: true, reason: "no_scheduler" };
+    }
+    const status = scheduler.getStatus();
+    const scope =
+      status.pinnedRoute && status.pinnedRoute.channelId === channelId
+        ? status.pinnedRoute.scope
+        : channelId;
+    const route = { world, channelId, scope };
+    const gate = scheduler.evaluateProactiveOutbound(route);
+    if (!gate.allow) {
+      return {
+        allow: false,
+        reason: `quiet_policy_blocked:${gate.reason}`,
+        ...(gate.nextAllowedAtMs !== undefined ? { nextAllowedAtMs: gate.nextAllowedAtMs } : {}),
+      };
+    }
+    if (gate.managedByActiveTick) {
+      return { allow: true, reason: gate.reason };
+    }
+    return {
+      allow: true,
+      reason: gate.reason,
+      recordDeliveryAfterSend: (adapterMessageId?: string) => {
+        try {
+          const nowMs = Date.now();
+          scheduler.store.commitProactiveDelivery({
+            intentId: `outbound_${nowMs}`,
+            world,
+            channelId,
+            scope,
+            activityId: "outbound-proactive",
+            loopId: null,
+            mood: "calm",
+            title: "主动消息",
+            messagePreview: (req.messagePreview || "(proactive message)").slice(0, 160),
+            diaryNote: (req.messagePreview || "主动发了一条消息。").slice(0, 240),
+            adapterMessageId: adapterMessageId ?? null,
+            nowMs,
+          });
+        } catch {
+          // Non-fatal accounting error
+        }
+      },
+    };
+  };
+
+  const triggerWorldEvent = (
+    event: CompanionWorldEventTrigger,
+  ): { accepted: boolean; scheduleId?: string; reason?: string } => {
+    const resolved = resolveTargetPersona(event.world, event.personaId);
+    if (!resolved) {
+      return { accepted: false, reason: "no_bound_persona" };
+    }
+    const scheduler = getOrCreateActivityScheduler(resolved.personaId, resolved.latestCfg, {
+      startTimer: true,
+    });
+    if (!scheduler) {
+      return { accepted: false, reason: "no_scheduler" };
+    }
+    const status = scheduler.getStatus();
+    const fallbackRoute = status.pinnedRoute || status.lastActiveRoute;
+    const channelId = event.channelId?.trim() || fallbackRoute?.channelId || "";
+    const world = fallbackRoute?.world || event.world.trim();
+    const scope =
+      fallbackRoute && fallbackRoute.channelId === channelId ? fallbackRoute.scope : channelId;
+    if (!world || !channelId || !scope) {
+      return { accepted: false, reason: "no_target_route" };
+    }
+    try {
+      const delayMs = Math.max(60_000, Math.round((event.delaySeconds ?? 60) * 1000));
+      const rec = scheduler.store.createSelfSchedule({
+        personaId: resolved.personaId,
+        world,
+        channelId,
+        scope,
+        kind: "self_activity",
+        fireAtMs: Date.now() + delayMs,
+        note: `[${event.title.trim()}] ${event.note.trim()}`.slice(0, 240),
+        cancelOnUserReply: false,
+      });
+      scheduler.rescheduleForSelfSchedules();
+      return { accepted: true, scheduleId: rec.id };
+    } catch (err) {
+      return {
+        accepted: false,
+        reason: err instanceof Error ? err.message : "schedule_failed",
+      };
+    }
+  };
+
   const startConfiguredActivitySchedulers = () => {
     const startupActivityPersonas = new Set<string>(
       Object.keys(emaConfig.activities?.personas ?? {}),
@@ -475,6 +612,8 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     getOrCreateMicroDreamCoordinator,
     dispatchToCompanion,
     enrichPendingMessage,
+    checkProactiveOutboundBrake,
+    triggerWorldEvent,
     startConfiguredActivitySchedulers,
     dispose,
   };

@@ -201,6 +201,24 @@ export function evaluateQuietPolicy(input: QuietPolicyEvalInput): QuietPolicyDec
     };
   }
 
+  // 1b. Explicit user/companion commitments bypass quiet hours and soft cooldown,
+  //     subject only to hard scope isolation (checked above) and a hard daily sanity ceiling.
+  if (intent.commitment === true) {
+    const hardCap = cfg.dailyProactiveCap + 2;
+    if (input.sentTodayCount >= hardCap) {
+      return {
+        allow: false,
+        action: "record_as_diary_only",
+        reason: `commitment_cap_reached:${input.sentTodayCount}/${hardCap}`,
+      };
+    }
+    return {
+      allow: true,
+      action: "deliver",
+      reason: "allowed_commitment",
+    };
+  }
+
   // 2. Quiet hours check (bypassed only if user messaged in this SAME scope within `[0, graceMs]`).
   const { minuteOfDay } = getLocalTimeParts(nowMs, cfg.timeZone);
   const inQuiet = isMinuteInQuietHours(

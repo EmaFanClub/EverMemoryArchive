@@ -8,8 +8,12 @@
 
 import { formatBatchToXml } from "../input-batcher.js";
 import { formatFlowStateXml, type ConversationFlowSnapshot } from "../activities/flow-state.js";
-import { formatProactiveMomentXml } from "../activities/proactive-moments.js";
-import type { OpenLoopRecord, ProactiveMomentSelection } from "../activities/types.js";
+import { formatSelfScheduleLocalTime } from "../activities/self-schedule.js";
+import type {
+  OpenLoopRecord,
+  ProactiveMomentSelection,
+  SelfScheduleRecord,
+} from "../activities/types.js";
 import type { CommonGroundMap } from "../cognition/types.js";
 import type { EmaInput } from "../interfaces.js";
 
@@ -96,7 +100,7 @@ export function buildWorldAgentTurnPrompt(
     ...(observerFollowUpHint ? [observerFollowUpHint] : []),
     `请作为你自己在真实聊天中自然回应：如需发消息给对方，请直接调用 exec_command 执行：`,
     `ema world post${urlFlag} /world/${worldId}/actions/message.post --channel "${channelId}" --message "你的回复"`,
-    `（工具与事实边界：对方让你刷/找视频或歌时可直接调用 /world/bilibili/actions/browse|inspect|watch|listen（用户明确要求时传 --trigger user_request；未调用 listen 时严禁假装听过旋律或人声）；涉及精确原话/数字/引语时先调 ema memory read${urlFlag}${personaFlag} <sceneId> 核查冷归档原文；判断对方还没打完字可调非阻塞 ema world defer${urlFlag} --channel "${channelId}" --seconds 6 --reason "简短原因"；注意 <Message time="HH:mm:ss"> 避免重复答擦肩消息；长定时用 penguin schedule add，严禁 sleep；耗时任务用 run_subagent(run_in_background: true)。）`,
+    `（工具与事实边界：想晚点再来找对方、定提醒或安排自己的事，用 ema schedule set${urlFlag} --channel "${channelId}" --in 2h --kind thought|commitment|self_activity --note "备忘"（不要用 sleep）；对方让你刷/找视频或歌时可直接调 /world/bilibili/actions/browse|inspect|watch|listen（用户明确要求时传 --trigger user_request；未调用 listen 严禁假装听过）；精确原话/数字先调 ema memory read${urlFlag}${personaFlag} <sceneId>；对方还没打完字可调 ema world defer${urlFlag} --channel "${channelId}" --seconds 6 --reason "简短原因"；注意 <Message time="HH:mm:ss"> 避免重复答擦肩消息；耗时任务用 run_subagent(run_in_background: true)。）`,
   ].join("\n");
 }
 
@@ -139,9 +143,13 @@ export interface BuildWorldIdleWakeupPromptEvent {
   hoursSinceLastUserMessage: number | null;
   canPostProactive: boolean;
   policyReason: string;
+  dueSelfSchedule?: SelfScheduleRecord | null;
+  upcomingSelfSchedules?: ReadonlyArray<SelfScheduleRecord>;
+  isNightlightCheckin?: boolean;
   dueOpenLoops?: ReadonlyArray<OpenLoopRecord>;
   upcomingOpenLoops?: ReadonlyArray<OpenLoopRecord>;
   interestsTopics?: ReadonlyArray<string>;
+  /** @deprecated Legacy roulette field ignored in Self-Schedule mode. */
   moment?: ProactiveMomentSelection;
   softThreads?: ReadonlyArray<{ topic: string; context: string; updatedAt?: string }>;
   commonGround?: CommonGroundMap;
@@ -150,14 +158,68 @@ export interface BuildWorldIdleWakeupPromptEvent {
 }
 
 /**
- * Builds the canonical, factual `<Event type="idle_wakeup">` turn injected into the companion's
- * ONE persistent `actor.session` (and shared identically by `EmaTestHarness`).
- *
- * Routes cleanly across all 5 proactive companionship moments (`care_checkin`, `memory_callback`,
- * `life_snippet`, `seeking_input`, `world_discovery`) without hard-locking idle wakes to Bilibili
- * link pushes or injecting ad-hoc style micro-management.
+ * Builds the factual `<Event type="self_schedule">` prompt when the companion's own
+ * self-scheduled wakeup arrives. Zero external `<Moment>` roulette or script directives.
  */
-export function buildWorldIdleWakeupPrompt(
+export function buildWorldSelfSchedulePrompt(
+  event: BuildWorldIdleWakeupPromptEvent & { dueSelfSchedule: SelfScheduleRecord },
+  nowMs: number = Date.now(),
+  worldUrl?: string,
+  personaId?: string,
+): string {
+  const urlFlag = worldUrl?.trim() ? ` --url "${worldUrl.trim()}"` : "";
+  const personaFlag = personaId?.trim() ? ` --persona "${personaId.trim()}"` : "";
+  const sch = event.dueSelfSchedule;
+  const scheduledAtText = formatSelfScheduleLocalTime(sch.createdAtMs);
+  const silenceText =
+    typeof event.hoursSinceLastUserMessage === "number" &&
+    Number.isFinite(event.hoursSinceLastUserMessage)
+      ? `${event.hoursSinceLastUserMessage.toFixed(1)}h`
+      : "unknown";
+
+  const upcomingXml =
+    event.upcomingSelfSchedules && event.upcomingSelfSchedules.length > 0
+      ? [
+          `  <UpcomingSchedules>`,
+          ...event.upcomingSelfSchedules
+            .slice(0, 4)
+            .map(
+              (s) =>
+                `    <Item id="${escapeXml(s.id)}" kind="${escapeXml(s.kind)}" at="${escapeXml(formatSelfScheduleLocalTime(s.fireAtMs))}">${escapeXml(s.note)}</Item>`,
+            ),
+          `  </UpcomingSchedules>`,
+        ].join("\n")
+      : "";
+
+  const postPermissionLine = event.preview
+    ? `当前为只读预览模式（preview=true），不要调用 message.post 发送消息。`
+    : event.canPostProactive
+      ? `如需给对方发消息，执行：\nema world post${urlFlag} /world/${event.targetWorld}/actions/message.post --channel "${event.targetChannelId}" --proactive --message "你的回复"`
+      : `当前受静默策略限制（原因：${event.policyReason}），本轮不要发群消息；可以安静做自己的事或改期。`;
+
+  return [
+    `当前本地时间: ${formatWorldLocalTimeContext(nowMs)}`,
+    ...(event.recentTurnsRecap ? [event.recentTurnsRecap] : []),
+    ``,
+    `<Event type="self_schedule" id="${escapeXml(sch.id)}" kind="${escapeXml(sch.kind)}" scheduledAt="${escapeXml(scheduledAtText)}">`,
+    `  <Target world="${escapeXml(event.targetWorld)}" channel="${escapeXml(event.targetChannelId)}" />`,
+    `  <SilenceHours>${silenceText}</SilenceHours>`,
+    `  <MyNote>${escapeXml(sch.note)}</MyNote>`,
+    `  <CanPostProactive allowed="${event.canPostProactive && !event.preview ? "true" : "false"}" reason="${escapeXml(event.policyReason)}" />`,
+    ...(upcomingXml ? [upcomingXml] : []),
+    `</Event>`,
+    ``,
+    `这是你自己之前定下的安排到点了。按你自己的想法自然处理即可：可以直接发消息、先去 B 站逛逛再决定要不要分享（未实际调 listen 严禁装作听过）、顺手用 ema schedule set${urlFlag} --channel "${event.targetChannelId}" --in 3h --kind thought --note "..." 排下一件事，或者觉得现在不必打扰就安静结束本轮。`,
+    `（如需回顾共同话题或精确旧对话，可调 ema memory context${urlFlag}${personaFlag} 或 ema memory read${urlFlag}${personaFlag} <sceneId>。）`,
+    postPermissionLine,
+  ].join("\n");
+}
+
+/**
+ * Builds the minimal, factual `<Event type="ambient_check">` long-horizon safety-net prompt
+ * fired only when the companion has no pending self-schedules for an extended period.
+ */
+export function buildWorldAmbientCheckPrompt(
   event: BuildWorldIdleWakeupPromptEvent,
   nowMs: number = Date.now(),
   worldUrl?: string,
@@ -165,114 +227,79 @@ export function buildWorldIdleWakeupPrompt(
 ): string {
   const urlFlag = worldUrl?.trim() ? ` --url "${worldUrl.trim()}"` : "";
   const personaFlag = personaId?.trim() ? ` --persona "${personaId.trim()}"` : "";
-  const allLoops = [...(event.dueOpenLoops ?? []), ...(event.upcomingOpenLoops ?? [])].slice(0, 5);
-  const loopsXml =
-    allLoops.length > 0
-      ? [
-          `  <OpenLoops>`,
-          ...allLoops.map(
-            (l) =>
-              `    <Loop id="${escapeXml(l.id)}" title="${escapeXml(l.title)}">${escapeXml(l.summary)}</Loop>`,
-          ),
-          `  </OpenLoops>`,
-        ].join("\n")
-      : "";
-  const threadsXml =
-    event.softThreads && event.softThreads.length > 0
-      ? [
-          `  <SoftThreads>`,
-          ...event.softThreads
-            .slice(-4)
-            .map((t) => `    <Thread topic="${escapeXml(t.topic)}">${escapeXml(t.context)}</Thread>`),
-          `  </SoftThreads>`,
-        ].join("\n")
-      : "";
-  const commonGroundXml =
-    event.commonGround && event.commonGround.explored.length > 0
-      ? [
-          `  <CommonGround>`,
-          ...event.commonGround.explored
-            .slice(-6)
-            .map(
-              (e) =>
-                `    <Known dimension="${escapeXml(e.dimension)}">${escapeXml(e.summary)}</Known>`,
-            ),
-          ...(event.commonGround.openDimensions.length > 0
-            ? [
-                `    <OpenDimensions>${escapeXml(event.commonGround.openDimensions.slice(0, 4).join("、"))}</OpenDimensions>`,
-              ]
-            : []),
-          `  </CommonGround>`,
-        ].join("\n")
-      : "";
-
-  const moment = event.moment;
-  const momentXml = moment ? formatProactiveMomentXml(moment) : "";
-  const allowExternalBrowse = moment ? moment.allowExternalBrowse : true;
-
   const silenceText =
     typeof event.hoursSinceLastUserMessage === "number" &&
     Number.isFinite(event.hoursSinceLastUserMessage)
       ? `${event.hoursSinceLastUserMessage.toFixed(1)}h`
       : "unknown";
 
-  const momentFactualHint = (() => {
-    if (!moment) return "";
-    if (moment.isNightlightCheckin) {
-      return `本轮为跨日轻守候（nightlight=true）：对方近期可能较忙或偏安静，不要推外部链接，也不要催回复，以你自己的性格发 1 句零压力的温暖在场问候即可（或选择静默）。`;
-    }
-    switch (moment.kind) {
-      case "care_checkin":
-        return `本轮情境为日常/状态惦记（care_checkin，不推外部链接）：结合当前时间、最近聊过的状态或 <OpenLoops> 里的关怀点，自然过来轻声关心或打声招呼即可。`;
-      case "memory_callback":
-        return `本轮情境为跨日轻线索回响（memory_callback，不推外部链接）：可顺着 <FocusThread> 或近期共同记忆轻轻提起一句，自然来聊。`;
-      case "life_snippet":
-        return `本轮情境为分享日常小日子（life_snippet，不推外部链接）：随口分享 1 件你自己的小念头、手账趣事或温和呼应 <CommonGroundDimension>，让对方即使只回个表情包也能轻松接住。`;
-      case "seeking_input":
-        return `本轮情境为轻请教/小选择（seeking_input，不推外部链接）：以你自己的口吻自然问对方一个小意见或二选一小偏好，轻松无压力。`;
-      case "world_discovery":
-      default:
-        return `本轮允许逛逛外部世界（world_discovery）：可用 /world/bilibili/actions/browse|inspect|watch|listen 看看或听听契合口味的内容（未实际调用 listen 时严禁假装听过旋律或人声）。`;
-    }
-  })();
+  const isNightlight =
+    event.isNightlightCheckin === true || event.moment?.isNightlightCheckin === true;
 
-  const browseBlock = allowExternalBrowse
-    ? [
-        `外部世界浏览命令参考：`,
-        `ema world post${urlFlag} /world/bilibili/actions/browse --body '{"keyword":"你想搜的词（省略看首页）","maxItems":8}'`,
-        `（挑中后可调 /world/bilibili/actions/inspect、/world/bilibili/actions/listen 或 /world/bilibili/actions/watch；受世界零用钱预算保护，未听过音频严禁假装听过。）`,
-        ...(event.interestsTopics && event.interestsTopics.length > 0
-          ? [`（平时兴趣参考：${event.interestsTopics.join("、")}；始终优先遵循最近聊天里对方提过的偏好与禁忌。）`]
-          : []),
-      ]
-    : [`（本轮无需刷 B 站或附带链接，纯粹像活在身边的伴侣一样自然过来打个招呼或聊一句即可。）`];
+  const knownSummary =
+    event.commonGround && event.commonGround.explored.length > 0
+      ? event.commonGround.explored
+          .slice(-3)
+          .map((e) => `${e.dimension}:${e.summary}`)
+          .join("；")
+      : "";
+  const threadSummary =
+    event.softThreads && event.softThreads.length > 0
+      ? event.softThreads
+          .slice(-2)
+          .map((t) => `${t.topic}（${t.context}）`)
+          .join("；")
+      : "";
 
   const postPermissionLine = event.preview
-    ? `当前为只读预览模式（preview=true），严禁调用 message.post 发送消息。`
+    ? `当前为只读预览模式（preview=true），不要调用 message.post 发送消息。`
     : event.canPostProactive
-      ? `当前允许主动冒泡 1 条自然消息（如需发送请执行）：\nema world post${urlFlag} /world/${event.targetWorld}/actions/message.post --channel "${event.targetChannelId}" --proactive --message "你的回复"`
-      : `当前受静默策略限制（原因：${event.policyReason}），本轮不要发群消息，安静记在心里即可。`;
+      ? `如需给对方发消息，执行：\nema world post${urlFlag} /world/${event.targetWorld}/actions/message.post --channel "${event.targetChannelId}" --proactive --message "你的回复"`
+      : `当前受静默策略限制（原因：${event.policyReason}），本轮不要发群消息。`;
 
   return [
     `当前本地时间: ${formatWorldLocalTimeContext(nowMs)}`,
     ...(event.recentTurnsRecap ? [event.recentTurnsRecap] : []),
     ``,
-    `<Event type="idle_wakeup">`,
-    `  <World>${escapeXml(event.targetWorld)}</World>`,
-    `  <Channel>${escapeXml(event.targetChannelId)}</Channel>`,
-    `  <CanPostProactive>${event.canPostProactive && !event.preview ? "true" : "false"}</CanPostProactive>`,
-    `  <PolicyReason>${escapeXml(event.policyReason)}</PolicyReason>`,
-    `  <HoursSinceLastUserMessage>${escapeXml(silenceText)}</HoursSinceLastUserMessage>`,
-    ...(momentXml ? [momentXml] : []),
-    ...(loopsXml ? [loopsXml] : []),
-    ...(threadsXml ? [threadsXml] : []),
-    ...(commonGroundXml ? [commonGroundXml] : []),
+    `<Event type="ambient_check"${isNightlight ? ` nightlight="true"` : ""}>`,
+    `  <Target world="${escapeXml(event.targetWorld)}" channel="${escapeXml(event.targetChannelId)}" />`,
+    `  <SilenceHours>${silenceText}</SilenceHours>`,
+    `  <CanPostProactive allowed="${event.canPostProactive && !event.preview ? "true" : "false"}" reason="${escapeXml(event.policyReason)}" />`,
+    ...(threadSummary ? [`  <RecentThreads>${escapeXml(threadSummary)}</RecentThreads>`] : []),
+    ...(knownSummary ? [`  <CommonGround>${escapeXml(knownSummary)}</CommonGround>`] : []),
     `</Event>`,
     ``,
-    `这是你的空闲自主活动时刻（在你唯一的常驻意识中）。`,
-    ...(momentFactualHint ? [momentFactualHint] : []),
-    ...browseBlock,
-    `（如需核查冷归档原文细节，可调 ema memory read${urlFlag}${personaFlag} <sceneId>；查备忘录可调 ema memo ls --scope "${event.targetChannelId}"。）`,
+    ...(isNightlight
+      ? [
+          `对方近来偏安静或比较忙（nightlight=true）：若想冒泡，以你自己的性格发一句零压力的轻松日常即可，不要催回复，也不要塞链接；不想打扰也可以静默。`,
+        ]
+      : [
+          `有一阵没动静了，你目前也没有未完成的自排期。完全由你自己决定这会儿做什么：可以按你的脾气自然过来聊一句、逛逛 B 站（/world/bilibili/actions/browse|inspect|watch|listen，未听过严禁装听过）、用 ema schedule set${urlFlag} --channel "${event.targetChannelId}" --in 4h --kind thought --note "..." 给晚些时候留个念头，或者什么都不发安静结束。`,
+        ]),
+    ...(event.interestsTopics && event.interestsTopics.length > 0
+      ? [`（平时兴趣参考：${event.interestsTopics.join("、")}；如需查旧事可调 ema memory context${urlFlag}${personaFlag} / ema memory read${urlFlag}${personaFlag} <sceneId>。）`]
+      : []),
     postPermissionLine,
   ].join("\n");
+}
+
+/**
+ * Canonical wakeup prompt entrypoint shared by live `use-ema` runtime and `EmaTestHarness`.
+ * Dispatches cleanly to `buildWorldSelfSchedulePrompt` or `buildWorldAmbientCheckPrompt`.
+ */
+export function buildWorldIdleWakeupPrompt(
+  event: BuildWorldIdleWakeupPromptEvent,
+  nowMs: number = Date.now(),
+  worldUrl?: string,
+  personaId?: string,
+): string {
+  if (event.dueSelfSchedule) {
+    return buildWorldSelfSchedulePrompt(
+      { ...event, dueSelfSchedule: event.dueSelfSchedule },
+      nowMs,
+      worldUrl,
+      personaId,
+    );
+  }
+  return buildWorldAmbientCheckPrompt(event, nowMs, worldUrl, personaId);
 }

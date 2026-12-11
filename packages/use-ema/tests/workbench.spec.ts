@@ -1051,7 +1051,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         const skillText = fs.readFileSync(syncedSkillPath!, "utf8");
         expect(skillText).toContain("name: ema-world");
         expect(skillText).toContain("ema world post");
-        expect(skillText).toContain("penguin schedule add");
+        expect(skillText).toContain("ema schedule set");
         expect(skillText).toContain("run_subagent");
 
         const fakeYamlPath = path.join(tmpRoot, "system_config.yaml");

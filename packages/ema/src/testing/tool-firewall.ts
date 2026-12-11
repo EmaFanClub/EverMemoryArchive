@@ -78,9 +78,13 @@ export function evaluateToolFirewallDecision(
 
   // Must be an `ema` CLI invocation (bare `ema ...` or `node .../ema.js ...`)
   const isEmaWorldCmd =
-    /^(?:ema|node\s+\S*ema\.js)\s+world\s+(?:ls|get|post|defer)\b/.test(command);
+    /^(?:ema|node\s+\S*ema\.js)\s+(?:world\s+(?:ls|get|post|defer)|schedule\s+(?:set|add|ls|list|cancel|rm|delete))\b/.test(
+      command,
+    );
   const isEmaMemoryReadCmd =
-    /^(?:ema|node\s+\S*ema\.js)\s+(?:memory\s+read|memo\s+(?:ls|list|get))\b/.test(command);
+    /^(?:ema|node\s+\S*ema\.js)\s+(?:memory\s+(?:read|context|ctx|ls|list)|memo\s+(?:ls|list|get))\b/.test(
+      command,
+    );
 
   if (!isEmaWorldCmd && !(policy.allowReadOnlyMemory !== false && isEmaMemoryReadCmd)) {
     return {

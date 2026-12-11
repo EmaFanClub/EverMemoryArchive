@@ -1,4 +1,10 @@
-import { validateBudgetPolicyConfig, type SharedWorldHub } from "@prism-shadow/EverMemoryArchive";
+import {
+  formatSelfScheduleLocalTime,
+  normalizeSelfScheduleKind,
+  parseSelfScheduleTimeSpec,
+  validateBudgetPolicyConfig,
+  type SharedWorldHub,
+} from "@prism-shadow/EverMemoryArchive";
 import {
   assertSafeId,
   getOrCreateBudgetLedgerForPersona,
@@ -387,6 +393,171 @@ export function registerHubCognitiveRoutes(
       };
     },
     "Manually trigger an autonomous Open-Loop & Ambient Activity tick (defaults to dryRun: true)",
+  );
+
+  hub.router.serve(
+    "/world/schedule",
+    (ctx) => {
+      const latestCfg = loadLatestConfig();
+      const validIds = new Set(listPersonas(latestCfg.personasDir).map((p) => p.id));
+      const resolvePersonaId = (raw?: unknown): string | Response => {
+        const candidate =
+          (typeof raw === "string" && raw.trim()) ||
+          latestCfg.world.qqbot?.defaultPersona ||
+          [...validIds][0] ||
+          "";
+        if (!candidate) {
+          return jsonRes({ error: "personaId is required." }, 400, true);
+        }
+        let safeId: string;
+        try {
+          safeId = assertSafeId(candidate, "personaId");
+        } catch (err) {
+          return jsonRes(
+            { error: err instanceof Error ? err.message : "Invalid personaId." },
+            400,
+            true,
+          );
+        }
+        if (!validIds.has(safeId)) {
+          return jsonRes({ error: `Persona "${safeId}" not found.` }, 404, true);
+        }
+        return safeId;
+      };
+
+      if (ctx.method === "GET") {
+        const pidOrErr = resolvePersonaId(ctx.query.get("persona"));
+        if (pidOrErr instanceof Response) return pidOrErr;
+        const scheduler = getOrCreateActivityScheduler(pidOrErr, latestCfg, { startTimer: true });
+        if (!scheduler) {
+          return jsonRes({ error: `Unable to initialize scheduler for ${pidOrErr}.` }, 500, true);
+        }
+        const includeAll = ctx.query.get("all") === "1";
+        const worldFilter = ctx.query.get("world")?.trim() || undefined;
+        const channelFilter = ctx.query.get("channel")?.trim() || undefined;
+        const schedules = scheduler.store.listSelfSchedules({
+          ...(worldFilter ? { world: worldFilter } : {}),
+          ...(channelFilter ? { channelId: channelFilter } : {}),
+          ...(!includeAll ? { statuses: ["pending"] } : {}),
+          limit: 20,
+        });
+        return jsonRes(
+          {
+            ok: true,
+            personaId: pidOrErr,
+            schedules: schedules.map((s) => ({
+              ...s,
+              localTime: formatSelfScheduleLocalTime(s.fireAtMs, scheduler.policy.timeZone),
+            })),
+          },
+          200,
+          true,
+        );
+      }
+
+      if (ctx.method === "POST") {
+        if (!ctx.body || typeof ctx.body !== "object" || Array.isArray(ctx.body)) {
+          return jsonRes({ error: "JSON object body required." }, 400, true);
+        }
+        const body = ctx.body as Record<string, unknown>;
+        const pidOrErr = resolvePersonaId(body.personaId);
+        if (pidOrErr instanceof Response) return pidOrErr;
+        const scheduler = getOrCreateActivityScheduler(pidOrErr, latestCfg, { startTimer: true });
+        if (!scheduler) {
+          return jsonRes({ error: `Unable to initialize scheduler for ${pidOrErr}.` }, 500, true);
+        }
+        const status = scheduler.getStatus();
+        const fallbackRoute = status.pinnedRoute || status.lastActiveRoute;
+        const channelId =
+          (typeof body.channelId === "string" && body.channelId.trim()) ||
+          fallbackRoute?.channelId ||
+          "";
+        const world =
+          (typeof body.world === "string" && body.world.trim()) ||
+          fallbackRoute?.world ||
+          (channelId.includes(":") ? channelId.split(":")[0] : "");
+        const scope =
+          (typeof body.scope === "string" && body.scope.trim()) ||
+          (channelId && fallbackRoute && channelId === fallbackRoute.channelId
+            ? fallbackRoute.scope
+            : channelId);
+        if (!world || !channelId || !scope) {
+          return jsonRes(
+            { error: "Unable to resolve target route; pass channelId (or configure a pinned route)." },
+            400,
+            true,
+          );
+        }
+        try {
+          const kind = normalizeSelfScheduleKind(
+            typeof body.kind === "string" ? body.kind : undefined,
+          );
+          const fireAtMs = parseSelfScheduleTimeSpec({
+            inSpec: typeof body.in === "string" ? body.in : undefined,
+            atSpec: typeof body.at === "string" ? body.at : undefined,
+            fireAtMs: typeof body.fireAtMs === "number" ? body.fireAtMs : undefined,
+            timeZone: scheduler.policy.timeZone,
+          });
+          const record = scheduler.store.createSelfSchedule({
+            personaId: pidOrErr,
+            world,
+            channelId,
+            scope,
+            kind,
+            fireAtMs,
+            note: typeof body.note === "string" ? body.note : "",
+            ...(typeof body.cancelOnUserReply === "boolean"
+              ? { cancelOnUserReply: body.cancelOnUserReply }
+              : {}),
+          });
+          scheduler.rescheduleForSelfSchedules();
+          return jsonRes(
+            {
+              ok: true,
+              personaId: pidOrErr,
+              schedule: {
+                ...record,
+                localTime: formatSelfScheduleLocalTime(record.fireAtMs, scheduler.policy.timeZone),
+              },
+            },
+            200,
+            true,
+          );
+        } catch (err) {
+          return jsonRes(
+            { error: err instanceof Error ? err.message : "Invalid self-schedule request." },
+            400,
+            true,
+          );
+        }
+      }
+
+      if (ctx.method === "DELETE") {
+        const body =
+          ctx.body && typeof ctx.body === "object" && !Array.isArray(ctx.body)
+            ? (ctx.body as Record<string, unknown>)
+            : {};
+        const pidOrErr = resolvePersonaId(body.personaId ?? ctx.query.get("persona"));
+        if (pidOrErr instanceof Response) return pidOrErr;
+        const id =
+          (typeof body.id === "string" && body.id.trim()) || ctx.query.get("id")?.trim() || "";
+        if (!id) {
+          return jsonRes({ error: "Schedule id is required." }, 400, true);
+        }
+        const scheduler = getOrCreateActivityScheduler(pidOrErr, latestCfg, { startTimer: true });
+        if (!scheduler) {
+          return jsonRes({ error: `Unable to initialize scheduler for ${pidOrErr}.` }, 500, true);
+        }
+        const cancelled = scheduler.store.cancelSelfSchedule(id);
+        if (cancelled) {
+          scheduler.rescheduleForSelfSchedules();
+        }
+        return jsonRes({ ok: true, personaId: pidOrErr, id, cancelled }, 200, true);
+      }
+
+      return jsonRes({ error: "GET, POST, or DELETE required." }, 405, true);
+    },
+    "Companion-owned Self-Schedule (create, list, cancel future wakeups)",
   );
 
   hub.router.serve(

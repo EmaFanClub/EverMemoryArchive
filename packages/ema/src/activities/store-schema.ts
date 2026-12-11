@@ -133,6 +133,24 @@ export function openActivitiesDb(dbPath: string): DatabaseSync {
       );
       CREATE INDEX IF NOT EXISTS idx_activity_ticks_evaluated
         ON activity_ticks(evaluated_at_ms DESC);
+
+      CREATE TABLE IF NOT EXISTS self_schedules (
+        id TEXT PRIMARY KEY,
+        persona_id TEXT NOT NULL,
+        world TEXT NOT NULL,
+        channel_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        fire_at_ms INTEGER NOT NULL,
+        note TEXT NOT NULL,
+        cancel_on_user_reply INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL,
+        fired_at_ms INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_self_schedules_route_fire
+        ON self_schedules(status, world, channel_id, scope, fire_at_ms);
     `);
     const delCols = db
       .prepare(`PRAGMA table_info(proactive_deliveries)`)

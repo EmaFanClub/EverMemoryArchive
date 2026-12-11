@@ -441,6 +441,7 @@ export class UseEmaPlugin {
       builtinPersonas,
       worldPlugins: contributedWorldMeta,
       worldHub: this.worldHub,
+      checkProactiveOutboundBrake: companion.checkProactiveOutboundBrake,
     });
   }
 }

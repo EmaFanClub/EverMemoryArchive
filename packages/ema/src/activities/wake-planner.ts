@@ -13,9 +13,11 @@ export interface OrganicWakePlan {
   wakeAtMs: number;
   reason:
     | "morning_wake"
+    | "self_schedule_due"
     | "open_loop_due"
     | "self_paced"
     | "organic_rhythm"
+    | "safety_net"
     | "first_run_warmup"
     | "startup_catch_up";
 }
@@ -89,7 +91,7 @@ export function resolveEffectiveWakeBand(input?: {
  * Finds the exact DST-safe UTC epoch (to 1-minute resolution) when local time exits quiet hours.
  * Returns `null` if quiet hours are disabled (`start === end`) or cover 24h without exit within 26h.
  */
-function findNextQuietHoursExitMs(fromMs: number, policy: QuietPolicyConfig): number | null {
+export function findNextQuietHoursExitMs(fromMs: number, policy: QuietPolicyConfig): number | null {
   if (policy.quietHoursStartMinute === policy.quietHoursEndMinute) {
     return null;
   }
@@ -136,6 +138,8 @@ export function computeNextOrganicWakeDelayMs(params: {
   policy: QuietPolicyConfig;
   minWakeMinutes: number;
   maxWakeMinutes: number;
+  earliestSelfScheduleAtMs?: number | null;
+  earliestSelfScheduleIsCommitment?: boolean;
   earliestOpenLoopDueAtMs?: number | null;
   suggestedDelayMinutes?: number | null;
   startupContext?: {
@@ -193,6 +197,23 @@ export function computeNextOrganicWakeDelayMs(params: {
       reason: "morning_wake",
     };
   };
+
+  // Explicit companion self-schedule takes top priority over safety-net / organic rhythm.
+  if (
+    typeof params.earliestSelfScheduleAtMs === "number" &&
+    Number.isFinite(params.earliestSelfScheduleAtMs)
+  ) {
+    const rawTargetMs = Math.max(params.nowMs + 5_000, params.earliestSelfScheduleAtMs);
+    if (params.earliestSelfScheduleIsCommitment || !isTsInQuiet(rawTargetMs)) {
+      const delayMs = Math.min(MAX_SAFE_TIMER_DELAY_MS, Math.max(5_000, rawTargetMs - params.nowMs));
+      return {
+        delayMs,
+        wakeAtMs: params.nowMs + delayMs,
+        reason: "self_schedule_due",
+      };
+    }
+    return mapOutOfQuietHours(rawTargetMs);
+  }
 
   if (isTsInQuiet(params.nowMs)) {
     return mapOutOfQuietHours(params.nowMs);

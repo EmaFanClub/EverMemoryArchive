@@ -1,7 +1,7 @@
 ---
 name: ema-world
-description: "Interact with external EMA Worlds (QQ Bot, Web, Bilibili, Channel) via `ema world`, manage natural turn-taking with `ema world defer`, inspect/watch/listen on Bilibili under dual-track budget rules, and schedule reminders via `penguin schedule`."
-version: 2026.12.09.5
+description: "Interact with external EMA Worlds (QQ Bot, Web, Bilibili, Channel) via `ema world`, manage turn-taking with `ema world defer`, schedule your own future wakeups with `ema schedule`, inspect/watch/listen on Bilibili, and look up verbatim memory via `ema memory`."
+version: 2026.12.11.1
 ---
 
 # EMA World Quick Reference
@@ -13,12 +13,26 @@ version: 2026.12.09.5
   - `<FlowState>` reports factual conversational cadence (`AMBIENT` / `WARMING_UP` / `LIVE_FLOW` / `COOLDOWN`) and user engagement.
   - `@`-free QQ group follow-up (`observerFollowUp`): reply if it continues your conversation; stay silent (0 posts) if others are chatting among themselves.
 
-## 2. Turn-Taking & Non-Blocking Wait (`ema world defer`)
-- Reply right away (`ema world post`), give a brief nod, or wait cleanly when the user likely isn't done typing (bare image/sticker, incomplete clause):
+## 2. Turn-Taking (`ema world defer`) & Self-Schedule (`ema schedule`)
+- **Short wait (seconds)** when the user likely isn't done typing (bare image/sticker, incomplete clause):
   ```bash
   ema world defer --channel "<Channel>" --seconds 6 --reason "刚发图未配字，等几秒"
   ```
-  End the turn immediately without posting; new user input cancels the defer automatically. On `<Event type="defer_elapsed">`, respond naturally (never chain `defer` endlessly). Never use shell `sleep`.
+  End the turn immediately without posting; new user input cancels the defer automatically. Never chain `defer` endlessly or use shell `sleep`.
+- **Self-Schedule (minutes to days)** whenever YOU want to come back later, honor a promise, or plan your own activity:
+  ```bash
+  # Casual follow-up thought (auto-cancels if user messages first)
+  ema schedule set --channel "<Channel>" --in 2h --kind thought --note "刚才他说先去开会，晚点看看忙完没"
+
+  # Explicit commitment / reminder (survives intervening chatter, fires on time)
+  ema schedule set --channel "<Channel>" --at "2026-12-12 09:00" --kind commitment --note "九点提醒他交周报"
+
+  # Your own activity (browse/listen Bilibili later; share only if genuinely interesting)
+  ema schedule set --channel "<Channel>" --in 3h --kind self_activity --note "下午去B站听听新翻唱"
+
+  ema schedule ls
+  ema schedule cancel <scheduleId>
+  ```
 
 ## 3. Sending Messages, Voice & Media (`ema world post`)
 Plain text at the end of a turn is internal only—always call `ema world post` to speak (include `--url "<worldUrl>"` if given in the turn prompt). Never leak `<OS>`, stage brackets, tool names, or internal port/restart jargon.
@@ -48,7 +62,8 @@ ema world post /world/bilibili/actions/watch --body '{"bvid":"BV...","maxFrames"
 - `browse` only sees titles; `inspect` reads L1 metadata/comments (`metadata_only`); `watch` sees keyframes (`frames`); `listen` hears real audio (`audio_clip` / `audio_full`).
 - **Factual honesty boundary**: never pretend you heard a song or saw video frames if you only have `metadata_only`. If leisure budget degraded the call, be honest about it. Pass `"trigger":"user_request"` when the user explicitly asked you to listen/watch.
 
-## 5. Verbatim Memory, Memos & Reminders
+## 5. Verbatim Memory, Context & Memos
 - Exact quotes/numbers/facts: `ema memory read <sceneId>` (or `ema memory epoch <epochId>` for L1 epochs) before answering—never guess from summaries.
+- Shared topics & ongoing threads: `ema memory context`.
 - Personal memos: `ema memo ls --scope "<Channel>"` / `ema memo add --scope "<Channel>" --title "..."`.
-- Timed reminders: `penguin schedule add`; long background tasks: `run_subagent(run_in_background: true)`.
+- Long background tasks: `run_subagent(run_in_background: true)`.

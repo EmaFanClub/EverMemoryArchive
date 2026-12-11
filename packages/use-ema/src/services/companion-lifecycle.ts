@@ -237,7 +237,6 @@ export function createCompanionMicroDreamCoordinator(options: {
   }
 
   const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
-  const activityStore = options.activityStore;
   const engine = new EmaMicroDreamEngine(
     {
       targetCharacter: charName,
@@ -261,26 +260,6 @@ export function createCompanionMicroDreamCoordinator(options: {
       targetIndexBytes: options.targetIndexBytes,
       d1MaxAttempts: options.d1MaxAttempts,
       d1SampleCount: options.d1SampleCount,
-      ...(activityStore
-        ? {
-            getOpenLoopsForScope: (route) =>
-              activityStore
-                .listOpenLoops({
-                  statuses: ["open", "followed_up"],
-                  world: route.world,
-                  channelId: route.channelId,
-                  scope: route.scope,
-                  limit: 8,
-                })
-                .map((l) => ({ id: l.id, title: l.title, summary: l.summary })),
-            onOpenLoopsExtracted: (payload) => {
-              activityStore.applyD0OpenLoopDelta(payload);
-              if (payload.extracted.length > 0) {
-                options.onOpenLoopsUpdated?.();
-              }
-            },
-          }
-        : {}),
     },
     { client },
   );
@@ -348,23 +327,25 @@ export function readCompanionActivityStatusSnapshot(options: {
     : undefined;
   const snap = readActivityStoreSnapshot(dbPath, dayStartMs, dayEndMs, pinnedRoute);
   const wakeBand = resolveEffectiveWakeBand({
-    minWakeMinutes: personaActivityCfg?.minWakeMinutes,
-    maxWakeMinutes: personaActivityCfg?.maxWakeMinutes,
+    minWakeMinutes: personaActivityCfg?.minWakeMinutes ?? 480,
+    maxWakeMinutes: personaActivityCfg?.maxWakeMinutes ?? 720,
     heartbeatIntervalMinutes: personaActivityCfg?.heartbeatIntervalMinutes,
   });
-  const registeredActivities = ["actor-session-idle-wakeup"];
+  const registeredActivities = ["self-schedule", "ambient-safety-net"];
 
   return {
     status: {
       running: false,
       timerActive: false,
-      rhythmMode: "organic",
+      rhythmMode: "self_schedule",
       nextWakeAtMs: null,
       nextWakeReason: null,
       minWakeMinutes: wakeBand.minWakeMinutes,
       maxWakeMinutes: wakeBand.maxWakeMinutes,
       tickCount: 0,
       openLoopsCount: snap.openLoopsCount,
+      pendingSelfSchedulesCount: snap.pendingSelfSchedules.length,
+      upcomingSelfSchedules: snap.pendingSelfSchedules,
       journalCount: snap.journalCount,
       personaSentTodayCount: snap.deliveryStats.personaSentTodayCount,
       targetUnansweredStreak: snap.deliveryStats.targetUnansweredStreak,
@@ -441,16 +422,28 @@ export function createCompanionActivityScheduler(options: {
     ...(personaActivityCfg?.quietPolicy || {}),
     ...(options.policy || {}),
   };
-  const wakeBand = resolveEffectiveWakeBand({
-    minWakeMinutes: personaActivityCfg?.minWakeMinutes,
-    maxWakeMinutes: personaActivityCfg?.maxWakeMinutes,
-    heartbeatIntervalMinutes:
-      options.heartbeatIntervalMs &&
-      Number.isFinite(options.heartbeatIntervalMs) &&
-      options.heartbeatIntervalMs > 0
-        ? Math.round(options.heartbeatIntervalMs / 60_000)
-        : personaActivityCfg?.heartbeatIntervalMinutes,
-  });
+  const hasExplicitWakeBand =
+    personaActivityCfg?.minWakeMinutes !== undefined ||
+    personaActivityCfg?.maxWakeMinutes !== undefined ||
+    personaActivityCfg?.heartbeatIntervalMinutes !== undefined ||
+    (options.heartbeatIntervalMs !== undefined && options.heartbeatIntervalMs > 0);
+  const wakeBand = resolveEffectiveWakeBand(
+    hasExplicitWakeBand
+      ? {
+          minWakeMinutes: personaActivityCfg?.minWakeMinutes,
+          maxWakeMinutes: personaActivityCfg?.maxWakeMinutes,
+          heartbeatIntervalMinutes:
+            options.heartbeatIntervalMs &&
+            Number.isFinite(options.heartbeatIntervalMs) &&
+            options.heartbeatIntervalMs > 0
+              ? Math.round(options.heartbeatIntervalMs / 60_000)
+              : personaActivityCfg?.heartbeatIntervalMinutes,
+        }
+      : {
+          minWakeMinutes: 480,
+          maxWakeMinutes: 720,
+        },
+  );
 
   return new EmaActivityScheduler({
     store,

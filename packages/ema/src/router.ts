@@ -126,7 +126,12 @@ export class SimpleEmaRouter implements EmaRouter {
           let body: unknown;
           let rawBody: string | undefined;
           let rawBodyBytes: Uint8Array | undefined;
-          if (c.req.method === "POST" || c.req.method === "PUT" || c.req.method === "PATCH") {
+          if (
+            c.req.method === "POST" ||
+            c.req.method === "PUT" ||
+            c.req.method === "PATCH" ||
+            c.req.method === "DELETE"
+          ) {
             const contentType = c.req.header("content-type") || "";
             try {
               rawBodyBytes = await readRequestBytesBounded(c.req.raw, EMA_ROUTER_MAX_BODY_BYTES);

@@ -9,6 +9,31 @@ import type { LlmCallMetrics } from "../cognition/types.js";
 
 export type OpenLoopStatus = "open" | "followed_up" | "resolved" | "expired";
 
+export type SelfScheduleKind = "thought" | "commitment" | "self_activity";
+
+export type SelfScheduleStatus =
+  | "pending"
+  | "fired"
+  | "cancelled"
+  | "superseded_by_inbound"
+  | "expired";
+
+export interface SelfScheduleRecord {
+  id: string;
+  personaId: string;
+  world: string;
+  channelId: string;
+  scope: string;
+  kind: SelfScheduleKind;
+  fireAtMs: number;
+  note: string;
+  cancelOnUserReply: boolean;
+  status: SelfScheduleStatus;
+  createdAtMs: number;
+  updatedAtMs: number;
+  firedAtMs: number | null;
+}
+
 export interface OpenLoopRecord {
   id: string;
   title: string;
@@ -126,6 +151,8 @@ export interface ProactiveIntent {
   message: string;
   diaryNote: string;
   reason: string;
+  /** True when delivering an explicit companion/user commitment (bypasses soft cooldown/quiet hours). */
+  commitment?: boolean;
   /** Optional organic self-paced delay (minutes) before glancing at the channel next. */
   nextCheckMinutes?: number;
 }

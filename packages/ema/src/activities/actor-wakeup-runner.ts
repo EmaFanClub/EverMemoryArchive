@@ -1,13 +1,12 @@
 /**
- * @prism-shadow/ema - Single-Actor Idle Wakeup Tick Execution
+ * @prism-shadow/ema - Single-Actor Self-Schedule & Safety-Net Wakeup Execution
  *
- * Executes `<Event type="idle_wakeup">` directly inside the companion's ONE persistent
- * `actor.session` (specs/ARCHITECTURE.md G-1) with quiet-hours guard, multi-moment
- * selection, and atomic SQLite delivery commit.
+ * Executes `<Event type="self_schedule">` (companion-owned intent) or `<Event type="ambient_check">`
+ * (long-horizon safety-net wake when no self-schedule exists) directly inside the companion's
+ * ONE persistent `actor.session`, guarded by `QuietPolicy` physical brakes.
  */
 
 import type { CommonGroundMap } from "../cognition/types.js";
-import { selectProactiveMoment } from "./proactive-moments.js";
 import { evaluateQuietPolicy } from "./quiet-policy.js";
 import type { EmaActivityStore, RouteKey } from "./store.js";
 import type {
@@ -18,7 +17,9 @@ import type {
   ProactiveMomentSelection,
   QuietPolicyConfig,
   QuietPolicyDecision,
+  SelfScheduleRecord,
 } from "./types.js";
+import { findNextQuietHoursExitMs } from "./wake-planner.js";
 
 export interface IdleWakeupActorSessionInput {
   nowMs: number;
@@ -30,9 +31,15 @@ export interface IdleWakeupActorSessionInput {
   hoursSinceLastUserMessage: number | null;
   canPostProactive: boolean;
   policyReason: string;
+  /** Companion's own due self-schedule (null/undefined on long-horizon safety-net check). */
+  dueSelfSchedule?: SelfScheduleRecord | null;
+  /** Companion's remaining pending self-schedules on this route (factual context). */
+  upcomingSelfSchedules?: SelfScheduleRecord[];
+  /** True when waking via cross-day graceful decay / nightlight for a quiet user. */
+  isNightlightCheckin?: boolean;
   dueOpenLoops: OpenLoopRecord[];
   upcomingOpenLoops: OpenLoopRecord[];
-  /** Selected multi-moment companionship slot (Models 3/4/5/6). */
+  /** @deprecated Legacy roulette field kept optional for harness backwards compatibility. */
   moment?: ProactiveMomentSelection;
   /** Recent soft conversational threads from cognitive state (Model 5). */
   softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
@@ -63,6 +70,7 @@ export interface ActorWakeupTickResult {
   delivered: boolean;
   journalEntry?: DreamJournalEntry;
   expiredLoopsCount: number;
+  firedSelfScheduleId?: string;
 }
 
 export async function runSingleActorIdleWakeupTick(params: {
@@ -79,6 +87,8 @@ export async function runSingleActorIdleWakeupTick(params: {
     targetUnansweredStreak: number;
     targetLastInboundAtMs: number | null;
   };
+  dueSelfSchedule?: SelfScheduleRecord | null;
+  upcomingSelfSchedules?: SelfScheduleRecord[];
   dueOpenLoops: OpenLoopRecord[];
   upcomingOpenLoops: OpenLoopRecord[];
   hoursSinceLastUserMessage: number | null;
@@ -93,6 +103,7 @@ export async function runSingleActorIdleWakeupTick(params: {
   ) => Promise<IdleWakeupActorSessionOutcome>;
   isDisposed: () => boolean;
   now: () => number;
+  random?: () => number;
   recordLastTick: (tick: {
     at: string;
     kind: ProactiveIntent["kind"];
@@ -110,6 +121,8 @@ export async function runSingleActorIdleWakeupTick(params: {
     targetRoute,
     timeParts,
     initialStats,
+    dueSelfSchedule = null,
+    upcomingSelfSchedules = [],
     dueOpenLoops,
     upcomingOpenLoops,
     hoursSinceLastUserMessage,
@@ -119,25 +132,33 @@ export async function runSingleActorIdleWakeupTick(params: {
     runIdleWakeupInActorSession,
     isDisposed,
     now,
+    random,
     recordLastTick,
   } = params;
 
+  const isCommitment = dueSelfSchedule?.kind === "commitment";
+  const activityId = dueSelfSchedule
+    ? `self-schedule:${dueSelfSchedule.kind}`
+    : "ambient-safety-net";
+
   const probeIntent: ProactiveIntent = {
-    id: `wakeup_${startMs}`,
-    activityId: "actor-session-idle-wakeup",
+    id: dueSelfSchedule ? `wakeup_${dueSelfSchedule.id}_${startMs}` : `wakeup_${startMs}`,
+    activityId,
     kind: "proactive_message",
     scope: targetRoute.scope,
     world: targetRoute.world,
     channelId: targetRoute.channelId,
+    ...(isCommitment ? { commitment: true } : {}),
     ...(dueOpenLoops[0]
       ? { relatedLoopId: dueOpenLoops[0].id, relatedLoopScope: dueOpenLoops[0].scope }
       : {}),
     mood: "calm",
-    title: "actor_session_idle_wakeup",
+    title: dueSelfSchedule ? `self_schedule_${dueSelfSchedule.kind}` : "ambient_safety_net",
     message: "",
-    diaryNote: "",
-    reason: "actor_session_idle_wakeup",
+    diaryNote: dueSelfSchedule?.note || "",
+    reason: dueSelfSchedule ? `self_schedule:${dueSelfSchedule.id}` : "ambient_safety_net",
   };
+
   const policyDecision = evaluateQuietPolicy({
     intent: probeIntent,
     nowMs: startMs,
@@ -160,30 +181,63 @@ export async function runSingleActorIdleWakeupTick(params: {
     };
   }
 
+  // Physical hard brakes: 0 LLM calls when blocked, with clean postponement for companion self-schedules.
   if (!preview && !policyDecision.allow) {
-    return {
-      skipped: true,
-      reason: policyDecision.reason,
-      evaluatedAtMs: startMs,
-      policyDecision,
-      delivered: false,
-      expiredLoopsCount,
-    };
+    if (dueSelfSchedule) {
+      if (policyDecision.reason === "quiet_hours") {
+        if (!readOnly) {
+          const exitMs = findNextQuietHoursExitMs(startMs, policy);
+          const u = random ? Math.max(0, Math.min(0.999999, random())) : Math.random();
+          const jitterMs = (15 + Math.round(u * 75)) * 60_000;
+          const nextMs = exitMs !== null ? exitMs + jitterMs : startMs + 6 * 3600_000;
+          store.postponeSelfSchedule(dueSelfSchedule.id, nextMs, startMs);
+        }
+        return {
+          skipped: true,
+          reason: "self_schedule_postponed_quiet_hours",
+          evaluatedAtMs: startMs,
+          policyDecision,
+          delivered: false,
+          expiredLoopsCount,
+        };
+      }
+      // `self_activity` (e.g. browsing/listening on Bilibili) may still run quietly outside quiet_hours
+      // with `canPostProactive: false` so she can have her own life without bothering the user.
+      if (dueSelfSchedule.kind !== "self_activity") {
+        if (!readOnly && typeof policyDecision.nextAllowedAtMs === "number") {
+          store.postponeSelfSchedule(
+            dueSelfSchedule.id,
+            Math.max(startMs + 60_000, policyDecision.nextAllowedAtMs + 60_000),
+            startMs,
+          );
+        }
+        return {
+          skipped: true,
+          reason: `self_schedule_deferred:${policyDecision.reason}`,
+          evaluatedAtMs: startMs,
+          policyDecision,
+          delivered: false,
+          expiredLoopsCount,
+        };
+      }
+    } else {
+      return {
+        skipped: true,
+        reason: policyDecision.reason,
+        evaluatedAtMs: startMs,
+        policyDecision,
+        delivered: false,
+        expiredLoopsCount,
+      };
+    }
   }
 
   const socialCtx = getCognitiveSocialContext?.() ?? {};
-  const recentDeliveries = store.listRecentProactiveDeliveries(6, targetRoute);
-  const selectedMoment = selectProactiveMoment({
-    nowMs: startMs,
-    timeZone: policy.timeZone,
-    hoursSinceLastUserMessage,
-    consecutiveUnansweredCount: initialStats.targetUnansweredStreak,
-    policyReason: policyDecision.reason,
-    dueOpenLoops,
-    softThreads: socialCtx.softThreads,
-    commonGround: socialCtx.commonGround,
-    recentDeliveries,
-  });
+  const isNightlightCheckin =
+    !dueSelfSchedule &&
+    (initialStats.targetUnansweredStreak >= 2 ||
+      policyDecision.reason === "allowed_graceful_decay_checkin" ||
+      policyDecision.reason === "allowed_nightlight_checkin");
 
   const outcome = await runIdleWakeupInActorSession({
     nowMs: startMs,
@@ -195,9 +249,11 @@ export async function runSingleActorIdleWakeupTick(params: {
     hoursSinceLastUserMessage,
     canPostProactive: policyDecision.allow,
     policyReason: policyDecision.reason,
+    dueSelfSchedule,
+    upcomingSelfSchedules,
+    isNightlightCheckin,
     dueOpenLoops,
     upcomingOpenLoops,
-    moment: selectedMoment,
     softThreads: socialCtx.softThreads,
     commonGround: socialCtx.commonGround,
     preview,
@@ -224,34 +280,44 @@ export async function runSingleActorIdleWakeupTick(params: {
     ...probeIntent,
     kind: delivered ? "proactive_message" : "noop",
     message: outcome.messagePreview || "",
-    diaryNote: outcome.summary || "",
+    diaryNote: outcome.summary || dueSelfSchedule?.note || "",
     ...(typeof outcome.nextCheckMinutes === "number"
       ? { nextCheckMinutes: outcome.nextCheckMinutes }
       : {}),
     reason: outcome.error
       ? `actor_wakeup_error:${outcome.error}`
       : delivered
-        ? "actor_session_posted_proactive"
+        ? dueSelfSchedule
+          ? `self_schedule_posted:${dueSelfSchedule.kind}`
+          : "ambient_check_posted"
         : outcome.acted
-          ? "actor_session_browsed_quietly"
+          ? "actor_session_quiet_activity"
           : "actor_session_idle_noop",
   };
 
   let journalEntry: DreamJournalEntry | undefined;
+  let firedSelfScheduleId: string | undefined;
   if (!readOnly) {
+    if (dueSelfSchedule) {
+      store.markSelfScheduleFired(dueSelfSchedule.id, finishedAtMs);
+      firedSelfScheduleId = dueSelfSchedule.id;
+    }
     if (delivered) {
       const committed = store.commitProactiveDelivery({
         intentId: resultIntent.id,
         world: targetRoute.world,
         channelId: targetRoute.channelId,
         scope: targetRoute.scope,
-        activityId: "actor-session-idle-wakeup",
+        activityId,
         loopId: outcome.resolvedLoopId ?? dueOpenLoops[0]?.id ?? null,
-        momentKind: selectedMoment.kind,
         mood: "calm",
-        title: `自主陪伴 · ${selectedMoment.kind}`,
+        title: dueSelfSchedule ? `自排期 · ${dueSelfSchedule.kind}` : "自主陪伴",
         messagePreview: outcome.messagePreview || outcome.summary || "(proactive message)",
-        diaryNote: outcome.summary || outcome.messagePreview || "在空闲唤醒时主动在群里聊了一句。",
+        diaryNote:
+          outcome.summary ||
+          dueSelfSchedule?.note ||
+          outcome.messagePreview ||
+          "主动过来聊了一句。",
         adapterMessageId: outcome.adapterMessageId ?? null,
         nowMs: finishedAtMs,
       });
@@ -267,15 +333,15 @@ export async function runSingleActorIdleWakeupTick(params: {
     try {
       store.appendActivityTick({
         evaluatedAtMs: finishedAtMs,
-        activityId: "actor-session-idle-wakeup",
+        activityId,
         intentKind: resultIntent.kind,
         intentReason: resultIntent.reason,
         policyAction: policyDecision.action,
         policyReason: policyDecision.reason,
         deliveryStatus: outcome.error ? "failed" : delivered ? "delivered" : "abstained",
         deliveryReason: outcome.error ?? null,
-        title: delivered ? "actor_session_proactive" : "actor_session_idle",
-        messagePreview: outcome.messagePreview || outcome.summary || "",
+        title: dueSelfSchedule ? `self_schedule:${dueSelfSchedule.kind}` : "ambient_check",
+        messagePreview: outcome.messagePreview || outcome.summary || dueSelfSchedule?.note || "",
       });
     } catch {
       // Non-fatal observability log failure
@@ -295,5 +361,6 @@ export async function runSingleActorIdleWakeupTick(params: {
     delivered,
     journalEntry,
     expiredLoopsCount,
+    ...(firedSelfScheduleId ? { firedSelfScheduleId } : {}),
   };
 }
