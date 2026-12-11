@@ -358,4 +358,82 @@ describe("Dual-Track Budget Ledger, Gate & Bilibili Watch/Listen Senses", () => 
     expect(mdWith).toContain("Soft Threads & Callbacks");
     expect(mdWith).toContain("鸟之诗翻唱");
   });
+
+  it("tracks consecutive companion questions and emits questionThrottle XML attribute with AMBIENT timeout reset", () => {
+    const tracker = new EmaConversationFlowTracker({
+      liveFlowWindowMs: 8 * 60_000,
+      burstResetGapMs: 20 * 60_000,
+    });
+    const t0 = Date.UTC(2026, 11, 11, 2, 0);
+
+    // 1. User starts conversation -> allow_light_topic
+    const u1 = tracker.recordUserTurn({
+      world: "qqbot",
+      channelId: "qqbot:c2c:q1",
+      text: "刚下班好累",
+      nowMs: t0,
+    });
+    expect(u1.consecutiveCompanionQuestions).toBe(0);
+    expect(formatFlowStateXml(u1)).toContain('consecutiveQuestions="0"');
+    expect(formatFlowStateXml(u1)).toContain('questionThrottle="allow_light_topic"');
+
+    // 2. Companion sends 2 bubbles ending with a question -> consecutiveQuestions=1 & avoid_closing_question
+    const c1 = tracker.recordCompanionTurn({
+      world: "qqbot",
+      channelId: "qqbot:c2c:q1",
+      texts: ["辛苦啦", "今晚想吃点什么热乎的呀？」"],
+      nowMs: t0 + 5_000,
+    });
+    expect(c1.consecutiveCompanionQuestions).toBe(1);
+    expect(formatFlowStateXml(c1)).toContain('consecutiveQuestions="1"');
+    expect(formatFlowStateXml(c1)).toContain('questionThrottle="avoid_closing_question"');
+
+    // 3. User replies quickly, companion asks another question -> consecutiveQuestions=2
+    const u2 = tracker.recordUserTurn({
+      world: "qqbot",
+      channelId: "qqbot:c2c:q1",
+      text: "想喝热汤",
+      nowMs: t0 + 20_000,
+    });
+    expect(u2.consecutiveCompanionQuestions).toBe(1);
+    const c2 = tracker.recordCompanionTurn({
+      world: "qqbot",
+      channelId: "qqbot:c2c:q1",
+      text: "排骨汤还是番茄蛋汤?",
+      nowMs: t0 + 25_000,
+    });
+    expect(c2.consecutiveCompanionQuestions).toBe(2);
+
+    // 4. Companion replies with a non-question statement -> resets to 0 & allow_light_topic
+    const c3 = tracker.recordCompanionTurn({
+      world: "qqbot",
+      channelId: "qqbot:c2c:q1",
+      texts: ["番茄蛋汤最省事啦", "趁热喝最舒服"],
+      nowMs: t0 + 40_000,
+    });
+    expect(c3.consecutiveCompanionQuestions).toBe(0);
+    expect(formatFlowStateXml(c3)).toContain('consecutiveQuestions="0"');
+    expect(formatFlowStateXml(c3)).toContain('questionThrottle="allow_light_topic"');
+
+    // 5. Companion asks a question, then AMBIENT timeout elapses -> resets to 0
+    tracker.recordCompanionTurn({
+      world: "qqbot",
+      channelId: "qqbot:c2c:q1",
+      text: "味道不错吧？",
+      nowMs: t0 + 50_000,
+    });
+    const afterTimeout = tracker.getSnapshot("qqbot", "qqbot:c2c:q1", t0 + 30 * 60_000);
+    expect(afterTimeout.mode).toBe("AMBIENT");
+    expect(afterTimeout.consecutiveCompanionQuestions).toBe(0);
+
+    // 6. COOLDOWN forces questionThrottle="avoid_closing_question" even when consecutiveQuestions=0
+    const uCool = tracker.recordUserTurn({
+      world: "qqbot",
+      channelId: "qqbot:c2c:q1",
+      text: "好啦先去忙了",
+      nowMs: t0 + 31 * 60_000,
+    });
+    expect(uCool.mode).toBe("COOLDOWN");
+    expect(formatFlowStateXml(uCool)).toContain('questionThrottle="avoid_closing_question"');
+  });
 });

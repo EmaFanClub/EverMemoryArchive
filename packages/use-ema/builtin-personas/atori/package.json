@@ -1,0 +1,11 @@
+{
+  "name": "atori",
+  "fullName": "亚托莉",
+  "version": "1.0.0",
+  "description": "《ATRI -My Dear Moments-》中的高性能仿生人少女亚托莉，元气直率、温柔体贴，热爱美食与日常陪伴。",
+  "character": "atori",
+  "avatar": "avatar.png",
+  "archetype": "custom_companion",
+  "author": "Ema Fan Club",
+  "license": "MIT"
+}

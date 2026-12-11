@@ -42,10 +42,24 @@ export function resolveAoiReiPersonaDir(): string {
         packageName: "@penguinharness/ema-persona-aoi-rei",
       },
     ],
+    "EmaBetaPlugin.personas": [
+      {
+        id: "ema-persona-aoi-rei.beta.persona",
+        personaId: "aoi_rei",
+        name: "苍星怜",
+        displayName: "苍星怜",
+        description: "安静陪伴、共同成长的终身 AI 伴侣。",
+        packageName: "@penguinharness/ema-persona-aoi-rei",
+      },
+    ],
   },
 })
 export class EmaPersonaAoiReiPlugin {
   @Bind("ema-persona-aoi-rei.persona") persona = () => ({
+    personaDir: resolveAoiReiPersonaDir(),
+    packageName: PACKAGE_NAME,
+  });
+  @Bind("ema-persona-aoi-rei.beta.persona") betaPersona = () => ({
     personaDir: resolveAoiReiPersonaDir(),
     packageName: PACKAGE_NAME,
   });

@@ -1,0 +1,56 @@
+{
+  "name": "@local/ema-persona-atori",
+  "version": "0.1.1",
+  "description": "Built-in EMA (Beta) character card plugin: Atori (亚托莉, ATRI -My Dear Moments-), registered via EmaBetaPlugin.personas contribution slot.",
+  "keywords": [
+    "penguin-plugin",
+    "penguinharness",
+    "ema",
+    "ema-beta",
+    "ema-persona",
+    "evermemoryarchive"
+  ],
+  "author": "Ema Fan Club",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EmaFanClub/EverMemoryArchive.git",
+    "directory": "packages/ema-persona-atori"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "persona",
+    "avatar.png",
+    "ifaces.json",
+    "README.md"
+  ],
+  "scripts": {
+    "gen:ifaces": "penguin-gen-ifaces --project tsconfig.json --out ifaces.json",
+    "build": "pnpm run gen:ifaces && tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "peerDependencies": {
+    "@prismshadow/penguin-core": ">=0.2.21"
+  },
+  "peerDependenciesMeta": {
+    "@prismshadow/penguin-core": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@prismshadow/penguin-core": "^0.2.21"
+  }
+}

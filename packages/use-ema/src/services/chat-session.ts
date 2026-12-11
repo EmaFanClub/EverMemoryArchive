@@ -117,7 +117,7 @@ export function getPersonaChatState(
   }
   const seed = getDefaultChatSeed(safeId, personasDir);
   if (fs.existsSync(personaPath)) {
-    fs.writeFileSync(chatPath, JSON.stringify(seed, null, 2), "utf-8");
+    writeChatSessionAtomic(personaPath, seed);
   }
   return seed;
 }
@@ -128,12 +128,28 @@ export function resetPersonaChatState(
 ): PersonaChatSession {
   const safeId = assertSafeId(personaId, "persona id");
   const personaPath = path.join(personasDir, safeId);
-  const chatPath = path.join(personaPath, "chat-session.json");
   const seed = getDefaultChatSeed(safeId, personasDir);
   if (fs.existsSync(personaPath)) {
-    fs.writeFileSync(chatPath, JSON.stringify(seed, null, 2), "utf-8");
+    writeChatSessionAtomic(personaPath, seed);
   }
   return seed;
+}
+
+function cleanBubbleText(rawBubble: string): string {
+  let s = rawBubble.trim();
+  while (
+    (s.startsWith("「") && s.endsWith("」")) ||
+    (s.startsWith("“") && s.endsWith("”")) ||
+    (s.startsWith('"') && s.endsWith('"'))
+  ) {
+    const inner = s.slice(1, -1).trim();
+    if (!inner) {
+      s = "";
+      break;
+    }
+    s = inner;
+  }
+  return s.replace(/」\s*「/g, " ").trim();
 }
 
 export function parseCompanionChatReply(
@@ -143,11 +159,12 @@ export function parseCompanionChatReply(
   os: string;
   action: string;
   text: string;
+  bubbles: string[];
 } {
   const raw = (rawText || "").trim();
   if (!raw) {
     if (options?.allowSilent) {
-      return { os: "", action: "", text: "" };
+      return { os: "", action: "", text: "", bubbles: [] };
     }
     throw new Error("Empty companion chat reply");
   }
@@ -163,25 +180,46 @@ export function parseCompanionChatReply(
     : raw.replace(/<OS>[\s\S]*?<\/OS>/gi, "").trim();
 
   let action = "";
-  const leadingStageMatch = actionBody.match(/^[（(]([^）)]+)[）)]\s*([\s\S]*)$/);
-  if (leadingStageMatch && leadingStageMatch[2].trim()) {
-    action = leadingStageMatch[1].trim();
-    actionBody = leadingStageMatch[2].trim();
+  let bubbles: string[] = [];
+
+  const bubbleMatches = Array.from(actionBody.matchAll(/<Bubble>([\s\S]*?)<\/Bubble>/gi));
+  if (bubbleMatches.length > 0) {
+    const firstBubbleIdx = actionBody.search(/<Bubble>/i);
+    if (firstBubbleIdx > 0) {
+      const prefixStage = actionBody.slice(0, firstBubbleIdx).trim().match(/^[（(]([^）)]+)[）)]$/);
+      if (prefixStage) {
+        action = prefixStage[1].trim();
+      }
+    }
+    bubbles = bubbleMatches
+      .map((m) => cleanBubbleText(m[1] || ""))
+      .filter(Boolean)
+      .slice(0, 3);
+  } else {
+    const leadingStageMatch = actionBody.match(/^[（(]([^）)]+)[）)]\s*([\s\S]*)$/);
+    if (leadingStageMatch && leadingStageMatch[2].trim()) {
+      action = leadingStageMatch[1].trim();
+      actionBody = leadingStageMatch[2].trim();
+    }
+
+    actionBody = actionBody.replace(/<\/?Bubble>/gi, "").trim();
+    const parts = actionBody.split(/\r?\n\s*\r?\n/);
+    bubbles = parts
+      .map((p) => cleanBubbleText(p))
+      .filter(Boolean)
+      .slice(0, 3);
+
+    if (bubbles.length === 0 && action) {
+      const stageOnly = `（${action}）`;
+      action = "";
+      bubbles = [stageOnly];
+    }
   }
 
-  let text = actionBody
-    .replace(/^[「“]+|[」”]+$/g, "")
-    .replace(/」\s*「/g, " ")
-    .trim();
-
-  if (!text && action) {
-    text = `（${action}）`;
-    action = "";
-  }
-
+  const text = bubbles[0] || "";
   if (!text) {
     if (options?.allowSilent) {
-      return { os: osText, action: "", text: "" };
+      return { os: osText, action: "", text: "", bubbles: [] };
     }
     throw new Error(`Invalid companion chat reply: missing spoken text in ${raw.slice(0, 120)}`);
   }
@@ -190,6 +228,7 @@ export function parseCompanionChatReply(
     os: osText,
     action,
     text,
+    bubbles,
   };
 }
 

@@ -13,6 +13,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 import { createQQBotWorld } from "@penguinharness/ema-world-qqbot/world";
 import { Bind, Interface, Module, Provide, Use } from "@prismshadow/penguin-core/plugin";
@@ -283,8 +284,8 @@ export class EmaBetaPlugin {
     const batcherDbPath = path.join(emaConfig.world.dataDir, "input-batcher.sqlite");
     const inputBatcher = new SimpleEmaInputBatcher({
       dbPath: batcherDbPath,
-      debounceMs: 1200,
-      maxWaitMs: 3000,
+      debounceMs: 1800,
+      maxWaitMs: 4200,
       deferredAck: true,
     });
 
@@ -2115,6 +2116,51 @@ export class EmaBetaPlugin {
     });
 
     const byId = new Map<string, BuiltinPersonaEntry>();
+
+    // Load bundled character cards shipped inside @local/ema-beta (e.g. builtin-personas/atori)
+    let walkDir = path.dirname(fileURLToPath(import.meta.url));
+    for (let i = 0; i < 6; i++) {
+      const candidateBuiltinDir = path.join(walkDir, "builtin-personas");
+      if (fs.existsSync(candidateBuiltinDir)) {
+        try {
+          for (const dirEnt of fs.readdirSync(candidateBuiltinDir, { withFileTypes: true })) {
+            if (!dirEnt.isDirectory()) continue;
+            let safeId: string;
+            try {
+              safeId = assertSafeId(dirEnt.name, "personaId");
+            } catch {
+              continue;
+            }
+            const pDir = path.join(candidateBuiltinDir, dirEnt.name);
+            let pkgMeta: { fullName?: string; name?: string; description?: string } = {};
+            const pkgFile = path.join(pDir, "package.json");
+            if (fs.existsSync(pkgFile)) {
+              try {
+                pkgMeta = JSON.parse(fs.readFileSync(pkgFile, "utf-8"));
+              } catch {
+                pkgMeta = {};
+              }
+            }
+            byId.set(safeId, {
+              contributionId: `ema-beta.builtin.${safeId}`,
+              personaId: safeId,
+              name: pkgMeta.fullName || pkgMeta.name || safeId,
+              displayName: pkgMeta.fullName || pkgMeta.name || safeId,
+              description: pkgMeta.description,
+              packageName: USE_EMA_PACKAGE,
+              personaDir: path.resolve(pDir),
+            });
+          }
+        } catch {
+          // ignore builtin-personas scan error
+        }
+        break;
+      }
+      const parent = path.dirname(walkDir);
+      if (parent === walkDir) break;
+      walkDir = parent;
+    }
+
     for (const entry of contributions.personas ?? []) {
       const data = entry.data as unknown as EmaPersonaCardContribution;
       const source = entry.code as EmaPersonaCardSource | undefined;

@@ -1,0 +1,45 @@
+{
+ "hash": "ce4e5d89d4b87f007e423e3feb953728485279bef2ed26d5dd331bbd92caa618",
+ "ifaces": {},
+ "types": {},
+ "modules": {
+  "EmaPersonaAtoriPlugin": {
+   "name": "EmaPersonaAtoriPlugin",
+   "kind": "module",
+   "requires": {},
+   "provides": {},
+   "contributes": {
+    "PluginLibraryModule.cards": [
+     {
+      "id": "ema-persona-atori.card",
+      "title": "EMA Persona · Atori",
+      "titleZh": "EMA 角色卡 · 亚托莉 (ATRI)",
+      "descriptionZh": "测试版 EMA 角色卡：亚托莉（ATRI -My Dear Moments-，自称「高性能」的元气仿生人少女），注册至 EmaBetaPlugin.personas。",
+      "shortDescription": "Built-in EMA (Beta) companion character card: Atori (亚托莉).",
+      "shortDescriptionZh": "测试版 EMA 角色卡：亚托莉（高性能仿生人少女）。",
+      "category": "learning-life",
+      "icon": "avatar.png",
+      "preinstall": false
+     }
+    ],
+    "EmaBetaPlugin.personas": [
+     {
+      "id": "ema-persona-atori.persona",
+      "personaId": "atori",
+      "name": "亚托莉",
+      "displayName": "亚托莉",
+      "description": "《ATRI -My Dear Moments-》的高性能仿生人少女。元气直率、骄傲自豪又温柔细腻，喜欢螃蟹料理、看书和与重要之人共度每一天。",
+      "packageName": "@local/ema-persona-atori"
+     }
+    ]
+   },
+   "children": []
+  }
+ },
+ "plugin": {
+  "modules": [
+   "EmaPersonaAtoriPlugin"
+  ],
+  "replaces": []
+ }
+}

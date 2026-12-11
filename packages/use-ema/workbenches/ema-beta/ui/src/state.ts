@@ -15,8 +15,20 @@ export const state: AppState = {
   chat: null,
   chatSending: false,
   models: [],
+  loadingPersonaId: null,
+  personaRequestSeq: 0,
+  personaAbortController: null,
+  chatRequestSeq: 0,
+  chatAbortController: null,
+  personaModelRequestSeq: 0,
+  personaModelAbortController: null,
+  recommendedModel: null,
   selectedModel: null,
-  showOsByDefault: true,
+  personaModelSource: null,
+  savingModelPersonaIds: new Set<string>(),
+  createModel: null,
+  createModelPreset: false,
+  showOsByDefault: false,
   expandedOsIds: new Set<string>(),
   pendingCreateAvatarDataUrl: null,
   archive: null,
@@ -68,10 +80,25 @@ export function showToast(msg: string): void {
   toastTimer = setTimeout(() => el.classList.remove("show"), 3200);
 }
 
-export function showError(msg: string): void {
+export function clearToast(): void {
   const el = document.getElementById("toast");
   if (!el) return;
-  el.textContent = msg || "请求失败";
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  el.classList.remove("show");
+  el.classList.remove("toast-error");
+}
+
+export function showError(msg: string): void {
+  if (!msg) {
+    clearToast();
+    return;
+  }
+  const el = document.getElementById("toast");
+  if (!el) return;
+  el.textContent = msg;
   el.classList.add("toast-error");
   el.classList.add("show");
   if (toastTimer) clearTimeout(toastTimer);

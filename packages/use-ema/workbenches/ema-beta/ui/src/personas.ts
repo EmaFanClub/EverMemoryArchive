@@ -1,6 +1,7 @@
 import {
   CURRENT_PROJECT_ID,
   apiUrl,
+  clearToast,
   escapeHtml,
   imgById,
   inputById,
@@ -11,7 +12,19 @@ import {
   textAreaById,
   toErrorMessage,
 } from "./state.js";
-import { loadChatSession, renderWorkspaceBar } from "./chat.js";
+import {
+  invalidatePendingChatActivity,
+  loadChatSession,
+  renderUseChatStream,
+  renderWorkspaceBar,
+} from "./chat.js";
+import {
+  isPersonaModelSaving,
+  loadPersonaModel,
+  parseModelKey,
+  renderModelSelector,
+  renderPersonaModelSettings,
+} from "./models.js";
 import { loadPersonaArchive, renderMemoryDrawer } from "./archive.js";
 import { renderTrainView } from "./train.js";
 import { loadWorldConfig } from "./worlds.js";
@@ -138,8 +151,9 @@ export function renderCompanionDropdown() {
     btn.addEventListener("click", () => {
       const pid = btn.getAttribute("data-persona-id");
       closeCompanionDropdown();
-      if (pid && pid !== state.currentId) {
-        loadPersona(pid);
+      const activeOrLoadingId = state.loadingPersonaId || state.currentId;
+      if (pid && pid !== activeOrLoadingId) {
+        void loadPersona(pid);
       }
     });
   });
@@ -160,11 +174,19 @@ export async function fetchPersonaCards() {
 export function renderPersonaCardsSection() {
   const section = document.getElementById("persona-cards-section");
   const grid = document.getElementById("persona-cards-grid");
+  const titleEl = section?.querySelector(".persona-cards-header .field-label");
   if (!section || !grid) return;
 
-  if (state.identityMode !== "create" || state.personaCards.length === 0) {
+  if (state.personaCards.length === 0) {
     section.style.display = "none";
     return;
+  }
+
+  if (titleEl) {
+    titleEl.textContent =
+      state.identityMode === "edit" && state.currentId
+        ? `角色卡插件库（可套用到「${state.currentId}」并保留记忆与对话）`
+        : "从角色卡导入";
   }
 
   section.style.display = "flex";
@@ -174,9 +196,17 @@ export function renderPersonaCardsSection() {
       const name = escapeHtml(card.displayName || card.name || card.id);
       const desc = escapeHtml(card.description || card.id);
       const idAttr = escapeHtml(card.id);
-      const btn = card.imported
-        ? `<button class="btn btn-ghost btn-sm persona-card-action" type="button" data-open-persona="${idAttr}">打开</button>`
-        : `<button class="btn btn-secondary btn-sm persona-card-action" type="button" data-import-card="${idAttr}">导入</button>`;
+      let btn = "";
+      if (state.identityMode === "edit" && state.currentId) {
+        btn = `<button class="btn btn-secondary btn-sm persona-card-action" type="button" data-apply-card="${idAttr}">套用角色卡</button>`;
+        if (card.imported && card.id !== state.currentId) {
+          btn += ` <button class="btn btn-ghost btn-sm persona-card-action" type="button" data-open-persona="${idAttr}">切换</button>`;
+        }
+      } else {
+        btn = card.imported
+          ? `<button class="btn btn-ghost btn-sm persona-card-action" type="button" data-open-persona="${idAttr}">打开</button>`
+          : `<button class="btn btn-secondary btn-sm persona-card-action" type="button" data-import-card="${idAttr}">导入</button>`;
+      }
       return `<div class="persona-card-tile" data-card-id="${idAttr}">
         <img class="persona-card-avatar" src="${av}" alt="">
         <div class="persona-card-meta">
@@ -195,6 +225,13 @@ export function renderPersonaCardsSection() {
     });
   });
 
+  grid.querySelectorAll<HTMLButtonElement>("[data-apply-card]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const cid = btn.getAttribute("data-apply-card");
+      if (cid && state.currentId) void applyBuiltinCardToCurrent(cid, state.currentId, btn);
+    });
+  });
+
   grid.querySelectorAll("[data-open-persona]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const pid = btn.getAttribute("data-open-persona");
@@ -206,11 +243,54 @@ export function renderPersonaCardsSection() {
   });
 }
 
+
+export async function applyBuiltinCardToCurrent(
+  cardId: string,
+  targetId: string,
+  triggerBtn: HTMLButtonElement | null,
+): Promise<void> {
+  const card = state.personaCards.find((c) => c.id === cardId);
+  const cardLabel = card?.name || cardId;
+  if (
+    typeof window !== "undefined" &&
+    typeof window.confirm === "function" &&
+    !window.confirm(`确定将角色卡「${cardLabel}」套用到当前角色「${targetId}」吗？\n这将更新人设、头像与剧本，但会完整保留现有记忆、对话与世界状态。`)
+  ) {
+    return;
+  }
+  clearToast();
+  const origText = triggerBtn ? triggerBtn.textContent : "";
+  if (triggerBtn) {
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = "套用中...";
+  }
+  try {
+    const res = await fetch(apiUrl("persona/apply-card"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cardId, targetId, projectId: CURRENT_PROJECT_ID }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    await fetchPersonaCards();
+    await fetchPersonasList(data.id || targetId);
+    const label = data.persona?.profile?.displayName || data.id || targetId;
+    showToast(`已为「${label}」套用角色卡（记忆与对话已保留）`);
+  } catch (err) {
+    showError(`套用角色卡失败: ${toErrorMessage(err)}`);
+  } finally {
+    if (triggerBtn) {
+      triggerBtn.disabled = false;
+      triggerBtn.textContent = origText || "套用角色卡";
+    }
+  }
+}
+
 export async function importBuiltinCard(
   cardId: string,
   triggerBtn: HTMLButtonElement | null,
 ): Promise<void> {
-  showError("");
+  clearToast();
   const origText = triggerBtn ? triggerBtn.textContent : "";
   if (triggerBtn) {
     triggerBtn.disabled = true;
@@ -275,15 +355,61 @@ export async function fetchPersonasList(preferredId?: string): Promise<void> {
 }
 
 export async function loadPersona(personaId: string): Promise<void> {
-  showError("");
+  clearToast();
+  if (state.personaAbortController) {
+    state.personaAbortController.abort();
+  }
+  if (state.personaModelAbortController) {
+    state.personaModelAbortController.abort();
+    state.personaModelAbortController = null;
+  }
+  invalidatePendingChatActivity();
+  const controller = new AbortController();
+  state.personaAbortController = controller;
+  state.loadingPersonaId = personaId;
+  const reqSeq = ++state.personaRequestSeq;
+
   try {
-    const res = await fetch(apiUrl(`persona?id=${encodeURIComponent(personaId)}`));
+    const res = await fetch(apiUrl(`persona?id=${encodeURIComponent(personaId)}`), {
+      signal: controller.signal,
+    });
     const data = await res.json();
+    if (reqSeq !== state.personaRequestSeq) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
     const persona: PersonaDetail = data.persona;
     state.currentId = personaId;
     state.persona = persona;
+    state.chat = null;
+    state.expandedOsIds.clear();
+    renderUseChatStream();
+
+    if (!isPersonaModelSaving(personaId)) {
+      if (persona.model?.provider && persona.model?.modelId) {
+        state.selectedModel = {
+          provider: persona.model.provider,
+          modelId: persona.model.modelId,
+        };
+        state.personaModelSource = "configured";
+      } else if (state.recommendedModel) {
+        state.selectedModel = {
+          provider: state.recommendedModel.provider,
+          modelId: state.recommendedModel.modelId,
+        };
+        state.personaModelSource = "recommended";
+      } else if (state.models[0]) {
+        state.selectedModel = {
+          provider: state.models[0].provider,
+          modelId: state.models[0].modelId,
+        };
+        state.personaModelSource = "fallback";
+      } else {
+        state.selectedModel = null;
+        state.personaModelSource = null;
+      }
+    }
+    renderModelSelector();
+    renderPersonaModelSettings();
 
     const select = selectById("companion-select");
     if (select) select.value = personaId;
@@ -308,6 +434,7 @@ export async function loadPersona(personaId: string): Promise<void> {
     if (state.identityMode === "edit") {
       populateIdentityFormFromPersona(persona);
     }
+    renderPersonaCardsSection();
 
     renderTrainView();
     state.archiveRequestSeq += 1;
@@ -326,12 +453,20 @@ export async function loadPersona(personaId: string): Promise<void> {
     renderWorkspaceBar();
     if (state.step === "world") {
       await loadWorldConfig();
+      if (reqSeq !== state.personaRequestSeq || state.currentId !== personaId) return;
     } else if (state.step === "create" && state.identityMode !== "create") {
       void loadLifeRhythmSummary();
     }
-    await loadChatSession(personaId);
+    await Promise.all([loadPersonaModel(personaId), loadChatSession(personaId)]);
+    if (reqSeq !== state.personaRequestSeq || state.currentId !== personaId) return;
   } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") return;
+    if (reqSeq !== state.personaRequestSeq) return;
     showError(`加载角色失败: ${toErrorMessage(err)}`);
+  } finally {
+    if (reqSeq === state.personaRequestSeq) {
+      state.loadingPersonaId = null;
+    }
   }
 }
 
@@ -361,6 +496,8 @@ export function setIdentityMode(mode: IdentityMode): void {
     if (idInput) idInput.value = "";
     if (ownerInput) ownerInput.value = "主人";
     state.pendingCreateAvatarDataUrl = null;
+    state.createModel = null;
+    state.createModelPreset = false;
     const av = imgById("identity-avatar-preview");
     if (av) av.src = "./icon.svg";
   } else {
@@ -383,6 +520,8 @@ export function setIdentityMode(mode: IdentityMode): void {
     }
   }
   renderPersonaCardsSection();
+  renderPersonaModelSettings();
+  renderModelSelector();
 }
 
 export function populateIdentityFormFromPersona(p: PersonaDetail | null | undefined): void {
@@ -426,6 +565,8 @@ export async function saveOrCreateIdentity(nextStepAfter: StudioStep | null): Pr
         showError("请填写「对方 ID」");
         return;
       }
+      const initModel =
+        state.createModel || parseModelKey(selectById("select-persona-model")?.value || "");
       const res = await fetch(apiUrl("persona/create"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -435,6 +576,7 @@ export async function saveOrCreateIdentity(nextStepAfter: StudioStep | null): Pr
           owner,
           projectId: CURRENT_PROJECT_ID,
           avatarDataUrl: state.pendingCreateAvatarDataUrl || undefined,
+          ...(initModel ? { provider: initModel.provider, modelId: initModel.modelId } : {}),
         }),
       });
       const data = await res.json();

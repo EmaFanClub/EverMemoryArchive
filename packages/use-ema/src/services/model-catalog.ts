@@ -5,6 +5,7 @@ import {
   warnNonFatal,
   type UseEmaRuntimeOptions,
 } from "../shared.js";
+import { getPersonaModelConfig } from "./persona-store.js";
 
 export interface ChatModelOption {
   provider: string;
@@ -159,4 +160,70 @@ export async function listAvailableChatModels(
     warnNonFatal("model-catalog:list", err);
     return { models: [], recommended: null };
   }
+}
+
+export type EffectiveModelSource = "override" | "configured" | "recommended" | "fallback";
+
+export interface EffectivePersonaModel {
+  provider: string;
+  modelId: string;
+  source: EffectiveModelSource;
+}
+
+export async function resolveEffectivePersonaModel(
+  personaId: string,
+  personasDir: string,
+  runtime?: UseEmaRuntimeOptions,
+  projectId = "default_project",
+  override?: { provider?: string; modelId?: string },
+  preloadedAvailable?: {
+    models: ChatModelOption[];
+    recommended: ChatModelOption | null;
+  },
+): Promise<EffectivePersonaModel> {
+  const ovProvider = typeof override?.provider === "string" ? override.provider.trim() : "";
+  const ovModelId = typeof override?.modelId === "string" ? override.modelId.trim() : "";
+  if (ovProvider && ovModelId) {
+    return { provider: ovProvider, modelId: ovModelId, source: "override" };
+  }
+
+  const available = preloadedAvailable ?? (await listAvailableChatModels(runtime, projectId));
+  const configured = getPersonaModelConfig(personaId, personasDir);
+  if (configured) {
+    if (available.models.length === 0) {
+      return {
+        provider: configured.provider,
+        modelId: configured.modelId,
+        source: "configured",
+      };
+    }
+    const stillAvailable = available.models.some(
+      (m) => m.provider === configured.provider && m.modelId === configured.modelId,
+    );
+    if (stillAvailable) {
+      return {
+        provider: configured.provider,
+        modelId: configured.modelId,
+        source: "configured",
+      };
+    }
+    warnNonFatal(
+      "model-catalog:resolveEffectivePersonaModel",
+      `Configured model ${configured.provider}/${configured.modelId} for persona ${personaId} is not in available models; falling back.`,
+    );
+  }
+
+  if (available.recommended?.provider && available.recommended?.modelId) {
+    return {
+      provider: available.recommended.provider,
+      modelId: available.recommended.modelId,
+      source: "recommended",
+    };
+  }
+
+  return {
+    provider: "penguin-go",
+    modelId: "gemini-4-argon",
+    source: "fallback",
+  };
 }

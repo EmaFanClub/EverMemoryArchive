@@ -18,6 +18,7 @@ import type { BuiltinPersonaEntry } from "../src/persona-contract.js";
 import type { EmaWorldFactory } from "../src/world-contract.js";
 import {
   EmaWorld,
+  ensureEmaGlobalConfig,
   type EmaCtx,
   type EmaDisposable,
   type EmaOutput,
@@ -159,6 +160,128 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       ).json()) as { cards: Array<any> };
       expect(cardsAfter.cards.find((c) => c.id === "ema_beta_aoi_rei")?.imported).toBe(true);
       expect(cardsAfter.cards.find((c) => c.id === "sakana-kawaii")?.imported).toBe(false);
+    } finally {
+      fs.rmSync(freshRoot, { recursive: true, force: true });
+    }
+  });
+
+
+  it("validates @local/ema-persona-atori card plugin and applies it via POST /persona/apply-card while preserving existing memories and chat", async () => {
+    const atoriDir = path.join(repoPackagesDir, "ema-persona-atori");
+    const atoriPkg = readLibraryPackage(atoriDir, { strict: true });
+    expect(atoriPkg.name).toBe("ema-persona-atori");
+    expect(atoriPkg.icon?.format).toBe("png");
+
+    const builtinPersonas: BuiltinPersonaEntry[] = [
+      {
+        contributionId: "ema-persona-atori.persona",
+        personaId: "atori",
+        name: "亚托莉",
+        displayName: "亚托莉",
+        packageName: "@local/ema-persona-atori",
+        personaDir: path.join(atoriDir, "persona"),
+      },
+    ];
+
+    const freshRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-atori-apply-"));
+    try {
+      const app = createUseEmaRoutes({ dataRoot: freshRoot, builtinPersonas });
+
+      // Create an existing blank placeholder 'atori' with existing chat + cognitive memory
+      const createRes = await app.request("/api/plugins/@local/ema-beta/persona/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "atori", name: "atori", owner: "夏生", summary: "空白占位" }),
+      });
+      expect(createRes.status).toBe(200);
+
+      const cfg = ensureEmaGlobalConfig({ dataRoot: freshRoot });
+      const atoriStateDir = path.join(cfg.personasDir, "atori");
+      fs.writeFileSync(path.join(atoriStateDir, "world.sqlite"), "sqlite-binary-sentinel");
+      fs.writeFileSync(path.join(atoriStateDir, "dream-telemetry.jsonl"), JSON.stringify({ event: "keep" }) + "\n");
+      fs.writeFileSync(path.join(atoriStateDir, "script", "autonomy.toml"), "[[chapters]]\nid = \"stale\"\n");
+      fs.writeFileSync(
+        path.join(atoriStateDir, "chat-session.json"),
+        JSON.stringify({
+          personaId: "atori",
+          agentId: "ema_beta_atori",
+          messages: [{ id: "m1", role: "user", speaker: "夏生", text: "之前聊过螃蟹料理", at: "2026-12-10T10:00:00Z" }],
+          updatedAt: "2026-12-10T10:00:00Z",
+        }),
+      );
+      fs.writeFileSync(
+        path.join(atoriStateDir, "cognitive-state.json"),
+        JSON.stringify({
+          schemaVersion: "1.0.0",
+          agentId: "ema_beta_atori",
+          protagonistName: "夏生",
+          memoryIndex: [{ sceneId: "mem_keep_1", order: 1, title: "不能丢失的回忆", setting: "海边", scope: "qq" }],
+          l1MemoryIndex: [{ turnId: "l1_1", sceneId: "mem_keep_1", turnIndexInScene: 0, inputText: "hi", predictedOS: "os", predictedAction: "act" }],
+          sessionTurnCursors: { "qq:1": 12 },
+          dreamedSceneIds: ["mem_keep_1"],
+          updatedAt: "2026-12-10T10:00:00Z",
+        }),
+      );
+
+      // Update owner via /persona/profile and verify apply-card preserves the updated owner
+      const profRes = await app.request("/api/plugins/@local/ema-beta/persona/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "atori", owner: "阿明" }),
+      });
+      expect(profRes.status).toBe(200);
+
+      // Reject traversal & non-string inputs cleanly with 400
+      const badTravRes = await app.request("/api/plugins/@local/ema-beta/persona/apply-card", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cardId: "../atori", targetId: "atori" }),
+      });
+      expect(badTravRes.status).toBe(400);
+
+      const badTypeRes = await app.request("/api/plugins/@local/ema-beta/persona/apply-card", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cardId: 123, targetId: "atori" }),
+      });
+      expect(badTypeRes.status).toBe(400);
+
+      // Apply Atori anime character card preserving existing runtime data
+      const applyRes = await app.request("/api/plugins/@local/ema-beta/persona/apply-card", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cardId: "atori", targetId: "atori" }),
+      });
+      expect(applyRes.status).toBe(200);
+      const applyData = (await applyRes.json()) as any;
+      expect(applyData.success).toBe(true);
+      expect(applyData.persona.profile.displayName).toBe("亚托莉");
+      expect(applyData.persona.profile.owner).toBe("阿明");
+      expect(applyData.persona.profile.summary).toContain("高性能仿生人少女");
+      expect(applyData.persona.avatarDataUrl).toMatch(/^data:image\/png;base64,/);
+
+      // Stale script/autonomy.toml should be cleaned up when new card does not define it
+      expect(fs.existsSync(path.join(atoriStateDir, "script", "autonomy.toml"))).toBe(false);
+
+      // Existing sqlite, telemetry, chat, and cognitive memories MUST remain intact
+      expect(fs.readFileSync(path.join(atoriStateDir, "world.sqlite"), "utf8")).toBe("sqlite-binary-sentinel");
+      expect(fs.readFileSync(path.join(atoriStateDir, "dream-telemetry.jsonl"), "utf8")).toContain("keep");
+      const preservedChat = JSON.parse(fs.readFileSync(path.join(atoriStateDir, "chat-session.json"), "utf8"));
+      expect(preservedChat.messages.length).toBe(1);
+      expect(preservedChat.messages[0].text).toBe("之前聊过螃蟹料理");
+
+      const preservedCog = JSON.parse(fs.readFileSync(path.join(atoriStateDir, "cognitive-state.json"), "utf8"));
+      expect(preservedCog.protagonistName).toBe("阿明");
+      expect(preservedCog.memoryIndex[0].title).toBe("不能丢失的回忆");
+      expect(preservedCog.l1MemoryIndex.length).toBe(1);
+      expect(preservedCog.sessionTurnCursors["qq:1"]).toBe(12);
+      expect(preservedCog.dreamedSceneIds).toEqual(["mem_keep_1"]);
+      expect(preservedCog.personality.name).toBe("亚托莉");
+      expect(preservedCog.personality.goldenExemplars.length).toBeGreaterThanOrEqual(3);
+      expect(typeof preservedCog.personality.goldenExemplars[0].scenario).toBe("string");
+      expect(typeof preservedCog.personality.goldenExemplars[0].input).toBe("string");
+      expect(typeof preservedCog.personality.goldenExemplars[0].os).toBe("string");
+      expect(preservedCog.personality.goldenExemplars[0].action).toContain("高性能");
     } finally {
       fs.rmSync(freshRoot, { recursive: true, force: true });
     }
@@ -1193,5 +1316,949 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         fs.rmSync(tmpRoot, { recursive: true, force: true });
       }
     });
+  });
+
+  it("persists persona model-config.json via GET/POST /persona/model, validates inputs, preserves across applyPersonaCardPreservingData, and applies unified model across chat/world/autonomous-life", async () => {
+    const http = await import("node:http");
+    const {
+      dispatchWorldDeferElapsedToAgentSession,
+      dispatchWorldIdleWakeupToAgentSession,
+      dispatchWorldInputToAgentSession,
+      generateDailyWorldPlan,
+      getPersona,
+      getPersonaModelConfig,
+      listPersonas,
+      sendPersonaChatMessage,
+    } = await import("../src/module.js");
+
+    const atoriDir = path.join(repoPackagesDir, "ema-persona-atori");
+    const builtinPersonas: BuiltinPersonaEntry[] = [
+      {
+        contributionId: "ema-persona-atori.persona",
+        personaId: "atori",
+        name: "亚托莉",
+        displayName: "亚托莉",
+        packageName: "@local/ema-persona-atori",
+        personaDir: path.join(atoriDir, "persona"),
+      },
+    ];
+
+    const prevApiUrl = process.env.PENGUIN_API_URL;
+    const prevApiToken = process.env.PENGUIN_API_TOKEN;
+    delete process.env.PENGUIN_API_URL;
+    delete process.env.PENGUIN_API_TOKEN;
+
+    const freshRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-model-persist-"));
+    let server: any = null;
+    const recordedRequests: Array<{ method: string; url: string; body: any }> = [];
+    const sessionModels = new Map<string, { provider: string; modelId: string; status: string }>([
+      ["sess-route-1", { provider: "penguin-go", modelId: "gemini-3.8-flash", status: "idle" }],
+    ]);
+    let createdSeq = 0;
+
+    try {
+      server = http.createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on("data", (c: Buffer) => chunks.push(c));
+        req.on("end", () => {
+          const raw = Buffer.concat(chunks).toString("utf8");
+          let body: any = undefined;
+          if (raw.trim()) {
+            try {
+              body = JSON.parse(raw);
+            } catch {
+              body = raw;
+            }
+          }
+          const url = req.url || "/";
+          recordedRequests.push({ method: req.method || "GET", url, body });
+
+          if (req.method === "GET" && url === "/api/projects/default_project/models") {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(
+              JSON.stringify({
+                providers: { "penguin-go": { apiKeyMasked: "sk-***" } },
+                models: [
+                  { provider: "penguin-go", modelId: "gemini-4-neon", displayName: "Gemini 4 Neon" },
+                  { provider: "penguin-go", modelId: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash" },
+                  { provider: "penguin-go", modelId: "deepseek-v4-pro", displayName: "DeepSeek V4 Pro" },
+                ],
+              }),
+            );
+            return;
+          }
+
+          if (req.method === "POST" && url.includes("/agents") && !url.includes("/sessions")) {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          }
+
+          const getSessionMatch = /^\/api\/sessions\/([^/]+)$/.exec(url);
+          if (req.method === "GET" && getSessionMatch) {
+            const sid = decodeURIComponent(getSessionMatch[1]);
+            const meta = sessionModels.get(sid);
+            if (!meta) {
+              res.writeHead(404, { "content-type": "application/json" });
+              res.end(JSON.stringify({ error: "not found" }));
+              return;
+            }
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(
+              JSON.stringify({
+                session: {
+                  sessionId: sid,
+                  provider: meta.provider,
+                  modelId: meta.modelId,
+                  status: meta.status,
+                },
+              }),
+            );
+            return;
+          }
+
+          const switchMatch = /^\/api\/sessions\/([^/]+)\/switch-model$/.exec(url);
+          if (req.method === "POST" && switchMatch) {
+            const sid = decodeURIComponent(switchMatch[1]);
+            if (body?.modelId === "unavailable-model" || sid === "sess-409-reject") {
+              res.writeHead(409, { "content-type": "application/json" });
+              res.end(JSON.stringify({ code: "model_unavailable", error: "model unavailable" }));
+              return;
+            }
+            if (sid === "sess-500-err") {
+              res.writeHead(500, { "content-type": "application/json" });
+              res.end(JSON.stringify({ error: "internal switch error" }));
+              return;
+            }
+            if (sid === "sess-concurrent-rotate") {
+              (globalThis as any).__onConcurrentSwitch?.();
+              sessionModels.set("sess-concurrent-rotated-2", {
+                provider: body.provider,
+                modelId: body.modelId,
+                status: "idle",
+              });
+              res.writeHead(200, { "content-type": "application/json" });
+              res.end(
+                JSON.stringify({
+                  session: {
+                    sessionId: "sess-concurrent-rotated-2",
+                    provider: body.provider,
+                    modelId: body.modelId,
+                    status: "idle",
+                  },
+                }),
+              );
+              return;
+            }
+            if (!sessionModels.has(sid)) {
+              res.writeHead(404, { "content-type": "application/json" });
+              res.end(JSON.stringify({ error: "session not found" }));
+              return;
+            }
+            const nextSid = sid === "sess-route-1" ? "sess-route-2" : sid;
+            sessionModels.set(nextSid, {
+              provider: body.provider,
+              modelId: body.modelId,
+              status: "idle",
+            });
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(
+              JSON.stringify({
+                session: {
+                  sessionId: nextSid,
+                  provider: body.provider,
+                  modelId: body.modelId,
+                  status: "idle",
+                },
+              }),
+            );
+            return;
+          }
+
+          if (req.method === "POST" && /\/api\/projects\/[^/]+\/agents\/[^/]+\/sessions$/.test(url)) {
+            createdSeq += 1;
+            const sid = `sess-created-${createdSeq}`;
+            sessionModels.set(sid, {
+              provider: body?.provider || "penguin-go",
+              modelId: body?.modelId || "gemini-4-neon",
+              status: "idle",
+            });
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(
+              JSON.stringify({
+                session: {
+                  sessionId: sid,
+                  provider: body?.provider || "penguin-go",
+                  modelId: body?.modelId || "gemini-4-neon",
+                },
+              }),
+            );
+            return;
+          }
+
+          if (req.method === "PATCH" && url.startsWith("/api/sessions/")) {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          }
+
+          const streamMatch = /^\/api\/sessions\/([^/]+)\/stream$/.exec(url);
+          if (req.method === "GET" && streamMatch) {
+            const sid = decodeURIComponent(streamMatch[1]);
+            res.writeHead(200, {
+              "content-type": "text/event-stream; charset=utf-8",
+              "cache-control": "no-cache",
+            });
+            res.write(`event: server_event\ndata: ${JSON.stringify({ type: "task_state", state: "idle" })}\n\n`);
+            (res as any).__emitTurn = (replyText: string) => {
+              res.write(`event: server_event\ndata: ${JSON.stringify({ type: "task_state", state: "running" })}\n\n`);
+              res.write(
+                `data: ${JSON.stringify({ origin: [], payload: { type: "text", role: "assistant", text: replyText } })}\n\n`,
+              );
+              res.write(`event: server_event\ndata: ${JSON.stringify({ type: "task_state", state: "idle" })}\n\n`);
+              res.end();
+            };
+            (globalThis as any).__mockSseStreams = (globalThis as any).__mockSseStreams || new Map();
+            (globalThis as any).__mockSseStreams.set(sid, res);
+            return;
+          }
+
+          const tasksMatch = /^\/api\/sessions\/([^/]+)\/tasks$/.exec(url);
+          if (req.method === "POST" && tasksMatch) {
+            const sid = decodeURIComponent(tasksMatch[1]);
+            const streamRes = (globalThis as any).__mockSseStreams?.get(sid);
+            const promptText = String(body?.input?.[0]?.text || "");
+            const replyText = promptText.includes("晨间") || promptText.includes("plan")
+              ? JSON.stringify({
+                  plan: [
+                    { time: "09:00", placeId: "living_room", actionId: "action:read_book", note: "安静看会儿书" },
+                  ],
+                })
+              : "<OS>用选定模型认真回复</OS>\n<Action>嗯，我一直都在哦。</Action>";
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ ok: true }));
+            setTimeout(() => streamRes?.__emitTurn?.(replyText), 15);
+            return;
+          }
+
+          res.writeHead(404);
+          res.end("not found");
+        });
+      });
+
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const port = server.address().port;
+      fs.writeFileSync(path.join(freshRoot, "server.lock"), JSON.stringify({ port }));
+
+      const globalCfg = ensureEmaGlobalConfig({ dataRoot: freshRoot });
+      const runtime = { dataRoot: freshRoot, builtinPersonas };
+      const app = createUseEmaRoutes({ ...runtime });
+
+      // 1. POST /persona/create with initial { provider, modelId } persists model-config.json
+      const createRes = await app.request("/api/plugins/@local/ema-beta/persona/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "atori",
+          name: "亚托莉",
+          owner: "夏生",
+          provider: "penguin-go",
+          modelId: "gemini-3.8-flash",
+        }),
+      });
+      expect(createRes.status).toBe(200);
+      const createData = (await createRes.json()) as any;
+      expect(createData.persona.model).toEqual({
+        provider: "penguin-go",
+        modelId: "gemini-3.8-flash",
+      });
+      expect(getPersonaModelConfig("atori", globalCfg.personasDir)).toMatchObject({
+        provider: "penguin-go",
+        modelId: "gemini-3.8-flash",
+      });
+
+      // Pre-mark agent system_config.yaml and seed an existing worldRouteSessionId using gemini-3.8-flash
+      const agentStateDir = path.join(globalCfg.appDataDir, "agents", "ema_beta_atori", "agent_state");
+      fs.mkdirSync(agentStateDir, { recursive: true });
+      fs.writeFileSync(path.join(agentStateDir, "system_config.yaml"), "version: 1\nsystem_prompt: |\n  test\n");
+      fs.writeFileSync(
+        path.join(globalCfg.personasDir, "atori", "chat-session.json"),
+        JSON.stringify({
+          personaId: "atori",
+          agentId: "ema_beta_atori",
+          worldRouteSessionId: "sess-route-1",
+          title: "与 亚托莉 对话",
+          updatedAt: "2026-12-11T00:00:00.000Z",
+          messages: [],
+        }),
+      );
+
+      // 2. Reject invalid / non-string / unavailable inputs with 400 and unknown persona with 404
+      const badTypeRes = await app.request("/api/plugins/@local/ema-beta/persona/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "atori", provider: 123, modelId: "deepseek-v4-pro" }),
+      });
+      expect(badTypeRes.status).toBe(400);
+
+      const badEmptyRes = await app.request("/api/plugins/@local/ema-beta/persona/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "atori", provider: "penguin-go", modelId: "   " }),
+      });
+      expect(badEmptyRes.status).toBe(400);
+
+      const badMissingPersona = await app.request("/api/plugins/@local/ema-beta/persona/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "missing_p", provider: "penguin-go", modelId: "deepseek-v4-pro" }),
+      });
+      expect(badMissingPersona.status).toBe(404);
+
+      const badUnavailableModel = await app.request("/api/plugins/@local/ema-beta/persona/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "atori", provider: "penguin-go", modelId: "not-in-catalog" }),
+      });
+      expect(badUnavailableModel.status).toBe(400);
+
+      // 3. POST /persona/model saves model-config.json AND switches active worldRouteSessionId (and updates rotated sessionId)
+      const setModelRes = await app.request("/api/plugins/@local/ema-beta/persona/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "atori",
+          provider: "penguin-go",
+          modelId: "deepseek-v4-pro",
+        }),
+      });
+      expect(setModelRes.status).toBe(200);
+      const setModelData = (await setModelRes.json()) as any;
+      expect(setModelData.success).toBe(true);
+      expect(setModelData.model).toEqual({
+        provider: "penguin-go",
+        modelId: "deepseek-v4-pro",
+        source: "configured",
+      });
+      expect(setModelData.switchedSession).toBe(true);
+      expect(setModelData.persona.model).toEqual({
+        provider: "penguin-go",
+        modelId: "deepseek-v4-pro",
+      });
+
+      const updatedChatFile = JSON.parse(
+        fs.readFileSync(path.join(globalCfg.personasDir, "atori", "chat-session.json"), "utf8"),
+      );
+      expect(updatedChatFile.worldRouteSessionId).toBe("sess-route-2");
+
+      // GET /persona/model, getPersona(), and listPersonas() reflect the configured model (not recommended gemini-4-neon!)
+      const getModelRes = await app.request("/api/plugins/@local/ema-beta/persona/model?id=atori");
+      expect(getModelRes.status).toBe(200);
+      const getModelData = (await getModelRes.json()) as any;
+      expect(getModelData.model).toEqual({
+        provider: "penguin-go",
+        modelId: "deepseek-v4-pro",
+        source: "configured",
+      });
+      expect(getModelData.available.recommended.modelId).toBe("gemini-4-neon");
+      expect(getPersona("atori", globalCfg.personasDir, globalCfg)?.model).toEqual({
+        provider: "penguin-go",
+        modelId: "deepseek-v4-pro",
+      });
+      expect(
+        listPersonas(globalCfg.personasDir).find((p) => p.id === "atori")?.model,
+      ).toEqual({
+        provider: "penguin-go",
+        modelId: "deepseek-v4-pro",
+      });
+
+      // 4. applyPersonaCardPreservingData preserves model-config.json
+      const applyRes = await app.request("/api/plugins/@local/ema-beta/persona/apply-card", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cardId: "atori", targetId: "atori" }),
+      });
+      expect(applyRes.status).toBe(200);
+      expect(getPersonaModelConfig("atori", globalCfg.personasDir)).toMatchObject({
+        provider: "penguin-go",
+        modelId: "deepseek-v4-pro",
+      });
+
+      // 5. Simulate an external stale session model on sess-route-2 so sendPersonaChatMessage triggers switch-model automatically
+      sessionModels.set("sess-route-2", {
+        provider: "penguin-go",
+        modelId: "gemini-3.8-flash",
+        status: "idle",
+      });
+      recordedRequests.length = 0;
+
+      const chatRes = await sendPersonaChatMessage("atori", "今天心情怎么样？", undefined, globalCfg.personasDir, {
+        runtime,
+        globalCfg,
+      });
+      expect(chatRes.model).toEqual({
+        provider: "penguin-go",
+        modelId: "deepseek-v4-pro",
+      });
+      expect(
+        recordedRequests.some(
+          (r) =>
+            r.method === "POST" &&
+            r.url === "/api/sessions/sess-route-2/switch-model" &&
+            r.body?.modelId === "deepseek-v4-pro",
+        ),
+      ).toBe(true);
+
+      // 6. world-dispatch (input / defer / idle) and autonomous-life (generateDailyWorldPlan) default to saved deepseek-v4-pro
+      recordedRequests.length = 0;
+      await dispatchWorldInputToAgentSession(
+        "atori",
+        [
+          {
+            id: "qq-in-1",
+            world: "qqbot",
+            partId: "qqbot:c2c:u1",
+            sender: { id: "u1", name: "夏生" },
+            content: "在干嘛呀",
+            timestamp: Date.now(),
+          },
+        ],
+        globalCfg.personasDir,
+        { runtime, globalCfg },
+      );
+      // Existing sess-route-2 is already deepseek-v4-pro; verify no switch back to recommended gemini-4-neon
+      expect(sessionModels.get("sess-route-2")?.modelId).toBe("deepseek-v4-pro");
+
+      await dispatchWorldDeferElapsedToAgentSession(
+        "atori",
+        { world: "qqbot", channelId: "qqbot:c2c:u1", waitedSeconds: 30, reason: "check" },
+        globalCfg.personasDir,
+        { runtime, globalCfg },
+      );
+      expect(sessionModels.get("sess-route-2")?.modelId).toBe("deepseek-v4-pro");
+
+      await dispatchWorldIdleWakeupToAgentSession(
+        "atori",
+        {
+          triggerKind: "idle_wakeup",
+          personaId: "atori",
+          targetWorld: "qqbot",
+          targetChannelId: "qqbot:c2c:u1",
+          targetUserName: "夏生",
+          nowMs: Date.now(),
+        },
+        globalCfg.personasDir,
+        { runtime, globalCfg },
+      );
+      expect(sessionModels.get("sess-route-2")?.modelId).toBe("deepseek-v4-pro");
+
+      // autonomous-life generateDailyWorldPlan creates an isolated session with saved model deepseek-v4-pro
+      const planRes = await generateDailyWorldPlan("atori", {
+        personasDir: globalCfg.personasDir,
+        globalCfg,
+        runtime,
+        force: true,
+      });
+      expect(planRes.ok).toBe(true);
+      const planCreateReq = recordedRequests.find(
+        (r) =>
+          r.method === "POST" &&
+          /\/api\/projects\/[^/]+\/agents\/[^/]+\/sessions$/.test(r.url) &&
+          String(r.body?.title || "").includes("晨间今日日程规划"),
+      );
+      expect(planCreateReq?.body?.provider).toBe("penguin-go");
+      expect(planCreateReq?.body?.modelId).toBe("deepseek-v4-pro");
+
+      // 7. POST /persona/model returns 409 when active session switch rejects with 409 model_unavailable,
+      //    and does not block config save when session returns 404
+      const res409 = await app.request("/api/plugins/@local/ema-beta/persona/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "atori",
+          provider: "penguin-go",
+          modelId: "gemini-4-neon",
+        }),
+      });
+      expect(res409.status).toBe(200);
+
+      // Inject unavailable model via direct mock server branch without catalog filter:
+      // Simulate 409 on switch-model by setting worldRouteSessionId to trigger-409
+      const chatPath = path.join(globalCfg.personasDir, "atori", "chat-session.json");
+      const chatObj = JSON.parse(fs.readFileSync(chatPath, "utf8"));
+      chatObj.worldRouteSessionId = "sess-409-reject";
+      fs.writeFileSync(chatPath, JSON.stringify(chatObj, null, 2));
+      sessionModels.set("sess-409-reject", { provider: "penguin-go", modelId: "gemini-4-neon", status: "idle" });
+      // Override /models temporarily? No, mock server triggers 409 on body.modelId === "unavailable-model" OR sid === "sess-409-reject"
+      // Let us verify 404 non-blocking first:
+      chatObj.worldRouteSessionId = "sess-does-not-exist";
+      fs.writeFileSync(chatPath, JSON.stringify(chatObj, null, 2));
+      const res404Switch = await app.request("/api/plugins/@local/ema-beta/persona/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "atori",
+          provider: "penguin-go",
+          modelId: "gemini-3.8-flash",
+        }),
+      });
+      expect(res404Switch.status).toBe(200);
+      expect((await res404Switch.json() as any).switchedSession).toBe(false);
+      expect(getPersonaModelConfig("atori", globalCfg.personasDir)?.modelId).toBe("gemini-3.8-flash");
+
+      chatObj.worldRouteSessionId = "sess-409-reject";
+      fs.writeFileSync(chatPath, JSON.stringify(chatObj, null, 2));
+      const resReject409 = await app.request("/api/plugins/@local/ema-beta/persona/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "atori",
+          provider: "penguin-go",
+          modelId: "deepseek-v4-pro",
+        }),
+      });
+      expect(resReject409.status).toBe(409);
+      expect((await resReject409.json() as any).code).toBe("model_unavailable");
+      // P1-1: 409 must NOT overwrite model-config.json
+      expect(getPersonaModelConfig("atori", globalCfg.personasDir)?.modelId).toBe("gemini-3.8-flash");
+
+      // P1-1: 500 upstream failure must NOT overwrite model-config.json
+      chatObj.worldRouteSessionId = "sess-500-err";
+      fs.writeFileSync(chatPath, JSON.stringify(chatObj, null, 2));
+      const resReject500 = await app.request("/api/plugins/@local/ema-beta/persona/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "atori",
+          provider: "penguin-go",
+          modelId: "deepseek-v4-pro",
+        }),
+      });
+      expect(resReject500.status).toBe(500);
+      expect(getPersonaModelConfig("atori", globalCfg.personasDir)?.modelId).toBe("gemini-3.8-flash");
+
+      // P1-2: concurrent message appended to chat-session.json during switchSessionModel must NOT be clobbered
+      chatObj.worldRouteSessionId = "sess-concurrent-rotate";
+      fs.writeFileSync(chatPath, JSON.stringify(chatObj, null, 2));
+      (globalThis as any).__onConcurrentSwitch = () => {
+        const cur = JSON.parse(fs.readFileSync(chatPath, "utf8"));
+        cur.messages.push({
+          id: "msg_concurrent_1",
+          role: "user",
+          speaker: "player",
+          text: "并发消息不能被覆盖",
+          at: "2026-12-11T01:00:00.000Z",
+        });
+        fs.writeFileSync(chatPath, JSON.stringify(cur, null, 2));
+      };
+      const resConcurrent = await app.request("/api/plugins/@local/ema-beta/persona/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "atori",
+          provider: "penguin-go",
+          modelId: "gemini-4-neon",
+        }),
+      });
+      delete (globalThis as any).__onConcurrentSwitch;
+      expect(resConcurrent.status).toBe(200);
+      const afterConcurrentChat = JSON.parse(fs.readFileSync(chatPath, "utf8"));
+      expect(afterConcurrentChat.worldRouteSessionId).toBe("sess-concurrent-rotated-2");
+      expect(afterConcurrentChat.messages.some((m: any) => m.id === "msg_concurrent_1")).toBe(true);
+      expect(getPersonaModelConfig("atori", globalCfg.personasDir)?.modelId).toBe("gemini-4-neon");
+
+      // P1-1: network failure after server closes must NOT overwrite model-config.json
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      server = null;
+      const resNetworkFail = await app.request("/api/plugins/@local/ema-beta/persona/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "atori",
+          provider: "penguin-go",
+          modelId: "deepseek-v4-pro",
+        }),
+      });
+      expect(resNetworkFail.status).toBe(502);
+      expect(getPersonaModelConfig("atori", globalCfg.personasDir)?.modelId).toBe("gemini-4-neon");
+    } finally {
+      delete (globalThis as any).__mockSseStreams;
+      if (server) {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+      if (prevApiUrl !== undefined) process.env.PENGUIN_API_URL = prevApiUrl;
+      if (prevApiToken !== undefined) process.env.PENGUIN_API_TOKEN = prevApiToken;
+      fs.rmSync(freshRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("parses multi-bubble replies, compiles checkpoint/cognitive-state into AGENTS.md, and throttles consecutive questions in sendPersonaChatMessage", async () => {
+    const {
+      parseCompanionChatReply,
+      compileAndSyncPersona,
+      sendPersonaChatMessage,
+      getPersonaChatState,
+    } = await import("../src/module.js");
+    const { ACTOR_DISABLED_BANNER } = await import("../src/services/persona-store.js");
+
+    // 1. parseCompanionChatReply: <Bubble> tags (capped at 3), \n\n split, and single-bubble compat
+    const multiXml = parseCompanionChatReply(
+      "<OS>好开心</OS><Action><Bubble>「早呀」</Bubble><Bubble>今天海风真舒服</Bubble><Bubble></Bubble><Bubble>一起去逛逛</Bubble><Bubble>第四条会被截断</Bubble></Action>",
+    );
+    expect(multiXml.os).toBe("好开心");
+    expect(multiXml.bubbles).toEqual(["早呀", "今天海风真舒服", "一起去逛逛"]);
+    expect(multiXml.text).toBe("早呀");
+
+    const multiNewline = parseCompanionChatReply(
+      "<OS>哈哈</OS><Action>凑单陷阱我也懂\n\n「不过零食囤着不算亏」</Action>",
+    );
+    expect(multiNewline.bubbles).toEqual(["凑单陷阱我也懂", "不过零食囤着不算亏"]);
+    expect(multiNewline.text).toBe("凑单陷阱我也懂");
+
+    const singleCompat = parseCompanionChatReply("<OS>嗯</OS><Action>好嘞，去忙吧</Action>");
+    expect(singleCompat.bubbles).toEqual(["好嘞，去忙吧"]);
+    expect(singleCompat.text).toBe("好嘞，去忙吧");
+
+    // 2. compileAndSyncPersona merges trained-checkpoint.json & cognitive-state.json safely
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-compile-chain-"));
+    try {
+      const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
+      const atoriSrc = path.resolve(__dirname, "../../ema-persona-atori/persona");
+      const atoriTarget = path.join(cfg.personasDir, "atori");
+      fs.cpSync(atoriSrc, atoriTarget, { recursive: true });
+
+      fs.writeFileSync(
+        path.join(atoriTarget, "cognitive-state.json"),
+        JSON.stringify(
+          {
+            schemaVersion: "1.0.0",
+            agentId: "ema_beta_atori",
+            protagonistName: "夏生",
+            personality: {
+              version: "P_1_1",
+              name: "亚托莉",
+              coreIdentity: "高性能仿生人少女亚托莉。",
+              emotionalDynamics: ["元气直率"],
+              speechStyleRules: ["短句自然不加多余句号"],
+              cognitiveOSPatterns: ["第一人称先体会氛围"],
+              behavioralHabits: ["开心时自称高性能"],
+              antiOocConstraints: ["严禁客服待命腔"],
+            },
+            relationshipPlaybook: ["聊美食和海边小事时气氛最松弛"],
+            softThreads: [{ topic: "螃蟹料理", context: "约定下次一起吃螃蟹" }],
+            commonGround: {
+              explored: [{ dimension: "日常饮食与小确幸", summary: "喜欢螃蟹与热茶", updatedAt: "2026-12-11T00:00:00Z" }],
+              openDimensions: ["喜欢的音乐与曲风"],
+            },
+            memoryIndex: [
+              { sceneId: "sc_01", title: "海边吹风", summary: "傍晚一起去灯塔散步" },
+            ],
+            updatedAt: "2026-12-11T00:00:00Z",
+          },
+          null,
+          2,
+        ),
+        "utf8",
+      );
+
+      // Simulate disabled lock to verify ACTOR_DISABLED_BANNER preservation
+      const agentStateDir = path.join(cfg.appDataDir, "agents", "ema_beta_atori", "agent_state");
+      fs.mkdirSync(agentStateDir, { recursive: true });
+      fs.writeFileSync(path.join(agentStateDir, ".ema_disabled"), "1", "utf8");
+
+      const compiled = compileAndSyncPersona("atori", cfg.personasDir, cfg);
+      const agentsMd = fs.readFileSync(compiled.personaAgentsMdPath, "utf8");
+      expect(agentsMd).toContain("## 少样本对话示范 (Golden Exemplars)");
+      expect(agentsMd).toContain("好嘞，去忙吧");
+      expect(agentsMd).toContain("严禁客服待命腔");
+      expect(agentsMd).toContain("短句自然不加多余句号");
+      expect(agentsMd).toContain("## 表达禁区（务必避免）");
+      expect(agentsMd).toContain("禁止连续每轮都用问号反问收尾");
+      expect(agentsMd).toContain("聊美食和海边小事时气氛最松弛");
+      expect(agentsMd).toContain("螃蟹料理");
+      expect(agentsMd).toContain("sc_01");
+      expect(agentsMd).not.toContain("<!-- EMA_WORLD_PROTOCOL_START -->");
+      expect(agentsMd).not.toContain("ema world post");
+
+      const syncedMd = fs.readFileSync(compiled.syncedAgentPath!, "utf8");
+      expect(syncedMd).toContain("ACTOR_DISABLED");
+      expect(ACTOR_DISABLED_BANNER).toContain("ACTOR_DISABLED");
+
+      // 3. sendPersonaChatMessage writes multi-bubbles (os only on first) & triggers questionThrottle on turn 2
+      const capturedPrompts: string[] = [];
+      let turnNo = 0;
+      const mockHost = {
+        createSession: async () => ({ sessionId: "host-sess-multi" }),
+        run: async (_sid: string, inputs: Array<{ text: string }>) => {
+          turnNo += 1;
+          capturedPrompts.push(inputs[0].text);
+          return { sessionId: "host-sess-multi", queued: false };
+        },
+        sessionResult: async () => ({
+          status: "completed" as const,
+          text:
+            turnNo === 1
+              ? "<OS>有点好奇他今天吃什么了</OS><Action><Bubble>早呀</Bubble><Bubble>今天午饭吃啥呀？</Bubble></Action>"
+              : "<OS>上轮刚问过问题，这轮只吐槽共鸣</OS><Action><Bubble>哈哈哈那挺香</Bubble><Bubble>我可是高性能的，闻着味就开心</Bubble></Action>",
+          error: null,
+        }),
+      };
+
+      const res1 = await sendPersonaChatMessage("atori", "早呀亚托莉", mockHost, cfg.personasDir, {
+        globalCfg: cfg,
+      });
+      expect(res1.replies).toHaveLength(2);
+      expect(res1.reply).toEqual(res1.replies[0]);
+      expect(res1.replies[0].text).toBe("早呀");
+      expect(res1.replies[0].os).toBe("有点好奇他今天吃什么了");
+      expect(res1.replies[1].text).toBe("今天午饭吃啥呀？");
+      expect(res1.replies[1].os).toBeUndefined();
+
+      const res2 = await sendPersonaChatMessage("atori", "刚吃了海鲜炒饭", mockHost, cfg.personasDir, {
+        globalCfg: cfg,
+      });
+      expect(res2.replies).toHaveLength(2);
+      expect(capturedPrompts[1]).toContain('consecutiveQuestions="1"');
+      expect(capturedPrompts[1]).toContain('questionThrottle="avoid_closing_question"');
+
+      const persisted = getPersonaChatState("atori", cfg.personasDir);
+      const companionTexts = persisted.messages
+        .filter((m) => m.role === "companion")
+        .map((m) => m.text);
+      expect(companionTexts).toContain("早呀");
+      expect(companionTexts).toContain("今天午饭吃啥呀？");
+      expect(companionTexts).toContain("哈哈哈那挺香");
+      expect(companionTexts).toContain("我可是高性能的，闻着味就开心");
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("handles silent world replies, isolates studio FlowState per persona, preserves concurrent chat updates, and tolerates corrupted JSON / asymmetric quotes", async () => {
+    const http = await import("node:http");
+    const {
+      parseCompanionChatReply,
+      compileAndSyncPersona,
+      sendPersonaChatMessage,
+      getPersonaChatState,
+      dispatchWorldInputToAgentSession,
+      sharedConversationFlowTracker,
+      createPersona,
+    } = await import("../src/module.js");
+
+    // 1. P2-5: asymmetric quotes preserved & stray <Bubble> stripped
+    const asym = parseCompanionChatReply('<OS>嗯</OS><Action>她说"好呀"</Action>');
+    expect(asym.bubbles).toEqual(['她说"好呀"']);
+    expect(asym.text).toBe('她说"好呀"');
+
+    const strayBubble = parseCompanionChatReply("<OS>嗯</OS><Action><Bubble>没闭合的标签</Action>");
+    expect(strayBubble.bubbles).toEqual(["没闭合的标签"]);
+
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-qa-fixes-"));
+    const prevApiUrl = process.env.PENGUIN_API_URL;
+    const prevApiToken = process.env.PENGUIN_API_TOKEN;
+    let server: any = null;
+    try {
+      const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
+
+      // 2. P2-4: corrupted trained-checkpoint.json does not crash getPersona / compileAndSyncPersona
+      createPersona({ id: "corrupt_test", name: "测试", owner: "夏生" }, cfg.personasDir, cfg);
+      fs.writeFileSync(
+        path.join(cfg.personasDir, "corrupt_test", "trained-checkpoint.json"),
+        "{ broken json !!!",
+        "utf8",
+      );
+      const compiledCorrupt = compileAndSyncPersona("corrupt_test", cfg.personasDir, cfg);
+      expect(fs.existsSync(compiledCorrupt.personaAgentsMdPath)).toBe(true);
+
+      // 3. P1-3 & P1-2: cross-persona FlowState isolation + concurrent chat preservation + reset clears FlowState
+      createPersona({ id: "persona_a", name: "角色A", owner: "夏生" }, cfg.personasDir, cfg);
+      createPersona({ id: "persona_b", name: "角色B", owner: "夏生" }, cfg.personasDir, cfg);
+
+      const promptsA: string[] = [];
+      const promptsB: string[] = [];
+      const hostA = {
+        createSession: async () => ({ sessionId: "host-a" }),
+        run: async (_sid: string, inputs: Array<{ text: string }>) => {
+          promptsA.push(inputs[0].text);
+          return { sessionId: "host-a", queued: false };
+        },
+        sessionResult: async () => ({
+          status: "completed" as const,
+          text: "<OS>想问一下</OS><Action>今晚吃什么呀？</Action>",
+          error: null,
+        }),
+      };
+      const hostB = {
+        createSession: async () => ({ sessionId: "host-b" }),
+        run: async (_sid: string, inputs: Array<{ text: string }>) => {
+          promptsB.push(inputs[0].text);
+          return { sessionId: "host-b", queued: false };
+        },
+        sessionResult: async () => ({
+          status: "completed" as const,
+          text: "<OS>嗯</OS><Action>刚忙完回来啦</Action>",
+          error: null,
+        }),
+      };
+
+      await sendPersonaChatMessage("persona_a", "你好呀", hostA, cfg.personasDir, { globalCfg: cfg });
+      expect(sharedConversationFlowTracker.getSnapshot("studio", "studio:chat:persona_a").consecutiveCompanionQuestions).toBe(1);
+
+      // Persona B must NOT inherit Persona A's question streak!
+      await sendPersonaChatMessage("persona_b", "晚上好", hostB, cfg.personasDir, { globalCfg: cfg });
+      expect(promptsB[0]).toContain('consecutiveQuestions="0"');
+      expect(promptsB[0]).toContain('questionThrottle="allow_light_topic"');
+
+      // Concurrent message appended to chat-session.json during await must be preserved
+      const concurrentHost = {
+        createSession: async () => ({ sessionId: "host-b" }),
+        run: async () => {
+          const cur = getPersonaChatState("persona_b", cfg.personasDir);
+          cur.messages.push({
+            id: "msg_concurrent_qq",
+            role: "user",
+            speaker: "player",
+            text: "并发到达的外部消息",
+            at: new Date().toISOString(),
+            world: "qqbot",
+            channel: "qqbot:c2c:u1",
+          });
+          fs.writeFileSync(
+            path.join(cfg.personasDir, "persona_b", "chat-session.json"),
+            JSON.stringify(cur, null, 2),
+          );
+          return { sessionId: "host-b", queued: false };
+        },
+        sessionResult: async () => ({
+          status: "completed" as const,
+          text: "<OS>嗯</OS><Action>收到啦</Action>",
+          error: null,
+        }),
+      };
+      const concurrentRes = await sendPersonaChatMessage("persona_b", "刚发的网页消息", concurrentHost, cfg.personasDir, {
+        globalCfg: cfg,
+      });
+      expect(concurrentRes.chat.messages.some((m) => m.id === "msg_concurrent_qq")).toBe(true);
+      expect(concurrentRes.chat.messages.some((m) => m.text === "刚发的网页消息")).toBe(true);
+      expect(concurrentRes.chat.messages.some((m) => m.text === "收到啦")).toBe(true);
+
+      // POST /persona/chat reset clears FlowState for that persona
+      const app = createUseEmaRoutes({ dataRoot: tmpRoot });
+      const resetRes = await app.request("/api/plugins/@local/ema-beta/persona/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "persona_a", reset: true }),
+      });
+      expect(resetRes.status).toBe(200);
+      expect(sharedConversationFlowTracker.getSnapshot("studio", "studio:chat:persona_a").consecutiveCompanionQuestions).toBe(0);
+
+      // 4. P0-1: dispatchWorldInputToAgentSession handles silent empty reply without throwing or overwriting consecutiveQuestions
+      const streams = new Map<string, any>();
+      server = http.createServer((req, res) => {
+        const url = (req.url || "/").split("?")[0];
+        let raw = "";
+        req.on("data", (c) => { raw += c; });
+        req.on("end", () => {
+          if (req.method === "GET" && url === "/api/models") {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ providers: [{ id: "penguin-go", models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }] }] }));
+            return;
+          }
+          if (req.method === "POST" && url === "/api/projects/default_project/agents") {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ agentId: "ema_beta_persona_b" }));
+            return;
+          }
+          if (req.method === "POST" && /\/api\/projects\/[^/]+\/agents\/[^/]+\/sessions$/.test(url)) {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ session: { sessionId: "sess-silent-1", provider: "penguin-go", modelId: "gemini-4-neon" } }));
+            return;
+          }
+          if (req.method === "PATCH" && url.startsWith("/api/sessions/")) {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          }
+          const sm = /^\/api\/sessions\/([^/]+)\/stream$/.exec(url);
+          if (req.method === "GET" && sm) {
+            const sid = decodeURIComponent(sm[1]);
+            res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
+            res.write('event: server_event\ndata: {"type":"task_state","state":"idle"}\n\n');
+            streams.set(sid, res);
+            return;
+          }
+          const tm = /^\/api\/sessions\/([^/]+)\/tasks$/.exec(url);
+          if (req.method === "POST" && tm) {
+            const sid = decodeURIComponent(tm[1]);
+            const sRes = streams.get(sid);
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ ok: true }));
+            setTimeout(() => {
+              // Emit only defer tool call + empty text, ending turn silently
+              sRes.write('event: server_event\ndata: {"type":"task_state","state":"running"}\n\n');
+              sRes.write('data: {"origin":[],"payload":{"type":"tool_call","id":"tc-defer-1","name":"exec_command","arguments":"{\"command\":\"ema world defer --channel qqbot:group:G_SILENT --seconds 6\"}"}}\n\n');
+              sRes.write('data: {"origin":[],"payload":{"type":"text","role":"assistant","text":""}}\n\n');
+              sRes.write('event: server_event\ndata: {"type":"task_state","state":"idle"}\n\n');
+              sRes.end();
+            }, 15);
+            return;
+          }
+          res.writeHead(404);
+          res.end();
+        });
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const port = server.address().port;
+      process.env.PENGUIN_API_URL = `http://127.0.0.1:${port}`;
+      process.env.PENGUIN_API_TOKEN = "test-token";
+
+      // Seed a prior companion question on qqbot:group:G_SILENT
+      sharedConversationFlowTracker.recordCompanionTurn({
+        world: "qqbot",
+        channelId: "qqbot:group:G_SILENT",
+        text: "你们晚点还开黑吗？",
+        nowMs: Date.now() - 10_000,
+      });
+      expect(
+        sharedConversationFlowTracker.getSnapshot("qqbot", "qqbot:group:G_SILENT").consecutiveCompanionQuestions,
+      ).toBe(1);
+
+      const silentRes = await dispatchWorldInputToAgentSession(
+        "persona_b",
+        [
+          {
+            id: "qq-silent-msg-1",
+            world: "qqbot",
+            partId: "qqbot:group:G_SILENT",
+            sender: { id: "u9", name: "路人" },
+            content: "先不管他，咱俩继续打",
+            timestamp: Date.now(),
+            metadata: { observerFollowUp: true },
+          },
+        ],
+        cfg.personasDir,
+        { globalCfg: cfg, runtime: { dataRoot: tmpRoot } },
+      );
+      expect(silentRes.handledByAgent).toBe(true);
+      expect(silentRes.sessionId).toBe("sess-silent-1");
+
+      // Inbound message and sessionId must be persisted; silent turn must NOT reset prior question count
+      const afterSilent = getPersonaChatState("persona_b", cfg.personasDir);
+      expect(afterSilent.worldRouteSessionId).toBe("sess-silent-1");
+      expect(afterSilent.messages.some((m) => m.id === "qq-silent-msg-1")).toBe(true);
+      expect(
+        sharedConversationFlowTracker.getSnapshot("qqbot", "qqbot:group:G_SILENT").consecutiveCompanionQuestions,
+      ).toBe(1);
+    } finally {
+      if (server) {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+      if (prevApiUrl !== undefined) process.env.PENGUIN_API_URL = prevApiUrl;
+      else delete process.env.PENGUIN_API_URL;
+      if (prevApiToken !== undefined) process.env.PENGUIN_API_TOKEN = prevApiToken;
+      else delete process.env.PENGUIN_API_TOKEN;
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 });

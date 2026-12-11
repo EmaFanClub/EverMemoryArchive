@@ -13,4 +13,5 @@ run("pnpm", ["typecheck"]);
 run("pnpm", ["--filter", "@prism-shadow/EverMemoryArchive", "test", "--", "--run"]);
 run("pnpm", ["--filter", "@local/ema-beta", "test", "--", "--run"]);
 run("penguin", ["plugin", "install", "./packages/use-ema", "--overwrite", "--project-id", "default_project"]);
+run("penguin", ["plugin", "install", "./packages/ema-persona-atori", "--overwrite", "--project-id", "default_project"]);
 run("penguin", ["agent", "plugin", "add", "ema-beta", "--agent-id", "ema_beta_agent", "--project-id", "default_project"]);

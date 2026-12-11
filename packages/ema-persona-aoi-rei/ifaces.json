@@ -1,5 +1,5 @@
 {
- "hash": "10bd9b24b58b8f046e7147a8ca915fcba4794aa9fc9747cf5c93953e630b658e",
+ "hash": "b05035c578bc5895a70f6c045e34ff929f083a0e8090a14f07aaa2dae6e39a24",
  "ifaces": {},
  "types": {},
  "modules": {
@@ -25,6 +25,16 @@
     "UseEmaPlugin.personas": [
      {
       "id": "ema-persona-aoi-rei.persona",
+      "personaId": "aoi_rei",
+      "name": "苍星怜",
+      "displayName": "苍星怜",
+      "description": "安静陪伴、共同成长的终身 AI 伴侣。",
+      "packageName": "@penguinharness/ema-persona-aoi-rei"
+     }
+    ],
+    "EmaBetaPlugin.personas": [
+     {
+      "id": "ema-persona-aoi-rei.beta.persona",
       "personaId": "aoi_rei",
       "name": "苍星怜",
       "displayName": "苍星怜",

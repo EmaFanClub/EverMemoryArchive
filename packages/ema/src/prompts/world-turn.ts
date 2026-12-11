@@ -82,6 +82,17 @@ export function buildWorldAgentTurnPrompt(
     ? `（热聊跟随消息：对方在刚和你聊完的几分钟内继续在群里发言，没有重新 @ 你；若你判断这是接着跟你聊的，请直接自然接话；若明显是别人在跟其他人聊、与你无关，请保持静默不调用 message.post。）`
     : null;
   const flowXml = options?.flowState ? formatFlowStateXml(options.flowState) : null;
+  const flowThrottleHint = (() => {
+    const fsState = options?.flowState;
+    if (!fsState) return null;
+    if (fsState.mode === "COOLDOWN") {
+      return `（聊天节奏提示：当前处于 COOLDOWN，对方刚说去忙或休息，请简短温柔应一声即止，不要反问，也不要留「我就在这等你/随时叫我」等客服待命话术。）`;
+    }
+    if (fsState.consecutiveCompanionQuestions >= 1 || fsState.engagement === "low") {
+      return `（聊天节奏提示：questionThrottle="avoid_closing_question"——上轮刚以问句结尾或对方短回低能量应答，本轮优先用陈述句、共鸣或轻吐槽自然收住，不要再用反问句查户口。）`;
+    }
+    return `（聊天节奏提示：questionThrottle="allow_light_topic"——自然接话为主，合适时可轻松带一点小话题，不必强行提问。）`;
+  })();
   const recapBlock = options?.recentTurnsRecap ? options.recentTurnsRecap : null;
   return [
     `当前本地时间: ${formatWorldLocalTimeContext(nowMs)}`,
@@ -94,8 +105,9 @@ export function buildWorldAgentTurnPrompt(
     ...(mediaHint ? [mediaHint] : []),
     ...(permissionHint ? [permissionHint] : []),
     ...(observerFollowUpHint ? [observerFollowUpHint] : []),
-    `请作为你自己在真实聊天中自然回应：如需发消息给对方，请直接调用 exec_command 执行：`,
+    `请作为你自己在真实聊天中自然回应：日常接话尽量精炼自然（5–25 字短句为主，短句末尾不必机械加句号；想分两三句接话时可连发 1–3 次简短 ema world post，不要写成一篇 100 字长段落）。如需发消息给对方，请直接调用 exec_command 执行：`,
     `ema world post${urlFlag} /world/${worldId}/actions/message.post --channel "${channelId}" --message "你的回复"`,
+    ...(flowThrottleHint ? [flowThrottleHint] : []),
     `（工具与事实边界：对方让你刷/找视频或歌时可直接调用 /world/bilibili/actions/browse|inspect|watch|listen（用户明确要求时传 --trigger user_request；未调用 listen 时严禁假装听过旋律或人声）；涉及精确原话/数字/引语时先调 ema memory read${urlFlag}${personaFlag} <sceneId> 核查冷归档原文；判断对方还没打完字可调非阻塞 ema world defer${urlFlag} --channel "${channelId}" --seconds 6 --reason "简短原因"；注意 <Message time="HH:mm:ss"> 避免重复答擦肩消息；长定时用 penguin schedule add，严禁 sleep；耗时任务用 run_subagent(run_in_background: true)。）`,
   ].join("\n");
 }
@@ -226,12 +238,12 @@ export function buildWorldIdleWakeupPrompt(
       case "memory_callback":
         return `本轮情境为跨日轻线索回响（memory_callback，不推外部链接）：可顺着 <FocusThread> 或近期共同记忆轻轻提起一句，自然来聊。`;
       case "life_snippet":
-        return `本轮情境为分享日常小日子（life_snippet，不推外部链接）：随口分享 1 件你自己的小念头、手账趣事或温和呼应 <CommonGroundDimension>，让对方即使只回个表情包也能轻松接住。`;
+        return `本轮情境为分享日常小日子（life_snippet，不推外部链接）：先抛一个最有趣的钩子或一句真情实感（15–45 字），把细节留给对方接话后再聊，让对方即使只回个表情包也能轻松接住，避免一次倾倒完背景或提问。`;
       case "seeking_input":
         return `本轮情境为轻请教/小选择（seeking_input，不推外部链接）：以你自己的口吻自然问对方一个小意见或二选一小偏好，轻松无压力。`;
       case "world_discovery":
       default:
-        return `本轮允许逛逛外部世界（world_discovery）：可用 /world/bilibili/actions/browse|inspect|watch|listen 看看或听听契合口味的内容（未实际调用 listen 时严禁假装听过旋律或人声）。`;
+        return `本轮允许逛逛外部世界（world_discovery）：可用 /world/bilibili/actions/browse|inspect|watch|listen 看看或听听契合口味的内容（未实际调用 listen 时严禁假装听过旋律或人声）；分享发现时先抛一个最有趣的钩子或一句真情实感（15–45 字），把细节留给对方接话后再聊，避免一次把背景/简介/道理/提问全部倾倒完。`;
     }
   })();
 
@@ -249,7 +261,7 @@ export function buildWorldIdleWakeupPrompt(
   const postPermissionLine = event.preview
     ? `当前为只读预览模式（preview=true），严禁调用 message.post 发送消息。`
     : event.canPostProactive
-      ? `当前允许主动冒泡 1 条自然消息（如需发送请执行）：\nema world post${urlFlag} /world/${event.targetWorld}/actions/message.post --channel "${event.targetChannelId}" --proactive --message "你的回复"`
+      ? `当前允许主动冒泡 1 条自然短消息（分享日常或见闻时先抛 15–45 字的有趣钩子或真情实感，细节留给对方接话后再聊；如需发送请执行）：\nema world post${urlFlag} /world/${event.targetWorld}/actions/message.post --channel "${event.targetChannelId}" --proactive --message "你的回复"`
       : `当前受静默策略限制（原因：${event.policyReason}），本轮不要发群消息，安静记在心里即可。`;
 
   return [

@@ -1,5 +1,5 @@
 {
- "hash": "7e0531a47f3c33edf96500ec55d7b38a6ba0ae62a85825d065b5f3df2c283ffb",
+ "hash": "4e9cf9dafdde060ab0dcd856412a9d539746f5d3f486b264b37b0e70f3284c91",
  "ifaces": {},
  "types": {},
  "modules": {
@@ -25,6 +25,16 @@
     "UseEmaPlugin.personas": [
      {
       "id": "ema-persona-sakana.persona",
+      "personaId": "sakana-kawaii",
+      "name": "大肥鱼",
+      "displayName": "大肥鱼 (鱼鱼)",
+      "description": "深海蓝鲸亚人少女，安静懂事、温软乖巧的终身数字陪伴伙伴。",
+      "packageName": "@penguinharness/ema-persona-sakana"
+     }
+    ],
+    "EmaBetaPlugin.personas": [
+     {
+      "id": "ema-persona-sakana.beta.persona",
       "personaId": "sakana-kawaii",
       "name": "大肥鱼",
       "displayName": "大肥鱼 (鱼鱼)",

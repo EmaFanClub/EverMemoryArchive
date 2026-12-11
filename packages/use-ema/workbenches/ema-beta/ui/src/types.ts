@@ -3,6 +3,16 @@ export type PersonaSubTab = "create" | "train";
 export type IdentityMode = "edit" | "create";
 export type ArchiveTab = "memory" | "loops" | "journal" | "memos";
 export type SessionFilter = "all" | "playscript" | "training";
+export type PersonaModelSource = "override" | "configured" | "recommended" | "fallback";
+
+export interface PersonaModelConfig {
+  provider: string;
+  modelId: string;
+}
+
+export interface PersonaEffectiveModel extends PersonaModelConfig {
+  source: PersonaModelSource;
+}
 
 export interface ChatModelOption {
   provider: string;
@@ -32,6 +42,7 @@ export interface PersonaListItem {
   avatarDataUrl?: string;
   summary?: string;
   trained?: boolean;
+  model?: PersonaModelConfig;
   [key: string]: unknown;
 }
 
@@ -105,10 +116,11 @@ export interface PersonaDetail extends PersonaListItem {
 
 export interface ChatMessageItem {
   id?: string;
-  role: "user" | "assistant" | string;
+  role: "user" | "assistant" | "companion" | string;
   speaker?: string;
   text: string;
   os?: string;
+  action?: string;
   at?: string;
   timestamp?: string;
   model?: string;
@@ -414,7 +426,19 @@ export interface AppState {
   chat: ChatSessionState | null;
   chatSending: boolean;
   models: ChatModelOption[];
+  loadingPersonaId: string | null;
+  personaRequestSeq: number;
+  personaAbortController: AbortController | null;
+  chatRequestSeq: number;
+  chatAbortController: AbortController | null;
+  personaModelRequestSeq: number;
+  personaModelAbortController: AbortController | null;
+  recommendedModel: ChatModelOption | null;
   selectedModel: ChatModelOption | null;
+  personaModelSource: PersonaModelSource | null;
+  savingModelPersonaIds: Set<string>;
+  createModel: ChatModelOption | null;
+  createModelPreset: boolean;
   showOsByDefault: boolean;
   expandedOsIds: Set<string>;
   pendingCreateAvatarDataUrl: string | null;

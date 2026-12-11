@@ -23,6 +23,7 @@ export interface ConversationFlowSnapshot {
   lastUserReplyLatencySec: number | null;
   liveFlowRemainingSec: number;
   engagement: EngagementSignal;
+  consecutiveCompanionQuestions: number;
 }
 
 interface FlowRouteState {
@@ -35,11 +36,13 @@ interface FlowRouteState {
   lastUserReplyLatencyMs: number | null;
   liveFlowUntilMs: number;
   cooldownUntilMs: number;
+  consecutiveCompanionQuestions: number;
 }
 
 const CLOSING_CUE_RE =
   /(晚安|去睡了|睡啦|先去忙|去忙了|忙去了|回头聊|下次聊|拜拜|先撤了|先下了|我去吃饭|去洗澡)/i;
 const LOW_ENERGY_RE = /^(?:嗯+|哦+|好|好的|行|ok|嗯嗯|噢|哦哦|好吧|行吧)[。.~!！]?$/i;
+const QUESTION_ENDING_RE = /[?？][」”"）)~～!！\s]*$/;
 
 export class EmaConversationFlowTracker {
   private readonly routes = new Map<string, FlowRouteState>();
@@ -75,6 +78,7 @@ export class EmaConversationFlowTracker {
         lastUserReplyLatencyMs: null,
         liveFlowUntilMs: 0,
         cooldownUntilMs: 0,
+        consecutiveCompanionQuestions: 0,
       };
       this.routes.set(key, st);
     }
@@ -104,8 +108,12 @@ export class EmaConversationFlowTracker {
     }
 
     const gapSinceLastUser = st.lastUserAtMs !== null ? nowMs - st.lastUserAtMs : Infinity;
+    const gapSinceLastCompanion = st.lastCompanionAtMs !== null ? nowMs - st.lastCompanionAtMs : Infinity;
     if (gapSinceLastUser > this.burstResetGapMs) {
       st.turnsInBurst = 1;
+      if (gapSinceLastCompanion > this.burstResetGapMs) {
+        st.consecutiveCompanionQuestions = 0;
+      }
     } else {
       st.turnsInBurst += 1;
     }
@@ -134,14 +142,46 @@ export class EmaConversationFlowTracker {
   recordCompanionTurn(input: {
     world: string;
     channelId: string;
+    text?: string;
+    texts?: readonly string[];
     nowMs?: number;
   }): ConversationFlowSnapshot {
     const nowMs = input.nowMs ?? Date.now();
     const st = this.getOrInit(input.world, input.channelId);
+    if (
+      st.lastCompanionAtMs !== null &&
+      nowMs - st.lastCompanionAtMs > this.burstResetGapMs &&
+      (st.lastUserAtMs === null || nowMs - st.lastUserAtMs > this.burstResetGapMs)
+    ) {
+      st.consecutiveCompanionQuestions = 0;
+    }
     st.lastCompanionAtMs = nowMs;
     if (st.mode === "WARMING_UP" || st.mode === "LIVE_FLOW") {
       st.liveFlowUntilMs = Math.max(st.liveFlowUntilMs, nowMs + this.liveFlowWindowMs);
     }
+
+    const candidates: string[] = [];
+    if (Array.isArray(input.texts)) {
+      for (const item of input.texts) {
+        const trimmed = typeof item === "string" ? item.trim() : "";
+        if (trimmed) candidates.push(trimmed);
+      }
+    } else if (typeof input.text === "string") {
+      const trimmed = input.text.trim();
+      if (trimmed) candidates.push(trimmed);
+    }
+
+    if (candidates.length > 0) {
+      const lastBubble = candidates[candidates.length - 1];
+      if (QUESTION_ENDING_RE.test(lastBubble)) {
+        st.consecutiveCompanionQuestions += 1;
+      } else {
+        st.consecutiveCompanionQuestions = 0;
+      }
+    } else if (Array.isArray(input.texts) || typeof input.text === "string") {
+      st.consecutiveCompanionQuestions = 0;
+    }
+
     return this.buildSnapshot(st, nowMs);
   }
 
@@ -150,17 +190,31 @@ export class EmaConversationFlowTracker {
     return this.buildSnapshot(st, nowMs);
   }
 
+  resetChannel(world: string, channelId: string): void {
+    this.routes.delete(this.keyOf(world, channelId));
+  }
+
   private buildSnapshot(
     st: FlowRouteState,
     nowMs: number,
     latestUserText = "",
   ): ConversationFlowSnapshot {
     let mode: ConversationFlowMode = st.mode;
+    let timedOutToAmbient = false;
     if (mode === "COOLDOWN" && nowMs >= st.cooldownUntilMs) {
       mode = "AMBIENT";
+      timedOutToAmbient = true;
     } else if ((mode === "LIVE_FLOW" || mode === "WARMING_UP") && nowMs > st.liveFlowUntilMs) {
       mode = "AMBIENT";
+      timedOutToAmbient = true;
     }
+    const staleAmbient =
+      mode === "AMBIENT" &&
+      st.lastCompanionAtMs !== null &&
+      nowMs - st.lastCompanionAtMs > this.burstResetGapMs &&
+      (st.lastUserAtMs === null || nowMs - st.lastUserAtMs > this.burstResetGapMs);
+    const consecutiveCompanionQuestions =
+      timedOutToAmbient || staleAmbient ? 0 : st.consecutiveCompanionQuestions;
 
     const latencySec =
       st.lastUserReplyLatencyMs !== null ? Math.round(st.lastUserReplyLatencyMs / 1000) : null;
@@ -193,15 +247,24 @@ export class EmaConversationFlowTracker {
       lastUserReplyLatencySec: latencySec,
       liveFlowRemainingSec,
       engagement,
+      consecutiveCompanionQuestions,
     };
   }
 }
 
 export function formatFlowStateXml(snap: ConversationFlowSnapshot): string {
+  const questionThrottle =
+    snap.consecutiveCompanionQuestions >= 1 ||
+    snap.mode === "COOLDOWN" ||
+    snap.engagement === "low"
+      ? "avoid_closing_question"
+      : "allow_light_topic";
   const attrs = [
     `mode="${snap.mode}"`,
     `turnsInBurst="${snap.turnsInBurst}"`,
     `engagement="${snap.engagement}"`,
+    `consecutiveQuestions="${snap.consecutiveCompanionQuestions}"`,
+    `questionThrottle="${questionThrottle}"`,
     ...(snap.lastUserReplyLatencySec !== null
       ? [`userReplyLatencySec="${snap.lastUserReplyLatencySec}"`]
       : []),

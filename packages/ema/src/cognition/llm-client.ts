@@ -101,6 +101,44 @@ interface SseFrame {
   data: string;
 }
 
+function createAbortError(signal?: AbortSignal): Error {
+  const reason = signal?.reason;
+  if (reason instanceof Error) {
+    return reason;
+  }
+  const msg =
+    typeof reason === "string" && reason.trim() ? reason : "The operation was aborted";
+  const err = new Error(msg);
+  err.name = "AbortError";
+  return err;
+}
+
+function combineAbortSignals(
+  signals: ReadonlyArray<AbortSignal | undefined>,
+): AbortSignal | undefined {
+  const valid = signals.filter((s): s is AbortSignal => Boolean(s));
+  if (valid.length === 0) return undefined;
+  if (valid.length === 1) return valid[0];
+  return AbortSignal.any(valid);
+}
+
+async function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    throw createAbortError(signal);
+  }
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAbortError(signal));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 async function* parseSseStream(
   body: ReadableStream<Uint8Array>,
   signal?: AbortSignal,
@@ -130,8 +168,13 @@ async function* parseSseStream(
 
   try {
     for (;;) {
-      if (signal?.aborted) return;
+      if (signal?.aborted) {
+        throw createAbortError(signal);
+      }
       const { done, value } = await reader.read();
+      if (signal?.aborted) {
+        throw createAbortError(signal);
+      }
       if (done) return;
       buffer += decoder.decode(value, { stream: true });
       for (;;) {
@@ -217,11 +260,49 @@ export interface PersistentSessionOptions extends LlmCallOptions {
   onToolCall?: (toolCall: ObservedToolCall) => void;
 }
 
+export interface SwitchSessionModelRef {
+  provider: string;
+  modelId: string;
+  whenIdle?: boolean;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+export interface SwitchSessionModelResult {
+  sessionId: string;
+  provider: string;
+  modelId: string;
+  switched: boolean;
+  status?: string;
+}
+
+export class PenguinServerHttpError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly bodyText: string;
+
+  constructor(
+    status: number,
+    message: string,
+    options?: { code?: string; bodyText?: string },
+  ) {
+    super(message);
+    this.name = "PenguinServerHttpError";
+    this.status = status;
+    this.code = options?.code;
+    this.bodyText = options?.bodyText ?? "";
+  }
+}
+
 export interface PersistentSessionResponse extends LlmCallResponse {
   /** Number of tool_call events executed during this turn. */
   toolCallsCount: number;
   /** True if a brand-new Penguin session had to be created. */
   createdNewSession: boolean;
+  /** Actual provider resolved/used for this persistent session turn. */
+  provider?: string;
+  /** Actual modelId resolved/used for this persistent session turn. */
+  modelId?: string;
   /** Structured list of observed root-level tool calls during this turn. */
   toolCalls?: ObservedToolCall[];
   /** Subset of tool calls explicitly denied by `onApprovalRequest` / approval policy. */
@@ -260,15 +341,29 @@ export class PenguinServerLLMClient {
     method: string,
     apiPath: string,
     body?: unknown,
+    signal?: AbortSignal,
   ): Promise<T> {
     const res = await fetch(`${this.baseUrl}${apiPath}`, {
       method,
       headers: this.headers(body !== undefined ? { "content-type": "application/json" } : {}),
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      ...(signal ? { signal } : {}),
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
-      throw new Error(`HTTP ${res.status} on ${method} ${apiPath}: ${errText}`);
+      let code: string | undefined;
+      try {
+        const parsedErr = errText ? JSON.parse(errText) : null;
+        const rawCode = parsedErr?.code ?? parsedErr?.errorCode ?? parsedErr?.error_code;
+        if (typeof rawCode === "string" && rawCode.trim()) code = rawCode.trim();
+      } catch {
+        // ignore non-JSON error payload
+      }
+      throw new PenguinServerHttpError(
+        res.status,
+        `HTTP ${res.status} on ${method} ${apiPath}: ${errText}`,
+        { code, bodyText: errText },
+      );
     }
     if (res.status === 204 || res.headers.get("content-length") === "0") {
       return undefined as unknown as T;
@@ -931,6 +1026,159 @@ export class PenguinServerLLMClient {
   }
 
   /**
+   * Switches the active model of an existing Penguin session via
+   * `POST /api/sessions/:sessionId/switch-model`.
+   *
+   * Handles:
+   * - `200 { session }` immediate switch (including updated `session.sessionId`);
+   * - `202 { sessionId }` async switch while compacting, polling `GET /api/sessions/:id` until ready;
+   * - `409 code === "same_model"` idempotent readiness;
+   * - Other `409` / error rejections thrown explicitly (fail-closed, never falling back silently).
+   */
+  async switchSessionModel(
+    sessionId: string,
+    ref: SwitchSessionModelRef,
+  ): Promise<SwitchSessionModelResult> {
+    const targetSessionId = sessionId.trim();
+    const targetProvider = ref.provider.trim();
+    const targetModelId = ref.modelId.trim();
+    if (!targetSessionId || !targetProvider || !targetModelId) {
+      throw new Error("switchSessionModel requires non-empty sessionId, provider, and modelId.");
+    }
+
+    if (ref.signal?.aborted) {
+      throw createAbortError(ref.signal);
+    }
+
+    const timeoutMs = Math.max(1, ref.timeoutMs ?? 30_000);
+    const deadline = Date.now() + timeoutMs;
+    const postRemaining = Math.max(1, deadline - Date.now());
+    const postSignal = combineAbortSignals([ref.signal, AbortSignal.timeout(postRemaining)]);
+
+    const res = await fetch(
+      `${this.baseUrl}/api/sessions/${encodeURIComponent(targetSessionId)}/switch-model`,
+      {
+        method: "POST",
+        headers: this.headers({ "content-type": "application/json" }),
+        body: JSON.stringify({
+          provider: targetProvider,
+          modelId: targetModelId,
+          whenIdle: ref.whenIdle ?? true,
+        }),
+        ...(postSignal ? { signal: postSignal } : {}),
+      },
+    );
+
+    const rawText = await res.text().catch(() => "");
+    let parsed: any = null;
+    if (rawText) {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        parsed = null;
+      }
+    }
+
+    if (res.status === 200) {
+      const sess = parsed?.session ?? parsed;
+      const nextSessionId =
+        typeof sess?.sessionId === "string" && sess.sessionId.trim()
+          ? sess.sessionId.trim()
+          : targetSessionId;
+      const nextProvider =
+        typeof sess?.provider === "string" && sess.provider.trim()
+          ? sess.provider.trim()
+          : targetProvider;
+      const nextModelId =
+        typeof sess?.modelId === "string" && sess.modelId.trim()
+          ? sess.modelId.trim()
+          : targetModelId;
+      return {
+        sessionId: nextSessionId,
+        provider: nextProvider,
+        modelId: nextModelId,
+        switched: true,
+        ...(typeof sess?.status === "string" ? { status: sess.status } : {}),
+      };
+    }
+
+    if (res.status === 202) {
+      const pollSessionId =
+        typeof parsed?.sessionId === "string" && parsed.sessionId.trim()
+          ? parsed.sessionId.trim()
+          : targetSessionId;
+      while (Date.now() < deadline) {
+        const sleepMs = Math.min(100, Math.max(1, deadline - Date.now()));
+        await sleepWithSignal(sleepMs, ref.signal);
+        const remainingMs = deadline - Date.now();
+        if (remainingMs <= 0) break;
+        const pollSignal = combineAbortSignals([ref.signal, AbortSignal.timeout(remainingMs)]);
+        const check = await this.requestJson<{
+          session?: { sessionId?: string; provider?: string; modelId?: string; status?: string };
+          sessionId?: string;
+          provider?: string;
+          modelId?: string;
+          status?: string;
+        }>("GET", `/api/sessions/${encodeURIComponent(pollSessionId)}`, undefined, pollSignal);
+        const sess = check?.session ?? check;
+        if (
+          sess?.provider === targetProvider &&
+          sess?.modelId === targetModelId &&
+          sess?.status !== "compacting"
+        ) {
+          const nextSessionId =
+            typeof sess?.sessionId === "string" && sess.sessionId.trim()
+              ? sess.sessionId.trim()
+              : pollSessionId;
+          return {
+            sessionId: nextSessionId,
+            provider: targetProvider,
+            modelId: targetModelId,
+            switched: true,
+            ...(typeof sess?.status === "string" ? { status: sess.status } : {}),
+          };
+        }
+      }
+      if (ref.signal?.aborted) {
+        throw createAbortError(ref.signal);
+      }
+      throw new Error(
+        `Timed out waiting for session ${pollSessionId} to switch model to ${targetProvider}/${targetModelId}`,
+      );
+    }
+
+    const rawCode = parsed?.code ?? parsed?.errorCode ?? parsed?.error_code;
+    const code = typeof rawCode === "string" && rawCode.trim() ? rawCode.trim() : undefined;
+
+    if (res.status === 409) {
+      if (code === "same_model") {
+        const nextSessionId =
+          typeof parsed?.session?.sessionId === "string" && parsed.session.sessionId.trim()
+            ? parsed.session.sessionId.trim()
+            : targetSessionId;
+        return {
+          sessionId: nextSessionId,
+          provider: targetProvider,
+          modelId: targetModelId,
+          switched: false,
+          ...(typeof parsed?.session?.status === "string" ? { status: parsed.session.status } : {}),
+        };
+      }
+      throw new PenguinServerHttpError(
+        409,
+        `Model switch rejected (${code || "conflict"}): ${parsed?.error || parsed?.message || rawText || "conflict"}`,
+        { code, bodyText: rawText },
+      );
+    }
+
+    throw new PenguinServerHttpError(
+      res.status,
+      `HTTP ${res.status} on POST /api/sessions/${encodeURIComponent(targetSessionId)}/switch-model: ${rawText}`,
+      { code, bodyText: rawText },
+    );
+  }
+
+  /**
    * Sends a turn into a persistent Penguin Agent Session (reusing `options.sessionId` across turns,
    * creating a new one if missing or 404, and NEVER deleting it on completion).
    *
@@ -948,42 +1196,21 @@ export class PenguinServerLLMClient {
     const timeoutMs = options.timeoutMs ?? 180_000;
     const approvalMode = options.approvalMode ?? "allow-all";
 
+    const abortController = new AbortController();
+    const timer = setTimeout(
+      () =>
+        abortController.abort(
+          Object.assign(new Error(`Persistent session timed out after ${timeoutMs}ms`), {
+            name: "AbortError",
+          }),
+        ),
+      timeoutMs,
+    );
+
     let sessionId = options.sessionId?.trim() || "";
     let createdNewSession = false;
-
-    if (sessionId) {
-      try {
-        await this.requestJson("GET", `/api/sessions/${encodeURIComponent(sessionId)}`);
-      } catch {
-        sessionId = "";
-      }
-    }
-
-    if (!sessionId) {
-      const createBody: Record<string, unknown> = {
-        workspace,
-        approvalMode,
-        source: "cli",
-        client: "cli",
-      };
-      if (options.title) {
-        createBody.title = options.title;
-      }
-      if (options.provider && options.modelId) {
-        createBody.provider = options.provider;
-        createBody.modelId = options.modelId;
-      }
-      const created = await this.requestJson<{ session: { sessionId: string } }>(
-        "POST",
-        `/api/projects/${encodeURIComponent(projectId)}/agents/${encodeURIComponent(agentId)}/sessions`,
-        createBody,
-      );
-      sessionId = created.session.sessionId;
-      createdNewSession = true;
-    }
-
-    const abortController = new AbortController();
-    const timer = setTimeout(() => abortController.abort(), timeoutMs);
+    let effectiveProvider = options.provider?.trim() || undefined;
+    let effectiveModelId = options.modelId?.trim() || undefined;
 
     const texts: string[] = [];
     const thinkings: string[] = [];
@@ -1016,6 +1243,99 @@ export class PenguinServerLLMClient {
     };
 
     try {
+      if (sessionId) {
+        let existing: {
+          session?: { sessionId?: string; provider?: string; modelId?: string; status?: string };
+        } | null = null;
+        try {
+          existing = await this.requestJson<{
+            session?: { sessionId?: string; provider?: string; modelId?: string; status?: string };
+          }>(
+            "GET",
+            `/api/sessions/${encodeURIComponent(sessionId)}`,
+            undefined,
+            abortController.signal,
+          );
+        } catch (err) {
+          if (err instanceof PenguinServerHttpError && err.status === 404) {
+            sessionId = "";
+          } else {
+            throw err;
+          }
+        }
+
+        if (sessionId && existing?.session) {
+          if (typeof existing.session.sessionId === "string" && existing.session.sessionId.trim()) {
+            sessionId = existing.session.sessionId.trim();
+          }
+          const existingProvider =
+            typeof existing.session.provider === "string" ? existing.session.provider.trim() : "";
+          const existingModelId =
+            typeof existing.session.modelId === "string" ? existing.session.modelId.trim() : "";
+
+          if (effectiveProvider && effectiveModelId) {
+            if (
+              (existingProvider || existingModelId) &&
+              (existingProvider !== effectiveProvider || existingModelId !== effectiveModelId)
+            ) {
+              try {
+                const switched = await this.switchSessionModel(sessionId, {
+                  provider: effectiveProvider,
+                  modelId: effectiveModelId,
+                  whenIdle: true,
+                  timeoutMs: Math.max(1, timeoutMs - (Date.now() - startedAt)),
+                  signal: abortController.signal,
+                });
+                sessionId = switched.sessionId || sessionId;
+                effectiveProvider = switched.provider;
+                effectiveModelId = switched.modelId;
+              } catch (err) {
+                if (err instanceof PenguinServerHttpError && err.status === 404) {
+                  sessionId = "";
+                } else {
+                  throw err;
+                }
+              }
+            }
+          } else {
+            if (existingProvider) effectiveProvider = existingProvider;
+            if (existingModelId) effectiveModelId = existingModelId;
+          }
+        }
+      }
+
+      if (!sessionId) {
+        const createBody: Record<string, unknown> = {
+          workspace,
+          approvalMode,
+          source: "cli",
+          client: "cli",
+        };
+        if (options.title) {
+          createBody.title = options.title;
+        }
+        if (options.provider && options.modelId) {
+          createBody.provider = options.provider;
+          createBody.modelId = options.modelId;
+        }
+        const created = await this.requestJson<{
+          session: { sessionId: string; provider?: string; modelId?: string };
+        }>(
+          "POST",
+          `/api/projects/${encodeURIComponent(projectId)}/agents/${encodeURIComponent(agentId)}/sessions`,
+          createBody,
+          abortController.signal,
+        );
+        sessionId = created.session.sessionId;
+        if (typeof created.session.provider === "string" && created.session.provider.trim()) {
+          effectiveProvider = created.session.provider.trim();
+        }
+        if (typeof created.session.modelId === "string" && created.session.modelId.trim()) {
+          effectiveModelId = created.session.modelId.trim();
+        }
+        createdNewSession = true;
+      }
+
       const patchBody: Record<string, unknown> = {};
       if (createdNewSession && options.thinkingLevel) {
         patchBody.thinkingLevel = options.thinkingLevel;
@@ -1028,6 +1348,7 @@ export class PenguinServerLLMClient {
           "PATCH",
           `/api/sessions/${encodeURIComponent(sessionId)}`,
           patchBody,
+          abortController.signal,
         ).catch(() => {});
       }
 
@@ -1070,11 +1391,18 @@ export class PenguinServerLLMClient {
         {
           input: taskInput,
         },
+        abortController.signal,
       );
 
       let sawRunningAfterSubmit = false;
       for (;;) {
+        if (abortController.signal.aborted) {
+          throw createAbortError(abortController.signal);
+        }
         const { done, value: frame } = await iterator.next();
+        if (abortController.signal.aborted) {
+          throw createAbortError(abortController.signal);
+        }
         if (done || !frame) break;
 
         if (frame.event === "server_event") {
@@ -1138,6 +1466,7 @@ export class PenguinServerLLMClient {
               "POST",
               `/api/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(toolCallId)}`,
               { decision },
+              abortController.signal,
             ).catch(() => {});
           }
           continue;
@@ -1212,6 +1541,9 @@ export class PenguinServerLLMClient {
           }
         }
       }
+      if (abortController.signal.aborted) {
+        throw createAbortError(abortController.signal);
+      }
     } finally {
       clearTimeout(timer);
       abortController.abort();
@@ -1221,12 +1553,19 @@ export class PenguinServerLLMClient {
     if (totalTokens === 0 && (promptTokens > 0 || cachedTokens > 0 || responseTokens > 0)) {
       totalTokens = promptTokens + cachedTokens + thoughtsTokens + responseTokens;
     }
-    costUsd = estimateCostUsd(options.modelId, cachedTokens, promptTokens, responseTokens);
+    costUsd = estimateCostUsd(
+      effectiveModelId || options.modelId,
+      cachedTokens,
+      promptTokens,
+      responseTokens,
+    );
 
     return {
       text: texts.join("\n").trim(),
       thinking: thinkings.join("\n").trim(),
       sessionId,
+      ...(effectiveProvider ? { provider: effectiveProvider } : {}),
+      ...(effectiveModelId ? { modelId: effectiveModelId } : {}),
       toolCallsCount,
       createdNewSession,
       toolCalls,

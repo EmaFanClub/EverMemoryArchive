@@ -1,5 +1,10 @@
 import { buttonById, inputById, selectById, state, textAreaById } from "./state.js";
-import { closeModelDropdown, loadAvailableModels } from "./models.js";
+import {
+  closeModelDropdown,
+  loadAvailableModels,
+  onPersonaModelSelectChange,
+  savePersonaModelFromSettings,
+} from "./models.js";
 import {
   closeCompanionDropdown,
   fetchPersonaCards,
@@ -92,6 +97,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
   initAvatarCropper();
 
+  selectById("select-persona-model")?.addEventListener("change", () => {
+    onPersonaModelSelectChange();
+  });
+  document.getElementById("btn-save-persona-model")?.addEventListener("click", () => {
+    void savePersonaModelFromSettings();
+  });
+
   document.getElementById("btn-save-identity")?.addEventListener("click", () => saveOrCreateIdentity(null));
   document.getElementById("btn-identity-to-train")?.addEventListener("click", () => saveOrCreateIdentity("train"));
   document.getElementById("btn-identity-to-use")?.addEventListener("click", () => saveOrCreateIdentity("use"));
@@ -177,15 +189,37 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  document.getElementById("btn-open-model-settings")?.addEventListener("click", () => {
+    closeModelDropdown();
+    if (state.personas.length > 0 && state.identityMode !== "edit") {
+      setIdentityMode("edit");
+    }
+    switchStep("create");
+    const card = document.getElementById("persona-model-card");
+    if (card) {
+      const reduceMotion =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      card.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
+      card.classList.add("is-highlighted");
+      setTimeout(() => card.classList.remove("is-highlighted"), 1200);
+    }
+    selectById("select-persona-model")?.focus();
+  });
+
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") closeModelDropdown();
   });
 
-  inputById("toggle-show-os")?.addEventListener("change", (e) => {
-    const target = e.target as HTMLInputElement | null;
-    state.showOsByDefault = Boolean(target?.checked);
-    renderUseChatStream();
-  });
+  const toggleShowOs = inputById("toggle-show-os");
+  if (toggleShowOs) {
+    toggleShowOs.checked = state.showOsByDefault;
+    toggleShowOs.addEventListener("change", (e) => {
+      const target = e.target as HTMLInputElement | null;
+      state.showOsByDefault = Boolean(target?.checked);
+      renderUseChatStream();
+    });
+  }
 
   document.getElementById("btn-reset-chat")?.addEventListener("click", resetChatSession);
 
@@ -278,6 +312,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("use-chat-input")?.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       document.getElementById("btn-use-send")?.click();

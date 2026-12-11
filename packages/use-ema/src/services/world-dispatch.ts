@@ -60,7 +60,7 @@ import {
   type UseEmaRuntimeOptions,
 } from "../shared.js";
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
-import { listAvailableChatModels, resolvePenguinServerConnection } from "./model-catalog.js";
+import { resolveEffectivePersonaModel, resolvePenguinServerConnection } from "./model-catalog.js";
 import { getPersona } from "./persona-store.js";
 import { getOrCreateKernelStore } from "../routes/kernel-world.js";
 import {
@@ -239,13 +239,15 @@ export async function dispatchWorldDeferElapsedToAgentSession(
     projectId,
   );
 
-  let provider = options?.provider?.trim();
-  let modelId = options?.modelId?.trim();
-  if (!provider || !modelId) {
-    const available = await listAvailableChatModels(options?.runtime, projectId);
-    provider = provider || available.recommended?.provider || "penguin-go";
-    modelId = modelId || available.recommended?.modelId || "gemini-4-argon";
-  }
+  const resolvedModel = await resolveEffectivePersonaModel(
+    safeId,
+    personasDir,
+    options?.runtime,
+    projectId,
+    { provider: options?.provider, modelId: options?.modelId },
+  );
+  let provider = resolvedModel.provider;
+  let modelId = resolvedModel.modelId;
 
   const nowMs = Date.now();
   const explicitWorldUrl = process.env.EMA_WORLD_URL?.trim() || undefined;
@@ -315,6 +317,14 @@ export async function dispatchWorldDeferElapsedToAgentSession(
     }
     latestChat.updatedAt = sentIso;
     writeChatSessionAtomic(path.join(personasDir, safeId), latestChat);
+    if (postedBubbles.length > 0) {
+      sharedConversationFlowTracker.recordCompanionTurn({
+        world: event.world || "qqbot",
+        channelId: event.channelId,
+        texts: postedBubbles,
+        nowMs: Date.now(),
+      });
+    }
   }
 
   return {
@@ -366,13 +376,15 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     projectId,
   );
 
-  let provider = options?.provider?.trim();
-  let modelId = options?.modelId?.trim();
-  if (!provider || !modelId) {
-    const available = await listAvailableChatModels(options?.runtime, projectId);
-    provider = provider || available.recommended?.provider || "penguin-go";
-    modelId = modelId || available.recommended?.modelId || "gemini-4-argon";
-  }
+  const resolvedModel = await resolveEffectivePersonaModel(
+    safeId,
+    personasDir,
+    options?.runtime,
+    projectId,
+    { provider: options?.provider, modelId: options?.modelId },
+  );
+  let provider = resolvedModel.provider;
+  let modelId = resolvedModel.modelId;
 
   const readLatestOutboundCount = async (): Promise<{ replyCount: number; lastMsgId?: string; lastText?: string }> => {
     const hub = options?.runtime?.worldHub;
@@ -456,6 +468,10 @@ export async function dispatchWorldIdleWakeupToAgentSession(
       thinkingLevel: "low",
       title: `${charName} · ${event.targetWorld || "world"} 常驻会话`,
     });
+    if (res.provider && res.modelId) {
+      provider = res.provider;
+      modelId = res.modelId;
+    }
     idleGate.settle("completed");
   } catch (err) {
     idleGate.settle("delivery_unknown");
@@ -490,6 +506,14 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     }
     latestChat.updatedAt = sentIso;
     writeChatSessionAtomic(path.join(personasDir, safeId), latestChat);
+    if (postedBubbles.length > 0 && event.targetWorld && event.targetChannelId) {
+      sharedConversationFlowTracker.recordCompanionTurn({
+        world: event.targetWorld,
+        channelId: event.targetChannelId,
+        texts: postedBubbles,
+        nowMs: Date.now(),
+      });
+    }
   }
 
   const afterOut = await readLatestOutboundCount();
@@ -1333,13 +1357,15 @@ export async function dispatchWorldInputToAgentSession(
     projectId,
   );
 
-  let provider = options?.provider?.trim();
-  let modelId = options?.modelId?.trim();
-  if (!provider || !modelId) {
-    const available = await listAvailableChatModels(options?.runtime, projectId);
-    provider = provider || available.recommended?.provider || "penguin-go";
-    modelId = modelId || available.recommended?.modelId || "gemini-4-argon";
-  }
+  const resolvedModel = await resolveEffectivePersonaModel(
+    safeId,
+    personasDir,
+    options?.runtime,
+    projectId,
+    { provider: options?.provider, modelId: options?.modelId },
+  );
+  let provider = resolvedModel.provider;
+  let modelId = resolvedModel.modelId;
 
   const nowMs = Date.now();
   const explicitWorldUrl = process.env.EMA_WORLD_URL?.trim() || undefined;
@@ -1466,6 +1492,10 @@ export async function dispatchWorldInputToAgentSession(
     title: `${charName} · ${primaryWorld} 常驻会话`,
     ...(inlineImageUrls.length > 0 ? { images: inlineImageUrls } : {}),
   });
+    if (res.provider && res.modelId) {
+      provider = res.provider;
+      modelId = res.modelId;
+    }
     inputGate.settle("completed");
   } catch (err) {
     inputGate.settle("delivery_unknown");
@@ -1493,7 +1523,7 @@ export async function dispatchWorldInputToAgentSession(
     });
   }
   const postedReplyBubbles = extractOutboundMessageTextsFromToolCalls(res.toolCalls);
-  const parsedCompanionReply = parseCompanionChatReply(res.text || "");
+  const parsedCompanionReply = parseCompanionChatReply(res.text || "", { allowSilent: true });
   const replySentIso = new Date().toISOString();
   for (let idx = 0; idx < postedReplyBubbles.length; idx++) {
     latestChat.messages.push({
@@ -1513,11 +1543,14 @@ export async function dispatchWorldInputToAgentSession(
   }
   latestChat.updatedAt = nowIso;
   writeChatSessionAtomic(path.join(personasDir, safeId), latestChat);
-  sharedConversationFlowTracker.recordCompanionTurn({
-    world: primaryWorld,
-    channelId: primaryChannel,
-    nowMs: Date.now(),
-  });
+  if (postedReplyBubbles.length > 0) {
+    sharedConversationFlowTracker.recordCompanionTurn({
+      world: primaryWorld,
+      channelId: primaryChannel,
+      texts: postedReplyBubbles,
+      nowMs: Date.now(),
+    });
+  }
 
   recordSessionBudgetSpend({
     personaId: safeId,

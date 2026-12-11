@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>测试版EMA · EMA (Beta)</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=34">
+  <link rel="stylesheet" href="./style.css?v=36">
 </head>
 <body>
   <div class="ema-shell">
@@ -58,7 +58,7 @@
         <!-- Contextual actions for "Use" step -->
         <div id="topbar-use-actions" class="context-actions">
           <label class="toggle-inline">
-            <input type="checkbox" id="toggle-show-os" checked>
+            <input type="checkbox" id="toggle-show-os">
             <span>显示独白</span>
           </label>
           <button id="btn-toggle-memory" class="btn btn-secondary btn-sm" type="button">记忆档案</button>
@@ -135,6 +135,22 @@
                 <button id="btn-save-identity" class="btn btn-secondary" type="button">仅保存</button>
                 <button id="btn-identity-to-use" class="btn btn-ghost" type="button">直接对话</button>
               </div>
+            </div>
+          </div>
+
+          <!-- Unified Persona Model Card -->
+          <div id="persona-model-card" class="life-rhythm-card persona-model-card">
+            <div class="life-rhythm-head">
+              <div class="persona-model-title-row">
+                <span class="pane-title">默认模型</span>
+                <span id="persona-model-status" class="archive-status-pill persona-model-status">加载中...</span>
+              </div>
+            </div>
+            <p class="persona-model-desc">统一生效于网页对话、QQ/外部世界回复、晨间日程规划与主动分享</p>
+            <div class="persona-model-controls">
+              <label for="select-persona-model" class="sr-only">选择默认模型</label>
+              <select id="select-persona-model" class="field-input persona-model-select" aria-label="默认模型"></select>
+              <button id="btn-save-persona-model" class="btn btn-secondary btn-sm" type="button">保存模型</button>
             </div>
           </div>
 
@@ -299,6 +315,9 @@
                     </button>
                     <div id="model-dropdown" class="model-dropdown" role="listbox" aria-label="选择对话模型" style="display: none;">
                       <div id="model-dropdown-list" class="model-dropdown-list"></div>
+                      <div class="model-dropdown-footer">
+                        <button id="btn-open-model-settings" class="model-dropdown-settings-btn" type="button">统一模型设置 →</button>
+                      </div>
                     </div>
                   </div>
                   <button id="btn-use-send" class="btn btn-primary composer-send-btn" type="button">发送</button>
@@ -974,6 +993,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script src="./dist/app.js?v=29"></script>
+  <script src="./dist/app.js?v=32"></script>
 </body>
 </html>

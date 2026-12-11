@@ -44,7 +44,7 @@ import {
   parseCompanionChatReply,
   writeChatSessionAtomic,
 } from "./chat-session.js";
-import { listAvailableChatModels, resolvePenguinServerConnection } from "./model-catalog.js";
+import { resolveEffectivePersonaModel, resolvePenguinServerConnection } from "./model-catalog.js";
 import { getPersona } from "./persona-store.js";
 import { deliverProactiveIntentToWorld, readStoredSleepScheduleOverride } from "./world-dispatch.js";
 
@@ -306,13 +306,15 @@ async function invokeActorSessionText(options: {
   );
   const { baseUrl, token } = resolvePenguinServerConnection(runtime?.dataRoot ?? getDataRootOverride() ?? undefined);
 
-  let provider = options.provider?.trim();
-  let modelId = options.modelId?.trim();
-  if (!provider || !modelId) {
-    const available = await listAvailableChatModels(runtime, projectId);
-    provider = provider || available.recommended?.provider || "penguin-go";
-    modelId = modelId || available.recommended?.modelId || "gemini-4-argon";
-  }
+  const resolvedModel = await resolveEffectivePersonaModel(
+    safeId,
+    personasDir,
+    runtime,
+    projectId,
+    { provider: options.provider, modelId: options.modelId },
+  );
+  let provider = resolvedModel.provider;
+  let modelId = resolvedModel.modelId;
 
   const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
   const res = await client.runInPersistentSession(prompt, {
@@ -325,6 +327,11 @@ async function invokeActorSessionText(options: {
     thinkingLevel: "low",
     title: sessionTitle,
   });
+
+  if (res.provider && res.modelId) {
+    provider = res.provider;
+    modelId = res.modelId;
+  }
 
   // Keep autonomous/proactive task sessions isolated from chat.worldRouteSessionId so live QQ/Studio turns never collide (409) or inherit deny-all.
 
@@ -1368,7 +1375,7 @@ function buildProactiveLifeSharePrompt(options: {
     `</BilibiliHonestyBoundary>`,
     ``,
     `### 写作要求`,
-    `1. 语气温暖、像真人在 QQ 里随口聊起今天的小事，1~3 句即可，不用括号动作描写。`,
+    `1. 语气温暖、像真人在 QQ 里随口聊起今天的小事，不用括号动作描写；分享日常或 B站见闻时，先抛一个最有趣的钩子或一句真情实感（15～45 字），把细节留给对方接话后再聊，避免一次把背景、简介、道理和提问全部倾倒完。`,
     `2. 只能描述上方列出的真实事件、物件状态与 B站 见闻，严禁编造没去过的地方或没做过的事。`,
     `3. 严禁泄露任何内部 ID、token、XML 标签或系统术语（如 fact_、evt_、obj: 等）。`,
     `4. 直接输出要发送给对方的中文消息文本。`,

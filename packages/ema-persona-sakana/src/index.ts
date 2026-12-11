@@ -42,10 +42,24 @@ export function resolveSakanaPersonaDir(): string {
         packageName: "@penguinharness/ema-persona-sakana",
       },
     ],
+    "EmaBetaPlugin.personas": [
+      {
+        id: "ema-persona-sakana.beta.persona",
+        personaId: "sakana-kawaii",
+        name: "大肥鱼",
+        displayName: "大肥鱼 (鱼鱼)",
+        description: "深海蓝鲸亚人少女，安静懂事、温软乖巧的终身数字陪伴伙伴。",
+        packageName: "@penguinharness/ema-persona-sakana",
+      },
+    ],
   },
 })
 export class EmaPersonaSakanaPlugin {
   @Bind("ema-persona-sakana.persona") persona = () => ({
+    personaDir: resolveSakanaPersonaDir(),
+    packageName: PACKAGE_NAME,
+  });
+  @Bind("ema-persona-sakana.beta.persona") betaPersona = () => ({
     personaDir: resolveSakanaPersonaDir(),
     packageName: PACKAGE_NAME,
   });
