@@ -201,6 +201,15 @@ export function evaluateQuietPolicy(input: QuietPolicyEvalInput): QuietPolicyDec
     };
   }
 
+  // 1a. Advisory (mechanism-only) mode: provide facts to the companion instead of robotic hard blocks.
+  if (cfg.mode === "advisory") {
+    return {
+      allow: true,
+      action: "deliver",
+      reason: "advisory_mechanism_only",
+    };
+  }
+
   // 1b. Explicit user/companion commitments bypass quiet hours and soft cooldown,
   //     subject only to hard scope isolation (checked above) and a hard daily sanity ceiling.
   if (intent.commitment === true) {

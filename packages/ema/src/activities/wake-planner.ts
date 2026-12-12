@@ -204,7 +204,11 @@ export function computeNextOrganicWakeDelayMs(params: {
     Number.isFinite(params.earliestSelfScheduleAtMs)
   ) {
     const rawTargetMs = Math.max(params.nowMs + 5_000, params.earliestSelfScheduleAtMs);
-    if (params.earliestSelfScheduleIsCommitment || !isTsInQuiet(rawTargetMs)) {
+    if (
+      params.policy.mode === "advisory" ||
+      params.earliestSelfScheduleIsCommitment ||
+      !isTsInQuiet(rawTargetMs)
+    ) {
       const delayMs = Math.min(MAX_SAFE_TIMER_DELAY_MS, Math.max(5_000, rawTargetMs - params.nowMs));
       return {
         delayMs,

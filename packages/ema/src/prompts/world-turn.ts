@@ -159,6 +159,8 @@ export interface BuildWorldIdleWakeupPromptEvent {
   policyReason: string;
   dueSelfSchedule?: SelfScheduleRecord | null;
   upcomingSelfSchedules?: ReadonlyArray<SelfScheduleRecord>;
+  sentTodayCount?: number;
+  unansweredSinceUserCount?: number;
   isNightlightCheckin?: boolean;
   dueOpenLoops?: ReadonlyArray<OpenLoopRecord>;
   upcomingOpenLoops?: ReadonlyArray<OpenLoopRecord>;
@@ -211,6 +213,11 @@ export function buildWorldSelfSchedulePrompt(
       ? `如需给对方发消息，执行：\nema world post${urlFlag} /world/${event.targetWorld}/actions/message.post --channel "${event.targetChannelId}" --proactive --message "你的回复"`
       : `当前受静默策略限制（原因：${event.policyReason}），本轮不要发群消息；可以安静做自己的事或改期。`;
 
+  const factsLine =
+    typeof event.sentTodayCount === "number" || typeof event.unansweredSinceUserCount === "number"
+      ? `  <Facts sentToday="${event.sentTodayCount ?? 0}" unansweredSinceUser="${event.unansweredSinceUserCount ?? 0}" />`
+      : "";
+
   return [
     `当前本地时间: ${formatWorldLocalTimeContext(nowMs)}`,
     ...(event.recentTurnsRecap ? [event.recentTurnsRecap] : []),
@@ -218,6 +225,7 @@ export function buildWorldSelfSchedulePrompt(
     `<Event type="self_schedule" id="${escapeXml(sch.id)}" kind="${escapeXml(sch.kind)}" scheduledAt="${escapeXml(scheduledAtText)}">`,
     `  <Target world="${escapeXml(event.targetWorld)}" channel="${escapeXml(event.targetChannelId)}" />`,
     `  <SilenceHours>${silenceText}</SilenceHours>`,
+    ...(factsLine ? [factsLine] : []),
     `  <MyNote>${escapeXml(sch.note)}</MyNote>`,
     `  <CanPostProactive allowed="${event.canPostProactive && !event.preview ? "true" : "false"}" reason="${escapeXml(event.policyReason)}" />`,
     ...(upcomingXml ? [upcomingXml] : []),
@@ -271,6 +279,11 @@ export function buildWorldAmbientCheckPrompt(
       ? `如需给对方发消息，执行：\nema world post${urlFlag} /world/${event.targetWorld}/actions/message.post --channel "${event.targetChannelId}" --proactive --message "你的回复"`
       : `当前受静默策略限制（原因：${event.policyReason}），本轮不要发群消息。`;
 
+  const factsLine =
+    typeof event.sentTodayCount === "number" || typeof event.unansweredSinceUserCount === "number"
+      ? `  <Facts sentToday="${event.sentTodayCount ?? 0}" unansweredSinceUser="${event.unansweredSinceUserCount ?? 0}" />`
+      : "";
+
   return [
     `当前本地时间: ${formatWorldLocalTimeContext(nowMs)}`,
     ...(event.recentTurnsRecap ? [event.recentTurnsRecap] : []),
@@ -278,6 +291,7 @@ export function buildWorldAmbientCheckPrompt(
     `<Event type="ambient_check"${isNightlight ? ` nightlight="true"` : ""}>`,
     `  <Target world="${escapeXml(event.targetWorld)}" channel="${escapeXml(event.targetChannelId)}" />`,
     `  <SilenceHours>${silenceText}</SilenceHours>`,
+    ...(factsLine ? [factsLine] : []),
     `  <CanPostProactive allowed="${event.canPostProactive && !event.preview ? "true" : "false"}" reason="${escapeXml(event.policyReason)}" />`,
     ...(threadSummary ? [`  <RecentThreads>${escapeXml(threadSummary)}</RecentThreads>`] : []),
     ...(knownSummary ? [`  <CommonGround>${escapeXml(knownSummary)}</CommonGround>`] : []),

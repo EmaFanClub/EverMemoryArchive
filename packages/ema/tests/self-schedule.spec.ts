@@ -309,6 +309,29 @@ describe("Self-Schedule Core Primitive & Physical Brakes", () => {
     });
     expect(capped.allow).toBe(false);
     expect(capped.reason).toContain("commitment_cap_reached");
+
+    // Advisory (mechanism-only) mode never blocks on quiet hours, cap, cooldown, or unanswered streak
+    const advisory = evaluateQuietPolicy({
+      intent: {
+        id: "adv1",
+        activityId: "self-schedule:thought",
+        kind: "proactive_message",
+        ...ROUTE,
+        mood: "calm",
+        title: "adv1",
+        message: "hi",
+        diaryNote: "",
+        reason: "self_schedule",
+      },
+      nowMs,
+      sentTodayCount: 10,
+      lastSentAtMs: nowMs - 60_000,
+      consecutiveUnansweredCount: 5,
+      lastUserInboundAtMs: null,
+      policy: { mode: "advisory", timeZone: "Asia/Shanghai", dailyProactiveCap: 4 },
+    });
+    expect(advisory.allow).toBe(true);
+    expect(advisory.reason).toBe("advisory_mechanism_only");
   });
 
   it("supports both positional <id> and --id <id> in ema schedule CLI", async () => {

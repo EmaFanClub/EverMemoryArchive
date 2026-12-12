@@ -420,14 +420,27 @@ export class QQBotObserverBridge {
     rawBody: unknown,
     nowMs: number,
   ): void {
-    const LIVE_FLOW_WINDOW_MS = 8 * 60_000;
     const mapped = this.resolveOfficialChannelForObserverGroup(ctxMsg.groupId);
     if (!mapped) return;
-    const flow = this.deps.liveFlowByChannel.get(mapped.channelId);
-    if (!flow || flow.closingCueSeen) return;
 
-    const anchorMs = Math.max(flow.lastAtMs, flow.lastBotReplyMs || 0);
-    if (nowMs - anchorMs > LIVE_FLOW_WINDOW_MS) return;
+    // Mechanism-only gate: forward whenever QQ's real persistent 60-min passive reply window is open
+    // (survives server restarts; no artificial 8-minute timer or closing-cue regex deafening).
+    const activeWindow = this.deps.store.getActiveReplyWindow(mapped.channelId, nowMs);
+    if (!activeWindow) return;
+
+    let flow: LiveFlowChannelState | undefined = this.deps.liveFlowByChannel.get(mapped.channelId);
+    if (!flow) {
+      flow = {
+        channelId: mapped.channelId,
+        groupOpenId: mapped.groupOpenId,
+        lastAtMs: nowMs,
+        lastBotReplyMs: 0,
+        lastOfficialText: "",
+        lastBotReplyText: "",
+        closingCueSeen: false,
+      };
+      this.deps.liveFlowByChannel.set(mapped.channelId, flow);
+    }
 
     const raw = (rawBody && typeof rawBody === "object" ? rawBody : {}) as Record<string, any>;
     if (
@@ -466,9 +479,6 @@ export class QQBotObserverBridge {
     ) {
       return;
     }
-
-    const activeWindow = this.deps.store.getActiveReplyWindow(mapped.channelId, nowMs);
-    if (!activeWindow) return;
 
     const dedupeKey = ctxMsg.messageId
       ? `msg:${ctxMsg.groupId}:${ctxMsg.messageId}`

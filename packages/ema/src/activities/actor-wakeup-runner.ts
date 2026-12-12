@@ -35,6 +35,9 @@ export interface IdleWakeupActorSessionInput {
   dueSelfSchedule?: SelfScheduleRecord | null;
   /** Companion's remaining pending self-schedules on this route (factual context). */
   upcomingSelfSchedules?: SelfScheduleRecord[];
+  /** Pure factual telemetry for the companion's own judgment (never a hard policy block). */
+  sentTodayCount?: number;
+  unansweredSinceUserCount?: number;
   /** True when waking via cross-day graceful decay / nightlight for a quiet user. */
   isNightlightCheckin?: boolean;
   dueOpenLoops: OpenLoopRecord[];
@@ -235,6 +238,7 @@ export async function runSingleActorIdleWakeupTick(params: {
   const socialCtx = getCognitiveSocialContext?.() ?? {};
   const isNightlightCheckin =
     !dueSelfSchedule &&
+    policy.mode !== "advisory" &&
     (initialStats.targetUnansweredStreak >= 2 ||
       policyDecision.reason === "allowed_graceful_decay_checkin" ||
       policyDecision.reason === "allowed_nightlight_checkin");
@@ -251,6 +255,8 @@ export async function runSingleActorIdleWakeupTick(params: {
     policyReason: policyDecision.reason,
     dueSelfSchedule,
     upcomingSelfSchedules,
+    sentTodayCount: initialStats.personaSentTodayCount,
+    unansweredSinceUserCount: initialStats.targetUnansweredStreak,
     isNightlightCheckin,
     dueOpenLoops,
     upcomingOpenLoops,

@@ -314,6 +314,7 @@ export function readCompanionActivityStatusSnapshot(options: {
   const personaActivityCfg = options.globalCfg.activities?.personas?.[safeId];
   const policy: QuietPolicyConfig = {
     ...DEFAULT_QUIET_POLICY,
+    mode: "advisory",
     ...(personaActivityCfg?.quietPolicy || {}),
     ...(options.policy || {}),
   };
@@ -419,6 +420,7 @@ export function createCompanionActivityScheduler(options: {
       }
     : undefined;
   const effectivePolicy: Partial<QuietPolicyConfig> = {
+    mode: "advisory",
     ...(personaActivityCfg?.quietPolicy || {}),
     ...(options.policy || {}),
   };

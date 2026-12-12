@@ -1,5 +1,5 @@
 {
- "hash": "6a69ff52c1f5942ddfaa50c3a1bbe9505f2d7edadfefa4e1e2b9bb9bfcda385d",
+ "hash": "18e13c04f43d804982ca8d10ff9fa559c1a4816077273e15383c6cde0cb1ff61",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -715,6 +715,7 @@
   ],
   "typescript#Array<string>": "string[]",
   "typescript#Partial<QuietPolicyConfig>": {
+   "mode?": "'advisory'|'enforce'",
    "quietHoursStartMinute?": "number",
    "quietHoursEndMinute?": "number",
    "recentUserGraceMinutes?": "number",

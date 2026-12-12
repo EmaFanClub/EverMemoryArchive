@@ -345,7 +345,8 @@ describe("SnowLuma / OneBot Observer Group Context Buffer & Strict Fail-Closed I
       await new Promise((r) => setTimeout(r, 25));
       expect(receivedBatches.length).toBe(2);
 
-      // 4. Goodbye closes flow window after forwarding the farewell
+      // 4. Mechanism-only forwarding: does NOT regex-deafen after farewell phrases while
+      //    QQ's real 60-minute passive reply window is still open (model decides whether to speak).
       nowMs += 10_000;
       world.ingestObserverPush({
         post_type: "message",
@@ -361,8 +362,8 @@ describe("SnowLuma / OneBot Observer Group Context Buffer & Strict Fail-Closed I
       await new Promise((r) => setTimeout(r, 25));
       expect(receivedBatches.length).toBe(3);
 
-      // Subsequent message after goodbye is NOT forwarded
-      nowMs += 10_000;
+      // Once QQ's real 60-minute passive reply window expires, observer push stops forwarding
+      nowMs += 61 * 60_000;
       world.ingestObserverPush({
         post_type: "message",
         message_type: "group",

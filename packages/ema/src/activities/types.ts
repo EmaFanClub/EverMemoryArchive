@@ -102,6 +102,13 @@ export interface ProactiveDeliveryRecord {
 }
 
 export interface QuietPolicyConfig {
+  /**
+   * Enforcement mode:
+   * - `"advisory"`: mechanism-only mode (default in live runtime) — exposes factual counts/time to the
+   *   companion without blocking her speech or self-schedules (still enforces hard cross-scope isolation).
+   * - `"enforce"`: legacy hard-gating mode (used when user explicitly configures hard quiet/cap limits).
+   */
+  mode?: "advisory" | "enforce";
   /** Local minute-of-day when quiet hours begin (default: 23*60+30 = 23:30). */
   quietHoursStartMinute: number;
   /** Local minute-of-day when quiet hours end (default: 8*60+30 = 08:30). */
