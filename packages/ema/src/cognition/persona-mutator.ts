@@ -361,7 +361,7 @@ export function renderCompanionAgentsMd(
 
   const exemplarsSection =
     Array.isArray(personality.goldenExemplars) && personality.goldenExemplars.length > 0
-      ? `\n## 6.5 原著《chapters.toml》语感与潜变量映射真句锚点 (Golden Few-Shot Exemplars)\n以下是你在不同情境下从潜变量内心独白 \`<OS>\` 到外显口语台词 \`<Action>\` 的原著标准范例（请对齐**「零舞台括号旁白 + 自然克制的口语节奏 + 角色核心意象与情绪分寸」**）：\n\n${personality.goldenExemplars
+      ? `\n## 6.5 原著《chapters.toml》语感与潜变量映射真句锚点 (Golden Few-Shot Exemplars)\n以下是你在不同情境下从潜变量内心独白 \`<OS>\` 到外显口语台词 \`<Action>\` 的标准范例（请对齐**「零舞台括号旁白 + 自然弹性的口语节奏 + 角色核心意象与情绪分寸」**；单条轻快回应与多气泡聊开均自然可行）：\n\n${personality.goldenExemplars
           .map(
             (ex, idx) =>
               `- **范例 ${idx + 1}（${ex.scenario}）**\n  - 输入: ${ex.input}\n  - 内心 \`<OS>\`: （${ex.os}）\n  - 回应 \`<Action>\`: ${ex.action}`,

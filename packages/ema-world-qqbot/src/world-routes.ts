@@ -148,7 +148,9 @@ export function registerQQBotWorldRoutes(ctx: EmaCtx, host: QQBotRouteHost): Dis
         const body = (routeCtx.body || {}) as {
           channelId?: string;
           message?: string;
+          messages?: unknown;
           content?: string;
+          delayMs?: unknown;
           attachment?: EmaAttachment;
           voiceText?: string;
           voiceEmotion?: string;
@@ -157,7 +159,10 @@ export function registerQQBotWorldRoutes(ctx: EmaCtx, host: QQBotRouteHost): Dis
           proactive?: boolean;
         };
         const channelId = String(body.channelId || "").trim();
-        const text = String(body.message ?? body.content ?? "").trim();
+        const burstMessages = Array.isArray(body.messages)
+          ? body.messages.map((m) => String(m ?? "").trim()).filter((m) => m.length > 0)
+          : [];
+        const text = String(body.message ?? body.content ?? burstMessages[0] ?? "").trim();
         const voiceText = typeof body.voiceText === "string" ? body.voiceText.trim() : "";
         const rawEmotion =
           typeof body.voiceEmotion === "string"
@@ -165,9 +170,14 @@ export function registerQQBotWorldRoutes(ctx: EmaCtx, host: QQBotRouteHost): Dis
             : typeof body.emotion === "string"
               ? body.emotion.trim()
               : "";
-        if (!channelId || (!text && !body.attachment && !voiceText)) {
+        if (!channelId || (!text && burstMessages.length === 0 && !body.attachment && !voiceText)) {
           return jsonError(400, {
-            error: "channelId and message (or attachment / voiceText) are required.",
+            error: "channelId and message (or messages / attachment / voiceText) are required.",
+          });
+        }
+        if (burstMessages.length > 1 && (body.attachment || voiceText)) {
+          return jsonError(400, {
+            error: "Cannot combine multiple text messages with attachment or voiceText in one call.",
           });
         }
         if (voiceText && body.attachment) {
@@ -198,13 +208,63 @@ export function registerQQBotWorldRoutes(ctx: EmaCtx, host: QQBotRouteHost): Dis
           }
           voiceEmotion = rawEmotion as EmaTtsEmotion;
         }
+        const replyToMsgId =
+          typeof body.replyToMsgId === "string" ? body.replyToMsgId.trim() || undefined : undefined;
+        const proactive = body.proactive === true;
+        if (burstMessages.length > 1) {
+          const delayMs =
+            typeof body.delayMs === "number" && Number.isFinite(body.delayMs)
+              ? Math.max(0, Math.min(5000, Math.round(body.delayMs)))
+              : 600;
+          const initialInboundCount = Number(
+            (host.getStatus() as { inboundCount?: number }).inboundCount ?? 0,
+          );
+          const sentMessages: string[] = [];
+          const messageIds: string[] = [];
+          let lastMode: string | undefined;
+          let interruptedByInbound = false;
+          for (let i = 0; i < burstMessages.length; i++) {
+            if (i > 0) {
+              if (delayMs > 0) {
+                await new Promise((resolve) => setTimeout(resolve, delayMs));
+              }
+              const currentInboundCount = Number(
+                (host.getStatus() as { inboundCount?: number }).inboundCount ?? 0,
+              );
+              if (currentInboundCount > initialInboundCount) {
+                interruptedByInbound = true;
+                break;
+              }
+            }
+            const res = (await host.replyToChannel(channelId, burstMessages[i], {
+              replyToMsgId,
+              proactive,
+            })) as { mode?: string; messageId?: string };
+            sentMessages.push(burstMessages[i]);
+            if (typeof res.mode === "string") lastMode = res.mode;
+            if (typeof res.messageId === "string" && res.messageId) messageIds.push(res.messageId);
+          }
+          return {
+            ok: true,
+            channelId,
+            ...(lastMode ? { mode: lastMode } : {}),
+            sentCount: sentMessages.length,
+            totalCount: burstMessages.length,
+            sentMessages,
+            messageIds,
+            ...(messageIds.length > 0 ? { messageId: messageIds[messageIds.length - 1] } : {}),
+            interruptedByInbound,
+            ...(interruptedByInbound
+              ? { remainingMessages: burstMessages.slice(sentMessages.length) }
+              : {}),
+          };
+        }
         const result = await host.replyToChannel(channelId, text, {
           attachment: body.attachment,
           voiceText: voiceText || undefined,
           voiceEmotion,
-          replyToMsgId:
-            typeof body.replyToMsgId === "string" ? body.replyToMsgId.trim() || undefined : undefined,
-          proactive: body.proactive === true,
+          replyToMsgId,
+          proactive,
         });
         return { ok: true, channelId, ...result };
       },

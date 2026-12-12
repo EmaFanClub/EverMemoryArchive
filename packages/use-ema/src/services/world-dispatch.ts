@@ -62,15 +62,11 @@ function extractOutboundMessageTextsFromToolCalls(
     if (tc.decision === "deny") continue;
     const cmd = (tc.command || "").trim();
     if (!cmd || !cmd.includes("ema world post") || !cmd.includes("/actions/message.post")) continue;
-    const mDouble = cmd.match(/(?:--message|--voice|--text|-m)\s+"((?:\\.|[^"\\])*)"/);
-    if (mDouble?.[1]) {
-      const val = mDouble[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim();
-      if (val) out.push(val);
-      continue;
-    }
-    const mSingle = cmd.match(/(?:--message|--voice|--text|-m)\s+'([^']*)'/);
-    if (mSingle?.[1]) {
-      const val = mSingle[1].trim();
+    for (const m of cmd.matchAll(
+      /(?:--message|--voice|--text|-m)\s+(?:"((?:\\.|[^"\\])*)"|'([^']*)')/g,
+    )) {
+      const raw = m[1] !== undefined ? m[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\") : m[2] || "";
+      const val = raw.trim();
       if (val) out.push(val);
     }
   }

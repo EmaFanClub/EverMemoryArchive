@@ -114,6 +114,7 @@ export function buildWorldAgentTurnPrompt(
     ...(observerFollowUpHint ? [observerFollowUpHint] : []),
     `请作为你自己在真实聊天中自然回应：如需发消息给对方，请直接调用 exec_command 执行：`,
     `ema world post${urlFlag} /world/${worldId}/actions/message.post --channel "${channelId}" --message "你的回复"`,
+    `（如果想自然分成两三条短气泡顺序发出，可在同一条命令里重复 --message "第一句" --message "第二句"，中途对方发来新消息会自动停发后续气泡。）`,
     `（工具与事实边界：想晚点再来找对方、定提醒或安排自己的事，用 ema schedule set${urlFlag} --channel "${channelId}" --in 2h --kind thought|commitment|self_activity --note "备忘"（不要用 sleep）；对方让你刷/找视频或歌时可直接调 /world/bilibili/actions/browse|inspect|watch|listen（用户明确要求时传 --trigger user_request；未调用 listen 严禁假装听过）；精确原话/数字先调 ema memory read${urlFlag}${personaFlag} <sceneId>；对方还没打完字可调 ema world defer${urlFlag} --channel "${channelId}" --seconds 6 --reason "简短原因"；注意 <Message time="HH:mm:ss"> 避免重复答擦肩消息；耗时任务用 run_subagent(run_in_background: true)。）`,
   ].join("\n");
 }

@@ -351,4 +351,98 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
     ).toThrow(/boom-on-start/);
     expect(trailingDisposed).toBe(1);
   });
+
+  it("sends multi-bubble --message posts sequentially and stops when pendingInbound arrives mid-burst", async () => {
+    const { runWorldCliCommand } = await import("../src/cli/world-commands.js");
+    const sent: string[] = [];
+    let pendingInbound: Array<{ text: string }> = [];
+    const server = http.createServer(async (req, res) => {
+      const url = new URL(req.url || "/", "http://127.0.0.1");
+      if (url.pathname === "/world/qqbot/actions/message.post" && req.method === "POST") {
+        let raw = "";
+        for await (const chunk of req) raw += chunk.toString();
+        const body = JSON.parse(raw);
+        sent.push(body.message);
+        res.statusCode = 200;
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ ok: true, mode: "passive", messageId: `m_${sent.length}` }));
+        return;
+      }
+      if (url.pathname === "/world/pending" && req.method === "GET") {
+        res.statusCode = 200;
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ pendingInbound }));
+        return;
+      }
+      res.statusCode = 404;
+      res.end("not found");
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    disposables.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    const addr = server.address() as { port: number };
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    const logged: string[] = [];
+    const origLog = console.log;
+    console.log = (...a: unknown[]) => logged.push(a.map(String).join(" "));
+    try {
+      await runWorldCliCommand(
+        [
+          "world",
+          "post",
+          "--url",
+          baseUrl,
+          "/world/qqbot/actions/message.post",
+          "--channel",
+          "qqbot:group:g1",
+          "--delay-ms",
+          "0",
+          "--message",
+          "第一句",
+          "--message",
+          "第二句",
+        ],
+        () => {},
+      );
+      expect(sent).toEqual(["第一句", "第二句"]);
+      const out1 = JSON.parse(logged.at(-1) || "{}");
+      expect(out1.sentCount).toBe(2);
+      expect(out1.totalCount).toBe(2);
+      expect(out1.messageIds).toEqual(["m_1", "m_2"]);
+
+      // Now simulate inbound arrival mid-burst: only bubble 1 should be sent
+      sent.length = 0;
+      pendingInbound = [{ text: "等等我补充一句" }];
+      await runWorldCliCommand(
+        [
+          "world",
+          "post",
+          "--url",
+          baseUrl,
+          "/world/qqbot/actions/message.post",
+          "--channel",
+          "qqbot:group:g1",
+          "--delay-ms",
+          "0",
+          "--message",
+          "气泡A",
+          "--message",
+          "气泡B",
+          "--message",
+          "气泡C",
+        ],
+        () => {},
+      );
+      expect(sent).toEqual(["气泡A"]);
+      const out2 = JSON.parse(logged.at(-1) || "{}");
+      expect(out2.sentCount).toBe(1);
+      expect(out2.totalCount).toBe(3);
+      expect(out2.interruptedByInbound).toBe(true);
+      expect(out2.remainingMessages).toEqual(["气泡B", "气泡C"]);
+      expect(out2.pendingInbound).toEqual([{ text: "等等我补充一句" }]);
+    } finally {
+      console.log = origLog;
+    }
+  });
 });

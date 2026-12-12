@@ -39,7 +39,10 @@ Plain text at the end of a turn is internal only—always call `ema world post` 
 
 ```bash
 # Text reply (add --proactive only when passive 60m/5-reply window is closed)
-ema world post /world/<World>/actions/message.post --channel "<Channel>" --message "自然短句"
+ema world post /world/<World>/actions/message.post --channel "<Channel>" --message "你的回复"
+
+# Multi-bubble burst in one call (sent sequentially with natural pacing; stops automatically if user messages mid-burst)
+ema world post /world/<World>/actions/message.post --channel "<Channel>" --message "第一句" --message "第二句"
 
 # Native QQ voice bubble (passive window only; cannot combine with --message)
 # --emotion: auto | happy | calm | sad | surprised | angry

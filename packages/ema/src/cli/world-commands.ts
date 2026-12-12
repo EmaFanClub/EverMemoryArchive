@@ -107,6 +107,13 @@ function formatWorldCliResultCompact(targetPath: string, result: unknown): unkno
       ok: r.ok ?? r.success ?? true,
       ...(r.mode ? { mode: r.mode } : {}),
       ...(r.result?.id ? { messageId: r.result.id } : r.messageId ? { messageId: r.messageId } : {}),
+      ...(typeof r.sentCount === "number" ? { sentCount: r.sentCount } : {}),
+      ...(typeof r.totalCount === "number" ? { totalCount: r.totalCount } : {}),
+      ...(Array.isArray(r.messageIds) && r.messageIds.length > 0 ? { messageIds: r.messageIds } : {}),
+      ...(r.interruptedByInbound === true ? { interruptedByInbound: true } : {}),
+      ...(Array.isArray(r.remainingMessages) && r.remainingMessages.length > 0
+        ? { remainingMessages: r.remainingMessages }
+        : {}),
       ...(r.error ? { error: r.error } : {}),
     };
     if (Array.isArray(r.pendingInbound) && r.pendingInbound.length > 0) {
@@ -211,7 +218,8 @@ export async function runWorldCliCommand(
   let agentId: string | undefined;
   let explicitWorldUrl: string | undefined;
   let flagChannel: string | undefined;
-  let flagMessage: string | undefined;
+  const flagMessages: string[] = [];
+  let flagDelayMs: number | undefined;
   let flagParent: string | undefined;
   let flagSender: string | undefined;
   let flagSenderName: string | undefined;
@@ -245,7 +253,13 @@ export async function runWorldCliCommand(
       (args[i] === "--message" || args[i] === "--text" || args[i] === "-m") &&
       i + 1 < args.length
     ) {
-      flagMessage = args[++i];
+      flagMessages.push(args[++i]);
+    } else if (args[i] === "--delay-ms" && i + 1 < args.length) {
+      const parsedDelay = Number(args[++i]);
+      if (!Number.isFinite(parsedDelay) || parsedDelay < 0) {
+        throw new Error("[EMA World CLI Panic] --delay-ms must be a non-negative number.");
+      }
+      flagDelayMs = Math.min(5000, Math.round(parsedDelay));
     } else if ((args[i] === "--parent" || args[i] === "--reply-to") && i + 1 < args.length) {
       flagParent = args[++i];
     } else if (args[i] === "--sender" && i + 1 < args.length) {
@@ -390,7 +404,17 @@ export async function runWorldCliCommand(
       payloadObj = JSON.parse(rawJsonArg);
     }
     if (flagChannel !== undefined) payloadObj.channelId = flagChannel;
-    if (flagMessage !== undefined) payloadObj.message = flagMessage;
+    const jsonMessages = Array.isArray(payloadObj.messages)
+      ? payloadObj.messages.map((m) => String(m ?? "").trim()).filter((m) => m.length > 0)
+      : [];
+    const cliMessages = flagMessages.map((m) => m.trim()).filter((m) => m.length > 0);
+    const burstMessages = cliMessages.length > 0 ? cliMessages : jsonMessages;
+    if (burstMessages.length === 1 && cliMessages.length === 1) {
+      payloadObj.message = burstMessages[0];
+    } else if (burstMessages.length > 1) {
+      payloadObj.message = burstMessages[0];
+      delete payloadObj.messages;
+    }
     if (flagParent !== undefined) payloadObj.parentItemId = flagParent;
     if (flagProactive) payloadObj.proactive = true;
     if (flagMessageId !== undefined) payloadObj.messageId = flagMessageId;
@@ -414,6 +438,11 @@ export async function runWorldCliCommand(
     if (totalMediaAndVoice > 1) {
       throw new Error(
         "[EMA World CLI Panic] Specify at most one media attachment or voice payload per post (cannot combine flags with JSON attachment/voiceText).",
+      );
+    }
+    if (burstMessages.length > 1 && totalMediaAndVoice > 0) {
+      throw new Error(
+        "[EMA World CLI Panic] Multi-bubble --message posts only support text bubbles (cannot combine multiple --message flags with media or --voice).",
       );
     }
     const effectiveVoiceText =
@@ -457,14 +486,106 @@ export async function runWorldCliCommand(
       }
     }
 
+    const postedChannelId =
+      typeof payloadObj.channelId === "string" ? payloadObj.channelId.trim() : "";
+
+    if (burstMessages.length > 1 && /\/actions\/message\.post(?:\?|$)/i.test(targetPath)) {
+      const jsonDelay =
+        typeof payloadObj.delayMs === "number" && Number.isFinite(payloadObj.delayMs)
+          ? Math.max(0, Math.min(5000, Math.round(payloadObj.delayMs)))
+          : undefined;
+      const delayMs = flagDelayMs ?? jsonDelay ?? 600;
+      delete payloadObj.delayMs;
+
+      const sentMessages: string[] = [];
+      const messageIds: string[] = [];
+      let lastMode: string | undefined;
+      let interruptedByInbound = false;
+      let pendingInbound: unknown[] = [];
+
+      for (let idx = 0; idx < burstMessages.length; idx++) {
+        if (idx > 0) {
+          if (delayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, delayMs));
+          }
+          if (postedChannelId) {
+            try {
+              const pendingRes = await requestWorldOverHttp(
+                `/world/pending?channel=${encodeURIComponent(postedChannelId)}`,
+                { method: "GET" },
+              );
+              if (
+                pendingRes &&
+                Array.isArray(pendingRes.pendingInbound) &&
+                pendingRes.pendingInbound.length > 0
+              ) {
+                interruptedByInbound = true;
+                pendingInbound = pendingRes.pendingInbound;
+                break;
+              }
+            } catch {
+              // Hubs without /world/pending continue sending cleanly
+            }
+          }
+        }
+        const bubblePayload = { ...payloadObj, message: burstMessages[idx] };
+        const res = await requestWorldOverHttp(targetPath, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(bubblePayload),
+        });
+        sentMessages.push(burstMessages[idx]);
+        if (res && typeof res === "object") {
+          const rec = res as Record<string, any>;
+          if (typeof rec.mode === "string") lastMode = rec.mode;
+          const mid = rec.result?.id ?? rec.messageId;
+          if (typeof mid === "string" && mid) messageIds.push(mid);
+        }
+      }
+
+      if (!interruptedByInbound && postedChannelId) {
+        try {
+          const pendingRes = await requestWorldOverHttp(
+            `/world/pending?channel=${encodeURIComponent(postedChannelId)}&clearDefer=1`,
+            { method: "GET" },
+          );
+          if (
+            pendingRes &&
+            Array.isArray(pendingRes.pendingInbound) &&
+            pendingRes.pendingInbound.length > 0
+          ) {
+            pendingInbound = pendingRes.pendingInbound;
+          }
+        } catch {
+          // Optional enrichment
+        }
+      }
+
+      const remainingMessages = burstMessages.slice(sentMessages.length);
+      const summary: Record<string, unknown> = {
+        ok: true,
+        ...(postedChannelId ? { channelId: postedChannelId } : {}),
+        ...(lastMode ? { mode: lastMode } : {}),
+        sentCount: sentMessages.length,
+        totalCount: burstMessages.length,
+        sentMessages,
+        messageIds,
+        ...(messageIds.length > 0 ? { messageId: messageIds[messageIds.length - 1] } : {}),
+        ...(interruptedByInbound
+          ? { interruptedByInbound: true, remainingMessages }
+          : { interruptedByInbound: false }),
+        ...(pendingInbound.length > 0 ? { pendingInbound } : {}),
+      };
+      printWorldCliJson(targetPath, summary);
+      return;
+    }
+
     const result = await requestWorldOverHttp(targetPath, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payloadObj),
     });
 
-    const postedChannelId =
-      typeof payloadObj.channelId === "string" ? payloadObj.channelId.trim() : "";
     if (postedChannelId && result && typeof result === "object") {
       try {
         const pendingRes = await requestWorldOverHttp(
