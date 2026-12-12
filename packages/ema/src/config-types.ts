@@ -113,10 +113,21 @@ export interface EmaActivitiesConfig {
   personas: Record<string, EmaPersonaActivityConfig>;
 }
 
+export interface EmaPersonaModelOverride {
+  provider?: string;
+  modelId?: string;
+  thinkingLevel?: "low" | "medium" | "high" | "xhigh" | "max";
+}
+
+export interface EmaModelConfig extends EmaPersonaModelOverride {
+  personas?: Record<string, EmaPersonaModelOverride>;
+}
+
 export interface EmaGlobalConfig {
   configPath: string;
   appDataDir: string;
   personasDir: string;
+  model?: EmaModelConfig;
   world: {
     host: string;
     port: number;

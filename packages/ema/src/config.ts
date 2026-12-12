@@ -30,6 +30,8 @@ import {
   resolveEmaPluginDataDir,
   type EmaAgentSpecificConfig,
   type EmaGlobalConfig,
+  type EmaModelConfig,
+  type EmaPersonaModelOverride,
   type EnsureEmaGlobalConfigOptions,
 } from "./config-types.js";
 
@@ -110,6 +112,55 @@ export function ensureEmaGlobalConfig(
   fs.mkdirSync(loaded.personasDir, { recursive: true });
   fs.mkdirSync(loaded.world.dataDir, { recursive: true });
   return loaded;
+}
+
+function parseOptionalModelOverride(raw: unknown): EmaPersonaModelOverride | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const provider = typeof obj.provider === "string" ? obj.provider.trim() : undefined;
+  const modelId =
+    typeof obj.model_id === "string"
+      ? obj.model_id.trim()
+      : typeof obj.modelId === "string"
+        ? obj.modelId.trim()
+        : undefined;
+  const rawThinking =
+    typeof obj.thinking_level === "string"
+      ? obj.thinking_level.trim()
+      : typeof obj.thinkingLevel === "string"
+        ? obj.thinkingLevel.trim()
+        : undefined;
+  const validThinking = new Set(["low", "medium", "high", "xhigh", "max"]);
+  const thinkingLevel =
+    rawThinking && validThinking.has(rawThinking)
+      ? (rawThinking as EmaPersonaModelOverride["thinkingLevel"])
+      : undefined;
+  if (!provider && !modelId && !thinkingLevel) return undefined;
+  return {
+    ...(provider ? { provider } : {}),
+    ...(modelId ? { modelId } : {}),
+    ...(thinkingLevel ? { thinkingLevel } : {}),
+  };
+}
+
+function parseModelConfig(raw: unknown): EmaModelConfig | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const base = parseOptionalModelOverride(obj) ?? {};
+  let personas: Record<string, EmaPersonaModelOverride> | undefined;
+  if (obj.personas && typeof obj.personas === "object" && !Array.isArray(obj.personas)) {
+    const map: Record<string, EmaPersonaModelOverride> = {};
+    for (const [pid, val] of Object.entries(obj.personas as Record<string, unknown>)) {
+      const parsed = parseOptionalModelOverride(val);
+      if (parsed) map[pid] = parsed;
+    }
+    if (Object.keys(map).length > 0) personas = map;
+  }
+  if (!base.provider && !base.modelId && !base.thinkingLevel && !personas) return undefined;
+  return {
+    ...base,
+    ...(personas ? { personas } : {}),
+  };
 }
 
 /**
@@ -238,6 +289,7 @@ export function loadEmaGlobalConfigFromText(
     ...(senses ? { senses } : {}),
     ...(activities ? { activities } : {}),
     ...(budget ? { budget } : {}),
+    ...(parseModelConfig(parsed.model) ? { model: parseModelConfig(parsed.model) } : {}),
     ...(parsed.sandbox && typeof parsed.sandbox === "object"
       ? {
           sandbox: {

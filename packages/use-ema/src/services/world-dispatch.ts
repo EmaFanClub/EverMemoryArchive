@@ -112,6 +112,7 @@ interface ResolvedCompanionRouteSession {
   projectId: string;
   provider: string;
   modelId: string;
+  thinkingLevel: "low" | "medium" | "high" | "xhigh" | "max";
   client: PenguinServerLLMClient;
   currentStyleHash: string | undefined;
   targetSessionId: string | undefined;
@@ -145,8 +146,18 @@ async function resolveCompanionRouteSessionContext(
     projectId,
   );
 
-  let provider = options?.provider?.trim();
-  let modelId = options?.modelId?.trim();
+  const cfgModelPersona = options?.globalCfg?.model?.personas?.[safeId];
+  const cfgModelGlobal = options?.globalCfg?.model;
+  let provider =
+    options?.provider?.trim() ||
+    cfgModelPersona?.provider?.trim() ||
+    cfgModelGlobal?.provider?.trim();
+  let modelId =
+    options?.modelId?.trim() ||
+    cfgModelPersona?.modelId?.trim() ||
+    cfgModelGlobal?.modelId?.trim();
+  const thinkingLevel =
+    cfgModelPersona?.thinkingLevel || cfgModelGlobal?.thinkingLevel || "low";
   if (!provider || !modelId) {
     const available = await listAvailableChatModels(options?.runtime, projectId);
     provider = provider || available.recommended?.provider || "penguin-go";
@@ -165,10 +176,15 @@ async function resolveCompanionRouteSessionContext(
     "agent_state",
     "AGENTS.md",
   );
-  const currentStyleHash = computeAgentsStylePrefixHash(agentsMdPath);
+  const rawStyleHash = computeAgentsStylePrefixHash(agentsMdPath);
+  // Include resolved `provider/modelId` in style hash so switching the companion's main model
+  // smoothly rotates to a fresh session (with RecentTurns recap) instead of sticking to the old model.
+  const currentStyleHash = rawStyleHash
+    ? `${rawStyleHash}:${provider}/${modelId}`
+    : `${provider}/${modelId}`;
 
   // Unified single-stream foreground route session (`actor.session`) per companion (RFC-0001 / RFC-0007).
-  // Automatically rotates when AGENTS.md style/persona sections change or after idle context slimming.
+  // Automatically rotates when AGENTS.md style/persona sections or main model change.
   const targetSessionId =
     chat.worldRouteSessionId &&
     currentStyleHash &&
@@ -185,6 +201,7 @@ async function resolveCompanionRouteSessionContext(
     projectId,
     provider,
     modelId,
+    thinkingLevel,
     client: new PenguinServerLLMClient({ baseUrl, token, projectId }),
     currentStyleHash,
     targetSessionId,
@@ -271,7 +288,7 @@ export async function dispatchWorldDeferElapsedToAgentSession(
     provider: ctx.provider,
     modelId: ctx.modelId,
     approvalMode: "allow-all",
-    thinkingLevel: "low",
+    thinkingLevel: ctx.thinkingLevel,
     title: `${ctx.charName} · ${event.world || "world"} 常驻会话`,
   });
 
@@ -356,7 +373,7 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     provider: ctx.provider,
     modelId: ctx.modelId,
     approvalMode: "allow-all",
-    thinkingLevel: "low",
+    thinkingLevel: ctx.thinkingLevel,
     title: `${ctx.charName} · ${event.targetWorld || "world"} 常驻会话`,
   });
 
@@ -658,7 +675,7 @@ export async function dispatchWorldInputToAgentSession(
     provider: ctx.provider,
     modelId: ctx.modelId,
     approvalMode: "allow-all",
-    thinkingLevel: "low",
+    thinkingLevel: ctx.thinkingLevel,
     title: `${ctx.charName} · ${primaryWorld} 常驻会话`,
     ...(inlineImageUrls.length > 0 ? { images: inlineImageUrls } : {}),
   });

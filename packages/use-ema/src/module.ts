@@ -354,8 +354,16 @@ export async function sendPersonaChatMessage(
       projectId,
     );
 
-    let provider = options?.provider?.trim();
-    let modelId = options?.modelId?.trim();
+    const cfgModelPersona = options?.globalCfg?.model?.personas?.[safeId];
+    const cfgModelGlobal = options?.globalCfg?.model;
+    let provider =
+      options?.provider?.trim() ||
+      cfgModelPersona?.provider?.trim() ||
+      cfgModelGlobal?.provider?.trim();
+    let modelId =
+      options?.modelId?.trim() ||
+      cfgModelPersona?.modelId?.trim() ||
+      cfgModelGlobal?.modelId?.trim();
     if (!provider || !modelId) {
       const available = await listAvailableChatModels(options?.runtime, projectId);
       provider = provider || available.recommended?.provider || "penguin-go";
@@ -369,7 +377,10 @@ export async function sendPersonaChatMessage(
         ? path.join(options.runtime.dataRoot, "projects", projectId)
         : loadEmaGlobalConfig().appDataDir);
     const agentsMdPath = path.join(effectiveAppDataDir, "agents", chat.agentId, "agent_state", "AGENTS.md");
-    const currentStyleHash = computeAgentsStylePrefixHash(agentsMdPath);
+    const rawStyleHash = computeAgentsStylePrefixHash(agentsMdPath);
+    const currentStyleHash = rawStyleHash
+      ? `${rawStyleHash}:${provider}/${modelId}`
+      : `${provider}/${modelId}`;
     const targetSessionId =
       chat.worldRouteSessionId &&
       currentStyleHash &&
@@ -638,11 +649,23 @@ export async function handleWorkbenchRequest(
   if (req.method === "GET" && routePath === "/models") {
     const projectId = (req.query?.projectId || "default_project").trim() || "default_project";
     const result = await listAvailableChatModels(runtime, projectId);
+    const cfgProv = globalCfg.model?.provider?.trim();
+    const cfgModel = globalCfg.model?.modelId?.trim();
+    const configuredMatch =
+      cfgProv && cfgModel
+        ? result.models.find((m) => m.provider === cfgProv && m.modelId === cfgModel) ?? {
+            provider: cfgProv,
+            modelId: cfgModel,
+            displayName: cfgModel,
+            configured: true,
+          }
+        : null;
     return {
       status: 200,
       body: {
         success: true,
-        ...result,
+        models: result.models,
+        recommended: configuredMatch ?? result.recommended,
       },
     };
   }

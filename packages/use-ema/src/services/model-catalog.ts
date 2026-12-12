@@ -125,6 +125,8 @@ export async function listAvailableChatModels(
         modelId?: string;
         displayName?: string;
         apiKeyMasked?: string;
+        credential?: { apiKeyMasked?: string };
+        effective?: { apiKeyMasked?: string };
       }>;
     };
     const providers = payload.providers ?? {};
@@ -139,7 +141,13 @@ export async function listAvailableChatModels(
       if (seen.has(key)) continue;
       seen.add(key);
       const provInfo = providers[provider];
-      const configured = Boolean(provInfo?.apiKeyMasked || provInfo?.apiKey || m.apiKeyMasked);
+      const configured = Boolean(
+        provInfo?.apiKeyMasked ||
+          provInfo?.apiKey ||
+          m.apiKeyMasked ||
+          m.credential?.apiKeyMasked ||
+          m.effective?.apiKeyMasked,
+      );
       allChat.push({
         provider,
         modelId,

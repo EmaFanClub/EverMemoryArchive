@@ -1,5 +1,5 @@
 {
- "hash": "5275c76ddae7d1fb5ac70c92ce1253821c8c9941143ab90a77b14ae15f3f2030",
+ "hash": "6a69ff52c1f5942ddfaa50c3a1bbe9505f2d7edadfefa4e1e2b9bb9bfcda385d",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -499,6 +499,9 @@
    "configPath": "string",
    "appDataDir": "string",
    "personasDir": "string",
+   "model?": {
+    "$ref": "@prism-shadow/EverMemoryArchive#EmaModelConfig"
+   },
    "world": {
     "host": "string",
     "port": "number",
@@ -548,6 +551,14 @@
     "$ref": "typescript#Array<string>"
    }
   },
+  "@prism-shadow/EverMemoryArchive#EmaModelConfig": {
+   "personas?": {
+    "$ref": "typescript#Record<string,EmaPersonaModelOverride>"
+   },
+   "provider?": "string",
+   "modelId?": "string",
+   "thinkingLevel?": "'low'|'medium'|'high'|'xhigh'|'max'"
+  },
   "@prism-shadow/EverMemoryArchive#EmaPersonaActivityConfig": {
    "world": "string",
    "channelId": "string",
@@ -577,6 +588,11 @@
     "$ref": "typescript#ReadonlyArray<string>"
    },
    "maxItemsPerBrowse?": "number"
+  },
+  "@prism-shadow/EverMemoryArchive#EmaPersonaModelOverride": {
+   "provider?": "string",
+   "modelId?": "string",
+   "thinkingLevel?": "'low'|'medium'|'high'|'xhigh'|'max'"
   },
   "@prism-shadow/EverMemoryArchive#EmaSensesConfig": {
    "tts?": {
@@ -737,6 +753,11 @@
   "typescript#Record<string,EmaPersonaActivityConfig>": {
    "[string]": {
     "$ref": "@prism-shadow/EverMemoryArchive#EmaPersonaActivityConfig"
+   }
+  },
+  "typescript#Record<string,EmaPersonaModelOverride>": {
+   "[string]": {
+    "$ref": "@prism-shadow/EverMemoryArchive#EmaPersonaModelOverride"
    }
   },
   "typescript#Record<string,string>": {
