@@ -364,6 +364,8 @@ export async function sendPersonaChatMessage(
       options?.modelId?.trim() ||
       cfgModelPersona?.modelId?.trim() ||
       cfgModelGlobal?.modelId?.trim();
+    const thinkingLevel =
+      cfgModelPersona?.thinkingLevel || cfgModelGlobal?.thinkingLevel || "low";
     if (!provider || !modelId) {
       const available = await listAvailableChatModels(options?.runtime, projectId);
       provider = provider || available.recommended?.provider || "penguin-go";
@@ -399,7 +401,7 @@ export async function sendPersonaChatMessage(
       provider,
       modelId,
       approvalMode: "allow-all",
-      thinkingLevel: "low",
+      thinkingLevel,
       title: `${charName} · 常驻会话`,
     });
     if (res.sessionId) {
