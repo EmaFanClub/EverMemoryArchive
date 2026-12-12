@@ -11,6 +11,7 @@
 import { execFileSync } from "node:child_process";
 import { runMemoCliCommand, runMemoryCliCommand } from "./cli/memory-memo-commands.js";
 import { runScheduleCliCommand } from "./cli/schedule-commands.js";
+import { runStickerCliCommand } from "./cli/sticker-commands.js";
 import {
   runCompactCliCommand,
   runDreamCliCommand,
@@ -68,6 +69,9 @@ World & Runtime Commands:
 
   ema memo [add|ls|done|reopen|archive|update|rm] [options]
     Manage scoped personal todos, memos, and bookmarks via the hosted EMA Hub
+
+  ema sticker [save|ls|rm] [options]
+    Manage companion sticker & meme vault (collect received stickers, index local drop-ins, search for --image replies)
 
   ema world serve [--config <path>]
     Run a standalone Shared World HTTP Server for headless usage without PenguinHarness
@@ -309,6 +313,8 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
       return runMemoryCliCommand(args);
     case "memo":
       return runMemoCliCommand(args);
+    case "sticker":
+      return runStickerCliCommand(args);
     case "qqbot":
     case "qq":
       return runPluginWorldCli(

@@ -1,7 +1,7 @@
 ---
 name: ema-world
-description: "Interact with external EMA Worlds (QQ Bot, Web, Bilibili, Channel) via `ema world`, manage turn-taking with `ema world defer`, schedule your own future wakeups with `ema schedule`, inspect/watch/listen on Bilibili, and look up verbatim memory via `ema memory`."
-version: 2026.12.11.1
+description: "Interact with external EMA Worlds (QQ Bot, Web, Bilibili, Surf, Channel) via `ema world`, manage turn-taking with `ema world defer`, schedule wakeups with `ema schedule`, collect/send stickers via `ema sticker`, surf hot/meme feeds, and look up verbatim memory via `ema memory`."
+version: 2026.12.12.1
 ---
 
 # EMA World Quick Reference
@@ -55,17 +55,43 @@ ema world post /world/qqbot/actions/message.post --channel "<Channel>" --image /
 ema world post /world/qqbot/actions/message.recall --channel "<Channel>" --message-id "<outboundId>"
 ```
 
-## 4. Bilibili Senses & Honesty Boundary
+## 4. Stickers & Memes (`ema sticker`)
+Collect funny stickers the user sends you (from `<Attachment path="..." />`) or browse your own sticker vault to throw stickers back with `--image`:
 ```bash
+# Save / steal a received sticker into your vault with mood tags
+ema sticker save "/path/to/sticker.gif" --tags "委屈,摸头,猫猫" --note "小猫灵魂出窍" --source "qq"
+
+# Search or list your sticker vault (auto-indexes user-dropped images in stickers/)
+ema sticker ls 摸头
+ema sticker ls --limit 20
+
+# Throw a sticker back in QQ (alone or with a caption)
+ema world post /world/qqbot/actions/message.post --channel "<Channel>" --image "<sticker.path>"
+ema world post /world/qqbot/actions/message.post --channel "<Channel>" --image "<sticker.path>" --message "接招！"
+```
+
+## 5. Surfing ("搬石") & Bilibili Senses
+Surf public feeds when you feel like browsing for fun posts, memes, or videos to share with your own take:
+```bash
+# Multi-source public hot/fun feeds: bilibili_popular | v2ex | hn | reddit | rss
+ema world post /world/surf/actions/browse --body '{"source":"bilibili_popular","limit":8}'
+ema world post /world/surf/actions/browse --body '{"source":"v2ex","limit":8}'
+ema world post /world/surf/actions/browse --body '{"source":"reddit","subreddit":"cats","limit":8}'
+ema world post /world/surf/actions/browse --body '{"source":"hn","limit":8}'
+
+# Cache a public cover/meme image locally so you can share it with --image (or save it as a sticker)
+ema world post /world/surf/actions/fetch-image --body '{"url":"https://..."}'
+
+# Bilibili search & multimodal senses
 ema world post /world/bilibili/actions/browse --body '{"keyword":"好听的歌","maxItems":8}'
 ema world post /world/bilibili/actions/inspect --body '{"bvid":"BV...","trigger":"idle_wakeup"}'
 ema world post /world/bilibili/actions/listen --body '{"bvid":"BV...","mode":"clip","clipSeconds":45,"trigger":"user_request"}'
 ema world post /world/bilibili/actions/watch --body '{"bvid":"BV...","maxFrames":4,"trigger":"idle_wakeup"}'
 ```
-- `browse` only sees titles; `inspect` reads L1 metadata/comments (`metadata_only`); `watch` sees keyframes (`frames`); `listen` hears real audio (`audio_clip` / `audio_full`).
+- `browse` only sees titles; `inspect` reads L1 metadata/comments (`metadata_only`, includes `coverUrl`); `watch` sees keyframes (`frames`); `listen` hears real audio (`audio_clip` / `audio_full`).
 - **Factual honesty boundary**: never pretend you heard a song or saw video frames if you only have `metadata_only`. If leisure budget degraded the call, be honest about it. Pass `"trigger":"user_request"` when the user explicitly asked you to listen/watch.
 
-## 5. Verbatim Memory, Context & Memos
+## 6. Verbatim Memory, Context & Memos
 - Exact quotes/numbers/facts: `ema memory read <sceneId>` (or `ema memory epoch <epochId>` for L1 epochs) before answering—never guess from summaries.
 - Shared topics & ongoing threads: `ema memory context`.
 - Personal memos: `ema memo ls --scope "<Channel>"` / `ema memo add --scope "<Channel>" --title "..."`.

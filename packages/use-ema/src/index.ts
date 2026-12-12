@@ -52,6 +52,7 @@ import {
 import { createUseEmaRoutes } from "./routes.js";
 import { registerHubCognitiveRoutes } from "./routes/hub-cognitive-routes.js";
 import { registerHubMemoryAndMemoRoutes } from "./routes/hub-memory-memo-routes.js";
+import { registerHubStickerAndSurfRoutes } from "./routes/hub-sticker-surf-routes.js";
 import { createCompanionRuntime } from "./services/companion-runtime.js";
 import { createSenseRuntime } from "./services/sense-runtime.js";
 
@@ -352,6 +353,7 @@ export class UseEmaPlugin {
 
       registerHubCognitiveRoutes(hub, { companion, senses });
       registerHubMemoryAndMemoRoutes(hub, companion);
+      registerHubStickerAndSurfRoutes(hub, companion);
     } catch (err) {
       this.mountedWorlds.clear();
       for (let i = extraWorlds.length - 1; i >= 0; i--) {

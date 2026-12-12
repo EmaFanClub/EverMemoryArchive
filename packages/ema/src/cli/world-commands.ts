@@ -88,6 +88,7 @@ function formatWorldCliResultCompact(targetPath: string, result: unknown): unkno
             author: meta.author,
             durationSec: meta.durationSec,
             ...(meta.desc ? { desc: String(meta.desc).slice(0, 200) } : {}),
+            ...(meta.coverUrl ? { coverUrl: meta.coverUrl } : {}),
             ...(Array.isArray(meta.tags) && meta.tags.length > 0
               ? { tags: meta.tags.slice(0, 6) }
               : {}),
