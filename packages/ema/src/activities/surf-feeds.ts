@@ -8,12 +8,170 @@
 
 import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
+import https from "node:https";
 import path from "node:path";
+import tls from "node:tls";
 import {
-  fetchHttpsPublicPinned,
   fetchHttpsPublicPinnedBytes,
+  validatePublicHttpsFeedUrl,
   type PublicDnsLookupFn,
 } from "./net-guard.js";
+
+const DEFAULT_BROWSER_UA =
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36";
+
+function shouldBypassProxy(hostname: string): boolean {
+  const noProxy = (process.env.NO_PROXY || process.env.no_proxy || "").trim();
+  if (!noProxy) return false;
+  const host = hostname.toLowerCase();
+  for (const entry of noProxy.split(",")) {
+    const rule = entry.trim().toLowerCase();
+    if (!rule) continue;
+    if (rule === "*") return true;
+    const bare = rule.startsWith(".") ? rule.slice(1) : rule;
+    if (host === bare || host.endsWith(`.${bare}`)) return true;
+  }
+  return false;
+}
+
+async function fetchPublicHttpsBytes(
+  rawUrl: string,
+  options: {
+    headers?: Record<string, string>;
+    timeoutMs: number;
+    maxBytes: number;
+    lookupImpl?: PublicDnsLookupFn;
+  },
+): Promise<{ buffer: Buffer; contentType?: string }> {
+  const safeUrl = validatePublicHttpsFeedUrl(rawUrl);
+  const parsed = new URL(safeUrl);
+  const proxyRaw = (process.env.HTTPS_PROXY || process.env.https_proxy || "").trim();
+
+  if (!proxyRaw || options.lookupImpl || shouldBypassProxy(parsed.hostname)) {
+    return fetchHttpsPublicPinnedBytes(safeUrl, options);
+  }
+
+  let proxyUrl: URL;
+  try {
+    proxyUrl = new URL(proxyRaw);
+  } catch {
+    return fetchHttpsPublicPinnedBytes(safeUrl, options);
+  }
+  if (proxyUrl.protocol !== "http:") {
+    return fetchHttpsPublicPinnedBytes(safeUrl, options);
+  }
+
+  return new Promise<{ buffer: Buffer; contentType?: string }>((resolve, reject) => {
+    let settled = false;
+    let activeReq: http.ClientRequest | null = null;
+    let activeTls: tls.TLSSocket | null = null;
+
+    const finishErr = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      activeReq?.destroy();
+      activeTls?.destroy();
+      reject(err);
+    };
+    const finishOk = (res: { buffer: Buffer; contentType?: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(res);
+    };
+
+    const timer = setTimeout(() => finishErr(new Error("FEED_TIMEOUT")), options.timeoutMs);
+
+    const proxyAuth =
+      proxyUrl.username || proxyUrl.password
+        ? `Basic ${Buffer.from(`${decodeURIComponent(proxyUrl.username)}:${decodeURIComponent(proxyUrl.password)}`).toString("base64")}`
+        : undefined;
+
+    const connectReq = http.request({
+      host: proxyUrl.hostname,
+      port: Number(proxyUrl.port) || 80,
+      method: "CONNECT",
+      path: `${parsed.hostname}:443`,
+      headers: {
+        Host: `${parsed.hostname}:443`,
+        ...(proxyAuth ? { "Proxy-Authorization": proxyAuth } : {}),
+      },
+    });
+    activeReq = connectReq;
+
+    connectReq.on("connect", (connectRes, socket) => {
+      if (connectRes.statusCode !== 200) {
+        socket.destroy();
+        return finishErr(new Error(`PROXY_CONNECT_${connectRes.statusCode ?? 0}`));
+      }
+      const tlsSocket = tls.connect({
+        socket,
+        servername: parsed.hostname,
+        rejectUnauthorized: true,
+      });
+      activeTls = tlsSocket;
+      tlsSocket.on("error", (err) => finishErr(err));
+
+      const req = https.request(
+        {
+          protocol: "https:",
+          hostname: parsed.hostname,
+          port: 443,
+          path: `${parsed.pathname}${parsed.search}`,
+          method: "GET",
+          createConnection: () => tlsSocket,
+          headers: {
+            "User-Agent": DEFAULT_BROWSER_UA,
+            Host: parsed.host,
+            Connection: "close",
+            ...(options.headers ?? {}),
+          },
+        },
+        (res) => {
+          const status = res.statusCode ?? 0;
+          if (status >= 300 && status < 400) {
+            res.destroy();
+            return finishErr(new Error(`REDIRECT_DISALLOWED_${status}`));
+          }
+          if (status < 200 || status >= 300) {
+            res.destroy();
+            return finishErr(new Error(`HTTP_${status}`));
+          }
+          const cl = res.headers["content-length"];
+          if (cl && Number(cl) > options.maxBytes) {
+            res.destroy();
+            return finishErr(new Error("FEED_TOO_LARGE"));
+          }
+          const rawCt = res.headers["content-type"];
+          const contentType =
+            typeof rawCt === "string" ? rawCt.split(";")[0].trim().toLowerCase() : undefined;
+          const chunks: Buffer[] = [];
+          let total = 0;
+          res.on("data", (chunk: Buffer) => {
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            if (buf.byteLength > options.maxBytes - total) {
+              res.destroy();
+              finishErr(new Error("FEED_TOO_LARGE"));
+              return;
+            }
+            total += buf.byteLength;
+            chunks.push(buf);
+          });
+          res.on("end", () => finishOk({ buffer: Buffer.concat(chunks, total), contentType }));
+          res.on("error", (err) => finishErr(err));
+        },
+      );
+      activeReq = req;
+      req.on("error", (err) => finishErr(err));
+      req.end();
+    });
+
+    connectReq.on("error", (err) => finishErr(err));
+    connectReq.end();
+  });
+}
 
 export type SurfFeedSource = "bilibili_popular" | "v2ex" | "hn" | "reddit" | "rss";
 
@@ -140,18 +298,21 @@ export async function browseSurfFeed(
 
   const fetchText =
     options.fetchTextImpl ??
-    ((url: string, headers?: Record<string, string>) =>
-      fetchHttpsPublicPinned(url, {
+    (async (url: string, headers?: Record<string, string>) => {
+      const { buffer } = await fetchPublicHttpsBytes(url, {
         headers,
         timeoutMs,
         maxBytes: 1024 * 1024,
         lookupImpl: options.lookupImpl,
-      }));
+      });
+      return buffer.toString("utf8");
+    });
 
   if (source === "bilibili_popular") {
     const raw = await fetchText(
       `https://api.bilibili.com/x/web-interface/popular?ps=${limit}&pn=1`,
       {
+        "User-Agent": DEFAULT_BROWSER_UA,
         Accept: "application/json",
         Referer: "https://www.bilibili.com/",
       },
@@ -348,10 +509,11 @@ export async function fetchSurfImageToCache(
   }
   const { buffer } = options?.fetchBytesImpl
     ? await options.fetchBytesImpl(normalized)
-    : await fetchHttpsPublicPinnedBytes(normalized, {
+    : await fetchPublicHttpsBytes(normalized, {
         timeoutMs: options?.timeoutMs ?? 12_000,
         maxBytes: Math.min(MAX_SURF_IMAGE_BYTES, options?.maxBytes ?? MAX_SURF_IMAGE_BYTES),
         headers: {
+          "User-Agent": DEFAULT_BROWSER_UA,
           Accept: "image/avif,image/webp,image/png,image/jpeg,image/gif,*/*;q=0.8",
           ...(normalized.includes("hdslb.com") ? { Referer: "https://www.bilibili.com/" } : {}),
         },
