@@ -175,15 +175,20 @@ export async function replyToQQBotChannel(
         `[EMA QQBot] No active 60-minute passive reply window for '${channelId}'. Pass proactive=true to send an active message.`,
       );
     }
-    const limit = cfg.proactiveDailyLimit ?? 4;
-    const today = new Date(reserveNow).toISOString().slice(0, 10);
-    const scope = `qqbot:${cfg.appId || "default"}`;
-    if (!deps.store.reserveDailyQuota(scope, today, limit)) {
-      throw new Error(
-        `[EMA QQBot] Proactive daily quota (${limit}) reached for ${today}. Refusing outbound active send.`,
-      );
+    // Only an explicit operator policy limits proactive *messages*. The actor's
+    // turn count and the platform's own response are different signals.
+    const limit = cfg.proactiveDailyLimit;
+    if (limit !== undefined) {
+      if (!Number.isSafeInteger(limit) || limit < 0) throw new Error("Invalid proactiveDailyLimit");
+      const today = new Date(reserveNow).toISOString().slice(0, 10);
+      const scope = `qqbot:${cfg.appId || "default"}`;
+      if (!deps.store.reserveDailyQuota(scope, today, limit)) {
+        throw new Error(
+          `[EMA QQBot] Proactive daily quota (${limit}) reached for ${today}. Refusing outbound active send.`,
+        );
+      }
+      reservedProactiveQuota = { scope, day: today };
     }
-    reservedProactiveQuota = { scope, day: today };
   }
 
   const refundPreSendReservation = () => {

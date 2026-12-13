@@ -330,7 +330,12 @@ export async function loadLifeRhythmSummary(): Promise<void> {
     gridEl.innerHTML = [
       { label: "下次醒来", val: nextStr },
       { label: "休息时间", val: quietStr },
-      { label: "今日主动发消息", val: `${p.personaSentTodayCount ?? 0} / ${p.quietPolicy?.dailyProactiveCap ?? 4}` },
+      {
+        label: "今日主动交流",
+        val: p.quietPolicy?.dailyProactiveCap != null && p.quietPolicy.mode !== "advisory"
+          ? `${p.personaSentTodayCount ?? 0} / ${p.quietPolicy.dailyProactiveCap} 轮`
+          : `${p.personaSentTodayCount ?? 0} 轮`,
+      },
       {
         label: "自排期 / 日记",
         val: `${p.pendingSelfSchedulesCount ?? 0} 条 / ${p.journalCount ?? 0} 篇`,
@@ -380,7 +385,9 @@ export async function loadLifeRhythmSummary(): Promise<void> {
         const preview =
           !rawTitle || rawTitle === "actor_session_idle" || rawTitle === "ambient_check"
             ? isSilentCap
-              ? "今日主动消息已达上限，安静待着没打扰"
+              ? String(t.policyReason || "").startsWith("daily_cap_reached")
+                ? "今日主动交流已达设定轮数"
+                : "本轮未主动发言"
               : "醒来看了一眼，没有发消息"
             : rawTitle;
         return `<div class="life-tick-row"><span class="life-tick-main"><strong>[${escapeHtml(statusTag)}]</strong> ${escapeHtml(preview)}</span><span class="life-tick-time">${escapeHtml(fmtClock(t.evaluatedAtMs))}</span></div>`;

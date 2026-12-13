@@ -110,6 +110,10 @@ export function parseQQBotConfig(
     return undefined;
   }
   const obj = raw as Record<string, unknown>;
+  const limit = obj.proactive_daily_limit;
+  if (limit !== undefined && (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 0)) {
+    throw new Error(`[EMA Config Panic] Invalid world.qqbot.proactive_daily_limit in ${sourcePath}`);
+  }
   const rawTransport = typeof obj.transport === "string" ? obj.transport.trim() : "websocket";
   if (rawTransport !== "websocket" && rawTransport !== "webhook" && rawTransport !== "passive") {
     throw new Error(
@@ -139,12 +143,7 @@ export function parseQQBotConfig(
         : undefined,
     personaByOpenId: parseStringRecord(obj.persona_by_openid),
     aliases: parseStringRecord(obj.aliases),
-    proactiveDailyLimit:
-      typeof obj.proactive_daily_limit === "number" &&
-      Number.isInteger(obj.proactive_daily_limit) &&
-      obj.proactive_daily_limit >= 0
-        ? obj.proactive_daily_limit
-        : undefined,
+    ...(limit !== undefined ? { proactiveDailyLimit: limit } : {}),
     observerToken:
       typeof obj.observer_token === "string" && obj.observer_token.trim()
         ? obj.observer_token.trim()

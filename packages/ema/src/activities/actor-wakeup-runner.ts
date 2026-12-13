@@ -241,8 +241,7 @@ export async function runSingleActorIdleWakeupTick(params: {
   const isNightlightCheckin =
     !dueSelfSchedule &&
     policy.mode !== "advisory" &&
-    (initialStats.targetUnansweredStreak >= 2 ||
-      policyDecision.reason === "allowed_graceful_decay_checkin" ||
+    (policyDecision.reason === "allowed_graceful_decay_checkin" ||
       policyDecision.reason === "allowed_nightlight_checkin");
 
   const outcome = await runIdleWakeupInActorSession({

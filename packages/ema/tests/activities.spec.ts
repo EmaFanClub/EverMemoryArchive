@@ -83,7 +83,7 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
 
     const daytimeMs = Date.parse("2026-12-07T06:00:00Z"); // 14:00 Asia/Shanghai
     const nightMs = Date.parse("2026-12-07T18:00:00Z"); // 02:00 Asia/Shanghai
-    const tzPolicy = { timeZone: "Asia/Shanghai" };
+    const tzPolicy = { timeZone: "Asia/Shanghai", minCooldownMinutes: 90, maxConsecutiveUnanswered: 2 };
 
     // 1. Daytime allowed
     expect(

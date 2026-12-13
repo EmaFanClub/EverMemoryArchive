@@ -11,6 +11,7 @@ export interface LlmCallOptions {
   modelId?: string;
   thinkingLevel?: "low" | "medium" | "high" | "xhigh" | "max";
   workspace?: string;
+  /** Explicit absolute deadline. Persistent sessions otherwise use an inactivity watchdog. */
   timeoutMs?: number;
   /**
    * Optional multimodal image URLs (`data:image/...;base64,...` or `http(s)://...`)
@@ -125,6 +126,54 @@ export interface SseFrame {
   id?: string;
   event?: string;
   data: string;
+}
+
+/**
+ * Explicit caller deadlines and ephemeral worker timeouts are absolute.
+ * For an actor, 180s is an idle interval, not the entire multi-tool turn.
+ * Only application progress renews it. A silent live host gets another interval
+ * if its activity stamp advances; a frozen "running" flag cannot renew forever.
+ */
+export function watchTurn(
+  controller: AbortController,
+  timeoutMs: number,
+  inspect?: () => Promise<{ status: string; lastActiveAt?: string }>,
+) {
+  let revision = 0;
+  let lastStamp: string | undefined;
+  let timer = setTimeout(expire, timeoutMs);
+  function arm() {
+    clearTimeout(timer);
+    timer = setTimeout(expire, timeoutMs);
+  }
+  async function expire() {
+    const observed = revision;
+    if (inspect && observed > 0) {
+      const state = await inspect().catch(() => null);
+      if (controller.signal.aborted || revision !== observed) return;
+      if (state && (state.status === "running" || state.status === "compacting")) {
+        const stamp = state.lastActiveAt ?? "no-timestamp";
+        if (stamp !== lastStamp) {
+          lastStamp = stamp;
+          arm();
+          return;
+        }
+      }
+    }
+    controller.abort();
+  }
+  return {
+    progress() {
+      if (!inspect || controller.signal.aborted) return;
+      revision++;
+      lastStamp = undefined;
+      arm();
+    },
+    stop() {
+      revision++;
+      clearTimeout(timer);
+    },
+  };
 }
 
 export async function* parseSseStream(

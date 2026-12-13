@@ -1,12 +1,12 @@
 /**
  * @prism-shadow/ema - Kernel-Level Quiet Policy & Anti-Disturbance Gate
  *
- * Enforces hard anti-spam, DST-safe calendar day bounds, and scope-isolation guardrails on ALL
+ * Applies configured pacing, local-day accounting and scope isolation to
  * proactive companion intents:
  * - Scope boundary check (cross-scope mismatch is strictly DROPPED, never written to target diary)
  * - Quiet hours (with midnight wrap-around and same-scope recent-user grace window)
- * - Exact DST-safe `[dayStartMs, dayEndMs)` local calendar day cap
- * - Consecutive unanswered exponential backoff -> automatic suppression to `record_as_diary_only`
+ * - Optional DST-safe `[dayStartMs, dayEndMs)` local calendar day cap
+ * - Optional unanswered backoff and cooldown, never inferred from a missing setting
  */
 
 import type { ProactiveIntent, QuietPolicyConfig, QuietPolicyDecision } from "./types.js";
@@ -15,11 +15,6 @@ export const DEFAULT_QUIET_POLICY: QuietPolicyConfig = {
   quietHoursStartMinute: 23 * 60 + 30, // 23:30
   quietHoursEndMinute: 7 * 60 + 30, // 07:30 (morning wake window: 07:30..08:30, i.e. 08:00 ± 30m)
   recentUserGraceMinutes: 30,
-  dailyProactiveCap: 4,
-  minCooldownMinutes: 90,
-  maxConsecutiveUnanswered: 2,
-  unansweredDecayHours: 24,
-  nightlightIntervalHours: 48,
 };
 
 /**
@@ -46,13 +41,16 @@ export function validateQuietPolicyConfig(
   if (!Number.isFinite(cfg.recentUserGraceMinutes) || cfg.recentUserGraceMinutes < 0) {
     throw new Error(`Invalid recentUserGraceMinutes: ${cfg.recentUserGraceMinutes}`);
   }
-  if (!Number.isInteger(cfg.dailyProactiveCap) || cfg.dailyProactiveCap < 0) {
+  if (cfg.dailyProactiveCap !== undefined &&
+      (!Number.isSafeInteger(cfg.dailyProactiveCap) || cfg.dailyProactiveCap < 0)) {
     throw new Error(`Invalid dailyProactiveCap: ${cfg.dailyProactiveCap}`);
   }
-  if (!Number.isFinite(cfg.minCooldownMinutes) || cfg.minCooldownMinutes < 0) {
+  if (cfg.minCooldownMinutes !== undefined &&
+      (!Number.isFinite(cfg.minCooldownMinutes) || cfg.minCooldownMinutes < 0)) {
     throw new Error(`Invalid minCooldownMinutes: ${cfg.minCooldownMinutes}`);
   }
-  if (!Number.isInteger(cfg.maxConsecutiveUnanswered) || cfg.maxConsecutiveUnanswered < 1) {
+  if (cfg.maxConsecutiveUnanswered !== undefined &&
+      (!Number.isSafeInteger(cfg.maxConsecutiveUnanswered) || cfg.maxConsecutiveUnanswered < 1)) {
     throw new Error(`Invalid maxConsecutiveUnanswered: ${cfg.maxConsecutiveUnanswered}`);
   }
   if (cfg.timeZone !== undefined) {
@@ -213,8 +211,9 @@ export function evaluateQuietPolicy(input: QuietPolicyEvalInput): QuietPolicyDec
   // 1b. Explicit user/companion commitments bypass quiet hours and soft cooldown,
   //     subject only to hard scope isolation (checked above) and a hard daily sanity ceiling.
   if (intent.commitment === true) {
-    const hardCap = cfg.dailyProactiveCap + 2;
-    if (input.sentTodayCount >= hardCap) {
+    // Preserve the legacy commitment reserve only for a configured positive cap.
+    const hardCap = cfg.dailyProactiveCap ? cfg.dailyProactiveCap + 2 : cfg.dailyProactiveCap;
+    if (hardCap !== undefined && input.sentTodayCount >= hardCap) {
       return {
         allow: false,
         action: "record_as_diary_only",
@@ -251,7 +250,7 @@ export function evaluateQuietPolicy(input: QuietPolicyEvalInput): QuietPolicyDec
   }
 
   // 3. Daily proactive cap (persona-wide across exact local calendar day).
-  if (input.sentTodayCount >= cfg.dailyProactiveCap) {
+  if (cfg.dailyProactiveCap !== undefined && input.sentTodayCount >= cfg.dailyProactiveCap) {
     return {
       allow: false,
       action: "record_as_diary_only",
@@ -264,7 +263,8 @@ export function evaluateQuietPolicy(input: QuietPolicyEvalInput): QuietPolicyDec
   //   one gentle zero-pressure check-in after `unansweredDecayHours` (default 24h).
   // - At 3+: anneal to a gentle "nightlight" cadence (`nightlightIntervalHours` = 48h, capped at 72h)
   //   so EMA never spams AND never fades out of an introverted user's life.
-  if (input.consecutiveUnansweredCount >= cfg.maxConsecutiveUnanswered) {
+  if (cfg.maxConsecutiveUnanswered !== undefined &&
+      input.consecutiveUnansweredCount >= cfg.maxConsecutiveUnanswered) {
     const decayHours = Math.max(12, cfg.unansweredDecayHours ?? 24);
     const nightlightBaseHours = Math.max(decayHours, cfg.nightlightIntervalHours ?? 48);
     const overCount = input.consecutiveUnansweredCount - cfg.maxConsecutiveUnanswered;
@@ -301,7 +301,7 @@ export function evaluateQuietPolicy(input: QuietPolicyEvalInput): QuietPolicyDec
     input.lastUserInboundAtMs !== null &&
     (input.lastSentAtMs === null || input.lastUserInboundAtMs > input.lastSentAtMs);
 
-  if (input.lastSentAtMs !== null && !isUserAwaitedPromise) {
+  if (cfg.minCooldownMinutes && input.lastSentAtMs !== null && !isUserAwaitedPromise) {
     const backoffFactor = Math.pow(2, Math.max(0, input.consecutiveUnansweredCount));
     const effectiveCooldownMs = cfg.minCooldownMinutes * 60_000 * backoffFactor;
     const elapsedMs = nowMs - input.lastSentAtMs;

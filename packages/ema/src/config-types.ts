@@ -54,6 +54,7 @@ export interface EmaWorldQQBotConfig {
   defaultPersona?: string;
   personaByOpenId?: Record<string, string>;
   aliases?: Record<string, string>;
+  /** Optional local per-app limit on proactive message bubbles per UTC day. Zero disables active sends. */
   proactiveDailyLimit?: number;
   /** Optional Bearer / X-Signature / access_token protecting observer push & WS endpoints. */
   observerToken?: string;

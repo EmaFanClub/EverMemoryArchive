@@ -18,6 +18,7 @@ import { estimateCostUsd } from "./pricing.js";
 import { parseSessionTraceTurns, scanTraceShardForForkPosition } from "./trace-parser.js";
 import {
   parseSseStream,
+  watchTurn,
   parseToolArgs,
   type ForkCompleteOptions,
   type ForkCompleteResponse,
@@ -600,7 +601,9 @@ export class PenguinServerLLMClient {
     if (sessionId) {
       try {
         await this.requestJson("GET", `/api/sessions/${encodeURIComponent(sessionId)}`);
-      } catch {
+      } catch (err) {
+        // A transient lookup failure is not evidence the actor has disappeared.
+        if (!(err instanceof Error && err.message.startsWith("HTTP 404 on GET "))) throw err;
         sessionId = "";
       }
     }
@@ -666,7 +669,12 @@ export class PenguinServerLLMClient {
     const timeoutMs = options.timeoutMs ?? 180_000;
 
     const abortController = new AbortController();
-    const timer = setTimeout(() => abortController.abort(), timeoutMs);
+    const actorWatch = options.deleteAfter === false && options.timeoutMs === undefined;
+    const watchdog = watchTurn(abortController, timeoutMs, actorWatch ? async () => {
+      const result = await this.requestJson("GET",
+        `/api/sessions/${encodeURIComponent(sessionId)}`, undefined, abortController.signal);
+      return result?.session ?? result;
+    } : undefined);
 
     const texts: string[] = [];
     const thinkings: string[] = [];
@@ -736,6 +744,7 @@ export class PenguinServerLLMClient {
         abortController.signal,
       );
 
+      watchdog.progress();
       let sawRunningAfterSubmit = false;
       for (;;) {
         const { done, value: frame } = await iterator.next();
@@ -745,6 +754,7 @@ export class PenguinServerLLMClient {
           const ev = JSON.parse(frame.data);
           if (ev.type === "task_state") {
             if (ev.state === "running") {
+              if (!sawRunningAfterSubmit) watchdog.progress();
               sawRunningAfterSubmit = true;
             } else if (
               ev.state === "idle" &&
@@ -822,6 +832,12 @@ export class PenguinServerLLMClient {
           if (!p) continue;
 
           if ((msg.origin?.length ?? 0) === 0) {
+            if (
+              p.type === "request_begin" || p.type === "request_end" ||
+              p.type === "tool_call" || p.type === "tool_call_output" ||
+              (p.type === "text" && p.role === "assistant" && p.text) ||
+              (p.type === "thinking" && p.thinking)
+            ) watchdog.progress();
             if (p.type === "text" && p.role !== "user" && typeof p.text === "string") {
               texts.push(p.text);
             } else if (p.type === "thinking" && typeof p.thinking === "string") {
@@ -884,13 +900,16 @@ export class PenguinServerLLMClient {
         }
       }
       if (!completedIdle) {
-        if (abortController.signal.aborted) {
-          throw new Error(`SSE stream timed out after ${timeoutMs}ms for session ${sessionId}`);
-        }
         throw new Error(`SSE stream closed prematurely before task completed for session ${sessionId}`);
       }
+    } catch (err) {
+      if (abortController.signal.aborted) {
+        const kind = actorWatch ? "no confirmed progress" : "deadline";
+        throw new Error(`SSE stream timed out (${kind}, ${timeoutMs}ms); outcome unconfirmed for session ${sessionId}`);
+      }
+      throw err;
     } finally {
-      clearTimeout(timer);
+      watchdog.stop();
       abortController.abort();
       if (iterator) {
         await iterator.return(undefined).catch(() => {});

@@ -114,16 +114,16 @@ export interface QuietPolicyConfig {
   mode?: "advisory" | "enforce";
   /** Local minute-of-day when quiet hours begin (default: 23*60+30 = 23:30). */
   quietHoursStartMinute: number;
-  /** Local minute-of-day when quiet hours end (default: 8*60+30 = 08:30). */
+  /** Local minute-of-day when quiet hours end (default: 7*60+30 = 07:30). */
   quietHoursEndMinute: number;
   /** If user sent a message in the SAME scope within this many minutes, allow follow-up even in quiet hours (default: 30). */
   recentUserGraceMinutes: number;
-  /** Maximum proactive deliveries per local calendar day across the persona (default: 3). */
-  dailyProactiveCap: number;
-  /** Minimum minutes between proactive deliveries on the target route before exponential backoff (default: 90). */
-  minCooldownMinutes: number;
-  /** Suppress proactive delivery for the current day once this many consecutive deliveries go unanswered (default: 2). */
-  maxConsecutiveUnanswered: number;
+  /** Optional proactive turn cap per persona-local calendar day, not a message quota. */
+  dailyProactiveCap?: number;
+  /** Opt in to a per-route cooldown with exponential backoff. */
+  minCooldownMinutes?: number;
+  /** Opt in to suppression / decay after this many unanswered deliveries. */
+  maxConsecutiveUnanswered?: number;
   /**
    * Hours after the 2nd unanswered proactive delivery before unlocking a gentle next-day check-in
    * instead of permanently silencing the companion (default: 24).
