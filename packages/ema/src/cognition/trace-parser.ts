@@ -12,43 +12,7 @@ import {
   approximateTokens,
 } from "@prismshadow/penguin-core/context-limits";
 import type { LiveConversationTurn } from "./types.js";
-
-/**
- * Extracts spoken outbound messages from an `exec_command` tool call invoking `ema world post`.
- */
-function extractEmaWorldPostMessageFromToolCall(payload: any): string | null {
-  if (!payload || payload.type !== "tool_call") return null;
-  const toolName = String(payload.name || payload.tool_name || "");
-  if (toolName && toolName !== "exec_command") return null;
-  let argsObj: Record<string, unknown> | null = null;
-  if (typeof payload.arguments === "string") {
-    try {
-      argsObj = JSON.parse(payload.arguments) as Record<string, unknown>;
-    } catch {
-      argsObj = null;
-    }
-  } else if (payload.arguments && typeof payload.arguments === "object") {
-    argsObj = payload.arguments as Record<string, unknown>;
-  }
-  const cmd = String(argsObj?.command || argsObj?.cmd || "");
-  if (!cmd.includes("ema world post")) return null;
-
-  // Match --message "..." / --message '...' / -m "..." / -m '...'
-  const flagDouble = cmd.match(/(?:--message|--text|-m)\s+"((?:\\.|[^"\\])*)"/);
-  if (flagDouble) {
-    return flagDouble[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim() || null;
-  }
-  const flagSingle = cmd.match(/(?:--message|--text|-m)\s+'([^']*)'/);
-  if (flagSingle) {
-    return flagSingle[1].trim() || null;
-  }
-  // Match inline JSON body containing "message" or "content"
-  const jsonMatch = cmd.match(/\{[\s\S]*"(?:message|content)"\s*:\s*"((?:\\.|[^"\\])*)"[\s\S]*\}/);
-  if (jsonMatch) {
-    return jsonMatch[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim() || null;
-  }
-  return null;
-}
+import { WorldPostLog } from "./world-posts.js";
 
 export function scanTraceShardForForkPosition(
   traceJsonlContent: string,
@@ -195,7 +159,7 @@ export function parseSessionTraceTurns(
     timestamp: string;
     rawText: string;
     toolOutputs: string[];
-    worldPostMessages: string[];
+    postLog: WorldPostLog;
     thinkingChunks: string[];
     textChunks: string[];
   } | null = null;
@@ -203,7 +167,7 @@ export function parseSessionTraceTurns(
   const flushPending = () => {
     if (
       !pendingUser ||
-      (pendingUser.textChunks.length === 0 && pendingUser.worldPostMessages.length === 0)
+      (pendingUser.textChunks.length === 0 && !pendingUser.postLog.posts.length)
     ) {
       return;
     }
@@ -220,14 +184,17 @@ export function parseSessionTraceTurns(
       return;
     }
 
-    // Skip silent synthetic wakeup turns (`idle_wakeup` / `defer_elapsed` / `self_schedule` / `ambient_check`)
-    // that sent no outbound message so quiet no-op ticks never pollute L0 episodic memory, SoftThreads, or cold archive.
-    if (
-      pendingUser.worldPostMessages.length === 0 &&
-      /<Event\s+type=["'](?:idle_wakeup|defer_elapsed|self_schedule|ambient_check)["'](?:\s|>)/i.test(
-        rawUserText,
-      )
-    ) {
+    // The wake envelope is the actor's context, not something a person said.
+    // Reduce it before indexing: recap, configuration and tool instructions are not new evidence.
+    const wake = rawUserText.match(/<Event\s+type=["'](idle_wakeup|defer_elapsed|self_schedule|ambient_check)["'](?:\s|>)/i);
+    const target = wake
+      ? rawUserText.match(/<Target\b[^>]*\bchannel=["']([^"']+)["']/i)?.[1]
+      : undefined;
+    const channelHint = target || rawUserText.match(/<Channel>([^<]+)<\/Channel>/i)?.[1]?.trim();
+    const messages = pendingUser.postLog.posts
+      .filter(p => !channelHint || !p.channel || p.channel === channelHint)
+      .map(p => p.text);
+    if (wake && !messages.length) {
       pendingUser = null;
       return;
     }
@@ -240,16 +207,17 @@ export function parseSessionTraceTurns(
     const qqMatch = rawUserText.match(
       /^\[来自\s*QQ\s*群\s*"([^"]*)"\s*\((\d+)\)[^\]]*\]:\s*\n发送人:\s*([^\n]+)\n消息内容:\s*([\s\S]*?)(?:\n\n请以伴侣身份[\s\S]*)?$/,
     );
-    if (qqMatch) {
+    if (wake) {
+      channel = channelHint || defaultChannel;
+      sender = "内部唤醒";
+      inputText = `<Event type="${wake[1]}" /> 无新来信`;
+    } else if (qqMatch) {
       channel = `qq:group:${qqMatch[2]}`;
       sender = qqMatch[3].trim();
       inputText = `[QQ群「${qqMatch[1]}」- ${sender}]: ${qqMatch[4].trim()}`;
     } else {
       // Detect Web / Channel XML wrapper if present
-      const chMatch = rawUserText.match(/<Channel>([^<]+)<\/Channel>/i);
-      if (chMatch) {
-        channel = chMatch[1].trim();
-      }
+      if (channelHint) channel = channelHint;
       const nameMatch = rawUserText.match(/<Name>([^<]+)<\/Name>/i);
       if (nameMatch) {
         sender = nameMatch[1].trim();
@@ -259,8 +227,10 @@ export function parseSessionTraceTurns(
         inputText = msgMatches
           .map((m) =>
             m[1]
-              .replace(/<Attachment[^>]*kind=["'](image|sticker)["'][^>]*\/?>/gi, "[图片]")
-              .replace(/<Attachment[^>]*\/?>/gi, "[附件]")
+              .replace(/<Attachment\b[^>]*kind=["']sticker["'][^>]*>/gi, "[表情] ")
+              .replace(/<Attachment\b[^>]*kind=["']image["'][^>]*>/gi, "[图片] ")
+              .replace(/<Attachment\b[^>]*>/gi, "[附件] ")
+              .replace(/<\/Attachment>/gi, "")
               .replace(/\s+/g, " ")
               .trim(),
           )
@@ -281,8 +251,8 @@ export function parseSessionTraceTurns(
     let latentOS = "";
     let actionText = rawAssistantText;
 
-    if (pendingUser.worldPostMessages.length > 0) {
-      actionText = pendingUser.worldPostMessages.join("\n");
+    if (pendingUser.postLog.attempted) {
+      actionText = messages.join("\n");
       if (osTagMatch) {
         latentOS = osTagMatch[1].trim();
       } else if (pendingUser.thinkingChunks.length > 0) {
@@ -292,8 +262,6 @@ export function parseSessionTraceTurns(
           .replace(/\s+/g, " ")
           .trim()
           .slice(0, 260);
-      } else {
-        latentOS = "（在心里掂量好语气，直接通过外部世界发了消息过去）";
       }
     } else if (osTagMatch && actionTagMatch) {
       latentOS = osTagMatch[1].trim();
@@ -361,17 +329,15 @@ export function parseSessionTraceTurns(
         timestamp: parsed.timestamp || new Date().toISOString(),
         rawText: p.text,
         toolOutputs: [],
-        worldPostMessages: [],
+        postLog: new WorldPostLog(true),
         thinkingChunks: [],
         textChunks: [],
       };
-    } else if (pendingUser && p.type === "tool_call") {
-      const posted = extractEmaWorldPostMessageFromToolCall(p);
-      if (posted) {
-        pendingUser.worldPostMessages.push(posted);
+    } else if (pendingUser && (p.type === "tool_call" || p.type === "tool_call_output")) {
+      if (!parsed.origin?.length) pendingUser.postLog.observe(p);
+      if (p.type === "tool_call_output" && typeof p.output === "string") {
+        pendingUser.toolOutputs.push(p.output.replace(/\s+/g, " ").trim());
       }
-    } else if (pendingUser && p.type === "tool_call_output" && typeof p.output === "string") {
-      pendingUser.toolOutputs.push(p.output.replace(/\s+/g, " ").trim());
     } else if (pendingUser && p.role === "assistant") {
       if (p.type === "thinking" && typeof p.thinking === "string") {
         pendingUser.thinkingChunks.push(p.thinking);

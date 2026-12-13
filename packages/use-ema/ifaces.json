@@ -1,5 +1,5 @@
 {
- "hash": "fa543d6c4848ec482e89751fc7d74ddd882b140a068ccc1423e84a25c5e82984",
+ "hash": "30bdad3bc97846519979f7f37ef2835556ecde7b2a057773d64d971b4d31c08b",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -715,6 +715,7 @@
    "observerGroupMap?": {
     "$ref": "typescript#Record<string,string>"
    },
+   "observerBotUserId?": "string",
    "observerContextMessages?": "number"
   },
   "@prism-shadow/EverMemoryArchive#EmaWorldWebConfig": {

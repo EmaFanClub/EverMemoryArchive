@@ -362,6 +362,28 @@ describe("SnowLuma / OneBot Observer Group Context Buffer & Strict Fail-Closed I
       await new Promise((r) => setTimeout(r, 25));
       expect(receivedBatches.length).toBe(3);
 
+      // This relay is not the QQ bot. The bot's own post can beat the REST ACK.
+      world.config.observerBotUserId = "5151";
+      const relay = (uid: number, id: number, raw_message: string) => world.ingestObserverPush({
+        post_type: "message", message_type: "group", group_id: 929821850,
+        self_id: 999999, user_id: uid, message_id: id, time: Math.floor(nowMs / 1000),
+        sender: { nickname: "identical name" }, raw_message,
+      });
+      relay(5151, 301, "same");
+      relay(1001, 302, "same");
+      relay(1001, 303, "[CQ:at,qq=5151] [face] [face]");
+      const [view] = await world.ensureBatchFacesEnriched([{
+        id: "official", world: "qqbot", partId: "qqbot:group:GRP_FLOW_1",
+        sender: { id: "member", name: "guest" }, timestamp: nowMs, content: "[face]",
+      }]);
+      const lines = view.metadata?.recentGroupContext as Array<{ text: string }>;
+      expect(lines.filter(m => m.text === "same")).toHaveLength(1);
+      expect(lines.some(m => m.text.includes("[face]"))).toBe(false);
+      expect(view.content).toBe("[face]");
+      expect(world.getObserverStatus().liveFlowForwardedCount).toBe(3);
+      await new Promise((r) => setTimeout(r, 25));
+      expect(receivedBatches.length).toBe(4);
+
       // Once QQ's real 60-minute passive reply window expires, observer push stops forwarding
       nowMs += 61 * 60_000;
       world.ingestObserverPush({
@@ -376,7 +398,7 @@ describe("SnowLuma / OneBot Observer Group Context Buffer & Strict Fail-Closed I
         raw_message: "群里随便聊聊",
       });
       await new Promise((r) => setTimeout(r, 25));
-      expect(receivedBatches.length).toBe(3);
+      expect(receivedBatches.length).toBe(4);
     } finally {
       disp.dispose();
       batcher.dispose();

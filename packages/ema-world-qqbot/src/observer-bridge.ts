@@ -260,6 +260,7 @@ export class QQBotObserverBridge {
     pushCount: number;
     cachedFacesCount: number;
     contextEnabled: boolean;
+    botUserBound: boolean;
     contextBufferedMessagesCount: number;
     liveFlowForwardedCount: number;
     lastPushAt: number | null;
@@ -287,6 +288,7 @@ export class QQBotObserverBridge {
       pushCount: this.observerPushCount,
       cachedFacesCount: stats.cachedFacesCount,
       contextEnabled: ctxEnabled,
+      botUserBound: Boolean(this.deps.getConfig().observerBotUserId),
       contextBufferedMessagesCount: ctxStats.messageCount,
       liveFlowForwardedCount: this.observerLiveFlowForwardedCount,
       lastPushAt: stats.lastPushAt,
@@ -387,6 +389,9 @@ export class QQBotObserverBridge {
     if (allowedGroups.size === 0) return;
     const ctxMsg = extractObserverGroupMessageFromPushPayload(body, nowMs);
     if (!ctxMsg || !allowedGroups.has(ctxMsg.groupId)) return;
+    // An observer can see our own post before the REST acknowledgement arrives.
+    // Never let that echo create a user turn, cancel a burst, or enter the recap.
+    if (ctxMsg.userId === this.deps.getConfig().observerBotUserId) return;
     this.observerContext.record(ctxMsg, nowMs);
     this.maybeForwardLiveFlow(ctxMsg, body, nowMs);
   }
@@ -463,6 +468,7 @@ export class QQBotObserverBridge {
     }
 
     if (
+      !this.deps.getConfig().observerBotUserId &&
       flow.lastBotReplyText &&
       nowMs - flow.lastBotReplyMs <= 20_000 &&
       content === flow.lastBotReplyText

@@ -118,6 +118,8 @@ export interface PersistentSessionResponse extends LlmCallResponse {
   createdNewSession: boolean;
   /** Structured list of observed root-level tool calls during this turn. */
   toolCalls?: ObservedToolCall[];
+  /** Projected external speech, separate from commands and internal final text. */
+  worldPosts?: import("./world-posts.js").WorldPost[];
   /** Subset of tool calls explicitly denied by `onApprovalRequest` / approval policy. */
   blockedToolCalls?: ObservedToolCall[];
 }

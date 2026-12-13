@@ -257,7 +257,7 @@ export function formatTurnsSnippet(turns: LiveConversationTurn[]): string {
   return turns
     .map(
       (t) =>
-        `- [${t.turnId} | ${t.timestamp.slice(0, 19)} | ${t.channel} | ${t.sender}] Input: ${t.inputText} => OS: ${t.latentOS} => Action: ${t.actionText}`,
+        `- [${t.turnId} | ${t.timestamp} | ${t.channel} | ${t.sender}] Input: ${t.inputText} => OS: ${t.latentOS} => Action: ${t.actionText}`,
     )
     .join("\n");
 }

@@ -14,6 +14,8 @@ import {
   type DeliverIntentOutcome,
   type EmaGlobalConfig,
   type EmaInput,
+  formatWorldLocalTimeContext,
+  type PersistentSessionResponse,
   type IdleWakeupActorSessionInput,
   type IdleWakeupActorSessionOutcome,
   type ProactiveIntent,
@@ -54,24 +56,31 @@ function normalizeFriendlySpeakerName(
   return trimmed;
 }
 
-function extractOutboundMessageTextsFromToolCalls(
-  toolCalls: ReadonlyArray<{ toolName?: string; command?: string; decision?: string }> | undefined,
+function routeSpeech(
+  posts: PersistentSessionResponse["worldPosts"],
+  world: string,
+  channel: string,
 ): string[] {
-  if (!toolCalls || toolCalls.length === 0) return [];
-  const out: string[] = [];
-  for (const tc of toolCalls) {
-    if (tc.decision === "deny") continue;
-    const cmd = (tc.command || "").trim();
-    if (!cmd || !cmd.includes("ema world post") || !cmd.includes("/actions/message.post")) continue;
-    for (const m of cmd.matchAll(
-      /(?:--message|--voice|--text|-m)\s+(?:"((?:\\.|[^"\\])*)"|'([^']*)')/g,
-    )) {
-      const raw = m[1] !== undefined ? m[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\") : m[2] || "";
-      const val = raw.trim();
-      if (val) out.push(val);
-    }
-  }
-  return out;
+  return (posts ?? [])
+    .filter(p => p.world === world && (!p.channel || p.channel === channel))
+    .map(p => p.text);
+}
+
+function recentTurns(ctx: ResolvedCompanionRouteSession, world: string, channel: string): string | undefined {
+  if (ctx.targetSessionId) return;
+  const lines = ctx.chat.messages
+    .filter(m => m.world === world && m.channel === channel)
+    .slice(-6)
+    .map(m => {
+      const speaker = m.role === "companion"
+        ? ctx.charName
+        : normalizeFriendlySpeakerName(m.senderName, m.senderId, ctx.protagonistName);
+      const ts = Date.parse(m.at);
+      const at = Number.isFinite(ts) ? ` at="${formatWorldLocalTimeContext(ts).slice(0, 16)}"` : "";
+      return `  <Turn role="${m.role}" speaker="${escapeXml(speaker)}"${at}>${escapeXml((m.text || "").slice(0, 140))}</Turn>`;
+    });
+  if (!lines.length) return;
+  return ['<RecentTurns note="历史对话，不是新来信">', ...lines, "</RecentTurns>"].join("\n");
 }
 
 export function computeAgentsStylePrefixHash(agentsMdPath: string): string | undefined {
@@ -213,13 +222,13 @@ function persistSyntheticTurnBubbles(params: {
   currentStyleHash: string | undefined;
   resSessionId: string;
   resText: string;
-  toolCalls: ReadonlyArray<{ toolName?: string; command?: string; decision?: string }> | undefined;
+  postedBubbles: string[];
   idPrefix: string;
   nowMs: number;
   world: string;
   channelId: string;
 }): void {
-  const postedBubbles = extractOutboundMessageTextsFromToolCalls(params.toolCalls);
+  const { postedBubbles } = params;
   const sessionChanged = Boolean(
     params.resSessionId &&
       (params.resSessionId !== params.previousSessionId ||
@@ -299,7 +308,7 @@ export async function dispatchWorldDeferElapsedToAgentSession(
     currentStyleHash: ctx.currentStyleHash,
     resSessionId: res.sessionId,
     resText: res.text,
-    toolCalls: res.toolCalls,
+    postedBubbles: routeSpeech(res.worldPosts, event.world, event.channelId),
     idPrefix: "msg_c_defer",
     nowMs,
     world: event.world || "qqbot",
@@ -344,20 +353,7 @@ export async function dispatchWorldIdleWakeupToAgentSession(
   const beforeOut = await readLatestOutboundCount();
   const nowMs = Date.now();
   const explicitWorldUrl = process.env.EMA_WORLD_URL?.trim() || undefined;
-  const recentTurnsRecap =
-    !ctx.targetSessionId && Array.isArray(ctx.chat.messages) && ctx.chat.messages.length > 0
-      ? [
-          `<RecentTurns note="最近几轮真实对话衔接">`,
-          ...ctx.chat.messages.filter(m => m.world === event.targetWorld && m.channel === event.targetChannelId).slice(-6).map((m) => {
-            const speakerLabel =
-              m.role === "companion"
-                ? ctx.charName
-                : normalizeFriendlySpeakerName(m.senderName, m.senderId, ctx.protagonistName);
-            return `  <Turn speaker="${escapeXml(speakerLabel)}">${escapeXml((m.text || "").slice(0, 140))}</Turn>`;
-          }),
-          `</RecentTurns>`,
-        ].join("\n")
-      : undefined;
+  const recentTurnsRecap = recentTurns(ctx, event.targetWorld, event.targetChannelId);
   const prompt = buildWorldIdleWakeupPrompt(
     { ...event, ...dialogueForRoute(options?.globalCfg, ctx.safeId, event.targetWorld, event.targetChannelId),
       ...(recentTurnsRecap ? { recentTurnsRecap } : {}) },
@@ -377,6 +373,7 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     title: `${ctx.charName} · ${event.targetWorld || "world"} 常驻会话`,
   });
 
+  const postedBubbles = routeSpeech(res.worldPosts, event.targetWorld, event.targetChannelId);
   persistSyntheticTurnBubbles({
     safeId: ctx.safeId,
     personasDir,
@@ -385,7 +382,7 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     currentStyleHash: ctx.currentStyleHash,
     resSessionId: res.sessionId,
     resText: res.text,
-    toolCalls: res.toolCalls,
+    postedBubbles,
     idPrefix: "msg_c_idle",
     nowMs,
     world: event.targetWorld || "qqbot",
@@ -393,7 +390,8 @@ export async function dispatchWorldIdleWakeupToAgentSession(
   });
 
   const afterOut = await readLatestOutboundCount();
-  const postedProactive = afterOut.replyCount > beforeOut.replyCount;
+  const postedProactive = afterOut.replyCount > beforeOut.replyCount ||
+    (event.targetWorld === "qqbot" && postedBubbles.length > 0);
   const parsed = parseCompanionChatReply(res.text || "", { allowSilent: true });
   const cleanSummary = (parsed.text || parsed.action || parsed.os || res.text || "")
     .replace(/\s+/g, " ")
@@ -420,7 +418,7 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     replyText: res.text,
     acted: (res.toolCallsCount ?? 0) > 0 || Boolean(cleanSummary),
     postedProactive,
-    messagePreview: postedProactive ? cleanSummary : "",
+    messagePreview: postedProactive ? postedBubbles.join(" ").slice(0, 160) || "[非文本或内容未确认]" : "",
     summary: cleanSummary,
     toolCallsCount: res.toolCallsCount,
   };
@@ -645,20 +643,7 @@ export async function dispatchWorldInputToAgentSession(
     };
   });
 
-  const recentTurnsRecap =
-    !ctx.targetSessionId && Array.isArray(ctx.chat.messages) && ctx.chat.messages.length > 0
-      ? [
-          `<RecentTurns note="刚完成空闲上下文瘦身，以下为最近几轮双边衔接记忆">`,
-          ...ctx.chat.messages.filter(m => m.world === primaryWorld && m.channel === primaryChannel).slice(-6).map((m) => {
-            const speakerLabel =
-              m.role === "companion"
-                ? ctx.charName
-                : normalizeFriendlySpeakerName(m.senderName, m.senderId, ctx.protagonistName);
-            return `  <Turn speaker="${escapeXml(speakerLabel)}">${escapeXml((m.text || "").slice(0, 140))}</Turn>`;
-          }),
-          `</RecentTurns>`,
-        ].join("\n")
-      : undefined;
+  const recentTurnsRecap = recentTurns(ctx, primaryWorld, primaryChannel);
 
   const prompt = buildWorldAgentTurnPrompt(normalizedBatch, nowMs, explicitWorldUrl, {
     ...dialogueForRoute(options?.globalCfg, ctx.safeId, primaryWorld, primaryChannel),
@@ -685,7 +670,8 @@ export async function dispatchWorldInputToAgentSession(
   const latestChat = getPersonaChatState(ctx.safeId, personasDir);
   for (const item of normalizedBatch) {
     const attLabels = (item.attachments ?? []).map((att) =>
-      att.kind === "image" || att.kind === "sticker" ? "[图片]" : `[${att.kind}]`,
+      att.kind === "sticker" ? (item.content ? "" : "[表情]") :
+        att.kind === "image" ? "[图片]" : `[${att.kind}]`,
     );
     const displayText = [item.content, ...attLabels].filter(Boolean).join(" ").trim();
     latestChat.messages.push({
@@ -700,7 +686,7 @@ export async function dispatchWorldInputToAgentSession(
       senderName: item.sender.name,
     });
   }
-  const postedReplyBubbles = extractOutboundMessageTextsFromToolCalls(res.toolCalls);
+  const postedReplyBubbles = routeSpeech(res.worldPosts, primaryWorld, primaryChannel);
   const parsedCompanionReply = parseCompanionChatReply(res.text || "", { allowSilent: true });
   const replySentIso = new Date().toISOString();
   for (let idx = 0; idx < postedReplyBubbles.length; idx++) {

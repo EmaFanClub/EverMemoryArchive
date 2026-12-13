@@ -15,6 +15,7 @@ import path from "node:path";
 import { loadEmaGlobalConfig } from "../config.js";
 import type { LiveConversationTurn } from "./types.js";
 import { estimateCostUsd } from "./pricing.js";
+import { WorldPostLog } from "./world-posts.js";
 import { parseSessionTraceTurns, scanTraceShardForForkPosition } from "./trace-parser.js";
 import {
   parseSseStream,
@@ -679,6 +680,7 @@ export class PenguinServerLLMClient {
     const texts: string[] = [];
     const thinkings: string[] = [];
     const toolCalls: ObservedToolCall[] = [];
+    const postLog = new WorldPostLog();
     const blockedToolCalls: ObservedToolCall[] = [];
     const toolCallsById = new Map<string, ObservedToolCall>();
     let toolCallsCount = 0;
@@ -838,6 +840,7 @@ export class PenguinServerLLMClient {
               (p.type === "text" && p.role === "assistant" && p.text) ||
               (p.type === "thinking" && p.thinking)
             ) watchdog.progress();
+            if (p.type === "tool_call" || p.type === "tool_call_output") postLog.observe(p);
             if (p.type === "text" && p.role !== "user" && typeof p.text === "string") {
               texts.push(p.text);
             } else if (p.type === "thinking" && typeof p.thinking === "string") {
@@ -938,6 +941,7 @@ export class PenguinServerLLMClient {
       sessionId,
       toolCallsCount,
       toolCalls,
+      worldPosts: postLog.posts.filter(p => !p.callId || toolCallsById.get(p.callId)?.decision !== "deny"),
       blockedToolCalls,
       metrics: {
         latencyMs,

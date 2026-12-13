@@ -649,7 +649,10 @@ export class ObserverGroupContextBuffer {
         if (idx !== list.length - 1) return true;
         const mNorm = m.text.replace(/@\S+\s*/g, "").trim();
         const curNorm = excludeNorm.replace(/@\S+\s*/g, "").trim();
-        return !(curNorm && mNorm === curNorm && Math.abs((options.beforeMs ?? nowMs) - m.eventTime) <= 15_000);
+        // OneBot can supply both the text label and the sticker segment for a
+        // single face. Drop only the redundant context copy, not the input.
+        const duplicateFace = /^\[[^\[\]]+\]$/.test(curNorm) && mNorm === curNorm + " " + curNorm;
+        return !(curNorm && (mNorm === curNorm || duplicateFace) && Math.abs((options.beforeMs ?? nowMs) - m.eventTime) <= 15_000);
       });
     }
     return list.slice(-limit);

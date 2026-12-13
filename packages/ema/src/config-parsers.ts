@@ -110,6 +110,11 @@ export function parseQQBotConfig(
     return undefined;
   }
   const obj = raw as Record<string, unknown>;
+  const observerBotUserId = obj.observer_bot_user_id;
+  if (observerBotUserId !== undefined &&
+      (typeof observerBotUserId !== "string" || !/^\d{1,64}$/.test(observerBotUserId.trim()))) {
+    throw new Error(`[EMA Config Panic] Invalid world.qqbot.observer_bot_user_id in ${sourcePath}`);
+  }
   const limit = obj.proactive_daily_limit;
   if (limit !== undefined && (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 0)) {
     throw new Error(`[EMA Config Panic] Invalid world.qqbot.proactive_daily_limit in ${sourcePath}`);
@@ -156,6 +161,7 @@ export function parseQQBotConfig(
       ? obj.observer_groups.map((g) => String(g ?? "").trim()).filter(Boolean)
       : undefined,
     observerGroupMap: parseStringRecord(obj.observer_group_map),
+    ...(observerBotUserId ? { observerBotUserId: observerBotUserId.trim() } : {}),
     observerContextMessages:
       obj.observer_context_messages === undefined
         ? undefined

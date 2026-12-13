@@ -64,6 +64,8 @@ export interface EmaWorldQQBotConfig {
   observerGroups?: string[];
   /** Optional explicit map from official `group_openid` (or `qqbot:group:<openid>`) to OneBot numeric `group_id`. */
   observerGroupMap?: Record<string, string>;
+  /** Bot's sender ID in OneBot, distinct from the observing account and official app ID. */
+  observerBotUserId?: string;
   /** Max preceding observed group messages attached when @mentioned (0..15, default 6; 0 disables). */
   observerContextMessages?: number;
 }
