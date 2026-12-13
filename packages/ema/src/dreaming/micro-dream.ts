@@ -628,6 +628,7 @@ export class EmaMicroDreamEngine {
         lastRejectHint,
         feedbackMissingFacts,
         currentIndexMarkdown,
+        priorEpochIds: snapshotL1Index.map((ep) => ep.epochId),
         activeL0,
       });
 
@@ -681,7 +682,7 @@ export class EmaMicroDreamEngine {
           rejectReason,
           compressionMetrics: compRes.metrics,
         });
-        lastRejectHint = `上一轮索引迁移未通过闭包校验（${migration.reason}）：每个原活跃 sceneId 必须恰好保留在 activeL0 或某个 l1MemoryIndex.sourceSceneIds 中。`;
+        lastRejectHint = `上一轮索引迁移未通过闭包校验（${migration.reason}）：每个旧章节必须恰好引用一次（sourceEpochIds）；每个原活跃 sceneId 必须恰好保留在 activeL0 或某个 l1MemoryIndex.sourceSceneIds 中。`;
         continue;
       }
 

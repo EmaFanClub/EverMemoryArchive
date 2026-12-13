@@ -209,6 +209,8 @@ export function buildCompressionDreamD1Prompt(params: {
   lastRejectHint: string;
   feedbackMissingFacts: string[];
   currentIndexMarkdown: string;
+  /** Only epoch keys are exposed in the hot view; the engine expands their lineage. */
+  priorEpochIds?: readonly string[];
   activeL0: ReadonlyArray<SceneMemoryIndexItem>;
 }): string {
   const {
@@ -242,10 +244,16 @@ export function buildCompressionDreamD1Prompt(params: {
     `【当前完整记忆索引（${bytesBefore} bytes）】`,
     currentIndexMarkdown,
     ``,
+    ...(params.priorEpochIds?.length ? [
+      "【必须完整覆盖的旧 L1 epochId 列表】",
+      JSON.stringify(params.priorEpochIds),
+      "每个旧 epochId 必须且只能出现在某一条输出 L1 的 sourceEpochIds 中一次，保留原有事实和约定。可合并多个旧章节。沿用原 epochId 也必须显式引用。由系统展开旧章节的子场景，不要猜测其 ID。",
+      "sourceSceneIds 只填本轮要归并的活跃 L0；仅合并旧章节时填空数组。不引用旧章节时 sourceEpochIds 填空数组。",
+    ] : []),
     `【必须完整覆盖的活跃 L0 sceneId 列表】`,
     activeL0.map((s) => `${s.sceneId} (${s.archiveRef || `archive://L0/${s.sceneId}`})`).join(", "),
     ``,
     `请严格输出纯 JSON：`,
-    `{"l1MemoryIndex":[{"epochId":"L1_001","title":"...","timeSpan":"...","sourceSceneIds":["..."],"summary":"...","emotionalEvolutionArc":"...","consolidatedKeyFacts":["..."]}],"activeL0":[{"sceneId":"...","title":"...","setting":"...","summary":"...","innerOSArc":"...","keyFacts":["..."]}]}`,
+    `{"l1MemoryIndex":[{"epochId":"L1_001","title":"...","timeSpan":"...","sourceEpochIds":[],"sourceSceneIds":["..."],"summary":"...","emotionalEvolutionArc":"...","consolidatedKeyFacts":["..."]}],"activeL0":[{"sceneId":"...","title":"...","setting":"...","summary":"...","innerOSArc":"...","keyFacts":["..."]}]}`,
   ].join("\n");
 }

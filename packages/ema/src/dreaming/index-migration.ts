@@ -14,7 +14,7 @@ import type { IndexMigrationPlan } from "./micro-dream-types.js";
 export function planIndexMigration(params: {
   snapshotMemoryIndex: ReadonlyArray<SceneMemoryIndexItem>;
   snapshotL1Index: ReadonlyArray<EpochMemoryIndexItem>;
-  rawCandidateL1: ReadonlyArray<Partial<EpochMemoryIndexItem>>;
+  rawCandidateL1: ReadonlyArray<Partial<EpochMemoryIndexItem> & { sourceEpochIds?: string[] }>;
   rawCandidateL0: ReadonlyArray<Partial<SceneMemoryIndexItem>>;
 }): IndexMigrationPlan {
   const { snapshotMemoryIndex, snapshotL1Index, rawCandidateL1, rawCandidateL0 } = params;
@@ -31,6 +31,12 @@ export function planIndexMigration(params: {
     }
   }
 
+  // The serving index exposes only a title and scene count for each old epoch.
+  // Resolve references from this exact snapshot, not from model-reconstructed IDs.
+  const priorEpochs = new Map(snapshotL1Index.map((ep) => [ep.epochId, ep.sourceSceneIds]));
+  const invalidSource = (reason: string): IndexMigrationPlan => ({
+    valid: false, reason, nextL1: [], nextMemoryIndex: [], candidateActiveL0: [],
+  });
   // 1. Validate & normalize candidate L1 epochs
   const seenEpochIds = new Set<string>();
   const nextL1: EpochMemoryIndexItem[] = [];
@@ -60,9 +66,22 @@ export function planIndexMigration(params: {
     }
     seenEpochIds.add(epochId);
 
-    const sourceSceneIds = Array.isArray(raw.sourceSceneIds)
-      ? [...new Set(raw.sourceSceneIds.map((s) => String(s || "").trim()).filter(Boolean))]
-      : [];
+    if (raw.sourceEpochIds !== undefined && !Array.isArray(raw.sourceEpochIds)) {
+      return invalidSource("invalid_source_epoch_list");
+    }
+    if (raw.sourceSceneIds !== undefined && !Array.isArray(raw.sourceSceneIds)) {
+      return invalidSource("invalid_source_scene_list");
+    }
+    const sourceSceneIds: string[] = [];
+    for (const key of raw.sourceEpochIds ?? []) {
+      const ids = typeof key === "string" ? priorEpochs.get(key.trim()) : undefined;
+      if (!ids) return invalidSource("unknown_source_epoch_id");
+      sourceSceneIds.push(...ids);
+    }
+    for (const sid of raw.sourceSceneIds ?? []) {
+      if (typeof sid !== "string" || !sid.trim()) return invalidSource("invalid_source_scene_id");
+      sourceSceneIds.push(sid.trim());
+    }
     if (sourceSceneIds.length === 0) {
       return {
         valid: false,
@@ -83,9 +102,10 @@ export function planIndexMigration(params: {
           candidateActiveL0: [],
         };
       }
-      if (!rolledUpToEpoch.has(sid)) {
-        rolledUpToEpoch.set(sid, epochId);
+      if (rolledUpToEpoch.has(sid)) {
+        return invalidSource(`duplicate_source_scene_id:${sid}`);
       }
+      rolledUpToEpoch.set(sid, epochId);
     }
 
     nextL1.push({
