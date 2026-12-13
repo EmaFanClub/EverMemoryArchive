@@ -520,6 +520,10 @@ export function parseActivitiesConfig(
       );
     }
 
+    if (entry.initiative !== undefined && entry.initiative !== "outgoing") {
+      throw new Error(`[EMA Config Panic] Invalid activities.personas.${personaId}.initiative in ${sourcePath}`);
+    }
+
     let quietPolicy: Partial<QuietPolicyConfig> | undefined;
     if (entry.quiet_policy !== undefined) {
       if (
@@ -533,6 +537,12 @@ export function parseActivitiesConfig(
       }
       const qp = entry.quiet_policy as Record<string, unknown>;
       const parsedQp: Partial<QuietPolicyConfig> = {};
+      if (qp.mode !== undefined) {
+        if (qp.mode !== "advisory" && qp.mode !== "enforce") {
+          throw new Error(`[EMA Config Panic] Invalid quiet_policy.mode in ${sourcePath}`);
+        }
+        parsedQp.mode = qp.mode;
+      }
       if (qp.time_zone !== undefined) {
         parsedQp.timeZone = requireNonEmptyString(
           qp.time_zone,
@@ -679,6 +689,7 @@ export function parseActivitiesConfig(
     }
 
     personas[personaId] = {
+      ...(entry.initiative === "outgoing" ? { initiative: entry.initiative } : {}),
       world,
       channelId,
       scope,

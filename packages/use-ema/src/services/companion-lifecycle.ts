@@ -17,6 +17,8 @@ import {
   measureMemoryIndexBytes,
   readActivityStoreSnapshot,
   readColdArchiveRecords,
+  readPersonalMemoSnapshot,
+  learnOpeningStyle,
   resolveEffectiveWakeBand,
   startParallelRouteSessionConsolidator,
   type ActivitySchedulerStatus,
@@ -37,6 +39,21 @@ import { enqueueCompanionTurn, getPersonaChatState, writeChatSessionAtomic } fro
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 import { getPersona } from "./persona-store.js";
 import { dispatchWorldIdleWakeupToAgentSession } from "./world-dispatch.js";
+
+function readOpeningContext(personaDir: string, scope: string) {
+  try {
+    const statePath = path.join(personaDir, "cognitive-state.json");
+    const scenes = fs.existsSync(statePath)
+      ? JSON.parse(fs.readFileSync(statePath, "utf8")).memoryIndex : [];
+    const keepsakes = readPersonalMemoSnapshot(path.join(personaDir, "personal-memo.sqlite"), {
+      scope, tag: "keepsake", kind: "memo", status: "open", limit: 3,
+    }).items;
+    return { keepsakes, openingStyle: learnOpeningStyle(scenes, scope) };
+  } catch (err) {
+    warnNonFatal("companion-opening-context", err);
+    return {};
+  }
+}
 
 function loadTrainedCheckpointPersonality(personaDir: string) {
   const checkpointPath = path.join(personaDir, "trained-checkpoint.json");
@@ -237,6 +254,12 @@ export function createCompanionMicroDreamCoordinator(options: {
   }
 
   const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
+  const pinned = options.globalCfg.activities?.personas?.[safeId];
+  const globalModel = options.globalCfg.model;
+  const personaModel = globalModel?.personas?.[safeId];
+  const provider = personaModel?.provider || globalModel?.provider;
+  const modelId = personaModel?.modelId || globalModel?.modelId;
+  const followActor = pinned?.initiative === "outgoing" && provider && modelId;
   const engine = new EmaMicroDreamEngine(
     {
       targetCharacter: charName,
@@ -251,7 +274,11 @@ export function createCompanionMicroDreamCoordinator(options: {
       syncAgentOnDisk: true,
       syncAgentsPolicy: options.syncAgentsPolicy ?? "on_idle_or_d1",
       d0ExecutionMode: "incremental",
-      d0Model: {
+      ...(pinned?.initiative === "outgoing" ? {
+        openingRoute: { channelId: pinned.channelId, scope: pinned.scope, timeZone: pinned.quietPolicy?.timeZone },
+      } : {}),
+      ...(followActor ? { model: { provider, modelId, thinkingLevel: "high" as const } } : {}),
+      d0Model: followActor ? { provider, modelId, thinkingLevel: "low" } : {
         provider: "penguin-go",
         modelId: "gemini-3.8-flash",
         thinkingLevel: "low",
@@ -451,6 +478,7 @@ export function createCompanionActivityScheduler(options: {
     store,
     registry,
     policy: effectivePolicy,
+    allowInterimWakes: personaActivityCfg?.initiative === "outgoing",
     pinnedRoute,
     pinnedLabel: personaActivityCfg?.label,
     allowRouteDrift: false,
@@ -476,11 +504,20 @@ export function createCompanionActivityScheduler(options: {
     },
     runIdleWakeupInActorSession: async (input) => {
       return enqueueCompanionTurn(safeId, async () => {
+        const outgoing = personaActivityCfg?.initiative === "outgoing" &&
+          input.targetWorld === personaActivityCfg.world &&
+          input.targetChannelId === personaActivityCfg.channelId && input.targetScope === personaActivityCfg.scope;
+        const opening = outgoing ? readOpeningContext(personaDir, input.targetScope) : undefined;
         const outcome = await dispatchWorldIdleWakeupToAgentSession(
           safeId,
           {
             ...input,
             interestsTopics: personaActivityCfg?.interests?.topics,
+            ...(outgoing ? {
+              initiative: "outgoing" as const,
+              ...opening,
+              recentOpeners: store.listRecentProactiveDeliveries(3, pinnedRoute).map(x => x.messagePreview),
+            } : {}),
           },
           options.personasDir,
           {

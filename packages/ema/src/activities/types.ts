@@ -12,6 +12,7 @@ export type OpenLoopStatus = "open" | "followed_up" | "resolved" | "expired";
 export type SelfScheduleKind = "thought" | "commitment" | "self_activity";
 
 export type SelfScheduleStatus =
+  | "failed"
   | "pending"
   | "fired"
   | "cancelled"
@@ -19,6 +20,8 @@ export type SelfScheduleStatus =
   | "expired";
 
 export interface SelfScheduleRecord {
+  /** Reconsideration count, not evidence of delivery. */
+  reviewCount?: number;
   id: string;
   personaId: string;
   world: string;

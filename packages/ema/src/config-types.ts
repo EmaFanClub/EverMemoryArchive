@@ -87,6 +87,8 @@ export interface EmaGlobalSandboxConfig {
 }
 
 export interface EmaPersonaActivityConfig {
+  /** Explicit opt-in for a single pinned channel; never inferred from persona or world. */
+  initiative?: "outgoing";
   /** Pinned target world (e.g. `"qqbot"`). Proactive messages NEVER drift away from this target. */
   world: string;
   /** Pinned target channel ID (e.g. `"qqbot:group:8FBC7C..."`). */

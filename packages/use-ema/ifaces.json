@@ -1,5 +1,5 @@
 {
- "hash": "18e13c04f43d804982ca8d10ff9fa559c1a4816077273e15383c6cde0cb1ff61",
+ "hash": "e89a600b990e263d416e81fd295e23dc93e107fd07aa60295e9114758ffd8fe7",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -560,6 +560,7 @@
    "thinkingLevel?": "'low'|'medium'|'high'|'xhigh'|'max'"
   },
   "@prism-shadow/EverMemoryArchive#EmaPersonaActivityConfig": {
+   "initiative?": "'outgoing'",
    "world": "string",
    "channelId": "string",
    "scope": "string",

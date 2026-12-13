@@ -138,6 +138,7 @@ export function computeNextOrganicWakeDelayMs(params: {
   policy: QuietPolicyConfig;
   minWakeMinutes: number;
   maxWakeMinutes: number;
+  allowInterimWakes?: boolean;
   earliestSelfScheduleAtMs?: number | null;
   earliestSelfScheduleIsCommitment?: boolean;
   earliestOpenLoopDueAtMs?: number | null;
@@ -198,7 +199,19 @@ export function computeNextOrganicWakeDelayMs(params: {
     };
   };
 
-  // Explicit companion self-schedule takes top priority over safety-net / organic rhythm.
+  // A distant booking is not a request to sleep until then. Compare the two normal
+  // plans, including their quiet-hours handling. Never jitter a commitment itself.
+  if (params.allowInterimWakes && Number.isFinite(params.earliestSelfScheduleAtMs)) {
+    const booking = computeNextOrganicWakeDelayMs({ ...params, allowInterimWakes: false });
+    const ambient = computeNextOrganicWakeDelayMs({
+      ...params, allowInterimWakes: false, earliestSelfScheduleAtMs: null,
+      // A pending intention counts as an initialized rhythm, even after a restart.
+      startupContext: undefined,
+    });
+    return ambient.wakeAtMs < booking.wakeAtMs ? ambient : booking;
+  }
+
+  // Default: an explicit self-schedule takes priority over the safety net.
   if (
     typeof params.earliestSelfScheduleAtMs === "number" &&
     Number.isFinite(params.earliestSelfScheduleAtMs)

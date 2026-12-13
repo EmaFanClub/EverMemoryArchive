@@ -75,6 +75,7 @@ export class EmaActivityScheduler {
   public readonly registry: EmaActivityRegistry;
   public readonly policy: QuietPolicyConfig;
 
+  private readonly allowInterimWakes: boolean;
   private readonly minWakeMinutes: number;
   private readonly maxWakeMinutes: number;
   private readonly pinnedRoute?: RouteKey;
@@ -104,6 +105,7 @@ export class EmaActivityScheduler {
   private lastTick: ActivitySchedulerStatus["lastTick"] = null;
 
   constructor(options: ActivitySchedulerOptions) {
+    this.allowInterimWakes = options.allowInterimWakes === true;
     this.store = options.store;
     this.registry = options.registry;
     this.policy = validateQuietPolicyConfig(options.policy);
@@ -165,6 +167,7 @@ export class EmaActivityScheduler {
 
     const plan = computeNextOrganicWakeDelayMs({
       nowMs,
+      allowInterimWakes: this.allowInterimWakes,
       policy: this.policy,
       minWakeMinutes: this.minWakeMinutes,
       maxWakeMinutes: this.maxWakeMinutes,

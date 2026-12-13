@@ -896,6 +896,18 @@ export class EmaActivityStore {
     return cancelSelfScheduleOnDb(this.db, id, nowMs);
   }
 
+  /** Reassess a missed promise once. Never re-open a cancelled or replaced intention. */
+  reviewMissedCommitment(id: string, nowMs: number): void {
+    this.assertOpen();
+    this.db.prepare(`
+      UPDATE self_schedules SET
+        status = CASE WHEN review_count = 0 THEN 'pending' ELSE 'failed' END,
+        fire_at_ms = CASE WHEN review_count = 0 THEN ? ELSE fire_at_ms END,
+        review_count = review_count + 1, updated_at_ms = ?
+      WHERE id = ? AND kind = 'commitment' AND status = 'pending'
+    `).run(nowMs + 5 * 60_000, nowMs, id);
+  }
+
   markSelfScheduleFired(id: string, nowMs = Date.now()): boolean {
     this.assertOpen();
     return markSelfScheduleFiredOnDb(this.db, id, nowMs);

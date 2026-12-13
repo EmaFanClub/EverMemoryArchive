@@ -169,6 +169,7 @@ export function planIndexMigration(params: {
       archiveRef: orig.archiveRef || `archive://L0/${orig.sceneId}`,
       reflectionScore: orig.reflectionScore,
       ...(orig.scope ? { scope: orig.scope } : {}),
+      ...(orig.openingVote ? { openingVote: orig.openingVote } : {}),
     });
   }
 

@@ -33,6 +33,8 @@ export interface ActivityTickResult {
 }
 
 export interface ActivitySchedulerOptions {
+  /** A distant intention need not consume the entire day. */
+  allowInterimWakes?: boolean;
   store: EmaActivityStore;
   registry: EmaActivityRegistry;
   policy?: Partial<QuietPolicyConfig>;

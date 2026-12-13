@@ -236,6 +236,7 @@ export function mapSelfScheduleRow(row: any): SelfScheduleRecord {
     channelId: String(row.channel_id),
     scope: String(row.scope),
     kind: row.kind as SelfScheduleKind,
+    ...(Number(row.review_count) > 0 ? { reviewCount: Number(row.review_count) } : {}),
     fireAtMs: Number(row.fire_at_ms),
     note: String(row.note),
     cancelOnUserReply: Number(row.cancel_on_user_reply) === 1,

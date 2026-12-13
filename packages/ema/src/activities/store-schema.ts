@@ -152,6 +152,10 @@ export function openActivitiesDb(dbPath: string): DatabaseSync {
       CREATE INDEX IF NOT EXISTS idx_self_schedules_route_fire
         ON self_schedules(status, world, channel_id, scope, fire_at_ms);
     `);
+    const scheduleCols = db.prepare("PRAGMA table_info(self_schedules)").all() as Array<{ name: string }>;
+    if (!scheduleCols.some((c) => c.name === "review_count")) {
+      db.exec("ALTER TABLE self_schedules ADD COLUMN review_count INTEGER NOT NULL DEFAULT 0");
+    }
     const delCols = db
       .prepare(`PRAGMA table_info(proactive_deliveries)`)
       .all() as Array<{ name?: string }>;

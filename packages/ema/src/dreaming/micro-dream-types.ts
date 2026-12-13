@@ -110,6 +110,7 @@ export interface IndexMigrationPlan {
 }
 
 export interface EmaMicroDreamConfig {
+  openingRoute?: { channelId: string; scope: string; timeZone?: string };
   targetCharacter: string;
   protagonistCharacter?: string;
   companionAgentId: string;

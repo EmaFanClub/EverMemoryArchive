@@ -656,7 +656,10 @@ export async function dispatchWorldInputToAgentSession(
         ].join("\n")
       : undefined;
 
+  const pinned = options?.globalCfg?.activities?.personas?.[ctx.safeId];
   const prompt = buildWorldAgentTurnPrompt(normalizedBatch, nowMs, explicitWorldUrl, {
+    ...(pinned && pinned.world === primaryWorld && pinned.channelId === primaryChannel
+      ? { initiative: pinned.initiative } : {}),
     inlineImagesCount: inlineImageUrls.length,
     personaId: ctx.safeId,
     flowState,

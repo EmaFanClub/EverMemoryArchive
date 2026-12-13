@@ -7,7 +7,7 @@
  */
 
 import type { CommonGroundMap } from "../cognition/types.js";
-import { evaluateQuietPolicy } from "./quiet-policy.js";
+import { evaluateQuietPolicy, getLocalTimeParts } from "./quiet-policy.js";
 import type { EmaActivityStore, RouteKey } from "./store.js";
 import type {
   DeliverIntentOutcome,
@@ -207,10 +207,12 @@ export async function runSingleActorIdleWakeupTick(params: {
       // `self_activity` (e.g. browsing/listening on Bilibili) may still run quietly outside quiet_hours
       // with `canPostProactive: false` so she can have her own life without bothering the user.
       if (dueSelfSchedule.kind !== "self_activity") {
-        if (!readOnly && typeof policyDecision.nextAllowedAtMs === "number") {
+        if (!readOnly) {
+          // A full-day cap has no explicit nextAllowedAtMs; avoid a five-second busy loop.
+          const next = policyDecision.nextAllowedAtMs ?? getLocalTimeParts(startMs, policy.timeZone).dayEndMs;
           store.postponeSelfSchedule(
             dueSelfSchedule.id,
-            Math.max(startMs + 60_000, policyDecision.nextAllowedAtMs + 60_000),
+            Math.max(startMs + 60_000, next + 60_000),
             startMs,
           );
         }
@@ -304,8 +306,9 @@ export async function runSingleActorIdleWakeupTick(params: {
   let journalEntry: DreamJournalEntry | undefined;
   let firedSelfScheduleId: string | undefined;
   if (!readOnly) {
-    if (dueSelfSchedule) {
-      store.markSelfScheduleFired(dueSelfSchedule.id, finishedAtMs);
+    if (dueSelfSchedule && isCommitment && !delivered) {
+      store.reviewMissedCommitment(dueSelfSchedule.id, finishedAtMs);
+    } else if (dueSelfSchedule && store.markSelfScheduleFired(dueSelfSchedule.id, finishedAtMs)) {
       firedSelfScheduleId = dueSelfSchedule.id;
     }
     if (delivered) {
