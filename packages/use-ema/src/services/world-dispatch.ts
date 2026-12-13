@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   EmaConversationFlowTracker,
+  dialogueForRoute,
   EmaMediaScratchpad,
   PenguinServerLLMClient,
   buildWorldAgentTurnPrompt,
@@ -275,7 +276,9 @@ export async function dispatchWorldDeferElapsedToAgentSession(
   const ctx = await resolveCompanionRouteSessionContext(personaId, personasDir, options);
   const nowMs = Date.now();
   const explicitWorldUrl = process.env.EMA_WORLD_URL?.trim() || undefined;
-  const prompt = buildWorldDeferElapsedPrompt(event, nowMs, explicitWorldUrl);
+  const prompt = buildWorldDeferElapsedPrompt(
+    { ...event, ...dialogueForRoute(options?.globalCfg, ctx.safeId, event.world, event.channelId) },
+    nowMs, explicitWorldUrl);
 
   const res = await ctx.client.runInPersistentSession(prompt, {
     sessionId: ctx.targetSessionId,
@@ -345,7 +348,7 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     !ctx.targetSessionId && Array.isArray(ctx.chat.messages) && ctx.chat.messages.length > 0
       ? [
           `<RecentTurns note="最近几轮真实对话衔接">`,
-          ...ctx.chat.messages.slice(-6).map((m) => {
+          ...ctx.chat.messages.filter(m => m.world === event.targetWorld && m.channel === event.targetChannelId).slice(-6).map((m) => {
             const speakerLabel =
               m.role === "companion"
                 ? ctx.charName
@@ -356,7 +359,8 @@ export async function dispatchWorldIdleWakeupToAgentSession(
         ].join("\n")
       : undefined;
   const prompt = buildWorldIdleWakeupPrompt(
-    { ...event, ...(recentTurnsRecap ? { recentTurnsRecap } : {}) },
+    { ...event, ...dialogueForRoute(options?.globalCfg, ctx.safeId, event.targetWorld, event.targetChannelId),
+      ...(recentTurnsRecap ? { recentTurnsRecap } : {}) },
     nowMs,
     explicitWorldUrl,
     ctx.safeId,
@@ -645,7 +649,7 @@ export async function dispatchWorldInputToAgentSession(
     !ctx.targetSessionId && Array.isArray(ctx.chat.messages) && ctx.chat.messages.length > 0
       ? [
           `<RecentTurns note="刚完成空闲上下文瘦身，以下为最近几轮双边衔接记忆">`,
-          ...ctx.chat.messages.slice(-6).map((m) => {
+          ...ctx.chat.messages.filter(m => m.world === primaryWorld && m.channel === primaryChannel).slice(-6).map((m) => {
             const speakerLabel =
               m.role === "companion"
                 ? ctx.charName
@@ -656,10 +660,8 @@ export async function dispatchWorldInputToAgentSession(
         ].join("\n")
       : undefined;
 
-  const pinned = options?.globalCfg?.activities?.personas?.[ctx.safeId];
   const prompt = buildWorldAgentTurnPrompt(normalizedBatch, nowMs, explicitWorldUrl, {
-    ...(pinned && pinned.world === primaryWorld && pinned.channelId === primaryChannel
-      ? { initiative: pinned.initiative } : {}),
+    ...dialogueForRoute(options?.globalCfg, ctx.safeId, primaryWorld, primaryChannel),
     inlineImagesCount: inlineImageUrls.length,
     personaId: ctx.safeId,
     flowState,

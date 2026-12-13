@@ -89,6 +89,8 @@ export interface EmaGlobalSandboxConfig {
 export interface EmaPersonaActivityConfig {
   /** Explicit opt-in for a single pinned channel; never inferred from persona or world. */
   initiative?: "outgoing";
+  /** Private operator-provided preference, for this route only. */
+  contactNote?: string;
   /** Pinned target world (e.g. `"qqbot"`). Proactive messages NEVER drift away from this target. */
   world: string;
   /** Pinned target channel ID (e.g. `"qqbot:group:8FBC7C..."`). */
@@ -130,6 +132,7 @@ export interface EmaGlobalConfig {
   appDataDir: string;
   personasDir: string;
   model?: EmaModelConfig;
+  cognition?: import("./cognition/profile.js").EmaCognitionConfig;
   world: {
     host: string;
     port: number;

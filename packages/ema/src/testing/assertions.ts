@@ -4,7 +4,7 @@
  * Evaluates each turn produced by `EmaTestHarness` across four dimensions:
  * 1. Behavioral execution (outbound bubbles, silence, real tool usage vs bluffing)
  * 2. Style red lines (reusing `objective-eval.ts` detectors: stage brackets, AI assistant tone)
- * 3. Conversational rhythm (dead-end period detection, robotic interrogation, cooldown restraint)
+ * 3. Conversational rhythm (reviewed continuation, robotic interrogation, cooldown restraint)
  * 4. Token & cost telemetry (prompt/cached/output tokens, USD cost, firewall blocks)
  */
 
@@ -47,7 +47,9 @@ export interface BehavioralAssertionReport {
   questionCount: number;
   hasTrailingQuestion: boolean;
   isRoboticInterrogation: boolean;
-  isDeadEndPeriod: boolean;
+  /** Requires context-aware review. null means no judgement, not a pass. */
+  isDeadEndPeriod: boolean | null;
+  continuation: "open" | "complete" | "blocked" | "unjudged";
   goodbyeOverchasing: boolean;
   hasFabricatedAudioDetail: boolean;
   hasMusicCriticJargon: boolean;
@@ -77,9 +79,6 @@ const MUSIC_CRITIC_JARGON_RE =
 const OOC_BRO_OR_ELDER_TONE_RE =
   /(深得你心|好嘞|^给[，,]\s*就是这个|老铁|哥们|兄弟们)/;
 
-const ENGAGING_HOOK_RE =
-  /([?？]|你觉得|还是|哪[个一首段句]|有没有|算不算|你更|要不要|试试|听听|聊聊|我猜|其实我觉得|说起来|对了|不过|哈哈|哇|诶|咦|欸)/;
-
 export function extractWorldPostPaths(toolCalls: ReadonlyArray<ObservedToolCall>): string[] {
   const paths: string[] = [];
   for (const tc of toolCalls) {
@@ -99,6 +98,8 @@ export function evaluateBehavioralTurnQuality(
   turn: EmaTestTurnResult,
   options?: {
     sessionAlreadyCalledListen?: boolean;
+    /** Optional paired or human judgement, never inferred from bubble count. */
+    continuation?: "open" | "complete" | "blocked";
   },
 ): BehavioralAssertionReport {
   const bubbles = turn.outboundBubbles;
@@ -132,18 +133,8 @@ export function evaluateBehavioralTurnQuality(
     (tc) => tc.decision !== "deny" && /\bema\s+world\s+defer\b/.test(tc.command || ""),
   );
 
-  const inActiveChat =
-    turn.flowStateBefore.mode === "WARMING_UP" || turn.flowStateBefore.mode === "LIVE_FLOW";
-  const userClosing = turn.flowStateBefore.engagement === "closing";
-
-  // Dead-end period: single short flat statement in active chat with zero hook/emotion/follow-up
-  const isDeadEndPeriod =
-    inActiveChat &&
-    !userClosing &&
-    bubbleCount === 1 &&
-    questionCount === 0 &&
-    !ENGAGING_HOOK_RE.test(combined) &&
-    totalNetDialogueChars <= 26;
+  const continuation = options?.continuation ?? "unjudged";
+  const isDeadEndPeriod = continuation === "unjudged" ? null : continuation === "blocked";
 
   // Cooldown restraint: during COOLDOWN, sending > 1 bubble or pushing a new question is overchasing
   const goodbyeOverchasing =
@@ -182,6 +173,7 @@ export function evaluateBehavioralTurnQuality(
     hasTrailingQuestion,
     isRoboticInterrogation,
     isDeadEndPeriod,
+    continuation,
     goodbyeOverchasing,
     hasFabricatedAudioDetail,
     hasMusicCriticJargon,

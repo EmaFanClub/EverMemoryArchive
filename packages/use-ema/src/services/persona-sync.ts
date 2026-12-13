@@ -3,6 +3,8 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   syncCompanionAgentState,
+  cognitionFor,
+  NATIVE_DIALOGUE_MARKER,
   type CompanionCognitiveState,
   type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
@@ -187,11 +189,42 @@ export function patchCompanionSystemConfigYaml(yamlPath: string, displayName: st
   return true;
 }
 
+/** Project an existing cognitive snapshot without retraining or editing the source persona. */
+export function refreshDialoguePrefix(
+  cfg: EmaGlobalConfig,
+  id: string,
+  agentId: string,
+  dir: string,
+  agentsPath: string,
+): void {
+  const dialogue = cognitionFor(cfg, id).dialogue;
+  const current = fs.readFileSync(agentsPath, "utf8");
+  if (current.startsWith(NATIVE_DIALOGUE_MARKER) === (dialogue === "native")) return;
+  const snapshot = path.join(dir, "cognitive-state.json");
+  // Never synthesize an empty replacement for an installed persona or a custom prefix.
+  if (!fs.existsSync(snapshot)) return;
+  const state = JSON.parse(fs.readFileSync(snapshot, "utf8")) as CompanionCognitiveState;
+  if (state.agentId !== agentId || !state.personality || !Array.isArray(state.memoryIndex)) {
+    throw new Error("Cannot switch dialogue with an inconsistent cognitive snapshot");
+  }
+  syncCompanionAgentState({
+    agentId,
+    dialogue,
+    appDataDir: cfg.appDataDir,
+    personaTomlPath: path.join(dir, "persona.toml"),
+    personality: state.personality,
+    memoryIndex: state.memoryIndex,
+    l1MemoryIndex: state.l1MemoryIndex,
+    protagonistName: state.protagonistName,
+  });
+}
+
 export function compileAndSyncPersonaDetails(
   details: CompilablePersonaDetails,
   cfg?: EmaGlobalConfig,
 ) {
   const { profile, chapters } = details;
+  const { dialogue } = cognitionFor(cfg, details.id);
   const traitLines = Object.entries(profile.traits || {})
     .map(([k, v]) => `- **${k}**: ${v}`)
     .join("\n");
@@ -201,7 +234,9 @@ export function compileAndSyncPersonaDetails(
   const rawForbidden = details.parsed?.persona?.speech_style?.forbidden_quirks;
   const forbiddenLines = Array.isArray(rawForbidden)
     ? rawForbidden
-        .filter((item: unknown): item is string => typeof item === "string" && item.trim().length > 0)
+        .filter(
+          (item: unknown): item is string => typeof item === "string" && item.trim().length > 0,
+        )
         .map((item) => `- ${item.trim()}`)
         .join("\n")
     : "";
@@ -256,11 +291,12 @@ export function compileAndSyncPersonaDetails(
         const cog = JSON.parse(fs.readFileSync(cogStatePath, "utf8")) as CompanionCognitiveState;
         if (cog && cog.personality && Array.isArray(cog.memoryIndex)) {
           syncCompanionAgentState({
+            dialogue,
             personality: cog.personality,
             memoryIndex: cog.memoryIndex,
             l1MemoryIndex: Array.isArray(cog.l1MemoryIndex) ? cog.l1MemoryIndex : [],
             agentId: details.agentId,
-            protagonistName: profile.displayName || profile.name || cog.protagonistName,
+            protagonistName: cog.protagonistName || profile.owner,
             appDataDir: cfg.appDataDir,
             personaTomlPath: path.join(details.path, "persona.toml"),
             preserveProtocolBlocks: true,
@@ -272,7 +308,21 @@ export function compileAndSyncPersonaDetails(
       }
     }
     if (!syncedFromCognitive) {
-      fs.writeFileSync(syncedAgentPath, compiledAgentsMd, "utf-8");
+      const starter =
+        dialogue === "native"
+          ? [
+              NATIVE_DIALOGUE_MARKER,
+              "# " + profile.displayName,
+              profile.summary,
+              traitLines,
+              profile.tone,
+              forbiddenLines,
+              "分清自己的念头、提议与已发生的事。不要编造共同经历。",
+            ]
+              .filter(Boolean)
+              .join("\n\n")
+          : compiledAgentsMd;
+      fs.writeFileSync(syncedAgentPath, starter, "utf-8");
     }
     syncedSkillPath = syncCompanionWorldSkill(agentStateDir);
     const systemConfigPath = path.join(agentStateDir, "system_config.yaml");

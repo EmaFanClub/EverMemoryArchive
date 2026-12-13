@@ -110,6 +110,7 @@ export interface IndexMigrationPlan {
 }
 
 export interface EmaMicroDreamConfig {
+  dialogue?: import("../cognition/profile.js").DialogueMode;
   openingRoute?: { channelId: string; scope: string; timeZone?: string };
   targetCharacter: string;
   protagonistCharacter?: string;

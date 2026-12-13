@@ -12,6 +12,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { loadEmaGlobalConfig } from "../config.js";
+import type { DialogueMode } from "./profile.js";
+
+export const NATIVE_DIALOGUE_MARKER = "<!-- EMA_DIALOGUE_NATIVE_V1 -->";
 import type {
   CommonGroundMap,
   CompanionPersonality,
@@ -88,9 +91,7 @@ export function createInitialPersonalityTemplate(options: {
     coreIdentity:
       options.coreIdentity ||
       `你是 ${name}，与 ${protagonist} 相伴同行。请根据你的性格特质、语言习惯与共同经历的场景记忆自然地回应 ${protagonist}。`,
-    emotionalDynamics: [
-      `保持鲜明且连贯的角色性格与情感张力，区分日常互动与严肃情境下的情绪表达。`,
-    ],
+    emotionalDynamics: [`保持鲜明且连贯的角色性格与情感张力，区分日常互动与严肃情境下的情绪表达。`],
     speechStyleRules: [
       `保持符合角色身份的句长、语调与口癖，避免长篇大论或使用现代客服/AI助手式说教。`,
     ],
@@ -98,9 +99,7 @@ export function createInitialPersonalityTemplate(options: {
       `先在潜变量内心独白 <OS> 中推演当前情境下的真实情绪与潜台词，再将其转化为自然的外显台词与动作 <Action>。`,
       `视角边界（非读心铁律）：剧本中的「[旁白]」可能包含第一人称叙述者的未说出口心理活动。角色的 OS 与 Action 只能回应客观可见的动作神态与公开台词，绝不读心回应未公开的内心独白。`,
     ],
-    behavioralHabits: [
-      `在对话中自然融入标志性的肢体小动作、神态微表情与习惯性反应。`,
-    ],
+    behavioralHabits: [`在对话中自然融入标志性的肢体小动作、神态微表情与习惯性反应。`],
     antiOocConstraints: [
       `绝对禁止使用现代AI助手腔调（禁止说「作为AI」「很高兴为你服务」「我们可以从以下几个方面来看」）。`,
       `禁止在日常对话中调用无关的代码或文件工具；直接以角色身份回应。`,
@@ -195,9 +194,7 @@ export function formatMemoryIndexMarkdown(
 
   for (const item of activeL0) {
     const facts =
-      item.keyFacts && item.keyFacts.length > 0
-        ? ` | 关键记忆: ${item.keyFacts.join("；")}`
-        : "";
+      item.keyFacts && item.keyFacts.length > 0 ? ` | 关键记忆: ${item.keyFacts.join("；")}` : "";
     const privacyTag = isPrivateMemoryScope(item.scope) ? " · 私域" : "";
     lines.push(
       `- **[${item.sceneId} | ${item.title} (${item.setting}${privacyTag})]**: ${item.summary} *(内心OS: ${item.innerOSArc})*${facts}`,
@@ -224,7 +221,10 @@ function sanitizeAnchorFieldText(raw: unknown): string {
  * Because `extractPreservedProtocolBlocks` preserves all `<!-- EMA_*_START -->` blocks by ID,
  * background `D_0`/`D_1`/`DreamEngine` syncs can NEVER erase these hard speech constraints.
  */
-export function buildPersonaStyleAnchorBlock(personaTomlPath: string): string | null {
+export function buildPersonaStyleAnchorBlock(
+  personaTomlPath: string,
+  dialogue: DialogueMode = "assisted",
+): string | null {
   if (!personaTomlPath || !fs.existsSync(personaTomlPath)) return null;
   let parsed: Record<string, any>;
   try {
@@ -239,7 +239,9 @@ export function buildPersonaStyleAnchorBlock(personaTomlPath: string): string | 
 
   const lines: string[] = [
     PERSONA_STYLE_ANCHOR_START,
-    "### 硬性说话节奏与禁区铁律（来自 `persona.toml`，最高优先级，绝不可突破）",
+    dialogue === "native"
+      ? "### 语气和边界"
+      : "### 硬性说话节奏与禁区铁律（来自 `persona.toml`，最高优先级，绝不可突破）",
   ];
 
   const tone = typeof speech.tone === "string" ? sanitizeAnchorFieldText(speech.tone) : "";
@@ -247,16 +249,24 @@ export function buildPersonaStyleAnchorBlock(personaTomlPath: string): string | 
     lines.push(`- **口语语感**: ${tone}`);
   }
   const rhythm = typeof speech.rhythm === "string" ? sanitizeAnchorFieldText(speech.rhythm) : "";
-  if (rhythm) {
+  if (dialogue !== "native" && rhythm) {
     lines.push(`- **字数与弹性节奏（LSM 铁律，必须严格遵守）**: ${rhythm}`);
   }
-  if (Array.isArray(speech.pronouns_self) && speech.pronouns_self.length > 0) {
+  if (
+    dialogue !== "native" &&
+    Array.isArray(speech.pronouns_self) &&
+    speech.pronouns_self.length > 0
+  ) {
     const cleaned = speech.pronouns_self.map(sanitizeAnchorFieldText).filter(Boolean);
     if (cleaned.length > 0) {
       lines.push(`- **自称频率**: ${cleaned.join("；")}`);
     }
   }
-  if (Array.isArray(speech.pronouns_target) && speech.pronouns_target.length > 0) {
+  if (
+    dialogue !== "native" &&
+    Array.isArray(speech.pronouns_target) &&
+    speech.pronouns_target.length > 0
+  ) {
     const cleaned = speech.pronouns_target.map(sanitizeAnchorFieldText).filter(Boolean);
     if (cleaned.length > 0) {
       lines.push(`- **称呼频率**: ${cleaned.join("；")}`);
@@ -271,7 +281,13 @@ export function buildPersonaStyleAnchorBlock(personaTomlPath: string): string | 
       }
     }
   }
+  // Only omit presentation scaffolding. Preserve bespoke persona boundaries.
   const invEntries = Object.entries(invariants)
+    .filter(
+      ([key]) =>
+        dialogue !== "native" ||
+        !["always_os_grounded", "human_im_naturalness", "comma_flowing_cadence"].includes(key),
+    )
     .map(([k, v]) => [k, typeof v === "string" ? sanitizeAnchorFieldText(v) : ""] as const)
     .filter(([, v]) => v.length > 0);
   if (invEntries.length > 0) {
@@ -334,6 +350,7 @@ export function renderCompanionAgentsMd(
     protagonistName?: string;
     l1MemoryIndex?: EpochMemoryIndexItem[];
     preservedProtocolBlocks?: string[];
+    dialogue?: DialogueMode;
     relationshipPlaybook?: string[];
     softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
     commonGround?: CommonGroundMap;
@@ -355,9 +372,7 @@ export function renderCompanionAgentsMd(
   );
   const styleAnchorSection = firstStyleAnchor ? `\n${firstStyleAnchor}\n` : "";
   const preservedSuffix =
-    trailingProtocolBlocks.length > 0
-      ? `\n---\n\n${trailingProtocolBlocks.join("\n\n")}\n`
-      : "";
+    trailingProtocolBlocks.length > 0 ? `\n---\n\n${trailingProtocolBlocks.join("\n\n")}\n` : "";
 
   const exemplarsSection =
     Array.isArray(personality.goldenExemplars) && personality.goldenExemplars.length > 0
@@ -429,7 +444,7 @@ export function renderCompanionAgentsMd(
   const habitLines = dedupeLines(personality.behavioralHabits);
   const antiOocLines = dedupeLines(personality.antiOocConstraints, firstStyleAnchor);
 
-  return `# ${personality.name} — EverMemoryArchive (EMA) 伴侣人格与记忆档案 (${personality.version})
+  const identity = `# ${personality.name} — EverMemoryArchive (EMA) 伴侣人格与记忆档案 (${personality.version})
 
 ## 1. 核心身份与设定 (Core Identity)
 ${personality.coreIdentity}
@@ -437,7 +452,8 @@ ${personality.coreIdentity}
 ## 2. 情感动力学与性格特质 (Emotional Dynamics)
 ${emotionalLines.map((d) => `- ${d}`).join("\n")}
 
-## 3. 语言风格与台词铁律 (Speech Style Rules)
+`;
+  const assistedStyle = `## 3. 语言风格与台词铁律 (Speech Style Rules)
 ${speechLines.map((r) => `- ${r}`).join("\n")}${styleAnchorSection}
 ## 4. 潜变量内心独白模式 (Latent \`<OS>\` Cognitive Patterns)
 ${osLines.map((p) => `- ${p}`).join("\n")}
@@ -447,14 +463,37 @@ ${habitLines.map((h) => `- ${h}`).join("\n")}
 
 ## 6. 反 OOC 负向约束 (Anti-OOC Constraints)
 ${antiOocLines.map((c) => `- ${c}`).join("\n")}
-${exemplarsSection}
----
+${exemplarsSection}`;
+  const memory = `---
 
 ## 7. 情景记忆索引 (In-Context MemoryIndex — ${totalMemoryDesc})
 以下是你（${personality.name}）与${protagonist}及同伴们共同经历并沉淀的记忆目录（有损索引/地图）。在日常闲聊时可直接参考；标注「私域」的记忆来自私聊场景，在公开群聊中请自行把握分寸、避免直接泄露对方私密内容。
 **原文保真铁律（RFC-0009 \`r_k = retrieve\`）**：每条开头的 \`sceneId\` 均指向不可变冷归档逐字原文。凡涉及精确原话、标语、条文、数字、具体日期或下方索引未逐字写明的重要细节，**严禁凭印象猜测或编造**——必须先按对应的 \`sceneId\` 调用 \`ema memory read <sceneId>\`（若在 L1 阶段汇总中，先调用 \`ema memory epoch <epochId>\` 展开子幕 \`sceneId\`）核对逐字原文后再作答；若原文中确实未提及，直接坦诚说明未提及。
 
-${formatMemoryIndexMarkdown(memoryIndex, l1MemoryIndex)}${chemistrySuffix}
+${formatMemoryIndexMarkdown(memoryIndex, l1MemoryIndex)}${chemistrySuffix}`;
+
+  if (options?.dialogue === "native") {
+    // Identity and evidence live across models. The examples, frequency targets
+    // and training transcript format are not part of the actor's identity.
+    return (
+      [
+        NATIVE_DIALOGUE_MARKER,
+        identity.trimEnd(),
+        styleAnchorSection.trim() || speechLines.join("\n"),
+        // Older checkpoints duplicated cadence and transcript instructions in
+        // antiOocConstraints. Prefer current, named TOML boundaries when available.
+        firstStyleAnchor ? "" : antiOocLines.filter((l) => !l.includes("<OS>")).join("\n"),
+        "分清自己的念头、向对方的提议、双方的约定和已经发生的事。不要替对方做决定或编造共同经历。",
+        memory,
+        preservedSuffix,
+      ]
+        .filter(Boolean)
+        .join("\n\n") + "\n"
+    );
+  }
+
+  return `${identity}${assistedStyle}
+${memory}
 
 ---
 
@@ -488,6 +527,7 @@ export function syncCompanionAgentState(options: {
   personaTomlPath?: string;
   thinkingLevel?: "low" | "medium" | "high" | "xhigh" | "max";
   preserveProtocolBlocks?: boolean;
+  dialogue?: DialogueMode;
 }): { agentsMdPath: string; systemConfigPath: string } {
   const agentId = options.agentId;
   const appDataDir = options.appDataDir || loadEmaGlobalConfig().appDataDir;
@@ -498,9 +538,12 @@ export function syncCompanionAgentState(options: {
   const agentsMdPath = path.join(agentStateDir, "AGENTS.md");
   const systemConfigPath = path.join(agentStateDir, "system_config.yaml");
 
+  // A background sync without a policy argument must not switch a live actor back to assisted.
+  let dialogue = options.dialogue;
   let preservedProtocolBlocks: string[] = [];
   if (options.preserveProtocolBlocks !== false && fs.existsSync(agentsMdPath)) {
     const existingMd = fs.readFileSync(agentsMdPath, "utf8");
+    if (!dialogue && existingMd.startsWith(NATIVE_DIALOGUE_MARKER)) dialogue = "native";
     preservedProtocolBlocks = extractPreservedProtocolBlocks(existingMd);
   }
   const nonStyleBlocks = preservedProtocolBlocks.filter(
@@ -510,7 +553,7 @@ export function syncCompanionAgentState(options: {
     (b) => getProtocolBlockId(b) === PERSONA_STYLE_ANCHOR_ID,
   );
   const freshStyleAnchor = options.personaTomlPath
-    ? buildPersonaStyleAnchorBlock(options.personaTomlPath)
+    ? buildPersonaStyleAnchorBlock(options.personaTomlPath, dialogue)
     : null;
   const effectiveStyleAnchor = freshStyleAnchor ?? existingStyleAnchor ?? null;
   preservedProtocolBlocks = effectiveStyleAnchor
@@ -518,6 +561,7 @@ export function syncCompanionAgentState(options: {
     : nonStyleBlocks;
 
   const mdContent = renderCompanionAgentsMd(options.personality, options.memoryIndex, {
+    dialogue,
     protagonistName: options.protagonistName,
     l1MemoryIndex: options.l1MemoryIndex,
     preservedProtocolBlocks,
@@ -612,8 +656,7 @@ export async function mutatePersonalityWithAnchors(options: {
       diagnostic: it.diagnostic,
     }));
 
-  const meanScore =
-    items.reduce((s, x) => s + x.combinedScore, 0) / Math.max(1, items.length);
+  const meanScore = items.reduce((s, x) => s + x.combinedScore, 0) / Math.max(1, items.length);
 
   const modeLabel =
     mode === "dreaming"

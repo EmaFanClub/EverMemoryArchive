@@ -1,5 +1,5 @@
 {
- "hash": "e89a600b990e263d416e81fd295e23dc93e107fd07aa60295e9114758ffd8fe7",
+ "hash": "fa543d6c4848ec482e89751fc7d74ddd882b140a068ccc1423e84a25c5e82984",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -455,6 +455,13 @@
    "cacheDir": "string",
    "stateDir": "string"
   },
+  "@prism-shadow/EverMemoryArchive#CognitionProfile": {
+   "dialogue": {
+    "$ref": "@prism-shadow/EverMemoryArchive#DialogueMode"
+   },
+   "memory": "'standard'|'actor'"
+  },
+  "@prism-shadow/EverMemoryArchive#DialogueMode": "'assisted'|'native'",
   "@prism-shadow/EverMemoryArchive#EmaActivitiesConfig": {
    "personas": {
     "$ref": "typescript#Record<string,EmaPersonaActivityConfig>"
@@ -495,12 +502,20 @@
    "visionModel": "string"
   },
   "@prism-shadow/EverMemoryArchive#EmaBudgetPolicyMode": "'text_only'|'allowance'|'ask_before_heavy'",
+  "@prism-shadow/EverMemoryArchive#EmaCognitionConfig": {
+   "personas": {
+    "$ref": "typescript#Record<string,CognitionProfile>"
+   }
+  },
   "@prism-shadow/EverMemoryArchive#EmaGlobalConfig": {
    "configPath": "string",
    "appDataDir": "string",
    "personasDir": "string",
    "model?": {
     "$ref": "@prism-shadow/EverMemoryArchive#EmaModelConfig"
+   },
+   "cognition?": {
+    "$ref": "@prism-shadow/EverMemoryArchive#EmaCognitionConfig"
    },
    "world": {
     "host": "string",
@@ -561,6 +576,7 @@
   },
   "@prism-shadow/EverMemoryArchive#EmaPersonaActivityConfig": {
    "initiative?": "'outgoing'",
+   "contactNote?": "string",
    "world": "string",
    "channelId": "string",
    "scope": "string",
@@ -752,6 +768,11 @@
    "[]"
   ],
   "typescript#ReadonlyArray<string>": "string[]",
+  "typescript#Record<string,CognitionProfile>": {
+   "[string]": {
+    "$ref": "@prism-shadow/EverMemoryArchive#CognitionProfile"
+   }
+  },
   "typescript#Record<string,EmaPersonaActivityConfig>": {
    "[string]": {
     "$ref": "@prism-shadow/EverMemoryArchive#EmaPersonaActivityConfig"

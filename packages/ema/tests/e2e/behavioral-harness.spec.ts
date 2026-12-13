@@ -191,7 +191,8 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
     expect(t2.prompt).toContain("热聊跟随消息");
     expect(t2.outboundBubbles).toHaveLength(2);
     const q2 = evaluateBehavioralTurnQuality(t2, { sessionAlreadyCalledListen: true });
-    expect(q2.isDeadEndPeriod).toBe(false);
+    expect(q2.isDeadEndPeriod).toBeNull();
+    expect(q2.continuation).toBe("unjudged");
     expect(q2.isRoboticInterrogation).toBe(false);
     expect(q2.redLineFlags).toEqual([]);
 

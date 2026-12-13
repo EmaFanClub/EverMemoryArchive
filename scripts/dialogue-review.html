@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+    />
+    <title>鱼鱼 · 对话盲选 | EMA</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f6f7f4;
+        color: #172f3a;
+        font:
+          16px/1.66 "Segoe UI",
+          "Microsoft YaHei",
+          sans-serif;
+      }
+      main {
+        width: min(960px, 92%);
+        margin: auto;
+        padding: 30px 0 45px;
+      }
+      header,
+      .row,
+      footer,
+      .line {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+      header {
+        padding-bottom: 15px;
+        border-bottom: 1px solid #d7dfdc;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        letter-spacing: 1px;
+      }
+      small,
+      .muted {
+        color: #53696b;
+        font-size: 14px;
+      }
+      .tiny {
+        font:
+          600 12px/1.5 Consolas,
+          monospace;
+        letter-spacing: 1.4px;
+        color: #306d6c;
+      }
+      h1 {
+        margin: 20px 0 3px;
+        font-size: clamp(24px, 3vw, 33px);
+        letter-spacing: 0.03em;
+      }
+      p {
+        margin: 0;
+      }
+      h2 {
+        font-size: 19px;
+      }
+      nav {
+        display: flex;
+        gap: 7px;
+        margin: 21px 0;
+        align-items: stretch;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+        border: 1px solid #cdd8d5;
+        background: white;
+        border-radius: 12px;
+        padding: 9px 16px;
+      }
+      button:hover {
+        border-color: #21736c;
+      }
+      button:focus-visible {
+        outline: 3px solid #eaa451;
+        outline-offset: 3px;
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.45;
+      }
+      button[aria-pressed="true"] {
+        color: #145e56;
+        border-color: #188174;
+        background: #e7f7ef;
+        box-shadow: inset 0 0 0 1px #188174;
+      }
+      nav button {
+        flex: 1;
+        padding: 5px 0;
+        border-radius: 7px;
+        font:
+          600 13px/1.8 Consolas,
+          monospace;
+      }
+      nav .marked {
+        background: #d9ebe3;
+      }
+      nav [aria-current="step"],
+      .primary {
+        background: #12584f;
+        color: #fff;
+        border-color: #12584f;
+      }
+      #scene {
+        background: #203e4d;
+        padding: 20px 23px;
+        border-radius: 16px;
+        color: #fff;
+      }
+      #scene .muted {
+        color: #bbd5d7;
+      }
+      #message {
+        margin-top: 6px;
+        font-size: 19px;
+        font-weight: 600;
+      }
+      #options {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 18px;
+        margin: 16px 0;
+      }
+      .choice {
+        border-radius: 17px;
+        text-align: left;
+        padding: 19px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        min-height: 206px;
+      }
+      .circle {
+        padding: 1px 10px;
+        font-weight: 700;
+        background: #e7f0ed;
+        color: #145e56;
+        border-radius: 8px;
+      }
+      .bubble {
+        padding: 10px 14px;
+        background: #f0f3f3;
+        border-radius: 3px 13px 13px 13px;
+        white-space: pre-line;
+        overflow-wrap: anywhere;
+      }
+      .choice[aria-pressed="true"] .bubble {
+        background: #fff;
+      }
+      .act {
+        font-size: 14px;
+        color: #526466;
+        overflow-wrap: anywhere;
+      }
+      .tag {
+        text-align: right;
+        margin-left: auto;
+        font-size: 14px;
+      }
+      .choices {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      .choices button {
+        font-size: 14px;
+      }
+      .line {
+        margin-top: 19px;
+      }
+      label {
+        display: block;
+        color: #526466;
+        font-size: 14px;
+        margin: 18px 0 6px;
+      }
+      textarea {
+        width: 100%;
+        font: inherit;
+        resize: vertical;
+        color: inherit;
+        min-height: 66px;
+        padding: 10px;
+        border: 1px solid #cdd8d5;
+        border-radius: 10px;
+      }
+      footer {
+        margin-top: 22px;
+        border-top: 1px solid #d7dfdc;
+        padding-top: 14px;
+      }
+      #result {
+        margin-top: 18px;
+        background: white;
+        border: 1px solid #cdd8d5;
+        padding: 20px;
+        border-radius: 14px;
+      }
+      #result p {
+        margin-top: 9px;
+      }
+      .grade {
+        border-top: 1px solid #d7dfdc;
+        padding-top: 8px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 650px) {
+        main {
+          padding-top: 18px;
+        }
+        #options {
+          grid-template-columns: 1fr;
+          gap: 11px;
+        }
+        .choice {
+          min-height: 0;
+          padding: 13px;
+          gap: 8px;
+        }
+        .primary {
+          padding: 9px 12px;
+        }
+        nav {
+          gap: 4px;
+        }
+        button {
+          padding: 8px 10px;
+        }
+        #scene {
+          padding: 14px;
+        }
+        #message {
+          font-size: 17px;
+        }
+        footer {
+          gap: 6px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand">
+          <svg width="40" height="38" viewBox="0 0 40 38" aria-hidden="true">
+            <rect width="40" height="38" rx="11" fill="#12584f" />
+            <path d="M6 18c6-7 15-7 22 0l6-5v13l-6-5C21 28 12 26 6 18Z" fill="#ecf9f0" />
+            <circle cx="13" cy="18" r="1.7" fill="#12584f" /></svg
+          ><strong>EMA　鱼鱼 / 对话盲选</strong>
+        </div>
+        <span id="progress" class="tiny"></span>
+      </header>
+      <h1>如果是你，更愿意收到哪一句？</h1>
+      <p class="muted">同一角色、同一段经历。凭直觉选，也可以都不选。自然结束也是好回复。</p>
+      <nav id="steps" aria-label="选择情境"></nav>
+      <div id="scene">
+        <div id="context" class="muted"></div>
+        <p id="message"></p>
+      </div>
+      <div id="options"></div>
+      <div class="row">
+        <div class="choices" id="others"></div>
+        <small id="hint" aria-live="polite"></small>
+      </div>
+      <label for="note">可选 · 你会回什么？或者，哪一句让你没兴趣接下去？</label>
+      <textarea id="note" maxlength="1000" rows="2"></textarea>
+      <div class="line">
+        <button id="prev">上一组</button><button id="next" class="primary">下一组</button>
+      </div>
+      <div id="result" hidden></div>
+      <footer><small id="source"></small><button id="save">导出选择</button></footer>
+      <p class="muted">
+        离线模拟，不会向 QQ 发消息。仅本页暂存，关闭前可导出选择和备注，不会自动上传或训练模型。
+      </p>
+    </main>
+    <script id="pairs" type="application/json">
+      <!--EMA_PAIRS-->
+    </script>
+    <script>
+      const data = JSON.parse(document.getElementById("pairs").textContent),
+        rows = data.cases;
+      const $ = (id) => document.getElementById(id),
+        votes = rows.map(() => ({ choice: null, note: "" }));
+      let idx = 0,
+        revealed = false;
+      const names = { native: "自主版", assisted: "辅助版", neither: "都不喜欢", both: "都可以" };
+      function node(tag, text, cls) {
+        const el = document.createElement(tag);
+        el.textContent = text;
+        if (cls) el.className = cls;
+        return el;
+      }
+      function choose(b, choice) {
+        b.setAttribute("aria-pressed", String(votes[idx].choice === choice));
+        b.onclick = () => {
+          votes[idx].choice = votes[idx].choice === choice ? null : choice;
+          paint();
+          (votes[idx].choice ? document.querySelector("[aria-pressed=true]") : $("next")).focus({
+            preventScroll: true,
+          });
+        };
+      }
+      function paint() {
+        const r = rows[idx],
+          done = votes.filter((v) => v.choice).length;
+        $("progress").textContent =
+          String(idx + 1).padStart(2, "0") + " / " + rows.length + "   ·   已选 " + done;
+        $("steps").replaceChildren(
+          ...rows.map((item, k) => {
+            const b = node(
+              "button",
+              String(k + 1).padStart(2, "0"),
+              votes[k].choice ? "marked" : "",
+            );
+            b.onclick = () => {
+              idx = k;
+              paint();
+            };
+            if (k === idx) b.setAttribute("aria-current", "step");
+            return b;
+          }),
+        );
+        $("context").textContent =
+          r.key === "initiative"
+            ? "昨晚约好今天中午由鱼鱼先出一道猜歌题。"
+            : "上午鱼鱼分享了《纸飞机》的链接和封面。她只看过封面，没听过音频。";
+        $("message").textContent = r.utterance
+          ? "你说：「" + r.utterance + "」"
+          : "中午到了，你还没有发消息。";
+        $("options").replaceChildren(
+          ...r.variants.map((v, j) => {
+            const b = node("button", "", "choice"),
+              h = node("span", "", "row");
+            h.style.width = "100%";
+            h.append(
+              node("span", "AB"[j], "circle"),
+              node("span", revealed ? names[v.dialogue] : "鱼鱼", "tag"),
+            );
+            b.append(h);
+            for (const text of v.messages) b.append(node("span", text, "bubble"));
+            if (!v.messages.length) b.append(node("small", "这一次没有发消息。"));
+            for (const action of v.actions) b.append(node("span", "拟行动 · " + action, "act"));
+            choose(b, v.dialogue);
+            return b;
+          }),
+        );
+        $("others").replaceChildren(
+          ...["neither", "both"].map((k) => {
+            const b = node("button", names[k]);
+            choose(b, k);
+            return b;
+          }),
+        );
+        $("hint").textContent = votes[idx].choice ? "已选 · 再点可取消" : "也可以跳过";
+        $("note").value = votes[idx].note;
+        $("prev").disabled = idx === 0;
+        $("next").textContent =
+          idx === rows.length - 1 ? (revealed ? "回到第一组" : "看结果和版本") : "下一组";
+        if (revealed) summary();
+      }
+      function summary() {
+        $("result").hidden = false;
+        const tally = Object.keys(names)
+          .map((k) => names[k] + " " + votes.filter((v) => v.choice === k).length)
+          .join("　");
+        $("result").replaceChildren(
+          node("strong", tally),
+          node(
+            "p",
+            "辅助版保留原来的台词范例和节奏指导；自主版保留角色身份与记忆，把具体说法交给模型。小样本只反映你的偏好。",
+            "muted",
+          ),
+        );
+        rows.forEach((r, k) =>
+          $("result").append(
+            node(
+              "p",
+              k + 1 + " · " + (names[votes[k].choice] || "跳过") + "　" + r.rubric,
+              "grade",
+            ),
+          ),
+        );
+      }
+      $("prev").onclick = () => {
+        if (idx > 0) idx--;
+        paint();
+      };
+      $("next").onclick = () => {
+        if (idx < rows.length - 1) idx++;
+        else if (!revealed) {
+          revealed = true;
+          paint();
+          $("result").scrollIntoView();
+          return;
+        } else idx = 0;
+        paint();
+        $("scene").scrollIntoView({ block: "nearest" });
+      };
+      $("note").oninput = () => (votes[idx].note = $("note").value);
+      $("save").onclick = () => {
+        const exported = rows.map((r, k) => ({
+          case: r.key,
+          answers: r.variants.map((v) => v.promptSha256),
+          ...votes[k],
+        }));
+        const url = URL.createObjectURL(
+          new Blob([JSON.stringify({ model: data.model, review: exported }, null, 2)], {
+            type: "application/json",
+          }),
+        );
+        const a = node("a", "");
+        a.href = url;
+        a.download = "ema-feedback.json";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+      };
+      $("source").textContent =
+        data.model + "  /  " + data.thinking + "  ·  " + rows.length + " 组原始输出，左右位置混排";
+      paint();
+    </script>
+  </body>
+</html>

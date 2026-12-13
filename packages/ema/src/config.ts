@@ -10,6 +10,7 @@
  */
 
 import fs from "node:fs";
+import { memoryModelsFor, parseCognitionConfig } from "./cognition/profile.js";
 import os from "node:os";
 import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
@@ -230,11 +231,13 @@ export function loadEmaGlobalConfigFromText(
   }
 
   const senses = parseSensesConfig(parsed.senses, resolvedPath);
+  const cognition = parseCognitionConfig(parsed.cognition);
   const activities = parseActivitiesConfig(parsed.activities, resolvedPath);
   const budget = parseBudgetConfig(parsed.budget);
   const bindings = parseStringRecord(world.bindings);
+  const model = parseModelConfig(parsed.model);
 
-  return {
+  const cfg: EmaGlobalConfig = {
     configPath: resolvedPath,
     appDataDir,
     personasDir,
@@ -287,9 +290,10 @@ export function loadEmaGlobalConfigFromText(
       ...(bindings ? { bindings } : {}),
     },
     ...(senses ? { senses } : {}),
+    ...(cognition ? { cognition } : {}),
     ...(activities ? { activities } : {}),
     ...(budget ? { budget } : {}),
-    ...(parseModelConfig(parsed.model) ? { model: parseModelConfig(parsed.model) } : {}),
+    ...(model ? { model } : {}),
     ...(parsed.sandbox && typeof parsed.sandbox === "object"
       ? {
           sandbox: {
@@ -321,6 +325,9 @@ export function loadEmaGlobalConfigFromText(
         }
       : {}),
   };
+  // Reject incomplete actor model bindings at configuration time, not on the first live batch.
+  for (const id of Object.keys(cognition?.personas ?? {})) memoryModelsFor(cfg, id);
+  return cfg;
 }
 
 /**

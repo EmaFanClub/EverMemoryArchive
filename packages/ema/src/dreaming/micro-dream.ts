@@ -97,6 +97,7 @@ export class EmaMicroDreamEngine {
   public readonly teacher: DreamForgettingTeacher;
   private readonly getOpenLoopsForScope?: EmaMicroDreamConfig["getOpenLoopsForScope"];
   private readonly openingRoute?: EmaMicroDreamConfig["openingRoute"];
+  private readonly dialogue?: EmaMicroDreamConfig["dialogue"];
   private readonly onOpenLoopsExtracted?: EmaMicroDreamConfig["onOpenLoopsExtracted"];
 
   constructor(
@@ -152,6 +153,7 @@ export class EmaMicroDreamEngine {
         evaluatorAgentId: this.config.evaluatorAgentId,
         model: this.config.model,
       });
+    this.dialogue = config.dialogue;
     this.openingRoute = config.openingRoute;
     this.getOpenLoopsForScope = config.getOpenLoopsForScope;
     this.onOpenLoopsExtracted = config.onOpenLoopsExtracted;
@@ -313,7 +315,7 @@ export class EmaMicroDreamEngine {
       archiveRef,
       newTurns,
       existingOpenLoops,
-    }) + (openingRoute ? "\n" + openingFeedbackTask : "");
+    }) + (openingRoute && this.dialogue !== "native" ? "\n" + openingFeedbackTask : "");
 
     const forkRes =
       this.config.d0ExecutionMode === "incremental"
@@ -368,7 +370,7 @@ export class EmaMicroDreamEngine {
       };
     }
 
-    const vote = openingRoute
+    const vote = openingRoute && this.dialogue !== "native"
       ? groundedOpeningVote(extractJsonFromLlm<{ openingFeedback?: unknown }>(forkRes.text)?.openingFeedback,
           newTurns, openingRoute.timeZone)
       : undefined;
@@ -841,6 +843,7 @@ export class EmaMicroDreamEngine {
 
   public syncAgentsMd(state: CompanionCognitiveState): void {
     syncCompanionAgentState({
+      dialogue: this.dialogue,
       personality: state.personality,
       memoryIndex: state.memoryIndex,
       l1MemoryIndex: state.l1MemoryIndex,

@@ -520,6 +520,10 @@ export function parseActivitiesConfig(
       );
     }
 
+    if (entry.contact_note !== undefined &&
+        (typeof entry.contact_note !== "string" || !entry.contact_note.trim() || entry.contact_note.length > 400)) {
+      throw new Error(`[EMA Config Panic] Invalid activities.personas.${personaId}.contact_note (1..400 characters)`);
+    }
     if (entry.initiative !== undefined && entry.initiative !== "outgoing") {
       throw new Error(`[EMA Config Panic] Invalid activities.personas.${personaId}.initiative in ${sourcePath}`);
     }
@@ -690,6 +694,7 @@ export function parseActivitiesConfig(
 
     personas[personaId] = {
       ...(entry.initiative === "outgoing" ? { initiative: entry.initiative } : {}),
+      ...(typeof entry.contact_note === "string" ? { contactNote: entry.contact_note.trim() } : {}),
       world,
       channelId,
       scope,

@@ -12,7 +12,7 @@ import {
   type UseEmaRuntimeOptions,
 } from "../shared.js";
 import { compileAndSyncPersona, getPersona } from "./persona-store.js";
-import { patchCompanionSystemConfigYaml, syncCompanionWorldSkill } from "./persona-sync.js";
+import { patchCompanionSystemConfigYaml, refreshDialoguePrefix, syncCompanionWorldSkill } from "./persona-sync.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 
 const companionTurnChains = new Map<string, Promise<unknown>>();
@@ -279,6 +279,10 @@ export async function ensureRegisteredPenguinAgent(
         } catch (err) {
           warnNonFatal("chat-session", err);
         }
+      }
+
+      if (!needsAgentsSync) {
+        refreshDialoguePrefix(globalCfg, safeId, agentId, path.join(personasDir, safeId), agentAgentsMd);
       }
 
       // Decoupled from AGENTS.md sync so restoring/repairing SKILL.md or system_config.yaml

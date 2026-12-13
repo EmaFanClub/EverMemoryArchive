@@ -19,6 +19,8 @@ import {
   readColdArchiveRecords,
   readPersonalMemoSnapshot,
   learnOpeningStyle,
+  cognitionFor,
+  memoryModelsFor,
   resolveEffectiveWakeBand,
   startParallelRouteSessionConsolidator,
   type ActivitySchedulerStatus,
@@ -40,15 +42,15 @@ import { resolvePenguinServerConnection } from "./model-catalog.js";
 import { getPersona } from "./persona-store.js";
 import { dispatchWorldIdleWakeupToAgentSession } from "./world-dispatch.js";
 
-function readOpeningContext(personaDir: string, scope: string) {
+function readOpeningContext(personaDir: string, scope: string, native: boolean) {
   try {
     const statePath = path.join(personaDir, "cognitive-state.json");
-    const scenes = fs.existsSync(statePath)
+    const scenes = !native && fs.existsSync(statePath)
       ? JSON.parse(fs.readFileSync(statePath, "utf8")).memoryIndex : [];
     const keepsakes = readPersonalMemoSnapshot(path.join(personaDir, "personal-memo.sqlite"), {
       scope, tag: "keepsake", kind: "memo", status: "open", limit: 3,
     }).items;
-    return { keepsakes, openingStyle: learnOpeningStyle(scenes, scope) };
+    return { keepsakes, ...(!native ? { openingStyle: learnOpeningStyle(scenes, scope) } : {}) };
   } catch (err) {
     warnNonFatal("companion-opening-context", err);
     return {};
@@ -255,11 +257,7 @@ export function createCompanionMicroDreamCoordinator(options: {
 
   const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
   const pinned = options.globalCfg.activities?.personas?.[safeId];
-  const globalModel = options.globalCfg.model;
-  const personaModel = globalModel?.personas?.[safeId];
-  const provider = personaModel?.provider || globalModel?.provider;
-  const modelId = personaModel?.modelId || globalModel?.modelId;
-  const followActor = pinned?.initiative === "outgoing" && provider && modelId;
+  const { dialogue } = cognitionFor(options.globalCfg, safeId);
   const engine = new EmaMicroDreamEngine(
     {
       targetCharacter: charName,
@@ -277,12 +275,8 @@ export function createCompanionMicroDreamCoordinator(options: {
       ...(pinned?.initiative === "outgoing" ? {
         openingRoute: { channelId: pinned.channelId, scope: pinned.scope, timeZone: pinned.quietPolicy?.timeZone },
       } : {}),
-      ...(followActor ? { model: { provider, modelId, thinkingLevel: "high" as const } } : {}),
-      d0Model: followActor ? { provider, modelId, thinkingLevel: "low" } : {
-        provider: "penguin-go",
-        modelId: "gemini-3.8-flash",
-        thinkingLevel: "low",
-      },
+      dialogue,
+      ...memoryModelsFor(options.globalCfg, safeId),
       maxIndexBytes: options.maxIndexBytes,
       targetIndexBytes: options.targetIndexBytes,
       d1MaxAttempts: options.d1MaxAttempts,
@@ -485,6 +479,8 @@ export function createCompanionActivityScheduler(options: {
     minWakeMinutes: wakeBand.minWakeMinutes,
     maxWakeMinutes: wakeBand.maxWakeMinutes,
     getCognitiveSocialContext: () => {
+      // Native wakes use scoped evidence; don't recast global inferred threads as shared facts.
+      if (cognitionFor(options.globalCfg, safeId).dialogue === "native") return {};
       try {
         const stateFile = path.join(personaDir, "cognitive-state.json");
         if (!fs.existsSync(stateFile)) return {};
@@ -507,7 +503,8 @@ export function createCompanionActivityScheduler(options: {
         const outgoing = personaActivityCfg?.initiative === "outgoing" &&
           input.targetWorld === personaActivityCfg.world &&
           input.targetChannelId === personaActivityCfg.channelId && input.targetScope === personaActivityCfg.scope;
-        const opening = outgoing ? readOpeningContext(personaDir, input.targetScope) : undefined;
+        const opening = outgoing ? readOpeningContext(personaDir, input.targetScope,
+          cognitionFor(options.globalCfg, safeId).dialogue === "native") : undefined;
         const outcome = await dispatchWorldIdleWakeupToAgentSession(
           safeId,
           {
