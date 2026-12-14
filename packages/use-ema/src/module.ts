@@ -44,6 +44,7 @@ import {
   type WorkbenchRequest,
   type WorkbenchResponse,
 } from "./shared.js";
+import { noteTurn } from "./services/trajectory-store.js";
 import { recordSessionBudgetSpend } from "./services/budget-ledger.js";
 import { listAvailableChatModels, resolvePenguinServerConnection } from "./services/model-catalog.js";
 import {
@@ -316,6 +317,7 @@ export async function sendPersonaChatMessage(
   });
 
   let rawModelOutput = "";
+  let traceCalls: Parameters<typeof noteTurn>[2];
   let usedModel: { provider: string; modelId: string } | undefined;
 
   if (host?.createSession && host?.run && host?.sessionResult) {
@@ -411,6 +413,7 @@ export async function sendPersonaChatMessage(
       }
     }
     rawModelOutput = res.text;
+    traceCalls = res.toolCalls;
     recordSessionBudgetSpend({
       personaId: safeId,
       personasDir,
@@ -447,6 +450,11 @@ export async function sendPersonaChatMessage(
   const personaPath = path.join(personasDir, safeId);
   if (fs.existsSync(personaPath)) {
     writeChatSessionAtomic(personaPath, latestChat);
+    if (userMsg.world === "studio" && userMsg.channel === "studio:chat") {
+      noteTurn(personaPath, { world: "studio", channel: "studio:chat", kind: "chat",
+        started: nowMs, ended: Date.now(), received: incomingBatch.length,
+        posted: replyMsg.text || replyMsg.action ? 1 : 0, shown: 0, preview: false, failed: false }, traceCalls);
+    }
   }
   try {
     const webWorld = options?.runtime?.worldHub?.webWorld as

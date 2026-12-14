@@ -1,0 +1,231 @@
+import { afterEach, describe, it, expect } from "vitest";
+import {
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+  existsSync,
+  readdirSync,
+  mkdirSync,
+} from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
+import { getTrajectory } from "../src/services/trajectory.js";
+import { noteTurn, type TurnMeta } from "../src/services/trajectory-store.js";
+import { handleWorkbenchRequest } from "../src/module.js";
+const id = "sample",
+  pin = { world: "qqbot", channelId: "room-X", scope: "bound" };
+const at = new Date(2026, 11, 14, 12, 30).getTime(),
+  day = 86400000;
+const marker = "NEVER-EXPOSE-THIS";
+const dirs: string[] = [];
+function dir() {
+  const d = mkdtempSync(join(tmpdir(), "ema-footprints-"));
+  dirs.push(d);
+  return d;
+}
+afterEach(() => {
+  while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+});
+const meta: TurnMeta = {
+  world: "qqbot",
+  channel: "room-X",
+  started: at - 1500,
+  ended: at,
+  preview: false,
+  kind: "idle",
+  posted: 1,
+  received: 0,
+  shown: 2,
+  reaction: true,
+  failed: false,
+  wakeId: "wakeup_job_222",
+};
+function db(d: string, name: string, sql: string) {
+  const s = new DatabaseSync(join(d, name + ".sqlite"));
+  try {
+    s.exec(sql);
+  } finally {
+    s.close();
+  }
+}
+function plans(d: string) {
+  db(
+    d,
+    "activities",
+    `CREATE TABLE proactive_deliveries(id text,world text,channel_id text,scope text,sent_at_ms integer,adapter_message_id text,message_preview text);
+ INSERT INTO proactive_deliveries VALUES ('wakeup_job_222','qqbot','room-X','bound',${at},'ok','${marker}'),('foreign','qqbot','room-Y','bound',${at},NULL,'${marker}');
+ CREATE TABLE self_schedules(id text,persona_id text,world text,channel_id text,scope text,kind text,status text,created_at_ms integer,fire_at_ms integer,updated_at_ms integer,fired_at_ms integer,note text);
+ INSERT INTO self_schedules VALUES ('job','sample','qqbot','room-X','bound','commitment','fired',${at - 90000},${at - 4000},${at},${at},'${marker}'),
+ ('job2','sample','qqbot','room-X','bound','thought','superseded_by_inbound',${at - 140000},${at - 6000},${at - 7000},NULL,'${marker}');`,
+  );
+}
+const chat = (d: string, messages: unknown[]) =>
+  writeFileSync(join(d, "chat-session.json"), JSON.stringify({ personaId: id, messages }));
+const msg = (t: number, fields: object = {}) => ({
+  world: pin.world,
+  channel: pin.channelId,
+  role: "user",
+  at: new Date(t).toISOString(),
+  text: marker,
+  os: marker,
+  senderId: marker,
+  ...fields,
+});
+describe("ordinary-user trajectory", () => {
+  it("reads legacy schedules by exact key and commit time, not by proximity; attaches a subsequent event once", () => {
+    const d = dir();
+    plans(d);
+    db(
+      d,
+      "activities",
+      `INSERT INTO proactive_deliveries VALUES ('extra','qqbot','room-X','bound',${at + 3000},NULL,'…')`,
+    );
+    chat(d, [msg(at + 1200, { channel: "room-Y" }), msg(at + 50000)]);
+    const r = getTrajectory(d, id, pin, 4, at + 60000);
+    expect(r.weeks.at(-1)?.totals).toMatchObject({ initiative: 2, together: 1 });
+    expect(r.weeks.at(-1)?.withInbound).toBe(1);
+    expect(r.weeks.at(-1)?.changed).toBe(1);
+    const planned = r.events.filter((e) => e.planned && e.result === "posted");
+    expect(planned).toHaveLength(1);
+    expect(planned[0].later).toBeUndefined();
+    expect(r.events.filter((e) => e.later)).toHaveLength(1);
+    expect(JSON.stringify(r)).not.toContain(marker);
+  });
+  it("does not associate different IDs even when they have identical timestamps", () => {
+    const d = dir();
+    plans(d);
+    db(d, "activities", "UPDATE self_schedules SET id='different' WHERE id='job'");
+    chat(d, [msg(at + 3600001)]);
+    const r = getTrajectory(d, id, pin, 4, at + 3700000);
+    expect(r.events.some((x) => x.result === "fired")).toBe(true);
+    expect(r.events.some((x) => x.result === "posted" && (x.later || x.planned))).toBe(false);
+  });
+  it("matches a recorded turn to its delivery once and never persists command text, drafts or destinations", () => {
+    const d = dir();
+    plans(d);
+    for (let i = 0; i < 2; i++)
+      noteTurn(d, meta, [
+        { toolName: "exec_command", command: "ema sticker save " + marker, decision: "deny" },
+        {
+          toolName: "exec_command",
+          command: "ema world get /world/bilibili/actions/browse " + marker,
+        },
+      ]);
+    noteTurn(d, { ...meta, channel: "room-Y", wakeId: "foreign" });
+    const r = getTrajectory(d, id, pin, 4, at + 5000);
+    const e = r.events.filter((x) => x.result === "posted");
+    expect(e).toHaveLength(1);
+    expect(e[0].actions).toEqual([
+      { name: "save", blocked: true },
+      { name: "browse", blocked: false },
+    ]);
+    expect(e[0].shown).toBe(2);
+    expect(r.weeks.at(-1)?.totals.explore).toBe(0);
+    for (const term of [marker, "room-X", "wakeup_job", "exec_command", "/world/"]) {
+      expect(JSON.stringify(r)).not.toContain(term);
+      expect(readFileSync(join(d, "trajectory.sqlite")).includes(Buffer.from(term))).toBe(false);
+    }
+  });
+  it("displays attempts, no post and interruptions distinctly, but no read-only preview", () => {
+    const d = dir();
+    noteTurn(d, { ...meta, preview: true });
+    expect(readdirSync(d)).toEqual([]);
+    noteTurn(d, { ...meta, posted: 0, wakeId: "a" });
+    noteTurn(d, { ...meta, posted: 0, failed: true, wakeId: "b" });
+    const r = getTrajectory(d, id, pin, 8, at);
+    expect(r.events.map((e) => e.result).sort()).toEqual(["failed", "quiet"]);
+    expect(r.weeks.at(-1)?.totals.initiative).toBe(0);
+  });
+  it("reports a real cross-day revisit, not two hits on one day or a manual test", () => {
+    const d = dir();
+    db(
+      d,
+      "budget",
+      `CREATE TABLE budget_ledger(created_at_ms INTEGER,category TEXT,track TEXT,trigger TEXT,item_id TEXT);
+  INSERT INTO budget_ledger VALUES (${at - 8 * day},'world_browse','leisure','idle_wakeup','${marker}'),(${at - 200},'world_browse','leisure','idle_wakeup','${marker}'),(${at - 100},'world_browse','leisure','idle_wakeup','${marker}'),(${at},'world_browse','leisure','manual_test','${marker}'),(${at},'world_listen_clip','essential','user_request','${marker}');`,
+    );
+    const r = getTrajectory(d, id, pin, 4, at);
+    expect(r.weeks.map((w) => w.totals.explore)).toEqual([0, 0, 1, 2]);
+    expect(r.weeks.at(-1)?.returned).toBe(1);
+    expect(r.weeks.at(-1)?.days.at(-1)?.explore).toBe(2);
+    expect(JSON.stringify(r)).not.toContain(marker);
+  });
+  it("counts calendar days and archived scenes separately and excludes future timestamps", () => {
+    const d = dir();
+    const now = new Date(2026, 11, 14, 0, 2).getTime();
+    const times = [now - 600000, now - 1, now, now + 1];
+    db(
+      d,
+      "cold-archive",
+      `CREATE TABLE cold_archive_scenes(archived_at TEXT,items_json TEXT);INSERT INTO cold_archive_scenes VALUES ${times.map((t) => "('" + new Date(t).toISOString() + "','" + marker + "')").join(",")};`,
+    );
+    const r = getTrajectory(d, id, pin, 12, now);
+    expect(r.weeks).toHaveLength(12);
+    expect(r.weeks.at(-1)?.totals.memory).toBe(3);
+    expect(
+      r.weeks
+        .at(-1)
+        ?.days.slice(-2)
+        .map((x) => x.memory),
+    ).toEqual([1, 2]);
+    expect(r.events).toHaveLength(2);
+    expect(JSON.stringify(r)).not.toContain(marker);
+  });
+  it("works in Studio without a QQ binding, ignores the welcome bubble and other rooms", () => {
+    const d = dir();
+    const a = msg(at - 3000, { world: "studio", channel: "studio:chat" });
+    const b = msg(at - 1500, { world: undefined, channel: undefined, role: "companion" });
+    chat(d, [a, { ...b, id: "msg_greeting_1" }, msg(at - 1500, { role: "companion" })]);
+    expect(getTrajectory(d, id, undefined, 4, at).weeks.at(-1)?.totals.together).toBe(0);
+    chat(d, [a, b]);
+    expect(getTrajectory(d, id, undefined, 4, at).weeks.at(-1)?.totals.together).toBe(1);
+    noteTurn(d, {
+      ...meta,
+      world: "studio",
+      channel: "studio:chat",
+      kind: "chat",
+      wakeId: undefined,
+      received: 1,
+    });
+    expect(getTrajectory(d, id, undefined, 4, at).events.some((e) => e.kind === "chat")).toBe(true);
+  });
+  it("bounds retained history and degrades on missing or damaged stores without creating one on read", () => {
+    const d = dir();
+    expect(getTrajectory(d, id, pin, 4, at).events).toEqual([]);
+    expect(readdirSync(d)).toEqual([]);
+    noteTurn(d, { ...meta, started: at - 91 * day, ended: at - 91 * day, wakeId: "old" });
+    noteTurn(d, meta);
+    writeFileSync(join(d, "activities.sqlite"), "not sqlite");
+    const r = getTrajectory(d, id, pin, 4, at);
+    expect(r.warnings).toEqual(["activities"]);
+    const s = new DatabaseSync(join(d, "trajectory.sqlite"), { readOnly: true });
+    try {
+      expect(s.prepare("SELECT count(*) n FROM turns").get()?.n).toBe(1);
+    } finally {
+      s.close();
+    }
+  });
+  it("requires a real persona, validates periods, and sets no-store on the Studio endpoint", async () => {
+    const runtime = { dataRoot: dir() };
+    const h = await handleWorkbenchRequest({ method: "GET", path: "/health" }, undefined, runtime);
+    const d = join((h.body as any).personasDir, id);
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, "package.json"), JSON.stringify({ name: id, fullName: "demo" }));
+    const get = (query: Record<string, string>) =>
+      handleWorkbenchRequest(
+        { method: "GET", path: "/api/persona/trajectory", query },
+        undefined,
+        runtime,
+      );
+    expect((await get({})).status).toBe(400);
+    expect((await get({ id: "other" })).status).toBe(404);
+    expect((await get({ id, weeks: "25" })).status).toBe(400);
+    const res = await get({ id, weeks: "8" });
+    expect(res.status).toBe(200);
+    expect(res.headers?.["cache-control"]).toBe("no-store");
+    expect((res.body as any).weeks).toHaveLength(8);
+    expect(existsSync(join(d, "trajectory.sqlite"))).toBe(false);
+  });
+});

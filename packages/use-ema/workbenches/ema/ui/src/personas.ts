@@ -12,6 +12,7 @@ import {
   toErrorMessage,
 } from "./state.js";
 import { loadChatSession, renderWorkspaceBar } from "./chat.js";
+import { loadTrajectory, resetTrajectory } from "./trajectory.js";
 import { loadPersonaArchive, renderMemoryDrawer } from "./archive.js";
 import { renderTrainView } from "./train.js";
 import { loadWorldConfig, stopWorldPolling } from "./worlds.js";
@@ -59,7 +60,7 @@ export function switchStep(step: string | null | undefined): void {
     });
   }
 
-  ["create", "train", "use", "world", "budget"].forEach((s) => {
+  ["create", "train", "use", "trajectory", "world", "budget"].forEach((s) => {
     const view = document.getElementById(`step-${s}`);
     if (view) view.style.display = s === activeView ? "block" : "none";
   });
@@ -69,6 +70,8 @@ export function switchStep(step: string | null | undefined): void {
   if (useActions) useActions.style.display = activeView === "use" ? "flex" : "none";
   if (trainActions) trainActions.style.display = activeView === "train" ? "flex" : "none";
 
+  if (activeView === "trajectory") void loadTrajectory();
+  else resetTrajectory();
   if (activeView === "world") {
     void loadWorldConfig();
   } else {
@@ -280,6 +283,7 @@ let personaAbortController: AbortController | null = null;
 export async function loadPersona(personaId: string): Promise<void> {
   showError("");
   cancelPendingBudgetAutoSave();
+  resetTrajectory();
   const seq = ++personaLoadSeq;
   if (personaAbortController) {
     personaAbortController.abort();
@@ -338,6 +342,7 @@ export async function loadPersona(personaId: string): Promise<void> {
     }
     renderWorkspaceBar();
     void loadBudgetSummary({ silent: true });
+    if (state.step === "trajectory") void loadTrajectory();
     if (state.step === "world") {
       await loadWorldConfig();
       if (seq !== personaLoadSeq) return;

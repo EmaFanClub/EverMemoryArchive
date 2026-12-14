@@ -1,4 +1,4 @@
-export type StudioStep = "use" | "world" | "budget" | "persona" | "create" | "train";
+export type StudioStep = "use" | "trajectory" | "world" | "budget" | "persona" | "create" | "train";
 export type PersonaSubTab = "create" | "train";
 export type IdentityMode = "edit" | "create";
 export type ArchiveTab = "memory" | "loops" | "journal" | "memos";

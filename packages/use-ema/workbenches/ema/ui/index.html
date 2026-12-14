@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>EMA</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./dist/style.css?v=32">
+  <link rel="stylesheet" href="./dist/style.css?v=33">
 </head>
 <body>
   <div class="ema-shell">
@@ -30,6 +30,9 @@
       <nav class="workflow-nav workspace-nav" role="tablist" aria-label="EMA 伴侣控制台">
         <button class="wf-step active" data-step="use" role="tab" type="button">
           <span class="wf-label">对话</span>
+        </button>
+        <button class="wf-step" data-step="trajectory" role="tab" aria-controls="step-trajectory" type="button">
+          <span class="wf-label">足迹</span>
         </button>
         <button class="wf-step" data-step="world" role="tab" type="button">
           <span class="wf-label">世界</span>
@@ -366,6 +369,10 @@
       </section>
 
       <!-- STEP 4: WORLDS -->
+      <section id="step-trajectory" class="step-view" aria-label="足迹" style="display: none;">
+        <div id="trail-root"></div>
+      </section>
+
       <section id="step-world" class="step-view" style="display: none;">
         <div class="narrow-container">
           <div class="section-header">
@@ -629,6 +636,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script src="./dist/app.js?v=23"></script>
+  <script src="./dist/app.js?v=24"></script>
 </body>
 </html>

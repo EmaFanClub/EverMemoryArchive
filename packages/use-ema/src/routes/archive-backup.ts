@@ -33,6 +33,7 @@ import {
 } from "../services/persona-store.js";
 import { getPersonaChatState } from "../services/chat-session.js";
 import { readCompanionActivityStatusSnapshot } from "../services/companion-lifecycle.js";
+import { getTrajectory } from "../services/trajectory.js";
 import { handleBackupSnapshotRoute } from "./backup-snapshot.js";
 
 export interface ArchiveRouteContext {
@@ -54,7 +55,7 @@ export async function handleArchiveAndBackupRoute(
   }
 
   // ArchiveView unified read-only inspection (Memory Index + Open Loops + Dream Journal + Personal Memos)
-  if (req.method === "GET" && routePath === "/persona/archive") {
+  if (req.method === "GET" && (routePath === "/persona/archive" || routePath === "/persona/trajectory")) {
     const rawId = req.query?.id?.trim();
     if (!rawId) {
       return {
@@ -83,6 +84,14 @@ export async function handleArchiveAndBackupRoute(
     }
 
     const personaDir = path.join(personasDir, safeId);
+    if (routePath === "/persona/trajectory") {
+      const weeks = Number(req.query?.weeks ?? 4);
+      const headers = { "cache-control": "no-store" };
+      if (![4, 8, 12].includes(weeks)) return { status: 400, headers, body: { error: "Choose 4, 8 or 12 weeks." } };
+      if (!fs.lstatSync(personaDir).isDirectory()) return { status: 404, headers, body: { error: "Persona unavailable." } };
+      const report = getTrajectory(personaDir, safeId, globalCfg.activities?.personas[safeId], weeks);
+      return { status: 200, headers, body: report };
+    }
     const statePath = path.join(personaDir, "cognitive-state.json");
     let memoryStatus: "ready" | "empty" | "read_error" = "empty";
     let memoryIndex: Array<{

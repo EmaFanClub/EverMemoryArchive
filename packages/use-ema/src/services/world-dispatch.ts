@@ -25,6 +25,7 @@ import {
   type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, getPersonasDir, type UseEmaRuntimeOptions } from "../shared.js";
+import { noteTurn, type TurnMeta } from "./trajectory-store.js";
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
 import {
   ensureRegisteredPenguinAgent,
@@ -67,6 +68,23 @@ function routeSpeech(
   return (posts ?? [])
     .filter(p => p.world === world && (!p.channel || p.channel === channel))
     .map(p => p.text);
+}
+
+async function observeTurn(
+  dir: string,
+  meta: Omit<TurnMeta, "started" | "ended" | "failed" | "posted">,
+  run: () => Promise<PersistentSessionResponse>,
+) {
+  if (meta.preview) return run();
+  const started = Date.now();
+  let result: PersistentSessionResponse | undefined;
+  try {
+    result = await run();
+    return result;
+  } finally {
+    noteTurn(dir, { ...meta, started, ended: Date.now(), failed: !result,
+      posted: routeSpeech(result?.worldPosts, meta.world, meta.channel).length }, result?.toolCalls);
+  }
 }
 
 function recentTurns(ctx: ResolvedCompanionRouteSession, world: string, channel: string): string | undefined {
@@ -292,7 +310,10 @@ export async function dispatchWorldDeferElapsedToAgentSession(
     { ...event, ...dialogueForRoute(options?.globalCfg, ctx.safeId, event.world, event.channelId) },
     nowMs, explicitWorldUrl);
 
-  const res = await ctx.client.runInPersistentSession(prompt, {
+  const res = await observeTurn(path.join(personasDir, ctx.safeId), {
+    world: event.world, channel: event.channelId, kind: "defer",
+    received: 0, shown: 0, preview: false,
+  }, () => ctx.client.runInPersistentSession(prompt, {
     sessionId: ctx.targetSessionId,
     agentId: ctx.chat.agentId,
     projectId: ctx.projectId,
@@ -301,7 +322,7 @@ export async function dispatchWorldDeferElapsedToAgentSession(
     approvalMode: "allow-all",
     thinkingLevel: ctx.thinkingLevel,
     title: `${ctx.charName} · ${event.world || "world"} 常驻会话`,
-  });
+  }));
 
   persistSyntheticTurnBubbles({
     safeId: ctx.safeId,
@@ -368,7 +389,12 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     ctx.safeId,
   );
 
-  const res = await ctx.client.runInPersistentSession(prompt, {
+  const res = await observeTurn(path.join(personasDir, ctx.safeId), {
+    world: event.targetWorld, channel: event.targetChannelId, kind: event.dueSelfSchedule?.kind ?? "idle",
+    received: 0, shown: event.discoveries?.length ?? 0, preview: !!event.preview,
+    reaction: Boolean(drawer && route.initiative === "outgoing" && isDiscoveryWindow(event) && event.sample),
+    wakeId: event.dueSelfSchedule ? `wakeup_${event.dueSelfSchedule.id}_${event.nowMs}` : `wakeup_${event.nowMs}`,
+  }, () => ctx.client.runInPersistentSession(prompt, {
     sessionId: ctx.targetSessionId,
     agentId: ctx.chat.agentId,
     projectId: ctx.projectId,
@@ -378,7 +404,7 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     thinkingLevel: ctx.thinkingLevel,
     ...(drawer && route.initiative === "outgoing" && isDiscoveryWindow(event) && event.sample ? { images: [event.sample.image] } : {}),
     title: `${ctx.charName} · ${event.targetWorld || "world"} 常驻会话`,
-  });
+  }));
 
   const postedBubbles = routeSpeech(res.worldPosts, event.targetWorld, event.targetChannelId);
   persistSyntheticTurnBubbles({
@@ -675,7 +701,10 @@ export async function dispatchWorldInputToAgentSession(
     ...(options?.pendingSelfSchedules ? { pendingSelfSchedules: options.pendingSelfSchedules } : {}),
   });
 
-  const res = await ctx.client.runInPersistentSession(prompt, {
+  const res = await observeTurn(path.join(personasDir, ctx.safeId), {
+    world: primaryWorld, channel: primaryChannel, kind: "chat",
+    received: normalizedBatch.length, shown: 0, preview: false,
+  }, () => ctx.client.runInPersistentSession(prompt, {
     sessionId: ctx.targetSessionId,
     agentId: ctx.chat.agentId,
     projectId: ctx.projectId,
@@ -685,7 +714,7 @@ export async function dispatchWorldInputToAgentSession(
     thinkingLevel: ctx.thinkingLevel,
     title: `${ctx.charName} · ${primaryWorld} 常驻会话`,
     ...(inlineImageUrls.length > 0 ? { images: inlineImageUrls } : {}),
-  });
+  }));
 
   const nowIso = new Date(nowMs).toISOString();
   const latestChat = getPersonaChatState(ctx.safeId, personasDir);

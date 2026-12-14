@@ -30,6 +30,7 @@ import {
   loadPersonaArchive,
   switchArchiveTab,
 } from "./archive.js";
+import { bindTrajectory } from "./trajectory.js";
 import { renderWorldCatalog } from "./worlds.js";
 import { initAvatarCropper } from "./cropper.js";
 import {
@@ -44,6 +45,7 @@ import {
 import type { ArchiveTab, SessionFilter } from "./types.js";
 
 document.addEventListener("DOMContentLoaded", () => {
+  bindTrajectory();
   // Top workflow step navigation
   document.querySelectorAll(".wf-step").forEach((btn) => {
     btn.addEventListener("click", () => {

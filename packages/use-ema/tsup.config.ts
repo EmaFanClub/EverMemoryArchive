@@ -20,6 +20,7 @@ const UI_STYLE_MODULES = [
   "chat-archive.css",
   "worlds-modals.css",
   "studio-budget.css",
+  "trajectory.css",
 ];
 
 function bundleUiStylesheet(): void {
