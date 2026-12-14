@@ -22,6 +22,8 @@
 2. **Possess genuine personality & circadian rhythm:** Operate on organic sleep/wake schedules and conduct autonomous memory consolidation during rest.
 3. **Deepen relationships over time:** Retain shared milestones, personal habits, and emotional nuances.
 
+**Design / 设计** · [多个 Agent，如何共同成为一个「我」](rfcs/RFC-0010-shared-identity.zh.md) · [One first person, many agents](rfcs/RFC-0010-shared-identity.md) · [All RFCs](rfcs/README.md)
+
 ---
 
 ## 📦 Packages in this Repository
