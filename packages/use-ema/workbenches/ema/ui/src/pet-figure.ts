@@ -167,7 +167,8 @@ export async function petFigure(
     if (!still) {
       yaw(3 * Math.sin(0.67 * t));
       pitch(1.4 * Math.sin(t));
-      roll(1.8 * Math.sin(0.46 * t));
+      // Optional listening gesture, clear on every neutral or four-channel frame.
+      roll(1.8 * Math.sin(0.46 * t) + 7.5 * (pose[4] ?? 0));
       body(1.4 * Math.sin(0.57 * t));
       breath(0.5 + 0.46 * Math.sin(t * 1.6));
       const blink = Math.min(1, Math.abs((t % 4.8) - 3.2) * 11);
@@ -201,7 +202,7 @@ export async function petFigure(
     if (typeof data === "number" && Number.isFinite(data)) level = Math.min(1, Math.max(0, data));
     if (
       Array.isArray(data?.pose) &&
-      data.pose.length === 4 &&
+      (data.pose.length === 4 || data.pose.length === 5) &&
       data.pose[3] >= 0 &&
       data.pose.every(
         (v: unknown) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1,

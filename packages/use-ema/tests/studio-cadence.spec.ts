@@ -42,7 +42,17 @@ describe("Studio full-utterance expression track", () => {
     for (const t of [0, 40, 1650, 5700, 8700, 12700, 12800, 15100, NaN])
       expect(frame(t)).toEqual(zero);
     for (const t of [2600, 3850, 7200, 10200, 12100]) expect(frame(t)[0]).toBeGreaterThan(0.2);
-    for (let t = 1900; t < 12800; t += 17) expect(frame(t)[3]).toBeLessThan(0.34);
+    // A breath may renew the expression, but it must never replay the
+    // .805 opening squeeze. The no-pause case below keeps its .34 limit.
+    let run = 0,
+      longest = 0;
+    for (let t = 1900; t < 12800; t += 10) {
+      const lid = frame(t)[3];
+      expect(lid).toBeLessThan(0.61);
+      run = t >= 6000 && lid > 0.46 ? run + 10 : 0;
+      longest = Math.max(run, longest);
+    }
+    expect(longest).toBeGreaterThanOrEqual(350);
     expect(frame(11600)).toEqual(later);
   });
   it("moves later accents when speech moves but the duration does not", () => {
@@ -89,6 +99,49 @@ describe("Studio full-utterance expression track", () => {
     const quiet = deliveryTrack("joy.clear", text, take(8000, []));
     expect(quiet(800)).toEqual(zero);
     expect(quiet(4010)).toEqual(zero);
+  });
+  it("lets the eyes lead a sustained inclination only for the closing question", () => {
+    const pcm = take(12800, [
+      [180, 1460],
+      [1800, 5500],
+      [5910, 8460],
+      [8900, 12450],
+    ]);
+    const question = deliveryTrack("joy.soft", text, pcm);
+    const plain = deliveryTrack("joy.soft", text.replace("？", "。"), pcm);
+    const care = deliveryTrack("care.soft", text, pcm);
+    expect(question(800)).toHaveLength(4);
+    expect(question(800)).toEqual(plain(800));
+    expect(question(10200)[2]).toBeGreaterThan(0.09);
+    expect(question(10200)[4] ?? 0).toBeLessThan(0.05);
+    let held = 0;
+    for (let ms = 10000; ms < 12450; ms += 10) {
+      const v = question(ms);
+      if ((v[4] ?? 0) > 0.6) held += 10;
+      expect(v.every((x) => Number.isFinite(x) && Math.abs(x) <= 1)).toBe(true);
+      expect(plain(ms)[4] ?? 0).toBe(0);
+      expect(care(ms)[3]).toBe(0);
+      if (ms > 10600 && ms < 12100) {
+        expect(v[1]).toBeGreaterThan(0.41);
+        expect(v[2]).toBeGreaterThan(0.22);
+        expect(v[3]).toBeLessThan(0.2);
+      }
+    }
+    expect(held).toBeGreaterThanOrEqual(1100);
+    expect(care(11500)[4]).toBeGreaterThan(0.6);
+    expect(question(12450)).toEqual(zero);
+    expect(question(5700)).toEqual(zero);
+    expect(question(11200)[4]).toBeCloseTo(0.86);
+  });
+  it("does not kick the head or pulse the lids on artificial cuts", () => {
+    const question = deliveryTrack("joy.soft", text, take(3160, [[0, 3160]]));
+    let prev = question(1000);
+    for (let ms = 1010; ms <= 3160; ms += 10) {
+      const v = question(ms);
+      for (let i = 0; i < 5; i++) expect(Math.abs((prev[i] ?? 0) - (v[i] ?? 0))).toBeLessThan(0.07);
+      prev = v;
+    }
+    expect(prev).toEqual(zero);
   });
   it("allows silent long replies to settle after the reading window", () => {
     const pose = deliveryTrack("joy.clear", text);

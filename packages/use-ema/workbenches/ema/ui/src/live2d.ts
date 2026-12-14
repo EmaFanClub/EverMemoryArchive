@@ -18,7 +18,7 @@ export type ModelData = {
 };
 export interface LiveStage {
   mouth(level: number): void;
-  pose(values: import("../../../../src/services/delivery.js").Pose): void;
+  pose(values: import("./delivery-track.js").StagePose): void;
   expressions(active: number[]): void;
   dispose(): void;
 }
