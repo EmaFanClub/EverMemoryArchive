@@ -23,7 +23,7 @@ All core EMA cognitive, memory, training, world, and runtime invariants are defi
 | Data Layout, Explicit TOML Config & Sandbox  | [RFC-0008](../rfcs/RFC-0008-ema-data-and-config.md)                   | `§2.1` No implicit `process.env.*` / Panic-First fail-fast semantics; `§3.1` Workspace never stores memory or world state (dual-whitelist sandbox)                |
 | Unified Memory Model & Hard Feasibility      | [RFC-0009](../rfcs/RFC-0009-memory-model.md)                          | `causal-and-blind-evaluation`, `optional-weight-deterministic-default`, `hard-boundaries-outside-soft-weights`, `implementation-agnostic-model-contract`          |
 
-> **Draft, not a new authorization:** [RFC-0010 — One first person, many agents](../rfcs/RFC-0010-shared-identity.md) proposes `one-accountable-subject`, `provenance-before-inference` and `bounded-dissent`. Read with G-1 and G-2.
+> **Draft, not a new authorization:** [RFC-0010 — Multi-Agent Coordination Protocol: One Actor, Inference Budgets and Response Latency](../rfcs/RFC-0010-shared-identity.md) proposes `one-accountable-subject`, `provenance-before-inference` `bounded-dissent` and `no-inference-barrier`. Read with G-1 and G-2.
 
 > Note: [RFC-0008](../rfcs/RFC-0008-ema-data-and-config.md) currently documents its core rules under `§2.1` and `§3.1` rather than a formal `## Invariants` section; promoting them into named invariants in a future RFC-0008 revision is recommended.
 

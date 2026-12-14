@@ -1,21 +1,25 @@
-# RFC-0010 One first person, many agents
+# RFC-0010 Multi-Agent Coordination Protocol: One Actor, Inference Budgets and Response Latency
 
 [中文](RFC-0010-shared-identity.zh.md)
 
 - Feature Name: `shared-identity`
 - Start Date: 2026-12-14
-- RFC PR: Pending
-- Implementation PR: Separate
+- RFC PR: [#69](https://github.com/EmaFanClub/EverMemoryArchive/pull/69) (v1.0.0)
+- Implementation PR: [#70](https://github.com/EmaFanClub/EverMemoryArchive/pull/70) (local-only)
 
-> **Status and provenance**: Draft · v1.0.0 · targeting `next`. A design contract, not a list of shipped features. Current mechanisms, the first experiment, and future work are distinguished below.
+> **Status**: Draft · v1.1.0 · targeting `next`. `local-only` describes the merged reading policies. `advisory-async` and its admission criteria are proposals, not a deployed scheduler, configuration keys or a service guarantee.
 
 ## Summary
+
+This RFC specifies how multiple contributors offer advice to **one foreground Actor**, and what must stay off the reply path. It covers dispatch, visibility, reconciliation, budget admission and failure. Logical roles are not a deployment topology. There is no requirement to allocate a model instance per role.
+
+Default: **an inbound message neither starts adviser inference nor waits for an adviser vote.** Two local policies can nominate candidates during idle reading. The Actor alone decides whether to act. Existing calls, tools, queues and background consolidation still cost resources.
+
+## Motivation
 
 **The character in an EMA instance owns the first person. No single inference owns the character.** Role-play is the medium; continuity is the promise. Models, prompts, memory engines and contributors are replaceable. They maintain one attributable life, not several independently authoritative autobiographies.
 
 We want people to recognize and love a character over time. Both “that doesn't sound like her” and “I never expected her to like that, but it fits” matter. Affection does not mean obedience, message volume, retention or time spent. No claim about machine consciousness is required.
-
-## Motivation
 
 After a model change, a character can recite every shared event yet disregard boundaries the two parties have respected for years. Conversely, she might develop a taste for an author her companion dislikes, and be all the more endearing for it. Neither recall nor agreement alone distinguishes these cases.
 
@@ -24,6 +28,23 @@ An author may know a character long before finding the words to describe her. A 
 **The day we understood the author is not necessarily the day she changed. Nor does it prove she was always like this.** Rendering “likes reading” as “liked reading before we met” can contradict “I only recently got into books” within the very same request. Correct the portrayal without demanding a fictional conversion story.
 
 ## Guide-level explanation
+
+### Execution units and call paths
+
+| Unit | Input and responsibility | Additional model requests |
+| --- | --- | --- |
+| Actor | Interpret input, act or abstain in the existing foreground session | Existing cost. One turn may involve several requests and tool cycles |
+| Interest and continuity advisers | Nominate fresh slots and grounded follow-ups in eligible idle windows | Two local functions by default, zero requests combined |
+| Index, D₀/D₁ | Existing consolidation policy and independent commit gates | Can use models; account separately, not synchronous reviewers of every message |
+| Future roles such as relationship advice | Optional local judgments, not speakers | Not connected; no dedicated model reserved |
+
+```text
+Inbound → batch / subject queue → existing Actor → World → first successful ack → tail
+Idle    → same subject queue → eligibility → two local policies → ≤2 offers → existing Actor
+Backend → committed evidence → consolidation → existing gates (no vote on the current reply)
+```
+
+A shared identity does not imply shared access to all information. Authorship and memory semantics below define what an adviser may observe or claim.
 
 ### Three clocks
 
@@ -53,6 +74,55 @@ Do not erase old experiences with new instructions or give old inferences a veto
 
 ## Reference-level explanation
 
+### Advisory interface and commit authority
+
+The [reading protocol](../packages/ema/src/activities/reading-council.ts) and [host adapter](../packages/use-ema/src/services/reading-plan.ts) are the first reference implementation. The host owns source material and slot mappings. The projections receive **different** single-use invocation identifiers even if slots overlap.
+
+```text
+InterestView   = { round, choices: [{ slot, draw }], wander }
+ContinuityView = { round, choices: [{ slot, link: "byline" | "section" | "revisit" }] }
+Advice         = { round, slots: number[] }  // interest 0..2; continuity 0..1
+```
+
+Only distinct slots in the current invitation are eligible. Reject additional fields, stale and cross-role responses. Reconcile by role, not completion order: first fresh, continuation, second fresh; deduplicate by slot and take at most two. On failure or timeout use the other role alone; no valid recommendations means no offer. Recheck directory, route, window and author version on single-use handoff. **Advice confers no authority to speak, commit, certify reading or write memory.**
+
+### Inference and concurrency budgets
+
+These are protocol constraints, not TOML settings. Account by subject, foreground/background path, model and billing window. A character turn, a provider request, a persistent session and a concurrency slot are four different units.
+
+| Execution profile | Added adviser requests on direct replies | Background advisers | Failure or lack of budget |
+| --- | --- | --- | --- |
+| `local-only` (current default) | `extra_model_requests = 0` | `paid_advisers = 0`; only local policies during idle reading | Ignore invalid advice; retain the Actor |
+| `advisory-async` (optional future) | Also zero; read only valid results already available | Explicit opt-in; initial pilot at most one paid recommendation in flight per subject, separately limited globally | Fall back immediately; no waiting, catch-up call or use of essential funds |
+
+A background model may process minimal projections only within the authorized cognition pipeline. It must not start an independent session acting as the character. Do not fan out full transcripts. Reserve foreground capacity first. Bound background requests, input/output tokens, spend and deadline. Missing rates, unknown capacity or no global slot means no new paid advice. Coalesce identical work; cancel or discard stale results by subject, route, edition, evidence cursor and expiry. Cancellation is not a refund. Retries count. See [G-1/G-2](../specs/ARCHITECTURE.md).
+
+Price each request by cache reads, uncached input and output at their respective rates, plus separate tool and media costs. Missing prices mean unknown, not free. Report foreground, idle, D₀/D₁ and incremental advisers separately. Never add host request counts to EMA turn records. Zero new requests does not guarantee unchanged tokens in the main request. Even with incomplete pricing report requests and all three token buckets, not a substitute rate from another model.
+
+### First response and queueing
+
+For reply-eligible input use timestamps from a single correlated chain:
+
+```text
+T_queue     = actor_start - enqueued
+T_first_ack = first_confirmed_outbound - inbound_received
+            = (enqueued - inbound_received) + T_queue
+              + (first_confirmed_outbound - actor_start)
+T_tail      = turn_end - first_confirmed_outbound
+```
+
+`inbound_received` is local receipt, not the user's clock. For batches record first and last arrival, counting user wait from the first. First token, tool completion, platform acknowledgement, user read and turn end are not interchangeable. Count missing receipts, silence, failures, timeouts and mismatches separately, never as zero latency. Without reliable correlation report only the observed segment.
+
+**Current limitations**: the [foreground queue](../packages/use-ema/src/services/chat-session.ts) serializes turns per subject. An [idle turn](../packages/use-ema/src/services/companion-lifecycle.ts) also holds the queue, so inbound may wait for the entire turn. [Dispatch timing](../packages/use-ema/src/services/world-dispatch.ts) starts at the Actor call and does not measure end-to-end latency. Local policies wait in parallel with a default asynchronous timeout of 100 ms, clamped to 1–250 ms. Timers cannot preempt synchronous execution or bound the model, network or queue. This is not a first-response guarantee.
+
+**Proposed control**: give inbound priority over queued idle work. Run cancellable computation outside the queue; validate and commit only current results inside it. Inbound invalidates disposable idle work. Reconcile irreversible actions before proceeding; do not resend. Background work must leave foreground inference capacity available. Parallel fan-out alone does not solve latency: a barrier still waits for the slowest model.
+
+### Paid adviser admission tests (not enabled)
+
+- Compare no advice, local policies and asynchronous advice with identical prefixes, models, tools and concurrency. Exercise bursts during idle work, stalls, reordering, budget exhaustion and changes in authorization.
+- Hard gates: no new adviser inference on inbound, no barrier waiting for remote advice, no duplicate send. Respect allocated concurrency and daily spend. Fall back to local policies on breach.
+- Proposed regression gate, not a live SLA: at least 200 correlated replies per arm per route. Report total attempts, missingness, P50/P95 for queue and first ack, failure rate and spend. First ack P95 must not regress more than 5% relative to local policies, with no increase in failures or missingness. Keep the default if data or pricing is incomplete or blind evaluation shows no user benefit.
+
 ### Existing seams
 
 1. The base model and training supply dispositions and capacity. Anchors, persona and runtime prefix determine whom to portray. Memory and environment supply the journey so far. Versioned `origin-taste.json` supplements the portrayal, not model weights or immutable anchors. See [RFC-0004](RFC-0004-in-context-memory-index-and-os.md) and [Native](../docs/NATIVE.md).
@@ -60,19 +130,9 @@ Do not erase old experiences with new instructions or give old inferences a veto
 3. The [lifecycle](../packages/use-ema/src/services/companion-lifecycle.ts) distinguishes commitments from discovery windows. [Reading windows](../packages/use-ema/src/services/reading.ts) distinguish an offer from an opened excerpt. [World receipts](../packages/ema/src/cognition/world-posts.ts) and [trace parsing](../packages/ema/src/cognition/trace-parser.ts) bound what may be indexed. Preserve the confirmation semantics of each World; do not promise exactly-once delivery.
 4. [RFC-0006](RFC-0006-memory-compaction.md) and [RFC-0007](RFC-0007-dreaming-and-background-consolidation.md) already govern compaction, dreaming and background commits. Workers can refine indexes and interpretations, not rewrite anchors by debate. Training, consolidation, author edits and acting have different write authorities.
 
-### Who can say “I”?
+### Visibility and authority
 
 Multiple agents means divided judgment, not a full model per function or one self per private session. Welcome dissent. No participant may unilaterally promote a hypothesis, send a draft, or substitute a local goal for the subject's. Study overreach, contamination and disagreement as testable failure modes, not presumed motives.
-
-```text
-World / Studio / scheduled wake
-  → foreground queue: establish scope and freeze evidence
-      ├─ interest: what might be worth exploring?    ┐
-      ├─ memory: what did I actually encounter?      ├─ disagree or abstain; advise only
-      └─ relationship: is now a good time to share?  ┘
-  → check provenance, permission, version, deadline → one Actor may act or abstain
-  → existing World execution and receipts → observable trajectory / memory → consolidation
-```
 
 No group chat or exchange of private reasoning. Parallel contributors receive different projections of a common snapshot. **One subject does not mean universally shared information.** Bind evidence to instance, persona, World, channel and scope. Cross-context dispositions do not authorize quoting another conversation.
 
@@ -118,6 +178,12 @@ Correction and forgetting are part of memory. A new revision cannot invent event
 
 A reader can close the book in silence. Neither silence nor a missing vote means assent.
 
+### no-inference-barrier
+
+> Foreground decisions on inbound messages must not depend on the completion of additional adviser inference. The single-Actor path remains complete without advice.
+
+This limits coordination dependencies, not provider latency.
+
 ## Drawbacks
 
 One decision path can bottleneck. Additional participants increase latency, cost, exposure and failure modes; summaries may inherit the same error. Bound context, concurrency and waits. Keep a single-Actor control and rollback. Structural success does not prove good portrayal.
@@ -143,6 +209,10 @@ Let ordinary users see “encountered → chose → came back” alongside an ex
 ---
 
 ## Changes
+
+### v1.1.0
+
+- Reframe around the multi-agent protocol: execution units, interface, incremental costs, queue limitations, first-ack measurement and the paid pilot gate. Preserve continuity semantics and stable file names.
 
 ### v1.0.0
 

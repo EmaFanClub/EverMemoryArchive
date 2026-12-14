@@ -24,4 +24,4 @@
 | [RFC-0007-dreaming-and-background-consolidation.zh.md](RFC-0007-dreaming-and-background-consolidation.zh.md) / [EN](RFC-0007-dreaming-and-background-consolidation.md) | 梦境自省与后台并行记忆巩固引擎（Dreaming 算法） | In Review |
 | [RFC-0008-ema-data-and-config.zh.md](RFC-0008-ema-data-and-config.zh.md) / [EN](RFC-0008-ema-data-and-config.md) | EMA 数据布局、TOML 配置与沙箱隔离规范 | In Review |
 | [RFC-0009-memory-model.zh.md](RFC-0009-memory-model.zh.md) / [EN](RFC-0009-memory-model.md) | 记忆模型统一形式化规范（Memory Model） | Draft |
-| [RFC-0010-shared-identity.zh.md](RFC-0010-shared-identity.zh.md) / [EN](RFC-0010-shared-identity.md) | 多个 Agent，如何共同成为一个「我」 | Draft |
+| [RFC-0010-shared-identity.zh.md](RFC-0010-shared-identity.zh.md) / [EN](RFC-0010-shared-identity.md) | 多 Agent 协作协议：单一 Actor、推理预算与响应时延 | Draft |
