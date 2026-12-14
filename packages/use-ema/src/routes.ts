@@ -4,6 +4,9 @@
  */
 
 import { Hono } from "hono";
+import { resolveEmaConfig } from "./shared.js";
+import { speakBubble } from "./services/speak-bubble.js";
+import type { EmaTtsSynthesizer } from "@prism-shadow/EverMemoryArchive";
 import {
   EMA_ROUTER_MAX_BODY_BYTES,
   PayloadTooLargeError,
@@ -22,6 +25,7 @@ import type {
 
 export interface UseEmaRoutesDeps extends UseEmaRuntimeOptions {
   host?: WorkbenchHost;
+  getTtsSynthesizer?: () => EmaTtsSynthesizer | null;
   checkProactiveOutboundBrake?: (
     req: ProactiveOutboundBrakeRequest,
   ) => ProactiveOutboundBrakeDecision;
@@ -133,6 +137,13 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
           return c.json({ error: "Request body must be valid JSON." }, 400);
         }
       }
+    }
+
+    if (subPath === "/persona/voice") {
+      if (c.req.method !== "POST") return c.json({ error: "POST required." }, 405);
+      if (!/^application\/json(?:\s*;|$)/i.test(c.req.header("content-type") ?? ""))
+        return c.json({ error: "JSON required." }, 415);
+      return speakBubble(body, resolveEmaConfig(deps).personasDir, deps.getTtsSynthesizer);
     }
 
     const res = await handleWorkbenchRequest(

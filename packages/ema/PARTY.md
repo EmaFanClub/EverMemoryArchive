@@ -1,6 +1,6 @@
 # Party · 听见群聊，不替角色说话
 
-`@prism-shadow/ema-party` 是 EMA 的群聊旁听模块，不是另一个人格，也不是一个需要单独启动的进程。它只回答一件事：这条**旁听**到的消息，有没有可靠证据说明不该作为新的来信？
+`@prism-shadow/EverMemoryArchive/world-sdk` 提供 EMA 内置的群聊旁听模块，不是另一个人格，也不是一个需要单独启动的进程。它只回答一件事：这条**旁听**到的消息，有没有可靠证据说明不该作为新的来信？
 
 - A 引用了 B 的消息，B 是其他成员：保留为有限的群聊背景，不打断角色手上的事。
 - A 引用的是角色自己：交给原有对话流程判断，**不保证回复**，更不推断 A 在赞同。
@@ -12,7 +12,7 @@
 每个世界实例创建一个监听器，时间用毫秒。适配器验证来源、限定房间并将平台标识转换为不透明的键；不要传消息正文、账户或昵称。先判定，再登记本条消息。可以实现同一 `PartyListener` 接口替换默认实现。
 
 ```ts
-import { createPartyListener } from "@prism-shadow/ema-party";
+import { createPartyListener } from "@prism-shadow/EverMemoryArchive/world-sdk";
 
 const party = createPartyListener();
 const now = Date.now();

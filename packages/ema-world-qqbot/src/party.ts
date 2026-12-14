@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import { createPartyListener, type Attention, type PartyListener } from "@prism-shadow/ema-party";
+import {
+  createPartyListener,
+  type PartyAttention,
+  type PartyListener,
+} from "@prism-shadow/EverMemoryArchive/world-sdk";
 import type { ObserverGroupContextMessage } from "./observer.js";
 import type { QQBotWorldConfig } from "./world-helpers.js";
 
@@ -44,7 +48,7 @@ export class QQParty {
     m: ObserverGroupContextMessage,
     body: unknown,
     now: number,
-  ): Attention | undefined {
+  ): PartyAttention | undefined {
     if (!this.enabled(cfg) || !this.listener) return;
     const raw = body as Record<string, unknown>;
     const room = digest([channel, m.groupId, cfg.observerBotUserId!]);
@@ -68,7 +72,7 @@ export class QQParty {
       return undefined;
     }
   }
-  count(d: Attention) {
+  count(d: PartyAttention) {
     if (d.action === "context") {
       if (d.reason === "stale") this.counts.stale++;
       else this.counts.toOthers++;

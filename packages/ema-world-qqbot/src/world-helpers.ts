@@ -3,7 +3,7 @@
  */
 
 import crypto from "node:crypto";
-import type { PartyListener } from "@prism-shadow/ema-party";
+import type { PartyListener } from "@prism-shadow/EverMemoryArchive/world-sdk";
 import type {
   EmaAttachment,
   EmaInput,

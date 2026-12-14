@@ -1,0 +1,66 @@
+import { sanitizeTextForMiniMaxTts, type EmaTtsSynthesizer } from "@prism-shadow/EverMemoryArchive";
+import { SAFE_SEGMENT_RE } from "../shared.js";
+import { readSavedChat } from "./chat-session.js";
+import { personaExists } from "./persona-store.js";
+
+const fail = (status: number, error: string) =>
+  Response.json({ error }, { status, headers: { "Cache-Control": "no-store" } });
+
+// A read of a single, already-visible companion bubble, never a free-text
+// synthesis or world-post action. It cannot start an actor or create a session.
+export async function speakBubble(
+  input: unknown,
+  dir: string,
+  getTts?: () => EmaTtsSynthesizer | null,
+): Promise<Response> {
+  if (!input || typeof input !== "object" || Array.isArray(input))
+    return fail(400, "invalid_selection");
+  const { id, messageId } = input as Record<string, unknown>;
+  if (
+    Object.keys(input).length !== 2 ||
+    typeof id !== "string" ||
+    !SAFE_SEGMENT_RE.test(id) ||
+    typeof messageId !== "string" ||
+    !messageId.trim() ||
+    messageId.length > 160
+  )
+    return fail(400, "invalid_selection");
+
+  const session = personaExists(id, dir) ? readSavedChat(id, dir) : undefined;
+  const matches =
+    session?.personaId === id ? session.messages.filter((m) => m?.id === messageId) : [];
+  const msg = matches.length === 1 ? matches[0] : undefined;
+  if (
+    msg?.role !== "companion" ||
+    msg.speaker !== id ||
+    typeof msg.text !== "string" ||
+    !msg.text.trim()
+  )
+    return fail(404, "no_companion_reply");
+
+  try {
+    const tts = getTts?.();
+    if (!tts?.isConfigured) return fail(503, "not_configured");
+    const { maxChars, allowOfficialTags } = tts.getPublicStatus();
+    // Never silently clip a reply, or fall back to reading OS/actions.
+    if (Array.from(msg.text).length > maxChars) return fail(422, "too_long");
+    let text: string;
+    try {
+      text = sanitizeTextForMiniMaxTts(msg.text, { maxChars, allowOfficialTags });
+    } catch {
+      return fail(422, "no_speech");
+    }
+    if (!text) return fail(422, "no_speech");
+    const out = await tts.synthesize({ text, outputFormat: "mp3" });
+    if (out.format !== "mp3" || !out.bytes.byteLength) return fail(502, "voice_unavailable");
+    return new Response(new Uint8Array(out.bytes), {
+      headers: {
+        "Content-Type": "audio/mpeg",
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  } catch {
+    return fail(502, "voice_unavailable");
+  }
+}

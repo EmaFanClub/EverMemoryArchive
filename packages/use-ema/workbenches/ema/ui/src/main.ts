@@ -1,4 +1,5 @@
 import { buttonById, inputById, selectById, state, textAreaById } from "./state.js";
+import { leaveStage, stopSpeech } from "./sound-stage.js";
 import { closeModelDropdown, loadAvailableModels } from "./models.js";
 import {
   closeCompanionDropdown,
@@ -382,3 +383,6 @@ document.addEventListener("DOMContentLoaded", () => {
     void loadBudgetSummary({ silent: true });
   }, 600);
 });
+
+window.addEventListener("pagehide", leaveStage);
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopSpeech(); });

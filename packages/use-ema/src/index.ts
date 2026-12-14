@@ -443,6 +443,7 @@ export class UseEmaPlugin {
       builtinPersonas,
       worldPlugins: contributedWorldMeta,
       worldHub: this.worldHub,
+      getTtsSynthesizer: senses.refreshSensesFromConfig,
       checkProactiveOutboundBrake: companion.checkProactiveOutboundBrake,
     });
   }

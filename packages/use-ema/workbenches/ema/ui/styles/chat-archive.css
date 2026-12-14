@@ -578,3 +578,65 @@
   color: var(--fg-secondary);
   line-height: 1.45;
 }
+
+/* Chat: an optional, device-only avatar; keep room for the transcript and composer. */
+#ema-stage {
+  flex: 0 0 auto;
+  margin: 0 18px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--fg-secondary);
+  font-size: 12px;
+}
+.ema-stage-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:6px 0; }
+#ema-sound-status { margin-left:auto; }
+#ema-local-panel {
+  padding: 4px 12px 10px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  line-height: 1.65;
+  max-height: 23vh;
+  overflow: auto;
+}
+#ema-local-panel label { position:relative; overflow:hidden; }
+#ema-local-panel input[type="file"] { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+#ema-local-panel label:focus-within { outline: 1px solid var(--fg); }
+.ema-live2d {
+  display:block;
+  width:100%;
+  height:clamp(112px, 30vh, 320px);
+  border:0;
+  background:radial-gradient(ellipse at 50% 92%, var(--surface-hover), transparent 74%);
+}
+.ema-listen[aria-pressed="true"] { color:var(--status-ok); }
+#ema-close-model[hidden] { display:none; }
+@media (max-height: 550px) {
+  .ema-live2d { height: 18vh; }
+  #ema-stage { margin: 0 8px; }
+}
+#ema-local-panel input[type="checkbox"] { vertical-align: middle; accent-color: var(--fg); }
+#ema-local-panel p + p { margin-top: 5px; }
+#ema-local-panel label { cursor:pointer; }
+@media (min-width: 880px) {
+  .chat-stage:has(.ema-live2d) {
+    max-width: 1300px;
+    display:grid;
+    grid-template-columns: minmax(260px, 38%) minmax(0,1fr);
+    grid-template-rows: minmax(0,1fr) auto;
+  }
+  #ema-stage:has(.ema-live2d) {
+    grid-column:1;
+    grid-row:1 / -1;
+    min-height:0;
+    display:flex;
+    flex-direction:column;
+    margin: 0;
+    padding: 6px 12px 0;
+    border-right: 1px solid var(--border-subtle);
+    border-bottom: 0;
+  }
+  #ema-stage:has(.ema-live2d) #ema-live-viewport { flex:1; min-height:0; }
+  .ema-live2d { height:100%; }
+  #ema-stage:has(.ema-live2d) ~ * { min-width:0; grid-column:2; }
+}

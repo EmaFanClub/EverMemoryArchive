@@ -7,7 +7,7 @@
 
 import crypto from "node:crypto";
 import { QQParty } from "./party.js";
-import type { Attention } from "@prism-shadow/ema-party";
+import type { PartyAttention } from "@prism-shadow/EverMemoryArchive/world-sdk";
 import { BoundFlowPairs } from "./flow-pairs.js";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
@@ -469,7 +469,7 @@ export class QQBotObserverBridge {
     },
     rawBody: unknown,
     nowMs: number,
-    attention?: Attention,
+    attention?: PartyAttention,
   ): void {
     const mapped = this.resolveOfficialChannelForObserverGroup(ctxMsg.groupId);
     if (!mapped) return;

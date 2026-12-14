@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { createPartyListener } from "../src/index.js";
+import { createPartyListener } from "../src/world-sdk.js";
 const t = 1760000000000;
 const note = { room: "a", key: "123", at: t, now: t, author: "member" as const };
 const msg = { room: "a", reply: "123", at: t + 200, now: t + 210 };

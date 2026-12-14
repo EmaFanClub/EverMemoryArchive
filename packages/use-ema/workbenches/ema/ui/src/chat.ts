@@ -11,6 +11,8 @@ import {
   toErrorMessage,
 } from "./state.js";
 
+import { beginStudioReply, connectStage, leaveStage, voiceButton } from "./sound-stage.js";
+
 let chatLoadSeq = 0;
 
 export async function loadChatSession(personaId: string): Promise<void> {
@@ -55,6 +57,7 @@ export function renderUseChatStream() {
           <div class="msg-content">
             <div class="msg-meta">
               <span class="msg-speaker">${escapeHtml(charName)}</span>
+              ${m.role === "companion" && msgId && m.speaker === state.currentId && m.text?.trim() ? voiceButton(msgId) : ""}
               ${
                 hasOs
                   ? `<button class="msg-os-toggle" data-toggle-os="${escapeHtml(m.id)}" type="button">${
@@ -84,6 +87,7 @@ export function renderUseChatStream() {
     });
   });
 
+  connectStage(stream);
   stream.scrollTop = stream.scrollHeight;
 }
 
@@ -91,6 +95,7 @@ export async function sendChatMessage(rawText: string): Promise<void> {
   const text = (rawText || "").trim();
   if (!text || state.chatSending) return;
   state.chatSending = true;
+  const narrate = beginStudioReply();
 
   const useBtn = buttonById("btn-use-send");
   if (useBtn) {
@@ -132,6 +137,7 @@ export async function sendChatMessage(rawText: string): Promise<void> {
     if (targetId !== state.currentId) return;
     state.chat = data.chat;
     renderUseChatStream();
+    narrate?.(data.reply);
   } catch (err) {
     if (targetId !== state.currentId) return;
     showError(`对话请求失败: ${toErrorMessage(err)}`);
@@ -146,6 +152,7 @@ export async function sendChatMessage(rawText: string): Promise<void> {
 }
 
 export async function resetChatSession() {
+  leaveStage();
   const targetId = state.currentId;
   try {
     const res = await fetch(apiUrl("persona/chat"), {

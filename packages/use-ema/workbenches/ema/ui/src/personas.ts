@@ -11,7 +11,8 @@ import {
   textAreaById,
   toErrorMessage,
 } from "./state.js";
-import { loadChatSession, renderWorkspaceBar } from "./chat.js";
+import { loadChatSession, renderUseChatStream, renderWorkspaceBar } from "./chat.js";
+import { leaveStage } from "./sound-stage.js";
 import { loadTrajectory, resetTrajectory } from "./trajectory.js";
 import { loadPersonaArchive, renderMemoryDrawer } from "./archive.js";
 import { renderTrainView } from "./train.js";
@@ -48,6 +49,8 @@ export function switchStep(step: string | null | undefined): void {
   }
 
   state.step = activeView as StudioStep;
+  if (activeView !== "use") leaveStage();
+  else if (state.currentId) renderUseChatStream();
   document.querySelectorAll(".wf-step").forEach((btn) => {
     btn.classList.toggle("active", btn.getAttribute("data-step") === activeNav);
   });
@@ -299,6 +302,11 @@ export async function loadPersona(personaId: string): Promise<void> {
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
     const persona: PersonaDetail = data.persona;
+    if (state.currentId !== personaId) {
+      leaveStage();
+      state.chat = null;
+      document.getElementById("use-messages-stream")?.replaceChildren();
+    }
     state.currentId = personaId;
     state.persona = persona;
 

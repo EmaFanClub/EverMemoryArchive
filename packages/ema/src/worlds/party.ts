@@ -3,33 +3,33 @@
  * The host chooses when candidates can enter its existing conversation flow.
  * No message text, contact identifiers, model calls, timers or outbound tools.
  */
-export type Author = "companion" | "member";
-export type Audience = Author | "unresolved" | "unspecified";
-export type Observation = {
+export type PartyAuthor = "companion" | "member";
+export type PartyAudience = PartyAuthor | "unresolved" | "unspecified";
+export type PartyObservation = {
   /** Opaque route and transport keys, scoped to one adapter instance. */
   room: string;
   key: string;
-  author: Author;
+  author: PartyAuthor;
   at: number;
   now: number;
 };
-export type Candidate = Pick<Observation, "room" | "at" | "now"> & {
+export type PartyCandidate = Pick<PartyObservation, "room" | "at" | "now"> & {
   /** undefined: no quote; null: a quote without a single reliable target. */
   reply?: string | null;
 };
-export type Attention =
+export type PartyAttention =
   | { action: "context"; reason: "addressed_elsewhere" | "stale" }
-  | { action: "consider"; audience: Exclude<Audience, "member"> };
+  | { action: "consider"; audience: Exclude<PartyAudience, "member"> };
 
 export interface PartyListener {
-  observe(event: Observation): void;
-  decide(candidate: Candidate): Attention;
+  observe(event: PartyObservation): void;
+  decide(candidate: PartyCandidate): PartyAttention;
   dispose(): void;
 }
 
 const hour = 3_600_000;
 const validKey = (key: string) => !!key && key.length <= 128;
-type Mark = { author: Author | "unresolved"; at: number; until: number };
+type Mark = { author: PartyAuthor | "unresolved"; at: number; until: number };
 
 /**
  * Resolve a quote by a prior message in the exact room. A missing reference

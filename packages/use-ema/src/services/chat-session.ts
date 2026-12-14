@@ -119,10 +119,10 @@ function getDefaultChatSeed(
   };
 }
 
-export function getPersonaChatState(
+export function readSavedChat(
   personaId: string,
-  personasDir = getPersonasDir(),
-): PersonaChatSession {
+  personasDir: string,
+): PersonaChatSession | undefined {
   const safeId = assertSafeId(personaId, "persona id");
   const personaPath = path.join(personasDir, safeId);
   const chatPath = path.join(personaPath, "chat-session.json");
@@ -136,6 +136,17 @@ export function getPersonaChatState(
       warnNonFatal("chat-session", err);
     }
   }
+  return undefined;
+}
+
+export function getPersonaChatState(
+  personaId: string,
+  personasDir = getPersonasDir(),
+): PersonaChatSession {
+  const safeId = assertSafeId(personaId, "persona id");
+  const saved = readSavedChat(safeId, personasDir);
+  if (saved) return saved;
+  const personaPath = path.join(personasDir, safeId);
   const seed = getDefaultChatSeed(safeId, personasDir);
   if (fs.existsSync(personaPath)) {
     writeChatSessionAtomic(personaPath, seed);

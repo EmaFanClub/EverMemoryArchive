@@ -52,7 +52,6 @@
     }
   },
   "devDependencies": {
-    "@prism-shadow/ema-party": "workspace:*",
     "@prism-shadow/EverMemoryArchive": "workspace:*",
     "@prismshadow/penguin-core": "^0.2.21"
   }

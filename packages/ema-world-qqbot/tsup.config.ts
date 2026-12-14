@@ -7,11 +7,10 @@ export default defineConfig({
   format: ["esm"],
   platform: "node",
   target: "node24",
-  dts: { resolve: ["@prism-shadow/ema-party"] },
+  dts: true,
   clean: true,
   removeNodeProtocol: false,
   noExternal: [
-    "@prism-shadow/ema-party",
     "@prism-shadow/EverMemoryArchive",
     "@prismshadow/penguin-core",
     "hono",
