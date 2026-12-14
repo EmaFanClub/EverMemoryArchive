@@ -6,6 +6,8 @@
  */
 
 import crypto from "node:crypto";
+import { QQParty } from "./party.js";
+import type { Attention } from "@prism-shadow/ema-party";
 import { BoundFlowPairs } from "./flow-pairs.js";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
@@ -35,6 +37,7 @@ import {
 } from "./world-helpers.js";
 
 export interface QQBotObserverBridgeDeps {
+  readonly party?: QQBotWorldOptions["party"];
   readonly getConfig: () => QQBotWorldConfig;
   readonly store: SqliteWorldStore;
   readonly now: () => number;
@@ -50,12 +53,14 @@ export class QQBotObserverBridge {
   private readonly deps: QQBotObserverBridgeDeps;
   private readonly observerContext = new ObserverGroupContextBuffer();
   private readonly boundPairs = new BoundFlowPairs();
+  private readonly party: QQParty;
   private readonly seenObserverFlowIds = new Set<string>();
   private observerPushCount = 0;
   private observerLiveFlowForwardedCount = 0;
 
   constructor(deps: QQBotObserverBridgeDeps) {
     this.deps = deps;
+    this.party = new QQParty(deps.party);
     const cfg = deps.getConfig();
     this.wsObserver = new OneBotWsObserver({
       wsUrl: cfg.observerWsUrl,
@@ -92,6 +97,7 @@ export class QQBotObserverBridge {
 
   dispose(): void {
     this.boundPairs.dispose();
+    this.party.dispose();
     this.wsObserver.dispose();
   }
 
@@ -163,6 +169,17 @@ export class QQBotObserverBridge {
   async ensureBatchFacesEnriched(batch: ReadonlyArray<EmaInput>): Promise<EmaInput[]> {
     const nowMs = this.deps.now();
     const contextLimit = this.getEffectiveObserverContextLimit();
+    // The official and paired observer IDs are different namespaces. Export
+    // only an ordinal within this batch, never the mapping itself.
+    const links = this.deps.getConfig().observerUserMap;
+    const slots = new Map<string, number>();
+    const labels = links && batch.length > 1 ? batch.map(m => {
+      const id = m.sender.id;
+      const key = m.metadata?.observerFollowUp === true ? id
+        : Object.hasOwn(links, id) ? "obs:" + links[id] : "official:" + id;
+      if (!slots.has(key)) slots.set(key, slots.size + 1);
+      return slots.get(key)!;
+    }) : undefined;
     let anyNeedsFaceEnrich = false;
     for (const item of batch) {
       const labels = Array.isArray(item.metadata?.rawMarketFaceLabels)
@@ -252,6 +269,7 @@ export class QQBotObserverBridge {
                   ...(nextItem.metadata ?? {}),
                   recentGroupContext: recent.map((m) => ({
                     sender: m.senderName,
+                    ...(m.partyAudience === "member" ? { audience: "member" } : {}),
                     text: m.text,
                     eventTime: m.eventTime,
                   })),
@@ -262,6 +280,7 @@ export class QQBotObserverBridge {
         }
       }
 
+      if (labels) nextItem = { ...nextItem, metadata: { ...nextItem.metadata, partySlot: labels[idx] } };
       enriched.push(nextItem);
     }
     return enriched;
@@ -278,6 +297,7 @@ export class QQBotObserverBridge {
     contextEnabled: boolean;
     botUserBound: boolean;
     pairedFlowEnabled: boolean;
+    party: ReturnType<QQParty["status"]>;
     contextBufferedMessagesCount: number;
     liveFlowForwardedCount: number;
     lastPushAt: number | null;
@@ -307,6 +327,7 @@ export class QQBotObserverBridge {
       contextEnabled: ctxEnabled,
       botUserBound: Boolean(cfg.observerBotUserId),
       pairedFlowEnabled: ctxEnabled && Boolean(cfg.observerUserMap),
+      party: this.party.status(cfg, ctxEnabled),
       contextBufferedMessagesCount: ctxStats.messageCount,
       liveFlowForwardedCount: this.observerLiveFlowForwardedCount,
       lastPushAt: stats.lastPushAt,
@@ -409,9 +430,15 @@ export class QQBotObserverBridge {
     if (!ctxMsg || !allowedGroups.has(ctxMsg.groupId)) return;
     // An observer can see our own post before the REST acknowledgement arrives.
     // Never let that echo create a user turn, cancel a burst, or enter the recap.
-    if (ctxMsg.userId === this.deps.getConfig().observerBotUserId) return;
-    this.observerContext.record(ctxMsg, nowMs);
-    this.maybeForwardLiveFlow(ctxMsg, body, nowMs);
+    const cfg = this.deps.getConfig();
+    const channel = this.resolveOfficialChannelForObserverGroup(ctxMsg.groupId)?.channelId;
+    const attention = channel ? this.party.observe(cfg, channel, ctxMsg, body, nowMs) : undefined;
+    if (ctxMsg.userId === cfg.observerBotUserId) return;
+    if (attention?.action === "context" && attention.reason === "addressed_elsewhere")
+      ctxMsg.partyAudience = "member";
+    if (attention?.action !== "context" || attention.reason !== "stale")
+      this.observerContext.record(ctxMsg, nowMs);
+    this.maybeForwardLiveFlow(ctxMsg, body, nowMs, attention);
   }
 
   private resolveOfficialChannelForObserverGroup(
@@ -442,6 +469,7 @@ export class QQBotObserverBridge {
     },
     rawBody: unknown,
     nowMs: number,
+    attention?: Attention,
   ): void {
     const mapped = this.resolveOfficialChannelForObserverGroup(ctxMsg.groupId);
     if (!mapped) return;
@@ -509,7 +537,7 @@ export class QQBotObserverBridge {
       ? `msg:${ctxMsg.groupId}:${ctxMsg.messageId}`
       : `txt:${ctxMsg.groupId}:${ctxMsg.userId}:${Math.floor(nowMs / 2000)}:${content.slice(0, 40)}`;
     if (this.seenObserverFlowIds.has(dedupeKey)) {
-      if (bound && Object.values(bound).includes(ctxMsg.userId)) {
+      if (attention?.action !== "context" && bound && Object.values(bound).includes(ctxMsg.userId)) {
         this.observerContext.forget(ctxMsg.groupId, ctxMsg.messageId);
       }
       return;
@@ -520,6 +548,12 @@ export class QQBotObserverBridge {
       if (oldest) this.seenObserverFlowIds.delete(oldest);
     }
 
+    // Never queue a positive reply-to-peer or stale replay as new user input:
+    // otherwise even a silent turn cancels an arrangement and advances the watermark.
+    if (attention?.action === "context") {
+      this.party.count(attention);
+      return;
+    }
     flow.recentObserverMessages = recordRecentFlowMessage(
       flow.recentObserverMessages,
       normContent,
@@ -547,6 +581,7 @@ export class QQBotObserverBridge {
       metadata: {
         eventType: "OBSERVER_LIVE_FLOW",
         observerFollowUp: true,
+        ...(attention && attention.audience !== "unspecified" ? { partyAudience: attention.audience } : {}),
         observerGroupId: ctxMsg.groupId,
         groupOpenId: mapped.groupOpenId,
         ...(flow.targetPersona ? { targetPersona: flow.targetPersona } : {}),
@@ -554,6 +589,7 @@ export class QQBotObserverBridge {
     };
 
     const forward = () => {
+      if (attention) this.party.count(attention);
       this.observerLiveFlowForwardedCount += 1;
       this.deps.onLiveFlowInbound(obsInput, mapped.groupOpenId, nowMs);
     };

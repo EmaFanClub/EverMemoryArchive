@@ -309,6 +309,12 @@ export function buildWorldAgentTurnPrompt(
     ...(mediaHint ? [mediaHint] : []),
     ...(permissionHint ? [permissionHint] : []),
     ...(observerFollowUpHint ? [observerFollowUpHint] : []),
+    ...(xmlPayload.includes('<Name>多人</Name>') ? [
+      "按每句的 speaker 区分发言者，编号仅在本轮有效。同名也可能是不同的人，不要把某个人的反应当作全群的意思。",
+    ] : []),
+    ...(xmlPayload.includes(' replyTo="') ? [
+      "replyTo 标的是引用对象：companion 是回复你，member 是回复别的成员，unresolved 是未核实。引用不是同意；旁人的对话只是背景。",
+    ] : []),
     `请作为你自己在真实聊天中自然回应：如需发消息给对方，请直接调用 exec_command 执行：`,
     `ema world post${urlFlag} /world/${worldId}/actions/message.post --channel "${channelId}" --message "你的回复"`,
     ...(options?.dialogue === "native"

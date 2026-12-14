@@ -139,6 +139,12 @@ export function getWorldSummaryAndStatus(
           : live.observer?.active
             ? " · 表情观察者已接入"
             : "";
+      const party = live.observer?.party;
+      const partyPart = party?.enabled
+        ? " · Party 本次运行：引用回复角色 " + party.toCompanion +
+          "，回复别人 " + party.toOthers + "，引用不明 " + party.unresolved +
+          "，过时跳过 " + party.stale
+        : "";
       const permPart = permissionAlert ? ` · ${permissionAlert.message}` : "";
       return {
         active: true,
@@ -148,7 +154,7 @@ export function getWorldSummaryAndStatus(
           : observerAlert
             ? "在线(观察者异常)"
             : "在线",
-        summary: `AppID ${cfg.appId} · ${modeLabel}${envLabel} · 绑定「${boundName}」${msgPart}${permPart}${obsPart}`,
+        summary: `AppID ${cfg.appId} · ${modeLabel}${envLabel} · 绑定「${boundName}」${msgPart}${permPart}${obsPart}${partyPart}`,
       };
     }
     return {

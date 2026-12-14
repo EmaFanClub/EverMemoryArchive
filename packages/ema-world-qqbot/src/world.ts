@@ -120,6 +120,7 @@ export class QQBotWorld extends EmaWorld {
       (this.auth ? createQQBotRestClient({ auth: this.auth, sandbox: this.config.sandbox }) : null);
 
     this.observerBridge = new QQBotObserverBridge({
+      party: options.party,
       getConfig: () => this.config,
       store: this.store,
       now: this.now,

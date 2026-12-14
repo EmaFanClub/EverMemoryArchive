@@ -118,7 +118,7 @@ function formatRecentGroupContextNode(
   const lines: Array<Record<string, unknown>> = [];
   for (const item of rawContext.slice(-MAX_OBSERVER_CONTEXT_MESSAGES)) {
     if (!item || typeof item !== "object") continue;
-    const rec = item as { sender?: unknown; text?: unknown; eventTime?: unknown };
+    const rec = item as { sender?: unknown; text?: unknown; eventTime?: unknown; audience?: unknown };
     const text = typeof rec.text === "string" ? sanitizeXmlSafeText(rec.text, 240) : "";
     if (!text) continue;
     const sender =
@@ -127,6 +127,7 @@ function formatRecentGroupContextNode(
         : "群友";
     const lineNode: Record<string, unknown> = {
       "@_sender": sender,
+      ...(rec.audience === "member" ? { "@_replyTo": "member" } : {}),
       "#text": text,
     };
     if (typeof rec.eventTime === "number" && Number.isFinite(rec.eventTime) && rec.eventTime > 0) {
@@ -157,10 +158,32 @@ export function formatBatchToXml(
   }
 
   const primary = batch[0];
-  const messages = batch.map((item) => {
+  // One batch is a room, not necessarily one speaker. Consecutive labels
+  // are local to this input, including when two names happen to match.
+  const attributed = batch.every(item => {
+    const slot = item.metadata?.partySlot;
+    return typeof slot === "number" && Number.isInteger(slot) && slot > 0 && slot <= batch.length;
+  });
+  const labels = new Map<string | number, number>();
+  const speakers = batch.map((item, i) => {
+    const key = attributed ? (item.metadata!.partySlot as number) : item.sender.id || i;
+    if (!labels.has(key)) labels.set(key, labels.size + 1);
+    return labels.get(key)!;
+  });
+  const mixed = labels.size > 1;
+  const messages = batch.map((item, i) => {
     const msgNode: Record<string, unknown> = {
       "@_id": item.id,
     };
+    if (mixed) {
+      msgNode["@_speaker"] = speakers[i];
+      const name = item.sender.name?.trim();
+      if (name && name !== item.sender.id && !/^(?:obs:)?[0-9]{5,}$/.test(name))
+        msgNode["@_by"] = sanitizeXmlSafeText(name, 40);
+    }
+    const replyTo = item.metadata?.partyAudience;
+    if (item.metadata?.observerFollowUp === true && (replyTo === "companion" || replyTo === "unresolved"))
+      msgNode["@_replyTo"] = replyTo;
     if (options?.includeMessageTime && Number.isFinite(item.timestamp) && item.timestamp > 0) {
       msgNode["@_time"] = formatLocalHms(item.timestamp);
     }
@@ -178,7 +201,7 @@ export function formatBatchToXml(
   const inputBody: Record<string, unknown> = {
     World: primary.world,
     Channel: primary.partId,
-    Name: primary.sender.name || primary.sender.id,
+    Name: mixed ? "多人" : primary.sender.name || primary.sender.id,
     ...(groupContextNode ? { GroupContext: groupContextNode } : {}),
     Message: messages.length === 1 ? messages[0] : messages,
   };

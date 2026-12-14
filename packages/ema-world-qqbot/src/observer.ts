@@ -373,6 +373,8 @@ export function extractObserverFacesFromPushPayload(
 }
 
 export interface ObserverGroupContextMessage {
+  /** A quoted bystander conversation is context, not an inbound user turn. */
+  partyAudience?: "member";
   groupId: string;
   messageId: string;
   userId: string;

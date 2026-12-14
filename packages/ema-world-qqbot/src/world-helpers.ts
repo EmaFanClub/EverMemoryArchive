@@ -3,6 +3,7 @@
  */
 
 import crypto from "node:crypto";
+import type { PartyListener } from "@prism-shadow/ema-party";
 import type {
   EmaAttachment,
   EmaInput,
@@ -17,6 +18,8 @@ import type { QQBotRestClient } from "./rest.js";
 export type QQBotWorldConfig = EmaWorldQQBotConfig;
 
 export interface QQBotWorldOptions {
+  /** One listener per World. false disables Party; no change to official delivery. */
+  party?: PartyListener | false;
   config: QQBotWorldConfig;
   store: SqliteWorldStore;
   auth?: QQBotTokenManager;

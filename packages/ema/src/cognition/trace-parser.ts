@@ -222,18 +222,23 @@ export function parseSessionTraceTurns(
       if (nameMatch) {
         sender = nameMatch[1].trim();
       }
-      const msgMatches = [...rawUserText.matchAll(/<Message[^>]*>([\s\S]*?)<\/Message>/gi)];
+      const msgMatches = [...rawUserText.matchAll(/<Message\b([^>]*)>([\s\S]*?)<\/Message>/gi)];
       if (msgMatches.length > 0) {
         inputText = msgMatches
-          .map((m) =>
-            m[1]
+          .map((m) => {
+            const body = m[2]
               .replace(/<Attachment\b[^>]*kind=["']sticker["'][^>]*>/gi, "[表情] ")
               .replace(/<Attachment\b[^>]*kind=["']image["'][^>]*>/gi, "[图片] ")
               .replace(/<Attachment\b[^>]*>/gi, "[附件] ")
               .replace(/<\/Attachment>/gi, "")
               .replace(/\s+/g, " ")
-              .trim(),
-          )
+              .trim();
+            if (!body) return "";
+            const speaker = m[1].match(/\sspeaker="([1-9][0-9]{0,3})"/)?.[1];
+            if (!speaker) return body;
+            const name = m[1].match(/\sby="([^"]{1,240})"/)?.[1];
+            return "【成员" + speaker + (name ? "·" + name : "") + "】" + body;
+          })
           .filter(Boolean)
           .join(" / ");
       } else if (

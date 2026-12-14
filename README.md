@@ -31,6 +31,7 @@ This repository is organized as a `pnpm` monorepo:
 | Package                                     | Path               | Description                                                                                                                                 |
 | ------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`@prism-shadow/EverMemoryArchive`](packages/ema) | `packages/ema` | Core system prompt & configuration library for creating EMA agents or installing personality features into existing Penguin agents. |
+| [`@prism-shadow/ema-party`](packages/ema-party) | `packages/ema-party` | Replaceable group listener. Resolves reply targets from room-scoped metadata without reading message text or sending messages. |
 | [`@penguinharness/use-ema`](packages/use-ema) | `packages/use-ema` | Penguin Hybrid Plugin (`ifaces.json`, `HttpModule.routes`, `workbenches/ema` with `card.onboarding: "ema"`) providing the Multi-Companion Studio. |
 
 ---

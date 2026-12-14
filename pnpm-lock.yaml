@@ -235,6 +235,8 @@ importers:
         specifier: ^0.12.0
         version: 0.12.0
 
+  packages/ema-party: {}
+
   packages/ema-persona-aoi-rei:
     devDependencies:
       '@prismshadow/penguin-core':
@@ -264,6 +266,9 @@ importers:
       '@prism-shadow/EverMemoryArchive':
         specifier: workspace:*
         version: link:../ema
+      '@prism-shadow/ema-party':
+        specifier: workspace:*
+        version: link:../ema-party
       '@prismshadow/penguin-core':
         specifier: ^0.2.21
         version: 0.2.21(@aws-sdk/credential-provider-node@3.972.93)(@smithy/signature-v4@5.7.5)(ws@8.22.1)(zod@4.6.7)
