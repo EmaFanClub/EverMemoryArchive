@@ -11,7 +11,7 @@ import {
   toErrorMessage,
 } from "./state.js";
 
-import { beginStudioReply, connectStage, leaveStage, voiceButton } from "./sound-stage.js";
+import { beginStudioReply, connectStage, leaveStage, showStudioComment, voiceButton } from "./sound-stage.js";
 
 let chatLoadSeq = 0;
 
@@ -96,6 +96,7 @@ export async function sendChatMessage(rawText: string): Promise<void> {
   if (!text || state.chatSending) return;
   state.chatSending = true;
   const narrate = beginStudioReply();
+  const undoComment = showStudioComment(text);
 
   const useBtn = buttonById("btn-use-send");
   if (useBtn) {
@@ -140,6 +141,7 @@ export async function sendChatMessage(rawText: string): Promise<void> {
     narrate?.(data.reply);
   } catch (err) {
     if (targetId !== state.currentId) return;
+    undoComment?.();
     showError(`对话请求失败: ${toErrorMessage(err)}`);
     await loadChatSession(targetId);
   } finally {

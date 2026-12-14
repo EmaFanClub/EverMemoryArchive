@@ -1,4 +1,5 @@
 import { apiUrl, escapeHtml, state } from "./state.js";
+import { theatre } from "./theatre.js";
 import {
   localEngine,
   localModel,
@@ -6,6 +7,12 @@ import {
   type LiveStage,
   type LocalEngine,
 } from "./live2d.js";
+
+let scene: ReturnType<typeof theatre> | undefined;
+
+export function showStudioComment(text: string) {
+  return scene?.comment(text);
+}
 
 let engine: LocalEngine | undefined, stage: LiveStage | undefined;
 let owner = "",
@@ -27,6 +34,7 @@ function modelInfo(text: string) {
   if (status) status.textContent = text;
 }
 function buttons() {
+  scene?.voice(playing?.id);
   document.querySelectorAll<HTMLElement>("[data-play-voice]").forEach((b) => {
     const on = playing?.id === b.dataset.playVoice;
     b.textContent = on ? "停止" : "听这句";
@@ -59,6 +67,8 @@ export function stopSpeech() {
   buttons();
 }
 function clearModel() {
+  scene?.dispose();
+  scene = undefined;
   ++setup;
   stage?.dispose();
   stage = undefined;
@@ -292,6 +302,8 @@ function panel() {
           modelInfo("未能显示模型，请检查 WebGL 和文件");
           return;
         }
+        scene = theatre(element("ema-stage")!, (id) => void play(id), stopSpeech);
+        scene.voice(playing?.id);
         modelInfo("已连接");
         settings.hidden = true;
         toggle.setAttribute("aria-expanded", "false");
@@ -313,6 +325,7 @@ export function connectStage(stream: HTMLElement) {
   }
   if (!owner || state.step !== "use") return;
   panel();
+  scene?.update();
   buttons();
   stream.querySelectorAll<HTMLButtonElement>("[data-play-voice]").forEach((b) => {
     b.onclick = () => {

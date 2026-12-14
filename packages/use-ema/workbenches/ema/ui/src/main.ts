@@ -273,13 +273,13 @@ document.addEventListener("DOMContentLoaded", () => {
     const input = textAreaById("use-chat-input") || inputById("use-chat-input");
     if (!input) return;
     const val = input.value.trim();
-    if (!val) return;
+    if (!val || state.chatSending) return;
     input.value = "";
     void sendChatMessage(val);
   });
 
   document.getElementById("use-chat-input")?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault();
       document.getElementById("btn-use-send")?.click();
     }

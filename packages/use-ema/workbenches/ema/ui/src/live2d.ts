@@ -95,6 +95,7 @@ function liveFrame() {
         const canvas = document.querySelector("canvas")!;
         const character = new adapter.SakanaModel(canvas, {
           framing: "half",
+          visible: 0.52,
           shaderPath: "./",
           reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches,
         });
@@ -164,7 +165,7 @@ export function mountLiveStage(
     { once: true },
   );
   frame.srcdoc =
-    "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'\"><style>*{margin:0;width:100%;height:100%;display:block;overflow:hidden}head,script{display:none}</style><canvas></canvas><script>(" +
+    "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'\"><style>:root{color-scheme:dark}html,body,canvas{margin:0;width:100%;height:100%;display:block;overflow:hidden;background:transparent!important}</style><canvas></canvas><script>(" +
     liveFrame.toString() +
     ")()<\/script>";
   host.replaceChildren(frame);
