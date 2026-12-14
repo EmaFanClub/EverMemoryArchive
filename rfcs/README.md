@@ -24,4 +24,4 @@ This directory is EverMemoryArchive's design RFC surface: one architectural desi
 | [RFC-0007-dreaming-and-background-consolidation.md](RFC-0007-dreaming-and-background-consolidation.md) / [.zh](RFC-0007-dreaming-and-background-consolidation.zh.md) | Dreaming and Parallel Background Consolidation Engine | In Review |
 | [RFC-0008-ema-data-and-config.md](RFC-0008-ema-data-and-config.md) / [.zh](RFC-0008-ema-data-and-config.zh.md) | EMA Data Layout, TOML Configuration, and Sandbox Isolation | In Review |
 | [RFC-0009-memory-model.md](RFC-0009-memory-model.md) / [.zh](RFC-0009-memory-model.zh.md) | Unified Memory Model Formalization (Memory Model) | Draft |
-| [RFC-0010-shared-identity.md](RFC-0010-shared-identity.md) / [.zh](RFC-0010-shared-identity.zh.md) | One first person, many agents | Draft |
+| [RFC-0010-shared-identity.md](RFC-0010-shared-identity.md) / [.zh](RFC-0010-shared-identity.zh.md) | Multi-Agent Coordination Protocol: One Actor, Inference Budgets and Response Latency | Draft |
