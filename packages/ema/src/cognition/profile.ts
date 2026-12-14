@@ -56,7 +56,7 @@ export function dialogueForRoute(
   const { dialogue } = cognitionFor(cfg, id);
   const pin = cfg?.activities?.personas[id];
   if (!pin || pin.world !== world || pin.channelId !== channelId) return { dialogue };
-  return { dialogue, initiative: pin.initiative, contactNote: pin.contactNote };
+  return { dialogue, initiative: pin.initiative, contactNote: pin.contactNote, contactFacts: pin.contactFacts };
 }
 
 export function memoryModelsFor(cfg: EmaGlobalConfig, id: string) {

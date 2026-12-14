@@ -3,11 +3,13 @@ import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from "nod
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
+  EmaPersonalMemoStore,
   loadOrCreateCognitiveState,
   syncCompanionAgentState,
   NATIVE_DIALOGUE_MARKER,
   type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
+import { readOpeningContext } from "../src/services/companion-lifecycle.js";
 import { refreshDialoguePrefix } from "../src/services/persona-sync.js";
 import { computeAgentsStylePrefixHash } from "../src/services/world-dispatch.js";
 
@@ -103,4 +105,25 @@ describe("Live dialogue projection", () => {
     expect(() => refreshDialoguePrefix(cfg, "shared", "shared", dir, path)).toThrow(/inconsistent/);
     expect(readFileSync(path)).toEqual(old);
   });
+});
+
+it("restores only open personal pursuits for the exact scope, separately from discoveries", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ema-pursuit-"));
+  roots.push(dir);
+  const db = new EmaPersonalMemoStore(join(dir, "personal-memo.sqlite"));
+  const put = (title: string, scope: string, tag = "pursuit") =>
+    db.addItem({ kind: "memo", title, scope, tags: [tag] });
+  try {
+    const plan = put("a question", "here");
+    put("found", "here", "keepsake");
+    put("another room", "elsewhere");
+    db.addItem({ kind: "memo", title: "not yet verified", tags: ["pursuit", "keepsake"], scope: "here" });
+    expect(readOpeningContext(dir, "", true)).toEqual({});
+    const context = readOpeningContext(dir, "here", true);
+    expect(context.pursuits?.map(m => m.title).sort()).toEqual(["a question", "not yet verified"]);
+    expect(context.keepsakes?.map(m => m.title)).toEqual(["found"]);
+    expect(readOpeningContext(dir, "here", false).pursuits).toBeUndefined();
+    db.archiveItem(plan.id, "here");
+    expect(readOpeningContext(dir, "here", true).pursuits?.map(m => m.title)).toEqual(["not yet verified"]);
+  } finally { db.dispose(); }
 });

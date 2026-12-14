@@ -576,6 +576,11 @@ export class ObserverGroupContextBuffer {
     this.groups.clear();
   }
 
+  forget(groupId: string, messageId: string): void {
+    const list = this.groups.get(groupId);
+    if (list) this.groups.set(groupId, list.filter(m => m.messageId !== messageId));
+  }
+
   record(msg: ObserverGroupContextMessage, nowMs: number = Date.now()): boolean {
     if (!msg.groupId || !msg.text) return false;
     if (msg.groupId.length > OBSERVER_CONTEXT_MAX_ID_CHARS || msg.messageId.length > OBSERVER_CONTEXT_MAX_ID_CHARS) {
@@ -634,6 +639,8 @@ export class ObserverGroupContextBuffer {
     beforeMs?: number;
     nowMs?: number;
     excludeText?: string;
+    /** When identity links exist, a different member can legitimately repeat this text. */
+    excludeUserId?: string;
   }): ObserverGroupContextMessage[] {
     const nowMs = options.nowMs ?? Date.now();
     const limit = Math.max(0, Math.min(this.maxPerGroup, options.limit ?? 6));
@@ -647,6 +654,7 @@ export class ObserverGroupContextBuffer {
       // Drop the immediate duplicate of the current @-triggering message if it was just pushed
       list = list.filter((m, idx) => {
         if (idx !== list.length - 1) return true;
+        if (options.excludeUserId !== undefined && options.excludeUserId !== m.userId) return true;
         const mNorm = m.text.replace(/@\S+\s*/g, "").trim();
         const curNorm = excludeNorm.replace(/@\S+\s*/g, "").trim();
         // OneBot can supply both the text label and the sticker segment for a

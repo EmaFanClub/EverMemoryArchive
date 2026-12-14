@@ -42,7 +42,8 @@ import { resolvePenguinServerConnection } from "./model-catalog.js";
 import { getPersona } from "./persona-store.js";
 import { dispatchWorldIdleWakeupToAgentSession } from "./world-dispatch.js";
 
-function readOpeningContext(personaDir: string, scope: string, native: boolean) {
+export function readOpeningContext(personaDir: string, scope: string, native: boolean) {
+  if (!scope.trim()) return {}; // empty scope would mean an unfiltered snapshot
   try {
     const statePath = path.join(personaDir, "cognitive-state.json");
     const scenes = !native && fs.existsSync(statePath)
@@ -50,7 +51,12 @@ function readOpeningContext(personaDir: string, scope: string, native: boolean) 
     const keepsakes = readPersonalMemoSnapshot(path.join(personaDir, "personal-memo.sqlite"), {
       scope, tag: "keepsake", kind: "memo", status: "open", limit: 3,
     }).items;
-    return { keepsakes, ...(!native ? { openingStyle: learnOpeningStyle(scenes, scope) } : {}) };
+    if (!native) return { keepsakes, openingStyle: learnOpeningStyle(scenes, scope) };
+    // A question left for myself is not a result, a shared interest or a promise.
+    const pursuits = readPersonalMemoSnapshot(path.join(personaDir, "personal-memo.sqlite"), {
+      scope, tag: "pursuit", kind: "memo", status: "open", limit: 2,
+    }).items;
+    return { keepsakes: keepsakes.filter(item => !item.tags.includes("pursuit")), pursuits };
   } catch (err) {
     warnNonFatal("companion-opening-context", err);
     return {};
@@ -503,8 +509,9 @@ export function createCompanionActivityScheduler(options: {
         const outgoing = personaActivityCfg?.initiative === "outgoing" &&
           input.targetWorld === personaActivityCfg.world &&
           input.targetChannelId === personaActivityCfg.channelId && input.targetScope === personaActivityCfg.scope;
-        const opening = outgoing ? readOpeningContext(personaDir, input.targetScope,
-          cognitionFor(options.globalCfg, safeId).dialogue === "native") : undefined;
+        const native = cognitionFor(options.globalCfg, safeId).dialogue === "native";
+        const opening = outgoing && !(native && (input.preview || input.dueSelfSchedule?.kind === "commitment"))
+          ? readOpeningContext(personaDir, input.targetScope, native) : undefined;
         const outcome = await dispatchWorldIdleWakeupToAgentSession(
           safeId,
           {
@@ -513,7 +520,9 @@ export function createCompanionActivityScheduler(options: {
             ...(outgoing ? {
               initiative: "outgoing" as const,
               ...opening,
-              recentOpeners: store.listRecentProactiveDeliveries(3, pinnedRoute).map(x => x.messagePreview),
+              ...(!native ? {
+                recentOpeners: store.listRecentProactiveDeliveries(3, pinnedRoute).map(x => x.messagePreview),
+              } : {}),
             } : {}),
           },
           options.personasDir,

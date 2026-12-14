@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   SimpleEmaInputBatcher,
   SimpleEmaRouter,
@@ -403,5 +403,82 @@ describe("SnowLuma / OneBot Observer Group Context Buffer & Strict Fail-Closed I
       disp.dispose();
       batcher.dispose();
     }
+  });
+});
+
+describe("paired official / relay delivery", () => {
+  async function fixture() {
+    vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]});
+    const store = SqliteWorldStore.open(":memory:", "qqbot");
+    const hooks: string[] = [], batches: string[] = [];
+    let now = 1_760_000_000_000, sequence = 0;
+    const world = createQQBotWorld({
+      config: { dbPath: ":memory:", appId: "fixture", transport: "passive", sandbox: true,
+        observerToken: "fixture", observerContextMessages: 6, observerBotUserId: "801",
+        observerGroupMap: { ROOM: "700" }, observerUserMap: { PERSON: "800" } },
+      store, now: () => now, onInbound: m => { hooks.push(m.sender.id); },
+    });
+    const ctx = { router: new SimpleEmaRouter(), inputBatcher: {
+      push(m: {sender: {id: string}}) { batches.push(m.sender.id); },
+    } } as unknown as EmaCtx;
+    const disp = world.start(ctx);
+    const official = (content: string, openId = "PERSON") => world.handleInboundEvent({
+      eventType: "GROUP_AT_MESSAGE_CREATE",
+      data: { id: "official-" + (++sequence), group_openid: "ROOM", content,
+        author: { member_openid: openId }, timestamp: new Date(now).toISOString() },
+    });
+    const relay = (content: string, id = 800, mid = ++sequence) => world.ingestObserverPush({
+      post_type: "message", message_type: "group", group_id: 700, self_id: 888,
+      user_id: id, message_id: mid, time: Math.floor(now / 1000), raw_message: content,
+      sender: { nickname: "same" },
+    });
+    const advance = async (ms: number) => {
+      now += ms;
+      await vi.advanceTimersByTimeAsync(ms);
+      await new Promise<void>(resolve => setImmediate(resolve));
+    };
+    await official("open");
+    await advance(10_000);
+    hooks.length = batches.length = 0;
+    return { hooks, batches, official, relay, advance, world, store, disp };
+  }
+
+  it("prefers the official envelope in either order and consumes one match per occurrence", async () => {
+    const { hooks, batches, official, relay, advance, world, store, disp } = await fixture();
+    try {
+      expect(world.getObserverStatus().pairedFlowEnabled).toBe(true);
+      relay("[face] [face]", 800, 90);
+      await advance(320);
+      const msg = await official("[face]");
+      relay("[face] [face]", 800, 90);
+      await official("yes"); relay("yes");
+      relay("yes"); await official("yes");
+      await advance(1500);
+      expect(hooks).toEqual(["PERSON", "PERSON", "PERSON"]);
+      expect(batches).toEqual(hooks);
+      expect((await world.ensureBatchFacesEnriched([msg!]))[0].metadata?.recentGroupContext).toBeUndefined();
+    } finally { disp.dispose(); store.close(); vi.useRealTimers(); }
+  });
+
+  it("keeps independent people and observer-only turns, ignores the bot and late twins", async () => {
+    const { hooks, batches, official, relay, advance, store, disp } = await fixture();
+    try {
+      await official("same"); relay("same", 802); relay("same", 801);
+      relay("alone"); await advance(1100);
+      await official("alone");
+      await advance(2200); relay("alone"); await advance(1200);
+      expect(hooks).toEqual(["PERSON", "obs:802", "obs:800", "obs:800"]);
+      expect(batches).toEqual(hooks);
+      expect(store.getActiveReplyWindow("qqbot:group:ROOM", 1_760_000_014_500)).toBeTruthy();
+    } finally { disp.dispose(); store.close(); vi.useRealTimers(); }
+  });
+
+  it("cancels held callbacks when the world is disposed", async () => {
+    const { hooks, relay, advance, store, disp } = await fixture();
+    try {
+      relay("pending");
+      disp.dispose(); await advance(1100);
+      expect(hooks).toHaveLength(0);
+    } finally { store.close(); vi.useRealTimers(); }
   });
 });

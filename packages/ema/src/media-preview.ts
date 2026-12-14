@@ -38,7 +38,7 @@ with Image.open(src) as im:
     ow, oh = im.size
     if im.mode not in ("RGB", "RGBA"):
         im = im.convert("RGBA" if "A" in im.getbands() else "RGB")
-    im.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+    im.thumbnail((max_dim, max_dim), getattr(Image, "Resampling", Image).LANCZOS)
     try:
         im.save(dst, format="WEBP", quality=quality, method=4)
         mime = "image/webp"

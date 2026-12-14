@@ -790,12 +790,9 @@ export class QQBotWorld extends EmaWorld {
       if (isGroup && groupOpenId) {
         const prevFlow = this.liveFlowByChannel.get(channelId);
         const normOfficial = normalizeFlowDedupeText(content);
-        duplicateOfRecentObserverFlow = hasRecentFlowMessage(
-          prevFlow?.recentObserverMessages,
-          normOfficial,
-          nowMs,
-          5_000,
-        );
+        duplicateOfRecentObserverFlow = this.config.observerUserMap
+          ? this.observerBridge.pairOfficial(input, nowMs)
+          : hasRecentFlowMessage(prevFlow?.recentObserverMessages, normOfficial, nowMs, 5_000);
         this.liveFlowByChannel.set(channelId, {
           channelId,
           groupOpenId,
@@ -816,7 +813,11 @@ export class QQBotWorld extends EmaWorld {
       if (!duplicateOfRecentObserverFlow) {
         this.ctx?.inputBatcher.push(input);
       }
-      this.scheduleOnInboundHook(input, envelope);
+      // Only a verified cross-transport pair may suppress the active companion hook.
+      // Legacy text-only heuristics are insufficient evidence to discard a sender.
+      if (!this.config.observerUserMap || !duplicateOfRecentObserverFlow) {
+        this.scheduleOnInboundHook(input, envelope);
+      }
     }
     return input;
   }

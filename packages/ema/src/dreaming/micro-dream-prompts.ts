@@ -39,6 +39,7 @@ export function buildMicroDreamD0Prompt(params: {
     existingOpenLoops,
   } = params;
   const protagonistLabel = protagonistName || "主人";
+  const evidence = "区分我自己的兴致、对方当时的反应和对方明确的长期习惯。一次反应不是长期偏好或双方约定；无新来信不能当作回应。保留更正的时间与主体，不给沉默补含义。";
   const existingLoopsHint =
     singleExplicitScope && existingOpenLoops.length > 0
       ? [
@@ -56,6 +57,7 @@ export function buildMicroDreamD0Prompt(params: {
         `重要：keyFacts 仅记录客观发生过的事实、人物关系与用户明确偏好；严禁写入任何命令式行为模板或固定话术（如「需提醒面包+热牛奶」「早安话术固定」「先抱住摸摸头最管用」「催饭固定说法」）。`,
         `同时仅基于下方【本组新增轨迹摘要】判断是否有明确的「未闭合承诺（openLoops）」（没有则填空数组，绝不要混入其他频道的历史）：仅记录双方明确约定的待办或请求（如「帮我淘几首歌」「两分钟后喊我」，dueInMinutes 填实际约定时长或 3~15）；不要把「忙/没吃饭/困/委屈」自动拆成定时催促钩子。`,
         ``,
+        evidence,
         `【本组新增轨迹摘要】`,
         formatTurnsSnippet(newTurns),
         existingLoopsHint,
@@ -68,6 +70,7 @@ export function buildMicroDreamD0Prompt(params: {
         `你刚刚处理完一组新消息（回合 ${firstTurnIndex}..${lastTurnIndex}，频道：${channels.join(", ") || "direct"}，冷归档指针：${archiveRef}）。`,
         `请以「${targetCharacter}」的第一人称视角，把刚刚这组新互动浓缩成一条极简、高信息密度的 Memory Index 项，要求保留所有关键事实、人物/频道上下文、时间约定、更正与情绪变化，绝不编造。`,
         ``,
+        evidence,
         `【本组新增轨迹摘要】`,
         formatTurnsSnippet(newTurns),
         ``,
@@ -241,6 +244,7 @@ export function buildCompressionDreamD1Prompt(params: {
         ]
       : []),
     ``,
+    "归并时保留谁说过什么；区分一时状态、本人明示习惯和角色猜测。旧推断不可覆盖后来的更正，我的兴趣不是双方共识。",
     `【当前完整记忆索引（${bytesBefore} bytes）】`,
     currentIndexMarkdown,
     ``,

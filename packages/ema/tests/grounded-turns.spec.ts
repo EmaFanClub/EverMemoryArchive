@@ -84,3 +84,12 @@ describe("One external conversation, not a transcript of model inputs", () => {
     expect(trace(msg, post, ok, end)).toMatchObject([{ sender: "guest", actionText: "first" }]);
   });
 });
+
+it("requires one-to-one human links distinct from the observer bot identity", () => {
+  const parse = (links: unknown) =>
+    parseQQBotConfig({ observer_bot_user_id: "901", observer_user_map: links }, ".", "test");
+  expect(parse({ a: "123", b: "456" })?.observerUserMap).toEqual({ a: "123", b: "456" });
+  for (const x of [{ a: 123 }, { a: "901" }, { a: "123", b: "123" }, { a: "nickname" }, []]) {
+    expect(() => parse(x)).toThrow(/observer_user_map/);
+  }
+});

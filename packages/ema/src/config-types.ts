@@ -66,6 +66,8 @@ export interface EmaWorldQQBotConfig {
   observerGroupMap?: Record<string, string>;
   /** Bot's sender ID in OneBot, distinct from the observing account and official app ID. */
   observerBotUserId?: string;
+  /** Verified human bindings: official member openid -> OneBot user ID. Never infer from names. */
+  observerUserMap?: Record<string, string>;
   /** Max preceding observed group messages attached when @mentioned (0..15, default 6; 0 disables). */
   observerContextMessages?: number;
 }
@@ -94,6 +96,8 @@ export interface EmaPersonaActivityConfig {
   initiative?: "outgoing";
   /** Private operator-provided preference, for this route only. */
   contactNote?: string;
+  /** Confirmed background supplied locally for this route, not messages or inferred interests. */
+  contactFacts?: string[];
   /** Pinned target world (e.g. `"qqbot"`). Proactive messages NEVER drift away from this target. */
   world: string;
   /** Pinned target channel ID (e.g. `"qqbot:group:8FBC7C..."`). */

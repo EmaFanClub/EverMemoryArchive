@@ -1,5 +1,5 @@
 {
- "hash": "30bdad3bc97846519979f7f37ef2835556ecde7b2a057773d64d971b4d31c08b",
+ "hash": "e9857949aa1e9424de73efb4b30781789ab08c85b8da0dd273fb7583d33d5e09",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -577,6 +577,9 @@
   "@prism-shadow/EverMemoryArchive#EmaPersonaActivityConfig": {
    "initiative?": "'outgoing'",
    "contactNote?": "string",
+   "contactFacts?": {
+    "$ref": "typescript#Array<string>"
+   },
    "world": "string",
    "channelId": "string",
    "scope": "string",
@@ -716,6 +719,9 @@
     "$ref": "typescript#Record<string,string>"
    },
    "observerBotUserId?": "string",
+   "observerUserMap?": {
+    "$ref": "typescript#Record<string,string>"
+   },
    "observerContextMessages?": "number"
   },
   "@prism-shadow/EverMemoryArchive#EmaWorldWebConfig": {

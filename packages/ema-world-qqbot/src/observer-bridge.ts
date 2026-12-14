@@ -6,6 +6,7 @@
  */
 
 import crypto from "node:crypto";
+import { BoundFlowPairs } from "./flow-pairs.js";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type {
@@ -48,6 +49,7 @@ export class QQBotObserverBridge {
   readonly wsObserver: OneBotWsObserver;
   private readonly deps: QQBotObserverBridgeDeps;
   private readonly observerContext = new ObserverGroupContextBuffer();
+  private readonly boundPairs = new BoundFlowPairs();
   private readonly seenObserverFlowIds = new Set<string>();
   private observerPushCount = 0;
   private observerLiveFlowForwardedCount = 0;
@@ -80,7 +82,16 @@ export class QQBotObserverBridge {
     this.wsObserver.start();
   }
 
+  /** Called only after the official record and passive reply window are durable. */
+  pairOfficial(input: EmaInput, now: number): boolean {
+    const ids = this.deps.getConfig().observerUserMap;
+    const id = input.sender.id;
+    if (!ids || !id || !Object.hasOwn(ids, id)) return false;
+    return this.boundPairs.accept(input.partId, ids[id], input.content, input.timestamp, now);
+  }
+
   dispose(): void {
+    this.boundPairs.dispose();
     this.wsObserver.dispose();
   }
 
@@ -222,12 +233,17 @@ export class QQBotObserverBridge {
             parsedCh.openId,
           );
           if (obsGroupId) {
+            const links = this.deps.getConfig().observerUserMap;
+            const sender = nextItem.sender?.id ?? "";
+            const excludeUserId = sender.startsWith("obs:") ? sender.slice(4)
+              : links && Object.hasOwn(links, sender) ? links[sender] : "";
             const recent = this.observerContext.getRecent({
               groupId: obsGroupId,
               limit: contextLimit,
               beforeMs: nextItem.timestamp + 2_000,
               nowMs,
               excludeText: nextItem.content,
+              ...(links ? { excludeUserId } : {}),
             });
             if (recent.length > 0) {
               nextItem = {
@@ -261,6 +277,7 @@ export class QQBotObserverBridge {
     cachedFacesCount: number;
     contextEnabled: boolean;
     botUserBound: boolean;
+    pairedFlowEnabled: boolean;
     contextBufferedMessagesCount: number;
     liveFlowForwardedCount: number;
     lastPushAt: number | null;
@@ -288,7 +305,8 @@ export class QQBotObserverBridge {
       pushCount: this.observerPushCount,
       cachedFacesCount: stats.cachedFacesCount,
       contextEnabled: ctxEnabled,
-      botUserBound: Boolean(this.deps.getConfig().observerBotUserId),
+      botUserBound: Boolean(cfg.observerBotUserId),
+      pairedFlowEnabled: ctxEnabled && Boolean(cfg.observerUserMap),
       contextBufferedMessagesCount: ctxStats.messageCount,
       liveFlowForwardedCount: this.observerLiveFlowForwardedCount,
       lastPushAt: stats.lastPushAt,
@@ -477,19 +495,25 @@ export class QQBotObserverBridge {
     }
 
     const normContent = normalizeFlowDedupeText(content);
-    if (
+    const bound = this.deps.getConfig().observerUserMap;
+    if (!bound && (
       (flow.lastOfficialText &&
         nowMs - flow.lastAtMs <= 8_000 &&
         normalizeFlowDedupeText(flow.lastOfficialText) === normContent) ||
       hasRecentFlowMessage(flow.recentOfficialMessages, normContent, nowMs, 8_000)
-    ) {
+    )) {
       return;
     }
 
     const dedupeKey = ctxMsg.messageId
       ? `msg:${ctxMsg.groupId}:${ctxMsg.messageId}`
       : `txt:${ctxMsg.groupId}:${ctxMsg.userId}:${Math.floor(nowMs / 2000)}:${content.slice(0, 40)}`;
-    if (this.seenObserverFlowIds.has(dedupeKey)) return;
+    if (this.seenObserverFlowIds.has(dedupeKey)) {
+      if (bound && Object.values(bound).includes(ctxMsg.userId)) {
+        this.observerContext.forget(ctxMsg.groupId, ctxMsg.messageId);
+      }
+      return;
+    }
     this.seenObserverFlowIds.add(dedupeKey);
     if (this.seenObserverFlowIds.size > 300) {
       const oldest = this.seenObserverFlowIds.values().next().value;
@@ -529,8 +553,16 @@ export class QQBotObserverBridge {
       },
     };
 
-    this.observerLiveFlowForwardedCount += 1;
-    this.deps.onLiveFlowInbound(obsInput, mapped.groupOpenId, nowMs);
+    const forward = () => {
+      this.observerLiveFlowForwardedCount += 1;
+      this.deps.onLiveFlowInbound(obsInput, mapped.groupOpenId, nowMs);
+    };
+    if (bound && Object.values(bound).includes(ctxMsg.userId)) {
+      // Already represented as input, or about to be delivered by one of the two paths.
+      this.observerContext.forget(ctxMsg.groupId, ctxMsg.messageId);
+      if (this.boundPairs.accept(mapped.channelId, ctxMsg.userId, content, ctxMsg.eventTime, nowMs, forward)) return;
+    }
+    forward();
   }
 
   private resolveObserverGroupIdForOfficialGroup(

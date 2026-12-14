@@ -115,6 +115,18 @@ export function parseQQBotConfig(
       (typeof observerBotUserId !== "string" || !/^\d{1,64}$/.test(observerBotUserId.trim()))) {
     throw new Error(`[EMA Config Panic] Invalid world.qqbot.observer_bot_user_id in ${sourcePath}`);
   }
+  const userMap = obj.observer_user_map;
+  let observerUserMap: Record<string, string> | undefined;
+  if (userMap !== undefined) {
+    const entries = userMap && typeof userMap === "object" && !Array.isArray(userMap)
+      ? Object.entries(userMap) : [];
+    if (!entries.length || entries.some(([id, uid]) => !/^[A-Za-z0-9_-]{1,128}$/.test(id) ||
+        typeof uid !== "string" || !/^\d{1,64}$/.test(uid) || uid === String(observerBotUserId ?? "").trim()) ||
+        new Set(entries.map(([, uid]) => uid)).size !== entries.length) {
+      throw new Error('[EMA Config Panic] Invalid world.qqbot.observer_user_map in ' + sourcePath);
+    }
+    observerUserMap = Object.fromEntries(entries);
+  }
   const limit = obj.proactive_daily_limit;
   if (limit !== undefined && (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 0)) {
     throw new Error(`[EMA Config Panic] Invalid world.qqbot.proactive_daily_limit in ${sourcePath}`);
@@ -161,6 +173,7 @@ export function parseQQBotConfig(
       ? obj.observer_groups.map((g) => String(g ?? "").trim()).filter(Boolean)
       : undefined,
     observerGroupMap: parseStringRecord(obj.observer_group_map),
+    ...(observerUserMap ? { observerUserMap } : {}),
     ...(observerBotUserId ? { observerBotUserId: observerBotUserId.trim() } : {}),
     observerContextMessages:
       obj.observer_context_messages === undefined
@@ -525,6 +538,11 @@ export function parseActivitiesConfig(
       );
     }
 
+    const facts = entry.contact_facts;
+    if (facts !== undefined && (!Array.isArray(facts) || facts.length > 8 ||
+        facts.some(x => typeof x !== "string" || !x.trim() || x.length > 120))) {
+      throw new Error('[EMA Config Panic] Invalid activities.personas.' + personaId + '.contact_facts');
+    }
     if (entry.contact_note !== undefined &&
         (typeof entry.contact_note !== "string" || !entry.contact_note.trim() || entry.contact_note.length > 400)) {
       throw new Error(`[EMA Config Panic] Invalid activities.personas.${personaId}.contact_note (1..400 characters)`);
@@ -699,6 +717,7 @@ export function parseActivitiesConfig(
 
     personas[personaId] = {
       ...(entry.initiative === "outgoing" ? { initiative: entry.initiative } : {}),
+      ...(Array.isArray(facts) && facts.length ? { contactFacts: facts.map(x => x.trim()) } : {}),
       ...(typeof entry.contact_note === "string" ? { contactNote: entry.contact_note.trim() } : {}),
       world,
       channelId,

@@ -87,6 +87,15 @@ describe("Independent EMA assembly", () => {
       channel +
       '"\ncontact_note="a"\n';
     const a = loadEmaGlobalConfigFromText(raw, path);
+    const scoped = loadEmaGlobalConfigFromText(raw + 'contact_facts=["A < B"]\n', path);
+    const local = dialogueForRoute(scoped, "fish", "qqbot", channel);
+    expect(reply("hi", local)).toContain("A &lt; B");
+    expect(reply("hi", dialogueForRoute(scoped, "fish", "qqbot", "other"))).not.toContain("ContactFacts");
+    expect(reply("hi", dialogueForRoute(scoped, "other", "qqbot", channel))).not.toContain("ContactFacts");
+    expect(buildWorldIdleWakeupPrompt({ ...event, ...local }, now)).toContain('newMessage="false"');
+    for (const bad of ['true', '[""]', '[42]', '["' + 'a'.repeat(121) + '"]']) {
+      expect(() => loadEmaGlobalConfigFromText(raw + "contact_facts=" + bad, path)).toThrow(/contact_facts/);
+    }
     expect(cognitionFor(a, "fish")).toEqual({ dialogue: "native", memory: "actor" });
     expect(cognitionFor(a, "other")).toEqual({ dialogue: "assisted", memory: "standard" });
     expect(a.activities?.personas.fish.contactNote).toBe("a");
@@ -151,6 +160,24 @@ describe("Independent EMA assembly", () => {
     expect(reply("test", dialogueForRoute(config("assisted"), "fish", "qqbot", channel))).toContain(
       "主动开启话题",
     );
+  });
+  it("separates a private question, an observed finding, and a reason to speak", () => {
+    const own = { ...event, recentOpeners: ["old filler"], interestsTopics: ["seed"],
+      pursuits: [{ id: "a", title: "<try>", content: "question" }],
+      keepsakes: [{ id: "b", title: "found", content: "result" }] };
+    const wake = buildWorldIdleWakeupPrompt(own, now);
+    expect(wake).toContain('&lt;try&gt;');
+    expect(wake).toContain('Pursuit id="a" state="open"');
+    expect(wake).toContain('Keepsake id="b"');
+    expect(wake).not.toMatch(/old filler|<Interests>/);
+    expect(wake).toContain("--tag pursuit");
+    expect(wake).toContain("--proactive");
+    expect(buildWorldIdleWakeupPrompt({ ...own, preview: true }, now)).not.toMatch(/question|--tag|--proactive/);
+    expect(buildWorldIdleWakeupPrompt({ ...own, dialogue: "assisted" }, now)).not.toContain("<Pursuit");
+    expect(buildWorldIdleWakeupPrompt({ ...own, canPostProactive: false }, now)).not.toContain("--proactive");
+    expect(buildWorldIdleWakeupPrompt({ ...own, dueSelfSchedule: {
+      id: "x", kind: "commitment", note: "call", fireAtMs: now, createdAtMs: now - 1000, reviewCount: 0,
+    } as any }, now)).not.toMatch(/<Pursuit|<Keepsake|<Interests>|--tag pursuit/);
   });
   it("distinguishes a quiet wake, a first move and an unpaid commitment", () => {
     const blocked = buildWorldIdleWakeupPrompt({ ...event, canPostProactive: false }, now);

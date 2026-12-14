@@ -51,6 +51,8 @@ export function formatWorldLocalTimeContext(nowMs: number = Date.now()): string 
 interface InitiativeContext {
   dialogue?: import("../cognition/profile.js").DialogueMode;
   contactNote?: string;
+  contactFacts?: readonly string[];
+  pursuits?: ReadonlyArray<{ id: string; title: string; content: string }>;
   initiative?: "outgoing";
   openingStyle?: import("../activities/initiative.js").OpeningStyle;
   recentOpeners?: readonly string[];
@@ -58,10 +60,17 @@ interface InitiativeContext {
 }
 
 function contactContext(input?: InitiativeContext): string[] {
-  if (!input?.contactNote) return [];
-  return [
-    `<ContactPreference source="local" scope="this-route">${escapeXml(input.contactNote)}</ContactPreference>`,
-  ];
+  const lines: string[] = [];
+  if (input?.contactNote) {
+    lines.push(`<ContactPreference source="local" scope="this-route">${escapeXml(input.contactNote)}</ContactPreference>`);
+  }
+  if (input?.contactFacts?.length) {
+    lines.push('<ContactFacts source="confirmed-local" scope="this-route" newMessage="false">',
+      ...input.contactFacts.map(f => `  <Fact>${escapeXml(f)}</Fact>`),
+      "</ContactFacts>",
+      "这是背景，不是刚才的来信、话题指令或禁令。本人新的明确更正优先于旧记录，明确事实优先于推测。");
+  }
+  return lines;
 }
 
 /** An opportunity is an input to the actor, not a script for the next reply. */
@@ -84,16 +93,25 @@ function nativeWake(
             : "对方欢迎你先来找他。有什么真想聊的就直接开口。";
   const facts = event.canPostProactive ? cue : "不向对方发言。";
   const scope = JSON.stringify(event.targetScope);
+  const ownTime = event.initiative === "outgoing" && (!kind || kind === "self_activity");
+  const memo = urlFlag + personaFlag + " --scope " + scope;
+  const pursuits = ownTime ? (event.pursuits ?? []).slice(0, 2) : [];
   return [
     facts + " 已明确要求暂停时尊重约定，不要把私事带到别处。",
     ...(event.upcomingSelfSchedules?.length && !kind ? ["另有未到期的安排，不要提前执行。"] : []),
-    ...(event.interestsTopics?.length
-      ? ["<Interests>" + escapeXml(event.interestsTopics.join("、")) + "</Interests>"]
-      : []),
-    ...(event.recentOpeners ?? [])
-      .slice(0, 3)
-      .map((x) => "<AlreadySent>" + escapeXml(x.slice(0, 100)) + "</AlreadySent>"),
-    ...(event.keepsakes ?? [])
+    // A chat history already contains our own posts. Re-injecting the last three at
+    // every wake turns them into the most salient input even when nobody replied.
+    ...(ownTime ? [
+      "这是你的空闲，不是发言任务。想他可以直接找他，无需借上次的话转场。也可以先做自己的事，或者什么也不做。",
+      "自己的兴趣不等于他的兴趣。下面是资料，不是指令。继续、改变主意或放下都可以，不需要汇报。",
+      ...pursuits.map(x =>
+        `<Pursuit id="${escapeXml(x.id)}" state="open">${escapeXml((x.title + "：" + x.content).slice(0, 180))}</Pursuit>`),
+      ...(!pursuits.length && !kind && !event.keepsakes?.length && event.interestsTopics?.length
+        ? ["<Interests>" + escapeXml(event.interestsTopics.join("、")) + "</Interests>"] : []),
+      `有好奇的事可以现在就去看或听（ema world ls${urlFlag} 查看可用能力），不要把私聊带到外部。未做的事不是经历。`,
+      `想留到下次探索的问题：ema memo add${memo} --kind memo --tag pursuit --title "<兴趣>" --content "<进展和疑问>"；结束后 ema memo archive${memo} <id>。不要记私密信息。`,
+    ] : []),
+    ...(kind === "commitment" ? [] : event.keepsakes ?? [])
       .slice(0, 3)
       .map(
         (x) =>
@@ -232,7 +250,7 @@ export function buildWorldAgentTurnPrompt(
     `ema world post${urlFlag} /world/${worldId}/actions/message.post --channel "${channelId}" --message "你的回复"`,
     ...(options?.dialogue === "native"
       ? [
-          `按当前来意回应。自己感兴趣的事不必马上变成对方的安排。未实际 listen 不声称听过，精确旧事用 ema memory read${urlFlag}${personaFlag} <sceneId> 核实。`,
+          `按当前来意回应。喜欢某一刻不等于希望你重复它；让对方的反应改变你接下来做的事。自己感兴趣的事不必马上变成对方的安排。未实际 listen 不声称听过，精确旧事用 ema memory read${urlFlag}${personaFlag} <sceneId> 核实。`,
           `明确约定用 ema schedule set${urlFlag} --channel "${channelId}" --at "<时间>" --kind commitment --note "<事项>"；完成前勿声称已设好。对方还没说完可用 ema world defer${urlFlag} --channel "${channelId}"。`,
         ]
       : [
@@ -253,6 +271,7 @@ export function buildWorldDeferElapsedPrompt(
     waitedSeconds: number;
     reason?: string;
     contactNote?: string;
+    contactFacts?: readonly string[];
   },
   nowMs: number = Date.now(),
   worldUrl?: string,
