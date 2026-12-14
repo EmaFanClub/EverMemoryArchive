@@ -5,6 +5,7 @@ import {
   EmaConversationFlowTracker,
   stickerDrawerTags,
   isDiscoveryWindow,
+  receivePlaceGuidance,
   dialogueForRoute,
   EmaMediaScratchpad,
   PenguinServerLLMClient,
@@ -652,8 +653,19 @@ export async function dispatchWorldInputToAgentSession(
   const recentTurnsRecap = recentTurns(ctx, primaryWorld, primaryChannel);
 
   const route = dialogueForRoute(options?.globalCfg, ctx.safeId, primaryWorld, primaryChannel);
+  // Cross-world control is opt-in per sender. Never parse recaps, titles or model output.
+  const pin = options?.globalCfg?.activities?.personas[ctx.safeId];
+  let placeReceipts: string[] = [];
+  if (pin?.publicShelf && pin.placeGuides?.length) {
+    try {
+      placeReceipts = receivePlaceGuidance(path.join(personasDir, ctx.safeId), pin, normalizedBatch);
+    } catch {
+      placeReceipts = ["去处设置暂不可用，本轮不能确认变更。"];
+    }
+  }
   const prompt = buildWorldAgentTurnPrompt(normalizedBatch, nowMs, explicitWorldUrl, {
     ...route,
+    placeReceipts,
     ...(route.stickerDrawer && route.dialogue === "native"
       ? { stickerTags: stickerDrawerTags(path.join(personasDir, ctx.safeId)) } : {}),
     inlineImagesCount: inlineImageUrls.length,

@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { EmaPersonaActivityConfig as Pin } from "../config-types.js";
 import type { EmaActivityStore } from "./store.js";
-import { browseSurfFeed, type BrowseSurfFeedOptions } from "./surf-feeds.js";
+import { placePlan, type Provider } from "./places.js";
+import { browseSurfFeed } from "./surf-feeds.js";
 
 /** A passive suggestion must not displace a scheduled action, preview or quiet check. */
 export function isDiscoveryWindow(event: {
@@ -33,7 +34,6 @@ export interface DiscoveryCard {
   excerpt: string;
   fetchedAt: number;
 }
-type Provider = { key: string; label: string; options: BrowseSurfFeedOptions };
 const hourly = 3600000;
 const readJson = (file: string, limit: number) => {
   try {
@@ -42,16 +42,14 @@ const readJson = (file: string, limit: number) => {
   } catch {}
   return undefined;
 };
-function providers(pin: Pin): Provider[] {
-  if (!pin.publicShelf) return [];
-  const out: Provider[] = [];
-  if (pin.interests?.bilibiliEnabled)
-    out.push({ key: "bili", label: "B站", options: { source: "bilibili_popular" } });
-  for (const rssUrl of [...new Set(pin.interests?.rssFeeds)].slice(0, 5)) {
-    const key = createHash("sha256").update(rssUrl).digest("hex").slice(0, 18);
-    out.push({ key, label: new URL(rssUrl).hostname, options: { source: "rss", rssUrl } });
+function activeProviders(dir: string, pin: Pin) {
+  try {
+    const { providers, status } = placePlan(dir, pin);
+    return { providers, preferred: status.preferred };
+  } catch {
+    // A locked or damaged preference store must not silently unpause a source.
+    return { providers: [], preferred: [] };
   }
-  return out;
 }
 function cacheFile(dir: string, src: Provider) {
   return path.join(dir, "public-shelf-" + src.key + ".json");
@@ -110,8 +108,8 @@ export async function refreshDiscoveryShelf(
   browse: typeof browseSurfFeed = browseSurfFeed,
 ) {
   if (pending.has(dir)) return;
-  const next = providers(pin)
-    .map((src) => ({ src, ...state(dir, src, now) }))
+  const next = activeProviders(dir, pin)
+    .providers.map((src) => ({ src, ...state(dir, src, now) }))
     .filter((x) => !x.checked || now - x.checked >= 2 * hourly)
     .sort((a, b) => a.checked - b.checked)[0];
   if (!next) return;
@@ -150,7 +148,10 @@ export async function refreshDiscoveryShelf(
   }
 }
 export function readDiscoveryShelf(dir: string, pin: Pin, now = Date.now()): DiscoveryCard[] {
-  const sets = providers(pin).map((src) => state(dir, src, now).items);
+  return readProviders(dir, activeProviders(dir, pin).providers, now);
+}
+function readProviders(dir: string, providers: Provider[], now: number) {
+  const sets = providers.map((src) => state(dir, src, now).items);
   // Round robin so one prolific publisher cannot fill the front page.
   const out: DiscoveryCard[] = [];
   for (let i = 0; i < 24; i++) for (const list of sets) if (list[i]) out.push(list[i]);
@@ -159,21 +160,27 @@ export function readDiscoveryShelf(dir: string, pin: Pin, now = Date.now()): Dis
 
 type Seen = Pick<EmaActivityStore, "filterUnseenSocialUrls">;
 export function chooseDiscoveries(dir: string, pin: Pin, store: Seen, now = Date.now(), limit = 2) {
-  const items = readDiscoveryShelf(dir, pin, now).slice(0, 96);
+  const { providers, preferred: guide } = activeProviders(dir, pin);
+  const items = readProviders(dir, providers, now).slice(0, 96);
   const byUrl = new Map(items.map((c) => [c.url, c]));
   const fresh = store.filterUnseenSocialUrls([...byUrl.keys()], now).map((u) => byUrl.get(u)!);
   const interests = [...(pin.interests?.topics ?? []), ...(pin.interests?.bilibiliKeywords ?? [])]
     .map((t) => t.trim().toLowerCase())
     .filter(Boolean);
-  const score = (c: DiscoveryCard) =>
-    interests.some((t) => (c.title + " " + c.excerpt).toLowerCase().includes(t)) ? 1 : 0;
+  const score = (c: DiscoveryCard) => {
+    const text = (c.title + " " + c.excerpt).toLowerCase();
+    const choice = guide.find((g) => g.source === c.source);
+    if (choice) return choice.topic && text.includes(choice.topic.toLowerCase()) ? 3 : 2;
+    return interests.some((t) => text.includes(t)) ? 1 : 0;
+  };
   const selected: DiscoveryCard[] = [];
   const hour = Math.floor(now / hourly);
   while (selected.length < limit && fresh.length) {
     const different = fresh.filter((c) => !selected.some((s) => s.source === c.source));
     const pool = different.length ? different : fresh;
-    const preferred = pool.filter(score);
-    const row = selected.length === 0 && preferred.length ? preferred : pool;
+    // Only one spot is guided; leave room for curiosity outside the suggestions.
+    const high = Math.max(...pool.map(score));
+    const row = selected.length === 0 ? pool.filter((c) => score(c) === high) : pool;
     const item = row[hour % row.length];
     selected.push(item);
     fresh.splice(fresh.indexOf(item), 1);

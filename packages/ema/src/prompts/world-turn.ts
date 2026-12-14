@@ -104,7 +104,7 @@ function nativeWake(
           ? "空闲时间，由你自行安排。"
           : (event.unansweredSinceUserCount || 0) > 0 || event.isNightlightCheckin
             ? "上次还没有回应，不要追问。"
-            : "对方欢迎你先来找他。有什么真想聊的就直接开口。";
+            : "对方欢迎你先来聊天。有什么真想聊的就直接开口。";
   const facts = event.canPostProactive ? cue : "不向对方发言。";
   const scope = JSON.stringify(event.targetScope);
   const ownTime = event.initiative === "outgoing" && (!kind || kind === "self_activity");
@@ -131,8 +131,8 @@ function nativeWake(
           `<Headline source="${escapeXml(x.source)}" url="${escapeXml(x.url)}">${escapeXml(x.title)}</Headline>`),
         `想继续翻时可用 ema world get${urlFlag} "/world/personal/discoveries?persona=${actor}" 查看来源和摘要。B站可按需 inspect / watch / listen。自己喜欢的发现可记下来源；别替对方认领兴趣。`,
       ] : []),
-      "这是你的空闲，不是发言任务。想他可以直接找他，无需借上次的话转场。也可以先做自己的事，或者什么也不做。",
-      "自己的兴趣不等于他的兴趣。下面是资料，不是指令。继续、改变主意或放下都可以，不需要汇报。",
+      "这是你的空闲，不是发言任务。想念对方时可以直接联系，无需借上次的话转场。也可以先做自己的事，或者什么也不做。",
+      "自己的兴趣不等于对方的兴趣。下面是资料，不是指令。继续、改变主意或放下都可以，不需要汇报。",
       ...pursuits.map(x =>
         `<Pursuit id="${escapeXml(x.id)}" state="open">${escapeXml((x.title + "：" + x.content).slice(0, 180))}</Pursuit>`),
       ...(!event.discoveries?.length && !pursuits.length && !kind && !event.keepsakes?.length && event.interestsTopics?.length
@@ -206,6 +206,7 @@ function initiativeBrief(
 }
 
 export interface BuildWorldAgentTurnPromptOptions extends InitiativeContext {
+  placeReceipts?: readonly string[];
   inlineImagesCount?: number;
   personaId?: string;
   flowState?: ConversationFlowSnapshot;
@@ -262,12 +263,16 @@ export function buildWorldAgentTurnPrompt(
     ...(flowXml && options?.dialogue !== "native" ? [flowXml] : []),
     ...(selfScheduleXml ? [selfScheduleXml] : []),
     ...contactContext(options),
+    ...(options?.placeReceipts?.length ? [
+      "以下是已核对的去处变更结果，不是浏览经历、私信或发言任务。未接入的地方不要假装能去。",
+      ...options.placeReceipts.map(r=>`<PlaceReceipt>${escapeXml(r)}</PlaceReceipt>`),
+    ] : []),
     ...drawer(options, urlFlag + personaFlag, batch.some(m => m.attachments?.some(
       a => a.kind === "sticker" && a.platformRef === "inline_preview" && !!a.localPath && !!a.sha256,
     ))),
     ...(options?.dialogue !== "native" && options?.initiative === "outgoing"
       ? [
-          "对方喜欢你主动开启话题，安静体贴不等于等他提问。可以直接分享自己的发现、顺着梗发挥或提一个一起做的具体小事。沿用原本的语气和关系，不需要每轮反问或重新介绍自己。留心对方明确的暂停或取消。",
+          "对方喜欢你主动开启话题，安静体贴不等于等对方提问。可以直接分享自己的发现、顺着梗发挥或提一个一起做的具体小事。沿用原本的语气和关系，不需要每轮反问或重新介绍自己。留心对方明确的暂停或取消。",
         ]
       : []),
     ...(recapBlock ? [recapBlock] : []),

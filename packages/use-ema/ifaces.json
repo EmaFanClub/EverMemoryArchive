@@ -1,5 +1,5 @@
 {
- "hash": "5c8024fec3191e8dd6c4c7324fa64f319954067d163e3e85a0ffc3d2454296a4",
+ "hash": "cb89b77bfea5684e42b5eaa8c228435790ff34850cc854a6c5960c21dd2d66bc",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -581,6 +581,14 @@
     "$ref": "typescript#Array<string>"
    },
    "publicShelf?": "boolean",
+   "placeGuides?": {
+    "$ref": "typescript#Array<{ world: string; channelId: string; senderId: string; }>"
+   },
+   "placeAliases?": {
+    "$ref": "typescript#Record<string,string>"
+   },
+   "placeFeeds?": "boolean",
+   "placeAddress?": "string",
    "stickerDrawer?": "boolean",
    "world": "string",
    "channelId": "string",
@@ -740,6 +748,14 @@
    "[]"
   ],
   "typescript#Array<string>": "string[]",
+  "typescript#Array<{ world: string; channelId: string; senderId: string; }>": [
+   {
+    "world": "string",
+    "channelId": "string",
+    "senderId": "string"
+   },
+   "[]"
+  ],
   "typescript#Partial<QuietPolicyConfig>": {
    "mode?": "'advisory'|'enforce'",
    "quietHoursStartMinute?": "number",

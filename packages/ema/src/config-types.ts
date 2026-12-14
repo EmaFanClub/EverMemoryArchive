@@ -100,6 +100,12 @@ export interface EmaPersonaActivityConfig {
   contactFacts?: string[];
   /** Read-only opt-ins on this persona's pinned route. Neither enables posting. */
   publicShelf?: boolean;
+  /** Exact transport / conversation / sender triples, never nickname based. */
+  placeGuides?: Array<{ world: string; channelId: string; senderId: string }>;
+  /** Operator names for already-configured source hosts; not additional URLs. */
+  placeAliases?: Record<string, string>;
+  placeFeeds?: boolean;
+  placeAddress?: string;
   stickerDrawer?: boolean;
   /** Pinned target world (e.g. `"qqbot"`). Proactive messages NEVER drift away from this target. */
   world: string;

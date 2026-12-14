@@ -4,6 +4,7 @@
 
 import path from "node:path";
 import type { EmaPersonaInterestConfig, QuietPolicyConfig } from "./activities/types.js";
+import { parsePlaceOptions } from "./activities/places.js";
 import { validatePublicHttpsFeedUrl } from "./activities/net-guard.js";
 import {
   validateBudgetPolicyConfig,
@@ -721,6 +722,7 @@ export function parseActivitiesConfig(
     }
 
     personas[personaId] = {
+      ...parsePlaceOptions(entry),
       ...(entry.public_shelf === true ? { publicShelf: true } : {}),
       ...(entry.sticker_drawer === true ? { stickerDrawer: true } : {}),
       ...(entry.initiative === "outgoing" ? { initiative: entry.initiative } : {}),

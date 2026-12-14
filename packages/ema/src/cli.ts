@@ -11,6 +11,7 @@
 import { execFileSync } from "node:child_process";
 import { runMemoCliCommand, runMemoryCliCommand } from "./cli/memory-memo-commands.js";
 import { runScheduleCliCommand } from "./cli/schedule-commands.js";
+import { runPlacesCli } from "./cli/telegram-places.js";
 import { runStickerCliCommand } from "./cli/sticker-commands.js";
 import {
   runCompactCliCommand,
@@ -69,6 +70,9 @@ World & Runtime Commands:
 
   ema memo [add|ls|done|reopen|archive|update|rm] [options]
     Manage scoped personal todos, memos, and bookmarks via the hosted EMA Hub
+
+  ema places list --persona <id> | ema places telegram --persona <id> [--once]
+    List configured sources or run the optional private Telegram recommendation receiver
 
   ema sticker [save|ls|rm] [options]
     Manage companion sticker & meme vault (collect received stickers, index local drop-ins, search for --image replies)
@@ -313,6 +317,8 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
       return runMemoryCliCommand(args);
     case "memo":
       return runMemoCliCommand(args);
+    case "places":
+      return runPlacesCli(args);
     case "sticker":
       return runStickerCliCommand(args);
     case "qqbot":
