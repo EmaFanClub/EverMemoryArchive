@@ -18,6 +18,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./expression": {
+      "types": "./dist/expression/index.d.ts",
+      "default": "./dist/expression/index.js"
+    },
     "./world-sdk": {
       "types": "./dist/world-sdk.d.ts",
       "default": "./dist/world-sdk.js"

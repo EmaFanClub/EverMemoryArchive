@@ -1,3 +1,4 @@
+import { DELIVERY_HINT, studioEnvelope } from "./services/delivery.js";
 import { withOrigin } from "./services/origin-store.js";
 /**
  * @penguinharness/use-ema - Companion Studio Backend & Route Handler
@@ -227,6 +228,7 @@ export function buildCompanionChatPrompt(options: {
     `### 当前收到的外部世界输入 (RFC-0001 XML)`,
     currentInputXml,
     ``,
+    currentBatch.every((m) => m.world === "studio") ? DELIVERY_HINT : "",
     `请直接回应对方（当前为无工具对话模式：若无法实际创建定时器或后台任务，请如实说明，绝不空口承诺“过几分钟准时发消息”），严格按以下两行格式输出：`,
     `<OS>你此刻的第一人称内心真实想法（1句话，用“我”自称）</OS>`,
     omitStageBrackets
@@ -429,13 +431,17 @@ export async function sendPersonaChatMessage(
     });
   }
 
-  const parsed = parseCompanionChatReply(rawModelOutput);
+  const envelope = userMsg.world === "studio" && incomingBatch.every((m) => m.world === "studio")
+    ? studioEnvelope(rawModelOutput)
+    : { raw: rawModelOutput, delivery: undefined };
+  const parsed = parseCompanionChatReply(envelope.raw);
   const replyMsg: PersonaChatMessage = {
     id: `msg_c_${Date.now()}`,
     role: "companion",
     speaker: safeId,
     os: parsed.os,
     action: parsed.action,
+    ...(envelope.delivery ? { delivery: envelope.delivery } : {}),
     text: parsed.text,
     at: new Date().toISOString(),
   };

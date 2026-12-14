@@ -1,3 +1,6 @@
+import { deliveryFrame, isDelivery } from "../../../../src/services/delivery.js";
+import { planSmileTiming, smilePhase } from "@prism-shadow/EverMemoryArchive/expression";
+export { deliveryFrame };
 import { portraitKey, portraitStore, choosePortrait, snapshot, type Portrait } from "./portrait.js";
 import { petEngine, PetUnavailable } from "./pet-engine.js";
 import { apiUrl, escapeHtml, showToast, state } from "./state.js";
@@ -51,7 +54,29 @@ export function voiceButton(id: string) {
   );
 }
 
+let silentFrame: number | undefined;
+function releasePose() {
+  if (silentFrame !== undefined) cancelAnimationFrame(silentFrame);
+  silentFrame = undefined;
+  stage?.pose([0, 0, 0, 0]);
+}
+function textDelivery(cue: unknown) {
+  if (!stage || !isDelivery(cue)) return;
+  const target = stage,
+    start = performance.now();
+  const draw = (now: number) => {
+    if (stage !== target || document.hidden || now - start >= 1800) {
+      releasePose();
+      return;
+    }
+    target.pose(deliveryFrame(cue, (now - start) / 1800));
+    silentFrame = requestAnimationFrame(draw);
+  };
+  silentFrame = requestAnimationFrame(draw);
+}
+
 export function stopSpeech() {
+  releasePose();
   speechEpoch++;
   const p = playing;
   playing = undefined;
@@ -69,6 +94,7 @@ export function stopSpeech() {
   buttons();
 }
 function clearModel() {
+  releasePose();
   scene?.dispose();
   scene = undefined;
   ++setup;
@@ -106,16 +132,25 @@ export function mouthLevel(samples: Float32Array, start: number, rate: number): 
 // Not a chat observer: history, world events and re-renders never call this.
 export function beginStudioReply() {
   const checkbox = element("ema-auto-speech") as HTMLInputElement | null;
-  if (!checkbox?.checked || document.hidden || !owner || owner !== state.currentId)
+  if (
+    !checkbox ||
+    (!checkbox.checked && !stage) ||
+    document.hidden ||
+    !owner ||
+    owner !== state.currentId
+  )
     return undefined;
   stopSpeech();
-  const epoch = speechEpoch;
+  const epoch = speechEpoch,
+    speak = checkbox.checked,
+    target = stage;
   const before = new Set(state.chat?.messages?.map((m) => m.id));
   return (reply?: { id?: string; role?: string; speaker?: string; world?: string }) => {
     if (
       epoch !== speechEpoch ||
       !checkbox.isConnected ||
-      !checkbox.checked ||
+      checkbox.checked !== speak ||
+      owner !== state.currentId ||
       document.hidden ||
       reply?.role !== "companion" ||
       reply.speaker !== owner ||
@@ -124,7 +159,10 @@ export function beginStudioReply() {
       before.has(reply.id)
     )
       return;
-    void play(reply.id);
+    const saved = state.chat?.messages.find((m) => m.id === reply.id);
+    if (saved?.role !== "companion" || saved.speaker !== owner || saved.world) return;
+    if (speak) void play(reply.id);
+    else if (target === stage) textDelivery(saved.delivery);
   };
 }
 
@@ -149,7 +187,7 @@ async function play(id: string) {
     const ac = (ctx ??= new AudioContext());
     if (ac.state !== "running") await ac.resume();
     if (!current()) return;
-    const key = JSON.stringify([who, id, msg.at, msg.text]);
+    const key = JSON.stringify([who, id, msg.at, msg.text, msg.delivery]);
     let buffer = last?.key === key ? last.audio : undefined;
     if (!buffer) {
       const res = await fetch(apiUrl("persona/voice"), {
@@ -185,9 +223,17 @@ async function play(id: string) {
     op.source = source;
     source.buffer = buffer;
     source.connect(ac.destination);
-    const start = ac.currentTime,
-      samples = buffer.getChannelData(0),
+    const samples = buffer.getChannelData(0),
       rate = buffer.sampleRate;
+    const delivery = msg.world ? undefined : msg.delivery;
+    // A single O(n) pass AFTER decoding and BEFORE starting audio. No second
+    // synthesis or model request. Speech timing never decides the emotion.
+    const smile = delivery === "joy.soft" || delivery === "joy.clear";
+    const duration = (samples.length * 1000) / rate;
+    const shift = stage && smile ? planSmileTiming(samples, rate).shiftMs : 0;
+    // One gesture, not squinting through an entire long message.
+    const span = smile ? Math.min(2500, duration) : duration;
+    const start = ac.currentTime;
     let level = 0;
     const draw = () => {
       if (!current()) return;
@@ -195,6 +241,10 @@ async function play(id: string) {
         const i = Math.floor((ac.currentTime - start) * rate);
         level = level * 0.28 + mouthLevel(samples, i, rate) * 0.72;
         stage.mouth(level);
+        if (isDelivery(delivery)) {
+          const phase = smilePhase((i * 1000) / rate / span, shift, span);
+          stage.pose(deliveryFrame(delivery, phase));
+        }
       }
       op.frame = requestAnimationFrame(draw);
     };
@@ -204,6 +254,7 @@ async function play(id: string) {
       if (op.frame !== undefined) cancelAnimationFrame(op.frame);
       source.disconnect();
       stage?.mouth(0);
+      releasePose();
       buttons();
       info("已播完");
     };

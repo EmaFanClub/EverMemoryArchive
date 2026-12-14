@@ -104,6 +104,8 @@ export interface PersonaDetail extends PersonaListItem {
 }
 
 export interface ChatMessageItem {
+  delivery?: unknown;
+  world?: string;
   id?: string;
   role: "user" | "assistant" | string;
   speaker?: string;

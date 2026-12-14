@@ -42,6 +42,7 @@ export interface PersonaChatMessage {
   speaker: string;
   os?: string;
   action?: string;
+  delivery?: import("./delivery.js").Delivery;
   text: string;
   at: string;
   /** Optional World origin metadata for RFC-0001 XML Input serialization. */

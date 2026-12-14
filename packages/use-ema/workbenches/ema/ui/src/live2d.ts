@@ -18,6 +18,7 @@ export type ModelData = {
 };
 export interface LiveStage {
   mouth(level: number): void;
+  pose(values: import("../../../../src/services/delivery.js").Pose): void;
   expressions(active: number[]): void;
   dispose(): void;
 }
@@ -210,6 +211,9 @@ export function mountLiveStage(
   return {
     expressions(list) {
       if (active) port1.postMessage({ expressions: list });
+    },
+    pose(values) {
+      if (active && engine.kind === "pet") port1.postMessage({ pose: values });
     },
     mouth(level) {
       if (active) port1.postMessage(level);

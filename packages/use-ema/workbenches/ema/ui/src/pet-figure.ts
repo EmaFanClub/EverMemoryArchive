@@ -127,9 +127,17 @@ export async function petFigure(
     breath = bind("ParamBreath", true);
   const group = files.groups.find((g: any) => g?.Name === "LipSync" && Array.isArray(g.Ids)) as
     { Ids?: unknown[] } | undefined;
+  const smileL = bind("ParamEyeLSmile"),
+    smileR = bind("ParamEyeRSmile"),
+    gazeY = bind("ParamEyeBallY");
+  let pose: number[] = [0, 0, 0, 0];
   const mouths = new Set(["ParamMouthOpenY"]);
   for (const id of group?.Ids?.slice(0, 12) ?? [])
     if (typeof id === "string" && id.length <= 128) mouths.add(id);
+  // Some Cubism exports put a numbered corner control in LipSync alongside
+  // the jaw. Prefer the actual declared lane; never assume a specific rig.
+  const cornerId = [...mouths].find((id) => /^ParamMouthForm[0-9]{0,3}$/.test(id));
+  const form = bind(cornerId ?? "ParamMouthForm");
   const lips = [...mouths].map((id) => bind(id, true));
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   let level = 0,
@@ -163,11 +171,17 @@ export async function petFigure(
       body(1.4 * Math.sin(0.57 * t));
       breath(0.5 + 0.46 * Math.sin(t * 1.6));
       const blink = Math.min(1, Math.abs((t % 4.8) - 3.2) * 11);
-      eyeL(blink);
-      eyeR(blink);
+      eyeL(blink * (1 - pose[3]));
+      eyeR(blink * (1 - pose[3]));
+      if (pose[0]) {
+        smileL(pose[0]);
+        smileR(pose[0]);
+      }
+      if (pose[2]) gazeY(pose[2]);
     }
     physics?.evaluate(model, dt);
     for (const lip of lips) lip(level);
+    if (!still && pose[1]) form(pose[1]);
     // Blend after motion, physics and voice on each freshly restored frame.
     // Never save the result: additive expressions must not accumulate.
     for (const { index, blend, value } of applied) {
@@ -185,6 +199,15 @@ export async function petFigure(
   }
   port.onmessage = ({ data }) => {
     if (typeof data === "number" && Number.isFinite(data)) level = Math.min(1, Math.max(0, data));
+    if (
+      Array.isArray(data?.pose) &&
+      data.pose.length === 4 &&
+      data.pose[3] >= 0 &&
+      data.pose.every(
+        (v: unknown) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1,
+      )
+    )
+      pose = data.pose;
     if (Array.isArray(data?.expressions)) applied = select(data.expressions);
     if (data === "dispose" && active) {
       active = false;
