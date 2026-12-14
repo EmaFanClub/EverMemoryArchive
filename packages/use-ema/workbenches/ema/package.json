@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "type": "module",
   "penguin": {
-    "version": "2026.12.14.3",
+    "version": "2026.12.14.4",
     "appCenter": {
       "show": true,
       "title": "EMA Studio",

@@ -627,6 +627,14 @@
   background:linear-gradient(#080d26,#324479 54%,#0e1934);
   color:var(--ink);
   container-type:size;
+  /* Dragging the scenery must not start a page selection across the canvas or model. */
+  -webkit-user-select:none;
+  user-select:none;
+}
+.ema-theatre .composer-textarea,
+.ema-theatre .ema-log .msg-bubble {
+  -webkit-user-select:text;
+  user-select:text;
 }
 .ema-theatre #ema-stage { margin:0;border:none;color:var(--ink) }
 .ema-theatre .ema-theatre-ui { display:contents }
@@ -739,10 +747,10 @@
   line-break:strict;text-wrap:pretty;scrollbar-width:thin;scrollbar-color:#c9e4ff5e transparent;
 }
 .ema-theatre .composer-container{
-  position:relative;background:transparent;height:var(--bar);border:0;margin:0;padding:0;gap:0;
+  position:relative;background:transparent;border:0;margin:0;padding:0;gap:0;
 }
 .ema-theatre .composer-box {
-  height:100%;position:relative;align-items:center;gap:13px;
+  min-height:var(--bar);position:relative;align-items:center;gap:13px;
   padding:0 0 0 2px;flex-direction:row;
   color:#bdcde3;background:none;border:0;border-radius:0;
 }
@@ -751,19 +759,33 @@
   background:linear-gradient(90deg,#a9c3e377,#c9dfff42 76%,#a9c3e379);
 }
 .ema-theatre .composer-box::after {
-  background:linear-gradient(90deg,#b0e7ff,#a3ccff80 88%,#f6deb0);
-  transform-origin:left;transform:scaleX(0);transition:transform .35s ease;
+  height:2px;background:linear-gradient(90deg,#b0e7ff,#a3ccff 88%,#f6deb0);
+  opacity:0;transition:opacity .18s ease;
 }
-.ema-theatre .composer-box:focus-within::after {transform:scaleX(1)}
+.ema-theatre .composer-box:focus-within::after {opacity:1}
 .ema-theatre .composer-box:focus-within {color:#d5efff}
 .ema-quill {display:flex;color:inherit;flex:none}
 .ema-quill svg {width:19px;height:19px;stroke-width:1.5}
 .ema-theatre .composer-textarea {
-  min-width:0;flex:1;height:1.6em;line-height:1.6;color:#fff;margin:0;padding:0;
+  min-width:0;flex:1;height:1.6em;line-height:1.6;color:#fff;margin:8px 0;padding:0;
+  appearance:none;border-radius:0;caret-color:#c3edff;
   font-size:clamp(16px,1.9cqh,18px);letter-spacing:.035em;scrollbar-width:none;
 }
+/* Replace Penguin's textarea:focus-visible ring with the full-width baseline above. */
+.ema-theatre .composer-textarea:focus-visible {outline:none}
+@media (forced-colors:active) {
+  .ema-theatre .composer-box:focus-within {outline:2px solid Highlight;outline-offset:2px}
+}
+@supports (field-sizing:content) {
+  .ema-theatre .composer-textarea {
+    field-sizing:content;height:auto;min-height:1lh;max-height:clamp(1lh,14cqh,3lh);
+  }
+}
 .ema-theatre .composer-textarea::placeholder {color:#b9c7de}
-.ema-theatre .composer-footer {display:grid;place-items:center;flex:none;height:100%;width:54px;gap:0}
+.ema-theatre .composer-footer {
+  display:grid;grid:1fr / 1fr;place-items:center;
+  flex:none;height:var(--bar);width:54px;gap:0;
+}
 .ema-theatre #btn-use-send,.ema-launch {
   grid-area:1/1;padding:0;display:grid;place-items:center;height:100%;width:100%;
   background:none;border:0;font-size:0;box-shadow:none;border-radius:0;
