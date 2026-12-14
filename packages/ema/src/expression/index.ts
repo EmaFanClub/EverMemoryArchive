@@ -67,3 +67,5 @@ export function smilePhase(u: number, shiftMs: number, durationMs: number): numb
   if (u <= 0.61 + d) return u - d;
   return 1 - (0.39 * (1 - u)) / (0.39 - d);
 }
+
+export { createPartnerMotion, type PartnerFrame, type PartnerProximity } from "./partner.js";
