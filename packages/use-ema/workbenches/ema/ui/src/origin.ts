@@ -137,8 +137,8 @@ export async function loadOrigin() {
     panel.innerHTML = `
  <header class="ot-head"><div><small>角色  /  ${esc(name)}</small><h2>出场设定</h2></div><span>${doc.revision ? "第 " + doc.revision + " 版 · " : ""}${bound ? "已应用" : "沿用原角色"}</span></header>
  <div class="ot-columns">
- <div class="ot-edit"><div class="ot-title"><h3>认识你以前</h3><button type="button" data-preset>书页与耳机</button></div>
- <p>选一选独处时的样子。聊天不会改写这里。</p>
+ <div class="ot-edit"><div class="ot-title"><h3>角色底色</h3><button type="button" data-preset>书页与耳机</button></div>
+ <p>选一选独处时的样子。修订设定不会改写过去，聊天也不会改写这里。</p>
  <div class="ot-facets">${facets.map((key) => `<label><input type="checkbox" value="${key}"><span><b>${names[key]}</b><small>${descriptions[key]}</small></span></label>`).join("")}</div>
  <label class="ot-pass"><input type="checkbox" id="ot-pass">闲逛时略过搞笑段子，保留自然的幽默</label>
  <details class="ot-terms"><summary>补充个人口味</summary>

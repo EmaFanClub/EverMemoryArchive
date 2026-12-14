@@ -14,12 +14,12 @@ import {
 import { registerHubStickerAndSurfRoutes } from "../src/routes/hub-sticker-surf-routes.js";
 import type { CompanionRuntime } from "../src/services/companion-runtime.js";
 import {
-  nextReading,
   readingWindow,
   readOfferedPage,
   recallWindow,
   recalledPages,
 } from "../src/services/reading.js";
+import { nextReading } from "../src/services/reading-plan.js";
 import { getTrajectory } from "../src/services/trajectory.js";
 
 const id = "demo",
@@ -127,31 +127,31 @@ describe("an actor can pick up one thread on its own time", () => {
     expect(readOfferedPage(d, pin, k, [first], t + 1)).toBeUndefined();
     expect(existsSync(join(d, "reading.sqlite"))).toBe(false);
   });
-  it("keeps one new choice and does not turn a return into an endless topic", () => {
+  it("keeps one new choice and does not turn a return into an endless topic", async () => {
     const d = dir();
     open(d);
     const pick = (at: number) => nextReading(d, pin, [second], [first, second], at);
-    expect(pick(t + hour)).toEqual([second]);
-    expect(pick(t + 49 * hour)).toEqual([second]);
-    expect(nextReading(d, pin, [second], [second], t + 3 * hour)).toEqual([second]);
+    expect(await pick(t + hour)).toEqual([second]);
+    expect(await pick(t + 49 * hour)).toEqual([second]);
+    expect(await nextReading(d, pin, [second], [second], t + 3 * hour)).toEqual([second]);
     const later = t + 4 * hour;
-    const list = pick(later);
+    const list = await pick(later);
     expect(list).toMatchObject([{ title: second.title }, { title: first.title, revisit: true }]);
     readingWindow(d, pin, list, later).close(false);
-    expect(pick(later)).toHaveLength(2);
+    expect(await pick(later)).toHaveLength(2);
     readingWindow(d, pin, list, later).close(true);
-    expect(pick(later + hour)).toEqual([second]);
+    expect(await pick(later + hour)).toEqual([second]);
     expect(getTrajectory(d, id, pin, 4, later + hour).weeks.at(-1)?.totals.explore).toBe(1);
   });
-  it("deduplicates actual requests; connects a cross-day return and nothing else", () => {
+  it("deduplicates actual requests; connects a cross-day return and nothing else", async () => {
     const d = dir(),
       later = t + 12 * hour;
     open(d);
-    const w = readingWindow(d, pin, nextReading(d, pin, [], [first], later), later);
+    const w = readingWindow(d, pin, await nextReading(d, pin, [], [first], later), later);
     for (let i = 0; i < 2; i++)
       expect(readOfferedPage(d, pin, w.cards[0].page!, [first], later + i)).toEqual(first);
     w.close(true);
-    expect(nextReading(d, pin, [], [first], later + 8 * hour)).toEqual([]);
+    expect(await nextReading(d, pin, [], [first], later + 8 * hour)).toEqual([]);
     const r = getTrajectory(d, id, pin, 4, later + 5);
     expect(r.weeks.at(-1)).toMatchObject({
       page: 2,
@@ -255,16 +255,16 @@ describe("an actor can pick up one thread on its own time", () => {
       handlers.dispose();
     }
   });
-  it("does not interfere with normal choices when history is unavailable", () => {
+  it("does not interfere with normal choices when history is unavailable", async () => {
     const d = dir();
     writeFileSync(join(d, "reading.sqlite"), "not a database");
-    expect(nextReading(d, pin, [first], [first], t)).toEqual([first]);
+    expect(await nextReading(d, pin, [first], [first], t)).toEqual([first]);
     expect(open(d)).toEqual(first);
     expect(getTrajectory(d, id, pin, 4, t + hour).warnings).toContain("reading");
   });
   it.each(["byline", "section"] as const)(
     "offers another unseen item by %s but keeps a free slot; no chain or false revisit",
-    (link) => {
+    async (link) => {
       const d = dir();
       const a = { ...first, author: "Pen", tag: "music" };
       const b = { ...second, author: link === "byline" ? "Pen" : "New", tag: "music" };
@@ -280,8 +280,8 @@ describe("an actor can pick up one thread on its own time", () => {
       const later = t + 4 * hour;
       const all = [a, alt, b, other];
       const choose = (urls: string[]) => nextReading(d, pin, [other], all, later, () => urls);
-      expect(choose([alt.url])[1]?.revisit).toBe(true);
-      const picked = choose([alt.url, b.url]);
+      expect((await choose([alt.url]))[1]?.revisit).toBe(true);
+      const picked = await choose([alt.url, b.url]);
       expect(picked).toMatchObject([{ title: "other" }, { title: b.title, relatedBy: link }]);
       const next = readingWindow(d, pin, picked, later);
       expect(prompt(next.cards)).not.toContain("Pen");
@@ -296,7 +296,7 @@ describe("an actor can pick up one thread on its own time", () => {
         fromPage: t + 1,
       });
       expect(JSON.stringify(r)).not.toContain("Pen");
-      expect(nextReading(d, pin, [], all, later + 4 * hour)).toEqual([]);
+      expect(await nextReading(d, pin, [], all, later + 4 * hour)).toEqual([]);
     },
   );
 });

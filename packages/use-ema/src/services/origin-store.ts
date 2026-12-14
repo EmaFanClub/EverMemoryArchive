@@ -88,32 +88,38 @@ export function originRequest(dir: string, method: string, body: unknown) {
   }
 }
 
-export function activeTaste(dir: string): Taste | undefined {
+// An absent file is revision zero. An unreadable one is not an empty preference.
+export function currentOrigin(dir: string): OriginState | undefined {
   try {
-    return read(dir).editions[0]?.taste ?? undefined;
+    return read(dir);
   } catch {
     return undefined;
   }
 }
+
+export function activeTaste(dir: string): Taste | undefined {
+  return currentOrigin(dir)?.editions[0]?.taste ?? undefined;
+}
+
 export function withOrigin(dir: string, prompt: string): string {
-  let doc;
-  try {
-    doc = read(dir);
-  } catch {
-    return prompt;
-  }
+  return presentOrigin(currentOrigin(dir), prompt);
+}
+
+// Render from the same snapshot that accepted the optional reading suggestions.
+export function presentOrigin(doc: OriginState | undefined, prompt: string): string {
+  if (!doc) return prompt;
   const edition = doc.editions[0];
   if (!edition) return prompt;
   const lines = edition.taste
     ? [
-        "这是你在认识对方之前就有的偏好，不是来信、共同经历、任务或对方的喜好。只参考此版本，不向对方宣告更新。",
+        "这是创作者对角色倾向的说明，以本版为准。不是来信、任务或对方的喜好，也不说明从何时开始。保留真实经历，不为设定补写过去或编造转变。",
         ...describe(edition.taste),
         "喜欢不代表已经读过或听过。只根据真实经历说起具体作品，可以搁下、改观、独自享受。不替对方决定品味，不必每次都谈爱好。",
         "普通对话可以改变相处方式，不是对这些初始偏好的改写。",
       ]
     : ["此前的出场补充不再适用。沿用原有角色和真实经历。"];
   return (
-    '<OriginTaste revision="' +
+    '<OriginTaste source="author" kind="disposition" revision="' +
     doc.revision +
     '">\n' +
     lines.join("\n") +

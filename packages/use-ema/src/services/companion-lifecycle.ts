@@ -1,5 +1,3 @@
-import {activeTaste} from "./origin-store.js";
-import {affinity,shortlist} from "../origin-taste.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -37,6 +35,7 @@ import {
   type ParallelRouteSessionConsolidatorHandle,
   type ProactiveIntent,
   type QuietPolicyConfig,
+  type ReadingAgents,
 } from "@prism-shadow/EverMemoryArchive";
 import {
   assertSafeId,
@@ -47,7 +46,7 @@ import {
 import { enqueueCompanionTurn, getPersonaChatState, writeChatSessionAtomic } from "./chat-session.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 import { getPersona } from "./persona-store.js";
-import { nextReading, readingWindow } from "./reading.js";
+import { prepareReading } from "./reading-plan.js";
 import { dispatchWorldIdleWakeupToAgentSession } from "./world-dispatch.js";
 
 export function readOpeningContext(personaDir: string, scope: string, native: boolean) {
@@ -430,6 +429,8 @@ export function createCompanionActivityScheduler(options: {
   projectId?: string;
   policy?: Partial<QuietPolicyConfig>;
   heartbeatIntervalMs?: number;
+  /** Trusted, bounded local adapters. No model calls, World or memory authority. */
+  readingAgents?: ReadingAgents;
   deliverIntent?: (intent: ProactiveIntent) => Promise<DeliverIntentOutcome>;
   onActorWakeupCompleted?: (sessionId: string) => void;
 }): EmaActivityScheduler {
@@ -522,18 +523,15 @@ export function createCompanionActivityScheduler(options: {
           ? readOpeningContext(personaDir, input.targetScope, native) : undefined;
         const leisure = native && outgoing && isDiscoveryWindow(input);
         const free = leisure && !opening?.pursuits?.length;
-        const discoveries = (() => {
-          if (!free || !personaActivityCfg?.publicShelf) return [];
-          const taste = activeTaste(personaDir);
-          const shelf = readDiscoveryShelf(personaDir,personaActivityCfg,input.nowMs);
-          // Rank the full unseen pool *before* cutting to two. Also filter the
-          // separate byline / section / revisit pool so a pass cannot reappear.
-          const fresh = chooseDiscoveries(personaDir,personaActivityCfg,store,input.nowMs,taste?96:2);
-          return nextReading(personaDir, personaActivityCfg,
-            taste ? shortlist(fresh,taste) : fresh,
-            taste ? shelf.filter(card=>affinity(card,taste)!=="pass") : shelf,
-            input.nowMs, urls => store.filterUnseenSocialUrls(urls, input.nowMs));
-        })();
+        const reading = free && personaActivityCfg?.publicShelf
+          ? await prepareReading(
+              personaDir, personaActivityCfg,
+              chooseDiscoveries(personaDir, personaActivityCfg, store, input.nowMs, 96),
+              readDiscoveryShelf(personaDir, personaActivityCfg, input.nowMs),
+              input.nowMs, urls => store.filterUnseenSocialUrls(urls, input.nowMs),
+              options.readingAgents,
+            )
+          : undefined;
         // Stale-while-revalidate: never hold up a conversation or wait on the network.
         if (leisure && personaActivityCfg?.publicShelf) {
           void refreshDiscoveryShelf(personaDir, personaActivityCfg, input.nowMs)
@@ -541,14 +539,13 @@ export function createCompanionActivityScheduler(options: {
         }
         const sample = free && personaActivityCfg?.stickerDrawer && options.globalCfg.world?.dataDir
           ? reactionSample(options.globalCfg.world.dataDir, personaDir, store, input.nowMs) : undefined;
-        const reading = discoveries.length && personaActivityCfg
-          ? readingWindow(personaDir, personaActivityCfg, discoveries) : undefined;
+        let presented: string[] = [];
         const outcome = await dispatchWorldIdleWakeupToAgentSession(
           safeId,
           {
             ...input,
             interestsTopics: personaActivityCfg?.interests?.topics,
-            discoveries: reading?.cards ?? [], sample,
+            sample,
             ...(outgoing ? {
               initiative: "outgoing" as const,
               ...opening,
@@ -562,18 +559,19 @@ export function createCompanionActivityScheduler(options: {
             projectId,
             runtime: options.runtime,
             globalCfg: options.globalCfg,
+            reading,
           },
         ).then(result => {
-          reading?.close(!!result.sessionId && !result.error);
+          presented = reading?.close(!!result.sessionId && !result.error) ?? [];
           return result;
         }, error => {
           reading?.close(false);
           throw error;
         });
-        if (outcome.sessionId && !outcome.error && (discoveries.length || sample)) {
+        if (outcome.sessionId && !outcome.error && (presented.length || sample)) {
           // Seen means "presented", never "read", "liked", "saved" or "sent".
           try {
-            store.markSocialItemsSeen([...discoveries.map(x => x.url), ...(sample ? [sample.key, sample.slot] : [])], input.nowMs);
+            store.markSocialItemsSeen([...presented, ...(sample ? [sample.key, sample.slot] : [])], input.nowMs);
           } catch (err) { warnNonFatal("shelf-exposure", err); }
         }
         if (outcome.sessionId && outcome.postedProactive) {
