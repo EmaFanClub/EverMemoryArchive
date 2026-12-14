@@ -1,5 +1,5 @@
-export type StudioStep = "use" | "trajectory" | "world" | "budget" | "persona" | "create" | "train";
-export type PersonaSubTab = "create" | "train";
+export type StudioStep = "use" | "trajectory" | "world" | "budget" | "persona" | "create" | "origin" | "train";
+export type PersonaSubTab = "create" | "origin" | "train";
 export type IdentityMode = "edit" | "create";
 export type ArchiveTab = "memory" | "loops" | "journal" | "memos";
 export type SessionFilter = "all" | "playscript" | "training";

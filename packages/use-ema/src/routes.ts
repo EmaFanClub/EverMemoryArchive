@@ -139,6 +139,10 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
       }
     }
 
+    if(subPath==="/persona/origin-taste"&&c.req.method==="POST"&&
+      !/^application\/json(?:\s*;|$)/i.test(c.req.header("content-type")??""))
+      return c.json({error:"JSON required."},415);
+
     if (subPath === "/persona/voice") {
       if (c.req.method !== "POST") return c.json({ error: "POST required." }, 405);
       if (!/^application\/json(?:\s*;|$)/i.test(c.req.header("content-type") ?? ""))

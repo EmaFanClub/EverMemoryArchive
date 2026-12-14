@@ -1,3 +1,4 @@
+import { withOrigin } from "./services/origin-store.js";
 /**
  * @penguinharness/use-ema - Companion Studio Backend & Route Handler
  *
@@ -308,13 +309,13 @@ export async function sendPersonaChatMessage(
     persona?.profile?.invariants &&
       Object.prototype.hasOwnProperty.call(persona.profile.invariants, "no_stage_brackets"),
   );
-  const prompt = buildCompanionChatPrompt({
+  const prompt = withOrigin(path.join(personasDir, safeId), buildCompanionChatPrompt({
     charName,
     history: priorHistory,
     currentBatch: incomingBatch,
     noStageBrackets: hasNoStageBrackets,
     nowMs,
-  });
+  }));
 
   let rawModelOutput = "";
   let traceCalls: Parameters<typeof noteTurn>[2];

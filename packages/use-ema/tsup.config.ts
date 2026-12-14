@@ -21,6 +21,7 @@ const UI_STYLE_MODULES = [
   "worlds-modals.css",
   "studio-budget.css",
   "trajectory.css",
+  "origin.css",
 ];
 
 function bundleUiStylesheet(): void {

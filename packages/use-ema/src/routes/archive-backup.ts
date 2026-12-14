@@ -1,3 +1,4 @@
+import {originRequest} from "../services/origin-store.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -52,6 +53,13 @@ export async function handleArchiveAndBackupRoute(
 
   if (routePath === "/persona/backup" || routePath === "/persona/backup/restore") {
     return handleBackupSnapshotRoute(ctx);
+  }
+
+  if(routePath==="/persona/origin-taste"){
+    let id:string;
+    try{id=assertSafeId(req.query?.id??"","persona id")}catch{return {status:400,body:{error:"需要有效的角色。"}}}
+    if(!personaExists(id,personasDir))return {status:404,body:{error:"角色不存在。"}};
+    return originRequest(path.join(personasDir,id),req.method,req.body);
   }
 
   // ArchiveView unified read-only inspection (Memory Index + Open Loops + Dream Journal + Personal Memos)

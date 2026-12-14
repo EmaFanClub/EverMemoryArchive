@@ -1,3 +1,4 @@
+import {loadOrigin,leaveOrigin} from "./origin.js";
 import {
   CURRENT_PROJECT_ID,
   apiUrl,
@@ -42,7 +43,7 @@ export function switchStep(step: string | null | undefined): void {
   if (step === "persona") {
     activeView = state.personaSubTab || "create";
     activeNav = "persona";
-  } else if (step === "create" || step === "train") {
+  } else if (step === "create" || step === "origin" || step === "train") {
     state.personaSubTab = step;
     activeView = step;
     activeNav = "persona";
@@ -63,7 +64,7 @@ export function switchStep(step: string | null | undefined): void {
     });
   }
 
-  ["create", "train", "use", "trajectory", "world", "budget"].forEach((s) => {
+  ["create", "origin", "train", "use", "trajectory", "world", "budget"].forEach((s) => {
     const view = document.getElementById(`step-${s}`);
     if (view) view.style.display = s === activeView ? "block" : "none";
   });
@@ -73,6 +74,8 @@ export function switchStep(step: string | null | undefined): void {
   if (useActions) useActions.style.display = activeView === "use" ? "flex" : "none";
   if (trainActions) trainActions.style.display = activeView === "train" ? "flex" : "none";
 
+  if (activeView === "origin") void loadOrigin();
+  else leaveOrigin();
   if (activeView === "trajectory") void loadTrajectory();
   else resetTrajectory();
   if (activeView === "world") {
@@ -350,6 +353,7 @@ export async function loadPersona(personaId: string): Promise<void> {
     }
     renderWorkspaceBar();
     void loadBudgetSummary({ silent: true });
+    if (state.step === "origin") void loadOrigin();
     if (state.step === "trajectory") void loadTrajectory();
     if (state.step === "world") {
       await loadWorldConfig();

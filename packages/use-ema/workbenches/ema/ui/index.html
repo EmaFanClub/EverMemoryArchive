@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>EMA</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./dist/style.css?v=38">
+  <link rel="stylesheet" href="./dist/style.css?v=39">
 </head>
 <body>
   <div class="ema-shell">
@@ -76,6 +76,7 @@
       <div id="persona-subnav" class="persona-subnav" style="display: none;">
         <div class="persona-subnav-inner">
           <button class="persona-subtab active" data-persona-sub="create" type="button">基础身份</button>
+          <button class="persona-subtab" data-persona-sub="origin" type="button">出场设定</button>
           <button class="persona-subtab" data-persona-sub="train" type="button">塑造与训练</button>
         </div>
       </div>
@@ -151,6 +152,10 @@
             <div id="life-recent-ticks" class="life-recent-ticks"></div>
           </div>
         </div>
+      </section>
+
+      <section id="step-origin" class="step-view" aria-label="出场设定" style="display:none">
+        <div id="ema-origin-panel"></div>
       </section>
 
       <!-- STEP 2: TRAIN (LEFT: OVERVIEW & ARTIFACTS, RIGHT: SESSIONS) -->
@@ -636,6 +641,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script src="./dist/app.js?v=28"></script>
+  <script src="./dist/app.js?v=29"></script>
 </body>
 </html>

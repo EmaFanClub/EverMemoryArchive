@@ -1,3 +1,5 @@
+import {activeTaste} from "./origin-store.js";
+import {affinity,shortlist} from "../origin-taste.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -520,12 +522,18 @@ export function createCompanionActivityScheduler(options: {
           ? readOpeningContext(personaDir, input.targetScope, native) : undefined;
         const leisure = native && outgoing && isDiscoveryWindow(input);
         const free = leisure && !opening?.pursuits?.length;
-        const discoveries = free && personaActivityCfg?.publicShelf
-          ? nextReading(personaDir, personaActivityCfg,
-              chooseDiscoveries(personaDir, personaActivityCfg, store, input.nowMs),
-              readDiscoveryShelf(personaDir, personaActivityCfg, input.nowMs), input.nowMs,
-              urls => store.filterUnseenSocialUrls(urls, input.nowMs))
-          : [];
+        const discoveries = (() => {
+          if (!free || !personaActivityCfg?.publicShelf) return [];
+          const taste = activeTaste(personaDir);
+          const shelf = readDiscoveryShelf(personaDir,personaActivityCfg,input.nowMs);
+          // Rank the full unseen pool *before* cutting to two. Also filter the
+          // separate byline / section / revisit pool so a pass cannot reappear.
+          const fresh = chooseDiscoveries(personaDir,personaActivityCfg,store,input.nowMs,taste?96:2);
+          return nextReading(personaDir, personaActivityCfg,
+            taste ? shortlist(fresh,taste) : fresh,
+            taste ? shelf.filter(card=>affinity(card,taste)!=="pass") : shelf,
+            input.nowMs, urls => store.filterUnseenSocialUrls(urls, input.nowMs));
+        })();
         // Stale-while-revalidate: never hold up a conversation or wait on the network.
         if (leisure && personaActivityCfg?.publicShelf) {
           void refreshDiscoveryShelf(personaDir, personaActivityCfg, input.nowMs)

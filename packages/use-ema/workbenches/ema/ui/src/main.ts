@@ -304,7 +304,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll(".persona-subtab").forEach((btn) => {
     btn.addEventListener("click", () => {
       const sub = btn.getAttribute("data-persona-sub");
-      if (sub === "create" || sub === "train") {
+      if (sub === "create" || sub === "origin" || sub === "train") {
         switchStep(sub);
       }
     });

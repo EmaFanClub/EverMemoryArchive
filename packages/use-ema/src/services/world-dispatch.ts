@@ -1,3 +1,4 @@
+import { withOrigin } from "./origin-store.js";
 import crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -314,7 +315,7 @@ export async function dispatchWorldDeferElapsedToAgentSession(
   const res = await observeTurn(path.join(personasDir, ctx.safeId), {
     world: event.world, channel: event.channelId, kind: "defer",
     received: 0, shown: 0, preview: false,
-  }, () => ctx.client.runInPersistentSession(prompt, {
+  }, () => ctx.client.runInPersistentSession(withOrigin(path.join(personasDir,ctx.safeId),prompt), {
     sessionId: ctx.targetSessionId,
     agentId: ctx.chat.agentId,
     projectId: ctx.projectId,
@@ -395,7 +396,7 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     received: 0, shown: event.discoveries?.length ?? 0, preview: !!event.preview,
     reaction: Boolean(drawer && route.initiative === "outgoing" && isDiscoveryWindow(event) && event.sample),
     wakeId: event.dueSelfSchedule ? `wakeup_${event.dueSelfSchedule.id}_${event.nowMs}` : `wakeup_${event.nowMs}`,
-  }, () => ctx.client.runInPersistentSession(prompt, {
+  }, () => ctx.client.runInPersistentSession(withOrigin(path.join(personasDir,ctx.safeId),prompt), {
     sessionId: ctx.targetSessionId,
     agentId: ctx.chat.agentId,
     projectId: ctx.projectId,
@@ -708,7 +709,7 @@ export async function dispatchWorldInputToAgentSession(
   const res = await observeTurn(path.join(personasDir, ctx.safeId), {
     world: primaryWorld, channel: primaryChannel, kind: "chat",
     received: normalizedBatch.length, shown: 0, preview: false,
-  }, () => ctx.client.runInPersistentSession(prompt, {
+  }, () => ctx.client.runInPersistentSession(withOrigin(path.join(personasDir,ctx.safeId),prompt), {
     sessionId: ctx.targetSessionId,
     agentId: ctx.chat.agentId,
     projectId: ctx.projectId,

@@ -1,3 +1,5 @@
+import {activeTaste} from "../services/origin-store.js";
+import {affinity} from "../origin-taste.js";
 /**
  * @penguinharness/use-ema - Hosted Hub Sticker Vault & Multi-Source Surf Routes
  *
@@ -108,7 +110,8 @@ export function registerHubStickerAndSurfRoutes(
       if (!pin?.publicShelf) return jsonRes({ error: "Shelf disabled." }, 404);
       const q = (ctx.query.get("q") || "").slice(0, 64).toLowerCase();
       const dir = path.join(cfg.personasDir, resolved.personaId);
-      const shelf = readDiscoveryShelf(dir, pin);
+      const taste = activeTaste(dir);
+      const shelf = readDiscoveryShelf(dir, pin).filter(card=>!taste||affinity(card,taste)!=="pass");
       if (ctx.query.has("recent")) {
         const recent = recalledPages(dir, pin, ctx.query.get("recent") ?? "", shelf);
         if (!recent) return jsonRes({ error: "This lookup is no longer available." }, 404);
