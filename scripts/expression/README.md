@@ -17,8 +17,13 @@ not **what** someone feels. No inference on QQ, text, chat history or another pe
   estimates frame activity. Its first moment gives a centre, not a phoneme boundary.
   Guardrails reject quiet/flat input, short transients, separated phrases and durations
   outside 0.4–2.5 seconds. Shift is limited to 18% or 220 ms, whichever is smaller.
-  Rejection keeps fixed timing. For long replies the Studio gesture itself is capped
-  at 2.5 s; the jaw still follows the full clip. Not a streaming or denoising model.
+  Rejection keeps fixed timing **within that beat**, not a cutoff for the reply.
+- In Studio, replies over 2.5 s use a phrase track: detect voiced runs, place local
+  accents near energy troughs and reuse the frozen short-phrase estimator per beat.
+  One full smile; a lighter expression carries through subsequent accents. Relax in real
+  pauses and return the gaze at a final question. These are staging heuristics, not
+  word timestamps or a new emotion classifier. The jaw still follows the entire clip.
+  Without speech, use a bounded reading window. Not a streaming or denoising model.
 
 ## Reproduce without a TTS account
 

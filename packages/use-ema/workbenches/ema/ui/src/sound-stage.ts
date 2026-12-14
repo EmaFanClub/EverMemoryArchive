@@ -1,5 +1,5 @@
 import { deliveryFrame, isDelivery } from "../../../../src/services/delivery.js";
-import { planSmileTiming, smilePhase } from "@prism-shadow/EverMemoryArchive/expression";
+import { deliveryTrack, readingMs } from "./delivery-track.js";
 export { deliveryFrame };
 import { portraitKey, portraitStore, choosePortrait, snapshot, type Portrait } from "./portrait.js";
 import { petEngine, PetUnavailable } from "./pet-engine.js";
@@ -60,16 +60,18 @@ function releasePose() {
   silentFrame = undefined;
   stage?.pose([0, 0, 0, 0]);
 }
-function textDelivery(cue: unknown) {
+function textDelivery(cue: unknown, text: string) {
   if (!stage || !isDelivery(cue)) return;
   const target = stage,
+    pose = deliveryTrack(cue, text),
+    duration = readingMs(text),
     start = performance.now();
   const draw = (now: number) => {
-    if (stage !== target || document.hidden || now - start >= 1800) {
+    if (stage !== target || document.hidden || now - start >= duration) {
       releasePose();
       return;
     }
-    target.pose(deliveryFrame(cue, (now - start) / 1800));
+    target.pose(pose(now - start));
     silentFrame = requestAnimationFrame(draw);
   };
   silentFrame = requestAnimationFrame(draw);
@@ -162,7 +164,7 @@ export function beginStudioReply() {
     const saved = state.chat?.messages.find((m) => m.id === reply.id);
     if (saved?.role !== "companion" || saved.speaker !== owner || saved.world) return;
     if (speak) void play(reply.id);
-    else if (target === stage) textDelivery(saved.delivery);
+    else if (target === stage) textDelivery(saved.delivery, saved.text);
   };
 }
 
@@ -226,13 +228,11 @@ async function play(id: string) {
     const samples = buffer.getChannelData(0),
       rate = buffer.sampleRate;
     const delivery = msg.world ? undefined : msg.delivery;
-    // A single O(n) pass AFTER decoding and BEFORE starting audio. No second
-    // synthesis or model request. Speech timing never decides the emotion.
-    const smile = delivery === "joy.soft" || delivery === "joy.clear";
-    const duration = (samples.length * 1000) / rate;
-    const shift = stage && smile ? planSmileTiming(samples, rate).shiftMs : 0;
-    // One gesture, not squinting through an entire long message.
-    const span = smile ? Math.min(2500, duration) : duration;
+    // Plan once against this exact buffer. Reuse its clock, never shift the jaw.
+    const pose =
+      stage && isDelivery(delivery)
+        ? deliveryTrack(delivery, msg.text, { samples, rate })
+        : undefined;
     const start = ac.currentTime;
     let level = 0;
     const draw = () => {
@@ -241,10 +241,7 @@ async function play(id: string) {
         const i = Math.floor((ac.currentTime - start) * rate);
         level = level * 0.28 + mouthLevel(samples, i, rate) * 0.72;
         stage.mouth(level);
-        if (isDelivery(delivery)) {
-          const phase = smilePhase((i * 1000) / rate / span, shift, span);
-          stage.pose(deliveryFrame(delivery, phase));
-        }
+        if (pose) stage.pose(pose((i * 1000) / rate));
       }
       op.frame = requestAnimationFrame(draw);
     };
