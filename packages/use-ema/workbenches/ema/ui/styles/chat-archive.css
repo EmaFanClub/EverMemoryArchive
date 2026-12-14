@@ -604,26 +604,23 @@
 #ema-local-panel label:focus-within { outline: 1px solid var(--fg); }
 
 /* Live2D is a scene. The transcript stays mounted, but is shown only inside the log. */
-#ema-stage [hidden],.ema-theatre-ui { display:none }
+#ema-stage [hidden] {display:none!important}
+.ema-theatre-ui { display:none }
 .ema-live2d {display:none;background:transparent;border:none; color-scheme:dark}
 .ema-listen[aria-pressed=true] { color:var(--status-ok) }
 #ema-local-panel input[type="checkbox"] { vertical-align:middle;accent-color:var(--fg) }
 #ema-local-panel p + p { margin-top:5px }
-#ema-local-panel label, #ema-driver-options summary { cursor:pointer }
-#ema-driver-options { margin:9px 0; font-size:12px }
-#ema-driver-options summary { padding:4px 0; width:fit-content }
-#ema-driver-options summary:hover { text-decoration:underline }
-#ema-driver-name { font-size:12px }
+#ema-local-panel label { cursor:pointer }
 .ema-shell:has(.ema-theatre) > .topbar { display:none }
 .chat-stage.ema-theatre {
   --glass:rgba(11,19,49,.62);
   --rim:1px solid #bed8ff40;
   --ink:#f5f7ff;
-  --accent:#9ae5f5;
+  --accent:#c6edff;
   --edge:clamp(14px,2.6vw,36px);
-  --bottom:max(env(safe-area-inset-bottom),clamp(14px,3vh,30px));
-  --bar:clamp(48px,7vh,58px);
-  --story:min(860px, 84vw);
+  --bottom:max(env(safe-area-inset-bottom),clamp(18px,3.9cqh,50px));
+  --bar:clamp(46px,6.5cqh,64px);
+  --story:min(1010px, 82cqw);
   position:relative;
   isolation:isolate;
   max-width:none;
@@ -651,8 +648,8 @@
 .ema-theatre .ema-haze {
   z-index:2;
   background:
-    linear-gradient(to top,#040b22ea 0%,#0c123563 19%,transparent 42%),
-    linear-gradient(to bottom,#050b2499,transparent 16%),
+    linear-gradient(to top,#03081ae6,transparent 32%),
+    linear-gradient(to bottom,#030719be,transparent 18%),
     linear-gradient(to right,#06123950,transparent 25% 75%,#06123950);
 }
 .ema-theatre .ema-haze::before,.ema-theatre .ema-haze::after {
@@ -667,107 +664,130 @@
   3% { opacity:.8 }
   7%,100% { opacity:0; transform:rotate(28deg) translateX(160px) }
 }
+.ema-theatre #ema-stage>.ema-stage-row {display:contents}
+.ema-theatre :is(#ema-model-toggle,#ema-model-status) {display:none}
+.ema-theatre :is(.quick-prompts-row,.workspace-bar,.model-picker-wrap),
+.ema-theatre > #use-messages-stream { display:none!important }
 .ema-scene-nav {
-  color:#e2ebff;position:absolute;z-index:6;left:var(--edge);right:var(--edge);
-  top:max(env(safe-area-inset-top),clamp(14px,3vh,30px));
-  display:flex;align-items:center;justify-content:space-between; pointer-events:none;
+  position:absolute;z-index:6;left:var(--edge);right:var(--edge);
+  top:max(env(safe-area-inset-top),clamp(12px,2.8cqh,36px));
+  color:#edf3ff;display:flex;align-items:center;justify-content:space-between;pointer-events:none;
 }
-.ema-scene-nav>div,.ema-scene-nav>button {
-  display:flex;align-items:center;pointer-events:auto;
-  border-radius:24px;border:var(--rim);background:#0a153977;
-  box-shadow:0 3px 15px #070f231c;backdrop-filter:blur(15px);
-}
+.ema-scene-nav>div {display:flex;align-items:center;gap:clamp(8px,1.25cqw,26px)}
 .ema-scene-nav button,.ema-caption button,.ema-log header button {
-  display:inline-flex;align-items:center;justify-content:center;gap:7px;
-  padding:0 15px;min-height:40px;
-  cursor:pointer;font:inherit;color:inherit;letter-spacing:.04em;
+  position:relative;pointer-events:auto;cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  min-height:42px;min-width:42px;padding:0 9px;line-height:1;
+  background:none;border:0;border-radius:0;
+  font:inherit;font-size:13px;letter-spacing:.08em;
+  color:inherit;text-shadow:0 1px 6px #0006;
+  transition:color .2s,opacity .2s;
 }
-.ema-scene-nav>div button,.ema-caption button,.ema-log header button {
-  background:none;border:0;border-radius:24px;
+.ema-scene-nav svg,.ema-caption button svg {filter:drop-shadow(0 2px 4px #061328aa)}
+.ema-scene-nav button::after,.ema-caption button::after {
+  content:"";position:absolute;inset:auto 20% 2px;height:1px;
+  background:linear-gradient(90deg,transparent,currentColor,transparent);
+  transform:scaleX(0);transition:transform .2s;
 }
-.ema-scene-nav button:hover,.ema-caption button:hover,.ema-log header button:hover { background:#c1d6ff22 }
-.ema-scene-nav button:focus-visible,.ema-caption button:focus-visible {outline:2px solid var(--accent)}
-.ema-theatre #ema-stage>.ema-stage-row { display:contents }
-.ema-theatre :is(#ema-model-toggle,#ema-model-status,#ema-close-model,#ema-sound-status) { display:none }
-.ema-theatre #ema-local-panel {
-  position:absolute;z-index:5;top:clamp(65px,10cqh,90px);right:var(--edge);
-  width:min(356px,calc(100% - 2 * var(--edge)));
-  max-height:calc(100% - 90px);padding:12px 16px 46px;
-  color:#d7e4fd;background:#0b1433f2;backdrop-filter:blur(14px);border:var(--rim);border-radius:18px
+.ema-scene-nav button:hover,.ema-caption button:hover,
+.ema-scene-nav button[aria-expanded=true] {color:#b2ebff}
+.ema-scene-nav button:is(:hover,[aria-expanded=true])::after,.ema-caption button:hover::after {transform:scaleX(1)}
+.ema-theatre button:focus-visible,.ema-caption p:focus-visible {outline:1px solid #9ae5f59c;outline-offset:2px}
+.ema-theatre.ema-clean-mode :is(.ema-dialogue,.ema-comments,.ema-scene-nav,.ema-haze) {display:none}
+.ema-theatre .ema-reveal { z-index:7;pointer-events:auto;background:transparent;cursor:pointer }
+
+/* A continuous lower wash, rather than two floating cards over the portrait. */
+.ema-dialogue {
+  position:absolute; z-index:3; isolation:isolate;
+  bottom:0;left:0;right:0;display:grid;justify-items:center;
+  padding:0 0 var(--bottom);gap:clamp(10px,2.1cqh,24px);
 }
-.ema-theatre #ema-local-panel .btn { background:#536b9d57; color:var(--ink); border:var(--rim) }
-.ema-theatre #ema-local-panel p:first-of-type {margin:4px 0 10px}
-.ema-theatre #ema-close-model {
-  position:absolute;bottom:11px;right:16px;display:inline-flex;
-  min-height:27px;align-items:center;color:var(--ink);border:var(--rim);border-radius:9px
+.ema-dialogue::before {
+  content:"";position:absolute;z-index:-1;
+  inset:calc(-1 * clamp(65px,15cqh,178px)) 0 0;
+  pointer-events:none;
+  background:linear-gradient(180deg,transparent,#070e2747 17%,#060e28bf 37%,#080e28e8 65%,#050b20f5 95%),
+    radial-gradient(ellipse at 50% 100%,#20365b8a,transparent 70%);
 }
-.ema-theatre #ema-sound-status {
-  position:absolute;bottom:15px;left:16px;display:block;
-  max-width:calc(100% - 95px);color:var(--accent)
+.ema-caption,.ema-theatre .composer-container {width:var(--story);max-width:calc(100% - 36px);min-width:0}
+.ema-caption {color:var(--ink);text-shadow:0 1px 9px #0008}
+.ema-caption header {
+  display:flex;align-items:center;gap:14px;color:#f8f6f1;min-height:42px;
 }
-.ema-theatre .ema-caption,.ema-theatre .composer-container,.ema-comments {
-  position:absolute;z-index:3;left:50%;transform:translateX(-50%);width:var(--story);
-}
-.ema-theatre .ema-caption {
-  bottom:calc(var(--bottom) + var(--bar) + clamp(10px,1.8cqh,18px));
-  padding:10px clamp(18px,2.5vw,36px) 20px;
-  border:var(--rim);border-top-color:#d3ecff80;border-radius:18px;
-  background:linear-gradient(110deg,#101933ed,#19244ade 70%,#20345ec2);
-  box-shadow:0 12px 44px #040a283b,inset 0 1px 0 #aeeaff1c;
-  backdrop-filter:blur(18px);
-}
-.ema-caption header { display:flex;gap:13px;align-items:center;color:var(--accent) }
-.ema-caption header i {
-  display:inline-block;width:13px;height:17px;background:var(--accent);
-  clip-path:polygon(50% 0,63% 35%,100% 50%,63% 65%,50% 100%,37% 65%,0 50%,37% 35%)
-}
+.ema-moon {color:#c3e9ff;filter:drop-shadow(0 0 6px #7bb5ff9c);margin-left:-4px;flex:none}
 .ema-caption header strong {
-  font:600 clamp(15px,1.9cqh,19px)/1.5 var(--font-sans);
-  letter-spacing:.11em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:55%;
+  color:inherit;font:600 clamp(17px,2.25cqh,23px)/1.45 var(--font-sans);
+  letter-spacing:.09em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:57%;
 }
-.ema-caption .ema-rule { flex:1;height:1px;background:linear-gradient(90deg,#adf1ff73,#becbff1c) }
-.ema-caption button { min-height:34px;color:#d4e6ff; padding:0 10px; font-size:13px; margin-right:-10px }
-.ema-caption button[aria-pressed=true]{color:var(--accent);background:#72caf119}
+.ema-rule {
+  position:relative;flex:1;height:1px; margin-inline:6px 1px;
+  background:linear-gradient(90deg,#e4d2a487,#cee4ff52 48%,#dbecff18);
+}
+.ema-rule::before {
+  content:"";position:absolute;left:-2px;top:-2px;width:5px;height:5px;
+  background:#fae3ad;box-shadow:0 0 9px #ffe095bf;transform:rotate(45deg);
+}
+.ema-caption button { color:#cfdef4;font-size:13px;gap:9px;margin-right:-9px }
+.ema-caption button svg {width:21px;height:21px;stroke-width:1.7}
+.ema-caption button[aria-pressed=true] {color:#ffeaba}
 .ema-caption p {
-  color:var(--ink);font-size:clamp(17px,2.45cqh,22px);line-height:1.8;letter-spacing:.045em;
-  min-height:3.6em;max-height:min(7.2em,22cqh);margin-top:4px;
-  white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;text-shadow:0 2px 6px #08122a85;
+  font-family:var(--font-sans);font-size:clamp(18px,2.42cqh,23px);
+  font-weight:400;line-height:1.78;letter-spacing:.052em;
+  color:#f8faff;min-height:3.56em;max-height:min(7.12em,21.5cqh);
+  margin:clamp(4px,1.1cqh,12px) 0 0;
+  white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;
+  line-break:strict;text-wrap:pretty;scrollbar-width:thin;scrollbar-color:#c9e4ff5e transparent;
 }
-.ema-caption p:focus-visible {outline:1px solid #9ae5f570;outline-offset:3px}
-.ema-theatre .composer-container {
-  bottom:var(--bottom);height:var(--bar);background:none;border:0;margin:0;padding:0;
+.ema-theatre .composer-container{
+  position:relative;background:transparent;height:var(--bar);border:0;margin:0;padding:0;gap:0;
 }
 .ema-theatre .composer-box {
-  height:100%;background:var(--glass);border:var(--rim); border-radius:36px;
-  padding:5px 6px 5px 22px;flex-direction:row;align-items:center;backdrop-filter:blur(14px)
+  height:100%;position:relative;align-items:center;gap:13px;
+  padding:0 0 0 2px;flex-direction:row;
+  color:#bdcde3;background:none;border:0;border-radius:0;
 }
-.ema-theatre .composer-box:focus-within { border-color:#ace7ffab;box-shadow:0 0 20px #87e5ff17 }
+.ema-theatre .composer-box::before,.ema-theatre .composer-box::after {
+  content:"";position:absolute;pointer-events:none;inset:auto 0 0;height:1px;
+  background:linear-gradient(90deg,#a9c3e377,#c9dfff42 76%,#a9c3e379);
+}
+.ema-theatre .composer-box::after {
+  background:linear-gradient(90deg,#b0e7ff,#a3ccff80 88%,#f6deb0);
+  transform-origin:left;transform:scaleX(0);transition:transform .35s ease;
+}
+.ema-theatre .composer-box:focus-within::after {transform:scaleX(1)}
+.ema-theatre .composer-box:focus-within {color:#d5efff}
+.ema-quill {display:flex;color:inherit;flex:none}
+.ema-quill svg {width:19px;height:19px;stroke-width:1.5}
 .ema-theatre .composer-textarea {
-  min-width:0;flex:1;height:1.5em;line-height:1.5;color:#fff;
-  font-size:16px;scrollbar-width:none;
+  min-width:0;flex:1;height:1.6em;line-height:1.6;color:#fff;margin:0;padding:0;
+  font-size:clamp(16px,1.9cqh,18px);letter-spacing:.035em;scrollbar-width:none;
 }
-.ema-theatre .composer-textarea::placeholder { color:#dae3ffb8 }
-.ema-theatre .composer-footer {display:flex;align-items:stretch;height:100%;flex-shrink:0}
-.ema-theatre .composer-send-btn {
-  background:linear-gradient(110deg,#a8ecf8,#c0ceff);color:#101b3a;border:none;border-radius:30px;
-  font-size:14px;font-weight:600;padding:0 23px;gap:9px;display:flex;align-items:center;
+.ema-theatre .composer-textarea::placeholder {color:#b9c7de}
+.ema-theatre .composer-footer {display:grid;place-items:center;flex:none;height:100%;width:54px;gap:0}
+.ema-theatre #btn-use-send,.ema-launch {
+  grid-area:1/1;padding:0;display:grid;place-items:center;height:100%;width:100%;
+  background:none;border:0;font-size:0;box-shadow:none;border-radius:0;
 }
-.ema-theatre .composer-send-btn:not(:disabled)::after {
-  content:"";width:15px;height:15px;background:currentColor;
-  clip-path:polygon(0 39%,100% 0,63% 100%,47% 58%,81% 21%,39% 51%);
+.ema-launch {pointer-events:none;color:#c4e9ff}
+.ema-launch svg {width:25px;height:25px;filter:drop-shadow(0 0 7px #8fbfff85);transition:transform .23s,color .2s}
+.ema-theatre .composer-box:has(.composer-textarea:not(:placeholder-shown)) .ema-launch svg {color:#ffdfa2;fill:#ffe6b121}
+.ema-theatre #btn-use-send:hover:not(:disabled)+.ema-launch svg {transform:translate(3px,-2px);color:#fff5d8}
+.ema-theatre #btn-use-send:disabled+.ema-launch svg {display:none}
+.ema-theatre #btn-use-send:disabled+.ema-launch::before {
+  content:"";width:5px;height:5px;border-radius:50%;background:currentColor;box-shadow:-10px 0,10px 0;
+  animation:ema-wait .85s ease-in-out alternate infinite;
 }
-.ema-theatre .composer-send-btn:hover { filter:brightness(1.09) }
-.ema-theatre :is(.quick-prompts-row,.workspace-bar,.model-picker-wrap),
-.ema-theatre > #use-messages-stream { display:none !important }
+@keyframes ema-wait {to{opacity:.35;transform:translateY(-2px)}}
+
 .ema-comments {
-  top:calc(13cqh + 32px);left:var(--edge);transform:none;
+  position:absolute;z-index:3;top:calc(13cqh + 32px);left:var(--edge);transform:none;
   width:min(22vw,305px);pointer-events:none;display:flex;align-items:flex-start;flex-direction:column;gap:8px;
 }
 .ema-comments>div {
   max-width:100%;display:flex;align-items:baseline;gap:10px;
-  border-radius:15px 15px 15px 4px;background:var(--glass);border:var(--rim);
+  border-left:2px solid #bfe9fa99; background:linear-gradient(90deg,#061535b3,transparent);text-shadow:0 1px 3px #071632;
   color:#f1f7ff;font-size:15px;line-height:1.6;
-  padding:8px 14px;backdrop-filter:blur(10px);
+  padding:6px 12px;
   animation:ema-bubble 7s ease both;
 }
 .ema-comments b { color:var(--accent);font-size:13px;flex-shrink:0 }
@@ -790,31 +810,79 @@
 .ema-log header button { font-size:22px;width:40px }
 .ema-log .msg-bubble {background:#b6caff15;border-color:#bed8ff24}
 .ema-log .user .msg-bubble {background:#99d7f92b;color:white}
-.ema-theatre.ema-clean-mode :is(.ema-caption,.ema-comments,.ema-scene-nav,.composer-container,.ema-haze) {display:none}
-.ema-theatre .ema-reveal { z-index:7;pointer-events:auto;background:transparent;cursor:pointer }
+
+.ema-binding {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#ema-memory-state {overflow-wrap:anywhere}
+#ema-restore,#ema-forget {
+  border:0;background:none;padding:4px 0;cursor:pointer;
+  color:inherit;font:inherit;text-underline-offset:4px;text-decoration:underline;
+}
+#ema-costumes,#ema-driver-options {padding-block:7px}
+#ema-local-panel summary {cursor:pointer;line-height:1.8}
+#ema-expression-list {
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 10px;
+  max-height:162px;overflow:auto;scrollbar-width:thin;margin:8px 0;
+}
+#ema-expression-list label {display:flex;align-items:center;gap:6px;min-height:26px;overflow-wrap:anywhere}
+.ema-theatre #ema-local-panel {
+  position:absolute;z-index:5;top:clamp(62px,10cqh,90px);right:var(--edge);
+  width:min(366px,calc(100% - 2 * var(--edge)));overflow:auto;
+  max-height:calc(100% - 90px);padding:18px;scrollbar-width:thin;
+  color:#d7e4fd;background:#0b1433ed;backdrop-filter:blur(18px);border:var(--rim);border-radius:14px;
+  font-size:13px;line-height:1.65;color-scheme:dark;
+}
+.ema-theatre #ema-local-panel .btn { background:#536b9d33;color:var(--ink);border:var(--rim);border-radius:7px }
+.ema-theatre #ema-local-panel .btn:hover {background:#536b9d55}
+.ema-theatre #ema-local-panel p:first-of-type {margin:4px 0 10px}
+.ema-theatre #ema-close-model {display:inline-flex;align-items:center;min-height:30px;margin:12px 10px 0 0}
+.ema-theatre #ema-sound-status {color:var(--accent)}
+.ema-theatre #ema-local-panel input[type=checkbox] {accent-color:#b4eaff}
+.ema-theatre #ema-memory-state {color:#c6edff}
+.ema-theatre #ema-close-model {background:#536b9d33;color:var(--ink);border:var(--rim);border-radius:7px;padding-inline:12px;cursor:pointer}
+.ema-theatre #ema-close-model:hover {background:#536b9d55}
+#ema-portrait-confirm p {overflow-wrap:anywhere}
+#ema-portrait-confirm {
+  margin:auto;width:min(380px,90vw);padding:0;max-height:90vh;overflow:auto;
+  border:1px solid #adc9f443;border-radius:16px;box-shadow:0 22px 90px #050d245c;
+  color:#f8faff;background:linear-gradient(156deg,#1e3355,#101933 66%);color-scheme:dark;
+}
+#ema-portrait-confirm::backdrop {background:#050a1b8c;backdrop-filter:blur(7px)}
+#ema-portrait-confirm form {display:grid;gap:8px;padding:22px 26px}
+#ema-portrait-confirm header {display:flex;align-items:center;justify-content:space-between;color:#c5e7fc;font-size:13px;letter-spacing:.12em}
+#ema-portrait-confirm strong {font-size:22px;font-weight:500;letter-spacing:.04em;overflow-wrap:anywhere}
+#ema-portrait-confirm p {font-size:14px;line-height:1.8;margin:0 0 16px;color:#d2dcee}
+#ema-portrait-confirm button {
+  border:0;background:none;font:inherit;font-size:14px;color:#e1edff;cursor:pointer;
+  min-height:42px;border-radius:8px;letter-spacing:.04em;
+}
+#ema-portrait-confirm button:hover {background:#a1c8ff15}
+#ema-portrait-confirm header button {min-width:36px;min-height:36px;font-size:20px;margin-right:-8px}
+#ema-portrait-confirm .ema-confirm-main {color:#14223d;background:#caeafc;font-weight:600}
+#ema-portrait-confirm .ema-confirm-main:hover {background:#e5f4ff}
+#ema-preview {opacity:.8}
 @container (max-width:720px) {
-  .ema-theatre .ema-theatre-ui,.ema-theatre .composer-container {--story:calc(100% - 2 * var(--edge))}
-  .ema-scene-nav button { padding:0 10px;gap:5px; font-size:12px }
-  .ema-comments { top:calc(62px + 2cqh);width:min(75%,305px) }
-  .ema-comments>div:not(:last-child){display:none}
-  .ema-comments span {-webkit-line-clamp:1}
-  .ema-theatre .ema-caption {padding:6px 17px 12px;border-radius:16px}
-  .ema-caption p {font-size:16px;line-height:1.65;min-height:3.3em;max-height:min(6.6em,19cqh)}
-  .ema-theatre .composer-send-btn{padding:0 17px}
+ .ema-dialogue {--story:calc(100cqw - 40px);gap:11px}
+ .ema-scene-nav button {font-size:0;gap:0;padding:0;width:42px}
+ .ema-scene-nav>div {gap:3px}
+ .ema-comments {top:calc(62px + 2cqh);width:min(75%,305px)}
+ .ema-comments>div:not(:last-child){display:none}
+ .ema-comments span {-webkit-line-clamp:1}
+ .ema-caption header {gap:9px}
+ .ema-caption header strong {font-size:16px;letter-spacing:.04em}
+ .ema-moon {width:28px}
+ .ema-caption p {font-size:16px;line-height:1.65;min-height:3.3em;max-height:min(6.6em,19cqh);letter-spacing:.038em}
+ .ema-theatre .composer-footer {width:44px}
 }
 @container (max-height:540px) {
-  .ema-theatre .ema-caption {padding:3px 16px 9px}
-  .ema-caption p {font-size:15px;min-height:1.5em;max-height:16cqh;line-height:1.55;margin:0}
-  .ema-caption button {min-height:29px}
-  .ema-scene-nav {top:8px}
-  .ema-scene-nav button {min-height:34px}
-  .ema-comments {top:52px}
-}
-@container (max-width:380px) {
-  .ema-scene-nav button {padding:0 9px;gap:4px}
-  .ema-scene-nav>button {font-size:0;gap:0;width:40px}
-  .ema-theatre .composer-box {padding-left:14px}
+ .ema-dialogue {--bottom:max(9px,env(safe-area-inset-bottom));--bar:42px;gap:4px}
+ .ema-caption header {min-height:32px}
+ .ema-caption p {font-size:15px;min-height:1.55em;max-height:16cqh;line-height:1.55;margin:0}
+ .ema-caption button {min-height:32px}
+ .ema-scene-nav {top:8px}
+ .ema-scene-nav button {min-height:36px}
+ .ema-comments {top:52px}
 }
 @media (prefers-reduced-motion: reduce) {
-  .ema-comments>div,.ema-haze::before,.ema-haze::after { animation:none!important }
+ .ema-comments>div,.ema-haze::before,.ema-haze::after,.ema-launch::before {animation:none!important}
+ .ema-theatre *,.ema-theatre *::after {transition:none!important}
 }

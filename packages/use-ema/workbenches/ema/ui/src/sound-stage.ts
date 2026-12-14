@@ -1,5 +1,6 @@
+import { portraitKey, portraitStore, choosePortrait, snapshot, type Portrait } from "./portrait.js";
 import { petEngine, PetUnavailable } from "./pet-engine.js";
-import { apiUrl, escapeHtml, state } from "./state.js";
+import { apiUrl, escapeHtml, showToast, state } from "./state.js";
 import { theatre } from "./theatre.js";
 import {
   localEngine,
@@ -71,6 +72,9 @@ function clearModel() {
   scene?.dispose();
   scene = undefined;
   ++setup;
+  (element("ema-portrait-confirm") as HTMLDialogElement | null)?.close("cancel");
+  element("ema-costumes")?.setAttribute("hidden", "");
+  element("ema-expression-list")?.replaceChildren();
   stage?.dispose();
   stage = undefined;
   element("ema-live-viewport")?.replaceChildren();
@@ -235,7 +239,9 @@ function panel() {
       '<div id="ema-local-panel" hidden><div class="ema-stage-row">' +
       '<label class="btn btn-sm btn-secondary">选择模型<input type="file" webkitdirectory multiple id="ema-model-files"></label>' +
       '<span id="ema-driver-name">自动连接本机 Pet · Live2D</span></div>' +
-      "<p>直接选择含 .model3.json 的模型文件夹。只在本页加载，不上传；切换角色后卸下。</p>" +
+      '<p id="ema-model-note">选择含 .model3.json 的目录，可仅预览或为当前角色在本机记住。</p>' +
+      '<div class="ema-binding"><span id="ema-memory-state" role="status"></span><button type="button" id="ema-restore" hidden>载入已记住的模型</button><button type="button" id="ema-forget" hidden>忘记本机模型</button></div>' +
+      '<details id="ema-costumes" hidden><summary>模型表情</summary><div id="ema-expression-list"></div></details>' +
       '<details id="ema-driver-options"><summary>兼容渲染器</summary>' +
       "<p>本机没有 Pet 驱动时，也可选用旧版 Shot 的 vendor 文件夹。</p>" +
       '<div class="ema-stage-row"><label class="btn btn-sm btn-secondary">选择渲染器<input type="file" webkitdirectory multiple id="ema-engine-files"></label>' +
@@ -273,6 +279,8 @@ function panel() {
   if (engine) modelInfo("渲染器可用");
   element("ema-close-model")!.onclick = () => {
     clearModel();
+    note.textContent = "当前未加载模型。";
+    report();
     modelInfo("已卸下");
   };
   const driver = element("ema-driver-name")!;
@@ -310,30 +318,101 @@ function panel() {
       if (seq === setup) modelInfo((e as Error).message);
     }
   });
-  picker("ema-model-files", async (files) => {
-    clearModel();
-    const seq = setup;
-    modelInfo("正在读取本机模型…");
+  const key = portraitKey(location.pathname, owner);
+  const memory = element("ema-memory-state")!;
+  const forget = element("ema-forget") as HTMLButtonElement;
+  const restore = element("ema-restore") as HTMLButtonElement;
+  const note = element("ema-model-note")!;
+  const closet = element("ema-costumes")!;
+  const list = element("ema-expression-list")!;
+  let saved: Portrait | undefined;
+  const current = (seq: number) =>
+    seq === setup && state.currentId === owner && settings.isConnected;
+
+  function report() {
+    forget.hidden = !saved;
+    restore.hidden = !saved || !!stage;
+    memory.textContent = saved ? "本机已记住 · " + saved.model.name : "";
+  }
+  async function restoreSaved() {
+    if (!saved || !settings.isConnected || restore.disabled) return;
+    restore.disabled = true;
+    // A stored pose requires the same verified driver even after a manual preview.
+    if (engine?.kind === "manual") engine = undefined;
+    const seq = ++setup;
     try {
-      const data = await localModel(files);
-      if (seq !== setup) return;
-      if (!engine) {
-        modelInfo("正在连接本机 Pet 驱动…");
-        const pet = await petEngine();
-        if (seq !== setup) return;
-        engine = pet;
-        driverName();
+      await display(saved, seq, false);
+    } catch (e) {
+      fail(seq, e);
+    } finally {
+      restore.disabled = false;
+    }
+  }
+  restore.onclick = restoreSaved;
+  forget.onclick = async () => {
+    forget.disabled = true;
+    const seq = setup;
+    try {
+      await portraitStore(key, null);
+      saved = undefined;
+      report();
+      if (current(seq)) {
+        clearModel();
+        modelInfo("已忘记本机模型");
+        note.textContent = "重新选择模型即可加载。";
       }
-      modelInfo("正在加载本机模型…");
-      options.open = false;
-      stage = mountLiveStage(element("ema-live-viewport")!, engine, data, (ready) => {
-        if (seq !== setup) return;
+    } catch {
+      memory.textContent = "未能删除本机副本，请重试。";
+    } finally {
+      forget.disabled = false;
+    }
+  };
+
+  function expressions(data: Portrait, seq: number) {
+    list.replaceChildren();
+    closet.hidden = !data.model.expressions.length;
+    data.model.expressions.forEach((expression, i) => {
+      const label = document.createElement("label");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = data.active.includes(i);
+      check.onchange = async () => {
+        if (!current(seq)) return;
+        data.active = check.checked ? [...data.active, i] : data.active.filter((id) => id !== i);
+        stage?.expressions(data.active);
+        if (data === saved) {
+          try {
+            await portraitStore(key, data);
+          } catch {
+            if (current(seq)) memory.textContent = "表情已生效，未能记住本次更改。";
+          }
+        }
+      };
+      label.append(check, document.createTextNode(expression.name));
+      list.append(label);
+    });
+  }
+
+  async function display(data: Portrait, seq: number, save: boolean) {
+    if (!current(seq)) return;
+    if (!engine) {
+      modelInfo("正在连接本机 Pet 驱动…");
+      const pet = await petEngine();
+      if (!current(seq)) return;
+      engine = pet;
+      driverName();
+    }
+    const native = engine.kind === "pet";
+    modelInfo("正在加载本机模型…");
+    options.open = false;
+    stage = mountLiveStage(
+      element("ema-live-viewport")!,
+      engine,
+      data.model,
+      (ready) => {
+        if (!current(seq)) return;
         if (!ready) {
-          clearModel();
-          options.open = true;
-          settings.hidden = false;
-          toggle.setAttribute("aria-expanded", "true");
-          modelInfo("未能显示模型，请检查 WebGL 和模型文件，或切换渲染器。");
+          fail(seq, Error("未能显示模型，请检查 WebGL 和模型文件。"));
           return;
         }
         scene = theatre(element("ema-stage")!, (id) => void play(id), stopSpeech);
@@ -341,18 +420,95 @@ function panel() {
         modelInfo("已连接");
         settings.hidden = true;
         toggle.setAttribute("aria-expanded", "false");
-      });
-      element("ema-close-model")!.removeAttribute("hidden");
-    } catch (e) {
-      if (seq === setup) {
-        clearModel();
-        settings.hidden = false;
-        toggle.setAttribute("aria-expanded", "true");
-        if (e instanceof PetUnavailable) options.open = true;
-        modelInfo((e as Error).message);
+        note.textContent = (native ? "当前形象 · " : "兼容预览 · ") + data.model.name;
+        if (native) expressions(data, seq);
+        if (save && native) {
+          memory.textContent = "正在本机保存…";
+          void portraitStore(key, data).then(
+            () => {
+              if (!settings.isConnected) return;
+              saved = data;
+              report();
+            },
+            () => {
+              if (current(seq)) {
+                memory.textContent = "本机存储不可用，仅本次预览。";
+                showToast("本机存储不可用，仅本次预览。");
+              }
+            },
+          );
+        }
+      },
+      data.active,
+    );
+    restore.hidden = true;
+    element("ema-close-model")!.removeAttribute("hidden");
+  }
+
+  function fail(seq: number, e: unknown) {
+    if (!current(seq)) return;
+    clearModel();
+    report();
+    settings.hidden = false;
+    toggle.setAttribute("aria-expanded", "true");
+    if (e instanceof PetUnavailable) options.open = true;
+    modelInfo(e instanceof Error ? e.message : "无法载入本机模型。");
+  }
+
+  let picking = false;
+  picker("ema-model-files", async (files) => {
+    if (picking) return;
+    picking = true;
+    const seq = stage ? setup : ++setup;
+    modelInfo("正在读取本机模型…");
+    try {
+      const model = await localModel(files);
+      if (!current(seq)) return;
+      if (!engine) {
+        const pet = await petEngine();
+        if (!current(seq)) return;
+        engine = pet;
+        driverName();
       }
+      const choice =
+        engine.kind === "pet"
+          ? await choosePortrait(model, state.persona?.profile?.displayName || owner)
+          : "preview";
+      if (!current(seq)) return;
+      if (choice === "cancel") {
+        modelInfo(stage ? "已连接" : "");
+        return;
+      }
+      const active =
+        choice === "apply" ? [model.expressions.findIndex((x) => x.name === "去水印")] : [];
+      const persist = choice !== "preview";
+      const prepared = persist ? await snapshot(model) : model;
+      if (!current(seq)) return;
+      clearModel();
+      await display({ model: prepared, active }, setup, persist);
+    } catch (e) {
+      if (current(seq) && stage) {
+        // A cancelled or invalid replacement must not destroy the current portrait.
+        modelInfo("已连接");
+        showToast(e instanceof Error ? e.message : "无法载入本机模型。");
+      } else fail(seq, e);
+    } finally {
+      picking = false;
     }
   });
+
+  const initial = setup;
+  void portraitStore(key).then(
+    (data) => {
+      if (!settings.isConnected) return;
+      saved = data;
+      report();
+      if (data && current(initial)) void restoreSaved();
+    },
+    () => {
+      if (current(initial)) memory.textContent = "当前浏览器无法记住模型，仍可预览。";
+    },
+  );
 }
 
 export function connectStage(stream: HTMLElement) {

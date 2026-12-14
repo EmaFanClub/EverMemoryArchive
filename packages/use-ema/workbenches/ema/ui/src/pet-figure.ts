@@ -10,6 +10,7 @@ export async function petFigure(
   files: ModelData,
   shaders: Record<string, ArrayBuffer>,
   port: MessagePort,
+  initial: number[],
 ) {
   const gl =
     canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: true }) ??
@@ -135,6 +136,17 @@ export async function petFigure(
     previous = 0,
     frame = 0,
     active = true;
+  const expressionMap = files.expressions.map((item) =>
+    item.changes.flatMap((change) => {
+      const index = model.getParameterIndex(ids.getId(change.id));
+      if (index < 0 || index >= model.getParameterCount()) return [];
+      return [{ index, blend: change.blend, value: change.value }];
+    }),
+  );
+  function select(list: number[]) {
+    return expressionMap.filter((_, i) => list.includes(i)).flat();
+  }
+  let applied = select(initial);
   model.saveParameters();
   function tick(now: number) {
     if (!active) return;
@@ -156,6 +168,15 @@ export async function petFigure(
     }
     physics?.evaluate(model, dt);
     for (const lip of lips) lip(level);
+    // Blend after motion, physics and voice on each freshly restored frame.
+    // Never save the result: additive expressions must not accumulate.
+    for (const { index, blend, value } of applied) {
+      const base = model.getParameterValueByIndex(index);
+      model.setParameterValueByIndex(
+        index,
+        blend === "Add" ? base + value : blend === "Multiply" ? base * value : value,
+      );
+    }
     model.update();
     gl!.clearColor(0, 0, 0, 0);
     gl!.clear(gl!.COLOR_BUFFER_BIT);
@@ -164,6 +185,7 @@ export async function petFigure(
   }
   port.onmessage = ({ data }) => {
     if (typeof data === "number" && Number.isFinite(data)) level = Math.min(1, Math.max(0, data));
+    if (Array.isArray(data?.expressions)) applied = select(data.expressions);
     if (data === "dispose" && active) {
       active = false;
       cancelAnimationFrame(frame);

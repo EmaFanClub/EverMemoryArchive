@@ -1,3 +1,4 @@
+import { readExpressions, type Expression } from "./portrait.js";
 import { petFigure } from "./pet-figure.js";
 import type { PetEngine } from "./pet-engine.js";
 
@@ -7,9 +8,17 @@ import type { PetEngine } from "./pet-engine.js";
  * filesystem handle or network is available to the renderer.
  */
 export type LocalEngine = PetEngine | { kind: "manual"; core: ArrayBuffer; renderer: ArrayBuffer };
-export type ModelData = { moc: File; physics?: File; textures: File[]; groups: unknown[] };
+export type ModelData = {
+  name: string;
+  expressions: Expression[];
+  moc: File;
+  physics?: File;
+  textures: File[];
+  groups: unknown[];
+};
 export interface LiveStage {
   mouth(level: number): void;
+  expressions(active: number[]): void;
   dispose(): void;
 }
 
@@ -71,8 +80,21 @@ export async function localModel(files: readonly File[]): Promise<ModelData> {
   const moc = asset(ref.Moc, /\.moc3$/i);
   const physics = ref.Physics ? asset(ref.Physics, /\.physics3\.json$/i) : undefined;
   const textures: File[] = ref.Textures.map((p: unknown) => asset(p, /\.png$/i));
-  const groups = Array.isArray(doc.Groups) ? doc.Groups : [];
-  return { moc, physics, textures, groups };
+  const groups = Array.isArray(doc.Groups)
+    ? doc.Groups.filter((g: any) => g?.Name === "LipSync" && Array.isArray(g.Ids)).map(
+        (g: any) => ({
+          Name: "LipSync",
+          Target: "Parameter",
+          Ids: g.Ids.filter((id: unknown) => typeof id === "string" && id.length < 129).slice(
+            0,
+            12,
+          ),
+        }),
+      )
+    : [];
+  const name = file.name.replace(/\.model3\.json$/i, "").slice(0, 80);
+  const expressions = await readExpressions(file, files, ref.Expressions);
+  return { name, moc, physics, textures, groups, expressions };
 }
 
 // Self-contained bootstrap. Loaded only in a sandbox without allow-same-origin.
@@ -83,7 +105,11 @@ function liveFrame(renderPet: typeof petFigure) {
     async (event) => {
       if (event.source !== parent || !event.ports.length) return;
       const port = event.ports[0];
-      const { engine, model } = event.data as { engine: LocalEngine; model: ModelData };
+      const { engine, model, active } = event.data as {
+        engine: LocalEngine;
+        model: ModelData;
+        active: number[];
+      };
       const url = (source: BlobPart, type: string) =>
         URL.createObjectURL(new Blob([source], { type }));
       try {
@@ -97,7 +123,7 @@ function liveFrame(renderPet: typeof petFigure) {
         const adapter = await import(url(engine.renderer, "text/javascript"));
         const canvas = document.querySelector("canvas")!;
         if (engine.kind === "pet") {
-          await renderPet(adapter, canvas, model, engine.shaders, port);
+          await renderPet(adapter, canvas, model, engine.shaders, port, active);
           port.postMessage("ready");
           return;
         }
@@ -148,6 +174,7 @@ export function mountLiveStage(
   engine: LocalEngine,
   model: ModelData,
   notify: (ready: boolean) => void,
+  initial: number[] = [],
 ): LiveStage {
   const frame = document.createElement("iframe");
   frame.title = "本机 Live2D";
@@ -168,7 +195,8 @@ export function mountLiveStage(
   frame.addEventListener(
     "load",
     () => {
-      if (active) frame.contentWindow?.postMessage({ engine, model }, "*", [port2]);
+      if (active)
+        frame.contentWindow?.postMessage({ engine, model, active: initial }, "*", [port2]);
     },
     { once: true },
   );
@@ -180,6 +208,9 @@ export function mountLiveStage(
     ")<\/script>";
   host.replaceChildren(frame);
   return {
+    expressions(list) {
+      if (active) port1.postMessage({ expressions: list });
+    },
     mouth(level) {
       if (active) port1.postMessage(level);
     },

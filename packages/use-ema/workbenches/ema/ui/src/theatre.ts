@@ -16,7 +16,13 @@ const icon = (d: string) =>
   '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
   d +
   '"/></svg>';
-const back = icon("M20 12H4m7-7-7 7 7 7");
+const back = icon("M15 4 7 12l8 8");
+const feather = icon(
+  "M3 21 14 10M6 18c-1-4 .6-7.4 4-10L21 3l-2.2 7.2-4.2 2.3 2.5.5c-2.3 3.9-6.6 5-11.1 5Z",
+);
+const send = icon("M2 10.5 21.5 3l-6.7 18-4.5-7-8.3-3.5Zm8.3 3.5L21.5 3M10 14v5l3-2");
+const emblem =
+  '<svg class="ema-moon" width="37" height="34" viewBox="0 0 40 36" fill="none" aria-hidden="true"><path d="M26 27A13 13 0 0 1 12 6C2 10 1 24 11 29a13 13 0 0 0 15-2Z" fill="currentColor"/><path d="M22 5C21.3 12.7 20 14 14 15c6 1 7.3 2.3 8 10 .8-7.7 2.1-9 8-10-5.9-1-7.2-2.3-8-10Zm10 0-.7 2.2L29 8l2.3.7L32 11l.8-2.3L35 8l-2.2-.8Z" fill="#ffe6b0"/><path d="M7 21C-9 39 36 15 33 13" stroke="currentColor" stroke-width=".8" opacity=".75"/></svg>';
 const history = icon("M4 11a8 8 0 1 1 2 7 M4 5v6h6 M12 8v5l3 2");
 const clean = icon("M3 9V4h5 M16 4h5v5 M21 15v5h-5 M8 20H3v-5 M12 9v6 M9 12h6");
 const settings = icon(
@@ -39,25 +45,27 @@ export function theatre(panel: HTMLElement, play: (id: string) => void, stop: ()
     '<canvas class="ema-night-sky" aria-hidden="true"></canvas>' +
     '<div class="ema-haze" aria-hidden="true"></div>' +
     '<div class="ema-scene-nav">' +
-    '<button type="button" id="ema-scene-back">' +
+    '<button type="button" id="ema-scene-back" aria-label="返回对话" title="返回对话">' +
     back +
-    "返回对话</button>" +
-    '<div><button type="button" id="ema-history">' +
+    "返回</button>" +
+    '<div><button type="button" id="ema-history" title="回看" aria-label="回看">' +
     history +
     "回看</button>" +
-    '<button type="button" id="ema-clean">' +
+    '<button type="button" id="ema-clean" title="净屏" aria-label="净屏">' +
     clean +
     "净屏</button>" +
-    '<button type="button" id="ema-scene-settings" aria-controls="ema-local-panel" aria-expanded="false">' +
+    '<button type="button" id="ema-scene-settings" title="设置" aria-label="设置" aria-controls="ema-local-panel" aria-expanded="false">' +
     settings +
     "设置</button></div></div>" +
     '<button type="button" hidden class="ema-reveal" aria-label="恢复对话界面"></button>' +
     '<div class="ema-comments" aria-hidden="true"></div>' +
-    '<section class="ema-caption" hidden><header><i aria-hidden="true"></i><strong></strong><span class="ema-rule"></span>' +
+    '<div class="ema-dialogue"><section class="ema-caption" hidden><header>' +
+    emblem +
+    '<strong></strong><span class="ema-rule"></span>' +
     '<button type="button" id="ema-caption-voice" title="仅将这句回复交给语音服务">' +
     audio +
     "<span>听这句</span></button></header>" +
-    '<p tabindex="0" aria-live="polite"></p></section>' +
+    '<p tabindex="0" aria-live="polite"></p></section></div>' +
     '<dialog class="ema-log" aria-label="对话回看"><header>对话回看<button type="button" aria-label="关闭回看">×</button></header></dialog>';
   const el = (sel: string) => wrapper.querySelector<HTMLElement>(sel)!;
   const replay = el("#ema-caption-voice");
@@ -66,6 +74,18 @@ export function theatre(panel: HTMLElement, play: (id: string) => void, stop: ()
   const text = el(".ema-caption p");
   const restore = el(".ema-reveal");
   const tray = el(".ema-comments");
+  const dock = el(".ema-dialogue");
+  const composer = input.closest<HTMLElement>(".composer-container")!;
+  const home = document.createComment("Studio composer");
+  composer.before(home);
+  const ornament = document.createElement("span");
+  ornament.className = "ema-quill";
+  ornament.innerHTML = feather;
+  const launch = document.createElement("span");
+  launch.className = "ema-launch";
+  launch.innerHTML = send;
+  launch.setAttribute("aria-hidden", "true");
+  const sendButton = composer.querySelector<HTMLButtonElement>("#btn-use-send")!;
   const enter = document.createElement("button");
   enter.type = "button";
   enter.className = "btn btn-secondary btn-sm";
@@ -113,6 +133,14 @@ export function theatre(panel: HTMLElement, play: (id: string) => void, stop: ()
     if (m && text.textContent !== m.text) {
       text.textContent = m.text;
       text.scrollTop = 0;
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+        text.animate(
+          [
+            { opacity: 0.2, transform: "translateY(4px)" },
+            { opacity: 1, transform: "none" },
+          ],
+          { duration: 240, easing: "ease-out" },
+        );
     }
   }
   function view(on: boolean) {
@@ -122,6 +150,17 @@ export function theatre(panel: HTMLElement, play: (id: string) => void, stop: ()
     chat.classList.toggle("ema-theatre", on);
     (on ? tools : row).append(unload, sound);
     input.placeholder = on ? "说点什么…" : prompt;
+    if (on) {
+      dock.append(composer);
+      input.before(ornament);
+      sendButton.after(launch);
+      sendButton.title = "发送 · Enter";
+    } else {
+      home.after(composer);
+      ornament.remove();
+      launch.remove();
+      sendButton.removeAttribute("title");
+    }
     enter.hidden = on;
     disposeSea?.();
     disposeSea = undefined;
@@ -194,6 +233,7 @@ export function theatre(panel: HTMLElement, play: (id: string) => void, stop: ()
       document.removeEventListener("keydown", key);
       for (const t of timers) clearTimeout(t);
       view(false);
+      home.remove();
       enter.remove();
       wrapper.remove();
     },
