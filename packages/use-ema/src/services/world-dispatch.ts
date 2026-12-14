@@ -1,4 +1,5 @@
-import { withOrigin } from "./origin-store.js";
+import { currentOrigin, presentOrigin, withOrigin } from "./origin-store.js";
+import type { ReadingPlan } from "./reading-plan.js";
 import crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -358,7 +359,7 @@ export async function dispatchWorldIdleWakeupToAgentSession(
   personaId: string,
   event: IdleWakeupActorSessionInput & { interestsTopics?: ReadonlyArray<string> },
   personasDir = getPersonasDir(),
-  options?: CompanionSessionDispatchOptions,
+  options?: CompanionSessionDispatchOptions & { reading?: ReadingPlan },
 ): Promise<IdleWakeupActorSessionOutcome & { sessionId: string; replyText: string }> {
   const ctx = await resolveCompanionRouteSessionContext(personaId, personasDir, options);
 
@@ -382,8 +383,16 @@ export async function dispatchWorldIdleWakeupToAgentSession(
   const recentTurnsRecap = recentTurns(ctx, event.targetWorld, event.targetChannelId);
   const route = dialogueForRoute(options?.globalCfg, ctx.safeId, event.targetWorld, event.targetChannelId);
   const drawer = route.stickerDrawer && route.dialogue === "native" && !event.preview;
+  // Resolve once after host awaits. An edit while advisers were working must
+  // neither expose old choices nor consume their reading trail.
+  const dir = path.join(personasDir, ctx.safeId);
+  const origin = currentOrigin(dir);
+  const discoveries = options?.reading
+    ? (route.dialogue === "native" && route.initiative === "outgoing" && route.publicShelf
+       ? options.reading.take(dir, event, origin) : [])
+    : event.discoveries;
   const prompt = buildWorldIdleWakeupPrompt(
-    { ...event, ...route,
+    { ...event, ...route, discoveries,
       ...(drawer ? { stickerTags: stickerDrawerTags(path.join(personasDir, ctx.safeId)) } : {}),
       ...(recentTurnsRecap ? { recentTurnsRecap } : {}) },
     nowMs,
@@ -393,10 +402,10 @@ export async function dispatchWorldIdleWakeupToAgentSession(
 
   const res = await observeTurn(path.join(personasDir, ctx.safeId), {
     world: event.targetWorld, channel: event.targetChannelId, kind: event.dueSelfSchedule?.kind ?? "idle",
-    received: 0, shown: event.discoveries?.length ?? 0, preview: !!event.preview,
+    received: 0, shown: discoveries?.length ?? 0, preview: !!event.preview,
     reaction: Boolean(drawer && route.initiative === "outgoing" && isDiscoveryWindow(event) && event.sample),
     wakeId: event.dueSelfSchedule ? `wakeup_${event.dueSelfSchedule.id}_${event.nowMs}` : `wakeup_${event.nowMs}`,
-  }, () => ctx.client.runInPersistentSession(withOrigin(path.join(personasDir,ctx.safeId),prompt), {
+  }, () => ctx.client.runInPersistentSession(presentOrigin(origin, prompt), {
     sessionId: ctx.targetSessionId,
     agentId: ctx.chat.agentId,
     projectId: ctx.projectId,

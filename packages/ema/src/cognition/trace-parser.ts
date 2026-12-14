@@ -172,7 +172,18 @@ export function parseSessionTraceTurns(
       return;
     }
 
-    const rawUserText = pendingUser.rawText.trim();
+    // Strip only the host's leading author envelope (legacy and current).
+    // Raw fallback turns must not turn a portrayal revision into an incoming message.
+    // A literal tag mentioned inside <Input> is not a header.
+    const original = pendingUser.rawText.trim();
+    const rawUserText = original.replace(
+      /^<OriginTaste (?:source="author" kind="disposition" )?revision="\d+">\r?\n[^<]*\r?\n<\/OriginTaste>(?:\r?\n|$)/u,
+      "",
+    ).trimStart();
+    if (original && !rawUserText) {
+      pendingUser = null;
+      return;
+    }
     const rawAssistantPreview = pendingUser.textChunks.join("\n").trim();
     // Skip Penguin internal compaction summary prompts & context_summary headers
     if (

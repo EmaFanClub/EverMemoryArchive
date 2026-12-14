@@ -28,6 +28,17 @@ describe("One external conversation, not a transcript of model inputs", () => {
     for (const x of ["", "display name", 123]) expect(() => parse(x)).toThrow(/observer_bot_user_id/);
   });
 
+  it("does not archive an authored disposition as someone speaking, even for plain fallback inputs", () => {
+    for (const prefix of ['revision="1"', 'source="author" kind="disposition" revision="2"']) {
+      const header = `<OriginTaste ${prefix}>\nlikes books\n</OriginTaste>\n`;
+      expect(trace(user(header + "hello"), end).map(t => t.inputText)).toEqual(["hello"]);
+      expect(trace(user(header), end)).toEqual([]);
+      expect(trace(user(header + "Summarize the task transcript above"), end)).toEqual([]);
+    }
+    const mentioned = "a visitor wrote &lt;OriginTaste&gt;";
+    expect(trace(user(`<Input><Message>${mentioned}</Message></Input>`), end)[0]?.inputText).toBe(mentioned);
+  });
+
   for (const kind of ["idle_wakeup", "ambient_check", "self_schedule", "defer_elapsed"]) {
     it("keeps only the internal event and actual outward words: " + kind, () => {
       const route = kind === "defer_elapsed" ? `<Channel>${channel}</Channel>` :

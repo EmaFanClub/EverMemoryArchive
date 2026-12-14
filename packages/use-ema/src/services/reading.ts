@@ -1,19 +1,21 @@
+import { currentOrigin } from "./origin-store.js";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { DiscoveryCard } from "@prism-shadow/EverMemoryArchive";
 
-type Route = { world: string; channelId: string; scope: string };
-type Shelf = Route & { publicShelf?: boolean; initiative?: string };
+export type Route = { world: string; channelId: string; scope: string };
+export type Shelf = Route & { publicShelf?: boolean; initiative?: string };
 type Prior = { key: string; at: number; link: "byline" | "section" | "revisit" };
-type Choice = DiscoveryCard & { prior?: Prior };
+export type Choice = DiscoveryCard & { prior?: Prior };
 type Offer = {
   dir: string;
   route: string;
   item: string;
   start: number;
   opened: boolean;
+  originRevision?: number;
   prior?: Prior;
 };
 const active = new Map<string, Offer>();
@@ -67,16 +69,15 @@ function remember(dir: string, offer: Offer, now: number) {
 
 // A previous choice can occupy just one slot, once. Never resurrect an old
 // URL from storage: both the offer and the open must match the current shelf.
-export function nextReading(
+export function readingLeads(
   dir: string,
   pin: Shelf,
-  fresh: DiscoveryCard[],
   allowed: DiscoveryCard[],
   now: number,
-  unseen?: (urls: string[]) => string[],
+  unseen: (urls: string[]) => string[],
 ): Choice[] {
   if (!enabled(pin)) return [];
-  if (!existsSync(file(dir))) return fresh;
+  if (!existsSync(file(dir))) return [];
   let db: DatabaseSync | undefined;
   try {
     db = new DatabaseSync(file(dir), { readOnly: true });
@@ -85,29 +86,39 @@ export function nextReading(
         "SELECT item,at,offered FROM pages WHERE route=? AND at BETWEEN ? AND ? ORDER BY at DESC,rowid DESC LIMIT 1",
       )
       .get(readingRoute(pin), now - 48 * hour, now);
-    if (!last || last.offered || Number(last.at) > now - 2 * hour) return fresh;
+    if (!last || last.offered || Number(last.at) > now - 2 * hour) return [];
     const card = allowed.find((c) => pageId(c) === last.item && c.excerpt);
-    if (!card) return fresh;
+    if (!card) return [];
     // Prefer a genuinely different, unseen work in the same publication.
     // Public labels are just a trail to try, never a learned preference.
     const other = allowed.filter(
       (c) => c.source === card.source && c.url !== card.url && c.excerpt,
     );
-    const eligible = new Set(unseen?.(other.map((c) => c.url)) ?? fresh.map((c) => c.url));
+    const eligible = new Set(unseen(other.map((c) => c.url)));
     const candidates = other.filter((c) => eligible.has(c.url));
-    const byline = card.author && candidates.find((c) => c.author === card.author);
-    const section = card.tag && candidates.find((c) => c.tag === card.tag);
-    const link = byline ? "byline" : section ? "section" : "revisit";
-    const prior: Prior = { key: pageId(card), at: Number(last.at), link };
-    const choice: Choice = {
-      ...(byline || section || card),
-      prior,
-      ...(link === "revisit" ? { revisit: true } : { relatedBy: link }),
-    };
-    if (fresh[0]?.url === choice.url) return [choice, ...fresh.slice(1, 2)];
-    return [...fresh.filter((c) => c.url !== card.url).slice(0, 1), choice];
+    const leads: Choice[] = [];
+    for (const candidate of candidates) {
+      const link =
+        card.author && candidate.author === card.author
+          ? "byline"
+          : card.tag && candidate.tag === card.tag
+            ? "section"
+            : undefined;
+      if (link)
+        leads.push({
+          ...candidate,
+          relatedBy: link,
+          prior: { key: pageId(card), at: Number(last.at), link },
+        });
+    }
+    leads.push({
+      ...card,
+      revisit: true,
+      prior: { key: pageId(card), at: Number(last.at), link: "revisit" },
+    });
+    return leads;
   } catch {
-    return fresh;
+    return [];
   } finally {
     db?.close();
   }
@@ -130,12 +141,26 @@ function consume(dir: string, route: string, item: string) {
 }
 
 /** Only an eligible actor turn can offer a page. Handles are not recorded in the reading history. */
-export function readingWindow(dir: string, pin: Shelf, items: Choice[], now = Date.now()) {
+export function readingWindow(
+  dir: string,
+  pin: Shelf,
+  items: Choice[],
+  now = Date.now(),
+  originRevision?: number,
+) {
   const route = readingRoute(pin);
   const cards = (enabled(pin) ? items : []).slice(0, 2).map(({ prior, ...card }) => {
     if (!card.excerpt) return card;
     const page = randomBytes(12).toString("hex");
-    active.set(page, { dir, route, item: pageId(card), start: now, opened: false, prior });
+    active.set(page, {
+      dir,
+      route,
+      item: pageId(card),
+      start: now,
+      opened: false,
+      prior,
+      originRevision,
+    });
     return { ...card, page };
   });
   return {
@@ -164,6 +189,7 @@ export function readOfferedPage(
     !enabled(pin) ||
     offer.route !== readingRoute(pin) ||
     offer.dir !== dir ||
+    (offer.originRevision !== undefined && currentOrigin(dir)?.revision !== offer.originRevision) ||
     now < offer.start ||
     now - offer.start > 10 * 60_000
   )
