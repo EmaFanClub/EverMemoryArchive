@@ -1,5 +1,5 @@
 {
- "hash": "e9857949aa1e9424de73efb4b30781789ab08c85b8da0dd273fb7583d33d5e09",
+ "hash": "5c8024fec3191e8dd6c4c7324fa64f319954067d163e3e85a0ffc3d2454296a4",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -580,6 +580,8 @@
    "contactFacts?": {
     "$ref": "typescript#Array<string>"
    },
+   "publicShelf?": "boolean",
+   "stickerDrawer?": "boolean",
    "world": "string",
    "channelId": "string",
    "scope": "string",

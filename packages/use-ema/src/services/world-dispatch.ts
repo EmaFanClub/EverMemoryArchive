@@ -3,6 +3,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   EmaConversationFlowTracker,
+  stickerDrawerTags,
+  isDiscoveryWindow,
   dialogueForRoute,
   EmaMediaScratchpad,
   PenguinServerLLMClient,
@@ -354,8 +356,11 @@ export async function dispatchWorldIdleWakeupToAgentSession(
   const nowMs = Date.now();
   const explicitWorldUrl = process.env.EMA_WORLD_URL?.trim() || undefined;
   const recentTurnsRecap = recentTurns(ctx, event.targetWorld, event.targetChannelId);
+  const route = dialogueForRoute(options?.globalCfg, ctx.safeId, event.targetWorld, event.targetChannelId);
+  const drawer = route.stickerDrawer && route.dialogue === "native" && !event.preview;
   const prompt = buildWorldIdleWakeupPrompt(
-    { ...event, ...dialogueForRoute(options?.globalCfg, ctx.safeId, event.targetWorld, event.targetChannelId),
+    { ...event, ...route,
+      ...(drawer ? { stickerTags: stickerDrawerTags(path.join(personasDir, ctx.safeId)) } : {}),
       ...(recentTurnsRecap ? { recentTurnsRecap } : {}) },
     nowMs,
     explicitWorldUrl,
@@ -370,6 +375,7 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     modelId: ctx.modelId,
     approvalMode: "allow-all",
     thinkingLevel: ctx.thinkingLevel,
+    ...(drawer && route.initiative === "outgoing" && isDiscoveryWindow(event) && event.sample ? { images: [event.sample.image] } : {}),
     title: `${ctx.charName} · ${event.targetWorld || "world"} 常驻会话`,
   });
 
@@ -645,8 +651,11 @@ export async function dispatchWorldInputToAgentSession(
 
   const recentTurnsRecap = recentTurns(ctx, primaryWorld, primaryChannel);
 
+  const route = dialogueForRoute(options?.globalCfg, ctx.safeId, primaryWorld, primaryChannel);
   const prompt = buildWorldAgentTurnPrompt(normalizedBatch, nowMs, explicitWorldUrl, {
-    ...dialogueForRoute(options?.globalCfg, ctx.safeId, primaryWorld, primaryChannel),
+    ...route,
+    ...(route.stickerDrawer && route.dialogue === "native"
+      ? { stickerTags: stickerDrawerTags(path.join(personasDir, ctx.safeId)) } : {}),
     inlineImagesCount: inlineImageUrls.length,
     personaId: ctx.safeId,
     flowState,

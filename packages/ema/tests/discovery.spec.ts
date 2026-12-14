@@ -1,0 +1,247 @@
+import { describe, expect, it, afterEach } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import {
+  chooseDiscoveries,
+  refreshDiscoveryShelf,
+  readDiscoveryShelf,
+  isDiscoveryWindow,
+  buildWorldAgentTurnPrompt,
+  buildWorldIdleWakeupPrompt,
+  reactionSample,
+  publicReactions,
+  stickerDrawerTags,
+  EmaActivityStore,
+  EmaStickerStore,
+} from "../src/index.js";
+import { parseActivitiesConfig } from "../src/config-parsers.js";
+import type { browseSurfFeed } from "../src/activities/surf-feeds.js";
+
+const hour = 3600000,
+  now = Date.parse("2026-12-14T09:00:00Z"),
+  channel = "qqbot:group:LAB";
+const pin = {
+  world: "qqbot",
+  channelId: channel,
+  scope: channel,
+  publicShelf: true,
+  stickerDrawer: true,
+  interests: { topics: ["music"], bilibiliEnabled: true, rssFeeds: ["https://example.org/feed"] },
+};
+const dirs: string[] = [];
+const tmp = () => {
+  const d = mkdtempSync(join(tmpdir(), "ema-discovery-"));
+  dirs.push(d);
+  return d;
+};
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+const browse: typeof browseSurfFeed = async (o) => {
+  const rss = o?.source === "rss",
+    source = rss ? ("rss" as const) : ("bilibili_popular" as const);
+  const items = (
+    rss
+      ? [
+          ["flower", "https://example.org/a?ref=track#frag"],
+          ["offsite", "https://other.org/news"],
+          ["noise", "https://example.org/"],
+        ]
+      : [
+          ["music <sample>", "https://www.bilibili.com/video/BV1TEST00123"],
+          ["stray", "https://www.bilibili.com/account"],
+          ["rabbits", "https://www.bilibili.com/video/BV2TEST00456"],
+        ]
+  ).map(([title, url], i) => ({ source, title, url, id: String(i) }));
+  return { ok: true, source, count: items.length, items };
+};
+describe("passive discovery and intentional curation", () => {
+  it("does nothing by default and rejects text-valued opt-ins", async () => {
+    const dir = tmp();
+    let n = 0;
+    await refreshDiscoveryShelf(dir, { ...pin, publicShelf: false }, now, async (o) => {
+      n++;
+      return browse(o);
+    });
+    expect(n).toBe(0);
+    for (const key of ["public_shelf", "sticker_drawer"])
+      expect(() =>
+        parseActivitiesConfig(
+          { personas: { demo: { world: "qqbot", channel_id: channel, [key]: "true" } } },
+          "test",
+        ),
+      ).toThrow(key);
+  });
+  it("rotates one source at a time; keeps canonical publication links only", async () => {
+    const dir = tmp();
+    const [first, racing] = await Promise.all([
+      refreshDiscoveryShelf(dir, pin, now, browse),
+      refreshDiscoveryShelf(dir, pin, now, browse),
+    ]);
+    expect(first?.fresh).toBe(2);
+    expect(racing).toBeUndefined();
+    expect((await refreshDiscoveryShelf(dir, pin, now + 1, browse))?.fresh).toBe(1);
+    expect(await refreshDiscoveryShelf(dir, pin, now + 2, browse)).toBeUndefined();
+    const all = readDiscoveryShelf(dir, pin, now + 5);
+    expect(all.map((c) => c.title)).toEqual(["music <sample>", "flower", "rabbits"]);
+    expect(all[1].url).toBe("https://example.org/a");
+    expect(readDiscoveryShelf(dir, { ...pin, publicShelf: false }, now + 5)).toEqual([]);
+  });
+  it("does not consume items on selection; presenting them is not a memo", async () => {
+    const dir = tmp(),
+      seen = new EmaActivityStore(":memory:");
+    try {
+      await refreshDiscoveryShelf(dir, pin, now, browse);
+      await refreshDiscoveryShelf(dir, pin, now, browse);
+      const cards = chooseDiscoveries(dir, pin, seen, now);
+      expect(cards.map((c) => c.title)).toEqual(["music <sample>", "flower"]);
+      expect(chooseDiscoveries(dir, pin, seen, now)).toEqual(cards);
+      seen.markSocialItemsSeen(
+        cards.map((c) => c.url),
+        now,
+      );
+      expect(chooseDiscoveries(dir, pin, seen, now + hour).map((c) => c.title)).toEqual([
+        "rabbits",
+      ]);
+      expect(existsSync(join(dir, "personal-memo.sqlite"))).toBe(false);
+      expect(seen.filterUnseenSocialUrls([cards[0].url], now + 15 * 24 * hour)).toEqual([
+        cards[0].url,
+      ]);
+    } finally {
+      seen.dispose();
+    }
+  });
+  it("retains a stale source on failure only up to its original TTL", async () => {
+    const dir = tmp();
+    const only = { ...pin, interests: { topics: [], bilibiliEnabled: true } };
+    await refreshDiscoveryShelf(dir, only, now, browse);
+    expect(
+      await refreshDiscoveryShelf(dir, only, now + 3 * hour, async () => {
+        throw new Error("offline");
+      }),
+    ).toMatchObject({ fresh: 0, retained: 2 });
+    expect(await refreshDiscoveryShelf(dir, only, now + 3 * hour + 1, browse)).toBeUndefined();
+    expect(readDiscoveryShelf(dir, only, now + 73 * hour)).toEqual([]);
+  });
+  it("keeps a licensed preview out of the personal vault until an explicit choice", () => {
+    const dir = tmp(),
+      person = tmp(),
+      seen = new EmaActivityStore(":memory:");
+    const root = join(dir, "public-reactions");
+    mkdirSync(root);
+    const png = Buffer.from(
+      "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082",
+      "hex",
+    );
+    const item = {
+      file: "a".repeat(40) + ".png",
+      sha256: createHash("sha256").update(png).digest("hex"),
+      name: "fixture",
+    };
+    writeFileSync(join(root, item.file), png);
+    writeFileSync(
+      join(root, "index.json"),
+      JSON.stringify({
+        repository: "microsoft/fluentui-emoji",
+        items: [item, { ...item, file: "../bad.png" }],
+      }),
+    );
+    expect(publicReactions(dir)).toEqual([]);
+    writeFileSync(join(root, "LICENSE"), "fixture");
+    expect(publicReactions(dir)).toHaveLength(1);
+    try {
+      const pic = reactionSample(dir, person, seen, now)!;
+      expect(pic.image).toBe("data:image/png;base64," + png.toString("base64"));
+      seen.markSocialItemsSeen([pic.slot], now);
+      expect(reactionSample(dir, person, seen, now + 1000)).toBeUndefined();
+      expect(reactionSample(dir, person, seen, now + 5 * hour)?.key).toBe(pic.key);
+      expect(existsSync(join(person, "stickers.sqlite"))).toBe(false);
+      const personal = new EmaStickerStore(person);
+      try {
+        expect(personal.list()).toHaveLength(0);
+        personal.save({ filePath: pic.filePath, tags: ["自己取的"] });
+        personal.save({ filePath: pic.filePath, tags: ["再用"] });
+        expect(personal.list()).toHaveLength(1);
+        expect(stickerDrawerTags(person)).toContain("再用");
+        expect(reactionSample(dir, person, seen, now + 5 * hour)).toBeUndefined();
+      } finally {
+        personal.close();
+      }
+      writeFileSync(pic.filePath, Buffer.concat([png, Buffer.from("tamper")]));
+      expect(reactionSample(dir, tmp(), seen, now + 5 * hour)).toBeUndefined();
+    } finally {
+      seen.dispose();
+    }
+  });
+  it("omits external material during private, scheduled or occupied turns and escapes titles", () => {
+    const event = {
+      targetWorld: "qqbot",
+      targetChannelId: channel,
+      targetScope: channel,
+      policyReason: "allowed",
+      hoursSinceLastUserMessage: 2,
+      dialogue: "native" as const,
+      initiative: "outgoing" as const,
+      canPostProactive: true,
+      publicShelf: true,
+      stickerDrawer: true,
+      sample: {
+        name: "test",
+        filePath: "/fixture.png",
+        sha256: "abc",
+        key: "test",
+        image: "do-not-serialize",
+      },
+      discoveries: [
+        {
+          title: "<outside>",
+          source: "x",
+          excerpt: "",
+          url: "https://example.org/a",
+          fetchedAt: now,
+        },
+      ],
+    };
+    const render = (extra: object) =>
+      buildWorldIdleWakeupPrompt({ ...event, ...extra }, now, undefined, "example");
+    expect(render({})).toContain("&lt;outside&gt;");
+    expect(render({})).toContain("personal/reactions?persona=example");
+    expect(render({})).not.toContain("do-not-serialize");
+    for (const opts of [
+      { preview: true },
+      { canPostProactive: false },
+      { isNightlightCheckin: true },
+      { upcomingSelfSchedules: [{}] },
+      { pursuits: [{ id: "a", title: "b", content: "c" }] },
+    ]) {
+      expect(isDiscoveryWindow({ ...event, ...opts })).toBe(false);
+      expect(render(opts)).not.toMatch(/<Headline|<Reaction/);
+    }
+    expect(isDiscoveryWindow({ ...event, dueSelfSchedule: { kind: "commitment" } })).toBe(false);
+  });
+  it("only suggests keeping received stickers with a real preview, not ordinary photos", () => {
+    const render = (kind: "image" | "sticker", status: string) =>
+      buildWorldAgentTurnPrompt(
+        [
+          {
+            id: "a",
+            partId: channel,
+            world: "qqbot",
+            timestamp: now,
+            sender: { id: "x", name: "x" },
+            content: "fixture",
+            attachments: [{ kind, localPath: "/demo.png", sha256: "abc", platformRef: status }],
+          },
+        ],
+        now,
+        undefined,
+        { dialogue: "native", stickerDrawer: true, personaId: "example" },
+      );
+    expect(render("image", "inline_preview")).not.toContain("ema sticker save");
+    expect(render("sticker", "scratchpad_only")).not.toContain("ema sticker save");
+    expect(render("sticker", "inline_preview")).toContain("ema sticker save");
+  });
+});

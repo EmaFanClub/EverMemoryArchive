@@ -5,6 +5,10 @@ import {
   DEFAULT_D1_TARGET_INDEX_BYTES,
   DEFAULT_QUIET_POLICY,
   EmaActivityRegistry,
+  chooseDiscoveries,
+  isDiscoveryWindow,
+  reactionSample,
+  refreshDiscoveryShelf,
   EmaActivityScheduler,
   EmaActivityStore,
   EmaDreamEngine,
@@ -512,11 +516,23 @@ export function createCompanionActivityScheduler(options: {
         const native = cognitionFor(options.globalCfg, safeId).dialogue === "native";
         const opening = outgoing && !(native && (input.preview || input.dueSelfSchedule?.kind === "commitment"))
           ? readOpeningContext(personaDir, input.targetScope, native) : undefined;
+        const leisure = native && outgoing && isDiscoveryWindow(input);
+        const free = leisure && !opening?.pursuits?.length;
+        const discoveries = free && personaActivityCfg?.publicShelf
+          ? chooseDiscoveries(personaDir, personaActivityCfg, store, input.nowMs) : [];
+        // Stale-while-revalidate: never hold up a conversation or wait on the network.
+        if (leisure && personaActivityCfg?.publicShelf) {
+          void refreshDiscoveryShelf(personaDir, personaActivityCfg, input.nowMs)
+            .catch(() => warnNonFatal("public-shelf", new Error("cache unavailable")));
+        }
+        const sample = free && personaActivityCfg?.stickerDrawer && options.globalCfg.world?.dataDir
+          ? reactionSample(options.globalCfg.world.dataDir, personaDir, store, input.nowMs) : undefined;
         const outcome = await dispatchWorldIdleWakeupToAgentSession(
           safeId,
           {
             ...input,
             interestsTopics: personaActivityCfg?.interests?.topics,
+            discoveries, sample,
             ...(outgoing ? {
               initiative: "outgoing" as const,
               ...opening,
@@ -532,6 +548,12 @@ export function createCompanionActivityScheduler(options: {
             globalCfg: options.globalCfg,
           },
         );
+        if (outcome.sessionId && !outcome.error && (discoveries.length || sample)) {
+          // Seen means "presented", never "read", "liked", "saved" or "sent".
+          try {
+            store.markSocialItemsSeen([...discoveries.map(x => x.url), ...(sample ? [sample.key, sample.slot] : [])], input.nowMs);
+          } catch (err) { warnNonFatal("shelf-exposure", err); }
+        }
         if (outcome.sessionId && outcome.postedProactive) {
           options.onActorWakeupCompleted?.(outcome.sessionId);
         }

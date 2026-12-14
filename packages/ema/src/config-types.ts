@@ -98,6 +98,9 @@ export interface EmaPersonaActivityConfig {
   contactNote?: string;
   /** Confirmed background supplied locally for this route, not messages or inferred interests. */
   contactFacts?: string[];
+  /** Read-only opt-ins on this persona's pinned route. Neither enables posting. */
+  publicShelf?: boolean;
+  stickerDrawer?: boolean;
   /** Pinned target world (e.g. `"qqbot"`). Proactive messages NEVER drift away from this target. */
   world: string;
   /** Pinned target channel ID (e.g. `"qqbot:group:8FBC7C..."`). */

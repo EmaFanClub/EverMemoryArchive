@@ -538,6 +538,11 @@ export function parseActivitiesConfig(
       );
     }
 
+    for (const key of ["public_shelf", "sticker_drawer"]) {
+      if (entry[key] !== undefined && typeof entry[key] !== "boolean") {
+        throw new Error("[EMA Config Panic] Expected boolean activities.personas." + personaId + "." + key);
+      }
+    }
     const facts = entry.contact_facts;
     if (facts !== undefined && (!Array.isArray(facts) || facts.length > 8 ||
         facts.some(x => typeof x !== "string" || !x.trim() || x.length > 120))) {
@@ -716,6 +721,8 @@ export function parseActivitiesConfig(
     }
 
     personas[personaId] = {
+      ...(entry.public_shelf === true ? { publicShelf: true } : {}),
+      ...(entry.sticker_drawer === true ? { stickerDrawer: true } : {}),
       ...(entry.initiative === "outgoing" ? { initiative: entry.initiative } : {}),
       ...(Array.isArray(facts) && facts.length ? { contactFacts: facts.map(x => x.trim()) } : {}),
       ...(typeof entry.contact_note === "string" ? { contactNote: entry.contact_note.trim() } : {}),

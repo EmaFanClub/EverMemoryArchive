@@ -22,6 +22,8 @@ import type {
 import { findNextQuietHoursExitMs } from "./wake-planner.js";
 
 export interface IdleWakeupActorSessionInput {
+  discoveries?: ReadonlyArray<import("./discovery.js").DiscoveryCard>;
+  sample?: import("../personal/public-reactions.js").PublicReaction & { image: string };
   nowMs: number;
   localTimeText: string;
   dayOfWeek: string;

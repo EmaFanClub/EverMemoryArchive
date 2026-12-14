@@ -10,6 +10,8 @@
 import path from "node:path";
 import {
   browseSurfFeed,
+  readDiscoveryShelf,
+  publicReactions,
   EmaStickerStore,
   fetchSurfImageToCache,
   type EmaGlobalConfig,
@@ -71,6 +73,45 @@ export function registerHubStickerAndSurfRoutes(
     stores.set(personaId, { personaDir, store });
     return store;
   };
+
+  hub.router.serve(
+    "/world/personal/reactions",
+    (ctx) => {
+      if (ctx.method !== "GET") return jsonRes({ error: "GET required." }, 405);
+      const cfg = companion.loadLatestConfig();
+      const id = ctx.query.get("persona")?.trim();
+      if (!id) return jsonRes({ error: "persona required." }, 400);
+      const resolved = resolvePersonaId(id, cfg);
+      if (!resolved.ok) return resolved.response;
+      if (!cfg.activities?.personas[resolved.personaId]?.stickerDrawer)
+        return jsonRes({ error: "Drawer disabled." }, 404);
+      const q = (ctx.query.get("q") || "").slice(0, 64).trim().toLowerCase();
+      const offset = Math.max(0, Math.floor(Number(ctx.query.get("offset")) || 0));
+      const rows = publicReactions(cfg.world.dataDir).filter(r => r.name.toLowerCase().includes(q));
+      const items = rows.slice(offset, offset + 12).map(r => ({ name: r.name, path: r.filePath, sha256: r.sha256 }));
+      return { ok: true, source: "Microsoft Fluent Emoji (MIT)", personal: false, count: rows.length, items };
+    },
+    "Browse public reactions without importing them into a personal collection",
+  );
+
+  hub.router.serve(
+    "/world/personal/discoveries",
+    (ctx) => {
+      if (ctx.method !== "GET") return jsonRes({ error: "GET required." }, 405);
+      const cfg = companion.loadLatestConfig();
+      const id = ctx.query.get("persona")?.trim();
+      if (!id) return jsonRes({ error: "persona required." }, 400);
+      const resolved = resolvePersonaId(id, cfg);
+      if (!resolved.ok) return resolved.response;
+      const pin = cfg.activities?.personas[resolved.personaId];
+      if (!pin?.publicShelf) return jsonRes({ error: "Shelf disabled." }, 404);
+      const q = (ctx.query.get("q") || "").slice(0, 64).toLowerCase();
+      const items = readDiscoveryShelf(path.join(cfg.personasDir, resolved.personaId), pin)
+        .filter(x => !q || (x.source + " " + x.title + " " + x.excerpt).toLowerCase().includes(q));
+      return { ok: true, externalData: true, count: items.length, items: items.slice(0, 24) };
+    },
+    "Browse cached public headlines, not user messages or personal memories",
+  );
 
   hub.router.serve(
     "/world/personal/stickers",
