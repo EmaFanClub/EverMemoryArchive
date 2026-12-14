@@ -1,3 +1,4 @@
+import { petEngine, PetUnavailable } from "./pet-engine.js";
 import { apiUrl, escapeHtml, state } from "./state.js";
 import { theatre } from "./theatre.js";
 import {
@@ -232,9 +233,13 @@ function panel() {
       '<button type="button" class="msg-os-toggle" id="ema-close-model" hidden>卸下</button>' +
       '<span id="ema-sound-status" role="status">点播会将本句交给语音服务</span></div>' +
       '<div id="ema-local-panel" hidden><div class="ema-stage-row">' +
-      '<label class="btn btn-sm btn-secondary">选择渲染器<input type="file" webkitdirectory multiple id="ema-engine-files"></label>' +
-      '<label class="btn btn-sm btn-secondary">选择模型<input type="file" webkitdirectory multiple id="ema-model-files"></label></div>' +
-      "<p>先选兼容的 vendor 文件夹，再选含 .model3.json 的单个模型文件夹。只在本机加载，切换角色后卸下。</p>" +
+      '<label class="btn btn-sm btn-secondary">选择模型<input type="file" webkitdirectory multiple id="ema-model-files"></label>' +
+      '<span id="ema-driver-name">自动连接本机 Pet · Live2D</span></div>' +
+      "<p>直接选择含 .model3.json 的模型文件夹。只在本页加载，不上传；切换角色后卸下。</p>" +
+      '<details id="ema-driver-options"><summary>兼容渲染器</summary>' +
+      "<p>本机没有 Pet 驱动时，也可选用旧版 Shot 的 vendor 文件夹。</p>" +
+      '<div class="ema-stage-row"><label class="btn btn-sm btn-secondary">选择渲染器<input type="file" webkitdirectory multiple id="ema-engine-files"></label>' +
+      '<button type="button" class="btn btn-sm btn-ghost" id="ema-pet-retry">使用本机 Pet 驱动</button></div></details>' +
       '<p><label><input type="checkbox" id="ema-auto-speech"> 自动朗读本次对话的新回复</label></p><p>点播或开启朗读会将对应回复交给已配置的语音服务，可能消耗额度。不读独白，不上传模型。</p></div>' +
       '<div id="ema-live-viewport"></div></div>',
   );
@@ -270,36 +275,65 @@ function panel() {
     clearModel();
     modelInfo("已卸下");
   };
+  const driver = element("ema-driver-name")!;
+  const options = element("ema-driver-options") as HTMLDetailsElement;
+  function driverName() {
+    driver.textContent =
+      engine?.kind === "manual"
+        ? "本页 · 兼容渲染器"
+        : engine
+          ? "已连接 · 本机 Pet"
+          : "自动连接本机 Pet · Live2D";
+  }
+  driverName();
+  element("ema-pet-retry")!.onclick = () => {
+    clearModel();
+    engine = undefined;
+    driverName();
+    options.open = false;
+    element("ema-model-files")!.click();
+  };
   picker("ema-engine-files", async (files) => {
     clearModel();
     engine = undefined;
+    driverName();
     const seq = setup;
     modelInfo("验证渲染器…");
     try {
       const checked = await localEngine(files);
       if (seq !== setup) return;
       engine = checked;
+      driverName();
+      options.open = false;
       modelInfo("已就绪，请选择模型");
     } catch (e) {
       if (seq === setup) modelInfo((e as Error).message);
     }
   });
   picker("ema-model-files", async (files) => {
-    if (!engine) {
-      modelInfo("请先选择渲染器");
-      return;
-    }
     clearModel();
     const seq = setup;
-    modelInfo("正在加载本机模型…");
+    modelInfo("正在读取本机模型…");
     try {
       const data = await localModel(files);
       if (seq !== setup) return;
+      if (!engine) {
+        modelInfo("正在连接本机 Pet 驱动…");
+        const pet = await petEngine();
+        if (seq !== setup) return;
+        engine = pet;
+        driverName();
+      }
+      modelInfo("正在加载本机模型…");
+      options.open = false;
       stage = mountLiveStage(element("ema-live-viewport")!, engine, data, (ready) => {
         if (seq !== setup) return;
         if (!ready) {
           clearModel();
-          modelInfo("未能显示模型，请检查 WebGL 和文件");
+          options.open = true;
+          settings.hidden = false;
+          toggle.setAttribute("aria-expanded", "true");
+          modelInfo("未能显示模型，请检查 WebGL 和模型文件，或切换渲染器。");
           return;
         }
         scene = theatre(element("ema-stage")!, (id) => void play(id), stopSpeech);
@@ -312,6 +346,9 @@ function panel() {
     } catch (e) {
       if (seq === setup) {
         clearModel();
+        settings.hidden = false;
+        toggle.setAttribute("aria-expanded", "true");
+        if (e instanceof PetUnavailable) options.open = true;
         modelInfo((e as Error).message);
       }
     }

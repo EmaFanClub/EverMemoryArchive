@@ -1,10 +1,13 @@
+import { petFigure } from "./pet-figure.js";
+import type { PetEngine } from "./pet-engine.js";
+
 /**
  * A local rendering adapter, not an uploaded avatar. Only the approved engine
  * bytes enter an opaque frame; the avatar is data. No host API, chat, audio,
  * filesystem handle or network is available to the renderer.
  */
-export type LocalEngine = { core: ArrayBuffer; renderer: ArrayBuffer };
-type ModelData = { moc: File; physics?: File; textures: File[]; groups: unknown[] };
+export type LocalEngine = PetEngine | { kind: "manual"; core: ArrayBuffer; renderer: ArrayBuffer };
+export type ModelData = { moc: File; physics?: File; textures: File[]; groups: unknown[] };
 export interface LiveStage {
   mouth(level: number): void;
   dispose(): void;
@@ -29,7 +32,7 @@ export async function localEngine(files: readonly File[]): Promise<LocalEngine> 
       return buf;
     }),
   );
-  return { core, renderer };
+  return { kind: "manual", core, renderer };
 }
 
 export async function localModel(files: readonly File[]): Promise<ModelData> {
@@ -74,7 +77,7 @@ export async function localModel(files: readonly File[]): Promise<ModelData> {
 
 // Self-contained bootstrap. Loaded only in a sandbox without allow-same-origin.
 // No relative or external URLs from a model are ever used for a network load.
-function liveFrame() {
+function liveFrame(renderPet: typeof petFigure) {
   window.addEventListener(
     "message",
     async (event) => {
@@ -93,6 +96,11 @@ function liveFrame() {
         });
         const adapter = await import(url(engine.renderer, "text/javascript"));
         const canvas = document.querySelector("canvas")!;
+        if (engine.kind === "pet") {
+          await renderPet(adapter, canvas, model, engine.shaders, port);
+          port.postMessage("ready");
+          return;
+        }
         const character = new adapter.SakanaModel(canvas, {
           framing: "half",
           visible: 0.52,
@@ -167,7 +175,9 @@ export function mountLiveStage(
   frame.srcdoc =
     "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'\"><style>:root{color-scheme:dark}html,body,canvas{margin:0;width:100%;height:100%;display:block;overflow:hidden;background:transparent!important}</style><canvas></canvas><script>(" +
     liveFrame.toString() +
-    ")()<\/script>";
+    ")(" +
+    petFigure.toString() +
+    ")<\/script>";
   host.replaceChildren(frame);
   return {
     mouth(level) {

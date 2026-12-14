@@ -609,7 +609,11 @@
 .ema-listen[aria-pressed=true] { color:var(--status-ok) }
 #ema-local-panel input[type="checkbox"] { vertical-align:middle;accent-color:var(--fg) }
 #ema-local-panel p + p { margin-top:5px }
-#ema-local-panel label { cursor:pointer }
+#ema-local-panel label, #ema-driver-options summary { cursor:pointer }
+#ema-driver-options { margin:9px 0; font-size:12px }
+#ema-driver-options summary { padding:4px 0; width:fit-content }
+#ema-driver-options summary:hover { text-decoration:underline }
+#ema-driver-name { font-size:12px }
 .ema-shell:has(.ema-theatre) > .topbar { display:none }
 .chat-stage.ema-theatre {
   --glass:rgba(11,19,49,.62);
