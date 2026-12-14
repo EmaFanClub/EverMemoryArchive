@@ -7,7 +7,7 @@ const series = {
   explore: {
     name: "主动探索",
     unit: "次",
-    help: "只数空闲时的浏览、查看和视听记录。推荐、手动测试和收到的媒体不算。",
+    help: "只数空闲时主动翻开的摘要和浏览、查看、视听记录。展示标题、手动测试和收到的媒体不算。",
     color: "#66d9c4",
     glyph: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M16 8l-2.5 5.5L8 16l2.5-5.5z",
   },
@@ -65,6 +65,7 @@ const labels: Record<string, string> = {
   commitment: "约定提醒",
   self_activity: "自己的安排",
   other: "日常行动",
+  page: "翻开公开摘要",
   browse: "浏览内容",
   inspect: "查看详情",
   watch: "查看视频画面",
@@ -92,7 +93,7 @@ const outputs: Record<string, string> = {
 function group(e: TrailEvent) {
   if (e.kind === "archive") return "memory";
   if (e.kind === "dialogue" || e.kind === "chat" || e.kind === "defer") return "together";
-  if (["listen", "browse", "inspect", "watch"].includes(e.kind)) return "explore";
+  if (["listen", "browse", "inspect", "watch", "page"].includes(e.kind)) return "explore";
   return "initiative";
 }
 function has(w: Week, m: Metric) {
@@ -138,7 +139,13 @@ function insight(w: Week, m: Metric) {
   if (!has(w, m)) return ["这段时间还没有可核对的记录", "没有记录的日期留空，不按零次计算。"];
   if (m === "explore")
     return [
-      "浏览 " +
+      (w.page
+        ? "翻开摘要 " +
+          w.page +
+          (w.related ? "（顺着看了 " + w.related + " 条新内容）" : "") +
+          " · "
+        : "") +
+        "浏览 " +
         w.browse +
         " · 详情 " +
         w.inspect +
@@ -176,6 +183,9 @@ function eventTitle(e: TrailEvent) {
   if (e.kind === "archive") return "这天归档了 " + e.count + " 段经历";
   if (e.kind === "chat") return "收到 " + e.received + " 条消息";
   if (e.kind === "commitment" && e.result === "posted") return "到了约定时间，主动联系";
+  if (e.via === "byline") return "又翻开了同署名的另一条";
+  if (e.via === "section") return "顺着同一分区看了另一条";
+  if (e.via === "revisit") return "重新翻开了上次的摘要";
   if (e.previous) return "再次" + labels[e.kind];
   if (e.kind === "idle" && e.result === "posted") return "空闲时主动联系";
   return labels[e.kind] || "一次行动";
@@ -192,7 +202,13 @@ function steps(e: TrailEvent) {
         (desc ? "<p>" + escapeHtml(desc) + "</p>" : "") +
         "</div></li>",
     );
-  if (e.previous)
+  if (e.fromPage)
+    add(
+      e.fromPage,
+      "之前翻开过一条摘要",
+      "后来再次提供了相关选择。这次主动打开了其中一条，不代表已经形成偏好。",
+    );
+  else if (e.previous)
     add(e.previous, "此前有过同一项探索", "仅按相同搜索词或内容标识连接，不展示原词。");
   if (e.planned)
     add(e.planned, "定下安排", e.due ? "原定 " + date(e.due) + " " + clock(e.due) : "");
@@ -225,7 +241,9 @@ function steps(e: TrailEvent) {
             : e.kind === "dialogue"
               ? "只表示同一天里两边均有消息。"
               : group(e) === "explore"
-                ? "来自空闲探索记录。不包含手动测试和用户交来的媒体。"
+                ? e.kind === "page"
+                  ? "从当时可选的标题中主动翻开了一条。只确认取到了公开摘要，不代表读过全文、看过视频或喜欢它。"
+                  : "来自空闲探索记录。不包含手动测试和用户交来的媒体。"
                 : e.result === "quiet"
                   ? "没有确认发出消息，不代表这一轮什么也没做。"
                   : "";

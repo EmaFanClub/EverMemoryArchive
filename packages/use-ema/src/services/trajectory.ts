@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { readingRoute } from "./reading.js";
 import {
   decodeAttempts,
   trailRoute,
@@ -13,7 +14,7 @@ type Pin = { world: string; channelId: string; scope: string };
 type Metric = "explore" | "initiative" | "memory" | "together";
 type Counts = Record<Metric, number>;
 type EventKind =
-  TurnKind | "dialogue" | "archive" | "browse" | "inspect" | "watch" | "listen" | "other";
+  TurnKind | "dialogue" | "archive" | "page" | "browse" | "inspect" | "watch" | "listen" | "other";
 type Status =
   | "posted"
   | "quiet"
@@ -33,6 +34,8 @@ export type TrailEvent = {
   later?: number;
   receipt?: boolean;
   previous?: number;
+  fromPage?: number;
+  via?: "byline" | "section" | "revisit";
   actions?: Attempt[];
   started?: number;
   received?: number;
@@ -80,6 +83,8 @@ export function getTrajectory(
       memory: 0,
       together: 0,
     })),
+    page: 0,
+    related: 0,
     browse: 0,
     inspect: 0,
     watch: 0,
@@ -309,6 +314,48 @@ export function getTrajectory(
       events.push({ at: day, kind: "dialogue", result: "recorded" });
     }
   }
+  // Independent of tool-call observations: count only served selections, not
+  // headlines, retries within a wake or the public list endpoint.
+  if (pin) {
+    dbRead("reading", (db) => {
+      const pages = sql(
+        db,
+        "SELECT at,item,via,prior FROM pages WHERE route=? AND at BETWEEN ? AND ? ORDER BY at",
+        readingRoute(pin),
+        dateStart(now, -83),
+        now,
+      );
+      const last = new Map<string, number>();
+      for (const row of pages) {
+        const at = numberOf(row.at);
+        if (!at || typeof row.item !== "string" || !/^[0-9a-f]{64}$/.test(row.item)) continue;
+        bottom("explore", at);
+        const before = last.get(row.item);
+        last.set(row.item, at);
+        const w = week(at);
+        if (!w) continue;
+        w.page++;
+        increment(w, "explore", at);
+        const entry: TrailEvent = { at, kind: "page", result: "recorded" };
+        const prior = numberOf(row.prior);
+        if (
+          prior &&
+          prior < at &&
+          (row.via === "byline" || row.via === "section" || row.via === "revisit")
+        ) {
+          entry.fromPage = prior;
+          entry.via = row.via;
+          if (row.via !== "revisit") w.related++;
+        }
+        if (before && dateStart(before) !== dateStart(at)) {
+          w.returned++;
+          entry.previous = before;
+        }
+        events.push(entry);
+      }
+    });
+  }
+
   // Only actual leisure ledger records count here, never recommendations,
   // scheduled intentions, manual tests, media supplied by a user or headlines.
   dbRead("budget", (db) => {

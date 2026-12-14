@@ -33,6 +33,12 @@ export interface DiscoveryCard {
   title: string;
   excerpt: string;
   fetchedAt: number;
+  /** Bound to a single live reading window, never populated from a feed. */
+  page?: string;
+  revisit?: boolean;
+  author?: string;
+  tag?: string;
+  relatedBy?: "byline" | "section";
 }
 const hourly = 3600000;
 const readJson = (file: string, limit: number) => {
@@ -83,7 +89,9 @@ function card(raw: Partial<DiscoveryCard>, src: Provider, now: number): Discover
       fetchedAt = Number(raw.fetchedAt);
     if (!title || !Number.isFinite(fetchedAt) || fetchedAt > now || now - fetchedAt > 72 * hourly)
       return null;
-    return { source: src.label, title, url: url.href, excerpt: clean(raw.excerpt, 140), fetchedAt };
+    const author = clean(raw.author, 48), tag = clean(raw.tag, 32);
+    return { source: src.label, title, url: url.href, excerpt: clean(raw.excerpt, 140), fetchedAt,
+      ...(author ? { author } : {}), ...(tag ? { tag } : {}) };
   } catch {
     return null;
   }
@@ -127,7 +135,7 @@ export async function refreshDiscoveryShelf(
       });
       for (const item of res.items) {
         const c = card(
-          { url: item.url, title: item.title, excerpt: item.summary, fetchedAt: now },
+          { url: item.url, title: item.title, excerpt: item.summary, fetchedAt: now, author: item.author, tag: item.tag },
           next.src,
           now,
         );

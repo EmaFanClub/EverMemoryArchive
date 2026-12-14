@@ -19,12 +19,13 @@ import {
   type SurfFeedSource,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, listPersonas } from "../module.js";
+import { readOfferedPage, recalledPages } from "../services/reading.js";
 import type { CompanionRuntime } from "../services/companion-runtime.js";
 
 function jsonRes(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
   });
 }
 
@@ -106,8 +107,19 @@ export function registerHubStickerAndSurfRoutes(
       const pin = cfg.activities?.personas[resolved.personaId];
       if (!pin?.publicShelf) return jsonRes({ error: "Shelf disabled." }, 404);
       const q = (ctx.query.get("q") || "").slice(0, 64).toLowerCase();
-      const items = readDiscoveryShelf(path.join(cfg.personasDir, resolved.personaId), pin)
-        .filter(x => !q || (x.source + " " + x.title + " " + x.excerpt).toLowerCase().includes(q));
+      const dir = path.join(cfg.personasDir, resolved.personaId);
+      const shelf = readDiscoveryShelf(dir, pin);
+      if (ctx.query.has("recent")) {
+        const recent = recalledPages(dir, pin, ctx.query.get("recent") ?? "", shelf);
+        if (!recent) return jsonRes({ error: "This lookup is no longer available." }, 404);
+        return jsonRes({ ok: true, externalData: true, excerptOnly: true, items: recent }, 200);
+      }
+      if (ctx.query.has("page")) {
+        const item = readOfferedPage(dir, pin, ctx.query.get("page") ?? "", shelf);
+        if (!item) return jsonRes({ error: "This reading is no longer available." }, 404);
+        return jsonRes({ ok: true, externalData: true, excerptOnly: true, item }, 200);
+      }
+      const items = shelf.filter(x => !q || (x.source + " " + x.title + " " + x.excerpt).toLowerCase().includes(q));
       return { ok: true, externalData: true, count: items.length, items: items.slice(0, 24) };
     },
     "Browse cached public headlines, not user messages or personal memories",

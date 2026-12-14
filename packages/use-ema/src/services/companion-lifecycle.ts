@@ -6,6 +6,7 @@ import {
   DEFAULT_QUIET_POLICY,
   EmaActivityRegistry,
   chooseDiscoveries,
+  readDiscoveryShelf,
   isDiscoveryWindow,
   reactionSample,
   refreshDiscoveryShelf,
@@ -44,6 +45,7 @@ import {
 import { enqueueCompanionTurn, getPersonaChatState, writeChatSessionAtomic } from "./chat-session.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 import { getPersona } from "./persona-store.js";
+import { nextReading, readingWindow } from "./reading.js";
 import { dispatchWorldIdleWakeupToAgentSession } from "./world-dispatch.js";
 
 export function readOpeningContext(personaDir: string, scope: string, native: boolean) {
@@ -519,7 +521,11 @@ export function createCompanionActivityScheduler(options: {
         const leisure = native && outgoing && isDiscoveryWindow(input);
         const free = leisure && !opening?.pursuits?.length;
         const discoveries = free && personaActivityCfg?.publicShelf
-          ? chooseDiscoveries(personaDir, personaActivityCfg, store, input.nowMs) : [];
+          ? nextReading(personaDir, personaActivityCfg,
+              chooseDiscoveries(personaDir, personaActivityCfg, store, input.nowMs),
+              readDiscoveryShelf(personaDir, personaActivityCfg, input.nowMs), input.nowMs,
+              urls => store.filterUnseenSocialUrls(urls, input.nowMs))
+          : [];
         // Stale-while-revalidate: never hold up a conversation or wait on the network.
         if (leisure && personaActivityCfg?.publicShelf) {
           void refreshDiscoveryShelf(personaDir, personaActivityCfg, input.nowMs)
@@ -527,12 +533,14 @@ export function createCompanionActivityScheduler(options: {
         }
         const sample = free && personaActivityCfg?.stickerDrawer && options.globalCfg.world?.dataDir
           ? reactionSample(options.globalCfg.world.dataDir, personaDir, store, input.nowMs) : undefined;
+        const reading = discoveries.length && personaActivityCfg
+          ? readingWindow(personaDir, personaActivityCfg, discoveries) : undefined;
         const outcome = await dispatchWorldIdleWakeupToAgentSession(
           safeId,
           {
             ...input,
             interestsTopics: personaActivityCfg?.interests?.topics,
-            discoveries, sample,
+            discoveries: reading?.cards ?? [], sample,
             ...(outgoing ? {
               initiative: "outgoing" as const,
               ...opening,
@@ -547,7 +555,13 @@ export function createCompanionActivityScheduler(options: {
             runtime: options.runtime,
             globalCfg: options.globalCfg,
           },
-        );
+        ).then(result => {
+          reading?.close(!!result.sessionId && !result.error);
+          return result;
+        }, error => {
+          reading?.close(false);
+          throw error;
+        });
         if (outcome.sessionId && !outcome.error && (discoveries.length || sample)) {
           // Seen means "presented", never "read", "liked", "saved" or "sent".
           try {

@@ -25,6 +25,7 @@ import {
   type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, getPersonasDir, type UseEmaRuntimeOptions } from "../shared.js";
+import { recallWindow } from "./reading.js";
 import { noteTurn, type TurnMeta } from "./trajectory-store.js";
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
 import {
@@ -689,8 +690,11 @@ export async function dispatchWorldInputToAgentSession(
       placeReceipts = ["去处设置暂不可用，本轮不能确认变更。"];
     }
   }
+  const lookup = route.dialogue === "native" && pin && !placeReceipts.length
+    ? recallWindow(path.join(personasDir, ctx.safeId), pin, primaryWorld, primaryChannel, nowMs) : undefined;
   const prompt = buildWorldAgentTurnPrompt(normalizedBatch, nowMs, explicitWorldUrl, {
     ...route,
+    recentReading: lookup?.id,
     placeReceipts,
     ...(route.stickerDrawer && route.dialogue === "native"
       ? { stickerTags: stickerDrawerTags(path.join(personasDir, ctx.safeId)) } : {}),
@@ -714,7 +718,7 @@ export async function dispatchWorldInputToAgentSession(
     thinkingLevel: ctx.thinkingLevel,
     title: `${ctx.charName} · ${primaryWorld} 常驻会话`,
     ...(inlineImageUrls.length > 0 ? { images: inlineImageUrls } : {}),
-  }));
+  })).finally(() => lookup?.close());
 
   const nowIso = new Date(nowMs).toISOString();
   const latestChat = getPersonaChatState(ctx.safeId, personasDir);
