@@ -4,6 +4,7 @@
  */
 
 import { Hono } from "hono";
+import { createVrcDesktop } from "./services/vrc-desktop.js";
 import { resolveEmaConfig } from "./shared.js";
 import { speakBubble } from "./services/speak-bubble.js";
 import type { EmaTtsSynthesizer } from "@prism-shadow/EverMemoryArchive";
@@ -33,6 +34,7 @@ export interface UseEmaRoutesDeps extends UseEmaRuntimeOptions {
 
 export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
   const app = new Hono();
+  const vrcDesktop = createVrcDesktop();
 
   app.all("*", async (c) => {
     const reqUrl = new URL(c.req.url);
@@ -40,6 +42,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
     const subPath = c.req.path.startsWith(prefix)
       ? c.req.path.slice(prefix.length) || "/"
       : c.req.path || "/";
+    if (subPath === "/desktop/vrc") return vrcDesktop(c.req.raw);
 
     // Pass /world/* requests directly to the in-process SharedWorldHub Hono app so
     // exact raw body bytes, signature headers (e.g. X-Signature-Ed25519), and streaming

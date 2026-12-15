@@ -14,6 +14,8 @@ import {
 } from "./live2d.js";
 
 import { motionWindow } from "./motion-window.js";
+import { vrcDoor } from "./vrc-door.js";
+let removeVrc: (() => void) | undefined;
 const motion = motionWindow();
 let scene: ReturnType<typeof theatre> | undefined;
 
@@ -115,6 +117,8 @@ function clearModel() {
   element("ema-close-model")?.setAttribute("hidden", "");
 }
 export function leaveStage() {
+  removeVrc?.();
+  removeVrc = undefined;
   motion.close();
   stopSpeech();
   clearModel();
@@ -322,6 +326,7 @@ function panel() {
     settings.hidden = !settings.hidden;
     toggle.setAttribute("aria-expanded", String(!settings.hidden));
   };
+  removeVrc = vrcDoor(toggle);
   const connect = element("ema-motion-connect");
   if (connect) connect.onclick = () => motion.toggle(connect);
   const auto = element("ema-auto-speech") as HTMLInputElement;

@@ -91,6 +91,7 @@ describe("Studio delivery", () => {
       if (!nodes.has(id))
         nodes.set(id, {
           isConnected: true,
+          after() {},
           checked: false,
           close() {},
           remove() {},
@@ -107,6 +108,7 @@ describe("Studio delivery", () => {
       return nodes.get(id);
     };
     const doc = {
+      createElement: (type: string) => elem("created-" + type),
       getElementById: (id: string) => (id === "ema-stage" && !nodes.has(id) ? null : elem(id)),
       hidden: false,
       querySelectorAll: () => [],

@@ -59,6 +59,10 @@ export default defineConfig([
     external: ["playwright", "qrcode-terminal"],
     onSuccess: async () => {
       copySilkWasmToDist();
+      fs.copyFileSync(
+        path.resolve(PKG_DIR, "../../scripts/expression/vrchat/enter.py"),
+        path.resolve(PKG_DIR, "dist/vrc-probe.py"),
+      );
     },
   },
   {

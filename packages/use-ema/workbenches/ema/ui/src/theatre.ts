@@ -93,6 +93,7 @@ export function theatre(panel: HTMLElement, play: (id: string) => void, stop: ()
   enter.id = "ema-scene-enter";
   toggle.after(enter);
   const row = toggle.parentElement!;
+  const vrc = panel.querySelector<HTMLButtonElement>("#ema-vrc");
   const unload = panel.querySelector<HTMLElement>("#ema-close-model")!;
   const sound = panel.querySelector<HTMLElement>("#ema-sound-status")!;
   panel.append(wrapper);
@@ -149,6 +150,10 @@ export function theatre(panel: HTMLElement, play: (id: string) => void, stop: ()
     preferences(false);
     chat.classList.toggle("ema-theatre", on);
     (on ? tools : row).append(unload, sound);
+    if (vrc) {
+      if (on) el("#ema-history").before(vrc);
+      else enter.after(vrc);
+    }
     input.placeholder = on ? "说点什么…" : prompt;
     if (on) {
       dock.append(composer);

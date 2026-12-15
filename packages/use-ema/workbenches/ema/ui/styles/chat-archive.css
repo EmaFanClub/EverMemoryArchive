@@ -908,3 +908,26 @@
  .ema-comments>div,.ema-haze::before,.ema-haze::after,.ema-launch::before {animation:none!important}
  .ema-theatre *,.ema-theatre *::after {transition:none!important}
 }
+
+/* Local VRChat handoff. Keep the action in both the ordinary and theatre nav. */
+#ema-vrc{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+#ema-vrc svg{flex:none}
+#ema-vrc-door{box-sizing:border-box;color-scheme:dark;position:fixed;inset:0;margin:auto;width:min(408px,calc(100vw - 32px));max-height:calc(100dvh - 30px);padding:0;border:1px solid #accdf639;border-radius:20px;color:#f2f7ff;background:radial-gradient(ellipse at 85% -20%,#45799675,transparent 66%),linear-gradient(152deg,#21385a,#111c34 74%);box-shadow:0 32px 100px #020b2490;letter-spacing:.02em;font:14px/1.65 system-ui,"Microsoft YaHei UI",sans-serif}
+#ema-vrc-door::backdrop{background:#040e2587;backdrop-filter:blur(6px)}
+#ema-vrc-door header,#ema-vrc-door footer{display:flex;align-items:center;gap:9px;padding:16px 24px}
+#ema-vrc-door header{padding-bottom:0;letter-spacing:.1em;color:#bfebff;font-size:13px}
+#ema-vrc-door button{font:inherit;color:inherit;cursor:pointer;background:transparent;min-height:38px;min-width:38px;padding:0 15px;border:0;border-radius:10px}
+#ema-vrc-door button:hover{background:#a6d2fc1c}
+#ema-vrc-door header button{margin-left:auto;margin-right:-9px;padding:0;font-size:22px}
+#ema-vrc-door section{padding:10px 24px 2px}
+#ema-vrc-door h2{font-size:21px;line-height:1.4;font-weight:600;letter-spacing:.025em;margin:0 0 12px;color:#f2f7ff}
+#ema-vrc-door p{font-size:14px;line-height:1.8;color:#cedcf0;margin:0}
+#ema-vrc-door footer{flex-wrap:wrap;justify-content:flex-end;padding:23px 24px 24px;color:#d6e6ff}
+#ema-vrc-door [data-go]{min-height:42px;font-weight:600;background:#c2e9fd;color:#102742}
+#ema-vrc-door [data-go]:hover{background:#e3f6ff}
+#ema-vrc-door [hidden]{display:none!important}
+#ema-vrc-door [data-go]:focus-visible,#ema-vrc-door button:focus-visible{outline:2px solid #fff;outline-offset:3px}
+#ema-vrc-door:is([data-stage=starting],[data-stage=checking]) header:after{content:'';position:absolute;left:0;bottom:0;width:100%;height:2px;background:linear-gradient(90deg,transparent,#9be0ff,transparent);animation:ema-vrc-light 2s ease-in-out infinite}
+@keyframes ema-vrc-light{0%,100%{opacity:.15}50%{opacity:1}}
+@media(prefers-reduced-motion:reduce){#ema-vrc-door header:after{animation:none!important}}
+@container(max-width:720px){.ema-scene-nav #ema-vrc{gap:0;width:42px}.ema-scene-nav #ema-vrc span{display:none}}

@@ -69,7 +69,20 @@ def launch_home(plan):
             print('vrc home: no verified profile 1 process before deadline; wrapper exit',proc.poll());return 75
         time.sleep(1)
 
+def desktop_status(exe):
+    """Read-only fallback: emit only a state, never command lines, credentials or IDs."""
+    state=check(exe)
+    if state=='profile-1':return 'running'
+    if state not in ('primary','absent'):return 'conflict'
+    if any((p.info['name'] or '').lower() in ('launch.exe','start_protected_game.exe') for p in psutil.process_iter(['name'])):
+        return 'starting'
+    if any(c.laddr.port in (19020,19021) for c in psutil.net_connections('udp4')):return 'conflict'
+    return 'primary' if state=='primary' else 'ready'
+
 if __name__=='__main__':
+    if len(sys.argv)==3 and sys.argv[1]=='--desktop-status':
+        print(desktop_status(Path(sys.argv[2])))
+        raise SystemExit(0)
     if sys.argv[1:]==['--home']:raise SystemExit(launch_home(home_plan))
     if sys.argv[1:]==['--attach-only']:
         state=check(GAME)
