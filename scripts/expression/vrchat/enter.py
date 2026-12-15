@@ -11,20 +11,31 @@ def home_plan(busy,ports):
     return [GAME.with_name('launch.exe'),*FLAGS]
 
 def check(exe):
-    other=0;bound=0
+    # Steam's "Running" is app-wide, not evidence of any particular profile.
+    # Only a single identifiable primary and/or our own OSC-isolated client
+    # may coexist. Never adopt a different client or start a third one.
+    primary=bound=0
     try:
         for p in psutil.process_iter(['name']):
             if (p.info['name'] or '').lower()!='vrchat.exe':continue
-            # Do not emit, save or forward a command line or any account values.
             if Path(p.exe()).resolve()!=exe.resolve():return 'unknown'
-            flags=[a for a in p.cmdline()[1:] if a.startswith(('--profile=','--osc=')) or a=='--no-vr']
-            profiles=[a for a in flags if a.startswith('--profile=')]
-            if profiles==['--profile=1'] and '--no-vr' in flags and '--osc=19020:127.0.0.1:19021' in flags:bound+=1
-            else:other+=1
-        if bound==1:return 'profile-1'
-        if bound>1:return 'ambiguous'
-        return 'other' if other else 'absent'
-    except (psutil.Error,PermissionError,OSError):return 'unknown'
+            flags=[a for a in p.cmdline()[1:] if a.startswith(('--profile','--osc')) or a=='--no-vr']
+            profiles=[a for a in flags if a.startswith('--profile')]
+            osc=[a for a in flags if a=='--osc' or a.startswith('--osc=')]
+            if profiles==['--profile=1'] and '--no-vr' in flags and osc==[FLAGS[-1]]:
+                bound+=1
+            elif profiles in ([],['--profile=0']):
+                if len(osc)>1:return 'unknown'
+                if osc:
+                    parts=osc[0].removeprefix('--osc=').split(':')
+                    if len(parts)!=3 or not (parts[0].isdigit() and parts[2].isdigit()):return 'unknown'
+                    if {int(parts[0]),int(parts[2])} & {19020,19021}:return 'conflict'
+                primary+=1
+            else:return 'unknown'
+        if primary>1 or bound>1:return 'ambiguous'
+        if bound:return 'profile-1'
+        return 'primary' if primary else 'absent'
+    except (psutil.Error,PermissionError,OSError,ValueError):return 'unknown'
 
 def launch_home(plan):
     if sys.platform!='win32':return 64
@@ -33,13 +44,15 @@ def launch_home(plan):
     ready=check(exe)
     if ready=='profile-1':
         print('vrc home: profile 1 already running; no second launch');return 0
-    if ready!='absent':
+    if ready not in ('absent','primary'):
         print('vrc home: another or unverified client; no launch');return 73
     if any((p.info['name'] or '').lower() in ('launch.exe','start_protected_game.exe') for p in psutil.process_iter(['name'])):
         print('vrc home: launcher busy');return 73
     ports=any(c.laddr.port in (19020,19021) for c in psutil.net_connections('udp4'))
     command=plan(False,ports)
     if not command:print('vrc home: reserved ports unavailable');return 73
+    if check(exe)!=ready:
+        print('vrc home: client list changed, no launch');return 73
     print('vrc home: requesting Windows official launcher; profile 1 desktop; default destination only',flush=True)
     proc=sp.Popen(command,cwd=command[0].parent,stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=sp.DEVNULL,close_fds=True)
     print('vrc home: official launcher started',flush=True)
