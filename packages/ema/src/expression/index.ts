@@ -69,3 +69,4 @@ export function smilePhase(u: number, shiftMs: number, durationMs: number): numb
 }
 
 export { createPartnerMotion, type PartnerFrame, type PartnerProximity } from "./partner.js";
+export { createDialogueMotion, type DialogueSignal, type DialogueFrame } from "./dialogue.js";

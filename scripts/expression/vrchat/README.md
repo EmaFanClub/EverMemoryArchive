@@ -31,3 +31,27 @@ expire. When the adapter dies the avatar must release its own overrides.
 Validate locally with SDK Build & Test before considering a shared setting.
 See [Avatar OSC](https://docs.vrchat.com/docs/osc-avatar-parameters) and
 [Contacts](https://creators.vrchat.com/common-components/contacts/).
+
+### Local dialogue window (separate from OSC)
+
+The Studio control in Live2D & voice is optional. Start a trusted local renderer on
+http://127.0.0.1:17367 first. Click Connect, keep both windows visible and confirm
+the requesting origin on the renderer. The connection does not enable speech.
+Neither OSC nor a VRChat login is required. The Studio backend is unchanged.
+
+The window at /#ema notifies its opener with the literal string ema-ready/v1.
+Studio checks both window identity and origin and transfers a fresh MessagePort
+with ema-pose/v1. After approval the window posts ready on the port. Pass only
+DialogueSignal objects to createDialogueMotion().push(event, performance.now())
+and sample .at(performance.now()) at render time. On bye or renderer disposal close
+the port and release the pose. Discard the sampler between sessions. Keep rig,
+credentials, models and input text outside the signal protocol.
+
+listen starts when the user sends; reply passes delivery and either text timings
+or decoded audio duration. sound drives the jaw from the current playback clock;
+end / stop release the pose. Silence does not animate speech. New IDs supersede
+old audio and delayed events. Text and voice use the same action layers, not
+video clips. The avatar-specific renderer owns IK, gaze targets and props.
+Actor gestures on the current path are reactions to turns and delivery;
+page and headphones are explicit local rehearsal activities, not inferred
+commands in chat.

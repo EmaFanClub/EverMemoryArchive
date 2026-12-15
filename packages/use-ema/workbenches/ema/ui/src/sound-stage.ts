@@ -13,6 +13,8 @@ import {
   type LocalEngine,
 } from "./live2d.js";
 
+import { motionWindow } from "./motion-window.js";
+const motion = motionWindow();
 let scene: ReturnType<typeof theatre> | undefined;
 
 export function showStudioComment(text: string) {
@@ -78,6 +80,10 @@ function textDelivery(cue: unknown, text: string) {
 }
 
 export function stopSpeech() {
+  motion.stop();
+  haltAudio();
+}
+function haltAudio() {
   releasePose();
   speechEpoch++;
   const p = playing;
@@ -109,6 +115,7 @@ function clearModel() {
   element("ema-close-model")?.setAttribute("hidden", "");
 }
 export function leaveStage() {
+  motion.close();
   stopSpeech();
   clearModel();
   last = undefined;
@@ -136,13 +143,14 @@ export function beginStudioReply() {
   const checkbox = element("ema-auto-speech") as HTMLInputElement | null;
   if (
     !checkbox ||
-    (!checkbox.checked && !stage) ||
+    (!checkbox.checked && !stage && !motion.ready()) ||
     document.hidden ||
     !owner ||
     owner !== state.currentId
   )
     return undefined;
   stopSpeech();
+  const turn = motion.listen();
   const epoch = speechEpoch,
     speak = checkbox.checked,
     target = stage;
@@ -160,17 +168,22 @@ export function beginStudioReply() {
       !reply.id ||
       before.has(reply.id)
     )
-      return;
+      return turn?.cancel();
     const saved = state.chat?.messages.find((m) => m.id === reply.id);
-    if (saved?.role !== "companion" || saved.speaker !== owner || saved.world) return;
-    if (speak) void play(reply.id);
-    else if (target === stage) textDelivery(saved.delivery, saved.text);
+    if (saved?.role !== "companion" || saved.speaker !== owner || saved.world)
+      return turn?.cancel();
+    if (speak) void play(reply.id, turn);
+    else {
+      turn?.reply(saved.delivery, saved.text);
+      if (target === stage) textDelivery(saved.delivery, saved.text);
+    }
   };
 }
 
-async function play(id: string) {
+async function play(id: string, turn?: ReturnType<typeof motion.listen>) {
   const stop = playing?.id === id;
-  stopSpeech();
+  if (turn) haltAudio();
+  else stopSpeech();
   if (stop) {
     info("已停止");
     return;
@@ -179,7 +192,7 @@ async function play(id: string) {
   const msg = state.chat?.messages.find(
     (m) => m.id === id && m.role === "companion" && m.speaker === who,
   );
-  if (!msg || state.currentId !== who) return;
+  if (!msg || state.currentId !== who) return turn?.cancel();
   const op: NonNullable<typeof playing> = { id, abort: new AbortController() };
   playing = op;
   buttons();
@@ -230,23 +243,28 @@ async function play(id: string) {
     const delivery = msg.world ? undefined : msg.delivery;
     // Plan once against this exact buffer. Reuse its clock, never shift the jaw.
     const pose =
-      stage && isDelivery(delivery)
+      (stage || turn) && isDelivery(delivery)
         ? deliveryTrack(delivery, msg.text, { samples, rate })
         : undefined;
+    turn?.reply(delivery, msg.text, buffer.duration * 1000);
     const start = ac.currentTime;
     let level = 0;
     const draw = () => {
       if (!current()) return;
-      if (stage) {
+      if (stage || turn) {
         const i = Math.floor((ac.currentTime - start) * rate);
         level = level * 0.28 + mouthLevel(samples, i, rate) * 0.72;
-        stage.mouth(level);
-        if (pose) stage.pose(pose((i * 1000) / rate));
+        const ms = (i * 1000) / rate;
+        const frame = pose?.(ms);
+        stage?.mouth(level);
+        if (frame) stage?.pose(frame);
+        turn?.sound(ms, level, frame);
       }
       op.frame = requestAnimationFrame(draw);
     };
     source.onended = () => {
       if (!current()) return;
+      turn?.end();
       playing = undefined;
       if (op.frame !== undefined) cancelAnimationFrame(op.frame);
       source.disconnect();
@@ -294,7 +312,8 @@ function panel() {
       "<p>本机没有 Pet 驱动时，也可选用旧版 Shot 的 vendor 文件夹。</p>" +
       '<div class="ema-stage-row"><label class="btn btn-sm btn-secondary">选择渲染器<input type="file" webkitdirectory multiple id="ema-engine-files"></label>' +
       '<button type="button" class="btn btn-sm btn-ghost" id="ema-pet-retry">使用本机 Pet 驱动</button></div></details>' +
-      '<p><label><input type="checkbox" id="ema-auto-speech"> 自动朗读本次对话的新回复</label></p><p>点播或开启朗读会将对应回复交给已配置的语音服务，可能消耗额度。不读独白，不上传模型。</p></div>' +
+      '<p><label><input type="checkbox" id="ema-auto-speech"> 自动朗读本次对话的新回复</label></p><p>点播或开启朗读会将对应回复交给已配置的语音服务，可能消耗额度。不读独白，不上传模型。</p>' +
+      '<p><button type="button" class="btn btn-sm btn-secondary" id="ema-motion-connect">连接本机动作</button>　实验 · 先启动本机动作窗口（127.0.0.1:17367）。只同步本次会话的新对话动作与时序，不传台词或声音。</p></div>' +
       '<div id="ema-live-viewport"></div></div>',
   );
   const toggle = element("ema-model-toggle")!,
@@ -303,6 +322,8 @@ function panel() {
     settings.hidden = !settings.hidden;
     toggle.setAttribute("aria-expanded", String(!settings.hidden));
   };
+  const connect = element("ema-motion-connect");
+  if (connect) connect.onclick = () => motion.toggle(connect);
   const auto = element("ema-auto-speech") as HTMLInputElement;
   auto.onchange = () => {
     stopSpeech();
