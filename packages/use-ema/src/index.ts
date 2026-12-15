@@ -21,6 +21,7 @@ import {
   EMA_APP_ID,
   EmaMediaScratchpad,
   SqliteWorldStore,
+  VrcWorld,
   createWorldHubInstance,
   ensureEmaGlobalConfig,
   loadEmaGlobalConfig,
@@ -263,7 +264,25 @@ export class UseEmaPlugin {
     }
     const emaConfig = ensureEmaGlobalConfig({ dataRoot, emaDataDir });
 
-    const worldsById = collectWorldContributions(contributions.worlds ?? []);
+    // Built-in, opt-in contribution. Never start a desktop client from Penguin.
+    const vrcAgent = process.env.EMA_VRC_AGENT_ID?.trim();
+    const worldsById = collectWorldContributions([
+      ...(contributions.worlds ?? []),
+      ...(vrcAgent
+        ? [
+            {
+              id: "ema-world-vrc.world",
+              data: {
+                worldId: "vrc",
+                displayName: "VRChat",
+                description: "本地 Profile 1，由操作者启动；不自动登录或进房。",
+                packageName: "@penguinharness/use-ema",
+              },
+              code: () => new VrcWorld(vrcAgent),
+            },
+          ]
+        : []),
+    ]);
     const contributedWorldMeta: EmaWorldContribution[] = [...worldsById.values()].map(
       ({ create: _create, contributionId: _cid, ...meta }) => meta,
     );

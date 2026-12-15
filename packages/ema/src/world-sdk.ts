@@ -14,6 +14,7 @@ export { assertAgentIdentity } from "./minimal.js";
 export * from "./config.js";
 export * from "./worlds/sqlite-store.js";
 export * from "./worlds/party.js";
+export * from "./worlds/vrc.js";
 export * from "./budget/index.js";
 export * from "./senses/index.js";
 export { resolveEffectiveWorldConfigPath } from "./world-server.js";
