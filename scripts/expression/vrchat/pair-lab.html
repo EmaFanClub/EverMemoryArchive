@@ -140,6 +140,35 @@
       color: #a0e9de;
       background: #1c404a;
     }
+    .fit {
+      margin-top: 18px;
+      display: grid;
+      grid-template-columns: auto minmax(50px, 1fr) auto auto;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+      color: #c2d5df;
+    }
+    .fit output {
+      color: #f8d3a9;
+      font-variant-numeric: tabular-nums;
+    }
+    .fit button {
+      color: #a0e9de;
+      background: #183745;
+    }
+    .fit button:disabled {
+      opacity: 0.6;
+      cursor: default;
+    }
+    @media (max-width: 600px) {
+      .fit {
+        grid-template-columns: auto minmax(60px, 1fr) auto;
+      }
+      .fit button {
+        grid-column: 1/-1;
+      }
+    }
     #play {
       background: #a8ede0;
       color: #133333;
@@ -327,6 +356,12 @@
           ></small
           ><button id="stop">中途打断</button><button id="auto" aria-pressed="true">连播</button>
         </div>
+        <div class="fit">
+          <label for="snow-eye">下次拥抱 · Snow 眼高</label>
+          <input type="range" id="snow-eye" min="350" max="1250" step="5" value="780" />
+          <output for="snow-eye" id="metres"></output>
+          <button id="fit">试演拥抱</button>
+        </div>
         <p>
           拖动画面换角度，拖动进度条逐帧看。骨架按两人眼高排练，回应与房间回执均为模拟。这里不控制
           VRChat，也不写入鱼鱼的记忆。
@@ -341,8 +376,7 @@
       </aside>
     </div>
     <footer>
-      <span>HORIZ　0.999 m　 /　 SNOW　0.515 m　 ·　眼高</span
-      ><span>关节示意，非模型原画　　SPACE 暂停　 ← → 切换</span>
+      <span id="rig"></span><span>关节示意，非模型原画　　SPACE 暂停　 ← → 切换</span>
     </footer>
   </main>
   <script type="module" src="./pair-lab.mjs"></script>

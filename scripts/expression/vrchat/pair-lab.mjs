@@ -1,5 +1,5 @@
-import { pairScores } from "../../../packages/ema/dist/expression/index.js";
-import { rehearse } from "./pair-rehearsal.mjs";
+import { pairScores, fitHorizHug } from "../../../packages/ema/dist/expression/index.js";
+import { profile, rehearse } from "./pair-rehearsal.mjs";
 const $ = (s) => document.querySelector(s);
 const canvas = $("canvas"),
   c = canvas.getContext("2d");
@@ -80,6 +80,7 @@ function paint(frame) {
   const { pose: p, id, room } = frame;
   const { marks: m, rig } = clip;
   const h = rig.partnerEye;
+  const unit = h / profile.partnerEye;
   const a = Math.cos(yaw),
     b = Math.sin(yaw),
     k = 522;
@@ -196,21 +197,21 @@ function paint(frame) {
   for (const side of [-1, 1]) {
     const knee = partner(side * 0.113, 0.294, seat ? 0.43 : -0.04);
     const ankle = partner(side * 0.11, 0.058, seat ? 0.43 : 0);
-    bone(add(hips, side * 0.036, 0, 0), knee, 0.027, peach);
-    bone(knee, ankle, 0.023, peach);
-    bone(ankle, add(ankle, 0, -0.004, rear ? 0.032 : -0.032), 0.023, peach);
-    const base = add(shoulder, side * 0.074, 0, 0);
+    bone(add(hips, side * 0.036 * unit, 0, 0), knee, 0.027 * unit, peach);
+    bone(knee, ankle, 0.023 * unit, peach);
+    bone(ankle, add(ankle, 0, -0.004 * unit, (rear ? 0.032 : -0.032) * unit), 0.023 * unit, peach);
+    const base = add(shoulder, side * 0.074 * unit, 0, 0);
     const tip =
       (id === "P09" || id === "W07") && side > 0
         ? m.palm
         : partner(side * 0.214, 0.412, rear ? 0.026 : -0.052);
-    const joint = add(mix(base, tip, 0.49), side * 0.016, -0.026, 0.008);
-    bone(base, joint, 0.019, peach);
-    bone(joint, tip, 0.018, peach);
-    sphere(tip, 0.021, peach, 0.01);
+    const joint = add(mix(base, tip, 0.49), side * 0.016 * unit, -0.026 * unit, 0.008 * unit);
+    bone(base, joint, 0.019 * unit, peach);
+    bone(joint, tip, 0.018 * unit, peach);
+    sphere(tip, 0.021 * unit, peach, 0.01);
   }
-  bone(hips, shoulder, 0.067, peach);
-  head(partner(0, 1, 0), 0.079, peach, rear ? 0 : Math.PI, 0.42);
+  bone(hips, shoulder, 0.067 * unit, peach);
+  head(partner(0, 1, 0), 0.079 * unit, peach, rear ? 0 : Math.PI, 0.42);
   if (seat) {
     surface(add(m.seat, 0.185, -0.055, 0), 0.79, 0.31, "#81635b", -0.03);
     for (const x of [-0.115, 0.5])
@@ -271,11 +272,17 @@ const phases = {
   done: "已复位",
 };
 const buttons = [];
-function open(i) {
+function open(i, rig = profile) {
   index = (i + pairScores.length) % pairScores.length;
   const score = pairScores[index],
     id = score.id;
-  clip = rehearse(id);
+  clip = rehearse(id, { rig });
+  $("#rig").textContent =
+    "本轮眼高　HORIZ　" +
+    rig.actorEye.toFixed(3) +
+    " m　 /　 SNOW　" +
+    rig.partnerEye.toFixed(3) +
+    " m";
   yaw =
     id === "P17" || id === "P31" || id === "P05"
       ? 0.15
@@ -352,7 +359,7 @@ pairScores.forEach((s, i) => {
 });
 $("#play").onclick = () => {
   if (!playing && clock >= clip.frames.at(-1).at) {
-    open(index);
+    open(index, clip.rig);
   }
   playing = !playing;
   render();
@@ -364,7 +371,7 @@ $("#auto").onclick = () => {
 $("#stop").onclick = () => {
   if (auto) $("#auto").click();
   if (clock >= clip.frames.at(-1).at) return;
-  clip = rehearse(clip.entry.id, { stop: clock });
+  clip = rehearse(clip.entry.id, { stop: clock, rig: clip.rig });
   $("#seek").max = clip.frames.length - 1;
   playing = true;
   render();
@@ -394,5 +401,28 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "ArrowRight") open((index + 1) % pairScores.length);
   if (event.key === "ArrowLeft") open((index + pairScores.length - 1) % pairScores.length);
 });
+// The next run takes new measurements. Never resize a live hold in place.
+function nextHug() {
+  const rig = { ...profile, partnerEye: Number($("#snow-eye").value) / 1000 };
+  const id = fitHorizHug(rig);
+  $("#metres").textContent = rig.partnerEye.toFixed(3) + " m";
+  $("#fit").disabled = !id;
+  $("#fit").textContent = id
+    ? "试演 · " + pairScores.find((s) => s.id === id).name
+    : "当前站位够不到";
+  return { id, rig };
+}
+$("#snow-eye").oninput = nextHug;
+$("#fit").onclick = () => {
+  const { id, rig } = nextHug();
+  if (!id) return;
+  if (auto) $("#auto").click();
+  playing = true;
+  open(
+    pairScores.findIndex((s) => s.id === id),
+    rig,
+  );
+};
+nextHug();
 open(6);
 requestAnimationFrame(tick);
