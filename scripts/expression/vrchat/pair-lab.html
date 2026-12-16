@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>潮间 · 双人动作排练室</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+      background: #081521;
+      color: #f0f4f5;
+      min-height: 100vh;
+      background-image: radial-gradient(ellipse at 22% -22%, #1c3650, transparent 63%);
+      font-size: 14px;
+    }
+    main {
+      max-width: 1360px;
+      margin: auto;
+      padding: 28px 46px 18px;
+    }
+    header,
+    footer,
+    .row,
+    .run,
+    .controls,
+    .title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    header {
+      margin: 0 0 26px;
+    }
+    header b {
+      color: #a5f3e9;
+      font-size: 15px;
+      letter-spacing: 3px;
+    }
+    header aside,
+    .mono,
+    small,
+    footer {
+      color: #86a6b7;
+      font:
+        12px/1.5 Consolas,
+        "Microsoft YaHei UI",
+        monospace;
+      letter-spacing: 1px;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 334px;
+      gap: 30px;
+    }
+    .view {
+      overflow: hidden;
+      position: relative;
+      border: 1px solid #acc7df33;
+      border-radius: 22px;
+      box-shadow: 0 8px 35px #0002;
+    }
+    canvas {
+      width: 100%;
+      height: auto;
+      display: block;
+      aspect-ratio: 1.43;
+      touch-action: none;
+      cursor: grab;
+    }
+    .title {
+      position: absolute;
+      left: 28px;
+      top: 24px;
+      align-items: flex-start;
+      flex-direction: column;
+      gap: 6px;
+      pointer-events: none;
+    }
+    h1 {
+      font-size: 26px;
+      letter-spacing: 2px;
+      font-weight: 500;
+      margin: 0;
+    }
+    .mono {
+      color: #9ce7da;
+      font-size: 12px;
+    }
+    .badge {
+      position: absolute;
+      right: 22px;
+      top: 24px;
+      border-radius: 30px;
+      border: 1px solid #88cbc556;
+      color: #b3f0e5;
+      padding: 6px 10px;
+      font-size: 12px;
+      background: #10233996;
+    }
+    .run {
+      position: absolute;
+      bottom: 16px;
+      left: 24px;
+      right: 24px;
+      font-size: 13px;
+      color: #d4e3ec;
+    }
+    #status {
+      color: #fed9ab;
+    }
+    .controls {
+      margin-top: 18px;
+      gap: 14px;
+    }
+    input {
+      min-width: 44px;
+      accent-color: #9de6d9;
+      width: 100%;
+      cursor: pointer;
+    }
+    button {
+      background: #112638;
+      color: #c8dbe4;
+      border: none;
+      padding: 11px 13px;
+      border-radius: 11px;
+      font: inherit;
+      cursor: pointer;
+      transition: background 0.16s ease;
+      white-space: nowrap;
+    }
+    button:hover {
+      background: #1b3c4d;
+    }
+    button[aria-pressed="true"] {
+      color: #a0e9de;
+      background: #1c404a;
+    }
+    #play {
+      background: #a8ede0;
+      color: #133333;
+      font-weight: 600;
+      min-width: 72px;
+    }
+    #stop {
+      color: #ffc99c;
+    }
+    button:focus-visible {
+      outline: 2px solid #b5ede0;
+    }
+    #time {
+      min-width: 96px;
+      text-align: right;
+    }
+    .section {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 7px;
+    }
+    .section button {
+      text-align: left;
+      font-size: 14px;
+      border: 1px solid #acc7df08;
+      background: #142938;
+      padding: 12px;
+    }
+    .section button:hover {
+      background: #204052;
+    }
+    .section button[aria-pressed="true"] {
+      color: #bdfff5;
+      border-color: #69cdbcb0;
+      background: #1e444e;
+    }
+    .section small {
+      color: #7798a9;
+      margin-right: 9px;
+      font-size: 11px;
+    }
+    .section button[aria-pressed="true"] small {
+      color: #81dacb;
+    }
+    h2 {
+      font-size: 14px;
+      color: #cfdee5;
+      letter-spacing: 2px;
+      font-weight: 500;
+      margin: 0 0 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    #roomHeading {
+      margin-top: 24px;
+    }
+    p {
+      font-size: 13px;
+      line-height: 1.8;
+      color: #99b4c3;
+      margin: 20px 0 0;
+    }
+    .names {
+      display: flex;
+      gap: 20px;
+    }
+    .names span:before {
+      content: "";
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #6edbcc;
+      display: inline-block;
+      margin-right: 7px;
+    }
+    .names span + span:before {
+      background: #f2c290;
+    }
+    footer {
+      margin-top: 24px;
+      padding-top: 16px;
+      border-top: 1px solid #93b5ca23;
+      flex-wrap: wrap;
+    }
+    @media (max-width: 980px) {
+      main {
+        padding: 22px;
+      }
+      .layout {
+        grid-template-columns: 1fr;
+      }
+      .section {
+        grid-template-columns: repeat(3, 1fr);
+      }
+      header {
+        margin-bottom: 15px;
+      }
+    }
+    @media (max-width: 600px) {
+      main {
+        padding: 12px;
+      }
+      header aside {
+        letter-spacing: 0;
+        font-size: 10px;
+      }
+      h1 {
+        font-size: 17px;
+      }
+      .title {
+        top: 12px;
+        left: 14px;
+        gap: 0px;
+      }
+      .badge {
+        top: 12px;
+        right: 12px;
+        padding: 4px 8px;
+        font-size: 10px;
+      }
+      .run {
+        bottom: 8px;
+        left: 14px;
+        right: 14px;
+        font-size: 10px;
+      }
+      .names {
+        gap: 8px;
+      }
+      .controls {
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      input {
+        flex: 1;
+      }
+      button {
+        padding: 9px;
+        font-size: 12px;
+      }
+      #time {
+        min-width: 0;
+        font-size: 10px;
+      }
+      .section {
+        grid-template-columns: 1fr 1fr;
+      }
+      .section button {
+        font-size: 13px;
+        padding: 9px;
+      }
+      .layout {
+        gap: 19px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <b>◒　潮间 · 排练室</b>
+      <aside>EMA　/　PAIR　01　·　离线模拟</aside>
+    </header>
+    <div class="layout">
+      <section>
+        <div class="view">
+          <canvas
+            width="1280"
+            height="896"
+            aria-label="按 Horiz 与 Snow 眼高比例生成的可旋转动作示意"
+          ></canvas>
+          <div class="title">
+            <span id="code" class="mono"></span>
+            <h1></h1>
+          </div>
+          <span class="badge" id="phase"></span>
+          <div class="run">
+            <div class="names"><span>Horiz</span><span>Snow</span></div>
+            <span id="status"></span>
+          </div>
+        </div>
+        <div class="controls">
+          <button id="play">暂停</button
+          ><input type="range" value="0" min="0" max="99" id="seek" aria-label="进度" /><small
+            id="time"
+          ></small
+          ><button id="stop">中途打断</button><button id="auto" aria-pressed="true">连播</button>
+        </div>
+        <p>
+          拖动画面换角度，拖动进度条逐帧看。骨架按两人眼高排练，回应与房间回执均为模拟。这里不控制
+          VRChat，也不写入鱼鱼的记忆。
+        </p>
+      </section>
+      <aside>
+        <h2>两个人 <small>12</small></h2>
+        <nav class="section" id="pair"></nav>
+        <h2 id="roomHeading">房间里的事 <small>06</small></h2>
+        <nav class="section" id="room"></nav>
+        <p id="scope"></p>
+      </aside>
+    </div>
+    <footer>
+      <span>HORIZ　0.999 m　 /　 SNOW　0.515 m　 ·　眼高</span
+      ><span>关节示意，非模型原画　　SPACE 暂停　 ← → 切换</span>
+    </footer>
+  </main>
+  <script type="module" src="./pair-lab.mjs"></script>
+</html>
