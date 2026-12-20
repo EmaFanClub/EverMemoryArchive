@@ -1,0 +1,22 @@
+# Only the room source, default values and tests belong here.
+# Supply owner resources at runtime from outside the checkout.
+*.json
+!client/tuning.json
+!rig/style.json
+!tsconfig.json
+*.fbx
+*.unity*
+*.bin
+*.zip
+*.png
+*.webp
+*.jpg
+*.mp4
+*.txt
+*.patch
+*.bak
+*.local.*
+/assets/
+/private/
+/vendor/
+/dist/

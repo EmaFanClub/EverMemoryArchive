@@ -8,6 +8,7 @@
 
 import { Interface, type Opaque, type Slot } from "@prismshadow/penguin-core/kernel";
 import type {
+  AccessOperation,
   EmaAttachment,
   EmaGlobalConfig,
   EmaTtsSynthesizer,
@@ -35,6 +36,8 @@ export interface EmaWorldContribution {
   description?: string;
   /** Optional npm package name contributing this world. */
   packageName?: string;
+  /** Inter-world operations. Declaring an operation never grants it. */
+  operations?: AccessOperation[];
   /** Optional capability flags for UI & routing. */
   capabilities?: {
     c2c?: boolean;
@@ -116,6 +119,8 @@ export type EmaWorldFactory = (deps: EmaWorldFactoryDeps) => Opaque<"EmaWorld", 
 /** Resolved external world plugin entry collected by `UseEmaPlugin`. */
 export interface RegisteredWorldPluginEntry extends EmaWorldContribution {
   contributionId: string;
+  /** Host provenance, never read from data or supplied by a request. */
+  installation?: string;
   create: EmaWorldFactory;
 }
 

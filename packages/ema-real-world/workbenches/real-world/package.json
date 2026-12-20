@@ -1,0 +1,44 @@
+{
+  "name": "ema-real-world-workbench",
+  "version": "1.0.0",
+  "type": "module",
+  "penguin": {
+    "version": "2026.12.15.4",
+    "appCenter": {
+      "show": true,
+      "title": "Real World",
+      "titleZh": "现实世界",
+      "icon": "ui/icon.svg",
+      "tab": "ema-real-world"
+    },
+    "modules": [
+      {
+        "name": "Workbench",
+        "requires": {
+          "host": {
+            "iface": "@prismshadow/penguin-server#WorkbenchHost",
+            "from": "Host"
+          }
+        },
+        "provides": {
+          "main": "@prismshadow/penguin-server#WorkbenchMain"
+        },
+        "contributes": {
+          "WebModule.sessionTabs": [
+            {
+              "id": "ema-real-world.main",
+              "key": "ema-real-world",
+              "title": "Real World",
+              "titleZh": "现实世界",
+              "renderer": {
+                "iframe": {
+                  "src": "ui/index.html"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

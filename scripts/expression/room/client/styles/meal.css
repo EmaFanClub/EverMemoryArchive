@@ -1,0 +1,91 @@
+#houseThings .homeMode button {
+  padding-inline: 5px;
+}
+#houseThings .mealBar {
+  padding-top: 16px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #d4dce6;
+}
+.mealBar :is(.mealHeading, label, .mealRow, .portion) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.mealBar .mealHeading {
+  justify-content: space-between;
+  gap: 12px;
+}
+.mealBar .mealHeading b {
+  color: var(--warm);
+  font-size: 15px;
+  letter-spacing: 0.09em;
+  white-space: nowrap;
+}
+.mealBar .mealHeading span {
+  color: #b9eadb;
+  text-align: right;
+}
+.mealBar .mealRow,
+.mealBar label {
+  margin: 12px 0;
+}
+#houseThings .mealRow button {
+  flex: 1;
+  padding-inline: 4px;
+}
+.mealBar .portion {
+  margin: 6px 0;
+}
+.mealBar .portion span:first-child {
+  min-width: 44px;
+}
+.mealBar .portion span:last-child {
+  min-width: 55px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.mealBar meter {
+  flex: 1;
+  height: 10px;
+  accent-color: #f4b97f;
+}
+.mealBar input {
+  accent-color: #b1e0d8;
+}
+.mealBar small {
+  display: block;
+  color: #afc3d7;
+}
+.mealBar small:empty {
+  display: none;
+}
+@media (max-width: 360px) {
+  #houseThings :is(.homeMode, .mealRow) {
+    flex-wrap: wrap;
+  }
+}
+
+.mealBar .washStatus {
+  display: flex;
+  justify-content: space-between;
+  border-block: 1px solid #bfece122;
+  padding: 9px 0;
+  margin-bottom: 10px;
+  color: #b9eadb;
+  font-variant-numeric: tabular-nums;
+}
+.mealBar meter.washing {
+  accent-color: #8cd7ca;
+}
+#houseThings .mealRow:not(:has(button:not([hidden]))) {
+  display: none;
+}
+#houseThings .mealRow [data-meal^="wash:"] {
+  border-color: #9adccc62;
+  background: #25585359;
+  color: #defbf4;
+}
+#houseThings .mealRow [data-meal^="wash:"]:hover {
+  background: #36706ca8;
+}

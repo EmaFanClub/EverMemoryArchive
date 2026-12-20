@@ -227,6 +227,8 @@ function initiativeBrief(
 }
 
 export interface BuildWorldAgentTurnPromptOptions extends InitiativeContext {
+  contextLine?: (line:object)=>boolean;
+  pairedConversation?: boolean;
   placeReceipts?: readonly string[];
   recentReading?: string;
   inlineImagesCount?: number;
@@ -255,7 +257,7 @@ export function buildWorldAgentTurnPrompt(
   const primary = batch[0];
   const worldId = primary?.world || "qqbot";
   const channelId = primary?.partId || "";
-  const xmlPayload = formatBatchToXml(batch, { includeMessageTime: true });
+  const xmlPayload = formatBatchToXml(batch, { includeMessageTime: true, contextLine:options?.contextLine });
   const urlFlag = worldUrl?.trim() ? ` --url "${worldUrl.trim()}"` : "";
   const personaFlag = options?.personaId?.trim() ? ` --persona "${options.personaId.trim()}"` : "";
   const mediaHint =
@@ -268,7 +270,7 @@ export function buildWorldAgentTurnPrompt(
     )
     .find(Boolean);
   const isObserverLiveFlow = batch.some((item) => item.metadata?.observerFollowUp === true);
-  const observerFollowUpHint = isObserverLiveFlow
+  const observerFollowUpHint = isObserverLiveFlow && !options?.pairedConversation
     ? `（热聊跟随消息：对方在刚和你聊完的几分钟内继续在群里发言，没有重新 @ 你；若你判断这是接着跟你聊的，请直接自然接话；若明显是别人在跟其他人聊、与你无关，请保持静默不调用 message.post。）`
     : null;
   const flowXml = options?.flowState ? formatFlowStateXml(options.flowState) : null;

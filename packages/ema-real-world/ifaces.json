@@ -1,0 +1,78 @@
+{
+ "hash": "1981cd7a64723339959de9fa2866cfffc10630ffbdd6cae3dd798c557c994b21",
+ "ifaces": {},
+ "types": {},
+ "modules": {
+  "EmaRealWorldPlugin": {
+   "name": "EmaRealWorldPlugin",
+   "kind": "module",
+   "requires": {},
+   "provides": {},
+   "contributes": {
+    "PluginLibraryModule.cards": [
+     {
+      "id": "ema-real-world.card",
+      "title": "EMA · Real World",
+      "titleZh": "EMA · 现实世界",
+      "shortDescription": "Scoped, read-only local time and weather for EMA worlds.",
+      "shortDescriptionZh": "按世界审批时间、天气与室外温湿度。默认不共享。",
+      "category": "learning-life",
+      "preinstall": false,
+      "onboarding": "ema-real-world"
+     }
+    ],
+    "PluginLibraryModule.workbenches": [
+     {
+      "id": "ema-real-world.workbench",
+      "name": "ema-real-world",
+      "path": "workbenches/real-world"
+     }
+    ],
+    "HttpModule.routes": [
+     {
+      "id": "EmaRealityRoutes.routes",
+      "prefix": "/api/plugins/@penguinharness/ema-real-world",
+      "auth": "user",
+      "order": 69
+     }
+    ],
+    "UseEmaPlugin.worlds": [
+     {
+      "id": "ema-real-world.world",
+      "worldId": "real",
+      "displayName": "现实世界",
+      "packageName": "@penguinharness/ema-real-world",
+      "description": "只读环境桥。在「现实世界」配置来源，在 EMA 工坊的「世界」审批。",
+      "capabilities": {},
+      "operations": [
+       {
+        "scope": "time",
+        "label": "日期与时间",
+        "kind": "read",
+        "persistent": true
+       },
+       {
+        "scope": "weather",
+        "label": "天气状况",
+        "kind": "read",
+        "persistent": true
+       },
+       {
+        "scope": "outdoor",
+        "label": "室外温湿度",
+        "kind": "read"
+       }
+      ]
+     }
+    ]
+   },
+   "children": []
+  }
+ },
+ "plugin": {
+  "modules": [
+   "EmaRealWorldPlugin"
+  ],
+  "replaces": []
+ }
+}

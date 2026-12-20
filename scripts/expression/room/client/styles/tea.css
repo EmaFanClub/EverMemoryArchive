@@ -1,0 +1,85 @@
+#houseThings .teaBar {
+  padding-top: 16px;
+}
+.teaBar .teaHeading,
+.teaBar label,
+.teaBar div > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.teaBar .teaHeading {
+  justify-content: space-between;
+}
+.teaBar .teaHeading b {
+  color: var(--warm);
+  letter-spacing: 0.08em;
+}
+.teaBar .teaHeading span {
+  color: #b8e9df;
+  font-size: 13px;
+}
+.teaBar p,
+.teaBar label {
+  font-size: 13px;
+  line-height: 1.65;
+  color: #d4dce6;
+  margin: 12px 0;
+}
+.teaBar label input {
+  width: 15px;
+  height: 15px;
+  accent-color: #a1d5ca;
+}
+.teaBar button {
+  flex: 1;
+}
+.teaBar meter {
+  display: block;
+  width: 100%;
+  height: 9px;
+  accent-color: #ebb47e;
+}
+.teaBar .teaTools,
+.teaBar .teaPair,
+.teaBar .sips {
+  margin: 12px 0;
+}
+.teaBar .teaPair span {
+  white-space: pre-line;
+  flex: 1;
+  padding: 10px;
+  line-height: 1.6;
+  border-radius: 9px;
+  color: #c4f3df;
+  background: #6ddbb11a;
+  font-size: 13px;
+}
+.teaBar .teaPair span + span {
+  color: #ffddbb;
+  background: #ffbb881a;
+}
+#houseThings .teaBar :is([data-tea="brew:1"], [data-tea="sip:both"], [data-tea="resume"]) {
+  background: #b6e4d7;
+  color: #182836;
+  font-weight: 600;
+}
+#houseThings .teaBar small {
+  display: block;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #b7c7d6;
+}
+#houseThings .teaBar button:disabled {
+  opacity: 0.45;
+}
+
+#houseThings .homeMode button[aria-pressed="true"]:hover {
+  background: #c4ebdf;
+}
+.teaBar .teaHeading {
+  padding: 0 1px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}

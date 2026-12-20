@@ -4,6 +4,7 @@
  */
 
 import { Hono } from "hono";
+import { worldAccessRoute } from "./routes/world-access.js";
 import { createVrcDesktop } from "./services/vrc-desktop.js";
 import { resolveEmaConfig } from "./shared.js";
 import { speakBubble } from "./services/speak-bubble.js";
@@ -42,6 +43,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
     const subPath = c.req.path.startsWith(prefix)
       ? c.req.path.slice(prefix.length) || "/"
       : c.req.path || "/";
+    if (subPath === "/access/worlds") return worldAccessRoute(c.req.raw, deps.worldHub?.access);
     if (subPath === "/desktop/vrc") return vrcDesktop(c.req.raw);
 
     // Pass /world/* requests directly to the in-process SharedWorldHub Hono app so

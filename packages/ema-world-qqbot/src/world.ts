@@ -17,6 +17,7 @@ import {
   type EmaActor,
   type EmaAttachment,
   type EmaCtx,
+  type ContextSink,
   type EmaInput,
   type EmaTtsEmotion,
   type EmaTtsSynthesizer,
@@ -170,10 +171,18 @@ export class QQBotWorld extends EmaWorld {
     });
   }
 
+  private responseGate?: (channel:string)=>boolean;
+  private prepareResponse?: QQBotOutboundDeps["prepareResponse"];
+  bindResponseGate(gate:(channel:string)=>boolean, prepare:NonNullable<QQBotOutboundDeps["prepareResponse"]>){
+    this.responseGate=gate;
+    this.prepareResponse=prepare;
+  }
+
   private getOutboundDeps(): QQBotOutboundDeps {
     return {
       getConfig: () => this.config,
       getRest: () => this.rest,
+      canRespond:this.responseGate, prepareResponse:this.prepareResponse,
       store: this.store,
       now: this.now,
       resolveTtsSynthesizer: () => this.resolveTtsSynthesizer(),
@@ -192,6 +201,10 @@ export class QQBotWorld extends EmaWorld {
 
   get gatewayState(): string {
     return this.gateway ? this.gateway.state : "idle";
+  }
+
+  bindContextPerception(sink:ContextSink):void {
+    this.observerBridge.bindContextPerception(sink);
   }
 
   start(ctx: EmaCtx): Disposable {

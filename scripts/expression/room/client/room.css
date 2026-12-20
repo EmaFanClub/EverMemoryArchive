@@ -1,0 +1,55 @@
+@import "./styles/shell.css";
+@import "./styles/reading.css";
+@import "./styles/places.css";
+@import "./styles/objects.css";
+@import "./styles/vinyl.css";
+@import "./styles/library.css";
+@import "./styles/sofa.css";
+@import "./styles/interaction.css";
+@import "./styles/activities.css";
+@import "./styles/rhythm.css";
+@import "./styles/home.css";
+@import "./styles/tea.css";
+@import "./styles/meal.css";
+@import "./styles/plants.css";
+@import "./styles/laundry.css";
+@import "./styles/climate.css";
+@import "./styles/real-world.css";
+
+@import "./styles/room-watch.css";
+@import "./styles/trajectory.css";
+
+@import "./styles/compass.css";
+@import "./styles/studio-bar.css";
+@import "./styles/rain-hud.css";
+
+html[data-studio-chat] #conversation .cline { flex-wrap: wrap; gap: 6px 11px; }
+html[data-studio-chat] #conversation .cline #via { min-width: 8em; }
+#voiceToggle, .voiceStop {
+  display: inline-flex; align-items: center;
+  padding: 0 11px; min-height: 32px; font-size: 13px;
+  color: var(--frost); border: var(--edge); border-radius: 12px;
+  background: #9ccdf511; white-space: nowrap;
+}
+.voiceStop[hidden] { display:none; }
+#voiceToggle[aria-pressed="true"] { color: #bcf5de; background: #69dec21c; }
+.voiceStop { color: var(--warm); }
+#say .who { display:flex; justify-content:space-between; align-items:center; }
+@media (max-width: 560px) {
+  html[data-studio-chat] #conversation .cline #via { order: 5; display:block; flex-basis:100%; }
+  html[data-studio-chat] #chatName { margin-right:auto; }
+  #conversation #voiceToggle, #conversation .voiceStop { padding: 0 7px; }
+}
+
+#visitStrip:not([hidden]) {
+  display:flex; align-items:center; gap:10px; justify-content:space-between;
+  padding:6px 10px; margin:9px 0 2px; border-radius:9px;
+  background:#f7c68112; color:#f8d8a8; font-size:13px; line-height:1.5;
+}
+#visitStrip.soft:not([hidden]) { color:#a4edda; background:#81cfff0c; }
+#visitStrip button:not([hidden]) {
+  padding:5px 10px; flex-shrink:0; font:inherit; color:var(--frost);
+  border:var(--edge); background:#9ccdf511; border-radius:8px;
+}
+#visitStrip button:hover { background:#9ccdf522; }
+#visitStrip[hidden], #visitStrip button[hidden] { display:none; }

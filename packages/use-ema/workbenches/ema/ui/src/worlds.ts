@@ -8,6 +8,7 @@ import {
   state,
   toErrorMessage,
 } from "./state.js";
+import { refreshAccess } from "./world-access.js";
 import { switchStep } from "./personas.js";
 import type { WorldCatalogEntry, WorldState, WorldSummaryStatus } from "./types.js";
 
@@ -610,6 +611,7 @@ export function stopWorldPolling(): void {
 }
 
 export async function loadWorldConfig(fromPoll = false): Promise<void> {
+  void refreshAccess();
   try {
     const res = await fetch(apiUrl(`world-config?id=${encodeURIComponent(state.currentId)}`));
     const data = await res.json();

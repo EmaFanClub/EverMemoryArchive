@@ -1,0 +1,142 @@
+#roomWatch [data-rw=inspect] {
+  width:100%;justify-content:flex-start;gap:9px;margin:4px 0;
+  background:linear-gradient(105deg,#95eddb19,#a4d1ff09);
+  color:var(--mint);padding:7px 11px;
+}
+#roomWatch [data-rw=inspect] b {font-size:13px}
+#roomWatch [data-rw=inspect] span {color:var(--muted)}
+#roomWatch [data-rw=inspect] i {font:21px/1 sans-serif;margin-left:auto}
+#roomWatch [data-rw=inspect]:hover {background:#b1ffec24}
+#trajectoryInspector {
+  --dim:#b4c7d9;--mint:#a0edd7;--hair:#b9daff23;--amber:#ffda9a;
+  width:min(860px,94vw);max-width:none;max-height:92dvh;
+  padding:0;background:linear-gradient(125deg,#132943fa 0%,#102036fa 54%,#11253cfb);
+  overflow:hidden;border:1px solid #c4dcff38;box-shadow:0 24px 95px #02091582;
+  font:14px/1.6 'Microsoft YaHei UI','PingFang SC',sans-serif;color:#edf5ff;
+  font-variant-numeric:tabular-nums;user-select:text;overflow-wrap:anywhere;
+}
+#trajectoryInspector::backdrop {background:#01102299;backdrop-filter:blur(5px)}
+#trajectoryInspector small {font:inherit;color:var(--dim);font-size:12px;}
+#trajectoryInspector button {user-select:none;outline-offset:-3px;padding:6px 11px;border-radius:10px;font-size:13px}
+#trajectoryInspector button:disabled {opacity:.42;cursor:default}
+#trajectoryInspector button:enabled:hover {background-color:#bbd9ff19}
+#trajectoryInspector :focus-visible {outline:2px solid var(--mint);outline-offset:-2px}
+#trajectoryInspector .ti-bar,#trajectoryInspector .ti-pages,#trajectoryInspector .ti-headline {
+  display:flex;align-items:center;gap:10px;
+}
+#trajectoryInspector .ti-bar {padding:18px 22px;border-bottom:1px solid var(--hair)}
+#trajectoryInspector .ti-bar>div {flex:1}
+#trajectoryInspector h2 {font-size:20px;letter-spacing:.06em}
+#trajectoryInspector [data-ti=reload] {color:var(--mint);background:#a5edda0f;border:1px solid #96ffe02e}
+#trajectoryInspector [data-ti=close] {font:24px/1 sans-serif;color:var(--dim);width:35px;height:35px}
+#trajectoryInspector .ti-notice {padding:60px 22px;text-align:center;color:var(--dim)}
+#tiContact {display:block;color:var(--mint)!important}
+#trajectoryInspector .ti-grid {display:grid;grid-template-columns:254px 1fr;height:min(556px,calc(90dvh - 126px))}
+#trajectoryInspector .ti-trail {display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0;background:#0214242b;border-right:1px solid var(--hair)}
+#trajectoryInspector .ti-list,#trajectoryInspector article {overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;min-width:0}
+#trajectoryInspector .ti-list {padding:9px}
+#trajectoryInspector .ti-list button {
+  display:grid;width:100%;gap:3px;text-align:left;grid-template-columns:1fr;padding:11px 14px;
+  margin-bottom:3px;border:1px solid transparent;white-space:normal;
+}
+#trajectoryInspector .ti-list button[aria-pressed=true] {background:#9de7df12;border-color:#88ebdf42;box-shadow:inset 3px 0 var(--mint)}
+#trajectoryInspector .ti-list small {display:flex;justify-content:space-between;gap:9px}
+#trajectoryInspector .ti-list b {font-weight:550;font-size:14px}
+#trajectoryInspector .ti-state {color:var(--amber)}
+#trajectoryInspector [data-outcome=ok] .ti-state {color:var(--mint)}
+#trajectoryInspector .ti-pages {justify-content:space-between;padding:8px;border-top:1px solid var(--hair)}
+#trajectoryInspector article {padding:22px 28px;line-height:1.7;outline-offset:-3px}
+#trajectoryInspector .ti-headline strong {font-size:19px;letter-spacing:.035em}
+#trajectoryInspector .ti-stage {display:grid;grid-template-columns:54px 1fr;gap:9px;padding:15px 0;border-top:1px solid var(--hair)}
+#trajectoryInspector .ti-stage:first-of-type {margin-top:16px}
+#trajectoryInspector h3 {font-size:13px;letter-spacing:.12em;color:var(--mint);line-height:1.85;margin:0}
+#trajectoryInspector .ti-stage:nth-of-type(3) h3 {color:var(--amber)}
+#trajectoryInspector p {font:inherit;margin:0;color:#e6eff9}
+#trajectoryInspector p+p {margin-top:4px;font-size:13px;color:#c5d6e6}
+#trajectoryInspector details {margin-top:5px}
+#trajectoryInspector summary {font-size:12px;color:var(--mint);cursor:pointer}
+#trajectoryInspector details p {color:var(--dim);font-size:12px;margin:3px 0}
+#trajectoryInspector .ti-note {display:block;padding-top:13px;border-top:1px solid var(--hair)}
+@media(max-width:690px){
+  #trajectoryInspector .ti-grid {grid-template-columns:1fr;grid-template-rows:auto 1fr;height:calc(90dvh - 135px)}
+  #trajectoryInspector .ti-bar {padding:12px 14px;gap:5px}
+  #trajectoryInspector .ti-bar small {font-size:11px}
+  #trajectoryInspector .ti-trail {border-right:none;border-bottom:1px solid var(--hair)}
+  #trajectoryInspector .ti-list {display:flex;gap:7px;scroll-snap-type:x proximity;padding:6px 10px}
+  #trajectoryInspector .ti-list button {flex:none;width:200px;padding:7px 10px;margin:0;scroll-snap-align:start}
+  #trajectoryInspector .ti-list b {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  #trajectoryInspector .ti-list button {grid-template-columns:minmax(0,1fr)}
+  #trajectoryInspector .ti-pages {padding:1px 9px;border:0}
+  #trajectoryInspector .ti-pages button {padding:3px 9px}
+  #trajectoryInspector article {padding:12px 18px}
+  #trajectoryInspector .ti-stage {padding:11px 0;grid-template-columns:38px 1fr}
+}
+
+#trajectoryInspector .ti-bar {flex-wrap:wrap}
+#trajectoryInspector .ti-bar button {white-space:nowrap}
+#trajectoryInspector .ti-bar button[data-ti=review] {color:var(--amber);border:1px solid #ffda9a44}
+#trajectoryInspector .tr-review {max-height:min(612px,calc(90dvh - 116px));overscroll-behavior:contain;overflow:auto;padding:0 24px 19px;scrollbar-width:thin}
+#trajectoryInspector .tr-header {position:sticky;top:0;z-index:1;display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:8px;background:#12253c;border-bottom:1px solid var(--hair);padding:14px 0}
+#trajectoryInspector .tr-header h3 {font-size:18px;color:var(--mint)}
+#trajectoryInspector .tr-range {display:flex;background:#0a1729;border-radius:11px;padding:3px}
+#trajectoryInspector .tr-range [aria-pressed=true] {background:var(--mint);color:#102036}
+#trajectoryInspector .tr-section {border-bottom:1px solid var(--hair);padding:16px 0}
+#trajectoryInspector .tr-section h3 {font-size:15px;color:#f7faff;letter-spacing:.025em}
+#trajectoryInspector .tr-section h3 span {color:var(--mint);margin-right:12px;font-size:12px}
+#trajectoryInspector .tr-section details {padding:7px 12px;background:#cedeef0b;border-radius:9px}
+#trajectoryInspector .tr-section summary {font-size:14px;color:#e2f3fb}
+#trajectoryInspector .tr-section summary span {float:right;color:var(--mint);font-size:12px}
+#trajectoryInspector .tr-section .tr-fold>summary {color:var(--dim);font-size:13px}
+#trajectoryInspector .tr-hint {display:block;margin:6px 0 3px}
+#trajectoryInspector .tr-link {margin:8px 0;padding:10px 16px;border-left:2px solid var(--amber);background:#ffda9a08}
+#trajectoryInspector .tr-link b {color:var(--amber);display:block;margin:0 0 7px}
+#trajectoryInspector .tr-link p {font-size:13px}
+@media(max-width:690px){
+  #trajectoryInspector .ti-bar>div {flex-basis:100%}
+  #trajectoryInspector .ti-bar h2 {display:inline;font-size:15px;margin-right:10px}
+  #trajectoryInspector .ti-bar button {font-size:12px;padding:5px 7px}
+  #trajectoryInspector .tr-review {padding:0 14px 16px;max-height:calc(90dvh - 135px)}
+  #trajectoryInspector .tr-header {position:static}
+  #trajectoryInspector .ti-bar [data-ti=close] {margin-left:auto}
+  #trajectoryInspector .ti-bar #tiContact {display:none}
+}
+
+/* The overlay is a sibling of the immutable RGB image; no marks are baked in. */
+#trajectoryInspector .ti-bar [data-ti=sight]:disabled {opacity:1;background:#a0edd71b;color:var(--mint)}
+#trajectoryInspector .vision-log {max-height:min(790px,calc(90dvh - 114px));scrollbar-gutter:stable;padding-top:1px}
+.vision-log .vl-empty {text-align:center;color:var(--dim);padding:58px 0}
+.vision-log :is(.vl-bar,.vl-info,.vl-objects,.vl-title,.vl-times) {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.vision-log .vl-bar,.vision-log .vl-info {justify-content:space-between;gap:6px}
+.vision-log .vl-bar {padding:12px 0}
+.vision-log .vl-title strong {font-size:16px;font-weight:600}
+.vision-log time,.vision-log .vl-info {font-size:12px;color:var(--dim)}
+.vision-log .vl-stage {position:relative;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;aspect-ratio:14/9;width:100%;border-radius:10px;overflow:hidden;background:#091425}
+.vision-log .vl-stage img {position:absolute;inset:0;width:100%;height:100%;pointer-events:none;user-select:none}
+.vision-log .vl-tile {position:relative;min-width:0;container-type:size;overflow:hidden;box-shadow:inset 0 0 0 1px #112438cc}
+#trajectoryInspector .vl-index {position:absolute;top:6px;left:6px;background:#061128d9;color:white;font-size:11px;line-height:19px;text-align:center;width:19px;border-radius:5px;z-index:4}
+.vision-log .mint {--mark:#93f4cf}
+.vision-log .gold {--mark:#ffe098}
+.vision-log .violet {--mark:#d8bcff}
+.vision-log .blue {--mark:#97dbff}
+.vision-log .vl-box {position:absolute;border:1.5px solid var(--mark);border-radius:3px;box-sizing:border-box;box-shadow:0 0 0 1px #0b152a55}
+.vision-log .vl-box:is(.gold,.violet) {z-index:2}
+.vision-log .vl-box span {position:absolute;left:-1px;top:-19px;line-height:18px;white-space:nowrap;border-radius:3px;padding:0 5px;background:var(--mark);font-size:11px;font-weight:600;color:#0b1c30}
+.vision-log .vl-legend {display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;margin:10px 0;color:var(--dim);font-size:12px}
+.vision-log .vl-legend b {color:var(--mint);margin-right:6px}
+.vision-log .vl-objects,.vision-log .vl-times {margin:9px 0;gap:6px}
+#trajectoryInspector :is(.vl-objects,.vl-times) button {border:1px solid var(--hair);padding:4px 10px;font-size:12px;border-radius:12px;color:var(--mark,var(--dim))}
+#trajectoryInspector :is(.vl-objects,.vl-times) button[aria-pressed=true]{background:var(--mark,var(--mint));color:#081c2e}
+.vision-log .vl-info {border-top:1px solid var(--hair);padding:10px 0}
+.vision-log .vl-receipt {color:var(--mint)}
+.vision-log .vl-receipt[data-phase=mismatch] {color:var(--amber)}
+.vision-log .vl-data {color:var(--dim);font-size:12px}
+.vision-log .vl-data summary {cursor:pointer}
+.vision-log .vl-data pre {padding:9px;white-space:pre-wrap;word-break:break-word;background:#09132399;border-radius:8px}
+@container (max-width:270px){
+ .vision-log .vl-box .vl-place {display:none}
+}
+@media(max-width:690px){
+ #trajectoryInspector .vision-log {max-height:calc(90dvh - 155px)}
+ .vision-log .vl-legend {column-gap:10px;font-size:11px}
+ .vision-log .vl-title strong {font-size:14px}
+}

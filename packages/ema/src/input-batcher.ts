@@ -6,12 +6,119 @@
  */
 
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { XMLBuilder, XMLValidator } from "fast-xml-parser";
+import { formatLocalHms } from "./input-xml.js";
+export { escapeXml, formatBatchToXml, MAX_OBSERVER_CONTEXT_MESSAGES, validateInputXml, type FormatBatchXmlOptions } from "./input-xml.js";
 import type { EmaAttachment, EmaInput, EmaInputBatcher, Disposable } from "./interfaces.js";
 
+/** Inbound scheduling is independent of life, ambient attention and outbound
+ * grants. Only a mounted host interprets a World envelope. The queue stores
+ * a private random receipt, never a copy of the payload in its event log. */
+/** Passive delivery and the right to start a turn are separate.
+ * A world supplies only the authenticated party, not text, to admission.
+ * The returned handle follows the existing in-memory context item. Never
+ * enqueue that item and never use a match on words, names or timestamps.
+ */
+export type ContextNotice = Readonly<{ channel:string; sender:string; reason:"reply-unavailable" }>;
+export type ContextStage = "observed"|"included"|"contextReturned"|"contextFailed"|"superseded";
+export interface ContextHandle {
+  bind(line:object):void;
+  supersede():void;
+}
+export type ContextSink = (notice:ContextNotice)=>ContextHandle|undefined;
+export interface ContextSource {
+  bindContextPerception(sink:ContextSink):void;
+  /** Only an acknowledged physical precondition can accompany a real outbound action. */
+  bindResponseGate?(available:(channel:string)=>boolean,
+    prepare:(channel:string,passive:boolean)=>Promise<{valid():boolean;posted():void}>):void;
+}
+export interface ContextTurn {
+  include(line:object): boolean;
+  submitted():void;
+  settled(ok:boolean):void;
+}
+type Scope=Readonly<{actor:string;world:string;channel:string}>;
+type Link={scope:Scope;valid:()=>boolean;state:ContextStage;event:(stage:ContextStage)=>void};
+
+/** One per mounted host. Receipts are sidecars of the actual line objects,
+ * not IDs on EmaInput (which can be serialized, copied or forged). */
+export class ContextPerception {
+  private readonly lines = new WeakMap<object, Link>();
+  capture(scope:Scope, record:(stage:ContextStage)=>void, valid:()=>boolean=()=>true):ContextHandle {
+    const link:Link={scope:{...scope},state:"observed",valid,event(stage){
+      link.state=stage;
+      try {record(stage);} catch { /* diagnostics are not a delivery dependency */ }
+    }};
+    link.event("observed");
+    return {
+      bind:line=>{this.lines.set(line,link);},
+      supersede:()=>{if(link.state==="observed")link.event("superseded");}
+    };
+  }
+
+  turn(scope:Scope,eligible:boolean):ContextTurn {
+    const selected=new Set<Link>(),sent=new Set<Link>();
+    let dispatched=false;
+    return {
+      include:line=>{
+        const link=this.lines.get(line);
+        if(!link)return true; // established, unrelated World context
+        if(!eligible || link.state==="superseded" || scope.actor!==link.scope.actor ||
+          scope.world!==link.scope.world || scope.channel!==link.scope.channel)return false;
+        try { if(!link.valid())return false; } catch { return false; }
+        if(link.state==="observed"&&!dispatched)selected.add(link);
+        return true;
+      },
+      submitted:()=>{
+        if(dispatched)return;
+        dispatched=true;
+        for(const link of selected)if(link.state==="observed"){
+          link.event("included");
+          sent.add(link);
+        }
+        selected.clear();
+      },
+      settled:ok=>{
+        for(const link of sent)link.event(ok?"contextReturned":"contextFailed");
+        sent.clear();
+      },
+    };
+  }
+}
+
+export type InboxMode = "prompt" | "balanced" | "arrival";
+export type InboxBasis = "direct" | "reply" | "owner" | "contact" | "ordinary";
+export type InboxStage = ContextStage | "queued" | "batched" | "session" | "submitted" | "returned" |
+  "phone" | "posted" | "done" | "failed" | "unrouted" | "changed";
+export type InboxRoute = { actor: string; basis: InboxBasis; mode: InboxMode };
+type Ticket = InboxRoute & { ref: string; queued: number };
+export type InboxEvent = Ticket & { stage: InboxStage; at: number; count: number };
+export interface InboxAttention {
+  classify(input: EmaInput): InboxRoute | undefined;
+  record(event: InboxEvent): void;
+}
+
+function validRoute(t?: InboxRoute): t is InboxRoute {
+  return !!t && typeof t.actor === "string" && /^[a-zA-Z0-9_-]{1,96}$/.test(t.actor)
+    && ["prompt","balanced","arrival"].includes(t.mode)
+    && ["direct","reply","owner","contact","ordinary"].includes(t.basis);
+}
+function ticketFrom(value: string | null): Ticket | undefined {
+  if (!value) return;
+  try {
+    const t = JSON.parse(value) as Ticket;
+    if (validRoute(t) && typeof t.ref === "string" && /^[a-f0-9-]{36}$/.test(t.ref)
+        && Number.isSafeInteger(t.queued) && t.queued > 0)
+      return { ref:t.ref, queued:t.queued, actor:t.actor, mode:t.mode, basis:t.basis };
+  } catch { /* capture is optional; never drop an input */ }
+  return undefined;
+}
+
 export interface EmaBatcherOptions {
+  /** Optional, only on a serialized foreground consumer. */
+  attention?: InboxAttention;
   /** Debounce window for coalescing bursty inputs (ms, default: 400) */
   debounceMs?: number;
   /** Maximum wait time before forcing a flush (ms, default: 1500) */
@@ -30,207 +137,6 @@ export interface EmaBatcherOptions {
   deferredAck?: boolean;
 }
 
-const xmlBuilder = new XMLBuilder({
-  ignoreAttributes: false,
-  attributeNamePrefix: "@_",
-  suppressBooleanAttributes: false,
-  format: true,
-  indentBy: "  ",
-  suppressEmptyNode: false,
-});
-
-/**
- * Validates whether an XML string is well-formed using fast-xml-parser.
- */
-export function validateInputXml(xml: string): boolean {
-  const result = XMLValidator.validate(xml);
-  return result === true;
-}
-
-export interface FormatBatchXmlOptions {
-  /**
-   * When true, includes a local wall-clock `time="HH:mm:ss"` attribute on each `<Message>`
-   * so the companion can distinguish crossing messages (sent before its previous reply).
-   */
-  includeMessageTime?: boolean;
-}
-
-function formatLocalHms(timestampMs: number): string {
-  const d = new Date(timestampMs);
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  const ss = String(d.getSeconds()).padStart(2, "0");
-  return `${hh}:${mm}:${ss}`;
-}
-
-export const MAX_OBSERVER_CONTEXT_MESSAGES = 15;
-
-function sanitizeXmlSafeText(raw: string, maxChars: number): string {
-  // Strip XML 1.0 illegal control chars, non-characters (U+FFFE/U+FFFF), and lone UTF-16 surrogates
-  let cleaned = raw.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\uFFFE\uFFFF]/g, " ");
-  let safeSurrogates = "";
-  for (let i = 0; i < cleaned.length; i++) {
-    const code = cleaned.charCodeAt(i);
-    if (code >= 0xd800 && code <= 0xdbff) {
-      const next = i + 1 < cleaned.length ? cleaned.charCodeAt(i + 1) : 0;
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        safeSurrogates += cleaned[i] + cleaned[i + 1];
-        i += 1;
-      }
-    } else if (code >= 0xdc00 && code <= 0xdfff) {
-      // Skip unpaired low surrogate
-    } else {
-      safeSurrogates += cleaned[i];
-    }
-  }
-  cleaned = safeSurrogates.replace(/\s+/g, " ").trim();
-  const chars = Array.from(cleaned);
-  return chars.length > maxChars ? `${chars.slice(0, maxChars).join("")}...` : cleaned;
-}
-
-function formatAttachmentXmlNode(att: EmaAttachment): Record<string, string | number> {
-  const node: Record<string, string | number> = {
-    "@_kind": att.kind,
-  };
-  if (att.mimeType) node["@_mime"] = sanitizeXmlSafeText(att.mimeType, 128);
-  if (att.width && att.height) node["@_orig"] = `${att.width}x${att.height}`;
-  if (att.durationMs && att.durationMs > 0) {
-    node["@_durationSec"] = Number((att.durationMs / 1000).toFixed(1));
-  }
-  if (att.size && att.size > 0) node["@_bytes"] = att.size;
-  if (att.fileName) node["@_name"] = sanitizeXmlSafeText(att.fileName, 160);
-  if (att.localPath) node["@_path"] = sanitizeXmlSafeText(att.localPath, 512);
-  if (att.sha256) node["@_sha256"] = att.sha256.slice(0, 16);
-  if (att.platformRef) node["@_status"] = sanitizeXmlSafeText(att.platformRef, 128);
-  if (att.transcript && att.transcript.trim()) {
-    const safeTranscript = sanitizeXmlSafeText(att.transcript, 2000);
-    if (safeTranscript) {
-      node["@_transcript"] = safeTranscript;
-    }
-  }
-  return node;
-}
-
-function formatRecentGroupContextNode(
-  rawContext: unknown,
-): Record<string, unknown> | undefined {
-  if (!Array.isArray(rawContext) || rawContext.length === 0) return undefined;
-  const lines: Array<Record<string, unknown>> = [];
-  for (const item of rawContext.slice(-MAX_OBSERVER_CONTEXT_MESSAGES)) {
-    if (!item || typeof item !== "object") continue;
-    const rec = item as { sender?: unknown; text?: unknown; eventTime?: unknown; audience?: unknown };
-    const text = typeof rec.text === "string" ? sanitizeXmlSafeText(rec.text, 240) : "";
-    if (!text) continue;
-    const sender =
-      typeof rec.sender === "string" && rec.sender.trim()
-        ? sanitizeXmlSafeText(rec.sender, 40)
-        : "群友";
-    const lineNode: Record<string, unknown> = {
-      "@_sender": sender,
-      ...(rec.audience === "member" ? { "@_replyTo": "member" } : {}),
-      "#text": text,
-    };
-    if (typeof rec.eventTime === "number" && Number.isFinite(rec.eventTime) && rec.eventTime > 0) {
-      lineNode["@_time"] = formatLocalHms(rec.eventTime);
-    }
-    lines.push(lineNode);
-  }
-  if (lines.length === 0) return undefined;
-  return {
-    "@_source": "observer",
-    "@_untrusted": "true",
-    Line: lines.length === 1 ? lines[0] : lines,
-  };
-}
-
-/**
- * Serializes a batch of EmaInputs into a structured XML <Input> payload
- * using fast-xml-parser with automatic entity escaping and syntax validation.
- *
- * @throws {Error} if resulting XML fails validation.
- */
-export function formatBatchToXml(
-  batch: ReadonlyArray<EmaInput>,
-  options?: FormatBatchXmlOptions,
-): string {
-  if (batch.length === 0) {
-    return "<Input></Input>";
-  }
-
-  const primary = batch[0];
-  // One batch is a room, not necessarily one speaker. Consecutive labels
-  // are local to this input, including when two names happen to match.
-  const attributed = batch.every(item => {
-    const slot = item.metadata?.partySlot;
-    return typeof slot === "number" && Number.isInteger(slot) && slot > 0 && slot <= batch.length;
-  });
-  const labels = new Map<string | number, number>();
-  const speakers = batch.map((item, i) => {
-    const key = attributed ? (item.metadata!.partySlot as number) : item.sender.id || i;
-    if (!labels.has(key)) labels.set(key, labels.size + 1);
-    return labels.get(key)!;
-  });
-  const mixed = labels.size > 1;
-  const messages = batch.map((item, i) => {
-    const msgNode: Record<string, unknown> = {
-      "@_id": item.id,
-    };
-    if (mixed) {
-      msgNode["@_speaker"] = speakers[i];
-      const name = item.sender.name?.trim();
-      if (name && name !== item.sender.id && !/^(?:obs:)?[0-9]{5,}$/.test(name))
-        msgNode["@_by"] = sanitizeXmlSafeText(name, 40);
-    }
-    const replyTo = item.metadata?.partyAudience;
-    if (item.metadata?.observerFollowUp === true && (replyTo === "companion" || replyTo === "unresolved"))
-      msgNode["@_replyTo"] = replyTo;
-    if (options?.includeMessageTime && Number.isFinite(item.timestamp) && item.timestamp > 0) {
-      msgNode["@_time"] = formatLocalHms(item.timestamp);
-    }
-    if (item.attachments && item.attachments.length > 0) {
-      const attNodes = item.attachments.map(formatAttachmentXmlNode);
-      msgNode.Attachment = attNodes.length === 1 ? attNodes[0] : attNodes;
-    }
-    if (item.content || !item.attachments || item.attachments.length === 0) {
-      msgNode["#text"] = item.content;
-    }
-    return msgNode;
-  });
-
-  const groupContextNode = formatRecentGroupContextNode(primary.metadata?.recentGroupContext);
-  const inputBody: Record<string, unknown> = {
-    World: primary.world,
-    Channel: primary.partId,
-    Name: mixed ? "多人" : primary.sender.name || primary.sender.id,
-    ...(groupContextNode ? { GroupContext: groupContextNode } : {}),
-    Message: messages.length === 1 ? messages[0] : messages,
-  };
-
-  const payloadObject = {
-    Input: inputBody,
-  };
-
-  const xml = xmlBuilder.build(payloadObject) as string;
-
-  const valid = validateInputXml(xml);
-  if (!valid) {
-    // Redacted error: never dump untrusted user/observer message bodies into logs or exceptions.
-    throw new Error("[EMA InputBatcher] Generated invalid XML payload.");
-  }
-
-  return xml.trim();
-}
-
-/**
- * Backward-compatible helper for escaping XML characters.
- */
-export function escapeXml(text: string): string {
-  const dummy = { Text: text };
-  const raw = xmlBuilder.build(dummy) as string;
-  const match = raw.match(/<Text>([\s\S]*?)<\/Text>/);
-  return match ? match[1] : text;
-}
-
 export class SimpleEmaInputBatcher implements EmaInputBatcher {
   private debounceMs: number;
   private maxWaitMs: number;
@@ -240,6 +146,12 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   private db: DatabaseSync;
   private ownsDb = false;
 
+  private attention?: InboxAttention;
+  private pickRoute?: StatementSync;
+  private expedited = 0;
+  private fastDeadline = 0;
+  private readonly confirmed = new WeakSet<ReadonlyArray<EmaInput>>();
+  private readonly tickets = new WeakMap<ReadonlyArray<EmaInput>, Ticket[]>();
   private insertStmt!: StatementSync;
   private selectPendingStmt!: StatementSync;
   private updateBatchedStmt!: StatementSync;
@@ -263,6 +175,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
     this.maxWaitMs = options.maxWaitMs ?? 1500;
     this.maxBatchSize = options.maxBatchSize ?? 50;
     this.deferredAck = options.deferredAck === true;
+    this.attention = this.deferredAck ? options.attention : undefined;
 
     if (options.db) {
       this.db = options.db;
@@ -322,11 +235,35 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
       this.db.exec("ALTER TABLE input_queue ADD COLUMN attachments TEXT");
     }
 
+    if (this.attention) {
+      // Migration is additive. Outstanding rows from older releases retain FIFO
+      // and have no invented receipt. Nothing extra enters EmaInput or the XML.
+      if (!columns.some(col => col.name === "inbox_ticket"))
+        this.db.exec("ALTER TABLE input_queue ADD COLUMN inbox_ticket TEXT");
+      // Choose ONE route at each safe boundary. A fast follow-up pulls earlier
+      // messages in that conversation along in the original order. After three
+      // expedited batches, the oldest waiting route always gets its turn.
+      this.pickRoute = this.db.prepare(`
+        WITH next_route AS (
+          SELECT world,part_id,json_extract(inbox_ticket,'$.actor') AS who
+          FROM input_queue q WHERE q.status='pending'
+          AND NOT EXISTS (SELECT 1 FROM input_queue busy WHERE busy.status='batched'
+            AND busy.world=q.world AND busy.part_id=q.part_id
+            AND json_extract(busy.inbox_ticket,'$.actor') IS json_extract(q.inbox_ticket,'$.actor'))
+          ORDER BY CASE WHEN ?=1 AND json_extract(inbox_ticket,'$.mode') IN ('prompt','balanced')
+             AND json_extract(inbox_ticket,'$.basis') IN ('direct','reply','contact','owner')
+             THEN 0 ELSE 1 END,created_at,rowid LIMIT 1
+        )
+        SELECT q.* FROM input_queue q JOIN next_route r ON q.world=r.world AND q.part_id=r.part_id
+          AND json_extract(q.inbox_ticket,'$.actor') IS r.who
+        WHERE q.status='pending' ORDER BY q.timestamp,q.rowid LIMIT ?`);
+    }
+
     this.insertStmt = this.db.prepare(`
       INSERT OR IGNORE INTO input_queue (
         id, world, part_id, sender_id, sender_name, is_owner,
-        content, timestamp, reply_to, attachments, metadata, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+        content, timestamp, reply_to, attachments, metadata, status, created_at${this.attention ? ', inbox_ticket' : ''}
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?${this.attention ? ', ?' : ''})
     `);
 
     this.selectPendingStmt = this.db.prepare(`
@@ -380,12 +317,37 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
     this.db.exec("UPDATE input_queue SET status = 'pending' WHERE status = 'batched'");
   }
 
+  private observe(ticket: Ticket, stage: InboxStage, count: number): void {
+    try { this.attention?.record({...ticket, stage, at: Date.now(), count}); }
+    catch { /* telemetry must not strand a message or cause a second post */ }
+  }
+
+  /** Requires the exact batch delivered to the foreground listener. */
+  note(batch: ReadonlyArray<EmaInput>, stage: InboxStage): void {
+    if (stage==="posted") this.confirmed.add(batch);
+    for (const t of this.tickets.get(batch) ?? []) this.observe(t, stage, batch.length);
+  }
+  recipient(batch: ReadonlyArray<EmaInput>): string | undefined {
+    return this.tickets.get(batch)?.[0]?.actor;
+  }
+
+  private offer(input: EmaInput, queued: number): Ticket | undefined {
+    try {
+      const route = this.attention?.classify(input);
+      if (validRoute(route)) return { actor:route.actor, basis:route.basis, mode:route.mode,
+        ref:randomUUID(), queued };
+    } catch { /* an unavailable policy must not make a World deaf */ }
+    return undefined;
+  }
+
   /**
    * Pushes an input event into the transactional SQLite outbox queue.
    */
   push(input: EmaInput): void {
+    if (this.disposed) return;
+    const queued = Date.now(), ticket = this.offer(input,queued);
     try {
-      this.insertStmt.run(
+      const write = this.insertStmt.run(
         input.id,
         input.world,
         input.partId,
@@ -397,11 +359,22 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
         input.replyTo ?? null,
         input.attachments && input.attachments.length > 0 ? JSON.stringify(input.attachments) : null,
         input.metadata ? JSON.stringify(input.metadata) : null,
-        Date.now(),
+        queued,
+        ...(this.attention ? [ticket ? JSON.stringify(ticket) : null] : []),
       );
+      if (!write.changes) return;
+      if (ticket) this.observe(ticket,"queued",1);
     } catch (err) {
       console.error("[SimpleEmaInputBatcher] Failed to enqueue input in SQLite:", err);
+      return;
     }
+    // Bound debounce without generating an extra turn per message. Subsequent
+    // ordinary arrivals cannot reset a direct message to the slower clock.
+    if (ticket?.mode==="prompt" && ticket.basis!=="ordinary" && !this.fastDeadline)
+      this.fastDeadline = queued + Math.min(700,this.maxWaitMs);
+    const delay = this.fastDeadline
+      ? Math.max(0,Math.min(260,this.debounceMs,this.fastDeadline-Date.now()))
+      : this.debounceMs;
 
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
@@ -419,7 +392,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
       this.flush().catch((err) => {
         console.error("[SimpleEmaInputBatcher] Error in debounce flush:", err);
       });
-    }, this.debounceMs);
+    }, delay);
   }
 
   /**
@@ -455,9 +428,11 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
       }
     };
 
+    this.fastDeadline = 0;
     const allEmitted: EmaInput[] = [];
     this.flushing = true;
     let shouldScheduleRetry = false;
+    const waitingForRetry: string[] = [];
     try {
       while (!this.disposed) {
         this.pendingFlushAfterDrain = false;
@@ -474,11 +449,13 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
           reply_to: string | null;
           attachments: string | null;
           metadata: string | null;
+          inbox_ticket?: string | null;
         }> = [];
 
         try {
           this.db.exec("BEGIN IMMEDIATE");
-          rows = this.selectPendingStmt.all(this.maxBatchSize) as typeof rows;
+          rows = (this.pickRoute ? this.pickRoute.all(Number(this.expedited < 3),this.maxBatchSize)
+            : this.selectPendingStmt.all(this.maxBatchSize)) as typeof rows;
           if (!rows || rows.length === 0) {
             this.db.exec("COMMIT");
             break;
@@ -535,6 +512,13 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
             metadata: safeParseJson<Record<string, unknown>>(r.metadata),
           }));
 
+          if (this.attention) {
+            const tickets=partitionRows.flatMap(r=>ticketFrom(r.inbox_ticket ?? null) ?? []);
+            this.tickets.set(batch,tickets);
+            this.expedited=this.expedited<3 && tickets.some(t=>t.mode!=="arrival" && t.basis!=="ordinary")
+              ? this.expedited+1 : 0;
+            this.note(batch,"batched");
+          }
           const ids = batch.map((b) => b.id);
           if (this.deferredAck) {
             let failed = false;
@@ -548,10 +532,17 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
               }
             }
             if (failed) {
-              this.requeue(ids);
+              this.note(batch,"failed");
+              // A post on the actual route has already happened. Never replay
+              // it merely because bookkeeping after the session failed.
+              if (this.confirmed.has(batch)) this.markCompleted(ids);
+              else if (this.pickRoute) waitingForRetry.push(...ids);
+              else this.requeue(ids);
             } else {
+              this.note(batch,"done");
               this.markCompleted(ids);
             }
+            this.tickets.delete(batch);
           } else {
             for (const listener of this.listeners) {
               try {
@@ -573,16 +564,18 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
         if (anyDeferredFailure) {
           // Stop immediate spin-loop on transient failure; re-arm timer if newer pushes arrived
           // during this turn so they are never stranded in SQLite.
-          if (this.pendingFlushAfterDrain) {
-            shouldScheduleRetry = true;
-          }
-          break;
+          if (this.pendingFlushAfterDrain) shouldScheduleRetry = true;
+          if (!this.pickRoute) break;
+          // With priority enabled, let other conversations run. Failed rows
+          // stay reserved until the drain finishes, not an eager retry loop.
         }
-        if (rows.length < this.maxBatchSize && !this.pendingFlushAfterDrain) {
+        if (!this.pickRoute && rows.length < this.maxBatchSize && !this.pendingFlushAfterDrain) {
           break;
         }
       }
     } finally {
+      if (waitingForRetry.length) this.requeue(waitingForRetry);
+      this.fastDeadline = 0;
       this.flushing = false;
       if (shouldScheduleRetry && !this.disposed && !this.debounceTimer) {
         this.debounceTimer = setTimeout(() => {

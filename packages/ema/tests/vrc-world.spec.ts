@@ -73,23 +73,34 @@ describe("vrc world / foreground home entry", () => {
     const w = new VrcWorld("companion"),
       c = ctx();
     expect(() => w.interact(c, actor, key, "save-local")).toThrow();
-    expect(w.share("https://vrchat.com/home/launch?worldId=" + key + "&instanceId=PRIVATE")).toBe(
-      key,
-    );
-    expect(w.share("https://vrchat.com/home/world/" + key)).toBe(key);
+    const home = new URL("https://vrchat.com/home/");
+    const launch = new URL("launch", home);
+    launch.searchParams.set("worldId", key);
+    launch.searchParams.set("instanceId", "PRIVATE");
+    const world = new URL("world/" + key, home);
+    expect(w.share(launch.href)).toBe(key);
+    expect(w.share(world.href)).toBe(key);
+    expect(vrcWorldId(world.href + "/")).toBe(key);
     w.interact(c, actor, key, "save-local");
     w.interact(c, actor, key, "save-local");
     expect(w.status()).toMatchObject({ localFavorites: 1, phase: "idle" });
     expect(w.listParts()).toHaveLength(1);
     expect(JSON.stringify(w.listParts())).not.toContain("PRIVATE");
     expect(() => w.interact(c, actor, key, "join")).toThrow();
+    const impostor = new URL(world);
+    impostor.hostname += ".evil.invalid";
+    const credentials = new URL(world);
+    credentials.username = "user";
     for (const raw of [
-      "https://vrchat.com.evil.invalid/home/world/" + key,
-      "file:///home/world/" + key,
-      "https://user@vrchat.com/home/world/" + key,
+      impostor.href,
+      new URL(world.pathname, "file:///").href,
+      credentials.href,
       "--profile=0",
       key + "?a",
-      "https://vrchat.com/home/world/garbage",
+      new URL("world/garbage", home).href,
+      new URL("world/garbage" + launch.search, home).href,
+      new URL("launch/extra" + launch.search, home).href,
+      new URL("other" + launch.search, home).href,
     ]) {
       expect(vrcWorldId(raw)).toBeUndefined();
     }

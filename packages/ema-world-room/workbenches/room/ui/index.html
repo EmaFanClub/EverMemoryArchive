@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>EMA Rooms</title>
+  <link rel="icon" href="./icon.svg">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./dist/app.js"></script>
+</head>
+<body>
+<main id="landing">
+  <canvas id="evening" width="512" height="288" aria-hidden="true"></canvas>
+  <form id="setup">
+    <fieldset disabled id="choices" aria-label="房间菜单">
+      <div id="home">
+        <h1 aria-label="EMA Rooms"><span>EMA</span> Rooms</h1>
+        <div class="menu">
+          <button id="live" type="button" hidden>回家<small></small></button>
+          <button id="enter" type="submit" title="可同时选择房间包和外观包"><span>打开房间</span></button>
+          <button id="change" type="button" hidden>换房间<small></small></button>
+          <button id="looks" type="button">角色外观<small></small></button>
+          <button id="list" type="button">工坊对话<small></small></button>
+          <button id="forget" type="button" hidden>移除本机资源</button>
+        </div>
+      </div>
+      <div id="detail" hidden>
+        <button id="back" type="button" aria-keyshortcuts="Escape">返回</button>
+        <section id="skins" hidden>
+          <h2>角色外观</h2>
+          <div class="menu">
+            <button id="setPartner" type="button"><span>EMA</span><small>选择外观</small></button>
+            <button id="setPlayer" type="button"><span>我</span><small>和 EMA 一样</small></button>
+            <button id="clear" type="button" hidden>改回同款</button>
+          </div>
+        </section>
+        <section id="studio" hidden>
+          <h2>工坊对话</h2>
+          <label class="sr" for="actor">对话角色</label>
+          <select id="actor"><option value="">关闭</option></select>
+          <button id="retry" type="button" hidden>重新加载</button>
+          <div id="actions" hidden>
+            <p>聊天记录与工坊共用。</p>
+            <label><input id="share" type="checkbox">场景互动</label>
+            <p>对话时分享座位、活动和可选动作。</p>
+          </div>
+        </section>
+        <button id="done" type="button">完成</button>
+      </div>
+      <input hidden type="file" id="world" multiple accept=".ema-room,.ema-avatar">
+      <input hidden type="file" id="partner" accept=".ema-avatar">
+      <input hidden type="file" id="player" accept=".ema-avatar">
+    </fieldset>
+    <output id="feedback" role="status" aria-live="polite"></output>
+  </form>
+</main>
+<div id="stage" hidden>
+  <button type="button" id="leave">‹ &nbsp; 换房间</button>
+</div>
+</body>
+</html>

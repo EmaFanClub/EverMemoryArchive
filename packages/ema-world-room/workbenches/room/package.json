@@ -1,0 +1,44 @@
+{
+  "name": "ema-world-room-workbench",
+  "version": "1.0.0",
+  "type": "module",
+  "penguin": {
+    "version": "2026.12.20.22",
+    "appCenter": {
+      "show": true,
+      "title": "EMA Rooms",
+      "titleZh": "EMA 房间",
+      "icon": "ui/icon.svg",
+      "tab": "ema-world-room"
+    },
+    "modules": [
+      {
+        "name": "Workbench",
+        "requires": {
+          "host": {
+            "iface": "@prismshadow/penguin-server#WorkbenchHost",
+            "from": "Host"
+          }
+        },
+        "provides": {
+          "main": "@prismshadow/penguin-server#WorkbenchMain"
+        },
+        "contributes": {
+          "WebModule.sessionTabs": [
+            {
+              "id": "ema-world-room.main",
+              "key": "ema-world-room",
+              "title": "EMA Rooms",
+              "titleZh": "EMA 房间",
+              "renderer": {
+                "iframe": {
+                  "src": "ui/index.html"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

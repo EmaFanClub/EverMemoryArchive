@@ -180,6 +180,10 @@ export interface EmaWorldRegistry {
  * Runtime execution context provided to an EmaWorld on startup.
  */
 export interface EmaCtx {
+  /** Instance-local SDK registry. Discovery is not an access grant. */
+  readonly actions?: import("./world-actions.js").WorldActionRegistry;
+  /** Per-instance capability port, absent in legacy/minimal hosts. No owner methods. */
+  readonly access?: import("./world-access.js").WorldAccessPort;
   /** Unified resource router */
   readonly router: EmaRouter;
   /** Input batcher queue */

@@ -1,0 +1,60 @@
+{
+  "name": "@penguinharness/ema-real-world",
+  "version": "0.1.2",
+  "description": "Optional read-only reality bridge for EMA worlds, with scoped requests and owner consent.",
+  "keywords": [
+    "penguin-plugin",
+    "penguinharness",
+    "ema",
+    "ema-world",
+    "environment"
+  ],
+  "author": "Ema Fan Club",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EmaFanClub/EverMemoryArchive.git",
+    "directory": "packages/ema-real-world"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./host": {
+      "types": "./dist/host.d.ts",
+      "default": "./dist/host.js"
+    }
+  },
+  "files": [
+    "dist",
+    "ifaces.json",
+    "README.md",
+    "workbenches/real-world"
+  ],
+  "scripts": {
+    "gen:ifaces": "penguin-gen-ifaces --project tsconfig.json --out ifaces.json",
+    "build": "pnpm run gen:ifaces && tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "peerDependencies": {
+    "@prismshadow/penguin-core": ">=0.2.21"
+  },
+  "peerDependenciesMeta": {
+    "@prismshadow/penguin-core": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@prism-shadow/EverMemoryArchive": "workspace:*",
+    "@prismshadow/penguin-core": "^0.2.21",
+    "hono": "^4.13.16"
+  }
+}

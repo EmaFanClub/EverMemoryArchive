@@ -1,0 +1,195 @@
+/* A small shared destination picker; chat and book keep their own layers. */
+#dock {
+  width: min(816px, 96vw);
+}
+#dock.tripActive .help {
+  display: none;
+}
+#placesButton[aria-expanded="true"] {
+  color: var(--warm);
+  border-color: #dec69788;
+}
+:root:not([data-together]) #dock.atPlace #call span {
+  font-size: 0;
+}
+:root:not([data-together]) #dock.atPlace #call span:after {
+  content: "叫 Astra";
+  font-size: 14px;
+}
+#itinerary {
+  position: relative;
+  margin: 0 auto 11px;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: none;
+}
+#placesMenu,
+#placeStatus,
+#tripWorld {
+  pointer-events: auto;
+  background: linear-gradient(123deg, #152239ee, #10182bea);
+  backdrop-filter: blur(24px);
+  border: 1px solid #d6e6ff38;
+  box-shadow: 0 14px 48px #030c203d;
+  color: #faf4ea;
+}
+#placesMenu {
+  position: absolute;
+  bottom: 0;
+  z-index: 3;
+  border-radius: 23px;
+  padding: 15px 19px;
+  width: min(406px, 94vw);
+  max-height: calc(100vh - 126px);
+  overflow: auto;
+  text-align: left;
+}
+.placeTitle,
+.placeRow,
+#placeStatus,
+#atlasTools {
+  display: flex;
+  align-items: center;
+}
+.placeTitle {
+  color: var(--warm);
+  font-weight: 650;
+  font-size: 17px;
+  gap: 16px;
+  margin-bottom: 13px;
+}
+.placeTitle span,
+#placesMenu footer {
+  font-size: 12px;
+  font-weight: 400;
+  color: #c3d1e1;
+}
+.placeTitle button {
+  margin-left: auto;
+  font: 23px/1 sans-serif;
+  width: 27px;
+  height: 28px;
+  color: var(--sub);
+}
+.placeRow {
+  gap: 7px;
+  font-size: 14px;
+  padding: 5px 0;
+}
+.placeRow strong {
+  min-width: 55px;
+  font-weight: 600;
+}
+.placeRow button {
+  flex: 1;
+  height: 39px;
+  background: #d1e2ff10;
+  border: 1px solid #b0cff51a;
+  border-radius: 12px;
+}
+.placeRow button:last-child {
+  flex: 0.7;
+}
+.placeRow button:hover:not(:disabled),
+#placeStatus button:hover {
+  background: #f9e6c11e;
+}
+.placeRow button[aria-pressed="true"] {
+  background: #93ead61a;
+  color: #a8f7e4;
+  border-color: #93ead661;
+}
+#placesMenu footer {
+  border-top: 1px solid #d7eaff1c;
+  margin: 11px 0 2px;
+  padding-top: 13px;
+}
+#placeStatus {
+  gap: 4px;
+  padding: 4px 7px 4px 15px;
+  font-size: 13px;
+  border-radius: 20px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+#placeWho {
+  margin-right: 8px;
+  letter-spacing: 0.02em;
+  line-height: 2.1;
+}
+#placeStatus button {
+  padding: 5px 10px;
+  color: var(--warm);
+  border-radius: 14px;
+  gap: 6px;
+}
+#placeStatus kbd,
+#placesMenu kbd {
+  font:
+    600 11px/1.5 "Segoe UI",
+    sans-serif;
+  padding: 0 5px;
+  color: var(--sub);
+}
+#tripWorld {
+  border-radius: 23px;
+  padding: 6px;
+  max-width: 95vw;
+}
+#tripCanvas {
+  display: block;
+  width: min(800px, 90vw, calc((100vh - 204px) * 1.818));
+  border-radius: 17px;
+}
+@media (max-width: 840px) {
+  .bar {
+    gap: 7px;
+  }
+  .bar button {
+    padding: 9px 12px;
+    gap: 6px;
+    font-size: 14px;
+  }
+}
+@media (max-width: 690px) {
+  #dock .bar button svg,
+  .bar kbd {
+    display: none;
+  }
+  #dock .bar button {
+    font-size: 13px;
+    padding: 9px 11px;
+  }
+  #placeStatus {
+    font-size: 12px;
+  }
+  :root:not([data-together]) #dock.atPlace #call span:after {
+    font-size: 13px;
+  }
+}
+@media (max-width: 505px) {
+  #dock .bar {
+    gap: 4px;
+  }
+  #dock .bar button {
+    padding: 9px 7px;
+    gap: 2px;
+  }
+  .placeRow strong {
+    min-width: 42px;
+  }
+  #placeWho {
+    width: 100%;
+  }
+  #placeStatus button {
+    padding: 3px 6px;
+  }
+  #placesMenu {
+    padding: 12px;
+  }
+}
+body:has(#placeStatus.atMonitor) #tag {
+  display: none;
+}

@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>现实世界 · EMA</title>
+    <link rel="icon" href="./icon.svg" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="icon.svg" width="38" height="38" alt="" />
+        <h1>现实世界</h1>
+        <small>EMA &nbsp; / &nbsp; REAL WORLD</small><span class="safe">只读接口</span>
+      </header>
+      <section id="sky" aria-label="已保存的现实环境">
+        <svg viewBox="0 0 960 200" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <defs>
+            <linearGradient id="air" x2=".8" y2=".9">
+              <stop stop-color="#113740" />
+              <stop offset=".64" stop-color="#448387" />
+              <stop offset="1" stop-color="#ffd798" />
+            </linearGradient>
+            <radialGradient id="halo">
+              <stop stop-color="#ffedbd" stop-opacity=".72" />
+              <stop offset="1" stop-color="#ffd395" stop-opacity="0" />
+            </radialGradient>
+          </defs>
+          <path d="M0 0H960V200H0z" fill="url(#air)" />
+          <circle fill="url(#halo)" cx="758" cy="101" r="144" />
+          <circle fill="#fff1c9" cx="758" cy="95" r="33" />
+          <path
+            d="M300 166L553 92l23 4 22-9 112 40 63 3 76-44 32 6 90-45v165H310"
+            fill="#396c72"
+            opacity=".56"
+          />
+          <path
+            d="M447 139l73-11 40-9 103 14 84 12 68-10 145-49v120H447"
+            fill="#204f5a"
+            opacity=".63"
+          />
+          <path d="M0 167Q132 97 270 166T623 156L765 187 960 119V214H0" fill="#123f46" />
+          <path d="M480 159q111-16 235 5t245-8v46H480" fill="#76a89e" opacity=".64" />
+          <path d="M489 188l276-14m-72-4 202-5m-238 33 250-16" stroke="#ffe8ae" opacity=".65" />
+          <path d="M0 156q100-25 270 7t198 21l204 16H0M718 200q142-24 242-61v64" fill="#0d3237" />
+          <path
+            d="M632 57q7-3 12 3 6-8 11-6m-35 17q5-3 9 2 4-6 10-5"
+            stroke="#cce5d4"
+            fill="none"
+            stroke-linecap="round"
+          />
+        </svg>
+        <div>
+          <p id="zone"></p>
+          <b id="time">--:--</b>
+          <p id="summary">正在读取配置…</p>
+        </div>
+      </section>
+      <div class="grid">
+        <section>
+          <h2>环境来源</h2>
+          <form id="settings">
+            <label
+              >时区<input
+                id="tz"
+                list="zones"
+                required
+                maxlength="70"
+                placeholder="Asia/Shanghai"
+                autocomplete="off" /></label
+            ><datalist id="zones"></datalist>
+            <label
+              >室外数据<select id="mode">
+                <option value="off">不接入 · 仅可申请时间</option>
+                <option value="manual">手动输入 · 不联网</option>
+                <option value="model">城市天气 · Open-Meteo</option>
+              </select></label
+            >
+            <div id="manual" hidden>
+              <label
+                >天气<select id="condition">
+                  <option value="clear">晴</option>
+                  <option value="cloudy">多云</option>
+                  <option value="fog">雾</option>
+                  <option value="rain">雨</option>
+                  <option value="snow">雪</option>
+                  <option value="storm">雷雨</option>
+                </select></label
+              >
+              <div class="row">
+                <label
+                  >室外温度 °C<input
+                    type="number"
+                    id="temp"
+                    min="-90"
+                    max="65"
+                    step="0.1"
+                    required /></label
+                ><label
+                  >相对湿度 %<input type="number" id="humidity" min="0" max="100" step="1" required
+                /></label>
+              </div>
+            </div>
+            <div id="model" hidden>
+              <label
+                >城市名（不填地址）<span class="row"
+                  ><input
+                    id="query"
+                    maxlength="45"
+                    placeholder="搜索城市"
+                    autocomplete="off"
+                  /><button type="button" id="search">查找城市</button></span
+                ></label
+              ><label>选定城市<select id="city"></select></label>
+              <p>
+                查找时只发送城市名。保存后，获得授权的世界读取天气或室外温湿度时才会查询城市中心的气象模型。约
+                15 分钟刷新，不获取设备定位。
+              </p>
+              <p>
+                <a href="https://open-meteo.com/" target="_blank" rel="noreferrer"
+                  >Weather data by Open-Meteo</a
+                >
+                · GeoNames · 免费接口仅供非商业使用
+              </p>
+            </div>
+            <p>
+              时间跟随真实时钟，不随房间加速。还没有室内传感器，室温由房间模拟。切换来源、城市或时区会撤销受影响的授权。
+            </p>
+            <div class="row">
+              <button id="save" class="strong" type="submit">保存配置</button
+              ><span id="saved" role="status"></span>
+            </div>
+          </form>
+        </section>
+        <section>
+          <h2>访问请求 <span id="count">0</span></h2>
+          <p>时间和天气可选「始终允许」。重启后仍有效。更换城市或时区只会撤销对应授权。</p>
+          <label
+            >新授权有效期<select id="duration">
+              <option value="900">15 分钟</option>
+              <option value="3600">1 小时</option>
+              <option value="0">本次运行期间</option>
+              <option value="always">始终允许，直到我撤销</option>
+            </select></label
+          >
+          <div id="requests"></div>
+          <div id="empty">
+            <strong>尚无访问请求</strong>
+            <p>
+              打开 HD0 的「家里 →
+              现实世界」，勾选需要的项目并发送申请。这里会显示申请方、用途和可批准的数据。
+            </p>
+          </div>
+          <p id="warning" role="alert"></p>
+        </section>
+      </div>
+      <footer>
+        授权不包含城市名、经纬度、设备定位或真实设备控制。断开后不再提供新数据，已读取的内容无法追回。
+      </footer>
+    </main>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

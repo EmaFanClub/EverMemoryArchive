@@ -1,0 +1,338 @@
+import {turnPerception} from "../../../../packages/ema/src/cognition/turn-perception.ts";
+import {chooseView,createVision,visualPacket} from "../../../../packages/ema/src/cognition/vision.ts";
+import {roomEntities,details} from "../../../../packages/ema/src/worlds/hd0-vision.ts";
+import {contactFacts,factsOf,transient,physicalSkill} from "../scene/witness.mjs";
+import { residentIdentity } from "./identity.mjs";
+import {houseIds} from "../scene/household-state.mjs";
+import { cleanView, cleanMotion } from "../scene/room-policy.mjs";
+import {hd0Company,hd0Local} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+import {touches} from "../scene/affection-policy.mjs";
+import { spawn } from "node:child_process";
+import { physicalFrame,residentCommand } from "./resident.mjs";
+
+// A read projection, not another conversation. Bind the page to the
+// resident and cut it at the earliest live turn still visible in this tab.
+export function historyPage(messages,actor,exclude,cursor,hash){
+  const omit=new Set(exclude.map(id=>"msg_u_"+hash(JSON.stringify(["studio:default_project",id]))));
+  const rows=[];
+  for(const m of messages){
+    if(m?.world!=="studio"||m.channel!=="studio:chat"||typeof m.id!=="string")continue;
+    if(m.role!=="user"&&!(m.role==="companion"&&m.speaker===actor))continue;
+    if(omit.has(m.id))break;
+    const text=typeof m.text==="string"?m.text.trim():"";
+    if(text)rows.push({role:m.role,text,at:m.at,key:hash(m.id)});
+  }
+  const end=cursor?rows.findIndex(m=>m.key===cursor):rows.length;
+  if(end<0)return {ok:false};
+  let start=end,size=0;
+  while(start>0&&end-start<48){
+    size+=rows[start-1].text.length;
+    if(size>80000)break;
+    start--;
+  }
+  if(start===end&&end)return {ok:false};
+  return {ok:true,rows:rows.slice(start,end).map(({key,...row})=>row),
+    ...(start?{cursor:rows[start].key}:{})};
+}
+
+// Sent verbatim to the configured host. No room input goes into the shell,
+// the argv, the developer session, the resident feed or its evidence log.
+async function postOnHost(residentId,service,projectHistory) {
+  let dispose=()=>{};
+  const {createInterface}=await import("node:readline");
+  const lines=createInterface({input:process.stdin,crlfDelay:Infinity});
+  const next=lines[Symbol.asyncIterator]();
+  try {
+    const {words,room,turnId,op,lens,exclude,cursor}=JSON.parse((await next.next()).value);
+    if(op==="history"){
+      const {readFileSync}=await import("node:fs");
+      const {createHash}=await import("node:crypto");
+      const base=process.env.HOME+"/.local/share/"+service+"/current/life/";
+      const read=p=>readFileSync(p,"utf8");
+      if(read(base+"installed-resident").trim()!==residentId)throw Error();
+      const entry=JSON.parse(read(base+"identities.json"))[residentId];
+      if(entry.service!==service||!/^[a-z0-9_/-]+$/.test(entry.root)||!entry.root.endsWith("/"+residentId))throw Error();
+      const path=process.env.HOME+"/.penguin/data/projects/default_project/agents/system_agent/app/data/ema/"+entry.root+"/chat-session.json";
+      const page=projectHistory(JSON.parse(read(path)).messages,residentId,exclude,cursor,
+        x=>createHash("sha256").update(x).digest("hex"));
+      process.stdout.write(JSON.stringify(page)+"\n");
+      return;
+    }
+    // Only the live sender owns this short-lived pipe. No frame in HTTP,
+    // process arguments, persistent conversation, delivery log or life cache.
+    let channel;
+    if(lens===true&&op==="send"&&room){
+      const fs=await import("node:fs");
+      const net=await import("node:net");
+      const crypto=await import("node:crypto");
+      const dir="/tmp/ema-turn-"+crypto.randomBytes(16).toString("hex");
+      fs.mkdirSync(dir,{mode:0o700});
+      let peer;
+      const server=net.createServer(socket=>{
+        socket.on("error",()=>{});
+        if(peer){socket.destroy();return}
+        peer=socket;
+        socket.setTimeout(13500,()=>socket.destroy());
+        let raw="";
+        socket.setEncoding("utf8").on("data",async part=>{
+          raw+=part;
+          if(raw.length>768)return socket.destroy();
+          if(!raw.endsWith("\n"))return;
+          socket.pause();
+          try{
+            const {turn,actor,choice}=JSON.parse(raw);
+            if(turn!==turnId||actor!==residentId)throw Error();
+            process.stdout.write(JSON.stringify({sight:choice})+"\n");
+            const frame=(await next.next()).value;
+            if(!frame||frame.length>192000)throw Error();
+            socket.end(frame+"\n");
+          }catch{socket.destroy()}
+        });
+      });
+      dispose=()=>{peer?.destroy();server.close();try{fs.rmdirSync(dir)}catch{}};
+      await new Promise((ok,fail)=>server.once("error",fail).listen(dir+"/frame",ok));
+      channel={nonce:dir.slice(-32),service};
+    }
+    const { pathToFileURL } = await import("node:url");
+    const { resolveConnection, defaultMessages, ServerClient } = await import(pathToFileURL(
+      process.env.HOME + "/.penguin/lib/node_modules/@prismshadow/penguin-server/dist/cli/index.js",
+    ));
+    const ui = defaultMessages();
+    const conn = await resolveConnection({ autoStart: false }, ui);
+    if (!conn.loopback || conn.autoStarted ||
+        !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(conn.baseUrl)) throw Error();
+    const client = new ServerClient(conn, ui);
+    const id = residentId;
+    const result = await client.request("POST", "/api/plugins/@penguinharness/use-ema/persona/chat/receipt", {
+      id, projectId:"default_project", turnId, op, ...(channel?{channel}:{}),
+      ...(op==="send"?{message:words,...(room?{room}:{})}:{}),
+    });
+    if(result?.version!==1 || result.turnId!==turnId)throw Error();
+    const {state,say}=result;
+    const replay=op!=="send"||result.recovered;
+    const value=state==="done" && typeof say==="string" && say.trim() && say.length<=6000
+      ? {state,say,...(replay?{recovered:true}:{eyes:result.eyes,motion:result.motion,delivery:result.delivery,voiceId:result.voiceId})}
+      : {state:["missing","working","failed","invalid","retired","conflict","uncertain"].includes(state)?state:"unknown"};
+    process.stdout.write(JSON.stringify(value)+"\n");
+  } catch {
+    process.exitCode = 1;
+  } finally { dispose(); lines.close(); process.stdin.pause(); }
+}
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// Presence can expire between the browser's last poll and the POST. Never
+// discard the action silently or ask the model twice to repair a lost lease.
+export async function dispatchStudio(x,{studio,observer,affection,objects,seats,household}) {
+  const {revision,textIfStale,lens,...message}=x;
+  // An explicit Studio submission is still language if the activity
+  // changed in transit. Detached text has no room capability at all.
+  const detached=async()=>{
+    if(textIfStale!==true||!cleanView(message.room)?.awareness)return {ok:false,reason:"unsynced"};
+    const {room,...plain}=message;
+    const reply=await studio.send(plain);
+    const {motion,...safe}=reply;
+    return {...safe,sceneChanged:true};
+  };
+  const frame=x.room ? physicalFrame(observer.read(x.client,"read")) : null;
+  if(x.room){
+    if(frame?.status!=="ready"||revision!==frame.habitat?.revision)
+      return detached();
+    const view=cleanView(x.room);
+    if(!view)return {ok:false,reason:"invalid"};
+    if(frame.physicalOnly){
+      view.actions=view.actions.filter(physicalSkill);
+      delete view.pending;
+    }
+    view.actions=view.actions.filter(id=>(affection||!touches.includes(id))&&
+      (objects||!hd0Local.some(d=>d.id===id)));
+    // Never advertise a protected / persistent effect if the writer has
+    // withdrawn it or a prior viewer still holds a stale frame.
+    if(view.doing!==frame.home?.active?.[0])return detached();
+    if(view.awareness){
+      const real=frame.home?.active?"working":frame.activity;
+      if(!frame.home||view.awareness.activity!==real)return detached();
+      if(view.awareness.activity!=="resting")view.actions=view.actions.filter(id=>id!=="wave");
+    }
+    view.actions=view.actions.filter(id=>{
+      if(id==="break_activity")return objects&&!!frame.home?.active;
+      if(hd0Company.some(d=>d.id===id))return objects&&!!frame.home&&!frame.home.active;
+      if(!houseIds.includes(id))return true;
+      if(!objects)return false;
+      return frame.home?frame.home.available.includes(id):hd0Local.some(d=>d.id===id);
+    });
+    if(view.goals){
+      if(frame.physicalOnly||!objects||!view.actions.includes("break_activity"))delete view.goals;
+      else {
+        view.goals=view.goals.filter(id=>affection||!touches.includes(id));
+        if(!view.goals.length)delete view.goals;
+      }
+    }
+    if(view.requested&&![...view.actions,...(view.goals??[])].some(id=>touches.includes(id)))delete view.requested;
+    if(view.pending&&hd0Company.some(d=>d.id===view.pending)&&(!objects||!frame.home||frame.home.active))
+      delete view.pending;
+    message.room=view;
+  }
+  const beforeFacts=factsOf(frame),beforeContact=contactFacts(frame),beforeHome=frame?.home?.rev;
+  const open=f=>!!(message.room?.awareness&&f?.status==="ready"&&!f.physicalOnly&&
+    f.habitat?.revision===revision&&f.home&&f.home.rev===beforeHome&&
+    !["sleep","shower","wash"].includes(f.home.active?.[0])&&
+    !["sleep","shower","wash"].includes(message.room.activity));
+  const result=await studio.send(message,lens===true&&open(frame)
+    ? ()=>open(physicalFrame(observer.read(x.client,"read"))) : undefined);
+  if(x.room){
+    const after=physicalFrame(observer.read(x.client,"read"));
+    const changed=after?.habitat?.revision!==revision||after?.home?.rev!==beforeHome;
+    // A semantic refresh can keep ephemeral choices, never transfer a
+    // persistent write, an arrival token, or an expired/incomplete grant.
+    const id=result.motion?.skill;
+    const ephemeral=transient(id)||(!id&&result.motion?.focus&&!result.motion?.answer);
+    const unchanged=ephemeral&&beforeFacts&&after?.habitat?.revision>=revision&&after?.home?.rev>=beforeHome&&
+      (!id||message.room?.actions.includes(id))&&
+      (id?!!beforeContact&&contactFacts(after)===beforeContact:factsOf(after)===beforeFacts);
+    // Withdrawal is bound again to the identical in-memory handle. It may
+    // arrive across its own prerequisite, but never grant a new movement.
+    const withdrawal=result.motion?.cancelGoal===true&&!id&&
+      ["preparing","acting"].includes(message.room?.feedback?.status)&&
+      after?.habitat?.revision>=revision&&after?.home?.rev>=beforeHome;
+    if(!message.room || after?.status!=="ready" || (changed&&!unchanged&&!withdrawal) ||
+       ((frame?.physicalOnly||after?.physicalOnly) &&
+        (result.motion?.answer || (id&&(!physicalSkill(id)||!message.room.actions.includes(id)))))){
+      delete result.motion;
+      result.sceneChanged=true;
+    }
+  }
+  if(!result.ok||result.recovered||frame?.physicalOnly)return result;
+  seats.remember(x,result,frame);
+  if(message.room)household?.remember({...x,room:message.room},result,frame);
+  return result;
+}
+
+export function studioBridge(host, { launch = spawn, exchange, register } = {}) {
+  const code = "await (" + postOnHost.toString() + ")(" + JSON.stringify(residentIdentity.id) + "," + JSON.stringify(residentIdentity.service) + "," + historyPage.toString() + ")";
+  const args = residentCommand(host).slice(0, -1);
+  args.push("PATH=/opt/node/node-v24.5.0-linux-x64/bin:$HOME/.local/bin:$HOME/.penguin/data/bin:$PATH " +
+    "node --input-type=module -e '" + code.replaceAll("'", "'\\''") + "'");
+  const sent = new Set();
+  let busy = false, closed = false, active = null, exposure;
+
+  let reading=null;
+  function sendOnce(words, room, turnId, lookup, see, history) {
+    return new Promise((resolve) => {
+      const child = launch("ssh", args, {
+        stdio: ["pipe", "pipe", "ignore"], shell: false, windowsHide: true, timeout: lookup ? 18000 : 120000,
+      });
+      if(history)reading=child;else active = child;
+      let raw = "";
+      const fail = () => { child.kill(); resolve(null); };
+      child.on("error", fail);
+      child.stdin.on("error", fail);
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("error", fail);
+      let asked=false;
+      child.stdout.on("data", part => {
+        raw += part;
+        if (raw.length > (history?510000:40000)) return fail();
+        if (see&&!asked&&raw.includes("\n")){
+          let first;
+          try{first=JSON.parse(raw.split("\n",1)[0])}catch{return fail()}
+          if(!first?.sight)return;
+          asked=true;raw=raw.slice(raw.indexOf("\n")+1);
+          void Promise.resolve().then(()=>see(first.sight)).catch(()=>undefined).then(frame=>{
+            if(active===child&&!child.stdin.destroyed)child.stdin.end(JSON.stringify(frame??{})+"\n");
+          });
+        }
+      });
+      child.on("close", code => {
+        if (active === child) active = null;
+        if (reading===child)reading=null;
+        if (code === 0) {
+          try { return resolve(JSON.parse(raw)); } catch { /* fail closed */ }
+        }
+        resolve(null);
+      });
+      const line=JSON.stringify(history??{ turnId,op:lookup?"status":"send",words,room,...(see?{lens:true}:{}) }) + "\n";
+      if(see)child.stdin.write(line);else child.stdin.end(line);
+    });
+  }
+
+  return {
+    // No words or scene data can accompany a status query. Never issue
+    // motion, seat grants, voice or actions for a recovered reply.
+    async lookup(x) {
+      if(closed||!uuid.test(x?.client)||!uuid.test(x?.id)||
+         Object.keys(x).some(k=>!["client","id"].includes(k)))return {ok:false,reason:"invalid"};
+      if(busy)return {ok:false,reason:"busy"};
+      busy=true;
+      try{
+        const r=await (exchange??sendOnce)(undefined,undefined,x.id,true);
+        if(r?.state==="missing")sent.delete(x.id);
+        if(r?.state==="done"&&typeof r.say==="string"&&r.say.trim()&&r.say.length<=6000)
+          return {ok:true,id:x.id,say:r.say,recovered:true,sceneChanged:true};
+        return {ok:false,reason:r?.state??"unknown"};
+      }catch{return {ok:false,reason:"unknown"};}
+      finally{busy=false;}
+    },
+    async history(x){
+      const {client,exclude,cursor}=x;
+      if(closed||reading||!uuid.test(client)||!Array.isArray(exclude)||exclude.length>48||
+        exclude.some(id=>typeof id!=="string"||!uuid.test(id))||
+        (cursor!==undefined&&(typeof cursor!=="string"||!/^[a-f0-9]{64}$/.test(cursor)))||
+        Object.keys(x).some(k=>!["client","exclude","cursor"].includes(k)))return {ok:false};
+      try{
+        const page=await sendOnce(undefined,undefined,undefined,true,undefined,{op:"history",exclude,cursor});
+        if(page?.ok&&Array.isArray(page.rows)&&page.rows.length<=48&&page.rows.every(m=>
+          ["user","companion"].includes(m.role)&&typeof m.text==="string"&&typeof m.at==="string"))
+          return {ok:true,rows:page.rows.map(({role,text,at})=>({role,text,at})),...(page.cursor?{cursor:page.cursor}:{})};
+      }catch{}
+      return {ok:false};
+    },
+    view(x){return exposure?.exchange(x)??{ok:true}},
+    async send(x,current) {
+      if (closed || x?.confirm !== true || typeof x.words !== "string" || !x.words.trim() ||
+          x.words.length > 480 || typeof x.id !== "string" || !uuid.test(x.id) ||
+          typeof x.client !== "string" || !uuid.test(x.client) ||
+          Object.keys(x).some(k => !["client", "words", "id", "confirm", "room"].includes(k)))
+        return { ok: false, reason: "invalid" };
+      if (sent.has(x.id)) return { ok: false, reason: "duplicate" };
+      if (busy) return { ok: false, reason: "busy" };
+      const view = cleanView(x.room);
+      if (x.room !== undefined && !view) return {ok:false,reason:"invalid"};
+      busy = true;
+      // Retain only nonces, including ambiguous deliveries. Never retry.
+      sent.add(x.id);
+      if (sent.size > 256) sent.delete(sent.values().next().value);
+      try {
+        if(current&&view)exposure=turnPerception(x.client,x.id,{
+          current,
+          select(q){
+            if(typeof q?.id!=="string"||!/^[a-f0-9]{24}$/.test(q.id))return;
+            const aim=chooseView(createVision(),q,{actor:residentIdentity.id,world:"hd0",now:Date.now(),
+              available:true,visible:details.filter(k=>roomEntities[k].kind!=="object"),details});
+            if(!aim||aim.focus!==q.focus)return;
+            return {id:q.id,action:aim.action,...(aim.target?{target:aim.target}:{}),...(aim.focus?{focus:aim.focus}:{})};
+          },
+          validate(aim,{image,marks}){
+            const input=visualPacket({image,marks,focus:aim.focus},roomEntities);
+            if(input)return {image:input.part.image_url,marks:input.marks};
+          }
+        });
+        const result = await (exchange ?? sendOnce)(x.words.trim(),view,x.id,false,exposure?.request);
+        const eyes=exposure?.receipt(result?.eyes);
+        if(result?.state && result.state!=="done")return {ok:false,reason:result.state};
+        const say = typeof result === "string" ? result : result?.say;
+        if (typeof say === "string" && say.trim() && say.length <= 6000) {
+          if(result?.recovered)return {ok:true,id:x.id,say,recovered:true,sceneChanged:true};
+          const voice = result?.voiceId && register?.(x.client, x.id, { messageId: result.voiceId });
+          const motion = cleanMotion(view,result?.motion,result?.delivery);
+          return { ok: true, id: x.id, say, ...(eyes?{eyes}:{}), ...(voice ? { voice: true } : {}), ...(motion ? {motion} : {}) };
+        }
+      } catch { /* do not echo SSH, provider or persona errors */ }
+      finally { exposure?.close(); exposure=undefined; busy = false; }
+      return { ok: false, reason: "unknown" };
+    },
+    close() {
+      closed = true; exposure?.close();
+      reading?.kill();active?.kill();
+    },
+  };
+}

@@ -28,6 +28,8 @@ import {
   resolveEmaPluginDataDir,
 } from "./config.js";
 import { EMA_ROUTER_MAX_BODY_BYTES, SimpleEmaRouter } from "./router.js";
+import { WorldActionRegistry } from "./world-actions.js";
+import { WorldAccess, type AccessOperation } from "./world-access.js";
 import { PenguinChannelWorld } from "./worlds/penguin-channel-world.js";
 import type { Disposable, EmaWorld, EmaWorldRegistry } from "./interfaces.js";
 
@@ -56,10 +58,21 @@ export function getDefaultWorldServerUrl(configPath?: string): string {
 export interface SharedWorldHubOptions {
   configPath?: string;
   /** Optional horizontally contributed worlds (from `UseEmaPlugin.worlds`) mounted into this hub. */
-  extraWorlds?: ReadonlyArray<{ worldId: string; world: EmaWorld }>;
+  extraWorlds?: ReadonlyArray<{
+    worldId: string;
+    world: EmaWorld;
+    operations?: readonly AccessOperation[];
+    /** Supplied by trusted host registration, not contribution JSON. */
+    installation?: string;
+  }>;
+  accessOwner?: { owner: string; project: string };
 }
 
 export interface SharedWorldHub {
+  /** Host-only policy surface. Never mount on the World router. */
+  access: WorldAccess;
+  /** Host only. Never expose a provider, registry or executable turn to a client. */
+  actionWorlds: ReadonlyMap<string,WorldActionRegistry>;
   configPath: string;
   worldDataDir: string;
   webDbPath: string;
@@ -149,9 +162,7 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
       );
     }
     if (seenExtraIds.has(extra.worldId)) {
-      throw new Error(
-        `[EMA World Panic] Duplicate contributed worldId '${extra.worldId}'.`,
-      );
+      throw new Error(`[EMA World Panic] Duplicate contributed worldId '${extra.worldId}'.`);
     }
     seenExtraIds.add(extra.worldId);
   }
@@ -210,15 +221,39 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
     }
   };
 
-  const handles: Disposable[] = [];
+  const access = new WorldAccess({
+    partition: options.accessOwner && {
+      ...options.accessOwner,
+      file: path.join(world.dataDir, "access", "grants.sqlite"),
+    },
+  });
+  const actionWorlds=new Map<string,WorldActionRegistry>();
+  const handles: Disposable[] = [access];
   const startedExtras = new Set<EmaWorld>();
   try {
-    handles.push(channelWorld.start(ctx));
-
-    for (const extra of extraWorldsList) {
-      handles.push(registry.register(extra.worldId, extra.world));
-      handles.push(extra.world.start(ctx));
-      startedExtras.add(extra.world);
+    // Resolve both identities before startup; the registration order cannot
+    // affect discovery. The shared registry never holds the decision service.
+    const mounted = extraWorldsList.map((extra) => {
+      const { worldId, world: instance } = extra;
+      handles.push(registry.register(worldId, instance));
+      const endpoint = access.mount(worldId, {
+        installation: extra.installation,
+        declarations: extra.operations,
+        alive: () => registry.get(worldId) === instance,
+      });
+      handles.push(endpoint);
+      const actions = new WorldActionRegistry(worldId, endpoint.port);
+      handles.push(actions);
+      actionWorlds.set(worldId,actions);
+      return { instance, access: endpoint.port, actions };
+    });
+    const channel = access.mount("channel", { installation: "ema/builtin/channel@1" });
+    const channelActions = new WorldActionRegistry("channel", channel.port);
+    actionWorlds.set("channel",channelActions);
+    handles.push(channel, channelActions, channelWorld.start({ ...ctx, access: channel.port, actions: channelActions }));
+    for (const row of mounted) {
+      handles.push(row.instance.start({ ...ctx, access: row.access, actions: row.actions }));
+      startedExtras.add(row.instance);
     }
   } catch (err) {
     disposeHandlesReverse(handles);
@@ -269,6 +304,8 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
   );
 
   const hub: SharedWorldHub = {
+    actionWorlds,
+    access,
     configPath: cfg.configPath,
     worldDataDir: world.dataDir,
     webDbPath: world.web.dbPath,
@@ -312,6 +349,11 @@ function disposeWorldsReverse(worlds: ReadonlyArray<{ world: EmaWorld }>): void 
   }
 }
 
+function assertAccessOwner(hub: SharedWorldHub, options: SharedWorldHubOptions) {
+  if (!hub.access.matchesPartition(options.accessOwner))
+    throw Error("Cannot share a WorldHub between access partitions");
+  return hub;
+}
 /**
  * Returns (and lazily initializes) the process-wide in-process `SharedWorldHub`
  * singleton WITHOUT binding a separate TCP port.
@@ -334,10 +376,11 @@ export function getOrCreateSharedWorldHub(options: SharedWorldHubOptions = {}): 
         );
       }
     }
-    return existing;
+    return assertAccessOwner(existing, options);
   }
   const hub = createWorldHubInstance({
     configPath: cfg.configPath,
+    accessOwner: options.accessOwner,
     ...(options.extraWorlds ? { extraWorlds: options.extraWorlds } : {}),
   });
   hubs.set(key, hub);
@@ -408,11 +451,13 @@ async function discoverStandaloneWorldPlugins(
   return discovered;
 }
 
-export function resolveEffectiveWorldConfigPath(options: {
-  configPath?: string;
-  dataRoot?: string;
-  projectId?: string;
-} = {}): string | undefined {
+export function resolveEffectiveWorldConfigPath(
+  options: {
+    configPath?: string;
+    dataRoot?: string;
+    projectId?: string;
+  } = {},
+): string | undefined {
   if (options.configPath) {
     return path.resolve(options.configPath);
   }
@@ -646,10 +691,11 @@ export async function ensureSharedWorldServer(
 
   const inflight = locks.get(key);
   if (inflight) {
-    return await inflight;
+    return assertAccessOwner(await inflight, options);
   }
 
   let hub = hubs.get(key);
+  if (hub) assertAccessOwner(hub, options);
   if (hub?.httpServer) {
     return hub;
   }
@@ -664,11 +710,12 @@ export async function ensureSharedWorldServer(
       const racedHub = hubs.get(key);
       if (racedHub && discoveredHere) {
         disposeWorldsReverse(extraWorlds);
-        hub = racedHub;
+        hub = assertAccessOwner(racedHub, options);
         createdHere = false;
       } else {
         hub = getOrCreateSharedWorldHub({
           configPath: cfg.configPath,
+          accessOwner: options.accessOwner,
           ...(extraWorlds.length > 0 ? { extraWorlds } : {}),
         });
       }

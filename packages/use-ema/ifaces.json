@@ -1,5 +1,5 @@
 {
- "hash": "cb89b77bfea5684e42b5eaa8c228435790ff34850cc854a6c5960c21dd2d66bc",
+ "hash": "d7863941b03a2f7f68115436ecfaafd1c7a3efa70cbc6ac928ad9ed3cfb5f784",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -424,6 +424,9 @@
    "displayName": "string",
    "description?": "string",
    "packageName?": "string",
+   "operations?": {
+    "$ref": "typescript#Array<AccessOperation>"
+   },
    "capabilities?": {
     "c2c?": "boolean",
     "groupMention?": "boolean",
@@ -454,6 +457,12 @@
    "dataDir": "string",
    "cacheDir": "string",
    "stateDir": "string"
+  },
+  "@prism-shadow/EverMemoryArchive#AccessOperation": {
+   "scope": "string",
+   "label": "string",
+   "kind": "'read'|'write'|'send'|'control'",
+   "persistent?": "boolean"
   },
   "@prism-shadow/EverMemoryArchive#CognitionProfile": {
    "dialogue": {
@@ -741,6 +750,12 @@
    },
    "channelId?": "string"
   },
+  "typescript#Array<AccessOperation>": [
+   {
+    "$ref": "@prism-shadow/EverMemoryArchive#AccessOperation"
+   },
+   "[]"
+  ],
   "typescript#Array<EmaWorldConfigField>": [
    {
     "$ref": "@penguinharness/use-ema#EmaWorldConfigField"

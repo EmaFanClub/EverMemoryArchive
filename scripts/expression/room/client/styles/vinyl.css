@@ -1,0 +1,243 @@
+#roomThings[data-tab="vinyl"] {
+  width: min(334px, 94vw);
+  --ink: #ffdea6;
+  background: linear-gradient(158deg, rgba(30, 38, 58, 0.97), rgba(14, 22, 39, 0.97));
+}
+#roomThings .thingTabs {
+  display: flex;
+  gap: 6px;
+  margin-right: auto;
+}
+#roomThings .thingTabs button {
+  font-size: 14px;
+  letter-spacing: 0.05em;
+  padding: 0 10px;
+  color: #becce0;
+  border-radius: 10px;
+}
+#roomThings .thingTabs button[aria-pressed="true"] {
+  background: #ffffff12;
+  color: #ffdfaa;
+  font-weight: 550;
+}
+#objectsButton.recordPlaying:before {
+  content: "♫";
+  color: var(--warm);
+}
+#recordShelf {
+  padding-top: 15px;
+}
+#recordShelf .jackets {
+  display: grid;
+  gap: 11px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+#recordShelf .jackets button {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  color: #b6c4da;
+  justify-items: center;
+}
+#recordShelf .jackets canvas {
+  border-radius: 5px;
+  width: 100%;
+  height: auto;
+  box-shadow: 0 5px 11px #03081c44;
+  opacity: 0.76;
+  transition:
+    transform 0.23s,
+    opacity 0.2s;
+}
+#recordShelf .jackets button:disabled {
+  opacity: 0.6;
+}
+#recordShelf .jackets button:not(:disabled):hover canvas {
+  opacity: 1;
+  transform: translateY(-2px);
+}
+#recordShelf .jackets button[aria-pressed="true"] canvas {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 2px;
+  opacity: 1;
+}
+#recordShelf .jackets button[aria-pressed="true"] {
+  color: var(--ink);
+}
+#recordShelf :is(.trackLine, .progress, .transport, .volumeLine, .mechanics, .source) {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+#recordShelf .trackLine {
+  padding: 16px 0 8px;
+  min-width: 0;
+}
+#recordShelf .trackLine strong {
+  font-weight: 550;
+  font-size: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#recordShelf .side {
+  flex: none;
+  color: var(--ink);
+  font-size: 11px;
+  border: 1px solid #f3cc8e35;
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+#recordShelf meter {
+  margin-left: auto;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 8px;
+}
+#recordShelf meter::-webkit-meter-bar {
+  background: #cbd6ee26;
+  border: 0;
+}
+#recordShelf meter::-webkit-meter-optimum-value {
+  background: #9ae7d8;
+}
+#recordShelf :is(time, output) {
+  font:
+    500 11px/18px ui-monospace,
+    monospace;
+  letter-spacing: 0;
+  color: #ccd6e8;
+}
+#recordShelf input[type="range"] {
+  min-width: 0;
+  flex: 1;
+  accent-color: #fbd597;
+  cursor: pointer;
+  height: 17px;
+  margin: 0;
+}
+#recordShelf input:disabled {
+  opacity: 0.44;
+  cursor: default;
+}
+#recordShelf .transport {
+  margin: 12px 0 9px;
+}
+#recordShelf :is(.transport, .mechanics, .source, .volumeLine) button {
+  font-size: 13px;
+  min-height: 35px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: #a9c8ff14;
+  border: 1px solid #becfff1f;
+  gap: 5px;
+}
+#recordShelf .transport [data-rec="primary"] {
+  background: #ffdda3;
+  color: #15203a;
+  flex: 1;
+  font-weight: 600;
+}
+#recordShelf .transport [data-rec="stop"] {
+  padding: 0 9px;
+}
+#recordShelf .volumeLine {
+  color: #bccce3;
+  padding: 4px 0 10px;
+}
+#recordShelf .volumeLine button {
+  min-height: 30px;
+  padding: 0 6px;
+}
+#recordShelf .volumeLine button[aria-pressed="true"] {
+  color: #a3edda;
+}
+#recordShelf .volumeLine input {
+  accent-color: #b4cde0;
+}
+#recordShelf .mechanics {
+  gap: 5px;
+  border-top: 1px solid #a1b5dc27;
+  padding-top: 12px;
+}
+#recordShelf .mechanics button {
+  flex: 1;
+  padding: 0 5px;
+  font-size: 12px;
+  min-height: 32px;
+}
+#recordShelf .source {
+  color: #b6c7de;
+  font-size: 11px;
+  flex-wrap: wrap;
+}
+#recordShelf .source button {
+  padding: 0 8px;
+  font-size: 12px;
+}
+#recordShelf .discHint {
+  min-height: 19px;
+  color: #becde2;
+  font-size: 12px;
+  margin-top: 10px;
+}
+#recordShelf button:not(:disabled):hover {
+  filter: brightness(1.2);
+}
+#recordShelf button:disabled {
+  opacity: 0.44;
+}
+@media (max-width: 820px) and (max-aspect-ratio: 116/100) {
+  #roomThings[data-tab="vinyl"] {
+    width: min(560px, 96vw);
+    right: 50%;
+    transform: translateX(50%);
+    top: auto;
+    bottom: 116px;
+    max-height: 48dvh;
+    padding: 11px 16px;
+  }
+  #recordShelf {
+    padding-top: 7px;
+  }
+  #recordShelf .jackets {
+    gap: 8px;
+  }
+  #recordShelf .jackets button {
+    display: flex;
+    padding: 3px;
+    gap: 8px;
+    font-size: 12px;
+  }
+  #recordShelf .jackets canvas {
+    width: 44px;
+  }
+  #recordShelf .trackLine {
+    padding: 9px 0 4px;
+  }
+  #recordShelf .transport {
+    margin: 7px 0 4px;
+  }
+  #recordShelf .volumeLine {
+    padding: 0 0 5px;
+  }
+  #recordShelf .mechanics {
+    padding-top: 7px;
+  }
+  #recordShelf .discHint {
+    margin-top: 5px;
+  }
+}
+@media (max-width: 460px) {
+  #recordShelf .jackets canvas {
+    width: 28px;
+  }
+  #recordShelf .jackets button {
+    gap: 4px;
+    font-size: 11px;
+  }
+  #roomThings[data-tab="vinyl"] {
+    bottom: 97px;
+    max-height: 58dvh;
+  }
+}

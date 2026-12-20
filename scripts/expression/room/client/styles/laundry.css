@@ -1,0 +1,98 @@
+#houseThings .homeMode {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+#houseThings .laundryBar {
+  display: grid;
+  gap: 11px;
+  color: #e4eef9;
+  font-size: 13px;
+  line-height: 1.55;
+  margin-top: 15px;
+}
+.laundryBar :is(.lineHeader, .linenBy, .linenRead, .linenOps, .linenStatus) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.laundryBar .lineHeader strong {
+  font-size: 15px;
+  letter-spacing: 0.04em;
+}
+.laundryBar :is(small, .lineHeader span) {
+  font-size: 12px;
+  color: #b7cad9;
+  font-variant-numeric: tabular-nums;
+}
+.laundryBar .linenList {
+  display: grid;
+  gap: 6px;
+}
+#houseThings [data-linen] {
+  display: grid;
+  grid-template-columns: 10px 1.2fr 1fr auto;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  min-height: 43px;
+  padding: 7px 12px;
+}
+#houseThings [data-linen] small {
+  color: inherit;
+  font-weight: 400;
+}
+[data-linen] i {
+  width: 9px;
+  height: 17px;
+  border-radius: 3px;
+  background: #faf6e9;
+  box-shadow: 0 0 0 1px #758da078;
+}
+[data-linen="kitchen"] i {
+  background: #dd926a;
+}
+[data-linen="mat"] i {
+  background: #82a4b9;
+}
+.linenRead {
+  color: #b7e6df;
+}
+.linenGauge {
+  margin-top: -7px;
+  background: #748ea541;
+  height: 4px;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.linenGauge i {
+  display: block;
+  background: #8dcfe4;
+  height: 100%;
+}
+.laundryBar :is(.linenBy, .linenOps) button {
+  flex: 1;
+}
+#houseThings .laundryBar button:is([data-do="wash"], [data-do="collect"]) {
+  flex: 2;
+  background: #b4e4dc;
+  color: #163837;
+  font-weight: 600;
+}
+#houseThings .laundryBar button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.laundryBar .linenStatus {
+  padding-top: 10px;
+  border-top: 1px solid #abbecb38;
+}
+.linenStatus button {
+  flex-shrink: 0;
+}
+@media (max-width: 400px) {
+  #houseThings .laundryBar button {
+    font-size: 12px;
+    padding-inline: 5px;
+  }
+}

@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>夜雨 · Astra 的房间</title>
+    <link rel="icon" href="data:," />
+    <link id="style" href="room.css" rel="stylesheet" />
+  </head>
+  <body>
+    <canvas id="room" tabindex="0" aria-label="HD0 房间，WASD 移动，E 呼唤 Astra"></canvas>
+    <div class="shade"></div>
+    <svg class="sprites" aria-hidden="true">
+      <defs>
+        <symbol id="star" viewBox="0 0 24 24">
+          <path
+            d="M9 3C9 8 6 12 1 12C6 12 9 15 9 21C9 16 12 12 17 12C12 12 9 8 9 3Z"
+            stroke="none"
+            fill="currentColor"
+          />
+          <path d="M18 2v7m-3.5-3.5h7M19 15v5m-2.5-2.5h5" />
+        </symbol>
+        <symbol id="config" viewBox="0 0 24 24">
+          <path d="M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10" />
+          <circle cx="12" cy="6" r="2" />
+          <circle cx="16" cy="12" r="2" />
+          <circle cx="8" cy="18" r="2" />
+        </symbol>
+        <symbol id="send" viewBox="0 0 24 24">
+          <path d="M3 10L21 3L15 21L11 13L3 10ZM11 13L21 3" />
+        </symbol>
+        <symbol id="chat" viewBox="0 0 24 24">
+          <path d="M7 18L3 21V8Q3 4 7 4H17Q21 4 21 8V14Q21 18 17 18Z M8 10H16 M8 14H12" />
+        </symbol>
+        <symbol id="focus" viewBox="0 0 24 24">
+          <path d="M3 9V4H8M16 4H21V9M3 15V20H8M16 20H21V15" />
+          <circle cx="12" cy="12" r="3" />
+        </symbol>
+      </defs>
+    </svg>
+    <header>
+      <div class="id">
+        <svg><use href="#star" /></svg>
+        <div>
+          <strong>夜雨 <em> / </em> HD0</strong><small>SNOW &nbsp; × &nbsp; ASTRA</small>
+        </div>
+      </div>
+      <div class="tools">
+        <button id="sync" title="检查本地热更新"><i></i><span>同步中</span></button
+        ><button id="view" title="切换视角：环绕、第一人称、自由飞行（V）">
+          <span>环绕</span><kbd>V</kbd></button
+        ><button id="camera" title="镜头回到我身上（F）">
+          <svg><use href="#focus" /></svg></button
+        ><button id="settings" title="标记现场与调试（C）">
+          <svg><use href="#config" /></svg>
+        </button>
+      </div>
+    </header>
+    <div id="tag"><b>Astra</b><span id="status"></span></div>
+    <div id="toast" role="status" hidden></div>
+    <div id="dock">
+      <div id="say" hidden>
+        <div class="who">Astra</div>
+        <p></p>
+      </div>
+      <div class="bar">
+        <button id="call">
+          <svg><use href="#star" /></svg><span>叫 Astra</span><kbd>E</kbd>
+        </button>
+        <button id="talk">
+          <svg><use href="#chat" /></svg><span>聊天</span><kbd>Enter</kbd>
+        </button>
+      </div>
+      <div class="help" id="altTips" hidden></div>
+      <div id="tips" class="help">
+        <span><b>W A S D</b> 走动</span><span>左拖旋转 · 右拖平移 · 滚轮远近</span
+        ><span><b>F</b> 看向她</span><span><b>R</b> 回电脑前</span><span><b>C</b> 标记与调试</span>
+      </div>
+    </div>
+    <section id="conversation" hidden>
+      <div class="cline">
+        <strong id="chatName">Astra</strong><label id="via">发往这条开发对话 · 可能消耗额度</label
+        ><button id="shut" title="收起 Esc">×</button>
+      </div>
+      <div id="lines" aria-live="polite"></div>
+      <div id="notice"></div>
+      <div class="compose">
+        <textarea
+          id="text"
+          rows="1"
+          maxlength="480"
+          placeholder="和 Astra 聊聊…"
+          aria-label="输入消息"
+        ></textarea
+        ><button id="sendButton" title="发给原 Chat 中的 Astra">
+          发送<svg><use href="#send" /></svg>
+        </button>
+      </div>
+      <div class="help">Enter 发送　 Shift + Enter 换行　 Esc 收起并保留草稿</div>
+    </section>
+    <aside id="panel" hidden>
+      <div class="cline">
+        <h2>现场调试</h2>
+        <button id="dismiss" aria-label="关闭">×</button>
+      </div>
+      <div id="values"></div>
+      <p>只调整这个页面。下次收到本机参数更新，以新参数为准。</p>
+      <div class="row">
+        <button data-cue="wave">挥手</button><button data-cue="nod">点头</button
+        ><button data-cue="home">回座位</button>
+      </div>
+      <p id="metrics"></p>
+      <div class="row">
+        <button id="mark" title="在本机留下当前站位和视角，供原 Chat 排查">标记现场</button
+        ><button id="copy">复制参数</button>
+      </div>
+      <p>
+        标记只在本机保留最后一次站位、动作、镜头和参数。回原 Chat
+        说「看刚才的标记」即可。不含文字或截图。
+      </p>
+      <div class="row">
+        <button id="restart">回到起点</button><button id="privacy">聊天说明</button>
+      </div>
+      <p id="revision"></p>
+    </aside>
+    <dialog id="confirm">
+      <h2>和当前的 Astra 聊天</h2>
+      <p>
+        按 Enter
+        或点「发送」，只会把这句话交给本机绑定的开发对话，使用该对话的模型与权限。排队不等于已回答，忙时可以回原
+        Chat 查看。不会自动重发。
+      </p>
+      <p>走动、呼唤和热更新不发消息。不会发送标记、截图、草稿或录音。</p>
+      <div class="row"><button id="no">知道了</button></div>
+    </dialog>
+    <div id="loading">
+      <svg><use href="#star" /></svg>
+      <h1>夜雨</h1>
+      <p>正在打开 HD0 和两只 Snow…</p>
+    </div>
+    <script type="module" src="boot.mjs"></script>
+    <aside id="myLine" role="status" aria-live="polite" hidden><span>你</span><p></p></aside>
+  </body>
+</html>

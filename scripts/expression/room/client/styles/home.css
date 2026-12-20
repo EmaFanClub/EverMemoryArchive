@@ -1,0 +1,213 @@
+#roomThings[data-tab="home"] {
+  width: min(390px, 95vw);
+  background: linear-gradient(145deg, #2e3347f7, #131c32f7 78%);
+}
+#roomThings .thingTabs {
+  flex-wrap: wrap;
+  overflow: visible;
+  row-gap: 4px;
+}
+#roomThings .thingTabs button {
+  font-size: 13px;
+  padding: 0 4px;
+}
+#houseThings [hidden],
+#houseThings[hidden] {
+  display: none;
+}
+#houseThings {
+  padding-top: 12px;
+}
+#houseThings :is(.homeMode, .byline, .postActions, .zones div, .slips) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#houseThings button {
+  font-size: 13px;
+  min-height: 32px;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: #dce8f6;
+  border-radius: 9px;
+  background: #bacaff0c;
+  border: 1px solid #bbd6ff16;
+  padding: 5px 9px;
+}
+#houseThings button:hover:not(:disabled) {
+  background-color: #b3d5ee22;
+}
+#houseThings :is(button, textarea):focus-visible {
+  outline: 2px solid var(--frost);
+  outline-offset: 2px;
+}
+#houseThings button[aria-pressed="true"] {
+  color: #142239;
+  background-color: #b7e5dc;
+  font-weight: 600;
+}
+#houseThings .homeMode button {
+  flex: 1;
+}
+#houseThings .slips {
+  padding: 18px 3px 14px;
+  gap: 14px;
+}
+#houseThings .slips button {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  padding: 22px 12px 9px;
+  min-height: 131px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  font-size: 14px;
+  white-space: normal;
+  text-align: left;
+  letter-spacing: 0.02em;
+  border: 0;
+  border-radius: 3px;
+  box-shadow: 0 4px 8px #05091e4d;
+  color: #293449;
+  background: #f6e7c9;
+  transform: rotate(-1.4deg);
+  font-weight: 500;
+}
+#houseThings .slips [data-paper="1"] {
+  background: #d4e5f3;
+  transform: rotate(1.7deg);
+}
+#houseThings .slips button[aria-pressed="true"] {
+  outline: 1px solid #fdf1cd;
+  outline-offset: 3px;
+}
+#houseThings .slips button:hover:not(:disabled) {
+  background-color: #fff3d7;
+  transform: rotate(0deg);
+}
+#houseThings .slips [data-paper="1"]:hover:not(:disabled) {
+  background-color: #e7f5ff;
+}
+#houseThings .slips i {
+  position: absolute;
+  top: -3px;
+  left: calc(50% - 8px);
+  border-radius: 50%;
+  width: 16px;
+  height: 16px;
+  box-shadow: 1px 3px 3px #13203d55;
+  background: radial-gradient(circle at 32% 22%, #ffdacc, #c85651 38%, #913832);
+}
+#houseThings [data-paper="1"] i {
+  background: radial-gradient(circle at 32% 22%, #d5ebfe, #547ebd 38%, #264883);
+}
+#houseThings .slips span {
+  overflow-wrap: anywhere;
+  line-height: 1.48;
+  min-height: 52px;
+}
+#houseThings .slips .checked span {
+  text-decoration: line-through;
+  opacity: 0.64;
+}
+#houseThings .slips small {
+  color: #495469;
+  align-self: flex-end;
+}
+#houseThings small {
+  font-size: 11.5px;
+  color: #b1c2d5;
+  line-height: 1.6;
+  display: block;
+  margin-top: 7px;
+}
+#houseThings .houseStatus {
+  color: var(--warm);
+  font-size: 13px;
+}
+#houseThings .houseStatus:empty {
+  display: none;
+}
+#houseThings .byline,
+#houseThings .postActions {
+  margin-top: 8px;
+}
+#houseThings :is(.byline, .postActions) span {
+  margin-right: auto;
+  color: #bed0df;
+}
+#houseThings .byline button {
+  min-width: 68px;
+}
+#houseThings .postActions [data-note="post"]:enabled {
+  color: #192337;
+  background: #f7dfae;
+}
+#houseThings button:disabled {
+  opacity: 0.56;
+}
+#houseThings textarea {
+  display: block;
+  width: 100%;
+  margin: 10px 0 0;
+  box-sizing: border-box;
+  resize: none;
+  padding: 10px 12px;
+  line-height: 1.55;
+  user-select: text;
+  font: inherit;
+  font-size: 14px;
+  background: #0c132a88;
+  border: 1px solid #c5d3ee42;
+  border-radius: 10px;
+  color: #f8f2e5;
+}
+#houseThings textarea::placeholder {
+  color: #a4b5c8;
+}
+#houseThings .zones {
+  margin-top: 10px;
+}
+#houseThings .zones div {
+  display: grid;
+  grid-template-columns: 1.4fr 0.76fr 1fr 1fr;
+  gap: 5px;
+  padding: 9px 0;
+  border-bottom: 1px solid #d4e4ef15;
+}
+#houseThings .zones button {
+  padding: 6px 4px;
+}
+#houseThings .zones [data-look] {
+  background: none;
+  text-align: left;
+  padding-left: 0;
+  border: none;
+  color: var(--warm);
+}
+#houseThings .zones [data-level="0"][aria-pressed="true"] {
+  background: #a6b9cf34;
+  color: #deecff;
+}
+#houseThings .zones [data-level="2"][aria-pressed="true"] {
+  background: #ffe3b3;
+}
+@media (max-width: 520px) {
+  #roomThings[data-tab="home"] {
+    max-height: min(64dvh, calc(100dvh - 94px));
+    top: auto;
+    bottom: 10px;
+  }
+  #roomThings .thingTabs button {
+    padding: 0 2px;
+  }
+  #houseThings .slips {
+    gap: 10px;
+  }
+  #houseThings .slips button {
+    padding: 19px 9px 7px;
+    font-size: 13px;
+  }
+}

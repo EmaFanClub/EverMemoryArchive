@@ -7,7 +7,7 @@
 - RFC PR: [#69](https://github.com/EmaFanClub/EverMemoryArchive/pull/69) (v1.0.0)
 - Implementation PR: [#70](https://github.com/EmaFanClub/EverMemoryArchive/pull/70) (local-only)
 
-> **Status**: Draft · v1.1.0 · targeting `next`. `local-only` describes the merged reading policies. `advisory-async` and its admission criteria are proposals, not a deployed scheduler, configuration keys or a service guarantee.
+> **Status**: Draft · v1.2.0 · targeting `next`. `local-only` describes the merged reading policies. `advisory-async` and its admission criteria are proposals, not a deployed scheduler, configuration keys or a service guarantee.
 
 ## Summary
 
@@ -158,6 +158,35 @@ Begin with a choice that needs no speech.
 
 Start with in-process strategies; use isolated offline workers to exercise the protocol. No additional live model is required. Relationship advice, optional model-backed advisers and multi-host recovery follow only if comparisons justify their cost.
 
+### P0 / P1 · One actor in changing surroundings
+
+**P0 — Bind before recall.** [EMA core](../packages/ema/src/cognition/actor-turn.ts) checks the canonical persona directory, project, private space and source against an installation grant. [Studio](../packages/use-ema/src/module.ts) renders the shared checkpoint, style anchor and authored revision. No grant means no shared projection. Do not inject an empty scene index as evidence of amnesia. No migration of prior history. QQ, groups, other actors and other users cannot borrow this projection or its transport.
+
+- Read at most six completed private exchanges, explicitly scoped scene summaries and the last day of the actor's own activity, reflections and displayed utterances. Exclude hidden annotations, action fields, orphans and drafts. Current activity expires after two minutes without a heartbeat. Recollection does not prove an object is still in place.
+- The living service remains the sole activity writer. Its private snapshot is separate from the Inspector and contains no page text, wishes, visitor speech or reasoning. Only the matching live recipient's final caption receipt counts as displayed. Intent, pose receipts, audio requests and interruptions do not establish delivery of the entire line, let alone that anyone heard it.
+- A private Studio transport is fenced off from the World route. The actor can reconstruct continuity from committed evidence without a single global model session.
+
+**P1 — Events change affordances, not identity.** A message, scheduled clock, nearby presence, arrival and call are five inputs to one actor. Only a message contains new speech. The executor owns timing, limits, observations and actions. It does not prescribe a personality for being alone or require a greeting. Proximity adds no call. Authorized visits and calls retain the current page, recent experience and uncompleted interests, without permission to advance a page, consume an interest or move the next scheduled turn. No local utterance is delivered without an eligible audience. Physical actions still require independent authorization.
+
+**Counterfactual test.** Hold actor, clock, evidence and envelope constant; change only the event. Identity and projected experience must match. Change project, recipient or space: reject private recall. Expired or interrupted presentations do not count as completed utterances. Diagnostics retain source categories actually supplied and receipt timestamps, not private material or claims about what the actor thought. This is not another inference pass, an autonomy policy or a distributed writer lock.
+
+
+### World action port (P0/P1)
+
+A World declares stable skill IDs, labels and optional access scopes using its instance-local
+`ctx.actions.register`; it binds `observe(actor)` and `start(actor,id,check,report)`.
+The trusted host calls `hub.actionWorlds.get(world)?.offer(actor)`. Only the description and
+allowlisted observations reach the Actor. Only a structured ID from that turn can be consumed
+once by `choose`. An unavailable skill is knowledge, not authority. Do not parse player speech
+or the Actor's dialogue to infer an action. Refusal, stop, cancellation and revocation are
+immediate safety controls. Physical cooperation needs a separate partner decision.
+Use World Access for protected effects even when listed. Recheck before execution and at
+asynchronous boundaries. Trace selection, actual start, optional contact and the terminal
+outcome separately. Do not turn a selection into a shared memory of success.
+HD0 v2 uses this protocol with distinct transports for local Studio and the headless timer;
+no second inference or queued replay. A visit alone grants no physical authority. No
+new external access or movement of the visitor is implied by knowing an action.
+
 ## Invariants
 
 ### one-accountable-subject
@@ -209,6 +238,10 @@ Let ordinary users see “encountered → chose → came back” alongside an ex
 ---
 
 ## Changes
+
+### v1.2.0
+
+- Specify private actor binding, shared evidence, environmental events and caption receipts.
 
 ### v1.1.0
 

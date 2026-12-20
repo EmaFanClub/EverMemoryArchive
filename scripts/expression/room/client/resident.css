@@ -1,0 +1,26 @@
+:root{color-scheme:dark;font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;color:#fcfbff;background:#14192f}
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;user-select:none}
+body:before{content:"";position:fixed;inset:0;pointer-events:none;background:linear-gradient(#080c2070,transparent 20%,transparent 56%,#0b10234a 70%,#0b0e20ed)}
+canvas{display:block;width:100vw;height:100dvh;cursor:grab;touch-action:none}
+canvas:active{cursor:grabbing}
+header,footer{position:fixed;left:clamp(20px,5vw,80px);right:clamp(20px,5vw,80px);text-shadow:0 2px 13px #0b122b9e}
+header,.name,.tools,#stamp{display:flex;align-items:center}
+header{top:max(24px,env(safe-area-inset-top));justify-content:space-between}
+.name{gap:12px;font-size:21px;font-weight:600;letter-spacing:.1em;line-height:1.28}
+svg{width:42px;color:#bbdef5}
+small{display:block;font-size:11px;font-weight:450;color:#e6ecfc;letter-spacing:.14em}
+.tools{gap:8px}
+button{padding:8px 16px;color:#f4f7ff;border-radius:32px;background:#12182b85;backdrop-filter:blur(16px);border:1px solid #fff3;font:inherit;cursor:pointer;font-size:14px}
+button:focus-visible{outline:2px solid #9ceee1;outline-offset:4px}
+button:hover{background:#405276ab}
+footer{bottom:max(5vh,22px,env(safe-area-inset-bottom));pointer-events:none}
+#stamp{font-size:13px;letter-spacing:.08em;gap:10px;color:#d6e6f6}
+i{width:7px;height:7px;border-radius:50%;color:#bfcae0;background:currentColor;box-shadow:0 0 11px}
+[data-state="ready"] i{color:#90ebcc}
+[data-state="deferred"] i,[data-state="blocked"] i{color:#ffda95}
+h1{margin:8px 0 2px;font:600 clamp(23px,3.5vw,37px)/1.45 "Songti SC","SimSun",serif;letter-spacing:.04em}
+p{margin:0;color:#edf2ff;font-size:clamp(14px,1.5vw,17px);text-wrap:pretty}
+#details{margin-top:18px;color:#c2cbdb;font-size:12px;letter-spacing:.02em}
+@media(max-width:520px){svg{width:35px}.name{gap:6px;font-size:18px}button{padding:8px 11px;font-size:13px}footer{bottom:24px}}
+@media(max-height:415px){#details{display:none}header{top:12px}footer{bottom:14px}h1{margin:3px 0}p{font-size:13px}}

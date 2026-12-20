@@ -11,6 +11,7 @@
  */
 
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { Bind, Interface, Module, Provide, Use } from "@prismshadow/penguin-core/plugin";
 import type { ClassCtx, Plugin } from "@prismshadow/penguin-core/plugin";
@@ -92,7 +93,7 @@ function closeStoresReverse(stores: SqliteWorldStore[]): void {
 }
 
 function collectWorldContributions(
-  rawContributions: ReadonlyArray<{ id: string; data: unknown; code?: unknown }>,
+  rawContributions: ReadonlyArray<{ id: string; from?: string; data: unknown; code?: unknown }>,
 ): Map<string, RegisteredWorldPluginEntry> {
   const worldsById = new Map<string, RegisteredWorldPluginEntry>();
   for (const entry of rawContributions) {
@@ -115,6 +116,18 @@ function collectWorldContributions(
     }
     worldsById.set(safeWorldId, {
       contributionId: entry.id,
+      // Penguin supplies "from" for an installed contribution. Never trust a
+      // self-reported package/world name alone. Direct/test contributions
+      // without host provenance can only request a session grant.
+      installation:
+        entry.from?.trim() && entry.id
+          ? createHash("sha256")
+              .update(
+                JSON.stringify([entry.from, entry.id, Function.prototype.toString.call(factory)]),
+              )
+              .digest("hex")
+          : undefined,
+      operations: Array.isArray(data.operations) ? data.operations : undefined,
       worldId: safeWorldId,
       displayName:
         typeof data.displayName === "string" && data.displayName.trim()
@@ -284,14 +297,14 @@ export class UseEmaPlugin {
         : []),
     ]);
     const contributedWorldMeta: EmaWorldContribution[] = [...worldsById.values()].map(
-      ({ create: _create, contributionId: _cid, ...meta }) => meta,
+      ({ create: _create, contributionId: _cid, installation: _install, ...meta }) => meta,
     );
     this.worldPluginRegistry = {
       list: () => contributedWorldMeta,
       get: (worldId: string) => {
         const found = worldsById.get(worldId);
         if (!found) return undefined;
-        const { create: _create, contributionId: _cid, ...meta } = found;
+        const { create: _create, contributionId: _cid, installation: _install, ...meta } = found;
         return meta;
       },
       createInstance: (worldId: string, deps: EmaWorldFactoryDeps) => {
@@ -313,7 +326,12 @@ export class UseEmaPlugin {
       mediaScratchpad,
     });
 
-    const extraWorlds: Array<{ worldId: string; world: EmaWorld }> = [];
+    const extraWorlds: Array<{
+      worldId: string;
+      world: EmaWorld;
+      installation?: string;
+      operations?: EmaWorldContribution["operations"];
+    }> = [];
     const worldStores: SqliteWorldStore[] = [];
     let hub: SharedWorldHub;
     try {
@@ -362,12 +380,29 @@ export class UseEmaPlugin {
           enrichPendingMessage: companion.enrichPendingMessage,
         });
         this.mountedWorlds.set(worldId, world);
-        extraWorlds.push({ worldId, world });
+        companion.bindPerception(worldId,world);
+        extraWorlds.push({
+          worldId,
+          world,
+          installation: entry.installation,
+          operations: entry.operations,
+        });
       }
 
       hub = createWorldHubInstance({
         configPath: emaConfig.configPath,
         extraWorlds,
+        // Studio currently hosts the personal EMA app of the default project.
+        // Take this boundary from the host, not a query parameter/persona.
+        accessOwner: {
+          owner: path.resolve(dataRoot || emaConfig.world.dataDir),
+          project:
+            EMA_APP_ID +
+            ":" +
+            DEFAULT_PENGUIN_PROJECT_ID +
+            ":" +
+            path.resolve(emaConfig.configPath),
+        },
       });
 
       registerHubCognitiveRoutes(hub, { companion, senses });

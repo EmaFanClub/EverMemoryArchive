@@ -1,0 +1,570 @@
+:root {
+  color-scheme: dark;
+  --warm: #ffdfa5;
+  --frost: #b9f1e7;
+  --glass: rgba(14, 26, 44, 0.8);
+  --edge: 1px solid #ecf3ff2b;
+  --sub: #c9d1de;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  overflow: hidden;
+  background: #111f34;
+  color: #fff8ec;
+  font:
+    15px/1.6 "Microsoft YaHei UI",
+    "PingFang SC",
+    sans-serif;
+  user-select: none;
+}
+[hidden] {
+  display: none !important;
+}
+button,
+textarea {
+  font: inherit;
+  color: inherit;
+  outline: none;
+}
+button {
+  border: none;
+  background: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  white-space: nowrap;
+  padding: 0;
+}
+button:not(:disabled):hover {
+  color: var(--warm);
+  filter: brightness(1.1);
+}
+button:focus-visible {
+  outline: 2px solid #ffd58f;
+  outline-offset: 3px;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+svg {
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  width: 20px;
+  height: 20px;
+}
+.sprites {
+  position: fixed;
+  width: 0;
+  height: 0;
+}
+#room,
+.shade,
+#loading {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  outline: 0;
+}
+#room {
+  touch-action: none;
+  cursor: grab;
+}
+#room:active {
+  cursor: grabbing;
+}
+.shade {
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    #081027ad,
+    transparent 21%,
+    transparent 67%,
+    #050f2191 90%,
+    #08152acc
+  );
+}
+header,
+.id,
+.tools,
+.bar,
+.help,
+.cline,
+.row,
+.compose {
+  display: flex;
+  align-items: center;
+}
+header {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 24px 3.2vw;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.id {
+  gap: 13px;
+  text-shadow: 0 1px 10px #0a1029;
+}
+.id svg {
+  width: 31px;
+  height: 31px;
+  color: var(--warm);
+}
+.id strong {
+  font-size: 17px;
+  letter-spacing: 0.12em;
+}
+.id em {
+  font-weight: 400;
+  color: #cbb994;
+  padding: 0 3px;
+}
+.id small {
+  display: block;
+  font: 600 9px/1.8 "Segoe UI";
+  letter-spacing: 0.24em;
+  color: #ebe4d5;
+}
+.tools {
+  pointer-events: auto;
+  background: #0b183e69;
+  border: var(--edge);
+  backdrop-filter: blur(16px);
+  border-radius: 28px;
+  padding: 1px 8px;
+}
+.tools button {
+  padding: 9px 11px;
+  height: 39px;
+  font-size: 13px;
+}
+i {
+  display: inline-block;
+  border-radius: 100%;
+  width: 7px;
+  height: 7px;
+  background: var(--warm);
+  box-shadow: 0 0 10px currentColor;
+}
+#sync.ok i,
+#connect.ok i {
+  background: #9cebd0;
+  color: #72e6b5;
+}
+#sync.bad {
+  color: #ffbc9f;
+}
+#tag {
+  position: absolute;
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+  background: #101c35bc;
+  border: var(--edge);
+  border-radius: 30px;
+  padding: 4px 13px;
+  font-size: 13px;
+  white-space: nowrap;
+  box-shadow: 0 3px 14px #06081423;
+  text-shadow: 0 1px 1px #0a1728;
+}
+#tag b {
+  color: var(--warm);
+}
+#status:before {
+  content: " · ";
+  color: #ddd;
+}
+#toast {
+  position: fixed;
+  top: 93px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--glass);
+  padding: 8px 18px;
+  border-radius: 18px;
+  font-size: 14px;
+  text-align: center;
+  max-width: 90vw;
+  border: var(--edge);
+  pointer-events: none;
+}
+#dock,
+#conversation {
+  position: fixed;
+  bottom: 26px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(690px, 92vw);
+  text-align: center;
+  pointer-events: none;
+}
+.bar,
+.help {
+  justify-content: center;
+  gap: 12px;
+}
+.bar button,
+.row button,
+#copy {
+  padding: 10px 21px;
+  background: var(--glass);
+  border: var(--edge);
+  backdrop-filter: blur(14px);
+  border-radius: 25px;
+  font-weight: 650;
+  box-shadow: 0 4px 20px #0010242a;
+  pointer-events: auto;
+}
+.bar #call,
+#yes,
+#mark {
+  background: #ffe3b3;
+  color: #253144;
+  border-color: transparent;
+}
+kbd {
+  padding: 0 6px;
+  min-width: 22px;
+  border-radius: 5px;
+  line-height: 20px;
+  font: 650 12px/1.65 "Segoe UI";
+  background: #f0f7ff1a;
+  border: 1px solid #ffffff4f;
+}
+#call kbd {
+  background: #6a49171a;
+  border-color: #754d1733;
+}
+.help {
+  padding-top: 13px;
+  color: #ebeff9;
+  font-size: 12px;
+  letter-spacing: 0.025em;
+  gap: 21px;
+  text-shadow: 0 2px 5px #101421;
+  line-height: 1.8;
+}
+.help b {
+  color: var(--warm);
+  margin-right: 3px;
+  font-weight: 600;
+}
+#conversation,
+#panel,
+dialog {
+  background: linear-gradient(130deg, #102035ed, #18283ef5);
+  backdrop-filter: blur(24px);
+  padding: 17px 22px;
+  border-radius: 21px;
+  border: var(--edge);
+  box-shadow: 0 15px 48px #02091435;
+  color: inherit;
+  pointer-events: auto;
+  text-align: left;
+}
+.cline {
+  justify-content: space-between;
+  gap: 14px;
+}
+.cline label {
+  flex: 1;
+  color: var(--sub);
+  font-size: 12px;
+}
+#shut,
+#dismiss {
+  font-size: 23px;
+  height: 26px;
+  width: 26px;
+  color: #dfebf7;
+}
+#chatName {
+  color: var(--frost);
+  font-weight: 650;
+  font-size: 16px;
+}
+#lines small {
+  display: block;
+  color: #b7c3d5;
+  font-size: 12px;
+  margin-top: 3px;
+}
+#conversation button#sendButton {
+  background: #ffdfa5;
+  color: #1d293b;
+  font-size: 14px;
+  font-weight: 650;
+  min-width: 78px;
+  border-radius: 14px;
+  height: 36px;
+  padding: 0 13px;
+  margin-bottom: 6px;
+}
+#conversation #sendButton svg {
+  width: 15px;
+  height: 15px;
+}
+@media (max-width: 540px) {
+  .tools button {
+    padding-inline: 5px;
+  }
+  .id small,
+  #view kbd,
+  .id svg {
+    display: none;
+  }
+  .id strong {
+    font-size: 14px;
+  }
+  .id {
+    gap: 2px;
+  }
+  .id em {
+    margin-inline: 0;
+  }
+}
+#lines {
+  max-height: 26vh;
+  overflow: auto;
+  scrollbar-width: thin;
+  margin-top: 6px;
+}
+#lines p,
+#say p {
+  margin: 7px 0 11px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+#lines b {
+  margin-right: 10px;
+  color: var(--frost);
+  font-size: 14px;
+}
+#lines b.self {
+  color: var(--warm);
+}
+#say {
+  background: var(--glass);
+  padding: 12px 23px;
+  margin: 0 auto 17px;
+  text-align: left;
+  line-height: 1.8;
+  border-radius: 16px;
+  border: var(--edge);
+  max-height: 24vh;
+  overflow: auto;
+  pointer-events: auto;
+}
+.who {
+  font-weight: 650;
+  font-size: 14px;
+  color: var(--frost);
+}
+#notice {
+  font-size: 13px;
+  color: var(--warm);
+  margin: 5px 0 8px;
+}
+.compose {
+  gap: 13px;
+  align-items: end;
+  border-bottom: 1px solid #bde5f787;
+}
+#text {
+  resize: none;
+  background: none;
+  border: none;
+  box-shadow: none;
+  outline: 0;
+  padding: 7px 1px 11px;
+  flex: 1;
+  min-width: 0;
+  font-size: 17px;
+  user-select: text;
+  max-height: 18vh;
+}
+#text::placeholder {
+  color: #b5c3d4;
+}
+#sendButton {
+  height: 43px;
+  color: var(--frost);
+  min-width: 36px;
+}
+#panel {
+  position: fixed;
+  right: 3vw;
+  top: 86px;
+  width: min(340px, 94vw);
+  max-height: calc(100vh - 103px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#values label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  margin: 12px 0;
+}
+#values input {
+  width: 46%;
+  accent-color: #f6ce95;
+}
+#values output {
+  width: 37px;
+}
+#panel p,
+dialog p {
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.8;
+  margin: 13px 0;
+}
+#panel #revision {
+  color: var(--frost);
+  font-size: 12px;
+  margin: 11px 0 0;
+}
+#panel #metrics {
+  font:
+    13px/1.8 "Segoe UI",
+    sans-serif;
+  white-space: pre-line;
+  user-select: text;
+}
+.row {
+  gap: 8px;
+}
+.row button,
+#copy {
+  padding: 8px 12px;
+  border-radius: 11px;
+  font-size: 13px;
+  flex: 1;
+}
+#mark {
+  background: var(--warm);
+  color: #14233c;
+  font-weight: 650;
+}
+h2 {
+  font-size: 18px;
+  margin: 0;
+}
+dialog {
+  max-width: min(435px, 91vw);
+  padding: 24px;
+}
+dialog p {
+  font-size: 15px;
+}
+dialog::backdrop {
+  background: #02132899;
+}
+#loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  background: radial-gradient(ellipse at 50% 140%, #415679, #0c1d31 79%);
+}
+#loading svg {
+  width: 46px;
+  height: 46px;
+  color: var(--warm);
+}
+#loading h1 {
+  font-size: 25px;
+  letter-spacing: 0.2em;
+  margin: 14px 0 4px;
+}
+#loading p {
+  color: #cacfe4;
+  font-size: 14px;
+}
+@media (max-width: 615px) {
+  header {
+    padding: 13px;
+  }
+  .tools {
+    padding: 0 5px;
+  }
+  .tools button {
+    padding: 7px;
+  }
+  .id small {
+    font-size: 8px;
+  }
+  .id svg {
+    width: 24px;
+  }
+  .id {
+    gap: 6px;
+  }
+  .help {
+    flex-wrap: wrap;
+    gap: 1px 15px;
+  }
+  .bar button {
+    font-size: 14px;
+    padding: 9px 13px;
+  }
+  #dock,
+  #conversation {
+    bottom: 14px;
+  }
+  .cline {
+    gap: 6px;
+  }
+  .cline label {
+    font-size: 11px;
+  }
+  .tools #sync {
+    font-size: 12px;
+  }
+  #panel {
+    top: 69px;
+  }
+  #tag {
+    font-size: 11px;
+  }
+  .row button {
+    padding: 8px 9px;
+  }
+}
+#hugControl {
+  border-color: #f0dbbb85;
+  color: #ffebd3;
+  gap: 9px;
+}
+@media (max-width: 485px) {
+  .bar {
+    gap: 7px;
+  }
+  .bar button {
+    padding: 9px 11px;
+    gap: 5px;
+  }
+  .bar kbd {
+    display: none;
+  }
+  .help {
+    flex-wrap: wrap;
+  }
+}

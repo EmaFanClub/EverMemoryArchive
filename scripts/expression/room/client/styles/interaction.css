@@ -1,0 +1,373 @@
+/* Three gestures, one visible mode. The selector never starts an animation. */
+#dock {
+  width: min(1020px, 96vw);
+}
+#dock .bar {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#dock .bar button {
+  white-space: nowrap;
+  padding-inline: 14px;
+}
+#touchBar,
+#patChoices,
+.touchModes,
+.touchActions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#touchBar,
+#patChoices {
+  background: #0e1c32e8;
+  box-shadow: 0 7px 26px #04132b33;
+  backdrop-filter: blur(16px);
+  border: var(--edge);
+  pointer-events: auto;
+}
+#touchBar {
+  border-radius: 25px;
+  padding: 3px;
+  min-width: 0;
+  gap: 1px;
+}
+#dock .bar #touchBar button,
+#patChoices button {
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  gap: 7px;
+  min-height: 34px;
+  padding: 6px 11px;
+  border-radius: 19px;
+  color: #ffe9cf;
+  background: transparent;
+  backdrop-filter: none;
+  border: none;
+  box-shadow: none;
+}
+#dock .bar #touchBar button:hover,
+#patChoices button:hover,
+#patChoices button:focus-visible {
+  background: #ffe5bd21;
+}
+#dock .bar #touchBar #touchMode {
+  color: #ffe3b3;
+  background: #fdc27820;
+  font-size: 13px;
+  margin-left: 2px;
+  font-weight: 600;
+}
+#dock .bar #touchBar #touchMode::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-1px) rotate(45deg);
+  margin-inline: 0 2px;
+}
+#dock .bar #touchBar #touchMode[aria-expanded="true"]::after {
+  transform: translateY(1px) rotate(225deg);
+}
+#dock .bar #touchBar button:is([aria-pressed="true"], [aria-expanded="true"], [data-holding]) {
+  background: #584552;
+  color: #ffdfbc;
+}
+#dock .bar #touchBar button[data-phase="seek"] {
+  color: #fff1da;
+  background: #38465e;
+}
+#patChoices {
+  position: relative;
+  flex-direction: column;
+  gap: 8px;
+  width: max-content;
+  max-width: 96vw;
+  margin: 0 auto 10px;
+  padding: 8px 35px 8px 10px;
+  border-radius: 22px;
+}
+#patChoices [hidden],
+#patChoices[hidden] {
+  display: none !important;
+}
+#patChoices .touchModes,
+#patChoices .touchActions {
+  gap: 5px;
+}
+#patChoices .touchModes button {
+  font-size: 14px;
+  padding-inline: 12px;
+}
+#patChoices .touchModes small {
+  font-size: 11px;
+  opacity: 0.78;
+}
+#patChoices .touchModes [aria-pressed="true"] {
+  background: #ffe2b3;
+  color: #2a2630;
+}
+#patChoices .touchActions {
+  width: 100%;
+  border-top: 1px solid #ceebff26;
+  padding-top: 7px;
+}
+#patChoices .touchActions button {
+  font-size: 14px;
+  background: #c8dbff10;
+  flex: 1;
+  color: #eef5ff;
+}
+#patChoices .touchActions [data-holding] {
+  background: #584552;
+  color: #ffdfbc;
+}
+#patChoices .touchClose {
+  position: absolute;
+  right: 5px;
+  top: 8px;
+  font-size: 18px;
+  padding: 4px 7px;
+  color: #d4ddef;
+}
+@media (max-width: 1030px) {
+  #dock .bar button {
+    gap: 6px;
+    padding-inline: 10px;
+    font-size: 14px;
+  }
+  #dock .bar {
+    gap: 6px;
+  }
+  #dock .bar #touchBar button {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 875px) {
+  #dock .bar kbd,
+  #dock .bar svg {
+    display: none;
+  }
+}
+@media (max-width: 650px) {
+  #dock .bar button {
+    font-size: 13px;
+    padding-inline: 8px;
+  }
+  #dock .bar {
+    gap: 4px;
+  }
+  #dock .bar #touchBar button {
+    padding-inline: 7px;
+  }
+  #patChoices kbd {
+    display: none;
+  }
+}
+@media (max-width: 425px) {
+  #patChoices .touchModes small {
+    display: none;
+  }
+  #patChoices .touchActions button {
+    font-size: 13px;
+    padding-inline: 8px;
+  }
+  #dock .bar #touchBar button {
+    padding-inline: 6px;
+  }
+  #touchBar {
+    order: -1;
+  }
+  #dock .bar::before {
+    content: "";
+    order: -1;
+    flex-basis: 100%;
+    height: 0;
+  }
+  #dock .bar #touchBar {
+    order: -2;
+  }
+}
+@media (max-width: 345px) {
+  #dock .bar #touchBar button {
+    font-size: 12px;
+    padding-inline: 4px;
+  }
+  #dock .bar #touchBar #touchMode {
+    font-size: 12px;
+  }
+}
+/* The rows belong to the gestures themselves. Default is for new gestures. */
+#liveModes:not([hidden]) {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  margin: 0 auto 9px;
+  max-width: 96vw;
+  flex-wrap: wrap;
+}
+#liveModes > [data-layer] {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: #101c30ed;
+  border: 1px solid #eacfa833;
+  border-radius: 24px;
+  padding: 4px 5px 4px 14px;
+  backdrop-filter: blur(16px);
+  box-shadow: 0 4px 18px #06132529;
+  pointer-events: auto;
+}
+#liveModes strong {
+  color: #fff1dc;
+  font-weight: 600;
+  font-size: 14px;
+  padding-right: 7px;
+}
+#liveModes button {
+  color: #d1ddef;
+  border-radius: 17px;
+  padding: 6px 11px;
+  font-size: 13px;
+  min-height: 30px;
+  touch-action: manipulation;
+}
+#liveModes button:hover {
+  background: #ffffff16;
+}
+#liveModes button[aria-pressed="true"] {
+  background: #ffe2b3;
+  color: #2a2630;
+  font-weight: 600;
+}
+#liveModes button[data-end] {
+  padding: 0 7px;
+  color: #c4cbda;
+  font-size: 17px;
+}
+#liveModes [data-layer="hug"] {
+  order: 0;
+}
+#liveModes [data-layer="pat"] {
+  order: 1;
+}
+#liveModes [data-layer="kiss"] {
+  order: 2;
+}
+#dock:has(#liveModes:not([hidden])) .bar #touchBar kbd {
+  display: none;
+}
+#dock:has(#liveModes:not([hidden])) .bar #touchBar button {
+  padding-inline: 9px;
+}
+@media (max-width: 660px) {
+  #liveModes:not([hidden]) {
+    gap: 4px;
+  }
+  #liveModes > [data-layer] {
+    padding: 4px;
+    gap: 0;
+  }
+  #liveModes strong {
+    padding: 0 4px;
+    font-size: 13px;
+  }
+  #liveModes button {
+    font-size: 12px;
+    padding: 4px 7px;
+  }
+  #liveModes button[data-end] {
+    padding: 0 4px;
+  }
+}
+@media (max-width: 510px) {
+  #liveModes > [data-layer] {
+    border-radius: 16px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    padding: 3px 5px 5px;
+  }
+  #liveModes strong {
+    text-align: left;
+    padding: 0 0 0 7px;
+  }
+  #liveModes button[data-end] {
+    grid-area: 1/2;
+    justify-self: end;
+    min-height: 24px;
+    padding-inline: 8px;
+  }
+  #liveModes button {
+    min-height: 28px;
+    padding: 3px 9px;
+  }
+  #dock:has(#liveModes:not([hidden])) .bar #touchBar button {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 345px) {
+  #liveModes button {
+    padding-inline: 6px;
+  }
+  #liveModes > [data-layer] {
+    padding-inline: 2px;
+  }
+  #dock:has(#liveModes:not([hidden])) .bar #touchBar button {
+    padding-inline: 3px;
+  }
+}
+/* Free walking and taking a seat are different actions. */
+#placesMenu .walkFilter,
+#placesMenu .walkList {
+  display: grid;
+  align-items: center;
+  gap: 6px;
+}
+#placesMenu .walkFilter {
+  border-top: 1px solid #d2e5fe24;
+  padding-top: 10px;
+  margin-top: 8px;
+  grid-template-columns: 55px repeat(3, 1fr);
+  font-size: 14px;
+}
+#placesMenu .walkList {
+  grid-template-columns: repeat(3, 1fr);
+  margin-top: 8px;
+}
+.walkFilter button,
+.walkList button {
+  height: 34px;
+  border-radius: 11px;
+  color: #d6e4f3;
+  font-size: 14px;
+}
+.walkFilter button[aria-pressed="true"] {
+  background: #f8dfb4;
+  color: #172237;
+  font-weight: 600;
+}
+.walkList button {
+  height: 38px;
+  border: 1px solid #b8daee24;
+  background: #aad8ff10;
+  color: #fcf7f0;
+}
+.walkList button:hover,
+.walkFilter button[aria-pressed="false"]:hover {
+  background: #b6e8ff21;
+}
+#placesMenu button:focus-visible {
+  outline: 2px solid #c0edff;
+  outline-offset: -2px;
+}
+@media (max-width: 470px) {
+  #placesMenu .walkFilter {
+    grid-template-columns: 46px repeat(3, 1fr);
+  }
+  #placesMenu .walkList button {
+    font-size: 13px;
+  }
+}

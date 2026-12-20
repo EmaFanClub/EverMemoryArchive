@@ -1,0 +1,62 @@
+/* Room diagnostics remain a local overlay, separate from the rehearsal clock. */
+[data-together] #panel { width:min(389px,94vw);padding:15px 18px; }
+#roomWatch {
+  --mint:#a5edda;
+  --gold:#ffdfac;
+  --muted:#c0cee0;
+  font:13px/1.55 'Microsoft YaHei UI','PingFang SC',sans-serif;
+  font-variant-numeric:tabular-nums;color:#edf4ff;
+  user-select:text;overflow-wrap:anywhere;
+  margin:7px 0 13px;padding-bottom:8px;border-bottom:1px solid #c2e2ff26;
+}
+#roomWatch.rw-float {
+  position:fixed;z-index:45;right:16px;top:72px;width:min(355px,93vw);
+  max-height:calc(100dvh - 205px);overflow:auto;scrollbar-width:thin;
+  padding:14px 17px;margin:0;pointer-events:auto;
+  background:linear-gradient(140deg,#0e1c31f3,#172a40f2);
+  backdrop-filter:blur(20px);border:1px solid #b0dcff43;
+  border-radius:19px;box-shadow:0 12px 36px #0613275c;
+}
+#roomWatch .rw-top,#roomWatch .rw-head,#roomWatch .rw-end {
+  display:flex;align-items:center;gap:7px;flex-wrap:wrap;
+}
+#roomWatch .rw-top {padding:3px 0 8px;}
+#roomWatch .rw-top strong {font-size:14px;}
+#roomWatch small,#roomWatch .rw-dim,#roomWatch .rw-end,#roomWatch .rw-head span {color:var(--muted);font-size:11.5px;}
+#roomWatch small {margin-right:auto;}
+#roomWatch button {font:inherit;font-size:12px;color:var(--gold);padding:4px 8px;border-radius:9px;background:#fff1cc10;min-height:27px;}
+#roomWatch button:hover,#roomWatch summary:hover {color:#fff;background:#fff2;}
+#roomWatch :focus-visible {outline:2px solid var(--mint);outline-offset:1px;}
+#roomWatch .rw-live {background:#9cebd00d;border:1px solid #9cebd02c;border-radius:13px; padding:9px 11px; margin-bottom:7px;}
+#roomWatch .rw-head {justify-content:space-between;}
+#roomWatch .rw-head b {color:var(--gold);}
+#roomWatch .rw-head b:before {content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin:0 7px 2px 0;}
+#roomWatch[data-mode=ready] .rw-head b {color:var(--mint);}
+#roomWatch .rw-issue {color:#ffbe9f;font-weight:600;}
+#roomWatch .rw-pose {font-weight:600;font-size:14px;margin:3px 0;}
+#roomWatch .rw-line {display:flex;gap:12px;padding:2px 0;}
+#roomWatch .rw-line em {color:var(--muted);font-style:normal;flex-shrink:0;}
+#roomWatch details {padding:4px 0;border-top:1px solid #d9eaff1a;margin-top:5px;}
+#roomWatch summary {cursor:pointer;font-weight:600;font-size:13px;line-height:1.8;border-radius:5px;}
+#roomWatch summary span {color:var(--mint);font-weight:400;padding-left:4px;font-size:12px;}
+#roomWatch select {padding:5px 8px;font:inherit;width:100%;border-radius:8px;margin:6px 0;background:#1b304a;color:#fff5dd;border:1px solid #a5bfdf54;}
+#roomWatch .rw-position {white-space:pre-line;}
+#roomWatch ol {list-style:none;margin:4px 0;padding:0;max-height:143px;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;}
+#roomWatch li {display:grid;grid-template-columns:54px 29px 1fr;gap:6px;padding:4px 0;font-size:12px;}
+#roomWatch li span:first-child {color:var(--muted);}
+#roomWatch li span:nth-child(2) {color:var(--mint);}
+#roomWatch li:is([data-source="连接"],[data-source="本机"]) span:nth-child(2){color:var(--gold);}
+#roomWatch .rw-end {justify-content:space-between;gap:2px;}
+@media(max-width:620px){
+  #settings kbd {display:none}
+  #roomWatch.rw-float {top:65px;right:3vw;max-height:41dvh;}
+  [data-together] #panel {padding:12px 14px;}
+}
+
+#roomWatch .rw-latest, #roomWatch.rw-float details {display:none;}
+#roomWatch.rw-float {width:min(329px,92vw);padding:9px 13px 11px;}
+#roomWatch.rw-float .rw-latest {display:block;font-size:12px;color:var(--mint);white-space:nowrap;text-overflow:ellipsis;overflow:hidden;margin-top:4px;}
+#roomWatch.rw-float .rw-line {display:inline-flex;gap:4px;font-size:11px;margin-right:6px;}
+#roomWatch.rw-float .rw-live {padding:6px 9px;margin-bottom:3px;}
+#roomWatch.rw-float .rw-pose {font-size:13px;margin:0;}
+#roomWatch.rw-float .rw-top {padding:0 0 4px;}

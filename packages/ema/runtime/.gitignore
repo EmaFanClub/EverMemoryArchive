@@ -1,0 +1,11 @@
+**/__pycache__/
+**/*.pyc
+**/*.json
+**/*.sqlite*
+**/*.sock
+**/installed-*
+**/eye-actor
+**/browser.mjs
+**/state/
+**/shelf/
+**/ema-observer.mjs

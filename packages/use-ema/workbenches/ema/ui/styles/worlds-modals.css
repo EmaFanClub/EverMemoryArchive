@@ -398,7 +398,9 @@
   opacity: 0;
   pointer-events: none;
   transform: translateY(6px);
-  transition: opacity 0.15s ease, transform 0.15s ease;
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease;
   z-index: 100;
 }
 
@@ -434,7 +436,9 @@
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  transition: border-color 0.14s ease, background 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease;
 }
 
 .persona-card-tile:hover {
@@ -588,7 +592,53 @@
 }
 
 @media (max-width: 860px) {
-  .train-split, .world-grid, .identity-card, .persona-cards-grid {
+  .train-split,
+  .world-grid,
+  .identity-card,
+  .persona-cards-grid {
     grid-template-columns: 1fr;
   }
+}
+
+#world-access {
+  padding: 18px;
+  margin: 0 0 20px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 15px;
+}
+#world-access h3,
+#world-access h4 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+#world-access h4 {
+  margin: 18px 0 0;
+  font-size: 13px;
+}
+#world-access article {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+  border-top: 1px solid var(--border);
+  padding: 12px 0;
+  margin-top: 8px;
+}
+#world-access article div:last-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#world-access p {
+  font-size: 13px;
+  margin: 4px 0;
+  line-height: 1.65;
+  opacity: 0.82;
+  overflow-wrap: anywhere;
+}
+#world-access small {
+  font-size: 12px;
+  opacity: 0.7;
 }

@@ -1,0 +1,36 @@
+{
+  "scope": "Style statistics only, leg length units. No poses, skin, tracks or clips. Similar short rigs, not independent people.",
+  "source": "https://huggingface.co/datasets/Streisandeffect/Skowt_Gacha_3dmodels_extracted_animations_models_props_effects/tree/48d0adf64026103e8f76fb0b25e7d6bded0906c6",
+  "method": "100 Hz forward kinematics; negative forward velocity at low ankle for stance; last 37% of Sit for rest. Median across three short model references, rounded to 0.001.",
+  "count": 3,
+  "Walk": {
+    "cycleS": 1.2,
+    "stance": 0.512,
+    "supportFlexDeg": 9.492,
+    "swingFlexDeg": 70.163,
+    "halfReach": 0.499,
+    "speed": 1.929,
+    "rise": 0.089,
+    "heelLift": 0.272,
+    "ankleRadius": 0.062,
+    "wristTravel": 0.698,
+    "wristLegCorr": -0.928,
+    "sway": 0.06
+  },
+  "Sit": {
+    "sitLengthS": 2.833,
+    "flexDeg": 91.463,
+    "knees": 0.155,
+    "wrists": 0.15,
+    "ankles": 0.353,
+    "ankleDepth": 0.462,
+    "thighDrop": 0.078,
+    "handY": 0.323,
+    "handDepth": 0.138,
+    "pelvisDipS": 0.19,
+    "pelvisTopS": 0.441,
+    "peakFeetS": 0.451,
+    "settledFootRange": 0.147,
+    "torsoRestSlope": -0.106
+  }
+}

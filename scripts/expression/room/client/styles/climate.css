@@ -1,0 +1,108 @@
+#roomThings #houseThings .homeMode {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+#houseThings .homeMode [data-mode="laundry"] {
+  grid-column: span 2;
+}
+#houseThings .homeMode button {
+  padding-inline: 3px;
+}
+#houseThings .climateBar:not([hidden]) {
+  display: grid;
+  gap: 8px;
+  color: #dae7ed;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  margin-top: 13px;
+}
+.climateBar :is(.acRoom, .acRow, .acRoom > div) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.climateBar .acRoom {
+  justify-content: space-between;
+  padding: 6px 10px 7px;
+  background: linear-gradient(105deg, #90ebdf1c, #729fff0a);
+  border-radius: 11px;
+}
+.climateBar .acRoom b {
+  font-size: 24px;
+  font-weight: 500;
+  color: #e5fffa;
+}
+.climateBar .acRoom strong {
+  color: #b6ecdf;
+  font-size: 12px;
+}
+.climateBar .acPeople {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  color: #ebedef;
+  font-size: 12px;
+  line-height: 1.65;
+  padding: 0 1px 6px;
+  border-bottom: 1px solid #aaccff1a;
+}
+.climateBar .acRow > span {
+  width: 33px;
+  color: #a6bfd0;
+  font-size: 12px;
+}
+#houseThings .acRow button {
+  flex: 1;
+  min-height: 30px;
+  padding: 3px 4px;
+  font-size: 12.5px;
+}
+#houseThings .acRow button:disabled {
+  opacity: 0.57;
+  cursor: default;
+}
+.climateBar output {
+  min-width: 34%;
+  text-align: center;
+  font-size: 18px;
+  font-weight: 600;
+}
+#houseThings .acDo {
+  margin-top: 4px;
+}
+#houseThings .acDo [data-ac-apply] {
+  flex: 1.75;
+  background: #d4eafe;
+  font-weight: 600;
+  color: #14223c;
+}
+#houseThings .acDo [data-ac-off] {
+  color: #ffd8bc;
+}
+#houseThings .acView button {
+  background: none;
+  border-color: transparent;
+  min-height: 24px;
+  color: #bad6ed;
+}
+#houseThings .acView button:hover {
+  background: #adcdeb1c;
+}
+.climateBar .acHint {
+  color: #bad6d9;
+  font-size: 12px;
+  line-height: 1.55;
+  min-height: 1.55em;
+}
+@media (max-width: 400px) {
+  #houseThings .acRow button {
+    font-size: 12px;
+    padding-inline: 2px;
+  }
+  #houseThings .homeMode button {
+    font-size: 12px;
+  }
+  .climateBar .acPeople {
+    flex-direction: column;
+  }
+}

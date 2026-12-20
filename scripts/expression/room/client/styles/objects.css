@@ -1,0 +1,168 @@
+#objectsButton[aria-expanded="true"] {
+  color: var(--warm);
+}
+#roomThings {
+  position: fixed;
+  top: 82px;
+  right: 3.2vw;
+  z-index: 12;
+  width: min(306px, 94vw);
+  max-height: calc(100dvh - 120px);
+  overflow: auto;
+  padding: 16px 18px 14px;
+  box-sizing: border-box;
+  border: var(--edge);
+  color: #f6f3e9;
+  background: linear-gradient(140deg, #17203bed, #101829e8);
+  border-radius: 19px;
+  backdrop-filter: blur(22px);
+  box-shadow:
+    0 16px 48px #050b2033,
+    inset 0 1px #ffffff08;
+  user-select: none;
+  font-size: 13px;
+  line-height: 1.55;
+}
+#roomThings[hidden] {
+  display: none;
+}
+#roomThings :is(.thingTitle, .lampRow, .cupTitle, .propActions) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#roomThings .thingTitle strong {
+  font-weight: 550;
+  margin-right: auto;
+  font-size: 16px;
+  letter-spacing: 0.07em;
+}
+#roomThings .thingTitle button {
+  height: 30px;
+  color: #b6d6ed;
+  font-size: 12px;
+  padding: 2px 4px;
+}
+#roomThings .thingTitle [data-item="close"] {
+  font-size: 20px;
+  color: #b4bfd3;
+  width: 24px;
+}
+#roomThings .lampRow {
+  margin: 10px 0 17px;
+}
+#roomThings :is(.lampRow, .propActions) button {
+  flex: 1;
+  min-height: 36px;
+  background: #a5c4ff0f;
+  border-radius: 11px;
+  border: 1px solid #c1d3ff19;
+  padding: 6px 9px;
+  gap: 6px;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+#roomThings .lampRow button span {
+  margin-left: auto;
+  font-size: 11px;
+  color: #b1bfd3;
+}
+#roomThings .lampRow button[aria-pressed="true"] {
+  color: #ffdfa2;
+  background: #f2bb641a;
+  border-color: #e9bc6f47;
+}
+#roomThings .lampRow button[aria-pressed="true"] span {
+  color: inherit;
+}
+#roomThings svg,
+#objectsButton svg {
+  height: 17px;
+  width: 17px;
+}
+#roomThings .cupTitle {
+  padding: 14px 0 12px;
+  border-top: 1px solid #dae4ff1a;
+  font-weight: 550;
+}
+#roomThings .cupTitle svg {
+  color: #98dbef;
+}
+#roomThings :is(.holder, .level) {
+  font-size: 12px;
+  color: #c1cde2;
+  font-weight: 400;
+}
+#roomThings .level {
+  margin-left: auto;
+  position: relative;
+  min-width: 46px;
+  text-align: right;
+}
+#roomThings .level:after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -3px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(to right, #8ed6ef var(--fill), #b8d8ff20 var(--fill));
+}
+#roomThings .propActions {
+  flex-wrap: wrap;
+}
+#roomThings .propActions button:first-child:not([data-item="cancel"]) {
+  background: #a3d9ee20;
+  color: #bde9ff;
+  border-color: #aedcff30;
+}
+#roomThings .propActions button[data-item="put"] {
+  flex-basis: 100%;
+}
+#roomThings :is(.lampRow, .propActions) button:hover {
+  background: #aecaff30;
+}
+#roomThings .propState {
+  font-size: 12px;
+  color: #b8c7df;
+  margin-top: 10px;
+}
+@media (max-width: 720px) {
+  #objectsButton kbd,
+  #objectsButton svg {
+    display: none;
+  }
+  #roomThings {
+    top: 64px;
+    max-height: calc(100dvh - 80px);
+  }
+}
+
+#roomThings .lampSwitch {
+  display: flex;
+  gap: 2px;
+  flex: 1;
+}
+#roomThings .lampSwitch button:first-child {
+  padding: 6px 7px;
+  gap: 4px;
+  border-radius: 11px 3px 3px 11px;
+}
+#roomThings .lampSwitch .night {
+  flex: 0 0 30px;
+  padding: 0;
+  border-radius: 3px 11px 11px 3px;
+}
+#roomThings .lampSwitch button svg {
+  width: 15px;
+}
+#roomThings .propActions button[data-item="refill"] {
+  font-size: 12px;
+  color: #b9c8da;
+  flex-basis: 100%;
+  border: 0;
+  background: none;
+  min-height: 25px;
+}

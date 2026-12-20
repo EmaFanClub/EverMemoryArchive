@@ -1,0 +1,204 @@
+/* In-panel by default. Pinning only affects the diagnostic view of this room. */
+#rhythmLab {
+  color: #eaf5f5;
+  border: 1px solid #95dcc332;
+  border-radius: 14px;
+  background: linear-gradient(140deg, #6bcdb418, #9dbfe607);
+  padding: 12px;
+  margin: 12px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+#rhythmLab.floating {
+  position: fixed;
+  top: 80px;
+  left: 3.15vw;
+  z-index: 7;
+  width: min(292px, 94vw);
+  max-height: calc(100dvh - 210px);
+  overflow: auto;
+  pointer-events: auto;
+  scrollbar-width: thin;
+  margin: 0;
+  background: linear-gradient(130deg, #12283bed, #111d32df);
+  box-shadow: 0 9px 30px #020a1e2b;
+  backdrop-filter: blur(18px);
+}
+#rhythmLab .rhTop {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+#rhythmLab strong {
+  color: var(--frost);
+  letter-spacing: 0.08em;
+  font-size: 14px;
+}
+#rhythmLab .rhTop time {
+  color: #b4c9da;
+}
+#rhythmLab .rhTop button {
+  margin-left: auto;
+  color: #c5dedc;
+  font-size: 11px;
+  min-height: 23px;
+  padding: 0 2px;
+}
+#rhythmLab .rhRates {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr) 1.65fr;
+  gap: 4px;
+  margin: 8px 0 6px;
+}
+#rhythmLab .rhRates button {
+  background: #e5f4ff0b;
+  border: 1px solid #e5f4ff12;
+  color: #c6d7eb;
+  border-radius: 8px;
+  height: 29px;
+  padding: 0 4px;
+  font-size: 12px;
+}
+#rhythmLab .rhRates button[aria-pressed="true"] {
+  background: #abefdb;
+  color: #122b36;
+  font-weight: 650;
+}
+#rhythmLab .rhRates button:not([aria-pressed="true"]):hover {
+  background: #ffffff1b;
+}
+#rhythmLab .rhRates [data-clock="seek"] {
+  color: var(--warm);
+}
+#rhythmLab .rhPerson {
+  display: grid;
+  grid-template-columns: 43px 1fr auto;
+  align-items: baseline;
+  gap: 0 5px;
+  padding: 7px 1px;
+  border-bottom: 1px solid #dffbff13;
+}
+#rhythmLab .rhPerson b {
+  color: #f1dab3;
+  font-weight: 550;
+}
+#rhythmLab .rhPerson + .rhPerson b {
+  color: var(--frost);
+}
+#rhythmLab .rhPerson span {
+  font-size: 13px;
+  color: #f6f7fe;
+}
+#rhythmLab .rhPerson small {
+  grid-column: 2/-1;
+  font-size: 11px;
+  color: #b1c6de;
+}
+#rhythmLab .rhPerson time {
+  color: #b5ccdb;
+}
+#rhythmLab summary {
+  color: #c7dbeb;
+  cursor: pointer;
+  font-size: 11px;
+  padding: 7px 0 0;
+}
+#rhythmLab ol {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  font-size: 11px;
+  color: #d4e3ea;
+  line-height: 1.9;
+}
+#rhythmLab .rhNote {
+  margin-top: 8px;
+  font-size: 11px;
+  color: #acbfd2;
+}
+#rhythmLab.floating .rhNote {
+  display: none;
+}
+@media (max-width: 680px) {
+  #rhythmLab.floating {
+    top: 70px;
+    left: 10px;
+    max-width: calc(100vw - 20px);
+    max-height: 37dvh;
+  }
+  body:has(#roomThings:not([hidden]), #conversation:not([hidden])) #rhythmLab.floating {
+    display: none;
+  }
+}
+
+#rhythmLab .rhScenes {
+  padding: 10px 0 3px;
+}
+#rhythmLab .rhScenes [hidden],
+#rhythmLab .rhScenes[hidden] {
+  display: none;
+}
+#rhythmLab :is(.rhIntro, .rhMeta, .rhTools) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+#rhythmLab .rhScenes b {
+  color: #b2ebd9;
+  font-weight: 550;
+  letter-spacing: 0.04em;
+}
+#rhythmLab .rhScenes span {
+  font-size: 11px;
+  color: #aec5d7;
+}
+#rhythmLab .rhScenes .rhWarning {
+  color: #ffd8a8;
+}
+#rhythmLab .rhChoices {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+#rhythmLab .rhScenes button {
+  min-height: 31px;
+  min-width: 0;
+  flex: 1;
+  padding: 4px 3px;
+  border-radius: 8px;
+  background: #abefdb0e;
+  border: 1px solid #abefdb24;
+  color: #e3f3ef;
+  font-size: 12px;
+}
+#rhythmLab .rhScenes button:hover {
+  background: #abefdb26;
+  border-color: #abefdb70;
+}
+#rhythmLab .rhScenes button:focus-visible {
+  outline: 2px solid var(--frost);
+}
+#rhythmLab .rhScenes [data-scene="exit"] {
+  color: var(--warm);
+}
+#rhythmLab .rhTrack {
+  height: 3px;
+  margin: 8px 0;
+  border-radius: 4px;
+  background: #e4f8ff18;
+  overflow: hidden;
+}
+#rhythmLab .rhTrack i {
+  display: block;
+  background: #abefdb;
+  height: 100%;
+  transition: width 0.2s;
+}
+#rhythmLab .rhBeat {
+  font-size: 13px;
+  margin: 0 0 8px;
+  color: #f0f4ff;
+}

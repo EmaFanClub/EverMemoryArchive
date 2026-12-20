@@ -1,3 +1,5 @@
+import { encounter } from "./shared-turn.js";
+import { hasReceipt, conversationCue } from "./inbox-receipts.js";
 import { currentOrigin, presentOrigin, withOrigin } from "./origin-store.js";
 import type { ReadingPlan } from "./reading-plan.js";
 import crypto from "node:crypto";
@@ -313,10 +315,12 @@ export async function dispatchWorldDeferElapsedToAgentSession(
     { ...event, ...dialogueForRoute(options?.globalCfg, ctx.safeId, event.world, event.channelId) },
     nowMs, explicitWorldUrl);
 
+  const shared = encounter(path.join(personasDir,ctx.safeId),ctx.projectId,ctx.safeId,options?.globalCfg,
+    event.world,event.channelId,nowMs);
   const res = await observeTurn(path.join(personasDir, ctx.safeId), {
     world: event.world, channel: event.channelId, kind: "defer",
     received: 0, shown: 0, preview: false,
-  }, () => ctx.client.runInPersistentSession(withOrigin(path.join(personasDir,ctx.safeId),prompt), {
+  }, () => ctx.client.runInPersistentSession(withOrigin(path.join(personasDir,ctx.safeId),prompt+shared.hint), {
     sessionId: ctx.targetSessionId,
     agentId: ctx.chat.agentId,
     projectId: ctx.projectId,
@@ -327,6 +331,7 @@ export async function dispatchWorldDeferElapsedToAgentSession(
     title: `${ctx.charName} · ${event.world || "world"} 常驻会话`,
   }));
 
+  shared.finish(res);
   persistSyntheticTurnBubbles({
     safeId: ctx.safeId,
     personasDir,
@@ -400,12 +405,14 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     ctx.safeId,
   );
 
+  const shared = encounter(path.join(personasDir,ctx.safeId),ctx.projectId,ctx.safeId,options?.globalCfg,
+    event.targetWorld,event.targetChannelId,nowMs,[],!!event.preview);
   const res = await observeTurn(path.join(personasDir, ctx.safeId), {
     world: event.targetWorld, channel: event.targetChannelId, kind: event.dueSelfSchedule?.kind ?? "idle",
     received: 0, shown: discoveries?.length ?? 0, preview: !!event.preview,
     reaction: Boolean(drawer && route.initiative === "outgoing" && isDiscoveryWindow(event) && event.sample),
     wakeId: event.dueSelfSchedule ? `wakeup_${event.dueSelfSchedule.id}_${event.nowMs}` : `wakeup_${event.nowMs}`,
-  }, () => ctx.client.runInPersistentSession(presentOrigin(origin, prompt), {
+  }, () => ctx.client.runInPersistentSession(presentOrigin(origin, prompt+shared.hint), {
     sessionId: ctx.targetSessionId,
     agentId: ctx.chat.agentId,
     projectId: ctx.projectId,
@@ -418,6 +425,7 @@ export async function dispatchWorldIdleWakeupToAgentSession(
   }));
 
   const postedBubbles = routeSpeech(res.worldPosts, event.targetWorld, event.targetChannelId);
+  shared.finish(res);
   persistSyntheticTurnBubbles({
     safeId: ctx.safeId,
     personasDir,
@@ -604,6 +612,9 @@ export async function dispatchWorldInputToAgentSession(
   personasDir = getPersonasDir(),
   options?: CompanionSessionDispatchOptions & {
     mediaScratchpad?: EmaMediaScratchpad;
+    perception?: import("@prism-shadow/EverMemoryArchive").ContextPerception;
+    responses?: ReturnType<typeof import("./inbox-receipts.js").responseAccess>;
+    inboundStage?: (stage:"submitted"|"returned"|"posted"|"phone")=>void;
   },
 ): Promise<{
   personaId: string;
@@ -702,8 +713,13 @@ export async function dispatchWorldInputToAgentSession(
   }
   const lookup = route.dialogue === "native" && pin && !placeReceipts.length
     ? recallWindow(path.join(personasDir, ctx.safeId), pin, primaryWorld, primaryChannel, nowMs) : undefined;
+  const shared = encounter(path.join(personasDir,ctx.safeId),ctx.projectId,ctx.safeId,options?.globalCfg,
+    primaryWorld,primaryChannel,nowMs,batch);
+  const cue=conversationCue(batch,!!shared.hint);
+  const context=options?.perception?.turn({actor:ctx.safeId,world:primaryWorld,channel:primaryChannel},!!cue);
   const prompt = buildWorldAgentTurnPrompt(normalizedBatch, nowMs, explicitWorldUrl, {
     ...route,
+    pairedConversation:!!cue,contextLine:context?.include,
     recentReading: lookup?.id,
     placeReceipts,
     ...(route.stickerDrawer && route.dialogue === "native"
@@ -718,7 +734,11 @@ export async function dispatchWorldInputToAgentSession(
   const res = await observeTurn(path.join(personasDir, ctx.safeId), {
     world: primaryWorld, channel: primaryChannel, kind: "chat",
     received: normalizedBatch.length, shown: 0, preview: false,
-  }, () => ctx.client.runInPersistentSession(withOrigin(path.join(personasDir,ctx.safeId),prompt), {
+  }, async () => {
+    const contact=options?.responses?.begin(ctx.safeId,batch,()=>options?.inboundStage?.("phone"));
+    try{
+    const framed=withOrigin(path.join(personasDir,ctx.safeId),prompt+cue+shared.hint+(contact?.hint??""));
+    const pending=ctx.client.runInPersistentSession(framed, {
     sessionId: ctx.targetSessionId,
     agentId: ctx.chat.agentId,
     projectId: ctx.projectId,
@@ -728,8 +748,23 @@ export async function dispatchWorldInputToAgentSession(
     thinkingLevel: ctx.thinkingLevel,
     title: `${ctx.charName} · ${primaryWorld} 常驻会话`,
     ...(inlineImageUrls.length > 0 ? { images: inlineImageUrls } : {}),
-  })).finally(() => lookup?.close());
+    });
+    context?.submitted();
+    options?.inboundStage?.("submitted");
+    const response=await pending.then(result=>{
+      context?.settled(true);
+      return result;
+    },err=>{
+      context?.settled(false);
+      throw err;
+    });
+    options?.inboundStage?.("returned");
+    if(hasReceipt(response,primaryWorld,primaryChannel))options?.inboundStage?.("posted");
+    return response;
+    }finally{contact?.close();}
+  }).finally(() => lookup?.close());
 
+  shared.finish(res);
   const nowIso = new Date(nowMs).toISOString();
   const latestChat = getPersonaChatState(ctx.safeId, personasDir);
   for (const item of normalizedBatch) {

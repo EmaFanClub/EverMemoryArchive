@@ -583,7 +583,8 @@ export class ObserverGroupContextBuffer {
     if (list) this.groups.set(groupId, list.filter(m => m.messageId !== messageId));
   }
 
-  record(msg: ObserverGroupContextMessage, nowMs: number = Date.now()): boolean {
+  record(msg: ObserverGroupContextMessage, nowMs: number = Date.now(),
+    onStored?:(item:ObserverGroupContextMessage)=>void): boolean {
     if (!msg.groupId || !msg.text) return false;
     if (msg.groupId.length > OBSERVER_CONTEXT_MAX_ID_CHARS || msg.messageId.length > OBSERVER_CONTEXT_MAX_ID_CHARS) {
       return false;
@@ -622,6 +623,7 @@ export class ObserverGroupContextBuffer {
     // Refresh insertion order for LRU group eviction
     this.groups.delete(normalized.groupId);
     this.groups.set(normalized.groupId, list);
+    if (onStored && list.includes(normalized)) onStored(normalized);
     return true;
   }
 

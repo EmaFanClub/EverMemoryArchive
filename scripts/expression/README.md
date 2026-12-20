@@ -55,3 +55,8 @@ The gate beats the deployed planner on clean isolated digits. It has no confiden
 filter. Both degrade in noise. This tests relative translation, **not** absolute
 syllable alignment, Mandarin conversation, whether the Actor should smile, or whether
 the animation is preferred. Do not tune against this benchmark and call it a fresh test.
+
+## Local two-person room
+
+[Room development and tests](room/README.md) live beside the desktop OSC lab.
+The renderer is an opt-in workspace tool, not a runtime dependency of the EMA package.

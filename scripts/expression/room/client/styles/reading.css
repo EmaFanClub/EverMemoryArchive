@@ -1,0 +1,268 @@
+/* HD0 · 共读。导航与书面和 3D 书共用同一跨页。 */
+#readControl {
+  color: #cbf2e7;
+  border-color: #9bdccc82;
+}
+#readControl svg {
+  width: 18px;
+  height: 18px;
+}
+:root:not([data-together]) #dock.onWay #call,
+#dock.onWay .help {
+  display: none;
+}
+#dock.onWay .bar {
+  gap: 10px;
+}
+#dock.onWay #readControl {
+  color: #ffebbd;
+  border-color: #d5b68585;
+}
+#dock.onWay .bar button {
+  padding: 8px 18px;
+  font-size: 14px;
+}
+#leaves {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  color: #fff2da;
+  pointer-events: none;
+}
+#leaves nav,
+#leaves .readLine {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#leaves .readLine {
+  gap: 15px;
+  margin-bottom: 3px;
+  text-shadow:
+    0 1px 4px #16101b,
+    0 1px 12px #060917,
+    0 1px 22px #070b16;
+  color: #fff9ef;
+}
+#leaves .readLine span {
+  font: italic 15px Georgia;
+  color: #f4d398;
+  letter-spacing: 0.08em;
+  border-right: 1px solid #e6c3868c;
+  padding-right: 12px;
+}
+#leaves .readLine strong {
+  font:
+    500 clamp(16px, 2vw, 21px)/1.6 "Songti SC",
+    "SimSun",
+    serif;
+  letter-spacing: 0.095em;
+}
+#leaves nav {
+  pointer-events: auto;
+  gap: 7px;
+  padding: 4px 6px;
+  border-radius: 99px;
+  border: 1px solid #ffe5b734;
+  background: linear-gradient(115deg, #0b172ae8, #1d242fe0);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 7px 20px #070e2038;
+  margin-bottom: 11px;
+}
+#leaves nav i {
+  width: 1px;
+  height: 17px;
+  background: #fff2db52;
+  box-shadow: none;
+  border-radius: 0;
+}
+#leaves nav button {
+  width: 36px;
+  height: 36px;
+  font: 22px Georgia;
+  border-radius: 50%;
+  color: #ffe0ac;
+}
+#leaves nav button:hover:not(:disabled) {
+  background: #d9b68622;
+}
+#leaves nav button:disabled {
+  opacity: 0.36;
+}
+#leaves nav [data-act="fullText"] {
+  width: auto;
+  border-radius: 19px;
+  padding: 0 13px;
+  font: 13px "Microsoft YaHei UI";
+  color: #ffedca;
+}
+#leaves .folio {
+  display: flex;
+  gap: 13px;
+  align-items: baseline;
+  padding: 0 4px;
+}
+.folio b {
+  font:
+    600 14px/1.1 "SimSun",
+    serif;
+  letter-spacing: 0.11em;
+}
+.folio small {
+  font:
+    12px Georgia,
+    "Microsoft YaHei UI";
+  color: #dfd5c5;
+}
+#leaves .spread {
+  pointer-events: auto;
+  user-select: text;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: #2f5155;
+  border: 3px solid #2f5155;
+  box-shadow:
+    0 1px 1px 1px #d8b991,
+    0 10px 32px #050d1b66;
+  border-radius: 7px;
+  max-height: calc(100vh - 248px);
+  overflow: auto;
+  scrollbar-width: thin;
+  margin-bottom: 7px;
+}
+.spread article {
+  background: linear-gradient(90deg, #f8eed9 0%, #fff8e9 68%, #f1e6d1 96%, #d1bfa8);
+  font:
+    clamp(12px, min(2.61vw, 2.2vh), 18px)/1.96 "Songti SC",
+    "SimSun",
+    serif;
+  color: #3d3430;
+  text-align: left;
+  position: relative;
+  padding: 0.95em 1.45em 2.6em;
+  min-height: 24em;
+  width: 16.65em;
+}
+.spread article + article {
+  background: linear-gradient(90deg, #cdbda6, #f7eddb 6%, #fffaea 43%, #f3e9d3);
+}
+.spread article div {
+  padding: 0 0.18em;
+  white-space: pre;
+  letter-spacing: 0.02em;
+}
+.spread article div.here {
+  background: #e9bb6544;
+  color: #70442a;
+  border-radius: 3px;
+}
+.spread article h3 {
+  margin: 0 0 0.85em;
+  border-bottom: 1px solid #9d836958;
+  padding: 0 0 0.35em;
+  text-align: center;
+  color: #896d51;
+  letter-spacing: 0.32em;
+  font:
+    normal 0.72em/1.7 "SimSun",
+    serif;
+}
+.spread footer {
+  position: absolute;
+  width: 100%;
+  left: 0;
+  bottom: 1.1em;
+  text-align: center;
+  font: italic 0.8em Georgia;
+  color: #956e46;
+}
+body:has(#dock.withBook:not([hidden])) .shade {
+  background: linear-gradient(
+    180deg,
+    #0c122d87,
+    transparent 19%,
+    transparent 54%,
+    #060e1c68 73%,
+    #080e21bc 99%
+  );
+}
+@media (min-width: 980px) and (min-height: 565px) {
+  #leaves .spread {
+    position: fixed;
+    left: calc(50% + 4vw);
+    bottom: 108px;
+  }
+  .spread article {
+    font-size: clamp(12px, min(1.255vw, 2.17vh), 18px);
+  }
+}
+@media (max-width: 760px) {
+  .bar {
+    gap: 8px;
+  }
+  .bar button {
+    padding: 10px 14px;
+    gap: 6px;
+  }
+}
+@media (max-width: 585px) {
+  .bar kbd,
+  #readControl svg {
+    display: none;
+  }
+  .bar button {
+    font-size: 13px;
+    padding: 9px 11px;
+  }
+  #leaves .folio {
+    gap: 7px;
+  }
+  #leaves nav {
+    gap: 2px;
+  }
+  #leaves nav [data-act="fullText"] {
+    padding: 0 9px;
+  }
+  #dock.withBook {
+    bottom: 12px;
+  }
+  .spread article {
+    font-size: min(2.6vw, 14px);
+    padding: 1em 0.8em 2.5em;
+    width: 15.7em;
+  }
+}
+@media (max-height: 520px) {
+  #dock {
+    bottom: 8px;
+  }
+  .help,
+  #leaves .readLine {
+    display: none;
+  }
+  #leaves .spread {
+    max-height: calc(100vh - 187px);
+  }
+}
+@media (max-width: 979px), (max-height: 564px) {
+  .spread article {
+    font-size: clamp(11px, min(2.58vw, 1.66vh), 18px);
+  }
+  #leaves .spread {
+    max-height: 43vh;
+  }
+}
+#hugControl[aria-pressed="true"] {
+  color: #ffe0aa;
+  border-color: #eaca8aa3;
+}
+@media (max-width: 485px) {
+  #dock.onWay .bar {
+    gap: 6px;
+  }
+  #dock.onWay .bar button {
+    padding: 8px 10px;
+    font-size: 13px;
+  }
+}

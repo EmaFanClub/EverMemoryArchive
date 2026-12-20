@@ -7,7 +7,7 @@
 
 import crypto from "node:crypto";
 import { QQParty } from "./party.js";
-import type { PartyAttention } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import type { ContextHandle, ContextSink, PartyAttention } from "@prism-shadow/EverMemoryArchive/world-sdk";
 import { BoundFlowPairs } from "./flow-pairs.js";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
@@ -53,6 +53,9 @@ export class QQBotObserverBridge {
   private readonly deps: QQBotObserverBridgeDeps;
   private readonly observerContext = new ObserverGroupContextBuffer();
   private readonly boundPairs = new BoundFlowPairs();
+  private readonly contextHandles = new WeakMap<object, ContextHandle>();
+  private contextSink?: ContextSink;
+  bindContextPerception(sink: ContextSink) { this.contextSink = sink; }
   private readonly party: QQParty;
   private readonly seenObserverFlowIds = new Set<string>();
   private observerPushCount = 0;
@@ -96,6 +99,7 @@ export class QQBotObserverBridge {
   }
 
   dispose(): void {
+    this.contextSink = undefined;
     this.boundPairs.dispose();
     this.party.dispose();
     this.wsObserver.dispose();
@@ -267,12 +271,16 @@ export class QQBotObserverBridge {
                 ...nextItem,
                 metadata: {
                   ...(nextItem.metadata ?? {}),
-                  recentGroupContext: recent.map((m) => ({
-                    sender: m.senderName,
-                    ...(m.partyAudience === "member" ? { audience: "member" } : {}),
-                    text: m.text,
-                    eventTime: m.eventTime,
-                  })),
+                  recentGroupContext: recent.map(m => {
+                    const line = {
+                      sender: m.senderName,
+                      ...(m.partyAudience === "member" ? { audience: "member" } : {}),
+                      text: m.text,
+                      eventTime: m.eventTime,
+                    };
+                    this.contextHandles.get(m)?.bind(line);
+                    return line;
+                  }),
                 },
               };
             }
@@ -436,9 +444,10 @@ export class QQBotObserverBridge {
     if (ctxMsg.userId === cfg.observerBotUserId) return;
     if (attention?.action === "context" && attention.reason === "addressed_elsewhere")
       ctxMsg.partyAudience = "member";
+    let stored:object|undefined;
     if (attention?.action !== "context" || attention.reason !== "stale")
-      this.observerContext.record(ctxMsg, nowMs);
-    this.maybeForwardLiveFlow(ctxMsg, body, nowMs, attention);
+      this.observerContext.record(ctxMsg, nowMs, item=>{stored=item;});
+    this.maybeForwardLiveFlow(ctxMsg, body, nowMs, attention, stored);
   }
 
   private resolveOfficialChannelForObserverGroup(
@@ -470,6 +479,7 @@ export class QQBotObserverBridge {
     rawBody: unknown,
     nowMs: number,
     attention?: PartyAttention,
+    stored?: object,
   ): void {
     const mapped = this.resolveOfficialChannelForObserverGroup(ctxMsg.groupId);
     if (!mapped) return;
@@ -477,7 +487,33 @@ export class QQBotObserverBridge {
     // Mechanism-only gate: forward whenever QQ's real persistent 60-min passive reply window is open
     // (survives server restarts; no artificial 8-minute timer or closing-cue regex deafening).
     const activeWindow = this.deps.store.getActiveReplyWindow(mapped.channelId, nowMs);
-    if (!activeWindow) return;
+    if (!activeWindow) {
+      // Never manufacture a dispatch, alter a reply window or cancel a
+      // scheduler. Only observe authenticated, newly buffered, linked speech.
+      if (!stored || !this.contextSink || attention?.action==="context") return;
+      const cfg=this.deps.getConfig();
+      if (!cfg.observerBotUserId || !ctxMsg.userId || !ctxMsg.messageId ||
+          !Object.values(cfg.observerUserMap??{}).includes(ctxMsg.userId)) return;
+      const raw=(rawBody && typeof rawBody==="object" ? rawBody : {}) as Record<string,unknown>;
+      if (raw.self_id!==undefined && String(raw.self_id)===ctxMsg.userId ||
+          Array.isArray(raw.message) && raw.message.some(x=>x?.type==="at") ||
+          typeof raw.raw_message==="string" && /\[CQ:at,/i.test(raw.raw_message))return;
+      const key="msg:"+ctxMsg.groupId+":"+ctxMsg.messageId;
+      if(this.seenObserverFlowIds.has(key))return;
+      try {
+        const receipt=this.contextSink({channel:mapped.channelId,sender:"obs:"+ctxMsg.userId,reason:"reply-unavailable"});
+        if(!receipt)return;
+        this.contextHandles.set(stored,receipt);
+        this.remember(key);
+        // Do not suppress an official delivery just because we saw it first.
+        const {groupId,messageId}=ctxMsg;
+        this.boundPairs.accept(mapped.channelId,ctxMsg.userId,ctxMsg.text,ctxMsg.eventTime,nowMs,undefined,()=>{
+          this.observerContext.forget(groupId,messageId);
+          receipt.supersede();
+        });
+      } catch { /* context is still valid when telemetry is offline */ }
+      return;
+    }
 
     let flow: LiveFlowChannelState | undefined = this.deps.liveFlowByChannel.get(mapped.channelId);
     if (!flow) {
@@ -537,16 +573,12 @@ export class QQBotObserverBridge {
       ? `msg:${ctxMsg.groupId}:${ctxMsg.messageId}`
       : `txt:${ctxMsg.groupId}:${ctxMsg.userId}:${Math.floor(nowMs / 2000)}:${content.slice(0, 40)}`;
     if (this.seenObserverFlowIds.has(dedupeKey)) {
-      if (attention?.action !== "context" && bound && Object.values(bound).includes(ctxMsg.userId)) {
+      if (stored && attention?.action !== "context" && bound && Object.values(bound).includes(ctxMsg.userId)) {
         this.observerContext.forget(ctxMsg.groupId, ctxMsg.messageId);
       }
       return;
     }
-    this.seenObserverFlowIds.add(dedupeKey);
-    if (this.seenObserverFlowIds.size > 300) {
-      const oldest = this.seenObserverFlowIds.values().next().value;
-      if (oldest) this.seenObserverFlowIds.delete(oldest);
-    }
+    this.remember(dedupeKey);
 
     // Never queue a positive reply-to-peer or stale replay as new user input:
     // otherwise even a silent turn cancels an arrangement and advances the watermark.
@@ -599,6 +631,14 @@ export class QQBotObserverBridge {
       if (this.boundPairs.accept(mapped.channelId, ctxMsg.userId, content, ctxMsg.eventTime, nowMs, forward)) return;
     }
     forward();
+  }
+
+  private remember(key:string){
+    this.seenObserverFlowIds.add(key);
+    if (this.seenObserverFlowIds.size > 300) {
+      const oldest = this.seenObserverFlowIds.values().next().value;
+      if (oldest) this.seenObserverFlowIds.delete(oldest);
+    }
   }
 
   private resolveObserverGroupIdForOfficialGroup(

@@ -1,0 +1,75 @@
+{
+  "name": "@penguinharness/ema-world-room",
+  "version": "0.1.21",
+  "description": "Penguin Workbench for EMA rooms, with separate local scene and appearance packages.",
+  "keywords": [
+    "penguin-plugin",
+    "penguinharness",
+    "ema",
+    "ema-world",
+    "penguin-workbench",
+    "threejs"
+  ],
+  "author": "Ema Fan Club",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EmaFanClub/EverMemoryArchive.git",
+    "directory": "packages/ema-world-room"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/index.js",
+    "dist/index.d.ts",
+    "ifaces.json",
+    "README.md",
+    "workbenches/room/index.ts",
+    "workbenches/room/package.json",
+    "workbenches/room/ui/index.html",
+    "workbenches/room/ui/icon.svg",
+    "workbenches/room/ui/style.css",
+    "workbenches/room/ui/dist/app.js",
+    "workbenches/room/ui/dist/hd0/index.html",
+    "workbenches/room/ui/dist/hd0/entry.js",
+    "workbenches/room/ui/dist/hd0/boot.mjs",
+    "workbenches/room/ui/dist/hd0/rig.mjs",
+    "workbenches/room/ui/dist/hd0/behavior.mjs",
+    "workbenches/room/ui/dist/hd0/camera.mjs",
+    "workbenches/room/ui/dist/hd0/tuning.json",
+    "workbenches/room/ui/dist/hd0/room.css",
+    "workbenches/room/ui/dist/hd0/vendor/three.core.min.js",
+    "workbenches/room/ui/dist/hd0/vendor/three.module.min.js",
+    "workbenches/room/ui/dist/hd0/vendor/LICENSE"
+  ],
+  "scripts": {
+    "gen:ifaces": "penguin-gen-ifaces --project tsconfig.json --out ifaces.json",
+    "build": "pnpm run gen:ifaces && tsup && node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
+    "pack:asset": "node tools/pack.mjs",
+    "prepack": "node tools/check-release.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "peerDependencies": {
+    "@prismshadow/penguin-core": ">=0.2.21"
+  },
+  "peerDependenciesMeta": {
+    "@prismshadow/penguin-core": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@prismshadow/penguin-core": "^0.2.21",
+    "hono": "^4.13.16"
+  }
+}

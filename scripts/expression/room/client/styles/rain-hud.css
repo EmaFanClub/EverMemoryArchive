@@ -1,0 +1,708 @@
+/* HD0 / listening. Explicitly opt in only after the Studio shell has mounted
+   the alternative entry points. Non-Studio and legacy shells keep their HUD. */
+html[data-rain] {
+  --book-face: "Noto Serif SC", STSong, SimSun, serif;
+  --star-ink: #ffe0aa;
+  --rain-shadow: 0 1px 3px #070919, 0 0 12px #070a19, 0 0 24px #0b0c1e;
+}
+[data-rain]:not([data-rain-tray]):not(:has(#sync.bad, #panel:not([hidden]))) header {
+  visibility: hidden;
+}
+#rainStop {
+  position: fixed;
+  z-index: 9;
+  top: 15px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 7px 18px;
+  min-height: 38px;
+  white-space: nowrap;
+  font-size: 14px;
+  color: var(--star-ink);
+  text-shadow: var(--rain-shadow);
+  background: linear-gradient(90deg, transparent, #10132adb 16% 84%, transparent);
+}
+[data-rain] .shade {
+  background: radial-gradient(ellipse 76% 80% at 52% 50%, transparent 43%, #090d221c);
+}
+[data-rain] #room.rainOver:not(:active) {
+  cursor: pointer;
+}
+[data-rain] #room {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+}
+[data-rain] #tag {
+  visibility: hidden;
+  pointer-events: none;
+}
+[data-rain] header {
+  padding: 18px 3vw 25px 75px;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+[data-rain] header .id svg {
+  display: none;
+}
+[data-rain] header .tools {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+[data-rain] header .tools button {
+  filter: drop-shadow(0 1px 4px #060715);
+}
+[data-rain] header #sync.ok {
+  display: none;
+}
+[data-rain]:has(#panel:not([hidden])) header .tools #sync.ok {
+  display: flex;
+}
+[data-rain]:has(#panel:not([hidden])) header .tools #sync.ok span {
+  display: block;
+}
+[data-rain]:not([data-rain-tray]) header .id,
+[data-rain]:not([data-rain-tray]) #rainStrip,
+[data-rain]:not([data-rain-tray]) header .tools > button:not(.bad),
+[data-rain]:not([data-rain-tray]) #dock .bar > :is(#call, #talk, #compassButton) {
+  display: none;
+}
+[data-rain]:not([data-rain-tray]) header .tools:has(.bad) {
+  margin-left: auto;
+}
+[data-rain]:not([data-rain-tray]) #dock .bar {
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  pointer-events: none;
+}
+[data-rain] #dock .bar > :is(#compass, #patChoices, #touchBar) {
+  pointer-events: auto;
+}
+[data-rain]:not([data-rain-tray]) #placeStatus:not(.atMonitor):not(:has(#atlasTools:not([hidden]))) {
+  visibility: hidden;
+  pointer-events: none;
+}
+[data-rain-tray] header {
+  background: linear-gradient(#090e26db, transparent);
+  text-shadow: var(--rain-shadow);
+}
+[data-rain-tray] #tag {
+  visibility: visible;
+}
+[data-rain-tray] #dock[data-compass] .bar {
+  background: linear-gradient(90deg, transparent, #0d142ba8 18%, #111932b8 82%, transparent);
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+  padding: 6px 28px;
+  gap: 8px;
+}
+[data-rain-tray] #dock[data-compass] .bar > #compassButton {
+  background: none;
+  color: var(--star-ink);
+}
+[data-rain] #dock .bar > :is(#compassButton, #call, #talk) {
+  text-shadow: var(--rain-shadow);
+  font-size: 16px;
+  letter-spacing: 0.075em;
+}
+[data-rain] #rainStrip {
+  display: flex;
+  gap: 20px;
+  flex-wrap: wrap;
+  pointer-events: auto;
+  margin-left: auto;
+  color: #fff3d9;
+}
+[data-rain] #rainStrip button {
+  min-height: 36px;
+  text-shadow: var(--rain-shadow);
+  font-size: 14px;
+}
+[data-rain] #rainEdge {
+  position: fixed;
+  top: 12px;
+  left: 15px;
+  height: 50px;
+  width: 50px;
+  z-index: 7;
+  opacity: 0;
+  color: var(--star-ink);
+  transition: opacity 0.22s;
+}
+[data-rain] #rainEdge svg {
+  width: 36px;
+  height: 34px;
+  filter: drop-shadow(0 1px 4px #08091d);
+}
+[data-rain] #rainEdge:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  opacity: 1;
+}
+[data-rain]:has(
+    #conversation:not([hidden]),
+    #panel:not([hidden]),
+    #compass:not([hidden]),
+    #roomThings:not([hidden])
+  )
+  #rainEdge {
+  display: none;
+}
+[data-rain] #rainTip {
+  position: fixed;
+  bottom: 6%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 11px 30px;
+  text-align: center;
+  width: max-content;
+  max-width: 94vw;
+  letter-spacing: 0.12em;
+  font-size: 13px;
+  color: #fff4dc;
+  text-shadow: var(--rain-shadow);
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, #0c102598 18% 82%, transparent);
+  animation: rainFade 4.5s both;
+}
+[data-rain]:has(#say:not([hidden]), #conversation:not([hidden]), #roomOffer, #toast:not([hidden]))
+  #rainTip {
+  display: none;
+}
+/* The primary verb floats beside the actual pointer. No hit box covers a prop. */
+#rainMark {
+  width: max-content;
+  position: fixed;
+  pointer-events: none;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  color: var(--star-ink);
+  gap: 0.53em;
+  text-shadow: var(--rain-shadow);
+  transform: translate(0.8em, calc(-100% - 0.5em));
+  font-size: clamp(15px, 1.45vw, 22px);
+  letter-spacing: 0.075em;
+  filter: drop-shadow(0 1px 3px #100e22a6);
+}
+#rainMark.rainWest {
+  flex-direction: row-reverse;
+  transform: translate(calc(-100% - 0.8em), calc(-100% - 0.5em));
+}
+#rainMark.rainLow {
+  margin-top: 5.5em;
+}
+#rainMark > svg {
+  width: 1.95em;
+  height: 1.95em;
+  stroke-width: 1.25;
+  filter: drop-shadow(0 0 0.42em #fdd99f80);
+}
+#rainMark span {
+  position: relative;
+  max-width: min(calc(48vw - 4em), 21em);
+  padding: 0.24em 0.45em;
+}
+#rainMark span::before {
+  position: absolute;
+  z-index: -1;
+  content: "";
+  inset: -25% -29% -25% -29%;
+  background: radial-gradient(ellipse closest-side, #0e132bef 0%, #10162bae 55%, transparent);
+}
+#rainMark b {
+  display: block;
+  font-weight: 530;
+  color: #fff9ed;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+#rainMark small {
+  display: block;
+  font-size: 0.82em;
+}
+#rainMark.rainPaper span {
+  max-width: min(calc(41vw - 4em), 20em);
+  margin-inline-start: clamp(40px, 7vw, 114px);
+}
+#rainMark.rainPaper.rainWest span {
+  margin-inline: 0 clamp(40px, 7vw, 114px);
+}
+#rainMark.rainPaper span::after {
+  content: "";
+  position: absolute;
+  height: 1px;
+  top: 50%;
+  right: 100%;
+  width: clamp(40px, 7vw, 114px);
+  background: linear-gradient(90deg, #f9d69f, #fff0cf77);
+}
+#rainMark.rainPaper.rainWest span::after {
+  left: 100%;
+  right: auto;
+}
+#rainMark.rainPaper b {
+  font: 650 1.24em/1.55 var(--book-face);
+  letter-spacing: 0.14em;
+  border-bottom: 1px solid #ffe8bca6;
+  margin-bottom: 0.28em;
+  padding-bottom: 0.15em;
+  color: #fff2cf;
+}
+/* The context wheel is modal only for one selection. Its outer arc, gaps
+   and centre do not belong to the camera or an underlying object. */
+#rainWheel {
+  position: fixed;
+  inset: 0;
+  z-index: 22;
+  touch-action: none;
+  overscroll-behavior: contain;
+  background: #090b2014;
+  animation: rainIn 0.14s ease-out;
+}
+.rainDisk {
+  position: absolute;
+  width: min(430px, max(330px, 34vw), calc(100vw - 18px), calc(100dvh - 18px));
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  isolation: isolate;
+  container-type: inline-size;
+}
+.rainDisk > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--star-ink);
+  stroke-width: 0.9;
+  filter: drop-shadow(0 11px 23px #01042677);
+}
+.rainSlices path {
+  pointer-events: visiblePainted;
+  stroke: #f9e6bac2;
+  stroke-width: 0.78;
+  fill: transparent;
+  cursor: pointer;
+}
+.rainSlices path.on {
+  fill: url(#rainGold);
+  stroke: #fff9d8;
+}
+.rainDisk button {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  flex-direction: column;
+  gap: 0.35em;
+  min-width: 20cqw;
+  min-height: 20cqw;
+  font-size: 4.1cqw;
+  letter-spacing: 0.06em;
+  line-height: 1.38;
+  color: #fff6e3;
+  transition: color 0.1s;
+  white-space: nowrap;
+}
+.rainDisk button svg {
+  width: 2.05em;
+  height: 2.05em;
+  stroke-width: 1.45;
+}
+.rainDisk button.on,
+.rainDisk button.on:hover {
+  color: #191d38;
+  filter: none;
+}
+#rainBack {
+  top: 50%;
+  left: 50%;
+  color: var(--star-ink);
+  font-family: var(--book-face);
+  font-weight: 640;
+  letter-spacing: 0.14em;
+}
+/* Keep the confirmation on the spoke. Distinguish composing an invitation
+   from a local two-person action before, not after, a user selects it. */
+.rainDisk button[data-verb] {
+  min-height: 22cqw;
+  gap: 0.22em;
+  min-width: 0;
+  padding: 0;
+  width: 24cqw;
+  font-size: 4cqw;
+  line-height: 1.18;
+}
+.rainDisk button[data-verb] svg {
+  width: 1.72em;
+  height: 1.72em;
+}
+.rainDisk button[data-verb].long span {
+  font-size: 3.46cqw;
+  letter-spacing: 0.015em;
+}
+.rainDisk button[data-verb]:not([data-hint=""])::after {
+  content: attr(data-hint);
+  font-size: 2.95cqw;
+  color: var(--star-ink);
+  line-height: 1.13;
+  letter-spacing: 0.04em;
+  font-weight: 450;
+}
+.rainDisk button[data-verb].branch::after {
+  content: "◇";
+  font-size: 3.15cqw;
+  line-height: 0.94;
+}
+.rainDisk button[data-verb].on::after {
+  color: #473a2f;
+}
+#rainBack {
+  font-size: 3.65cqw;
+  gap: 0.24em;
+  min-width: 20cqw;
+  letter-spacing: 0.035em;
+}
+#rainBack.parent svg {
+  display: none;
+}
+#rainBack.parent::after {
+  content: "↶ 返回";
+  font:
+    450 3.15cqw/1.4 system-ui,
+    sans-serif;
+  color: #d4d7ea;
+}
+#rainBack.parent {
+  font-size: 3.55cqw;
+}
+.rainDisk button[data-hint="共享书位"]:not(.on)::after {
+  color: #a9eee4;
+}
+.rainDisk button[data-hint="邀请草稿"]:not(.on)::after {
+  color: #c7e3ff;
+}
+#rainLive {
+  position: absolute;
+  right: 16px;
+  top: 14px;
+  padding: 10px 16px;
+  color: #ffdfac;
+  background: #131c33ed;
+  border-bottom: 1px solid #ffe0aa96;
+  z-index: 2;
+  font-size: 14px;
+}
+#rainBack:focus-visible {
+  outline: none;
+}
+#rainBack svg {
+  filter: drop-shadow(0 0 8px #ffdaa864);
+}
+/* Last line in play; the same DOM node becomes a dialogue caption while typing.
+   Never duplicate the aria-live text, stop button, consent or transcript. */
+[data-rain] #dock {
+  width: min(90vw, 1220px);
+  bottom: max(4.7vh, env(safe-area-inset-bottom));
+}
+[data-rain] #dock #liveSpeech {
+  width: 100%;
+  pointer-events: none;
+}
+[data-rain] #dock #roomOffer {
+  pointer-events: auto;
+}
+[data-rain] #liveSpeech #say {
+  border: 0;
+  border-radius: 0;
+  backdrop-filter: none;
+  background: none;
+  box-shadow: none;
+  text-shadow: var(--rain-shadow);
+  max-width: 100%;
+  width: 100%;
+  padding: 0;
+  gap: 0.6em;
+  overflow: visible;
+}
+[data-rain] #dock #say {
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  margin: 0;
+}
+[data-rain] #dock #say::before {
+  position: absolute;
+  z-index: -1;
+  content: "";
+  inset: -130% -10vw -8vh;
+  pointer-events: none;
+  background: linear-gradient(transparent, #090a1e89 80%, #090a1e99);
+}
+[data-rain] #liveSpeech #say .who::before {
+  display: none;
+}
+[data-rain] #dock #liveSpeech #say .who {
+  font-size: 0;
+  gap: 0;
+}
+[data-rain] #dock #liveSpeech .who > svg {
+  display: none;
+}
+[data-rain] #dock .voiceStop {
+  pointer-events: auto;
+  font-size: 14px;
+}
+#myLine[hidden] { display:none }
+#myLine {
+  position: fixed;
+  z-index: 32;
+  top: max(12dvh, 78px);
+  right: max(5vw, env(safe-area-inset-right));
+  display: flex;
+  align-items: baseline;
+  gap: .85em;
+  box-sizing: border-box;
+  max-width: min(72vw, 32em);
+  padding: .76em 1.22em;
+  color: #fff9ee;
+  background: linear-gradient(112deg, #181d36ce, #141931ae);
+  border: 1px solid #ffe1a943;
+  border-radius: 1.25em .3em 1.25em 1.25em;
+  box-shadow: 0 7px 26px #0c102641;
+  backdrop-filter: blur(14px);
+  pointer-events: none;
+  user-select: none;
+  font: 550 clamp(15px,1.6vw,23px)/1.6 var(--book-face,serif);
+  animation: room-echo var(--linger) ease both;
+}
+body:has(#myLine:not([hidden])) #toast {
+  top: max(12px,env(safe-area-inset-top));
+  width: max-content;
+  max-width: min(84vw,34em);
+}
+#myLine span { font-size: .75em; color: #ffda96; white-space:nowrap }
+#myLine p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+@keyframes room-echo {
+  0%,100% {opacity:0}
+  5%,87% {opacity:1}
+}
+@media (prefers-reduced-motion:reduce){ #myLine { animation:none } }
+[data-rain] #liveSpeech #say p {
+  overflow-y: auto;
+  scroll-behavior: auto;
+  scrollbar-width: none;
+  text-align: center;
+  line-height: 1.65;
+  letter-spacing: 0.045em;
+  font-size: clamp(16px, 1.83vw, 29px);
+  text-shadow: var(--rain-shadow);
+  color: #fffaf2;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  max-height: min(22dvh, 8.25em);
+}
+[data-rain] #dock #say p {
+  pointer-events: auto;
+  max-width: min(76vw, 40em);
+  cursor: auto;
+}
+[data-rain] body:has(#conversation:not([hidden]):not([data-history])) .shade {
+  background: linear-gradient(transparent 53%, #0d102523 61%, #10142da0 77%, #090e25f2);
+}
+html[data-rain] #conversation:not([data-history]) {
+  width: min(84vw, 1320px);
+  padding: 5px 2px;
+  bottom: max(4dvh, env(safe-area-inset-bottom));
+  max-height: 90dvh;
+}
+[data-rain] #conversation:not([data-history]) #liveSpeech {
+  width: 100%;
+}
+[data-rain] #conversation #liveSpeech #say {
+  margin: 0 0 clamp(10px, 2vh, 26px);
+  flex-direction: column;
+  gap: 0.35em;
+}
+[data-rain] #conversation #liveSpeech #say p {
+  text-align: left;
+  font: 550 clamp(17px, 1.9vw, 29px)/1.6 var(--book-face);
+  letter-spacing: 0.085em;
+  width: 100%;
+}
+[data-rain] #conversation #liveSpeech #say .who {
+  display: flex;
+  justify-content: flex-start;
+  color: var(--star-ink);
+  gap: 0.64em;
+  font: 660 clamp(16px, 1.65vw, 25px)/1.38 var(--book-face);
+  letter-spacing: 0.13em;
+  width: 68%;
+}
+[data-rain] #conversation #say .who > svg {
+  width: 1.78em;
+  height: 1.65em;
+  filter: drop-shadow(0 0 8px #ffdcaa60);
+}
+[data-rain] #conversation #say .who::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: linear-gradient(90deg, #ffe1aed8, transparent);
+}
+[data-rain] #conversation #say .voiceStop {
+  font:
+    500 14px/1.5 "Microsoft YaHei UI",
+    sans-serif;
+  letter-spacing: 0;
+}
+html[data-rain] #conversation .compose,
+html[data-rain] #conversation .compose:focus-within {
+  gap: clamp(6px, 1vw, 16px);
+  padding: 5px 0;
+  min-height: 48px;
+  border-radius: 0;
+  border: none;
+  border-bottom: 1px solid #ffdfaad0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+html[data-rain] #conversation #text {
+  color: #fffaf1;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  border: 0;
+  text-shadow: var(--rain-shadow);
+  font-size: clamp(16px, 1.58vw, 24px);
+  padding: 4px 0;
+  min-width: 0;
+  line-height: 1.5;
+}
+html[data-rain] #conversation #text::placeholder {
+  color: #dadcec;
+}
+html[data-rain] #conversation :is(#historyToggle, #voiceToggle, #shut, #sendButton) {
+  box-shadow: none;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 0 3px;
+  color: #f2ecde;
+  min-height: 34px;
+  text-shadow: var(--rain-shadow);
+}
+html[data-rain] #conversation #voiceToggle[aria-pressed="true"] {
+  color: var(--star-ink);
+}
+html[data-rain] #conversation #sendButton svg {
+  width: 22px;
+  height: 22px;
+  color: var(--star-ink);
+}
+html[data-rain] #conversation[data-history],
+html[data-rain] #dock #compass,
+html[data-rain] #roomThings {
+  border-radius: 5px;
+  background: linear-gradient(128deg, #10152df5, #141933ed);
+  border: 1px solid #f3d4a644;
+  box-shadow: 0 14px 48px #03081e50;
+}
+[data-rain] #dock #compass .cmpHead [aria-pressed="true"],
+[data-rain] #dock #compass svg {
+  color: var(--star-ink);
+}
+[data-rain] #conversation #lines {
+  user-select: text;
+}
+[data-rain] #dock #compass {
+  bottom: 8px;
+}
+[data-rain-clean] #dock #say:not(:has(.voiceStop:not([hidden]))),
+[data-rain-clean] #rainEdge,
+[data-rain-clean] #rainTip,
+[data-rain-tray] #rainTip {
+  visibility: hidden;
+}
+@keyframes rainFade {
+  0% {
+    opacity: 0;
+  }
+  12%,
+  78% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes rainIn {
+  from {
+    opacity: 0;
+  }
+}
+@media (max-width: 700px) {
+  html[data-rain] #conversation:not([data-history]) {
+    width: 94vw;
+    bottom: max(14px, env(safe-area-inset-bottom));
+  }
+  html[data-rain] #conversation .compose {
+    gap: 4px;
+  }
+  html[data-rain] #conversation :is(#historyToggle, #voiceToggle) {
+    font-size: 12px;
+    padding: 0 2px;
+  }
+  html[data-rain] #conversation #sendButton {
+    width: 28px;
+    min-width: 28px;
+  }
+  html[data-rain] #conversation #shut {
+    width: 22px;
+  }
+  [data-rain] #dock #say p {
+    max-width: 87vw;
+  }
+  [data-rain] header {
+    padding: 10px 10px 12px 60px;
+  }
+  [data-rain] #rainStrip {
+    gap: 12px;
+  }
+  [data-rain-tray] #dock[data-compass] .bar {
+    padding-inline: 6px;
+    gap: 3px;
+  }
+  [data-rain-tray] #dock[data-compass] .bar > :is(#call, #talk, #compassButton) {
+    font-size: 13px;
+    padding-inline: 7px;
+    gap: 5px;
+  }
+  #rainMark.rainPaper span,
+  #rainMark.rainPaper.rainWest span {
+    margin-inline: 0;
+    max-width: calc(48vw - 3em);
+  }
+  #rainMark.rainPaper span::after {
+    display: none;
+  }
+  [data-rain] #rainTip {
+    font-size: 12px;
+    padding-inline: 10px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #rainWheel,
+  #rainTip {
+    animation: none !important;
+  }
+}

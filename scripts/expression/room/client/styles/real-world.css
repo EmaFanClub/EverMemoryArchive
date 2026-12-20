@@ -1,0 +1,222 @@
+#roomThings #houseThings .homeMode [data-mode="laundry"] {
+  grid-column: auto;
+}
+#roomThings #houseThings .homeMode button {
+  font-size: 12px;
+}
+#houseThings .reality:not([hidden]) {
+  display: grid;
+  gap: 12px;
+  padding-top: 14px;
+  line-height: 1.6;
+  font-size: 13px;
+  color: #f0f7f7;
+}
+.reality .outside {
+  display: grid;
+  gap: 4px;
+  padding: 15px 17px;
+  border-radius: 14px;
+  background:
+    radial-gradient(ellipse at 95% 130%, #bc946261, transparent 70%),
+    linear-gradient(142deg, #13404e, #406174);
+}
+.reality .outside strong {
+  font-size: 17px;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.reality .rwRows label,
+.reality .rwSend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.reality .rwRows label {
+  min-height: 42px;
+  border-bottom: 1px solid #c1d7ed18;
+}
+.reality .rwRows label span {
+  margin-left: auto;
+  color: #a9dacf;
+}
+.reality .rwRows input {
+  width: 16px;
+  height: 16px;
+  accent-color: #abe5d0;
+}
+#houseThings .reality [data-send] {
+  background: #b7e5dc;
+  color: #142239;
+  font-weight: 600;
+  flex: 1;
+}
+.reality button:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+.reality p {
+  margin: 0;
+}
+#houseThings .reality small {
+  font-size: 12px;
+  color: #bbd1da;
+  line-height: 1.5;
+}
+#houseThings .reality .outside small {
+  color: #dcecf1;
+}
+
+.reality[data-light="night"] .outside {
+  background: linear-gradient(136deg, #132440, #374469 62%, #705568);
+}
+.reality[data-light="day"] .outside {
+  background: linear-gradient(136deg, #183f57, #2e6074 62%, #477771);
+}
+.reality[data-light="dusk"] .outside {
+  background: linear-gradient(136deg, #322948, #714363 62%, #98594b);
+}
+.reality[data-light="dawn"] .outside {
+  background: linear-gradient(136deg, #353960, #575a79 62%, #916061);
+}
+.reality .outside [data-origin] {
+  letter-spacing: 0.07em;
+}
+
+#houseThings .skyLab:not([hidden]) {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  background: linear-gradient(138deg, #233952, #202c46 52%, #343451);
+  border: 1px solid #bcdaff28;
+}
+.skyLab .skyHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.skyLab input[type="time"] {
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: #e7f7ff;
+  color-scheme: dark;
+  border: 1px solid #ffffff26;
+  background: #101c32a6;
+  padding: 4px 6px;
+  border-radius: 8px;
+}
+.skyLab input[type="range"] {
+  width: 100%;
+  margin: 0;
+  height: 18px;
+  accent-color: #a3e5db;
+  cursor: ew-resize;
+}
+.skyTimes,
+.skyWeather {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+.skyWeather {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+#roomThings #houseThings .skyLab button {
+  padding: 6px 5px;
+  min-height: 31px;
+  font-size: 12px;
+  white-space: nowrap;
+  border: 1px solid #cbddeb29;
+  border-radius: 9px;
+}
+#roomThings #houseThings .skyLab button[aria-pressed="true"] {
+  background: #b7e5dc;
+  color: #102637;
+  border-color: #b7e5dc;
+}
+#roomThings #houseThings .skyLab button[data-clear] {
+  padding-inline: 10px;
+  color: #fff2ce;
+}
+
+#houseThings .windowSeat:not([hidden]) {
+  display: grid;
+  padding: 14px 15px 12px;
+  gap: 8px;
+  border-radius: 14px;
+  background: linear-gradient(136deg, #193744, #27364b 55%, #38344b);
+  border: 1px solid #c7f3f52b;
+}
+.windowSeat .seatHead,
+.windowSeat .seatShots {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.windowSeat .seatShots,
+.windowSeat [data-rain-mute] {
+  margin-left: auto;
+}
+.windowSeat .seatShots {
+  gap: 3px;
+}
+.windowSeat .shadeKeys {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid #bed7f024;
+}
+#roomThings #houseThings .windowSeat button {
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  min-height: 28px;
+  padding: 4px 10px;
+  line-height: 1.3;
+  border-radius: 9px;
+  border: 1px solid #c4dee42b;
+}
+#roomThings #houseThings .windowSeat [aria-pressed="true"] {
+  color: #0b2b34;
+  background: #b9e4dc;
+  border-color: #b9e4dc;
+}
+#roomThings #houseThings .windowSeat [data-rain-mute][aria-pressed="true"] {
+  background: #203444;
+  border-color: #94cbcd54;
+  color: #c8f5ec;
+}
+#houseThings .windowSeat input[type="range"] {
+  margin: 0;
+  min-width: 0;
+  width: 100%;
+  height: 16px;
+  accent-color: #a3e5db;
+  cursor: ew-resize;
+}
+.windowSeat meter {
+  width: 54px;
+  flex-shrink: 0;
+  height: 9px;
+  accent-color: #90e9dd;
+}
+.windowSeat output {
+  color: #c6e6ed;
+  min-width: 34px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+#roomThings #houseThings .windowSeat .seatShots button {
+  padding-inline: 7px;
+}
+#houseThings .windowSeat .seatHead {
+  flex-wrap: wrap;
+}
+#houseThings .windowSeat .seatHead input[type="range"] {
+  flex: 1 1 90px;
+}

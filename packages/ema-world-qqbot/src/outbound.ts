@@ -25,6 +25,9 @@ import {
 } from "./world-helpers.js";
 
 export interface QQBotOutboundDeps {
+  /** The host owns embodiment; a live reply window is not proof of readiness. */
+  readonly canRespond?:(channel:string)=>boolean;
+  readonly prepareResponse?:(channel:string,passive:boolean)=>Promise<{valid():boolean;posted():void}>;
   readonly getConfig: () => QQBotWorldConfig;
   readonly getRest: () => QQBotRestClient | null;
   readonly store: SqliteWorldStore;
@@ -161,6 +164,11 @@ export async function replyToQQBotChannel(
   }
 
   const cfg = deps.getConfig();
+  const available=()=>{
+    try{return !deps.canRespond || deps.canRespond(channelId)===true;}
+    catch{return false;}
+  };
+  if(!available())throw new Error("[EMA] Response blocked by actor availability.");
   const reserveNow = deps.now();
   const replyWindow = deps.store.consumeReplyWindow(channelId, reserveNow, options.replyToMsgId);
   let reservedProactiveQuota: { scope: string; day: string } | null = null;
@@ -235,6 +243,17 @@ export async function replyToQQBotChannel(
     }
   }
 
+  // State can change while preparing an attachment or synthesizing speech.
+  // Release a reservation only while we know no network send was attempted.
+  let action:{valid():boolean;posted():void}|undefined;
+  try {
+    if(deps.prepareResponse) action=await deps.prepareResponse(channelId,!!replyWindow && options.proactive!==true);
+    if(!available() || (deps.prepareResponse && !action?.valid()))
+      throw new Error("[EMA] Response blocked by actor availability.");
+  }catch(err){
+    refundPreSendReservation();
+    throw err;
+  }
   const wireContent = isAudioSend ? "" : trimmedContent;
   let result: QQBotSendResult;
   try {
@@ -278,6 +297,8 @@ export async function replyToQQBotChannel(
     throw new Error("[EMA QQBot] Platform send did not return a positive message id.");
   }
 
+  // Never retry a real post just because its body receipt could not be saved.
+  try{action?.posted();}catch{/* no inferred success in the life record */}
   const persistedAttachment: EmaAttachment | undefined = validatedAttachment
     ? {
         kind: validatedAttachment.kind,

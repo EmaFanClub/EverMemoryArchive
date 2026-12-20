@@ -1,0 +1,147 @@
+@media(min-width:1030px) {
+  :root[data-compass] #roomThings[data-left]:not([data-detail]) {left:3.2vw;right:auto;}
+  #dock[data-compass] #compass[data-side="left"] {left:calc(50% - 50vw + 3.2vw);transform:none;}
+  #dock[data-compass] #compass[data-side="right"] {left:auto;right:calc(50% - 50vw + 3.2vw);transform:none;}
+}
+/* Only the shared home. The desktop rehearsal and read-only viewer keep their
+   own controls. All original action-specific controls remain mounted. */
+:root[data-compass] :is(#objectsButton, #tips, #altTips),
+#dock[data-compass] .bar > :is(#touchBar,#readControl,#placesButton,#dayButton),
+#dock[data-compass] kbd,
+:root[data-compass] .tools kbd {
+  display:none !important;
+}
+:root[data-compass] #tag {pointer-events:auto; cursor:pointer;}
+:root[data-compass] #tag:hover {border-color:#b4e5dc96;}
+:root[data-compass] #sync.ok span {display:none;}
+:root[data-compass] #sync.ok {padding:10px;}
+:root[data-compass] #sync.ok i {box-shadow:0 0 8px #8fe4cc80;}
+:root[data-compass] #roomThings {max-height:calc(100dvh - 170px);}
+#dock[data-compass] {bottom:max(18px,env(safe-area-inset-bottom));}
+#dock[data-compass] .bar {
+  position:relative;
+  width:fit-content;
+  max-width:100%;
+  margin-inline:auto;
+  flex-wrap:nowrap;
+  gap:4px;
+  padding:5px;
+  background:linear-gradient(135deg,#17293eed,#101930ee);
+  border:1px solid #dcf6ff30;
+  border-radius:30px;
+  box-shadow:0 6px 28px #08132d4d,inset 0 1px #ffffff0a;
+  pointer-events:auto;
+}
+#dock[data-compass] .bar > button {
+  background:none;
+  border:none;
+  border-radius:24px;
+  box-shadow:none;
+  color:#e0ecfa;
+  font-size:14px;
+  font-weight:550;
+  min-height:44px;
+  padding:0 clamp(14px,2vw,24px);
+  gap:8px;
+  backdrop-filter:none;
+}
+#dock[data-compass] .bar > button svg {display:block;width:18px;height:18px;}
+#dock[data-compass] .bar > #call svg {color:#ffe1ae;}
+#dock[data-compass] .bar > button:hover {background:#deefff14;}
+#dock[data-compass] .bar > #compassButton {
+  background:#b5eee3;
+  color:#173040;
+  font-weight:650;
+}
+#dock[data-compass] .bar > #compassButton[aria-expanded=true] {background:#ecfff9;}
+#dock[data-compass] #placeStatus:not(:has([data-trip=walkOut]:not([hidden]),#atlasTools:not([hidden]))) {
+  display:none;
+}
+#dock[data-compass]:has(#compass:not([hidden])) #placeStatus {visibility:hidden;}
+#dock[data-compass] #compass {
+  --ink:#eff7ff;
+  position:absolute;
+  bottom:calc(100% + 12px);
+  left:50%;
+  transform:translateX(-50%);
+  z-index:6;
+  width:min(412px,calc(100vw - 22px));
+  max-height:calc(100dvh - 156px);
+  overflow:auto;
+  scrollbar-width:thin;
+  overscroll-behavior:contain;
+  padding:14px;
+  background:linear-gradient(150deg,#1b3049f7,#0e1b30f7 85%);
+  box-shadow:0 15px 48px #030c2066,inset 0 1px #f4f8ff0f;
+  backdrop-filter:blur(22px);
+  border:1px solid #ddf0ff30;
+  border-radius:23px;
+  text-align:left;
+  color:var(--ink);
+  pointer-events:auto;
+}
+#dock #compass button {
+  border:none;
+  box-shadow:none;
+  backdrop-filter:none;
+  color:var(--ink);
+  background:none;
+  touch-action:manipulation;
+  font-size:14px;
+  font-weight:550;
+  border-radius:13px;
+  min-height:44px;
+  padding:5px;
+}
+#compass .cmpHead,#compass .cmpPath,#compass .cmpHead div {
+  display:flex;
+  align-items:center;
+  gap:4px;
+}
+#compass .cmpHead div {flex:1; background:#07142766; border-radius:16px; padding:3px;}
+#compass .cmpHead div button {flex:1;}
+#dock #compass .cmpHead [aria-pressed=true] {background:#314d62;color:#b8fae9;}
+#dock #compass .cmpClose {width:38px; font-size:23px; color:#a8bdd3;}
+#compass .cmpPath {gap:18px; font-size:14px;}
+#dock #compass .cmpPath button {color:#b2eedc;}
+#compass .cmpGrid {
+  margin-top:12px;
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:7px;
+}
+#dock #compass .cmpGrid button {
+  min-height:72px;
+  background:#deefff0d;
+  border:1px solid #e2f4ff0e;
+  flex-direction:column;
+  gap:6px;
+  line-height:1.3;
+  white-space:normal;
+}
+#dock #compass .cmpGrid button svg {display:block; width:22px; height:22px; stroke-width:1.55; color:#b9e4ee;}
+#compass .cmpGrid button[data-more] span::after {content:"  ›";color:#a0d7cd;}
+#dock #compass button:enabled:is(:hover,:focus-visible) {background:#86d9c51c;color:#ccfff3;}
+#dock #compass button:disabled {opacity:.42;}
+#compass .cmpFoot {font-size:12px;color:#b5c7da;text-align:center;margin-top:12px;}
+#dock #compass #touchBar {margin:10px 0 0; background:#102138;box-shadow:none;border:0;border-radius:15px;}
+#dock #compass #touchBar button {flex:1;touch-action:none;color:#ffe0b3;}
+#dock #compass #patChoices {margin:8px auto 0;max-width:100%;box-shadow:none;background:#13253b;border-radius:15px;}
+#dock #compass #patChoices button {font-size:13px;touch-action:none;}
+#dock #compass #patChoices small {display:none;}
+#dock #compass :is(#patChoices,#touchBar) button[aria-pressed=true] {background:#f4dfbc;color:#15253b;}
+#dock #compass #patChoices .touchClose {width:32px;min-height:32px;}
+@media(max-width:480px) {
+  #dock[data-compass] .bar > button {padding-inline:12px;font-size:13px;gap:5px;}
+  #dock[data-compass] .bar > #call svg {display:none;}
+  #dock #compass .cmpGrid button {font-size:13px;}
+}
+@media(max-width:365px) {
+  #dock[data-compass] .bar > button {padding-inline:9px;}
+  #dock[data-compass] .bar > button svg {display:none;}
+  #dock #compass #patChoices button {padding-inline:1px;font-size:12px;}
+}
+@media(max-height:560px) {
+  #dock #compass .cmpGrid button {min-height:46px; flex-direction:row;}
+  #dock #compass .cmpGrid button svg {width:16px; height:16px;}
+}

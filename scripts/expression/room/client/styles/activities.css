@@ -1,0 +1,283 @@
+/* Together · local activities, independent of the destinations navigator */
+#dock {
+  width: min(1080px, 97vw);
+}
+#dayButton {
+  color: #fde6bc;
+  border-color: #ffda9c57;
+}
+#dayButton[aria-expanded="true"],
+.dailyBusy #dayButton {
+  color: #1e293c;
+  background: #f7ddb4;
+}
+#together {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+}
+#together [hidden] {
+  display: none !important;
+}
+#dayMenu,
+#dayNow,
+#tabView {
+  color: #fffbf0;
+  background: linear-gradient(135deg, #172838f5, #111a30f2);
+  backdrop-filter: blur(24px);
+  border: 1px solid #d6e6ff36;
+  box-shadow: 0 14px 42px #030c2044;
+}
+#dayMenu {
+  position: absolute;
+  border-radius: 22px;
+  padding: 18px 19px 14px;
+  bottom: 100%;
+  margin-bottom: 14px;
+  width: min(442px, 94vw);
+  z-index: 6;
+  text-align: left;
+  overflow: auto;
+  max-height: calc(100dvh - 180px);
+}
+.dayTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #fde3b8;
+  font-size: 18px;
+  font-weight: 630;
+  letter-spacing: 0.6px;
+  margin: 0 0 13px;
+}
+.dayTitle button {
+  font: 23px/1 sans-serif;
+  width: 30px;
+  height: 30px;
+  color: #b9c7d8;
+}
+.dayGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.dayGrid button {
+  border: 1px solid #ccdff622;
+  border-radius: 14px;
+  background: #adc2e30e;
+  color: #fffcf5;
+  padding: 13px 11px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 11px;
+  text-align: left;
+  font-size: 15px;
+  font-weight: 580;
+  line-height: 1.4;
+}
+.dayGrid svg {
+  height: 24px;
+  width: 24px;
+  stroke: #a8dfdd;
+  stroke-width: 1.55;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  flex-shrink: 0;
+}
+.dayGrid small,
+#dayMenu footer,
+#dayNow small {
+  display: block;
+  font-size: 12px;
+  color: #bfccdd;
+  font-weight: 400;
+  letter-spacing: 0.1px;
+  margin-top: 4px;
+}
+.dayGrid button:is(:hover, :focus-visible) {
+  border-color: #f1d09780;
+  background: #f8c68716;
+}
+.dayGrid button:is(:hover, :focus-visible) svg {
+  stroke: #ffdfae;
+}
+#together button:focus-visible,
+#together a:focus-visible {
+  outline: 2px solid #bde5ff;
+  outline-offset: -2px;
+}
+#dayMenu footer {
+  margin-top: 13px;
+  padding: 11px 1px 0;
+  border-top: 1px solid #ceddf21c;
+}
+#dayNow,
+#dayCast {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+#dayNow {
+  font-size: 13px;
+  line-height: 1.35;
+  padding: 6px 7px 6px 16px;
+  margin: 0 auto 10px;
+  max-width: min(95vw, 822px);
+  border-radius: 22px;
+}
+#dayNow strong {
+  font-weight: 550;
+}
+#dayNow small {
+  width: 100%;
+  margin: 0 0 3px;
+  font-size: 12px;
+}
+#dayNow small:empty,
+.dayTime:empty {
+  display: none;
+}
+#dayNow button,
+#dayNow a,
+#tabView button {
+  background: #c8daef15;
+  color: #dbeafa;
+  border-radius: 18px;
+  padding: 7px 11px;
+  font-size: 13px;
+  text-decoration: none;
+}
+#dayNow [data-d="share"],
+#tabView button {
+  background: #ffe5b8;
+  color: #1c2a3f;
+  font-weight: 650;
+}
+#dayNow [data-d="end"] {
+  color: #ffdeb5;
+}
+#dayNow [data-d="drop"] {
+  color: #b3eadb;
+}
+#dayNow button:hover,
+#dayNow a:hover {
+  background: #b8e2ff35;
+}
+.dayTime {
+  color: #b1cadd;
+  font-variant-numeric: tabular-nums;
+  padding: 0 6px;
+}
+#tabView {
+  position: absolute;
+  bottom: 100%;
+  margin-bottom: 9px;
+  border-radius: 20px;
+  padding: 8px;
+  overflow: hidden;
+  max-width: 96vw;
+}
+#tabView video {
+  display: block;
+  width: min(860px, 91vw);
+  height: min(51vw, calc(100dvh - 269px));
+  object-fit: contain;
+  background: #070b14;
+  border-radius: 14px;
+}
+#tabView button {
+  position: absolute;
+  top: 19px;
+  right: 20px;
+  opacity: 0.78;
+}
+#tabView button:hover {
+  opacity: 1;
+}
+#dock:has(#dayMenu:not([hidden])) #placeStatus,
+#dock:has(#dayMenu:not([hidden])) #leaves .spread {
+  visibility: hidden;
+}
+body:has(#dock.dailyBusy) #tag,
+#dock.dailyBusy .help {
+  display: none;
+}
+#dock:has(#tabView:not([hidden])) #placeStatus {
+  display: none;
+}
+#dock:has(
+    #dayNow[data-activity="sleep"]:is([data-phase="going"], [data-phase="leaving"]):not([hidden])
+  )
+  #touchBar,
+#dock:has(#dayNow[data-activity="wash"]:not([hidden])) #touchBar {
+  display: none;
+}
+@media (max-width: 1060px) {
+  #dock .bar button kbd {
+    display: none;
+  }
+  #dock .bar button {
+    padding-left: 11px;
+    padding-right: 11px;
+  }
+}
+@media (max-width: 470px) {
+  #dayMenu {
+    padding: 13px;
+  }
+  #dayMenu .dayGrid button {
+    padding: 11px 9px;
+    font-size: 14px;
+    gap: 7px;
+  }
+  #dayMenu .dayGrid svg {
+    width: 18px;
+  }
+  #dayMenu .dayGrid small {
+    font-size: 11px;
+  }
+  #dayNow {
+    padding: 6px 7px;
+  }
+  #dayNow button,
+  #dayNow a {
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+  #dock .bar button {
+    padding-inline: 8px;
+  }
+}
+@media (max-height: 550px) {
+  #dayMenu {
+    max-height: calc(100dvh - 98px);
+  }
+  #dayMenu .dayGrid button {
+    padding-block: 7px;
+  }
+}
+/* A second, view-independent shutter: free orbit and first person see the same change. */
+#washVeil {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    90deg,
+    #507981 0,
+    #426772 6vmin,
+    #73949a 11vmin,
+    #507981 15vmin
+  );
+  z-index: 2;
+}
+#washVeil[hidden] {
+  display: none;
+}
+#dayNow [data-d="repeatWash"]:disabled {
+  opacity: 0.66;
+}

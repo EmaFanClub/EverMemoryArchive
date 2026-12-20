@@ -7,6 +7,10 @@
  */
 
 export * from "./interfaces.js";
+export * from "./world-access.js";
+export * from "./world-actions.js";
+export * from "./worlds/hd0-actions.js";
+export type { AccessPartition } from "./access-store.js";
 export * from "./channel.js";
 export * from "./router.js";
 export * from "./input-batcher.js";
@@ -18,3 +22,9 @@ export * from "./worlds/vrc.js";
 export * from "./budget/index.js";
 export * from "./senses/index.js";
 export { resolveEffectiveWorldConfigPath } from "./world-server.js";
+export * from "./cognition/trajectory-review.js";
+export * from "./cognition/trajectory-observer.js";
+
+export * from "./worlds/object-lifecycle.js";
+export * from "./cognition/conversation-sight.js";
+export * from "./cognition/turn-perception.js";

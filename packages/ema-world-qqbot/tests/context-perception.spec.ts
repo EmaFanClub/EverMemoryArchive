@@ -1,0 +1,87 @@
+import {it,expect,vi} from "vitest";
+import {ContextPerception, SimpleEmaRouter, SqliteWorldStore, formatBatchToXml, type EmaCtx} from "@prism-shadow/EverMemoryArchive";
+import {createQQBotWorld} from "../src/index.js";
+
+function setup(){
+ vi.useFakeTimers({toFake:["setTimeout","clearTimeout"]});
+ const store=SqliteWorldStore.open(":memory:","qqbot");
+ const live:string[]=[],queued:string[]=[],stages:string[]=[];
+ const notices:unknown[]=[];
+ let now=1766000000000,i=1;
+ const scope={world:"qqbot",channel:"qqbot:group:ROOM",actor:"fixture"},tracker=new ContextPerception();
+ const world=createQQBotWorld({
+  config:{dbPath:":memory:",appId:"fixture",transport:"passive",sandbox:true,observerToken:"fixture",
+   observerContextMessages:2,observerBotUserId:"801",observerGroups:["700"],
+   observerGroupMap:{ROOM:"700"},observerUserMap:{ONE:"800"}},
+  store,now:()=>now,onInbound:m=>{live.push(m.id);}
+ });
+ world.bindContextPerception(m=>{
+  notices.push(m);
+  return tracker.capture(scope,stage=>stages.push(stage));
+ });
+ const service=world.start({router:new SimpleEmaRouter(),inputBatcher:{push(m:{id:string}){queued.push(m.id);}}} as unknown as EmaCtx);
+ function relay(text:string,id=++i,user=800,group=700,auth=true){
+  world.ingestObserverPush({post_type:"message",message_type:"group",group_id:group,self_id:888,user_id:user,message_id:id,
+   time:Math.floor(now/1000),raw_message:text,sender:{nickname:"fixture"}},{authenticatedSource:auth});
+ }
+ const official=(content:string)=>world.handleInboundEvent({eventType:"GROUP_MESSAGE_CREATE",data:{id:"new-"+(++i),group_openid:"ROOM",
+  content,author:{member_openid:"ONE"},timestamp:new Date(now).toISOString()}});
+ async function advance(ms:number){now+=ms;await vi.advanceTimersByTimeAsync(ms);await new Promise<void>(r=>setImmediate(r));}
+ async function read(message:any){
+  const batch=await world.ensureBatchFacesEnriched([message]);
+  const turn=tracker.turn(scope,true);
+  const xml=formatBatchToXml(batch,{contextLine:turn.include});
+  return {xml,turn};
+ }
+ return {store,live,queued,stages,notices,relay,official,advance,read,
+  close(){service.dispose();store.close();vi.useRealTimers();}};
+}
+
+it("closed relay is a passive observation, not an input, a wake or permission; only real lines handed off are credited",async()=>{
+ const x=setup();
+ try{
+  x.relay("old",10);x.relay("old",10);x.relay("self",11,801);
+  x.relay("untrusted",12,800,700,false);x.relay("unmapped",13,800,900);
+  x.relay("ignored",14,802);x.relay("prior-1",15);x.relay("prior-2",16);
+  await x.advance(10000);
+  expect(x.live).toEqual([]);expect(x.queued).toEqual([]);
+  expect(x.notices).toEqual(Array(3).fill({channel:"qqbot:group:ROOM",sender:"obs:800",reason:"reply-unavailable"}));
+  expect(x.store.getActiveReplyWindow("qqbot:group:ROOM",1766000010000)).toBeFalsy();
+  const current=await x.official("new line");
+  await x.advance(1200);
+  const {xml,turn}=await x.read(current);
+  expect(xml).not.toContain("old");
+  expect(xml).toContain("prior-1");expect(xml).toContain("prior-2");
+  expect(xml).toContain("new line");expect(xml).not.toContain("obs:800");
+  expect(x.stages).toEqual(["observed","observed","observed"]);
+  turn.submitted();turn.settled(true);
+  expect(x.stages).toEqual(["observed","observed","observed","included","included","contextReturned","contextReturned"]);
+  x.relay("prior-2",16);await x.advance(1500);
+  expect(x.live).toHaveLength(1);expect(x.queued).toHaveLength(1);
+  x.relay("normal");await x.advance(1500);
+  expect(x.live).toHaveLength(2);expect(x.queued).toHaveLength(2);
+  expect(x.notices).toHaveLength(3);
+ }finally{x.close();}
+});
+it("an observer replica arriving before the official envelope never steals a live turn",async()=>{
+ const x=setup();
+ try{
+  x.relay("one");await x.advance(550);
+  const message=await x.official("one");await x.advance(1800);
+  const {xml,turn}=await x.read(message);
+  turn.submitted();turn.settled(true);
+  expect(x.stages).toEqual(["observed","superseded"]);
+  expect(xml).not.toContain("GroupContext");
+  expect(x.queued).toHaveLength(1);expect(x.live).toHaveLength(1);
+ }finally{x.close();}
+});
+it("expired observer text is never credited and a new official input cannot replay it",async()=>{
+ const x=setup();
+ try{
+  x.relay("expired");await x.advance(3600100);
+  const {xml,turn}=await x.read(await x.official("new"));
+  turn.submitted();turn.settled(true);
+  expect(xml).not.toContain("expired");
+  expect(x.stages).toEqual(["observed"]);
+ }finally{x.close();}
+});

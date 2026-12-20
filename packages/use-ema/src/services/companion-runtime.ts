@@ -1,10 +1,12 @@
 import path from "node:path";
+import { contextSink, createInbox, responseAccess } from "./inbox-receipts.js";
 import {
   EmaActivityScheduler,
   EmaChannelDeferManager,
   EmaMediaScratchpad,
   EmaMicroDreamCoordinator,
   EmaPersonalMemoStore,
+  ContextPerception, type ContextSource,
   SimpleEmaInputBatcher,
   loadEmaGlobalConfig,
   type EmaGlobalConfig,
@@ -64,6 +66,7 @@ export interface CompanionWorldEventTrigger {
 }
 
 export interface CompanionRuntime {
+  bindPerception: (id:string,world:EmaWorld)=>void;
   readonly inputBatcher: SimpleEmaInputBatcher;
   readonly deferManager: EmaChannelDeferManager;
   readonly microDreamCoordinators: Map<string, EmaMicroDreamCoordinator>;
@@ -110,12 +113,15 @@ export interface CompanionRuntime {
 export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRuntime {
   const { dataRoot, emaConfig, getWorldHub, mountedWorlds, mediaScratchpad } = deps;
 
+  const perception=new ContextPerception();
+  const responses=responseAccess((w,p)=>resolveTargetPersona(w,p),emaConfig.personasDir);
   const batcherDbPath = path.join(emaConfig.world.dataDir, "input-batcher.sqlite");
   const inputBatcher = new SimpleEmaInputBatcher({
     dbPath: batcherDbPath,
     debounceMs: 1200,
     maxWaitMs: 3000,
     deferredAck: true,
+    attention: createInbox((world,preferred)=>resolveTargetPersona(world,preferred),emaConfig.personasDir),
   });
 
   const microDreamCoordinators = new Map<string, EmaMicroDreamCoordinator>();
@@ -315,12 +321,18 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     const preferred =
       typeof first.metadata?.targetPersona === "string" ? first.metadata.targetPersona : undefined;
     const resolved = resolveTargetPersona(first.world, preferred);
-    if (!resolved) return;
+    if (!resolved) { inputBatcher.note(batch,"unrouted"); return; }
+    const original=inputBatcher.recipient(batch);
+    if(original && (resolved.personaId!==original || resolved.latestCfg.personasDir!==emaConfig.personasDir)){
+      inputBatcher.note(batch,"changed");
+      return;
+    }
 
     const { personaId, latestCfg } = resolved;
     channelLastPersona.set(routeTupleKey(first.world, first.partId), personaId);
     deferManager.cancel(first.partId, first.world);
     await enqueueCompanionTurn(personaId, async () => {
+        inputBatcher.note(batch,"session");
         let enrichedBatch: ReadonlyArray<EmaInput> = batch;
         const worldInst = mountedWorlds.get(first.world) as
           | (EmaWorld & {
@@ -392,6 +404,8 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
             globalCfg: latestCfg,
             mediaScratchpad,
             pendingSelfSchedules,
+            perception, responses,
+            inboundStage: stage=>inputBatcher.note(batch,stage),
           },
         );
         if (res.sessionId) {
@@ -616,6 +630,12 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
   };
 
   return {
+    bindPerception(id,world){
+      const source=world as EmaWorld & Partial<ContextSource>;
+      source.bindContextPerception?.(contextSink(id,resolveTargetPersona,emaConfig.personasDir,perception));
+      const access=responses.bind(id);
+      source.bindResponseGate?.(access.available,access.prepare);
+    },
     inputBatcher,
     deferManager,
     microDreamCoordinators,

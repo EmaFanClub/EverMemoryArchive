@@ -24,10 +24,10 @@ export function vrcWorldId(share: string): string | undefined {
   try {
     const url = new URL(share);
     if (url.origin !== "https://vrchat.com" || url.username || url.password) return;
-    const id =
-      url.pathname === "/home/launch"
-        ? url.searchParams.get("worldId")
-        : /^\/home\/world\/([^/]+)\/?$/.exec(url.pathname)?.[1];
+    // Only the launch route accepts a query ID; a world page takes its ID from the path.
+    const route = /^\/home\/(?:launch|world\/([^/]+)\/?)$/.exec(url.pathname);
+    if (!route) return;
+    const id = route[1] ?? url.searchParams.get("worldId");
     if (id && key.test(id)) return id.toLowerCase();
   } catch {
     // A malformed or private URL must not be echoed back into a trace.

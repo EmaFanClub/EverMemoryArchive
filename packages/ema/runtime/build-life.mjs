@@ -1,0 +1,39 @@
+// Source-only, explicit projection. Never copy a state directory, bindings,
+// reader cache, personal model, connector config or even a local piano bank.
+import {build} from "esbuild";
+import {fileURLToPath} from "node:url";
+import {join, resolve} from "node:path";
+import {mkdirSync,readFileSync,writeFileSync,lstatSync} from "node:fs";
+
+const base=fileURLToPath(new URL(".",import.meta.url));
+const owner=`ambient.py association.py contact.py continuity.py course.py dwelling.py
+energy.py eyes.py feed.py habitat.py identity.py keeper.py life-frame.mjs lingering.py
+media_access.py owner.py perception.py private_route.py rank.mjs reflection.py
+review_store.py semantic.mjs service.py trajectory.py world_attention.py`.trim().split(/\s+/);
+const contracts=["life-continuity","semantic-memory","world-attention","vision"];
+
+export async function assemble(output,adapter){
+  const root=resolve(output);
+  // Refuse reuse: in particular this command is never an in-place upgrade.
+  mkdirSync(root,{mode:0o700});
+  for(const name of ["scripts","life"])mkdirSync(join(root,name));
+  function project(folder,file,target="life/"+file){
+    const f=join(folder,file);
+    if(!lstatSync(f).isFile())throw Error("Not a regular input: "+file);
+    writeFileSync(join(root,target),readFileSync(f),{flag:"wx"});
+  }
+  for(const file of owner)project(join(base,"life"),file);
+  for(const file of ["room.py","library_world.py"])project(join(base,"scripts"),file,"scripts/"+file);
+  for(const stem of contracts)project(join(base,"../src/cognition"),stem+".ts");
+  project(join(base,"../src/worlds"),"hd0-vision.ts","life/eye-world.mjs");
+  // Adapter selection is an explicit composition step, not an SDK dependency.
+  if(adapter)for(const file of ["plan.mjs","private-route.mjs"])project(resolve(adapter),file);
+  await build({entryPoints:[join(base,"life/observer-entry.mjs")],
+    outfile:join(root,"life/ema-observer.mjs"),bundle:true,platform:"node",
+    format:"esm",target:"node22",logLevel:"silent"});
+  return root;
+}
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+  if(!process.argv[2]||process.argv.length>4)throw Error("usage: build-life.mjs NEW_DIRECTORY [ADAPTER_DIRECTORY]");
+  await assemble(process.argv[2],process.argv[3]);
+}
