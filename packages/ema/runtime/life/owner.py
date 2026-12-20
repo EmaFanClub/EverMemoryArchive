@@ -23,6 +23,26 @@ def line(sock,limit=512):
     raise ValueError('bad-request')
 
 
+def private_world(l, req, now):
+    # Not exposed by --attention. Both ends re-check the installation grant,
+    # including on the return trip after the model has chosen. No user text.
+    from identity import INSTALLED
+    import continuity
+    import home_state
+    from world_state import reject
+    if not INSTALLED:
+        return reject('unbound')
+    bound = continuity.projection(l.home, Path.home())
+    if not bound or req.get('key') != bound[0].parent.name or req.get('source') != bound[1]['source']:
+        return reject('unbound')
+    args = set(req) - {'op','key','source'}
+    if req.get('op') == 'world.view' and not args:
+        return dict(ok=True, frame=home_state.observe(l,now))
+    if req.get('op') == 'world.choose' and args == {'selection'}:
+        return home_state.act(l,req['selection'],now)
+    return reject('invalid')
+
+
 class Gate:
     """Used only with the existing exclusive writer lock."""
     def __init__(self,home,life):
@@ -49,7 +69,9 @@ class Gate:
                 conn.sendall(b'book-v1\n')
                 req=bounded(line(conn,192000))
                 if isinstance(req,dict) and 'op' in req:
-                    if req['op']=='eye':
+                    if req['op'] in ('world.view','world.choose'):
+                        reply=private_world(self.life,req,time.time())
+                    elif req['op']=='eye':
                         reply=eyes.deliver(self.life,req,time.time())
                     else:
                         reply=self.life.signal(req,time.time())

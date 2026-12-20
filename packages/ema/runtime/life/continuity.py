@@ -80,11 +80,13 @@ def snapshot(l, now, previous, spoken=None):
     current = dict(place=l.habitat['at'], activity=l.activity)
     job = (getattr(l,'dwelling',{}) or {}).get('current') or {}
     g = getattr(l,'glance',None)
+    if job.get('id'):
+        current.update(activity=job['id'])
     if job.get('id') == 'sleep':
         current.update(activity='sleep', sleep=[job['start'],job['end']])
         if g and g['end']==job['end'] and g['begin']<=now<g['until']:
             current.update(activity='phone', glance=g)
-    if l.activity == 'reading' and not hasattr(l, 'lost'):
+    if not job and l.activity == 'reading' and not hasattr(l, 'lost'):
         current.update(book=l.r.book.title[:64], page=l.r.cursor['number'])
     events = [dict(at=int(e['at']*1000), kind='activity', text=e['what'][:108])
               for e in l.history[-4:]]
@@ -133,6 +135,9 @@ def publish(l, now, spoken=None, *, root=None):
                 return False
             previous = old.get('events', [])
         data = dict(binding, **snapshot(l, int(now*1000), previous, spoken))
+        # A routing hint in the already-private projection, never a grant.
+        # The reader must match the pinned source digest before connecting.
+        data['writer'] = l.home.parent.name
         body = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode()
         if len(body) > 32768:
             return False

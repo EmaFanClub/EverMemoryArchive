@@ -227,7 +227,7 @@ def apply(w,j,who=1):
         elif verb=='wipe':p['dust']=t
         p['checked']=t
 
-def finish(l,now,cancel=False):
+def finish(l,now,cancel=False,*,commit=True):
     j=l.dwelling['current']
     if not j or (not cancel and now<j['end']):return False
     w=deepcopy(l.dwelling)
@@ -244,8 +244,9 @@ def finish(l,now,cancel=False):
     if hasattr(l,'retrospect'):
         from reflection import record
         record(l,j['id'],w['last']['status'],when,'home',j.get('key'))
-    l.persist()
-    report(l)
+    if commit:
+        l.persist()
+        report(l)
     return True
 
 def report(l):
@@ -285,6 +286,11 @@ def serve(l,req,now):
     l.emit(now)
     return dict(ok=True,serial=copy['rev'])
 
+def start_studio(l,skill,now):
+    # Identical lease for room and text. The caller owns the single save.
+    begin(l,skill,now,min(l.next-int(now),600),origin='studio',key=l.journal.key)
+    l.habitat['revision']+=1
+
 def studio(l,req,now):
     # Only the trusted loopback broker can deliver a still-fresh actor selection.
     # Never let it debit tokens, move the visitor or steal the scheduled turn.
@@ -303,8 +309,7 @@ def studio(l,req,now):
         j=l.journal
         j.safe(j.begin,l,now,'studio')
         j.safe(j.selected,dict(action=req['skill']))
-        begin(l,req['skill'],now,min(l.next-int(now),600),origin='studio',key=j.key)
-        l.habitat['revision']+=1
+        start_studio(l,req['skill'],now)
         l.persist()
         j.safe(j.finish,l,now,'ok')
     l.emit(now)

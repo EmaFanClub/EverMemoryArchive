@@ -1,3 +1,5 @@
+import { openTextWorld } from "./services/text-world.js";
+import { textWorldHint, textWorldEnvelope, type WorldState } from "@prism-shadow/EverMemoryArchive";
 import {privateLens} from "./services/private-lens.js";
 import {dialogueSightHint,finishWithSight,type SightReceipt} from "./services/turn-sight.js";
 import { roomEnvelope, roomHint, sleepRequestHint, roomView, type RoomView, type RoomMotion } from "./services/room-turn.js";
@@ -70,12 +72,16 @@ export function buildCompanionChatPrompt(options: {
   currentBatch: ReadonlyArray<EmaInput>;
   noStageBrackets?: boolean;
   room?: RoomView;
+  privateWorld?: WorldState;
   nowMs?: number;
 }): string {
   const { charName, history, currentBatch, noStageBrackets = false, nowMs = Date.now() } = options;
   const primaryWorld = currentBatch[0]?.world || "studio";
   const isExternalIm = primaryWorld !== "studio";
-  const omitStageBrackets = noStageBrackets || isExternalIm;
+  const world = !options.room && currentBatch.length === 1 && primaryWorld === "studio" &&
+    currentBatch[0]?.partId === "studio:chat" && currentBatch[0]?.sender.id === "player"
+    ? options.privateWorld : undefined;
+  const omitStageBrackets = noStageBrackets || isExternalIm || !!world;
 
   const recentHistory = history
     .slice(-12)
@@ -102,6 +108,7 @@ export function buildCompanionChatPrompt(options: {
     ``,
     currentBatch.every((m) => m.world === "studio") ? DELIVERY_HINT : "",
     currentBatch.length === 1 && primaryWorld === "studio" ? roomHint(options.room) : "",
+    world ? textWorldHint(world) + "\n保持自然对话，不写舞台指示，不把状态清单念给对方。严格按下面两行格式回复：" :
     (options.room && "v" in options.room && primaryWorld === "studio" && currentBatch.length === 1)
       ? "仅限上面列出的现场能力。仍按下列两行结构回应。第二行是纯说话的形式，若你决定实际行动，在 Action 开标签上加一个 skill 属性；不调用外部工具，不把台词当执行结果。"
       : `请直接回应对方（当前为无工具对话模式：若无法实际创建定时器或后台任务，请如实说明，绝不空口承诺“过几分钟准时发消息”），严格按以下两行格式输出：`,
@@ -148,6 +155,7 @@ export async function sendPersonaChatMessage(
     receiptKey?: string;
     viewChannel?: {channel:unknown; turn:string; report:(r:SightReceipt)=>void};
     room?: RoomView;
+    fromRoom?: boolean;
     /** Optional structured RFC-0001 World EmaInput batch (used by qqbot/web/bilibili worlds). */
     worldInput?: EmaInput | ReadonlyArray<EmaInput>;
   },
@@ -221,12 +229,26 @@ export async function sendPersonaChatMessage(
   const cached = (chat as Session).privateActor;
   const scoped = actor && cached?.fence === actor.fence ? cached : undefined;
   let saved: Session["privateActor"];
+  // A private text turn is not a visit. Room, external batches and generic
+  // transport retries cannot opt in by embedding an offer in the message.
+  const isText = actor && !options?.fromRoom && !options?.room && !options?.viewChannel && !options?.worldInput;
+  const textTurn = isText
+    ? await openTextWorld(directory, project, userMsg.id) : undefined;
+  const previous = scoped && priorHistory.at(-1);
+  const receipt = previous && previous.role === "companion" && previous.speaker === safeId &&
+    previous.channel === "studio:chat" && previous.world === "studio" ? previous.worldReceipt : undefined;
+  const priorAction = textTurn && receipt && receipt.world === textTurn.frame.world &&
+    receipt.id && /^[a-zA-Z][a-zA-Z0-9_.:-]{0,63}$/.test(receipt.id)
+    ? "\n上次文字选择 " + receipt.id + " 当时的回执：" + (receipt.stage === "started" ? "开始了，不代表完成" :
+      receipt.stage === "completed" ? "完成" : receipt.stage === "cancelled" ? "已中断" :
+      receipt.stage === "rejected" ? "未执行" : "未确认") + "。以本轮状态为准，不自动重做。" : "";
   const incomingPrompt = buildCompanionChatPrompt({
     charName,
     // Never backfill a world batch with unrelated Studio turns.
     history: actor || options?.worldInput ? [] : priorHistory,
     currentBatch: incomingBatch,
     room,
+    privateWorld:textTurn?.frame,
     noStageBrackets: !!room || hasNoStageBrackets,
     nowMs,
   });
@@ -257,7 +279,8 @@ export async function sendPersonaChatMessage(
           }
         }}) : undefined;
   const prompt = actor
-    ? [actor.identity, actor.context, incomingPrompt + sharedHint(shared,"private") + (lens?"\n"+dialogueSightHint(lens):room?"\n这轮只有现场线索，没有实时画面。不要据此推断自己永远不能看。":"")].join("\n\n")
+    ? [actor.identity, actor.context, incomingPrompt + (isText && !textTurn
+      ? "\n本轮暂时没有实时世界回执。旧经历仅供回忆，不据此声称正在执行或已做成新的行动。可以正常聊天。" : "") + priorAction + sharedHint(shared,"private") + (lens?"\n"+dialogueSightHint(lens):room?"\n这轮只有现场线索，没有实时画面。不要据此推断自己永远不能看。":"")].join("\n\n")
     : withOrigin(directory, incomingPrompt);
 
   let rawModelOutput = "";
@@ -389,12 +412,26 @@ export async function sendPersonaChatMessage(
     if(resolved.eyes)channel?.report(resolved.eyes);
   }
   const update = actor ? readSharedMark(rawModelOutput,shared) : {text:rawModelOutput,mark:undefined};
-  const embodied = roomEnvelope(update.text, room);
+  // Redaction is for display only. A control mark embedded inside an
+  // attribute must not splice an invalid intent into a valid choice.
+  const intact = rawModelOutput === update.text || (update.mark !== undefined &&
+    rawModelOutput.startsWith(update.text) && /^\s*<Shared:[0-9a-f]{12}>[^<>]+<\/Shared>\s*$/u
+      .test(rawModelOutput.slice(update.text.length)));
+  const textSelection = !room && !options?.worldInput
+    ? textWorldEnvelope(update.text, intact ? textTurn?.frame : undefined) : undefined;
+  const embodied = roomEnvelope(textSelection?.raw ?? update.text, room);
   const envelope = userMsg.world === "studio" && incomingBatch.every((m) => m.world === "studio")
     ? studioEnvelope(embodied.raw)
     : { raw: rawModelOutput, delivery: undefined };
   const parsed = parseCompanionChatReply(envelope.raw);
+  // Validate actual speech before consuming a turn. An uncertain response
+  // is not evidence of success, nor a reason to re-run a model or command.
+  const worldReceipt = textTurn && textSelection?.choice
+    ? await textTurn.choose(textSelection.choice) : undefined;
   const replyMsg: PersonaChatMessage = {
+    ...(worldReceipt ? { worldReceipt: {
+      ...worldReceipt, label:textTurn?.frame.offers.find(o => o.id === worldReceipt.id)?.label,
+    } } : {}),
     id: `msg_c_${options?.receiptKey ?? Date.now()}`,
     role: "companion",
     speaker: safeId,

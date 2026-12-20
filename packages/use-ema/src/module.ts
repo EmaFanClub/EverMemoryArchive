@@ -526,7 +526,7 @@ export async function handleWorkbenchRequest(
       let eyes:SightReceipt|undefined;
       const receipt=await turnReceipt(path.join(personasDir,id),"studio:"+project,b.turnId,words,fetchPair,async key=>{
         const result=await sendPersonaChatMessage(id,words!,host,personasDir,{
-          projectId:project,room:roomView(b.room),runtime,globalCfg,receiptKey:key,
+          projectId:project,room:roomView(b.room),fromRoom:true,runtime,globalCfg,receiptKey:key,
           ...(b.channel?{viewChannel:{channel:b.channel,turn:b.turnId!,report:(v:SightReceipt)=>{eyes=v}}}:{}),
         });
         const saved=fetchPair(key);
@@ -601,6 +601,7 @@ export async function handleWorkbenchRequest(
     try {
       const res = await sendPersonaChatMessage(safeId, msgText, host, personasDir, {
         room: roomView(body.room),
+        fromRoom: body.room != null,
         provider: body.provider,
         modelId: body.modelId,
         projectId: body.projectId,

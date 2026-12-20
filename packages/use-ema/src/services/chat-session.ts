@@ -43,6 +43,7 @@ export interface PersonaChatMessage {
   os?: string;
   action?: string;
   delivery?: import("./delivery.js").Delivery;
+  worldReceipt?: import("@prism-shadow/EverMemoryArchive").ActionReceipt & { label?: string };
   text: string;
   at: string;
   /** Optional World origin metadata for RFC-0001 XML Input serialization. */

@@ -86,6 +86,116 @@ with patch("signal.signal"):
     else:raise AssertionError("gate not exercised")
     assert events[-2:]==['opened','saved']
 with exclusive(home):pass
-print(json.dumps(dict(otherWorld=True,sleepReceipt=True,viewers=0,singleOwner=single,resumed=restored,noCredentials=denied,
+"""Run inside the disposable assembled image with the headless-check fixtures."""
+import home_state, dwelling
+from world_state import WorldState, digest
+
+root = Path.home()/'world-test'
+stamp = now + 100
+owner = Life(root,stamp,decide)
+owner.next = stamp + 900
+owner.persist()
+legacy = json.loads(owner.store.read_bytes())
+assert legacy.pop('worldState')['world'] == 'hd0'
+owner.close()
+owner.store.write_text(json.dumps(legacy))
+owner = Life(root,stamp,decide)
+
+
+def view(at):
+    return home_state.observe(owner,stamp+at)
+
+
+def select(frame,name,index):
+    return {k:frame[k] for k in ('world','revision','at')} | dict(id=name,turn=digest(index))
+
+
+def act(req,at):
+    return home_state.act(owner,req,stamp+at)
+
+
+def offered(frame):
+    return {row['id'] for row in frame['offers']}
+
+
+# Selection must be fresh, not a guess from dialogue or a rendering tick.
+first = view(0)
+assert {'brew','move.desk','read'} <= offered(first)
+assert not {'refill','bili','hug','drink','send'} & offered(first)
+assert not act(select(first,'drink',1),1)['ok']
+assert not act(select(first,'brew',1) | dict(world='other'),1)['ok']
+assert not act(select(first,'brew',1),91)['ok']
+assert not owner.dwelling['current']
+owner.emit(stamp+1)
+req = select(first,'brew',2)
+assert act(req,2)['stage']=='started'
+assert act(req,3)['duplicate']
+assert act(select(first,'move.desk',2),3)['reason']=='conflict'
+assert act(select(first,'move.desk',3),3)['reason']=='stale'
+assert offered(view(3))=={'break_activity'}
+assert dwelling.project(owner,stamp+3)['active'][0]=='brew'
+assert owner.question(stamp+3)['home']['nowDoing']=='brew'
+assert not dwelling.cups(owner.dwelling)[1]
+owner.close()
+owner = Life(root,stamp+4,decide)
+assert act(req,5)['duplicate'] and owner.dwelling['current']['start']==stamp+2
+owner.advance_world(stamp+52,1)
+finished = view(53)
+assert finished['last']['status']=='completed'
+assert 'drink' in offered(finished)
+assert owner.question(stamp+53)['home']['myCupMl']==150
+assert dwelling.project(owner,stamp+53)['cups']==[0,150]
+assert next(o for o in finished['objects'] if o['id']=='cup')['state']=='150毫升'
+
+# A competing scene write wins. Old offers do not overwrite it.
+room = dict(op='serve',skill='lamp_off',client='0'*36,
+            revision=owner.habitat['revision'],serial=owner.dwelling['rev'])
+assert owner.signal(room,stamp+54)['ok']
+assert act(select(finished,'drink',4),55)['reason']=='stale'
+assert next(o for o in view(55)['objects'] if o['id']=='lamp')['state']=='关'
+assert act(select(view(55),'drink',5),56)['stage']=='started'
+assert act(select(view(57),'break_activity',6),58)['stage']=='cancelled'
+assert view(59)['last']['status']=='cancelled' and owner.dwelling['current'] is None
+owner.advance_world(stamp+78,1)
+assert dwelling.cups(owner.dwelling)==[0,150]
+
+# No phantom action, stale receipt or moved body on an aborted atomic write.
+move = select(view(79),'move.desk',7)
+saved = owner.store.read_bytes()
+before = (owner.habitat['at'],owner.since,owner.history[:])
+with patch.object(owner,'persist',side_effect=OSError('no space')):
+    assert act(move,80)['reason']=='failed'
+assert (owner.habitat['at'],owner.since,owner.history)==before and saved==owner.store.read_bytes()
+assert act(move,81)['stage']=='completed' and owner.habitat['at']=='desk'
+assert act(select(view(82),'read',8),83)['stage']=='started'
+assert view(84)['self']['activity']=='读书'
+assert owner.next == stamp+900 and not owner.contact.client
+assert len(calls)==1
+owner.close()
+owner = Life(root,stamp+88,decide)
+assert (owner.activity,owner.habitat['at'],owner.next)==('reading','desk',stamp+900)
+assert dwelling.cups(owner.dwelling)==[0,150] and owner.dwelling['current'] is None
+owner.close()
+
+# A second schema can use the exact same admission, commit and restore paths.
+garden = WorldState('garden', rows={'a':0})
+def inspect(at):
+    return garden.frame(at,garden.parts['rows'],{'place':'温室','activity':'休息'},[],{'seed':'播种'})
+def prepare(choice):
+    assert choice=='seed'
+    garden.parts['rows']['a']+=1
+    return 'completed',None
+store = {}
+def save():
+    store.update(json.loads(json.dumps(garden.fields())))
+cmd = select(inspect(1),'seed',1)
+assert garden.select(cmd,2,inspect,prepare,save)['ok']
+garden = WorldState('garden',rows={})
+garden.restore(store)
+assert garden.select(cmd,3,inspect,prepare,save)['duplicate'] and garden.parts['rows']=={'a':1}
+try:WorldState('somewhere',rows={}).restore(store)
+except ValueError:pass
+else:raise AssertionError('cross-world data')
+print(json.dumps(dict(sharedWorld=True,textAction=True,otherWorld=True,sleepReceipt=True,viewers=0,singleOwner=single,resumed=restored,noCredentials=denied,
                       budgetRetained=cost==budget,unchangedAlarm=alarm_unchanged,noBrowser=not a.can_browse,
                       noReplay=len(calls)==1,decisions=len(calls),row=pos)))

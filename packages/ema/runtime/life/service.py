@@ -9,6 +9,7 @@ from library_world import chapter,recent,contents,Book
 import eyes
 import habitat
 import dwelling
+import home_state
 import course
 import continuity
 import lingering
@@ -55,8 +56,7 @@ class Life:
         self.frozen=False;self.pause='';self.notice='';self.history=[];self.since=int(now)
         self.last_web=0;self.last_shelf=0;self.errors=0;self.last_call=0
         self.memo=None;self.failed_until=0;self.seen=[];self.outcome='';self.prevent=False
-        self.habitat=habitat.initial()
-        self.dwelling=dwelling.initial(now)
+        self.world=home_state.create(now)
         self.lingering={}
         self.sight={}
         self.last_attention=0
@@ -82,10 +82,20 @@ class Life:
         # a new one or replay the elapsed interval.
         if not dwelling.finish(self,now):dwelling.report(self)
         if migrated:self.persist()
+    # Existing adapters operate on the same parts, not parallel copies.
+    @property
+    def habitat(self):return self.world.parts['habitat']
+    @habitat.setter
+    def habitat(self,value):self.world.parts['habitat']=value
+    @property
+    def dwelling(self):return self.world.parts['dwelling']
+    @dwelling.setter
+    def dwelling(self,value):self.world.parts['dwelling']=value
     def recover(self,now):
         d=read(self.store);r=self.r
         if not d:return
         migrated = habitat.reconcile(d)
+        self.world.restore(d)
         for k in self.fields():
             if k in d:setattr(self,k,d[k])
         if d.get('tab'):r.tab=d['tab']
@@ -116,7 +126,7 @@ class Life:
         self.next=max(int(now)+2,self.next)
         return migrated
     @staticmethod
-    def fields():return ('fault','next','until','since','activity','last_web','last_shelf','last_call','errors','history','notice','bili','memo','failed_until','seen','outcome','prevent','habitat','lingering','sight','last_attention','last_visit','dwelling','retrospect','pulseSlots','attended','associations','course','courseTurn','offeredIdea','lineAttempt','departed')
+    def fields():return ('fault','next','until','since','activity','last_web','last_shelf','last_call','errors','history','notice','bili','memo','failed_until','seen','outcome','prevent','lingering','sight','last_attention','last_visit','retrospect','pulseSlots','attended','associations','course','courseTurn','offeredIdea','lineAttempt','departed')
     def persist(self):
         habitat.mark(self)
         r=self.r
@@ -124,6 +134,7 @@ class Life:
         if len(tab['links'])>250:
             tab={**tab,'offset':0,'links':tab['links'][tab['offset']:tab['offset']+80]}
         snapshot={k:getattr(self,k) for k in self.fields()}
+        snapshot.update(self.world.fields())
         # Preserve rollback to the previous reader until the new surface is in use.
         if not self.habitat['bins']['sofa']:
             bins={k:v for k,v in self.habitat['bins'].items() if k!='sofa'}

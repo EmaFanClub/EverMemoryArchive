@@ -7,7 +7,7 @@ import {mkdirSync,readFileSync,writeFileSync,lstatSync} from "node:fs";
 
 const base=fileURLToPath(new URL(".",import.meta.url));
 const owner=`ambient.py association.py contact.py continuity.py course.py dwelling.py
-energy.py eyes.py feed.py habitat.py identity.py keeper.py life-frame.mjs lingering.py
+energy.py eyes.py feed.py habitat.py identity.py keeper.py home_state.py world_state.py life-frame.mjs lingering.py
 media_access.py owner.py perception.py private_route.py rank.mjs reflection.py
 review_store.py semantic.mjs service.py trajectory.py world_attention.py`.trim().split(/\s+/);
 const contracts=["life-continuity","semantic-memory","world-attention","vision"];

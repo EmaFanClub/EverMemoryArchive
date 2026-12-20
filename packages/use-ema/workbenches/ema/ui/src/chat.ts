@@ -56,6 +56,12 @@ export function renderUseChatStream() {
       }
       const msgId = m.id || "";
       const hasOs = Boolean(m.os && m.os.trim());
+      // Historical acknowledgement at send time. Never narrate it as speech.
+      const receipt = m.role === "companion" && m.speaker === state.currentId ? m.worldReceipt : undefined;
+      const tag = receipt?.label && typeof receipt.label === "string"
+        ? (receipt.stage === "cancelled" ? "已停下" :
+           (receipt.stage === "started" ? "已开始" : receipt.stage === "completed" ? "已完成" :
+             receipt.stage === "rejected" ? "未执行" : "未确认") + " · " + receipt.label) : "";
       const showOs = state.showOsByDefault || (Boolean(msgId) && state.expandedOsIds.has(msgId));
       return `
         <div class="msg-row companion">
@@ -74,6 +80,7 @@ export function renderUseChatStream() {
             </div>
             ${hasOs && showOs ? `<div class="msg-os-box">${escapeHtml(m.os)}</div>` : ""}
             <div class="msg-bubble">${escapeHtml(m.text)}</div>
+            ${tag ? `<small class="msg-meta">${escapeHtml(tag)}</small>` : ""}
           </div>
         </div>
       `;

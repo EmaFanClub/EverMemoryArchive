@@ -1,0 +1,101 @@
+import { createConnection } from "node:net";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import {
+  actorBinding, actorDigest, readWorldState, type ActionReceipt, type WorldState,
+} from "@prism-shadow/EverMemoryArchive";
+
+type Packet = { ok?: unknown; frame?: unknown; stage?: unknown; id?: unknown; reason?: unknown };
+export interface TextTurn {
+  frame: WorldState;
+  choose(id: string): Promise<ActionReceipt>;
+}
+
+// A private peer is derived solely from the installed Studio grant, never
+// from a room flag, message, model decision, account identifier or URL.
+function endpoint(directory: string, project: string, home: string) {
+  if (process.platform === "win32" || project !== "default_project") return;
+  const data = join(home, ".local", "share");
+  const binding = actorBinding(directory, project, "studio:chat", join(data, "ema", "actor-spaces"));
+  if (!binding) return;
+  const { privateDir, source, key, persona } = binding;
+  const path = join(privateDir, "experience.json");
+  const stat = lstatSync(path);
+  if (!stat.isFile() || stat.size > 32768 || stat.nlink !== 1 || stat.uid !== process.getuid?.() ||
+      (stat.mode & 0o077)) return;
+  const snap = JSON.parse(readFileSync(path, "utf8"));
+  if (snap?.v !== 1 || snap.actor !== persona || snap.source !== source || snap.space !== binding.space ||
+      typeof snap.writer !== "string" || !/^ema-[a-z0-9-]{1,54}-life$/.test(snap.writer)) return;
+  const root = join(data, snap.writer, "state");
+  const pipe = join(root, "books.sock");
+  if (actorDigest(root) !== source || realpathSync(root) !== root) return;
+  const socket = lstatSync(pipe);
+  if (!socket.isSocket() || socket.uid !== process.getuid?.() || (socket.mode & 0o077)) return;
+  return { pipe, key, source };
+}
+
+type Peer = NonNullable<ReturnType<typeof endpoint>>;
+function exchange(peer: Peer, body: object, timeout: number) {
+  return new Promise<Packet | undefined>((resolve) => {
+    const socket = createConnection(peer.pipe);
+    let input = "", sent = false;
+    const timer = setTimeout(() => end(), timeout);
+    function end(result?: Packet) {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(result);
+    }
+    socket.on("error", () => end()).on("close", () => end());
+    socket.setEncoding("utf8").on("data", (chunk) => {
+      input += chunk;
+      if (input.length > 32768) return end();
+      if (!input.endsWith("\n")) return;
+      if (!sent) {
+        if (input !== "book-v1\n") return end();
+        sent = true;
+        input = "";
+        socket.write(JSON.stringify({ ...body, key: peer.key, source: peer.source }) + "\n");
+        return;
+      }
+      try { end(JSON.parse(input)); } catch { end(); }
+    });
+  });
+}
+
+/** On an old, unavailable or unbound host, ordinary chat stays ordinary.
+ * A lost acknowledgement must never trigger an automatic second send. */
+export async function openTextWorld(directory: string, project: string, turn: string,
+                                    home = homedir()): Promise<TextTurn | undefined> {
+  try {
+    const peer = endpoint(directory, project, home);
+    if (!peer) return;
+    const packet = await exchange(peer, { op: "world.view" }, 450);
+    if (packet?.ok !== true) return;
+    const frame = readWorldState(packet.frame, Date.now());
+    if (!frame) return;
+    const { world, revision, at } = frame;
+    const offered = new Set(frame.offers.map(o => o.id));
+    let consumed = false;
+    return { frame, async choose(id) {
+      if (consumed || !offered.has(id)) return { world, stage:"rejected", reason:"unknown" };
+      consumed = true;
+      try {
+        const current = endpoint(directory, project, home);
+        if (!current || current.source !== peer.source || current.key !== peer.key || current.pipe !== peer.pipe)
+          return { world, id, stage:"rejected", reason:"permission" };
+        const selection = { id, world, revision, at, turn:actorDigest(JSON.stringify([peer.key,peer.source,turn])) };
+        const ack = await exchange(current, { op:"world.choose", selection }, 1500);
+        if (ack?.ok === true && ack.id === id &&
+            (ack.stage === "completed" || ack.stage === "cancelled" || ack.stage === "started"))
+          return { world, id, stage:ack.stage };
+        if (ack?.ok === false) {
+          const reason = ack.reason === "expired" ? "expired" : ack.reason === "unbound" ? "permission"
+            : ack.reason === "failed" ? "failed" : "changed";
+          return { world, id, stage:"rejected", reason };
+        }
+      } catch { /* a missing ACK is not a negative receipt */ }
+      return { world, id, stage:"failed", reason:"unconfirmed" };
+    }};
+  } catch { return; }
+}

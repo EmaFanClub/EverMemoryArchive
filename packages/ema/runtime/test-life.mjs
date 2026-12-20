@@ -21,7 +21,7 @@ try {
          TEMP:home,TMP:home,PYTHONNOUSERSITE:"1"}});
   const report=JSON.parse(out);
   assert.equal(report.viewers,0);
-  for(const key of ["sleepReceipt","otherWorld","singleOwner","resumed","budgetRetained","unchangedAlarm","noReplay","noBrowser","noCredentials"])
+  for(const key of ["sharedWorld","textAction","sleepReceipt","otherWorld","singleOwner","resumed","budgetRetained","unchangedAlarm","noReplay","noBrowser","noCredentials"])
     assert.equal(report[key],true,key);
   console.log(JSON.stringify({...report,roomFiles}));
 }finally{rmSync(home,{recursive:true,force:true});}
