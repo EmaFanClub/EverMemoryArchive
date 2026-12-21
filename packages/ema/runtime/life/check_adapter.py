@@ -115,6 +115,7 @@ export async function* streamProjectModel(args,finish){
                 choice=plan
             return extra(home,ex,send,choose)
         q=l.question(ex.now)
+        check_pressure(home,q)
         assert not q.get("contact") and "cook" in q['allowed']
         q['review']=dict(events=[dict(id=3,action='hug',status='cancelled',ago=92)])
         choice=dict(action='rest',review=dict(refs=[3],feeling='还想有个安静的片刻'))
@@ -185,5 +186,43 @@ export async function* streamProjectModel(args,finish){
             print('stub SDK preserves optional wish + change + drop, no movement or extra turn')
             print('stub SDK -> plan.mjs -> Life: move, book id zero, choose desk, keep reading at sofaInner; revision assigned by host')
         finally:l.close()
+
+def check_pressure(home,q):
+    # Featureless fixtures left a generous gap. Fill the envelope with current
+    # state instead; a real receipt must fit AND actually appear in the text.
+    module=home/'packages/use-ema/dist/module.js'
+    original=module.read_text('utf8')
+    patch="""
+export function assembleActorTurn(...args){
+ const a=fixture(...args)
+ a.supplement=room=>room<641?undefined:{
+   context:'e'.repeat(640)+'\\n'+a.context,
+   memoryStats:{bytes:640},included:['dialogue','continuous']}
+ return a
+}
+"""
+    def dry(data):
+        p=subprocess.run(['node','--no-warnings',str(home/'plan.mjs'),'check'],
+            input=raw(data).encode(),capture_output=True,timeout=10,
+            env={**os.environ,'HOME':str(home),'EMA_SRC':str(home)})
+        assert p.returncode==0,p.stdout
+        return json.loads(next(t[5:] for t in p.stdout.splitlines() if t.startswith(b'LIFE ')))
+    try:
+        state=dict(q,lines=['a'],items=[],events=[],notice='')
+        first=dry(state)['requestBytes']
+        for slack in (700,120):
+            state['notice']='p'*(16384-first-slack)
+            before=dry(state)
+            assert before['included']==['dialogue']
+            write(module,original.replace('const assembleActorTurn=', 'const fixture=')+patch)
+            after=dry(state)
+            assert after['included']==['dialogue','continuous'] and after['requestBytes']<=16384
+            if slack==700:assert after['requestBytes']==before['requestBytes']+641
+            else:assert before['requestBytes']>16384-641
+            write(module,original)
+        print('actor: 640-byte receipt fits both a roomy and a nearly full clock tick')
+    finally:
+        write(module,original)
+
 
 if __name__=='__main__':check()
