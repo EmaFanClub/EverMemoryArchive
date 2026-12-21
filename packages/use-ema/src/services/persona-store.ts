@@ -210,6 +210,7 @@ export function importPersonaCard(
     throw new Error("已有聊天或投递记录，请为角色卡选择新的 ID。");
   }
   const targetAgentId = toAgentId(targetId);
+  assertNotProvisioning(personasDir, targetAgentId);
   const collidingPersona = listPersonas(personasDir).find(
     (p) => p.id !== targetId && toAgentId(p.id) === targetAgentId,
   );
@@ -568,21 +569,29 @@ export function compileAndSyncPersona(
   return compileAndSyncPersonaDetails(details, cfg);
 }
 
-export function createPersona(
-  body: {
-    id?: string;
-    name?: string;
-    owner?: string;
-    summary?: string;
-    tone?: string;
-    traits?: string[];
-    greeting?: string;
-    templateId?: string;
-    avatarDataUrl?: string;
-  },
-  personasDir = getPersonasDir(),
-  cfg?: EmaGlobalConfig,
-) {
+export interface PersonaDraft {
+  id?: string;
+  name?: string;
+  owner?: string;
+  summary?: string;
+  tone?: string;
+  traits?: string[];
+  greeting?: string;
+  templateId?: string;
+  avatarDataUrl?: string;
+}
+
+export function pendingPersonaDir(personasDir: string, agentId: string) {
+  return path.join(personasDir, ".creating-" + agentId);
+}
+
+function assertNotProvisioning(personasDir: string, agentId: string) {
+  if (fs.existsSync(pendingPersonaDir(personasDir, agentId))) {
+    throw new Error("该 Agent 正在创建，请先完成原请求。");
+  }
+}
+
+export function newPersonaId(body: PersonaDraft) {
   const normalizedId = (body.id || "")
     .trim()
     .toLowerCase()
@@ -591,12 +600,18 @@ export function createPersona(
     throw new Error("请填写有效的角色 ID（仅限字母、数字、连字符或下划线，至少 2 个字符）");
   }
 
+  return normalizedId;
+}
+
+export function createPersona(body: PersonaDraft, personasDir = getPersonasDir(), cfg?: EmaGlobalConfig) {
+  const normalizedId = newPersonaId(body);
   fs.mkdirSync(personasDir, { recursive: true });
   const targetDir = path.join(personasDir, normalizedId);
   if (fs.existsSync(targetDir)) {
     throw new Error(`角色 ID '${normalizedId}' 已存在，请换一个标识`);
   }
   const targetAgentId = toAgentId(normalizedId);
+  assertNotProvisioning(personasDir, targetAgentId);
   const collidingPersona = listPersonas(personasDir).find(
     (p) => p.id !== normalizedId && toAgentId(p.id) === targetAgentId,
   );
@@ -606,6 +621,19 @@ export function createPersona(
     );
   }
 
+  writePersonaDraft(body, normalizedId, targetDir, personasDir);
+  const syncResult = compileAndSyncPersona(normalizedId, personasDir, cfg);
+  const persona = getPersona(normalizedId, personasDir, cfg);
+  return {
+    success: true,
+    persona,
+    syncResult,
+  };
+}
+
+export function writePersonaDraft(
+  body: PersonaDraft, normalizedId: string, targetDir: string, personasDir: string,
+) {
   const displayName = sanitizeSingleLineText(body.name || "", normalizedId);
   const ownerName = (body.owner || "主人").trim();
   const summary = (body.summary || "安静陪伴、共同成长的终身 AI 伴侣。").trim();
@@ -721,14 +749,6 @@ export function createPersona(
     }),
     "utf-8",
   );
-
-  const syncResult = compileAndSyncPersona(normalizedId, personasDir, cfg);
-  const persona = getPersona(normalizedId, personasDir, cfg);
-  return {
-    success: true,
-    persona,
-    syncResult,
-  };
 }
 
 export function updatePersonaProfile(

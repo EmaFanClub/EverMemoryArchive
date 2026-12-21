@@ -270,7 +270,7 @@ export async function handleWorldAndBudgetRoute(
             .read("/world/qqbot/actions/reconfigure", {
               method: "POST",
               headers: { "content-type": "application/json" },
-              body: JSON.stringify({ transport: "passive", defaultPersona: undefined }),
+              body: JSON.stringify({ transport: "passive", defaultPersona: "" }),
             })
             .catch(() => {});
         }
@@ -333,7 +333,7 @@ export async function handleWorldAndBudgetRoute(
             .read("/world/qqbot/actions/reconfigure", {
               method: "POST",
               headers: { "content-type": "application/json" },
-              body: JSON.stringify({ defaultPersona: targetPersona || undefined, waitReadyMs: 0 }),
+              body: JSON.stringify({ defaultPersona: targetPersona, waitReadyMs: 0 }),
             })
             .catch(() => {});
         }
@@ -562,7 +562,7 @@ export async function handleWorldAndBudgetRoute(
           reconfigRes = (await worldHub.router.read("/world/qqbot/actions/reconfigure", {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ ...latestQQBot, waitReadyMs: 6_000 }),
+            body: JSON.stringify({ ...latestQQBot, defaultPersona: latestQQBot.defaultPersona ?? "", waitReadyMs: 6_000 }),
           })) as { ok?: boolean; error?: string; status?: Record<string, unknown> };
         } catch (err: unknown) {
           return {

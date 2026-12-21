@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -9,7 +10,7 @@ import type { BuiltinPersonaEntry } from "./persona-contract.js";
 import type { EmaWorldContribution } from "./world-contract.js";
 
 export const USE_EMA_SERVICE = "@penguinharness/use-ema";
-export const USE_EMA_VERSION = "0.1.0";
+export const USE_EMA_VERSION: string = createRequire(import.meta.url)("../package.json").version;
 
 export interface WorkbenchHost {
   listAgents?: () => Array<{ agentId: string }>;

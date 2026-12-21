@@ -267,6 +267,24 @@ export function parseCompanionChatReply(
   };
 }
 
+export async function registerPenguinAgent(
+  projectId: string, agentId: string, charName: string, runtime?: UseEmaRuntimeOptions,
+) {
+  const { baseUrl, token } = resolvePenguinServerConnection(runtime?.dataRoot);
+  return fetch(
+    `${baseUrl}/api/projects/${encodeURIComponent(projectId)}/agents`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ agentId, name: charName, defaultPlugins: false }),
+      signal: AbortSignal.timeout(4000),
+    },
+  );
+}
+
 export async function ensureRegisteredPenguinAgent(
   personaId: string,
   charName: string,
@@ -284,25 +302,13 @@ export async function ensureRegisteredPenguinAgent(
   }
 
   const run = (async () => {
-    const { baseUrl, token } = resolvePenguinServerConnection(runtime?.dataRoot);
     const agentSystemConfigFile =
       globalCfg && path.join(getAgentStateDir(safeId, globalCfg), "system_config.yaml");
     if (!agentSystemConfigFile || !fs.existsSync(agentSystemConfigFile)) {
       // Never delete an existing agent directory (it may contain user memories / AGENTS.md);
       // treat HTTP 409 as already registered instead of deleting an online agent.
       try {
-        const createRes = await fetch(
-          `${baseUrl}/api/projects/${encodeURIComponent(projectId)}/agents`,
-          {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              ...(token ? { authorization: `Bearer ${token}` } : {}),
-            },
-            body: JSON.stringify({ agentId, name: charName, defaultPlugins: false }),
-            signal: AbortSignal.timeout(4000),
-          },
-        );
+        const createRes = await registerPenguinAgent(projectId, agentId, charName, runtime);
         if (!createRes.ok && createRes.status !== 409) {
           warnNonFatal(
             "chat-session",

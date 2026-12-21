@@ -245,10 +245,14 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
       boundInConfig,
       worldId === "qqbot" ? latestCfg.world.qqbot?.defaultPersona : undefined,
     ];
-    const targetPersonaId = candidates.find(
-      (id): id is string => typeof id === "string" && id.trim().length > 0 && validIds.has(id),
-    );
-    return targetPersonaId ? { personaId: targetPersonaId, latestCfg } : null;
+    for (const id of candidates) {
+      if (typeof id !== "string" || !id.trim()) continue;
+      const personaId = worldId === "qqbot" ? id.trim() : id;
+      if (validIds.has(personaId)) return { personaId, latestCfg };
+      // A deleted QQ group/contact binding must not leak its input to the default actor.
+      if (worldId === "qqbot") return null;
+    }
+    return null;
   };
 
   const deferManager = new EmaChannelDeferManager({

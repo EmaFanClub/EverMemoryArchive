@@ -1,3 +1,4 @@
+import { provisionPersona } from "./services/provision-persona.js";
 import { sendPersonaChatMessage } from "./studio-chat.js";
 export { buildCompanionChatPrompt, assembleActorTurn, sendPersonaChatMessage } from "./studio-chat.js";
 import { type SightReceipt } from "./services/turn-sight.js";
@@ -18,7 +19,6 @@ import { listAvailableChatModels } from "./services/model-catalog.js";
 import {
   appendChapterLine,
   compileAndSyncPersona,
-  createPersona,
   getPersona,
   importPersonaCard,
   listPersonaCards,
@@ -390,22 +390,7 @@ export async function handleWorkbenchRequest(
   // Create a new companion persona (Step 1: Onboarding / Create)
   if (req.method === "POST" && routePath === "/persona/create") {
     try {
-      const body = (req.body || {}) as any;
-      const res = createPersona(body, personasDir, globalCfg);
-      const projectId = (body.projectId || "default_project").trim() || "default_project";
-      if (res.persona?.id) {
-        const charName =
-          res.persona.profile?.displayName || res.persona.profile?.name || res.persona.id;
-        await ensureRegisteredPenguinAgent(
-          res.persona.id,
-          charName,
-          personasDir,
-          globalCfg,
-          runtime,
-          projectId,
-        );
-      }
-      return { status: 200, body: res };
+      return await provisionPersona(req.body ?? {}, globalCfg, runtime);
     } catch (err: unknown) {
       return { status: 400, body: { error: toErrorMessage(err) } };
     }

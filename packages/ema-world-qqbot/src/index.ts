@@ -138,6 +138,10 @@ export class EmaWorldQQBotPlugin {
               throw new Error("尚未绑定回复伴侣：请在 Studio 外部世界卡片中选择一位绑定伴侣。");
             }
             if (!res.handledByAgent && res.replyText?.trim()) {
+              // A fallback actor cannot speak for an explicitly routed group or contact.
+              if (preferredPersonaId?.trim() && res.personaId !== preferredPersonaId.trim()) {
+                throw new Error("回复伴侣与 QQ 会话绑定不一致，已取消发送。");
+              }
               await world.replyToChannel(input.partId, res.replyText.trim(), {
                 replyToMsgId: input.id,
               });

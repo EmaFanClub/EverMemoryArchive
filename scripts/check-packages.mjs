@@ -16,9 +16,9 @@
  *          `workbenches/ema/ui/dist/style.css`, and `dist/silk.wasm`
  *
  * Usage:
- *   node scripts/check-packages.mjs [--manifests-only]
+ *   node scripts/check-packages.mjs [--manifests-only | --smoke-use-ema]
  */
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { isBuiltin } from "node:module";
 import os from "node:os";
@@ -261,6 +261,15 @@ function verifySingleTarball(manifestPath, env) {
     if (typeof pkg.name === "string" && pkg.name.startsWith("@penguinharness/")) {
       verifyBundledPluginSelfContained(pkg.name, tgzPath, entries);
     }
+    if (pkg.name === "@penguinharness/use-ema") {
+      execFileSync("tar", ["-xzf", tgzPath], { cwd: tmpDir });
+      execFileSync(process.execPath, [path.join(REPO_ROOT, "e2e/use-ema.install.mjs")], {
+        cwd: tmpDir,
+        env: { HOME: tmpDir, USERPROFILE: tmpDir, PENGUIN_API_URL: "https://penguin.invalid" },
+        stdio: "inherit",
+        timeout: 30_000,
+      });
+    }
     return pkg.name;
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -297,7 +306,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log(
     `[check:packages] Verified ${checked.length} @penguinharness/* plugin manifests (G-3 zero-npm).`,
   );
-  if (!manifestsOnly) {
+  if (process.argv.includes("--smoke-use-ema")) {
+    verifySingleTarball(path.join(REPO_ROOT, "packages/use-ema/package.json"), process.env);
+  } else if (!manifestsOnly) {
     const packed = verifyAllWorkspaceTarballs(REPO_ROOT);
     console.log(
       `[check:packages] Verified ${packed.length} workspace tarballs (zero workspace: leaks, all exports/types/bin/assets & G-3 AST zero-bare-import verified).`,
