@@ -15,8 +15,6 @@ import {
   measureMemoryIndexBytes,
   planIndexMigration,
   readColdArchiveRecords,
-  type ForkCompleteOptions,
-  type ForkCompleteResponse,
   type LlmCallOptions,
   type LlmCallResponse,
 } from "../src/index.js";
@@ -87,6 +85,31 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
     ].join("\n");
 
     expect(findLatestAssistantForkPositionInTrace(trace2)).toBe(8);
+  });
+
+  it("locates a replay across numerically ordered shards and skips a split compaction", async () => {
+    const tmp = mkTmpDir();
+    const first = path.join(tmp, "fixture_2.jsonl"), next = path.join(tmp, "fixture_10.jsonl");
+    writeSampleTrace(first, [{ user: "question", assistant: "answer" }]);
+    const event = (type: string) => JSON.stringify({ type: "event_msg", payload: { type } });
+    const reply = (text: string) => JSON.stringify({
+      type: "model_msg", payload: { type: "text", role: "assistant", text },
+    });
+    fs.appendFileSync(first, event("compaction_begin") + "\n");
+    fs.writeFileSync(next, [reply("summary"), event("compaction_end")].join("\n") + "\n");
+    const client = new PenguinServerLLMClient({ baseUrl: "http://fixture.invalid" });
+    client.resolveRouteSession = async () => ({
+      sessionId: "canonical", agentId: "actor", projectId: "fixture", status: "idle",
+      traceShardPaths: [next, first],
+    });
+    const batch = await client.readRouteSessionTurns("actor", "suffix");
+    expect(batch.tracePaths).toEqual([first, next]);
+    expect(batch.turns).toHaveLength(1);
+    expect(batch).not.toHaveProperty("forkPosition");
+    const locate = () => client.findLatestForkPosition("actor", "suffix");
+    expect(await locate()).toEqual({ sessionId: "canonical", position: { fileIndex: 2, ordinal: 2 } });
+    fs.appendFileSync(next, reply("latest"));
+    expect(await locate()).toEqual({ sessionId: "canonical", position: { fileIndex: 10, ordinal: 2 } });
   });
 
   it("samples distinct archived trajectories without replacement via RandomTrajectorySelector", () => {
@@ -181,7 +204,7 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
     expect(rolled?.rolledUpIntoEpochId).toBe("L1_1");
   });
 
-  it("runs D_0 via fork at exact snapshot position, rejects invalid JSON without advancing cursor, and flushes AGENTS.md via coordinator idle flush", async () => {
+  it("summarizes one batch in isolation, retries invalid JSON without advancing and syncs on a current idle flush", async () => {
     const tmp = mkTmpDir();
     const appDataDir = path.join(tmp, "appdata");
     const agentStateDir = path.join(appDataDir, "agents", "sakana_test", "agent_state");
@@ -197,22 +220,16 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
       },
     ]);
 
-    const forkCalls: Array<{ sourceSessionId: string; options?: ForkCompleteOptions }> = [];
+    const calls: Array<{ prompt: string; options?: LlmCallOptions }> = [];
     let returnMalformed = true;
     const fakeClient = new PenguinServerLLMClient({ baseUrl: "http://localhost:9999" });
-    fakeClient.completeInFork = async (
-      sourceSessionId: string,
-      _prompt: string,
-      opts?: ForkCompleteOptions,
-    ): Promise<ForkCompleteResponse> => {
-      forkCalls.push({ sourceSessionId, options: opts });
+    fakeClient.complete = async (prompt, options) => {
+      calls.push({ prompt, options });
       if (returnMalformed) {
         return {
           text: "NOT VALID JSON",
           thinking: "",
-          sessionId: "fork-bad",
-          usedFork: true,
-          forkedFromSessionId: sourceSessionId,
+          sessionId: "rejected",
           metrics: emptyMetrics(),
         };
       }
@@ -224,9 +241,7 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
           keyFacts: ["主人试讲从周五改期至下周三（来源：qqbot私聊）"],
         }),
         thinking: "",
-        sessionId: "fork-session-1",
-        usedFork: true,
-        forkedFromSessionId: sourceSessionId,
+        sessionId: "summary",
         metrics: emptyMetrics(),
       };
     };
@@ -266,7 +281,8 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
     expect(badRes.status).toBe("rejected_invalid_output");
     expect(state.memoryIndex).toHaveLength(0);
     expect(state.sessionTurnCursors["sess-test-1"]).toBeUndefined();
-    expect(forkCalls[0].options?.forkPosition).toEqual({ fileIndex: 1, ordinal: 2 });
+    expect(calls[0].options).toMatchObject({ agentId: "default_agent", thinkingLevel: "low" });
+    expect(calls[0].prompt).toContain("qqbot:c2c:owner");
 
     // 2. Valid D_0 commits via coordinator, defers AGENTS.md sync, and flushes cleanly on flushOnIdle()
     returnMalformed = false;
@@ -274,12 +290,12 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
       engine,
       state,
       idleFlushMs: 60_000,
-      refreshSessionOnIdle: false,
     });
 
     const d0 = await coordinator.triggerD0("sess-test-1", { tracePathOverride: tracePath });
     expect(d0?.status).toBe("committed");
-    expect(d0?.usedFork).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toEqual(calls[0]);
     expect(d0?.agentsMdSynced).toBe(false);
     expect(state.memoryIndex).toHaveLength(1);
     expect(state.memoryIndex[0].sceneId).toBe("live_s-test-1_1_1");
@@ -294,10 +310,13 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
     expect(fs.readFileSync(agentsMdPath, "utf8")).toBe("ORIGINAL_AGENTS_MD");
     expect(coordinator.getStatus().agentsSyncPending).toBe(true);
 
-    // Coordinator flushOnIdle writes deferred AGENTS.md and clears pending revision
+    // Stale timer generations must not flush on top of a foreground burst.
+    await coordinator.flushOnIdle(-1);
+    expect(fs.readFileSync(agentsMdPath, "utf8")).toBe("ORIGINAL_AGENTS_MD");
     await coordinator.flushOnIdle();
     expect(fs.readFileSync(agentsMdPath, "utf8")).toContain("试讲改期下周三");
     expect(coordinator.getStatus().agentsSyncPending).toBe(false);
+    expect(coordinator.getStatus().routeSessionId).toBe("sess-test-1");
     coordinator.dispose();
   });
 
@@ -348,20 +367,20 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
     let secondCompressionSawJudgeMarker = false;
 
     const fakeClient = new PenguinServerLLMClient({ baseUrl: "http://localhost:9999" });
-    fakeClient.completeInFork = async (): Promise<ForkCompleteResponse> => ({
-      text: JSON.stringify({
-        title: "花生过敏与周三评审",
-        summary: "主人明确交代自己花生过敏，并且周三下午三点有架构评审会需要记住。",
-        innerOSArc: "高度重视健康禁忌与重要日程。",
-        keyFacts: ["主人花生过敏", "周三下午三点架构评审会"],
-      }),
-      thinking: "",
-      sessionId: "fork-2",
-      usedFork: true,
-      metrics: emptyMetrics(),
-    });
-
     fakeClient.complete = async (prompt: string, opts?: LlmCallOptions): Promise<LlmCallResponse> => {
+      if (prompt.startsWith("[EMA 后台微做梦 D_0")) {
+        return {
+          text: JSON.stringify({
+            title: "花生过敏与周三评审",
+            summary: "主人明确交代自己花生过敏，并且周三下午三点有架构评审会需要记住。",
+            innerOSArc: "高度重视健康禁忌与重要日程。",
+            keyFacts: ["主人花生过敏", "周三下午三点架构评审会"],
+          }),
+          thinking: "",
+          sessionId: "summary",
+          metrics: emptyMetrics(),
+        };
+      }
       if (prompt.startsWith("[EMA_D1_COMPRESS]")) {
         compressionAttempt += 1;
         if (compressionAttempt === 2 && prompt.includes(judgeUniqueMarker)) {

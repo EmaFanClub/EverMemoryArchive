@@ -256,7 +256,6 @@ export function registerHubCognitiveRoutes(
           status: result.status,
           skipped: result.skipped,
           reason: result.reason,
-          usedFork: result.usedFork,
           archivedTurnsCount: result.archivedTurnsCount,
           indexBytesBefore: result.indexBytesBefore,
           indexBytesAfter: result.indexBytesAfter,

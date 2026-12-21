@@ -4,7 +4,7 @@
  * Hardening guarantees:
  * - Per-route `(world, channel_id, scope)` inbound watermark (monotonically advancing; out-of-order
  *   or cross-scope inbound never clears another route's unanswered streak).
- * - Atomic single-transaction commits for D_0 Open-Loop deltas and proactive delivery accounting.
+ * - Record each confirmed delivery and its journal entry in the same transaction.
  * - True read-only cold snapshot (`{ readOnly: true }`) that never creates files or runs DDL on GET.
  * - Exact `COUNT(*)` totals separated from paginated list queries; no `LIMIT 20` streak truncation.
  */
@@ -34,7 +34,6 @@ import {
 } from "./self-schedule.js";
 import type {
   DreamJournalEntry,
-  DreamJournalKind,
   OpenLoopRecord,
   OpenLoopStatus,
   ProactiveDeliveryRecord,
@@ -65,154 +64,6 @@ export class EmaActivityStore {
     if (this.closed) {
       throw new Error("EmaActivityStore is closed.");
     }
-  }
-
-  upsertOpenLoop(input: {
-    id?: string;
-    title: string;
-    summary: string;
-    scope: string;
-    world: string;
-    channelId: string;
-    dueAtMs?: number | null;
-    sourceRef: string;
-    nowMs?: number;
-  }): OpenLoopRecord {
-    this.assertOpen();
-    const nowMs = input.nowMs ?? Date.now();
-    const normalizedTitle = input.title.trim().slice(0, 120);
-    // Include sourceRef in deterministic ID so same-title NEW events don't collide with resolved ones,
-    // while replaying the exact same D_0 sourceRef remains strictly idempotent!
-    const id =
-      input.id?.trim() ||
-      `loop_${crypto
-        .createHash("sha256")
-        .update(`${input.world}|${input.channelId}|${input.scope}|${input.sourceRef}|${normalizedTitle.toLowerCase()}`)
-        .digest("hex")
-        .slice(0, 12)}`;
-
-    const existing = this.db.prepare(`SELECT scope, world, channel_id FROM open_loops WHERE id = ?`).get(id) as
-      | { scope: string; world: string; channel_id: string }
-      | undefined;
-    if (
-      existing &&
-      (existing.scope !== input.scope ||
-        existing.world !== input.world ||
-        existing.channel_id !== input.channelId)
-    ) {
-      throw new Error(
-        `OpenLoop ID "${id}" belongs to a different route (${existing.world}/${existing.channel_id}/${existing.scope}).`,
-      );
-    }
-
-    this.db
-      .prepare(`
-        INSERT INTO open_loops (
-          id, title, summary, scope, world, channel_id, status, due_at_ms,
-          source_ref, created_at_ms, updated_at_ms, follow_up_count, last_followed_up_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, 0, NULL)
-        ON CONFLICT(id) DO UPDATE SET
-          title = excluded.title,
-          summary = excluded.summary,
-          due_at_ms = COALESCE(excluded.due_at_ms, open_loops.due_at_ms),
-          source_ref = excluded.source_ref,
-          updated_at_ms = excluded.updated_at_ms
-      `)
-      .run(
-        id,
-        normalizedTitle,
-        input.summary.trim().slice(0, 500),
-        input.scope,
-        input.world,
-        input.channelId,
-        input.dueAtMs ?? null,
-        input.sourceRef,
-        nowMs,
-        nowMs,
-      );
-
-    const row = this.db.prepare(`SELECT * FROM open_loops WHERE id = ?`).get(id);
-    return mapLoopRow(row);
-  }
-
-  /**
-   * Atomically applies a D_0 batch's Open-Loop resolutions and extractions in ONE transaction,
-   * deduplicated by `batchKey` (`${sourceRef}|${scope}`) so retries never double-apply.
-   */
-  applyD0OpenLoopDelta(params: {
-    batchKey: string;
-    world: string;
-    channelId: string;
-    scope: string;
-    sourceRef: string;
-    eventTimestampMs: number;
-    extracted: ReadonlyArray<{ title: string; summary: string; dueInMinutes?: number }>;
-    resolvedLoopIds: ReadonlyArray<string>;
-  }): { applied: boolean; upsertedCount: number; resolvedCount: number } {
-    this.assertOpen();
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const already = this.db
-        .prepare(`SELECT 1 FROM d0_applied_batches WHERE batch_key = ?`)
-        .get(params.batchKey);
-      if (already) {
-        this.db.exec("COMMIT");
-        return { applied: false, upsertedCount: 0, resolvedCount: 0 };
-      }
-
-      let resolvedCount = 0;
-      const resolveStmt = this.db.prepare(`
-        UPDATE open_loops
-        SET status = 'resolved', updated_at_ms = ?
-        WHERE id = ? AND world = ? AND channel_id = ? AND scope = ? AND status IN ('open', 'followed_up')
-      `);
-      for (const loopId of params.resolvedLoopIds) {
-        const res = resolveStmt.run(
-          params.eventTimestampMs,
-          loopId,
-          params.world,
-          params.channelId,
-          params.scope,
-        );
-        if (Number(res.changes) > 0) resolvedCount += 1;
-      }
-
-      let upsertedCount = 0;
-      for (const draft of params.extracted) {
-        const dueAtMs =
-          typeof draft.dueInMinutes === "number" &&
-          Number.isFinite(draft.dueInMinutes) &&
-          draft.dueInMinutes > 0
-            ? params.eventTimestampMs + draft.dueInMinutes * 60_000
-            : null;
-        this.upsertOpenLoop({
-          title: draft.title,
-          summary: draft.summary,
-          scope: params.scope,
-          world: params.world,
-          channelId: params.channelId,
-          dueAtMs,
-          sourceRef: params.sourceRef,
-          nowMs: params.eventTimestampMs,
-        });
-        upsertedCount += 1;
-      }
-
-      this.db
-        .prepare(`INSERT INTO d0_applied_batches (batch_key, applied_at_ms) VALUES (?, ?)`)
-        .run(params.batchKey, Date.now());
-      this.db.exec("COMMIT");
-      return { applied: true, upsertedCount, resolvedCount };
-    } catch (err) {
-      this.db.exec("ROLLBACK");
-      throw err;
-    }
-  }
-
-  getOpenLoop(id: string): OpenLoopRecord | null {
-    this.assertOpen();
-    const row = this.db.prepare(`SELECT * FROM open_loops WHERE id = ?`).get(id);
-    return row ? mapLoopRow(row) : null;
   }
 
   countOpenLoops(statuses: ReadonlyArray<OpenLoopStatus> = ["open", "followed_up"]): number {
@@ -278,54 +129,6 @@ export class EmaActivityStore {
     return rows.map(mapLoopRow);
   }
 
-  listOpenLoops(filter?: {
-    statuses?: ReadonlyArray<OpenLoopStatus>;
-    scope?: string;
-    world?: string;
-    channelId?: string;
-    limit?: number;
-  }): OpenLoopRecord[] {
-    this.assertOpen();
-    const clauses: string[] = [];
-    const params: any[] = [];
-    if (filter?.statuses && filter.statuses.length > 0) {
-      clauses.push(`status IN (${filter.statuses.map(() => "?").join(",")})`);
-      params.push(...filter.statuses);
-    }
-    if (filter?.world) {
-      clauses.push(`world = ?`);
-      params.push(filter.world);
-    }
-    if (filter?.channelId) {
-      clauses.push(`channel_id = ?`);
-      params.push(filter.channelId);
-    }
-    if (filter?.scope) {
-      clauses.push(`scope = ?`);
-      params.push(filter.scope);
-    }
-    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
-    const limit = Math.max(1, Math.min(200, filter?.limit ?? 50));
-    const rows = this.db
-      .prepare(
-        `SELECT * FROM open_loops ${where} ORDER BY COALESCE(due_at_ms, created_at_ms) ASC LIMIT ?`,
-      )
-      .all(...params, limit);
-    return rows.map(mapLoopRow);
-  }
-
-  resolveOpenLoop(id: string, route: RouteKey, nowMs = Date.now()): boolean {
-    this.assertOpen();
-    const res = this.db
-      .prepare(`
-        UPDATE open_loops
-        SET status = 'resolved', updated_at_ms = ?
-        WHERE id = ? AND world = ? AND channel_id = ? AND scope = ? AND status IN ('open', 'followed_up')
-      `)
-      .run(nowMs, id, route.world, route.channelId, route.scope);
-    return Number(res.changes) > 0;
-  }
-
   /**
    * Owner-initiated resolution or dismissal from Studio ArchiveView.
    * Distinguishes updated / already-same-terminal (idempotent) / conflict-opposite-terminal / not-found.
@@ -388,40 +191,6 @@ export class EmaActivityStore {
       `)
       .run(nowMs, overdueCutoff, cutoff);
     return Number(res.changes);
-  }
-
-  appendJournalEntry(input: {
-    kind: DreamJournalKind;
-    scope: string;
-    mood: string;
-    title: string;
-    content: string;
-    relatedLoopId?: string | null;
-    delivered?: boolean;
-    nowMs?: number;
-  }): DreamJournalEntry {
-    this.assertOpen();
-    const nowMs = input.nowMs ?? Date.now();
-    const id = `jrnl_${nowMs}_${crypto.randomBytes(3).toString("hex")}`;
-    this.db
-      .prepare(`
-        INSERT INTO dream_journal (
-          id, created_at_ms, kind, scope, mood, title, content, related_loop_id, delivered, surfaced_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
-      `)
-      .run(
-        id,
-        nowMs,
-        input.kind,
-        input.scope,
-        input.mood.trim().slice(0, 60) || "calm",
-        input.title.trim().slice(0, 120),
-        input.content.trim().slice(0, 1200),
-        input.relatedLoopId ?? null,
-        input.delivered ? 1 : 0,
-      );
-    const row = this.db.prepare(`SELECT * FROM dream_journal WHERE id = ?`).get(id);
-    return mapJournalRow(row);
   }
 
   /**
@@ -519,40 +288,6 @@ export class EmaActivityStore {
     } catch (err) {
       this.db.exec("ROLLBACK");
       throw err;
-    }
-  }
-
-  listJournalEntries(filter?: {
-    scope?: string;
-    unsurfacedOnly?: boolean;
-    limit?: number;
-  }): DreamJournalEntry[] {
-    this.assertOpen();
-    const clauses: string[] = [];
-    const params: any[] = [];
-    if (filter?.scope) {
-      clauses.push(`scope = ?`);
-      params.push(filter.scope);
-    }
-    if (filter?.unsurfacedOnly) {
-      clauses.push(`surfaced_at_ms IS NULL AND delivered = 0`);
-    }
-    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
-    const limit = Math.max(1, Math.min(100, filter?.limit ?? 20));
-    const rows = this.db
-      .prepare(`SELECT * FROM dream_journal ${where} ORDER BY created_at_ms DESC LIMIT ?`)
-      .all(...params, limit);
-    return rows.map(mapJournalRow);
-  }
-
-  markJournalEntriesSurfaced(ids: ReadonlyArray<string>, scope: string, nowMs = Date.now()): void {
-    this.assertOpen();
-    if (ids.length === 0) return;
-    const stmt = this.db.prepare(
-      `UPDATE dream_journal SET surfaced_at_ms = ? WHERE id = ? AND scope = ? AND surfaced_at_ms IS NULL`,
-    );
-    for (const id of ids) {
-      stmt.run(nowMs, id, scope);
     }
   }
 
@@ -915,11 +650,6 @@ export class EmaActivityStore {
   postponeSelfSchedule(id: string, newFireAtMs: number, nowMs = Date.now()): boolean {
     this.assertOpen();
     return postponeSelfScheduleOnDb(this.db, id, newFireAtMs, nowMs);
-  }
-
-  supersedeSelfSchedulesOnInbound(route: RouteKey, nowMs = Date.now()): number {
-    this.assertOpen();
-    return supersedeSelfSchedulesOnInboundOnDb(this.db, route, nowMs);
   }
 
   expireStaleSelfSchedules(nowMs = Date.now()): number {

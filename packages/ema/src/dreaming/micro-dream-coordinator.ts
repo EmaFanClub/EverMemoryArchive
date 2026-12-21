@@ -1,6 +1,4 @@
-import fs from "node:fs";
 import type { CompanionCognitiveState } from "../cognition/types.js";
-import { estimateActiveContextTokensFromTrace } from "../cognition/llm-client.js";
 import { countColdArchiveScenes } from "../compaction/archive-store.js";
 import {
   measureMemoryIndexBytes,
@@ -16,14 +14,8 @@ import type { EmaMicroDreamEngine } from "./micro-dream.js";
 export interface MicroDreamCoordinatorOptions {
   engine: EmaMicroDreamEngine;
   state: CompanionCognitiveState;
-  /** Idle quiet window before flushing deferred AGENTS.md sync / tail rotation (default: 5 min). */
+  /** Idle quiet window before flushing deferred AGENTS.md sync (default: 5 min). */
   idleFlushMs?: number;
-  /** Rotate foreground session on idle when active context reaches this budget (default: 96K). */
-  tailRefreshThresholdTokens?: number;
-  /** Whether to rotate foreground session on idle when tail exceeds budget or after D_1. */
-  refreshSessionOnIdle?: boolean;
-  /** Optional EMA-native session rotation hook (clears bloated routeSessionId after AGENTS.md sync without calling Penguin /compact). */
-  onIdleSessionRotate?: (oldSessionId: string, tailTokens: number) => void | Promise<void>;
   onD0?: (res: MicroDreamD0Result) => void;
   onD1?: (res: CompressionDreamD1Result) => void;
 }
@@ -49,7 +41,6 @@ export interface MicroDreamCoordinatorStatus {
   lastD0: {
     at: string;
     status: MicroDreamD0Result["status"];
-    usedFork: boolean;
     archivedTurnsCount: number;
     indexBytesAfter: number;
     d1Triggered: boolean;
@@ -70,12 +61,6 @@ export class EmaMicroDreamCoordinator {
   private readonly engine: EmaMicroDreamEngine;
   private readonly state: CompanionCognitiveState;
   private readonly idleFlushMs: number;
-  private readonly tailRefreshThresholdTokens: number;
-  private readonly refreshSessionOnIdle: boolean;
-  private readonly onIdleSessionRotate?: (
-    oldSessionId: string,
-    tailTokens: number,
-  ) => void | Promise<void>;
   private readonly onD0?: (res: MicroDreamD0Result) => void;
   private readonly onD1?: (res: CompressionDreamD1Result) => void;
 
@@ -87,7 +72,6 @@ export class EmaMicroDreamCoordinator {
   private activityGeneration = 0;
   private stateRevision = 0;
   private syncedRevision = 0;
-  private refreshPendingAfterD1 = false;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
 
   private d0Runs = 0;
@@ -99,9 +83,6 @@ export class EmaMicroDreamCoordinator {
     this.engine = options.engine;
     this.state = options.state;
     this.idleFlushMs = options.idleFlushMs ?? 5 * 60_000;
-    this.tailRefreshThresholdTokens = options.tailRefreshThresholdTokens ?? 96_000;
-    this.refreshSessionOnIdle = options.refreshSessionOnIdle ?? false;
-    this.onIdleSessionRotate = options.onIdleSessionRotate;
     this.onD0 = options.onD0;
     this.onD1 = options.onD1;
   }
@@ -171,7 +152,6 @@ export class EmaMicroDreamCoordinator {
             this.lastD0 = {
               at: new Date().toISOString(),
               status: res.status,
-              usedFork: res.usedFork,
               archivedTurnsCount: res.archivedTurnsCount,
               indexBytesAfter: res.indexBytesAfter,
               d1Triggered: res.d1Triggered,
@@ -252,22 +232,19 @@ export class EmaMicroDreamCoordinator {
     };
     if (res.accepted) {
       this.syncedRevision = this.stateRevision;
-      this.refreshPendingAfterD1 = true;
-      this.scheduleIdleFlush();
     }
     this.onD1?.(res);
   }
 
   /**
    * Flushes deferred `AGENTS.md` sync during idle quiet periods (so active bursts keep warm KV cache).
-   * Captures `{ sessionId, activityGeneration }` before async work and aborts stale session rotation
-   * if new foreground activity arrived in the meantime.
+   * An intervening foreground batch invalidates a queued timer flush.
    */
   flushOnIdle(expectedGeneration?: number): Promise<void> {
     if (this.disposed) return Promise.resolve();
     const job = this.chain
       .catch(() => {})
-      .then(async () => {
+      .then(() => {
         if (this.disposed) return;
         if (expectedGeneration !== undefined && this.activityGeneration !== expectedGeneration) {
           return;
@@ -276,60 +253,6 @@ export class EmaMicroDreamCoordinator {
         if (this.stateRevision > this.syncedRevision && this.engine.config.syncAgentOnDisk) {
           this.engine.syncAgentsMd(this.state);
           this.syncedRevision = this.stateRevision;
-        }
-
-        const targetSessionId = this.routeSessionId;
-        const capturedGen = this.activityGeneration;
-        if (!this.refreshSessionOnIdle || !targetSessionId) return;
-
-        let tailExceeded = false;
-        let tailTokens = 0;
-        try {
-          const meta = await this.engine.client.resolveRouteSession(
-            this.engine.config.companionAgentId,
-            targetSessionId,
-          );
-          if (meta.tracePath && fs.existsSync(meta.tracePath)) {
-            tailTokens = estimateActiveContextTokensFromTrace(
-              fs.readFileSync(meta.tracePath, "utf8"),
-            );
-            tailExceeded =
-              this.tailRefreshThresholdTokens > 0 && tailTokens >= this.tailRefreshThresholdTokens;
-          }
-        } catch {
-          // Ignore trace read error
-        }
-
-        // Re-verify quiet generation and session identity after async I/O before rotating context.
-        if (
-          this.disposed ||
-          this.activityGeneration !== capturedGen ||
-          this.routeSessionId !== targetSessionId
-        ) {
-          return;
-        }
-
-        if (tailExceeded || this.refreshPendingAfterD1) {
-          let refreshed = false;
-          if (this.onIdleSessionRotate) {
-            try {
-              await this.onIdleSessionRotate(targetSessionId, tailTokens);
-              refreshed = true;
-            } catch {
-              refreshed = false;
-            }
-          } else {
-            refreshed = await this.engine.client
-              .triggerRouteSessionContextRefresh(
-                targetSessionId,
-                this.engine.config.companionAgentId,
-              )
-              .catch(() => false);
-          }
-          if (refreshed) {
-            this.refreshPendingAfterD1 = false;
-            this.routeSessionId = null;
-          }
         }
       });
 

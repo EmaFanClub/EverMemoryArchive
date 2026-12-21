@@ -32,18 +32,6 @@ export interface ForkTracePosition {
   ordinal: number;
 }
 
-export interface ForkCompleteOptions extends LlmCallOptions {
-  /** Optional pre-resolved fork position captured from the exact trace snapshot being archived. */
-  forkPosition?: ForkTracePosition;
-}
-
-export interface ForkCompleteResponse extends LlmCallResponse {
-  /** True when the prompt actually executed inside a native Penguin session fork. */
-  usedFork: boolean;
-  /** Source session ID that was forked (when `usedFork === true`). */
-  forkedFromSessionId?: string;
-}
-
 export interface RouteSessionMetadata {
   sessionId: string;
   agentId: string;

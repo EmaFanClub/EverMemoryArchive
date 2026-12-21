@@ -6,6 +6,7 @@ import {
   DEFAULT_QUIET_POLICY,
   EmaActivityScheduler,
   EmaActivityStore,
+  restoreFullActivityBackup,
   PERSONA_STYLE_ANCHOR_END,
   PERSONA_STYLE_ANCHOR_START,
   buildPersonaStyleAnchorBlock,
@@ -392,14 +393,20 @@ describe("Zero-Side-Effect DryRun & Pinned Route", () => {
     await scheduler.disposeAsync();
   });
 
-  it("pulls a long organic timer forward immediately when D_0 writes a short promise open_loop and exempts user-awaited promises from unsolicited cooldown", async () => {
-    const store = new EmaActivityStore(":memory:");
+  it("honors a saved promise on startup without exempting unsolicited chatter from cooldown", async () => {
+    const dbPath = path.join(makeTmpDir(), "activities.sqlite");
     const pinnedRoute = {
       world: "qqbot",
       channelId: "qqbot:group:PROMISE_TEST",
       scope: "qqbot:group:PROMISE_TEST",
     };
     const baseMs = Date.UTC(2026, 11, 8, 13, 12); // 21:12 CST
+    const loop = {
+      ...pinnedRoute, id: "songs", title: "淘歌", summary: "约好五分钟后分享",
+      dueAtMs: baseMs + 5 * 60_000, createdAtMs: baseMs,
+    };
+    restoreFullActivityBackup(dbPath, { openLoops: [loop] });
+    const store = new EmaActivityStore(dbPath);
 
     // Simulate: user just chatted asking for songs (so `targetLastInboundAtMs` is fresh)
     store.recordUserInbound({ ...pinnedRoute, nowMs: baseMs });
@@ -430,28 +437,9 @@ describe("Zero-Side-Effect DryRun & Pinned Route", () => {
     });
 
     scheduler.start();
-    const initialWakeAt = scheduler.getStatus().nextWakeAtMs;
-    expect(initialWakeAt).not.toBeNull();
-    // Initial organic rhythm is hours away (> 60m)
-    expect((initialWakeAt as number) - baseMs).toBeGreaterThanOrEqual(60 * 60_000);
-
-    // D_0 extracts a 5-minute immediate promise open_loop ("给主人淘好听的歌")
-    const loop = store.upsertOpenLoop({
-      ...pinnedRoute,
-      title: "给主人淘好听的歌",
-      summary: "主人刚说别发大肥鱼，多刷点歌，我答应这就去淘歌",
-      dueAtMs: baseMs + 5 * 60_000,
-      sourceRef: "turn_song_1",
-      nowMs: baseMs,
-    });
-
-    const pulled = scheduler.rescheduleIfEarlierOpenLoop();
-    expect(pulled).toBe(true);
-    const pulledStatus = scheduler.getStatus();
-    expect(pulledStatus.nextWakeReason).toBe("open_loop_due");
-    expect(pulledStatus.nextWakeAtMs).not.toBeNull();
-    // Pulled forward from hours away to ~5 minutes!
-    expect((pulledStatus.nextWakeAtMs as number) - baseMs).toBeLessThanOrEqual(6 * 60_000);
+    const { nextWakeAtMs, nextWakeReason } = scheduler.getStatus();
+    expect(nextWakeReason).toBe("open_loop_due");
+    expect(nextWakeAtMs).toBe(baseMs + 6 * 60_000); // due in 5 min + 1 min deterministic jitter
 
     // QuietPolicy: explicit user-awaited promise (`relatedLoopId`) is ALLOWED during 90m cooldown
     const promiseCheck = evaluateQuietPolicy({

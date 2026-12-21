@@ -21,8 +21,6 @@ import {
   parseSseStream,
   watchTurn,
   parseToolArgs,
-  type ForkCompleteOptions,
-  type ForkCompleteResponse,
   type ForkSessionOptions,
   type ForkSessionResult,
   type ForkTracePosition,
@@ -50,8 +48,6 @@ export {
 export type {
   ApprovalDecisionResult,
   ApprovalToolCallInfo,
-  ForkCompleteOptions,
-  ForkCompleteResponse,
   ForkSessionOptions,
   ForkSessionResult,
   ForkTracePosition,
@@ -247,25 +243,12 @@ export class PenguinServerLLMClient {
     return false;
   }
 
-  /**
-   * Reads committed `<Input_t, latentOS_t, Action_t>` turns from a live Penguin Route Session's
-   * trace shard(s) non-destructively AND captures the latest forkable root-assistant position.
-   */
-  async readRouteSessionTurns(
+  /** Share session resolution and shard order, not two full scans of each trace. */
+  private async routeShards(
     agentId: string,
     sessionIdOrSuffix: string,
-    options?: {
-      projectId?: string;
-      defaultSender?: string;
-      defaultChannel?: string;
-      tracePathOverride?: string;
-    },
-  ): Promise<{
-    sessionId: string;
-    turns: LiveConversationTurn[];
-    tracePaths: string[];
-    forkPosition: ForkTracePosition | null;
-  }> {
+    options?: { projectId?: string; tracePathOverride?: string },
+  ) {
     let resolvedSessionId = sessionIdOrSuffix;
     let tracePaths: string[] = [];
 
@@ -285,12 +268,7 @@ export class PenguinServerLLMClient {
       }
     }
 
-    const existingPaths = tracePaths.filter((p) => p && fs.existsSync(p));
-    if (existingPaths.length === 0) {
-      return { sessionId: resolvedSessionId, turns: [], tracePaths: [], forkPosition: null };
-    }
-
-    const indexedShards = existingPaths
+    const shards = tracePaths.filter((p) => p && fs.existsSync(p))
       .map((p) => {
         const m = path.basename(p).match(/_(\d+)\.jsonl$/i);
         const fileIndex = m ? Number.parseInt(m[1], 10) : null;
@@ -301,24 +279,41 @@ export class PenguinServerLLMClient {
         return a.path.localeCompare(b.path);
       });
 
-    const contents = indexedShards.map((s) => ({
-      fileIndex: s.fileIndex,
-      content: fs.readFileSync(s.path, "utf8"),
-    }));
+    return { sessionId: resolvedSessionId, shards };
+  }
 
-    const turns = parseSessionTraceTurns(
-      contents.map((c) => c.content).join("\n"),
-      {
-        sessionId: resolvedSessionId,
-        defaultSender: options?.defaultSender,
-        defaultChannel: options?.defaultChannel,
-      },
-    );
+  /** Read committed turns without resolving a replay position. */
+  async readRouteSessionTurns(
+    agentId: string,
+    sessionIdOrSuffix: string,
+    options?: {
+      projectId?: string;
+      defaultSender?: string;
+      defaultChannel?: string;
+      tracePathOverride?: string;
+    },
+  ): Promise<{ sessionId: string; turns: LiveConversationTurn[]; tracePaths: string[] }> {
+    const { sessionId, shards } = await this.routeShards(agentId, sessionIdOrSuffix, options);
+    const tracePaths = shards.map((s) => s.path);
+    const turns = parseSessionTraceTurns(tracePaths.map((p) => fs.readFileSync(p, "utf8")).join("\n"), {
+      sessionId,
+      defaultSender: options?.defaultSender,
+      defaultChannel: options?.defaultChannel,
+    });
+    return { sessionId, turns, tracePaths };
+  }
 
+  /** Locate a multi-turn replay anchor, carrying compaction state across shards. */
+  async findLatestForkPosition(
+    agentId: string,
+    sessionIdOrSuffix: string,
+    projectId = this.defaultProjectId,
+  ): Promise<{ sessionId: string; position: ForkTracePosition } | null> {
+    const { sessionId, shards } = await this.routeShards(agentId, sessionIdOrSuffix, { projectId });
     let inCompaction = false;
     let forkPosition: ForkTracePosition | null = null;
-    for (const shard of contents) {
-      const scanned = scanTraceShardForForkPosition(shard.content, inCompaction);
+    for (const shard of shards) {
+      const scanned = scanTraceShardForForkPosition(fs.readFileSync(shard.path, "utf8"), inCompaction);
       inCompaction = scanned.inCompactionAtEnd;
       if (
         scanned.lastAssistantOrdinal !== null &&
@@ -333,29 +328,7 @@ export class PenguinServerLLMClient {
       }
     }
 
-    return {
-      sessionId: resolvedSessionId,
-      turns,
-      tracePaths: indexedShards.map((s) => s.path),
-      forkPosition,
-    };
-  }
-
-  /**
-   * Finds the latest completed root-assistant text reply `{ fileIndex, ordinal }` in a live
-   * Penguin Route Session so `POST /api/sessions/:id/fork` can clone its exact trace prefix.
-   */
-  async findLatestForkPosition(
-    agentId: string,
-    sessionIdOrSuffix: string,
-    projectId = this.defaultProjectId,
-  ): Promise<{ sessionId: string; position: ForkTracePosition } | null> {
-    const snapshot = await this.readRouteSessionTurns(agentId, sessionIdOrSuffix, { projectId });
-    if (!snapshot.forkPosition) return null;
-    return {
-      sessionId: snapshot.sessionId,
-      position: snapshot.forkPosition,
-    };
+    return forkPosition ? { sessionId, position: forkPosition } : null;
   }
 
   /**
@@ -443,81 +416,6 @@ export class PenguinServerLLMClient {
     } finally {
       clearTimeout(timer);
     }
-  }
-
-  /**
-   * Executes a single prompt inside a native Penguin session fork (`POST /api/sessions/:id/fork`)
-   * with `approvalMode: "deny-all"` and guaranteed ephemeral cleanup.
-   */
-  async completeInFork(
-    sourceSessionId: string,
-    prompt: string,
-    options: ForkCompleteOptions = {},
-  ): Promise<ForkCompleteResponse> {
-    const agentId = options.agentId || "ema_minimal";
-    const projectId = options.projectId || this.defaultProjectId;
-
-    let resolvedSourceId = sourceSessionId;
-    let position: ForkTracePosition | null = options.forkPosition ?? null;
-
-    if (!position) {
-      const forkTarget = await this.findLatestForkPosition(agentId, sourceSessionId, projectId);
-      if (forkTarget) {
-        resolvedSourceId = forkTarget.sessionId;
-        position = forkTarget.position;
-      }
-    }
-
-    if (!position) {
-      const fallback = await this.complete(prompt, options);
-      return { ...fallback, usedFork: false };
-    }
-
-    const startedAt = Date.now();
-    let forkSessionId: string | null = null;
-    try {
-      const forked = await this.requestJson<{ session: { sessionId: string } }>(
-        "POST",
-        `/api/sessions/${encodeURIComponent(resolvedSourceId)}/fork`,
-        { position },
-      );
-      forkSessionId = forked?.session?.sessionId || null;
-      if (!forkSessionId) {
-        throw new Error(
-          `Ambiguous fork creation response for ${resolvedSourceId}: missing session.sessionId`,
-        );
-      }
-    } catch (err: any) {
-      const msg = String(err?.message || "");
-      if (msg.includes("HTTP 400 ") || msg.includes("HTTP 404 ")) {
-        const fallback = await this.complete(prompt, options);
-        return { ...fallback, usedFork: false };
-      }
-      throw err;
-    }
-
-    const patchBody: Record<string, unknown> = { approvalMode: "deny-all" };
-    if (options.thinkingLevel) patchBody.thinkingLevel = options.thinkingLevel;
-    if (options.provider && options.modelId) {
-      patchBody.provider = options.provider;
-      patchBody.modelId = options.modelId;
-    }
-
-    const res = await this.streamSessionTurn(forkSessionId, prompt, {
-      ...options,
-      patchBeforeStream: patchBody,
-      startedAt,
-      deleteAfter: true,
-      defaultApprovalDecision: "deny",
-    });
-    return {
-      text: res.text,
-      thinking: res.thinking,
-      sessionId: res.sessionId,
-      metrics: res.metrics,
-      usedFork: true,
-      forkedFromSessionId: resolvedSourceId,
-    };
   }
 
   /**
@@ -661,7 +559,7 @@ export class PenguinServerLLMClient {
   }
 
   /**
-   * Unified SSE turn runner shared by ephemeral (`complete` / `completeInFork`) and
+   * Unified SSE turn runner shared by ephemeral (`complete`) and
    * persistent (`runInPersistentSession`) Penguin sessions.
    */
   private async streamSessionTurn(

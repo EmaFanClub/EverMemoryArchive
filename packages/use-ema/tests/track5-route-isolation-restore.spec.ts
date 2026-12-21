@@ -11,6 +11,7 @@ import {
   formatMemoryIndexMarkdown,
   loadOrCreateCognitiveState,
   readColdArchiveRecords,
+  restoreFullActivityBackup,
   saveCognitiveState,
 } from "@prism-shadow/EverMemoryArchive";
 import {
@@ -135,15 +136,18 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
       ],
     });
 
-    const actStore = new EmaActivityStore(path.join(srcDir, "activities.sqlite"));
-    const loop = actStore.upsertOpenLoop({
+    const dbPath = path.join(srcDir, "activities.sqlite");
+    const loop = {
+      id: "loop_restore_matcha",
       title: "抹茶圣代之约",
       summary: "周末记得约吃抹茶",
       scope: "qqbot:group:G1",
       world: "qqbot",
       channelId: "qqbot:group:G1",
       sourceRef: "archive://L0/scene-full-1",
-    });
+    };
+    restoreFullActivityBackup(dbPath, { openLoops: [loop] });
+    const actStore = new EmaActivityStore(dbPath);
     actStore.commitProactiveDelivery({
       intentId: "pro-matcha-1",
       world: "qqbot",

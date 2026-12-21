@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  PenguinServerLLMClient,
   loadOrCreateCognitiveState,
   type LlmCallResponse,
 } from "../src/index.js";
@@ -71,7 +72,7 @@ describe("EMA Dreaming & Parallel Background Consolidation Engine (RFC-0007)", (
       protagonistName: "Bob",
     });
 
-    const mockClient = {
+    const mockClient = Object.assign(new PenguinServerLLMClient({ baseUrl: "http://fixture.invalid" }), {
       complete: async (prompt: string): Promise<LlmCallResponse> => {
         if (prompt.includes("场景记忆压缩任务")) {
           return {
@@ -181,7 +182,7 @@ describe("EMA Dreaming & Parallel Background Consolidation Engine (RFC-0007)", (
         }
         throw new Error(`Unexpected prompt: ${prompt.slice(0, 80)}`);
       },
-    } as any;
+    });
 
     const dreamer = new EmaDreamEngine(
       {
@@ -195,6 +196,13 @@ describe("EMA Dreaming & Parallel Background Consolidation Engine (RFC-0007)", (
       },
       { client: mockClient },
     );
+
+    const missing = await dreamer.compactor.compactRouteSession("absent", state, {
+      tracePathOverride: path.join(tmpDir, "missing.jsonl"),
+    });
+    expect(missing.compactedTurnCount).toBe(0);
+    expect(state.sessionTurnCursors).not.toHaveProperty("absent");
+    expect(fs.existsSync(statePath)).toBe(false);
 
     const handle = startParallelRouteSessionConsolidator({
       dreamer,

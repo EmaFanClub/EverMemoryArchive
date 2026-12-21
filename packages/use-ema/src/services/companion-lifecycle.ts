@@ -35,7 +35,7 @@ import {
   warnNonFatal,
   type UseEmaRuntimeOptions,
 } from "../shared.js";
-import { enqueueCompanionTurn, getPersonaChatState, writeChatSessionAtomic } from "./chat-session.js";
+import { enqueueCompanionTurn } from "./chat-session.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 import { getPersona } from "./persona-store.js";
 import { prepareReading } from "./reading-plan.js";
@@ -148,10 +148,7 @@ export function createCompanionMicroDreamCoordinator(options: {
   d1MaxAttempts?: number;
   d1SampleCount?: number;
   idleFlushMs?: number;
-  tailRefreshThresholdTokens?: number;
   syncAgentsPolicy?: "immediate" | "on_idle_or_d1";
-  activityStore?: EmaActivityStore;
-  onOpenLoopsUpdated?: () => void;
 }): EmaMicroDreamCoordinator {
   const safeId = assertSafeId(options.personaId, "persona id");
   const persona = getPersona(safeId, options.personasDir, options.globalCfg);
@@ -203,7 +200,6 @@ export function createCompanionMicroDreamCoordinator(options: {
       personaTomlPath,
       syncAgentOnDisk: true,
       syncAgentsPolicy: options.syncAgentsPolicy ?? "on_idle_or_d1",
-      d0ExecutionMode: "incremental",
       ...(pinned?.initiative === "outgoing" ? {
         memoryRoute: { channelId: pinned.channelId, scope: pinned.scope },
       } : {}),
@@ -221,20 +217,6 @@ export function createCompanionMicroDreamCoordinator(options: {
     engine,
     state,
     idleFlushMs: options.idleFlushMs ?? 10 * 60_000,
-    tailRefreshThresholdTokens: options.tailRefreshThresholdTokens ?? 96_000,
-    refreshSessionOnIdle: false,
-    onIdleSessionRotate: (oldSessionId) => {
-      try {
-        const latestChat = getPersonaChatState(safeId, options.personasDir);
-        if (latestChat.worldRouteSessionId === oldSessionId) {
-          latestChat.worldRouteSessionId = undefined;
-          latestChat.updatedAt = new Date().toISOString();
-          writeChatSessionAtomic(personaDir, latestChat);
-        }
-      } catch (err) {
-        warnNonFatal("companion-lifecycle", err);
-      }
-    },
   });
 }
 

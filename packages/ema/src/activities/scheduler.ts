@@ -2,7 +2,6 @@
 import {
   evaluateQuietPolicy,
   getLocalTimeParts,
-  isMinuteInQuietHours,
   validateQuietPolicyConfig,
 } from "./quiet-policy.js";
 import { EmaActivityStore, type RouteKey } from "./store.js";
@@ -158,56 +157,6 @@ export class EmaActivityScheduler {
     if (this.disposed || this.started) return;
     this.started = true;
     this.scheduleNextOrganicWake(null, true);
-  }
-
-  /**
-   * Dynamically pulls the active wake timer forward whenever D_0 extracts a new due/upcoming
-   * `open_loop` (e.g. a 5-minute promise) whose `dueAtMs` is earlier than the current scheduled wake.
-   */
-  rescheduleIfEarlierOpenLoop(): boolean {
-    if (this.disposed || !this.started || !this.pinnedRoute) return false;
-    const nowMs = this.now();
-    const dueNow = this.store.listDueOpenLoops({
-      ...this.pinnedRoute,
-      dueBeforeMs: nowMs,
-      limit: 1,
-    });
-    const upcoming = this.store.listUpcomingOpenLoops({
-      ...this.pinnedRoute,
-      dueAfterMs: nowMs,
-      limit: 1,
-    });
-    const targetDueAtMs = dueNow[0]
-      ? nowMs + 45_000
-      : typeof upcoming[0]?.dueAtMs === "number"
-        ? upcoming[0].dueAtMs
-        : null;
-    if (targetDueAtMs === null) return false;
-    if (this.nextWakeAtMs !== null && targetDueAtMs >= this.nextWakeAtMs - 30_000) {
-      return false;
-    }
-
-    const { minuteOfDay } = getLocalTimeParts(targetDueAtMs, this.policy.timeZone);
-    const inQuiet = isMinuteInQuietHours(
-      minuteOfDay,
-      this.policy.quietHoursStartMinute,
-      this.policy.quietHoursEndMinute,
-    );
-    const stats = this.store.getDeliveryStats(nowMs - 86_400_000, nowMs + 86_400_000, this.pinnedRoute);
-    const withinGrace =
-      stats.targetLastInboundAtMs !== null &&
-      targetDueAtMs >= stats.targetLastInboundAtMs &&
-      targetDueAtMs - stats.targetLastInboundAtMs <= this.policy.recentUserGraceMinutes * 60_000;
-
-    // Allow waking right after a user just chatted (within grace) even near quiet hours, so explicit promises aren't stranded until morning!
-    if (inQuiet && !withinGrace) {
-      return false;
-    }
-
-    // Cap at ~23.1 days to prevent 32-bit signed setTimeout overflow (~24.85 days -> 1ms immediate fire).
-    const delayMs = Math.min(2_000_000_000, Math.max(30_000, targetDueAtMs - nowMs + 2_000));
-    this.arm({ wakeAtMs: nowMs + delayMs, reason: "open_loop_due", delayMs });
-    return true;
   }
 
   /**

@@ -147,13 +147,6 @@ export interface EmaMicroDreamConfig {
     modelId?: string;
     thinkingLevel?: "low" | "medium" | "high" | "xhigh" | "max";
   };
-  /**
-   * Execution mode for D_0 summarization:
-   * - `"fork"` (default for legacy tests): forks the entire foreground route session.
-   * - `"incremental"`: sends only the newly arrived turn snippet + active open loops to a stateless
-   *   background completion (~1.8k tokens instead of forking 49k+ stale tool outputs).
-   */
-  d0ExecutionMode?: "fork" | "incremental";
   /** Optional model override specifically for incremental D_0 (e.g. `penguin-go` / `gemini-3.8-flash`). */
   d0Model?: {
     provider?: string;
@@ -163,32 +156,6 @@ export interface EmaMicroDreamConfig {
   /** Pluggable modules (RFC-0009 ready). */
   selector?: DreamSampleSelector;
   teacher?: DreamForgettingTeacher;
-  /** Optional hook: returns currently open loops for the exact single active scope. */
-  getOpenLoopsForScope?: (route: {
-    world: string;
-    channelId: string;
-    scope: string;
-  }) => ReadonlyArray<{ id: string; title: string; summary: string }>;
-  /**
-   * Optional hook: atomically persists newly extracted Open Loops & resolved IDs from a
-   * single-scope D_0 batch BEFORE D_0 commits its cursor. Must be idempotent by `batchKey`.
-   */
-  onOpenLoopsExtracted?: (payload: {
-    batchKey: string;
-    scope: string;
-    world: string;
-    channelId: string;
-    sourceRef: string;
-    eventTimestampMs: number;
-    extracted: ReadonlyArray<{ title: string; summary: string; dueInMinutes?: number }>;
-    resolvedLoopIds: ReadonlyArray<string>;
-  }) => void;
-}
-
-export interface ExtractedOpenLoopDraft {
-  title: string;
-  summary: string;
-  dueInMinutes?: number;
 }
 
 export interface MicroDreamD0Result {
@@ -196,11 +163,8 @@ export interface MicroDreamD0Result {
   skipped: boolean;
   reason?: string;
   routeSessionId: string;
-  usedFork: boolean;
   archivedTurnsCount: number;
   newSceneItem?: SceneMemoryIndexItem;
-  extractedOpenLoops?: ExtractedOpenLoopDraft[];
-  resolvedLoopIds?: string[];
   indexBytesBefore: number;
   indexBytesAfter: number;
   agentsMdSynced: boolean;
