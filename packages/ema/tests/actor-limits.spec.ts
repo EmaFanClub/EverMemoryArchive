@@ -1,28 +1,15 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { evaluateQuietPolicy } from "../src/activities/quiet-policy.js";
-import type { QuietPolicyConfig, ProactiveIntent } from "../src/activities/types.js";
+import type { QuietPolicyConfig } from "../src/activities/types.js";
 import { parseQQBotConfig } from "../src/config-parsers.js";
 import { PenguinServerLLMClient } from "../src/cognition/llm-client.js";
 import { watchTurn } from "../src/cognition/sse-stream.js";
 
 const now = Date.parse("2026-12-13T13:24:25+08:00");
-const intent: ProactiveIntent = {
-  id: "a",
-  activityId: "fixture",
-  kind: "proactive_message",
-  scope: "one",
-  world: "qqbot",
-  channelId: "qqbot:group:fixture",
-  mood: "calm",
-  title: "",
-  message: "",
-  diaryNote: "",
-  reason: "test",
-};
 const testPolicy = (policy: Partial<QuietPolicyConfig>, overrides: Record<string, unknown> = {}) =>
   evaluateQuietPolicy({
     nowMs: now,
-    intent,
+    scope: "one",
     sentTodayCount: 8,
     lastSentAtMs: now - 60_000,
     consecutiveUnansweredCount: 3,
@@ -34,13 +21,13 @@ const testPolicy = (policy: Partial<QuietPolicyConfig>, overrides: Record<string
 describe("Operator limits are opt-in", () => {
   it("does not add a budget to an ordinary turn or a promise", () => {
     expect(testPolicy({}).allow).toBe(true);
-    expect(testPolicy({}, { intent: { ...intent, commitment: true } }).allow).toBe(true);
+    expect(testPolicy({}, { commitment: true }).allow).toBe(true);
     expect(testPolicy({ minCooldownMinutes: 0 }).allow).toBe(true);
   });
   it("still enforces each configured policy separately", () => {
     expect(testPolicy({ dailyProactiveCap: 0 }).reason).toContain("daily_cap");
     expect(
-      testPolicy({ dailyProactiveCap: 0 }, { intent: { ...intent, commitment: true } }).allow,
+      testPolicy({ dailyProactiveCap: 0 }, { commitment: true }).allow,
     ).toBe(false);
     expect(testPolicy({ minCooldownMinutes: 90 }).reason).toContain("cooldown");
     expect(testPolicy({ maxConsecutiveUnanswered: 2 }).reason).toContain("unanswered");
@@ -50,7 +37,7 @@ describe("Operator limits are opt-in", () => {
       "quiet_hours",
     );
     expect(
-      testPolicy({ mode: "advisory" }, { intent: { ...intent, relatedLoopScope: "elsewhere" } })
+      testPolicy({ mode: "advisory" }, { followUp: { id: "other", scope: "elsewhere" } })
         .action,
     ).toBe("drop");
   });

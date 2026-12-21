@@ -9,7 +9,7 @@
  * - Optional unanswered backoff and cooldown, never inferred from a missing setting
  */
 
-import type { ProactiveIntent, QuietPolicyConfig, QuietPolicyDecision } from "./types.js";
+import type { QuietPolicyConfig, QuietPolicyDecision } from "./types.js";
 
 export const DEFAULT_QUIET_POLICY: QuietPolicyConfig = {
   quietHoursStartMinute: 23 * 60 + 30, // 23:30
@@ -161,7 +161,10 @@ export function isMinuteInQuietHours(
 }
 
 export interface QuietPolicyEvalInput {
-  intent: ProactiveIntent;
+  scope: string;
+  commitment?: boolean;
+  /** A specific promised follow-up, not merely an open loop present in context. */
+  followUp?: { id: string; scope: string };
   nowMs: number;
   /** Persona-wide proactive deliveries in `[dayStartMs, dayEndMs)`. */
   sentTodayCount: number;
@@ -174,28 +177,16 @@ export interface QuietPolicyEvalInput {
   policy?: Partial<QuietPolicyConfig>;
 }
 
-/**
- * Pure deterministic kernel gate: decides whether a `ProactiveIntent` may be delivered to the
- * user, downgraded to `record_as_diary_only`, or strictly `drop`ped (on scope violation).
- */
 export function evaluateQuietPolicy(input: QuietPolicyEvalInput): QuietPolicyDecision {
   const cfg = validateQuietPolicyConfig(input.policy);
-  const { intent, nowMs } = input;
-
-  if (intent.kind !== "proactive_message") {
-    return {
-      allow: false,
-      action: "record_as_diary_only",
-      reason: `intent_kind:${intent.kind}`,
-    };
-  }
+  const { scope, followUp, nowMs } = input;
 
   // 1. Hard scope isolation: cross-scope violation is DROPPED (NEVER downgraded into target diary!).
-  if (intent.relatedLoopScope && intent.relatedLoopScope !== intent.scope) {
+  if (followUp && followUp.scope !== scope) {
     return {
       allow: false,
       action: "drop",
-      reason: `scope_mismatch:${intent.relatedLoopScope}->${intent.scope}`,
+      reason: `scope_mismatch:${followUp.scope}->${scope}`,
     };
   }
 
@@ -210,7 +201,7 @@ export function evaluateQuietPolicy(input: QuietPolicyEvalInput): QuietPolicyDec
 
   // 1b. Explicit user/companion commitments bypass quiet hours and soft cooldown,
   //     subject only to hard scope isolation (checked above) and a hard daily sanity ceiling.
-  if (intent.commitment === true) {
+  if (input.commitment === true) {
     // Preserve the legacy commitment reserve only for a configured positive cap.
     const hardCap = cfg.dailyProactiveCap ? cfg.dailyProactiveCap + 2 : cfg.dailyProactiveCap;
     if (hardCap !== undefined && input.sentTodayCount >= hardCap) {
@@ -293,10 +284,10 @@ export function evaluateQuietPolicy(input: QuietPolicyEvalInput): QuietPolicyDec
   }
 
   // 5. Per-route minimum cooldown with exponential backoff (minCooldown * 2^unanswered).
-  // Exempt explicit promised follow-ups (`relatedLoopId`) when the user has already replied after
+  // Exempt explicit promised follow-ups when the user has already replied after
   // our last proactive send (`consecutiveUnansweredCount === 0` & user inbound > lastSentAtMs).
   const isUserAwaitedPromise =
-    Boolean(intent.relatedLoopId) &&
+    Boolean(followUp?.id) &&
     input.consecutiveUnansweredCount === 0 &&
     input.lastUserInboundAtMs !== null &&
     (input.lastSentAtMs === null || input.lastUserInboundAtMs > input.lastSentAtMs);

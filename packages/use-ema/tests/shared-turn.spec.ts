@@ -30,7 +30,7 @@ it("same existing conversation: ACK-only invitation, observer reply, arrival, re
    const finish=(e:ReturnType<typeof event>,mark:unknown,ack?:string)=>{
       const nonce=e.hint.match(/<Shared:([a-f0-9]+)>/)?.[1];
       expect(nonce).toBeTruthy();
-      const result:any={text:"done\n<Shared:"+nonce+">"+JSON.stringify(mark)+"</Shared>",worldPosts:ack?[{world:"qqbot",channel:ack,text:"晚上一起读书吗？"}]:[]};
+      const result:any={text:"done\n<Shared:"+nonce+">"+JSON.stringify(mark)+"</Shared>",worldPosts:ack?[{world:"qqbot",channel:ack,messageId:"receipt",text:"晚上一起读书吗？"}]:[]};
       e.finish(result);expect(result.text).toBe("done");
    };
    const invite={move:"offer",when:"tonight",activity:"read"};

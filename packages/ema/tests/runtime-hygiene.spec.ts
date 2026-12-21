@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EmaActivityRegistry, EmaActivityScheduler, EmaActivityStore } from "../src/activities/index.js";
-import { selectProactiveMoment } from "../src/activities/proactive-moments.js";
+import { EmaActivityScheduler, EmaActivityStore } from "../src/activities/index.js";
 import {
   createInitialPersonalityTemplate,
   renderCompanionAgentsMd,
@@ -58,7 +57,6 @@ describe("Runtime hygiene: zero-noise memory, silent wakeup short-circuit, and A
 
   it("short-circuits idle_wakeup without waking actor.session when daily cap or cooldown blocks posting", async () => {
     const store = new EmaActivityStore(":memory:");
-    const registry = new EmaActivityRegistry();
     const pinnedRoute = {
       world: "qqbot",
       channelId: "qqbot:group:G_CAP",
@@ -69,14 +67,13 @@ describe("Runtime hygiene: zero-noise memory, silent wakeup short-circuit, and A
 
     const scheduler = new EmaActivityScheduler({
       store,
-      registry,
       pinnedRoute,
       allowRouteDrift: false,
       policy: { timeZone: "Asia/Shanghai", dailyProactiveCap: 1, minCooldownMinutes: 30 },
       now: () => nowMs,
       runIdleWakeupInActorSession: async () => {
         wakeupCalls += 1;
-        return { acted: true, postedProactive: true, messagePreview: "刚整理完小笔记" };
+        return { acted: true, adapterMessageId: "msg", messagePreview: "刚整理完小笔记" };
       },
     });
 
@@ -113,28 +110,28 @@ describe("Runtime hygiene: zero-noise memory, silent wakeup short-circuit, and A
     expect(parsed.extractedSoftThreads[0].topic).toBe("弥汐新投稿");
   });
 
-  it("prevents care_checkin from repeating within the last 2 proactive deliveries even in morning hours", () => {
-    const morningUtc = Date.UTC(2026, 11, 11, 0, 15); // 08:15 CST
-    const moment = selectProactiveMoment({
-      nowMs: morningUtc,
-      timeZone: "Asia/Shanghai",
-      hoursSinceLastUserMessage: 8,
-      consecutiveUnansweredCount: 0,
-      recentDeliveries: [
-        {
-          id: "d1",
-          scope: "qqbot:group:G1",
-          world: "qqbot",
-          channelId: "qqbot:group:G1",
-          activityId: "actor-session-idle-wakeup",
-          momentKind: "care_checkin",
-          deliveredAtMs: morningUtc - 4 * 3600_000,
-          messagePreview: "吃晚饭了没",
-        },
-      ],
-      rotationSeed: 0,
+  it("a greeting does not count as following up the first due loop or a different scope", async () => {
+    const store = new EmaActivityStore(":memory:");
+    const route = { world: "web", channelId: "one", scope: "private" };
+    let now = Date.UTC(2026, 10, 1, 12);
+    const add = (scope: string) => store.upsertOpenLoop({
+      ...route, scope, title: scope, summary: scope, sourceRef: scope, dueAtMs: now - 1, nowMs: now,
     });
-    expect(moment.kind).not.toBe("care_checkin");
+    const here = add(route.scope), other = add("other");
+    let resolvedLoopId: string | undefined;
+    const scheduler = new EmaActivityScheduler({
+      store, pinnedRoute: route, now: () => now, policy: { mode: "advisory", timeZone: "UTC" },
+      runIdleWakeupInActorSession: async () => ({ acted: true, adapterMessageId: String(now), resolvedLoopId }),
+    });
+    try {
+      expect((await scheduler.runTick()).journalEntry?.relatedLoopId).toBeNull();
+      now += 1000;
+      resolvedLoopId = other.id;
+      expect((await scheduler.runTick()).journalEntry?.relatedLoopId).toBeNull();
+      expect(store.getOpenLoop(here.id)?.status).toBe("open");
+      expect(store.getOpenLoop(other.id)?.status).toBe("open");
+      expect(store.listRecentProactiveDeliveries().map(x => x.loopId)).toEqual([null, null]);
+    } finally { await scheduler.disposeAsync(); }
   });
 
   it("deduplicates repeated style constraints already present in EMA_PERSONA_STYLE_ANCHOR", () => {

@@ -38,7 +38,6 @@ import type {
   OpenLoopRecord,
   OpenLoopStatus,
   ProactiveDeliveryRecord,
-  ProactiveMomentKind,
   SelfScheduleKind,
   SelfScheduleRecord,
   SelfScheduleStatus,
@@ -436,7 +435,6 @@ export class EmaActivityStore {
     scope: string;
     activityId: string;
     loopId?: string | null;
-    momentKind?: ProactiveMomentKind | null;
     mood: string;
     title: string;
     messagePreview: string;
@@ -451,27 +449,9 @@ export class EmaActivityStore {
 
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      this.db
-        .prepare(`
-          INSERT INTO proactive_deliveries (
-            id, sent_at_ms, world, channel_id, scope, activity_id, loop_id, moment_kind, message_preview, adapter_message_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `)
-        .run(
-          deliveryId,
-          nowMs,
-          input.world,
-          input.channelId,
-          input.scope,
-          input.activityId,
-          input.loopId ?? null,
-          input.momentKind ?? null,
-          input.messagePreview.slice(0, 240),
-          input.adapterMessageId ?? null,
-        );
-
+      let loopId: string | null = null;
       if (input.loopId) {
-        this.db
+        const updated = this.db
           .prepare(`
             UPDATE open_loops
             SET status = 'followed_up',
@@ -481,7 +461,26 @@ export class EmaActivityStore {
             WHERE id = ? AND world = ? AND channel_id = ? AND scope = ? AND status IN ('open', 'followed_up')
           `)
           .run(nowMs, nowMs, input.loopId, input.world, input.channelId, input.scope);
+        if (updated.changes) loopId = input.loopId;
       }
+
+      this.db
+        .prepare(`
+          INSERT INTO proactive_deliveries (
+            id, sent_at_ms, world, channel_id, scope, activity_id, loop_id, message_preview, adapter_message_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          deliveryId,
+          nowMs,
+          input.world,
+          input.channelId,
+          input.scope,
+          input.activityId,
+          loopId,
+          input.messagePreview.slice(0, 240),
+          input.adapterMessageId ?? null,
+        );
 
       this.db
         .prepare(`
@@ -492,12 +491,12 @@ export class EmaActivityStore {
         .run(
           journalId,
           nowMs,
-          input.loopId ? "open_loop_note" : "activity_diary",
+          loopId ? "open_loop_note" : "activity_diary",
           input.scope,
           input.mood.trim().slice(0, 60) || "calm",
           input.title.trim().slice(0, 120),
           (input.diaryNote || input.messagePreview).trim().slice(0, 1200),
-          input.loopId ?? null,
+          loopId,
         );
 
       const jRow = this.db.prepare(`SELECT * FROM dream_journal WHERE id = ?`).get(journalId);
@@ -511,7 +510,7 @@ export class EmaActivityStore {
           channelId: input.channelId,
           scope: input.scope,
           activityId: input.activityId,
-          loopId: input.loopId ?? null,
+          loopId,
           messagePreview: input.messagePreview.slice(0, 240),
           adapterMessageId: input.adapterMessageId ?? null,
         },
@@ -618,7 +617,7 @@ export class EmaActivityStore {
       scope: String(r.scope),
       activityId: String(r.activity_id),
       loopId: r.loop_id ? String(r.loop_id) : null,
-      momentKind: r.moment_kind ? (String(r.moment_kind) as ProactiveMomentKind) : null,
+      momentKind: r.moment_kind ? String(r.moment_kind) : null,
       messagePreview: String(r.message_preview || ""),
       adapterMessageId: r.adapter_message_id ? String(r.adapter_message_id) : null,
     }));

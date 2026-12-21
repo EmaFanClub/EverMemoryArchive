@@ -10,8 +10,6 @@ export const state: AppState = {
   personaCards: [],
   currentId: "",
   persona: null,
-  sessionFilter: "all",
-  selectedEpochs: 1,
   chat: null,
   chatSending: false,
   models: [],

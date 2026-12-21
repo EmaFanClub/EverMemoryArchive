@@ -114,6 +114,7 @@ describe("Confirmed speech is route-bound, not the last model message", () => {
     JSON.stringify({type, origin, payload});
   it("retains genuine input, not an unposted model answer or an id-less command",()=>{
     for (const actions of [[],[{...post,tool_call_id:undefined}], [post], [post,ack({channelId:"other"})],
+      [post,ack({world:"other"})],
       [post,ack({sentCount:2,messageIds:["same","same"]})],
       [tool(post.arguments.cmd.replace(" --channel "+JSON.stringify(channel),"")),ack()],
       [tool(post.arguments.cmd.replace("/qqbot/","/other/")),ack()],
@@ -153,4 +154,12 @@ describe("Confirmed speech is route-bound, not the last model message", () => {
       poll("b"),result("b","[process still running with process_id p]"),poll("c"),result("c",ok.output)];
     expect(trace(msg,...rows,...rows,end)[0].actionText).toBe("first");
   });
+});
+
+it("a media-only ACK counts once without inventing dialogue or retaining the path", () => {
+  const log = new WorldPostLog();
+  log.observe({ ...post, arguments: { cmd: `ema world post /world/qqbot/actions/message.post --channel "${channel}" --image "test.png"` } });
+  log.observe(result("a", '{"ok":true,"messageId":"image-1"}'));
+  expect(log.posts).toMatchObject([{ messageId: "image-1", text: "" }]);
+  expect(JSON.stringify(log.posts)).not.toContain("test.png");
 });

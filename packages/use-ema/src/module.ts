@@ -100,7 +100,6 @@ export {
 } from "./services/companion-lifecycle.js";
 export {
   computeAgentsStylePrefixHash,
-  deliverProactiveIntentToWorld,
   dispatchWorldDeferElapsedToAgentSession,
   dispatchWorldIdleWakeupToAgentSession,
   dispatchWorldInputToAgentSession,

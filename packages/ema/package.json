@@ -36,6 +36,7 @@
   },
   "files": [
     "dist",
+    "!dist/testing",
     "bin",
     "README.md"
   ],

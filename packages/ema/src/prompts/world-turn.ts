@@ -12,7 +12,6 @@ import { formatFlowStateXml, type ConversationFlowSnapshot } from "../activities
 import { formatSelfScheduleLocalTime } from "../activities/self-schedule.js";
 import type {
   OpenLoopRecord,
-  ProactiveMomentSelection,
   SelfScheduleRecord,
 } from "../activities/types.js";
 import type { CommonGroundMap } from "../cognition/types.js";
@@ -381,8 +380,6 @@ export interface BuildWorldIdleWakeupPromptEvent extends InitiativeContext {
   dueOpenLoops?: ReadonlyArray<OpenLoopRecord>;
   upcomingOpenLoops?: ReadonlyArray<OpenLoopRecord>;
   interestsTopics?: ReadonlyArray<string>;
-  /** @deprecated Legacy roulette field ignored in Self-Schedule mode. */
-  moment?: ProactiveMomentSelection;
   softThreads?: ReadonlyArray<{ topic: string; context: string; updatedAt?: string }>;
   commonGround?: CommonGroundMap;
   recentTurnsRecap?: string;
@@ -482,8 +479,7 @@ export function buildWorldAmbientCheckPrompt(
       ? `${event.hoursSinceLastUserMessage.toFixed(1)}h`
       : "unknown";
 
-  const isNightlight =
-    event.isNightlightCheckin === true || event.moment?.isNightlightCheckin === true;
+  const isNightlight = event.isNightlightCheckin;
 
   const knownSummary =
     event.commonGround && event.commonGround.explored.length > 0

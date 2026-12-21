@@ -9,6 +9,7 @@ export * from "./objective-eval.js";
 export * from "./forward.js";
 export * from "./profile.js";
 export * from "./actor-turn.js";
+export { acknowledgedMessageIds } from "./world-posts.js";
 export * from "./trajectory-review.js";
 export * from "./trajectory-observer.js";
 export * from "./world-attention.js";

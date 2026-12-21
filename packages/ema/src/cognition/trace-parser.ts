@@ -212,7 +212,7 @@ export function parseSessionTraceTurns(
     const routed = !!wake || (!!worldHint && worldHint !== "studio");
     const messages = pendingUser.postLog.posts
       .filter(p => !!worldHint && !!channelHint && p.world === worldHint && p.channel === channelHint)
-      .map(p => p.text);
+      .map(p => p.text).filter(Boolean);
     if (wake && !messages.length) {
       pendingUser = null;
       return;

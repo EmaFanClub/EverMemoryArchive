@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  EmaActivityRegistry,
   EmaActivityScheduler,
   EmaActivityStore,
   DEFAULT_QUIET_POLICY,
@@ -137,7 +136,6 @@ describe("Opt-in opening rhythm", () => {
         n = 0;
       const scheduler = new EmaActivityScheduler({
         store,
-        registry: new EmaActivityRegistry(),
         policy,
         pinnedRoute: route,
         now: () => t,
@@ -145,7 +143,7 @@ describe("Opt-in opening rhythm", () => {
           n++;
           if (n === 2) expect(buildWorldIdleWakeupPrompt(input, t)).toContain("<Review>");
           if (mode === "error") throw new Error("not delivered");
-          return { acted: true, postedProactive: mode === "recovered" && n === 2 };
+          return { acted: true, adapterMessageId: mode === "recovered" && n === 2 ? "ok" : undefined };
         },
       });
       try {
@@ -185,7 +183,6 @@ describe("Opt-in opening rhythm", () => {
     const store = storeWithPromise("thought");
     const scheduler = new EmaActivityScheduler({
       store,
-      registry: new EmaActivityRegistry(),
       policy: { ...policy, dailyProactiveCap: 0 },
       pinnedRoute: route,
       now: () => now,

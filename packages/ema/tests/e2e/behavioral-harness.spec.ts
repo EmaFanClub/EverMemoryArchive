@@ -18,14 +18,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   createEmaTestHarness,
   createTestToolFirewall,
-  DEFAULT_COMMON_GROUND_DIMENSIONS,
-  detectTrailingQuestion,
   evaluateBehavioralTurnQuality,
   evaluateConversationRhythm,
-  evaluateQuietPolicy,
-  selectProactiveMoment,
   type EmaTestHarness,
-  type ProactiveDeliveryRecord,
+} from "../../src/testing/index.js";
+import {
+  DEFAULT_COMMON_GROUND_DIMENSIONS,
+  detectTrailingQuestion,
+  evaluateQuietPolicy,
 } from "../../src/index.js";
 
 const execFileAsync = promisify(execFile);
@@ -321,7 +321,7 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
     expect(rhythm.hasTrailingQuestionHabit).toBe(false);
   });
 
-  it("never permanently silences quiet users (graceful 24h->48h->72h decay) and rotates 0-link proactive moments without consecutive link pushes", async () => {
+  it("never permanently silences quiet users (graceful 24h->48h->72h decay) and leaves the topic to the actor", async () => {
     const baseMs = Date.parse("2026-12-09T10:00:00+08:00");
     const policy = {
       timeZone: "Asia/Shanghai",
@@ -331,23 +331,9 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
       unansweredDecayHours: 24,
       nightlightIntervalHours: 48,
     };
-    const probeIntent = {
-      id: "probe_1",
-      activityId: "actor-session-idle-wakeup",
-      kind: "proactive_message" as const,
-      scope: "qqbot:group:TEST",
-      world: "qqbot",
-      channelId: "qqbot:group:TEST",
-      mood: "calm",
-      title: "checkin",
-      message: "hi",
-      diaryNote: "hi",
-      reason: "test",
-    };
-
     // 1. After 2 unanswered sends: suppressed within the same day (8h, 18:00 daytime), unlocked after 24h!
     const sameDaySuppressed = evaluateQuietPolicy({
-      intent: probeIntent,
+      scope: "qqbot:group:TEST",
       nowMs: baseMs + 8 * 3600_000,
       sentTodayCount: 2,
       lastSentAtMs: baseMs,
@@ -359,7 +345,7 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
     expect(sameDaySuppressed.reason).toContain("unanswered_suppressed");
 
     const nextDayUnlocked = evaluateQuietPolicy({
-      intent: probeIntent,
+      scope: "qqbot:group:TEST",
       nowMs: baseMs + 24 * 3600_000,
       sentTodayCount: 0,
       lastSentAtMs: baseMs,
@@ -372,7 +358,7 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
 
     // 2. After 3 unanswered sends: suppressed at 24h, unlocked at 48h as gentle nightlight!
     const day2Suppressed = evaluateQuietPolicy({
-      intent: probeIntent,
+      scope: "qqbot:group:TEST",
       nowMs: baseMs + 24 * 3600_000,
       sentTodayCount: 0,
       lastSentAtMs: baseMs,
@@ -383,7 +369,7 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
     expect(day2Suppressed.allow).toBe(false);
 
     const day3Nightlight = evaluateQuietPolicy({
-      intent: probeIntent,
+      scope: "qqbot:group:TEST",
       nowMs: baseMs + 48 * 3600_000,
       sentTodayCount: 0,
       lastSentAtMs: baseMs,
@@ -394,60 +380,11 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
     expect(day3Nightlight.allow).toBe(true);
     expect(day3Nightlight.reason).toBe("allowed_nightlight_checkin");
 
-    // 3. Nightlight moment NEVER pushes external Bilibili links
-    const nightlightMoment = selectProactiveMoment({
-      nowMs: baseMs + 48 * 3600_000,
-      timeZone: "Asia/Shanghai",
-      hoursSinceLastUserMessage: 72,
-      consecutiveUnansweredCount: 3,
-      policyReason: day3Nightlight.reason,
-    });
-    expect(nightlightMoment.allowExternalBrowse).toBe(false);
-    expect(nightlightMoment.isNightlightCheckin).toBe(true);
-    expect(["care_checkin", "life_snippet"]).toContain(nightlightMoment.kind);
-
-    // 4. Multi-moment rotation NEVER selects world_discovery twice in a row
-    const recentDeliveries: ProactiveDeliveryRecord[] = [
-      {
-        id: "d1",
-        sentAtMs: baseMs - 2 * 3600_000,
-        world: "qqbot",
-        channelId: "qqbot:group:TEST",
-        scope: "qqbot:group:TEST",
-        activityId: "actor-session-idle-wakeup",
-        loopId: null,
-        momentKind: "world_discovery",
-        messagePreview: "刚听了这首歌 https://www.bilibili.com/video/BV1XL1AzZERs",
-        adapterMessageId: null,
-      },
-    ];
     const softThreads = [{ topic: "治愈系日语翻唱", context: "主人喜欢这类曲风" }];
     const commonGround = {
       explored: [{ dimension: "喜欢的音乐与曲风", summary: "喜欢温柔翻唱", updatedAt: new Date(baseMs).toISOString() }],
       openDimensions: DEFAULT_COMMON_GROUND_DIMENSIONS.filter((d) => d !== "喜欢的音乐与曲风"),
     };
-    const seenKinds = new Set<string>();
-    for (let seed = 0; seed < 8; seed++) {
-      const m = selectProactiveMoment({
-        nowMs: baseMs,
-        timeZone: "Asia/Shanghai",
-        hoursSinceLastUserMessage: 3,
-        consecutiveUnansweredCount: 0,
-        softThreads,
-        commonGround,
-        recentDeliveries,
-        rotationSeed: seed,
-      });
-      expect(m.kind).not.toBe("world_discovery");
-      expect(m.allowExternalBrowse).toBe(false);
-      seenKinds.add(m.kind);
-    }
-    expect(seenKinds.has("memory_callback")).toBe(true);
-    expect(seenKinds.has("life_snippet")).toBe(true);
-    expect(seenKinds.has("seeking_input")).toBe(true);
-
-    // 5. EmaTestHarness.idleWakeup renders clean <Event type="ambient_check"> (zero <Moment> roulette)
-    //    and <Event type="self_schedule"> when companion schedules her own wakeup via /world/schedule
     const harness = createEmaTestHarness({
       mode: "mock",
       initialTimeMs: Date.parse("2026-12-09T17:30:00+08:00"),
@@ -458,6 +395,8 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
         } else {
           expect(ctx.prompt).toContain('<Event type="ambient_check">');
           expect(ctx.prompt).toContain("<RecentThreads>");
+          expect(ctx.input.content).toBe("[ambient_check]");
+          expect(ctx.prompt).not.toMatch(/world_discovery|care_checkin|seeking_input/);
           expect(ctx.prompt).toContain("<CommonGround>");
           expect(ctx.prompt).not.toContain("<Moment ");
         }

@@ -3,29 +3,64 @@
  */
 
 import type { CommonGroundMap } from "../cognition/types.js";
-import type {
-  IdleWakeupActorSessionInput,
-  IdleWakeupActorSessionOutcome,
-} from "./actor-wakeup-runner.js";
-import type { EmaActivityRegistry } from "./open-loop-activity.js";
 import type { EmaActivityStore, RouteKey } from "./store.js";
 import type {
-  DeliverIntentOutcome,
   DreamJournalEntry,
-  ProactiveIntent,
+  OpenLoopRecord,
   QuietPolicyConfig,
   QuietPolicyDecision,
   SelfScheduleRecord,
 } from "./types.js";
 import type { OrganicWakePlan } from "./wake-planner.js";
 
+export interface IdleWakeupActorSessionInput {
+  discoveries?: ReadonlyArray<import("./discovery.js").DiscoveryCard>;
+  sample?: import("../personal/public-reactions.js").PublicReaction & { image: string };
+  nowMs: number;
+  localTimeText: string;
+  dayOfWeek: string;
+  targetWorld: string;
+  targetChannelId: string;
+  targetScope: string;
+  hoursSinceLastUserMessage: number | null;
+  canPostProactive: boolean;
+  policyReason: string;
+  /** Companion's own due self-schedule (null/undefined on long-horizon safety-net check). */
+  dueSelfSchedule?: SelfScheduleRecord | null;
+  /** Companion's remaining pending self-schedules on this route (factual context). */
+  upcomingSelfSchedules?: SelfScheduleRecord[];
+  /** Pure factual telemetry for the companion's own judgment (never a hard policy block). */
+  sentTodayCount?: number;
+  unansweredSinceUserCount?: number;
+  /** True when waking via cross-day graceful decay / nightlight for a quiet user. */
+  isNightlightCheckin?: boolean;
+  dueOpenLoops: OpenLoopRecord[];
+  upcomingOpenLoops: OpenLoopRecord[];
+  /** Recent soft conversational threads from cognitive state (Model 5). */
+  softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
+  /** Shared Common Ground map from cognitive state (Model 3). */
+  commonGround?: CommonGroundMap;
+  preview: boolean;
+}
+
+export interface IdleWakeupActorSessionOutcome {
+  acted: boolean;
+  adapterMessageId?: string | null;
+  messagePreview?: string;
+  summary?: string;
+  toolCallsCount?: number;
+  resolvedLoopId?: string | null;
+  nextCheckMinutes?: number;
+  error?: string;
+}
+
 export interface ActivityTickResult {
   skipped: boolean;
   reason?: string;
   evaluatedAtMs: number;
-  intent?: ProactiveIntent;
   policyDecision?: QuietPolicyDecision;
-  deliveryOutcome?: DeliverIntentOutcome;
+  deliveryStatus?: "delivered" | "abstained" | "failed";
+  nextCheckMinutes?: number;
   delivered: boolean;
   journalEntry?: DreamJournalEntry;
   expiredLoopsCount: number;
@@ -36,13 +71,9 @@ export interface ActivitySchedulerOptions {
   /** A distant intention need not consume the entire day. */
   allowInterimWakes?: boolean;
   store: EmaActivityStore;
-  registry: EmaActivityRegistry;
   policy?: Partial<QuietPolicyConfig>;
-  /**
-   * Single-Actor Execution Invariant (RFC-0001 / cognition.vil):
-   * When provided, wakeups run directly inside the companion's ONE persistent `actor.session`.
-   */
-  runIdleWakeupInActorSession?: (
+  /** The same actor handles received messages and its own wakeups. */
+  runIdleWakeupInActorSession: (
     input: IdleWakeupActorSessionInput,
   ) => Promise<IdleWakeupActorSessionOutcome>;
   /** Explicitly configured pinned delivery route (`{ world, channelId, scope }`). */
@@ -59,15 +90,11 @@ export interface ActivitySchedulerOptions {
   heartbeatIntervalMs?: number;
   /** Optional RNG override for deterministic testing. */
   random?: () => number;
-  /** Supplies a strictly scope-filtered recent memory excerpt. */
-  getScopedMemoryExcerpt?: (scope: string) => string;
   /** Supplies live `softThreads` (Model 5) & `commonGround` (Model 3) from `cognitive-state.json`. */
   getCognitiveSocialContext?: () => {
     softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
     commonGround?: CommonGroundMap;
   };
-  /** Controlled outbound dispatcher for legacy surrogate activities. */
-  deliverIntent?: (intent: ProactiveIntent) => Promise<DeliverIntentOutcome>;
   /** Clock override for deterministic unit testing. */
   now?: () => number;
 }
@@ -75,7 +102,7 @@ export interface ActivitySchedulerOptions {
 export interface ActivitySchedulerStatus {
   running: boolean;
   timerActive: boolean;
-  rhythmMode: "self_schedule" | "organic";
+  rhythmMode: "self_schedule";
   nextWakeAtMs: number | null;
   nextWakeReason: OrganicWakePlan["reason"] | null;
   minWakeMinutes: number;
@@ -92,7 +119,6 @@ export interface ActivitySchedulerStatus {
   allowRouteDrift: boolean;
   lastActiveRoute: RouteKey | null;
   quietPolicy: QuietPolicyConfig;
-  registeredActivities: string[];
   lastTick: {
     at: string;
     kind: string;

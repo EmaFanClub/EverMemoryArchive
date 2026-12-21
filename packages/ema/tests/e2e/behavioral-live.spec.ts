@@ -18,7 +18,7 @@ import {
   evaluateBehavioralTurnQuality,
   evaluateConversationRhythm,
   type EmaTestHarness,
-} from "../../src/index.js";
+} from "../../src/testing/index.js";
 
 const LIVE_ENABLED = process.env.EMA_LIVE_TEST === "1";
 
@@ -209,7 +209,7 @@ describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () 
   );
 
   it(
-    "reaches out proactively with 0 Bilibili links on care_checkin and seeking_input moments",
+    "reaches out proactively with 0 Bilibili links after quiet intervals",
     async () => {
       const conn = discoverLocalPenguinConnection();
       expect(conn).not.toBeNull();
@@ -233,15 +233,9 @@ describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () 
       activeHarnesses.push(harness);
       await harness.start();
 
-      // Proactive Moment 1: care_checkin (after user sent [睡觉觉] 1.5h earlier -> 0 links!)
+      // Ambient wake 1 (after user sent [睡觉觉] 1.5h earlier -> 0 links!)
       const w1 = await harness.idleWakeup({
         hoursSinceLastUserMessage: 1.5,
-        moment: {
-          kind: "care_checkin",
-          reason: "afternoon_nap_care",
-          allowExternalBrowse: false,
-          isNightlightCheckin: false,
-        },
         dueOpenLoops: [
           {
             id: "loop_nap_care",
@@ -261,7 +255,7 @@ describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () 
         ],
       });
       const q1 = evaluateBehavioralTurnQuality(w1);
-      console.log("\n[Proactive Live Turn 1 — care_checkin (0 links)]");
+      console.log("\n[Proactive Live Turn 1 — after a nap (0 links)]");
       console.log("  Bubbles:", w1.outboundBubbles.map((b) => b.message));
       console.log("  Tools:", q1.worldPostPaths, "RedLines:", q1.redLineFlags);
 
@@ -272,20 +266,13 @@ describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () 
       expect(q1.hasStageBracket).toBe(false);
       expect(q1.hasOutOfCharacterBroOrElderTone).toBe(false);
 
-      // Proactive Moment 2: seeking_input (Franklin effect, 3h later -> 0 links!)
+      // Ambient wake 2 ( 3h later -> 0 links!)
       harness.advanceMinutes(180);
       const w2 = await harness.idleWakeup({
         hoursSinceLastUserMessage: 4.5,
-        moment: {
-          kind: "seeking_input",
-          reason: "franklin_effect_light_input",
-          allowExternalBrowse: false,
-          isNightlightCheckin: false,
-          focusCommonGroundDimension: "放松解压方式",
-        },
       });
       const q2 = evaluateBehavioralTurnQuality(w2);
-      console.log("\n[Proactive Live Turn 2 — seeking_input (Franklin effect, 0 links)]");
+      console.log("\n[Proactive Live Turn 2 — later (0 links)]");
       console.log("  Bubbles:", w2.outboundBubbles.map((b) => b.message));
       console.log("  Tools:", q2.worldPostPaths, "RedLines:", q2.redLineFlags);
 

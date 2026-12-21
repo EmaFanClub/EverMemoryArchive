@@ -664,17 +664,12 @@ export async function handleArchiveAndBackupRoute(
       };
     }
     if (relFile === "bench-scores") {
-      const sc = details.training?.scores || ({} as any);
-      const ov = sc.overall || {};
-      const curveLines = (sc.benchCurve || [])
-        .map((pt: any) => `  ${pt.label.padEnd(12, " ")} | ${pt.score} 分`)
-        .join("\n");
+      const { initialMeanScore, finalMeanScore } = details.training.scores.overall;
       const content = [
-        `# 训练分数 (${details.profile?.displayName || personaId})`,
-        `- 最终综合得分: ${ov.finalMeanScore || 0} 分 (初始基线: ${ov.initialMeanScore || 0} 分)`,
-        `## 各轮评分`,
-        curveLines || "  尚无训练评测记录",
-      ].join("\n");
+        `# 训练分数 (${details.profile.displayName})`,
+        Number.isFinite(initialMeanScore) ? `- 初始基线: ${initialMeanScore} 分` : "",
+        Number.isFinite(finalMeanScore) ? `- 最终综合得分: ${finalMeanScore} 分` : "尚无最终评分",
+      ].filter(Boolean).join("\n");
       return {
         status: 200,
         body: {
@@ -712,58 +707,6 @@ export async function handleArchiveAndBackupRoute(
     }
     return { status: 400, body: { error: `Unsupported artifact: ${relFile}` } };
   }
-
-  // Create Persona Shaping Session (Step 2: 塑造人格)
-  if (req.method === "POST" && routePath === "/persona/session") {
-    const body = (req.body || {}) as {
-      id?: string;
-      type?: "playscript" | "training";
-      prompt?: string;
-    };
-    const personaId = resolveTargetPersonaId(body.id, personasDir);
-    if (!personaId) {
-      return { status: 400, body: { error: "Missing required 'id' parameter." } };
-    }
-    const details = getPersona(personaId, personasDir, globalCfg);
-    if (!details) {
-      return { status: 404, body: { error: `Persona '${personaId}' not found.` } };
-    }
-    const sType = body.type === "training" ? "training" : "playscript";
-    const sLabel = sType === "training" ? "训练" : "剧本";
-    const newItem = {
-      sessionId: `session-${new Date().toISOString().slice(0, 10)}-00-00-00-${Math.random().toString(16).slice(2, 10)}`,
-      type: sType,
-      label: sLabel,
-      agentId: details.agentId,
-      skill: sType === "training" ? "ema-training" : "ema-playscript",
-      title: body.prompt?.trim() || `${details.profile.displayName} ${sLabel}`,
-      summary: body.prompt?.trim() || `围绕 ${details.profile.displayName} 执行${sLabel}塑造`,
-      createdAt: new Date().toISOString().slice(0, 10),
-      status: "running",
-      artifacts:
-        sType === "training"
-          ? ["trained-checkpoint.json", "AGENTS.md"]
-          : ["persona.toml", "script/chapters.toml"],
-    };
-    const sessionsPath = path.join(details.path, "training-sessions.json");
-    const existing = fs.existsSync(sessionsPath)
-      ? JSON.parse(fs.readFileSync(sessionsPath, "utf-8"))
-      : [];
-    fs.writeFileSync(
-      sessionsPath,
-      JSON.stringify([newItem, ...(Array.isArray(existing) ? existing : [])], null, 2),
-      "utf-8",
-    );
-    return {
-      status: 200,
-      body: {
-        success: true,
-        session: newItem,
-        persona: getPersona(personaId, personasDir, globalCfg),
-      },
-    };
-  }
-
 
   return null;
 }

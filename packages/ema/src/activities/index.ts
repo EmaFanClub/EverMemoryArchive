@@ -11,7 +11,6 @@ export * from "./scheduler-types.js";
 export * from "./scheduler.js";
 export * from "./flow-state.js";
 export * from "./initiative.js";
-export * from "./proactive-moments.js";
 export * from "./surf-feeds.js";
 export * from "./discovery.js";
 export * from "./places.js";

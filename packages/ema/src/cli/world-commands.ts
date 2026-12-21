@@ -4,6 +4,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { acknowledgedMessageIds } from "../cognition/world-posts.js";
 import { loadEmaAgentConfig } from "../config.js";
 import {
   ensureSharedWorldServer,
@@ -106,13 +107,15 @@ function formatWorldCliResultCompact(targetPath: string, result: unknown): unkno
   if (/\/actions\/message\.post(?:\?|$)/i.test(targetPath)) {
     const messageId = r.result?.id ?? r.messageId ?? r.item?.id;
     const out: Record<string, unknown> = {
-      ok: r.ok ?? r.success ?? false,
+      ok: (r.ok ?? r.success) === true && r.success !== false,
+      ...(r.world !== undefined ? { world: r.world } : {}),
       ...(typeof r.channelId === "string" ? { channelId: r.channelId } : {}),
       ...(r.mode ? { mode: r.mode } : {}),
       ...(messageId ? { messageId } : {}),
       ...(typeof r.sentCount === "number" ? { sentCount: r.sentCount } : {}),
       ...(typeof r.totalCount === "number" ? { totalCount: r.totalCount } : {}),
       ...(Array.isArray(r.messageIds) && r.messageIds.length > 0 ? { messageIds: r.messageIds } : {}),
+      ...(r.partial === true ? { partial: true } : {}),
       ...(r.interruptedByInbound === true ? { interruptedByInbound: true } : {}),
       ...(Array.isArray(r.remainingMessages) && r.remainingMessages.length > 0
         ? { remainingMessages: r.remainingMessages }
@@ -509,7 +512,8 @@ export async function runWorldCliCommand(
       const delayMs = flagDelayMs ?? jsonDelay ?? 600;
       delete payloadObj.delayMs;
 
-      const sentMessages: string[] = [];
+      let partial = false;
+      const world = targetPath.match(/\/world\/([^/]+)\//)?.[1] ?? "";
       const messageIds: string[] = [];
       let lastMode: string | undefined;
       let interruptedByInbound = false;
@@ -541,25 +545,25 @@ export async function runWorldCliCommand(
           }
         }
         const bubblePayload = { ...payloadObj, message: burstMessages[idx] };
-        const res = await requestWorldOverHttp(targetPath, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(bubblePayload),
-        });
-        if (res?.ok === false || res?.success === false ||
-            (res?.channelId !== undefined && res.channelId !== postedChannelId)) {
-          throw new Error("Unconfirmed message route or failed post");
-        }
-        sentMessages.push(burstMessages[idx]);
-        if (res && typeof res === "object") {
-          const rec = res as Record<string, any>;
-          if (typeof rec.mode === "string") lastMode = rec.mode;
-          const mid = rec.result?.id ?? rec.messageId ?? rec.item?.id;
-          if (typeof mid === "string" && mid) messageIds.push(mid);
+        try {
+          const res = await requestWorldOverHttp(targetPath, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(bubblePayload),
+          });
+          const ids = acknowledgedMessageIds(res, world, postedChannelId);
+          if (ids.length !== 1 || messageIds.includes(ids[0])) throw Error("Unconfirmed message");
+          messageIds.push(ids[0]);
+          if (typeof res.mode === "string") lastMode = res.mode;
+        } catch (err) {
+          if (!messageIds.length) throw err;
+          // Do not lose the confirmed prefix or retry an uncertain suffix.
+          partial = true;
+          break;
         }
       }
 
-      if (!interruptedByInbound && postedChannelId) {
+      if (!partial && !interruptedByInbound && postedChannelId) {
         try {
           const pendingRes = await requestWorldOverHttp(
             `/world/pending?channel=${encodeURIComponent(postedChannelId)}&clearDefer=1`,
@@ -577,7 +581,7 @@ export async function runWorldCliCommand(
         }
       }
 
-      const remainingMessages = burstMessages.slice(sentMessages.length);
+      const sentMessages = burstMessages.slice(0, messageIds.length);
       const summary: Record<string, unknown> = {
         ok: true,
         ...(postedChannelId ? { channelId: postedChannelId } : {}),
@@ -587,9 +591,9 @@ export async function runWorldCliCommand(
         sentMessages,
         messageIds,
         ...(messageIds.length > 0 ? { messageId: messageIds[messageIds.length - 1] } : {}),
-        ...(interruptedByInbound
-          ? { interruptedByInbound: true, remainingMessages }
-          : { interruptedByInbound: false }),
+        interruptedByInbound,
+        ...(partial ? { partial: true } : {}),
+        ...(interruptedByInbound ? { remainingMessages: burstMessages.slice(messageIds.length) } : {}),
         ...(pendingInbound.length > 0 ? { pendingInbound } : {}),
       };
       printWorldCliJson(targetPath, summary);

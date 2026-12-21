@@ -642,6 +642,12 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
     }
   }
 
+  /** A batch waiting for the actor is still incoming, even after debounce. */
+  hasUnanswered(world: string, channelId: string): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM input_queue
+      WHERE world = ? AND part_id = ? AND status IN ('pending', 'batched') LIMIT 1`).get(world, channelId);
+  }
+
   /**
    * Non-destructively inspects currently queued (`'pending'`) inbound messages,
    * optionally filtered by `partId` (channelId) and/or `world`.

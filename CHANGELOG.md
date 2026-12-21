@@ -2,6 +2,12 @@
 
 All notable changes to EverMemoryArchive (EMA) and its PenguinHarness plugins are documented here.
 
+## Unreleased
+
+- **Breaking (next)**: scheduled decisions use only `runIdleWakeupInActorSession`. Removed the activity registry, surrogate sender, synthetic tick intents and the no-op `/persona/session` route. Quiet checks take scope and explicit follow-up facts; delivery requires a route-matched receipt.
+- The core entry no longer re-exports the CLI or test harness. The `ema` command and repository replay tests remain available.
+- The workbench displays saved sessions and measured scores only.
+
 ## [0.1.2] - 2026-12-10
 
 ### Highlights

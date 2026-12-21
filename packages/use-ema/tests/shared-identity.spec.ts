@@ -230,7 +230,7 @@ describe("one subject over time", () => {
       globalCfg: cfg as any,
     });
     expect(host).toHaveBeenCalledTimes(1);
-    expect(result.postedProactive).toBe(false);
+    expect(result.adapterMessageId).toBeUndefined();
     expect(reading!.close(true)).toEqual([song.url, sequel.url]);
     expect(getTrajectory(dir, id, pin, 4, later + 5).weeks.at(-1)).toMatchObject({
       page: 2,

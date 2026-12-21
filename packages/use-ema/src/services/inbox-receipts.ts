@@ -39,11 +39,9 @@ export function conversationCue(batch:readonly EmaInput[],paired:boolean):string
     "当轮 Message 是来信；GroupContext 只是先前的片段，别当作新消息逐条补回。是否回应、怎么回应由你决定。\n";
 }
 
-// The existing live QQ WorldPostLog only emits after an actual tool receipt.
-// Other adapters can attach a verified acknowledgement; attempts are not ACKs.
-export function hasReceipt(res:Pick<PersistentSessionResponse,"worldPosts">, world:string, channel:string){
-  return !!res.worldPosts?.some(p=>p.world===world && p.channel===channel && p.text.trim().length>0 &&
-    ((world==="qqbot" && !!p.callId) || ("acknowledged" in p && p.acknowledged===true)));
+export function routePosts(posts: PersistentSessionResponse["worldPosts"], world: string, channel: string): NonNullable<PersistentSessionResponse["worldPosts"]> {
+  return (posts ?? []).filter(p => p.world === world && p.channel === channel &&
+    p.messageId?.trim());
 }
 
 function regular(p:string){

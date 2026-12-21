@@ -199,21 +199,6 @@
   color: var(--fg);
 }
 
-.inline-drawer {
-  padding: 14px 16px;
-  background: var(--surface-elevated);
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.drawer-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
 /* Right Column: Sessions List */
 .train-sessions-list {
   flex: 1;
@@ -356,25 +341,6 @@
   border: 1px solid var(--border);
   padding: 2px 9px;
   border-radius: var(--radius-sm);
-}
-
-.bench-curve-container {
-  padding: 0 16px 14px;
-}
-
-.bench-curve-svg {
-  width: 100%;
-  height: auto;
-  display: block;
-  background: var(--bg);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-}
-
-.bench-curve-container.pulse-checkpoint .ckpt-ring {
-  r: 10px;
-  stroke-width: 2px;
-  opacity: 1;
 }
 
 .artifact-row.is-checkpoint-row {

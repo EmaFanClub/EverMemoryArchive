@@ -4,7 +4,6 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_QUIET_POLICY,
-  EmaActivityRegistry,
   EmaActivityScheduler,
   EmaActivityStore,
   PERSONA_STYLE_ANCHOR_END,
@@ -178,43 +177,7 @@ describe("Outbound Style Guard, Zero-Side-Effect DryRun & Pinned Route", () => {
 
   it("guarantees zero external calls on dryRun and rejects non-pinned targetRoute overrides before any work", async () => {
     const store = new EmaActivityStore(":memory:");
-    const registry = new EmaActivityRegistry();
     let evalCalls = 0;
-    let deliverCalls = 0;
-
-    registry.register({
-      id: "builtin-social-browse",
-      name: "Mock Social",
-      evaluate: async (ctx) => {
-        evalCalls += 1;
-        return {
-          intent: {
-            id: "i1",
-            activityId: "builtin-social-browse",
-            kind: "proactive_message",
-            scope: ctx.targetScope,
-            world: ctx.targetWorld,
-            channelId: ctx.targetChannelId,
-            mood: "playful",
-            title: "分享",
-            // Intentionally includes ellipsis to verify scheduler-level public gate catches it too!
-            message: "刚看到一个超好笑的视频……",
-            diaryNote: "刷到一个好笑的视频。",
-            reason: "share",
-          },
-          metrics: {
-            latencyMs: 0,
-            promptTokens: 0,
-            cachedTokens: 0,
-            thoughtsTokens: 0,
-            responseTokens: 0,
-            totalTokens: 0,
-            costUsd: 0,
-          },
-        };
-      },
-    });
-
     const pinnedRoute = {
       world: "qqbot",
       channelId: "group:GROUP_OPENID_EXAMPLE_0001",
@@ -223,13 +186,12 @@ describe("Outbound Style Guard, Zero-Side-Effect DryRun & Pinned Route", () => {
 
     const scheduler = new EmaActivityScheduler({
       store,
-      registry,
       pinnedRoute,
       policy: { timeZone: "Asia/Shanghai" },
       now: () => Date.UTC(2026, 11, 7, 11, 0), // 19:00 CST
-      deliverIntent: async () => {
-        deliverCalls += 1;
-        return { status: "delivered", adapterMessageId: "msg-1" };
+      runIdleWakeupInActorSession: async (input) => {
+        evalCalls++;
+        return { acted: true, messagePreview: "未发出的草稿……" };
       },
     });
 
@@ -237,7 +199,6 @@ describe("Outbound Style Guard, Zero-Side-Effect DryRun & Pinned Route", () => {
     const dryRes = await scheduler.runTick({ dryRun: true });
     expect(dryRes.delivered).toBe(false);
     expect(evalCalls).toBe(0);
-    expect(deliverCalls).toBe(0);
     expect(store.countJournalEntries()).toBe(0);
     expect(scheduler.getStatus().tickCount).toBe(0);
 
@@ -253,15 +214,13 @@ describe("Outbound Style Guard, Zero-Side-Effect DryRun & Pinned Route", () => {
     expect(mismatch.skipped).toBe(true);
     expect(mismatch.reason).toContain("target_route_does_not_match_pinned_route");
     expect(evalCalls).toBe(0);
-    expect(deliverCalls).toBe(0);
 
-    // 3. Real tick on pinned route: scheduler style guard catches ellipsis and downgrades to diary_only!
-    const liveRes = await scheduler.runTick({ dryRun: false });
+    const liveRes = await scheduler.runTick();
     expect(evalCalls).toBe(1);
-    expect(deliverCalls).toBe(0);
     expect(liveRes.delivered).toBe(false);
-    expect(liveRes.intent?.kind).toBe("diary_only");
-    expect(store.countJournalEntries()).toBe(1);
+    expect(liveRes.deliveryStatus).toBe("abstained");
+    expect(store.countJournalEntries()).toBe(0);
+    expect(validateProactiveOutboundMessage("未发出的草稿……", { forbidEllipsis: true }).ok).toBe(false);
 
     await scheduler.disposeAsync();
   });
@@ -390,7 +349,6 @@ describe("Outbound Style Guard, Zero-Side-Effect DryRun & Pinned Route", () => {
 
   it("routes idle wakeups directly into actor.session via runIdleWakeupInActorSession with QuietPolicy enforcement and zero surrogate activities", async () => {
     const store = new EmaActivityStore(":memory:");
-    const registry = new EmaActivityRegistry();
     const pinnedRoute = {
       world: "qqbot",
       channelId: "qqbot:group:TEST_GROUP",
@@ -401,7 +359,6 @@ describe("Outbound Style Guard, Zero-Side-Effect DryRun & Pinned Route", () => {
 
     const scheduler = new EmaActivityScheduler({
       store,
-      registry,
       pinnedRoute,
       allowRouteDrift: false,
       policy: { timeZone: "Asia/Shanghai" },
@@ -410,7 +367,7 @@ describe("Outbound Style Guard, Zero-Side-Effect DryRun & Pinned Route", () => {
         wakeupCalls.push(input);
         return {
           acted: true,
-          postedProactive: input.canPostProactive,
+          adapterMessageId: input.canPostProactive ? "msg-1" : undefined,
           messagePreview: "刚在B站淘到一首超好听的歌分享给你们",
           summary: "在自己常驻会话里搜完歌并分享到群里",
           toolCallsCount: 2,
@@ -429,7 +386,7 @@ describe("Outbound Style Guard, Zero-Side-Effect DryRun & Pinned Route", () => {
     expect(wakeupCalls).toHaveLength(1);
     expect(wakeupCalls[0].canPostProactive).toBe(true);
     expect(scheduler.getStatus().personaSentTodayCount).toBe(1);
-    expect(scheduler.getStatus().registeredActivities).toEqual(["actor-session-idle-wakeup"]);
+    expect(scheduler.getStatus()).not.toHaveProperty("registeredActivities");
     expect(scheduler.getStatus().recentTicks).toHaveLength(1);
     expect(scheduler.getStatus().recentTicks[0].deliveryStatus).toBe("delivered");
 
@@ -445,7 +402,6 @@ describe("Outbound Style Guard, Zero-Side-Effect DryRun & Pinned Route", () => {
 
   it("pulls a long organic timer forward immediately when D_0 writes a short promise open_loop and exempts user-awaited promises from unsolicited cooldown", async () => {
     const store = new EmaActivityStore(":memory:");
-    const registry = new EmaActivityRegistry();
     const pinnedRoute = {
       world: "qqbot",
       channelId: "qqbot:group:PROMISE_TEST",
@@ -458,7 +414,6 @@ describe("Outbound Style Guard, Zero-Side-Effect DryRun & Pinned Route", () => {
 
     const scheduler = new EmaActivityScheduler({
       store,
-      registry,
       pinnedRoute,
       allowRouteDrift: false,
       minWakeMinutes: 90,
@@ -468,7 +423,6 @@ describe("Outbound Style Guard, Zero-Side-Effect DryRun & Pinned Route", () => {
       random: () => 0.5,
       runIdleWakeupInActorSession: async () => ({
         acted: false,
-        postedProactive: false,
       }),
     });
 
@@ -509,18 +463,8 @@ describe("Outbound Style Guard, Zero-Side-Effect DryRun & Pinned Route", () => {
 
     // QuietPolicy: explicit user-awaited promise (`relatedLoopId`) is ALLOWED during 90m cooldown
     const promiseCheck = evaluateQuietPolicy({
-      intent: {
-        id: "promise_follow_up",
-        activityId: "actor-session-idle-wakeup",
-        kind: "proactive_message",
-        ...pinnedRoute,
-        relatedLoopId: loop.id,
-        mood: "warm",
-        title: "share_songs",
-        message: "淘到两首很温柔的歌给你",
-        diaryNote: "",
-        reason: "open_loop_due",
-      },
+      scope: pinnedRoute.scope,
+      followUp: { id: loop.id, scope: loop.scope },
       nowMs: baseMs + 5 * 60_000,
       sentTodayCount: 1,
       lastSentAtMs: baseMs - 2 * 60_000,
@@ -532,17 +476,7 @@ describe("Outbound Style Guard, Zero-Side-Effect DryRun & Pinned Route", () => {
 
     // QuietPolicy: unsolicited chatter WITHOUT `relatedLoopId` is STILL blocked by 90m cooldown
     const unsolicitedCheck = evaluateQuietPolicy({
-      intent: {
-        id: "unsolicited_chatter",
-        activityId: "actor-session-idle-wakeup",
-        kind: "proactive_message",
-        ...pinnedRoute,
-        mood: "calm",
-        title: "random_chatter",
-        message: "又刷到一条视频",
-        diaryNote: "",
-        reason: "organic_rhythm",
-      },
+      scope: pinnedRoute.scope,
       nowMs: baseMs + 5 * 60_000,
       sentTodayCount: 1,
       lastSentAtMs: baseMs - 2 * 60_000,

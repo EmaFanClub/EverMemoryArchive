@@ -4,7 +4,7 @@ import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {DatabaseSync} from "node:sqlite";
 import {SimpleEmaInputBatcher} from "@prism-shadow/EverMemoryArchive";
-import {conversationCue,hasReceipt,modeFor,priorityBasis,recordReceipt} from "../src/services/inbox-receipts.js";
+import {conversationCue,routePosts,modeFor,priorityBasis,recordReceipt} from "../src/services/inbox-receipts.js";
 
 const route="qqbot:group:pair";
 const target:any={personaId:"fixture", latestCfg:{
@@ -123,10 +123,11 @@ it("a scoped contact may supply context, never an ACK; no route, text or sender 
  }
 });
 it("draft, attempted post, wrong channel and wrong world are not receipts",()=>{
-  const post={world:"qqbot",channel:route,text:"not logged",callId:"ok"};
-  const check=(p:any)=>hasReceipt({worldPosts:[p]} as any,"qqbot",route);
-  expect(hasReceipt({text:"draft"} as any,"qqbot",route)).toBe(false);
-  expect(check({...post,callId:""})).toBe(false);
+  const post={world:"qqbot",channel:route,text:"not logged",callId:"call",messageId:"ok"};
+  const check=(p:any)=>routePosts([p],"qqbot",route).length > 0;
+  expect(routePosts(undefined,"qqbot",route)).toEqual([]);
+  expect(check({...post,messageId:undefined})).toBe(false);
+  expect(check({...post,messageId:" "})).toBe(false);
   expect(check({...post,world:"another"})).toBe(false);
   expect(check({...post,channel:"another"})).toBe(false);
   expect(check(post)).toBe(true);
@@ -183,4 +184,20 @@ it("private receipts: older than 30 days pruned, reprocessing clears stale stage
    writeFileSync(join(dir,"inbox-mode.json"),JSON.stringify({mode:"balanced"}),{mode:0o600});
    expect(modeFor(dir)).toBe("balanced");
  } finally{rmSync(dir,{force:true,recursive:true});}
+});
+
+it("keeps incoming mail visible to the send gate while the actor is handling it", async () => {
+  const q = new SimpleEmaInputBatcher({ dbPath: ":memory:", deferredAck: true });
+  try {
+    const item = msg("barrier");
+    const busy = () => q.hasUnanswered(item.world, item.partId);
+    let during = false;
+    q.onBatch(() => { during = busy(); });
+    q.push(item);
+    expect(busy()).toBe(true);
+    expect(q.hasUnanswered("another", item.partId)).toBe(false);
+    await q.flush();
+    expect(during).toBe(true);
+    expect(busy()).toBe(false);
+  } finally { q.dispose(); }
 });

@@ -2,7 +2,6 @@ export type StudioStep = "use" | "trajectory" | "world" | "budget" | "persona" |
 export type PersonaSubTab = "create" | "origin" | "train";
 export type IdentityMode = "edit" | "create";
 export type ArchiveTab = "memory" | "loops" | "journal" | "memos";
-export type SessionFilter = "all" | "playscript" | "training";
 
 export interface ChatModelOption {
   provider: string;
@@ -46,16 +45,9 @@ export interface TrainingSessionItem {
   scoreSummary?: string;
 }
 
-export interface BenchCurvePoint {
-  label?: string;
-  score: number;
-  isCheckpoint?: boolean;
-}
-
 export interface TrainingArtifactItem {
   file: string;
   label: string;
-  highlightInCurve?: boolean;
   exists?: boolean;
 }
 
@@ -66,7 +58,6 @@ export interface PersonaTrainingInfo {
       finalMeanScore?: number;
       initialMeanScore?: number;
     };
-    benchCurve?: BenchCurvePoint[];
   };
   artifacts?: TrainingArtifactItem[];
 }
@@ -387,8 +378,6 @@ export interface AppState {
   personaCards: PersonaCardItem[];
   currentId: string;
   persona: PersonaDetail | null;
-  sessionFilter: SessionFilter;
-  selectedEpochs: number;
   chat: ChatSessionState | null;
   chatSending: boolean;
   models: ChatModelOption[];

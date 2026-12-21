@@ -4,7 +4,7 @@ export interface WorldPost {
   callId?: string;
   world: string;
   channel?: string;
-  acknowledged?: boolean;
+  messageId: string;
   text: string;
 }
 
@@ -26,10 +26,12 @@ function readDraft(command: string): Draft | undefined {
     : s.startsWith("'") ? s.slice(1,-1) : s;
   let channel: string | undefined;
   let body: Record<string, unknown> = {};
+  let attachment = false;
   const messages: string[] = [];
   for (let i=0; i<tokens.length; i++) {
     const flag = tokens[i];
     if (/^--channel(?:-id)?$/.test(flag)) channel = value(tokens[++i] ?? "");
+    else if (/^--(image|audio|video|file)$/.test(flag)) attachment = !!tokens[++i];
     else if (/^(--message|--text|-m|--voice)$/.test(flag)) {
       const text = value(tokens[++i] ?? "").trim();
       if (text) messages.push(text);
@@ -43,6 +45,8 @@ function readDraft(command: string): Draft | undefined {
     const values = burst.length > 1 ? burst : [body.voiceText ?? body.message ?? body.content ?? burst[0]];
     for (const entry of values) if (typeof entry === "string" && entry.trim()) messages.push(entry.trim());
   }
+  // Media-only posts count as delivery, not as spoken words. Never retain the file path.
+  if (!messages.length && (attachment || body.attachment)) messages.push("");
   return { world, channel, messages };
 }
 
@@ -53,12 +57,6 @@ export class WorldPostLog {
   private readonly processes = new Map<string, Draft>();
   attempted = false;
   private readonly observedCalls = new Set<string>();
-
-  private append(draft: Draft, count: number): void {
-    for (const text of draft.messages.slice(0, count)) {
-      this.posts.push({ callId: draft.callId, world: draft.world, channel: draft.channel, acknowledged: true, text });
-    }
-  }
 
   observe(p: Record<string, unknown>): void {
     const id = typeof p.tool_call_id === "string" ? p.tool_call_id : "";
@@ -94,17 +92,25 @@ export class WorldPostLog {
       this.processes.set(running[1], draft);
       return;
     }
-    const ack = parseToolArgs(output);
-    if ((ack.ok ?? ack.success) !== true || ack.success === false ||
-        (ack.channelId !== undefined && ack.channelId !== draft.channel)) return;
-    const idFrom = (v: unknown) => v && typeof v === "object" ? (v as { id?: unknown }).id : undefined;
-    const ids = Array.isArray(ack.messageIds) ? ack.messageIds : [ack.messageId ?? idFrom(ack.result) ?? idFrom(ack.item)];
-    const count = ack.sentCount ?? 1;
-    if (
-      typeof count !== "number" || !Number.isSafeInteger(count) || count < 1 ||
-      count > draft.messages.length || count > ids.length ||
-      new Set(ids.slice(0, count)).size !== count || ids.slice(0, count).some(x => typeof x !== "string" || !x.trim())
-    ) return;
-    this.append(draft, count);
+    const ids = acknowledgedMessageIds(parseToolArgs(output), draft.world, draft.channel);
+    if (ids.length > draft.messages.length) return;
+    ids.forEach((messageId, i) => this.posts.push({
+      callId: draft.callId, world: draft.world, channel: draft.channel, messageId, text: draft.messages[i],
+    }));
   }
+}
+
+/** The same receipt rule applies to the HTTP response and the compact CLI output. */
+export function acknowledgedMessageIds(value: unknown, world: string, channel?: string): string[] {
+  if (!value || typeof value !== "object") return [];
+  const ack = value as Record<string, unknown>;
+  if ((ack.ok ?? ack.success) !== true || ack.success === false ||
+      (ack.world !== undefined && ack.world !== world) ||
+      (ack.channelId !== undefined && ack.channelId !== channel)) return [];
+  const idFrom = (v: unknown) => v && typeof v === "object" ? (v as { id?: unknown }).id : undefined;
+  const ids = Array.isArray(ack.messageIds) ? ack.messageIds : [idFrom(ack.result) ?? ack.messageId ?? idFrom(ack.item)];
+  const count = ack.sentCount ?? 1;
+  if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 1 || count > ids.length) return [];
+  const sent = ids.slice(0, count);
+  return sent.every(id => typeof id === "string" && id.trim()) && new Set(sent).size === count ? sent : [];
 }

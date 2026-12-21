@@ -4,7 +4,6 @@ import {
   DEFAULT_D1_MAX_INDEX_BYTES,
   DEFAULT_D1_TARGET_INDEX_BYTES,
   DEFAULT_QUIET_POLICY,
-  EmaActivityRegistry,
   chooseDiscoveries,
   readDiscoveryShelf,
   isDiscoveryWindow,
@@ -16,7 +15,6 @@ import {
   EmaMicroDreamCoordinator,
   EmaMicroDreamEngine,
   PenguinServerLLMClient,
-  formatMemoryIndexMarkdown,
   getLocalTimeParts,
   loadOrCreateCognitiveState,
   measureMemoryIndexBytes,
@@ -29,11 +27,9 @@ import {
   resolveEffectiveWakeBand,
   startParallelRouteSessionConsolidator,
   type ActivitySchedulerStatus,
-  type DeliverIntentOutcome,
   type EmaGlobalConfig,
   type MicroDreamCoordinatorStatus,
   type ParallelRouteSessionConsolidatorHandle,
-  type ProactiveIntent,
   type QuietPolicyConfig,
   type ReadingAgents,
 } from "@prism-shadow/EverMemoryArchive";
@@ -366,7 +362,6 @@ export function readCompanionActivityStatusSnapshot(options: {
     maxWakeMinutes: personaActivityCfg?.maxWakeMinutes ?? 240,
     heartbeatIntervalMinutes: personaActivityCfg?.heartbeatIntervalMinutes,
   });
-  const registeredActivities = ["self-schedule", "ambient-safety-net"];
 
   return {
     status: {
@@ -394,7 +389,6 @@ export function readCompanionActivityStatusSnapshot(options: {
       allowRouteDrift: false,
       lastActiveRoute: snap.deliveryStats.lastActiveRoute,
       quietPolicy: policy,
-      registeredActivities,
       lastTick: null,
       recentTicks: [],
     },
@@ -418,8 +412,7 @@ export function readCompanionActivityStatusSnapshot(options: {
 }
 
 /**
- * Creates a per-persona `EmaActivityScheduler` with Open Loops, Dream Journal, Quiet Policy,
- * and strictly scope-filtered memory excerpts.
+ * Wake this persona in the same serialized session as incoming messages.
  */
 export function createCompanionActivityScheduler(options: {
   personaId: string;
@@ -431,7 +424,6 @@ export function createCompanionActivityScheduler(options: {
   heartbeatIntervalMs?: number;
   /** Trusted, bounded local adapters. No model calls, World or memory authority. */
   readingAgents?: ReadingAgents;
-  deliverIntent?: (intent: ProactiveIntent) => Promise<DeliverIntentOutcome>;
   onActorWakeupCompleted?: (sessionId: string) => void;
 }): EmaActivityScheduler {
   const safeId = assertSafeId(options.personaId, "persona id");
@@ -440,12 +432,10 @@ export function createCompanionActivityScheduler(options: {
     throw new Error(`Persona "${safeId}" not found in ${options.personasDir}.`);
   }
   const personaDir = path.join(options.personasDir, safeId);
-  const statePath = path.join(personaDir, "cognitive-state.json");
   const activitiesDbPath = path.join(personaDir, "activities.sqlite");
   const projectId = options.projectId || "default_project";
 
   const store = new EmaActivityStore(activitiesDbPath);
-  const registry = new EmaActivityRegistry();
 
   const personaActivityCfg = options.globalCfg.activities?.personas?.[safeId];
   const pinnedRoute = personaActivityCfg
@@ -485,7 +475,6 @@ export function createCompanionActivityScheduler(options: {
 
   return new EmaActivityScheduler({
     store,
-    registry,
     policy: effectivePolicy,
     allowInterimWakes: personaActivityCfg?.initiative === "outgoing",
     pinnedRoute,
@@ -574,31 +563,11 @@ export function createCompanionActivityScheduler(options: {
             store.markSocialItemsSeen([...presented, ...(sample ? [sample.key, sample.slot] : [])], input.nowMs);
           } catch (err) { warnNonFatal("shelf-exposure", err); }
         }
-        if (outcome.sessionId && outcome.postedProactive) {
+        if (outcome.sessionId && outcome.adapterMessageId) {
           options.onActorWakeupCompleted?.(outcome.sessionId);
         }
         return outcome;
       });
     },
-    getScopedMemoryExcerpt: (scope: string) => {
-      if (!scope || !fs.existsSync(statePath)) return "";
-      try {
-        const raw = JSON.parse(fs.readFileSync(statePath, "utf8"));
-        const allL0 = Array.isArray(raw?.memoryIndex) ? raw.memoryIndex : [];
-        const scopedL0 = allL0
-          .filter(
-            (m: any) =>
-              typeof m?.setting === "string" &&
-              m.setting.includes(scope) &&
-              !m.rolledUpIntoEpochId,
-          )
-          .slice(-4);
-        if (scopedL0.length === 0) return "";
-        return formatMemoryIndexMarkdown(scopedL0, []);
-      } catch {
-        return "";
-      }
-    },
-    deliverIntent: options.deliverIntent,
   });
 }

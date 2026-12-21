@@ -1,12 +1,3 @@
-/**
- * @prism-shadow/ema - Autonomous Activities, Open Loops, Quiet Policy & Dream Journal Types
- *
- * Aligns with `ema-specs/specs/extensions.vil` (`UseEmaPlugin.activities`, `EmaActivityRegistry`,
- * `ProactiveIntent`, `QuietPolicy`, `onSuppressed = "record as diary only"`).
- */
-
-import type { LlmCallMetrics } from "../cognition/types.js";
-
 export type OpenLoopStatus = "open" | "followed_up" | "resolved" | "expired";
 
 export type SelfScheduleKind = "thought" | "commitment" | "self_activity";
@@ -72,25 +63,6 @@ export interface DreamJournalEntry {
   surfacedAtMs: number | null;
 }
 
-export type ProactiveMomentKind =
-  | "care_checkin"
-  | "memory_callback"
-  | "life_snippet"
-  | "seeking_input"
-  | "world_discovery";
-
-export interface ProactiveMomentSelection {
-  kind: ProactiveMomentKind;
-  reason: string;
-  /** Only true on `world_discovery` moments; other moments are 0-link warm companionship. */
-  allowExternalBrowse: boolean;
-  /** True when waking via cross-day graceful decay / nightlight for a quiet user. */
-  isNightlightCheckin: boolean;
-  focusLoop?: OpenLoopRecord;
-  focusThread?: { topic: string; context: string; updatedAt?: string };
-  focusCommonGroundDimension?: string;
-}
-
 export interface ProactiveDeliveryRecord {
   id: string;
   sentAtMs: number;
@@ -99,7 +71,8 @@ export interface ProactiveDeliveryRecord {
   scope: string;
   activityId: string;
   loopId: string | null;
-  momentKind?: ProactiveMomentKind | null;
+  /** Historical tag, never selected for new deliveries. */
+  momentKind?: string | null;
   messagePreview: string;
   adapterMessageId: string | null;
 }
@@ -145,28 +118,6 @@ export interface QuietPolicyDecision {
   nextAllowedAtMs?: number;
 }
 
-export type ProactiveIntentKind = "proactive_message" | "diary_only" | "noop";
-
-export interface ProactiveIntent {
-  id: string;
-  activityId: string;
-  kind: ProactiveIntentKind;
-  scope: string;
-  world: string;
-  channelId: string;
-  relatedLoopId?: string;
-  relatedLoopScope?: string;
-  mood: string;
-  title: string;
-  message: string;
-  diaryNote: string;
-  reason: string;
-  /** True when delivering an explicit companion/user commitment (bypasses soft cooldown/quiet hours). */
-  commitment?: boolean;
-  /** Optional organic self-paced delay (minutes) before glancing at the channel next. */
-  nextCheckMinutes?: number;
-}
-
 export interface EmaPersonaInterestConfig {
   /** Combined companion & owner-cultivated interest topics (e.g. ["可爱动物", "深海生物", "AI Agent"]). */
   readonly topics: ReadonlyArray<string>;
@@ -181,41 +132,3 @@ export interface EmaPersonaInterestConfig {
   /** Maximum fresh items evaluated per browse session (1..10, default 5). */
   readonly maxItemsPerBrowse?: number;
 }
-
-export interface AmbientSenseSnapshot {
-  nowMs: number;
-  nowIso: string;
-  localTimeText: string;
-  dayOfWeek: string;
-  hoursSinceLastUserMessage: number | null;
-  targetWorld: string;
-  targetChannelId: string;
-  targetScope: string;
-  dueOpenLoops: ReadonlyArray<OpenLoopRecord>;
-  upcomingOpenLoops: ReadonlyArray<OpenLoopRecord>;
-  recentJournalEntries: ReadonlyArray<DreamJournalEntry>;
-  /** Strictly scope-filtered recent memory excerpt (never unscoped global DM content). */
-  recentScopedMemoryExcerpt: string;
-  /** When true, activities MUST NOT write any side effects or trigger external calls. */
-  dryRun?: boolean;
-  /** When true, preview mode may run read-only fetches/evaluation without writing DB state or delivering. */
-  preview?: boolean;
-}
-
-export interface ActivityEvaluationResult {
-  intent: ProactiveIntent;
-  metrics: LlmCallMetrics;
-}
-
-export interface EmaActivityContribution {
-  readonly id: string;
-  readonly name: string;
-  readonly description?: string;
-  evaluate(context: AmbientSenseSnapshot): Promise<ActivityEvaluationResult>;
-}
-
-export type DeliverIntentOutcome =
-  | { status: "delivered"; adapterMessageId?: string }
-  | { status: "skipped_busy"; reason: string }
-  | { status: "abstained"; reason: string }
-  | { status: "failed"; reason: string };

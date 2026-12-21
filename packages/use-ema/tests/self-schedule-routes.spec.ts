@@ -9,6 +9,8 @@ function createFakeWorldHub(): { hub: SharedWorldHub; posted: Array<Record<strin
   router.serve("/world/qqbot/actions/message.post", (ctx) => {
     const body = (ctx.body ?? {}) as Record<string, unknown>;
     posted.push(body);
+    if (body.message === "reject") return { ok: false };
+    if (body.message === "no-id") return { ok: true };
     return { ok: true, result: { id: `msg_${posted.length}` } };
   });
   return {
@@ -36,7 +38,8 @@ describe("Use-EMA Outbound Proactive HTTP Hard Brake", () => {
         return {
           allow: true,
           reason: "allowed",
-          recordDeliveryAfterSend: () => {
+          recordDeliveryAfterSend: (id) => {
+            expect(id).toBe("msg_2");
             recordedCount += 1;
           },
         };
@@ -94,6 +97,11 @@ describe("Use-EMA Outbound Proactive HTTP Hard Brake", () => {
     );
     expect(allowedRes.status).toBe(200);
     expect(posted).toHaveLength(2);
+    for (const message of ["reject", "no-id"]) {
+      await app.fetch(new Request(base, { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ channelId: "qqbot:group:TEST", proactive: true, message }) }));
+    }
+    expect(posted).toHaveLength(4);
     expect(recordedCount).toBe(1);
   });
 

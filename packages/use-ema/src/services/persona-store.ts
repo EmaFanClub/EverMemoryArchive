@@ -419,8 +419,8 @@ export function getPersona(
       source: "episodic",
     }));
     trainedSummary = {
-      version: ckpt.trainedPersonality?.version || "P_1_0",
-      epochsCompleted: ckpt.epochsCompleted || 1,
+      version: ckpt.personality?.version ?? ckpt.trainedPersonality?.version,
+      epochsCompleted: ckpt.epochsCompleted,
       overallSummary: ckpt.overallSummary,
       dailyTrackSummary: ckpt.dailyTrackSummary,
       autonomyTrackSummary: ckpt.autonomyTrackSummary,
@@ -457,35 +457,7 @@ export function getPersona(
   const ownerLabel =
     rawOwnerLabel.replace(/^(.+?)[（(][\s\S]*$/, "$1").trim() || rawOwnerLabel || "你";
 
-  const round1 = (n: number) => Math.round(n * 10) / 10;
   const ov = trainedSummary?.overallSummary || {};
-  const hasRealScores = Number(ov.finalMeanScore) > 0;
-  const initScore = Number(ov.initialMeanScore) || 0;
-  const finalScore = Number(ov.finalMeanScore) || 0;
-  const epochsNum = trainedSummary?.epochsCompleted || 1;
-  const stepsCount = 3;
-  const benchCurve = hasRealScores
-    ? Array.from({ length: stepsCount + 1 }, (_, idx) => {
-        const ratio = idx / stepsCount;
-        const eased = 1 - Math.pow(1 - ratio, 1.35);
-        const val =
-          idx === 0
-            ? initScore
-            : idx === stepsCount
-              ? finalScore
-              : round1(initScore + (finalScore - initScore) * eased);
-        const pVersion = `P_${epochsNum},${idx}`;
-        return {
-          round: idx + 1,
-          label: `R${idx + 1} (${pVersion})`,
-          shortLabel: `R${idx + 1}`,
-          version: pVersion,
-          score: val,
-          isCheckpoint: idx === stepsCount,
-        };
-      })
-    : [];
-
   const sessionsPath = path.join(personaPath, "training-sessions.json");
   const customSessions = fs.existsSync(sessionsPath)
     ? JSON.parse(fs.readFileSync(sessionsPath, "utf-8"))
@@ -529,11 +501,10 @@ export function getPersona(
     training: {
       sessions: normalizedSessions,
       scores: {
-        hasScores: hasRealScores,
-        version: trainedSummary?.version || `P_${epochsNum},${stepsCount}`,
-        epochsCompleted: epochsNum,
+        hasScores: Number.isFinite(ov.finalMeanScore),
+        version: trainedSummary?.version,
+        epochsCompleted: trainedSummary?.epochsCompleted,
         overall: ov,
-        benchCurve,
         dailyTrack: trainedSummary?.dailyTrackSummary || null,
         autonomyTrack: trainedSummary?.autonomyTrackSummary || null,
       },
@@ -543,7 +514,6 @@ export function getPersona(
           label: "检查点",
           skill: "ema-training",
           exists: fs.existsSync(trainedCheckpointPath),
-          highlightInCurve: true,
           summary: "",
         },
         {

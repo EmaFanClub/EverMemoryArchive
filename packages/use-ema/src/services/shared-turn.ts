@@ -1,3 +1,4 @@
+import { routePosts } from "./inbox-receipts.js";
 import {
  actorBinding, sharedHint, sharedWorldTurn, readSharedMark,
  type SharedRoute, type EmaGlobalConfig, type EmaInput, type PersistentSessionResponse,
@@ -38,7 +39,7 @@ export function encounter(dir:string,project:string,persona:string,config:EmaGlo
     const {text,mark}=readSharedMark(res.text||"",window);
     res.text=text;
     // Never use a draft or a result for another route. No new tool calls.
-    const posted=!!res.worldPosts?.some(p=>p.world===world&&p.channel===channel&&!!p.text.trim());
+    const posted = routePosts(res.worldPosts, world, channel).some(p => p.text.trim());
     window.commit(mark,posted,Date.now());
   }};
  }catch{return none;}

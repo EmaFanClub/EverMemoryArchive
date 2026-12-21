@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  EmaActivityRegistry,
   EmaActivityScheduler,
   EmaActivityStore,
   MAX_PENDING_SELF_SCHEDULES_PER_ROUTE,
@@ -148,7 +147,6 @@ describe("Self-Schedule Core Primitive & Physical Brakes", () => {
     let receivedNote = "";
     const scheduler = new EmaActivityScheduler({
       store,
-      registry: new EmaActivityRegistry(),
       pinnedRoute: ROUTE,
       policy: {
         timeZone: "Asia/Shanghai",
@@ -160,7 +158,7 @@ describe("Self-Schedule Core Primitive & Physical Brakes", () => {
       runIdleWakeupInActorSession: async (input) => {
         actorCalls += 1;
         receivedNote = input.dueSelfSchedule?.note || "";
-        return { acted: true, postedProactive: true, messagePreview: "早呀" };
+        return { acted: true, adapterMessageId: "msg", messagePreview: "早呀" };
       },
     });
     try {
@@ -212,7 +210,6 @@ describe("Self-Schedule Core Primitive & Physical Brakes", () => {
     let observedCanPost: boolean | null = null;
     const scheduler = new EmaActivityScheduler({
       store,
-      registry: new EmaActivityRegistry(),
       pinnedRoute: ROUTE,
       policy: {
         timeZone: "Asia/Shanghai",
@@ -221,7 +218,7 @@ describe("Self-Schedule Core Primitive & Physical Brakes", () => {
       now: () => currentMs,
       runIdleWakeupInActorSession: async (input) => {
         observedCanPost = input.canPostProactive;
-        return { acted: true, postedProactive: false, summary: "安静听了两首歌" };
+        return { acted: true, summary: "安静听了两首歌" };
       },
     });
     try {
@@ -265,18 +262,8 @@ describe("Self-Schedule Core Primitive & Physical Brakes", () => {
   it("enforces commitment hard ceiling in evaluateQuietPolicy", () => {
     const nowMs = Date.parse("2026-12-11T03:00:00+08:00");
     const allowed = evaluateQuietPolicy({
-      intent: {
-        id: "c1",
-        activityId: "self-schedule:commitment",
-        kind: "proactive_message",
-        ...ROUTE,
-        commitment: true,
-        mood: "calm",
-        title: "c1",
-        message: "wake up",
-        diaryNote: "",
-        reason: "commitment",
-      },
+      scope: ROUTE.scope,
+      commitment: true,
       nowMs,
       sentTodayCount: 4,
       lastSentAtMs: nowMs - 5 * 60_000,
@@ -288,18 +275,8 @@ describe("Self-Schedule Core Primitive & Physical Brakes", () => {
     expect(allowed.reason).toBe("allowed_commitment");
 
     const capped = evaluateQuietPolicy({
-      intent: {
-        id: "c2",
-        activityId: "self-schedule:commitment",
-        kind: "proactive_message",
-        ...ROUTE,
-        commitment: true,
-        mood: "calm",
-        title: "c2",
-        message: "wake up",
-        diaryNote: "",
-        reason: "commitment",
-      },
+      scope: ROUTE.scope,
+      commitment: true,
       nowMs,
       sentTodayCount: 6, // dailyProactiveCap (4) + 2
       lastSentAtMs: nowMs - 5 * 60_000,
@@ -312,17 +289,7 @@ describe("Self-Schedule Core Primitive & Physical Brakes", () => {
 
     // Advisory (mechanism-only) mode never blocks on quiet hours, cap, cooldown, or unanswered streak
     const advisory = evaluateQuietPolicy({
-      intent: {
-        id: "adv1",
-        activityId: "self-schedule:thought",
-        kind: "proactive_message",
-        ...ROUTE,
-        mood: "calm",
-        title: "adv1",
-        message: "hi",
-        diaryNote: "",
-        reason: "self_schedule",
-      },
+      scope: ROUTE.scope,
       nowMs,
       sentTodayCount: 10,
       lastSentAtMs: nowMs - 60_000,

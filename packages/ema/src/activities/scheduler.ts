@@ -1,78 +1,37 @@
-/**
- * @prism-shadow/ema - Autonomous Activity Registry, Built-in Open-Loop Activity & Scheduler
- *
- * Hardening guarantees:
- * - Scheduler binds a single immutable target route `{ world, channelId, scope }`; any intent
- *   mismatched on route or referencing a missing/cross-scope loop is strictly DROPPED (never
- *   downgraded into target diary!).
- * - Re-evaluates `evaluateQuietPolicy` with fresh clock & fresh inbound sequence RIGHT BEFORE
- *   outbound delivery, and commits delivery + loop + journal in ONE SQLite transaction only upon
- *   explicit adapter ACK (`status: "delivered"`).
- * - `previewTick` / `dryRun` is 100% side-effect-free (no DB expiry, no counter/tick mutation,
- *   no journal writes, no deliveries).
- * - `dispose()` waits for any in-flight tick to finish cleanly before closing SQLite.
- */
-
-import { emptyMetrics } from "../cognition/llm-client.js";
-import type { CommonGroundMap } from "../cognition/types.js";
-import {
-  runSingleActorIdleWakeupTick,
-  type IdleWakeupActorSessionInput,
-  type IdleWakeupActorSessionOutcome,
-} from "./actor-wakeup-runner.js";
-import { EmaActivityRegistry } from "./open-loop-activity.js";
+/** Schedule one actor. Only the World can confirm that a message went out. */
 import {
   evaluateQuietPolicy,
   getLocalTimeParts,
   isMinuteInQuietHours,
   validateQuietPolicyConfig,
 } from "./quiet-policy.js";
-import { validateProactiveOutboundMessage } from "./net-guard.js";
 import { EmaActivityStore, type RouteKey } from "./store.js";
-import type {
-  AmbientSenseSnapshot,
-  DeliverIntentOutcome,
-  DreamJournalEntry,
-  ProactiveIntent,
-  QuietPolicyConfig,
-  QuietPolicyDecision,
-  SelfScheduleKind,
-} from "./types.js";
+import type { DreamJournalEntry, QuietPolicyConfig } from "./types.js";
 import {
+  findNextQuietHoursExitMs,
   computeNextOrganicWakeDelayMs,
   resolveEffectiveWakeBand,
   type OrganicWakePlan,
 } from "./wake-planner.js";
 import type {
+  IdleWakeupActorSessionOutcome,
   ActivitySchedulerOptions,
   ActivitySchedulerStatus,
   ActivityTickResult,
 } from "./scheduler-types.js";
 
-export {
-  EmaActivityRegistry,
-  OpenLoopAmbientActivity,
-  type OpenLoopAmbientActivityOptions,
-} from "./open-loop-activity.js";
 export {
   computeNextOrganicWakeDelayMs,
   resolveEffectiveWakeBand,
   type OrganicWakePlan,
   type ResolvedWakeBand,
 } from "./wake-planner.js";
-export type {
-  IdleWakeupActorSessionInput,
-  IdleWakeupActorSessionOutcome,
-} from "./actor-wakeup-runner.js";
-export type {
-  ActivitySchedulerOptions,
-  ActivitySchedulerStatus,
-  ActivityTickResult,
-} from "./scheduler-types.js";
+function sameRoute(a: RouteKey, b: RouteKey) {
+  return a.world === b.world && a.channelId === b.channelId && a.scope === b.scope;
+}
 
 export class EmaActivityScheduler {
   public readonly store: EmaActivityStore;
-  public readonly registry: EmaActivityRegistry;
   public readonly policy: QuietPolicyConfig;
 
   private readonly allowInterimWakes: boolean;
@@ -81,15 +40,8 @@ export class EmaActivityScheduler {
   private readonly pinnedRoute?: RouteKey;
   private readonly pinnedLabel?: string;
   private readonly allowRouteDrift: boolean;
-  private readonly getScopedMemoryExcerpt?: (scope: string) => string;
-  private readonly getCognitiveSocialContext?: () => {
-    softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
-    commonGround?: CommonGroundMap;
-  };
-  private readonly deliverIntent?: (intent: ProactiveIntent) => Promise<DeliverIntentOutcome>;
-  private readonly runIdleWakeupInActorSession?: (
-    input: IdleWakeupActorSessionInput,
-  ) => Promise<IdleWakeupActorSessionOutcome>;
+  private readonly getCognitiveSocialContext: ActivitySchedulerOptions["getCognitiveSocialContext"];
+  private readonly runIdleWakeupInActorSession: ActivitySchedulerOptions["runIdleWakeupInActorSession"];
   private readonly now: () => number;
   private readonly random?: () => number;
 
@@ -98,7 +50,7 @@ export class EmaActivityScheduler {
   private nextWakeAtMs: number | null = null;
   private nextWakeReason: OrganicWakePlan["reason"] | null = null;
   private running = false;
-  private activeWakeupKind: SelfScheduleKind | "ambient" | null = null;
+  private wake?: { route: RouteKey; inboundSeq: number; commitment: boolean; canPost: boolean };
   private inFlightPromise: Promise<ActivityTickResult> | null = null;
   private disposed = false;
   private tickCount = 0;
@@ -107,7 +59,6 @@ export class EmaActivityScheduler {
   constructor(options: ActivitySchedulerOptions) {
     this.allowInterimWakes = options.allowInterimWakes === true;
     this.store = options.store;
-    this.registry = options.registry;
     this.policy = validateQuietPolicyConfig(options.policy);
     const wakeBand = resolveEffectiveWakeBand({
       minWakeMinutes: options.minWakeMinutes,
@@ -130,9 +81,7 @@ export class EmaActivityScheduler {
       : undefined;
     this.pinnedLabel = options.pinnedLabel?.trim() || undefined;
     this.allowRouteDrift = this.pinnedRoute ? false : (options.allowRouteDrift ?? true);
-    this.getScopedMemoryExcerpt = options.getScopedMemoryExcerpt;
     this.getCognitiveSocialContext = options.getCognitiveSocialContext;
-    this.deliverIntent = options.deliverIntent;
     this.runIdleWakeupInActorSession = options.runIdleWakeupInActorSession;
     this.now = options.now ?? (() => Date.now());
     this.random = options.random;
@@ -143,10 +92,6 @@ export class EmaActivityScheduler {
     isInitialStart = false,
   ): void {
     if (this.disposed || !this.started) return;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
     const nowMs = this.now();
     const nextSelfSchedule = this.store.getNextPendingSelfSchedule(this.pinnedRoute);
     let earliestDueAtMs: number | null = null;
@@ -187,6 +132,11 @@ export class EmaActivityScheduler {
         : {}),
       random: this.random,
     });
+    this.arm(plan);
+  }
+
+  private arm(plan: Pick<OrganicWakePlan, "wakeAtMs" | "reason" | "delayMs">): void {
+    if (this.timer) clearTimeout(this.timer);
     this.nextWakeAtMs = plan.wakeAtMs;
     this.nextWakeReason = plan.reason;
 
@@ -196,7 +146,7 @@ export class EmaActivityScheduler {
       this.nextWakeReason = null;
       void this.runTick()
         .then((res) => {
-          this.scheduleNextOrganicWake(res.intent?.nextCheckMinutes ?? null, false);
+          this.scheduleNextOrganicWake(res.nextCheckMinutes ?? null, false);
         })
         .catch((err) => {
           console.error("[EMA ActivityScheduler] Organic wake error:", err);
@@ -258,26 +208,7 @@ export class EmaActivityScheduler {
 
     // Cap at ~23.1 days to prevent 32-bit signed setTimeout overflow (~24.85 days -> 1ms immediate fire).
     const delayMs = Math.min(2_000_000_000, Math.max(30_000, targetDueAtMs - nowMs + 2_000));
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-    this.nextWakeAtMs = nowMs + delayMs;
-    this.nextWakeReason = "open_loop_due";
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      this.nextWakeAtMs = null;
-      this.nextWakeReason = null;
-      void this.runTick()
-        .then((res) => {
-          this.scheduleNextOrganicWake(res.intent?.nextCheckMinutes ?? null, false);
-        })
-        .catch((err) => {
-          console.error("[EMA ActivityScheduler] Open-loop wakeup error:", err);
-          this.scheduleNextOrganicWake(null, false);
-        });
-    }, delayMs);
-    this.timer.unref?.();
+    this.arm({ wakeAtMs: nowMs + delayMs, reason: "open_loop_due", delayMs });
     return true;
   }
 
@@ -288,6 +219,12 @@ export class EmaActivityScheduler {
   rescheduleForSelfSchedules(): void {
     if (this.disposed || !this.started) return;
     this.scheduleNextOrganicWake(null, false);
+  }
+
+  routeFor(world: string, channelId: string): RouteKey {
+    const pin = this.pinnedRoute;
+    const scope = pin && pin.world === world && pin.channelId === channelId ? pin.scope : channelId;
+    return { world, channelId, scope };
   }
 
   recordUserInbound(input: RouteKey & { nowMs?: number }): void {
@@ -302,7 +239,7 @@ export class EmaActivityScheduler {
    * Executes one activity tick:
    * - `dryRun: true` (default for manual inspection): 100% local read-only planning (zero network
    *   fetches, zero LLM calls, zero DB writes, zero delivery, zero timer mutation).
-   * - `preview: true`: runs activity evaluation (e.g. feeds/LLM) read-only without DB writes or delivery.
+   * - `preview: true`: ask the actor for a preview without committing a tick.
    * - Default (`dryRun: false, preview: false`): real autonomous tick with full guards & delivery.
    */
   runTick(options?: {
@@ -394,18 +331,6 @@ export class EmaActivityScheduler {
         };
       }
 
-      const capturedInboundSeq = initialStats.targetInboundSeq;
-      const activities = this.registry.list();
-      if (!this.runIdleWakeupInActorSession && activities.length === 0) {
-        return {
-          skipped: true,
-          reason: "no_registered_activities",
-          evaluatedAtMs: startMs,
-          delivered: false,
-          expiredLoopsCount,
-        };
-      }
-
       // Separate due vs upcoming queries so old undated loops never crowd out genuinely due hooks.
       const dueOpenLoops = this.store.listDueOpenLoops({
         ...targetRoute,
@@ -423,438 +348,182 @@ export class EmaActivityScheduler {
           ? (startMs - initialStats.targetLastInboundAtMs) / 3600_000
           : null;
 
-      // Single-Actor Execution Path: inject `<Event type="self_schedule">` or `<Event type="ambient_check">`
-      // directly into the companion's ONE persistent `actor.session`.
-      if (this.runIdleWakeupInActorSession) {
-        const dueSelfSchedules = this.store.listDueSelfSchedules(targetRoute, startMs, 3);
-        const dueSelfSchedule = dueSelfSchedules[0] ?? null;
-        this.activeWakeupKind = dueSelfSchedule ? dueSelfSchedule.kind : "ambient";
-        const upcomingSelfSchedules = this.store
-          .listSelfSchedules({
-            ...targetRoute,
-            statuses: ["pending"],
-            limit: 6,
-          })
-          .filter((s) => s.id !== dueSelfSchedule?.id);
-        return await runSingleActorIdleWakeupTick({
-          startMs,
-          dryRun,
-          preview,
-          readOnly,
-          expiredLoopsCount,
-          targetRoute,
-          timeParts,
-          initialStats,
-          dueSelfSchedule,
-          upcomingSelfSchedules,
-          dueOpenLoops,
-          upcomingOpenLoops,
-          hoursSinceLastUserMessage,
-          policy: this.policy,
-          store: this.store,
-          getCognitiveSocialContext: this.getCognitiveSocialContext,
-          runIdleWakeupInActorSession: this.runIdleWakeupInActorSession,
-          isDisposed: () => this.disposed,
-          now: this.now,
-          random: this.random,
-          recordLastTick: (tick) => {
-            this.tickCount += 1;
-            this.lastTick = tick;
-          },
-        });
-      }
+      const dueSelfSchedules = this.store.listDueSelfSchedules(targetRoute, startMs, 3);
+      const dueSelfSchedule = dueSelfSchedules[0] ?? null;
+      const upcomingSelfSchedules = this.store
+        .listSelfSchedules({
+          ...targetRoute,
+          statuses: ["pending"],
+          limit: 6,
+        })
+        .filter((s) => s.id !== dueSelfSchedule?.id);
 
-      // P0-5: Strict zero-side-effect dryRun — local read-only planning ONLY (zero fetches, zero LLM calls, zero writes).
+      const { store, policy, random, now } = this;
+      const isCommitment = dueSelfSchedule?.kind === "commitment";
+      const activityId = dueSelfSchedule
+        ? `self-schedule:${dueSelfSchedule.kind}`
+        : "ambient-safety-net";
+
+      const policyDecision = evaluateQuietPolicy({
+        scope: targetRoute.scope,
+        commitment: isCommitment,
+        nowMs: startMs,
+        sentTodayCount: initialStats.personaSentTodayCount,
+        lastSentAtMs: initialStats.targetLastSentAtMs,
+        consecutiveUnansweredCount: initialStats.targetUnansweredStreak,
+        lastUserInboundAtMs: initialStats.targetLastInboundAtMs,
+        policy,
+      });
+
       if (dryRun) {
-        const probeIntent: ProactiveIntent = {
-          id: `dryrun_${startMs}`,
-          activityId: activities[0].id,
-          kind: "proactive_message",
-          scope: targetRoute.scope,
-          world: targetRoute.world,
-          channelId: targetRoute.channelId,
-          ...(dueOpenLoops[0]
-            ? { relatedLoopId: dueOpenLoops[0].id, relatedLoopScope: dueOpenLoops[0].scope }
-            : {}),
-          mood: "calm",
-          title: "dry_run_plan",
-          message: "dry_run_probe",
-          diaryNote: "",
-          reason: "dry_run_local_plan_only",
-        };
-        const policyDecision = evaluateQuietPolicy({
-          intent: probeIntent,
-          nowMs: startMs,
-          sentTodayCount: initialStats.personaSentTodayCount,
-          lastSentAtMs: initialStats.targetLastSentAtMs,
-          consecutiveUnansweredCount: initialStats.targetUnansweredStreak,
-          lastUserInboundAtMs: initialStats.targetLastInboundAtMs,
-          policy: this.policy,
-        });
         return {
           skipped: false,
           reason: "dry_run_local_plan_only",
           evaluatedAtMs: startMs,
-          intent: { ...probeIntent, kind: "noop", message: "" },
           policyDecision,
           delivered: false,
           expiredLoopsCount: 0,
         };
       }
 
-      const recentJournalEntries = this.store.listJournalEntries({
-        scope: targetRoute.scope,
-        limit: 5,
-      });
+      if (!preview && !policyDecision.allow) {
+        let reason = policyDecision.reason;
+        if (dueSelfSchedule && reason === "quiet_hours") {
+          const exit = findNextQuietHoursExitMs(startMs, policy);
+          const unit = Math.max(0, Math.min(0.999999, (random ?? Math.random)()));
+          const next = exit === null ? startMs + 6 * 3600_000 : exit + (15 + Math.round(unit * 75)) * 60_000;
+          store.postponeSelfSchedule(dueSelfSchedule.id, next, startMs);
+          reason = "self_schedule_postponed_quiet_hours";
+        } else if (dueSelfSchedule && dueSelfSchedule.kind !== "self_activity") {
+          const next = policyDecision.nextAllowedAtMs ?? timeParts.dayEndMs;
+          store.postponeSelfSchedule(dueSelfSchedule.id, Math.max(startMs, next) + 60_000, startMs);
+          reason = `self_schedule_deferred:${reason}`;
+        }
+        // A private activity can continue without sending, except during quiet hours.
+        if (dueSelfSchedule?.kind !== "self_activity" || policyDecision.reason === "quiet_hours") {
+          return { skipped: true, reason, evaluatedAtMs: startMs, policyDecision, delivered: false, expiredLoopsCount };
+        }
+      }
 
-      const context: AmbientSenseSnapshot = {
+      const canPostProactive = !preview && policyDecision.allow;
+      this.wake = { route: targetRoute, inboundSeq: initialStats.targetInboundSeq, commitment: isCommitment, canPost: canPostProactive };
+      const socialCtx = this.getCognitiveSocialContext?.() ?? {};
+      const isNightlightCheckin =
+        !dueSelfSchedule &&
+        policy.mode !== "advisory" &&
+        (policyDecision.reason === "allowed_graceful_decay_checkin" ||
+          policyDecision.reason === "allowed_nightlight_checkin");
+
+      const outcome = await this.runIdleWakeupInActorSession({
         nowMs: startMs,
-        nowIso: new Date(startMs).toISOString(),
         localTimeText: timeParts.localTimeText,
         dayOfWeek: timeParts.dayOfWeek,
-        hoursSinceLastUserMessage,
         targetWorld: targetRoute.world,
         targetChannelId: targetRoute.channelId,
         targetScope: targetRoute.scope,
+        hoursSinceLastUserMessage,
+        canPostProactive,
+        policyReason: policyDecision.reason,
+        dueSelfSchedule,
+        upcomingSelfSchedules,
+        sentTodayCount: initialStats.personaSentTodayCount,
+        unansweredSinceUserCount: initialStats.targetUnansweredStreak,
+        isNightlightCheckin,
         dueOpenLoops,
         upcomingOpenLoops,
-        recentJournalEntries,
-        recentScopedMemoryExcerpt: (
-          this.getScopedMemoryExcerpt?.(targetRoute.scope) || ""
-        ).slice(0, 1200),
-        dryRun: false,
+        softThreads: socialCtx.softThreads,
+        commonGround: socialCtx.commonGround,
         preview,
-      };
+      }).catch((err): IdleWakeupActorSessionOutcome => ({
+        acted: false,
+        error: err instanceof Error ? err.message : String(err),
+      }));
 
-      const orderedActivities = activities;
-
-      let chosenIntent: ProactiveIntent | null = null;
-      for (const act of orderedActivities) {
-        if (this.disposed) {
-          return {
-            skipped: true,
-            reason: "disposed_during_eval",
-            evaluatedAtMs: this.now(),
-            delivered: false,
-            expiredLoopsCount,
-          };
-        }
-        const evaluated = await act.evaluate(context);
-        if (evaluated.intent.kind !== "noop") {
-          chosenIntent = evaluated.intent;
-          break;
-        }
+      // disposeAsync waits for this tick. A receipt arriving during shutdown still counts.
+      const delivered = canPostProactive && !!outcome.adapterMessageId?.trim();
+      if (this.disposed && !delivered) {
+        return { skipped: true, reason: "disposed_after_actor_wakeup", evaluatedAtMs: now(),
+          policyDecision, delivered, expiredLoopsCount };
       }
 
-      if (this.disposed) {
-        return {
-          skipped: true,
-          reason: "disposed_after_eval",
-          evaluatedAtMs: this.now(),
-          delivered: false,
-          expiredLoopsCount,
-        };
-      }
+      const finishedAtMs = now();
+      const deliveryStatus = delivered ? "delivered" : outcome.error ? "failed" : "abstained";
+      const kind = delivered ? "proactive_message" : "noop";
+      const reason = delivered
+        ? dueSelfSchedule ? `self_schedule_posted:${dueSelfSchedule.kind}` : "ambient_check_posted"
+        : outcome.error ? `actor_wakeup_error:${outcome.error}`
+        : outcome.acted ? "actor_session_quiet_activity" : "actor_session_idle_noop";
 
-      if (!chosenIntent) {
-        if (!readOnly) {
-          this.tickCount += 1;
-          this.lastTick = {
-            at: new Date(this.now()).toISOString(),
-            kind: "noop",
-            delivered: false,
-            policyReason: "noop",
-          };
-        }
-        return {
-          skipped: false,
-          evaluatedAtMs: this.now(),
-          delivered: false,
-          expiredLoopsCount,
-        };
-      }
-
-      // Strict route binding check: contributor MUST NOT redirect intent away from targetRoute or pinnedRoute.
-      const routeMismatch =
-        chosenIntent.world !== targetRoute.world ||
-        chosenIntent.channelId !== targetRoute.channelId ||
-        chosenIntent.scope !== targetRoute.scope ||
-        (this.pinnedRoute
-          ? chosenIntent.world !== this.pinnedRoute.world ||
-            chosenIntent.channelId !== this.pinnedRoute.channelId ||
-            chosenIntent.scope !== this.pinnedRoute.scope
-          : false);
-      if (routeMismatch) {
-        const dropDecision: QuietPolicyDecision = {
-          allow: false,
-          action: "drop",
-          reason: `route_binding_mismatch:${chosenIntent.world}/${chosenIntent.channelId}/${chosenIntent.scope}`,
-        };
-        if (!readOnly) {
-          this.tickCount += 1;
-          this.lastTick = {
-            at: new Date(this.now()).toISOString(),
-            kind: chosenIntent.kind,
-            delivered: false,
-            policyReason: dropDecision.reason,
-          };
-        }
-        return {
-          skipped: false,
-          evaluatedAtMs: this.now(),
-          intent: chosenIntent,
-          policyDecision: dropDecision,
-          delivered: false,
-          expiredLoopsCount,
-        };
-      }
-
-      // P0-4: Public delivery style guard — enforce concise single-line message & forbid ellipsis across ALL activities.
-      if (chosenIntent.kind === "proactive_message") {
-        const styleCheck = validateProactiveOutboundMessage(chosenIntent.message, {
-          minVisibleChars: 2,
-          maxVisibleChars: 60,
-          forbidEllipsis: true,
-        });
-        if (!styleCheck.ok) {
-          const fallbackDiary = (chosenIntent.diaryNote || "").trim();
-          chosenIntent = fallbackDiary
-            ? {
-                ...chosenIntent,
-                kind: "diary_only",
-                message: "",
-                reason: `style_guard_downgraded:${styleCheck.reason}`,
-              }
-            : {
-                ...chosenIntent,
-                kind: "noop",
-                message: "",
-                reason: `style_guard_rejected:${styleCheck.reason}`,
-              };
-        }
-      }
-
-      // Validate referenced Open Loop strictly against SQLite (existence, active status, exact route).
-      if (chosenIntent.relatedLoopId) {
-        const storedLoop = this.store.getOpenLoop(chosenIntent.relatedLoopId);
-        if (
-          !storedLoop ||
-          (storedLoop.status !== "open" && storedLoop.status !== "followed_up") ||
-          storedLoop.world !== targetRoute.world ||
-          storedLoop.channelId !== targetRoute.channelId ||
-          storedLoop.scope !== targetRoute.scope
-        ) {
-          const dropDecision: QuietPolicyDecision = {
-            allow: false,
-            action: "drop",
-            reason: !storedLoop
-              ? `unknown_loop_id:${chosenIntent.relatedLoopId}`
-              : storedLoop.scope !== targetRoute.scope ||
-                  storedLoop.channelId !== targetRoute.channelId ||
-                  storedLoop.world !== targetRoute.world
-                ? `scope_mismatch:${storedLoop.scope}->${targetRoute.scope}`
-                : `inactive_loop:${storedLoop.status}`,
-          };
-          if (!readOnly) {
-            this.tickCount += 1;
-            this.lastTick = {
-              at: new Date(this.now()).toISOString(),
-              kind: chosenIntent.kind,
-              delivered: false,
-              policyReason: dropDecision.reason,
-            };
-          }
-          return {
-            skipped: false,
-            evaluatedAtMs: this.now(),
-            intent: chosenIntent,
-            policyDecision: dropDecision,
-            delivered: false,
-            expiredLoopsCount,
-          };
-        }
-        chosenIntent = { ...chosenIntent, relatedLoopScope: storedLoop.scope };
-      }
-
-      // Fresh re-evaluation RIGHT BEFORE outbound delivery with fresh clock & inbound sequence!
-      const preSendNowMs = this.now();
-      const freshTimeParts = getLocalTimeParts(preSendNowMs, this.policy.timeZone);
-      const freshStats = this.store.getDeliveryStats(
-        freshTimeParts.dayStartMs,
-        freshTimeParts.dayEndMs,
-        targetRoute,
-      );
-
-      // Abort proactive send if a new user inbound arrived on this route while evaluating.
-      if (
-        chosenIntent.kind === "proactive_message" &&
-        freshStats.targetInboundSeq !== capturedInboundSeq
-      ) {
-        const busyDecision: QuietPolicyDecision = {
-          allow: false,
-          action: "drop",
-          reason: "inbound_arrived_during_evaluation",
-        };
-        if (!readOnly) {
-          this.tickCount += 1;
-          this.lastTick = {
-            at: new Date(preSendNowMs).toISOString(),
-            kind: chosenIntent.kind,
-            delivered: false,
-            policyReason: busyDecision.reason,
-          };
-        }
-        return {
-          skipped: false,
-          evaluatedAtMs: preSendNowMs,
-          intent: chosenIntent,
-          policyDecision: busyDecision,
-          delivered: false,
-          expiredLoopsCount,
-        };
-      }
-
-      const decision = evaluateQuietPolicy({
-        intent: chosenIntent,
-        nowMs: preSendNowMs,
-        sentTodayCount: freshStats.personaSentTodayCount,
-        lastSentAtMs: freshStats.targetLastSentAtMs,
-        consecutiveUnansweredCount: freshStats.targetUnansweredStreak,
-        lastUserInboundAtMs: freshStats.targetLastInboundAtMs,
-        policy: this.policy,
-      });
-
-      if (readOnly) {
-        return {
-          skipped: false,
-          evaluatedAtMs: preSendNowMs,
-          intent: chosenIntent,
-          policyDecision: decision,
-          delivered: false,
-          expiredLoopsCount: 0,
-        };
-      }
-
-      // Dropped by policy (e.g. scope violation): NEVER write to target diary.
-      if (decision.action === "drop") {
-        this.tickCount += 1;
-        this.lastTick = {
-          at: new Date(preSendNowMs).toISOString(),
-          kind: chosenIntent.kind,
-          delivered: false,
-          policyReason: decision.reason,
-        };
-        return {
-          skipped: false,
-          evaluatedAtMs: preSendNowMs,
-          intent: chosenIntent,
-          policyDecision: decision,
-          delivered: false,
-          expiredLoopsCount,
-        };
-      }
-
-      let delivered = false;
-      let deliveryOutcome: DeliverIntentOutcome | undefined;
       let journalEntry: DreamJournalEntry | undefined;
-
-      if (decision.allow && this.deliverIntent) {
-        deliveryOutcome = await this.deliverIntent(chosenIntent).catch((err) => ({
-          status: "failed" as const,
-          reason: err instanceof Error ? err.message : String(err),
-        }));
-
-        if (this.disposed) {
-          return {
-            skipped: true,
-            reason: "disposed_after_delivery",
-            evaluatedAtMs: this.now(),
-            intent: chosenIntent,
-            policyDecision: decision,
-            deliveryOutcome,
-            delivered: deliveryOutcome.status === "delivered",
-            expiredLoopsCount,
-          };
+      let firedSelfScheduleId: string | undefined;
+      if (!readOnly) {
+        if (dueSelfSchedule && isCommitment && !delivered) {
+          store.reviewMissedCommitment(dueSelfSchedule.id, finishedAtMs);
+        } else if (dueSelfSchedule && store.markSelfScheduleFired(dueSelfSchedule.id, finishedAtMs)) {
+          firedSelfScheduleId = dueSelfSchedule.id;
         }
-
-        if (deliveryOutcome.status === "delivered") {
-          delivered = true;
-          const committed = this.store.commitProactiveDelivery({
-            intentId: chosenIntent.id,
-            world: chosenIntent.world,
-            channelId: chosenIntent.channelId,
-            scope: chosenIntent.scope,
-            activityId: chosenIntent.activityId,
-            loopId: chosenIntent.relatedLoopId ?? null,
-            mood: chosenIntent.mood,
-            title: chosenIntent.title,
-            messagePreview: chosenIntent.message,
-            diaryNote: chosenIntent.diaryNote || chosenIntent.message,
-            adapterMessageId: deliveryOutcome.adapterMessageId ?? null,
-            nowMs: this.now(),
+        if (delivered) {
+          const committed = store.commitProactiveDelivery({
+            intentId: dueSelfSchedule ? `wakeup_${dueSelfSchedule.id}_${startMs}` : `wakeup_${startMs}`,
+            world: targetRoute.world,
+            channelId: targetRoute.channelId,
+            scope: targetRoute.scope,
+            activityId,
+            loopId: outcome.resolvedLoopId,
+            mood: "calm",
+            title: dueSelfSchedule ? `自排期 · ${dueSelfSchedule.kind}` : "自主陪伴",
+            messagePreview: outcome.messagePreview || outcome.summary || "(proactive message)",
+            diaryNote:
+              outcome.summary ||
+              dueSelfSchedule?.note ||
+              outcome.messagePreview ||
+              "主动过来聊了一句。",
+            adapterMessageId: outcome.adapterMessageId ?? null,
+            nowMs: finishedAtMs,
           });
           journalEntry = committed.journalEntry;
         }
-        // Note: `skipped_busy`, `abstained`, or `failed` are NOT misclassified as `suppressed_proactive`!
-      } else if (decision.action === "record_as_diary_only") {
-        // Policy suppression OR explicit `diary_only` intent -> record silently in Dream Journal.
-        journalEntry = this.store.appendJournalEntry({
-          kind:
-            chosenIntent.kind === "proactive_message"
-              ? "suppressed_proactive"
-              : "activity_diary",
-          scope: chosenIntent.scope,
-          mood: chosenIntent.mood,
-          title: chosenIntent.title,
-          content: chosenIntent.diaryNote || chosenIntent.message,
-          relatedLoopId: chosenIntent.relatedLoopId ?? null,
-          delivered: false,
-          nowMs: preSendNowMs,
-        });
-      }
-
-      const finishedAtMs = this.now();
-      this.tickCount += 1;
-      this.lastTick = {
-        at: new Date(finishedAtMs).toISOString(),
-        kind: chosenIntent.kind,
-        delivered,
-        ...(deliveryOutcome ? { deliveryStatus: deliveryOutcome.status } : {}),
-        policyReason: decision.reason,
-      };
-      try {
-        this.store.appendActivityTick({
-          evaluatedAtMs: finishedAtMs,
-          activityId: chosenIntent.activityId,
-          intentKind: chosenIntent.kind,
-          intentReason: chosenIntent.reason,
-          policyAction: decision.action,
-          policyReason: decision.reason,
-          deliveryStatus: deliveryOutcome?.status ?? null,
-          deliveryReason:
-            deliveryOutcome && "reason" in deliveryOutcome && typeof deliveryOutcome.reason === "string"
-              ? deliveryOutcome.reason
-              : null,
-          title: chosenIntent.title,
-          messagePreview: chosenIntent.message || chosenIntent.diaryNote,
-        });
-      } catch {
-        // Non-fatal observability log failure
+        this.tickCount += 1;
+        this.lastTick = {
+          at: new Date(finishedAtMs).toISOString(),
+          kind,
+          delivered,
+          deliveryStatus,
+          policyReason: policyDecision.reason,
+        };
+        try {
+          store.appendActivityTick({
+            evaluatedAtMs: finishedAtMs,
+            activityId,
+            intentKind: kind,
+            intentReason: reason,
+            policyAction: policyDecision.action,
+            policyReason: policyDecision.reason,
+            deliveryStatus,
+            deliveryReason: outcome.error ?? null,
+            title: dueSelfSchedule ? `self_schedule:${dueSelfSchedule.kind}` : "ambient_check",
+            messagePreview: outcome.messagePreview || outcome.summary || dueSelfSchedule?.note || "",
+          });
+        } catch {
+          // Non-fatal observability log failure
+        }
       }
 
       return {
         skipped: false,
         evaluatedAtMs: finishedAtMs,
-        intent: chosenIntent,
-        policyDecision: decision,
-        deliveryOutcome,
+        reason,
+        policyDecision,
+        deliveryStatus,
+        nextCheckMinutes: outcome.nextCheckMinutes,
         delivered,
         journalEntry,
         expiredLoopsCount,
+        ...(firedSelfScheduleId ? { firedSelfScheduleId } : {}),
       };
     } finally {
       this.running = false;
-      this.activeWakeupKind = null;
+      this.wake = undefined;
     }
   }
 
@@ -874,21 +543,16 @@ export class EmaActivityScheduler {
   } {
     const timeParts = getLocalTimeParts(nowMs, this.policy.timeZone);
     const stats = this.store.getDeliveryStats(timeParts.dayStartMs, timeParts.dayEndMs, route);
+    const wake = this.wake;
+    if (wake) {
+      const reason = !sameRoute(wake.route, route) ? "route_mismatch"
+        : !wake.canPost ? "read_only_wakeup"
+        : stats.targetInboundSeq !== wake.inboundSeq ? "inbound_arrived_during_evaluation" : null;
+      if (reason) return { allow: false, reason, managedByActiveTick: false };
+    }
     const decision = evaluateQuietPolicy({
-      intent: {
-        id: `outbound_probe_${nowMs}`,
-        activityId: "outbound-proactive-guard",
-        kind: "proactive_message",
-        scope: route.scope,
-        world: route.world,
-        channelId: route.channelId,
-        ...(this.activeWakeupKind === "commitment" ? { commitment: true } : {}),
-        mood: "calm",
-        title: "outbound_proactive_guard",
-        message: "",
-        diaryNote: "",
-        reason: "outbound_proactive_guard",
-      },
+      scope: route.scope,
+      commitment: wake?.commitment,
       nowMs,
       sentTodayCount: stats.personaSentTodayCount,
       lastSentAtMs: stats.targetLastSentAtMs,
@@ -902,7 +566,7 @@ export class EmaActivityScheduler {
       ...(decision.nextAllowedAtMs !== undefined
         ? { nextAllowedAtMs: decision.nextAllowedAtMs }
         : {}),
-      managedByActiveTick: this.running,
+      managedByActiveTick: !!wake,
     };
   }
 
@@ -918,7 +582,7 @@ export class EmaActivityScheduler {
     return {
       running: this.running,
       timerActive: Boolean(this.timer),
-      rhythmMode: this.runIdleWakeupInActorSession ? "self_schedule" : "organic",
+      rhythmMode: "self_schedule",
       nextWakeAtMs: this.nextWakeAtMs,
       nextWakeReason: this.nextWakeReason,
       minWakeMinutes: this.minWakeMinutes,
@@ -937,9 +601,6 @@ export class EmaActivityScheduler {
       allowRouteDrift: this.allowRouteDrift,
       lastActiveRoute: stats.lastActiveRoute,
       quietPolicy: this.policy,
-      registeredActivities: this.runIdleWakeupInActorSession
-        ? ["actor-session-idle-wakeup"]
-        : this.registry.list().map((a) => a.id),
       lastTick: this.lastTick,
       recentTicks: this.store.listRecentActivityTicks(15),
     };
@@ -961,24 +622,6 @@ export class EmaActivityScheduler {
   }
 
   dispose(): void {
-    this.disposed = true;
-    this.started = false;
-    this.nextWakeAtMs = null;
-    this.nextWakeReason = null;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-    if (this.inFlightPromise) {
-      void this.inFlightPromise
-        .catch(() => {})
-        .finally(() => {
-          this.store.dispose();
-        });
-    } else {
-      this.store.dispose();
-    }
+    void this.disposeAsync();
   }
 }
-
-export { emptyMetrics };

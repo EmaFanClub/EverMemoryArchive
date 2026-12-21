@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { runEmaCli } from "../src/cli.js";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   appendColdArchiveRecord,
@@ -8,7 +9,6 @@ import {
   readColdArchiveSceneVerbatim,
   renderCompanionAgentsMd,
   resolveEpochChildScenes,
-  runEmaCli,
   saveCognitiveState,
 } from "../src/index.js";
 

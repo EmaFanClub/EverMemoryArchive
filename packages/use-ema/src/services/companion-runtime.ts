@@ -17,7 +17,6 @@ import {
 import {
   createCompanionActivityScheduler,
   createCompanionMicroDreamCoordinator,
-  deliverProactiveIntentToWorld,
   dispatchWorldDeferElapsedToAgentSession,
   dispatchWorldInputToAgentSession,
   listPersonas,
@@ -190,22 +189,6 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
             scheduleMicroDreamAfterBatch(personaId, sessionId, latestCfg);
           }
         },
-        deliverIntent: async (intent) => {
-          const hub = getWorldHub();
-          if (!hub) {
-            return { status: "failed", reason: "world_hub_unavailable" };
-          }
-          if (inputBatcher.peekPending({ partId: intent.channelId }).length > 0) {
-            return { status: "skipped_busy", reason: "pending_inbound_on_channel" };
-          }
-          return await deliverProactiveIntentToWorld(
-            personaId,
-            intent,
-            hub,
-            latestCfg.personasDir,
-            latestCfg,
-          );
-        },
       });
       if (options?.startTimer) {
         scheduler.start();
@@ -373,17 +356,13 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
           }
           for (const r of uniqueRoutes.values()) {
             activityScheduler?.recordUserInbound({
-              world: r.world,
-              channelId: r.channelId,
-              scope: r.channelId,
+              ...activityScheduler.routeFor(r.world, r.channelId),
               nowMs: r.nowMs,
             });
           }
           if (activityScheduler) {
             pendingSelfSchedules = activityScheduler.store.listSelfSchedules({
-              world: first.world,
-              channelId: first.partId,
-              scope: first.partId,
+              ...activityScheduler.routeFor(first.world, first.partId),
               statuses: ["pending"],
               limit: 3,
             });
@@ -487,6 +466,9 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     if (!world || !channelId) {
       return { allow: true, reason: "no_route" };
     }
+    if (inputBatcher.hasUnanswered(world, channelId)) {
+      return { allow: false, reason: "pending_inbound_on_channel" };
+    }
     const preferred = channelLastPersona.get(routeTupleKey(world, channelId));
     const resolved = resolveTargetPersona(world, preferred);
     if (!resolved) {
@@ -498,12 +480,8 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     if (!scheduler) {
       return { allow: true, reason: "no_scheduler" };
     }
-    const status = scheduler.getStatus();
-    const scope =
-      status.pinnedRoute && status.pinnedRoute.channelId === channelId
-        ? status.pinnedRoute.scope
-        : channelId;
-    const route = { world, channelId, scope };
+    const route = scheduler.routeFor(world, channelId);
+    const { scope } = route;
     const gate = scheduler.evaluateProactiveOutbound(route);
     if (!gate.allow) {
       return {

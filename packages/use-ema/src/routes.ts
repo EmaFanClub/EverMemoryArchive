@@ -10,6 +10,7 @@ import { resolveEmaConfig } from "./shared.js";
 import { speakBubble } from "./services/speak-bubble.js";
 import type { EmaTtsSynthesizer } from "@prism-shadow/EverMemoryArchive";
 import {
+  acknowledgedMessageIds,
   EMA_ROUTER_MAX_BODY_BYTES,
   PayloadTooLargeError,
   readRequestBytesBounded,
@@ -64,6 +65,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
           throw err;
         }
       }
+      let channel: string | undefined;
       let proactiveBrake: ProactiveOutboundBrakeDecision | null = null;
       const msgPostMatch =
         rawReq.method === "POST"
@@ -76,6 +78,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
             unknown
           >;
           if (parsed && parsed.proactive === true && typeof parsed.channelId === "string") {
+            channel = parsed.channelId;
             const worldId = decodeURIComponent(msgPostMatch[1]);
             const msgPreview =
               typeof parsed.message === "string"
@@ -112,8 +115,10 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
         body: bodyBytes ? Buffer.from(bodyBytes) : undefined,
       });
       const response = await deps.worldHub.router.app.fetch(forwarded);
-      if (response.ok && proactiveBrake?.recordDeliveryAfterSend) {
-        proactiveBrake.recordDeliveryAfterSend();
+      if (response.ok && msgPostMatch && proactiveBrake?.recordDeliveryAfterSend) {
+        const receipt = await response.clone().json().catch(() => null);
+        const [id] = acknowledgedMessageIds(receipt, decodeURIComponent(msgPostMatch[1]), channel);
+        if (id) proactiveBrake.recordDeliveryAfterSend(id);
       }
       return response;
     }

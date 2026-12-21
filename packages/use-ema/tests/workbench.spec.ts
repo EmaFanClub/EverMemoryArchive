@@ -689,7 +689,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(body.chat.messages[0].role).toBe("companion");
     });
 
-    it("provides 3-stage training pipeline benchCurve (Rk (P_u,v)) and artifacts via GET /api/persona and /api/persona/artifact", async () => {
+    it("provides only measured scores and available artifacts via GET /api/persona and /api/persona/artifact", async () => {
       const res = await handleWorkbenchRequest({
         method: "GET",
         path: "/api/persona",
@@ -698,10 +698,9 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(res.status).toBe(200);
       const persona = (res.body as any).persona;
       expect(persona.training).toBeDefined();
-      expect(persona.training.scores.benchCurve).toHaveLength(4);
-      expect(persona.training.scores.benchCurve[0].label).toBe("R1 (P_1,0)");
-      expect(persona.training.scores.benchCurve[3].label).toBe("R4 (P_1,3)");
-      expect(persona.training.scores.benchCurve[3].isCheckpoint).toBe(true);
+      expect(persona.training.scores.overall).toEqual({ initialMeanScore: 79.9, finalMeanScore: 82.1 });
+      expect(persona.training.scores).not.toHaveProperty("benchCurve");
+      expect(persona.training.sessions).toEqual([]);
       expect(persona.training.artifacts.map((a: any) => a.label)).toEqual([
         "检查点",
         "系统提示词·角色设定",
@@ -721,17 +720,19 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       }
     });
 
-    it("creates persona shaping session with self-label via POST /api/persona/session", async () => {
+    it("keeps training history without creating fictitious running sessions", async () => {
+      const file = path.join(tmpPersonasDir, "sakana-kawaii", "training-sessions.json");
+      const history = [{ sessionId: "prior", title: "existing", type: "playscript" }];
+      fs.writeFileSync(file, JSON.stringify(history));
       const res = await handleWorkbenchRequest({
-        method: "POST",
-        path: "/api/persona/session",
-        body: { id: "sakana-kawaii", type: "playscript", prompt: "续写日常剧本" },
+        method: "POST", path: "/api/persona/session", body: { id: "sakana-kawaii" },
       });
-      expect(res.status).toBe(200);
-      const body = res.body as any;
-      expect(body.success).toBe(true);
-      expect(body.session.label).toBe("剧本");
-      expect(body.persona.training.sessions[0].label).toBe("剧本");
+      expect(res.status).toBe(404);
+      expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual(history);
+      const saved = await handleWorkbenchRequest({
+        method: "GET", path: "/api/persona", query: { id: "sakana-kawaii" },
+      });
+      expect((saved.body as any).persona.training.sessions[0]).toMatchObject(history[0]);
     });
 
     it("mounts horizontal world plugins contributed to UseEmaPlugin.worlds and forwards raw webhook payloads", async () => {

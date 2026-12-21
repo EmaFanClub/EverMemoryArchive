@@ -17,11 +17,9 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { EmaConversationFlowTracker, type ConversationFlowSnapshot } from "../activities/flow-state.js";
-import { selectProactiveMoment } from "../activities/proactive-moments.js";
 import { EmaActivityStore } from "../activities/store.js";
 import type {
   OpenLoopRecord,
-  ProactiveMomentSelection,
   SelfScheduleRecord,
 } from "../activities/types.js";
 import {
@@ -700,11 +698,6 @@ export class EmaTestHarness {
     return result;
   }
 
-  /**
-   * Triggers a protocol-real `<Event type="idle_wakeup">` turn directly inside the isolated
-   * behavioral harness (using canonical `selectProactiveMoment` + `buildWorldIdleWakeupPrompt`
-   * + Tool Firewall) so proactive companionship moments can be verified end-to-end.
-   */
   async idleWakeup(options?: {
     channelId?: string;
     hoursSinceLastUserMessage?: number | null;
@@ -716,8 +709,7 @@ export class EmaTestHarness {
     dueOpenLoops?: OpenLoopRecord[];
     softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
     commonGround?: CommonGroundMap;
-    moment?: ProactiveMomentSelection;
-  }): Promise<EmaTestTurnResult & { moment: ProactiveMomentSelection }> {
+  }): Promise<EmaTestTurnResult> {
     if (!this.started) {
       await this.start();
     }
@@ -727,19 +719,6 @@ export class EmaTestHarness {
     const canPostProactive = options?.canPostProactive ?? true;
     const policyReason = options?.policyReason ?? "allowed";
     const hoursSinceLastUserMessage = options?.hoursSinceLastUserMessage ?? 2.5;
-    const moment =
-      options?.moment ??
-      selectProactiveMoment({
-        nowMs: this.currentTimeMs,
-        timeZone: "Asia/Shanghai",
-        hoursSinceLastUserMessage,
-        consecutiveUnansweredCount: options?.consecutiveUnansweredCount ?? 0,
-        policyReason,
-        dueOpenLoops: options?.dueOpenLoops,
-        softThreads: options?.softThreads,
-        commonGround: options?.commonGround,
-      });
-
     const dueSelfSchedule = options?.dueSelfSchedule ?? null;
     const upcomingSelfSchedules = this.activityStore
       .listSelfSchedules({
@@ -762,8 +741,8 @@ export class EmaTestHarness {
         dueSelfSchedule,
         upcomingSelfSchedules,
         isNightlightCheckin: options?.isNightlightCheckin,
+        unansweredSinceUserCount: options?.consecutiveUnansweredCount,
         dueOpenLoops: options?.dueOpenLoops,
-        moment,
         softThreads: options?.softThreads,
         commonGround: options?.commonGround,
       },
@@ -795,7 +774,7 @@ export class EmaTestHarness {
         world: "qqbot",
         partId: channelId,
         sender: { id: "system", name: "idle_wakeup" },
-        content: `[idle_wakeup:${moment.kind}]`,
+        content: dueSelfSchedule ? `[self_schedule:${dueSelfSchedule.kind}]` : "[ambient_check]",
         timestamp: this.currentTimeMs,
       };
       const mockStarted = Date.now();
@@ -873,7 +852,7 @@ export class EmaTestHarness {
       this.activityStore.markSelfScheduleFired(dueSelfSchedule.id, this.currentTimeMs);
     }
 
-    const result: EmaTestTurnResult & { moment: ProactiveMomentSelection } = {
+    const result: EmaTestTurnResult = {
       turnIndex,
       channelId,
       userText: dueSelfSchedule ? `[self_schedule:${dueSelfSchedule.kind}]` : `[ambient_check]`,
@@ -889,7 +868,6 @@ export class EmaTestHarness {
       toolCalls,
       blockedToolCalls,
       metrics,
-      moment,
     };
     this.turns.push(result);
     return result;

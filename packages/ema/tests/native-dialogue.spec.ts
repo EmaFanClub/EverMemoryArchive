@@ -2,6 +2,7 @@ import { describe, expect, it, afterEach } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { evaluateBehavioralTurnQuality, type EmaTestTurnResult } from "../src/testing/assertions.js";
 import {
   buildWorldAgentTurnPrompt,
   buildWorldIdleWakeupPrompt,
@@ -11,14 +12,12 @@ import {
   loadEmaGlobalConfigFromText,
   parseCognitionConfig,
   memoryModelsFor,
-  evaluateBehavioralTurnQuality,
   loadOrCreateCognitiveState,
   EmaMicroDreamEngine,
   emptyMetrics,
   learnOpeningStyle,
   NATIVE_DIALOGUE_MARKER,
   type EmaGlobalConfig,
-  type EmaTestTurnResult,
   type PenguinServerLLMClient,
 } from "../src/index.js";
 

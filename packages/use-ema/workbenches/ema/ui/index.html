@@ -174,7 +174,7 @@
                     <div class="artifact-info">
                       <div class="artifact-title-row">
                         <span class="pane-title">剧本</span>
-                        <span id="setup-corpus-scale" class="meta-label">20 幕剧情</span>
+                        <span id="setup-corpus-scale" class="meta-label">—</span>
                       </div>
                     </div>
                     <button class="btn btn-secondary btn-sm" data-preview-artifact="script-chapters" type="button">查看</button>
@@ -202,11 +202,10 @@
                 <div class="train-card-header">
                   <h3 class="train-card-title">训练分数</h3>
                   <div class="pane-header-right">
-                    <span id="score-overall-val" class="bench-score-pill">82.1 分</span>
+                    <span id="score-overall-val" class="bench-score-pill">—</span>
                     <button class="btn btn-secondary btn-sm" data-preview-artifact="bench-scores" type="button">查看</button>
                   </div>
                 </div>
-                <div id="bench-curve-container" class="bench-curve-container"></div>
               </div>
 
               <!-- Pipeline Arrow 2 -> 3 -->
@@ -233,22 +232,7 @@
                 <h2 class="pane-title">塑造记录</h2>
                 <span id="session-count-label" class="meta-label">0 条记录</span>
               </div>
-              <div class="pane-header-right">
-                <button id="btn-toggle-new-playscript" class="btn btn-primary btn-sm" type="button">塑造人格</button>
-              </div>
             </div>
-
-            <!-- Collapsible Persona Shaping Session Bar -->
-            <div id="new-playscript-drawer" class="inline-drawer" style="display: none;">
-              <div class="field-group">
-                <input type="text" id="new-playscript-prompt" class="field-input field-input-sm" placeholder="可选：一句话描述想塑造的性格、新增剧情或训练方向，留空直接开始...">
-              </div>
-              <div class="drawer-actions">
-                <button id="btn-cancel-playscript" class="btn btn-ghost btn-sm" type="button">取消</button>
-                <button id="btn-create-playscript" class="btn btn-primary btn-sm" type="button">开始塑造</button>
-              </div>
-            </div>
-
             <!-- Sessions List -->
             <div id="train-sessions-list" class="train-sessions-list"></div>
           </div>

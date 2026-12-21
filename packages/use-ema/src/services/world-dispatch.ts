@@ -1,5 +1,5 @@
 import { encounter } from "./shared-turn.js";
-import { hasReceipt, conversationCue } from "./inbox-receipts.js";
+import { routePosts, conversationCue } from "./inbox-receipts.js";
 import { currentOrigin, presentOrigin, withOrigin } from "./origin-store.js";
 import type { ReadingPlan } from "./reading-plan.js";
 import crypto from "node:crypto";
@@ -18,15 +18,12 @@ import {
   buildWorldIdleWakeupPrompt,
   escapeXml,
   loadEmaGlobalConfig,
-  type DeliverIntentOutcome,
   type EmaGlobalConfig,
   type EmaInput,
   formatWorldLocalTimeContext,
   type PersistentSessionResponse,
   type IdleWakeupActorSessionInput,
   type IdleWakeupActorSessionOutcome,
-  type ProactiveIntent,
-  type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, getPersonasDir, type UseEmaRuntimeOptions } from "../shared.js";
 import { recallWindow } from "./reading.js";
@@ -65,16 +62,6 @@ function normalizeFriendlySpeakerName(
   return trimmed;
 }
 
-function routeSpeech(
-  posts: PersistentSessionResponse["worldPosts"],
-  world: string,
-  channel: string,
-): string[] {
-  return (posts ?? [])
-    .filter(p => p.world === world && p.channel === channel)
-    .map(p => p.text);
-}
-
 async function observeTurn(
   dir: string,
   meta: Omit<TurnMeta, "started" | "ended" | "failed" | "posted">,
@@ -88,7 +75,7 @@ async function observeTurn(
     return result;
   } finally {
     noteTurn(dir, { ...meta, started, ended: Date.now(), failed: !result,
-      posted: routeSpeech(result?.worldPosts, meta.world, meta.channel).length }, result?.toolCalls);
+      posted: routePosts(result?.worldPosts, meta.world, meta.channel).length }, result?.toolCalls);
   }
 }
 
@@ -342,7 +329,7 @@ export async function dispatchWorldDeferElapsedToAgentSession(
     currentStyleHash: ctx.currentStyleHash,
     resSessionId: res.sessionId,
     resText: res.text,
-    postedBubbles: routeSpeech(res.worldPosts, event.world, event.channelId),
+    postedBubbles: routePosts(res.worldPosts, event.world, event.channelId).map(p => p.text).filter(Boolean),
     idPrefix: "msg_c_defer",
     nowMs,
     world: event.world || "qqbot",
@@ -370,21 +357,6 @@ export async function dispatchWorldIdleWakeupToAgentSession(
 ): Promise<IdleWakeupActorSessionOutcome & { sessionId: string; replyText: string }> {
   const ctx = await resolveCompanionRouteSessionContext(personaId, personasDir, options);
 
-  const readLatestOutboundCount = async (): Promise<{ replyCount: number }> => {
-    const hub = options?.runtime?.worldHub;
-    if (!hub) return { replyCount: 0 };
-    try {
-      const status = (await hub.router.read(
-        `/world/${encodeURIComponent(event.targetWorld)}/status`,
-        { method: "GET" },
-      )) as Record<string, unknown>;
-      return { replyCount: typeof status?.replyCount === "number" ? status.replyCount : 0 };
-    } catch {
-      return { replyCount: 0 };
-    }
-  };
-
-  const beforeOut = await readLatestOutboundCount();
   const nowMs = Date.now();
   const explicitWorldUrl = process.env.EMA_WORLD_URL?.trim() || undefined;
   const recentTurnsRecap = recentTurns(ctx, event.targetWorld, event.targetChannelId);
@@ -426,7 +398,9 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     title: `${ctx.charName} · ${event.targetWorld || "world"} 常驻会话`,
   }));
 
-  const postedBubbles = routeSpeech(res.worldPosts, event.targetWorld, event.targetChannelId);
+  const posts = routePosts(res.worldPosts, event.targetWorld, event.targetChannelId);
+  const postedBubbles = posts.map(p => p.text).filter(Boolean);
+  const adapterMessageId = posts[0]?.messageId;
   shared.finish(res);
   persistSyntheticTurnBubbles({
     started: ctx.chat,
@@ -444,9 +418,6 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     channelId: event.targetChannelId,
   });
 
-  const afterOut = await readLatestOutboundCount();
-  const postedProactive = afterOut.replyCount > beforeOut.replyCount ||
-    (event.targetWorld === "qqbot" && postedBubbles.length > 0);
   const parsed = parseCompanionChatReply(res.text || "", { allowSilent: true });
   const cleanSummary = (parsed.text || parsed.action || parsed.os || res.text || "")
     .replace(/\s+/g, " ")
@@ -462,7 +433,7 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     provider: ctx.provider,
     model: ctx.modelId,
     metrics: (res as any).metrics,
-    summary: postedProactive
+    summary: adapterMessageId
       ? `自主活动并冒泡：${cleanSummary.slice(0, 60)}`
       : `自主巡检活动（静默）：${cleanSummary.slice(0, 60) || "无主动发言"}`,
     trigger: "idle_wakeup",
@@ -472,135 +443,11 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     sessionId: res.sessionId,
     replyText: res.text,
     acted: (res.toolCallsCount ?? 0) > 0 || Boolean(cleanSummary),
-    postedProactive,
-    messagePreview: postedProactive ? postedBubbles.join(" ").slice(0, 160) || "[非文本或内容未确认]" : "",
+    adapterMessageId,
+    messagePreview: postedBubbles.join(" ").slice(0, 160),
     summary: cleanSummary,
     toolCallsCount: res.toolCallsCount,
   };
-}
-
-/**
- * Delivers an approved `ProactiveIntent` directly through the bound World adapter's controlled
- * `message.post` endpoint (strictly 1 message, strictly bound to `intent.world` + `intent.channelId`,
- * returning real adapter ACK). Never lets an unbounded `allow-all` session redirect the target.
- */
-export async function deliverProactiveIntentToWorld(
-  personaId: string,
-  intent: ProactiveIntent,
-  worldHub: SharedWorldHub,
-  personasDir = getPersonasDir(),
-  globalCfg?: EmaGlobalConfig,
-): Promise<DeliverIntentOutcome> {
-  let safeId: string;
-  let safeWorld: string;
-  try {
-    safeId = assertSafeId(personaId, "persona id");
-    safeWorld = assertSafeId(intent.world, "world id");
-  } catch {
-    return { status: "failed", reason: "invalid_route_identifier" };
-  }
-
-  let charName = safeId;
-  try {
-    const persona = getPersona(safeId, personasDir, globalCfg);
-    charName =
-      persona?.parsed?.persona?.persona?.display_name ||
-      persona?.parsed?.persona?.persona?.name ||
-      safeId;
-  } catch {
-    return { status: "failed", reason: "persona_lookup_failed" };
-  }
-
-  const text = intent.message.trim();
-  if (!text) {
-    return { status: "abstained", reason: "empty_proactive_message" };
-  }
-
-  const routePath = `/world/${encodeURIComponent(safeWorld)}/actions/message.post`;
-  const mountedRoutes = worldHub.router.listRoutes();
-  const hasPostRoute = mountedRoutes.some((r) => r.prefix === routePath);
-  if (!hasPostRoute) {
-    return { status: "failed", reason: `world_route_unavailable:${safeWorld}` };
-  }
-
-  try {
-    const raw = await worldHub.router.read<unknown>(routePath, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        channelId: intent.channelId,
-        message: text,
-        content: text,
-        sender: safeId,
-        senderName: charName,
-        actorId: `actor:${safeId}`,
-        actorName: charName,
-        proactive: true,
-      }),
-    });
-
-    let payload: Record<string, unknown> | undefined;
-    if (raw instanceof Response) {
-      if (!raw.ok) {
-        const errBody = (await raw.text().catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 260);
-        return {
-          status: "failed",
-          reason: errBody
-            ? `world_adapter_http_${raw.status}:${errBody}`
-            : `world_adapter_http_${raw.status}`,
-        };
-      }
-      const bodyText = await raw.text().catch(() => "");
-      if (bodyText.trim()) {
-        try {
-          payload = JSON.parse(bodyText) as Record<string, unknown>;
-        } catch {
-          return { status: "failed", reason: "world_adapter_invalid_ack" };
-        }
-      }
-    } else if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-      payload = raw as Record<string, unknown>;
-    }
-
-    if (!payload) {
-      return { status: "failed", reason: "world_adapter_missing_ack" };
-    }
-    if (payload.ok !== true) {
-      return { status: "failed", reason: "world_adapter_rejected_post" };
-    }
-
-    const nestedResult =
-      payload.result && typeof payload.result === "object" && !Array.isArray(payload.result)
-        ? (payload.result as Record<string, unknown>)
-        : undefined;
-    const nestedItem =
-      payload.item && typeof payload.item === "object" && !Array.isArray(payload.item)
-        ? (payload.item as Record<string, unknown>)
-        : undefined;
-    const adapterMessageId =
-      typeof nestedResult?.id === "string" && nestedResult.id.trim()
-        ? nestedResult.id.trim()
-        : typeof nestedItem?.id === "string" && nestedItem.id.trim()
-          ? nestedItem.id.trim()
-          : typeof payload.id === "string" && payload.id.trim()
-            ? payload.id.trim()
-            : typeof payload.messageId === "string" && payload.messageId.trim()
-              ? payload.messageId.trim()
-              : undefined;
-
-    if (!adapterMessageId) {
-      return { status: "failed", reason: "world_adapter_missing_message_id" };
-    }
-
-    return { status: "delivered", adapterMessageId };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "";
-    const statusMatch = msg.match(/Route error \((\d{3})\)/);
-    if (statusMatch) {
-      return { status: "failed", reason: `world_adapter_http_${statusMatch[1]}` };
-    }
-    return { status: "failed", reason: "world_adapter_dispatch_error" };
-  }
 }
 
 /**
@@ -762,7 +609,7 @@ export async function dispatchWorldInputToAgentSession(
       throw err;
     });
     options?.inboundStage?.("returned");
-    if(hasReceipt(response,primaryWorld,primaryChannel))options?.inboundStage?.("posted");
+    if(routePosts(response.worldPosts,primaryWorld,primaryChannel).length)options?.inboundStage?.("posted");
     return response;
     }finally{contact?.close();}
   }).finally(() => lookup?.close());
@@ -788,7 +635,7 @@ export async function dispatchWorldInputToAgentSession(
       senderName: item.sender.name,
     });
   }
-  const postedReplyBubbles = routeSpeech(res.worldPosts, primaryWorld, primaryChannel);
+  const postedReplyBubbles = routePosts(res.worldPosts, primaryWorld, primaryChannel).map(p => p.text).filter(Boolean);
   const parsedCompanionReply = parseCompanionChatReply(res.text || "", { allowSilent: true });
   const replySentIso = new Date().toISOString();
   for (let idx = 0; idx < postedReplyBubbles.length; idx++) {

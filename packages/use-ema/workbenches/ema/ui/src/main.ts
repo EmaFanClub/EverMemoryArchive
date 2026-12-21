@@ -12,12 +12,6 @@ import {
   toggleCompanionDropdown,
 } from "./personas.js";
 import {
-  createPlayscriptSession,
-  renderTrainSessionsList,
-  startTrainingSession,
-  syncAndTrainPersona,
-} from "./train.js";
-import {
   renderUseChatStream,
   resetChatSession,
   saveWorkspaceConfig,
@@ -43,7 +37,7 @@ import {
   setBudgetLedgerFilter,
   toggleBudgetLedgerExpanded,
 } from "./budget.js";
-import type { ArchiveTab, SessionFilter } from "./types.js";
+import type { ArchiveTab } from "./types.js";
 
 document.addEventListener("DOMContentLoaded", () => {
   bindTrajectory();
@@ -96,54 +90,6 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btn-save-identity")?.addEventListener("click", () => saveOrCreateIdentity(null));
   document.getElementById("btn-identity-to-train")?.addEventListener("click", () => saveOrCreateIdentity("train"));
   document.getElementById("btn-identity-to-use")?.addEventListener("click", () => saveOrCreateIdentity("use"));
-
-  // Step 2: Sessions, Skills, Epochs, Scores & Artifacts
-  document.querySelectorAll("[data-session-filter]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const filter = btn.getAttribute("data-session-filter");
-      state.sessionFilter = (filter === "playscript" || filter === "training" ? filter : "all") as SessionFilter;
-      document.querySelectorAll("[data-session-filter]").forEach((b) => {
-        b.classList.toggle("active", b === btn);
-      });
-      renderTrainSessionsList();
-    });
-  });
-
-  document.getElementById("btn-toggle-new-playscript")?.addEventListener("click", () => {
-    const drawer = document.getElementById("new-playscript-drawer");
-    if (drawer) {
-      const nextShow = drawer.style.display === "none";
-      drawer.style.display = nextShow ? "flex" : "none";
-      if (nextShow) {
-        document.getElementById("new-playscript-prompt")?.focus();
-      }
-    }
-  });
-
-  document.getElementById("btn-cancel-playscript")?.addEventListener("click", () => {
-    const drawer = document.getElementById("new-playscript-drawer");
-    if (drawer) drawer.style.display = "none";
-  });
-
-  document.getElementById("btn-create-playscript")?.addEventListener("click", createPlayscriptSession);
-  document.getElementById("new-playscript-prompt")?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      createPlayscriptSession();
-    }
-  });
-
-  document.querySelectorAll("[data-epochs]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.selectedEpochs = Number(btn.getAttribute("data-epochs")) || 1;
-      document.querySelectorAll("[data-epochs]").forEach((b) => {
-        b.classList.toggle("active", b === btn);
-      });
-    });
-  });
-
-  document.getElementById("btn-start-training")?.addEventListener("click", startTrainingSession);
-  document.getElementById("btn-sync-persona")?.addEventListener("click", syncAndTrainPersona);
 
   document.getElementById("btn-artifact-close")?.addEventListener("click", () => {
     const modal = document.getElementById("artifact-preview-modal");

@@ -362,6 +362,10 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
         let raw = "";
         for await (const chunk of req) raw += chunk.toString();
         const body = JSON.parse(raw);
+        if (body.message === "blocked") {
+          res.writeHead(429, { "content-type": "application/json" }).end('{"ok":false}');
+          return;
+        }
         sent.push(body.message);
         res.statusCode = 200;
         res.setHeader("content-type", "application/json");
@@ -441,6 +445,16 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
       expect(out2.interruptedByInbound).toBe(true);
       expect(out2.remainingMessages).toEqual(["气泡B", "气泡C"]);
       expect(out2.pendingInbound).toEqual([{ text: "等等我补充一句" }]);
+
+      pendingInbound = [];
+      sent.length = 0;
+      await runWorldCliCommand(["world", "post", "--url", baseUrl,
+        "/world/qqbot/actions/message.post", "--channel", "qqbot:group:g1", "--delay-ms", "0",
+        "--message", "first", "--message", "blocked", "--message", "third"], () => {});
+      expect(sent).toEqual(["first"]);
+      expect(JSON.parse(logged.at(-1)!)).toMatchObject({
+        partial: true, sentCount: 1, totalCount: 3, messageIds: ["m_1"],
+      });
     } finally {
       console.log = origLog;
     }

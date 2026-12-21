@@ -4,11 +4,9 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_QUIET_POLICY,
-  EmaActivityRegistry,
   EmaActivityScheduler,
   EmaActivityStore,
   EmaMicroDreamEngine,
-  OpenLoopAmbientActivity,
   PenguinServerLLMClient,
   computeNextOrganicWakeDelayMs,
   emptyMetrics,
@@ -20,10 +18,8 @@ import {
   loadOrCreateCognitiveState,
   readActivityStoreSnapshot,
   updateEmaActivitiesPersonaSection,
-  type DeliverIntentOutcome,
   type ForkCompleteResponse,
   type LlmCallResponse,
-  type ProactiveIntent,
 } from "../src/index.js";
 
 const tmpDirs: string[] = [];
@@ -40,23 +36,6 @@ afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
-
-function makeIntent(overrides: Partial<ProactiveIntent> = {}): ProactiveIntent {
-  return {
-    id: "intent-1",
-    activityId: "builtin-open-loop-ambient",
-    kind: "proactive_message",
-    scope: "qqbot:c2c:owner",
-    world: "qqbot",
-    channelId: "qqbot:c2c:owner",
-    mood: "warm",
-    title: "答辩怎么样了",
-    message: "刚才架构答辩顺利吗？回来跟我说说呀。",
-    diaryNote: "一直在等主人答辩结束的消息。",
-    reason: "due_open_loop",
-    ...overrides,
-  };
-}
 
 describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Scheduler", () => {
   it("computes exact DST-safe local day boundaries for America/New_York spring-forward (23h) and fall-back (25h)", () => {
@@ -88,7 +67,7 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     // 1. Daytime allowed
     expect(
       evaluateQuietPolicy({
-        intent: makeIntent(),
+        scope: "qqbot:c2c:owner",
         nowMs: daytimeMs,
         sentTodayCount: 0,
         lastSentAtMs: null,
@@ -100,7 +79,7 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
 
     // 2. Quiet hours with future timestamp MUST NOT grant grace!
     const futureInbound = evaluateQuietPolicy({
-      intent: makeIntent(),
+      scope: "qqbot:c2c:owner",
       nowMs: nightMs,
       sentTodayCount: 0,
       lastSentAtMs: null,
@@ -113,12 +92,8 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
 
     // 3. Hard scope isolation: cross-scope mismatch MUST be `drop` (never `record_as_diary_only`)
     const crossScope = evaluateQuietPolicy({
-      intent: makeIntent({
-        scope: "qqbot:group:g1",
-        channelId: "qqbot:group:g1",
-        relatedLoopId: "loop_dm_1",
-        relatedLoopScope: "qqbot:c2c:owner",
-      }),
+      scope: "qqbot:group:g1",
+      followUp: { id: "loop_dm_1", scope: "qqbot:c2c:owner" },
       nowMs: daytimeMs,
       sentTodayCount: 0,
       lastSentAtMs: null,
@@ -133,7 +108,7 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     // 4. Exponential backoff: 1 unanswered -> 180m cooldown; 2 unanswered -> hard suppressed
     expect(
       evaluateQuietPolicy({
-        intent: makeIntent(),
+        scope: "qqbot:c2c:owner",
         nowMs: daytimeMs,
         sentTodayCount: 1,
         lastSentAtMs: daytimeMs - 120 * 60_000,
@@ -145,7 +120,7 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
 
     expect(
       evaluateQuietPolicy({
-        intent: makeIntent(),
+        scope: "qqbot:c2c:owner",
         nowMs: daytimeMs,
         sentTodayCount: 2,
         lastSentAtMs: daytimeMs - 10 * 3600_000,
@@ -214,7 +189,7 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     store.dispose();
   });
 
-  it("keeps dryRun side-effect-free, aborts delivery if inbound arrives mid-eval, and handles skipped_busy vs suppression cleanly", async () => {
+  it("keeps dryRun side-effect-free, preempts an active wake on inbound and commits only acknowledged sends", async () => {
     const tmp = mkTmpDir();
     const store = new EmaActivityStore(path.join(tmp, "activities.sqlite"));
     let clockMs = Date.parse("2026-12-07T06:00:00Z"); // 14:00 Asia/Shanghai
@@ -239,44 +214,19 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
       nowMs: clockMs - 96 * 3600_000,
     });
 
-    let bumpInboundMidEval = false;
-    const fakeClient = new PenguinServerLLMClient({ baseUrl: "http://localhost:9999" });
-    fakeClient.complete = async (): Promise<LlmCallResponse> => {
-      if (bumpInboundMidEval) {
-        store.recordUserInbound({ ...route, nowMs: clockMs + 100 });
-      }
-      return {
-        text: JSON.stringify({
-          kind: "proactive_message",
-          relatedLoopId: loop.id,
-          mood: "warm",
-          title: "关心答辩结果",
-          message: "答辩结束了吗？回来跟我讲讲呀！",
-          diaryNote: "惦记着主人下午的架构答辩。",
-          reason: "due_open_loop",
-        }),
-        thinking: "",
-        sessionId: "act-1",
-        metrics: emptyMetrics(),
-      };
-    };
-
-    let nextOutcome: DeliverIntentOutcome = { status: "skipped_busy", reason: "channel_busy" };
-    const registry = new EmaActivityRegistry();
-    registry.register(
-      new OpenLoopAmbientActivity({
-        client: fakeClient,
-        targetCharacter: "鱼鱼",
-        protagonistCharacter: "主人",
-      }),
-    );
-
+    let step = "interrupt";
+    let gate, sends = 0;
     const scheduler = new EmaActivityScheduler({
       store,
-      registry,
       policy: { timeZone: "Asia/Shanghai", minCooldownMinutes: 90, maxConsecutiveUnanswered: 2 },
       now: () => clockMs,
-      deliverIntent: async () => nextOutcome,
+      runIdleWakeupInActorSession: async (input) => {
+        if (step === "interrupt") store.recordUserInbound({ ...route, nowMs: clockMs + 100 });
+        gate = scheduler.evaluateProactiveOutbound(route);
+        if (!gate.allow || step === "draft") return { acted: true, messagePreview: "draft" };
+        sends++;
+        return { acted: true, adapterMessageId: "qq_msg_777", resolvedLoopId: loop.id };
+      },
     });
 
     // 1. dryRun: MUST NOT expire stale loop, bump tickCount, write journal, or deliver
@@ -288,37 +238,56 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     expect(scheduler.getStatus().tickCount).toBe(0);
 
     // 2. Inbound arrives mid-evaluation -> delivery aborted cleanly (`inbound_arrived_during_evaluation`)
-    bumpInboundMidEval = true;
     const aborted = await scheduler.runTick({ dryRun: false });
     expect(aborted.delivered).toBe(false);
-    expect(aborted.policyDecision?.reason).toBe("inbound_arrived_during_evaluation");
+    expect(gate).toMatchObject({ allow: false, reason: "inbound_arrived_during_evaluation" });
+    expect(sends).toBe(0);
     expect(store.getOpenLoop(stale.id)?.status).toBe("expired");
     expect(store.countJournalEntries()).toBe(0);
 
-    // 3. skipped_busy outcome -> NOT misclassified as suppressed_proactive and NOT counted as delivered
-    bumpInboundMidEval = false;
+    // A private thought is not evidence of public speech.
+    step = "draft";
     clockMs += 5 * 60_000;
-    const busy = await scheduler.runTick({ dryRun: false });
-    expect(busy.delivered).toBe(false);
-    expect(busy.deliveryOutcome?.status).toBe("skipped_busy");
+    expect((await scheduler.runTick()).delivered).toBe(false);
     expect(store.countJournalEntries()).toBe(0);
+    expect(store.getOpenLoop(loop.id)?.status).toBe("open");
 
-    // 4. Real adapter ACK delivered -> commits delivery + loop + journal atomically!
-    nextOutcome = { status: "delivered", adapterMessageId: "qq_msg_777" };
+    step = "send";
     const sent = await scheduler.runTick({ dryRun: false });
     expect(sent.delivered).toBe(true);
     expect(store.getOpenLoop(loop.id)?.status).toBe("followed_up");
     expect(store.countJournalEntries()).toBe(1);
 
-    // 5. Next tick inside cooldown -> policy suppresses to `suppressed_proactive` diary entry
+    expect(store.listRecentProactiveDeliveries(1)[0].adapterMessageId).toBe("qq_msg_777");
+    // A blocked wake never fabricates a diary entry.
     clockMs += 20 * 60_000;
     const suppressed = await scheduler.runTick({ dryRun: false });
     expect(suppressed.delivered).toBe(false);
     expect(suppressed.policyDecision?.reason).toContain("cooldown_active");
-    expect(suppressed.journalEntry?.kind).toBe("suppressed_proactive");
-    expect(store.countJournalEntries()).toBe(2);
+    expect(suppressed.journalEntry).toBeUndefined();
+    expect(store.countJournalEntries()).toBe(1);
+    expect(sends).toBe(1);
 
     await scheduler.disposeAsync();
+  });
+
+  it("accounts for a confirmed delivery even if shutdown starts before the receipt returns", async () => {
+    const db = path.join(mkTmpDir(), "shutdown.sqlite");
+    const now = Date.UTC(2026, 11, 7, 13);
+    const route = { world: "web", channelId: "a", scope: "one" };
+    const scheduler = new EmaActivityScheduler({
+      store: new EmaActivityStore(db),
+      now: () => now,
+      pinnedRoute: route,
+      policy: { timeZone: "UTC" },
+      runIdleWakeupInActorSession: async () => ({ acted: true, adapterMessageId: "confirmed" }),
+    });
+    const tick = scheduler.runTick();
+    await scheduler.disposeAsync();
+    expect((await tick).deliveryStatus).toBe("delivered");
+    const after = readActivityStoreSnapshot(db, now - 1, now + 1, route);
+    expect(after.deliveryStats.personaSentTodayCount).toBe(1);
+    expect(after.journalCount).toBe(1);
   });
 
   it("disables Open-Loop extraction on mixed-scope D_0 batches and extracts/resolves atomically on single-scope batches", async () => {
@@ -503,39 +472,16 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     });
 
     const deliveredTargets: string[] = [];
-    const registry = new EmaActivityRegistry();
-    registry.register({
-      id: "test-pinned",
-      name: "Test Pinned",
-      evaluate: async (ctx) => ({
-        intent: {
-          id: "intent-pinned-1",
-          activityId: "test-pinned",
-          kind: "proactive_message",
-          scope: ctx.targetScope,
-          world: ctx.targetWorld,
-          channelId: ctx.targetChannelId,
-          mood: "warm",
-          title: "群里冒泡",
-          message: "下午好呀，示例交流群里今天安静悄悄的",
-          diaryNote: "去群里打了个招呼",
-          reason: "test",
-        },
-        metrics: emptyMetrics(),
-      }),
-    });
-
     const scheduler = new EmaActivityScheduler({
       store,
-      registry,
       pinnedRoute,
       pinnedLabel: "示例交流群",
       allowRouteDrift: false,
       policy: { timeZone: "Asia/Shanghai" },
       now: () => nowMs,
-      deliverIntent: async (intent) => {
-        deliveredTargets.push(intent.channelId);
-        return { status: "delivered", adapterMessageId: "qq-grp-proactive-1" };
+      runIdleWakeupInActorSession: async (input) => {
+        deliveredTargets.push(input.targetChannelId);
+        return { acted: true, adapterMessageId: "qq-grp-proactive-1" };
       },
     });
 
@@ -550,10 +496,9 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     // Scheduler with NO pinnedRoute and allowRouteDrift: false refuses to drift!
     const unpinnedScheduler = new EmaActivityScheduler({
       store,
-      registry,
       allowRouteDrift: false,
       now: () => nowMs,
-      deliverIntent: async () => ({ status: "delivered", adapterMessageId: "nope" }),
+      runIdleWakeupInActorSession: async () => { throw Error("no route"); },
     });
     const skipped = await unpinnedScheduler.runTick({ dryRun: false });
     expect(skipped.skipped).toBe(true);
