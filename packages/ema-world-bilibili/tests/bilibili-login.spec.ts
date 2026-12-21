@@ -11,19 +11,38 @@ import {
   type BilibiliScanStatus,
 } from "../src/index.js";
 
-const hasPlaywrightChromium = Boolean(resolveSystemChromeExecutablePath());
+// Simulated poll results must never open a real login page or reuse a profile.
+// Only the explicitly opted-in integration test launches a browser.
+const liveQr = process.env.EMA_LIVE_TEST === "1" && Boolean(resolveSystemChromeExecutablePath());
+function offlineLogin() {
+  let response: (r: unknown) => Promise<void>;
+  const page = {
+    on: (_: string, listener: typeof response) => { response = listener; },
+    goto: async () => response({
+      url: () => "https://example.invalid/qrcode/generate",
+      json: async () => ({ data: { qrcode_key: "fixture", url: "https://example.invalid/scan" } }),
+    }),
+    evaluate: async () => null,
+    waitForSelector: async () => undefined,
+    waitForTimeout: async () => undefined,
+    close: async () => undefined,
+  };
+  return {
+    pages: () => [page], cookies: async () => [], close: async () => undefined,
+    addCookies: async () => undefined, storageState: async () => ({ cookies: [], origins: [] }),
+  } as unknown as NonNullable<ConstructorParameters<typeof BilibiliLoginManager>[0]>["context"];
+}
 
 describe("BilibiliLoginManager - Playwright QR Code Login", () => {
-  const testQrPath = path.join(os.tmpdir(), "test-bilibili-qr.png");
-  const testCookiePath = path.join(os.tmpdir(), "test-bilibili-cookies.json");
-  const testStatePath = path.join(os.tmpdir(), "test-bilibili-storage-state.json");
-
+  let root: string, testQrPath: string, testCookiePath: string, testStatePath: string;
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "ema-qr-test-"));
+    testQrPath = path.join(root, "qr.png");
+    testCookiePath = path.join(root, "cookies.json");
+    testStatePath = path.join(root, "storage-state.json");
+  });
   afterEach(() => {
-    try {
-      if (fs.existsSync(testQrPath)) fs.unlinkSync(testQrPath);
-      if (fs.existsSync(testCookiePath)) fs.unlinkSync(testCookiePath);
-      if (fs.existsSync(testStatePath)) fs.unlinkSync(testStatePath);
-    } catch {}
+    fs.rmSync(root, {recursive:true, force:true});
   });
 
   it("sets up Playwright environment variables correctly", () => {
@@ -52,7 +71,7 @@ describe("BilibiliLoginManager - Playwright QR Code Login", () => {
     }
   });
 
-  it.skipIf(!hasPlaywrightChromium)(
+  it.skipIf(!liveQr)(
     "generates QR code image, terminal ASCII QR, and login session using Playwright",
     async () => {
     const manager = new BilibiliLoginManager({
@@ -88,7 +107,7 @@ describe("BilibiliLoginManager - Playwright QR Code Login", () => {
     await session.close();
   }, 45000);
 
-  it.skipIf(!hasPlaywrightChromium)(
+  it(
     "handles status transitions and handles expired QR code (86038)",
     async () => {
     const manager = new BilibiliLoginManager({
@@ -96,6 +115,7 @@ describe("BilibiliLoginManager - Playwright QR Code Login", () => {
       outputQrPath: testQrPath,
       cookieSavePath: testCookiePath,
       storageStatePath: testStatePath,
+      context: offlineLogin(),
       pollIntervalMs: 100,
     });
 
@@ -138,7 +158,7 @@ describe("BilibiliLoginManager - Playwright QR Code Login", () => {
           );
         }
       }
-      return originalFetch(url, init);
+      throw new Error("Unexpected request in offline QR test");
     });
 
     try {
@@ -156,7 +176,7 @@ describe("BilibiliLoginManager - Playwright QR Code Login", () => {
     }
   }, 45000);
 
-  it.skipIf(!hasPlaywrightChromium)(
+  it(
     "handles successful scan, extracts cookies, and persists credentials",
     async () => {
     const manager = new BilibiliLoginManager({
@@ -164,6 +184,7 @@ describe("BilibiliLoginManager - Playwright QR Code Login", () => {
       outputQrPath: testQrPath,
       cookieSavePath: testCookiePath,
       storageStatePath: testStatePath,
+      context: offlineLogin(),
       pollIntervalMs: 50,
     });
 
@@ -196,7 +217,7 @@ describe("BilibiliLoginManager - Playwright QR Code Login", () => {
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
-      return originalFetch(url, init);
+      throw new Error("Unexpected request in offline QR test");
     });
 
     try {
