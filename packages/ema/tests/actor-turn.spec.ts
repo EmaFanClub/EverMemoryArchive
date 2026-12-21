@@ -1,5 +1,5 @@
 import { it, expect, afterEach } from "vitest";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { openSync,closeSync,mkdtempSync, mkdirSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { actorBinding, actorDigest, actorFrame, actorProjection, actorTurn, privatePairs, type ActorEvent } from "../src/cognition/actor-turn.js";
@@ -69,4 +69,40 @@ it("clips only the view, neutralizes tags, retains recent evidence under pressur
   expect(str).not.toContain("<Input>");
   expect(str).toContain("displayed");
   expect(frame.dialogue.length).toBe(6);
+});
+it("keeps the same scoped window after a large legacy snapshot and rejects torn tails",()=>{
+  const {dir,bind}=fixture();
+  const big = "引号 \" \\ , ] } { [  \n ".repeat(48_000);
+  const filler = Array(18).fill({scope:"other",role:"companion",world:"other", text:big});
+  const messages = [...filler,visitor,self,visitor,{role:"user",world:"qqbot"},self];
+  const file=join(dir,"chat-session.json");
+  const raw=JSON.stringify({history:{messages:[visitor,self]},messages,personaId:actor});
+  expect(Buffer.byteLength(raw)).toBeGreaterThan(16*1024*1024);
+  writeFileSync(file,raw);
+  writeFileSync(join(dir,"cognitive-state.json"),JSON.stringify({memoryIndex:[
+    ...filler,{scope:space,sceneId:"recent",summary:"fixture"},{scope:"other",sceneId:"x",summary:"excluded"}]}));
+  const frame=actorFrame(bind(),now);
+  expect(frame.dialogue).toEqual(privatePairs({personaId:actor,messages},actor,space,now));
+  expect(frame.scenes).toEqual([{scene:"recent",summary:"fixture"}]);
+  writeFileSync(join(dir,"cognitive-state.json"),"{}");
+  writeFileSync(file,raw.slice(0,-1));
+  expect(actorFrame(bind(),now).dialogue).toEqual([]);
+  writeFileSync(file,raw.replace('"personaId":"sample"','"personaId":"other"'));
+  expect(actorFrame(bind(),now).dialogue).toEqual([]);
+});
+
+it("matches decoded top-level keys and refuses a second spelling of the same key",async()=>{
+  const {historyWindow}=await import("../src/cognition/history-window.js");
+  const {dir}=fixture(),file=join(dir,"array.json");
+  const run=(text:string)=>{
+    writeFileSync(file,text);
+    const rows:unknown[]=[];
+    const fd=openSync(file,"r");
+    try{historyWindow(fd,"messages",item=>rows.push(item));return rows;}
+    finally{closeSync(fd);}
+  };
+  const key='"messa\\u0067es"';
+  expect(run('{"x\\"messages":[0],'+key+':[1,2]}')).toEqual([1,2]);
+  expect(()=>run('{"messages":[1],'+key+':[]}')).toThrow();
+  expect(()=>run('{"messages":[1,]}')).toThrow();
 });
