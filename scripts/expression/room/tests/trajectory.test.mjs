@@ -134,3 +134,13 @@ test("visit never looks like a call or message; silence, speech choice, actual d
   assert.match(next.attention.join(""),/选择在房间里开口/);
   assert.match(next.attention.join(""),/尚无画面回执/);
 });
+
+test('an invitation is not an incoming QQ message or an autonomous plan; old pages stay readable',()=>{
+  const row=round(7);
+  const data=readTrajectory(page({...row, trigger:'studio',origin:'invitation'}, round(6)));
+  assert.equal(data.rows[0].trigger,'invitation');
+  assert.match(explain(data.rows[0]).sense.join(''),/转达/);
+  assert.equal(data.rows[1].trigger,'timer');
+  assert.equal(readTrajectory(page({...row,trigger:'invitation'})).rows[0].trigger,'invitation');
+  assert.equal(readTrajectory(page({...row,trigger:'studio',origin:'garbage'})).rows[0].trigger,'studio');
+});

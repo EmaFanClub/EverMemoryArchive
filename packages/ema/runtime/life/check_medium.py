@@ -128,6 +128,33 @@ def scenario(home, ex, send, choose):
         for dt in (2,4,9,11):course.dispatch(l,one+dt)
         assert len(posts)==2 and l.course['last']['result']=='sent' and posts[1]['choice']['via']=='phone'
         assert not l.departed and not l.onceAway and not l.pendingLine
+        # A user request is not another autonomous opening. It has an
+        # independent one-use grant but shares the existing delivery budget.
+        from trajectory import page as current_page
+        when=one+2*86400
+        l.lastOpportunity=when-600
+        saved=l.lastOpportunity
+        def invited(at,reply):
+            choose(dict(action='rest',seconds=600,**reply))
+            with patch.object(l,'answer_invitation',side_effect=lambda n: Life.answer_invitation(l,n,lambda:at)):
+                return with_departure(l,at,at-500,invited=True)
+        def verify_prompt(q):
+            assert q['contactRequest']['source']=='owner_invitation'
+            return fake(q)
+        l.brain=verify_prompt
+        assert not with_departure(l,when,when-500)['ok']
+        assert not with_departure(l,when,when-100,invited=True)['ok']
+        assert invited(when,{})==dict(ok=True,stage='quiet')
+        assert not invited(when+120,{})['ok'] and not l.onceAway and len(posts)==2
+        assert 'contactRequest' not in l.question(when+120)
+        later=when+86410
+        assert invited(later,dict(reach={'choose':'try'},via='phone',outsideLine='最近顺利吗？'))['stage']=='chosen'
+        for dt in (2,4,9,11):course.dispatch(l,later+dt)
+        assert len(posts)==3 and read(l.store)['lastOpportunity']==saved
+        assert read(l.store)['lastInvited']==later and not with_departure(l,later+500,later+100)['ok']
+        receipt=current_page(root,later+15)['rows'][0]
+        assert receipt['trigger']=='studio' and receipt['origin']=='invitation'
+        assert receipt['course']['delivery']=='sent' and '最近顺利' not in str(receipt)
         return dict(proof=posts[0],start=start,rows=rows)
     finally:
         l.close()

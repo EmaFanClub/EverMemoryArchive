@@ -138,6 +138,7 @@ function outcome(r){
 }
 export function explain(r){
   const value={action:action(r),sense:viewOf(r),recall:memories(r),plan:decision(r),result:outcome(r)};
+  if(r.trigger==='invitation')value.sense.unshift("你请人转达了联系邀请。这不是一条群消息，也不是她主动发起的。");
   const d=r.course;
   if(d){
     const event={offered:"已提供，没有要求回应",formed:"她想找你",replaced:"她换了想法",wait:"她想再等等",attempt:"她决定试试",dropped:"她已放下",unavailable:"现场条件不满足"}[d.change];
@@ -182,7 +183,7 @@ function detail(host,r){
   const info=explain(r);
   const heading=text('div','','ti-headline');
   heading.append(text('strong',when(r.start)),text('span',status[r.status],'ti-state'));
-  const meta=join('轨迹 #'+r.id,r.trigger==='ambient'?'实时感知':r.trigger==='visit'?'到访':r.trigger==='call'?'主动呼唤':r.trigger==='retry'?'重试':r.trigger==='studio'?'工坊交互':'计划唤醒',
+  const meta=join('轨迹 #'+r.id,r.trigger==='ambient'?'实时感知':r.trigger==='visit'?'到访':r.trigger==='call'?'主动呼唤':r.trigger==='retry'?'重试':r.trigger==='invitation'?'应邀联系':r.trigger==='studio'?'工坊交互':'计划唤醒',
     r.start>r.due+5&&'原定 '+when(r.due),
     r.end!=null&&'耗时 '+timeSpan(Math.max(0,r.end-r.start)));
   host.dataset.outcome=r.status;

@@ -284,6 +284,11 @@ def page(home,now,before=0):
         data=db.execute('SELECT id,started,status,packet FROM rounds WHERE started>? AND id<? ORDER BY id DESC LIMIT ?',
                         (int(now)-TTL,before or 2**53-1,PAGE+1)).fetchall()
     rows=[dict(json.loads(p),id=i,start=t,status=s) for i,t,s,p in data[:PAGE]]
+    # Keep the v1 trigger vocabulary: peers with an exhaustive decoder would
+    # otherwise discard a whole page. This never rewrites the source journal.
+    for row in rows:
+        if row.get("trigger")=="invitation":
+            row.update(trigger="studio",origin="invitation")
     return dict(v=1,rows=rows,more=len(data)>PAGE)
 
 

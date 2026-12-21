@@ -56,7 +56,9 @@ def operator_offer(l,req,now):
     from continuity import owned
     import secrets
     no=dict(ok=False,reason='unbound')
-    path=l.home/'opportunity.once'
+    invited=req.get('op')=='operator.invitation'
+    if not invited and req.get('op')!='operator.opportunity':return no
+    path=l.home/('invitation.once' if invited else 'opportunity.once')
     if (not INSTALLED or set(req)!={'op','nonce'} or not isinstance(req['nonce'],str)
         or len(req['nonce'])!=64 or not req['nonce'].isascii()):return no
     try:
@@ -67,18 +69,18 @@ def operator_offer(l,req,now):
         confirmed=int(parts[1])
         path.unlink()
     except OSError:return no
-    return with_departure(l,now,confirmed)
+    return with_departure(l,now,confirmed,invited=invited)
 
 
-def with_departure(l,now,confirmed):
+def with_departure(l,now,confirmed,*,invited=False):
     # An authorized owner can attest their own recent exit once. A live
     # visitor, a later visit or an actual newer departure takes precedence.
-    if (l.contact.client or confirmed and (not 300<=now-confirmed<1800 or
+    if ((invited and not confirmed) or l.contact.client or confirmed and (not 300<=now-confirmed<1800 or
         max(l.last_visit,l.last_attention,getattr(l,'lastPresence',0))>=confirmed)):
         return dict(ok=False,reason='presence')
     l.onceAway=confirmed
     try:
-        return l.offer_once(now)
+        return l.answer_invitation(now) if invited else l.offer_once(now)
     finally:
         if not l.pendingLine:l.onceAway=0
 
@@ -111,7 +113,7 @@ class Gate:
                 if isinstance(req,dict) and 'op' in req:
                     if req['op'] in ('world.view','world.choose','world.device'):
                         reply=private_world(self.life,req,time.time())
-                    elif req['op']=='operator.opportunity':
+                    elif req['op'] in ('operator.opportunity','operator.invitation'):
                         reply=operator_offer(self.life,req,time.time())
                     elif req['op']=='eye':
                         reply=eyes.deliver(self.life,req,time.time())

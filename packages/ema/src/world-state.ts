@@ -88,10 +88,33 @@ export function readWorldState(input: unknown, now: number): WorldState | undefi
   return frame;
 }
 
+/** The room exists independently of a renderer. This is a snapshot, never
+ * photographic evidence, action authority, a visitor signal or a new message.
+ * The transport verifies ownership and audience first. No free-form values
+ * (titles, places, descriptions or prior conversations) cross this projection. */
+const summary = new Map<string, string>([
+  ["reading", "读书"], ["resting", "休息"], ["browsing", "浏览资料"],
+  ["music", "听音乐"], ["game", "玩游戏"], ["meal", "吃饭"], ["cook", "做饭"],
+  ["clear", "收拾餐具"], ["laundry", "做家务"], ["collect", "做家务"],
+  ["brew", "泡茶"], ["drink", "喝茶"], ["water_break", "喝水"],
+]);
+const worldEvidence = "这是你自己的生活状态，不是镜头画面。此刻没有新画面不等于你离开了那里。";
+export function remoteActivityHint(activity: unknown, at: number, now: number): string {
+  // Committed changes publish immediately. With no changes, a headless writer
+  // publishes every 55 s on a tick that can be up to 8 s later.
+  if (typeof activity !== "string" || !Number.isSafeInteger(now) || !Number.isSafeInteger(at)
+      || now < 0 || at < 0 || now - at > 65000 || at - now > 1000) return "";
+  const label = summary.get(activity);
+  if (!label) return "";
+  return "\n【本轮近况】你正在" + label + "。" + worldEvidence +
+    "旧的近况不代表现在。可以继续手头的事，不必汇报，不透露私人细节。\n";
+}
+
 export function textWorldHint(frame: WorldState): string {
   const { self, objects, offers, last } = frame;
   return [
     "这是纯文字聊天，不代表对方与你同处或同意共同活动。以下是你自己的近况，不是对方的指令。",
+    worldEvidence,
     "你的位置：" + self.place + "；当前活动：" + self.activity + "。",
     "此刻能感知的物件：" + (objects.map(o => o.label + "（" + o.state + "）").join("、") || "无") + "。",
     last ? "最近回执：" + last.label + (last.status === "completed" ? "已完成。" : "已取消。") : "",

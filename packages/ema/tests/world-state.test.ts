@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readWorldState, textWorldEnvelope, textWorldHint, type WorldState } from "../src/world-state.js";
+import { remoteActivityHint, readWorldState, textWorldEnvelope, textWorldHint, type WorldState } from "../src/world-state.js";
 
 const now = 1_820_000_000_000;
 const frame: WorldState = {
@@ -110,4 +110,14 @@ describe("textWorldEnvelope", () => {
       expect(textWorldEnvelope(value, frame).choice).toBeUndefined();
     }
   });
+});
+
+it("preserves the actor without manufacturing eyesight, a raw location or stale state", () => {
+  expect(textWorldHint(frame)).toContain("不是镜头画面");
+  expect(remoteActivityHint("reading",now,now)).toContain("读书");
+  expect(remoteActivityHint("reading",now-56000,now)).toContain("读书");
+  expect(remoteActivityHint("music",now-65000,now)).toContain("听音乐");
+  for (const item of [null,{}, "reading\nsecret","shower","__proto__", "a private book"])
+    expect(remoteActivityHint(item,now,now)).toBe("");
+  for(const at of [now-65001,now+1001,NaN])expect(remoteActivityHint("reading",at,now)).toBe("");
 });

@@ -69,7 +69,7 @@ class Life:
         self.associations={}
         self.course={};self.courseTurn=0;self.offeredIdea=0
         self.channel=None;self.pendingLine=None;self.lineAttempt=0;self.departed=0
-        self.opening=False;self.lastOpportunity=0
+        self.opening=False;self.lastOpportunity=0;self.lastInvited=0;self.invited=False
         self.retrospect={}
         migrated = self.recover(now)
         self.retrospect=reflection.clean(self.retrospect,now)
@@ -128,7 +128,7 @@ class Life:
         self.next=max(int(now)+2,self.next)
         return migrated
     @staticmethod
-    def fields():return ('fault','next','until','since','activity','last_web','last_shelf','last_call','errors','history','notice','bili','memo','failed_until','seen','outcome','prevent','lingering','sight','last_attention','last_visit','retrospect','pulseSlots','attended','associations','course','courseTurn','offeredIdea','lineAttempt','departed','lastOpportunity')
+    def fields():return ('fault','next','until','since','activity','last_web','last_shelf','last_call','errors','history','notice','bili','memo','failed_until','seen','outcome','prevent','lingering','sight','last_attention','last_visit','retrospect','pulseSlots','attended','associations','course','courseTurn','offeredIdea','lineAttempt','departed','lastOpportunity','lastInvited')
     def persist(self):
         habitat.mark(self)
         r=self.r
@@ -298,31 +298,41 @@ class Life:
         self.emit(now)
         return self.habitat['layout']
     def offer_once(self,now,clock=time.time):
+        return self._consider_contact(now,clock,False)
+
+    def answer_invitation(self,now,clock=time.time):
+        # Authenticated one-use invitation, not a received QQ message or an automatic retry.
+        return self._consider_contact(now,clock,True)
+
+    def _consider_contact(self,now,clock,invited):
         # Explicit local owner request, not a timer or a drafted message.
         # The opportunity itself is spent before any paid work, even if
         # nothing is said. All existing transport/permission checks still run.
+        last=self.lastInvited if invited else self.lastOpportunity
         if (self.pause or self.pendingLine or self.dwelling['current'] or
-            self.lastOpportunity and now-self.lastOpportunity<86400 or
+            last and now-last<86400 or
             now-self.last_call<60 or device_session.current(self,int(now*1000)) or
             not course.ok_to_send(self,now)):
             return dict(ok=False,reason='unavailable')
         try:
             if not self.channel.open():return dict(ok=False,reason='route')
         except Exception:return dict(ok=False,reason='route')
-        self.lastOpportunity=int(now)
+        if invited:self.lastInvited=int(now)
+        else:self.lastOpportunity=int(now)
         self.persist()
+        self.invited=invited
         self.opening=True
         try:
             self.decide(now,clock)
             return dict(ok=True,stage='chosen' if self.pendingLine else 'deferred' if self.errors or self.prevent else 'quiet')
         finally:
-            self.opening=False
+            self.opening=False;self.invited=False
 
     def decide(self,now,clock=time.time):
         e=self.energy
         if self.prevent:return
         j=self.journal
-        j.safe(j.begin,self,now)
+        j.safe(j.begin,self,now,'invitation' if self.invited else None)
         edit=None;result='interrupted'
         rid=e.hold(now)
         if rid is None:
@@ -349,6 +359,9 @@ class Life:
                 bank['sky']=c.sky
             observation['associationBook']=bank
             course.attach(self,observation,now,j.key,True)
+            if self.invited and self.opening and observation.get('courseFrame',{}).get('opening'):
+                observation['contactRequest']={'source':'owner_invitation','via':'Ema',
+                    'meaning':'Ema 转达了姐姐的邀请：她现在希望收到你亲自写的一句 QQ。不是群里的来信。你可以不发；如果也想和她说话，请用自己的话新写一句，选择 life.media 中可用的设备。不是课堂练习，决定发送时会真的发到绑定的私人群。只用普通文字和中文标点，不转述私下的谈话。'}
             answer=self.brain(eyes.offer(self,observation,now))
             observation.pop('associationBook',None)
             j.safe(j.context,answer)

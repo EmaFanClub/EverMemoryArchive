@@ -84,7 +84,7 @@ const round=x=>({
   ...(x.weave?{weave:weave(x.weave)}:{}),
   id:nat(x.id),start:epoch(x.start),end:time(x.end),due:epoch(x.due),next:time(x.next),
   status:code(['running','ok','deferred','blocked','budget','interrupted','expired','failed'])(x.status),
-  step:code(['reserve','model','execute','done'])(x.step),trigger:code(['timer','retry','call','visit','studio','ambient'])(x.trigger),
+  step:code(['reserve','model','execute','done'])(x.step),trigger:x.trigger==='studio'&&x.origin==='invitation'?'invitation':code(['timer','retry','call','visit','studio','ambient','invitation'])(x.trigger),
   ...(x.execution?{execution:{action:code(houseIds)(x.execution.action),stage:code(["started","completed","cancelled"])(x.execution.stage),
     start:epoch(x.execution.start),until:epoch(x.execution.until),...(x.execution.at==null?{}:{at:epoch(x.execution.at)})}}:{}),
   ...(x.displayed!=null?{displayed:epoch(x.displayed)}:{}),

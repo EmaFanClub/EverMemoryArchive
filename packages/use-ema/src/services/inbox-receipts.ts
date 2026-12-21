@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { constants, openSync, fstatSync,closeSync,writeFileSync,renameSync,unlinkSync,existsSync, lstatSync, readFileSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { actorBinding, sharedRoute, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
+import { actorBinding, remoteActivityHint, sharedRoute, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
   type InboxBasis, type InboxEvent, type InboxMode, type PersistentSessionResponse,
 } from "@prism-shadow/EverMemoryArchive";
 import { contactFor } from "./shared-turn.js";
@@ -195,6 +195,7 @@ export function responseAccess(resolve:Resolve,personasDir:string){
           g.project!==b.project||g.route!==sharedRoute(route)||!Number.isSafeInteger(g.since)||g.since<=0||g.since>now)return;
       const media=(["phone","computer"] as const).filter(k=>snap.media.includes(k));
       return {awake:true as const,actor,route,media,source:b.source,device:snap.device,
+        activity:snap.current.activity as unknown,observedAt:snap.at as number,
         since:g.since as number,routeKey:g.route as string,
         scope:JSON.stringify([b.key,b.source,g.route,g.since,"awake"])};
     }
@@ -221,7 +222,8 @@ export function responseAccess(resolve:Resolve,personasDir:string){
     try {
       const s=inspect(world,channel);
       if(!s||s.actor!==actor||!batch.every(m=>m.world===world&&m.partId===channel&&
-        s.route.people.includes(m.sender.id)&&m.metadata?.partyAudience!=="member"&&m.metadata?.audience!=="other"))return none;
+        s.route.people.includes(m.sender.id)&&(m.metadata?.targetPersona===undefined||m.metadata.targetPersona===actor)&&
+        m.metadata?.partyAudience!=="member"&&m.metadata?.audience!=="other"))return none;
       const k=key(world,channel);
       const turn={scope:s.scope,actor,phone,expires:Date.now()+120000};
       turns.set(k,turn);
@@ -231,7 +233,8 @@ export function responseAccess(resolve:Resolve,personasDir:string){
           ? "如果决定回复，在原有 ema world post 命令中自己选择并加上一个设备参数："+devices.join(" 或 ")+
             "。先使用设备再发送，不把参数写进消息，不复述私下经历；仍可以不回复。"
           : "此刻没有可用的设备，可以暂时不回。不要改用主动发送。";
-        return {hint:"\n【QQ 设备】"+hint+"\n",close(){if(turns.get(k)===turn)turns.delete(k);}};
+        const self=remoteActivityHint(s.activity,s.observedAt,Date.now());
+        return {hint:self+"\n【QQ 设备】"+hint+"\n",close(){if(turns.get(k)===turn)turns.delete(k);}};
       }
       const last=s.glance;
       const state=last&&last.until>Date.now()

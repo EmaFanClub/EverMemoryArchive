@@ -83,7 +83,14 @@ it.skipIf(process.platform !== "linux")("reads the bound QQ conversation only on
       const access = responseAccess(() => ({ personaId: id, latestCfg: cfg }), personasDir);
       const port = access.bind("qqbot");
       const phone = vi.fn();
+      const mixed = access.begin(id, [peer,{...peer,sender:{id:"unbound",name:"stranger"}}], phone);
+      expect(mixed.hint).toBe("");
+      expect(access.begin(id,[{...peer,metadata:{targetPersona:"other"}}],phone).hint).toBe("");
+      expect(access.begin(id,[{...peer,partId:"qqbot:group:elsewhere"}],phone).hint).toBe("");
       const turn = access.begin(id, [peer], phone);
+      expect(turn.hint).toContain("正在休息");
+      expect(turn.hint).toContain("不是镜头画面");
+      expect(turn.hint).not.toMatch(/sofaWindow|沙发|Synthetic|Fixture|花开了吗/);
       expect(turn.hint).toContain("--via computer");
       const before = Date.now();
       const [lease] = await Promise.all([
