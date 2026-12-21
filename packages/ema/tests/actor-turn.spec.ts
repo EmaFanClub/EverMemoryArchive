@@ -70,6 +70,12 @@ it("clips only the view, neutralizes tags, retains recent evidence under pressur
   expect(str).toContain("displayed");
   expect(frame.dialogue.length).toBe(6);
 });
+it("can drop the final pair when even clipped emoji exceed the byte budget",()=>{
+  const frame={actor,space,dialogue:[],scenes:[],experience:[]};
+  const empty=actorProjection(frame,"clock").context;
+  const dialogue=[{at:now,visitor:"🌟".repeat(64),self:"好"}];
+  expect(actorProjection({...frame,dialogue},"clock",Buffer.byteLength(empty)).context).toBe(empty);
+});
 it("keeps the same scoped window after a large legacy snapshot and rejects torn tails",()=>{
   const {dir,bind}=fixture();
   const big = "引号 \" \\ , ] } { [  \n ".repeat(48_000);

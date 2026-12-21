@@ -285,14 +285,10 @@ export async function ensureRegisteredPenguinAgent(
 
   const run = (async () => {
     const { baseUrl, token } = resolvePenguinServerConnection(runtime?.dataRoot);
-    const agentRootDir = globalCfg ? path.join(globalCfg.appDataDir, "agents", agentId) : null;
-    const agentSystemConfigFile = agentRootDir
-      ? path.join(agentRootDir, "agent_state", "system_config.yaml")
-      : null;
-    const agentAlreadyValid = Boolean(agentSystemConfigFile && fs.existsSync(agentSystemConfigFile));
-
-    if (!agentAlreadyValid) {
-      // Never delete an existing agentRootDir (it may contain user memories / AGENTS.md);
+    const agentSystemConfigFile =
+      globalCfg && path.join(getAgentStateDir(safeId, globalCfg), "system_config.yaml");
+    if (!agentSystemConfigFile || !fs.existsSync(agentSystemConfigFile)) {
+      // Never delete an existing agent directory (it may contain user memories / AGENTS.md);
       // treat HTTP 409 as already registered instead of deleting an online agent.
       try {
         const createRes = await fetch(
@@ -325,17 +321,13 @@ export async function ensureRegisteredPenguinAgent(
       const agentWorldSkill = path.join(agentStateDir, "skills", EMA_WORLD_SKILL_NAME, "SKILL.md");
       const agentSysCfg = path.join(agentStateDir, "system_config.yaml");
 
-      const needsAgentsSync =
-        !fs.existsSync(agentAgentsMd) || fs.statSync(agentAgentsMd).size === 0;
-      if (needsAgentsSync) {
+      if (!fs.existsSync(agentAgentsMd) || fs.statSync(agentAgentsMd).size === 0) {
         try {
           compileAndSyncPersona(safeId, personasDir, globalCfg);
         } catch (err) {
           warnNonFatal("chat-session", err);
         }
-      }
-
-      if (!needsAgentsSync) {
+      } else {
         refreshDialoguePrefix(globalCfg, safeId, agentId, path.join(personasDir, safeId), agentAgentsMd);
       }
 

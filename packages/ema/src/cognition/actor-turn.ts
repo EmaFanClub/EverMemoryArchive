@@ -185,20 +185,21 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,ceiling=4100,d
     "<ActorContext>"+evidence(data)+"</ActorContext>",
     '<Event kind="'+event+'"/>',
   ].join("\n");
-  const fits=()=>Buffer.byteLength(render())<=Math.min(ceiling,4100);
-  const trimOne=()=>{
+  let base: string, used: number;
+  let clippedLastPair = false;
+  for (;;) {
+    base = render();
+    used = Buffer.byteLength(base);
+    if (used <= Math.min(ceiling,4100)) break;
+    if(data.shared&&data.shared.length>1){data.shared.pop();continue;}
+    if(data.scenes.length>1){data.scenes.shift();continue;}
+    if(data.dialogue.length>2){data.dialogue.shift();continue;}
     const first=data.experience.findIndex((x,i,a)=>a.slice(i+1).some(v=>x.kind===v.kind));
-    if(first<0)return false;
-    data.experience.splice(first,1);return true;
-  };
-  while(!fits()){
-    if(data.shared&&data.shared.length>1)data.shared.pop();
-    else if(data.scenes.length>1)data.scenes.shift();
-    else if(data.dialogue.length>2)data.dialogue.shift();
-    else if(trimOne())continue;
+    if(first>=0)data.experience.splice(first,1);
     else if(data.dialogue.length>1)data.dialogue.shift();
     else if(data.scenes.length)data.scenes.shift();
-    else if(data.dialogue[0] && Math.max(data.dialogue[0].visitor.length,data.dialogue[0].self.length)>50){
+    else if(!clippedLastPair && data.dialogue[0] && Math.max(data.dialogue[0].visitor.length,data.dialogue[0].self.length)>50){
+      clippedLastPair = true; // 48 code points can still exceed 50 UTF-16 units.
       const d=data.dialogue[0];data.dialogue[0]={...d,self:clip(d.self,48),visitor:clip(d.visitor,48)};
     }else if(data.experience.length)data.experience.shift();
     else if(data.dialogue.length)data.dialogue.shift();
@@ -222,9 +223,8 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,ceiling=4100,d
   // Allocate after the primary view, never instead of dialogue, the user's
   // current request, the live scene or the optional lens. One bounded snapshot
   // per turn. The Life host can defer until it knows the actual residual budget.
-  const base=render();
   const supplement=(room:number)=>{
-    const available=Math.min(4096, room-1, ceiling-Buffer.byteLength(base)-1);
+    const available=Math.min(4096, room-1, ceiling-used-1);
     if(!recorded || recorded.scope.actor!==data.actor || recorded.scope.space!==data.space ||
        !Number.isSafeInteger(available) || available<=0)return;
     const view=recorded.slice(available);
