@@ -72,7 +72,8 @@ export function contactBridge(host,{launch=spawn}={}){
     const {id,action,phase,target,previous}=v;
     if(target!=null&&!['visitor','desk','sofa','bed','shelf','table','window','left','right'].includes(target))return;
     if(v.focus!=null&&!details.includes(v.focus))return;
-    const proof=r=>r.phase==='used'&&/^[a-f0-9]{64}$/.test(r.proof)?{proof:r.proof}:{};
+    const proof=r=>r.phase==='used'&&typeof r.proof==='string'&&/^[a-f0-9]{64}$/.test(r.proof)?
+      {proof:r.proof,...(r.keepPhoto===true?{keepPhoto:true}:{})}:{};
     answer.eyes={id,action,phase,target,...(v.focus?{focus:v.focus}:{}),...proof(v)};
     if(/^[a-f0-9]{24}$/.test(previous?.id)&&['used','spent','skipped'].includes(previous.phase))
       answer.eyes.previous={id:previous.id,phase:previous.phase,...proof(previous)};

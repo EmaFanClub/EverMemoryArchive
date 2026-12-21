@@ -51,6 +51,7 @@ def resolve(l,q,answer,t):
         if (answer.get('imageAccepted') is True and answer.get('imageId')==e['id']
             and type(proof) is str and re.fullmatch('[a-f0-9]{64}',proof)):
             e.update(phase='used',proof=proof)
+            if answer.get('keepPhoto') is True:e['keepPhoto']=True
         elif answer.get('imageSkipped')==e['id']:e['phase']='skipped'
     choice=answer.get('eyeChoice')
     if type(choice) is not dict or e and e['phase'] in ('chosen','queued'):return
@@ -62,12 +63,12 @@ def resolve(l,q,answer,t):
     c.eye=dict(id=secrets.token_hex(12),at=t,session=c.session,action=action,target=target,
                focus=focus if focus in DETAILS else None,phase='chosen')
     if e and e['phase'] in ('used','spent','skipped'):
-        c.eye['previous']={k:e[k] for k in ('id','phase','proof') if k in e}
+        c.eye['previous']={k:e[k] for k in ('id','phase','proof','keepPhoto') if k in e}
 
 def public(l,client,t):
     e=sweep(l,t)
     if not e or client!=l.contact.client:return
-    return {k:e[k] for k in ('id','phase','action','target','previous','proof','focus') if k in e}
+    return {k:e[k] for k in ('id','phase','action','target','previous','proof','focus','keepPhoto') if k in e}
 
 def jpeg(url):
     if type(url) is not str or len(url)>180000 or not url.startswith(PREFIX):return False

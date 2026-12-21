@@ -28,7 +28,10 @@ def check(extra=None):
 import assert from 'node:assert/strict';
 export const projectConfigPath=d=>d+'/offline.json',projectConfigFromTable=(_,t)=>t,mapThinkingLevel=x=>x,usageToTokenCounts=x=>x;
 export async function* streamProjectModel(args,finish){
- const q=JSON.parse(args.messages[0].content_items[0].text.split("\\n").at(-1));
+ const items=args.messages[0].content_items;
+ const attached=items[1]?.type==="image_url.done";
+ assert.equal(args.uniConfig.system_prompt.includes("keepPhoto"),attached);
+ const q=JSON.parse(items[0].text.split("\\n").at(attached?-3:-1));
  assert(args.messages[0].content_items[0].text.includes('</ActorContext>'+q.event));
  assert(!args.uniConfig.system_prompt.includes('你独自在家'));
  const plan=JSON.parse(process.env.MOCK_RESULT);
@@ -67,7 +70,8 @@ export async function* streamProjectModel(args,finish){
  assert(q.habitat && q.habitat.places.shelf && args.uniConfig.system_prompt.includes('near'));
  if(plan.action==='take')assert(q.habitat.near.some(x=>x.id===plan.index&&x.canTake));
  if(plan.to)assert(q.habitat.places[plan.to]);
- yield {content_items:[{type:"text.done",text:JSON.stringify({...plan,revision:-1})}]};
+ const text=JSON.stringify({...plan,revision:-1});
+ yield {content_items:[{type:"text.done",text:plan.mockDuplicate?'{"keepPhoto":false,'+text.slice(1):text}]};
  yield {event_type:'stop',finish_reason:'stop'};
  finish({status:'completed',usage:{cache_write:50,cache_read:2,output:10}});
 }
@@ -125,6 +129,15 @@ export async function* streamProjectModel(args,finish){
         choice=dict(action='cook',target='stove')
         assert send(q)['plan']['action']=='cook'
         q.update(event="call",contact='near',visitor=dict(seat='away',activity='free'),nearbySkills=['water_living'],touches=['hug'])
+        choice=dict(action='rest',focus='stay',keepPhoto=True)
+        frame=dict(targets=['desk'],age=2,id='a'*24,marks=[],image='data:image/jpeg;base64,'+'A'*256)
+        assert 'keepPhoto' not in send(q)
+        assert 'keepPhoto' not in send(dict(q,eyeFrame=dict(frame,image='invalid')))
+        seen=send(dict(q,eyeFrame=frame))
+        assert seen['imageAccepted'] and seen['imageId']==frame['id'] and len(seen['imageProof'])==64
+        assert seen['keepPhoto'] is True and 'keepPhoto' not in seen['plan']
+        for choice in [dict(action='rest',keepPhoto='true'),dict(action='rest',keepPhoto=True,mockDuplicate=True)]:
+            assert 'keepPhoto' not in send(dict(q,eyeFrame=frame))
         choice=dict(action='rest',focus='listen',skill='water_living',target='plant.desk')
         send(q,invalid=True)
         choice=dict(action='rest',focus='listen',skill='water_living',target='plant.living')

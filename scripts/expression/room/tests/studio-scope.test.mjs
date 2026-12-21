@@ -23,6 +23,29 @@ test("other clients, stale turns, repeated polls or a later submission cannot cl
   assert.equal(view.receipt({id:viewId,phase:"used",proof:hash("x")}).phase,"failed");
   assert(!view.exchange(submit).ok);
 });
+test("only a confirmed live Studio continuation relays the private photo choice",async()=>{
+  const id="a".repeat(24),proof=hash("fixture"),image="data:image/jpeg;base64,"+"A".repeat(256);
+  for(const mode of ["keep","ignore","recovered","uncertain","invalid"]){
+    const m=message(),eyes={id,phase:"used",proof,keepPhoto:mode==="ignore"?"true":true};
+    const studio=studioBridge("fake",{exchange:async(w,v,turn,lookup,see)=>{
+      const frame=see({id,action:"observe"});
+      assert.equal(studio.view({...m,op:"poll"}).eyes.id,id);
+      assert(studio.view({...m,op:"submit",viewId:id,image,marks:[]}).ok);
+      assert.equal((await frame).image,image);
+      return {state:mode==="uncertain"?"uncertain":"done",recovered:mode==="recovered",say:"test",
+        eyes:mode==="invalid"?{...eyes,id:"b".repeat(24)}:eyes};
+    }});
+    try{
+      const frame={status:"ready",activity:"resting",habitat:{revision:11},home:{rev:3,available:[]}};
+      const r=await dispatchStudio(m,{studio,observer:{read:()=>frame},objects:true,seats:{remember(){}}});
+      if(mode==="keep")assert.deepEqual(r.eyes,eyes);
+      else if(mode==="ignore")assert.deepEqual(r.eyes,{id,phase:"used",proof});
+      else if(mode==="invalid")assert.deepEqual(r.eyes,{id,phase:"failed"});
+      else if(mode==="uncertain")assert(!r.ok&&!r.eyes);
+      else assert(r.recovered&&!r.eyes);
+    }finally{studio.close()}
+  }
+});
 test("the viewer never forces an exposure; no implicit second attempt, motion or recovered sight",async()=>{
  const m=message(),a={status:"ready",activity:"resting",habitat:{revision:11},home:{rev:3,available:[]}};
  let n=0;

@@ -48,6 +48,22 @@ test("one request across concurrent handlers; no recursive image requests",async
   assert.equal(count,1);
   assert(out.every(x=>x.raw===fallback));
 });
+test("only an explicit, unique post-image choice asks the local album; no control in speech or motion",async()=>{
+  const used={id:"weave",phase:"used",proof}
+  const post=attrs=>answer.replace("<Action","<Action "+attrs)
+  const marked=post('keepPhoto="true"')
+  const lens=make(async()=>({answer:marked,proof}))
+  assert(!dialogueSightHint(lens).includes("keepPhoto"))
+  assert.deepEqual(await finishWithSight(marked,lens),{raw:answer})
+  assert.deepEqual(await finishWithSight(directive,lens),{raw:answer,eyes:{...used,keepPhoto:true}})
+  for(const attrs of ['keepPhoto="false"','keepPhoto="yes"','keepPhoto="true" keepPhoto="true"','keepPhoto="false" keepPhoto="true"']){
+    assert.deepEqual(await finishWithSight(directive,make(async()=>({answer:post(attrs),proof}))),{raw:answer,eyes:used})
+  }
+  const prose='<Action>我想留住这一幕，keepPhoto="true"。</Action>'
+  assert.deepEqual(await finishWithSight(directive,make(async()=>({answer:prose,proof}))),{raw:prose,eyes:used})
+  assert.deepEqual(await finishWithSight(directive,make(async()=>({answer:marked,proof:""}))),
+    {raw:fallback,eyes:{id:"weave",phase:"failed"}})
+});
 test("the continuation keeps scene and question; any context reduction is structural",async()=>{
   const frame={part:{type:"image_url.done",image_url:"fixture"},text:"metadata"};
   const actor={identity:"synthetic",context:"x".repeat(19000)};
@@ -55,6 +71,7 @@ test("the continuation keeps scene and question; any context reduction is struct
   let held=0,settled=0;
   const ports={hold:()=>++held,settle:()=>settled++,digest:async()=>proof,run:async function*(system,parts,finish){
     assert(system.includes("hold")&&system.includes("explicit invitation"));
+    assert(system.includes('keepPhoto="true"'));
     assert.equal(parts[1],frame.part);assert.equal(parts.length,2);
     assert(parts[0].text.startsWith("<ActorContext>new</ActorContext>"));
     assert(parts[0].text.includes(question)&&parts[0].text.includes("weaving"));

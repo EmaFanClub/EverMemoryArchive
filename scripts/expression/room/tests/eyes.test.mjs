@@ -29,7 +29,17 @@ test("camera grant restricted to issuing visitor and a single shot on the existi
    assert(!(await gate.see(client,{id,image,marks})).ok);
    const final=gate.send(client,{op:"near",revision:2,cue:"room",ambient:true,lens:"quad-v1"});
    const proof="b".repeat(64);
-   child.stdout.write(JSON.stringify({ok:true,eyes:{...eyes,phase:"used",proof,image:"unsupported",marks}})+"\n");
-   assert.deepEqual((await final).eyes,{...eyes,phase:"used",proof});
+   child.stdout.write(JSON.stringify({ok:true,eyes:{...eyes,phase:"used",proof,keepPhoto:true,image:"unsupported",marks}})+"\n");
+   assert.deepEqual((await final).eyes,{...eyes,phase:"used",proof,keepPhoto:true});
+   const previous={id,phase:"used",proof,keepPhoto:true};
+   const next={...eyes,id:"b".repeat(24)};
+   for(const record of [previous,{...previous,keepPhoto:"true"},{...previous,phase:"spent"},{...previous,proof:"bad"}]){
+     const req=gate.send(client,{op:"near",revision:2,cue:"room",ambient:true,lens:"quad-v1"});
+     child.stdout.write(JSON.stringify({ok:true,eyes:{...next,keepPhoto:true,previous:record}})+"\n");
+     const view=(await req).eyes;
+     assert(!("keepPhoto" in view));
+     if(record===previous)assert.deepEqual(view.previous,previous);
+     else assert(!("keepPhoto" in view.previous));
+   }
  }finally{gate.close();}
 });

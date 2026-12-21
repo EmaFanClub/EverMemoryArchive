@@ -47,9 +47,10 @@ def verify():
         offer=eyes.offer(l,q,12)['eyeFrame']
         assert offer['marks']==marks and offer['image']==image and offer['focus'] is None
         assert 'image' not in c.eye and 'eyeFrame' not in q
-        eyes.resolve(l,q,{'imageId':first['id'],'imageProof':'b'*64,'imageAccepted':True,'eyeChoice':dict(choice,focus='visitor')},13)
+        eyes.resolve(l,q,{'imageId':first['id'],'imageProof':'b'*64,'imageAccepted':True,'keepPhoto':True,'eyeChoice':dict(choice,focus='visitor')},13)
         second=eyes.public(l,'a',13)
-        assert second['previous']=={'id':first['id'],'phase':'used','proof':'b'*64} and second['focus']=='visitor'
+        assert second['previous']=={'id':first['id'],'phase':'used','proof':'b'*64,'keepPhoto':True}
+        assert second['focus']=='visitor' and 'keepPhoto' not in second
         assert eyes.deliver(l,dict(msg,id=second['id']),14)['ok']
         assert 'image' not in eyes.offer(l,q,134)['eyeFrame']
         assert c.eye['phase']=='expired'
@@ -79,6 +80,8 @@ def verify():
         beat(dict(op='near',lens='quad-v1',client=client,revision=1,cue='near'),904)
         assert eyes.offer(l,q,906)['eyeFrame']['image']==image
         assert eyes.public(l,client,906)['id']==key
+        eyes.resolve(l,q,dict(imageAccepted=True,imageId=key,imageProof='b'*64,keepPhoto=True),906)
+        assert eyes.public(l,client,906)['keepPhoto'] is True
         beat({k:v for k,v in req.items() if k!='lens'},907)
         assert eyes.offer(l,q,908) is q and c.eye is None
         beat(req,910)

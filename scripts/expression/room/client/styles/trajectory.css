@@ -140,3 +140,10 @@
  .vision-log .vl-legend {column-gap:10px;font-size:11px}
  .vision-log .vl-title strong {font-size:14px}
 }
+
+.vision-log .lp-nav {margin-bottom:14px;width:fit-content}
+.vision-log .lp-note {color:var(--dim);font-size:13px;line-height:1.65;margin:8px 0 14px}
+.vision-log .lp-strip {display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:6px;padding:3px}
+.vision-log .lp-strip button {padding:0;overflow:hidden;border:0;border-radius:6px;opacity:.72}
+.vision-log .lp-strip button[aria-pressed=true] {outline:2px solid var(--mint);opacity:1}
+.vision-log .lp-strip img {width:100%;height:auto;display:block}

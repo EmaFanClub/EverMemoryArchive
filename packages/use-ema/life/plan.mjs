@@ -155,6 +155,7 @@ try{
      const packet=frame.image?sight.visualPacket(frame,roomEntities):undefined
      if(packet){image=packet.part;visualText='\n'+packet.text}
      uniConfig.system_prompt+='\n'+sight.viewPrompt(frame.targets,image?frame.age:undefined,details)
+     if(image)uniConfig.system_prompt+='\n若本机相册已开启，你自己想留住刚看到的这一幕，才可在顶层加 "keepPhoto":true。只请求在本机留一张脱敏照片，不代表已保存。可省略。'
      if(size()>16384)world=describe(false)
      if(size()>16384)throw Error()
      visionOffered=true
@@ -183,7 +184,8 @@ try{
  }
  phase='format'
  if(stop!=='stop'||bad||status!=='completed'||!used)throw Error()
- const obj=JSON.parse((done||raw).trim().replace(/^```(?:json)?\s*|\s*```$/g,''))
+ const json=(done||raw).trim().replace(/^```(?:json)?\s*|\s*```$/g,'')
+ const obj=JSON.parse(json)
  const {action,index,seconds,untilEnd,note,line,to,wish,focus,hold,publicLine,touch}=obj
  if(!personal.includes(action))throw Error()
  const chosen=obj.skill??touch
@@ -211,7 +213,16 @@ try{
  const eyeChoice=visionOffered&&!body?sight.chooseView(sight.createVision(),obj.vision,{
    world:"hd0",actor:actorId,visible:frame.targets,details,available:true,now:Date.now()
  }):undefined
- result({...(image?{imageAccepted:true,imageId:frame.id,imageProof}:frame?.image?{imageSkipped:frame.id}:{}),...(eyeChoice?{eyeChoice:{action:eyeChoice.action,target:eyeChoice.target,focus:eyeChoice.focus}}:{}),included,reviewShown,...(included.includes('shared')&&actor.shared?.length?{shared:actor.shared}:{}),...(lifeUpdate?{lifeUpdate}:{}),...(linked?{associationUpdate:{graph:linked.graph,audit:linked.audit}}:{}),plan:{action,index,seconds,untilEnd,note,line,to,wish,review,...(state.contact?{focus:cautious?undefined:opportunity?.onlyRoom&&focus?"stay":focus,hold,...contactMove,...(speech?{publicLine:speech}:{})}:{}),revision:state.habitat?.revision},usage:used})
+ // JSON.parse keeps the last duplicate key. Require an unambiguous choice,
+ // counting only keys in valid JSON, not mentions in speech or memories.
+ let photoKeys=0
+ if(image&&obj.keepPhoto===true){
+   for(const [,key,colon] of json.matchAll(/("(?:\\.|[^"\\])*")(\s*:)?/gu))
+     if(colon&&JSON.parse(key)==="keepPhoto")photoKeys++
+ }
+ const exposure=image?{imageAccepted:true,imageId:frame.id,imageProof,...(photoKeys===1?{keepPhoto:true}:{})}:
+   frame?.image?{imageSkipped:frame.id}:{}
+ result({...exposure,...(eyeChoice?{eyeChoice:{action:eyeChoice.action,target:eyeChoice.target,focus:eyeChoice.focus}}:{}),included,reviewShown,...(included.includes('shared')&&actor.shared?.length?{shared:actor.shared}:{}),...(lifeUpdate?{lifeUpdate}:{}),...(linked?{associationUpdate:{graph:linked.graph,audit:linked.audit}}:{}),plan:{action,index,seconds,untilEnd,note,line,to,wish,review,...(state.contact?{focus:cautious?undefined:opportunity?.onlyRoom&&focus?"stay":focus,hold,...contactMove,...(speech?{publicLine:speech}:{})}:{}),revision:state.habitat?.revision},usage:used})
  } catch (e) {
  // Only categorical, bounded diagnostics cross the adapter, never upstream bodies.
  const code=Number(e?.status ?? e?.statusCode ?? e?.response?.status)

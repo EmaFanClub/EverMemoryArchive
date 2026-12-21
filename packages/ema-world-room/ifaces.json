@@ -1,0 +1,49 @@
+{
+ "hash": "9297f871b2fafaf0a96b43c9360db36fccd01d0df58b253688a9213434876a0d",
+ "ifaces": {},
+ "types": {},
+ "modules": {
+  "EmaRoomPlugin": {
+   "name": "EmaRoomPlugin",
+   "kind": "module",
+   "requires": {},
+   "provides": {},
+   "contributes": {
+    "PluginLibraryModule.cards": [
+     {
+      "id": "ema-world-room.card",
+      "title": "EMA · Rooms",
+      "titleZh": "EMA · 房间",
+      "shortDescription": "Open a room and choose the two appearances on this device.",
+      "shortDescriptionZh": "在本机载入房间和外观，与已有的 EMA 相见。",
+      "category": "learning-life",
+      "preinstall": false,
+      "onboarding": "ema-world-room"
+     }
+    ],
+    "HttpModule.routes": [
+     {
+      "id": "EmaRoomRoutes.routes",
+      "prefix": "/api/plugins/@penguinharness/ema-world-room",
+      "auth": "user",
+      "order": 69
+     }
+    ],
+    "PluginLibraryModule.workbenches": [
+     {
+      "id": "ema-world-room.workbench",
+      "name": "room",
+      "path": "workbenches/room"
+     }
+    ]
+   },
+   "children": []
+  }
+ },
+ "plugin": {
+  "modules": [
+   "EmaRoomPlugin"
+  ],
+  "replaces": []
+ }
+}

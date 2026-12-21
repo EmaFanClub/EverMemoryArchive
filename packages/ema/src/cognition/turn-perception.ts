@@ -56,9 +56,10 @@ export function turnPerception(client:string,turn:string,ports:Ports){
     },
     receipt(raw:unknown){
       if(!choice||!issued)return
-      const r=raw as {phase:string;id:string;proof:string}|null
+      const r=raw as {phase:string;id:string;proof:string;keepPhoto?:unknown}|null
       return delivered&&r?.phase==="used"&&r.id===choice.id&&typeof r.proof==="string"&&/^[a-f0-9]{64}$/.test(r.proof)
-        ? {id:choice.id,phase:"used",proof:r.proof} : {id:choice.id,phase:"failed"}
+        ? {id:choice.id,phase:"used",proof:r.proof,...(r.keepPhoto===true?{keepPhoto:true}:{})}
+        : {id:choice.id,phase:"failed"}
     },
     close,
   }

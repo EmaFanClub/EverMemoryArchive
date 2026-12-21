@@ -1,4 +1,5 @@
 import {chooseView,createVision,settleView,visualPacket,visualDigest} from "../../../../packages/ema/src/cognition/vision.ts";
+import {photoLease,keepPhotograph,showAlbum} from "./life-photos.mjs";
 import {roomEntities,details} from "../../../../packages/ema/src/worlds/hd0-vision.ts";
 
 // Only a scoped ticket starts an exposure. The Inspector is a read-only
@@ -28,6 +29,8 @@ function redact(row){
   clearTimeout(row.timer);
   delete row.packet;
   delete row.digest;
+  delete row.verified;
+  delete row.lease;
   if(["queued","captured","spent","used","submitted"].includes(row.phase))row.cleared=true;
   refresh();
 }
@@ -38,8 +41,14 @@ function update(receipt,chat=false){
   row.phase=receipt.phase;
   if(receipt.phase==="used"){
     void row.digest.then(hash=>{
-      if(!row.packet)return;
+      if(!row.packet||row.phase!=="used")return;
       row.phase=hash&&hash===receipt.proof?"matched":"mismatch";
+      if(row.phase==="matched"&&receipt.keepPhoto===true){
+        row.verified=hash;
+        void keepPhotograph(row,receipt).then(result=>{
+          if(result){row.album=result;refresh();}
+        });
+      }
       refresh();
     });
   }
@@ -59,7 +68,7 @@ function beginView(s,x,chat){
     visible:Object.keys(targets).filter(x=>x!=="left"&&x!=="right"),details,now:performance.now()
   });
   if(!view)return;
-  const row={id:x.id,chat:!!chat,phase:"chosen",label:(chat?"对话 · ":"")+action[view.action]+(targets[view.target]??""),
+  const row={id:x.id,lease:photoLease(),chat:!!chat,phase:"chosen",label:(chat?"对话 · ":"")+action[view.action]+(targets[view.target]??""),
     at:new Date().toLocaleTimeString("zh-CN",{hour12:false})};
   rows.unshift(row);
   if(rows.length>4)redact(rows.pop());
@@ -151,6 +160,7 @@ export function residentView(ctx,synced,capture,api){
   const packet=shot?.image&&visualPacket({image:shot.image,marks:shot.marks,focus:view.focus},roomEntities);
   if(!packet)return settle(p,shot?.reason??"unavailable");
   row.packet=packet;
+  row.capturedAt=Date.now();
   row.digest=visualDigest(packet.part.image_url,packet.text).catch(()=>null);
   row.timer=setTimeout(()=>redact(row),120000);
   settle(p,"captured");
@@ -180,12 +190,24 @@ function choice(text,on,fn){
   b.type="button";b.setAttribute("aria-pressed",String(on));b.onclick=fn;return b;
 }
 export function showSight(panel){
+  let album,albumOpen=false;
   let annotated=false,selected=null,showing=null,highlight=null,reveal=false;
   panel.classList.add("vision-log");
   function draw(){
     const row=rows.find(r=>r.id===selected)??rows[0];
     const top=panel.scrollTop;
     panel.replaceChildren();
+    if(document.documentElement?.dataset?.resident){
+      const nav=el("div","tr-range lp-nav");
+      nav.append(choice("本次视野",!albumOpen,()=>{
+        album?.close();album=undefined;albumOpen=false;draw();
+      }),choice("生活照",albumOpen,()=>{if(!albumOpen){albumOpen=true;draw();}}));
+      panel.append(nav);
+      if(albumOpen){
+        const host=el("div","lp-host");
+        panel.append(host);album=showAlbum(host);return;
+      }
+    }
     if(!row){
       panel.append(el("p","vl-empty","这次见面，她还没选择观察。"));
       return;
@@ -249,10 +271,13 @@ export function showSight(panel){
       }
     }
     const info=el("div","vl-info");
-    const state=el("span","vl-receipt",row.cleared?"本机画面已清除":phase[row.phase]);
+    const state=el("span","vl-receipt",row.cleared?"本次预览已清除":phase[row.phase]);
     state.dataset.phase=row.phase;
     info.append(state);
-    if(packet)info.append(el("small","","本机保留 2 分钟 · 切到后台即清除"));
+    if(row.album)info.append(el("small","",{
+      saved:"已珍藏到本机相册",full:"本机相册已满，未保存",unavailable:"未能写入本机相册"
+    }[row.album]));
+    if(packet)info.append(el("small","","预览保留 2 分钟 · 切到后台即清除"));
     panel.append(info);
     if(packet){
       const raw=el("details","vl-data");
@@ -269,6 +294,6 @@ export function showSight(panel){
     }
     panel.scrollTop=top;
   }
-  refresh=draw;draw();
-  return ()=>{refresh=()=>{};panel.classList.remove("vision-log");};
+  refresh=()=>album?album.reload():draw();draw();
+  return ()=>{refresh=()=>{};album?.close();panel.classList.remove("vision-log");};
 }
