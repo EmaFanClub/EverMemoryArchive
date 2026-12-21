@@ -6,7 +6,7 @@
  * slot and bind a resolver returning the package's bundled `persona/` directory.
  */
 
-import { Interface, type Slot } from "@prismshadow/penguin-core/kernel";
+import { Interface, type Slot } from "@prismshadow/penguin-core/plugin";
 
 /** Data half of a `UseEmaPlugin.personas` slot contribution (emitted into `ifaces.json`). */
 export interface EmaPersonaCardContribution {
