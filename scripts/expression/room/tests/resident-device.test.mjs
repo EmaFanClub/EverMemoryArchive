@@ -132,7 +132,7 @@ test("one phone or one inert desktop card, then neither; no cast or browser",t=>
     return {text,getContext:()=>context};
   }};
   const stage=new Group(),rig={pos:()=>new Vector3()};
-  const {dayScene}=createActivities({stage,rigs:[rig,rig],actors:[{},{}]});
+  const {dayScene}=createActivities({stage,rigs:[rig,rig],actors:[{},{}],getController:()=>null});
   const render=f=>dayScene(homePose(room(f)),body(),body());
   render(frame(phone));
   const prop=stage.getObjectByName("bedside-phone"),screen=stage.getObjectByName("daily.desk");
@@ -144,7 +144,14 @@ test("one phone or one inert desktop card, then neither; no cast or browser",t=>
   render(frame(phone,5));
   assert.equal(stage.getObjectsByProperty("name","bedside-phone").length,1);
   assert(prop.visible&&!screen.visible);
+  const wash={id:"wash",phase:"doing",time:4,k:1,wash:{local:4}};
+  const dry=homePose(room(frame(undefined,6)));
+  dayScene({...dry,night:{slots:[null,wash],focus:1}},body(),body());
+  const pad=stage.getObjectByName("vanity-pad");
+  assert(pad.visible&&prop.visible&&Math.abs(prop.position.y-pad.position.y-.016)<1e-5);
+  assert.equal(stage.getObjectsByProperty("name","bedside-phone").length,1);
   render(frame(undefined,6));
+  assert(!pad.visible);
   assert(!prop.visible&&!screen.visible);
 });
 

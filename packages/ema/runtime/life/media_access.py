@@ -14,9 +14,32 @@ DEVICES = (
 FOCUS = dict(rest='free', meal='shared', drink='shared', music='shared')
 
 
+def departure(l):
+    # An explicit, one-turn absence receipt is not a simulated page exit.
+    # It is never saved, replayed on restart or used by the next ordinary turn.
+    return l.departed or getattr(l,'onceAway',0)
+
+
+def pocket(l):
+    # Carriage is independent of use. A busy hand does not teleport the phone
+    # to furniture. Derive the one exception from the committed activity so
+    # that finish, interruption and reload all restore the same handset.
+    return 'dry' if (l.dwelling['current'] or {}).get('id') == 'shower' else 'pocket'
+
+
+def accessible(l):
+    if l.pendingLine or pocket(l) == 'dry':
+        return []
+    job = l.dwelling['current']
+    if job and FOCUS.get(job['id']) != 'shared':
+        return []
+    # One hand can support a book. A seated computer still needs both.
+    return ['touch'] + (['screen'] if not job and l.habitat['hand'] is None else [])
+
+
 def inventory(l, actions):
     h = l.habitat
-    free = ['touch', 'screen'] if h['hand'] is None and not l.pendingLine else []
+    free = accessible(l)
     return dict(operation='message', at=h['at'], revision=h['revision'], free=free,
                 media=list(DEVICES), activities=[dict(id=k, attention=v) for k, v in FOCUS.items() if k in actions])
 
@@ -50,7 +73,8 @@ class Ticket:
         p, h = self.choice, l.habitat
         device = next((m for m in DEVICES if m['id'] == self.via), None)
         return (self.channel is l.channel and device and device in self.snapshot['media']
-                and running == p['action'] and h['revision'] == self.revision and h['hand'] is None
+                and running == p['action'] and h['revision'] == self.revision
+                and (h['hand'] is None or device['kind']=='portable' and pocket(l)=='pocket')
                 and h['at'] == (p['at'] if self.taken is not None else self.snapshot['after']))
 
     def take(self, l, now):
@@ -73,6 +97,7 @@ def reserve(l, frame, plan, update, key, now):
     via, action = p.get('via'), plan.get('action')
     device = next((m for m in DEVICES if m['id'] == via), None)
     if not device or device not in scene['media'] or not set(device['needs']).issubset(scene['free']):return
+    if not set(device['needs']).issubset(accessible(l)):return
     if action not in FOCUS or p.get('action') != action or p.get('from') != scene['at']:return
     attention='alongside' if FOCUS[action]=='shared' else 'foreground'
     if p.get('attention') != attention or (attention=='alongside' and not device.get('alongside')):return
@@ -80,6 +105,6 @@ def reserve(l, frame, plan, update, key, now):
     if p.get('at') != target or plan.get('to') not in (None,'',target):return
     if p.get('revision') != scene['revision'] or l.habitat['revision'] != scene['revision']+1:return
     if update['course'].get('last',{}).get('via') != via:return
-    ticket = Ticket(key,l.departed,int(now),dict(scene,after=plan.get('to') or scene['at']),p,
+    ticket = Ticket(key,departure(l),int(now),dict(scene,after=plan.get('to') or scene['at']),p,
                     l.habitat['revision'],via,update['outsideLine'],update.get('invitation'),l.channel)
     if ticket.valid(l):return ticket

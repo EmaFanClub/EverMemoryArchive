@@ -35,7 +35,8 @@ export async function* streamProjectModel(args,finish){
  assert(!('associationBook' in q));
  const display=args.messages[0].content_items[0].text;
  if(q.life?.outside){
-   assert(q.life.media?.length && q.life.thought);
+   assert(q.life.media?.length && (q.life.thought || q.life.opening===true));
+   if(q.life.opening)assert(!q.life.thought && q.life.company==="away");
    assert(args.uniConfig.system_prompt.includes("via") && args.uniConfig.system_prompt.includes("life.media"));
    assert(!display.includes("courseFrame") && !display.includes("outsideLine"));
  }

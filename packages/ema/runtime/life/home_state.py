@@ -33,6 +33,9 @@ def objects(l, now):
     if device:
         yield dict(id='communication',label='手机' if device['via']=='phone' else '电脑',
                    state={'opening':'正在打开 QQ','active':'正在使用 QQ','posted':'QQ 已发送'}[device['phase']])
+    if not device or device['via'] != 'phone':
+        dry = device_session.pocket(l) == 'dry'
+        yield dict(id='phone',label='自己的手机',state='淋浴间外的干处，洗完取回' if dry else '在自己口袋里')
     if h['hand'] is not None:
         yield dict(id='book.'+str(h['hand']), label=visible(l.r.book.title), state='在手里')
     if l.activity == 'reading' and not hasattr(l, 'lost'):

@@ -3,17 +3,14 @@ No contact identifiers, message bodies, replay queue or synthetic visits."""
 import json
 from world_state import key, reject
 import continuity
-from media_access import DEVICES
+from media_access import DEVICES, accessible, pocket
 
 
 def devices(l):
     if l.pause or l.prevent or l.pendingLine:
         return []
-    job = l.dwelling['current']
-    if job and job['id'] not in ('drink', 'meal', 'music'):
-        return []
-    return [d['id'] for d in DEVICES if d['kind'] == 'portable' or
-            (not job and l.habitat['hand'] is None)]
+    free = accessible(l)
+    return [d['id'] for d in DEVICES if set(d['needs']).issubset(free)]
 
 
 def stamp(l):
@@ -37,6 +34,9 @@ def view(via, phase, begin, until):
 
 def project(l, now):
     # A public body projection contains no key or message. All timestamps in ms.
+    if pocket(l) == 'dry':
+        l.device_use = None
+        return
     g = getattr(l, 'glance', None)
     if g and g['begin'] <= now < g['until']:
         phase = 'posted' if g['posted'] else 'opening' if now < g['begin']+2350 else 'active'

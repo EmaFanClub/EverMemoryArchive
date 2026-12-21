@@ -577,6 +577,9 @@ export function createActivities({ stage, rigs, actors, lapHand, getController, 
     };
     const brick = (x, y, z, color, id, parent) =>
       build(new T.BoxGeometry(x, y, z), color, id, parent);
+    const pad=brick(.091,.018,.153,0x8ea9bc,"vanity-pad",g);
+    pad.position.set(.466,.932,-5);
+    pad.visible=false;
     const phone = new T.Group();
     phone.name="bedside-phone";
     g.add(phone);
@@ -690,7 +693,7 @@ export function createActivities({ stage, rigs, actors, lapHand, getController, 
       return { bubbles, towel };
     });
     const quilt = createQuilt(g);
-    return { g, phone, remote, hand, tv, pc, poster, bath, curtain, rail, rain, water, foam, quilt };
+    return { g, phone, pad, remote, hand, tv, pc, poster, bath, curtain, rail, rain, water, foam, quilt };
   }
   function dayScene(s, me, self) {
     if (typeof document === "undefined") return;
@@ -738,12 +741,21 @@ export function createActivities({ stage, rigs, actors, lapHand, getController, 
     o.bath.visible = !!shower;
     o.quilt.visible = pull > 0;
     const glance=roles[1]?.glance;
+    // Same handset, face down on a folded pad over the dry vanity rail.
+    // Only her shower releases it. The visitor owns the nightstand phone.
+    const dry=!!bath[1];
+    o.pad.visible=dry;
     o.phone.visible=!!glance&&glance.screen>0;
     if(o.phone.visible){
       const hand=rigs[1].pos("HandL");
       o.phone.position.copy(hand).add(V(-.054,.048,-.006));
       o.phone.quaternion.copy(yaw(Math.PI+.16).multiply(pitch(.39)).multiply(bank(-.09+.026*glance.tap*Math.sin(glance.up*10))));
       o.phone.scale.setScalar(glance.screen);
+    }else if(dry){
+      o.phone.visible=true;
+      o.phone.position.set(.466,.948,-5);
+      o.phone.quaternion.copy(pitch(half));
+      o.phone.scale.setScalar(1);
     }else if(!glance&&device?.via==="phone")showResidentHandset(o.phone,rigs[1],self.q,device);
     if (!a) return;
     const controller = getController();

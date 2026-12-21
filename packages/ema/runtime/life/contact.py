@@ -224,6 +224,8 @@ class Contact:
             self.clear()
             return dict(ok=True)
         if op in ('call','visit','near'):
+            l.onceAway=0
+            l.lastPresence=int(now)
             if l.departed:
                 l.departed=0
                 l.persist()

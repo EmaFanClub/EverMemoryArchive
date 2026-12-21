@@ -28,13 +28,13 @@ def company(l,now):
         if not c.enabled:return 'unknown'
         if c.cue=='room':return 'present'
         if c.visitor:return 'near'
-    if l.departed and 0<=now-l.departed<86400 and not c.client:return 'away'
+    if media_access.departure(l) and 0<=now-media_access.departure(l)<86400 and not c.client:return 'away'
     return 'unknown'
 
 
 def route(l,now):
     now=int(now)
-    return dict(now=now,departed=l.departed,lastAttempt=l.lineAttempt,
+    return dict(now=now,departed=media_access.departure(l),lastAttempt=l.lineAttempt,
         localHour=dt.datetime.fromtimestamp(now,CST).hour,
         dayUsed=bool(l.lineAttempt and (now+28800)//86400==(l.lineAttempt+28800)//86400),
         unique=bool(l.channel),available=bool(l.channel),active=company(l,now)!='away',normal=True)
@@ -45,7 +45,9 @@ def attach(l,q,now,key,normal):
     data=dict(now=int(now),turn=key,company=company(l,now),prior=valid(l))
     if normal:
         data['spans']={k:43200 if k=='sleep' else dwelling.DURATION[k] for k in q['allowed'] if k in dwelling.DURATION}
-        if data['company']=='away' and idea(l,now) and ok_to_send(l,now):
+        offered=getattr(l,'opening',False) is True
+        if data['company']=='away' and (idea(l,now) or offered) and ok_to_send(l,now):
+            if offered:data['opening']=True
             data['route']=route(l,now)
             data['access']=media_access.inventory(l,q['allowed'])
     q['courseFrame']=data
@@ -98,7 +100,9 @@ def propose(l,frame,plan,update,key,now):
     text=update.get('outsideLine')
     from device_session import current
     if current(l,int(now*1000)):return False
-    if not ok_to_send(l,now) or l.pendingLine or not idea(l,now) or plan.get('publicLine'):return False
+    fresh=(getattr(l,'opening',False) is True and frame.get('opening') is True
+           and frame.get('turn')==key and frame.get('company')=='away')
+    if not ok_to_send(l,now) or l.pendingLine or not (idea(l,now) or fresh) or plan.get('publicLine'):return False
     if not isinstance(text,str) or not re.fullmatch(r'[^\d@#<>{}\[\]/\\:：\n\r]{2,56}',text):return False
     # Reserve in durable state BEFORE handing off. The one-shot text stays in
     # memory only. A crash, timeout or ambiguous acknowledgement is terminal.
@@ -139,7 +143,7 @@ def dispatch(l,now):
     age=now-t.started
     last=valid(l).get('last') or {}
     result='cancelled'
-    if (0<=age<30 and l.departed==t.departure and l.lineAttempt==t.started
+    if (0<=age<30 and media_access.departure(l)==t.departure and l.lineAttempt==t.started
         and l.courseTurn==t.key and last.get('via')==t.via and last.get('result')=='attempt'
         and ok_to_send(l,now,True) and t.valid(l)):
         # Three separate service ticks. Even a late poll cannot synthesize the
@@ -153,7 +157,7 @@ def dispatch(l,now):
             if now<t.taken+1:return
             try:ready=t.channel.open() is True
             except Exception:ready=False
-            if ready and t.valid(l) and ok_to_send(l,now,True) and l.departed==t.departure:
+            if ready and t.valid(l) and ok_to_send(l,now,True) and media_access.departure(l)==t.departure:
                 t.opened=int(now)
                 t.opened_revision=l.habitat['revision']
                 trace(l,t,'opened',now)
@@ -171,5 +175,6 @@ def dispatch(l,now):
     l.pendingLine=None
     from device_session import proactive_result
     proactive_result(l,t,result=='sent',now)
+    l.onceAway=0
     receipt(l,t.key,result,now)
     l.journal.safe(l.journal.delivery,t.key,result,int(now))

@@ -71,3 +71,20 @@ test("mobile access survives actual host/JS seam without stopping the meal; abor
   assert.ok(inspect.some(x=>x.course?.medium?.taken&&!x.course.medium.opened&&x.course.delivery==="cancelled"));
   assert.ok(!JSON.stringify(inspect).includes("最近顺利"));
 });
+
+test("a single opening permits a new initiative, not an inferred request or replay",()=>{
+  const input={scope:"lab",now:500,turn:8,company:"away",options:["pause"],potential:[],
+    normal:true,canWriteOutside:true,access:scene,opening:true};
+  const choose={action:"pause",via:"radio",reach:{choose:"try"}};
+  const run=(p={},choice=choose,valid=true)=>openLifeTurn({...input,...p}).settle(choice,
+    {spoken:false,motion:false,outside:valid},()=>true);
+  const sent=run();
+  assert(sent.external&&sent.course.last.via==="radio"&&!sent.course.social);
+  for(const p of [{opening:false},{normal:false},{company:"near"},{canWriteOutside:false},{access:null}])
+    assert(!run(p).external);
+  assert(!run({},choose,false).external);
+  assert(!run({},{...choose,reach:undefined}).external);
+  assert(!run({},{...choose,via:"unknown"}).external);
+  const thought=run({},{reach:{kind:"company",theme:"quiet"}}).course;
+  assert(thought.social&&!run({prior:thought}).external);
+});

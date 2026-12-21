@@ -305,7 +305,7 @@ const server = createServer(async (req, res) => {
       const audio = await voice.take(x);
       return audio ? done(200, audio, "audio/mpeg") : done(422, { ok: false });
     }
-    if(key==="qq-screen")return embedded&&studio&&!res.destroyed?done(200,await studio.screen(x)):done(404,{});
+    if(key==="qq-screen")return lifeLink&&studio&&!res.destroyed?done(200,await studio.screen(x)):done(404,{});
     if(key==="studio-history")return embedded&&studio&&!res.destroyed?done(200,await studio.history(x)):done(404,{});
     if(key==="studio-view")return studio&&attention&&!res.destroyed?done(200,studio.view(x)):done(404,{});
     if(key==="studio-receipt")return studio?done(200,await studio.lookup(x)):done(404,{});

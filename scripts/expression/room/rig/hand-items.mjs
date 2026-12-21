@@ -63,18 +63,24 @@ function cradle(f,center,amount,lift){
 export function residentHandPose(f,device){
   const lift=ease(0,1,device.k);
   const tap=device.phase==="active"?.005*Math.sin(8*device.time):0;
-  const grip=around(f.hip,f.q,0,.165+tap,.205);
-  cradle(f,grip,lift,lift);
+  // The right hand starts at the pocket, then the left joins the grip.
+  // Reverse this same trajectory on stow; don't summon a phone at eye level.
+  const draw=ease(.23,.91,device.k);
+  const grip=around(f.hip,f.q,-.085*(1-draw),.032+.133*draw+tap,.075+.13*draw);
+  const spare=f.arms[0];
+  cradle(f,grip,ease(0,.26,device.k),draw);
+  f.arms[0]=blend(spare,f.arms[0],ease(.41,.94,device.k));
   f.head.multiply(pitch(.28*lift));
   return f;
 }
 export function showResidentHandset(mesh,rig,q,device){
-  const k=ease(.45,.94,device.k);
+  const k=ease(.19,.40,device.k);
   mesh.visible=k>0;
   if(!mesh.visible)return;
-  const plane=q.clone().multiply(pitch(screenTilt*ease(0,1,device.k)));
-  const wrists=rig.pos("HandR").clone().lerp(rig.pos("HandL"),.5);
-  mesh.position.copy(around(wrists,plane,0,-.018,-gripDepth+.0076));
+  const plane=q.clone().multiply(pitch(screenTilt*ease(.23,.91,device.k)));
+  const joined=ease(.41,.94,device.k);
+  const wrists=rig.pos("HandR").clone().lerp(rig.pos("HandL"),joined*.5);
+  mesh.position.copy(around(wrists,plane,palmHalf*(1-joined),-.018,-gripDepth+.0076));
   mesh.quaternion.copy(plane).multiply(pitch(Math.PI/2)).multiply(yaw(Math.PI));
   mesh.scale.setScalar(k);
 }

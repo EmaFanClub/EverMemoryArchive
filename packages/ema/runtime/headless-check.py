@@ -226,6 +226,41 @@ owner.close()
 owner=Life(root,stamp+135,decide)
 assert owner.habitat['at']=='desk' and not device_session.project(owner,(stamp+135)*1000)
 owner.close()
-print(json.dumps(dict(qqPhone=True,qqComputer=True,sharedWorld=True,textAction=True,otherWorld=True,sleepReceipt=True,viewers=0,singleOwner=single,resumed=restored,noCredentials=denied,
+import media_access, owner as gate, course
+probe_time=1797819000
+h=Path.home()/'pocket'
+probes=[]
+def quiet(packet):
+    probes.append(packet['courseFrame']['opening'])
+    return dict(plan=dict(action='rest',seconds=300),usage=dict(cache_write=20,cache_read=0,output=10))
+host=Life(h,probe_time,quiet)
+host.channel=lambda *args: (_ for _ in ()).throw(AssertionError("no post"))
+host.channel.open=lambda:True
+before=host.habitat.copy()
+assert media_access.pocket(host)=='pocket'
+assert {'touch','screen'}==set(media_access.inventory(host,['rest'])['free'])
+host.habitat['hand']=1
+assert media_access.inventory(host,['rest'])['free']==['touch']
+assert device_session.devices(host)==['phone']
+host.habitat['hand']=None
+host.dwelling['current']={'id':'shower'}
+assert media_access.pocket(host)=='dry' and not device_session.devices(host)
+assert not media_access.inventory(host,['rest'])['free']
+host.dwelling['current']=None
+assert media_access.pocket(host)=='pocket' and host.habitat==before
+assert not gate.with_departure(host,probe_time,probe_time-299)['ok']
+assert not gate.with_departure(host,probe_time,0)['ok']
+assert not probes
+with patch('service.time.time',return_value=probe_time):
+    assert gate.with_departure(host,probe_time,probe_time-301)==dict(ok=True,stage='quiet')
+assert not host.opening and not host.onceAway and not host.departed and not host.lineAttempt
+host.close()
+host=Life(h,probe_time+90,quiet)
+host.channel=lambda:None
+host.channel.open=lambda:True
+assert not gate.with_departure(host,probe_time+90,probe_time-301)['ok']
+assert probes==[True] and not host.pendingLine
+host.close()
+print(json.dumps(dict(phonePocket=True,showerAway=True,oneChance=True,qqPhone=True,qqComputer=True,sharedWorld=True,textAction=True,otherWorld=True,sleepReceipt=True,viewers=0,singleOwner=single,resumed=restored,noCredentials=denied,
                       budgetRetained=cost==budget,unchangedAlarm=alarm_unchanged,noBrowser=not a.can_browse,
                       noReplay=len(calls)==1,decisions=len(calls),row=pos)))

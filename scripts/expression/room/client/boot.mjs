@@ -106,7 +106,7 @@ const sharedRoom = mount ? mount.bind(toast, () => ({s,ai:active?.ai}), () => sh
       dialogue.remark(line, output.busy || (!!msg.value.trim() && !chat.hidden));
   },entry,boundary) : null;
 const studio = !!sharedRoom && document.documentElement.hasAttribute("data-studio-chat");
-const deviceScreen=studio&&!mount&&document.documentElement.dataset.parent?qqScreen(api,residentLabel):null;
+const deviceScreen=studio&&!mount&&document.documentElement.hasAttribute("data-life-link")?qqScreen(api,residentLabel):null;
 if (studio) {
   strip=visitStrip(document,()=>{
     if(dialogue?.busy)return toast("等这条消息送达再回实况");

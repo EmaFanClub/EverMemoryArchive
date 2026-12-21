@@ -112,6 +112,22 @@ def scenario(home, ex, send, choose):
             if not packet['more']:break
         assert len(rows)==len(calls)
         assert not any(s in json.dumps(rows,ensure_ascii=False) for s in ['最近顺利','钢琴课','outsideLine'])
+        # Single operator-authorized opportunity, no past thought and no
+        # artificial visit. Same planner, actual owner, fake transport.
+        from owner import with_departure
+        one=t+10*86400
+        l.advance_world(one,0)
+        l.departed=0
+        assert not course.idea(l,one)
+        l.channel=lambda text,stamp,inv,proof: posts.append(proof) or True
+        l.channel.open=opened
+        choose(dict(action='rest',seconds=600,reach={'choose':'try'},via='phone',outsideLine='最近顺利吗？'))
+        from unittest.mock import patch
+        with patch.object(l,'offer_once',side_effect=lambda now: Life.offer_once(l,now,lambda:one)):
+            assert with_departure(l,one,one-400)==dict(ok=True,stage='chosen')
+        for dt in (2,4,9,11):course.dispatch(l,one+dt)
+        assert len(posts)==2 and l.course['last']['result']=='sent' and posts[1]['choice']['via']=='phone'
+        assert not l.departed and not l.onceAway and not l.pendingLine
         return dict(proof=posts[0],start=start,rows=rows)
     finally:
         l.close()

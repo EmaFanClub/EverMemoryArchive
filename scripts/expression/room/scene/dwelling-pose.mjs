@@ -127,7 +127,8 @@ function projectDevice(s,v){
      s.now<s.house.riseUntil||her.bookRest||r.seat&&r.down<.95)return;
   if(d.via==="computer"&&(r.seat!=="desk"||r.slot!==1))return;
   const now=liveNow(s),t=now-d.begin/1000;
-  const k=clamp(Math.min(t,d.until/1000-now)/.65);
+  const span=d.via==="phone"?(her.book?1.16:.84):.65;
+  const k=clamp(Math.min(t,d.until/1000-now)/span);
   if(r.seat==="sofa"&&s.sofa?.people[1]?.window){
     const [visitor,reader]=s.sofa.people;
     v.sofa={...s.sofa,people:[visitor,{...reader,window:reader.window*(1-k)}]};

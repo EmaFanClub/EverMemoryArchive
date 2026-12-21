@@ -140,9 +140,12 @@ def publish(l, now, spoken=None, *, root=None):
         data['writer'] = l.home.parent.name
         import device_session
         data['media'] = device_session.devices(l)
+        data['current']['phone'] = device_session.pocket(l)
         use = device_session.project(l,int(now*1000))
         if use:
             data['device'] = use
+            if use['via']=='phone':
+                data['current']['phone']='hand'
         body = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode()
         if len(body) > 32768:
             return False

@@ -92,6 +92,9 @@ export type LifeFrame={
  // A world can witness a meeting without offering a full scheduled turn.
  // It supplies neither a topic nor an obligation to contact the other actor.
  encounter?: boolean;
+ // A verified, one-turn offer can let a new intention and its expression
+ // coincide. This flag is capability data, never accepted from model output.
+ opening?: boolean;
  destinations?:readonly string[]; canWriteOutside?:boolean; access?:WorldMediaSnapshot;
  // World supplies constraints, not preferred activities.
  durations?:Readonly<Record<string,number>>; obstacles?:Readonly<Record<string,string>>;
@@ -127,7 +130,8 @@ export function openLifeTurn(x:LifeFrame){
  if(!int(x.turn))throw Error("missing source turn");
  const base=readCourse(x.scope,x.now,x.prior);
  const canMeet=x.company==="present"||x.company==="near";
- const access=openWorldAccess(x.access,x.normal&&x.company==="away"&&x.canWriteOutside===true&&!!base.social,x.options);
+ const fresh=x.opening===true&&!base.social;
+ const access=openWorldAccess(x.access,x.normal&&x.company==="away"&&x.canWriteOutside===true&&(!!base.social||fresh),x.options);
  const canPost=access.view.length>0;
  const available=new Set(x.options.filter(key));
  const blocked=[...new Set(x.potential.filter(k=>key(k)&&!available.has(k)))].slice(0,64);
@@ -140,7 +144,7 @@ export function openLifeTurn(x:LifeFrame){
    ...(x.normal&&blocked.length?{notNow:blocked}:{}),
    ...(x.normal&&x.obstacles?{needs:x.obstacles}:{}),
    ...(x.normal&&x.destinations?.length?{seats:x.destinations}:{}),
-   ...(canPost?{outside:true,media:access.view}:{}),
+   ...(canPost?{outside:true,media:access.view,...(fresh?{opening:true}:{})}:{}),
  };
  function settle(raw:RecordLike,proof:{spoken:boolean;motion:boolean;outside:boolean},safe:(s:string)=>boolean){
   const course:LifeCourse={...base};
@@ -150,7 +154,11 @@ export function openLifeTurn(x:LifeFrame){
   const path=proof.outside===true?access.choose(raw.via,raw.action,raw.to):undefined;
   let external=false;
   if(rec(a)){
-   if((x.normal||(x.encounter===true&&canMeet))&&Object.keys(a).length===2&&kind(a.kind)&&topic(a.theme)&&safe(a.theme)&&
+   if(fresh&&canPost&&path&&a.choose==="try"&&Object.keys(a).length===1){
+     external=true;
+     audit.change="attempt";audit.channel="outside";audit.ref=++course.seq;audit.source=x.turn;
+     course.last={id:course.seq,result:"attempt",at:x.now,via:path.via,opened:false};
+   }else if((x.normal||(x.encounter===true&&canMeet))&&Object.keys(a).length===2&&kind(a.kind)&&topic(a.theme)&&safe(a.theme)&&
          (!social||a.theme!==social.theme||a.kind!==social.kind)){
      course.social={id:++course.seq,kind:a.kind,theme:a.theme,born:x.now,source:x.turn};
      audit.change=social?"replaced":"formed";audit.ref=course.seq;audit.source=x.turn;

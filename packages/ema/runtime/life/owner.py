@@ -49,6 +49,40 @@ def private_world(l, req, now):
     return reject('invalid')
 
 
+def operator_offer(l,req,now):
+    # Not in the room protocol. The operator must also have created a fresh,
+    # single-use 0600 capability in the resident's private state directory.
+    from identity import INSTALLED
+    from continuity import owned
+    import secrets
+    no=dict(ok=False,reason='unbound')
+    path=l.home/'opportunity.once'
+    if (not INSTALLED or set(req)!={'op','nonce'} or not isinstance(req['nonce'],str)
+        or len(req['nonce'])!=64 or not req['nonce'].isascii()):return no
+    try:
+        if not owned(path) or not 0<=now-path.stat().st_mtime<15:return no
+        parts=path.read_bytes().splitlines()
+        if len(parts)!=2 or not secrets.compare_digest(parts[0],req['nonce'].encode()):return no
+        if len(parts[1])>12 or not parts[1].isdigit():return no
+        confirmed=int(parts[1])
+        path.unlink()
+    except OSError:return no
+    return with_departure(l,now,confirmed)
+
+
+def with_departure(l,now,confirmed):
+    # An authorized owner can attest their own recent exit once. A live
+    # visitor, a later visit or an actual newer departure takes precedence.
+    if (l.contact.client or confirmed and (not 300<=now-confirmed<1800 or
+        max(l.last_visit,l.last_attention,getattr(l,'lastPresence',0))>=confirmed)):
+        return dict(ok=False,reason='presence')
+    l.onceAway=confirmed
+    try:
+        return l.offer_once(now)
+    finally:
+        if not l.pendingLine:l.onceAway=0
+
+
 class Gate:
     """Used only with the existing exclusive writer lock."""
     def __init__(self,home,life):
@@ -77,6 +111,8 @@ class Gate:
                 if isinstance(req,dict) and 'op' in req:
                     if req['op'] in ('world.view','world.choose','world.device'):
                         reply=private_world(self.life,req,time.time())
+                    elif req['op']=='operator.opportunity':
+                        reply=operator_offer(self.life,req,time.time())
                     elif req['op']=='eye':
                         reply=eyes.deliver(self.life,req,time.time())
                     else:

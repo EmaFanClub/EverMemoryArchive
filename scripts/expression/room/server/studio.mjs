@@ -104,7 +104,10 @@ async function postOnHost(residentId,service,projectHistory) {
     const client = new ServerClient(conn, ui);
     const id = residentId;
     if(op==="qq-screen"){
-      const page=await client.request("POST","/api/plugins/@penguinharness/use-ema/persona/qq-screen",{id,via,begin});
+      // The installed Life adapter reads the original World; no second
+      // gateway, re-login or hot remount of the shared Penguin host.
+      const {screen}=await import(pathToFileURL(process.env.HOME+"/.local/share/"+service+"/current/life/screen.mjs"));
+      const page=await screen(client,{id,via,begin});
       process.stdout.write(JSON.stringify(page)+"\n");
       return;
     }
