@@ -104,10 +104,12 @@ function formatWorldCliResultCompact(targetPath: string, result: unknown): unkno
     };
   }
   if (/\/actions\/message\.post(?:\?|$)/i.test(targetPath)) {
+    const messageId = r.result?.id ?? r.messageId ?? r.item?.id;
     const out: Record<string, unknown> = {
-      ok: r.ok ?? r.success ?? true,
+      ok: r.ok ?? r.success ?? false,
+      ...(typeof r.channelId === "string" ? { channelId: r.channelId } : {}),
       ...(r.mode ? { mode: r.mode } : {}),
-      ...(r.result?.id ? { messageId: r.result.id } : r.messageId ? { messageId: r.messageId } : {}),
+      ...(messageId ? { messageId } : {}),
       ...(typeof r.sentCount === "number" ? { sentCount: r.sentCount } : {}),
       ...(typeof r.totalCount === "number" ? { totalCount: r.totalCount } : {}),
       ...(Array.isArray(r.messageIds) && r.messageIds.length > 0 ? { messageIds: r.messageIds } : {}),
@@ -544,11 +546,15 @@ export async function runWorldCliCommand(
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(bubblePayload),
         });
+        if (res?.ok === false || res?.success === false ||
+            (res?.channelId !== undefined && res.channelId !== postedChannelId)) {
+          throw new Error("Unconfirmed message route or failed post");
+        }
         sentMessages.push(burstMessages[idx]);
         if (res && typeof res === "object") {
           const rec = res as Record<string, any>;
           if (typeof rec.mode === "string") lastMode = rec.mode;
-          const mid = rec.result?.id ?? rec.messageId;
+          const mid = rec.result?.id ?? rec.messageId ?? rec.item?.id;
           if (typeof mid === "string" && mid) messageIds.push(mid);
         }
       }

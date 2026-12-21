@@ -57,7 +57,7 @@ describe("One external conversation, not a transcript of model inputs", () => {
     });
   }
 
-  it("only supports missing call IDs in legacy transcripts, never in the live stream", () => {
+  it("never turns missing call IDs into a receipt", () => {
     const log = new WorldPostLog();
     log.observe({ ...post, tool_call_id: undefined });
     expect(log.posts).toEqual([]);
@@ -103,4 +103,54 @@ it("requires one-to-one human links distinct from the observer bot identity", ()
   for (const x of [{ a: 123 }, { a: "901" }, { a: "123", b: "123" }, { a: "nickname" }, []]) {
     expect(() => parse(x)).toThrow(/observer_user_map/);
   }
+});
+
+describe("Confirmed speech is route-bound, not the last model message", () => {
+  const msg = user('<Input><World>qqbot</World><Channel>'+channel+'</Channel><Message>hello</Message></Input>');
+  const plain = { ...end, text: "<Action>draft</Action>" };
+  const tool = (cmd:string) => ({ ...post, arguments:{ cmd } });
+  const ack = (extra:object={}) => result("a",JSON.stringify({ok:true,messageId:"sent",...extra}));
+  const record = (payload:unknown, origin:string[]=[],type="model_msg") =>
+    JSON.stringify({type, origin, payload});
+  it("retains genuine input, not an unposted model answer or an id-less command",()=>{
+    for (const actions of [[],[{...post,tool_call_id:undefined}], [post], [post,ack({channelId:"other"})],
+      [post,ack({sentCount:2,messageIds:["same","same"]})],
+      [tool(post.arguments.cmd.replace(" --channel "+JSON.stringify(channel),"")),ack()],
+      [tool(post.arguments.cmd.replace("/qqbot/","/other/")),ack()],
+      [tool(post.arguments.cmd+" --channel-id elsewhere"),ack()]]) {
+      expect(trace(msg,...actions,plain)).toMatchObject([{inputText:"hello",channel,actionText:""}]);
+    }
+    expect(trace(msg,tool(post.arguments.cmd.replace("--channel ","--channel-id ")),ack(),end)[0].actionText).toBe("first");
+  });
+  it("keeps direct replies but only the current Studio input when history has other channels",()=>{
+    const prompt=msg.text+'\n<Input><World>studio</World><Channel>studio:chat</Channel><Message>now</Message></Input>';
+    expect(trace(user(prompt),plain)).toMatchObject([{inputText:"now",channel:"studio:chat",actionText:"draft"}]);
+    expect(trace(user("ordinary"),plain)[0].actionText).toBe("draft");
+    expect(trace(user("explain <Channel>web:chatroom:x</Channel>"),plain)[0])
+      .toMatchObject({channel:"direct",actionText:"draft"});
+  });
+  it("normalizes raw Web receipts and the CLI's scalar/burst precedence",()=>{
+    const web = user("<Input><World>web</World><Channel>web:chatroom:x</Channel><Message>hi</Message></Input>");
+    const raw = result("a", JSON.stringify({success:true,channelId:"web:chatroom:x",item:{id:"x"}}));
+    const send = tool("ema world post /world/web/actions/message.post --channel web:chatroom:x -m 'hello' --raw");
+    expect(trace(web,send,raw,end)[0].actionText).toBe("hello");
+    const body=JSON.stringify({channelId:channel,message:"actual",messages:["extra"]});
+    expect(trace(msg,tool("ema world post /world/qqbot/actions/message.post -d '"+body+"'"),ack(),end)[0].actionText)
+      .toBe("actual");
+  });
+  it("ignores nested users, completions, compaction and harness notices without changing the root turn",()=>{
+    const child=["worker"];
+    const rows=[record(msg),record(user("assignment"),child),record(plain,child),
+      record({type:"compaction_begin"},child,"event_msg"),record(post),
+      record({...user("system notice"),sender:"harness"}),record(ok,child),
+      record({type:"compaction_end"},child,"event_msg"),record(ok),record(end)];
+    expect(parseSessionTraceTurns(rows.join("\n"))).toMatchObject([{inputText:"hello",actionText:"first"}]);
+    expect(parseSessionTraceTurns([record(msg),record(plain,child)].join("\n"))).toEqual([]);
+  });
+  it("waits for a late ACK through consecutive polls and never replays a duplicate call",()=>{
+    const poll=(id:string)=>({type:"tool_call",name:"input_command",arguments:{process_id:"p"},tool_call_id:id});
+    const rows=[post,result("a","prefix\n[process running with process_id p; poll]"),
+      poll("b"),result("b","[process still running with process_id p]"),poll("c"),result("c",ok.output)];
+    expect(trace(msg,...rows,...rows,end)[0].actionText).toBe("first");
+  });
 });

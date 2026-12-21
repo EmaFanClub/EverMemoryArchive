@@ -39,6 +39,7 @@ export function scanTraceShardForForkPosition(
     }
     const currentOrdinal = validOrdinal;
     validOrdinal += 1;
+    if ((parsed.origin?.length ?? 0) > 0) continue;
 
     if (parsed.type === "event_msg") {
       if (parsed.payload?.type === "compaction_begin") {
@@ -49,7 +50,6 @@ export function scanTraceShardForForkPosition(
       continue;
     }
     if (inCompaction) continue;
-    if ((parsed.origin?.length ?? 0) > 0) continue;
 
     const p = parsed.payload;
     if (
@@ -102,7 +102,7 @@ export function estimateActiveContextTokensFromTrace(traceJsonlContent: string):
     const rec = parsedLines[i].parsed;
     const payload = rec?.payload;
     if (
-      rec?.type === "event_msg" &&
+      !(Array.isArray(rec?.origin) && rec.origin.length) && rec?.type === "event_msg" &&
       payload &&
       typeof payload === "object" &&
       !Array.isArray(payload) &&
@@ -197,13 +197,21 @@ export function parseSessionTraceTurns(
 
     // The wake envelope is the actor's context, not something a person said.
     // Reduce it before indexing: recap, configuration and tool instructions are not new evidence.
+    // Studio includes previous Inputs; only the last actual envelope belongs
+    // to this turn. An example <Input>...</Input> has no message.
+    const envelope = [...rawUserText.matchAll(/<Input\b[^>]*>([\s\S]*?)<\/Input>/gi)]
+      .filter(match => /<Message\b/i.test(match[1])).at(-1)?.[1];
     const wake = rawUserText.match(/<Event\s+type=["'](idle_wakeup|defer_elapsed|self_schedule|ambient_check)["'](?:\s|>)/i);
-    const target = wake
-      ? rawUserText.match(/<Target\b[^>]*\bchannel=["']([^"']+)["']/i)?.[1]
-      : undefined;
-    const channelHint = target || rawUserText.match(/<Channel>([^<]+)<\/Channel>/i)?.[1]?.trim();
+    const current = envelope ?? (wake ? rawUserText : "");
+    const target = wake ? rawUserText.match(/<Target\b[^>]*>/i)?.[0] : undefined;
+    const channelHint = target?.match(/\bchannel=["']([^"']+)["']/i)?.[1]
+      ?? current.match(/<Channel>([^<]+)<\/Channel>/i)?.[1]?.trim();
+    const worldHint = target?.match(/\bworld=["']([^"']+)["']/i)?.[1]
+      ?? current.match(/<World>([^<]+)<\/World>/i)?.[1]?.trim()
+      ?? channelHint?.match(/^([a-z][\w-]*):/i)?.[1];
+    const routed = !!wake || (!!worldHint && worldHint !== "studio");
     const messages = pendingUser.postLog.posts
-      .filter(p => !channelHint || !p.channel || p.channel === channelHint)
+      .filter(p => !!worldHint && !!channelHint && p.world === worldHint && p.channel === channelHint)
       .map(p => p.text);
     if (wake && !messages.length) {
       pendingUser = null;
@@ -229,11 +237,11 @@ export function parseSessionTraceTurns(
     } else {
       // Detect Web / Channel XML wrapper if present
       if (channelHint) channel = channelHint;
-      const nameMatch = rawUserText.match(/<Name>([^<]+)<\/Name>/i);
+      const nameMatch = current.match(/<Name>([^<]+)<\/Name>/i);
       if (nameMatch) {
         sender = nameMatch[1].trim();
       }
-      const msgMatches = [...rawUserText.matchAll(/<Message\b([^>]*)>([\s\S]*?)<\/Message>/gi)];
+      const msgMatches = [...current.matchAll(/<Message\b([^>]*)>([\s\S]*?)<\/Message>/gi)];
       if (msgMatches.length > 0) {
         inputText = msgMatches
           .map((m) => {
@@ -267,7 +275,7 @@ export function parseSessionTraceTurns(
     let latentOS = "";
     let actionText = rawAssistantText;
 
-    if (pendingUser.postLog.attempted) {
+    if (routed || pendingUser.postLog.attempted) {
       actionText = messages.join("\n");
       if (osTagMatch) {
         latentOS = osTagMatch[1].trim();
@@ -325,6 +333,7 @@ export function parseSessionTraceTurns(
     } catch {
       continue;
     }
+    if (parsed?.origin?.length) continue;
     if (parsed?.type === "event_msg") {
       if (parsed.payload?.type === "compaction_begin") {
         flushPending();
@@ -339,18 +348,19 @@ export function parseSessionTraceTurns(
     if (parsed?.type !== "model_msg" || !parsed?.payload) continue;
     const p = parsed.payload;
 
+    if (p.type === "text" && p.role === "user" && p.sender === "harness") continue;
     if (p.type === "text" && p.role === "user" && typeof p.text === "string") {
       flushPending();
       pendingUser = {
         timestamp: parsed.timestamp || new Date().toISOString(),
         rawText: p.text,
         toolOutputs: [],
-        postLog: new WorldPostLog(true),
+        postLog: new WorldPostLog(),
         thinkingChunks: [],
         textChunks: [],
       };
     } else if (pendingUser && (p.type === "tool_call" || p.type === "tool_call_output")) {
-      if (!parsed.origin?.length) pendingUser.postLog.observe(p);
+      pendingUser.postLog.observe(p);
       if (p.type === "tool_call_output" && typeof p.output === "string") {
         pendingUser.toolOutputs.push(p.output.replace(/\s+/g, " ").trim());
       }

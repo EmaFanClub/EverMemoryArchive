@@ -52,7 +52,8 @@ describe("Runtime hygiene: zero-noise memory, silent wakeup short-circuit, and A
     const turns = parseSessionTraceTurns(trace, { sessionId: "sess-1" });
     expect(turns).toHaveLength(1);
     expect(turns[0].inputText).toBe("今晚听什么歌");
-    expect(turns[0].actionText).toContain("木吉他翻唱");
+    // An XML World reply without a matching post is still a draft.
+    expect(turns[0].actionText).toBe("");
   });
 
   it("short-circuits idle_wakeup without waking actor.session when daily cap or cooldown blocks posting", async () => {

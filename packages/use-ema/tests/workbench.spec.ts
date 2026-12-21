@@ -1104,10 +1104,16 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
             payload: {
               type: "tool_call",
               name: "exec_command",
+              tool_call_id: "post-1",
               arguments: JSON.stringify({
                 command: 'ema world post /world/qqbot/actions/message.post --channel "qqbot:c2c:u1" --message "在呢，这么晚还没睡呀"',
               }),
             },
+          }),
+          JSON.stringify({
+            type: "model_msg",
+            payload: { type: "tool_call_output", tool_call_id: "post-1",
+              output: JSON.stringify({ ok: true, messageId: "sent-1" }) },
           }),
           JSON.stringify({
             type: "model_msg",
