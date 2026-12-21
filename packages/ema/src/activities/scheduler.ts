@@ -91,17 +91,9 @@ export class EmaActivityScheduler {
     if (this.disposed || !this.started) return;
     const nowMs = this.now();
     const nextSelfSchedule = this.store.getNextPendingSelfSchedule(this.pinnedRoute);
-    let earliestDueAtMs: number | null = null;
-    if (this.pinnedRoute) {
-      const upcoming = this.store.listUpcomingOpenLoops({
-        ...this.pinnedRoute,
-        dueAfterMs: nowMs,
-        limit: 1,
-      });
-      if (upcoming[0]?.dueAtMs) {
-        earliestDueAtMs = upcoming[0].dueAtMs;
-      }
-    }
+    const earliestDueAtMs = this.pinnedRoute
+      ? this.store.nextOpenLoopDueAtMs(this.pinnedRoute, nowMs)
+      : null;
 
     const startupHints = isInitialStart
       ? this.store.getStartupPacingHints(this.pinnedRoute)
@@ -278,18 +270,6 @@ export class EmaActivityScheduler {
         };
       }
 
-      // Separate due vs upcoming queries so old undated loops never crowd out genuinely due hooks.
-      const dueOpenLoops = this.store.listDueOpenLoops({
-        ...targetRoute,
-        dueBeforeMs: startMs,
-        limit: 10,
-      });
-      const upcomingOpenLoops = this.store.listUpcomingOpenLoops({
-        ...targetRoute,
-        dueAfterMs: startMs,
-        limit: 10,
-      });
-
       const hoursSinceLastUserMessage =
         initialStats.targetLastInboundAtMs !== null && startMs >= initialStats.targetLastInboundAtMs
           ? (startMs - initialStats.targetLastInboundAtMs) / 3600_000
@@ -375,8 +355,6 @@ export class EmaActivityScheduler {
         sentTodayCount: initialStats.personaSentTodayCount,
         unansweredSinceUserCount: initialStats.targetUnansweredStreak,
         isNightlightCheckin,
-        dueOpenLoops,
-        upcomingOpenLoops,
         preview,
       }).catch((err): IdleWakeupActorSessionOutcome => ({
         acted: false,

@@ -405,7 +405,15 @@ describe("Zero-Side-Effect DryRun & Pinned Route", () => {
       ...pinnedRoute, id: "songs", title: "淘歌", summary: "约好五分钟后分享",
       dueAtMs: baseMs + 5 * 60_000, createdAtMs: baseMs,
     };
-    restoreFullActivityBackup(dbPath, { openLoops: [loop] });
+    restoreFullActivityBackup(dbPath, {
+      openLoops: [
+        loop,
+        { ...loop, id: "undated", dueAtMs: null },
+        { ...loop, id: "past", dueAtMs: baseMs - 1 },
+        { ...loop, id: "elsewhere", scope: "other", dueAtMs: baseMs + 1 },
+        { ...loop, id: "closed", status: "resolved", dueAtMs: baseMs + 2 },
+      ],
+    });
     const store = new EmaActivityStore(dbPath);
 
     // Simulate: user just chatted asking for songs (so `targetLastInboundAtMs` is fresh)

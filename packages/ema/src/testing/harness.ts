@@ -19,7 +19,6 @@ import path from "node:path";
 import { EmaConversationFlowTracker, type ConversationFlowSnapshot } from "../activities/flow-state.js";
 import { EmaActivityStore } from "../activities/store.js";
 import type {
-  OpenLoopRecord,
   SelfScheduleRecord,
 } from "../activities/types.js";
 import {
@@ -706,7 +705,6 @@ export class EmaTestHarness {
     policyReason?: string;
     dueSelfSchedule?: SelfScheduleRecord | null;
     isNightlightCheckin?: boolean;
-    dueOpenLoops?: OpenLoopRecord[];
     softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
     commonGround?: CommonGroundMap;
   }): Promise<EmaTestTurnResult> {
@@ -742,7 +740,6 @@ export class EmaTestHarness {
         upcomingSelfSchedules,
         isNightlightCheckin: options?.isNightlightCheckin,
         unansweredSinceUserCount: options?.consecutiveUnansweredCount,
-        dueOpenLoops: options?.dueOpenLoops,
         softThreads: options?.softThreads,
         commonGround: options?.commonGround,
       },

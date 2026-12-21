@@ -11,7 +11,6 @@ import { formatBatchToXml } from "../input-batcher.js";
 import { formatFlowStateXml, type ConversationFlowSnapshot } from "../activities/flow-state.js";
 import { formatSelfScheduleLocalTime } from "../activities/self-schedule.js";
 import type {
-  OpenLoopRecord,
   SelfScheduleRecord,
 } from "../activities/types.js";
 import type { CommonGroundMap } from "../cognition/types.js";
@@ -369,8 +368,6 @@ export interface BuildWorldIdleWakeupPromptEvent extends InitiativeContext {
   sentTodayCount?: number;
   unansweredSinceUserCount?: number;
   isNightlightCheckin?: boolean;
-  dueOpenLoops?: ReadonlyArray<OpenLoopRecord>;
-  upcomingOpenLoops?: ReadonlyArray<OpenLoopRecord>;
   interestsTopics?: ReadonlyArray<string>;
   softThreads?: ReadonlyArray<{ topic: string; context: string; updatedAt?: string }>;
   commonGround?: CommonGroundMap;

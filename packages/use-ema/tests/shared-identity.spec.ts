@@ -47,8 +47,6 @@ const event = {
   preview: false,
   policyReason: "allowed",
   hoursSinceLastUserMessage: 3,
-  dueOpenLoops: [],
-  upcomingOpenLoops: [],
   localTimeText: "13:00",
   dayOfWeek: "Thu",
 };

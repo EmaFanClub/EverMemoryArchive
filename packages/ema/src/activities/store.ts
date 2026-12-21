@@ -13,7 +13,6 @@ import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
   mapJournalRow,
-  mapLoopRow,
   openActivitiesDb,
   queryDeliveryStatsOnDb,
   type ActivityDeliveryStats,
@@ -34,7 +33,6 @@ import {
 } from "./self-schedule.js";
 import type {
   DreamJournalEntry,
-  OpenLoopRecord,
   OpenLoopStatus,
   ProactiveDeliveryRecord,
   SelfScheduleKind,
@@ -80,53 +78,16 @@ export class EmaActivityStore {
     return Number(row?.cnt ?? 0);
   }
 
-  /**
-   * Lists genuinely due loops (`due_at_ms IS NOT NULL AND due_at_ms <= dueBeforeMs`) separately
-   * from undated/upcoming loops so old undated loops can never crowd out due hooks.
-   */
-  listDueOpenLoops(params: {
-    world: string;
-    channelId: string;
-    scope: string;
-    dueBeforeMs: number;
-    limit?: number;
-  }): OpenLoopRecord[] {
+  nextOpenLoopDueAtMs(route: RouteKey, afterMs: number): number | null {
     this.assertOpen();
-    const limit = Math.max(1, Math.min(100, params.limit ?? 10));
-    const rows = this.db
+    const row = this.db
       .prepare(`
-        SELECT * FROM open_loops
+        SELECT MIN(due_at_ms) AS due FROM open_loops
         WHERE status IN ('open', 'followed_up')
-          AND world = ? AND channel_id = ? AND scope = ?
-          AND due_at_ms IS NOT NULL AND due_at_ms <= ?
-        ORDER BY due_at_ms ASC
-        LIMIT ?
+          AND world = ? AND channel_id = ? AND scope = ? AND due_at_ms > ?
       `)
-      .all(params.world, params.channelId, params.scope, params.dueBeforeMs, limit);
-    return rows.map(mapLoopRow);
-  }
-
-  listUpcomingOpenLoops(params: {
-    world: string;
-    channelId: string;
-    scope: string;
-    dueAfterMs: number;
-    limit?: number;
-  }): OpenLoopRecord[] {
-    this.assertOpen();
-    const limit = Math.max(1, Math.min(100, params.limit ?? 10));
-    const rows = this.db
-      .prepare(`
-        SELECT * FROM open_loops
-        WHERE status IN ('open', 'followed_up')
-          AND world = ? AND channel_id = ? AND scope = ?
-          AND (due_at_ms IS NULL OR due_at_ms > ?)
-        ORDER BY CASE WHEN due_at_ms IS NULL THEN 1 ELSE 0 END ASC,
-                 COALESCE(due_at_ms, created_at_ms) ASC
-        LIMIT ?
-      `)
-      .all(params.world, params.channelId, params.scope, params.dueAfterMs, limit);
-    return rows.map(mapLoopRow);
+      .get(route.world, route.channelId, route.scope, afterMs);
+    return row?.due == null ? null : Number(row.due);
   }
 
   /**
