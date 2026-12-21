@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { constants, openSync, closeSync, fstatSync, readFileSync, realpathSync, lstatSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { continuousMemory, readEpisodeFeed } from "./continuous-memory.js";
+import { readEpisodeFeed } from "./continuous-memory.js";
 import { homedir } from "node:os";
 import { historyWindow } from "./history-window.js";
 
@@ -170,9 +170,6 @@ export function actorFrame(binding:ActorBinding,now=Date.now()):ActorFrame {
 }
 
 const evidence = (x:unknown)=>JSON.stringify(x).replace(/</g,"\\u003c").replace(/>/g,"\\u003e").replace(/&/g,"\\u0026");
-export function actorTurn(frame:ActorFrame,event:ActorEvent,ceiling=4100){
-  return actorProjection(frame,event,ceiling).context;
-}
 
 /** The model, anti-echo gate and Inspector all refer to the same final slice.
  * Only included may cross the diagnostic boundary. */
@@ -230,7 +227,7 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,ceiling=4100,d
     const available=Math.min(4096, room-1, ceiling-Buffer.byteLength(base)-1);
     if(!recorded || recorded.scope.actor!==data.actor || recorded.scope.space!==data.space ||
        !Number.isSafeInteger(available) || available<=0)return;
-    const view=continuousMemory(recorded.events,recorded.scope,recorded.now,{maxBytes:available});
+    const view=recorded.slice(available);
     if(!view.events.length)return;
     return {context:view.text+"\n"+base, recentContext:base, episodeKey:actorDigest(view.text), included:[...included,"continuous"],
       memoryStats:{count:view.events.length,bytes:view.bytes,omitted:view.omitted,truncated:recorded.truncated}};

@@ -22,6 +22,23 @@ describe("unranked receipt baseline", () => {
     expect(readEpisodeFeed({...feed,asOf:t+1},scope,t)).toBeUndefined();
   });
 
+  it("binds once, quarantines conflicts and fits only the same immutable evidence", () => {
+    const grant = {...scope};
+    const row = {...event, id:"keep", startedAt:t-3, at:t-2};
+    const loaded = readEpisodeFeed({...feed, asOf:t-1, events:[
+      row, row, {...row, id:"invalid", startedAt:t-1}, {...row, space:"foreign", outcome:"failed"},
+      {...row, at:t, outcome:"cancelled"}, {...row,id:"bad"}, {...row,id:"bad",action:"other"},
+    ]},grant,t)!;
+    grant.space = row.action = "changed";
+    expect(loaded.scope.space).toBe(scope.space);
+    expect(loaded.events.map(e=>e.id)).toEqual(["keep"]);
+    const view = loaded.slice(4096);
+    expect(view.events[0]).toBe(loaded.events[0]);
+    expect(view.text).toContain("+listen");
+    expect(loaded.slice(view.bytes-1).events).toHaveLength(0);
+    expect(loaded.slice(view.bytes)).toEqual(view);
+  });
+
   it("keeps evidence identical when only restraint changes, including tight envelopes", () => {
     const rows = [event,{...event,id:"two",participant:"together",outcome:"failed"}];
     const maxBytes = continuousMemory(rows,scope,t).bytes-1;

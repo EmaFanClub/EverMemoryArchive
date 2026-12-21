@@ -16,7 +16,7 @@ import type {
   SceneMemoryIndexItem,
   ScriptLineType,
   WashedDataset,
-} from "./types.js";
+} from "../cognition/types.js";
 import { washGalgameScript } from "./dataset.js";
 
 export interface PersonaTomlBundle {

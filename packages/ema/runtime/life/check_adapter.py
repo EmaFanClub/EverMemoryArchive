@@ -115,6 +115,7 @@ export async function* streamProjectModel(args,finish){
                 choice=plan
             return extra(home,ex,send,choose)
         q=l.question(ex.now)
+        assert "events" not in q  # history already travels in the scoped actor frame
         check_pressure(home,q)
         assert not q.get("contact") and "cook" in q['allowed']
         q['review']=dict(events=[dict(id=3,action='hug',status='cancelled',ago=92)])
@@ -195,9 +196,12 @@ def check_pressure(home,q):
     patch="""
 export function assembleActorTurn(...args){
  const a=fixture(...args)
- a.supplement=room=>room<641?undefined:{
+ let fits=0
+ a.supplement=room=>{
+   if(++fits>1)throw Error("projected history twice")
+   return room<641?undefined:{
    context:'e'.repeat(640)+'\\n'+a.context,
-   memoryStats:{bytes:640},included:['dialogue','continuous']}
+   memoryStats:{bytes:640},included:['dialogue','continuous']}}
  return a
 }
 """
@@ -208,7 +212,7 @@ export function assembleActorTurn(...args){
         assert p.returncode==0,p.stdout
         return json.loads(next(t[5:] for t in p.stdout.splitlines() if t.startswith(b'LIFE ')))
     try:
-        state=dict(q,lines=['a'],items=[],events=[],notice='')
+        state=dict(q,lines=['a'],items=[],notice='')
         first=dry(state)['requestBytes']
         for slack in (700,120):
             state['notice']='p'*(16384-first-slack)
@@ -217,8 +221,7 @@ export function assembleActorTurn(...args){
             write(module,original.replace('const assembleActorTurn=', 'const fixture=')+patch)
             after=dry(state)
             assert after['included']==['dialogue','continuous'] and after['requestBytes']<=16384
-            if slack==700:assert after['requestBytes']==before['requestBytes']+641
-            else:assert before['requestBytes']>16384-641
+            assert after['requestBytes']==before['requestBytes']+641
             write(module,original)
         print('actor: 640-byte receipt fits both a roomy and a nearly full clock tick')
     finally:

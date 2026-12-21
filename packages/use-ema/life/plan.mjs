@@ -79,6 +79,7 @@ try{
  const actor=assembleActorTurn(role,'default_project',event,Date.now(),
    {deferMemory:true,...(checking && process.env.EMA_CHECK_BINDING ? {root:process.env.EMA_CHECK_BINDING} : {})})
  if(!actor||actor.identity.length<100)throw Error()
+ const quiet=event==='clock'&&!state.contact&&!state.window&&!personal.includes('attention')
  const uniConfig={system_prompt:actor.identity+'\n\n'+protocol,thinking_level:core.mapThinkingLevel('low'),thinking_summary:false,max_tokens:768}
  // Prefer the common projection byte-for-byte. Only shrink optional material
  // if the current observation actually fills the transport.
@@ -105,19 +106,18 @@ try{
  // Reserve a small budget for the actor's own thread before projecting evidence;
  // never refer to reading lines or memories removed from the request.
  const targetBytes=(lifeSource?.access?13200:lifeSource?14080:16384)-(frame?.image?2200:frame?600:0)
+ if(quiet && size()>Math.min(targetBytes,16384-1024))
+   uniConfig.system_prompt=uniConfig.system_prompt.replace(protocol,clockProtocol)
  if(size()>targetBytes)world=describe(false)
  while(size()>targetBytes && state.items?.length>1)state.items.pop()
- while(size()>targetBytes && state.events?.length>1)state.events.shift()
  while(size()>targetBytes && state.lines?.length>1){
    state.lines.pop()
    state.partialLines=true
  }
  if(size()>16384)delete state.review
  if(size()>16384){
-   const ceiling=16384-Buffer.byteLength(uniConfig.system_prompt+'\n'+world+'\n'+JSON.stringify(state))
-   const bounded=assembleActorTurn(role,'default_project',event,Date.now(),{ceiling,deferMemory:true,
-     ...(checking && process.env.EMA_CHECK_BINDING ? {root:process.env.EMA_CHECK_BINDING} : {})})
-   if(!bounded||bounded.fence!==actor.fence)throw Error()
+   const bounded=actor.refit(16384-size()+Buffer.byteLength(actor.context))
+   if(!bounded)throw Error()
    Object.assign(actor,bounded)
  }
  if(size()>16384)throw Error()
@@ -167,23 +167,8 @@ try{
      visionOffered=true
    }catch{uniConfig.system_prompt=before;image=undefined;visualText=''}
  }
- // The 16 KiB cap includes memory. Reclaim optional menu labels and the
- // verbose form of duplicated hints before dropping receipts. Never displace
- // a reading line, a live observation, a choice, or outside-contact rules.
- const reference=actor.supplement?.(4097)
- const quiet=event==='clock'&&!state.contact&&!state.window&&!personal.includes('attention')
- const fitsReference=()=>!reference||size()+1+reference.memoryStats.bytes<=16384
- const standard=actor.identity+'\n\n'+protocol
- if(!fitsReference()&&quiet&&uniConfig.system_prompt.startsWith(standard))
-   uniConfig.system_prompt=actor.identity+'\n\n'+clockProtocol+uniConfig.system_prompt.slice(standard.length)
- if(!fitsReference())world=describe(false)
- if(!fitsReference()&&quiet&&opportunity&&state.life&&!state.life.outside&&
-     uniConfig.system_prompt.endsWith(opportunity.prompt)){
-   const concise=opportunity.brief+'\nthought非要求；last仅回执。'
-   if(Buffer.byteLength(concise)<Buffer.byteLength(opportunity.prompt))
-     uniConfig.system_prompt=uniConfig.system_prompt.slice(0,-opportunity.prompt.length)+concise
- }
- const extra=fitsReference()?reference:actor.supplement?.(16384-size())
+ // Memory uses the remaining bytes. It cannot rewrite this turn's instructions.
+ const extra=actor.supplement?.(16384-size())
  if(extra)Object.assign(actor,extra)
  if(size()>16384)throw Error("actor envelope overflow")
  const {included}=actor

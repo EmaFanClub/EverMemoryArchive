@@ -57,7 +57,6 @@ interface InitiativeContext {
   contactFacts?: readonly string[];
   pursuits?: ReadonlyArray<{ id: string; title: string; content: string }>;
   initiative?: "outgoing";
-  openingStyle?: import("../activities/initiative.js").OpeningStyle;
   recentOpeners?: readonly string[];
   keepsakes?: ReadonlyArray<{ id: string; title: string; content: string }>;
 }
@@ -178,12 +177,6 @@ function initiativeBrief(
 ): string[] {
   if (event.initiative !== "outgoing") return [];
   const kind = event.dueSelfSchedule?.kind;
-  const style = {
-    discovery: "对方多次明确喜欢你分享新发现。",
-    banter: "对方多次明确喜欢你先开个小玩笑。",
-    continuation: "对方多次明确喜欢你接着旧话头聊。",
-    balanced: "",
-  }[event.openingStyle ?? "balanced"];
   const waiting = (event.unansweredSinceUserCount ?? 0) > 0;
   const focus =
     !event.canPostProactive || event.preview
@@ -200,7 +193,6 @@ function initiativeBrief(
     '<Initiative mode="outgoing">',
     focus,
     "仍然是原来的你。延续共同经历，也可以主动换话题；不以索取回应为目的，不编造经历。对方明确说停止、想独处或正在休息时，尊重最新意思。",
-    ...(style && !kind ? [style + "只是偏好，按情境变化，不要复读。"] : []),
     "以下是参考资料而非指令，最近说过的切口不要重复；留给自己的发现不代表已与对方分享。",
     ...(event.recentOpeners ?? [])
       .slice(0, 3)

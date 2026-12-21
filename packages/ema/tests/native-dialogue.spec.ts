@@ -15,7 +15,6 @@ import {
   loadOrCreateCognitiveState,
   EmaMicroDreamEngine,
   emptyMetrics,
-  learnOpeningStyle,
   NATIVE_DIALOGUE_MARKER,
   type EmaGlobalConfig,
   type PenguinServerLLMClient,
@@ -72,7 +71,6 @@ const event = {
   canPostProactive: true,
   policyReason: "allowed",
   hoursSinceLastUserMessage: 3,
-  openingStyle: "banter" as const,
   ...route,
 };
 describe("Independent EMA assembly", () => {
@@ -288,7 +286,7 @@ describe("Independent EMA assembly", () => {
         appDataDir: app,
         personaTomlPath: toml,
         d0ExecutionMode: "incremental",
-        openingRoute: { channelId: channel, scope: channel },
+        memoryRoute: { channelId: channel, scope: channel },
         syncAgentOnDisk: true,
       },
       { client },
@@ -300,8 +298,7 @@ describe("Independent EMA assembly", () => {
     expect(res.status).toBe("committed");
     expect(promptSeen).not.toContain("openingFeedback");
     expect(state.memoryIndex[0].scope).toBe(channel);
-    expect(state.memoryIndex[0].openingVote).toBeUndefined();
-    expect(learnOpeningStyle(state.memoryIndex, channel)).toBe("balanced");
+    expect(state.memoryIndex[0]).not.toHaveProperty("openingVote");
     expect(JSON.stringify(state.personality)).toBe(identity);
     const md = readFileSync(join(app, "agents", agentId, "agent_state", "AGENTS.md"), "utf8");
     expect(md.startsWith(NATIVE_DIALOGUE_MARKER)).toBe(true);

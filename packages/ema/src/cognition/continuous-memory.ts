@@ -59,11 +59,16 @@ export function episodeReceipt(raw: unknown, scope: MemoryScope): EpisodeReceipt
  * than treating the latest packet as the truth. Check time BEFORE deduplication.
  */
 export function receiptWindow(input: readonly unknown[], scope: MemoryScope, now: number) {
+  return fold(input, scope, now);
+}
+
+function fold(input: readonly unknown[], scope: MemoryScope, now: number, asOf?: number) {
   if (!stamp(now) || !scoped(scope)) throw Error("invalid memory boundary");
   const byId = new Map<string, EpisodeReceipt | null>();
   for (const item of input) {
-    const row = episodeReceipt(item, scope);
-    if (!row || row.at <= now - CONTINUOUS_WINDOW_MS || row.at > now) continue;
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const row = episodeReceipt(asOf === undefined ? item : {...scope, ...item}, scope);
+    if (!row || row.at <= now - CONTINUOUS_WINDOW_MS || row.at > (asOf ?? now)) continue;
     const prev = byId.get(row.id);
     if (prev === undefined) byId.set(row.id, row);
     else if (prev && JSON.stringify(prev) !== JSON.stringify(row)) byId.set(row.id, null);
@@ -83,12 +88,15 @@ const bytes = (s: string) => Buffer.byteLength(s, "utf8");
  */
 export function continuousMemory(input: readonly EpisodeReceipt[], scope: MemoryScope, now: number,
                                  options: MemoryOptions = {}): MemorySlice {
+  return project(receiptWindow(input, scope, now), options);
+}
+
+function project(all: readonly EpisodeReceipt[], options: MemoryOptions): MemorySlice {
   const limit = options.maxBytes ?? 4096;
   const offset = options.utcOffsetMinutes;
   if (!Number.isSafeInteger(limit) || limit < 0 ||
       (offset !== undefined && (!Number.isInteger(offset) || Math.abs(offset) > 840)))
     throw Error("invalid memory budget or offset");
-  const all = receiptWindow(input, scope, now);
   const mechanisms = options.mechanisms ?? [];
   const ids = new Set(mechanisms.map(m => m.id));
   if (ids.size !== mechanisms.length || [...ids].some(k => !name(k) || k === "restraint") ||
@@ -140,11 +148,10 @@ export function readEpisodeFeed(raw: unknown, scope: MemoryScope, now: number) {
       feed.space !== scope.space || !stamp(feed.asOf) || feed.asOf > now ||
       !Array.isArray(feed.events) || feed.events.length > 2048 ||
       typeof feed.truncated !== "boolean") return;
-  const rows: EpisodeReceipt[] = [];
-  for (const item of feed.events) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const e = episodeReceipt({...scope, ...item}, scope);
-    if (e && e.at <= feed.asOf) rows.push(e);
-  }
-  return {scope, now, events:receiptWindow(rows, scope, now), truncated:feed.truncated};
+  // Freeze the grant and fold once; fitting the same turn to another byte budget
+  // must not re-read the feed or re-authorize a mutated caller object.
+  const grant = Object.freeze({actor:scope.actor, space:scope.space, source:scope.source});
+  const events = fold(feed.events, grant, now, feed.asOf);
+  return Object.freeze({scope:grant, events, truncated:feed.truncated,
+    slice: (maxBytes: number) => project(events, {maxBytes})});
 }

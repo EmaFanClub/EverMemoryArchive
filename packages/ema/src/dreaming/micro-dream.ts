@@ -13,7 +13,6 @@
  */
 
 import path from "node:path";
-import { groundedOpeningVote, openingFeedbackTask } from "../activities/initiative.js";
 import {
   DEFAULT_COMMON_GROUND_DIMENSIONS,
   type CommonGroundMap,
@@ -96,7 +95,7 @@ export class EmaMicroDreamEngine {
   public readonly selector: DreamSampleSelector;
   public readonly teacher: DreamForgettingTeacher;
   private readonly getOpenLoopsForScope?: EmaMicroDreamConfig["getOpenLoopsForScope"];
-  private readonly openingRoute?: EmaMicroDreamConfig["openingRoute"];
+  private readonly memoryRoute?: EmaMicroDreamConfig["memoryRoute"];
   private readonly dialogue?: EmaMicroDreamConfig["dialogue"];
   private readonly onOpenLoopsExtracted?: EmaMicroDreamConfig["onOpenLoopsExtracted"];
 
@@ -154,7 +153,7 @@ export class EmaMicroDreamEngine {
         model: this.config.model,
       });
     this.dialogue = config.dialogue;
-    this.openingRoute = config.openingRoute;
+    this.memoryRoute = config.memoryRoute;
     this.getOpenLoopsForScope = config.getOpenLoopsForScope;
     this.onOpenLoopsExtracted = config.onOpenLoopsExtracted;
   }
@@ -301,9 +300,9 @@ export class EmaMicroDreamEngine {
             scope: primaryScope,
           })
         : [];
-    const openingRoute = this.openingRoute &&
-      newTurns.every(t => t.channel === this.openingRoute?.channelId)
-      ? this.openingRoute : undefined;
+    const memoryRoute = this.memoryRoute &&
+      newTurns.every(t => t.channel === this.memoryRoute?.channelId)
+      ? this.memoryRoute : undefined;
     const d0Prompt = buildMicroDreamD0Prompt({
       singleExplicitScope,
       targetCharacter: this.config.targetCharacter,
@@ -315,7 +314,7 @@ export class EmaMicroDreamEngine {
       archiveRef,
       newTurns,
       existingOpenLoops,
-    }) + (openingRoute && this.dialogue !== "native" ? "\n" + openingFeedbackTask : "");
+    });
 
     const forkRes =
       this.config.d0ExecutionMode === "incremental"
@@ -370,10 +369,6 @@ export class EmaMicroDreamEngine {
       };
     }
 
-    const vote = openingRoute && this.dialogue !== "native"
-      ? groundedOpeningVote(extractJsonFromLlm<{ openingFeedback?: unknown }>(forkRes.text)?.openingFeedback,
-          newTurns, openingRoute.timeZone)
-      : undefined;
     const newSceneItem: SceneMemoryIndexItem = {
       sceneId,
       order: nextOrder,
@@ -385,8 +380,7 @@ export class EmaMicroDreamEngine {
       keyFacts,
       archiveRef,
       ...(singleExplicitScope && primaryScope ? { scope: primaryScope } : {}),
-      ...(openingRoute ? { scope: openingRoute.scope } : {}),
-      ...(vote ? { openingVote: vote } : {}),
+      ...(memoryRoute ? { scope: memoryRoute.scope } : {}),
     };
 
     // Apply idempotent Open-Loop delta BEFORE advancing D_0 cursor so a SQLite failure is retryable!

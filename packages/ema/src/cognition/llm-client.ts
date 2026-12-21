@@ -215,7 +215,7 @@ export class PenguinServerLLMClient {
    */
   async triggerRouteSessionContextRefresh(
     sessionIdOrSuffix: string,
-    agentId = "aoi_rei",
+    agentId: string,
     timeoutMs = 90_000,
   ): Promise<boolean> {
     const meta = await this.resolveRouteSession(agentId, sessionIdOrSuffix);

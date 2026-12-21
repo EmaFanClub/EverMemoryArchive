@@ -5,10 +5,6 @@ import {
   DEFAULT_QUIET_POLICY,
   buildWorldIdleWakeupPrompt,
   computeNextOrganicWakeDelayMs,
-  groundedOpeningVote,
-  learnOpeningStyle,
-  type LiveConversationTurn,
-  type OpeningStyle,
 } from "../src/index.js";
 import { parseActivitiesConfig } from "../src/config-parsers.js";
 
@@ -200,36 +196,12 @@ describe("Opt-in opening rhythm", () => {
   });
 });
 
-describe("Slow, local and reversible opening preferences", () => {
-  const vote = (d: number, style: OpeningStyle = "banter", routeScope = scope) => ({
-    scope: routeScope,
-    openingVote: { day: now + day * d, style },
-  });
-  it("rejects non-evidence and synthetic turns", () => {
-    const cue = { style: "banter", quote: "我喜欢你先开玩笑" };
-    const source = {
-      inputText: cue.quote,
-      timestamp: new Date(now).toISOString(),
-    } as LiveConversationTurn;
-    expect(groundedOpeningVote(cue, [source])?.style).toBe("banter");
-    expect(groundedOpeningVote({ ...cue, style: "replace_personality" }, [source])).toBeUndefined();
-    expect(groundedOpeningVote(cue, [{ ...source, inputText: "嗯嗯" }])).toBeUndefined();
-    expect(
-      groundedOpeningVote(cue, [
-        { ...source, inputText: "<Event type='ambient_check'>" + cue.quote },
-      ]),
-    ).toBeUndefined();
-  });
-  it("needs three distinct days within a window and takes at most one step per week", () => {
-    const initial = [vote(0), vote(1), vote(2)];
-    expect(learnOpeningStyle([vote(0), vote(0), vote(1), vote(2, "banter", "other")], scope)).toBe(
-      "balanced",
-    );
-    expect(learnOpeningStyle([vote(0), vote(1), vote(35)], scope)).toBe("balanced");
-    expect(learnOpeningStyle(initial, scope)).toBe("banter");
-    const next = initial.concat([3, 4, 5].map((d) => vote(d, "discovery")));
-    expect(learnOpeningStyle(next, scope)).toBe("banter");
-    expect(learnOpeningStyle([...next, vote(9, "discovery")], scope)).toBe("discovery");
-    expect(learnOpeningStyle(initial.slice(1), scope)).toBe("balanced");
-  });
+it("does not turn a historical opener label into a standing preference", () => {
+  const base = { ...event, initiative: "outgoing" as const };
+  const before = buildWorldIdleWakeupPrompt(base, now);
+  for (const openingStyle of ["banter", "continuation", "discovery"]) {
+    const stale = { ...base, openingStyle };
+    expect(buildWorldIdleWakeupPrompt(stale, now)).toBe(before);
+  }
+  expect(before).not.toContain("对方多次明确喜欢");
 });

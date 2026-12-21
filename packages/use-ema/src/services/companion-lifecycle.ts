@@ -11,7 +11,6 @@ import {
   refreshDiscoveryShelf,
   EmaActivityScheduler,
   EmaActivityStore,
-  EmaDreamEngine,
   EmaMicroDreamCoordinator,
   EmaMicroDreamEngine,
   PenguinServerLLMClient,
@@ -21,15 +20,12 @@ import {
   readActivityStoreSnapshot,
   readColdArchiveRecords,
   readPersonalMemoSnapshot,
-  learnOpeningStyle,
   cognitionFor,
   memoryModelsFor,
   resolveEffectiveWakeBand,
-  startParallelRouteSessionConsolidator,
   type ActivitySchedulerStatus,
   type EmaGlobalConfig,
   type MicroDreamCoordinatorStatus,
-  type ParallelRouteSessionConsolidatorHandle,
   type QuietPolicyConfig,
   type ReadingAgents,
 } from "@prism-shadow/EverMemoryArchive";
@@ -48,13 +44,10 @@ import { dispatchWorldIdleWakeupToAgentSession } from "./world-dispatch.js";
 export function readOpeningContext(personaDir: string, scope: string, native: boolean) {
   if (!scope.trim()) return {}; // empty scope would mean an unfiltered snapshot
   try {
-    const statePath = path.join(personaDir, "cognitive-state.json");
-    const scenes = !native && fs.existsSync(statePath)
-      ? JSON.parse(fs.readFileSync(statePath, "utf8")).memoryIndex : [];
     const keepsakes = readPersonalMemoSnapshot(path.join(personaDir, "personal-memo.sqlite"), {
       scope, tag: "keepsake", kind: "memo", status: "open", limit: 3,
     }).items;
-    if (!native) return { keepsakes, openingStyle: learnOpeningStyle(scenes, scope) };
+    if (!native) return { keepsakes };
     // A question left for myself is not a result, a shared interest or a promise.
     const pursuits = readPersonalMemoSnapshot(path.join(personaDir, "personal-memo.sqlite"), {
       scope, tag: "pursuit", kind: "memo", status: "open", limit: 2,
@@ -80,76 +73,6 @@ function loadTrainedCheckpointPersonality(personaDir: string) {
     warnNonFatal("companion-lifecycle", err);
   }
   return undefined;
-}
-
-/**
- * Attaches EMA's non-blocking RFC-0006/RFC-0007 parallel prefix compactor & dreaming engine
- * to a companion's live persistent Penguin Route Session so that `short_prefix + remaining_tail < threshold`.
- */
-export function attachCompanionParallelConsolidator(options: {
-  personaId: string;
-  routeSessionId: string;
-  personasDir: string;
-  globalCfg: EmaGlobalConfig;
-  runtime?: UseEmaRuntimeOptions;
-  projectId?: string;
-  pollIntervalMs?: number;
-  contextBudgetThresholdTokens?: number;
-}): ParallelRouteSessionConsolidatorHandle {
-  const safeId = assertSafeId(options.personaId, "persona id");
-  const persona = getPersona(safeId, options.personasDir, options.globalCfg);
-  const charName =
-    persona?.parsed?.persona?.persona?.display_name ||
-    persona?.parsed?.persona?.persona?.name ||
-    safeId;
-  const protagonistName = persona?.profile?.owner || "主人";
-  const agentId = toAgentId(safeId);
-  const personaDir = path.join(options.personasDir, safeId);
-  const statePath = path.join(personaDir, "cognitive-state.json");
-  const archiveDbPath = path.join(personaDir, "cold-archive.sqlite");
-  const projectId = options.projectId || "default_project";
-  const { baseUrl, token } = resolvePenguinServerConnection(options.runtime?.dataRoot);
-
-  const trainedPersonality = loadTrainedCheckpointPersonality(personaDir);
-  const state = loadOrCreateCognitiveState({
-    statePath,
-    agentId,
-    companionName: charName,
-    protagonistName,
-    ...(trainedPersonality ? { initialPersonality: trainedPersonality } : {}),
-  });
-  if (
-    trainedPersonality?.goldenExemplars?.length &&
-    (!state.personality.goldenExemplars || state.personality.goldenExemplars.length === 0)
-  ) {
-    state.personality.goldenExemplars = [...trainedPersonality.goldenExemplars];
-  }
-
-  const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
-  const dreamer = new EmaDreamEngine(
-    {
-      targetCharacter: charName,
-      protagonistCharacter: protagonistName,
-      companionAgentId: agentId,
-      evaluatorAgentId: agentId,
-      archiveDbPath,
-      statePath,
-      syncAgentOnDisk: true,
-    },
-    { client },
-  );
-
-  return startParallelRouteSessionConsolidator({
-    dreamer,
-    state,
-    routeSessionId: options.routeSessionId,
-    pollIntervalMs: options.pollIntervalMs ?? 60_000,
-    minNewTurnsForCompact: 4,
-    dreamEveryNScenes: 3,
-    contextBudgetThresholdTokens: options.contextBudgetThresholdTokens ?? 48_000,
-    refreshContextOnThreshold: true,
-    appDataDir: options.globalCfg.appDataDir,
-  });
 }
 
 /**
@@ -282,7 +205,7 @@ export function createCompanionMicroDreamCoordinator(options: {
       syncAgentsPolicy: options.syncAgentsPolicy ?? "on_idle_or_d1",
       d0ExecutionMode: "incremental",
       ...(pinned?.initiative === "outgoing" ? {
-        openingRoute: { channelId: pinned.channelId, scope: pinned.scope, timeZone: pinned.quietPolicy?.timeZone },
+        memoryRoute: { channelId: pinned.channelId, scope: pinned.scope },
       } : {}),
       dialogue,
       ...memoryModelsFor(options.globalCfg, safeId),

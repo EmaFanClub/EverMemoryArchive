@@ -1,19 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildPersonaTomlDataset,
   createInitialPersonalityTemplate,
-  EmaPersonaTrainer,
   extractJsonFromLlm,
-  filterPostTrainingMemoryIndex,
-  formatInputLine,
   formatMemoryIndexMarkdown,
-  formatTargetActionLines,
   parseStudentTurnOutput,
   renderCompanionAgentsMd,
-  washGalgameScript,
   type LlmCallResponse,
   type RawGalgameScript,
 } from "../src/index.js";
+import {
+  buildPersonaTomlDataset, EmaPersonaTrainer, filterPostTrainingMemoryIndex,
+  formatInputLine, formatTargetActionLines, washGalgameScript, runModelAndThinkingAblation,
+} from "../src/training/index.js";
 
 const SYNTHETIC_SCRIPT: RawGalgameScript = {
   schema_version: "1.0.0",
@@ -511,4 +509,10 @@ describe("EMA Training Prototype (RFC-0003 / RFC-0004 / RFC-0005)", () => {
     expect(targetFormatted.explicitOS).toBe("已经带了圆括号的独白");
     expect(targetFormatted.gtActionText).toBe("（静静把温暖的汤卡推到屏幕角落）");
   });
+});
+
+it("never silently starts a built-in model sweep", async () => {
+  await expect(runModelAndThinkingAblation({
+    scenes: [], candidates: [], teacherModel: {provider:"test",modelId:"test",thinkingLevel:"low"},
+  })).rejects.toThrow("Explicit candidates");
 });

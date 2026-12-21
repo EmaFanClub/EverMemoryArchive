@@ -3,11 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  EmaDreamEngine,
   loadOrCreateCognitiveState,
-  startParallelRouteSessionConsolidator,
   type LlmCallResponse,
 } from "../src/index.js";
+import { EmaDreamEngine, startParallelRouteSessionConsolidator } from "../src/dreaming/dreamer.js";
 
 function makeMockMetrics() {
   return {

@@ -2,13 +2,11 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  DEFAULT_SAKANA_HELDOUT_SCENARIOS,
   PenguinServerLLMClient,
-  runHeldOutImComparison,
-  stripProtocolBlocksFromAgentsMd,
   type LlmCallOptions,
   type LlmCompletionResult,
 } from "../src/index.js";
+import { DEFAULT_SAKANA_HELDOUT_SCENARIOS, runHeldOutImComparison, stripProtocolBlocksFromAgentsMd } from "../src/training/index.js";
 
 class MockImAbClient extends PenguinServerLLMClient {
   public seenPrompts: string[] = [];

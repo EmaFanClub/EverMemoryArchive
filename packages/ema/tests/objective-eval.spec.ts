@@ -1,17 +1,12 @@
 import { describe, it, expect } from "vitest";
 import {
-  countNetDialogueChars,
-  detectKaomoji,
-  detectStageBracket,
-  evaluateSceneObjectiveMetrics,
-  evaluateTurnObjectiveMetrics,
-  evaluateScenePredictionsWithTarget,
-  extractInputDialogueChars,
   PenguinServerLLMClient,
   type LlmCallOptions,
   type LlmCompletionResult,
   type SceneWindow,
 } from "../src/index.js";
+import { evaluateScenePredictionsWithTarget } from "../src/cognition/forward.js";
+import { countNetDialogueChars, detectKaomoji, detectStageBracket, evaluateSceneObjectiveMetrics, evaluateTurnObjectiveMetrics, extractInputDialogueChars } from "../src/cognition/objective-eval.js";
 
 class InflatingTeacherClient extends PenguinServerLLMClient {
   public override async complete(

@@ -30,7 +30,6 @@ import {
   createInitialPersonalityTemplate,
   extractJsonFromLlm,
   mutatePersonalityWithAnchors,
-  parseStudentTurnOutput,
   syncCompanionAgentState,
 } from "../cognition/persona-mutator.js";
 import {
@@ -41,8 +40,6 @@ import {
 } from "../cognition/forward.js";
 import { evaluateSceneObjectiveMetrics } from "../cognition/objective-eval.js";
 import { EmaMemoryCompactor } from "../compaction/compactor.js";
-
-export { parseStudentTurnOutput, extractJsonFromLlm };
 
 export interface TrainerConfig {
   /** Target character display name */
@@ -488,94 +485,6 @@ export class EmaPersonaTrainer {
       memoryIndexItem: compacted.indexItem,
       items: bestItems,
       metrics: sumMetrics(windowMetrics),
-    };
-  }
-
-  /**
-   * Batch-compacts a group of scenes directly from their script trajectories (imputing <OS>
-   * and extracting summary + keyFacts) so full-story MemoryIndex coverage can be distilled
-   * efficiently across large narrative scripts.
-   */
-  public async compactScenesBatchFromScript(
-    scenes: SceneWindow[],
-  ): Promise<{
-    items: SceneMemoryIndexItem[];
-    metrics: LlmCallMetrics;
-  }> {
-    const target = this.config.targetCharacter;
-    const payload = scenes.map((s) => ({
-      sceneId: s.sceneId,
-      order: s.order,
-      chapter: s.chapter,
-      title: s.title,
-      setting: s.setting,
-      dialogueSnippet: s.turns
-        .slice(0, 18)
-        .map((t) => `${t.inputText.slice(0, 160)}\n【${target}】: ${t.gtActionText}`)
-        .join("\n")
-        .slice(0, 2200),
-    }));
-
-    const prompt = [
-      `# 批量场景记忆逆向蒸馏与压缩任务 (Batch Scene Compaction: Script + Imputed OS -> MemoryIndex)`,
-      `请以目标角色 **${target}** 的第一人称视角（「我」），将以下 ${scenes.length} 个剧本场景分别压缩为单层情景记忆索引条目 \`SceneMemoryIndexItem\`。`,
-      ``,
-      `## 压缩指令 (${this.compressionPrompt.version})`,
-      this.compressionPrompt.instructions,
-      ``,
-      `## 待压缩场景批次`,
-      JSON.stringify(payload, null, 2),
-      ``,
-      `请严格输出 JSON 数组（不要调用任何工具，不要输出额外解释），每个元素格式如下：`,
-      `[`,
-      `  {`,
-      `    "sceneId": "场景ID",`,
-      `    "summary": "以${target}第一人称（「我」）浓缩的本场景核心事件与互动细节（不超过140字）",`,
-      `    "innerOSArc": "${target}在本场景中的潜变量内心情感与潜台词变化（不超过60字）",`,
-      `    "keyFacts": ["关键事实/约定/人物设定1", "关键事实2"]`,
-      `  }`,
-      `]`,
-    ].join("\n");
-
-    const res = await this.client.complete(prompt, this.teacherCallOptions());
-    const parsedArr = extractJsonFromLlm<
-      Array<{
-        sceneId?: string;
-        summary?: string;
-        innerOSArc?: string;
-        keyFacts?: string[];
-      }>
-    >(res.text);
-    if (!Array.isArray(parsedArr)) {
-      throw new Error(
-        `Expected JSON array from batch scene compaction, got: ${res.text.slice(0, 200)}`,
-      );
-    }
-
-    const items: SceneMemoryIndexItem[] = scenes.map((s, idx) => {
-      const m = parsedArr.find((x) => x?.sceneId === s.sceneId) || parsedArr[idx];
-      const summary = (m?.summary || "").trim();
-      const innerOSArc = (m?.innerOSArc || "").trim();
-      if (!summary || !innerOSArc) {
-        throw new Error(
-          `Missing valid summary/innerOSArc for scene ${s.sceneId} in batch scene compaction output`,
-        );
-      }
-      return {
-        sceneId: s.sceneId,
-        order: s.order,
-        chapter: s.chapter,
-        title: s.title,
-        setting: s.setting,
-        summary,
-        innerOSArc,
-        keyFacts: Array.isArray(m?.keyFacts) ? m.keyFacts.slice(0, 4) : [],
-      };
-    });
-
-    return {
-      items,
-      metrics: res.metrics,
     };
   }
 }

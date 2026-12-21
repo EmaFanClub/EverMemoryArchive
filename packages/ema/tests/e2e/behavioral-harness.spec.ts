@@ -24,9 +24,9 @@ import {
 } from "../../src/testing/index.js";
 import {
   DEFAULT_COMMON_GROUND_DIMENSIONS,
-  detectTrailingQuestion,
   evaluateQuietPolicy,
 } from "../../src/index.js";
+import { detectTrailingQuestion } from "../../src/cognition/objective-eval.js";
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));

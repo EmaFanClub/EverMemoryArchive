@@ -15,79 +15,18 @@ import type {
   ModelAblationCandidate,
   ModelAblationResult,
   SceneWindow,
-} from "./types.js";
-import { PenguinServerLLMClient, sumMetrics } from "./llm-client.js";
+} from "../cognition/types.js";
+import { PenguinServerLLMClient, sumMetrics, emptyMetrics } from "../cognition/llm-client.js";
 import { EmaPersonaTrainer } from "./trainer.js";
-import { createInitialPersonalityTemplate } from "./personality.js";
-
-export const DEFAULT_ABLATION_CANDIDATES: ModelAblationCandidate[] = [
-  {
-    id: "gemini-3.8-flash@low",
-    provider: "penguin-go",
-    modelId: "gemini-3.8-flash",
-    thinkingLevel: "low",
-  },
-  {
-    id: "gemini-3.8-flash@medium",
-    provider: "penguin-go",
-    modelId: "gemini-3.8-flash",
-    thinkingLevel: "medium",
-  },
-  {
-    id: "gemini-3.8-flash@high",
-    provider: "penguin-go",
-    modelId: "gemini-3.8-flash",
-    thinkingLevel: "high",
-  },
-  {
-    id: "gemini-4-argon@low",
-    provider: "penguin-go",
-    modelId: "gemini-4-argon",
-    thinkingLevel: "low",
-  },
-  {
-    id: "gemini-4-argon@medium",
-    provider: "penguin-go",
-    modelId: "gemini-4-argon",
-    thinkingLevel: "medium",
-  },
-  {
-    id: "gemini-3.5-flash-lite@low",
-    provider: "penguin-go",
-    modelId: "gemini-3.5-flash-lite",
-    thinkingLevel: "low",
-  },
-  {
-    id: "deepseek-flash@low",
-    provider: "penguin-go",
-    modelId: "deepseek-flash",
-    thinkingLevel: "low",
-  },
-  {
-    id: "deepseek-v4-pro@low",
-    provider: "penguin-go",
-    modelId: "deepseek-v4-pro",
-    thinkingLevel: "low",
-  },
-  {
-    id: "glm-5.3-flash@low",
-    provider: "free-model",
-    modelId: "glm-5.3-flash",
-    thinkingLevel: "low",
-  },
-];
+import { createInitialPersonalityTemplate } from "../cognition/persona-mutator.js";
 
 export interface RunAblationOptions {
-  candidates?: ModelAblationCandidate[];
+  candidates: readonly ModelAblationCandidate[];
   scenes: SceneWindow[];
   personality?: CompanionPersonality;
   targetCharacter?: string;
   protagonistCharacter?: string;
-  teacherModel?: {
-    provider: string;
-    modelId: string;
-    thinkingLevel: "low" | "medium" | "high" | "xhigh" | "max";
-  };
+  teacherModel: Omit<ModelAblationCandidate, "id">;
   studentBatchSize?: number;
   onCandidateResult?: (res: ModelAblationResult) => void;
 }
@@ -99,12 +38,8 @@ export interface RunAblationOptions {
 export async function runModelAndThinkingAblation(
   options: RunAblationOptions,
 ): Promise<ModelAblationResult[]> {
-  const candidates = options.candidates || DEFAULT_ABLATION_CANDIDATES;
-  const teacherModel = options.teacherModel || {
-    provider: "penguin-go",
-    modelId: "gemini-3.8-flash",
-    thinkingLevel: "medium",
-  };
+  const {candidates, teacherModel} = options;
+  if (!candidates?.length || !teacherModel) throw Error("Explicit candidates and teacher required");
   const client = new PenguinServerLLMClient();
   const results: ModelAblationResult[] = [];
   const personality =
@@ -207,15 +142,7 @@ export async function runModelAndThinkingAblation(
         meanCombinedScore: 0,
         totalLatencyMs,
         msPerTurn: 0,
-        metrics: {
-          latencyMs: totalLatencyMs,
-          promptTokens: 0,
-          cachedTokens: 0,
-          thoughtsTokens: 0,
-          responseTokens: 0,
-          totalTokens: 0,
-          costUsd: 0,
-        },
+        metrics: { ...emptyMetrics(), latencyMs: totalLatencyMs },
         sampleOutputs: [],
         error: err?.message || String(err),
       };

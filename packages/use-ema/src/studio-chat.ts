@@ -113,10 +113,16 @@ export function assembleActorTurn(
     dialogue: "native", preservedProtocolBlocks: anchor ? [anchor] : [],
   }).split("## 7. 情景记忆索引")[0].trimEnd();
   const identity = withOrigin(directory, profile);
-  const view = actorProjection(actorFrame(binding, now), event,
-    Math.min(8200, (options.ceiling ?? 24000) - Buffer.byteLength(identity)), options.deferMemory);
+  const frame = actorFrame(binding, now);
+  const projectView = (room: number) => actorProjection(frame, event, Math.min(8200, room), options.deferMemory);
+  const view = projectView((options.ceiling ?? 24000) - Buffer.byteLength(identity));
   const fence = actorDigest([binding.key, binding.project, binding.space, binding.source, identity].join(":"));
-  return { identity, ...view, fence };
+  // Refit the same observation. A slow lens or a tight transport must not read a later turn.
+  const refit = (room: number) => {
+    const grant = actorBinding(directory, project, binding.space, options.root);
+    return grant?.source === binding.source && grant.key === binding.key ? projectView(room) : undefined;
+  };
+  return { identity, ...view, fence, refit };
 }
 
 export async function sendPersonaChatMessage(
@@ -255,10 +261,7 @@ export async function sendPersonaChatMessage(
             room.pending?'上一条邀请 '+room.pending+' 仍在等回应。只有对方明确答应、你也愿意才写 answer="accept"，拒绝则 decline；不与 skill 并用。':"",
             room.requested?'这次不主动发起新的亲近；仅当本轮对方明确请求而你也同意时才能写对应 skill 和 reply="request"。':"",
           ].filter(Boolean).join("\n"),
-          compact:(left:number)=>{
-            const bounded=assembleActorTurn(directory,project,"message",nowMs,{ceiling:left+Buffer.byteLength(actor.identity)});
-            return bounded?.fence===actor.fence?bounded.context:undefined;
-          }
+          compact:(left:number)=>actor.refit(left)?.context,
         }}) : undefined;
   const prompt = (resuming = false) => actor
     ? [actor.identity, resuming ? (actor.recentContext ?? actor.context) : actor.context, incomingPrompt + (isText && !textTurn

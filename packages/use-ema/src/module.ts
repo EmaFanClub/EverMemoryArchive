@@ -92,7 +92,6 @@ export {
   type PersonaChatSession,
 } from "./services/chat-session.js";
 export {
-  attachCompanionParallelConsolidator,
   createCompanionActivityScheduler,
   createCompanionMicroDreamCoordinator,
   readCompanionActivityStatusSnapshot,

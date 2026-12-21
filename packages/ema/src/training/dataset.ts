@@ -13,7 +13,7 @@ import type {
   SceneWindow,
   TurnBundle,
   WashedDataset,
-} from "./types.js";
+} from "../cognition/types.js";
 
 export interface WashDatasetOptions {
   /** Primary target character name to train as the companion */

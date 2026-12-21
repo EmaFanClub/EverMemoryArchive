@@ -99,3 +99,14 @@ it("does not report continuous memory on a foreign feed or expose a turn without
   expect(studio()).toBeUndefined();
   expect(clock()).toBeUndefined();
 });
+
+it("refits one observation, checks revocation, and reads newer events only next turn", () => {
+  const {studio, save, grant} = setup();
+  const current = studio()!;
+  save({events:[]});
+  expect(current.refit(8200)?.context).toBe(current.context);
+  expect(current.refit(8200)?.memoryStats?.count).toBe(2);
+  expect(studio()!.memoryStats).toBeUndefined();
+  unlinkSync(grant);
+  expect(current.refit(8200)).toBeUndefined();
+});

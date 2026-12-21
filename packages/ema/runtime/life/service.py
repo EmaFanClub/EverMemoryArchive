@@ -187,7 +187,7 @@ class Life:
         here['changes']=perception.compare(self.sight,perception.snapshot(self.habitat))
         q=dict(habitat=here,time=dt.datetime.fromtimestamp(now,CST).strftime('%Y-%m-%d %H:%M'),budgetCNY=dict(
             剩余元=m['left'],饥饿百分比=m['hunger'],本次上限元=.069,距重置分钟=int((m['renew']-now)/60)),
-            current=self.activity,home=dwelling.summary(self.dwelling,now),allowed=self.actions(now),events=[e['what'] for e in self.history[-4:]],
+            current=self.activity,home=dwelling.summary(self.dwelling,now),allowed=self.actions(now),
             book=[r.book.title,r.book.section] if readable else None,
             position=[r.cursor['number'],r.cursor['row']+1] if readable else None,atEndOfSpread=r.end if readable else None,
             lines=[l['s'] for l in r.lines] if readable and (self.habitat['hand'] is None or self.activity=='reading') else [],desk=w['title'][:70] if self.habitat['at']=='desk' else None,

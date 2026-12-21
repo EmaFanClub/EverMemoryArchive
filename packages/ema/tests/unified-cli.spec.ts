@@ -3,14 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import {
-  loadUnifiedTomlConfig,
-  washDatasetFromConfig,
-  trainFromConfig,
-  managePersonaFromConfig,
   PenguinServerLLMClient,
   type LlmCallOptions,
   type LlmCompletionResult,
 } from "../src/index.js";
+import { loadUnifiedTomlConfig, washDatasetFromConfig, trainFromConfig, managePersonaFromConfig } from "../src/training/index.js";
 
 class MockCliLLMClient extends PenguinServerLLMClient {
   public seenPrompts: string[] = [];
