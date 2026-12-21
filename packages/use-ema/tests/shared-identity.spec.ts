@@ -15,6 +15,7 @@ import { readOfferedPage, readingWindow } from "../src/services/reading.js";
 import { currentOrigin, originRequest, withOrigin } from "../src/services/origin-store.js";
 import { getTrajectory } from "../src/services/trajectory.js";
 import { dispatchWorldIdleWakeupToAgentSession } from "../src/services/world-dispatch.js";
+import { closeAllBudgetLedgers } from "../src/services/budget-ledger.js";
 import { template, shortlist } from "../src/origin-taste.js";
 
 vi.mock("../src/services/model-catalog.js", () => ({
@@ -88,6 +89,7 @@ const plan = (dir: string, agents?: ReadingAgents) =>
   prepareReading(dir, pin, pool, shelf, later, unseen, agents);
 
 afterEach(() => {
+  closeAllBudgetLedgers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });

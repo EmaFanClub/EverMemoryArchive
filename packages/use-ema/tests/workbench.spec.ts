@@ -18,6 +18,7 @@ import type { BuiltinPersonaEntry } from "../src/persona-contract.js";
 import type { EmaWorldFactory } from "../src/world-contract.js";
 import {
   EmaWorld,
+  getOrCreateSharedWorldHub,
   type EmaCtx,
   type EmaDisposable,
   type EmaOutput,
@@ -193,6 +194,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
 
   it("bootstraps default config on fresh dataRoot and supports first-run onboarding create/profile/memory/world flow", async () => {
     const freshRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-fresh-"));
+    let hub: ReturnType<typeof getOrCreateSharedWorldHub> | undefined;
     try {
       const app = createUseEmaRoutes({ dataRoot: freshRoot });
 
@@ -272,6 +274,10 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(delMemRes.status).toBe(200);
       expect(((await delMemRes.json()) as any).persona.memories).toHaveLength(0);
 
+      // Own the same disposable hub as the route, including its SQLite handles.
+      hub = getOrCreateSharedWorldHub({ configPath: path.join(
+        freshRoot, "projects", "default_project", "agents", "system_agent", "app", "data", "ema", "config.toml",
+      ) });
       // 5. Step 4: World config install / configure / uninstall
       const installWorldRes = await app.request("/api/plugins/@penguinharness/use-ema/world-config", {
         method: "POST",
@@ -298,6 +304,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(uninstallWorldRes.status).toBe(200);
       expect(((await uninstallWorldRes.json()) as any).installed).not.toContain("web");
     } finally {
+      hub?.dispose();
       fs.rmSync(freshRoot, { recursive: true, force: true });
     }
   });
