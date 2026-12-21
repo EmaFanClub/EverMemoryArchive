@@ -2,7 +2,6 @@
  * @prism-shadow/ema - Activity Scheduler Configuration, Result & Status Types
  */
 
-import type { CommonGroundMap } from "../cognition/types.js";
 import type { EmaActivityStore, RouteKey } from "./store.js";
 import type {
   DreamJournalEntry,
@@ -36,10 +35,6 @@ export interface IdleWakeupActorSessionInput {
   isNightlightCheckin?: boolean;
   dueOpenLoops: OpenLoopRecord[];
   upcomingOpenLoops: OpenLoopRecord[];
-  /** Recent soft conversational threads from cognitive state (Model 5). */
-  softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
-  /** Shared Common Ground map from cognitive state (Model 3). */
-  commonGround?: CommonGroundMap;
   preview: boolean;
 }
 
@@ -90,11 +85,6 @@ export interface ActivitySchedulerOptions {
   heartbeatIntervalMs?: number;
   /** Optional RNG override for deterministic testing. */
   random?: () => number;
-  /** Supplies live `softThreads` (Model 5) & `commonGround` (Model 3) from `cognitive-state.json`. */
-  getCognitiveSocialContext?: () => {
-    softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
-    commonGround?: CommonGroundMap;
-  };
   /** Clock override for deterministic unit testing. */
   now?: () => number;
 }

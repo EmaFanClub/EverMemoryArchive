@@ -173,7 +173,7 @@ describe("Dual-Track Budget Ledger, Gate & Bilibili Watch/Listen Senses", () => 
     ledger.close();
   });
 
-  it("tracks AMBIENT -> WARMING_UP -> LIVE_FLOW -> COOLDOWN transitions and renders relationshipPlaybook & softThreads inside AGENTS.md Section 7", () => {
+  it("tracks AMBIENT -> WARMING_UP -> LIVE_FLOW -> COOLDOWN transitions without turning inferred topics into permanent profile rules", () => {
     const tracker = new EmaConversationFlowTracker({ liveFlowWindowMs: 8 * 60_000 });
     const t0 = Date.UTC(2026, 11, 9, 4, 0);
 
@@ -215,18 +215,13 @@ describe("Dual-Track Budget Ledger, Gate & Bilibili Watch/Listen Senses", () => 
     // 4. After cooldown expires -> returns to AMBIENT
     expect(tracker.getSnapshot("qqbot", "qqbot:group:G1", t0 + 35 * 60_000).mode).toBe("AMBIENT");
 
-    // 5. AGENTS.md renders playbook & softThreads inside Section 7 without altering pre-Section-7 prefix
-    const personality = createInitialPersonalityTemplate("大肥鱼", "主人");
-    const mdWithout = renderCompanionAgentsMd(personality, [], { protagonistName: "主人" });
-    const mdWith = renderCompanionAgentsMd(personality, [], {
-      protagonistName: "主人",
-      relationshipPlaybook: ["聊真实听过的翻唱编曲细节时主人最接得住"],
-      softThreads: [{ topic: "鸟之诗翻唱", context: "主人很喜欢钢琴转电音的反差感" }],
-    });
-    expect(mdWith.slice(0, mdWith.indexOf("## 7."))).toBe(mdWithout.slice(0, mdWithout.indexOf("## 7.")));
-    expect(mdWith).toContain("Social Chemistry Playbook");
-    expect(mdWith).toContain("聊真实听过的翻唱编曲细节时主人最接得住");
-    expect(mdWith).toContain("Soft Threads & Callbacks");
-    expect(mdWith).toContain("鸟之诗翻唱");
+    const personality = createInitialPersonalityTemplate({ name: "Test" });
+    const profile = { protagonistName: "Visitor" };
+    const stale = {
+      ...profile, relationshipPlaybook: ["not a trait"],
+      softThreads: [{ topic: "not a trait", context: "inferred" }],
+      commonGround: { explored: [{ dimension: "not a trait", summary: "old topic" }] },
+    };
+    expect(renderCompanionAgentsMd(personality, [], stale)).toBe(renderCompanionAgentsMd(personality, [], profile));
   });
 });

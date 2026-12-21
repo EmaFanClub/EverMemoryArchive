@@ -81,6 +81,11 @@ test("HD0 offers only final included evidence; no menu, location inference, tran
  const keys=Object.keys(x.view.cues);
  assert.deepEqual(keys,["sky","peer","object:bench","wish:w1","event:3","pair:0","past:0"]);
  assert(!JSON.stringify(x.view).includes("非公开文本"));
+ const prior={id:9,at:time-1,feeling:"夜风拂面"};
+ const once=view({...state,review:{previous:prior}},{
+   ...person,reflectionRef:(at,text)=>at===prior.at*1000&&text===prior.feeling?"experience[0]":undefined});
+ assert("prior" in once.view.cues && !("past:0" in once.view.cues));
+ assert("past:0" in view({...state,review:{previous:prior}}).view.cues);
  const spec=edit("悄悄庆祝",["sky","peer","object:bench","pair:0"]);
  const {graph,audit,privatePhrase}=x.finish(spec);
  assert.equal(audit.change,"created");

@@ -143,7 +143,7 @@ def offer(l, q, now):
         return
     q['review'] = dict(events=events)
     if previous:
-        q['review']['previous']=dict(id=previous['id'],feeling=previous['feeling'],ago=int(now)-previous['at'])
+        q['review']['previous']=dict(id=previous['id'],at=previous['at'],feeling=previous['feeling'],ago=int(now)-previous['at'])
 
 
 def copies(text, value):

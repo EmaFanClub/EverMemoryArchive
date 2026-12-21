@@ -106,3 +106,15 @@ it("matches decoded top-level keys and refuses a second spelling of the same key
   expect(()=>run('{"messages":[1],'+key+':[]}')).toThrow();
   expect(()=>run('{"messages":[1,]}')).toThrow();
 });
+
+it("only links a matching reflection in this exact, trimmed view", () => {
+  const experience = [1, 2, 3].map(at => ({kind:"reflection" as const, at, text:"x".repeat(100)}));
+  const frame = {actor, space, experience, dialogue:[], scenes:[]};
+  const full = actorProjection(frame, "clock", 4100, true);
+  expect(full.reflectionRef!(2, "x".repeat(100))).toBe("experience[1]");
+  expect(full.reflectionRef!(2, "other")).toBeUndefined();
+  const short = actorProjection(frame, "clock", Buffer.byteLength(full.context)-1, true);
+  expect(short.reflectionRef!(1, "x".repeat(100))).toBeUndefined();
+  expect(short.reflectionRef!(2, "x".repeat(100))).toBe("experience[0]");
+  expect(short.allowsUtterance("x".repeat(100))).toBe(false);
+});

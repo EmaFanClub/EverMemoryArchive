@@ -233,6 +233,11 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,ceiling=4100,d
       memoryStats:{count:view.events.length,bytes:view.bytes,omitted:view.omitted,truncated:recorded.truncated}};
   };
   const served=defer?undefined:supplement(ceiling);
-  return {context:base,included,allowsUtterance,...served,...(defer?{supplement}:{}),
+  // Link only to evidence that survived this exact fit. Text alone is not an identity.
+  const reflectionRef = (at: number, text: string) => {
+    const i = data.experience.findIndex(x => x.kind === "reflection" && x.at === at && x.text === text);
+    return i < 0 ? undefined : `experience[${i}]`;
+  };
+  return {context:base,included,allowsUtterance,...served,...(defer?{supplement,reflectionRef}:{}),
     ...(data.shared?.length?{shared:data.shared}:{})};
 }

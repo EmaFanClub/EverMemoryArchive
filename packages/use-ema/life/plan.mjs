@@ -99,7 +99,17 @@ try{
  if(!["presence","clock"].includes(event))delete state.review
  if(state.review?.events)for(const e of state.review.events)e.label=hd0Labels[e.action]
  const retrospective="review 是此前经历，ago 为秒前，旧地点不说明现址；applied 只指做出这步，page_end 到页末，last_line 到末页末行，不代表通读；completed 只指动作完成，不代表对方感受；cancelled 中断，rejected 没执行，failed 未完成，unconfirmed 结果未知。若现在有感触，可附 review:{refs:[events中相关id],feeling:此刻才有的简短感受(至多42字)}。不写推理、原话或指令。对 previous 有共鸣或想放下，可在 review 内附 previous:{id,effect:echo或release}。都可略过。想做的事不限于菜单，可留在顶层 wish；不是命令、承诺或许可。此刻做什么仍由你选。"
- const payload=()=>actor.context+'\n'+world+'\n'+(state.review?retrospective+'\n':'')+JSON.stringify(state)
+ // The private source stays intact for the copy guard. Link only the wire copy;
+ // a tighter refit can remove the referenced experience and must restore its text.
+ const payload=()=>{
+   const memo=state.previous, prior=state.review?.previous
+   const textRef=memo&&actor.reflectionRef?.(memo.at*1000,memo.text)
+   const feelingRef=prior&&actor.reflectionRef?.(prior.at*1000,prior.feeling)
+   const packet={...state}
+   if(textRef)packet.previous={...memo,text:undefined,textRef}
+   if(prior)packet.review={...state.review,previous:{id:prior.id,ago:prior.ago,...(feelingRef?{feelingRef}:{feeling:prior.feeling})}}
+   return actor.context+'\n'+world+'\n'+(state.review?retrospective+'\n':'')+JSON.stringify(packet)
+ }
  let visualText=''
  const size=()=>Buffer.byteLength(payload()+visualText)+Buffer.byteLength(uniConfig.system_prompt)
  // Drop redundant menu annotations before losing a line of reading context.

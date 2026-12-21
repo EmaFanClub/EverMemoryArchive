@@ -40,7 +40,6 @@ export class EmaActivityScheduler {
   private readonly pinnedRoute?: RouteKey;
   private readonly pinnedLabel?: string;
   private readonly allowRouteDrift: boolean;
-  private readonly getCognitiveSocialContext: ActivitySchedulerOptions["getCognitiveSocialContext"];
   private readonly runIdleWakeupInActorSession: ActivitySchedulerOptions["runIdleWakeupInActorSession"];
   private readonly now: () => number;
   private readonly random?: () => number;
@@ -81,7 +80,6 @@ export class EmaActivityScheduler {
       : undefined;
     this.pinnedLabel = options.pinnedLabel?.trim() || undefined;
     this.allowRouteDrift = this.pinnedRoute ? false : (options.allowRouteDrift ?? true);
-    this.getCognitiveSocialContext = options.getCognitiveSocialContext;
     this.runIdleWakeupInActorSession = options.runIdleWakeupInActorSession;
     this.now = options.now ?? (() => Date.now());
     this.random = options.random;
@@ -407,7 +405,6 @@ export class EmaActivityScheduler {
 
       const canPostProactive = !preview && policyDecision.allow;
       this.wake = { route: targetRoute, inboundSeq: initialStats.targetInboundSeq, commitment: isCommitment, canPost: canPostProactive };
-      const socialCtx = this.getCognitiveSocialContext?.() ?? {};
       const isNightlightCheckin =
         !dueSelfSchedule &&
         policy.mode !== "advisory" &&
@@ -431,8 +428,6 @@ export class EmaActivityScheduler {
         isNightlightCheckin,
         dueOpenLoops,
         upcomingOpenLoops,
-        softThreads: socialCtx.softThreads,
-        commonGround: socialCtx.commonGround,
         preview,
       }).catch((err): IdleWakeupActorSessionOutcome => ({
         acted: false,

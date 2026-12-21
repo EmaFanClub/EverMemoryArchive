@@ -48,11 +48,13 @@ export function semanticView(state,actor,bank,role,fixture,facts=[]){
   }
   const prev=state.review?.previous;
   if(number(prev?.id))add("prior","memory","r"+prev.id,"review.previous",false);
+  const priorRef=number(prev?.id)&&actor.reflectionRef?.(prev.at*1000,prev.feeling);
   const frame=history(actor.context);
   for(const [field,prefix] of [["dialogue","pair"],["experience","past"]]){
     const values=frame[field];
     if(!Array.isArray(values))continue;
     for(let i=values.length-1;i>=Math.max(0,values.length-3);i--){
+      if(field==="experience" && priorRef===`experience[${i}]`)continue;
       const x=values[i];
       if(!number(x?.at)||x.at>bank.now*1000+1000)continue;
       if(field==="dialogue"&&(!x.visitor||!x.self))continue;

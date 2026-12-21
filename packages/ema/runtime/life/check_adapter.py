@@ -43,6 +43,13 @@ export async function* streamProjectModel(args,finish){
    assert(args.uniConfig.system_prompt.includes("via") && args.uniConfig.system_prompt.includes("life.media"));
    assert(!display.includes("courseFrame") && !display.includes("outsideLine"));
  }
+ if(plan.mockRef){
+   assert.equal(q.previous.textRef,"experience[0]");
+   assert.equal(q.review.previous.feelingRef,"experience[0]");
+   assert.equal(q.review.previous.id,9);
+   assert.equal(display.split("offline-feeling").length,2);
+   delete plan.mockRef;
+ }
  if(plan.mockCheck){
    const c=plan.mockCheck;
    assert.equal(!!q.weave,c.offered);
@@ -78,7 +85,7 @@ export async function* streamProjectModel(args,finish){
 """)
         write(nm/'smol-toml/index.js','exports.parse=JSON.parse')
         write(home/'packages/use-ema/package.json',{'type':'module'})
-        write(home/'packages/use-ema/dist/module.js', '''export const assembleActorTurn=(role,project,event)=>({identity:'x'.repeat(5000),included:['dialogue'],allowsUtterance:s=>!s.includes('offline-private'),context:'<ActorContext>{"dialogue":[{"visitor":"offline-private","self":"reader"}],"scenes":[],"experience":[]}</ActorContext>'+event});''')
+        write(home/'packages/use-ema/dist/module.js', '''export const assembleActorTurn=(role,project,event)=>({identity:'x'.repeat(5000),included:['dialogue'],reflectionRef:(at,t)=>at===3000&&t==="offline-feeling"?"experience[0]":undefined,allowsUtterance:s=>!s.includes('offline-private'),context:'<ActorContext>{"dialogue":[{"visitor":"offline-private","self":"reader"}],"scenes":[],"experience":[{"kind":"reflection","at":3000,"text":"offline-feeling"}]}</ActorContext>'+event});''')
         write(data/PERSONA.relative_to('.penguin/data')/'trained-checkpoint.json',{'personality':{}})
         write(data/'offline.json',{'models':[dict(provider='custom',model_id='gpt-6.3-astra',pricing=dict(cache_read=.04/7,cache_write=.8/7,output=4/7))]})
         # Only the fake model sees this ephemeral adapter installation.
@@ -113,13 +120,18 @@ export async function* streamProjectModel(args,finish){
             def choose(plan):
                 nonlocal choice
                 choice=plan
-            return extra(home,ex,send,choose)
+            try:return extra(home,ex,send,choose)
+            finally:l.energy.close()
         q=l.question(ex.now)
         assert "events" not in q  # history already travels in the scoped actor frame
         check_pressure(home,q)
         assert not q.get("contact") and "cook" in q['allowed']
         q['review']=dict(events=[dict(id=3,action='hug',status='cancelled',ago=92)])
         choice=dict(action='rest',review=dict(refs=[3],feeling='还想有个安静的片刻'))
+        choice['mockRef']=True
+        prior=dict(id=9,at=3,ago=50,feeling='offline-feeling')
+        send(dict(q,review=dict(q['review'],previous=prior),previous=dict(at=3,text=prior['feeling'])))
+        del choice['mockRef']
         reviewed=send(q)
         assert reviewed['reviewShown'] and reviewed['plan']['review']==choice['review']
         choice['review']['feeling']='offline-private'

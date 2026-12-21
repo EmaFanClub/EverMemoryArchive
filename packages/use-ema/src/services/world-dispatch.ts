@@ -370,8 +370,17 @@ export async function dispatchWorldIdleWakeupToAgentSession(
     ? (route.dialogue === "native" && route.initiative === "outgoing" && route.publicShelf
        ? options.reading.take(dir, event, origin) : [])
     : event.discoveries;
+  // Only an assisted ambient turn consumes the old, actor-wide topic hints.
+  // Never read them on the scheduled or native path, or spread an untrusted snapshot.
+  let hints = {};
+  if (route.dialogue === "assisted" && !event.dueSelfSchedule) {
+    try {
+      const { softThreads, commonGround } = JSON.parse(fs.readFileSync(path.join(dir, "cognitive-state.json"), "utf8"));
+      hints = { softThreads, commonGround };
+    } catch { /* Optional history must not prevent a wake. */ }
+  }
   const prompt = buildWorldIdleWakeupPrompt(
-    { ...event, ...route, discoveries,
+    { ...event, ...route, ...hints, discoveries,
       ...(drawer ? { stickerTags: stickerDrawerTags(path.join(personasDir, ctx.safeId)) } : {}),
       ...(recentTurnsRecap ? { recentTurnsRecap } : {}) },
     nowMs,

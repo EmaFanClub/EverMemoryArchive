@@ -405,26 +405,6 @@ export function createCompanionActivityScheduler(options: {
     allowRouteDrift: false,
     minWakeMinutes: wakeBand.minWakeMinutes,
     maxWakeMinutes: wakeBand.maxWakeMinutes,
-    getCognitiveSocialContext: () => {
-      // Native wakes use scoped evidence; don't recast global inferred threads as shared facts.
-      if (cognitionFor(options.globalCfg, safeId).dialogue === "native") return {};
-      try {
-        const stateFile = path.join(personaDir, "cognitive-state.json");
-        if (!fs.existsSync(stateFile)) return {};
-        const parsed = JSON.parse(fs.readFileSync(stateFile, "utf8")) as {
-          softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
-          commonGround?: any;
-        };
-        return {
-          ...(Array.isArray(parsed.softThreads) ? { softThreads: parsed.softThreads } : {}),
-          ...(parsed.commonGround && typeof parsed.commonGround === "object"
-            ? { commonGround: parsed.commonGround }
-            : {}),
-        };
-      } catch {
-        return {};
-      }
-    },
     runIdleWakeupInActorSession: async (input) => {
       return enqueueCompanionTurn(safeId, async () => {
         const outgoing = personaActivityCfg?.initiative === "outgoing" &&

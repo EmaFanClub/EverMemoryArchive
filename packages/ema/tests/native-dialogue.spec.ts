@@ -73,6 +73,20 @@ const event = {
   hoursSinceLastUserMessage: 3,
   ...route,
 };
+it("only assisted ambient turns render usable topic hints", () => {
+  const hints = {
+    softThreads: [{topic: "topic", context: "fixture-thread"}],
+    commonGround: {explored: [{ dimension: "book", summary: "fixture-summary", updatedAt: "today" }], openDimensions: []},
+  };
+  const wake = (dialogue: "native" | "assisted", fields: typeof hints) =>
+    buildWorldIdleWakeupPrompt({ ...event, ...fields, dialogue }, now);
+  expect(wake("native", hints)).not.toMatch(/fixture-thread|fixture-summary/);
+  expect(wake("assisted", hints)).toContain("fixture-thread");
+  expect(wake("assisted", hints)).toContain("fixture-summary");
+  const corrupt = JSON.parse('{"softThreads":[null],"commonGround":{}}');
+  expect(wake("assisted", corrupt)).not.toMatch(/<RecentThreads>|<CommonGround>/);
+});
+
 describe("Independent EMA assembly", () => {
   it("reads the real config format without writing preferences to the global model", () => {
     const dir = temp();
