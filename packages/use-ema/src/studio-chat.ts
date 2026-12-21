@@ -87,7 +87,7 @@ export function buildCompanionChatPrompt(options: {
     currentBatch.every((m) => m.world === "studio") ? DELIVERY_HINT : "",
     currentBatch.length === 1 && primaryWorld === "studio" ? roomHint(options.room) : "",
     world ? textWorldHint(world) + "\n保持自然对话，不写舞台指示，不把状态清单念给对方。严格按下面两行格式回复：" :
-    (options.room && "v" in options.room && primaryWorld === "studio" && currentBatch.length === 1)
+    (options.room && primaryWorld === "studio" && currentBatch.length === 1)
       ? "仅限上面列出的现场能力。仍按下列两行结构回应。第二行是纯说话的形式，若你决定实际行动，在 Action 开标签上加一个 skill 属性；不调用外部工具，不把台词当执行结果。"
       : `请直接回应对方（当前为无工具对话模式：若无法实际创建定时器或后台任务，请如实说明，绝不空口承诺“过几分钟准时发消息”），严格按以下两行格式输出：`,
     `<OS>你此刻的第一人称内心真实想法（1句话，用“我”自称）</OS>`,
@@ -245,7 +245,7 @@ export async function sendPersonaChatMessage(
     {id:userMsg.id,at:nowMs,sender:"player",content:userMsg.text}
   ]}) : undefined;
   const channel=options?.viewChannel;
-  const lens=actor&&channel&&room&&"v" in room&&room.awareness&&
+  const lens=actor&&channel&&room?.awareness&&
     !["sleep","shower","wash"].includes(room.doing??"")&&
     !["sleep","shower","wash"].includes(room.activity)
     ? await privateLens({channel:channel.channel,actorId:safeId,turn:channel.turn,project,directory,actor,

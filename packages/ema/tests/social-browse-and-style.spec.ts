@@ -16,7 +16,6 @@ import {
   fetchHttpsPublicPinned,
   isPublicIpAddress,
   syncCompanionAgentState,
-  validateProactiveOutboundMessage,
   validatePublicHttpsFeedUrl,
 } from "../src/index.js";
 
@@ -164,7 +163,7 @@ describe("SSRF Guard, DNS Rebinding, Bounded Fetch & Linear XML Parser", () => {
   });
 });
 
-describe("Outbound Style Guard, Zero-Side-Effect DryRun & Pinned Route", () => {
+describe("Zero-Side-Effect DryRun & Pinned Route", () => {
   it("enforces hard row cap eviction in seen_social_items", () => {
     const store = new EmaActivityStore(":memory:");
     const baseMs = Date.UTC(2026, 11, 7, 11, 0);
@@ -220,7 +219,6 @@ describe("Outbound Style Guard, Zero-Side-Effect DryRun & Pinned Route", () => {
     expect(liveRes.delivered).toBe(false);
     expect(liveRes.deliveryStatus).toBe("abstained");
     expect(store.countJournalEntries()).toBe(0);
-    expect(validateProactiveOutboundMessage("未发出的草稿……", { forbidEllipsis: true }).ok).toBe(false);
 
     await scheduler.disposeAsync();
   });
@@ -243,12 +241,6 @@ describe("Outbound Style Guard, Zero-Side-Effect DryRun & Pinned Route", () => {
     });
     expect(plan.reason).toBe("morning_wake");
     expect(plan.delayMs).toBeGreaterThan(9 * 3600_000);
-
-    // Style validator unit checks
-    expect(validateProactiveOutboundMessage("刚刷到一只超胖的蓝鲸玩偶哈哈").ok).toBe(true);
-    expect(validateProactiveOutboundMessage("刚刷到一只猫……好可爱").ok).toBe(false);
-    expect(validateProactiveOutboundMessage("第一行\n第二行").ok).toBe(false);
-    expect(validateProactiveOutboundMessage("<OS>偷跑</OS>你好").ok).toBe(false);
   });
 
   it("wakes newly installed companions within 1-3 min (first_run_warmup) and overdue restarts within 3-8 min while honoring grace and quiet hours", () => {

@@ -35,34 +35,6 @@ export {
   type PenguinChannelWorldOptions,
 } from "./worlds/penguin-channel-world.js";
 
-export interface MinimalChannelMessage {
-  id?: string;
-  sender: string;
-  channel: string;
-  text: string;
-  timestamp?: string;
-}
-
-export interface MinimalTurnOptions {
-  systemPrompt?: string;
-  channelDispatcher?: (channel: string, message: string) => Promise<void> | void;
-  llmInvoker?: (prompt: string, systemPrompt: string) => Promise<string>;
-  requireAgentIdentity?: boolean;
-  env?: Record<string, string | undefined>;
-}
-
-export interface MinimalTurnResult {
-  input: MinimalChannelMessage;
-  systemPrompt: string;
-  prompt: string;
-  response: string;
-  outputChannel: string;
-  outputMessage: string;
-  memoryAccessed: false;
-  personalityApplied: false;
-  dispatchedAgentId?: string;
-}
-
 export const DEFAULT_MINIMAL_SYSTEM_PROMPT =
   "You are a minimal assistant prototype. Answer directly, factually, and concisely. " +
   "Do not adopt a persona or emotional tone. EverMemoryArchive memory storage and retrieval are disabled.";
@@ -79,70 +51,6 @@ export function assertAgentIdentity(env: Record<string, string | undefined> = pr
     );
   }
   return agentId;
-}
-
-/**
- * Normalizes raw channel JSON messages into standard MinimalChannelMessage instances.
- */
-export function normalizeChannelMessage(raw: {
-  id?: string;
-  sender?: string;
-  channelId?: string;
-  channel?: string;
-  text?: string;
-  time?: string;
-}): MinimalChannelMessage {
-  return {
-    id: raw.id,
-    sender: raw.sender || "anonymous",
-    channel: raw.channel || raw.channelId || "default_channel",
-    text: (raw.text || "").trim(),
-    timestamp: raw.time || new Date().toISOString(),
-  };
-}
-
-/**
- * Evaluates whether an incoming channel message should be processed by the watch loop.
- */
-export function isEligibleChannelMessage(
-  msg: { id?: string; sender?: string },
-  seenIds: Set<string> | string[],
-): boolean {
-  if (!msg.id) return false;
-  const seenSet = seenIds instanceof Set ? seenIds : new Set(seenIds);
-  if (seenSet.has(msg.id)) return false;
-  if (!msg.sender || !msg.sender.startsWith("user:")) return false;
-  return true;
-}
-
-/**
- * Filters a list of raw channel messages down to eligible, unseen human messages.
- */
-export function filterNewUserMessages(
-  rawMessages: Array<{
-    id?: string;
-    sender?: string;
-    text?: string;
-    time?: string;
-    channel?: string;
-    channelId?: string;
-  }>,
-  seenIds: Set<string> | string[],
-  channelId?: string,
-): MinimalChannelMessage[] {
-  const seenSet = seenIds instanceof Set ? seenIds : new Set(seenIds);
-  const eligible: MinimalChannelMessage[] = [];
-  for (const raw of rawMessages) {
-    if (isEligibleChannelMessage(raw, seenSet)) {
-      eligible.push(
-        normalizeChannelMessage({
-          ...raw,
-          channelId: channelId || raw.channelId || raw.channel,
-        }),
-      );
-    }
-  }
-  return eligible;
 }
 
 /**
@@ -170,53 +78,6 @@ export function parseWatchDuration(raw?: string | number): number {
     default:
       return Math.round(num);
   }
-}
-
-/**
- * Executes a minimal prototype turn with zero personality, zero memory.
- */
-export async function executeMinimalTurn(
-  message: MinimalChannelMessage,
-  options: MinimalTurnOptions = {},
-): Promise<MinimalTurnResult> {
-  let dispatchedAgentId: string | undefined;
-
-  if (options.channelDispatcher || options.requireAgentIdentity) {
-    dispatchedAgentId = assertAgentIdentity(options.env ?? process.env);
-  }
-
-  const systemPrompt = options.systemPrompt ?? DEFAULT_MINIMAL_SYSTEM_PROMPT;
-  const prompt = message.text;
-
-  const memoryAccessed = false as const;
-  const personalityApplied = false as const;
-
-  let response = "";
-  if (options.llmInvoker) {
-    response = await options.llmInvoker(prompt, systemPrompt);
-  } else {
-    response = `Received message from ${message.sender}: "${message.text}"`;
-  }
-
-  const mention = message.sender && !message.sender.startsWith("@") ? `@${message.sender} ` : "";
-  const outputMessage = `${mention}${response}`.trim();
-  const outputChannel = message.channel;
-
-  if (options.channelDispatcher) {
-    await options.channelDispatcher(outputChannel, outputMessage);
-  }
-
-  return {
-    input: message,
-    systemPrompt,
-    prompt,
-    response,
-    outputChannel,
-    outputMessage,
-    memoryAccessed,
-    personalityApplied,
-    dispatchedAgentId,
-  };
 }
 
 export interface MinimalPrototypeOptions {

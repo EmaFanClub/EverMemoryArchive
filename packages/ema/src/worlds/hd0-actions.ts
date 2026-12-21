@@ -204,3 +204,95 @@ export function readHD0Scene(input:unknown):HD0Scene|undefined {
   return {v:2,seat:o.seat,fish:o.fish,activity:o.activity,phase:o.phase,actions:[...o.actions],...(busy?{doing:o.doing}:{}),
     ...(a?{awareness:{activity:a.activity,near:a.near,recent:[...a.recent]}}:{})};
 }
+
+const planChoices = ["stand","sofa","desk","bed","hug","pat","kiss","sleep_with"];
+const planStates = ["preparing","acting","completed","failed","cancelled","rejected","unconfirmed"];
+type Feedback = {goal:string;status:string;step:string};
+export type HD0View = HD0Scene & {pending?:string;requested?:true;goals?:string[];feedback?:Feedback};
+export function readHD0View(input:unknown):HD0View|undefined {
+  if(!input||typeof input!=="object"||Array.isArray(input))return;
+  const {pending,requested,goals,feedback,...base}=input as Record<string,unknown>;
+  const raw=readHD0Scene(base);
+  if(!raw)return;
+  const live: HD0View=raw;
+  // Future goals are NOT available skills. Validate against a free actor
+  // without granting the current actor any new executable operation.
+  if(goals!==undefined){
+    if(!live.doing||live.phase!=="solo"||!live.actions.includes("break_activity")||
+       !Array.isArray(goals)||!goals.length||goals.length>planChoices.length||
+       new Set(goals).size!==goals.length||!goals.every(g=>planChoices.includes(g)))return;
+    const {doing,awareness,...free}=live;
+    if(!readHD0Scene({...free,actions:goals}))return;
+    live.goals=[...goals];
+  }
+  if(feedback!==undefined){
+    if(!feedback||typeof feedback!=="object"||Array.isArray(feedback)||Object.keys(feedback).length!==3)return;
+    const {goal,status,step}=feedback as Feedback;
+    if(!planChoices.includes(goal)||!planStates.includes(status)||(step!==goal&&step!=="break_activity"))return;
+    live.feedback={goal,status,step};
+  }
+  if(pending!==undefined){
+    if(typeof pending!=="string"||live.phase!=="solo"||live.doing||
+       !["tea","read_with","listen_with","pillow","tv","web_with","game_with","meal_with","sleep_with"].includes(pending)||
+       !readHD0Scene({...raw,actions:[pending]}))return;
+    if(requested!==undefined)return;
+    return {...live,pending};
+  }
+  if(requested!==undefined){
+    if(requested!==true||![...live.actions,...(live.goals??[])].some(k=>["pat","kiss","hug"].includes(k)))return;
+    return {...live,requested:true};
+  }
+  return live;
+}
+
+export interface HD0Motion {
+  cancelGoal?: true;
+  answer?: "accept" | "decline";
+  reply?: "request";
+  skill?: string;
+  target?: string;
+  focus?: "stay" | "glance" | "listen";
+  delivery?: string;
+}
+
+// Studio, the room bridge and the renderer validate the same wire selection.
+// A planned skill still has to pass the executor's live preparation checks.
+export function readHD0Motion(input: unknown, motion: unknown, delivery?: unknown): HD0Motion | undefined {
+  const view = readHD0View(input);
+  if (!view || (motion != null && (typeof motion !== "object" || Array.isArray(motion)))) return;
+  const m = (motion ?? {}) as Record<string, unknown>;
+  const safe: HD0Motion = {};
+  const { skill, answer, reply, target, focus } = m;
+  // Project away transport metadata, but never mix two action dialects.
+  if ("pair" in m || "gesture" in m || "goal" in m) return;
+  if (m.cancelGoal !== undefined) {
+    if (m.cancelGoal !== true || !view.feedback || !["preparing","acting"].includes(view.feedback.status) ||
+        Object.keys(m).some(k => k !== "cancelGoal" && k !== "delivery")) return;
+    safe.cancelGoal = true;
+  }
+  if (skill !== undefined) {
+    if (typeof skill !== "string" || (!view.actions.includes(skill) && !view.goals?.includes(skill))) return;
+    safe.skill = skill;
+  }
+  if (answer !== undefined) {
+    if (!view.pending || (answer !== "accept" && answer !== "decline") || skill || reply !== undefined) return;
+    safe.answer = answer;
+  }
+  const requested = view.requested && (skill === "hug" || skill === "pat" || skill === "kiss");
+  if (requested || (skill === "sleep_with" && (reply !== undefined || view.goals?.includes(skill)))) {
+    if (reply !== "request" || view.pending) return;
+    safe.reply = reply;
+  } else if (reply !== undefined) return;
+  if (focus !== undefined) {
+    if (!view.awareness || view.phase === "interrupted" || (view.doing === "sleep" && !skill) ||
+        (focus !== "stay" && focus !== "listen" && focus !== "glance")) return;
+    if (view.doing !== "sleep") safe.focus = focus;
+  }
+  if (target !== undefined) {
+    if (!safe.skill || typeof target !== "string" || hd0SkillObject(safe.skill)?.id !== target) return;
+    safe.target = target;
+  }
+  if (typeof delivery === "string" && /^(?:joy|care|sadness|surprise|anger)\.(soft|clear)$/.test(delivery))
+    safe.delivery = delivery;
+  return Object.keys(safe).length ? safe : undefined;
+}

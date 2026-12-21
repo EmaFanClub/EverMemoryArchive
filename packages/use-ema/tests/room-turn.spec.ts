@@ -2,23 +2,25 @@ import { it,expect } from "vitest";
 import { roomView,roomEnvelope,roomHint } from "../src/services/room-turn.js";
 import { studioEnvelope } from "../src/services/delivery.js";
 import { buildCompanionChatPrompt, parseCompanionChatReply } from "../src/module.js";
-const room=roomView({seat:"sofa",fish:"desk",activity:"read",phase:"solo",offer:"read"})!;
-const xml='<OS>…</OS><Action cue="joy.soft" gesture="nod" pair="join">好呀。</Action>';
-it("Studio only: an invitation is a choice, not an action",()=>{
+const room=roomView({v:2,seat:"sofa",fish:"desk",activity:"read",phase:"solo",actions:["nod","read_with"]})!;
+const xml='<OS>…</OS><Action cue="joy.soft" skill="read_with">好呀。</Action>';
+it("Studio preserves the cue, but an invitation only selects an offered skill",()=>{
   const r=roomEnvelope(xml,room);
-  expect(r.motion).toEqual({gesture:"nod",pair:"join"});
+  expect(r.motion).toEqual({skill:"read_with"});
   const d=studioEnvelope(r.raw);
   expect(d.delivery).toEqual("joy.soft");
   expect(parseCompanionChatReply(d.raw).text).toEqual("好呀。");
-  expect(roomEnvelope(xml,{...room,offer:"none"}).motion).toEqual({gesture:"nod"});
-  expect(roomEnvelope(xml.replace("join","decline"),room).motion?.pair).toBe("decline");
+  expect(roomEnvelope(xml,{...room,actions:["nod"]}).motion).toBeUndefined();
   expect(roomEnvelope(xml)).toEqual({raw:xml});
   expect(roomEnvelope("<Action>好呀，一起看看。</Action>",room).motion).toBeUndefined();
 });
-it("untrusted text, nested actions, extra attributes and unknown fields grant nothing",()=>{
+it("rejects unversioned invitations, old motion attributes and ambiguous selections",()=>{
+  const old={seat:"sofa",fish:"desk",activity:"read",phase:"solo",offer:"read"};
+  for(const v of [old,{...old,offer:"hug",touch:"side"},{...room,offer:"read"},{...room,v:1}])
+    expect(roomView(v)).toBeUndefined();
   for(const value of [xml+xml,xml.replace("…","<Action>ok</Action>"),
-    xml.replace("nod","teleport"),xml.replace('pair=', 'pair="join" pair='),
-    xml.replace("gesture=","debug="),'<Action>“<Action pair="join">”</Action>'])
+    ...['gesture="nod"','pair="join"','skill="nod"','debug="x"'].map(extra=>xml.replace("cue=",extra+" cue=")),
+    '<Action pair="join">好呀。</Action>', '<Action>“<Action skill="nod">”</Action>'])
     expect(roomEnvelope(value,room).motion).toBeUndefined();
   expect(roomView({...room,book:"private"})).toBeUndefined();
   expect(roomView({...room,seat:"elsewhere"})).toBeUndefined();
@@ -34,43 +36,6 @@ it("no room prompt on normal Studio or other worlds; only enums reach the room h
   expect(s).toContain("&lt;Action");
   expect(buildCompanionChatPrompt({...p,room,currentBatch:[{...p.currentBatch[0],world:"qq"}]})).not.toContain("HD0");
 });
-
-
-it("room-only invitations are one action, not an open-ended grant",()=>{
-  const act=(pair:string)=>'<Action pair="'+pair+'">Test.</Action>';
-  for(const offer of ["hug","pat","kiss"]){
-    const scope=roomView({...room,seat:"away",activity:"free",touch:"all",offer})!;
-    expect(roomEnvelope(act("join"),scope).motion?.pair).toEqual("join");
-    expect(roomEnvelope(act("decline"),scope).motion?.pair).toEqual("decline");
-    expect(roomEnvelope(act(offer==="hug"?"kiss":"hug"),scope).motion).toBeUndefined();
-    expect(roomEnvelope(act(offer),room).motion).toBeUndefined();
-    expect(roomEnvelope(act(offer),{...scope,offer:"none"}).motion?.pair).toEqual(offer);
-  }
-});
-it("no initiative without an active grant; no widening of a seated reading pose",()=>{
-  const shared=roomView({...room,phase:"joined",offer:"none",touch:"gentle"})!;
-  expect(roomHint(shared)).toContain("pat");
-  expect(roomView({...room,offer:"kiss"})).toBeUndefined();
-  expect(roomView({...room,offer:"hug",touch:"gentle"})).toBeUndefined();
-  expect(roomEnvelope('<Action pair="hug">OK</Action>',shared).motion).toBeUndefined();
-  expect(roomEnvelope('<Action pair="kiss">OK</Action>',shared).motion?.pair).toEqual("kiss");
-  expect(roomView({...shared,private:"x"})).toBeUndefined();
-});
-
-it("one response can carry several thoughts, with only a single book-safe side embrace",()=>{
- const offer={...room,seat:"sofa",activity:"read",phase:"joined",touch:"side",offer:"hug"};
- const v=roomView(offer)!;
- expect(v?.touch).toBe("side");
- expect(roomHint(v)).toContain("不限制为一句");
- expect(roomHint(v)).toContain("侧抱");
- expect(roomEnvelope('<Action pair="join">好呀。\n给我留点位置。</Action>',v))
-   .toEqual({motion:{pair:"join"},raw:'<Action>好呀。\n给我留点位置。</Action>'});
- expect(roomEnvelope('<Action pair="hug">好呀。</Action>',v).motion?.pair).toBe("join");
- expect(roomEnvelope('<Action pair="kiss">好呀。</Action>',v).motion).toBeUndefined();
- for (const diff of [{offer:"pat"},{offer:"none"},{seat:"bed"},{activity:"free"},{phase:"blocked"}])
-   expect(roomView({...offer,...diff})).toBeUndefined();
-});
-
 it("v2: available skills are world observations, speech is not authorization",()=>{
   const v=roomView({v:2,seat:"sofa",fish:"desk",activity:"read",phase:"solo",
     actions:["pat","hug","water_living","read_with","nod"]})!;

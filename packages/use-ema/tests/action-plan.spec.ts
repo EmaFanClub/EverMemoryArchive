@@ -10,6 +10,8 @@ it("goals and executable operations stay separate, no prose inference",()=>{
   expect(choose('goal="hug" focus="listen"')).toEqual({skill:"hug"});
   expect(choose('skill="break_activity" focus="glance"')).toEqual({skill:"break_activity"});
   expect(choose('goal="hug" skill="stand"')).toBeUndefined();
+  for (const goal of asleep.goals)
+    expect(choose('skill="'+goal+'"')).toBeUndefined();
   expect(choose('goal="pat"')).toBeUndefined();
   expect(choose('goal="stand" target="tea"')).toBeUndefined();
   expect(roomEnvelope("<Action>我想起床抱抱你</Action>",view).motion).toBeUndefined();

@@ -130,6 +130,9 @@ test("Studio reply binds one authorized prerequisite to one goal; no extra write
 test("no free text or confirmation bypass in goals or feedback",()=>{
  const {turn}=setup(),v=turn.view;
  assert(!cleanMotion(v,{goal:"hug",words:"yes"}));
+ for(const extra of [{goal:"hug"},{pair:"join"},{gesture:"nod"}])
+   assert(!cleanMotion(v,{skill:"break_activity",...extra}));
+ assert.deepEqual(cleanMotion(v,undefined,"care.soft"),{delivery:"care.soft"});
  for(const extra of [{goals:["cook"]},{goals:["hug","hug"]},{actions:[]},
   {goals:["hug"],seat:"desk"},{feedback:{goal:"hug",step:"hug",status:"user text"}}])assert(!cleanView({...v,...extra}));
  assert(!cleanMotion({...v,requested:true},{skill:"hug"}));
