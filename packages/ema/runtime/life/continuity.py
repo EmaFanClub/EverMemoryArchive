@@ -135,12 +135,62 @@ def _replace(path, body):
         Path(tmp).unlink(missing_ok=True)
 
 
+def _observed_transition(packet):
+    """A choice is not evidence. Match it to a single committed state change.
+
+    Expose only what changed: a page advanced, not 'finished reading'; began
+    resting, not 'rested'. Unknown or conflicting witnesses stay out.
+    """
+    from trajectory import PLACES, book, number
+    before, after, plan = packet['before'], packet.get('atCommit', packet['after']), packet['plan']
+    action = plan['action']
+    rev = number(before['revision'])
+    if rev is None or number(after['revision']) != rev + 1:
+        return
+    here, there = before['at'], after['at']
+    if here not in PLACES or there not in PLACES or there != (plan.get('to') or here):
+        return
+    held, now_held = before['hand'], after['hand']
+    if any(v is not None and book(v) is None for v in (held, now_held)):
+        return
+    if action == 'take' and held is None and now_held is not None and book(plan['book']) == now_held:
+        return 'take_book'
+    if action == 'put' and held is not None and now_held is None:
+        return 'put_book'
+    if held != now_held:
+        return
+    if action == 'move' and here != there:
+        return 'move'
+    old, new = before['activity'], after['activity']
+    if action == 'next' and new == 'reading' and number(after['page']) is not None:
+        if 'advancedSpread' in packet:
+            return 'turn_page' if packet['advancedSpread'] is True else None
+        # Older journals lack an explicit spread witness; the left and right
+        # pages both advance to the first page of the next spread.
+        page = number(before['page'])
+        if old == 'reading' and page is not None and after['page'] - page in (1, 2):
+            return 'turn_page'
+    if action == 'read' and old in ('resting', 'browsing') and new == 'reading' and number(after['page']) is not None:
+        return 'begin_reading'
+    if action == 'rest' and old in ('reading', 'browsing') and new == 'resting':
+        return 'begin_rest'
+
+
 def _terminal(rows, now):
-    """Only an actual Journal.result, never the decision end or estimated wake."""
+    """Leases require Journal.result; immediate changes require a state witness."""
     from dwelling import DURATION
     for key, issued, raw in rows:
         try:
             packet = json.loads(raw)
+            if 'execution' not in packet:
+                at = packet['end']
+                if (packet['step'] == 'done' and
+                        all(type(t) is int and t > 0 for t in (key, issued, at)) and
+                        issued <= at <= now and now - EVENT_WINDOW < at):
+                    action = _observed_transition(packet)
+                    if action:
+                        yield at, key, at, action, 'completed'
+                continue
             lease = packet['execution']
             action, stage = lease['action'], lease['stage']
             start, until, at = lease['start'], lease['until'], lease['at']
@@ -154,7 +204,7 @@ def _terminal(rows, now):
                     or not now - EVENT_WINDOW < at <= now):
                 continue
             yield at, key, start, action, stage
-        except (ValueError, TypeError, KeyError, RecursionError):
+        except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
             continue
 
 
@@ -231,7 +281,7 @@ def _continuous(l, now, root, bound):
     earliest = int(now) - EVENT_WINDOW - 13*3600
     with closing(sqlite3.connect(source.as_uri()+'?mode=ro', uri=True, timeout=0)) as db:
         rows = db.execute("""SELECT id, started, packet FROM rounds
-            WHERE status='ok' AND started>? AND started<=? AND instr(packet, '"execution"')>0""",
+            WHERE status='ok' AND started>? AND started<=?""",
             (earliest, int(now)))
         recent = nlargest(EVENT_LIMIT+1, _terminal(rows, int(now)))
     events = [dict(id=f'life:{key}', world='life', startedAt=start*1000, at=at*1000,

@@ -143,6 +143,9 @@ class Journal:
     def begin(self,l,now,source=None):
         self.key=None
         self.refs=[]
+        reader=getattr(l, 'r', None)
+        self._book=getattr(reader, 'book', None)
+        self._spread=getattr(reader, 'spread', None)
         self.data=dict(step='reserve',trigger=source or ('retry' if l.errors else 'timer'),due=int(now if source else l.next),
                        before=location(l),sense=None,recall=[],plan=None,after=None,reason=None,
                        end=None,next=None)
@@ -213,7 +216,10 @@ class Journal:
                 if not stamp or stamp<=previous or stamp>=m['started']+30:break
                 if k in m and m[k]!=stamp:return
                 m[k]=previous=stamp
-            if m.get("taken"):packet["after"]=location(l)
+            if m.get("taken"):
+                # Device travel is a later effect, not the end of the original decision.
+                packet.setdefault('atCommit', packet['after'])
+                packet["after"]=location(l)
             db.execute("UPDATE rounds SET packet=? WHERE id=?",(json.dumps(packet,separators=(',',':')),key))
 
     def delivery(self,key,status,at):
@@ -255,6 +261,11 @@ class Journal:
         d.update(end=int(now),after=location(l),next=None if l.prevent else int(l.next),
                  reason=one(l.fault,FAULTS) if status in ('blocked','deferred','failed') else None)
         if status=='ok':
+            if (d.get('plan') or {}).get('action') == 'next' and self._book is not None:
+                # An open spread can turn from either page. Keep only a boolean;
+                # neither the book nor its content belongs in the receipt.
+                d['advancedSpread'] = (type(self._spread) is int and self._book is l.r.book
+                                       and l.r.spread == self._spread + 2)
             job=getattr(l,'dwelling',{}).get('current')
             if job and job['key']==self.key:
                 d['execution']=dict(action=job['id'],start=job['start'],until=job['end'],stage='started')

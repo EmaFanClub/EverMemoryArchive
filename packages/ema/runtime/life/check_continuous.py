@@ -12,7 +12,74 @@ from identity import PERSONA, STATE
 from trajectory import Journal
 
 
+def transitions():
+    now = 1_800_000_000
+    before = dict(at="desk", revision=10, activity="reading", hand=1, page=5)
+    after = dict(before, revision=11, page=6)
+
+    def project(action="next", old=before, new=after, plan=None, **extra):
+        packet = dict(step="done", end=now, before=old, after=new, plan=dict(action=action, **(plan or {})))
+        packet.update(extra)
+        return list(continuity._terminal([(1, now-5, json.dumps(packet))], now))
+
+    def event(key):
+        return [(now, 1, now, key, 'completed')]
+
+    assert project() == event("turn_page")
+    assert project("move", new=dict(after, at="bed"), plan=dict(to="bed")) == event("move")
+    assert project("take", old=dict(before, hand=None), plan=dict(book=1)) == event("take_book")
+    assert project("put", new=dict(after, hand=None)) == event("put_book")
+    assert project("rest", new=dict(after, activity="resting")) == event("begin_rest")
+    assert project("read", old=dict(before, activity="resting")) == event("begin_reading")
+    assert not project("read") and not project("attention") and not project("rest")
+    assert not project("take", old=dict(before, hand=None), plan=dict(book=2))
+    assert project(new=dict(after,page=7)) == event("turn_page")
+    assert not project(advancedSpread=False)
+    for change in [dict(page=5), dict(page=8), dict(revision=12), dict(hand=True),
+                   dict(at="bed"), dict(hand=2), dict(activity="resting")]:
+        assert not project(new=dict(after, **change))
+    for change in [dict(step="execute"), dict(end=now+1), dict(end=now-6),
+                   dict(execution=None), dict(execution={"stage":"started"})]:
+        assert not project(**change)
+
+
+def reader_session(root):
+    # Exercise the actual two-page reader and subsequent device callback.
+    from service import Room, Book
+    with patch("room.classic", return_value=Book("Fixture", "Example", "A", "offline", "mock", "example. " * 1200)):
+        reader = Room(root)
+    now = 1_800_000_000
+    j = Journal(root, now)
+    actor = SimpleNamespace(r=reader, habitat=dict(at='sofaInner', hand=None, revision=1),
+                            next=now+60, activity='reading', errors=0, prevent=False)
+    for state in ('reading', 'reading', 'resting'):
+        actor.activity = state
+        j.begin(actor, now)
+        j.selected(dict(action='next'))
+        assert reader.turn(1)
+        actor.activity = 'reading'
+        actor.habitat['revision'] += 1
+        j.finish(actor, now+1, 'ok')
+        now += 10
+    j.begin(actor, now)
+    key = j.key
+    j.selected(dict(action='rest'))
+    device = dict(via='computer', started=now)
+    j.data['course'] = dict(medium=device)
+    actor.activity = 'resting'
+    actor.habitat['revision'] += 1
+    j.finish(actor, now+1, 'ok')
+    actor.habitat.update(at='desk', revision=actor.habitat['revision']+1)
+    j.access(key, dict(device, taken=now+2), actor)
+    j.access(key, dict(device, taken=now+2, opened=now+3), actor)
+    with closing(j.connect()) as db:
+        rows = db.execute("SELECT id,started,packet FROM rounds WHERE status='ok' ORDER BY id")
+        assert [r[3] for r in continuity._terminal(rows, now+4)] == ['turn_page']*3 + ['begin_rest']
+
+
 def check(root):
+    transitions()
+    reader_session(root / "reader")
     now = 1_800_000_000
     cutoff = now - 72 * 3600
     actor, home = root / PERSONA, root / STATE
