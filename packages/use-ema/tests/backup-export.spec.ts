@@ -3,10 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  EmaActivityStore,
   EmaPersonalMemoStore,
   ensureEmaGlobalConfig,
   loadOrCreateCognitiveState,
+  restoreFullActivityBackup,
   saveCognitiveState,
   updateEmaSensesSection,
   updateEmaWorldSection,
@@ -86,16 +86,16 @@ describe("ArchiveView Portable Secret-Free Backup API (/persona/backup)", () => 
     });
     saveCognitiveState(statePath, state);
 
-    const actStore = new EmaActivityStore(path.join(personaDir, "activities.sqlite"));
-    actStore.upsertOpenLoop({
+    const loop = {
+      id: "loop_export_meteors",
       title: "流星雨约定",
       summary: "周末记得提醒看流星雨",
       scope: "qqbot:group:G1",
       world: "qqbot",
       channelId: "qqbot:group:G1",
       sourceRef: "cold://b1",
-    });
-    actStore.dispose();
+    };
+    restoreFullActivityBackup(path.join(personaDir, "activities.sqlite"), { openLoops: [loop] });
 
     const memoStore = new EmaPersonalMemoStore(path.join(personaDir, "personal-memo.sqlite"));
     memoStore.addItem({

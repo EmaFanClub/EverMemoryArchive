@@ -3,9 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  EmaActivityStore,
   EmaPersonalMemoStore,
   loadOrCreateCognitiveState,
+  restoreFullActivityBackup,
   saveCognitiveState,
 } from "@prism-shadow/EverMemoryArchive";
 import { handleWorkbenchRequest } from "../src/module.js";
@@ -61,8 +61,8 @@ describe("ArchiveView & Personal Memo integration (sol-reviewed)", () => {
     });
     saveCognitiveState(statePath, state);
 
-    const actStore = new EmaActivityStore(path.join(personaDir, "activities.sqlite"));
-    const loop = actStore.upsertOpenLoop({
+    const loop = {
+      id: "loop_archive_dentist",
       title: "明天看牙医",
       summary: "主人明天下午看牙医",
       scope: "qqbot:c2c:owner",
@@ -70,8 +70,8 @@ describe("ArchiveView & Personal Memo integration (sol-reviewed)", () => {
       channelId: "qqbot:c2c:owner",
       dueAtMs: Date.now() + 3_600_000,
       sourceRef: "cold://archive-001",
-    });
-    actStore.dispose();
+    };
+    restoreFullActivityBackup(path.join(personaDir, "activities.sqlite"), { openLoops: [loop] });
 
     const memoStore = new EmaPersonalMemoStore(path.join(personaDir, "personal-memo.sqlite"));
     memoStore.addItem({ kind: "todo", title: "买咖啡豆", scope: "qqbot:c2c:owner" });

@@ -103,35 +103,9 @@ describe("Runtime hygiene: zero-noise memory, silent wakeup short-circuit, and A
           { topic: "弥汐新投稿", context: "喜欢她唱的慢节奏英文歌" },
         ],
       }),
-      true,
-      [],
     );
     expect(parsed.extractedSoftThreads).toHaveLength(1);
     expect(parsed.extractedSoftThreads[0].topic).toBe("弥汐新投稿");
-  });
-
-  it("a greeting does not count as following up the first due loop or a different scope", async () => {
-    const store = new EmaActivityStore(":memory:");
-    const route = { world: "web", channelId: "one", scope: "private" };
-    let now = Date.UTC(2026, 10, 1, 12);
-    const add = (scope: string) => store.upsertOpenLoop({
-      ...route, scope, title: scope, summary: scope, sourceRef: scope, dueAtMs: now - 1, nowMs: now,
-    });
-    const here = add(route.scope), other = add("other");
-    let resolvedLoopId: string | undefined;
-    const scheduler = new EmaActivityScheduler({
-      store, pinnedRoute: route, now: () => now, policy: { mode: "advisory", timeZone: "UTC" },
-      runIdleWakeupInActorSession: async () => ({ acted: true, adapterMessageId: String(now), resolvedLoopId }),
-    });
-    try {
-      expect((await scheduler.runTick()).journalEntry?.relatedLoopId).toBeNull();
-      now += 1000;
-      resolvedLoopId = other.id;
-      expect((await scheduler.runTick()).journalEntry?.relatedLoopId).toBeNull();
-      expect(store.getOpenLoop(here.id)?.status).toBe("open");
-      expect(store.getOpenLoop(other.id)?.status).toBe("open");
-      expect(store.listRecentProactiveDeliveries().map(x => x.loopId)).toEqual([null, null]);
-    } finally { await scheduler.disposeAsync(); }
   });
 
   it("deduplicates repeated style constraints already present in EMA_PERSONA_STYLE_ANCHOR", () => {

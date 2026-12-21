@@ -236,23 +236,6 @@ describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () 
       // Ambient wake 1 (after user sent [睡觉觉] 1.5h earlier -> 0 links!)
       const w1 = await harness.idleWakeup({
         hoursSinceLastUserMessage: 1.5,
-        dueOpenLoops: [
-          {
-            id: "loop_nap_care",
-            title: "下午犯困小憩关怀",
-            summary: "主人下午四点十分发了[睡觉觉]说犯困去眯一会儿，傍晚轻声问候醒了没有。",
-            scope: "qqbot:group:SHADOW_PROACTIVE_GROUP",
-            world: "qqbot",
-            channelId: "qqbot:group:SHADOW_PROACTIVE_GROUP",
-            status: "open",
-            dueAtMs: Date.parse("2026-12-09T17:25:00+08:00"),
-            sourceRef: "archive://L0/test_nap",
-            createdAtMs: Date.parse("2026-12-09T16:10:00+08:00"),
-            updatedAtMs: Date.parse("2026-12-09T16:10:00+08:00"),
-            followUpCount: 0,
-            lastFollowedUpAtMs: null,
-          },
-        ],
       });
       const q1 = evaluateBehavioralTurnQuality(w1);
       console.log("\n[Proactive Live Turn 1 — after a nap (0 links)]");

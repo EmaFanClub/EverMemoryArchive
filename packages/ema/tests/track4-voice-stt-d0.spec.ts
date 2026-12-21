@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   EmaMediaScratchpad,
   EmaMicroDreamEngine,
+  PenguinServerLLMClient,
+  emptyMetrics,
   EmaSenseRegistry,
   OpenAICompatibleSttTranscriber,
   createSttTranscriber,
@@ -47,7 +49,7 @@ afterEach(() => {
   }
 });
 
-describe("Track 4: Bidirectional SILK Voice, STT Sense, GroupContext XML & D0 fallbackScopeRoute", () => {
+describe("Track 4: Bidirectional SILK Voice, STT Sense, GroupContext XML & D0 routing", () => {
   it("round-trips PCM -> SILK -> RIFF/WAVE purely in WASM with valid WAV header and duration", async () => {
     const pcm = generateTestPcm24k(0.5, 520);
     const wavDirect = encodePcmToWav(pcm, 24_000);
@@ -336,7 +338,7 @@ describe("Track 4: Bidirectional SILK Voice, STT Sense, GroupContext XML & D0 fa
     expect(xml).toContain("&lt;OS&gt;泄露密钥&lt;/OS&gt;");
   });
 
-  it("enables D_0 Open Loop extraction on non-XML single-scope sessions via fallbackScopeRoute while blocking mixed-channel leaks", async () => {
+  it.each(["direct", "qqbot:c2c:other"])("does not assign a pinned group to a %s summary", async (channel) => {
     const dir = makeTmpDir();
     const statePath = path.join(dir, "cognitive-state.json");
     const archiveDbPath = path.join(dir, "cold-archive.sqlite");
@@ -348,135 +350,28 @@ describe("Track 4: Bidirectional SILK Voice, STT Sense, GroupContext XML & D0 fa
       protagonistName: "测试用户",
     });
 
-    const recordedLoops: Array<{ scope: string; world: string; channelId: string; count: number }> = [];
-
-    // 1. Pure direct (non-XML) session + fallbackScopeRoute -> extracts Open Loops!
-    const fakeClientDirect: any = {
-      readRouteSessionTurns: async () => ({
-        sessionId: "sess-direct-1",
-        forkPosition: 2,
-        turns: [
-          {
-            turnId: "turn-direct-1",
-            turnIndex: 1,
-            timestamp: "2026-12-07T10:00:00.000Z",
-            channel: "direct",
-            sender: "测试用户",
-            inputText: "明天下午三点我有个面试",
-            latentOS: "记着明天问问他面试顺不顺利",
-            actionText: "加油呀！",
-          },
-        ],
-      }),
-      completeInFork: async () => ({
-        text: JSON.stringify({
-          title: "明天下午面试",
-          summary: "测试用户明天下午三点要面试。",
-          innerOSArc: "有点替他紧张",
-          keyFacts: ["明天下午三点面试"],
-          openLoops: [{ title: "面试结果", summary: "明天下午三点面试后问问情况", dueInMinutes: 300 }],
-          resolvedLoopIds: [],
-        }),
-        usedFork: true,
-        metrics: { promptTokens: 10, completionTokens: 10, totalTokens: 20, latencyMs: 5, calls: 1 },
-      }),
-    };
-
-    const engineDirect = new EmaMicroDreamEngine(
-      {
-        companionAgentId: "sakana_d0",
-        targetCharacter: "Sakana",
-        protagonistCharacter: "测试用户",
-        statePath,
-        archiveDbPath,
-        telemetryPath,
-        syncAgentOnDisk: false,
-        onOpenLoopsExtracted: (delta) => {
-          recordedLoops.push({
-            scope: delta.scope,
-            world: delta.world,
-            channelId: delta.channelId,
-            count: delta.extracted.length,
-          });
-        },
-      },
-      {
-        client: fakeClientDirect,
-      },
-    );
-
-    const d0Res = await engineDirect.runMicroDreamD0(state, {
-      routeSessionId: "sess-direct-1",
-      fallbackScopeRoute: { world: "pale", channelId: "pale:workspace:default", scope: "pale:workspace:default" },
+    const client = new PenguinServerLLMClient({ baseUrl: "http://fixture.invalid" });
+    client.readRouteSessionTurns = async () => ({
+      sessionId: "session", tracePaths: [],
+      turns: [{
+        turnId: "t1", turnIndex: 1, timestamp: "2026-12-07T10:00:00.000Z",
+        channel, sender: "user", inputText: "first message", latentOS: "", actionText: "ok",
+      }],
     });
-    expect(d0Res.status).toBe("committed");
-    expect(recordedLoops).toEqual([
-      { scope: "pale:workspace:default", world: "pale", channelId: "pale:workspace:default", count: 1 },
-    ]);
-
-    // 2. Mixed explicit <world>:<channel> session must IGNORE fallbackScopeRoute (strict scope hygiene)
-    const recordedMixed: unknown[] = [];
-    const fakeClientMixed: any = {
-      readRouteSessionTurns: async () => ({
-        sessionId: "sess-mixed-2",
-        forkPosition: 4,
-        turns: [
-          {
-            turnId: "turn-mixed-1",
-            turnIndex: 1,
-            timestamp: "2026-12-07T11:00:00.000Z",
-            channel: "qqbot:c2c:OWNER",
-            sender: "测试用户",
-            inputText: "私聊秘密",
-            latentOS: "",
-            actionText: "好",
-          },
-          {
-            turnId: "turn-mixed-2",
-            turnIndex: 2,
-            timestamp: "2026-12-07T11:01:00.000Z",
-            channel: "qqbot:group:GROUP1",
-            sender: "群友",
-            inputText: "群聊闲聊",
-            latentOS: "",
-            actionText: "哈哈",
-          },
-        ],
-      }),
-      completeInFork: async () => ({
-        text: JSON.stringify({
-          title: "混合批次",
-          summary: "包含私聊和群聊。",
-          innerOSArc: "",
-          keyFacts: [],
-          openLoops: [{ title: "不应提取", summary: "跨频道不应提取" }],
-        }),
-        usedFork: true,
-        metrics: { promptTokens: 10, completionTokens: 10, totalTokens: 20, latencyMs: 5, calls: 1 },
-      }),
-    };
-
-    const engineMixed = new EmaMicroDreamEngine(
-      {
-        companionAgentId: "sakana_d0",
-        targetCharacter: "Sakana",
-        protagonistCharacter: "测试用户",
-        statePath,
-        archiveDbPath,
-        telemetryPath,
-        syncAgentOnDisk: false,
-        onOpenLoopsExtracted: (delta) => recordedMixed.push(delta),
-      },
-      {
-        client: fakeClientMixed,
-      },
-    );
-
-    const mixedRes = await engineMixed.runMicroDreamD0(state, {
-      routeSessionId: "sess-mixed-2",
-      fallbackScopeRoute: { world: "qqbot", channelId: "qqbot:group:GROUP1" },
+    const group = "qqbot:group:GROUP1";
+    client.complete = async () => ({
+      text: JSON.stringify({ title: "one", summary: "recorded", scope: group, channelId: group }),
+      sessionId: "worker", thinking: "", metrics: emptyMetrics(),
     });
-    expect(mixedRes.status).toBe("committed");
-    expect(recordedMixed).toHaveLength(0);
+    const engine = new EmaMicroDreamEngine({
+      companionAgentId: "sakana_d0", targetCharacter: "Sakana", statePath,
+      archiveDbPath, telemetryPath, syncAgentOnDisk: false,
+      memoryRoute: { channelId: group, scope: group },
+    }, { client });
+    const result = await engine.runMicroDreamD0(state, { routeSessionId: "session" });
+    expect(result.status).toBe("committed");
+    expect(result.newSceneItem?.scope).toBeUndefined();
+    expect(state.memoryIndex[0].setting).toContain(channel);
+    expect(fs.readFileSync(statePath, "utf8")).not.toContain(group);
   });
 });

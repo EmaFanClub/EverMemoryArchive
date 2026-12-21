@@ -211,18 +211,12 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     const existing = microDreamCoordinators.get(personaId);
     if (existing) return existing;
     try {
-      const activityScheduler = getOrCreateActivityScheduler(personaId, latestCfg, {
-        startTimer: true,
-      });
+      getOrCreateActivityScheduler(personaId, latestCfg, { startTimer: true });
       const coordinator = createCompanionMicroDreamCoordinator({
         personaId,
         personasDir: latestCfg.personasDir,
         globalCfg: latestCfg,
         runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: getWorldHub() },
-        activityStore: activityScheduler?.store,
-        onOpenLoopsUpdated: () => {
-          activityScheduler?.rescheduleIfEarlierOpenLoop();
-        },
       });
       microDreamCoordinators.set(personaId, coordinator);
       return coordinator;

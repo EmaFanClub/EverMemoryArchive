@@ -2,9 +2,8 @@
  * @prism-shadow/ema - Modular Micro-Dreaming (D_0) & Forgetting-Checked Compression (D_1)
  *
  * Implements the Step-1 continuous memory loop with strict state-integrity & blind-eval gates:
- * - D_0 (Micro-Dream): runs asynchronously after processed message batches via Penguin native
- *   `POST /api/sessions/:id/fork` anchored to the exact archived trace prefix, persists raw turns
- *   idempotently to `cold-archive.sqlite`, and appends structured Memory Index entries.
+ * - D_0 (Micro-Dream): archives new turns idempotently and sends only that batch to
+ *   a separate evaluator for a structured Memory Index entry.
  * - D_1 (Forgetting-Checked Compression Dream): triggers when Memory Index exceeds `maxIndexBytes`
  *   (default 32 KB), compresses down to `<= targetIndexBytes` (default 24 KB) across multiple
  *   attempts using a fixed sampled benchmark (`DreamSampleSelector`, default random) verified by a
@@ -87,17 +86,14 @@ export class EmaMicroDreamEngine {
     d1SampleCount: number;
     d1PassMinScore: number;
     model?: EmaMicroDreamConfig["model"];
-    d0ExecutionMode: "fork" | "incremental";
     d0Model?: EmaMicroDreamConfig["d0Model"];
   };
 
   public readonly client: PenguinServerLLMClient;
   public readonly selector: DreamSampleSelector;
   public readonly teacher: DreamForgettingTeacher;
-  private readonly getOpenLoopsForScope?: EmaMicroDreamConfig["getOpenLoopsForScope"];
   private readonly memoryRoute?: EmaMicroDreamConfig["memoryRoute"];
   private readonly dialogue?: EmaMicroDreamConfig["dialogue"];
-  private readonly onOpenLoopsExtracted?: EmaMicroDreamConfig["onOpenLoopsExtracted"];
 
   constructor(
     config: EmaMicroDreamConfig,
@@ -139,7 +135,6 @@ export class EmaMicroDreamEngine {
       d1SampleCount: Math.max(1, config.d1SampleCount ?? 5),
       d1PassMinScore: config.d1PassMinScore ?? 80,
       model: config.model,
-      d0ExecutionMode: config.d0ExecutionMode ?? "fork",
       d0Model: config.d0Model,
     };
 
@@ -154,13 +149,11 @@ export class EmaMicroDreamEngine {
       });
     this.dialogue = config.dialogue;
     this.memoryRoute = config.memoryRoute;
-    this.getOpenLoopsForScope = config.getOpenLoopsForScope;
-    this.onOpenLoopsExtracted = config.onOpenLoopsExtracted;
   }
 
-  private callOpts(agentId = this.config.evaluatorAgentId): LlmCallOptions {
+  private callOpts(): LlmCallOptions {
     return {
-      agentId,
+      agentId: this.config.evaluatorAgentId,
       ...(this.config.model?.provider && this.config.model?.modelId
         ? { provider: this.config.model.provider, modelId: this.config.model.modelId }
         : {}),
@@ -170,10 +163,9 @@ export class EmaMicroDreamEngine {
 
   /**
    * D_0 (Micro-Dream):
-   * Reads a consistent trace snapshot (turns + exact fork position), archives raw turns
-   * idempotently into `cold-archive.sqlite`, forks the live session at that exact position to
-   * synthesize a structured Memory Index item, persists state before mutating memory/cursor,
-   * and triggers D_1 automatically if the Memory Index exceeds `maxIndexBytes`.
+   * Archive the new turns from a single snapshot before summarizing them.
+   * Commit a valid index item and its cursor together under the state lock,
+   * then trigger D_1 if the Memory Index exceeds `maxIndexBytes`.
    */
   async runMicroDreamD0(
     state: CompanionCognitiveState,
@@ -181,16 +173,6 @@ export class EmaMicroDreamEngine {
       routeSessionId: string;
       tracePathOverride?: string;
       forceSyncAgentsMd?: boolean;
-      /**
-       * Optional explicit scope route used ONLY for non-XML single-scope sessions (e.g. CLI/Studio/MCP
-       * where turns carry no `<world>:<channel>` tags). Ignored whenever trace turns contain explicit
-       * `<world>:<channel>` routes so mixed-channel sessions never leak across scopes.
-       */
-      fallbackScopeRoute?: {
-        world: string;
-        channelId: string;
-        scope?: string;
-      };
     },
   ): Promise<MicroDreamD0Result> {
     const { routeSessionId, tracePathOverride } = options;
@@ -214,7 +196,6 @@ export class EmaMicroDreamEngine {
         skipped: true,
         reason: "no_new_turns",
         routeSessionId: canonicalSessionId,
-        usedFork: false,
         archivedTurnsCount: 0,
         indexBytesBefore,
         indexBytesAfter: indexBytesBefore,
@@ -247,101 +228,35 @@ export class EmaMicroDreamEngine {
       items: memoryItems,
     });
 
-    // 2. Fork at the exact snapshot forkPosition so fork prefix matches the archived batch.
-    // Strict scope hygiene: ONLY enable Open-Loop extraction when ALL new turns belong to a single
-    // explicit `<world>:<channel>` scope, OR when the ENTIRE session history (`snapshot.turns`)
-    // contains zero explicit `<world>:<channel>` tags and the caller binds a consistent `fallbackScopeRoute`.
-    const allSessionExplicitChannels = [
-      ...new Set(snapshot.turns.map((t) => t.channel).filter((c) => Boolean(c && c.includes(":")))),
-    ];
-    const entireSessionDirectOnly = allSessionExplicitChannels.length === 0;
-    const rawFallback = options.fallbackScopeRoute;
-    const fbWorld = typeof rawFallback?.world === "string" ? rawFallback.world.trim() : "";
-    const fbChannel =
-      typeof rawFallback?.channelId === "string" ? rawFallback.channelId.trim() : "";
-    const fbScope =
-      typeof rawFallback?.scope === "string" && rawFallback.scope.trim()
-        ? rawFallback.scope.trim()
-        : fbChannel;
-    const fbSafe =
-      Boolean(fbWorld && fbChannel && fbScope) &&
-      !/[\s\x00-\x1f]/.test(fbWorld) &&
-      !/[\s\x00-\x1f]/.test(fbChannel) &&
-      !/[\s\x00-\x1f]/.test(fbScope) &&
-      (!fbChannel.includes(":") || fbChannel.startsWith(`${fbWorld}:`));
-    const validFallback =
-      entireSessionDirectOnly && fbSafe
-        ? { world: fbWorld, channelId: fbChannel, scope: fbScope }
-        : null;
-
-    const singleExplicitScope =
-      Boolean(this.onOpenLoopsExtracted) &&
-      ((channels.length === 1 && channels[0].includes(":")) || Boolean(validFallback));
-    const primaryChannel = singleExplicitScope
-      ? validFallback
-        ? validFallback.channelId
-        : channels[0]
-      : "";
-    const primaryWorld = singleExplicitScope
-      ? validFallback
-        ? validFallback.world
-        : primaryChannel.split(":")[0]
-      : "";
-    const primaryScope = singleExplicitScope
-      ? validFallback
-        ? validFallback.scope
-        : primaryChannel
-      : "";
-    const existingOpenLoops =
-      singleExplicitScope && this.getOpenLoopsForScope
-        ? this.getOpenLoopsForScope({
-            world: primaryWorld,
-            channelId: primaryChannel,
-            scope: primaryScope,
-          })
-        : [];
+    // Only the installed route can grant scope, never a summary or a mixed batch.
     const memoryRoute = this.memoryRoute &&
       newTurns.every(t => t.channel === this.memoryRoute?.channelId)
       ? this.memoryRoute : undefined;
     const d0Prompt = buildMicroDreamD0Prompt({
-      singleExplicitScope,
       targetCharacter: this.config.targetCharacter,
-      protagonistName: state.protagonistName,
       firstTurnIndex: firstTurn.turnIndex,
       lastTurnIndex: lastTurn.turnIndex,
-      primaryChannel,
       channels,
       archiveRef,
       newTurns,
-      existingOpenLoops,
     });
 
-    const forkRes =
-      this.config.d0ExecutionMode === "incremental"
-        ? await this.client
-            .complete(d0Prompt, {
-              agentId: this.config.evaluatorAgentId,
-              provider: this.config.d0Model?.provider ?? this.config.model?.provider,
-              modelId: this.config.d0Model?.modelId ?? this.config.model?.modelId,
-              thinkingLevel: this.config.d0Model?.thinkingLevel ?? "low",
-            })
-            .then((r) => ({ ...r, usedFork: false }))
-        : await this.client.completeInFork(canonicalSessionId, d0Prompt, {
-            ...this.callOpts(this.config.companionAgentId),
-            ...(snapshot.forkPosition ? { forkPosition: snapshot.forkPosition } : {}),
-          });
+    const result = await this.client.complete(d0Prompt, {
+      agentId: this.config.evaluatorAgentId,
+      provider: this.config.d0Model?.provider ?? this.config.model?.provider,
+      modelId: this.config.d0Model?.modelId ?? this.config.model?.modelId,
+      thinkingLevel: this.config.d0Model?.thinkingLevel ?? "low",
+    });
 
     const {
       title,
       summary,
       innerOSArc,
       keyFacts,
-      extractedOpenLoops,
-      resolvedLoopIds,
       extractedSoftThreads,
       extractedCommonGround,
       chemistryLesson,
-    } = parseMicroDreamD0Output(forkRes.text, singleExplicitScope, existingOpenLoops);
+    } = parseMicroDreamD0Output(result.text);
 
     // Reject malformed/empty model output rather than committing fabricated text & advancing cursor.
     if (!summary) {
@@ -349,23 +264,21 @@ export class EmaMicroDreamEngine {
         kind: "D0",
         status: "rejected_invalid_output",
         routeSessionId: canonicalSessionId,
-        usedFork: forkRes.usedFork,
         sceneId,
         archivedTurnsCount: newTurns.length,
-        metrics: forkRes.metrics,
+        metrics: result.metrics,
       });
       return {
         status: "rejected_invalid_output",
         skipped: false,
         reason: "invalid_d0_json_output",
         routeSessionId: canonicalSessionId,
-        usedFork: forkRes.usedFork,
         archivedTurnsCount: newTurns.length,
         indexBytesBefore,
         indexBytesAfter: indexBytesBefore,
         agentsMdSynced: false,
         d1Triggered: false,
-        metrics: forkRes.metrics,
+        metrics: result.metrics,
       };
     }
 
@@ -379,29 +292,8 @@ export class EmaMicroDreamEngine {
       innerOSArc: innerOSArc || lastTurn.latentOS.slice(0, 60) || "",
       keyFacts,
       archiveRef,
-      ...(singleExplicitScope && primaryScope ? { scope: primaryScope } : {}),
       ...(memoryRoute ? { scope: memoryRoute.scope } : {}),
     };
-
-    // Apply idempotent Open-Loop delta BEFORE advancing D_0 cursor so a SQLite failure is retryable!
-    if (
-      singleExplicitScope &&
-      this.onOpenLoopsExtracted &&
-      (extractedOpenLoops.length > 0 || resolvedLoopIds.length > 0)
-    ) {
-      const parsedEventMs = Date.parse(lastTurn.timestamp);
-      const eventTimestampMs = Number.isFinite(parsedEventMs) ? parsedEventMs : Date.now();
-      this.onOpenLoopsExtracted({
-        batchKey: `${archiveRef}|${primaryWorld}|${primaryChannel}|${primaryScope}`,
-        scope: primaryScope,
-        world: primaryWorld,
-        channelId: primaryChannel,
-        sourceRef: archiveRef,
-        eventTimestampMs,
-        extracted: extractedOpenLoops,
-        resolvedLoopIds,
-      });
-    }
 
     // Transactional commit under cross-process lock: re-reads latest disk state so any concurrent
     // human ArchiveView edit/removal of older scenes is preserved while appending our new scene!
@@ -480,7 +372,7 @@ export class EmaMicroDreamEngine {
     state.updatedAt = committedState.updatedAt;
 
     let indexBytesAfter = measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex);
-    const metricsList: LlmCallMetrics[] = [forkRes.metrics];
+    const metricsList: LlmCallMetrics[] = [result.metrics];
 
     let d1Triggered = false;
     let d1Result: CompressionDreamD1Result | undefined;
@@ -508,7 +400,6 @@ export class EmaMicroDreamEngine {
       kind: "D0",
       status: "committed",
       routeSessionId: canonicalSessionId,
-      usedFork: forkRes.usedFork,
       sceneId,
       archiveRef,
       archivedTurnsCount: newTurns.length,
@@ -523,11 +414,8 @@ export class EmaMicroDreamEngine {
       status: "committed",
       skipped: false,
       routeSessionId: canonicalSessionId,
-      usedFork: forkRes.usedFork,
       archivedTurnsCount: newTurns.length,
       newSceneItem,
-      ...(extractedOpenLoops.length > 0 ? { extractedOpenLoops } : {}),
-      ...(resolvedLoopIds.length > 0 ? { resolvedLoopIds } : {}),
       indexBytesBefore,
       indexBytesAfter,
       agentsMdSynced,

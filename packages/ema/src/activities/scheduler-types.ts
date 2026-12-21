@@ -5,7 +5,6 @@
 import type { EmaActivityStore, RouteKey } from "./store.js";
 import type {
   DreamJournalEntry,
-  OpenLoopRecord,
   QuietPolicyConfig,
   QuietPolicyDecision,
   SelfScheduleRecord,
@@ -33,8 +32,6 @@ export interface IdleWakeupActorSessionInput {
   unansweredSinceUserCount?: number;
   /** True when waking via cross-day graceful decay / nightlight for a quiet user. */
   isNightlightCheckin?: boolean;
-  dueOpenLoops: OpenLoopRecord[];
-  upcomingOpenLoops: OpenLoopRecord[];
   preview: boolean;
 }
 

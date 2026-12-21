@@ -4,6 +4,8 @@ All notable changes to EverMemoryArchive (EMA) and its PenguinHarness plugins ar
 
 ## Unreleased
 
+- **Breaking (next)**: D₀ indexes new turns only. Removed single-turn session forks, idle rotation, automatic promise extraction and direct loop/journal writes. Use actor self-scheduling for new reminders and `commitProactiveDelivery` for acknowledged sends. Saved promises still load, wake and resolve. Multi-turn replay still uses `forkSession`.
+
 - **Breaking (next)**: import offline training tools via `./training`. Select ablation candidates and teacher explicitly. Keep counterfactual dreaming in `ema dream`, not the actor runtime. Removed the synthetic rollup prompts, unreferenced batch shortcut and opening-style votes.
 - Reuse one authorized 72-hour observation across budget changes. A conversation or a life tick no longer reopens history to shorten the same turn.
 

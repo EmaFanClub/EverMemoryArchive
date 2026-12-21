@@ -6,7 +6,7 @@
  * backed by the shared `SqliteWorldStore`.
  */
 
-import { Interface, type Opaque, type Slot } from "@prismshadow/penguin-core/kernel";
+import { Interface, type Opaque, type Slot } from "@prismshadow/penguin-core/plugin";
 import type {
   AccessOperation,
   EmaAttachment,

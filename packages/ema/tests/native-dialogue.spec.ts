@@ -299,7 +299,6 @@ describe("Independent EMA assembly", () => {
         archiveDbPath: join(app, "cold.sqlite"),
         appDataDir: app,
         personaTomlPath: toml,
-        d0ExecutionMode: "incremental",
         memoryRoute: { channelId: channel, scope: channel },
         syncAgentOnDisk: true,
       },

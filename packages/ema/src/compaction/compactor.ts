@@ -9,7 +9,6 @@
  * 4. Cursor-Idempotent Incremental Route Session Compaction (`compactRouteSession`)
  */
 
-import fs from "node:fs";
 import type {
   CompanionCognitiveState,
   CompactionRunResult,
@@ -24,7 +23,6 @@ import type {
 import {
   type LlmCallOptions,
   PenguinServerLLMClient,
-  parseSessionTraceTurns,
   sumMetrics,
 } from "../cognition/llm-client.js";
 import {
@@ -524,23 +522,12 @@ export class EmaMemoryCompactor {
       refreshRouteSessionContext?: boolean;
     },
   ): Promise<CompactionRunResult> {
-    let tracePaths: string[] = [];
-    let resolvedSessionId = routeSessionId;
-
-    if (options?.tracePathOverride) {
-      tracePaths = [options.tracePathOverride];
-    } else {
-      const meta = await this.client.resolveRouteSession(state.agentId, routeSessionId);
-      resolvedSessionId = meta.sessionId || routeSessionId;
-      if (meta.traceShardPaths && meta.traceShardPaths.length > 0) {
-        tracePaths = meta.traceShardPaths;
-      } else if (meta.tracePath) {
-        tracePaths = [meta.tracePath];
-      }
-    }
-
-    const existingPaths = tracePaths.filter((p) => p && fs.existsSync(p));
-    if (existingPaths.length === 0) {
+    const { sessionId: resolvedSessionId, turns, tracePaths } = await this.client.readRouteSessionTurns(
+      state.agentId,
+      routeSessionId,
+      { tracePathOverride: options?.tracePathOverride, defaultSender: state.protagonistName },
+    );
+    if (tracePaths.length === 0) {
       return {
         newL0Items: [],
         newL1Items: [],
@@ -551,14 +538,6 @@ export class EmaMemoryCompactor {
         metrics: sumMetrics([]),
       };
     }
-
-    const combinedTraceContent = existingPaths
-      .map((p) => fs.readFileSync(p, "utf8"))
-      .join("\n");
-    const turns = parseSessionTraceTurns(combinedTraceContent, {
-      sessionId: resolvedSessionId,
-      defaultSender: state.protagonistName,
-    });
 
     const result = await this.compactTurnStream(turns, state, {
       sessionKey: resolvedSessionId,

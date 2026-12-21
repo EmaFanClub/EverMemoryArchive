@@ -17,8 +17,9 @@ import {
   loadEmaGlobalConfig,
   loadOrCreateCognitiveState,
   readActivityStoreSnapshot,
+  restoreFullActivityBackup,
+  exportFullActivityBackup,
   updateEmaActivitiesPersonaSection,
-  type ForkCompleteResponse,
   type LlmCallResponse,
 } from "../src/index.js";
 
@@ -189,30 +190,50 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     store.dispose();
   });
 
+  it("a greeting does not count as following up the first due loop or a different scope", async () => {
+    const dbPath = path.join(mkTmpDir(), "activities.sqlite");
+    const route = { world: "web", channelId: "one", scope: "private" };
+    let now = Date.UTC(2026, 10, 1, 12);
+    restoreFullActivityBackup(dbPath, {
+      openLoops: [route.scope, "other"].map(scope => ({
+        ...route, id: scope, scope, title: scope, summary: scope, dueAtMs: now - 1, createdAtMs: now,
+      })),
+    });
+    const store = new EmaActivityStore(dbPath);
+    let resolvedLoopId: string | undefined;
+    const scheduler = new EmaActivityScheduler({
+      store, pinnedRoute: route, now: () => now, policy: { mode: "advisory", timeZone: "UTC" },
+      runIdleWakeupInActorSession: async () => ({ acted: true, adapterMessageId: String(now), resolvedLoopId }),
+    });
+    try {
+      expect((await scheduler.runTick()).journalEntry?.relatedLoopId).toBeNull();
+      now += 1000;
+      resolvedLoopId = "other";
+      expect((await scheduler.runTick()).journalEntry?.relatedLoopId).toBeNull();
+      expect(exportFullActivityBackup(dbPath).openLoops.map(l => l.status)).toEqual(["open", "open"]);
+      expect(store.listRecentProactiveDeliveries().map(x => x.loopId)).toEqual([null, null]);
+    } finally { await scheduler.disposeAsync(); }
+  });
+
   it("keeps dryRun side-effect-free, preempts an active wake on inbound and commits only acknowledged sends", async () => {
-    const tmp = mkTmpDir();
-    const store = new EmaActivityStore(path.join(tmp, "activities.sqlite"));
+    const dbPath = path.join(mkTmpDir(), "activities.sqlite");
     let clockMs = Date.parse("2026-12-07T06:00:00Z"); // 14:00 Asia/Shanghai
     const route = { world: "qqbot", channelId: "qqbot:c2c:owner", scope: "qqbot:c2c:owner" };
-
+    restoreFullActivityBackup(dbPath, {
+      openLoops: [
+        {
+          ...route, id: "due", title: "下午架构答辩", summary: "主人下午两点答辩",
+          dueAtMs: clockMs - 1000, createdAtMs: clockMs - 3 * 3600_000,
+        },
+        {
+          ...route, id: "stale", title: "上周旧事", summary: "应该被非 dryRun 过期",
+          dueAtMs: clockMs - 72 * 3600_000, createdAtMs: clockMs - 96 * 3600_000,
+        },
+      ],
+    });
+    const status = (id: string) => exportFullActivityBackup(dbPath).openLoops.find(l => l.id === id)?.status;
+    const store = new EmaActivityStore(dbPath);
     store.recordUserInbound({ ...route, nowMs: clockMs - 3 * 3600_000 });
-    const loop = store.upsertOpenLoop({
-      title: "下午架构答辩",
-      summary: "主人下午两点答辩",
-      ...route,
-      dueAtMs: clockMs - 1000,
-      sourceRef: "archive://L0/live_001",
-      nowMs: clockMs - 3 * 3600_000,
-    });
-    // Also seed an expired stale loop to verify dryRun does NOT mutate it
-    const stale = store.upsertOpenLoop({
-      title: "上周旧事",
-      summary: "应该被非 dryRun 过期",
-      ...route,
-      dueAtMs: clockMs - 72 * 3600_000,
-      sourceRef: "archive://L0/old_001",
-      nowMs: clockMs - 96 * 3600_000,
-    });
 
     let step = "interrupt";
     let gate, sends = 0;
@@ -225,7 +246,7 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
         gate = scheduler.evaluateProactiveOutbound(route);
         if (!gate.allow || step === "draft") return { acted: true, messagePreview: "draft" };
         sends++;
-        return { acted: true, adapterMessageId: "qq_msg_777", resolvedLoopId: loop.id };
+        return { acted: true, adapterMessageId: "qq_msg_777", resolvedLoopId: "due" };
       },
     });
 
@@ -233,7 +254,7 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     const dry = await scheduler.runTick({ dryRun: true });
     expect(dry.delivered).toBe(false);
     expect(dry.policyDecision?.allow).toBe(true);
-    expect(store.getOpenLoop(stale.id)?.status).toBe("open");
+    expect(status("stale")).toBe("open");
     expect(store.countJournalEntries()).toBe(0);
     expect(scheduler.getStatus().tickCount).toBe(0);
 
@@ -242,7 +263,7 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     expect(aborted.delivered).toBe(false);
     expect(gate).toMatchObject({ allow: false, reason: "inbound_arrived_during_evaluation" });
     expect(sends).toBe(0);
-    expect(store.getOpenLoop(stale.id)?.status).toBe("expired");
+    expect(status("stale")).toBe("expired");
     expect(store.countJournalEntries()).toBe(0);
 
     // A private thought is not evidence of public speech.
@@ -250,12 +271,12 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     clockMs += 5 * 60_000;
     expect((await scheduler.runTick()).delivered).toBe(false);
     expect(store.countJournalEntries()).toBe(0);
-    expect(store.getOpenLoop(loop.id)?.status).toBe("open");
+    expect(status("due")).toBe("open");
 
     step = "send";
     const sent = await scheduler.runTick({ dryRun: false });
     expect(sent.delivered).toBe(true);
-    expect(store.getOpenLoop(loop.id)?.status).toBe("followed_up");
+    expect(status("due")).toBe("followed_up");
     expect(store.countJournalEntries()).toBe(1);
 
     expect(store.listRecentProactiveDeliveries(1)[0].adapterMessageId).toBe("qq_msg_777");
@@ -290,9 +311,8 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     expect(after.journalCount).toBe(1);
   });
 
-  it("disables Open-Loop extraction on mixed-scope D_0 batches and extracts/resolves atomically on single-scope batches", async () => {
+  it("isolates incremental D_0 batches and never treats a summary as an instruction to open or close a loop", async () => {
     const tmp = mkTmpDir();
-    const store = new EmaActivityStore(path.join(tmp, "activities.sqlite"));
     const statePath = path.join(tmp, "cognitive-state.json");
     const archiveDbPath = path.join(tmp, "cold-archive.sqlite");
     const tracePath = path.join(tmp, "sess-ol_001.jsonl");
@@ -318,8 +338,7 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
       fs.writeFileSync(tracePath, `${lines.join("\n")}\n`, "utf8");
     };
 
-    // Mixed batch (DM + Group) -> Open-Loop extraction MUST be disabled so DM hook never leaks to group!
-    writeTrace([
+    const mixed = [
       {
         user: "<Input><Channel>qqbot:c2c:owner</Channel><Name>主人</Name><Message>私聊秘密：今晚去体检</Message></Input>",
         assistant: "<OS>记下</OS><Action>好</Action>",
@@ -328,39 +347,20 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
         user: "<Input><Channel>qqbot:group:g1</Channel><Name>群友</Name><Message>群里哈喽</Message></Input>",
         assistant: "<OS>打招呼</OS><Action>哈喽</Action>",
       },
-    ]);
+    ];
+    writeTrace(mixed);
+    const prompts: string[] = [];
 
     const fakeClient = new PenguinServerLLMClient({ baseUrl: "http://localhost:9999" });
-    fakeClient.completeInFork = async (_sid, prompt): Promise<ForkCompleteResponse> => {
-      // Even if a buggy model tried to return openLoops on a mixed batch, engine ignores them!
-      if (!prompt.includes("openLoops")) {
-        return {
-          text: JSON.stringify({
-            title: "混合频道消息",
-            summary: "处理了私聊和群聊各一条消息。",
-            innerOSArc: "平稳。",
-            keyFacts: ["群聊打招呼"],
-            openLoops: [{ title: "泄露私聊", summary: "不该落入群聊", dueInMinutes: 60 }],
-          }),
-          thinking: "",
-          sessionId: "f-mixed",
-          usedFork: true,
-          metrics: emptyMetrics(),
-        };
-      }
+    fakeClient.complete = async (prompt): Promise<LlmCallResponse> => {
+      prompts.push(prompt);
       return {
         text: JSON.stringify({
-          title: "晚上拔智齿",
-          summary: "主人说晚上八点去拔智齿。",
-          innerOSArc: "安慰。",
-          keyFacts: ["今晚八点拔智齿"],
-          openLoops: [{ title: "晚上拔智齿", summary: "晚上八点拔智齿", dueInMinutes: 180 }],
-          resolvedLoopIds: [],
+          title: "fixture", summary: "recorded",
+          openLoops: [{ title: "invented", summary: "invented follow-up", dueInMinutes: 60 }],
+          resolvedLoopIds: ["invented-resolution"],
         }),
-        thinking: "",
-        sessionId: "f-single",
-        usedFork: true,
-        metrics: emptyMetrics(),
+        thinking: "", sessionId: "summary", metrics: emptyMetrics(),
       };
     };
 
@@ -379,37 +379,21 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
         archiveDbPath,
         statePath,
         syncAgentOnDisk: false,
-        getOpenLoopsForScope: (route) =>
-          store.listOpenLoops({ statuses: ["open", "followed_up"], ...route }).map((l) => ({
-            id: l.id,
-            title: l.title,
-            summary: l.summary,
-          })),
-        onOpenLoopsExtracted: (payload) => {
-          store.applyD0OpenLoopDelta(payload);
-        },
+        memoryRoute: { channelId: "qqbot:c2c:owner", scope: "private" },
       },
       { client: fakeClient },
     );
 
-    // 1. Mixed batch -> 0 Open Loops extracted!
     const mixedRes = await engine.runMicroDreamD0(state, {
       routeSessionId: "sess-ol",
       tracePathOverride: tracePath,
     });
-    expect(mixedRes.extractedOpenLoops).toBeUndefined();
-    expect(store.countOpenLoops()).toBe(0);
+    expect(mixedRes.status).toBe("committed");
+    expect(mixedRes.newSceneItem?.scope).toBeUndefined();
+    expect(mixedRes.archivedTurnsCount).toBe(2);
 
-    // 2. Single-scope DM batch -> extracts Open Loop anchored to event timestamp!
     writeTrace([
-      {
-        user: "<Input><Channel>qqbot:c2c:owner</Channel><Name>主人</Name><Message>私聊秘密：今晚去体检</Message></Input>",
-        assistant: "<OS>记下</OS><Action>好</Action>",
-      },
-      {
-        user: "<Input><Channel>qqbot:group:g1</Channel><Name>群友</Name><Message>群里哈喽</Message></Input>",
-        assistant: "<OS>打招呼</OS><Action>哈喽</Action>",
-      },
+      ...mixed,
       {
         user: "<Input><Channel>qqbot:c2c:owner</Channel><Name>主人</Name><Message>我晚上八点要去拔智齿</Message></Input>",
         assistant: "<OS>安慰</OS><Action>别怕</Action>",
@@ -419,12 +403,17 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
       routeSessionId: "sess-ol",
       tracePathOverride: tracePath,
     });
-    expect(singleRes.extractedOpenLoops).toHaveLength(1);
-    const loops = store.listOpenLoops({ statuses: ["open"], scope: "qqbot:c2c:owner" });
-    expect(loops).toHaveLength(1);
-    expect(loops[0].dueAtMs).toBe(Date.parse("2026-12-07T06:02:00Z") + 180 * 60_000);
-
-    store.dispose();
+    expect(singleRes.status).toBe("committed");
+    expect(singleRes.newSceneItem?.scope).toBe("private");
+    expect(singleRes.archivedTurnsCount).toBe(1);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("拔智齿");
+    expect(prompts[1]).not.toMatch(/体检|qqbot:group:g1/);
+    expect(prompts.join("")).not.toMatch(/openLoops|resolvedLoopIds/);
+    for (const output of [mixedRes, singleRes, state]) {
+      expect(JSON.stringify(output)).not.toMatch(/invented|extractedOpenLoops|resolvedLoopIds/);
+    }
+    expect(fs.readFileSync(statePath, "utf8")).not.toContain("invented");
   });
 
   it("pins proactive route via config and refuses to drift to DM or other channels", async () => {

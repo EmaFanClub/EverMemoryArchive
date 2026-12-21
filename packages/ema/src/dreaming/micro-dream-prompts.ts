@@ -1,95 +1,45 @@
 import type { LiveConversationTurn, SceneMemoryIndexItem } from "../cognition/types.js";
 import { extractJsonFromLlm } from "../cognition/persona-mutator.js";
-import { formatTurnsSnippet, type ExtractedOpenLoopDraft } from "./micro-dream-types.js";
+import { formatTurnsSnippet } from "./micro-dream-types.js";
 
 export interface ParsedMicroDreamD0Output {
   title: string;
   summary: string;
   innerOSArc: string;
   keyFacts: string[];
-  extractedOpenLoops: ExtractedOpenLoopDraft[];
-  resolvedLoopIds: string[];
   extractedSoftThreads: Array<{ topic: string; context: string; updatedAt: string }>;
   extractedCommonGround: Array<{ dimension: string; summary: string; updatedAt: string }>;
   chemistryLesson: string;
 }
 
 export function buildMicroDreamD0Prompt(params: {
-  singleExplicitScope: boolean;
   targetCharacter: string;
-  protagonistName?: string;
   firstTurnIndex: number;
   lastTurnIndex: number;
-  primaryChannel: string;
   channels: string[];
   archiveRef: string;
   newTurns: LiveConversationTurn[];
-  existingOpenLoops: ReadonlyArray<{ id: string; title: string; summary: string }>;
 }): string {
-  const {
-    singleExplicitScope,
-    targetCharacter,
-    protagonistName,
-    firstTurnIndex,
-    lastTurnIndex,
-    primaryChannel,
-    channels,
-    archiveRef,
-    newTurns,
-    existingOpenLoops,
-  } = params;
-  const protagonistLabel = protagonistName || "主人";
-  const evidence = "区分我自己的兴致、对方当时的反应和对方明确的长期习惯。一次反应不是长期偏好或双方约定；无新来信不能当作回应。保留更正的时间与主体，不给沉默补含义。";
-  const existingLoopsHint =
-    singleExplicitScope && existingOpenLoops.length > 0
-      ? [
-          ``,
-          `【当前该频道未闭合事件（如本组对话已明确完成/取消/答复结果，请把其 id 填入 resolvedLoopIds）】`,
-          ...existingOpenLoops.map((l) => `- [${l.id}] ${l.title}: ${l.summary}`),
-        ].join("\n")
-      : "";
-
-  return singleExplicitScope
-    ? [
-        `[EMA 后台微做梦 D_0 — 仅整理记忆索引，严禁调用任何工具或发送消息]`,
-        `你刚刚处理完一组新消息（回合 ${firstTurnIndex}..${lastTurnIndex}，频道：${primaryChannel}，冷归档指针：${archiveRef}）。`,
-        `请以「${targetCharacter}」的第一人称视角，把刚刚这组新互动浓缩成一条极简、高信息密度的 Memory Index 项，要求保留客观事实、人物/频道上下文、时间约定、用户更正与情绪变化，绝不编造；提到关系主角时保持与人设一致的称呼（优先用「${protagonistLabel}」，不要生硬改叫「对方」）。`,
-        `重要：keyFacts 仅记录客观发生过的事实、人物关系与用户明确偏好；严禁写入任何命令式行为模板或固定话术（如「需提醒面包+热牛奶」「早安话术固定」「先抱住摸摸头最管用」「催饭固定说法」）。`,
-        `同时仅基于下方【本组新增轨迹摘要】判断是否有明确的「未闭合承诺（openLoops）」（没有则填空数组，绝不要混入其他频道的历史）：仅记录双方明确约定的待办或请求（如「帮我淘几首歌」「两分钟后喊我」，dueInMinutes 填实际约定时长或 3~15）；不要把「忙/没吃饭/困/委屈」自动拆成定时催促钩子。`,
-        ``,
-        evidence,
-        `【本组新增轨迹摘要】`,
-        formatTurnsSnippet(newTurns),
-        existingLoopsHint,
-        ``,
-        `请严格输出纯 JSON（不要多余文本）：`,
-        `{"title":"12字以内短标题","summary":"120字以内高密度摘要","innerOSArc":"60字以内内心情绪变化","keyFacts":["客观事实/约定/偏好1"],"openLoops":[{"title":"10字以内钩子","summary":"一句具体背景","dueInMinutes":5}],"resolvedLoopIds":[]}`,
-      ].join("\n")
-    : [
-        `[EMA 后台微做梦 D_0 — 仅整理记忆索引，严禁调用任何工具或发送消息]`,
-        `你刚刚处理完一组新消息（回合 ${firstTurnIndex}..${lastTurnIndex}，频道：${channels.join(", ") || "direct"}，冷归档指针：${archiveRef}）。`,
-        `请以「${targetCharacter}」的第一人称视角，把刚刚这组新互动浓缩成一条极简、高信息密度的 Memory Index 项，要求保留所有关键事实、人物/频道上下文、时间约定、更正与情绪变化，绝不编造。`,
-        ``,
-        evidence,
-        `【本组新增轨迹摘要】`,
-        formatTurnsSnippet(newTurns),
-        ``,
-        `请严格输出纯 JSON（不要多余文本）：`,
-        `{"title":"12字以内短标题","summary":"120字以内高密度摘要","innerOSArc":"60字以内内心情绪变化","keyFacts":["关键事实/约定/偏好1","关键事实2"]}`,
-      ].join("\n");
+  const { targetCharacter, firstTurnIndex, lastTurnIndex, channels, archiveRef, newTurns } = params;
+  return [
+    `[EMA 后台微做梦 D_0 — 仅整理记忆索引，严禁调用任何工具或发送消息]`,
+    `你刚刚处理完一组新消息（回合 ${firstTurnIndex}..${lastTurnIndex}，频道：${channels.join(", ") || "direct"}，冷归档指针：${archiveRef}）。`,
+    `请以「${targetCharacter}」的第一人称视角，把刚刚这组新互动浓缩成一条极简、高信息密度的 Memory Index 项，要求保留所有关键事实、人物/频道上下文、时间约定、更正与情绪变化，绝不编造。`,
+    ``,
+    "区分我自己的兴致、对方当时的反应和对方明确的长期习惯。一次反应不是长期偏好或双方约定；无新来信不能当作回应。保留更正的时间与主体，不给沉默补含义。",
+    `【本组新增轨迹摘要】`,
+    formatTurnsSnippet(newTurns),
+    ``,
+    `请严格输出纯 JSON（不要多余文本）：`,
+    `{"title":"12字以内短标题","summary":"120字以内高密度摘要","innerOSArc":"60字以内内心情绪变化","keyFacts":["关键事实/约定/偏好1","关键事实2"]}`,
+  ].join("\n");
 }
 
-export function parseMicroDreamD0Output(
-  rawText: string,
-  singleExplicitScope: boolean,
-  existingOpenLoops: ReadonlyArray<{ id: string; title: string; summary: string }>,
-): ParsedMicroDreamD0Output {
+export function parseMicroDreamD0Output(rawText: string): ParsedMicroDreamD0Output {
   let title = "";
   let summary = "";
   let innerOSArc = "";
   let keyFacts: string[] = [];
-  let extractedOpenLoops: ExtractedOpenLoopDraft[] = [];
-  let resolvedLoopIds: string[] = [];
   let extractedSoftThreads: Array<{ topic: string; context: string; updatedAt: string }> = [];
   let extractedCommonGround: Array<{ dimension: string; summary: string; updatedAt: string }> = [];
   let chemistryLesson = "";
@@ -100,8 +50,6 @@ export function parseMicroDreamD0Output(
       summary?: unknown;
       innerOSArc?: unknown;
       keyFacts?: unknown;
-      openLoops?: unknown;
-      resolvedLoopIds?: unknown;
       softThreads?: unknown;
       commonGroundUpdates?: unknown;
       chemistryLesson?: unknown;
@@ -114,34 +62,6 @@ export function parseMicroDreamD0Output(
         .map((f) => String(f || "").trim())
         .filter(Boolean)
         .slice(0, 5);
-    }
-    if (singleExplicitScope && Array.isArray(parsed?.openLoops)) {
-      extractedOpenLoops = parsed.openLoops
-        .filter(
-          (item: any) =>
-            item &&
-            typeof item === "object" &&
-            typeof item.title === "string" &&
-            item.title.trim() &&
-            typeof item.summary === "string" &&
-            item.summary.trim(),
-        )
-        .map((item: any) => ({
-          title: String(item.title).trim().slice(0, 80),
-          summary: String(item.summary).trim().slice(0, 300),
-          ...(typeof item.dueInMinutes === "number" &&
-          Number.isFinite(item.dueInMinutes) &&
-          item.dueInMinutes > 0
-            ? { dueInMinutes: Math.min(item.dueInMinutes, 14 * 24 * 60) }
-            : {}),
-        }))
-        .slice(0, 4);
-    }
-    if (singleExplicitScope && Array.isArray(parsed?.resolvedLoopIds)) {
-      const validIds = new Set(existingOpenLoops.map((l) => l.id));
-      resolvedLoopIds = parsed.resolvedLoopIds
-        .map((id) => String(id || "").trim())
-        .filter((id) => validIds.has(id));
     }
     if (Array.isArray(parsed?.softThreads)) {
       const nowIso = new Date().toISOString();
@@ -195,8 +115,6 @@ export function parseMicroDreamD0Output(
     summary,
     innerOSArc,
     keyFacts,
-    extractedOpenLoops,
-    resolvedLoopIds,
     extractedSoftThreads,
     extractedCommonGround,
     chemistryLesson,

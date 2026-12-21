@@ -106,11 +106,6 @@ export function openActivitiesDb(dbPath: string): DatabaseSync {
         PRIMARY KEY (world, channel_id, scope)
       );
 
-      CREATE TABLE IF NOT EXISTS d0_applied_batches (
-        batch_key TEXT PRIMARY KEY,
-        applied_at_ms INTEGER NOT NULL
-      );
-
       CREATE TABLE IF NOT EXISTS seen_social_items (
         item_url TEXT PRIMARY KEY,
         seen_at_ms INTEGER NOT NULL
