@@ -14,6 +14,11 @@ class Element {
   replaceChildren(){this.children=[];}
   find(cls){return this.children.find(node=>node.className===cls);}
 }
+const shot={image:"data:image/jpeg;base64,"+"A".repeat(200),
+  marks:[{id:"visitor",view:"A",box:[4,4,480,960]}]};
+const packet=visualPacket({...shot,focus:"visitor"},roomEntities);
+const proof=await visualDigest(shot.image,packet.text);
+
 const oldDocument=globalThis.document;
 globalThis.document=Object.assign(new EventTarget(),{hidden:false,createElement:()=>new Element()});
 const {provideLens,studioTurn,interruptStudioView,residentView,receiveSight,showSight}=
@@ -37,10 +42,6 @@ test("life arriving between a user turn and its gaze must not consume the camera
   assert.equal(e.calls.at(-1).name,"eye");
   assert.equal(e.calls.at(-1).data.id,other.id);
 });
-const shot={image:"data:image/jpeg;base64,"+"A".repeat(200),
-  marks:[{id:"visitor",view:"A",box:[4,4,480,960]}]};
-const packet=visualPacket({...shot,focus:"visitor"},roomEntities);
-const proof=await visualDigest(shot.image,packet.text);
 function setup(){
   const payload={id:randomUUID(),words:"test",confirm:true,revision:7};
   const s={house:{revision:7},now:0};
@@ -73,7 +74,7 @@ function setup(){
 }
 
 for(const verdict of ["matched","mismatch","rejected"]){
-  test("one chosen chat frame, Inspector receipt: "+verdict,async()=>{
+  test("one chosen chat frame, Inspector receipt: "+verdict,async t=>{
     const e=setup(),turn=e.start();
     assert.deepEqual(e.calls[0].data,{...e.payload,lens:true});
     assert.equal(e.captures,0);
@@ -87,8 +88,9 @@ for(const verdict of ["matched","mismatch","rejected"]){
     e.finish({id:e.choice.id,phase:verdict==="rejected"?"failed":"used",
       proof:verdict==="mismatch"?"0".repeat(64):proof});
     assert.equal((await turn).say,"reply");
-    await flush();
     const state=()=>panel.find("vl-info").find("vl-receipt").dataset.phase;
+    // The reply can arrive before the local frame comparison finishes.
+    await t.waitFor(()=>assert.notEqual(state(),"used"),{timeout:3000,interval:5});
     assert.equal(state(),verdict);
     const tabs=()=>panel.find("vl-bar").find("tr-range").children;
     tabs()[1].onclick();
