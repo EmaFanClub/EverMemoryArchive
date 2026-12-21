@@ -27,7 +27,9 @@ export async function speakBubble(
   )
     return fail(400, "invalid_selection");
 
-  const session = personaExists(id, dir) ? readSavedChat(id, dir) : undefined;
+  let session;
+  try { session = personaExists(id, dir) ? readSavedChat(id, dir) : undefined; }
+  catch { return fail(404, "no_companion_reply"); }
   const matches =
     session?.personaId === id ? session.messages.filter((m) => m?.id === messageId) : [];
   const msg = matches.length === 1 ? matches[0] : undefined;

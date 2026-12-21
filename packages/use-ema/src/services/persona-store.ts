@@ -205,6 +205,10 @@ export function importPersonaCard(
   if (fs.existsSync(targetDir) && !options?.overwrite) {
     throw new Error(`Persona '${targetId}' already exists`);
   }
+  if (options?.overwrite && ["chat-session.json", ".turns"].some(name =>
+    fs.lstatSync(path.join(targetDir, name), { throwIfNoEntry: false }) !== undefined)) {
+    throw new Error("已有聊天或投递记录，请为角色卡选择新的 ID。");
+  }
   const targetAgentId = toAgentId(targetId);
   const collidingPersona = listPersonas(personasDir).find(
     (p) => p.id !== targetId && toAgentId(p.id) === targetAgentId,

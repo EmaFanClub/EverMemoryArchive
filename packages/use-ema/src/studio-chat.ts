@@ -21,7 +21,7 @@ import { noteTurn } from "./services/trajectory-store.js";
 import { recordSessionBudgetSpend } from "./services/budget-ledger.js";
 import { listAvailableChatModels, resolvePenguinServerConnection } from "./services/model-catalog.js";
 import { getPersona } from "./services/persona-store.js";
-import { enqueueCompanionTurn, ensureRegisteredPenguinAgent, getPersonaChatState, parseCompanionChatReply, writeChatSessionAtomic, type PersonaChatMessage, type PersonaChatSession } from "./services/chat-session.js";
+import { ChatArchiveError, enqueueCompanionTurn, ensureRegisteredPenguinAgent, getPersonaChatState, parseCompanionChatReply, writeChatSessionAtomic, type PersonaChatMessage, type PersonaChatSession } from "./services/chat-session.js";
 import { computeAgentsStylePrefixHash } from "./services/world-dispatch.js";
 
 function formatLocalTimeContext(nowMs: number = Date.now()): string {
@@ -179,6 +179,8 @@ export async function sendPersonaChatMessage(
       throw new Error(`Persona '${safeId}' not found.`);
     }
     const chat = getPersonaChatState(safeId, personasDir);
+    const personaPath = path.join(personasDir, safeId);
+    const startedIn = fs.statSync(personaPath, { bigint: true });
   const charName =
     persona?.parsed?.persona?.persona?.display_name ||
     persona?.parsed?.persona?.persona?.name ||
@@ -212,7 +214,6 @@ export async function sendPersonaChatMessage(
     senderName: primaryInput?.sender?.name || "用户",
   };
   const priorHistory = chat.messages.slice(-12);
-  chat.messages.push(userMsg);
 
   const room = !options?.worldInput && incomingBatch.length === 1 && userMsg.world === "studio"
     && userMsg.channel === "studio:chat" ? roomView(options?.room) : undefined;
@@ -449,7 +450,11 @@ export async function sendPersonaChatMessage(
   };
 
   // Re-read latest chat-session.json before atomic save so concurrent metadata updates aren't clobbered.
-  const latestChat = getPersonaChatState(safeId, personasDir);
+  const currentDir = fs.statSync(personaPath, { bigint: true, throwIfNoEntry: false });
+  if (!currentDir || currentDir.dev !== startedIn.dev || currentDir.ino !== startedIn.ino) {
+    throw new ChatArchiveError("changed");
+  }
+  const latestChat = getPersonaChatState(safeId, personasDir, chat);
   if (saved) (latestChat as Session).privateActor = saved;
   if (!actor && chat.hostSessionId) latestChat.hostSessionId = chat.hostSessionId;
   if (!actor && chat.worldRouteSessionId) latestChat.worldRouteSessionId = chat.worldRouteSessionId;
@@ -457,15 +462,12 @@ export async function sendPersonaChatMessage(
   latestChat.messages.push(userMsg, replyMsg);
   latestChat.updatedAt = replyMsg.at;
 
-  const personaPath = path.join(personasDir, safeId);
-  if (fs.existsSync(personaPath)) {
-    writeChatSessionAtomic(personaPath, latestChat);
-    if (shared) shared.commit(update.mark,!!replyMsg.text?.trim(),Date.now());
-    if (userMsg.world === "studio" && userMsg.channel === "studio:chat") {
-      noteTurn(personaPath, { world: "studio", channel: "studio:chat", kind: "chat",
-        started: nowMs, ended: Date.now(), received: incomingBatch.length,
-        posted: replyMsg.text || replyMsg.action ? 1 : 0, shown: 0, preview: false, failed: false }, traceCalls);
-    }
+  writeChatSessionAtomic(personaPath, latestChat);
+  if (shared) shared.commit(update.mark,!!replyMsg.text?.trim(),Date.now());
+  if (userMsg.world === "studio" && userMsg.channel === "studio:chat") {
+    noteTurn(personaPath, { world: "studio", channel: "studio:chat", kind: "chat",
+      started: nowMs, ended: Date.now(), received: incomingBatch.length,
+      posted: replyMsg.text || replyMsg.action ? 1 : 0, shown: 0, preview: false, failed: false }, traceCalls);
   }
   try {
     const webWorld = options?.runtime?.worldHub?.webWorld as

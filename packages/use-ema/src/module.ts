@@ -29,7 +29,7 @@ import {
   updatePersonaAvatar,
   updatePersonaProfile,
 } from "./services/persona-store.js";
-import { readSavedChat, enqueueCompanionTurn, ensureRegisteredPenguinAgent, getPersonaChatState, resetPersonaChatState, type PersonaChatMessage } from "./services/chat-session.js";
+import { ChatArchiveError, readSavedChat, enqueueCompanionTurn, ensureRegisteredPenguinAgent, getPersonaChatState, resetPersonaChatState, type PersonaChatMessage } from "./services/chat-session.js";
 import { handleArchiveAndBackupRoute } from "./routes/archive-backup.js";
 import { handleWorldAndBudgetRoute } from "./routes/world-budget.js";
 
@@ -323,10 +323,12 @@ export async function handleWorkbenchRequest(
       return { status: 400, body: { error: "Missing required 'cardId' parameter." } };
     }
     try {
-      const res = importPersonaCard(cardId, personasDir, builtinPersonas, globalCfg, {
-        targetId: body.targetId,
-        overwrite: body.overwrite,
-      });
+      const targetId = assertSafeId(body.targetId?.trim() || cardId, "persona id");
+      const res = await enqueueCompanionTurn(targetId, async () =>
+        importPersonaCard(cardId, personasDir, builtinPersonas, globalCfg, {
+          targetId, overwrite: body.overwrite,
+        }),
+      );
       const charName =
         res.persona?.profile?.displayName || res.persona?.profile?.name || res.id;
       const projectId = (body.projectId || "default_project").trim() || "default_project";
@@ -561,6 +563,7 @@ export async function handleWorkbenchRequest(
       const chat = getPersonaChatState(safeId, personasDir);
       return { status: 200, body: { success: true, chat } };
     } catch (err: unknown) {
+      if (err instanceof ChatArchiveError) return { status: err.status, body: { error: err.message, code: err.code } };
       return { status: 400, body: { error: toErrorMessage(err) } };
     }
   }
@@ -598,6 +601,7 @@ export async function handleWorkbenchRequest(
         );
         return { status: 200, body: { success: true, chat } };
       } catch (err: unknown) {
+        if (err instanceof ChatArchiveError) return { status: err.status, body: { error: err.message, code: err.code } };
         return { status: 400, body: { error: toErrorMessage(err) } };
       }
     }
@@ -617,6 +621,7 @@ export async function handleWorkbenchRequest(
       });
       return { status: 200, body: { success: true, ...res } };
     } catch (err: unknown) {
+      if (err instanceof ChatArchiveError) return { status: err.status, body: { error: err.message, code: err.code } };
       const msg = toErrorMessage(err);
       const status = msg.includes("not found") ? 404 : msg.includes("Invalid") ? 400 : 500;
       return { status, body: { error: msg } };

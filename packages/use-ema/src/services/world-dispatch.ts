@@ -71,7 +71,7 @@ function routeSpeech(
   channel: string,
 ): string[] {
   return (posts ?? [])
-    .filter(p => p.world === world && (!p.channel || p.channel === channel))
+    .filter(p => p.world === world && p.channel === channel)
     .map(p => p.text);
 }
 
@@ -241,6 +241,7 @@ async function resolveCompanionRouteSessionContext(
 }
 
 function persistSyntheticTurnBubbles(params: {
+  started: ReturnType<typeof getPersonaChatState>;
   safeId: string;
   personasDir: string;
   previousSessionId: string | undefined;
@@ -262,7 +263,7 @@ function persistSyntheticTurnBubbles(params: {
   );
   if (postedBubbles.length === 0 && !sessionChanged) return;
 
-  const latestChat = getPersonaChatState(params.safeId, params.personasDir);
+  const latestChat = getPersonaChatState(params.safeId, params.personasDir, params.started);
   const parsedReply = parseCompanionChatReply(params.resText || "", { allowSilent: true });
   const sentIso = new Date().toISOString();
   for (let idx = 0; idx < postedBubbles.length; idx++) {
@@ -333,6 +334,7 @@ export async function dispatchWorldDeferElapsedToAgentSession(
 
   shared.finish(res);
   persistSyntheticTurnBubbles({
+    started: ctx.chat,
     safeId: ctx.safeId,
     personasDir,
     previousSessionId: ctx.chat.worldRouteSessionId,
@@ -427,6 +429,7 @@ export async function dispatchWorldIdleWakeupToAgentSession(
   const postedBubbles = routeSpeech(res.worldPosts, event.targetWorld, event.targetChannelId);
   shared.finish(res);
   persistSyntheticTurnBubbles({
+    started: ctx.chat,
     safeId: ctx.safeId,
     personasDir,
     previousSessionId: ctx.chat.worldRouteSessionId,
@@ -766,7 +769,7 @@ export async function dispatchWorldInputToAgentSession(
 
   shared.finish(res);
   const nowIso = new Date(nowMs).toISOString();
-  const latestChat = getPersonaChatState(ctx.safeId, personasDir);
+  const latestChat = getPersonaChatState(ctx.safeId, personasDir, ctx.chat);
   for (const item of normalizedBatch) {
     const attLabels = (item.attachments ?? []).map((att) =>
       att.kind === "sticker" ? (item.content ? "" : "[表情]") :
