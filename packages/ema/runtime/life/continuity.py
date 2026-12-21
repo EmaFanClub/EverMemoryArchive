@@ -7,16 +7,22 @@ from pathlib import Path
 import stat
 import tempfile
 
+EVENT_WINDOW = 72 * 3600
+EVENT_LIMIT = 2048
+EVENT_BYTES = 512 * 1024
+PAIR_ACTIONS = dict(read_with='join_reading', listen_with='join_listening', sit_with='sit_together',
+                    game_with='join_game', meal_with='meal_together')
+
 
 def digest(path):
     return hashlib.sha256(str(path).encode()).hexdigest()
 
 
-def owned(path, directory=False):
+def owned(path, directory=False, *, max_bytes=32768):
     mode = path.lstat()
     return ((stat.S_ISDIR if directory else stat.S_ISREG)(mode.st_mode)
             and mode.st_uid == os.getuid() and not mode.st_mode & 0o077
-            and (directory or (mode.st_nlink == 1 and mode.st_size <= 32768)))
+            and (directory or (mode.st_nlink == 1 and (max_bytes is None or mode.st_size <= max_bytes))))
 
 
 def projection(home, root):
@@ -119,10 +125,135 @@ def snapshot(l, now, previous, spoken=None):
                 events=[e for e in events + said[-4:] if now-86400000 <= e['at'] <= now])
 
 
+def _replace(path, body):
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix='.projection-')
+    try:
+        with os.fdopen(fd, 'wb') as out:
+            out.write(body)
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def _terminal(rows, now):
+    """Only an actual Journal.result, never the decision end or estimated wake."""
+    from dwelling import DURATION
+    for key, issued, raw in rows:
+        try:
+            packet = json.loads(raw)
+            lease = packet['execution']
+            action, stage = lease['action'], lease['stage']
+            start, until, at = lease['start'], lease['until'], lease['at']
+            if (packet['step'] != 'done' or action not in DURATION or packet['plan']['action'] != action
+                    or stage not in ('completed', 'cancelled')
+                    or not all(type(t) is int and t > 0 for t in (key, issued, start, until, at, packet['end']))
+                    or not issued <= start <= packet['end'] <= now
+                    or not 0 < until-start <= (43200 if action == 'sleep' else DURATION[action])
+                    or not start <= at <= until
+                    or (stage == 'completed' and at != until)
+                    or not now - EVENT_WINDOW < at <= now):
+                continue
+            yield at, key, start, action, stage
+        except (ValueError, TypeError, KeyError, RecursionError):
+            continue
+
+
+def _room_event(action, outcome, at, as_of):
+    # reflection.outcome identifies a receipt by this triple. Joining is an
+    # instant, not evidence of finishing a book, song or game.
+    if (action not in PAIR_ACTIONS.values() or outcome not in ('completed', 'cancelled', 'failed')
+            or type(at) is not int or at <= 0 or at % 1000 or not as_of-EVENT_WINDOW*1000 < at <= as_of):
+        return
+    return dict(id=f'room:{at}:{action}:{outcome}', world='room', startedAt=at, at=at,
+                action=action, outcome=outcome, participant='together' if outcome == 'completed' else 'self')
+
+
+def _room_events(l, as_of):
+    events = {}
+    for e in getattr(l, 'retrospect', {}).get('events', []):
+        if (e.get('source') != 'room' or type(e.get('id')) is not int or not 0 < e['id'] < 2**53
+                or type(e.get('at')) is not int or not isinstance(e.get('action'), str)):
+            continue
+        event = _room_event(PAIR_ACTIONS.get(e['action']), e.get('status'), e['at']*1000, as_of)
+        if event:
+            events[event['id']] = event
+    return events
+
+
+def _retain_room(old, events, as_of):
+    # A review can consume the short retrospective before 72 hours. Retain
+    # only exact canonical room entries from the same owned, bound snapshot.
+    # Life rows are always reconstructed from the journal, never copied here.
+    if (set(old) != {'v','actor','space','source','asOf','events','truncated'}
+            or type(old['v']) is not int or type(old['truncated']) is not bool
+            or type(old['asOf']) is not int or not 0 < old['asOf'] <= as_of
+            or type(old['events']) is not list or len(old['events']) > EVENT_LIMIT):
+        return
+    for e in old['events']:
+        if type(e) is not dict or type(e.get('startedAt')) is not int:
+            continue
+        event = _room_event(e.get('action'), e.get('outcome'), e.get('at'), as_of)
+        if event == e and event['at'] <= old['asOf']:
+            events[event['id']] = event
+
+
+def _continuous(l, now, root, bound):
+    from contextlib import closing
+    from heapq import nlargest
+    import sqlite3
+    from trajectory import NAME
+
+    path, binding = bound
+    side = path.with_name('continuous-life.json')
+    as_of = int(now*1000)
+    room = _room_events(l, as_of)
+    current = frozenset(room)
+    # Page-turn saves and device updates can publish many times per minute.
+    # Only throttle successful writes, in RAM; a restart rebuilds from evidence.
+    if side.is_symlink():
+        return
+    if side.exists():
+        if (0 <= now - getattr(l, '_continuous_at', -30) < 30
+                and current.issubset(getattr(l, '_continuous_room', ()))):
+            return
+        if not owned(side, max_bytes=EVENT_BYTES):
+            return
+        old = json.loads(side.read_bytes())
+        if any(old.get(k) != v for k, v in binding.items()):
+            return
+        _retain_room(old, room, as_of)
+    source = l.home / NAME
+    if not owned(l.home, True) or not owned(source, max_bytes=None):
+        return
+    # Include the longest possible lease (12h) plus an hour for the bounded
+    # decision before it starts. Use the journal's started index for this scan,
+    # but use the confirmed finish for both the actual cutoff and the cap.
+    earliest = int(now) - EVENT_WINDOW - 13*3600
+    with closing(sqlite3.connect(source.as_uri()+'?mode=ro', uri=True, timeout=0)) as db:
+        rows = db.execute("""SELECT id, started, packet FROM rounds
+            WHERE status='ok' AND started>? AND started<=? AND instr(packet, '"execution"')>0""",
+            (earliest, int(now)))
+        recent = nlargest(EVENT_LIMIT+1, _terminal(rows, int(now)))
+    events = [dict(id=f'life:{key}', world='life', startedAt=start*1000, at=at*1000,
+                   action=action, outcome=stage, participant='self')
+              for at, key, start, action, stage in reversed(recent[:EVENT_LIMIT])]
+    events.extend(room.values())
+    events.sort(key=lambda e: (e['at'], e['id']))
+    data = dict(binding, asOf=as_of, events=events[-EVENT_LIMIT:],
+                truncated=len(recent) > EVENT_LIMIT or len(events) > EVENT_LIMIT)
+    body = json.dumps(data, separators=(',', ':')).encode()
+    if len(body) > EVENT_BYTES or projection(l.home, root) != bound:
+        return
+    _replace(side, body)
+    l._continuous_at = now
+    l._continuous_room = current
+
+
 def publish(l, now, spoken=None, *, root=None):
     """The optional projection cannot block the authoritative life store."""
     try:
-        bound = projection(l.home, root or Path.home())
+        root = root or Path.home()
+        bound = projection(l.home, root)
         if not bound or l.pause:
             return False
         path, binding = bound
@@ -149,14 +280,14 @@ def publish(l, now, spoken=None, *, root=None):
         body = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode()
         if len(body) > 32768:
             return False
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix='.projection-')
-        try:
-            with os.fdopen(fd, 'wb') as out:
-                out.write(body)
-            os.replace(tmp, path)
-        finally:
-            Path(tmp).unlink(missing_ok=True)
+        _replace(path, body)
         l.projected = now
+        try:
+            _continuous(l, now, root, bound)
+        except Exception:
+            # An absent/locked journal or damaged sidecar never breaks the
+            # independent live projection or the authoritative life store.
+            pass
         return True
     except (OSError, ValueError, AttributeError, KeyError, TypeError, OverflowError):
         return False

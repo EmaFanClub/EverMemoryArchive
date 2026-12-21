@@ -19,6 +19,10 @@ try {
     cwd:join(image,"life"),encoding:"utf8",input:script,timeout:30000,
     env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,HOME:home,USERPROFILE:home,
          TEMP:home,TMP:home,PYTHONNOUSERSITE:"1"}});
+  execFileSync(process.platform==="win32"?"python":"python3",["-B","-X","utf8","-"],{
+    cwd:join(image,"life"),input:readFileSync(new URL("./life/check_continuous.py",import.meta.url)),
+    timeout:30000,env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,HOME:home,USERPROFILE:home,
+      TEMP:home,TMP:home,PYTHONNOUSERSITE:"1"}});
   const report=JSON.parse(out);
   assert.equal(report.viewers,0);
   for(const key of ["phonePocket","showerAway","oneChance","qqPhone","qqComputer","sharedWorld","textAction","sleepReceipt","otherWorld","singleOwner","resumed","budgetRetained","unchangedAlarm","noReplay","noBrowser","noCredentials"])

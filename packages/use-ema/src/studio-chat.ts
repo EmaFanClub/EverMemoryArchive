@@ -125,7 +125,7 @@ export function buildCompanionChatPrompt(options: {
  * binding, never a client-provided room flag, message or model output. */
 export function assembleActorTurn(
   directory: string, project: string, event: ActorEvent, now = Date.now(),
-  options: { root?: string; ceiling?: number } = {},
+  options: { root?: string; ceiling?: number; deferMemory?: boolean } = {},
 ) {
   const binding = actorBinding(directory, project, "studio:chat", options.root);
   if (!binding) return;
@@ -136,7 +136,7 @@ export function assembleActorTurn(
   }).split("## 7. 情景记忆索引")[0].trimEnd();
   const identity = withOrigin(directory, profile);
   const view = actorProjection(actorFrame(binding, now), event,
-    Math.min(4100, (options.ceiling ?? 24000) - Buffer.byteLength(identity)));
+    Math.min(8200, (options.ceiling ?? 24000) - Buffer.byteLength(identity)), options.deferMemory);
   const fence = actorDigest([binding.key, binding.project, binding.space, binding.source, identity].join(":"));
   return { identity, ...view, fence };
 }
@@ -225,9 +225,12 @@ export async function sendPersonaChatMessage(
   const actor = !options?.worldInput && primaryInput?.world === "studio" &&
     primaryInput.partId === "studio:chat" && primaryInput.sender.id === "player"
     ? assembleActorTurn(directory, project, "message", nowMs) : undefined;
-  type Session = typeof chat & { privateActor?: { fence: string; host?: string; server?: string; style?: string } };
+  type Session = typeof chat & { privateActor?: { fence: string; episodeKey?: string; host?: string; server?: string; style?: string } };
   const cached = (chat as Session).privateActor;
   const scoped = actor && cached?.fence === actor.fence ? cached : undefined;
+  // Reuse only a session with exactly this evidence. Do not stack 72 hours of
+  // receipts on every turn or resurrect expired evidence through the cache.
+  const resume = scoped?.episodeKey === actor?.episodeKey ? scoped : undefined;
   let saved: Session["privateActor"];
   // A private text turn is not a visit. Room, external batches and generic
   // transport retries cannot opt in by embedding an offer in the message.
@@ -278,8 +281,8 @@ export async function sendPersonaChatMessage(
             return bounded?.fence===actor.fence?bounded.context:undefined;
           }
         }}) : undefined;
-  const prompt = actor
-    ? [actor.identity, actor.context, incomingPrompt + (isText && !textTurn
+  const prompt = (resuming = false) => actor
+    ? [actor.identity, resuming ? (actor.recentContext ?? actor.context) : actor.context, incomingPrompt + (isText && !textTurn
       ? "\n本轮暂时没有实时世界回执。旧经历仅供回忆，不据此声称正在执行或已做成新的行动。可以正常聊天。" : "") + priorAction + sharedHint(shared,"private") + (lens?"\n"+dialogueSightHint(lens):room?"\n这轮只有现场线索，没有实时画面。不要据此推断自己永远不能看。":"")].join("\n\n")
     : withOrigin(directory, incomingPrompt);
 
@@ -288,11 +291,11 @@ export async function sendPersonaChatMessage(
   let usedModel: { provider: string; modelId: string } | undefined;
 
   if (host?.createSession && host?.run && host?.sessionResult) {
-    let session = actor ? scoped?.host : chat.hostSessionId;
+    let session = actor ? resume?.host : chat.hostSessionId;
     if (!session) session = (await host.createSession({ agentId: chat.agentId })).sessionId;
-    if (actor) saved = { fence: actor.fence, host: session };
+    if (actor) saved = { fence: actor.fence, episodeKey: actor.episodeKey, host: session };
     else chat.hostSessionId = session;
-    await host.run(session, [{ text: prompt }]);
+    await host.run(session, [{ text: prompt(!!resume?.host) }]);
     const deadline = Date.now() + 90_000;
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 350));
@@ -363,8 +366,9 @@ export async function sendPersonaChatMessage(
     // A transport cache is not identity. Never let a private experience enter
     // the world dispatcher session or reuse its history for a bound private turn.
     const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
-    const res = await client.runInPersistentSession(prompt, {
-      sessionId: actor ? (scoped?.style === currentStyleHash ? scoped.server : undefined) : targetSessionId,
+    const res = await client.runInPersistentSession(prompt(), {
+      resumedPrompt: resume?.server && actor?.episodeKey ? prompt(true) : undefined,
+      sessionId: actor ? (resume?.style === currentStyleHash ? resume.server : undefined) : targetSessionId,
       agentId: chat.agentId,
       projectId,
       provider,
@@ -374,7 +378,7 @@ export async function sendPersonaChatMessage(
       title: `${charName} · 常驻会话`,
     });
     if (res.sessionId && actor) {
-      saved = { fence: actor.fence, server: res.sessionId, style: currentStyleHash };
+      saved = { fence: actor.fence, episodeKey: actor.episodeKey, server: res.sessionId, style: currentStyleHash };
     } else if (res.sessionId) {
       chat.worldRouteSessionId = res.sessionId;
       if (currentStyleHash) {

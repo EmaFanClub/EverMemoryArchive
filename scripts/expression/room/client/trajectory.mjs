@@ -85,7 +85,7 @@ function memories(r){
   const passive=['ambient','call','visit'].includes(r.trigger);
   const hints=r.recall.map(o=>join(kind[o.kind],o.book!=null&&recordedTitle(r,o.book),placeLabel[o.at],progress(o),
     passive?'仅带入，不改进度':follow[o.follow]||'后续未确认'));
-  const sources={dialogue:'工坊近期对话',activity:'自己的活动',reflection:'自己的感受',displayed:'房间已显示的话',scene:'同空间经历',shared:'跨世界经历',together:'共同活动回执'};
+  const sources={continuous:'近 72 小时活动回执',dialogue:'工坊近期对话',activity:'自己的活动',reflection:'自己的感受',displayed:'房间已显示的话',scene:'同空间经历',shared:'跨世界经历',together:'共同活动回执'};
   for(const v of r.shared||[]){
     const state={offered:"她发出了邀请，未确认答复",accepted:"对方当时答应了",declined:"对方后来婉拒了",
       unclear:"对方还没确定",deferred:"对方想改天",withdrawn:"她已撤回邀请"}[v.state];

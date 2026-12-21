@@ -588,7 +588,7 @@ export class PenguinServerLLMClient {
    */
   async runInPersistentSession(
     prompt: string,
-    options: PersistentSessionOptions = {},
+    options: PersistentSessionOptions & { resumedPrompt?: string } = {},
   ): Promise<PersistentSessionResponse> {
     const startedAt = Date.now();
     const projectId = options.projectId || this.defaultProjectId;
@@ -638,7 +638,10 @@ export class PenguinServerLLMClient {
       patchBody.approvalMode = approvalMode;
     }
 
-    const res = await this.streamSessionTurn(sessionId, prompt, {
+    // A missing server session needs the complete input again. Only omit
+    // repeated private background AFTER confirming this exact session exists.
+    const body = !createdNewSession && options.resumedPrompt ? options.resumedPrompt : prompt;
+    const res = await this.streamSessionTurn(sessionId, body, {
       ...options,
       patchBeforeStream: Object.keys(patchBody).length > 0 ? patchBody : undefined,
       // Security-critical approvalMode downgrades must fail closed rather than silently keeping allow-all.

@@ -88,7 +88,7 @@ const round=x=>({
   ...(x.execution?{execution:{action:code(houseIds)(x.execution.action),stage:code(["started","completed","cancelled"])(x.execution.stage),
     start:epoch(x.execution.start),until:epoch(x.execution.until),...(x.execution.at==null?{}:{at:epoch(x.execution.at)})}}:{}),
   ...(x.displayed!=null?{displayed:epoch(x.displayed)}:{}),
-  ...(x.included!=null?{included:list(code(['dialogue','activity','reflection','displayed','scene','shared','together']),7)(x.included)}:{}),
+  ...(x.included!=null?{included:list(code(['dialogue','activity','reflection','displayed','scene','shared','together','continuous']),8)(x.included)}:{}),
   ...(x.review?{review:review(x.review)}:{}),
   ...(x.shown!=null?{shown:epoch(x.shown)}:{}),
   before:where(x.before),sense:nullable(sense)(x.sense),recall:list(recall,5)(x.recall),

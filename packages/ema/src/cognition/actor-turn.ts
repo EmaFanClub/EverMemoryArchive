@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { constants, openSync, closeSync, fstatSync, readFileSync, realpathSync, lstatSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { continuousMemory, readEpisodeFeed } from "./continuous-memory.js";
 import { homedir } from "node:os";
 
 import {sharedRecall,type SharedRecall} from "./shared-moments.js";
@@ -30,6 +31,8 @@ export interface ActorFrame {
   dialogue: Pair[];
   experience: Episode[];
   shared?: SharedRecall[];
+  /** Never serialize this carrier: actor/source and evidence IDs stay local. */
+  recorded?: ReturnType<typeof readEpisodeFeed>;
   current?: { at: number; place: string; activity: string; book?: string; page?: number };
 }
 export const actorDigest = (value:string) => createHash("sha256").update(value).digest("hex");
@@ -104,6 +107,9 @@ export function actorFrame(binding:ActorBinding,now=Date.now()):ActorFrame {
     if(scenes.length===3)break;
   }
   const frame:ActorFrame={actor:persona,space,scenes,dialogue:privatePairs(chat,persona,space,now),experience:[]};
+  const recorded=readEpisodeFeed(read(join(privateDir,"continuous-life.json"),512*1024,true),
+    { actor:persona,space,source },now);
+  if(recorded?.events.length)frame.recorded=recorded;
   const shared=sharedRecall(binding,now);
   if(shared.length)frame.shared=shared;
   const snap=read(join(privateDir,"experience.json"),32768,true);
@@ -132,9 +138,10 @@ export function actorTurn(frame:ActorFrame,event:ActorEvent,ceiling=4100){
 
 /** The model, anti-echo gate and Inspector all refer to the same final slice.
  * Only included may cross the diagnostic boundary. */
-export function actorProjection(frame:ActorFrame,event:ActorEvent,ceiling=4100){
+export function actorProjection(frame:ActorFrame,event:ActorEvent,ceiling=4100,defer=false){
   if(!["message","arrival","call","clock","presence"].includes(event))throw Error("invalid actor event");
-  const data={...frame,...(frame.shared?.length?{shared:[...frame.shared]}:{}),dialogue:[...frame.dialogue],experience:[...frame.experience],scenes:[...frame.scenes]};
+  const {recorded,...recent}=frame;
+  const data={...recent,...(frame.shared?.length?{shared:[...frame.shared]}:{}),dialogue:[...frame.dialogue],experience:[...frame.experience],scenes:[...frame.scenes]};
   // Recency is relative to the same actor, never to a "mode". Keep at least
   // one of each kind while reducing the view to the transport envelope.
   const render=()=>[
@@ -143,7 +150,7 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,ceiling=4100){
     "<ActorContext>"+evidence(data)+"</ActorContext>",
     '<Event kind="'+event+'"/>',
   ].join("\n");
-  const fits=()=>Buffer.byteLength(render())<=ceiling;
+  const fits=()=>Buffer.byteLength(render())<=Math.min(ceiling,4100);
   const trimOne=()=>{
     const first=data.experience.findIndex((x,i,a)=>a.slice(i+1).some(v=>x.kind===v.kind));
     if(first<0)return false;
@@ -177,5 +184,20 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,ceiling=4100){
     (s.length >= 4 && t.includes(s)) || (t.length >= 4 && s.includes(t)) ||
     Array.from(s).some((_,i) => i + 8 <= s.length && t.includes(s.slice(i,i+8))));
   if(data.shared?.length)included.push("shared");
-  return { context: render(), included, allowsUtterance, ...(data.shared?.length?{shared:data.shared}:{}) };
+  // Allocate after the primary view, never instead of dialogue, the user's
+  // current request, the live scene or the optional lens. One bounded snapshot
+  // per turn. The Life host can defer until it knows the actual residual budget.
+  const base=render();
+  const supplement=(room:number)=>{
+    const available=Math.min(4096, room-1, ceiling-Buffer.byteLength(base)-1);
+    if(!recorded || recorded.scope.actor!==data.actor || recorded.scope.space!==data.space ||
+       !Number.isSafeInteger(available) || available<=0)return;
+    const view=continuousMemory(recorded.events,recorded.scope,recorded.now,{maxBytes:available});
+    if(!view.events.length)return;
+    return {context:view.text+"\n"+base, recentContext:base, episodeKey:actorDigest(view.text), included:[...included,"continuous"],
+      memoryStats:{count:view.events.length,bytes:view.bytes,omitted:view.omitted,truncated:recorded.truncated}};
+  };
+  const served=defer?undefined:supplement(ceiling);
+  return {context:base,included,allowsUtterance,...served,...(defer?{supplement}:{}),
+    ...(data.shared?.length?{shared:data.shared}:{})};
 }

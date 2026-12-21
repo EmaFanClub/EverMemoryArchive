@@ -71,7 +71,7 @@ try{
  if(local.length)state.nearbySkills=local;else delete state.nearbySkills
  if(close.length)state.touches=close;else delete state.touches
  const actor=assembleActorTurn(role,'default_project',event,Date.now(),
-   checking && process.env.EMA_CHECK_BINDING ? {root:process.env.EMA_CHECK_BINDING} : {})
+   {deferMemory:true,...(checking && process.env.EMA_CHECK_BINDING ? {root:process.env.EMA_CHECK_BINDING} : {})})
  if(!actor||actor.identity.length<100)throw Error()
  const uniConfig={system_prompt:actor.identity+'\n\n'+protocol,thinking_level:core.mapThinkingLevel('low'),thinking_summary:false,max_tokens:768}
  // Prefer the common projection byte-for-byte. Only shrink optional material
@@ -109,7 +109,7 @@ try{
  if(size()>16384)delete state.review
  if(size()>16384){
    const ceiling=16384-Buffer.byteLength(uniConfig.system_prompt+'\n'+world+'\n'+JSON.stringify(state))
-   const bounded=assembleActorTurn(role,'default_project',event,Date.now(),{ceiling,
+   const bounded=assembleActorTurn(role,'default_project',event,Date.now(),{ceiling,deferMemory:true,
      ...(checking && process.env.EMA_CHECK_BINDING ? {root:process.env.EMA_CHECK_BINDING} : {})})
    if(!bounded||bounded.fence!==actor.fence)throw Error()
    Object.assign(actor,bounded)
@@ -144,7 +144,7 @@ try{
      if(size()>16384)throw Error("optional projection full")
    }catch{delete state.life;opportunity=undefined;uniConfig.system_prompt=base.replace("除本轮明确授权的 outsideLine 外，不对外发布。","不要对外发布。")}
  }
- const {included,allowsUtterance}=actor
+ const {allowsUtterance}=actor
  const reviewShown=!!state.review
  let sight, image, visionOffered=false
  if(frame&&state.contact&&Array.isArray(frame.targets)&&!state.life?.outside){
@@ -161,6 +161,10 @@ try{
      visionOffered=true
    }catch{uniConfig.system_prompt=before;image=undefined;visualText=''}
  }
+ // Only fill remaining space, after images, opportunities and current facts.
+ const extra=actor.supplement?.(16384-size())
+ if(extra)Object.assign(actor,extra)
+ const {included}=actor
  const messages=[{role:'user',content_items:[{type:'text.done',text:payload()+visualText}]}]
  if(image)messages[0].content_items.push(image)
  // Only attest the visual part actually attached to this request. Do not

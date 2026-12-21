@@ -161,7 +161,7 @@ class Journal:
         # Only types in the final transport after trimming, not prompt contents.
         included=answer.get('included')
         if self.data and type(included) is list:
-            self.data['included']=[k for k in ('dialogue','activity','reflection','displayed','scene','shared','together')
+            self.data['included']=[k for k in ('dialogue','activity','reflection','displayed','scene','shared','together','continuous')
                                    if k in included]
             if 'shared' in self.data['included'] and isinstance(answer.get('shared'),list):
                 shared=[]
