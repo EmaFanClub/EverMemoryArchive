@@ -43,7 +43,7 @@ async function postOnHost(residentId,service,projectHistory) {
   const lines=createInterface({input:process.stdin,crlfDelay:Infinity});
   const next=lines[Symbol.asyncIterator]();
   try {
-    const {words,room,turnId,op,lens,exclude,cursor}=JSON.parse((await next.next()).value);
+    const {words,room,turnId,op,lens,exclude,cursor,via,begin}=JSON.parse((await next.next()).value);
     if(op==="history"){
       const {readFileSync}=await import("node:fs");
       const {createHash}=await import("node:crypto");
@@ -103,6 +103,11 @@ async function postOnHost(residentId,service,projectHistory) {
         !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(conn.baseUrl)) throw Error();
     const client = new ServerClient(conn, ui);
     const id = residentId;
+    if(op==="qq-screen"){
+      const page=await client.request("POST","/api/plugins/@penguinharness/use-ema/persona/qq-screen",{id,via,begin});
+      process.stdout.write(JSON.stringify(page)+"\n");
+      return;
+    }
     const result = await client.request("POST", "/api/plugins/@penguinharness/use-ema/persona/chat/receipt", {
       id, projectId:"default_project", turnId, op, ...(channel?{channel}:{}),
       ...(op==="send"?{message:words,...(room?{room}:{})}:{}),
@@ -271,6 +276,19 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
         return {ok:false,reason:r?.state??"unknown"};
       }catch{return {ok:false,reason:"unknown"};}
       finally{busy=false;}
+    },
+    async screen(x){
+      const {client,via,begin}=x;
+      if(closed||reading||!uuid.test(client)||!["phone","computer"].includes(via)||!Number.isSafeInteger(begin)||
+        Object.keys(x).some(k=>!["client","via","begin"].includes(k)))return {ok:false};
+      try{
+        const page=await sendOnce(undefined,undefined,undefined,true,undefined,{op:"qq-screen",via,begin});
+        if(!closed&&page?.ok===true&&page.via===via&&page.begin===begin&&Array.isArray(page.rows)&&
+          page.rows.length<=12&&page.rows.every(m=>["peer","self"].includes(m.side)&&
+            Number.isSafeInteger(m.at)&&typeof m.text==="string"&&m.text.length<=1000))
+          return {ok:true,via,begin,rows:page.rows.map(({side,text,at})=>({side,text,at}))};
+      }catch{}
+      return {ok:false};
     },
     async history(x){
       const {client,exclude,cursor}=x;

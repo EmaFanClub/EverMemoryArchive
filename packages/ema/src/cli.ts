@@ -59,7 +59,7 @@ World & Runtime Commands:
   ema world get <path> [--config <path>] [--url <url>]
     Query resources from the EMA Router (e.g. /world/web/channels/web:chatroom:default/items)
 
-  ema world post <path> [jsonBody] [--channel <id>] [--message <text>] [--voice <text>] [--emotion <auto|happy|calm|sad|surprised|angry>] [--image|--audio|--video|--file <path>] [--reply-to-msg-id <id>] [--message-id <id>] [--proactive] [--config <path>] [--url <url>]
+  ema world post <path> [jsonBody] [--channel <id>] [--message <text>] [--voice <text>] [--emotion <auto|happy|calm|sad|surprised|angry>] [--image|--audio|--video|--file <path>] [--reply-to-msg-id <id>] [--via <phone|computer>] [--message-id <id>] [--proactive] [--config <path>] [--url <url>]
     Dispatch an action or post text, local media (<= 5 MiB), or native TTS voice to an EMA Router endpoint
 
   ema world defer --channel <id> [--seconds <n>] [--reason <text>] [--cancel] [--list] [--url <url>]

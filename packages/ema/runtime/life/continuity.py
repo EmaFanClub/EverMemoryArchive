@@ -138,6 +138,11 @@ def publish(l, now, spoken=None, *, root=None):
         # A routing hint in the already-private projection, never a grant.
         # The reader must match the pinned source digest before connecting.
         data['writer'] = l.home.parent.name
+        import device_session
+        data['media'] = device_session.devices(l)
+        use = device_session.project(l,int(now*1000))
+        if use:
+            data['device'] = use
         body = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode()
         if len(body) > 32768:
             return False

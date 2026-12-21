@@ -324,6 +324,45 @@ describe("@penguinharness/ema-world-qqbot", () => {
     handle.dispose();
   });
 
+  it("opens the selected device before a reply and reads the same acknowledged messages", async () => {
+    const store=openMemoryStore(), router=new SimpleEmaRouter();
+    const now=Date.now(),channelId="qqbot:group:offline";
+    const order:string[]=[];
+    const mock:typeof fetch=async url=>{
+      if(String(url).includes("getAppAccessToken"))return Response.json({access_token:"fixture",expires_in:7200});
+      order.push("transport");
+      return Response.json({id:"ack",timestamp:now});
+    };
+    const config={dbPath:":memory:",appId:"fixture",appSecret:"fixture",transport:"passive" as const,sandbox:false};
+    const auth=createQQBotTokenManager({...config,fetchImpl:mock});
+    const world=createQQBotWorld({config,store,auth,rest:createQQBotRestClient({auth,fetchImpl:mock}),now:()=>now});
+    const inputBatcher=new SimpleEmaInputBatcher({debounceMs:5,maxWaitMs:20});
+    const handle=world.start({router,inputBatcher} as unknown as EmaCtx);
+    try{
+      await world.handleInboundEvent({eventType:"GROUP_AT_MESSAGE_CREATE",data:{
+        id:"inbound",group_openid:"offline",author:{member_openid:"peer"},
+        content:"在吗？",timestamp:new Date(now-1000).toISOString()}});
+      world.bindResponseGate(()=>true,async (channel,passive,via)=>{
+        expect(channel).toBe(channelId);
+        expect(passive).toBe(true);
+        order.push("open:"+via);
+        return {valid:()=>via==="phone",posted:async ()=>{
+          order.push(store.readRecent(channel,1)[0]!.id);
+        }};
+      });
+      const post=(via:string)=>router.read("/world/qqbot/actions/message.post",{
+        method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({channelId,message:"在。",via})});
+      await expect(post("other")).rejects.toThrow();
+      await expect(post("computer")).rejects.toThrow();
+      expect(order).toEqual(["open:computer"]);
+      await post("phone");
+      const page=await router.read<{items:EmaInput[]}>("/world/qqbot/channels/"+encodeURIComponent(channelId)+"/items?limit=30");
+      expect(order).toEqual(["open:computer","open:phone","transport","ack"]);
+      expect(page.items.map(m=>m.id)).toEqual(["inbound","ack"]);
+      expect(page.items[1]).toMatchObject({world:"qqbot",partId:channelId,sender:{id:"bot:fixture"},metadata:{direction:"outbound"}});
+    }finally{handle.dispose();}
+  });
+
   it("routes target persona deterministically and fails closed when ambiguous", () => {
     expect(
       resolveQQBotTargetPersona({ defaultPersona: "sakana-kawaii" }, "qqbot:c2c:u1", [

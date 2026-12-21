@@ -2,7 +2,7 @@
 the same world parts. No new observer, visitor, presence event or wakeup."""
 from copy import deepcopy
 import re
-import dwelling
+import dwelling, device_session
 import habitat
 from world_state import WorldState, reject
 
@@ -29,6 +29,10 @@ def objects(l, now):
     """Only personally observable facts. No visitor status or global book map."""
     h, w = l.habitat, l.dwelling
     here = habitat.surface(h['at'])
+    device = device_session.project(l,int(now*1000))
+    if device:
+        yield dict(id='communication',label='手机' if device['via']=='phone' else '电脑',
+                   state={'opening':'正在打开 QQ','active':'正在使用 QQ','posted':'QQ 已发送'}[device['phase']])
     if h['hand'] is not None:
         yield dict(id='book.'+str(h['hand']), label=visible(l.r.book.title), state='在手里')
     if l.activity == 'reading' and not hasattr(l, 'lost'):
@@ -53,7 +57,7 @@ def objects(l, now):
 def choices(l, now):
     """Return opaque choices for the resident only. No external I/O, partner,
     invitations, rendered proximity or implicit preparation. No queue."""
-    if l.pause or l.errors or l.prevent or l.pendingLine or l.next-now < 3:
+    if device_session.current(l,int(now*1000)) or l.pause or l.errors or l.prevent or l.pendingLine or l.next-now < 3:
         return {}
     w, h = l.dwelling, l.habitat
     job = w['current']

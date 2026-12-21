@@ -502,6 +502,13 @@ export async function handleWorkbenchRequest(
 
   // Durable conversational delivery. Probe is read-only and does not enter
   // the companion queue or create a greeting, model call, voice or motion.
+  if (req.method === "POST" && routePath === "/persona/qq-screen") {
+    const {readQQScreen}=await import("./services/qq-screen.js");
+    return {status:200,body:await readQQScreen(globalCfg,req.body,uri=>{
+      const hub=runtime?.worldHub??getOrCreateSharedWorldHub({configPath:globalCfg.configPath});
+      return hub.router.read(uri,{method:"GET"});
+    })};
+  }
   if (req.method === "POST" && routePath === "/persona/chat/receipt") {
     const b=(req.body||{}) as {id?:string; projectId?:string; turnId?:string; op?:string; message?:string; room?:unknown; channel?:unknown};
     if(typeof b.id!=="string"||!b.id||typeof b.turnId!=="string"||

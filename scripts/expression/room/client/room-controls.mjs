@@ -317,6 +317,7 @@ export function createRoomControls({
     // In the shared room the explicit call is independent of whichever room
     // panel is open. Never take a keystroke from an editor or a confirmation.
     if (sharedRoom) window.addEventListener("keydown", (e) => {
+      if (document.querySelector("#resident-qq")?.open) return;
       const { s, active, ready, waitingInvite } = read();
       if (e.key==="Escape" && !e.isComposing && waitingInvite) {
         waitingInvite.cancel();

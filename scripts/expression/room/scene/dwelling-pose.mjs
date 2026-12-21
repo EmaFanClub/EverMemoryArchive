@@ -5,7 +5,7 @@ import {cupDocks,observeCups,teaPreview} from "./tea-location.mjs";
 import {atTray,diningSide} from "./dish-layout.mjs";
 import {visitorProps} from "./item-view.mjs";
 import {poseView} from "./pose-frame.mjs";
-import {household,liveNow,residentJob} from "./household-state.mjs";
+import {household,liveNow,residentJob,residentDevice} from "./household-state.mjs";
 import {walks} from "./goals.mjs";
 import {sockets,residentLaneFree} from "./places.mjs";
 import {potFor,plots,spans} from "./plant-layout.mjs";
@@ -37,11 +37,16 @@ export function observeHouse(s,frame){
   // The owner can acknowledge a phone between two integer-second
   // heartbeats. Accept a newer sequence once, never replay its opening.
   const seq=frame.timing.seq,same=h.dwelling?.rev===w.rev;
-  const edge=same&&(w.glance||h.dwelling?.glance)&&Number.isSafeInteger(seq)&&seq>h.dwellingSeq;
-  if(same&&stamp<=h.recordedAt&&!(edge&&stamp>=h.recordedAt-1))return;
+  const deviceEdge=w.device||h.dwelling?.device;
+  if(same&&deviceEdge&&Number.isSafeInteger(h.dwellingSeq)&&
+    (!Number.isSafeInteger(seq)||seq<h.dwellingSeq))return;
+  const edge=same&&(deviceEdge||w.glance||h.dwelling?.glance)&&Number.isSafeInteger(seq)&&seq>h.dwellingSeq;
+  if(same&&stamp<=h.recordedAt&&!(edge&&(deviceEdge||stamp>=h.recordedAt-1)))return;
   if(Number.isSafeInteger(seq))h.dwellingSeq=seq;
   h.recordedAt=h.dwelling?.rev===w.rev?Math.max(liveNow(s),stamp):stamp;
   h.receivedAt=s.now;
+  if(w.device)h.deviceAt=s.now-frame.age;
+  else delete h.deviceAt;
   if(w.state[0])h.diningSide=diningSide(s);
   else delete h.diningSide;
   observeCups(s,w);
@@ -112,6 +117,29 @@ function kitchen(id,t,u,state,plates,guestTime){
         bite:guest?(guestTime<13.6?guestTime%3.4:null):active?t%3.4:null,wait:0};
     })};
 }
+// Only borrow free hands in the rendered frame. No route, new controller,
+// displaced visitor, new book loan or input to the local computer.
+function projectDevice(s,v){
+  const d=residentDevice(s),r=s.places?.roles?.[1],her=s.activities?.actors?.[1];
+  if(!d||!r||!her||r.phase!=="idle"||s.places.active===1||s.house.dwelling.active||
+     s.house.affection||s.house.joint||s.house.pair||s.reading||s.hug||s.nearPair||
+     s.activities.shared||s.activities.flow||s.night?.slots[1]||s.daily||s.sofa?.pillow?.k||
+     s.now<s.house.riseUntil||her.bookRest||r.seat&&r.down<.95)return;
+  if(d.via==="computer"&&(r.seat!=="desk"||r.slot!==1))return;
+  const now=liveNow(s),t=now-d.begin/1000;
+  const k=clamp(Math.min(t,d.until/1000-now)/.65);
+  if(r.seat==="sofa"&&s.sofa?.people[1]?.window){
+    const [visitor,reader]=s.sofa.people;
+    v.sofa={...s.sofa,people:[visitor,{...reader,window:reader.window*(1-k)}]};
+  }
+  if(her.book){
+    if(!["desk","sofa","bed"].includes(r.seat))return;
+    const {x,z,yaw}=s.a;
+    const bookRest={x,z,yaw,seat:r.seat,slot:r.slot,k:clamp(2*k)};
+    v.activities={...s.activities,actors:[s.activities.actors[0],{...her,bookRest}]};
+  }
+  v.residentDevice={via:d.via,phase:d.phase,time:t,k:her.book?clamp(2*k-1):k};
+}
 export function homePose(s){
   const h=s.house,w=h?.dwelling;
   if(!w||h.local||s.rehearsal)return s;
@@ -119,6 +147,7 @@ export function homePose(s){
   // Keep the last confirmed still life; residentJob still gates moving poses.
   const fresh=s.now-h.receivedAt<=32;
   const v=poseView(s), [food,tea,hung,power,level]=w.state;
+  projectDevice(s,v);
   // Use transient state, including when no previous local preferences exist.
   const blank={rehearsal:true};
   const light=s.household??home(blank);

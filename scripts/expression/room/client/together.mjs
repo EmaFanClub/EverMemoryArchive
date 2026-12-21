@@ -1,4 +1,5 @@
 import { residentLabel } from "../scene/label.mjs";
+import {residentDevice} from "../scene/household-state.mjs";
 import {createFrameRuntime} from "./frame-runtime.mjs";
 import {contactView} from './contact.mjs';
 import {createTrace} from './room-log.mjs';
@@ -21,7 +22,17 @@ export function together(api, toast, current, onRemark, entry=null, boundary=cre
     history.inbox=req=>api('trajectory',{op:'inbox',...req});
   const trace=createTrace(), draw=mountWatch(trace,current,toast,history,s=>synced(s));
   const send=(op,after)=>api('resident',op==='read'?{op,follow:true,after}:{op});
-  const feed=observeResident(send,f=>{if(f?.watch&&f.timing?.seq!==latest?.timing?.seq)lastCheck=-Infinity;latest=f;boundary.optional("trace",()=>trace.receive(f));});
+  const feed=observeResident(send,f=>{
+    if(f?.watch&&f.timing?.seq!==latest?.timing?.seq)lastCheck=-Infinity;
+    latest=f;
+    // A hidden tab stops advancing simulation time. Discard its transient
+    // hand pose immediately; only a fresh frame can restore it on return.
+    if(!f?.home&&!f?.room?.home){
+      const house=current()?.s?.house;
+      if(house?.dwelling?.device)delete house.dwelling.device;
+    }
+    boundary.optional("trace",()=>trace.receive(f));
+  });
   const ready=()=>latest?.status==='ready'&&Number.isSafeInteger(latest?.habitat?.layout);
   // The host offers room only for validated, fresh physical frames.
   // A reference by itself can only paint the last known pose. Contacts,
@@ -75,7 +86,10 @@ export function together(api, toast, current, onRemark, entry=null, boundary=cre
       ({read:"一起看书",tea:"一起喝茶",listen:"一起听歌",sit:"坐在一起"})[h.pair.kind]) : latest?.home?.active?describe(latest).title:`${residentLabel}在家 · 书位互通`):
       latest?.status==='connecting'?'正在同步 · 可按 E 呼唤':
       latest?.status==='offline'?'独处服务未连接 · C 查详情':latest?.status==='stale'?'近况已过期 · 正在重连':'本地互动 · 书位待同步');
-    const caption=ai.tripLabel?.(s)||label;
+    const device=live&&residentDevice(s);
+    const caption=ai.tripLabel?.(s)||(device?
+      residentLabel+" · "+(device.via==="computer"?"电脑":"手机")+" QQ · "+
+        ({opening:"打开中",active:"使用中",posted:"已发送"})[device.phase]:label);
     if(el.textContent!==caption)el.textContent=caption;
     el.title=live&&room?.physicalOnly?"房间已同步 · "+planning:ready()?describe(latest).title+'。双人动作只在本机演示。':`未获取正式${residentLabel}的近况`;
   }

@@ -230,6 +230,7 @@ export async function runWorldCliCommand(
   let flagAudio: string | undefined;
   let flagVideo: string | undefined;
   let flagFile: string | undefined;
+  let via: "phone" | "computer" | undefined;
   let flagVoice: string | undefined;
   let flagEmotion: string | undefined;
   let flagMessageId: string | undefined;
@@ -289,6 +290,10 @@ export async function runWorldCliCommand(
       if (i + 1 >= args.length) throw new Error("[EMA World CLI Panic] --file requires a file path.");
       if (flagFile !== undefined) throw new Error("[EMA World CLI Panic] Duplicate --file flag.");
       flagFile = args[++i];
+    } else if (args[i] === "--via") {
+      const value=args[++i];
+      if (via || (value!=="phone" && value!=="computer")) throw Error("Choose one --via phone or computer.");
+      via=value;
     } else if (args[i] === "--voice") {
       if (i + 1 >= args.length) throw new Error("[EMA World CLI Panic] --voice requires spoken text.");
       if (flagVoice !== undefined) throw new Error("[EMA World CLI Panic] Duplicate --voice flag.");
@@ -403,6 +408,10 @@ export async function runWorldCliCommand(
     const rawJsonArg = flagBody !== undefined ? flagBody : positional[1];
     if (rawJsonArg !== undefined) {
       payloadObj = JSON.parse(rawJsonArg);
+    }
+    if (via) {
+      if (payloadObj.via !== undefined) throw Error("Duplicate device.");
+      payloadObj.via=via;
     }
     if (flagChannel !== undefined) payloadObj.channelId = flagChannel;
     const jsonMessages = Array.isArray(payloadObj.messages)

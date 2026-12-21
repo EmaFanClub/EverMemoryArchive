@@ -25,7 +25,7 @@ import {
 
 import { nightStage, arrivalPose } from "./night.mjs";
 import { berths } from "../scene/bed-layout.mjs";
-import {visitorHandPose,visitorHandRig,prepareHandset} from "./hand-items.mjs";
+import {visitorHandPose,visitorHandRig,prepareHandset,residentHandPose,showResidentHandset} from "./hand-items.mjs";
 import { remoteRig } from "./remote.mjs";
 export function createActivities({ stage, rigs, actors, lapHand, getController, washPair }) {
   prepareHandset(stage);
@@ -127,6 +127,11 @@ export function createActivities({ stage, rigs, actors, lapHand, getController, 
   function dayPose(f, s, j) {
     if(!j&&s.itemTrip?.hand)return visitorHandPose(f,s);
     let a = s.night ? s.night.slots[j] : arrivalPose(s.daily, j);
+    if(j===1&&!a&&s.residentDevice){
+      if(s.residentDevice.via==="phone")return residentHandPose(f,s.residentDevice);
+      // Reuse only keyboard/mouse IK. No shared browser or local cast.
+      a={id:"web",k:s.residentDevice.k,time:s.residentDevice.time,press:-1};
+    }
     if (j === 1 && a?.solo) return f;
     if (!a && s.reading?.phase === "read") a = { id: "read", time: s.reading.elapsed, k: 1 };
     if (!a && !s.house?.dwelling && s.places?.roles.every((r) => r.seat === "desk" && r.phase === "idle"))
@@ -541,6 +546,22 @@ export function createActivities({ stage, rigs, actors, lapHand, getController, 
     return place;
   }
   let dayProps = null;
+  // A constant application card on the existing monitor, never a captured
+  // window, account, conversation, private preview or interactive surface.
+  function deviceCard(){
+    const canvas=document.createElement("canvas");
+    canvas.width=512;canvas.height=288;
+    const ctx=canvas.getContext("2d");
+    ctx.fillStyle="#173a58";ctx.fillRect(0,0,512,288);
+    ctx.fillStyle="#48bbf6";ctx.beginPath();ctx.roundRect(186,62,140,116,33);ctx.fill();
+    ctx.fillStyle="#fff";ctx.textAlign="center";ctx.font="bold 64px sans-serif";
+    ctx.fillText("QQ",256,139);
+    ctx.fillStyle="#aedcf4";ctx.fillRect(192,208,128,5);
+    const map=new T.CanvasTexture(canvas);
+    map.colorSpace=T.SRGBColorSpace;
+    stage.addEventListener("removed",()=>map.dispose());
+    return map;
+  }
   function makeDayProps() {
     const g = new T.Group();
     g.name = "HD0.daily";
@@ -680,17 +701,20 @@ export function createActivities({ stage, rigs, actors, lapHand, getController, 
       a && !s.night?.freeView
         ? { id, k, phase: a.phase, time: a.time, side: !!a.side, serial: a.serial }
         : null;
-    if (!dayProps && !a && !s.itemTrip?.hand) return;
+    const device=s.residentDevice;
+    if (!dayProps && !a && !s.itemTrip?.hand&&!device) return;
     const o = (dayProps ??= makeDayProps());
-    o.g.visible = !!a || !!s.itemTrip?.hand;
+    o.g.visible = !!a || !!s.itemTrip?.hand || !!device;
     o.hand(s,rigs[0]);
     const tv = id === "tv",
       pc = id === "web";
-    if (pc && k > 0) {
-      const [mx, mz] = keysAt(cursorKeys, a.time % 7);
-      const use = 1 - pulse(3.66, 4.36, 5.67, 6.49, a.time % 7);
+    const mouse=pc?a:device?.via==="computer"?device:null;
+    if (mouse && mouse.k > 0) {
+      const amount=pc?k:smooth(mouse.k);
+      const [mx, mz] = keysAt(cursorKeys, mouse.time % 7);
+      const use = 1 - pulse(3.66, 4.36, 5.67, 6.49, mouse.time % 7);
       o.slide ??= fitMouse();
-      o.slide?.(k * (0.039 + 0.66 * mx * use), k * (-0.116 + mz * use));
+      o.slide?.(amount * (0.039 + 0.66 * mx * use), amount * (-0.116 + mz * use));
     } else o.slide?.(0, 0);
     const cast = globalThis[Symbol.for("HD0.daily.local-tab")];
     const video = (tv || pc) && cast?.serial === a.serial ? cast.video : null;
@@ -704,8 +728,9 @@ export function createActivities({ stage, rigs, actors, lapHand, getController, 
       }
     }
     for (const screen of [o.tv, o.pc]) {
-      screen.visible = screen === o.tv ? tv : pc;
-      screen.material.map = o.texture || o.poster;
+      const card=screen===o.pc&&device?.via==="computer"&&device.k>0;
+      screen.visible = screen === o.tv ? tv : pc||card;
+      screen.material.map = card?(o.card??=deviceCard()):o.texture||o.poster;
       const ratio = video?.videoWidth / Math.max(1, video?.videoHeight || 0) || 16 / 9;
       screen.scale.set(Math.min(1, (ratio * 9) / 16), Math.min(1, 16 / 9 / ratio), 1);
     }
@@ -719,7 +744,7 @@ export function createActivities({ stage, rigs, actors, lapHand, getController, 
       o.phone.position.copy(hand).add(V(-.054,.048,-.006));
       o.phone.quaternion.copy(yaw(Math.PI+.16).multiply(pitch(.39)).multiply(bank(-.09+.026*glance.tap*Math.sin(glance.up*10))));
       o.phone.scale.setScalar(glance.screen);
-    }
+    }else if(!glance&&device?.via==="phone")showResidentHandset(o.phone,rigs[1],self.q,device);
     if (!a) return;
     const controller = getController();
     if (controller?.visible && id === "game")

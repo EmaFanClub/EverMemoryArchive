@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { useMedium } from "./text-world.js";
+import { randomBytes, randomUUID } from "node:crypto";
 import { constants, openSync, fstatSync,closeSync,writeFileSync,renameSync,unlinkSync,existsSync, lstatSync, readFileSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -154,7 +155,7 @@ export function contextSink(world:string, resolve:Resolve, personasDir:string, t
 type Night = {begin:number; end:number; until:number; token:string; posted:number};
 type Turn = {scope:string; actor:string; expires:number; phone:()=>void};
 const idle = {valid:()=>true,posted:()=>{}};
-function examine(file:string,max:number) {
+export function examine(file:string,max:number) {
   const fd=openSync(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
   try{
     const s=fstatSync(fd);
@@ -185,7 +186,18 @@ export function responseAccess(resolve:Resolve,personasDir:string){
     if(snap.v!==1||snap.source!==b.source||snap.space!==b.space||snap.actor!==actor||
        !Number.isSafeInteger(snap.at)||now-snap.at>120000||snap.at>now+1000||!snap.current)throw Error("stale body");
     const {sleep,glance}=snap.current;
-    if(sleep===undefined)return;
+    if(sleep===undefined){
+      if(world!=="qqbot"||!snap.writer||!Array.isArray(snap.media))return;
+      const route=contactFor(world,channel,actor,target.latestCfg);
+      if(!route||!existsSync(join(b.privateDir,"shared-access.json")))return;
+      const g=examine(join(b.privateDir,"shared-access.json"),8192);
+      if(g.v!==1||g.key!==b.key||g.actor!==actor||g.space!==b.space||g.source!==b.source||
+          g.project!==b.project||g.route!==sharedRoute(route)||!Number.isSafeInteger(g.since)||g.since<=0||g.since>now)return;
+      const media=(["phone","computer"] as const).filter(k=>snap.media.includes(k));
+      return {awake:true as const,actor,route,media,source:b.source,device:snap.device,
+        since:g.since as number,routeKey:g.route as string,
+        scope:JSON.stringify([b.key,b.source,g.route,g.since,"awake"])};
+    }
     if(!Array.isArray(sleep)||sleep.length!==2||!sleep.every(Number.isSafeInteger)||
        sleep[0]*1000>now||sleep[1]*1000<=now)throw Error("sleep transition");
     // A group binding alone is not permission to break someone's sleep.
@@ -198,7 +210,7 @@ export function responseAccess(resolve:Resolve,personasDir:string){
     const recent=Array.isArray(snap.events)&&snap.events.some((x:{at:number;source:string;kind:string})=>
       x?.source==="bedside"&&x.kind==="activity"&&Number.isSafeInteger(x.at)&&
       x.at>=Math.max(g.since,sleep[0]*1000)&&x.at<=now);
-    return {actor,route,recent,scope:JSON.stringify([b.key,b.source,g.route,g.since,...sleep]),
+    return {awake:false as const,actor,route,recent,scope:JSON.stringify([b.key,b.source,g.route,g.since,...sleep]),
       path:join(b.privateDir,"response-gesture.json"),end:sleep[1] as number,glance:glance as Night|undefined};
   }
   function begin(actor:string,batch:readonly EmaInput[],phone:()=>void){
@@ -213,6 +225,14 @@ export function responseAccess(resolve:Resolve,personasDir:string){
       const k=key(world,channel);
       const turn={scope:s.scope,actor,phone,expires:Date.now()+120000};
       turns.set(k,turn);
+      if(s.awake) {
+        const devices=s.media.map(v=>v==="phone"?"--via phone（随身手机）":"--via computer（去书桌前用电脑）");
+        const hint=devices.length
+          ? "如果决定回复，在原有 ema world post 命令中自己选择并加上一个设备参数："+devices.join(" 或 ")+
+            "。先使用设备再发送，不把参数写进消息，不复述私下经历；仍可以不回复。"
+          : "此刻没有可用的设备，可以暂时不回。不要改用主动发送。";
+        return {hint:"\n【QQ 设备】"+hint+"\n",close(){if(turns.get(k)===turn)turns.delete(k);}};
+      }
       const last=s.glance;
       const state=last&&last.until>Date.now()
         ? "你刚才短暂醒来拿起了手机。"+(last.posted?"刚才的回复已发出。":"还没有确认发送。")
@@ -224,17 +244,43 @@ export function responseAccess(resolve:Resolve,personasDir:string){
   function bind(world:string){
     function check(channel:string){
       const s=inspect(world,channel);
-      if(!s)return;
       const turn=turns.get(key(world,channel));
+      if(!s){
+        if(turn)throw Error("turn no longer bound");
+        return;
+      }
+      if(!turn&&s.awake)return; // Other channels and the independently gated Life sender.
       if(!turn||turn.scope!==s.scope||turn.actor!==s.actor||turn.expires<=Date.now())throw Error("no live turn");
       return {...s,turn};
     }
     function available(channel:string){
       try{check(channel);return true;}catch{return false;}
     }
-    async function prepare(channel:string,passive:boolean){
+    async function prepare(channel:string,passive:boolean,via?:"phone"|"computer"){
       const s=check(channel);
-      if(!s)return {...idle,valid:()=>!check(channel)};
+      if(!s){
+        if(via)throw Error("No device grant");
+        return {...idle,valid:()=>!check(channel)};
+      }
+      if(s.awake){
+        if(!passive)throw Error("Device reply needs an open window");
+        const choice=via??(s.media.length===1?s.media[0]:undefined);
+        if(!choice||!s.media.includes(choice))throw Error("Choose an available device with --via phone or --via computer");
+        const session={via:choice,route:s.routeKey,since:s.since,token:randomBytes(32).toString("hex")};
+        const change=(phase:"opening"|"active"|"posted")=>
+          useMedium(join(personasDir,s.actor),s.source,{...session,phase});
+        const {begin,delay}=await change("opening");
+        if(delay)await new Promise<void>(ok=>setTimeout(ok,delay+20));
+        if(check(channel)?.turn!==s.turn)throw Error("Device turn expired");
+        await change("active");
+        const valid=()=>{
+          const state=check(channel);
+          return !!(state?.awake && state.turn===s.turn && state.device?.via===choice &&
+            state.device.phase==="active" && state.device.begin===begin && Date.now()<state.device.until);
+        };
+        return {valid,async posted(){await change("posted")}};
+      }
+      if(via && via!=="phone")throw Error("Only the bedside phone is reachable");
       const now=Date.now(),until=Math.min(now+26000,s.end*1000);
       if(!passive||until-now<6500)throw Error("cannot interrupt sleep");
       const prior=s.glance;

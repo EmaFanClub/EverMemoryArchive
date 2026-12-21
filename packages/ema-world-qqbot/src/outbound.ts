@@ -27,7 +27,7 @@ import {
 export interface QQBotOutboundDeps {
   /** The host owns embodiment; a live reply window is not proof of readiness. */
   readonly canRespond?:(channel:string)=>boolean;
-  readonly prepareResponse?:(channel:string,passive:boolean)=>Promise<{valid():boolean;posted():void}>;
+  readonly prepareResponse?:(channel:string,passive:boolean,via?:"phone"|"computer")=>Promise<{valid():boolean;posted():void|Promise<void>}>;
   readonly getConfig: () => QQBotWorldConfig;
   readonly getRest: () => QQBotRestClient | null;
   readonly store: SqliteWorldStore;
@@ -101,6 +101,7 @@ export async function replyToQQBotChannel(
     voiceText?: string;
     voiceEmotion?: EmaTtsEmotion;
     proactive?: boolean;
+    via?: "phone" | "computer";
     replyToMsgId?: string;
   } = {},
 ): Promise<{
@@ -245,9 +246,9 @@ export async function replyToQQBotChannel(
 
   // State can change while preparing an attachment or synthesizing speech.
   // Release a reservation only while we know no network send was attempted.
-  let action:{valid():boolean;posted():void}|undefined;
+  let action:{valid():boolean;posted():void|Promise<void>}|undefined;
   try {
-    if(deps.prepareResponse) action=await deps.prepareResponse(channelId,!!replyWindow && options.proactive!==true);
+    if(deps.prepareResponse) action=await deps.prepareResponse(channelId,!!replyWindow && options.proactive!==true,options.via);
     if(!available() || (deps.prepareResponse && !action?.valid()))
       throw new Error("[EMA] Response blocked by actor availability.");
   }catch(err){
@@ -297,8 +298,6 @@ export async function replyToQQBotChannel(
     throw new Error("[EMA QQBot] Platform send did not return a positive message id.");
   }
 
-  // Never retry a real post just because its body receipt could not be saved.
-  try{action?.posted();}catch{/* no inferred success in the life record */}
   const persistedAttachment: EmaAttachment | undefined = validatedAttachment
     ? {
         kind: validatedAttachment.kind,
@@ -346,6 +345,9 @@ export async function replyToQQBotChannel(
     );
   }
 
+  // Publish posted only after the same World read used by the screen can see the ACK.
+  // Never retry a real post just because its body receipt could not be saved.
+  try{await action?.posted();}catch{/* no inferred success in the life record */}
   deps.onReplyRecorded();
   if (channelId.startsWith("qqbot:group:")) {
     const flow = deps.liveFlowByChannel.get(channelId);

@@ -848,6 +848,7 @@ export class QQBotWorld extends EmaWorld {
       voiceText?: string;
       voiceEmotion?: EmaTtsEmotion;
       proactive?: boolean;
+      via?: "phone" | "computer";
       replyToMsgId?: string;
     } = {},
   ): Promise<{

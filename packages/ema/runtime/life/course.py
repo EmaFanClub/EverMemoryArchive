@@ -96,6 +96,8 @@ def finish(l,q,answer,plan,j,now,normal):
 
 def propose(l,frame,plan,update,key,now):
     text=update.get('outsideLine')
+    from device_session import current
+    if current(l,int(now*1000)):return False
     if not ok_to_send(l,now) or l.pendingLine or not idea(l,now) or plan.get('publicLine'):return False
     if not isinstance(text,str) or not re.fullmatch(r'[^\d@#<>{}\[\]/\\:：\n\r]{2,56}',text):return False
     # Reserve in durable state BEFORE handing off. The one-shot text stays in
@@ -167,5 +169,7 @@ def dispatch(l,now):
                 if ok is True:result='sent'
             except Exception:pass
     l.pendingLine=None
+    from device_session import proactive_result
+    proactive_result(l,t,result=='sent',now)
     receipt(l,t.key,result,now)
     l.journal.safe(l.journal.delivery,t.key,result,int(now))

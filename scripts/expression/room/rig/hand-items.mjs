@@ -58,6 +58,26 @@ function cradle(f,center,amount,lift){
     f.arms[i]=blend(f.arms[i],hand,amount);
   }
 }
+// The resident's handset is the same one used at the bedside. Borrow the
+// grip, never the visitor's item or the controller that picks it up.
+export function residentHandPose(f,device){
+  const lift=ease(0,1,device.k);
+  const tap=device.phase==="active"?.005*Math.sin(8*device.time):0;
+  const grip=around(f.hip,f.q,0,.165+tap,.205);
+  cradle(f,grip,lift,lift);
+  f.head.multiply(pitch(.28*lift));
+  return f;
+}
+export function showResidentHandset(mesh,rig,q,device){
+  const k=ease(.45,.94,device.k);
+  mesh.visible=k>0;
+  if(!mesh.visible)return;
+  const plane=q.clone().multiply(pitch(screenTilt*ease(0,1,device.k)));
+  const wrists=rig.pos("HandR").clone().lerp(rig.pos("HandL"),.5);
+  mesh.position.copy(around(wrists,plane,0,-.018,-gripDepth+.0076));
+  mesh.quaternion.copy(plane).multiply(pitch(Math.PI/2)).multiply(yaw(Math.PI));
+  mesh.scale.setScalar(k);
+}
 export function visitorHandPose(f,s){
   const prop=poseState(s);
   if(!prop)return f;

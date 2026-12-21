@@ -9,7 +9,7 @@ from library_world import chapter,recent,contents,Book
 import eyes
 import habitat
 import dwelling
-import home_state
+import home_state,device_session
 import course
 import continuity
 import lingering
@@ -57,6 +57,7 @@ class Life:
         self.last_web=0;self.last_shelf=0;self.errors=0;self.last_call=0
         self.memo=None;self.failed_until=0;self.seen=[];self.outcome='';self.prevent=False
         self.world=home_state.create(now)
+        self.device_use=None
         self.lingering={}
         self.sight={}
         self.last_attention=0
@@ -154,6 +155,10 @@ class Life:
         r=self.r;self.seq+=1
         home=dwelling.project(self,now)
         changed=continuity.respond_in_bed(self,home,now)
+        device=device_session.project(self,int(now*1000))
+        if device:home['device']=device
+        changed=changed or getattr(self,'projected_device',None)!=device
+        self.projected_device=device
         save(self.out,dict(schema=1,at=int(now),seq=self.seq,status='deferred' if self.prevent or self.errors else 'active',activity=self.activity,planner=self.health(),
            home=home,title=r.book.title,edition=r.book.edition,room=r.observe(),habitat=habitat.public(self),cursor=r.tick(),clock=r.clock,duration=r.duration,
            since=self.since,next_at=int(self.next),untilEnd=self.until,history=self.history,

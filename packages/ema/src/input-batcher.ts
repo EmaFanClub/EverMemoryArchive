@@ -32,7 +32,7 @@ export interface ContextSource {
   bindContextPerception(sink:ContextSink):void;
   /** Only an acknowledged physical precondition can accompany a real outbound action. */
   bindResponseGate?(available:(channel:string)=>boolean,
-    prepare:(channel:string,passive:boolean)=>Promise<{valid():boolean;posted():void}>):void;
+    prepare:(channel:string,passive:boolean,via?:"phone"|"computer")=>Promise<{valid():boolean;posted():void|Promise<void>}>):void;
 }
 export interface ContextTurn {
   include(line:object): boolean;

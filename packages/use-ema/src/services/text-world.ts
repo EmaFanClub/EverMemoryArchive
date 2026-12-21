@@ -6,7 +6,7 @@ import {
   actorBinding, actorDigest, readWorldState, type ActionReceipt, type WorldState,
 } from "@prism-shadow/EverMemoryArchive";
 
-type Packet = { ok?: unknown; frame?: unknown; stage?: unknown; id?: unknown; reason?: unknown };
+type Packet = { device?: unknown; delay?: unknown; ok?: unknown; frame?: unknown; stage?: unknown; id?: unknown; reason?: unknown };
 export interface TextTurn {
   frame: WorldState;
   choose(id: string): Promise<ActionReceipt>;
@@ -98,4 +98,20 @@ export async function openTextWorld(directory: string, project: string, turn: st
       return { world, id, stage:"failed", reason:"unconfirmed" };
     }};
   } catch { return; }
+}
+
+/** Existing writer, with a second route grant enforced on every transition.
+ * No message, QQ id, address or credentials may cross this boundary. */
+export async function useMedium(directory:string,source:string,session:{
+  via:"phone"|"computer";phase:"opening"|"active"|"posted";token:string;route:string;since:number;
+}) {
+  const peer=endpoint(directory,"default_project",homedir());
+  if (!peer || source!==peer.source) throw Error("Device owner changed");
+  const ack=await exchange(peer,{op:"world.device",session},2100);
+  const view=ack?.device as {via:string;phase:string;begin:number;until:number;world:string}|undefined;
+  if(ack?.ok!==true||!view||view.world!=="qqbot"||view.via!==session.via||view.phase!==session.phase||
+     !Number.isSafeInteger(view.begin)||!Number.isSafeInteger(view.until)||view.until<=Date.now()||
+     typeof ack.delay!=="number"||!Number.isSafeInteger(ack.delay)||ack.delay<0||ack.delay>3000)
+    throw Error("Device unavailable");
+  return {begin:view.begin,delay:ack.delay};
 }

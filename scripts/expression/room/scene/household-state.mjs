@@ -13,6 +13,23 @@ export function readPulse(p){
 const range=(n,max)=>Number.isSafeInteger(n)&&n>=0&&n<=max;
 const epoch=x=>range(x,4102444800)&&x>946684800;
 
+// Indicator only. A device is not an item grant, a visit or an action.
+function readDevice(d){
+  if(!d||typeof d!=="object"||Array.isArray(d)||Reflect.ownKeys(d).length!==5||
+     !["world","via","phase","begin","until"].every(k=>Object.hasOwn(d,k)))return;
+  const {world,via,phase,begin,until}=d;
+  if(world==="qqbot"&&["phone","computer"].includes(via)&&["opening","active","posted"].includes(phase)&&
+     Number.isSafeInteger(begin)&&Number.isSafeInteger(until)&&begin>=946684800000&&until<4102444800000&&
+     until>begin&&until-begin<=120000)return {world,via,phase,begin,until};
+}
+
+export function residentDevice(s){
+  const h=s?.house,d=h?.dwelling?.device;
+  if(!d||h.local||s.rehearsal||s.now-(h.deviceAt??h.receivedAt)>=32||s.now<h.receivedAt)return;
+  const now=liveNow(s)*1000;
+  if(now>=d.begin&&now<d.until)return d;
+}
+
 export function household(x){
   if(!x||x.v!==1||!range(x.rev,Number.MAX_SAFE_INTEGER))return;
   const {state,plants,available,active}=x;
@@ -26,6 +43,8 @@ export function household(x){
     !houseIds.includes(active[0])||!epoch(active[1])||!epoch(active[2])||
     active[2]<=active[1]||active[2]-active[1]>43200||available.length))return;
   let props={};
+  const device=readDevice(x.device);
+  if(device)props.device=device;
   const g=x.glance;
   if(active?.[0]==="sleep"&&Array.isArray(g)&&g.length===3&&g.every(n=>range(n,4102444800000))&&
       active[1]*1000<=g[0]&&g[1]<=active[2]*1000&&g[1]-g[0]>=6000&&g[1]-g[0]<=120000&&

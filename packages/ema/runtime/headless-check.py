@@ -196,6 +196,36 @@ assert garden.select(cmd,3,inspect,prepare,save)['duplicate'] and garden.parts['
 try:WorldState('somewhere',rows={}).restore(store)
 except ValueError:pass
 else:raise AssertionError('cross-world data')
-print(json.dumps(dict(sharedWorld=True,textAction=True,otherWorld=True,sleepReceipt=True,viewers=0,singleOwner=single,resumed=restored,noCredentials=denied,
+# The outward view is structural; no chat, routing or token in the feed.
+import device_session
+owner=Life(root,stamp+89,decide)
+owner.habitat['at']='sofaWindow'
+owner.pose(stamp+89,'resting')
+def device(via,phase,at,token='a'):
+    return device_session.handle(owner,dict(via=via,phase=phase,token=token*64,
+                route='f'*64,since=1),stamp+at)
+with patch('continuity.publish',return_value=True):
+    assert device('phone','opening',90)['ok']
+    assert not device('phone','active',90)['ok']
+    assert device('phone','active',92)['device']['phase']=='active'
+    assert device('phone','posted',93)['device']['phase']=='posted'
+    assert owner.habitat['at']=='sofaWindow'
+    assert device('computer','opening',95,'b')['delay']==3000
+    assert not device('computer','active',96,'b')['ok']
+    assert device('computer','active',99,'b')['ok'] and owner.habitat['at']=='desk'
+    assert not device('computer','posted',100,'a')['ok']
+    assert device('computer','posted',101,'b')['ok']
+    body=json.loads(owner.out.read_bytes())['home']['device']
+    assert set(body)=={'world','via','phase','begin','until'} and body['via']=='computer'
+    assert device_session.project(owner,(stamp+128)*1000) is None
+    assert device('phone','opening',130,'c')['ok']
+    owner.habitat['revision']+=1
+    assert not device('phone','active',132,'c')['ok']
+    assert owner.next==stamp+900 and not owner.contact.client
+owner.close()
+owner=Life(root,stamp+135,decide)
+assert owner.habitat['at']=='desk' and not device_session.project(owner,(stamp+135)*1000)
+owner.close()
+print(json.dumps(dict(qqPhone=True,qqComputer=True,sharedWorld=True,textAction=True,otherWorld=True,sleepReceipt=True,viewers=0,singleOwner=single,resumed=restored,noCredentials=denied,
                       budgetRetained=cost==budget,unchangedAlarm=alarm_unchanged,noBrowser=not a.can_browse,
                       noReplay=len(calls)==1,decisions=len(calls),row=pos)))

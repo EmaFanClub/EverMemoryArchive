@@ -36,6 +36,12 @@ def private_world(l, req, now):
     if not bound or req.get('key') != bound[0].parent.name or req.get('source') != bound[1]['source']:
         return reject('unbound')
     args = set(req) - {'op','key','source'}
+    if req.get('op') == 'world.device' and args == {'session'}:
+        import device_session
+        data=req['session']
+        if type(data) is not dict or not device_session.permitted(bound,data,int(now*1000)):
+            return reject('unbound')
+        return device_session.handle(l,data,now)
     if req.get('op') == 'world.view' and not args:
         return dict(ok=True, frame=home_state.observe(l,now))
     if req.get('op') == 'world.choose' and args == {'selection'}:
@@ -69,7 +75,7 @@ class Gate:
                 conn.sendall(b'book-v1\n')
                 req=bounded(line(conn,192000))
                 if isinstance(req,dict) and 'op' in req:
-                    if req['op'] in ('world.view','world.choose'):
+                    if req['op'] in ('world.view','world.choose','world.device'):
                         reply=private_world(self.life,req,time.time())
                     elif req['op']=='eye':
                         reply=eyes.deliver(self.life,req,time.time())

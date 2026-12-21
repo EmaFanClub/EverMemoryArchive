@@ -36,6 +36,7 @@ export interface QQBotRouteHost {
       voiceText?: string;
       voiceEmotion?: EmaTtsEmotion;
       proactive?: boolean;
+      via?: "phone" | "computer";
       replyToMsgId?: string;
     },
   ): Promise<Record<string, unknown>>;
@@ -155,6 +156,7 @@ export function registerQQBotWorldRoutes(ctx: EmaCtx, host: QQBotRouteHost): Dis
           voiceText?: string;
           voiceEmotion?: string;
           emotion?: string;
+          via?: "phone" | "computer";
           replyToMsgId?: string;
           proactive?: boolean;
         };
@@ -211,6 +213,8 @@ export function registerQQBotWorldRoutes(ctx: EmaCtx, host: QQBotRouteHost): Dis
         const replyToMsgId =
           typeof body.replyToMsgId === "string" ? body.replyToMsgId.trim() || undefined : undefined;
         const proactive = body.proactive === true;
+        if (body.via !== undefined && body.via !== "phone" && body.via !== "computer")
+          return jsonError(400,{error:"Unknown device."});
         if (burstMessages.length > 1) {
           const delayMs =
             typeof body.delayMs === "number" && Number.isFinite(body.delayMs)
@@ -238,6 +242,7 @@ export function registerQQBotWorldRoutes(ctx: EmaCtx, host: QQBotRouteHost): Dis
             }
             const res = (await host.replyToChannel(channelId, burstMessages[i], {
               replyToMsgId,
+              ...(body.via ? {via:body.via} : {}),
               proactive,
             })) as { mode?: string; messageId?: string };
             sentMessages.push(burstMessages[i]);
@@ -264,6 +269,7 @@ export function registerQQBotWorldRoutes(ctx: EmaCtx, host: QQBotRouteHost): Dis
           voiceText: voiceText || undefined,
           voiceEmotion,
           replyToMsgId,
+          ...(body.via ? {via:body.via} : {}),
           proactive,
         });
         return { ok: true, channelId, ...result };

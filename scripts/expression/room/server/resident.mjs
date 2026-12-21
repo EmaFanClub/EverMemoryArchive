@@ -82,6 +82,13 @@ for line in sys.stdin:
                 all(type(x) is int and 0<=x<4102444800000 for x in g) and
                 job[1]*1000<=g[0] and g[0]<g[1]<=job[2]*1000 and g[1]-g[0]<=120000):
                 frame["home"]["glance"]=g
+            d=w.get("device")
+            if (type(d) is dict and set(d)=={"world","via","phase","begin","until"} and
+                d["world"]=="qqbot" and d["via"] in ("phone","computer") and
+                d["phase"] in ("opening","active","posted") and
+                type(d["begin"]) is int and type(d["until"]) is int and
+                946684800000<=d["begin"]<d["until"]<4102444800000 and d["until"]-d["begin"]<=120000):
+                frame["home"]["device"]=d
             if "cups" in w and "visitor" in w:
                 if len(w["cups"])!=2 or type(w["visitor"]) is not list:raise ValueError()
                 frame["home"]["cups"]=[bounded(x,150) for x in w["cups"]]

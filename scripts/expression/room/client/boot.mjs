@@ -1,5 +1,6 @@
 import { createRoomControls } from "./room-controls.mjs";
 import { createRoomPatcher } from "./room-patch.mjs";
+import { qqScreen } from "./qq-screen.mjs";
 import { residentLabel } from "../scene/label.mjs";
 import { createFrameRuntime } from "./frame-runtime.mjs";
 import {hd0Labels} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
@@ -54,6 +55,7 @@ const api = (name, data, signal) =>
     method: "POST",
     headers: { "Content-Type": "application/json", "x-snow-live": "1" },
     ...(["reality","resident","book-move","trajectory","contact","house-confirm","house-use","action-outcome"].includes(name) ? { signal: AbortSignal.timeout(name==="contact"?70000:name==="trajectory"?18000:name==="book-move"?15500:7300) } : {}),
+    ...(name==="qq-screen"?{signal:AbortSignal.any([signal,AbortSignal.timeout(19000)]),redirect:"error",cache:"no-store"}:{}),
     ...(name === "eye" ? { signal: AbortSignal.timeout(16500), redirect:"error", cache:"no-store" } : {}),
     ...(name === "studio-view" ? { signal: signal ? AbortSignal.any([signal,AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000),
       redirect:"error",cache:"no-store" } : {}),
@@ -104,6 +106,7 @@ const sharedRoom = mount ? mount.bind(toast, () => ({s,ai:active?.ai}), () => sh
       dialogue.remark(line, output.busy || (!!msg.value.trim() && !chat.hidden));
   },entry,boundary) : null;
 const studio = !!sharedRoom && document.documentElement.hasAttribute("data-studio-chat");
+const deviceScreen=studio&&!mount&&document.documentElement.dataset.parent?qqScreen(api,residentLabel):null;
 if (studio) {
   strip=visitStrip(document,()=>{
     if(dialogue?.busy)return toast("等这条消息送达再回实况");
@@ -762,6 +765,7 @@ function render(dt) {
       env.r.render(env.scene, env.cam);
       if (env.r.getContext().isContextLost()) return false;
       // Only the foreground live scene can expose a vision ticket. Never the player's canvas.
+      if(deviceScreen)boundary.optional("qq-screen",()=>deviceScreen.sync(sharedRoom.synced(s)?s:null,env));
       if(sharedRoom)boundary.optional("eyes",()=>renderResidentEvidence({T,env,active,s},scene=>sharedRoom.synced(scene),captureEyes,api));
       drawn++;
       return true;
