@@ -127,6 +127,11 @@ it("DEMO-04: routes a bound QQ group to its actor, records only the platform ACK
     sockets[0].emitMessage(hello);
     await drain();
     expect(JSON.parse(sockets[0].sent[0])).toMatchObject({ op: 2 });
+    expect(world.setupStatus?.()).toEqual({
+      configured: true,
+      connection: "waiting",
+      defaultBinding: { personaId: null, hasOverrides: true },
+    });
     sockets[0].emitMessage({ op: 0, t: "READY", s: 1, d: { session_id: "demo-session" } });
     sockets[0].emitMessage(group(2, "before-bind"));
     await drain();
@@ -144,6 +149,16 @@ it("DEMO-04: routes a bound QQ group to its actor, records only the platform ACK
       body: JSON.stringify({ defaultPersona: "demo-actor" }),
     });
     expect(bind).toMatchObject({ ok: true, status: { defaultPersona: "demo-actor" } });
+    expect(world.setupStatus?.()).toEqual({
+      configured: true,
+      connection: "ready",
+      defaultBinding: { personaId: "demo-actor", hasOverrides: true },
+    });
+    world.setDefaultPersona?.(null);
+    expect(world.setupStatus?.()?.defaultBinding?.personaId).toBeNull();
+    world.setDefaultPersona?.("demo-actor");
+    expect(world.setupStatus?.()?.connection).toBe("ready");
+    expect(sockets).toHaveLength(1);
     const inbound = group(3, "in-1");
     sockets[0].emitMessage(inbound);
     await drain();
@@ -174,6 +189,7 @@ it("DEMO-04: routes a bound QQ group to its actor, records only the platform ACK
     expect(await status()).toMatchObject({ replyCount: 1, lastDispatchError: null });
 
     sockets[0].emitClose(1006);
+    expect(world.setupStatus?.()?.connection).toBe("waiting");
     expect(await status()).toMatchObject({ gatewayState: "reconnecting" });
     await vi.advanceTimersByTimeAsync(1_500);
     expect(sockets).toHaveLength(2);
@@ -219,6 +235,32 @@ describe("Track 5: Connection Self-Healing & Health Alerting", () => {
     while (stores.length > 0) {
       stores.pop()!.close();
     }
+  });
+
+  it("does not claim automatic replies or a verified connection from settings alone", () => {
+    const store = SqliteWorldStore.open(":memory:", "qqbot");
+    stores.push(store);
+    const config = {
+      dbPath: ":memory:",
+      appId: "10001",
+      appSecret: "fixture",
+      sandbox: false,
+      transport: "passive" as const,
+      defaultPersona: "demo-actor",
+    };
+    const passive = createQQBotWorld({ store, config });
+    expect(passive.setupStatus()).toEqual({ configured: true, connection: "disabled" });
+    const webhook = createQQBotWorld({
+      store,
+      config: { ...config, transport: "webhook", defaultPersona: undefined },
+      onInbound: () => {},
+      importedPersonas: ["fallback-actor"],
+    });
+    expect(webhook.setupStatus()).toEqual({
+      configured: true,
+      connection: "unknown",
+      defaultBinding: { personaId: null, hasOverrides: true },
+    });
   });
 
   it("tracks gateway health severity (ok -> warning -> critical -> ok), invalidates OAuth token on op:9, and alerts on terminal close codes", async () => {

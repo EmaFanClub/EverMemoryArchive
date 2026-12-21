@@ -22,6 +22,7 @@ import {
   listPersonas,
 } from "../module.js";
 import { enqueueCompanionTurn } from "./chat-session.js";
+import { worldBindingCandidates } from "../shared.js";
 import type {
   EmaWorldCompanionDispatchRequest,
   EmaWorldCompanionDispatchResult,
@@ -236,15 +237,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     const latestCfg = loadLatestConfig();
     const personas = listPersonas(latestCfg.personasDir);
     const validIds = new Set(personas.map((p) => p.id));
-    const boundInConfig =
-      latestCfg.world.bindings && Object.hasOwn(latestCfg.world.bindings, worldId)
-        ? latestCfg.world.bindings[worldId]
-        : undefined;
-    const candidates = [
-      preferredPersonaId,
-      boundInConfig,
-      worldId === "qqbot" ? latestCfg.world.qqbot?.defaultPersona : undefined,
-    ];
+    const candidates = [preferredPersonaId, ...worldBindingCandidates(latestCfg, worldId)];
     for (const id of candidates) {
       if (typeof id !== "string" || !id.trim()) continue;
       const personaId = worldId === "qqbot" ? id.trim() : id;

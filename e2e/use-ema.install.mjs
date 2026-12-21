@@ -20,6 +20,18 @@ assert.deepEqual(
   entries["PluginLibraryModule.workbenches"].map((w) => w.name),
   ["ema"],
 );
+const teacher = entries["PluginLibraryModule.skills"].find((s) => s.name === "ema-teacher");
+const guide = read(teacher.path + "/SKILL.md");
+assert.match(guide, /penguin ema setup inspect/);
+assert.match(guide, /^version: \d{4}\.\d{2}\.\d{2}\.\d+$/m);
+for (const ref of ["persona", "worlds", "room"]) {
+  assert.ok(read(teacher.path + "/references/" + ref + ".md").trim());
+}
+const [setup] = entries["PluginCliCommandsProvider.commands"];
+assert.equal(setup.key, "ema.setup");
+assert.equal(setup.access, "member");
+assert.equal(setup.tokenCaller, "session-driver");
+assert.equal(setup.requiresProjectListing, true);
 const prefix = "/api/plugins/" + pkg.name;
 assert.deepEqual(
   entries["HttpModule.routes"].map((r) => r.prefix),
@@ -52,6 +64,7 @@ for (const pass of [1, 2]) {
   try {
     await plugin.setup({ contributions: {}, effect: (fn) => effects.push(fn) });
     assert.deepEqual(plugin.worldPluginRegistry.list(), []);
+    assert.equal(typeof plugin.teacher.register, "function");
     const request = async (route, body) => {
       const res = await plugin.routes.request(
         prefix + route,

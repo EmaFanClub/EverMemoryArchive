@@ -52,6 +52,8 @@ import {
   type RegisteredWorldPluginEntry,
 } from "./world-contract.js";
 import { createUseEmaRoutes } from "./routes.js";
+import { teacherCommand } from "./services/teacher-setup.js";
+import type { CliCommandCode } from "@prismshadow/penguin-core/cli";
 import { registerHubCognitiveRoutes } from "./routes/hub-cognitive-routes.js";
 import { registerHubMemoryAndMemoRoutes } from "./routes/hub-memory-memo-routes.js";
 import { registerHubStickerAndSurfRoutes } from "./routes/hub-sticker-surf-routes.js";
@@ -202,7 +204,27 @@ function collectPersonaContributions(
         onboarding: "ema",
       },
     ],
+    "PluginCliCommandsProvider.commands": [
+      {
+        id: "use-ema.cli.setup",
+        key: "ema.setup",
+        summary: {
+          en: "Inspect EMA setup, create a companion or bind an available World",
+          zh: "查看 EMA 接入状态、创建伴侣或绑定可用的世界",
+        },
+        // Use request-scoped output, never capture the server's stdout during a
+        // registration. The handler still requires an admin, including for inspect.
+        access: "member",
+        tokenCaller: "session-driver",
+        requiresProjectListing: true,
+      },
+    ],
     "PluginLibraryModule.skills": [
+      {
+        id: "use-ema.skill.ema-teacher",
+        name: "ema-teacher",
+        path: "skills/ema-teacher",
+      },
       {
         id: "use-ema.skill.ema-world",
         name: "ema-world",
@@ -232,6 +254,7 @@ export class UseEmaPlugin {
   @Provide() personaRegistry!: EmaPersonaRegistry;
   @Provide() worldPluginRegistry!: EmaWorldPluginRegistry;
   @Bind("UseEmaRoutes.routes") routes!: Hono;
+  @Bind("use-ema.cli.setup") teacher!: CliCommandCode;
   worldHub!: SharedWorldHub;
   private mountedWorlds = new Map<string, EmaWorld>();
 
@@ -491,7 +514,7 @@ export class UseEmaPlugin {
       list: () => builtinPersonas,
       get: (personaId: string) => byId.get(personaId),
     };
-    this.routes = createUseEmaRoutes({
+    const runtime = {
       dataRoot,
       configPath: emaConfig.configPath,
       builtinPersonas,
@@ -499,7 +522,9 @@ export class UseEmaPlugin {
       worldHub: this.worldHub,
       getTtsSynthesizer: senses.refreshSensesFromConfig,
       checkProactiveOutboundBrake: companion.checkProactiveOutboundBrake,
-    });
+    };
+    this.routes = createUseEmaRoutes(runtime);
+    this.teacher = teacherCommand(runtime, this.mountedWorlds);
   }
 }
 

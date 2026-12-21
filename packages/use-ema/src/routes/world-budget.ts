@@ -325,7 +325,10 @@ export async function handleWorldAndBudgetRoute(
         },
         { chmod0600: hasInlineSecret },
       );
-      if (body.connector === "qqbot") {
+      const adapter = runtime?.worldHub?.registry?.get(body.connector);
+      if (adapter?.setDefaultPersona) {
+        adapter.setDefaultPersona(targetPersona || null);
+      } else if (body.connector === "qqbot") {
         const hubForBind =
           runtime?.worldHub ?? getOrCreateSharedWorldHub({ configPath: globalCfg.configPath });
         if (hubForBind.registry?.get("qqbot")) {

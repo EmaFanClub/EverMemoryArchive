@@ -13,6 +13,24 @@
 2. **Zero-Config First Run**: On fresh installations, the plugin's server module materializes `<dataRoot>/ema/config.toml`, `personas/`, and `worlds/` automatically, and the Studio opens directly to Step 1 (`Create`) when no companions exist yet.
 3. **Server Routes (`/api/plugins/@penguinharness/use-ema/*`)**: Serves companion CRUD, playscript/constraint hot-updates, memory archive management, world configuration, and shared World Hub proxy endpoints using `@prism-shadow/EverMemoryArchive`.
 
+## Teacher setup
+
+Install the plugin on the management Agent, then open a fresh context. Penguin advertises
+`ema-teacher`; request it by name to load the guide. The companion sync path copies only
+`ema-world`. This does not start a Teacher session or enable any external service.
+
+- `penguin ema setup inspect` — list companions and mounted adapters. Inspect one with
+  `penguin ema setup inspect qqbot`. No outbound probes, messages or synthesis.
+- `penguin ema setup create <id> --name <name> --confirm` — reuse Studio onboarding;
+  retry the same inputs only when the receipt allows it.
+- `penguin ema setup bind <world> --persona <id> --confirm` — only a ready adapter
+  with an unoccupied default. Re-read the active and saved target. This is not a delivery receipt.
+
+Requires the default project, a listed plugin and an administrator. Session calls also
+require the installed management skill. `--confirm` records intent, not an authorization grant.
+Adapters can opt into local inspection via `EmaWorld.setupStatus()`; expose `defaultBinding`
+and implement `setDefaultPersona` to support live default binding. Room is a separate workbench, not a missing connector.
+
 ## Package Structure
 
 ```

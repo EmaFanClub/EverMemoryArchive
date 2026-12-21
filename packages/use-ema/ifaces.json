@@ -1,5 +1,5 @@
 {
- "hash": "d7863941b03a2f7f68115436ecfaafd1c7a3efa70cbc6ac928ad9ed3cfb5f784",
+ "hash": "e46f9f58855bb722174b82e9c9425f5ae611e9a6d5be9b6f24144c7b55e6ae4e",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -861,7 +861,25 @@
       "onboarding": "ema"
      }
     ],
+    "PluginCliCommandsProvider.commands": [
+     {
+      "id": "use-ema.cli.setup",
+      "key": "ema.setup",
+      "summary": {
+       "en": "Inspect EMA setup, create a companion or bind an available World",
+       "zh": "查看 EMA 接入状态、创建伴侣或绑定可用的世界"
+      },
+      "access": "member",
+      "tokenCaller": "session-driver",
+      "requiresProjectListing": true
+     }
+    ],
     "PluginLibraryModule.skills": [
+     {
+      "id": "use-ema.skill.ema-teacher",
+      "name": "ema-teacher",
+      "path": "skills/ema-teacher"
+     },
      {
       "id": "use-ema.skill.ema-world",
       "name": "ema-world",

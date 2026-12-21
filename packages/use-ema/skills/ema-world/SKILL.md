@@ -1,7 +1,7 @@
 ---
 name: ema-world
-description: "Interact with external EMA Worlds (QQ Bot, Web, Bilibili, Surf, Channel) via `ema world`, manage turn-taking with `ema world defer`, schedule wakeups with `ema schedule`, collect/send stickers via `ema sticker`, surf hot/meme feeds, and look up verbatim memory via `ema memory`."
-version: 2026.12.12.1
+description: "For EMA companion turns only, not Teacher setup. Interact with external EMA Worlds (QQ Bot, Web, Bilibili, Surf, Channel) via `ema world`, manage turn-taking with `ema world defer`, schedule wakeups with `ema schedule`, collect/send stickers via `ema sticker`, surf hot/meme feeds, and look up verbatim memory via `ema memory`."
+version: 2026.12.21.1
 ---
 
 # EMA World Quick Reference

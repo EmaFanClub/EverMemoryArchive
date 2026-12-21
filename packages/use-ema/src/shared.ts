@@ -117,6 +117,15 @@ export function getPersonasDir(runtime?: UseEmaRuntimeOptions): string {
   return resolveEmaConfig(runtime).personasDir;
 }
 
+/** In dispatch order. Setup must see conflicting explicit defaults, not silently replace one. */
+export function worldBindingCandidates(cfg: EmaGlobalConfig, world: string) {
+  const bindings = cfg.world.bindings;
+  return [
+    bindings && Object.hasOwn(bindings, world) ? bindings[world] : undefined,
+    world === "qqbot" ? cfg.world.qqbot?.defaultPersona : undefined,
+  ];
+}
+
 export function toAgentId(personaId: string): string {
   return personaId.replace(/-/g, "_");
 }
