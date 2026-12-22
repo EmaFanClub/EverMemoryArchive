@@ -26,7 +26,7 @@ try {
     JSON.stringify({actor:"example",material:[],now:1700000000}))),[]);
   const full=await assemble(join(home,"installed"),join(base,"../../use-ema/life"));
   const entries=readdirSync(join(full,"life"));
-  for (const file of ["lens","screen","plan","owner","feed","trajectory","inbox","service","ema-observer"])
+  for (const file of ["lens","screen","plan","private-route","private-route-cli","owner","feed","trajectory","inbox","service","ema-observer"])
     assert(entries.includes(file+".mjs"));
   for (const file of entries) {
     assert(file.endsWith(".mjs"));

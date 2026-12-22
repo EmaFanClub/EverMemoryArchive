@@ -48,14 +48,16 @@ function boundChannel(home) {
   const grant=()=>owned(path,false,1024)?read(path):null;
   let spec;
   try { spec=grant(); } catch { return null; }
-  if (!spec || spec.actor!==ACTOR || !key(spec.pin) || !regular(join(here,"private-route.mjs"))) return null;
+  const cli="private-route-cli";
+  if (!spec || spec.actor!==ACTOR || !key(spec.pin) || !regular(join(here,cli+".mjs")) ||
+      !regular(join(here,"private-route.mjs"))) return null;
   const ready=()=>{ try { return equal(grant(),spec); } catch { return false; } };
   const send=async (text,stamp,invitation,proof)=>ready()
-    ? invoke("private-route",{text,stamp,invitation,proof},9,"once") : "rejected";
+    ? invoke(cli,{text,stamp,invitation,proof},9,"once") : "rejected";
   // Per-binding opt-in; defaults stay restricted to daytime after departure.
   send.anytime=spec.anytime===true;
   send.ready=ready;
-  send.open=()=>ready() && invoke("private-route",null,5,"check");
+  send.open=()=>ready() && invoke(cli,null,5,"check");
   return send;
 }
 

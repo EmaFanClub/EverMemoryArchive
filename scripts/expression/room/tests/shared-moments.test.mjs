@@ -15,16 +15,19 @@ test("room evidence: not a shared activity until the broker confirms the pair ac
 });
 test("confirmed private route only annotates an already accepted World post, never duplicates it",()=>{
  const cfg={world:{qqbot:{app_id:9,observer_groups:[800],observer_user_map:{official:7}}}};
- const captured=[],fake={actorBinding:()=>({persona:"demo"}),sharedWorldTurn(b,p,t){
+ const captured=[],binding={persona:"demo"};
+ function turn(b,p,t){
+   assert.equal(b,binding);
    assert.deepEqual(p.people,["official","obs:7"]);
    assert.equal(p.account,JSON.stringify(["9","800"]));assert.deepEqual(t.inputs,[]);
    return {commit(mark,ok){if(ok)captured.push(mark);}};
- }};
- const run=ok=>captureOffer(fake,"/tmp","demo",cfg,{channel:"public"},1000,{activity:"read",when:"tonight"})(ok,2000);
+ }
+ const run=ok=>captureOffer(turn,binding,"demo",cfg,{channel:"public"},1000,{activity:"read",when:"tonight"})(ok,2000);
  run(false);assert.equal(captured.length,0);
  run(true);assert.deepEqual(captured,[{move:"offer",activity:"read",when:"tonight"}]);
+ assert.equal(captureOffer(turn,binding,"other",cfg,{channel:"public"},1000,{activity:"read"}),undefined);
  cfg.world.qqbot.observer_user_map.other=8;
- assert.equal(captureOffer(fake,"/tmp","demo",cfg,{channel:"public"},1000,{activity:"read"}),undefined);
+ assert.equal(captureOffer(turn,binding,"demo",cfg,{channel:"public"},1000,{activity:"read"}),undefined);
 });
 test("trajectory distinguishes offered vs earlier assent; only delivered, bounded structure is visible",()=>{
  const j=Object.create(Journal.prototype);

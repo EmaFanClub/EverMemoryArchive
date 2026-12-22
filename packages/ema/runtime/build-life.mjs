@@ -28,7 +28,10 @@ export async function assemble(output,adapter,{managed=false}={}) {
     }
     for (const file of ["semantic.mjs","life-frame.mjs"]) project(life,file);
     for (const file of ["turn.mjs","private-route.mjs"]) project(resolve(adapter),file);
-    if (!managed) project(resolve(adapter),"plan.mjs");
+    if (!managed) {
+      project(resolve(adapter),"plan.mjs");
+      project(resolve(adapter),"private-route-cli.mjs");
+    }
     const entries=Object.fromEntries(contracts.map(k=>[k,join(base,"../src/cognition",k+".ts")]));
     entries["eye-world"]=join(base,"../src/worlds/hd0-vision.ts");
     await build({...options,entryPoints:entries});

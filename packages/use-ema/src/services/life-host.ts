@@ -171,7 +171,7 @@ export class LifeHost {
           if (pin.instance === initial.instance) return pin;
         }, () => parse(readFileSync(this.cfg.configPath, "utf8")), this.world,
         (config: object, target: object, offer: object) =>
-          captureOffer({sharedWorldTurn}, dir, id, config, target, Date.now(), offer, grant));
+          captureOffer(sharedWorldTurn, grant, id, config, target, Date.now(), offer));
       }
       const abort = new AbortController();
       const decide = planner(this.dataRoot, this.cfg, id, dir, abort.signal, core);

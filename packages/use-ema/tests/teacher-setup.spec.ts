@@ -648,10 +648,13 @@ it("binds via the existing configuration path and verifies the live adapter", as
   expect(reload).toHaveBeenCalledTimes(1);
 });
 
-it("ships the managed Life runtime without Python scripts", () => {
+it("ships the managed Life runtime without Python scripts or the standalone CLI", () => {
   const runtime = join(import.meta.dirname, "../dist/life-runtime");
   const files = readdirSync(runtime, { recursive: true });
   expect(files.filter((file) => /\.py$/i.test(file))).toEqual([]);
+  expect(files).not.toContain(join("life", "private-route-cli.mjs"));
+  const route = readFileSync(join(runtime, "life", "private-route.mjs"), "utf8");
+  expect(route).not.toMatch(/EMA_SRC|smol-toml|penguin-server/);
 });
 
 it("runs the shipped Life writer from Teacher without a room, resumes once and respects pause with an empty PATH", async () => {
