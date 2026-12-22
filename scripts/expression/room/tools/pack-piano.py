@@ -1,4 +1,4 @@
-"""Optional offline instrument builder. Input: an existing Salamander Grand Piano v3.
+"""Authoring only, never shipped with the room server. Input: Salamander Grand Piano v3.
 Alexander Holm · CC BY 3.0 · https://github.com/sfzinstruments/SalamanderGrandPiano
 https://creativecommons.org/licenses/by/3.0/ — shortened, aligned, levelled, Opus.
 Requires NumPy, SoundFile and ffmpeg. Never downloads or searches for samples.

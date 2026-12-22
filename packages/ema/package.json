@@ -54,6 +54,7 @@
     "test:behavior": "EMA_LIVE_TEST=1 vitest run tests/e2e/behavioral-live.spec.ts"
   },
   "dependencies": {
+    "@imagemagick/magick-wasm": "0.0.47",
     "@prismshadow/penguin-core": "^0.2.21",
     "fast-xml-parser": "^5.12.0",
     "hono": "^4.13.16",

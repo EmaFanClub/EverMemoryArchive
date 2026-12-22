@@ -221,6 +221,9 @@ importers:
 
   packages/ema:
     dependencies:
+      '@imagemagick/magick-wasm':
+        specifier: 0.0.47
+        version: 0.0.47
       '@prismshadow/penguin-core':
         specifier: ^0.2.21
         version: 0.2.21(@aws-sdk/credential-provider-node@3.972.93)(@smithy/signature-v4@5.7.5)(ws@8.22.1)(zod@4.6.7)
@@ -796,6 +799,9 @@ packages:
     peerDependenciesMeta:
       '@modelcontextprotocol/sdk':
         optional: true
+
+  '@imagemagick/magick-wasm@0.0.47':
+    resolution: {integrity: sha512-RaFsyqRNx2o6RfLEVdYLoj9HbEG3vO0boZjQoVPBvk4O8rQPjXzeh54ttLDW8RfTj9WGYshtCccs0D+khPsYGQ==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -2577,6 +2583,8 @@ snapshots:
       - bufferutil
       - supports-color
       - utf-8-validate
+
+  '@imagemagick/magick-wasm@0.0.47': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

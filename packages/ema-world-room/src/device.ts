@@ -1,10 +1,9 @@
-import { createHash,createHmac,randomBytes,timingSafeEqual } from "node:crypto";
+import { createHmac,randomBytes,timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { isAbsolute,join,basename } from "node:path";
-import { execFile } from "node:child_process";
+import { join } from "node:path";
+import { startRoom, type Program } from "./launcher.js";
 import { Hono } from "hono";
 
-type Program = { path: string; hash: string; python: string };
 type Pair = {
   v: number; actor: string; project: string; label: string; proof: string;
   launcher?: Program;
@@ -25,31 +24,12 @@ async function resident(project:string) {
     throw Error("device");
   const endpoint=join(root,"HD0-Visit",descriptor.visit,"room.json");
   const pair:Pair=await read(endpoint+".workbench");
-  if (pair.v!==1 || !slug.test(pair.actor) || pair.actor!==descriptor.actor ||
-      pair.project!==project || !/^[0-9a-f]{64}$/.test(pair.proof)) throw Error("pair");
+  if (pair.v!==1 || typeof pair.actor!=="string" || !slug.test(pair.actor) || pair.actor!==descriptor.actor ||
+      pair.project!==project || typeof pair.proof!=="string" || !/^[0-9a-f]{64}$/.test(pair.proof)) throw Error("pair");
   return {pair, endpoint};
 }
 
-// Optional, owner-installed local launcher. Never run a program on a status
-// check, an identity mismatch, a timeout or any response from a different host.
-let starting:Promise<void>|undefined;
-async function start(program:Program) {
-  const {path,python,hash}=program;
-  if (process.platform!=="win32" || !isAbsolute(python) || !isAbsolute(path) ||
-      basename(path)!=="room.py" || basename(python).toLowerCase()!=="python.exe" ||
-      createHash("sha256").update(await readFile(path)).digest("hex")!==hash)
-    throw Error("launcher");
-  if (!starting) starting=new Promise<void>((resolve,reject)=>{
-    execFile(python,["-I","-B","-X","utf8",path,"--serve"],{
-      windowsHide:true,timeout:37000, maxBuffer:8192, shell:false,
-    },error=>error?reject(Error("start")):resolve());
-  }).finally(()=>{starting=undefined;});
-  await starting;
-}
-
-async function ticket(endpoint:string,pair:Pair,origin:string) {
-  const {port}=await read(endpoint);
-  if (!Number.isInteger(port)||port<1024||port>65535) throw Error("room");
+async function ticket(port:number,pair:Pair,origin:string) {
   const address="http://127.0.0.1:"+port;
   const nonce=randomBytes(24).toString("hex");
   const sign=(input:string)=>createHmac("sha256",pair.proof).update(input).digest("hex");
@@ -64,6 +44,24 @@ async function ticket(endpoint:string,pair:Pair,origin:string) {
      !timingSafeEqual(Buffer.from(signature),Buffer.from(sign("frame|"+challenge+"|"+id))))
     throw Error("confirmation");
   return address+"/"+id+"/";
+}
+
+// Share a cold start, never a ticket. Never launch on status, a timeout, a
+// protocol error or any response from another process listening on this port.
+const starting = new Map<string,Promise<void>>();
+async function open(endpoint:string,pair:Pair,origin:string) {
+  const {port}=await read(endpoint);
+  if (!Number.isInteger(port)||port<1024||port>65535) throw Error("room");
+  try { return await ticket(port,pair,origin); }
+  catch(e) {
+    if (!pair.launcher || (e as {cause?:NodeJS.ErrnoException}).cause?.code!=="ECONNREFUSED") throw e;
+    if (!starting.has(endpoint)) {
+      const startup = startRoom(pair.launcher,endpoint,pair.actor,port).finally(()=>starting.delete(endpoint));
+      starting.set(endpoint,startup);
+    }
+    await starting.get(endpoint);
+    return ticket(port,pair,origin);
+  }
 }
 
 export function homeRoutes() {
@@ -85,13 +83,7 @@ export function homeRoutes() {
       if (!home) return c.json({paired:false});
       const {pair,endpoint}=home;
       if(action==="status") return c.json({paired:true,label:pair.label});
-      let url;
-      try { url=await ticket(endpoint,pair,u.origin); }
-      catch(e) {
-        if (!pair.launcher || (e as {cause?:NodeJS.ErrnoException}).cause?.code!=="ECONNREFUSED") throw e;
-        await start(pair.launcher);
-        url=await ticket(endpoint,pair,u.origin);
-      }
+      const url=await open(endpoint,pair,u.origin);
       return c.json({paired:true,url});
     } catch { return c.json({error:"home"},503); }
   });

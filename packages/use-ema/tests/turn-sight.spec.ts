@@ -1,4 +1,5 @@
 import {it,expect,vi} from "vitest";
+import {randomUUID} from "node:crypto";
 import {mkdtempSync,rmSync} from "node:fs";
 import {createServer} from "node:net";
 import {join} from "node:path";
@@ -58,7 +59,8 @@ it("vision continuation uses one temporary image, accounts once, excludes partia
  }
 });
 it("a real private socket carries only aim and one multi-buffer response",async()=>{
- const dir=mkdtempSync(join(tmpdir(),"ema-view-test-")),path=join(dir,"frame");
+ const dir=mkdtempSync(join(tmpdir(),"ema-view-test-"));
+ const path=process.platform==="win32"?"\\\\.\\pipe\\ema-view-"+randomUUID():join(dir,"frame");
  const sample="t".repeat(172000);
  let received="";
  const server=createServer(peer=>peer.on("data",part=>{
@@ -66,7 +68,7 @@ it("a real private socket carries only aim and one multi-buffer response",async(
    if(received.endsWith("\n"))peer.end(JSON.stringify({image:sample,marks:[]})+"\n")
  }));
  try{
-   await new Promise<void>(ok=>server.listen(path,ok));
+   await new Promise<void>((ok,fail)=>server.once("error",fail).listen(path,ok));
    const choice={id:"id",action:"lookAt",target:"visitor"};
    expect(await takeExposure(path,"turn","actor",choice)).toEqual({image:sample,marks:[]});
    expect(JSON.parse(received)).toEqual({turn:"turn",actor:"actor",choice});

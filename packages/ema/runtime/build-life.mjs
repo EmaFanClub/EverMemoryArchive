@@ -1,7 +1,7 @@
 // A closed set of source entrypoints, not a recursive copy of a resident's
 // directory. Credentials, grants, state, assets and tests are not build inputs.
 import { build } from "esbuild";
-import { join, resolve } from "node:path";
+import { join, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, readFileSync, writeFileSync, lstatSync } from "node:fs";
 
@@ -38,8 +38,15 @@ export async function assemble(output,adapter,{managed=false}={}) {
     // CLI entrypoints retain independent import.meta.main checks.
     const entries={service:"standalone",owner:"owner",feed:"feed",trajectory:"trajectory",
       inbox:"inbox","ema-observer":"observer-entry"};
+    if (adapter) entries.lens="lens";
     await build({...options,entryPoints:Object.fromEntries(Object.entries(entries).map(([key,value])=>
       [key,join(life,value+".mjs")]))});
+    // The Room screen is a host-specific bridge, not a script discovered
+    // in an arbitrary adapter directory or a capability of the managed host.
+    if (adapter && relative(join(base,"../../use-ema/life"),resolve(adapter))==="") {
+      const { buildScreen }=await import("../../use-ema/scripts/build-screen.mjs");
+      await buildScreen(join(outdir,"screen.mjs"));
+    }
   }
   return root;
 }

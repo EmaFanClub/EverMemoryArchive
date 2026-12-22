@@ -31,6 +31,10 @@ function jpeg(url) {
   return false;
 }
 
+export function eyePacket(input) {
+  if (jpeg(input.image)) return visualPacket(input,roomEntities);
+}
+
 // The host supplies the grant, never a viewer packet. Tests can instantiate
 // an independent lease without writing or changing the installed grant.
 export function createEyes(enabled) {
@@ -98,8 +102,8 @@ export function createEyes(enabled) {
   function deliver(l,x,t) {
     const e = sweep(l,t);
     if (e?.phase !== "chosen" || !exact(x,["op","client","id","image","marks"]) ||
-        x.op !== "eye" || e.id !== x.id || l.contact.client !== x.client || !jpeg(x.image)) return reject("stale");
-    const packet = visualPacket({image:x.image, marks:x.marks, focus:e.focus},roomEntities);
+        x.op !== "eye" || e.id !== x.id || l.contact.client !== x.client) return reject("stale");
+    const packet = eyePacket({image:x.image, marks:x.marks, focus:e.focus});
     if (!packet) return reject("stale");
     Object.assign(e,{phase:"queued", image:x.image, marks:packet.marks, stamp:t});
     return {ok:true};
@@ -109,5 +113,8 @@ export function createEyes(enabled) {
 }
 
 const grant = join(import.meta.dirname,"eye-actor");
-const enabled = INSTALLED && lstatSync(grant,{throwIfNoEntry:false})?.isFile() && readFileSync(grant,"utf8").trim() === ACTOR;
-export const {sweep,offer,resolve,publicView,deliver} = createEyes(enabled);
+export function eyeGrant() {
+  const file=INSTALLED && lstatSync(grant,{throwIfNoEntry:false});
+  return !!file && file.isFile() && file.nlink===1 && file.size<=128 && readFileSync(grant,"utf8").trim()===ACTOR;
+}
+export const {sweep,offer,resolve,publicView,deliver} = createEyes(eyeGrant());

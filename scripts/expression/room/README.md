@@ -454,7 +454,7 @@ and `scene/pianist.mjs`. Without samples the same score uses the built-in model.
 For sampled playback, run the optional offline preparation before starting the room:
 
 ```sh
-python scripts/expression/room/server/pack-piano.py "/path/to/SalamanderGrandPiano"
+python scripts/expression/room/tools/pack-piano.py "/path/to/SalamanderGrandPiano"
 ```
 
 Use Python with NumPy and SoundFile, and ffmpeg on PATH. Input is an existing

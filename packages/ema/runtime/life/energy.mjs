@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { lstatSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 
 // This is the meter for an existing resident database, not a replacement
 // for Penguin's ledger. It retains the original columns and integer units.
@@ -16,15 +17,19 @@ export function price({cache_write:i,cache_read:c,output:o}) {
 export const HOLD = price({cache_write:65536,cache_read:0,output:4096});
 
 export class Energy {
-  constructor(home) {
+  constructor(home,{existing=false}={}) {
     const path=join(home,"energy.sqlite");
     const file=lstatSync(path,{throwIfNoEntry:false});
-    if (file && (!file.isFile() || file.nlink!==1)) throw Error("invalid ledger");
+    if ((existing && !file) || (file && (!file.isFile() || file.nlink!==1))) throw Error("invalid ledger");
     this.cap=CAP;
     this.ceiling=Math.ceil(HOLD/CNY*1000)/1000;
-    this.db=new DatabaseSync(path);
+    // Only the resident provisions a ledger. A secondary client must not
+    // create a fresh allowance if the file disappears or has no schema.
+    this.db=new DatabaseSync(existing ? pathToFileURL(path).href+"?mode=rw" : path);
     try {
-      this.db.exec("PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL;" +
+      // A synchronous optional exposure must not stall the entire chat host.
+      this.db.exec("PRAGMA busy_timeout="+(existing?250:5000)+"; PRAGMA synchronous=FULL;");
+      if (!existing) this.db.exec(
         "CREATE TABLE IF NOT EXISTS meals(id INTEGER PRIMARY KEY,d TEXT,at INTEGER,cost INTEGER,confirmed INTEGER DEFAULT 0,uncached INTEGER,cached INTEGER,out INTEGER);" +
         "CREATE INDEX IF NOT EXISTS by_day ON meals(d)");
       this.read=this.db.prepare("SELECT coalesce(sum(cost),0) AS cost,count(*) AS calls," +

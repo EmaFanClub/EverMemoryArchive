@@ -94,4 +94,46 @@ describe("VRC local desktop action", () => {
     expect((await door(req("open", ticket))).status).toBe(409);
     expect(host.open).toHaveBeenCalledTimes(1);
   });
+  it("invalidates a ticket on lost evidence or if the recheck exceeds its deadline", async () => {
+    let now = 0;
+    const host = fake(),
+      door = createVrcDesktop(host, () => now);
+    const snapshot = host.probe;
+    const first = await (await door(req("prepare"))).json();
+    host.probe = async () => ({ stage: "unknown" });
+    expect(await (await door(req("status"))).json()).toEqual({ stage: "unknown" });
+    host.probe = snapshot;
+    expect((await door(req("open", first.ticket))).status).toBe(409);
+
+    const second = await (await door(req("prepare"))).json();
+    host.probe = async () => {
+      now += 60000;
+      return snapshot();
+    };
+    expect((await door(req("open", second.ticket))).status).toBe(409);
+    expect(host.open).not.toHaveBeenCalled();
+  });
+  it("prevents a second handler on the same host from racing the launch or watcher", async () => {
+    vi.useFakeTimers();
+    try {
+      const host = fake(),
+        a = createVrcDesktop(host),
+        b = createVrcDesktop(host);
+      const first = await (await a(req("prepare"))).json();
+      const second = await (await b(req("prepare"))).json();
+      const responses = await Promise.all([
+        a(req("open", first.ticket)),
+        b(req("open", second.ticket)),
+      ]);
+      for (const r of responses) expect(await r.json()).toEqual({ stage: "starting" });
+      const third = await (await b(req("prepare"))).json();
+      expect(await (await b(req("open", third.ticket))).json()).toEqual({ stage: "starting" });
+      host.probe = async () => ({ stage: "running" });
+      await vi.advanceTimersByTimeAsync(2400);
+      expect(host.open).toHaveBeenCalledTimes(1);
+      expect((await b(req("open", third.ticket))).status).toBe(409);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

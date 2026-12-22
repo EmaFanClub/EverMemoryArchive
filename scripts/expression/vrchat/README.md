@@ -32,6 +32,17 @@ Validate locally with SDK Build & Test before considering a shared setting.
 See [Avatar OSC](https://docs.vrchat.com/docs/osc-avatar-parameters) and
 [Contacts](https://creators.vrchat.com/common-components/contacts/).
 
+### Windows desktop entry (separate from the motion lab)
+
+On Node 24, `node scripts/expression/vrchat/world.mjs --attach` only checks
+whether the isolated Profile 1 desktop client is running. Use `--observe-login`
+only after seeing its login screen. Neither option can launch a client.
+Only `--home` requests the official launcher, with a fixed desktop profile
+and OSC ports 19020/19021. It never signs in or chooses a destination.
+Studio and the CLI share the same read-only Windows PowerShell probe. Missing
+process details, competing profiles, busy endpoints or a changed preflight
+prevent launch; process presence does not confirm an account or room.
+
 ### Local dialogue window (separate from OSC)
 
 The Studio control in Live2D & voice is optional. Start a trusted local renderer on

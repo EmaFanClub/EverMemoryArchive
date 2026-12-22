@@ -1,14 +1,13 @@
 /**
- * @prism-shadow/ema - Default Image Preview Compressor for EmaMediaScratchpad
+ * On-demand still previews for the scratchpad. No host image tools are needed.
  */
-
 import crypto from "node:crypto";
-import { execFile } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
-import { promisify } from "node:util";
-
-const execFileAsync = promisify(execFile);
+import { Worker } from "node:worker_threads";
+import type { PreviewJob, PreviewReply } from "./media-preview-worker.js";
+import { readRegularFileBounded } from "./safe-file-read.js";
 
 export interface CompressedImagePreview {
   data: Buffer;
@@ -25,57 +24,109 @@ export type ImagePreviewCompressor = (
   quality: number,
 ) => Promise<CompressedImagePreview | null>;
 
-const PYTHON_PIL_COMPRESS_SCRIPT = `
-import json, sys
-from PIL import Image, ImageOps
-src, dst, max_dim, quality = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
-with Image.open(src) as im:
-    try:
-        im.seek(0)
-    except Exception:
-        pass
-    im = ImageOps.exif_transpose(im)
-    ow, oh = im.size
-    if im.mode not in ("RGB", "RGBA"):
-        im = im.convert("RGBA" if "A" in im.getbands() else "RGB")
-    im.thumbnail((max_dim, max_dim), getattr(Image, "Resampling", Image).LANCZOS)
-    try:
-        im.save(dst, format="WEBP", quality=quality, method=4)
-        mime = "image/webp"
-    except Exception:
-        rgb = im.convert("RGB")
-        rgb.save(dst, format="JPEG", quality=quality, optimize=True)
-        mime = "image/jpeg"
-print(json.dumps({"width": ow, "height": oh, "mime": mime}))
-`.trim();
+const MAX_INPUT = 32 * 1024 * 1024;
+const MAX_RAW = 128 * 1024;
+const RAW_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
-function makeTempPreviewPath(outPath: string): string {
-  return `${outPath}.tmp-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
+// Select only raster decoders by file signature, not by attachment name or MIME.
+function rasterFormat(b: Buffer): PreviewJob["format"] | undefined {
+  const header = b.toString("latin1", 0, 12);
+  if (header.startsWith("\x89PNG\r\n\x1a\n")) return "PNG";
+  if (header.startsWith("\xff\xd8\xff")) return "JPEG";
+  if (header.startsWith("GIF87a") || header.startsWith("GIF89a")) return "GIF";
+  if (header.startsWith("RIFF") && header.slice(8) === "WEBP") return "WEBP";
+  if (header.startsWith("BM")) return "BMP";
+  if (/^ftyp(avi[fs])$/.test(header.slice(4))) return "AVIF";
+  if (/^ftyp(heic|heix|mif1)$/.test(header.slice(4))) return "HEIC";
+  return undefined;
 }
 
-function finalizeTempPreview(tmpPath: string, outPath: string): Buffer | null {
+// Studio ships the WASM next to the worker; the standalone SDK resolves
+// its own dependency. Do not fall back to user-installed code in Studio.
+declare const __EMA_EMBEDDED_MEDIA__: boolean;
+function sdkCodec(): string {
+  return createRequire(import.meta.url).resolve("@imagemagick/magick-wasm/magick.wasm");
+}
+let moduleCache: Promise<WebAssembly.Module> | undefined;
+function loadCodec(): Promise<WebAssembly.Module> {
+  if (!moduleCache) {
+    const source = typeof __EMA_EMBEDDED_MEDIA__ !== "undefined" && __EMA_EMBEDDED_MEDIA__
+      ? new URL("./magick.wasm", import.meta.url)
+      : sdkCodec();
+    moduleCache = fs.promises.readFile(source).then((bytes) => WebAssembly.compile(bytes));
+  }
+  return moduleCache;
+}
+
+async function runWorker(job: PreviewJob, remaining: number): Promise<PreviewReply> {
+  if (remaining <= 0) return "refused";
+  const ext = new URL(import.meta.url).pathname.endsWith(".ts") ? ".ts" : ".js";
+  const worker = new Worker(new URL(`./media-preview-worker${ext}`, import.meta.url), {
+    workerData: job,
+    execArgv: [],
+    resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16 },
+  });
+  let timer: NodeJS.Timeout | undefined;
   try {
-    if (!fs.existsSync(tmpPath)) return null;
-    const data = fs.readFileSync(tmpPath);
-    if (data.length === 0) {
-      fs.rmSync(tmpPath, { force: true });
-      return null;
-    }
-    fs.renameSync(tmpPath, outPath);
-    return data;
-  } catch {
-    try {
-      fs.rmSync(tmpPath, { force: true });
-    } catch {}
-    return null;
+    return await new Promise<PreviewReply>((resolve) => {
+      timer = setTimeout(() => resolve("refused"), remaining);
+      worker.once("message", resolve);
+      worker.once("error", () => resolve(null));
+      worker.once("exit", () => resolve(null));
+    });
+  } finally {
+    clearTimeout(timer);
+    await worker.terminate();
   }
 }
 
-/**
- * Default preview compressor: tries Python Pillow first (fast, EXIF-aware, GIF first-frame),
- * then falls back to ImageMagick `convert`, and finally falls back to raw original only when
- * the original is already tiny (<= 128 KiB). Writes via unique temp file + atomic rename.
- */
+async function render(
+  bytes: Buffer,
+  mime: string,
+  maxDimension: number,
+  quality: number,
+  deadline: number,
+): Promise<CompressedImagePreview | null> {
+  if (!bytes.length) return null;
+  const format = rasterFormat(bytes);
+  if (format) {
+    try {
+      const codec = await loadCodec();
+      const result = await runWorker(
+        { codec, bytes, format, maxDimension, quality },
+        deadline - performance.now(),
+      );
+      if (result === "refused") return null;
+      if (result?.data.length) return { ...result, data: Buffer.from(result.data) };
+    } catch {
+      // A missing codec may still use the same small-original fallback as a decode failure.
+    }
+  }
+  const mimeType = mime.split(";")[0].trim().toLowerCase();
+  return bytes.length <= MAX_RAW && RAW_TYPES.has(mimeType) ? { data: bytes, mimeType } : null;
+}
+
+function publish(outPath: string, data: Buffer): void {
+  fs.mkdirSync(path.dirname(outPath), { recursive: true, mode: 0o700 });
+  const tmp = `${outPath}.tmp-${crypto.randomUUID()}`;
+  const fd = fs.openSync(tmp, "wx", 0o600);
+  try {
+    try {
+      fs.writeFileSync(fd, data);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, outPath);
+  } catch (error) {
+    fs.rmSync(tmp, { force: true });
+    throw error;
+  }
+}
+
+// One WASM heap at a time. Queue paths, never entire attachments, and count
+// waiting against the same deadline so a burst cannot stall the host.
+let queue = Promise.resolve();
+let pending = 0;
 export async function defaultCompressImagePreview(
   origPath: string,
   origMimeType: string,
@@ -83,81 +134,34 @@ export async function defaultCompressImagePreview(
   maxDimension: number,
   quality: number,
 ): Promise<CompressedImagePreview | null> {
-  fs.mkdirSync(path.dirname(outPath), { recursive: true });
-
-  // 1. Try Python Pillow
-  const pilTmp = makeTempPreviewPath(outPath);
+  if (
+    pending >= 8 ||
+    path.resolve(origPath) === path.resolve(outPath) ||
+    !Number.isSafeInteger(maxDimension) ||
+    maxDimension < 1 ||
+    !Number.isInteger(quality) ||
+    quality < 1 ||
+    quality > 100
+  )
+    return null;
+  pending++;
+  const deadline = performance.now() + 10_000;
+  const job = queue.then(async () => {
+    if (performance.now() >= deadline) return null;
+    const bytes = readRegularFileBounded(origPath, MAX_INPUT, "preview source");
+    const preview = await render(bytes, origMimeType, maxDimension, quality, deadline);
+    if (preview) publish(outPath, preview.data);
+    return preview;
+  });
+  queue = job.then(
+    () => undefined,
+    () => undefined,
+  );
   try {
-    const { stdout } = await execFileAsync(
-      "python3",
-      ["-c", PYTHON_PIL_COMPRESS_SCRIPT, origPath, pilTmp, String(maxDimension), String(quality)],
-      { timeout: 10_000, maxBuffer: 256 * 1024 },
-    );
-    const meta = JSON.parse(stdout.trim()) as {
-      width?: number;
-      height?: number;
-      mime?: string;
-    };
-    const data = finalizeTempPreview(pilTmp, outPath);
-    if (data) {
-      return {
-        data,
-        mimeType: meta.mime || "image/webp",
-        origWidth: typeof meta.width === "number" ? meta.width : undefined,
-        origHeight: typeof meta.height === "number" ? meta.height : undefined,
-      };
-    }
+    return await job;
   } catch {
-    try {
-      fs.rmSync(pilTmp, { force: true });
-    } catch {}
+    return null;
+  } finally {
+    pending--;
   }
-
-  // 2. Try ImageMagick `convert`
-  const imTmp = makeTempPreviewPath(outPath);
-  try {
-    await execFileAsync(
-      "convert",
-      [
-        `${origPath}[0]`,
-        "-auto-orient",
-        "-thumbnail",
-        `${maxDimension}x${maxDimension}>`,
-        "-quality",
-        String(quality),
-        `webp:${imTmp}`,
-      ],
-      { timeout: 10_000, maxBuffer: 256 * 1024 },
-    );
-    const data = finalizeTempPreview(imTmp, outPath);
-    if (data) {
-      return { data, mimeType: "image/webp" };
-    }
-  } catch {
-    try {
-      fs.rmSync(imTmp, { force: true });
-    } catch {}
-  }
-
-  // 3. Safe small-original fallback (never inline huge uncompressed images)
-  const fallbackTmp = makeTempPreviewPath(outPath);
-  try {
-    const raw = fs.readFileSync(origPath);
-    const cleanMime = origMimeType.split(";")[0].trim().toLowerCase();
-    if (
-      raw.length > 0 &&
-      raw.length <= 128 * 1024 &&
-      ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(cleanMime)
-    ) {
-      fs.writeFileSync(fallbackTmp, raw);
-      const data = finalizeTempPreview(fallbackTmp, outPath);
-      if (data) return { data, mimeType: cleanMime };
-    }
-  } catch {
-    try {
-      fs.rmSync(fallbackTmp, { force: true });
-    } catch {}
-  }
-
-  return null;
 }

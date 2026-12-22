@@ -13,7 +13,7 @@
  *        - ships its declared `main` entry (e.g. `dist/index.js`)
  *        - contains zero unresolved `"workspace:"` protocol specifiers in packed `package.json`
  *        - for `@penguinharness/use-ema`, ships `workbenches/ema/ui/dist/app.js`,
- *          `workbenches/ema/ui/dist/style.css`, and `dist/silk.wasm`
+ *          the stylesheet, and self-contained audio and image codecs
  *
  * Usage:
  *   node scripts/check-packages.mjs [--manifests-only | --smoke-use-ema]
@@ -33,6 +33,10 @@ const REQUIRED_USE_EMA_ASSETS = [
   "workbenches/ema/ui/dist/app.js",
   "workbenches/ema/ui/dist/style.css",
   "dist/silk.wasm",
+  "dist/media-preview-worker.js",
+  "dist/magick.wasm",
+  "dist/magick.LICENSE",
+  "dist/magick.NOTICE",
 ];
 
 const ALLOWED_OPTIONAL_DYNAMIC_BARE_IMPORTS = new Set(["playwright", "qrcode-terminal"]);
@@ -95,6 +99,10 @@ function verifyBundledPluginSelfContained(pkgName, tgzPath, entries) {
     if (fileRes.status !== 0) {
       throw new Error(`Failed to read ${entry} from ${pkgName} tarball: ${fileRes.stderr || ""}`);
     }
+    // Check the shipped code, not just manifest dependencies. This also
+    // catches inline interpreter snippets in an otherwise bundled plugin.
+    if (/\b(?:spawn|execFile|exec)(?:Sync)?\s*\(\s*["'`](?:python(?:[23](?:\.\d+)?)?|py)(?:\.exe)?(?:["'`]|\s)/i.test(fileRes.stdout))
+      throw Error(pkgName + " directly invokes an external interpreter in " + entry);
     const refs = extractModuleReferencesFromSource(entry, fileRes.stdout || "");
     for (const ref of refs) {
       if (ref.kind === "static" && isBareNonNodeSpecifier(ref.specifier)) {
@@ -220,6 +228,10 @@ function verifySingleTarball(manifestPath, env) {
         .filter(Boolean),
     );
 
+    for (const entry of entries) {
+      if (/\.(?:py[wc]?|pyo|pyd)$/i.test(entry))
+        throw Error(pkg.name + " contains a Python runtime artifact: " + entry);
+    }
     const declaredFiles = collectDeclaredPackageFiles(pkg);
     const missingDeclared = declaredFiles.filter((rel) => !entries.has(`package/${rel}`));
     if (missingDeclared.length > 0) {

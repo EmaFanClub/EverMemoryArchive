@@ -1,0 +1,193 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { spawnSync } from "node:child_process";
+import { buildHost } from "../tools/build-host.mjs";
+import { encode } from "../workbenches/room/ui/packages.mjs";
+
+// Exercise the same routes as the plugin, including a real subprocess. The
+// synthetic host has no renderer, account, SSH command or resident access.
+const compiled = await build({
+  entryPoints: [fileURLToPath(new URL("../src/device.ts", import.meta.url))],
+  write: false, platform: "node", format: "esm", bundle: true,
+});
+const {homeRoutes} = await import("data:text/javascript;base64," + Buffer.from(compiled.outputFiles[0].contents).toString("base64"));
+const fixture = String.raw`
+import { createServer } from 'node:http';
+import { readFileSync, appendFileSync } from 'node:fs';
+import { createHmac, randomBytes } from 'node:crypto';
+const endpoint=process.env.EMA_ROOM_VISIT_FILE;
+const pair=JSON.parse(readFileSync(endpoint+'.workbench'));
+const {port}=JSON.parse(readFileSync(endpoint));
+const args=process.argv.slice(2);
+appendFileSync(endpoint+'.starts','1');
+if (process.env.EMA_ROOM_ACTOR!==pair.actor || process.env.PATH ||
+    process.env.EMA_ROOM_ASSETS || process.env.NODE_OPTIONS ||
+    process.env.ELECTRON_RUN_AS_NODE!=='1' || !process.send ||
+    JSON.stringify(args)!==JSON.stringify(['--host','sample-host','--together','--studio-chat'])) process.exit(21);
+const sign=s=>createHmac('sha256',pair.proof).update(s).digest('hex');
+const server=createServer((req,res)=>{
+ const msg=req.headers['x-ema-visit'];
+ if(req.url==='/end' && req.headers['x-end']===pair.proof){res.end();server.close();return server.closeAllConnections();}
+ if(req.url!=='/workbench'||req.headers['x-ema-proof']!==sign('open|'+msg)){
+   res.writeHead(403).end();return;
+ }
+ const id=randomBytes(24).toString('hex');
+ res.end(JSON.stringify({id,signature:sign('frame|'+msg+'|'+id)}));
+});
+server.listen(port,'127.0.0.1',()=>process.send({type:'ema-room-ready',port}));
+setTimeout(()=>server.close(),12000).unref();
+`;
+const hash=b=>createHash("sha256").update(b).digest("hex");
+const origin="http://localhost:55000";
+const headers={"x-ema-project":"sample","sec-fetch-site":"same-origin",origin,"x-ema-room":"1","content-length":"0"};
+
+async function room(t) {
+  const dir=mkdtempSync(join(realpathSync(tmpdir()),"ema-cold-"));
+  const env={...process.env};
+  const home=join(dir,"EMA","HD0-Visit","slot");
+  const endpoint=join(home,"room.json");
+  const entry=join(home,"room-code","example","scripts","expression","room","start.mjs");
+  const trap=createServer((_,r)=>r.writeHead(403).end());
+  trap.listen(0,"127.0.0.1");
+  await once(trap,"listening");
+  const port=trap.address().port;
+  const descriptor={v:1,project:"sample",actor:"example",visit:"slot"};
+  const pair={v:1,actor:descriptor.actor,project:descriptor.project,label:"Example",proof:randomBytes(32).toString("hex"),
+    launcher:{runtime:"penguin-v1",path:entry,hash:hash(fixture),host:"sample-host"}};
+  const save=()=>writeFileSync(endpoint+".workbench", JSON.stringify(pair));
+  const starts=()=>existsSync(endpoint+".starts")?readFileSync(endpoint+".starts","utf8").length:0;
+  const app=homeRoutes();
+  const call=(action="open",extra={})=>app.request(origin+"/"+action,{method:"POST",headers:{...headers,...extra}});
+  t.after(async()=>{
+    if(trap.listening) await new Promise(r=>trap.close(r));
+    if(starts()) await fetch("http://127.0.0.1:"+port+"/end",{headers:{"x-end":pair.proof},signal:AbortSignal.timeout(2000)}).catch(()=>{});
+    for(const key of Object.keys(process.env)) if(!(key in env)) delete process.env[key];
+    Object.assign(process.env,env);
+    assert.equal(dirname(realpathSync(dir)),realpathSync(tmpdir()));
+    assert.equal(realpathSync(dir),dir);
+    // Windows releases a child's working directory asynchronously on exit.
+    await rm(dir,{recursive:true,maxRetries:10,retryDelay:65});
+  });
+  mkdirSync(dirname(entry),{recursive:true});
+  mkdirSync(join(dir,"EMA","Rooms"));
+  writeFileSync(join(dir,"EMA","Rooms","device.json"),JSON.stringify(descriptor));
+  writeFileSync(entry,fixture);
+  writeFileSync(endpoint,JSON.stringify({port,key:randomBytes(21).toString("hex")}));
+  save();
+  process.env.LOCALAPPDATA=dir;
+  process.env.PATH="";
+  process.env.EMA_ROOM_ASSETS="not-authorized";
+  process.env.NODE_OPTIONS="--no-warnings";
+  return {call,pair,save,starts,entry,port,endpoint,offline:()=>new Promise(r=>trap.close(r))};
+}
+
+test("Penguin opens a paired cold room without a system runtime, exactly once",async t=>{
+  const home=await room(t);
+  await home.offline();
+  assert.equal((await home.call("status")).status,200);
+  assert.equal((await home.call("open",{"x-ema-project":"other"})).status,200);
+  assert.equal((await home.call("open",{origin:"https://example.org"})).status,403);
+  assert.equal(home.starts(),0);
+  const opens=await Promise.all([home.call(),home.call(),home.call()]);
+  opens.push(await home.call());
+  const urls=new Set();
+  for (const response of opens){
+    assert.equal(response.status,200);
+    const body=await response.json();
+    assert.equal(body.paired,true);
+    assert.equal(new URL(body.url).port,String(home.port));
+    assert.match(new URL(body.url).pathname,/^\/[a-f0-9]{48}\/$/);
+    urls.add(body.url);
+  }
+  assert.equal(urls.size,4);
+  assert.equal(home.starts(),1);
+});
+
+test("an answering stranger, a stale grant or tampered host never triggers a launcher",async t=>{
+  const h=await room(t);
+  assert.equal((await h.call()).status,503);
+  await h.offline();
+  const valid=h.pair.launcher;
+  for(const launcher of [undefined,{...valid,runtime:"other"},{...valid,host:"--bad"},{...valid,args:["--open"]},
+                         {...valid,hash:"0".repeat(64)},{...valid,features:["invented"]},
+                         {...valid,features:["world-attention"]},{...valid,features:["share-life"]},
+                         {...valid,features:["notice-visit","world-actions","world-attention","share-sky"]}]){
+    h.pair.launcher=launcher;
+    h.save();
+    assert.equal((await h.call()).status,503);
+    assert.equal(h.starts(),0);
+  }
+  h.pair.launcher=valid;
+  h.save();
+  writeFileSync(h.entry,fixture+"\n// changed");
+  assert.equal((await h.call()).status,503);
+  assert.equal(h.starts(),0);
+});
+
+test("a child cannot acknowledge another port or poison the next open",async t=>{
+  const h=await room(t);
+  await h.offline();
+  const wrong=fixture.replace("type:'ema-room-ready',port}","type:'ema-room-ready',port:1}");
+  writeFileSync(h.entry,wrong);
+  h.pair.launcher.hash=hash(wrong);
+  h.save();
+  assert.equal((await h.call()).status,503);
+  assert.equal(h.starts(),1);
+  writeFileSync(h.entry,fixture);
+  h.pair.launcher.hash=hash(fixture);
+  h.save();
+  assert.equal((await h.call()).status,200);
+  assert.equal(h.starts(),2);
+});
+
+test("replacing a launcher checks the installed packs and preserves the pairing",async t=>{
+  const h=await room(t);
+  const folder=dirname(h.endpoint);
+  const entry=await buildHost(join(folder,"room-code","replacement"));
+  const installed=join(folder,"installed");
+  mkdirSync(installed);
+  const data=(obj,padding=0)=>{
+    const buf=Buffer.from(JSON.stringify(obj));
+    const bin=Buffer.alloc(4+4*Math.ceil(buf.length/4)+padding);
+    bin.writeUInt32LE(buf.length);
+    buf.copy(bin,4);
+    return bin;
+  };
+  const scene=data({models:60,objects:[{name:"floor",fixture:"floor",start:0,count:24}]},96);
+  const model=data({format:"ema.partner.v1",actor:"example",meshes:[1],joints:{Hips:1,Head:2,HandL:3,HandR:4}});
+  const world=await encode("room","hd0-v1","test",new Map([["room.bin",scene]]));
+  const avatar=await encode("avatar","ema.partner.v1","example",new Map([["model.bin",model]]));
+  for (const [key,file,blob] of [["world","world.ema-room",world],["avatar","resident.ema-avatar",avatar]]){
+    const bytes=new Uint8Array(await blob.arrayBuffer());
+    writeFileSync(join(installed,file),bytes);
+    h.pair[key]=hash(bytes);
+  }
+  h.save();
+  const pair=() => JSON.parse(readFileSync(h.endpoint+".workbench"));
+  const update=(actor)=>spawnSync(process.execPath,[
+    fileURLToPath(new URL("../tools/pair.mjs",import.meta.url)),
+    "--project","sample","--visit","slot","--actor",actor,"--update-launcher",
+    "--launcher",entry,"--host","sample-host","--features","notice-visit,world-actions,world-attention,share-life",
+  ],{encoding:"utf8",timeout:15000,windowsHide:true});
+  assert.equal(update("unbound").status,1);
+  assert.deepEqual(pair(),h.pair);
+  const updated=update("example");
+  assert.equal(updated.status,0,updated.stderr);
+  const after=pair();
+  assert.deepEqual({...after,launcher:h.pair.launcher},h.pair);
+  assert.equal(after.launcher.path,entry);
+  assert.equal(after.launcher.hash,hash(readFileSync(entry)));
+  writeFileSync(join(installed,"world.ema-room"),"changed");
+  assert.equal(update("example").status,1);
+  assert.deepEqual(pair(),after);
+  assert.equal(h.starts(),0);
+});

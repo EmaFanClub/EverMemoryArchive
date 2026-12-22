@@ -256,7 +256,8 @@ export async function sendPersonaChatMessage(
     {id:userMsg.id,at:nowMs,sender:"player",content:userMsg.text}
   ]}) : undefined;
   const channel=options?.viewChannel;
-  const lens=actor&&channel&&room?.awareness&&
+  // A managed actor has no standalone camera grant or resident allowance.
+  const lens=!managed&&actor&&channel&&room?.awareness&&
     !["sleep","shower","wash"].includes(room.doing??"")&&
     !["sleep","shower","wash"].includes(room.activity)
     ? await privateLens({channel:channel.channel,actorId:safeId,turn:channel.turn,project,directory,actor,
