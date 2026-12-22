@@ -1,5 +1,5 @@
 import { library } from "./library.mjs";
-import { requestHome, visit } from "./home.mjs";
+import { HomeNotice, requestHome, visit } from "./home.mjs";
 import { paintEvening } from "./evening.mjs";
 import { openPackage } from "./packages.mjs";
 import { ownerApi } from "./bridge.mjs";
@@ -309,7 +309,7 @@ async function startHome() {
     $("landing").hidden=true;
     $("stage").hidden=false;
     unmount=visit($("stage"),connection.url,leave);
-  } catch { leave("实况暂时连不上，点「回家」重试"); }
+  } catch (e) { leave(e instanceof HomeNotice ? e.message : "实况暂时连不上，点「回家」重试"); }
 }
 async function restore() {
   $("choices").disabled=true;

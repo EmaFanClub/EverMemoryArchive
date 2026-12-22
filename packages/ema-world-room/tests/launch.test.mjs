@@ -30,6 +30,7 @@ const {port}=JSON.parse(readFileSync(endpoint));
 const args=process.argv.slice(2);
 appendFileSync(endpoint+'.starts','1');
 if (process.env.EMA_ROOM_ACTOR!==pair.actor || process.env.PATH ||
+    process.env.ProgramData!==process.env.LOCALAPPDATA ||
     process.env.EMA_ROOM_ASSETS || process.env.NODE_OPTIONS ||
     process.env.ELECTRON_RUN_AS_NODE!=='1' || !process.send ||
     JSON.stringify(args)!==JSON.stringify(['--host','sample-host','--together','--studio-chat'])) process.exit(21);
@@ -84,6 +85,8 @@ async function room(t) {
   writeFileSync(endpoint,JSON.stringify({port,key:randomBytes(21).toString("hex")}));
   save();
   process.env.LOCALAPPDATA=dir;
+  // Win32 OpenSSH exits 255 before resolving a host without ProgramData.
+  process.env.ProgramData=dir;
   process.env.PATH="";
   process.env.EMA_ROOM_ASSETS="not-authorized";
   process.env.NODE_OPTIONS="--no-warnings";
@@ -93,7 +96,9 @@ async function room(t) {
 test("Penguin opens a paired cold room without a system runtime, exactly once",async t=>{
   const home=await room(t);
   await home.offline();
-  assert.equal((await home.call("status")).status,200);
+  const status=await home.call("status");
+  assert.equal(status.status,200);
+  assert.equal((await status.json()).host,"embedded");
   assert.equal((await home.call("open",{"x-ema-project":"other"})).status,200);
   assert.equal((await home.call("open",{origin:"https://example.org"})).status,403);
   assert.equal(home.starts(),0);
@@ -123,13 +128,18 @@ test("an answering stranger, a stale grant or tampered host never triggers a lau
                          {...valid,features:["notice-visit","world-actions","world-attention","share-sky"]}]){
     h.pair.launcher=launcher;
     h.save();
-    assert.equal((await h.call()).status,503);
+    const response=await h.call();
+    assert.equal(response.status,503);
+    const stage=!launcher?"offline":launcher.runtime!=="penguin-v1"?"upgrade":"installation";
+    assert.deepEqual(await response.json(),{error:"home",stage});
     assert.equal(h.starts(),0);
   }
   h.pair.launcher=valid;
   h.save();
   writeFileSync(h.entry,fixture+"\n// changed");
-  assert.equal((await h.call()).status,503);
+  const failure=await h.call();
+  assert.equal(failure.status,503);
+  assert.deepEqual(await failure.json(),{error:"home",stage:"installation"});
   assert.equal(h.starts(),0);
 });
 

@@ -51,7 +51,7 @@ export async function launchPlan(program: Program, endpoint: string, actor: stri
     ELECTRON_RUN_AS_NODE: "1", EMA_ROOM_ACTOR: actor, EMA_ROOM_VISIT_FILE: endpoint,
   };
   // Do not inherit a developer's NODE_OPTIONS, room overrides or model credentials.
-  for (const key of ["SystemRoot","SystemDrive","WINDIR","ComSpec","ProgramFiles","ProgramFiles(x86)",
+  for (const key of ["SystemRoot","SystemDrive","WINDIR","ComSpec","ProgramData","ProgramFiles","ProgramFiles(x86)",
     "LOCALAPPDATA","APPDATA","USERPROFILE","HOME","HOMEDRIVE","HOMEPATH","USERNAME","TEMP","TMP",
     "TMPDIR","SSH_AUTH_SOCK","PATH","PATHEXT","LANG","LC_ALL"]) {
     if (process.env[key] !== undefined) env[key] = process.env[key];

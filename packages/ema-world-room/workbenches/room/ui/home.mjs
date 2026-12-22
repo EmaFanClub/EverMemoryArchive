@@ -1,5 +1,6 @@
 // A paired home is a different origin and has its own life connection. Never
 // pass a model, an actor, a path or a world capability to this endpoint.
+export class HomeNotice extends Error {}
 export async function requestHome(owner, operation) {
   if (!["localhost","127.0.0.1"].includes(location.hostname)) return null;
   const response = await fetch(owner.room + operation, {
@@ -7,7 +8,13 @@ export async function requestHome(owner, operation) {
     cache: "no-store", redirect: "error", signal: AbortSignal.timeout(45000),
     headers: {"x-ema-project": owner.project, "x-ema-room": "1"},
   });
-  if (!response.ok) throw Error("房间入口暂时连不上");
+  if (!response.ok) {
+    const stage = (await response.json().catch(()=>null))?.stage;
+    if (stage==="upgrade") throw new HomeNotice("请更新这台电脑的房间入口，已安装的资源包可以保留");
+    if (stage==="installation") throw new HomeNotice("请检查本机房间文件和启动设置");
+    if (stage==="startup") throw new HomeNotice("本机房间没有完成启动");
+    throw Error("房间入口暂时连不上");
+  }
   const data = await response.json();
   if (!data.paired) return null;
   if (operation === "open" && !/^http:\/\/127\.0\.0\.1:\d{4,5}\/[0-9a-f]{48}\/$/.test(data.url))

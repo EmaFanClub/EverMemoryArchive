@@ -49,18 +49,23 @@ async function ticket(port:number,pair:Pair,origin:string) {
 // Share a cold start, never a ticket. Never launch on status, a timeout, a
 // protocol error or any response from another process listening on this port.
 const starting = new Map<string,Promise<void>>();
+class EntryError extends Error {}
 async function open(endpoint:string,pair:Pair,origin:string) {
   const {port}=await read(endpoint);
   if (!Number.isInteger(port)||port<1024||port>65535) throw Error("room");
   try { return await ticket(port,pair,origin); }
   catch(e) {
-    if (!pair.launcher || (e as {cause?:NodeJS.ErrnoException}).cause?.code!=="ECONNREFUSED") throw e;
+    if ((e as {cause?:NodeJS.ErrnoException}).cause?.code!=="ECONNREFUSED") throw new EntryError("handshake");
+    if (!pair.launcher) throw new EntryError("offline");
+    if (pair.launcher.runtime!=="penguin-v1") throw new EntryError("upgrade");
     if (!starting.has(endpoint)) {
       const startup = startRoom(pair.launcher,endpoint,pair.actor,port).finally(()=>starting.delete(endpoint));
       starting.set(endpoint,startup);
     }
-    await starting.get(endpoint);
-    return ticket(port,pair,origin);
+    try { await starting.get(endpoint); }
+    catch(e) { throw new EntryError(e instanceof Error && e.message==="room start" ? "startup" : "installation"); }
+    try { return await ticket(port,pair,origin); }
+    catch { throw new EntryError("confirmation"); }
   }
 }
 
@@ -82,10 +87,14 @@ export function homeRoutes() {
       const home=await resident(project);
       if (!home) return c.json({paired:false});
       const {pair,endpoint}=home;
-      if(action==="status") return c.json({paired:true,label:pair.label});
+      if(action==="status") return c.json({paired:true,label:pair.label,
+        host: !pair.launcher ? "external" : pair.launcher.runtime==="penguin-v1" ? "embedded" : "legacy"});
       const url=await open(endpoint,pair,u.origin);
       return c.json({paired:true,url});
-    } catch { return c.json({error:"home"},503); }
+    } catch (e) {
+      // Fixed stages only. Never expose diagnostics, grants, paths or ports.
+      return c.json({error:"home",stage:e instanceof EntryError ? e.message : "binding"},503);
+    }
   });
   return app;
 }
