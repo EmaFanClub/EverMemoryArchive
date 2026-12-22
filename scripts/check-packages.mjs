@@ -16,10 +16,11 @@
  *          the stylesheet, and self-contained audio and image codecs
  *
  * Usage:
- *   node scripts/check-packages.mjs [--manifests-only | --smoke-use-ema]
+ *   node scripts/check-packages.mjs [--manifests-only | --smoke-use-ema | --zip-use-ema]
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { zipSync } from "fflate";
 import { isBuiltin } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -198,7 +199,26 @@ export function verifyZeroNpmPlugins(repoRoot = REPO_ROOT) {
   return checked;
 }
 
-function verifySingleTarball(manifestPath, env) {
+// Penguin Desktop expects package.json at ZIP root. Ship the *same* files we
+// just installed in isolation, never a source tree or a developer's data root.
+function saveStudioZip(tmp, entries, version) {
+  const files = Object.create(null);
+  for (const entry of [...entries].sort()) {
+    if (entry.endsWith("/")) continue;
+    const name = entry.slice("package/".length);
+    const file = path.join(tmp, entry);
+    if (!entry.startsWith("package/") || /[\\:]/.test(name) ||
+        name.split("/").some(part => !part || part === "." || part === "..") ||
+        !fs.lstatSync(file).isFile()) throw new Error("Unexpected package entry: " + entry);
+    files[name] = fs.readFileSync(file);
+  }
+  const out = path.join(REPO_ROOT, "dist", "use-ema-" + version + ".zip");
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, zipSync(files, { mtime: new Date(2000, 0, 1) }));
+  console.log("[pack:studio]", out);
+}
+
+function verifySingleTarball(manifestPath, env, zip = false) {
   const pkg = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   const pkgDir = path.dirname(manifestPath);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-pack-check-"));
@@ -281,6 +301,7 @@ function verifySingleTarball(manifestPath, env) {
         stdio: "inherit",
         timeout: 30_000,
       });
+      if (zip) saveStudioZip(tmpDir, entries, pkg.version);
     }
     return pkg.name;
   } finally {
@@ -318,8 +339,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log(
     `[check:packages] Verified ${checked.length} @penguinharness/* plugin manifests (G-3 zero-npm).`,
   );
-  if (process.argv.includes("--smoke-use-ema")) {
-    verifySingleTarball(path.join(REPO_ROOT, "packages/use-ema/package.json"), process.env);
+  const zip = process.argv.includes("--zip-use-ema");
+  if (zip || process.argv.includes("--smoke-use-ema")) {
+    verifySingleTarball(path.join(REPO_ROOT, "packages/use-ema/package.json"), process.env, zip);
   } else if (!manifestsOnly) {
     const packed = verifyAllWorkspaceTarballs(REPO_ROOT);
     console.log(

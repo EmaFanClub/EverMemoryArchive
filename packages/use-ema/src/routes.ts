@@ -4,6 +4,7 @@
  */
 
 import { Hono } from "hono";
+import { voiceSetup } from "./services/voice-setup.js";
 import { worldAccessRoute } from "./routes/world-access.js";
 import { createVrcDesktop } from "./services/vrc-desktop.js";
 import { resolveEmaConfig } from "./shared.js";
@@ -17,6 +18,7 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import {
   handleWorkbenchRequest,
+  workbenchRoutePath,
   type UseEmaRuntimeOptions,
   type WorkbenchHost,
 } from "./module.js";
@@ -44,6 +46,16 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
     const subPath = c.req.path.startsWith(prefix)
       ? c.req.path.slice(prefix.length) || "/"
       : c.req.path || "/";
+    const route = workbenchRoutePath(subPath);
+    const settings = route === "/settings/voice";
+    if (settings || (route === "/budget" && ["POST", "PUT"].includes(c.req.method))) {
+      // Provided by Penguin's HttpModule auth, not a client flag or a local API token.
+      const { user, sessionVia } = c.var as { user?: { isAdmin?: boolean }; sessionVia?: string };
+      if (user?.isAdmin !== true || (sessionVia !== "desktop" && sessionVia !== "password"))
+        return c.json({ error: "Administrator required." }, 403);
+      if (c.req.method !== "GET" && !/^application\/json(?:\s*;|$)/i.test(c.req.header("content-type") ?? ""))
+        return c.json({ error: "JSON required." }, 415);
+    }
     if (subPath === "/access/worlds") return worldAccessRoute(c.req.raw, deps.worldHub?.access);
     if (subPath === "/desktop/vrc") return vrcDesktop(c.req.raw);
 
@@ -132,7 +144,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
     if (c.req.method !== "GET" && c.req.method !== "HEAD") {
       let bodyBytes: Uint8Array;
       try {
-        bodyBytes = await readRequestBytesBounded(c.req.raw, EMA_ROUTER_MAX_BODY_BYTES);
+        bodyBytes = await readRequestBytesBounded(c.req.raw, settings ? 4096 : EMA_ROUTER_MAX_BODY_BYTES);
       } catch (err) {
         if (err instanceof PayloadTooLargeError) {
           return c.json({ error: "Payload too large." }, 413);
@@ -149,6 +161,8 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
       }
     }
 
+    if (settings) return voiceSetup(resolveEmaConfig(deps).configPath, c.req.method, body);
+
     if(subPath==="/persona/origin-taste"&&c.req.method==="POST"&&
       !/^application\/json(?:\s*;|$)/i.test(c.req.header("content-type")??""))
       return c.json({error:"JSON required."},415);
@@ -157,7 +171,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
       if (c.req.method !== "POST") return c.json({ error: "POST required." }, 405);
       if (!/^application\/json(?:\s*;|$)/i.test(c.req.header("content-type") ?? ""))
         return c.json({ error: "JSON required." }, 415);
-      return speakBubble(body, resolveEmaConfig(deps).personasDir, deps.getTtsSynthesizer);
+      return speakBubble(body, resolveEmaConfig(deps), deps.getTtsSynthesizer);
     }
 
     const res = await handleWorkbenchRequest(

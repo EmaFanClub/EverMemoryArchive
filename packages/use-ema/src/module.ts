@@ -105,6 +105,11 @@ export {
   sharedConversationFlowTracker,
 } from "./services/world-dispatch.js";
 
+// HTTP authorization and the dispatcher must agree on aliases.
+export function workbenchRoutePath(path: string): string {
+  return (path || "").replace(/\/$/, "").replace(/^\/api(?=\/|$)/, "") || "/";
+}
+
 /**
  * Dispatches an incoming studio/workbench API request.
  */
@@ -113,8 +118,7 @@ export async function handleWorkbenchRequest(
   host?: WorkbenchHost,
   runtime?: UseEmaRuntimeOptions,
 ): Promise<WorkbenchResponse> {
-  const rawPath = (req.path || "").replace(/\/$/, "");
-  const routePath = rawPath.startsWith("/api") ? rawPath.slice(4) || "/" : rawPath;
+  const routePath = workbenchRoutePath(req.path);
   const globalCfg = resolveEmaConfig(runtime);
   const personasDir = globalCfg.personasDir;
   const builtinPersonas = runtime?.builtinPersonas;

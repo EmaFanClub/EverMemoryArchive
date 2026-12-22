@@ -652,8 +652,9 @@ export class BilibiliAuthMediaController {
       }
       const trigger = options.trigger || "idle_wakeup";
       const track: EmaBudgetTrack = trigger === "user_request" ? "essential" : "leisure";
-      const policy = this.budgetRuntime?.getPolicy() || DEFAULT_BUDGET_POLICY;
       const ledger = this.budgetRuntime?.getLedger() || null;
+      const defaults = this.budgetRuntime?.getPolicy() || DEFAULT_BUDGET_POLICY;
+      const policy = ledger?.policy(defaults) ?? defaults;
       const frameCount = Math.max(
         1,
         Math.min(options.maxFrames ?? policy.maxFramesPerWatch, policy.maxFramesPerWatch),
@@ -811,8 +812,9 @@ export class BilibiliAuthMediaController {
       }
       const trigger = options.trigger || "idle_wakeup";
       const track: EmaBudgetTrack = trigger === "user_request" ? "essential" : "leisure";
-      const policy = this.budgetRuntime?.getPolicy() || DEFAULT_BUDGET_POLICY;
       const ledger = this.budgetRuntime?.getLedger() || null;
+      const defaults = this.budgetRuntime?.getPolicy() || DEFAULT_BUDGET_POLICY;
+      const policy = ledger?.policy(defaults) ?? defaults;
       const modality = options.mode === "full" ? "audio_full" : "audio_clip";
       const clipSeconds =
         modality === "audio_full"

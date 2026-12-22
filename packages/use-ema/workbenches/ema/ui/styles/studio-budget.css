@@ -2,56 +2,6 @@
  * UNIFIED WORKSPACE NAV, AUTONOMOUS LIFE RHYTHM & DUAL-TRACK BUDGET VIEW
  * ========================================================================== */
 
-.workspace-nav .wf-step {
-  padding: 5px 15px;
-  gap: 6px;
-}
-
-.topbar-right {
-  display: flex;
-  align-items: center;
-  justify-self: end;
-  gap: 10px;
-}
-
-.budget-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 9999px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--fg-secondary);
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  cursor: pointer;
-  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
-  white-space: nowrap;
-}
-
-.budget-pill:hover {
-  border-color: var(--border-focus);
-  background: var(--surface-elevated);
-  color: var(--fg);
-}
-
-.budget-pill-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--status-ok);
-  flex-shrink: 0;
-}
-
-.budget-pill-dot.warn {
-  background: #f59e0b;
-}
-
-.budget-pill-dot.capped {
-  background: var(--status-err);
-}
-
 /* Unified Persona Sub-Nav */
 .persona-subnav {
   display: flex;
@@ -756,37 +706,8 @@
 }
 
 /* Adaptive First-Run Onboarding Mode (personas.length === 0) */
-.onboarding-header-pill {
-  justify-self: center;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 14px;
-  border-radius: 9999px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  color: var(--fg-secondary);
-  font-size: 12.5px;
-  font-weight: 500;
-}
-
-.onboarding-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--status-ok);
-  flex-shrink: 0;
-}
-
-.ema-shell.onboarding-mode .workspace-nav,
-.ema-shell.onboarding-mode #topbar-budget-pill,
-.ema-shell.onboarding-mode #topbar-use-actions,
 .ema-shell.onboarding-mode #persona-subnav,
 .ema-shell.onboarding-mode #persona-rhythm-card,
 .ema-shell.onboarding-mode #step-create .mode-switch {
   display: none !important;
-}
-
-.ema-shell.onboarding-mode #onboarding-header-pill {
-  display: inline-flex !important;
 }

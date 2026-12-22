@@ -28,6 +28,19 @@ export function sanitizeSingleLineText(value: string, fallback = ""): string {
   return cleaned || fallback;
 }
 
+// Preferences and Life belong to a published creation, not to a reusable folder name.
+export function publishedInstance(personasDir: string, id: string): string | undefined {
+  if (!SAFE_SEGMENT_RE.test(id)) return;
+  const role = path.resolve(personasDir, id);
+  const file = path.join(role, ".creation.json");
+  const st = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!st?.isFile() || st.size > 64 * 1024 || fs.realpathSync(role) !== role) return;
+  const { instance, registered, syncResult } = JSON.parse(fs.readFileSync(file, "utf8"));
+  if (registered === true && syncResult?.personaId === id && typeof instance === "string" &&
+      /^[a-f0-9-]{36}$/.test(instance)) return instance;
+  return undefined;
+}
+
 export function personaExists(personaId: string, personasDir = getPersonasDir()): boolean {
   const trimmed = (personaId || "").trim();
   if (!trimmed || !SAFE_SEGMENT_RE.test(trimmed)) return false;

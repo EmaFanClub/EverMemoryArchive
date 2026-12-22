@@ -45,14 +45,13 @@ export function planner(dataRoot: string, cfg: sdk.EmaGlobalConfig, id: string, 
     const ledger = getOrCreateBudgetLedgerForPersona(id, cfg.personasDir);
     if (!ledger || signal.aborted) throw Error("disconnected");
     const { config, model, price, hold } = connection(dataRoot, core);
-    const policy = sdk.validateBudgetPolicyConfig(fresh.budget);
-    const money = ledger.getSummary(policy).leisure;
+    const { policy, leisure: money } = ledger.getSummary(fresh.budget);
     const clock = sdk.getLocalTimeParts(Date.now(), policy.timeZone);
     // Local prompt assembly can fail. Do not spend or reserve for an unsent turn.
     let ticket: string | undefined;
     const metered: Core = { ...core, streamProjectModel(...args) {
       signal.throwIfAborted();
-      ticket = ledger.reserveLife(policy, hold, model.provider, model.model_id);
+      ticket = ledger.reserveLife(fresh.budget, hold, model.provider, model.model_id);
       if (!ticket) throw Error("budget_limit");
       return core.streamProjectModel(...args);
     } };

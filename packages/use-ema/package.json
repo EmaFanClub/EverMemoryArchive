@@ -58,7 +58,7 @@
     "node": ">=24"
   },
   "peerDependencies": {
-    "@prismshadow/penguin-core": ">=0.2.21"
+    "@prismshadow/penguin-core": ">=0.2.20"
   },
   "peerDependenciesMeta": {
     "@prismshadow/penguin-core": {

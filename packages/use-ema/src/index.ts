@@ -83,6 +83,14 @@ export abstract class PenguinAppData {
   abstract dataPaths(projectId: string, appId: string): Promise<PenguinAppDataPaths>;
 }
 
+// The host resolves this narrow structural contract against UsageQueries.
+@Interface()
+export abstract class PenguinSetupUsage {
+  abstract dailyCostForSessions(
+    projectId: string, sessionIds: readonly string[], fromTs: string, toTs: string,
+  ): Promise<Array<{ date: string; cost: number }>>;
+}
+
 const RESERVED_WORLD_IDS = new Set(["channel", "routes"]);
 
 function closeStoresReverse(stores: SqliteWorldStore[]): void {
@@ -210,8 +218,8 @@ function collectPersonaContributions(
         id: "use-ema.cli.setup",
         key: "ema.setup",
         summary: {
-          en: "Inspect EMA, create a companion, manage Life or bind a World",
-          zh: "查看 EMA 接入状态、创建伴侣、管理 Life 或绑定世界",
+          en: "Inspect EMA, create a companion, manage Life and its allowance, select a Studio voice or bind a World",
+          zh: "查看 EMA 接入状态、创建伴侣、管理 Life 和零花钱、选择 Studio 音色或绑定世界",
         },
         // Use request-scoped output, never capture the server's stdout during a
         // registration. The handler still requires an admin, including for inspect.
@@ -252,6 +260,7 @@ function collectPersonaContributions(
 export class UseEmaPlugin {
   @Use() private readonly paths!: PenguinPaths;
   @Use() private readonly appData!: PenguinAppData;
+  @Use() private readonly usage!: PenguinSetupUsage;
   @Provide() personaRegistry!: EmaPersonaRegistry;
   @Provide() worldPluginRegistry!: EmaWorldPluginRegistry;
   @Bind("UseEmaRoutes.routes") routes!: Hono;
@@ -534,7 +543,7 @@ export class UseEmaPlugin {
       checkProactiveOutboundBrake: companion.checkProactiveOutboundBrake,
     };
     this.routes = createUseEmaRoutes(runtime);
-    this.teacher = teacherCommand(runtime, this.mountedWorlds, life);
+    this.teacher = teacherCommand(runtime, this.mountedWorlds, life, this.usage);
     life.restore();
   }
 }

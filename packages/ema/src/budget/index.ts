@@ -90,6 +90,11 @@ function openBudgetDb(dbPath: string): DatabaseSync {
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
 
+    CREATE TABLE IF NOT EXISTS budget_policy (
+      subject TEXT PRIMARY KEY,
+      overrides TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS budget_ledger (
       id TEXT PRIMARY KEY,
       created_at_ms INTEGER NOT NULL,
@@ -158,7 +163,10 @@ export class EmaBudgetLedger {
   private readonly clockNow: () => number;
   private closed = false;
 
-  constructor(dbPath: string, options?: { now?: () => number }) {
+  readonly subject: string;
+
+  constructor(dbPath: string, options?: { now?: () => number; subject?: string }) {
+    this.subject = options?.subject ?? "";
     this.dbPath = dbPath;
     this.db = openBudgetDb(dbPath);
     this.clockNow = options?.now ?? (() => Date.now());
@@ -172,6 +180,33 @@ export class EmaBudgetLedger {
     if (this.closed) {
       throw new Error("EmaBudgetLedger is closed.");
     }
+  }
+
+  // Host defaults remain live for fields the owner has not changed. The ledger
+  // belongs to one companion; a re-published identity must not inherit spending permission.
+  policy(defaults?: Partial<EmaBudgetPolicyConfig>): EmaBudgetPolicyConfig {
+    this.assertOpen();
+    const row = this.db.prepare("SELECT overrides FROM budget_policy WHERE subject=?")
+      .get(this.subject) as { overrides: string } | undefined;
+    return validateBudgetPolicyConfig(row ? { ...defaults, ...JSON.parse(row.overrides) } : defaults);
+  }
+
+  updatePolicy(patch: Partial<EmaBudgetPolicyConfig>): boolean {
+    this.assertOpen();
+    // Config parsing tolerates old values. A user edit must never silently
+    // substitute a default cap, advance the reset clock or erase another edit.
+    const fields = Object.entries(patch);
+    const normalized = validateBudgetPolicyConfig(patch);
+    if (!fields.length || fields.some(([key, value]) =>
+      key === "timeZone" || !Object.hasOwn(normalized, key) ||
+      value !== normalized[key as keyof EmaBudgetPolicyConfig] ||
+      (typeof value === "string" && value.length > 128)))
+      throw Error("Invalid budget policy.");
+    const result = this.db.prepare(`INSERT INTO budget_policy(subject, overrides) VALUES (?, ?)
+      ON CONFLICT(subject) DO UPDATE SET overrides=json_patch(overrides, excluded.overrides)
+      WHERE overrides <> json_patch(overrides, excluded.overrides)`)
+      .run(this.subject, JSON.stringify(patch));
+    return result.changes !== 0;
   }
 
   recordSpend(input: BudgetSpendEntryInput): BudgetSpendEntry {
@@ -540,7 +575,7 @@ export class EmaBudgetLedger {
     nowMs = this.clockNow(),
   ): DualTrackBudgetSummary {
     this.assertOpen();
-    const policy = validateBudgetPolicyConfig(policyInput);
+    const policy = this.policy(policyInput);
     const { dayStartMs, dayEndMs } = getLocalTimeParts(nowMs, policy.timeZone);
     const { monthStartMs, monthEndMs } = getLocalMonthBoundsMs(nowMs, policy.timeZone);
 
@@ -689,7 +724,6 @@ export function authorizeBudgetSpend(
   ledger: EmaBudgetLedger,
 ): BudgetAuthorizationDecision {
   const nowMs = request.nowMs ?? ledger.now();
-  const policy = validateBudgetPolicyConfig(policyInput);
   const modality = request.modality ?? "metadata_only";
   const estimatedUsd = Number(Math.max(0, request.estimatedUsd).toFixed(6));
 
@@ -706,7 +740,8 @@ export function authorizeBudgetSpend(
     }
   }
 
-  const summary = ledger.getSummary(policy, nowMs);
+  const summary = ledger.getSummary(policyInput, nowMs);
+  const { policy } = summary;
 
   // 2. Essential track ("不得不做的事情"): ALWAYS allowed; soft warning only!
   if (request.track === "essential") {

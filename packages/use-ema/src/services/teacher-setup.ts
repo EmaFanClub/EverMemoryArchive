@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { CliCommandCaller, CliCommandCode } from "@prismshadow/penguin-core/cli";
 import {
   DEFAULT_PENGUIN_PROJECT_ID,
+  type EmaBudgetPolicyConfig,
   type EmaWorld,
   type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
@@ -11,11 +12,16 @@ import {
   SAFE_SEGMENT_RE,
   toAgentId,
   worldBindingCandidates,
-  type UseEmaRuntimeOptions,
 } from "../shared.js";
+import type { UseEmaRoutesDeps } from "../routes.js";
+import type { PenguinSetupUsage } from "../index.js";
+import { teacherMeter } from "./teacher-budget.js";
+import { canSelectStudioVoice, studioVoice } from "./studio-voice.js";
 import { handleWorldAndBudgetRoute } from "../routes/world-budget.js";
 import type { LifeHost } from "./life-host.js";
-import { listPersonas } from "./persona-store.js";
+import { listPersonas, publishedInstance } from "./persona-store.js";
+import { getOrCreateBudgetLedgerForPersona } from "./budget-ledger.js";
+import { allowanceUsd, USD_TO_RMB } from "../currency.js";
 import { provisionPersona } from "./provision-persona.js";
 
 type Worlds = ReadonlyMap<string, EmaWorld>;
@@ -30,6 +36,10 @@ type Options = {
   persona?: string;
   pause?: boolean;
   resume?: boolean;
+  select?: string;
+  dailyCny?: string;
+  monthlyCny?: string;
+  inherit?: boolean;
   confirm?: boolean;
 };
 type Node = {
@@ -136,8 +146,24 @@ function inspect(cfg: EmaGlobalConfig, worlds: Worlds, id: string, actors: Set<s
   return { ...out, next: "verify_delivery" };
 }
 
+function allowance(cfg: EmaGlobalConfig, id: string, patch: Partial<EmaBudgetPolicyConfig>) {
+  const instance = publishedInstance(cfg.personasDir, id);
+  if (!instance) return { ok: false, stage: "unmanaged" };
+  const ledger = getOrCreateBudgetLedgerForPersona(id, cfg.personasDir);
+  if (!ledger || ledger.subject !== instance) return { ok: false, stage: "unmanaged" };
+  const change = Object.keys(patch).length > 0;
+  const changed = change && ledger.updatePolicy(patch);
+  const { policy, leisure } = ledger.getSummary(cfg.budget);
+  const cny = (amount: number) => Number((amount * USD_TO_RMB).toFixed(2));
+  return {
+    ok: true, id, stage: changed ? "saved" : change ? "unchanged" : "status",
+    leisure: { mode: policy.mode, dailyCny: cny(leisure.dailyCapUsd), monthlyCny: cny(leisure.monthlyCapUsd),
+      dailyCapped: leisure.dailyCapped, monthlyCapped: leisure.monthlyCapped, cnyPerUsd: USD_TO_RMB },
+  };
+}
+
 async function execute(
-  runtime: UseEmaRuntimeOptions,
+  runtime: UseEmaRoutesDeps,
   worlds: Worlds,
   caller: CliCommandCaller | undefined,
   verb: string,
@@ -151,15 +177,25 @@ async function execute(
   if (!allowed(caller, cfg)) return { ok: false, stage: "access_denied" };
   if (target !== undefined && !SAFE_SEGMENT_RE.test(target))
     return { ok: false, stage: "invalid_id" };
-  const { name, owner, summary, tone, persona, pause, resume } = opts;
+  const { name, owner, summary, tone, persona, pause, resume, select, inherit } = opts;
   if (
     (verb !== "create" && [name, owner, summary, tone].some((v) => v !== undefined)) ||
     (verb !== "bind" && persona !== undefined) ||
+    (verb !== "voice" && (select !== undefined || inherit)) ||
     (pause && (resume || (verb !== "create" && verb !== "life"))) ||
     (resume && verb !== "life") ||
     (opts.confirm && (verb === "inspect" || (verb === "life" && !pause && !resume)))
   )
     return { ok: false, stage: "invalid_request" };
+  const patch: Partial<EmaBudgetPolicyConfig> = {};
+  const hasCap = opts.dailyCny !== undefined || opts.monthlyCny !== undefined;
+  if (hasCap) {
+    if (verb !== "budget" && verb !== "create") return { ok: false, stage: "invalid_request" };
+    if (opts.confirm !== true) return { ok: false, stage: "confirmation_required" };
+    if (opts.dailyCny !== undefined) patch.leisureDailyCapUsd = allowanceUsd(opts.dailyCny);
+    if (opts.monthlyCny !== undefined) patch.leisureMonthlyCapUsd = allowanceUsd(opts.monthlyCny);
+    if (Object.values(patch).some(v => v === undefined)) return { ok: false, stage: "invalid_cap" };
+  }
   if (verb === "create" && target && name?.trim() && !persona) {
     if (opts.confirm !== true) return { ok: false, stage: "confirmation_required" };
     const result = await provisionPersona({ id: target, name, owner, summary, tone }, cfg, runtime);
@@ -171,6 +207,16 @@ async function execute(
     const id = target.toLowerCase();
     const ok = result.status === 200 && stage === "ready";
     if (!ok) return { ok, id, stage, replayed, retryable };
+    // A requested cap must be durable BEFORE the first paid turn. Keep the
+    // creation and a paused switch even if the settings store is unavailable.
+    if (hasCap && replayed === false) {
+      try {
+        if (!allowance(cfg, id, patch).ok) throw Error("unmanaged");
+      } catch {
+        return { ok: false, id, stage: "budget_not_saved", replayed,
+          life: await lifeResult(life, id, { action: "create", enabled: false }) };
+      }
+    }
     // Replaying a receipt cannot opt in a paused or previously unmanaged actor.
     const change = replayed === false ? { action: "create" as const, enabled: !pause } : undefined;
     return { ok, id, stage, replayed, life: await lifeResult(life, id, change) };
@@ -180,6 +226,28 @@ async function execute(
     name: String(p.name).slice(0, 100),
   }));
   const actors = new Set(personas.map((p) => p.id));
+  if (verb === "budget") {
+    if (!target || !actors.has(target) || (!hasCap && opts.confirm))
+      return { ok: false, stage: "invalid_request" };
+    return allowance(cfg, target, patch);
+  }
+  if (verb === "voice") {
+    const change = select !== undefined || inherit;
+    if (!target || !actors.has(target) || (select !== undefined && (inherit || typeof select !== "string")) ||
+        (inherit !== undefined && typeof inherit !== "boolean") || (!change && opts.confirm))
+      return { ok: false, stage: "invalid_request" };
+    if (change && opts.confirm !== true) return { ok: false, stage: "confirmation_required" };
+    const voice = studioVoice(cfg, target);
+    if (!voice) return { ok: false, stage: "unmanaged" };
+    const tts = runtime.getTtsSynthesizer?.();
+    const canSelectVoice = canSelectStudioVoice(tts);
+    // Clearing an override must still work after the provider was disabled.
+    if (select !== undefined && !canSelectVoice) return { ok: false, stage: "not_configured" };
+    const result = change ? voice.change(select) : { ok: true, stage: "status" };
+    const selected = voice.read() ?? null;
+    const configured = selected ? canSelectVoice : !!tts?.isConfigured;
+    return { ...result, id: target, configured, canSelectVoice, selected };
+  }
   if (verb === "life") {
     if (!target || !actors.has(target)) return { ok: false, stage: "invalid_request" };
     if (!pause && !resume) return { ok: true, id: target, life: await lifeResult(life, target) };
@@ -236,27 +304,43 @@ async function execute(
 }
 
 export function teacherCommand(
-  runtime: UseEmaRuntimeOptions,
+  runtime: UseEmaRoutesDeps,
   worlds: Worlds,
   life?: TeacherLife,
+  usage?: PenguinSetupUsage,
 ): CliCommandCode {
+  const meter = teacherMeter(runtime, usage);
   return {
     register(command, ctx) {
       (command as unknown as Node)
-        .argument("<action>", "inspect | create | life | bind")
-        .argument("[id]", "World ID for inspect/bind; companion ID for create/life")
+        .argument("<action>", "inspect | create | life | budget | voice | bind")
+        .argument("[id]", "World ID for inspect/bind; companion ID for create/life/budget/voice")
         .option("--persona <id>", "Default companion for an unbound World")
         .option("--name <name>", "Companion name")
         .option("--owner <name>", "How to address the user")
         .option("--summary <summary>", "Character brief")
         .option("--tone <tone>", "Speaking style")
+        .option("--select <voice-id>", "Studio MiniMax voice ID, not a credential; no synthesis")
+        .option("--inherit", "Restore the default Studio voice")
+        .option("--daily-cny <amount>", "Daily leisure cap (estimated CNY, up to two decimals)")
+        .option("--monthly-cny <amount>", "Monthly leisure cap (estimated CNY, up to two decimals)")
         .option("--pause", "Pause managed Life or create without starting it")
         .option("--resume", "Resume managed Life using the paid project model")
         .option("--confirm", "Apply an authorized change; create starts paid Life unless --pause")
         .action(async (verb, target, opts) => {
+          const finish = meter(ctx.caller);
           const result = await execute(runtime, worlds, ctx.caller, verb, target, opts, life).catch(
             () => ({ ok: false, stage: "setup_failed" }),
           );
+          // An accounting outage must not turn a published companion into a failed setup.
+          const applied = result.ok && opts.confirm === true &&
+            !("replayed" in result && result.replayed) && !("stage" in result && result.stage === "unchanged");
+          const actor = verb === "bind" ? opts.persona : verb === "create" ? target?.toLowerCase() : target;
+          const inspected = result.ok && !opts.confirm && ["inspect", "life", "voice", "budget"].includes(verb);
+          if (finish && (applied || inspected)) {
+            await finish(applied ? "apply" : "inspect", verb === "inspect" ? undefined : actor)
+              .catch(() => console.warn("[use-ema] Teacher spend unavailable"));
+          }
           ctx.stdout.write(JSON.stringify(result) + "\n");
           if (!result.ok) ctx.exit(1);
         });

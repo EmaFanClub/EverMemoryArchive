@@ -5,6 +5,7 @@ import { parse } from "smol-toml";
 import { actorBinding, actorDigest, sharedWorldTurn, DEFAULT_PENGUIN_PROJECT_ID as project,
   type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import { connection, planner, penguinCore } from "./life-model.js";
+import { publishedInstance } from "./persona-store.js";
 import { SAFE_SEGMENT_RE } from "../shared.js";
 
 export type LifeStatus = {
@@ -50,12 +51,8 @@ export class LifeHost {
   }
 
   private identity(id: string) {
-    const { role } = this.paths(id);
-    const receipt = join(role, ".creation.json");
-    if (realpathSync(role) !== role || !lstatSync(receipt).isFile()) throw Error("invalid_binding");
-    const { instance, registered, syncResult } = json(receipt);
-    if (!registered || syncResult?.personaId !== id || !/^[a-f0-9-]{36}$/.test(instance))
-      throw Error("invalid_binding");
+    const instance = publishedInstance(this.cfg.personasDir, id);
+    if (!instance) throw Error("invalid_binding");
     return instance;
   }
 

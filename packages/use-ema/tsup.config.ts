@@ -32,6 +32,7 @@ const UI_STYLE_MODULES = [
   "studio-budget.css",
   "trajectory.css",
   "origin.css",
+  "studio.css",
 ];
 
 function bundleUiStylesheet(): void {

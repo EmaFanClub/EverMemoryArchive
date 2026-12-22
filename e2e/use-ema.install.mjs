@@ -41,6 +41,26 @@ const workbench = entries["PluginLibraryModule.workbenches"][0].path;
 const html = read(workbench + "/ui/index.html");
 assert.match(html, /<script[^>]+src=/i);
 
+// Exercise the registered command in the extracted package, not a source import.
+// The trusted CLI caller and registration HTTP endpoint are the only host doubles here.
+async function manage(plugin, verb, id, opts = {}) {
+  let run, out = "";
+  const command = {
+    argument() { return this; },
+    option() { return this; },
+    action(fn) { run = fn; },
+  };
+  plugin.teacher.register(command, {
+    caller: { isAdmin: true, userId: "owner", projectId: "default_project" },
+    stdout: { write(s) { out += s; } },
+    exit(code) { assert.fail(verb + " failed (" + code + "): " + out); },
+  });
+  await run(verb, id, opts);
+  const receipt = JSON.parse(out);
+  assert.equal(receipt.ok, true);
+  return receipt;
+}
+
 const calls = [];
 globalThis.fetch = async (url, init) => {
   calls.push([init?.method, String(url), JSON.parse(init.body).agentId]);
@@ -81,9 +101,20 @@ for (const pass of [1, 2]) {
     assert.equal(health.status, "ok");
     assert.equal(health.version, pkg.version);
     assert.deepEqual(await request("/persona-cards"), { cards: [] });
-    if (pass === 1) assert.deepEqual(await request("/personas"), { personas: [] });
-    const created = await request("/persona/create", draft);
-    assert.equal(created.persona.agentId, "first_demo");
+    if (pass === 1) assert.deepEqual((await manage(plugin, "inspect")).personas, []);
+    const created = await manage(plugin, "create", draft.id, {
+      name: draft.name, pause: true, dailyCny: pass === 1 ? "0.25" : "3", confirm: true,
+    });
+    assert.equal(created.replayed, pass === 2);
+    assert.equal(created.life.state, "paused");
+    if (pass === 1) await manage(plugin, "budget", draft.id, { monthlyCny: "2", confirm: true });
+    const { leisure } = await manage(plugin, "budget", draft.id);
+    assert.equal(leisure.dailyCny, 0.25);
+    assert.equal(leisure.monthlyCny, 2);
+    assert.equal((await manage(plugin, "voice", draft.id)).configured, false);
+    assert.equal((await manage(plugin, "life", draft.id)).life.state, "paused");
+    const budget = await request("/budget?personaId=" + draft.id);
+    assert.equal(budget.summary.policy.leisureDailyCapUsd, 0.0344);
     if (pass === 1) {
       const host = {
         createSession: async ({ agentId }) => ({ sessionId: agentId }),
@@ -94,7 +125,12 @@ for (const pass of [1, 2]) {
         sessionResult: async () => ({ status: "completed", text: "<Action>hi</Action>" }),
       };
       await ema.sendPersonaChatMessage(draft.id, "hello", host, health.personasDir);
-    } else assert.equal(created.replayed, true);
+    } else {
+      // The typed provisioning route sees the same creation, with no extra registration.
+      const replay = await request("/persona/create", draft);
+      assert.equal(replay.replayed, true);
+      assert.equal(replay.persona.agentId, "first_demo");
+    }
     assert.deepEqual(
       (await request("/personas")).personas.map((p) => p.id),
       [draft.id],
@@ -114,4 +150,4 @@ for (const pass of [1, 2]) {
 assert.deepEqual(calls, [
   ["POST", "https://penguin.invalid/api/projects/default_project/agents", "first_demo"],
 ]);
-console.log("[install] offline: 2 loads, 1 mock registration, 1 persisted text turn");
+console.log("[install] offline: 2 loads, 1 mock registration, paused Life, voice, personal caps and persisted text");

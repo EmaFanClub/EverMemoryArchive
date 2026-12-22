@@ -8,6 +8,8 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import { asRecord, assertSafeId, warnNonFatal } from "../shared.js";
 
+import { publishedInstance } from "./persona-store.js";
+
 const budgetLedgersByPath = new Map<string, EmaBudgetLedger>();
 const syncedDreamTelemetryCursorByPath = new Map<
   string,
@@ -22,9 +24,12 @@ export function getOrCreateBudgetLedgerForPersona(
   const personaDir = path.join(personasDir, safeId);
   if (!fs.existsSync(personaDir)) return null;
   const dbPath = path.join(personaDir, "budget.sqlite");
+  const subject = publishedInstance(personasDir, safeId) ?? "";
   let ledger = budgetLedgersByPath.get(dbPath);
-  if (!ledger) {
-    ledger = new EmaBudgetLedger(dbPath);
+  if (!ledger || ledger.subject !== subject) {
+    ledger?.close();
+    syncedDreamTelemetryCursorByPath.delete(path.join(personaDir, "dream-telemetry.jsonl"));
+    ledger = new EmaBudgetLedger(dbPath, { subject });
     budgetLedgersByPath.set(dbPath, ledger);
   }
   return ledger;

@@ -5,29 +5,53 @@
 
 ---
 
-## Overview
+## First run in Penguin
 
-`@penguinharness/use-ema` packages EMA's 4-step Multi-Companion Studio (`Create -> Train -> Use -> World`) as a standard Penguin plugin:
+1. As the administrator, set a default chat model in the default project. For background Life,
+   set its input, cached input and output prices. No model is called by opening Studio.
+2. Install @penguinharness/use-ema on the default Agent. In **EMA Studio → Teacher**, open
+   Penguin's own chat for tool calls and approvals. For example: *Create Mira, who likes
+   walking. Call me Rain. Use Studio only and keep background Life paused.*
+3. Return to Studio and pick Mira to chat. The sidebar switches between Teacher and
+   companions. Teacher uses a separate management session; companions receive only
+   the ema-world skill, not the management skill. Manual setup remains available.
+4. To let Mira live while Room is closed, agree on her daily and monthly allowance and
+   authorize Life. The amount at the top opens the selected companion's dashboard.
+   QQ and Room are separate installations. Neither is a prerequisite for Studio or Life.
 
-1. **Plugin Library Card (`onboarding: "ema"`)**: Installing onto an Agent from Penguin's Plugins page automatically installs `workbenches/ema` and opens the Studio.
-2. **Zero-Config First Run**: On fresh installations, the plugin's server module materializes `<dataRoot>/ema/config.toml`, `personas/`, and `worlds/` automatically, and the Studio opens directly to Step 1 (`Create`) when no companions exist yet.
-3. **Server Routes (`/api/plugins/@penguinharness/use-ema/*`)**: Serves companion CRUD, playscript/constraint hot-updates, memory archive management, world configuration, and shared World Hub proxy endpoints using `@prism-shadow/EverMemoryArchive`.
+For optional speech, the administrator can open **Teacher → 语音设置** from a local or HTTPS
+Studio page. Enter the shared MiniMax key there, not in chat. Ask Teacher to set a **public
+voice ID** for one companion. This neither synthesizes audio nor sets a global default.
+The dialog only removes credentials it created. Maintain external key files or mixed voices
+where they were configured.
 
 ## Teacher setup
-
-Install the plugin on the management Agent, then open a fresh context. Penguin advertises
-`ema-teacher`; request it by name to load the guide. The companion sync path copies only
-`ema-world`. This does not start a Teacher session or enable any external service.
 
 - `penguin ema setup inspect` — list companions and mounted adapters. Inspect one with
   `penguin ema setup inspect qqbot`. No outbound probes, messages or synthesis.
 - `penguin ema setup create <id> --name <name> --confirm` — register, sync, then start
   Life on first publication. Confirm background model spend first; add `--pause` for text only.
-  Repeating creation reads the existing status; it never restarts a paused companion.
+  A requested allowance belongs on the initial create command, before the first model request.
+  Replaying creation does not restart a paused companion or change an existing allowance.
 - `penguin ema setup life <id>` — check one writer. Use `--pause --confirm` or
   `--resume --confirm` to change its persistent setting.
+- `penguin ema setup budget <id>` — read both caps. On create or budget, pass
+  `--daily-cny 0.25 --monthly-cny 2 --confirm` or just the authorized field. This uses Studio's
+  fixed estimate of 7.25 CNY/USD, rounded **down** to four USD decimals. Zero blocks autonomous
+  spending. Other companions and project defaults are unchanged. If creation reports
+  `budget_not_saved`, check Life, save the allowance and confirm any resume separately.
+- `penguin ema setup voice <id>` — inspect Studio synthesis. Given a configured MiniMax key,
+  choose a public voice ID with `--select "<voice-id>" --confirm`, or restore the default
+  with `--inherit --confirm`. This does not audition, change QQ, or validate the ID upstream.
 - `penguin ema setup bind <world> --persona <id> --confirm` — only a ready adapter
   with an unoccupied default. Re-read the active and saved target. This is not a delivery receipt.
+
+Teacher setup is part of essential spending, not Life's allowance. It is a **partial
+estimate**: Penguin's priced usage from a successful inspection to the next confirmed
+change in that management session (within two minutes). Checking Life, budget or voice starts
+a new interval for that companion only. Keep other tasks out of this session; the host
+reports session totals, not the purpose of each request. Unpriced usage, unconfirmed
+changes and creation replays are not attributed. Opening the dashboard does not bill again.
 
 Teacher-managed Life runs in Penguin's own JavaScript runtime. No separate Python or Node.js
 installation, PATH setup, Room, browser, or QQ binding is required. Configure the default
@@ -54,7 +78,7 @@ packages/use-ema/
 │       ├── package.json
 │       ├── index.ts
 │       └── ui/
-├── icon.svg              # Plugin card icon
+├── icon.png              # Plugin card icon
 ├── ifaces.json           # Generated by penguin-gen-ifaces
 └── tests/
     └── workbench.spec.ts
@@ -63,10 +87,16 @@ packages/use-ema/
 ## Build & Test
 
 ```bash
-pnpm --filter @penguinharness/use-ema build
+# From the workspace root, after pnpm install --frozen-lockfile:
+pnpm pack:studio  # builds dependencies, checks an isolated install, writes dist/use-ema-<version>.zip
 pnpm --filter @penguinharness/use-ema typecheck
 pnpm --filter @penguinharness/use-ema test
 ```
+
+The ZIP is the checked plugin package with package.json at its root. The smoke test exercises
+the registered Teacher command, a paused creation, allowance persistence, Studio chat and a
+second load with mock registration and text generation. It does **not** test model judgment,
+external services or the desktop installer. The archive is not published by this command.
 
 ## License
 

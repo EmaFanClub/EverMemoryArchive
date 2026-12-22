@@ -1,7 +1,10 @@
-import { buttonById, inputById, selectById, state, textAreaById } from "./state.js";
+import { bindVoiceSetup } from "./voice-setup.js";
+import { openTeacherSession } from "./teacher-session.js";
+import { buttonById, inputById, selectById, showError, state, textAreaById } from "./state.js";
 import { leaveStage, stopSpeech } from "./sound-stage.js";
 import { closeModelDropdown, loadAvailableModels } from "./models.js";
 import {
+  chooseTeacher,
   closeCompanionDropdown,
   fetchPersonaCards,
   fetchPersonasList,
@@ -29,11 +32,11 @@ import { bindTrajectory } from "./trajectory.js";
 import { renderWorldCatalog } from "./worlds.js";
 import { initAvatarCropper } from "./cropper.js";
 import {
-  flushBudgetAutoSave,
+  saveBudgetField,
   loadBudgetSummary,
   loadLifeRhythmSummary,
   onDailyRmbCapInput,
-  scheduleBudgetAutoSave,
+  saveBudgetPolicy,
   setBudgetLedgerFilter,
   toggleBudgetLedgerExpanded,
 } from "./budget.js";
@@ -41,16 +44,18 @@ import type { ArchiveTab } from "./types.js";
 
 document.addEventListener("DOMContentLoaded", () => {
   bindTrajectory();
-  // Top workflow step navigation
+  bindVoiceSetup();
+  // Companion tools share one pane.
   document.querySelectorAll(".wf-step").forEach((btn) => {
     btn.addEventListener("click", () => {
       switchStep(btn.getAttribute("data-step"));
     });
   });
 
-  // Companion trigger & custom dropdown
+  // Conversation rail
   document.getElementById("companion-trigger")?.addEventListener("click", (e) => {
     e.stopPropagation();
+    document.querySelector<HTMLDetailsElement>("#studio-more")!.open = false;
     toggleCompanionDropdown();
   });
 
@@ -62,8 +67,8 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      closeCompanionDropdown();
+    if (e.key === "Escape" && rail.classList.contains("open")) {
+      closeRail();
     }
   });
 
@@ -73,11 +78,52 @@ document.addEventListener("DOMContentLoaded", () => {
     if (target?.value) void loadPersona(target.value);
   });
 
-  // Quick "New Companion" button in companion dropdown
-  document.getElementById("btn-new-companion")?.addEventListener("click", () => {
-    closeCompanionDropdown();
+  const more = document.querySelector<HTMLDetailsElement>("#studio-more")!;
+  const rail = document.getElementById("companion-trigger")!;
+  const open = buttonById("teacher-open")!;
+  const closeRail = () => { closeCompanionDropdown(); rail.focus(); };
+  document.getElementById("companion-menu-wrap")!.addEventListener("focusout", e => {
+    if (e.relatedTarget instanceof Node && !(e.currentTarget as Element).contains(e.relatedTarget)) closeCompanionDropdown();
+  });
+  document.getElementById("close-rail")!.onclick = closeRail;
+  document.getElementById("pick-teacher")!.onclick = chooseTeacher;
+  document.getElementById("btn-new-companion")!.onclick = () => {
+    chooseTeacher();
+    open.focus();
+  };
+  document.getElementById("manual-create")!.onclick = () => {
     setIdentityMode("create");
     switchStep("create");
+  };
+  // When focus returns to the parent workbench the iframe need not get a
+  // focus event. Observe the one popup we opened; no background API polling.
+  let watcher: number | undefined;
+  const refreshTeacher = () => {
+    if (state.step === "teacher" && !document.hidden) void fetchPersonasList(undefined, true);
+  };
+  open.onclick = async () => {
+    open.disabled = true;
+    try {
+      const tab = await openTeacherSession();
+      if (!tab) return;
+      window.clearInterval(watcher);
+      watcher = window.setInterval(() => {
+        if (tab.closed) {
+          window.clearInterval(watcher);
+          refreshTeacher();
+        }
+      }, 500);
+    } catch (e) { showError(e instanceof Error ? e.message : "未能打开 Teacher"); }
+    finally { open.disabled = false; }
+  };
+  window.addEventListener("pagehide", () => window.clearInterval(watcher));
+  window.addEventListener("focus", refreshTeacher);
+  document.addEventListener("visibilitychange", refreshTeacher);
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && more.open) { more.open = false; more.querySelector("summary")?.focus(); }
+  });
+  document.addEventListener("click", e => {
+    if (!(e.target instanceof Element) || !more.contains(e.target) || e.target.closest("button")) more.open = false;
   });
 
   // Step 1: Identity mode buttons
@@ -208,18 +254,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("btn-save-workspace")?.addEventListener("click", saveWorkspaceConfig);
 
-  document.querySelectorAll(".prompt-chip").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      const prompt = chip.getAttribute("data-prompt");
-      if (prompt) void sendChatMessage(prompt);
-    });
-  });
-
   document.getElementById("btn-use-send")?.addEventListener("click", () => {
     const input = textAreaById("use-chat-input") || inputById("use-chat-input");
     if (!input) return;
     const val = input.value.trim();
-    if (!val || state.chatSending) return;
+    if (!val || !state.currentId || state.step !== "use" || state.chatSending) return;
     input.value = "";
     void sendChatMessage(val);
   });
@@ -256,7 +295,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
-  // Topbar Budget Pill -> jump straight to Budget view
+  // Per-companion spending
   document.getElementById("topbar-budget-pill")?.addEventListener("click", () => {
     switchStep("budget");
   });
@@ -275,7 +314,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const el = inputById(id);
     if (!el) return;
     el.addEventListener("input", () => onDailyRmbCapInput(kind));
-    el.addEventListener("blur", () => flushBudgetAutoSave());
+    el.addEventListener("change", () => saveBudgetField(el));
     el.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         el.blur();
@@ -295,17 +334,15 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         const modeSummary = document.getElementById("budget-mode-summary");
         if (modeSummary) modeSummary.textContent = btn.textContent || mode;
-        scheduleBudgetAutoSave(250);
+        void saveBudgetPolicy({ mode });
       }
     });
   });
 
   document
-    .querySelectorAll("#budget-advanced-details input, #budget-advanced-details select")
+    .querySelectorAll<HTMLInputElement | HTMLSelectElement>("#budget-advanced-details input, #budget-advanced-details select")
     .forEach((el) => {
-      el.addEventListener("change", () => {
-        scheduleBudgetAutoSave(400);
-      });
+      el.addEventListener("change", () => saveBudgetField(el));
     });
 
   document.querySelectorAll("#budget-ledger-filters .budget-filter-btn").forEach((btn) => {
@@ -321,13 +358,9 @@ document.addEventListener("DOMContentLoaded", () => {
     toggleBudgetLedgerExpanded();
   });
 
-  // Initial load (0 personas automatically opens Step 1 onboarding with built-in card catalog)
   loadAvailableModels();
   fetchPersonaCards();
-  fetchPersonasList();
-  setTimeout(() => {
-    void loadBudgetSummary({ silent: true });
-  }, 600);
+  void fetchPersonasList();
 });
 
 window.addEventListener("pagehide", leaveStage);
