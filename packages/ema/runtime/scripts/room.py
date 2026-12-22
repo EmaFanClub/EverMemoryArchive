@@ -31,13 +31,19 @@ def node(name,path,rows):return dict(title=name,address=path,links=rows,offset=0
 def lamp():return item('丽石的日记','庐隐  /  可阅文学','classic',CLASSIC)
 
 class Room:
-    def __init__(self,home=None,bili=None):
+    def __init__(self,home=None,bili=None,*,stocked=True):
         self.root=Path(home or os.environ.get('ROOM_HOME','local/reader'))
         self.root.mkdir(parents=True,exist_ok=True)
         self.file=self.root/'marks.json'
         self.marks=json.loads(self.file.read_text('utf8')) if self.file.exists() else {}
         self.bili=bili
         self.rev=0;self.shot=0;self.history=[];self.nodes={};self.tab=None
+        if not stocked:
+            self.book=None
+            self.tab=node('书桌','ema://desk',[])
+            self.clock=0
+            self.end=True
+            return
         self.mount(classic())
         self.home()
     def mount(self,book,link=None):
@@ -57,6 +63,7 @@ class Room:
         self.lines=[{**l,'number':p['number'],'row':i,'side':side} for side,p in enumerate(self.leaves) for i,l in enumerate(p['lines'])]
         self.line=0;self.clock=0;self.end=False
     def mark(self,link=None):
+        if self.book is None:return
         mem=self.marks.setdefault(self.book.edition,{})
         if link:mem['link']=link
         mem.update(at=self.cursor['a'],n=self.cursor['number'],row=self.cursor['row'],ts=time.time_ns())
@@ -102,6 +109,7 @@ class Room:
         t=self.tab;s=t['offset']
         return {**t,'links':t['links'][s:s+5],'count':len(t['links']),'back':bool(self.history)}
     def observe(self):
+        if self.book is None:return dict(desk=self.window(),bili=False)
         w=self.window()
         return dict(rev=self.rev,book=self.book.details,spread=self.spread,total=len(self.pages),
           leaves=self.leaves,desk=w,next=self.can_next,prev=self.spread>0,bili=bool(self.bili))

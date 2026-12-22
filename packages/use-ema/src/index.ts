@@ -52,6 +52,7 @@ import {
   type RegisteredWorldPluginEntry,
 } from "./world-contract.js";
 import { createUseEmaRoutes } from "./routes.js";
+import { LifeHost } from "./services/life-host.js";
 import { teacherCommand } from "./services/teacher-setup.js";
 import type { CliCommandCode } from "@prismshadow/penguin-core/cli";
 import { registerHubCognitiveRoutes } from "./routes/hub-cognitive-routes.js";
@@ -209,8 +210,8 @@ function collectPersonaContributions(
         id: "use-ema.cli.setup",
         key: "ema.setup",
         summary: {
-          en: "Inspect EMA setup, create a companion or bind an available World",
-          zh: "查看 EMA 接入状态、创建伴侣或绑定可用的世界",
+          en: "Inspect EMA, create a companion, manage Life or bind a World",
+          zh: "查看 EMA 接入状态、创建伴侣、管理 Life 或绑定世界",
         },
         // Use request-scoped output, never capture the server's stdout during a
         // registration. The handler still requires an admin, including for inspect.
@@ -493,7 +494,9 @@ export class UseEmaPlugin {
 
     companion.startConfiguredActivitySchedulers();
 
-    effect(() => {
+    const life = new LifeHost(dataRoot, emaConfig);
+    effect(async () => {
+      await life.dispose();
       for (const step of [
         () => companion.dispose(),
         () => closeAllBudgetLedgers(),
@@ -517,6 +520,7 @@ export class UseEmaPlugin {
     const runtime = {
       dataRoot,
       configPath: emaConfig.configPath,
+      life,
       builtinPersonas,
       worldPlugins: contributedWorldMeta,
       worldHub: this.worldHub,
@@ -524,7 +528,8 @@ export class UseEmaPlugin {
       checkProactiveOutboundBrake: companion.checkProactiveOutboundBrake,
     };
     this.routes = createUseEmaRoutes(runtime);
-    this.teacher = teacherCommand(runtime, this.mountedWorlds);
+    this.teacher = teacherCommand(runtime, this.mountedWorlds, life);
+    life.restore();
   }
 }
 

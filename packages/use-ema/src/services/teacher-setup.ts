@@ -14,16 +14,22 @@ import {
   type UseEmaRuntimeOptions,
 } from "../shared.js";
 import { handleWorldAndBudgetRoute } from "../routes/world-budget.js";
+import type { LifeHost } from "./life-host.js";
 import { listPersonas } from "./persona-store.js";
 import { provisionPersona } from "./provision-persona.js";
 
 type Worlds = ReadonlyMap<string, EmaWorld>;
+type TeacherLife = Pick<LifeHost, "create" | "status" | "setEnabled">;
+type LifeStatus = ReturnType<TeacherLife["status"]>;
+const MANAGED_STATES = new Set(["online", "offline", "paused", "starting"]);
 type Options = {
   name?: string;
   owner?: string;
   summary?: string;
   tone?: string;
   persona?: string;
+  pause?: boolean;
+  resume?: boolean;
   confirm?: boolean;
 };
 type Node = {
@@ -46,6 +52,40 @@ function allowed(caller: CliCommandCaller, cfg: EmaGlobalConfig) {
     "SKILL.md",
   );
   return existsSync(skill) && !listPersonas(cfg.personasDir).some((p) => toAgentId(p.id) === id);
+}
+
+// Return only bounded status fields. A host failure must not hide a committed
+// persona, expose its private state, or turn an inspection into a restart.
+async function lifeResult(
+  host: TeacherLife | undefined,
+  id: string,
+  change?: { action: "create" | "setEnabled"; enabled: boolean },
+): Promise<LifeStatus> {
+  if (!host) return { state: "offline", reason: "runtime_missing" };
+  try {
+    let status: LifeStatus;
+    if (change?.action === "create") {
+      status = await host.create(id, change.enabled);
+    } else {
+      status = host.status(id);
+      if (change && MANAGED_STATES.has(status.state))
+        status = await host.setEnabled(id, change.enabled);
+    }
+    const { state, reason, nextAt, activity, planner } = status;
+    if (state !== "unmanaged" && !MANAGED_STATES.has(state))
+      return { state: "offline", reason: "disconnected" };
+    const tag = (value?: string) =>
+      value && /^[a-z][a-z0-9_]{0,47}$/.test(value) ? value : undefined;
+    return {
+      state,
+      reason: tag(reason),
+      nextAt: Number.isSafeInteger(nextAt) ? nextAt : undefined,
+      activity: tag(activity),
+      planner: tag(planner),
+    };
+  } catch {
+    return { state: "offline", reason: "disconnected" };
+  }
 }
 
 // Never pass /world-config, plugin status, errors or creation responses through to a model.
@@ -92,8 +132,7 @@ function inspect(cfg: EmaGlobalConfig, worlds: Worlds, id: string, actors: Set<s
   if (!configured) return { ...out, next: "configure" };
   if (connection !== "ready") return { ...out, next: "check_connection" };
   if (!binding || (!active && !world.setDefaultPersona)) return { ...out, next: "manual_setup" };
-  if (!active)
-    return { ...out, next: actors.size ? "choose_persona" : "create_persona" };
+  if (!active) return { ...out, next: actors.size ? "choose_persona" : "create_persona" };
   return { ...out, next: "verify_delivery" };
 }
 
@@ -104,6 +143,7 @@ async function execute(
   verb: string,
   target: string | undefined,
   opts: Options,
+  life?: TeacherLife,
 ) {
   if (!caller?.isAdmin || caller.projectId !== DEFAULT_PENGUIN_PROJECT_ID)
     return { ok: false, stage: "access_denied" };
@@ -111,7 +151,15 @@ async function execute(
   if (!allowed(caller, cfg)) return { ok: false, stage: "access_denied" };
   if (target !== undefined && !SAFE_SEGMENT_RE.test(target))
     return { ok: false, stage: "invalid_id" };
-  const { name, owner, summary, tone, persona } = opts;
+  const { name, owner, summary, tone, persona, pause, resume } = opts;
+  if (
+    (verb !== "create" && [name, owner, summary, tone].some((v) => v !== undefined)) ||
+    (verb !== "bind" && persona !== undefined) ||
+    (pause && (resume || (verb !== "create" && verb !== "life"))) ||
+    (resume && verb !== "life") ||
+    (opts.confirm && (verb === "inspect" || (verb === "life" && !pause && !resume)))
+  )
+    return { ok: false, stage: "invalid_request" };
   if (verb === "create" && target && name?.trim() && !persona) {
     if (opts.confirm !== true) return { ok: false, stage: "confirmation_required" };
     const result = await provisionPersona({ id: target, name, owner, summary, tone }, cfg, runtime);
@@ -120,21 +168,37 @@ async function execute(
       replayed?: boolean;
       retryable?: boolean;
     };
-    return { ok: result.status === 200, id: target.toLowerCase(), stage, replayed, retryable };
+    const id = target.toLowerCase();
+    const ok = result.status === 200 && stage === "ready";
+    if (!ok) return { ok, id, stage, replayed, retryable };
+    // Replaying a receipt cannot opt in a paused or previously unmanaged actor.
+    const change = replayed === false ? { action: "create" as const, enabled: !pause } : undefined;
+    return { ok, id, stage, replayed, life: await lifeResult(life, id, change) };
   }
   const personas = listPersonas(cfg.personasDir).map((p) => ({
     id: p.id,
     name: String(p.name).slice(0, 100),
   }));
   const actors = new Set(personas.map((p) => p.id));
+  if (verb === "life") {
+    if (!target || !actors.has(target)) return { ok: false, stage: "invalid_request" };
+    if (!pause && !resume) return { ok: true, id: target, life: await lifeResult(life, target) };
+    if (opts.confirm !== true) return { ok: false, stage: "confirmation_required" };
+    const status = await lifeResult(life, target, { action: "setEnabled", enabled: !pause });
+    const ok = pause
+      ? status.state === "paused"
+      : status.state === "online" || status.state === "starting";
+    return { ok, id: target, stage: status.state, life: status };
+  }
   const read = (id: string) => inspect(cfg, worlds, id, actors);
   if (verb === "inspect") {
     return {
       ok: true,
-      personas,
+      personas: await Promise.all(
+        personas.map(async (p) => ({ ...p, life: await lifeResult(life, p.id) })),
+      ),
       worlds: target ? [read(target)] : [...worlds.keys()].map(read),
       voiceSettings: !!cfg.senses?.tts,
-      lifeStatus: "unknown",
     };
   }
   if (verb !== "bind" || !target || !persona || !actors.has(persona))
@@ -171,20 +235,26 @@ async function execute(
   return { ok, stage: ok ? "bound" : "binding_unverified", world: after };
 }
 
-export function teacherCommand(runtime: UseEmaRuntimeOptions, worlds: Worlds): CliCommandCode {
+export function teacherCommand(
+  runtime: UseEmaRuntimeOptions,
+  worlds: Worlds,
+  life?: TeacherLife,
+): CliCommandCode {
   return {
     register(command, ctx) {
       (command as unknown as Node)
-        .argument("<action>", "inspect | create | bind")
-        .argument("[id]", "World ID for inspect/bind; new companion ID for create")
+        .argument("<action>", "inspect | create | life | bind")
+        .argument("[id]", "World ID for inspect/bind; companion ID for create/life")
         .option("--persona <id>", "Default companion for an unbound World")
         .option("--name <name>", "Companion name")
         .option("--owner <name>", "How to address the user")
         .option("--summary <summary>", "Character brief")
         .option("--tone <tone>", "Speaking style")
-        .option("--confirm", "Apply an explicitly requested change")
+        .option("--pause", "Pause managed Life or create without starting it")
+        .option("--resume", "Resume managed Life using the paid project model")
+        .option("--confirm", "Apply an authorized change; create starts paid Life unless --pause")
         .action(async (verb, target, opts) => {
-          const result = await execute(runtime, worlds, ctx.caller, verb, target, opts).catch(
+          const result = await execute(runtime, worlds, ctx.caller, verb, target, opts, life).catch(
             () => ({ ok: false, stage: "setup_failed" }),
           );
           ctx.stdout.write(JSON.stringify(result) + "\n");

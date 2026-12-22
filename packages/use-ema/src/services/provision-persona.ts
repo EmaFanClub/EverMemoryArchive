@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
@@ -160,7 +160,7 @@ export async function provisionPersona(
     try {
       syncResult = compileAndSyncPersona(id, pending, cfg);
       syncResult.personaAgentsMdPath = path.join(live, "AGENTS.md");
-      save({ registered: true, syncResult });
+      save({ registered: true, syncResult, instance: randomUUID() });
       fs.renameSync(draft, live);
     } catch {
       return blocked(503, "sync_pending", "Penguin 已确认注册，角色同步未完成。请重试原请求。");

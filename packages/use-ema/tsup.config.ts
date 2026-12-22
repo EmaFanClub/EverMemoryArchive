@@ -59,6 +59,15 @@ export default defineConfig([
     external: ["playwright", "qrcode-terminal"],
     onSuccess: async () => {
       copySilkWasmToDist();
+      const { assemble } = await import("../ema/runtime/build-life.mjs");
+      const image = path.join(PKG_DIR, "dist/life-runtime");
+      // tsup clean only removes its JS outputs, not the generated Python files.
+      if (fs.existsSync(image)) {
+        if (fs.realpathSync(image) !== path.join(fs.realpathSync(PKG_DIR), "dist/life-runtime"))
+          throw Error("Refusing linked Life output");
+        fs.rmSync(image, { recursive: true });
+      }
+      await assemble(image, path.join(PKG_DIR, "life"), { managed: true });
       fs.copyFileSync(
         path.resolve(PKG_DIR, "../../scripts/expression/vrchat/enter.py"),
         path.resolve(PKG_DIR, "dist/vrc-probe.py"),

@@ -1,5 +1,17 @@
 # EMA · 房间与 Life
 
+## 先看角色自己的生活
+
+`penguin ema setup life <id>` 只查这一位。Teacher 新建的角色由插件托管，Penguin 运行时不需要开着房间；重启后插件恢复已启用的角色，暂停的保持暂停。不要替用户另装常驻服务。只有 `online` 证明进程在线，不证明模型已成功决定或动作已完成。若有 `activity`、`planner`、`nextAt`，分别表示当前活动、决策状态、下次考虑的 Unix 秒时间戳；不是承诺发言的时间。
+
+- `python_missing`：检查 Penguin 运行环境能否使用 Python 3.10+。`runtime_missing`：检查是否加载了含内置 Life 的 EMA 插件。
+- `model_missing` / `pricing_missing`：在 Penguin 默认项目核对可用模型与定价，不能把缺价格当免费。不要索取密钥或擅自换模型。
+- `budget_limit`：检查角色每日和每月休闲预算，等额度恢复；不调高限额或反复重试。
+- `busy` / `invalid_binding`：核对是否已有其他进程管理，或角色与存档不匹配。不要抢锁、覆盖授权或删除存档。
+- `disconnected`：与生活进程失去联系，先复查同一 ID。修复后仅在用户确认继续付费时，对已托管的角色用 `penguin ema setup life <id> --resume --confirm`。
+
+## 用户要看房间时
+
 先区分目标：看场景、和已有角色说话，还是回到持续生活的家？`@penguinharness/ema-world-room` 提供独立的 Penguin 工作台，不是 QQ 那类连接器。不要用世界清单里有没有 `room` 来判断安装，也不需要再建一位角色。
 
 - **看场景**：在本机或 HTTPS 打开「EMA · 房间 → 打开房间」，选择 `.ema-room` 和 `.ema-avatar`，确认「角色外观」后进入。资源只提供场景与外观，不含身份、授权或生活状态。画面能动不代表连上 Life。

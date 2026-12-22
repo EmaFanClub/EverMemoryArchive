@@ -12,6 +12,9 @@ from hashlib import sha256
 
 def _library():
     """A deployed actor must never silently get the simulation fixtures."""
+    from identity import MANAGED
+    if MANAGED:
+        return [], 0  # No library installed. Never substitute fixture volumes.
     root = Path(__file__).resolve().parent
     path = root/'installed-library.json'
     if not path.exists() and not (root/'installed-resident').exists():
@@ -177,7 +180,7 @@ def nearby(h):
 
 
 def has_book(l):
-    return l.habitat['hand'] is not None or (not l.habitat.get('readerParked') and not isinstance(l.r.book, Printed))
+    return l.r.book is not None and (l.habitat['hand'] is not None or (not l.habitat.get('readerParked') and not isinstance(l.r.book, Printed)))
 
 
 def summary(l):
@@ -215,7 +218,7 @@ def choices(l):
                 actions.append('moveVase')
             if len(h['bins']['tray']) < CAPACITY['tray'] and any(where(h, i)=='shelf' for i in HIGH):
                 actions.append('lower')
-        if not has_book(l) and h['at']=='desk':
+        if l.r.book is not None and not has_book(l) and h['at']=='desk':
             actions.append('reader')
     return actions
 

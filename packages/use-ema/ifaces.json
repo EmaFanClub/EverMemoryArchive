@@ -1,5 +1,5 @@
 {
- "hash": "e46f9f58855bb722174b82e9c9425f5ae611e9a6d5be9b6f24144c7b55e6ae4e",
+ "hash": "9ae45f73a8ecd16fc6f01da2f6cafb065d240aa75ff4117e1fe1881f85a046da",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -866,8 +866,8 @@
       "id": "use-ema.cli.setup",
       "key": "ema.setup",
       "summary": {
-       "en": "Inspect EMA setup, create a companion or bind an available World",
-       "zh": "查看 EMA 接入状态、创建伴侣或绑定可用的世界"
+       "en": "Inspect EMA, create a companion, manage Life or bind a World",
+       "zh": "查看 EMA 接入状态、创建伴侣、管理 Life 或绑定世界"
       },
       "access": "member",
       "tokenCaller": "session-driver",

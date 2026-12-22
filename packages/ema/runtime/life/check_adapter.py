@@ -94,7 +94,8 @@ export async function* streamProjectModel(args,finish){
         source=Path(__file__).resolve().parent
         for file in ('semantic.mjs','life-frame.mjs'):
             shutil.copy2(source/file,home/file)
-        shutil.copy2(src/'packages/use-ema/life/plan.mjs',home/'plan.mjs')
+        for name in ('plan.mjs','turn.mjs'):
+            shutil.copy2(src/'packages/use-ema/life'/name,home/name)
         shutil.copy2(src/'packages/ema/src/worlds/hd0-vision.ts',home/'eye-world.mjs')
         for file in ('life-continuity','vision','semantic-memory'):
             shutil.copy2(src/('packages/ema/src/cognition/'+file+'.ts'),home/(file+'.ts'))

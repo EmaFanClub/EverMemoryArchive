@@ -14,18 +14,20 @@ try {
   assert.equal(roomFiles,0);
   assert(!files.some(f=>/(?:^|[\\/])(?:check|verify)[^/\\]*\.py$/.test(f)));
   assert(!files.some(f=>/(?:plan|browser|private-route)\.mjs$/.test(f)));
-  const script=readFileSync(new URL("./headless-check.py",import.meta.url),"utf8");
-  const out=execFileSync(process.platform==="win32"?"python":"python3",["-B","-X","utf8","-"],{
-    cwd:join(image,"life"),encoding:"utf8",input:script,timeout:30000,
+  const check=(file,...args)=>execFileSync(process.platform==="win32"?"python":"python3",["-B","-X","utf8","-",...args],{
+    cwd:join(image,"life"),encoding:"utf8",input:readFileSync(new URL(file,import.meta.url)),timeout:30000,
     env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,HOME:home,USERPROFILE:home,
-         TEMP:home,TMP:home,PYTHONNOUSERSITE:"1"}});
-  execFileSync(process.platform==="win32"?"python":"python3",["-B","-X","utf8","-"],{
-    cwd:join(image,"life"),input:readFileSync(new URL("./life/check_continuous.py",import.meta.url)),
-    timeout:30000,env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,HOME:home,USERPROFILE:home,
-      TEMP:home,TMP:home,PYTHONNOUSERSITE:"1"}});
-  const report=JSON.parse(out);
+         TEMP:home,TMP:home,PYTHONNOUSERSITE:"1",LIFE_HOME:join(home,".local/share/ema-offline-life/state")}});
+  const report=JSON.parse(check("./headless-check.py"));
+  check("./life/check_continuous.py");
   assert.equal(report.viewers,0);
   for(const key of ["phonePocket","showerAway","oneChance","qqPhone","qqComputer","sharedWorld","textAction","sleepReceipt","otherWorld","singleOwner","resumed","budgetRetained","unchangedAlarm","noReplay","noBrowser","noCredentials"])
     assert.equal(report[key],true,key);
-  console.log(JSON.stringify({...report,roomFiles}));
+  // Fresh interpreters, same private state: no process-local continuity.
+  const first=JSON.parse(check("./headless-check.py","first"));
+  const resumed=JSON.parse(check("./headless-check.py","restart"));
+  assert.deepEqual(resumed,first);
+  const demo03={actor:resumed.actor,world:resumed.worldState.world,next:resumed.next,
+    cupMl:resumed.dwelling.cups[1],receipts:resumed.rows.length,stage:resumed.rows[0].execution.stage};
+  console.log(JSON.stringify({...report,roomFiles,demo03}));
 }finally{rmSync(home,{recursive:true,force:true});}

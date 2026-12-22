@@ -38,9 +38,38 @@ Linux 下 packages/use-ema/tests/text-world.spec.ts 还会用临时身份、Unix
 后两条各需一个不存在的目标目录。生成 life/ 与 scripts/ 两个同级目录，不安装、不启动服务。
 第一种供离线验证，不含模型或发信适配器。第二种显式装配 Penguin 接口，仍然没有任何账号、
 密钥、授权、模型资源、书页、正式绑定或用户状态。observer-entry 在构建期打成独立模块。
-当前是源码运行镜像，非 npm 分发；角色状态单独保管。
+以上两条只生成源码运行镜像；角色状态单独保管。
 
-## 未来切换正式服务时
+### DEMO-03 · 无人到访时的首次启动与恢复
+
+在仓库根目录运行 `node packages/ema/runtime/test-life.mjs`（即 `pnpm test:life`）。
+测试自动创建临时 `HOME` 和 `LIFE_HOME`，使用合成身份 `fixtures/offline`、虚拟时钟和假决策器。
+不需要启动工坊、房间或 QQ，不读取真实身份、书库或模型配置。测试结束即清理临时目录。
+
+- 首次启动：`keeper.run_owner` 独占目录，拒绝第二个写者。第 5 秒，生活时钟触发一次决策；
+  角色选择泡茶。杯子仍为空，48 秒后动作完成才有 150 毫升茶。随后正常退出。
+- 恢复：第 60 秒由另一个 Python 进程打开同一目录。检查角色作用域、世界各分区、下次决策时间和
+  唯一一条已完成的行动记录与退出时完全一致，不补跑决策。
+- 诊断：成功时最后一行 JSON 的 `demo03` 应含 `actor: offline`、`world: hd0`、
+  `next: 1797696805`、`cupMl: 150`、`receipts: 1`、`stage: completed`。这是离线验收结果，
+  不表示有常驻进程。排查时区分 `resume.json` 的计划、`trajectory.sqlite` 的实际回执和
+  `now.json` 的上次快照；旧快照或遗留的 `writer.lock` 文件本身不能证明在线。
+
+## Penguin 托管：Teacher 新建角色
+
+安装 use-ema 后，使用默认项目中已标价的聊天模型，宿主需要 Python 3.10+（Windows 用 python，其他平台用 python3）。
+Teacher 先说明持续调用费用，在确认创建时一并启用，或用 `--pause` 只注册。运行 `penguin ema setup life <id>`
+检查进程与下一次决策；`--pause --confirm` 暂停，`--resume --confirm` 恢复。角色能聊天不表示 Life 已在线。
+插件随 Penguin 自动加载；关闭 Room 不影响生活。关闭 Penguin 时停止，重开读取原存档，不补演停机时间。
+
+- 插件携带白名单镜像，启动 managed.py 子进程，复用 keeper、Life、世界状态与同一份决策适配器。
+  进程只通过父子管道请求预留和决策，不监听端口。角色的休闲日/月限额由 Penguin 端现有 EMA 账本执行；
+  请求中断未取得用量则保留预留。不是独立部署版的固定模型、人民币价格和第二份账本。
+- 角色首次发布回执与同项目 life/<id>/owner.json 配对，state/ 保存进度，spaces/ 供同一角色的
+  Studio 私有对话读取经历。暂停、断开不把旧活动说成实况。只恢复已托管且启用的绑定，不扫描或接管旧角色。
+- 无书库、浏览器或联络授权时不提供这些动作。不会安装演示书、连接旧房间、自动配对 QQ 或启动外发。
+
+## 原有独立部署（不由 Teacher 接管）
 
 - 生产宿主为 Linux。只允许已安装的受信身份与自己的 LIFE_HOME 目录配对，保持原来的
   writer.lock、resume.json、now.json、energy.sqlite、trajectory.sqlite 和阅读目录；

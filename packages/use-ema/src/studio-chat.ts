@@ -103,17 +103,21 @@ export function buildCompanionChatPrompt(options: {
  * binding, never a client-provided room flag, message or model output. */
 export function assembleActorTurn(
   directory: string, project: string, event: ActorEvent, now = Date.now(),
-  options: { root?: string; ceiling?: number; deferMemory?: boolean } = {},
+  options: { root?: string; ceiling?: number; deferMemory?: boolean; offline?: boolean } = {},
 ) {
   const binding = actorBinding(directory, project, "studio:chat", options.root);
   if (!binding) return;
-  const checkpoint = JSON.parse(fs.readFileSync(path.join(directory, "trained-checkpoint.json"), "utf8"));
+  // A newly published companion already has a compiled identity, not necessarily training.
+  const checkpoint = path.join(directory, "trained-checkpoint.json");
   const anchor = buildPersonaStyleAnchorBlock(path.join(directory, "persona.toml"), "native");
-  const profile = renderCompanionAgentsMd(checkpoint.personality, undefined, {
-    dialogue: "native", preservedProtocolBlocks: anchor ? [anchor] : [],
-  }).split("## 7. 情景记忆索引")[0].trimEnd();
+  const profile = fs.existsSync(checkpoint)
+    ? renderCompanionAgentsMd(JSON.parse(fs.readFileSync(checkpoint, "utf8")).personality, undefined, {
+        dialogue: "native", preservedProtocolBlocks: anchor ? [anchor] : [],
+      }).split("## 7. 情景记忆索引")[0].trimEnd()
+    : fs.readFileSync(path.join(directory, "AGENTS.md"), "utf8");
   const identity = withOrigin(directory, profile);
   const frame = actorFrame(binding, now);
+  if (options.offline) delete frame.current;
   const projectView = (room: number) => actorProjection(frame, event, Math.min(8200, room), options.deferMemory);
   const view = projectView((options.ceiling ?? 24000) - Buffer.byteLength(identity));
   const fence = actorDigest([binding.key, binding.project, binding.space, binding.source, identity].join(":"));
@@ -207,9 +211,16 @@ export async function sendPersonaChatMessage(
   );
   const directory = path.join(personasDir, safeId);
   const project = options?.projectId || "default_project";
-  const actor = !options?.worldInput && primaryInput?.world === "studio" &&
-    primaryInput.partId === "studio:chat" && primaryInput.sender.id === "player"
-    ? assembleActorTurn(directory, project, "message", nowMs) : undefined;
+  const studio = !options?.worldInput && primaryInput?.world === "studio" &&
+    primaryInput.partId === "studio:chat" && primaryInput.sender.id === "player";
+  const life = studio ? options?.runtime?.life : undefined;
+  const status = life?.status(safeId).state;
+  const managed = status !== undefined && status !== "unmanaged";
+  const root = managed ? life?.space(safeId) : undefined;
+  // A missing managed grant must not fall through to another installation's actor.
+  const actor = studio && (!managed || root)
+    ? assembleActorTurn(directory, project, "message", nowMs, { root, offline: managed && status !== "online" })
+    : undefined;
   type Session = typeof chat & { privateActor?: { fence: string; episodeKey?: string; host?: string; server?: string; style?: string } };
   const cached = (chat as Session).privateActor;
   const scoped = actor && cached?.fence === actor.fence ? cached : undefined;
@@ -220,7 +231,7 @@ export async function sendPersonaChatMessage(
   // A private text turn is not a visit. Room, external batches and generic
   // transport retries cannot opt in by embedding an offer in the message.
   const isText = actor && !options?.fromRoom && !options?.room && !options?.viewChannel && !options?.worldInput;
-  const textTurn = isText
+  const textTurn = isText && !managed
     ? await openTextWorld(directory, project, userMsg.id) : undefined;
   const previous = scoped && priorHistory.at(-1);
   const receipt = previous && previous.role === "companion" && previous.speaker === safeId &&
@@ -240,7 +251,7 @@ export async function sendPersonaChatMessage(
     noStageBrackets: !!room || hasNoStageBrackets,
     nowMs,
   });
-  const linked = actor?.shared?.length ? actorBinding(directory, project, "studio:chat") : undefined;
+  const linked = actor?.shared?.length ? actorBinding(directory, project, "studio:chat", root) : undefined;
   const shared = linked ? sharedPrivateTurn(linked, {at:nowMs,inputs:[
     {id:userMsg.id,at:nowMs,sender:"player",content:userMsg.text}
   ]}) : undefined;

@@ -35,6 +35,8 @@ import {
 
 export * from "./pricing-policy.js";
 
+const LIFE_HOLD_PREFIX = "bud_life_";
+
 function getLocalMonthBoundsMs(nowMs: number, timeZone: string): { monthStartMs: number; monthEndMs: number } {
   const formatter = new Intl.DateTimeFormat("en-US", {
     timeZone,
@@ -179,6 +181,10 @@ export class EmaBudgetLedger {
         ? Math.floor(input.createdAtMs)
         : this.clockNow();
     const id = `bud_${createdAtMs}_${crypto.randomBytes(3).toString("hex")}`;
+    return this.insertSpend(id, createdAtMs, input);
+  }
+
+  private insertSpend(id: string, createdAtMs: number, input: BudgetSpendEntryInput): BudgetSpendEntry {
     const costUsd =
       typeof input.costUsd === "number" && Number.isFinite(input.costUsd) && input.costUsd >= 0
         ? Number(input.costUsd.toFixed(6))
@@ -229,6 +235,50 @@ export class EmaBudgetLedger {
         entry.trigger ?? "user_request",
       );
     return entry;
+  }
+
+  /** Charge the full bound before dispatch. A crash leaves that charge in the ordinary ledger. */
+  reserveLife(
+    policy: Partial<EmaBudgetPolicyConfig> | undefined,
+    holdUsd: number,
+    provider: string,
+    model: string,
+  ): string | undefined {
+    this.assertOpen();
+    if (!Number.isFinite(holdUsd) || holdUsd <= 0) return;
+    // Never round a reservation down to the ledger's six-place precision.
+    const costUsd = Math.ceil(holdUsd * 1_000_000) / 1_000_000;
+    const source = { track: "leisure", category: "world_proactive", world: "life", trigger: "idle_wakeup" } as const;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const nowMs = this.clockNow();
+      const gate = authorizeBudgetSpend({ ...source, estimatedUsd: costUsd, nowMs }, policy, this);
+      let id: string | undefined;
+      if (gate.allow) {
+        id = LIFE_HOLD_PREFIX + crypto.randomUUID();
+        this.insertSpend(id, nowMs, { ...source, provider, model, costUsd, summary: "Life · 预留" });
+      }
+      this.db.exec("COMMIT");
+      return id;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  /** Only a confirmed, nonempty usage report can consume a Life hold, once. */
+  settleLife(id: string, actualUsd: number, prompt: number, output: number): void {
+    this.assertOpen();
+    if (!id.startsWith(LIFE_HOLD_PREFIX) || !Number.isFinite(actualUsd) || actualUsd <= 0 ||
+        !Number.isSafeInteger(prompt) || prompt < 0 || !Number.isSafeInteger(output) || output < 0 ||
+        prompt + output === 0) return;
+    const costUsd = Number(actualUsd.toFixed(6));
+    if (!costUsd) return;
+    this.db.prepare(
+      `UPDATE budget_ledger SET cost_usd = ?, prompt_tokens = ?, response_tokens = ?, summary = 'Life · 已结算'
+       WHERE id = ? AND track = 'leisure' AND category = 'world_proactive' AND world = 'life'
+         AND trigger = 'idle_wakeup' AND prompt_tokens = 0 AND response_tokens = 0`,
+    ).run(costUsd, prompt, output, id);
   }
 
   getCachedMediaSense(

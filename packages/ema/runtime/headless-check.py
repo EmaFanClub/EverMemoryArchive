@@ -1,6 +1,6 @@
 """Read through a restart with a fake decision source and a synthetic local book."""
 from pathlib import Path
-import json, sys, time
+import json, os, signal, sys, time
 from unittest.mock import patch
 
 def forbid(event,args):
@@ -8,11 +8,74 @@ def forbid(event,args):
         raise AssertionError('unexpected network operation')
 
 sys.addaudithook(forbid)
+# Install the clock before importing Life: its tick and decision defaults
+# capture time.time. Only the two disposable DEMO-03 processes use this.
+if sys.argv[1:]:
+    assert sys.argv[1:] in (['first'], ['restart'])
+    start=1797696200
+    now=start+(60 if sys.argv[1]=='restart' else 0)
+    time.time=time.monotonic=lambda:now
+
 from service import Life, main
 from keeper import exclusive, run_owner
 from library_world import Book
 import room
 room.classic=lambda: Book('Sample','Example','A','offline','fixture','line one. '*750)
+
+def standalone(restart):
+    import course, dwelling, trajectory
+    from identity import ACTOR, BINDING, STATE, INSTALLED
+    home=Path(os.environ['LIFE_HOME'])
+    assert not INSTALLED and ACTOR=='offline' and BINDING['root']=='fixtures/offline'
+    assert home==Path.home()/STATE and home.exists()==restart
+    calls=[]
+    handlers={}
+    def choose(packet):
+        calls.append(packet['event'])
+        assert 'brew' in packet['allowed'] and not packet.get('contact')
+        return dict(plan=dict(action='brew',seconds=600),
+                    lifeUpdate=dict(course=dict(v=1,scope=course.SCOPE),audit={}),
+                    usage=dict(cache_write=20,cache_read=0,output=10))
+
+    class ClockGate:
+        def __init__(self,root,life):
+            self.life=life
+            assert not life.channel and not life.contact.client
+            assert bool(life.dwelling['last'])==restart
+            if restart:assert course.valid(life)==dict(v=1,scope=course.SCOPE)
+            # The keeper must refuse a second owner before constructing it.
+            def duplicate(*args):raise AssertionError('second owner admitted')
+            try:run_owner(root,duplicate,duplicate,duplicate)
+            except OSError:pass
+            else:raise AssertionError('second writer not refused')
+        def wait(self,seconds):
+            global now
+            assert 0<seconds<=8 and now<=start+60
+            life=self.life
+            if not life.dwelling['last']:
+                assert not restart and not dwelling.cups(life.dwelling)[1]
+                now+=seconds
+                return
+            assert life.dwelling['last']['status']=='completed'
+            handlers[signal.SIGTERM](signal.SIGTERM,None)
+        def close(self):pass
+
+    with patch('signal.signal',handlers.__setitem__):
+        run_owner(home,lambda root,at:Life(root,at,choose),ClockGate,lambda root:None)
+    assert calls==([] if restart else ['clock'])
+    state=json.loads((home/'resume.json').read_bytes())
+    assert state['worldState']['world']=='hd0' and state['habitat']['at']=='table'
+    assert state['dwelling']['cups']==[0,150] and state['next']==start+5+600
+    rows=trajectory.page(home,now)['rows']
+    row,=rows
+    assert row['trigger']=='timer' and row['status']=='ok' and row['next']==state['next']
+    assert row['id']==state['dwelling']['last']['key']
+    assert row['execution']==dict(action='brew',start=start+5,until=start+53,stage='completed',at=start+53)
+    return dict(actor=ACTOR,rows=rows,**{k:state[k] for k in ('worldState','habitat','dwelling','next','course')})
+
+if sys.argv[1:]:
+    print(json.dumps(standalone(sys.argv[1]=='restart')))
+    raise SystemExit
 
 home=Path.home()/'ledger'
 now=1797696200

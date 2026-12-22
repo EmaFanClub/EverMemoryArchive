@@ -21,10 +21,19 @@ Install the plugin on the management Agent, then open a fresh context. Penguin a
 
 - `penguin ema setup inspect` — list companions and mounted adapters. Inspect one with
   `penguin ema setup inspect qqbot`. No outbound probes, messages or synthesis.
-- `penguin ema setup create <id> --name <name> --confirm` — reuse Studio onboarding;
-  retry the same inputs only when the receipt allows it.
+- `penguin ema setup create <id> --name <name> --confirm` — register, sync, then start
+  Life on first publication. Confirm background model spend first; add `--pause` for text only.
+  Repeating creation reads the existing status; it never restarts a paused companion.
+- `penguin ema setup life <id>` — check one writer. Use `--pause --confirm` or
+  `--resume --confirm` to change its persistent setting.
 - `penguin ema setup bind <world> --persona <id> --confirm` — only a ready adapter
   with an unoccupied default. Re-read the active and saved target. This is not a delivery receipt.
+
+Life runs under Penguin, without Room, a separate service install, a browser, or a QQ binding.
+The host needs Python 3.10+ on PATH and a default Penguin chat model with explicit per-token pricing.
+The plugin reserves against the companion's leisure limits before asking the model. Without a usage
+receipt the reservation remains. An offline writer and a successful text registration can coexist.
+The plugin restores enabled roles when Penguin restarts. Closing Room does not stop them.
 
 Requires the default project, a listed plugin and an administrator. Session calls also
 require the installed management skill. `--confirm` records intent, not an authorization grant.
