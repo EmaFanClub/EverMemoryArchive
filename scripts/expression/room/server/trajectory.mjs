@@ -1,8 +1,7 @@
 import { reviewTrajectory } from "../../../../packages/ema/src/cognition/trajectory-review.ts";
-import { residentIdentity } from "./identity.mjs";
+import { residentIdentity, residentNode } from "./identity.mjs";
 import {houseIds,pulseObjects} from "../scene/household-state.mjs";
 import {hd0Local,hd0Labels,hd0Catalog} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
-import {readFileSync} from 'node:fs';
 import {spawn} from 'node:child_process';
 import {residentCommand} from './resident.mjs';
 import {placeLabel} from '../scene/resident-state.mjs';
@@ -165,7 +164,7 @@ export function readMailbox(batch,before=0){
   try{
     check(batch.v===1);
     const mode=code(mailModes)(batch.mode);
-    let top=before||Number.MAX_SAFE_INTEGER;
+    let top=nat(before)||Number.MAX_SAFE_INTEGER;
     const rows=list(x=>{
       const n=nat(x.n);
       check(n>0&&n<top);top=n;
@@ -194,19 +193,15 @@ export function readMailbox(batch,before=0){
 }
 
 export function trajectoryReader(host,{launch=spawn}={}){
-  const args=residentCommand(host).slice(0,-1);
-  args.push(`cd "$HOME/.local/share/${residentIdentity.service}/current" && python3 -B life/trajectory.py`);
-  function inboxArgs(){
-    const reader=readFileSync(new URL("./inbox_reader.py",import.meta.url),"utf8");
-    const cmd=args.at(-1).split(" && ")[0]+" && export PATH=/opt/node/node-v24.5.0-linux-x64/bin:$HOME/.local/bin:$PATH && python3 -B -c '"+reader.replaceAll("'", "'\\''")+"'";
-    return [...args.slice(0,-1),cmd];
-  }
+  const base=residentCommand(host).slice(0,-1);
+  const cwd=residentNode();
+  const history=[...base,cwd+"trajectory.mjs"], inbox=[...base,cwd+"inbox.mjs"];
   // One page at a time; no viewer lease, resident RPC, polling or retry loop.
   let pending=null;
   function fetchPage(before,days){
     const long=before==="review",mail=before==="inbox";
     return new Promise(resolve=>{
-      const child=launch('ssh',mail?inboxArgs():args,{shell:false,windowsHide:true,timeout:15000,stdio:['pipe','pipe','ignore']});
+      const child=launch('ssh',mail?inbox:history,{shell:false,windowsHide:true,timeout:15000,stdio:['pipe','pipe','ignore']});
       let raw='';
       const fail=()=>{resolve(null);if(!child.killed)child.kill();};
       child.once('error',fail);

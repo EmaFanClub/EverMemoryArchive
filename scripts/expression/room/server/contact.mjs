@@ -1,4 +1,4 @@
-import { residentIdentity } from "./identity.mjs";
+import { residentNode } from "./identity.mjs";
 import {houseIds,sharedIds} from "../scene/household-state.mjs";
 import {hd0Local,hd0Labels,isHD0VisitorActivity} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import { permits } from "../scene/affection-policy.mjs";
@@ -62,7 +62,7 @@ export function receipt(v,p){
 // No per-frame SSH processes. No retries, and nothing is sent over the read feed.
 export function contactBridge(host,{launch=spawn}={}){
   const args=residentCommand(host).slice(0,-1);
-  args.push(`cd "$HOME/.local/share/${residentIdentity.service}/current" && python3 -B -u life/owner.py --attention`);
+  args.push(residentNode()+"owner.mjs --attention");
   let proc=null,pending=null,idle=null,closed=false,grant=null;
   function attach(answer,p,v){
     if(!answer.ok||!['near','visit','call'].includes(p.op))return;

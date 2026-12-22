@@ -121,7 +121,7 @@ test('bridge: bounded channel and explicit calls only, no replay',async()=>{
   const first=gate.send(uuid,{...payload,confirm:true,name:'private',text:'private',x:1});
   assert.equal((await gate.send(uuid,{...payload,confirm:true})).reason,'busy');
   const {cmd,args,child}=jobs[0];
-  assert.equal(cmd,'ssh');assert.match(args.at(-1),/owner.py --attention$/);
+  assert.equal(cmd,'ssh');assert.match(args.at(-1),/owner\.mjs --attention$/);
   assert.deepEqual(JSON.parse(child.stdin.read().toString()),{...payload,client:uuid});
   const r={ok:true,id:44,focus:'glance',remaining:2500,revision:2,cue:'beside'};
   child.stdout.write(JSON.stringify({...r,memo:'private'})+'\n');

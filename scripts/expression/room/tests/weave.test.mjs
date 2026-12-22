@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {execFileSync} from "node:child_process";
-import {fileURLToPath} from "node:url";
+import {weaveScenario} from "../../../../packages/ema/runtime/tests/presence-scenarios.mjs";
 import {openSemanticTurn} from "../../../../packages/ema/src/cognition/semantic-memory.ts";
 import {semanticView} from "../../../../packages/ema/runtime/life/semantic.mjs";
 import {readTrajectory} from "../server/trajectory.mjs";
@@ -116,10 +115,8 @@ test("weather is a current authorized categorical observation, never a browser v
  source="model";condition="other";assert.equal(await sky(),undefined);
  assert.equal(await skyForPresence({read:async()=>{throw Error()}},p,true),undefined);
 });
-test("real offline adapter + persistence + inspector carry ids only, no new call or private motif",()=>{
- const f=fileURLToPath(new URL("../../../../packages/ema/runtime/life/check_weave.py",import.meta.url));
- const text=execFileSync(process.platform==="win32"?"python":"python3",["-B","-X","utf8",f,"--fixture"]).toString();
- const batch=JSON.parse(text.split("WEAVE ")[1]);
+test("real offline adapter + persistence + inspector carry ids only, no new call or private motif",async()=>{
+ const batch=await weaveScenario();
  const [current,old]=readTrajectory(batch).rows;
  assert.match(explain(current).recall.join(""),/直接唤起/);
  assert.match(explain(old).recall.join(""),/新建联想/);

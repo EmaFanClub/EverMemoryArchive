@@ -1,7 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {execFileSync} from "node:child_process";
-import {fileURLToPath} from "node:url";
+import {courseScenario} from "../../../../packages/ema/runtime/tests/presence-scenarios.mjs";
 import {openLifeTurn,readCourse,activityClock,outboundOpportunity} from "../../../../packages/ema/src/cognition/life-continuity.ts";
 import {postOnce,routeFor} from "../../../../packages/use-ema/life/private-route.mjs";
 import {lifeFrame} from "../../../../packages/ema/runtime/life/life-frame.mjs";
@@ -136,9 +135,8 @@ test("foreground only: a dwell, a busy bit and an actual caption, never a synthe
   assert.equal(received.at(-1).op,"gone");assert.equal(received.at(-1).depart,undefined);
  }finally{globalThis.document=restore;}
 });
-test("real adapter with isolated test double: round-trip observations and redacted inspector",()=>{
- const file=fileURLToPath(new URL("../../../../packages/ema/runtime/life/check_course.py",import.meta.url));
- const rows=JSON.parse(execFileSync(process.platform==="win32"?"python":"python3",["-B","-X","utf8",file,"--fixture"],{encoding:"utf8",timeout:40000}));
+test("real adapter with isolated test double: round-trip observations and redacted inspector",async()=>{
+ const rows=await courseScenario();
  assert.ok(rows.length>=15);
  for(const raw of rows){
    const wire=readTrajectory({v:1,more:false,rows:[raw]});assert.ok(wire,"row "+raw.id);

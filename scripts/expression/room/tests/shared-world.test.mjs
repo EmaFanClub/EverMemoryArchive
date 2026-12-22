@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
-import {execFileSync} from "node:child_process";
-import {fileURLToPath} from "node:url";
+import "../../../../packages/ema/runtime/tests/memory-shared.check.mjs";
 import {signalPacket, receipt} from "../server/contact.mjs";
 import {houseBroker} from "../server/household.mjs";
 import {household} from "../scene/household-state.mjs";
@@ -14,11 +13,6 @@ import {speaker} from "../client/duplex.mjs";
 import {windowOutlook} from "../scene/outlook.mjs";
 import {windowDisplay} from "../scene/window-preview.mjs";
 
-test("shared objects persist in a disposable real Life; no real request",{skip:!process.env.LIFE_SHELF},()=>{
-  const file=fileURLToPath(new URL("../../../../packages/ema/runtime/life/check_shared.py",import.meta.url));
-  const output=execFileSync(process.platform==="win32"?"python":"python3",["-B","-X","utf8",file]);
-  assert.match(output.toString(),/PASS shared cups/);
-});
 test("live wheel uses the same tea target and lease; no visitor access to resident executor",async()=>{
   const client=randomUUID(),revision=12;
   const home={v:1,rev:4,state:[0,1,0,0,2,0],cups:[0,150],visitor:["brew","refill","lamp_off"],

@@ -43,8 +43,8 @@ All core EMA cognitive, memory, training, world, and runtime invariants are defi
 
 ### Headless Life, World State & Room Vision
 
-- **One writer.** [Life](../packages/ema/runtime/README.md) is a source runtime in `packages/ema`, not a plugin. `keeper.py` locks the resident's state directory and drives the clock. Text and room clients can observe the same World and request actions; the writer revalidates choices and commits changes with receipts. Opening a room does not start a second life.
-- **State is not sight.** A `WorldState` projection describes observable facts and available actions, not current pixels. The room can supply a fresh frame for an authorized Life observation (`eyes.py`) or a single conversation turn (`turn-perception.ts`). Choosing a view is not evidence that the Actor saw it. Only a validated frame actually used for that observation supports a claim of current sight.
+- **One writer.** [Life](../packages/ema/runtime/README.md) is a source runtime in `packages/ema`, not a plugin. Both a plugin-managed actor and a standalone resident acquire the same SQLite writer lease and call the same TypeScript scheduler in `life-cycle.ts`. Text and room clients can observe the same World and request actions; the writer revalidates choices and commits changes with receipts. Opening a room does not start a second life.
+- **State is not sight.** A `WorldState` projection describes observable facts and available actions, not current pixels. The room can supply a fresh frame for an authorized Life observation (`eyes.mjs`) or a single conversation turn (`turn-perception.ts`). Choosing a view is not evidence that the Actor saw it. Only a validated frame actually used for that observation supports a claim of current sight.
 - **Memory is not sight.** If a local album is enabled, the Actor decides whether to keep a room frame it used. The copy stays on the device. Saving it does not authorize sharing it. Saved images, recollections and imagined scenes cannot establish what is visible now.
 
 ---

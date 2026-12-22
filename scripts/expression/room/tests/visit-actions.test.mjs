@@ -1,4 +1,6 @@
 import test from "node:test";
+import "../../../../packages/ema/runtime/tests/resolve.mjs";
+const {Contact}=await import("../../../../packages/ema/runtime/life/contact.mjs");
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import * as ai from "../scene/entry.mjs";
@@ -87,10 +89,14 @@ test("live: only current writer offer is forwarded, only success becomes a short
   s.now+=36;perform(s,"meal:cook:0");assert.equal(events.length,2);
   assert.notEqual(ai.surroundings(s).activity,"tea");
 });
-test("a single activity vocabulary reaches Studio, nearby and room-only without granting motor rights",()=>{
+test("a single activity vocabulary reaches Studio, nearby and room-only without granting motor rights",async()=>{
  const client="a".repeat(36), packet={op:"near",cue:"room",ambient:false,revision:1};
- const py=readFileSync(new URL("../../../../packages/ema/runtime/life/contact.py",import.meta.url),"utf8").split("VISITOR_ACTIVITIES=(")[1].split(")")[0];
- assert.deepEqual([...py.matchAll(/'([a-z]+)'/g)].map(m=>m[1]),Object.keys(hd0VisitorVerbs));
+ const c=new Contact(), l={habitat:{revision:1,at:"desk",hand:null},dwelling:{current:null}};
+ const observe=async wire=>{
+   const response=await c.signal(l,wire,1);
+   assert.ok(response.ok);
+   const q={};c.observe(l,q,1);return q;
+ };
  for(const [activity,text] of Object.entries(hd0VisitorVerbs)){
    const visitor={seat:"away",activity};
    const studio=readHD0Scene({v:2,...visitor,fish:"desk",phase:"solo",actions:[]});
@@ -98,8 +104,13 @@ test("a single activity vocabulary reaches Studio, nearby and room-only without 
    assert(hd0SceneFacts(studio).flat().join("").includes(text));
    assert.deepEqual(signalPacket(client,{...packet,cue:"near",visitor}).visitor,visitor);
    assert.deepEqual(signalPacket(client,{...packet,roomActivity:activity,visitor,localV2:1,sky:"rain",touch:"all"}),{...packet,client,roomActivity:activity});
-   for (const state of [{contact:"room",roomActivity:activity},{contact:"near",visitor}])
+   const room=await observe({...packet,client,roomActivity:activity});
+   assert.deepEqual(room,{contact:"room",roomActivity:activity});
+   const near=await observe({...packet,client,cue:"near",visitor});
+   assert.deepEqual(near,{contact:"near",visitor,recentNearby:["near"]});
+   for (const state of [room,near])
      assert(hd0LifeFacts(state).flat().join("").includes(text),activity);
  }
  assert.deepEqual(signalPacket(client,{...packet,roomActivity:"private text"}),{...packet,client});
+ assert.equal((await c.signal(l,{...packet,client,roomActivity:"private text"},2)).reason,"invalid");
 });

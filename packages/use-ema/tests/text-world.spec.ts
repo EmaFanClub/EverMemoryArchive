@@ -24,33 +24,6 @@ it("only an ordinary private message can use the private text projection", () =>
 
 // Real text handler -> existing private UNIX writer -> persisted world -> next
 // conversation turn. A synthetic actor and book, no UI or network model.
-const writer = String.raw`
-import time,sys,os
-from pathlib import Path
-from service import Life
-from owner import Gate
-from library_world import Book
-import identity,room
-def offline(*_):raise AssertionError('unexpected model')
-def no_network(name,args):
-    if name in ('socket.connect','socket.getaddrinfo'):raise AssertionError(name)
-sys.addaudithook(no_network)
-os.umask(0o077)
-room.classic=lambda:Book('Fixture','Demo','A','offline','test','Never copy this. '*500)
-# Keep the unbound test catalogue; simulate provisioned identity in this
-# process only, after importing the runtime. The grant and writer are real.
-identity.INSTALLED=True
-home=Path.home()/identity.STATE
-now=time.time()
-l=Life(home,now,offline)
-l.next=int(now)+600
-l.persist()
-g=Gate(home,l)
-print('ready',flush=True)
-while time.time()<now+16:
-    g.wait(.1)
-`;
-
 it.skipIf(process.platform !== "linux")("commits a real text choice once, shares it with the next turn, respects revocation", async () => {
   const home=mkdtempSync("/tmp/ema-t-");
   vi.stubEnv("HOME",home);
@@ -68,9 +41,9 @@ it.skipIf(process.platform !== "linux")("commits a real text choice once, shares
   writeFileSync(join(dir,"trained-checkpoint.json"),JSON.stringify({personality:{
     name:"A",coreIdentity:"A",version:"1",speechStyleRules:[],cognitiveOSPatterns:[],
     emotionalDynamics:[],behavioralHabits:[],antiOocConstraints:[]}}));
-  const proc=spawn("python3",["-B","-u","-c",writer],{
+  const proc=spawn(process.execPath, ["--no-warnings", "--import", "../tests/resolve.mjs", "../tests/writer.mjs"],{
     cwd:fileURLToPath(new URL("../../ema/runtime/life/",import.meta.url)),
-    env:{HOME:home,PATH:process.env.PATH,PYTHONUTF8:"1",PYTHONDONTWRITEBYTECODE:"1"}});
+    env: { HOME: home }});
   const exit=once(proc,"exit");
   let errors="";
   proc.stderr.on("data",data=>{errors+=data});

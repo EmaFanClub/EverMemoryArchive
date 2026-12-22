@@ -86,7 +86,7 @@ The single resident writer accepts a typed, versioned move on its private
 local socket. Do not retry lost replies. Confirm from subsequent observations.
 Actual placements are distinct from the resident's prior observations: the
 planner sees only nearby differences, not the layout counter or a move log.
-Use life/check_perception.py on disposable data, never move a real book as
+Use the repository's `pnpm test:life` fixtures; never move a real book as
 a health check. An occupied sofa requires the new reader on rollback.
 
 
@@ -121,7 +121,7 @@ rows immediately. The writer prunes on startup and about once per minute
 while running. The owner-only bridge fetches 10 rows at a time by id with
 a fixed read-only helper. No raw planner output, page text, comments, chat,
 URLs, external titles or personal configuration. No browser storage.
-Run python -B life/check_trajectory.py with a disposable shelf fixture and
+Use the disposable journal fixtures in the root Life test suite and
 node --test tests/trajectory.test.mjs for projection and privacy checks.
 
 ## Contact: presence and attention (P0 / P1)
@@ -165,7 +165,7 @@ Inspector distinguishes contact in the actual input, structured attention
 choice and a separate post-render acknowledgement from the initiating
 viewer. The acknowledgement does not prove the human saw the frame or
 that a model has subjective awareness. Past rows are never replayed.
-Run python -B life/check_contact.py, life/check_adapter.py and
+Run the root Life test suite and
 node --test tests/contact.test.mjs with disposable fixtures, not live calls.
 
 ## Optional Workbench text channel
@@ -212,7 +212,7 @@ The same EMA voice adapter can read it only with output enabled. The
 Inspector records an affirmative wantsSpeech bit, not the text or proof
 of playback. A scheduled action, an E judgement and a Studio message
 remain distinct. Test with node --test tests/duplex.test.mjs and the
-disposable Python contact/adapter checks, not a live call.
+disposable Life contact/adapter checks, not a live call.
 
 ## Point at a target, then confirm an action
 

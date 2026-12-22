@@ -1,7 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {execFileSync} from "node:child_process";
-import {fileURLToPath} from "node:url";
+import {mediumScenario} from "../../../../packages/ema/runtime/tests/medium.mjs";
 import {openWorldAccess,accessReady,openLifeTurn} from "../../../../packages/ema/src/cognition/life-continuity.ts";
 import {readTrajectory} from "../server/trajectory.mjs";
 import {explain} from "../client/trajectory.mjs";
@@ -56,9 +55,8 @@ test("only an ordered handoff for the right operation, device, revision and plac
   assert.ok(!accessReady(proof,"write",1,6));
   assert.ok(!accessReady(null,"observe",1,6));
 });
-test("mobile access survives actual host/JS seam without stopping the meal; aborts and sleep remain truthful",()=>{
-  const file=fileURLToPath(new URL("../../../../packages/ema/runtime/life/check_medium.py",import.meta.url));
-  const {proof,start,rows}=JSON.parse(execFileSync(process.platform==="win32"?"python":"python3",["-B","-X","utf8",file,"--fixture"],{encoding:"utf8",timeout:45000}));
+test("mobile access survives actual host/JS seam without stopping the meal; aborts and sleep remain truthful",async()=>{
+  const {proof,start,rows}=await mediumScenario();
   assert.ok(accessReady(proof,"message",start,start+8));
   const inspect=rows.map(raw=>readTrajectory({v:1,more:false,rows:[raw]}).rows[0]);
   const sent=inspect.filter(x=>x.course?.delivery==="sent");

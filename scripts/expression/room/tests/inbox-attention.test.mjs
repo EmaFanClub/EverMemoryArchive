@@ -1,4 +1,5 @@
 import {test} from "node:test";
+import {residentNode} from "../server/identity.mjs";
 import assert from "node:assert/strict";
 import {EventEmitter} from "node:events";
 import {PassThrough} from "node:stream";
@@ -97,5 +98,143 @@ test("inbox: fixed bridge; mode and cursor go only through stdin; invalid reques
   assert.deepEqual(await read("inbox",20),sample);
   assert.deepEqual(await read("inbox","balanced"),sample);
   assert.equal(calls.length,2);assert.equal(calls[0].cmd,calls[1].cmd);
+  assert.equal(calls[0].cmd,residentNode()+`inbox.mjs`);
   assert.deepEqual(calls.map(x=>x.req),[{before:20},{mode:"balanced"}]);
+});
+
+// Source checkout only: installed commands are standalone bundles. All files
+// and SQLite records below are synthetic, never an account or live grant.
+import { DatabaseSync } from "node:sqlite";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
+  readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const runtime = new URL("../../../../packages/ema/runtime/",import.meta.url);
+const resolver = new URL("tests/resolve.mjs",runtime);
+await import(resolver);
+const {selection,receipts,report,replyStatus} = await import(new URL("life/inbox.mjs",runtime));
+const {sharedRoute} = await import(new URL("../src/cognition/shared-moments.ts",runtime));
+
+function scratch(t) {
+  const path=mkdtempSync(join(tmpdir(),"ema-inbox-test-"));
+  t.after(()=>rmSync(path,{force:true,recursive:true}));
+  return path;
+}
+
+test("native inspector: a bare source checkout has no actor grant and cannot change a mode",t=>{
+  const home=scratch(t);
+  const r=spawnSync(process.execPath,["--no-warnings","--import",resolver.href,
+    fileURLToPath(new URL("life/inbox.mjs",runtime))],{
+    cwd:home,env:{...process.env,HOME:home,USERPROFILE:home},encoding:"utf8",
+    input:'{"mode":"arrival"}',timeout:10000,windowsHide:true,shell:false});
+  assert.equal(r.status,0,r.stderr);
+  assert.equal(r.stderr,"");
+  assert.deepEqual(JSON.parse(r.stdout),{unavailable:true});
+  assert.deepEqual(readdirSync(home),[]);
+});
+
+test("native inbox: exact selection, private atomic mode file, no alternate file or fallback identity",t=>{
+  const path=scratch(t), preference=join(path,"inbox-mode.json");
+  for (const req of [[],null,{},true,{mode:"other"},{mode:"prompt",before:0},{before:"1"},
+    {before:-1},{before:1.5},{before:true},{before:Number.MAX_SAFE_INTEGER+1},{before:0,actor:"other"}])
+    assert.throws(()=>selection(req));
+  assert.deepEqual(selection({before:20}),{before:20});
+  for (const mode of ["prompt","arrival","balanced"])
+    assert.deepEqual(selection({mode}),{mode,before:0});
+  if (!process.getuid) {
+    assert.throws(()=>report(path,{mode:"balanced"},now),/unbound/);
+    assert.equal(existsSync(preference),false);
+    return;
+  }
+  chmodSync(path,0o700);
+  assert.deepEqual(report(path,{before:0},now),{v:1,mode:"prompt",rows:[],more:false});
+  assert.equal(report(path,{mode:"arrival"},now).mode,"arrival");
+  assert.equal(report(path,{before:0},now).mode,"arrival");
+  assert.equal(lstatSync(preference).mode & 0o077,0);
+  assert.deepEqual(JSON.parse(readFileSync(preference,"utf8")),{mode:"arrival"});
+  assert.deepEqual(readdirSync(path),["inbox-mode.json"]);
+  chmodSync(preference,0o644);
+  assert.throws(()=>report(path,{mode:"prompt"},now));
+  chmodSync(preference,0o600);
+  linkSync(preference,join(path,"linked.json"));
+  assert.throws(()=>report(path,{mode:"prompt"},now));
+  assert.deepEqual(JSON.parse(readFileSync(preference,"utf8")),{mode:"arrival"});
+});
+
+test("native inbox: exclusive 30-day cutoff and row cursor, legacy phone column, no text or future fields",()=>{
+  const db=new DatabaseSync(":memory:");
+  try {
+    db.exec("CREATE TABLE inbox (ref TEXT PRIMARY KEY, queued INTEGER, mode TEXT, basis TEXT, "+
+      "stage TEXT, size INTEGER, attempts INTEGER, batched INTEGER, session INTEGER, submitted INTEGER, "+
+      "returned INTEGER, posted INTEGER, closed INTEGER, future TEXT)");
+    const add=db.prepare("INSERT INTO inbox(ref,queued,mode,basis,stage,size,attempts,submitted,posted,future) "+
+      "VALUES (?,?,'prompt','contact','done',1,1,?,?,'never-exported')");
+    add.run("boundary",now-30*86400000,now,now);
+    for(let i=0;i<22;i++) add.run("hidden-"+i,now-1000+i,now-200,now);
+    const first=receipts(db,now), tail=receipts(db,now,first.rows.at(-1).n);
+    assert.equal(first.more,true);
+    assert.equal(first.rows.length,20);
+    assert.equal(first.rows[0].n,23);
+    assert.equal(tail.more,false);
+    assert.deepEqual(tail.rows.map(x=>x.n),[3,2]);
+    assert.ok(!("phone" in first.rows[0]));
+    assert.doesNotMatch(JSON.stringify(first),/never-exported|hidden|future|ref/);
+    db.exec("ALTER TABLE inbox ADD COLUMN phone INTEGER");
+    db.prepare("UPDATE inbox SET phone=? WHERE rowid=23").run(now-100);
+    const data=readMailbox({v:1,mode:"prompt",...receipts(db,now)});
+    assert.equal(data.rows[0].phone,now-100);
+    assert.equal(data.rows[1].phone,undefined);
+    for(const change of ["mode='other'","basis='other'","stage='superseded'","phone='text'","attempts=-1","size=1.5"]) {
+      db.exec("BEGIN; UPDATE inbox SET "+change+" WHERE rowid=23");
+      assert.throws(()=>receipts(db,now),/invalid receipt/);
+      db.exec("ROLLBACK");
+    }
+  } finally { db.close(); }
+});
+
+test("passive status: only a pinned one-peer route may distinguish open from closed",t=>{
+  const root=scratch(t), directory=join(root,"personas","fixture"), dataDir=join(root,"worlds");
+  mkdirSync(directory,{recursive:true});
+  mkdirSync(dataDir);
+  const actor="fixture",channel="qqbot:group:fixture",group="group",appId="app";
+  const binding={persona:actor,directory,key:"a".repeat(64),source:"b".repeat(64),
+    project:"default_project",space:"studio:chat"};
+  const route=sharedRoute({world:"qqbot",channel,account:JSON.stringify([appId,group]),people:["peer","obs:user"]});
+  const grant={v:1,actor,key:binding.key,source:binding.source,project:binding.project,
+    space:binding.space,route,since:now-10};
+  const qqbot={appId,defaultPersona:actor,observerGroups:[group],observerGroupMap:{[channel]:group},
+    observerUserMap:{peer:"user",self:"bot"},observerBotUserId:"bot"};
+  const pin={world:"qqbot",channelId:channel,allowRouteDrift:false};
+  const cfg={world:{bindings:{qqbot:actor},dataDir,qqbot},activities:{personas:{[actor]:pin}}};
+  const status=(at=now)=>replyStatus(binding,cfg,grant,at);
+  assert.equal(status(),"unknown");
+  const file=join(dataDir,"qqbot-world.sqlite"), db=new DatabaseSync(file);
+  try {
+    db.exec("CREATE TABLE reply_windows(channel_id TEXT,expires_at INTEGER,next_seq INTEGER,max_seq INTEGER)");
+    const insert=db.prepare("INSERT INTO reply_windows VALUES (?,?,?,?)");
+    insert.run(channel,now+1,2,2);
+    insert.run(channel,now+2000,3,2);
+    insert.run("different",now+2000,1,3);
+  } finally { db.close(); }
+  const original=readFileSync(file);
+  assert.equal(status(),"open");
+  assert.equal(status(now+1),"closed");
+  for (const patch of [{actor:"different"},{key:"other"},{route:"other"},{source:"other"},
+                       {project:"other"},{space:"other"},{since:now+1}])
+    assert.equal(replyStatus(binding,cfg,{...grant,...patch},now),"unknown");
+  pin.allowRouteDrift=true;
+  assert.equal(status(),"unknown");
+  pin.allowRouteDrift=false;
+  qqbot.observerUserMap.another="other";
+  assert.equal(status(),"unknown");
+  delete qqbot.observerUserMap.another;
+  qqbot.observerGroups.push("other");
+  assert.equal(status(),"unknown");
+  qqbot.observerGroups.pop();
+  cfg.world.dataDir=directory;
+  assert.equal(status(),"unknown");
+  assert.deepEqual(readFileSync(file),original);
 });

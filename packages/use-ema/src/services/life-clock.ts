@@ -1,8 +1,7 @@
 import { existsSync, lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import {
-  actorDigest, beginResident, CONTINUOUS_WINDOW_MS, finishResident, hd0Labels,
+  acquireLifeLease, actorDigest, beginResident, CONTINUOUS_WINDOW_MS, finishResident, hd0Labels,
   driveLife, nextPulse, resumeLife, observeLingering, rememberLingering, lingeringText, type LingeringMemory,
   newResident, readEpisodeFeed, residentDurations, residentView, type ActorBinding,
   type EpisodeReceipt, type LifeCourse, type ResidentWorld, type SemanticGraph,
@@ -74,16 +73,7 @@ type Report = { activity: string; nextAt: number; planner: string; reason?: stri
 export function startClock(home: string, binding: ActorBinding,
     decide: (view: object) => Promise<Decision>, active: () => boolean,
     report: (status: Report) => void, fail: (reason: string) => void) {
-  const path = join(home, "writer.sqlite");
-  if (existsSync(path) && !lstatSync(path).isFile()) throw Error("invalid_binding");
-  const gate = new DatabaseSync(path);
-  // Same process and cross-process contention both fail immediately. The OS
-  // releases the lock on a crash. No PID files, polling processes or ports.
-  try { gate.exec("BEGIN IMMEDIATE"); }
-  catch (err) {
-    gate.close();
-    throw Error((err as {errcode?:number}).errcode === 5 ? "busy" : "storage");
-  }
+  const gate = acquireLifeLease(home);
   let s: Snapshot;
   let cancelWait: (() => void) | undefined;
   let closed = false;

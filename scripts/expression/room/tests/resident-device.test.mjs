@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { reduceFrame } from "../../../../packages/ema/runtime/life/feed.mjs";
 import { studioBridge } from "../server/studio.mjs";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { randomUUID } from "node:crypto";
 import { Group, Quaternion, Vector3 } from "three";
+import { residentIdentity, residentNode } from "../server/identity.mjs";
 import { readFrame, residentCommand } from "../server/resident.mjs";
 import { initial, liveStage, mergeHome, residentPose, homePose } from "../scene/entry.mjs";
 import { household, residentDevice } from "../scene/household-state.mjs";
@@ -37,14 +38,17 @@ test("the local feed reducer and UI allow only a bounded, content-free device",(
   assert.equal(readFrame(frames[0]).value.home,undefined);
   assert.deepEqual(readFrame(frames[0],true).value.home.device,phone);
   for(const f of frames.slice(1))assert.equal(household(f.home).device,undefined);
-  // Execute the reducer only on synthetic stdin. Never open the transport.
-  const reducer=residentCommand("fixture",{monitor:true}).at(-1).split(" -c '").at(-1).slice(0,-1);
-  assert(reducer.startsWith("import json, sys, time"));
-  const input=frames.map(f=>JSON.stringify({...f,schema:1,status:"active",planner:{mode:"ready"},
-    at,since:at-8,next_at:at+99})).join("\n");
-  const raw=execFileSync(process.platform==="win32"?"python":"python3",
-    ["-B","-I","-c",reducer],{input,encoding:"utf8"});
-  const rows=raw.trim().split("\n").map(line=>JSON.parse(line).home);
+  for (const active of [false,true]) {
+    const cmd=residentNode(active);
+    assert.equal(cmd.includes("systemctl --user is-active --quiet"),active);
+    assert(cmd.includes("EMA_EXPECTED_SERVICE="+residentIdentity.service+" "));
+    assert.match(cmd,/node-v24\.\*\/bin/);
+    assert.match(cmd,/\$HOME\/\.local\/bin:\$HOME\/\.penguin\/data\/bin:\$PATH/);
+  }
+  assert.match(residentCommand("fixture",{monitor:true}).at(-1),/node --no-warnings life\/feed\.mjs --monitor$/);
+  const rows=frames.map(f=>reduceFrame({...f,schema:1,status:"active",planner:{mode:"ready"},
+    at,since:at-8,next_at:at+99},true,at).home);
+  const raw=JSON.stringify(rows);
   assert.deepEqual(rows[0].device,phone);
   assert(rows.slice(1).every(w=>w.device===undefined));
   assert(!raw.includes("hidden"));

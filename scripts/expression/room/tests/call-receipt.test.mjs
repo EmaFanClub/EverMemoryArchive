@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import '../../../../packages/ema/runtime/tests/resolve.mjs';
+const {COOLDOWN}=await import('../../../../packages/ema/runtime/life/contact.mjs');
 import {contactView} from '../client/contact.mjs';
 const drain=()=>new Promise(resolve=>setImmediate(resolve));
 function fixture(t){
@@ -35,8 +36,7 @@ test('E at +23s retains the choice and rendered ack without another packet, leas
   await v.call();await v.call();
   assert.match(f.notes.at(-1),/上次选择：分心听你说.*画面已响应.*22 秒/);
   assert.equal(f.reads,0);
-  const py=readFileSync(new URL('../../../../packages/ema/runtime/life/contact.py',import.meta.url),'utf8');
-  const limit=Number(py.match(/^COOLDOWN=(\d+)$/m)[1])*1000;
+  const limit=COOLDOWN*1000;
   f.now=limit-1;assert.equal(v.cooldown.seconds,1);
   f.now=limit;v.tick();await drain();
   assert.equal(v.cooldown,null);
