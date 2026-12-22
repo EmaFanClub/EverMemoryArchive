@@ -1,8 +1,8 @@
-import { startClock } from "./life-clock.js";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { actorBinding, actorDigest, DEFAULT_PENGUIN_PROJECT_ID as project,
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { parse } from "smol-toml";
+import { actorBinding, actorDigest, sharedWorldTurn, DEFAULT_PENGUIN_PROJECT_ID as project,
   type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import { connection, planner, penguinCore } from "./life-model.js";
 import { SAFE_SEGMENT_RE } from "../shared.js";
@@ -14,7 +14,7 @@ export type LifeStatus = {
   reason?: string;
   nextAt?: number;
 };
-type Worker = { stop(reason?: string): void };
+type Worker = { stop(reason?: string): Promise<void> };
 const offline = (reason: string): LifeStatus => ({ state: "offline", reason });
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 const directory = (path: string) => {
@@ -32,10 +32,12 @@ export class LifeHost {
   private readonly reports = new Map<string, LifeStatus>();
   private readonly base: string;
   private closed = false;
+  private readonly transitions = new Map<string, Promise<void>>();
 
   constructor(private dataRoot: string, private cfg: EmaGlobalConfig,
               private image = fileURLToPath(new URL("./life-runtime/life/", import.meta.url)),
-              private loadCore = penguinCore) {
+              private loadCore = penguinCore,
+              private world?: (method: string, path: string, body?: object) => Promise<unknown>) {
     this.base = join(dirname(cfg.configPath), "life");
   }
 
@@ -66,6 +68,12 @@ export class LifeHost {
         actorBinding(role, project, "studio:chat", spaces)?.source !== actorDigest(home))
       throw Error("invalid_binding");
     return record as { instance: string; enabled: boolean };
+  }
+
+  // Pausing a resident must not implicitly start an older second clock.
+  ownsClock(id: string): boolean {
+    const { file, role } = this.paths(id);
+    return existsSync(file) || !!actorBinding(role, project, "studio:chat");
   }
 
   space(id: string) {
@@ -110,8 +118,7 @@ export class LifeHost {
       writeFileSync(temp, JSON.stringify({ ...record, enabled }), { flag: "wx", mode: 0o600 });
       renameSync(temp, file);
     }
-    if (!enabled) this.workers.get(id)?.stop();
-    else await this.start(id);
+    await this.start(id);
     return this.status(id);
   }
 
@@ -122,17 +129,25 @@ export class LifeHost {
     }
   }
 
-  private async start(id: string) {
+  private start(id: string) {
+    const next = (this.transitions.get(id) ?? Promise.resolve()).then(() => this.sync(id));
+    this.transitions.set(id, next);
+    return next.finally(() => { if (this.transitions.get(id) === next) this.transitions.delete(id); });
+  }
+
+  private async sync(id: string) {
     if (this.closed) return;
-    if (this.workers.has(id)) return;
     try {
       const initial = this.binding(id);
-      if (!initial.enabled) return;
-      if (!["turn.mjs", "engine.mjs", "life-frame.mjs", "semantic.mjs", "semantic-memory.mjs",
+      if (!initial.enabled) return await this.workers.get(id)?.stop();
+      if (this.workers.has(id)) return;
+      if (!["managed.mjs", "turn.mjs", "engine.mjs", "private-route.mjs", "life-frame.mjs", "semantic.mjs", "semantic-memory.mjs",
             "life-continuity.mjs"].every(name => existsSync(join(this.image, name))))
         return void this.reports.set(id, offline("runtime_missing"));
       this.reports.set(id, { state: "starting" });
       const core = await this.loadCore(this.image);
+      const entry = (name: string) => import(pathToFileURL(join(this.image, name + ".mjs")).href);
+      const { startClock } = await entry("managed");
       const active = () => {
         try {
           const record = this.binding(id);
@@ -145,17 +160,36 @@ export class LifeHost {
       const { dir, role, home, spaces } = this.paths(id);
       const grant = actorBinding(role, project, "studio:chat", spaces);
       if (!grant) throw Error("invalid_binding");
+      // The grant lives beside the owner, not in an imported persona or in a prompt.
+      const file = join(dir, "outside-grant.json");
+      let channel = null;
+      if (this.world && existsSync(file)) {
+        const { privateChannel, captureOffer } = await entry("private-route");
+        channel = privateChannel(id, () => {
+          if (!active()) return;
+          const s = lstatSync(file);
+          if (!s.isFile() || s.nlink !== 1 || s.size > 1024 ||
+              (process.getuid && (s.uid !== process.getuid() || (s.mode & 0o077)))) return;
+          const pin = json(file);
+          if (pin.instance === initial.instance) return pin;
+        }, () => parse(readFileSync(this.cfg.configPath, "utf8")), this.world,
+        (config: object, target: object, offer: object) =>
+          captureOffer({sharedWorldTurn}, dir, id, config, target, Date.now(), offer, grant));
+      }
       const abort = new AbortController();
       const decide = planner(this.dataRoot, this.cfg, id, dir, abort.signal, core);
-      const close = startClock(home, grant, view => decide(view, this.image), active,
-        status => this.reports.set(id, { ...status, state: "online" }), reason => stop(reason));
-      const stop = (reason = "disconnected") => {
-        if (abort.signal.aborted) return;
+      const close: () => Promise<void> = await startClock(home, grant, (view: object) => decide(view, this.image), active,
+        (status: LifeStatus) => this.reports.set(id, { ...status, state: "online" }),
+        (reason: string) => void this.workers.get(id)?.stop(reason), channel);
+      const stop = async (reason = "disconnected") => {
         abort.abort();
-        close();
-        this.workers.delete(id);
-        this.reports.set(id, offline(modelFailure(Error(reason))));
+        try { await close(); }
+        finally {
+          this.workers.delete(id);
+          this.reports.set(id, offline(modelFailure(Error(reason))));
+        }
       };
+      if (!active()) return await stop();
       this.workers.set(id, { stop });
     } catch (err) {
       if (!this.closed && !this.workers.has(id)) this.reports.set(id, offline(modelFailure(err)));
@@ -164,6 +198,7 @@ export class LifeHost {
 
   async dispose() {
     this.closed = true;
-    for (const worker of this.workers.values()) worker.stop();
+    await Promise.all(this.transitions.values());
+    await Promise.all([...this.workers.values()].map(w => w.stop()));
   }
 }

@@ -197,11 +197,12 @@ export function openLifeTurn(x:LifeFrame){
 
 /** The channel owner can waive presence and quiet hours, not the other
  * checks. Never manufacture a departure or change the observed company. */
+export const contactHour = (hour:number,anytime?:boolean) => Number.isInteger(hour) && hour>=0 && hour<24 &&
+  (anytime===true || hour>=9 && hour<22);
 export function outboundOpportunity(p:{now:number;localHour:number;departed:number;lastAttempt:number;
-  dayUsed:boolean;unique:boolean;available:boolean;active:boolean;normal:boolean;anytime?:boolean}){
+  unique:boolean;available:boolean;active:boolean;normal:boolean;anytime?:boolean}){
  const away=p.active===false&&int(p.departed)&&p.now-p.departed>=300&&p.now-p.departed<86400;
- return p.normal===true&&p.unique===true&&p.available===true&&p.dayUsed===false&&int(p.now)
-   &&Number.isInteger(p.localHour)&&p.localHour>=0&&p.localHour<24
-   &&(p.anytime===true||(away&&p.localHour>=9&&p.localHour<22))
+ return p.normal===true&&p.unique===true&&p.available===true&&int(p.now)
+   &&contactHour(p.localHour,p.anytime)&&(p.anytime===true||away)
    &&(p.lastAttempt===0||int(p.lastAttempt)&&p.now-p.lastAttempt>=86400);
 }

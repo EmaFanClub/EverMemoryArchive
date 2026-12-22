@@ -8,7 +8,7 @@ import { read,save } from "../life/io.mjs";
 import { CNY,CAP,HOLD,Energy,day,midnight,price } from "../life/energy.mjs";
 import { acquireLifeLease } from "../../src/life-lease.ts";
 import { driveLife } from "../../src/life-cycle.ts";
-const {withDeparture,handle}=await import("../life/gate.mjs");
+const {handle}=await import("../life/gate.mjs");
 const {runOwner}=await import("../life/standalone.mjs");
 const {fixtureBook}=await import("../life/reading.mjs");
 const {SCOPE}=await import("../life/course.mjs");
@@ -125,30 +125,6 @@ test("sleep only polls for a brief display receipt and keeps its alarm and budge
   } finally { await l.close(); }
 });
 
-test("a single operator opening can end quietly and never becomes a visit or a retry",async()=>{
-  let calls=0;
-  const open=home=>fixture({now,home,brain:q=>{
-    calls++;
-    assert(q.courseFrame.opening);
-    return {plan:{action:"rest",seconds:300},usage};
-  }});
-  const channel=Object.assign(()=>assert.fail("no delivery"),{open:()=>true});
-  let l=await open();
-  try {
-    l.channel=channel;
-    assert(!(await withDeparture(l,now,now-299)).ok);
-    assert(!(await withDeparture(l,now,0)).ok);
-    assert.equal(calls,0);
-    assert.deepEqual(await withDeparture(l,now,now-301),{ok:true,stage:"quiet"});
-    assert(!l.opening && !l.onceAway && !l.departed && !l.lineAttempt);
-    await l.close();
-    l=await open(l.home);
-    l.channel=channel;
-    assert(!(await withDeparture(l,now+90,now-301)).ok);
-    assert(calls===1 && !l.pendingLine);
-  } finally { await l.close(); }
-});
-
 test("shutdown drains a pending decision before handing the lease to a successor",async()=>{
   const started=Promise.withResolvers(), reply=Promise.withResolvers();
   const life=await fixture({now,brain:()=>{started.resolve();return reply.promise}});
@@ -200,18 +176,6 @@ test("a refused reservation is a deferral, not a successful decision or a model 
     assert.equal(out.budget,undefined);
     assert.equal(reduceFrame(read(life.out),false,now).timing,undefined);
   } finally { await life.close(); }
-});
-
-test("an operator receives deferred rather than a false silence on exhausted budget",async()=>{
-  const l=await fixture({now});
-  l.channel=Object.assign(()=>assert.fail("no delivery"),{open:()=>true});
-  l.energy.cap=0;
-  try {
-    assert.deepEqual(await withDeparture(l,now,now-301),{ok:true,stage:"deferred"});
-    assert.equal(l.lastOpportunity,now);
-    assert.equal(l.energy.meter(now).calls,0);
-    assert(!(await withDeparture(l,now,now-301)).ok);
-  } finally { await l.close(); }
 });
 
 test("a switched parent directory cannot create a writer in a different home",t=>{

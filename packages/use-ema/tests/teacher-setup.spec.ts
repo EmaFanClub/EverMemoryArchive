@@ -4,7 +4,7 @@ import { LifeHost } from "../src/services/life-host.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "../src/services/budget-ledger.js";
 import { assembleActorTurn } from "../src/studio-chat.js";
 import { dirname } from "node:path";
-import { stringify } from "smol-toml";
+import { parse, stringify } from "smol-toml";
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -470,6 +470,64 @@ it("runs the shipped Life writer from Teacher without a room, resumes once and r
     closeAllBudgetLedgers();
   }
 }, 45000);
+
+it("a separately granted Teacher resident uses the same first-turn device proof and single delivery", async () => {
+  const id = "demo-contact", image = join(import.meta.dirname, "../dist/life-runtime/life");
+  const model = { provider: "custom", model_id: "offline-model" };
+  const pricing = { unit: "usd_per_mtok", cache_write: 2, cache_read: 0.2, output: 10 };
+  writeFileSync(penguin.projectConfigPath(dataRoot, caller.projectId),
+    stringify({ default_model: model, models: [{ ...model, pricing }] }));
+  const channel = "qqbot:group:fixture";
+  const live = { configured: true, gatewayState: "ready", defaultPersona: id, appId: "123", proactiveGroupPermissions: [] };
+  const seen: string[] = [];
+  const request = async (method: string, endpoint: string, body?: object) => {
+    seen.push(method + " " + endpoint);
+    if (method === "GET") return live;
+    expect(body).toMatchObject({ channelId: channel, proactive: true });
+    return { ok: true, channelId: channel, result: { id: "fixture-ack" } };
+  };
+  const engine = await penguinCore(image);
+  const message = { action: "rest", seconds: 1800, via: "phone", reach: {choose:"try"}, outsideLine: "一起去听弦乐吗？" };
+  const fake = async () => ({ ...engine, async *streamProjectModel(_request, finish) {
+    yield { content_items: [{ type: "text.done", text: JSON.stringify(message) }] };
+    yield { event_type: "stop", finish_reason: "stop" };
+    finish({ status: "completed", usage: { prompt_tokens: 200, response_tokens: 30 } });
+  } } as typeof penguin);
+  const host = new LifeHost(dataRoot, cfg(), image, fake, request);
+  life = host;
+  try {
+    const path = cfg().configPath, dir = join(dirname(path), "life", id);
+    expect((await call("create", id, { name:"Demo", confirm:true })).life.state).toBe("online");
+    await host.setEnabled(id, false);
+    expect(seen).toEqual([]);
+    const raw = parse(readFileSync(path, "utf8")) as any;
+    raw.world = { ...raw.world, bindings: { qqbot: id }, qqbot: {
+      default_persona: id, app_id: "123", observer_groups:["77"], observer_group_map:{fixture:"77"} } };
+    raw.activities = { personas: { [id]: {world:"qqbot", channel_id:channel, allow_route_drift:false} } };
+    writeFileSync(path, stringify(raw));
+    const { routeFor } = await import("../dist/life-runtime/life/private-route.mjs");
+    const { instance } = JSON.parse(readFileSync(join(dir, "owner.json"),"utf8"));
+    const { pin } = routeFor(id, raw, live);
+    writeFileSync(join(dir, "outside-grant.json"), JSON.stringify({actor:id,instance,pin,anytime:true}), {mode:0o600});
+    vi.useFakeTimers({ now: Date.now() });
+    expect((await host.setEnabled(id, true)).state).toBe("online");
+    await vi.advanceTimersByTimeAsync(6000);
+    await vi.waitFor(() => expect(host.status(id).planner).not.toBe("deciding"), {timeout:12000});
+    await vi.advanceTimersByTimeAsync(13000);
+    const saved = JSON.parse(readFileSync(join(dir, "state", "resume.json"), "utf8"));
+    expect({calls:seen, error:saved.fault, receipt:saved.course.last?.result}).toMatchObject({
+      calls:["GET status","GET status","POST actions/message.post"], receipt:"sent"
+    });
+    await host.setEnabled(id, false);
+    await host.setEnabled(id, true);
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(seen).toHaveLength(3);
+  } finally {
+    await host.dispose();
+    vi.useRealTimers();
+    closeAllBudgetLedgers();
+  }
+}, 30000);
 
 it("keeps the published companion, refuses unpriced calls and rejects stale identity on restart", async () => {
   const image = join(import.meta.dirname, "../dist/life-runtime/life");

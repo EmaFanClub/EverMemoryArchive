@@ -11,7 +11,6 @@ export * from "./world-access.js";
 export * from "./world-actions.js";
 export * from "./world-state.js";
 export * from "./worlds/hd0-actions.js";
-export * from "./worlds/resident.js";
 export * from "./life-cycle.js";
 export * from "./life-lease.js";
 export * from "./cognition/lingering.js";

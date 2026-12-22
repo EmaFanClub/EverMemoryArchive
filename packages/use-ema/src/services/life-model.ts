@@ -35,19 +35,11 @@ export function connection(dataRoot: string, core: Core) {
 
 // A reservation and its settlement live in one call. A cancelled or unmetered
 // request leaves its hold intact; never replay the interrupted decision.
-export interface LifeAnswer {
-  plan: { action: string; seconds: number; revision: number; wish?: unknown;
-    review?: { refs?: number[]; feeling?: string } };
-  lifeUpdate?: { course: sdk.LifeCourse; audit: {duration?:number; delay?:number} };
-  associationUpdate?: { graph: sdk.SemanticGraph };
-}
-export type Decision = LifeAnswer | { error: string; renew?: number };
-
 export function planner(dataRoot: string, cfg: sdk.EmaGlobalConfig, id: string, dir: string,
                         signal: AbortSignal, core: Core) {
   const role = join(cfg.personasDir, id);
   const root = join(dir, "spaces");
-  return async (view: object, modulePath: string): Promise<Decision> => {
+  return async (view: object, modulePath: string) => {
     const fresh = sdk.loadEmaGlobalConfig(cfg.configPath);
     if (fresh.personasDir !== cfg.personasDir) throw Error("invalid_binding");
     const ledger = getOrCreateBudgetLedgerForPersona(id, cfg.personasDir);

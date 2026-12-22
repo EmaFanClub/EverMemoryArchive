@@ -36,6 +36,7 @@ export function routeTupleKey(world: string | undefined, channelId: string): str
 }
 
 export interface CompanionRuntimeDeps {
+  lifeOwnsClock?: (personaId: string) => boolean;
   dataRoot: string;
   emaConfig: EmaGlobalConfig;
   getWorldHub: () => SharedWorldHub | undefined;
@@ -181,6 +182,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     }
     try {
       const scheduler = createCompanionActivityScheduler({
+        clockOwner: deps.lifeOwnsClock?.(personaId) ? "life" : "activity",
         personaId,
         personasDir: latestCfg.personasDir,
         globalCfg: latestCfg,
@@ -463,13 +465,13 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     const preferred = channelLastPersona.get(routeTupleKey(world, channelId));
     const resolved = resolveTargetPersona(world, preferred);
     if (!resolved) {
-      return { allow: true, reason: "no_bound_persona" };
+      return { allow: false, reason: "no_bound_persona" };
     }
     const scheduler = getOrCreateActivityScheduler(resolved.personaId, resolved.latestCfg, {
       startTimer: true,
     });
     if (!scheduler) {
-      return { allow: true, reason: "no_scheduler" };
+      return { allow: false, reason: "no_scheduler" };
     }
     const route = scheduler.routeFor(world, channelId);
     const { scope } = route;
@@ -524,6 +526,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     if (!scheduler) {
       return { accepted: false, reason: "no_scheduler" };
     }
+    if (scheduler.deliveryOnly) return { accepted: false, reason: "life_owned" };
     const status = scheduler.getStatus();
     const fallbackRoute = status.pinnedRoute || status.lastActiveRoute;
     const channelId = event.channelId?.trim() || fallbackRoute?.channelId || "";

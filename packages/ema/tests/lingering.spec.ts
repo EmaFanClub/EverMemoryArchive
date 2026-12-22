@@ -55,7 +55,8 @@ it("a real interruption follows a returned book until resumed, not a page copy o
 });
 
 it("rejects unsafe annotations and keeps only the three newest distinct wishes", () => {
-  for (const text of ["空", "一".repeat(43), "有\n事", "a@b", "https://example.org", "\u{1f36c}好"])
+  for (const text of ["\u{1f36c}好", "🎵好"]) expect(lingeringText(text)).toBe(text);
+  for (const text of ["空", "一".repeat(43), "有\n事", "a@b", "https://example.org"])
     expect(lingeringText(text)).toBeNull();
   for (const extra of [{ book: 0 }, { place: "constructor" }, { action: "move" },
     { target: "unknown" }, { place: "desk", target: "tea" }])

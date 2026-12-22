@@ -162,6 +162,21 @@ export class Journal {
     this.expire=now+60;
   }
 
+  // Never reuse a receipt id when importing a pre-unification checkpoint.
+  adopt(high,job) {
+    write(this,db=>{
+      if(job){
+        if(!Number.isSafeInteger(job.key) || job.key<=0)throw Error("missing lease key");
+        const {id:action,start,end:until}=job;
+        const packet={step:"done",end:start,plan:{action},execution:{action,start,until,stage:"started"}};
+        db.prepare("INSERT OR IGNORE INTO rounds(id,started,status,packet) VALUES(?,?,'ok',?)")
+          .run(job.key,start,JSON.stringify(packet));
+      }
+      db.exec("INSERT INTO sqlite_sequence(name,seq) SELECT 'rounds',0 WHERE NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='rounds')");
+      db.prepare("UPDATE sqlite_sequence SET seq=max(seq,?) WHERE name='rounds'").run(high);
+    });
+  }
+
   clean(now){
     write(this,db=>db.prepare("DELETE FROM rounds WHERE started<=?").run(now-TTL));
   }

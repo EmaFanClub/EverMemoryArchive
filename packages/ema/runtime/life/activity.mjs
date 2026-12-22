@@ -3,6 +3,9 @@ import { Book, habitat as h, perception, lingering, node, LIST, recent } from ".
 import * as d from "./dwelling.mjs";
 
 const clip=(s,n)=>Array.from(s).slice(0,n).join("");
+const online=l=>l.habitat.hand==null && typeof l.r.fetch==="function";
+const mediaReady=(l,now)=>l.can_browse && now>=l.failed_until;
+const canOpen=(l,now,link)=>link?.op==="chapter" || link?.op==="contents" || link?.op==="inspect" && mediaReady(l,now);
 export const short=s=>clip(s.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu," ").trim(),90);
 
 // World offers describe a reachable next step, not a path to be executed
@@ -14,32 +17,31 @@ export function actions(l,now) {
     a.push("read");
     if (r.can_next && (l.habitat.hand==null || l.activity==="reading")) a.push("next");
   }
-  if (l.habitat.hand!=null) return a;
-  if (now-l.last_shelf>=1800) a.push("shelf");
-  const web=l.can_browse && now>=l.failed_until;
-  if (web && now-l.last_web>=1800) a.push("bili");
-  if (l.habitat.at==="desk") {
-    const op=t.links[0]?.op;
-    if (op==="chapter" || op==="contents" || op==="inspect" && web) a.push("open");
-    if (t.offset+5<t.links.length) a.push("later");
+  if (online(l)) {
+    if (now-l.last_shelf>=1800) a.push("shelf");
+    if (mediaReady(l,now) && now-l.last_web>=1800) a.push("bili");
+    if (l.habitat.at==="desk") {
+      if (r.window().links.some(link=>canOpen(l,now,link))) a.push("open");
+      if (t.offset+5<t.links.length) a.push("later");
+    }
   }
   return a.concat(d.choices(l,now));
 }
 
 export function question(l,now) {
-  const r=l.r, w=r.window(), m=l.energy.meter(now);
+  const r=l.r, desk=l.habitat.at==="desk" && online(l) ? r.window() : null, m=l.energy?.meter(now);
   const readable=h.has_book(l)&&!l.lost;
   const habitat=h.summary(l);
   habitat.changes=perception.compare(l.sight,perception.snapshot(l.habitat));
   const q={
     habitat,time:new Date((now+28800)*1000).toISOString().slice(0,16).replace("T"," "),
-    budgetCNY:{剩余元:m.left,饥饿百分比:m.hunger,本次上限元:l.energy.ceiling,距重置分钟:Math.floor((m.renew-now)/60)},
+    ...(m&&{budgetCNY:{剩余元:m.left,饥饿百分比:m.hunger,本次上限元:l.energy.ceiling,距重置分钟:Math.floor((m.renew-now)/60)}}),
     current:l.activity,home:d.summary(l.dwelling,now),allowed:l.actions(now),
     book:readable?[r.book.title,r.book.section]:null,position:readable?[r.cursor.number,r.cursor.row+1]:null,
     atEndOfSpread:readable?r.end:null,
     lines:readable&&(habitat.hand==null||l.activity==="reading")?r.lines.map(line=>line.s):[],
-    desk:habitat.at==="desk"?clip(w.title,70):null,
-    items:habitat.hand==null&&habitat.at==="desk"?w.links.map((x,i)=>[i,clip(x.label,60),clip(x.by,25)]):[],
+    desk:desk?clip(desk.title,70):null,
+    items:desk?desk.links.map((x,i)=>[i,clip(x.label,60),clip(x.by,25)]):[],
     previous:readable?l.memo:null,notice:l.notice,onMind:lingering.question(l,now),
   };
   l.contact.observe(l,q,now);
@@ -53,10 +55,9 @@ async function browse(l,a,idx,now) {
   if (a==="later") r.navigate("later");
   else {
     const link=a==="open" && Number.isInteger(idx) && idx>=0 ? r.window().links[idx] : null;
-    if (a==="open" && !["contents","chapter","inspect"].includes(link?.op)) throw Error("not visible");
+    if (a==="open" && !canOpen(l,now,link)) throw Error("not visible");
     let result;
     if (a==="bili" || link?.op==="inspect") {
-      if (!l.can_browse || now<l.failed_until) throw Error("not available");
       if (a==="bili") l.last_web=now;
       l.pause="正在打开 B 站";
       l.persist();
@@ -98,7 +99,7 @@ async function browse(l,a,idx,now) {
 }
 function memo(r,text,line,at) {
   const ref=Number.isInteger(line) && r.lines[line];
-  if (!ref || typeof text!=="string" || /[<>]|https?:|www\.|\u{1f36c}/iu.test(text)) return;
+  if (!ref || typeof text!=="string" || /[<>]|https?:|www\./iu.test(text)) return;
   const chars=[...text];
   if (chars.length<2 || chars.length>52) return;
   const span=r.span();

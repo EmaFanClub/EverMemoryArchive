@@ -106,7 +106,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
             }
           }
         } catch {
-          // Let downstream router validate malformed JSON bodies
+          if (channel) return c.json({ok:false, blocked:true, error:"delivery_check_failed"}, 503);
         }
       }
       const forwarded = new Request(targetUrl.toString(), {

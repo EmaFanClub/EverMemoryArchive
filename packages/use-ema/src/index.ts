@@ -342,7 +342,14 @@ export class UseEmaPlugin {
       dir: path.join(emaConfig.world.dataDir, "media-scratchpad"),
       getAudioTranscriber: senses.getSttTranscriber,
     });
+    const life = new LifeHost(dataRoot, emaConfig, undefined, undefined, async (method, path, body) => {
+      const res = await this.routes.request("/world/qqbot/" + path, {
+        method, ...(body && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+      });
+      return res.json();
+    });
     const companion = createCompanionRuntime({
+      lifeOwnsClock: id => life.ownsClock(id),
       dataRoot,
       emaConfig,
       getWorldHub: () => this.worldHub,
@@ -494,7 +501,6 @@ export class UseEmaPlugin {
 
     companion.startConfiguredActivitySchedulers();
 
-    const life = new LifeHost(dataRoot, emaConfig);
     effect(async () => {
       await life.dispose();
       for (const step of [

@@ -43,7 +43,7 @@ export class Pulse {
     if (!this.buffer.view(now).length) this.tickets.clear();
     for (const delta of dwelling.deltas(prior,l.dwelling,now)) {
       if (!this.buffer.add(delta,now,l.dwelling.rev)) continue;
-      const ticket = association.take(prior,l.dwelling,delta);
+      const ticket = association.take(prior,l.dwelling,delta,l);
       if (ticket) this.tickets.set(delta.fixture,ticket);
       if (delta.after > delta.before && delta.field === "otherCupMl") this.tickets.delete(delta.fixture);
       this.generation++;
@@ -167,7 +167,9 @@ export class Pulse {
     const observed = q.nearbyChanges ?? [];
     if (!observed.length && !social) return;
     q.window = true;
-    q.allowed = ["attention", ...(observed.length ? dwelling.responses(l,now,observed) : [])];
+    // Narrow the current offer, never turn an object change into a new grant.
+    // Poll repeats the check against live deadlines and occupancy before use.
+    q.allowed = ["attention", ...dwelling.responses(l,now,observed,q.allowed)];
     delete q.touches;
     delete q.nearbySkills;
     delete q.review;

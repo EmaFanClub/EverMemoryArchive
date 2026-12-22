@@ -1,6 +1,6 @@
 // Presence is a short, client-bound lease, not speech, consent or an alarm.
 import { isHD0VisitorActivity } from "../../src/worlds/hd0-actions.ts";
-import { residentCommand } from "../../src/worlds/resident.ts";
+import { sharedTea } from "../../src/worlds/resident.ts";
 import { exact, record, reject } from "./io.mjs";
 import { FAULTS, LOCAL, continuity, number, one } from "./memory.mjs";
 import { habitat } from "./reading.mjs";
@@ -190,7 +190,7 @@ export class Contact {
       l.outcome = "move";
       habitat.mark(l);
     }
-    if (req.kind === "tea") l.dwelling = residentCommand({op:"shared-tea",dwelling:l.dwelling,now});
+    if (req.kind === "tea") sharedTea(l.dwelling,now);
     l.habitat.revision++;
     this.clear();
     l.persist();
@@ -241,8 +241,6 @@ export class Contact {
       return {ok:true};
     }
     if (["call","visit","near"].includes(op)) {
-      l.onceAway = 0;
-      l.lastPresence = Math.trunc(now);
       if (l.departed) {
         l.departed = 0;
         l.persist();

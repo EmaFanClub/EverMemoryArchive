@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fixture } from "./fixture.mjs";
 import { adapter } from "./presence-adapter.mjs";
-const { withDeparture } = await import("../life/gate.mjs");
 const { page } = await import("../life/journal.mjs");
 const { begin, plates } = await import("../life/dwelling.mjs");
 const { dispatch, idea } = await import("../life/course.mjs");
@@ -11,11 +10,10 @@ const { dispatch, idea } = await import("../life/course.mjs");
 // and outbound device transport terminate in this test.
 export async function mediumScenario() {
   const t=Date.parse("2026-12-18T13:19:00+08:00")/1000;
-  let now=t, plan, calls=0, invited=false;
+  let now=t, plan, calls=0;
   const posts=[], events=[];
   const brain=adapter(q=>{
     calls++;
-    if (invited) assert.equal(q.contactRequest?.source,"owner_invitation");
     return plan;
   });
   const open=home=>fixture({home,now,clock:()=>now,brain});
@@ -69,12 +67,12 @@ export async function mediumScenario() {
     await attempt(start,{action:"meal",via:"phone"});
     const due=l.next,job=structuredClone(l.dwelling.current);
     assert(l.pendingLine && !events.length);
-    for(const dt of [1,2,3,7]) await l.tick(now=start+dt,1);
+    for(const dt of [1,2]) await l.tick(now=start+dt,1);
     assert.deepEqual(events,["open"]);
     assert.equal(l.habitat.at,"sofaWindow");
     assert.deepEqual(l.dwelling.current,job);
-    await l.tick(now=start+8,1);
-    await l.tick(now=start+9,1);
+    await l.tick(now=start+3,1);
+    await l.tick(now=start+4,1);
     assert.deepEqual(events,["open","post"]);
     assert.equal(l.course.last.result,"sent");
     assert.equal(posts[0].choice.attention,"alongside");
@@ -89,12 +87,12 @@ export async function mediumScenario() {
 
     let day=0;
     for(const mode of ["stale","failed_open","return","restart","delayed","lost","revoked"]) {
-      const at=start+(++day)*86400;
+      const at=start+(++day)*86400+30;
       await wish(at-600);
       l.habitat.at="sofaWindow";
       sink.open=mode==="failed_open"?()=>false:opened;
       await attempt(at,{via:"computer"});
-      assert(l.pendingLine && l.lineAttempt===at);
+      assert(l.pendingLine && l.lineAttempt===start+3);
       if(mode==="stale") l.habitat.revision++;
       if(mode==="delayed") {
         await dispatch(l,now=at+28);
@@ -135,36 +133,13 @@ export async function mediumScenario() {
     l.departed=0;
     assert(!idea(l,one));
     const attemptPlan={action:"rest",seconds:600,reach:{choose:"try"},via:"phone",outsideLine:"最近顺利吗？"};
-    plan=attemptPlan;
-    assert.deepEqual(await withDeparture(l,one,one-400),{ok:true,stage:"chosen"});
-    const drain=async at=>{for(const dt of [2,4,9,11]) await dispatch(l,now=at+dt)};
-    await drain(one);
+    sink.anytime=true;
+    await decide(one,attemptPlan);
+    for(const dt of [1,2,3,4]) await dispatch(l,now=one+dt);
     assert(posts.length===2 && l.course.last.result==="sent" && posts[1].choice.via==="phone");
-    assert(!l.departed && !l.onceAway && !l.pendingLine);
-
-    // An explicit invitation is not a second spontaneous window.
-    const when=one+2*86400;
-    l.lastOpportunity=when-600;
-    const saved=l.lastOpportunity;
-    invited=true;
-    const offer=async(at,reply)=>{
-      plan={action:"rest",seconds:600,...reply};
-      return withDeparture(l,now=at,at-500,true);
-    };
-    assert(!(await withDeparture(l,now=when,when-500)).ok);
-    assert(!(await withDeparture(l,when,when-100,true)).ok);
-    assert.deepEqual(await offer(when,{}),{ok:true,stage:"quiet"});
-    assert(!(await offer(when+120,{})).ok && !l.onceAway && posts.length===2);
-    assert(!l.question(when+120).contactRequest);
-    const later=when+86410;
-    assert.equal((await offer(later,attemptPlan)).stage,"chosen");
-    await drain(later);
-    assert(posts.length===3 && state().lastOpportunity===saved);
-    assert.equal(state().lastInvited,later);
-    assert(!(await withDeparture(l,later+500,later+100)).ok);
-    const receipt=page(l.home,later+15).rows[0];
-    assert.equal(receipt.trigger,"studio");
-    assert.equal(receipt.origin,"invitation");
+    assert(!l.pendingLine && l.lineAttempt===one+3);
+    const receipt=page(l.home,one+15).rows[0];
+    assert.equal(receipt.trigger,"timer");
     assert.equal(receipt.course.delivery,"sent");
     assert(!JSON.stringify(receipt).includes("最近顺利"));
     return {proof:posts[0],start,rows};

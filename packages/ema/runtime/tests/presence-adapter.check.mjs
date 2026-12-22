@@ -3,9 +3,66 @@ import assert from "node:assert/strict";
 import { T, withRoom } from "./presence-fixture.mjs";
 import { adapter } from "./presence-adapter.mjs";
 import { hd0Local } from "../../src/worlds/hd0-actions.ts";
+const { actorProjection } = await import("../../src/cognition/actor-turn.ts");
+const { outsideText } = await import("../life/life-frame.mjs");
+const { postOnce } = await import("../../../use-ema/life/private-route.mjs");
 const { LOCAL } = await import("../life/memory.mjs");
-const { dispatch, company, okToSend } = await import("../life/course.mjs");
+const { attach, dispatch, company, okToSend } = await import("../life/course.mjs");
 const noon=Date.parse("2026-06-18T12:00:00+08:00")/1000;
+
+test("ordinary conversation survives the final post boundary; routes, numbers and secrets do not", async()=>{
+  const target={channel:"fixture",pin:"bound"},posted=[];
+  for(const [expected,lines] of [
+    [true,["有空聊天吗？","今天天气真好，想听歌吗？","一起听这首吧 🎶♪","2页","读了2页，想聊聊～"]],
+    [false,["A123","联系我 １２３ ４５６","验证码：35","@Alice","我在门口","私聊原文","微信号","example.com","https://test.invalid","换\n行","   "]]
+  ])for(const text of lines){
+    assert.equal(outsideText(text),expected,text);
+    assert.equal(await postOnce(target,target,text,noon,noon,async body=>{
+      posted.push(body.content);return {ok:true,channelId:target.channel,result:{id:"ack"}};
+    }),expected,text);
+  }
+  assert.equal(posted.length,5);
+});
+
+test("a new invitation keeps its device choice under history pressure, not a private excerpt",()=>
+  withRoom(async r=>{
+    r.l.channel=Object.assign(()=>assert.fail("no post"),{open:()=>true,anytime:true});
+    const q=r.l.question(noon);
+    attach(r.l,q,noon,7,true);
+    const dialogue=Array.from({length:12},(_,i)=>({visitor:"风铃叮咚".repeat(18),self:"上次一起漫步".repeat(10),at:i+1}));
+    const history={actor:"offline",space:"studio:chat",scenes:[],experience:[],dialogue};
+    const fit=n=>actorProjection(history,"clock",n,true);
+    let refits=0;
+    const actor={...fit(4100),refit:n=>{refits++;return fit(n)}};
+    const invitation={activity:"listen",when:"tonight"};
+    const ask=(outsideLine,via="phone",item=invitation)=>adapter((_,wire,args)=>{
+      assert.ok(wire.life.opening&&!wire.life.thought&&wire.life.media.length===2);
+      assert.match(args.uniConfig.system_prompt,/invitation:/);
+      assert.ok(Buffer.byteLength(args.uniConfig.system_prompt+args.messages[0].content_items[0].text)<=16384);
+      return {action:"rest",seconds:300,via,reach:{choose:"try"},outsideLine,invitation:item};
+    },{actor:{...actor}})({...q,notice:"x".repeat(1200),lines:["正文","私人摘录"]});
+    const offered=await ask("今晚一起听歌吗？♪");
+    assert.ok(refits>0&&offered.lifeUpdate.external);
+    assert.deepEqual(offered.lifeUpdate.invitation,invitation);
+    assert.ok((await ask("2页")).lifeUpdate.external);
+    for(const result of [await ask("我想念私人摘录。"),await ask("天气如何？","unknown")])
+      assert.ok(!result.lifeUpdate.external&&!result.lifeUpdate.invitation);
+    assert.ok(!(await ask("想听歌吗？","phone",{...invitation,when:"invalid"})).lifeUpdate.invitation);
+  },{start:noon}));
+
+test("an impossible envelope fails before streaming and leaves the existing reservation intact",()=>
+  withRoom(async r=>{
+    const noStream=adapter(()=>assert.fail("no model"),{actor:{identity:"长".repeat(6000)}});
+    r.l.brain=async q=>{
+      assert.ok(q.courseFrame);
+      const packet=await noStream(q);
+      assert.deepEqual(packet,{error:"setup",cause:"setup",usage:null});
+      return packet;
+    };
+    await r.l.decide(noon);
+    assert.equal(r.l.fault,"setup");
+    assert.ok(r.l.energy.meter(noon).held>0&&!r.l.pendingLine);
+  },{start:noon}));
 
 test("an ordinary clock turn can originate contact; offering the device is neither an invitation nor a send", () =>
   withRoom(async r => {
@@ -52,9 +109,11 @@ test("an ordinary clock turn can originate contact; offering the device is neith
     assert.doesNotMatch(JSON.stringify(r.rows(1201)),/我的私聊|最近还好吗|outsideLine/);
   },{start:noon}));
 
-test("an independent route does not turn an unknown presence into a departure or a request",() =>
+test("an anytime route survives a return without converting presence into a request or a second send",() =>
   withRoom(async r=>{
-    const channel=Object.assign(()=>assert.fail("no post"),{open:()=>true});
+    const events=[],invitation={activity:"read",when:"today"};
+    const channel=Object.assign((text,stamp,offer)=>{events.push([text,stamp,offer]);return true},
+      {open:()=>{events.push("open");return true}});
     r.l.channel=channel;
     await r.near(0);
     await r.send(1,"gone");
@@ -76,21 +135,42 @@ test("an independent route does not turn an unknown presence into a departure or
     r.l.brain=adapter((q,wire)=>{
       assert.ok(!wire.contactRequest && wire.life.outside);
       assert.equal(wire.life.company,"unknown");
-      return {action:"rest",seconds:300,reach:{choose:"try"},via:"computer",outsideLine:"今天还好吗？"};
+      return {action:"rest",seconds:300,reach:{choose:"try"},via:"computer",outsideLine:"一起读2页吗？",invitation};
     });
     await r.l.decide(at);
     assert.equal(r.l.pendingLine?.via,"computer");
     assert.ok((await r.near(n+1)).ok);
-    await dispatch(r.l,at+10);
-    assert.equal(r.l.course.last.result,"cancelled");
+    for(const i of [3,4])await dispatch(r.l,r.now=at+i);
+    assert.deepEqual(events,["open"]);
+    assert.ok(!r.l.lineAttempt);
+    for(const i of [5,6])await dispatch(r.l,r.now=at+i);
+    assert.deepEqual(events,["open",["一起读2页吗？",at,invitation]]);
+    assert.equal(r.l.lineAttempt,at+5);
+    assert.equal(r.l.course.last.result,"sent");
     await r.reopen(n+12);
     r.l.channel=channel;
     assert.ok(!r.l.pendingLine && !okToSend(r.l,at+14));
   },{start:noon}));
 
+for(const anytime of [true,false])test((anytime?"explicit revocation":"return on a restricted route")+" cancels before submission without consuming the rolling limit",()=>
+  withRoom(async r=>{
+    let ready=true,posts=0;
+    r.l.channel=Object.assign(()=>{posts++;return true},{anytime,ready:()=>ready,open:()=>true});
+    await r.near(0);
+    await r.send(1,"gone",{depart:true});
+    r.l.brain=adapter(()=>({action:"rest",seconds:300,reach:{choose:"try"},via:"phone",outsideLine:"天气好吗？"}));
+    await r.l.decide(r.now=noon+301);
+    for(const n of [302,303])await dispatch(r.l,r.now=noon+n);
+    assert.equal(r.l.pendingLine?.opened,noon+303);
+    if(anytime)ready=false;
+    else assert.ok((await r.near(304)).ok);
+    await dispatch(r.l,r.now=noon+305);
+    assert.equal(r.l.course.last.result,"cancelled");
+    assert.ok(!r.l.lineAttempt&&!r.l.pendingLine&&!posts);
+  },{start:noon}));
+
 test("room attention, opt-in outreach and private sight never substitute for each other", () =>
   withRoom(async r=>{
-    const {attach}=await import("../life/course.mjs");
     const channel=Object.assign(()=>assert.fail("no post"),{open:()=>true,anytime:true});
     r.l.channel=channel;
     await r.near(0);

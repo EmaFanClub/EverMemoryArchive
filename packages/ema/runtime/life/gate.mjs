@@ -2,12 +2,11 @@
 // whose timeout expired before the greeting cannot leave a stale operation.
 import { createServer } from "node:net";
 import { once } from "node:events";
-import { chmodSync, lstatSync, readFileSync, unlinkSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
-import { timingSafeEqual } from "node:crypto";
+import { chmodSync, lstatSync, unlinkSync } from "node:fs";
+import { basename, dirname } from "node:path";
 import { INSTALLED } from "./identity.mjs";
 import { continuity } from "./memory.mjs";
-import { exact, owned, reject } from "./io.mjs";
+import { exact, reject } from "./io.mjs";
 import { bounded, line, pipe } from "./protocol.mjs";
 import * as device from "./device.mjs";
 import * as world from "./home.mjs";
@@ -25,31 +24,10 @@ function privateWorld(l,req,now,projection) {
   return reject("invalid");
 }
 
-export async function withDeparture(l,now,confirmed,invited=false) {
-  if (invited && !confirmed || l.contact.client || confirmed &&
-      (now-confirmed<300 || now-confirmed>=1800 || Math.max(l.last_visit,l.last_attention,l.lastPresence||0)>=confirmed))
-    return reject("presence");
-  l.onceAway=confirmed;
-  try { return await l.consider(now,l.clock,invited); }
-  finally { if (!l.pendingLine) l.onceAway=0; }
-}
-function operator(l,req,now) {
-  const invited=req.op==="operator.invitation";
-  const file=join(l.home,invited?"invitation.once":"opportunity.once");
-  if (!INSTALLED || !exact(req,["op","nonce"]) || typeof req.nonce!=="string" || !/^[\x00-\x7f]{64}$/.test(req.nonce) ||
-      !owned(file,false,96)) return reject("unbound");
-  const age=now-lstatSync(file).mtimeMs/1000;
-  const cap=/^([\x20-\x7e]{64})\r?\n(\d{1,12})\r?\n?$/.exec(readFileSync(file,"utf8"));
-  if (age<0 || age>=15 || !cap || !timingSafeEqual(Buffer.from(cap[1]),Buffer.from(req.nonce))) return reject("unbound");
-  unlinkSync(file);
-  return withDeparture(l,now,Number(cap[2]),invited);
-}
-
 export async function handle(l,req,projection=INSTALLED?continuity.projection:null) {
   const now=l.clock();
   if (!Object.hasOwn(req,"op")) return {ok:true,layout:l.move_book(req,now)};
   if (["world.view","world.choose","world.device"].includes(req.op)) return privateWorld(l,req,now,projection);
-  if (["operator.opportunity","operator.invitation"].includes(req.op)) return operator(l,req,now);
   if (req.op==="eye") return l.contact.view.deliver(l,req,now);
   const reply=await l.signal(req,now,l.clock);
   if (reply?.ok && ["near","call","visit"].includes(req.op)) {

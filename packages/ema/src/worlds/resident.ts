@@ -1,13 +1,8 @@
 /** HD0's object world, shared by standalone homes and managed residents. The owner supplies Unix
  * seconds and commits the world atomically. Neither observation nor time selects
  * a new action; an elapsed lease only completes the one already chosen. */
-import { matchesHD0Target } from "./hd0-actions.js";
+import { hd0Objects, hd0Shared, hd0SkillObject } from "./hd0-actions.js";
 
-const seats = ["sofaWindow", "sofaInner", "desk", "bed"];
-const places: Record<string, string> = {
-  sofaWindow: "沙发靠窗", sofaInner: "沙发内侧", desk: "书桌椅", bed: "床边",
-  shelf: "书架和取书托", table: "茶几", night: "床头柜",
-};
 const land: Record<string, string> = {
   water_break: "table", night_on: "night", night_off: "night", sleep: "bed", game: "desk",
   music: "sofaWindow", drink: "sofaWindow", meal: "sofaWindow", brew: "table", refill: "table", cook: "table",
@@ -32,9 +27,21 @@ for (const pot of pots) {
   spans["water_" + pot] = 51;
   spans["wipe_" + pot] = 32;
 }
-export const residentDurations = Object.freeze(spans);
-// Refill requires a real visitor interaction. A managed solo host never offers it.
-const durations: Readonly<Record<string, number>> = Object.freeze({ ...spans, refill: 9 });
+export const durations: Readonly<Record<string, number>> = Object.freeze({ ...spans, refill: 9 });
+
+// A receipt and an immediate response refer to the same observable object.
+// Cooking and clearing change the dishes, not the stove or sink. The two
+// cups have independent users even though they share a fixture.
+const effects = new Map(hd0Shared.map(({ id }) =>
+  [id, id === "cook" || id === "clear" ? "dishes" : hd0SkillObject(id)!.id]));
+effects.set("tea", "tea"); // a separately confirmed shared serving
+const cupField = new Map([["brew", "myCupMl"], ["drink", "myCupMl"], ["refill", "otherCupMl"]]);
+const oneHand = new Set([...hd0Objects.map(d => d.id), "climate", "climate_off", "night_on", "night_off",
+  ...pots.map(k => "check_" + k)]);
+
+export function effect(skill: unknown) {
+  return typeof skill === "string" ? effects.get(skill) ?? null : null;
+}
 
 type Lease = { id: string; start: number; end: number; origin?: string; key?: number | null; topped?: boolean };
 type Pair = [number, number]; // physical slots: visitor, resident. No visitor is inferred.
@@ -49,33 +56,22 @@ type Dwelling = {
   lamp: number; curtain: number; rested: number; played: number; record: number;
   pots: Record<string, Pot>;
 };
-export type ResidentWorld = {
-  habitat: {
-    v: 1; at: string; revision: number; hand: null; mounted: null; layout?: number; vase: boolean;
-    bins: { table: never[]; tray: never[]; night: never[]; sofa?: never[] }; marks: Record<string, never>;
-  };
-  dwelling: Dwelling;
-};
-
 const natural = (n: number) => Number.isSafeInteger(n) && n >= 0;
 const timestamp = (n: number) => natural(n) && n <= 253402300799; // through 9999-12-31
-export function newResident(now: number): ResidentWorld {
+export function initial(time: number): Dwelling {
+  const now = Math.trunc(time);
   if (!timestamp(now)) throw Error("invalid clock");
-  return {
-    habitat: { v: 1, at: "sofaWindow", revision: 0, hand: null, mounted: null, layout: 0, vase: false,
-      bins: { table: [], tray: [], night: [], sofa: [] }, marks: {} },
-    dwelling: { v: 1, rev: 0, current: null, last: null, kitchen: "clean", tea: 0, night: false,
+  return { v: 1, rev: 0, current: null, last: null, kitchen: "clean", tea: 0, night: false,
       water: 0, washAt: 0, showerAt: 0, linen: "basket", dryAt: 0, climate: false, lamp: 2,
       curtain: 0, rested: 0, played: 0, record: 0,
-      pots: Object.fromEntries(pots.map(k => [k, { wet: k === "desk" ? now : 0, dose: 0, dust: 0, checked: 0 }])) },
-  };
+      pots: Object.fromEntries(pots.map(k => [k, { wet: k === "desk" ? now : 0, dose: 0, dust: 0, checked: 0 }])) };
 }
 
 // Legacy snapshots carry just the kitchen and tea flags. Never synthesize a sip.
-function plates(w: Dwelling): Pair {
+export function plates(w: Dwelling): Pair {
   return w.plates ?? (w.kitchen === "served" ? [1, 1] : w.kitchen === "dirty" ? [2, 2] : [0, 0]);
 }
-function cups(w: Dwelling): Pair { return w.cups ?? [0, w.tea ? 150 : 0]; }
+export function cups(w: Dwelling): Pair { return w.cups ?? [0, w.tea ? 150 : 0]; }
 function bites(w: Dwelling) { return plates(w)[0] === 1 ? w.bites ?? 0 : 0; }
 function canWithdraw(w: Dwelling) {
   return w.chef === 0 && w.plates?.every(n => n === 1) && !bites(w);
@@ -85,7 +81,7 @@ function percent(n: number) {
   const lo = Math.floor(n);
   return Math.max(0, Math.min(100, n - lo === 0.5 && lo % 2 === 0 ? lo : Math.round(n)));
 }
-function levels(w: Dwelling, now: number) {
+export function levels(w: Dwelling, now: number) {
   const out: Record<string, Pair> = {};
   for (const k of pots) {
     const { wet, dust } = w.pots[k];
@@ -95,16 +91,14 @@ function levels(w: Dwelling, now: number) {
   return out;
 }
 type Side = 0 | 1; // visitor, resident
-function shared(w: Dwelling, now: number, who: Side, withVisitor: boolean, moistureDust = levels(w, now)) {
+function shared(w: Dwelling, now: number, who: Side, moistureDust = levels(w, now)) {
   const ids = [w.climate ? "climate_off" : "climate"];
   const amounts = cups(w), j = w.current;
-  if (who || j?.id !== "refill") ids.push(amounts[who] ? "drink" : "brew");
-  if (withVisitor) {
-    const other = 1 - who, recent = w.sips?.[other];
-    const drinking = !who && j?.id === "drink" && j.start <= now && now < j.end && !j.topped;
-    if (drinking || (amounts[other] < 150 && recent && recent <= now && now - recent < 1200))
-      ids.push("refill");
-  }
+  ids.push(amounts[who] ? "drink" : "brew");
+  const other = 1 - who, recent = w.sips?.[other];
+  const drinking = !who && j?.id === "drink" && j.start <= now && now < j.end && !j.topped;
+  if (drinking || (amounts[other] < 150 && recent && recent <= now && now - recent < 1200))
+    ids.push("refill");
   const sides = plates(w);
   if (!sides[who] && !sides.includes(2)) ids.push("cook");
   if (sides[who] === 1) ids.push("meal");
@@ -121,39 +115,48 @@ function shared(w: Dwelling, now: number, who: Side, withVisitor: boolean, moist
   return ids;
 }
 
-function resource(skill: string) {
-  if (["cook", "meal", "clear"].includes(skill)) return "kitchen";
-  if (skill === "collect" || skill === "laundry") return "laundry";
-  const [verb, pot] = skill.split("_");
-  return ["check", "wipe", "water"].includes(verb) ? pot : verb;
-}
-
 function visitor(w: Dwelling, now: number, moistureDust = levels(w, now)) {
   const job = w.current?.id;
-  return shared(w, now, 0, true, moistureDust).filter(id => !job || resource(id) !== resource(job) ||
-    (job === "meal" && id === "meal") || (["brew", "drink"].includes(job) && ["brew", "drink"].includes(id)));
+  return shared(w, now, 0, moistureDust).filter(id => {
+    if (!job || effect(id) !== effect(job)) return true;
+    // Independent servings do not contend for the same plate or cup.
+    if (effect(job) === "tea") return job === "drink" ||
+      (cupField.get(job) === "myCupMl" && cupField.get(id) === "myCupMl");
+    return job === "meal" && id === "meal";
+  });
 }
 
-function choices(w: Dwelling, now: number, withVisitor = false, moistureDust = levels(w, now)) {
-  const ids = ["sleep", "game", "music", ...shared(w, now, 1, withVisitor, moistureDust)];
+export function choices(w: Dwelling, now: number, held: boolean, moistureDust = levels(w, now)) {
+  if (w.current) return [];
+  const ids = ["sleep", "game", "music", ...shared(w, now, 1, moistureDust)];
   ids.push(w.night ? "night_off" : "night_on");
   if (!w.water || now - w.water >= 300) ids.push("water_break");
   if (!w.washAt || now - w.washAt > 1800) ids.push("wash");
   if (!w.showerAt || now - w.showerAt > 3600) ids.push("shower");
-  return ids;
+  return held ? ids.filter(id => oneHand.has(id)) : ids;
+}
+
+// A short window can only schedule work that fits before the next alarm.
+// Text-only turns cannot handle the visitor's belongings.
+export function fits(id: string, now: number, next: number) {
+  return next - Math.trunc(now) >= Math.min(60, durations[id]);
+}
+export function local(id: string, now: number, next: number) {
+  return Object.hasOwn(durations, id) && cupField.get(id) !== "otherCupMl" && fits(id, now, next);
+}
+
+export function responds(id: string, rows: readonly { object: string; field: string }[]) {
+  const object = effect(id), field = cupField.get(id);
+  return !!object && rows.some(row => row.object === object && (!field || row.field === field));
 }
 
 function validLease(j: Lease) {
-  return j && typeof j.id === "string" && Object.hasOwn(spans, j.id) && timestamp(j.start) && timestamp(j.end) &&
-    j.end - j.start >= Math.min(60, spans[j.id]) && j.end - j.start <= spans[j.id];
+  return j && typeof j.id === "string" && Object.hasOwn(durations, j.id) && timestamp(j.start) && timestamp(j.end) &&
+    fits(j.id, j.start, j.end) && j.end - j.start <= durations[j.id];
 }
-function validate({ habitat: h, dwelling: w }: ResidentWorld, now: number) {
-  const { table, tray, night, sofa = [] } = h.bins;
-  if (!timestamp(now) || h.v !== 1 || typeof h.at !== "string" || !Object.hasOwn(places, h.at) ||
-      h.hand !== null || h.mounted !== null || (h.layout !== undefined && !natural(h.layout)) ||
-      Object.keys(h.bins).some(k => !["table", "tray", "night", "sofa"].includes(k)) ||
-      ![table, tray, night, sofa].every(pile => Array.isArray(pile) && !pile.length) ||
-      w.v !== 1 || ![h.revision, w.rev, w.dryAt, w.water, w.washAt, w.showerAt, w.rested,
+
+export function validate(w: Dwelling, now: number, held = false) {
+  if (!timestamp(Math.trunc(now)) || w.v !== 1 || ![w.rev, w.dryAt, w.water, w.washAt, w.showerAt, w.rested,
         w.played, w.record].every(natural) || ![w.climate, w.night].every(x => typeof x === "boolean") ||
       ![w.lamp, w.curtain].every(x => natural(x) && x <= 2) || ![0, 1].includes(w.tea) ||
       !["clean", "served", "dirty"].includes(w.kitchen) || !["basket", "hanging", "putAway"].includes(w.linen) ||
@@ -164,15 +167,20 @@ function validate({ habitat: h, dwelling: w }: ResidentWorld, now: number) {
         return [p.wet, p.dose, p.dust, p.checked].every(natural);
       })) throw Error("invalid resident");
   const { current, last } = w;
-  if (current !== null && (!validLease(current) || !choices(w, current.start).includes(current.id)))
-    throw Error("invalid lease");
+  if (current !== null) {
+    // Leases store whole seconds. An interactive choice may have crossed
+    // a strict cooldown boundary within the recorded start second.
+    const inWindow = (at: number) => choices({ ...w, current: null }, at, held).includes(current.id);
+    if (!validLease(current) || !(inWindow(current.start) || inWindow(current.start + .999)))
+      throw Error("invalid lease");
+  }
   if (last !== null && (!validLease(last) || !timestamp(last.at) ||
       (last.status === "completed" ? last.at !== last.end :
         last.status !== "cancelled" || last.at < last.start || last.at > last.end)))
     throw Error("invalid receipt");
 }
 
-function summary(w: Dwelling, now: number, moistureDust = levels(w, now)) {
+export function summary(w: Dwelling, now: number, moistureDust = levels(w, now)) {
   const j = w.current, at = Math.trunc(now);
   const [otherPlate, myPlate] = plates(w), [otherCupMl, myCupMl] = cups(w);
   return { nowDoing: j?.id ?? null, remaining: j ? Math.max(0, j.end - at) : 0,
@@ -182,44 +190,16 @@ function summary(w: Dwelling, now: number, moistureDust = levels(w, now)) {
     moistureDust, last: w.last?.id ?? null };
 }
 
-export function residentView(world: ResidentWorld, now: number) {
-  validate(world, now);
-  const { habitat: h, dwelling: w } = world;
-  const moistureDust = levels(w, now);
-  return {
-    allowed: w.current ? [] : ["rest", "move", ...choices(w, now, false, moistureDust)],
-    habitat: { at: h.at, places: { ...places }, seats: [...seats], near: [], hand: null,
-      heldTitle: null, currentSource: null, lastPageRead: false, hasNext: false, revision: h.revision },
-    home: summary(w, now, moistureDust),
-  };
-}
-
-function beginLease(w: Dwelling, id: string, now: number, seconds: number, trace?: Pick<Lease, "origin" | "key">) {
+export function begin(w: Dwelling, id: string, now: number, seconds: number, held: boolean,
+                      trace: Pick<Lease, "origin" | "key">) {
+  if (!choices(w, now, held).includes(id)) throw RangeError("unavailable");
   const start = Math.trunc(now);
-  const end = start + Math.max(1, Math.min(Math.trunc(seconds), durations[id]));
-  if (!timestamp(start) || !timestamp(end)) throw RangeError("invalid deadline");
-  w.current = { id, start, end, ...trace };
+  const end = start + Math.min(Math.trunc(seconds), durations[id]);
+  const job = { id, start, end, origin: trace.origin, key: trace.key };
+  if (!validLease(job)) throw RangeError("invalid deadline");
+  w.current = job;
   w.rev++;
-}
-
-export function beginResident(world: ResidentWorld, plan: unknown, now: number): void {
-  if (!plan || typeof plan !== "object" || Array.isArray(plan)) throw Error("invalid plan");
-  const { action, revision, seconds, to, target } = plan as Record<string, unknown>;
-  const { habitat: h, dwelling: w } = world;
-  if (revision !== h.revision || typeof seconds !== "number" || !natural(seconds) ||
-      seconds < 60 || seconds > 43200) throw Error("invalid revision or interval");
-  const destination = to == null || to === "" ? undefined : to;
-  if (typeof action !== "string" || !residentView(world, now).allowed.includes(action) ||
-      (destination !== undefined && (typeof destination !== "string" || !Object.hasOwn(places, destination) ||
-        (action !== "move" && action !== "rest"))) ||
-      (action === "move" && (!destination || destination === h.at)) ||
-      !matchesHD0Target({ habitat: h }, action, target, undefined, destination)) throw Error("invalid action");
-  if (action === "move" || action === "rest") {
-    h.at = destination ?? h.at;
-  } else {
-    beginLease(w, action, now, seconds);
-  }
-  h.revision++;
+  return w.current;
 }
 
 function delivered(w: Dwelling, item: "dishes" | "tea", at: number) {
@@ -300,7 +280,7 @@ function apply(w: Dwelling, { id, start, end, topped }: Lease, who: Side) {
   }
 }
 
-function finishLease(w: Dwelling, now: number, cancel: boolean) {
+export function finish(w: Dwelling, now: number, cancel: boolean) {
   const j = w.current;
   if (!j || (!cancel && now < j.end)) return null;
   if (!Object.hasOwn(durations, j.id)) throw RangeError("unknown lease");
@@ -308,31 +288,15 @@ function finishLease(w: Dwelling, now: number, cancel: boolean) {
   w.last = { ...j, at: cancel ? Math.trunc(now) : j.end, status: cancel ? "cancelled" : "completed" };
   w.current = null;
   w.rev++;
-  return { dwelling: w, landing: cancel ? null : land[j.id] ?? null };
+  return { landing: cancel ? null : land[j.id] ?? null };
 }
 
-export function finishResident(world: ResidentWorld, now: number): boolean {
-  validate(world, now);
-  const result = finishLease(world.dwelling, now, false);
-  if (!result) return false;
-  const h = world.habitat;
-  h.at = result.landing ?? h.at;
-  h.revision++;
-  return true;
-}
-
-// These owners can have books, a visitor and short leases. They pass only
-// whether a hand is occupied, not a full library, title, page or account.
-function available(w: Dwelling, now: number, held: boolean, moistureDust = levels(w, now)) {
-  return w.current || held ? [] : choices(w, now, true, moistureDust);
-}
-
-function project(w: Dwelling, now: number, held: boolean) {
+export function project(w: Dwelling, now: number, held: boolean) {
   const j = w.current, readings = levels(w, now);
   return { v: 1, rev: w.rev, night: w.night, active: j ? [j.id, j.start, j.end] : null,
     state: [["clean", "served", "dirty"].indexOf(w.kitchen), w.tea, Number(w.linen === "hanging"),
       Number(w.climate), w.lamp, w.curtain], plants: Object.values(readings),
-    available: available(w, now, held, readings), cups: cups(w), plates: plates(w), bites: bites(w),
+    available: choices(w, now, held, readings), cups: cups(w), plates: plates(w), bites: bites(w),
     visitor: visitor(w, now, readings) };
 }
 
@@ -352,7 +316,7 @@ function facts(w: Dwelling, now: number) {
   return rows;
 }
 
-function deltas(previous: Dwelling, w: Dwelling, now: number) {
+export function deltas(previous: Dwelling, w: Dwelling, now: number) {
   const prior = facts(previous, now);
   return facts(w, now).flatMap(([fixture, field, after], i) => {
     const before = prior[i][2];
@@ -362,7 +326,7 @@ function deltas(previous: Dwelling, w: Dwelling, now: number) {
 
 // Visitor writes touch object state only. A partial bite cannot be bypassed
 // with a legacy whole-meal write or made to look like a finished handoff.
-function serve(w: Dwelling, now: number, skill: string, bite?: number) {
+export function serve(w: Dwelling, now: number, skill: string, bite?: number) {
   if (bite !== undefined && (skill !== "meal" || !natural(bite) || bite < 1 || bite > 4)) return null;
   if (!visitor(w, now).includes(skill)) return null;
   if (bite !== undefined && bite !== bites(w) + 1) return null;
@@ -375,59 +339,11 @@ function serve(w: Dwelling, now: number, skill: string, bite?: number) {
   return { dwelling: w, pulse };
 }
 
-/** Private owner protocol. Never import the standalone library or infer a visitor. */
-export function residentCommand(input: any) {
-  const w: Dwelling = input.dwelling;
-  const { now, held, skill } = input;
-  switch (input.op) {
-    case "catalog": return { durations, land, lamps, curtains, soil };
-    case "initial": return newResident(Math.trunc(now)).dwelling;
-    case "cups": return cups(w);
-    case "plates": return plates(w);
-    case "bites": return bites(w);
-    case "levels": return levels(w, now);
-    case "choices": return available(w, now, held);
-    case "visitor": return visitor(w, now);
-    case "shared": return shared(w, now, input.who, true);
-    case "resource": return resource(skill);
-    case "summary": return summary(w, now);
-    case "project": return project(w, now, held);
-    case "deltas": return deltas(input.previous, w, now);
-    case "responses": {
-      if (!input.resting) return [];
-      const changed = new Set(input.changed);
-      return available(w, now, held).filter(k => changed.has(k === "refill" ? "tea" : k));
-    }
-    case "serve": return serve(w, now, skill, input.bite);
-    case "shared-tea": {
-      if (w.current) throw RangeError("busy");
-      const end = Math.trunc(now);
-      apply(w, { id: "brew", start: end, end }, 1);
-      apply(w, { id: "refill", start: end, end }, 1);
-      w.rev++;
-      return w;
-    }
-    case "studio": {
-      if (input.next - now < 3) return "busy";
-      if (input.stale) return "stale";
-      if (skill === "break_activity") return w.current && w.current.end > now ? null : "stale";
-      if (!available(w, now, held).includes(skill)) return "stale";
-      return input.next - Math.trunc(now) < Math.min(60, durations[skill]) ? "busy" : null;
-    }
-    case "apply": {
-      if (!Object.hasOwn(durations, input.job.id) || ![0, 1].includes(input.who))
-        throw RangeError("invalid effect");
-      apply(w, input.job, input.who);
-      return w;
-    }
-    case "begin": {
-      if (!available(w, now, held).includes(skill)) throw RangeError("unavailable");
-      const { origin, key } = input;
-      const seconds = input.next !== undefined ? Math.min(input.next - Math.trunc(now), 600) : input.seconds;
-      beginLease(w, skill, now, seconds, { origin, key });
-      return w;
-    }
-    case "finish": return finishLease(w, now, input.cancel);
-    default: throw TypeError("unknown world command");
-  }
+// Only an explicit, confirmed shared seating receipt calls this operation.
+export function sharedTea(w: Dwelling, now: number) {
+  if (w.current) throw RangeError("busy");
+  const end = Math.trunc(now);
+  apply(w, { id: "brew", start: end, end }, 1);
+  apply(w, { id: "refill", start: end, end }, 1);
+  w.rev++;
 }

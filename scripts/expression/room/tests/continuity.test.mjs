@@ -57,10 +57,10 @@ test("activity duration is not a command to bring forward the next decision",()=
  assert.equal(settle({...base,normal:false},{action:"mix",after:"finish",seconds:7200}).audit.delay,undefined);
  assert.throws(()=>activityClock(0,120,null));
 });
-const route={now:base.now,localHour:9,departed:base.now-300,lastAttempt:0,dayUsed:false,unique:true,available:true,active:false,normal:true};
+const route={now:base.now,localHour:9,departed:base.now-300,lastAttempt:0,unique:true,available:true,active:false,normal:true};
 test("outside requires an explicit prior decision, verified departure, correct time and independent grant",()=>{
  assert.ok(outboundOpportunity(route));
- for(const change of [{normal:false},{unique:false},{available:false},{active:true},{dayUsed:true},{localHour:22},{localHour:8},
+ for(const change of [{normal:false},{unique:false},{available:false},{active:true},{localHour:22},{localHour:8},
    {departed:base.now-299},{departed:0},{departed:base.now-86400},{lastAttempt:base.now-86399},{active:undefined}]){
    assert.equal(outboundOpportunity({...route,...change}),false);
  }
@@ -79,7 +79,7 @@ test("an anytime binding changes only presence and hours; limits and single-rout
  const stamp=Date.parse("2026-06-18T01:15:00+08:00")/1000;
  const night={...route,now:stamp,departed:0,active:true,localHour:1,anytime:true};
  assert.ok(outboundOpportunity(night));
- for(const change of [{anytime:"true"},{anytime:false},{dayUsed:true},{unique:false},{available:false},
+ for(const change of [{anytime:"true"},{anytime:false},{unique:false},{available:false},
                       {normal:false},{localHour:24},{lastAttempt:stamp-86399}])
    assert.equal(outboundOpportunity({...night,...change}),false);
  const target={pin:"bound",channel:"private"},grant={pin:target.pin,anytime:true};

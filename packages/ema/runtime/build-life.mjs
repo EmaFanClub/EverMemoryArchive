@@ -23,18 +23,19 @@ export async function assemble(output,adapter,{managed=false}={}) {
       if (!lstatSync(f).isFile()) throw Error("Expected a source file: "+file);
       // The decision adapter discovers these pinned contracts relative to
       // itself. No TS loader in an installed package, including node_modules.
-      const data=readFileSync(f,"utf8").replace(/(life-continuity|semantic-memory|world-attention|vision)\.ts(["'])/g,"$1.mjs$2");
+      const data=readFileSync(f,"utf8").replaceAll("../../src/cognition/life-continuity.ts","./life-continuity.mjs").replace("../../ema/runtime/life/life-frame.mjs","./life-frame.mjs").replace(/(life-continuity|semantic-memory|world-attention|vision)\.ts(["'])/g,"$1.mjs$2");
       writeFileSync(join(outdir,file),data,{flag:"wx"});
     }
     for (const file of ["semantic.mjs","life-frame.mjs"]) project(life,file);
-    for (const file of managed?["turn.mjs"]:["turn.mjs","plan.mjs","private-route.mjs"]) project(resolve(adapter),file);
+    for (const file of ["turn.mjs","private-route.mjs"]) project(resolve(adapter),file);
+    if (!managed) project(resolve(adapter),"plan.mjs");
     const entries=Object.fromEntries(contracts.map(k=>[k,join(base,"../src/cognition",k+".ts")]));
     entries["eye-world"]=join(base,"../src/worlds/hd0-vision.ts");
     await build({...options,entryPoints:entries});
   }
   if (managed) {
     if (!adapter) throw Error("Managed Life needs a decision adapter");
-    await build({...options,entryPoints:[join(resolve(adapter),"engine.mjs")],minify:true,keepNames:true});
+    await build({...options,entryPoints:{managed:join(life,"managed.mjs"),engine:join(resolve(adapter),"engine.mjs")},minify:true,keepNames:true});
   } else {
     // CLI entrypoints retain independent import.meta.main checks.
     const entries={service:"standalone",owner:"owner",feed:"feed",trajectory:"trajectory",

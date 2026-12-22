@@ -10,7 +10,6 @@ const devicesInWorld = [
 const focus = {rest:"free",meal:"shared",drink:"shared",music:"shared"};
 
 export const pocket = l => l.dwelling.current?.id==="shower" ? "dry" : "pocket";
-export const departure = l => l.departed || l.onceAway || 0;
 function free(l) {
   const job=l.dwelling.current;
   if (l.pendingLine || pocket(l)==="dry" || job && focus[job.id]!=="shared") return [];
@@ -39,7 +38,7 @@ export function reserve(l,frame,plan,update,id,now) {
   const {via}=step;
   const snapshot={...scene,after:plan.to||scene.at};
   const ticket={
-    key:id,departure:departure(l),started:Math.floor(now),snapshot,choice:step,revision:l.habitat.revision,
+    key:id,started:Math.floor(now),snapshot,choice:step,revision:l.habitat.revision,
     via,line:update.outsideLine,invitation:update.invitation??null,channel:l.channel,
     trace() {
       return {via,started:this.started,attention:step.attention,travel:step.from!==step.at,

@@ -138,8 +138,8 @@ export class Room {
     return [x*.97,y];
   }
   home() {
-    const links = [item("百合会","原创小说  /  最近更新","recent",LIST),
-      item(this.origin.title,this.origin.author+"  /  "+this.origin.source,"classic",this.origin.url)];
+    const links = [item("百合会","原创小说  /  最近更新","recent",LIST)];
+    if (!this.origin.empty) links.push(item(this.origin.title,this.origin.author+"  /  "+this.origin.source,"classic",this.origin.url));
     if (this.bili) links.push(item("哔哩哔哩","游客浏览  /  未接账号","bili"));
     const resume = Object.values(this.marks).filter(m => m.link).sort((a,b) => b.ts-a.ts);
     for (const {link,n} of resume.slice(0,10))

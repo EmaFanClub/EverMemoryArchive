@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { digest, exact, read } from "./io.mjs";
 import { Book, classic } from "./reading-library.mjs";
+import { matchesHD0Target } from "../../src/worlds/hd0-actions.ts";
 
 export const SEATS = Object.freeze(["sofaWindow","sofaInner","desk","bed"]);
 export const PLACES = Object.freeze({sofaWindow:"沙发靠窗",sofaInner:"沙发内侧",desk:"书桌椅",bed:"床边",
@@ -160,7 +161,7 @@ export function nearby(h) {
   return CATALOG.filter(b => zones.includes(where(h,b.id))).map(b => spine(h,b));
 }
 export function has_book(l) {
-  return l.habitat.hand !== null || !l.habitat.readerParked && !(l.r.book instanceof Printed);
+  return !l.r.book.empty && (l.habitat.hand !== null || !l.habitat.readerParked && !(l.r.book instanceof Printed));
 }
 export function summary(l) {
   const {habitat:h,r} = l;
@@ -185,7 +186,7 @@ export function choices(l) {
       if (!h.vase && STACK.some(i => where(h,i) === "shelf")) actions.push("moveVase");
       if (h.bins.tray.length < CAPACITY.tray && HIGH.some(i => where(h,i) === "shelf")) actions.push("lower");
     }
-    if (!has_book(l) && h.at === "desk") actions.push("reader");
+    if (h.at === "desk" && !l.r.origin.empty && !has_book(l)) actions.push("reader");
   }
   return actions;
 }
@@ -212,6 +213,8 @@ export function mount(l,i) {
 
 export function validate_target(l,p) {
   const h = l.habitat, {action:a,to,index} = p;
+  if (p.target !== undefined && !matchesHD0Target({habitat:{hand:h.hand,near:nearby(h)}},a,p.target,index,to))
+    throw Error("wrong object");
   if (a === "move" && (!to || to === h.at)) throw Error("destination required");
   if (to != null && to !== "" && (typeof to !== "string" || !Object.hasOwn(PLACES,to) ||
       !["move","rest","read","next"].includes(a))) throw Error("not reachable");

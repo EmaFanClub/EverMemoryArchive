@@ -245,7 +245,7 @@ export function courseScenario() {
     await r.reopen(182510);
     r.l.channel = ambiguous;
     await tick(182511);
-    assert.ok(!r.l.pendingLine && posts.length === 2 && r.l.lineAttempt === start+182500);
+    assert.ok(!r.l.pendingLine && posts.length === 2 && r.l.lineAttempt === start+182509);
     const rows = [];
     for (;;) {
       const batch = page(r.l.home,start+182513,rows.at(-1)?.id ?? 0);

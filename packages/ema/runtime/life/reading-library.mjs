@@ -17,6 +17,7 @@ export class Book {
     Object.assign(this, {title, author, section, source, url, text, edition:digest(url + "\n" + text)});
     Object.freeze(this);
   }
+  get empty() { return !this.url; }
   get details() {
     const {text, ...details} = this;
     return details;

@@ -1,37 +1,26 @@
-// This port owns persistence, not object mechanics. Mutating visitor writes work
-// on a private copy, because residentCommand is now an in-process call.
-import { residentCommand } from "../../src/worlds/resident.ts";
+// The owner commits writes. Timing, occupancy and object effects come from
+// the same household rules for timers, Studio and short attention windows.
+import * as house from "../../src/worlds/resident.ts";
 import { hd0Labels } from "../../src/worlds/hd0-actions.ts";
 import { exact, reject } from "./io.mjs";
 
-export const { durations: DURATION, land: LAND, lamps: LAMPS, curtains: DRAPES, soil: POTS } =
-  residentCommand({op:"catalog"});
-export const IDS = Object.freeze(Object.keys(DURATION));
+export { initial, validate, levels, cups, plates, deltas, summary, local, durations as DURATION }
+  from "../../src/worlds/resident.ts";
+export const IDS = Object.freeze(Object.keys(house.durations));
 export const LABEL = Object.freeze({...hd0Labels, brew:"泡茶", drink:"喝茶", sleep:"睡觉", refill:"给对方续茶"});
-const world = (op, dwelling, now, data) => residentCommand({op, dwelling, now, ...data});
-const use = (l,op,now,data) => world(op,l.dwelling,now,{held:l.habitat.hand != null,...data});
-export const initial = now => world("initial",null,now);
-export const levels = (w,now) => world("levels",w,now);
-export const cups = w => world("cups",w);
-export const plates = w => world("plates",w);
-export const bites = w => world("bites",w);
-export const deltas = (previous,w,now) => world("deltas",w,now,{previous});
-export const responses = (l,now,rows) => use(l,"responses",now,{
-  resting:l.activity==="resting", changed:rows.map(row=>row.object)
-});
-export const shared = (w,now,who) => world("shared",w,now,{who});
-export const resource = skill => residentCommand({op:"resource",skill});
-export const visitor = (w,now) => world("visitor",w,now);
-export const choices = (l,now) => use(l,"choices",now);
-export const summary = (w,now) => world("summary",w,now);
+export const choices = (l,now) => house.choices(l.dwelling,now,l.habitat.hand != null);
+export const responses = (l,now,rows,allowed=choices(l,now)) => l.activity!=="resting" ? [] :
+  allowed.filter(id => house.responds(id,rows) && house.fits(id,now,l.next));
+
 export function project(l,now) {
-  const view = use(l,"project",now), pulse = l.pulse?.status(l,now);
+  const view = house.project(l.dwelling,now,l.habitat.hand != null), pulse = l.pulse?.status(l,now);
   if (pulse) view.pulse = pulse;
   return view;
 }
 
 export function begin(l, skill, now, seconds, {origin="timer",key=null}={}) {
-  const {current} = use(l,"begin",now,{skill,origin,key,seconds,...(origin==="studio" && {next:l.next})});
+  if (origin==="studio") seconds=Math.min(l.next-Math.trunc(now),600);
+  const current=house.begin(l.dwelling,skill,now,seconds,l.habitat.hand != null,{origin,key});
   l.pose(current.start,"resting");
   l.event(current.start,"开始"+LABEL[skill]);
   l.until=false;
@@ -45,7 +34,7 @@ export function report(l) {
 }
 export function finish(l, now, cancel=false, {commit=true}={}) {
   if (!l.dwelling.current) return false;
-  const result = use(l,"finish",now,{cancel});
+  const result = house.finish(l.dwelling,now,cancel);
   if (!result) return false;
   if (result.landing != null) l.habitat.at = result.landing;
   l.habitat.revision++;
@@ -53,7 +42,7 @@ export function finish(l, now, cancel=false, {commit=true}={}) {
   l.event(at,(cancel?"中断":"完成")+LABEL[id]);
   l.pose(at,"resting");
   l.record(id,status,at,"home",key);
-  if (commit) { l.persist(); report(l); }
+  if (commit) { l.persist(); report(l); l._continuous_at=undefined; l.publish(now); }
   return true;
 }
 const stale = (l,r) => l.habitat.revision !== r.revision || l.dwelling.rev !== r.serial;
@@ -68,7 +57,7 @@ export function serve(l,req,now) {
   if (busy(l)) return reject("busy");
   if (stale(l,req)) return reject("stale");
   const previous = l.dwelling;
-  const result = world("serve",structuredClone(previous),now,{skill:req.skill,bite:req.bite});
+  const result = house.serve(structuredClone(previous),now,req.skill,req.bite);
   if (!result) return reject("stale");
   l.dwelling=result.dwelling;
   try { l.persist(); } catch (e) { l.dwelling=previous; throw e; }
@@ -80,10 +69,11 @@ export function serve(l,req,now) {
 export function studio(l,req,now) {
   if (!valid(req) || req.op!=="house" || !(IDS.includes(req.skill)||req.skill==="break_activity")) return reject("invalid");
   if (busy(l)) return reject("busy");
-  const skill = req.skill;
-  const reason = use(l,"studio",now,{skill,next:l.next,stale:stale(l,req)});
-  if (reason) return reject(reason);
-  const j = l.journal, cancel = skill === "break_activity";
+  if (l.next-now<3) return reject("busy");
+  if (stale(l,req)) return reject("stale");
+  const {skill}=req, j=l.journal, cancel=skill==="break_activity";
+  if (cancel ? !(l.dwelling.current?.end>now) : !choices(l,now).includes(skill)) return reject("stale");
+  if (!cancel && !house.fits(skill,now,l.next)) return reject("busy");
   const prior = structuredClone({habitat:l.habitat,dwelling:l.dwelling,since:l.since,activity:l.activity,
     history:l.history,until:l.until,retrospect:l.retrospect}), shot=l.r.shot;
   try {

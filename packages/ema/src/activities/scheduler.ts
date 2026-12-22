@@ -145,8 +145,10 @@ export class EmaActivityScheduler {
     this.timer.unref?.();
   }
 
+  get deliveryOnly() { return !this.runIdleWakeupInActorSession; }
+
   start(): void {
-    if (this.disposed || this.started) return;
+    if (this.deliveryOnly || this.disposed || this.started) return;
     this.started = true;
     this.scheduleNextOrganicWake(null, true);
   }
@@ -187,10 +189,10 @@ export class EmaActivityScheduler {
     targetRoute?: RouteKey;
   }): Promise<ActivityTickResult> {
     const startMs = this.now();
-    if (this.disposed) {
+    if (this.disposed || this.deliveryOnly) {
       return Promise.resolve({
         skipped: true,
-        reason: "disposed",
+        reason: this.disposed ? "disposed" : "life_owned",
         evaluatedAtMs: startMs,
         delivered: false,
         expiredLoopsCount: 0,
@@ -340,7 +342,7 @@ export class EmaActivityScheduler {
         (policyDecision.reason === "allowed_graceful_decay_checkin" ||
           policyDecision.reason === "allowed_nightlight_checkin");
 
-      const outcome = await this.runIdleWakeupInActorSession({
+      const outcome = await this.runIdleWakeupInActorSession!({
         nowMs: startMs,
         localTimeText: timeParts.localTimeText,
         dayOfWeek: timeParts.dayOfWeek,
@@ -463,6 +465,8 @@ export class EmaActivityScheduler {
     nextAllowedAtMs?: number;
     managedByActiveTick: boolean;
   } {
+    if (this.pinnedRoute && !sameRoute(this.pinnedRoute, route))
+      return { allow: false, reason: "route_mismatch", managedByActiveTick: false };
     const timeParts = getLocalTimeParts(nowMs, this.policy.timeZone);
     const stats = this.store.getDeliveryStats(timeParts.dayStartMs, timeParts.dayEndMs, route);
     const wake = this.wake;

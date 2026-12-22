@@ -3,6 +3,7 @@
 import {lstatSync,realpathSync} from "node:fs";
 import {basename,dirname,join} from "node:path";
 import {isDeepStrictEqual as equal} from "node:util";
+import {readEpisodeFeed} from "../../src/cognition/continuous-memory.ts";
 import {STATE,PERSONA,ROOT} from "./identity.mjs";
 import {digest,owned,exact,record,read,save} from "./io.mjs";
 import {DURATION} from "./dwelling.mjs";
@@ -43,7 +44,7 @@ export function response(l,now,root=ROOT){
   try {
     const job=l.dwelling?.current;
     if(job?.id!=="sleep"||l.pause)return null;
-    const bound=projection(l.home,root);
+    const bound=boundTo(l,root);
     if(!bound)return null;
     const path=join(dirname(bound[0]),"response-gesture.json");
     if(!owned(path,false,512))return null;
@@ -210,6 +211,20 @@ export function timeline(rows,retrospect,now,binding,old=null){
     truncated:recent.length>EVENT_LIMIT||events.length>EVENT_LIMIT};
 }
 
+// Only the in-process host has a verified Windows grant. Do not widen
+// standalone access to credentials, transports or observer files.
+function local(l,path,dir=false,max=32768) {
+  if (!l.binding || process.platform!=="win32") return owned(path,dir,max);
+  const s=lstatSync(path);
+  return dir ? s.isDirectory() : s.isFile() && s.nlink===1 && (!max || s.size<=max);
+}
+function boundTo(l,root) {
+  if(!l.binding)return projection(l.home,root);
+  if(!l.active())return null;
+  const {persona:actor,source,space,privateDir}=l.binding;
+  return [join(privateDir,"experience.json"),{v:1,actor,source,space}];
+}
+
 function continuous(l,now,root,bound){
   const [path,binding]=bound,side=join(dirname(path),"continuous-life.json");
   const current=new Set(roomEvents(l.retrospect,Math.trunc(now*1000)).keys());
@@ -217,19 +232,30 @@ function continuous(l,now,root,bound){
   if(exists(side)){
     const elapsed=now-(l._continuous_at??-30);
     if(elapsed>=0&&elapsed<30&&[...current].every(key=>l._continuous_room?.has(key)))return;
-    if(!owned(side,false,EVENT_BYTES))return;
+    if(!local(l,side,false,EVENT_BYTES))return;
     old=read(side);
     if(!matches(old,binding))return;
   }
-  if(!owned(l.home,true)||!owned(join(l.home,NAME),false,null))return;
+  if(!local(l,l.home,true)||!local(l,join(l.home,NAME),false,null))return;
   // Scan by the indexed start, allowing 12h sleep plus a decision hour.
   const end=Math.trunc(now);
   const data=readJournal(l.home,0,db=>{
     const rows=db.prepare(`SELECT id,started,packet FROM rounds
       WHERE status='ok' AND started>? AND started<=?`).iterate(end-EVENT_WINDOW-13*3600,end);
-    return timeline(rows,l.retrospect,now,binding,old);
+    const data=timeline(rows,l.retrospect,now,binding,old);
+    if(l.legacy && old){
+      const prior=readEpisodeFeed(old,binding,data.asOf)?.events??[];
+      const existing=new Set(data.events.map(e=>e.id));
+      for(const {actor,space,source,...e} of prior)
+        if(!existing.has(e.id)&&e.world==="life"&&/^life:\d{1,14}$/.test(e.id)&&Number(e.id.slice(5))<=l.legacy)
+          data.events.push(e);
+      data.events.sort((a,b)=>a.at-b.at);
+      data.truncated ||= data.events.length>EVENT_LIMIT;
+      data.events=data.events.slice(-EVENT_LIMIT);
+    }
+    return data;
   });
-  if(Buffer.byteLength(JSON.stringify(data))>EVENT_BYTES||!equal(projection(l.home,root),bound))return;
+  if(Buffer.byteLength(JSON.stringify(data))>EVENT_BYTES||!equal(boundTo(l,root),bound))return;
   save(side,data);
   // Throttle only successful writes; a new authenticated pair always passes.
   l._continuous_at=now;
@@ -239,12 +265,12 @@ function continuous(l,now,root,bound){
 export function publish(l,now,spoken=null,root=ROOT){
   try {
     if(l.pause)return false;
-    const bound=projection(l.home,root);
+    const bound=boundTo(l,root);
     if(!bound)return false;
     const [path,binding]=bound;
     let previous=[];
     if(exists(path)){
-      if(!owned(path))return false;
+      if(!local(l,path))return false;
       const old=read(path);
       if(!matches(old,binding))return false;
       previous=old.events??[];
@@ -258,7 +284,7 @@ export function publish(l,now,spoken=null,root=ROOT){
       data.device=use;
       if(use.via==="phone")data.current.phone="hand";
     }
-    if(Buffer.byteLength(JSON.stringify(data))>32768||!equal(projection(l.home,root),bound))return false;
+    if(Buffer.byteLength(JSON.stringify(data))>32768||!equal(boundTo(l,root),bound))return false;
     save(path,data);
     l.projected=now;
     try {continuous(l,now,root,bound);}

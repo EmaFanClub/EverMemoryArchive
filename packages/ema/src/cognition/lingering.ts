@@ -25,7 +25,7 @@ const paper = (i: unknown, w: World): i is number =>
   typeof i === "number" && Number.isInteger(i) && i >= 0 && i < w.catalog.length;
 
 export function lingeringText(text: unknown): string | null {
-  if (typeof text !== "string" || /[\p{C}\u2028\u2029<>{}\[\]\x60\\/\u{1f36c}]/u.test(text)) return null;
+  if (typeof text !== "string" || /[\p{C}\u2028\u2029<>{}\[\]\x60\\/]/u.test(text)) return null;
   const line = text.trim(), n = [...line].length;
   if (n < 2 || n > 42 || /www\.|https?:|[\p{L}\p{N}_.-]@[\p{L}\p{N}_.-]|[a-z0-9_\u0130\u0131-]{20}/iu.test(line))
     return null;

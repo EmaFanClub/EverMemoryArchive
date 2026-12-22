@@ -24,7 +24,7 @@ const defaults=()=>({
   fault:null,until:false,activity:"resting",last_web:0,last_shelf:0,last_call:0,errors:0,
   history:[],notice:"",bili:"unverified",memo:null,failed_until:0,seen:[],outcome:"",prevent:false,
   lingering:{},sight:{},last_attention:0,last_visit:0,retrospect:{},pulseSlots:[],attended:[],
-  associations:{},course:{},courseTurn:0,offeredIdea:0,lineAttempt:0,departed:0,lastOpportunity:0,lastInvited:0,
+  associations:{},course:{},courseTurn:0,offeredIdea:0,lineAttempt:0,departed:0,
 });
 const keys=[...Object.keys(defaults()),"since","next"];
 export class Life {
@@ -33,9 +33,10 @@ export class Life {
     let l;
     try {
       const file=join(home,"resume.json"), saved=read(file,null);
-      if (existsSync(file) && (!record(saved) || Object.hasOwn(saved,"source") || !Object.hasOwn(saved,"next")))
+      if (existsSync(file) && (!record(saved) || !Object.hasOwn(saved,"next") ||
+          (Object.hasOwn(saved,"source") && saved.source!==options.binding?.source)))
         throw Error("foreign checkpoint");
-      loadLibrary({actor:ACTOR,installed:INSTALLED});
+      if (!options.binding) loadLibrary({actor:ACTOR,installed:INSTALLED});
       l=new Life(home,now,options,lease);
       const changed=saved && await l.restore(saved,now);
       l.retrospect=reflection.clean(l.retrospect,now);
@@ -43,12 +44,13 @@ export class Life {
         x.until>now && x.until<=now+86400 && typeof x.key==="string" && x.key.length<40)
         .slice(-24).map(({key,until})=>({key,until}));
       l.journal=new Journal(home,now);
+      options.restore?.(l,saved,now);
       course.recover(l,now);
       if (!d.finish(l,now)) d.report(l);
       if (changed) l.persist();
       return l;
     } catch (error) {
-      l?.energy.close();
+      l?.energy?.close();
       lease.close();
       throw error;
     }
@@ -57,12 +59,16 @@ export class Life {
   constructor(home,now,opts,lease) {
     if (!lease) throw Error("lease required");
     this.home=home;
+    this.scope=opts.scope??course.SCOPE;
+    this.binding=opts.binding;
+    this.active=opts.active;
+    this.report=opts.report;
     this.lease=lease;
     this.out=join(home,"now.json");
     this.store=join(home,"resume.json");
     this.seq=read(this.out).seq??0;
     Object.assign(this,defaults(),{since:Math.floor(now),next:resumeLife(now),pause:"",pumped:0,projected:0,
-      opening:false,invited:false,device_use:null,channel:null,pendingLine:null,glance:null});
+      device_use:null,channel:null,pendingLine:null,glance:null});
     this.clock=opts.clock??clock;
     this.brain=opts.brain??(()=>{throw Error("missing planner")});
     this.pump_calls=opts.pumpCalls??false;
@@ -73,7 +79,7 @@ export class Life {
     this.world=scene.create(now);
     this.contact=new Contact(opts.eyes);
     this.pulse=new Pulse();
-    this.energy=new Energy(home);
+    this.energy=opts.binding ? null : new Energy(home);
   }
 
   get habitat() { return this.world.parts.habitat; }
@@ -86,6 +92,7 @@ export class Life {
     if (typeof pending!=="boolean") throw Error("bad checkpoint");
     const migrated=h.reconcile(saved);
     this.world.restore(saved);
+    d.validate(this.dwelling,now,this.habitat.hand!=null);
     for (const k of keys) if (Object.hasOwn(saved,k)) this[k]=saved[k];
     if (!Number.isFinite(this.next) || this.next<0 ||
         !Number.isSafeInteger(this.errors) || this.errors<0 || !Array.isArray(this.history) ||
@@ -147,10 +154,12 @@ export class Life {
     const {sofa,...bins}=world.habitat.bins;
     if (!sofa.length) world.habitat={...world.habitat,bins};
     const point=this.lost?r.recovery.get(this.lostEdition):{at:r.cursor.a,clock:r.clock,end:r.end};
+    if (this.binding) data.source=this.binding.source;
+    if (this.legacy) data.legacy=this.legacy;
     save(this.store,{...data,...world,pending:!!this.pause,tab,
       edition:this.lostEdition??r.book.edition,link:this.lost??r.marks[r.book.edition]?.link??null,
       ...point});
-    if (!this.pause) this.publish(this.clock());
+    if (!this.pause && !this.turn) this.publish(this.clock());
   }
   publish(now) { return continuity.publish(this,now); }
   record(...args) { reflection.record(this,...args); }
@@ -168,10 +177,11 @@ export class Life {
     const changed=waking||!same(this.projected_device,medium);
     this.projected_device=medium;
     const planner=this.health();
+    this.report?.({activity:this.dwelling.current?.id??this.activity,nextAt:this.next,planner:planner.mode,reason:planner.fault??undefined});
     save(this.out,{schema:1,at:Math.trunc(now),seq:++this.seq,status:["blocked","deferred"].includes(planner.mode)?"deferred":"active",
       activity:this.activity,planner,home,title:r.book.title,edition:r.book.edition,room:r.observe(),
       habitat:h.public(this),cursor:r.tick(),clock:r.clock,duration:r.duration,since:this.since,next_at:Math.trunc(this.next),
-      untilEnd:this.until,history:this.history,budget:this.energy.meter(now),memo:this.memo,bili:this.bili,busy:this.pause,notice:this.notice});
+      untilEnd:this.until,history:this.history,budget:this.energy?.meter(now),memo:this.memo,bili:this.bili,busy:this.pause,notice:this.notice});
     if (!this.pause && (changed || now-this.projected>=(this.glance?3:55))) this.publish(now);
   }
   pose(now,what) {
@@ -226,31 +236,12 @@ export class Life {
     } finally { clearInterval(timer); }
   }
 
-  consider(now,clock,invited) {
-    return this.#using(()=>this.#consider(now,clock,invited));
-  }
-  async #consider(now,clock,invited) {
-    const last=invited?"lastInvited":"lastOpportunity";
-    if (this.pause || this.pendingLine || this.dwelling.current || (this[last] && now-this[last]<86400) ||
-        now-this.last_call<60 || device.current(this,now*1000) || !course.okToSend(this,now)) return {ok:false,reason:"unavailable"};
-    try { if (await this.channel.open()!==true) return {ok:false,reason:"route"}; }
-    catch { return {ok:false,reason:"route"}; }
-    if (this.closed) return reject("busy");
-    this[last]=Math.floor(now);
-    this.persist();
-    this.invited=invited;
-    this.opening=true;
-    try {
-      await this.decide(now,clock);
-      return {ok:true,stage:this.pendingLine?"chosen":this.health().mode==="ready"?"quiet":"deferred"};
-    } finally { this.opening=false; this.invited=false; }
-  }
-
   // No local alarm loop. driveLife serializes these effect callbacks and
   // owns every deadline, including retry, budget and interrupted restart.
   async frame() {
     const {mode,clock,stopped}=this.input;
     if (this.closed || stopped?.() || this.pause) return null;
+    if (this.active && !this.active()) throw Error("invalid_binding");
     const now=mode==="serve"?clock():this.input.now;
     this.at=now;
     if (mode!=="invited") {
@@ -268,9 +259,9 @@ export class Life {
   begin() {
     const now=this.at, j=this.journal;
     this.turn={};
-    j.safe(j.begin,this,now,this.invited?"invitation":null);
-    this.turn.rid=this.energy.hold(now);
-    if (this.turn.rid==null) return {now,error:"budget_limit",renew:midnight(now)};
+    j.safe(j.begin,this,now);
+    this.turn.rid=this.energy?.hold(now);
+    if (this.energy && this.turn.rid==null) return {now,error:"budget_limit",renew:midnight(now)};
     this.last_call=Math.floor(now);
     this.pause="在想下一件事";
     this.persist();
@@ -290,20 +281,25 @@ export class Life {
       if (c.sky && c.enabled && c.visitor && ["near","beside"].includes(q.contact) && c.place===this.habitat.at &&
           now>=c.sampled && now-c.sampled<9 && c.until>now && this.dwelling.current?.id!=="sleep") bank.sky=c.sky;
       course.attach(this,q,now,j.key,true);
-      if (this.invited && this.opening && q.courseFrame?.opening)
-        q.contactRequest={source:"owner_invitation",meaning:"对方明确邀请你联系。不是来信，不必发送。若决定主动联系，只选已获授权的设备和一句新写的普通文字，不引用其他对话。"};
       const packet=c.view.offer(this,{...q,associationBook:bank},now);
       const answer=this.turn.answer=await this.brain(structuredClone(packet));
+      if (this.closed && this.active) return null;
+      if (this.active && !this.active()) throw Error("invalid_binding");
+      if (answer.error && answer.renew) return {now:clock(),error:answer.error,renew:answer.renew};
       j.safe(j.context,answer);
       const reason=answer?.cause??answer?.error;
       this.fault=faults.has(reason)?reason:"usage";
-      this.energy.settle(this.turn.rid,answer.usage);
+      this.energy?.settle(this.turn.rid,answer.usage);
       if (answer.error) throw Error("model");
       const plan=answer.plan;
       this.fault="action";
       if (!record(plan)) throw Error("action");
       return {action:plan.action,seconds:plan.seconds,untilEnd:plan.untilEnd,now:clock()};
-    } catch (e) { return {now:clock(),error:this.fault,blocked:e.blocked===true}; }
+    } catch (e) {
+      if (this.closed && this.active) return null;
+      if (this.binding && ["invalid_binding","disconnected","budget_limit","pricing_missing","model_missing"].includes(e.message)) throw e;
+      return {now:clock(),error:this.fault,blocked:e.blocked===true};
+    }
   }
   async apply(interval) {
     const {q,answer,offered}=this.turn, {clock}=this.input, plan=answer.plan, j=this.journal;
@@ -353,6 +349,8 @@ export class Life {
     const at=this.input.clock();
     this.journal.safe(this.journal.finish,this,at,stage,this.turn.edit);
     this.turn=null;
+    this._continuous_at=undefined;
+    this.publish(at);
     this.emit(at);
   }
   async wait() {
@@ -402,7 +400,7 @@ export class Life {
     this.closed=true;
     this.input?.gate?.interrupt?.();
     if (this.#active) await new Promise(resolve=>{this.#drained=resolve;});
-    try { await this.pulse.close(this,this.clock()); this.persist(); this.r.mark(); }
-    finally { try { this.energy.close(); } finally { this.lease.close(); } }
+    try { if (!this.active || this.active()) { await this.pulse.close(this,this.clock()); this.persist(); this.r.mark(); } }
+    finally { try { this.energy?.close(); } finally { this.lease.close(); } }
   }
 }

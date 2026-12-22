@@ -33,6 +33,7 @@ export async function decide({state,role,actorId,sub,core,config,model,assembleA
   delete state.eyeFrame
   const lifeSource=state.courseFrame
   delete state.courseFrame
+  delete state.contactRequest
   // A turn inspecting a private image has no publication channel. Offering
   // contact on other turns must not suppress the choice to look around.
   if(frame?.image&&lifeSource){delete lifeSource.route;delete lifeSource.access}
@@ -56,7 +57,7 @@ export async function decide({state,role,actorId,sub,core,config,model,assembleA
   const actor=assembleActorTurn(role,'default_project',event,Date.now(),{root,deferMemory:true})
   if(!actor||actor.identity.length<100)throw Error()
   const quiet=event==='clock'&&!state.contact&&!state.window&&!personal.includes('attention')
-  const uniConfig={system_prompt:actor.identity+'\n\n'+protocol,thinking_level:core.mapThinkingLevel('low'),thinking_summary:false,max_tokens:768}
+  const uniConfig={system_prompt:protocol,thinking_level:core.mapThinkingLevel('low'),thinking_summary:false,max_tokens:768}
   // Prefer the common projection byte-for-byte. Only shrink optional material
   // if the current observation actually fills the transport.
   const facts=hd0LifeFacts(state)
@@ -86,27 +87,46 @@ export async function decide({state,role,actorId,sub,core,config,model,assembleA
     if(prior)packet.review={...state.review,previous:{id:prior.id,ago:prior.ago,...(feelingRef?{feelingRef}:{feeling:prior.feeling})}}
     return actor.context+'\n'+world+'\n'+(state.review?retrospective+'\n':'')+JSON.stringify(packet)
   }
-  let visualText=''
+  // Fit the actual capabilities first. Missing Life or an oversized live
+  // observation is a setup failure, never a cheaper turn without the choice.
+  let opportunity
+  if(lifeSource&&["presence","clock","arrival"].includes(event)){
+    const {lifeFrame}=await import("./life-frame.mjs")
+    opportunity=lifeFrame(lifeSource,state,actor,sub,hd0Personal,hd0House)
+    state.life=opportunity.view
+    uniConfig.system_prompt+=opportunity.prompt
+  }
+  let sight,details,image,visualText='',visionOffered=false
+  if(frame&&state.contact&&Array.isArray(frame.targets)){
+    const eyeWorld=await import('./eye-world.mjs')
+    details=eyeWorld.details
+    sight=await import(new URL('./vision.ts',import.meta.url))
+    const packet=frame.image?sight.visualPacket(frame,eyeWorld.roomEntities):undefined
+    if(packet){image=packet.part;visualText='\n'+packet.text}
+    uniConfig.system_prompt+='\n'+sight.viewPrompt(frame.targets,image?frame.age:undefined,details)
+    if(image)uniConfig.system_prompt+='\n若本机相册已开启，你自己想留住刚看到的这一幕，才可在顶层加 "keepPhoto":true。只请求在本机留一张脱敏照片，不代表已保存。可省略。'
+    visionOffered=true
+  }
   const size=()=>Buffer.byteLength(payload()+visualText)+Buffer.byteLength(uniConfig.system_prompt)
-  // Drop redundant menu annotations before losing a line of reading context.
-  // Reserve a small budget for the actor's own thread before projecting evidence;
-  // never refer to reading lines or memories removed from the request.
-  const targetBytes=(lifeSource?.access?13200:lifeSource?14080:16384)-(frame?.image?2200:frame?600:0)
-  if(quiet && size()>Math.min(targetBytes,16384-1024))
-    uniConfig.system_prompt=uniConfig.system_prompt.replace(protocol,clockProtocol)
-  if(size()>targetBytes)world=describe(false)
-  while(size()>targetBytes && state.items?.length>1)state.items.pop()
-  while(size()>targetBytes && state.lines?.length>1){
+  if(quiet&&size()+Buffer.byteLength(actor.identity)+2>15360)uniConfig.system_prompt=uniConfig.system_prompt.replace(protocol,clockProtocol)
+  if(state.life?.outside)uniConfig.system_prompt=uniConfig.system_prompt.replace("不要对外发布。","除本轮明确授权的 outsideLine 外，不对外发布。")
+  uniConfig.system_prompt=actor.identity+'\n\n'+uniConfig.system_prompt
+  if(size()>16384)world=describe(false)
+  if(size()>16384&&opportunity)uniConfig.system_prompt=uniConfig.system_prompt.replace(opportunity.prompt,opportunity.brief)
+  while(size()>16384 && state.items?.length>1)state.items.pop()
+  while(size()>16384 && state.lines?.length>1){
     state.lines.pop()
     state.partialLines=true
   }
   if(size()>16384)delete state.review
-  if(size()>16384){
-    const bounded=actor.refit(16384-size()+Buffer.byteLength(actor.context))
-    if(!bounded)throw Error()
+  // A tighter history may invalidate a reflection reference and put its
+  // text back on the wire; remeasure the entire request after each refit.
+  while(size()>16384){
+    const room=16384-size()+Buffer.byteLength(actor.context)
+    const bounded=room>0&&actor.refit?.(room)
+    if(!bounded||Buffer.byteLength(bounded.context)>room)throw Error("actor envelope overflow")
     Object.assign(actor,bounded)
   }
-  if(size()>16384)throw Error()
   let weave
   if(bank && !state.window && ["clock","presence"].includes(event)){
     const basePrompt=uniConfig.system_prompt
@@ -122,40 +142,8 @@ export async function decide({state,role,actorId,sub,core,config,model,assembleA
       }
     }catch{delete state.weave;uniConfig.system_prompt=basePrompt;weave=undefined}
   }
-  let opportunity
-  if(lifeSource&&["presence","clock","arrival"].includes(event)){
-    let base=uniConfig.system_prompt
-    try{
-      const {lifeFrame}=await import("./life-frame.mjs")
-      opportunity=lifeFrame(lifeSource,state,actor,sub,hd0Personal,hd0House)
-      state.life=opportunity.view
-      if(state.life.outside)base=base.replace("不要对外发布。","除本轮明确授权的 outsideLine 外，不对外发布。")
-      uniConfig.system_prompt=base+opportunity.prompt
-      if(size()>16384)world=describe(false)
-      if(size()>16384)uniConfig.system_prompt=base+opportunity.brief
-      if(size()>16384)throw Error("optional projection full")
-    }catch{delete state.life;opportunity=undefined;uniConfig.system_prompt=base.replace("除本轮明确授权的 outsideLine 外，不对外发布。","不要对外发布。")}
-  }
   const {allowsUtterance}=actor
   const reviewShown=!!state.review
-  let sight, details, image, visionOffered=false
-  if(frame&&state.contact&&Array.isArray(frame.targets)){
-    const before=uniConfig.system_prompt
-    try{
-      const eyeWorld=await import('./eye-world.mjs')
-      const roomEntities=eyeWorld.roomEntities
-      details=eyeWorld.details
-      const path=new URL('./vision.ts',import.meta.url)
-      sight=await import(path)
-      const packet=frame.image?sight.visualPacket(frame,roomEntities):undefined
-      if(packet){image=packet.part;visualText='\n'+packet.text}
-      uniConfig.system_prompt+='\n'+sight.viewPrompt(frame.targets,image?frame.age:undefined,details)
-      if(image)uniConfig.system_prompt+='\n若本机相册已开启，你自己想留住刚看到的这一幕，才可在顶层加 "keepPhoto":true。只请求在本机留一张脱敏照片，不代表已保存。可省略。'
-      if(size()>16384)world=describe(false)
-      if(size()>16384)throw Error()
-      visionOffered=true
-    }catch{uniConfig.system_prompt=before;image=undefined;visualText=''}
-  }
   // Memory uses the remaining bytes. It cannot rewrite this turn's instructions.
   const extra=actor.supplement?.(16384-size())
   if(extra)Object.assign(actor,extra)
@@ -212,8 +200,7 @@ export async function decide({state,role,actorId,sub,core,config,model,assembleA
   try{linked=weave?.finish(obj.association)}catch{/* a bad private edit cannot cancel the real action */}
   const privatePhrase=s=>!!linked?.privatePhrase(s)||[opportunity?.view?.thought?.theme,obj.reach?.theme].some(k=>typeof k==="string"&&k&&s.includes(k))
   const speech=!cautious&&state.contact&&typeof publicLine==="string"&&publicLine.trim()&&[...publicLine].length<=108&&!privatePhrase(publicLine)&&allowsUtterance(publicLine)?publicLine:undefined
-  let lifeUpdate
-  try{lifeUpdate=opportunity?.finish(obj,speech,body,s=>!!linked?.privatePhrase(s))}catch{}
+  const lifeUpdate=opportunity?.finish(obj,speech,body,s=>!!linked?.privatePhrase(s))
   const eyeChoice=visionOffered&&!body?sight.chooseView(sight.createVision(),obj.vision,{
     world:"hd0",actor:actorId,visible:frame.targets,details,available:true,now:Date.now()
   }):undefined

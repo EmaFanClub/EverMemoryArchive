@@ -41,8 +41,7 @@ function choices(l,now) {
   if (job) return job.end>now?{break_activity:"停下当前活动"}:{};
   const allowed=l.actions(now), at=l.habitat.at, result={};
   for (const k of allowed) {
-    if (d.IDS.includes(k) && k!=="refill" && l.next-Math.floor(now)>=Math.min(60,d.DURATION[k]))
-      result[k]=d.LABEL[k];
+    if (d.local(k,now,l.next)) result[k]=d.LABEL[k];
   }
   if (allowed.includes("move")) for (const [k,name] of Object.entries(h.PLACES))
     if (k!==at) result["move."+k]="走到"+name;

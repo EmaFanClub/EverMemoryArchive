@@ -2,11 +2,10 @@
 import { execFile } from "node:child_process";
 import { lstatSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual as equal } from "node:util";
 import { Life } from "./service.mjs";
 import { openGate } from "./gate.mjs";
-import { ROOT, ACTOR, STATE, PERSONA, INSTALLED } from "./identity.mjs";
+import { ROOT, ACTOR, STATE, INSTALLED } from "./identity.mjs";
 import { owned, read, key } from "./io.mjs";
 export { Life };
 export { Book } from "./reading.mjs";
@@ -23,7 +22,8 @@ function invoke(name,packet,seconds,mode) {
     const child=execFile(process.execPath,["--no-warnings",file,...(mode?[mode]:[])],
       {cwd:dirname(here),timeout:seconds*1000,killSignal:"SIGKILL",maxBuffer:512*1024,windowsHide:true},(err,out)=>{
         try {
-          if (mode) return resolve(!err && out.trim()===(mode==="check"?"locked":"confirmed"));
+          if (mode) return resolve(!err && out.trim()==="rejected" ? "rejected" :
+            !err && out.trim()===(mode==="check"?"locked":"confirmed"));
           const lines=out.split(/\r?\n/).filter(s=>s.startsWith("LIFE "));
           if (lines.length!==1 || Buffer.byteLength(lines[0])>=80000 || err?.killed) throw Error();
           const result=JSON.parse(lines[0].slice(5));
@@ -49,29 +49,13 @@ function boundChannel(home) {
   let spec;
   try { spec=grant(); } catch { return null; }
   if (!spec || spec.actor!==ACTOR || !key(spec.pin) || !regular(join(here,"private-route.mjs"))) return null;
-  const file=join(ROOT,dirname(dirname(PERSONA)),"worlds","qqbot-world.sqlite");
-  // Do not offer an unavailable channel and spend a daily attempt only to
-  // discover recent traffic. Recheck locally at handoff and at submission.
-  function ready(now) {
-    try {
-      if (!equal(grant(),spec) || !regular(file)) return false;
-      const db=new DatabaseSync(file,{readOnly:true});
-      try {
-        db.exec("PRAGMA busy_timeout=250");
-        const {last}=db.prepare("SELECT max(created_at) AS last FROM messages WHERE channel_id LIKE 'qqbot:group:%'").get();
-        return !last || now-last/1000>=3600;
-      } finally { db.close(); }
-    } catch { return false; }
-  }
-  const send=async (text,stamp,invitation,proof)=>{
-    const now=Math.floor(Date.now()/1000),hour=(Math.floor(now/3600)+8)%24;
-    if (!Number.isSafeInteger(stamp) || now<stamp || now-stamp>=30 || (spec.anytime!==true && (hour<9 || hour>=22)) || !ready(now)) return false;
-    return invoke("private-route",{text,stamp,invitation,proof},9,"once");
-  };
+  const ready=()=>{ try { return equal(grant(),spec); } catch { return false; } };
+  const send=async (text,stamp,invitation,proof)=>ready()
+    ? invoke("private-route",{text,stamp,invitation,proof},9,"once") : "rejected";
   // Per-binding opt-in; defaults stay restricted to daytime after departure.
   send.anytime=spec.anytime===true;
   send.ready=ready;
-  send.open=()=>equal(grant(),spec) && invoke("private-route",null,5,"check");
+  send.open=()=>ready() && invoke("private-route",null,5,"check");
   return send;
 }
 
