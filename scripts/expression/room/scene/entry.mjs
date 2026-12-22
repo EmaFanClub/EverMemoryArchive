@@ -446,7 +446,8 @@ function advanceRoom(s, inp, c, dt, real) {
   const job = s.objects.job;
   const holdStep =
     job && (!job.actor || job.kind === "give") && !["walk", "face"].includes(job.phase);
-  stepRoom(s, halt || holdStep ? { x: 0, z: 0 } : inp, c, dt);
+  const contactStep = s.activities?.flow?.actor === 0 && s.activities.flow.contact;
+  stepRoom(s, halt || holdStep || contactStep ? { x: 0, z: 0 } : inp, c, dt);
   if (s.pat) for (const h of layers(s)) patTick(s, inp, c, dt, h);
   ledge(s, s.p, 0, before[0], dt);
   ledge(s, s.a, 1, before[1], dt);

@@ -12,6 +12,7 @@ import { linens } from "./laundry-model.mjs";
 import { walks, WALK_KEYS } from "./goals.mjs";
 import { locationOf, stack } from "./book-layout.mjs";
 import { topBook } from "./loan.mjs";
+import { contactState } from "./book-contact.mjs";
 import { editions } from "./editions.mjs";
 import { vinylSnapshot, primaryAction } from "./vinyl.mjs";
 import { fireRecord } from "./vinyl-bar.mjs";
@@ -84,10 +85,10 @@ function catalogue(s, card) {
   const mine = mapped("me", "up", false, "起身");
   const sit = { ...mapped("me", "sofa"), id: "mySofa" };
   const volume = reading
-    ? cue("closeBook", "合上书", "book", "activity:task:0:idle", false)
+    ? cue("closeBook", "放回茶几", "book", "activity:put:0", false)
     : paused
       ? cue("resume", "取回续读", "book", "activity:resume:0:read")
-      : cue("read", "拿起书", "book", "activity:task:0:read", false);
+      : cue("read", "拿起书", "book", "activity:take:0", false);
   const getWater = cue("fill", "去倒水", "cup", "prop:water:0");
   const waterBreak = reading
     ? cue(
@@ -97,8 +98,16 @@ function catalogue(s, card) {
         "activity:break:0" + (seat === "bed" && !s.library?.bins?.night?.length ? "" : ":table"),
       )
     : getWater;
+  const contact = contactState(s, 0);
   const pages = group("pages", "读书", "book", () =>
-    reading
+    contact === "moving" || contact === "held"
+      ? page("手里的书",
+          contact === "held"
+            ? cue("continue", "接着做", "book", "activity:continue:0", false)
+            : cue("hold", "停在这里", "pause", "activity:hold:0", false),
+          cue("cancel", "收手", "stop", "activity:cancel:0", false),
+          talk, mapped("me", "carry", false, "展开书页"))
+      : reading
       ? page(
           "书页",
           cue("next", "下一页", "book", "activity:next:0", false),
@@ -157,7 +166,7 @@ function catalogue(s, card) {
       if(s.sofa?.pads?.some(p=>p.t<1&&(p.who===0||p.old===0)))return blocked("等抱枕放稳");
       const saved=me?.paused?.some(m=>m.id==="read" && m.summary?.volume===bookIndex);
       return saved ? cue("resume","取回这本书","book","activity:resume:0:read") :
-        cue("read","拿起这本书","book","activity:task:0:read",false);
+        cue("read","拿起这本书","book","activity:take:0",false);
     }
     if(movable && origin!=="table")
       return node("toTable","取到茶几","book",()=>globalThis[Symbol.for("HD0.shared.books")](bookIndex,origin,"table"),"shared");
@@ -839,7 +848,7 @@ function catalogue(s, card) {
       !!partner,
       live ? [home.rev,s.house.revision] : null,
       seat,
-      bookID,
+      bookID, contact,
       me?.task,
       origin,
       bookIndex!==null ? [s.house?.layout,bookTop,s.library && topBook(s.library)] : null,

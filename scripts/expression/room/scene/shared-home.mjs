@@ -1,3 +1,5 @@
+import { startContact } from "../../../../packages/ema/src/expression/contact.ts";
+import { contactCommand, observedLeaf } from "./book-contact.mjs";
 import {isHandover} from "./intent.mjs";
 import { visiting, handleVisit } from "./visit-actions.mjs";
 import {observeHouse,stageHouse,walkToWork} from "./dwelling-pose.mjs";
@@ -74,6 +76,8 @@ function updateSpread(s,frame,h,make) {
         book.open=her.book.open;
         book.phase=her.book.phase;
       }
+      if (h.revision <= state.revision + 1 && !state.affection && !state.joint)
+        observedLeaf(her.book, book);
       her.book=book;
       state.page=h.page;
     }
@@ -119,19 +123,24 @@ function projectHome(s,frame,make) {
   const refresh=unchanged && state.layout===h.layout && !state.changed &&
     (!state.affection?.reading || (state.held===h.hand && frame.home && !frame.home.active &&
       frame.activity==="reading" && !state.dwelling?.active)) && (!state.pair || (sameLoan && state.held===h.hand)) &&
-      !s.activities?.flow && !l.job;
+      (!s.activities?.flow || (s.activities.flow.actor===0 && s.activities.flow.contact && sameLoan)) && !l.job;
   if((same&&!changedHome) || refresh){
+    updateSpread(s,frame,h,make);
     if(!same){
       continueApproach(s,h.revision);
       state.revision=h.revision;
     }
     observeHouse(s,frame);
-    updateSpread(s,frame,h,make);
     if(!state.local && !state.projection) state.projection=key;
     return true;
   }
   // No delayed dispatch across a change in authoritative pose.
   if(state.affection&&!state.local){state.changed=true;return false;}
+  // A superseding layout must not wait indefinitely for a held transfer.
+  const localFlow = s.activities?.flow;
+  if (localFlow?.actor === 0 && localFlow.contact && !sameLoan && h.layout > state.layout) {
+    contactCommand(s, 0, "cancel");
+  }
   // Do not displace an item during a local pickup, or snap an actor out of a pair.
   let mine=l.loans?.[0];
   if(s.reading||s.wantBook||l.job||s.activities?.flow)return false;
@@ -183,6 +192,21 @@ function projectHome(s,frame,make) {
       s.places.roles[1]=structuredClone(slot);
     }
     const actor=actors(s)[1], source=actors(pose)[1];
+    const previous = actor.book;
+    delete actor.displayTransfer;
+    // Project the existing receipt only at the actual support, without locking
+    // the visitor's route. A cold start or a skipped decision is not a pickup.
+    const atSupport = h.at === "night" || h.at === "table";
+    if (atSupport && state.revision >= 0 && h.revision === state.revision + 1 &&
+        !state.local && state.support === h.at && s.places.active < 0 &&
+        Math.hypot(s.a.x - pose.a.x, s.a.z - pose.a.z) < .04) {
+      const taking = !previous && source.book && l.bins[h.at]?.at(-1) === h.hand;
+      const dropping = previous?.id != null && !source.book && h.bins[h.at]?.at(-1) === previous.id;
+      if (taking || dropping) actor.displayTransfer = {
+        actor: 1, site: h.at, phase: taking ? "lifting" : "lowering", contact: startContact(),
+        book: taking ? source.book : previous,
+      };
+    }
     actor.task=source.task;
     if(source.book)actor.book=structuredClone(source.book);
     else delete actor.book;
@@ -199,6 +223,7 @@ function projectHome(s,frame,make) {
   state.revision=h.revision;
   state.layout=h.layout;
   state.held=h.hand;
+  state.support=h.at;
   state.page=h.page;
   observeHouse(s,frame);
   return true;

@@ -1,4 +1,5 @@
 import * as T from "three";
+import { gripProfile, gripRotation, palmOffset } from "./grip.ts";
 import { neutral } from "./neutral.mjs";
 import { snow } from "./avatar.mjs";
 import { Q, V, clamp, Y, slerp, pitch, rot } from "./math.mjs";
@@ -31,6 +32,8 @@ function createPair(stage, assets) {
       let q = Q().setFromUnitVectors(src, goal.clone().sub(a).normalize()).multiply(wp(k));
       B[k].quaternion.copy(B[k].parent.getWorldQuaternion(Q()).invert().multiply(q));
     };
+    const grips = actor.motionOnly ? [] : ["L","R"].map(side =>
+      gripProfile(side, Object.values(meshes), key => B[key] && pos(key), Q()));
     const limbs = {};
     for (const side of ["L", "R"])
       for (let [one, two, end] of [
@@ -100,18 +103,32 @@ function createPair(stage, assets) {
         ik("Foot" + k, ft.p, ft.pole, ft.basis);
         setQ("Foot" + k, ft.r);
         const dir = arm.dir.clone().normalize(),
-          goal = arm.p.clone().addScaledVector(dir, -0.033);
+          goal = arm.p.clone().addScaledVector(dir, -palmOffset);
         ik("Hand" + k, goal, arm.pole, arm.basis);
         let x = dir.clone().multiplyScalar(s),
           z = x.clone().cross(arm.n).normalize(),
           y = z.clone().cross(x).normalize();
-        setQ("Hand" + k, Q().setFromRotationMatrix(new T.Matrix4().makeBasis(x, y, z)));
+        const palm = Q().setFromRotationMatrix(new T.Matrix4().makeBasis(x, y, z));
+        if (arm.grip) {
+          // Distribute axial roll into the forearm without moving its endpoints.
+          const lower = "LowerArm" + k;
+          const axis = pos("Hand"+k).sub(pos(lower)).normalize();
+          const forearm = wp(lower).multiply(w[lower].clone().invert());
+          const delta = palm.clone().multiply(forearm.clone().invert());
+          const roll = 2 * delta.w * (axis.x*delta.x + axis.y*delta.y + axis.z*delta.z);
+          setQ(lower, Q().setFromAxisAngle(axis, roll * .82 * arm.grip).multiply(forearm));
+        }
+        setQ("Hand"+k, palm);
+        if (arm.grip) for (const digit of ["Index","Thumb"]) {
+          const name = digit+"Proximal"+k;
+          if (B[name]) setQ(name,palm.clone().multiply(gripRotation(arm,k,digit)));
+        }
         for (let digit of ["Index", "Middle", "Ring", "Little"])
           for (let seg of ["Proximal", "Intermediate", "Distal"]) {
             let name = digit + seg + k;
             if (B[name])
               B[name].quaternion.multiply(
-                pitch((seg === "Distal" ? 0.22 : 0.42) * (arm.curl ?? 0.67)),
+                pitch((seg === "Distal" ? 0.22 : 0.42) * (arm.curl ?? 0.67) * (1 - (arm.grip ?? 0))),
               );
           }
       }
@@ -154,7 +171,7 @@ function createPair(stage, assets) {
       }
       base.updateMatrixWorld(true);
     }
-    return { draw, pos };
+    return { draw, pos, grips };
   });
   return { actors, rigs };
 }

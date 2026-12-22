@@ -1,4 +1,5 @@
 import * as T from "three";
+import { gripProfile, gripRotation } from "./grip.ts";
 import type { Character } from "../contracts/rig.ts";
 import type { ActorPose } from "../contracts/pose.ts";
 
@@ -162,7 +163,9 @@ export function attachPartner(stage:T.Group, reference:Character, pack:PartnerPa
     if(!pose.has(target))throw Error("Missing motion joint: "+target);
     const src=position(target);
     const correct=quat().fromArray(header.joints[target].r).normalize();
-    return {bone,pivot,name,side,hair,skirt,target,src,correct};
+    const digit = /^(Thumb|Index)/.exec(name)?.[1];
+    const base = digit && header.joints[digit+"Proximal"+side] ? position(digit+"Proximal"+side) : null;
+    return {bone,pivot,name,side,hair,skirt,target,src,correct,digit,base};
   });
   root.updateMatrixWorld(true);
   const skeleton=new T.Skeleton(nodes.map(n=>n.bone));
@@ -174,6 +177,9 @@ export function attachPartner(stage:T.Group, reference:Character, pack:PartnerPa
     root.add(m);
     return m;
   });
+  const grips = ["L","R"].map(side => gripProfile(side,meshes,
+    k => header.joints[k] ? position(k) : undefined,
+    quat().fromArray(header.joints["Hand"+side].r).normalize()));
   const face=meshes.find(m=>m.morphTargetDictionary?.blink!==undefined);
   const outfit=meshes.find(m=>m.morphTargetDictionary?.seated!==undefined);
   function morph(key:string,value:number){
@@ -238,7 +244,15 @@ export function attachPartner(stage:T.Group, reference:Character, pack:PartnerPa
         const axis=dir.fromArray(child.p).sub(src).applyQuaternion(q).normalize();
         q.premultiply(spin.setFromUnitVectors(axis,temp.copy(next.p).sub(joint.p).normalize()));
       }
-      p.add(temp.copy(pivot).sub(src).applyQuaternion(q));
+      // V1 has a flat palette. Rotate every descendant around the
+      // proximal joint in the corrected wrist frame, preserving bind length.
+      const arm = f.arms[side==="L"?0:1];
+      if (n.base && n.digit && arm.grip) {
+        p.add(temp.copy(n.base).sub(src).applyQuaternion(q));
+        const bend = gripRotation(arm,side,n.digit);
+        q.copy(joint.q).multiply(bend).multiply(correct);
+        p.add(temp.copy(pivot).sub(n.base).applyQuaternion(q));
+      } else p.add(temp.copy(pivot).sub(src).applyQuaternion(q));
       if(longSeat&&n.hair&&name.endsWith(".3")){
         p.add(temp.set(0,.085*longSeat,-.053*longSeat).applyQuaternion(hip.q));
       }
@@ -251,5 +265,5 @@ export function attachPartner(stage:T.Group, reference:Character, pack:PartnerPa
     morph("low",T.MathUtils.clamp(f.low??0,-1,1));
     root.updateMatrixWorld(true);
   };
-  return {root,meshes,skeleton,sync};
+  return {root,meshes,skeleton,sync,grips};
 }
