@@ -44,7 +44,7 @@ def attach(l,q,now,key,normal):
     if not key:return
     data=dict(now=int(now),turn=key,company=company(l,now),prior=valid(l))
     if normal:
-        data['spans']={k:43200 if k=='sleep' else dwelling.DURATION[k] for k in q['allowed'] if k in dwelling.DURATION}
+        data['spans']={k:dwelling.DURATION[k] for k in q['allowed'] if k in dwelling.DURATION}
         offered=getattr(l,'opening',False) is True
         if data['company']=='away' and (idea(l,now) or offered) and ok_to_send(l,now):
             if offered:data['opening']=True
@@ -69,13 +69,6 @@ def finish(l,q,answer,plan,j,now,normal):
     a=update.get('audit')
     if (type(x) is not dict or x.get('scope')!=SCOPE or x.get('v')!=1
         or type(a) is not dict or len(json.dumps(x))>2400):return
-    # Decision and physical clock are distinct. Never move an existing alarm
-    # for an attention-only judgment, a failed action or an unrelated job.
-    job=l.dwelling['current']
-    if (normal and job and job['key']==j.key and job['id']==plan.get('action')
-        and a.get('duration')==job['end']-job['start'] and type(a.get('delay')) is int
-        and max(60,a['duration'])<=a['delay']<=plan.get('seconds',0)):
-        l.next=job['start']+a['delay']
     if a.get('change')=='attempt':
         mode=a.get('channel')
         effect=l.contact.effect or {}
@@ -94,6 +87,8 @@ def finish(l,q,answer,plan,j,now,normal):
     l.course=x
     j.safe(j.course,a,frame['company'],q.get('socialWindow') is True)
     l.persist()
+    # Only the shared driver may use the checked duration to adjust a real turn.
+    if normal:return {k:a[k] for k in ('delay','duration') if type(a.get(k)) is int}
 
 
 def propose(l,frame,plan,update,key,now):

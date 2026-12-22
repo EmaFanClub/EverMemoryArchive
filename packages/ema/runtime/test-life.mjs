@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import {mkdtempSync,readdirSync,rmSync,readFileSync} from "node:fs";
 import {execFileSync} from "node:child_process";
+import {DatabaseSync} from "node:sqlite";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {assemble} from "./build-life.mjs";
@@ -18,6 +19,12 @@ try {
     cwd:join(image,"life"),encoding:"utf8",input:readFileSync(new URL(file,import.meta.url)),timeout:30000,
     env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,HOME:home,USERPROFILE:home,
          TEMP:home,TMP:home,PYTHONNOUSERSITE:"1",LIFE_HOME:join(home,".local/share/ema-offline-life/state")}});
+  const gate=new DatabaseSync(join(home,"writer.sqlite"));
+  try {
+    gate.exec("BEGIN IMMEDIATE");
+    assert.equal(check("./headless-check.py","lease").trim(),"busy");
+  } finally {gate.close();}
+  assert.equal(check("./headless-check.py","lease").trim(),"admitted");
   const report=JSON.parse(check("./headless-check.py"));
   check("./life/check_continuous.py");
   assert.equal(report.viewers,0);
@@ -29,5 +36,5 @@ try {
   assert.deepEqual(resumed,first);
   const demo03={actor:resumed.actor,world:resumed.worldState.world,next:resumed.next,
     cupMl:resumed.dwelling.cups[1],receipts:resumed.rows.length,stage:resumed.rows[0].execution.stage};
-  console.log(JSON.stringify({...report,roomFiles,demo03}));
+  console.log(JSON.stringify({...report,roomFiles,demo03,sharedLease:true}));
 }finally{rmSync(home,{recursive:true,force:true});}

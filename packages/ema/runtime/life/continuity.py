@@ -198,7 +198,7 @@ def _terminal(rows, now):
                     or stage not in ('completed', 'cancelled')
                     or not all(type(t) is int and t > 0 for t in (key, issued, start, until, at, packet['end']))
                     or not issued <= start <= packet['end'] <= now
-                    or not 0 < until-start <= (43200 if action == 'sleep' else DURATION[action])
+                    or not 0 < until-start <= DURATION[action]
                     or not start <= at <= until
                     or (stage == 'completed' and at != until)
                     or not now - EVENT_WINDOW < at <= now):

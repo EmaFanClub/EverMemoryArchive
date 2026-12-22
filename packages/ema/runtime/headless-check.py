@@ -8,6 +8,14 @@ def forbid(event,args):
         raise AssertionError('unexpected network operation')
 
 sys.addaudithook(forbid)
+if sys.argv[1:] == ['lease']:
+    from keeper import exclusive
+    try:
+        with exclusive(Path.home()):print('admitted')
+    except BlockingIOError:
+        print('busy')
+    raise SystemExit
+
 # Install the clock before importing Life: its tick and decision defaults
 # capture time.time. Only the two disposable DEMO-03 processes use this.
 if sys.argv[1:]:
@@ -127,6 +135,26 @@ with exclusive(home):
         assert receipt.call_count==1 and receipt.call_args.args[0] is b
         assert len(gate.waits)==1 and b.next==alarm and b.energy.meter(now+2)==budget
     b.close()
+# Interrupt after a successful apply, before the terminal checkpoint.
+# Recovery never replays the turn or shortens a legitimate long interval.
+import course
+sandbox=Path.home()/'pending'
+def long_rest(_):
+    return dict(plan=dict(action='rest',seconds=3600),
+                lifeUpdate=dict(course=dict(v=1,scope=course.SCOPE),audit={}),
+                usage=dict(cache_write=10,cache_read=0,output=1))
+p=Life(sandbox,now,long_rest)
+saved={}
+def snapshot(*_):saved.update(json.loads((sandbox/'resume.json').read_bytes()))
+with patch('reflection.commit',side_effect=snapshot):p.decide(now,lambda:now)
+p.close()
+assert saved['pending'] and saved['next']==now+3600
+saved['next']+=.25  # older readers stored fractional Unix deadlines
+(sandbox/'resume.json').write_text(json.dumps(saved),encoding='utf8')
+p=Life(sandbox,now+1,long_rest)
+assert p.next==now+3601
+p.close()
+
 # Exercise the actual owner loop with a different world and a failed port.
 # The injected instance knows neither a dwelling nor a reading cursor.
 events=[]

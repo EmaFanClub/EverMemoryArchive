@@ -1,4 +1,6 @@
-"""Single writer, headless. No renderer, chat bridge, TTS, desktop session or exposed port."""
+"""Installed-world IO for EMA's shared Life driver. Keeps the existing
+reader, Unix port, grants and journals; it never runs its own scheduler."""
+from kernel import call
 from pathlib import Path
 import os,json,sys,subprocess as sp,datetime as dt,time,math,re
 from energy import Energy,CST,midnight
@@ -43,8 +45,9 @@ class Life:
     def __init__(self,home,now,brain=None,world=web):
         self.home=home;home.mkdir(exist_ok=True,parents=True)
         self.out=home/'now.json';self.store=home/'resume.json'
-        # Model worker computes a value only. The original owner remains
-        # the sole clock, IO, journal and budget writer.
+        # Refuse a managed checkpoint before opening its ledger or reader.
+        if self.store.exists() and 'source' in read(self.store):
+            raise ValueError('managed checkpoint')
         self.pump_calls=brain is None
         self.pumped=0.
         self.energy=Energy(home);self.brain=brain or (lambda q:proc('plan.mjs',q,50))
@@ -52,7 +55,7 @@ class Life:
         self.r=Room(home/'reader',bili=world)
         next(x for x in self.r.tab['links'] if x['op']=='bili')['by']='Penguin  /  只读'
         self.seq=read(self.out).get('seq',0)
-        self.fault=None;self.activity='resting';self.until=False;self.next=int(now)+5;self.bili='unverified'
+        self.fault=None;self.activity='resting';self.until=False;self.next=call('restore',dict(now=now));self.bili='unverified'
         self.frozen=False;self.pause='';self.notice='';self.history=[];self.since=int(now)
         self.last_web=0;self.last_shelf=0;self.errors=0;self.last_call=0
         self.memo=None;self.failed_until=0;self.seen=[];self.outcome='';self.prevent=False
@@ -122,10 +125,12 @@ class Life:
         if d.get('edition')==r.book.edition and r.cursor['a']==d.get('at'):
             r.clock=min(d.get('clock',0),r.duration);r.end=bool(d.get('end'))
         r.shot=2 if self.activity=='browsing' else 0
-        if d.get('pending'):
-            self.notice='上次操作中断，保留已预扣的额度';self.next=max(self.next,now+300)
-        # Do not replay missed decisions, elapsed pages, or screen time on resume.
-        self.next=max(int(now)+2,self.next)
+        if d.get('pending'):self.notice='上次操作中断，保留已预扣的额度'
+        # The old reader wrote time.time()+300 on interrupted restarts.
+        # Round only those legacy fractional seconds up, never wake early.
+        if type(self.next) is float and self.next>0 and math.isfinite(self.next):
+            self.next=math.ceil(self.next)
+        self.next=call('restore',dict(now=now,previous=dict(next=self.next,pending=bool(d.get('pending')))))
         return migrated
     @staticmethod
     def fields():return ('fault','next','until','since','activity','last_web','last_shelf','last_call','errors','history','notice','bili','memo','failed_until','seen','outcome','prevent','lingering','sight','last_attention','last_visit','retrospect','pulseSlots','attended','associations','course','courseTurn','offeredIdea','lineAttempt','departed','lastOpportunity','lastInvited')
@@ -204,15 +209,10 @@ class Life:
     def pose(self,now,what):
         self.activity=what;self.r.shot=2 if what=='browsing' else 0
         self.since=int(now)
-    def run_plan(self,p,now,*,offered=None):
+    def run_plan(self,p,now,*,offered=None,interval=None):
         r=self.r;a=p.get('action')
         if a not in self.actions(now):raise ValueError('not offered')
-        delay=p.get('seconds')
-        # untilEnd is a valid wake condition by itself. Keep the ordinary
-        # minimum spacing, then let the existing page estimate / end win.
-        if a in ('next','read') and p.get('untilEnd') is True and 'seconds' not in p:
-            delay=60
-        if type(delay)!=int or not 60<=delay<=43200:raise ValueError('bad time')
+        delay=interval if interval is not None else call('seconds',self._selection(p,now))
         habitat.validate_target(self,p)
         observation=perception.snapshot(self.habitat)
         thoughts=lingering.before(self,p,now,offered)
@@ -282,7 +282,9 @@ class Life:
         habitat.mark(self)
         self.until=self.activity=='reading' and p.get('untilEnd') is True
         if self.until:delay=max(delay,round(sum(.6+len(l['s'])/6.3+.1*sum(c in '，！？、。；' for c in l['s']) for l in r.lines[r.line:]))+8)
-        self.next=int(now)+delay
+        # A connector may persist a pending checkpoint before finish. Never
+        # pair an applied action with the previous, already-due alarm.
+        self.next=call('alarm',dict(now=now,interval=delay))
         self.outcome=a
         lingering.commit(self,thoughts,now)
         perception.remember(self.sight,observation)
@@ -290,7 +292,7 @@ class Life:
         # destination until that scene has actually been presented.
         if a in ('take','put','lower','moveVase'):
             perception.remember(self.sight,perception.snapshot(self.habitat))
-        return thoughts[3]
+        return thoughts[3] if interval is None else (thoughts[3],delay if self.until else None)
     def move_book(self,req,now):
         if self.pause:raise ValueError('busy')
         self.habitat=habitat.relocate(self.habitat,req)
@@ -328,100 +330,150 @@ class Life:
         finally:
             self.opening=False;self.invited=False
 
+    @staticmethod
+    def _selection(plan,now):
+        # Never put questions, model text, frames or private plans on the control pipe.
+        return dict(now=now,**{k:plan[k] for k in ('action','seconds','untilEnd') if k in plan})
+
     def decide(self,now,clock=time.time):
-        e=self.energy
-        if self.prevent:return
+        return self._drive('invited',now,0,clock)
+
+    def tick(self,now,elapsed,clock=time.time):
+        return self._drive('tick',now,elapsed,clock)
+
+    def serve(self,gate,stop):
+        self._drive('serve',time.time(),0,time.time,gate,stop)
+
+    def _drive(self,mode,now,elapsed,clock,gate=None,stop=None):
         j=self.journal
-        j.safe(j.begin,self,now,'invitation' if self.invited else None)
-        edit=None;result='interrupted'
-        rid=e.hold(now)
-        if rid is None:
-            self.next=midnight(now)+2;self.notice='今日额度预留不足，明天再想';self.until=False
-            self.emit(now);self.persist()
-            j.safe(j.finish,self,now,'budget')
-            return
-        self.last_call=int(now);self.pause='在想下一件事'
-        self.persist();self.emit(now)
-        try:
-            self.fault='transport'
-            observation=self.question(now)
-            self.pulse.discard(now)
-            reflection.offer(self,observation,now)
-            offered=frozenset(observation["onMind"])
-            j.safe(j.offered,self,observation)
-            # Existing paid decisions only. Do not add an event, wakeup,
-            # attention opportunity, action, or raw archive to the projection.
-            c=self.contact
-            bank=dict(now=int(now),graph=self.associations)
-            if (c.sky and c.enabled and c.visitor and observation.get('contact') in ('near','beside')
-                and c.place==self.habitat['at'] and 0<=now-c.sampled<9 and c.until>now
-                and (self.dwelling['current'] or {}).get('id')!='sleep'):
-                bank['sky']=c.sky
-            observation['associationBook']=bank
-            course.attach(self,observation,now,j.key,True)
-            if self.invited and self.opening and observation.get('courseFrame',{}).get('opening'):
-                observation['contactRequest']={'source':'owner_invitation','via':'Ema',
-                    'meaning':'Ema 转达了姐姐的邀请：她现在希望收到你亲自写的一句 QQ。不是群里的来信。你可以不发；如果也想和她说话，请用自己的话新写一句，选择 life.media 中可用的设备。不是课堂练习，决定发送时会真的发到绑定的私人群。只用普通文字和中文标点，不转述私下的谈话。'}
-            answer=self.brain(eyes.offer(self,observation,now))
-            observation.pop('associationBook',None)
-            j.safe(j.context,answer)
-            reason=answer.get('cause',answer.get('error'))
-            self.fault=reason if isinstance(reason,str) and reason in FAULTS else 'usage'
-            if not answer.get('usage'):raise ValueError('no counts')
-            e.settle(rid,answer['usage'])
-            if answer.get('error'):raise ValueError('model')
-            self.fault='action'
-            self.pause='正在翻看';now=int(clock())
-            plan=answer.get('plan')
-            if type(plan) is dict and 'publicLine' in plan:
-                line=public_line(observation,plan)
-                if line:plan['publicLine']=line
-                else:del plan['publicLine']
-            if type(plan) is dict and isinstance(plan.get('note'),str) and reflection.copies(
-                    plan['note'],[m['feeling'] for m in self.retrospect['memories']]+[plan.get('review')]):
-                plan.pop('note')
-            proposal=reflection.accept(self,observation,answer,j.key) if type(plan) is dict else None
-            j.safe(j.selected,plan)
-            edit=self.run_plan(answer['plan'],now,offered=offered)
-            done=clock()
-            self.contact.commit(self,observation,answer['plan'],done)
-            eyes.resolve(self,observation,answer,done)
-            course.finish(self,observation,answer,plan,j,done,True)
-            info=reflection.commit(self,proposal,edit,done,observation)
-            if info:j.safe(j.reviewed,info)
-            # Household work only becomes a source at finish/cancel, never on dispatch.
-            if plan['action'] not in dwelling.IDS:
-                reflection.record(self,plan['action'],'applied',done,'life',j.key)
-            self.next+=max(0,int(done)-now)
-            self.errors=0;self.fault=None;result='ok'
-            # The graph is constructed by EMA, never taken from plan fields.
-            # Publish only after usage, permissions and the actual decision succeeded.
-            linked=answer.get('associationUpdate')
-            if type(linked) is dict:
-                graph=linked.get('graph')
-                if (type(graph) is dict and graph.get('v')==1 and type(graph.get('links')) is list
-                    and len(graph['links'])<=32 and type(graph.get('scope')) is str
-                    and len(graph['scope'])==64 and len(raw(graph).encode())<=32768):
-                    self.associations=graph
-                    j.safe(j.associated,linked.get('audit'))
-        except Exception as fail:
-            print('autonomy deferred',type(fail).__name__,'stage',self.fault,flush=True)
-            if isinstance(fail,RuntimeError):
-                self.prevent=True;self.notice='用量超出预留，已暂停自主请求'
-            self.errors+=1
-            if not self.notice or self.fault!='action':self.notice='自主决定暂时不可用，保留上次位置'
-            # No immediate retries. Clear a temporary outage within an hour; keep
-            # the existing slow backoff for non-transient account/setup failures.
-            ceiling=19200 if self.fault in ('auth','quota','setup','request') else 3600
-            self.next=int(clock())+min(ceiling,300*(2**min(6,self.errors-1)))
-            self.until=False;self.outcome='deferred'
-            result='blocked' if self.prevent else 'deferred'
-        finally:
-            self.pause=''
-            self.persist()
-            done=clock()
-            j.safe(j.finish,self,done,result,edit)
-            self.emit(done)
+        previous=time.monotonic()
+        edit=rid=observation=answer=offered=None
+
+        def effect(name,args):
+            nonlocal previous,now,elapsed,edit,rid,observation,answer,offered
+            if name=='frame':
+                if stop or self.pause:return None
+                if gate:
+                    now=clock()
+                    elapsed=time.monotonic()-previous
+                if mode!='invited':
+                    self._advance(now,elapsed)
+                job=self.dwelling['current']
+                return dict(now=now,next=self.next,prevent=self.prevent,errors=self.errors,
+                            occupiedUntil=job['end'] if job else None)
+            if name=='wait':
+                previous=time.monotonic()
+                if not stop:self.wait_for_events(gate,stop)
+                return not stop
+            if name=='idle':
+                self.emit(now)
+                return
+            if name=='begin':
+                edit=observation=answer=offered=None
+                j.safe(j.begin,self,now,'invitation' if self.invited else None)
+                rid=self.energy.hold(now)
+                if rid is None:return dict(now=now,error='budget_limit',renew=midnight(now))
+                self.last_call=int(now);self.pause='在想下一件事'
+                self.persist();self.emit(now)
+                return
+            if name=='finish':
+                self.next=args['next'];self.errors=args['errors'];self.fault=args['fault']
+                result=args['stage']
+                if result!='ok':
+                    self.until=False
+                    if result=='budget':self.notice='今日额度预留不足，明天再想'
+                    else:
+                        self.outcome='deferred'
+                        if result=='blocked':
+                            self.prevent=True;self.notice='用量超出预留，已暂停自主请求'
+                        elif not self.notice or self.fault!='action':
+                            self.notice='自主决定暂时不可用，保留上次位置'
+                self.pause=''
+                self.persist()
+                done=clock()
+                j.safe(j.finish,self,done,result,edit)
+                self.emit(done)
+                answer=observation=offered=None
+                return
+            if name=='choose':
+                self.fault='transport'
+                observation=self.question(now)
+                self.pulse.discard(now)
+                reflection.offer(self,observation,now)
+                offered=frozenset(observation["onMind"])
+                j.safe(j.offered,self,observation)
+                # Existing paid decisions only. Do not add an event, wakeup,
+                # attention opportunity, action, or raw archive to the projection.
+                c=self.contact
+                bank=dict(now=int(now),graph=self.associations)
+                if (c.sky and c.enabled and c.visitor and observation.get('contact') in ('near','beside')
+                    and c.place==self.habitat['at'] and 0<=now-c.sampled<9 and c.until>now
+                    and (self.dwelling['current'] or {}).get('id')!='sleep'):
+                    bank['sky']=c.sky
+                observation['associationBook']=bank
+                course.attach(self,observation,now,j.key,True)
+                if self.invited and self.opening and observation.get('courseFrame',{}).get('opening'):
+                    observation['contactRequest']={'source':'owner_invitation','via':'Ema',
+                        'meaning':'Ema 转达了姐姐的邀请：她现在希望收到你亲自写的一句 QQ。不是群里的来信。你可以不发；如果也想和她说话，请用自己的话新写一句，选择 life.media 中可用的设备。不是课堂练习，决定发送时会真的发到绑定的私人群。只用普通文字和中文标点，不转述私下的谈话。'}
+                answer=self.brain(eyes.offer(self,observation,now))
+                observation.pop('associationBook',None)
+                j.safe(j.context,answer)
+                reason=answer.get('cause',answer.get('error'))
+                self.fault=reason if isinstance(reason,str) and reason in FAULTS else 'usage'
+                if not answer.get('usage'):raise ValueError('no counts')
+                self.energy.settle(rid,answer['usage'])
+                if answer.get('error'):raise ValueError('model')
+                plan=answer.get('plan')
+                self.fault='action'
+                if type(plan) is not dict:raise ValueError('action')
+                return self._selection(plan,clock())
+            if name=='apply':
+                self.fault='action'
+                self.pause='正在翻看';at=int(clock())
+                plan=answer.get('plan')
+                if type(plan) is dict and 'publicLine' in plan:
+                    line=public_line(observation,plan)
+                    if line:plan['publicLine']=line
+                    else:del plan['publicLine']
+                if type(plan) is dict and isinstance(plan.get('note'),str) and reflection.copies(
+                        plan['note'],[m['feeling'] for m in self.retrospect['memories']]+[plan.get('review')]):
+                    plan.pop('note')
+                proposal=reflection.accept(self,observation,answer,j.key) if type(plan) is dict else None
+                j.safe(j.selected,plan)
+                edit,reading=self.run_plan(plan,at,offered=offered,interval=args)
+                done=clock()
+                self.contact.commit(self,observation,answer['plan'],done)
+                eyes.resolve(self,observation,answer,done)
+                audit=course.finish(self,observation,answer,plan,j,done,True)
+                info=reflection.commit(self,proposal,edit,done,observation)
+                if info:j.safe(j.reviewed,info)
+                # Household work only becomes a source at finish/cancel, never on dispatch.
+                if plan['action'] not in dwelling.IDS:
+                    reflection.record(self,plan['action'],'applied',done,'life',j.key)
+                # The graph is constructed by EMA, never taken from plan fields.
+                # Publish only after usage, permissions and the actual decision succeeded.
+                linked=answer.get('associationUpdate')
+                if type(linked) is dict:
+                    graph=linked.get('graph')
+                    if (type(graph) is dict and graph.get('v')==1 and type(graph.get('links')) is list
+                        and len(graph['links'])<=32 and type(graph.get('scope')) is str
+                        and len(graph['scope'])==64 and len(raw(graph).encode())<=32768):
+                        self.associations=graph
+                        j.safe(j.associated,linked.get('audit'))
+                job=self.dwelling['current']
+                applied=dict(now=done,reading=reading)
+                if job and job.get('key')==j.key and job['id']==plan['action']:
+                    applied.update(duration=job['end']-job['start'],audit=audit)
+                return applied
+            raise ValueError('unknown effect')
+
+        def port(name,args):
+            try:return effect(name,args)
+            except Exception as err:
+                if name not in ('choose','apply'):raise
+                return dict(now=clock(),error=self.fault or 'transport',blocked=isinstance(err,RuntimeError))
+        call(mode,{},port)
+
     def attention_decision(self,q):
         # An E / arrival judgment is not a stop-the-world operation. No
         # speculative second decision. Pump only time already authorised.
@@ -453,21 +505,21 @@ class Life:
             if r.end:
                 self.event(now,f'视线停在第 {r.cursor["number"]} 页末')
                 reflection.record(self,'read','page_end' if r.can_next else 'last_line',now,'life')
-                if self.until:self.next=max(self.last_call+60,min(self.next,int(now)+1));self.until=False
+                if self.until:
+                    self.next=call('page-end',dict(now=now,next=self.next,last=self.last_call))
+                    self.until=False
             if old!=r.line or r.end:
                 self.persist()
                 changed=True
         return changed
 
-    def tick(self,now,elapsed,clock=time.time):
+    def _advance(self,now,elapsed):
         self.journal.prune(now)
         self.contact.available(self,now)
         elapsed,self.pumped=max(0.,elapsed-self.pumped),0.
         self.advance_world(now,elapsed)
         self.pulse.poll(self,now)
         course.dispatch(self,now)
-        if now>=self.next and not self.prevent:self.decide(now,clock)
-        else:self.emit(now)
     def wait_for_events(self,gate,stop):
         pending=self.dwelling['current']
         if self.pendingLine:
@@ -485,7 +537,9 @@ class Life:
                             continuity.response(self,int(time.time()*1000))!=self.glance):
                         break
             else:gate.wait(timeout)
-        else:gate.wait(1 if self.activity=='reading' and not self.r.end else min(8,max(1,self.next-time.time())))
+        else:
+            cap=1 if self.activity=='reading' and not self.r.end else 8
+            gate.wait(max(.1,call('wait',dict(now=time.time(),next=self.next,prevent=self.prevent,heartbeat=cap))))
 
     def close(self):
         self.pulse.close(self,time.time())

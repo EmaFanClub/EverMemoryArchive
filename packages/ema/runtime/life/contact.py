@@ -169,9 +169,8 @@ class Contact:
                 habitat.mark(l)
             if req['kind']=='tea':
                 # Signed-off seat receipt only after BOTH servings arrived.
-                from association import delivered
-                delivered(l.dwelling,'tea',now)
-                l.dwelling.update(cups=[150,150],sips=[0,0],tea=1,rev=l.dwelling['rev']+1)
+                from kernel import call
+                l.dwelling=call('world',dict(op='shared-tea',dwelling=l.dwelling,now=now))
             l.habitat['revision']+=1
             self.clear()
             l.persist()

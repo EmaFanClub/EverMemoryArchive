@@ -37,7 +37,9 @@ def check():
         assert send(v,'near','near')['ok'] and l.question(v.now)['event']=='presence'
         def attend(q):
             assert q['event']=='call'
-            for field in ('events','previous','onMind','desk','items','lines','position'):
+            # The raw event list is not a perception input on either path.
+            assert 'events' not in base and 'events' not in q
+            for field in ('previous','onMind','desk','items','lines','position'):
                 assert base[field]==q[field]
             return dict(usage=USAGE,plan=dict(action='attention',focus='stay'),
                         included=['dialogue','reflection','activity','private-sentinel'])

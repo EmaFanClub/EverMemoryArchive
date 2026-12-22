@@ -9,21 +9,14 @@ from identity import ACTOR
 
 # Public fixtures only. Map completed effects to their result, not the tool
 # used to produce them. A failed or declined action is not a delivery.
-TARGETS=('tea','dishes','lamp','curtain','rack','cooler',
-         'plant.living','plant.shelf','plant.desk','plant.balcony')
+from kernel import call
+TARGETS=tuple(call('lingering',{'op':'catalog'})['targets'])
 def effect(action):
     if type(action) is not str:return None
     verb,_,part=action.partition('_')
     if verb in ('water','wipe','check') and 'plant.'+part in TARGETS:return 'plant.'+part
     return dict(brew='tea',drink='tea',refill='tea',tea='tea',cook='dishes',meal='dishes',
         clear='dishes',lamp='lamp',curtain='curtain',climate='cooler',collect='rack',laundry='rack').get(verb)
-
-def delivered(w,target,now):
-    # Never called for a proposed, pending, cancelled or merely verbal offer.
-    w.setdefault('handoffs',{})[target]=dict(at=int(now),rev=w['rev']+1)
-
-def consume(w,target):
-    w.get('handoffs',{}).pop(target,None)
 
 def evidence(l,now):
     from lingering import live,WISH_SPAN

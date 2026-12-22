@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { hd0House } from "../src/worlds/hd0-actions.js";
-import { beginResident, finishResident, newResident, residentDurations, residentView } from "../src/worlds/resident.js";
+import { beginResident, finishResident, newResident, residentCommand, residentDurations, residentView } from "../src/worlds/resident.js";
 
 const epoch = 1_800_000_000;
 
@@ -81,7 +81,12 @@ it("applies the solo household effects against wall time and never consumes anot
     const span = secondsByAction[action] ?? secondsByAction[action.split("_")[0]];
     expect(residentDurations[action]).toBe(span);
     expect(view().allowed).toContain(action);
+    const dwelling = structuredClone(w.dwelling);
+    expect(residentCommand({ op: "summary", dwelling, now })).toEqual(view().home);
+    expect(residentCommand({ op: "choices", dwelling, now, held: false })).toEqual(view().allowed.slice(2));
+    residentCommand({ op: "begin", dwelling, now, skill: action, seconds, held: false });
     beginResident(w, { revision, action, seconds }, now);
+    expect(dwelling).toEqual(w.dwelling);
     expect(w.habitat.at).toBe(at);
     expect(w.dwelling.current).toMatchObject({ id: action, start: now, end: now + Math.min(span, seconds) });
     now = w.dwelling.current!.end;
@@ -89,6 +94,8 @@ it("applies the solo household effects against wall time and never consumes anot
     expect(finishResident(reopened, now - 1)).toBe(false);
     expect(finishResident(reopened, now + 3600)).toBe(true);
     expect(finishResident(w, now)).toBe(true);
+    expect(residentCommand({ op: "finish", dwelling, now, cancel: false }))
+      .toEqual({ dwelling: w.dwelling, landing: landing[action] ?? null });
     expect(finishResident(w, now)).toBe(false);
     expect(w).toEqual(reopened);
     expect(w.habitat).toMatchObject({ at: landing[action] ?? at, revision: revision + 2 });
@@ -178,4 +185,85 @@ it("guards the original cool-down and plant thresholds independent of ticks", ()
   }
   expect(offers(82 * 36 * 55)).not.toContain("water_desk");
   expect(offers(82 * 36 * 56)).toContain("water_desk");
+});
+
+it("keeps the visitor's cup separate, permits one timely top-up and records only delivered tea", () => {
+  const world = newResident(epoch), dwelling = world.dwelling;
+  const command = (op: string, seconds: number, skill?: string, cancel = false) =>
+    residentCommand({ op, now: epoch + seconds, dwelling, held: false, skill, cancel, seconds: 90 });
+  command("serve", 0, "brew");
+  const previous = structuredClone(dwelling);
+  command("serve", 1, "drink");
+  expect(residentCommand({ op: "deltas", previous, dwelling, now: epoch + 500 }))
+    .toEqual([{ fixture: "tea", field: "otherCupMl", before: 150, after: 100, consumable: true }]);
+  expect(command("choices", 1200.99)).toContain("refill");
+  expect(command("choices", 1201)).not.toContain("refill");
+  expect(residentView(world, epoch + 2).allowed).not.toContain("refill");
+  command("begin", 2, "refill");
+  expect(command("serve", 4, "drink")).toBeNull();
+  expect(command("finish", 4, undefined, true)).toMatchObject({ landing: null });
+  expect(dwelling.last).toMatchObject({ at: epoch + 4, status: "cancelled" });
+  expect(dwelling.handoffs).toBeUndefined();
+  expect(dwelling.cups).toEqual([100, 0]);
+  command("begin", 5, "refill");
+  expect(command("finish", 13)).toBeNull();
+  expect(command("finish", 14)).toMatchObject({ landing: "table" });
+  expect(dwelling.handoffs?.tea).toEqual({ at: epoch + 14, rev: dwelling.rev });
+  command("serve", 15, "drink");
+  expect(dwelling.handoffs?.tea).toBeUndefined();
+  command("begin", 16, "brew");
+  command("finish", 64);
+  command("begin", 65, "drink");
+  expect(command("serve", 66, "refill")).toMatchObject({ pulse: true });
+  expect(command("serve", 67, "refill")).toBeNull();
+  command("finish", 77);
+  expect(dwelling.cups).toEqual([100, 150]);
+  expect(dwelling.sips).toEqual([epoch + 15, epoch + 77]);
+});
+
+it("allows two diners but never withdraws a partial meal or counts a bite as a handoff", () => {
+  const { dwelling } = newResident(epoch);
+  let now = epoch;
+  const serve = (skill: string, bite?: number) =>
+    residentCommand({ op: "serve", dwelling, skill, bite, now });
+  const begin = (skill: string) =>
+    residentCommand({ op: "begin", dwelling, now, held: false, skill, seconds: 100 });
+  serve("cook");
+  expect(serve("clear")).toMatchObject({ dwelling: { plates: [0, 0] } });
+  begin("cook");
+  expect(serve("cook")).toBeNull();
+  now += 54;
+  residentCommand({ op: "finish", dwelling, now });
+  begin("meal");
+  expect(serve("meal", 1)).toMatchObject({ pulse: false });
+  expect(serve("meal", 1)).toBeNull();
+  expect(serve("meal")).toBeNull();
+  expect(serve("clear")).toBeNull();
+  for (const bite of [2, 3]) expect(serve("meal", bite)).toMatchObject({ pulse: false });
+  expect(dwelling.handoffs?.dishes).toMatchObject({ at: now });
+  expect(serve("meal", 4)).toMatchObject({ pulse: true });
+  expect(dwelling.handoffs?.dishes).toBeUndefined();
+  expect(dwelling.plates).toEqual([2, 1]);
+  residentCommand({ op: "finish", dwelling, now: now + 38 });
+  expect(dwelling.plates).toEqual([2, 2]);
+});
+
+it("keeps the installed owner's hand, attention and studio gates without imposing solo library checks", () => {
+  const { dwelling } = newResident(epoch);
+  dwelling.cups = [100, 0];
+  dwelling.sips = [epoch, 0];
+  const frame = { dwelling, now: epoch + 1.5, held: true, resting: true, changed: ["tea", "dishes"] };
+  expect(residentCommand({ ...frame, op: "project" })).toMatchObject({ available: [] });
+  expect(residentCommand({ ...frame, op: "responses" })).toEqual([]);
+  frame.held = false;
+  expect(residentCommand({ ...frame, op: "responses", resting: false })).toEqual([]);
+  expect(residentCommand({ ...frame, op: "responses" })).toEqual(["refill"]);
+  const studio = { ...frame, op: "studio", skill: "game", next: epoch + 61 };
+  expect(residentCommand({ ...studio, next: epoch + 60 })).toBe("busy");
+  expect(residentCommand({ ...studio, stale: true })).toBe("stale");
+  expect(residentCommand(studio)).toBeNull();
+  residentCommand({ ...studio, op: "begin", origin: "studio", next: epoch + 900, key: 42 });
+  expect(dwelling.current).toEqual({ id: "game", start: epoch + 1, end: epoch + 601, origin: "studio", key: 42 });
+  expect(residentCommand({ ...studio, skill: "break_activity" })).toBeNull();
+  expect(residentCommand({ ...studio, now: epoch + 601, next: epoch + 900, skill: "break_activity" })).toBe("stale");
 });

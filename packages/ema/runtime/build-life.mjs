@@ -7,7 +7,7 @@ import {mkdirSync,readFileSync,writeFileSync,lstatSync} from "node:fs";
 
 const base=fileURLToPath(new URL(".",import.meta.url));
 const owner=`ambient.py association.py contact.py continuity.py course.py device_session.py dwelling.py
-energy.py eyes.py feed.py habitat.py identity.py keeper.py home_state.py world_state.py life-frame.mjs lingering.py
+energy.py eyes.py feed.py habitat.py identity.py keeper.py kernel.py kernel.mjs home_state.py world_state.py life-frame.mjs lingering.py
 media_access.py owner.py perception.py private_route.py rank.mjs reflection.py
 review_store.py semantic.mjs service.py trajectory.py world_attention.py`.trim().split(/\s+/);
 const contracts=["life-continuity","semantic-memory","world-attention","vision"];
@@ -43,6 +43,8 @@ export async function assemble(output,adapter,{managed=false}={}){
   }
   mkdirSync(join(root,"scripts"));
   for(const file of owner)project(join(base,"life"),file);
+  await build({entryPoints:[join(base,"../src/life-kernel.ts")],
+    outfile:join(root,"life/life-kernel.mjs"),bundle:true,platform:"node",format:"esm",target:"node24"});
   for(const file of ["room.py","library_world.py"])project(join(base,"scripts"),file,"scripts/"+file);
   for(const stem of contracts)project(join(base,"../src/cognition"),stem+".ts");
   project(join(base,"../src/worlds"),"hd0-vision.ts","life/eye-world.mjs");
