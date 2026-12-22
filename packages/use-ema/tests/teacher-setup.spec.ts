@@ -1,11 +1,11 @@
 import * as penguin from "@prismshadow/penguin-core";
-import { penguinCore } from "../src/services/life-model.js";
+import { penguinCore, planner } from "../src/services/life-model.js";
 import { LifeHost } from "../src/services/life-host.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "../src/services/budget-ledger.js";
 import { assembleActorTurn } from "../src/studio-chat.js";
 import { dirname } from "node:path";
 import { stringify } from "smol-toml";
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
@@ -128,6 +128,7 @@ afterEach(() => {
   life = undefined;
   worlds.clear();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   rmSync(dataRoot, { recursive: true, force: true });
 });
 
@@ -391,7 +392,14 @@ it("binds via the existing configuration path and verifies the live adapter", as
   expect(reload).toHaveBeenCalledTimes(1);
 });
 
-it("runs the shipped Life writer from Teacher without a room, resumes once and respects pause", async () => {
+it("ships the managed Life runtime without Python scripts", () => {
+  const runtime = join(import.meta.dirname, "../dist/life-runtime");
+  const files = readdirSync(runtime, { recursive: true });
+  expect(files.filter((file) => /\.py$/i.test(file))).toEqual([]);
+});
+
+it("runs the shipped Life writer from Teacher without a room, resumes once and respects pause with an empty PATH", async () => {
+  vi.stubEnv("PATH", "");
   const id = "demo-reader";
   const image = join(import.meta.dirname, "../dist/life-runtime/life");
   const project = penguin.projectConfigPath(dataRoot, caller.projectId);
@@ -421,6 +429,10 @@ it("runs the shipped Life writer from Teacher without a room, resumes once and r
     const saved = snapshot();
     expect(calls).toHaveLength(1);
     expect(calls[0]).toContain("Test Reader");
+    // A local view error must not leave a hold for a stream that never started.
+    const local = planner(dataRoot, cfg(), id, dirname(dirname(file)), new AbortController().signal, await fake());
+    expect(await local({ event: "invalid" }, image)).toEqual({ error: "setup" });
+    expect(calls).toHaveLength(1);
     expect(getOrCreateBudgetLedgerForPersona(id, cfg().personasDir)!.listRecentEntries()).toMatchObject([
       { world: "life", costUsd: 0.0007, promptTokens: 200, responseTokens: 30 },
     ]);

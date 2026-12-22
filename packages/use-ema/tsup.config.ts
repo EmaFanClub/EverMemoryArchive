@@ -61,7 +61,7 @@ export default defineConfig([
       copySilkWasmToDist();
       const { assemble } = await import("../ema/runtime/build-life.mjs");
       const image = path.join(PKG_DIR, "dist/life-runtime");
-      // tsup clean only removes its JS outputs, not the generated Python files.
+      // tsup clean only removes its JS outputs, not a previously generated Life directory.
       if (fs.existsSync(image)) {
         if (fs.realpathSync(image) !== path.join(fs.realpathSync(PKG_DIR), "dist/life-runtime"))
           throw Error("Refusing linked Life output");

@@ -1,7 +1,6 @@
-import { spawn } from "node:child_process";
+import { startClock } from "./life-clock.js";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { actorBinding, actorDigest, DEFAULT_PENGUIN_PROJECT_ID as project,
   type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
@@ -15,7 +14,7 @@ export type LifeStatus = {
   reason?: string;
   nextAt?: number;
 };
-type Worker = { ready: Promise<void>; signal: AbortSignal; stop(): Promise<void> };
+type Worker = { stop(reason?: string): void };
 const offline = (reason: string): LifeStatus => ({ state: "offline", reason });
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 const directory = (path: string) => {
@@ -23,7 +22,7 @@ const directory = (path: string) => {
   if (realpathSync(path) !== resolve(path)) throw Error("invalid_binding");
 };
 const modelFailure = (err: unknown) => err instanceof Error &&
-  ["runtime_missing", "pricing_missing", "invalid_binding", "budget_limit", "disconnected"].includes(err.message)
+  ["runtime_missing", "pricing_missing", "invalid_binding", "budget_limit", "disconnected", "busy", "storage"].includes(err.message)
   ? err.message : "model_missing";
 
 // The teacher enrols a published creation, not a name from a directory scan.
@@ -111,7 +110,7 @@ export class LifeHost {
       writeFileSync(temp, JSON.stringify({ ...record, enabled }), { flag: "wx", mode: 0o600 });
       renameSync(temp, file);
     }
-    if (!enabled) await this.workers.get(id)?.stop();
+    if (!enabled) this.workers.get(id)?.stop();
     else await this.start(id);
     return this.status(id);
   }
@@ -125,99 +124,46 @@ export class LifeHost {
 
   private async start(id: string) {
     if (this.closed) return;
-    const current = this.workers.get(id);
-    if (current?.signal.aborted) await current.stop();
-    else if (current) return current.ready;
+    if (this.workers.has(id)) return;
     try {
-      if (this.closed || !this.binding(id).enabled) return;
-      if (!["managed.py", "turn.mjs", "engine.mjs"].every(name => existsSync(join(this.image, name))))
+      const initial = this.binding(id);
+      if (!initial.enabled) return;
+      if (!["turn.mjs", "engine.mjs", "life-frame.mjs", "semantic.mjs", "semantic-memory.mjs",
+            "life-continuity.mjs"].every(name => existsSync(join(this.image, name))))
         return void this.reports.set(id, offline("runtime_missing"));
       this.reports.set(id, { state: "starting" });
       const core = await this.loadCore(this.image);
-      if (this.closed || !this.binding(id).enabled) return;
-      const existing = this.workers.get(id);
-      if (existing) return existing.ready;
+      const active = () => {
+        try {
+          const record = this.binding(id);
+          return !this.closed && record.enabled && initial.instance === record.instance;
+        } catch { return false; }
+      };
+      if (this.closed || this.workers.has(id)) return;
+      if (!active()) throw Error("invalid_binding");
       connection(this.dataRoot, core);
-      const worker = this.launch(id, core);
-      this.workers.set(id, worker);
-      return worker.ready;
-    } catch (err) {
-      this.reports.set(id, offline(modelFailure(err)));
-    }
-  }
-
-  private launch(id: string, core: Awaited<ReturnType<typeof penguinCore>>): Worker {
-    const { dir, role, home } = this.paths(id);
-    const child = spawn(process.platform === "win32" ? "python" : "python3",
-      ["-I", "-B", "-u", "-X", "utf8", join(this.image, "managed.py")], {
-        cwd: this.image, windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
-        env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
-          HOME: dir, USERPROFILE: dir, TEMP: dir, TMP: dir,
-          LIFE_HOME: home, EMA_LIFE_PERSONA: role, EMA_LIFE_ACTOR: id },
-      });
-    const abort = new AbortController();
-    const respond = planner(this.dataRoot, this.cfg, id, dir, abort.signal, core);
-    const lines = createInterface({ input: child.stdout });
-    let fault = "disconnected";
-    this.reports.set(id, { state: "starting" });
-    let ready!: () => void;
-    const started = new Promise<void>(resolve => { ready = resolve; });
-    const startup = setTimeout(() => ready(), 3500);
-    const stale = setTimeout(() => { void stop(); }, 65000);
-    let kill: NodeJS.Timeout | undefined;
-    const stopped = new Promise<void>(resolve => {
-      child.on("error", () => { fault = "python_missing"; });
-      child.stdin.on("error", () => { void stop(); });
-      child.once("close", code => {
-        clearTimeout(startup);
-        clearTimeout(stale);
-        clearTimeout(kill);
+      const { dir, role, home, spaces } = this.paths(id);
+      const grant = actorBinding(role, project, "studio:chat", spaces);
+      if (!grant) throw Error("invalid_binding");
+      const abort = new AbortController();
+      const decide = planner(this.dataRoot, this.cfg, id, dir, abort.signal, core);
+      const close = startClock(home, grant, view => decide(view, this.image), active,
+        status => this.reports.set(id, { ...status, state: "online" }), reason => stop(reason));
+      const stop = (reason = "disconnected") => {
+        if (abort.signal.aborted) return;
         abort.abort();
-        lines.close();
+        close();
         this.workers.delete(id);
-        this.reports.set(id, offline(code === 73 ? "busy" : code === 65 ? "invalid_binding" :
-          code === 64 ? "python_missing" : fault));
-        ready();
-        resolve();
-      });
-    });
-    const stop = () => {
-      if (!abort.signal.aborted) {
-        abort.abort();
-        this.reports.set(id, offline(fault));
-        child.stdin.end(); // EOF also releases the writer on abrupt parent exit.
-        kill = setTimeout(() => child.kill("SIGKILL"), 2500);
-      }
-      return stopped;
-    };
-    lines.on("line", async line => {
-      if (abort.signal.aborted || !line.startsWith("LIFE ")) return;
-      try {
-        const { op, actor, activity, nextAt, planner: mode, reason, state } = JSON.parse(line.slice(5));
-        if (!this.binding(id).enabled) return void stop();
-        stale.refresh();
-        if (op === "status" && actor === id && Number.isSafeInteger(nextAt)) {
-          this.reports.set(id, { state: "online", activity, nextAt, planner: mode, reason: reason || undefined });
-          clearTimeout(startup);
-          ready();
-          return;
-        }
-        if (op === "decide") {
-          const previous = this.reports.get(id);
-          this.reports.set(id, { ...previous, state: "online", planner: "deciding" });
-        }
-        const answer = await respond(op, state, this.image);
-        if (!abort.signal.aborted) child.stdin.write(JSON.stringify(answer) + "\n");
-      } catch (err) {
-        fault = modelFailure(err);
-        void stop();
-      }
-    });
-    return { ready: started, signal: abort.signal, stop };
+        this.reports.set(id, offline(modelFailure(Error(reason))));
+      };
+      this.workers.set(id, { stop });
+    } catch (err) {
+      if (!this.closed && !this.workers.has(id)) this.reports.set(id, offline(modelFailure(err)));
+    }
   }
 
   async dispose() {
     this.closed = true;
-    await Promise.all([...this.workers.values()].map(worker => worker.stop()));
+    for (const worker of this.workers.values()) worker.stop();
   }
 }

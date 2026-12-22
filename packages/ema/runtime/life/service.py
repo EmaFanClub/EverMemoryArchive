@@ -40,17 +40,17 @@ def short(t):
     return s.strip()[:90]
 FAULTS={'setup','stream','format','auth','quota','rate','upstream','request','timeout','connection','usage','action','transport'}
 class Life:
-    def __init__(self,home,now,brain=None,world=web,*,energy=None,stocked=True):
+    def __init__(self,home,now,brain=None,world=web):
         self.home=home;home.mkdir(exist_ok=True,parents=True)
         self.out=home/'now.json';self.store=home/'resume.json'
         # Model worker computes a value only. The original owner remains
         # the sole clock, IO, journal and budget writer.
         self.pump_calls=brain is None
         self.pumped=0.
-        self.energy=energy if energy is not None else Energy(home);self.brain=brain or (lambda q:proc('plan.mjs',q,50))
+        self.energy=Energy(home);self.brain=brain or (lambda q:proc('plan.mjs',q,50))
         self.can_browse=world is not web or (BASE/'life/browser.mjs').is_file()
-        self.r=Room(home/'reader',bili=world if stocked else None,stocked=stocked)
-        if stocked:next(x for x in self.r.tab['links'] if x['op']=='bili')['by']='Penguin  /  只读'
+        self.r=Room(home/'reader',bili=world)
+        next(x for x in self.r.tab['links'] if x['op']=='bili')['by']='Penguin  /  只读'
         self.seq=read(self.out).get('seq',0)
         self.fault=None;self.activity='resting';self.until=False;self.next=int(now)+5;self.bili='unverified'
         self.frozen=False;self.pause='';self.notice='';self.history=[];self.since=int(now)
@@ -100,9 +100,7 @@ class Life:
         self.world.restore(d)
         for k in self.fields():
             if k in d:setattr(self,k,d[k])
-        if r.book is None and (d.get('link') or d.get('edition') or self.activity in ('reading','browsing')):
-            raise ValueError('missing library')
-        if r.book and d.get('tab'):r.tab=d['tab']
+        if d.get('tab'):r.tab=d['tab']
         if not d.get('habitat') and self.activity=='browsing':self.habitat['at']='desk'
         habitat.upgrade(self.habitat)
         habitat.validate(self.habitat)
@@ -121,7 +119,7 @@ class Life:
                 # Keep the reference if a previously open chapter is temporarily unavailable.
                 self.lost=d['link'];self.lostEdition=d['edition']
                 self.activity='resting';self.notice='上次的章节暂时打不开，保留原书签';self.memo=None
-        if r.book and d.get('edition')==r.book.edition and r.cursor['a']==d.get('at'):
+        if d.get('edition')==r.book.edition and r.cursor['a']==d.get('at'):
             r.clock=min(d.get('clock',0),r.duration);r.end=bool(d.get('end'))
         r.shot=2 if self.activity=='browsing' else 0
         if d.get('pending'):
@@ -144,9 +142,8 @@ class Life:
             bins={k:v for k,v in self.habitat['bins'].items() if k!='sofa'}
             snapshot['habitat']={**self.habitat,'bins':bins}
         save(self.store,dict(**snapshot,pending=bool(self.pause),
-          tab=tab,edition=getattr(self,'lostEdition',r.book.edition) if r.book else None,
-          link=getattr(self,'lost',r.marks.get(r.book.edition,{}).get('link')) if r.book else None,
-          at=r.cursor['a'] if r.book else None,clock=r.clock,end=r.end))
+          tab=tab,edition=getattr(self,'lostEdition',r.book.edition),link=getattr(self,'lost',r.marks.get(r.book.edition,{}).get('link')),
+          at=r.cursor['a'],clock=r.clock,end=r.end))
         if not self.pause:continuity.publish(self,time.time())
     def event(self,now,what):
         self.history=(self.history+[dict(at=int(now),what=short(what))])[-10:]
@@ -164,9 +161,7 @@ class Life:
         changed=changed or getattr(self,'projected_device',None)!=device
         self.projected_device=device
         save(self.out,dict(schema=1,at=int(now),seq=self.seq,status='deferred' if self.prevent or self.errors else 'active',activity=self.activity,planner=self.health(),
-           home=home,title=r.book.title if r.book else None,edition=r.book.edition if r.book else None,
-           room=r.observe(),habitat=habitat.public(self),cursor=r.tick() if r.book else None,
-           clock=r.clock,duration=r.duration if r.book else None,
+           home=home,title=r.book.title,edition=r.book.edition,room=r.observe(),habitat=habitat.public(self),cursor=r.tick(),clock=r.clock,duration=r.duration,
            since=self.since,next_at=int(self.next),untilEnd=self.until,history=self.history,
            budget=self.energy.meter(now),memo=self.memo,bili=self.bili,busy=self.pause,notice=self.notice))
         # Acknowledge only after the same physical state has been emitted.
@@ -180,7 +175,6 @@ class Life:
             out.append('read')
             if r.can_next and (self.habitat['hand'] is None or self.activity=='reading'):out.append('next')
         if self.habitat['hand'] is not None:return out
-        if not r.book:return out+dwelling.choices(self,now)
         if now-self.last_shelf>=1800:out.append('shelf')
         if self.can_browse and now-self.last_web>=1800 and now>=self.failed_until:out.append('bili')
         if self.habitat['at']=='desk' and t['links'] and t['links'][0]['op'] in ('chapter','contents','inspect') and (t['links'][0]['op']!='inspect' or self.can_browse and now>=self.failed_until):out.append('open')
@@ -191,7 +185,8 @@ class Life:
         readable=habitat.has_book(self) and not hasattr(self,"lost")
         here=habitat.summary(self)
         here['changes']=perception.compare(self.sight,perception.snapshot(self.habitat))
-        q=dict(habitat=here,time=dt.datetime.fromtimestamp(now,CST).strftime('%Y-%m-%d %H:%M'),
+        q=dict(habitat=here,time=dt.datetime.fromtimestamp(now,CST).strftime('%Y-%m-%d %H:%M'),budgetCNY=dict(
+            剩余元=m['left'],饥饿百分比=m['hunger'],本次上限元=.069,距重置分钟=int((m['renew']-now)/60)),
             current=self.activity,home=dwelling.summary(self.dwelling,now),allowed=self.actions(now),
             book=[r.book.title,r.book.section] if readable else None,
             position=[r.cursor['number'],r.cursor['row']+1] if readable else None,atEndOfSpread=r.end if readable else None,
@@ -199,10 +194,6 @@ class Life:
             items=[[i,x['label'][:60],x['by'][:25]] for i,x in enumerate(w['links'])] if self.habitat['hand'] is None and self.habitat['at']=='desk' else [],
             previous=self.memo if readable else None,notice=self.notice,
             onMind=lingering.question(self,now))
-        if m.get('currency')=='USD':
-            q['budgetUSD']=m
-        else:
-            q['budgetCNY']=dict(剩余元=m['left'],饥饿百分比=m['hunger'],本次上限元=.069,距重置分钟=int((m['renew']-now)/60))
         self.contact.observe(self,q,now)
         self.pulse.observe(self,q,now)
         q['event']='presence' if q.get('contact') else 'clock'
@@ -345,7 +336,7 @@ class Life:
         edit=None;result='interrupted'
         rid=e.hold(now)
         if rid is None:
-            self.next=getattr(e,'renew',midnight(now))+2;self.notice='额度预留不足，稍后再想';self.until=False
+            self.next=midnight(now)+2;self.notice='今日额度预留不足，明天再想';self.until=False
             self.emit(now);self.persist()
             j.safe(j.finish,self,now,'budget')
             return
@@ -426,8 +417,7 @@ class Life:
             self.until=False;self.outcome='deferred'
             result='blocked' if self.prevent else 'deferred'
         finally:
-            # Preserve the pending marker if the parent vanished in a paid turn.
-            if result!='interrupted':self.pause=''
+            self.pause=''
             self.persist()
             done=clock()
             j.safe(j.finish,self,done,result,edit)

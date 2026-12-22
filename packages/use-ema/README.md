@@ -29,8 +29,9 @@ Install the plugin on the management Agent, then open a fresh context. Penguin a
 - `penguin ema setup bind <world> --persona <id> --confirm` — only a ready adapter
   with an unoccupied default. Re-read the active and saved target. This is not a delivery receipt.
 
-Life runs under Penguin, without Room, a separate service install, a browser, or a QQ binding.
-The host needs Python 3.10+ on PATH and a default Penguin chat model with explicit per-token pricing.
+Teacher-managed Life runs in Penguin's own JavaScript runtime. No separate Python or Node.js
+installation, PATH setup, Room, browser, or QQ binding is required. Configure the default
+Penguin chat model with explicit per-token pricing.
 The plugin reserves against the companion's leisure limits before asking the model. Without a usage
 receipt the reservation remains. An offline writer and a successful text registration can coexist.
 The plugin restores enabled roles when Penguin restarts. Closing Room does not stop them.

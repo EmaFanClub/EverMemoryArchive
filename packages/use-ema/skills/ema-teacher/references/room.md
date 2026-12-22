@@ -2,13 +2,14 @@
 
 ## 先看角色自己的生活
 
-`penguin ema setup life <id>` 只查这一位。Teacher 新建的角色由插件托管，Penguin 运行时不需要开着房间；重启后插件恢复已启用的角色，暂停的保持暂停。不要替用户另装常驻服务。只有 `online` 证明进程在线，不证明模型已成功决定或动作已完成。若有 `activity`、`planner`、`nextAt`，分别表示当前活动、决策状态、下次考虑的 Unix 秒时间戳；不是承诺发言的时间。
+`penguin ema setup life <id>` 只查这一位。Teacher 新建的角色由插件托管，Penguin 运行时不需要开着房间；重启后插件恢复已启用的角色，暂停的保持暂停。不要替用户另装常驻服务。`online` 只表示 Life 正在运行，不证明模型已成功决定或动作已完成。若有 `activity`、`planner`、`nextAt`，分别表示当前活动、决策状态、下次考虑的 Unix 秒时间戳；不是承诺发言的时间。
 
-- `python_missing`：检查 Penguin 运行环境能否使用 Python 3.10+。`runtime_missing`：检查是否加载了含内置 Life 的 EMA 插件。
+- `runtime_missing`：检查 EMA 插件是否完整加载了内置 Life。无需安装 Python、Node.js 或修改 PATH。
 - `model_missing` / `pricing_missing`：在 Penguin 默认项目核对可用模型与定价，不能把缺价格当免费。不要索取密钥或擅自换模型。
 - `budget_limit`：检查角色每日和每月休闲预算，等额度恢复；不调高限额或反复重试。
-- `busy` / `invalid_binding`：核对是否已有其他进程管理，或角色与存档不匹配。不要抢锁、覆盖授权或删除存档。
-- `disconnected`：与生活进程失去联系，先复查同一 ID。修复后仅在用户确认继续付费时，对已托管的角色用 `penguin ema setup life <id> --resume --confirm`。
+- `busy` / `invalid_binding`：核对是否已有其他写入者，或角色与存档不匹配。不要抢锁、覆盖授权或删除存档。
+- `storage`：先检查磁盘空间、写入权限和原有存档；不要删除存档或重新建人。
+- `disconnected`：Life 运行中断，先复查同一 ID。修复后仅在用户确认继续付费时，对已托管的角色用 `penguin ema setup life <id> --resume --confirm`。
 
 ## 用户要看房间时
 

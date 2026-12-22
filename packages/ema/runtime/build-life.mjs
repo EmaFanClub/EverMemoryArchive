@@ -16,7 +16,7 @@ export async function assemble(output,adapter,{managed=false}={}){
   const root=resolve(output);
   // Refuse reuse: in particular this command is never an in-place upgrade.
   mkdirSync(root,{mode:0o700});
-  for(const name of ["scripts","life"])mkdirSync(join(root,name));
+  mkdirSync(join(root,"life"));
   function project(folder,file,target="life/"+file){
     const f=join(folder,file);
     if(!lstatSync(f).isFile())throw Error("Not a regular input: "+file);
@@ -27,10 +27,9 @@ export async function assemble(output,adapter,{managed=false}={}){
       : readFileSync(f);
     writeFileSync(join(root,target),data,{flag:"wx"});
   }
-  for(const file of owner)project(join(base,"life"),file);
-  for(const file of ["room.py","library_world.py"])project(join(base,"scripts"),file,"scripts/"+file);
   if(managed){
-    project(join(base,"life"),"managed.py");
+    // No system interpreter, service image or private connector in the plugin.
+    for(const file of ["semantic.mjs","life-frame.mjs"])project(join(base,"life"),file);
     project(resolve(adapter),"turn.mjs");
     // Optional adapter, isolated from the plugin entry and loaded only on enrolment.
     await build({entryPoints:[join(resolve(adapter),"engine.mjs")],
@@ -39,10 +38,16 @@ export async function assemble(output,adapter,{managed=false}={}){
 
     await build({entryPoints:contracts.map(stem=>join(base,"../src/cognition",stem+".ts")),
       outdir:join(root,"life"),outExtension:{".js":".mjs"},bundle:true,platform:"node",format:"esm",target:"node24"});
-  }else for(const stem of contracts)project(join(base,"../src/cognition"),stem+".ts");
+    project(join(base,"../src/worlds"),"hd0-vision.ts","life/eye-world.mjs");
+    return root;
+  }
+  mkdirSync(join(root,"scripts"));
+  for(const file of owner)project(join(base,"life"),file);
+  for(const file of ["room.py","library_world.py"])project(join(base,"scripts"),file,"scripts/"+file);
+  for(const stem of contracts)project(join(base,"../src/cognition"),stem+".ts");
   project(join(base,"../src/worlds"),"hd0-vision.ts","life/eye-world.mjs");
   // Adapter selection is an explicit composition step, not an SDK dependency.
-  if(adapter&&!managed)for(const file of ["plan.mjs","turn.mjs","private-route.mjs"])project(resolve(adapter),file);
+  if(adapter)for(const file of ["plan.mjs","turn.mjs","private-route.mjs"])project(resolve(adapter),file);
   await build({entryPoints:[join(base,"life/observer-entry.mjs")],
     outfile:join(root,"life/ema-observer.mjs"),bundle:true,platform:"node",
     format:"esm",target:"node22",logLevel:"silent"});

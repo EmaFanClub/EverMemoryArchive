@@ -33,46 +33,57 @@ export function connection(dataRoot: string, core: Core) {
   return { config, model, price, hold };
 }
 
-// A single outstanding reservation belongs to this child only. No API key,
-// project config, session or authority to publish crosses the Python pipe.
+// A reservation and its settlement live in one call. A cancelled or unmetered
+// request leaves its hold intact; never replay the interrupted decision.
+export interface LifeAnswer {
+  plan: { action: string; seconds: number; revision: number; wish?: unknown;
+    review?: { refs?: number[]; feeling?: string } };
+  lifeUpdate?: { course: sdk.LifeCourse; audit: {duration?:number; delay?:number} };
+  associationUpdate?: { graph: sdk.SemanticGraph };
+}
+export type Decision = LifeAnswer | { error: string; renew?: number };
+
 export function planner(dataRoot: string, cfg: sdk.EmaGlobalConfig, id: string, dir: string,
                         signal: AbortSignal, core: Core) {
   const role = join(cfg.personasDir, id);
   const root = join(dir, "spaces");
-  let pending: { ticket: string; route: ReturnType<typeof connection> } | undefined;
-  return async (op: string, state: unknown, modulePath: string) => {
+  return async (view: object, modulePath: string): Promise<Decision> => {
     const fresh = sdk.loadEmaGlobalConfig(cfg.configPath);
     if (fresh.personasDir !== cfg.personasDir) throw Error("invalid_binding");
     const ledger = getOrCreateBudgetLedgerForPersona(id, cfg.personasDir);
     if (!ledger || signal.aborted) throw Error("disconnected");
-    if (op === "hold" && !pending) {
-      const route = connection(dataRoot, core);
-      const { model, hold } = route;
-      const policy = sdk.validateBudgetPolicyConfig(fresh.budget);
-      const money = ledger.getSummary(policy).leisure;
-      const renew = Math.ceil(sdk.getLocalTimeParts(Date.now(), policy.timeZone).dayEndMs / 1000);
-      const ticket = ledger.reserveLife(policy, hold, model.provider, model.model_id);
-      if (ticket) pending = { ticket, route };
-      return { ok: !!ticket, renew, budget: { currency: "USD", dailyLeft: money.dailyRemainingUsd,
-        monthlyLeft: money.monthlyRemainingUsd, reserve: hold } };
-    }
-    if (op !== "decide" || !pending) throw Error("disconnected");
-    const { ticket, route: { config, model, price, hold } } = pending;
-    pending = undefined;
+    const { config, model, price, hold } = connection(dataRoot, core);
+    const policy = sdk.validateBudgetPolicyConfig(fresh.budget);
+    const money = ledger.getSummary(policy).leisure;
+    const clock = sdk.getLocalTimeParts(Date.now(), policy.timeZone);
+    // Local prompt assembly can fail. Do not spend or reserve for an unsent turn.
+    let ticket: string | undefined;
+    const metered: Core = { ...core, streamProjectModel(...args) {
+      signal.throwIfAborted();
+      ticket = ledger.reserveLife(policy, hold, model.provider, model.model_id);
+      if (!ticket) throw Error("budget_limit");
+      return core.streamProjectModel(...args);
+    } };
+    const state = { ...view, time: clock.localTimeText, budgetUSD: { currency: "USD",
+      dailyLeft: money.dailyRemainingUsd, monthlyLeft: money.monthlyRemainingUsd, reserve: hold } };
     const { decide } = await import(pathToFileURL(join(modulePath, "turn.mjs")).href);
-    const packet = await decide({ state, role, actorId: id, sub: "personas/" + id, core,
+    const packet = await decide({ state, role, actorId: id, sub: "personas/" + id, core: metered,
       config, model, assembleActorTurn, root, signal,
       sdk: { WorldActionRegistry: sdk.WorldActionRegistry, describeWorldActions: sdk.describeWorldActions,
         describeWorldFacts: sdk.describeWorldFacts, hd0Personal: sdk.hd0Personal, hd0Catalog: sdk.hd0Catalog,
         hd0Local: sdk.hd0Local, hd0Labels: sdk.hd0Labels, hd0House: sdk.hd0House, hd0LifeFacts: sdk.hd0LifeFacts,
         hd0Fixture: sdk.hd0Fixture, hd0Book: sdk.hd0Book, hd0SkillObject: sdk.hd0SkillObject,
         matchesHD0Target: sdk.matchesHD0Target } });
+    signal.throwIfAborted();
+    if (!ticket) return packet.error === "setup" ? { error: "setup" } :
+      { error: "budget_limit", renew: Math.ceil(clock.dayEndMs / 1000) };
     const { cache_write: input, cache_read: cached, output } = packet.usage ?? {};
     if (![input, cached, output].every(n => Number.isSafeInteger(n) && n >= 0) || ![input, cached, output].some(Boolean))
       return { error: packet.cause ?? "usage" };
     const cost = (input * price.cache_write + cached * price.cache_read + output * price.output) / 1e6;
     ledger.settleLife(ticket, Math.max(0.000001, cost), input + cached, output);
     if (cost > hold) throw Error("budget_limit");
-    return { ...packet, usage: { settled: true } };
+    if (packet.error || !packet.plan) return { error: packet.cause ?? "action" };
+    return packet;
   };
 }

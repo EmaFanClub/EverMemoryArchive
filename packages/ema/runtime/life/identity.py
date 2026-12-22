@@ -5,8 +5,6 @@ MARK = BASE / 'installed-resident'
 # A checkout has no real actor. Tests get an unbound identity, never a
 # default account. A mounted runtime must provision its own trusted binding.
 import re
-SPACES = Path(".local/share/ema/actor-spaces")
-MANAGED = False
 INSTALLED = MARK.is_file()
 ACTOR = MARK.read_text().strip() if INSTALLED else 'offline'
 IDENTITIES = json.loads((BASE/'identities.json').read_bytes()) if INSTALLED else {

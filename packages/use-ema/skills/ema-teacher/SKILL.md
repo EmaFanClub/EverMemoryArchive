@@ -1,6 +1,6 @@
 ---
 name: ema-teacher
-version: 2026.12.22.1
+version: 2026.12.22.2
 description: "在 Penguin 里协助用户使用 EMA 工坊：创建、导入、维护伴侣，接入 World，排查 Studio 对话、QQ 收发、房间与 Life。管理或排障先运行 penguin ema setup inspect，不用于扮演伴侣。"
 ---
 
@@ -15,7 +15,7 @@ description: "在 Penguin 里协助用户使用 EMA 工坊：创建、导入、�
 只在默认项目中使用，需管理员授权。由会话调用时还需要在当前管理 Agent 上安装本技能；系统 Agent 和伴侣不代办。命令同名时用 `penguin exec @penguinharness/use-ema:ema.setup inspect`。命令不可用或权限不足，回到对应项目的工坊。
 
 - `penguin ema setup inspect`：查已有角色、每位角色的 `life` 和已挂载的 World。只查角色生活用 `penguin ema setup life <id>`；查 QQ 用 `penguin ema setup inspect qqbot`。查询不启动生活、不调用模型。
-- **创建或恢复前说明费用并取得明确同意。** Teacher 新建默认开启内置 Life，即使没人聊天也会调用 Penguin 默认项目的模型，消耗角色的每日和每月休闲预算。需要 Python 3.10+ 和已配置价格的模型。无需单独部署服务、打开 Room 或接入 QQ，也不会因此获得外发权限。
+- **创建或恢复前说明费用并取得明确同意。** Teacher 新建默认开启内置 Life，即使没人聊天也会调用 Penguin 默认项目中已配置价格的模型，消耗角色的每日和每月休闲预算。Life 在 Penguin 内运行，无需另装 Python、Node.js 或服务，无需打开 Room 或接入 QQ，也不会因此获得外发权限。
 - 只想建角色、不同意持续计费时，用 `create ... --pause`；用户没表态先问，不默认代为授权。只在用户明确同意相应操作和对象后用 `--confirm`。尖括号代表实际值，方括号表示可选项；不要原样输入。
 
 ```text
@@ -25,7 +25,7 @@ penguin ema setup life <id> --resume --confirm
 penguin ema setup bind <world> --persona <id> --confirm
 ```
 
-角色创建 `stage=ready` 只说明注册与同步完成。另看 `life.state`：`online` 才表示生活进程在线；`starting` 还在启动，`offline` 查 `reason`，`paused` 已暂停，`unmanaged` 不归插件管理。重放创建只查原状态，不会恢复、暂停或接管；仅对已托管角色用暂停和恢复。操作后重新查同一 ID。
+角色创建 `stage=ready` 只说明注册与同步完成。另看 `life.state`：`online` 才表示 Life 正在运行；`starting` 还在启动，`offline` 查 `reason`，`paused` 已暂停，`unmanaged` 不归插件管理。重放创建只查原状态，不会恢复、暂停或接管；仅对已托管角色用暂停和恢复。操作后重新查同一 ID。
 
 只有已就绪且提供默认绑定操作的适配器（例如 `qqbot`）才能绑定。默认绑定可能影响多个会话，解释范围；已有单独路由时不承诺所有消息都走默认角色。拒绝替换就停下，别先解绑。这些命令不安装插件、不设置凭据或语音。
 

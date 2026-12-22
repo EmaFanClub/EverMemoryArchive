@@ -22,7 +22,7 @@ Life 是已有 EMA 包内的独立宿主源码，不是新插件。关闭房间�
 - 暂不把此通道用于 QQ、外部 world 批次、对方身体或设备。仅已装配且已有私有授权的 Linux 写者可用；无绑定、旧版、繁忙、超时都保留文字交流，没有可确认的动作时不伪造。模型等待期间不启动第二个写入者。
 - 新世界提供自身的具名分区、可观察投影、动作重验与内存变更/撤销；复用 WorldState.frame/select 和原子保存，不需要编写房间 UI。当前不是多世界全局事务或通用物理引擎。
 
-## 在仓库根目录验证
+## 在仓库根目录验证独立 Python 宿主
 
 要求 Node 24、Python 3.10+、工作区已有依赖。仓库根目录运行：
 
@@ -57,13 +57,14 @@ Linux 下 packages/use-ema/tests/text-world.spec.ts 还会用临时身份、Unix
 
 ## Penguin 托管：Teacher 新建角色
 
-安装 use-ema 后，使用默认项目中已标价的聊天模型，宿主需要 Python 3.10+（Windows 用 python，其他平台用 python3）。
+安装 use-ema 后，使用默认项目中已标价的聊天模型。托管 Life 直接运行在 Penguin 插件的 JavaScript 运行时，
+无需另装 Python、Node.js 或配置 PATH。上面的 Python 要求仅适用于独立宿主。
 Teacher 先说明持续调用费用，在确认创建时一并启用，或用 `--pause` 只注册。运行 `penguin ema setup life <id>`
-检查进程与下一次决策；`--pause --confirm` 暂停，`--resume --confirm` 恢复。角色能聊天不表示 Life 已在线。
+检查运行状态与下一次决策；`--pause --confirm` 暂停，`--resume --confirm` 恢复。角色能聊天不表示 Life 已在线。
 插件随 Penguin 自动加载；关闭 Room 不影响生活。关闭 Penguin 时停止，重开读取原存档，不补演停机时间。
 
-- 插件携带白名单镜像，启动 managed.py 子进程，复用 keeper、Life、世界状态与同一份决策适配器。
-  进程只通过父子管道请求预留和决策，不监听端口。角色的休闲日/月限额由 Penguin 端现有 EMA 账本执行；
+- 插件同一时间只允许一个写入者管理同一份角色存档，不启动子进程，不监听端口。
+  角色的休闲日/月限额由 Penguin 端现有 EMA 账本执行；
   请求中断未取得用量则保留预留。不是独立部署版的固定模型、人民币价格和第二份账本。
 - 角色首次发布回执与同项目 life/<id>/owner.json 配对，state/ 保存进度，spaces/ 供同一角色的
   Studio 私有对话读取经历。暂停、断开不把旧活动说成实况。只恢复已托管且启用的绑定，不扫描或接管旧角色。

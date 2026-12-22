@@ -1,4 +1,4 @@
-from identity import STATE, PERSONA, ACTOR, SPACES, MANAGED
+from identity import STATE, PERSONA, ACTOR
 """Private projection of committed experience. No requests, model or inspector access."""
 import hashlib
 import json
@@ -21,8 +21,7 @@ def digest(path):
 def owned(path, directory=False, *, max_bytes=32768):
     mode = path.lstat()
     return ((stat.S_ISDIR if directory else stat.S_ISREG)(mode.st_mode)
-            and ((MANAGED and os.name == 'nt') or
-                 (mode.st_uid == os.getuid() and not mode.st_mode & 0o077))
+            and mode.st_uid == os.getuid() and not mode.st_mode & 0o077
             and (directory or (mode.st_nlink == 1 and (max_bytes is None or mode.st_size <= max_bytes))))
 
 
@@ -33,7 +32,7 @@ def projection(home, root):
         return
     actor = root / PERSONA
     key = digest(actor)
-    private = root / SPACES / key
+    private = root / '.local/share/ema/actor-spaces' / key
     grant = private / 'grant.json'
     if (not actor.is_dir() or actor.resolve() != actor or not private.exists()
             or private.resolve() != private or not owned(private, True) or not owned(grant)):
