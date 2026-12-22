@@ -403,12 +403,13 @@ describe("PenguinHarness /api/builtin-browser zero-dep Runtime.callFunctionOn ad
       const port = typeof addr === "object" && addr ? addr.port : 0;
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-bili-chrome-403-test-"));
       let serverClosed = false;
+      let world1: BilibiliWorld | undefined, restartedWorld: BilibiliWorld | undefined;
       try {
         process.env.PENGUIN_API_URL = `http://127.0.0.1:${port}`;
         process.env.PENGUIN_API_TOKEN = "mock-token";
 
         const profileDir = path.join(tmpDir, "bilibili-profile");
-        const world1 = new BilibiliWorld({
+        world1 = new BilibiliWorld({
           userDataDir: profileDir,
           dbPath: path.join(tmpDir, "bili-1.sqlite"),
           passive: true,
@@ -436,7 +437,7 @@ describe("PenguinHarness /api/builtin-browser zero-dep Runtime.callFunctionOn ad
         await new Promise<void>((resolve) => server.close(() => resolve()));
         serverClosed = true;
 
-        const restartedWorld = new BilibiliWorld({
+        restartedWorld = new BilibiliWorld({
           userDataDir: profileDir,
           dbPath: path.join(tmpDir, "bili-2.sqlite"),
           passive: true,
@@ -446,6 +447,9 @@ describe("PenguinHarness /api/builtin-browser zero-dep Runtime.callFunctionOn ad
         expect(statusAfterRestart.uid).toBe("20002");
         expect(statusAfterRestart.uname).toBe("ChromeUser");
       } finally {
+        // Windows cannot remove a live SQLite database and its WAL.
+        restartedWorld?.dispose();
+        world1?.dispose();
         if (!serverClosed) {
           await new Promise<void>((resolve) => server.close(() => resolve()));
         }

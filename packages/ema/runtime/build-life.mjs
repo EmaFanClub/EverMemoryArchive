@@ -8,7 +8,8 @@ import { mkdirSync, readFileSync, writeFileSync, lstatSync } from "node:fs";
 const base=fileURLToPath(new URL(".",import.meta.url));
 const life=join(base,"life");
 const contracts=["life-continuity","semantic-memory","world-attention","vision"];
-const banner={js:'import {createRequire as req} from "node:module";const require=req(import.meta.url);'};
+// Avoid an extra top-level alias: a CLI may already use "req" for its input.
+const banner={js:'const require=process.getBuiltinModule("node:module").createRequire(import.meta.url);'};
 
 export async function assemble(output,adapter,{managed=false}={}) {
   const root=resolve(output), outdir=join(root,"life");

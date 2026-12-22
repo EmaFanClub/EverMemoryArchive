@@ -22,6 +22,16 @@ try {
   const run=(entry,args=[],input="")=>execFileSync(process.execPath,["--no-warnings",entry,...args],{
     cwd,input,encoding:"utf8",env,timeout:30000}).trim();
   const check=mode=>run(join(base,"tests/image.mjs"),[mode]);
+  assert.deepEqual(JSON.parse(run("ema-observer.mjs",[],
+    JSON.stringify({actor:"example",material:[],now:1700000000}))),[]);
+  const full=await assemble(join(home,"installed"),join(base,"../../use-ema/life"));
+  const entries=readdirSync(join(full,"life"));
+  for (const file of ["lens","screen","plan","owner","feed","trajectory","inbox","service","ema-observer"])
+    assert(entries.includes(file+".mjs"));
+  for (const file of entries) {
+    assert(file.endsWith(".mjs"));
+    execFileSync(process.execPath,["--check",join(full,"life",file)],{env,timeout:10000});
+  }
   // A service has no stdin protocol. Leave its pipe open: bundling a
   // second CLI entrypoint here used to block the process before startup.
   const unbound=spawn(process.execPath,["--no-warnings","service.mjs"],{cwd,env,stdio:["pipe","ignore","pipe"],timeout:8000});
