@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync,rmSync } from "node:fs";
+import { mkdtempSync,rmSync,symlinkSync,existsSync,mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixture } from "./fixture.mjs";
 import { read,save } from "../life/io.mjs";
 import { CNY,CAP,HOLD,Energy,day,midnight,price } from "../life/energy.mjs";
+import { acquireLifeLease } from "../../src/life-lease.ts";
 import { driveLife } from "../../src/life-cycle.ts";
 const {withDeparture,handle}=await import("../life/gate.mjs");
 const {runOwner}=await import("../life/standalone.mjs");
@@ -199,4 +200,24 @@ test("a refused reservation is a deferral, not a successful decision or a model 
     assert.equal(out.budget,undefined);
     assert.equal(reduceFrame(read(life.out),false,now).timing,undefined);
   } finally { await life.close(); }
+});
+
+test("an operator receives deferred rather than a false silence on exhausted budget",async()=>{
+  const l=await fixture({now});
+  l.channel=Object.assign(()=>assert.fail("no delivery"),{open:()=>true});
+  l.energy.cap=0;
+  try {
+    assert.deepEqual(await withDeparture(l,now,now-301),{ok:true,stage:"deferred"});
+    assert.equal(l.lastOpportunity,now);
+    assert.equal(l.energy.meter(now).calls,0);
+    assert(!(await withDeparture(l,now,now-301)).ok);
+  } finally { await l.close(); }
+});
+
+test("a switched parent directory cannot create a writer in a different home",t=>{
+  const root=temp(t), real=join(root,"real"), alias=join(root,"alias");
+  mkdirSync(join(real,"state"),{recursive:true});
+  symlinkSync(real,alias,process.platform==="win32"?"junction":"dir");
+  assert.throws(()=>acquireLifeLease(join(alias,"state")),/invalid_binding/);
+  assert.equal(existsSync(join(real,"state","writer.sqlite")),false);
 });

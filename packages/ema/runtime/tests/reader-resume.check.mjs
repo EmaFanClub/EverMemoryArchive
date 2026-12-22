@@ -127,3 +127,24 @@ test("only an absent legacy pending flag defaults to false",async t=>{
     await assert.rejects(open(),/bad checkpoint/);
   }
 });
+
+test("a missing local edition mark recovers from an exact line, never a changed edition",async t=>{
+  const open=session(t), a=await open();
+  assert.ok(a.r.turn(1));
+  a.r.line=2;
+  a.r.clock=.26;
+  const expected=cursor(a);
+  await a.close();
+  const snapshot=read(a.store);
+  for (const variant of ["same","newer","wrong","middle"]) {
+    const state=structuredClone(snapshot);
+    const later=a.r.lines[3].a;
+    if (variant==="wrong") state.edition="a".repeat(64);
+    if (variant==="middle") state.at++;
+    save(a.r.file,variant==="newer"?{[expected[0]]:{at:later}}:{});
+    save(a.store,state);
+    const b=await open();
+    assert.deepEqual(cursor(b),variant==="same"?expected:[expected[0],variant==="newer"?later:0,0,false]);
+    await b.close();
+  }
+});

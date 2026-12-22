@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
@@ -46,6 +47,24 @@ try {
   assert.doesNotMatch(raw,/private|not public|line one|budget|history|edition/);
   assert.deepEqual(JSON.parse(raw).home.cups,[0,150]);
   assert.equal(JSON.parse(run("feed.mjs",["--once"])).home,undefined);
+  // Invalidating a live view is itself observable. Silence would leave a
+  // stale but actionable offer on screen until the client times out.
+  const feed=spawn(process.execPath,["--no-warnings","feed.mjs","--monitor"],
+    {cwd,env,timeout:8000,stdio:["ignore","pipe","inherit"]});
+  const closed=once(feed,"close");
+  const lines=createInterface({input:feed.stdout})[Symbol.asyncIterator]();
+  const receive=async()=>{
+    const {value,done}=await lines.next();
+    assert(!done,"feed closed without delivering a state transition");
+    return JSON.parse(value);
+  };
+  try {
+    assert.equal((await receive()).status,"ready");
+    writeFileSync(file,JSON.stringify({...s,at:now,seq:s.seq+1,planner:{mode:"private"}}));
+    assert.deepEqual(await receive(),{});
+    writeFileSync(file,JSON.stringify({...s,at:now,seq:s.seq+2}));
+    assert.equal((await receive()).seq,s.seq+2);
+  } finally { feed.kill(); await closed; }
   if (!process.argv.includes("--image-only")) {
     // Keep node:test out of the workspace Vitest file discovery.
     const tests=readdirSync(join(base,"tests")).filter(name=>name.endsWith(".check.mjs")).sort();

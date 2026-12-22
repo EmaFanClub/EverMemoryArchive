@@ -1,8 +1,7 @@
 // One bounded read per operator request. The caller can select a numeric page
 // boundary or a review, never SQL, a filesystem path, a resident or an action.
 import {readSync} from "node:fs";
-import {join} from "node:path";
-import {ROOT,STATE} from "./identity.mjs";
+import {stateHome} from "./identity.mjs";
 import {page} from "./journal.mjs";
 import {archive} from "./review-store.mjs";
 export * from "./journal.mjs";
@@ -18,7 +17,7 @@ function inspect(){
     }
     if(offset>32)return {unavailable:true};
     const cursor=JSON.parse(buf.toString("utf8",0,offset));
-    const home=join(ROOT,STATE),now=Math.floor(Date.now()/1000);
+    const home=stateHome(),now=Math.floor(Date.now()/1000);
     return cursor==="review"?archive(home,now):page(home,now,cursor);
   } catch {return {unavailable:true};}
 }

@@ -3,7 +3,7 @@
 import { join } from "node:path";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
-import { ROOT, STATE } from "./identity.mjs";
+import { stateHome } from "./identity.mjs";
 import { read } from "./io.mjs";
 import { faults, transient, readHousehold, readHabitat } from "../../src/worlds/hd0-view.ts";
 import { hd0House, hd0Shared } from "../../src/worlds/hd0-actions.ts";
@@ -43,16 +43,18 @@ export function reduceFrame(s,monitor=false,now=Math.floor(Date.now()/1000)) {
 }
 
 async function flow(monitor,one) {
-  const file=join(ROOT,STATE,"now.json");
   const end=performance.now()+86400000;
   let previous;
   do {
     let frame;
-    try { frame=reduceFrame(read(file),monitor); }
+    try { frame=reduceFrame(read(join(stateHome(),"now.json")),monitor); }
     catch { frame={}; }
-    if (frame.seq!==undefined && (frame.seq!==previous || frame.status==="stale")) {
+    // Emit one content-free invalidation on loss of trust. Silence would
+    // leave the last valid frame actionable until its client lease expires.
+    const stamp=frame.seq??null;
+    if (stamp!==previous || frame.status==="stale") {
       if (!process.stdout.write(JSON.stringify(frame)+"\n")) await once(process.stdout,"drain");
-      previous=frame.seq;
+      previous=stamp;
     }
     if (one) return;
     await sleep(200);

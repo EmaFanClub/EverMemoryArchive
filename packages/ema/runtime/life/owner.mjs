@@ -1,10 +1,9 @@
 // The room has only two fixed local clients. Neither accepts a destination,
 // account, arbitrary writer operation, operator capability or path on stdin.
 import { createConnection } from "node:net";
-import { join } from "node:path";
-import { INSTALLED, ROOT, STATE } from "./identity.mjs";
-import { lstatSync, realpathSync } from "node:fs";
-import { exact, owned, reject } from "./io.mjs";
+import { INSTALLED, stateHome } from "./identity.mjs";
+import { lstatSync } from "node:fs";
+import { exact, reject } from "./io.mjs";
 import { bounded, line, pipe } from "./protocol.mjs";
 
 const attention = new Set(["eye","call","visit","near","gone","shown","spoken","seated","house","serve","outcome"]);
@@ -12,8 +11,8 @@ const unknown = () => reject("unconfirmed");
 async function request(data,live) {
   const req=bounded(data);
   if (live ? !attention.has(req.op) : !exact(req,["book","source","dest","layout","revision"])) return unknown();
-  const home=join(ROOT,STATE),path=pipe(home);
-  if (!INSTALLED || !owned(home,true) || realpathSync(home)!==home) return unknown();
+  if (!INSTALLED) return unknown();
+  const path=pipe(stateHome());
   const stat=lstatSync(path);
   if (!stat.isSocket() || stat.uid!==process.getuid() || stat.mode & 0o077) return unknown();
   const socket=createConnection(path);

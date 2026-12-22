@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { once } from "node:events";
-import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, chmodSync, rmSync, writeFileSync, readdirSync, readFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtempSync, mkdirSync, chmodSync, rmSync, writeFileSync, readdirSync, readFileSync, renameSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
@@ -90,4 +90,13 @@ test("composed image keeps optional model contracts and CLI bindings without a s
     assert.deepEqual((await stream).out.trim().split("\n").map(s=>JSON.parse(s)),[{ok:true},refusal]);
     assert.equal(writes,1);
   } finally { await gate.close(); }
+
+  const feed=()=>JSON.parse(execFileSync(process.execPath,["--no-warnings","feed.mjs","--once"],{cwd,env}));
+  writeFileSync(join(home,"now.json"),JSON.stringify({schema:1,seq:1,at:Math.floor(Date.now()/1000),
+    activity:"resting",status:"active",planner:{mode:"ready"}}));
+  assert.equal(feed().status,"ready");
+  const other=join(root,"alternate");
+  renameSync(home,other);
+  symlinkSync(other,home,"dir");
+  assert.deepEqual(feed(),{});
 });

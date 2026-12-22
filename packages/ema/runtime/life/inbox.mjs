@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { actorBinding, sharedRoute } from "../../src/cognition/actor-turn.ts";
 import { DEFAULT_GLOBAL_CONFIG_PATH } from "../../src/config-types.ts";
-import { ACTOR, INSTALLED, ROOT, STATE } from "./identity.mjs";
+import { ACTOR, INSTALLED, ROOT, stateHome } from "./identity.mjs";
 import { exact, owned, read, save } from "./io.mjs";
 import { projection } from "./continuity.mjs";
 import { permitted } from "./device.mjs";
@@ -120,7 +120,7 @@ async function passive(bound,now) {
 async function inspect() {
   try {
     if (!INSTALLED) throw Error("uninstalled");
-    const bound = projection(join(ROOT,STATE),ROOT);
+    const bound = projection(stateHome(),ROOT);
     if (!bound) throw Error("unbound");
     const buf = Buffer.alloc(73);
     let n = 0;

@@ -1,7 +1,7 @@
 // Headless reader port. The schedule, action mechanics, intentions and
 // medium selection are the same EMA modules the in-process adapter imports.
-import { existsSync, realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { isDeepStrictEqual as same } from "node:util";
 import { driveLife, nextPulse, resumeLife } from "../../src/life-cycle.ts";
 import { acquireLifeLease } from "../../src/life-lease.ts";
@@ -32,7 +32,6 @@ export class Life {
     const lease=acquireLifeLease(home);
     let l;
     try {
-      if (realpathSync(home)!==resolve(home)) throw Error("invalid binding");
       const file=join(home,"resume.json"), saved=read(file,null);
       if (existsSync(file) && (!record(saved) || Object.hasOwn(saved,"source") || !Object.hasOwn(saved,"next")))
         throw Error("foreign checkpoint");
@@ -123,6 +122,9 @@ export class Life {
         this.notice="上次的章节暂时打不开，保留原书签";
         this.memo=null;
       }
+    } else if (saved.edition===r.book.edition && !Object.hasOwn(r.marks,r.book.edition)) {
+      r.recovery.set(saved.edition,point);
+      r.mount(r.book);
     }
     if (!this.lost && saved.edition===r.book.edition) r.restoreClock(point);
     r.shot=this.activity==="browsing"?2:0;
@@ -240,7 +242,7 @@ export class Life {
     this.opening=true;
     try {
       await this.decide(now,clock);
-      return {ok:true,stage:this.pendingLine?"chosen":this.errors||this.prevent?"deferred":"quiet"};
+      return {ok:true,stage:this.pendingLine?"chosen":this.health().mode==="ready"?"quiet":"deferred"};
     } finally { this.opening=false; this.invited=false; }
   }
 

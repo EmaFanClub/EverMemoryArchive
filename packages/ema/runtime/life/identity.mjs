@@ -1,8 +1,8 @@
 // Provisioned beside the installed entry, never derived from a request.
 import { homedir } from "node:os";
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { basename, join } from "node:path";
-import { read, digest } from "./io.mjs";
+import { read, digest, owned } from "./io.mjs";
 
 export const ROOT = homedir();
 const file = join(import.meta.dirname, "installed-resident");
@@ -23,3 +23,11 @@ if (process.env.EMA_EXPECTED_SERVICE!==undefined &&
 export const STATE = join(".local/share", BINDING.service, "state");
 export const PERSONA = join(".penguin/data/projects/default_project/agents/system_agent/app/data/ema", BINDING.root);
 export const SCOPE = digest(JSON.stringify([BINDING.root,"default_project","studio:chat"]));
+
+// Validate the data path independently of the installed code path. Recheck
+// on reads as well: a running stream can outlive a bad directory switch.
+export function stateHome() {
+  const home=join(ROOT,STATE);
+  if (realpathSync(home)!==home || (INSTALLED && !owned(home,true))) throw Error("invalid state directory");
+  return home;
+}

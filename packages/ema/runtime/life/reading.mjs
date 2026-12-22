@@ -50,10 +50,11 @@ export class Room {
     this.shot = 0;
     this.history = [];
     this.nodes = new Map();
-    this.mount(book);
+    // An initial placeholder must not overwrite a still-restorable mark.
+    this.mount(book,null,false);
     this.home();
   }
-  mount(book,link=null) {
+  mount(book,link=null,remember=true) {
     const sheets = book.sheets;
     const chars = [...book.text];
     const pages = sheets ?? paginate(chars);
@@ -75,12 +76,12 @@ export class Room {
     this.recovery.delete(book.edition);
     this.nodes.set(book.edition,book);
     this.rev++;
-    this.mark(link);
+    if (remember) this.mark(link);
   }
   restoreClock(point) {
     if (point?.at !== this.cursor.a) return;
-    this.clock = Math.min(point.clock ?? 0,this.duration);
-    this.end = !!point.end;
+    this.clock = Number.isFinite(point.clock) ? Math.max(0,Math.min(point.clock,this.duration)) : 0;
+    this.end = point.end === true;
   }
   reflow() {
     this.leaves = [this.spread,this.spread+1].map(number => this.pages[number-1] ?? {number,a:0,b:0,lines:[]});
