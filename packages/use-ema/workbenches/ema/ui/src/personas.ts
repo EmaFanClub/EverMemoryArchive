@@ -12,13 +12,13 @@ import {
   textAreaById,
   toErrorMessage,
 } from "./state.js";
-import { loadChatSession, renderUseChatStream, renderWorkspaceBar } from "./chat.js";
+import { switchComposer, loadChatSession, renderUseChatStream, renderWorkspaceBar } from "./chat.js";
 import { leaveStage } from "./sound-stage.js";
 import { loadTrajectory, resetTrajectory } from "./trajectory.js";
 import { loadPersonaArchive, renderMemoryDrawer } from "./archive.js";
 import { renderTrainView } from "./train.js";
 import { loadWorldConfig, stopWorldPolling } from "./worlds.js";
-import { cancelPendingBudgetAutoSave, loadBudgetSummary, loadLifeRhythmSummary } from "./budget.js";
+import { cancelPendingBudgetAutoSave, loadBudgetSummary, refreshCurrentSpending, loadLifeRhythmSummary } from "./budget.js";
 import type { IdentityMode, PersonaDetail, StudioStep } from "./types.js";
 
 export function syncOnboardingMode() {
@@ -27,17 +27,11 @@ export function syncOnboardingMode() {
   if (shell) {
     shell.classList.toggle("onboarding-mode", isOnboarding);
   }
-  const pill = document.getElementById("onboarding-header-pill");
-  if (pill) {
-    pill.style.display = isOnboarding ? "inline-flex" : "none";
-  }
 }
 
 export function switchStep(step: string | null | undefined): void {
   if (!step) return;
-  if (state.personasLoaded && Array.isArray(state.personas) && state.personas.length === 0 && step !== "create") {
-    step = "create";
-  }
+  if (!state.currentId && step !== "teacher" && step !== "create") step = "teacher";
   let activeView = step;
   let activeNav = step;
   if (step === "persona") {
@@ -50,6 +44,8 @@ export function switchStep(step: string | null | undefined): void {
   }
 
   state.step = activeView as StudioStep;
+  if (state.step === "use") document.getElementById("studio-more")?.removeAttribute("open");
+  refreshHeader();
   if (activeView !== "use") leaveStage();
   else if (state.currentId) renderUseChatStream();
   document.querySelectorAll(".wf-step").forEach((btn) => {
@@ -64,15 +60,13 @@ export function switchStep(step: string | null | undefined): void {
     });
   }
 
-  ["create", "origin", "train", "use", "trajectory", "world", "budget"].forEach((s) => {
+  ["teacher", "create", "origin", "train", "use", "trajectory", "world", "budget"].forEach((s) => {
     const view = document.getElementById(`step-${s}`);
     if (view) view.style.display = s === activeView ? "block" : "none";
   });
 
   const useActions = document.getElementById("topbar-use-actions");
-  const trainActions = document.getElementById("topbar-train-actions");
   if (useActions) useActions.style.display = activeView === "use" ? "flex" : "none";
-  if (trainActions) trainActions.style.display = activeView === "train" ? "flex" : "none";
 
   if (activeView === "origin") void loadOrigin();
   else leaveOrigin();
@@ -117,41 +111,88 @@ export function toggleCompanionDropdown() {
   }
 }
 
+// Only the selected handle is remembered. The host owns the two kinds of history.
+const deskKey = "ema:desk:" + location.pathname;
+function rememberDesk() {
+  try {
+    sessionStorage.setItem(deskKey, state.step === "teacher" ? "" : state.currentId);
+  } catch { /* Embedded browser without storage */ }
+}
+
+function rememberedDesk() {
+  try { return sessionStorage.getItem(deskKey); } catch { return null; }
+}
+
+function refreshHeader() {
+  const teacher = state.step === "teacher" || !state.currentId;
+  const back = document.getElementById("back-to-chat");
+  if (back) back.textContent = state.currentId ? "回到对话" : "返回 Teacher";
+  const av = imgById("nav-avatar");
+  if (av) av.src = (!teacher && state.persona?.avatarDataUrl) || "./icon.svg";
+  const label = document.getElementById("nav-companion-name");
+  if (label) label.textContent = teacher ? "Teacher" :
+    state.persona?.profile?.displayName || state.personas.find(p => p.id === state.currentId)?.name || state.currentId;
+  const shell = document.querySelector<HTMLElement>(".ema-shell")!;
+  shell.dataset.view = state.step;
+  shell.classList.toggle("has-persona", !!state.currentId);
+  document.getElementById("pick-teacher")?.setAttribute("aria-current", String(teacher));
+  if (state.personasLoaded && (state.currentId || state.step === "teacher")) rememberDesk();
+}
+
+export function chooseTeacher() {
+  personaLoadSeq++;
+  personaAbortController?.abort();
+  closeCompanionDropdown();
+  switchStep("teacher");
+  renderCompanionDropdown();
+}
+
 export function renderCompanionDropdown() {
-  const listEl = document.getElementById("companion-dropdown-list");
-  if (!listEl) return;
-
-  listEl.innerHTML = state.personas
-    .map((p) => {
-      const isActive = p.id === state.currentId;
-      const avatarSrc =
-        (isActive && state.persona?.avatarDataUrl) ||
-        p.avatarDataUrl ||
-        "./icon.svg";
-      return `
-        <button class="companion-option ${isActive ? "active" : ""}" data-persona-id="${escapeHtml(p.id)}" role="option" aria-selected="${isActive}" type="button">
-          <div class="companion-option-left">
-            <img class="companion-option-avatar" src="${escapeHtml(avatarSrc)}" alt="" onerror="this.src='./icon.svg'">
-            <div class="companion-option-text">
-              <span class="companion-option-name">${escapeHtml(p.name || p.id)}</span>
-              <span class="companion-option-id">${escapeHtml(p.id)}</span>
-            </div>
-          </div>
-          ${isActive ? '<span class="companion-option-check">✓</span>' : ""}
-        </button>
-      `;
-    })
-    .join("");
-
-  listEl.querySelectorAll(".companion-option").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const pid = btn.getAttribute("data-persona-id");
+  const list = document.getElementById("companion-dropdown-list");
+  const resume = document.getElementById("resume-list");
+  if (!list || !resume) return;
+  list.replaceChildren();
+  resume.replaceChildren();
+  for (const [i,p] of state.personas.entries()) {
+    const active = p.id === state.currentId && state.step !== "teacher";
+    const button = document.createElement("button");
+    button.className = "rail-item";
+    button.dataset.personaId = p.id;
+    button.setAttribute("aria-current", String(active));
+    const avatar = new Image();
+    avatar.alt = "";
+    avatar.src = (active && state.persona?.avatarDataUrl) || p.avatarDataUrl || "./icon.svg";
+    button.append(avatar, p.displayName || p.name || p.id);
+    const select = async () => {
       closeCompanionDropdown();
-      if (pid && pid !== state.currentId) {
-        loadPersona(pid);
+      if (p.id !== state.currentId) {
+        const seq = personaLoadSeq + 1;
+        await loadPersona(p.id);
+        if (personaLoadSeq !== seq || state.currentId !== p.id) return;
+      } else {
+        personaLoadSeq++;
+        personaAbortController?.abort();
       }
-    });
-  });
+      setIdentityMode("edit");
+      switchStep("use");
+    };
+    button.onclick = select;
+    list.append(button);
+    if (i < 3) {
+      const chip = button.cloneNode(true) as HTMLButtonElement;
+      chip.removeAttribute("data-persona-id");
+      chip.removeAttribute("aria-current");
+      chip.setAttribute("aria-label", "与" + (p.name || p.id) + "对话");
+      chip.onclick = select;
+      resume.append(chip);
+    }
+  }
+  if (state.personas.length > 3) {
+    const more = document.createElement("button");
+    more.textContent = "全部伙伴";
+    more.onclick = () => document.getElementById("companion-trigger")?.click();
+    resume.append(more);
+  }
 }
 
 export async function fetchPersonaCards() {
@@ -248,11 +289,14 @@ export async function importBuiltinCard(
   }
 }
 
-export async function fetchPersonasList(preferredId?: string): Promise<void> {
+let listRequest = 0;
+export async function fetchPersonasList(preferredId?: string, refresh = false): Promise<void> {
+  const request = ++listRequest;
   try {
     const res = await fetch(apiUrl("personas"));
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (request !== listRequest) return;
     state.personas = data.personas || [];
     state.personasLoaded = true;
 
@@ -264,21 +308,19 @@ export async function fetchPersonasList(preferredId?: string): Promise<void> {
     }
 
     syncOnboardingMode();
-    if (state.personas.length === 0) {
-      setIdentityMode("create");
-      switchStep("create");
+    if (!refresh && !preferredId && state.step === "create") return;
+    renderCompanionDropdown();
+    if (refresh) return;
+    const id = preferredId ?? rememberedDesk();
+    if (!id || !state.personas.some(p => p.id === id)) {
+      chooseTeacher();
       return;
     }
-
-    const targetId =
-      preferredId && state.personas.some((p) => p.id === preferredId)
-        ? preferredId
-        : state.personas.some((p) => p.id === state.currentId)
-          ? state.currentId
-          : state.personas[0].id;
-
-    await loadPersona(targetId);
+    const seq = personaLoadSeq + 1;
+    await loadPersona(id);
+    if (seq === personaLoadSeq && state.currentId === id && state.step === "teacher") switchStep("use");
   } catch (err) {
+    if (request !== listRequest) return;
     showError(`加载角色列表失败: ${toErrorMessage(err)}`);
   }
 }
@@ -307,6 +349,11 @@ export async function loadPersona(personaId: string): Promise<void> {
     const persona: PersonaDetail = data.persona;
     if (state.currentId !== personaId) {
       leaveStage();
+      switchComposer(personaId);
+      state.expandedOsIds.clear();
+      state.budget = null;
+      const cost = document.getElementById("topbar-budget-text");
+      if (cost) cost.textContent = "今日 —";
       state.chat = null;
       document.getElementById("use-messages-stream")?.replaceChildren();
     }
@@ -316,21 +363,7 @@ export async function loadPersona(personaId: string): Promise<void> {
     const select = selectById("companion-select");
     if (select) select.value = personaId;
 
-    const navAv = imgById("nav-avatar");
-    if (navAv) {
-      navAv.src = persona.avatarDataUrl || "./icon.svg";
-    }
-
-    const navName = document.getElementById("nav-companion-name");
-    if (navName) {
-      const pEntry = state.personas.find((p) => p.id === personaId);
-      navName.textContent =
-        persona.profile?.displayName ||
-        persona.profile?.name ||
-        pEntry?.name ||
-        personaId;
-    }
-
+    refreshHeader();
     renderCompanionDropdown();
 
     if (state.identityMode === "edit") {
@@ -352,7 +385,7 @@ export async function loadPersona(personaId: string): Promise<void> {
       void loadPersonaArchive(personaId);
     }
     renderWorkspaceBar();
-    void loadBudgetSummary({ silent: true });
+    refreshCurrentSpending();
     if (state.step === "origin") void loadOrigin();
     if (state.step === "trajectory") void loadTrajectory();
     if (state.step === "world") {

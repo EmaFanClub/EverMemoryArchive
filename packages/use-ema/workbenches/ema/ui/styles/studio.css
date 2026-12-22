@@ -1,0 +1,118 @@
+:root {
+  --bg: #0e141e;
+  --surface: #141d2a;
+  --surface-elevated: #1c2736;
+  --surface-hover: #233244;
+  --border: #293747;
+  --border-subtle: #202c3a;
+  --fg: #f2f2ed;
+  --fg-secondary: #abbacf;
+  --fg-muted: #889aae;
+  --accent: #f7dbb1;
+}
+.topbar {
+  display:flex; position:relative; z-index:50; align-items:center; min-height:62px; gap:10px;
+  padding:0 clamp(12px,3vw,34px); border-bottom:1px solid var(--border-subtle);
+}
+.topbar button, #studio-more summary, .landing button {
+  font:inherit; background:none; color:inherit; border:0; cursor:pointer;
+}
+#companion-menu-wrap { margin-right:auto; min-width:0 }
+#companion-trigger, .rail-item, .desk-brand, #studio-more summary {
+  display:flex; align-items:center; gap:12px; min-height:40px; max-width:100%;
+}
+#companion-trigger { font-size:15px; font-weight:600; letter-spacing:.02em }
+#companion-trigger svg { color:var(--fg-secondary); margin-right:5px; flex:none }
+#companion-trigger:hover svg, #studio-more summary:hover { color:var(--accent) }
+#nav-companion-name { overflow:hidden;white-space:nowrap;text-overflow:ellipsis }
+#nav-avatar,.rail-item img { width:32px;height:32px;object-fit:cover;border-radius:50% }
+#companion-dropdown, .studio-options {
+  position:absolute; background:var(--surface); z-index:2;
+  border:1px solid var(--border); box-shadow:0 20px 48px #030a1666;
+  padding:10px; gap:4px; flex-direction:column; overflow:auto;
+}
+#companion-dropdown {
+  position:fixed; inset:0 auto 0 0; width:min(310px,88vw);
+  padding:12px; box-shadow:8px 0 45px #0005;
+}
+.desk-brand { justify-content:space-between; font-size:17px; padding:2px 12px 14px; font-weight:600 }
+#close-rail {font-size:22px; color:var(--fg-secondary);width:34px}
+.rail-label {color:var(--fg-muted); font-size:12px; padding:18px 12px 3px}
+#companion-dropdown-list {min-height:0;overflow:auto; flex:1}
+#companion-dropdown .rail-item {width:100%; text-align:left; padding:11px 12px; border-radius:10px;font-size:14px;overflow-wrap:anywhere}
+.rail-item[aria-current=true] {background:#233244;color:var(--accent)}
+#companion-dropdown .rail-item:hover {background:#293949}
+#btn-new-companion {color:var(--accent); justify-content:center}
+#studio-more {position:relative}
+#studio-more summary {list-style:none; color:var(--fg-secondary); justify-content:center; width:38px; border-radius:50%}
+#studio-more summary::-webkit-details-marker {display:none}
+.studio-options {right:0;top:44px;min-width:160px;max-height:calc(100dvh - 70px);border-radius:14px}
+#topbar-use-actions {border-top:1px solid var(--border); flex-direction:column; padding-top:5px}
+.studio-options button,.studio-options label,#back-to-chat {
+  display:block;text-align:left;padding:10px 12px;border-radius:7px;white-space:nowrap;
+}
+.studio-options button,.studio-options label {width:100%}
+.studio-options :is(button,label):hover, #back-to-chat:hover, #studio-more[open] summary {background:var(--surface-hover)}
+#topbar-budget-pill {color:var(--accent);font-size:13px;white-space:nowrap; font-variant-numeric:tabular-nums; padding:9px}
+#topbar-budget-pill:hover { text-decoration:underline }
+.ema-shell:not(.has-persona) :is(#topbar-budget-pill,#studio-more),
+.ema-shell:is([data-view=use],[data-view=teacher]) #back-to-chat,
+.ema-shell[data-view=teacher] :is(#topbar-budget-pill,#studio-more),
+.ema-shell[data-view=budget] #topbar-budget-pill {display:none}
+#step-teacher { background:radial-gradient(ellipse 60% 60% at 50% 40%,#142236,transparent) }
+.landing {
+  min-height:100%; padding:28px 20px 10vh; display:flex; flex-direction:column;
+  align-items:center; justify-content:center; text-align:center;
+}
+.harbour {width:min(465px,100%); margin-bottom:20px}
+.landing h1 {font-size:clamp(24px,3.4vw,34px);font-weight:600;letter-spacing:.06em}
+.landing p {margin:14px 0 30px;color:var(--fg-secondary);font-size:15px;line-height:1.9}
+#teacher-open {
+  background:var(--accent);color:#172438; font-weight:600; font-size:15px; padding:13px 23px;
+  border-radius:13px;min-height:48px;
+}
+#teacher-open span {font-weight:400;margin-left:10px}
+#teacher-open:hover {background:#ffe9c7}
+#teacher-open:disabled {opacity:.6}
+#manual-create {margin-top:12px;color:var(--fg-secondary); padding:8px}
+#manual-create:hover {color:var(--fg)}
+#resume-list {max-width:100%;display:flex;flex-wrap:wrap;justify-content:center;gap:10px}
+#resume-list:not(:empty) {margin-top:28px}
+#resume-list .rail-item {padding:5px 13px 5px 6px; border:1px solid var(--border);border-radius:24px;gap:8px;overflow-wrap:anywhere}
+#resume-list .rail-item:hover {background:var(--surface-hover)}
+#resume-list img {width:26px;height:26px}
+#spending-share {margin-bottom:14px;color:var(--fg-secondary);line-height:1.9}
+#use-messages-stream {gap:26px;padding-top:30px}
+#use-messages-stream .msg-avatar {border-radius:50%;width:34px;height:34px}
+#use-messages-stream .msg-bubble {border:0;padding:11px 16px;font-size:15px;line-height:1.75}
+#use-messages-stream .user .msg-bubble {background:#273f59;border-radius:16px 4px 16px 16px}
+#use-messages-stream .companion .msg-bubble {background:var(--surface-elevated);border-radius:4px 16px 16px 16px}
+#use-messages-stream .msg-speaker {color:var(--accent)}
+.workspace-fold {color:var(--fg-muted);font-size:12px;margin-bottom:8px}
+.workspace-fold summary {cursor:pointer;width:max-content}
+.workspace-fold[open] summary {margin-bottom:12px}
+.chat-stage:not(.ema-theatre) .composer-container { border-top:none; background:transparent }
+.chat-stage:not(.ema-theatre) .composer-box { padding:13px 15px;border-radius:18px;background:var(--surface) }
+.chat-stage:not(.ema-theatre) #use-chat-input { font-size:15px; min-height:33px; max-height:134px; field-sizing:content }
+.chat-stage:not(.ema-theatre) .composer-send-btn {padding:7px 19px;background:var(--accent);color:#111d2b;border-radius:20px}
+#ema-sound-status {font-size:12px}
+@media(max-width:580px) {
+  .topbar { min-height:54px;gap:4px }
+  #companion-trigger {gap:7px}
+  #nav-avatar {width:27px;height:27px}
+  #topbar-budget-pill {padding:6px;font-size:12px}
+  #ema-sound-status {font-size:11px}
+  #use-messages-stream,.chat-stage:not(.ema-theatre) .composer-container {padding:14px}
+  #use-messages-stream .msg-content {max-width:82%}
+  .landing p {font-size:14px}
+  #step-teacher .landing {padding-bottom:6vh}
+}
+
+@media(min-width:860px) {
+  .ema-shell:has(#companion-trigger.open) {padding-left:278px}
+  #companion-dropdown {width:278px;box-shadow:none;border-width:0 1px 0 0}
+}
+#companion-trigger.open svg {color:var(--accent)}
+#companion-dropdown .rail-item {overflow-wrap:anywhere}
+#manual-create:disabled {opacity:.6}
+#step-budget.no-summary .budget-panel {display:none}

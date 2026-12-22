@@ -72,6 +72,7 @@ function renderTrackSegments(
 }
 
 export const BUDGET_CATEGORY_LABELS: Record<string, string> = {
+  teacher: "Teacher",
   chat_reply: "陪聊对话",
   dream_d0: "短期记忆整理",
   dream_d1: "长期记忆整理",
@@ -404,23 +405,33 @@ export async function loadLifeRhythmSummary(): Promise<void> {
 
 export function updateTopbarBudgetPill(summary: BudgetSummaryData | null | undefined): void {
   const pillText = document.getElementById("topbar-budget-text");
-  const pillDot = document.getElementById("topbar-budget-dot");
-  if (!pillText || !summary?.leisure) return;
-  const l = summary.leisure;
-  pillText.textContent = `零用钱 ${fmtRmbClean(l.todayUsd)} / ${fmtRmbClean(l.dailyCapUsd)}`;
-  if (pillDot) {
-    pillDot.classList.remove("warn", "capped");
-    if (l.dailyCapped || l.monthlyCapped) {
-      pillDot.classList.add("capped");
-    } else if (l.dailyPercent >= 75 || (summary.pendingApprovals || []).length > 0) {
-      pillDot.classList.add("warn");
-    }
-  }
+  const share = document.getElementById("spending-share");
+  if (!pillText || !share) return;
+  const e = summary?.essential?.todayUsd;
+  const l = summary?.leisure?.todayUsd;
+  pillText.textContent = "今日 —";
+  share.textContent = "";
+  if (typeof e !== "number" || typeof l !== "number" || !Number.isFinite(e + l) || e < 0 || l < 0) return;
+  const total = e + l;
+  pillText.textContent = "今日 ≈ " + fmtRmbClean(total);
+  if (!total) return;
+  const pct = (part: number, sum: number) => Math.round(100 * part / sum) + "%";
+  const rows = summary?.essential.todayBreakdown?.filter(b => b.category === "teacher") ?? [];
+  const t = rows.reduce((a, row) => a + row.costUsd, 0);
+  // Only a separately attributed expense can be reported as Teacher. Never add it twice.
+  share.textContent = "必要开销 " + pct(e,total) + "　零花钱 " + pct(l,total) +
+    (rows.length && e && t >= 0 && t <= e ? "　Teacher 占必要开销 " + pct(t,e) + "，占全部 " + pct(t,total) : "");
+}
+
+export function refreshCurrentSpending() {
+  void loadBudgetSummary({ silent: state.step !== "budget" });
 }
 
 export async function loadBudgetSummary(opts: { silent?: boolean } = {}): Promise<void> {
   const targetPersonaId = state.currentId;
   const seq = ++budgetLoadSeq;
+  const pane = document.getElementById("step-budget");
+  if (!opts.silent) pane?.classList.add("no-summary");
   try {
     const q = targetPersonaId ? `?personaId=${encodeURIComponent(targetPersonaId)}` : "";
     const res = await fetch(apiUrl(`budget${q}`));
@@ -430,9 +441,14 @@ export async function loadBudgetSummary(opts: { silent?: boolean } = {}): Promis
     state.budget = data;
     updateTopbarBudgetPill(data.summary);
     if (!opts.silent) {
+      const { essential, leisure } = data.summary ?? {};
+      if (!Number.isFinite(essential?.todayUsd) || !Number.isFinite(leisure?.todayUsd)) throw Error("暂无当天的计费数据");
+      pane?.classList.remove("no-summary");
       renderBudgetView(data);
     }
   } catch (err) {
+    if (seq !== budgetLoadSeq || targetPersonaId !== state.currentId) return;
+    updateTopbarBudgetPill(null);
     if (!opts.silent) {
       showError(`加载预算账本失败: ${toErrorMessage(err)}`);
     }
@@ -447,7 +463,7 @@ function renderMergedBreakdown(summary: BudgetSummaryData): void {
     ...(summary.leisure.todayBreakdown || []).map((b) => ({ track: "leisure" as const, ...b })),
   ].sort((a, b) => b.costUsd - a.costUsd);
 
-  const totalUsd = rows.reduce((sum, r) => sum + Math.max(0, r.costUsd), 0);
+  const totalUsd = summary.essential.todayUsd + summary.leisure.todayUsd;
   if (rows.length === 0 || totalUsd <= 0) {
     el.innerHTML = "";
     return;

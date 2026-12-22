@@ -1,7 +1,7 @@
 import type { AppState } from "./types.js";
 
 export const state: AppState = {
-  step: "use",
+  step: "teacher",
   personaSubTab: "create",
   identityMode: "edit",
   createTemplate: "",
@@ -14,7 +14,7 @@ export const state: AppState = {
   chatSending: false,
   models: [],
   selectedModel: null,
-  showOsByDefault: true,
+  showOsByDefault: false,
   expandedOsIds: new Set<string>(),
   pendingCreateAvatarDataUrl: null,
   archive: null,

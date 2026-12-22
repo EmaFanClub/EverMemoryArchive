@@ -120,29 +120,6 @@
   gap: 8px;
 }
 
-.quick-prompts-row {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.prompt-chip {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  color: var(--fg-secondary);
-  font-family: inherit;
-  font-size: 12px;
-  padding: 4px 10px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition: border-color 0.12s ease, color 0.12s ease;
-}
-
-.prompt-chip:hover {
-  border-color: var(--border-focus);
-  color: var(--fg);
-}
-
 .workspace-bar {
   display: flex;
   flex-direction: column;
@@ -674,7 +651,7 @@
 }
 .ema-theatre #ema-stage>.ema-stage-row {display:contents}
 .ema-theatre :is(#ema-model-toggle,#ema-model-status) {display:none}
-.ema-theatre :is(.quick-prompts-row,.workspace-bar,.model-picker-wrap),
+.ema-theatre :is(.workspace-fold,.model-picker-wrap),
 .ema-theatre > #use-messages-stream { display:none!important }
 .ema-scene-nav {
   position:absolute;z-index:6;left:var(--edge);right:var(--edge);

@@ -5,66 +5,48 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>EMA</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./dist/style.css?v=39">
+  <link rel="stylesheet" href="./dist/style.css?v=40">
 </head>
 <body>
-  <div class="ema-shell">
+  <div class="ema-shell" data-view="teacher">
     <!-- Top Bar -->
     <header class="topbar">
-      <div class="topbar-left">
-        <div class="companion-menu-wrap" id="companion-menu-wrap">
-          <button id="companion-trigger" class="companion-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
-            <img id="nav-avatar" class="nav-avatar" src="./icon.svg" alt="">
-            <span id="nav-companion-name" class="nav-companion-name">EMA</span>
-          </button>
-          <select id="companion-select" class="companion-select" aria-label="选择角色" style="display: none;"></select>
-          <div id="companion-dropdown" class="companion-dropdown" role="listbox" aria-label="切换角色" style="display: none;">
-            <div id="companion-dropdown-list" class="companion-dropdown-list"></div>
-            <div class="companion-dropdown-footer">
-              <button id="btn-new-companion" class="companion-dropdown-new" type="button">+ 新建角色</button>
-            </div>
+      <div id="companion-menu-wrap">
+        <button id="companion-trigger" type="button" aria-label="切换对话" aria-expanded="false" aria-controls="companion-dropdown">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 4v16"/></svg>
+          <img id="nav-avatar" src="./icon.svg" alt="">
+          <span id="nav-companion-name">Teacher</span>
+        </button>
+        <select id="companion-select" hidden aria-label="选择角色"></select>
+        <nav id="companion-dropdown" aria-label="会话列表" style="display:none;">
+          <div class="desk-brand">EMA Studio<button id="close-rail" aria-label="收起会话列表">×</button></div>
+          <button class="rail-item" id="pick-teacher"><img src="./icon.svg" alt="">Teacher</button>
+          <div class="rail-label">我的伙伴</div>
+          <div id="companion-dropdown-list"></div>
+          <button id="btn-new-companion" class="rail-item">＋　添加伙伴</button>
+        </nav>
+      </div>
+      <button id="topbar-budget-pill" title="当前伙伴 · 今日已计费用（估算人民币）">
+        <span id="topbar-budget-text">今日 —</span>
+      </button>
+      <button id="back-to-chat" data-step="use" class="wf-step">回到对话</button>
+      <details id="studio-more">
+        <summary aria-label="更多操作" title="更多操作">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.65"/><circle cx="12" cy="12" r="1.65"/><circle cx="19" cy="12" r="1.65"/></svg>
+        </summary>
+        <div class="studio-options">
+          <nav aria-label="更多">
+            <button class="wf-step" data-step="trajectory">足迹</button>
+            <button class="wf-step" data-step="world">世界连接</button>
+            <button class="wf-step" data-step="persona">角色设置</button>
+          </nav>
+          <div id="topbar-use-actions">
+            <button id="btn-toggle-memory">记忆档案</button>
+            <label><input type="checkbox" id="toggle-show-os"> 显示独白</label>
+            <button id="btn-reset-chat">重置会话</button>
           </div>
         </div>
-      </div>
-
-      <nav class="workflow-nav workspace-nav" role="tablist" aria-label="EMA 伴侣控制台">
-        <button class="wf-step active" data-step="use" role="tab" type="button">
-          <span class="wf-label">对话</span>
-        </button>
-        <button class="wf-step" data-step="trajectory" role="tab" aria-controls="step-trajectory" type="button">
-          <span class="wf-label">足迹</span>
-        </button>
-        <button class="wf-step" data-step="world" role="tab" type="button">
-          <span class="wf-label">世界</span>
-        </button>
-        <button class="wf-step" data-step="budget" role="tab" type="button">
-          <span class="wf-label">预算</span>
-        </button>
-        <button class="wf-step" data-step="persona" role="tab" type="button">
-          <span class="wf-label">角色</span>
-        </button>
-      </nav>
-
-      <div id="onboarding-header-pill" class="onboarding-header-pill" style="display: none;">
-        <span class="onboarding-dot"></span>
-        <span>首次引导 · 挑选或创建你的第一位伴侣</span>
-      </div>
-
-      <div class="topbar-right">
-        <button id="topbar-budget-pill" class="budget-pill" type="button" title="查看双轨预算与感官授权">
-          <span class="budget-pill-dot" id="topbar-budget-dot"></span>
-          <span id="topbar-budget-text">零用钱 --</span>
-        </button>
-        <!-- Contextual actions for "Use" step -->
-        <div id="topbar-use-actions" class="context-actions">
-          <label class="toggle-inline">
-            <input type="checkbox" id="toggle-show-os" checked>
-            <span>显示独白</span>
-          </label>
-          <button id="btn-toggle-memory" class="btn btn-secondary btn-sm" type="button">记忆档案</button>
-          <button id="btn-reset-chat" class="btn btn-ghost btn-sm" type="button">重置会话</button>
-        </div>
-      </div>
+      </details>
     </header>
 
     <!-- Global Error Banner -->
@@ -72,6 +54,34 @@
 
     <!-- Main Stage -->
     <main class="stage-main">
+      <section id="step-teacher" class="step-view" aria-label="Teacher">
+        <div class="landing">
+          <svg class="harbour" viewBox="0 0 480 171" fill="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="tide" x2="0" y2="1"><stop stop-color="#21405c"/><stop offset="1" stop-color="#0f1926" stop-opacity="0"/></linearGradient>
+              <linearGradient id="coast"><stop stop-color="#152435" stop-opacity="0"/><stop offset=".5" stop-color="#586989"/><stop offset="1" stop-color="#152435" stop-opacity="0"/></linearGradient>
+              <radialGradient id="dawn"><stop stop-color="#ffcb97" stop-opacity=".26"/><stop offset=".47" stop-color="#efa598" stop-opacity=".1"/><stop offset="1" stop-color="#bb93cc" stop-opacity="0"/></radialGradient>
+            </defs>
+            <circle cx="242" cy="87" r="84" fill="url(#dawn)"/>
+            <circle cx="242" cy="74" r="26" fill="#ffe4bb"/>
+            <path d="M5 108L61 97l26 1 34-9 29-2 33 10 19-1 25 7 55-6 13-8 24-2 35-14 13 2 30 15 45 7 29 11Z" fill="url(#coast)"/>
+            <path d="M36 114l51-13 34-6 34 8 19-2 43 13 70-11 13-5 23 1 21-8 27 1 31 8 38 14Z" fill="#1c3046"/>
+            <path d="M50 112h377l-107 49H161Z" fill="url(#tide)"/>
+            <path d="M150 113h202m-242 5h43m182 0h60m-302-3h11m40 14h41m133-4h36m-224 10h36m94 12h54m-138 4h24" stroke="#6383a1" opacity=".6"/>
+            <path d="M233 115h25m-33 4h28m-18 6h31m-24 6h13m-27 12h20" stroke="#f7cc9f" opacity=".85"/>
+            <path d="M301 97v-13h3v13m-4-13 2.5-6 2.5 6" fill="#a19792"/>
+            <g fill="#ffe1aa"><circle cx="302.5" cy="85" r="1.5"/><circle cx="324" cy="95" r="1"/><circle cx="139" cy="98" r="1.4"/><circle cx="154" cy="100" r="1"/><circle cx="129" cy="97" r="1"/><circle cx="178" cy="35" r="1"/><circle cx="316" cy="50" r="1.5"/><circle cx="103" cy="59" r="1"/><circle cx="278" cy="17" r="1"/></g>
+            <path d="m155 49 1.3 5.5 5.7 1.4-5.7 1.3L155 63l-1.3-5.8-5.7-1.3 5.7-1.4zm136-16 .8 3.2 3.2.8-3.2.8-.8 3.2-.8-3.2-3.2-.8 3.2-.8Z" fill="#f9dda9"/>
+            <path d="m185 123 27-7 36 4-19 17-24 1Z" fill="#c3d7ec"/><path d="m185 123 35 4 28-7-19 17-24 1Z" fill="#a3bcd7"/><path d="m214 106-11 19 22 1Z" fill="#f9efdc"/><path d="m214 106 3 21 13-2Z" fill="#c6d4e3"/><path d="m205 138 43-18-19 17Z" fill="#ffe4bc"/>
+            <path d="M191 141h38m-22 5h17" stroke="#7190aa"/>
+          </svg>
+          <h1>想和谁一起生活？</h1>
+          <p>跟 Teacher 聊聊你心里的那个人。<br>从一个名字，或是她喜欢做的事开始。</p>
+          <button title="进入 Penguin 的独立会话，保留工具调用详情" id="teacher-open">在 Penguin 打开 Teacher <span aria-hidden="true">↗</span></button>
+          <button id="manual-create" type="button">自己设置</button>
+          <div id="resume-list" aria-label="继续对话"></div>
+        </div>
+      </section>
       <!-- Unified Persona Sub-Navigation (shown when in "角色" view) -->
       <div id="persona-subnav" class="persona-subnav" style="display: none;">
         <div class="persona-subnav-inner">
@@ -240,7 +250,7 @@
       </section>
 
       <!-- STEP 3: USE (COMPANION STAGE) -->
-      <section id="step-use" class="step-view">
+      <section id="step-use" class="step-view" style="display:none">
         <div class="use-layout">
           <div class="chat-stage">
             <!-- Messages Stream -->
@@ -248,13 +258,7 @@
 
             <!-- Composer Area -->
             <div class="composer-container">
-              <!-- Quick Prompts -->
-              <div id="quick-prompts-row" class="quick-prompts-row">
-                <button class="prompt-chip" data-prompt="今天连续调了一下午代码，脑子有点转不动了。" type="button">今天调了一下午代码</button>
-                <button class="prompt-chip" data-prompt="在认识我之前，你平时都在做些什么？" type="button">询问相遇前的日常</button>
-                <button class="prompt-chip" data-prompt="现在凌晨两点了，我准备再写两个小时。" type="button">深夜加班测试</button>
-              </div>
-
+              <details class="workspace-fold"><summary>工作区</summary>
               <!-- Workspace Selector Bar -->
               <div class="workspace-bar">
                 <div class="workspace-bar-summary">
@@ -275,9 +279,10 @@
                 </div>
               </div>
 
+              </details>
               <!-- Input Box -->
               <div class="composer-box">
-                <textarea id="use-chat-input" class="composer-textarea" rows="2" placeholder="输入消息... (Enter 发送，Shift+Enter 换行)"></textarea>
+                <textarea id="use-chat-input" class="composer-textarea" rows="1" placeholder="写消息…" aria-label="写消息"></textarea>
                 <div class="composer-footer">
                   <div class="model-picker-wrap" id="model-picker-wrap">
                     <button id="model-trigger" class="model-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
@@ -398,7 +403,7 @@
         <div class="narrow-container budget-container">
           <div class="section-header budget-page-head">
             <div class="budget-page-title-group">
-              <h1 class="section-title">预算</h1>
+              <h1 class="section-title">今日开销</h1>
               <span id="budget-month-total" class="budget-page-month">本月 ¥0.00</span>
             </div>
             <div class="world-header-actions">
@@ -418,18 +423,19 @@
           <div class="budget-panel">
             <div class="budget-hero-row">
               <div class="budget-hero-metric">
-                <span class="budget-eyebrow">今日花费</span>
+                <span class="budget-eyebrow">今日已计 · 约合人民币</span>
                 <div id="budget-today-total" class="budget-hero-num"><span class="budget-hero-currency">¥</span>0.00</div>
               </div>
               <span id="budget-save-status" class="budget-save-status" aria-live="polite"></span>
             </div>
 
+            <p id="spending-share"></p>
             <div class="budget-track-rows">
               <!-- Row 1: Essential (基础) -->
               <div class="budget-track-row" id="budget-ess-bar-wrap">
                 <div class="budget-track-head">
                   <span class="budget-bar-left">
-                    <span class="budget-bar-name">基础</span>
+                    <span class="budget-bar-name">必要开销</span>
                     <span id="budget-ess-badge" class="budget-inline-status" style="display: none;">预警</span>
                   </span>
                   <span class="budget-bar-right">
@@ -626,6 +632,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script src="./dist/app.js?v=34"></script>
+  <script src="./dist/app.js?v=35"></script>
 </body>
 </html>
