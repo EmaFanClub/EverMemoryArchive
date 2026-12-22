@@ -49,20 +49,28 @@ function boundChannel(home) {
   let spec;
   try { spec=grant(); } catch { return null; }
   if (!spec || spec.actor!==ACTOR || !key(spec.pin) || !regular(join(here,"private-route.mjs"))) return null;
-  const send=async (text,stamp,invitation,proof)=>{
-    if (!equal(grant(),spec)) return false;
-    const now=Math.floor(Date.now()/1000),hour=(Math.floor(now/3600)+8)%24;
-    if (!Number.isSafeInteger(stamp) || now<stamp || now-stamp>=30 || hour<9 || hour>=22) return false;
-    const file=join(ROOT,dirname(dirname(PERSONA)),"worlds","qqbot-world.sqlite");
-    if (!regular(file)) return false;
-    const db=new DatabaseSync(file,{readOnly:true});
+  const file=join(ROOT,dirname(dirname(PERSONA)),"worlds","qqbot-world.sqlite");
+  // Do not offer an unavailable channel and spend a daily attempt only to
+  // discover recent traffic. Recheck locally at handoff and at submission.
+  function ready(now) {
     try {
-      db.exec("PRAGMA busy_timeout=250");
-      const {last}=db.prepare("SELECT max(created_at) AS last FROM messages WHERE channel_id LIKE 'qqbot:group:%'").get();
-      if (last && now-last/1000<3600) return false;
-    } finally { db.close(); }
+      if (!equal(grant(),spec) || !regular(file)) return false;
+      const db=new DatabaseSync(file,{readOnly:true});
+      try {
+        db.exec("PRAGMA busy_timeout=250");
+        const {last}=db.prepare("SELECT max(created_at) AS last FROM messages WHERE channel_id LIKE 'qqbot:group:%'").get();
+        return !last || now-last/1000>=3600;
+      } finally { db.close(); }
+    } catch { return false; }
+  }
+  const send=async (text,stamp,invitation,proof)=>{
+    const now=Math.floor(Date.now()/1000),hour=(Math.floor(now/3600)+8)%24;
+    if (!Number.isSafeInteger(stamp) || now<stamp || now-stamp>=30 || (spec.anytime!==true && (hour<9 || hour>=22)) || !ready(now)) return false;
     return invoke("private-route",{text,stamp,invitation,proof},9,"once");
   };
+  // Per-binding opt-in; defaults stay restricted to daytime after departure.
+  send.anytime=spec.anytime===true;
+  send.ready=ready;
   send.open=()=>equal(grant(),spec) && invoke("private-route",null,5,"check");
   return send;
 }

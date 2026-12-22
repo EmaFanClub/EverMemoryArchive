@@ -20,8 +20,9 @@ export function routeFor(actor,config,live){
  return {channel:ch,pin:createHash("sha256").update(key).digest("hex")};
 }
 export async function postOnce(target,grant,text,stamp,now,post){
+ const hour=(Math.floor(now/3600)+8)%24;
  if(!target?.pin||grant?.pin!==target.pin||!Number.isSafeInteger(now)||!Number.isSafeInteger(stamp)||now-stamp<0||now-stamp>=30||
-    (Math.floor(now/3600)+8)%24<9||(Math.floor(now/3600)+8)%24>=22||typeof text!=="string"||
+    (grant.anytime!==true&&(hour<9||hour>=22))||typeof text!=="string"||
     !/^[\p{L}，。！？、～~…,. !?]{2,56}$/u.test(text))return false;
  const res=await post({channelId:target.channel,content:text,proactive:true});
  return res?.ok===true&&res.channelId===target.channel&&!!res.result?.id;

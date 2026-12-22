@@ -75,6 +75,23 @@ test("outside requires an explicit prior decision, verified departure, correct t
    assert.equal(settle({...x,...p},chosen,proof).external,false);
  }
 });
+test("an anytime binding changes only presence and hours; limits and single-route evidence still apply",async()=>{
+ const stamp=Date.parse("2026-06-18T01:15:00+08:00")/1000;
+ const night={...route,now:stamp,departed:0,active:true,localHour:1,anytime:true};
+ assert.ok(outboundOpportunity(night));
+ for(const change of [{anytime:"true"},{anytime:false},{dayUsed:true},{unique:false},{available:false},
+                      {normal:false},{localHour:24},{lastAttempt:stamp-86399}])
+   assert.equal(outboundOpportunity({...night,...change}),false);
+ const target={pin:"bound",channel:"private"},grant={pin:target.pin,anytime:true};
+ let posts=0;
+ const attempt=(g,at=stamp)=>postOnce(target,g,"晚安。",stamp,at,async body=>{
+   posts++;return {ok:true,channelId:body.channelId,result:{id:"receipt"}};
+ });
+ for(const g of [{pin:"bound"},{...grant,anytime:"true"},{...grant,pin:"other"}])assert.ok(!await attempt(g));
+ assert.ok(!await attempt(grant,stamp+30));
+ assert.ok(await attempt(grant));
+ assert.equal(posts,1);
+});
 test("outgoing text is separately authored, never a private note, excerpt, handle or topic",()=>{
  const actor={context:"句子来自私有聊天",allowsUtterance:()=>true},state={event:"clock",allowed:["mix"],habitat:{at:"studio",revision:1},lines:["我在海上吹笛子"],onMind:{text:"想吃冰淇淋"}};
  const life=(company,course)=>lifeFrame({turn:7,now:base.now,prior:course,company,route,access},state,actor,"local",[],[]);

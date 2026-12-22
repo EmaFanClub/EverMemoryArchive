@@ -33,6 +33,9 @@ export async function decide({state,role,actorId,sub,core,config,model,assembleA
   delete state.eyeFrame
   const lifeSource=state.courseFrame
   delete state.courseFrame
+  // A turn inspecting a private image has no publication channel. Offering
+  // contact on other turns must not suppress the choice to look around.
+  if(frame?.image&&lifeSource){delete lifeSource.route;delete lifeSource.access}
   delete state.life
   const bank=state.associationBook
   delete state.associationBook
@@ -136,7 +139,7 @@ export async function decide({state,role,actorId,sub,core,config,model,assembleA
   const {allowsUtterance}=actor
   const reviewShown=!!state.review
   let sight, details, image, visionOffered=false
-  if(frame&&state.contact&&Array.isArray(frame.targets)&&!state.life?.outside){
+  if(frame&&state.contact&&Array.isArray(frame.targets)){
     const before=uniConfig.system_prompt
     try{
       const eyeWorld=await import('./eye-world.mjs')

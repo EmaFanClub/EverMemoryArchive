@@ -22,24 +22,35 @@ export function company(l,now) {
     if (c.visitor) return "near";
   }
   const away=departure(l);
-  return away && !c.client && away<=now && now-away<86400 ? "away" : "unknown";
+  return Number.isSafeInteger(away) && away>0 && !c.client && away<=now && now-away<86400 ? "away" : "unknown";
 }
 function route(l,at,held=false) {
   const now=Math.trunc(at), lastAttempt=held ? 0 : l.lineAttempt;
+  const presence=company(l,at);
   return {now,departed:departure(l),lastAttempt,localHour:Math.floor(now/3600+8)%24,
-    dayUsed:!!lastAttempt && day(now)===day(lastAttempt),unique:!!l.channel,available:!!l.channel,
-    active:company(l,at)!=="away",normal:true};
+    dayUsed:!!lastAttempt && day(now)===day(lastAttempt),unique:!!l.channel,
+    available:!!l.channel && presence!=="occupied" && !current(l,at*1000),
+    anytime:l.channel?.anytime===true,active:presence!=="away",normal:true};
 }
-export const okToSend = (l,now,held=false) => !l.prevent && !l.errors && outboundOpportunity(route(l,now,held));
+function offer(l,now,held=false) {
+  if (l.prevent || l.errors) return;
+  const candidate=route(l,now,held);
+  if (!outboundOpportunity(candidate)) return;
+  if (!held && l.channel.ready && l.channel.ready(candidate.now)!==true) return;
+  return candidate;
+}
+export const okToSend = (l,now,held=false) => !!offer(l,now,held);
 
 export function attach(l,q,now,key,normal) {
   if (!key) return;
   const frame={now:Math.floor(now),turn:key,company:company(l,now),prior:valid(l)};
   if (normal) {
     frame.spans=Object.fromEntries(q.allowed.filter(k=>Object.hasOwn(DURATION,k)).map(k=>[k,DURATION[k]]));
-    if (frame.company==="away" && (idea(l,now) || l.opening) && okToSend(l,now)) {
-      if (l.opening) frame.opening=true;
-      frame.route=route(l,now);
+    // A route grants a choice for this turn, not a request or a new wake.
+    const candidate=offer(l,now);
+    if (candidate) {
+      frame.opening=true;
+      frame.route=candidate;
       frame.access=inventory(l,q.allowed);
     }
   }
@@ -56,8 +67,8 @@ export function receipt(l,key,result,now) {
 }
 
 function propose(l,frame,plan,update,key,now) {
-  const fresh=l.opening && frame.opening && frame.turn===key && frame.company==="away";
-  if (current(l,now*1000) || !okToSend(l,now) || l.pendingLine || !(idea(l,now)||fresh) || plan.publicLine ||
+  if (frame.turn!==key || !frame.opening || frame.route?.departed!==departure(l) ||
+      !okToSend(l,now) || l.pendingLine || plan.publicLine || plan.skill || plan.touch ||
       typeof update.outsideLine!=="string" || !/^[^\p{N}@#<>{}\[\]/\\:：\p{C}\p{Zl}\p{Zp}]{2,56}$/u.test(update.outsideLine)) return false;
   const t=reserve(l,frame,plan,update,key,now);
   if (!t) return false;

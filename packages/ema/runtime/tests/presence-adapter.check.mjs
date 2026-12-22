@@ -4,6 +4,141 @@ import { T, withRoom } from "./presence-fixture.mjs";
 import { adapter } from "./presence-adapter.mjs";
 import { hd0Local } from "../../src/worlds/hd0-actions.ts";
 const { LOCAL } = await import("../life/memory.mjs");
+const { dispatch, company, okToSend } = await import("../life/course.mjs");
+const noon=Date.parse("2026-06-18T12:00:00+08:00")/1000;
+
+test("an ordinary clock turn can originate contact; offering the device is neither an invitation nor a send", () =>
+  withRoom(async r => {
+    const events=[], seen=[];
+    let choice;
+    r.l.channel=Object.assign(async()=>{events.push("post");return true},
+      {open:async()=>{events.push("open");return true}});
+    r.l.brain=adapter((q,wire,args)=>{
+      assert.equal(q.event,"clock");
+      assert.ok(!q.contactRequest && !wire.contactRequest && !wire.life.thought);
+      if(wire.life.outside) {
+        assert.ok(wire.life.opening);
+        assert.match(args.uniConfig.system_prompt,/life\.media/);
+        assert.doesNotMatch(args.uniConfig.system_prompt,/不要对外发布。/);
+      }
+      seen.push(wire.life.media?.map(m=>m.via)??[]);
+      return {action:"rest",seconds:300,...choice};
+    });
+    const decide=async(n,fields)=>{
+      choice=fields;
+      await r.l.decide(r.now=noon+n);
+      assert.equal(r.l.errors,0);
+      return r.rows(n)[0].course;
+    };
+    assert.ok((await r.near(0)).ok);
+    assert.ok((await r.send(1,"gone",{depart:true})).ok);
+    const send={reach:{choose:"try"},via:"phone",outsideLine:"最近还好吗？"};
+    await decide(300,send); // 299s
+    const quiet=await decide(301);
+    assert.equal(quiet.change,"none");
+    assert.deepEqual(quiet.media,["phone","computer"]);
+    const blocked=await decide(601,{...send,outsideLine:"这是我的私聊"});
+    assert.equal(blocked.change,"unavailable");
+    assert.equal(blocked.channel,"outside");
+    assert.ok(!r.l.lineAttempt && !r.l.pendingLine && !r.l.lastOpportunity && !r.l.lastInvited);
+    assert.equal((await decide(901,send)).change,"attempt");
+    assert.deepEqual(events,[]);
+    for(const n of [902,904,910,911])await dispatch(r.l,r.now=noon+n);
+    assert.equal(r.rows(911)[0].course.delivery,"sent");
+    assert.deepEqual(events,["open","post"]);
+    await decide(1201,send);
+    assert.deepEqual(seen,[[],quiet.media,quiet.media,quiet.media,[]]);
+    assert.ok(!r.l.pendingLine);
+    assert.doesNotMatch(JSON.stringify(r.rows(1201)),/我的私聊|最近还好吗|outsideLine/);
+  },{start:noon}));
+
+test("an independent route does not turn an unknown presence into a departure or a request",() =>
+  withRoom(async r=>{
+    const channel=Object.assign(()=>assert.fail("no post"),{open:()=>true});
+    r.l.channel=channel;
+    await r.near(0);
+    await r.send(1,"gone");
+    assert.equal(company(r.l,noon+600),"unknown");
+    assert.ok(!okToSend(r.l,noon+600));
+    await r.near(601);
+    await r.send(602,"gone",{depart:true});
+    const n=602+2*86400, at=noon+n;
+    await r.reopen(n);
+    r.l.channel=channel;
+    assert.equal(company(r.l,at),"unknown");
+    assert.ok(!okToSend(r.l,at));
+    channel.anytime=true;
+    channel.ready=()=>false;
+    assert.ok(!okToSend(r.l,at) && !r.l.lineAttempt);
+    channel.ready=()=>true;
+    assert.ok(okToSend(r.l,at));
+    assert.ok(okToSend(r.l,at+11*3600));
+    r.l.brain=adapter((q,wire)=>{
+      assert.ok(!wire.contactRequest && wire.life.outside);
+      assert.equal(wire.life.company,"unknown");
+      return {action:"rest",seconds:300,reach:{choose:"try"},via:"computer",outsideLine:"今天还好吗？"};
+    });
+    await r.l.decide(at);
+    assert.equal(r.l.pendingLine?.via,"computer");
+    assert.ok((await r.near(n+1)).ok);
+    await dispatch(r.l,at+10);
+    assert.equal(r.l.course.last.result,"cancelled");
+    await r.reopen(n+12);
+    r.l.channel=channel;
+    assert.ok(!r.l.pendingLine && !okToSend(r.l,at+14));
+  },{start:noon}));
+
+test("room attention, opt-in outreach and private sight never substitute for each other", () =>
+  withRoom(async r=>{
+    const {attach}=await import("../life/course.mjs");
+    const channel=Object.assign(()=>assert.fail("no post"),{open:()=>true,anytime:true});
+    r.l.channel=channel;
+    await r.near(0);
+    const q=r.l.question(noon);
+    attach(r.l,q,noon,7,true);
+    const act={action:"rest",seconds:300};
+    const decide=(extra={},choice=act)=>adapter(()=>choice)({...q,...extra});
+    const local=(await decide({},{...act,reach:{kind:"share",theme:"风筝"}})).lifeUpdate.course;
+    assert.ok(local.social);
+    const frame={...q.courseFrame,prior:local};
+    const say={...act,reach:{id:local.social.id,choose:"try"},focus:"listen",publicLine:"要一起坐会吗？"};
+    const spoken=await decide({courseFrame:frame},say);
+    assert.equal(spoken.lifeUpdate.audit.channel,"voice");
+    assert.ok(!spoken.lifeUpdate.external);
+    assert.ok(!(await decide({courseFrame:frame},{...say,via:"phone",outsideLine:"最近好吗？"})).lifeUpdate.external);
+    const view={targets:["desk"],age:2,id:"a".repeat(24),marks:[]};
+    const check=eyeFrame=>adapter(()=>assert.fail("projection only"),{checking:true})({...q,eyeFrame});
+    const offered=await check(view);
+    assert.ok(offered.visionOffered && offered.mediaCount===2);
+    const seen=await check({...view,image:"data:image/jpeg;base64,"+"A".repeat(256)});
+    assert.ok(seen.imageAttached && seen.mediaCount===0);
+    for(const event of ["call","arrival"])assert.ok(!(await decide({event})).lifeUpdate?.external);
+    assert.equal((await decide({window:true})).lifeUpdate?.audit.media,undefined);
+    assert.equal(r.l.lineAttempt,0);
+  },{start:noon}));
+
+test("a same-room night decision can choose the phone without a second local utterance or a new wake",() =>
+  withRoom(async r=>{
+    const start=r.now, events=[];
+    r.l.channel=Object.assign(()=>{events.push("ack");return true},
+      {anytime:true,open:()=>{events.push("open");return true}});
+    assert.ok((await r.near(0)).ok);
+    r.l.brain=adapter((q,wire)=>{
+      assert.equal(wire.life.company,"near");
+      assert.ok(wire.life.outside && !wire.contactRequest);
+      events.push("decide");
+      return {action:"rest",seconds:600,via:"phone",reach:{choose:"try"},outsideLine:"好梦呀。"};
+    });
+    await r.l.decide(r.now=start+1);
+    assert.equal(r.l.pendingLine?.via,"phone");
+    const next=r.l.next;
+    for(const n of [2,4,10,11])await dispatch(r.l,r.now=start+n);
+    assert.equal(r.l.next,next);
+    assert.deepEqual(events,["decide","open","ack"]);
+    assert.ok(!r.l.contact.effect?.remark && !r.l.departed);
+    assert.equal(r.rows(11)[0].course.delivery,"sent");
+    assert.ok(!okToSend(r.l,start+4200)); // different date, still inside 24 hours
+  },{start:noon+11*3600}));
 
 test("The local bit order remains pinned to the same finite SDK identifiers", () => {
   const order = ["sofa","bed","desk","stand","curtain_open","curtain_close","curtain_auto",
