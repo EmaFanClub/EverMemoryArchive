@@ -187,7 +187,21 @@ export function createBook({ stage }) {
         verso((r.dir === 1 ? r.newLines : r.lines)[0], 2 * (r.dir === 1 ? newPage : old) + 1);
       }
     }
-    return { show, group };
+    // The actual hinge owns the contact coordinate system. Sample after
+    // show() so the mesh and the hand agree in both reading directions.
+    function contact(side, moving, along) {
+      const panel = side > 0 ? right : left;
+      const hinge = moving ? turner : panel;
+      const q = group.quaternion.clone().multiply(hinge.quaternion);
+      if (moving && side < 0) q.multiply(yaw(PI));
+      const back = moving ? -.0002 : -.0132;
+      const edge = around(group.position, group.quaternion, 0, 0, hinge.position.z * group.scale.z);
+      edge.add(V(side*along*group.scale.x, -.5*pageH*group.scale.y, back*group.scale.z).applyQuaternion(q));
+      q.multiply(rot(0,0,-side*PI/2));
+      const lip = moving ? undefined : { overhang: .004 * group.scale.y, rise: .0042 * group.scale.z };
+      return { edge, q, lip, thickness: (moving ? .0004 : .01355)*group.scale.z };
+    }
+    return { show, group, contact };
   }
   const leaves = makeBook();
   function turnUpBody(r, inner) {

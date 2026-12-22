@@ -1,3 +1,4 @@
+import { turnStep, tickObserved } from "./book-contact.mjs";
 import { currentBook, readSource } from "./shared-model.mjs";
 import { borrow, putDown, topBook, lines, isRoomBook } from "./loan.mjs";
 import { library, saveLibrary } from "./library.mjs";
@@ -51,13 +52,22 @@ function tickBook(s, j, dt) {
   if (!b) return;
   // A stale page turn may survive a live module update.
   const mark = b.newLines && bookmark(s, b);
-  if (b.newLines && !mark) {
+  if (b.newLines && (!mark || s.library.loans?.[j] !== b.id || s.library.loans[1-j] === b.id ||
+      mark.version !== volume(b.id).version || mark.page !== b.page)) {
+    delete b.turn;
     b.newLines = null;
     b.fold = 0;
   }
   if (b.newLines) {
-    b.fold = slide(b.fold, 1, dt / 0.91);
-    if (b.fold === 1) {
+    // Going away for another activity is a deliberate soft pause.
+    // Finish once, or wind back an explicitly cancelled turn.
+    const leaving = a.task !== "read" || a.still < .28 || s.activities.flow?.actor === j;
+    const state = turnStep(b, dt, leaving ? "continue" : undefined);
+    if (state === "returned") {
+      b.newLines = null;
+      delete b.turn;
+    } else if (state === "arrived") {
+      delete b.turn;
       b.page = b.next;
       b.lines = b.newLines;
       b.newLines = null;
@@ -173,6 +183,10 @@ export function tickPersonal(s, dt) {
         s.sofa?.pillow?.guest !== j)
     )
       a.task = "idle";
+    tickObserved(a, dt, exclusive || place === "moving" || job?.actor === j);
+    // A closed volume in a remote hand is not a local request to put it down.
+    if (j === 1 && s.house && !s.house.local && a.book?.phase === "hold" &&
+        s.house.held === a.book.id && a.task === "idle") continue;
     tickBook(s, j, dt);
   }
 }

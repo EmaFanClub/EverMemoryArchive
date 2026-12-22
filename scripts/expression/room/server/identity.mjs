@@ -14,3 +14,13 @@ export function resolveIdentity(id = "sakana-kawaii") {
   return Object.freeze({id,service,label});
 }
 export const residentIdentity=resolveIdentity(process.env.EMA_ROOM_ACTOR);
+
+// Non-interactive SSH sessions do not read the login shell profile. All
+// interpolated words come from resolveIdentity, never from a client request.
+export function residentNode(active=false) {
+  const {service}=residentIdentity;
+  const check=active ? 'systemctl --user is-active --quiet '+service+'.service && ' : '';
+  return 'cd "$HOME/.local/share/'+service+'/current" && '+check+
+    'for bin in /opt/node/node-v24.*/bin; do if [ -x "$bin/node" ]; then PATH="$bin:$PATH"; fi; done && '+
+    'PATH="$HOME/.local/bin:$HOME/.penguin/data/bin:$PATH" EMA_EXPECTED_SERVICE='+service+' node --no-warnings life/';
+}

@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -9,7 +10,7 @@ import type { BuiltinPersonaEntry } from "./persona-contract.js";
 import type { EmaWorldContribution } from "./world-contract.js";
 
 export const USE_EMA_SERVICE = "@penguinharness/use-ema";
-export const USE_EMA_VERSION = "0.1.0";
+export const USE_EMA_VERSION: string = createRequire(import.meta.url)("../package.json").version;
 
 export interface WorkbenchHost {
   listAgents?: () => Array<{ agentId: string }>;
@@ -46,6 +47,7 @@ export interface WorkbenchResponse {
 }
 
 export interface UseEmaRuntimeOptions {
+  life?: Pick<import("./services/life-host.js").LifeHost, "space" | "status">;
   /** Penguin server data root (e.g. Paths.root). */
   dataRoot?: string;
   /** Explicit path to global EMA config.toml. */
@@ -114,6 +116,15 @@ export function getPersonasDir(runtime?: UseEmaRuntimeOptions): string {
     return personasDirOverride;
   }
   return resolveEmaConfig(runtime).personasDir;
+}
+
+/** In dispatch order. Setup must see conflicting explicit defaults, not silently replace one. */
+export function worldBindingCandidates(cfg: EmaGlobalConfig, world: string) {
+  const bindings = cfg.world.bindings;
+  return [
+    bindings && Object.hasOwn(bindings, world) ? bindings[world] : undefined,
+    world === "qqbot" ? cfg.world.qqbot?.defaultPersona : undefined,
+  ];
 }
 
 export function toAgentId(personaId: string): string {

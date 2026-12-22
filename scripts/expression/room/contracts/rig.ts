@@ -31,6 +31,7 @@ export interface Character {
   base: Group;
 }
 export interface SkeletonDriver {
+  grips: ReturnType<typeof import("../rig/grip.ts").gripProfile>[];
   pos(joint: string): Vector3;
   draw(pose: ActorPose, now: number): void;
 }

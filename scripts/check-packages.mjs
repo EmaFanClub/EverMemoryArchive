@@ -13,13 +13,14 @@
  *        - ships its declared `main` entry (e.g. `dist/index.js`)
  *        - contains zero unresolved `"workspace:"` protocol specifiers in packed `package.json`
  *        - for `@penguinharness/use-ema`, ships `workbenches/ema/ui/dist/app.js`,
- *          `workbenches/ema/ui/dist/style.css`, and `dist/silk.wasm`
+ *          the stylesheet, and self-contained audio and image codecs
  *
  * Usage:
- *   node scripts/check-packages.mjs [--manifests-only]
+ *   node scripts/check-packages.mjs [--manifests-only | --smoke-use-ema | --zip-use-ema]
  */
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { zipSync } from "fflate";
 import { isBuiltin } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -33,6 +34,10 @@ const REQUIRED_USE_EMA_ASSETS = [
   "workbenches/ema/ui/dist/app.js",
   "workbenches/ema/ui/dist/style.css",
   "dist/silk.wasm",
+  "dist/media-preview-worker.js",
+  "dist/magick.wasm",
+  "dist/magick.LICENSE",
+  "dist/magick.NOTICE",
 ];
 
 const ALLOWED_OPTIONAL_DYNAMIC_BARE_IMPORTS = new Set(["playwright", "qrcode-terminal"]);
@@ -95,6 +100,10 @@ function verifyBundledPluginSelfContained(pkgName, tgzPath, entries) {
     if (fileRes.status !== 0) {
       throw new Error(`Failed to read ${entry} from ${pkgName} tarball: ${fileRes.stderr || ""}`);
     }
+    // Check the shipped code, not just manifest dependencies. This also
+    // catches inline interpreter snippets in an otherwise bundled plugin.
+    if (/\b(?:spawn|execFile|exec)(?:Sync)?\s*\(\s*["'`](?:python(?:[23](?:\.\d+)?)?|py)(?:\.exe)?(?:["'`]|\s)/i.test(fileRes.stdout))
+      throw Error(pkgName + " directly invokes an external interpreter in " + entry);
     const refs = extractModuleReferencesFromSource(entry, fileRes.stdout || "");
     for (const ref of refs) {
       if (ref.kind === "static" && isBareNonNodeSpecifier(ref.specifier)) {
@@ -190,7 +199,26 @@ export function verifyZeroNpmPlugins(repoRoot = REPO_ROOT) {
   return checked;
 }
 
-function verifySingleTarball(manifestPath, env) {
+// Penguin Desktop expects package.json at ZIP root. Ship the *same* files we
+// just installed in isolation, never a source tree or a developer's data root.
+function saveStudioZip(tmp, entries, version) {
+  const files = Object.create(null);
+  for (const entry of [...entries].sort()) {
+    if (entry.endsWith("/")) continue;
+    const name = entry.slice("package/".length);
+    const file = path.join(tmp, entry);
+    if (!entry.startsWith("package/") || /[\\:]/.test(name) ||
+        name.split("/").some(part => !part || part === "." || part === "..") ||
+        !fs.lstatSync(file).isFile()) throw new Error("Unexpected package entry: " + entry);
+    files[name] = fs.readFileSync(file);
+  }
+  const out = path.join(REPO_ROOT, "dist", "use-ema-" + version + ".zip");
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, zipSync(files, { mtime: new Date(2000, 0, 1) }));
+  console.log("[pack:studio]", out);
+}
+
+function verifySingleTarball(manifestPath, env, zip = false) {
   const pkg = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   const pkgDir = path.dirname(manifestPath);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-pack-check-"));
@@ -220,6 +248,10 @@ function verifySingleTarball(manifestPath, env) {
         .filter(Boolean),
     );
 
+    for (const entry of entries) {
+      if (/\.(?:py[wc]?|pyo|pyd)$/i.test(entry))
+        throw Error(pkg.name + " contains a Python runtime artifact: " + entry);
+    }
     const declaredFiles = collectDeclaredPackageFiles(pkg);
     const missingDeclared = declaredFiles.filter((rel) => !entries.has(`package/${rel}`));
     if (missingDeclared.length > 0) {
@@ -261,6 +293,16 @@ function verifySingleTarball(manifestPath, env) {
     if (typeof pkg.name === "string" && pkg.name.startsWith("@penguinharness/")) {
       verifyBundledPluginSelfContained(pkg.name, tgzPath, entries);
     }
+    if (pkg.name === "@penguinharness/use-ema") {
+      execFileSync("tar", ["-xzf", tgzPath], { cwd: tmpDir });
+      execFileSync(process.execPath, [path.join(REPO_ROOT, "e2e/use-ema.install.mjs")], {
+        cwd: tmpDir,
+        env: { HOME: tmpDir, USERPROFILE: tmpDir, PENGUIN_API_URL: "https://penguin.invalid" },
+        stdio: "inherit",
+        timeout: 30_000,
+      });
+      if (zip) saveStudioZip(tmpDir, entries, pkg.version);
+    }
     return pkg.name;
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -297,7 +339,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log(
     `[check:packages] Verified ${checked.length} @penguinharness/* plugin manifests (G-3 zero-npm).`,
   );
-  if (!manifestsOnly) {
+  const zip = process.argv.includes("--zip-use-ema");
+  if (zip || process.argv.includes("--smoke-use-ema")) {
+    verifySingleTarball(path.join(REPO_ROOT, "packages/use-ema/package.json"), process.env, zip);
+  } else if (!manifestsOnly) {
     const packed = verifyAllWorkspaceTarballs(REPO_ROOT);
     console.log(
       `[check:packages] Verified ${packed.length} workspace tarballs (zero workspace: leaks, all exports/types/bin/assets & G-3 AST zero-bare-import verified).`,

@@ -9,8 +9,10 @@ import {
   showToast,
   state,
   toErrorMessage,
+  textAreaById,
 } from "./state.js";
 
+import { refreshCurrentSpending } from "./budget.js";
 import {
   beginStudioReply,
   connectStage,
@@ -20,6 +22,30 @@ import {
 } from "./sound-stage.js";
 
 let chatLoadSeq = 0;
+const pending = new Set<string>();
+const drafts = new Map<string,string>();
+
+function refreshSend(id: string) {
+  state.chatSending = pending.has(id);
+  const button = buttonById("btn-use-send");
+  if (button) {
+    button.disabled = state.chatSending;
+    button.textContent = state.chatSending ? "正在回复…" : "发送";
+  }
+}
+
+// Keep unsent text in this tab only. A late reply cannot change the other composer's state.
+export function switchComposer(next: string) {
+  ++chatLoadSeq;
+  const input = textAreaById("use-chat-input");
+  if (input) {
+    if (state.currentId) drafts.set(state.currentId, input.value);
+    input.value = drafts.get(next) ?? "";
+    drafts.delete(next);
+  }
+  refreshSend(next);
+}
+
 
 export async function loadChatSession(personaId: string): Promise<void> {
   const seq = ++chatLoadSeq;
@@ -106,16 +132,13 @@ export function renderUseChatStream() {
 
 export async function sendChatMessage(rawText: string): Promise<void> {
   const text = (rawText || "").trim();
-  if (!text || state.chatSending) return;
-  state.chatSending = true;
+  const targetId = state.currentId;
+  if (!text || !targetId || state.step !== "use" || pending.has(targetId)) return;
+  ++chatLoadSeq;
+  pending.add(targetId);
+  refreshSend(targetId);
   const narrate = beginStudioReply();
   const undoComment = showStudioComment(text);
-
-  const useBtn = buttonById("btn-use-send");
-  if (useBtn) {
-    useBtn.disabled = true;
-    useBtn.textContent = "思考中...";
-  }
 
   // Optimistic append
   if (state.chat && Array.isArray(state.chat.messages)) {
@@ -129,7 +152,6 @@ export async function sendChatMessage(rawText: string): Promise<void> {
     renderUseChatStream();
   }
 
-  const targetId = state.currentId;
   try {
     const res = await fetch(apiUrl("persona/chat"), {
       method: "POST",
@@ -149,25 +171,30 @@ export async function sendChatMessage(rawText: string): Promise<void> {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     if (targetId !== state.currentId) return;
+    ++chatLoadSeq;
     state.chat = data.chat;
     renderUseChatStream();
-    narrate?.(data.reply);
+    if (state.step === "use") narrate?.(data.reply);
+    refreshCurrentSpending();
   } catch (err) {
-    if (targetId !== state.currentId) return;
+    if (targetId !== state.currentId) {
+      if (!drafts.get(targetId)) drafts.set(targetId, text);
+      return;
+    }
     narrate?.();
     undoComment?.();
+    const input = textAreaById("use-chat-input");
+    if (input && !input.value) input.value = text;
     showError(`对话请求失败: ${toErrorMessage(err)}`);
     await loadChatSession(targetId);
   } finally {
-    state.chatSending = false;
-    if (useBtn) {
-      useBtn.disabled = false;
-      useBtn.textContent = "发送";
-    }
+    pending.delete(targetId);
+    if (state.currentId === targetId) refreshSend(targetId);
   }
 }
 
 export async function resetChatSession() {
+  if (state.chatSending) return showError("请等当前回复结束再重置。");
   leaveStage();
   const targetId = state.currentId;
   try {

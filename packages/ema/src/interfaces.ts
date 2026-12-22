@@ -201,6 +201,17 @@ export interface EmaCtx {
  */
 @Interface()
 export abstract class EmaWorld {
+  /** Optional, synchronous setup facts. No network probe, raw diagnostics or user data.
+   * defaultBinding describes the active route; it is not permission to change it. */
+  setupStatus?(): {
+    configured: boolean;
+    connection: "ready" | "waiting" | "disabled" | "unknown";
+    defaultBinding?: { personaId: string | null; hasOverrides: boolean };
+  };
+
+  /** Opt into a local default-route update. No reconnect, post or per-contact changes. */
+  setDefaultPersona?(id: string | null): void;
+
   /**
    * Starts the world lifecycle: initializes network listeners,
    * mounts resource routes on ctx.router, and connects input ingestion.

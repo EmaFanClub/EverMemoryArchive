@@ -1,0 +1,98 @@
+// Disposable homes with real journals, meters, reading and world state. Only
+// clocks, books, visitor packets and model decisions are supplied by the test.
+import assert from "node:assert/strict";
+import { fixture } from "./fixture.mjs";
+const { page } = await import("../life/memory.mjs");
+
+export const T = 1797696200;
+export const CLIENT = "a".repeat(36);
+export const usage = {cache_read:3,cache_write:40,output:4};
+export const attention = (focus = "stay", extra = {}) => ({usage,plan:{action:"attention",focus,...extra}});
+
+export async function withRoom(run,{reading = false,start = T} = {}) {
+  const r = {
+    client:CLIENT, calls:[], action:"attention", now:start,
+    brain(q) {
+      r.calls.push(q);
+      return attention("stay",{action:r.action,revision:q.habitat.revision});
+    },
+    send(n,op,fields = {},elapsed = 0) {
+      r.now = start+n;
+      return r.l.signal({op,client:r.client,revision:r.l.habitat.revision,...fields},r.now,() => start+n+elapsed);
+    },
+    near(n,ambient = true,fields = {}) {
+      return r.send(n,"near",{cue:"near", visitor:{seat:"away",activity:"free"},
+        ...(ambient !== null && {ambient}), ...fields});
+    },
+    async serve(n,skill) {
+      const reply = await r.send(n,"serve",{serial:r.l.dwelling.rev,skill});
+      assert.equal(reply.ok,true,skill+": "+reply.reason);
+    },
+    async tea(idle = true) {
+      assert.ok((await r.near(0,idle)).ok);
+      await r.serve(1,"brew");
+      await r.serve(2,"drink");
+      await r.serve(3,"drink");
+    },
+    async turn(n) {
+      assert.ok((await r.near(n)).ok);
+      assert.ok(r.l.pulse.job,"expected an opportunity");
+      await r.l.pulse.job.future;
+      assert.ok((await r.near(n+1)).ok);
+      assert.equal(r.l.pulse.job,null);
+    },
+    async reopen(n) {
+      const { home } = r.l;
+      await r.l.close();
+      r.now = start+n;
+      r.l = await fixture({home,now:r.now,clock:() => r.now,brain:r.brain});
+    },
+    batch(n = 4000) { return page(r.l.home,start+n); },
+    rows(n) { return r.batch(n).rows; },
+  };
+  r.l = await fixture({now:reading ? start-183 : start, clock:() => r.now, brain:r.brain});
+  try {
+    if (reading) {
+      for (const [n,plan] of [[-122,{action:"move",to:"shelf"}],[-61,{action:"take",index:0}],
+          [0,{action:"read",to:"sofaWindow"}]]) {
+        r.now = start+n;
+        await r.l.run_plan({seconds:180,revision:r.l.habitat.revision,...plan},r.now);
+        r.l.persist();
+        r.l.emit(r.now);
+      }
+    } else {
+      r.l.next = start+1800;
+      r.l.persist();
+    }
+    return await run(r);
+  } finally { await r.l.close(); }
+}
+
+export async function sample() {
+  return withRoom(async r => {
+    await r.tea();
+    await r.turn(6);
+    return r.batch(20);
+  });
+}
+
+export async function gift() {
+  return withRoom(async r => {
+    assert.ok((await r.send(0,"seated",{seat:"sofaInner",kind:"tea"})).ok);
+    await r.reopen(1);
+    await r.near(2);
+    await r.serve(3,"drink");
+    await r.near(4);
+    assert.equal(r.calls.length,0);
+    await r.turn(6);
+    assert.deepEqual(r.calls[0].nearbyChanges[0].via,["delivery"]);
+    assert.equal(r.l.next,T+1800);
+    assert.equal(r.l.dwelling.current,null);
+    await r.reopen(9);
+    await r.near(220);
+    await r.serve(221,"drink");
+    await r.near(225);
+    assert.equal(r.calls.length,1);
+    return r.batch(226);
+  });
+}

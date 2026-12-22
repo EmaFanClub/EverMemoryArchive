@@ -1,6 +1,22 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { SimpleEmaInputBatcher, SimpleEmaRouter, SqliteWorldStore, type EmaCtx } from "@prism-shadow/EverMemoryArchive";
-import { QQBotGatewayClient, createQQBotRestClient, createQQBotTokenManager, createQQBotWorld } from "../src/index.js";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+  EmaGlobalConfig,
+  EmaWorldQQBotConfig,
+} from "@prism-shadow/EverMemoryArchive/world-sdk";
+import {
+  SimpleEmaInputBatcher,
+  SimpleEmaRouter,
+  SqliteWorldStore,
+  type EmaCtx,
+} from "@prism-shadow/EverMemoryArchive";
+import {
+  EmaWorldQQBotPlugin,
+  QQBotGatewayClient,
+  createQQBotRestClient,
+  createQQBotTokenManager,
+  createQQBotWorld,
+} from "../src/index.js";
 
 class FakeWebSocket extends EventTarget {
   static OPEN = 1;
@@ -31,6 +47,187 @@ class FakeWebSocket extends EventTarget {
   }
 }
 
+const registry: EmaCtx["registry"] = {
+  register: () => ({ dispose() {} }),
+  get: () => undefined,
+  list: () => [],
+};
+
+it("routes a bound QQ group to its actor, records only the platform ACK and deduplicates replay after Resume", async () => {
+  const sockets: FakeWebSocket[] = [];
+  const posts: Array<{ path: string; body: unknown }> = [];
+  let confirm!: (response: Response) => void;
+  const ack = new Promise<Response>((resolve) => {
+    confirm = resolve;
+  });
+  const fakeFetch: typeof fetch = async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    if (path.endsWith("/getAppAccessToken")) {
+      return Response.json({ access_token: "fixture", expires_in: 7200 });
+    }
+    if (path === "/gateway") return Response.json({ url: "wss://fixture.invalid" });
+    if (init?.method === "POST" && path.endsWith("/messages")) {
+      posts.push({ path, body: JSON.parse(String(init.body)) });
+      return posts.length === 1 ? ack : Response.json({ id: "unexpected" });
+    }
+    throw new Error("Unexpected offline QQ request: " + path);
+  };
+  const store = SqliteWorldStore.open(":memory:", "qqbot");
+  const router = new SimpleEmaRouter();
+  const inputBatcher = new SimpleEmaInputBatcher({ dbPath: ":memory:" });
+  const status = () => router.read("/world/qqbot/status", { method: "GET" });
+  const group = (s: number, id: string, group_openid = "room-a") => ({
+    op: 0,
+    s,
+    t: "GROUP_AT_MESSAGE_CREATE",
+    d: { id, group_openid, content: "fixture input", author: { member_openid: "member" } },
+  });
+  // The gateway serializes dispatches and the world runs the companion hook on setImmediate.
+  const drain = async () => {
+    await nextTurn();
+    await nextTurn();
+  };
+  const calls: unknown[] = [];
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.stubGlobal("fetch", fakeFetch);
+  vi.stubGlobal(
+    "WebSocket",
+    class extends FakeWebSocket {
+      constructor() {
+        super();
+        sockets.push(this);
+      }
+    },
+  );
+  let handle: { dispose(): void } | undefined;
+  try {
+    const qqbot: EmaWorldQQBotConfig = {
+      dbPath: ":memory:",
+      appId: "10001",
+      appSecret: "fixture",
+      transport: "websocket",
+      sandbox: false,
+      personaByOpenId: { "room-b": "other-actor" },
+    };
+    const world = new EmaWorldQQBotPlugin().world({
+      config: { world: { qqbot } } as EmaGlobalConfig,
+      store,
+      dbPath: ":memory:",
+      dispatchToCompanion: async (req) => {
+        calls.push(req);
+        // Simulate a host with one fixed actor, even when another actor was requested.
+        return req.preferredPersonaId
+          ? { personaId: "demo-actor", replyText: "fixture reply" }
+          : null;
+      },
+    });
+    handle = world.start({ router, inputBatcher, registry });
+    await drain();
+    const hello = { op: 10, d: { heartbeat_interval: 30_000 } };
+    sockets[0].emitMessage(hello);
+    await drain();
+    expect(JSON.parse(sockets[0].sent[0])).toMatchObject({ op: 2 });
+    expect(world.setupStatus?.()).toEqual({
+      configured: true,
+      connection: "waiting",
+      defaultBinding: { personaId: null, hasOverrides: true },
+    });
+    sockets[0].emitMessage({ op: 0, t: "READY", s: 1, d: { session_id: "demo-session" } });
+    sockets[0].emitMessage(group(2, "before-bind"));
+    await drain();
+    expect(await status()).toMatchObject({
+      gatewayState: "ready",
+      inboundCount: 1,
+      replyCount: 0,
+      lastDispatchError: expect.stringContaining("未绑定"),
+    });
+    expect(posts).toHaveLength(0);
+
+    const bind = await router.read("/world/qqbot/actions/reconfigure", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ defaultPersona: "demo-actor" }),
+    });
+    expect(bind).toMatchObject({ ok: true, status: { defaultPersona: "demo-actor" } });
+    expect(world.setupStatus?.()).toEqual({
+      configured: true,
+      connection: "ready",
+      defaultBinding: { personaId: "demo-actor", hasOverrides: true },
+    });
+    world.setDefaultPersona?.(null);
+    expect(world.setupStatus?.()?.defaultBinding?.personaId).toBeNull();
+    world.setDefaultPersona?.("demo-actor");
+    expect(world.setupStatus?.()?.connection).toBe("ready");
+    expect(sockets).toHaveLength(1);
+    const inbound = group(3, "in-1");
+    sockets[0].emitMessage(inbound);
+    await drain();
+    const channel = "qqbot:group:room-a";
+    expect(calls[1]).toMatchObject({
+      preferredPersonaId: "demo-actor",
+      worldId: "qqbot",
+      channelId: channel,
+      messageId: "in-1",
+      senderId: "member",
+      content: "fixture input",
+    });
+    expect(posts).toEqual([
+      {
+        path: "/v2/groups/room-a/messages",
+        body: { msg_id: "in-1", msg_seq: 1, msg_type: 0, content: "fixture reply" },
+      },
+    ]);
+    expect(await status()).toMatchObject({ replyCount: 0 });
+    expect(store.readRecent(channel)).toHaveLength(2);
+    confirm(Response.json({ id: "platform-1" }));
+    await drain();
+    expect(store.getChannelMessageById(channel, "platform-1")).toMatchObject({
+      content: "fixture reply",
+      replyTo: "in-1",
+      metadata: { direction: "outbound", mode: "passive" },
+    });
+    expect(await status()).toMatchObject({ replyCount: 1, lastDispatchError: null });
+
+    sockets[0].emitClose(1006);
+    expect(world.setupStatus?.()?.connection).toBe("waiting");
+    expect(await status()).toMatchObject({ gatewayState: "reconnecting" });
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(sockets).toHaveLength(2);
+    sockets[1].emitMessage(hello);
+    await drain();
+    expect(JSON.parse(sockets[1].sent[0])).toMatchObject({
+      op: 6,
+      d: { session_id: "demo-session", seq: 3 },
+    });
+    sockets[1].emitMessage(inbound);
+    sockets[1].emitMessage({ op: 0, t: "RESUMED", s: 4, d: {} });
+    await drain();
+    expect(await status()).toMatchObject({ gatewayState: "ready", inboundCount: 2, replyCount: 1 });
+    expect(calls).toHaveLength(2);
+    expect(posts).toHaveLength(1);
+    expect(store.readRecent(channel)).toHaveLength(3);
+
+    sockets[1].emitMessage(group(5, "in-2", "room-b"));
+    await drain();
+    expect(calls[2]).toMatchObject({
+      preferredPersonaId: "other-actor",
+      channelId: "qqbot:group:room-b",
+    });
+    expect(posts).toHaveLength(1);
+    expect(store.readRecent("qqbot:group:room-b").map((m) => m.id)).toEqual(["in-2"]);
+    expect(await status()).toMatchObject({
+      replyCount: 1,
+      lastDispatchError: expect.stringContaining("绑定"),
+    });
+  } finally {
+    handle?.dispose();
+    inputBatcher.dispose();
+    store.close();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
 describe("Track 5: Connection Self-Healing & Health Alerting", () => {
   const stores: SqliteWorldStore[] = [];
 
@@ -38,6 +235,32 @@ describe("Track 5: Connection Self-Healing & Health Alerting", () => {
     while (stores.length > 0) {
       stores.pop()!.close();
     }
+  });
+
+  it("does not claim automatic replies or a verified connection from settings alone", () => {
+    const store = SqliteWorldStore.open(":memory:", "qqbot");
+    stores.push(store);
+    const config = {
+      dbPath: ":memory:",
+      appId: "10001",
+      appSecret: "fixture",
+      sandbox: false,
+      transport: "passive" as const,
+      defaultPersona: "demo-actor",
+    };
+    const passive = createQQBotWorld({ store, config });
+    expect(passive.setupStatus()).toEqual({ configured: true, connection: "disabled" });
+    const webhook = createQQBotWorld({
+      store,
+      config: { ...config, transport: "webhook", defaultPersona: undefined },
+      onInbound: () => {},
+      importedPersonas: ["fallback-actor"],
+    });
+    expect(webhook.setupStatus()).toEqual({
+      configured: true,
+      connection: "unknown",
+      defaultBinding: { personaId: null, hasOverrides: true },
+    });
   });
 
   it("tracks gateway health severity (ok -> warning -> critical -> ok), invalidates OAuth token on op:9, and alerts on terminal close codes", async () => {
@@ -110,7 +333,7 @@ describe("Track 5: Connection Self-Healing & Health Alerting", () => {
     stores.push(store);
     const router = new SimpleEmaRouter();
     const batcher = new SimpleEmaInputBatcher({ dbPath: ":memory:" });
-    const ctx: EmaCtx = { router, inputBatcher: batcher };
+    const ctx: EmaCtx = { router, inputBatcher: batcher, registry };
     const sockets: FakeWebSocket[] = [];
 
     const world = createQQBotWorld({
@@ -234,6 +457,7 @@ describe("Track 5: Connection Self-Healing & Health Alerting", () => {
     });
     const world = createQQBotWorld({
       config: {
+        dbPath: ":memory:",
         appId: "1906639373",
         appSecret: "test_secret",
         transport: "webhook",

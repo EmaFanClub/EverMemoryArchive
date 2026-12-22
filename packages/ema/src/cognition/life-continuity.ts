@@ -95,7 +95,7 @@ export type LifeFrame={
  // A verified, one-turn offer can let a new intention and its expression
  // coincide. This flag is capability data, never accepted from model output.
  opening?: boolean;
- destinations?:readonly string[]; canWriteOutside?:boolean; access?:WorldMediaSnapshot;
+ destinations?:readonly string[]; canWriteOutside?:boolean|"anytime"; access?:WorldMediaSnapshot;
  // World supplies constraints, not preferred activities.
  durations?:Readonly<Record<string,number>>; obstacles?:Readonly<Record<string,string>>;
 };
@@ -131,7 +131,8 @@ export function openLifeTurn(x:LifeFrame){
  const base=readCourse(x.scope,x.now,x.prior);
  const canMeet=x.company==="present"||x.company==="near";
  const fresh=x.opening===true&&!base.social;
- const access=openWorldAccess(x.access,x.normal&&x.company==="away"&&x.canWriteOutside===true&&(!!base.social||fresh),x.options);
+ const authorized=x.canWriteOutside==="anytime"?x.company!=="occupied":x.canWriteOutside===true&&x.company==="away";
+ const access=openWorldAccess(x.access,x.normal&&authorized&&(!!base.social||fresh),x.options);
  const canPost=access.view.length>0;
  const available=new Set(x.options.filter(key));
  const blocked=[...new Set(x.potential.filter(k=>key(k)&&!available.has(k)))].slice(0,64);
@@ -151,13 +152,16 @@ export function openLifeTurn(x:LifeFrame){
   const audit:{change:string;goal?:string;ref?:number;source?:number;delay?:number;duration?:number;channel?:string}=
     {change:social?"offered":"none",...(social?{ref:social.id,source:social.source}:{})};
   const a=raw.reach;
-  const path=proof.outside===true?access.choose(raw.via,raw.action,raw.to):undefined;
+  const path=proof.outside===true&&!proof.spoken&&!proof.motion?access.choose(raw.via,raw.action,raw.to):undefined;
   let external=false;
   if(rec(a)){
-   if(fresh&&canPost&&path&&a.choose==="try"&&Object.keys(a).length===1){
-     external=true;
-     audit.change="attempt";audit.channel="outside";audit.ref=++course.seq;audit.source=x.turn;
-     course.last={id:course.seq,result:"attempt",at:x.now,via:path.via,opened:false};
+   if(fresh&&canPost&&a.choose==="try"){
+     audit.channel="outside";
+     if(path&&own(a,"choose")){
+       external=true;
+       audit.change="attempt";audit.ref=++course.seq;audit.source=x.turn;
+       course.last={id:course.seq,result:"attempt",at:x.now,via:path.via,opened:false};
+     }else audit.change="unavailable";
    }else if((x.normal||(x.encounter===true&&canMeet))&&Object.keys(a).length===2&&kind(a.kind)&&topic(a.theme)&&safe(a.theme)&&
          (!social||a.theme!==social.theme||a.kind!==social.kind)){
      course.social={id:++course.seq,kind:a.kind,theme:a.theme,born:x.now,source:x.turn};
@@ -166,7 +170,7 @@ export function openLifeTurn(x:LifeFrame){
      if(a.choose==="drop"){delete course.social;audit.change="dropped";}
      else if(a.choose==="wait")audit.change="wait";
      else if(a.choose==="try"&&((canMeet&&(proof.spoken||proof.motion))||(canPost&&path))){
-       external=canPost;
+       external=!!path;
        audit.change="attempt";audit.channel=external?"outside":proof.spoken?"voice":"motion";
        course.last={id:social.id,result:"attempt",at:x.now,...(external&&path?{via:path.via,opened:false}:{})};
        delete course.social; // consume this attempt, never queue or redeliver
@@ -191,10 +195,14 @@ export function openLifeTurn(x:LifeFrame){
  return {view,settle};
 }
 
-/** A route is an explicit, operator-bound capability. Not a fallback. */
+/** The channel owner can waive presence and quiet hours, not the other
+ * checks. Never manufacture a departure or change the observed company. */
+export const contactHour = (hour:number,anytime?:boolean) => Number.isInteger(hour) && hour>=0 && hour<24 &&
+  (anytime===true || hour>=9 && hour<22);
 export function outboundOpportunity(p:{now:number;localHour:number;departed:number;lastAttempt:number;
-  dayUsed:boolean;unique:boolean;available:boolean;active:boolean;normal:boolean}){
- return p.normal===true&&p.unique===true&&p.available===true&&p.active===false&&p.dayUsed===false&&int(p.now)&&int(p.departed)
-   &&p.now-p.departed>=300&&p.now-p.departed<86400&&Number.isInteger(p.localHour)
-   &&p.localHour>=9&&p.localHour<22&&(p.lastAttempt===0||int(p.lastAttempt)&&p.now-p.lastAttempt>=86400);
+  unique:boolean;available:boolean;active:boolean;normal:boolean;anytime?:boolean}){
+ const away=p.active===false&&int(p.departed)&&p.now-p.departed>=300&&p.now-p.departed<86400;
+ return p.normal===true&&p.unique===true&&p.available===true&&int(p.now)
+   &&contactHour(p.localHour,p.anytime)&&(p.anytime===true||away)
+   &&(p.lastAttempt===0||int(p.lastAttempt)&&p.now-p.lastAttempt>=86400);
 }

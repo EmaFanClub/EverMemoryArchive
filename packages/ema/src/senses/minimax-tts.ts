@@ -449,6 +449,10 @@ export class MiniMaxTtsSynthesizer implements EmaTtsSynthesizer {
     }
   }
 
+  get canSelectVoice(): boolean {
+    return this.cachedHasKey;
+  }
+
   get isConfigured(): boolean {
     return Boolean(this.cachedHasKey && this.config.voiceId.trim());
   }
@@ -532,7 +536,8 @@ export class MiniMaxTtsSynthesizer implements EmaTtsSynthesizer {
           : { sample_rate: requestedSampleRate, bitrate: 128_000, format: "mp3", channel: 1 },
       };
 
-      if (this.config.timberWeights && this.config.timberWeights.length > 0) {
+      // An explicit single voice replaces the default blend for this request only.
+      if (req.voiceId === undefined && this.config.timberWeights?.length) {
         body.timber_weights = this.config.timberWeights.map((tw) => ({
           voice_id: tw.voiceId,
           weight: tw.weight,

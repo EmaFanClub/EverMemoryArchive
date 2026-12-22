@@ -88,7 +88,10 @@ export function createRoomRig(stage: Group, assets: RigAssets, onFault?: (stage:
   const { washPair, dressBath } = createWash({ actors, rigs, stage });
   const { readPose, leaves, bookView, makeBook } = createBook({ stage });
   const sofa = createSofa(stage);
-  const personal = createPersonal(makeBook);
+  const personal = createPersonal(makeBook, [
+    player?.grips ?? rigs[0].grips,
+    partner?.grips ?? rigs[1].grips,
+  ]);
   const { dayPose, dayScene } = createActivities({
     stage,
     rigs,

@@ -1,7 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
+import {sample} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
 import {signalPacket} from '../server/contact.mjs';
 import {readTrajectory} from '../server/trajectory.mjs';
 import {explain} from '../client/trajectory.mjs';
@@ -52,9 +51,8 @@ test('spatial samples coalesce visits to a cup, yield to typing, and stop on hid
   }finally{globalThis.document=saved;}
 });
 
-test('real writer to inspector: only object id/count, no private input or fabricated response',{skip:!process.env.LIFE_SHELF},()=>{
-  const file=fileURLToPath(new URL('../../../../packages/ema/runtime/life/check_attune.py',import.meta.url));
-  const batch=JSON.parse(execFileSync(process.platform==='win32'?'python':'python3',['-B','-X','utf8',file,'--fixture']));
+test('real writer to inspector: only object id/count, no private input or fabricated response',async()=>{
+  const batch=await sample();
   batch.rows[0].sense.ambient[0].text='ignored';
   const row=readTrajectory(batch)?.rows[0];
   assert.equal(row?.trigger,'ambient');

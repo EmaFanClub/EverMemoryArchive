@@ -1,6 +1,10 @@
+import { gripTarget } from "./grip.ts";
+import { sampleLeaf } from "../../../../packages/ema/src/expression/contact.ts";
+import { handoff } from "../scene/book-contact.mjs";
 import { bookAside } from "./tea.mjs";
 import { sharedBook } from "./shared-book.mjs";
 import { landing } from "./shelves.mjs";
+import { books as covers } from "./shelf-parts.mjs";
 import {
   V,
   PI,
@@ -18,7 +22,7 @@ import {
 } from "./math.mjs";
 import { pillowFrame } from "./sofa-pillow.mjs";
 
-export function createPersonal(makeBook) {
+export function createPersonal(makeBook, profiles) {
   const books = [];
   return function pose(s, poses) {
     const c = s.activities?.shared;
@@ -27,8 +31,9 @@ export function createPersonal(makeBook) {
         ? poses.map((g) => [...g.arms])
         : null;
     for (const j of [0, 1]) {
-      if (s.activities?.actors[j]?.book) books[j] ??= makeBook("personal.book." + j);
-      read(s, j, poses[j], books[j]);
+      const actor = s.activities?.actors[j];
+      if (actor?.book || actor?.displayTransfer) books[j] ??= makeBook("personal.book." + j);
+      read(s, j, poses[j], books[j], profiles[j]);
     }
     if (rest) sharedBook(s, poses, rest, books[c.owner].group);
   };
@@ -55,9 +60,9 @@ function supported(rest) {
   return { at, q, side, k: rest.k, desk: seat === "desk" };
 }
 
-function read(s, j, g, book) {
+function read(s, j, g, book, profiles) {
   const listener = s.activities?.actors[j],
-    r = listener?.book;
+    r = listener?.displayTransfer?.book ?? listener?.book?.displayTurn ?? listener?.book;
   const seat = s.places?.roles[j],
     onSeat = seat?.seat === "sofa",
     desk = seat?.site === "desk",
@@ -87,21 +92,22 @@ function read(s, j, g, book) {
   // A pillow host still has to leave the inside hand free for a pat.
   const frame = pillowFrame(s);
   const carry = frame?.host === j ? frame.carry : drink;
+  const precision = profiles?.every(Boolean) && profiles.length === 2 && !carry;
   const offset = side * ((onSeat ? (s.sofa?.near ?? 0) : 0) * 0.014 + carry * 0.166);
   const lap = onSeat ? (s.sofa?.people[j].cloth ?? 0) : 0;
   const at = around(
     g.hip,
     b,
     offset,
-    mix(desk ? 0.19 : bed ? 0.191 : 0.13 + 0.026 * lap, 0.164, carry),
-    desk ? 0.166 : 0.193 - 0.044 * carry,
+    mix(desk ? 0.19 : bed ? 0.191 : (precision ? .174 : .13) + 0.026 * lap, 0.164, carry),
+    precision ? .181 : desk ? .166 : .193 - .044 * carry,
   );
   // Use the moving torso frame, not a fixed point beside a piece of furniture.
   // The right half of the volume stays in one hand as the other folds over it.
   // Clear bent knees while seated, before the cover opens and after it closes.
   const tuck = bed ? ease(0.22, 0.86, seat.down) : 0;
   obj.position
-    .copy(around(g.hip, b, 0.008, 0.122 + 0.095 * tuck, 0.114 + 0.025 * tuck))
+    .copy(around(g.hip, b, .008, (precision ? .165 : .122) + .078 * tuck, (precision ? .105 : .114) + .025 * tuck))
     .lerp(at, u);
   obj.position.y += 0.027 * Math.sin(PI * u);
   obj.quaternion
@@ -125,32 +131,39 @@ function read(s, j, g, book) {
     g.eye = mix(g.eye ?? 0, 0.062 * Math.sin(2 * s.now), u);
     g.sleep = (g.sleep ?? 0) * (1 - u);
   }
-  const flow = s.activities?.flow;
-  let land = 0,
+  const flow = listener?.displayTransfer ?? s.activities?.flow;
+  let slip = 0, guide = 0, land = 0,
     release = 0;
   if (flow?.actor === j && ["lowering", "lifting"].includes(flow.phase)) {
-    const k = flow.phase === "lowering" ? flow.t / 1.42 : 1 - flow.t / 1.42;
-    land = ease(0.06, 0.73, k);
-    release = ease(0.76, 1, k);
+    const transfer = handoff(flow);
+    const { reach, tip } = transfer;
+    land = transfer.travel;
+    release = transfer.withdraw;
+    slip = transfer.slide;
+    guide = transfer.guide;
     const p = landing(s.library, r.id, flow.site);
-    const reach = ease(0, 0.7, k) * (1 - ease(0.8, 1, k));
     const table = flow.site === "table";
     const chest = table ? 1.03 : 0.86;
     g.hip.copy(
-      around(g.hip, b, 0, -(table ? 0.121 : 0.084) * reach, (table ? 0.112 : 0.072) * reach),
+      around(g.hip, b, 0, -(table ? 0.121 : 0.084) * reach, (table ? .158 : .119) * reach),
     );
     g.spine = slerp(g.spine, b.clone().multiply(pitch(chest)), reach);
     g.head = slerp(g.head, b.clone().multiply(pitch(0.67)), reach);
     // The book's origin is the spine, while a shelved volume is centered.
-    const flat = b
-      .clone()
-      .multiply(yaw(PI))
-      .multiply(pitch(-PI / 2));
-    const center = around(obj.position, obj.quaternion, 0.052, 0, 0);
+    // Meet the footprint of the actual stack. Land the far edge first,
+    // slide the fingers out, then let the near edge settle flat.
+    const [, , , width, height, depth] = covers[r.id];
+    const tilt = precision ? .39 * tip : 0;
+    // Match the destination's heading, not the last yaw of a walking actor.
+    const flat = table || flow.site === "night"
+      ? p.q.clone().multiply(pitch(-tilt))
+      : b.clone().multiply(yaw(PI)).multiply(pitch(-PI / 2 - tilt));
+    const center = around(obj.position, obj.quaternion, .066*obj.scale.x, 0, 0);
     center.lerp(p.at, land);
-    center.y += 0.045 * Math.sin(PI * land);
+    center.y += .045 * Math.sin(PI * land) + .5 * p.k * height * Math.sin(tilt) * land;
     obj.quaternion.slerp(flat, land);
-    obj.position.copy(around(center, obj.quaternion, -0.052, 0, 0));
+    obj.scale.lerp(V(width/.137,height/.195,depth/.029).multiplyScalar(p.k),land);
+    obj.position.copy(around(center, obj.quaternion, -.066*obj.scale.x, 0, 0));
   }
   // Don't let the ordinary closed-book grip take an arm back from a hug.
   // In a side embrace the lap supports the volume. For a standing hug it
@@ -242,10 +255,32 @@ function read(s, j, g, book) {
       V(sign, 0.5, -0.35),
       0.69,
     );
+    if (precision) {
+      const side = -sign;
+      const panel = book.contact(side, false, .078);
+      const close = side === 1 ? 1 - ease(0, .16, u) : 0;
+      panel.edge.addScaledVector(V(0,-1,0).applyQuaternion(obj.quaternion), (.0007 * close + .006 * Math.sin(PI*close)) * (1 - slip));
+      gripTarget(grip,profiles[i],side,panel.edge,panel.q,panel.thickness,close,panel.lip,slip,guide);
+      if (side === r.dir && r.newLines) {
+        // Clear the lower edge before changing from a stack to a single
+        // leaf. The hand on the other side continues to support the load.
+        const t = r.turn?.progress ?? r.fold;
+        const page = book.contact(side, true, .078);
+        const { follow, clearance } = sampleLeaf(t);
+        const turn = {...grip, p:grip.p.clone(), dir:grip.dir.clone(), n:grip.n.clone()};
+        if (gripTarget(turn,profiles[i],side,page.edge,page.q,page.thickness)) {
+          Object.assign(grip,blend(grip,turn,follow));
+          grip.p.addScaledVector(V(0,-1,0).applyQuaternion(obj.quaternion), clearance * .042);
+        }
+      }
+    }
+    if (precision && i === 0 && u < 1) {
+      grip.p.addScaledVector(V(0,-1,0).applyQuaternion(obj.quaternion), .043*(1-ease(.86,1,u)));
+    }
     g.arms[i] = blend(
       g.arms[i],
       grip,
-      (sign < 0 ? 1 : ease(0, 0.69, r.open)) * (sign === side ? 1 : 1 - carry) * (1 - release),
+      (sign < 0 ? 1 : precision ? ease(.57, .95, u) : ease(0, 0.69, r.open)) * (sign === side ? 1 : 1 - carry) * (1 - release),
     );
   }
 }

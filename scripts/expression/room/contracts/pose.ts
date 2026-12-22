@@ -9,6 +9,9 @@ export interface HandTarget {
   pole: Vector3;
   n: Vector3;
   curl: number;
+  grip?: number;
+  thumb?: number;
+  index?: number;
 }
 export interface FootTarget {
   p: Vector3;

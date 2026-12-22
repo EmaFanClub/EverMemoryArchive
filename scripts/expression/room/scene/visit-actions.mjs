@@ -73,6 +73,7 @@ export function ownCue(cue) {
     /^prop:(?:lamp:[01]|night:0|take:0|water:0|refill|cancel)$/.test(cue) ||
     /^folio:(?:select:\d+|cancel|drawer|frame|candle|light)$/.test(cue) ||
     /^(?:activity|sofa):(?:task:0:(?:idle|game|read|nap|window|sleep|wash)|(?:listen|prev|next|pin|ribbon):0|go:0:(?:sofa|bed|desk|up))$/.test(cue) ||
+    /^activity:(?:take|put|hold|continue):0$/.test(cue) ||
     /^activity:(?:pause|resume|break|finish|cancel):0(?::[a-zA-Z0-9_-]+){0,2}$/.test(cue) ||
     /^sofa:(?:(?:seat|lap|back):0:[01]|(?:cover|up|put):0)$/.test(cue);
 }
@@ -101,9 +102,10 @@ export function handleVisit(s, cue) {
   if ((op === "groom" && active === "wash") || (cue.endsWith(":0:wash") && active === "shower")) {
     feedback(s, "她正在用这里，等空出来再来吧"); return;
   }
-  if (family === "folio" && ["read","returnPin"].includes(op)) cue="activity:task:0:read";
+  if (family === "folio" && ["read","returnPin"].includes(op)) cue="activity:take:0";
   if (cue === "nextPage" || cue === "prevPage") cue="activity:"+cue.slice(0,4)+":0";
-  if (cue === "closeRead" && !s.house.pair) cue="activity:task:0:idle";
+  if (cue === "closeRead" && !s.house.pair)
+    cue = Number.isInteger(s.activities?.actors[0]?.book?.id) ? "activity:put:0" : "activity:task:0:idle";
   if (cue === "release" && !s.daily && !s.night && !s.objects?.job) cue="walkOut";
   if (cue === "life:end" && s.night?.slots[1]?.visitRemainder)
     return s.night.slots[0] ? "activity:leave:0" : undefined;

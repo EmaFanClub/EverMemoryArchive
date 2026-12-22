@@ -1,7 +1,7 @@
 // Close piano, 24 kHz stereo. Optional instrument: Alexander Holm,
 // Salamander Grand Piano v3 · https://github.com/sfzinstruments/SalamanderGrandPiano
 // CC BY 3.0: https://creativecommons.org/licenses/by/3.0/ — key excerpts levelled,
-// tuned, damped and spatialised. See server/pack-piano.py. No network access.
+// tuned, damped and spatialised. See tools/pack-piano.py. No network access.
 const hz = 24000;
 const cell = hz * 5;
 const roots = [];

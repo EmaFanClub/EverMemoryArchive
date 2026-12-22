@@ -64,8 +64,8 @@ export interface ActivitySchedulerOptions {
   allowInterimWakes?: boolean;
   store: EmaActivityStore;
   policy?: Partial<QuietPolicyConfig>;
-  /** The same actor handles received messages and its own wakeups. */
-  runIdleWakeupInActorSession: (
+  /** Omit when Life owns the clock. Receipts and delivery checks remain available. */
+  runIdleWakeupInActorSession?: (
     input: IdleWakeupActorSessionInput,
   ) => Promise<IdleWakeupActorSessionOutcome>;
   /** Explicitly configured pinned delivery route (`{ world, channelId, scope }`). */

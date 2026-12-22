@@ -197,9 +197,15 @@ importers:
       '@types/three':
         specifier: 0.180.0
         version: 0.180.0
+      entities:
+        specifier: 6.0.1
+        version: 6.0.1
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
+      fflate:
+        specifier: 0.8.4
+        version: 0.8.4
       prettier:
         specifier: ^3.5.0
         version: 3.9.10
@@ -218,6 +224,9 @@ importers:
 
   packages/ema:
     dependencies:
+      '@imagemagick/magick-wasm':
+        specifier: 0.0.47
+        version: 0.0.47
       '@prismshadow/penguin-core':
         specifier: ^0.2.21
         version: 0.2.21(@aws-sdk/credential-provider-node@3.972.93)(@smithy/signature-v4@5.7.5)(ws@8.22.1)(zod@4.6.7)
@@ -793,6 +802,9 @@ packages:
     peerDependenciesMeta:
       '@modelcontextprotocol/sdk':
         optional: true
+
+  '@imagemagick/magick-wasm@0.0.47':
+    resolution: {integrity: sha512-RaFsyqRNx2o6RfLEVdYLoj9HbEG3vO0boZjQoVPBvk4O8rQPjXzeh54ttLDW8RfTj9WGYshtCccs0D+khPsYGQ==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -1395,6 +1407,10 @@ packages:
   encodeurl@2.0.1:
     resolution: {integrity: sha512-Ev/hIyePLZtpL98x562lvPtenrUfGr0lfaf44HFZ+hDEwso7ccV9QAZrEVLg0hxNAzygaAFxy2dYaAKKM0G06A==}
     engines: {node: '>= 0.8'}
+
+  entities@6.0.1:
+    resolution: {integrity: sha512-aN97NXWF6AWBTahfVOIrB/NShkzi5H7F9r1s9mD3cDj4Ko5f2qhhVoYMibXF7GlLveb/D2ioWay8lxI97Ven3g==}
+    engines: {node: '>=0.12'}
 
   es-define-property@1.0.1:
     resolution: {integrity: sha512-e3nRfgfUZ4rNGL232gUgX06QNyyez04KdjFrF+LTRoOXmrOgFKDg4BCdsjW8EnT69eqdYGmRpJwiPVYNrCaW3g==}
@@ -2571,6 +2587,8 @@ snapshots:
       - supports-color
       - utf-8-validate
 
+  '@imagemagick/magick-wasm@0.0.47': {}
+
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
@@ -3200,6 +3218,8 @@ snapshots:
   ee-first@1.1.1: {}
 
   encodeurl@2.0.1: {}
+
+  entities@6.0.1: {}
 
   es-define-property@1.0.1: {}
 

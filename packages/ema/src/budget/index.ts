@@ -35,6 +35,8 @@ import {
 
 export * from "./pricing-policy.js";
 
+const LIFE_HOLD_PREFIX = "bud_life_";
+
 function getLocalMonthBoundsMs(nowMs: number, timeZone: string): { monthStartMs: number; monthEndMs: number } {
   const formatter = new Intl.DateTimeFormat("en-US", {
     timeZone,
@@ -87,6 +89,11 @@ function openBudgetDb(dbPath: string): DatabaseSync {
     db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
+
+    CREATE TABLE IF NOT EXISTS budget_policy (
+      subject TEXT PRIMARY KEY,
+      overrides TEXT NOT NULL
+    );
 
     CREATE TABLE IF NOT EXISTS budget_ledger (
       id TEXT PRIMARY KEY,
@@ -156,7 +163,10 @@ export class EmaBudgetLedger {
   private readonly clockNow: () => number;
   private closed = false;
 
-  constructor(dbPath: string, options?: { now?: () => number }) {
+  readonly subject: string;
+
+  constructor(dbPath: string, options?: { now?: () => number; subject?: string }) {
+    this.subject = options?.subject ?? "";
     this.dbPath = dbPath;
     this.db = openBudgetDb(dbPath);
     this.clockNow = options?.now ?? (() => Date.now());
@@ -172,6 +182,33 @@ export class EmaBudgetLedger {
     }
   }
 
+  // Host defaults remain live for fields the owner has not changed. The ledger
+  // belongs to one companion; a re-published identity must not inherit spending permission.
+  policy(defaults?: Partial<EmaBudgetPolicyConfig>): EmaBudgetPolicyConfig {
+    this.assertOpen();
+    const row = this.db.prepare("SELECT overrides FROM budget_policy WHERE subject=?")
+      .get(this.subject) as { overrides: string } | undefined;
+    return validateBudgetPolicyConfig(row ? { ...defaults, ...JSON.parse(row.overrides) } : defaults);
+  }
+
+  updatePolicy(patch: Partial<EmaBudgetPolicyConfig>): boolean {
+    this.assertOpen();
+    // Config parsing tolerates old values. A user edit must never silently
+    // substitute a default cap, advance the reset clock or erase another edit.
+    const fields = Object.entries(patch);
+    const normalized = validateBudgetPolicyConfig(patch);
+    if (!fields.length || fields.some(([key, value]) =>
+      key === "timeZone" || !Object.hasOwn(normalized, key) ||
+      value !== normalized[key as keyof EmaBudgetPolicyConfig] ||
+      (typeof value === "string" && value.length > 128)))
+      throw Error("Invalid budget policy.");
+    const result = this.db.prepare(`INSERT INTO budget_policy(subject, overrides) VALUES (?, ?)
+      ON CONFLICT(subject) DO UPDATE SET overrides=json_patch(overrides, excluded.overrides)
+      WHERE overrides <> json_patch(overrides, excluded.overrides)`)
+      .run(this.subject, JSON.stringify(patch));
+    return result.changes !== 0;
+  }
+
   recordSpend(input: BudgetSpendEntryInput): BudgetSpendEntry {
     this.assertOpen();
     const createdAtMs =
@@ -179,6 +216,10 @@ export class EmaBudgetLedger {
         ? Math.floor(input.createdAtMs)
         : this.clockNow();
     const id = `bud_${createdAtMs}_${crypto.randomBytes(3).toString("hex")}`;
+    return this.insertSpend(id, createdAtMs, input);
+  }
+
+  private insertSpend(id: string, createdAtMs: number, input: BudgetSpendEntryInput): BudgetSpendEntry {
     const costUsd =
       typeof input.costUsd === "number" && Number.isFinite(input.costUsd) && input.costUsd >= 0
         ? Number(input.costUsd.toFixed(6))
@@ -229,6 +270,50 @@ export class EmaBudgetLedger {
         entry.trigger ?? "user_request",
       );
     return entry;
+  }
+
+  /** Charge the full bound before dispatch. A crash leaves that charge in the ordinary ledger. */
+  reserveLife(
+    policy: Partial<EmaBudgetPolicyConfig> | undefined,
+    holdUsd: number,
+    provider: string,
+    model: string,
+  ): string | undefined {
+    this.assertOpen();
+    if (!Number.isFinite(holdUsd) || holdUsd <= 0) return;
+    // Never round a reservation down to the ledger's six-place precision.
+    const costUsd = Math.ceil(holdUsd * 1_000_000) / 1_000_000;
+    const source = { track: "leisure", category: "world_proactive", world: "life", trigger: "idle_wakeup" } as const;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const nowMs = this.clockNow();
+      const gate = authorizeBudgetSpend({ ...source, estimatedUsd: costUsd, nowMs }, policy, this);
+      let id: string | undefined;
+      if (gate.allow) {
+        id = LIFE_HOLD_PREFIX + crypto.randomUUID();
+        this.insertSpend(id, nowMs, { ...source, provider, model, costUsd, summary: "Life · 预留" });
+      }
+      this.db.exec("COMMIT");
+      return id;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  /** Only a confirmed, nonempty usage report can consume a Life hold, once. */
+  settleLife(id: string, actualUsd: number, prompt: number, output: number): void {
+    this.assertOpen();
+    if (!id.startsWith(LIFE_HOLD_PREFIX) || !Number.isFinite(actualUsd) || actualUsd <= 0 ||
+        !Number.isSafeInteger(prompt) || prompt < 0 || !Number.isSafeInteger(output) || output < 0 ||
+        prompt + output === 0) return;
+    const costUsd = Number(actualUsd.toFixed(6));
+    if (!costUsd) return;
+    this.db.prepare(
+      `UPDATE budget_ledger SET cost_usd = ?, prompt_tokens = ?, response_tokens = ?, summary = 'Life · 已结算'
+       WHERE id = ? AND track = 'leisure' AND category = 'world_proactive' AND world = 'life'
+         AND trigger = 'idle_wakeup' AND prompt_tokens = 0 AND response_tokens = 0`,
+    ).run(costUsd, prompt, output, id);
   }
 
   getCachedMediaSense(
@@ -490,7 +575,7 @@ export class EmaBudgetLedger {
     nowMs = this.clockNow(),
   ): DualTrackBudgetSummary {
     this.assertOpen();
-    const policy = validateBudgetPolicyConfig(policyInput);
+    const policy = this.policy(policyInput);
     const { dayStartMs, dayEndMs } = getLocalTimeParts(nowMs, policy.timeZone);
     const { monthStartMs, monthEndMs } = getLocalMonthBoundsMs(nowMs, policy.timeZone);
 
@@ -639,7 +724,6 @@ export function authorizeBudgetSpend(
   ledger: EmaBudgetLedger,
 ): BudgetAuthorizationDecision {
   const nowMs = request.nowMs ?? ledger.now();
-  const policy = validateBudgetPolicyConfig(policyInput);
   const modality = request.modality ?? "metadata_only";
   const estimatedUsd = Number(Math.max(0, request.estimatedUsd).toFixed(6));
 
@@ -656,7 +740,8 @@ export function authorizeBudgetSpend(
     }
   }
 
-  const summary = ledger.getSummary(policy, nowMs);
+  const summary = ledger.getSummary(policyInput, nowMs);
+  const { policy } = summary;
 
   // 2. Essential track ("不得不做的事情"): ALWAYS allowed; soft warning only!
   if (request.track === "essential") {

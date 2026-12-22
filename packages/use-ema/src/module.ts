@@ -1,3 +1,4 @@
+import { provisionPersona } from "./services/provision-persona.js";
 import { sendPersonaChatMessage } from "./studio-chat.js";
 export { buildCompanionChatPrompt, assembleActorTurn, sendPersonaChatMessage } from "./studio-chat.js";
 import { type SightReceipt } from "./services/turn-sight.js";
@@ -18,7 +19,6 @@ import { listAvailableChatModels } from "./services/model-catalog.js";
 import {
   appendChapterLine,
   compileAndSyncPersona,
-  createPersona,
   getPersona,
   importPersonaCard,
   listPersonaCards,
@@ -105,6 +105,11 @@ export {
   sharedConversationFlowTracker,
 } from "./services/world-dispatch.js";
 
+// HTTP authorization and the dispatcher must agree on aliases.
+export function workbenchRoutePath(path: string): string {
+  return (path || "").replace(/\/$/, "").replace(/^\/api(?=\/|$)/, "") || "/";
+}
+
 /**
  * Dispatches an incoming studio/workbench API request.
  */
@@ -113,8 +118,7 @@ export async function handleWorkbenchRequest(
   host?: WorkbenchHost,
   runtime?: UseEmaRuntimeOptions,
 ): Promise<WorkbenchResponse> {
-  const rawPath = (req.path || "").replace(/\/$/, "");
-  const routePath = rawPath.startsWith("/api") ? rawPath.slice(4) || "/" : rawPath;
+  const routePath = workbenchRoutePath(req.path);
   const globalCfg = resolveEmaConfig(runtime);
   const personasDir = globalCfg.personasDir;
   const builtinPersonas = runtime?.builtinPersonas;
@@ -390,22 +394,7 @@ export async function handleWorkbenchRequest(
   // Create a new companion persona (Step 1: Onboarding / Create)
   if (req.method === "POST" && routePath === "/persona/create") {
     try {
-      const body = (req.body || {}) as any;
-      const res = createPersona(body, personasDir, globalCfg);
-      const projectId = (body.projectId || "default_project").trim() || "default_project";
-      if (res.persona?.id) {
-        const charName =
-          res.persona.profile?.displayName || res.persona.profile?.name || res.persona.id;
-        await ensureRegisteredPenguinAgent(
-          res.persona.id,
-          charName,
-          personasDir,
-          globalCfg,
-          runtime,
-          projectId,
-        );
-      }
-      return { status: 200, body: res };
+      return await provisionPersona(req.body ?? {}, globalCfg, runtime);
     } catch (err: unknown) {
       return { status: 400, body: { error: toErrorMessage(err) } };
     }

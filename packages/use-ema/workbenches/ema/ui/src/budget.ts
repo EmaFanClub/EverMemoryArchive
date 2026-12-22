@@ -17,7 +17,7 @@ import type {
   BudgetSummaryPayload,
 } from "./types.js";
 
-const USD_TO_RMB = 7.25;
+import { allowanceUsd, USD_TO_RMB } from "../../../../src/currency.js";
 
 const CATEGORY_COLORS: Record<string, string> = {
   chat_reply: "#3b82f6",
@@ -72,6 +72,7 @@ function renderTrackSegments(
 }
 
 export const BUDGET_CATEGORY_LABELS: Record<string, string> = {
+  teacher: "Teacher 设置（已计价）",
   chat_reply: "陪聊对话",
   dream_d0: "短期记忆整理",
   dream_d1: "长期记忆整理",
@@ -158,19 +159,15 @@ type LedgerFilter = "all" | "leisure" | "essential";
 
 let activeLedgerFilter: LedgerFilter = "all";
 let ledgerExpanded = false;
-let autoSaveTimer: number | null = null;
 let savedClearTimer: number | null = null;
 
 function fmtRmbClean(usd: unknown): string {
   const rmb = Number(usd || 0) * USD_TO_RMB;
   if (rmb === 0) return "¥0.00";
+  if (rmb < 0.0005) return "¥<0.001";
   if (rmb < 0.01) return `¥${rmb.toFixed(3)}`;
   if (rmb >= 100) return `¥${Math.round(rmb)}`;
   return `¥${rmb.toFixed(2)}`;
-}
-
-function rmbToUsd(rmb: number): number {
-  return Math.max(0, Math.round((rmb / USD_TO_RMB) * 1000) / 1000);
 }
 
 function setSaveStatus(text: string, saved = false): void {
@@ -194,7 +191,7 @@ function setSaveStatus(text: string, saved = false): void {
 function updateLiveBarPreview(kind: "essential" | "leisure", capRmb: number): void {
   const summary = state.budget?.summary;
   if (!summary) return;
-  const capUsd = rmbToUsd(capRmb);
+  const capUsd = capRmb / USD_TO_RMB;
   const spentUsd = kind === "essential" ? summary.essential.todayUsd : summary.leisure.todayUsd;
   const spentRmb = spentUsd * USD_TO_RMB;
   const pct = capRmb > 0 ? Math.round((spentRmb / capRmb) * 100) : 0;
@@ -222,46 +219,13 @@ function updateLiveBarPreview(kind: "essential" | "leisure", capRmb: number): vo
 let budgetLoadSeq = 0;
 let budgetSaveSeq = 0;
 
-export function cancelPendingBudgetAutoSave(): void {
-  if (autoSaveTimer !== null) {
-    window.clearTimeout(autoSaveTimer);
-    autoSaveTimer = null;
-  }
-  setSaveStatus("");
-}
-
-export function scheduleBudgetAutoSave(delayMs = 600): void {
-  if (autoSaveTimer !== null) {
-    window.clearTimeout(autoSaveTimer);
-  }
-  setSaveStatus("保存中…");
-  autoSaveTimer = window.setTimeout(() => {
-    autoSaveTimer = null;
-    void saveBudgetPolicy({ silent: true });
-  }, delayMs);
-}
-
-export function flushBudgetAutoSave(): void {
-  if (autoSaveTimer !== null) {
-    window.clearTimeout(autoSaveTimer);
-    autoSaveTimer = null;
-    void saveBudgetPolicy({ silent: true });
-  }
-}
-
 export function onDailyRmbCapInput(kind: "essential" | "leisure"): void {
   const input = inputById(kind === "essential" ? "input-ess-daily-rmb" : "input-leis-daily-rmb");
   if (!input || input.value.trim() === "") return;
   const rmb = Number(input.value);
   if (!Number.isFinite(rmb) || rmb < 0) return;
 
-  const usd = rmbToUsd(rmb);
-  const monthlyInput = inputById(kind === "essential" ? "input-ess-monthly" : "input-leis-monthly");
-  if (monthlyInput) {
-    monthlyInput.value = String(Math.round(usd * 20 * 100) / 100);
-  }
   updateLiveBarPreview(kind, rmb);
-  scheduleBudgetAutoSave(600);
 }
 
 export function setBudgetLedgerFilter(filter: LedgerFilter): void {
@@ -276,12 +240,6 @@ export function setBudgetLedgerFilter(filter: LedgerFilter): void {
 export function toggleBudgetLedgerExpanded(): void {
   ledgerExpanded = !ledgerExpanded;
   renderLedgerRows(state.budget?.summary?.recentEntries || []);
-}
-
-export function markBudgetDirty(dirty: boolean): void {
-  if (dirty) {
-    scheduleBudgetAutoSave(400);
-  }
 }
 
 export async function loadLifeRhythmSummary(): Promise<void> {
@@ -404,23 +362,33 @@ export async function loadLifeRhythmSummary(): Promise<void> {
 
 export function updateTopbarBudgetPill(summary: BudgetSummaryData | null | undefined): void {
   const pillText = document.getElementById("topbar-budget-text");
-  const pillDot = document.getElementById("topbar-budget-dot");
-  if (!pillText || !summary?.leisure) return;
-  const l = summary.leisure;
-  pillText.textContent = `零用钱 ${fmtRmbClean(l.todayUsd)} / ${fmtRmbClean(l.dailyCapUsd)}`;
-  if (pillDot) {
-    pillDot.classList.remove("warn", "capped");
-    if (l.dailyCapped || l.monthlyCapped) {
-      pillDot.classList.add("capped");
-    } else if (l.dailyPercent >= 75 || (summary.pendingApprovals || []).length > 0) {
-      pillDot.classList.add("warn");
-    }
-  }
+  const share = document.getElementById("spending-share");
+  if (!pillText || !share) return;
+  const e = summary?.essential?.todayUsd;
+  const l = summary?.leisure?.todayUsd;
+  pillText.textContent = "今日 —";
+  share.textContent = "";
+  if (typeof e !== "number" || typeof l !== "number" || !Number.isFinite(e + l) || e < 0 || l < 0) return;
+  const total = e + l;
+  pillText.textContent = "今日 ≈ " + fmtRmbClean(total);
+  if (!total) return;
+  const pct = (part: number, sum: number) => Math.round(100 * part / sum) + "%";
+  const rows = summary?.essential.todayBreakdown?.filter(b => b.category === "teacher") ?? [];
+  const t = rows.reduce((a, row) => a + row.costUsd, 0);
+  // Only a separately attributed expense can be reported as Teacher. Never add it twice.
+  share.textContent = "必要开销 " + pct(e,total) + "　零花钱 " + pct(l,total) +
+    (rows.length && e && t >= 0 && t <= e ? "　Teacher 占必要开销 " + pct(t,e) + "，占全部 " + pct(t,total) : "");
+}
+
+export function refreshCurrentSpending() {
+  void loadBudgetSummary({ silent: state.step !== "budget" });
 }
 
 export async function loadBudgetSummary(opts: { silent?: boolean } = {}): Promise<void> {
   const targetPersonaId = state.currentId;
   const seq = ++budgetLoadSeq;
+  const pane = document.getElementById("step-budget");
+  if (!opts.silent) { setSaveStatus(""); pane?.classList.add("no-summary"); }
   try {
     const q = targetPersonaId ? `?personaId=${encodeURIComponent(targetPersonaId)}` : "";
     const res = await fetch(apiUrl(`budget${q}`));
@@ -430,9 +398,14 @@ export async function loadBudgetSummary(opts: { silent?: boolean } = {}): Promis
     state.budget = data;
     updateTopbarBudgetPill(data.summary);
     if (!opts.silent) {
+      const { essential, leisure } = data.summary ?? {};
+      if (!Number.isFinite(essential?.todayUsd) || !Number.isFinite(leisure?.todayUsd)) throw Error("暂无当天的计费数据");
+      pane?.classList.remove("no-summary");
       renderBudgetView(data);
     }
   } catch (err) {
+    if (seq !== budgetLoadSeq || targetPersonaId !== state.currentId) return;
+    updateTopbarBudgetPill(null);
     if (!opts.silent) {
       showError(`加载预算账本失败: ${toErrorMessage(err)}`);
     }
@@ -447,7 +420,7 @@ function renderMergedBreakdown(summary: BudgetSummaryData): void {
     ...(summary.leisure.todayBreakdown || []).map((b) => ({ track: "leisure" as const, ...b })),
   ].sort((a, b) => b.costUsd - a.costUsd);
 
-  const totalUsd = rows.reduce((sum, r) => sum + Math.max(0, r.costUsd), 0);
+  const totalUsd = summary.essential.todayUsd + summary.leisure.todayUsd;
   if (rows.length === 0 || totalUsd <= 0) {
     el.innerHTML = "";
     return;
@@ -598,8 +571,8 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
   };
   setValIfNotFocused("input-ess-daily-rmb", (policy.essentialDailyWarnUsd * USD_TO_RMB).toFixed(2));
   setValIfNotFocused("input-leis-daily-rmb", (policy.leisureDailyCapUsd * USD_TO_RMB).toFixed(2));
-  setValIfNotFocused("input-ess-monthly", policy.essentialMonthlyWarnUsd);
-  setValIfNotFocused("input-leis-monthly", policy.leisureMonthlyCapUsd);
+  setValIfNotFocused("input-ess-monthly-rmb", (policy.essentialMonthlyWarnUsd * USD_TO_RMB).toFixed(2));
+  setValIfNotFocused("input-leis-monthly-rmb", (policy.leisureMonthlyCapUsd * USD_TO_RMB).toFixed(2));
   setValIfNotFocused("input-max-watch-day", policy.maxWatchFramesPerDay);
   setValIfNotFocused("input-max-listen-day", policy.maxListenClipsPerDay);
   setValIfNotFocused("input-max-listen-sec", policy.maxListenClipSeconds);
@@ -654,39 +627,27 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
   renderLedgerRows(Array.isArray(summary.recentEntries) ? summary.recentEntries : []);
 }
 
-export async function saveBudgetPolicy(opts: { silent?: boolean } = {}): Promise<void> {
-  const num = (id: string, fallback: number): number => {
-    const v = Number(inputById(id)?.value);
-    return Number.isFinite(v) ? v : fallback;
-  };
-  const splitModel = (
-    id: string,
-    defP: string,
-    defM: string,
-  ): { provider: string; model: string } => {
-    const raw = String(selectById(id)?.value || "");
-    const idx = raw.indexOf("::");
-    return idx > 0
-      ? { provider: raw.slice(0, idx), model: raw.slice(idx + 2) }
-      : { provider: defP, model: defM };
-  };
-  const audio = splitModel("select-audio-model", "penguin-go", "gemini-4-argon");
-  const vision = splitModel("select-vision-model", "penguin-go", "gemini-3.8-flash");
-  const policy = {
-    mode: state.budgetMode || "allowance",
-    leisureDailyCapUsd: rmbToUsd(num("input-leis-daily-rmb", 0.36)),
-    leisureMonthlyCapUsd: num("input-leis-monthly", 1.0),
-    essentialDailyWarnUsd: rmbToUsd(num("input-ess-daily-rmb", 7.25)),
-    essentialMonthlyWarnUsd: num("input-ess-monthly", 20.0),
-    maxWatchFramesPerDay: num("input-max-watch-day", 4),
-    maxListenClipsPerDay: num("input-max-listen-day", 3),
-    maxListenClipSeconds: num("input-max-listen-sec", 60),
-    confirmThresholdUsd: num("input-confirm-usd", 0.01),
-    audioProvider: audio.provider,
-    audioModel: audio.model,
-    visionProvider: vision.provider,
-    visionModel: vision.model,
-  };
+// Send only the edited field. Writing the whole form used to change the
+// monthly cap as a side effect and replace provider choices not in the menu.
+type Policy = BudgetSummaryData["policy"];
+export function saveBudgetField(el: HTMLInputElement | HTMLSelectElement) {
+  if (el instanceof HTMLSelectElement) {
+    const [provider, model] = el.value.split("::", 2);
+    if (provider && model) void saveBudgetPolicy(el.id === "select-audio-model"
+      ? { audioProvider: provider, audioModel: model }
+      : { visionProvider: provider, visionModel: model });
+    return;
+  }
+  const key = el.dataset.policy;
+  const amount = el.id.endsWith("-rmb") ? allowanceUsd(el.value) : el.valueAsNumber;
+  if (!key || !el.validity.valid || !Number.isFinite(amount)) return setSaveStatus("请检查金额或范围");
+  void saveBudgetPolicy({ [key]: amount });
+}
+
+export async function saveBudgetPolicy(policy: Partial<Policy>): Promise<void> {
+  if (!state.currentId || state.budget?.personaId !== state.currentId) return;
+  setSaveStatus("保存中…");
+  ++budgetLoadSeq;
   const targetPersonaId = state.currentId;
   const saveSeq = ++budgetSaveSeq;
   try {
@@ -702,11 +663,8 @@ export async function saveBudgetPolicy(opts: { silent?: boolean } = {}): Promise
     updateTopbarBudgetPill(data.summary);
     renderBudgetView(data);
     setSaveStatus("已保存", true);
-    if (!opts.silent) {
-      showToast(data.message || "预算策略已保存");
-    }
   } catch (err) {
-    if (targetPersonaId !== state.currentId) return;
+    if (saveSeq !== budgetSaveSeq || targetPersonaId !== state.currentId) return;
     setSaveStatus("保存失败");
     showError(`保存预算策略失败: ${toErrorMessage(err)}`);
   }

@@ -1,7 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {execFileSync} from "node:child_process";
-import {fileURLToPath} from "node:url";
+import {courseScenario} from "../../../../packages/ema/runtime/tests/presence-scenarios.mjs";
 import {openLifeTurn,readCourse,activityClock,outboundOpportunity} from "../../../../packages/ema/src/cognition/life-continuity.ts";
 import {postOnce,routeFor} from "../../../../packages/use-ema/life/private-route.mjs";
 import {lifeFrame} from "../../../../packages/ema/runtime/life/life-frame.mjs";
@@ -58,10 +57,10 @@ test("activity duration is not a command to bring forward the next decision",()=
  assert.equal(settle({...base,normal:false},{action:"mix",after:"finish",seconds:7200}).audit.delay,undefined);
  assert.throws(()=>activityClock(0,120,null));
 });
-const route={now:base.now,localHour:9,departed:base.now-300,lastAttempt:0,dayUsed:false,unique:true,available:true,active:false,normal:true};
+const route={now:base.now,localHour:9,departed:base.now-300,lastAttempt:0,unique:true,available:true,active:false,normal:true};
 test("outside requires an explicit prior decision, verified departure, correct time and independent grant",()=>{
  assert.ok(outboundOpportunity(route));
- for(const change of [{normal:false},{unique:false},{available:false},{active:true},{dayUsed:true},{localHour:22},{localHour:8},
+ for(const change of [{normal:false},{unique:false},{available:false},{active:true},{localHour:22},{localHour:8},
    {departed:base.now-299},{departed:0},{departed:base.now-86400},{lastAttempt:base.now-86399},{active:undefined}]){
    assert.equal(outboundOpportunity({...route,...change}),false);
  }
@@ -75,6 +74,23 @@ test("outside requires an explicit prior decision, verified departure, correct t
  for(const p of [{normal:false},{canWriteOutside:false},{company:"unknown"},{company:"near"},{prior:null}]){
    assert.equal(settle({...x,...p},chosen,proof).external,false);
  }
+});
+test("an anytime binding changes only presence and hours; limits and single-route evidence still apply",async()=>{
+ const stamp=Date.parse("2026-06-18T01:15:00+08:00")/1000;
+ const night={...route,now:stamp,departed:0,active:true,localHour:1,anytime:true};
+ assert.ok(outboundOpportunity(night));
+ for(const change of [{anytime:"true"},{anytime:false},{unique:false},{available:false},
+                      {normal:false},{localHour:24},{lastAttempt:stamp-86399}])
+   assert.equal(outboundOpportunity({...night,...change}),false);
+ const target={pin:"bound",channel:"private"},grant={pin:target.pin,anytime:true};
+ let posts=0;
+ const attempt=(g,at=stamp)=>postOnce(target,g,"晚安。",stamp,at,async body=>{
+   posts++;return {ok:true,channelId:body.channelId,result:{id:"receipt"}};
+ });
+ for(const g of [{pin:"bound"},{...grant,anytime:"true"},{...grant,pin:"other"}])assert.ok(!await attempt(g));
+ assert.ok(!await attempt(grant,stamp+30));
+ assert.ok(await attempt(grant));
+ assert.equal(posts,1);
 });
 test("outgoing text is separately authored, never a private note, excerpt, handle or topic",()=>{
  const actor={context:"句子来自私有聊天",allowsUtterance:()=>true},state={event:"clock",allowed:["mix"],habitat:{at:"studio",revision:1},lines:["我在海上吹笛子"],onMind:{text:"想吃冰淇淋"}};
@@ -136,9 +152,8 @@ test("foreground only: a dwell, a busy bit and an actual caption, never a synthe
   assert.equal(received.at(-1).op,"gone");assert.equal(received.at(-1).depart,undefined);
  }finally{globalThis.document=restore;}
 });
-test("real adapter with isolated test double: round-trip observations and redacted inspector",()=>{
- const file=fileURLToPath(new URL("../../../../packages/ema/runtime/life/check_course.py",import.meta.url));
- const rows=JSON.parse(execFileSync(process.platform==="win32"?"python":"python3",["-B","-X","utf8",file,"--fixture"],{encoding:"utf8",timeout:40000}));
+test("real adapter with isolated test double: round-trip observations and redacted inspector",async()=>{
+ const rows=await courseScenario();
  assert.ok(rows.length>=15);
  for(const raw of rows){
    const wire=readTrajectory({v:1,more:false,rows:[raw]});assert.ok(wire,"row "+raw.id);

@@ -1,0 +1,334 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {execFileSync} from "node:child_process";
+import {linkSync,mkdirSync,mkdtempSync,readFileSync,rmSync,unlinkSync} from "node:fs";
+import {join} from "node:path";
+import {tmpdir} from "node:os";
+import {DatabaseSync} from "node:sqlite";
+import {fileURLToPath} from "node:url";
+import {fixture} from "./fixture.mjs";
+import {read} from "../life/io.mjs";
+import {midnight} from "../life/energy.mjs";
+import {STATE} from "../life/identity.mjs";
+
+const {Journal,NAME,TTL,page,readJournal}=await import("../life/memory.mjs");
+const {archive,project,studio}=await import("../life/review-store.mjs");
+const now=1_800_000_000;
+const secret="这段话不能成为公开的材料";
+function temp(t){
+  const dir=mkdtempSync(join(tmpdir(),"ema-journal-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  return dir;
+}
+function actor(){
+  return {next:now+100,errors:0,prevent:false,activity:"resting",habitat:{at:"desk",revision:1,hand:null},
+    lingering:{w2:{kind:"wish",text:secret}},dwelling:{current:null}};
+}
+const offer=l=>({habitat:{...l.habitat,near:[{id:2,zone:"shelf",canTake:true,title:secret}],
+    changes:[{kind:"missing",id:2,zone:"night",title:secret}]},
+  allowed:["move","rest",secret],items:[secret],previous:{text:secret},lines:[secret],
+  onMind:{w2:{wish:secret,book:1}},nearbySkills:["sofa","lamp_off",secret],touches:["pat",secret],
+  nearbyChanges:[{object:"lamp",count:1,via:["experience",secret]},{object:secret,count:1}]});
+
+test("one durable turn, independent ambient cursor, bounded context and late idempotent evidence",t=>{
+  const home=temp(t),l=actor(),j=new Journal(home,now);
+  assert.deepEqual(page(home,now),{v:1,rows:[],more:false});
+  j.safe(j.begin,l,now);
+  const key=j.key;
+  j.safe(j.offered,l,offer(l));
+  const [running]=page(home,now).rows;
+  assert.equal(running.step,"model");
+  assert.deepEqual(running.sense.actions,["move","rest"]);
+  assert.deepEqual(running.sense.near,[{book:2,zone:"shelf",take:true}]);
+  assert.deepEqual(running.sense.changes,[{kind:"missing",zone:"night",book:2}]);
+  assert.deepEqual(running.sense.ambient,[{object:"lamp",count:1,via:["experience"]}]);
+  assert.deepEqual(running.sense.skills,["sofa","lamp_off","pat"]);
+  const ambient=j.fork();
+  ambient.begin(l,now,"ambient");
+  ambient.finish(l,now+1,"expired");
+  assert.equal(j.key,key);
+  assert.deepEqual(page(home,now+1).rows.map(x=>x.status),["expired","running"]);
+
+  j.context({included:["shared","continuous",secret],shared:[
+    {ref:3,state:"accepted",period:"during",body:secret},{ref:true,state:"offered",period:"past"},
+    {ref:2**48,state:"offered",period:"past"}]});
+  j.selected({action:"rest",seconds:90,focus:"glance",publicLine:secret,skill:secret,note:secret});
+  const medium={via:"computer",attention:"foreground",travel:true,started:now};
+  j.course({change:"attempt",media:["computer",secret],channel:"outside",medium:{...medium,body:secret},
+    goal:"possible",duration:90,raw:secret},"occupied",true);
+  j.associated({change:"kept",id:3,kinds:["object",secret],recalled:[
+    {id:4,depth:2,via:["weather",secret]},{id:false,depth:1,via:["memory"]}]});
+  j.reviewed({events:[{action:"hug",source:"room",status:"cancelled",at:now-1,used:true,body:secret}],
+    feeling:true,wish:true,wishes:[1,secret],private:secret});
+  l.habitat.revision++;
+  j.finish(l,now+1,"ok",["w2",null]);
+  assert.equal(j.key,null);
+  assert.ok(j.shown(key,now+1));
+  assert.ok(!j.shown(key,now+2));
+  assert.ok(!j.shown(key,now+2,secret));
+  assert.ok(j.shown(key,now+2,"displayed"));
+  l.habitat.at="bed";
+  l.habitat.revision++;
+  assert.ok(!j.access(key,{...medium,via:"phone",taken:now+3},l));
+  assert.ok(j.access(key,{...medium,taken:now+3},l));
+  assert.ok(!j.access(key,{...medium,taken:now+4},l));
+  assert.ok(j.access(key,{...medium,taken:now+3,opened:now+6},l));
+  assert.ok(j.delivery(key,"sent",now+7));
+  assert.ok(!j.delivery(key,"cancelled",now+8));
+  assert.ok(!j.access(key,{...medium,taken:now+3},l));
+  const row=page(home,now+8).rows.at(-1);
+  assert.deepEqual(row.shared,[{ref:3,state:"accepted",period:"during"}]);
+  assert.deepEqual(row.included,["shared","continuous"]);
+  assert.equal(row.recall[0].follow,"released");
+  assert.equal(row.recall[0].book,1);
+  assert.deepEqual(row.weave,{change:"kept",id:3,kinds:["object"],recalled:[{id:4,depth:2,via:["weather"]}]});
+  assert.deepEqual(row.course.medium,{...medium,taken:now+3,opened:now+6});
+  assert.equal(row.course.delivery,"sent");
+  assert.equal(row.atCommit.at,"desk");
+  assert.equal(row.after.at,"bed");
+  assert.equal(row.displayed,now+2);
+  assert.ok(!JSON.stringify(row).includes(secret));
+  assert.ok(!readFileSync(j.file).includes(Buffer.from(secret)));
+});
+
+test("restart interrupts only unfinished rows; 23 records page once and expire on the strict 30-day cutoff",t=>{
+  const home=temp(t),l=actor(),j=new Journal(home,now);
+  for(let i=0;i<23;i++){
+    j.begin(l,now+i);
+    j.offered(l,offer(l));
+    if(i!==22)j.finish(l,now+i,"ok");
+  }
+  const resumed=new Journal(home,now+22);
+  const rows=[];
+  for(let cursor=0;;){
+    const batch=page(home,now+22,cursor);
+    rows.push(...batch.rows);
+    if(!batch.more)break;
+    assert.equal(batch.rows.length,10);
+    cursor=rows.at(-1).id;
+  }
+  assert.deepEqual(rows.map(v=>v.id),Array.from({length:23},(_,i)=>23-i));
+  assert.equal(rows[0].status,"interrupted");
+  assert.equal(rows[0].plan,null);
+  assert.ok(rows.slice(1).every(e=>e.status==="ok"));
+  assert.equal(page(home,now+TTL+21).rows.length,1);
+  assert.equal(page(home,now+TTL+22).rows.length,0);
+  for(const bad of [-1,true,null,1.5,2**53,"1"])assert.throws(()=>page(home,now,bad),/cursor/);
+  resumed.prune(now+TTL+22);
+  assert.equal(readJournal(home,0,db=>db.prepare("SELECT count(*) AS n FROM rounds").get().n),0);
+  const other=join(home,"alias");
+  linkSync(j.file,other);
+  assert.throws(()=>page(home,now),/invalid trajectory/);
+  unlinkSync(other);
+});
+
+test("only independently scheduled turns contribute to read-only 30-day review",t=>{
+  const home=temp(t),j=new Journal(home,now),l=actor();
+  for(const [trigger,action] of [[null,"move"],["retry","take"],[null,"read"],["call","rest"],
+      ["studio","rest"],["ambient","rest"],[null,"attention"],["invitation","rest"]]){
+    j.begin(l,now,trigger);
+    j.offered(l,{...offer(l),allowed:["move","take","read"]});
+    j.selected({action,seconds:60});
+    j.finish(l,now+1,"ok");
+  }
+  const before=readFileSync(j.file);
+  const result=archive(home,now+2);
+  assert.deepEqual(result.rows.map(x=>x.action),["move","take","read"]);
+  assert.equal(result.rows[0].situation,"desk:resting:free");
+  assert.deepEqual(result.observations,[]);
+  assert.deepEqual(result.studio,[]);
+  assert.deepEqual(archive(home,now+TTL).rows,[]);
+  const [invitation]=page(home,now+2).rows;
+  assert.equal(invitation.trigger,"studio");
+  assert.equal(invitation.origin,"invitation");
+  assert.equal(archive(home,now-1).rows.length,0);
+  assert.deepEqual(readFileSync(j.file),before);
+  const row=project(9,now,{...invitation,trigger:"timer",topic:secret,
+    review:{feeling:true,prior:2,effect:"echo",events:[
+      {action:"hug",used:true,at:now-10},{action:secret,used:false,at:now-2}]}});
+  assert.equal(row.experiencedAt,now-10);
+  assert.equal(row.ref,2);
+  assert.equal(row.effect,"echo");
+  assert.deepEqual(row.considered,["hug"]);
+  assert.ok(!JSON.stringify(row).includes(secret));
+});
+
+test("authored studio OS only: exclude traces, cross-space messages, duplicate and ambiguous timestamps",()=>{
+  const actor="offline",at=new Date((now-120)*1000).toISOString();
+  const user={at,world:"studio",channel:"studio:chat",role:"user",speaker:"player",
+    senderId:"player",os:secret,text:secret};
+  const reply={at,world:"studio",channel:"studio:chat",role:"companion",speaker:actor,
+    os:"还记得那段旋律",text:secret,thinkingChunks:[secret]};
+  const read=(messages,personaId=actor)=>[...studio({personaId,messages},now,actor)];
+  assert.deepEqual(read([reply]),[]);
+  assert.deepEqual(read([user,reply],"other"),[]);
+  for(const change of [{channel:"group"},{speaker:"other"},{role:"user"},{world:"remote"},{os:null},
+      {os:"短"},{os:"字".repeat(241)},{at:at.slice(0,-1)},{at:"2025-02-30T00:00:00Z"},
+      {at:new Date((now+1)*1000).toISOString()},{at:new Date((now-121)*1000).toISOString()}]){
+    assert.deepEqual(read([user,{...reply,...change}]),[]);
+  }
+  assert.deepEqual(read([{...user,senderId:"unknown"},reply]),[]);
+  assert.deepEqual(read([user,reply,user,reply]),[
+    {turn:(now-120)*1000,at:now-120,kind:"os",body:reply.os}
+  ]);
+});
+
+test("trajectory CLI reads the pinned disposable home; input can only select a page or review",t=>{
+  const root=temp(t),home=join(root,STATE),at=Math.trunc(Date.now()/1000);
+  mkdirSync(home,{recursive:true,mode:0o700});
+  const l=actor(),j=new Journal(home,at);
+  j.begin(l,at);
+  j.selected({action:"rest",publicLine:secret});
+  j.finish(l,at,"ok");
+  const original=readFileSync(j.file);
+  const script=fileURLToPath(new URL("../life/trajectory.mjs",import.meta.url));
+  const resolve=new URL("./resolve.mjs",import.meta.url).href;
+  const run=input=>JSON.parse(execFileSync(process.execPath,["--no-warnings","--import",resolve,script],{
+    input,encoding:"utf8",windowsHide:true,timeout:10000,env:{HOME:root,USERPROFILE:root,
+      PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,TMP:root,TEMP:root}
+  }));
+  assert.deepEqual(run("0"),page(home,at));
+  assert.equal(run('"review"').rows[0].action,"rest");
+  for(const input of ['{"path":"other"}',"true","-1"," ".repeat(32)+"0"]){
+    assert.deepEqual(run(input),{unavailable:true});
+  }
+  assert.deepEqual(readFileSync(j.file),original);
+});
+
+async function rehearsal(run){
+  const x={now:1797573934};
+  const clock=()=>x.now;
+  x.l=await fixture({now:x.now,clock});
+  const home=x.l.home;
+  x.reboot=async()=>{
+    await x.l.close();
+    x.l=await fixture({home,now:x.now,clock});
+  };
+  x.act=async(action,extra={})=>{
+    x.now+=61;
+    const l=x.l;
+    await l.run_plan({action,seconds:180,revision:l.habitat.revision,...extra},x.now);
+    l.persist();
+    l.emit(x.now);
+  };
+  x.attempt=async(action,extra={})=>{
+    const l=x.l,offers=[];
+    x.now=Math.max(x.now+61,l.next);
+    l.brain=q=>{
+      offers.push(q);
+      return {plan:{action,seconds:130,...extra},usage:{cache_write:70,cache_read:21,output:4}};
+    };
+    await l.decide(x.now,()=>x.now+2);
+    assert.equal(offers.length,1);
+    const [row]=page(home,x.now+2).rows;
+    assert.deepEqual(row.sense.actions,offers[0].allowed);
+    assert.deepEqual(row.sense.near,offers[0].habitat.near.map(i=>({book:i.id,take:i.canTake,zone:i.zone})));
+    return row;
+  };
+  try {await run(x);}
+  finally {await x.l.close();}
+}
+
+test("return to a moved book: the journal sees only local discovery and never drives a choice",()=>rehearsal(async x=>{
+  await x.act("move",{to:"shelf"});
+  await x.act("take",{index:2});
+  await x.act("read",{to:"bed"});
+  for(let i=0;i<10;i++)await x.l.tick(++x.now,1,()=>x.now);
+  await x.act("move",{to:"night"});
+  await x.act("put");
+  await x.act("move",{to:"desk"});
+  const {revision,layout}=x.l.habitat;
+  x.l.move_book({revision,layout,book:2,source:"night",dest:"sofa"},x.now);
+  assert.deepEqual(page(x.l.home,x.now).rows,[]);
+  const a=await x.attempt("move",{to:"night"});
+  assert.deepEqual(a.sense.changes,[]);
+  assert.equal(a.after.at,"night");
+  const b=await x.attempt("rest");
+  assert.deepEqual(b.sense.changes,[{kind:"missing",book:2,zone:"night"}]);
+  const c=await x.attempt("move",{to:"sofaWindow"});
+  assert.deepEqual(c.sense.changes,[]);
+  const d=await x.attempt("take",{index:2});
+  assert.deepEqual(d.sense.changes,[{kind:"familiar",book:2,zone:"sofa"}]);
+  assert.equal(d.after.hand,2);
+  assert.equal(d.plan.book,2);
+  assert.ok(d.recall.some(r=>r.kind==="reading"&&r.follow==="not_resumed"&&r.book===2));
+  const e=await x.attempt("read",{to:"bed"});
+  assert.deepEqual(e.recall,[]);
+  assert.equal(e.after.activity,"reading");
+  assert.equal(e.status,"ok");
+  await x.reboot();
+  const l=x.l;
+  assert.deepEqual(page(l.home,x.now+4).rows,[e,d,c,b,a]);
+  assert.ok(!Object.hasOwn(read(l.store),"journal"));
+  assert.ok(!Object.hasOwn(read(l.out),"trajectory"));
+  const mark=()=>[l.next,structuredClone(l.habitat),l.energy.meter(x.now),readFileSync(l.store)];
+  const before=mark();
+  const review=archive(l.home,x.now+60);
+  assert.deepEqual(review.rows.map(e=>e.action),["move","rest","move","take","read"]);
+  assert.equal(review.rows[0].situation.split(":").at(-1),"free");
+  assert.ok(!JSON.stringify(review).includes("retrospect"));
+  assert.deepEqual(mark(),before);
+  assert.equal(l.energy.meter(x.now).calls,5);
+}));
+
+test("wish release without prose; rejected action, model timeout and budget stop remain distinct",()=>rehearsal(async x=>{
+  await x.act("move",{to:"shelf"});
+  await x.act("rest",{wish:{text:secret,book:1}});
+  const l=x.l;
+  l.memo={text:secret};
+  const [ref]=Object.keys(l.question(x.now).onMind);
+  assert.ok(ref);
+  const released=await x.attempt("rest",{wish:{ref,drop:true},note:secret});
+  assert.equal(released.recall[0].kind,"wish");
+  assert.equal(released.recall[0].book,1);
+  assert.equal(released.recall[0].follow,"released");
+  const rejected=await x.attempt("take",{index:10});
+  assert.deepEqual([rejected.status,rejected.step,rejected.reason,rejected.plan.book],
+    ["deferred","execute","action",10]);
+  l.brain=()=>({error:secret,cause:"timeout"});
+  x.now=l.next;
+  await l.decide(x.now,()=>x.now+44);
+  const [failed]=page(l.home,x.now+45).rows;
+  assert.deepEqual([failed.trigger,failed.reason,failed.plan,failed.step],["retry","timeout",null,"model"]);
+  assert.equal(failed.after.revision,released.after.revision);
+  x.now=midnight(x.now)-20;
+  await l.decide(x.now);
+  assert.equal(page(l.home,x.now).rows[0].status,"budget");
+  assert.equal(l.energy.meter(x.now).calls,3);
+  assert.ok(!readFileSync(l.journal.file).includes(Buffer.from(secret)));
+  assert.ok(!JSON.stringify(page(l.home,x.now)).includes(secret));
+}));
+
+test("a legacy SQLite journal remains readable without schema rewrite; only one valid job receipt may settle it",t=>{
+  const home=temp(t),file=join(home,NAME),db=new DatabaseSync(file);
+  const plan={action:"brew"},start=now-100,end=start+48;
+  const packet={step:"done",trigger:"timer",plan,end:start,
+    execution:{action:"brew",stage:"started",start,until:end}};
+  try {
+    db.exec(`CREATE TABLE rounds(id INTEGER PRIMARY KEY AUTOINCREMENT,started INTEGER NOT NULL,
+      status TEXT NOT NULL,packet TEXT NOT NULL); CREATE INDEX cutoff ON rounds(started)`);
+    const add=db.prepare("INSERT INTO rounds(id,started,status,packet) VALUES(?,?,?,?)");
+    add.run(47,start-4,"ok",JSON.stringify(packet));
+    add.run(48,now-2,"running",JSON.stringify({step:"reserve",trigger:"timer"}));
+    add.run(49,now-TTL,"ok",JSON.stringify({step:"done",trigger:"timer"}));
+  } finally {db.close();}
+  const before=readFileSync(file);
+  assert.deepEqual(page(home,now).rows.map(r=>r.status),["running","ok"]);
+  assert.deepEqual(readFileSync(file),before);
+  const j=new Journal(home,now);
+  const job={key:47,id:"brew",start,end,status:"completed",at:end};
+  for(const change of [{id:"music"},{start:start+1},{at:end-1},{at:end+1},{status:"started"}]){
+    assert.equal(j.result({...job,...change}),false);
+  }
+  assert.ok(j.result(job));
+  assert.ok(!j.result({...job,status:"cancelled"}));
+  const l=actor();
+  j.begin(l,now);
+  assert.equal(j.key,50);
+  j.finish(l,now,"budget");
+  const rows=page(home,now).rows;
+  assert.deepEqual(rows.map(r=>r.status),["budget","interrupted","ok"]);
+  assert.equal(rows.at(-1).execution.stage,"completed");
+  assert.equal(rows.at(-1).execution.at,end);
+  assert.equal(readJournal(home,100,db=>db.prepare("SELECT count(*) AS n FROM rounds").get().n),3);
+});

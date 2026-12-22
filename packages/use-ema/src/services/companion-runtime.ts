@@ -22,6 +22,7 @@ import {
   listPersonas,
 } from "../module.js";
 import { enqueueCompanionTurn } from "./chat-session.js";
+import { worldBindingCandidates } from "../shared.js";
 import type {
   EmaWorldCompanionDispatchRequest,
   EmaWorldCompanionDispatchResult,
@@ -35,6 +36,7 @@ export function routeTupleKey(world: string | undefined, channelId: string): str
 }
 
 export interface CompanionRuntimeDeps {
+  lifeOwnsClock?: (personaId: string) => boolean;
   dataRoot: string;
   emaConfig: EmaGlobalConfig;
   getWorldHub: () => SharedWorldHub | undefined;
@@ -180,6 +182,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     }
     try {
       const scheduler = createCompanionActivityScheduler({
+        clockOwner: deps.lifeOwnsClock?.(personaId) ? "life" : "activity",
         personaId,
         personasDir: latestCfg.personasDir,
         globalCfg: latestCfg,
@@ -236,19 +239,15 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     const latestCfg = loadLatestConfig();
     const personas = listPersonas(latestCfg.personasDir);
     const validIds = new Set(personas.map((p) => p.id));
-    const boundInConfig =
-      latestCfg.world.bindings && Object.hasOwn(latestCfg.world.bindings, worldId)
-        ? latestCfg.world.bindings[worldId]
-        : undefined;
-    const candidates = [
-      preferredPersonaId,
-      boundInConfig,
-      worldId === "qqbot" ? latestCfg.world.qqbot?.defaultPersona : undefined,
-    ];
-    const targetPersonaId = candidates.find(
-      (id): id is string => typeof id === "string" && id.trim().length > 0 && validIds.has(id),
-    );
-    return targetPersonaId ? { personaId: targetPersonaId, latestCfg } : null;
+    const candidates = [preferredPersonaId, ...worldBindingCandidates(latestCfg, worldId)];
+    for (const id of candidates) {
+      if (typeof id !== "string" || !id.trim()) continue;
+      const personaId = worldId === "qqbot" ? id.trim() : id;
+      if (validIds.has(personaId)) return { personaId, latestCfg };
+      // A deleted QQ group/contact binding must not leak its input to the default actor.
+      if (worldId === "qqbot") return null;
+    }
+    return null;
   };
 
   const deferManager = new EmaChannelDeferManager({
@@ -466,13 +465,13 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     const preferred = channelLastPersona.get(routeTupleKey(world, channelId));
     const resolved = resolveTargetPersona(world, preferred);
     if (!resolved) {
-      return { allow: true, reason: "no_bound_persona" };
+      return { allow: false, reason: "no_bound_persona" };
     }
     const scheduler = getOrCreateActivityScheduler(resolved.personaId, resolved.latestCfg, {
       startTimer: true,
     });
     if (!scheduler) {
-      return { allow: true, reason: "no_scheduler" };
+      return { allow: false, reason: "no_scheduler" };
     }
     const route = scheduler.routeFor(world, channelId);
     const { scope } = route;
@@ -527,6 +526,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     if (!scheduler) {
       return { accepted: false, reason: "no_scheduler" };
     }
+    if (scheduler.deliveryOnly) return { accepted: false, reason: "life_owned" };
     const status = scheduler.getStatus();
     const fallbackRoute = status.pinnedRoute || status.lastActiveRoute;
     const channelId = event.channelId?.trim() || fallbackRoute?.channelId || "";

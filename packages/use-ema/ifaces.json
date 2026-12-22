@@ -1,5 +1,5 @@
 {
- "hash": "d7863941b03a2f7f68115436ecfaafd1c7a3efa70cbc6ac928ad9ed3cfb5f784",
+ "hash": "2cd28b2a607443bff82a2e51d86517a99772bb1cf84fbd49e6bf1a456f4546ad",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -291,6 +291,37 @@
    "fields": {
     "root": {
      "data": "string"
+    }
+   },
+   "slots": {}
+  },
+  "@penguinharness/use-ema#PenguinSetupUsage": {
+   "name": "PenguinSetupUsage",
+   "methods": {
+    "dailyCostForSessions": {
+     "params": [
+      {
+       "data": "string"
+      },
+      {
+       "data": {
+        "$ref": "typescript#ReadonlyArray<string>"
+       }
+      },
+      {
+       "data": "string"
+      },
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "promise": {
+       "data": {
+        "$ref": "typescript#Array<{ date: string; cost: number; }>"
+       }
+      }
+     }
     }
    },
    "slots": {}
@@ -763,6 +794,13 @@
    "[]"
   ],
   "typescript#Array<string>": "string[]",
+  "typescript#Array<{ date: string; cost: number; }>": [
+   {
+    "date": "string",
+    "cost": "number"
+   },
+   "[]"
+  ],
   "typescript#Array<{ world: string; channelId: string; senderId: string; }>": [
    {
     "world": "string",
@@ -840,6 +878,9 @@
     },
     "appData": {
      "iface": "@penguinharness/use-ema#PenguinAppData"
+    },
+    "usage": {
+     "iface": "@penguinharness/use-ema#PenguinSetupUsage"
     }
    },
    "provides": {
@@ -861,7 +902,25 @@
       "onboarding": "ema"
      }
     ],
+    "PluginCliCommandsProvider.commands": [
+     {
+      "id": "use-ema.cli.setup",
+      "key": "ema.setup",
+      "summary": {
+       "en": "Inspect EMA, create a companion, manage Life and its allowance, select a Studio voice or bind a World",
+       "zh": "查看 EMA 接入状态、创建伴侣、管理 Life 和零花钱、选择 Studio 音色或绑定世界"
+      },
+      "access": "member",
+      "tokenCaller": "session-driver",
+      "requiresProjectListing": true
+     }
+    ],
     "PluginLibraryModule.skills": [
+     {
+      "id": "use-ema.skill.ema-teacher",
+      "name": "ema-teacher",
+      "path": "skills/ema-teacher"
+     },
      {
       "id": "use-ema.skill.ema-world",
       "name": "ema-world",

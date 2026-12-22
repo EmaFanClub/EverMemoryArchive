@@ -10,36 +10,6 @@ import { readQQScreen } from "../src/services/qq-screen.js";
 import { contactFor } from "../src/services/shared-turn.js";
 
 // A real single writer and AF_UNIX gate, but no model, gateway, network or user data.
-const writer = String.raw`
-import os, sys, time
-from pathlib import Path
-def forbid(event, args):
-    if event in ('socket.connect','socket.getaddrinfo'): raise AssertionError(event)
-sys.addaudithook(forbid)
-os.umask(0o077)
-from service import Life
-from keeper import exclusive
-from owner import Gate
-from library_world import Book
-import identity, room
-def offline(*_): raise AssertionError('unexpected model call')
-room.classic=lambda:Book('Fixture','Demo','A','offline','test','Synthetic book. '*600)
-identity.INSTALLED=True
-home=Path.home()/identity.STATE
-with exclusive(home):
-    now=time.time()
-    life=Life(home,now,offline)
-    life.next=int(now)+600
-    life.persist()
-    gate=Gate(home,life)
-    try:
-        print('ready',flush=True)
-        while time.time()<now+20: gate.wait(.1)
-    finally:
-        gate.close()
-        life.close()
-`;
-
 it.skipIf(process.platform !== "linux")("reads the bound QQ conversation only on the acknowledged physical device", async () => {
   const home = mkdtempSync("/tmp/ema-qq-");
   vi.stubEnv("HOME", home);
@@ -66,9 +36,9 @@ it.skipIf(process.platform !== "linux")("reads the bound QQ conversation only on
     writeFileSync(join(space, "grant.json"), JSON.stringify(grant), { mode: 0o600 });
     writeFileSync(shared, JSON.stringify({ ...grant, route: sharedRoute(route), since, offset: 480, activities: ["read"] }),
       { mode: 0o600 });
-    const proc = spawn("python3", ["-B", "-u", "-c", writer], {
+    const proc = spawn(process.execPath, ["--no-warnings", "--import", "../tests/resolve.mjs", "../tests/writer.mjs"], {
       cwd: fileURLToPath(new URL("../../ema/runtime/life/", import.meta.url)),
-      env: { HOME: home, PATH: process.env.PATH, PYTHONUTF8: "1", PYTHONNOUSERSITE: "1" },
+      env: { HOME: home },
     });
     const exit = once(proc, "exit");
     let errors = "";

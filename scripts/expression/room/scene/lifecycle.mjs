@@ -1,3 +1,5 @@
+import { advanceContact, startContact } from "../../../../packages/ema/src/expression/contact.ts";
+import { contactCommand, contactState, transferPath } from "./book-contact.mjs";
 import { savePaused } from "./paused-store.mjs";
 import { actors, placeOf, placeLabels, isSuspended } from "./activity-model.mjs";
 import { adapters, supports, selectedTask, resumeConflict } from "./activity-adapters.mjs";
@@ -58,6 +60,7 @@ function remember(s, f) {
     adapter = adapters[m.id];
   const error = adapter.check?.(s, j, m, site, false) || adapter.release(s, j, m, site);
   if (error) return finish(s, error);
+  if (f.put) return finish(s, "已放回" + supports[site].label);
   a.paused.push(m);
   savePaused(s);
   if (!f.auto)
@@ -76,7 +79,7 @@ function activate(s, f) {
     adapter = adapters[m.id];
   const error = adapter.activate(s, j, m);
   if (error) return finish(s, error);
-  forget(s, owner(s, j), m);
+  if (!f.fresh) forget(s, owner(s, j), m);
   return finish(s, "继续 · " + adapter.label(s, m));
 }
 function home(s, f) {
@@ -116,16 +119,19 @@ function resume(s, j, m) {
   travel(s, f, supports[site].route, "fetching");
   return true;
 }
+function returnAnchor(s, j) {
+  if (!s.places && placeOf(s, j) === "desk") initPlaces(s);
+  const role = s.places?.roles[j];
+  const anchor = { seat: role?.seat || "", slot: role?.slot ?? j };
+  if (!anchor.seat) anchor.point = loc(j ? s.a : s.p);
+  return anchor;
+}
 function pause(s, j, value, auto) {
   const a = owner(s, j);
   const id = selectedTask(a, value);
   if (!id) return note(s, "还没有可暂停的活动");
   if (saved(a, id)) return note(s, "还有一项同类活动待继续，先继续或结束它");
-  if (!s.places && placeOf(s, j) === "desk") initPlaces(s);
-  const role = s.places?.roles[j],
-    adapter = adapters[id];
-  const anchor = { seat: role?.seat || "", slot: role?.slot ?? j };
-  if (!anchor.seat) anchor.point = loc(j ? s.a : s.p);
+  const adapter = adapters[id], anchor = returnAnchor(s, j);
   const m = { id, anchor, rejoin: !!auto, summary: adapter.capture(s, j), since: s.now };
   const site = adapter.dropSite?.(s, j, value);
   const error = adapter.check?.(s, j, m, site, false);
@@ -136,17 +142,32 @@ function pause(s, j, value, auto) {
   travel(s, f, supports[site].route, "parking");
   return true;
 }
+// The loan reserves the volume during pickup. It is not a receipt that
+// the hand has reached it. Unwind the same trajectory, then release the
+// reservation only if the original support can still accept this object.
+function returned(s, f) {
+  const {actor:j, memo:m, site} = f;
+  if (!f.acquired) return finish(s, f.obstruction || "已停下，物品留在手中");
+  const adapter = adapters[m.id];
+  const error = adapter.check(s, j, m, site, false) || adapter.release(s, j, m, site);
+  if (error && !f.fresh) forget(s, owner(s, j), m);
+  return finish(s, error || "已停下，物品留在原处");
+}
 function cancel(s, f) {
+  if (f.contact) return contactCommand(s, f.actor, "cancel");
   stopRoute(s, f);
   const a = owner(s, f.actor);
-  if (f.acquired) forget(s, a, f.memo);
+  if (f.acquired && !f.fresh) forget(s, a, f.memo);
   return finish(s, saved(a, f.memo.id) ? "已停下，稍后仍可继续" : "已停下，物品留在手中");
 }
 
-const ops = ["pause", "break", "resume", "finish", "cancel"];
+const ops = ["take", "put", "pause", "break", "resume", "finish", "cancel"];
 export function lifecycleIntent(s, cmd) {
   const [key, op, n, value, interlude = "water"] = cmd.split(":");
   const f = s.activities?.flow;
+  if (key === "activity" && (n === "0" || n === "1") &&
+      ["hold","continue","cancel"].includes(op) && !value &&
+      contactCommand(s, Number(n), op)) return true;
   if (f) {
     if (cmd === "release" || cmd === "activity:cancel:" + f.actor || cmd === "prop:cancel")
       return cancel(s, f);
@@ -161,6 +182,22 @@ export function lifecycleIntent(s, cmd) {
   const j = Number(n),
     a = owner(s, j);
   if (op === "cancel") return true;
+  if (op === "take" || op === "put") {
+    if (!available(s, j)) return note(s, "等站稳再拿放");
+    if (op === "put") {
+      if (selectedTask(a) !== "read") return note(s, "手里没有这本书");
+      pause(s, j, "table", null);
+      if (s.activities.flow) s.activities.flow.put = true;
+      return true;
+    }
+    if (a.book) return true;
+    if (saved(a,"read")) return note(s, "有书读到一半，可以取回续读");
+    const summary = adapters.read.fresh(s, j);
+    if (!summary) return note(s, "茶几上没有能拿的书");
+    resume(s, j, {id:"read", anchor: returnAnchor(s, j), summary, since:s.now});
+    if (s.activities.flow) s.activities.flow.fresh = true;
+    return true;
+  }
   if (op === "finish" || op === "resume") {
     const m = saved(a, value);
     if (!m) return note(s, "没有这项暂停记录");
@@ -181,6 +218,7 @@ export function lifecycleSnapshot(s, j) {
     f = s.activities.flow;
   const id = selectedTask(a);
   return {
+    contact: contactState(s, j),
     busy: !!f,
     phase: f?.phase ?? null,
     actor: f?.actor,
@@ -211,6 +249,27 @@ export function tickLifecycle(s, inp, dt) {
     a = owner(s, j),
     adapter = adapters[m.id];
   const w = j ? s.a : s.p;
+  if (f.contact) {
+    if (j === 0 && (inp.x || inp.z)) cancel(s, f);
+    const stale = adapter.ownershipError?.(s, j, m);
+    if (stale) return finish(s, stale);
+    if (!f.acquired && f.contact.state !== "returning") {
+      const conflict = adapter.check?.(s, j, m, site, false);
+      if (conflict) {
+        f.obstruction = conflict;
+        cancel(s, f);
+      }
+    }
+    const path = transferPath(f);
+    f.contact = advanceContact(path, f.contact, dt);
+    f.t = f.contact.progress * path.seconds;
+    if (f.contact.state === "returned") return returned(s, f);
+    if (f.contact.state !== "arrived") return;
+    delete f.contact;
+    if (!f.acquired) return remember(s, f);
+    if (f.cancelled) return cancel(s, f);
+    return home(s, f);
+  }
   f.t += dt;
   if (f.phase === "interlude") {
     const status = interludes[f.interlude].state(s, f.serial);
@@ -250,8 +309,6 @@ export function tickLifecycle(s, inp, dt) {
     if (error) return finish(s, error);
     f.acquired = taking;
     phase(f, taking ? "lifting" : "lowering");
-  } else if (f.t >= 1.42) {
-    if (f.phase === "lowering") return remember(s, f);
-    return home(s, f);
+    f.contact = startContact();
   }
 }

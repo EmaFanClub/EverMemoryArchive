@@ -5,7 +5,9 @@ import { books, mountParts } from "./shelf-parts.mjs";
 import { locationOf, stack, onStand } from "../scene/book-layout.mjs";
 
 const half = Math.PI / 2;
+// From the east approach, the lower edge of a horizontal volume faces +X.
 const flat = pitch(-half),
+  tableFlat = yaw(half).multiply(flat),
   along = yaw(-half).multiply(flat);
 const plinth = 0.456;
 const smooth = (t) => ease(0, 1, t);
@@ -108,7 +110,7 @@ function atRest(l, id) {
     const a = stack(l, id);
     const rise = a.slice(0, a.indexOf(id)).reduce((v, j) => v + books[j][5], 0);
     const home = id >= 8 && loc === "table";
-    q = along;
+    q = loc === "table" ? tableFlat : along;
     at =
       loc === "table"
         ? V(home ? x : 1.402, 0.374 + rise + d / 2, home ? z : -2.211)
@@ -208,6 +210,7 @@ export function buildShelves(stage, room, spines, jar) {
       j || (r?.carried && r.phase === "walk") ? { x: s.p.x, z: s.p.z } : null;
     const selected = l.selected,
       changed = l.change !== lastChange;
+    const transferring = s.activities?.actors[1]?.displayTransfer?.book.id;
     const holding = j?.phase === "take" || j?.phase === "carry" || r?.carried;
     const show = onStand(r);
     const prev = prior;
@@ -216,7 +219,7 @@ export function buildShelves(stage, room, spines, jar) {
     let high = 0;
     for (const [id, part] of parts.entries()) {
       const prop = id >= books.length;
-      if (!prop && (!l.spines?.[id] || l.loans?.includes(id))) {
+      if (!prop && (!l.spines?.[id] || l.loans?.includes(id) || id === transferring)) {
         part.visible = false;
         movement.delete(id);
         continue;

@@ -6,10 +6,10 @@
  * Verifies the real runtime paths inside PenguinHarness desktop shell:
  *   1. Linking & activating `@penguinharness/use-ema` (HttpModule.routes + PNG icon + `onboarding: "ema"`).
  *   2. Installing `use-ema` onto `default_agent` so `workbenches/ema` (with traced EMA `ui/icon.svg`) mounts cleanly.
- *   3. Opening Studio with 0 companions lands on Step 1 onboarding ("新建角色").
+ *   3. Opening Studio with 0 companions lands on Teacher, with manual creation still available.
  *   4. Linking & activating both built-in character card packages wires `UseEmaPlugin.personas` via Penguin DI:
  *      - `/health` and `/personas` expose both `aoi_rei` (苍星怜) and `sakana-kawaii` (大肥鱼) with real avatars;
- *      - Reloading Studio automatically opens Step 3 Use with both built-in companions selectable;
+ *      - Fresh installs open Teacher; the manual path can import both built-in cards;
  *      - Switching companions, adding memory, installing a World connector, and creating a custom companion all persist with 0 pageerrors.
  */
 import { existsSync } from "node:fs";
@@ -128,7 +128,7 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         );
         expect(agentInstallRes.ok).toBe(true);
 
-        // 3. Open EMA Studio before installing persona cards -> lands on Step 1 onboarding
+        // 3. Open EMA Studio before installing persona cards -> lands on Teacher
         const appUrl = `${base}/app/${encodeURIComponent(project)}/default_agent/ema/ema`;
         await window.goto(appUrl, { waitUntil: "domcontentloaded" });
 
@@ -139,6 +139,8 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         }
 
         const frame = window.frameLocator("iframe").first();
+        await frame.locator("#teacher-open").waitFor({ state: "visible" });
+        await frame.locator("#manual-create").click();
         await frame.locator("#step-create").waitFor({ state: "visible", timeout: 30_000 });
         expect(await frame.locator("#identity-heading").textContent()).toContain("新建角色");
 
@@ -191,9 +193,11 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
           expect(c.avatarDataUrl).toMatch(/^data:image\/png;base64,/);
         }
 
-        // 5. Reload Studio -> still opens Step 1 onboarding with the 2 built-in cards ready to import!
+        // 5. Reload Studio -> opens Teacher with the 2 built-in cards ready to import!
         await window.reload({ waitUntil: "domcontentloaded" });
         const studioFrame = window.frameLocator("iframe").first();
+        await studioFrame.locator("#teacher-open").waitFor({ state: "visible" });
+        await studioFrame.locator("#manual-create").click();
         await studioFrame.locator("#step-create").waitFor({ state: "visible", timeout: 30_000 });
         await studioFrame.locator("#persona-cards-section").waitFor({ state: "visible", timeout: 15_000 });
         const cardsText = (await studioFrame.locator("#persona-cards-grid").textContent()) ?? "";
@@ -212,6 +216,7 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         await studioFrame.locator("#companion-trigger").click();
         await studioFrame.locator("#companion-dropdown").waitFor({ state: "visible", timeout: 10_000 });
         await studioFrame.locator("#btn-new-companion").click();
+        await studioFrame.locator("#manual-create").click();
         await studioFrame.locator("#step-create").waitFor({ state: "visible", timeout: 15_000 });
         await studioFrame.locator("#input-persona-name").fill("星野葵");
         await studioFrame.locator("#input-persona-id").fill("hoshino-aoi");
@@ -223,6 +228,7 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         // Switch to Step 3 (Use) and add a memory entry
         await studioFrame.locator('.wf-step[data-step="use"]').click();
         await studioFrame.locator("#step-use").waitFor({ state: "visible", timeout: 15_000 });
+        await studioFrame.locator("#studio-more summary").click();
         await studioFrame.locator("#btn-toggle-memory").click();
         await studioFrame.locator("#memory-drawer").waitFor({ state: "visible", timeout: 10_000 });
         await studioFrame.locator("#mem-title-input").fill("观星约定");
@@ -234,6 +240,7 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         });
 
         // Switch to Step 4 (World) and install Web connector
+        await studioFrame.locator("#studio-more summary").click();
         await studioFrame.locator('.wf-step[data-step="world"]').click();
         await studioFrame.locator("#step-world").waitFor({ state: "visible", timeout: 15_000 });
         await studioFrame.locator("#btn-open-world-catalog").click();

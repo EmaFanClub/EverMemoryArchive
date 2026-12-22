@@ -1,3 +1,4 @@
+import { observedLeaf, tickObserved, placePath } from "./book-contact.mjs";
 import {initPlaces,sockets,advanceResident} from "./places.mjs";
 import {actors} from "./activity-model.mjs";
 import {library} from "./library.mjs";
@@ -80,7 +81,11 @@ export function followResident(s,frame){
       if(taking)settle(s,d);
       s.activities.flow={actor:1,phase:taking?"lifting":"lowering",site,t:0};
       s.trip={d,elapsed:0,transfer:true};
-    }else settle(s,d);
+    }else {
+      const a = actors(s)[1], prior = a.book;
+      settle(s,d);
+      observedLeaf(prior, a.book);
+    }
     return true;
   }
   s.trip={d,elapsed:0};
@@ -92,12 +97,12 @@ export function tickResident(s,dt){
   const t=Math.min(dt,.1);
   s.now+=t;s.places.age+=t;tickCurtains(s,t);
   const trip=s.trip;
-  if(!trip)return;
+  if(!trip)return tickObserved(actors(s)[1], t);
   const {d}=trip;
   trip.elapsed+=t;
   if(trip.transfer){
     s.activities.flow.t=trip.elapsed;
-    if(trip.elapsed>=1.42)settle(s,d);
+    if(trip.elapsed>=placePath.seconds)settle(s,d);
     return;
   }
   const a=actors(s)[1];

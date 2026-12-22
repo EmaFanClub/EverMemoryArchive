@@ -203,6 +203,38 @@ export class QQBotWorld extends EmaWorld {
     return this.gateway ? this.gateway.state : "idle";
   }
 
+  setDefaultPersona(id: string | null): void {
+    this.config = { ...this.config, defaultPersona: id ?? undefined };
+  }
+
+  /** In-memory setup facts only; no probes, channel identifiers or diagnostic payloads. */
+  setupStatus() {
+    const configured = this.isConfigured;
+    const { transport, defaultPersona, personaByOpenId } = this.config;
+    let connection: "ready" | "waiting" | "disabled" | "unknown" = "unknown";
+    if (!configured || transport === "passive") {
+      connection = "disabled";
+    } else if (transport === "websocket") {
+      connection = this.gateway?.state === "ready" ? "ready" : "waiting";
+    }
+
+    // Storage-only worlds cannot promise automatic replies. Imported fallbacks
+    // and channel-specific targets are not the explicitly selected default.
+    return {
+      configured,
+      connection,
+      ...(this.onInbound
+        ? {
+            defaultBinding: {
+              personaId: defaultPersona?.trim() || null,
+              hasOverrides:
+                this.importedPersonas.length > 0 || Object.keys(personaByOpenId ?? {}).length > 0,
+            },
+          }
+        : {}),
+    } as const;
+  }
+
   bindContextPerception(sink:ContextSink):void {
     this.observerBridge.bindContextPerception(sink);
   }

@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import type { ActionStage, WorldObjectRef } from "./world-actions.js";
 
 /** An observation from the actor's own World, not a grant or a visitor message. */
@@ -24,7 +25,7 @@ function fields(value: unknown, keys: string[]): value is Row {
   });
 }
 
-function id(value: unknown): value is string {
+function identifier(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/.test(value)
     && !Object.hasOwn(Object.prototype, value) && value !== "prototype";
 }
@@ -39,7 +40,7 @@ function shortName(value: unknown): value is string {
 }
 
 function named(row: Row): row is Row & WorldObjectRef {
-  return id(row.id) && display(row.label, 80);
+  return identifier(row.id) && display(row.label, 80);
 }
 
 function rows<T extends WorldObjectRef>(input: unknown, read: (item: unknown) => T | undefined) {
@@ -64,7 +65,7 @@ export function readWorldState(input: unknown, now: number): WorldState | undefi
   if (hasLast) keys.push("last");
   if (!fields(input, keys)) return;
   const { v, world, revision, at, self, last } = input;
-  if (v !== 1 || !id(world) || typeof revision !== "string" || !/^[0-9a-f]{64}$/.test(revision)) return;
+  if (v !== 1 || !identifier(world) || !hash(revision)) return;
   if (!Number.isSafeInteger(now) || now < 0 || typeof at !== "number" || !Number.isSafeInteger(at)
       || at < 0 || at < now - 5000 || at > now + 1000) return;
   if (!fields(self, ["place", "activity"]) || !shortName(self.place) || !shortName(self.activity)) return;
@@ -142,8 +143,98 @@ export function textWorldEnvelope(raw: string, frame?: WorldState): { raw: strin
   }
   if (intent === undefined) return { raw };
   const normalized = clean(cue);
-  if (!speech.trim() || !id(intent) || !frame?.offers.some(offer => offer.id === intent)) {
+  if (!speech.trim() || !identifier(intent) || !frame?.offers.some(offer => offer.id === intent)) {
     return { raw: normalized };
   }
   return { raw: normalized, choice: intent };
+}
+
+type Receipt = { turn: string; id: string; stage: "started" | "completed" | "cancelled" };
+type Mutation = { stage: Receipt["stage"]; undo(): void };
+type Parts = Record<string, object>;
+const hash = (x: unknown): x is string => typeof x === "string" && /^[a-f0-9]{64}$/.test(x);
+const stage = (x: unknown) => x === "started" || x === "completed" || x === "cancelled";
+const reject = (reason: string) => ({ ok: false as const, reason });
+
+/** A WorldState is a view, never a second store. Revalidate the exact offer
+ * under the writer's lease. Parts and bounded receipts share one checkpoint. */
+export class WorldOwner<T extends Parts> {
+  private epoch = randomUUID();
+  private receipts: Receipt[] = [];
+  readonly world: string;
+  parts: T;
+  constructor(world: string, parts: T) {
+    this.world = world;
+    this.parts = parts;
+    if (!identifier(world) || !Object.keys(parts).length ||
+        Object.keys(parts).some(k => !identifier(k) || k === "worldState")) throw Error("world schema");
+  }
+
+  restore(raw: Record<string, unknown>) {
+    const meta = raw.worldState;
+    const parts = { ...this.parts };
+    for (const key in parts) {
+      if (!Object.hasOwn(raw, key) && meta === undefined) continue;
+      const part = raw[key];
+      if (!part || typeof part !== "object" || Array.isArray(part) !== Array.isArray(parts[key]))
+        throw Error("world part");
+      parts[key] = part as T[typeof key];
+    }
+    if (meta !== undefined) {
+      if (!fields(meta, ["v", "world", "receipts"]) || meta.v !== 1 || meta.world !== this.world ||
+          !Array.isArray(meta.receipts) || meta.receipts.length > 16 ||
+          meta.receipts.some(row => !fields(row, ["turn","id","stage"]) ||
+            !hash(row.turn) || !identifier(row.id) || !stage(row.stage)) ||
+          new Set(meta.receipts.map(row => row.turn)).size !== meta.receipts.length) throw Error("foreign world save");
+      this.receipts = structuredClone(meta.receipts);
+    } else this.receipts = [];
+    this.parts = parts;
+    this.epoch = randomUUID();
+  }
+
+  fields() {
+    return { ...this.parts, worldState: { v: 1, world: this.world, receipts: this.receipts } };
+  }
+
+  frame(at: number, version: unknown, self: WorldState["self"], objects: WorldState["objects"],
+      choices: Record<string, string>, last?: WorldState["last"]): WorldState {
+    const offers = Object.entries(choices).map(([id,label]) => {
+      if (!identifier(id)) throw Error("invalid offer");
+      return { id, label };
+    });
+    const revision = createHash("sha256").update(JSON.stringify([this.epoch, this.world, version, at])).digest("hex");
+    return { v: 1, world: this.world, at, self, revision, objects, offers, ...(last && {last}) };
+  }
+
+  select(request: unknown, now: number, observe: (at: number) => WorldState,
+         prepare: (id: string) => Mutation, persist: () => void) {
+    if (!fields(request, ["world","id","at","revision","turn"]) || request.world !== this.world ||
+        !hash(request.revision) || !hash(request.turn) || !identifier(request.id) ||
+        typeof request.at !== "number" || !Number.isSafeInteger(request.at) || request.at < 0 ||
+        !Number.isSafeInteger(now) || now < 0) return reject("invalid");
+    const { turn, id, at } = request;
+    const old = this.receipts.find(r => r.turn === turn);
+    if (old) return old.id === id ? { ok: true as const, id, stage: old.stage, duplicate: true } : reject("conflict");
+    if (at > now || now-at > 90_000) return reject("expired");
+    const view = observe(at);
+    if (request.revision !== view.revision) return reject("stale");
+    if (!view.offers.some(o => o.id === id)) return reject("unavailable");
+
+    const before = structuredClone(this.parts);
+    const prior = this.receipts;
+    let mutation: Mutation | undefined;
+    try {
+      mutation = prepare(id);
+      if (!stage(mutation.stage)) throw Error("invalid stage");
+      this.receipts = [...prior, {turn, id, stage:mutation.stage}].slice(-16);
+      persist();
+    } catch (error) {
+      this.parts = before;
+      this.receipts = prior;
+      mutation?.undo();
+      throw error;
+    }
+    this.epoch = randomUUID();
+    return { ok: true as const, id, stage: mutation.stage, duplicate: false };
+  }
 }

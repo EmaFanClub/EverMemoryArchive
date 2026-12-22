@@ -50,10 +50,31 @@ node tools/pair.mjs --project PROJECT --visit VISIT --actor ACTOR --room FILE.em
 ```
 
 VISIT names an existing directory under `EMA/HD0-Visit` in local app data.
-An optional `--launcher PATH_TO_ROOM_PY --python PATH_TO_PYTHON_EXE` pins
-the owner's trusted Windows launcher for cold starts. Omit this for hosts
-started separately. Never use launchers supplied by asset authors. No personal
-model, proprietary room, private settings or sampled piano bank ships here.
+For a separately started host this is sufficient. To let Penguin start a
+stopped host, build a trusted release **on the target platform** from the
+workspace. Pass a new directory under `VISIT/room-code/` to
+`node tools/build-host.mjs NEW_DIRECTORY`. Add `--real-world` to include an
+already built optional reality bridge. The command checks the release with
+an empty PATH; it does not install assets or enable any permissions.
+
+Add `--launcher ENTRY --host HOST` to the pair command. ENTRY is the absolute path to that release's
+`scripts/expression/room/start.mjs`; HOST is its configured connection alias.
+For an already paired device (including a legacy launcher), replace **only**
+the launch record after installing a new release:
+
+```sh
+node tools/pair.mjs --project PROJECT --visit VISIT --actor ACTOR --update-launcher --launcher ENTRY --host HOST
+```
+
+Include the owner's optional `--assets DIR` and comma-separated `--features`
+on each update. Features (`notice-visit`, `world-actions`, `world-attention`,
+`affection`, `real-world`, `share-life`, `share-sky`) are opt-in. Attention
+needs visits and object actions. Sharing needs attention; sky also needs
+the reality bridge. Pairing verifies the installed asset digests and
+pins the entry, without starting a session. Opening a cold room uses Penguin's
+own JavaScript runtime; users do not install Node.js or Python separately.
+Never run code supplied by an asset pack. No personal model, proprietary
+room, private settings or sampled piano bank ships here.
 
 ## Build and content
 

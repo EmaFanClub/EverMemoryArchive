@@ -106,7 +106,14 @@ test("cover click never reads another volume: preserve ID zero, stack order and 
   assert(!ai.chooseRain(s,top,[],"read",menu.token,{}));
   mesh.userData.shelf=0;
   assert(choose(s,point(cam,[0,.7,-2]),"read",{perform:c=>ai.perform(s,c)}));
+  // Selection reserves the exact ID, but the cover stays put until arrival.
+  assert.equal(s.activities.actors[0].book,null);
+  assert.equal(s.activities.flow.memo.summary.volume,0);
+  const cfg=JSON.parse(readFileSync(new URL("../client/tuning.json",import.meta.url)));
+  for(let i=0;i<1200&&s.activities.flow;i++) ai.step(s,{x:0,z:0},cfg,1/30);
+  assert.equal(s.activities.flow,null);
   assert.equal(s.activities.actors[0].book.id,0);
+  assert.equal(s.library.loans[0],0);
 });
 test("original room camera: cushions, real and decorative books, phone and mug edges across three distances",
   {skip:!process.env.HD0_ITEM_ROOM},t=>{

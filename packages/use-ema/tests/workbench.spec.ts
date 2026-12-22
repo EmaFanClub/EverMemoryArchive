@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -195,6 +195,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
   it("bootstraps default config on fresh dataRoot and supports first-run onboarding create/profile/memory/world flow", async () => {
     const freshRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-fresh-"));
     let hub: ReturnType<typeof getOrCreateSharedWorldHub> | undefined;
+    const registration = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ agent: { agentId: "rei_test" } }, { status: 201 }));
     try {
       const app = createUseEmaRoutes({ dataRoot: freshRoot });
 
@@ -304,6 +305,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(uninstallWorldRes.status).toBe(200);
       expect(((await uninstallWorldRes.json()) as any).installed).not.toContain("web");
     } finally {
+      registration.mockRestore();
       hub?.dispose();
       fs.rmSync(freshRoot, { recursive: true, force: true });
     }
@@ -958,6 +960,14 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         ).json()) as { installed: string[]; bindings: Record<string, string> };
         expect(otherCompanionCfg.installed).toContain("qqbot");
         expect(otherCompanionCfg.bindings.qqbot).toBe("sakana-kawaii");
+
+        const unbind = await plugin.routes.fetch(new Request("http://localhost/world-config", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "bind", connector: "qqbot", personaId: "" }),
+        }));
+        expect(unbind.status).toBe(200);
+        expect(lastReconfigured).toMatchObject({ defaultPersona: "" });
       } finally {
         for (const dispose of disposers) {
           await dispose();

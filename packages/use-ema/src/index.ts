@@ -52,6 +52,9 @@ import {
   type RegisteredWorldPluginEntry,
 } from "./world-contract.js";
 import { createUseEmaRoutes } from "./routes.js";
+import { LifeHost } from "./services/life-host.js";
+import { teacherCommand } from "./services/teacher-setup.js";
+import type { CliCommandCode } from "@prismshadow/penguin-core/cli";
 import { registerHubCognitiveRoutes } from "./routes/hub-cognitive-routes.js";
 import { registerHubMemoryAndMemoRoutes } from "./routes/hub-memory-memo-routes.js";
 import { registerHubStickerAndSurfRoutes } from "./routes/hub-sticker-surf-routes.js";
@@ -78,6 +81,14 @@ export interface PenguinAppDataPaths {
 @Interface()
 export abstract class PenguinAppData {
   abstract dataPaths(projectId: string, appId: string): Promise<PenguinAppDataPaths>;
+}
+
+// The host resolves this narrow structural contract against UsageQueries.
+@Interface()
+export abstract class PenguinSetupUsage {
+  abstract dailyCostForSessions(
+    projectId: string, sessionIds: readonly string[], fromTs: string, toTs: string,
+  ): Promise<Array<{ date: string; cost: number }>>;
 }
 
 const RESERVED_WORLD_IDS = new Set(["channel", "routes"]);
@@ -202,7 +213,27 @@ function collectPersonaContributions(
         onboarding: "ema",
       },
     ],
+    "PluginCliCommandsProvider.commands": [
+      {
+        id: "use-ema.cli.setup",
+        key: "ema.setup",
+        summary: {
+          en: "Inspect EMA, create a companion, manage Life and its allowance, select a Studio voice or bind a World",
+          zh: "查看 EMA 接入状态、创建伴侣、管理 Life 和零花钱、选择 Studio 音色或绑定世界",
+        },
+        // Use request-scoped output, never capture the server's stdout during a
+        // registration. The handler still requires an admin, including for inspect.
+        access: "member",
+        tokenCaller: "session-driver",
+        requiresProjectListing: true,
+      },
+    ],
     "PluginLibraryModule.skills": [
+      {
+        id: "use-ema.skill.ema-teacher",
+        name: "ema-teacher",
+        path: "skills/ema-teacher",
+      },
       {
         id: "use-ema.skill.ema-world",
         name: "ema-world",
@@ -229,9 +260,11 @@ function collectPersonaContributions(
 export class UseEmaPlugin {
   @Use() private readonly paths!: PenguinPaths;
   @Use() private readonly appData!: PenguinAppData;
+  @Use() private readonly usage!: PenguinSetupUsage;
   @Provide() personaRegistry!: EmaPersonaRegistry;
   @Provide() worldPluginRegistry!: EmaWorldPluginRegistry;
   @Bind("UseEmaRoutes.routes") routes!: Hono;
+  @Bind("use-ema.cli.setup") teacher!: CliCommandCode;
   worldHub!: SharedWorldHub;
   private mountedWorlds = new Map<string, EmaWorld>();
 
@@ -318,7 +351,14 @@ export class UseEmaPlugin {
       dir: path.join(emaConfig.world.dataDir, "media-scratchpad"),
       getAudioTranscriber: senses.getSttTranscriber,
     });
+    const life = new LifeHost(dataRoot, emaConfig, undefined, undefined, async (method, path, body) => {
+      const res = await this.routes.request("/world/qqbot/" + path, {
+        method, ...(body && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+      });
+      return res.json();
+    });
     const companion = createCompanionRuntime({
+      lifeOwnsClock: id => life.ownsClock(id),
       dataRoot,
       emaConfig,
       getWorldHub: () => this.worldHub,
@@ -470,7 +510,8 @@ export class UseEmaPlugin {
 
     companion.startConfiguredActivitySchedulers();
 
-    effect(() => {
+    effect(async () => {
+      await life.dispose();
       for (const step of [
         () => companion.dispose(),
         () => closeAllBudgetLedgers(),
@@ -491,15 +532,19 @@ export class UseEmaPlugin {
       list: () => builtinPersonas,
       get: (personaId: string) => byId.get(personaId),
     };
-    this.routes = createUseEmaRoutes({
+    const runtime = {
       dataRoot,
       configPath: emaConfig.configPath,
+      life,
       builtinPersonas,
       worldPlugins: contributedWorldMeta,
       worldHub: this.worldHub,
       getTtsSynthesizer: senses.refreshSensesFromConfig,
       checkProactiveOutboundBrake: companion.checkProactiveOutboundBrake,
-    });
+    };
+    this.routes = createUseEmaRoutes(runtime);
+    this.teacher = teacherCommand(runtime, this.mountedWorlds, life, this.usage);
+    life.restore();
   }
 }
 

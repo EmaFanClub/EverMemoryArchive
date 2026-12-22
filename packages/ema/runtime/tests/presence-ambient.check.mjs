@@ -1,0 +1,225 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { T, CLIENT, attention, withRoom } from "./presence-fixture.mjs";
+import { Window, permitted } from "../life/observation-window.mjs";
+import { read } from "../life/io.mjs";
+const d = await import("../life/dwelling.mjs");
+
+test("Committed observations settle as writes, not fields; reversals and gaps do not accumulate", () => {
+  const w = new Window();
+  const add = (before,after,now,serial,fixture="lamp") => w.add({fixture,field:"level",before,after},now,serial);
+  assert.equal(add(0,0,0),false);
+  add(0,1,0); add(1,0,1);
+  assert.deepEqual(w.view(2),[]);
+  add(0,1,2); add(2,0,3);
+  assert.equal(w.view(4)[0].count,1);
+  assert.ok(!w.ready(6));
+  w.clear();
+  add(0,1,5,1); add(1,2,5,1,"tea");
+  assert.ok(!w.ready(9));
+  add(1,2,10,2);
+  assert.ok(!w.ready(11) && w.ready(12));
+  assert.ok(w.view(49).length && !w.view(50).length);
+  for (let i=0;i<6;i++) add(0,1,50+i,i,"item"+i);
+  assert.deepEqual(w.view(56).map(x => x.object),["item2","item3","item4","item5"]);
+  assert.equal(w.view(49).length,0);
+  for (const bad of [null,[-1],[1.2],[true],["0"],[201]]) assert.ok(!permitted(bad,199));
+  assert.ok(!permitted([5],184) && permitted([5],185));
+  assert.ok(!permitted([0,180,360,540],3599) && permitted([0,180,360,540],3600));
+});
+
+test("Batched cup changes need permission and a fresh beat; the Inspector receives no private inputs", () =>
+  withRoom(async r => {
+    const {l} = r;
+    await r.tea();
+    assert.ok(!(await r.send(3,"serve",{serial:1,skill:"drink"})).ok);
+    assert.ok(!(await r.near(3,1)).ok);
+    assert.deepEqual(l.question(T+3).nearbyChanges,[
+      {object:"tea",field:"otherCupMl",before:0,after:50,peak:150,count:3},
+    ]);
+    assert.deepEqual(d.project(l,T+3).pulse,{phase:"batch",objects:["tea"],count:3});
+    await r.near(4);
+    await l.tick(T+5,1,() => T+5);
+    assert.ok(!r.calls.length && !r.rows().length);
+    await r.turn(6);
+    assert.equal(r.calls.length,1);
+    const q = r.calls[0];
+    assert.ok(q.event === "presence" && q.window);
+    assert.deepEqual(q.allowed,["attention","refill"]);
+    for (const key of ["touches","nearbySkills","review"]) assert.ok(!(key in q));
+    assert.equal(l.dwelling.current,null);
+    assert.equal(l.next,T+1800);
+    assert.equal(l.energy.meter(T).calls,1);
+    assert.ok(!l.question(T+8).nearbyChanges);
+    const [row] = r.rows();
+    assert.equal(row.trigger,"ambient");
+    assert.equal(row.plan.focus,"stay");
+    assert.equal(row.status,"ok");
+    assert.deepEqual(row.sense.ambient,[{object:"tea",count:3}]);
+    assert.ok(!JSON.stringify(row).includes("otherCupMl"));
+    assert.ok(!("nearbyChanges" in read(l.store)));
+    await r.near(12); await r.near(20);
+    assert.equal(r.calls.length,1);
+  }));
+
+test("A lone sip expires without an alarm; multiple changes from a single write cannot buy a judgment", async () => {
+  await withRoom(async r => {
+    await r.serve(0,"brew"); await r.near(1); await r.serve(2,"drink"); await r.near(6);
+    assert.equal(r.l.question(T+7).nearbyChanges[0].count,1);
+    for (const n of [10,25,39,48]) await r.near(n);
+    assert.ok(!r.calls.length && !r.l.question(T+49).nearbyChanges);
+  });
+  await withRoom(async r => {
+    const {l} = r;
+    Object.assign(l.dwelling,{cups:[0,50],tea:1});
+    d.begin(l,"drink",T,20);
+    await r.near(0); await r.serve(1,"refill"); await r.near(5);
+    assert.equal(l.question(T+5).nearbyChanges.length,2);
+    assert.ok(!r.calls.length && !l.pulse.job);
+  });
+});
+
+test("A consumed cup retains its peak; the actor's optional refill is real only after completion", () =>
+  withRoom(async r => {
+    const {l} = r;
+    await r.tea(); await r.serve(4,"drink");
+    assert.equal(l.question(T+4).nearbyChanges[0].peak,150);
+    r.action = "refill";
+    await r.turn(7);
+    const j = l.dwelling.current;
+    assert.ok(j.id === "refill" && j.origin === "ambient");
+    assert.deepEqual(d.cups(l.dwelling),[0,0]);
+    assert.ok(d.finish(l,j.end));
+    assert.deepEqual(d.cups(l.dwelling),[150,0]);
+    assert.equal(r.rows()[0].execution.stage,"completed");
+    assert.equal(l.next,T+1800);
+    assert.equal(l.energy.meter(T).held,0);
+  }));
+
+test("An imminent scheduled turn gets nearby facts without a second debit", () =>
+  withRoom(async r => {
+    const {l} = r;
+    await r.serve(0,"brew"); await r.near(1); await r.serve(2,"drink");
+    l.next = T+7;
+    l.brain = q => {
+      const answer = r.brain(q);
+      Object.assign(answer.plan,{action:"rest",seconds:180});
+      return answer;
+    };
+    await r.near(6);
+    await l.tick(T+7,1,() => T+7);
+    assert.equal(r.calls.length,1);
+    assert.ok(!r.calls[0].window && !l.pulseSlots.length);
+    assert.equal(r.calls[0].nearbyChanges[0].after,100);
+    const [row] = r.rows();
+    assert.ok(row.status === "ok" && row.trigger === "timer");
+    assert.equal(l.energy.meter(T).calls,1);
+  }));
+
+for (const reason of ["sleep","gone","chat","off","mismatch","budget","imminent","visit","undo","old"])
+  test("No ambient launch: "+reason, () => withRoom(async r => {
+    const {l} = r;
+    if (reason === "sleep") d.begin(l,"sleep",T,300);
+    if (reason === "imminent") l.next = T+30;
+    if (reason === "visit") l.last_visit = T-1;
+    if (reason === "budget") l.energy.cap = 0;
+    if (reason === "undo") {
+      await r.near(0); await r.serve(1,"lamp_dim"); await r.serve(2,"lamp_bright");
+    } else if (["old","mismatch"].includes(reason)) {
+      await r.near(0);
+      if (reason === "mismatch") r.client = "b".repeat(36);
+      const n = reason === "old" ? 12 : 1;
+      await r.serve(n,"brew"); await r.serve(n+1,"drink");
+      r.client = CLIENT;
+    } else await r.tea(reason === "off" ? null : true);
+    if (reason === "gone") await r.send(4,"gone");
+    if (reason === "chat") await r.near(4,false);
+    await r.near(reason === "visit" ? 9 : 15);
+    assert.ok(!r.calls.length && !l.pulse.job && !l.pulseSlots.length);
+    if (reason === "imminent") assert.ok(l.question(T+16).nearbyChanges);
+    if (reason === "budget") assert.equal(r.rows()[0].status,"budget");
+  }));
+
+for (const reason of ["gone","chat","changed","slow","invalid","restart","sleep","hands","visitor","revoked"])
+  test("Stale inference settles its hold without applying a response: "+reason, () => withRoom(async r => {
+    const {l} = r;
+    await r.tea();
+    r.action = reason === "invalid" ? "hug" : "refill";
+    const gate = Promise.withResolvers();
+    l.brain = async q => { await gate.promise; return r.brain(q); };
+    try {
+      await r.near(6);
+      assert.ok(l.pulse.job && l.energy.meter(T).held > 0);
+      if (reason === "gone") await r.send(7,"gone");
+      if (reason === "chat") await r.near(7,false);
+      if (reason === "changed") await r.serve(7,"drink");
+      if (reason === "sleep") d.begin(l,"sleep",T+7,240);
+      if (reason === "hands") l.habitat.hand = 1;
+      if (reason === "revoked") l.pulse.discard(T+7);
+    } finally { gate.resolve(); }
+    await l.pulse.job.future;
+    if (reason === "restart") await r.reopen(8);
+    else {
+      l.pulse.poll(l,T+8);
+      if (reason === "visitor") await r.near(9,true,{visitor:{seat:"sofa",activity:"read"}});
+      else await r.near(reason === "slow" ? 28 : 9);
+    }
+    if (reason === "hands") l.habitat.hand = null;
+    assert.equal(r.l.energy.meter(T).held,0);
+    assert.equal(r.l.pulse.job,null);
+    assert.ok(["expired","failed"].includes(r.rows()[0].status));
+    assert.notEqual(r.l.dwelling.current?.id,"refill");
+    assert.ok(!r.l.contact.effect);
+  }));
+
+test("Completed futures settle once, require a fresh beat, and do not seize the foreground journal", () =>
+  withRoom(async r => {
+    const {l} = r;
+    await r.tea();
+    await r.near(6);
+    assert.equal(l.journal.key,null);
+    await l.pulse.job.future;
+    assert.ok(l.energy.meter(T).held > 0);
+    for (const n of [7,8]) l.pulse.poll(l,T+n);
+    assert.equal(l.energy.meter(T).held,0);
+    assert.equal(r.rows()[0].status,"running");
+    assert.ok(!l.contact.effect);
+    await r.near(9);
+    assert.equal(r.rows()[0].status,"ok");
+    assert.equal(l.energy.meter(T).calls,1);
+  }));
+
+test("A rejected or unpriced answer cannot escape or release its reservation; overuse blocks further work", async () => {
+  for (const reason of ["reject","missing","over"]) await withRoom(async r => {
+    await r.tea();
+    r.l.brain = async () => {
+      if (reason === "reject") throw Error("offline");
+      if (reason === "missing") return {plan:attention().plan};
+      return {...attention(),usage:{cache_read:0,cache_write:0,output:20000}};
+    };
+    await r.turn(6);
+    assert.equal(r.l.prevent,reason === "over");
+    assert.equal(r.rows()[0].status,reason === "over" ? "blocked" : "failed");
+    assert.equal(r.l.energy.meter(T).held > 0,reason !== "over");
+  });
+});
+
+test("Cooldown and rolling-hour bounds survive restart without opening a retry", () =>
+  withRoom(async r => {
+    await r.tea(); await r.turn(6); await r.reopen(8);
+    assert.deepEqual(r.l.pulseSlots,[T+6]);
+    for (const n of [12,181,361,541,721,3588,3602]) {
+      await r.near(n); await r.serve(n+1,"lamp_dim"); await r.serve(n+2,"curtain_open");
+      await r.near(n+5);
+      if (r.l.pulse.job) {
+        await r.l.pulse.job.future;
+        await r.near(n+6);
+      }
+      Object.assign(r.l.dwelling,{lamp:2,curtain:0});
+      r.l.next = T+7200;
+      if (n === 541) await r.reopen(n+10);
+      if (n === 721 || n === 3588) assert.equal(r.calls.length,4);
+    }
+    assert.equal(r.calls.length,5);
+    assert.equal(r.l.energy.meter(T).calls,5);
+  }));

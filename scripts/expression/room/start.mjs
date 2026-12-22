@@ -21,7 +21,7 @@ import {
   renameSync,
 } from "node:fs";
 import { spawn } from "node:child_process";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { Session, loadBinding } from "./server/link.mjs";
 import { openSnow } from "./server/snow.mjs";
@@ -454,6 +454,15 @@ server.on("error", () => {
   process.exitCode = 1;
 });
 server.listen(visit?.port ?? 0, "127.0.0.1", () => {
+  if (visit && desk && process.send) {
+    // Acknowledge the dedicated child, never send the owner's entry URL.
+    // The workbench still has to authenticate an independent frame ticket.
+    const pidFile = join(dirname(visitFile), "pid");
+    const tmp = pidFile + "." + randomBytes(8).toString("hex");
+    writeFileSync(tmp, String(process.pid), {flag:"wx",mode:0o600});
+    renameSync(tmp, pidFile);
+    process.send({type:"ema-room-ready", port:server.address().port});
+  }
   const url = origin() + base;
   console.log("HD0  /  Snow Live   —   close this console to stop.");
   console.log("Local only: " + url);

@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {execFileSync} from "node:child_process";
-import {fileURLToPath} from "node:url";
+import {gift} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
 import {evaluateWorldAttention as evaluate} from "../../../../packages/ema/src/cognition/world-attention.ts";
 import {readTrajectory} from "../server/trajectory.mjs";
 import {explain} from "../client/trajectory.mjs";
@@ -23,9 +22,8 @@ test("EMA opportunity is world / actor / instance scoped and has no action",()=>
  assert.equal(evaluate({...x,evidence:[e,e]}).links.length,1);
 });
 
-test("real gift reaches Inspector without private thought or receipt id",{skip:!process.env.LIFE_SHELF},()=>{
- const file=fileURLToPath(new URL('../../../../packages/ema/runtime/life/check_association.py',import.meta.url));
- const batch=JSON.parse(execFileSync(process.platform==='win32'?'python':'python3',['-B','-X','utf8',file,'--fixture']));
+test("real gift reaches Inspector without private thought or receipt id",async()=>{
+ const batch=await gift();
  const row=readTrajectory(batch).rows[0];
  assert.deepEqual(row.sense.ambient,[{object:'tea',count:1,via:['delivery']}]);
  assert.match(explain(row).sense.join(''),/交给你的这一份/);

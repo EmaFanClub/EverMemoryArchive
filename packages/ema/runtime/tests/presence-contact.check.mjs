@@ -1,0 +1,303 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { T, CLIENT, attention, usage, withRoom } from "./presence-fixture.mjs";
+import { ACTOR, PERSONA, STATE } from "../life/identity.mjs";
+import { read, save } from "../life/io.mjs";
+import { midnight } from "../life/energy.mjs";
+const { COOLDOWN, LEASE, length, publicLine } = await import("../life/contact.mjs");
+const { continuity, TTL } = await import("../life/memory.mjs");
+
+const reader = run => withRoom(run,{reading:true});
+const other = "b".repeat(36);
+const beside = {cue:"beside"};
+const visit = {cue:"arrival"};
+const seated = {kind:"read",seat:"sofaInner"};
+const visitor = {seat:"sofa",activity:"sit"};
+const unchanged = l => structuredClone([l.activity,l.next,l.since,l.last_call,l.outcome,l.habitat,l.r.cursor.a,l.until]);
+
+test("Public speech is optional, printable, code-point bounded and never a private passage", () => {
+  const secret = "不想让别人知道的事情";
+  const q = {contact:"near",onMind:{x:{wish:secret}}};
+  const speak = (text,state=q,extra={}) => publicLine(state,{publicLine:text,focus:"listen",...extra});
+  for (const value of [secret,secret.slice(0,8)+"呀","www.invalid","（独白）","测试".repeat(55),
+      "<break>","  (aside)","hello\nworld","https:","999999","１２３４５６","a\u200db",null,123])
+    assert.equal(speak(value),null);
+  assert.equal(speak("早",{}),null);
+  assert.equal(speak("早",q,{focus:null}),null);
+  assert.equal(speak("  早  "),"早");
+  assert.equal(speak("🌊".repeat(108)),"🌊".repeat(108));
+  for (const data of [{lines:[secret]},{items:[[secret]]},{previous:{text:secret}},
+      {events:[{feeling:secret}]},{review:{previous:{feeling:secret}}}])
+    assert.equal(speak(secret.slice(2,7),{contact:"near",...data}),null);
+  for (const data of [{wish:{text:secret}},{note:secret},{review:{feeling:secret}}])
+    assert.equal(speak("唔"+secret+"呀",{contact:"near"},data),null);
+  assert.equal(length({focus:"stay",hold:9}),0);
+  assert.equal(length({focus:"glance",hold:1}),2);
+  assert.equal(length({focus:"glance",hold:true}),3);
+  assert.equal(length({focus:"listen",hold:10}),6);
+});
+
+test("Clock and attention share perception; only typed context reaches the journal", () => reader(async r => {
+  const {l} = r;
+  const base = l.question(T);
+  assert.equal(base.event,"clock");
+  assert.ok((await r.send(0,"near",{cue:"near"})).ok);
+  assert.equal(l.question(T).event,"presence");
+  let observed;
+  l.brain = q => {
+    observed = q;
+    return {...attention(),included:["dialogue","reflection","activity","private-sentinel"]};
+  };
+  assert.ok((await r.send(0,"call",{cue:"near"})).ok);
+  assert.equal(observed.event,"call");
+  assert.ok(!("events" in base) && !("events" in observed));
+  for (const k of ["previous","onMind","desk","items","lines","position"])
+    assert.deepEqual(observed[k],base[k]);
+  assert.deepEqual(r.rows()[0].included,["dialogue","activity","reflection"]);
+  assert.ok(!JSON.stringify(r.rows()).includes("private-sentinel"));
+  assert.equal(l.energy.meter(T).calls,1);
+}));
+
+test("Experience projection needs a scoped, private grant; pending lines are not displayed", () => reader(async r => {
+  const root = join(r.l.home,"mock-home"), home = join(root,STATE), actor = join(root,PERSONA);
+  const key = continuity.digest(actor), grant = join(root,".local/share/ema/actor-spaces",key);
+  const shadow = Object.assign(Object.create(Object.getPrototypeOf(r.l)),r.l,{home});
+  for (const path of [home,actor,grant]) mkdirSync(path,{recursive:true,mode:0o700});
+  const publish = (n,spoken) => continuity.publish(shadow,T+n,spoken,root);
+  assert.equal(publish(0),false);
+  const file = join(grant,"grant.json");
+  save(file,{v:1,actor:ACTOR,key,space:"studio:chat",project:"default_project",source:continuity.digest(home)});
+  shadow.memo = {text:"reflection sample",at:T};
+  shadow.lingering = {x:"private-sentinel"};
+  if (typeof process.getuid !== "function") return assert.equal(publish(0),false);
+  assert.ok(publish(0));
+  const projection = join(grant,"experience.json");
+  assert.ok(!readFileSync(projection,"utf8").includes("displayed"));
+  assert.equal(statSync(projection).mode & 0o077,0);
+  assert.ok(publish(1,"caption") && publish(2));
+  const content = readFileSync(projection,"utf8");
+  assert.equal(content.split("caption").length,2);
+  assert.match(content,/reflection sample/);
+  assert.doesNotMatch(content,/private-sentinel|lines/);
+  assert.ok(publish(86402));
+  assert.deepEqual(read(projection).events,[]);
+  chmodSync(file,0o644);
+  assert.equal(publish(86403),false);
+}));
+
+for (const focus of ["stay","glance","listen"]) {
+  test("An arrival offers a single judgment, not physical rights: "+focus, () => reader(async r => {
+    const {l} = r;
+    const before = unchanged(l), last = l.last_attention;
+    for (const [op,fields] of [["visit",{cue:"voice"}],["visit",{...visit,visitor}],
+        ["visit",{...visit,touch:"all"}],["call",visit],["near",visit]])
+      assert.equal((await r.send(0,op,fields)).reason,"invalid");
+    const speech = "那一页我还留着。刚刚看到一处有趣的地方。".repeat(3);
+    let seen, trigger;
+    l.brain = q => {
+      seen = q;
+      trigger = r.rows()[0].trigger;
+      return attention(focus,{hold:6,touch:"hug",...(focus !== "stay" && {publicLine:speech})});
+    };
+    const out = await r.send(0,"visit",visit,1);
+    assert.ok(out.ok && out.focus === focus && !("touch" in out));
+    assert.equal(out.remark,focus === "stay" ? undefined : speech);
+    assert.equal(trigger,"visit");
+    assert.deepEqual(seen.allowed,["attention"]);
+    assert.ok(seen.contact === "arrival" && seen.event === "arrival" && seen.lines.length);
+    for (const k of ["visitor","touches","nearbySkills"]) assert.ok(!(k in seen));
+    assert.deepEqual(unchanged(l),before);
+    assert.equal(l.last_attention,last);
+    assert.equal((await r.send(2,"visit",visit)).reason,"cooldown");
+    const [row] = r.rows();
+    assert.equal(row.trigger,"visit");
+    assert.equal(row.sense.contact,"arrival");
+    assert.equal(!!row.plan.wantsSpeech,focus !== "stay");
+    if (focus !== "stay") {
+      const {id} = out;
+      for (const patch of [{text:"forged"},{client:other},{id:true},{revision:-1}])
+        assert.ok(!(await r.send(3,"spoken",{id,...patch})).ok);
+      assert.ok((await r.send(3,"spoken",{id})).ok);
+      assert.ok(r.rows()[0].displayed);
+      assert.ok(!(await r.send(4,"spoken",{id})).ok);
+    }
+    for (const value of [CLIENT,speech]) assert.ok(!JSON.stringify(r.rows()).includes(value));
+    assert.ok(!l.question(T+4).contact);
+    await r.reopen(5);
+    assert.equal((await r.send(5,"visit",{...visit,client:other})).reason,"cooldown");
+    assert.equal(r.l.energy.meter(T).calls,1);
+  }));
+
+  test("A call cannot steal a reading turn; rendering is independently acknowledged: "+focus, () => reader(async r => {
+    const {l} = r;
+    assert.ok(!l.question(T).contact);
+    assert.ok((await r.send(0,"near",beside)).ok);
+    assert.equal(l.question(T).contact,"beside");
+    assert.equal(r.rows().length,0);
+    assert.equal(l.energy.meter(T).calls,0);
+    for (const bad of [{x:123},{client:other},{revision:0}])
+      assert.ok(!(await r.send(0,"near",{...beside,...bad})).ok);
+    assert.ok((await r.send(0,"gone")).ok && !l.question(T).contact);
+    await r.send(0,"near",{cue:"near"});
+    assert.ok(!l.question(T+LEASE).contact);
+    await r.send(LEASE,"near",beside);
+    const before = unchanged(l);
+    let seen, pending;
+    l.brain = q => {
+      seen = q;
+      pending = r.rows()[0];
+      return attention(focus,{hold:6,to:"bed",wish:{text:"private"}});
+    };
+    const out = await r.send(LEASE,"call",beside,2);
+    assert.ok(out.ok && out.focus === focus);
+    assert.deepEqual(unchanged(l),before);
+    assert.deepEqual(seen.allowed,["attention"]);
+    assert.ok(seen.contact === "beside" && seen.lines.length && seen.event === "call");
+    assert.ok(pending.status === "running" && pending.trigger === "call");
+    assert.equal((await r.send(LEASE+2,"call",beside)).reason,"cooldown");
+    assert.ok(r.rows().length === 1 && !r.rows()[0].shown);
+    for (const value of [CLIENT,"private"]) assert.ok(!JSON.stringify(r.rows()).includes(value));
+    let prior = l.r.clock;
+    const n = LEASE+3;
+    await l.tick(T+n,.25,() => T+n);
+    assert.ok(l.r.clock > prior && !l.contact.freeze);
+    assert.ok(!(await r.send(n,"shown",{id:42})).ok);
+    assert.equal((await r.send(n,"shown",{id:out.id})).ok,focus !== "stay");
+    assert.ok(!(await r.send(n,"shown",{id:out.id})).ok);
+    assert.equal(!!r.rows()[0].shown,focus !== "stay");
+    prior = l.r.clock;
+    await l.tick(T+n+10,.25,() => T+n+10);
+    assert.notEqual(l.r.clock,prior);
+    await r.reopen(n+10);
+    assert.ok(!r.l.question(T+n+10).contact);
+    assert.equal((await r.send(n+10,"call",{cue:"voice"})).reason,"cooldown");
+    assert.equal(r.l.energy.meter(T).calls,1);
+    assert.deepEqual(r.rows(n+10+TTL),[]);
+  }));
+}
+
+test("Late visits, exhausted budget and excess usage cannot produce an effect", async () => {
+  for (const reason of ["late","budget","over"]) await reader(async r => {
+    const {l} = r;
+    if (reason === "budget") l.energy.cap = 0;
+    l.brain = () => ({...attention("listen",{publicLine:"expired"}),
+      ...(reason === "over" && {usage:{cache_read:0,cache_write:0,output:20000}})});
+    const out = await r.send(0,"visit",visit,reason === "late" ? LEASE+2 : 0);
+    assert.equal(out.reason,reason === "late" ? "expired" : "budget");
+    assert.ok(!l.contact.effect);
+    assert.ok(!(await r.send(LEASE+3,"visit",visit)).ok);
+    assert.equal(l.energy.meter(T).calls,reason === "budget" ? 0 : 1);
+    assert.equal(l.prevent,reason === "over");
+  });
+});
+
+test("Touch authority narrows on every sample; a clock decision is delivered only once", () => withRoom(async r => {
+  const {l} = r;
+  const packet = {cue:"near",visitor,touch:"all"};
+  assert.ok(!(await r.send(0,"near",{...packet,touch:"unsafe"})).ok);
+  assert.ok(!(await r.send(0,"near",{cue:"near",touch:"all"})).ok);
+  assert.ok(!(await r.send(0,"call",{...packet,cue:"voice"})).ok);
+  const n = l.next-T;
+  assert.ok((await r.send(n,"near",packet)).ok);
+  assert.deepEqual(l.question(T+n).touches,["hug","pat","kiss"]);
+  l.brain = () => attention("glance",{action:"rest",seconds:360,touch:"hug"});
+  await l.decide(T+n,() => T+n+1);
+  assert.equal((await r.send(n+7,"near",packet)).touch,"hug");
+  assert.ok(!("touch" in await r.send(n+7,"near",packet)));
+  assert.equal(r.rows()[0].plan.touch,"hug");
+  const wake = l.next;
+  l.brain = () => attention("listen",{touch:"kiss"});
+  assert.equal((await r.send(n+7,"call",{...packet,touch:"gentle"})).touch,"kiss");
+  assert.equal(l.next,wake);
+  l.brain = () => attention("listen",{touch:"hug"});
+  assert.ok(!("touch" in await r.send(n+8+COOLDOWN,"call",{...packet,touch:"gentle"})));
+  assert.ok(!l.question(T+n+9+COOLDOWN+LEASE).touches);
+  assert.equal(l.energy.meter(T).calls,3);
+}));
+
+test("Local bitsets require an observed visitor, are revision bound and cannot be replayed", () => withRoom(async r => {
+  const {l} = r;
+  const packet = {cue:"near",visitor,localV2:1<<11};
+  assert.ok(!(await r.send(0,"near",{cue:"near",localV2:1})).ok);
+  for (const localV2 of [1<<22,0,-1,1.5,true,"1"]) assert.ok(!(await r.send(0,"near",{...packet,localV2})).ok);
+  assert.ok((await r.send(0,"near",packet)).ok);
+  assert.deepEqual(l.question(T).nearbySkills,["water_living"]);
+  l.brain = () => attention("listen",{skill:"water_living"});
+  assert.equal((await r.send(0,"call",packet)).skill,"water_living");
+  assert.ok(!("skill" in await r.send(0,"near",packet)));
+  const [row] = r.rows();
+  assert.equal(row.plan.skill,"water_living");
+  assert.deepEqual(row.sense.skills,["water_living"]);
+  assert.ok(!l.question(T+LEASE+1).nearbySkills);
+}));
+
+test("A seating receipt does not invent reading progress or permission and cannot displace occupied hands", async () => {
+  await withRoom(async r => {
+    const {l} = r;
+    const baseline = () => [l.next,l.last_call,l.energy.meter(T).calls];
+    const before = baseline();
+    const v = {seat:"sofa",activity:"read"};
+    assert.equal((await r.send(0,"near",{cue:"near",visitor:{...v,page:2}})).reason,"invalid");
+    assert.equal((await r.send(0,"call",{cue:"voice",visitor:v})).reason,"invalid");
+    assert.ok((await r.send(0,"near",{cue:"near",visitor:v})).ok);
+    assert.deepEqual(l.question(T).visitor,v);
+    assert.ok(!l.question(T+LEASE).visitor);
+    const {revision} = l.habitat;
+    assert.equal((await r.send(LEASE,"seated",{...seated,note:"no"})).reason,"invalid");
+    assert.ok((await r.send(LEASE,"seated",seated)).ok);
+    assert.equal((await r.send(LEASE,"seated",{...seated,revision})).reason,"stale");
+    assert.ok(l.habitat.at === "sofaInner" && l.habitat.hand === null);
+    assert.ok(!l.question(T+LEASE).visitor);
+    assert.deepEqual(baseline(),before);
+  });
+  await reader(async r => assert.equal((await r.send(0,"seated",seated)).reason,"busy"));
+});
+
+test("A caption may outlive a glance, not its one-shot receipt; neither is saved as speech", () => reader(async r => {
+  const {l} = r, n = l.next-T, publicLine = "测试现场短句。";
+  await r.send(n,"near",beside);
+  l.brain = () => attention("glance",{action:"read",seconds:300,hold:2,publicLine});
+  await l.decide(T+n,() => T+n+1);
+  const out = await r.send(n+8,"near",beside);
+  assert.equal(out.remark,publicLine);
+  assert.equal(out.remaining,0);
+  assert.ok(!("remark" in await r.send(n+8,"near",beside)));
+  assert.equal(l.energy.meter(T).calls,1);
+  assert.ok(r.rows()[0].plan.wantsSpeech);
+  for (const value of [r.rows(),read(l.store),read(l.out)]) assert.ok(!JSON.stringify(value).includes(publicLine));
+  assert.equal((await r.send(n+31,"spoken",{id:out.id})).reason,"stale");
+}));
+
+test("Scheduled attention leaves the reader active and needs no second decision", () => reader(async r => {
+  const {l} = r, n = l.next-T;
+  await r.send(n,"near",beside);
+  l.brain = () => attention("glance",{action:"read",seconds:300});
+  await l.decide(T+n,() => T+n+1);
+  const out = await r.send(n+2,"near",beside);
+  assert.equal(out.focus,"glance");
+  assert.equal(l.activity,"reading");
+  const [row] = r.rows();
+  assert.ok(row.trigger === "timer" && row.sense.contact === "beside");
+  assert.ok((await r.send(n+2,"shown",{id:out.id})).ok);
+  assert.ok((await r.send(n+2,"gone")).ok && !l.question(T+n+2).contact);
+  assert.equal(l.energy.meter(T).calls,1);
+}));
+
+test("Malformed calls, late answers and the midnight hold fence are isolated from ordinary planner health", () =>
+  reader(async r => {
+    const {l} = r, voice = {cue:"voice"};
+    l.brain = () => ({usage,plan:{action:"move",to:"bed",seconds:30,focus:"listen"}});
+    assert.equal((await r.send(0,"call",voice)).reason,"unconfirmed");
+    assert.equal(r.rows()[0].status,"failed");
+    assert.equal(l.habitat.at,"sofaWindow");
+    assert.equal(l.health().mode,"ready");
+    l.brain = () => attention("listen");
+    assert.equal((await r.send(COOLDOWN+1,"call",voice,LEASE+1)).reason,"expired");
+    assert.ok(!l.contact.freeze);
+    const n = midnight(T)-T-10;
+    assert.equal((await r.send(n,"call",voice)).reason,"budget");
+    assert.equal(r.rows(n)[0].status,"budget");
+    assert.equal(l.energy.meter(T).calls,2);
+  }));

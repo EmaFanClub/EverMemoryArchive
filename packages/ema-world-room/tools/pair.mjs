@@ -1,19 +1,24 @@
 // Run only on the owner's computer, from the source workspace. No login,
 // server launch, browser open or resident call is part of installation.
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { openPackage } from "../workbenches/room/ui/packages.mjs";
+import { launchPlan } from "../src/launcher.ts";
 
-const { values:args }=parseArgs({options:Object.fromEntries(
-  ["project","visit","actor","room","avatar","label","launcher","python"].map(k=>[k,{type:"string"}])
-)});
-const {project,visit,actor,room,avatar,label,launcher,python}=args;
+const { values:args }=parseArgs({options:{
+  ...Object.fromEntries(["project","visit","actor","room","avatar","label","launcher","host","assets","features"]
+    .map(k=>[k,{type:"string"}])),
+  "update-launcher":{type:"boolean"},
+}});
+const {project,visit,actor,room,avatar,label,launcher,assets,features}=args;
+const update=args["update-launcher"];
 const valid=id=>typeof id==="string" && /^[a-zA-Z0-9_-]{1,80}$/.test(id);
-if (!valid(project)||!valid(visit)||!valid(actor)||!room||!avatar||!!launcher!==!!python||
+if (!valid(project)||!valid(visit)||!valid(actor)||!!launcher!==!!args.host||
+    (!launcher&&(assets||features))||(update?(!launcher||room||avatar||label):(!room||!avatar))||
     !process.env.LOCALAPPDATA || (label && !/^[\p{L}\p{N} ·_-]{1,40}$/u.test(label)))
-  throw Error("pair.mjs --project ID --visit ID --actor ID --room FILE --avatar FILE [--label NAME] [--launcher FILE --python FILE]");
+  throw Error("pair.mjs --project ID --visit ID --actor ID (--room FILE --avatar FILE [--label NAME] | --update-launcher) [--launcher ENTRY --host HOST [--assets DIR] [--features LIST]]");
 const root=join(process.env.LOCALAPPDATA,"EMA");
 const host=join(root,"HD0-Visit",visit);
 const endpoint=join(host,"room.json");
@@ -21,26 +26,49 @@ const installed=join(host,"installed");
 const pair=endpoint+".workbench";
 const directory=join(root,"Rooms"),device=join(directory,"device.json");
 if (realpathSync(host)!==resolve(host) || !lstatSync(endpoint).isFile() ||
-    existsSync(installed)||existsSync(device)||existsSync(pair))
-  throw Error("An unpaired local room host is required");
+    (!update && (existsSync(installed)||existsSync(device)||existsSync(pair))))
+  throw Error("Check the local visit and pairing");
 const digest=b=>createHash("sha256").update(b).digest("hex");
 const read=(name,max)=>{
   const f=lstatSync(name);
   if (!f.isFile()||f.size>max*2**20) throw Error("Invalid input");
   return readFileSync(name);
 };
-const scene=read(room,256), model=read(avatar,96);
+if(update && (realpathSync(directory)!==resolve(directory) || realpathSync(installed)!==resolve(installed)))
+  throw Error("Unexpected pairing path");
+const scene=read(update ? join(installed,"world.ema-room") : room,256);
+const model=read(update ? join(installed,"resident.ema-avatar") : avatar,96);
 const world=await openPackage(new Blob([scene]),"room");
 const resident=await openPackage(new Blob([model]),"avatar");
 if(world.adapter!=="hd0-v1" || resident.adapter!=="ema.partner.v1" || resident.id!==actor)
   throw Error("Appearance does not match this resident");
-const grant={v:1,actor,project,label:label||actor,proof:randomBytes(32).toString("hex"),
-  world:digest(scene),avatar:digest(model)};
+let grant, original;
+if(update){
+  const binding=JSON.parse(read(device,1));
+  original=read(pair,1);
+  grant=JSON.parse(original);
+  if(binding.v!==1 || binding.project!==project || binding.visit!==visit || binding.actor!==actor ||
+     grant.v!==1 || grant.actor!==actor || grant.project!==project || !/^[a-f0-9]{64}$/.test(grant.proof) ||
+     grant.world!==digest(scene) || grant.avatar!==digest(model)) throw Error("Not the installed pairing");
+}else{
+  grant={v:1,actor,project,label:label||actor,proof:randomBytes(32).toString("hex"),
+    world:digest(scene),avatar:digest(model)};
+}
 if (launcher) {
-  const path=realpathSync(launcher),interpreter=realpathSync(python);
-  if (basename(path)!=="room.py"||basename(interpreter).toLowerCase()!=="python.exe")
-    throw Error("Expected the owner's existing room launcher");
-  grant.launcher={path,hash:digest(read(path,1)),python:interpreter};
+  const path=realpathSync(launcher);
+  grant.launcher={runtime:"penguin-v1",path,hash:digest(read(path,1)),host:args.host,
+    ...(assets && {assets:realpathSync(assets)}), ...(features && {features:features.split(",")})};
+  await launchPlan(grant.launcher,endpoint,actor);
+}
+if(update){
+  const pending=pair+"."+randomBytes(12).toString("hex");
+  writeFileSync(pending,JSON.stringify(grant),{flag:"wx",mode:0o600});
+  try {
+    if(!read(pair,1).equals(original))throw Error("Pairing changed");
+    renameSync(pending,pair);
+  } catch(error){unlinkSync(pending);throw error;}
+  console.log("Updated the host entry only. Pairing and installed assets preserved.");
+  process.exit(0);
 }
 const written=[];
 function save(path,data) {

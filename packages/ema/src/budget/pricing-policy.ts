@@ -5,6 +5,7 @@
 export type EmaBudgetTrack = "essential" | "leisure";
 
 export type EmaBudgetCategory =
+  | "teacher"
   | "chat_reply"
   | "dream_d0"
   | "dream_d1"

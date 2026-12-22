@@ -1,6 +1,6 @@
 import { actors, canFocus, placeOf, tasks } from "./activity-model.mjs";
-import { library, placeName } from "./library.mjs";
-import { borrow, putDown, isRoomBook } from "./loan.mjs";
+import { library, placeName, saveLibrary } from "./library.mjs";
+import { borrow, putDown, lines, isRoomBook, topBook } from "./loan.mjs";
 import { locationOf, stack, slots } from "./book-layout.mjs";
 import { volume } from "./editions.mjs";
 
@@ -24,6 +24,11 @@ const focus = {
 };
 const reading = {
   ...focus,
+  fresh(s, j) {
+    const l = library(s), i = topBook(l);
+    if (i == null || actors(s)[j].paused.some(m => m.id === "read" && m.summary.volume === i)) return;
+    return { volume: i, version: volume(i).version, spread: l.marks[i].page };
+  },
   handoffPending(a) {
     return !!a.book?.newLines || a.book?.open > 0;
   },
@@ -32,7 +37,7 @@ const reading = {
   hint: (s, m) => placeName(library(s), m.summary.volume, s),
   capture(s, j) {
     const b = actors(s)[j].book;
-    return { volume: b.id, version: volume(b.id).version, spread: b.newLines ? b.next : b.page };
+    return { volume: b.id, version: volume(b.id).version, spread: b.newLines && b.turn?.state !== "returning" ? b.next : b.page };
   },
   dropSite(s, j, value) {
     return value || (placeOf(s, j) === "bed" ? "night" : "table");
@@ -40,12 +45,19 @@ const reading = {
   pickupSite(s, m) {
     return locationOf(library(s), m.summary.volume);
   },
+  ownershipError(s, j, m) {
+    const i = m.summary.volume, l = library(s);
+    if (volume(i).version !== m.summary.version || actors(s)[j].book?.id !== i)
+      return "这本书已经变了";
+    if (l.loans?.[j] !== i || l.loans[1-j] === i) return "手里的书换了";
+  },
   check(s, j, m, site, taking) {
     const l = library(s),
       i = m.summary.volume;
     if (!taking) {
+      const stale = this.ownershipError(s, j, m);
+      if (stale) return stale;
       if (!Object.hasOwn(supports, site)) return "请选择床头柜或茶几";
-      if (l.loans?.[j] !== i) return "手里的书换了";
       if (site !== "table" && l.bins[site].length >= slots[site])
         return "床头柜已放了书，可以改放茶几";
       return;
@@ -63,14 +75,24 @@ const reading = {
     actors(s)[j].task = "idle";
   },
   acquire(s, j, m) {
-    if (!borrow(s, j, m.summary.volume, m.summary.spread)) return "暂时拿不到这本书";
+    // A reservation is not a durable return. Do not replace the last
+    // stable location or bookmark while the hand is still approaching.
+    if (!borrow(s, j, m.summary.volume)) return "暂时拿不到这本书";
     const a = actors(s)[j];
     a.still = 0;
     a.book.phase = "carry";
   },
   activate(s, j, m) {
     const a = actors(s)[j];
-    if (a.book?.id !== m.summary.volume) return "这本书不在手中";
+    const stale = this.ownershipError(s, j, m);
+    if (stale) return stale;
+    if (a.book.page !== m.summary.spread) {
+      a.book.page = m.summary.spread;
+      a.book.lines = lines(a.book.id, a.book.page);
+      const l = library(s);
+      l.marks[a.book.id].page = a.book.page;
+      saveLibrary(l);
+    }
     a.task = "read";
   },
 };

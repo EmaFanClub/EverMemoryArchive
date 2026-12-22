@@ -170,6 +170,14 @@ describe("MiniMaxTtsSynthesizer security, bounds, and config hygiene", () => {
     expect(capturedBody?.model).toBe("speech-2.8-hd");
     expect(capturedBody?.text).toBe("早安呀！(chuckle)");
     expect(capturedBody?.voice_setting?.emotion).toBe("happy");
+    expect(capturedBody?.timber_weights).toHaveLength(2);
+    await synth.synthesize({ text: "早安。", voiceId: "solo", outputFormat: "mp3" });
+    expect(capturedBody?.voice_setting?.voice_id).toBe("solo");
+    expect(capturedBody).not.toHaveProperty("timber_weights");
+    expect(capturedBody?.audio_setting?.format).toBe("mp3");
+    await synth.synthesize({ text: "你好。", outputFormat: "silk" });
+    expect(capturedBody?.voice_setting?.voice_id).toBe(baseCfg.voiceId);
+    expect(capturedBody?.timber_weights).toHaveLength(2);
     expect(capturedBody?.audio_setting).toEqual({
       sample_rate: 24_000,
       format: "pcm",

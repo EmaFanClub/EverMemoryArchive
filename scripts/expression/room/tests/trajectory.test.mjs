@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {residentNode} from '../server/identity.mjs';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
@@ -108,7 +109,7 @@ test('manual page requests only; a fixed read-only command, single in-flight, cu
   const {program,args,opts,child}=jobs[0];
   assert.equal(program,'ssh');assert.equal(opts.shell,false);
   assert.equal(args.at(-2),'room-host');
-  assert.equal(args.at(-1),'cd "$HOME/.local/share/ema-sakana-life/current" && python3 -B life/trajectory.py');
+  assert.equal(args.at(-1),residentNode()+`trajectory.mjs`);
   assert.equal(child.stdin.read().toString(),'45');
   child.stdout.end(JSON.stringify(page(round())));
   child.emit('close',0);
@@ -118,6 +119,12 @@ test('manual page requests only; a fixed read-only command, single in-flight, cu
   const w=load(0);jobs[2].child.stdout.end('x'.repeat(100000));
   assert.equal(await w,null);
   assert(jobs[2].child.killed);
+  assert.equal(await load("review",3),null);
+  const review=load("review",7), report=jobs[3];
+  assert.deepEqual(report.args,args);
+  assert.equal(report.child.stdin.read().toString(),'"review"');
+  report.child.emit("close",1);
+  assert.equal(await review,null);
 });
 
 test("visit never looks like a call or message; silence, speech choice, actual display are distinct",()=>{

@@ -32,7 +32,12 @@ export function breakBar(row, who, person, v) {
   const active = person.task !== "idle" ? person.task : "listen";
   const reading = active === "read";
   const pause = v.canPause && !(v.paused.length && person.task === "idle");
-  if (v.busy || v.cupBusy) {
+  if (v.contact === "moving" || v.contact === "held") {
+    const r = row("sofaControls lifeNow", "手里的动作");
+    const hold = v.contact === "moving";
+    action(r, (hold ? "hold:" : "continue:") + who, hold ? "停在这里" : "接着做");
+    action(r, "cancel:" + who, "收手");
+  } else if (v.busy || v.cupBusy) {
     const r = row("sofaControls lifeNow", "进行中");
     const msg = line("span", "", v.message || v.cupMessage || "稍等一下");
     msg.setAttribute("role", "status");

@@ -161,11 +161,11 @@ export function installPersonal(panel, opts) {
     if (!inCompany)
       op(
         modes,
-        "task",
+        actor.reader ? "task" : read ? "put" : "take",
         read ? (actor.reader ? "合上阅读器" : "合书放回") : "读书",
         read,
         read ? actor.moving : !can || !top || !!actor.title,
-        read ? "idle" : "read",
+        actor.reader ? "idle" : undefined,
       );
     if (!inCompany || (company?.id === "read" && company.together))
       op(

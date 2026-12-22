@@ -463,6 +463,7 @@ export function registerHubCognitiveRoutes(
         if (!scheduler) {
           return jsonRes({ error: `Unable to initialize scheduler for ${pidOrErr}.` }, 500, true);
         }
+        if (scheduler.deliveryOnly) return jsonRes({ error: "life_owned" }, 409, true);
         const status = scheduler.getStatus();
         const fallbackRoute = status.pinnedRoute || status.lastActiveRoute;
         const channelId =
