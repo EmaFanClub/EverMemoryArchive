@@ -11,8 +11,11 @@ import {
   SAFE_SEGMENT_RE,
   toAgentId,
   worldBindingCandidates,
-  type UseEmaRuntimeOptions,
 } from "../shared.js";
+import type { UseEmaRoutesDeps } from "../routes.js";
+import type { PenguinSetupUsage } from "../index.js";
+import { teacherMeter } from "./teacher-budget.js";
+import { canSelectStudioVoice, studioVoice } from "./studio-voice.js";
 import { handleWorldAndBudgetRoute } from "../routes/world-budget.js";
 import type { LifeHost } from "./life-host.js";
 import { listPersonas } from "./persona-store.js";
@@ -30,6 +33,8 @@ type Options = {
   persona?: string;
   pause?: boolean;
   resume?: boolean;
+  select?: string;
+  inherit?: boolean;
   confirm?: boolean;
 };
 type Node = {
@@ -137,7 +142,7 @@ function inspect(cfg: EmaGlobalConfig, worlds: Worlds, id: string, actors: Set<s
 }
 
 async function execute(
-  runtime: UseEmaRuntimeOptions,
+  runtime: UseEmaRoutesDeps,
   worlds: Worlds,
   caller: CliCommandCaller | undefined,
   verb: string,
@@ -151,10 +156,11 @@ async function execute(
   if (!allowed(caller, cfg)) return { ok: false, stage: "access_denied" };
   if (target !== undefined && !SAFE_SEGMENT_RE.test(target))
     return { ok: false, stage: "invalid_id" };
-  const { name, owner, summary, tone, persona, pause, resume } = opts;
+  const { name, owner, summary, tone, persona, pause, resume, select, inherit } = opts;
   if (
     (verb !== "create" && [name, owner, summary, tone].some((v) => v !== undefined)) ||
     (verb !== "bind" && persona !== undefined) ||
+    (verb !== "voice" && (select !== undefined || inherit)) ||
     (pause && (resume || (verb !== "create" && verb !== "life"))) ||
     (resume && verb !== "life") ||
     (opts.confirm && (verb === "inspect" || (verb === "life" && !pause && !resume)))
@@ -180,6 +186,23 @@ async function execute(
     name: String(p.name).slice(0, 100),
   }));
   const actors = new Set(personas.map((p) => p.id));
+  if (verb === "voice") {
+    const change = select !== undefined || inherit;
+    if (!target || !actors.has(target) || (select !== undefined && (inherit || typeof select !== "string")) ||
+        (inherit !== undefined && typeof inherit !== "boolean") || (!change && opts.confirm))
+      return { ok: false, stage: "invalid_request" };
+    if (change && opts.confirm !== true) return { ok: false, stage: "confirmation_required" };
+    const voice = studioVoice(cfg, target);
+    if (!voice) return { ok: false, stage: "unmanaged" };
+    const tts = runtime.getTtsSynthesizer?.();
+    const canSelectVoice = canSelectStudioVoice(tts);
+    // Clearing an override must still work after the provider was disabled.
+    if (select !== undefined && !canSelectVoice) return { ok: false, stage: "not_configured" };
+    const result = change ? voice.change(select) : { ok: true, stage: "status" };
+    const selected = voice.read() ?? null;
+    const configured = selected ? canSelectVoice : !!tts?.isConfigured;
+    return { ...result, id: target, configured, canSelectVoice, selected };
+  }
   if (verb === "life") {
     if (!target || !actors.has(target)) return { ok: false, stage: "invalid_request" };
     if (!pause && !resume) return { ok: true, id: target, life: await lifeResult(life, target) };
@@ -236,27 +259,41 @@ async function execute(
 }
 
 export function teacherCommand(
-  runtime: UseEmaRuntimeOptions,
+  runtime: UseEmaRoutesDeps,
   worlds: Worlds,
   life?: TeacherLife,
+  usage?: PenguinSetupUsage,
 ): CliCommandCode {
+  const meter = teacherMeter(runtime, usage);
   return {
     register(command, ctx) {
       (command as unknown as Node)
-        .argument("<action>", "inspect | create | life | bind")
-        .argument("[id]", "World ID for inspect/bind; companion ID for create/life")
+        .argument("<action>", "inspect | create | life | voice | bind")
+        .argument("[id]", "World ID for inspect/bind; companion ID for create/life/voice")
         .option("--persona <id>", "Default companion for an unbound World")
         .option("--name <name>", "Companion name")
         .option("--owner <name>", "How to address the user")
         .option("--summary <summary>", "Character brief")
         .option("--tone <tone>", "Speaking style")
+        .option("--select <voice-id>", "Studio MiniMax voice ID, not a credential; no synthesis")
+        .option("--inherit", "Restore the default Studio voice")
         .option("--pause", "Pause managed Life or create without starting it")
         .option("--resume", "Resume managed Life using the paid project model")
         .option("--confirm", "Apply an authorized change; create starts paid Life unless --pause")
         .action(async (verb, target, opts) => {
+          const finish = meter(ctx.caller);
           const result = await execute(runtime, worlds, ctx.caller, verb, target, opts, life).catch(
             () => ({ ok: false, stage: "setup_failed" }),
           );
+          // An accounting outage must not turn a published companion into a failed setup.
+          const applied = result.ok && opts.confirm === true &&
+            !("replayed" in result && result.replayed) && !("stage" in result && result.stage === "unchanged");
+          const actor = verb === "bind" ? opts.persona : verb === "create" ? target?.toLowerCase() : target;
+          const inspected = result.ok && !opts.confirm && ["inspect", "life", "voice"].includes(verb);
+          if (finish && (applied || inspected)) {
+            await finish(applied ? "apply" : "inspect", verb === "inspect" ? undefined : actor)
+              .catch(() => console.warn("[use-ema] Teacher spend unavailable"));
+          }
           ctx.stdout.write(JSON.stringify(result) + "\n");
           if (!result.ok) ctx.exit(1);
         });

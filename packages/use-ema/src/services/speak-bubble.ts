@@ -1,7 +1,8 @@
-import { sanitizeTextForMiniMaxTts, type EmaTtsSynthesizer } from "@prism-shadow/EverMemoryArchive";
+import { sanitizeTextForMiniMaxTts, type EmaGlobalConfig, type EmaTtsSynthesizer } from "@prism-shadow/EverMemoryArchive";
 import { voiceDelivery } from "./delivery.js";
 import { SAFE_SEGMENT_RE } from "../shared.js";
 import { readSavedChat } from "./chat-session.js";
+import { canSelectStudioVoice, studioVoice } from "./studio-voice.js";
 import { personaExists } from "./persona-store.js";
 
 const fail = (status: number, error: string) =>
@@ -11,7 +12,7 @@ const fail = (status: number, error: string) =>
 // synthesis or world-post action. It cannot start an actor or create a session.
 export async function speakBubble(
   input: unknown,
-  dir: string,
+  cfg: EmaGlobalConfig,
   getTts?: () => EmaTtsSynthesizer | null,
 ): Promise<Response> {
   if (!input || typeof input !== "object" || Array.isArray(input))
@@ -27,6 +28,7 @@ export async function speakBubble(
   )
     return fail(400, "invalid_selection");
 
+  const dir = cfg.personasDir;
   let session;
   try { session = personaExists(id, dir) ? readSavedChat(id, dir) : undefined; }
   catch { return fail(404, "no_companion_reply"); }
@@ -43,7 +45,9 @@ export async function speakBubble(
 
   try {
     const tts = getTts?.();
-    if (!tts?.isConfigured) return fail(503, "not_configured");
+    const voiceId = studioVoice(cfg, id)?.read();
+    if (!tts || !(voiceId ? canSelectStudioVoice(tts) : tts.isConfigured))
+      return fail(503, "not_configured");
     const { maxChars, allowOfficialTags, speed } = tts.getPublicStatus();
     // Never silently clip a reply, or fall back to reading OS/actions.
     if (Array.from(msg.text).length > maxChars) return fail(422, "too_long");
@@ -55,6 +59,7 @@ export async function speakBubble(
     }
     if (!text) return fail(422, "no_speech");
     const out = await tts.synthesize({
+      ...(voiceId ? { voiceId } : {}),
       text,
       outputFormat: "mp3",
       ...(!msg.world ? voiceDelivery(msg.delivery, speed) : {}),

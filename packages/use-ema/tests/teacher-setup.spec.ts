@@ -13,9 +13,12 @@ import {
   type EmaWorld,
   type SharedWorldHub,
   updateEmaWorldConfig,
+  updateEmaSensesSection,
 } from "@prism-shadow/EverMemoryArchive";
 import { readLibraryPackage, installSkill } from "@prismshadow/penguin-core";
 import { resolveEmaConfig } from "../src/shared.js";
+import { createUseEmaRoutes } from "../src/routes.js";
+import { createSenseRuntime } from "../src/services/sense-runtime.js";
 import { teacherCommand } from "../src/services/teacher-setup.js";
 
 let dataRoot: string;
@@ -61,12 +64,13 @@ function expose(
 ) {
   worlds.set(id, { setupStatus, setDefaultPersona } as EmaWorld);
 }
-async function call(verb: string, id?: string, opts: Record<string, unknown> = {}, who = caller) {
+async function call(verb: string, id?: string, opts: Record<string, unknown> = {}, who = caller, installed?: ReturnType<typeof teacherCommand>) {
   const worldHub = {
     registry: { get: (id: string) => worlds.get(id) },
     router: { read: reload },
   } as unknown as SharedWorldHub;
-  const command = teacherCommand({ dataRoot, worldHub }, worlds, life);
+  const getTtsSynthesizer = () => createSenseRuntime(cfg().configPath).refreshSensesFromConfig();
+  const command = installed ?? teacherCommand({ dataRoot, worldHub, getTtsSynthesizer }, worlds, life);
   let action!: (...args: unknown[]) => Promise<void>;
   const flags = new Set<string>();
   let output = "",
@@ -130,6 +134,134 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   rmSync(dataRoot, { recursive: true, force: true });
+});
+
+it("charges only the inspected companion's confirmed setup once, and preserves its ledger", async () => {
+  const { personasDir, configPath } = cfg();
+  updateEmaSensesSection(configPath, "tts", () => ({ provider: "minimax", api_key: "private-fixture" }));
+  const dailyCostForSessions = vi.fn().mockResolvedValue([{ date: "2026-12-22", cost: 0.02 }]);
+  const cmd = teacherCommand({
+    dataRoot, getTtsSynthesizer: () => createSenseRuntime(configPath).refreshSensesFromConfig(),
+  }, worlds, life, { dailyCostForSessions });
+  const run = (verb: string, id?: string, opts = {}, who = caller) => call(verb, id, opts, who, cmd);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-22T04:00:00Z"));
+  const tick = (ms = 1500) => clock.mockReturnValue(Date.now() + ms);
+  try {
+    const id = "river";
+    const create = { name: "River", pause: true, confirm: true };
+    await run("inspect");
+    tick();
+    await run("create", id, create);
+    await run("inspect");
+    tick();
+    await run("create", id, create); // replay
+    await run("create", "lake", { ...create, name: "Lake" });
+    await run("inspect");
+    await run("voice", id);
+    tick();
+    await run("voice", id, { select: "one", confirm: true });
+    expect(dailyCostForSessions).toHaveBeenCalledTimes(2);
+    expect(dailyCostForSessions.mock.calls[0]).toEqual([
+      caller.projectId, [caller.sessionId], "2026-12-22T04:00:00.001Z", "2026-12-22T04:00:01.500Z",
+    ]);
+    await run("voice", id);
+    tick();
+    await run("voice", "lake", { select: "two", confirm: true }); // wrong actor
+    await run("voice", id);
+    tick();
+    await run("voice", id, { select: "three", confirm: true }, { ...caller, sessionId: "other" });
+    tick(121000);
+    await run("voice", id, { select: "four", confirm: true }); // expired
+    expect(dailyCostForSessions).toHaveBeenCalledTimes(2);
+    closeAllBudgetLedgers();
+    const ledger = getOrCreateBudgetLedgerForPersona(id, personasDir)!;
+    const summary = ledger.getSummary();
+    expect(summary.essential.todayBreakdown).toEqual([{ category: "teacher", count: 2, costUsd: 0.04 }]);
+    expect(summary.leisure.todayUsd).toBe(0);
+    expect(summary.essential.monthUsd).toBe(0.04);
+    expect(JSON.stringify(summary.recentEntries)).not.toContain("private-fixture");
+  } finally {
+    clock.mockRestore();
+    closeAllBudgetLedgers();
+  }
+});
+
+it("does not invent Teacher charges or undo setup when pricing is unavailable", async () => {
+  const host = mountLife();
+  const dailyCostForSessions = vi.fn().mockRejectedValueOnce(Error("offline")).mockResolvedValue([]);
+  const cmd = teacherCommand({ dataRoot }, worlds, host, { dailyCostForSessions });
+  const run = (verb: string, id?: string, options = {}) => call(verb, id, options, caller, cmd);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-22T15:59:59.800Z"));
+  try {
+    await run("inspect");
+    clock.mockReturnValue(Date.parse("2026-12-22T15:59:59.900Z"));
+    expect((await run("create", "river", { name: "River", confirm: true })).stage).toBe("ready");
+    await run("life", "river");
+    clock.mockReturnValue(Date.parse("2026-12-22T16:00:00.200Z"));
+    expect((await run("life", "river", { pause: true, confirm: true })).stage).toBe("paused");
+    expect(dailyCostForSessions.mock.calls.slice(1).map(c => c.slice(2))).toEqual([
+      ["2026-12-22T15:59:59.901Z", "2026-12-22T15:59:59.999Z"],
+      ["2026-12-22T16:00:00.000Z", "2026-12-22T16:00:00.200Z"],
+    ]);
+    expect(existsSync(join(cfg().personasDir, "river", "budget.sqlite"))).toBe(false);
+  } finally {
+    clock.mockRestore();
+    closeAllBudgetLedgers();
+  }
+});
+
+it.each([true, false])("sets one Studio voice without audition (has default: %s)", async (hasDefault) => {
+  const { configPath, personasDir } = cfg();
+  const id = "reader";
+  const opts = { select: "Chinese (Mandarin)_Test", confirm: true };
+  const set = (flags: Record<string, unknown>) => call("voice", id, flags);
+  for (const actor of [id, "other"]) {
+    expect((await call("create", actor, { name: actor, pause: true, confirm: true })).ok).toBe(true);
+    writeFileSync(join(personasDir, actor, "chat-session.json"), JSON.stringify({
+      personaId: actor, messages: [{ id: "one", role: "companion", speaker: actor, text: "Hello." }],
+    }));
+  }
+  fetchMock.mockClear();
+  expect((await set(opts)).stage).toBe("not_configured");
+  updateEmaSensesSection(configPath, "tts", () => ({
+    provider: "minimax", api_key: "private-fixture", ...(hasDefault ? { voice_id: "default" } : {}),
+  }));
+  const original = readFileSync(configPath);
+  expect((await call("voice", id, opts, { ...caller, isAdmin: false })).stage).toBe("access_denied");
+  expect((await set({ select: opts.select })).stage).toBe("confirmation_required");
+  expect((await set({ ...opts, inherit: true })).stage).toBe("invalid_request");
+  expect((await set({ ...opts, select: "private-fixture" })).stage).toBe("invalid_voice");
+  expect((await call("life", id, opts)).stage).toBe("invalid_request");
+  expect(await set({})).toMatchObject({ configured: hasDefault, canSelectVoice: true, selected: null });
+  expect((await set(opts)).stage).toBe("selected");
+  expect((await set(opts)).stage).toBe("unchanged");
+  expect(await set({})).toMatchObject({ selected: opts.select, configured: true });
+  expect(fetchMock).not.toHaveBeenCalled();
+
+  fetchMock.mockImplementation(async () => Response.json({
+    base_resp: { status_code: 0 }, data: { audio: "49443301020304050607" },
+  }));
+  const senses = createSenseRuntime(configPath);
+  const app = createUseEmaRoutes({ dataRoot, getTtsSynthesizer: senses.refreshSensesFromConfig });
+  for (const actor of [id, "other"]) {
+    const response = await app.request("/api/plugins/@penguinharness/use-ema/persona/voice", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: actor, messageId: "one" }),
+    });
+    expect(response.status).toBe(actor === id || hasDefault ? 200 : 503);
+  }
+  expect(senses.senseRegistry.getPublicStatus().tts?.configured).toBe(hasDefault);
+  expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).voice_setting.voice_id))
+    .toEqual(hasDefault ? [opts.select, "default"] : [opts.select]);
+  expect((await set({ inherit: true })).stage).toBe("confirmation_required");
+  expect((await set({ inherit: true, confirm: true })).stage).toBe("inherited");
+  expect(await set({})).toMatchObject({ selected: null, configured: hasDefault });
+  expect((await set(opts)).stage).toBe("selected");
+  const file = join(personasDir, id, ".creation.json");
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), instance: crypto.randomUUID() }));
+  expect(await set({})).toMatchObject({ selected: null, configured: hasDefault });
+  expect(readFileSync(configPath)).toEqual(original);
+  expect(fetchMock).toHaveBeenCalledTimes(hasDefault ? 2 : 1);
 });
 
 it("starts Life only on first publication, reports each actor and keeps consent on replay", async () => {

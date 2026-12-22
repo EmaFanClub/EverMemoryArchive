@@ -72,7 +72,7 @@ function renderTrackSegments(
 }
 
 export const BUDGET_CATEGORY_LABELS: Record<string, string> = {
-  teacher: "Teacher",
+  teacher: "Teacher 设置（已计价）",
   chat_reply: "陪聊对话",
   dream_d0: "短期记忆整理",
   dream_d1: "长期记忆整理",

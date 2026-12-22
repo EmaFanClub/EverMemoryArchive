@@ -26,8 +26,18 @@ Install the plugin on the management Agent, then open a fresh context. Penguin a
   Repeating creation reads the existing status; it never restarts a paused companion.
 - `penguin ema setup life <id>` — check one writer. Use `--pause --confirm` or
   `--resume --confirm` to change its persistent setting.
+- `penguin ema setup voice <id>` — inspect Studio synthesis. Given a configured MiniMax key,
+  choose a public voice ID with `--select "<voice-id>" --confirm`, or restore the default
+  with `--inherit --confirm`. This does not audition, change QQ, or validate the ID upstream.
 - `penguin ema setup bind <world> --persona <id> --confirm` — only a ready adapter
   with an unoccupied default. Re-read the active and saved target. This is not a delivery receipt.
+
+Teacher setup is part of essential spending, not Life's allowance. It is a **partial
+estimate**: Penguin's priced usage from a successful inspection to the next confirmed
+change in that management session (within two minutes). Checking Life or voice starts
+a new interval for that companion only. Keep other tasks out of this session; the host
+reports session totals, not the purpose of each request. Unpriced usage, unconfirmed
+changes and creation replays are not attributed. Opening the dashboard does not bill again.
 
 Teacher-managed Life runs in Penguin's own JavaScript runtime. No separate Python or Node.js
 installation, PATH setup, Room, browser, or QQ binding is required. Configure the default

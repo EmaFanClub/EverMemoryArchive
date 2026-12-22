@@ -157,7 +157,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
       if (c.req.method !== "POST") return c.json({ error: "POST required." }, 405);
       if (!/^application\/json(?:\s*;|$)/i.test(c.req.header("content-type") ?? ""))
         return c.json({ error: "JSON required." }, 415);
-      return speakBubble(body, resolveEmaConfig(deps).personasDir, deps.getTtsSynthesizer);
+      return speakBubble(body, resolveEmaConfig(deps), deps.getTtsSynthesizer);
     }
 
     const res = await handleWorkbenchRequest(

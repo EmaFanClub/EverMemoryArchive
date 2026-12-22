@@ -1,5 +1,5 @@
 {
- "hash": "9ae45f73a8ecd16fc6f01da2f6cafb065d240aa75ff4117e1fe1881f85a046da",
+ "hash": "86397c39186f211813028d22343b2eabc06a9a8e243ea66d0f100c498505c244",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -291,6 +291,37 @@
    "fields": {
     "root": {
      "data": "string"
+    }
+   },
+   "slots": {}
+  },
+  "@penguinharness/use-ema#PenguinSetupUsage": {
+   "name": "PenguinSetupUsage",
+   "methods": {
+    "dailyCostForSessions": {
+     "params": [
+      {
+       "data": "string"
+      },
+      {
+       "data": {
+        "$ref": "typescript#ReadonlyArray<string>"
+       }
+      },
+      {
+       "data": "string"
+      },
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "promise": {
+       "data": {
+        "$ref": "typescript#Array<{ date: string; cost: number; }>"
+       }
+      }
+     }
     }
    },
    "slots": {}
@@ -763,6 +794,13 @@
    "[]"
   ],
   "typescript#Array<string>": "string[]",
+  "typescript#Array<{ date: string; cost: number; }>": [
+   {
+    "date": "string",
+    "cost": "number"
+   },
+   "[]"
+  ],
   "typescript#Array<{ world: string; channelId: string; senderId: string; }>": [
    {
     "world": "string",
@@ -840,6 +878,9 @@
     },
     "appData": {
      "iface": "@penguinharness/use-ema#PenguinAppData"
+    },
+    "usage": {
+     "iface": "@penguinharness/use-ema#PenguinSetupUsage"
     }
    },
    "provides": {
@@ -866,8 +907,8 @@
       "id": "use-ema.cli.setup",
       "key": "ema.setup",
       "summary": {
-       "en": "Inspect EMA, create a companion, manage Life or bind a World",
-       "zh": "查看 EMA 接入状态、创建伴侣、管理 Life 或绑定世界"
+       "en": "Inspect EMA, create a companion, manage Life, select a Studio voice or bind a World",
+       "zh": "查看 EMA 接入状态、创建伴侣、管理 Life、选择 Studio 音色或绑定世界"
       },
       "access": "member",
       "tokenCaller": "session-driver",
