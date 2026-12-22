@@ -14,6 +14,37 @@ import {
 } from "../src/index.js";
 
 describe("Dual-Track Budget Ledger, Gate & Bilibili Watch/Listen Senses", () => {
+  it("applies a companion's explicit caps at the gate, not a possibly stale Studio snapshot", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ema-subject-"));
+    const path = join(dir, "budget.sqlite");
+    const a = new EmaBudgetLedger(path, { subject: "first" });
+    const b = new EmaBudgetLedger(path, { subject: "first" });
+    const replacement = new EmaBudgetLedger(path, { subject: "next" });
+    try {
+      const defaults = { leisureDailyCapUsd: 0.05, leisureMonthlyCapUsd: 0.5 };
+      expect(a.updatePolicy({ leisureDailyCapUsd: 0.05 })).toBe(true);
+      expect(a.updatePolicy({ leisureDailyCapUsd: 0.05 })).toBe(false);
+      b.updatePolicy({ leisureMonthlyCapUsd: 0.1 });
+      expect(a.policy({ leisureDailyCapUsd: 1, mode: "text_only" })).toMatchObject({
+        mode: "text_only", leisureDailyCapUsd: 0.05, leisureMonthlyCapUsd: 0.1,
+      });
+      b.updatePolicy({ leisureDailyCapUsd: 0 });
+      expect(a.reserveLife(defaults, 0.00001, "test", "fixture")).toBeUndefined();
+      const spend = { track: "leisure", category: "world_browse", estimatedUsd: 0.01 } as const;
+      expect(authorizeBudgetSpend(spend, defaults, a).allow).toBe(false);
+      expect(authorizeBudgetSpend({ ...spend, track: "essential", category: "chat_reply" }, defaults, a).allow).toBe(true);
+      expect(replacement.policy(defaults)).toMatchObject(defaults);
+      for (const bad of [null, -1, NaN, 1 / 3, Infinity, "0.5", 10001]) {
+        expect(() => a.updatePolicy({ leisureDailyCapUsd: bad as number })).toThrow();
+      }
+      expect(() => a.updatePolicy({ timeZone: "Europe/Paris" })).toThrow();
+      expect(a.getSummary(defaults).leisure.dailyCapUsd).toBe(0);
+    } finally {
+      a.close(); b.close(); replacement.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("keeps Life holds in the same daily and monthly leisure caps across a restart", () => {
     const dir = mkdtempSync(join(tmpdir(), "ema-life-budget-"));
     const db = join(dir, "budget.sqlite");
