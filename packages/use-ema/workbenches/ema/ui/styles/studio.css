@@ -74,8 +74,16 @@
 #teacher-open span {font-weight:400;margin-left:10px}
 #teacher-open:hover {background:#ffe9c7}
 #teacher-open:disabled {opacity:.6}
-#manual-create {margin-top:12px;color:var(--fg-secondary); padding:8px}
-#manual-create:hover {color:var(--fg)}
+.teacher-settings {margin-top:12px}
+.teacher-settings button, #voice-service button {color:var(--fg-secondary); padding:8px 12px}
+.teacher-settings button:hover, #voice-service button:hover {color:var(--fg)}
+#voice-service {margin:auto;width:min(400px,90vw);padding:24px;border:1px solid var(--border);border-radius:18px;background:var(--surface);color:var(--fg);text-align:left}
+#voice-service::backdrop {background:#040811ad}
+#voice-service p {margin:12px 0;line-height:1.7;font-size:14px}
+#voice-service [hidden] {display:none}
+#voice-service footer {display:flex;justify-content:flex-end;margin-top:18px;gap:6px}
+#voice-service #voice-link {background:var(--accent);border-radius:8px;color:var(--bg)}
+#voice-service #voice-confirm {color:#ffb4a6}
 #resume-list {max-width:100%;display:flex;flex-wrap:wrap;justify-content:center;gap:10px}
 #resume-list:not(:empty) {margin-top:28px}
 #resume-list .rail-item {padding:5px 13px 5px 6px; border:1px solid var(--border);border-radius:24px;gap:8px;overflow-wrap:anywhere}

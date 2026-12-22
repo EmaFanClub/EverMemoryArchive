@@ -5,7 +5,6 @@ import {
   EmaBudgetLedger,
   getOrCreateSharedWorldHub,
   loadEmaGlobalConfig,
-  updateEmaBudgetConfig,
   updateEmaWorldConfig,
   validateBudgetPolicyConfig,
   type EmaBudgetPolicyConfig,
@@ -717,39 +716,23 @@ export async function handleWorldAndBudgetRoute(
 
   if (routePath === "/budget" && (req.method === "PUT" || req.method === "POST")) {
     const body = (req.body || {}) as { personaId?: string; policy?: Partial<EmaBudgetPolicyConfig> };
-    const patch = body.policy && typeof body.policy === "object" ? body.policy : (body as Partial<EmaBudgetPolicyConfig>);
-    let savedPolicy: EmaBudgetPolicyConfig;
+    // Read-only views may pick the current companion. Never infer a write
+    // target or replace the project's defaults from a companion dashboard.
+    const id = body.personaId;
+    if (!id || typeof id !== "string" || !SAFE_SEGMENT_RE.test(id) ||
+        (req.query?.personaId && req.query.personaId !== id) ||
+        !body.policy || typeof body.policy !== "object" || Array.isArray(body.policy))
+      return { status: 400, body: { error: "personaId and policy required." } };
+    if (!personaExists(id, personasDir)) return { status: 404, body: { error: "Unknown companion." } };
+    const ledger = getOrCreateBudgetLedgerForPersona(id, personasDir);
+    if (!ledger) return { status: 404, body: { error: "Unknown companion." } };
     try {
-      savedPolicy = updateEmaBudgetConfig(globalCfg.configPath, patch);
-    } catch (err: unknown) {
-      return { status: 400, body: { error: (toErrorMessage(err) || "Invalid budget policy.") } };
+      ledger.updatePolicy(body.policy);
+    } catch {
+      return { status: 400, body: { error: "Invalid budget policy." } };
     }
-    const rawPid =
-      (body.personaId || req.query?.personaId || "").trim() ||
-      globalCfg.world.qqbot?.defaultPersona ||
-      listPersonas(personasDir)[0]?.id ||
-      "";
-    const safePid = rawPid ? assertSafeId(rawPid, "personaId") : "";
-    const ledger = safePid ? getOrCreateBudgetLedgerForPersona(safePid, personasDir) : null;
-    const summary = (() => {
-      if (ledger) return ledger.getSummary(savedPolicy);
-      const tempLedger = new EmaBudgetLedger(":memory:");
-      try {
-        return tempLedger.getSummary(savedPolicy);
-      } finally {
-        tempLedger.close();
-      }
-    })();
-    return {
-      status: 200,
-      body: {
-        ok: true,
-        personaId: safePid || null,
-        policy: savedPolicy,
-        summary,
-        message: "预算与感官授权策略已保存生效",
-      },
-    };
+    const summary = ledger.getSummary(globalCfg.budget);
+    return { status: 200, body: { ok: true, personaId: id, policy: summary.policy, summary } };
   }
 
   const budgetApprovalMatch = routePath.match(/^\/budget\/approvals\/([^/]+)$/);

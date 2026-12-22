@@ -18,7 +18,7 @@ import { loadTrajectory, resetTrajectory } from "./trajectory.js";
 import { loadPersonaArchive, renderMemoryDrawer } from "./archive.js";
 import { renderTrainView } from "./train.js";
 import { loadWorldConfig, stopWorldPolling } from "./worlds.js";
-import { cancelPendingBudgetAutoSave, loadBudgetSummary, refreshCurrentSpending, loadLifeRhythmSummary } from "./budget.js";
+import { loadBudgetSummary, refreshCurrentSpending, loadLifeRhythmSummary } from "./budget.js";
 import type { IdentityMode, PersonaDetail, StudioStep } from "./types.js";
 
 export function syncOnboardingMode() {
@@ -330,7 +330,6 @@ let personaAbortController: AbortController | null = null;
 
 export async function loadPersona(personaId: string): Promise<void> {
   showError("");
-  cancelPendingBudgetAutoSave();
   resetTrajectory();
   const seq = ++personaLoadSeq;
   if (personaAbortController) {

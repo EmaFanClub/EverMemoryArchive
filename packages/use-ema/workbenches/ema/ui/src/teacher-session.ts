@@ -48,7 +48,7 @@ async function sessionId(tab: Window): Promise<string> {
 }
 
 let opening = false;
-export async function openTeacherSession(): Promise<void> {
+export async function openTeacherSession(): Promise<Window | undefined> {
   if (opening) return;
   const { pathname, origin } = window.location;
   if (!pathname.startsWith(agent + "/workbenches/ema/ui/") &&
@@ -65,6 +65,7 @@ export async function openTeacherSession(): Promise<void> {
       // Chromium denies a sandboxed iframe navigation once it is no longer the opener.
       tab.location.replace(origin + "/chat/" + id);
       tab.opener = null;
+      return tab;
     }
   } catch (error) {
     tab.close();

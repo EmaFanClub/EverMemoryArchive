@@ -78,7 +78,22 @@
           <h1>想和谁一起生活？</h1>
           <p>跟 Teacher 聊聊你心里的那个人。<br>从一个名字，或是她喜欢做的事开始。</p>
           <button title="进入 Penguin 的独立会话，保留工具调用详情" id="teacher-open">在 Penguin 打开 Teacher <span aria-hidden="true">↗</span></button>
-          <button id="manual-create" type="button">自己设置</button>
+          <div class="teacher-settings">
+            <button id="manual-create" type="button">自己设置</button>
+            <button id="voice-settings" type="button">语音设置</button>
+          </div>
+          <dialog id="voice-service" aria-labelledby="voice-heading">
+            <h2 id="voice-heading">MiniMax 语音</h2>
+            <p>密钥保存在这台 Penguin 的 EMA 配置中，由伙伴共用。请不要发到聊天里。合成时按服务商计费。</p>
+            <p role="status"></p>
+            <input type="password" class="field-input" aria-label="MiniMax API Key" autocomplete="off" required maxlength="2048" hidden>
+            <footer>
+              <button id="voice-close" type="button">关闭</button>
+              <button id="voice-link" type="button" hidden>保存密钥</button>
+              <button id="voice-unlink" type="button" hidden>移除密钥</button>
+              <button id="voice-confirm" type="button" hidden>确认移除</button>
+            </footer>
+          </dialog>
           <div id="resume-list" aria-label="继续对话"></div>
         </div>
       </section>
@@ -441,16 +456,16 @@
                   <span class="budget-bar-right">
                     <span id="budget-ess-spent" class="budget-bar-val">¥0.00</span>
                     <span class="budget-bar-slash">/</span>
-                    <label class="budget-inline-cap" title="点击修改基础每日上限（自动保存）">
+                    <label class="budget-inline-cap" title="点击修改必要开销每日预警（自动保存）">
                       <span class="budget-inline-yen">¥</span>
                       <input
                         type="number"
-                        id="input-ess-daily-rmb"
+                        id="input-ess-daily-rmb" data-policy="essentialDailyWarnUsd"
                         class="budget-inline-input"
-                        step="0.5"
+                        step="0.01" max="72500"
                         min="0"
                         value="7.25"
-                        aria-label="基础每日上限（元）"
+                        aria-label="必要开销每日预警（元）"
                       >
                     </label>
                     <span id="budget-ess-pct" class="budget-bar-pct">0%</span>
@@ -473,9 +488,9 @@
                       <span class="budget-inline-yen">¥</span>
                       <input
                         type="number"
-                        id="input-leis-daily-rmb"
+                        id="input-leis-daily-rmb" data-policy="leisureDailyCapUsd"
                         class="budget-inline-input"
-                        step="0.5"
+                        step="0.01" max="72500"
                         min="0"
                         value="0.36"
                         aria-label="零用钱每日上限（元）"
@@ -505,28 +520,28 @@
 
                 <div class="budget-form-grid">
                   <div class="field-group">
-                    <label class="field-label" for="input-ess-monthly">基础月预警 (USD)</label>
-                    <input type="number" id="input-ess-monthly" class="field-input field-input-sm" step="1" min="0" value="20.00">
+                    <label class="field-label" for="input-ess-monthly-rmb">必要开销月预警（元）</label>
+                    <input type="number" id="input-ess-monthly-rmb" data-policy="essentialMonthlyWarnUsd" class="field-input field-input-sm" step="0.01" min="0" max="72500" value="145.00">
                   </div>
                   <div class="field-group">
-                    <label class="field-label" for="input-leis-monthly">零用钱月顶 (USD)</label>
-                    <input type="number" id="input-leis-monthly" class="field-input field-input-sm" step="0.1" min="0" value="1.00">
+                    <label class="field-label" for="input-leis-monthly-rmb">零用钱月上限（元）</label>
+                    <input type="number" id="input-leis-monthly-rmb" data-policy="leisureMonthlyCapUsd" class="field-input field-input-sm" step="0.01" min="0" max="72500" value="7.25">
                   </div>
                   <div class="field-group">
                     <label class="field-label" for="input-max-watch-day">每日看视频上限</label>
-                    <input type="number" id="input-max-watch-day" class="field-input field-input-sm" step="1" min="0" max="100" value="4">
+                    <input type="number" id="input-max-watch-day" data-policy="maxWatchFramesPerDay" class="field-input field-input-sm" step="1" min="0" max="100" value="4">
                   </div>
                   <div class="field-group">
                     <label class="field-label" for="input-max-listen-day">每日听歌上限</label>
-                    <input type="number" id="input-max-listen-day" class="field-input field-input-sm" step="1" min="0" max="100" value="3">
+                    <input type="number" id="input-max-listen-day" data-policy="maxListenClipsPerDay" class="field-input field-input-sm" step="1" min="0" max="100" value="3">
                   </div>
                   <div class="field-group">
                     <label class="field-label" for="input-max-listen-sec">单次听歌秒数</label>
-                    <input type="number" id="input-max-listen-sec" class="field-input field-input-sm" step="5" min="15" max="180" value="60">
+                    <input type="number" id="input-max-listen-sec" data-policy="maxListenClipSeconds" class="field-input field-input-sm" step="5" min="15" max="180" value="60">
                   </div>
                   <div class="field-group">
                     <label class="field-label" for="input-confirm-usd">询问阈值 (USD)</label>
-                    <input type="number" id="input-confirm-usd" class="field-input field-input-sm" step="0.005" min="0" value="0.01">
+                    <input type="number" id="input-confirm-usd" data-policy="confirmThresholdUsd" class="field-input field-input-sm" step="0.005" min="0" value="0.01">
                   </div>
                   <div class="field-group">
                     <label class="field-label" for="select-audio-model">听觉模型</label>

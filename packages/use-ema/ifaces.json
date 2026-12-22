@@ -1,5 +1,5 @@
 {
- "hash": "86397c39186f211813028d22343b2eabc06a9a8e243ea66d0f100c498505c244",
+ "hash": "2cd28b2a607443bff82a2e51d86517a99772bb1cf84fbd49e6bf1a456f4546ad",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -907,8 +907,8 @@
       "id": "use-ema.cli.setup",
       "key": "ema.setup",
       "summary": {
-       "en": "Inspect EMA, create a companion, manage Life, select a Studio voice or bind a World",
-       "zh": "查看 EMA 接入状态、创建伴侣、管理 Life、选择 Studio 音色或绑定世界"
+       "en": "Inspect EMA, create a companion, manage Life and its allowance, select a Studio voice or bind a World",
+       "zh": "查看 EMA 接入状态、创建伴侣、管理 Life 和零花钱、选择 Studio 音色或绑定世界"
       },
       "access": "member",
       "tokenCaller": "session-driver",

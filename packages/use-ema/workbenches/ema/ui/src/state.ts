@@ -130,11 +130,6 @@ export function fmtUsd(val: unknown): string {
   return `$${n.toFixed(n < 0.1 && n > 0 ? 4 : 2)}`;
 }
 
-export function fmtRmbApprox(usd: unknown): string {
-  const rmb = Number(usd || 0) * 7.25;
-  return `≈ ¥${rmb.toFixed(rmb < 0.1 && rmb > 0 ? 3 : 2)}`;
-}
-
 export function fmtClock(ms: unknown): string {
   if (!ms) return "—";
   const d = new Date(Number(ms));

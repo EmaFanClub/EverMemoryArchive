@@ -1,3 +1,4 @@
+import { bindVoiceSetup } from "./voice-setup.js";
 import { openTeacherSession } from "./teacher-session.js";
 import { buttonById, inputById, selectById, showError, state, textAreaById } from "./state.js";
 import { leaveStage, stopSpeech } from "./sound-stage.js";
@@ -31,11 +32,11 @@ import { bindTrajectory } from "./trajectory.js";
 import { renderWorldCatalog } from "./worlds.js";
 import { initAvatarCropper } from "./cropper.js";
 import {
-  flushBudgetAutoSave,
+  saveBudgetField,
   loadBudgetSummary,
   loadLifeRhythmSummary,
   onDailyRmbCapInput,
-  scheduleBudgetAutoSave,
+  saveBudgetPolicy,
   setBudgetLedgerFilter,
   toggleBudgetLedgerExpanded,
 } from "./budget.js";
@@ -43,6 +44,7 @@ import type { ArchiveTab } from "./types.js";
 
 document.addEventListener("DOMContentLoaded", () => {
   bindTrajectory();
+  bindVoiceSetup();
   // Companion tools share one pane.
   document.querySelectorAll(".wf-step").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -93,15 +95,30 @@ document.addEventListener("DOMContentLoaded", () => {
     setIdentityMode("create");
     switchStep("create");
   };
+  // When focus returns to the parent workbench the iframe need not get a
+  // focus event. Observe the one popup we opened; no background API polling.
+  let watcher: number | undefined;
+  const refreshTeacher = () => {
+    if (state.step === "teacher" && !document.hidden) void fetchPersonasList(undefined, true);
+  };
   open.onclick = async () => {
     open.disabled = true;
-    try { await openTeacherSession(); }
-    catch (e) { showError(e instanceof Error ? e.message : "未能打开 Teacher"); }
+    try {
+      const tab = await openTeacherSession();
+      if (!tab) return;
+      window.clearInterval(watcher);
+      watcher = window.setInterval(() => {
+        if (tab.closed) {
+          window.clearInterval(watcher);
+          refreshTeacher();
+        }
+      }, 500);
+    } catch (e) { showError(e instanceof Error ? e.message : "未能打开 Teacher"); }
     finally { open.disabled = false; }
   };
-  window.addEventListener("focus", () => {
-    if (state.step === "teacher" && state.personasLoaded) void fetchPersonasList(undefined, true);
-  });
+  window.addEventListener("pagehide", () => window.clearInterval(watcher));
+  window.addEventListener("focus", refreshTeacher);
+  document.addEventListener("visibilitychange", refreshTeacher);
   document.addEventListener("keydown", e => {
     if (e.key === "Escape" && more.open) { more.open = false; more.querySelector("summary")?.focus(); }
   });
@@ -297,7 +314,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const el = inputById(id);
     if (!el) return;
     el.addEventListener("input", () => onDailyRmbCapInput(kind));
-    el.addEventListener("blur", () => flushBudgetAutoSave());
+    el.addEventListener("change", () => saveBudgetField(el));
     el.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         el.blur();
@@ -317,17 +334,15 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         const modeSummary = document.getElementById("budget-mode-summary");
         if (modeSummary) modeSummary.textContent = btn.textContent || mode;
-        scheduleBudgetAutoSave(250);
+        void saveBudgetPolicy({ mode });
       }
     });
   });
 
   document
-    .querySelectorAll("#budget-advanced-details input, #budget-advanced-details select")
+    .querySelectorAll<HTMLInputElement | HTMLSelectElement>("#budget-advanced-details input, #budget-advanced-details select")
     .forEach((el) => {
-      el.addEventListener("change", () => {
-        scheduleBudgetAutoSave(400);
-      });
+      el.addEventListener("change", () => saveBudgetField(el));
     });
 
   document.querySelectorAll("#budget-ledger-filters .budget-filter-btn").forEach((btn) => {
