@@ -53,7 +53,7 @@ const registry: EmaCtx["registry"] = {
   list: () => [],
 };
 
-it("DEMO-04: routes a bound QQ group to its actor, records only the platform ACK and deduplicates replay after Resume", async () => {
+it("routes a bound QQ group to its actor, records only the platform ACK and deduplicates replay after Resume", async () => {
   const sockets: FakeWebSocket[] = [];
   const posts: Array<{ path: string; body: unknown }> = [];
   let confirm!: (response: Response) => void;

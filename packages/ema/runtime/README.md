@@ -47,7 +47,7 @@ Linux 下 packages/use-ema/tests/text-world.spec.ts 还会用临时身份、Unix
 密钥、授权、模型资源、书页、正式绑定或用户状态。observer-entry 在构建期打成独立模块。
 以上两条只生成源码运行镜像；角色状态单独保管。
 
-### DEMO-03 · 无人到访时的首次启动与恢复
+### 无人到访时的首次启动与恢复
 
 在仓库根目录运行 `node packages/ema/runtime/test-life.mjs`（即 `pnpm test:life`）。
 测试自动创建临时 `HOME` 和 `LIFE_HOME`，使用合成身份 `fixtures/offline`、虚拟时钟和假决策器。

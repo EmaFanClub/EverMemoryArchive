@@ -9,7 +9,7 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import { createCompanionRuntime } from "../src/services/companion-runtime.js";
 
-it("DEMO-04: a stale explicit QQ binding cannot put a group message in the default actor's inbox", async () => {
+it("a stale explicit QQ binding cannot put a group message in the default actor's inbox", async () => {
   const dataRoot = mkdtempSync(join(tmpdir(), "ema-qq-binding-"));
   const emaConfig = ensureEmaGlobalConfig({ dataRoot });
   for (const actor of ["default-actor", "group-actor"]) {

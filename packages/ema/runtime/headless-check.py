@@ -17,7 +17,7 @@ if sys.argv[1:] == ['lease']:
     raise SystemExit
 
 # Install the clock before importing Life: its tick and decision defaults
-# capture time.time. Only the two disposable DEMO-03 processes use this.
+# capture time.time. Only the two disposable restart probes use this.
 if sys.argv[1:]:
     assert sys.argv[1:] in (['first'], ['restart'])
     start=1797696200
