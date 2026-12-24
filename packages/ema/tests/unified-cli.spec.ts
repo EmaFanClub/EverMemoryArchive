@@ -39,7 +39,7 @@ class MockCliLLMClient extends PenguinServerLLMClient {
       return {
         text: JSON.stringify([
           {
-            turnId: "chapter_01_turn_01",
+            turnId: prompt.match(/"turnId":\s*"(chapter_\d+#turn-\d+)"/)?.[1],
             os: "看到克劳德在古堡窗前发呆，我赶紧端起铁饭盆里的百家大白饭去喂她。",
             action: "「克劳德，我从铁饭盆里盛了热乎乎的百家大白饭，来，张嘴吃一口好不好。」",
           },
@@ -53,7 +53,7 @@ class MockCliLLMClient extends PenguinServerLLMClient {
       return {
         text: JSON.stringify([
           {
-            turnId: "chapter_01_turn_01",
+            turnId: prompt.match(/"turnId":\s*"(chapter_\d+#turn-\d+)"/)?.[1],
             osConsistent: true,
             osScore: 93,
             committedOS: "看到克劳德疲惫的样子，我端起铁饭盆里的百家大白饭去喂她。",

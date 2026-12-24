@@ -5,17 +5,34 @@ import {spawnSync} from "node:child_process";
 import {join} from "node:path";
 import {ACTOR,PERSONA,ROOT} from "./identity.mjs";
 import {record} from "./io.mjs";
-import {projection} from "./continuity.mjs";
+import {committedStep,leaseStage,projection} from "./continuity.mjs";
+import {IDS} from "./dwelling.mjs";
 import {ACTIONS,ACTIVITY,PLACES,ROOM,TTL,number,one,readJournal} from "./journal.mjs";
-import {reviewTag} from "../../src/cognition/trajectory-review.ts";
+import {planEvidence} from "../../src/action-plan.ts";
+import {courseEvidence,reviewTag} from "../../src/cognition/trajectory-review.ts";
 
-export function project(turn,at,packet){
+const activities=new Set(ACTIONS);
+function evidence(packet,turn,at,now) {
+  const c=packet?.course;
+  if(!c)return;
+  const observed=t=>number(t)>=at&&t<=now;
+  const delivered=c.channel==="voice"&&packet.plan?.wantsSpeech&&observed(packet.displayed)
+    ? "displayed" : c.channel==="outside"&&observed(c.reported) ? c.delivery : undefined;
+  return courseEvidence({...c,delivery:delivered},turn,activities);
+}
+
+export function project(turn,at,packet,now=at){
   if(!["timer","retry"].includes(packet?.trigger))return null;
   const action=one(packet.plan?.action,ACTIONS);
   if(!action||action==="attention")return null;
-  const lease=packet.execution;
-  const result=lease?one(lease.stage,["completed","cancelled","started"])||"unconfirmed":"applied";
+  let result="unconfirmed";
+  if(packet.step==="done"&&number(packet.end)>=at&&packet.end<=now){
+    if(Object.hasOwn(packet,"execution"))result=leaseStage(packet,at,now)??result;
+    else if(!IDS.includes(action)&&committedStep(packet))result="applied";
+  }
   const row={turn,at,action,result};
+  const course=evidence(packet,turn,at,now);
+  if(course)row.course=course;
   const before=packet.before??{},view=packet.sense??{};
   if(one(before.activity,ACTIVITY)&&one(before.at,PLACES)&&
       Array.isArray(view.actions)&&view.actions.length&&!view.contact){
@@ -38,23 +55,47 @@ export function project(turn,at,packet){
 
 export function archive(home,now){
   now=Math.trunc(now);
-  const rows=[],anchors=new Map();
+  const rows=[],encounters=[],receipts=[],anchors=new Map();
   readJournal(home,2000,db=>{
     db.exec("BEGIN");
-    const records=db.prepare(`SELECT id,started,packet FROM rounds
-      WHERE status='ok' AND started>? AND started<=? ORDER BY id`).iterate(now-TTL,now);
-    for(const {id,started,packet} of records){
-      const p=JSON.parse(packet),row=project(id,started,p);
-      if(!row)continue;
+    const records=db.prepare(`SELECT id,started,status,packet FROM rounds
+      WHERE status IN ('ok','deferred','blocked','failed','interrupted') AND started>? AND started<=? ORDER BY id`).iterate(now-TTL,now);
+    for(const {id,started,packet,status} of records){
+      const p=JSON.parse(packet);
+      if(status!=="ok"){
+        const action=one(p.plan?.action,ACTIONS);
+        if(action && number(p.trySource) && p.trySource<id && p.step==="execute" &&
+            Array.isArray(p.sense?.actions) && p.sense.actions.includes(action))
+          encounters.push({turn:id,at:started,course:{
+            goal:"attempted",goalAction:action,goalSource:p.trySource}});
+        continue;
+      }
+      const row=project(id,started,p,now);
+      if(!row){
+        // A visit can establish or release an intention. Keep it separate from
+        // ordinary decisions, independent-interest samples and private material.
+        const course=evidence(p,id,started,now);
+        if(course)encounters.push({turn:id,at:started,course});
+        continue;
+      }
       rows.push(row);
       anchors.set(id,[p.after?.revision,p.end||started]);
+    }
+    if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='plan_receipts'").get()){
+      const last=db.prepare(`SELECT at,action,status,phase,cause FROM plan_receipts
+        WHERE at>? AND at<=? ORDER BY at DESC,rowid DESC LIMIT 61`);
+      for(const {at,action,status,phase,cause} of last.iterate(now-TTL,now)){
+        const detail=phase==null?undefined:{phase,...(cause==null?{}:{cause})};
+        const fact=planEvidence({at,action,status,detail},ROOM);
+        if(fact)receipts.push(fact);
+      }
     }
     db.exec("COMMIT");
   });
   let observations=[],studio=[];
   try {[observations,studio]=inspect_private(home,now,rows,anchors);}
   catch { /* No grant or worker: the ordinary archive is still available. */ }
-  return {v:1,at:now,days:30,rows,observations,studio};
+  return {v:1,at:now,days:30,rows,observations,studio,...(receipts.length?{receipts}:{}),...(encounters.length?{encounters}:{})};
 }
 
 function instant(value){

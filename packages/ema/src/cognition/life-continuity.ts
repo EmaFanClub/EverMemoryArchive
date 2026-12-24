@@ -82,7 +82,7 @@ export function accessReady(proof:unknown,operation:string,start:number,now:numb
 }
 
 type Thought={id:number;kind:Kind;theme:string;born:number;source:number};
-type Aim={name:string;born:number};
+type Aim={name:string;born:number;source?:number};
 type Last={via?:string;opened?:boolean;id:number;at:number;result:"attempt"|"displayed"|"sent"|"uncertain"|"declined"|"cancelled"|"completed"};
 export type LifeCourse={v:1;scope:string;seq:number;social?:Thought;goal?:Aim;last?:Last};
 export type Company="unknown"|"away"|"occupied"|"present"|"near";
@@ -108,7 +108,8 @@ export function readCourse(scope:string,now:number,raw:unknown):LifeCourse {
  const a=raw.social,g=raw.goal,last=raw.last;
  if(rec(a)&&int(a.id)&&a.id<=s.seq&&kind(a.kind)&&topic(a.theme)&&int(a.source)&&int(a.born)&&a.born<=now&&now-a.born<86400)
    s.social={id:a.id,kind:a.kind,theme:a.theme,born:a.born,source:a.source};
- if(rec(g)&&key(g.name)&&int(g.born)&&g.born<=now&&now-g.born<21600)s.goal={name:g.name,born:g.born};
+ if(rec(g)&&key(g.name)&&int(g.born)&&g.born<=now&&now-g.born<21600)s.goal={
+    name:g.name,born:g.born,...(int(g.source)?{source:g.source}:{})};
  if(rec(last)&&int(last.at)&&int(last.id)&&last.id<=s.seq&&last.at<=now&&now-last.at<86400&&
    ["attempt","displayed","sent","uncertain","declined","cancelled","completed"].includes(String(last.result)))
    s.last={id:last.id,result:last.result as Last["result"],at:last.at,...(key(last.via)?{via:last.via,opened:last.opened===true}:{})};
@@ -149,7 +150,8 @@ export function openLifeTurn(x:LifeFrame){
  };
  function settle(raw:RecordLike,proof:{spoken:boolean;motion:boolean;outside:boolean},safe:(s:string)=>boolean){
   const course:LifeCourse={...base};
-  const audit:{change:string;goal?:string;ref?:number;source?:number;delay?:number;duration?:number;channel?:string}=
+  const audit:{change:string;ref?:number;source?:number;replaces?:number;delay?:number;duration?:number;channel?:string;
+    goal?:string;goalAction?:string;goalSource?:number;goalReplaces?:number}=
     {change:social?"offered":"none",...(social?{ref:social.id,source:social.source}:{})};
   const a=raw.reach;
   const path=proof.outside===true&&!proof.spoken&&!proof.motion?access.choose(raw.via,raw.action,raw.to):undefined;
@@ -166,6 +168,7 @@ export function openLifeTurn(x:LifeFrame){
          (!social||a.theme!==social.theme||a.kind!==social.kind)){
      course.social={id:++course.seq,kind:a.kind,theme:a.theme,born:x.now,source:x.turn};
      audit.change=social?"replaced":"formed";audit.ref=course.seq;audit.source=x.turn;
+     if(social)audit.replaces=social.source;
    }else if(social&&a.id===social.id&&Object.keys(a).length===2){
      if(a.choose==="drop"){delete course.social;audit.change="dropped";}
      else if(a.choose==="wait")audit.change="wait";
@@ -179,11 +182,22 @@ export function openLifeTurn(x:LifeFrame){
   }
   if(x.normal){
    if(rec(raw.want)&&own(raw.want,"name")&&key(raw.want.name)&&blocked.includes(raw.want.name)){
-     course.goal={name:raw.want.name,born:x.now};audit.goal="formed";
+     const prior=base.goal;
+     const same=prior?.name===raw.want.name;
+     course.goal={name:raw.want.name,born:x.now,source:(same&&prior?.source)||x.turn};
+     audit.goal="formed";
+     if(prior?.source&&!same)audit.goalReplaces=prior.source;
    }else if(base.goal&&raw.want==="drop"){delete course.goal;audit.goal="dropped";}
    else if(base.goal&&raw.action===base.goal.name&&available.has(base.goal.name)){
      delete course.goal;audit.goal="chosen";
    }else if(base.goal)audit.goal=available.has(base.goal.name)?"possible":"blocked";
+   // Provenance belongs to the audit, never to the actor's menu. A legacy
+   // goal with no source cannot be linked by matching the name or timestamp.
+   const aim=course.goal??base.goal;
+   if(audit.goal&&aim?.source){
+     audit.goalSource=aim.source;
+     audit.goalAction=aim.name;
+   }
    const span=key(raw.action)?x.durations?.[raw.action]:undefined;
    if(int(span)&&int(raw.seconds)&&raw.seconds>=60&&raw.seconds<=43200){
      const clock=activityClock(raw.seconds,span,raw.after);

@@ -1,4 +1,5 @@
 import type { LlmCallMetrics } from "../cognition/types.js";
+import { observedOS } from "../cognition/turn-evidence.js";
 import {
   type LlmCallOptions,
   PenguinServerLLMClient,
@@ -16,7 +17,7 @@ import type {
 function formatTrajectoryForTeacher(entry: ColdArchiveEntry, maxChars = 1400): string {
   const lines = entry.items.map(
     (it, idx) =>
-      `  [${idx + 1}] Input: ${it.inputText.slice(0, 220)} | OS: ${(it.committedOS || it.predictedOS || "").slice(0, 140)} | Action: ${(it.gtActionText || it.predictedAction || "").slice(0, 220)}`,
+      `  [${idx + 1}] Input: ${it.inputText.slice(0, 220)} | OS: ${(observedOS(it) || "(未记录)").slice(0, 140)} | Action: ${(it.gtActionText || "(未记录)").slice(0, 220)}`,
   );
   const body = lines.join("\n").slice(0, maxChars);
   return `### Scene ${entry.sceneId} (${entry.title} · ${entry.setting})\n${body}`;

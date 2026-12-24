@@ -18,6 +18,7 @@ import type {
   SceneWindow,
   TurnBundle,
 } from "../cognition/types.js";
+import { matchedTurn, observedOS } from "../cognition/turn-evidence.js";
 import type { LlmCallOptions, PenguinServerLLMClient } from "../cognition/llm-client.js";
 import { extractJsonFromLlm } from "../cognition/persona-mutator.js";
 
@@ -56,31 +57,32 @@ export async function evaluateSceneInHindsight(options: {
   const counterfactualTurns: TurnBundle[] = [];
   const metrics: LlmCallMetrics[] = [];
 
+  const eligible = items.map((it, index) => ({ it, nextItem: items[index + 1] }))
+    .filter(({ it }) => typeof it?.gtActionText === "string" && it.gtActionText.trim() &&
+      it.origin !== "counterfactual" && it.origin !== "training");
   const chunkSize = 12;
-  for (let i = 0; i < items.length; i += chunkSize) {
-    const chunk = items.slice(i, i + chunkSize);
-    const payload = chunk.map((it, idx) => {
-      const globalIdx = i + idx;
-      const nextItem = items[globalIdx + 1];
+  for (let i = 0; i < eligible.length; i += chunkSize) {
+    const chunk = eligible.slice(i, i + chunkSize);
+    const payload = chunk.map(({ it, nextItem }) => {
       return {
         turnId: it.turnId,
         turnIndex: it.turnIndexInScene,
         input: it.inputText,
-        observedOS: it.committedOS || it.predictedOS,
-        observedAction: it.gtActionText || it.predictedAction,
-        subsequentUserReaction: nextItem
-          ? nextItem.inputText
-          : "（本段对话自然告一段落，对方安静倾听或满意离开）",
+        observedOS: observedOS(it),
+        observedAction: it.gtActionText,
+        nextInput: nextItem?.origin === "live" && it.origin === "live" &&
+          nextItem.sameSourceAsPrevious && nextItem.sceneId === it.sceneId &&
+          nextItem.turnIndexInScene === it.turnIndexInScene + 1 ? nextItem.inputText : null,
       };
     });
 
     const prompt = [
       `你是 EverMemoryArchive (EMA) 梦境自省引擎（RFC-0007 Dreaming Engine）的 **事后自省评估器 (Hindsight Evaluator)**。`,
       `当前伴侣角色「${target}」正在睡眠/后台梦境中回顾她与「${protagonist}」（及群友）在场景 \`${sceneId}\` 《${sceneTitle}》(${sceneSetting}) 中的真实对话记录。`,
-      `每个回合中，「${target}」都显式输出了潜变量内心独白 \`<OS>\` (\`observedOS\`) 与外显动作台词 \`<Action>\` (\`observedAction\`)。`,
+      `observedAction 是外显记录。observedOS 仅限角色明示的记录；null 表示没有可靠证据，不补写、不评分，也不作为漂移的依据。`,
       `与离线剧本训练不同，真实对话没有预设剧本标准答案。请你结合：`,
-      `1. **事后用户反馈 (subsequentUserReaction)**：观察「${target}」发出 \`observedAction\` 后，对方在下一轮的反应是温暖共鸣、自然延续，还是困惑、纠正或冷场；`,
-      `2. **锚点人格法则 (Anchor Personality Invariants)**：同时检查内心独白 \`observedOS\`（是否符合第一人称性格逻辑与非读心视角边界）与外显回复 \`observedAction\`（是否出现了回复冗长说教、AI 客服套话、记忆事实错误、或丢失了「${target}」温柔细腻的神态语气）。`,
+      `1. **后续输入 (nextInput)**：同源的下一轮也可能另起话题，并不必然是反馈。缺少输入时不推测态度，沉默不是赞同或拒绝。`,
+      `2. **锚点人格法则 (Anchor Personality Invariants)**：只在有记录时检查内心独白 \`observedOS\`（是否符合第一人称性格逻辑与非读心视角边界）与外显回复 \`observedAction\`（是否出现了回复冗长说教、AI 客服套话、记忆事实错误、或偏离了下方列明的人格特征）。`,
       ``,
       `## 核心锚点人格 (${anchorPersonality.version}) 与当前人格 (${currentPersonality.version})`,
       `- 核心身份: ${anchorPersonality.coreIdentity}`,
@@ -92,8 +94,10 @@ export async function evaluateSceneInHindsight(options: {
       JSON.stringify(payload, null, 2),
       ``,
       `请对每个回合进行事后评估，并合成反事实理想目标（\`synthesizedDreamOS\` 与 \`synthesizedDreamAction\`）：`,
+      `- observedOS 为 null 时，osScore 和 synthesizedDreamOS 都写 null，只按可观察的行为评分。不得从后续输入倒推当时的意图。`,
+      `- 不把主动、温柔或顺从本身当作加分项。反事实建议不是当事人曾经的心愿。`,
       `- 如果该回合原本表现极佳（>= 85分，无漂移），\`synthesizedDreamAction\` 可保持原回复或做微小润色；`,
-      `- 如果该回合存在人设漂移、句长失控或未接住对方情绪（driftDetected: true），请在 \`synthesizedDreamAction\` 中写出「如果重来一次，最契合 ${target} 人格与对方心意的理想回复」。`,
+      `- 如果该回合存在人设漂移、句长失控或未接住对方情绪（driftDetected: true），请在 \`synthesizedDreamAction\` 中写出「如果重来一次，符合 ${target} 人格和当时已知信息的另一种回复」。`,
       ``,
       `请严格输出 JSON 数组（不要调用任何工具，不要输出多余文字）：`,
       `[`,
@@ -115,11 +119,11 @@ export async function evaluateSceneInHindsight(options: {
     const parsedArr = extractJsonFromLlm<
       Array<{
         turnId?: string;
-        osScore?: number;
+        osScore?: number | null;
         actionScore?: number;
         driftDetected?: boolean;
         diagnostic?: string;
-        synthesizedDreamOS?: string;
+        synthesizedDreamOS?: string | null;
         synthesizedDreamAction?: string;
       }>
     >(res.text);
@@ -130,18 +134,17 @@ export async function evaluateSceneInHindsight(options: {
     }
 
     for (let j = 0; j < chunk.length; j++) {
-      const it = chunk[j];
+      const { it } = chunk[j];
       const p = payload[j];
-      const e = parsedArr.find((x) => x?.turnId === it.turnId) || parsedArr[j];
-      if (!e || typeof e.osScore !== "number" || typeof e.actionScore !== "number") {
-        throw new Error(
-          `Missing valid numeric osScore/actionScore for turn ${it.turnId} in Hindsight Dream Evaluator output`,
-        );
+      const e = matchedTurn(parsedArr, it.turnId);
+      if (!e || !Number.isFinite(e.actionScore) ||
+          (p.observedOS !== null && !Number.isFinite(e.osScore))) {
+        throw new Error(`Expected one matching scored hindsight evaluation for turn ${it.turnId}`);
       }
-
-      const osScore = Math.max(0, Math.min(100, e.osScore));
-      const actionScore = Math.max(0, Math.min(100, e.actionScore));
-      const combinedScore = Number((0.4 * osScore + 0.6 * actionScore).toFixed(1));
+      const osScore = p.observedOS === null ? null : Math.max(0, Math.min(100, e.osScore!));
+      const actionScore = Math.max(0, Math.min(100, e.actionScore!));
+      const combinedScore = osScore === null ? actionScore
+        : Number((0.4 * osScore + 0.6 * actionScore).toFixed(1));
       const driftDetected =
         typeof e.driftDetected === "boolean" ? e.driftDetected : combinedScore < 76;
       const diagnostic =
@@ -149,13 +152,13 @@ export async function evaluateSceneInHindsight(options: {
           ? e.diagnostic.trim()
           : "";
       const synthesizedDreamOS =
-        typeof e.synthesizedDreamOS === "string" && e.synthesizedDreamOS.trim()
+        p.observedOS && typeof e.synthesizedDreamOS === "string" && e.synthesizedDreamOS.trim()
           ? e.synthesizedDreamOS.trim()
-          : it.committedOS || it.predictedOS;
+          : p.observedOS || "";
       const synthesizedDreamAction =
         typeof e.synthesizedDreamAction === "string" && e.synthesizedDreamAction.trim()
           ? e.synthesizedDreamAction.trim()
-          : it.gtActionText || it.predictedAction;
+          : it.gtActionText;
 
       evaluations.push({
         turnId: it.turnId,
@@ -164,7 +167,7 @@ export async function evaluateSceneInHindsight(options: {
         inputText: it.inputText,
         observedOS: p.observedOS,
         observedAction: p.observedAction,
-        subsequentUserReaction: p.subsequentUserReaction,
+        nextInput: p.nextInput,
         osScore,
         actionScore,
         combinedScore,
@@ -179,11 +182,12 @@ export async function evaluateSceneInHindsight(options: {
         sceneId,
         turnIndexInScene: it.turnIndexInScene,
         inputText: it.inputText,
-        predictedOS: p.observedOS,
+        origin: "counterfactual",
+        predictedOS: p.observedOS || "",
         committedOS: synthesizedDreamOS,
         predictedAction: p.observedAction,
         gtActionText: synthesizedDreamAction,
-        osConsistent: !driftDetected,
+        osConsistent: osScore === null ? null : !driftDetected,
         osScore,
         actionScore,
         combinedScore,
@@ -199,7 +203,7 @@ export async function evaluateSceneInHindsight(options: {
         inputText: it.inputText,
         gtActionLines: [],
         gtActionText: synthesizedDreamAction,
-        explicitOS: synthesizedDreamOS,
+        explicitOS: synthesizedDreamOS || null,
       });
     }
   }

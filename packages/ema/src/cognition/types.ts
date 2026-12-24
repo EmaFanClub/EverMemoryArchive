@@ -156,6 +156,10 @@ export interface MemoryItem {
   sceneId: string;
   turnIndexInScene: number;
   inputText: string;
+  /** Missing on legacy rows: their OS cannot be verified. */
+  origin?: "live" | "training" | "counterfactual";
+  /** Adjacent live input from the same sender and channel, not proof of a reaction. */
+  sameSourceAsPrevious?: true;
   /** Student's predicted or live latent OS_t */
   predictedOS: string;
   /** Teacher-verified or hindsight-calibrated latent OS_t^* stored in memory */
@@ -165,11 +169,11 @@ export interface MemoryItem {
   /** Teacher-forced GT Action_t^* (or committed live Action_t / a_t^dream) */
   gtActionText: string;
   /** Whether predictedOS is logically & psychologically consistent with target Action */
-  osConsistent: boolean;
+  osConsistent: boolean | null;
   /** Teacher score (0-100) for OS consistency & depth */
-  osScore: number;
+  osScore: number | null;
   /** Final audited Action score (0-100) combining objective style checks and Teacher score */
-  actionScore: number;
+  actionScore: number | null;
   /** Raw LLM Teacher Action score (0-100) prior to deterministic style audit */
   teacherActionScore?: number;
   /** Deterministic objective style score (0-100) */
@@ -178,10 +182,18 @@ export interface MemoryItem {
   objectiveFlags?: string[];
   /** Objective per-turn measurements */
   objectiveMetrics?: ObjectiveTurnMetrics;
-  /** Weighted combined turn score (0.4 * osScore + 0.6 * actionScore) */
-  combinedScore: number;
+  /** Unscored for raw observations; action alone when no OS was observed. */
+  combinedScore: number | null;
   /** Brief diagnostic from Teacher explaining gaps or praising accuracy */
   diagnostic: string;
+}
+
+export interface ScoredMemoryItem extends MemoryItem {
+  origin: "training";
+  osConsistent: boolean;
+  osScore: number;
+  actionScore: number;
+  combinedScore: number;
 }
 
 /**
@@ -267,7 +279,7 @@ export interface WindowTrainingResult {
   objectiveSummary?: WindowObjectiveSummary;
   reflectionScore?: number;
   memoryIndexItem: SceneMemoryIndexItem;
-  items: MemoryItem[];
+  items: ScoredMemoryItem[];
   metrics: LlmCallMetrics;
 }
 
@@ -315,6 +327,8 @@ export interface LiveConversationTurn {
   sender: string;
   /** Parsed channel or world context (e.g. "qq:group:2000000001", "direct") */
   channel: string;
+  /** A wake, a batch or an unknown speaker cannot attest a personal follow-up. */
+  ambiguousSource?: true;
   /** User input text */
   inputText: string;
   /** Companion's latent inner monologue extracted from the emitted <OS>...</OS> tag */
@@ -366,10 +380,10 @@ export interface HindsightTurnEvaluation {
   sceneId: string;
   turnIndexInScene: number;
   inputText: string;
-  observedOS: string;
+  observedOS: string | null;
   observedAction: string;
-  subsequentUserReaction: string;
-  osScore: number;
+  nextInput: string | null;
+  osScore: number | null;
   actionScore: number;
   combinedScore: number;
   driftDetected: boolean;
@@ -389,7 +403,8 @@ export interface DreamCycleResult {
   compactionResult?: CompactionRunResult;
   evaluatedSceneCount: number;
   evaluatedTurnCount: number;
-  meanDaytimeScore: number;
+  /** Null when no observed turns were evaluated. */
+  meanDaytimeScore: number | null;
   driftFailureCount: number;
   consolidatedFactCount: number;
   personalityVersionBefore: string;
@@ -399,7 +414,8 @@ export interface DreamCycleResult {
   replayScoreBefore?: number;
   replayScoreAfter?: number;
   anchorBenchmarkScore?: number;
-  gatePassed: boolean;
+  /** Null when no replay gate ran. */
+  gatePassed: boolean | null;
   syncedAgentsMdPath?: string;
   metrics: LlmCallMetrics;
 }

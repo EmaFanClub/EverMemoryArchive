@@ -23,6 +23,8 @@ export function planIndexMigration(params: {
   const originalRolledUpL0 = snapshotMemoryIndex.filter((m) => Boolean(m.rolledUpIntoEpochId));
   const originalActiveMap = new Map(originalActiveL0.map((item) => [item.sceneId, item]));
   const knownSceneIds = new Set(snapshotMemoryIndex.map((item) => item.sceneId));
+  const withArc = new Set(snapshotMemoryIndex.filter(s => s.innerOSArc?.trim()).map(s => s.sceneId));
+  const priorArcs = new Set(snapshotL1Index.filter(ep => ep.emotionalEvolutionArc?.trim()).map(ep => ep.epochId));
   const priorL1CoveredSceneIds = new Set<string>();
   for (const ep of snapshotL1Index) {
     for (const sid of ep.sourceSceneIds) {
@@ -108,6 +110,8 @@ export function planIndexMigration(params: {
       rolledUpToEpoch.set(sid, epochId);
     }
 
+    const hasArc = sourceSceneIds.some(id => withArc.has(id)) ||
+      raw.sourceEpochIds?.some(id => priorArcs.has(id.trim()));
     nextL1.push({
       epochId,
       order: idx + 1,
@@ -116,7 +120,7 @@ export function planIndexMigration(params: {
       sourceSceneIds,
       summary,
       emotionalEvolutionArc:
-        typeof raw.emotionalEvolutionArc === "string" ? raw.emotionalEvolutionArc.trim() : "",
+        hasArc && typeof raw.emotionalEvolutionArc === "string" ? raw.emotionalEvolutionArc.trim() : "",
       consolidatedKeyFacts: Array.isArray(raw.consolidatedKeyFacts)
         ? raw.consolidatedKeyFacts.map((f) => String(f || "").trim()).filter(Boolean)
         : [],
@@ -179,10 +183,8 @@ export function planIndexMigration(params: {
       setting:
         typeof raw.setting === "string" && raw.setting.trim() ? raw.setting.trim() : orig.setting,
       summary,
-      innerOSArc:
-        typeof raw.innerOSArc === "string" && raw.innerOSArc.trim()
-          ? raw.innerOSArc.trim()
-          : orig.innerOSArc,
+      // Reorganizing an index is not a new observation of the actor.
+      innerOSArc: orig.innerOSArc,
       keyFacts: Array.isArray(raw.keyFacts)
         ? raw.keyFacts.map((f) => String(f || "").trim()).filter(Boolean)
         : orig.keyFacts,

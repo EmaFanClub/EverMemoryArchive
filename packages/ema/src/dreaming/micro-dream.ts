@@ -289,7 +289,7 @@ export class EmaMicroDreamEngine {
       title: title || defaultTitle,
       setting,
       summary,
-      innerOSArc: innerOSArc || lastTurn.latentOS.slice(0, 60) || "",
+      innerOSArc: newTurns.some(t => t.latentOS) ? innerOSArc : "",
       keyFacts,
       archiveRef,
       ...(memoryRoute ? { scope: memoryRoute.scope } : {}),

@@ -16,6 +16,7 @@ import type {
   SceneWindow,
   TurnBundle,
 } from "../cognition/types.js";
+import { liveItem } from "../cognition/turn-evidence.js";
 
 export interface BoundaryDetectorOptions {
   /** Starting order number for newly sliced scenes (1-based) */
@@ -207,21 +208,7 @@ export function convertSliceToSceneAndMemoryItems(
       explicitOS: lt.latentOS || null,
     });
 
-    items.push({
-      turnId,
-      sceneId: slice.sceneId,
-      turnIndexInScene: i + 1,
-      inputText: formattedInput,
-      predictedOS: lt.latentOS,
-      committedOS: lt.latentOS,
-      predictedAction: lt.actionText,
-      gtActionText: lt.actionText,
-      osConsistent: true,
-      osScore: 85,
-      actionScore: 85,
-      combinedScore: 85,
-      diagnostic: "Live conversation turn committed from Route Session",
-    });
+    items.push(liveItem(slice.sceneId, slice.turns, i, formattedInput, turnId));
   }
 
   const scene: SceneWindow = {

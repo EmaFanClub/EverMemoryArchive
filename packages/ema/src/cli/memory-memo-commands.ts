@@ -177,7 +177,7 @@ export async function runMemoryCliCommand(args: string[]): Promise<void> {
     } else {
       console.log(`=== Verbatim Cold Archive: ${entry.sceneId} | ${entry.title} (${entry.setting}) ===`);
       for (const item of entry.items || []) {
-        const line = [item.inputText, item.gtActionText || item.predictedAction]
+        const line = [item.inputText, item.gtActionText]
           .filter((s) => typeof s === "string" && s.trim())
           .join("\n  -> ");
         console.log(`[turn ${item.turnIndexInScene ?? 0} | ${item.turnId}] ${line}`);

@@ -146,7 +146,7 @@ export function createDefaultCompressionPrompt(
       `请以「${targetCharacter}」的第一人称视角（「我」），将该场景中的交互轨迹（MemoryItems: <Input, OS, Action>）压缩为一条高密度的场景记忆索引（SceneMemoryIndexItem）。`,
       "要求：",
       `1. summary（不超过140字）：浓缩本场景的核心事件、与「${protagonistCharacter}」及在场人物的具体互动细节（包括关键动作、对话话题、承诺或特殊细节）。`,
-      `2. innerOSArc（不超过60字）：提炼本场景中「${targetCharacter}」内心的真实情感波动与潜台词变化（<OS>暗线）。`,
+      "2. innerOSArc（不超过60字）：仅归纳有记录的 OS，不把台词或事后猜测当成当时的独白。没有记录时留空。",
       "3. keyFacts（1～3条短句）：提取后续剧情或对话中必须记住的事实锚点（人物身份、地点设定、重要约定、特殊喜好）。",
     ].join("\n"),
   };
@@ -598,7 +598,10 @@ export async function mutatePersonalityWithAnchors(options: {
     mode = "training",
   } = options;
 
-  const worstItems = [...items]
+  const scored = items.filter((it): it is MemoryItem & { combinedScore: number } =>
+    it.combinedScore !== null && Number.isFinite(it.combinedScore));
+  if (!scored.length) throw new Error("Cannot calibrate from unscored observations");
+  const worstItems = [...scored]
     .sort((a, b) => a.combinedScore - b.combinedScore)
     .slice(0, 6)
     .map((it) => ({
@@ -615,7 +618,7 @@ export async function mutatePersonalityWithAnchors(options: {
       diagnostic: it.diagnostic,
     }));
 
-  const meanScore = items.reduce((s, x) => s + x.combinedScore, 0) / Math.max(1, items.length);
+  const meanScore = scored.reduce((s, x) => s + x.combinedScore, 0) / scored.length;
 
   const modeLabel =
     mode === "dreaming"

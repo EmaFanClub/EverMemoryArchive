@@ -140,8 +140,8 @@ export function appendColdArchiveRecord(
           entry.sceneId,
           item.turnIndexInScene,
           item.inputText,
-          item.committedOS || item.predictedOS || "",
-          item.gtActionText || item.predictedAction || "",
+          item.committedOS ?? "",
+          item.gtActionText ?? "",
           archivedAt,
         );
       }

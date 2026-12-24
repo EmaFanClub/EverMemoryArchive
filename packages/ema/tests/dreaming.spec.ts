@@ -7,6 +7,8 @@ import {
   loadOrCreateCognitiveState,
   type LlmCallResponse,
 } from "../src/index.js";
+import { evaluateSceneInHindsight } from "../src/dreaming/hindsight-evaluator.js";
+import { turnsToMemoryItems } from "../src/dreaming/micro-dream-types.js";
 import { EmaDreamEngine, startParallelRouteSessionConsolidator } from "../src/dreaming/dreamer.js";
 
 function makeMockMetrics() {
@@ -21,8 +23,44 @@ function makeMockMetrics() {
   };
 }
 
+it("does not backfill unobserved OS, feedback or scores, including old archives", async () => {
+  const items = turnsToMemoryItems("scene", ["", "authored", "legacy", ""].map((latentOS, i) => ({
+    turnId: String(i), turnIndex: i + 1, latentOS, channel: i ? "second" : "first",
+    timestamp: "now", sender: "speaker", inputText: "hi", actionText: "hello",
+  })));
+  expect(items.every(it => it.combinedScore === null)).toBe(true);
+  delete items[2].origin;
+  items[3].gtActionText = ""; // unconfirmed post, not even a poor performance
+  const client = new PenguinServerLLMClient({ baseUrl: "http://fixture.invalid" });
+  const personality = {version:"v", coreIdentity:"i", emotionalDynamics:[], speechStyleRules:[], antiOocConstraints:[]};
+  const scores = items.slice(0, 3).map(it => ({
+    turnId: it.turnId, actionScore: 80, osScore: 30, synthesizedDreamOS: "proposal",
+  })).reverse();
+  client.complete = async (prompt) => {
+    expect(prompt).not.toContain("legacy");
+    return {text:JSON.stringify(scores), thinking:"", sessionId:"stub", metrics:makeMockMetrics()};
+  };
+  const run = () => evaluateSceneInHindsight({
+    client, teacherCallOptions:{}, targetCharacter:"companion", protagonistCharacter:"visitor",
+    currentPersonality:personality, anchorPersonality:personality,
+    sceneId:"scene", sceneTitle:"test", sceneSetting:"fictional", items,
+  } as Parameters<typeof evaluateSceneInHindsight>[0]);
+  const {evaluations, calibratedItems} = await run();
+  expect(evaluations.map(e => [e.observedOS, e.osScore, e.combinedScore, e.nextInput])).toEqual([
+    [null, null, 80, null], ["authored", 30, 60, null], [null, null, 80, null],
+  ]);
+  expect(calibratedItems.map(i => i.committedOS)).toEqual(["", "proposal", ""]);
+  expect(calibratedItems.every(i => i.origin === "counterfactual")).toBe(true);
+  expect(items[1].committedOS).toBe("authored");
+  scores.push(scores[1]);
+  await expect(run()).rejects.toThrow(/matching scored/);
+  scores.pop();
+  scores[0].turnId = "unknown";
+  await expect(run()).rejects.toThrow(/matching scored/);
+});
+
 describe("EMA Dreaming & Parallel Background Consolidation Engine (RFC-0007)", () => {
-  it("runs the 3-phase dreaming loop (Hindsight -> Anchor-Preserving Mutation -> Counterfactual Replay Gate) in parallel with a Route Session", async () => {
+  it.each([undefined, true])("requires opt-in for gated persona changes, even after a low score and drift (opt-in: %s)", async allow => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-dream-test-"));
     const statePath = path.join(tmpDir, "state.json");
     const archivePath = path.join(tmpDir, "archive.sqlite");
@@ -122,6 +160,7 @@ describe("EMA Dreaming & Parallel Background Consolidation Engine (RFC-0007)", (
           };
         }
         if (prompt.includes("梦境自省人格校准器 (Dreaming Persona Consolidator)")) {
+          expect(allow).toBe(true);
           return {
             text: JSON.stringify({
               mutationReason: "强化日常简短问候时严禁使用客服套话的温和回应法则",
@@ -189,6 +228,7 @@ describe("EMA Dreaming & Parallel Background Consolidation Engine (RFC-0007)", (
         targetCharacter: "Alice",
         protagonistCharacter: "Bob",
         companionAgentId: "alice_agent",
+        ...(allow ? {allowPersonaRefinement:true} : {}),
         mutationScoreThreshold: 84,
         archiveDbPath: archivePath,
         statePath,
@@ -220,12 +260,25 @@ describe("EMA Dreaming & Parallel Background Consolidation Engine (RFC-0007)", (
     expect(dreamRes).not.toBeNull();
     expect(dreamRes!.compactionResult?.newL0Items).toHaveLength(1);
     expect(dreamRes!.evaluatedSceneCount).toBe(1);
+    // Neither a proposed arc nor an ideal reply can backfill this action-only scene.
+    expect(state.memoryIndex.find(it => it.sceneId === "live_001")?.innerOSArc).toBe("");
     expect(dreamRes!.driftFailureCount).toBe(1);
-    expect(dreamRes!.personalityMutated).toBe(true);
+    expect(dreamRes!.personalityMutated).toBe(allow === true);
     expect(dreamRes!.personalityVersionBefore).toBe("P_0_0");
-    expect(dreamRes!.personalityVersionAfter).toBe("P_1_0");
-    expect(dreamRes!.replayScoreAfter!).toBeGreaterThan(dreamRes!.replayScoreBefore!);
-    expect(dreamRes!.gatePassed).toBe(true);
+    if (allow) {
+      expect(dreamRes!.personalityVersionAfter).toBe("P_1_0");
+      expect(dreamRes!.replayScoreAfter!).toBeGreaterThan(dreamRes!.replayScoreBefore!);
+      expect(dreamRes!.gatePassed).toBe(true);
+    } else {
+      expect(dreamRes!.personalityVersionAfter).toBe("P_0_0");
+      expect(dreamRes!.replayScoreAfter).toBeUndefined();
+      expect(dreamRes!.gatePassed).toBeNull();
+    }
+    const quiet = await dreamer.runDreamCycle(state);
+    expect(quiet.evaluatedTurnCount).toBe(0);
+    expect(quiet.meanDaytimeScore).toBeNull();
+    expect(quiet.gatePassed).toBeNull();
+    expect(quiet.personalityMutated).toBe(false);
     // Core anchor identity must remain locked
     expect(state.personality.coreIdentity).toBe(state.anchorPersonality.coreIdentity);
 

@@ -1,5 +1,6 @@
 // A bounded private retrospective. A source records an observed transition;
 // only a later, settled turn may associate a feeling or release an old one.
+import {planDetail} from "../../src/action-plan.ts";
 import {habitat,lingering} from "./reading.mjs";
 import {ACTIONS,ROOM,PLACES} from "./journal.mjs";
 import {IDS} from "./dwelling.mjs";
@@ -76,7 +77,8 @@ export function record(l,action,status,at,source,turn=null){
 
 export function outcome(l,req,now){
   // A private, authenticated broker receipt. No actor or prose from the page.
-  if(!exact(req,["op","action","status","at"])||req.op!=="outcome"||!number(req.at)||
+  const detail=planDetail(req?.status,req?.detail);
+  if(!exact(req,["op","action","status","at",...(detail?["detail"]:[])])||req.op!=="outcome"||!number(req.at)||
       !(Math.trunc(now)>=req.at&&Math.trunc(now)-req.at<=120)||
       !valid(req.action,req.status,"room"))return reject("invalid");
   if(l.pause)return reject("busy");
@@ -87,6 +89,7 @@ export function outcome(l,req,now){
   l.retrospect.events.at(-1).at=req.at;
   l.retrospect.events.sort((a,b)=>a.at-b.at);
   l.persist();
+  l.journal?.safe(l.journal.witnessed,req);
   return {ok:true};
 }
 

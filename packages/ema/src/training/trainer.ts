@@ -15,6 +15,7 @@ import type {
   CompressionPromptConfig,
   LlmCallMetrics,
   MemoryItem,
+  ScoredMemoryItem,
   SceneMemoryIndexItem,
   SceneWindow,
   TurnBundle,
@@ -291,7 +292,7 @@ export class EmaPersonaTrainer {
     scene: SceneWindow,
     predictions: ForwardPrediction[],
   ): Promise<{
-    items: MemoryItem[];
+    items: ScoredMemoryItem[];
     metrics: LlmCallMetrics[];
   }> {
     return evaluateScenePredictionsWithTarget({

@@ -1,4 +1,6 @@
 import test from "node:test";
+import {openLifeTurn} from "../../src/cognition/life-continuity.ts";
+import {reviewTrajectory} from "../../src/cognition/trajectory-review.ts";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {linkSync,mkdirSync,mkdtempSync,readFileSync,rmSync,unlinkSync} from "node:fs";
@@ -120,6 +122,89 @@ test("restart interrupts only unfinished rows; 23 records page once and expire o
   linkSync(j.file,other);
   assert.throws(()=>page(home,now),/invalid trajectory/);
   unlinkSync(other);
+});
+
+test("intention references survive restart without becoming tasks or exposing the theme",t=>{
+  const home=temp(t),j=new Journal(home,now),l=actor();
+  let prior;
+  function cycle(i,raw,options=["rest"],status="ok"){
+    const at=now+10*i;
+    j.begin(l,at);j.offered(l,{...offer(l),allowed:options});
+    const turn=j.key;
+    const {view,settle}=openLifeTurn({scope:"example",turn,now:at,normal:true,
+      options,potential:["rest","brew"],company:"near",prior});
+    assert.ok(!JSON.stringify(view).includes("goalSource"));
+    const {course,audit}=settle(raw,{spoken:false,motion:false,outside:false},()=>true);
+    j.selected(raw,audit);
+    if(status==="ok"){
+      prior=JSON.parse(JSON.stringify(course));
+      j.course(audit,"near",false);
+      if(raw.action==="brew")l.dwelling.current={key:turn,id:"brew",start:at,end:at+5};
+    }else l.fault="action";
+    j.finish(l,at+1,status);
+    return turn;
+  }
+  const first=cycle(0,{action:"rest",want:{name:"brew"},reach:{kind:"share",theme:"保密小事"}});
+  cycle(1,{action:"rest",reach:{id:1,choose:"wait"}});
+  cycle(2,{action:"rest",reach:{id:1,choose:"drop"}},["rest","brew"]);
+  cycle(3,{action:"brew"},["rest","brew"],"deferred");
+  const key=cycle(4,{action:"brew"},["rest","brew"]);
+  assert.ok(!prior.goal&&!prior.social);
+  const check=()=>{
+    const a=archive(home,now+50);
+    assert.equal(a.rows.length,4);
+    assert.equal(a.encounters.length,1);
+    assert.equal(a.rows[0].course.goalSource,first);
+    assert.ok(!JSON.stringify(a).includes("保密小事"));
+    const scope={actor:"demo",space:"test"};
+    const facts=[...a.rows,...a.encounters.map(e=>({...e,action:"attention",result:"unconfirmed",encounter:true}))];
+    const {intentions}=reviewTrajectory([{...scope,world:"demo",catalog:["brew","rest"],facts}],
+      {...scope,days:30,now:now+50,timeZone:"UTC"});
+    assert.deepEqual(intentions.map(p=>p.steps.map(s=>s.step)),[
+      ["formed","blocked","possible","attempted","chosen"],["formed","wait","dropped"]]);
+    return intentions[0].steps.at(-1).result;
+  };
+  assert.equal(check(),"started");
+  assert(j.result({key,id:"brew",start:now+40,end:now+45,status:"completed",at:now+45}));
+  assert.equal(check(),"completed");
+  const missing=project(100,now,{trigger:"timer",plan:{action:"brew"},course:{goal:"chosen"}});
+  assert.equal(missing.result,"unconfirmed");
+  assert.equal(missing.course,undefined);
+});
+
+test("a commitment, a matching lease and a timely receipt are different witnesses",()=>{
+  const p={step:"done",end:now+1,trigger:"timer",plan:{action:"rest"},
+    before:{revision:2},after:{revision:3},course:{change:"attempt",ref:9,source:1,
+      channel:"outside",delivery:"sent",reported:now+4}};
+  const view=(patch,t=now+8)=>project(1,now,{...p,...patch},t);
+  assert.equal(view({}).result,"applied");
+  assert.equal(view({},now+2).course.delivery,undefined);
+  assert.equal(view({}).course.delivery,"sent");
+  assert.equal(view({atCommit:p.before}).result,"unconfirmed");
+  assert.equal(view({step:"execute"}).result,"unconfirmed");
+  const plan={action:"brew"};
+  const receipt={action:"brew",stage:"completed",start:now,until:now+5,at:now+5};
+  const result=(diff,t)=>view({plan,execution:{...receipt,...diff}},t).result;
+  assert.equal(result({}),"completed");
+  assert.equal(result({stage:"cancelled",at:now+1}),"cancelled");
+  for(const change of [{at:now+2},{action:"music"},{start:now-1},{start:now+2},{stage:"started"}])
+    assert.equal(result(change),"unconfirmed");
+  assert.equal(result({},now+2),"unconfirmed");
+});
+
+test("separate plan receipts are optional, bounded and never create a life turn",t=>{
+  const home=temp(t),j=new Journal(home,now);
+  const detail={phase:"prepare",cause:"permission"};
+  const event={at:now,action:"hug",status:"cancelled",detail};
+  assert(!j.witnessed({...event,detail:{...detail,extra:secret}}));
+  assert(j.witnessed({...event,text:secret}));
+  assert(!j.witnessed(event));
+  assert.deepEqual(archive(home,now).receipts,[event]);
+  assert.equal(archive(home,now).rows.length,0);
+  assert.equal(archive(home,now-1).receipts,undefined);
+  assert.ok(!readFileSync(j.file).includes(Buffer.from(secret)));
+  j.clean(now+TTL);
+  assert.equal(archive(home,now).receipts,undefined);
 });
 
 test("only independently scheduled turns contribute to read-only 30-day review",t=>{

@@ -202,6 +202,15 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
     expect(valid.candidateActiveL0[0].order).toBe(2);
     const rolled = valid.nextMemoryIndex.find((m) => m.sceneId === "s1");
     expect(rolled?.rolledUpIntoEpochId).toBe("L1_1");
+
+    const withoutEvidence = planIndexMigration({
+      snapshotMemoryIndex: snapshotL0.map(s => ({...s,innerOSArc:""})), snapshotL1Index: [],
+      rawCandidateL1: [{epochId:"E",summary:"summary",sourceSceneIds:["s1"],emotionalEvolutionArc:"guess"}],
+      rawCandidateL0: [{sceneId:"s2",summary:"summary",innerOSArc:"guess"}],
+    });
+    expect(withoutEvidence.valid).toBe(true);
+    expect(withoutEvidence.candidateActiveL0[0].innerOSArc).toBe("");
+    expect(withoutEvidence.nextL1[0].emotionalEvolutionArc).toBe("");
   });
 
   it("summarizes one batch in isolation, retries invalid JSON without advancing and syncs on a current idle flush", async () => {

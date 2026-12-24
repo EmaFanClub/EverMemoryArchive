@@ -7,6 +7,7 @@ import type {
   MemoryItem,
   SceneMemoryIndexItem,
 } from "../cognition/types.js";
+import { liveItem } from "../cognition/turn-evidence.js";
 import { formatMemoryIndexMarkdown } from "../cognition/persona-mutator.js";
 import type { ColdArchiveEntry } from "../compaction/archive-store.js";
 
@@ -200,28 +201,16 @@ export interface CompressionDreamD1Result {
 }
 
 export function turnsToMemoryItems(sceneId: string, turns: LiveConversationTurn[]): MemoryItem[] {
-  return turns.map((t, idx) => ({
-    turnId: t.turnId,
-    sceneId,
-    turnIndexInScene: idx + 1,
-    inputText: `[${t.timestamp} | ${t.channel} | ${t.sender}] ${t.inputText}`,
-    predictedOS: t.latentOS,
-    committedOS: t.latentOS,
-    predictedAction: t.actionText,
-    gtActionText: t.actionText,
-    osConsistent: true,
-    osScore: 100,
-    actionScore: 100,
-    combinedScore: 100,
-    diagnostic: "Committed live turn archived by D_0 micro-dream",
-  }));
+  return turns.map((t, idx) => liveItem(
+    sceneId, turns, idx, `[${t.timestamp} | ${t.channel} | ${t.sender}] ${t.inputText}`,
+  ));
 }
 
 export function formatTurnsSnippet(turns: LiveConversationTurn[]): string {
   return turns
     .map(
       (t) =>
-        `- [${t.turnId} | ${t.timestamp} | ${t.channel} | ${t.sender}] Input: ${t.inputText} => OS: ${t.latentOS} => Action: ${t.actionText}`,
+        `- [${t.turnId} | ${t.timestamp} | ${t.channel} | ${t.sender}] Input: ${t.inputText} => OS: ${t.latentOS || "(未记录)"} => Action: ${t.actionText}`,
     )
     .join("\n");
 }
