@@ -19,7 +19,7 @@ const clockProtocol=[instructions[0],
 
 // One owner observation, one bounded decision. The host supplies the authorized
 // actor, priced model and transport. A check never opens a model stream.
-export async function decide({state,role,actorId,sub,core,config,model,assembleActorTurn,sdk,checking=false,root,signal}){
+export async function decide({state,role,actorId,sub,core,config,model,assembleActorTurn,sdk,checking=false,root,signal,welcomesContact}){
  let used=null,phase='setup'
  try{
   const {WorldActionRegistry,describeWorldActions,describeWorldFacts}=sdk
@@ -94,6 +94,7 @@ export async function decide({state,role,actorId,sub,core,config,model,assembleA
     const {lifeFrame}=await import("./life-frame.mjs")
     opportunity=lifeFrame(lifeSource,state,actor,sub,hd0Personal,hd0House)
     state.life=opportunity.view
+    if(state.life.outside&&welcomesContact?.())state.life.contactPreference='对方欢迎你主动来聊天。'
     uniConfig.system_prompt+=opportunity.prompt
   }
   let sight,details,image,visualText='',visionOffered=false
