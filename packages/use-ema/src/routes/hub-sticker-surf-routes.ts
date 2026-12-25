@@ -17,7 +17,7 @@ import {
   EmaStickerStore,
   fetchSurfImageToCache,
   type EmaGlobalConfig,
-  type SharedWorldHub,
+  type SimpleEmaRouter,
   type SurfFeedSource,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, listPersonas } from "../module.js";
@@ -56,7 +56,7 @@ function resolvePersonaId(
 }
 
 export function registerHubStickerAndSurfRoutes(
-  hub: SharedWorldHub,
+  host: { router: SimpleEmaRouter },
   companion: CompanionRuntime,
 ): { dispose: () => void } {
   const stores = new Map<string, { personaDir: string; store: EmaStickerStore }>();
@@ -77,7 +77,7 @@ export function registerHubStickerAndSurfRoutes(
     return store;
   };
 
-  hub.router.serve(
+  host.router.serve(
     "/world/personal/reactions",
     (ctx) => {
       if (ctx.method !== "GET") return jsonRes({ error: "GET required." }, 405);
@@ -97,7 +97,7 @@ export function registerHubStickerAndSurfRoutes(
     "Browse public reactions without importing them into a personal collection",
   );
 
-  hub.router.serve(
+  host.router.serve(
     "/world/personal/discoveries",
     (ctx) => {
       if (ctx.method !== "GET") return jsonRes({ error: "GET required." }, 405);
@@ -128,7 +128,7 @@ export function registerHubStickerAndSurfRoutes(
     "Browse cached public headlines, not user messages or personal memories",
   );
 
-  hub.router.serve(
+  host.router.serve(
     "/world/personal/stickers",
     (ctx) => {
       const latestCfg = companion.loadLatestConfig();
@@ -240,7 +240,7 @@ export function registerHubStickerAndSurfRoutes(
     "Manage companion sticker & meme vault (list, save/steal, remove)",
   );
 
-  hub.router.serve(
+  host.router.serve(
     "/world/surf/actions/browse",
     async (ctx) => {
       if (ctx.method !== "GET" && ctx.method !== "POST") {
@@ -292,7 +292,7 @@ export function registerHubStickerAndSurfRoutes(
     "Browse public hot/fun feeds (bilibili_popular, v2ex, hn, reddit, rss)",
   );
 
-  hub.router.serve(
+  host.router.serve(
     "/world/surf/actions/fetch-image",
     async (ctx) => {
       if (ctx.method !== "POST") {

@@ -8,22 +8,22 @@
 | --- | --- | --- |
 | 生活写者 `writer.sqlite` | [`acquireLifeLease`](../../packages/ema/src/life-lease.ts) 在恢复前取得；`Life` 持有 | [`Life.close`](../../packages/ema/runtime/life/service.mjs) 停止等待，等活动调用返回，清理能量账本后关租约 |
 | 托管角色 worker | [`LifeHost`](../../packages/use-ema/src/services/life-host.ts) 按角色持有 worker 和启停转换链 | 暂停或关闭时取消规划并等待对应 `close` |
-| 独立 Gate 与进程信号 | [`runOwner`](../../packages/ema/runtime/life/standalone.mjs) | `finally` 移除信号监听，关闭 gate，再关闭 Life |
+| Room、World 子进程 | [`ownChild`](../../packages/use-ema/src/children.ts) 保存进程句柄、IPC 和退出 Promise | 宿主卸载先断 IPC。正常退出等 exit，卡住的子进程在 5 秒后强制终止。父进程异常消失时，两个子进程各自监听 disconnect |
 | 前台回合与归档写锁 | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 和 [`withArchiveLock`](../../packages/use-ema/src/services/chat-session.ts) | 回合和短写各自在 `finally` 关闭 SQLite；前者覆盖推理，后者不等网络 |
-| World 注册与启动句柄 | [`createWorldHubInstance`](../../packages/ema/src/world-server.ts) 持有注册、授权端口、操作和 `start` 返回的句柄 | Hub 逆序释放；工厂外部打开的插件存储另由 setup 跟踪 |
-| 消息队列、延迟、暂存、备忘与调度器 | [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) | 取消订阅、停表、释放各自存储。并非所有在途工作都有可等待的结束点 |
+| World 注册与启动句柄 | [`createWorldHubInstance`](../../packages/ema/src/world-server.ts) 持有注册、授权端口、操作和 `start` 返回的句柄 | Hub 逆序释放；World 再关闭账本和按需打开的插件存储 |
+| 消息队列、延迟、备忘与调度器 | [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) | 取消订阅、停表、释放各自存储。并非所有在途工作都有可等待的结束点 |
 | 预算账本 | [`getOrCreateBudgetLedgerForPersona`](../../packages/use-ema/src/services/budget-ledger.ts) 按数据库路径缓存，主体变化时更换 | [`closeAllBudgetLedgers`](../../packages/use-ema/src/services/budget-ledger.ts) 关闭模块级缓存，不是单个角色的私有析构 |
 | 模型传输句柄 | [`runActorSession`](../../packages/ema/src/cognition/actor-session.ts) 决定复用与替换 | 前台持久会话不随本地句柄的丢弃自动删除；服务端历史有独立寿命 |
 
 ## 启动失败的边界
 
-[`UseEmaPlugin.setup`](../../packages/use-ema/src/index.ts) 在创建各 World、装配 Hub 和注册扩展路由的局部 `try` 内有清理。Hub 的启动循环也会回收已启动的句柄和未启动实例。这两层都有机会接触同一个实例，不能把它们当成严格的一次所有权转移。
+[`UseEmaPlugin.setup`](../../packages/use-ema/src/index.ts) 在同一个失败出口关闭 Life、子进程和父端资源栈。World 启动失败会拒绝 setup，不在父进程重建 Hub。Room 冷启动失败则收回本次子进程，下一次打开才能重试。
 
-工厂返回实例、挂载、向 Hub 移交、注册宿主退出回调是不同时间点。尤其是 Hub 已返回但扩展路由注册失败时，外层按 World 清理，并没有走正常的 `hub.dispose()`。随后预算接入、调度器启动也早于 `effect` 注册。
+在 World 中，工厂阶段由 [`boot`](../../packages/use-ema/src/world-main.ts) 负责尚未移交的实例。Hub 接手后，按启动顺序的反序释放已注册句柄，并在启动中断时清理未完成启动的实例。适配器清理先于账本和插件存储。
 
 ## 正常卸载与异步缺口
 
-插件登记的顺序是：等待 `life.dispose()`，然后依次调用 Companion、预算账本、Hub、插件存储的清理。第一步的拒绝没有被后面的逐项保护覆盖。
+宿主的退出回调先发起 Room、World 断开和 Life 停止，再等待，最后释放绑定、Companion、账本和媒体暂存。IPC 中断会拒绝未完成调用，不能据此认定平台没有收到消息，因此不会自动重发。
 
 - 本仓核对过的 Penguin Core `0.2.21` 中，`bootModules` 的 `drain` 同步调用 `dispose()`，不等待返回的 Promise。不能从注册了异步 `effect` 推断宿主已等完。升级宿主时重新核对这个契约。
 - [`EmaActivityScheduler.disposeAsync`](../../packages/ema/src/activities/scheduler.ts) 会等在途 tick；同步的 `dispose` 只是发起它。上层使用的是同步形式。

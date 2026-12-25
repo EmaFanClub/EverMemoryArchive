@@ -1,6 +1,6 @@
 import path from "node:path";
 import { Bind, Module } from "@prismshadow/penguin-core/plugin";
-import type { Plugin, ClassCtx } from "@prismshadow/penguin-core/plugin";
+import type { Plugin } from "@prismshadow/penguin-core/plugin";
 import {
   EmaWorld,
   type EmaCtx,
@@ -23,12 +23,22 @@ export class RealWorld extends EmaWorld {
   }
   start(ctx: EmaCtx): Disposable {
     if (!ctx.access) throw Error("请更新 EMA 宿主以启用 World 权限。");
-    return this.#broker.attach(ctx.access);
+    const attached = this.#broker.attach(ctx.access);
+    return { dispose: () => { attached.dispose(); this.dispose(); } };
+  }
+  dispose() { this.#broker.dispose(); }
+  ownerRequest(request: Request) {
+    return ownerRoutes(this.#broker).fetch(request);
   }
   interact(): Disposable {
     throw Error("Request access from a registered World. No chat or actor route.");
   }
 }
+export function createWorld({config}: {config: EmaGlobalConfig}) {
+  const file = path.join(config.world.dataDir, "real-world", "settings.json");
+  return new RealWorld(new RealityBroker({ file }));
+}
+
 @Module({
   contributes: {
     "PluginLibraryModule.cards": [
@@ -72,26 +82,20 @@ export class RealWorld extends EmaWorld {
   },
 })
 export class EmaRealWorldPlugin {
-  #broker?: RealityBroker;
+  #owner?: (req: Request) => Promise<Response>;
   @Bind("EmaRealityRoutes.routes") routes!: Hono;
-  @Bind("ema-real-world.world") world = (deps: { config: EmaGlobalConfig }): EmaWorld => {
-    const file = path.join(deps.config.world.dataDir, "real-world", "settings.json");
-    this.#broker ??= new RealityBroker({ file });
-    return new RealWorld(this.#broker);
+  @Bind("ema-real-world.world") world = (owner: (req: Request) => Promise<Response>) => {
+    this.#owner = owner;
+    return {
+      moduleUrl: import.meta.url,
+      dispose: () => { if (this.#owner === owner) this.#owner = undefined; },
+    };
   };
-  setup({ effect }: ClassCtx) {
-    // The factory is resolved by use-ema, not a global singleton. A missing
-    // host never causes a fallback to another user's data or global config.
+  setup() {
+    // Penguin authenticates the owner. This is never a /world/* route.
     this.routes = new Hono();
-    this.routes.all("*", (c) =>
-      this.#broker
-        ? ownerRoutes(this.#broker).fetch(c.req.raw)
-        : c.json({ error: "请先启用 EMA 工坊与现实世界插件。" }, 503),
-    );
-    effect(() => {
-      this.#broker?.dispose();
-      this.#broker = undefined;
-    });
+    this.routes.all("*", c => this.#owner?.(c.req.raw)
+      ?? c.json({ error: "请先启用 EMA 工坊与现实世界插件。" }, 503));
   }
 }
 const plugin: Plugin = { modules: [EmaRealWorldPlugin] };

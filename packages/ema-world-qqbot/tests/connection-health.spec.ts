@@ -12,6 +12,7 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import {
   EmaWorldQQBotPlugin,
+  createWorld,
   QQBotGatewayClient,
   createQQBotRestClient,
   createQQBotTokenManager,
@@ -109,7 +110,8 @@ it("routes a bound QQ group to its actor, records only the platform ACK and dedu
       sandbox: false,
       personaByOpenId: { "room-b": "other-actor" },
     };
-    const world = new EmaWorldQQBotPlugin().world({
+    expect(new EmaWorldQQBotPlugin().world().moduleUrl).toMatch(/^file:/);
+    const world = createWorld({
       config: { world: { qqbot } } as EmaGlobalConfig,
       store,
       dbPath: ":memory:",

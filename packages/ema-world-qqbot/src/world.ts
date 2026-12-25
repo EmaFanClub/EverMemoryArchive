@@ -171,9 +171,9 @@ export class QQBotWorld extends EmaWorld {
     });
   }
 
-  private responseGate?: (channel:string)=>boolean;
+  private responseGate?: QQBotOutboundDeps["canRespond"];
   private prepareResponse?: QQBotOutboundDeps["prepareResponse"];
-  bindResponseGate(gate:(channel:string)=>boolean, prepare:NonNullable<QQBotOutboundDeps["prepareResponse"]>){
+  bindResponseGate(gate:NonNullable<QQBotOutboundDeps["canRespond"]>, prepare:NonNullable<QQBotOutboundDeps["prepareResponse"]>){
     this.responseGate=gate;
     this.prepareResponse=prepare;
   }

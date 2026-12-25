@@ -2,8 +2,8 @@
  * Horizontal World plugin contribution contract for `@penguinharness/use-ema`.
  *
  * External world plugins (such as `@penguinharness/ema-world-qqbot`) contribute
- * metadata to `UseEmaPlugin.worlds` and bind a factory returning an `EmaWorld`
- * backed by the shared `SqliteWorldStore`.
+ * metadata to `UseEmaPlugin.worlds`. Only the World child imports the bound
+ * module to call its `createWorld` factory with its local `SqliteWorldStore`.
  */
 
 import { Interface, type Opaque, type Slot } from "@prismshadow/penguin-core/plugin";
@@ -113,15 +113,21 @@ export interface EmaWorldFactoryDeps {
   ) => Promise<{ updatedInPlace: boolean } | null>;
 }
 
-/** Code half bound by a world contributor on `UseEmaPlugin.worlds`. */
+/** Exported by the installed module. Never sent across IPC. */
 export type EmaWorldFactory = (deps: EmaWorldFactoryDeps) => Opaque<"EmaWorld", EmaWorld>;
+
+/** Code binding, not contribution data or a path taken from an API request. */
+export type WorldSource = (owner: Opaque<"WorldOwnerFetch", (req: Request) => Promise<Response>>) => {
+  moduleUrl: string;
+  dispose?: () => void;
+};
 
 /** Resolved external world plugin entry collected by `UseEmaPlugin`. */
 export interface RegisteredWorldPluginEntry extends EmaWorldContribution {
   contributionId: string;
   /** Host provenance, never read from data or supplied by a request. */
   installation?: string;
-  create: EmaWorldFactory;
+  moduleUrl: string;
 }
 
 /** The paired-device plugin validates the plan. Only UseEma owns the process. */
@@ -134,7 +140,7 @@ export type BindRoom = (start: Opaque<"RoomLaunch", RoomLaunch>) => () => void;
 export interface EmaWorldPluginRegistrySlots {
   rooms: Slot<{}, BindRoom>;
   /** External worlds contributed by horizontal world plugin packages. */
-  worlds: Slot<EmaWorldContribution, EmaWorldFactory>;
+  worlds: Slot<EmaWorldContribution, WorldSource>;
 }
 
 /** Read-only registry of horizontal world plugins collected by `UseEmaPlugin`. */
@@ -142,8 +148,4 @@ export interface EmaWorldPluginRegistrySlots {
 export abstract class EmaWorldPluginRegistry {
   abstract list(): readonly EmaWorldContribution[];
   abstract get(worldId: string): EmaWorldContribution | undefined;
-  abstract createInstance(
-    worldId: string,
-    deps: EmaWorldFactoryDeps,
-  ): Opaque<"EmaWorld", EmaWorld> | undefined;
 }

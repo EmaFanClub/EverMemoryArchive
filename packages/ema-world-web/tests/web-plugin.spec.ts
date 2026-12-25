@@ -8,6 +8,7 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import plugin, {
   EmaWorldWebPlugin,
+  createWorld,
   PACKAGE_NAME,
   WebWorld,
   WORLD_ID,
@@ -21,12 +22,13 @@ describe("@penguinharness/ema-world-web", () => {
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-world-web-test-"));
     try {
-      const cfg = ensureEmaGlobalConfig(path.join(tmpDir, "ema.toml"));
+      const cfg = ensureEmaGlobalConfig({ dataRoot: tmpDir });
       const dbPath = path.join(tmpDir, "web-world.sqlite");
       const store = SqliteWorldStore.open(path.join(tmpDir, "store.sqlite"), WORLD_ID);
       try {
         const instance = new EmaWorldWebPlugin();
-        const world = instance.world({ config: cfg, store, dbPath });
+        expect(instance.world().moduleUrl).toMatch(/^file:/);
+        const world = createWorld({ config: cfg, store, dbPath });
         expect(world).toBeInstanceOf(WebWorld);
         world.dispose?.();
       } finally {

@@ -26,13 +26,20 @@ export type ContextStage = "observed"|"included"|"contextReturned"|"contextFaile
 export interface ContextHandle {
   bind(line:object):void;
   supersede():void;
+  /** The original ephemeral buffer item was evicted. */
+  release?():void;
 }
 export type ContextSink = (notice:ContextNotice)=>ContextHandle|undefined;
+export interface ResponseAction {
+  valid(): boolean | Promise<boolean>;
+  posted(): void | Promise<void>;
+  cancel?(): void;
+}
 export interface ContextSource {
   bindContextPerception(sink:ContextSink):void;
   /** Only an acknowledged physical precondition can accompany a real outbound action. */
-  bindResponseGate?(available:(channel:string)=>boolean,
-    prepare:(channel:string,passive:boolean,via?:"phone"|"computer")=>Promise<{valid():boolean;posted():void|Promise<void>}>):void;
+  bindResponseGate?(available:(channel:string)=>boolean|Promise<boolean>,
+    prepare:(channel:string,passive:boolean,via?:"phone"|"computer")=>Promise<ResponseAction>):void;
 }
 export interface ContextTurn {
   include(line:object): boolean;

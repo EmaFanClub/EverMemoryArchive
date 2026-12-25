@@ -135,8 +135,9 @@ article pre { background: var(--soft); padding: 18px; font: 13px/1.7 var(--mono)
 .processes figcaption span, .edges span { color: var(--blue); font-size: 12px; --rule: solid }
 .processes span.launch { color: var(--green); --rule: dashed }
 .processes figcaption span::before { content: ""; display: inline-block; width: 24px; margin-right: 7px; border-top: 2px var(--rule); vertical-align: middle }
-.lanes { padding: 20px 4%; display: grid; gap: 16px }
-.lane { display: grid; grid-template-columns: minmax(0, 1.1fr) max(100px, 18%) minmax(0, 1fr); align-items: center }
+.lanes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); align-items: center; padding: 20px 4%; row-gap: 16px }
+.proc.parent { grid-row: 1 / 3; border-color: var(--blue) }
+.lane { display: grid; grid-template-columns: max(100px, 31%) minmax(0, 1fr); align-items: center }
 .proc { padding: 12px 16px; border: 1px solid var(--stroke); border-radius: 9px; background: var(--bg); box-shadow: 0 2px 3px var(--shadow) }
 .proc strong { display: flex; gap: 8px; align-items: center; font-size: 15px; margin-bottom: 4px }
 .proc svg { color: var(--mid); width: 17px; height: 17px }
@@ -228,12 +229,17 @@ mark { background: none; color: var(--blue); font-weight: 600 }
   .processes figcaption { gap: 4px 12px; flex-wrap: wrap; padding: 9px 12px }
   .processes figcaption strong { flex-basis: 100% }
   .processes figcaption span::before { width: 16px; margin-right: 5px }
-  .lanes { padding: 14px; gap: 22px }
-  .lane { grid-template-columns: 1fr }
-  .edges { flex-direction: row; justify-content: center; gap: 18px }
-  .edges span { padding: 9px 0 9px 9px; border-bottom: 0; border-left: 2px var(--rule) }
-  .edges span::after { bottom: 1px; left: -5px; transform: rotate(135deg) }
-  .edges .reverse::after { top: 1px; left: -5px; transform: rotate(-45deg) }
+  .lanes { padding: 14px; grid-template-columns: 1fr; gap: 0 }
+  .proc.parent { grid-row: auto }
+  .lane { grid-template-columns: 1fr; position: relative; padding-left: 24px }
+  .lane::before { content:""; position: absolute; left: 8px; top: 0; bottom: 0; border-left: 1px solid var(--stroke) }
+  .lane:last-child::before { bottom: auto; height: 21px }
+  .edges { flex-direction: row; gap: 12px; align-items: center; min-height: 42px }
+  .edges::before { content:""; position:absolute; width: 12px; top: 20px; left: 8px; border-top: 1px solid var(--stroke) }
+  .edges span { padding: 0; border: 0 }
+  .edges span::after { content:none }
+  .edges span::before { content:"↓ "; font-size: 14px }
+  .edges .reverse::before { content:"↑ " }
   .gridtable :is(table, tbody, tr) { display: block; font-size: 13px }
   .gridtable thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
   .gridtable tr { padding: 8px 12px }

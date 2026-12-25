@@ -1,5 +1,7 @@
 # @penguinharness/use-ema
 
+UseEma runs inside Penguin. It owns one attached World process (one Hub, all installed adapters) and one on-demand attached Room process. Life, Actor Session and memory stay in UseEma. See [startup and shutdown](../../docs/reference/boot.md).
+
 > Penguin Hybrid Plugin & Multi-Companion Studio for **EverMemoryArchive (EMA)**.
 > Installs via Penguin's Plugins page and opens automatically via `card.onboarding: "ema"`.
 

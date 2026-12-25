@@ -1,3 +1,4 @@
+import type { WorldClient } from "../src/world-client.js";
 import { Hono } from "hono";
 import * as penguin from "@prismshadow/penguin-core";
 import { penguinCore, planner } from "../src/services/life-model.js";
@@ -15,7 +16,6 @@ import {
   PenguinServerLLMClient,
   emptyMetrics,
   type EmaWorld,
-  type SharedWorldHub,
   updateEmaWorldConfig,
   updateEmaSensesSection,
 } from "@prism-shadow/EverMemoryArchive";
@@ -69,12 +69,12 @@ function expose(
   worlds.set(id, { setupStatus, setDefaultPersona } as EmaWorld);
 }
 async function call(verb: string, id?: string, opts: Record<string, unknown> = {}, who = caller, installed?: ReturnType<typeof teacherCommand>) {
-  const worldHub = {
-    registry: { get: (id: string) => worlds.get(id) },
+  const worldClient = {
+    adapters: worlds,
     router: { read: reload },
-  } as unknown as SharedWorldHub;
+  } as unknown as WorldClient;
   const getTtsSynthesizer = () => createSenseRuntime(cfg().configPath).refreshSensesFromConfig();
-  const command = installed ?? teacherCommand({ dataRoot, worldHub, getTtsSynthesizer }, worlds, life);
+  const command = installed ?? teacherCommand({ dataRoot, worldClient, getTtsSynthesizer }, worlds, life);
   let action!: (...args: unknown[]) => Promise<void>;
   const flags = new Set<string>();
   let output = "",

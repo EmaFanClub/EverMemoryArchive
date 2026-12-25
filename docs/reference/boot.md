@@ -1,42 +1,36 @@
 # 宿主与启动
 
-同一个 Penguin 宿主可以加载 EMA 和 Room 两个插件。`ema world` 是客户端命令，不启动服务。
+EMA 有 **三个 main**。UseEma 是 Penguin 加载的父插件。它启动一个 World，在打开已配对的本机房间时再按需启动一个 Room。Life、Actor 和记忆都在 UseEma 内。
 
 ## 进程关系图
 
-[托管 Life 和独立 Life](life.md#谁拥有时钟) 都要先通过 [`acquireLifeLease`](../../packages/ema/src/life-lease.ts) 取得 `writer.sqlite` 的写锁。**同一份生活存档同时只能有一个写者。** 打开 Room 不会再启动一份 Life，也不会新建一份 [Actor Session](actor.md)。
+图表示启动和持有关系，不是在线快照。房间未打开时可以只有父进程和 World；安装更多适配器、创建更多角色都不会增加 main。
 
 ## 入口对照
 
-| 场景 | 源码入口 | 进程边界 |
+| 入口 | 启动位置 | 持有什么 |
 | --- | --- | --- |
-| Penguin 托管 | [`UseEmaPlugin.setup`](../../packages/use-ema/src/index.ts) | 宿主调用插件。`LifeHost` 在进程内调用 [`startClock`](../../packages/ema/runtime/life/managed.mjs)，不为每个角色启动子进程 |
-| 房间工作台 | [`homeRoutes`](../../packages/ema-world-room/src/device.ts) | [`EmaRoomPlugin.setup`](../../packages/ema-world-room/src/index.ts) 在宿主中注册路由。`status` 只查配对，`open` 才会连接或按需启动独立的 Room 服务 |
-| 独立居民 | [`runOwner`](../../packages/ema/runtime/life/standalone.mjs) | 单独启动的 Node 进程持有生活时钟。[`openGate`](../../packages/ema/runtime/life/gate.mjs) 在进程内监听本地套接字 |
-| 命令行 | [`runEmaCli`](../../packages/ema/src/cli.ts) | 每次执行 `ema` 都从这里分派子命令。`ema run` 进入 [`createMinimalPrototype`](../../packages/ema/src/minimal.ts)，不是托管入口 |
-
-[`runWorldCliCommand`](../../packages/ema/src/cli/world-commands.ts) 只处理 `ls`、`get`、`post` 和 `defer`，通过 [`resolveWorldHubConnection`](../../packages/ema/src/world-server.ts) 选择已运行的 Hub。它不会另开 HTTP 监听。
+| UseEma | Penguin 调用 [`UseEmaPlugin.setup`](../../packages/use-ema/src/index.ts) | 角色、生活时钟、[Actor Session](actor.md)、[记忆](memory.md)、工坊路由、输入队列和两个子进程句柄 |
+| World | [`WorldProcess.start`](../../packages/use-ema/src/world-client.ts) 启动 [`boot`](../../packages/use-ema/src/world-main.ts) | 一个 [`createWorldHubInstance`](../../packages/ema/src/world-server.ts) 创建的 Hub，统一挂载各 World 的适配器、权限端口和存储 |
+| Room | [`RoomProcess.start`](../../packages/use-ema/src/children.ts) 启动 [start.mjs](../../scripts/expression/room/start.mjs) | 本机 HTTP、房间画面、实况与交互。配对和取票仍由宿主内的 [`homeRoutes`](../../packages/ema-world-room/src/device.ts) 负责 |
 
 ## Penguin 装配顺序
 
-1. `setup` 解析项目数据目录和配置，用 [`collectWorldContributions`](../../packages/use-ema/src/index.ts) 收集 World 工厂。角色卡注册表在后面装配。此时注册信息还不是运行中的实例。
-2. 创建感知与媒体暂存、[`LifeHost`](../../packages/use-ema/src/services/life-host.ts) 和 [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts)。后者打开 `input-batcher.sqlite`、订阅批次，并在构造期间就发起 `flush()` 恢复待处理输入。发起不等于已经跑完。
-3. 逐个调用工厂，绑定感知和回复入口。[`createWorldHubInstance`](../../packages/ema/src/world-server.ts) 先注册各 World 的身份和操作，再调用 `start(ctx)`。随后挂上认知、记忆、贴纸等路由。
-4. 插件保存 Hub，接入 Bilibili 预算，调用 `startConfiguredActivitySchedulers`，再通过 `effect` 注册退出回调。这里有明确的[失败清理边界](resources.md)。
-5. [`collectPersonaContributions`](../../packages/use-ema/src/index.ts) 收集角色卡，设置 [`createUseEmaRoutes`](../../packages/use-ema/src/routes.ts) 和 [`teacherCommand`](../../packages/use-ema/src/services/teacher-setup.ts)，最后调用 [`LifeHost.restore`](../../packages/use-ema/src/services/life-host.ts)。它枚举绑定目录并异步排入恢复，不等待全部角色在线。
+1. [`collectWorldContributions`](../../packages/use-ema/src/index.ts) 读取已安装插件绑定的模块来源和元数据。[`collectPersonaContributions`](../../packages/use-ema/src/index.ts) 收集角色卡。两者都不启动角色或适配器。
+2. UseEma 创建 [`LifeHost`](../../packages/use-ema/src/services/life-host.ts) 与 [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts)，在父进程挂载认知、记忆、备忘等路由。
+3. [`ownChild`](../../packages/use-ema/src/children.ts) 使用 `fork`，明确指定 `detached: false`。World 从已安装模块调用 `createWorld`，绑定入站回调，创建 Hub，再把已挂载的能力和路由表交还父端。宿主不再创建备用 Hub。
+4. UseEma 接入房间工作台，挂载 [`createUseEmaRoutes`](../../packages/use-ema/src/routes.ts) 与 [`teacherCommand`](../../packages/use-ema/src/services/teacher-setup.ts)，注册卸载回调，调用 [`LifeHost.restore`](../../packages/use-ema/src/services/life-host.ts) 排入恢复。此后 Companion 才重放待处理输入并启动活动调度。
 
 ## 谁在运行
 
-注册表能列出一个 World，表示宿主发现了它。`start` 返回表示挂载步骤结束。能否连接平台、能否处理输入、能否发出消息，还要分别确认。详见 [World 与输入](world.md)。
+`/world/routes` 包含两侧的路由。认知和记忆请求在父进程处理；适配器请求经 [`worldFetch`](../../packages/use-ema/src/world-http.ts) 交给 World。反向入站、感知与送达回执走同一条 [IPC](../../packages/use-ema/src/world-ipc.ts)。[`runWorldCliCommand`](../../packages/ema/src/cli/world-commands.ts) 只处理 `ls`、`get`、`post`、`defer`，是客户端，不监听端口。
 
-`/health` 是工作台 API 的状态。托管 Life 的 `online`、`starting`、`paused`、`offline` 和 `unmanaged` 来自 [`LifeHost.status`](../../packages/use-ema/src/services/life-host.ts)。已能对话、已申请恢复、已有写者和最近一次主动发送成功是四件事。
+已注册、已挂载、平台已连接、消息已送达是不同状态。看 [World 与输入](world.md) 查适配器；看 [`LifeHost.status`](../../packages/use-ema/src/services/life-host.ts) 查角色；不要用工坊 `/health` 代替两者。
 
-## 独立服务与 Room
+## 打开与关闭房间
 
-[`assemble`](../../packages/ema/runtime/build-life.mjs) 在独立构建时把 `standalone.mjs` 打成镜像中的 `life/service.mjs`。不要把这个输出名误认成同名的源码入口。托管构建改用 `managed.mjs`。两端共用 [`Life.open`](../../packages/ema/runtime/life/service.mjs) 和 [`driveLife`](../../packages/ema/src/life-cycle.ts)，各自提供模型、等待与设备适配。
+[`open`](../../packages/ema-world-room/src/device.ts) 先向本机 `/workbench` 取票。只有明确拒绝连接且本机配对允许冷启动时，才校验 [`launchPlan`](../../packages/ema-world-room/src/launcher.ts) 并调用 UseEma 提供的启动函数。并发打开共享启动，不共享入场票。收到 ready 后保留 IPC。已经存在的外部服务不会被接管或终止。
 
-独立 Life 通过 [`invoke`](../../packages/ema/runtime/life/standalone.mjs) 按次运行 `plan.mjs` 做决策。安装并启用对应适配器时，浏览和联络也可以分别启动 `browser.mjs` 和 `private-route-cli.mjs`。这些子进程完成任务就退出。托管路径则直接调用 [`planner`](../../packages/use-ema/src/services/life-model.ts) 提供的决策函数。
+若配对对象在另一台机器，[`residentReader`](../../scripts/expression/room/server/resident.mjs) 通过 SSH 读取实况；[`studioBridge`](../../scripts/expression/room/server/studio.mjs) 将对话送往对应的 Penguin。Room 不在本地复制远端角色。
 
-**打开房间。** [`open`](../../packages/ema-world-room/src/device.ts) 先向本机 `/workbench` 申请访问票据。只有连接明确被拒绝（`ECONNREFUSED`）且配置了可用的 `penguin-v1` 启动器，才由 [`startRoom`](../../packages/ema-world-room/src/launcher.ts) 启动 [start.mjs](../../scripts/expression/room/start.mjs)。收到就绪通知后，宿主断开启动用的 IPC，再取票。连接超时不会触发启动。
-
-**连接另一台机器上的角色。** Room 通过 SSH 访问角色所在的主机。看实况时，[`residentReader`](../../scripts/expression/room/server/resident.mjs) 接收远端 `feed.mjs` 从 `now.json` [提取的活动状态](../../packages/ema/runtime/life/feed.mjs)。发文字时，[`studioBridge`](../../scripts/expression/room/server/studio.mjs) 通过远端的 [`postOnHost`](../../scripts/expression/room/server/studio.mjs) 请求 Penguin 的 `/persona/chat/receipt`，由 [`handleWorkbenchRequest`](../../packages/use-ema/src/module.ts) 交给 Studio。读取旧消息、探测回执和看实况都不会启动新的角色回合。
+插件卸载时，UseEma 在第一次等待前就断开两个子进程的 IPC。子进程在父端异常消失时也按断开信号退出。详见 [资源与退出](resources.md)。

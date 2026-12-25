@@ -8,7 +8,6 @@
 | --- | --- | --- |
 | [`createCompanionActivityScheduler`](../../packages/use-ema/src/services/companion-lifecycle.ts) | 未托管角色的空闲时钟；Life 持有时钟时仍提供投递政策和记录 | 分清谁安排下一次唤醒，谁处理路由、静默策略与送达统计 |
 | [`createMinimalPrototype`](../../packages/ema/src/minimal.ts) | `ema run` 使用独立批处理与回合链 | 明确 CLI 原型的去向，不能把它当成托管 Actor 的另一个名字 |
-| [`getOrCreateSharedWorldHub`](../../packages/ema/src/world-server.ts) | 独立服务及缺少注入 Hub 的调用者 | 保留独立用途；不要让已有宿主意外创建第二个 Hub |
 | [`privateChannel`](../../packages/use-ema/life/private-route.mjs) | 设备机会、平台确认与发言落盘的交接 | 保留真实回执语义和不盲目重发的边界；确认记忆如何消费 |
 | [`EmaMicroDreamEngine.runMicroDreamD0`](../../packages/ema/src/dreaming/micro-dream.ts) 中的轨迹读者 | 显式回放或没有注入 Actor 读者时读取模型轨迹 | 区分在线整理和离线轨迹，不把模型草稿重新当作在线发言 |
 

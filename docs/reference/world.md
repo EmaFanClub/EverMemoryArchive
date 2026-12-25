@@ -5,7 +5,7 @@
 ## QQ 来信经过哪里
 
 1. [`QQBotWorld.handleInboundEvent`](../../packages/ema-world-qqbot/src/world.ts) 识别来信、目标与重复事件。观察桥也能送入现场事件。两条来源的去重条件并不完全相同。
-2. [`QQBotWorld.scheduleOnInboundHook`](../../packages/ema-world-qqbot/src/world.ts) 调用插件工厂接入的 `onInbound`。[`EmaWorldQQBotPlugin.world`](../../packages/ema-world-qqbot/src/index.ts) 将来信交给 `dispatchToCompanion`。
+2. [`QQBotWorld.scheduleOnInboundHook`](../../packages/ema-world-qqbot/src/world.ts) 调用插件工厂接入的 `onInbound`。[`createWorld`](../../packages/ema-world-qqbot/src/index.ts) 在 World 子进程接收来信，经 IPC 交给 UseEma 的 `dispatchToCompanion`。
 3. [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) 解析目标角色，取消相应延迟，向自己的 [`SimpleEmaInputBatcher`](../../packages/ema/src/input-batcher.ts) 推送输入。返回 `handledByAgent: true` 表示由伴侣管线接手，不能据此声称已经回复。
 4. 批次回调复核接收者，经 [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 进入 [`inbound`](../../packages/use-ema/src/services/world-dispatch.ts) 和 [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts)。原始输入与匹配本次路线的确认发言在提交时进入日志，之后才通知记忆整理。
 
@@ -22,10 +22,10 @@
 
 ## 声明能力与实际动作
 
-- [`EmaWorldPluginRegistry`](../../packages/use-ema/src/world-contract.ts) 描述可用工厂；[`EmaWorld`](../../packages/ema/src/interfaces.ts) 定义 `start` 和 `interact`。一个工厂存在，不代表此时已经创建实例。
+- [`EmaWorldPluginRegistry`](../../packages/use-ema/src/world-contract.ts) 只列元数据，不能在宿主创建实例；[`EmaWorld`](../../packages/ema/src/interfaces.ts) 定义 `start` 和 `interact`。由 World 子进程加载已安装模块并调用工厂。
 - [`WorldAccess`](../../packages/ema/src/world-access.ts) 管理跨 World 的操作授权。发现了提供者、获得授权、实际执行成功分别有不同的证据。[授权规则](../WORLD-ACCESS.md)
 - [`BilibiliWorld.start`](../../packages/ema-world-bilibili/src/world.ts) 挂接读写端点。QQ 收到原始视频链接，只证明链接到达；不能推断角色已经选择打开、看到了画面，或 Room 收到了活动状态。
-- [`RealWorld.start`](../../packages/ema-real-world/src/index.ts) 接入受授权的环境数据。房间插件则贡献工作台和 HTTP 路由，不是 `UseEmaPlugin.worlds` 的提供者。
+- [`RealWorld.start`](../../packages/ema-real-world/src/index.ts) 接入受授权的环境数据。房间插件通过 UseEmaPlugin.rooms 绑定启动器，另有工作台和 HTTP 路由，不是 `UseEmaPlugin.worlds` 的提供者。
 - 除了清单里的贡献，宿主还可以按配置加入 [`VrcWorld`](../../packages/ema/src/worlds/vrc.ts)，Hub 内部也会创建 [`PenguinChannelWorld`](../../packages/ema/src/worlds/penguin-channel-world.ts)。所以不能把贡献者数量当作运行实例数。
 
 ## 分享视频后 Room 能看见什么

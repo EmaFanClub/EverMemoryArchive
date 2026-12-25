@@ -50,6 +50,7 @@ export default defineConfig([
   {
     entry: {
       index: "src/index.ts",
+      "world-main": "src/world-main.ts",
       module: "src/module.ts",
       "persona-contract": "src/persona-contract.ts",
       "world-contract": "src/world-contract.ts",

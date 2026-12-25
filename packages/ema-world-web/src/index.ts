@@ -2,7 +2,7 @@
  * @penguinharness/ema-world-web — Official Web Chatroom horizontal World plugin.
  *
  * Contributes to `UseEmaPlugin.worlds` (`worldId: "web"`) so `@penguinharness/use-ema`
- * mounts `/world/web/*` onto the in-process `SharedWorldHub`.
+ * mounts `/world/web/*` in the World child's `SharedWorldHub`.
  */
 
 import fs from "node:fs";
@@ -84,21 +84,23 @@ function resolvePrimaryCompanionInfo(cfg: EmaGlobalConfig): { id: string; name: 
   },
 })
 export class EmaWorldWebPlugin {
-  @Bind("ema-world-web.world") world = (deps: {
-    config: EmaGlobalConfig;
-    store: SqliteWorldStore;
-    dbPath: string;
-  }): EmaWorld => {
-    const companion = resolvePrimaryCompanionInfo(deps.config);
-    return new WebWorld({
-      initialSessions: deps.config.world.web.initialSessions,
-      companionId: companion.id,
-      companionName: companion.name,
-      dbPath: deps.config.world.web.dbPath || deps.dbPath,
-      heartbeatIntervalMs: 0,
-    });
-  };
+  @Bind("ema-world-web.world") world = () => ({ moduleUrl: import.meta.url });
 }
+
+export const createWorld = (deps: {
+  config: EmaGlobalConfig;
+  store: SqliteWorldStore;
+  dbPath: string;
+}): EmaWorld => {
+  const companion = resolvePrimaryCompanionInfo(deps.config);
+  return new WebWorld({
+    initialSessions: deps.config.world.web.initialSessions,
+    companionId: companion.id,
+    companionName: companion.name,
+    dbPath: deps.config.world.web.dbPath || deps.dbPath,
+    heartbeatIntervalMs: 0,
+  });
+};
 
 export * from "./types.js";
 export * from "./world.js";

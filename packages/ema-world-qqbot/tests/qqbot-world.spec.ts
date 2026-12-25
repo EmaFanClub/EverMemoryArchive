@@ -7,6 +7,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import {
   SimpleEmaInputBatcher,
   SimpleEmaRouter,
+  ensureEmaGlobalConfig,
   SqliteWorldStore,
   type EmaCtx,
   type EmaInput,
@@ -150,7 +151,7 @@ describe("@penguinharness/ema-world-qqbot", () => {
     });
 
     const router = new SimpleEmaRouter();
-    const batcher = new SimpleEmaInputBatcher({ debounceMs: 5, maxWaitMs: 20 });
+    const batcher = new SimpleEmaInputBatcher({ dbPath: ":memory:", debounceMs: 5, maxWaitMs: 20 });
     const received: EmaInput[] = [];
     batcher.onBatch((batch) => {
       received.push(...batch);
@@ -336,7 +337,7 @@ describe("@penguinharness/ema-world-qqbot", () => {
     const config={dbPath:":memory:",appId:"fixture",appSecret:"fixture",transport:"passive" as const,sandbox:false};
     const auth=createQQBotTokenManager({...config,fetchImpl:mock});
     const world=createQQBotWorld({config,store,auth,rest:createQQBotRestClient({auth,fetchImpl:mock}),now:()=>now});
-    const inputBatcher=new SimpleEmaInputBatcher({debounceMs:5,maxWaitMs:20});
+    const inputBatcher=new SimpleEmaInputBatcher({dbPath:":memory:",debounceMs:5,maxWaitMs:20});
     const handle=world.start({router,inputBatcher} as unknown as EmaCtx);
     try{
       await world.handleInboundEvent({eventType:"GROUP_AT_MESSAGE_CREATE",data:{
@@ -948,7 +949,7 @@ describe("@penguinharness/ema-world-qqbot", () => {
 
   it("supports headless SSH setup and status --no-probe without ever printing appSecret", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-qqbot-cli-"));
-    const configPath = path.join(tmpDir, "config.toml");
+    const { configPath } = ensureEmaGlobalConfig({ dataRoot: tmpDir });
     const secretFile = path.join(tmpDir, "qqbot.secret");
     const secretValue = "ultra-secret-token-never-print-999";
     fs.writeFileSync(secretFile, `${secretValue}\n`, { mode: 0o600 });

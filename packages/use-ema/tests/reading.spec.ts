@@ -8,7 +8,6 @@ import {
   readDiscoveryShelf,
   refreshDiscoveryShelf,
   SimpleEmaRouter,
-  type SharedWorldHub,
   type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
 import { registerHubStickerAndSurfRoutes } from "../src/routes/hub-sticker-surf-routes.js";
@@ -219,7 +218,7 @@ describe("an actor can pick up one thread on its own time", () => {
       })),
     }));
     const w = readingWindow(d, pin, readDiscoveryShelf(d, pin, now), now);
-    const hub = { router: new SimpleEmaRouter() } as SharedWorldHub;
+    const hub = { router: new SimpleEmaRouter() };
     const cfg = {
       personasDir: base,
       activities: { personas: { demo: pin } },

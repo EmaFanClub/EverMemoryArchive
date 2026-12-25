@@ -554,7 +554,8 @@ export class ObserverGroupContextBuffer {
   private readonly maxPerGroup: number;
   private readonly ttlMs: number;
 
-  constructor(options?: { maxGroups?: number; maxPerGroup?: number; ttlMs?: number }) {
+  constructor(options?: { maxGroups?: number; maxPerGroup?: number; ttlMs?: number },
+    private readonly onDrop?: (item: ObserverGroupContextMessage) => void) {
     this.maxGroups = options?.maxGroups ?? OBSERVER_CONTEXT_MAX_GROUPS;
     this.maxPerGroup = options?.maxPerGroup ?? OBSERVER_CONTEXT_MAX_MESSAGES_PER_GROUP;
     this.ttlMs = options?.ttlMs ?? OBSERVER_CONTEXT_TTL_MS;
@@ -565,7 +566,11 @@ export class ObserverGroupContextBuffer {
     if (!list) return [];
     const cutoff = nowMs - this.ttlMs;
     // Enforce retention strictly by wall-clock receipt time (`receivedAt`) so spoofed future eventTime never pins rows.
-    const kept = list.filter((m) => m.receivedAt >= cutoff && m.eventTime >= cutoff);
+    const kept = list.filter(m => {
+      if (m.receivedAt >= cutoff && m.eventTime >= cutoff) return true;
+      this.onDrop?.(m);
+      return false;
+    });
     if (kept.length === 0) {
       this.groups.delete(groupId);
       return [];
@@ -575,12 +580,17 @@ export class ObserverGroupContextBuffer {
   }
 
   clear(): void {
+    if (this.onDrop) for (const list of this.groups.values()) list.forEach(this.onDrop);
     this.groups.clear();
   }
 
   forget(groupId: string, messageId: string): void {
     const list = this.groups.get(groupId);
-    if (list) this.groups.set(groupId, list.filter(m => m.messageId !== messageId));
+    if (list) this.groups.set(groupId, list.filter(m => {
+      if (m.messageId !== messageId) return true;
+      this.onDrop?.(m);
+      return false;
+    }));
   }
 
   record(msg: ObserverGroupContextMessage, nowMs: number = Date.now(),
@@ -605,7 +615,10 @@ export class ObserverGroupContextBuffer {
     if (!this.groups.has(normalized.groupId)) {
       if (this.groups.size >= this.maxGroups) {
         const oldestKey = this.groups.keys().next().value;
-        if (oldestKey !== undefined) this.groups.delete(oldestKey);
+        if (oldestKey !== undefined) {
+          if (this.onDrop) this.groups.get(oldestKey)?.forEach(this.onDrop);
+          this.groups.delete(oldestKey);
+        }
       }
       list = [];
       this.groups.set(normalized.groupId, list);
@@ -618,7 +631,8 @@ export class ObserverGroupContextBuffer {
     list.push(normalized);
     list.sort((a, b) => a.eventTime - b.eventTime);
     if (list.length > this.maxPerGroup) {
-      list.splice(0, list.length - this.maxPerGroup);
+      const removed = list.splice(0, list.length - this.maxPerGroup);
+      if (this.onDrop) removed.forEach(this.onDrop);
     }
     // Refresh insertion order for LRU group eviction
     this.groups.delete(normalized.groupId);

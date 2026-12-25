@@ -13,31 +13,19 @@
 import fs from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
+import type { IncomingMessage } from "node:http";
+import type { Socket } from "node:net";
 import { Bind, Interface, Module, Provide, Use } from "@prismshadow/penguin-core/plugin";
 import type { ClassCtx, Plugin } from "@prismshadow/penguin-core/plugin";
 import type { Hono } from "hono";
 import {
-  DEFAULT_BUDGET_POLICY,
   DEFAULT_PENGUIN_PROJECT_ID,
   EMA_APP_ID,
   EmaMediaScratchpad,
-  SqliteWorldStore,
-  VrcWorld,
-  createWorldHubInstance,
   ensureEmaGlobalConfig,
-  loadEmaGlobalConfig,
-  validateBudgetPolicyConfig,
-  type EmaBudgetLedger,
-  type EmaBudgetPolicyConfig,
-  type EmaWorld,
-  type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
-import {
-  assertSafeId,
-  closeAllBudgetLedgers,
-  getOrCreateBudgetLedgerForPersona,
-  listPersonas,
-} from "./module.js";
+import { assertSafeId, closeAllBudgetLedgers } from "./module.js";
+import { WorldProcess } from "./world-client.js";
 import {
   EmaPersonaRegistry,
   type BuiltinPersonaEntry,
@@ -48,8 +36,7 @@ import {
   EmaWorldPluginRegistry,
   type BindRoom,
   type EmaWorldContribution,
-  type EmaWorldFactory,
-  type EmaWorldFactoryDeps,
+  type WorldSource,
   type RegisteredWorldPluginEntry,
 } from "./world-contract.js";
 import { createUseEmaRoutes } from "./routes.js";
@@ -95,24 +82,16 @@ export abstract class PenguinSetupUsage {
 
 const RESERVED_WORLD_IDS = new Set(["channel", "routes"]);
 
-function closeStoresReverse(stores: SqliteWorldStore[]): void {
-  for (let i = stores.length - 1; i >= 0; i--) {
-    try {
-      stores[i].close();
-    } catch {
-      // Ignore already-closed store so every remaining store is still closed.
-    }
-  }
-}
-
 function collectWorldContributions(
   rawContributions: ReadonlyArray<{ id: string; from?: string; data: unknown; code?: unknown }>,
+  client: WorldProcess,
+  mounts: DisposableStack,
 ): Map<string, RegisteredWorldPluginEntry> {
   const worldsById = new Map<string, RegisteredWorldPluginEntry>();
   for (const entry of rawContributions) {
     const data = entry.data as unknown as EmaWorldContribution;
-    const factory = entry.code as EmaWorldFactory | undefined;
-    if (typeof data?.worldId !== "string" || typeof factory !== "function") continue;
+    const source = entry.code as WorldSource | undefined;
+    if (typeof data?.worldId !== "string" || typeof source !== "function") continue;
     let safeWorldId: string;
     try {
       safeWorldId = assertSafeId(data.worldId, "worldId");
@@ -127,19 +106,17 @@ function collectWorldContributions(
     if (worldsById.has(safeWorldId)) {
       throw new Error(`[use-ema] Duplicate world contribution for worldId '${safeWorldId}'.`);
     }
+    const { moduleUrl, dispose } = source(req => client.ownerRequest(safeWorldId, req));
+    if (dispose) mounts.defer(dispose);
+    const url = new URL(moduleUrl);
+    if (url.protocol !== "file:") throw Error("Expected an installed World module: " + safeWorldId);
     worldsById.set(safeWorldId, {
       contributionId: entry.id,
-      // Penguin supplies "from" for an installed contribution. Never trust a
-      // self-reported package/world name alone. Direct/test contributions
-      // without host provenance can only request a session grant.
-      installation:
-        entry.from?.trim() && entry.id
-          ? createHash("sha256")
-              .update(
-                JSON.stringify([entry.from, entry.id, Function.prototype.toString.call(factory)]),
-              )
-              .digest("hex")
-          : undefined,
+      moduleUrl,
+      // Only installed code, not self-reported metadata, can carry a persistent grant.
+      installation: entry.from?.trim() && entry.id
+        ? createHash("sha256").update(JSON.stringify([entry.from, entry.id])).update(fs.readFileSync(url)).digest("hex")
+        : undefined,
       operations: Array.isArray(data.operations) ? data.operations : undefined,
       worldId: safeWorldId,
       displayName:
@@ -150,7 +127,6 @@ function collectWorldContributions(
       packageName: typeof data.packageName === "string" ? data.packageName : undefined,
       capabilities: data.capabilities,
       configFields: Array.isArray(data.configFields) ? data.configFields : undefined,
-      create: factory,
     });
   }
   return worldsById;
@@ -267,30 +243,10 @@ export class UseEmaPlugin {
   @Provide() worldPluginRegistry!: EmaWorldPluginRegistry;
   @Bind("UseEmaRoutes.routes") routes!: Hono;
   @Bind("use-ema.cli.setup") teacher!: CliCommandCode;
-  worldHub!: SharedWorldHub;
-  private mountedWorlds = new Map<string, EmaWorld>();
+  private world!: WorldProcess;
 
-  /**
-   * Optional HTTP Upgrade hook for worlds that accept inbound WebSocket connections
-   * (e.g. Reverse OneBot 11 Universal WebSocket at `/world/qqbot/observer/ws`).
-   */
-  handleUpgrade(req: any, socket: any, head: Buffer): boolean {
-    const pathname = (() => {
-      try {
-        return new URL(req.url || "/", "http://localhost").pathname;
-      } catch {
-        return "";
-      }
-    })();
-    if (pathname === "/world/qqbot/observer/ws") {
-      const qqbot = this.mountedWorlds.get("qqbot") as
-        | (EmaWorld & { handleObserverWsUpgrade?: (r: any, s: any, h: Buffer) => boolean })
-        | undefined;
-      if (qqbot?.handleObserverWsUpgrade) {
-        return qqbot.handleObserverWsUpgrade(req, socket, head);
-      }
-    }
-    return false;
+  handleUpgrade(req: IncomingMessage, socket: Socket, head: Buffer): boolean {
+    return this.world?.handleUpgrade(req, socket, head) ?? false;
   }
 
   async setup({ contributions, effect }: ClassCtx) {
@@ -312,245 +268,80 @@ export class UseEmaPlugin {
     }
     const emaConfig = ensureEmaGlobalConfig({ dataRoot, emaDataDir });
 
-    // Built-in, opt-in contribution. Never start a desktop client from Penguin.
-    const vrcAgent = process.env.EMA_VRC_AGENT_ID?.trim();
-    const worldsById = collectWorldContributions([
-      ...(contributions.worlds ?? []),
-      ...(vrcAgent
-        ? [
-            {
-              id: "ema-world-vrc.world",
-              data: {
-                worldId: "vrc",
-                displayName: "VRChat",
-                description: "本地 Profile 1，由操作者启动；不自动登录或进房。",
-                packageName: "@penguinharness/use-ema",
-              },
-              code: () => new VrcWorld(vrcAgent),
-            },
-          ]
-        : []),
-    ]);
-    const contributedWorldMeta: EmaWorldContribution[] = [...worldsById.values()].map(
-      ({ create: _create, contributionId: _cid, installation: _install, ...meta }) => meta,
-    );
-    this.worldPluginRegistry = {
-      list: () => contributedWorldMeta,
-      get: (worldId: string) => {
-        const found = worldsById.get(worldId);
-        if (!found) return undefined;
-        const { create: _create, contributionId: _cid, installation: _install, ...meta } = found;
-        return meta;
-      },
-      createInstance: (worldId: string, deps: EmaWorldFactoryDeps) => {
-        const found = worldsById.get(worldId);
-        return found ? found.create(deps) : undefined;
-      },
-    };
-
+    const room = new RoomProcess();
+    const world = this.world = new WorldProcess();
+    const mounts = new DisposableStack();
     const senses = createSenseRuntime(emaConfig.configPath);
-    const mediaScratchpad = new EmaMediaScratchpad({
-      dir: path.join(emaConfig.world.dataDir, "media-scratchpad"),
-      getAudioTranscriber: senses.getSttTranscriber,
-    });
     const life = new LifeHost(dataRoot, emaConfig, undefined, undefined, async (method, path, body) => {
       const res = await this.routes.request("/world/qqbot/" + path, {
         method, ...(body && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
       });
       return res.json();
     });
-    const companion = createCompanionRuntime({
-      lifeOwnsClock: id => life.ownsClock(id),
-      dataRoot,
-      emaConfig,
-      getWorldHub: () => this.worldHub,
-      mountedWorlds: this.mountedWorlds,
-      mediaScratchpad,
-    });
-
-    const extraWorlds: Array<{
-      worldId: string;
-      world: EmaWorld;
-      installation?: string;
-      operations?: EmaWorldContribution["operations"];
-    }> = [];
-    const worldStores: SqliteWorldStore[] = [];
-    let hub: SharedWorldHub;
+    let stopping: Promise<void> | undefined;
+    const stop = () => stopping ??= (async () => {
+      // Penguin can drain effects synchronously: initiate BOTH disconnects before awaiting anything.
+      const closing = [room.dispose(), world.dispose(), life.dispose()];
+      try { await Promise.all(closing); }
+      finally { mounts.dispose(); }
+    })();
     try {
-      for (const [worldId, entry] of worldsById.entries()) {
-        const configuredDbPath =
-          emaConfig.world.customDbPaths && Object.hasOwn(emaConfig.world.customDbPaths, worldId)
-            ? emaConfig.world.customDbPaths[worldId]
-            : undefined;
-        const defaultDbPath =
-          worldId === "bilibili"
-            ? emaConfig.world.bilibili.dbPath
-            : worldId === "web"
-              ? emaConfig.world.web.dbPath
-              : path.join(emaConfig.world.dataDir, `${worldId}-world.sqlite`);
-        const dbPath =
-          typeof configuredDbPath === "string" && configuredDbPath.trim()
-            ? configuredDbPath
-            : defaultDbPath;
-        const isSelfManagedDbWorld = worldId === "bilibili" || worldId === "web";
-        const storeDbPath = isSelfManagedDbWorld
-          ? path.join(emaConfig.world.dataDir, `${worldId}-plugin-store.sqlite`)
-          : dbPath;
-        let lazyStore: SqliteWorldStore | null = null;
-        const store: SqliteWorldStore = isSelfManagedDbWorld
-          ? new Proxy({} as SqliteWorldStore, {
-              get(_target, prop) {
-                if (!lazyStore) {
-                  lazyStore = SqliteWorldStore.open(storeDbPath, worldId);
-                  worldStores.push(lazyStore);
-                }
-                const val = (lazyStore as any)[prop];
-                return typeof val === "function" ? val.bind(lazyStore) : val;
-              },
-            })
-          : (() => {
-              const opened = SqliteWorldStore.open(storeDbPath, worldId);
-              worldStores.push(opened);
-              return opened;
-            })();
-        const world = entry.create({
-          config: emaConfig,
-          store,
-          dbPath,
-          getTtsSynthesizer: senses.refreshSensesFromConfig,
-          dispatchToCompanion: companion.dispatchToCompanion,
-          enrichPendingMessage: companion.enrichPendingMessage,
-        });
-        this.mountedWorlds.set(worldId, world);
-        companion.bindPerception(worldId,world);
-        extraWorlds.push({
-          worldId,
-          world,
-          installation: entry.installation,
-          operations: entry.operations,
+      const entries = collectWorldContributions(contributions.worlds ?? [], world, mounts);
+      if (process.env.EMA_VRC_AGENT_ID?.trim()) {
+        if (entries.has("vrc")) throw Error("Duplicate World: vrc");
+        entries.set("vrc", {
+          contributionId: "ema-world-vrc.world", moduleUrl: "builtin:vrc",
+          worldId: "vrc", displayName: "VRChat", packageName: USE_EMA_PACKAGE,
+          description: "本地 Profile 1，由操作者启动；不自动登录或进房。",
         });
       }
-
-      hub = createWorldHubInstance({
-        configPath: emaConfig.configPath,
-        extraWorlds,
-        // Studio currently hosts the personal EMA app of the default project.
-        // Take this boundary from the host, not a query parameter/persona.
-        accessOwner: {
-          owner: path.resolve(dataRoot || emaConfig.world.dataDir),
-          project:
-            EMA_APP_ID +
-            ":" +
-            DEFAULT_PENGUIN_PROJECT_ID +
-            ":" +
-            path.resolve(emaConfig.configPath),
-        },
-      });
-
-      registerHubCognitiveRoutes(hub, { companion, senses });
-      registerHubMemoryAndMemoRoutes(hub, companion);
-      registerHubStickerAndSurfRoutes(hub, companion);
-    } catch (err) {
-      this.mountedWorlds.clear();
-      for (let i = extraWorlds.length - 1; i >= 0; i--) {
-        try {
-          (extraWorlds[i].world as EmaWorld & { dispose?: () => void }).dispose?.();
-        } catch {
-          // Continue unwinding remaining worlds so no SQLite handle is leaked.
-        }
-      }
-      companion.dispose();
-      closeStoresReverse(worldStores);
-      throw err;
-    }
-
-    // Assign `this.worldHub` BEFORE booting activity schedulers so idle wakeups can reach mounted Worlds.
-    this.worldHub = hub;
-
-    // Attach dual-track BudgetGate & media sense ledger runtime to any budget-aware mounted World (e.g. BilibiliWorld)
-    const bilibiliWorldInstance = hub.registry?.get("bilibili") as
-      | (EmaWorld & {
-          attachBudgetRuntime?: (deps: {
-            projectConfigPath: string;
-            getPolicy: () => EmaBudgetPolicyConfig;
-            getLedger: () => EmaBudgetLedger | null;
-          }) => void;
-        })
-      | undefined;
-    if (bilibiliWorldInstance && typeof bilibiliWorldInstance.attachBudgetRuntime === "function") {
-      const projectConfigPath = path.join(
-        dataRoot,
-        "projects",
-        DEFAULT_PENGUIN_PROJECT_ID,
-        ".project_config.toml",
+      const worldPlugins = [...entries.values()].map(
+        ({ moduleUrl: _url, contributionId: _id, installation: _install, ...meta }) => meta,
       );
-      bilibiliWorldInstance.attachBudgetRuntime({
-        projectConfigPath,
-        getPolicy: (): EmaBudgetPolicyConfig => {
-          try {
-            const latest = loadEmaGlobalConfig(emaConfig.configPath);
-            return validateBudgetPolicyConfig(latest.budget);
-          } catch {
-            return validateBudgetPolicyConfig(emaConfig.budget ?? DEFAULT_BUDGET_POLICY);
-          }
-        },
-        getLedger: () => {
-          try {
-            const latest = loadEmaGlobalConfig(emaConfig.configPath);
-            const pid =
-              latest.world.bindings?.bilibili ||
-              latest.world.qqbot?.defaultPersona ||
-              listPersonas(latest.personasDir)[0]?.id;
-            if (!pid) return null;
-            return getOrCreateBudgetLedgerForPersona(pid, latest.personasDir);
-          } catch {
-            return null;
-          }
-        },
+      this.worldPluginRegistry = {
+        list: () => worldPlugins,
+        get: id => worldPlugins.find(entry => entry.worldId === id),
+      };
+      const byId = collectPersonaContributions(contributions.personas ?? []);
+      const builtinPersonas = [...byId.values()];
+      this.personaRegistry = {
+        list: () => builtinPersonas,
+        get: id => byId.get(id),
+      };
+
+      const mediaScratchpad = new EmaMediaScratchpad({
+        dir: path.join(emaConfig.world.dataDir, "media-scratchpad"),
+        getAudioTranscriber: senses.getSttTranscriber,
       });
-    }
-
-    const room = new RoomProcess();
-    for (const { code } of contributions.rooms ?? []) {
-      if (typeof code === "function") effect((code as BindRoom)(room.start));
-    }
-    companion.startConfiguredActivitySchedulers();
-
-    effect(async () => {
-      await Promise.all([room.dispose(), life.dispose()]);
-      for (const step of [
-        () => companion.dispose(),
-        () => closeAllBudgetLedgers(),
-        () => hub.dispose(),
-        () => closeStoresReverse(worldStores),
-      ]) {
-        try {
-          step();
-        } catch (err) {
-          console.warn("[use-ema] Warning during plugin teardown:", err);
-        }
+      mounts.defer(() => mediaScratchpad.dispose());
+      mounts.defer(closeAllBudgetLedgers);
+      const companion = createCompanionRuntime({
+        lifeOwnsClock: id => life.ownsClock(id),
+        dataRoot, emaConfig, worldClient: world, mediaScratchpad,
+      });
+      mounts.defer(companion.dispose);
+      registerHubCognitiveRoutes(world, { companion, senses });
+      registerHubMemoryAndMemoRoutes(world, companion);
+      registerHubStickerAndSurfRoutes(world, companion);
+      await world.start({ dataRoot, configPath: emaConfig.configPath, entries: [...entries.values()] }, companion);
+      for (const { code } of contributions.rooms ?? []) {
+        if (typeof code === "function") mounts.defer((code as BindRoom)(room.start));
       }
-    });
-
-    const byId = collectPersonaContributions(contributions.personas ?? []);
-    const builtinPersonas = [...byId.values()];
-    this.personaRegistry = {
-      list: () => builtinPersonas,
-      get: (personaId: string) => byId.get(personaId),
-    };
-    const runtime = {
-      dataRoot,
-      configPath: emaConfig.configPath,
-      life,
-      builtinPersonas,
-      worldPlugins: contributedWorldMeta,
-      worldHub: this.worldHub,
-      getTtsSynthesizer: senses.refreshSensesFromConfig,
-      checkProactiveOutboundBrake: companion.checkProactiveOutboundBrake,
-    };
-    this.routes = createUseEmaRoutes(runtime);
-    this.teacher = teacherCommand(runtime, this.mountedWorlds, life, this.usage);
-    life.restore();
+      const runtime = {
+        dataRoot, configPath: emaConfig.configPath, life, builtinPersonas, worldPlugins,
+        worldClient: world,
+        getTtsSynthesizer: senses.refreshSensesFromConfig,
+        checkProactiveOutboundBrake: companion.checkProactiveOutboundBrake,
+      };
+      this.routes = createUseEmaRoutes(runtime);
+      this.teacher = teacherCommand(runtime, world.adapters, life, this.usage);
+      effect(stop);
+      life.restore();
+      companion.start();
+    } catch (error) {
+      await stop();
+      throw error;
+    }
   }
 }
 
@@ -572,6 +363,8 @@ export type {
   EmaWorldFactoryDeps,
   EmaWorldPluginRegistrySlots,
   RegisteredWorldPluginEntry,
+  WorldSource,
+  RoomLaunch,
 } from "./world-contract.js";
 export { createUseEmaRoutes } from "./routes.js";
 export type { UseEmaRoutesDeps } from "./routes.js";

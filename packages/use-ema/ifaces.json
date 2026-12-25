@@ -1,5 +1,5 @@
 {
- "hash": "d31f04e8aedd770fc35e4e4d9c7d2c2527f0466034d81fb0477c08d8ae14ed18",
+ "hash": "4b2bb55fa568b27cc7e2cfeb76b1a8e2f5122353d5e16f2dc05d136cceb366f5",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -73,97 +73,6 @@
        }
       ]
      }
-    },
-    "createInstance": {
-     "params": [
-      {
-       "data": "string"
-      },
-      {
-       "object": {
-        "config": {
-         "data": {
-          "$ref": "@prism-shadow/EverMemoryArchive#EmaGlobalConfig"
-         }
-        },
-        "store": {
-         "opaque": "@prism-shadow/EverMemoryArchive#SqliteWorldStore"
-        },
-        "dbPath": {
-         "data": "string"
-        },
-        "getTtsSynthesizer": {
-         "fn": {
-          "params": [],
-          "returns": {
-           "oneOf": [
-            {
-             "iface": "@prism-shadow/EverMemoryArchive#EmaTtsSynthesizer"
-            },
-            {
-             "data": "null"
-            }
-           ]
-          }
-         }
-        },
-        "dispatchToCompanion": {
-         "fn": {
-          "params": [
-           {
-            "data": {
-             "$ref": "@penguinharness/use-ema#EmaWorldCompanionDispatchRequest"
-            }
-           }
-          ],
-          "returns": {
-           "promise": {
-            "data": [
-             "null",
-             "|",
-             {
-              "$ref": "@penguinharness/use-ema#EmaWorldCompanionDispatchResult"
-             }
-            ]
-           }
-          }
-         }
-        },
-        "enrichPendingMessage": {
-         "fn": {
-          "params": [
-           {
-            "data": {
-             "$ref": "@penguinharness/use-ema#EmaWorldMediaEnrichRequest"
-            }
-           }
-          ],
-          "returns": {
-           "promise": {
-            "data": [
-             "null",
-             "|",
-             {
-              "updatedInPlace": "boolean"
-             }
-            ]
-           }
-          }
-         }
-        }
-       },
-       "optional": [
-        "getTtsSynthesizer",
-        "dispatchToCompanion",
-        "enrichPendingMessage"
-       ]
-      }
-     ],
-     "returns": {
-      "maybe": {
-       "opaque": "@prism-shadow/EverMemoryArchive#EmaWorld"
-      }
-     }
     }
    },
    "slots": {
@@ -195,87 +104,26 @@
       "fn": {
        "params": [
         {
-         "object": {
-          "config": {
-           "data": {
-            "$ref": "@prism-shadow/EverMemoryArchive#EmaGlobalConfig"
-           }
-          },
-          "store": {
-           "opaque": "@prism-shadow/EverMemoryArchive#SqliteWorldStore"
-          },
-          "dbPath": {
-           "data": "string"
-          },
-          "getTtsSynthesizer": {
-           "fn": {
-            "params": [],
-            "returns": {
-             "oneOf": [
-              {
-               "iface": "@prism-shadow/EverMemoryArchive#EmaTtsSynthesizer"
-              },
-              {
-               "data": "null"
-              }
-             ]
-            }
-           }
-          },
-          "dispatchToCompanion": {
-           "fn": {
-            "params": [
-             {
-              "data": {
-               "$ref": "@penguinharness/use-ema#EmaWorldCompanionDispatchRequest"
-              }
-             }
-            ],
-            "returns": {
-             "promise": {
-              "data": [
-               "null",
-               "|",
-               {
-                "$ref": "@penguinharness/use-ema#EmaWorldCompanionDispatchResult"
-               }
-              ]
-             }
-            }
-           }
-          },
-          "enrichPendingMessage": {
-           "fn": {
-            "params": [
-             {
-              "data": {
-               "$ref": "@penguinharness/use-ema#EmaWorldMediaEnrichRequest"
-              }
-             }
-            ],
-            "returns": {
-             "promise": {
-              "data": [
-               "null",
-               "|",
-               {
-                "updatedInPlace": "boolean"
-               }
-              ]
-             }
-            }
-           }
-          }
-         },
-         "optional": [
-          "getTtsSynthesizer",
-          "dispatchToCompanion",
-          "enrichPendingMessage"
-         ]
+         "opaque": "@penguinharness/use-ema#WorldOwnerFetch"
         }
        ],
        "returns": {
-        "opaque": "@prism-shadow/EverMemoryArchive#EmaWorld"
+        "object": {
+         "moduleUrl": {
+          "data": "string"
+         },
+         "dispose": {
+          "fn": {
+           "params": [],
+           "returns": {
+            "void": true
+           }
+          }
+         }
+        },
+        "optional": [
+         "dispose"
+        ]
        }
       }
      }
@@ -345,75 +193,6 @@
     }
    },
    "slots": {}
-  },
-  "@prism-shadow/EverMemoryArchive#EmaTtsSynthesizer": {
-   "name": "EmaTtsSynthesizer",
-   "methods": {
-    "getPublicStatus": {
-     "params": [],
-     "returns": {
-      "data": {
-       "$ref": "@prism-shadow/EverMemoryArchive#EmaTtsPublicStatus"
-      }
-     }
-    },
-    "synthesize": {
-     "params": [
-      {
-       "data": {
-        "$ref": "@prism-shadow/EverMemoryArchive#EmaTtsSynthesizeRequest"
-       }
-      }
-     ],
-     "returns": {
-      "promise": {
-       "object": {
-        "provider": {
-         "data": "string"
-        },
-        "model": {
-         "data": "string"
-        },
-        "voiceId": {
-         "data": "string"
-        },
-        "format": {
-         "data": {
-          "$ref": "@prism-shadow/EverMemoryArchive#EmaTtsOutputFormat"
-         }
-        },
-        "mimeType": {
-         "data": "string"
-        },
-        "fileName": {
-         "data": "string"
-        },
-        "bytes": {
-         "opaque": "lib#Uint8Array"
-        },
-        "durationMs": {
-         "data": "number"
-        },
-        "sanitizedText": {
-         "data": "string"
-        },
-        "sampleRate": {
-         "data": "number"
-        }
-       }
-      }
-     }
-    }
-   },
-   "fields": {
-    "provider": {
-     "data": "string"
-    },
-    "isConfigured": {
-     "data": "boolean"
-    }
-   },
-   "slots": {}
   }
  },
  "types": {
@@ -436,29 +215,6 @@
    "displayName": "string",
    "description?": "string",
    "packageName?": "string"
-  },
-  "@penguinharness/use-ema#EmaWorldCompanionDispatchRequest": {
-   "worldId": "string",
-   "channelId": "string",
-   "senderName": "string",
-   "content": "string",
-   "senderId?": "string",
-   "messageId?": "string",
-   "timestamp?": "number",
-   "attachments?": {
-    "$ref": "typescript#ReadonlyArray<EmaAttachment>"
-   },
-   "metadata?": {
-    "$ref": "typescript#Record<string,unknown>"
-   },
-   "preferredPersonaId?": "string"
-  },
-  "@penguinharness/use-ema#EmaWorldCompanionDispatchResult": {
-   "personaId": "string",
-   "replyText": "string",
-   "handledByAgent?": "boolean",
-   "sessionId?": "string",
-   "toolCallsCount?": "number"
   },
   "@penguinharness/use-ema#EmaWorldConfigField": {
    "key": "string",
@@ -491,19 +247,6 @@
     "$ref": "typescript#Array<EmaWorldConfigField>"
    }
   },
-  "@penguinharness/use-ema#EmaWorldMediaEnrichRequest": {
-   "worldId": "string",
-   "channelId": "string",
-   "messageId": "string",
-   "summary": "string",
-   "attachment": {
-    "$ref": "@prism-shadow/EverMemoryArchive#EmaAttachment"
-   },
-   "senderId?": "string",
-   "senderName?": "string",
-   "timestamp?": "number",
-   "preferredPersonaId?": "string"
-  },
   "@penguinharness/use-ema#PenguinAppDataPaths": {
    "dataDir": "string",
    "cacheDir": "string",
@@ -514,292 +257,6 @@
    "label": "string",
    "kind": "'read'|'write'|'send'|'control'",
    "persistent?": "boolean"
-  },
-  "@prism-shadow/EverMemoryArchive#CognitionProfile": {
-   "dialogue": {
-    "$ref": "@prism-shadow/EverMemoryArchive#DialogueMode"
-   },
-   "memory": "'standard'|'actor'"
-  },
-  "@prism-shadow/EverMemoryArchive#DialogueMode": "'assisted'|'native'",
-  "@prism-shadow/EverMemoryArchive#EmaActivitiesConfig": {
-   "personas": {
-    "$ref": "typescript#Record<string,EmaPersonaActivityConfig>"
-   }
-  },
-  "@prism-shadow/EverMemoryArchive#EmaAttachment": {
-   "kind": "'image'|'audio'|'video'|'file'|'sticker'",
-   "url?": "string",
-   "mimeType?": "string",
-   "fileName?": "string",
-   "size?": "number",
-   "width?": "number",
-   "height?": "number",
-   "durationMs?": "number",
-   "transcript?": "string",
-   "localPath?": "string",
-   "fileDataBase64?": "string",
-   "sha256?": "string",
-   "platformRef?": "string"
-  },
-  "@prism-shadow/EverMemoryArchive#EmaBudgetPolicyConfig": {
-   "mode": {
-    "$ref": "@prism-shadow/EverMemoryArchive#EmaBudgetPolicyMode"
-   },
-   "timeZone": "string",
-   "essentialDailyWarnUsd": "number",
-   "essentialMonthlyWarnUsd": "number",
-   "leisureDailyCapUsd": "number",
-   "leisureMonthlyCapUsd": "number",
-   "maxWatchFramesPerDay": "number",
-   "maxFramesPerWatch": "number",
-   "maxListenClipsPerDay": "number",
-   "maxListenClipSeconds": "number",
-   "confirmThresholdUsd": "number",
-   "audioProvider": "string",
-   "audioModel": "string",
-   "visionProvider": "string",
-   "visionModel": "string"
-  },
-  "@prism-shadow/EverMemoryArchive#EmaBudgetPolicyMode": "'text_only'|'allowance'|'ask_before_heavy'",
-  "@prism-shadow/EverMemoryArchive#EmaCognitionConfig": {
-   "personas": {
-    "$ref": "typescript#Record<string,CognitionProfile>"
-   }
-  },
-  "@prism-shadow/EverMemoryArchive#EmaGlobalConfig": {
-   "configPath": "string",
-   "appDataDir": "string",
-   "personasDir": "string",
-   "model?": {
-    "$ref": "@prism-shadow/EverMemoryArchive#EmaModelConfig"
-   },
-   "cognition?": {
-    "$ref": "@prism-shadow/EverMemoryArchive#EmaCognitionConfig"
-   },
-   "world": {
-    "host": "string",
-    "port": "number",
-    "url": "string",
-    "dataDir": "string",
-    "web": {
-     "$ref": "@prism-shadow/EverMemoryArchive#EmaWorldWebConfig"
-    },
-    "qqbot?": {
-     "$ref": "@prism-shadow/EverMemoryArchive#EmaWorldQQBotConfig"
-    },
-    "bilibili": {
-     "$ref": "@prism-shadow/EverMemoryArchive#EmaWorldBilibiliConfig"
-    },
-    "channel": {
-     "$ref": "@prism-shadow/EverMemoryArchive#EmaWorldChannelConfig"
-    },
-    "customDbPaths?": {
-     "$ref": "typescript#Record<string,string>"
-    },
-    "bindings?": {
-     "$ref": "typescript#Record<string,string>"
-    }
-   },
-   "senses?": {
-    "$ref": "@prism-shadow/EverMemoryArchive#EmaSensesConfig"
-   },
-   "activities?": {
-    "$ref": "@prism-shadow/EverMemoryArchive#EmaActivitiesConfig"
-   },
-   "budget?": {
-    "$ref": "@prism-shadow/EverMemoryArchive#EmaBudgetPolicyConfig"
-   },
-   "sandbox?": {
-    "$ref": "@prism-shadow/EverMemoryArchive#EmaGlobalSandboxConfig"
-   }
-  },
-  "@prism-shadow/EverMemoryArchive#EmaGlobalSandboxConfig": {
-   "owner": "string",
-   "allowedBins": {
-    "$ref": "typescript#Array<string>"
-   },
-   "roPaths?": {
-    "$ref": "typescript#Array<string>"
-   },
-   "emaAgents?": {
-    "$ref": "typescript#Array<string>"
-   }
-  },
-  "@prism-shadow/EverMemoryArchive#EmaModelConfig": {
-   "personas?": {
-    "$ref": "typescript#Record<string,EmaPersonaModelOverride>"
-   },
-   "provider?": "string",
-   "modelId?": "string",
-   "thinkingLevel?": "'low'|'medium'|'high'|'xhigh'|'max'"
-  },
-  "@prism-shadow/EverMemoryArchive#EmaPersonaActivityConfig": {
-   "initiative?": "'outgoing'",
-   "contactNote?": "string",
-   "contactFacts?": {
-    "$ref": "typescript#Array<string>"
-   },
-   "publicShelf?": "boolean",
-   "placeGuides?": {
-    "$ref": "typescript#Array<{ world: string; channelId: string; senderId: string; }>"
-   },
-   "placeAliases?": {
-    "$ref": "typescript#Record<string,string>"
-   },
-   "placeFeeds?": "boolean",
-   "placeAddress?": "string",
-   "stickerDrawer?": "boolean",
-   "world": "string",
-   "channelId": "string",
-   "scope": "string",
-   "label?": "string",
-   "minWakeMinutes?": "number",
-   "maxWakeMinutes?": "number",
-   "heartbeatIntervalMinutes?": "number",
-   "allowRouteDrift?": "boolean",
-   "quietPolicy?": {
-    "$ref": "typescript#Partial<QuietPolicyConfig>"
-   },
-   "interests?": {
-    "$ref": "@prism-shadow/EverMemoryArchive#EmaPersonaInterestConfig"
-   }
-  },
-  "@prism-shadow/EverMemoryArchive#EmaPersonaInterestConfig": {
-   "topics": {
-    "$ref": "typescript#ReadonlyArray<string>"
-   },
-   "bilibiliEnabled?": "boolean",
-   "bilibiliKeywords?": {
-    "$ref": "typescript#ReadonlyArray<string>"
-   },
-   "hnEnabled?": "boolean",
-   "rssFeeds?": {
-    "$ref": "typescript#ReadonlyArray<string>"
-   },
-   "maxItemsPerBrowse?": "number"
-  },
-  "@prism-shadow/EverMemoryArchive#EmaPersonaModelOverride": {
-   "provider?": "string",
-   "modelId?": "string",
-   "thinkingLevel?": "'low'|'medium'|'high'|'xhigh'|'max'"
-  },
-  "@prism-shadow/EverMemoryArchive#EmaSensesConfig": {
-   "tts?": {
-    "$ref": "@prism-shadow/EverMemoryArchive#EmaTtsConfig"
-   },
-   "stt?": {
-    "$ref": "@prism-shadow/EverMemoryArchive#EmaSttConfig"
-   }
-  },
-  "@prism-shadow/EverMemoryArchive#EmaSttConfig": {
-   "provider": "'openai-compatible'",
-   "apiKey?": "string",
-   "apiKeyFile?": "string",
-   "baseUrl": "string",
-   "model": "string",
-   "language?": "string",
-   "timeoutMs?": "number",
-   "maxDurationSec?": "number"
-  },
-  "@prism-shadow/EverMemoryArchive#EmaTtsConfig": {
-   "provider": "'minimax'",
-   "apiKey?": "string",
-   "apiKeyFile?": "string",
-   "model": "string",
-   "voiceId": "string",
-   "timberWeights?": {
-    "$ref": "typescript#ReadonlyArray<EmaTtsTimberWeight>"
-   },
-   "speed": "number",
-   "pitch": "number",
-   "volume": "number",
-   "allowOfficialTags": "boolean",
-   "maxChars": "number"
-  },
-  "@prism-shadow/EverMemoryArchive#EmaTtsEmotion": "'auto'|'happy'|'calm'|'sad'|'surprised'|'angry'",
-  "@prism-shadow/EverMemoryArchive#EmaTtsOutputFormat": "'silk'|'pcm'|'mp3'",
-  "@prism-shadow/EverMemoryArchive#EmaTtsPublicStatus": {
-   "configured": "boolean",
-   "provider": "string",
-   "model": "string",
-   "voiceId": "string",
-   "speed": "number",
-   "pitch": "number",
-   "volume": "number",
-   "allowOfficialTags": "boolean",
-   "maxChars": "number",
-   "silkSupported": "boolean"
-  },
-  "@prism-shadow/EverMemoryArchive#EmaTtsSynthesizeRequest": {
-   "text": "string",
-   "emotion?": {
-    "$ref": "@prism-shadow/EverMemoryArchive#EmaTtsEmotion"
-   },
-   "voiceId?": "string",
-   "speed?": "number",
-   "pitch?": "number",
-   "outputFormat?": {
-    "$ref": "@prism-shadow/EverMemoryArchive#EmaTtsOutputFormat"
-   }
-  },
-  "@prism-shadow/EverMemoryArchive#EmaTtsTimberWeight": {
-   "voiceId": "string",
-   "weight": "number"
-  },
-  "@prism-shadow/EverMemoryArchive#EmaWorldBilibiliConfig": {
-   "dbPath": "string",
-   "rooms": {
-    "$ref": "typescript#Array<string>"
-   },
-   "videoTargets": {
-    "$ref": "typescript#Array<string>"
-   },
-   "dmTargets": {
-    "$ref": "typescript#Array<string>"
-   }
-  },
-  "@prism-shadow/EverMemoryArchive#EmaWorldChannelConfig": {
-   "dbPath": "string",
-   "channels": {
-    "$ref": "typescript#Array<string>"
-   }
-  },
-  "@prism-shadow/EverMemoryArchive#EmaWorldQQBotConfig": {
-   "dbPath": "string",
-   "appId": "string",
-   "appSecret?": "string",
-   "appSecretFile?": "string",
-   "transport": "'websocket'|'webhook'|'passive'",
-   "sandbox": "boolean",
-   "defaultPersona?": "string",
-   "personaByOpenId?": {
-    "$ref": "typescript#Record<string,string>"
-   },
-   "aliases?": {
-    "$ref": "typescript#Record<string,string>"
-   },
-   "proactiveDailyLimit?": "number",
-   "observerToken?": "string",
-   "observerWsUrl?": "string",
-   "observerGroups?": {
-    "$ref": "typescript#Array<string>"
-   },
-   "observerGroupMap?": {
-    "$ref": "typescript#Record<string,string>"
-   },
-   "observerBotUserId?": "string",
-   "observerUserMap?": {
-    "$ref": "typescript#Record<string,string>"
-   },
-   "observerContextMessages?": "number"
-  },
-  "@prism-shadow/EverMemoryArchive#EmaWorldWebConfig": {
-   "dbPath": "string",
-   "initialSessions": {
-    "$ref": "typescript#Array<string>"
-   },
-   "channelId?": "string"
   },
   "typescript#Array<AccessOperation>": [
    {
@@ -821,41 +278,9 @@
    },
    "[]"
   ],
-  "typescript#Array<{ world: string; channelId: string; senderId: string; }>": [
-   {
-    "world": "string",
-    "channelId": "string",
-    "senderId": "string"
-   },
-   "[]"
-  ],
-  "typescript#Partial<QuietPolicyConfig>": {
-   "mode?": "'advisory'|'enforce'",
-   "quietHoursStartMinute?": "number",
-   "quietHoursEndMinute?": "number",
-   "recentUserGraceMinutes?": "number",
-   "dailyProactiveCap?": "number",
-   "minCooldownMinutes?": "number",
-   "maxConsecutiveUnanswered?": "number",
-   "unansweredDecayHours?": "number",
-   "nightlightIntervalHours?": "number",
-   "timeZone?": "string"
-  },
   "typescript#ReadonlyArray<BuiltinPersonaEntry>": [
    {
     "$ref": "@penguinharness/use-ema#BuiltinPersonaEntry"
-   },
-   "[]"
-  ],
-  "typescript#ReadonlyArray<EmaAttachment>": [
-   {
-    "$ref": "@prism-shadow/EverMemoryArchive#EmaAttachment"
-   },
-   "[]"
-  ],
-  "typescript#ReadonlyArray<EmaTtsTimberWeight>": [
-   {
-    "$ref": "@prism-shadow/EverMemoryArchive#EmaTtsTimberWeight"
    },
    "[]"
   ],
@@ -865,28 +290,7 @@
    },
    "[]"
   ],
-  "typescript#ReadonlyArray<string>": "string[]",
-  "typescript#Record<string,CognitionProfile>": {
-   "[string]": {
-    "$ref": "@prism-shadow/EverMemoryArchive#CognitionProfile"
-   }
-  },
-  "typescript#Record<string,EmaPersonaActivityConfig>": {
-   "[string]": {
-    "$ref": "@prism-shadow/EverMemoryArchive#EmaPersonaActivityConfig"
-   }
-  },
-  "typescript#Record<string,EmaPersonaModelOverride>": {
-   "[string]": {
-    "$ref": "@prism-shadow/EverMemoryArchive#EmaPersonaModelOverride"
-   }
-  },
-  "typescript#Record<string,string>": {
-   "[string]": "string"
-  },
-  "typescript#Record<string,unknown>": {
-   "[string]": "unknown"
-  }
+  "typescript#ReadonlyArray<string>": "string[]"
  },
  "modules": {
   "UseEmaPlugin": {

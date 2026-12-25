@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { RealityBroker } from "../src/broker.js";
 import { defaults, condition, clock, cities } from "../src/sources.js";
 import { ownerRoutes } from "../src/admin.js";
-import plugin, { EmaRealWorldPlugin, RealWorld } from "../src/index.js";
+import plugin, { EmaRealWorldPlugin, RealWorld, createWorld } from "../src/index.js";
 import { openLocalReality } from "../src/host.js";
 const t = Date.UTC(2026, 11, 17, 0, 40, 0);
 const manual = {
@@ -196,10 +196,10 @@ describe("optional world boundary", () => {
     const dir = mkdtempSync(join(tmpdir(), "ema-real-test-"));
     expect(plugin.modules).toContain(EmaRealWorldPlugin);
     const p = new EmaRealWorldPlugin();
-    const hooks = [];
-    p.setup({ effect: (f) => hooks.push(f) } as never);
-    const make = () => p.world({ config: { world: { dataDir: dir } } } as never);
-    const world = make();
+    p.setup();
+    const world = createWorld({ config: { world: { dataDir: dir } } } as never);
+    const source = p.world(async req => world.ownerRequest(req));
+    expect(source.moduleUrl).toMatch(/^file:/);
     expect(world).toBeInstanceOf(RealWorld);
     const headers = { "X-EMA-Reality": "owner", "Content-Type": "application/json" };
     expect((await p.routes.request("/state")).status).toBe(403);
@@ -212,7 +212,8 @@ describe("optional world boundary", () => {
     const file = join(dir, "real-world", "settings.json");
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(manual);
     expect(new RealityBroker({ file }).owner().requests).toHaveLength(0);
-    hooks.forEach((f) => f());
+    source.dispose();
+    world.dispose();
     expect((await p.routes.request("/state", { headers })).status).toBe(503);
   });
   it("separate loopback owner origin, no authority via the consumer port", async () => {

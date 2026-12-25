@@ -85,15 +85,10 @@ export class WorldAccess {
   #store?: AccessStore;
   #now: () => number;
   #closed = false;
-  #partitionId?: string;
-  matchesPartition(p?: { owner: string; project: string }) {
-    return this.#partitionId === (p ? fingerprint(p.owner, p.project) : undefined);
-  }
   constructor(options: { partition?: AccessPartition; now?: () => number } = {}) {
     this.#now = options.now ?? Date.now;
     if (options.partition) {
       this.#store = new AccessStore(options.partition);
-      this.#partitionId = fingerprint(options.partition.owner, options.partition.project);
     }
   }
   #active(m: Participant | undefined): m is Participant {

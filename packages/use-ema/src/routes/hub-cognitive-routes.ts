@@ -5,7 +5,7 @@ import {
   validateBudgetPolicyConfig,
   type EmaGlobalConfig,
   type EmaRouteContext,
-  type SharedWorldHub,
+  type SimpleEmaRouter,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId } from "../shared.js";
 import { getOrCreateBudgetLedgerForPersona, syncDreamTelemetryIntoBudgetLedger } from "../services/budget-ledger.js";
@@ -56,7 +56,7 @@ export interface HubCognitiveRoutesDeps {
 }
 
 /**
- * Registers runtime control & introspection routes on the shared `WorldHub`:
+ * Registers runtime control & introspection routes in UseEma:
  *   - `/world/defer`, `/world/pending`
  *   - `/world/dream/status`, `/world/dream/trigger`
  *   - `/world/activity/status`, `/world/activity/tick`
@@ -64,7 +64,7 @@ export interface HubCognitiveRoutesDeps {
  *   - `/world/budget/status`
  */
 export function registerHubCognitiveRoutes(
-  hub: SharedWorldHub,
+  host: { router: SimpleEmaRouter },
   deps: HubCognitiveRoutesDeps,
 ): void {
   const { companion, senses } = deps;
@@ -79,7 +79,7 @@ export function registerHubCognitiveRoutes(
     getOrCreateMicroDreamCoordinator,
   } = companion;
 
-  hub.router.serve(
+  host.router.serve(
     "/world/defer",
     async (ctx) => {
       if (ctx.method === "GET") {
@@ -116,7 +116,7 @@ export function registerHubCognitiveRoutes(
     "Non-blocking interruptible channel patience defer",
   );
 
-  hub.router.serve(
+  host.router.serve(
     "/world/pending",
     (ctx) => {
       const channelId = ctx.query.get("channel")?.trim() || undefined;
@@ -139,7 +139,7 @@ export function registerHubCognitiveRoutes(
     const activity = kind === "activity";
     const live = activity ? activitySchedulers : microDreamCoordinators;
     const ok = (body: object) => activity ? jsonRes(body, 200, true) : body;
-    hub.router.serve(`/world/${kind}/status`, ctx => {
+    host.router.serve(`/world/${kind}/status`, ctx => {
       if (ctx.method !== "GET") return jsonRes({ error: "GET required." }, 405, activity);
       const filter = ctx.query.get("persona")?.trim();
       if (!filter) {
@@ -167,7 +167,7 @@ export function registerHubCognitiveRoutes(
   serveStatus("dream", "Read-only inspection of D_0 / D_1 micro-dream status and Memory Index byte budget");
   serveStatus("activity", "Read-only summary inspection of Open Loops, Dream Journal & Quiet Policy status");
 
-  hub.router.serve(
+  host.router.serve(
     "/world/dream/trigger",
     async (ctx) => {
       const body = commandBody(ctx);
@@ -256,7 +256,7 @@ export function registerHubCognitiveRoutes(
     "Manually trigger D_0 micro-dream, D_1 compression dream, or idle flush",
   );
 
-  hub.router.serve(
+  host.router.serve(
     "/world/senses/status",
     (ctx) => {
       if (ctx.method !== "GET") {
@@ -268,7 +268,7 @@ export function registerHubCognitiveRoutes(
     "Read-only secret-free status of configured Senses (TTS & STT / SILK voice codecs)",
   );
 
-  hub.router.serve(
+  host.router.serve(
     "/world/activity/tick",
     async (ctx) => {
       const body = commandBody(ctx);
@@ -312,7 +312,7 @@ export function registerHubCognitiveRoutes(
     "Manually trigger an autonomous Open-Loop & Ambient Activity tick (defaults to dryRun: true)",
   );
 
-  hub.router.serve(
+  host.router.serve(
     "/world/schedule",
     (ctx) => {
       const latestCfg = loadLatestConfig();
@@ -478,7 +478,7 @@ export function registerHubCognitiveRoutes(
     "Companion-owned Self-Schedule (create, list, cancel future wakeups)",
   );
 
-  hub.router.serve(
+  host.router.serve(
     "/world/budget/status",
     (ctx) => {
       const latest = loadLatestConfig();

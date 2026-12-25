@@ -7,7 +7,7 @@ import { ensureEmaGlobalConfig } from "../src/config.js";
 import {
   USE_EMA_WORLD_ROUTE_PREFIX,
   discoverHostedWorldHub,
-  getOrCreateSharedWorldHub,
+  createWorldHubInstance,
   resolveWorldHubConnection,
   type SharedWorldHub,
 } from "../src/world-server.js";
@@ -40,7 +40,7 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
     else process.env.PENGUIN_API_TOKEN = savedPenguinApiToken;
   });
 
-  it("getOrCreateSharedWorldHub hosts worlds in-process without binding a standalone TCP server", () => {
+  it("createWorldHubInstance hosts worlds in-process without binding a standalone TCP server", () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-inproc-hub-"));
     disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
 
@@ -59,12 +59,11 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
       ),
     );
     expect(fs.existsSync(path.join(tmpRoot, "ema"))).toBe(false);
-    const hub: SharedWorldHub = getOrCreateSharedWorldHub({ configPath: cfg.configPath });
+    const hub: SharedWorldHub = createWorldHubInstance({ configPath: cfg.configPath });
     disposables.push(() => hub.dispose());
 
     expect(hub).not.toHaveProperty("httpServer");
     expect(hub.listFormattedRoutes().some((r) => r.prefix.startsWith("/world/channel"))).toBe(true);
-    expect(getOrCreateSharedWorldHub({ configPath: cfg.configPath })).toBe(hub);
   });
 
   it("auto-discovers a live UseEmaPlugin-hosted World Hub via server.lock + api-token", async () => {
@@ -72,7 +71,7 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
     disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
 
     const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
-    const hub = getOrCreateSharedWorldHub({ configPath: cfg.configPath });
+    const hub = createWorldHubInstance({ configPath: cfg.configPath });
     disposables.push(() => hub.dispose());
 
     const expectedToken = "test-penguin-token-123";
@@ -273,33 +272,11 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
     expect(resolved.url).toBe(cfg.world.url.replace(/\/+$/, ""));
   });
 
-  it("panics instead of silently dropping extraWorlds on an already-created SharedWorldHub", async () => {
-    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-hub-extra-conflict-"));
-    disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
-    const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
-
-    const hub = getOrCreateSharedWorldHub({ configPath: cfg.configPath });
-    disposables.push(() => hub.dispose());
-
-    const dummyWorld = {
-      start: () => ({ dispose: () => {} }),
-      interact: () => ({ dispose: () => {} }),
-    } as any;
-
-    expect(() =>
-      getOrCreateSharedWorldHub({
-        configPath: cfg.configPath,
-        extraWorlds: [{ worldId: "web", world: dummyWorld }],
-      }),
-    ).toThrow(/cannot silently ignore extraWorlds/);
-  });
-
   it("disposes unstarted trailing extraWorlds when an earlier world fails to start", async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-hub-start-unwind-"));
     disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
     const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
 
-    const { createWorldHubInstance } = await import("../src/world-server.js");
     let trailingDisposed = 0;
     const failingWorld = {
       start: () => {

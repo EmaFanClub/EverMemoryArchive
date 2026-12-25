@@ -1,9 +1,10 @@
+import type { WorldClient } from "../src/world-client.js";
 import { it, expect } from "vitest";
-import { WorldAccess, type SharedWorldHub } from "@prism-shadow/EverMemoryArchive";
+import { WorldAccess } from "@prism-shadow/EverMemoryArchive";
 import { createUseEmaRoutes } from "../src/routes.js";
 it("only the workbench owner route accepts scoped decisions; ignores no extra fields", async () => {
   const access = new WorldAccess();
-  const app = createUseEmaRoutes({ worldHub: { access } as SharedWorldHub });
+  const app = createUseEmaRoutes({ worldClient: { access } as unknown as WorldClient });
   const url = "/api/plugins/@penguinharness/use-ema/access/worlds";
   const headers = { "x-ema-workbench": "world-access", "Content-Type": "application/json" };
   const post = (body: unknown) =>

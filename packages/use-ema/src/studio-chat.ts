@@ -237,18 +237,7 @@ export async function sendPersonaChatMessage(
     noteTurn(directory, { world: "studio", channel: "studio:chat", kind: "chat",
       started: nowMs, ended: Date.now(), received: 1, posted: 1, shown: 0, preview: false, failed: false }, res.toolCalls);
     try {
-      const webWorld = options?.runtime?.worldHub?.webWorld as
-        | {
-            recordStudioTurn?: (turn: {
-              personaId: string;
-              personaName: string;
-              userText: string;
-              companionText: string;
-              timestamp: number;
-            }) => void;
-          }
-        | undefined;
-      webWorld?.recordStudioTurn?.({
+      await options?.runtime?.worldClient?.recordStudioTurn({
         personaId: safeId,
         personaName: charName,
         userText: userMsg.text,

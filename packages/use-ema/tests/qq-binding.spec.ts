@@ -17,12 +17,11 @@ it("a stale explicit QQ binding cannot put a group message in the default actor'
   }
   // Inspect the real queue without releasing its debounce timer to a live agent.
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const mediaScratchpad = new EmaMediaScratchpad({ dir: join(dataRoot, "scratchpad") });
   const runtime = createCompanionRuntime({
     dataRoot,
     emaConfig,
-    getWorldHub: () => undefined,
-    mountedWorlds: new Map(),
-    mediaScratchpad: new EmaMediaScratchpad({ dir: join(dataRoot, "scratchpad") }),
+    mediaScratchpad,
   });
   try {
     const send = (messageId: string, preferredPersonaId?: string) =>
@@ -55,6 +54,7 @@ it("a stale explicit QQ binding cannot put a group message in the default actor'
     expect(pending.every(item => item.senderName === "fixture" && !item.senderId)).toBe(true);
   } finally {
     runtime.dispose();
+    mediaScratchpad.dispose();
     vi.useRealTimers();
     rmSync(dataRoot, { recursive: true, force: true });
   }

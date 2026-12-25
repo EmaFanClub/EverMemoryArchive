@@ -7,7 +7,7 @@ import {
   readPersonalMemoSnapshot,
   resolveEpochChildScenes,
   type EmaGlobalConfig,
-  type SharedWorldHub,
+  type SimpleEmaRouter,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId } from "../shared.js";
 import { listPersonaIds } from "../services/persona-store.js";
@@ -53,17 +53,17 @@ function resolveScopedMemoPersona(
 
 /**
  * Registers cold-archive memory lookup routes (`/world/memory/*`) and scoped personal
- * memo/todo routes (`/world/personal/memos*`) on the shared `WorldHub`.
+ * memo/todo routes (`/world/personal/memos*`) in UseEma.
  */
 export function registerHubMemoryAndMemoRoutes(
-  hub: SharedWorldHub,
+  host: { router: SimpleEmaRouter },
   companion: CompanionRuntime,
 ): void {
   const { loadLatestConfig, personalMemoStores, getOrCreatePersonalMemoStore } = companion;
 
   function serveMemory(resource: "context" | "scenes" | "scene" | "epoch", description: string) {
     const route = "/world/memory/" + resource;
-    hub.router.serve(route, (ctx) => {
+    host.router.serve(route, (ctx) => {
       if (ctx.method !== "GET") return jsonRes({ error: "GET required." }, 405);
       const cfg = loadLatestConfig();
       let personaId: string | null;
@@ -105,7 +105,7 @@ export function registerHubMemoryAndMemoRoutes(
   serveMemory("scene", "Read verbatim original turns for a cold-archive sceneId (RFC-0009 r_k=retrieve)");
   serveMemory("epoch", "Expand an L1 epochId into its child L0 scene pointers");
 
-  hub.router.serve(
+  host.router.serve(
     "/world/personal/memos",
     (ctx) => {
       const latestCfg = loadLatestConfig();
@@ -197,7 +197,7 @@ export function registerHubMemoryAndMemoRoutes(
     "Scoped personal todos, memos, and bookmarks (strict explicit scope required)",
   );
 
-  hub.router.serve(
+  host.router.serve(
     "/world/personal/memos/:id/action",
     (ctx) => {
       if (ctx.method !== "POST") {

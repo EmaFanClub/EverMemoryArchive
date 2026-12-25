@@ -9,14 +9,14 @@ const core = "packages/ema/src/",
 const packages = {
   "use-ema": [
     "宿主",
-    "装配 Penguin 插件、Studio、Teacher、WorldHub 和托管 Life。",
+    "在 Penguin 内运行 Studio、Teacher、Life、Actor 和记忆，持有 Room 与 World 子进程。",
     "角色从前台队列进入模型；插件 setup 完成不代表每个角色已在线。",
     "boot",
   ],
   "ema-world-room": [
     "入口",
     "在工作台打开本机已配对的 Room。",
-    "它贡献 HTTP 和工作台，不向 UseEmaPlugin.worlds 注册第二个生活写者。",
+    "房间工作台通过 UseEmaPlugin.rooms 取得启动函数，不管理 Life。",
     "boot",
   ],
   "ema-world-qqbot": [
@@ -129,7 +129,8 @@ const provide = (m) =>
   );
 const slotInfo = {
   "UseEmaPlugin.personas": "角色卡的元数据与素材工厂。被工坊收集，不是活跃角色列表。",
-  "UseEmaPlugin.worlds": "World 元数据和创建函数。工厂由宿主调用，创建实例后还要挂载并启动。",
+  "UseEmaPlugin.worlds": "World 元数据和已安装模块的来源。只有 World 子进程调用 createWorld 并挂载适配器。",
+  "UseEmaPlugin.rooms": "房间工作台接收 UseEma 提供的启动函数。工作台校验配对，UseEma 持有子进程。",
   "PluginLibraryModule.cards": "插件库展示卡片，不会自动分配角色或启动服务。",
   "PluginLibraryModule.skills": "交给宿主的技能目录。技能注册与命令权限分开。",
   "PluginLibraryModule.workbenches": "工作台的名称与入口目录，供宿主展示。",

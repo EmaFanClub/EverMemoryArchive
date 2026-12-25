@@ -1,9 +1,10 @@
+import type { WorldClient } from "../src/world-client.js";
 import {appendFileSync,mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {it,expect,vi} from "vitest";
 import {EmaMediaScratchpad,ensureEmaGlobalConfig,loadEmaGlobalConfig,SimpleEmaRouter,
-  type SharedWorldHub,updateEmaWorldConfig} from "@prism-shadow/EverMemoryArchive";
+  updateEmaWorldConfig} from "@prism-shadow/EverMemoryArchive";
 import {createUseEmaRoutes} from "../src/routes.js";
 import {createPersona} from "../src/module.js";
 import {createCompanionRuntime} from "../src/services/companion-runtime.js";
@@ -33,21 +34,22 @@ quiet_hours_end_minute=${owned?0:450}
 recent_user_grace_minutes=0
 daily_proactive_cap=1
 `);
-  const router=new SimpleEmaRouter(),hub={router} as unknown as SharedWorldHub;
+  const router=new SimpleEmaRouter(),hub={router} as unknown as WorldClient;
   let posts=0;
   router.serve("/world/qqbot/actions/message.post",ctx=>{
     posts++;
     return {ok:true,channelId:(ctx.body as any).channelId,result:{id:"fixture-ack"}};
   });
+  const mediaScratchpad=new EmaMediaScratchpad({dir:join(dataRoot,"scratchpad")});
   const runtime=createCompanionRuntime({dataRoot,emaConfig:loadEmaGlobalConfig(cfg.configPath),
-    getWorldHub:()=>hub, mountedWorlds:new Map(),lifeOwnsClock:id=>owned&&id===actor,
-    mediaScratchpad:new EmaMediaScratchpad({dir:join(dataRoot,"scratchpad")})});
+    worldClient:hub,lifeOwnsClock:id=>owned&&id===actor,
+    mediaScratchpad});
   try {
-    runtime.startConfiguredActivitySchedulers();
+    runtime.start();
     const scheduler=runtime.activitySchedulers.get(actor)!;
     expect(scheduler.getStatus().timerActive).toBe(!owned);
     if(owned)expect(await scheduler.runTick({dryRun:false})).toMatchObject({skipped:true,reason:"life_owned"});
-    const app=createUseEmaRoutes({worldHub:hub,checkProactiveOutboundBrake:runtime.checkProactiveOutboundBrake});
+    const app=createUseEmaRoutes({worldClient:hub,checkProactiveOutboundBrake:runtime.checkProactiveOutboundBrake});
     const results:string[]=[];
     const send=async(body:object)=>{
       const response=await app.fetch(new Request("http://localhost/api/plugins/@penguinharness/use-ema/world/qqbot/actions/message.post",
@@ -68,5 +70,5 @@ daily_proactive_cap=1
     expect(results[2]).toContain("route_mismatch");
     expect(posts).toBe(owned?1:0);
     expect(scheduler.getStatus().timerActive).toBe(!owned);
-  } finally { runtime.dispose();vi.useRealTimers();rmSync(dataRoot,{recursive:true,force:true}); }
+  } finally { runtime.dispose();mediaScratchpad.dispose();vi.useRealTimers();rmSync(dataRoot,{recursive:true,force:true}); }
 });

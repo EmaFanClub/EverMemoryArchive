@@ -1,5 +1,5 @@
 /**
- * WorldHub mounts World routes in the plugin. The CLI discovers a running
+ * The World child owns the Hub and its adapters. The CLI discovers a running
  * host or connects to an explicitly configured endpoint; it never serves.
  */
 
@@ -43,6 +43,8 @@ export function getDefaultWorldServerUrl(configPath?: string): string {
 
 export interface SharedWorldHubOptions {
   configPath?: string;
+  /** Parent routes are listed for discovery only. They never execute in World. */
+  hostRoutes?: ReturnType<SimpleEmaRouter["listRoutes"]>;
   /** Optional horizontally contributed worlds (from `UseEmaPlugin.worlds`) mounted into this hub. */
   extraWorlds?: ReadonlyArray<{
     worldId: string;
@@ -93,18 +95,6 @@ export interface DiscoverHostedWorldHubOptions {
 export interface ResolveWorldHubConnectionOptions extends DiscoverHostedWorldHubOptions {
   explicitUrl?: string;
   agentId?: string;
-}
-
-const GLOBAL_HUBS_KEY = "__EMA_SHARED_WORLD_HUBS_V2__";
-
-function getGlobalHubMap(): Map<string, SharedWorldHub> {
-  const g = globalThis as Record<string, unknown>;
-  let map = g[GLOBAL_HUBS_KEY] as Map<string, SharedWorldHub> | undefined;
-  if (!map) {
-    map = new Map<string, SharedWorldHub>();
-    g[GLOBAL_HUBS_KEY] = map;
-  }
-  return map;
 }
 
 export function createWorldHubInstance(options: SharedWorldHubOptions = {}): SharedWorldHub {
@@ -230,8 +220,7 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
   }
 
   const listFormattedRoutes = () => {
-    return router
-      .listRoutes()
+    return [...router.listRoutes(), ...(options.hostRoutes ?? [])]
       .filter((r) => r.prefix !== "/world/routes")
       .map((r) => {
         let worldName = r.worldName;
@@ -278,53 +267,10 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
     webWorld: contributedWeb,
     listFormattedRoutes,
     dispose() {
-      const key = path.resolve(cfg.configPath);
-      const hubs = getGlobalHubMap();
-      if (hubs.get(key) === hub) {
-        hubs.delete(key);
-      }
       disposeHandlesReverse(handles.splice(0));
     },
   };
 
-  return hub;
-}
-
-function assertAccessOwner(hub: SharedWorldHub, options: SharedWorldHubOptions) {
-  if (!hub.access.matchesPartition(options.accessOwner))
-    throw Error("Cannot share a WorldHub between access partitions");
-  return hub;
-}
-/**
- * Returns (and lazily initializes) the process-wide in-process `SharedWorldHub`
- * singleton WITHOUT binding a separate TCP port.
- *
- * Only for library callers without an injected instance. UseEmaPlugin owns its own hub.
- */
-export function getOrCreateSharedWorldHub(options: SharedWorldHubOptions = {}): SharedWorldHub {
-  const cfg = loadEmaGlobalConfig(options.configPath);
-  const key = path.resolve(cfg.configPath);
-  const hubs = getGlobalHubMap();
-  const existing = hubs.get(key);
-  if (existing) {
-    if (options.extraWorlds && options.extraWorlds.length > 0) {
-      const missing = options.extraWorlds.filter(
-        (e) => existing.registry.get(e.worldId) !== e.world,
-      );
-      if (missing.length > 0) {
-        throw new Error(
-          `[EMA World Panic] SharedWorldHub for '${cfg.configPath}' already exists; cannot silently ignore extraWorlds (${missing.map((m) => m.worldId).join(", ")}). Dispose the existing hub first or pass extraWorlds on initial creation.`,
-        );
-      }
-    }
-    return assertAccessOwner(existing, options);
-  }
-  const hub = createWorldHubInstance({
-    configPath: cfg.configPath,
-    accessOwner: options.accessOwner,
-    ...(options.extraWorlds ? { extraWorlds: options.extraWorlds } : {}),
-  });
-  hubs.set(key, hub);
   return hub;
 }
 
