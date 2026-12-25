@@ -14,13 +14,9 @@ import {
   type EmaWorld,
   type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
-import {
-  createCompanionActivityScheduler,
-  createCompanionMicroDreamCoordinator,
-  dispatchWorldDeferElapsedToAgentSession,
-  dispatchWorldInputToAgentSession,
-  listPersonas,
-} from "../module.js";
+import { createCompanionActivityScheduler, createCompanionMicroDreamCoordinator } from "./companion-lifecycle.js";
+import { listPersonas } from "./persona-store.js";
+import { claimedWorld } from "./world-dispatch.js";
 import { enqueueCompanionTurn } from "./chat-session.js";
 import { worldBindingCandidates } from "../shared.js";
 import type {
@@ -269,7 +265,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
         ) {
           return;
         }
-        const res = await dispatchWorldDeferElapsedToAgentSession(
+        const res = await claimedWorld.defer(
           personaId,
           {
             world: entry.world,
@@ -367,7 +363,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
           );
         }
 
-        const res = await dispatchWorldInputToAgentSession(
+        const res = await claimedWorld.inbound(
           personaId,
           enrichedBatch,
           latestCfg.personasDir,

@@ -84,7 +84,6 @@ export interface PersonaChatSession {
   /** Rotated only by an explicit reset; absent on legacy archives. */
   resetId?: string;
   agentId: string;
-  sessionId?: string;
   /** One foreground cursor, regardless of which component opened the turn. */
   actorSession?: ActorSession;
   /** Read-only compatibility for background work on a pre-cursor archive. */

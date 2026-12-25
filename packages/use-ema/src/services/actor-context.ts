@@ -16,30 +16,31 @@ import { withOrigin, currentOrigin } from "./origin-store.js";
  * binding, never a client-provided room flag, message or model output. */
 export function assembleActorTurn(
   directory: string, project: string, event: ActorEvent, now = Date.now(),
-  options: { root?: string; ceiling?: number; deferMemory?: boolean; offline?: boolean } = {},
+  options: { root?: string; ceiling?: number; deferMemory?: boolean; offline?: boolean; log?: PersonaChatSession } = {},
 ) {
   const binding = actorBinding(directory, project, "studio:chat", options.root);
   if (!binding) return;
   // A newly published companion already has a compiled identity, not necessarily training.
   const checkpoint = path.join(directory, "trained-checkpoint.json");
   const anchor = buildPersonaStyleAnchorBlock(path.join(directory, "persona.toml"), "native");
-  const profile = fs.existsSync(checkpoint)
+  const source = fs.existsSync(checkpoint)
     ? renderCompanionAgentsMd(JSON.parse(fs.readFileSync(checkpoint, "utf8")).personality, undefined, {
         dialogue: "native", preservedProtocolBlocks: anchor ? [anchor] : [],
-      }).split("## 7. 情景记忆索引")[0].trimEnd()
-    : fs.readFileSync(path.join(directory, "AGENTS.md"), "utf8").split("## 7. 情景记忆索引")[0].trimEnd();
+      })
+    : fs.readFileSync(path.join(directory, "AGENTS.md"), "utf8");
+  const profile = source.split("## 7. 情景记忆索引")[0].trimEnd();
   const identity = withOrigin(directory, profile);
-  const frame = actorFrame(binding, now);
+  const frame = actorFrame(binding, now, options.log);
   if (options.offline) delete frame.current;
   const projectView = (room: number) => actorProjection(frame, event, Math.min(8200, room), options.deferMemory);
   const view = projectView((options.ceiling ?? 24000) - Buffer.byteLength(identity));
   const fence = actorDigest([binding.key, binding.project, binding.space, binding.source, identity].join(":"));
   // Refit the same observation. A slow lens or a tight transport must not read a later turn.
-  const refit = (room: number) => {
+  const valid = () => {
     const grant = actorBinding(directory, project, binding.space, options.root);
-    return grant?.source === binding.source && grant.key === binding.key ? projectView(room) : undefined;
+    return grant?.source === binding.source && grant.key === binding.key;
   };
-  return { identity, ...view, fence, refit };
+  return { identity, ...view, fence, valid, refit: (room:number) => valid() ? projectView(room) : undefined };
 }
 
 export function computeAgentsStylePrefixHash(agentsMdPath: string): string | undefined {
@@ -73,6 +74,7 @@ export interface ActorContext {
   host?: Required<Pick<WorkbenchHost, "createSession" | "run" | "sessionResult">>;
   chat: PersonaChatSession;
   charName: string;
+  noStageBrackets: boolean;
   protagonistName: string;
   projectId: string;
   provider: string;
@@ -151,10 +153,11 @@ export async function resolveActorContext(
   if ((host || options?.registered) && options?.globalCfg && fs.existsSync(agentsMdPath)) {
     refreshDialoguePrefix(options.globalCfg, safeId, chat.agentId, directory, agentsMdPath);
   }
-  const identity = JSON.stringify([directory, computeAgentsStylePrefixHash(agentsMdPath), provider, modelId]);
+  const origin = currentOrigin(directory);
+  const identity = JSON.stringify([directory, computeAgentsStylePrefixHash(agentsMdPath), origin?.revision, provider, modelId]);
   return {
-    safeId, directory, origin:currentOrigin(directory), config: options?.globalCfg, host, chat, identity,
-    charName,
+    safeId, directory, origin, config: options?.globalCfg, host, chat, identity,
+    charName, noStageBrackets: Object.hasOwn(persona?.profile?.invariants ?? {}, "no_stage_brackets"),
     protagonistName,
     projectId,
     provider,

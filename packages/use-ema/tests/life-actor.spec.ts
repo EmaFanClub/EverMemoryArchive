@@ -5,10 +5,11 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { sendPersonaChatMessage } from "../src/studio-chat.js";
 import {
-  committedActorTurns, emptyMetrics, ensureEmaGlobalConfig, EmaMicroDreamEngine, loadOrCreateCognitiveState,
+  actorDigest, committedActorTurns, emptyMetrics, ensureEmaGlobalConfig, EmaMicroDreamEngine, loadOrCreateCognitiveState,
   parseSessionTraceTurns, PenguinServerLLMClient, sceneWindow,
 } from "@prism-shadow/EverMemoryArchive";
 import { createPersona } from "../src/services/persona-store.js";
+import { roomView } from "../src/services/room-turn.js";
 import { closeAllBudgetLedgers } from "../src/services/budget-ledger.js";
 import { runLifeActor } from "../src/services/life-actor.js";
 import { dispatchWorldInputToAgentSession } from "../src/services/world-dispatch.js";
@@ -85,7 +86,7 @@ function fixture(missing = false) {
     {globalCfg:cfg,runtime:{dataRoot:home},provider:"custom",modelId:"offline"});
   const studio = () => sendPersonaChatMessage(id, "private-recent", undefined, dir,
     {globalCfg:cfg,runtime:{dataRoot:home},provider:"custom",modelId:"offline"});
-  return {owner,usage,tick,inbound,studio,tasks,chat,created:()=>created};
+  return {owner,usage,tick,inbound,studio,tasks,chat,dir,cfg,created:()=>created};
 }
 
 it.each([false,true])("resumes the Actor and carries only ACKs into the next real input; 404=%s", async missing => {
@@ -137,6 +138,35 @@ it("preserves the same actor across a private visit, a different group and a dev
   expect(f.tasks[3].text).toContain("说好下次叫她阿南。");
   expect(f.tasks[3].text).not.toMatch(/private-|other-audience/);
   expect(new Set(f.tasks.map(t => t.session)).size).toBe(4);
+  expect(f.chat().actorSession?.id).toBe(logical);
+});
+
+it("serializes Room, private Life and World input, carrying a real local receipt but never exporting the room", async () => {
+  const f = fixture();
+  const { role } = f.owner;
+  const key = actorDigest(role), space = join(home,key), source = actorDigest("home");
+  const grant = {v:1,actor:id,key,source,space:"studio:chat",project:"default_project"};
+  mkdirSync(space,{mode:0o700});
+  writeFileSync(join(space,"grant.json"),JSON.stringify(grant),{mode:0o600});
+  const life = {space:() => home, status:() => ({state:"online" as const})};
+  const room = roomView({v:2,seat:"sofa",fish:"desk",activity:"read",phase:"solo",actions:["nod"]});
+  await sendPersonaChatMessage(id,"private-room",undefined,f.dir,{room, fromRoom:true, globalCfg:f.cfg,
+    runtime:{dataRoot:home,life},provider:"custom",modelId:"offline"});
+  const logical = f.chat().actorSession!.id;
+  const at = Date.now();
+  writeFileSync(join(space,"experience.json"),JSON.stringify({...grant,at,
+    events:[{at,kind:"together",text:"private-tea"}]}),{mode:0o600});
+  const clock = runLifeActor(f.owner, (run, assemble) => {
+    const actor = assemble(role,grant.project,"clock",Date.now(),{root:home})!;
+    return run({outside:false,event:"clock",actor,signal:new AbortController().signal,usage:f.usage,
+      decision:{rules:"choose",view:actor.context}});
+  });
+  await Promise.all([clock, f.inbound()]);
+  expect(f.tasks.map(t => t.session)).toEqual(["live","live","restored2"]);
+  expect(f.tasks[0].text).toContain("HD0");
+  expect(f.tasks[1].text).toContain("private-room");
+  expect(f.tasks[1].text).toContain("private-tea");
+  expect(f.tasks[2].text).not.toMatch(/private-|HD0/);
   expect(f.chat().actorSession?.id).toBe(logical);
 });
 

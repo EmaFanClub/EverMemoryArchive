@@ -56,7 +56,7 @@ async function observeHome(state,actor,turn,opportunity,vision,bank,sub,sdk){
   const {describeWorldActions,describeWorldFacts,hd0Catalog,hd0Labels,hd0LifeFacts,hd0SkillObject,hd0Fixture,hd0Book}=sdk
   const event=state.event,personal=state.allowed
   const quiet=event==='clock'&&!state.contact&&!state.window&&!personal.includes('attention')
-  const uniConfig={system_prompt:protocol}
+  let rules=protocol
   // Prefer the common projection byte-for-byte. Only shrink optional material
   // if the current observation actually fills the transport.
   const facts=hd0LifeFacts(state)
@@ -65,11 +65,11 @@ async function observeHome(state,actor,turn,opportunity,vision,bank,sub,sdk){
     "\nX 标识同一物件，菜单不是视野，编号不是权限。可选 target 核对动作的物件，不替代 index/to。勿朗读标记。\n"+observed+
     "\n家里的物件和日常进度不依赖谁在场。home.nowDoing 优先于底层姿势。myCupMl 和 otherCupMl 是茶几上自己和对方的杯量；refill 是可选的给对方续茶，不是邀请、代喝或必须回应的要求，杯子不证明人在场。recentNearby 仅是眼前可见的近期变化（从早到晚）；不等于有人叫你、邀请或要你停下。moistureDust 依次为湿度和积灰百分比。独立生活直接从 allowed 选 action，不填 skill 或 to。myPlate 是自己、otherPlate 是对方那一份（0 无，1 已备好，2 吃完了）。meal 只吃自己的，清洗不收走对方未动的那一份。一次只做一件事，做饭不等于吃完，晾晒要等干；seconds 决定你下一次想起身的时间，不必为了有人来改变安排。电视、膝枕或共同游戏需要对方在场和单独确认。不能自行打开别人的屏幕或账号。"
   let world=describe(true)
-  if(!state.window&&["clock","presence"].includes(event))uniConfig.system_prompt+='\n若一件牵挂确实指向眼前某件物品，wish 可用 target 绑定具体物件 ID（茶具 tea、餐具 dishes、灯 lamp、窗帘 curtain、晾衣架 rack、空调 cooler、盆栽 plant.living/plant.shelf/plant.desk/plant.balcony），与 book、place 三选一。完全可省略。它不会安排任务。'
-  if(state.nearbyChanges)uniConfig.system_prompt+='\nvia 仅说明关联：delivery 是你实际交给对方的这一份，concern 对应尚未放下的牵挂，experience 来自你回顾过的实际经历。都不证明对方的感受，不要求你反应。'
-  if(state.nearbyChanges)uniConfig.system_prompt+='\nnearbyChanges 是刚才同处一处时观察到的物件变化（前值、峰值、现值和合并次数）。不是有人呼唤、邀请或暗示需求，不证明动机。'
-  if(state.window===true&&state.socialWindow!==true)uniConfig.system_prompt+='\n只是一个很短的注意机会，不改变原计划。想继续手头的事可以选 action:attention,focus:stay，想看看或分心听可选 glance 或 listen；想做别的只从 allowed 自己选。无需汇报，也不用专门找话说。不给 wish、review、skill、touch。'
-  if(state.socialWindow===true)uniConfig.system_prompt+="\n这只是一个合适时机的判断。action:attention，不改当前活动。可以沉默，不填 wish 或 review。"
+  if(!state.window&&["clock","presence"].includes(event))rules+='\n若一件牵挂确实指向眼前某件物品，wish 可用 target 绑定具体物件 ID（茶具 tea、餐具 dishes、灯 lamp、窗帘 curtain、晾衣架 rack、空调 cooler、盆栽 plant.living/plant.shelf/plant.desk/plant.balcony），与 book、place 三选一。完全可省略。它不会安排任务。'
+  if(state.nearbyChanges)rules+='\nvia 仅说明关联：delivery 是你实际交给对方的这一份，concern 对应尚未放下的牵挂，experience 来自你回顾过的实际经历。都不证明对方的感受，不要求你反应。'
+  if(state.nearbyChanges)rules+='\nnearbyChanges 是刚才同处一处时观察到的物件变化（前值、峰值、现值和合并次数）。不是有人呼唤、邀请或暗示需求，不证明动机。'
+  if(state.window===true&&state.socialWindow!==true)rules+='\n只是一个很短的注意机会，不改变原计划。想继续手头的事可以选 action:attention,focus:stay，想看看或分心听可选 glance 或 listen；想做别的只从 allowed 自己选。无需汇报，也不用专门找话说。不给 wish、review、skill、touch。'
+  if(state.socialWindow===true)rules+="\n这只是一个合适时机的判断。action:attention，不改当前活动。可以沉默，不填 wish 或 review。"
   // Optional retrospective rides the same scheduled turn. Never feed review
   // into call/arrival judgments or infer it from words or model reasoning.
   if(!["presence","clock"].includes(event))delete state.review
@@ -86,16 +86,15 @@ async function observeHome(state,actor,turn,opportunity,vision,bank,sub,sdk){
     if(prior)packet.review={...state.review,previous:{id:prior.id,ago:prior.ago,...(feelingRef?{feelingRef}:{feeling:prior.feeling})}}
     return actor.context+'\n'+world+'\n'+(state.review?retrospective+'\n':'')+JSON.stringify(packet)
   }
-  if(opportunity)uniConfig.system_prompt+=opportunity.prompt
+  if(opportunity)rules+=opportunity.prompt
   const {sight,packet}=vision
   const image=packet?.part, visualText=packet?'\n'+packet.text:''
-  if(vision.prompt)uniConfig.system_prompt+='\n'+vision.prompt
-  if(image)uniConfig.system_prompt+='\n若本机相册已开启，你自己想留住刚看到的这一幕，才可在顶层加 "keepPhoto":true。只请求在本机留一张脱敏照片，不代表已保存。可省略。'
-  const size=()=>Buffer.byteLength(payload()+visualText)+Buffer.byteLength(uniConfig.system_prompt)
-  if(quiet&&size()+Buffer.byteLength(actor.identity)+2>15360)uniConfig.system_prompt=uniConfig.system_prompt.replace(protocol,clockProtocol)
-  uniConfig.system_prompt=actor.identity+'\n\n'+uniConfig.system_prompt
+  if(vision.prompt)rules+='\n'+vision.prompt
+  if(image)rules+='\n若本机相册已开启，你自己想留住刚看到的这一幕，才可在顶层加 "keepPhoto":true。只请求在本机留一张脱敏照片，不代表已保存。可省略。'
+  const size=()=>Buffer.byteLength(payload()+visualText)+Buffer.byteLength(rules)+Buffer.byteLength(actor.identity)+2
+  if(quiet&&size()>15360)rules=rules.replace(protocol,clockProtocol)
   if(size()>16384)world=describe(false)
-  if(size()>16384&&opportunity)uniConfig.system_prompt=uniConfig.system_prompt.replace(opportunity.prompt,opportunity.brief)
+  if(size()>16384&&opportunity)rules=rules.replace(opportunity.prompt,opportunity.brief)
   while(size()>16384 && state.items?.length>1)state.items.pop()
   while(size()>16384 && state.lines?.length>1){
     state.lines.pop()
@@ -112,30 +111,26 @@ async function observeHome(state,actor,turn,opportunity,vision,bank,sub,sdk){
   }
   let weave
   if(bank && !state.window && ["clock","presence"].includes(event)){
-    const basePrompt=uniConfig.system_prompt
+    const basePrompt=rules
     try{
       const {semanticView,guidance}=await import('./semantic.mjs')
       const ref=k=>hd0Fixture(k)??(/^book\.\d+$/.test(k)?hd0Book(Number(k.slice(5))):undefined)
       weave=semanticView(state,actor,bank,sub,ref,facts)
       if(weave?.view){
         state.weave=weave.view
-        uniConfig.system_prompt+=guidance
+        rules+=guidance
         if(size()>16384)world=describe(false)
-        if(size()>16384){delete state.weave;uniConfig.system_prompt=basePrompt;weave=undefined}
+        if(size()>16384){delete state.weave;rules=basePrompt;weave=undefined}
       }
-    }catch{delete state.weave;uniConfig.system_prompt=basePrompt;weave=undefined}
+    }catch{delete state.weave;rules=basePrompt;weave=undefined}
   }
   // Memory uses the remaining bytes. It cannot rewrite this turn's instructions.
   const extra=actor.supplement?.(16384-size())
   if(extra)Object.assign(actor,extra)
   if(size()>16384)throw Error("actor envelope overflow")
-  const messages=[{role:'user',content_items:[{type:'text.done',text:payload()+visualText}]}]
-  if(image)messages[0].content_items.push(image)
-  // Only attest the visual part actually attached to this request. Do not
-  // echo any other part of the turn into a receipt or the Inspector.
-  const parts=messages[0].content_items
-  const imageProof=image?await sight.visualDigest(parts[1].image_url,parts[0].text.slice(-visualText.length+1)):undefined
-  return {request:{outside:false,actor,messages,uniConfig},weave,image,imageProof,
+  const decision={rules,view:payload()+visualText}
+  const imageProof=image?await sight.visualDigest(image.image_url,visualText.slice(1)):undefined
+  return {request:{outside:false,actor,decision,image},weave,image,imageProof,
     requestBytes:size(),reviewShown:!!state.review,included:actor.included}
 }
 
@@ -184,7 +179,6 @@ export async function decide({state,role,actorId,sub,runActor,assembleActorTurn,
     opportunity=lifeFrame(lifeSource,state,actor,sub,hd0Personal,hd0House)
     state.life=opportunity.view
   }
-  const {allowsUtterance}=actor
   const outside=!!state.life?.outside
   const vision=await visionMenu(state,frame)
   const {sight,details,visionOffered}=vision
@@ -224,14 +218,14 @@ export async function decide({state,role,actorId,sub,runActor,assembleActorTurn,
   const contactMove=!body?{}:close.includes(chosen)?{touch:chosen}:{skill:chosen}
   const review=reviewShown&&obj.review&&typeof obj.review==="object" ? {
     refs: Array.isArray(obj.review.refs)&&obj.review.refs.length<=4&&obj.review.refs.every(Number.isSafeInteger)?obj.review.refs:[],
-    feeling: typeof obj.review.feeling==="string"&&[...obj.review.feeling].length<=42&&allowsUtterance(obj.review.feeling)?obj.review.feeling:undefined,
+    feeling: typeof obj.review.feeling==="string"&&[...obj.review.feeling].length<=42&&actor.allowsUtterance(obj.review.feeling)?obj.review.feeling:undefined,
     previous: Number.isSafeInteger(obj.review.previous?.id)&&["echo","release"].includes(obj.review.previous.effect)?
       {id:obj.review.previous.id,effect:obj.review.previous.effect}:undefined
   }:undefined
   let linked
   try{if(!outside)linked=weave?.finish(obj.association)}catch{/* a bad private edit cannot cancel the real action */}
   const privatePhrase=s=>!!linked?.privatePhrase(s)||[opportunity?.view?.thought?.theme,obj.reach?.theme].some(k=>typeof k==="string"&&k&&s.includes(k))
-  const speech=!cautious&&state.contact&&typeof publicLine==="string"&&publicLine.trim()&&[...publicLine].length<=108&&!privatePhrase(publicLine)&&allowsUtterance(publicLine)?publicLine:undefined
+  const speech=!cautious&&state.contact&&typeof publicLine==="string"&&publicLine.trim()&&[...publicLine].length<=108&&!privatePhrase(publicLine)&&actor.allowsUtterance(publicLine)?publicLine:undefined
   const lifeUpdate=opportunity?.finish(obj,speech,body,s=>!!linked?.privatePhrase(s))
   const eyeChoice=visionOffered&&!body?sight.chooseView(sight.createVision(),obj.vision,{
     world:"hd0",actor:actorId,visible:frame.targets,details,available:true,now:Date.now()

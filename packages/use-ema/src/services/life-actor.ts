@@ -6,17 +6,17 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import { enqueueCompanionTurn } from "./chat-session.js";
 import { runForeground } from "./actor-runner.js";
-import { resolveActorContext } from "./actor-context.js";
+import { assembleActorTurn, resolveActorContext } from "./actor-context.js";
 
 export type LifeAudience = { world: string; channel: string; outgoing: boolean };
 type Counts = { cache_write: number; cache_read: number; output: number };
 type PrivateView = {
   outside: false;
-  actor: { fence: string; episodeKey?: string; identity: string };
-  uniConfig: { system_prompt: string };
-  messages: [{ content_items: [{text:string}, ...unknown[]] }];
+  actor: { fence:string; identity:string; episodeKey?:string; valid():boolean };
+  image?: {type:"image_url.done"; image_url:string};
 };
-type Choice = ({ outside: true; decision: {rules:string; view:string} } | PrivateView) & {
+type Choice = ({ outside:true } | PrivateView) & {
+  decision: { rules:string; view:string };
   signal: AbortSignal; event: ActorEvent; usage(counts: Counts): void;
 };
 type Answer = { text: string; usage?: Counts; invalid?: boolean; included?: string[] };
@@ -39,7 +39,9 @@ function checkOwner(o: Owner, cfg: EmaGlobalConfig, id: string) {
 
 /** Both hosts enter the foreground queue before assembling memory. Life has
  * no session id of its own and cannot choose a recipient from model output. */
-export function runLifeActor<T>(owner: Owner, decide: (run: (turn: Choice) => Promise<Answer>) => Promise<T>) {
+export function runLifeActor<T>(owner: Owner, decide: (
+  run: (turn: Choice) => Promise<Answer>, assemble: typeof assembleActorTurn,
+) => Promise<T>) {
   const { role, dataRoot, configPath, model } = owner;
   const id = basename(role), dir = dirname(role);
   const timeout = AbortSignal.timeout(44_000);
@@ -47,20 +49,20 @@ export function runLifeActor<T>(owner: Owner, decide: (run: (turn: Choice) => Pr
   return enqueueCompanionTurn(id, async () => {
     const cfg = loadEmaGlobalConfig(configPath);
     checkOwner(owner, cfg, id);
+    const ctx = await resolveActorContext(id, dir, {
+      runtime:{dataRoot}, globalCfg:cfg, projectId:DEFAULT_PENGUIN_PROJECT_ID, registered:true,
+      provider:model.provider, modelId:model.model_id,
+    });
     let accepted: (() => void) | undefined;
     const packet = await decide(async turn => {
       const audience = turn.outside ? owner.audience?.() : undefined;
       if (turn.outside && !audience) throw Error("invalid_binding");
-      // A private frame is transient. Penguin tasks retain attached images
-      // on disk, so it must never be attached to either conversation cache.
-      if (!turn.outside && turn.messages[0].content_items.length > 1) {
-        if (!owner.see) throw Error("invalid_binding");
+      if (!turn.outside && turn.image) {
+        // The same observation and grant, but the private camera must not
+        // enter Penguin's persistent image scratchpad or a World task.
+        if (!owner.see || !turn.actor.valid()) throw Error("invalid_binding");
         return owner.see(turn);
       }
-      const ctx = await resolveActorContext(id, dir, {
-        runtime: {dataRoot}, globalCfg: cfg, projectId: DEFAULT_PENGUIN_PROJECT_ID, registered:true,
-        provider: model.provider, modelId: model.model_id,
-      });
       const header = '<Event type="life" kind="' + turn.event + '" />';
       const view = turn.outside && audience ? {
         world: audience.world, channel: audience.channel, header,
@@ -72,8 +74,7 @@ export function runLifeActor<T>(owner: Owner, decide: (run: (turn: Choice) => Pr
       } : !turn.outside ? {
         world: "studio", channel: "studio:chat", header, frame:turn.actor,
         prompt: ["仅本次生活观察使用下面的动作格式，不调用工具。",
-          turn.uniConfig.system_prompt.slice(turn.actor.identity.length).trimStart(),
-          turn.messages[0].content_items[0].text].join("\n"),
+          turn.decision.rules, turn.decision.view].join("\n"),
       } : undefined;
       if (!view) throw Error("invalid_binding");
       const { res, commit, included } = await runForeground(ctx, view, {
@@ -96,7 +97,7 @@ export function runLifeActor<T>(owner: Owner, decide: (run: (turn: Choice) => Pr
       const invalid = !!(res.toolCallsCount || res.blockedToolCalls?.length || res.worldPosts?.length);
       if (!invalid) accepted = commit;
       return {text:res.text, included:turn.outside ? included : undefined, invalid};
-    });
+    }, (dir,project,event,now,options) => assembleActorTurn(dir,project,event,now,{...options, log:ctx.chat}));
     // A valid decision advances only the cursor. A later device ACK, not
     // this JSON draft, is the source of any spoken message.
     if (!(packet as {error?:unknown})?.error) accepted?.();

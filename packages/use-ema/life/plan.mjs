@@ -41,10 +41,11 @@ try{
  const root=checking ? process.env.EMA_CHECK_BINDING || undefined : undefined
  // Only live private vision uses a non-retaining transport. No device
  // is offered on such an observation and the frame never enters a trace.
- const see=async({messages,uniConfig,signal,usage})=>{
+ const see=async({actor,decision,image,signal,usage})=>{
+   const messages=[{role:'user',content_items:[{type:'text.done',text:decision.view},image]}]
    let status,stop,invalid=false,done='',raw=''
    for await(const e of core.streamProjectModel({config,model,messages,signal,idleTimeoutMs:34000,
-     uniConfig:{...uniConfig,thinking_level:core.mapThinkingLevel('low'),thinking_summary:false,max_tokens:768}},
+     uniConfig:{system_prompt:actor.identity+'\n\n'+decision.rules,thinking_level:core.mapThinkingLevel('low'),thinking_summary:false,max_tokens:768}},
      end=>{status=end.status;if(end.usage)usage(core.usageToTokenCounts(end.usage))})){
      if(e.event_type==='stop')stop=e.finish_reason
      for(const p of e.content_items??[]){
@@ -55,8 +56,8 @@ try{
    }
    return {text:done||raw,invalid:invalid||status!=='completed'||stop!=='stop'}
  }
- const turn=runActor=>decide({state,role,actorId,sub,runActor,assembleActorTurn,sdk,checking,root})
- const packet=checking?await turn():await runLifeActor({role,dataRoot,configPath,model,audience,see},turn)
+ const turn=(runActor,assembleActorTurn)=>decide({state,role,actorId,sub,runActor,assembleActorTurn,sdk,checking,root})
+ const packet=checking?await turn(undefined,assembleActorTurn):await runLifeActor({role,dataRoot,configPath,model,audience,see},turn)
  result(packet)
  if(packet.error)process.exitCode=1
 }catch{

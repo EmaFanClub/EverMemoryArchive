@@ -40,7 +40,7 @@ import { enqueueCompanionTurn, readSavedChat } from "./chat-session.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 import { getPersona } from "./persona-store.js";
 import { prepareReading } from "./reading-plan.js";
-import { dispatchWorldIdleWakeupToAgentSession } from "./world-dispatch.js";
+import { claimedWorld } from "./world-dispatch.js";
 
 export function readOpeningContext(personaDir: string, scope: string, native: boolean) {
   if (!scope.trim()) return {}; // empty scope would mean an unfiltered snapshot
@@ -420,7 +420,7 @@ export function createCompanionActivityScheduler(options: {
         const sample = free && personaActivityCfg?.stickerDrawer && options.globalCfg.world?.dataDir
           ? reactionSample(options.globalCfg.world.dataDir, personaDir, store, input.nowMs) : undefined;
         let presented: string[] = [];
-        const outcome = await dispatchWorldIdleWakeupToAgentSession(
+        const outcome = await claimedWorld.idle(
           safeId,
           {
             ...input,

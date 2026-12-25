@@ -9,7 +9,7 @@ import { readEpisodeFeed } from "./continuous-memory.js";
 import { homedir } from "node:os";
 import { withSnapshot } from "./history-window.js";
 import { actorDigest } from "./actor-session.js";
-import { row, list, code, clip, dialogueWindow, sceneWindow, type ActorScene, type Pair } from "./actor-memory.js";
+import { row, list, code, clip, privatePairs, dialogueWindow, sceneWindow, type ActorScene, type Pair } from "./actor-memory.js";
 export { actorDigest } from "./actor-session.js";
 export { privatePairs, sceneWindow } from "./actor-memory.js";
 
@@ -61,9 +61,10 @@ export function actorBinding(directory:string,project:string,space:string,
   }catch{return;}
 }
 
-export function actorFrame(binding:ActorBinding,now=Date.now()):ActorFrame {
+export function actorFrame(binding:ActorBinding,now=Date.now(), log?: {personaId:string; messages:readonly unknown[]}):ActorFrame {
   const {persona,space,privateDir,source}=binding;
-  const frame:ActorFrame={actor:persona,space,scenes:sceneWindow(binding),dialogue:dialogueWindow(binding,now),experience:[]};
+  const dialogue = log ? privatePairs(log,persona,space,now) : dialogueWindow(binding,now);
+  const frame: ActorFrame = {actor:persona,space,scenes:sceneWindow(binding),dialogue,experience:[]};
   const recorded=readEpisodeFeed(read(join(privateDir,"continuous-life.json"),512*1024,true),
     { actor:persona,space,source },now);
   if(recorded?.events.length)frame.recorded=recorded;

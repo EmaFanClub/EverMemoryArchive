@@ -508,8 +508,8 @@ export function syncCompanionAgentState(options: {
   // A background sync without a policy argument must not switch a live actor back to assisted.
   let dialogue = options.dialogue;
   let preservedProtocolBlocks: string[] = [];
-  if (options.preserveProtocolBlocks !== false && fs.existsSync(agentsMdPath)) {
-    const existingMd = fs.readFileSync(agentsMdPath, "utf8");
+  const existingMd = fs.existsSync(agentsMdPath) ? fs.readFileSync(agentsMdPath, "utf8") : undefined;
+  if (options.preserveProtocolBlocks !== false && existingMd) {
     if (!dialogue && existingMd.startsWith(NATIVE_DIALOGUE_MARKER)) dialogue = "native";
     preservedProtocolBlocks = extractPreservedProtocolBlocks(existingMd);
   }
@@ -534,17 +534,20 @@ export function syncCompanionAgentState(options: {
     l1MemoryIndex: shared.l1MemoryIndex,
     preservedProtocolBlocks,
   });
-  const agentsTmp = `${agentsMdPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  try {
-    fs.writeFileSync(agentsTmp, mdContent, "utf8");
-    fs.renameSync(agentsTmp, agentsMdPath);
-  } catch (err) {
+  // Scoped memory changes no longer rewrite the global prompt on idle.
+  if (mdContent !== existingMd) {
+    const agentsTmp = `${agentsMdPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     try {
-      if (fs.existsSync(agentsTmp)) fs.unlinkSync(agentsTmp);
-    } catch {
-      // Ignore cleanup error
+      fs.writeFileSync(agentsTmp, mdContent, "utf8");
+      fs.renameSync(agentsTmp, agentsMdPath);
+    } catch (err) {
+      try {
+        if (fs.existsSync(agentsTmp)) fs.unlinkSync(agentsTmp);
+      } catch {
+        // Ignore cleanup error
+      }
+      throw err;
     }
-    throw err;
   }
 
   if (options.thinkingLevel && fs.existsSync(systemConfigPath)) {

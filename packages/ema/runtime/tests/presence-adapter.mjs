@@ -11,8 +11,8 @@ export function adapter(choose, options = {}) {
   return async state => {
     let failed;
     const runActor = async turn => {
-      const args = turn.outside ? {uniConfig:{system_prompt:turn.decision.rules},
-        messages:[{content_items:[{text:turn.decision.view}]}]} : turn;
+      const args = {uniConfig:{system_prompt:turn.decision.rules},
+        messages:[{content_items:[{text:turn.decision.view},...(turn.image?[turn.image]:[])]}]};
       const item = args.messages[0].content_items[0];
       const serialized = item.text.split("\n").findLast(s => s.startsWith("{") && s.endsWith("}") && s.includes('"event":'));
       let plan;

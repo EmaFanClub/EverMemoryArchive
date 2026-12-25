@@ -30,7 +30,7 @@ interface Observation {
   header?: string;
   prompt: string;
   /** A bound private frame already contains its own scoped memory. */
-  frame?: { fence: string; episodeKey?: string; recentPrompt?: string };
+  frame?: { fence: string; valid(): boolean; episodeKey?: string; recentPrompt?: string };
 }
 
 async function runWorkbench(ctx: ActorContext, prompt: string, id?: string): Promise<PersistentSessionResponse> {
@@ -94,9 +94,16 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     grant:frame?.fence, episodes:frame?.episodeKey,
   }, active => {
     if (active) used = render(active);
-    if (host) return runWorkbench(ctx, used.text, active?.handle);
+    const beforeSubmit = () => {
+      if (frame && !frame.valid()) throw Error("invalid_binding");
+      controls.beforeSubmit?.();
+    };
+    if (host) {
+      beforeSubmit();
+      return runWorkbench(ctx, used.text, active?.handle);
+    }
     return ctx.client.runInPersistentSession(cold.text, {
-      ...controls, sessionId:active?.handle, resumedPrompt:active ? used.text : undefined,
+      ...controls, beforeSubmit, sessionId:active?.handle, resumedPrompt:active ? used.text : undefined,
       projectId, agentId:chat.agentId, provider:ctx.provider, modelId:ctx.modelId, thinkingLevel:ctx.thinkingLevel,
       title: `${ctx.charName} · 常驻会话`, approvalMode:controls.decisionOnly ? "deny-all" : "allow-all",
     });
@@ -110,7 +117,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       if (!changed) return false;
       // Old handles did not attest the audience. Keep the transcript, but
       // remove those handles only after a successful, authenticated turn.
-      for (const key of ["worldRouteSessionId", "worldRouteStyleHash", "hostSessionId", "privateActor"]) {
+      for (const key of ["worldRouteSessionId", "worldRouteStyleHash", "hostSessionId", "privateActor", "sessionId"]) {
         Reflect.deleteProperty(latest, key);
       }
       if (latest.messages.length !== start) latest.updatedAt = new Date().toISOString();

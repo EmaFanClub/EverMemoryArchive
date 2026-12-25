@@ -4,7 +4,6 @@ import { pathToFileURL } from "node:url";
 import { parse } from "smol-toml";
 import * as sdk from "@prism-shadow/EverMemoryArchive";
 
-import { assembleActorTurn } from "./actor-context.js";
 import { runLifeActor, type LifeAudience } from "./life-actor.js";
 import { getOrCreateBudgetLedgerForPersona } from "./budget-ledger.js";
 import { isChatCapableModelId } from "./model-catalog.js";
@@ -67,7 +66,7 @@ export function planner(dataRoot: string, cfg: sdk.EmaGlobalConfig, id: string, 
       dailyLeft: money.dailyRemainingUsd, monthlyLeft: money.monthlyRemainingUsd, reserve: hold } };
     const { decide } = await import(pathToFileURL(join(modulePath, "turn.mjs")).href);
     const packet = await runLifeActor<LifePacket>({ role, dataRoot, configPath:cfg.configPath, model, signal, audience, reserve },
-      runActor => decide({ state, role, actorId: id, sub: "personas/" + id, runActor, assembleActorTurn, root, signal,
+      (runActor, assembleActorTurn) => decide({ state, role, actorId: id, sub: "personas/" + id, runActor, assembleActorTurn, root, signal,
       sdk: { WorldActionRegistry: sdk.WorldActionRegistry, describeWorldActions: sdk.describeWorldActions,
         describeWorldFacts: sdk.describeWorldFacts, hd0Personal: sdk.hd0Personal, hd0Catalog: sdk.hd0Catalog,
         hd0Local: sdk.hd0Local, hd0Labels: sdk.hd0Labels, hd0House: sdk.hd0House, hd0LifeFacts: sdk.hd0LifeFacts,

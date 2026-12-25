@@ -24,7 +24,7 @@ import { recallWindow } from "./reading.js";
 import { noteTurn, type TurnMeta } from "./trajectory-store.js";
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
 import {
-  appendConfirmedSpeech, type PersonaChatMessage,
+  enqueueCompanionTurn, appendConfirmedSpeech, type PersonaChatMessage,
   parseCompanionChatReply,
 } from "./chat-session.js";
 
@@ -92,7 +92,7 @@ interface CompanionSessionDispatchOptions extends ActorOptions {
  * Dispatches a lightweight `defer_elapsed` wakeup turn into the companion's persistent
  * Penguin Agent Session without polluting `chat-session.json` with a synthetic user message.
  */
-export async function dispatchWorldDeferElapsedToAgentSession(
+async function defer(
   personaId: string,
   event: {
     world: string;
@@ -138,7 +138,7 @@ export async function dispatchWorldDeferElapsedToAgentSession(
  * Dispatches an autonomous `<Event type="idle_wakeup">` turn directly into the companion's
  * persistent `actor.session`, upholding the Single-Actor Execution Invariant.
  */
-export async function dispatchWorldIdleWakeupToAgentSession(
+async function idle(
   personaId: string,
   event: IdleWakeupActorSessionInput & { interestsTopics?: ReadonlyArray<string> },
   personasDir = getPersonasDir(),
@@ -222,7 +222,7 @@ export async function dispatchWorldIdleWakeupToAgentSession(
  * executes `ema world post` directly to reply (or send multiple bubbles / schedule delayed
  * messages via background commands), and never scrapes plain text to auto-send.
  */
-export async function dispatchWorldInputToAgentSession(
+async function inbound(
   personaId: string,
   batch: ReadonlyArray<EmaInput>,
   personasDir = getPersonasDir(),
@@ -248,6 +248,19 @@ export async function dispatchWorldInputToAgentSession(
       toolCallsCount: 0,
       handledByAgent: true,
     };
+  }
+
+  const primaryWorld = batch[0]?.world?.trim() || "";
+  const primaryChannel = batch[0]?.partId?.trim() || "";
+  if (!primaryWorld || !primaryChannel) {
+    throw new Error("[EMA Route Isolation] Cannot dispatch batch without world and channelId.");
+  }
+  for (const item of batch) {
+    if (item.world !== primaryWorld || item.partId !== primaryChannel) {
+      throw new Error(
+        "[EMA Route Isolation] Refusing mixed-route batch dispatch across multiple worlds or channels.",
+      );
+    }
   }
 
   const ctx = await resolveActorContext(safeId, personasDir, options);
@@ -277,19 +290,6 @@ export async function dispatchWorldInputToAgentSession(
     }
   }
 
-  const primaryWorld = effectiveBatch[0]?.world?.trim() || "";
-  const primaryChannel = effectiveBatch[0]?.partId?.trim() || "";
-  if (!primaryWorld || !primaryChannel) {
-    throw new Error("[EMA Route Isolation] Cannot dispatch batch without world and channelId.");
-  }
-  for (const item of effectiveBatch) {
-    if (item.world !== primaryWorld || item.partId !== primaryChannel) {
-      throw new Error(
-        "[EMA Route Isolation] Refusing mixed-route batch dispatch across multiple worlds or channels.",
-      );
-    }
-  }
-
   const joinedUserText = effectiveBatch.map((m) => m.content || "").join(" ").trim();
   const flowState = sharedConversationFlowTracker.recordUserTurn({
     world: primaryWorld,
@@ -313,7 +313,6 @@ export async function dispatchWorldInputToAgentSession(
       },
     };
   });
-
 
   const route = dialogueForRoute(options?.globalCfg, ctx.safeId, primaryWorld, primaryChannel);
   // Cross-world control is opt-in per sender. Never parse recaps, titles or model output.
@@ -384,3 +383,14 @@ export async function dispatchWorldInputToAgentSession(
     handledByAgent: true,
   };
 }
+
+// The runtime already owns the turn while it prepares an observation. Only
+// direct SDK callers need to claim it here; never enqueue twice.
+export const claimedWorld = { inbound, defer, idle };
+function queued<E, O, R>(dispatch: (id:string, event:E, dir:string, options?:O) => Promise<R>) {
+  return (id:string, event:E, dir=getPersonasDir(), options?:O) =>
+    enqueueCompanionTurn(id, () => dispatch(id, event, dir, options), dir);
+}
+export const dispatchWorldInputToAgentSession = queued(inbound);
+export const dispatchWorldDeferElapsedToAgentSession = queued(defer);
+export const dispatchWorldIdleWakeupToAgentSession = queued(idle);
