@@ -50,12 +50,9 @@ it("a stale explicit QQ binding cannot put a group message in the default actor'
       world.bindings = { qqbot: "deleted-actor" };
     });
     expect(await send("stale-binding")).toBeNull();
-    expect(
-      runtime.inputBatcher
-        .peekPending()
-        .map((item) => item.id)
-        .sort(),
-    ).toEqual(["absent", "empty", "override"]);
+    const pending = runtime.inputBatcher.peekPending();
+    expect(pending.map(item => item.id).sort()).toEqual(["absent", "empty", "override"]);
+    expect(pending.every(item => item.senderName === "fixture" && !item.senderId)).toBe(true);
   } finally {
     runtime.dispose();
     vi.useRealTimers();

@@ -317,7 +317,7 @@ export interface ModelAblationResult {
  * A live conversation turn extracted from an Actor's Route Session trace or transcript (RFC-0006 / RFC-0007).
  */
 export interface LiveConversationTurn {
-  /** 1-based monotonic turn index in the session trace */
+  /** End cursor: message count in the Actor log, turn count in a replay. */
   turnIndex: number;
   /** Stable turn identifier, e.g. "session-619e98db#turn-004" */
   turnId: string;
@@ -331,6 +331,8 @@ export interface LiveConversationTurn {
   channel: string;
   /** A wake, a batch or an unknown speaker cannot attest a personal follow-up. */
   ambiguousSource?: true;
+  /** Resolved locally while reading the Actor log; never export the sender ID. */
+  sameSourceAsPrevious?: boolean;
   /** User input text */
   inputText: string;
   /** Companion's latent inner monologue extracted from the emitted <OS>...</OS> tag */

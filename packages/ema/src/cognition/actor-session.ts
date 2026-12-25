@@ -42,13 +42,6 @@ interface Connection extends ActorAudience {
   episodes?: string;
 }
 
-/** Legacy transport IDs are still useful to read old traces, never to
- * populate a foreground request for an unknown audience. */
-export function actorTraceId(log: {actorSession?: ActorSession; worldRouteSessionId?: string}) {
-  if (!log.actorSession) return log.worldRouteSessionId?.trim();
-  return log.actorSession.transport === "penguin" ? log.actorSession.handle : undefined;
-}
-
 export const actorDigest = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export function unseen(session: ActorSession, position: number) {

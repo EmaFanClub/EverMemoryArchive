@@ -5,7 +5,6 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { actorTraceId } from "../cognition/actor-session.js";
 
 export interface BilibiliTestFixtureVideo {
   bvid: string;
@@ -112,8 +111,10 @@ export function discoverLatestAgentRouteSession(options: {
   if (fs.existsSync(chatPath)) {
     try {
       const raw = JSON.parse(fs.readFileSync(chatPath, "utf8"));
-      const sid = actorTraceId(raw);
-      if (raw.actorSession && !sid) return null;
+      // Only explicit test replays use transport handles, including old archives.
+      const session = raw.actorSession;
+      if (session && (session.transport !== "penguin" || !session.handle)) return null;
+      const sid = session ? session.handle : raw.worldRouteSessionId?.trim();
       if (sid) {
         return {
           personaId: options.personaId,

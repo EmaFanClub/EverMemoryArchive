@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { actorDigest, type ActorMessage, type ActorSession, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import { actorDigest, splitActorText, type ActorMessage, type ActorSession, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import {
   EMA_WORLD_SKILL_NAME,
   assertSafeId,
@@ -74,8 +74,6 @@ export interface PersonaChatSession {
   agentId: string;
   /** One foreground cursor, regardless of which component opened the turn. */
   actorSession?: ActorSession;
-  /** Read-only compatibility for background work on a pre-cursor archive. */
-  worldRouteSessionId?: string;
   title: string;
   updatedAt: string;
   messages: PersonaChatMessage[];
@@ -264,61 +262,21 @@ export function resetPersonaChatState(
   return seed;
 }
 
-export function parseCompanionChatReply(
-  rawText: string,
-  options?: { allowSilent?: boolean },
-): {
-  os: string;
-  action: string;
-  text: string;
-} {
-  const raw = (rawText || "").trim();
-  if (!raw) {
-    if (options?.allowSilent) {
-      return { os: "", action: "", text: "" };
-    }
-    throw new Error("Empty companion chat reply");
-  }
-  const osMatch = raw.match(/<OS>([\s\S]*?)<\/OS>/i);
-  const actionMatch = raw.match(/<Action>([\s\S]*?)<\/Action>/i);
-
-  const osText = osMatch
-    ? osMatch[1].trim().replace(/^[（(]+|[）)]+$/g, "").trim()
-    : "";
-
-  let actionBody = actionMatch
-    ? actionMatch[1].trim()
-    : raw.replace(/<OS>[\s\S]*?<\/OS>/gi, "").trim();
-
-  let action = "";
-  const leadingStageMatch = actionBody.match(/^[（(]([^）)]+)[）)]\s*([\s\S]*)$/);
-  if (leadingStageMatch && leadingStageMatch[2].trim()) {
-    action = leadingStageMatch[1].trim();
-    actionBody = leadingStageMatch[2].trim();
-  }
-
-  let text = actionBody
+export function parseCompanionChatReply(rawText: string, options?: { allowSilent?: boolean }) {
+  const { latentOS, speech } = splitActorText(rawText || "");
+  const os = latentOS.replace(/^[（(]+|[）)]+$/g, "").trim();
+  const body = speech.match(/<Action>([\s\S]*?)<\/Action>/i)?.[1].trim() ?? speech;
+  const [, movement = "", spoken = ""] = body.match(/^[（(]([^）)]+)[）)]\s*([\s\S]*)$/) ?? [];
+  const action = spoken.trim() ? movement.trim() : "";
+  const text = (action ? spoken.trim() : body)
     .replace(/^[「“]+|[」”]+$/g, "")
     .replace(/」\s*「/g, " ")
     .trim();
-
-  if (!text && action) {
-    text = `（${action}）`;
-    action = "";
+  if (!text && action) return { os, action: "", text: `（${action}）` };
+  if (!text && !options?.allowSilent) {
+    throw new Error(rawText?.trim() ? "Invalid companion chat reply: missing spoken text" : "Empty companion chat reply");
   }
-
-  if (!text) {
-    if (options?.allowSilent) {
-      return { os: osText, action: "", text: "" };
-    }
-    throw new Error(`Invalid companion chat reply: missing spoken text in ${raw.slice(0, 120)}`);
-  }
-
-  return {
-    os: osText,
-    action,
-    text,
-  };
+  return { os, action, text };
 }
 
 export async function registerPenguinAgent(

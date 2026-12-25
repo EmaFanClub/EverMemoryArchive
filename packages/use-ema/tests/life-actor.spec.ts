@@ -35,8 +35,7 @@ function fixture(missing = false) {
   mkdirSync(agent,{recursive:true});
   writeFileSync(join(agent,"system_config.yaml"),"{}");
   const chat = () => getPersonaChatState(id,dir);
-  const old = chat(), at = new Date().toISOString();
-  old.worldRouteSessionId = "unscoped-old-handle";
+  const old = { ...chat(), worldRouteSessionId: "unscoped-old-handle" }, at = new Date().toISOString();
   old.messages = [
     {id:"a",speaker:"player",role:"user",world,channel,at,text:"下次还叫我阿南好吗"},
     {id:"b",speaker:id,role:"companion",world,channel,at,text:"好，我记住了"},
@@ -150,7 +149,7 @@ it.each([false,true])("resumes the Actor and carries only ACKs into the next rea
   const f = fixture(missing), session = missing ? "restored2" : "live";
   await f.inbound();
   const logical = f.chat().actorSession!.id;
-  expect(f.chat().worldRouteSessionId).toBeUndefined();
+  expect(f.chat()).not.toHaveProperty("worldRouteSessionId");
   expect(f.tasks.shift()!.text).toContain("下次还叫我阿南好吗");
   await f.tick();
   expect(f.tasks).toHaveLength(1);

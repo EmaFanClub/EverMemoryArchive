@@ -63,13 +63,13 @@ export function actorDialogue(
  * even adjacent device receipts are not answers to an earlier user. No
  * additional worker, wake or paid call is scheduled here. */
 export function committedActorTurns(
-  log: { personaId:string; messages:readonly ActorMessage[]; actorSession?:ActorSession },
+  log: { personaId:string; messages:readonly ActorMessage[]; actorSession?:ActorSession } | undefined,
   cursors: Readonly<Record<string, number>>,
 ) {
-  const session = log.actorSession;
-  if (!session) return;
   const turns: LiveConversationTurn[] = [];
-  const { messages } = log;
+  if (!log?.actorSession) return { sessionId: "", turns };
+  const { messages, actorSession: session } = log;
+  let previousSender: string | undefined;
   let i = Math.max(session.start, cursors[session.id] ?? 0);
   while (i < messages.length) {
     const m = messages[i];
@@ -86,16 +86,19 @@ export function committedActorTurns(
     const received = entries.filter(x => x.role === "user");
     const sent = entries.filter(x => x.role === "companion" && x.speaker === log.personaId);
     if (!received.length && !sent.length) continue;
-    const sender = (x: ActorMessage) => x.senderName || "对方";
+    const single = received.length === 1 ? received[0] : undefined;
+    const sender = single?.senderId;
     turns.push({
       turnId: session.id + "#" + i, turnIndex: i, timestamp: m.at,
       channel: m.channel, world: m.world,
-      sender: !received.length ? "自己" : received.length === 1 ? sender(m) : "多人",
-      ...(received.length !== 1 ? { ambiguousSource: true as const } : {}),
-      inputText: received.map(x => received.length === 1 ? x.text : sender(x) + "：" + x.text).join("\n"),
+      sender: single ? single.senderName || "对方" : received.length ? "多人" : "自己",
+      sameSourceAsPrevious: !!sender && sender === previousSender && first === turns.at(-1)?.turnIndex,
+      ...(!sender ? { ambiguousSource: true } : {}),
+      inputText: single ? single.text : received.map(x => (x.senderName || "对方") + "：" + x.text).join("\n"),
       actionText: sent.map(x => x.text).join("\n"),
       latentOS: sent[0]?.os || "",
     });
+    previousSender = sender;
   }
   return { sessionId:session.id, turns };
 }

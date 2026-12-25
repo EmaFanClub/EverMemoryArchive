@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { runActorSession, type ActorSession } from "../src/cognition/actor-session.js";
-import { actorDialogue, memoryScope } from "../src/cognition/actor-memory.js";
+import { actorDialogue, committedActorTurns, memoryScope } from "../src/cognition/actor-memory.js";
+import { turnsToMemoryItems } from "../src/dreaming/micro-dream-types.js";
 
 const route = { world:"group", channel:"group:x", scope:"friends", transport:"penguin" as const,
   project:"home", identity:"actor:model" };
@@ -27,6 +28,21 @@ it("advances over the submitted turn, not over independent receipts arriving dur
   second.commit(restored, () => {});
   expect(actorDialogue("a", restored.messages, route, restored.actorSession)).toEqual([]);
   expect(actorDialogue("a", restored.messages, route)).toHaveLength(4);
+});
+
+it("links adjacent senders by committed batch, not message offsets or display names", async () => {
+  const log = archive();
+  const run = await runActorSession(log, route, async () => ({sessionId:"one"}));
+  run.commit(log, () => {});
+  const user = (actorTurn: number, senderId?: string) =>
+    ({...line("hello"), actorTurn, role:"user" as const, senderId, senderName:"same name"});
+  const messages = [...log.messages, user(2,"first-id"), {...line("yes"),actorTurn:2},
+    user(4,"first-id"), {...line("ok"),actorTurn:4}, user(6,"other-id"), user(7), user(8)];
+  const {turns} = committedActorTurns({...log, messages}, {});
+  expect(turns.map(t => t.turnIndex)).toEqual([3,5,6,7,8]);
+  const items = turnsToMemoryItems("one", turns);
+  expect(items.map(t => !!t.sameSourceAsPrevious)).toEqual([false,true,false,false,false]);
+  expect(JSON.stringify({turns,items})).not.toMatch(/first-id|other-id/);
 });
 
 it("does not move the cursor on failure or reuse the previous audience after a change", async () => {

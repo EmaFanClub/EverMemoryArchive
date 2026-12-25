@@ -13,6 +13,7 @@ import {
 } from "@prismshadow/penguin-core/context-limits";
 import type { LiveConversationTurn } from "./types.js";
 import { WorldPostLog } from "./world-posts.js";
+import { splitActorText } from "./turn-evidence.js";
 
 export function scanTraceShardForForkPosition(
   traceJsonlContent: string,
@@ -275,15 +276,7 @@ export function parseSessionTraceTurns(
       }
     }
 
-    const rawAssistantText = pendingUser.textChunks.join("\n").trim();
-    // Only a single leading actor tag is evidence. Provider thinking, tool
-    // output, quoted examples and inferred feelings are not actor speech.
-    const os = rawAssistantText.match(/^<OS>([\s\S]*?)<\/OS>/i);
-    const latentOS = os && !/<\/?(?:OS|Action)>/i.test(os[1]) &&
-      !/<\/?OS>/i.test(rawAssistantText.slice(os[0].length)) ? os[1].trim() : "";
-    // Strip annotations before selecting explicit speech. Keep every
-    // completed segment but never import trailing notes or partial drafts.
-    const speech = rawAssistantText.replace(/<OS>[\s\S]*?(?:<\/OS>|$)/gi, "");
+    const { latentOS, speech } = splitActorText(rawAssistantPreview);
     const actionText = routed || pendingUser.postLog.attempted ? messages.join("\n")
       : /^\s*<Action>/i.test(speech)
         ? [...speech.matchAll(/<Action>([\s\S]*?)<\/Action>/gi)].map(m => m[1].trim()).join("\n")

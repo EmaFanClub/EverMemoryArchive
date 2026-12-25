@@ -362,10 +362,8 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
         `msg_${req.worldId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       world: req.worldId,
       partId: req.channelId,
-      sender: {
-        id: req.senderId || req.senderName,
-        name: req.senderName,
-      },
+      // A nickname is presentation, not evidence of who spoke next.
+      sender: { id: req.senderId ?? "", name: req.senderName },
       content: req.content,
       timestamp: req.timestamp ?? Date.now(),
       ...(req.attachments && req.attachments.length > 0 ? { attachments: req.attachments } : {}),
@@ -395,10 +393,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
       id: `${req.messageId}:media:${Date.now().toString(36)}`,
       world: req.worldId,
       partId: req.channelId,
-      sender: {
-        id: req.senderId || "observer",
-        name: req.senderName || "observer",
-      },
+      sender: { id: req.senderId ?? "", name: req.senderName || "observer" },
       content: `[补充表情原图: ${req.summary}]`,
       timestamp: req.timestamp ?? Date.now(),
       replyTo: req.messageId,
