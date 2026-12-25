@@ -124,7 +124,15 @@ export interface RegisteredWorldPluginEntry extends EmaWorldContribution {
   create: EmaWorldFactory;
 }
 
+/** The paired-device plugin validates the plan. Only UseEma owns the process. */
+export type RoomLaunch = (
+  plan: { cwd: string; args: string[]; env: NodeJS.ProcessEnv },
+  port: number,
+) => Promise<void>;
+export type BindRoom = (start: Opaque<"RoomLaunch", RoomLaunch>) => () => void;
+
 export interface EmaWorldPluginRegistrySlots {
+  rooms: Slot<{}, BindRoom>;
   /** External worlds contributed by horizontal world plugin packages. */
   worlds: Slot<EmaWorldContribution, EmaWorldFactory>;
 }

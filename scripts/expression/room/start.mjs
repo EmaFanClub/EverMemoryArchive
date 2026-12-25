@@ -21,7 +21,7 @@ import {
   renameSync,
 } from "node:fs";
 import { spawn } from "node:child_process";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { Session, loadBinding } from "./server/link.mjs";
 import { openSnow } from "./server/snow.mjs";
@@ -30,6 +30,12 @@ import { createPublisher } from "./server/build.mjs";
 import { validate } from "./scene/entry.mjs";
 import { checkPoses } from "./server/check-poses.mjs";
 
+// The parent may disappear while the assets are still being loaded.
+let onParentExit = () => process.exit(0);
+if (process.send) {
+  if (!process.connected) onParentExit();
+  process.once("disconnect", () => onParentExit());
+}
 const { values: args } = parseArgs({
   options: {
     "real-world": { type: "boolean" },
@@ -452,15 +458,14 @@ const server = createServer(async (req, res) => {
 server.on("error", () => {
   console.error("本机房间启动失败。");
   process.exitCode = 1;
+  stop();
 });
+let stopping = false;
+onParentExit = stop;
 server.listen(visit?.port ?? 0, "127.0.0.1", () => {
   if (visit && desk && process.send) {
     // Acknowledge the dedicated child, never send the owner's entry URL.
     // The workbench still has to authenticate an independent frame ticket.
-    const pidFile = join(dirname(visitFile), "pid");
-    const tmp = pidFile + "." + randomBytes(8).toString("hex");
-    writeFileSync(tmp, String(process.pid), {flag:"wx",mode:0o600});
-    renameSync(tmp, pidFile);
     process.send({type:"ema-room-ready", port:server.address().port});
   }
   const url = origin() + base;
@@ -477,12 +482,15 @@ server.listen(visit?.port ?? 0, "127.0.0.1", () => {
     ];
     const bin = candidates.find((p) => existsSync(p));
     if (bin)
-      spawn(bin, ["--new-window", url], { shell: false, detached: true, stdio: "ignore" })
-        .on("error", () => console.error("Please open the local URL above."))
-        .unref();
+      spawn(bin, ["--new-window", url], { shell: false, stdio: "ignore" })
+        .on("error", () => console.error("Please open the local URL above."));
   }
 });
 function stop() {
+  if (stopping) return;
+  stopping = true;
+  if (process.connected) process.disconnect();
+  setTimeout(() => process.exit(process.exitCode ?? 0), 3000).unref();
   detach();
   voice?.close();
   studio?.close();
@@ -490,8 +498,8 @@ function stop() {
   attention?.close();
   observer?.close();
   reality?.close();
-  server.closeAllConnections();
   server.close();
+  server.closeAllConnections();
 }
 process.once("SIGINT", stop);
 process.once("SIGTERM", stop);

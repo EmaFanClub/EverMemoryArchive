@@ -1,5 +1,5 @@
 {
- "hash": "2cd28b2a607443bff82a2e51d86517a99772bb1cf84fbd49e6bf1a456f4546ad",
+ "hash": "d31f04e8aedd770fc35e4e4d9c7d2c2527f0466034d81fb0477c08d8ae14ed18",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -167,6 +167,26 @@
     }
    },
    "slots": {
+    "rooms": {
+     "data": {},
+     "code": {
+      "fn": {
+       "params": [
+        {
+         "opaque": "@penguinharness/use-ema#RoomLaunch"
+        }
+       ],
+       "returns": {
+        "fn": {
+         "params": [],
+         "returns": {
+          "void": true
+         }
+        }
+       }
+      }
+     }
+    },
     "worlds": {
      "data": {
       "$ref": "@penguinharness/use-ema#EmaWorldContribution"

@@ -1,5 +1,5 @@
 {
- "hash": "9297f871b2fafaf0a96b43c9360db36fccd01d0df58b253688a9213434876a0d",
+ "hash": "cb28a4b7a3ac2d8a6434f487ab0ff22f5784acbccdba8797894257b712922c3f",
  "ifaces": {},
  "types": {},
  "modules": {
@@ -9,6 +9,11 @@
    "requires": {},
    "provides": {},
    "contributes": {
+    "UseEmaPlugin.rooms": [
+     {
+      "id": "ema-world-room.host"
+     }
+    ],
     "PluginLibraryModule.cards": [
      {
       "id": "ema-world-room.card",

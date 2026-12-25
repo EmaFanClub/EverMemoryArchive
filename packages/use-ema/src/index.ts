@@ -46,12 +46,14 @@ import {
 } from "./persona-contract.js";
 import {
   EmaWorldPluginRegistry,
+  type BindRoom,
   type EmaWorldContribution,
   type EmaWorldFactory,
   type EmaWorldFactoryDeps,
   type RegisteredWorldPluginEntry,
 } from "./world-contract.js";
 import { createUseEmaRoutes } from "./routes.js";
+import { RoomProcess } from "./children.js";
 import { LifeHost } from "./services/life-host.js";
 import { teacherCommand } from "./services/teacher-setup.js";
 import type { CliCommandCode } from "@prismshadow/penguin-core/cli";
@@ -508,10 +510,14 @@ export class UseEmaPlugin {
       });
     }
 
+    const room = new RoomProcess();
+    for (const { code } of contributions.rooms ?? []) {
+      if (typeof code === "function") effect((code as BindRoom)(room.start));
+    }
     companion.startConfiguredActivitySchedulers();
 
     effect(async () => {
-      await life.dispose();
+      await Promise.all([room.dispose(), life.dispose()]);
       for (const step of [
         () => companion.dispose(),
         () => closeAllBudgetLedgers(),

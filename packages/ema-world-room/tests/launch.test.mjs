@@ -15,11 +15,15 @@ import { encode } from "../workbenches/room/ui/packages.mjs";
 
 // Exercise the same routes as the plugin, including a real subprocess. The
 // synthetic host has no renderer, account, SSH command or resident access.
-const compiled = await build({
-  entryPoints: [fileURLToPath(new URL("../src/device.ts", import.meta.url))],
-  write: false, platform: "node", format: "esm", bundle: true,
-});
-const {homeRoutes} = await import("data:text/javascript;base64," + Buffer.from(compiled.outputFiles[0].contents).toString("base64"));
+async function load(path) {
+  const compiled = await build({
+    entryPoints: [fileURLToPath(new URL(path, import.meta.url))],
+    write: false, platform: "node", target: "node24", format: "esm", bundle: true,
+  });
+  return import("data:text/javascript;base64," + Buffer.from(compiled.outputFiles[0].contents).toString("base64"));
+}
+const { EmaRoomPlugin } = await load("../src/index.ts");
+const { RoomProcess } = await load("../../use-ema/src/children.ts");
 const fixture = String.raw`
 import { createServer } from 'node:http';
 import { readFileSync, appendFileSync } from 'node:fs';
@@ -37,7 +41,7 @@ if (process.env.EMA_ROOM_ACTOR!==pair.actor || process.env.PATH ||
 const sign=s=>createHmac('sha256',pair.proof).update(s).digest('hex');
 const server=createServer((req,res)=>{
  const msg=req.headers['x-ema-visit'];
- if(req.url==='/end' && req.headers['x-end']===pair.proof){res.end();server.close();return server.closeAllConnections();}
+ if(!process.connected){res.writeHead(503).end();return;}
  if(req.url!=='/workbench'||req.headers['x-ema-proof']!==sign('open|'+msg)){
    res.writeHead(403).end();return;
  }
@@ -45,6 +49,7 @@ const server=createServer((req,res)=>{
  res.end(JSON.stringify({id,signature:sign('frame|'+msg+'|'+id)}));
 });
 server.listen(port,'127.0.0.1',()=>process.send({type:'ema-room-ready',port}));
+process.once("disconnect",()=>{server.close();server.closeAllConnections();appendFileSync(endpoint+'.stops','1');});
 setTimeout(()=>server.close(),12000).unref();
 `;
 const hash=b=>createHash("sha256").update(b).digest("hex");
@@ -66,11 +71,15 @@ async function room(t) {
     launcher:{runtime:"penguin-v1",path:entry,hash:hash(fixture),host:"sample-host"}};
   const save=()=>writeFileSync(endpoint+".workbench", JSON.stringify(pair));
   const starts=()=>existsSync(endpoint+".starts")?readFileSync(endpoint+".starts","utf8").length:0;
-  const app=homeRoutes();
+  const plugin=new EmaRoomPlugin(), owner=new RoomProcess();
+  plugin.setup();
+  const release=plugin.host(owner.start);
+  const app=plugin.routes;
   const call=(action="open",extra={})=>app.request(origin+"/"+action,{method:"POST",headers:{...headers,...extra}});
   t.after(async()=>{
     if(trap.listening) await new Promise(r=>trap.close(r));
-    if(starts()) await fetch("http://127.0.0.1:"+port+"/end",{headers:{"x-end":pair.proof},signal:AbortSignal.timeout(2000)}).catch(()=>{});
+    release();
+    await owner.dispose();
     for(const key of Object.keys(process.env)) if(!(key in env)) delete process.env[key];
     Object.assign(process.env,env);
     assert.equal(dirname(realpathSync(dir)),realpathSync(tmpdir()));
@@ -90,7 +99,7 @@ async function room(t) {
   process.env.PATH="";
   process.env.EMA_ROOM_ASSETS="not-authorized";
   process.env.NODE_OPTIONS="--no-warnings";
-  return {call,pair,save,starts,entry,port,endpoint,offline:()=>new Promise(r=>trap.close(r))};
+  return {call,pair,save,starts,entry,port,endpoint,owner,release,offline:()=>new Promise(r=>trap.close(r))};
 }
 
 test("Penguin opens a paired cold room without a system runtime, exactly once",async t=>{
@@ -114,6 +123,12 @@ test("Penguin opens a paired cold room without a system runtime, exactly once",a
     urls.add(body.url);
   }
   assert.equal(urls.size,4);
+  assert.equal(home.starts(),1);
+  assert.equal(existsSync(home.endpoint+".stops"),false);
+  home.release();
+  await home.owner.dispose();
+  assert.equal(readFileSync(home.endpoint+".stops","utf8"),"1");
+  assert.equal((await home.call()).status,503);
   assert.equal(home.starts(),1);
 });
 

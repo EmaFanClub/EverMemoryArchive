@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -66,36 +65,4 @@ export async function launchPlan(program: Program, endpoint: string, actor: stri
   return {cwd, args, env};
 }
 
-// The child signals its own loopback listener over IPC. Never scrape its
-// stdout (it contains a private bookmark) or treat a listening port as proof.
-export async function startRoom(program: Program, endpoint: string, actor: string, port: number) {
-  const plan = await launchPlan(program, endpoint, actor);
-  await new Promise<void>((done, reject) => {
-    const child = spawn(process.execPath, plan.args, {
-      cwd: plan.cwd, env: plan.env, stdio: ["ignore","ignore","ignore","ipc"],
-      detached: true, windowsHide: true, shell: false,
-    });
-    const timer = setTimeout(fail, 35000);
-    function stopWaiting() {
-      clearTimeout(timer);
-      child.off("exit", fail).off("error", fail).off("message", ready);
-    }
-    function fail() {
-      stopWaiting();
-      const failed = () => reject(Error("room start"));
-      if (!child.pid || child.exitCode !== null || child.signalCode !== null) return failed();
-      // Release the listener before a retry can race the dying process.
-      child.once("exit", failed).once("error", failed);
-      if (!child.kill("SIGKILL")) failed();
-    }
-    function ready(msg: unknown) {
-      const ack = msg as {type?: string; port?: number} | null;
-      if (ack?.type !== "ema-room-ready" || ack.port !== port) return fail();
-      stopWaiting();
-      if (child.connected) child.disconnect();
-      child.unref();
-      done();
-    }
-    child.once("exit", fail).once("error", fail).once("message", ready);
-  });
-}
+export type RoomLaunch = (plan: Awaited<ReturnType<typeof launchPlan>>, port: number) => Promise<void>;
