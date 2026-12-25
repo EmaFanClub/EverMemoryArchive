@@ -54,7 +54,7 @@ Unified Single-TOML Persona & Training Commands:
 
 World & Runtime Commands:
   ema world ls [--config <path>] [--url <url>]
-    List active worlds (auto-discovers UseEmaPlugin-hosted World Hub, falls back to standalone world.url)
+    List active worlds on the UseEmaPlugin-hosted Hub or a configured endpoint
 
   ema world get <path> [--config <path>] [--url <url>]
     Query resources from the EMA Router (e.g. /world/web/channels/web:chatroom:default/items)
@@ -76,9 +76,6 @@ World & Runtime Commands:
 
   ema sticker [save|ls|rm] [options]
     Manage companion sticker & meme vault (collect received stickers, index local drop-ins, search for --image replies)
-
-  ema world serve [--config <path>]
-    Run a standalone Shared World HTTP Server for headless usage without PenguinHarness
 
   ema qqbot [setup|status|run|send] [options]
     Official QQ Bot headless CLI (WebSocket Gateway / Ed25519 Webhook, via @penguinharness/ema-world-qqbot)

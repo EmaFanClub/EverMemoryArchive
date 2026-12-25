@@ -50,7 +50,7 @@ export async function requestWorldHubEndpoint(
     });
   } catch (err: any) {
     throw new Error(
-      `[${panicTag} Panic] Failed to connect to Shared World Hub (${conn.mode}) at ${conn.url}: ${err?.message || err}. Start PenguinHarness with @penguinharness/use-ema or run 'ema world serve'.`,
+      `[${panicTag} Panic] Failed to connect to Shared World Hub (${conn.mode}) at ${conn.url}: ${err?.message || err}. Check the endpoint or start PenguinHarness with @penguinharness/use-ema.`,
     );
   }
   if (res.status === 404) {

@@ -7,7 +7,6 @@ import { ensureEmaGlobalConfig } from "../src/config.js";
 import {
   USE_EMA_WORLD_ROUTE_PREFIX,
   discoverHostedWorldHub,
-  ensureSharedWorldServer,
   getOrCreateSharedWorldHub,
   resolveWorldHubConnection,
   type SharedWorldHub,
@@ -63,7 +62,7 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
     const hub: SharedWorldHub = getOrCreateSharedWorldHub({ configPath: cfg.configPath });
     disposables.push(() => hub.dispose());
 
-    expect(hub.httpServer).toBeNull();
+    expect(hub).not.toHaveProperty("httpServer");
     expect(hub.listFormattedRoutes().some((r) => r.prefix.startsWith("/world/channel"))).toBe(true);
     expect(getOrCreateSharedWorldHub({ configPath: cfg.configPath })).toBe(hub);
   });
@@ -204,35 +203,11 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
     ).rejects.toThrow(/EMA World Auth Panic/);
   });
 
-  it("does not dispose a pre-existing borrowed in-process hub when standalone bind fails", async () => {
-    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-bind-fail-"));
-    disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
-
-    // Occupy an ephemeral port first
-    const blocker = http.createServer((_req, res) => res.end("busy"));
-    await new Promise<void>((resolve) => blocker.listen(0, "127.0.0.1", resolve));
-    disposables.push(() => new Promise<void>((resolve) => blocker.close(() => resolve())));
-    const occupiedPort = (blocker.address() as { port: number }).port;
-
-    const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
-    const rawToml = fs.readFileSync(cfg.configPath, "utf8");
-    fs.writeFileSync(
-      cfg.configPath,
-      rawToml.replace(/port = \d+/, `port = ${occupiedPort}`).replace(/17480/g, String(occupiedPort)),
-      "utf8",
-    );
-
-    const borrowedHub = getOrCreateSharedWorldHub({ configPath: cfg.configPath });
-    disposables.push(() => borrowedHub.dispose());
-
-    await expect(ensureSharedWorldServer({ configPath: cfg.configPath })).rejects.toThrow(
-      /EMA World Server Panic/,
-    );
-
-    // Borrowed in-process hub must still be cached and operational
-    expect(getOrCreateSharedWorldHub({ configPath: cfg.configPath })).toBe(borrowedHub);
-    const routesRes = (await borrowedHub.router.read("/world/routes")) as { routes: unknown[] };
-    expect(Array.isArray(routesRes.routes)).toBe(true);
+  it("rejects removed server commands before trying to load a config or contact the host", async () => {
+    const { runWorldCliCommand } = await import("../src/cli/world-commands.js");
+    await expect(
+      runWorldCliCommand(["world", "serve", "--config", "not-a-world-config.toml"], () => {}),
+    ).rejects.toThrow("Expected 'ema world ls|get|post|defer'");
   });
 
   it("ignores ambient PENGUIN_API_URL/TOKEN when an explicit --config is selected", async () => {

@@ -1,23 +1,9 @@
 /**
- * @prism-shadow/ema - Shared World Data & HTTP Server Hub
- *
- * Centralizes all EMA World state on the same machine under the unified directory
- * configured in global `config.toml`
- * (`~/.penguin/data/projects/default_project/agents/system_agent/app/data/ema/config.toml`)
- * and serves the unified `SimpleEmaRouter`.
- *
- * Deployment modes:
- * 1. **Plugin-hosted (primary)**: `UseEmaPlugin` hosts the in-process `SharedWorldHub`
- *    singleton via `getOrCreateSharedWorldHub()` and serves `/world/*` under
- *    `/api/plugins/@penguinharness/use-ema/world/*` without opening a separate TCP port.
- *    CLI calls (`ema world ls|get|post`) auto-discover this hosted hub via Penguin's
- *    `server.lock` + `api-token` (`discoverHostedWorldHub()` / `resolveWorldHubConnection()`).
- * 2. **Standalone fallback (headless)**: `ema world serve` or `ensureSharedWorldServer()`
- *    binds a dedicated HTTP listener on `world.host:world.port` from `config.toml`.
+ * WorldHub mounts World routes in the plugin. The CLI discovers a running
+ * host or connects to an explicitly configured endpoint; it never serves.
  */
 
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -27,7 +13,7 @@ import {
   loadEmaGlobalConfig,
   resolveEmaPluginDataDir,
 } from "./config.js";
-import { EMA_ROUTER_MAX_BODY_BYTES, SimpleEmaRouter } from "./router.js";
+import { SimpleEmaRouter } from "./router.js";
 import { WorldActionRegistry } from "./world-actions.js";
 import { WorldAccess, type AccessOperation } from "./world-access.js";
 import { PenguinChannelWorld } from "./worlds/penguin-channel-world.js";
@@ -83,10 +69,6 @@ export interface SharedWorldHub {
   channelWorld: PenguinChannelWorld;
   bilibiliWorld?: EmaWorld;
   webWorld?: EmaWorld;
-  httpServer: http.Server | null;
-  port: number;
-  host: string;
-  url: string;
   listFormattedRoutes(): Array<{ worldName: string; prefix: string; description?: string }>;
   dispose(): void;
 }
@@ -114,8 +96,6 @@ export interface ResolveWorldHubConnectionOptions extends DiscoverHostedWorldHub
 }
 
 const GLOBAL_HUBS_KEY = "__EMA_SHARED_WORLD_HUBS_V2__";
-const GLOBAL_HUB_LOCKS_KEY = "__EMA_SHARED_WORLD_HUB_LOCKS_V2__";
-const GLOBAL_DISPOSED_HUBS_KEY = "__EMA_SHARED_WORLD_DISPOSED_HUBS_V2__";
 
 function getGlobalHubMap(): Map<string, SharedWorldHub> {
   const g = globalThis as Record<string, unknown>;
@@ -125,26 +105,6 @@ function getGlobalHubMap(): Map<string, SharedWorldHub> {
     g[GLOBAL_HUBS_KEY] = map;
   }
   return map;
-}
-
-function getGlobalHubLockMap(): Map<string, Promise<SharedWorldHub>> {
-  const g = globalThis as Record<string, unknown>;
-  let map = g[GLOBAL_HUB_LOCKS_KEY] as Map<string, Promise<SharedWorldHub>> | undefined;
-  if (!map) {
-    map = new Map<string, Promise<SharedWorldHub>>();
-    g[GLOBAL_HUB_LOCKS_KEY] = map;
-  }
-  return map;
-}
-
-function getGlobalDisposedHubSet(): WeakSet<SharedWorldHub> {
-  const g = globalThis as Record<string, unknown>;
-  let set = g[GLOBAL_DISPOSED_HUBS_KEY] as WeakSet<SharedWorldHub> | undefined;
-  if (!set) {
-    set = new WeakSet<SharedWorldHub>();
-    g[GLOBAL_DISPOSED_HUBS_KEY] = set;
-  }
-  return set;
 }
 
 export function createWorldHubInstance(options: SharedWorldHubOptions = {}): SharedWorldHub {
@@ -316,37 +276,18 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
     channelWorld,
     bilibiliWorld: contributedBilibili,
     webWorld: contributedWeb,
-    httpServer: null,
-    port: world.port,
-    host: world.host,
-    url: world.url,
     listFormattedRoutes,
     dispose() {
-      getGlobalDisposedHubSet().add(hub);
       const key = path.resolve(cfg.configPath);
       const hubs = getGlobalHubMap();
       if (hubs.get(key) === hub) {
         hubs.delete(key);
       }
-      if (this.httpServer) {
-        this.httpServer.close();
-        this.httpServer = null;
-      }
-      disposeHandlesReverse(handles);
+      disposeHandlesReverse(handles.splice(0));
     },
   };
 
   return hub;
-}
-
-function disposeWorldsReverse(worlds: ReadonlyArray<{ world: EmaWorld }>): void {
-  for (let i = worlds.length - 1; i >= 0; i--) {
-    try {
-      (worlds[i].world as EmaWorld & { dispose?: () => void }).dispose?.();
-    } catch {
-      // Continue unwinding remaining worlds so one failure never leaks handles.
-    }
-  }
 }
 
 function assertAccessOwner(hub: SharedWorldHub, options: SharedWorldHubOptions) {
@@ -358,7 +299,7 @@ function assertAccessOwner(hub: SharedWorldHub, options: SharedWorldHubOptions) 
  * Returns (and lazily initializes) the process-wide in-process `SharedWorldHub`
  * singleton WITHOUT binding a separate TCP port.
  *
- * Used by `UseEmaPlugin` to host EMA Worlds directly inside PenguinHarness.
+ * Only for library callers without an injected instance. UseEmaPlugin owns its own hub.
  */
 export function getOrCreateSharedWorldHub(options: SharedWorldHubOptions = {}): SharedWorldHub {
   const cfg = loadEmaGlobalConfig(options.configPath);
@@ -385,70 +326,6 @@ export function getOrCreateSharedWorldHub(options: SharedWorldHubOptions = {}): 
   });
   hubs.set(key, hub);
   return hub;
-}
-
-async function discoverStandaloneWorldPlugins(
-  cfg: ReturnType<typeof loadEmaGlobalConfig>,
-): Promise<Array<{ worldId: string; world: EmaWorld }>> {
-  const discovered: Array<{ worldId: string; world: EmaWorld }> = [];
-  const loadOptionalPlugin = async (pkgName: string, siblingRel: string): Promise<any> => {
-    try {
-      return await import(pkgName);
-    } catch {
-      try {
-        return await import(new URL(siblingRel, import.meta.url).href);
-      } catch {
-        return null;
-      }
-    }
-  };
-
-  try {
-    const webMod = await loadOptionalPlugin(
-      "@penguinharness/ema-world-web",
-      "../../ema-world-web/dist/index.js",
-    );
-    if (typeof webMod?.WebWorld === "function") {
-      const pinnedPersonaId = Object.keys(cfg.activities?.personas || {})[0];
-      discovered.push({
-        worldId: "web",
-        world: new webMod.WebWorld({
-          initialSessions: cfg.world.web.initialSessions,
-          companionId: pinnedPersonaId || "companion",
-          companionName: pinnedPersonaId || "EMA Companion",
-          dbPath: cfg.world.web.dbPath,
-          heartbeatIntervalMs: 0,
-        }),
-      });
-    }
-
-    const biliMod = await loadOptionalPlugin(
-      "@penguinharness/ema-world-bilibili",
-      "../../ema-world-bilibili/dist/index.js",
-    );
-    if (typeof biliMod?.BilibiliWorld === "function") {
-      const hasPollTargets =
-        cfg.world.bilibili.rooms.length > 0 ||
-        cfg.world.bilibili.videoTargets.length > 0 ||
-        cfg.world.bilibili.dmTargets.length > 0;
-      discovered.push({
-        worldId: "bilibili",
-        world: new biliMod.BilibiliWorld({
-          rooms: cfg.world.bilibili.rooms,
-          videoTargets: cfg.world.bilibili.videoTargets,
-          dmTargets: cfg.world.bilibili.dmTargets,
-          userDataDir: path.join(cfg.world.dataDir, "bilibili-profile"),
-          passive: !hasPollTargets,
-          dbPath: cfg.world.bilibili.dbPath,
-        }),
-      });
-    }
-  } catch (err) {
-    disposeWorldsReverse(discovered);
-    throw err;
-  }
-
-  return discovered;
 }
 
 export function resolveEffectiveWorldConfigPath(
@@ -674,167 +551,4 @@ export async function resolveWorldHubConnection(
     mode: "standalone",
     configPath: globalCfg.configPath,
   };
-}
-
-/**
- * Returns (and lazily initializes) the process-wide singleton `SharedWorldHub`,
- * binding a standalone HTTP server on the host/port configured in `config.toml`.
- * Panics on bind error.
- */
-export async function ensureSharedWorldServer(
-  options: SharedWorldHubOptions = {},
-): Promise<SharedWorldHub> {
-  const cfg = loadEmaGlobalConfig(options.configPath);
-  const key = path.resolve(cfg.configPath);
-  const hubs = getGlobalHubMap();
-  const locks = getGlobalHubLockMap();
-
-  const inflight = locks.get(key);
-  if (inflight) {
-    return assertAccessOwner(await inflight, options);
-  }
-
-  let hub = hubs.get(key);
-  if (hub) assertAccessOwner(hub, options);
-  if (hub?.httpServer) {
-    return hub;
-  }
-
-  const initPromise = (async () => {
-    let createdHere = !hub;
-    if (!hub) {
-      const discoveredHere = options.extraWorlds === undefined;
-      const extraWorlds = discoveredHere
-        ? await discoverStandaloneWorldPlugins(cfg)
-        : options.extraWorlds!;
-      const racedHub = hubs.get(key);
-      if (racedHub && discoveredHere) {
-        disposeWorldsReverse(extraWorlds);
-        hub = assertAccessOwner(racedHub, options);
-        createdHere = false;
-      } else {
-        hub = getOrCreateSharedWorldHub({
-          configPath: cfg.configPath,
-          accessOwner: options.accessOwner,
-          ...(extraWorlds.length > 0 ? { extraWorlds } : {}),
-        });
-      }
-    }
-
-    if (!hub.httpServer) {
-      const server = http.createServer(async (req, res) => {
-        try {
-          const reqUrl = new URL(req.url || "/", `http://${hub!.host}:${hub!.port}`);
-          const method = req.method || "GET";
-          let bodyBuf: Buffer | undefined;
-          if (method === "POST" || method === "PUT" || method === "PATCH") {
-            const contentLengthHeader = req.headers["content-length"];
-            const declaredLength =
-              typeof contentLengthHeader === "string"
-                ? Number.parseInt(contentLengthHeader, 10)
-                : NaN;
-            if (Number.isFinite(declaredLength) && declaredLength > EMA_ROUTER_MAX_BODY_BYTES) {
-              res.statusCode = 413;
-              res.setHeader("content-type", "application/json; charset=utf-8");
-              res.end(
-                JSON.stringify({
-                  error: `Request body exceeds maximum size (${EMA_ROUTER_MAX_BODY_BYTES} bytes).`,
-                }),
-              );
-              req.destroy();
-              return;
-            }
-            const chunks: Buffer[] = [];
-            let totalBytes = 0;
-            for await (const chunk of req) {
-              const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-              totalBytes += buf.length;
-              if (totalBytes > EMA_ROUTER_MAX_BODY_BYTES) {
-                res.statusCode = 413;
-                res.setHeader("content-type", "application/json; charset=utf-8");
-                res.end(
-                  JSON.stringify({
-                    error: `Request body exceeds maximum size (${EMA_ROUTER_MAX_BODY_BYTES} bytes).`,
-                  }),
-                );
-                req.destroy();
-                return;
-              }
-              chunks.push(buf);
-            }
-            bodyBuf = Buffer.concat(chunks, totalBytes);
-          }
-
-          const headers = new Headers();
-          for (const [k, v] of Object.entries(req.headers)) {
-            if (typeof v === "string") headers.set(k, v);
-            else if (Array.isArray(v)) headers.set(k, v.join(", "));
-          }
-
-          const webReq = new Request(reqUrl.toString(), {
-            method,
-            headers,
-            body: bodyBuf && bodyBuf.length > 0 ? new Uint8Array(bodyBuf) : undefined,
-          });
-
-          const webRes = await hub!.router.app.fetch(webReq);
-          res.statusCode = webRes.status;
-          webRes.headers.forEach((val, key) => {
-            res.setHeader(key, val);
-          });
-          const arrayBuf = await webRes.arrayBuffer();
-          res.end(Buffer.from(arrayBuf));
-        } catch (err: any) {
-          res.statusCode = 500;
-          res.setHeader("content-type", "text/plain; charset=utf-8");
-          res.end(err?.message || String(err));
-        }
-      });
-
-      const disposedHubs = getGlobalDisposedHubSet();
-      try {
-        await new Promise<void>((resolve, reject) => {
-          if (disposedHubs.has(hub!)) {
-            reject(new Error("[EMA World Server Panic] SharedWorldHub was disposed before bind."));
-            return;
-          }
-          server.once("error", (err) => {
-            reject(
-              new Error(
-                `[EMA World Server Panic] Failed to bind HTTP server on ${hub!.host}:${hub!.port}: ${err.message}`,
-              ),
-            );
-          });
-          server.listen(hub!.port, hub!.host, () => {
-            if (disposedHubs.has(hub!)) {
-              server.close(() => {
-                reject(
-                  new Error(
-                    "[EMA World Server Panic] SharedWorldHub was disposed during HTTP bind.",
-                  ),
-                );
-              });
-              return;
-            }
-            hub!.httpServer = server;
-            resolve();
-          });
-        });
-      } catch (err) {
-        if (createdHere && !disposedHubs.has(hub)) {
-          hub.dispose();
-        }
-        throw err;
-      }
-    }
-
-    return hub;
-  })();
-
-  locks.set(key, initPromise);
-  try {
-    return await initPromise;
-  } finally {
-    locks.delete(key);
-  }
 }

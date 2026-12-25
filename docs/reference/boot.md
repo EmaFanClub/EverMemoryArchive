@@ -1,6 +1,6 @@
 # 宿主与启动
 
-**五个入口不等于五个进程。** 同一个 Penguin 宿主可以加载 EMA 和 Room 两个插件。前者在宿主内装配 WorldHub 和托管 Life，后者注册房间路由。托管 Life 按角色启动时钟，不为每个角色另开进程。
+同一个 Penguin 宿主可以加载 EMA 和 Room 两个插件。`ema world` 是客户端命令，不启动服务。
 
 ## 进程关系图
 
@@ -14,9 +14,8 @@
 | 房间工作台 | [`homeRoutes`](../../packages/ema-world-room/src/device.ts) | [`EmaRoomPlugin.setup`](../../packages/ema-world-room/src/index.ts) 在宿主中注册路由。`status` 只查配对，`open` 才会连接或按需启动独立的 Room 服务 |
 | 独立居民 | [`runOwner`](../../packages/ema/runtime/life/standalone.mjs) | 单独启动的 Node 进程持有生活时钟。[`openGate`](../../packages/ema/runtime/life/gate.mjs) 在进程内监听本地套接字 |
 | 命令行 | [`runEmaCli`](../../packages/ema/src/cli.ts) | 每次执行 `ema` 都从这里分派子命令。`ema run` 进入 [`createMinimalPrototype`](../../packages/ema/src/minimal.ts)，不是托管入口 |
-| 独立 World 服务 | [`ensureSharedWorldServer`](../../packages/ema/src/world-server.ts) | `ema world serve` 直接在 CLI 进程里监听 HTTP，不再派生服务进程，也不启动完整的伴侣运行时 |
 
-**怎样数进程？** 先运行 `ema world serve`，再用另一个终端执行 `ema world ls` 查询它。查询时有两个 CLI 进程，查询结束后只剩服务端。[`runWorldCliCommand`](../../packages/ema/src/cli/world-commands.ts) 只在 `serve` 分支启动监听；`ls` 通过 [`resolveWorldHubConnection`](../../packages/ema/src/world-server.ts) 选择目标，也能直接请求 Penguin 托管的 Hub。
+[`runWorldCliCommand`](../../packages/ema/src/cli/world-commands.ts) 只处理 `ls`、`get`、`post` 和 `defer`，通过 [`resolveWorldHubConnection`](../../packages/ema/src/world-server.ts) 选择已运行的 Hub。它不会另开 HTTP 监听。
 
 ## Penguin 装配顺序
 

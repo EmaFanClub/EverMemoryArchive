@@ -6,11 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { acknowledgedMessageIds } from "../cognition/world-posts.js";
 import { loadEmaAgentConfig } from "../config.js";
-import {
-  ensureSharedWorldServer,
-  resolveEffectiveWorldConfigPath,
-  resolveWorldHubConnection,
-} from "../world-server.js";
+import { resolveWorldHubConnection } from "../world-server.js";
 import { requestWorldHubEndpoint } from "./hub-http.js";
 
 function formatWorldCliResultCompact(targetPath: string, result: unknown): unknown {
@@ -219,6 +215,10 @@ export async function runWorldCliCommand(
   printUsage: () => void,
 ): Promise<void> {
   const sub = args[1];
+  if (!["ls", "get", "post", "defer"].includes(sub)) {
+    if (!sub) printUsage();
+    throw new Error("Expected 'ema world ls|get|post|defer'.");
+  }
 
   let configPath: string | undefined;
   let agentId: string | undefined;
@@ -336,26 +336,6 @@ export async function runWorldCliCommand(
     } else {
       positional.push(args[i]);
     }
-  }
-
-  if (sub === "serve") {
-    const effectiveConfigPath = resolveEffectiveWorldConfigPath({ configPath });
-    const hub = await ensureSharedWorldServer({ configPath: effectiveConfigPath });
-    console.log(`=== EMA Shared World HTTP Server (Standalone) ===`);
-    console.log(`Listening:  ${hub.url}`);
-    console.log(`World Data: ${hub.worldDataDir}`);
-    if (hub.webWorld) console.log(`Web DB:     ${hub.webDbPath}`);
-    if (hub.bilibiliWorld) console.log(`Bili DB:    ${hub.bilibiliDbPath}`);
-    for (const r of hub.listFormattedRoutes()) {
-      console.log(`  - ${r.worldName} ${r.prefix}`);
-    }
-    const shutdown = () => {
-      hub.dispose();
-      process.exit(0);
-    };
-    process.on("SIGINT", shutdown);
-    process.on("SIGTERM", shutdown);
-    return;
   }
 
   const conn = await resolveWorldHubConnection({
@@ -655,7 +635,4 @@ export async function runWorldCliCommand(
     console.log(JSON.stringify(result, null, 2));
     return;
   }
-
-  printUsage();
-  process.exitCode = 1;
 }

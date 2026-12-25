@@ -93,7 +93,7 @@ The following rules are **not yet codified in RFC-0001..RFC-0009**. Each rule is
 ### G-5 `[Not in RFC]` Package Boundary Isolation & World Plugin Ownership
 
 - **Rule**:
-  1. `packages/ema` must **never** statically import from or depend on any `@penguinharness/*` package. Plugins depend on core, not the reverse. Runtime-optional dynamic plugin discovery is restricted exclusively to standalone CLI/server bootstrap files (`packages/ema/src/cli.ts`, `packages/ema/src/world-server.ts`).
+  1. `packages/ema` must **never** statically import from or depend on any `@penguinharness/*` package. Plugins depend on core, not the reverse. Only `packages/ema/src/cli.ts` may dynamically resolve optional CLI plugins. The WorldHub does not discover or start its own server.
   2. Concrete platform World implementations must live in dedicated `packages/ema-world-*` packages (`ema-world-qqbot`, `ema-world-bilibili`, `ema-world-web`), not in `packages/ema/src/worlds/`.
   3. Standalone World plugins must import from `@prism-shadow/EverMemoryArchive/world-sdk` (never the root barrel) so bundled zero-npm plugin tarballs do not duplicate core training, dreaming, or CLI code.
 - **Why necessary**: Keeping concrete platform Worlds inside `packages/ema` bloats `@penguinharness/use-ema` and couples core releases to platform-specific fixes; conversely, importing the root barrel into bundled zero-npm world plugins duplicates > 1 MB of unused core runtime per plugin.
