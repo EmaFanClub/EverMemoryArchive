@@ -6,6 +6,7 @@ import {
   MINIMAX_VALID_EMOTIONS,
   sanitizeTextForMiniMaxTts,
   type EmaAttachment,
+  type ResponseAction,
   type EmaTtsEmotion,
   type EmaTtsSynthesizer,
   type SqliteWorldStore,
@@ -26,8 +27,8 @@ import {
 
 export interface QQBotOutboundDeps {
   /** The host owns embodiment; a live reply window is not proof of readiness. */
-  readonly canRespond?:(channel:string)=>boolean;
-  readonly prepareResponse?:(channel:string,passive:boolean,via?:"phone"|"computer")=>Promise<{valid():boolean;posted():void|Promise<void>}>;
+  readonly canRespond?:(channel:string)=>boolean|Promise<boolean>;
+  readonly prepareResponse?:(channel:string,passive:boolean,via?:"phone"|"computer")=>Promise<ResponseAction>;
   readonly getConfig: () => QQBotWorldConfig;
   readonly getRest: () => QQBotRestClient | null;
   readonly store: SqliteWorldStore;
@@ -165,11 +166,11 @@ export async function replyToQQBotChannel(
   }
 
   const cfg = deps.getConfig();
-  const available=()=>{
-    try{return !deps.canRespond || deps.canRespond(channelId)===true;}
+  const available=async ()=>{
+    try{return !deps.canRespond || await deps.canRespond(channelId)===true;}
     catch{return false;}
   };
-  if(!available())throw new Error("[EMA] Response blocked by actor availability.");
+  if(!await available())throw new Error("[EMA] Response blocked by actor availability.");
   const reserveNow = deps.now();
   const replyWindow = deps.store.consumeReplyWindow(channelId, reserveNow, options.replyToMsgId);
   let reservedProactiveQuota: { scope: string; day: string } | null = null;
@@ -246,12 +247,13 @@ export async function replyToQQBotChannel(
 
   // State can change while preparing an attachment or synthesizing speech.
   // Release a reservation only while we know no network send was attempted.
-  let action:{valid():boolean;posted():void|Promise<void>}|undefined;
+  let action: ResponseAction | undefined;
   try {
     if(deps.prepareResponse) action=await deps.prepareResponse(channelId,!!replyWindow && options.proactive!==true,options.via);
-    if(!available() || (deps.prepareResponse && !action?.valid()))
+    if(!await available() || (deps.prepareResponse && !await action?.valid()))
       throw new Error("[EMA] Response blocked by actor availability.");
   }catch(err){
+    action?.cancel?.();
     refundPreSendReservation();
     throw err;
   }
@@ -263,6 +265,7 @@ export async function replyToQQBotChannel(
         ? await rest.sendGroupMessage(safeOpenId, wireContent, replyWindow, outboundAttachment)
         : await rest.sendC2CMessage(safeOpenId, wireContent, replyWindow, outboundAttachment);
   } catch (err) {
+    action?.cancel?.();
     const errMsg = err instanceof Error ? err.message : String(err);
     if (
       parsed.scope === "group" &&
@@ -295,6 +298,7 @@ export async function replyToQQBotChannel(
   }
 
   if (!result.id || !result.id.trim()) {
+    action?.cancel?.();
     throw new Error("[EMA QQBot] Platform send did not return a positive message id.");
   }
 

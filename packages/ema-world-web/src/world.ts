@@ -18,7 +18,6 @@ import {
   type EmaCtx,
   type EmaInput,
   type EmaNode,
-  type EmaRouteContext,
   type EmaSender,
   type EmaTemporalContext,
   type EmaWorldPart,
@@ -289,7 +288,7 @@ export class WebWorld extends EmaWorld {
   private dispatchActionEndpoint(
     actionName: string,
     body: Record<string, unknown>,
-    routeCtx: EmaRouteContext,
+    ctx: EmaCtx,
   ): {
     success: boolean;
     action: string;
@@ -325,14 +324,8 @@ export class WebWorld extends EmaWorld {
       session: (body.session as string) || `session-web-${shortSessionId}`,
     };
 
-    const dummyCtx: EmaCtx = this.ctx || {
-      router: routeCtx as unknown as EmaCtx["router"],
-      inputBatcher: { push: () => {}, onBatch: () => ({ dispose: () => {} }) },
-      registry: { register: () => ({ dispose: () => {} }), get: () => undefined, list: () => [] },
-    };
-
     this.lastCreatedSocialItem = null;
-    this.interact(dummyCtx, actor, actionName, {
+    this.interact(ctx, actor, actionName, {
       channelId: canonicalChannelId,
       message: messageText,
       parentItemId,
@@ -556,9 +549,7 @@ export class WebWorld extends EmaWorld {
       timestamp,
     );
 
-    if (this.ctx) {
-      this.ctx.inputBatcher.push(input);
-    }
+    this.ctx?.inputBatcher?.push(input);
 
     return input;
   }
@@ -836,7 +827,6 @@ export class WebWorld extends EmaWorld {
     this.active = true;
     this.ctx = ctx;
 
-    const registryHandle = ctx.registry?.register ? ctx.registry.register("web", this) : null;
     const routeHandles = registerWebWorldRoutes(ctx, {
       routePrefix: this.routePrefix,
       isActive: () => this.active,
@@ -860,7 +850,7 @@ export class WebWorld extends EmaWorld {
       getSocialItemWithReplies: (id, refMs) => this.getSocialItemWithReplies(id, refMs),
       listActions: () => this.listActions(),
       getAction: (name) => this.getAction(name),
-      dispatchActionEndpoint: (name, body, rCtx) => this.dispatchActionEndpoint(name, body, rCtx),
+      dispatchActionEndpoint: (name, body) => this.dispatchActionEndpoint(name, body, ctx),
       ingest: (payload) => this.ingest(payload),
       ingestMessage: (sid, text, sender, meta) => this.ingestMessage(sid, text, sender, meta),
       ingestTouch: (sid, touch, sender, meta) => this.ingestTouch(sid, touch, sender, meta),
@@ -899,13 +889,6 @@ export class WebWorld extends EmaWorld {
 
     return {
       dispose: () => {
-        this.active = false;
-        this.ctx = null;
-        if (this.heartbeatTimer) {
-          clearInterval(this.heartbeatTimer);
-          this.heartbeatTimer = null;
-        }
-        registryHandle?.dispose();
         for (const handle of routeHandles) {
           handle.dispose();
         }

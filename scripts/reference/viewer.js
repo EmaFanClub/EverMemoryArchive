@@ -1,0 +1,396 @@
+"use strict";
+const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => [...document.querySelectorAll(selector)];
+const data = JSON.parse($("#data").textContent);
+const articles = new Map($$("article").map((a) => [a.dataset.page, a]));
+const pages = new Map(data.pages.map((p) => [p.id, p]));
+const offline = location.protocol === "file:";
+const revision = data.revision.slice(0, 8) + (data.dirty ? " + 工作树" : "");
+$("#revision code").textContent = revision;
+$("#revision").title = data.revision + (data.dirty ? "（含未提交变更）" : "");
+const localFile = (file) => (offline ? "../../../" + file : "?source=" + encodeURIComponent(file));
+for (const a of $$("a[data-file]")) a.href = localFile(a.dataset.file);
+for (const a of $$("a[data-source]")) {
+  const { file, at } = data.sources[a.dataset.source];
+  a.href = localFile(file) + "#L" + at;
+}
+
+function node(tag, text, href) {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  if (href) el.href = href;
+  return el;
+}
+const jump = (id, label = pages.get(id).label) => node("a", label, "#" + id);
+const theme = $("#theme");
+function color(dark) {
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  theme.querySelector("use").setAttribute("href", dark ? "#i-sun" : "#i-moon");
+}
+let dark = matchMedia("(prefers-color-scheme: dark)").matches;
+try {
+  dark = (localStorage.emaReferenceDark ?? String(dark)) === "true";
+} catch {}
+color(dark);
+theme.onclick = () => {
+  dark = !dark;
+  color(dark);
+  try {
+    localStorage.emaReferenceDark = dark;
+  } catch {}
+};
+
+const tree = $("#tree"),
+  toc = $("#toc"),
+  trail = $("#trail"),
+  pager = $("#pager");
+const order = [];
+for (const section of ["参考手册", "运行时", "索引"]) {
+  tree.append(node("h3", section === "索引" ? "源码索引" : section));
+  for (const p of data.pages.filter((p) => p.section === section)) {
+    const items = data.pages.filter((x) => x.id.startsWith(p.id + "/"));
+    const row = node("div", "");
+    row.className = "entry";
+    row.append(jump(p.id));
+    tree.append(row);
+    order.push(p, ...items);
+    if (!items.length) continue;
+    const list = node("div", ""),
+      toggle = node("button", items.length);
+    list.className = "branch";
+    list.id = "branch-" + p.id;
+    list.append(...items.map((x) => jump(x.id)));
+    toggle.setAttribute("aria-label", "展开或收起" + p.label);
+    toggle.setAttribute("aria-controls", list.id);
+    const expand = (on) => {
+      list.hidden = !on;
+      toggle.setAttribute("aria-expanded", String(on));
+    };
+    expand(false);
+    toggle.onclick = () => expand(list.hidden);
+    row.append(toggle);
+    tree.append(list);
+  }
+}
+function menu(open) {
+  $("#side").classList.toggle("visible", open);
+  $("#menu").setAttribute("aria-expanded", String(open));
+  $("#shade").hidden = !open;
+}
+$("#menu").onclick = () => menu($("#shade").hidden);
+$("#shade").onclick = () => menu(false);
+let current,
+  headings = [];
+function markSection() {
+  const last =
+    window.scrollY > 0 && innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
+  const active = last
+    ? headings.at(-1)
+    : headings.findLast((h) => h.getBoundingClientRect().top < 118) || headings[0];
+  for (const [i, a] of [...toc.children].entries())
+    a.classList.toggle("selected", headings[i] === active);
+}
+addEventListener("scroll", markSection, { passive: true });
+function route() {
+  menu(false);
+  let key = location.hash.slice(1);
+  try {
+    key = decodeURIComponent(key);
+  } catch {}
+  const p = pages.get(key.split(":")[0]) ?? pages.get("overview");
+  const article = articles.get(p.id);
+  if (current !== p) {
+    if (current) articles.get(current.id).hidden = true;
+    current = p;
+    article.hidden = false;
+    document.title = p.title + " · EMA Reference";
+    const [group, detail] = p.id.split("/");
+    trail.replaceChildren(jump("overview", "Reference"));
+    if (detail) trail.append(" / ", jump(group));
+    trail.append(" / ", node("span", p.label));
+    const tab =
+      p.section === "运行时"
+        ? "boot"
+        : ["http", "cli", "kernel"].includes(group)
+          ? group
+          : p.section === "参考手册"
+            ? "overview"
+            : "packages";
+    for (const a of $$("#global a")) a.classList.toggle("selected", a.hash === "#" + tab);
+    const active = $("#tree a[href='#" + p.id + "']");
+    $("#tree a[aria-current]")?.removeAttribute("aria-current");
+    active.setAttribute("aria-current", "page");
+    if (detail && active.parentElement.hidden)
+      active.parentElement.previousElementSibling.querySelector("button").click();
+    const side = $("#side");
+    if (
+      active.offsetTop < side.scrollTop + $("#search").offsetHeight ||
+      active.offsetTop > side.scrollTop + side.clientHeight - 40
+    )
+      side.scrollTop = active.offsetTop - side.clientHeight / 2;
+    headings = [...article.querySelectorAll("h2")];
+    toc.replaceChildren(...headings.map((h) => jump(h.id, h.firstChild.textContent)));
+    pager.replaceChildren();
+    const ix = order.indexOf(p);
+    if (ix > 0) pager.append(jump(order[ix - 1].id, "← " + order[ix - 1].label));
+    if (ix + 1 < order.length) pager.append(jump(order[ix + 1].id, order[ix + 1].label + " →"));
+  }
+  const section = document.getElementById(key);
+  if (section && article.contains(section))
+    section.scrollIntoView({ block: section.tagName === "TR" ? "center" : "start" });
+  else scrollTo(0, 0);
+  markSection();
+}
+addEventListener("hashchange", route);
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+route();
+
+// Two independent views: runtime hand-offs and manifest relationships.
+for (const button of $$(".switch button"))
+  button.onclick = () => {
+    for (const b of $$(".switch button")) {
+      const selected = button === b;
+      b.setAttribute("aria-pressed", String(selected));
+      document.getElementById(b.getAttribute("aria-controls")).hidden = !selected;
+    }
+  };
+const layers = $("#layers");
+for (const role of new Set(data.packages.map((p) => p.role))) {
+  const row = node("div", "");
+  row.append(node("span", role));
+  for (const pkg of data.packages.filter((p) => p.role === role)) {
+    const a = jump("packages/" + pkg.dir);
+    a.dataset.dir = pkg.dir;
+    row.append(a);
+  }
+  layers.append(row);
+}
+function inspectMap(area, selector, show) {
+  const hint = area.querySelector(".hint"),
+    help = hint.textContent;
+  for (const a of area.querySelectorAll(selector)) {
+    a.onmouseenter = a.onfocus = () => {
+      hint.textContent = show(a);
+    };
+    a.onmouseleave = a.onblur = () => {
+      hint.textContent = help;
+      for (const el of area.querySelectorAll(selector)) el.className = "";
+    };
+  }
+}
+inspectMap($("#flow"), "a", (a) => a.dataset.hint);
+inspectMap($("#relations"), "a", (a) => {
+  const packages = data.packages;
+  const p = packages.find((x) => x.dir === a.dataset.dir);
+  const related = [];
+  for (const el of $$("#layers a")) {
+    const q = packages.find((x) => x.dir === el.dataset.dir);
+    const slots = [
+      ...p.contributes.filter((k) => q.receives.includes(k)),
+      ...q.contributes.filter((k) => p.receives.includes(k)),
+    ];
+    const edge = p.deps.includes(q.dir)
+      ? "dep"
+      : q.deps.includes(p.dir)
+        ? "used"
+        : slots.length
+          ? "contribution"
+          : "";
+    el.className = q === p ? "focus" : edge || "dim";
+    related.push(...slots);
+  }
+  return (
+    p.dir +
+    " · 依赖 " +
+    p.deps.length +
+    " 个包，被 " +
+    packages.filter((q) => q.deps.includes(p.dir)).length +
+    " 个包依赖" +
+    (related.length
+      ? " · " +
+        [...new Set(related)]
+          .map((k) => (p.receives.includes(k) ? "接收 " : "贡献到 ") + k)
+          .join("、")
+      : "")
+  );
+});
+
+const find = $("#find"),
+  query = $("#query"),
+  hits = $("#hits"),
+  source = $("#source");
+let selected = 0;
+function selectHit(i) {
+  if (!hits.children.length) return;
+  selected = (i + hits.children.length) % hits.children.length;
+  hits.querySelector(".selected")?.classList.remove("selected");
+  const el = hits.children[selected];
+  el.classList.add("selected");
+  el.scrollIntoView({ block: "nearest" });
+}
+const entries = data.pages.flatMap((p) => {
+  const article = articles.get(p.id);
+  let id = p.id,
+    title = p.label;
+  const items = [];
+  for (const el of article.children) {
+    if (el.tagName === "H2") {
+      id = el.id;
+      title = p.label + " / " + el.firstChild.textContent;
+    }
+    if (el.matches(".map")) continue;
+    const rows = el.matches(".gridtable") ? el.querySelectorAll("tbody tr") : [el];
+    for (const r of rows) {
+      const text = (
+        r.tagName === "TR"
+          ? [...r.cells].map((c) => c.textContent).join("  ")
+          : r.tagName === "H2"
+            ? r.firstChild.textContent
+            : r.textContent
+      ).trim();
+      items.push({
+        id: r.id || id,
+        title,
+        text,
+        section: p.section,
+        heading: r.tagName === "H1" || r.tagName === "H2",
+      });
+    }
+  }
+  return items;
+});
+function search() {
+  const q = query.value.trim().toLowerCase();
+  const words = q.split(/\s+/);
+  const results = q
+    ? entries
+        .flatMap((item) => {
+          const hay = item.text.toLowerCase();
+          if (!words.every((w) => hay.includes(w))) return [];
+          const score =
+            (hay === q ? 100 : 0) +
+            (item.heading ? 30 : 0) +
+            (hay.startsWith(q) ? 20 : 0) +
+            (hay.includes(q) ? 40 : 0);
+          return [{ ...item, score }];
+        })
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 40)
+    : entries.filter((e) => e.heading && !e.id.includes(":")).slice(0, 15);
+  hits.replaceChildren();
+  for (const hit of results) {
+    const link = jump(hit.id, "");
+    const needle = hit.text.toLowerCase().includes(q) ? q : words[0];
+    const i = hit.text.toLowerCase().indexOf(needle);
+    const start = Math.max(0, i - 35),
+      stop = Math.min(hit.text.length, Math.max(100, i + 70));
+    const label = node("div", (start ? "…" : "") + hit.text.slice(start, i));
+    if (q) label.append(node("mark", hit.text.slice(i, i + needle.length)));
+    label.append(hit.text.slice(i + needle.length, stop) + (stop < hit.text.length ? "…" : ""));
+    link.append(node("small", hit.section + " / " + hit.title), label);
+    hits.append(link);
+  }
+  if (results.length) selectHit(0);
+  else hits.textContent = "没有找到匹配项。可尝试符号名、路径或中文关键词。";
+}
+function openSearch() {
+  menu(false);
+  query.value = "";
+  find.showModal();
+  search();
+  query.focus();
+}
+$("#search").onclick = $("#quick").onclick = openSearch;
+query.oninput = search;
+query.onkeydown = (e) => {
+  if (e.isComposing) return;
+  if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+    e.preventDefault();
+    selectHit(selected + (e.key === "ArrowDown" ? 1 : -1));
+  } else if (e.key === "Enter") hits.children[selected]?.click();
+};
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") menu(false);
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    if (!source.open && !find.open) openSearch();
+  }
+});
+
+function preview(index) {
+  const s = data.sources[index];
+  $("#path").textContent = s.file + ":" + s.at;
+  $("#version").textContent = revision;
+  const open = $("#open");
+  open.href = localFile(s.file) + "#L" + s.at;
+  open.textContent = "本地源码 ↗";
+  $("#github").href = data.repo + s.file + "#L" + s.at;
+  $("#source .contract")?.remove();
+  const related = $("article[data-page^='interfaces/'] a[data-source='" + index + "']")?.closest(
+    "article",
+  );
+  if (related && related.dataset.page !== current.id) {
+    const extra = jump(related.dataset.page, "查看契约");
+    extra.className = "contract";
+    open.before(extra);
+  }
+  $("#source code").replaceChildren(
+    ...s.lines.map((line, i) => {
+      const row = node("span", line + "\n");
+      row.dataset.line = s.first + i;
+      if (s.first + i === s.at) row.className = "target";
+      return row;
+    }),
+  );
+  source.showModal();
+  $("#source pre").scrollTo(0, 0);
+}
+for (const d of $$("dialog")) {
+  d.querySelector(".close").onclick = () => d.close();
+  d.onclick = (e) => {
+    if (e.target === d) d.close();
+  };
+}
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("a");
+  if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  if (a.classList.contains("skip")) {
+    e.preventDefault();
+    $("#content").focus();
+  } else if (a.dataset.source !== undefined) {
+    e.preventDefault();
+    preview(a.dataset.source);
+  } else if (a.getAttribute("href").startsWith("#")) {
+    if (find.open) find.close();
+    if (source.open) source.close();
+    menu(false);
+    if (a.hash === location.hash) {
+      e.preventDefault();
+      route();
+    }
+  }
+});
+
+let timer;
+async function copy(text) {
+  let ok = true;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const field = node("textarea", text);
+    (source.open ? source : document.body).append(field);
+    field.select();
+    ok = document.execCommand("copy");
+    field.remove();
+  }
+  const toast = $("#toast");
+  (source.open ? source : document.body).append(toast);
+  toast.textContent = ok ? "已复制" : "未能写入剪贴板，请手动复制";
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    toast.textContent = "";
+  }, 1800);
+}
+$("#copy").onclick = () => copy(current.body);
+$("#share").onclick = () => copy(location.href);
+$("#position").onclick = () => copy($("#path").textContent);

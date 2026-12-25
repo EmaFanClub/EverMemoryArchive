@@ -9,7 +9,6 @@ import {
   formatAgentRelativeTime,
   type EmaCtx,
   type EmaActor,
-  type EmaWorldRegistry,
   type EmaNode,
   type EmaChannelItem,
   type EmaTemporalEnvelope,
@@ -25,8 +24,6 @@ import {
 describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () => {
   let router: SimpleEmaRouter;
   let inputBatcher: SimpleEmaInputBatcher;
-  let registryMap: Map<string, unknown>;
-  let registry: EmaWorldRegistry;
   let ctx: EmaCtx;
   let tmpDir: string;
   let dbPath: string;
@@ -45,21 +42,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
 
     router = new SimpleEmaRouter();
     inputBatcher = new SimpleEmaInputBatcher({ dbPath: ":memory:" });
-    registryMap = new Map();
-    registry = {
-      register: (name, world) => {
-        registryMap.set(name, world);
-        return {
-          dispose: () => {
-            registryMap.delete(name);
-          },
-        };
-      },
-      get: (name) => registryMap.get(name) as any,
-      list: () =>
-        [...registryMap.entries()].map(([name, world]) => ({ name, world: world as any })),
-    };
-    ctx = { router, inputBatcher, registry };
+    ctx = { router, inputBatcher };
   });
 
   afterEach(() => {

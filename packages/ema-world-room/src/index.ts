@@ -1,4 +1,5 @@
 import { homeRoutes } from "./device.js";
+import type { RoomLaunch } from "./launcher.js";
 import type { Hono } from "hono";
 import { Bind, Module, type Plugin } from "@prismshadow/penguin-core/plugin";
 
@@ -6,6 +7,7 @@ import { Bind, Module, type Plugin } from "@prismshadow/penguin-core/plugin";
 // No World access, project credentials or private asset location at install.
 @Module({
   contributes: {
+    "UseEmaPlugin.rooms": [{ id: "ema-world-room.host" }],
     "PluginLibraryModule.cards": [
       {
         id: "ema-world-room.card",
@@ -32,8 +34,18 @@ import { Bind, Module, type Plugin } from "@prismshadow/penguin-core/plugin";
   },
 })
 export class EmaRoomPlugin {
+  private launch?: RoomLaunch;
+  @Bind("ema-world-room.host") host = (start: RoomLaunch) => {
+    this.launch = start;
+    return () => { if (this.launch === start) this.launch = undefined; };
+  };
   @Bind("EmaRoomRoutes.routes") routes!: Hono;
-  setup() { this.routes = homeRoutes(); }
+  setup() {
+    this.routes = homeRoutes((plan, port) => {
+      if (!this.launch) throw Error("room start");
+      return this.launch(plan, port);
+    });
+  }
 }
 
 const plugin: Plugin = { modules: [EmaRoomPlugin] };

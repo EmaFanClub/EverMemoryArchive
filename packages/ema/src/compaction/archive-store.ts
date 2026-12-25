@@ -345,16 +345,59 @@ export function readColdArchiveSceneVerbatim(
   }
 }
 
+type MemoryIndices = Pick<CompanionCognitiveState, "memoryIndex" | "l1MemoryIndex">;
+type LegacyContext = Pick<CompanionCognitiveState, "commonGround" | "softThreads">;
+
+function archiveIndices(raw: MemoryIndices) {
+  return {
+    memoryIndex: Array.isArray(raw.memoryIndex) ? raw.memoryIndex : [],
+    l1MemoryIndex: Array.isArray(raw.l1MemoryIndex) ? raw.l1MemoryIndex : [],
+  };
+}
+
+/** Read-only archive inspection. Foreground actors use the scoped sceneWindow instead. */
+export function readArchiveIndex(personaDir: string) {
+  const file = path.join(personaDir, "cognitive-state.json");
+  if (!fs.existsSync(file)) return;
+  const raw = JSON.parse(fs.readFileSync(file, "utf8")) as CompanionCognitiveState;
+  return {
+    ...archiveIndices(raw),
+    updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : null,
+    commonGround: raw.commonGround,
+    softThreads: raw.softThreads,
+  };
+}
+
+/** Keep the archive API's L1 records, but expose only pointers for L0. */
+export function listArchiveScenes(index?: MemoryIndices) {
+  return {
+    l1Epochs: index?.l1MemoryIndex ?? [],
+    scenes: (index?.memoryIndex ?? []).map(({ sceneId, order, title, setting, scope, rolledUpIntoEpochId }) =>
+      ({ sceneId, order, title, setting, scope, rolledUpIntoEpochId })),
+  };
+}
+
+export function legacyMemoryContext(state?: LegacyContext) {
+  const { explored, openDimensions } = state?.commonGround ?? {};
+  return {
+    commonGround: {
+      explored: Array.isArray(explored) ? explored : [],
+      openDimensions: Array.isArray(openDimensions) ? openDimensions : [],
+    },
+    softThreads: Array.isArray(state?.softThreads) ? state.softThreads : [],
+  };
+}
+
 /**
  * Expands an L1 Epoch pointer (`epochId`) into its child L0 `SceneMemoryIndexItem[]` pointers
  * so the companion can navigate `L1 -> L0 -> cold-archive.sqlite` verbatim turns without RAG.
  */
 export function resolveEpochChildScenes(
-  state: CompanionCognitiveState,
+  state: MemoryIndices | undefined,
   epochId: string,
 ): { epoch: EpochMemoryIndexItem; childScenes: SceneMemoryIndexItem[] } | null {
   const cleanId = typeof epochId === "string" ? epochId.trim() : "";
-  if (!cleanId) return null;
+  if (!cleanId || !state) return null;
   const epoch = (state.l1MemoryIndex || []).find((e) => e.epochId === cleanId);
   if (!epoch) return null;
   const childIdSet = new Set(epoch.sourceSceneIds || []);
@@ -389,8 +432,7 @@ export function loadOrCreateCognitiveState(options: {
           raw.personality?.name || options.companionName || agentId,
           raw.protagonistName || options.protagonistName || "Owner",
         ),
-      memoryIndex: Array.isArray(raw.memoryIndex) ? raw.memoryIndex : [],
-      l1MemoryIndex: Array.isArray(raw.l1MemoryIndex) ? raw.l1MemoryIndex : [],
+      ...archiveIndices(raw),
       sessionTurnCursors:
         raw.sessionTurnCursors && typeof raw.sessionTurnCursors === "object"
           ? raw.sessionTurnCursors
@@ -586,8 +628,7 @@ export function mutateCognitiveStateAtomic<T>(
         latest = {
           ...fallbackState,
           ...parsed,
-          memoryIndex: Array.isArray(parsed.memoryIndex) ? parsed.memoryIndex : [],
-          l1MemoryIndex: Array.isArray(parsed.l1MemoryIndex) ? parsed.l1MemoryIndex : [],
+          ...archiveIndices(parsed),
           sessionTurnCursors:
             parsed.sessionTurnCursors && typeof parsed.sessionTurnCursors === "object"
               ? parsed.sessionTurnCursors

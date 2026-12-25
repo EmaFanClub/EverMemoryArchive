@@ -372,10 +372,6 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
   }
 
   // 1b. AST check on packages/ema/src/**: zero static/type plugin imports; dynamic loading allowlisted
-  const ALLOWED_RUNTIME_PLUGIN_LOADERS = new Set([
-    "packages/ema/src/cli.ts",
-    "packages/ema/src/world-server.ts",
-  ]);
   const isPluginSpecifier = (spec) =>
     typeof spec === "string" &&
     (spec.startsWith("@penguinharness/") ||
@@ -395,14 +391,14 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
         errors.push(
           `[G-5] ${rel} statically imports plugin module "${ref.specifier}" (core -> plugin dependency forbidden)`,
         );
-      } else if (ref.kind === "dynamic" && !ALLOWED_RUNTIME_PLUGIN_LOADERS.has(rel)) {
+      } else if (ref.kind === "dynamic" && rel !== "packages/ema/src/cli.ts") {
         if (ref.specifier === null) {
           errors.push(
-            `[G-5] ${rel} uses non-literal dynamic import/require (${ref.expressionText}) outside allowed runtime discovery entrypoints (cli.ts, world-server.ts)`,
+            `[G-5] ${rel} uses non-literal dynamic import/require (${ref.expressionText}) outside cli.ts`,
           );
         } else if (isPluginSpecifier(ref.specifier)) {
           errors.push(
-            `[G-5] ${rel} dynamically loads plugin module "${ref.specifier}" outside allowed runtime discovery entrypoints (cli.ts, world-server.ts)`,
+            `[G-5] ${rel} dynamically loads plugin module "${ref.specifier}" outside cli.ts`,
           );
         }
       }

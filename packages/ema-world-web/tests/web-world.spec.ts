@@ -35,15 +35,7 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
       debounceMs: 30,
       maxWaitMs: 120,
     });
-    ctx = {
-      router,
-      inputBatcher: batcher,
-      registry: {
-        register: () => ({ dispose: () => {} }),
-        get: () => undefined,
-        list: () => [],
-      },
-    };
+    ctx = { router, inputBatcher: batcher };
   });
 
   afterEach(() => {

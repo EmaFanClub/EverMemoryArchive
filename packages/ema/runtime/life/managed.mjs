@@ -1,11 +1,12 @@
-// A host supplies the grant, metered model and interruptible wait. The same
-// owner that runs headless holds the lease, advances the world and commits.
+// UseEma owns the Life clock. Clients may observe it but never start it.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readEpisodeFeed } from "../../src/cognition/continuous-memory.ts";
 import { Life } from "./service.mjs";
 import { Book } from "./reading.mjs";
 import { digest, read } from "./io.mjs";
+
+export { Life, Book };
 
 function restore(l,s,now) {
   const {persona:actor,space,privateDir,source}=l.binding;

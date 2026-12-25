@@ -15,15 +15,7 @@ import {
 import { createUseEmaRoutes } from "../src/routes.js";
 import { UseEmaPlugin } from "../src/index.js";
 import type { BuiltinPersonaEntry } from "../src/persona-contract.js";
-import type { EmaWorldFactory } from "../src/world-contract.js";
-import {
-  EmaWorld,
-  getOrCreateSharedWorldHub,
-  type EmaCtx,
-  type EmaDisposable,
-  type EmaOutput,
-  type EmaWorldResult,
-} from "@prism-shadow/EverMemoryArchive";
+import { WorldProcess } from "../src/world-client.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgRoot = path.resolve(__dirname, "..");
@@ -194,7 +186,6 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
 
   it("bootstraps default config on fresh dataRoot and supports first-run onboarding create/profile/memory/world flow", async () => {
     const freshRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-fresh-"));
-    let hub: ReturnType<typeof getOrCreateSharedWorldHub> | undefined;
     const registration = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ agent: { agentId: "rei_test" } }, { status: 201 }));
     try {
       const app = createUseEmaRoutes({ dataRoot: freshRoot });
@@ -275,10 +266,6 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(delMemRes.status).toBe(200);
       expect(((await delMemRes.json()) as any).persona.memories).toHaveLength(0);
 
-      // Own the same disposable hub as the route, including its SQLite handles.
-      hub = getOrCreateSharedWorldHub({ configPath: path.join(
-        freshRoot, "projects", "default_project", "agents", "system_agent", "app", "data", "ema", "config.toml",
-      ) });
       // 5. Step 4: World config install / configure / uninstall
       const installWorldRes = await app.request("/api/plugins/@penguinharness/use-ema/world-config", {
         method: "POST",
@@ -306,7 +293,6 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(((await uninstallWorldRes.json()) as any).installed).not.toContain("web");
     } finally {
       registration.mockRestore();
-      hub?.dispose();
       fs.rmSync(freshRoot, { recursive: true, force: true });
     }
   });
@@ -411,26 +397,18 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
     expect(body.updatedAgentsMd).toContain("<!-- EMA_PERSONALITY_FEATURE_END -->");
   });
 
-  it("serves /world/routes and /world-config in-process without binding a separate TCP server", async () => {
+  it("serves /world/routes and /world-config via the World child without a separate TCP server", async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-test-worldhub-"));
-    const { createWorldHubInstance, ensureEmaGlobalConfig } = await import(
-      "@prism-shadow/EverMemoryArchive"
-    );
-    const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
-    const worldHub = createWorldHubInstance({
-      configPath: cfg.configPath,
-      extraWorlds: [
-        {
-          worldId: "web",
-          world: {
-            start: (ctx) => ctx.router.serve("/world/web", () => ({ ok: true, world: "web" }), "Stub WebWorld"),
-            interact: () => ({ dispose: () => {} }),
-          } as any,
-        },
-      ],
-    });
+    const { ensureEmaGlobalConfig } = await import("@prism-shadow/EverMemoryArchive");
+    const { configPath } = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
+    const worldClient = new WorldProcess();
+    worldClient.router.serve("/world/memory/fixture", () => ({ ok: true }));
     try {
-      const runtime = { dataRoot: tmpRoot, worldHub };
+      await worldClient.start({ configPath, dataRoot: tmpRoot, entries: [{
+        worldId: "web", displayName: "Web", contributionId: "fixture.web",
+        moduleUrl: new URL("./fixtures/web.mjs", import.meta.url).href,
+      }] }, {} as never);
+      const runtime = { dataRoot: tmpRoot, worldClient };
 
       const res = await handleWorkbenchRequest(
         { method: "GET", path: "/world/routes" },
@@ -442,6 +420,9 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(Array.isArray(body.routes)).toBe(true);
       expect(body.routes!.some((r) => r.prefix.startsWith("/world/channel"))).toBe(true);
       expect(body.routes!.some((r) => r.prefix.startsWith("/world/web"))).toBe(true);
+      expect(body.routes).toContainEqual(expect.objectContaining({
+        worldName: "UseEma", prefix: "/world/memory/fixture",
+      }));
 
       const health = await handleWorkbenchRequest(
         { method: "GET", path: "/health" },
@@ -458,8 +439,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       );
       expect(wc.status).toBe(200);
       expect((wc.body as any).server.online).toBe(true);
-      expect((wc.body as any).server.activeWorlds).toContain("channel");
-      expect((wc.body as any).server.activeWorlds).toContain("web");
+      expect((wc.body as any).server.activeWorlds).toEqual(["channel", "web"]);
 
       const probe = await handleWorkbenchRequest(
         {
@@ -473,7 +453,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(probe.status).toBe(200);
       expect((probe.body as any).message).toContain("连通正常");
     } finally {
-      worldHub.dispose();
+      await worldClient.dispose();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
@@ -746,48 +726,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-worlds-di-"));
       const disposers: Array<() => void | Promise<void>> = [];
 
-      let nextProbeOk = true;
-      let lastReconfigured: Record<string, unknown> | null = null;
-
-      class StubExternalWorld extends EmaWorld {
-        readonly name = "qqbot";
-        constructor(private readonly dbPath: string) {
-          super();
-        }
-        start(ctx: EmaCtx): EmaDisposable {
-          const h1 = ctx.router.serve("/world/qqbot/status", () => ({
-            ok: true,
-            dbPath: this.dbPath,
-            gatewayState: lastReconfigured ? "ready" : "idle",
-          }));
-          const h2 = ctx.router.serve("/world/qqbot/webhook", (routeCtx) => ({
-            receivedRaw: routeCtx.rawBody,
-            sig: routeCtx.headers?.get("x-signature-ed25519") ?? null,
-          }));
-          const h3 = ctx.router.serve("/world/qqbot/actions/probe", () =>
-            nextProbeOk
-              ? { ok: true, gatewayUrl: "wss://api.sgroup.qq.com/websocket" }
-              : { ok: false, error: "当前服务器 IP 未在 QQ 开放平台白名单中" },
-          );
-          const h4 = ctx.router.serve("/world/qqbot/actions/reconfigure", (routeCtx) => {
-            lastReconfigured = (routeCtx.body || {}) as Record<string, unknown>;
-            return { ok: true, status: { gatewayState: "ready", appId: lastReconfigured.appId } };
-          });
-          return {
-            dispose: () => {
-              h1.dispose();
-              h2.dispose();
-              h3.dispose();
-              h4.dispose();
-            },
-          };
-        }
-        async interact(_output: EmaOutput): Promise<EmaWorldResult> {
-          return { ok: true };
-        }
-      }
-
-      const factory: EmaWorldFactory = ({ dbPath }) => new StubExternalWorld(dbPath);
+      const factory = () => ({ moduleUrl: new URL("./fixtures/qqbot.mjs", import.meta.url).href });
       const plugin = new UseEmaPlugin();
       const appDataDir = path.join(
         tmpRoot,
@@ -846,7 +785,9 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         expect(fs.existsSync(path.join(appDataDir, "config.toml"))).toBe(true);
         expect(fs.existsSync(path.join(tmpRoot, "ema"))).toBe(false);
         expect(plugin.worldPluginRegistry.list().map((w) => w.worldId)).toEqual(["qqbot"]);
-        expect(plugin.worldHub.registry.list().map((w) => w.name)).toContain("qqbot");
+        const state = async () => (await plugin.routes.request("/world/qqbot/status")).json();
+        expect((await state()).parent).toBe(process.pid);
+        expect((await state()).pid).not.toBe(process.pid);
 
         const statusRes = await plugin.routes.fetch(
           new Request("http://localhost/world/qqbot/status"),
@@ -880,11 +821,10 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
           live: { qqbot: { gatewayState: string } | null };
         };
         expect(cfgJson.worldPlugins.map((w) => w.worldId)).toEqual(["qqbot"]);
-        expect(cfgJson.server.activeWorlds).toContain("qqbot");
+        expect(cfgJson.server.activeWorlds).toEqual(["channel", "qqbot"]);
         expect(cfgJson.live.qqbot?.gatewayState).toBe("idle");
 
         // Live probe failure surfaces actionable inline error without connecting
-        nextProbeOk = false;
         const failSaveRes = await plugin.routes.fetch(
           new Request("http://localhost/world-config", {
             method: "POST",
@@ -906,10 +846,9 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         expect(failSaveJson.success).toBe(false);
         expect(failSaveJson.probeOk).toBe(false);
         expect(failSaveJson.error).toContain("白名单");
-        expect(lastReconfigured).toBeNull();
+        expect((await state()).lastReconfigured).toBeNull();
 
         // Live probe success hot-reconnects with zero restart and auto-binds current companion
-        nextProbeOk = true;
         const okSaveRes = await plugin.routes.fetch(
           new Request("http://localhost/world-config", {
             method: "POST",
@@ -931,7 +870,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         expect(okSaveJson.success).toBe(true);
         expect(okSaveJson.connected).toBe(true);
         expect(okSaveJson.restartRequired).toBe(false);
-        expect(lastReconfigured).toMatchObject({
+        expect((await state()).lastReconfigured).toMatchObject({
           appId: "1020001",
           defaultPersona: "aoi_rei",
           transport: "websocket",
@@ -967,7 +906,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
           body: JSON.stringify({ action: "bind", connector: "qqbot", personaId: "" }),
         }));
         expect(unbind.status).toBe(200);
-        expect(lastReconfigured).toMatchObject({ defaultPersona: "" });
+        expect((await state()).lastReconfigured).toMatchObject({ defaultPersona: "" });
       } finally {
         for (const dispose of disposers) {
           await dispose();

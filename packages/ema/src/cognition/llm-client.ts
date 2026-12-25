@@ -60,6 +60,8 @@ export type {
 } from "./sse-stream.js";
 
 interface StreamTurnOptions extends LlmCallOptions {
+  signal?: AbortSignal;
+  beforeSubmit?: () => void;
   patchBeforeStream?: Record<string, unknown>;
   swallowPatchError?: boolean;
   startedAt?: number;
@@ -492,14 +494,23 @@ export class PenguinServerLLMClient {
     const projectId = options.projectId || this.defaultProjectId;
     const agentId = options.agentId || "ema_minimal";
     const workspace = options.workspace || this.defaultWorkspace;
-    const approvalMode = options.approvalMode ?? "allow-all";
+    const sessionMode = options.approvalMode ?? "allow-all";
+    const approvalMode = options.decisionOnly ? "deny-all" : sessionMode;
 
     let sessionId = options.sessionId?.trim() || "";
     let createdNewSession = false;
+    let priorMode: PersistentSessionOptions["approvalMode"];
 
     if (sessionId) {
       try {
-        await this.requestJson("GET", `/api/sessions/${encodeURIComponent(sessionId)}`);
+        const { session } = await this.requestJson("GET", `/api/sessions/${encodeURIComponent(sessionId)}`,
+          undefined, options.signal);
+        if ((session?.agentId && options.agentId && session.agentId !== agentId) ||
+            (session?.projectId && session.projectId !== projectId)) throw Error("invalid_binding");
+        priorMode = session?.approvalMode;
+        if (session?.status && session.status !== "idle") throw Error("Actor session busy");
+        if (options.decisionOnly && ((session?.modelId && session.modelId !== options.modelId) ||
+            (session?.provider && session.provider !== options.provider))) throw Error("model_missing");
       } catch (err) {
         // A transient lookup failure is not evidence the actor has disappeared.
         if (!(err instanceof Error && err.message.startsWith("HTTP 404 on GET "))) throw err;
@@ -523,6 +534,7 @@ export class PenguinServerLLMClient {
         "POST",
         `/api/projects/${encodeURIComponent(projectId)}/agents/${encodeURIComponent(agentId)}/sessions`,
         createBody,
+        options.signal,
       );
       sessionId = created.session.sessionId;
       createdNewSession = true;
@@ -539,23 +551,34 @@ export class PenguinServerLLMClient {
     // A missing server session needs the complete input again. Only omit
     // repeated private background AFTER confirming this exact session exists.
     const body = !createdNewSession && options.resumedPrompt ? options.resumedPrompt : prompt;
-    const res = await this.streamSessionTurn(sessionId, body, {
-      ...options,
-      patchBeforeStream: Object.keys(patchBody).length > 0 ? patchBody : undefined,
-      // Security-critical approvalMode downgrades must fail closed rather than silently keeping allow-all.
-      swallowPatchError: !("approvalMode" in patchBody),
-      startedAt,
-      deleteAfter: false,
-      requireRunningOrOutputBeforeIdle: true,
-      defaultApprovalDecision: approvalMode === "allow-all" ? "allow" : "deny",
-      onApprovalRequest: options.onApprovalRequest,
-      onToolCall: options.onToolCall,
-    });
+    let submitted = false, completed = false;
+    try {
+      const res = await this.streamSessionTurn(sessionId, body, {
+        ...options,
+        beforeSubmit: () => { options.beforeSubmit?.(); submitted = true; },
+        patchBeforeStream: Object.keys(patchBody).length > 0 ? patchBody : undefined,
+        // Security-critical approvalMode downgrades must fail closed rather than silently keeping allow-all.
+        swallowPatchError: !("approvalMode" in patchBody),
+        startedAt,
+        deleteAfter: false,
+        requireRunningOrOutputBeforeIdle: true,
+        defaultApprovalDecision: approvalMode === "allow-all" && (!priorMode || priorMode === "allow-all") ? "allow" : "deny",
+        onApprovalRequest: options.decisionOnly ? undefined : options.onApprovalRequest,
+        onToolCall: options.onToolCall,
+      });
 
-    return {
-      ...res,
-      createdNewSession,
-    };
+      completed = true;
+      return { ...res, createdNewSession };
+    } finally {
+      // Approval is a session property in Penguin. Never upgrade an existing
+      // restriction, or restore tools while a timed-out choice may still run.
+      const restore = createdNewSession ? sessionMode : priorMode;
+      if (options.decisionOnly && (completed || (!createdNewSession && !submitted)) &&
+          restore && restore !== "deny-all") {
+        await this.requestJson("PATCH", `/api/sessions/${encodeURIComponent(sessionId)}`,
+          {approvalMode: restore}, undefined, 3000);
+      }
+    }
   }
 
   /**
@@ -571,6 +594,9 @@ export class PenguinServerLLMClient {
     const timeoutMs = options.timeoutMs ?? 180_000;
 
     const abortController = new AbortController();
+    const abort = () => abortController.abort();
+    options.signal?.throwIfAborted();
+    options.signal?.addEventListener("abort", abort, { once: true });
     const actorWatch = options.deleteAfter === false && options.timeoutMs === undefined;
     const watchdog = watchTurn(abortController, timeoutMs, actorWatch ? async () => {
       const result = await this.requestJson("GET",
@@ -625,7 +651,10 @@ export class PenguinServerLLMClient {
         if (done || !value) throw new Error("SSE stream closed before ready");
         if (value.event === "server_event") {
           const ev = JSON.parse(value.data);
-          if (ev.type === "task_state") break;
+          if (ev.type === "task_state") {
+            if (ev.state !== "idle") throw Error("Actor session busy");
+            break;
+          }
         }
       }
 
@@ -640,6 +669,8 @@ export class PenguinServerLLMClient {
         }
       }
 
+      options.signal?.throwIfAborted();
+      options.beforeSubmit?.();
       await this.requestJson(
         "POST",
         `/api/sessions/${encodeURIComponent(sessionId)}/tasks`,
@@ -813,6 +844,7 @@ export class PenguinServerLLMClient {
       }
       throw err;
     } finally {
+      options.signal?.removeEventListener("abort", abort);
       watchdog.stop();
       abortController.abort();
       if (iterator) {

@@ -233,7 +233,7 @@ export interface BilibiliWorldOptions {
   /** Polling interval for direct messages in ms (default: 10000) */
   dmPollInterval?: number;
 
-  /** SQLite database path for persistent seen state (defaults to /tmp/ema-minimal-workspace/bilibili-state.sqlite) */
+  /** SQLite database path for persistent seen state; otherwise in-memory. */
   dbPath?: string;
 
   /** Custom Danmaku sender */

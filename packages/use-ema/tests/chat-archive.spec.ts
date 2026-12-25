@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, 
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createUseEmaRoutes } from "../src/routes.js";
-import { getPersonaChatState, resetPersonaChatState, writeChatSessionAtomic } from "../src/services/chat-session.js";
+import { getPersonaChatState, parseCompanionChatReply, resetPersonaChatState, writeChatSessionAtomic } from "../src/services/chat-session.js";
 
 const roots:string[]=[];
 afterEach(()=>{for(const dir of roots.splice(0))rmSync(dir,{recursive:true,force:true});});
@@ -21,8 +21,15 @@ function fixture(){
   return {id,dir,get,post,personasDir,file:join(dir,"chat-session.json"), read:()=>getPersonaChatState(id,personasDir)};
 }
 describe("archive safety",()=>{
+  it("keeps incomplete and quoted private annotations out of speech and memory", () => {
+    expect(parseCompanionChatReply("<OS>private", {allowSilent:true})).toEqual({os:"", action:"", text:""});
+    expect(parseCompanionChatReply("<Action>嗯</Action><OS>quote</OS>")).toEqual({os:"", action:"", text:"嗯"});
+    expect(parseCompanionChatReply("<OS>想想</OS><Action>（招手）「晚上好」</Action>"))
+      .toEqual({os:"想想", action:"招手", text:"晚上好"});
+  });
   it("serves the first greeting without creating a file; commits once on write",async()=>{
     const f=fixture();
+    writeFileSync(join(f.dir, "training-sessions.json"), "{invalid gallery");
     expect((await f.get()).status).toBe(200);
     const first=f.read(), competing=f.read();
     expect(first.messages[0].id).toBe("msg_greeting_1");

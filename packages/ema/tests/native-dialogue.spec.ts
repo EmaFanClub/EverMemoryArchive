@@ -73,18 +73,15 @@ const event = {
   hoursSinceLastUserMessage: 3,
   ...route,
 };
-it("only assisted ambient turns render usable topic hints", () => {
-  const hints = {
-    softThreads: [{topic: "topic", context: "fixture-thread"}],
-    commonGround: {explored: [{ dimension: "book", summary: "fixture-summary", updatedAt: "today" }], openDimensions: []},
+it.each(["native", "assisted"] as const)("does not inject a second history into %s turns", dialogue => {
+  const legacy = {
+    ...route, dialogue, recentTurnsRecap: "fixture-recap",
+    softThreads: [{ topic: "topic", context: "fixture-thread" }],
+    commonGround: { explored: [{ dimension: "book", summary: "fixture-summary" }] },
   };
-  const wake = (dialogue: "native" | "assisted", fields: typeof hints) =>
-    buildWorldIdleWakeupPrompt({ ...event, ...fields, dialogue }, now);
-  expect(wake("native", hints)).not.toMatch(/fixture-thread|fixture-summary/);
-  expect(wake("assisted", hints)).toContain("fixture-thread");
-  expect(wake("assisted", hints)).toContain("fixture-summary");
-  const corrupt = JSON.parse('{"softThreads":[null],"commonGround":{}}');
-  expect(wake("assisted", corrupt)).not.toMatch(/<RecentThreads>|<CommonGround>/);
+  const wake = buildWorldIdleWakeupPrompt({ ...event, ...legacy, interestsTopics: ["画画"] }, now);
+  expect(wake).toContain("画画");
+  expect(reply("hi", legacy) + wake).not.toMatch(/fixture-|ema memory context|<RecentThreads>|<CommonGround>/);
 });
 
 describe("Independent EMA assembly", () => {
@@ -315,7 +312,8 @@ describe("Independent EMA assembly", () => {
     expect(JSON.stringify(state.personality)).toBe(identity);
     const md = readFileSync(join(app, "agents", agentId, "agent_state", "AGENTS.md"), "utf8");
     expect(md.startsWith(NATIVE_DIALOGUE_MARKER)).toBe(true);
-    expect(md).toContain("a fact");
+    expect(state.memoryIndex[0].summary).toBe("a fact");
+    expect(md).not.toContain("a fact"); // route evidence is not a global personality trait
     expect(md).toContain("尊重隐私");
     expect(md).not.toMatch(/<OS>|force-inner|fixed-rhythm/);
   });

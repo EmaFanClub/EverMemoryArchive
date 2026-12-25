@@ -150,9 +150,6 @@ export interface EmaGlobalConfig {
   model?: EmaModelConfig;
   cognition?: import("./cognition/profile.js").EmaCognitionConfig;
   world: {
-    host: string;
-    port: number;
-    url: string;
     dataDir: string;
     web: EmaWorldWebConfig;
     qqbot?: EmaWorldQQBotConfig;
@@ -177,7 +174,6 @@ export interface EmaAgentSpecificConfig {
     owner: string;
   };
   world: {
-    url: string;
     web: {
       channelId: string;
     };
@@ -203,6 +199,4 @@ export interface EnsureEmaGlobalConfigOptions {
   appDataDir?: string;
   /** Explicit personas directory (defaults to `<emaDataDir>/personas`). */
   personasDir?: string;
-  /** Shared world server port (defaults to 17480). */
-  worldPort?: number;
 }

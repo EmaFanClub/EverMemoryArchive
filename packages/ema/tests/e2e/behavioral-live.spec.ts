@@ -2,7 +2,7 @@
  * EMA Behavioral Test Framework — Real-Model & Live-Session Fork Verification Suite
  *
  * Opt-in via `EMA_LIVE_TEST=1` (or `pnpm test:behavior`).
- * Forks the companion's real live Penguin router session (`worldRouteSessionId`) inside
+ * Forks the companion's current Penguin transport (`actorSession.handle`, or a legacy route ID) inside
  * `EmaTestHarness` with `approvalMode: "always-ask"` + hard Tool Firewall + ephemeral
  * Shadow World Hub (`127.0.0.1:0`), guaranteeing:
  *  - ZERO messages ever sent to live QQ groups

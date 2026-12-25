@@ -7,6 +7,7 @@ import {
   loadOrCreateCognitiveState,
   restoreFullActivityBackup,
   saveCognitiveState,
+  sceneWindow,
 } from "@prism-shadow/EverMemoryArchive";
 import { handleWorkbenchRequest } from "../src/module.js";
 
@@ -53,6 +54,7 @@ describe("ArchiveView & Personal Memo integration (sol-reviewed)", () => {
       order: 1,
       chapter: "live_runtime",
       title: "初始标题",
+      scope: "qqbot:c2c:owner",
       setting: "qqbot:c2c:owner",
       summary: "主人说喜欢喝拿铁（记错了，其实是美式）。",
       innerOSArc: "想记住他的口味。",
@@ -135,7 +137,10 @@ describe("ArchiveView & Personal Memo integration (sol-reviewed)", () => {
     const reloaded = JSON.parse(fs.readFileSync(statePath, "utf8"));
     expect(reloaded.memoryIndex[0].title).toBe("咖啡口味纠偏");
     expect(reloaded.memoryIndex[0].archiveRef).toBe("cold://archive-001");
-    expect(fs.readFileSync(path.join(agentStateDir, "AGENTS.md"), "utf8")).toContain("咖啡口味纠偏");
+    const recall = (space: string) => sceneWindow({ directory: personaDir, space });
+    expect(recall(loop.scope)).toMatchObject([{ summary: "主人其实更喜欢喝冰美式。", keyFacts: ["喜欢冰美式"] }]);
+    expect(recall("qqbot:group:elsewhere")).toEqual([]);
+    expect(fs.readFileSync(path.join(agentStateDir, "AGENTS.md"), "utf8")).not.toMatch(/咖啡口味纠偏|冰美式/);
 
     // 5. Open Loop resolution: first succeeds, repeat is idempotent (200 alreadyTerminal), opposite action returns 409
     const loopRes = await handleWorkbenchRequest(
@@ -187,6 +192,7 @@ describe("ArchiveView & Personal Memo integration (sol-reviewed)", () => {
     expect((removeRes.body as any).scope).toBe("active_memory_index_only");
     expect((removeRes.body as any).coldArchiveUntouched).toBe(true);
     expect((removeRes.body as any).scenesCount).toBe(0);
+    expect(recall(loop.scope)).toEqual([]);
 
     // 7. Corrupt cognitive-state.json reports state: "read_error" without breaking other sections
     fs.writeFileSync(statePath, "{corrupt json", "utf8");

@@ -224,12 +224,12 @@ export function importPersonaCard(
   }
   const targetAgentId = toAgentId(targetId);
   assertNotProvisioning(personasDir, targetAgentId);
-  const collidingPersona = listPersonas(personasDir).find(
-    (p) => p.id !== targetId && toAgentId(p.id) === targetAgentId,
+  const collidingPersona = listPersonaIds(personasDir).find(
+    id => id !== targetId && toAgentId(id) === targetAgentId,
   );
   if (collidingPersona) {
     throw new Error(
-      `Persona '${targetId}' maps to the same agent ID '${targetAgentId}' as existing persona '${collidingPersona.id}'`,
+      `Persona '${targetId}' maps to the same agent ID '${targetAgentId}' as existing persona '${collidingPersona}'`,
     );
   }
 
@@ -266,28 +266,18 @@ export function getSpeakerAvatarsMap(personasDir = getPersonasDir()): Record<str
   return result;
 }
 
-export function listPersonas(personasDir = getPersonasDir()) {
-  if (!fs.existsSync(personasDir)) {
-    return [];
-  }
-  const entries = fs.readdirSync(personasDir, { withFileTypes: true });
-  const personas: Array<{
-    id: string;
-    name: string;
-    fullName?: string;
-    description?: string;
-    archetype?: string;
-    avatarDataUrl?: string | null;
-    hasScript: boolean;
-    hasConstraints: boolean;
-    path: string;
-  }> = [];
+/** The same directory membership as the gallery, without loading cards or images. */
+export function listPersonaIds(personasDir = getPersonasDir()): string[] {
+  if (!fs.existsSync(personasDir)) return [];
+  return fs.readdirSync(personasDir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && SAFE_SEGMENT_RE.test(entry.name))
+    .map(entry => entry.name);
+}
 
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    if (!SAFE_SEGMENT_RE.test(entry.name)) continue;
-    const personaPath = path.join(personasDir, entry.name);
-    let pkg: any = {};
+export function listPersonas(personasDir = getPersonasDir()) {
+  return listPersonaIds(personasDir).map(id => {
+    const personaPath = path.join(personasDir, id);
+    let pkg: { name?: string; fullName?: string; description?: string; archetype?: string; avatar?: string } = {};
     const pkgPath = path.join(personaPath, "package.json");
     if (fs.existsSync(pkgPath)) {
       try {
@@ -300,20 +290,18 @@ export function listPersonas(personasDir = getPersonasDir()) {
     const scriptIndexPath = path.join(personaPath, "script", "index.toml");
     const scriptChaptersPath = path.join(personaPath, "script", "chapters.toml");
 
-    personas.push({
-      id: entry.name,
-      name: pkg.fullName || pkg.name || entry.name,
-      fullName: pkg.fullName || pkg.name || entry.name,
+    return {
+      id,
+      name: pkg.fullName || pkg.name || id,
+      fullName: pkg.fullName || pkg.name || id,
       description: pkg.description || "",
       archetype: pkg.archetype || "",
       avatarDataUrl: resolvePersonaAvatarDataUrl(personaPath, pkg),
       hasScript: fs.existsSync(scriptIndexPath) && fs.existsSync(scriptChaptersPath),
       hasConstraints: fs.existsSync(personaTomlPath),
       path: personaPath,
-    });
-  }
-
-  return personas;
+    };
+  });
 }
 
 function loadUserMemories(personaId: string, cfg?: EmaGlobalConfig) {
@@ -381,6 +369,42 @@ function loadWorkspaceConfig(personaId: string, cfg?: EmaGlobalConfig) {
   }
   }
   return { path: defaultPath, mode: "gallery" as const };
+}
+
+function ownerLabel(pronouns: unknown) {
+  const names = Array.isArray(pronouns)
+    ? pronouns.filter((p): p is string => typeof p === "string" && !!p.trim()).map(p => p.trim())
+    : [];
+  const label = names.find(p => p.includes("主人")) || names[0] || "你";
+  return label.replace(/^(.+?)[（(][\s\S]*$/, "$1").trim() || label;
+}
+
+/** Runtime needs only the authored labels, not the Workbench gallery,
+ * training sessions, scripts or user-memory catalogue. */
+export function readActorProfile(directory: string) {
+  const file = path.join(directory, "persona.toml");
+  const card = (fs.existsSync(file) ? parseToml(fs.readFileSync(file, "utf8")) : {}) as {
+    persona?: { name?:string; display_name?:string };
+    speech_style?: { pronouns_target?:unknown };
+    invariants?: object;
+  };
+  return {
+    charName: card.persona?.display_name || card.persona?.name || path.basename(directory),
+    protagonistName: ownerLabel(card.speech_style?.pronouns_target),
+    noStageBrackets: Object.hasOwn(card.invariants ?? {}, "no_stage_brackets"),
+  };
+}
+
+/** Only Studio's first view needs the opening line of the authored script. */
+export function readActorGreeting(directory: string) {
+  const { charName } = readActorProfile(directory);
+  const file = path.join(directory, "script", "chapters.toml");
+  const script = (fs.existsSync(file) ? parseToml(fs.readFileSync(file, "utf8")) : {}) as {
+    chapters?: { lines?: { type: string; text?: string }[] }[];
+  };
+  const line = script.chapters?.[0]?.lines?.find(l => l.type === "dialogue" && l.text);
+  const text = line?.text ? String(line.text).replace(/^[「“]+|[」”]+$/g, "") : `你好，我是${charName}。`;
+  return { charName, text };
 }
 
 export function getPersona(
@@ -461,16 +485,6 @@ export function getPersona(
 
   const pBlock = parsedPersona?.persona || {};
   const speechObj = parsedPersona?.speech_style || {};
-  const targetPronouns = Array.isArray(speechObj.pronouns_target)
-    ? speechObj.pronouns_target
-        .filter((t: unknown): t is string => typeof t === "string" && t.trim().length > 0)
-        .map((t: string) => t.trim())
-    : [];
-  const rawOwnerLabel =
-    targetPronouns.find((t: string) => t.includes("主人")) || targetPronouns[0] || "你";
-  const ownerLabel =
-    rawOwnerLabel.replace(/^(.+?)[（(][\s\S]*$/, "$1").trim() || rawOwnerLabel || "你";
-
   const ov = trainedSummary?.overallSummary || {};
   const sessionsPath = path.join(personaPath, "training-sessions.json");
   const customSessions = fs.existsSync(sessionsPath)
@@ -496,7 +510,7 @@ export function getPersona(
       id: safeId,
       name: pBlock.name || parsedPackageJson?.fullName || parsedPackageJson?.name || safeId,
       displayName: pBlock.display_name || parsedPackageJson?.fullName || parsedPackageJson?.name || safeId,
-      owner: ownerLabel,
+      owner: ownerLabel(speechObj.pronouns_target),
       archetype: pBlock.archetype || parsedPackageJson?.archetype || "companion",
       summary: pBlock.summary || parsedPackageJson?.description || "",
       tone: speechObj.tone || "",
@@ -625,12 +639,12 @@ export function createPersona(body: PersonaDraft, personasDir = getPersonasDir()
   }
   const targetAgentId = toAgentId(normalizedId);
   assertNotProvisioning(personasDir, targetAgentId);
-  const collidingPersona = listPersonas(personasDir).find(
-    (p) => p.id !== normalizedId && toAgentId(p.id) === targetAgentId,
+  const collidingPersona = listPersonaIds(personasDir).find(
+    id => id !== normalizedId && toAgentId(id) === targetAgentId,
   );
   if (collidingPersona) {
     throw new Error(
-      `角色 ID '${normalizedId}' 与已有角色 '${collidingPersona.id}' 映射到相同的 Agent ID '${targetAgentId}'，请换一个标识`,
+      `角色 ID '${normalizedId}' 与已有角色 '${collidingPersona}' 映射到相同的 Agent ID '${targetAgentId}'，请换一个标识`,
     );
   }
 
@@ -980,6 +994,5 @@ export function resolveTargetPersonaId(
 ): string | null {
   const trimmed = (requestedId || "").trim();
   if (trimmed) return trimmed;
-  const list = listPersonas(personasDir);
-  return list[0]?.id ?? null;
+  return listPersonaIds(personasDir)[0] ?? null;
 }

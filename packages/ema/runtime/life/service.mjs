@@ -1,5 +1,4 @@
-// Headless reader port. The schedule, action mechanics, intentions and
-// medium selection are the same EMA modules the in-process adapter imports.
+// Life is a managed object in UseEma. Only its owner opens and closes the writer.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual as same } from "node:util";

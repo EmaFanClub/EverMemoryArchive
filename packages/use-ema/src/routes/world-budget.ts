@@ -3,7 +3,6 @@ import * as path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import {
   EmaBudgetLedger,
-  getOrCreateSharedWorldHub,
   loadEmaGlobalConfig,
   updateEmaWorldConfig,
   validateBudgetPolicyConfig,
@@ -40,27 +39,13 @@ export async function handleWorldAndBudgetRoute(
 ): Promise<WorkbenchResponse | null> {
   const { req, routePath, personasDir, globalCfg, runtime } = ctx;
 
+  const client = runtime?.worldClient;
+
   // World Configuration & Connection (Step 4: Connect World)
   if (req.method === "GET" && routePath === "/world-config") {
     const personaId = resolveTargetPersonaId(req.query?.id, personasDir);
-    const worldHub =
-      runtime?.worldHub ?? getOrCreateSharedWorldHub({ configPath: globalCfg.configPath });
-    let serverOnline = false;
-    const activeWorlds: string[] = [];
-    try {
-      const mounted = worldHub.listFormattedRoutes();
-      serverOnline = true;
-      const seen = new Set<string>();
-      for (const r of mounted) {
-        const seg = r.prefix.replace(/^\/world\//, "").split("/")[0];
-        if (seg && !seen.has(seg)) {
-          seen.add(seg);
-          activeWorlds.push(seg);
-        }
-      }
-    } catch {
-      serverOnline = false;
-    }
+    // The child always mounts Channel; disconnect clears all adapter ports.
+    const activeWorlds = client ? [...client.adapters.keys()] : [];
 
     const rawToml = parseToml(fs.readFileSync(globalCfg.configPath, "utf-8")) as any;
     const globalInstalled: string[] = Array.isArray(rawToml?.world?.installed)
@@ -113,9 +98,9 @@ export async function handleWorldAndBudgetRoute(
     }
 
     const readLiveStatusSafe = async (worldKey: string): Promise<Record<string, unknown> | null> => {
-      if (!activeWorlds.includes(worldKey)) return null;
+      if (!client?.adapters.has(worldKey)) return null;
       try {
-        return (await worldHub.router.read(`/world/${worldKey}/status`, {
+        return (await client.router.read(`/world/${worldKey}/status`, {
           method: "GET",
         })) as Record<string, unknown>;
       } catch {
@@ -136,13 +121,10 @@ export async function handleWorldAndBudgetRoute(
         success: true,
         installed,
         server: {
-          url: globalCfg.world.url,
           mode: "plugin-host",
           apiPrefix: "/api/plugins/@penguinharness/use-ema/world",
-          host: globalCfg.world.host,
-          port: globalCfg.world.port,
           dataDir: globalCfg.world.dataDir,
-          online: serverOnline,
+          online: activeWorlds.length > 0,
           activeWorlds,
         },
         worldPlugins: runtime?.worldPlugins ?? [],
@@ -262,10 +244,8 @@ export async function handleWorldAndBudgetRoute(
         { chmod0600: hasInlineSecret },
       );
       if (body.connector === "qqbot") {
-        const hubForStop =
-          runtime?.worldHub ?? getOrCreateSharedWorldHub({ configPath: globalCfg.configPath });
-        if (hubForStop.registry?.get("qqbot")) {
-          await hubForStop.router
+        if (client?.adapters.has("qqbot")) {
+          await client.router
             .read("/world/qqbot/actions/reconfigure", {
               method: "POST",
               headers: { "content-type": "application/json" },
@@ -324,14 +304,12 @@ export async function handleWorldAndBudgetRoute(
         },
         { chmod0600: hasInlineSecret },
       );
-      const adapter = runtime?.worldHub?.registry?.get(body.connector);
+      const adapter = client?.adapters.get(body.connector);
       if (adapter?.setDefaultPersona) {
-        adapter.setDefaultPersona(targetPersona || null);
+        await adapter.setDefaultPersona(targetPersona || null);
       } else if (body.connector === "qqbot") {
-        const hubForBind =
-          runtime?.worldHub ?? getOrCreateSharedWorldHub({ configPath: globalCfg.configPath });
-        if (hubForBind.registry?.get("qqbot")) {
-          await hubForBind.router
+        if (client?.adapters.has("qqbot")) {
+          await client.router
             .read("/world/qqbot/actions/reconfigure", {
               method: "POST",
               headers: { "content-type": "application/json" },
@@ -381,16 +359,13 @@ export async function handleWorldAndBudgetRoute(
       body.connector === "qqbot" && body.config && typeof body.config.appSecret === "string"
         ? body.config.appSecret.trim()
         : "";
-    const worldHub =
-      runtime?.worldHub ?? getOrCreateSharedWorldHub({ configPath: globalCfg.configPath });
-
     // For official QQ Bot with live verification enabled, probe Tencent BEFORE persisting so
     // invalid credentials never overwrite config.toml or falsely mark the bot as configured.
     if (
       body.connector === "qqbot" &&
       body.config &&
       body.testConnection !== false &&
-      Boolean(worldHub.registry?.get("qqbot"))
+      client?.adapters.has("qqbot")
     ) {
       const candidateAppId = String(body.config.appId || "").trim();
       const candidateSandbox = Boolean(body.config.sandbox);
@@ -406,7 +381,7 @@ export async function handleWorldAndBudgetRoute(
         candidatePayload.appSecret = globalCfg.world.qqbot.appSecret;
       }
 
-      const probeRes = (await worldHub.router.read("/world/qqbot/actions/probe", {
+      const probeRes = (await client.router.read("/world/qqbot/actions/probe", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(candidatePayload),
@@ -546,7 +521,7 @@ export async function handleWorldAndBudgetRoute(
           agentCfg = {};
         }
       }
-      if (!agentCfg.world) agentCfg.world = { url: globalCfg.world.url };
+      agentCfg.world ??= {};
       agentCfg.world.web = { channel_id: chId };
       fs.writeFileSync(agentCfgPath, stringifyToml(agentCfg), "utf-8");
     }
@@ -557,11 +532,11 @@ export async function handleWorldAndBudgetRoute(
     if (body.connector === "qqbot" && body.config) {
       const latestCfg = loadEmaGlobalConfig(globalCfg.configPath);
       const latestQQBot = latestCfg.world.qqbot;
-      const qqbotMounted = Boolean(worldHub.registry?.get("qqbot"));
-      if (qqbotMounted && latestQQBot) {
+      const qqbotMounted = client?.adapters.has("qqbot");
+      if (client && qqbotMounted && latestQQBot) {
         let reconfigRes: { ok?: boolean; error?: string; status?: Record<string, unknown> } | null = null;
         try {
-          reconfigRes = (await worldHub.router.read("/world/qqbot/actions/reconfigure", {
+          reconfigRes = (await client.router.read("/world/qqbot/actions/reconfigure", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ ...latestQQBot, defaultPersona: latestQQBot.defaultPersona ?? "", waitReadyMs: 6_000 }),
@@ -631,16 +606,14 @@ export async function handleWorldAndBudgetRoute(
       : "配置已写入 config.toml";
     if (body.testConnection) {
       const targetWorld = body.connector || "web";
-      const mountedRoutes = worldHub.listFormattedRoutes();
-      const targetMounted = mountedRoutes.some((r) => r.prefix.startsWith(`/world/${targetWorld}`));
-      if (!targetMounted) {
+      if (!client?.adapters.has(targetWorld)) {
         probeMessage = `配置已保存，但尚未挂载 ${targetWorld} 世界插件（请在 Penguin 插件市场安装并启用 @penguinharness/ema-world-${targetWorld}）`;
       } else {
         try {
-          await worldHub.router.read(`/world/${targetWorld}`, { method: "GET" });
+          await client.router.read(`/world/${targetWorld}`, { method: "GET" });
           probeMessage = configUpdated
-            ? `配置已保存，当前进程内世界网关 (/world/${targetWorld}) 连通正常（新参数将在重新加载插件后生效）`
-            : `配置已保存，进程内世界网关 (/world/${targetWorld}) 连通正常`;
+            ? `配置已保存，当前世界网关 (/world/${targetWorld}) 连通正常（新参数将在重新加载插件后生效）`
+            : `配置已保存，世界网关 (/world/${targetWorld}) 连通正常`;
         } catch (e: unknown) {
           probeMessage = `配置已保存，世界网关探测失败 (${(toErrorMessage(e) || "连接失败")})`;
         }

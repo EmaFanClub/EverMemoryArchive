@@ -2,6 +2,8 @@
 
 This document is the top-level architectural map and engineering governance contract for the `EverMemoryArchive` monorepo.
 
+For the **current implementation**, see [EMA Reference](../docs/reference/README.md). Update its [runtime guides](../docs/reference/maintain.md) alongside changes to startup, ownership, turn commits, or retirement of old paths. The reference describes code, not new invariants.
+
 - **Algorithmic and protocol invariants live in `rfcs/`** and are **cited, not duplicated**, here. When this document and a ratified RFC disagree, the RFC wins.
 - **VIL lives in the sibling repository** `../ema-specs/specs/` (relative to the repository root). Start with `main.vil` and `arch.vil`; see `life.vil` for Life and `impl-binds/index.vil` for implementation bindings. A binding does not mean a capability is enabled.
 - Any **non-trivial rule not yet specified in an RFC** is explicitly marked **`[Not in RFC]`** together with its **necessity**, **enforcement mechanism**, and whether it should be promoted into a future RFC.
@@ -34,16 +36,22 @@ All core EMA cognitive, memory, training, world, and runtime invariants are defi
 
 | Package                                                              | Role                                                                                                                                       | Dependency Direction                                                        |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| `packages/ema` (`@prism-shadow/EverMemoryArchive`)                   | Core cognitive engine, memory/compaction/dreaming, training & eval harness, World SDK (`EmaWorld`, `WorldServer`, `SqliteWorldStore`), CLI | Must **never** depend on any `@penguinharness/*` package                    |
+| `packages/ema` (`@prism-shadow/EverMemoryArchive`)                   | Core cognitive engine, memory/compaction/dreaming, training & eval harness, World SDK (`EmaWorld`, `SharedWorldHub`, `SqliteWorldStore`), CLI | Must **never** depend on any `@penguinharness/*` package                    |
 | `packages/use-ema` (`@penguinharness/use-ema`)                       | PenguinHarness host plugin, HTTP routes, Studio Workbench UI, onboarding & backup services                                                 | Bundles core runtime + UI assets; integrates worlds via `EmaWorld` contract |
-| `packages/ema-world-qqbot` (`@penguinharness/ema-world-qqbot`)       | Standalone QQ Bot World plugin                                                                                                             | Depends on core SDK only; zero runtime npm deps                             |
-| `packages/ema-world-bilibili` (`@penguinharness/ema-world-bilibili`) | Standalone Bilibili World plugin (native CDP browser, QR login, channels, multimodal video/audio sense)                                    | Depends on core SDK only; zero runtime npm deps                             |
-| `packages/ema-world-web` (`@penguinharness/ema-world-web`)           | Standalone Web Room World plugin (shared browser chatrooms & SSE)                                                                          | Depends on core SDK only; zero runtime npm deps                             |
+| `packages/ema-world-qqbot` (`@penguinharness/ema-world-qqbot`)       | QQ Bot World plugin                                                                                                             | Depends on core SDK only; zero runtime npm deps                             |
+| `packages/ema-world-bilibili` (`@penguinharness/ema-world-bilibili`) | Bilibili World plugin (native CDP browser, QR login, channels, multimodal video/audio sense)                                    | Depends on core SDK only; zero runtime npm deps                             |
+| `packages/ema-world-web` (`@penguinharness/ema-world-web`)           | Web Room World plugin (shared browser chatrooms & SSE)                                                                          | Depends on core SDK only; zero runtime npm deps                             |
 | `packages/ema-persona-*`                                             | Built-in Persona catalog plugins (`sakana`, `aoi-rei`)                                                                                     | Data + minimal registration only; zero runtime npm deps                     |
 
-### Headless Life, World State & Room Vision
+### Runtime ownership: three mains
 
-- **One writer.** [Life](../packages/ema/runtime/README.md) is a source runtime in `packages/ema`, not a plugin. Both a plugin-managed actor and a standalone resident acquire the same SQLite writer lease and call the same TypeScript scheduler in `life-cycle.ts`. Text and room clients can observe the same World and request actions; the writer revalidates choices and commits changes with receipts. Opening a room does not start a second life.
+- **UseEma** runs inside Penguin. Life, Actor Session, memory and Studio stay here.
+- **World** is one attached child. It owns the only WorldHub, all installed adapters and WorldAccess. The plugin routes calls over IPC; no HTTP server is started by the World CLI.
+- **Room** is an attached child started on demand for a paired device. The Room workbench contributes a launch binding, not a fourth process. UseEma retains both IPC channels and both children stop on disconnect.
+
+### Life, World State & Room Vision
+
+- **One writer.** [Life](../packages/ema/runtime/README.md) is a source runtime in `packages/ema`, not a plugin. UseEma acquires the SQLite writer lease for each managed actor and uses the TypeScript scheduler in `life-cycle.ts`. Text and room clients can observe the same World and request actions; the writer revalidates choices and commits changes with receipts. Opening a room does not start a second life.
 - **State is not sight.** A `WorldState` projection describes observable facts and available actions, not current pixels. The room can supply a fresh frame for an authorized Life observation (`eyes.mjs`) or a single conversation turn (`turn-perception.ts`). Choosing a view is not evidence that the Actor saw it. Only a validated frame actually used for that observation supports a claim of current sight.
 - **Memory is not sight.** If a local album is enabled, the Actor decides whether to keep a room frame it used. The copy stays on the device. Saving it does not authorize sharing it. Saved images, recollections and imagined scenes cannot establish what is visible now.
 
@@ -57,7 +65,8 @@ The following rules are **not yet codified in RFC-0001..RFC-0009**. Each rule is
 
 - **Rule**: Any autonomous daytime activity that produces companion thoughts, world impressions, or proactive outreach (e.g., browsing social feeds, picking music, following up on a user promise) must execute inside the Actor's unified Router Session / cognition pipeline—not in disconnected one-off LLM calls with ad-hoc inline system prompts. Background compaction and dreaming remain isolated ephemeral workers per [RFC-0007](../rfcs/RFC-0007-dreaming-and-background-consolidation.md) (`foreground-route-session-non-blocking`).
 - **Why necessary**: Disconnected "shadow" LLM sessions lose `AGENTS.md` prefix continuity, drift out-of-character, omit `<OS>/<Action>` causal memory traces, and ignore active conversational promises made in chat (for example, failing to honor a user's recent preference change during autonomous browsing).
-- **Implementation gap**: The optional `packages/use-ema/life/plan.mjs` adapter assembles Actor context but starts a fresh model session per call. This is not evidence of persistent Router Session reuse.
+- **Implementation**: Studio, Room, World and Life enter the same [foreground queue](../packages/use-ema/src/services/chat-session.ts) and [Actor Session](../packages/ema/src/cognition/actor-session.ts). The stable session key is `actorSession.id` in `chat-session.json`, not a model service ID. One cached transport is reused for compatible turns. A different audience, grant, identity, model or host, or a missing server session, requires rebuilding from [visible evidence](../packages/ema/src/cognition/actor-memory.ts), not a new actor. Private camera observations stay off the persistent transport.
+- **Evidence**: A World draft is not speech. The foreground and scheduled D₀ share the committed World inputs and acknowledged messages, including delayed device receipts. Room activity retains its own local evidence. Live memories enter the current observation, not the global persona prefix.
 - **Status**: Candidate for a future RFC (_Autonomous Activities & Proactive Rhythm_) or an amendment to RFC-0001 / RFC-0007.
 
 ### G-2 `[Not in RFC]` Dual-Track Cost Budget & Multimodal Sense Authorization
@@ -90,9 +99,9 @@ The following rules are **not yet codified in RFC-0001..RFC-0009**. Each rule is
 ### G-5 `[Not in RFC]` Package Boundary Isolation & World Plugin Ownership
 
 - **Rule**:
-  1. `packages/ema` must **never** statically import from or depend on any `@penguinharness/*` package. Plugins depend on core, not the reverse. Runtime-optional dynamic plugin discovery is restricted exclusively to standalone CLI/server bootstrap files (`packages/ema/src/cli.ts`, `packages/ema/src/world-server.ts`).
+  1. `packages/ema` must **never** statically import from or depend on any `@penguinharness/*` package. Plugins depend on core, not the reverse. Only `packages/ema/src/cli.ts` may dynamically resolve optional CLI plugins. The WorldHub does not discover or start its own server.
   2. Concrete platform World implementations must live in dedicated `packages/ema-world-*` packages (`ema-world-qqbot`, `ema-world-bilibili`, `ema-world-web`), not in `packages/ema/src/worlds/`.
-  3. Standalone World plugins must import from `@prism-shadow/EverMemoryArchive/world-sdk` (never the root barrel) so bundled zero-npm plugin tarballs do not duplicate core training, dreaming, or CLI code.
+  3. World plugins must import from `@prism-shadow/EverMemoryArchive/world-sdk` (never the root barrel) so bundled zero-npm plugin tarballs do not duplicate core training, dreaming, or CLI code.
 - **Why necessary**: Keeping concrete platform Worlds inside `packages/ema` bloats `@penguinharness/use-ema` and couples core releases to platform-specific fixes; conversely, importing the root barrel into bundled zero-npm world plugins duplicates > 1 MB of unused core runtime per plugin.
 - **Current layout**: `src/worlds/` contains SDK primitives, Party, object lifecycle and HD0 action and vision bindings. It also contains `vrc.ts`, a concrete World exported by `world-sdk.ts`. This is an existing boundary violation, not a precedent for new Worlds.
 - **Enforcement**: `pnpm check:governance` checks TypeScript imports and the transitive module graph and rejects subdirectories under `packages/ema/src/worlds/`. It does not classify individual files there by responsibility.

@@ -2,7 +2,7 @@
  * @penguinharness/ema-world-bilibili — Official Bilibili horizontal World plugin.
  *
  * Contributes to `UseEmaPlugin.worlds` (`worldId: "bilibili"`) so `@penguinharness/use-ema`
- * mounts `/world/bilibili/*` onto the in-process `SharedWorldHub` using zero-dependency
+ * mounts `/world/bilibili/*` in the World child's `SharedWorldHub` using zero-dependency
  * native Node 24 Chrome DevTools Protocol (no npm / Playwright required at install time).
  */
 
@@ -58,26 +58,28 @@ export const WORLD_ID = "bilibili";
   },
 })
 export class EmaWorldBilibiliPlugin {
-  @Bind("ema-world-bilibili.world") world = (deps: {
-    config: EmaGlobalConfig;
-    store: SqliteWorldStore;
-    dbPath: string;
-  }): EmaWorld => {
-    const bili = deps.config.world.bilibili;
-    const hasPollTargets =
-      (bili.rooms?.length ?? 0) > 0 ||
-      (bili.videoTargets?.length ?? 0) > 0 ||
-      (bili.dmTargets?.length ?? 0) > 0;
-    return new BilibiliWorld({
-      rooms: bili.rooms,
-      videoTargets: bili.videoTargets,
-      dmTargets: bili.dmTargets,
-      userDataDir: path.join(deps.config.world.dataDir, "bilibili-profile"),
-      passive: !hasPollTargets,
-      dbPath: bili.dbPath || deps.dbPath,
-    });
-  };
+  @Bind("ema-world-bilibili.world") world = () => ({ moduleUrl: import.meta.url });
 }
+
+export const createWorld = (deps: {
+  config: EmaGlobalConfig;
+  store: SqliteWorldStore;
+  dbPath: string;
+}): EmaWorld => {
+  const bili = deps.config.world.bilibili;
+  const hasPollTargets =
+    (bili.rooms?.length ?? 0) > 0 ||
+    (bili.videoTargets?.length ?? 0) > 0 ||
+    (bili.dmTargets?.length ?? 0) > 0;
+  return new BilibiliWorld({
+    rooms: bili.rooms,
+    videoTargets: bili.videoTargets,
+    dmTargets: bili.dmTargets,
+    userDataDir: path.join(deps.config.world.dataDir, "bilibili-profile"),
+    passive: !hasPollTargets,
+    dbPath: bili.dbPath || deps.dbPath,
+  });
+};
 
 export * from "./cdp-browser.js";
 export * from "./cli.js";

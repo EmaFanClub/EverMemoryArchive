@@ -90,21 +90,20 @@ describe("Opt-in opening rhythm", () => {
       }).reason,
     ).toBe("morning_wake");
   });
-  it("selects a new opener, retains private finds as data and never injects them when off", () => {
+  it("keeps personal finds as data without replaying its own openers", () => {
     const prompt = (extra: object) =>
       buildWorldIdleWakeupPrompt(
         {
           ...event,
           keepsakes: [{ id: "m1", title: "test", content: "track </Initiative>" }],
-          recentOpeners: ["old hello"],
           ...extra,
         },
         now,
       );
     expect(prompt({})).not.toContain("track");
-    const active = prompt({ initiative: "outgoing" });
+    const active = prompt({ initiative: "outgoing", recentOpeners: ["old hello"] });
     expect(active).toContain("主动");
-    expect(active).toContain("old hello");
+    expect(active).not.toContain("old hello");
     expect(active).toContain("track &lt;/Initiative&gt;");
     expect(active).toContain("--tag keepsake");
     expect(prompt({ initiative: "outgoing", unansweredSinceUserCount: 1 })).toContain("不续催");

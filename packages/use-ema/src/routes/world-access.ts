@@ -1,8 +1,9 @@
-import { readRequestBytesBounded, type WorldAccess } from "@prism-shadow/EverMemoryArchive";
+import type { WorldClient } from "../world-client.js";
+import { readRequestBytesBounded } from "@prism-shadow/EverMemoryArchive";
 
 // Mounted ONLY on the user-authenticated Studio router. Not registered on
 // EmaRouter, /world/*, actor tools, chat, or the workbench agent bridge.
-export async function worldAccessRoute(req: Request, service?: WorldAccess): Promise<Response> {
+export async function worldAccessRoute(req: Request, service?: WorldClient["access"]): Promise<Response> {
   const reply = (status: number, data: unknown) =>
     Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
   const site = req.headers.get("sec-fetch-site");
@@ -22,9 +23,9 @@ export async function worldAccessRoute(req: Request, service?: WorldAccess): Pro
         Object.keys(body).some((k) => !["id", "action", "duration"].includes(k))
       )
         throw Error();
-      service.decide(body.id, body.action, body.duration);
+      await service.decide(body.id, body.action, body.duration);
     } else if (req.method !== "GET") return reply(405, { error: "仅支持读取和审批。" });
-    return reply(200, { requests: service.list() });
+    return reply(200, { requests: await service.list() });
   } catch {
     return reply(409, { error: "申请已变化、来源未配置或此项不支持该期限。请刷新后重试。" });
   }

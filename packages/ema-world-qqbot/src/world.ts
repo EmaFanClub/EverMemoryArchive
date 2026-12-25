@@ -133,7 +133,7 @@ export class QQBotWorld extends EmaWorld {
         this.inboundCount += 1;
         this.lastInboundAt = nowMs;
         this.lastInboundSummary = `[热聊] ${obsInput.sender.name}: ${obsInput.content.slice(0, 44)}`;
-        this.ctx?.inputBatcher.push(obsInput);
+        this.ctx?.inputBatcher?.push(obsInput);
         this.scheduleOnInboundHook(obsInput, {
           eventType: "OBSERVER_LIVE_FLOW",
           data: { group_openid: groupOpenId, content: obsInput.content, observer: true },
@@ -171,9 +171,9 @@ export class QQBotWorld extends EmaWorld {
     });
   }
 
-  private responseGate?: (channel:string)=>boolean;
+  private responseGate?: QQBotOutboundDeps["canRespond"];
   private prepareResponse?: QQBotOutboundDeps["prepareResponse"];
-  bindResponseGate(gate:(channel:string)=>boolean, prepare:NonNullable<QQBotOutboundDeps["prepareResponse"]>){
+  bindResponseGate(gate:NonNullable<QQBotOutboundDeps["canRespond"]>, prepare:NonNullable<QQBotOutboundDeps["prepareResponse"]>){
     this.responseGate=gate;
     this.prepareResponse=prepare;
   }
@@ -857,7 +857,7 @@ export class QQBotWorld extends EmaWorld {
         });
       }
       if (!duplicateOfRecentObserverFlow) {
-        this.ctx?.inputBatcher.push(input);
+        this.ctx?.inputBatcher?.push(input);
       }
       // Only a verified cross-transport pair may suppress the active companion hook.
       // Legacy text-only heuristics are insufficient evidence to discard a sender.

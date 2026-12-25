@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 const room = "scripts/expression/room/";
 const require = createRequire(import.meta.url);
 
-export async function buildHost(target, reality = false) {
+export async function buildHost(target) {
   const out = resolve(target);
   const files = new Map();
   function include(name, file = join(root, name)) {
@@ -25,15 +25,14 @@ export async function buildHost(target, reality = false) {
   // optional instrument locally, and supports hot updates without a rebuild.
   const entries = ["start.mjs","client/boot.mjs","client/room.css","client/camera.mjs",
     "rig/entry.mjs","scene/entry.mjs","client/resident.mjs","client/resident.css"].map(p=>room+p);
-  if (reality) entries.push("packages/ema-real-world/dist/host.js");
   const {metafile} = await build({
     absWorkingDir:root, entryPoints:entries, bundle:true, write:false, metafile:true,
     platform:"node", format:"esm", outdir:"dist", external:["esbuild","three","*.local.bin"],
     logLevel:"silent",
   });
   for (const name of Object.keys(metafile.inputs)) {
-    if (name===room+"rig/style.json" || name===room+"client/tuning.json") { include(name); continue; }
-    if (!/^(?:scripts\/expression\/room\/|packages\/(?:ema\/src\/|ema-real-world\/dist\/|ema-world-room\/workbenches\/room\/ui\/))[\w/.-]+\.(?:m?js|ts|css)$/.test(name))
+    if (name==="packages/use-ema/src/fork-ipc.ts" || name===room+"rig/style.json" || name===room+"client/tuning.json") { include(name); continue; }
+    if (!/^(?:scripts\/expression\/room\/|packages\/(?:ema\/src\/|ema-world-room\/workbenches\/room\/ui\/))[\w/.-]+\.(?:m?js|ts|css)$/.test(name))
       throw Error("Unapproved host input: " + name);
     include(name);
   }
@@ -69,7 +68,6 @@ export async function buildHost(target, reality = false) {
 }
 
 if (import.meta.main) {
-  if (!process.argv[2] || process.argv.length>4 || (process.argv[3] && process.argv[3]!=="--real-world"))
-    throw Error("usage: build-host.mjs NEW_RELEASE_DIRECTORY [--real-world]");
-  await buildHost(process.argv[2],process.argv[3]==="--real-world");
+  if (process.argv.length !== 3) throw Error("usage: build-host.mjs NEW_RELEASE_DIRECTORY");
+  await buildHost(process.argv[2]);
 }

@@ -1,9 +1,10 @@
+import type { WorldClient } from "../src/world-client.js";
 import { describe, expect, it } from "vitest";
-import { SimpleEmaRouter, type SharedWorldHub } from "@prism-shadow/EverMemoryArchive";
+import { SimpleEmaRouter } from "@prism-shadow/EverMemoryArchive";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { enqueueCompanionTurn } from "../src/services/chat-session.js";
 
-function createFakeWorldHub(): { hub: SharedWorldHub; posted: Array<Record<string, unknown>> } {
+function createFakeWorldHub(): { hub: WorldClient; posted: Array<Record<string, unknown>> } {
   const router = new SimpleEmaRouter();
   const posted: Array<Record<string, unknown>> = [];
   router.serve("/world/qqbot/actions/message.post", (ctx) => {
@@ -14,7 +15,7 @@ function createFakeWorldHub(): { hub: SharedWorldHub; posted: Array<Record<strin
     return { ok: true, result: { id: `msg_${posted.length}` } };
   });
   return {
-    hub: { router } as unknown as SharedWorldHub,
+    hub: { router } as unknown as WorldClient,
     posted,
   };
 }
@@ -26,7 +27,7 @@ describe("Use-EMA Outbound Proactive HTTP Hard Brake", () => {
     let recordedCount = 0;
 
     const app = createUseEmaRoutes({
-      worldHub: hub,
+      worldClient: hub,
       checkProactiveOutboundBrake: () => {
         if (!allowProactive) {
           return {

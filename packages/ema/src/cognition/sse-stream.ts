@@ -78,6 +78,12 @@ export interface ForkSessionResult {
 }
 
 export interface PersistentSessionOptions extends LlmCallOptions {
+  /** A stopped Life owner must not submit a queued turn. */
+  signal?: AbortSignal;
+  /** Reserve only when a session is ready and about to receive this task. */
+  beforeSubmit?: () => void;
+  /** Non-publishing choice: temporarily suspend tools, not the next chat. */
+  decisionOnly?: boolean;
   /** Reuse an existing Penguin session ID if available; creates a new one if omitted or 404. */
   sessionId?: string;
   /** Approval mode for the persistent companion session (default: "allow-all"). */

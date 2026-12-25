@@ -19,14 +19,14 @@ import {
   type EmaWorldPart,
   type Id,
 } from "../interfaces.js";
-import { assertAgentIdentity } from "../minimal.js";
+import { assertAgentIdentity } from "../channel.js";
 
 export interface PenguinChannelWorldOptions {
-  /** Array of monitored channel IDs (Parts), e.g. ["ch_ema_minimal_test"] */
+  /** Array of monitored channel IDs (Parts). None by default. */
   channels?: string[];
   /** Polling interval in ms (default: 5000) */
   pollInterval?: number;
-  /** SQLite database path for persistent seen state (defaults to /tmp/ema-minimal-workspace/ema-state.sqlite) */
+  /** SQLite database path for persistent seen state; otherwise in-memory. */
   dbPath?: string;
   /** Legacy alias for dbPath or JSON migration source */
   stateFile?: string;
@@ -70,10 +70,10 @@ export class PenguinChannelWorld extends EmaWorld {
 
   constructor(options: PenguinChannelWorldOptions = {}) {
     super();
-    this.channels = options.channels ?? ["ch_ema_minimal_test"];
+    this.channels = options.channels ?? [];
     this.pollInterval = options.pollInterval ?? 5000;
     this.env = options.env ?? process.env;
-    this.passive = options.passive ?? false;
+    this.passive = !this.channels.length || !!options.passive;
 
     // Resolve SQLite database path
     if (options.dbPath) {
@@ -88,7 +88,7 @@ export class PenguinChannelWorld extends EmaWorld {
         this.dbPath = options.stateFile;
       }
     } else {
-      this.dbPath = "/tmp/ema-minimal-workspace/ema-state.sqlite";
+      this.dbPath = ":memory:";
     }
 
     this.channelFetcher =
@@ -306,7 +306,7 @@ export class PenguinChannelWorld extends EmaWorld {
             if (oldest) this.messageHistory.delete(oldest);
           }
           this.messageHistory.set(id, input);
-          ctx.inputBatcher.push(input);
+          ctx.inputBatcher?.push(input);
         }
       }
     };
@@ -319,11 +319,6 @@ export class PenguinChannelWorld extends EmaWorld {
 
     return {
       dispose: () => {
-        this.active = false;
-        if (this.pollingTimer) {
-          clearInterval(this.pollingTimer);
-          this.pollingTimer = null;
-        }
         routeHandle.dispose();
         this.dispose();
       },

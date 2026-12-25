@@ -42,15 +42,6 @@ export function requireNonEmptyString(val: unknown, fieldName: string, sourcePat
   return val.trim();
 }
 
-export function requirePositiveInt(val: unknown, fieldName: string, sourcePath: string): number {
-  if (typeof val !== "number" || !Number.isInteger(val) || val <= 0) {
-    throw new Error(
-      `[EMA Config Panic] Missing or invalid positive integer field '${fieldName}' in ${sourcePath}`,
-    );
-  }
-  return val;
-}
-
 export function requireStringArray(val: unknown, fieldName: string, sourcePath: string): string[] {
   if (!Array.isArray(val) || val.some((item) => typeof item !== "string")) {
     throw new Error(

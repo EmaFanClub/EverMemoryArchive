@@ -66,7 +66,7 @@ export class EmaMicroDreamCoordinator {
 
   private chain: Promise<unknown> = Promise.resolve();
   private running = false;
-  private pendingD0SessionId: string | null = null;
+  private pendingD0?: { sessionId: string; batches: number };
   private disposed = false;
   private routeSessionId: string | null = null;
   private activityGeneration = 0;
@@ -87,12 +87,13 @@ export class EmaMicroDreamCoordinator {
     this.onD1 = options.onD1;
   }
 
+  private get agentsSyncPending() {
+    return this.engine.autoSync && this.stateRevision > this.syncedRevision;
+  }
+
   private scheduleIdleFlush(): void {
-    if (this.disposed) return;
-    if (this.idleTimer) {
-      clearTimeout(this.idleTimer);
-      this.idleTimer = null;
-    }
+    if (this.disposed || !this.agentsSyncPending) return;
+    if (this.idleTimer) clearTimeout(this.idleTimer);
     const scheduledGen = this.activityGeneration;
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null;
@@ -103,117 +104,85 @@ export class EmaMicroDreamCoordinator {
     this.idleTimer.unref?.();
   }
 
-  /**
-   * Non-blocking hook called right after the foreground agent finishes processing a message batch.
-   * Coalesces rapid triggers to at most 1 pending D_0 job behind an in-flight run for this companion's
-   * single route session (`actor.session`).
-   */
-  notifyBatchProcessed(routeSessionId: string): void {
-    if (this.disposed || !routeSessionId) return;
-    this.activityGeneration += 1;
-    this.routeSessionId = routeSessionId;
+  /** Batch adjacent messages at the source, not by session ID: the same
+   * Actor may have heard from several audiences while D0 was busy. */
+  notifyBatchProcessed(sessionId: string): void {
+    if (this.disposed || !sessionId) return;
+    this.activityGeneration++;
+    this.routeSessionId = sessionId;
     this.scheduleIdleFlush();
-
-    if (this.running && this.pendingD0SessionId !== null) {
-      this.pendingD0SessionId = routeSessionId;
+    if (this.pendingD0?.sessionId === sessionId) {
+      this.pendingD0.batches++;
       return;
     }
-    this.pendingD0SessionId = routeSessionId;
-    void this.triggerD0(routeSessionId);
+    const pending = { sessionId, batches: 1 };
+    this.pendingD0 = pending;
+    void this.enqueue("D0", async () => {
+      if (this.pendingD0 !== pending) return; // reset before this job started
+      this.pendingD0 = undefined;
+      // One opportunity per real notification at most. Stop on empty input
+      // or rejection, never retry a failed summary to exhaust a counter.
+      for (let i = 0; i < pending.batches && !this.disposed; i++) {
+        const result = await this.consolidate({ routeSessionId: sessionId });
+        if (result.status !== "committed") break;
+      }
+    });
   }
 
   triggerD0(
     routeSessionId?: string,
     options?: { forceSyncAgentsMd?: boolean; tracePathOverride?: string },
   ): Promise<MicroDreamD0Result | null> {
-    const targetSessionId = routeSessionId || this.routeSessionId;
-    if (this.disposed || !targetSessionId) return Promise.resolve(null);
-    this.routeSessionId = targetSessionId;
+    const id = routeSessionId || this.routeSessionId;
+    if (!id || this.disposed) return Promise.resolve(null);
+    this.routeSessionId = id;
+    return this.enqueue("D0", () => this.consolidate({ ...options, routeSessionId: id }));
+  }
 
-    const job = this.chain
-      .catch(() => {})
-      .then(async () => {
-        const sid = this.pendingD0SessionId || targetSessionId;
-        this.pendingD0SessionId = null;
-        if (this.disposed) return null;
-        this.running = true;
-        const prevUpdatedAt = this.state.updatedAt;
-        try {
-          const res = await this.engine.runMicroDreamD0(this.state, {
-            routeSessionId: sid,
-            forceSyncAgentsMd: options?.forceSyncAgentsMd,
-            tracePathOverride: options?.tracePathOverride,
-          });
-          if (this.state.updatedAt !== prevUpdatedAt) {
-            this.stateRevision += 1;
-          }
-          if (!res.skipped) {
-            this.d0Runs += 1;
-            this.lastD0 = {
-              at: new Date().toISOString(),
-              status: res.status,
-              archivedTurnsCount: res.archivedTurnsCount,
-              indexBytesAfter: res.indexBytesAfter,
-              d1Triggered: res.d1Triggered,
-            };
-            if (res.agentsMdSynced) {
-              this.syncedRevision = this.stateRevision;
-            } else if (this.stateRevision > this.syncedRevision) {
-              this.scheduleIdleFlush();
-            }
-            if (res.d1Triggered && res.d1Result) {
-              this.recordD1Result(res.d1Result);
-            }
-            this.onD0?.(res);
-          }
-          return res;
-        } catch (err) {
-          if (this.state.updatedAt !== prevUpdatedAt) {
-            this.stateRevision += 1;
-            this.scheduleIdleFlush();
-          }
-          console.error(`[EMA MicroDream D_0] Background error:`, err);
-          return null;
-        } finally {
-          this.running = false;
-        }
-      });
+  // A write may succeed before a later operation fails (e.g. compression).
+  private async trackWrite<T>(run: () => Promise<T>): Promise<T> {
+    const before = this.state.updatedAt;
+    try { return await run(); }
+    finally { if (before !== this.state.updatedAt) this.stateRevision++; }
+  }
 
-    this.chain = job;
-    return job;
+  private async consolidate(options: Parameters<EmaMicroDreamEngine["runMicroDreamD0"]>[1]) {
+    const res = await this.trackWrite(() => this.engine.runMicroDreamD0(this.state, options));
+    if (!res.skipped) {
+      this.d0Runs++;
+      const { status, archivedTurnsCount, indexBytesAfter, d1Triggered } = res;
+      this.lastD0 = { at: new Date().toISOString(), status, archivedTurnsCount, indexBytesAfter, d1Triggered };
+      if (res.agentsMdSynced) this.syncedRevision = this.stateRevision;
+      if (res.d1Result) this.recordD1Result(res.d1Result);
+      this.onD0?.(res);
+    }
+    return res;
   }
 
   triggerD1(options?: { force?: boolean }): Promise<CompressionDreamD1Result | null> {
-    if (this.disposed) return Promise.resolve(null);
-    const job = this.chain
-      .catch(() => {})
-      .then(async () => {
-        if (this.disposed) return null;
-        this.running = true;
-        const prevUpdatedAt = this.state.updatedAt;
-        try {
-          const res = await this.engine.runCompressionDreamD1(this.state, {
-            force: options?.force ?? true,
-          });
-          if (this.state.updatedAt !== prevUpdatedAt) {
-            this.stateRevision += 1;
-          }
-          if (!res.skipped) {
-            this.recordD1Result(res);
-          }
-          return res;
-        } catch (err) {
-          if (this.state.updatedAt !== prevUpdatedAt) {
-            this.stateRevision += 1;
-            this.scheduleIdleFlush();
-          }
-          console.error(`[EMA CompressionDream D_1] Background error:`, err);
-          return null;
-        } finally {
-          this.running = false;
-        }
-      });
+    return this.enqueue("D1", async () => {
+      const res = await this.trackWrite(() =>
+        this.engine.runCompressionDreamD1(this.state, { force: options?.force ?? true }));
+      if (!res.skipped) this.recordD1Result(res);
+      return res;
+    });
+  }
 
+  private enqueue<T>(stage: "D0" | "D1", run: () => Promise<T>): Promise<T | null> {
+    if (this.disposed) return Promise.resolve(null);
+    const job = this.chain.catch(() => {}).then(async () => {
+      if (this.disposed) return null;
+      this.running = true;
+      try {
+        return await run();
+      } catch (err) {
+        console.error(`[EMA MicroDream ${stage}] Background error:`, err);
+        return null;
+      } finally {
+        this.running = false;
+        this.scheduleIdleFlush();
+      }
+    });
     this.chain = job;
     return job;
   }
@@ -230,7 +199,7 @@ export class EmaMicroDreamCoordinator {
       bestForgottenCount: res.bestForgottenCount,
       bestAvgScore: res.bestAvgScore,
     };
-    if (res.accepted) {
+    if (res.accepted && this.engine.autoSync) {
       this.syncedRevision = this.stateRevision;
     }
     this.onD1?.(res);
@@ -250,7 +219,7 @@ export class EmaMicroDreamCoordinator {
           return;
         }
 
-        if (this.stateRevision > this.syncedRevision && this.engine.config.syncAgentOnDisk) {
+        if (this.agentsSyncPending) {
           this.engine.syncAgentsMd(this.state);
           this.syncedRevision = this.stateRevision;
         }
@@ -267,7 +236,7 @@ export class EmaMicroDreamCoordinator {
       agentId: this.engine.config.companionAgentId,
       routeSessionId: this.routeSessionId,
       running: this.running,
-      pendingD0: this.pendingD0SessionId !== null,
+      pendingD0: !!this.pendingD0,
       indexBytes: measureMemoryIndexBytes(this.state.memoryIndex, this.state.l1MemoryIndex),
       maxIndexBytes: this.engine.config.maxIndexBytes,
       targetIndexBytes: this.engine.config.targetIndexBytes,
@@ -276,7 +245,7 @@ export class EmaMicroDreamCoordinator {
       archiveSceneCount,
       stateRevision: this.stateRevision,
       syncedRevision: this.syncedRevision,
-      agentsSyncPending: this.stateRevision > this.syncedRevision,
+      agentsSyncPending: this.agentsSyncPending,
       d0Runs: this.d0Runs,
       d1Runs: this.d1Runs,
       selectorId: this.engine.selector.id,
@@ -288,7 +257,7 @@ export class EmaMicroDreamCoordinator {
 
   dispose(): void {
     this.disposed = true;
-    this.pendingD0SessionId = null;
+    this.pendingD0 = undefined;
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
       this.idleTimer = null;

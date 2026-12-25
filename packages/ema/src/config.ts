@@ -21,7 +21,6 @@ import {
   parseSensesConfig,
   parseStringRecord,
   requireNonEmptyString,
-  requirePositiveInt,
   requireStringArray,
   resolveConfigRelativePath,
 } from "./config-parsers.js";
@@ -69,7 +68,6 @@ export function ensureEmaGlobalConfig(
       options.personasDir ?? path.join(emaRoot, "personas"),
     );
     const worldsDir = path.join(emaRoot, "worlds");
-    const port = options.worldPort ?? 17480;
 
     fs.mkdirSync(path.dirname(configPath), { recursive: true, mode: 0o700 });
     fs.mkdirSync(personasDir, { recursive: true, mode: 0o700 });
@@ -79,9 +77,6 @@ export function ensureEmaGlobalConfig(
       app_data_dir: appDataDir,
       personas_dir: personasDir,
       world: {
-        host: "127.0.0.1",
-        port,
-        url: `http://127.0.0.1:${port}`,
         data_dir: worldsDir,
         installed_by_persona: {},
         web: {
@@ -199,9 +194,6 @@ export function loadEmaGlobalConfigFromText(
     throw new Error(`[EMA Config Panic] Missing [world] section in ${resolvedPath}`);
   }
 
-  const host = requireNonEmptyString(world.host, "world.host", resolvedPath);
-  const port = requirePositiveInt(world.port, "world.port", resolvedPath);
-  const url = requireNonEmptyString(world.url, "world.url", resolvedPath).replace(/\/$/, "");
   const dataDir = requireNonEmptyString(world.data_dir, "world.data_dir", resolvedPath);
 
   if (!world.web || typeof world.web !== "object") {
@@ -242,9 +234,6 @@ export function loadEmaGlobalConfigFromText(
     appDataDir,
     personasDir,
     world: {
-      host,
-      port,
-      url,
       dataDir,
       web: {
         dbPath: resolveConfigRelativePath(
@@ -383,10 +372,6 @@ export function loadEmaAgentConfig(
       owner: requireNonEmptyString(parsed.agent.owner, "agent.owner", resolvedAgentPath),
     },
     world: {
-      url: requireNonEmptyString(parsed.world.url, "world.url", resolvedAgentPath).replace(
-        /\/$/,
-        "",
-      ),
       web: {
         channelId: requireNonEmptyString(
           parsed.world.web.channel_id,

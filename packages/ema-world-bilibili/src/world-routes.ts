@@ -1,7 +1,6 @@
 import type {
   EmaActionDoc,
   EmaActor,
-  EmaCtx,
   EmaInput,
   EmaRouteContext,
   EmaWorldPart,
@@ -25,7 +24,6 @@ export interface BilibiliRouteHost {
   readonly passive: boolean;
   readonly timezone: string;
   readonly env: Record<string, string | undefined>;
-  readonly runtimeCtx: EmaCtx | null;
   readonly rooms: string[];
   readonly videoTargets: string[];
   readonly dmTargets: string[];
@@ -75,14 +73,13 @@ export interface BilibiliRouteHost {
     startSeconds?: number;
     trigger?: "user_request" | "idle_wakeup" | "manual_test";
   }): Promise<BilibiliMediaSenseResult>;
-  interact(ctx: EmaCtx, actor: EmaActor, id: Id, ...args: unknown[]): unknown;
+  interact(actor: EmaActor, id: Id, ...args: unknown[]): unknown;
 }
 
 export async function dispatchBilibiliActionEndpoint(
   host: BilibiliRouteHost,
   actionName: string,
   body: Record<string, unknown>,
-  routeCtx: EmaRouteContext,
 ): Promise<{
   success: boolean;
   action: string;
@@ -190,13 +187,7 @@ export async function dispatchBilibiliActionEndpoint(
     session: (body.session as string) || "session-bilibili-endpoint",
   };
 
-  const dummyCtx: EmaCtx = host.runtimeCtx || {
-    router: routeCtx as unknown as any,
-    inputBatcher: null as any,
-    registry: null as any,
-  };
-
-  host.interact(dummyCtx, actor, actionName, body);
+  host.interact(actor, actionName, body);
 
   const lastDispatch = host.dispatchesHistory[host.dispatchesHistory.length - 1];
 
@@ -354,7 +345,7 @@ export function createBilibiliRouteHandler(
       const actionName = decodeURIComponent(subpath.replace(/^actions\//, ""));
       if (routeCtx.method === "POST") {
         const body = (routeCtx.body || {}) as Record<string, unknown>;
-        return dispatchBilibiliActionEndpoint(host, actionName, body, routeCtx);
+        return dispatchBilibiliActionEndpoint(host, actionName, body);
       }
       const actionDoc = host.getAction(actionName);
       if (!actionDoc) {

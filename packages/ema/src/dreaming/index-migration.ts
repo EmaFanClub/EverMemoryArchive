@@ -1,6 +1,14 @@
 import type { EpochMemoryIndexItem, SceneMemoryIndexItem } from "../cognition/types.js";
 import type { IndexMigrationPlan } from "./micro-dream-types.js";
 
+function invalid(reason: string): IndexMigrationPlan {
+  return { valid: false, reason, nextL1: [], nextMemoryIndex: [], candidateActiveL0: [] };
+}
+
+const text = (field: unknown) => typeof field === "string" ? field.trim() : "";
+const facts = (field: unknown, fallback: string[] = []) =>
+  Array.isArray(field) ? field.map(text).filter(Boolean) : fallback;
+
 /**
  * Validates that a D_1 compression candidate forms a closed, non-destructive migration of the
  * input Memory Index snapshot:
@@ -36,9 +44,6 @@ export function planIndexMigration(params: {
   // The serving index exposes only a title and scene count for each old epoch.
   // Resolve references from this exact snapshot, not from model-reconstructed IDs.
   const priorEpochs = new Map(snapshotL1Index.map((ep) => [ep.epochId, ep.sourceSceneIds]));
-  const invalidSource = (reason: string): IndexMigrationPlan => ({
-    valid: false, reason, nextL1: [], nextMemoryIndex: [], candidateActiveL0: [],
-  });
   // 1. Validate & normalize candidate L1 epochs
   const seenEpochIds = new Set<string>();
   const nextL1: EpochMemoryIndexItem[] = [];
@@ -46,67 +51,29 @@ export function planIndexMigration(params: {
 
   for (let idx = 0; idx < rawCandidateL1.length; idx++) {
     const raw = rawCandidateL1[idx];
-    const epochId = typeof raw?.epochId === "string" ? raw.epochId.trim() : "";
-    const summary = typeof raw?.summary === "string" ? raw.summary.trim() : "";
-    if (!epochId || !summary) {
-      return {
-        valid: false,
-        reason: `candidate_l1[${idx}] missing required epochId or summary`,
-        nextL1: [],
-        nextMemoryIndex: [],
-        candidateActiveL0: [],
-      };
-    }
-    if (seenEpochIds.has(epochId)) {
-      return {
-        valid: false,
-        reason: `duplicate_epoch_id:${epochId}`,
-        nextL1: [],
-        nextMemoryIndex: [],
-        candidateActiveL0: [],
-      };
-    }
+    const epochId = text(raw?.epochId);
+    const summary = text(raw?.summary);
+    if (!epochId || !summary) return invalid(`candidate_l1[${idx}] missing required epochId or summary`);
+    if (seenEpochIds.has(epochId)) return invalid(`duplicate_epoch_id:${epochId}`);
     seenEpochIds.add(epochId);
 
-    if (raw.sourceEpochIds !== undefined && !Array.isArray(raw.sourceEpochIds)) {
-      return invalidSource("invalid_source_epoch_list");
-    }
-    if (raw.sourceSceneIds !== undefined && !Array.isArray(raw.sourceSceneIds)) {
-      return invalidSource("invalid_source_scene_list");
-    }
+    if (raw.sourceEpochIds !== undefined && !Array.isArray(raw.sourceEpochIds)) return invalid("invalid_source_epoch_list");
+    if (raw.sourceSceneIds !== undefined && !Array.isArray(raw.sourceSceneIds)) return invalid("invalid_source_scene_list");
     const sourceSceneIds: string[] = [];
     for (const key of raw.sourceEpochIds ?? []) {
       const ids = typeof key === "string" ? priorEpochs.get(key.trim()) : undefined;
-      if (!ids) return invalidSource("unknown_source_epoch_id");
+      if (!ids) return invalid("unknown_source_epoch_id");
       sourceSceneIds.push(...ids);
     }
     for (const sid of raw.sourceSceneIds ?? []) {
-      if (typeof sid !== "string" || !sid.trim()) return invalidSource("invalid_source_scene_id");
+      if (typeof sid !== "string" || !sid.trim()) return invalid("invalid_source_scene_id");
       sourceSceneIds.push(sid.trim());
     }
-    if (sourceSceneIds.length === 0) {
-      return {
-        valid: false,
-        reason: `empty_sourceSceneIds:${epochId}`,
-        nextL1: [],
-        nextMemoryIndex: [],
-        candidateActiveL0: [],
-      };
-    }
+    if (sourceSceneIds.length === 0) return invalid(`empty_sourceSceneIds:${epochId}`);
 
     for (const sid of sourceSceneIds) {
-      if (!knownSceneIds.has(sid)) {
-        return {
-          valid: false,
-          reason: `unknown_source_scene_id:${sid}`,
-          nextL1: [],
-          nextMemoryIndex: [],
-          candidateActiveL0: [],
-        };
-      }
-      if (rolledUpToEpoch.has(sid)) {
-        return invalidSource(`duplicate_source_scene_id:${sid}`);
-      }
+      if (!knownSceneIds.has(sid)) return invalid(`unknown_source_scene_id:${sid}`);
+      if (rolledUpToEpoch.has(sid)) return invalid(`duplicate_source_scene_id:${sid}`);
       rolledUpToEpoch.set(sid, epochId);
     }
 
@@ -115,15 +82,12 @@ export function planIndexMigration(params: {
     nextL1.push({
       epochId,
       order: idx + 1,
-      title: typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : epochId,
-      timeSpan: typeof raw.timeSpan === "string" ? raw.timeSpan.trim() : "",
+      title: text(raw.title) || epochId,
+      timeSpan: text(raw.timeSpan),
       sourceSceneIds,
       summary,
-      emotionalEvolutionArc:
-        hasArc && typeof raw.emotionalEvolutionArc === "string" ? raw.emotionalEvolutionArc.trim() : "",
-      consolidatedKeyFacts: Array.isArray(raw.consolidatedKeyFacts)
-        ? raw.consolidatedKeyFacts.map((f) => String(f || "").trim()).filter(Boolean)
-        : [],
+      emotionalEvolutionArc: hasArc ? text(raw.emotionalEvolutionArc) : "",
+      consolidatedKeyFacts: facts(raw.consolidatedKeyFacts),
     });
   }
 
@@ -133,45 +97,13 @@ export function planIndexMigration(params: {
 
   for (let idx = 0; idx < rawCandidateL0.length; idx++) {
     const raw = rawCandidateL0[idx];
-    const sceneId = typeof raw?.sceneId === "string" ? raw.sceneId.trim() : "";
-    const summary = typeof raw?.summary === "string" ? raw.summary.trim() : "";
-    if (!sceneId || !summary) {
-      return {
-        valid: false,
-        reason: `candidate_l0[${idx}] missing required sceneId or summary`,
-        nextL1: [],
-        nextMemoryIndex: [],
-        candidateActiveL0: [],
-      };
-    }
-    if (seenActiveSceneIds.has(sceneId)) {
-      return {
-        valid: false,
-        reason: `duplicate_active_scene_id:${sceneId}`,
-        nextL1: [],
-        nextMemoryIndex: [],
-        candidateActiveL0: [],
-      };
-    }
+    const sceneId = text(raw?.sceneId);
+    const summary = text(raw?.summary);
+    if (!sceneId || !summary) return invalid(`candidate_l0[${idx}] missing required sceneId or summary`);
+    if (seenActiveSceneIds.has(sceneId)) return invalid(`duplicate_active_scene_id:${sceneId}`);
     const orig = originalActiveMap.get(sceneId);
-    if (!orig) {
-      return {
-        valid: false,
-        reason: `unknown_or_non_active_scene_id:${sceneId}`,
-        nextL1: [],
-        nextMemoryIndex: [],
-        candidateActiveL0: [],
-      };
-    }
-    if (rolledUpToEpoch.has(sceneId)) {
-      return {
-        valid: false,
-        reason: `scene_in_both_l0_and_l1:${sceneId}`,
-        nextL1: [],
-        nextMemoryIndex: [],
-        candidateActiveL0: [],
-      };
-    }
+    if (!orig) return invalid(`unknown_or_non_active_scene_id:${sceneId}`);
+    if (rolledUpToEpoch.has(sceneId)) return invalid(`scene_in_both_l0_and_l1:${sceneId}`);
     seenActiveSceneIds.add(sceneId);
 
     // Code preserves immutable provenance fields (`sceneId`, `order`, `chapter`, `archiveRef`, `scope`).
@@ -179,15 +111,12 @@ export function planIndexMigration(params: {
       sceneId: orig.sceneId,
       order: orig.order,
       chapter: orig.chapter,
-      title: typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : orig.title,
-      setting:
-        typeof raw.setting === "string" && raw.setting.trim() ? raw.setting.trim() : orig.setting,
+      title: text(raw.title) || orig.title,
+      setting: text(raw.setting) || orig.setting,
       summary,
       // Reorganizing an index is not a new observation of the actor.
       innerOSArc: orig.innerOSArc,
-      keyFacts: Array.isArray(raw.keyFacts)
-        ? raw.keyFacts.map((f) => String(f || "").trim()).filter(Boolean)
-        : orig.keyFacts,
+      keyFacts: facts(raw.keyFacts, orig.keyFacts),
       archiveRef: orig.archiveRef || `archive://L0/${orig.sceneId}`,
       reflectionScore: orig.reflectionScore,
       ...(orig.scope ? { scope: orig.scope } : {}),
@@ -204,37 +133,17 @@ export function planIndexMigration(params: {
       missingActiveIds.push(orig.sceneId);
       continue;
     }
-    newlyRolledUpL0.push({
-      ...orig,
-      rolledUpIntoEpochId: targetEpochId,
-    });
+    newlyRolledUpL0.push({ ...orig, rolledUpIntoEpochId: targetEpochId });
   }
 
-  if (missingActiveIds.length > 0) {
-    return {
-      valid: false,
-      reason: `unaccounted_active_l0_scenes:${missingActiveIds.join(",")}`,
-      nextL1: [],
-      nextMemoryIndex: [],
-      candidateActiveL0: [],
-    };
-  }
+  if (missingActiveIds.length > 0) return invalid(`unaccounted_active_l0_scenes:${missingActiveIds.join(",")}`);
 
   // 4. Prior L1 closure check: every scene previously covered by prior L1 epochs must still be covered
-  const missingPriorL1Scenes: string[] = [];
-  for (const sid of priorL1CoveredSceneIds) {
-    if (!rolledUpToEpoch.has(sid) && !seenActiveSceneIds.has(sid)) {
-      missingPriorL1Scenes.push(sid);
-    }
-  }
-  if (missingPriorL1Scenes.length > 0) {
-    return {
-      valid: false,
-      reason: `dropped_prior_l1_scenes:${missingPriorL1Scenes.slice(0, 8).join(",")}`,
-      nextL1: [],
-      nextMemoryIndex: [],
-      candidateActiveL0: [],
-    };
+  const missingPriorL1Scenes = [...priorL1CoveredSceneIds].filter(
+    sid => !rolledUpToEpoch.has(sid) && !seenActiveSceneIds.has(sid),
+  );
+  if (missingPriorL1Scenes.length) {
+    return invalid(`dropped_prior_l1_scenes:${missingPriorL1Scenes.slice(0, 8).join(",")}`);
   }
 
   // 5. Re-anchor previously rolled-up L0 items to their new epoch ID (if consolidated)
@@ -243,15 +152,7 @@ export function planIndexMigration(params: {
     rolledUpIntoEpochId: rolledUpToEpoch.get(orig.sceneId) || orig.rolledUpIntoEpochId,
   }));
 
-  if (nextL1.length === 0 && candidateActiveL0.length === 0) {
-    return {
-      valid: false,
-      reason: "empty_candidate_index",
-      nextL1: [],
-      nextMemoryIndex: [],
-      candidateActiveL0: [],
-    };
-  }
+  if (nextL1.length === 0 && candidateActiveL0.length === 0) return invalid("empty_candidate_index");
 
   return {
     valid: true,
@@ -260,7 +161,3 @@ export function planIndexMigration(params: {
     candidateActiveL0,
   };
 }
-
-// ---------------------------------------------------------------------------
-// Default Blind-Reader + Fact-Teacher Implementation
-// ---------------------------------------------------------------------------

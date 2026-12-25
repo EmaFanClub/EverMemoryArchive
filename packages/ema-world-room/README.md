@@ -27,9 +27,9 @@ doesn't require a headset or implement WebXR.
 
 ## Live rooms on Penguin Desktop
 
-When this device has a paired home for this project, opening a visible
-workbench opens the existing local client. It reads the same life service,
-shared objects and settings as a standalone visit. **换房间** returns to
+When this device has a paired home for this project, opening the workbench
+asks UseEma to start or reuse its Room child. Room displays the paired
+resident; it has no Actor, Life clock or memory of its own. **换房间** returns to
 the title screen; **回家** reconnects. A failed live connection does not
 launch a simulated resident. Other rooms opened from files are independent
 foreground scenes. Their starting pose is not a report from a life service.
@@ -37,27 +37,26 @@ foreground scenes. Their starting pose is not a report from a life service.
 Pairing is provisioned on the local device outside the package: the
 owner's home host installs the two packs under its own `installed/`
 directory and pins their digests and resident in a local .workbench file.
-Penguin's `EMA/Rooms/device.json` under local app data selects that host
-and project. Neither file is part of a room or avatar. On opening,
-the authenticated local route exchanges a signed challenge with that host
-for a short-lived frame entry, never the owner's standalone bookmark.
+Penguin's `EMA/Rooms/device.json` under local app data selects the pairing
+and project. Neither file is part of a room or avatar. Once the owned
+child acknowledges its port over IPC, the authenticated local route
+exchanges a signed challenge for a short-lived frame entry per open.
+It never adopts an existing listener. The child stops when UseEma unloads
+or the parent disappears.
 The optional local player override stays with the host; without it the
-host mounts two independent copies of the resident appearance. To pair an
-existing local visit host once (before starting it), from this source directory:
+host mounts two independent copies of the resident appearance.
+
+Build the Room entry **on the target platform** from this source directory:
+`node tools/build-host.mjs NEW_DIRECTORY`. Use a fresh directory under
+`EMA/HD0-Visit/VISIT/room-code/` in local app data. The command checks
+the entry with an empty PATH; it does not install assets or grant permissions.
+Pair the device once:
 
 ```sh
-node tools/pair.mjs --project PROJECT --visit VISIT --actor ACTOR --room FILE.ema-room --avatar FILE.ema-avatar
+node tools/pair.mjs --project PROJECT --visit VISIT --actor ACTOR --room FILE.ema-room --avatar FILE.ema-avatar --launcher ENTRY --host HOST
 ```
 
-VISIT names an existing directory under `EMA/HD0-Visit` in local app data.
-For a separately started host this is sufficient. To let Penguin start a
-stopped host, build a trusted release **on the target platform** from the
-workspace. Pass a new directory under `VISIT/room-code/` to
-`node tools/build-host.mjs NEW_DIRECTORY`. Add `--real-world` to include an
-already built optional reality bridge. The command checks the release with
-an empty PATH; it does not install assets or enable any permissions.
-
-Add `--launcher ENTRY --host HOST` to the pair command. ENTRY is the absolute path to that release's
+VISIT names an existing provisioned visit. ENTRY is the absolute path to that release's
 `scripts/expression/room/start.mjs`; HOST is its configured connection alias.
 For an already paired device (including a legacy launcher), replace **only**
 the launch record after installing a new release:
@@ -70,7 +69,10 @@ Include the owner's optional `--assets DIR` and comma-separated `--features`
 on each update. Features (`notice-visit`, `world-actions`, `world-attention`,
 `affection`, `real-world`, `share-life`, `share-sky`) are opt-in. Attention
 needs visits and object actions. Sharing needs attention; sky also needs
-the reality bridge. Pairing verifies the installed asset digests and
+the reality bridge. With `real-world`, the paired Room can request and
+read fields from the existing [Real World](../ema-real-world/README.md)
+adapter through UseEma. Configuration and approvals stay in Penguin.
+The old standalone grant database is not imported. Pairing verifies the installed asset digests and
 pins the entry, without starting a session. Opening a cold room uses Penguin's
 own JavaScript runtime; users do not install Node.js or Python separately.
 Never run code supplied by an asset pack. No personal model, proprietary

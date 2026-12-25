@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Standalone headless CLI for `@penguinharness/ema-world-qqbot`.
+ * Setup and client CLI for `@penguinharness/ema-world-qqbot`.
  */
 
 import { runQQBotCli } from "../dist/index.js";

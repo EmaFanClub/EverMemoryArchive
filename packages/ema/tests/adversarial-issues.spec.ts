@@ -1,5 +1,7 @@
+import { createServer } from "node:http";
 import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import {
+  createWorldHubInstance,
   SimpleEmaRouter,
   SimpleEmaInputBatcher,
   formatBatchToXml,
@@ -64,7 +66,6 @@ describe("Adversarial Issues Verification Suite", () => {
       const handle = world.start({
         router: new SimpleEmaRouter(),
         inputBatcher: mockBatcher as never,
-        registry: { register: () => ({ dispose: () => {} }), get: () => undefined, list: () => [] },
       });
 
       expect(receivedInputs.length).toBe(1);
@@ -349,7 +350,6 @@ describe("Adversarial Issues Verification Suite", () => {
       const ctx = {
         router: new SimpleEmaRouter(),
         inputBatcher: new SimpleEmaInputBatcher({ dbPath: ":memory:" }),
-        registry: { register: () => ({ dispose: () => {} }), get: () => undefined, list: () => [] },
       };
 
       const actor = { id: "a1", name: "Ema", session: "s1", agentId: "emafanclub_ema_dev" };
@@ -367,7 +367,9 @@ describe("Adversarial Issues Verification Suite", () => {
   });
 
   describe("CLI Commands (bin/ema.js)", () => {
-    let hub: any;
+    let hub: ReturnType<typeof createWorldHubInstance>;
+    let host: ReturnType<typeof createServer>;
+    let url: string;
     let tmpDir = "";
     let tmpConfigPath = "";
 
@@ -376,7 +378,6 @@ describe("Adversarial Issues Verification Suite", () => {
       const os = await import("node:os");
       const path = await import("node:path");
       const { stringify: stringifyToml } = await import("smol-toml");
-      const { ensureSharedWorldServer } = await import("../src/world-server.js");
 
       tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-cli-test-fixture-"));
       const worldsDir = path.join(tmpDir, "worlds");
@@ -445,11 +446,18 @@ owner_approved_bins = []
         "utf8",
       );
 
-      hub = await ensureSharedWorldServer({ configPath: tmpConfigPath });
+      hub = createWorldHubInstance({ configPath: tmpConfigPath });
+      host = createServer(async (req, res) => {
+        const reply = await hub.router.app.request(req.url!);
+        res.writeHead(reply.status, { "content-type": "application/json" }).end(await reply.text());
+      });
+      await new Promise<void>((resolve) => host.listen(0, "127.0.0.1", resolve));
+      url = `http://127.0.0.1:${(host.address() as { port: number }).port}`;
     });
 
     afterAll(async () => {
       const fs = await import("node:fs");
+      if (host) await new Promise<void>((resolve) => host.close(() => resolve()));
       hub?.dispose();
       if (tmpDir && fs.existsSync(tmpDir)) {
         fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -465,7 +473,7 @@ owner_approved_bins = []
 
       const { stdout } = await execFileAsync(
         "node",
-        [cliPath, "world", "ls", "--config", tmpConfigPath],
+        [cliPath, "world", "ls", "--url", url, "--config", tmpConfigPath],
         {
           encoding: "utf8",
           env: { ...process.env, PENGUIN_ORG_ID: "" }, // No org id
@@ -484,7 +492,7 @@ owner_approved_bins = []
 
       const { stdout } = await execFileAsync(
         "node",
-        [cliPath, "world", "get", "/world/channel/parts", "--config", tmpConfigPath],
+        [cliPath, "world", "get", "/world/channel/parts", "--url", url, "--config", tmpConfigPath],
         {
           encoding: "utf8",
           env: { ...process.env, PENGUIN_ORG_ID: "" },
@@ -510,7 +518,7 @@ owner_approved_bins = []
       ).toThrow(/\[EMA Config Panic\] Agent config\.toml for 'non_existent_agent_99999' not found/);
 
       const globalCfg = loadEmaGlobalConfig(tmpConfigPath);
-      expect(globalCfg.world.url).toBe("http://127.0.0.1:17495");
+      expect(globalCfg.world).not.toHaveProperty("url");
       expect(path.basename(globalCfg.world.dataDir)).toBe("worlds");
       expect(globalCfg.sandbox?.owner).toBe("rei");
       expect(globalCfg.sandbox?.allowedBins).toContain("node");
@@ -518,7 +526,7 @@ owner_approved_bins = []
 
       const sakanaCfg = loadEmaAgentConfig("sakana_kawaii", globalCfg.appDataDir);
       expect(sakanaCfg.agent.id).toBe("sakana_kawaii");
-      expect(sakanaCfg.world.url).toBe("http://127.0.0.1:17495");
+      expect(sakanaCfg.world).not.toHaveProperty("url");
       expect(sakanaCfg.sandbox?.ownerApprovedBins).toEqual([]);
 
       const { assertSandboxBinaryAllowed } = await import("../src/config.js");

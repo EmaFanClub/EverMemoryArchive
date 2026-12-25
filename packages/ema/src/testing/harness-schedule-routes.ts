@@ -8,7 +8,6 @@ import {
   normalizeSelfScheduleKind,
   parseSelfScheduleTimeSpec,
 } from "../activities/self-schedule.js";
-import type { CommonGroundMap } from "../cognition/types.js";
 import type { Disposable, EmaRouter } from "../interfaces.js";
 
 export function mountHarnessScheduleRoutes(params: {
@@ -18,13 +17,8 @@ export function mountHarnessScheduleRoutes(params: {
   defaultChannelId: string;
   now: () => number;
   timeZone?: string;
-  getSocialContext?: () => {
-    commonGround?: CommonGroundMap;
-    softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
-  };
 }): Disposable[] {
-  const { router, activityStore, personaId, defaultChannelId, now, timeZone, getSocialContext } =
-    params;
+  const { router, activityStore, personaId, defaultChannelId, now, timeZone } = params;
 
   const d1 = router.serve(
     "/world/schedule",
@@ -101,15 +95,7 @@ export function mountHarnessScheduleRoutes(params: {
 
   const d2 = router.serve(
     "/world/memory/context",
-    () => {
-      const ctx = getSocialContext?.() ?? {};
-      return {
-        ok: true,
-        personaId,
-        commonGround: ctx.commonGround ?? { explored: [], openDimensions: [] },
-        softThreads: ctx.softThreads ?? [],
-      };
-    },
+    () => ({ ok: true, personaId, commonGround: { explored: [], openDimensions: [] }, softThreads: [] }),
     "Isolated EmaTestHarness memory context endpoint",
   );
 

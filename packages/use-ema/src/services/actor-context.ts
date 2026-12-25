@@ -1,0 +1,123 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import {
+  actorBinding, actorDigest, actorFrame, actorProjection, buildPersonaStyleAnchorBlock,
+  renderCompanionAgentsMd, PenguinServerLLMClient, loadEmaGlobalConfig,
+  type ActorEvent, type EmaGlobalConfig,
+} from "@prism-shadow/EverMemoryArchive";
+import { assertSafeId, type UseEmaRuntimeOptions, type WorkbenchHost } from "../shared.js";
+import { ensureRegisteredPenguinAgent, actorArchive, type PersonaChatSession } from "./chat-session.js";
+import { listAvailableChatModels, resolvePenguinServerConnection } from "./model-catalog.js";
+import { refreshDialoguePrefix } from "./persona-sync.js";
+import { readActorProfile } from "./persona-store.js";
+import { withOrigin, currentOrigin } from "./origin-store.js";
+
+/** One actor, independent transports. Permission comes from the installed
+ * binding, never a client-provided room flag, message or model output. */
+export function assembleActorTurn(
+  directory: string, project: string, event: ActorEvent, now = Date.now(),
+  options: { root?: string; ceiling?: number; deferMemory?: boolean; offline?: boolean; log?: PersonaChatSession } = {},
+) {
+  const binding = actorBinding(directory, project, "studio:chat", options.root);
+  if (!binding) return;
+  // A newly published companion already has a compiled identity, not necessarily training.
+  const checkpoint = path.join(directory, "trained-checkpoint.json");
+  const anchor = buildPersonaStyleAnchorBlock(path.join(directory, "persona.toml"), "native");
+  const source = fs.existsSync(checkpoint)
+    ? renderCompanionAgentsMd(JSON.parse(fs.readFileSync(checkpoint, "utf8")).personality, undefined, {
+        dialogue: "native", preservedProtocolBlocks: anchor ? [anchor] : [],
+      })
+    : fs.readFileSync(path.join(directory, "AGENTS.md"), "utf8");
+  const profile = source.split("## 7. 情景记忆索引")[0].trimEnd();
+  const identity = withOrigin(directory, profile);
+  const frame = actorFrame(binding, now, options.log);
+  if (options.offline) delete frame.current;
+  const projectView = (room: number) => actorProjection(frame, event, Math.min(8200, room), options.deferMemory);
+  const view = projectView((options.ceiling ?? 24000) - Buffer.byteLength(identity));
+  const fence = actorDigest([binding.key, binding.project, binding.space, binding.source, identity].join(":"));
+  // Refit the same observation. A slow lens or a tight transport must not read a later turn.
+  const valid = () => {
+    const grant = actorBinding(directory, project, binding.space, options.root);
+    return grant?.source === binding.source && grant.key === binding.key;
+  };
+  return { identity, ...view, fence, valid, refit: (room:number) => valid() ? projectView(room) : undefined };
+}
+
+export function computeAgentsStylePrefixHash(agentsMdPath: string): string | undefined {
+  if (!agentsMdPath || !fs.existsSync(agentsMdPath)) return undefined;
+  try {
+    const raw = fs.readFileSync(agentsMdPath, "utf8");
+    const memIdx = raw.indexOf("## 7.");
+    const stylePrefix = (memIdx >= 0 ? raw.slice(0, memIdx) : raw).trim();
+    if (!stylePrefix) return undefined;
+    return actorDigest(stylePrefix).slice(0, 16);
+  } catch {
+    return undefined;
+  }
+}
+
+export interface ActorOptions {
+  provider?: string;
+  modelId?: string;
+  projectId?: string;
+  runtime?: UseEmaRuntimeOptions;
+  globalCfg?: EmaGlobalConfig;
+}
+
+export type ActorHost = Required<Pick<WorkbenchHost, "createSession" | "run" | "sessionResult">>;
+
+export type ActorContext = Awaited<ReturnType<typeof resolveActorContext>>;
+
+export async function resolveActorContext(
+  personaId: string,
+  personasDir: string,
+  // The resident clock never provisions an agent on a tick.
+  options: ActorOptions & { registered?: boolean } = {},
+  workbench?: WorkbenchHost,
+) {
+  const safeId = assertSafeId(personaId, "persona id");
+  const directory = path.join(personasDir, safeId);
+  const profile = readActorProfile(directory);
+  const chat = actorArchive(safeId, personasDir, profile.charName);
+  const host = workbench?.createSession && workbench.run && workbench.sessionResult
+    ? workbench as ActorHost : undefined;
+  const { globalCfg: config, runtime, registered } = options;
+  const projectId = options.projectId || "default_project";
+  if (!host && !registered) {
+    await ensureRegisteredPenguinAgent(safeId, profile.charName, personasDir, config, runtime, projectId);
+  }
+
+  const defaults = config?.model;
+  const local = defaults?.personas?.[safeId];
+  let provider = options.provider?.trim() || local?.provider?.trim() || defaults?.provider?.trim();
+  let modelId = options.modelId?.trim() || local?.modelId?.trim() || defaults?.modelId?.trim();
+  const thinkingLevel = local?.thinkingLevel || defaults?.thinkingLevel || "low";
+  if (!host && (!provider || !modelId)) {
+    const available = await listAvailableChatModels(runtime, projectId);
+    provider = provider || available.recommended?.provider || "penguin-go";
+    modelId = modelId || available.recommended?.modelId || "gemini-4-argon";
+  }
+
+  provider ??= "workbench";
+  modelId ??= "default";
+  const appData = config?.appDataDir || (runtime?.dataRoot
+    ? path.join(runtime.dataRoot, "projects", projectId)
+    : host ? "" : loadEmaGlobalConfig().appDataDir);
+  const agentsMdPath = appData && path.join(appData, "agents", chat.agentId, "agent_state", "AGENTS.md");
+  // A resident or Workbench can be the first entry after an upgrade.
+  if ((host || registered) && config && fs.existsSync(agentsMdPath)) {
+    refreshDialoguePrefix(config, safeId, chat.agentId, directory, agentsMdPath);
+  }
+  const origin = currentOrigin(directory);
+  const identity = JSON.stringify([directory, computeAgentsStylePrefixHash(agentsMdPath), origin?.revision, provider, modelId]);
+  const transport = host
+    ? { kind: "host" as const, client: host }
+    : {
+        kind: "penguin" as const,
+        client: new PenguinServerLLMClient({ ...resolvePenguinServerConnection(runtime?.dataRoot), projectId }),
+      };
+  return {
+    safeId, directory, origin, config, chat, identity, ...profile,
+    projectId, provider, modelId, thinkingLevel, transport,
+  };
+}

@@ -5,7 +5,7 @@ Official Web Chatroom horizontal World plugin for [EverMemoryArchive (EMA)](http
 ## Capabilities
 
 - Contributes `worldId: "web"` to `UseEmaPlugin.worlds` via PenguinHarness DI.
-- Mounts `/world/web/*` onto EMA's shared `SharedWorldHub`, providing local shared web chatrooms and multi-companion room sessions backed by SQLite.
+- Mounts `/world/web/*` in the single World child’s `SharedWorldHub`, providing local shared web chatrooms and multi-companion room sessions backed by SQLite.
 
 ## Scope & Permissions
 

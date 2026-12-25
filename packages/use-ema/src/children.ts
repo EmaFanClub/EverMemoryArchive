@@ -1,0 +1,87 @@
+import { fork } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import type { WorldProcess } from "./world-client.js";
+import type { RoomLaunch } from "./world-contract.js";
+
+/** One owner per child. The IPC connection is also the child's parent-liveness signal. */
+export function ownChild(entry: string | URL, args: string[] = [], env?: NodeJS.ProcessEnv, cwd?: string) {
+  const child = fork(entry, args, {
+    cwd,
+    env: env ?? { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    execArgv: [],
+    detached: false,
+    windowsHide: true,
+    stdio: ["ignore", "ignore", env ? "ignore" : "inherit", "ipc"],
+    serialization: "advanced",
+  });
+  let stopping = false;
+  // On Windows fork() may emit only exit after the IPC pipe is disconnected.
+  const closed = new Promise<void>(resolve => {
+    child.once("exit", () => resolve());
+    child.once("error", () => { if (!child.pid) resolve(); });
+  });
+  function dispose() {
+    if (!stopping) {
+      stopping = true;
+      if (child.connected) child.disconnect();
+      // A stuck adapter cannot keep Penguin running after plugin unload.
+      const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
+      void closed.then(() => clearTimeout(timer));
+    }
+    return closed;
+  }
+  child.once("disconnect", dispose);
+  child.on("error", dispose);
+  return { child, closed, dispose };
+}
+
+/** A device has one paired Room. Share readiness, never an authenticated frame ticket. */
+export class RoomProcess {
+  private active?: { port: number; ready: Promise<void> };
+  private lease?: ReturnType<typeof ownChild>;
+  private closed = false;
+
+  constructor(private readonly world: Pick<WorldProcess, "bindRoom">) {}
+
+  readonly start: RoomLaunch = async (plan, port) => {
+    if (this.closed) throw Error("room start");
+    if (!this.active) {
+      const ready = this.launch(plan, port);
+      this.active = { port, ready };
+      void ready.catch(() => { this.active = undefined; });
+    }
+    if (this.active.port !== port) throw Error("room start");
+    return this.active.ready;
+  };
+
+  private async launch({ args: [entry, ...args], cwd, env, reality }: Parameters<RoomLaunch>[0], port: number) {
+    // Don't launch against or send a pairing challenge to an externally held port.
+    {
+      await using check = createServer(socket => socket.destroy());
+      await once(check.listen(port, "127.0.0.1"), "listening");
+    }
+    if (this.closed) throw Error("room start");
+    const { child, closed, dispose } = this.lease = ownChild(entry, args, env, cwd);
+    void closed.then(() => { this.active = this.lease = undefined; });
+    return new Promise<void>((resolve, reject) => {
+      const fail = () => reject(Error("room start"));
+      const timer = setTimeout(fail, 35000);
+      child.once("message", (ack: { type?: string; port?: number }) => {
+        clearTimeout(timer);
+        if (ack?.type !== "ema-room-ready" || ack.port !== port || !child.connected) return fail();
+        if (reality) this.world.bindRoom(child, reality);
+        resolve();
+      });
+      void closed.then(() => { clearTimeout(timer); fail(); });
+    }).catch(async error => {
+      await dispose();
+      throw error;
+    });
+  }
+
+  dispose() {
+    this.closed = true;
+    return this.lease?.dispose() ?? this.active?.ready.catch(() => {});
+  }
+}

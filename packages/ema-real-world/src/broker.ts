@@ -1,11 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname } from "node:path";
 import {
-  WorldAccess,
   type AccessState,
-  type AccessDecision,
-  type AccessDuration,
   type WorldAccessPort,
   type AccessOperation,
 } from "@prism-shadow/EverMemoryArchive/world-sdk";
@@ -25,11 +22,6 @@ export interface Frame {
   permissions: Partial<Record<Scope, AccessState>>;
   data: Environment;
 }
-export interface RealityPort {
-  request(fields: Scope[], purpose: string): Frame;
-  read(): Promise<Frame>;
-  disconnect(): void;
-}
 export const operations: readonly AccessOperation[] = [
   { scope: "time", label: "日期与时间", kind: "read", persistent: true },
   { scope: "weather", label: "天气状况", kind: "read", persistent: true },
@@ -39,7 +31,6 @@ interface Dependencies {
   now?: () => number;
   get?: typeof fetch;
   file?: string;
-  desktop?: boolean;
 }
 export class RealityBroker {
   #now: () => number;
@@ -48,15 +39,12 @@ export class RealityBroker {
   #config: Settings = defaults();
   #file?: string;
   #closed = false;
-  #desktop: boolean;
-  #local?: WorldAccess;
   #registration?: { changed(): void; dispose(): void };
 
-  constructor({ now = Date.now, get = fetch, file, desktop = false }: Dependencies = {}) {
+  constructor({ now = Date.now, get = fetch, file }: Dependencies = {}) {
     this.#now = now;
     this.#get = get;
     this.#file = file;
-    this.#desktop = desktop;
     this.#source = new OutdoorSource(get, now);
     if (file)
       try {
@@ -100,55 +88,8 @@ export class RealityBroker {
     };
   }
 
-  // Only used when the desktop lab itself is the host. Penguin uses its own
-  // hub, its own owner endpoint and a separate policy store.
-  #standalone() {
-    if (this.#closed) throw Error("closed");
-    if (!this.#local) {
-      if (this.#registration) throw Error("managed by EMA");
-      const file = this.#file;
-      const service = new WorldAccess({
-        now: this.#now,
-        partition:
-          this.#desktop && file
-            ? {
-                file: resolve(file) + ".access.sqlite",
-                owner: "local-desktop",
-                project: resolve(file),
-              }
-            : undefined,
-      });
-      this.attach(
-        service.mount("real", { installation: "ema/desktop/real@1", declarations: operations })
-          .port,
-      );
-      this.#local = service;
-    }
-    return this.#local;
-  }
-  mount(world: string, alive = () => true): RealityPort {
-    const handle = this.#standalone().mount(world, {
-      installation: this.#desktop && world === "hd0" ? "ema/desktop/hd0@1" : undefined,
-      alive,
-    });
-    const p = handle.port;
-    return Object.freeze({
-      request: (fields: Scope[], purpose: string) => p.request("real", fields, purpose) as Frame,
-      read: () => p.read("real") as Promise<Frame>,
-      disconnect: handle.dispose,
-    });
-  }
   owner() {
-    return {
-      config: structuredClone(this.#config),
-      requests: this.#local?.list() ?? [],
-      managed: !this.#local && !this.#desktop,
-    };
-  }
-  decide(id: string, action: AccessDecision, duration: AccessDuration = 900) {
-    if (!this.#local) throw Error("managed by EMA");
-    this.#local.decide(id, action, duration);
-    return this.owner();
+    return { config: structuredClone(this.#config) };
   }
   configure(input: unknown) {
     if (this.#closed) throw Error("closed");
@@ -170,6 +111,5 @@ export class RealityBroker {
   dispose() {
     this.#closed = true;
     this.#registration?.dispose();
-    this.#local?.dispose();
   }
 }

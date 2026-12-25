@@ -1,6 +1,7 @@
 import { provisionPersona } from "./services/provision-persona.js";
 import { sendPersonaChatMessage } from "./studio-chat.js";
 export { buildCompanionChatPrompt, assembleActorTurn, sendPersonaChatMessage } from "./studio-chat.js";
+export { runLifeActor } from "./services/life-actor.js";
 import { type SightReceipt } from "./services/turn-sight.js";
 import {turnReceipt} from "./services/turn-receipts.js";
 import { roomView } from "./services/room-turn.js";
@@ -13,7 +14,7 @@ import { roomView } from "./services/room-turn.js";
  */
 
 import * as path from "node:path";
-import { DEFAULT_EMA_CONFIG, DEFAULT_PERSONALITY_FEATURE_CONFIG, EMA_AGENT_PRESETS, PERSONALITY_FEATURE_PRESETS, buildPersonalityFeaturePrompt, generateEmaAgent, generatePenguinSystemConfigYaml, getAgentPreset, getOrCreateSharedWorldHub, getPersonalityPreset, hasPersonalityFeature, installPersonalityFeatureToAgentsMd, validateEmaAgentConfig, type EmaAgentConfig, type EmaPersonalityFeatureConfig } from "@prism-shadow/EverMemoryArchive";
+import { DEFAULT_EMA_CONFIG, DEFAULT_PERSONALITY_FEATURE_CONFIG, EMA_AGENT_PRESETS, PERSONALITY_FEATURE_PRESETS, buildPersonalityFeaturePrompt, generateEmaAgent, generatePenguinSystemConfigYaml, getAgentPreset, getPersonalityPreset, hasPersonalityFeature, installPersonalityFeatureToAgentsMd, validateEmaAgentConfig, type EmaAgentConfig, type EmaPersonalityFeatureConfig } from "@prism-shadow/EverMemoryArchive";
 import { USE_EMA_SERVICE, USE_EMA_VERSION, assertSafeId, resolveEmaConfig, toErrorMessage, type UseEmaRuntimeOptions, type WorkbenchHost, type WorkbenchRequest, type WorkbenchResponse } from "./shared.js";
 import { listAvailableChatModels } from "./services/model-catalog.js";
 import {
@@ -86,6 +87,7 @@ export {
 } from "./services/persona-store.js";
 export {
   getPersonaChatState,
+  prepareLifeDelivery,
   parseCompanionChatReply,
   resetPersonaChatState,
   type PersonaChatMessage,
@@ -123,17 +125,16 @@ export async function handleWorkbenchRequest(
   const personasDir = globalCfg.personasDir;
   const builtinPersonas = runtime?.builtinPersonas;
 
-  // Shared EMA World HTTP Router endpoints (/world/*) — hosted in-process by UseEmaPlugin
   if (routePath === "/world" || routePath.startsWith("/world/")) {
-    const worldHub =
-      runtime?.worldHub ?? getOrCreateSharedWorldHub({ configPath: globalCfg.configPath });
+    const client = runtime?.worldClient;
+    if (!client) return { status: 503, body: { error: "World offline" } };
     try {
       const qs =
         req.query && Object.keys(req.query).length > 0
           ? `?${new URLSearchParams(req.query).toString()}`
           : "";
       const targetUri = `${routePath}${qs}`;
-      const result = await worldHub.router.read(
+      const result = await client.router.read(
         targetUri,
         req.method === "POST" || req.method === "PUT" || req.method === "PATCH"
           ? {
@@ -168,7 +169,6 @@ export async function handleWorkbenchRequest(
         mission: "We build lifelong AI companions that grow, remember, and evolve with you.",
         worldHubMode: "plugin-host",
         worldApiPrefix: "/api/plugins/@penguinharness/use-ema/world",
-        worldServerUrl: globalCfg.world.url,
         worldDataDir: globalCfg.world.dataDir,
         personasDir,
         builtinPersonas: (builtinPersonas ?? []).map((p) => ({
@@ -494,8 +494,8 @@ export async function handleWorkbenchRequest(
   if (req.method === "POST" && routePath === "/persona/qq-screen") {
     const {readQQScreen}=await import("./services/qq-screen.js");
     return {status:200,body:await readQQScreen(globalCfg,req.body,uri=>{
-      const hub=runtime?.worldHub??getOrCreateSharedWorldHub({configPath:globalCfg.configPath});
-      return hub.router.read(uri,{method:"GET"});
+      if (!runtime?.worldClient) throw Error("World offline");
+      return runtime.worldClient.router.read(uri, { method: "GET" });
     })};
   }
   if (req.method === "POST" && routePath === "/persona/chat/receipt") {
@@ -585,6 +585,7 @@ export async function handleWorkbenchRequest(
       try {
         const chat = await enqueueCompanionTurn(safeId, async () =>
           resetPersonaChatState(safeId, personasDir),
+          personasDir,
         );
         return { status: 200, body: { success: true, chat } };
       } catch (err: unknown) {

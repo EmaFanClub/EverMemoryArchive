@@ -1,3 +1,4 @@
+import type { WorldClient } from "../world-client.js";
 import path from "node:path";
 import { contextSink, createInbox, responseAccess } from "./inbox-receipts.js";
 import {
@@ -6,21 +7,16 @@ import {
   EmaMediaScratchpad,
   EmaMicroDreamCoordinator,
   EmaPersonalMemoStore,
-  ContextPerception, type ContextSource,
+  ContextPerception, type ContextSink,
   SimpleEmaInputBatcher,
   loadEmaGlobalConfig,
   type EmaGlobalConfig,
   type EmaInput,
-  type EmaWorld,
-  type SharedWorldHub,
+  type SelfScheduleRecord,
 } from "@prism-shadow/EverMemoryArchive";
-import {
-  createCompanionActivityScheduler,
-  createCompanionMicroDreamCoordinator,
-  dispatchWorldDeferElapsedToAgentSession,
-  dispatchWorldInputToAgentSession,
-  listPersonas,
-} from "../module.js";
+import { createCompanionActivityScheduler, createCompanionMicroDreamCoordinator } from "./companion-lifecycle.js";
+import { listPersonaIds } from "./persona-store.js";
+import { claimedWorld } from "./world-dispatch.js";
 import { enqueueCompanionTurn } from "./chat-session.js";
 import { worldBindingCandidates } from "../shared.js";
 import type {
@@ -39,8 +35,7 @@ export interface CompanionRuntimeDeps {
   lifeOwnsClock?: (personaId: string) => boolean;
   dataRoot: string;
   emaConfig: EmaGlobalConfig;
-  getWorldHub: () => SharedWorldHub | undefined;
-  mountedWorlds: Map<string, EmaWorld>;
+  worldClient?: WorldClient;
   mediaScratchpad: EmaMediaScratchpad;
 }
 
@@ -67,7 +62,7 @@ export interface CompanionWorldEventTrigger {
 }
 
 export interface CompanionRuntime {
-  bindPerception: (id:string,world:EmaWorld)=>void;
+  perceptionFor(id: string): { observe: ContextSink } & ReturnType<ReturnType<typeof responseAccess>["bind"]>;
   readonly inputBatcher: SimpleEmaInputBatcher;
   readonly deferManager: EmaChannelDeferManager;
   readonly microDreamCoordinators: Map<string, EmaMicroDreamCoordinator>;
@@ -102,7 +97,7 @@ export interface CompanionRuntime {
     scheduleId?: string;
     reason?: string;
   };
-  startConfiguredActivitySchedulers: () => void;
+  start: () => void;
   dispose: () => void;
 }
 
@@ -112,7 +107,7 @@ export interface CompanionRuntime {
  * coordinators, autonomous Activity schedulers, and scoped personal memo stores.
  */
 export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRuntime {
-  const { dataRoot, emaConfig, getWorldHub, mountedWorlds, mediaScratchpad } = deps;
+  const { dataRoot, emaConfig, worldClient, mediaScratchpad } = deps;
 
   const perception=new ContextPerception();
   const responses=responseAccess((w,p)=>resolveTargetPersona(w,p),emaConfig.personasDir);
@@ -162,12 +157,10 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
 
   const scheduleMicroDreamAfterBatch = (
     personaId: string,
-    sessionId: string,
+    actorSessionId: string,
     latestCfg: EmaGlobalConfig,
   ) => {
-    if (!sessionId) return;
-    const coordinator = getOrCreateMicroDreamCoordinator(personaId, latestCfg);
-    coordinator?.notifyBatchProcessed(sessionId);
+    if (actorSessionId) getOrCreateMicroDreamCoordinator(personaId, latestCfg)?.notifyBatchProcessed(actorSessionId);
   };
 
   const getOrCreateActivityScheduler = (
@@ -186,12 +179,8 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
         personaId,
         personasDir: latestCfg.personasDir,
         globalCfg: latestCfg,
-        runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: getWorldHub() },
-        onActorWakeupCompleted: (sessionId) => {
-          if (sessionId) {
-            scheduleMicroDreamAfterBatch(personaId, sessionId, latestCfg);
-          }
-        },
+        runtime: { dataRoot, configPath: emaConfig.configPath, worldClient },
+        onActorWakeupCompleted: id => scheduleMicroDreamAfterBatch(personaId, id, latestCfg),
       });
       if (options?.startTimer) {
         scheduler.start();
@@ -219,7 +208,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
         personaId,
         personasDir: latestCfg.personasDir,
         globalCfg: latestCfg,
-        runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: getWorldHub() },
+        runtime: { dataRoot, configPath: emaConfig.configPath, worldClient },
       });
       microDreamCoordinators.set(personaId, coordinator);
       return coordinator;
@@ -237,13 +226,12 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     preferredPersonaId?: string,
   ): { personaId: string; latestCfg: EmaGlobalConfig } | null => {
     const latestCfg = loadLatestConfig();
-    const personas = listPersonas(latestCfg.personasDir);
-    const validIds = new Set(personas.map((p) => p.id));
+    const validIds = listPersonaIds(latestCfg.personasDir);
     const candidates = [preferredPersonaId, ...worldBindingCandidates(latestCfg, worldId)];
     for (const id of candidates) {
       if (typeof id !== "string" || !id.trim()) continue;
       const personaId = worldId === "qqbot" ? id.trim() : id;
-      if (validIds.has(personaId)) return { personaId, latestCfg };
+      if (validIds.includes(personaId)) return { personaId, latestCfg };
       // A deleted QQ group/contact binding must not leak its input to the default actor.
       if (worldId === "qqbot") return null;
     }
@@ -269,7 +257,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
         ) {
           return;
         }
-        const res = await dispatchWorldDeferElapsedToAgentSession(
+        const res = await claimedWorld.defer(
           personaId,
           {
             world: entry.world,
@@ -279,15 +267,12 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
           },
           latestCfg.personasDir,
           {
-            runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: getWorldHub() },
+            runtime: { dataRoot, configPath: emaConfig.configPath, worldClient },
             globalCfg: latestCfg,
           },
         );
-        if (res.sessionId) {
-          scheduleMicroDreamAfterBatch(personaId, res.sessionId, latestCfg);
-        }
-        return res;
-      });
+        scheduleMicroDreamAfterBatch(personaId, res.actorSessionId, latestCfg);
+      }, latestCfg.personasDir);
     },
   });
 
@@ -308,87 +293,50 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     channelLastPersona.set(routeTupleKey(first.world, first.partId), personaId);
     deferManager.cancel(first.partId, first.world);
     await enqueueCompanionTurn(personaId, async () => {
-        inputBatcher.note(batch,"session");
-        let enrichedBatch: ReadonlyArray<EmaInput> = batch;
-        const worldInst = mountedWorlds.get(first.world) as
-          | (EmaWorld & {
-              ensureBatchFacesEnriched?: (b: ReadonlyArray<EmaInput>) => Promise<EmaInput[]>;
-            })
-          | undefined;
-        if (worldInst?.ensureBatchFacesEnriched) {
-          try {
-            enrichedBatch = await worldInst.ensureBatchFacesEnriched(batch);
-          } catch {
-            // Non-fatal: proceed with original batch
-          }
-        }
-        let pendingSelfSchedules: Array<{
-          id: string;
-          kind: string;
-          fireAtMs: number;
-          note: string;
-        }> = [];
+      inputBatcher.note(batch,"session");
+      let enrichedBatch: ReadonlyArray<EmaInput> = batch;
+      const worldInst = worldClient?.adapters.get(first.world);
+      if (worldInst?.ensureBatchFacesEnriched) {
         try {
-          const activityScheduler = getOrCreateActivityScheduler(personaId, latestCfg, {
-            startTimer: true,
-          });
-          const uniqueRoutes = new Map<
-            string,
-            { world: string; channelId: string; nowMs: number }
-          >();
-          for (const item of enrichedBatch) {
-            const key = `${item.world}|${item.partId}`;
-            const ts =
-              typeof item.timestamp === "number" && Number.isFinite(item.timestamp)
-                ? item.timestamp
-                : Date.now();
-            const existingRoute = uniqueRoutes.get(key);
-            if (!existingRoute || ts > existingRoute.nowMs) {
-              uniqueRoutes.set(key, { world: item.world, channelId: item.partId, nowMs: ts });
-            }
-          }
-          for (const r of uniqueRoutes.values()) {
-            activityScheduler?.recordUserInbound({
-              ...activityScheduler.routeFor(r.world, r.channelId),
-              nowMs: r.nowMs,
-            });
-          }
-          if (activityScheduler) {
-            pendingSelfSchedules = activityScheduler.store.listSelfSchedules({
-              ...activityScheduler.routeFor(first.world, first.partId),
-              statuses: ["pending"],
-              limit: 3,
-            });
-          }
-        } catch (err) {
-          console.warn(
-            `[UseEmaPlugin] Non-fatal activity inbound watermark error:`,
-            err instanceof Error ? err.message : String(err),
-          );
+          enrichedBatch = await worldInst.ensureBatchFacesEnriched(batch);
+        } catch {
+          // Non-fatal: proceed with original batch
         }
-
-        const res = await dispatchWorldInputToAgentSession(
-          personaId,
-          enrichedBatch,
-          latestCfg.personasDir,
-          {
-            runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: getWorldHub() },
-            globalCfg: latestCfg,
-            mediaScratchpad,
-            pendingSelfSchedules,
-            perception, responses,
-            inboundStage: stage=>inputBatcher.note(batch,stage),
-          },
+      }
+      // The batcher already selects one actor, world and channel, in timestamp order.
+      // Attachments can enrich the observation but do not set the inbound watermark.
+      let pendingSelfSchedules: SelfScheduleRecord[] = [];
+      try {
+        const scheduler = getOrCreateActivityScheduler(personaId, latestCfg, { startTimer: true });
+        if (scheduler) {
+          const route = scheduler.routeFor(first.world, first.partId);
+          const at = batch[batch.length - 1].timestamp;
+          scheduler.recordUserInbound({ ...route, nowMs: Number.isFinite(at) ? at : Date.now() });
+          pendingSelfSchedules = scheduler.store.listSelfSchedules({ ...route, statuses: ["pending"], limit: 3 });
+        }
+      } catch (err) {
+        console.warn(
+          `[UseEmaPlugin] Non-fatal activity inbound watermark error:`,
+          err instanceof Error ? err.message : String(err),
         );
-        if (res.sessionId) {
-          scheduleMicroDreamAfterBatch(personaId, res.sessionId, latestCfg);
-        }
-        return res;
-      });
-  });
+      }
 
-  // Replay any pending/crashed items left in input-batcher.sqlite from a previous run.
-  void inputBatcher.flush().catch(() => {});
+      const res = await claimedWorld.inbound(
+        personaId,
+        enrichedBatch,
+        latestCfg.personasDir,
+        {
+          runtime: { dataRoot, configPath: emaConfig.configPath, worldClient },
+          globalCfg: latestCfg,
+          mediaScratchpad,
+          pendingSelfSchedules,
+          perception, responses,
+          inboundStage: stage=>inputBatcher.note(batch,stage),
+        },
+      );
+      scheduleMicroDreamAfterBatch(personaId, res.actorSessionId, latestCfg);
+    }, latestCfg.personasDir);
+  });
 
   const dispatchToCompanion = async (
     req: EmaWorldCompanionDispatchRequest,
@@ -405,10 +353,8 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
         `msg_${req.worldId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       world: req.worldId,
       partId: req.channelId,
-      sender: {
-        id: req.senderId || req.senderName,
-        name: req.senderName,
-      },
+      // A nickname is presentation, not evidence of who spoke next.
+      sender: { id: req.senderId ?? "", name: req.senderName },
       content: req.content,
       timestamp: req.timestamp ?? Date.now(),
       ...(req.attachments && req.attachments.length > 0 ? { attachments: req.attachments } : {}),
@@ -438,10 +384,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
       id: `${req.messageId}:media:${Date.now().toString(36)}`,
       world: req.worldId,
       partId: req.channelId,
-      sender: {
-        id: req.senderId || "observer",
-        name: req.senderName || "observer",
-      },
+      sender: { id: req.senderId ?? "", name: req.senderName || "observer" },
       content: `[补充表情原图: ${req.summary}]`,
       timestamp: req.timestamp ?? Date.now(),
       replyTo: req.messageId,
@@ -558,7 +501,9 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     }
   };
 
-  const startConfiguredActivitySchedulers = () => {
+  const start = () => {
+    // Replay only after both sides have installed routes and callbacks.
+    void inputBatcher.flush().catch(() => {});
     const startupActivityPersonas = new Set<string>(
       Object.keys(emaConfig.activities?.personas ?? {}),
     );
@@ -574,7 +519,6 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     batchSub.dispose();
     deferManager.dispose();
     inputBatcher.dispose();
-    mediaScratchpad.dispose();
     for (const coord of microDreamCoordinators.values()) {
       try {
         coord.dispose();
@@ -602,11 +546,11 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
   };
 
   return {
-    bindPerception(id,world){
-      const source=world as EmaWorld & Partial<ContextSource>;
-      source.bindContextPerception?.(contextSink(id,resolveTargetPersona,emaConfig.personasDir,perception));
-      const access=responses.bind(id);
-      source.bindResponseGate?.(access.available,access.prepare);
+    perceptionFor(id) {
+      return {
+        observe: contextSink(id, resolveTargetPersona, emaConfig.personasDir, perception),
+        ...responses.bind(id),
+      };
     },
     inputBatcher,
     deferManager,
@@ -622,7 +566,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     enrichPendingMessage,
     checkProactiveOutboundBrake,
     triggerWorldEvent,
-    startConfiguredActivitySchedulers,
+    start,
     dispose,
   };
 }

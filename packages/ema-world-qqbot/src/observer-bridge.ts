@@ -51,7 +51,8 @@ export interface QQBotObserverBridgeDeps {
 export class QQBotObserverBridge {
   readonly wsObserver: OneBotWsObserver;
   private readonly deps: QQBotObserverBridgeDeps;
-  private readonly observerContext = new ObserverGroupContextBuffer();
+  private readonly observerContext = new ObserverGroupContextBuffer(undefined,
+    item => this.contextHandles.get(item)?.release?.());
   private readonly boundPairs = new BoundFlowPairs();
   private readonly contextHandles = new WeakMap<object, ContextHandle>();
   private contextSink?: ContextSink;
@@ -99,6 +100,7 @@ export class QQBotObserverBridge {
   }
 
   dispose(): void {
+    this.observerContext.clear();
     this.contextSink = undefined;
     this.boundPairs.dispose();
     this.party.dispose();
@@ -508,8 +510,8 @@ export class QQBotObserverBridge {
         // Do not suppress an official delivery just because we saw it first.
         const {groupId,messageId}=ctxMsg;
         this.boundPairs.accept(mapped.channelId,ctxMsg.userId,ctxMsg.text,ctxMsg.eventTime,nowMs,undefined,()=>{
-          this.observerContext.forget(groupId,messageId);
           receipt.supersede();
+          this.observerContext.forget(groupId,messageId);
         });
       } catch { /* context is still valid when telemetry is offline */ }
       return;

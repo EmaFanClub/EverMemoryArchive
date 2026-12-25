@@ -26,13 +26,20 @@ export type ContextStage = "observed"|"included"|"contextReturned"|"contextFaile
 export interface ContextHandle {
   bind(line:object):void;
   supersede():void;
+  /** The original ephemeral buffer item was evicted. */
+  release?():void;
 }
 export type ContextSink = (notice:ContextNotice)=>ContextHandle|undefined;
+export interface ResponseAction {
+  valid(): boolean | Promise<boolean>;
+  posted(): void | Promise<void>;
+  cancel?(): void;
+}
 export interface ContextSource {
   bindContextPerception(sink:ContextSink):void;
   /** Only an acknowledged physical precondition can accompany a real outbound action. */
-  bindResponseGate?(available:(channel:string)=>boolean,
-    prepare:(channel:string,passive:boolean,via?:"phone"|"computer")=>Promise<{valid():boolean;posted():void|Promise<void>}>):void;
+  bindResponseGate?(available:(channel:string)=>boolean|Promise<boolean>,
+    prepare:(channel:string,passive:boolean,via?:"phone"|"computer")=>Promise<ResponseAction>):void;
 }
 export interface ContextTurn {
   include(line:object): boolean;
@@ -123,7 +130,7 @@ export interface EmaBatcherOptions {
   debounceMs?: number;
   /** Maximum wait time before forcing a flush (ms, default: 1500) */
   maxWaitMs?: number;
-  /** SQLite database path for persistent transactional outbox (default: /tmp/ema-minimal-workspace/ema-state.sqlite) */
+  /** Supply a SQLite path for persistence. SDK callers without one use an isolated in-memory queue. */
   dbPath?: string;
   /** Existing DatabaseSync instance (e.g. shared with world) */
   db?: DatabaseSync;
@@ -132,7 +139,7 @@ export interface EmaBatcherOptions {
   /**
    * When true, `flush()` marks drained rows as `'batched'` instead of `'completed'`, awaits
    * batch listeners, calls `markCompleted` only on success, and `requeue`s rows back to
-   * `'pending'` on listener failure (guaranteed zero-loss across restarts and transient errors).
+   * `'pending'` on listener failure. Restart recovery requires persistent storage.
    */
   deferredAck?: boolean;
 }
@@ -142,7 +149,6 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   private maxWaitMs: number;
   private maxBatchSize: number;
   private deferredAck: boolean;
-  private dbPath: string;
   private db: DatabaseSync;
   private ownsDb = false;
 
@@ -179,17 +185,10 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
 
     if (options.db) {
       this.db = options.db;
-      this.dbPath = ":memory:";
-      this.ownsDb = false;
     } else {
-      this.dbPath = options.dbPath ?? "/tmp/ema-minimal-workspace/ema-state.sqlite";
-      if (this.dbPath !== ":memory:") {
-        const dir = path.dirname(this.dbPath);
-        if (!fs.existsSync(dir)) {
-          fs.mkdirSync(dir, { recursive: true });
-        }
-      }
-      this.db = new DatabaseSync(this.dbPath);
+      const file = options.dbPath ?? ":memory:";
+      if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
+      this.db = new DatabaseSync(file);
       this.ownsDb = true;
     }
 

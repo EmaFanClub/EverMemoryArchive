@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import {
   syncCompanionAgentState,
   cognitionFor,
+  ACTOR_MEMORY_MARKER,
   NATIVE_DIALOGUE_MARKER,
   type CompanionCognitiveState,
   type EmaGlobalConfig,
@@ -199,7 +200,8 @@ export function refreshDialoguePrefix(
 ): void {
   const dialogue = cognitionFor(cfg, id).dialogue;
   const current = fs.readFileSync(agentsPath, "utf8");
-  if (current.startsWith(NATIVE_DIALOGUE_MARKER) === (dialogue === "native")) return;
+  const legacy = current.includes("## 7. 情景记忆索引") && !current.includes(ACTOR_MEMORY_MARKER);
+  if (!legacy && current.startsWith(NATIVE_DIALOGUE_MARKER) === (dialogue === "native")) return;
   const snapshot = path.join(dir, "cognitive-state.json");
   // Never synthesize an empty replacement for an installed persona or a custom prefix.
   if (!fs.existsSync(snapshot)) return;
@@ -283,7 +285,7 @@ export function compileAndSyncPersonaDetails(
     fs.mkdirSync(agentStateDir, { recursive: true });
     syncedAgentPath = path.join(agentStateDir, "AGENTS.md");
 
-    // Preserve trained/restored cognitive state memory index (L0/L1) in AGENTS.md if present.
+    // Keep authored background in the prefix; scoped evidence stays in its original index.
     const cogStatePath = path.join(details.path, "cognitive-state.json");
     let syncedFromCognitive = false;
     if (fs.existsSync(cogStatePath)) {

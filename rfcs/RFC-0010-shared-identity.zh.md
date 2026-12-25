@@ -126,7 +126,7 @@ T_tail      = turn_end - first_confirmed_outbound
 ### 现状与接入点
 
 1. 基座与训练所得倾向决定可演绎的范围。角色包、人格锚点和运行前缀确定演谁。记忆和环境告诉她已经走到哪里。可编辑的 `origin-taste.json` 是有版本的创作者补充，不是训练权重，也不改写锚点。见 [RFC-0004](RFC-0004-in-context-memory-index-and-os.zh.md)、[Native](../docs/NATIVE.md)。
-2. [EmaActor 与 World](RFC-0001-ema-worlds-and-actors.zh.md) 已经区分行动者与环境。[`enqueueCompanionTurn`](../packages/use-ema/src/services/chat-session.ts) 按角色串行化前台操作；[World 分派](../packages/use-ema/src/services/world-dispatch.ts) 在常驻会话内处理来信、延迟与空闲。Studio 也有自己的宿主会话路径。**身份不等于某个 session ID**。进程内队列不是跨机器的写锁。
+2. [EmaActor 与 World](RFC-0001-ema-worlds-and-actors.zh.md) 区分行动者与环境。[Studio、Room、World 和 Life](../packages/use-ema/src/services/actor-runner.ts) 共用一个[逻辑会话](../packages/ema/src/cognition/actor-session.ts)和一条[按角色串行的前台队列](../packages/use-ema/src/services/chat-session.ts)。前台写锁覆盖使用同一份本地存档的进程，不是跨机器的锁。**模型服务的会话 ID 不等于角色身份。**
 3. [活动调度](../packages/use-ema/src/services/companion-lifecycle.ts) 已经区分空闲、待约定与探索窗口。[阅读窗口](../packages/use-ema/src/services/reading.ts) 区分被展示和真正翻开简介。[回执解析](../packages/ema/src/cognition/world-posts.ts) 与 [轨迹解析](../packages/ema/src/cognition/trace-parser.ts) 限定可索引的事实。保留各 World 的真实确认语义，不承诺端到端恰好一次。
 4. [RFC-0006](RFC-0006-memory-compaction.zh.md)、[RFC-0007](RFC-0007-dreaming-and-background-consolidation.zh.md) 已有后台压缩、做梦和提交门槛。后台可以改进索引与解释，不因一次讨论改写人格锚点。训练、后台整理、作者修订及前台行动是不同的写入权限。
 
@@ -160,11 +160,11 @@ T_tail      = turn_end - first_confirmed_outbound
 
 ### P0 / P1 · 同一个主体在不同环境中
 
-**P0 — 先绑定私有空间，再取经历。** [EMA 核心](../packages/ema/src/cognition/actor-turn.ts) 按角色目录、项目、私有空间和来源核对安装授权。[工坊适配器](../packages/use-ema/src/module.ts) 从同一个训练检查点、人格锚点和创作者修订构造身份。它不把空白记忆索引当成“这个人没有经历”。授权缺失不创建共享上下文；群聊、QQ、其他角色或用户不能借用这份私有上下文或它的模型会话。既有历史不迁移、不回填。模型传输会话只是缓存，不是人格边界的授权凭据。
+**P0 — 先绑定私有空间，再取经历。** [EMA 核心](../packages/ema/src/cognition/actor-turn.ts) 按角色目录、项目、私有空间和来源核对安装授权。[工坊适配器](../packages/use-ema/src/services/actor-context.ts) 从同一个训练检查点、人格锚点和创作者修订构造身份。它不把空白记忆索引当成“这个人没有经历”。授权缺失不创建共享上下文；群聊、QQ、其他角色或用户不能借用这份私有上下文或它的模型会话。既有历史不迁移、不回填。模型传输会话只是缓存，不是人格边界的授权凭据。
 
-- 只投影同一私有空间中最近至多六组闭合的对话、明确匹配作用域的场景摘要，以及她自己最近一天的活动、感受、房间已显示的话。对话不包括内心独白、动作字段、孤立消息或未完成的草稿。当前活动两分钟无更新就不再当作现在；回忆不能证明物品仍在原位。
+- 只投影同一私有空间中最近至多六组闭合的对话、明确匹配作用域的场景摘要和关键事实，以及她自己最近一天的活动、感受、房间已显示的话。对话不包括内心独白、动作字段、孤立消息或未完成的草稿。当前活动两分钟无更新就不再当作现在；回忆不能证明物品仍在原位。
 - 生活端仍是活动事实的唯一写者。私有快照可重建，和 Inspector 分开；不保存书页、心愿、访客原话或模型推理。只有同一现场、同一轮、完整字幕显示后的回执才把房间发言记作 displayed。选择开口、转头、发出字幕、收到播放请求都不是听见的证明。被打断的一句不追认整句。
-- 角色在工坊的私有会话与 World 分派缓存分开。持续判断从已提交的共同经历重建，不要求复用一条模型会话，也不向其他通道回放历史。
+- 同一可见范围内才复用当前模型会话；范围改变时，从已提交的记录恢复上下文。[记忆读取](../packages/ema/src/cognition/actor-memory.ts)只在全部来源都可见时采用整段汇总；若汇总混有其他场合的经历，改取其中与当前场合匹配的原始场景。
 
 **P1 — 环境事件改变这次可做什么，不改变她是谁。** 消息、原定时刻、附近有人、到访、呼唤是同一 Actor 的五种事件。只有消息有新来信。房间后台保留时钟、预算、感知和动作执行；不注入“你独自一人”或“必须招呼”之类的角色指令。有人走近不追加模型调用；真实到访与呼唤按原许可和冷却单独判断。它们保留当前阅读、回忆和牵挂，但不给翻页、消耗牵挂、改约下一轮的权限。无可达接收端时不投递现场发言。亲近动作仍需当下的独立许可。
 

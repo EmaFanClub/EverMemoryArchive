@@ -394,7 +394,7 @@ export function renderWorldConfigFields(
     return `
       <div class="field-group">
         <label for="channel-list" class="field-label">加入的频道名称（逗号分隔）</label>
-        <input type="text" id="channel-list" class="field-input field-input-sm" value="${escapeHtml((cfg.channels || []).join(", "))}" placeholder="ch_general, ch_ema_minimal_test">
+        <input type="text" id="channel-list" class="field-input field-input-sm" value="${escapeHtml((cfg.channels || []).join(", "))}" placeholder="ch_general, ch_lounge">
       </div>
     `;
   }
@@ -621,7 +621,7 @@ export async function loadWorldConfig(fromPoll = false): Promise<void> {
     const txt = document.getElementById("world-status-text");
     if (dot) dot.classList.toggle("online", Boolean(data.server?.online));
     if (txt) {
-      txt.textContent = data.server?.online ? "共享网关在线" : "网关未连接";
+      txt.textContent = data.server?.online ? "World 进程在线" : "World 进程未连接";
     }
 
     worldState.installed = Array.isArray(data.installed) ? data.installed : [];

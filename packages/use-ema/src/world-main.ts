@@ -1,0 +1,192 @@
+/** World main. No server socket, session, model loop or independent configuration discovery. */
+import path from "node:path";
+import type { Socket } from "node:net";
+import {
+  createWorldHubInstance, loadEmaGlobalConfig, SqliteWorldStore, VrcWorld,
+  DEFAULT_BUDGET_POLICY, DEFAULT_PENGUIN_PROJECT_ID, EMA_APP_ID, validateBudgetPolicyConfig,
+  type ContextSource, type EmaBudgetLedger, type EmaBudgetPolicyConfig, type EmaInput,
+  type EmaWorld, type SharedWorldHub,
+} from "@prism-shadow/EverMemoryArchive";
+import type { EmaWorldFactory } from "./world-contract.js";
+import { connect, type Handlers, type Upgrade } from "./fork-ipc.js";
+import type { HostCalls, StudioTurn, WorldBoot, WorldCalls } from "./world-ipc.js";
+import { worldRequests } from "./world-http.js";
+import { createSenseRuntime } from "./services/sense-runtime.js";
+import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "./services/budget-ledger.js";
+import { listPersonas } from "./services/persona-store.js";
+
+type Adapter = EmaWorld & Partial<ContextSource> & {
+  ensureBatchFacesEnriched?(batch: readonly EmaInput[]): Promise<EmaInput[]>;
+  recordStudioTurn?(turn: StudioTurn): void;
+  handleObserverWsUpgrade?(req: Omit<Upgrade,"head">, socket: Socket, head: Buffer): boolean;
+  ownerRequest?(req: Request): Response | Promise<Response>;
+  attachBudgetRuntime?(deps: {
+    projectConfigPath: string;
+    getPolicy: () => EmaBudgetPolicyConfig;
+    getLedger: () => EmaBudgetLedger | null;
+  }): void;
+};
+
+if (!process.send || !process.connected) throw Error("World must be started by UseEma");
+const resources = new DisposableStack();
+const stores = resources.use(new DisposableStack());
+resources.defer(closeAllBudgetLedgers);
+let hub: SharedWorldHub;
+const adapter = (id: string) => hub.registry.get(id) as Adapter | undefined;
+let room: ReturnType<SharedWorldHub["access"]["mount"]> | undefined;
+let sequence = 0;
+const lines = new WeakMap<object, number>();
+
+function bindHost(id: string, world: Adapter) {
+  world.bindContextPerception?.(notice => {
+    const ref = ++sequence;
+    void host("observe", id, ref, notice).catch(() => {});
+    return {
+      bind: line => { lines.set(line, ref); },
+      supersede: () => { void host("drop", ref, true).catch(() => {}); },
+      release: () => { void host("drop", ref, false).catch(() => {}); },
+    };
+  });
+  world.bindResponseGate?.(
+    channel => host("available", id, channel),
+    async (channel, passive, via) => {
+      const ref = await host("prepare", id, channel, passive, via);
+      return {
+        valid: () => host("valid", ref),
+        posted: () => host("finish", ref, true),
+        cancel: () => { void host("finish", ref, false).catch(() => {}); },
+      };
+    },
+  );
+}
+
+async function boot({ dataRoot, configPath, entries, hostRoutes }: WorldBoot) {
+  if (hub) throw Error("World already started");
+  const config = loadEmaGlobalConfig(configPath);
+  const { world } = config;
+  const senses = createSenseRuntime(configPath);
+  // Resolve installed code before opening databases. No factory is reconstructed from source text.
+  const factories = await Promise.all(entries.map(async ({ moduleUrl, worldId }): Promise<EmaWorldFactory> => {
+    if (moduleUrl === "builtin:vrc") return () => new VrcWorld(process.env.EMA_VRC_AGENT_ID!.trim());
+    const source = await import(moduleUrl);
+    if (source.WORLD_ID !== worldId || typeof source.createWorld !== "function")
+      throw Error(`Invalid installed World module: ${worldId}`);
+    return source.createWorld;
+  }));
+  if (resources.disposed) throw Error("World stopped during boot");
+  const instances: (WorldBoot["entries"][number] & { world: Adapter })[] = [];
+  try {
+    for (const [index, entry] of entries.entries()) {
+      const id = entry.worldId;
+      const selfManaged = id === "bilibili" || id === "web";
+      const custom = world.customDbPaths && Object.hasOwn(world.customDbPaths, id) && world.customDbPaths[id];
+      const dbPath = custom || (selfManaged ? world[id].dbPath : path.join(world.dataDir, id + "-world.sqlite"));
+      const storeFile = selfManaged ? path.join(world.dataDir, id + "-plugin-store.sqlite") : dbPath;
+      let store: SqliteWorldStore | undefined;
+      const instance = factories[index]({
+        config, dbPath,
+        get store() {
+          if (!store) {
+            store = SqliteWorldStore.open(storeFile, id);
+            stores.defer(() => store!.close());
+          }
+          return store;
+        },
+        getTtsSynthesizer: senses.refreshSensesFromConfig,
+        dispatchToCompanion: input => host("dispatch", { ...input, worldId: id }),
+        enrichPendingMessage: input => host("media", { ...input, worldId: id }),
+      });
+      instances.push({ ...entry, world: instance });
+      bindHost(id, instance);
+    }
+  } catch (error) {
+    for (const { world: instance } of instances.reverse()) {
+      try { instance.dispose?.(); } catch { /* continue cleanup */ }
+    }
+    throw error;
+  }
+  // Ownership passes to the Hub, including unwind of a partially started adapter list.
+  hub = createWorldHubInstance({
+    config, hostRoutes, extraWorlds: instances,
+    accessOwner: {
+      owner: path.resolve(dataRoot || world.dataDir),
+      project: [EMA_APP_ID, DEFAULT_PENGUIN_PROJECT_ID, path.resolve(configPath)].join(":"),
+    },
+  });
+  resources.defer(() => hub.dispose());
+  adapter("bilibili")?.attachBudgetRuntime?.({
+    projectConfigPath: path.join(dataRoot, "projects", DEFAULT_PENGUIN_PROJECT_ID, ".project_config.toml"),
+    getPolicy() {
+      try { return validateBudgetPolicyConfig(loadEmaGlobalConfig(configPath).budget); }
+      catch { return validateBudgetPolicyConfig(config.budget ?? DEFAULT_BUDGET_POLICY); }
+    },
+    getLedger() {
+      try {
+        const latest = loadEmaGlobalConfig(configPath);
+        const actor = latest.world.bindings?.bilibili || latest.world.qqbot?.defaultPersona ||
+          listPersonas(latest.personasDir)[0]?.id;
+        return actor ? getOrCreateBudgetLedgerForPersona(actor, latest.personasDir) : null;
+      } catch { return null; }
+    },
+  });
+  // A mounted adapter (e.g. Real) need not publish an HTTP route.
+  return Array.from(hub.registry, ([id, a]: [string, Adapter]) => ({
+    id, setup: !!a.setupStatus, binding: !!a.setDefaultPersona,
+    enrich: !!a.ensureBatchFacesEnriched, upgrade: !!a.handleObserverWsUpgrade,
+  }));
+}
+
+const { dispose: closeRequests, ...requests } = worldRequests((req, owner) => {
+  if (owner) return adapter(owner)?.ownerRequest?.(req) ?? new Response(null, {status: 404});
+  return hub.router.app.fetch(req);
+});
+const host = connect<HostCalls>(process, {
+  boot,
+  ...requests,
+  inspect: id => adapter(id)?.setupStatus?.(),
+  bind: (id, personaId) => adapter(id)!.setDefaultPersona!(personaId),
+  studio: turn => adapter("web")?.recordStudioTurn?.(turn),
+  reality(installation, fields) {
+    // The launcher's verified identity comes from UseEma, not a frame or a URL.
+    room ??= hub.access.mount("hd0", { installation });
+    return fields === undefined
+      ? room.port.read("real")
+      : room.port.request("real", fields, "HD0：同步窗外光照与天气，估算阳台体感、室温变化和晾晒速度。");
+  },
+  leaveRoom() {
+    room?.dispose();
+    room = undefined;
+  },
+  listAccess: () => hub.access.list(),
+  decide: (...args) => hub.access.decide(...args),
+  async enrich(id, input) {
+    const batch = await adapter(id)!.ensureBatchFacesEnriched!(input);
+    // Advanced serialization preserves identity inside a single packet. Receipts
+    // stay beside the batch, never in user-controlled or persisted metadata.
+    const links: [object, number][] = [];
+    for (const item of batch) {
+      const context = item.metadata?.recentGroupContext;
+      if (!Array.isArray(context)) continue;
+      for (const line of context) {
+        const ref = lines.get(line);
+        if (ref !== undefined) links.push([line, ref]);
+      }
+    }
+    return { batch, links };
+  },
+} satisfies Handlers<WorldCalls>, ({ url, headers, head }, socket) => {
+  const qq = adapter("qqbot");
+  if (!qq?.handleObserverWsUpgrade?.({ url, headers }, socket, head)) socket.destroy();
+  else socket.resume();
+});
+
+function stop() {
+  if (resources.disposed) return;
+  if (process.connected) process.disconnect();
+  setTimeout(() => process.exit(process.exitCode ?? 0), 3000).unref();
+  closeRequests();
+  resources.dispose();
+}
+process.once("disconnect", stop);
+process.once("SIGTERM", stop);
+process.once("SIGINT", stop);

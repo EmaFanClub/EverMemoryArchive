@@ -29,14 +29,14 @@ test("a one-shot book operation must not commit a valid prefix before EOF",async
 test("composed image keeps optional model contracts and CLI bindings without a source loader",async t=>{
   const root=mkdtempSync(join(tmpdir(),"ema-bind-"));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
-  const image=await assemble(join(root,"resident"),join(import.meta.dirname,"../../../use-ema/life"));
+  const image=await assemble(join(root,"resident"),{tools:true});
   const cwd=join(image,"life");
   for (const file of readdirSync(cwd)) {
     assert(file.endsWith(".mjs"));
     assert.doesNotMatch(readFileSync(join(cwd,file),"utf8"),/\b(?:vision|semantic-memory|life-continuity|world-attention)\.ts['"]/);
   }
   const {decide}=await import(pathToFileURL(join(cwd,"turn.mjs")));
-  const {Life,Book}=await import(pathToFileURL(join(cwd,"service.mjs")));
+  const {Life,Book}=await import(pathToFileURL(join(cwd,"managed.mjs")));
   let offered=false;
   const now=1797696200;
   const life=await Life.open(join(root,"test"),now,{clock:()=>now,

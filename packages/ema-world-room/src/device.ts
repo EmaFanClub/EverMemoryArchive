@@ -1,7 +1,7 @@
 import { createHmac,randomBytes,timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startRoom, type Program } from "./launcher.js";
+import { launchPlan, type Program, type RoomLaunch } from "./launcher.js";
 import { Hono } from "hono";
 
 type Pair = {
@@ -46,30 +46,21 @@ async function ticket(port:number,pair:Pair,origin:string) {
   return address+"/"+id+"/";
 }
 
-// Share a cold start, never a ticket. Never launch on status, a timeout, a
-// protocol error or any response from another process listening on this port.
-const starting = new Map<string,Promise<void>>();
+// UseEma shares the child's readiness. Each frame still gets its own ticket.
 class EntryError extends Error {}
-async function open(endpoint:string,pair:Pair,origin:string) {
+async function open(endpoint:string,pair:Pair,origin:string, start: RoomLaunch) {
   const {port}=await read(endpoint);
   if (!Number.isInteger(port)||port<1024||port>65535) throw Error("room");
+  if (pair.launcher?.runtime !== "penguin-v1") throw new EntryError("upgrade");
+  const plan = await launchPlan(pair.launcher,endpoint,pair.actor)
+    .catch(() => { throw new EntryError("installation"); });
+  try { await start(plan, port); }
+  catch { throw new EntryError("startup"); }
   try { return await ticket(port,pair,origin); }
-  catch(e) {
-    if ((e as {cause?:NodeJS.ErrnoException}).cause?.code!=="ECONNREFUSED") throw new EntryError("handshake");
-    if (!pair.launcher) throw new EntryError("offline");
-    if (pair.launcher.runtime!=="penguin-v1") throw new EntryError("upgrade");
-    if (!starting.has(endpoint)) {
-      const startup = startRoom(pair.launcher,endpoint,pair.actor,port).finally(()=>starting.delete(endpoint));
-      starting.set(endpoint,startup);
-    }
-    try { await starting.get(endpoint); }
-    catch(e) { throw new EntryError(e instanceof Error && e.message==="room start" ? "startup" : "installation"); }
-    try { return await ticket(port,pair,origin); }
-    catch { throw new EntryError("confirmation"); }
-  }
+  catch { throw new EntryError("confirmation"); }
 }
 
-export function homeRoutes() {
+export function homeRoutes(start: RoomLaunch) {
   const app=new Hono();
   app.post("/:action",async c=>{
     c.header("Cache-Control","no-store");
@@ -88,8 +79,8 @@ export function homeRoutes() {
       if (!home) return c.json({paired:false});
       const {pair,endpoint}=home;
       if(action==="status") return c.json({paired:true,label:pair.label,
-        host: !pair.launcher ? "external" : pair.launcher.runtime==="penguin-v1" ? "embedded" : "legacy"});
-      const url=await open(endpoint,pair,u.origin);
+        host: pair.launcher?.runtime==="penguin-v1" ? "embedded" : "legacy"});
+      const url=await open(endpoint,pair,u.origin,start);
       return c.json({paired:true,url});
     } catch (e) {
       // Fixed stages only. Never expose diagnostics, grants, paths or ports.

@@ -7,6 +7,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import {
   SimpleEmaInputBatcher,
   SimpleEmaRouter,
+  ensureEmaGlobalConfig,
   SqliteWorldStore,
   type EmaCtx,
   type EmaInput,
@@ -150,7 +151,7 @@ describe("@penguinharness/ema-world-qqbot", () => {
     });
 
     const router = new SimpleEmaRouter();
-    const batcher = new SimpleEmaInputBatcher({ debounceMs: 5, maxWaitMs: 20 });
+    const batcher = new SimpleEmaInputBatcher({ dbPath: ":memory:", debounceMs: 5, maxWaitMs: 20 });
     const received: EmaInput[] = [];
     batcher.onBatch((batch) => {
       received.push(...batch);
@@ -158,7 +159,6 @@ describe("@penguinharness/ema-world-qqbot", () => {
     const ctx: EmaCtx = {
       router,
       inputBatcher: batcher,
-      registry: { register: () => ({ dispose: () => {} }), get: () => undefined, list: () => [] },
     };
     const handle = world.start(ctx);
 
@@ -336,7 +336,7 @@ describe("@penguinharness/ema-world-qqbot", () => {
     const config={dbPath:":memory:",appId:"fixture",appSecret:"fixture",transport:"passive" as const,sandbox:false};
     const auth=createQQBotTokenManager({...config,fetchImpl:mock});
     const world=createQQBotWorld({config,store,auth,rest:createQQBotRestClient({auth,fetchImpl:mock}),now:()=>now});
-    const inputBatcher=new SimpleEmaInputBatcher({debounceMs:5,maxWaitMs:20});
+    const inputBatcher=new SimpleEmaInputBatcher({dbPath:":memory:",debounceMs:5,maxWaitMs:20});
     const handle=world.start({router,inputBatcher} as unknown as EmaCtx);
     try{
       await world.handleInboundEvent({eventType:"GROUP_AT_MESSAGE_CREATE",data:{
@@ -946,9 +946,40 @@ describe("@penguinharness/ema-world-qqbot", () => {
     }
   });
 
+  it("uses the installed World instead of opening a competing gateway, database or actor session", async () => {
+    const root = fs.mkdtempDisposableSync(path.join(os.tmpdir(), "ema-qq-client-"));
+    const cfg = ensureEmaGlobalConfig({ dataRoot: root.path });
+    const output = vi.spyOn(console, "log").mockImplementation(() => {});
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const target = new URL(url);
+      expect(target.origin).toBe("http://localhost:12345");
+      const route = target.pathname.replace("/api/plugins/@penguinharness/use-ema", "");
+      requests.push(route);
+      if (route === "/world/routes") return Response.json({routes: []});
+      expect(init.method).toBe("POST");
+      expect(JSON.parse(String(init.body))).toEqual({channelId:"qqbot:group:fixture", message:"test", proactive:false});
+      return Response.json({ok:true, messageId:"fixture"});
+    });
+    try {
+      const args = ["--config", cfg.configPath];
+      await expect(runQQBotCli("run", args)).rejects.toThrow("UseEma starts");
+      await expect(runQQBotCli("send", [...args, "--group", "fixture", "-m", "test"])).rejects.toThrow("World offline");
+      expect(requests).toEqual([]);
+      fs.writeFileSync(path.join(root.path, "server.lock"), JSON.stringify({port:12345}));
+      await runQQBotCli("send", [...args, "--group", "fixture", "-m", "test"]);
+      expect(requests).toEqual(["/world/routes", "/world/qqbot/actions/message.post"]);
+      expect(fs.existsSync(cfg.world.qqbot!.dbPath)).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      output.mockRestore();
+      root.remove();
+    }
+  });
+
   it("supports headless SSH setup and status --no-probe without ever printing appSecret", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-qqbot-cli-"));
-    const configPath = path.join(tmpDir, "config.toml");
+    const { configPath } = ensureEmaGlobalConfig({ dataRoot: tmpDir });
     const secretFile = path.join(tmpDir, "qqbot.secret");
     const secretValue = "ultra-secret-token-never-print-999";
     fs.writeFileSync(secretFile, `${secretValue}\n`, { mode: 0o600 });

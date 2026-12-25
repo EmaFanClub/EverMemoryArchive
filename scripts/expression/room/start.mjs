@@ -21,7 +21,7 @@ import {
   renameSync,
 } from "node:fs";
 import { spawn } from "node:child_process";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { Session, loadBinding } from "./server/link.mjs";
 import { openSnow } from "./server/snow.mjs";
@@ -30,6 +30,12 @@ import { createPublisher } from "./server/build.mjs";
 import { validate } from "./scene/entry.mjs";
 import { checkPoses } from "./server/check-poses.mjs";
 
+// The parent may disappear while the assets are still being loaded.
+let onParentExit = () => process.exit(0);
+if (process.send) {
+  if (!process.connected) onParentExit();
+  process.once("disconnect", () => onParentExit());
+}
 const { values: args } = parseArgs({
   options: {
     "real-world": { type: "boolean" },
@@ -55,6 +61,7 @@ const { values: args } = parseArgs({
 if (args.host && args.sakana) throw Error("Only one resident host");
 const host = args.host ?? args.sakana;
 const resident = host !== undefined;
+if (resident && !process.connected) throw Error("Paired Room must be started by UseEma");
 const desk = resident && args.together && args["studio-chat"] && process.env.EMA_ROOM_VISIT_FILE
   ? await installedHome(process.env.EMA_ROOM_VISIT_FILE+".workbench",residentIdentity) : null;
 const partner = desk?.partner ?? (args.partner ? readPartner(resolve(args.partner),residentIdentity.id) : null);
@@ -132,7 +139,7 @@ if (args.check) {
 }
 const binding = args.binding ? loadBinding(resolve(args.binding)) : null;
 if (args.binding && !binding) throw Error("Invalid local chat binding");
-const reality = await openReality(args["real-world"]);
+const reality = openReality(args["real-world"]);
 const observer = resident ? residentReader(host,{monitor:together}) : null;
 // An explicitly pinned visit can outlive a hidden browser tab.
 // Its private endpoint is local to this installation, not part of the room or its assets.
@@ -345,7 +352,7 @@ const server = createServer(async (req, res) => {
       if(!affection)delete x.touch;
       if(!objects)delete x.localV2;
       if(!ambient||x.op!=="near")delete x.ambient;
-      const sky=await skyForPresence(reality?.port,x,skyLink);
+      const sky=await skyForPresence(reality,x,skyLink);
       const result = await attention.send(client,x,sky);
       if(result.ok&&(result.skill||result.touch))
         outcomes?.remember(client,"resident",result.id,result.skill??result.touch,false);
@@ -384,10 +391,11 @@ const server = createServer(async (req, res) => {
       if (key==="book-move" && writeBook && x.op==="place" && x.confirm===true) {
         return done(200,await writeBook(x.move,observer.read(client,"read")));
       }
-      if (key !== "reality" || x.op !== "read") return done(403,{});
+      if (key !== "reality" || (x.op !== "read" && !(embedded && reality && x.op === "request")))
+        return done(403,{});
     }
     if (key === "resident") return done(404,{});
-    if (key === "reality") return done(200, await roomReality(reality?.port, x));
+    if (key === "reality") return done(200, await roomReality(reality, x));
     if (key === "mark" && x.confirm === true) {
       mark(x.sample);
       return done(200, { marked: true });
@@ -452,21 +460,19 @@ const server = createServer(async (req, res) => {
 server.on("error", () => {
   console.error("本机房间启动失败。");
   process.exitCode = 1;
+  stop();
 });
+let stopping = false;
+onParentExit = stop;
 server.listen(visit?.port ?? 0, "127.0.0.1", () => {
   if (visit && desk && process.send) {
     // Acknowledge the dedicated child, never send the owner's entry URL.
     // The workbench still has to authenticate an independent frame ticket.
-    const pidFile = join(dirname(visitFile), "pid");
-    const tmp = pidFile + "." + randomBytes(8).toString("hex");
-    writeFileSync(tmp, String(process.pid), {flag:"wx",mode:0o600});
-    renameSync(tmp, pidFile);
     process.send({type:"ema-room-ready", port:server.address().port});
   }
   const url = origin() + base;
   console.log("HD0  /  Snow Live   —   close this console to stop.");
   console.log("Local only: " + url);
-  if (reality) console.log("Reality owner (private): " + reality.ownerUrl);
   if (args.open && process.platform === "win32") {
     const candidates = [
       join(process.env.ProgramFiles, "Google/Chrome/Application/chrome.exe"),
@@ -477,21 +483,23 @@ server.listen(visit?.port ?? 0, "127.0.0.1", () => {
     ];
     const bin = candidates.find((p) => existsSync(p));
     if (bin)
-      spawn(bin, ["--new-window", url], { shell: false, detached: true, stdio: "ignore" })
-        .on("error", () => console.error("Please open the local URL above."))
-        .unref();
+      spawn(bin, ["--new-window", url], { shell: false, stdio: "ignore" })
+        .on("error", () => console.error("Please open the local URL above."));
   }
 });
 function stop() {
+  if (stopping) return;
+  stopping = true;
+  if (process.connected) process.disconnect();
+  setTimeout(() => process.exit(process.exitCode ?? 0), 3000).unref();
   detach();
   voice?.close();
   studio?.close();
   outcomes?.close();
   attention?.close();
   observer?.close();
-  reality?.close();
-  server.closeAllConnections();
   server.close();
+  server.closeAllConnections();
 }
 process.once("SIGINT", stop);
 process.once("SIGTERM", stop);

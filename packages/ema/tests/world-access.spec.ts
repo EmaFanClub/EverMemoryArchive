@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { WorldAccess, type AccessOperation, type WorldAccessPort } from "../src/world-access.js";
 import { ensureEmaGlobalConfig } from "../src/config.js";
-import { getOrCreateSharedWorldHub } from "../src/world-server.js";
+import { createWorldHubInstance } from "../src/world-hub.js";
 import type { EmaWorld } from "../src/interfaces.js";
 
 const releases: Array<() => void> = [];
@@ -218,17 +218,18 @@ describe("Shared World permissions", () => {
         { worldId: "music", world: music, installation: "music-v1", operations: ops },
       ],
     };
-    const hub = getOrCreateSharedWorldHub(opts);
+    const hub = createWorldHubInstance(opts);
     releases.push(() => hub.dispose());
     expect(hub.access.list()).toHaveLength(1);
-    expect(() =>
-      getOrCreateSharedWorldHub({ ...opts, accessOwner: { owner: "another", project: "one" } }),
-    ).toThrow();
     hub.access.decide(hub.access.list()[0].id, "allow", "always");
     expect((await port.read("music")).data).toEqual({ track: 1 });
     const old = port;
     hub.dispose();
-    const next = getOrCreateSharedWorldHub(opts);
+    const other = createWorldHubInstance({ ...opts, accessOwner: { owner: "another", project: "one" } });
+    releases.push(() => other.dispose());
+    expect(await port.read("music")).toMatchObject({ permissions: { track: "pending" }, data: {} });
+    other.dispose();
+    const next = createWorldHubInstance(opts);
     releases.push(() => next.dispose());
     expect((await old.read("music")).connected).toBe(false);
     expect((await port.read("music")).data).toEqual({ track: 1 });

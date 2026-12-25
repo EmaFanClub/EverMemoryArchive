@@ -1,0 +1,329 @@
+#!/usr/bin/env node
+// Compile tracked descriptions + workspace declarations. Never load the EMA runtime or user data.
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { createServer } from "node:http";
+import { Script } from "node:vm";
+import ts from "typescript";
+import { catalog } from "./reference/catalog.mjs";
+
+const root = path.resolve(import.meta.dirname, "..");
+const folder = "docs/reference";
+const read = (file) => fs.readFileSync(path.join(root, file), "utf8").replaceAll("\r\n", "\n");
+const template = (name) => read("scripts/reference/" + name);
+const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+const esc = (text) =>
+  String(text)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+const json = (value) => JSON.stringify(value).replaceAll("<", "\\u003c");
+const slug = (text) =>
+  text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-|-$/g, "");
+
+function reference() {
+  const revision = git("rev-parse", "HEAD");
+  const dirty = Boolean(
+    git("status", "--porcelain", "--", "packages", "scripts", "docs", "specs", "package.json"),
+  );
+  const repo = "https://github.com/EmaFanClub/EverMemoryArchive/blob/" + revision + "/";
+  const pages = new Map(),
+    sources = [],
+    parsed = new Map(),
+    fileLines = new Map();
+  function ast(file) {
+    if (!parsed.has(file)) {
+      parsed.set(file, ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true));
+    }
+    return parsed.get(file);
+  }
+  function declaration(file, symbol) {
+    const [owner, field] = symbol.split(".");
+    const entity = ast(file)
+      .statements.flatMap((n) =>
+        ts.isVariableStatement(n) ? [...n.declarationList.declarations] : [n],
+      )
+      .find((n) => n.name?.text === owner);
+    const node = field ? entity?.members?.find((n) => n.name?.text === field) : entity;
+    if (!node) throw Error(`${file}: missing declaration ${symbol}`);
+    return node;
+  }
+  function source(file, symbol, point) {
+    if (!fileLines.has(file)) fileLines.set(file, read(file).split("\n"));
+    const lines = fileLines.get(file);
+    let at = point || 1;
+    if (symbol) {
+      const node = declaration(file, symbol);
+      at = ast(file).getLineAndCharacterOfPosition(node.name.getStart()).line + 1;
+    }
+    if (at < 1 || at > lines.length) throw Error("Invalid source line: " + file + ":" + at);
+    const id = sources.findIndex((s) => s.file === file && s.at === at);
+    if (id !== -1) return id;
+    const first = Math.max(1, at - 2);
+    return sources.push({ file, at, first, lines: lines.slice(first - 1, at + 12) }) - 1;
+  }
+  function add(id, section, label, markdown) {
+    const body = markdown.trim();
+    if (pages.has(id) || !/^# .+\n/.test(body)) throw Error("Invalid reference page " + id);
+    pages.set(id, { id, section, label, body, title: body.split("\n")[0].slice(2) });
+  }
+  const guides = [
+    "README",
+    "boot",
+    "world",
+    "actor",
+    "life",
+    "memory",
+    "resources",
+    "migration",
+    "maintain",
+  ];
+  for (const name of guides) {
+    const body = read(`${folder}/${name}.md`);
+    const home = name === "README";
+    add(
+      home ? "overview" : name,
+      home || name === "maintain" ? "参考手册" : "运行时",
+      home ? "架构总览" : body.split("\n")[0].slice(2),
+      body,
+    );
+  }
+  for (const f of fs.readdirSync(path.join(root, folder))) {
+    if (f.endsWith(".md") && !guides.includes(f.slice(0, -3))) throw Error("Unlisted guide " + f);
+  }
+  const guidesBySymbol = new Map();
+  for (const guide of pages.values()) {
+    let section = guide.id;
+    for (const line of guide.body.split("\n")) {
+      if (line.startsWith("## ")) section = guide.id + ":" + slug(line.slice(3));
+      for (const [target, name, file] of line.matchAll(/\[`([^`]+)`\]\(\.\.\/\.\.\/([^)]+)\)/g)) {
+        if (!guidesBySymbol.has(target))
+          guidesBySymbol.set(target, { name, file, topics: new Map() });
+        guidesBySymbol.get(target).topics.set(guide.label, section);
+      }
+    }
+  }
+  const packages = catalog({ root, read, ast, declaration, add, guidesBySymbol });
+  const url = (file, at) => repo + file + (at ? "#L" + at : "");
+  function link(raw, target) {
+    const code = raw.startsWith("`") && raw.endsWith("`");
+    const label = code ? "<code>" + esc(raw.slice(1, -1)) + "</code>" : esc(raw);
+    let id = target.startsWith("#") ? target.slice(1) : "";
+    const guide = /^([\w-]+)\.md(?:#(.+))?$/.exec(target);
+    if (guide)
+      id = (guide[1] === "README" ? "overview" : guide[1]) + (guide[2] ? ":" + guide[2] : "");
+    if (id) {
+      if (!pages.has(id.split(":")[0])) throw Error("Missing reference page " + target);
+      return `<a href="#${esc(id)}">${label}</a>`;
+    }
+    const [rawPath, location] = target.split("#L");
+    const file = path.posix.normalize(path.posix.join(folder, rawPath));
+    if (
+      !/^(?:packages|docs|scripts|specs|e2e|rfcs)\/[\w./-]+\.(?:ts|mjs|md|json)$/.test(file) ||
+      !fs.existsSync(path.join(root, file))
+    )
+      throw Error("Broken reference: " + target);
+    if (file.endsWith(".md")) {
+      if (!fileLines.has(file)) fileLines.set(file, read(file).split("\n"));
+      return `<a href="${esc(url(file))}" target="_blank" rel="noopener" data-file="${esc(file)}">${label} ↗</a>`;
+    }
+    if (location !== undefined && !/^[1-9]\d*$/.test(location))
+      throw Error("Invalid source location: " + target);
+    const idx = source(file, code && !location ? raw.slice(1, -1) : "", Number(location));
+    const { at } = sources[idx];
+    return `<a class="source" data-source="${idx}" href="${esc(url(file, at))}" title="${esc(file)}:${at}">${label}</a>`;
+  }
+
+  // Deliberately small, escaped Markdown vocabulary shared by the handbooks and generated tables.
+  function inline(line) {
+    let out = "",
+      start = 0;
+    for (const m of line.matchAll(/\[([^\]]+)\]\(([^)]+)\)|`([^`]+)`|\*\*([^*]+)\*\*/g)) {
+      out += esc(line.slice(start, m.index));
+      out += m[1]
+        ? link(m[1], m[2])
+        : m[3]
+          ? "<code>" + esc(m[3]) + "</code>"
+          : "<strong>" + esc(m[4]) + "</strong>";
+      start = m.index + m[0].length;
+    }
+    return out + esc(line.slice(start));
+  }
+  const charts = new Map([
+    ["overview:运行地图", "map.html"],
+    ["boot:进程关系图", "process.html"],
+  ]);
+  function diagram(key, label) {
+    const file = charts.get(key);
+    if (!file) return "";
+    // Resolve diagram symbols through the same guide's checked Markdown links.
+    return template(file).replace(/\{\{([\w.]+)\}\}/g, (_, name) => {
+      const refs = [...guidesBySymbol].filter(([, s]) => s.name === name && s.topics.has(label));
+      if (refs.length !== 1) throw Error(`${key}: expected one source link for ${name}`);
+      return inline(refs[0][0]);
+    });
+  }
+  function render({ id, body, title, section, label }) {
+    const blocks = body
+      .slice(title.length + 2)
+      .trim()
+      .split(/\n{2,}/);
+    const keys = new Set();
+    const html = blocks
+      .map((block) => {
+        const lines = block.split("\n");
+        if (block.startsWith("## ")) {
+          const name = block.slice(3);
+          const key = id + ":" + slug(name);
+          if (keys.has(key) || lines.length !== 1) throw Error("Invalid section " + key);
+          keys.add(key);
+          const chart = diagram(key, label);
+          return `<h2 id="${key}">${esc(name)}<a href="#${key}" aria-label="链接到此节">#</a></h2>${chart}`;
+        }
+        if (block.startsWith("```")) {
+          if (lines.at(-1) !== "```") throw Error("Unclosed fence in " + id);
+          return "<pre><code>" + esc(lines.slice(1, -1).join("\n")) + "</code></pre>";
+        }
+        if (/^(- |\d+\. )/.test(block)) {
+          const tag = block.startsWith("-") ? "ul" : "ol";
+          return (
+            `<${tag}>` +
+            lines.map((l) => "<li>" + inline(l.replace(/^(?:-|\d+\.) /, "")) + "</li>").join("") +
+            `</${tag}>`
+          );
+        }
+        if (!block.startsWith("|")) return "<p>" + inline(block) + "</p>";
+        const cells = (l) =>
+          l
+            .split("|")
+            .slice(1, -1)
+            .map((x) => x.trim());
+        const headers = cells(lines[0]);
+        const count = headers.length;
+        if (lines.length < 3 || !cells(lines[1]).every((c) => /^:?-+:?$/.test(c)))
+          throw Error("Invalid table in " + id);
+        const row = (l, tag = "td") => {
+          const cols = cells(l);
+          if (cols.length !== count) throw Error("Table column mismatch: " + l);
+          const cellsHTML = cols
+            .map((x, i) =>
+              tag === "td"
+                ? `<td data-label="${esc(headers[i])}"><div>${inline(x)}</div></td>`
+                : `<th>${inline(x)}</th>`,
+            )
+            .join("");
+          if (tag === "th" || !["http", "cli", "kernel"].includes(id))
+            return "<tr>" + cellsHTML + "</tr>";
+          const key =
+            id +
+            ":" +
+            slug(
+              cols
+                .slice(0, id === "http" && !cols[1].startsWith("[") ? 2 : 1)
+                .map((c) => c.split("]")[0])
+                .join("-")
+                .replaceAll("*", "wildcard"),
+            );
+          if (keys.has(key)) throw Error("Duplicate reference row " + key);
+          keys.add(key);
+          return `<tr id="${key}">${cellsHTML}</tr>`;
+        };
+        return (
+          '<div class="gridtable" tabindex="0"><table><thead>' +
+          row(lines[0], "th") +
+          "</thead><tbody>" +
+          lines
+            .slice(2)
+            .map((l) => row(l))
+            .join("") +
+          "</tbody></table></div>"
+        );
+      })
+      .join("\n");
+    return `<article data-page="${esc(id)}" data-section="${esc(section)}" hidden><h1>${esc(title)}</h1>${html}</article>`;
+  }
+  const articles = [...pages.values()].map(render).join("\n");
+  const data = { packages, sources, pages: [...pages.values()], repo, revision, dirty };
+  const parts = {
+    CSS: template("viewer.css"),
+    SCRIPT: template("viewer.js"),
+    BODY: articles,
+    DATA: json(data),
+  };
+  new Script(parts.SCRIPT, { filename: "viewer.js" });
+  const html = template("viewer.html").replace(/\{\{(\w+)\}\}/g, (_, k) => {
+    if (!parts[k]) throw Error("Unknown reference template placeholder: " + k);
+    return parts[k];
+  });
+  const anchors = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+  for (const [, key] of html.matchAll(/href="#([^"]+)"/g)) {
+    if (!pages.has(key) && !anchors.has(key)) throw Error("Broken reference anchor: #" + key);
+  }
+  return {
+    html,
+    fileLines,
+    info: `${pages.size} pages · ${packages.length} packages · ${sources.length} source locations · ${revision.slice(0, 8)}${dirty ? " + worktree" : ""}`,
+  };
+}
+
+const [mode, port = "7368"] = process.argv.slice(2);
+if (mode && !["--serve", "--check"].includes(mode))
+  throw Error("Usage: node scripts/reference.mjs [--check | --serve [port]]");
+let result = reference();
+console.log("EMA Reference · " + result.info);
+if (mode === "--serve") {
+  // Only files already linked in the current reference. Never use a request value as a filesystem path.
+  createServer((req, res) => {
+    const [route, query] = req.url.split("?");
+    const source = new URLSearchParams(query).get("source");
+    const host = req.headers.host?.split(":")[0];
+    if (
+      !["127.0.0.1", "localhost"].includes(host) ||
+      !["GET", "HEAD"].includes(req.method) ||
+      !["/", "/docs/reference", "/docs/reference/"].includes(route) ||
+      (source && !result.fileLines.has(source))
+    ) {
+      res.writeHead(404).end();
+      return;
+    }
+    try {
+      if (!source) result = reference();
+      const html = !source
+        ? result.html
+        : `<!doctype html><meta charset="utf-8"><title>${esc(source)}</title>
+        <style>body{color-scheme:light dark;background:Canvas;color:CanvasText}pre{font:14px/1.65 monospace;width:max-content;min-width:100%}
+        a{color:GrayText;user-select:none;text-decoration:none}span{display:block;scroll-margin-top:25vh}span:target{background:#478fff35}</style>
+        <pre>${result.fileLines
+          .get(source)
+          .map(
+            (line, i) =>
+              `<span id="L${i + 1}"><a href="#L${i + 1}">${String(i + 1).padStart(5)}   </a>${esc(line)}</span>`,
+          )
+          .join("")}</pre>`;
+      res
+        .writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+          "Cross-Origin-Resource-Policy": "same-origin",
+        })
+        .end(html);
+    } catch (error) {
+      console.error(error);
+      res
+        .writeHead(500, { "Content-Type": "text/plain; charset=utf-8" })
+        .end("Reference check failed. See terminal.");
+    }
+  }).listen(Number(port), "127.0.0.1", () =>
+    console.log(`http://127.0.0.1:${port}/docs/reference`),
+  );
+} else if (!mode) {
+  const dest = path.join(root, "dist", folder, "index.html");
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(dest, result.html);
+  console.log(dest);
+}

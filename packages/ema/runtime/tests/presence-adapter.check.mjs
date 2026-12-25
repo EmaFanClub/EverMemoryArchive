@@ -32,17 +32,17 @@ test("a new invitation keeps its device choice under history pressure, not a pri
     const dialogue=Array.from({length:12},(_,i)=>({visitor:"风铃叮咚".repeat(18),self:"上次一起漫步".repeat(10),at:i+1}));
     const history={actor:"offline",space:"studio:chat",scenes:[],experience:[],dialogue};
     const fit=n=>actorProjection(history,"clock",n,true);
-    let refits=0;
-    const actor={...fit(4100),refit:n=>{refits++;return fit(n)}};
+    const actor={...fit(4100),refit:()=>assert.fail("device must not fit a private prompt")};
     const invitation={activity:"listen",when:"tonight"};
     const ask=(outsideLine,via="phone",item=invitation)=>adapter((_,wire,args)=>{
       assert.ok(wire.life.opening&&!wire.life.thought&&wire.life.media.length===2);
       assert.match(args.uniConfig.system_prompt,/invitation:/);
+      assert.doesNotMatch(JSON.stringify(args),/风铃叮咚|上次一起漫步|私人摘录/);
       assert.ok(Buffer.byteLength(args.uniConfig.system_prompt+args.messages[0].content_items[0].text)<=16384);
       return {action:"rest",seconds:300,via,reach:{choose:"try"},outsideLine,invitation:item};
     },{actor:{...actor}})({...q,notice:"x".repeat(1200),lines:["正文","私人摘录"]});
     const offered=await ask("今晚一起听歌吗？♪");
-    assert.ok(refits>0&&offered.lifeUpdate.external);
+    assert.ok(offered.lifeUpdate.external);
     assert.deepEqual(offered.lifeUpdate.invitation,invitation);
     assert.ok((await ask("2页")).lifeUpdate.external);
     for(const result of [await ask("我想念私人摘录。"),await ask("天气如何？","unknown")])

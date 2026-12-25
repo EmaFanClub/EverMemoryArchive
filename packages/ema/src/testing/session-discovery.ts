@@ -71,7 +71,7 @@ export interface DiscoveredAgentRouteSession {
 /**
  * Discovers the latest forkable router session for a persona/agent in priority order:
  * 1. Explicit `EMA_FORK_SESSION_ID` environment variable
- * 2. Active `worldRouteSessionId` in `chat-session.json`
+ * 2. Active Actor transport in `chat-session.json` (including legacy logs)
  * 3. Latest persisted Penguin trace shard under `agents/<agentId>/traces/**`
  */
 export function discoverLatestAgentRouteSession(options: {
@@ -110,10 +110,11 @@ export function discoverLatestAgentRouteSession(options: {
   );
   if (fs.existsSync(chatPath)) {
     try {
-      const raw = JSON.parse(fs.readFileSync(chatPath, "utf8")) as {
-        worldRouteSessionId?: string;
-      };
-      const sid = raw.worldRouteSessionId?.trim();
+      const raw = JSON.parse(fs.readFileSync(chatPath, "utf8"));
+      // Only explicit test replays use transport handles, including old archives.
+      const session = raw.actorSession;
+      if (session && (session.transport !== "penguin" || !session.handle)) return null;
+      const sid = session ? session.handle : raw.worldRouteSessionId?.trim();
       if (sid) {
         return {
           personaId: options.personaId,

@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { stringify as stringifyToml } from "smol-toml";
@@ -10,7 +9,7 @@ import {
   buildLinuxBwrapWhitelistArgs,
   buildMacosSeatbeltWhitelistProfile,
   buildWindowsWslBwrapWhitelistArgs,
-  ensureSharedWorldServer,
+  createWorldHubInstance,
   loadEmaAgentConfig,
   loadEmaGlobalConfig,
   resolveQQBotAppSecret,
@@ -139,37 +138,15 @@ describe("Sol-Review Wave S1 Security Regressions (packages/ema)", () => {
     expect(args.join(" ")).toContain("--remount-ro /home");
   });
 
-  it("P0-10: standalone world HTTP server rejects bodies exceeding EMA_ROUTER_MAX_BODY_BYTES with 413", async () => {
-    const hub = await ensureSharedWorldServer({ configPath: globalConfigPath, extraWorlds: [] });
+  it("P0-10: the hosted World router rejects oversized bodies with 413", async () => {
+    const hub = createWorldHubInstance({ configPath: globalConfigPath });
     try {
-      const addr = hub.httpServer?.address();
-      const port = typeof addr === "object" && addr ? addr.port : hub.port;
-
-      const status = await new Promise<number>((resolve, reject) => {
-        const req = http.request(
-          {
-            hostname: "127.0.0.1",
-            port,
-            path: "/world/channel/parts",
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              "content-length": String(EMA_ROUTER_MAX_BODY_BYTES + 1024),
-            },
-          },
-          (res) => {
-            res.resume();
-            resolve(res.statusCode ?? 0);
-          },
-        );
-        req.on("error", () => {
-          // Socket may be destroyed after 413 response; ignore ECONNRESET if response already received
-        });
-        req.write(Buffer.alloc(1024, 0x61));
-        req.end();
-        setTimeout(() => reject(new Error("timeout waiting for 413")), 5000).unref();
+      const response = await hub.router.app.request("/world/channel/parts", {
+        method: "POST",
+        headers: { "content-length": String(EMA_ROUTER_MAX_BODY_BYTES + 1024) },
+        body: "x",
       });
-      expect(status).toBe(413);
+      expect(response.status).toBe(413);
     } finally {
       hub.dispose();
     }

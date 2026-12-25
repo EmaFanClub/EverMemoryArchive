@@ -193,6 +193,8 @@ class PenguinBrowserTransport implements BrowserPageTransport {
   }
 }
 
+class MissingBuiltinSession extends Error {}
+
 class PenguinBrowserContext {
   private openPages: UnifiedBrowserPage[] = [];
   private closed = false;
@@ -218,7 +220,9 @@ class PenguinBrowserContext {
     });
     if (!res.ok) {
       const txt = await res.text().catch(() => "");
-      throw new Error(`[PenguinBrowser] Failed to open tab (${res.status}): ${txt}`);
+      const message = `[PenguinBrowser] Failed to open tab (${res.status}): ${txt}`;
+      if (res.status === 422 && /\bno_such_session\b/.test(txt)) throw new MissingBuiltinSession(message);
+      throw new Error(message);
     }
     const data = (await res.json()) as { tab?: { id: number } };
     if (typeof data?.tab?.id !== "number") {
@@ -328,7 +332,27 @@ export async function loadChromiumLauncher(explicitExecutablePath?: string): Pro
   if (!explicitExecutablePath && process.env.EMA_DISABLE_PENGUIN_BROWSER !== "1") {
     const probe = await probePenguinBuiltinBrowser();
     if (probe.available && probe.connection) {
-      return createPenguinBuiltinBrowserLauncher(probe.connection);
+      const builtin = createPenguinBuiltinBrowserLauncher(probe.connection);
+      if (probe.backend !== "builtin") return builtin;
+      return {
+        ...builtin,
+        async launchPersistentContext(dir: string, options: CdpLaunchOptions = {}) {
+          try {
+            return await builtin.launchPersistentContext(dir, options);
+          } catch (err) {
+            // The host can report ready while it has no browser session.
+            // Only switch before the first tab exists, never replay a page action.
+            if (!(err instanceof MissingBuiltinSession)) throw err;
+            if (!resolveSystemChromeExecutablePath(options.executablePath)) throw err;
+            // Keep native Chrome sandboxed and headless previews silent.
+            const args = (options.args ?? []).filter(
+              (arg) => arg !== "--no-sandbox" && arg !== "--disable-setuid-sandbox",
+            );
+            if (options.headless !== false) args.push("--mute-audio", "--autoplay-policy=user-gesture-required");
+            return createNativeCdpChromiumLauncher().launchPersistentContext(dir, { ...options, args });
+          }
+        },
+      };
     }
   }
   const localChrome = resolveSystemChromeExecutablePath(explicitExecutablePath);

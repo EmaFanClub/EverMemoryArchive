@@ -13,7 +13,9 @@ import path from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { loadEmaGlobalConfig } from "../config.js";
 import type { DialogueMode } from "./profile.js";
+import { prefixMemory } from "./actor-memory.js";
 
+export const ACTOR_MEMORY_MARKER = "<!-- EMA_SCOPED_MEMORY_V1 -->";
 export const NATIVE_DIALOGUE_MARKER = "<!-- EMA_DIALOGUE_NATIVE_V1 -->";
 import type {
   CompanionPersonality,
@@ -349,6 +351,7 @@ export function renderCompanionAgentsMd(
     protagonistName?: string;
     l1MemoryIndex?: EpochMemoryIndexItem[];
     preservedProtocolBlocks?: string[];
+    foreground?: boolean;
     dialogue?: DialogueMode;
   },
 ): string {
@@ -432,10 +435,12 @@ ${exemplarsSection}`;
   const memory = `---
 
 ## 7. 情景记忆索引 (In-Context MemoryIndex — ${totalMemoryDesc})
-以下是你（${personality.name}）与${protagonist}及同伴们共同经历并沉淀的记忆目录（有损索引/地图）。在日常闲聊时可直接参考；标注「私域」的记忆来自私聊场景，在公开群聊中请自行把握分寸、避免直接泄露对方私密内容。
+${options?.foreground ? ACTOR_MEMORY_MARKER + "\n" : ""}以下是你（${personality.name}）与${protagonist}及同伴们共同经历并沉淀的记忆目录（有损索引/地图）。
 **原文保真铁律（RFC-0009 \`r_k = retrieve\`）**：每条开头的 \`sceneId\` 均指向不可变冷归档逐字原文。凡涉及精确原话、标语、条文、数字、具体日期或下方索引未逐字写明的重要细节，**严禁凭印象猜测或编造**——必须先按对应的 \`sceneId\` 调用 \`ema memory read <sceneId>\`（若在 L1 阶段汇总中，先调用 \`ema memory epoch <epochId>\` 展开子幕 \`sceneId\`）核对逐字原文后再作答；若原文中确实未提及，直接坦诚说明未提及。
 
-${formatMemoryIndexMarkdown(memoryIndex, l1MemoryIndex)}`;
+${options?.foreground && !activeL0Count && !l1MemoryIndex.length
+    ? "当下可见的经历随情境提供。"
+    : formatMemoryIndexMarkdown(memoryIndex, l1MemoryIndex)}`;
 
   if (options?.dialogue === "native") {
     // Identity and evidence live across models. The examples, frequency targets
@@ -503,8 +508,8 @@ export function syncCompanionAgentState(options: {
   // A background sync without a policy argument must not switch a live actor back to assisted.
   let dialogue = options.dialogue;
   let preservedProtocolBlocks: string[] = [];
-  if (options.preserveProtocolBlocks !== false && fs.existsSync(agentsMdPath)) {
-    const existingMd = fs.readFileSync(agentsMdPath, "utf8");
+  const existingMd = fs.existsSync(agentsMdPath) ? fs.readFileSync(agentsMdPath, "utf8") : undefined;
+  if (options.preserveProtocolBlocks !== false && existingMd) {
     if (!dialogue && existingMd.startsWith(NATIVE_DIALOGUE_MARKER)) dialogue = "native";
     preservedProtocolBlocks = extractPreservedProtocolBlocks(existingMd);
   }
@@ -522,23 +527,27 @@ export function syncCompanionAgentState(options: {
     ? [effectiveStyleAnchor, ...nonStyleBlocks]
     : nonStyleBlocks;
 
-  const mdContent = renderCompanionAgentsMd(options.personality, options.memoryIndex, {
-    dialogue,
+  const shared = prefixMemory(options.memoryIndex, options.l1MemoryIndex);
+  const mdContent = renderCompanionAgentsMd(options.personality, shared.memoryIndex, {
+    dialogue, foreground: true,
     protagonistName: options.protagonistName,
-    l1MemoryIndex: options.l1MemoryIndex,
+    l1MemoryIndex: shared.l1MemoryIndex,
     preservedProtocolBlocks,
   });
-  const agentsTmp = `${agentsMdPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  try {
-    fs.writeFileSync(agentsTmp, mdContent, "utf8");
-    fs.renameSync(agentsTmp, agentsMdPath);
-  } catch (err) {
+  // Scoped memory changes no longer rewrite the global prompt on idle.
+  if (mdContent !== existingMd) {
+    const agentsTmp = `${agentsMdPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     try {
-      if (fs.existsSync(agentsTmp)) fs.unlinkSync(agentsTmp);
-    } catch {
-      // Ignore cleanup error
+      fs.writeFileSync(agentsTmp, mdContent, "utf8");
+      fs.renameSync(agentsTmp, agentsMdPath);
+    } catch (err) {
+      try {
+        if (fs.existsSync(agentsTmp)) fs.unlinkSync(agentsTmp);
+      } catch {
+        // Ignore cleanup error
+      }
+      throw err;
     }
-    throw err;
   }
 
   if (options.thinkingLevel && fs.existsSync(systemConfigPath)) {

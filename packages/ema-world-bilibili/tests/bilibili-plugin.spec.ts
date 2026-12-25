@@ -9,6 +9,7 @@ import {
 import plugin, {
   BilibiliWorld,
   EmaWorldBilibiliPlugin,
+  createWorld,
   PACKAGE_NAME,
   WORLD_ID,
 } from "../src/index.js";
@@ -21,12 +22,13 @@ describe("@penguinharness/ema-world-bilibili", () => {
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-world-bilibili-test-"));
     try {
-      const cfg = ensureEmaGlobalConfig(path.join(tmpDir, "ema.toml"));
+      const cfg = ensureEmaGlobalConfig({ dataRoot: tmpDir });
       const dbPath = path.join(tmpDir, "bilibili-world.sqlite");
       const store = SqliteWorldStore.open(path.join(tmpDir, "store.sqlite"), WORLD_ID);
       try {
         const instance = new EmaWorldBilibiliPlugin();
-        const world = instance.world({ config: cfg, store, dbPath });
+        expect(instance.world().moduleUrl).toMatch(/^file:/);
+        const world = createWorld({ config: cfg, store, dbPath });
         expect(world).toBeInstanceOf(BilibiliWorld);
         world.dispose?.();
       } finally {

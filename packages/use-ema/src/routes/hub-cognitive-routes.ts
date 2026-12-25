@@ -3,17 +3,15 @@ import {
   normalizeSelfScheduleKind,
   parseSelfScheduleTimeSpec,
   validateBudgetPolicyConfig,
-  type SharedWorldHub,
+  type EmaGlobalConfig,
+  type EmaRouteContext,
+  type SimpleEmaRouter,
 } from "@prism-shadow/EverMemoryArchive";
-import {
-  assertSafeId,
-  getOrCreateBudgetLedgerForPersona,
-  getPersonaChatState,
-  listPersonas,
-  readCompanionActivityStatusSnapshot,
-  readCompanionDreamStatusSnapshot,
-  syncDreamTelemetryIntoBudgetLedger,
-} from "../module.js";
+import { assertSafeId } from "../shared.js";
+import { getOrCreateBudgetLedgerForPersona, syncDreamTelemetryIntoBudgetLedger } from "../services/budget-ledger.js";
+import { readCompanionActivityStatusSnapshot, readCompanionDreamStatusSnapshot } from "../services/companion-lifecycle.js";
+import { readSavedChat } from "../services/chat-session.js";
+import { listPersonaIds } from "../services/persona-store.js";
 import { routeTupleKey, type CompanionRuntime } from "../services/companion-runtime.js";
 import type { SenseRuntime } from "../services/sense-runtime.js";
 
@@ -26,13 +24,39 @@ function jsonRes(body: unknown, status: number, noStore = false): Response {
   });
 }
 
+function commandBody(ctx: EmaRouteContext) {
+  if (ctx.method !== "POST") return jsonRes({ error: "POST required." }, 405);
+  if (ctx.body !== undefined && (!ctx.body || typeof ctx.body !== "object" || Array.isArray(ctx.body))) {
+    return jsonRes({ error: "JSON object body required." }, 400);
+  }
+  const body = (ctx.body ?? {}) as Record<string, unknown>;
+  if (body.personaId !== undefined && typeof body.personaId !== "string") {
+    return jsonRes({ error: "personaId must be a string." }, 400);
+  }
+  return body;
+}
+
+// Unlike schedule inspection, neither manual action can select an arbitrary first persona.
+function commandPersona(raw: unknown, cfg: EmaGlobalConfig) {
+  const id = (typeof raw === "string" && raw.trim()) || cfg.world.qqbot?.defaultPersona;
+  if (!id) return jsonRes({ error: "personaId is required." }, 400);
+  let personaId: string;
+  try {
+    personaId = assertSafeId(id, "personaId");
+  } catch (err) {
+    return jsonRes({ error: err instanceof Error ? err.message : "Invalid personaId." }, 400);
+  }
+  return listPersonaIds(cfg.personasDir).includes(personaId)
+    ? personaId : jsonRes({ error: `Persona "${personaId}" not found.` }, 404);
+}
+
 export interface HubCognitiveRoutesDeps {
   companion: CompanionRuntime;
   senses: SenseRuntime;
 }
 
 /**
- * Registers runtime control & introspection routes on the shared `WorldHub`:
+ * Registers runtime control & introspection routes in UseEma:
  *   - `/world/defer`, `/world/pending`
  *   - `/world/dream/status`, `/world/dream/trigger`
  *   - `/world/activity/status`, `/world/activity/tick`
@@ -40,7 +64,7 @@ export interface HubCognitiveRoutesDeps {
  *   - `/world/budget/status`
  */
 export function registerHubCognitiveRoutes(
-  hub: SharedWorldHub,
+  host: { router: SimpleEmaRouter },
   deps: HubCognitiveRoutesDeps,
 ): void {
   const { companion, senses } = deps;
@@ -55,7 +79,7 @@ export function registerHubCognitiveRoutes(
     getOrCreateMicroDreamCoordinator,
   } = companion;
 
-  hub.router.serve(
+  host.router.serve(
     "/world/defer",
     async (ctx) => {
       if (ctx.method === "GET") {
@@ -92,7 +116,7 @@ export function registerHubCognitiveRoutes(
     "Non-blocking interruptible channel patience defer",
   );
 
-  hub.router.serve(
+  host.router.serve(
     "/world/pending",
     (ctx) => {
       const channelId = ctx.query.get("channel")?.trim() || undefined;
@@ -110,63 +134,44 @@ export function registerHubCognitiveRoutes(
     "Inspect unread pending inbound messages in InputBatcher",
   );
 
-  hub.router.serve(
-    "/world/dream/status",
-    (ctx) => {
-      if (ctx.method !== "GET") {
-        return jsonRes({ error: "GET required." }, 405);
+  // Only inspect an existing worker or its on-disk snapshot. Never start a clock here.
+  function serveStatus(kind: "activity" | "dream", description: string) {
+    const activity = kind === "activity";
+    const live = activity ? activitySchedulers : microDreamCoordinators;
+    const ok = (body: object) => activity ? jsonRes(body, 200, true) : body;
+    host.router.serve(`/world/${kind}/status`, ctx => {
+      if (ctx.method !== "GET") return jsonRes({ error: "GET required." }, 405, activity);
+      const filter = ctx.query.get("persona")?.trim();
+      if (!filter) {
+        const personas: Record<string, unknown> = {};
+        for (const [id, worker] of live) personas[id] = worker.getStatus();
+        return ok({ ok: true, personas });
       }
-      const personaFilter = ctx.query.get("persona")?.trim() || undefined;
-      const latestCfg = loadLatestConfig();
-      if (personaFilter) {
-        let safeId: string;
-        try {
-          safeId = assertSafeId(personaFilter, "persona");
-        } catch (err) {
-          return jsonRes(
-            { error: err instanceof Error ? err.message : "Invalid persona id." },
-            400,
-          );
-        }
-        const existing = microDreamCoordinators.get(safeId);
-        if (existing) {
-          return { ok: true, personaId: safeId, status: existing.getStatus() };
-        }
-        const snapshot = readCompanionDreamStatusSnapshot({
-          personaId: safeId,
-          personasDir: latestCfg.personasDir,
-          globalCfg: latestCfg,
-        });
-        if (!snapshot) {
-          return jsonRes({ error: `Persona "${safeId}" not found.` }, 404);
-        }
-        return { ok: true, personaId: safeId, status: snapshot };
+      let personaId: string;
+      try {
+        personaId = assertSafeId(filter, "persona");
+      } catch (err) {
+        return jsonRes({ error: err instanceof Error ? err.message : "Invalid persona id." }, 400, activity);
       }
-      const personas: Record<string, unknown> = {};
-      for (const [pid, coord] of microDreamCoordinators.entries()) {
-        personas[pid] = coord.getStatus();
-      }
-      return { ok: true, personas };
-    },
-    "Read-only inspection of D_0 / D_1 micro-dream status and Memory Index byte budget",
-  );
+      const worker = live.get(personaId);
+      if (worker) return ok({ ok: true, personaId, status: worker.getStatus() });
+      const globalCfg = loadLatestConfig();
+      const options = { personaId, globalCfg, personasDir: globalCfg.personasDir };
+      const status = activity ? readCompanionActivityStatusSnapshot(options)?.status
+        : readCompanionDreamStatusSnapshot(options);
+      if (!status) return jsonRes({ error: `Persona "${personaId}" not found.` }, 404, activity);
+      return ok({ ok: true, personaId, status });
+    }, description);
+  }
 
-  hub.router.serve(
+  serveStatus("dream", "Read-only inspection of D_0 / D_1 micro-dream status and Memory Index byte budget");
+  serveStatus("activity", "Read-only summary inspection of Open Loops, Dream Journal & Quiet Policy status");
+
+  host.router.serve(
     "/world/dream/trigger",
     async (ctx) => {
-      if (ctx.method !== "POST") {
-        return jsonRes({ error: "POST required." }, 405);
-      }
-      if (
-        ctx.body !== undefined &&
-        (typeof ctx.body !== "object" || ctx.body === null || Array.isArray(ctx.body))
-      ) {
-        return jsonRes({ error: "JSON object body required." }, 400);
-      }
-      const body = (ctx.body ?? {}) as Record<string, unknown>;
-      if (body.personaId !== undefined && typeof body.personaId !== "string") {
-        return jsonRes({ error: "personaId must be a string." }, 400);
-      }
+      const body = commandBody(ctx);
+      if (body instanceof Response) return body;
       if (
         body.mode !== undefined &&
         body.mode !== "d0" &&
@@ -186,30 +191,18 @@ export function registerHubCognitiveRoutes(
       }
 
       const latestCfg = loadLatestConfig();
-      const rawPersonaId =
-        (typeof body.personaId === "string" && body.personaId.trim()) ||
-        latestCfg.world.qqbot?.defaultPersona ||
-        "";
-      if (!rawPersonaId) {
-        return jsonRes({ error: "personaId is required." }, 400);
+      const personaId = commandPersona(body.personaId, latestCfg);
+      if (personaId instanceof Response) return personaId;
+      const mode = body.mode ?? "d0";
+      const sessionId = mode === "d0" ? readSavedChat(personaId, latestCfg.personasDir)?.actorSession?.id : undefined;
+      if (mode === "d0" && !sessionId) {
+        return jsonRes({ error: `No committed Actor session for ${personaId}.` }, 400);
       }
-      let personaId: string;
-      try {
-        personaId = assertSafeId(rawPersonaId, "personaId");
-      } catch (err) {
-        return jsonRes({ error: err instanceof Error ? err.message : "Invalid personaId." }, 400);
-      }
-      const validPersonaIds = new Set(listPersonas(latestCfg.personasDir).map((p) => p.id));
-      if (!validPersonaIds.has(personaId)) {
-        return jsonRes({ error: `Persona "${personaId}" not found.` }, 404);
-      }
-
       const coord = getOrCreateMicroDreamCoordinator(personaId, latestCfg);
       if (!coord) {
         return jsonRes({ error: `Unable to initialize coordinator for ${personaId}.` }, 500);
       }
 
-      const mode = (body.mode as "d0" | "d1" | "flush_idle" | undefined) ?? "d0";
       if (mode === "d1") {
         const result = await coord.triggerD1({ force: true });
         if (!result) {
@@ -237,11 +230,6 @@ export function registerHubCognitiveRoutes(
         await coord.flushOnIdle();
         return { ok: true, personaId, mode, status: coord.getStatus() };
       }
-      const chat = getPersonaChatState(personaId, latestCfg.personasDir);
-      const sessionId = chat.worldRouteSessionId?.trim() || "";
-      if (!sessionId) {
-        return jsonRes({ error: `No active routeSessionId bound for ${personaId}.` }, 400);
-      }
       const result = await coord.triggerD0(sessionId, {
         forceSyncAgentsMd: body.forceSyncAgentsMd === true,
       });
@@ -268,49 +256,7 @@ export function registerHubCognitiveRoutes(
     "Manually trigger D_0 micro-dream, D_1 compression dream, or idle flush",
   );
 
-  hub.router.serve(
-    "/world/activity/status",
-    (ctx) => {
-      if (ctx.method !== "GET") {
-        return jsonRes({ error: "GET required." }, 405, true);
-      }
-      const personaFilter = ctx.query.get("persona")?.trim() || undefined;
-      const latestCfg = loadLatestConfig();
-      if (personaFilter) {
-        let safeId: string;
-        try {
-          safeId = assertSafeId(personaFilter, "persona");
-        } catch (err) {
-          return jsonRes(
-            { error: err instanceof Error ? err.message : "Invalid persona id." },
-            400,
-            true,
-          );
-        }
-        const existing = activitySchedulers.get(safeId);
-        if (existing) {
-          return jsonRes({ ok: true, personaId: safeId, status: existing.getStatus() }, 200, true);
-        }
-        const snap = readCompanionActivityStatusSnapshot({
-          personaId: safeId,
-          personasDir: latestCfg.personasDir,
-          globalCfg: latestCfg,
-        });
-        if (!snap) {
-          return jsonRes({ error: `Persona "${safeId}" not found.` }, 404, true);
-        }
-        return jsonRes({ ok: true, personaId: safeId, status: snap.status }, 200, true);
-      }
-      const personas: Record<string, unknown> = {};
-      for (const [pid, sched] of activitySchedulers.entries()) {
-        personas[pid] = sched.getStatus();
-      }
-      return jsonRes({ ok: true, personas }, 200, true);
-    },
-    "Read-only summary inspection of Open Loops, Dream Journal & Quiet Policy status",
-  );
-
-  hub.router.serve(
+  host.router.serve(
     "/world/senses/status",
     (ctx) => {
       if (ctx.method !== "GET") {
@@ -322,22 +268,11 @@ export function registerHubCognitiveRoutes(
     "Read-only secret-free status of configured Senses (TTS & STT / SILK voice codecs)",
   );
 
-  hub.router.serve(
+  host.router.serve(
     "/world/activity/tick",
     async (ctx) => {
-      if (ctx.method !== "POST") {
-        return jsonRes({ error: "POST required." }, 405);
-      }
-      if (
-        ctx.body !== undefined &&
-        (typeof ctx.body !== "object" || ctx.body === null || Array.isArray(ctx.body))
-      ) {
-        return jsonRes({ error: "JSON object body required." }, 400);
-      }
-      const body = (ctx.body ?? {}) as Record<string, unknown>;
-      if (body.personaId !== undefined && typeof body.personaId !== "string") {
-        return jsonRes({ error: "personaId must be a string." }, 400);
-      }
+      const body = commandBody(ctx);
+      if (body instanceof Response) return body;
       if (body.dryRun !== undefined && typeof body.dryRun !== "boolean") {
         return jsonRes({ error: "dryRun must be a boolean." }, 400);
       }
@@ -345,23 +280,8 @@ export function registerHubCognitiveRoutes(
         return jsonRes({ error: "preview must be a boolean." }, 400);
       }
       const latestCfg = loadLatestConfig();
-      const rawPersonaId =
-        (typeof body.personaId === "string" && body.personaId.trim()) ||
-        latestCfg.world.qqbot?.defaultPersona ||
-        "";
-      if (!rawPersonaId) {
-        return jsonRes({ error: "personaId is required." }, 400);
-      }
-      let personaId: string;
-      try {
-        personaId = assertSafeId(rawPersonaId, "personaId");
-      } catch (err) {
-        return jsonRes({ error: err instanceof Error ? err.message : "Invalid personaId." }, 400);
-      }
-      const validIds = new Set(listPersonas(latestCfg.personasDir).map((p) => p.id));
-      if (!validIds.has(personaId)) {
-        return jsonRes({ error: `Persona "${personaId}" not found.` }, 404);
-      }
+      const personaId = commandPersona(body.personaId, latestCfg);
+      if (personaId instanceof Response) return personaId;
       // Default to zero-side-effect local dryRun=true; `preview: true` runs read-only eval; live requires `dryRun: false`!
       const preview = body.preview === true;
       const dryRun = preview ? false : body.dryRun !== false;
@@ -392,16 +312,16 @@ export function registerHubCognitiveRoutes(
     "Manually trigger an autonomous Open-Loop & Ambient Activity tick (defaults to dryRun: true)",
   );
 
-  hub.router.serve(
+  host.router.serve(
     "/world/schedule",
     (ctx) => {
       const latestCfg = loadLatestConfig();
-      const validIds = new Set(listPersonas(latestCfg.personasDir).map((p) => p.id));
+      const validIds = listPersonaIds(latestCfg.personasDir);
       const resolvePersonaId = (raw?: unknown): string | Response => {
         const candidate =
           (typeof raw === "string" && raw.trim()) ||
           latestCfg.world.qqbot?.defaultPersona ||
-          [...validIds][0] ||
+          validIds[0] ||
           "";
         if (!candidate) {
           return jsonRes({ error: "personaId is required." }, 400, true);
@@ -416,7 +336,7 @@ export function registerHubCognitiveRoutes(
             true,
           );
         }
-        if (!validIds.has(safeId)) {
+        if (!validIds.includes(safeId)) {
           return jsonRes({ error: `Persona "${safeId}" not found.` }, 404, true);
         }
         return safeId;
@@ -558,14 +478,14 @@ export function registerHubCognitiveRoutes(
     "Companion-owned Self-Schedule (create, list, cancel future wakeups)",
   );
 
-  hub.router.serve(
+  host.router.serve(
     "/world/budget/status",
     (ctx) => {
       const latest = loadLatestConfig();
       const rawPid =
         ctx.query?.get("personaId")?.trim() ||
         latest.world.qqbot?.defaultPersona ||
-        listPersonas(latest.personasDir)[0]?.id ||
+        listPersonaIds(latest.personasDir)[0] ||
         "";
       let safePid = "";
       try {

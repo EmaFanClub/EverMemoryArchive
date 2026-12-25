@@ -91,8 +91,7 @@ ema world post /world/bilibili/actions/watch --body '{"bvid":"BV...","maxFrames"
 - `browse` only sees titles; `inspect` reads L1 metadata/comments (`metadata_only`, includes `coverUrl`); `watch` sees keyframes (`frames`); `listen` hears real audio (`audio_clip` / `audio_full`).
 - **Factual honesty boundary**: never pretend you heard a song or saw video frames if you only have `metadata_only`. If leisure budget degraded the call, be honest about it. Pass `"trigger":"user_request"` when the user explicitly asked you to listen/watch.
 
-## 6. Verbatim Memory, Context & Memos
+## 6. Verbatim Memory & Memos
 - Exact quotes/numbers/facts: `ema memory read <sceneId>` (or `ema memory epoch <epochId>` for L1 epochs) before answering—never guess from summaries.
-- Shared topics & ongoing threads: `ema memory context`.
 - Personal memos: `ema memo ls --scope "<Channel>"` / `ema memo add --scope "<Channel>" --title "..."`.
 - Long background tasks: `run_subagent(run_in_background: true)`.

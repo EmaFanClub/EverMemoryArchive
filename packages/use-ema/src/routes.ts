@@ -56,13 +56,11 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
       if (c.req.method !== "GET" && !/^application\/json(?:\s*;|$)/i.test(c.req.header("content-type") ?? ""))
         return c.json({ error: "JSON required." }, 415);
     }
-    if (subPath === "/access/worlds") return worldAccessRoute(c.req.raw, deps.worldHub?.access);
+    if (subPath === "/access/worlds") return worldAccessRoute(c.req.raw, deps.worldClient?.access);
     if (subPath === "/desktop/vrc") return vrcDesktop(c.req.raw);
 
-    // Pass /world/* requests directly to the in-process SharedWorldHub Hono app so
-    // exact raw body bytes, signature headers (e.g. X-Signature-Ed25519), and streaming
-    // responses are preserved without JSON re-serialization.
-    if (deps.worldHub && (subPath === "/world" || subPath.startsWith("/world/"))) {
+    // Keep the original signed bytes and headers. Run delivery policy on the host before IPC.
+    if (deps.worldClient && (subPath === "/world" || subPath.startsWith("/world/"))) {
       const targetUrl = new URL(`${subPath}${reqUrl.search}`, reqUrl.origin);
       const rawReq = c.req.raw;
       const hasBody = rawReq.method !== "GET" && rawReq.method !== "HEAD";
@@ -124,9 +122,10 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
       const forwarded = new Request(targetUrl.toString(), {
         method: rawReq.method,
         headers: rawReq.headers,
+        signal: rawReq.signal,
         body: bodyBytes ? Buffer.from(bodyBytes) : undefined,
       });
-      const response = await deps.worldHub.router.app.fetch(forwarded);
+      const response = await deps.worldClient.router.app.fetch(forwarded);
       if (response.ok && msgPostMatch && proactiveBrake?.recordDeliveryAfterSend) {
         const receipt = await response.clone().json().catch(() => null);
         const [id] = acknowledgedMessageIds(receipt, decodeURIComponent(msgPostMatch[1]), channel);

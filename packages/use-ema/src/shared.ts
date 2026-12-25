@@ -4,8 +4,8 @@ import * as path from "node:path";
 import {
   ensureEmaGlobalConfig,
   type EmaGlobalConfig,
-  type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
+import type { WorldClient } from "./world-client.js";
 import type { BuiltinPersonaEntry } from "./persona-contract.js";
 import type { EmaWorldContribution } from "./world-contract.js";
 
@@ -60,8 +60,8 @@ export interface UseEmaRuntimeOptions {
   builtinPersonas?: readonly BuiltinPersonaEntry[];
   /** Horizontal world plugins contributed via `UseEmaPlugin.worlds`. */
   worldPlugins?: readonly EmaWorldContribution[];
-  /** In-process `SharedWorldHub` hosted by `UseEmaPlugin`. */
-  worldHub?: SharedWorldHub;
+  /** Parent routes and the port of the single owned World child. */
+  worldClient?: WorldClient;
 }
 
 export const SAFE_SEGMENT_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;

@@ -65,16 +65,7 @@ describe("BilibiliWorld Workbench QR Login Flow (bilibili-profile)", () => {
       }),
     });
 
-    const dummyRegistry = {
-      register: () => ({ dispose: () => {} }),
-      get: () => undefined,
-      list: () => [],
-    };
-    const handle = world.start({
-      router,
-      inputBatcher: { push: () => {}, onBatch: () => ({ dispose: () => {} }) },
-      registry: dummyRegistry as any,
-    });
+    const handle = world.start({ router });
 
     try {
       // 1. Initial status is idle and unauthenticated

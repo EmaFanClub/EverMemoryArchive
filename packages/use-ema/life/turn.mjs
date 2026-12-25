@@ -1,5 +1,3 @@
-import {randomUUID} from 'node:crypto'
-
 // These are capabilities of this executor, not identities or scripts.
 // The same rules and the same actor apply regardless of who is in view.
 const instructions=[
@@ -17,13 +15,132 @@ const clockProtocol=[instructions[0],
  'clock：按时考虑，不推断人在或离开。不填 focus/hold/publicLine/skill/touch。选择不等于做成。',
  ...instructions.slice(3)].join('\n')
 
+// The same actor can put down the phone and do something else. Project the
+// actual choices, not Studio chat, a visitor, a private theme, a page or a
+// screen, into the World session. Never spread the private observation here.
+async function visionMenu(state,frame){
+ if(!state.contact||!Array.isArray(frame?.targets))return {visionOffered:false,prompt:""}
+ const {details,roomEntities}=await import('./eye-world.mjs')
+ const sight=await import(new URL('./vision.ts',import.meta.url))
+ const packet=frame.image?sight.visualPacket(frame,roomEntities):undefined
+ const prompt=sight.viewPrompt(frame.targets.filter(t=>Object.hasOwn(roomEntities,t)),packet?frame.age:undefined,details)
+ return {sight,details,packet,visionOffered:true,prompt}
+}
+
+function observeDevice(state,opportunity,labels,vision){
+ const {at,places,seats,hand,near,lastPageRead}=state.habitat
+ const {media,opening,thought,last,company,want,notNow,needs}=state.life
+ const view={
+   event:state.event,time:state.time,current:state.current,allowed:state.allowed,
+   habitat:{at,places,seats,hand,lastPageRead,near:near?.map(({id,zone,canTake})=>({id,zone,canTake}))},
+   items:state.items?.map(([id])=>id),
+   ...(state.contact?{contact:state.contact,nearbySkills:state.nearbySkills,touches:state.touches}:{}),
+   life:{company,outside:true,media,opening,want,notNow,needs,thought:thought&&{id:thought.id,kind:thought.kind},
+     last:last?.via?{via:last.via,result:last.result}:undefined},
+ }
+ const rules=[
+   '到了自己考虑下一步的时间，没有新来信。本轮只选一次，不用工具。用一行 JSON 返回 action（从 allowed 选）、seconds（60–43200 秒后再考虑）。选择不是执行回执，outsideLine 只是待发送的草稿。',
+   'move 选 to；take、lower 或 open 选 index；read、next 可选座位 to 和 untilEnd:true。不必为了设备改变原来的事。',
+   state.allowed.map(k=>k+'='+labels[k]).join(' '),
+   state.contact?instructions[2]:'',vision.prompt,
+   '也可以保留或放下原来的念头（reach:{id,choose:wait/drop}），想做暂不可做的事可留 want:{name:notNow中的动作名}。',opportunity.contactPrompt
+ ].filter(Boolean).join('\n')
+ const decision={rules,view:JSON.stringify(view)}
+ return {request:{outside:true,decision},requestBytes:Buffer.byteLength(rules+decision.view),
+   included:[],reviewShown:false}
+}
+
+// Only the private observation needs a room, page, lens or association.
+// Do not assemble it and then try to redact it into a device turn.
+async function observeHome(state,actor,turn,opportunity,vision,bank,sub,sdk){
+  const {describeWorldActions,describeWorldFacts,hd0Catalog,hd0Labels,hd0LifeFacts,hd0SkillObject,hd0Fixture,hd0Book}=sdk
+  const event=state.event,personal=state.allowed
+  const quiet=event==='clock'&&!state.contact&&!state.window&&!personal.includes('attention')
+  let rules=protocol
+  // Prefer the common projection byte-for-byte. Only shrink optional material
+  // if the current observation actually fills the transport.
+  const facts=hd0LifeFacts(state)
+  const observed=describeWorldFacts(facts)
+  const describe=tags=>describeWorldActions("HD0",hd0Catalog,turn.menu,true,tags?hd0SkillObject:undefined)+
+    "\nX 标识同一物件，菜单不是视野，编号不是权限。可选 target 核对动作的物件，不替代 index/to。勿朗读标记。\n"+observed+
+    "\n家里的物件和日常进度不依赖谁在场。home.nowDoing 优先于底层姿势。myCupMl 和 otherCupMl 是茶几上自己和对方的杯量；refill 是可选的给对方续茶，不是邀请、代喝或必须回应的要求，杯子不证明人在场。recentNearby 仅是眼前可见的近期变化（从早到晚）；不等于有人叫你、邀请或要你停下。moistureDust 依次为湿度和积灰百分比。独立生活直接从 allowed 选 action，不填 skill 或 to。myPlate 是自己、otherPlate 是对方那一份（0 无，1 已备好，2 吃完了）。meal 只吃自己的，清洗不收走对方未动的那一份。一次只做一件事，做饭不等于吃完，晾晒要等干；seconds 决定你下一次想起身的时间，不必为了有人来改变安排。电视、膝枕或共同游戏需要对方在场和单独确认。不能自行打开别人的屏幕或账号。"
+  let world=describe(true)
+  if(!state.window&&["clock","presence"].includes(event))rules+='\n若一件牵挂确实指向眼前某件物品，wish 可用 target 绑定具体物件 ID（茶具 tea、餐具 dishes、灯 lamp、窗帘 curtain、晾衣架 rack、空调 cooler、盆栽 plant.living/plant.shelf/plant.desk/plant.balcony），与 book、place 三选一。完全可省略。它不会安排任务。'
+  if(state.nearbyChanges)rules+='\nvia 仅说明关联：delivery 是你实际交给对方的这一份，concern 对应尚未放下的牵挂，experience 来自你回顾过的实际经历。都不证明对方的感受，不要求你反应。'
+  if(state.nearbyChanges)rules+='\nnearbyChanges 是刚才同处一处时观察到的物件变化（前值、峰值、现值和合并次数）。不是有人呼唤、邀请或暗示需求，不证明动机。'
+  if(state.window===true&&state.socialWindow!==true)rules+='\n只是一个很短的注意机会，不改变原计划。想继续手头的事可以选 action:attention,focus:stay，想看看或分心听可选 glance 或 listen；想做别的只从 allowed 自己选。无需汇报，也不用专门找话说。不给 wish、review、skill、touch。'
+  if(state.socialWindow===true)rules+="\n这只是一个合适时机的判断。action:attention，不改当前活动。可以沉默，不填 wish 或 review。"
+  // Optional retrospective rides the same scheduled turn. Never feed review
+  // into call/arrival judgments or infer it from words or model reasoning.
+  if(!["presence","clock"].includes(event))delete state.review
+  if(state.review?.events)for(const e of state.review.events)e.label=hd0Labels[e.action]
+  const retrospective="review 是此前经历，ago 为秒前，旧地点不说明现址；applied 只指做出这步，page_end 到页末，last_line 到末页末行，不代表通读；completed 只指动作完成，不代表对方感受；cancelled 中断，rejected 没执行，failed 未完成，unconfirmed 结果未知。若现在有感触，可附 review:{refs:[events中相关id],feeling:此刻才有的简短感受(至多42字)}。不写推理、原话或指令。对 previous 有共鸣或想放下，可在 review 内附 previous:{id,effect:echo或release}。都可略过。想做的事不限于菜单，可留在顶层 wish；不是命令、承诺或许可。此刻做什么仍由你选。"
+  // The private source stays intact for the copy guard. Link only the wire copy;
+  // a tighter refit can remove the referenced experience and must restore its text.
+  const payload=()=>{
+    const memo=state.previous, prior=state.review?.previous
+    const textRef=memo&&actor.reflectionRef?.(memo.at*1000,memo.text)
+    const feelingRef=prior&&actor.reflectionRef?.(prior.at*1000,prior.feeling)
+    const packet={...state}
+    if(textRef)packet.previous={...memo,text:undefined,textRef}
+    if(prior)packet.review={...state.review,previous:{id:prior.id,ago:prior.ago,...(feelingRef?{feelingRef}:{feeling:prior.feeling})}}
+    return actor.context+'\n'+world+'\n'+(state.review?retrospective+'\n':'')+JSON.stringify(packet)
+  }
+  if(opportunity)rules+=opportunity.prompt
+  const {sight,packet}=vision
+  const image=packet?.part, visualText=packet?'\n'+packet.text:''
+  if(vision.prompt)rules+='\n'+vision.prompt
+  if(image)rules+='\n若本机相册已开启，你自己想留住刚看到的这一幕，才可在顶层加 "keepPhoto":true。只请求在本机留一张脱敏照片，不代表已保存。可省略。'
+  const size=()=>Buffer.byteLength(payload()+visualText)+Buffer.byteLength(rules)+Buffer.byteLength(actor.identity)+2
+  if(quiet&&size()>15360)rules=rules.replace(protocol,clockProtocol)
+  if(size()>16384)world=describe(false)
+  if(size()>16384&&opportunity)rules=rules.replace(opportunity.prompt,opportunity.brief)
+  while(size()>16384 && state.items?.length>1)state.items.pop()
+  while(size()>16384 && state.lines?.length>1){
+    state.lines.pop()
+    state.partialLines=true
+  }
+  if(size()>16384)delete state.review
+  // A tighter history may invalidate a reflection reference and put its
+  // text back on the wire; remeasure the entire request after each refit.
+  while(size()>16384){
+    const room=16384-size()+Buffer.byteLength(actor.context)
+    const bounded=room>0&&actor.refit?.(room)
+    if(!bounded||Buffer.byteLength(bounded.context)>room)throw Error("actor envelope overflow")
+    Object.assign(actor,bounded)
+  }
+  let weave
+  if(bank && !state.window && ["clock","presence"].includes(event)){
+    const basePrompt=rules
+    try{
+      const {semanticView,guidance}=await import('./semantic.mjs')
+      const ref=k=>hd0Fixture(k)??(/^book\.\d+$/.test(k)?hd0Book(Number(k.slice(5))):undefined)
+      weave=semanticView(state,actor,bank,sub,ref,facts)
+      if(weave?.view){
+        state.weave=weave.view
+        rules+=guidance
+        if(size()>16384)world=describe(false)
+        if(size()>16384){delete state.weave;rules=basePrompt;weave=undefined}
+      }
+    }catch{delete state.weave;rules=basePrompt;weave=undefined}
+  }
+  // Memory uses the remaining bytes. It cannot rewrite this turn's instructions.
+  const extra=actor.supplement?.(16384-size())
+  if(extra)Object.assign(actor,extra)
+  if(size()>16384)throw Error("actor envelope overflow")
+  const decision={rules,view:payload()+visualText}
+  const imageProof=image?await sight.visualDigest(image.image_url,visualText.slice(1)):undefined
+  return {request:{outside:false,actor,decision,image},weave,image,imageProof,
+    requestBytes:size(),reviewShown:!!state.review,included:actor.included}
+}
+
 // One owner observation, one bounded decision. The host supplies the authorized
 // actor, priced model and transport. A check never opens a model stream.
-export async function decide({state,role,actorId,sub,core,config,model,assembleActorTurn,sdk,checking=false,root,signal}){
+export async function decide({state,role,actorId,sub,runActor,assembleActorTurn,sdk,checking=false,root,signal}){
  let used=null,phase='setup'
  try{
-  const {WorldActionRegistry,describeWorldActions,describeWorldFacts}=sdk
-  const {hd0Personal,hd0Catalog,hd0Local,hd0Labels,hd0House,hd0LifeFacts,hd0Fixture,hd0Book,hd0SkillObject,matchesHD0Target}=sdk
+  const {WorldActionRegistry}=sdk
+  const {hd0Personal,hd0Catalog,hd0Local,hd0Labels,hd0House,matchesHD0Target}=sdk
   const skills=new WorldActionRegistry("hd0")
   skills.register(hd0Catalog)
   state=structuredClone(state)
@@ -56,127 +173,36 @@ export async function decide({state,role,actorId,sub,core,config,model,assembleA
   if(close.length)state.touches=close;else delete state.touches
   const actor=assembleActorTurn(role,'default_project',event,Date.now(),{root,deferMemory:true})
   if(!actor||actor.identity.length<100)throw Error()
-  const quiet=event==='clock'&&!state.contact&&!state.window&&!personal.includes('attention')
-  const uniConfig={system_prompt:protocol,thinking_level:core.mapThinkingLevel('low'),thinking_summary:false,max_tokens:768}
-  // Prefer the common projection byte-for-byte. Only shrink optional material
-  // if the current observation actually fills the transport.
-  const facts=hd0LifeFacts(state)
-  const observed=describeWorldFacts(facts)
-  const describe=tags=>describeWorldActions("HD0",hd0Catalog,turn.menu,true,tags?hd0SkillObject:undefined)+
-    "\nX 标识同一物件，菜单不是视野，编号不是权限。可选 target 核对动作的物件，不替代 index/to。勿朗读标记。\n"+observed+
-    "\n家里的物件和日常进度不依赖谁在场。home.nowDoing 优先于底层姿势。myCupMl 和 otherCupMl 是茶几上自己和对方的杯量；refill 是可选的给对方续茶，不是邀请、代喝或必须回应的要求，杯子不证明人在场。recentNearby 仅是眼前可见的近期变化（从早到晚）；不等于有人叫你、邀请或要你停下。moistureDust 依次为湿度和积灰百分比。独立生活直接从 allowed 选 action，不填 skill 或 to。myPlate 是自己、otherPlate 是对方那一份（0 无，1 已备好，2 吃完了）。meal 只吃自己的，清洗不收走对方未动的那一份。一次只做一件事，做饭不等于吃完，晾晒要等干；seconds 决定你下一次想起身的时间，不必为了有人来改变安排。电视、膝枕或共同游戏需要对方在场和单独确认。不能自行打开别人的屏幕或账号。"
-  let world=describe(true)
-  if(!state.window&&["clock","presence"].includes(event))uniConfig.system_prompt+='\n若一件牵挂确实指向眼前某件物品，wish 可用 target 绑定具体物件 ID（茶具 tea、餐具 dishes、灯 lamp、窗帘 curtain、晾衣架 rack、空调 cooler、盆栽 plant.living/plant.shelf/plant.desk/plant.balcony），与 book、place 三选一。完全可省略。它不会安排任务。'
-  if(state.nearbyChanges)uniConfig.system_prompt+='\nvia 仅说明关联：delivery 是你实际交给对方的这一份，concern 对应尚未放下的牵挂，experience 来自你回顾过的实际经历。都不证明对方的感受，不要求你反应。'
-  if(state.nearbyChanges)uniConfig.system_prompt+='\nnearbyChanges 是刚才同处一处时观察到的物件变化（前值、峰值、现值和合并次数）。不是有人呼唤、邀请或暗示需求，不证明动机。'
-  if(state.window===true&&state.socialWindow!==true)uniConfig.system_prompt+='\n只是一个很短的注意机会，不改变原计划。想继续手头的事可以选 action:attention,focus:stay，想看看或分心听可选 glance 或 listen；想做别的只从 allowed 自己选。无需汇报，也不用专门找话说。不给 wish、review、skill、touch。'
-  if(state.socialWindow===true)uniConfig.system_prompt+="\n这只是一个合适时机的判断。action:attention，不改当前活动。可以沉默，不填 wish 或 review。"
-  // Optional retrospective rides the same scheduled turn. Never feed review
-  // into call/arrival judgments or infer it from words or model reasoning.
-  if(!["presence","clock"].includes(event))delete state.review
-  if(state.review?.events)for(const e of state.review.events)e.label=hd0Labels[e.action]
-  const retrospective="review 是此前经历，ago 为秒前，旧地点不说明现址；applied 只指做出这步，page_end 到页末，last_line 到末页末行，不代表通读；completed 只指动作完成，不代表对方感受；cancelled 中断，rejected 没执行，failed 未完成，unconfirmed 结果未知。若现在有感触，可附 review:{refs:[events中相关id],feeling:此刻才有的简短感受(至多42字)}。不写推理、原话或指令。对 previous 有共鸣或想放下，可在 review 内附 previous:{id,effect:echo或release}。都可略过。想做的事不限于菜单，可留在顶层 wish；不是命令、承诺或许可。此刻做什么仍由你选。"
-  // The private source stays intact for the copy guard. Link only the wire copy;
-  // a tighter refit can remove the referenced experience and must restore its text.
-  const payload=()=>{
-    const memo=state.previous, prior=state.review?.previous
-    const textRef=memo&&actor.reflectionRef?.(memo.at*1000,memo.text)
-    const feelingRef=prior&&actor.reflectionRef?.(prior.at*1000,prior.feeling)
-    const packet={...state}
-    if(textRef)packet.previous={...memo,text:undefined,textRef}
-    if(prior)packet.review={...state.review,previous:{id:prior.id,ago:prior.ago,...(feelingRef?{feelingRef}:{feeling:prior.feeling})}}
-    return actor.context+'\n'+world+'\n'+(state.review?retrospective+'\n':'')+JSON.stringify(packet)
-  }
-  // Fit the actual capabilities first. Missing Life or an oversized live
-  // observation is a setup failure, never a cheaper turn without the choice.
   let opportunity
   if(lifeSource&&["presence","clock","arrival"].includes(event)){
     const {lifeFrame}=await import("./life-frame.mjs")
     opportunity=lifeFrame(lifeSource,state,actor,sub,hd0Personal,hd0House)
     state.life=opportunity.view
-    uniConfig.system_prompt+=opportunity.prompt
   }
-  let sight,details,image,visualText='',visionOffered=false
-  if(frame&&state.contact&&Array.isArray(frame.targets)){
-    const eyeWorld=await import('./eye-world.mjs')
-    details=eyeWorld.details
-    sight=await import(new URL('./vision.ts',import.meta.url))
-    const packet=frame.image?sight.visualPacket(frame,eyeWorld.roomEntities):undefined
-    if(packet){image=packet.part;visualText='\n'+packet.text}
-    uniConfig.system_prompt+='\n'+sight.viewPrompt(frame.targets,image?frame.age:undefined,details)
-    if(image)uniConfig.system_prompt+='\n若本机相册已开启，你自己想留住刚看到的这一幕，才可在顶层加 "keepPhoto":true。只请求在本机留一张脱敏照片，不代表已保存。可省略。'
-    visionOffered=true
-  }
-  const size=()=>Buffer.byteLength(payload()+visualText)+Buffer.byteLength(uniConfig.system_prompt)
-  if(quiet&&size()+Buffer.byteLength(actor.identity)+2>15360)uniConfig.system_prompt=uniConfig.system_prompt.replace(protocol,clockProtocol)
-  if(state.life?.outside)uniConfig.system_prompt=uniConfig.system_prompt.replace("不要对外发布。","除本轮明确授权的 outsideLine 外，不对外发布。")
-  uniConfig.system_prompt=actor.identity+'\n\n'+uniConfig.system_prompt
-  if(size()>16384)world=describe(false)
-  if(size()>16384&&opportunity)uniConfig.system_prompt=uniConfig.system_prompt.replace(opportunity.prompt,opportunity.brief)
-  while(size()>16384 && state.items?.length>1)state.items.pop()
-  while(size()>16384 && state.lines?.length>1){
-    state.lines.pop()
-    state.partialLines=true
-  }
-  if(size()>16384)delete state.review
-  // A tighter history may invalidate a reflection reference and put its
-  // text back on the wire; remeasure the entire request after each refit.
-  while(size()>16384){
-    const room=16384-size()+Buffer.byteLength(actor.context)
-    const bounded=room>0&&actor.refit?.(room)
-    if(!bounded||Buffer.byteLength(bounded.context)>room)throw Error("actor envelope overflow")
-    Object.assign(actor,bounded)
-  }
-  let weave
-  if(bank && !state.window && ["clock","presence"].includes(event)){
-    const basePrompt=uniConfig.system_prompt
-    try{
-      const {semanticView,guidance}=await import('./semantic.mjs')
-      const ref=k=>hd0Fixture(k)??(/^book\.\d+$/.test(k)?hd0Book(Number(k.slice(5))):undefined)
-      weave=semanticView(state,actor,bank,sub,ref,facts)
-      if(weave?.view){
-        state.weave=weave.view
-        uniConfig.system_prompt+=guidance
-        if(size()>16384)world=describe(false)
-        if(size()>16384){delete state.weave;uniConfig.system_prompt=basePrompt;weave=undefined}
-      }
-    }catch{delete state.weave;uniConfig.system_prompt=basePrompt;weave=undefined}
-  }
-  const {allowsUtterance}=actor
-  const reviewShown=!!state.review
-  // Memory uses the remaining bytes. It cannot rewrite this turn's instructions.
-  const extra=actor.supplement?.(16384-size())
-  if(extra)Object.assign(actor,extra)
-  if(size()>16384)throw Error("actor envelope overflow")
-  const {included}=actor
-  const messages=[{role:'user',content_items:[{type:'text.done',text:payload()+visualText}]}]
-  if(image)messages[0].content_items.push(image)
-  // Only attest the visual part actually attached to this request. Do not
-  // echo any other part of the turn into a receipt or the Inspector.
-  const parts=messages[0].content_items
-  const imageProof=image?await sight.visualDigest(parts[1].image_url,parts[0].text.slice(-visualText.length+1)):undefined
-  if(checking)return {ready:true,visionOffered,imageProof,imageAttached:messages[0].content_items.length===2,requestBytes:size(),included,reviewShown,sharedCount:included.includes("shared")?actor.shared?.length:0,courseReady:!!opportunity,mediaCount:state.life?.media?.length??0,semanticReady:!!weave,semanticOffered:!!state.weave}
+  const outside=!!state.life?.outside
+  const vision=await visionMenu(state,frame)
+  const {sight,details,visionOffered}=vision
+  const view=outside?observeDevice(state,opportunity,hd0Labels,vision):
+    await observeHome(state,actor,turn,opportunity,vision,bank,sub,sdk)
+  const {request,weave,image,imageProof,requestBytes,reviewShown}=view
+  let {included}=view
+  if(checking)return {ready:true,visionOffered,imageProof,imageAttached:!!image,requestBytes,included,reviewShown,
+    sharedCount:included.includes("shared")?actor.shared?.length:0,courseReady:!!opportunity,
+    mediaCount:state.life?.media?.length??0,semanticReady:!!weave,semanticOffered:!!state.weave}
   phase='stream'
-  let raw='',done='',stop='',bad=false
-  let status=''
   signal?.throwIfAborted()
   const timeout=AbortSignal.timeout(44000)
   const requestSignal=signal?AbortSignal.any([signal,timeout]):timeout
-  for await (const e of core.streamProjectModel({config,model,sessionId:'ema-life-'+randomUUID(),messages,uniConfig,idleTimeoutMs:34000,signal:requestSignal},fin=>{
-     status=fin?.status
-     if(fin?.usage)used=core.usageToTokenCounts(fin.usage)
-  })){
-    if(e.event_type==='stop'){stop=e.finish_reason;continue}
-    for(const p of e.content_items??[]){
-      if(p.type.includes('tool'))bad=true
-      if(p.type==='text.delta')raw+=p.text
-      if(p.type==='text.done')done+=p.text
-    }
-  }
+  // A device is an opportunity, not a second speaker. Only the host can
+  // resolve the recipient. The Actor chooses once; the writer still owns effects.
+  const reply=await runActor({...request,event,
+    signal:requestSignal,usage:counts=>{used=counts}})
+  used=reply.usage??used
   requestSignal.throwIfAborted()
   phase='format'
-  if(stop!=='stop'||bad||status!=='completed'||!used)throw Error()
-  const json=(done||raw).trim().replace(/^```(?:json)?\s*|\s*```$/g,'')
+  if(reply.invalid||!used)throw Error()
+  if(reply.included)included=reply.included
+  const json=reply.text.trim().replace(/^```(?:json)?\s*|\s*```$/g,'')
   const obj=JSON.parse(json)
   const {action,index,seconds,untilEnd,note,line,to,wish,focus,hold,publicLine,touch}=obj
   if(!personal.includes(action))throw Error()
@@ -192,14 +218,14 @@ export async function decide({state,role,actorId,sub,core,config,model,assembleA
   const contactMove=!body?{}:close.includes(chosen)?{touch:chosen}:{skill:chosen}
   const review=reviewShown&&obj.review&&typeof obj.review==="object" ? {
     refs: Array.isArray(obj.review.refs)&&obj.review.refs.length<=4&&obj.review.refs.every(Number.isSafeInteger)?obj.review.refs:[],
-    feeling: typeof obj.review.feeling==="string"&&[...obj.review.feeling].length<=42&&allowsUtterance(obj.review.feeling)?obj.review.feeling:undefined,
+    feeling: typeof obj.review.feeling==="string"&&[...obj.review.feeling].length<=42&&actor.allowsUtterance(obj.review.feeling)?obj.review.feeling:undefined,
     previous: Number.isSafeInteger(obj.review.previous?.id)&&["echo","release"].includes(obj.review.previous.effect)?
       {id:obj.review.previous.id,effect:obj.review.previous.effect}:undefined
   }:undefined
   let linked
-  try{linked=weave?.finish(obj.association)}catch{/* a bad private edit cannot cancel the real action */}
+  try{if(!outside)linked=weave?.finish(obj.association)}catch{/* a bad private edit cannot cancel the real action */}
   const privatePhrase=s=>!!linked?.privatePhrase(s)||[opportunity?.view?.thought?.theme,obj.reach?.theme].some(k=>typeof k==="string"&&k&&s.includes(k))
-  const speech=!cautious&&state.contact&&typeof publicLine==="string"&&publicLine.trim()&&[...publicLine].length<=108&&!privatePhrase(publicLine)&&allowsUtterance(publicLine)?publicLine:undefined
+  const speech=!cautious&&state.contact&&typeof publicLine==="string"&&publicLine.trim()&&[...publicLine].length<=108&&!privatePhrase(publicLine)&&actor.allowsUtterance(publicLine)?publicLine:undefined
   const lifeUpdate=opportunity?.finish(obj,speech,body,s=>!!linked?.privatePhrase(s))
   const eyeChoice=visionOffered&&!body?sight.chooseView(sight.createVision(),obj.vision,{
     world:"hd0",actor:actorId,visible:frame.targets,details,available:true,now:Date.now()

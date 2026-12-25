@@ -4,7 +4,6 @@ import type { CliCommandCaller, CliCommandCode } from "@prismshadow/penguin-core
 import {
   DEFAULT_PENGUIN_PROJECT_ID,
   type EmaBudgetPolicyConfig,
-  type EmaWorld,
   type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
 import {
@@ -24,7 +23,9 @@ import { getOrCreateBudgetLedgerForPersona } from "./budget-ledger.js";
 import { allowanceUsd, USD_TO_RMB } from "../currency.js";
 import { provisionPersona } from "./provision-persona.js";
 
-type Worlds = ReadonlyMap<string, EmaWorld>;
+import type { AdapterPort } from "../world-client.js";
+
+type Worlds = ReadonlyMap<string, AdapterPort>;
 type TeacherLife = Pick<LifeHost, "create" | "status" | "setEnabled">;
 type LifeStatus = ReturnType<TeacherLife["status"]>;
 const MANAGED_STATES = new Set(["online", "offline", "paused", "starting"]);
@@ -100,12 +101,12 @@ async function lifeResult(
 
 // Never pass /world-config, plugin status, errors or creation responses through to a model.
 // This reads mounted adapters, not the UI's list of requested installations.
-function inspect(cfg: EmaGlobalConfig, worlds: Worlds, id: string, actors: Set<string>) {
+async function inspect(cfg: EmaGlobalConfig, worlds: Worlds, id: string, actors: Set<string>) {
   const world = worlds.get(id);
   if (!world) return { id, mounted: false, next: "check_plugin" };
   let facts;
   try {
-    facts = world.setupStatus?.();
+    facts = await world.setupStatus?.();
   } catch {
     return { id, mounted: true, next: "check_adapter" };
   }
@@ -265,23 +266,24 @@ async function execute(
       personas: await Promise.all(
         personas.map(async (p) => ({ ...p, life: await lifeResult(life, p.id) })),
       ),
-      worlds: target ? [read(target)] : [...worlds.keys()].map(read),
+      worlds: await Promise.all((target ? [target] : [...worlds.keys()]).map(read)),
       voiceSettings: !!cfg.senses?.tts,
     };
   }
   if (verb !== "bind" || !target || !persona || !actors.has(persona))
     return { ok: false, stage: "invalid_request" };
   if (opts.confirm !== true) return { ok: false, stage: "confirmation_required" };
-  const before = read(target);
+  const before = await read(target);
   if ("active" in before && before.active === persona && before.next === "verify_delivery") {
     return { ok: true, stage: "unchanged", world: before };
   }
   if (
     before.next !== "choose_persona" ||
-    runtime.worldHub?.registry?.get(target) !== worlds.get(target)
+    !worlds.has(target) || runtime.worldClient?.adapters.get(target) !== worlds.get(target) ||
+    worldBindingCandidates(resolveEmaConfig(runtime), target).some(value => value?.trim())
   )
     return { ok: false, stage: "binding_not_available", world: before };
-  // No await between checking the existing default and the route's synchronous write.
+  // Recheck the saved default after IPC, immediately before the synchronous config write.
   const result = await handleWorldAndBudgetRoute({
     req: {
       method: "POST",
@@ -293,7 +295,7 @@ async function execute(
     globalCfg: cfg,
     runtime,
   });
-  const after = inspect(resolveEmaConfig(runtime), worlds, target, actors);
+  const after = await inspect(resolveEmaConfig(runtime), worlds, target, actors);
   const ok =
     result?.status === 200 &&
     "active" in after &&

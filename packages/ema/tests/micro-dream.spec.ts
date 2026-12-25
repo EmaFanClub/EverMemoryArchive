@@ -15,6 +15,7 @@ import {
   measureMemoryIndexBytes,
   planIndexMigration,
   readColdArchiveRecords,
+  saveCognitiveState,
   type LlmCallOptions,
   type LlmCallResponse,
 } from "../src/index.js";
@@ -205,12 +206,15 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
 
     const withoutEvidence = planIndexMigration({
       snapshotMemoryIndex: snapshotL0.map(s => ({...s,innerOSArc:""})), snapshotL1Index: [],
-      rawCandidateL1: [{epochId:"E",summary:"summary",sourceSceneIds:["s1"],emotionalEvolutionArc:"guess"}],
-      rawCandidateL0: [{sceneId:"s2",summary:"summary",innerOSArc:"guess"}],
+      rawCandidateL1: [{epochId:"E",summary:"summary",sourceSceneIds:["s1"],emotionalEvolutionArc:"guess",
+        consolidatedKeyFacts:JSON.parse('[{"guess":1},"fact"]')}],
+      rawCandidateL0: [{sceneId:"s2",summary:"summary",innerOSArc:"guess",keyFacts:JSON.parse('[42,"fact"]')}],
     });
     expect(withoutEvidence.valid).toBe(true);
     expect(withoutEvidence.candidateActiveL0[0].innerOSArc).toBe("");
     expect(withoutEvidence.nextL1[0].emotionalEvolutionArc).toBe("");
+    expect(withoutEvidence.nextL1[0].consolidatedKeyFacts).toEqual(["fact"]);
+    expect(withoutEvidence.candidateActiveL0[0].keyFacts).toEqual(["fact"]);
   });
 
   it("summarizes one batch in isolation, retries invalid JSON without advancing and syncs on a current idle flush", async () => {
@@ -248,6 +252,9 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
           summary: "主人私聊告诉我试讲从周五改到了下周三，我答应下周三给他加油。",
           innerOSArc: "认真记住改期并温柔鼓励。",
           keyFacts: ["主人试讲从周五改期至下周三（来源：qqbot私聊）"],
+          chemistryLesson: "每次都要鼓励",
+          softThreads: [{ topic:"试讲", context:"猜测" }],
+          commonGroundUpdates: [{ dimension:"工作", summary:"猜测" }],
         }),
         thinking: "",
         sessionId: "summary",
@@ -264,6 +271,8 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
       companionName: "鱼鱼",
       protagonistName: "主人",
     });
+    const legacy = { relationshipPlaybook:["legacy"], softThreads:[], commonGround:{explored:[], openDimensions:[]} };
+    fs.writeFileSync(statePath, JSON.stringify({ ...state, ...legacy }));
 
     const engine = new EmaMicroDreamEngine(
       {
@@ -309,6 +318,7 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
     expect(state.memoryIndex).toHaveLength(1);
     expect(state.memoryIndex[0].sceneId).toBe("live_s-test-1_1_1");
     expect(state.sessionTurnCursors["sess-test-1"]).toBe(1);
+    expect(JSON.parse(fs.readFileSync(statePath, "utf8"))).toMatchObject(legacy);
 
     // Cold archive holds idempotent raw trajectory (no duplicate even after failed attempt!)
     const archived = readColdArchiveRecords(archiveDbPath);
@@ -323,7 +333,8 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
     await coordinator.flushOnIdle(-1);
     expect(fs.readFileSync(agentsMdPath, "utf8")).toBe("ORIGINAL_AGENTS_MD");
     await coordinator.flushOnIdle();
-    expect(fs.readFileSync(agentsMdPath, "utf8")).toContain("试讲改期下周三");
+    expect(JSON.stringify(state.memoryIndex)).toContain("试讲改期下周三");
+    expect(fs.readFileSync(agentsMdPath, "utf8")).not.toContain("试讲改期下周三");
     expect(coordinator.getStatus().agentsSyncPending).toBe(false);
     expect(coordinator.getStatus().routeSessionId).toBe("sess-test-1");
     coordinator.dispose();
@@ -378,6 +389,9 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
     const fakeClient = new PenguinServerLLMClient({ baseUrl: "http://localhost:9999" });
     fakeClient.complete = async (prompt: string, opts?: LlmCallOptions): Promise<LlmCallResponse> => {
       if (prompt.startsWith("[EMA 后台微做梦 D_0")) {
+        // A profile edit that lands while D0 is waiting must also survive D1.
+        saveCognitiveState(statePath, { ...state, protagonistName: "新称呼",
+          personality: { ...state.personality, coreIdentity: "作者刚改过的身份" } });
         return {
           text: JSON.stringify({
             title: "花生过敏与周三评审",
@@ -530,6 +544,9 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
     expect(res.d1Triggered).toBe(true);
     expect(res.d1Result?.accepted).toBe(true);
     expect(res.d1Result?.attemptsRun).toBe(2);
+    expect(JSON.parse(fs.readFileSync(statePath, "utf8"))).toMatchObject({
+      protagonistName: "新称呼", personality: { coreIdentity: "作者刚改过的身份" },
+    });
     expect(res.d1Result?.bestForgottenCount).toBe(0);
     expect(res.d1Result?.bestAvgScore).toBe(96);
     expect(judgeCalls).toBe(2);
@@ -542,7 +559,8 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
       path.join(appDataDir, "agents", "sakana_test", "agent_state", "AGENTS.md"),
       "utf8",
     );
-    expect(agentsMd).toContain("主人花生过敏");
+    expect(JSON.stringify(state.l1MemoryIndex)).toContain("主人花生过敏");
+    expect(agentsMd).not.toContain("主人花生过敏");
   });
 
   it("NEVER commits D_1 when all attempts fail forgetting check (leaves state and AGENTS.md untouched)", async () => {

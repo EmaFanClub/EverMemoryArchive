@@ -1,8 +1,9 @@
 import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import { actorDigest, splitActorText, type ActorMessage, type ActorSession, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import {
   EMA_WORLD_SKILL_NAME,
   assertSafeId,
@@ -12,7 +13,7 @@ import {
   warnNonFatal,
   type UseEmaRuntimeOptions,
 } from "../shared.js";
-import { compileAndSyncPersona, getPersona } from "./persona-store.js";
+import { compileAndSyncPersona, readActorGreeting, readActorProfile } from "./persona-store.js";
 import { patchCompanionSystemConfigYaml, refreshDialoguePrefix, syncCompanionWorldSkill } from "./persona-sync.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 
@@ -24,10 +25,31 @@ const inFlightAgentRegistrations = new Map<string, Promise<void>>();
  * Studio web chat turns/resets, and autonomous idle wakeups) per companion persona so they
  * never race on Penguin's single persistent `actor.session` or `chat-session.json`.
  */
-export function enqueueCompanionTurn<T>(personaId: string, fn: () => Promise<T>): Promise<T> {
+export function enqueueCompanionTurn<T>(
+  personaId: string, fn: () => Promise<T>, personasDir?: string, signal?: AbortSignal,
+): Promise<T> {
   const key = (personaId || "").trim() || "__default__";
   const prev = companionTurnChains.get(key) ?? Promise.resolve();
-  const next = prev.catch(() => {}).then(fn);
+  const next = prev.catch(() => {}).then(async () => {
+    signal?.throwIfAborted();
+    if (!personasDir) return fn();
+    // Life and chat share this queue. The lease also covers overlapping plugin
+    // instances during reload; short archive writes remain available for ACKs.
+    const file = path.join(personasDir, assertSafeId(key,"persona id"), ".actor-turn.sqlite");
+    fileVersion(file);
+    const lease = new DatabaseSync(file);
+    try {
+      for (;;) {
+        try { lease.exec("BEGIN IMMEDIATE"); break; }
+        catch (err) {
+          if ((err as {errcode?:number}).errcode !== 5) throw err; // SQLITE_BUSY
+          await delay(40, undefined, { signal });
+        }
+      }
+      signal?.throwIfAborted();
+      return await fn();
+    } finally { lease.close(); }
+  });
   const tracked = next.catch(() => {}).finally(() => {
     if (companionTurnChains.get(key) === tracked) {
       companionTurnChains.delete(key);
@@ -37,21 +59,11 @@ export function enqueueCompanionTurn<T>(personaId: string, fn: () => Promise<T>)
   return next;
 }
 
-export interface PersonaChatMessage {
+export interface PersonaChatMessage extends ActorMessage {
   id: string;
-  role: "user" | "companion";
-  speaker: string;
-  os?: string;
   action?: string;
   delivery?: import("./delivery.js").Delivery;
   worldReceipt?: import("@prism-shadow/EverMemoryArchive").ActionReceipt & { label?: string };
-  text: string;
-  at: string;
-  /** Optional World origin metadata for RFC-0001 XML Input serialization. */
-  world?: string;
-  channel?: string;
-  senderId?: string;
-  senderName?: string;
 }
 
 export interface PersonaChatSession {
@@ -59,12 +71,8 @@ export interface PersonaChatSession {
   /** Rotated only by an explicit reset; absent on legacy archives. */
   resetId?: string;
   agentId: string;
-  sessionId?: string;
-  hostSessionId?: string;
-  /** Persistent Penguin Agent Session ID for this companion's unified foreground route session (`actor.session`). */
-  worldRouteSessionId?: string;
-  /** SHA-256 hash of `AGENTS.md` personality/style sections (before `## 7.`); triggers session rotation when style changes. */
-  worldRouteStyleHash?: string;
+  /** One foreground cursor, regardless of which component opened the turn. */
+  actorSession?: ActorSession;
   title: string;
   updatedAt: string;
   messages: PersonaChatMessage[];
@@ -97,22 +105,35 @@ function fileVersion(file: string): string | undefined {
 // An optimistic guard, not a serialized field or a replacement for the turn queue.
 const revisions = new WeakMap<PersonaChatSession, string | undefined>();
 
+// An ACK can land while the model is running. Lock only the final
+// read/append/rename, and never the network call or a background dream.
+function withArchiveLock<T>(dir: string, change: () => T): T {
+  const gate = path.join(dir, ".chat-session.lock.sqlite");
+  fileVersion(gate);
+  let lock: DatabaseSync | undefined;
+  try {
+    lock = new DatabaseSync(gate);
+    lock.exec("PRAGMA busy_timeout = 1000; BEGIN IMMEDIATE");
+    return change();
+  } catch (err) {
+    if (err instanceof ChatArchiveError) throw err;
+    throw new ChatArchiveError("unavailable");
+  } finally { lock?.close(); }
+}
+
 export function writeChatSessionAtomic(personaPath: string, chat: PersonaChatSession): void {
+  withArchiveLock(personaPath, () => saveChat(personaPath, chat));
+}
+
+function saveChat(personaPath: string, chat: PersonaChatSession) {
   const target = path.join(personaPath, "chat-session.json");
   const tmp = path.join(personaPath, ".chat-session." + crypto.randomUUID() + ".tmp");
   const expected = revisions.get(chat);
   if (chat.personaId !== path.basename(personaPath)) throw new ChatArchiveError("changed");
-  let lock: DatabaseSync | undefined;
   try {
     fs.writeFileSync(tmp, JSON.stringify(chat, null, 2), {
       encoding: "utf-8", mode: 0o600, flag: "wx", flush: true,
     });
-    // Use SQLite's process-scoped file lock, not a pid file or a hard link:
-    // a crashed writer leaves neither a lease to reclaim nor a second archive.
-    const gate = path.join(personaPath, ".chat-session.lock.sqlite");
-    fileVersion(gate); // reject links or special files before opening
-    lock = new DatabaseSync(gate);
-    lock.exec("PRAGMA busy_timeout = 1000; BEGIN IMMEDIATE");
     if (fileVersion(target) !== expected) throw new ChatArchiveError("changed");
     fs.renameSync(tmp, target);
     // Reads own one write. Callers must re-read before another mutation.
@@ -121,45 +142,27 @@ export function writeChatSessionAtomic(personaPath: string, chat: PersonaChatSes
     if (err instanceof ChatArchiveError) throw err;
     throw new ChatArchiveError("unavailable");
   } finally {
-    lock?.close();
     try { fs.unlinkSync(tmp); } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") warnNonFatal("chat-session", err);
     }
   }
 }
 
-function getDefaultChatSeed(
-  personaId: string,
-  personasDir = getPersonasDir(),
-): PersonaChatSession {
-  const safeId = assertSafeId(personaId, "persona id");
-  const persona = getPersona(safeId, personasDir);
-  const displayName =
-    persona?.parsed?.persona?.persona?.display_name ||
-    persona?.parsed?.persona?.persona?.name ||
-    safeId;
-  const firstDialogue = persona?.parsed?.chapters?.chapters?.[0]?.lines?.find(
-    (l: any) => l.type === "dialogue" && l.text,
-  );
-  const greetingText = firstDialogue?.text
-    ? String(firstDialogue.text).replace(/^[「“]+|[」”]+$/g, "")
-    : `你好，我是${displayName}。`;
-
+function emptyArchive(id: string, displayName: string): PersonaChatSession {
   return {
-    personaId: safeId,
-    agentId: toAgentId(safeId),
-    title: `与 ${displayName} 对话`,
-    updatedAt: new Date().toISOString(),
-    messages: [
-      {
-        id: "msg_greeting_1",
-        role: "companion",
-        speaker: safeId,
-        text: greetingText,
-        at: new Date().toISOString(),
-      },
-    ],
+    personaId:id, agentId:toAgentId(id), title:`与 ${displayName} 对话`,
+    updatedAt:new Date().toISOString(), messages:[],
   };
+}
+
+function getDefaultChatSeed(personaId: string, personasDir: string): PersonaChatSession {
+  const id = assertSafeId(personaId, "persona id");
+  const { charName, text } = readActorGreeting(path.join(personasDir, id));
+  const chat = emptyArchive(id, charName);
+  chat.messages.push({
+    id: "msg_greeting_1", role: "companion", speaker: id, text, at: chat.updatedAt,
+  });
+  return chat;
 }
 
 export function readSavedChat(
@@ -194,7 +197,55 @@ export function getPersonaChatState(
   if (started && (started.resetId !== saved?.resetId || (!saved && revisions.has(started)))) {
     throw new ChatArchiveError("changed");
   }
-  return saved ?? getDefaultChatSeed(personaId, personasDir);
+  return saved ?? (started ? { ...started, messages: [...started.messages] } : getDefaultChatSeed(personaId, personasDir));
+}
+
+/** The Studio greeting is a presentation default, never a Life utterance. */
+export function actorArchive(id: string, personasDir: string, displayName?: string) {
+  return readSavedChat(id, personasDir) ??
+    emptyArchive(id, displayName ?? readActorProfile(path.join(personasDir, id)).charName);
+}
+
+export function updateChatSession(dir: string, start: PersonaChatSession,
+  change: (latest: PersonaChatSession) => boolean) {
+  return withArchiveLock(dir, () => {
+    const latest = getPersonaChatState(start.personaId, path.dirname(dir), start);
+    if (change(latest)) saveChat(dir, latest);
+    return latest;
+  });
+}
+
+/** Stable across retries, including when the device and a foreground
+ * tool report the same World receipt. No receipt means no speech. */
+export function appendConfirmedSpeech(chat: PersonaChatSession, world: string, channel: string,
+  receipt: string, text: string, at: string, os?: string) {
+  if (!receipt?.trim() || !text?.trim()) return false;
+  const key = "msg_c_post_" + actorDigest(JSON.stringify([world, channel, receipt]));
+  const old = world === "qqbot" ? "msg_c_life_" +
+    actorDigest(JSON.stringify([channel, receipt])) : undefined;
+  if (chat.messages.some(m => m.role === "companion" && (m.id === key || (old && m.id === old)))) return false;
+  chat.messages.push({ id:key, role:"companion", speaker:chat.personaId, world, channel, text, at, ...(os ? { os } : {}) });
+  return true;
+}
+
+/** Snapshot the chat generation before handing a draft to the device. This is
+ * the existing conversation, not a Life transcript. Never write a user turn,
+ * a draft, or an unacknowledged send; never roll back a newer chat on ACK. */
+export function prepareLifeDelivery(personaDir: string, channel: string,
+  offer?: (confirmed: boolean, at: number) => void) {
+  const id = path.basename(personaDir), dir = path.dirname(personaDir);
+  const started = actorArchive(id, dir);
+  return (confirmed: boolean, at: number, receipt: string, text: string) => {
+    if (!confirmed || !receipt || !text) return;
+    const sent = new Date(at).toISOString();
+    let added = false;
+    updateChatSession(personaDir, started, chat => {
+      added = appendConfirmedSpeech(chat, "qqbot", channel, receipt, text, sent);
+      if (added) chat.updatedAt = sent;
+      return added;
+    });
+    if (added) offer?.(true, at);
+  };
 }
 
 export function resetPersonaChatState(
@@ -210,61 +261,21 @@ export function resetPersonaChatState(
   return seed;
 }
 
-export function parseCompanionChatReply(
-  rawText: string,
-  options?: { allowSilent?: boolean },
-): {
-  os: string;
-  action: string;
-  text: string;
-} {
-  const raw = (rawText || "").trim();
-  if (!raw) {
-    if (options?.allowSilent) {
-      return { os: "", action: "", text: "" };
-    }
-    throw new Error("Empty companion chat reply");
-  }
-  const osMatch = raw.match(/<OS>([\s\S]*?)<\/OS>/i);
-  const actionMatch = raw.match(/<Action>([\s\S]*?)<\/Action>/i);
-
-  const osText = osMatch
-    ? osMatch[1].trim().replace(/^[（(]+|[）)]+$/g, "").trim()
-    : "";
-
-  let actionBody = actionMatch
-    ? actionMatch[1].trim()
-    : raw.replace(/<OS>[\s\S]*?<\/OS>/gi, "").trim();
-
-  let action = "";
-  const leadingStageMatch = actionBody.match(/^[（(]([^）)]+)[）)]\s*([\s\S]*)$/);
-  if (leadingStageMatch && leadingStageMatch[2].trim()) {
-    action = leadingStageMatch[1].trim();
-    actionBody = leadingStageMatch[2].trim();
-  }
-
-  let text = actionBody
+export function parseCompanionChatReply(rawText: string, options?: { allowSilent?: boolean }) {
+  const { latentOS, speech } = splitActorText(rawText || "");
+  const os = latentOS.replace(/^[（(]+|[）)]+$/g, "").trim();
+  const body = speech.match(/<Action>([\s\S]*?)<\/Action>/i)?.[1].trim() ?? speech;
+  const [, movement = "", spoken = ""] = body.match(/^[（(]([^）)]+)[）)]\s*([\s\S]*)$/) ?? [];
+  const action = spoken.trim() ? movement.trim() : "";
+  const text = (action ? spoken.trim() : body)
     .replace(/^[「“]+|[」”]+$/g, "")
     .replace(/」\s*「/g, " ")
     .trim();
-
-  if (!text && action) {
-    text = `（${action}）`;
-    action = "";
+  if (!text && action) return { os, action: "", text: `（${action}）` };
+  if (!text && !options?.allowSilent) {
+    throw new Error(rawText?.trim() ? "Invalid companion chat reply: missing spoken text" : "Empty companion chat reply");
   }
-
-  if (!text) {
-    if (options?.allowSilent) {
-      return { os: osText, action: "", text: "" };
-    }
-    throw new Error(`Invalid companion chat reply: missing spoken text in ${raw.slice(0, 120)}`);
-  }
-
-  return {
-    os: osText,
-    action,
-    text,
-  };
+  return { os, action, text };
 }
 
 export async function registerPenguinAgent(
@@ -370,10 +381,3 @@ export async function ensureRegisteredPenguinAgent(
   inFlightAgentRegistrations.set(flightKey, tracked);
   return tracked;
 }
-
-/**
- * Computes a deterministic SHA-256 hash of the personality & style sections of `AGENTS.md`
- * (everything before `## 7.`). Normal memory index updates in Section 7 do not change this hash
- * (preserving KV cache), while edits to `persona.toml`, speech style rules, or `EMA_PERSONA_STYLE_ANCHOR`
- * change it and automatically rotate the persistent World session so new style rules take effect immediately.
- */
