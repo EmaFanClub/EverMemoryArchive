@@ -9,6 +9,7 @@ import {
   parseSessionTraceTurns, PenguinServerLLMClient, sceneWindow,
 } from "@prism-shadow/EverMemoryArchive";
 import { createPersona } from "../src/services/persona-store.js";
+import { createCompanionMicroDreamCoordinator } from "../src/services/companion-lifecycle.js";
 import { roomView } from "../src/services/room-turn.js";
 import { closeAllBudgetLedgers } from "../src/services/budget-ledger.js";
 import { runLifeActor } from "../src/services/life-actor.js";
@@ -19,6 +20,7 @@ const id = "resident", world = "qqbot", channel = "qqbot:group:example";
 let home: string;
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   closeAllBudgetLedgers();
   rmSync(home,{recursive:true,force:true});
 });
@@ -47,6 +49,7 @@ function fixture(missing = false) {
     {sceneId:"old",scope:channel,summary:"outdated",rolledUpIntoEpochId:"past"},
   ]}));
   let stream!: ReadableStreamDefaultController<Uint8Array>, created = 0, mode = "allow-all";
+  const events: unknown[] = [];
   const tasks: {session:string; mode:string; text:string}[] = [];
   const emit = (data:unknown, state = false) => stream.enqueue(new TextEncoder().encode(
     (state?"event: server_event\n":"")+"data: "+JSON.stringify(data)+"\n\n"));
@@ -67,6 +70,7 @@ function fixture(missing = false) {
     if (op === "/tasks") {
       tasks.push({session,mode,text:body.input[0].text});
       status("running");
+      for (const payload of events.splice(0)) emit({payload});
       const text = mode === "deny-all" ? '{"action":"rest","seconds":600}' : "<Action>收到。</Action>";
       emit({payload:{type:"text",role:"assistant",text}});
       emit({payload:{type:"token_usage",request:{cache_write:47,cache_read:93,output:17}}});
@@ -81,13 +85,65 @@ function fixture(missing = false) {
   const usage = vi.fn();
   const tick = () => runLifeActor(owner, run => run({outside:true,event:"clock",signal:new AbortController().signal,
     decision:{rules:"choose",view:"{}"},usage}));
-  const inbound = (partId = channel) => dispatchWorldInputToAgentSession(id,[{id:"in"+tasks.length,world,partId,
-    sender:{name:"Reader",id:"visitor"},content:"收到啦",timestamp:Date.now()}],dir,
+  const inbound = (partId = channel, content = "收到啦") => dispatchWorldInputToAgentSession(id,[{id:"in"+tasks.length,world,partId,
+    sender:{name:"Reader",id:"visitor"},content,timestamp:Date.now()}],dir,
     {globalCfg:cfg,runtime:{dataRoot:home},provider:"custom",modelId:"offline"});
   const studio = () => sendPersonaChatMessage(id, "private-recent", undefined, dir,
     {globalCfg:cfg,runtime:{dataRoot:home},provider:"custom",modelId:"offline"});
-  return {owner,usage,tick,inbound,studio,tasks,chat,dir,cfg,created:()=>created};
+  return {owner,usage,tick,inbound,studio,tasks,chat,dir,cfg,events,mode:()=>mode,created:()=>created};
 }
+
+it("returns a fresh or resumed decision transport to its actual session policy", async () => {
+  const f = fixture();
+  const client = new PenguinServerLLMClient({baseUrl:"http://fixture.invalid"});
+  const {sessionId} = await client.runInPersistentSession("choose", {
+    agentId:id, approvalMode:"read-only", decisionOnly:true,
+  });
+  expect(f.mode()).toBe("read-only");
+  await client.runInPersistentSession("choose again", {agentId:id, sessionId, decisionOnly:true});
+  expect(f.tasks.map(t => t.mode)).toEqual(["deny-all","deny-all"]);
+  expect(f.mode()).toBe("read-only");
+  await expect(client.runInPersistentSession("no budget", {agentId:id, sessionId, decisionOnly:true,
+    beforeSubmit(){throw Error("budget");},
+  })).rejects.toThrow("budget");
+  expect(f.tasks).toHaveLength(2);
+  expect(f.mode()).toBe("read-only");
+});
+
+it("takes a new World promise through its receipt, real D0 coordinator and the next Life decision", async () => {
+  const f = fixture();
+  const state = loadOrCreateCognitiveState({statePath:join(home,"fresh.json"),agentId:id,companionName:"Reader"});
+  writeFileSync(join(f.owner.role,"cognitive-state.json"), JSON.stringify(state));
+  const input = "下次可以叫我小桥吗", answer = "好呀，小桥。", fact = "我答应以后叫她小桥。";
+  f.events.push(
+    {type:"tool_call",tool_call_id:"one",name:"exec_command",arguments:{
+      command:'ema world post /world/qqbot/actions/message.post --channel '+channel+' --message "'+answer+'"',
+    }},
+    {type:"tool_call_output",tool_call_id:"one",status:"completed",output:'{"ok":true,"messageId":"sent"}'},
+  );
+  const {sessionId} = await f.inbound(channel,input);
+  expect(f.chat().messages.slice(-2).map(m => m.text)).toEqual([input, answer]);
+  const complete = vi.spyOn(PenguinServerLLMClient.prototype,"complete").mockResolvedValue({
+    sessionId:"worker",thinking:"",metrics:emptyMetrics(),text:JSON.stringify({summary:"说起称呼。",keyFacts:[fact]}),
+  });
+  const coordinator = createCompanionMicroDreamCoordinator({
+    personaId:id,personasDir:f.dir,globalCfg:f.cfg,runtime:{dataRoot:home},
+  });
+  try {
+    expect(await coordinator.triggerD0(sessionId)).toMatchObject({
+      status:"committed",routeSessionId:f.chat().actorSession!.id,archivedTurnsCount:1,
+    });
+    expect(complete).toHaveBeenCalledOnce();
+    const evidence = complete.mock.calls[0][0];
+    expect(evidence).toContain(input);
+    expect(evidence).toContain(answer);
+    expect(evidence).not.toMatch(/收到。|阿南|other-audience/);
+    await f.tick();
+    expect(f.tasks[1].session).toBe(sessionId);
+    expect(f.tasks[1].text).toContain(fact);
+    expect(f.tasks[1].text).not.toContain(input);
+  } finally { coordinator.dispose(); }
+});
 
 it.each([false,true])("resumes the Actor and carries only ACKs into the next real input; 404=%s", async missing => {
   const f = fixture(missing), session = missing ? "restored2" : "live";

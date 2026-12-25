@@ -494,11 +494,12 @@ export class PenguinServerLLMClient {
     const projectId = options.projectId || this.defaultProjectId;
     const agentId = options.agentId || "ema_minimal";
     const workspace = options.workspace || this.defaultWorkspace;
-    const approvalMode = options.decisionOnly ? "deny-all" : options.approvalMode ?? "allow-all";
+    const sessionMode = options.approvalMode ?? "allow-all";
+    const approvalMode = options.decisionOnly ? "deny-all" : sessionMode;
 
     let sessionId = options.sessionId?.trim() || "";
     let createdNewSession = false;
-    let priorMode: string | undefined;
+    let priorMode: PersistentSessionOptions["approvalMode"];
 
     if (sessionId) {
       try {
@@ -552,27 +553,27 @@ export class PenguinServerLLMClient {
     const body = !createdNewSession && options.resumedPrompt ? options.resumedPrompt : prompt;
     let submitted = false, completed = false;
     try {
-    const res = await this.streamSessionTurn(sessionId, body, {
-      ...options,
-      beforeSubmit: () => { options.beforeSubmit?.(); submitted = true; },
-      patchBeforeStream: Object.keys(patchBody).length > 0 ? patchBody : undefined,
-      // Security-critical approvalMode downgrades must fail closed rather than silently keeping allow-all.
-      swallowPatchError: !("approvalMode" in patchBody),
-      startedAt,
-      deleteAfter: false,
-      requireRunningOrOutputBeforeIdle: true,
-      defaultApprovalDecision: approvalMode === "allow-all" ? "allow" : "deny",
-      onApprovalRequest: options.onApprovalRequest,
-      onToolCall: options.onToolCall,
-    });
+      const res = await this.streamSessionTurn(sessionId, body, {
+        ...options,
+        beforeSubmit: () => { options.beforeSubmit?.(); submitted = true; },
+        patchBeforeStream: Object.keys(patchBody).length > 0 ? patchBody : undefined,
+        // Security-critical approvalMode downgrades must fail closed rather than silently keeping allow-all.
+        swallowPatchError: !("approvalMode" in patchBody),
+        startedAt,
+        deleteAfter: false,
+        requireRunningOrOutputBeforeIdle: true,
+        defaultApprovalDecision: approvalMode === "allow-all" && (!priorMode || priorMode === "allow-all") ? "allow" : "deny",
+        onApprovalRequest: options.decisionOnly ? undefined : options.onApprovalRequest,
+        onToolCall: options.onToolCall,
+      });
 
-    completed = true;
-    return { ...res, createdNewSession };
+      completed = true;
+      return { ...res, createdNewSession };
     } finally {
       // Approval is a session property in Penguin. Never upgrade an existing
       // restriction, or restore tools while a timed-out choice may still run.
-      const restore = createdNewSession ? "allow-all" : priorMode;
-      if (options.decisionOnly && (completed || !submitted) &&
+      const restore = createdNewSession ? sessionMode : priorMode;
+      if (options.decisionOnly && (completed || (!createdNewSession && !submitted)) &&
           restore && restore !== "deny-all") {
         await this.requestJson("PATCH", `/api/sessions/${encodeURIComponent(sessionId)}`,
           {approvalMode: restore}, undefined, 3000);

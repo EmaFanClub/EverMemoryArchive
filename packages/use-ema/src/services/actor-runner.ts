@@ -105,7 +105,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     return ctx.client.runInPersistentSession(cold.text, {
       ...controls, beforeSubmit, sessionId:active?.handle, resumedPrompt:active ? used.text : undefined,
       projectId, agentId:chat.agentId, provider:ctx.provider, modelId:ctx.modelId, thinkingLevel:ctx.thinkingLevel,
-      title: `${ctx.charName} · 常驻会话`, approvalMode:controls.decisionOnly ? "deny-all" : "allow-all",
+      title: `${ctx.charName} · 常驻会话`,
     });
   });
 
