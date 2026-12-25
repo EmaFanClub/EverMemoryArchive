@@ -4,7 +4,7 @@
 
 ## 一轮如何执行
 
-1. [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 按角色 ID 串行排队。传入角色目录时，还在该目录的 `.actor-turn.sqlite` 上取得即时事务，覆盖读档、推理、提交。同一存档的独立 Life 进程也要竞争这把锁。
+1. [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 按角色 ID 串行排队。传入角色目录时，还在该目录的 `.actor-turn.sqlite` 上取得即时事务，覆盖读档、推理、提交。同一角色的 Life 决策和聊天共用这条队列。
 2. [`resolveActorContext`](../../packages/use-ema/src/services/actor-context.ts) 读取角色资料、日志快照、模型与宿主。身份描述包含角色目录、风格前缀摘要、作者修订和模型。已绑定的 Life 不在时钟回合重新注册 Agent。
 3. [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 准备冷启动和复用时的输入。它调用 [`runActorSession`](../../packages/ema/src/cognition/actor-session.ts)，得到模型结果和一个尚未执行的 `commit`。
 4. 调用者决定哪些结果成立。[`updateChatSession`](../../packages/use-ema/src/services/chat-session.ts) 在短时写锁内重读最新存档、合并回执，最后用临时文件替换 `chat-session.json`。不能用模型调用前的旧对象直接覆盖磁盘。

@@ -1,4 +1,4 @@
-/** HD0's object world, shared by standalone homes and managed residents. The owner supplies Unix
+/** HD0's object world for managed residents. The owner supplies Unix
  * seconds and commits the world atomically. Neither observation nor time selects
  * a new action; an elapsed lease only completes the one already chosen. */
 import { hd0Objects, hd0Shared, hd0SkillObject } from "./hd0-actions.js";

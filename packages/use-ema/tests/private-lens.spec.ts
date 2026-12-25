@@ -74,7 +74,7 @@ it("the installed standalone lens proves the live grant and accounts once in the
   let energy:Energy|undefined;
   try {
     for(const folder of [state,directory,space,lib])fs.mkdirSync(folder,{recursive:true,mode:0o700});
-    const imageRoot=await assemble(join(root,"current"),join(import.meta.dirname,"../life"));
+    const imageRoot=await assemble(join(root,"current"),{tools:true});
     const life=join(imageRoot,"life"),eyes=join(life,"eye-actor");
     expect(fs.readFileSync(join(life,"lens.mjs"),"utf8")).not.toContain("import.meta.main");
     const {screen}=await import(pathToFileURL(join(life,"screen.mjs")).href);

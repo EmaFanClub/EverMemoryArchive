@@ -33,9 +33,8 @@ export function enqueueCompanionTurn<T>(
   const next = prev.catch(() => {}).then(async () => {
     signal?.throwIfAborted();
     if (!personasDir) return fn();
-    // The standalone clock lives in another process. Hold a process-owned
-    // SQLite lease across read -> inference -> commit, not a second queue or
-    // a pid file. The short archive write lock remains available for real ACKs.
+    // Life and chat share this queue. The lease also covers overlapping plugin
+    // instances during reload; short archive writes remain available for ACKs.
     const file = path.join(personasDir, assertSafeId(key,"persona id"), ".actor-turn.sqlite");
     fileVersion(file);
     const lease = new DatabaseSync(file);

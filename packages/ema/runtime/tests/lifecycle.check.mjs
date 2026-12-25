@@ -9,13 +9,10 @@ import { CNY,CAP,HOLD,Energy,day,midnight,price } from "../life/energy.mjs";
 import { acquireLifeLease } from "../../src/life-lease.ts";
 import { driveLife } from "../../src/life-cycle.ts";
 const {handle}=await import("../life/gate.mjs");
-const {runOwner}=await import("../life/standalone.mjs");
-const {fixtureBook}=await import("../life/reading.mjs");
 const {SCOPE}=await import("../life/course.mjs");
 const {begin}=await import("../life/dwelling.mjs");
 const now=1797819000;
 const usage={cache_read:4500,cache_write:2000,output:130};
-const options={clock:()=>now,book:fixtureBook(),brain:()=>{throw Error("unexpected")}};
 function temp(t) {
   const home=mkdtempSync(join(tmpdir(),"lease-"));
   t.after(()=>rmSync(home,{recursive:true,force:true}));
@@ -49,7 +46,7 @@ test("the shared monetary reservation survives restarts, competing writers and t
   } finally { a.close(); b.close(); }
 });
 
-test("no second clock in a passive world; failed listener releases the same writer lease",async t=>{
+test("no second clock in a passive world; the same writer lease excludes another Life",async t=>{
   const events=[];
   await driveLife({
     frame(){events.push("tick");return {now,next:0,prevent:true,errors:0}},
@@ -58,9 +55,6 @@ test("no second clock in a passive world; failed listener releases the same writ
   });
   assert.deepEqual(events,["tick","idle","yield"]);
   const home=temp(t);
-  const listeners=process.listenerCount("SIGTERM");
-  await assert.rejects(runOwner(home,options,{listen(){throw Error("listener")}}),/listener/);
-  assert.equal(listeners,process.listenerCount("SIGTERM"));
   const l=await fixture({home,now});
   try {
     await assert.rejects(fixture({home,now}),/busy/);

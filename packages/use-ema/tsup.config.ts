@@ -85,7 +85,7 @@ export default defineConfig([
           throw Error("Refusing linked Life output");
         fs.rmSync(image, { recursive: true });
       }
-      await assemble(image, path.join(PKG_DIR, "life"), { managed: true });
+      await assemble(image);
     },
   },
   {

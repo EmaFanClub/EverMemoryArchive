@@ -7,7 +7,6 @@
 | 实现 | 还负责什么 | 替换前需要解决什么 |
 | --- | --- | --- |
 | [`createCompanionActivityScheduler`](../../packages/use-ema/src/services/companion-lifecycle.ts) | 未托管角色的空闲时钟；Life 持有时钟时仍提供投递政策和记录 | 分清谁安排下一次唤醒，谁处理路由、静默策略与送达统计 |
-| [`createMinimalPrototype`](../../packages/ema/src/minimal.ts) | `ema run` 使用独立批处理与回合链 | 明确 CLI 原型的去向，不能把它当成托管 Actor 的另一个名字 |
 | [`privateChannel`](../../packages/use-ema/life/private-route.mjs) | 设备机会、平台确认与发言落盘的交接 | 保留真实回执语义和不盲目重发的边界；确认记忆如何消费 |
 | [`EmaMicroDreamEngine.runMicroDreamD0`](../../packages/ema/src/dreaming/micro-dream.ts) 中的轨迹读者 | 显式回放或没有注入 Actor 读者时读取模型轨迹 | 区分在线整理和离线轨迹，不把模型草稿重新当作在线发言 |
 
@@ -20,7 +19,7 @@
 ## 不能仅靠同名判断的地方
 
 - World 的 `ctx.inputBatcher` 与 Companion 实际队列：[输入端对照](world.md)。迁移要断开旧投递边，而不是简单再接一次。
-- 独立服务与托管插件：它们有不同的启动环境、预算和绑定，但共用 [`driveLife`](../../packages/ema/src/life-cycle.ts)。两个入口不等于两套生活内核。
+- 旧独立 Life 的启动器、模型子进程和设备命令包装已移除。已有远程服务和存档不由插件接管；旧版配对读者不启动写者。
 - 一个角色的一份日志和不同受众的记忆投影：[会话](actor.md) 维护连续性，[记忆](memory.md) 决定本次可见范围。不能为了合并实现就公开私聊内容。
 
 ## 何时才算替换完成

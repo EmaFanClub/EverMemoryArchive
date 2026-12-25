@@ -1,4 +1,4 @@
-// Test both source ports and a self-contained image. Only the runtime carried
+// Test the managed module and its isolated clients. Only the runtime carried
 // by the host is visible to children; no accounts or real reader files.
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
@@ -16,29 +16,22 @@ const env={PATH:dirname(process.execPath),SystemRoot:process.env.SystemRoot,HOME
 try {
   const files=readdirSync(base,{recursive:true}).map(String);
   assert(!files.some(f=>f.endsWith(".py")),"unexpected foreign runtime source");
-  const image=await assemble(join(home,"image"));
+  const image=await assemble(join(home,"image"), {tools:true});
   const cwd=join(image,"life");
-  assert.deepEqual(readdirSync(cwd).sort(),["ema-observer","feed","inbox","owner","service","trajectory"].map(k=>k+".mjs"));
   const run=(entry,args=[],input="")=>execFileSync(process.execPath,["--no-warnings",entry,...args],{
     cwd,input,encoding:"utf8",env,timeout:30000}).trim();
   const check=mode=>run(join(base,"tests/image.mjs"),[mode]);
   assert.deepEqual(JSON.parse(run("ema-observer.mjs",[],
     JSON.stringify({actor:"example",material:[],now:1700000000}))),[]);
-  const full=await assemble(join(home,"installed"),join(base,"../../use-ema/life"));
-  const entries=readdirSync(join(full,"life"));
-  for (const file of ["lens","screen","plan","private-route","private-route-cli","owner","feed","trajectory","inbox","service","ema-observer"])
+  const entries=readdirSync(cwd);
+  for (const file of ["managed","engine","turn","lens","screen","private-route","owner","feed","trajectory","inbox","ema-observer"])
     assert(entries.includes(file+".mjs"));
+  for (const file of ["standalone","service","plan","private-route-cli"])
+    assert(!entries.includes(file+".mjs"));
   for (const file of entries) {
     assert(file.endsWith(".mjs"));
-    execFileSync(process.execPath,["--check",join(full,"life",file)],{env,timeout:10000});
+    execFileSync(process.execPath,["--check",join(cwd,file)],{env,timeout:10000});
   }
-  // A service has no stdin protocol. Leave its pipe open: bundling a
-  // second CLI entrypoint here used to block the process before startup.
-  const unbound=spawn(process.execPath,["--no-warnings","service.mjs"],{cwd,env,stdio:["pipe","ignore","pipe"],timeout:8000});
-  let error="";
-  unbound.stderr.on("data",chunk=>error+=chunk);
-  assert.deepEqual(await once(unbound,"close"),[1,null]);
-  assert.match(error,/requires a provisioned resident/);
   for (const [entry,input] of [["inbox",'{"before":0}'],["trajectory","0"],["trajectory",'"review"']])
     assert.deepEqual(JSON.parse(run(entry+".mjs",[],input)),{unavailable:true});
   const db=new DatabaseSync(join(home,"writer.sqlite"));

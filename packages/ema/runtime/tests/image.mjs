@@ -14,7 +14,7 @@ const deny=()=>{throw Error("offline")};
 Socket.prototype.connect=deny;
 globalThis.fetch=deny;
 const load=f=>import(pathToFileURL(resolve(f)));
-const {Life,Book,runOwner}=await load("service.mjs");
+const {Life,Book}=await load("managed.mjs");
 const {page}=await load("trajectory.mjs");
 let now=start+(restart?60:0);
 const calls=[];
@@ -36,13 +36,13 @@ if (mode==="lease") {
 } else {
   assert(["first","restart"].includes(mode));
   assert.equal(existsSync(home),restart);
-  let meter,closed=false;
-  await runOwner(home,options,{listen:async life=>{
+  let meter,stopped=false;
+  const life=await Life.open(home,now,options);
+  try {
     assert(!life.channel && !life.contact.client);
     assert.equal(!!life.dwelling.last,restart);
     await assert.rejects(Life.open(home,now,options),/busy/);
-    return {
-      interrupt() {},
+    await life.serve({
       wait(seconds) {
         assert(seconds>0 && seconds<=8 && now<=start+60);
         if(!life.dwelling.last) {
@@ -52,12 +52,10 @@ if (mode==="lease") {
         }
         assert.equal(life.dwelling.last.status,"completed");
         meter=life.energy.meter(now);
-        process.emit("SIGTERM");
+        stopped=true;
       },
-      close() { closed=true; },
-    };
-  }});
-  assert(closed);
+    },()=>stopped);
+  } finally { await life.close(); }
   assert.deepEqual(calls,restart?[]:["clock"]);
   const state=JSON.parse(readFileSync(join(home,"resume.json"),"utf8"));
   const {worldState,habitat,dwelling,next,course}=state;
