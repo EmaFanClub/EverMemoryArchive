@@ -395,6 +395,18 @@ export function readActorProfile(directory: string) {
   };
 }
 
+/** Only Studio's first view needs the opening line of the authored script. */
+export function readActorGreeting(directory: string) {
+  const { charName } = readActorProfile(directory);
+  const file = path.join(directory, "script", "chapters.toml");
+  const script = (fs.existsSync(file) ? parseToml(fs.readFileSync(file, "utf8")) : {}) as {
+    chapters?: { lines?: { type: string; text?: string }[] }[];
+  };
+  const line = script.chapters?.[0]?.lines?.find(l => l.type === "dialogue" && l.text);
+  const text = line?.text ? String(line.text).replace(/^[「“]+|[」”]+$/g, "") : `你好，我是${charName}。`;
+  return { charName, text };
+}
+
 export function getPersona(
   id: string,
   personasDir = getPersonasDir(),

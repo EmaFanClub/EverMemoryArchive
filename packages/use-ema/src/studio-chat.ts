@@ -4,41 +4,23 @@ import {privateLens} from "./services/private-lens.js";
 import {dialogueSightHint,finishWithSight,type SightReceipt} from "./services/turn-sight.js";
 import { roomEnvelope, roomHint, sleepRequestHint, roomView, type RoomView, type RoomMotion } from "./services/room-turn.js";
 import { DELIVERY_HINT, studioEnvelope } from "./services/delivery.js";
-import { runForeground } from "./services/actor-runner.js";
+import { dialogueLines, runForeground } from "./services/actor-runner.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { actorBinding, sharedPrivateTurn, sharedHint, readSharedMark, formatWorldLocalTimeContext, escapeXml, formatBatchToXml, type EmaGlobalConfig, type EmaInput } from "@prism-shadow/EverMemoryArchive";
-import { assertSafeId, getPersonasDir, warnNonFatal, type UseEmaRuntimeOptions, type WorkbenchHost } from "./shared.js";
+import { actorBinding, sharedPrivateTurn, sharedHint, readSharedMark, formatWorldLocalTimeContext, formatBatchToXml, type EmaInput } from "@prism-shadow/EverMemoryArchive";
+import { assertSafeId, getPersonasDir, warnNonFatal, type WorkbenchHost } from "./shared.js";
 import { noteTurn } from "./services/trajectory-store.js";
 import { recordSessionBudgetSpend } from "./services/budget-ledger.js";
 import { personaExists } from "./services/persona-store.js";
 import { ChatArchiveError, enqueueCompanionTurn, parseCompanionChatReply, type PersonaChatMessage, type PersonaChatSession } from "./services/chat-session.js";
-import { assembleActorTurn, resolveActorContext } from "./services/actor-context.js";
+import { assembleActorTurn, resolveActorContext, type ActorOptions } from "./services/actor-context.js";
 export { assembleActorTurn } from "./services/actor-context.js";
 
-function toEmaInputFromChatMessage(msg: PersonaChatMessage): EmaInput {
-  const parsedTs = Date.parse(msg.at);
-  return {
-    id: msg.id,
-    world: msg.world || "studio",
-    partId: msg.channel || "studio:chat",
-    sender: {
-      id: msg.senderId || msg.speaker || "user",
-      name: msg.senderName || "用户",
-    },
-    content: msg.text,
-    timestamp: Number.isNaN(parsedTs) ? Date.now() : parsedTs,
-  };
-}
-
-/**
- * Builds the anti-injection RFC-0001 XML Input prompt for companion replies.
- * All untrusted external/user text (both history and current turn) is serialized through
- * `formatBatchToXml` with full XML entity escaping and validation.
- */
+/** Standalone callers can supply history. Live Studio gets it from runForeground. */
 export function buildCompanionChatPrompt(options: {
   charName: string;
-  history: ReadonlyArray<PersonaChatMessage>;
+  personaId?: string;
+  history?: ReadonlyArray<PersonaChatMessage>;
   currentBatch: ReadonlyArray<EmaInput>;
   noStageBrackets?: boolean;
   room?: RoomView;
@@ -53,18 +35,14 @@ export function buildCompanionChatPrompt(options: {
     ? options.privateWorld : undefined;
   const omitStageBrackets = noStageBrackets || isExternalIm || !!world;
 
-  const recentHistory = history
-    .filter(m => m.world === primaryWorld && m.channel === currentBatch[0]?.partId)
-    .slice(-12)
-    .map((m) => {
-      if (m.role === "user") {
-        return formatBatchToXml([toEmaInputFromChatMessage(m)]);
-      }
-      const actPart = !omitStageBrackets && m.action ? `（${escapeXml(m.action)}）` : "";
-      return `<Action speaker="${escapeXml(charName)}">${actPart}${escapeXml(m.text)}</Action>`.trim();
-    })
-    .join("\n\n");
-
+  // Legacy standalone prompts carry a display name, not necessarily a persona ID.
+  const channel = currentBatch[0]?.partId;
+  const speaker = options.personaId ?? history?.find(m =>
+    m.role === "companion" && m.world === primaryWorld && m.channel === channel)?.speaker;
+  const recentHistory = history?.length && channel ? dialogueLines(
+    { safeId: speaker ?? charName, charName, protagonistName: "用户" },
+    history, { world: primaryWorld, channel },
+  ).join("\n") : "";
   const currentInputXml = formatBatchToXml(currentBatch);
 
   return [
@@ -96,12 +74,7 @@ export async function sendPersonaChatMessage(
   userMessage: string,
   host?: WorkbenchHost,
   personasDir = getPersonasDir(),
-  options?: {
-    provider?: string;
-    modelId?: string;
-    projectId?: string;
-    runtime?: UseEmaRuntimeOptions;
-    globalCfg?: EmaGlobalConfig;
+  options?: ActorOptions & {
     receiptKey?: string;
     viewChannel?: {channel:unknown; turn:string; report:(r:SightReceipt)=>void};
     room?: RoomView;
@@ -129,11 +102,11 @@ export async function sendPersonaChatMessage(
     const nowMs = Date.now();
     // A Studio reply is displayed here. World mail goes through the World
     // dispatcher: formatting a draft must never confirm external delivery.
-    const userMsg: PersonaChatMessage = {
+    const userMsg = {
       id: `msg_u_${options?.receiptKey ?? nowMs}`, role:"user", speaker:"player",
       text:userMessage.trim(), at:new Date(nowMs).toISOString(),
       world:"studio", channel:"studio:chat", senderId:"player", senderName:"用户",
-    };
+    } satisfies PersonaChatMessage;
     const room = roomView(options?.room);
     const life = options?.runtime?.life;
     const status = life?.status(safeId).state;
@@ -147,9 +120,8 @@ export async function sendPersonaChatMessage(
     const isText = actor && !options?.fromRoom && !options?.room && !options?.viewChannel;
     const textTurn = isText && !managed
       ? await openTextWorld(directory, project, userMsg.id) : undefined;
-    const previous = textTurn && chat.messages.filter(m => m.world === "studio" && m.channel === "studio:chat").at(-1);
-    const receipt = previous && previous.role === "companion" && previous.speaker === safeId &&
-      previous.channel === "studio:chat" && previous.world === "studio" ? previous.worldReceipt : undefined;
+    const previous = textTurn && chat.messages.filter(m => m.world === userMsg.world && m.channel === userMsg.channel).at(-1);
+    const receipt = previous?.role === "companion" && previous.speaker === safeId ? previous.worldReceipt : undefined;
     const priorAction = textTurn && receipt && receipt.world === textTurn.frame.world &&
       receipt.id && /^[a-zA-Z][a-zA-Z0-9_.:-]{0,63}$/.test(receipt.id)
       ? "\n上次文字选择 " + receipt.id + " 当时的回执：" + (receipt.stage === "started" ? "开始了，不代表完成" :
@@ -157,8 +129,10 @@ export async function sendPersonaChatMessage(
         receipt.stage === "rejected" ? "未执行" : "未确认") + "。以本轮状态为准，不自动重做。" : "";
     const incomingPrompt = buildCompanionChatPrompt({
       charName,
-      history: [], // The foreground reader supplies only the current audience’s history.
-      currentBatch: [toEmaInputFromChatMessage(userMsg)],
+      currentBatch: [{
+        id: userMsg.id, world: userMsg.world, partId: userMsg.channel, content: userMsg.text,
+        timestamp: nowMs, sender: { id: userMsg.senderId, name: userMsg.senderName },
+      }],
       room,
       privateWorld:textTurn?.frame,
       noStageBrackets: !!room || ctx.noStageBrackets,
@@ -194,7 +168,7 @@ export async function sendPersonaChatMessage(
       lens ? "\n" + dialogueSightHint(lens) : room ? "\n这轮只有现场线索，没有实时画面。不要据此推断自己永远不能看。" : "",
     ].join("") : "");
     const {res, commit} = await runForeground(ctx, {
-      world: "studio", channel: "studio:chat",
+      world: userMsg.world, channel: userMsg.channel,
       prompt: actor ? actor.context + "\n\n" + observation : observation,
       frame: actor && {fence:actor.fence, valid:actor.valid, episodeKey:actor.episodeKey,
         recentPrompt:actor.recentContext && actor.recentContext + "\n\n" + observation},

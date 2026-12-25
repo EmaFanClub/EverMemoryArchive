@@ -11,7 +11,8 @@ export interface ActorScene {
   epoch?: true;
 }
 
-interface Message {
+export interface ActorMessage {
+  /** One-based start of the committed batch. An independent ACK has no pair. */
   actorTurn?: number;
   os?: string;
   role: "user" | "companion";
@@ -40,9 +41,9 @@ export function memoryScope(
 /** A previously submitted turn is already in the warm transport. A device
  * ACK may arrive at any time, including during a different incoming turn. */
 export function actorDialogue(
-  actor: string, messages: readonly Message[], audience: ActorAudience, active?: ActorSession,
+  actor: string, messages: readonly ActorMessage[], audience: ActorAudience, active?: ActorSession,
 ) {
-  const lines: Pick<Message, "role" | "text" | "at" | "senderName" | "senderId">[] = [];
+  const lines: Pick<ActorMessage, "role" | "text" | "at" | "senderName">[] = [];
   for (let i = messages.length - 1; i >= 0 && lines.length < 12; --i) {
     if (active && !unseen(active, i)) {
       if (!active.late || i < active.late[0]) break;
@@ -52,7 +53,7 @@ export function actorDialogue(
     if (m.world !== audience.world || m.channel !== audience.channel ||
         (m.role !== "user" && !(m.role === "companion" && m.speaker === actor))) continue;
     const text = clip(m.text, 240);
-    if (text) lines.unshift({ role:m.role, text, at:m.at, senderName:m.senderName, senderId:m.senderId });
+    if (text) lines.unshift({ role: m.role, text, at: m.at, senderName: m.senderName });
   }
   return lines;
 }
@@ -62,7 +63,7 @@ export function actorDialogue(
  * even adjacent device receipts are not answers to an earlier user. No
  * additional worker, wake or paid call is scheduled here. */
 export function committedActorTurns(
-  log: { personaId:string; messages:readonly Message[]; actorSession?:ActorSession },
+  log: { personaId:string; messages:readonly ActorMessage[]; actorSession?:ActorSession },
   cursors: Readonly<Record<string, number>>,
 ) {
   const session = log.actorSession;
@@ -85,7 +86,7 @@ export function committedActorTurns(
     const received = entries.filter(x => x.role === "user");
     const sent = entries.filter(x => x.role === "companion" && x.speaker === log.personaId);
     if (!received.length && !sent.length) continue;
-    const sender = (x: Message) => x.senderName || "对方";
+    const sender = (x: ActorMessage) => x.senderName || "对方";
     turns.push({
       turnId: session.id + "#" + i, turnIndex: i, timestamp: m.at,
       channel: m.channel, world: m.world,

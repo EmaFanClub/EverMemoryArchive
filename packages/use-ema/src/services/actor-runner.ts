@@ -1,27 +1,27 @@
 import {
   actorDialogue, emptyMetrics, escapeXml, formatWorldLocalTimeContext, memoryScope, runActorSession, sceneWindow,
-  type ActorSession, type PersistentSessionOptions, type PersistentSessionResponse,
+  type ActorAudience, type ActorMessage, type ActorSession, type PersistentSessionOptions, type PersistentSessionResponse,
 } from "@prism-shadow/EverMemoryArchive";
 import type { ActorContext, ActorHost } from "./actor-context.js";
 import { updateChatSession, type PersonaChatSession } from "./chat-session.js";
 import { presentOrigin } from "./origin-store.js";
 
-const OPAQUE_HEX_OPENID_RE = /^[0-9a-fA-F]{24,}$/;
+export function normalizeFriendlySpeakerName(name: string | undefined, fallback: string) {
+  const trimmed = name?.trim();
+  return !trimmed || /^[0-9a-f]{24,}$/i.test(trimmed) ? fallback : trimmed;
+}
 
-export function normalizeFriendlySpeakerName(
-  rawName: string | undefined,
-  rawId: string | undefined,
-  protagonistName: string,
-): string {
-  const trimmed = (rawName || "").trim();
-  if (
-    !trimmed ||
-    OPAQUE_HEX_OPENID_RE.test(trimmed) ||
-    (rawId && trimmed === rawId && OPAQUE_HEX_OPENID_RE.test(rawId))
-  ) {
-    return protagonistName;
-  }
-  return trimmed;
+export function dialogueLines(
+  actor: Pick<ActorContext, "safeId" | "charName" | "protagonistName">,
+  messages: readonly ActorMessage[], audience: ActorAudience, active?: ActorSession,
+) {
+  return actorDialogue(actor.safeId, messages, audience, active).map(m => {
+    const speaker = m.role === "companion" ? actor.charName :
+      normalizeFriendlySpeakerName(m.senderName, actor.protagonistName);
+    const ts = Date.parse(m.at);
+    const at = Number.isFinite(ts) ? ` at="${formatWorldLocalTimeContext(ts).slice(0, 16)}"` : "";
+    return `<Turn role="${m.role}" speaker="${escapeXml(speaker)}"${at}>${escapeXml(m.text)}</Turn>`;
+  });
 }
 
 interface Observation {
@@ -60,13 +60,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   const scenes = frame || world === "studio" ? [] : sceneWindow({directory, space:scope});
 
   function render(active?: ActorSession) {
-    const lines = frame ? [] : actorDialogue(safeId, chat.messages, {world, channel}, active).map(m => {
-      const speaker = m.role === "companion" ? ctx.charName :
-        normalizeFriendlySpeakerName(m.senderName, m.senderId, ctx.protagonistName);
-      const ts = Date.parse(m.at);
-      const at = Number.isFinite(ts) ? ` at="${formatWorldLocalTimeContext(ts).slice(0, 16)}"` : "";
-      return `<Turn role="${m.role}" speaker="${escapeXml(speaker)}"${at}>${escapeXml(m.text)}</Turn>`;
-    });
+    const lines = frame ? [] : dialogueLines(ctx, chat.messages, view, active);
     const index = scenes.map(s => {
       const facts = (s.keyFacts ?? []).map(f => `<Fact>${escapeXml(f)}</Fact>`).join("");
       return `<Scene ${s.epoch ? "epochId" : "sceneId"}="${escapeXml(s.scene)}">${escapeXml(s.summary)}${facts}</Scene>`;

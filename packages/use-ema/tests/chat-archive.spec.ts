@@ -23,6 +23,7 @@ function fixture(){
 describe("archive safety",()=>{
   it("serves the first greeting without creating a file; commits once on write",async()=>{
     const f=fixture();
+    writeFileSync(join(f.dir, "training-sessions.json"), "{invalid gallery");
     expect((await f.get()).status).toBe(200);
     const first=f.read(), competing=f.read();
     expect(first.messages[0].id).toBe("msg_greeting_1");

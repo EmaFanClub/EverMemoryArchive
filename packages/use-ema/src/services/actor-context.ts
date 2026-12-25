@@ -62,96 +62,62 @@ export interface ActorOptions {
   projectId?: string;
   runtime?: UseEmaRuntimeOptions;
   globalCfg?: EmaGlobalConfig;
-  /** An existing resident must not be provisioned again on a clock tick. */
-  registered?: boolean;
 }
 
 export type ActorHost = Required<Pick<WorkbenchHost, "createSession" | "run" | "sessionResult">>;
 
-export interface ActorContext {
-  safeId: string;
-  directory: string;
-  origin: ReturnType<typeof currentOrigin>;
-  config?: EmaGlobalConfig;
-  transport: { kind:"host"; client:ActorHost } | { kind:"penguin"; client:PenguinServerLLMClient };
-  chat: PersonaChatSession;
-  charName: string;
-  noStageBrackets: boolean;
-  protagonistName: string;
-  projectId: string;
-  provider: string;
-  modelId: string;
-  thinkingLevel: "low" | "medium" | "high" | "xhigh" | "max";
-  identity: string;
-}
+export type ActorContext = Awaited<ReturnType<typeof resolveActorContext>>;
 
 export async function resolveActorContext(
   personaId: string,
   personasDir: string,
-  options?: ActorOptions,
+  // The resident clock never provisions an agent on a tick.
+  options: ActorOptions & { registered?: boolean } = {},
   workbench?: WorkbenchHost,
-): Promise<ActorContext> {
+) {
   const safeId = assertSafeId(personaId, "persona id");
   const directory = path.join(personasDir, safeId);
   const profile = readActorProfile(directory);
   const chat = actorArchive(safeId, personasDir, profile.charName);
   const host = workbench?.createSession && workbench.run && workbench.sessionResult
-    ? { createSession: workbench.createSession.bind(workbench), run: workbench.run.bind(workbench),
-        sessionResult: workbench.sessionResult.bind(workbench) } : undefined;
-  const projectId = options?.projectId || "default_project";
+    ? workbench as ActorHost : undefined;
+  const { globalCfg: config, runtime, registered } = options;
+  const projectId = options.projectId || "default_project";
+  if (!host && !registered) {
+    await ensureRegisteredPenguinAgent(safeId, profile.charName, personasDir, config, runtime, projectId);
+  }
 
-  if (!host && !options?.registered) await ensureRegisteredPenguinAgent(
-    safeId,
-    profile.charName,
-    personasDir,
-    options?.globalCfg,
-    options?.runtime,
-    projectId,
-  );
-
-  const cfgModelPersona = options?.globalCfg?.model?.personas?.[safeId];
-  const cfgModelGlobal = options?.globalCfg?.model;
-  let provider =
-    options?.provider?.trim() ||
-    cfgModelPersona?.provider?.trim() ||
-    cfgModelGlobal?.provider?.trim();
-  let modelId =
-    options?.modelId?.trim() ||
-    cfgModelPersona?.modelId?.trim() ||
-    cfgModelGlobal?.modelId?.trim();
-  const thinkingLevel =
-    cfgModelPersona?.thinkingLevel || cfgModelGlobal?.thinkingLevel || "low";
+  const defaults = config?.model;
+  const local = defaults?.personas?.[safeId];
+  let provider = options.provider?.trim() || local?.provider?.trim() || defaults?.provider?.trim();
+  let modelId = options.modelId?.trim() || local?.modelId?.trim() || defaults?.modelId?.trim();
+  const thinkingLevel = local?.thinkingLevel || defaults?.thinkingLevel || "low";
   if (!host && (!provider || !modelId)) {
-    const available = await listAvailableChatModels(options?.runtime, projectId);
+    const available = await listAvailableChatModels(runtime, projectId);
     provider = provider || available.recommended?.provider || "penguin-go";
     modelId = modelId || available.recommended?.modelId || "gemini-4-argon";
   }
 
   provider ??= "workbench";
   modelId ??= "default";
-  const effectiveAppDataDir =
-    options?.globalCfg?.appDataDir ||
-    (options?.runtime?.dataRoot
-      ? path.join(options.runtime.dataRoot, "projects", projectId)
-      : host ? "" : loadEmaGlobalConfig().appDataDir);
-  const agentsMdPath = effectiveAppDataDir && path.join(
-    effectiveAppDataDir,
-    "agents",
-    chat.agentId,
-    "agent_state",
-    "AGENTS.md",
-  );
+  const appData = config?.appDataDir || (runtime?.dataRoot
+    ? path.join(runtime.dataRoot, "projects", projectId)
+    : host ? "" : loadEmaGlobalConfig().appDataDir);
+  const agentsMdPath = appData && path.join(appData, "agents", chat.agentId, "agent_state", "AGENTS.md");
   // A resident or Workbench can be the first entry after an upgrade.
-  if ((host || options?.registered) && options?.globalCfg && fs.existsSync(agentsMdPath)) {
-    refreshDialoguePrefix(options.globalCfg, safeId, chat.agentId, directory, agentsMdPath);
+  if ((host || registered) && config && fs.existsSync(agentsMdPath)) {
+    refreshDialoguePrefix(config, safeId, chat.agentId, directory, agentsMdPath);
   }
   const origin = currentOrigin(directory);
   const identity = JSON.stringify([directory, computeAgentsStylePrefixHash(agentsMdPath), origin?.revision, provider, modelId]);
+  const transport = host
+    ? { kind: "host" as const, client: host }
+    : {
+        kind: "penguin" as const,
+        client: new PenguinServerLLMClient({ ...resolvePenguinServerConnection(runtime?.dataRoot), projectId }),
+      };
   return {
-    safeId, directory, origin, config:options?.globalCfg, chat, identity, ...profile,
-    projectId, provider, modelId, thinkingLevel,
-    transport: host ? {kind:"host", client:host} : {kind:"penguin", client:new PenguinServerLLMClient({
-      ...resolvePenguinServerConnection(options?.runtime?.dataRoot), projectId,
-    })},
+    safeId, directory, origin, config, chat, identity, ...profile,
+    projectId, provider, modelId, thinkingLevel, transport,
   };
 }

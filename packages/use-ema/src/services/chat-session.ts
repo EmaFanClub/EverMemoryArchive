@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ActorSession, EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import { actorDigest, type ActorMessage, type ActorSession, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import {
   EMA_WORLD_SKILL_NAME,
   assertSafeId,
@@ -13,7 +13,7 @@ import {
   warnNonFatal,
   type UseEmaRuntimeOptions,
 } from "../shared.js";
-import { compileAndSyncPersona, getPersona, readActorProfile } from "./persona-store.js";
+import { compileAndSyncPersona, readActorGreeting, readActorProfile } from "./persona-store.js";
 import { patchCompanionSystemConfigYaml, refreshDialoguePrefix, syncCompanionWorldSkill } from "./persona-sync.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 
@@ -60,23 +60,11 @@ export function enqueueCompanionTurn<T>(
   return next;
 }
 
-export interface PersonaChatMessage {
+export interface PersonaChatMessage extends ActorMessage {
   id: string;
-  /** First position (one-based) of this transactional batch. Standalone ACKs have no pair. */
-  actorTurn?: number;
-  role: "user" | "companion";
-  speaker: string;
-  os?: string;
   action?: string;
   delivery?: import("./delivery.js").Delivery;
   worldReceipt?: import("@prism-shadow/EverMemoryArchive").ActionReceipt & { label?: string };
-  text: string;
-  at: string;
-  /** Optional World origin metadata for RFC-0001 XML Input serialization. */
-  world?: string;
-  channel?: string;
-  senderId?: string;
-  senderName?: string;
 }
 
 export interface PersonaChatSession {
@@ -170,35 +158,14 @@ function emptyArchive(id: string, displayName: string): PersonaChatSession {
   };
 }
 
-function getDefaultChatSeed(
-  personaId: string,
-  personasDir = getPersonasDir(),
-): PersonaChatSession {
-  const safeId = assertSafeId(personaId, "persona id");
-  const persona = getPersona(safeId, personasDir);
-  const displayName =
-    persona?.parsed?.persona?.persona?.display_name ||
-    persona?.parsed?.persona?.persona?.name ||
-    safeId;
-  const firstDialogue = persona?.parsed?.chapters?.chapters?.[0]?.lines?.find(
-    (l: any) => l.type === "dialogue" && l.text,
-  );
-  const greetingText = firstDialogue?.text
-    ? String(firstDialogue.text).replace(/^[「“]+|[」”]+$/g, "")
-    : `你好，我是${displayName}。`;
-
-  return {
-    ...emptyArchive(safeId, displayName),
-    messages: [
-      {
-        id: "msg_greeting_1",
-        role: "companion",
-        speaker: safeId,
-        text: greetingText,
-        at: new Date().toISOString(),
-      },
-    ],
-  };
+function getDefaultChatSeed(personaId: string, personasDir: string): PersonaChatSession {
+  const id = assertSafeId(personaId, "persona id");
+  const { charName, text } = readActorGreeting(path.join(personasDir, id));
+  const chat = emptyArchive(id, charName);
+  chat.messages.push({
+    id: "msg_greeting_1", role: "companion", speaker: id, text, at: chat.updatedAt,
+  });
+  return chat;
 }
 
 export function readSavedChat(
@@ -256,9 +223,9 @@ export function updateChatSession(dir: string, start: PersonaChatSession,
 export function appendConfirmedSpeech(chat: PersonaChatSession, world: string, channel: string,
   receipt: string, text: string, at: string, os?: string) {
   if (!receipt?.trim() || !text?.trim()) return false;
-  const key = "msg_c_post_" + crypto.createHash("sha256").update(JSON.stringify([world,channel,receipt])).digest("hex");
+  const key = "msg_c_post_" + actorDigest(JSON.stringify([world, channel, receipt]));
   const old = world === "qqbot" ? "msg_c_life_" +
-    crypto.createHash("sha256").update(JSON.stringify([channel,receipt])).digest("hex") : undefined;
+    actorDigest(JSON.stringify([channel, receipt])) : undefined;
   if (chat.messages.some(m => m.role === "companion" && (m.id === key || (old && m.id === old)))) return false;
   chat.messages.push({ id:key, role:"companion", speaker:chat.personaId, world, channel, text, at, ...(os ? { os } : {}) });
   return true;

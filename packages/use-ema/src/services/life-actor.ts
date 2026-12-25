@@ -55,8 +55,6 @@ export function runLifeActor<T>(owner: Owner, decide: (
     });
     let accepted: (() => void) | undefined;
     const packet = await decide(async turn => {
-      const audience = turn.outside ? owner.audience?.() : undefined;
-      if (turn.outside && !audience) throw Error("invalid_binding");
       if (!turn.outside && turn.image) {
         // The same observation and grant, but the private camera must not
         // enter Penguin's persistent image scratchpad or a World task.
@@ -64,19 +62,21 @@ export function runLifeActor<T>(owner: Owner, decide: (
         return owner.see(turn);
       }
       const header = '<Event type="life" kind="' + turn.event + '" />';
-      const view = turn.outside && audience ? {
-        world: audience.world, channel: audience.channel, header,
-        prompt: [
-          '<Target world="'+escapeXml(audience.world)+'" channel="'+escapeXml(audience.channel)+'"/>',
-          audience.outgoing ? "对方欢迎你主动来聊天。" : "",
+      let audience: LifeAudience | undefined;
+      let view;
+      if (turn.outside) {
+        audience = owner.audience?.();
+        if (!audience) throw Error("invalid_binding");
+        const { world, channel, outgoing } = audience;
+        view = { world, channel, header, prompt: [
+          `<Target world="${escapeXml(world)}" channel="${escapeXml(channel)}"/>`,
+          outgoing ? "对方欢迎你主动来聊天。" : "",
           turn.decision.rules, turn.decision.view,
-        ].filter(Boolean).join("\n"),
-      } : !turn.outside ? {
-        world: "studio", channel: "studio:chat", header, frame:turn.actor,
-        prompt: ["仅本次生活观察使用下面的动作格式，不调用工具。",
-          turn.decision.rules, turn.decision.view].join("\n"),
-      } : undefined;
-      if (!view) throw Error("invalid_binding");
+        ].filter(Boolean).join("\n") };
+      } else {
+        view = { world: "studio", channel: "studio:chat", header, frame: turn.actor,
+          prompt: ["仅本次生活观察使用下面的动作格式，不调用工具。", turn.decision.rules, turn.decision.view].join("\n") };
+      }
       const { res, commit, included } = await runForeground(ctx, view, {
         decisionOnly:true, timeoutMs:44_000, signal:AbortSignal.any([signal,turn.signal]),
         beforeSubmit() {
@@ -84,9 +84,10 @@ export function runLifeActor<T>(owner: Owner, decide: (
           checkOwner(owner, fresh, id);
           if (audience) {
             const live = owner.audience?.();
-            const scope = (config: EmaGlobalConfig) => memoryScope(audience.world, audience.channel,
+            const { world, channel } = audience;
+            const scope = (config: EmaGlobalConfig) => memoryScope(world, channel,
               config.activities?.personas?.[id]);
-            if (live?.world !== audience.world || live.channel !== audience.channel ||
+            if (live?.world !== world || live.channel !== channel ||
                 live.outgoing !== audience.outgoing || scope(fresh) !== scope(cfg)) throw Error("invalid_binding");
           }
           owner.reserve?.();
