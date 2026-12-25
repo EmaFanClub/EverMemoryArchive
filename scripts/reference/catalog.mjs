@@ -58,7 +58,7 @@ const packages = {
   ema: [
     "核心",
     "提供认知、记忆、生活循环、World SDK、训练和命令行。",
-    "核心声明契约；平台适配器通过宿主贡献。CLI 原型与托管入口不是同一程序。",
+    "核心声明契约，平台适配器由 World 加载。CLI 是客户端，不另起宿主。",
     "actor",
   ],
 };
@@ -85,6 +85,7 @@ const contracts = [
   [core + "world-access.ts", "WorldAccessPort", "world"],
   ["packages/ema-world-bilibili/src/media-sense.ts", "BilibiliMediaSenseResult", "world"],
   [core + "world-hub.ts", "SharedWorldHub", "boot"],
+  [host + "world-ipc.ts", "WorldCalls HostCalls", "boot"],
   [core + "life-cycle.ts", "LifePulse LifeOutcome LifePort", "life"],
   [core + "cognition/actor-session.ts", "ActorSession ActorAudience", "actor"],
   [core + "cognition/actor-memory.ts", "ActorMessage ActorScene", "memory"],

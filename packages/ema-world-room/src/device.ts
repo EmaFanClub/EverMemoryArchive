@@ -46,22 +46,18 @@ async function ticket(port:number,pair:Pair,origin:string) {
   return address+"/"+id+"/";
 }
 
-// Share a cold start, never a ticket. Never launch on status, a timeout, a
-// protocol error or any response from another process listening on this port.
+// UseEma shares the child's readiness. Each frame still gets its own ticket.
 class EntryError extends Error {}
 async function open(endpoint:string,pair:Pair,origin:string, start: RoomLaunch) {
   const {port}=await read(endpoint);
   if (!Number.isInteger(port)||port<1024||port>65535) throw Error("room");
+  if (pair.launcher?.runtime !== "penguin-v1") throw new EntryError("upgrade");
+  const plan = await launchPlan(pair.launcher,endpoint,pair.actor)
+    .catch(() => { throw new EntryError("installation"); });
+  try { await start(plan, port); }
+  catch { throw new EntryError("startup"); }
   try { return await ticket(port,pair,origin); }
-  catch(e) {
-    if ((e as {cause?:NodeJS.ErrnoException}).cause?.code!=="ECONNREFUSED") throw new EntryError("handshake");
-    if (!pair.launcher) throw new EntryError("offline");
-    if (pair.launcher.runtime!=="penguin-v1") throw new EntryError("upgrade");
-    try { await start(await launchPlan(pair.launcher,endpoint,pair.actor), port); }
-    catch(e) { throw new EntryError(e instanceof Error && e.message==="room start" ? "startup" : "installation"); }
-    try { return await ticket(port,pair,origin); }
-    catch { throw new EntryError("confirmation"); }
-  }
+  catch { throw new EntryError("confirmation"); }
 }
 
 export function homeRoutes(start: RoomLaunch) {
@@ -83,7 +79,7 @@ export function homeRoutes(start: RoomLaunch) {
       if (!home) return c.json({paired:false});
       const {pair,endpoint}=home;
       if(action==="status") return c.json({paired:true,label:pair.label,
-        host: !pair.launcher ? "external" : pair.launcher.runtime==="penguin-v1" ? "embedded" : "legacy"});
+        host: pair.launcher?.runtime==="penguin-v1" ? "embedded" : "legacy"});
       const url=await open(endpoint,pair,u.origin,start);
       return c.json({paired:true,url});
     } catch (e) {

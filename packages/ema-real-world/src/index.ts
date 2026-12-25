@@ -13,7 +13,7 @@ import { ownerRoutes } from "./admin.js";
 
 export const PACKAGE_NAME = "@penguinharness/ema-real-world";
 export const WORLD_ID = "real";
-export type { RealityPort, Frame } from "./broker.js";
+export type { Frame } from "./broker.js";
 export type { Environment, Scope } from "./sources.js";
 export class RealWorld extends EmaWorld {
   #broker: RealityBroker;

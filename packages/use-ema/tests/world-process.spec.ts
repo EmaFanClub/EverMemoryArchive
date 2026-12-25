@@ -2,8 +2,10 @@ import { expect, it, vi } from "vitest";
 import { mkdtempDisposableSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { ensureEmaGlobalConfig, type EmaInput } from "@prism-shadow/EverMemoryArchive";
 import { WorldProcess } from "../src/world-client.js";
+import { RoomProcess } from "../src/children.js";
 import type { CompanionRuntime } from "../src/services/companion-runtime.js";
 
 const entry = (id: string) => ({
@@ -79,4 +81,53 @@ it("rejects failed boot and drops pending calls on an unexpected exit, without r
     expect(other.routes).toBeUndefined();
     expect((await other.router.app.request("/world/web")).status).toBe(503);
   } finally { await Promise.all([world.dispose(), other.dispose()]); root.remove(); }
+});
+
+it("uses the same WorldAccess for a paired Room and the owner's real adapter", async () => {
+  using root = mkdtempDisposableSync(join(tmpdir(), "ema-room-world-"));
+  const world = new WorldProcess(), room = new RoomProcess(world);
+  const bind = vi.spyOn(world, "bindRoom");
+  const { configPath } = ensureEmaGlobalConfig({ dataRoot: root.path });
+  const real = { worldId: "real", displayName: "Real", contributionId: "real", installation: "test-real",
+    moduleUrl: new URL("../../ema-real-world/dist/index.js", import.meta.url).href };
+  try {
+    await world.start({ configPath, dataRoot: root.path, entries: [entry("qqbot"), real] }, {} as never);
+    const owner = await world.ownerRequest("real", new Request("http://localhost/configure", {
+      method: "POST", headers: {"x-ema-reality": "owner", "content-type": "application/json"},
+      body: JSON.stringify({zone: "UTC", mode: "manual", condition: "snow", temperature: 4, humidity: 65}),
+    }));
+    expect(owner.status).toBe(200);
+    const {pid, parent} = await world.router.read<{pid: number; parent: number}>("/world/qqbot/status");
+    const args = [fileURLToPath(new URL("./fixtures/room.mjs", import.meta.url)), "0"];
+    const plan = {cwd: root.path, args, env: {ELECTRON_RUN_AS_NODE: "1"}, reality: "paired"};
+    await Promise.all([room.start(plan, 0), room.start(plan, 0)]);
+    expect(bind).toHaveBeenCalledTimes(1);
+    const [[child]] = bind.mock.calls;
+    expect(new Set([pid, parent, child.pid]).size).toBe(3);
+    expect(parent).toBe(process.pid);
+    const probe = (op = "read") => new Promise(resolve => {
+      function receive(message: {frame?: unknown; parent?: number}) {
+        if (!message.frame) return;
+        child.off("message", receive);
+        resolve(message);
+      }
+      child.on("message", receive);
+      child.send({probe: {op, fields: ["weather"], action: "allow", world: "other"}});
+    });
+    expect(await probe()).toEqual({parent, frame: {connected: true, permissions: {}, data: {}}});
+    expect(await probe("request")).toMatchObject({frame: {permissions: {weather: "pending"}}});
+    const rules = await world.access.list();
+    expect(rules).toMatchObject([{world: "hd0", provider: "real", scope: "weather", state: "pending"}]);
+    await world.access.decide(rules[0].id, "allow");
+    expect(await probe()).toEqual({parent, frame: {connected: true, permissions: {weather: "granted"},
+      data: {weather: {condition: "snow", source: "manual"}}}});
+    await world.access.decide(rules[0].id, "revoke");
+    expect(await probe()).toEqual({parent, frame: {connected: true, permissions: {weather: "revoked"}, data: {}}});
+    await room.dispose();
+    expect(() => process.kill(child.pid!, 0)).toThrow();
+    expect(await world.access.list()).toEqual([]);
+    expect(await world.router.read("/world/qqbot/status")).toMatchObject({pid, parent});
+    await world.dispose();
+    expect(() => process.kill(pid, 0)).toThrow();
+  } finally { await Promise.all([room.dispose(), world.dispose()]); }
 });

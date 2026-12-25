@@ -15,10 +15,10 @@ const { values:args }=parseArgs({options:{
 const {project,visit,actor,room,avatar,label,launcher,assets,features}=args;
 const update=args["update-launcher"];
 const valid=id=>typeof id==="string" && /^[a-zA-Z0-9_-]{1,80}$/.test(id);
-if (!valid(project)||!valid(visit)||!valid(actor)||!!launcher!==!!args.host||
-    (!launcher&&(assets||features))||(update?(!launcher||room||avatar||label):(!room||!avatar))||
+if (!valid(project)||!valid(visit)||!valid(actor)||!launcher||!args.host||
+    (update?(room||avatar||label):(!room||!avatar))||
     !process.env.LOCALAPPDATA || (label && !/^[\p{L}\p{N} ·_-]{1,40}$/u.test(label)))
-  throw Error("pair.mjs --project ID --visit ID --actor ID (--room FILE --avatar FILE [--label NAME] | --update-launcher) [--launcher ENTRY --host HOST [--assets DIR] [--features LIST]]");
+  throw Error("pair.mjs --project ID --visit ID --actor ID (--room FILE --avatar FILE [--label NAME] | --update-launcher) --launcher ENTRY --host HOST [--assets DIR] [--features LIST]");
 const root=join(process.env.LOCALAPPDATA,"EMA");
 const host=join(root,"HD0-Visit",visit);
 const endpoint=join(host,"room.json");
@@ -54,12 +54,10 @@ if(update){
   grant={v:1,actor,project,label:label||actor,proof:randomBytes(32).toString("hex"),
     world:digest(scene),avatar:digest(model)};
 }
-if (launcher) {
-  const path=realpathSync(launcher);
-  grant.launcher={runtime:"penguin-v1",path,hash:digest(read(path,1)),host:args.host,
-    ...(assets && {assets:realpathSync(assets)}), ...(features && {features:features.split(",")})};
-  await launchPlan(grant.launcher,endpoint,actor);
-}
+const path=realpathSync(launcher);
+grant.launcher={runtime:"penguin-v1",path,hash:digest(read(path,1)),host:args.host,
+  ...(assets && {assets:realpathSync(assets)}), ...(features && {features:features.split(",")})};
+await launchPlan(grant.launcher,endpoint,actor);
 if(update){
   const pending=pair+"."+randomBytes(12).toString("hex");
   writeFileSync(pending,JSON.stringify(grant),{flag:"wx",mode:0o600});

@@ -520,14 +520,13 @@ from outside the checkout:
 
 ## Optional real-world input
 
-Build `pnpm --filter @penguinharness/ema-real-world build`, then run
-`pnpm lab:room --assets <local Assets directory> --real-world`.
-Keep the two loopback URLs private. Open the separate **Reality owner**
-page to configure the time zone and the outdoor source. In the room, press
-**O → 家里 → 现实世界** and request only the desired fields. Allow or
-deny them individually on the owner page. This process owns a separate
-instance of [ema-real-world](../../../packages/ema-real-world/README.md);
-it does not reuse Penguin permissions. No flag means no dependency.
+Enable [ema-real-world](../../../packages/ema-real-world/README.md) and
+choose a time zone and outdoor source in its Penguin workbench. Open a
+[paired Room](../../../packages/ema-world-room/README.md) with the
+`real-world` feature. Press **O → 家里 → 现实世界** and request only the
+desired fields. Review them in **EMA 工坊 → 世界 → 访问权限**. Room talks
+through UseEma to the existing World adapter; it never runs its own
+provider or approvals page. The unpaired lab uses the simulation.
 
 Clock-based daylight is an approximation, independent of debug speed.
 Outdoor values drive the balcony, line drying and gradual indoor drift;

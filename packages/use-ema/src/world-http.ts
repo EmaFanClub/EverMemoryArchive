@@ -1,5 +1,6 @@
 import { readRequestBytesBounded } from "@prism-shadow/EverMemoryArchive";
-import type { Call, WireRequest, WireResponse, WorldCalls } from "./world-ipc.js";
+import type { Call } from "./fork-ipc.js";
+import type { WireRequest, WireResponse, WorldCalls } from "./world-ipc.js";
 
 /** Preserve binary bodies, HTTP status, cancellation and backpressure (including SSE). */
 export function worldFetch(call: Call<WorldCalls>) {

@@ -62,7 +62,7 @@ async function room(t) {
   const home=join(dir,"EMA","HD0-Visit","slot");
   const endpoint=join(home,"room.json");
   const entry=join(home,"room-code","example","scripts","expression","room","start.mjs");
-  const trap=createServer((_,r)=>r.writeHead(403).end());
+  const trap=createServer(()=>assert.fail("no request to a room outside UseEma"));
   trap.listen(0,"127.0.0.1");
   await once(trap,"listening");
   const port=trap.address().port;
@@ -71,7 +71,7 @@ async function room(t) {
     launcher:{runtime:"penguin-v1",path:entry,hash:hash(fixture),host:"sample-host"}};
   const save=()=>writeFileSync(endpoint+".workbench", JSON.stringify(pair));
   const starts=()=>existsSync(endpoint+".starts")?readFileSync(endpoint+".starts","utf8").length:0;
-  const plugin=new EmaRoomPlugin(), owner=new RoomProcess();
+  const plugin=new EmaRoomPlugin(), owner=new RoomProcess({bindRoom:()=>assert.fail("reality not enabled")});
   plugin.setup();
   const release=plugin.host(owner.start);
   const app=plugin.routes;
@@ -134,7 +134,7 @@ test("Penguin opens a paired cold room without a system runtime, exactly once",a
 
 test("an answering stranger, a stale grant or tampered host never triggers a launcher",async t=>{
   const h=await room(t);
-  assert.equal((await h.call()).status,503);
+  assert.deepEqual(await (await h.call()).json(),{error:"home",stage:"startup"});
   await h.offline();
   const valid=h.pair.launcher;
   for(const launcher of [undefined,{...valid,runtime:"other"},{...valid,host:"--bad"},{...valid,args:["--open"]},
@@ -145,7 +145,7 @@ test("an answering stranger, a stale grant or tampered host never triggers a lau
     h.save();
     const response=await h.call();
     assert.equal(response.status,503);
-    const stage=!launcher?"offline":launcher.runtime!=="penguin-v1"?"upgrade":"installation";
+    const stage=launcher?.runtime!=="penguin-v1"?"upgrade":"installation";
     assert.deepEqual(await response.json(),{error:"home",stage});
     assert.equal(h.starts(),0);
   }

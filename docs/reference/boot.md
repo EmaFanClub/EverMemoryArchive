@@ -16,8 +16,8 @@ EMA 有 **三个 main**。UseEma 是 Penguin 加载的父插件。它启动一�
 
 ## Penguin 装配顺序
 
-1. [`collectWorldContributions`](../../packages/use-ema/src/index.ts) 读取已安装插件绑定的模块来源和元数据。[`collectPersonaContributions`](../../packages/use-ema/src/index.ts) 收集角色卡。两者都不启动角色或适配器。
-2. UseEma 创建 [`LifeHost`](../../packages/use-ema/src/services/life-host.ts) 与 [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts)，在父进程挂载认知、记忆、备忘等路由。
+1. UseEma 解析项目数据目录，在宿主内创建 World、Room 两个进程句柄的管理对象和 [`LifeHost`](../../packages/use-ema/src/services/life-host.ts)。这时还没有启动子进程或角色。
+2. [`collectWorldContributions`](../../packages/use-ema/src/index.ts) 读取已安装插件绑定的模块来源和元数据。[`collectPersonaContributions`](../../packages/use-ema/src/index.ts) 收集角色卡。接着 [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) 创建托管运行时，UseEma 在父进程挂载认知、记忆、备忘等路由。
 3. [`ownChild`](../../packages/use-ema/src/children.ts) 使用 `fork`，明确指定 `detached: false`。World 从已安装模块调用 `createWorld`，绑定入站回调，创建 Hub，再把已挂载的能力和路由表交还父端。宿主不再创建备用 Hub。
 4. UseEma 接入房间工作台，挂载 [`createUseEmaRoutes`](../../packages/use-ema/src/routes.ts) 与 [`teacherCommand`](../../packages/use-ema/src/services/teacher-setup.ts)，注册卸载回调，调用 [`LifeHost.restore`](../../packages/use-ema/src/services/life-host.ts) 排入恢复。此后 Companion 才重放待处理输入并启动活动调度。
 
@@ -29,7 +29,9 @@ EMA 有 **三个 main**。UseEma 是 Penguin 加载的父插件。它启动一�
 
 ## 打开与关闭房间
 
-[`open`](../../packages/ema-world-room/src/device.ts) 先向本机 `/workbench` 取票。只有明确拒绝连接且本机配对允许冷启动时，才校验 [`launchPlan`](../../packages/ema-world-room/src/launcher.ts) 并调用 UseEma 提供的启动函数。并发打开共享启动，不共享入场票。收到 ready 后保留 IPC。已经存在的外部服务不会被接管或终止。
+[`open`](../../packages/ema-world-room/src/device.ts) 校验本机配对与 [`launchPlan`](../../packages/ema-world-room/src/launcher.ts)，调用 UseEma 提供的启动函数。首次打开时，端口被占用就停止，不接管外部服务。只有 UseEma 持有的 Room 从 IPC 确认就绪后，工坊才向本机 `/workbench` 取票。并发打开共享启动，不共享入场票。旧版配对只需[更新启动记录](../../packages/ema-world-room/README.md)，不必重新导入房间或外观。
+
+两个子进程都用 [`connect`](../../packages/use-ema/src/fork-ipc.ts) 和父进程通信。启用现实环境时，Room 通过 UseEma 向 World 申请和读取已授权字段；不在房间中创建第二份适配器或权限库。
 
 若配对对象在另一台机器，[`residentReader`](../../scripts/expression/room/server/resident.mjs) 通过 SSH 读取实况；[`studioBridge`](../../scripts/expression/room/server/studio.mjs) 将对话送往对应的 Penguin。Room 不在本地复制远端角色。
 

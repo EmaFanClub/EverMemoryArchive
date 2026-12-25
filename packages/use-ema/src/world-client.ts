@@ -1,13 +1,12 @@
+import type { ChildProcess } from "node:child_process";
 import type { IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
 import { SimpleEmaRouter, type ContextHandle, type EmaInput, type ResponseAction } from "@prism-shadow/EverMemoryArchive";
 import type { CompanionRuntime } from "./services/companion-runtime.js";
 import { ownChild } from "./children.js";
 import { worldFetch } from "./world-http.js";
-import {
-  connect, type Call, type Handlers, type HostCalls, type RouteList, type SetupFacts,
-  type StudioTurn, type WorldBoot, type WorldCalls,
-} from "./world-ipc.js";
+import { connect, type Call, type Handlers } from "./fork-ipc.js";
+import type { HostCalls, RouteList, SetupFacts, StudioTurn, WorldBoot, WorldCalls } from "./world-ipc.js";
 
 export type AdapterPort = {
   setupStatus?: () => SetupFacts | undefined | Promise<SetupFacts | undefined>;
@@ -94,6 +93,15 @@ export class WorldProcess {
       await lease.dispose();
       throw error;
     } finally { clearTimeout(timeout); }
+  }
+
+  /** Only an opted-in, paired Room can ask for or read HD0's granted fields. */
+  bindRoom(child: ChildProcess, installation: string) {
+    connect(child, {
+      read: () => this.call("reality", installation),
+      request: (fields: string[]) => this.call("reality", installation, fields),
+    });
+    child.once("disconnect", () => { void this.call("leaveRoom").catch(() => {}); });
   }
 
   ownerRequest(id: string, req: Request) {

@@ -8,7 +8,8 @@ import {
   type EmaWorld, type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
 import type { EmaWorldFactory } from "./world-contract.js";
-import { connect, type Handlers, type HostCalls, type StudioTurn, type Upgrade, type WorldBoot, type WorldCalls } from "./world-ipc.js";
+import { connect, type Handlers, type Upgrade } from "./fork-ipc.js";
+import type { HostCalls, StudioTurn, WorldBoot, WorldCalls } from "./world-ipc.js";
 import { worldRequests } from "./world-http.js";
 import { createSenseRuntime } from "./services/sense-runtime.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "./services/budget-ledger.js";
@@ -33,6 +34,7 @@ const stores = resources.use(new DisposableStack());
 resources.defer(closeAllBudgetLedgers);
 const adapters = new Map<string, Adapter>();
 let hub: SharedWorldHub;
+let room: ReturnType<SharedWorldHub["access"]["mount"]> | undefined;
 let sequence = 0;
 const lines = new WeakMap<object, number>();
 
@@ -148,6 +150,17 @@ const host = connect<HostCalls>(process, {
   inspect: id => adapters.get(id)?.setupStatus?.(),
   bind: (id, personaId) => adapters.get(id)!.setDefaultPersona!(personaId),
   studio: turn => adapters.get("web")?.recordStudioTurn?.(turn),
+  reality(installation, fields) {
+    // The launcher's verified identity comes from UseEma, not a frame or a URL.
+    room ??= hub.access.mount("hd0", { installation });
+    return fields === undefined
+      ? room.port.read("real")
+      : room.port.request("real", fields, "HD0：同步窗外光照与天气，估算阳台体感、室温变化和晾晒速度。");
+  },
+  leaveRoom() {
+    room?.dispose();
+    room = undefined;
+  },
   listAccess: () => hub.access.list(),
   decide: (...args) => hub.access.decide(...args),
   async enrich(id, input) {

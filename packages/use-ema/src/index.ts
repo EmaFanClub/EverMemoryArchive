@@ -268,8 +268,8 @@ export class UseEmaPlugin {
     }
     const emaConfig = ensureEmaGlobalConfig({ dataRoot, emaDataDir });
 
-    const room = new RoomProcess();
     const world = this.world = new WorldProcess();
+    const room = new RoomProcess(world);
     const mounts = new DisposableStack();
     const senses = createSenseRuntime(emaConfig.configPath);
     const life = new LifeHost(dataRoot, emaConfig, undefined, undefined, async (method, path, body) => {

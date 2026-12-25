@@ -61,6 +61,7 @@ const { values: args } = parseArgs({
 if (args.host && args.sakana) throw Error("Only one resident host");
 const host = args.host ?? args.sakana;
 const resident = host !== undefined;
+if (resident && !process.connected) throw Error("Paired Room must be started by UseEma");
 const desk = resident && args.together && args["studio-chat"] && process.env.EMA_ROOM_VISIT_FILE
   ? await installedHome(process.env.EMA_ROOM_VISIT_FILE+".workbench",residentIdentity) : null;
 const partner = desk?.partner ?? (args.partner ? readPartner(resolve(args.partner),residentIdentity.id) : null);
@@ -138,7 +139,7 @@ if (args.check) {
 }
 const binding = args.binding ? loadBinding(resolve(args.binding)) : null;
 if (args.binding && !binding) throw Error("Invalid local chat binding");
-const reality = await openReality(args["real-world"]);
+const reality = openReality(args["real-world"]);
 const observer = resident ? residentReader(host,{monitor:together}) : null;
 // An explicitly pinned visit can outlive a hidden browser tab.
 // Its private endpoint is local to this installation, not part of the room or its assets.
@@ -351,7 +352,7 @@ const server = createServer(async (req, res) => {
       if(!affection)delete x.touch;
       if(!objects)delete x.localV2;
       if(!ambient||x.op!=="near")delete x.ambient;
-      const sky=await skyForPresence(reality?.port,x,skyLink);
+      const sky=await skyForPresence(reality,x,skyLink);
       const result = await attention.send(client,x,sky);
       if(result.ok&&(result.skill||result.touch))
         outcomes?.remember(client,"resident",result.id,result.skill??result.touch,false);
@@ -390,10 +391,11 @@ const server = createServer(async (req, res) => {
       if (key==="book-move" && writeBook && x.op==="place" && x.confirm===true) {
         return done(200,await writeBook(x.move,observer.read(client,"read")));
       }
-      if (key !== "reality" || x.op !== "read") return done(403,{});
+      if (key !== "reality" || (x.op !== "read" && !(embedded && reality && x.op === "request")))
+        return done(403,{});
     }
     if (key === "resident") return done(404,{});
-    if (key === "reality") return done(200, await roomReality(reality?.port, x));
+    if (key === "reality") return done(200, await roomReality(reality, x));
     if (key === "mark" && x.confirm === true) {
       mark(x.sample);
       return done(200, { marked: true });
@@ -471,7 +473,6 @@ server.listen(visit?.port ?? 0, "127.0.0.1", () => {
   const url = origin() + base;
   console.log("HD0  /  Snow Live   —   close this console to stop.");
   console.log("Local only: " + url);
-  if (reality) console.log("Reality owner (private): " + reality.ownerUrl);
   if (args.open && process.platform === "win32") {
     const candidates = [
       join(process.env.ProgramFiles, "Google/Chrome/Application/chrome.exe"),
@@ -497,7 +498,6 @@ function stop() {
   outcomes?.close();
   attention?.close();
   observer?.close();
-  reality?.close();
   server.close();
   server.closeAllConnections();
 }

@@ -24,7 +24,7 @@
 - [`EmaWorldPluginRegistry`](../../packages/use-ema/src/world-contract.ts) 只列元数据，不能在宿主创建实例；[`EmaWorld`](../../packages/ema/src/interfaces.ts) 定义 `start` 和 `interact`。由 World 子进程加载已安装模块并调用工厂。
 - [`WorldAccess`](../../packages/ema/src/world-access.ts) 管理跨 World 的操作授权。发现了提供者、获得授权、实际执行成功分别有不同的证据。[授权规则](../WORLD-ACCESS.md)
 - [`BilibiliWorld.start`](../../packages/ema-world-bilibili/src/world.ts) 挂接读写端点。QQ 收到原始视频链接，只证明链接到达；不能推断角色已经选择打开、看到了画面，或 Room 收到了活动状态。
-- [`RealWorld.start`](../../packages/ema-real-world/src/index.ts) 接入受授权的环境数据。房间插件通过 UseEmaPlugin.rooms 绑定启动器，另有工作台和 HTTP 路由，不是 `UseEmaPlugin.worlds` 的提供者。
+- [`RealWorld.start`](../../packages/ema-real-world/src/index.ts) 在 World 内接入环境数据。房间插件通过 `UseEmaPlugin.rooms` 绑定启动器，不是 World 提供者。启用 `real-world` 后，[配对房间](../../scripts/expression/room/server/real-world.mjs) 经 [`WorldProcess.bindRoom`](../../packages/use-ema/src/world-client.ts) 申请和读取字段。来源在「现实世界」设置，审批在「EMA 工坊 → 世界 → 访问权限」，不沿用旧版本机授权。
 - 除了清单里的贡献，宿主还可以按配置加入 [`VrcWorld`](../../packages/ema/src/worlds/vrc.ts)，Hub 内部也会创建 [`PenguinChannelWorld`](../../packages/ema/src/worlds/penguin-channel-world.ts)。所以不能把贡献者数量当作运行实例数。
 
 ## 分享视频后 Room 能看见什么

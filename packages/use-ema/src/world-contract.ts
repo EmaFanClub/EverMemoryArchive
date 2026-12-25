@@ -132,7 +132,7 @@ export interface RegisteredWorldPluginEntry extends EmaWorldContribution {
 
 /** The paired-device plugin validates the plan. Only UseEma owns the process. */
 export type RoomLaunch = (
-  plan: { cwd: string; args: string[]; env: NodeJS.ProcessEnv },
+  plan: { cwd: string; args: string[]; env: NodeJS.ProcessEnv; reality?: string },
   port: number,
 ) => Promise<void>;
 export type BindRoom = (start: Opaque<"RoomLaunch", RoomLaunch>) => () => void;

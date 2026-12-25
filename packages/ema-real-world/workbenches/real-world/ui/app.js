@@ -1,28 +1,11 @@
 const $ = (id) => document.getElementById(id);
-const local = /^\/[a-f0-9]{48}\/(?:index.html)?$/.test(location.pathname);
 const index = location.pathname.indexOf("/projects/");
-const endpoint = local
-  ? "./api/"
-  : (index > 0 ? location.pathname.slice(0, index).replace(/\/$/, "") : "/api") +
-    "/plugins/@penguinharness/ema-real-world/";
-const fields = { time: "日期与时间", weather: "天气状况", outdoor: "室外温湿度" };
-const decisions = {
-  pending: "待审批",
-  granted: "已授权",
-  revoked: "已撤销",
-  expired: "已到期",
-  denied: "已拒绝",
-};
+const endpoint = (index > 0 ? location.pathname.slice(0, index).replace(/\/$/, "") : "/api") +
+  "/plugins/@penguinharness/ema-real-world/";
 let choices = [],
   initialized = false,
   busy = false,
-  stamp = "",
   clockZone;
-const element = (name, text) => {
-  const el = document.createElement(name);
-  el.textContent = text;
-  return el;
-};
 const query = async (name, payload) => {
   const r = await fetch(endpoint + name, {
     method: payload ? "POST" : "GET",
@@ -65,21 +48,7 @@ function time() {
     "  ·  " +
     clockZone;
 }
-function show({ config: c, requests: rs, managed }) {
-  if (managed && $("requests")) {
-    const section = $("requests").closest("section");
-    if (!section.dataset.managed) {
-      section.dataset.managed = "1";
-      section.replaceChildren(
-        element("h2", "世界权限"),
-        element(
-          "p",
-          "请到 EMA 工坊 → 世界 → 访问权限，集中查看申请、授权和撤销。这里仅设置环境来源。",
-        ),
-        $("warning"),
-      );
-    }
-  }
+function show({ config: c }) {
   if (!initialized) {
     $("tz").value = c.zone;
     $("mode").value = c.mode;
@@ -104,74 +73,6 @@ function show({ config: c, requests: rs, managed }) {
           c.humidity +
           "%"
         : "未接入室外数据";
-  if (managed) return;
-  const signature = JSON.stringify([rs, c.mode]);
-  if (stamp === signature) return;
-  stamp = signature;
-  $("count").textContent = String(rs.filter((r) => r.state === "pending").length);
-  $("empty").hidden = rs.length !== 0;
-  $("requests").replaceChildren(
-    ...rs.map((r) => {
-      const box = element("article", ""),
-        head = element("div", ""),
-        actions = element("div", "");
-      head.className = "line";
-      actions.className = "row";
-      const badge = element("span", decisions[r.state]);
-      badge.className =
-        "badge " + (r.state === "pending" ? "waiting" : r.state === "granted" ? "" : "off");
-      head.append(element("b", r.world + "  /  " + fields[r.scope]), badge);
-      box.append(head, element("p", r.purpose));
-      function button(text, action, primary = false) {
-        const b = element("button", text);
-        if (primary) b.className = "strong";
-        b.addEventListener("click", () =>
-          mutate(async () =>
-            show(
-              await query("decide", {
-                id: r.id,
-                action,
-                duration:
-                  action === "allow" && $("duration").value === "always"
-                    ? "always"
-                    : action === "allow"
-                      ? Number($("duration").value)
-                      : 0,
-              }),
-            ),
-          ),
-        );
-        actions.append(b);
-        return b;
-      }
-      if (r.state === "pending") {
-        const missing = r.scope !== "time" && c.mode === "off";
-        const approve = button("允许", "allow", true);
-        const permanent = $("duration").value === "always";
-        approve.disabled = missing || (permanent && !r.canPersist);
-        if (permanent && !r.canPersist) box.append(element("p", "这项访问只允许限时或本次运行。"));
-        if (permanent && r.canPersist) approve.textContent = "始终允许";
-        button("拒绝", "deny");
-        if (missing) box.append(element("p", "先保存室外数据来源，再决定是否允许。"));
-      } else if (r.state === "granted") {
-        if (!r.persistent && r.canPersist && $("duration").value === "always")
-          button("改为始终允许", "allow", true);
-        button("撤销", "revoke");
-        actions.append(
-          element(
-            "small",
-            r.persistent
-              ? "始终允许 · 可随时撤销"
-              : r.until
-                ? "到期 " + new Date(r.until).toLocaleTimeString("zh-CN") + "（设备时间）"
-                : "本次运行",
-          ),
-        );
-      } else button("允许重新申请", "reset");
-      box.append(actions);
-      return box;
-    }),
-  );
 }
 async function mutate(action) {
   if (busy) return;
@@ -186,10 +87,6 @@ async function mutate(action) {
     busy = false;
   }
 }
-$("duration").addEventListener("change", () => {
-  stamp = "";
-  refresh();
-});
 let pollId = 0;
 async function refresh() {
   if (busy) return;
@@ -247,8 +144,8 @@ for (const z of new Set([
   $("zones").append(new Option(z, z));
 await refresh();
 setInterval(() => {
-  if (!document.hidden) refresh();
-}, 2200);
+  if (!document.hidden) time();
+}, 10000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refresh();
 });
