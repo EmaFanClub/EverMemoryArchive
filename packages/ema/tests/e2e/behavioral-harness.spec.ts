@@ -22,10 +22,7 @@ import {
   evaluateConversationRhythm,
   type EmaTestHarness,
 } from "../../src/testing/index.js";
-import {
-  DEFAULT_COMMON_GROUND_DIMENSIONS,
-  evaluateQuietPolicy,
-} from "../../src/index.js";
+import { evaluateQuietPolicy } from "../../src/index.js";
 import { detectTrailingQuestion } from "../../src/cognition/objective-eval.js";
 
 const execFileAsync = promisify(execFile);
@@ -380,24 +377,19 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
     expect(day3Nightlight.allow).toBe(true);
     expect(day3Nightlight.reason).toBe("allowed_nightlight_checkin");
 
-    const softThreads = [{ topic: "治愈系日语翻唱", context: "主人喜欢这类曲风" }];
-    const commonGround = {
-      explored: [{ dimension: "喜欢的音乐与曲风", summary: "喜欢温柔翻唱", updatedAt: new Date(baseMs).toISOString() }],
-      openDimensions: DEFAULT_COMMON_GROUND_DIMENSIONS.filter((d) => d !== "喜欢的音乐与曲风"),
-    };
     const harness = createEmaTestHarness({
       mode: "mock",
       initialTimeMs: Date.parse("2026-12-09T17:30:00+08:00"),
       mockActor: async (ctx) => {
         if (ctx.prompt.includes('type="self_schedule"')) {
           expect(ctx.prompt).toContain("<MyNote>问问主人开完会没</MyNote>");
+          expect(ctx.prompt).toContain("ema memory read");
           expect(ctx.prompt).not.toContain("<Moment ");
         } else {
           expect(ctx.prompt).toContain('<Event type="ambient_check">');
-          expect(ctx.prompt).toContain("<RecentThreads>");
+          expect(ctx.prompt).not.toMatch(/<RecentThreads>|<CommonGround>|ema memory context/);
           expect(ctx.input.content).toBe("[ambient_check]");
           expect(ctx.prompt).not.toMatch(/world_discovery|care_checkin|seeking_input/);
-          expect(ctx.prompt).toContain("<CommonGround>");
           expect(ctx.prompt).not.toContain("<Moment ");
         }
         await ctx.postWorldAction("/world/qqbot/actions/message.post", {
@@ -409,10 +401,7 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
     });
     activeHarnesses.push(harness);
     await harness.start();
-    const wake = await harness.idleWakeup({
-      softThreads,
-      commonGround,
-    });
+    const wake = await harness.idleWakeup();
     expect(wake.outboundBubbles).toHaveLength(1);
     expect(wake.outboundBubbles[0].message).not.toMatch(/https?:\/\/|BV1/);
 

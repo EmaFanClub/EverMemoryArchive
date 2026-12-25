@@ -418,13 +418,7 @@ export function createCompanionActivityScheduler(options: {
             ...input,
             interestsTopics: personaActivityCfg?.interests?.topics,
             sample,
-            ...(outgoing ? {
-              initiative: "outgoing" as const,
-              ...opening,
-              ...(!native ? {
-                recentOpeners: store.listRecentProactiveDeliveries(3, pinnedRoute).map(x => x.messagePreview),
-              } : {}),
-            } : {}),
+            ...opening,
           },
           options.personasDir,
           {

@@ -32,7 +32,7 @@ import {
   type ForkTracePosition,
   type ObservedToolCall,
 } from "../cognition/llm-client.js";
-import type { CommonGroundMap, LlmCallMetrics } from "../cognition/types.js";
+import type { LlmCallMetrics } from "../cognition/types.js";
 import { SimpleEmaInputBatcher } from "../input-batcher.js";
 import type { Disposable, EmaAttachment, EmaCtx, EmaInput, EmaWorldRegistry } from "../interfaces.js";
 import { buildWorldAgentTurnPrompt, buildWorldIdleWakeupPrompt } from "../prompts/world-turn.js";
@@ -705,8 +705,6 @@ export class EmaTestHarness {
     policyReason?: string;
     dueSelfSchedule?: SelfScheduleRecord | null;
     isNightlightCheckin?: boolean;
-    softThreads?: Array<{ topic: string; context: string; updatedAt?: string }>;
-    commonGround?: CommonGroundMap;
   }): Promise<EmaTestTurnResult> {
     if (!this.started) {
       await this.start();
@@ -740,8 +738,6 @@ export class EmaTestHarness {
         upcomingSelfSchedules,
         isNightlightCheckin: options?.isNightlightCheckin,
         unansweredSinceUserCount: options?.consecutiveUnansweredCount,
-        softThreads: options?.softThreads,
-        commonGround: options?.commonGround,
       },
       this.currentTimeMs,
       this.activeWorldUrl,

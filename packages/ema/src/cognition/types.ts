@@ -422,24 +422,11 @@ export interface DreamCycleResult {
   metrics: LlmCallMetrics;
 }
 
-/**
- * Shared Common Ground map (Social Penetration / Breadth × Depth, Model 3):
- * Tracks life dimensions already naturally learned about the protagonist vs
- * open dimensions available for gentle reciprocal curiosity.
- */
+/** Read-only shape retained for inspecting pre-Actor archives. */
 export interface CommonGroundMap {
   explored: Array<{ dimension: string; summary: string; updatedAt: string }>;
   openDimensions: string[];
 }
-
-export const DEFAULT_COMMON_GROUND_DIMENSIONS: ReadonlyArray<string> = [
-  "作息与日常节奏",
-  "喜欢的音乐与曲风",
-  "日常饮食与小确幸",
-  "放松解压方式",
-  "最近在忙的事",
-  "爱看的作品与梗",
-];
 
 /**
  * Persistent cognitive state for an EMA companion agent (RFC-0004 ~ RFC-0007).
