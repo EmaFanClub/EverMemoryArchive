@@ -41,6 +41,26 @@ it("a visit, a call and an incoming message never select another actor or erase 
   expect(frame.scenes).toEqual([{scene:"s",summary:"午后"}]);
   expect(views.join("")).not.toContain("excluded");
 });
+it("recalls explicit facts and closed epochs without importing a mixed summary or inner speech",()=>{
+  const {dir,bind}=fixture();
+  writeFileSync(join(dir,"cognitive-state.json"),JSON.stringify({
+    memoryIndex:[
+      {scope:space,sceneId:"early",summary:"rolled",rolledUpIntoEpochId:"book"},
+      {scope:space,sceneId:"a",summary:"rolled",rolledUpIntoEpochId:"mixed"},
+      {scope:"elsewhere",sceneId:"b",summary:"excluded",rolledUpIntoEpochId:"mixed"},
+      {scope:space,sceneId:"now",summary:"见面",keyFacts:["说好下次叫她阿南"],innerOSArc:"excluded"},
+    ],
+    l1MemoryIndex:[
+      {epochId:"book",sourceSceneIds:["early"],summary:"一起看书",consolidatedKeyFacts:["蓝色书签"]},
+      {epochId:"mixed",sourceSceneIds:["a","b"],summary:"excluded"},
+      {epochId:"unknown",sourceSceneIds:["missing"],summary:"excluded"},
+    ],
+  }));
+  const memory=actorProjection(actorFrame(bind(),now),"clock").context;
+  expect(memory).toContain("说好下次叫她阿南");
+  expect(memory).toContain("蓝色书签");
+  expect(memory).not.toMatch(/excluded|rolled/);
+});
 it("rejects other grants, stale state and other projections",()=>{
   const {root,dir,p,bind,commit,snap}=fixture();
   expect(actorBinding(dir,"another",space,root)).toBeUndefined();

@@ -68,7 +68,7 @@ export function runLifeActor<T>(owner: Owner, decide: (run: (turn: Choice) => Pr
       if (turn.outside && audience) {
         const { world, channel, outgoing } = audience;
         sessionId = ctx.targetSessionId;
-        const scenes = sceneWindow({directory:role, space:channel}, 8);
+        const scenes = sceneWindow({directory:role, space:channel});
         const frame = (history?: string) => withOrigin(role, [
           header, '<Target world="'+escapeXml(world)+'" channel="'+escapeXml(channel)+'"/>',
           outgoing ? "对方欢迎你主动来聊天。" : "",

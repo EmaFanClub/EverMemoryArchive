@@ -3,12 +3,15 @@
  * The caller supplies authority. Events never grant access or select an identity.
  * Rebuild from committed sources; this is not another transcript or a task queue.
  */
-import { createHash } from "node:crypto";
-import { constants, openSync, closeSync, fstatSync, readFileSync, realpathSync, lstatSync } from "node:fs";
+import { readFileSync, realpathSync, lstatSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { readEpisodeFeed } from "./continuous-memory.js";
 import { homedir } from "node:os";
-import { historyWindow } from "./history-window.js";
+import { withSnapshot } from "./history-window.js";
+import { actorDigest } from "./actor-session.js";
+import { row, list, code, clip, dialogueWindow, sceneWindow, type ActorScene, type Pair } from "./actor-memory.js";
+export { actorDigest } from "./actor-session.js";
+export { privatePairs, sceneWindow } from "./actor-memory.js";
 
 import {sharedRecall,type SharedRecall} from "./shared-moments.js";
 export {sharedWorldTurn,sharedPrivateTurn,sharedRecall,sharedRoute,sharedHint,readSharedMark} from "./shared-moments.js";
@@ -25,10 +28,9 @@ export interface ActorBinding {
 }
 type Row = Record<string, unknown>;
 type Episode = { at: number; kind: "activity" | "reflection" | "displayed" | "together"; text: string };
-type Pair = { at: number; visitor: string; self: string };
 export interface ActorFrame {
   actor: string; space: string;
-  scenes: { scene: string; summary: string }[];
+  scenes: ActorScene[];
   dialogue: Pair[];
   experience: Episode[];
   shared?: SharedRecall[];
@@ -36,27 +38,6 @@ export interface ActorFrame {
   recorded?: ReturnType<typeof readEpisodeFeed>;
   current?: { at: number; place: string; activity: string; book?: string; page?: number };
 }
-export const actorDigest = (value:string) => createHash("sha256").update(value).digest("hex");
-const row = (v:unknown): Row => v && typeof v==="object" && !Array.isArray(v) ? v as Row : {};
-const list = (v:unknown):unknown[] => Array.isArray(v)?v:[];
-const code = (v:unknown) => typeof v==="string" && /^[\w:.-]{1,100}$/.test(v)?v:"";
-function clip(v:unknown,n:number) {
-  if(typeof v!=="string")return "";
-  const s=v.replace(/[\p{C}\s]+/gu," ").trim();
-  return s.length<=n?s:Array.from(s.slice(0,2*n)).slice(0,n-1).join("")+"…";
-}
-function withSnapshot<T>(file: string, privateFile: boolean, load: (fd: number, size: number) => T): T | undefined {
-  let fd: number | undefined;
-  try {
-    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    const info = fstatSync(fd);
-    if (!info.isFile() || info.nlink !== 1) return;
-    if (privateFile && process.getuid && (info.uid !== process.getuid() || (info.mode & 0o077))) return;
-    return load(fd, info.size);
-  } catch { return; }
-  finally { if (fd !== undefined) closeSync(fd); }
-}
-
 function read(file: string, limit: number, privateFile = false): Row {
   return withSnapshot(file, privateFile, (fd, size) =>
     size > limit ? {} : row(JSON.parse(readFileSync(fd, "utf8")))) ?? {};
@@ -78,71 +59,6 @@ export function actorBinding(directory:string,project:string,space:string,
        typeof g.source!=="string"||!/^[a-f0-9]{64}$/.test(g.source))return;
     return {directory:dir,persona,key,project,space,privateDir,source:g.source};
   }catch{return;}
-}
-
-function privatePair(a: Row, b: Row, actor: string, space: string, now: number): Pair | undefined {
-  if(a.role!=="user"||a.world!=="studio"||a.channel!==space||a.speaker!=="player"||a.senderId!=="player"||
-     b.role!=="companion"||b.speaker!==actor||
-     (b.world!==undefined && b.world!=="studio")||(b.channel!==undefined && b.channel!==space))return;
-  const at=Date.parse(String(b.at)),start=Date.parse(String(a.at));
-  if(!Number.isFinite(start)||!Number.isFinite(at)||at<start||at>now+1000)return;
-  const visitor=clip(a.text,180),self=clip(b.text,200);
-  return visitor && self ? {at, visitor, self} : undefined;
-}
-
-/** Only closed adjacent private pairs. Older companion entries have no channel:
- * require their exact authenticated predecessor. Never recover an orphan or OS. */
-export function privatePairs(chat:unknown,actor:string,space:string,now:number):Pair[] {
-  const data=row(chat),pairs:Pair[]=[];
-  if(data.personaId!==actor || space!=="studio:chat")return pairs;
-  const items=list(data.messages);
-  for(let i=items.length-1;i>0 && pairs.length<6;i--){
-    const pair = privatePair(row(items[i-1]), row(items[i]), actor, space, now);
-    if (pair) pairs.unshift(pair);
-  }
-  return pairs;
-}
-
-function dialogueWindow({ directory, persona, space }: ActorBinding, now: number): Pair[] {
-  if (space !== "studio:chat") return [];
-  return withSnapshot(join(directory, "chat-session.json"), false, (fd, size) => {
-    if (size <= 12 * 1024 * 1024) {
-      return privatePairs(JSON.parse(readFileSync(fd, "utf8")), persona, space, now);
-    }
-    // Filter adjacent pairs before trimming: never stitch across worlds.
-    const pairs: Pair[] = [];
-    let previous: Row = {};
-    const header = historyWindow(fd, "messages", item => {
-      const current = row(item);
-      const pair = privatePair(previous, current, persona, space, now);
-      if (pair && pairs.push(pair) > 6) pairs.shift();
-      previous = current;
-    });
-    return header.personaId === persona ? pairs : [];
-  }) ?? [];
-}
-
-/** The caller resolves the audience. Read only its committed, unrolled scenes;
- * no new preference store, no classification of what someone said. */
-export function sceneWindow({directory, space}: Pick<ActorBinding,"directory"|"space">, limit = 3): ActorFrame["scenes"] {
-  if (!space) return [];
-  return withSnapshot(join(directory, "cognitive-state.json"), false, (fd, size) => {
-    const scenes: ActorFrame["scenes"] = [];
-    function take(raw: unknown) {
-      const m = row(raw);
-      if (m.scope !== space || m.rolledUpIntoEpochId || !code(m.sceneId)) return;
-      const summary = clip(m.summary, 160);
-      if (summary && scenes.push({scene:code(m.sceneId), summary}) > limit) scenes.shift();
-    }
-    if (size > 16 * 1024 * 1024) {
-      historyWindow(fd, "memoryIndex", take);
-    } else {
-      const index = list(row(JSON.parse(readFileSync(fd, "utf8"))).memoryIndex);
-      for (let i = index.length - 1; i >= 0 && scenes.length < limit; i--) take(index[i]);
-      scenes.reverse();
-    }
-    return scenes;
-  }) ?? [];
 }
 
 export function actorFrame(binding:ActorBinding,now=Date.now()):ActorFrame {
@@ -216,7 +132,7 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,ceiling=4100,d
   ];
   const remembered = [
     ...data.dialogue.flatMap(x => [x.visitor,x.self]),
-    ...data.scenes.map(x => x.summary),
+    ...data.scenes.flatMap(x => [x.summary, ...(x.keyFacts ?? [])]).filter(Boolean),
     ...data.experience.map(x => x.text),
   ];
   const allowsUtterance = (s:string) => !remembered.some(t =>

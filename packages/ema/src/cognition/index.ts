@@ -7,6 +7,8 @@ export * from "./llm-client.js";
 export * from "./persona-mutator.js";
 export * from "./profile.js";
 export * from "./actor-turn.js";
+export { runActorSession, type ActorSession, type ActorAudience } from "./actor-session.js";
+export { actorDialogue, memoryScope, type ActorScene } from "./actor-memory.js";
 export { acknowledgedMessageIds } from "./world-posts.js";
 export * from "./trajectory-review.js";
 export * from "./trajectory-observer.js";
