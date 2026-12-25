@@ -79,16 +79,17 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   turn.shared.finish(res);
   const parsed = parseCompanionChatReply(res.text || "", { allowSilent: true });
   const sent = new Date().toISOString();
-  commit(chat => {
+  const log = commit(chat => {
     chat.messages.push(...(turn.batch ?? []).map((item, i) => receivedMessage(item, started, i)));
     posts.forEach((p, i) => appendConfirmedSpeech(chat, world, channel, p.messageId, p.text, sent, i ? "" : parsed.os));
   });
-  return { res, posts, parsed };
+  // Session handles are for the transport. D0 follows the log even after a cold restart.
+  return { res, posts, parsed, actorSessionId: log.actorSession!.id };
 }
 
-function dispatchResult(personaId: string, res?: PersistentSessionResponse) {
+function dispatchResult(personaId: string, res?: PersistentSessionResponse, actorSessionId = "") {
   return {
-    personaId,
+    personaId, actorSessionId,
     sessionId: res?.sessionId ?? "",
     replyText: res?.text ?? "",
     toolCallsCount: res?.toolCallsCount ?? 0,
@@ -124,14 +125,14 @@ async function defer(
 
   const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
     event.world,event.channelId,nowMs);
-  const { res } = await worldTurn(ctx, {
+  const { res, actorSessionId } = await worldTurn(ctx, {
     world: event.world, channel: event.channelId, kind: "defer",
     received: 0, shown: 0, preview: false,
   }, {
     shared, prompt: prompt + shared.hint,
   });
 
-  return dispatchResult(ctx.safeId, res);
+  return dispatchResult(ctx.safeId, res, actorSessionId);
 }
 
 /**
@@ -143,7 +144,7 @@ async function idle(
   event: IdleWakeupActorSessionInput & { interestsTopics?: ReadonlyArray<string> },
   personasDir = getPersonasDir(),
   options?: CompanionSessionDispatchOptions & { reading?: ReadingPlan },
-): Promise<IdleWakeupActorSessionOutcome & { sessionId: string; replyText: string }> {
+): Promise<IdleWakeupActorSessionOutcome & { sessionId: string; actorSessionId: string; replyText: string }> {
   const ctx = await resolveActorContext(personaId, personasDir, options);
 
   const nowMs = Date.now();
@@ -168,7 +169,7 @@ async function idle(
 
   const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
     event.targetWorld,event.targetChannelId,nowMs,[],!!event.preview);
-  const { res, posts, parsed } = await worldTurn(ctx, {
+  const { res, posts, parsed, actorSessionId } = await worldTurn(ctx, {
     world: event.targetWorld, channel: event.targetChannelId, kind: event.dueSelfSchedule?.kind ?? "idle",
     received: 0, shown: discoveries?.length ?? 0, preview: !!event.preview,
     reaction: Boolean(sample),
@@ -201,6 +202,7 @@ async function idle(
   });
 
   return {
+    actorSessionId,
     sessionId: res.sessionId,
     replyText: res.text,
     acted: (res.toolCallsCount ?? 0) > 0 || Boolean(cleanSummary),
@@ -311,11 +313,11 @@ async function inbound(
     inlineImagesCount: inlineImageUrls.length,
     personaId: ctx.safeId,
     flowState,
-    ...(options?.pendingSelfSchedules ? { pendingSelfSchedules: options.pendingSelfSchedules } : {}),
+    pendingSelfSchedules: options?.pendingSelfSchedules,
   });
 
   const contact = options?.responses?.begin(ctx.safeId, batch, () => options?.inboundStage?.("phone"));
-  const { res, posts } = await worldTurn(ctx, {
+  const { res, posts, actorSessionId } = await worldTurn(ctx, {
     world: primaryWorld, channel: primaryChannel, kind: "chat",
     received: normalizedBatch.length, shown: 0, preview: false,
   }, {
@@ -345,7 +347,7 @@ async function inbound(
     trigger: "user_request",
   });
 
-  return dispatchResult(ctx.safeId, res);
+  return dispatchResult(ctx.safeId, res, actorSessionId);
 }
 
 // The runtime already owns the turn while it prepares an observation. Only

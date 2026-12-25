@@ -121,7 +121,7 @@ it("takes a new World promise through its receipt, real D0 coordinator and the n
     }},
     {type:"tool_call_output",tool_call_id:"one",status:"completed",output:'{"ok":true,"messageId":"sent"}'},
   );
-  const {sessionId} = await f.inbound(channel,input);
+  const {sessionId, actorSessionId} = await f.inbound(channel,input);
   expect(f.chat().messages.slice(-2).map(m => m.text)).toEqual([input, answer]);
   const complete = vi.spyOn(PenguinServerLLMClient.prototype,"complete").mockResolvedValue({
     sessionId:"worker",thinking:"",metrics:emptyMetrics(),text:JSON.stringify({summary:"说起称呼。",keyFacts:[fact]}),
@@ -130,9 +130,10 @@ it("takes a new World promise through its receipt, real D0 coordinator and the n
     personaId:id,personasDir:f.dir,globalCfg:f.cfg,runtime:{dataRoot:home},
   });
   try {
-    expect(await coordinator.triggerD0(sessionId)).toMatchObject({
+    expect(await coordinator.triggerD0(actorSessionId)).toMatchObject({
       status:"committed",routeSessionId:f.chat().actorSession!.id,archivedTurnsCount:1,
     });
+    expect(coordinator.getStatus().routeSessionId).toBe(f.chat().actorSession!.id);
     expect(complete).toHaveBeenCalledOnce();
     const evidence = complete.mock.calls[0][0];
     expect(evidence).toContain(input);

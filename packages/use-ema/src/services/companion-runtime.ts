@@ -11,11 +11,12 @@ import {
   loadEmaGlobalConfig,
   type EmaGlobalConfig,
   type EmaInput,
+  type SelfScheduleRecord,
   type EmaWorld,
   type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
 import { createCompanionActivityScheduler, createCompanionMicroDreamCoordinator } from "./companion-lifecycle.js";
-import { listPersonas } from "./persona-store.js";
+import { listPersonaIds } from "./persona-store.js";
 import { claimedWorld } from "./world-dispatch.js";
 import { enqueueCompanionTurn } from "./chat-session.js";
 import { worldBindingCandidates } from "../shared.js";
@@ -158,12 +159,10 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
 
   const scheduleMicroDreamAfterBatch = (
     personaId: string,
-    sessionId: string,
+    actorSessionId: string,
     latestCfg: EmaGlobalConfig,
   ) => {
-    if (!sessionId) return;
-    const coordinator = getOrCreateMicroDreamCoordinator(personaId, latestCfg);
-    coordinator?.notifyBatchProcessed(sessionId);
+    if (actorSessionId) getOrCreateMicroDreamCoordinator(personaId, latestCfg)?.notifyBatchProcessed(actorSessionId);
   };
 
   const getOrCreateActivityScheduler = (
@@ -183,11 +182,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
         personasDir: latestCfg.personasDir,
         globalCfg: latestCfg,
         runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: getWorldHub() },
-        onActorWakeupCompleted: (sessionId) => {
-          if (sessionId) {
-            scheduleMicroDreamAfterBatch(personaId, sessionId, latestCfg);
-          }
-        },
+        onActorWakeupCompleted: id => scheduleMicroDreamAfterBatch(personaId, id, latestCfg),
       });
       if (options?.startTimer) {
         scheduler.start();
@@ -233,13 +228,12 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     preferredPersonaId?: string,
   ): { personaId: string; latestCfg: EmaGlobalConfig } | null => {
     const latestCfg = loadLatestConfig();
-    const personas = listPersonas(latestCfg.personasDir);
-    const validIds = new Set(personas.map((p) => p.id));
+    const validIds = listPersonaIds(latestCfg.personasDir);
     const candidates = [preferredPersonaId, ...worldBindingCandidates(latestCfg, worldId)];
     for (const id of candidates) {
       if (typeof id !== "string" || !id.trim()) continue;
       const personaId = worldId === "qqbot" ? id.trim() : id;
-      if (validIds.has(personaId)) return { personaId, latestCfg };
+      if (validIds.includes(personaId)) return { personaId, latestCfg };
       // A deleted QQ group/contact binding must not leak its input to the default actor.
       if (worldId === "qqbot") return null;
     }
@@ -279,10 +273,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
             globalCfg: latestCfg,
           },
         );
-        if (res.sessionId) {
-          scheduleMicroDreamAfterBatch(personaId, res.sessionId, latestCfg);
-        }
-        return res;
+        scheduleMicroDreamAfterBatch(personaId, res.actorSessionId, latestCfg);
       }, latestCfg.personasDir);
     },
   });
@@ -304,83 +295,53 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     channelLastPersona.set(routeTupleKey(first.world, first.partId), personaId);
     deferManager.cancel(first.partId, first.world);
     await enqueueCompanionTurn(personaId, async () => {
-        inputBatcher.note(batch,"session");
-        let enrichedBatch: ReadonlyArray<EmaInput> = batch;
-        const worldInst = mountedWorlds.get(first.world) as
-          | (EmaWorld & {
-              ensureBatchFacesEnriched?: (b: ReadonlyArray<EmaInput>) => Promise<EmaInput[]>;
-            })
-          | undefined;
-        if (worldInst?.ensureBatchFacesEnriched) {
-          try {
-            enrichedBatch = await worldInst.ensureBatchFacesEnriched(batch);
-          } catch {
-            // Non-fatal: proceed with original batch
-          }
-        }
-        let pendingSelfSchedules: Array<{
-          id: string;
-          kind: string;
-          fireAtMs: number;
-          note: string;
-        }> = [];
+      inputBatcher.note(batch,"session");
+      let enrichedBatch: ReadonlyArray<EmaInput> = batch;
+      const worldInst = mountedWorlds.get(first.world) as
+        | (EmaWorld & {
+            ensureBatchFacesEnriched?: (b: ReadonlyArray<EmaInput>) => Promise<EmaInput[]>;
+          })
+        | undefined;
+      if (worldInst?.ensureBatchFacesEnriched) {
         try {
-          const activityScheduler = getOrCreateActivityScheduler(personaId, latestCfg, {
-            startTimer: true,
-          });
-          const uniqueRoutes = new Map<
-            string,
-            { world: string; channelId: string; nowMs: number }
-          >();
-          for (const item of enrichedBatch) {
-            const key = `${item.world}|${item.partId}`;
-            const ts =
-              typeof item.timestamp === "number" && Number.isFinite(item.timestamp)
-                ? item.timestamp
-                : Date.now();
-            const existingRoute = uniqueRoutes.get(key);
-            if (!existingRoute || ts > existingRoute.nowMs) {
-              uniqueRoutes.set(key, { world: item.world, channelId: item.partId, nowMs: ts });
-            }
-          }
-          for (const r of uniqueRoutes.values()) {
-            activityScheduler?.recordUserInbound({
-              ...activityScheduler.routeFor(r.world, r.channelId),
-              nowMs: r.nowMs,
-            });
-          }
-          if (activityScheduler) {
-            pendingSelfSchedules = activityScheduler.store.listSelfSchedules({
-              ...activityScheduler.routeFor(first.world, first.partId),
-              statuses: ["pending"],
-              limit: 3,
-            });
-          }
-        } catch (err) {
-          console.warn(
-            `[UseEmaPlugin] Non-fatal activity inbound watermark error:`,
-            err instanceof Error ? err.message : String(err),
-          );
+          enrichedBatch = await worldInst.ensureBatchFacesEnriched(batch);
+        } catch {
+          // Non-fatal: proceed with original batch
         }
-
-        const res = await claimedWorld.inbound(
-          personaId,
-          enrichedBatch,
-          latestCfg.personasDir,
-          {
-            runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: getWorldHub() },
-            globalCfg: latestCfg,
-            mediaScratchpad,
-            pendingSelfSchedules,
-            perception, responses,
-            inboundStage: stage=>inputBatcher.note(batch,stage),
-          },
+      }
+      // The batcher already selects one actor, world and channel, in timestamp order.
+      // Attachments can enrich the observation but do not set the inbound watermark.
+      let pendingSelfSchedules: SelfScheduleRecord[] = [];
+      try {
+        const scheduler = getOrCreateActivityScheduler(personaId, latestCfg, { startTimer: true });
+        if (scheduler) {
+          const route = scheduler.routeFor(first.world, first.partId);
+          const at = batch[batch.length - 1].timestamp;
+          scheduler.recordUserInbound({ ...route, nowMs: Number.isFinite(at) ? at : Date.now() });
+          pendingSelfSchedules = scheduler.store.listSelfSchedules({ ...route, statuses: ["pending"], limit: 3 });
+        }
+      } catch (err) {
+        console.warn(
+          `[UseEmaPlugin] Non-fatal activity inbound watermark error:`,
+          err instanceof Error ? err.message : String(err),
         );
-        if (res.sessionId) {
-          scheduleMicroDreamAfterBatch(personaId, res.sessionId, latestCfg);
-        }
-        return res;
-      }, latestCfg.personasDir);
+      }
+
+      const res = await claimedWorld.inbound(
+        personaId,
+        enrichedBatch,
+        latestCfg.personasDir,
+        {
+          runtime: { dataRoot, configPath: emaConfig.configPath, worldHub: getWorldHub() },
+          globalCfg: latestCfg,
+          mediaScratchpad,
+          pendingSelfSchedules,
+          perception, responses,
+          inboundStage: stage=>inputBatcher.note(batch,stage),
+        },
+      );
+      scheduleMicroDreamAfterBatch(personaId, res.actorSessionId, latestCfg);
+    }, latestCfg.personasDir);
   });
 
   // Replay any pending/crashed items left in input-batcher.sqlite from a previous run.

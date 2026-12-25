@@ -320,7 +320,7 @@ export function createCompanionActivityScheduler(options: {
   clockOwner?: "life" | "activity";
   /** Trusted, bounded local adapters. No model calls, World or memory authority. */
   readingAgents?: ReadingAgents;
-  onActorWakeupCompleted?: (sessionId: string) => void;
+  onActorWakeupCompleted?: (actorSessionId: string) => void;
 }): EmaActivityScheduler {
   const safeId = assertSafeId(options.personaId, "persona id");
   if (!personaExists(safeId, options.personasDir)) {
@@ -432,9 +432,7 @@ export function createCompanionActivityScheduler(options: {
             store.markSocialItemsSeen([...presented, ...(sample ? [sample.key, sample.slot] : [])], input.nowMs);
           } catch (err) { warnNonFatal("shelf-exposure", err); }
         }
-        if (outcome.sessionId && outcome.adapterMessageId) {
-          options.onActorWakeupCompleted?.(outcome.sessionId);
-        }
+        if (outcome.adapterMessageId) options.onActorWakeupCompleted?.(outcome.actorSessionId);
         return outcome;
       }, options.personasDir);
     },
