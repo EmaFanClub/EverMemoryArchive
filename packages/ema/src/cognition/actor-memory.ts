@@ -152,26 +152,60 @@ export function dialogueWindow({ directory, persona, space }: {directory:string;
   }) ?? [];
 }
 
-/** A roll-up is visible only if every immutable source is visible and
- * belongs to this epoch. Unknown and mixed origins do not become public. */
-function covered(ep: EpochMemoryIndexItem, parents: Map<string, string>) {
-  return !!ep?.epochId && Array.isArray(ep.sourceSceneIds) && ep.sourceSceneIds.length > 0 &&
-    ep.sourceSceneIds.every(id => parents.get(id) === ep.epochId);
+/** A mixed epoch can't be shown as a whole. Fall back to its own visible
+ * children, never the other sources, a missing parent or an orphan. */
+function* rollups(epochs: EpochMemoryIndexItem[], parents: Map<string, string>) {
+  for (const ep of epochs) {
+    if (!ep?.epochId || !Array.isArray(ep.sourceSceneIds) || !ep.sourceSceneIds.length) continue;
+    const visible = (id: string) => parents.get(id) === ep.epochId;
+    if (ep.sourceSceneIds.every(visible)) yield ep;
+    else yield* ep.sourceSceneIds.filter(visible);
+  }
 }
 
 /** The installed agent prefix is shared by every audience. Only authored
  * background belongs there, never live dialogue (including older unscoped D0). */
 export function prefixMemory(index: SceneMemoryIndexItem[], epochs: EpochMemoryIndexItem[] = []) {
-  const memoryIndex = index.filter(m => !m.scope && m.chapter !== "live_runtime" && !m.sceneId.startsWith("live_"));
-  const parents = new Map(memoryIndex.map(m => [m.sceneId, m.rolledUpIntoEpochId ?? ""]));
-  return { memoryIndex, l1MemoryIndex: epochs.filter(ep => covered(ep, parents)) };
+  const authored = index.filter(m => !m.scope && m.chapter !== "live_runtime" && !m.sceneId.startsWith("live_"));
+  const parents = new Map(authored.map(m => [m.sceneId, m.rolledUpIntoEpochId ?? ""]));
+  const l1MemoryIndex: EpochMemoryIndexItem[] = [];
+  const separate = new Set<string>();
+  for (const item of rollups(epochs, parents)) {
+    if (typeof item === "string") separate.add(item);
+    else l1MemoryIndex.push(item);
+  }
+  const memoryIndex = authored.map(m => separate.has(m.sceneId) ? { ...m, rolledUpIntoEpochId: undefined } : m);
+  return { memoryIndex, l1MemoryIndex };
 }
 
+const SCENE_BYTES = 4096;
+const sizeOf = (value: ActorScene | string) => Buffer.byteLength(JSON.stringify(value));
+
 function scene(id: string, text: unknown, facts: unknown, epoch = false): ActorScene | undefined {
-  const summary = clip(text, 240);
-  const keyFacts = list(facts).map(x => clip(x, 160)).filter(Boolean);
-  if (!summary && !keyFacts.length) return;
-  return { scene:id, summary, ...(keyFacts.length ? { keyFacts } : {}), ...(epoch ? { epoch:true } : {}) };
+  const item: ActorScene = { scene:id, summary:clip(text, 240), ...(epoch ? { epoch:true } : {}) };
+  // Keep a readable scene even when a legacy list of facts alone would
+  // overflow the entire window. The original index stays intact.
+  let bytes = sizeOf({ ...item, keyFacts:[] }) + 2;
+  for (const fact of list(facts)) {
+    const line = clip(fact, 160);
+    if (!line) continue;
+    bytes += sizeOf(line) + 1;
+    if (bytes > SCENE_BYTES) break;
+    (item.keyFacts ??= []).push(line);
+  }
+  return item.summary || item.keyFacts ? item : undefined;
+}
+
+function recentScenes() {
+  const items: ActorScene[] = [];
+  let bytes = 1; // First bracket; one comma or closing bracket per entry.
+  function add(item?: ActorScene) {
+    if (!item) return;
+    items.push(item);
+    bytes += sizeOf(item) + 1;
+    while (bytes > SCENE_BYTES) bytes -= sizeOf(items.shift()!) + 1;
+  }
+  return { items, add };
 }
 
 /** One bounded view of existing L0/L1 evidence. No preference extraction,
@@ -180,30 +214,27 @@ export function sceneWindow({directory, space}: {directory: string; space?: stri
   if (!space) return [];
   return withSnapshot(join(directory, "cognitive-state.json"), false, (fd, size) => {
     const parents = new Map<string, string>();
-    const scenes: ActorScene[] = [];
-    let bytes = 0;
-    function add(item: ActorScene | undefined, older = false) {
-      if (!item) return;
-      const cost = Buffer.byteLength(JSON.stringify(item));
-      if (cost > 4096 || (older && bytes + cost > 4096)) return;
-      if (older) scenes.unshift(item); else scenes.push(item);
-      bytes += cost;
-      while (bytes > 4096) bytes -= Buffer.byteLength(JSON.stringify(scenes.shift()));
-    }
+    const active = recentScenes(), folded = recentScenes();
     function take(raw: unknown) {
       const m = row(raw), id = code(m.sceneId);
       if (m.scope !== space || !id) return;
-      if (m.rolledUpIntoEpochId) parents.set(id, code(m.rolledUpIntoEpochId));
-      else add(scene(id, m.summary, m.keyFacts));
+      const item = scene(id, m.summary, m.keyFacts);
+      if (!m.rolledUpIntoEpochId) return active.add(item);
+      parents.set(id, code(m.rolledUpIntoEpochId));
+      folded.add(item);
     }
     const large = size > 16 * 1024 * 1024;
     const state = large ? historyWindow(fd, "memoryIndex", take) : row(JSON.parse(readFileSync(fd, "utf8")));
     if (!large) list(state.memoryIndex).forEach(take);
     const epochs = list(state.l1MemoryIndex) as EpochMemoryIndexItem[];
-    for (let i = epochs.length - 1; i >= 0; --i) {
-      const ep = epochs[i];
-      if (covered(ep, parents)) add(scene(ep.epochId, ep.summary, ep.consolidatedKeyFacts, true), true);
+    if (!epochs.length) return active.items;
+    const children = new Map(folded.items.map(m => [m.scene, m]));
+    const view = recentScenes();
+    for (const item of rollups(epochs, parents)) {
+      view.add(typeof item === "string" ? children.get(item)
+        : scene(item.epochId, item.summary, item.consolidatedKeyFacts, true));
     }
-    return scenes;
+    active.items.forEach(view.add);
+    return view.items;
   }) ?? [];
 }

@@ -1,5 +1,5 @@
 import { it, expect, afterEach } from "vitest";
-import { openSync,closeSync,mkdtempSync, mkdirSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { openSync,closeSync,mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { actorBinding, actorDigest, actorFrame, actorProjection, privatePairs, type ActorEvent } from "../src/cognition/actor-turn.js";
@@ -46,19 +46,22 @@ it("recalls explicit facts and closed epochs without importing a mixed summary o
   writeFileSync(join(dir,"cognitive-state.json"),JSON.stringify({
     memoryIndex:[
       {scope:space,sceneId:"early",summary:"rolled",rolledUpIntoEpochId:"book"},
-      {scope:space,sceneId:"a",summary:"rolled",rolledUpIntoEpochId:"mixed"},
+      {scope:space,sceneId:"a",summary:"那次下雨",keyFacts:["约好还伞"],rolledUpIntoEpochId:"mixed"},
       {scope:"elsewhere",sceneId:"b",summary:"excluded",rolledUpIntoEpochId:"mixed"},
+      {scope:space,sceneId:"orphan",summary:"excluded",rolledUpIntoEpochId:"missing"},
+      {scope:space,sceneId:"wrong",summary:"excluded",rolledUpIntoEpochId:"book"},
       {scope:space,sceneId:"now",summary:"见面",keyFacts:["说好下次叫她阿南"],innerOSArc:"excluded"},
     ],
     l1MemoryIndex:[
       {epochId:"book",sourceSceneIds:["early"],summary:"一起看书",consolidatedKeyFacts:["蓝色书签"]},
-      {epochId:"mixed",sourceSceneIds:["a","b"],summary:"excluded"},
+      {epochId:"mixed",sourceSceneIds:["a","b","wrong"],summary:"excluded",consolidatedKeyFacts:["excluded"]},
       {epochId:"unknown",sourceSceneIds:["missing"],summary:"excluded"},
     ],
   }));
   const memory=actorProjection(actorFrame(bind(),now),"clock").context;
   expect(memory).toContain("说好下次叫她阿南");
   expect(memory).toContain("蓝色书签");
+  expect(memory).toContain("约好还伞");
   expect(memory).not.toMatch(/excluded|rolled/);
 });
 it("rejects other grants, stale state and other projections",()=>{
@@ -72,6 +75,18 @@ it("rejects other grants, stale state and other projections",()=>{
     commit({...snap,...swap});expect(actorFrame(bind(),now).experience).toHaveLength(0);
   }
   if(process.getuid){chmodSync(join(p,"grant.json"),0o644);expect(bind()).toBeUndefined();}
+});
+it("bounds a fact-heavy scene without discarding its summary or editing the archive",()=>{
+  const {dir,bind}=fixture();
+  const file=join(dir,"cognitive-state.json");
+  const raw=JSON.stringify({memoryIndex:[{scope:space,sceneId:"many",summary:"那天读书",keyFacts:
+    Array.from({length:60},(_,i)=>i+" "+ "长句".repeat(75))}]});
+  writeFileSync(file,raw);
+  const {scenes}=actorFrame(bind(),now);
+  expect(Buffer.byteLength(JSON.stringify(scenes))).toBeLessThanOrEqual(4096);
+  expect(scenes[0]?.summary).toBe("那天读书");
+  expect(scenes[0]?.keyFacts?.[0]).toMatch(/^0 /);
+  expect(readFileSync(file,"utf8")).toBe(raw);
 });
 it("no orphan, external, injected action, incomplete or cross-player dialogue",()=>{
   for (const [u,a] of [[{world:"qq"},{}],[{senderId:"other"},{}],[{channel:"qq"},{}],[{},{world:"qq"}],[{},{speaker:"other"}],[{},{at:"bad"}]]){

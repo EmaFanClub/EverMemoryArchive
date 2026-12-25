@@ -6,6 +6,7 @@ import {
   EmaPersonalMemoStore,
   loadOrCreateCognitiveState,
   syncCompanionAgentState,
+  ACTOR_MEMORY_MARKER,
   NATIVE_DIALOGUE_MARKER,
   type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
@@ -73,6 +74,31 @@ function setup() {
   return { state, dir, path, opts, statePath, cfg };
 }
 describe("Live dialogue projection", () => {
+  it("upgrades the same dialogue mode without putting live or mixed memories in the shared identity", () => {
+    const { state, dir, path, statePath, cfg } = setup();
+    const original = state.memoryIndex[0];
+    state.memoryIndex = [
+      { ...original, rolledUpIntoEpochId:"mixed" },
+      { ...original, sceneId:"live_1", chapter:"live_runtime", summary:"unscoped-live", keyFacts:[] },
+      { ...original, sceneId:"live_2", chapter:"live_runtime", scope:"friends",
+        summary:"group-only", keyFacts:[], rolledUpIntoEpochId:"mixed" },
+    ];
+    state.l1MemoryIndex = [{ epochId:"mixed", order:1, title:"one", timeSpan:"week",
+      sourceSceneIds:["s1","live_2"], summary:"mixed-summary", emotionalEvolutionArc:"",
+      consolidatedKeyFacts:["mixed-fact"] }];
+    const snapshot = JSON.stringify(state);
+    writeFileSync(statePath, snapshot);
+    const refresh = () => refreshDialoguePrefix(cfg, "shared", "shared", dir, path);
+    refresh();
+    const current = readFileSync(path, "utf8");
+    expect(current).toContain("true fact");
+    expect(current).not.toMatch(/unscoped-live|group-only|mixed-summary|mixed-fact/);
+    writeFileSync(path, current.replace(ACTOR_MEMORY_MARKER, "legacy-live"));
+    refresh();
+    expect(readFileSync(path, "utf8")).toBe(current);
+    expect(readFileSync(statePath, "utf8")).toBe(snapshot);
+  });
+
   it("switches the prefix, not the actor, private snapshot or archive; opt-out is reversible", () => {
     const { state, dir, path, opts, statePath, cfg } = setup();
     const hash0 = computeAgentsStylePrefixHash(path);
