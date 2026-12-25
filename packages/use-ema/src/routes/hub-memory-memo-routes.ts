@@ -1,13 +1,16 @@
-import fs from "node:fs";
 import path from "node:path";
 import {
+  legacyMemoryContext,
+  listArchiveScenes,
+  readArchiveIndex,
   readColdArchiveSceneVerbatim,
   readPersonalMemoSnapshot,
   resolveEpochChildScenes,
   type EmaGlobalConfig,
   type SharedWorldHub,
 } from "@prism-shadow/EverMemoryArchive";
-import { assertSafeId, listPersonas } from "../module.js";
+import { assertSafeId } from "../shared.js";
+import { listPersonaIds } from "../services/persona-store.js";
 import type { CompanionRuntime } from "../services/companion-runtime.js";
 
 function jsonRes(body: unknown, status: number, noStore = false): Response {
@@ -23,44 +26,29 @@ function resolveMemoryPersonaId(
   rawPersona: string | null,
   latestCfg: EmaGlobalConfig,
 ): string | null {
-  const validIds = new Set(listPersonas(latestCfg.personasDir).map((p) => p.id));
+  const validIds = listPersonaIds(latestCfg.personasDir);
   if (rawPersona && rawPersona.trim()) {
     const safe = assertSafeId(rawPersona.trim(), "persona");
-    return validIds.has(safe) ? safe : null;
+    return validIds.includes(safe) ? safe : null;
   }
-  const pinned = Object.keys(latestCfg.activities?.personas || {}).find((id) => validIds.has(id));
-  if (pinned) return pinned;
-  return [...validIds][0] || null;
+  const pinned = Object.keys(latestCfg.activities?.personas || {}).find((id) => validIds.includes(id));
+  return pinned ?? validIds[0] ?? null;
 }
 
+// Memos need an explicit scope and cannot choose an arbitrary first persona.
 function resolveScopedMemoPersona(
-  rawPid: string,
-  fieldName: string,
-  validIds: Set<string>,
-): { ok: true; personaId: string } | { ok: false; response: Response } {
-  if (!rawPid) {
-    return { ok: false, response: jsonRes({ error: `${fieldName} is required.` }, 400, true) };
-  }
-  let safeId: string;
+  cfg: EmaGlobalConfig, raw: unknown, field: "persona" | "personaId",
+): string | Response {
+  const ids = listPersonaIds(cfg.personasDir);
+  const candidate = (typeof raw === "string" && raw.trim()) ||
+    cfg.world.qqbot?.defaultPersona?.trim() || (ids.length === 1 ? ids[0] : "");
+  if (!candidate) return jsonRes({ error: field + " is required." }, 400, true);
   try {
-    safeId = assertSafeId(rawPid, fieldName);
+    const id = assertSafeId(candidate, field);
+    return ids.includes(id) ? id : jsonRes({ error: `Persona "${id}" not found.` }, 404, true);
   } catch (err) {
-    return {
-      ok: false,
-      response: jsonRes(
-        { error: err instanceof Error ? err.message : `Invalid ${fieldName}.` },
-        400,
-        true,
-      ),
-    };
+    return jsonRes({ error: err instanceof Error ? err.message : `Invalid ${field}.` }, 400, true);
   }
-  if (!validIds.has(safeId)) {
-    return {
-      ok: false,
-      response: jsonRes({ error: `Persona "${safeId}" not found.` }, 404, true),
-    };
-  }
-  return { ok: true, personaId: safeId };
 }
 
 /**
@@ -73,182 +61,54 @@ export function registerHubMemoryAndMemoRoutes(
 ): void {
   const { loadLatestConfig, personalMemoStores, getOrCreatePersonalMemoStore } = companion;
 
-  hub.router.serve(
-    "/world/memory/context",
-    (ctx) => {
-      if (ctx.method !== "GET") {
-        return jsonRes({ error: "GET required." }, 405);
-      }
-      const latestCfg = loadLatestConfig();
+  function serveMemory(resource: "context" | "scenes" | "scene" | "epoch", description: string) {
+    const route = "/world/memory/" + resource;
+    hub.router.serve(route, (ctx) => {
+      if (ctx.method !== "GET") return jsonRes({ error: "GET required." }, 405);
+      const cfg = loadLatestConfig();
       let personaId: string | null;
       try {
-        personaId = resolveMemoryPersonaId(ctx.query.get("persona"), latestCfg);
+        personaId = resolveMemoryPersonaId(ctx.query.get("persona"), cfg);
       } catch (err) {
         return jsonRes({ error: err instanceof Error ? err.message : "Invalid persona." }, 400);
       }
-      if (!personaId) {
-        return jsonRes({ error: "Persona not found." }, 404);
-      }
-      const statePath = path.join(latestCfg.personasDir, personaId, "cognitive-state.json");
-      let commonGround: { explored: any[]; openDimensions: string[] } = {
-        explored: [],
-        openDimensions: [],
-      };
-      let softThreads: any[] = [];
-      if (fs.existsSync(statePath)) {
-        try {
-          const parsed = JSON.parse(fs.readFileSync(statePath, "utf8")) as {
-            commonGround?: { explored?: any[]; openDimensions?: string[] };
-            softThreads?: any[];
-          };
-          if (parsed.commonGround && typeof parsed.commonGround === "object") {
-            commonGround = {
-              explored: Array.isArray(parsed.commonGround.explored)
-                ? parsed.commonGround.explored
-                : [],
-              openDimensions: Array.isArray(parsed.commonGround.openDimensions)
-                ? parsed.commonGround.openDimensions
-                : [],
-            };
-          }
-          if (Array.isArray(parsed.softThreads)) {
-            softThreads = parsed.softThreads;
-          }
-        } catch {
-          // Ignore malformed JSON
-        }
-      }
-      return jsonRes({ ok: true, personaId, commonGround, softThreads }, 200, true);
-    },
-    "Read-only on-demand lookup of companion Common Ground and Soft Threads",
-  );
+      if (!personaId) return jsonRes({ error: "Persona not found." }, 404);
 
-  hub.router.serve(
-    "/world/memory/scenes",
-    (ctx) => {
-      if (ctx.method !== "GET") {
-        return jsonRes({ error: "GET required." }, 405);
+      const dir = path.join(cfg.personasDir, personaId);
+      const ok = { ok: true, personaId };
+      const key = resource + "Id";
+      const id = (ctx.query.get(key) || ctx.path.slice(route.length).replace(/^\//, "")).trim();
+      if ((resource === "scene" || resource === "epoch") && !id) {
+        return jsonRes({ error: key + " is required." }, 400);
       }
-      const latestCfg = loadLatestConfig();
-      let personaId: string | null;
-      try {
-        personaId = resolveMemoryPersonaId(ctx.query.get("persona"), latestCfg);
-      } catch (err) {
-        return jsonRes({ error: err instanceof Error ? err.message : "Invalid persona." }, 400);
+      // Verbatim lookup does not depend on a readable index.
+      if (resource === "scene") {
+        const scene = readColdArchiveSceneVerbatim(path.join(dir, "cold-archive.sqlite"), id);
+        return scene ? { ...ok, scene }
+          : jsonRes({ error: `Scene "${id}" not found in cold archive.` }, 404);
       }
-      if (!personaId) {
-        return jsonRes({ error: "Persona not found." }, 404);
-      }
-      const statePath = path.join(latestCfg.personasDir, personaId, "cognitive-state.json");
-      let state: { memoryIndex?: any[]; l1MemoryIndex?: any[] } = {
-        memoryIndex: [],
-        l1MemoryIndex: [],
-      };
-      if (fs.existsSync(statePath)) {
-        try {
-          state = JSON.parse(fs.readFileSync(statePath, "utf8")) as {
-            memoryIndex?: any[];
-            l1MemoryIndex?: any[];
-          };
-        } catch {
-          return jsonRes({ error: "Corrupted cognitive-state.json." }, 500);
-        }
-      }
-      return {
-        ok: true,
-        personaId,
-        l1Epochs: state.l1MemoryIndex || [],
-        scenes: (state.memoryIndex || []).map((s: any) => ({
-          sceneId: s.sceneId,
-          order: s.order,
-          title: s.title,
-          setting: s.setting,
-          scope: s.scope,
-          rolledUpIntoEpochId: s.rolledUpIntoEpochId,
-        })),
-      };
-    },
-    "List L1 epochs and L0 scene pointers for verbatim cold-archive lookup",
-  );
 
-  hub.router.serve(
-    "/world/memory/scene",
-    (ctx) => {
-      if (ctx.method !== "GET") {
-        return jsonRes({ error: "GET required." }, 405);
-      }
-      const latestCfg = loadLatestConfig();
-      let personaId: string | null;
+      let index;
       try {
-        personaId = resolveMemoryPersonaId(ctx.query.get("persona"), latestCfg);
-      } catch (err) {
-        return jsonRes({ error: err instanceof Error ? err.message : "Invalid persona." }, 400);
-      }
-      if (!personaId) {
-        return jsonRes({ error: "Persona not found." }, 404);
-      }
-      const sceneId = (
-        ctx.query.get("sceneId") || ctx.path.replace(/^\/world\/memory\/scene\/?/, "")
-      ).trim();
-      if (!sceneId) {
-        return jsonRes({ error: "sceneId is required." }, 400);
-      }
-      const archiveDbPath = path.join(latestCfg.personasDir, personaId, "cold-archive.sqlite");
-      const scene = readColdArchiveSceneVerbatim(archiveDbPath, sceneId);
-      if (!scene) {
-        return jsonRes({ error: `Scene "${sceneId}" not found in cold archive.` }, 404);
-      }
-      return { ok: true, personaId, scene };
-    },
-    "Read verbatim original turns for a cold-archive sceneId (RFC-0009 r_k=retrieve)",
-  );
-
-  hub.router.serve(
-    "/world/memory/epoch",
-    (ctx) => {
-      if (ctx.method !== "GET") {
-        return jsonRes({ error: "GET required." }, 405);
-      }
-      const latestCfg = loadLatestConfig();
-      let personaId: string | null;
-      try {
-        personaId = resolveMemoryPersonaId(ctx.query.get("persona"), latestCfg);
-      } catch (err) {
-        return jsonRes({ error: err instanceof Error ? err.message : "Invalid persona." }, 400);
-      }
-      if (!personaId) {
-        return jsonRes({ error: "Persona not found." }, 404);
-      }
-      const epochId = (
-        ctx.query.get("epochId") || ctx.path.replace(/^\/world\/memory\/epoch\/?/, "")
-      ).trim();
-      if (!epochId) {
-        return jsonRes({ error: "epochId is required." }, 400);
-      }
-      const statePath = path.join(latestCfg.personasDir, personaId, "cognitive-state.json");
-      if (!fs.existsSync(statePath)) {
-        return jsonRes({ error: `Epoch "${epochId}" not found.` }, 404);
-      }
-      let state: any;
-      try {
-        state = JSON.parse(fs.readFileSync(statePath, "utf8"));
+        index = readArchiveIndex(dir);
       } catch {
-        return jsonRes({ error: "Corrupted cognitive-state.json." }, 500);
+        if (resource !== "context") return jsonRes({ error: "Corrupted cognitive-state.json." }, 500);
       }
-      const resolved = resolveEpochChildScenes(state, epochId);
-      if (!resolved) {
-        return jsonRes({ error: `Epoch "${epochId}" not found.` }, 404);
-      }
-      return { ok: true, personaId, epoch: resolved.epoch, childScenes: resolved.childScenes };
-    },
-    "Expand an L1 epochId into its child L0 scene pointers",
-  );
+      if (resource === "context") return jsonRes({ ...ok, ...legacyMemoryContext(index) }, 200, true);
+      if (resource === "scenes") return { ...ok, ...listArchiveScenes(index) };
+      const epoch = resolveEpochChildScenes(index, id);
+      return epoch ? { ...ok, ...epoch } : jsonRes({ error: `Epoch "${id}" not found.` }, 404);
+    }, description);
+  }
+  serveMemory("context", "Inspect legacy Common Ground and Soft Threads");
+  serveMemory("scenes", "List L1 epochs and L0 scene pointers for verbatim cold-archive lookup");
+  serveMemory("scene", "Read verbatim original turns for a cold-archive sceneId (RFC-0009 r_k=retrieve)");
+  serveMemory("epoch", "Expand an L1 epochId into its child L0 scene pointers");
 
   hub.router.serve(
     "/world/personal/memos",
     (ctx) => {
       const latestCfg = loadLatestConfig();
-      const validIds = new Set(listPersonas(latestCfg.personasDir).map((p) => p.id));
 
       if (ctx.method === "GET") {
         const explicitScope = ctx.query.get("scope")?.trim() || "";
@@ -259,12 +119,8 @@ export function registerHubMemoryAndMemoRoutes(
             true,
           );
         }
-        const rawPid =
-          ctx.query.get("persona")?.trim() ||
-          latestCfg.world.qqbot?.defaultPersona?.trim() ||
-          (validIds.size === 1 ? [...validIds][0] : "");
-        const resolved = resolveScopedMemoPersona(rawPid, "persona", validIds);
-        if (!resolved.ok) return resolved.response;
+        const personaId = resolveScopedMemoPersona(latestCfg, ctx.query.get("persona"), "persona");
+        if (personaId instanceof Response) return personaId;
 
         const limitRaw = ctx.query.get("limit");
         const limit = limitRaw ? Number(limitRaw) : undefined;
@@ -273,11 +129,11 @@ export function registerHubMemoryAndMemoRoutes(
         }
         const dbPath = path.resolve(
           latestCfg.personasDir,
-          resolved.personaId,
+          personaId,
           "personal-memo.sqlite",
         );
         try {
-          const cached = personalMemoStores.get(resolved.personaId);
+          const cached = personalMemoStores.get(personaId);
           const query = {
             kind: (ctx.query.get("kind")?.trim() || undefined) as any,
             status: (ctx.query.get("status")?.trim() || undefined) as any,
@@ -291,7 +147,7 @@ export function registerHubMemoryAndMemoRoutes(
               ? cached.store.readConsistentSnapshot(query)
               : readPersonalMemoSnapshot(dbPath, query);
           return jsonRes(
-            { ok: true, personaId: resolved.personaId, scope: explicitScope, ...snap },
+            { ok: true, personaId, scope: explicitScope, ...snap },
             200,
             true,
           );
@@ -315,15 +171,11 @@ export function registerHubMemoryAndMemoRoutes(
       if (!explicitScope) {
         return jsonRes({ error: "Explicit non-empty scope string is required." }, 400, true);
       }
-      const rawPid =
-        (typeof body.personaId === "string" && body.personaId.trim()) ||
-        latestCfg.world.qqbot?.defaultPersona?.trim() ||
-        (validIds.size === 1 ? [...validIds][0] : "");
-      const resolved = resolveScopedMemoPersona(rawPid, "personaId", validIds);
-      if (!resolved.ok) return resolved.response;
+      const personaId = resolveScopedMemoPersona(latestCfg, body.personaId, "personaId");
+      if (personaId instanceof Response) return personaId;
 
       try {
-        const store = getOrCreatePersonalMemoStore(resolved.personaId, latestCfg);
+        const store = getOrCreatePersonalMemoStore(personaId, latestCfg);
         const item = store.addItem({
           kind: body.kind as any,
           title: body.title as string,
@@ -333,7 +185,7 @@ export function registerHubMemoryAndMemoRoutes(
           dueAtMs: body.dueAtMs as number | null | undefined,
           scope: explicitScope,
         });
-        return jsonRes({ ok: true, personaId: resolved.personaId, item }, 200, true);
+        return jsonRes({ ok: true, personaId, item }, 200, true);
       } catch (err) {
         return jsonRes(
           { error: err instanceof Error ? err.message : "Invalid memo payload." },
@@ -355,7 +207,6 @@ export function registerHubMemoryAndMemoRoutes(
         return jsonRes({ error: "JSON object body required." }, 400, true);
       }
       const latestCfg = loadLatestConfig();
-      const validIds = new Set(listPersonas(latestCfg.personasDir).map((p) => p.id));
       const body = ctx.body as Record<string, unknown>;
       const explicitScope = typeof body.scope === "string" ? body.scope.trim() : "";
       if (!explicitScope) {
@@ -365,12 +216,8 @@ export function registerHubMemoryAndMemoRoutes(
           true,
         );
       }
-      const rawPid =
-        (typeof body.personaId === "string" && body.personaId.trim()) ||
-        latestCfg.world.qqbot?.defaultPersona?.trim() ||
-        (validIds.size === 1 ? [...validIds][0] : "");
-      const resolved = resolveScopedMemoPersona(rawPid, "personaId", validIds);
-      if (!resolved.ok) return resolved.response;
+      const personaId = resolveScopedMemoPersona(latestCfg, body.personaId, "personaId");
+      if (personaId instanceof Response) return personaId;
 
       let memoId = "";
       try {
@@ -382,7 +229,7 @@ export function registerHubMemoryAndMemoRoutes(
       if (!memoId || !action) {
         return jsonRes({ error: "memo id and action are required." }, 400, true);
       }
-      const store = getOrCreatePersonalMemoStore(resolved.personaId, latestCfg);
+      const store = getOrCreatePersonalMemoStore(personaId, latestCfg);
       try {
         if (action === "delete") {
           const deleted = store.deleteItem(memoId, explicitScope);
@@ -390,7 +237,7 @@ export function registerHubMemoryAndMemoRoutes(
             return jsonRes({ error: `Memo "${memoId}" not found.` }, 404, true);
           }
           return jsonRes(
-            { ok: true, personaId: resolved.personaId, id: memoId, deleted: true },
+            { ok: true, personaId, id: memoId, deleted: true },
             200,
             true,
           );
@@ -427,7 +274,7 @@ export function registerHubMemoryAndMemoRoutes(
         if (!updated) {
           return jsonRes({ error: `Memo "${memoId}" not found.` }, 404, true);
         }
-        return jsonRes({ ok: true, personaId: resolved.personaId, item: updated }, 200, true);
+        return jsonRes({ ok: true, personaId, item: updated }, 200, true);
       } catch (err) {
         return jsonRes(
           { error: err instanceof Error ? err.message : "Memo action failed." },

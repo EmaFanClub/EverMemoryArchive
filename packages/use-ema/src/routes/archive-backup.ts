@@ -10,6 +10,7 @@ import {
   loadOrCreateCognitiveState,
   measureMemoryIndexBytes,
   mutateCognitiveStateAtomic,
+  readArchiveIndex,
   readPersonalMemoSnapshot,
   syncCompanionAgentState,
   type EmaGlobalConfig,
@@ -27,7 +28,7 @@ import {
 } from "../shared.js";
 import {
   getPersona,
-  listPersonas,
+  listPersonaIds,
   personaExists,
   resolveTargetPersonaId,
   sanitizeSingleLineText,
@@ -82,8 +83,7 @@ export async function handleArchiveAndBackupRoute(
         body: { error: err instanceof Error ? err.message : "Invalid persona id." },
       };
     }
-    const validIds = new Set(listPersonas(personasDir).map((p) => p.id));
-    if (!validIds.has(safeId)) {
+    if (!listPersonaIds(personasDir).includes(safeId)) {
       return {
         status: 404,
         headers: { "cache-control": "no-store" },
@@ -100,41 +100,17 @@ export async function handleArchiveAndBackupRoute(
       const report = getTrajectory(personaDir, safeId, globalCfg.activities?.personas[safeId], weeks);
       return { status: 200, headers, body: report };
     }
-    const statePath = path.join(personaDir, "cognitive-state.json");
     let memoryStatus: "ready" | "empty" | "read_error" = "empty";
-    let memoryIndex: Array<{
-      sceneId: string;
-      order: number;
-      chapter: string;
-      title: string;
-      setting: string;
-      summary: string;
-      innerOSArc: string;
-      keyFacts: string[];
-      archiveRef: string;
-    }> = [];
-    let l1MemoryIndex: unknown[] = [];
+    let index;
     let indexBytes = 0;
-    let memoryUpdatedAt: string | null = null;
-    if (fs.existsSync(statePath)) {
-      try {
-        const parsed = JSON.parse(fs.readFileSync(statePath, "utf8")) as {
-          memoryIndex?: typeof memoryIndex;
-          l1MemoryIndex?: unknown[];
-          updatedAt?: string;
-        };
-        if (Array.isArray(parsed.memoryIndex)) {
-          memoryIndex = parsed.memoryIndex;
-        }
-        if (Array.isArray(parsed.l1MemoryIndex)) {
-          l1MemoryIndex = parsed.l1MemoryIndex;
-        }
-        memoryUpdatedAt = typeof parsed.updatedAt === "string" ? parsed.updatedAt : null;
-        indexBytes = measureMemoryIndexBytes(memoryIndex as any, l1MemoryIndex as any);
+    try {
+      index = readArchiveIndex(personaDir);
+      if (index) {
+        indexBytes = measureMemoryIndexBytes(index.memoryIndex, index.l1MemoryIndex);
         memoryStatus = "ready";
-      } catch {
-        memoryStatus = "read_error";
       }
+    } catch {
+      memoryStatus = "read_error";
     }
 
     let activitiesSection: {
@@ -194,13 +170,13 @@ export async function handleArchiveAndBackupRoute(
         personaId: safeId,
         memory: {
           state: memoryStatus,
-          updatedAt: memoryUpdatedAt,
+          updatedAt: index?.updatedAt ?? null,
           indexBytes,
           maxIndexBytes: DEFAULT_D1_MAX_INDEX_BYTES,
           targetIndexBytes: DEFAULT_D1_TARGET_INDEX_BYTES,
           overBudget: indexBytes > DEFAULT_D1_MAX_INDEX_BYTES,
-          scenes: memoryIndex,
-          l1Epochs: l1MemoryIndex,
+          scenes: index?.memoryIndex ?? [],
+          l1Epochs: index?.l1MemoryIndex ?? [],
         },
         activities: activitiesSection,
         personalMemos: memosSection,
@@ -246,8 +222,7 @@ export async function handleArchiveAndBackupRoute(
         body: { error: err instanceof Error ? err.message : "Invalid persona id." },
       };
     }
-    const validIds = new Set(listPersonas(personasDir).map((p) => p.id));
-    if (!validIds.has(safeId)) {
+    if (!listPersonaIds(personasDir).includes(safeId)) {
       return { status: 404, body: { error: `Persona "${safeId}" not found.` } };
     }
 
@@ -434,8 +409,7 @@ export async function handleArchiveAndBackupRoute(
         body: { error: err instanceof Error ? err.message : "Invalid persona id." },
       };
     }
-    const validIds = new Set(listPersonas(personasDir).map((p) => p.id));
-    if (!validIds.has(safeId)) {
+    if (!listPersonaIds(personasDir).includes(safeId)) {
       return { status: 404, body: { error: `Persona "${safeId}" not found.` } };
     }
     const personaDir = path.join(personasDir, safeId);

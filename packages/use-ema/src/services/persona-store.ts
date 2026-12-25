@@ -224,12 +224,12 @@ export function importPersonaCard(
   }
   const targetAgentId = toAgentId(targetId);
   assertNotProvisioning(personasDir, targetAgentId);
-  const collidingPersona = listPersonas(personasDir).find(
-    (p) => p.id !== targetId && toAgentId(p.id) === targetAgentId,
+  const collidingPersona = listPersonaIds(personasDir).find(
+    id => id !== targetId && toAgentId(id) === targetAgentId,
   );
   if (collidingPersona) {
     throw new Error(
-      `Persona '${targetId}' maps to the same agent ID '${targetAgentId}' as existing persona '${collidingPersona.id}'`,
+      `Persona '${targetId}' maps to the same agent ID '${targetAgentId}' as existing persona '${collidingPersona}'`,
     );
   }
 
@@ -266,28 +266,18 @@ export function getSpeakerAvatarsMap(personasDir = getPersonasDir()): Record<str
   return result;
 }
 
-export function listPersonas(personasDir = getPersonasDir()) {
-  if (!fs.existsSync(personasDir)) {
-    return [];
-  }
-  const entries = fs.readdirSync(personasDir, { withFileTypes: true });
-  const personas: Array<{
-    id: string;
-    name: string;
-    fullName?: string;
-    description?: string;
-    archetype?: string;
-    avatarDataUrl?: string | null;
-    hasScript: boolean;
-    hasConstraints: boolean;
-    path: string;
-  }> = [];
+/** The same directory membership as the gallery, without loading cards or images. */
+export function listPersonaIds(personasDir = getPersonasDir()): string[] {
+  if (!fs.existsSync(personasDir)) return [];
+  return fs.readdirSync(personasDir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && SAFE_SEGMENT_RE.test(entry.name))
+    .map(entry => entry.name);
+}
 
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    if (!SAFE_SEGMENT_RE.test(entry.name)) continue;
-    const personaPath = path.join(personasDir, entry.name);
-    let pkg: any = {};
+export function listPersonas(personasDir = getPersonasDir()) {
+  return listPersonaIds(personasDir).map(id => {
+    const personaPath = path.join(personasDir, id);
+    let pkg: { name?: string; fullName?: string; description?: string; archetype?: string; avatar?: string } = {};
     const pkgPath = path.join(personaPath, "package.json");
     if (fs.existsSync(pkgPath)) {
       try {
@@ -300,20 +290,18 @@ export function listPersonas(personasDir = getPersonasDir()) {
     const scriptIndexPath = path.join(personaPath, "script", "index.toml");
     const scriptChaptersPath = path.join(personaPath, "script", "chapters.toml");
 
-    personas.push({
-      id: entry.name,
-      name: pkg.fullName || pkg.name || entry.name,
-      fullName: pkg.fullName || pkg.name || entry.name,
+    return {
+      id,
+      name: pkg.fullName || pkg.name || id,
+      fullName: pkg.fullName || pkg.name || id,
       description: pkg.description || "",
       archetype: pkg.archetype || "",
       avatarDataUrl: resolvePersonaAvatarDataUrl(personaPath, pkg),
       hasScript: fs.existsSync(scriptIndexPath) && fs.existsSync(scriptChaptersPath),
       hasConstraints: fs.existsSync(personaTomlPath),
       path: personaPath,
-    });
-  }
-
-  return personas;
+    };
+  });
 }
 
 function loadUserMemories(personaId: string, cfg?: EmaGlobalConfig) {
@@ -639,12 +627,12 @@ export function createPersona(body: PersonaDraft, personasDir = getPersonasDir()
   }
   const targetAgentId = toAgentId(normalizedId);
   assertNotProvisioning(personasDir, targetAgentId);
-  const collidingPersona = listPersonas(personasDir).find(
-    (p) => p.id !== normalizedId && toAgentId(p.id) === targetAgentId,
+  const collidingPersona = listPersonaIds(personasDir).find(
+    id => id !== normalizedId && toAgentId(id) === targetAgentId,
   );
   if (collidingPersona) {
     throw new Error(
-      `角色 ID '${normalizedId}' 与已有角色 '${collidingPersona.id}' 映射到相同的 Agent ID '${targetAgentId}'，请换一个标识`,
+      `角色 ID '${normalizedId}' 与已有角色 '${collidingPersona}' 映射到相同的 Agent ID '${targetAgentId}'，请换一个标识`,
     );
   }
 
@@ -994,6 +982,5 @@ export function resolveTargetPersonaId(
 ): string | null {
   const trimmed = (requestedId || "").trim();
   if (trimmed) return trimmed;
-  const list = listPersonas(personasDir);
-  return list[0]?.id ?? null;
+  return listPersonaIds(personasDir)[0] ?? null;
 }

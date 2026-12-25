@@ -18,7 +18,8 @@ import {
   loadOrCreateCognitiveState,
   measureMemoryIndexBytes,
   readActivityStoreSnapshot,
-  readColdArchiveRecords,
+  countColdArchiveScenes,
+  readArchiveIndex,
   readPersonalMemoSnapshot,
   cognitionFor,
   committedActorTurns,
@@ -91,24 +92,15 @@ export function readCompanionDreamStatusSnapshot(options: {
 
   const agentId = toAgentId(safeId);
   const personaDir = path.join(options.personasDir, safeId);
-  const statePath = path.join(personaDir, "cognitive-state.json");
-  const archiveDbPath = path.join(personaDir, "cold-archive.sqlite");
-
-  let memoryIndex: any[] = [];
-  let l1MemoryIndex: any[] = [];
-  if (fs.existsSync(statePath)) {
-    try {
-      const raw = JSON.parse(fs.readFileSync(statePath, "utf8"));
-      if (Array.isArray(raw?.memoryIndex)) memoryIndex = raw.memoryIndex;
-      if (Array.isArray(raw?.l1MemoryIndex)) l1MemoryIndex = raw.l1MemoryIndex;
-    } catch (err) {
-      warnNonFatal("companion-lifecycle", err);
-    }
+  let index;
+  try {
+    index = readArchiveIndex(personaDir);
+  } catch (err) {
+    warnNonFatal("companion-lifecycle", err);
   }
-  const activeL0Count = memoryIndex.filter((m) => !m?.rolledUpIntoEpochId).length;
-  const archiveSceneCount = fs.existsSync(archiveDbPath)
-    ? readColdArchiveRecords(archiveDbPath).length
-    : 0;
+  const { memoryIndex = [], l1MemoryIndex = [] } = index ?? {};
+  const activeL0Count = memoryIndex.filter(m => !m?.rolledUpIntoEpochId).length;
+  const archiveSceneCount = countColdArchiveScenes(path.join(personaDir, "cold-archive.sqlite"));
 
   return {
     agentId,

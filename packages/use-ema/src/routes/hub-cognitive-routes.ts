@@ -9,12 +9,12 @@ import {
 import {
   assertSafeId,
   getOrCreateBudgetLedgerForPersona,
-  getPersonaChatState,
-  listPersonas,
   readCompanionActivityStatusSnapshot,
   readCompanionDreamStatusSnapshot,
   syncDreamTelemetryIntoBudgetLedger,
 } from "../module.js";
+import { readSavedChat } from "../services/chat-session.js";
+import { listPersonaIds } from "../services/persona-store.js";
 import { routeTupleKey, type CompanionRuntime } from "../services/companion-runtime.js";
 import type { SenseRuntime } from "../services/sense-runtime.js";
 
@@ -200,8 +200,7 @@ export function registerHubCognitiveRoutes(
       } catch (err) {
         return jsonRes({ error: err instanceof Error ? err.message : "Invalid personaId." }, 400);
       }
-      const validPersonaIds = new Set(listPersonas(latestCfg.personasDir).map((p) => p.id));
-      if (!validPersonaIds.has(personaId)) {
+      if (!listPersonaIds(latestCfg.personasDir).includes(personaId)) {
         return jsonRes({ error: `Persona "${personaId}" not found.` }, 404);
       }
 
@@ -238,8 +237,8 @@ export function registerHubCognitiveRoutes(
         await coord.flushOnIdle();
         return { ok: true, personaId, mode, status: coord.getStatus() };
       }
-      const chat = getPersonaChatState(personaId, latestCfg.personasDir);
-      const sessionId = chat.actorSession?.id ?? actorTraceId(chat);
+      const chat = readSavedChat(personaId, latestCfg.personasDir);
+      const sessionId = chat && (chat.actorSession?.id ?? actorTraceId(chat));
       if (!sessionId) {
         return jsonRes({ error: `No active routeSessionId bound for ${personaId}.` }, 400);
       }
@@ -359,8 +358,7 @@ export function registerHubCognitiveRoutes(
       } catch (err) {
         return jsonRes({ error: err instanceof Error ? err.message : "Invalid personaId." }, 400);
       }
-      const validIds = new Set(listPersonas(latestCfg.personasDir).map((p) => p.id));
-      if (!validIds.has(personaId)) {
+      if (!listPersonaIds(latestCfg.personasDir).includes(personaId)) {
         return jsonRes({ error: `Persona "${personaId}" not found.` }, 404);
       }
       // Default to zero-side-effect local dryRun=true; `preview: true` runs read-only eval; live requires `dryRun: false`!
@@ -397,12 +395,12 @@ export function registerHubCognitiveRoutes(
     "/world/schedule",
     (ctx) => {
       const latestCfg = loadLatestConfig();
-      const validIds = new Set(listPersonas(latestCfg.personasDir).map((p) => p.id));
+      const validIds = listPersonaIds(latestCfg.personasDir);
       const resolvePersonaId = (raw?: unknown): string | Response => {
         const candidate =
           (typeof raw === "string" && raw.trim()) ||
           latestCfg.world.qqbot?.defaultPersona ||
-          [...validIds][0] ||
+          validIds[0] ||
           "";
         if (!candidate) {
           return jsonRes({ error: "personaId is required." }, 400, true);
@@ -417,7 +415,7 @@ export function registerHubCognitiveRoutes(
             true,
           );
         }
-        if (!validIds.has(safeId)) {
+        if (!validIds.includes(safeId)) {
           return jsonRes({ error: `Persona "${safeId}" not found.` }, 404, true);
         }
         return safeId;
@@ -566,7 +564,7 @@ export function registerHubCognitiveRoutes(
       const rawPid =
         ctx.query?.get("personaId")?.trim() ||
         latest.world.qqbot?.defaultPersona ||
-        listPersonas(latest.personasDir)[0]?.id ||
+        listPersonaIds(latest.personasDir)[0] ||
         "";
       let safePid = "";
       try {

@@ -4,7 +4,10 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { readColdArchiveSceneVerbatim, resolveEpochChildScenes } from "../compaction/index.js";
+import {
+  legacyMemoryContext, listArchiveScenes, readArchiveIndex,
+  readColdArchiveSceneVerbatim, resolveEpochChildScenes, type ColdArchiveEntry,
+} from "../compaction/index.js";
 import { loadEmaGlobalConfig } from "../config.js";
 import { parseDueExpression } from "../personal/index.js";
 import { resolveWorldHubConnection } from "../world-server.js";
@@ -76,8 +79,16 @@ export async function runMemoryCliCommand(args: string[]): Promise<void> {
     return null;
   };
 
-  const tryHubGet = async (routePath: string): Promise<any | null> => {
-    if (flagPersonaDir) return null;
+  const localIndex = () => {
+    const dir = resolveLocalPersonaDir();
+    return dir ? readArchiveIndex(dir) : undefined;
+  };
+  const tryHubGet = async <T>(resource: string, id?: string): Promise<T | undefined> => {
+    if (flagPersonaDir) return;
+    const query = new URLSearchParams();
+    if (flagPersona?.trim()) query.set("persona", flagPersona.trim());
+    if (id) query.set(resource + "Id", id);
+    const routePath = "/world/memory/" + resource + (query.size ? "?" + query : "");
     try {
       const conn = await resolveWorldHubConnection({
         configPath,
@@ -91,60 +102,30 @@ export async function runMemoryCliCommand(args: string[]): Promise<void> {
         { panicTag: "EMA Memory", timeoutMs: 5000 },
       );
     } catch {
-      return null;
+      return;
     }
   };
 
-  const personaQuery = flagPersona?.trim() ? `?persona=${encodeURIComponent(flagPersona.trim())}` : "";
-
   if (sub === "ls" || sub === "list") {
-    const hubData = await tryHubGet(`/world/memory/scenes${personaQuery}`);
-    if (hubData) {
-      if (asJson) {
-        console.log(JSON.stringify(hubData, null, 2));
-      } else {
-        for (const ep of hubData.l1Epochs || []) {
-          console.log(
-            `[L1 ${ep.epochId}] ${ep.title} (${ep.timeSpan}) -> scenes: ${(ep.sourceSceneIds || []).join(", ")}`,
-          );
-        }
-        for (const sc of hubData.scenes || []) {
-          console.log(`[L0 ${sc.sceneId}] ${sc.title} (${sc.setting})`);
-        }
+    const localScenes = () => {
+      const personaDir = resolveLocalPersonaDir();
+      if (!personaDir) {
+        throw new Error(
+          "[EMA Memory CLI] Unable to locate World Hub or local persona directory. Pass --persona <id> or --url <hubUrl>.",
+        );
       }
-      return;
-    }
-    const localDir = resolveLocalPersonaDir();
-    if (!localDir) {
-      throw new Error(
-        "[EMA Memory CLI] Unable to locate World Hub or local persona directory. Pass --persona <id> or --url <hubUrl>.",
-      );
-    }
-    const statePath = path.join(localDir, "cognitive-state.json");
-    const state = fs.existsSync(statePath)
-      ? JSON.parse(fs.readFileSync(statePath, "utf8"))
-      : { memoryIndex: [], l1MemoryIndex: [] };
-    const out = {
-      personaDir: localDir,
-      l1Epochs: state.l1MemoryIndex || [],
-      scenes: (state.memoryIndex || []).map((s: any) => ({
-        sceneId: s.sceneId,
-        order: s.order,
-        title: s.title,
-        setting: s.setting,
-        scope: s.scope,
-        rolledUpIntoEpochId: s.rolledUpIntoEpochId,
-      })),
+      return { personaDir, ...listArchiveScenes(readArchiveIndex(personaDir)) };
     };
+    const out = await tryHubGet<ReturnType<typeof listArchiveScenes>>("scenes") ?? localScenes();
     if (asJson) {
       console.log(JSON.stringify(out, null, 2));
     } else {
-      for (const ep of out.l1Epochs) {
+      for (const ep of out.l1Epochs ?? []) {
         console.log(
           `[L1 ${ep.epochId}] ${ep.title} (${ep.timeSpan}) -> scenes: ${(ep.sourceSceneIds || []).join(", ")}`,
         );
       }
-      for (const sc of out.scenes) {
+      for (const sc of out.scenes ?? []) {
         console.log(`[L0 ${sc.sceneId}] ${sc.title} (${sc.setting})`);
       }
     }
@@ -158,11 +139,8 @@ export async function runMemoryCliCommand(args: string[]): Promise<void> {
         "[EMA Memory CLI] Usage: ema memory read <sceneId> [--persona <id>] [--url <hubUrl>]",
       );
     }
-    const sep = personaQuery ? "&" : "?";
-    const hubData = await tryHubGet(
-      `/world/memory/scene${personaQuery}${sep}sceneId=${encodeURIComponent(sceneId)}`,
-    );
-    let entry = hubData?.scene || null;
+    const hubData = await tryHubGet<{ scene: ColdArchiveEntry }>("scene", sceneId);
+    let entry = hubData?.scene ?? null;
     if (!entry) {
       const localDir = resolveLocalPersonaDir();
       if (localDir) {
@@ -193,20 +171,10 @@ export async function runMemoryCliCommand(args: string[]): Promise<void> {
         "[EMA Memory CLI] Usage: ema memory epoch <epochId> [--persona <id>] [--url <hubUrl>]",
       );
     }
-    const sep = personaQuery ? "&" : "?";
-    const hubData = await tryHubGet(
-      `/world/memory/epoch${personaQuery}${sep}epochId=${encodeURIComponent(epochId)}`,
-    );
-    let resolved = hubData?.epoch
-      ? { epoch: hubData.epoch, childScenes: hubData.childScenes || [] }
-      : null;
-    if (!resolved) {
-      const localDir = resolveLocalPersonaDir();
-      if (localDir && fs.existsSync(path.join(localDir, "cognitive-state.json"))) {
-        const state = JSON.parse(fs.readFileSync(path.join(localDir, "cognitive-state.json"), "utf8"));
-        resolved = resolveEpochChildScenes(state, epochId);
-      }
-    }
+    const hubData = await tryHubGet<ReturnType<typeof resolveEpochChildScenes>>("epoch", epochId);
+    const resolved = hubData?.epoch
+      ? { epoch: hubData.epoch, childScenes: hubData.childScenes ?? [] }
+      : resolveEpochChildScenes(localIndex(), epochId);
     if (!resolved) {
       throw new Error(`[EMA Memory CLI] L1 epoch "${epochId}" not found.`);
     }
@@ -225,35 +193,14 @@ export async function runMemoryCliCommand(args: string[]): Promise<void> {
   }
 
   if (sub === "context" || sub === "ctx") {
-    const hubData = await tryHubGet(`/world/memory/context${personaQuery}`);
-    let ctxData: { commonGround?: any; softThreads?: any[] } | null = hubData
-      ? { commonGround: hubData.commonGround, softThreads: hubData.softThreads }
-      : null;
-    if (!ctxData) {
-      const localDir = resolveLocalPersonaDir();
-      if (localDir && fs.existsSync(path.join(localDir, "cognitive-state.json"))) {
-        const state = JSON.parse(
-          fs.readFileSync(path.join(localDir, "cognitive-state.json"), "utf8"),
-        );
-        ctxData = {
-          commonGround: state.commonGround || { explored: [], openDimensions: [] },
-          softThreads: Array.isArray(state.softThreads) ? state.softThreads : [],
-        };
-      }
-    }
-    if (!ctxData) {
-      throw new Error(
-        "[EMA Memory CLI] Unable to locate World Hub or local cognitive-state.json.",
-      );
-    }
+    const source = await tryHubGet<ReturnType<typeof legacyMemoryContext>>("context") ?? localIndex();
+    if (!source) throw new Error("[EMA Memory CLI] Unable to locate World Hub or local cognitive-state.json.");
+    const context = legacyMemoryContext(source);
     if (asJson) {
-      console.log(JSON.stringify(ctxData, null, 2));
+      console.log(JSON.stringify(context, null, 2));
       return;
     }
-    const explored = Array.isArray(ctxData.commonGround?.explored)
-      ? ctxData.commonGround.explored
-      : [];
-    const threads = Array.isArray(ctxData.softThreads) ? ctxData.softThreads : [];
+    const { commonGround: { explored }, softThreads: threads } = context;
     console.log("=== Common Ground ===");
     if (explored.length === 0) console.log("(none)");
     for (const item of explored) {
