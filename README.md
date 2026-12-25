@@ -14,6 +14,8 @@
 
 ---
 
+**[EMA Reference · API 与架构参考](docs/reference/README.md)** — Trace startup, Actor Session, memory, and resource ownership. Run `pnpm docs:reference` for the searchable source, plugin, HTTP, and CLI indexes. [维护与校验](docs/reference/maintain.md)
+
 ## 🌟 Introduction
 
 **EverMemoryArchive (EMA)** is an open architecture and platform for lifelong AI companions. Unlike conventional stateless chatbots, companions powered by EMA:

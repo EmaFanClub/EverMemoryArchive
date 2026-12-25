@@ -1,0 +1,213 @@
+:root {
+  color-scheme: light;
+  --bg: #fff; --soft: #f7f9fc; --ink: #152033; --body: #334155; --mid: #5c6a7e;
+  --line: #e3e8ef; --stroke: #d3dae5; --blue: #2458bd; --tint: #edf4ff; --wire: #859cbf;
+  --green: #117766; --purple: #8759b4; --shadow: #152f6010; --head: 60px;
+  --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font: 15px/1.8 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #10151e; --soft: #171f2c; --ink: #eef2fc; --body: #c9d3e1; --mid: #a7b3c7;
+  --line: #2b3646; --stroke: #394a60; --blue: #91baff; --tint: #1d304c; --wire: #647c9f;
+  --green: #6dd9bd; --purple: #c7a7fa; --shadow: #0002;
+}
+* { box-sizing: border-box }
+body, h1, h2, h3, p, pre { margin: 0 }
+body { background: var(--bg); color: var(--body) }
+button, input { font: inherit; color: inherit; border: 0; background: none; padding: 0 }
+button, a { -webkit-tap-highlight-color: transparent }
+button { cursor: pointer }
+a { color: var(--blue); text-decoration: none }
+button:hover, a:hover { color: var(--blue) }
+[hidden], .mobile { display: none !important }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
+.symbols, .skip:not(:focus), textarea { position: absolute; left: -10000px; width: 0; height: 0 }
+svg { width: 18px; height: 18px; stroke: currentColor; stroke-width: 1.75; fill: none; stroke-linecap: round; stroke-linejoin: round; flex: none }
+code, kbd { font-family: var(--mono) }
+.frame { max-width: 1360px; padding: 0 38px; margin: auto }
+header { position: sticky; z-index: 5; top: 0; border-bottom: 1px solid var(--line); background: var(--bg) }
+.top, .brand, #global, #revision, .toolbar, .bar, #copy, #search, #share, .entry, .switch, .key { display: flex; align-items: center }
+.top { height: var(--head); gap: 20px; white-space: nowrap }
+.brand { gap: 9px; font-weight: 750; font-size: 19px; color: var(--ink); letter-spacing: -.03em }
+.brand svg { width: 30px; height: 30px; color: #fff; background: #2a5cd6; border-radius: 8px; padding: 5px; stroke-width: 2 }
+.brand span { font-size: 16px; font-weight: 500; color: var(--mid); letter-spacing: -.015em }
+#global { gap: 27px; margin-left: 29px; font-size: 14px; height: 100% }
+#global a { color: var(--mid); line-height: var(--head); border-bottom: 2px solid transparent; padding-top: 2px }
+#global a.selected, #global a:hover { color: var(--blue) }
+#global a.selected { border-color: var(--blue); font-weight: 600 }
+.spacer { flex: 1 }
+#revision { font-size: 12px; color: var(--mid); gap: 6px }
+.icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 6px }
+.icon:hover, .entry:hover, .branch a:hover, #copy:hover, #position:hover { background: var(--soft) }
+.layout { display: grid; grid-template-columns: 228px minmax(0, 1fr) 182px; gap: clamp(28px,3.6vw,58px) }
+aside { position: sticky; top: calc(var(--head) + 1px); height: calc(100vh - var(--head) - 1px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--stroke) transparent; font-size: 14px; line-height: 1.55; color: var(--mid) }
+#side { padding: 32px 23px 55px 0; border-right: 1px solid var(--line) }
+#search, #copy, .close, #position { border: 1px solid var(--line); border-radius: 7px; color: var(--mid); box-shadow: 0 1px 2px var(--shadow); line-height: 1.35; gap: 8px }
+#search { padding: 10px 11px; width: 100%; font-size: 13px; position: sticky; top: 9px; z-index: 1; background: var(--bg); box-shadow: 0 -11px 0 10px var(--bg), 0 5px 0 var(--bg) }
+#search:hover { border-color: var(--wire) }
+kbd { margin-left: auto; padding: 1px 5px; border: 1px solid var(--line); background: var(--soft); border-radius: 4px; font-size: 11px }
+h3 { font-weight: 650; font-size: 13px; color: var(--ink); margin-bottom: 9px }
+#tree h3 { margin: 26px 0 7px 10px }
+.entry, .branch a, .entry button { border-radius: 6px }
+.entry a, .branch a { color: inherit; display: block; padding: 6px 10px; overflow-wrap: anywhere }
+.entry a { flex: 1 }
+.entry:has([aria-current]), .branch a[aria-current] { background: var(--tint); color: var(--blue); font-weight: 600 }
+.entry a:hover, .branch a:hover { color: var(--blue) }
+.entry button { font: 12px var(--mono); padding: 8px; display: flex; gap: 10px; align-items: center }
+.entry button::after { content: ""; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.4px 1.4px 0; transform: rotate(-45deg) }
+.entry button[aria-expanded=true]::after { transform: rotate(45deg) }
+.branch { margin: 4px 0 6px 11px; border-left: 1px solid var(--line); padding-left: 6px; font-size: 13px }
+#rail { padding: 39px 4px 55px 0; font-size: 13px }
+#toc { border-left: 1px solid var(--line); margin-bottom: 25px }
+#toc a { display: block; margin-left: -1px; color: inherit; border-left: 2px solid transparent; padding: 5px 0 5px 13px }
+#toc a.selected, #toc a:hover { color: var(--blue) }
+#toc a.selected { border-color: var(--blue); font-weight: 600 }
+#share { border-top: 1px solid var(--line); width: 100%; padding-top: 18px; gap: 7px }
+#copy svg, #share svg { width: 15px; height: 15px }
+main { padding: 34px 0 90px; min-width: 0; outline: none; overflow-wrap: anywhere }
+.toolbar { gap: 16px; justify-content: space-between; margin-bottom: 12px; font-size: 13px }
+#trail { color: var(--wire); word-spacing: 4px }
+#trail span, #trail a { word-spacing: normal }
+#trail span { color: var(--mid) }
+#copy, #position { padding: 7px 10px; white-space: nowrap; font-size: 12px }
+h1, h2, strong, th { color: var(--ink) }
+h1 { font-size: clamp(26px,2.25vw,34px); letter-spacing: -.035em; line-height: 1.32; font-weight: 700; margin-bottom: 18px }
+h2 { font-size: 21px; line-height: 1.5; letter-spacing: -.02em; margin-top: 33px; border-bottom: 1px solid var(--line); padding-bottom: 8px; scroll-margin-top: calc(var(--head) + 24px) }
+h2 a { opacity: 0; margin-left: 8px; font-weight: normal }
+h2:hover a, h2 a:focus { opacity: 1 }
+article > p, article > ul, article > ol, article > pre, .gridtable { margin: 14px 0 }
+article > ul, article > ol { padding-left: 1.5em }
+li + li { margin-top: 11px }
+li::marker { color: var(--mid) }
+article > :not(.map) a:hover, #pager a:hover, #open:hover { text-decoration: underline; text-underline-offset: 3px }
+article :not(pre) > code { font: .9em/1.6 var(--mono); padding: .12em .32em; border-radius: 4px; border: 1px solid var(--line); background: var(--soft) }
+article .source code { color: var(--blue) }
+.gridtable, article pre { overflow: auto; border: 1px solid var(--line); border-radius: 9px }
+table { border-collapse: collapse; font-size: 14px; line-height: 1.7; width: 100% }
+th, td { text-align: left; padding: 10px 14px; vertical-align: top; min-width: 85px; word-break: normal; overflow-wrap: break-word }
+th { background: var(--soft); font-size: 13px; white-space: nowrap; font-weight: 600 }
+td { border-top: 1px solid var(--line) }
+td:first-child { min-width: 112px }
+tr:hover { background: var(--soft) }
+tr:target { background: var(--tint); box-shadow: inset 3px 0 var(--blue) }
+article pre { background: var(--soft); padding: 18px; font: 13px/1.7 var(--mono); tab-size: 2 }
+#pager { display: flex; gap: 24px; margin-top: 42px; border-top: 1px solid var(--line); padding-top: 20px; font-size: 14px }
+#pager a:last-child:not(:first-child), #pager a:only-child[href="#maintain"] { margin-left: auto; text-align: right }
+
+/* The map has its own visual grammar: solid hand-off, dashed deferred work. */
+.map { margin: 20px 0; border: 1px solid var(--line); background: var(--soft); border-radius: 12px; overflow: hidden }
+.switch { gap: 3px; padding: 11px 16px; border-bottom: 1px solid var(--line); background: var(--bg); font-size: 13px; color: var(--mid) }
+.switch button { padding: 4px 12px; border-radius: 6px }
+.switch button[aria-pressed=true] { color: var(--blue); background: var(--tint); font-weight: 600 }
+.switch span { margin-left: auto; font-size: 12px }
+.flowgrid, #layers { background-image: radial-gradient(circle, var(--line) .75px, transparent .85px); background-size: 15px 15px }
+.flowgrid { display: grid; grid-template-columns: 27fr 10fr 26fr 10fr 27fr; align-items: center; padding: 26px 5% }
+.flowgrid a, #layers a { display: flex; align-items: center; justify-content: center; color: var(--ink); background: var(--bg); border: 1px solid var(--stroke); border-radius: 8px; box-shadow: 0 2px 3px var(--shadow) }
+.flowgrid a { height: 62px; font-size: 14px; gap: 10px; font-weight: 600; line-height: 1.5 }
+.flowgrid a:not(.hub) { justify-content: flex-start; padding-left: 10% }
+.flowgrid a svg { color: var(--mid); width: 20px; height: 20px }
+.flowgrid small { display: block; font-size: 12px; color: var(--mid); font-weight: normal }
+.inlets { display: grid; gap: 13px }
+.flowgrid .hub { display: flex; flex-direction: column; height: 128px; text-align: center; background: var(--tint); border-color: var(--wire); color: var(--blue); gap: 7px; font-size: 16px }
+.hub svg { color: var(--blue) !important; width: 24px !important; height: 24px !important }
+.map .hub code { padding: 0; background: none; border: none; font-size: 11px; font-weight: normal }
+.wire { display: block; width: 100%; height: 152px; stroke: var(--wire); stroke-width: 1.6 }
+.wire.down { height: 46px }
+.flowgrid a:hover, .flowgrid a:focus-visible, #layers a.focus { color: var(--blue); border-color: var(--blue); box-shadow: 0 0 0 3px var(--tint) }
+.hint { border-top: 1px solid var(--line); padding: 12px 18px; font-size: 13px; color: var(--mid); line-height: 1.65 }
+#layers { padding: 18px 20px 6px }
+#layers > div, .key { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; color: var(--mid); font-size: 12px }
+#layers span { width: 46px; flex: none }
+#layers a { flex: 1; font: 12px/1.45 var(--mono); padding: 8px 5px; text-align: center }
+#layers .dim { opacity: .48 }
+#layers a:is(.dep,.used,.contribution) { border-color: currentColor }
+#layers .dep, .key .dep { color: var(--blue) }
+#layers .used, .key .used { color: var(--green) }
+#layers .contribution, .key .contribution { color: var(--purple) }
+.key { gap: 18px; padding: 0 20px }
+.key span::before { display: inline-block; content: ""; width: 7px; height: 7px; background: currentColor; border-radius: 50%; margin-right: 6px; vertical-align: 1px }
+
+/* Search and line-addressable source excerpts also work in the offline document. */
+dialog { color: var(--body); background: var(--bg); padding: 0; border-radius: 13px; border: 1px solid var(--line); box-shadow: 0 18px 90px #070f2240; width: min(650px, 94vw); font-size: 14px }
+dialog::backdrop { background: #101d3659; backdrop-filter: blur(3px) }
+body:has(dialog[open]) { overflow: hidden }
+.bar { padding: 14px 18px; gap: 12px; border-bottom: 1px solid var(--line); color: var(--mid) }
+.bar.foot { border-top: 1px solid var(--line); border-bottom: none; font-size: 12px; flex-wrap: wrap; padding-block: 10px }
+.close { font-size: 13px; margin-left: auto; padding: 4px 7px }
+#query { outline: none; font-size: 16px; color: var(--ink); width: 100%; min-width: 0 }
+#hits { max-height: min(56vh,520px); overflow: auto; padding: 9px }
+#hits a { display: block; border-radius: 7px; padding: 8px 14px; overflow-wrap: anywhere; color: var(--ink) }
+#hits a:hover { background: var(--soft) }
+#hits .selected { background: var(--tint) }
+#hits small { display: block; color: var(--mid) }
+mark { background: none; color: var(--blue); font-weight: 600 }
+#source { width: min(880px, 94vw) }
+#path { font: 13px/1.5 var(--mono); overflow-wrap: anywhere }
+#source pre { padding: 12px 0; font: 13px/1.85 var(--mono); background: var(--soft); max-height: 60vh; overflow: auto }
+#source code { display: block; min-width: 100%; width: max-content }
+#source code span { display: block; padding-right: 16px }
+#source code span::before { content: attr(data-line); display: inline-block; width: 4ch; text-align: right; margin: 0 18px; color: var(--mid); user-select: none }
+#source .target { background: var(--tint); color: var(--blue); box-shadow: inset 3px 0 var(--blue) }
+#toast:not(:empty) { position: fixed; bottom: 32px; left: 50%; transform: translateX(-50%); border-radius: 7px; background: var(--ink); color: var(--bg); font-size: 14px; padding: 7px 16px; z-index: 12 }
+
+@media (max-width: 1190px) {
+  .layout { grid-template-columns: 211px minmax(0, 1fr); gap: 38px }
+  #rail { display: none }
+  .frame { padding-inline: 28px }
+}
+@media (min-width: 861px) and (max-width: 1050px) {
+  .layout { gap: 24px; grid-template-columns: 188px minmax(0,1fr) }
+  #global { margin-left: 10px; gap: 18px }
+  .flowgrid { padding-inline: 3%; grid-template-columns: 29fr 7fr 26fr 9fr 29fr }
+  .flowgrid a:not(.hub) { padding-left: 7%; gap: 6px }
+  #layers a { font-size: 11px }
+}
+@media (max-width: 860px) {
+  .layout { display: block }
+  .mobile { display: grid !important }
+  #global, #revision, #search { display: none }
+  #side { display: none; width: min(320px,90vw); position: fixed; background: var(--bg); left: 0; padding: 0 24px 50px; z-index: 4 }
+  #side.visible { display: block }
+  #shade:not([hidden]) { display: block; position: fixed; inset: 0; background: #101d3659; z-index: 3 }
+  .top { gap: 10px }
+  main { padding-top: 24px }
+  .frame { padding-inline: 22px }
+}
+@media (max-width: 670px) {
+  :root { --head: 54px }
+  .frame { padding-inline: 17px }
+  .brand { font-size: 17px; gap: 6px }
+  .brand svg { width: 27px; height: 27px }
+  .brand span { font-size: 14px }
+  #copy { font-size: 0; gap: 0 }
+  .toolbar { font-size: 12px }
+  .switch { padding: 9px; font-size: 12px }
+  .switch span { font-size: 11px }
+  .flowgrid { display: flex; flex-direction: column; padding: 14px 10px }
+  .inlets, .outlets { width: 100%; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px }
+  .flowgrid a:not(.hub) { padding: 6px 1px; flex-direction: column; text-align: center; height: auto; gap: 4px; font-size: 12px }
+  .flowgrid small { font-size: 10px }
+  .flowgrid .hub { width: 68%; height: auto; padding: 12px 0; gap: 10px; font-size: 14px; flex-direction: row }
+  .hub code, .inputs, .output { display: none }
+  .inlets::after, .outlets::before { content: "↓"; grid-column: 1/-1; display: block; text-align: center; color: var(--wire); line-height: 21px }
+  .inlets::after { margin-bottom: 5px }
+  .outlets { grid-template-columns: 1fr 28px 1fr }
+  .outlets::before { text-align: left; padding-left: 22%; margin-top: 5px }
+  .outlets .down { height: 28px; align-self: center; transform: rotate(-90deg) }
+  .hint { font-size: 12px; padding: 9px 13px }
+  #layers { padding: 14px 10px }
+  #layers > div { display: grid; grid-template-columns: 1fr 1fr; gap: 5px }
+  #layers span { grid-column: 1/-1 }
+  #layers a { font-size: 11px; height: 100% }
+  #layers a:only-of-type { grid-column: 1/-1 }
+  .key { padding-inline: 12px; gap: 12px }
+  .gridtable :is(table, tbody, tr) { display: block; font-size: 13px }
+  .gridtable thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+  .gridtable tr { padding: 8px 12px }
+  .gridtable tr + tr { border-top: 1px solid var(--line) }
+  .gridtable td { border: none; display: grid; grid-template-columns: minmax(64px,24%) minmax(0,1fr); column-gap: 10px; overflow-wrap: anywhere; padding: 4px 0 }
+  .gridtable td::before { content: attr(data-label); color: var(--mid); font-size: 12px }
+  #tree { font-size: 15px }
+  #version { display: none }
+}

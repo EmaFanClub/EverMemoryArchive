@@ -2,6 +2,8 @@
 
 This document is the top-level architectural map and engineering governance contract for the `EverMemoryArchive` monorepo.
 
+For the **current implementation**, see [EMA Reference](../docs/reference/README.md). Update its [runtime guides](../docs/reference/maintain.md) alongside changes to startup, ownership, turn commits, or retirement of old paths. The reference describes code, not new invariants.
+
 - **Algorithmic and protocol invariants live in `rfcs/`** and are **cited, not duplicated**, here. When this document and a ratified RFC disagree, the RFC wins.
 - **VIL lives in the sibling repository** `../ema-specs/specs/` (relative to the repository root). Start with `main.vil` and `arch.vil`; see `life.vil` for Life and `impl-binds/index.vil` for implementation bindings. A binding does not mean a capability is enabled.
 - Any **non-trivial rule not yet specified in an RFC** is explicitly marked **`[Not in RFC]`** together with its **necessity**, **enforcement mechanism**, and whether it should be promoted into a future RFC.

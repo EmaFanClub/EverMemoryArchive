@@ -1,0 +1,71 @@
+<section class="map" aria-label="EMA 运行地图">
+  <div class="switch">
+    <button type="button" aria-controls="flow" aria-pressed="true">运行路径</button>
+    <button type="button" aria-controls="relations" aria-pressed="false">包关系</button>
+    <span>点击节点查看详情</span>
+  </div>
+  <div id="flow">
+    <div class="flowgrid">
+      <div class="inlets">
+        <a href="#boot" data-hint="Room 将文字交给 Studio；开关房间不会创建或停止 Life。">
+          <svg><use href="#i-chat" /></svg><span>Studio / Room<small>工坊对话</small></span>
+        </a>
+        <a
+          href="#world"
+          data-hint="QQ 经 onInbound 交给 Companion 的实际队列，不是 Hub 上的同名空入口。"
+        >
+          <svg><use href="#i-world" /></svg><span>QQ World<small>入站消息</small></span>
+        </a>
+        <a
+          href="#life"
+          data-hint="Life 决定何时行动。私有镜头在同一队列中走单独的传输，不发往外部 World。"
+        >
+          <svg><use href="#i-clock" /></svg><span>Life<small>文字决策</small></span>
+        </a>
+      </div>
+      <svg class="wire inputs" viewBox="0 0 72 152" preserveAspectRatio="none" aria-hidden="true">
+        <path
+          d="M0 1H14Q33 1 33 22V56Q33 76 52 76M0 151H14Q33 151 33 130V96Q33 76 52 76M0 76H69M62 71L69 76 62 81"
+        />
+      </svg>
+      <a
+        class="hub"
+        href="#actor"
+        data-hint="一个角色按顺序运行前台回合。逻辑 ID 连续，模型传输句柄可替换。"
+      >
+        <svg><use href="#i-layers" /></svg><span>Actor Session<small>按角色串行</small></span>
+        <code>runForeground</code>
+      </a>
+      <svg class="wire output" viewBox="0 0 72 152" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 76H14Q34 76 34 56V42Q34 22 54 22H69M62 17L69 22 62 27" />
+      </svg>
+      <div class="outlets">
+        <a
+          href="#actor:谁决定提交什么"
+          data-hint="来信、对话和有实际回执的发言按来源提交。模型生成的设备草稿不是已说出的话。"
+        >
+          <svg><use href="#i-db" /></svg><span>提交日志<small>chat-session.json</small></span>
+        </a>
+        <svg class="wire down" viewBox="0 0 24 46" aria-hidden="true">
+          <path d="M12 0V43" stroke-dasharray="4 4" />
+          <path d="M7 37L12 44 17 37" />
+        </svg>
+        <a
+          href="#memory"
+          data-hint="D0 读取符合条件的已提交记录。设备回执可落盘，但其写入本身不通知 D0。"
+        >
+          <svg><use href="#i-book" /></svg><span>记忆整理<small>按条件触发 D0</small></span>
+        </a>
+      </div>
+    </div>
+    <p class="hint">实线表示文字回合主路径，虚线表示有条件的整理。指向节点查看交接边界。</p>
+  </div>
+  <div id="relations" hidden>
+    <div id="layers"></div>
+    <div class="key">
+      <span class="dep">依赖</span><span class="used">被依赖</span
+      ><span class="contribution">贡献或接收</span>
+    </div>
+    <p class="hint">指向包名查看工作区依赖与插件贡献。分组表示职责，不是启动顺序。</p>
+  </div>
+</section>

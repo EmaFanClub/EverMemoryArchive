@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>EMA Reference</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%232a5cd6' width='32' height='32' rx='8'/%3E%3Cpath stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round' d='M8 11L16 7L24 11L16 15ZM8 16L16 20L24 16M8 21L16 25L24 21'/%3E%3C/svg%3E">
+  <style>{{CSS}}</style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zm0 5 10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2ZM8 9h8m-8 4h5"/></symbol>
+    <symbol id="i-world" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.5" ry="10"/><path d="M2 12h20"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 6v6l4 2"/></symbol>
+    <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 20V6q0-3 3-3h11v18H7a2 2 0 0 1 0-4h12M9 3v7l2-1.5 2 1.5V3"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 14A9.5 9.5 0 0 1 10 3 9.5 9.5 0 1 0 21 14Z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18"/></symbol>
+    <symbol id="i-git" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M1 12h6m10 0h6"/></symbol>
+  </svg>
+  <a class="skip" href="#content">跳到正文</a>
+  <header><div class="frame top">
+    <button id="menu" class="icon mobile" aria-expanded="false" aria-controls="side" aria-label="目录"><svg><use href="#i-menu"/></svg></button>
+    <a href="#overview" class="brand"><svg><use href="#i-layers"/></svg>EMA <span>Reference</span></a>
+    <nav id="global" aria-label="手册栏目">
+      <a href="#overview">总览</a><a href="#boot">运行时</a><a href="#packages">包与契约</a><a href="#http">HTTP</a><a href="#cli">CLI</a><a href="#kernel">符号</a>
+    </nav>
+    <span class="spacer"></span>
+    <span id="revision"><svg><use href="#i-git"/></svg><code></code></span>
+    <button id="quick" class="icon mobile" aria-label="搜索"><svg><use href="#i-search"/></svg></button>
+    <button id="theme" class="icon" aria-label="切换明暗主题"><svg><use href="#i-moon"/></svg></button>
+  </div></header>
+  <div class="frame layout">
+    <button id="shade" aria-label="收起目录" hidden></button>
+    <aside id="side">
+      <button id="search"><svg><use href="#i-search"/></svg>搜索手册<kbd>Ctrl K</kbd></button>
+      <nav id="tree" aria-label="手册目录"></nav>
+    </aside>
+    <main id="content" tabindex="-1">
+      <div class="toolbar"><nav id="trail" aria-label="位置"></nav><button id="copy" title="复制本页 Markdown"><svg><use href="#i-copy"/></svg>复制 Markdown</button></div>
+      {{BODY}}
+      <nav id="pager" aria-label="翻页"></nav>
+    </main>
+    <aside id="rail">
+      <h3>本页内容</h3>
+      <nav id="toc" aria-label="本页内容"></nav>
+      <button id="share"><svg><use href="#i-copy"/></svg>复制页面链接</button>
+    </aside>
+  </div>
+  <dialog id="find" aria-label="搜索手册">
+    <div class="bar"><svg><use href="#i-search"/></svg><input id="query" type="search" aria-label="搜索手册" placeholder="搜索主题、符号、路由或命令…" autocomplete="off"><button class="close">Esc</button></div>
+    <div id="hits"></div>
+    <div class="bar foot">↑ ↓ 选择　 Enter 打开　 Esc 关闭</div>
+  </dialog>
+  <dialog id="source" aria-labelledby="path">
+    <div class="bar"><svg><use href="#i-code"/></svg><strong id="path"></strong><button class="close" aria-label="关闭源码">×</button></div>
+    <pre tabindex="0"><code></code></pre>
+    <div class="bar foot"><span id="version"></span><span class="spacer"></span><a id="github" title="需要该提交已推送，不包含本地改动" target="_blank" rel="noopener">GitHub ↗</a><a id="open" target="_blank" rel="noopener"></a><button id="position">复制位置</button></div>
+  </dialog>
+  <div id="toast" role="status"></div>
+  <script id="data" type="application/json">{{DATA}}</script>
+  <script>{{SCRIPT}}</script>
+</body>
+</html>

@@ -3,11 +3,13 @@
 Life 的调度和状态转换在 EMA 的 TypeScript 核心中。关闭房间不会销毁角色；
 打开新房间也不能新建第二个写入者。这里没有新的自主发言或默认动作。
 
+具体入口、时钟归属与释放顺序见 [EMA Reference · Life 与时钟](../../../docs/reference/life.md) 和 [资源与退出](../../../docs/reference/resources.md)。
+
 | 边界 | 职责 |
 | --- | --- |
 | ../src/life-cycle.ts | 唯一的到期判断、决策循环、恢复、退避与下次决策时间。端口负责等待，不自行重试。 |
 | ../src/worlds/resident.ts、../src/cognition/lingering.ts | 共用物件、动作、完成与中断规则，以及牵挂、暂挂和召回。 |
-| ../../use-ema/src/services/life-clock.ts | Penguin 端口：直接调用核心，使用项目存档和账本。 |
+| [life-host.ts](../../use-ema/src/services/life-host.ts)、[managed.mjs](life/managed.mjs) | Penguin 端口：宿主按角色恢复，托管时钟调用共用的生活循环。 |
 | ../src/life-lease.ts | 两个端口在读取任何进度前，都必须取得同一个存档的独占写锁。 |
 | life/standalone.mjs、life/service.mjs | 独立端口：恢复书签、活动和账本；由同一个 driveLife 调度，不再经外部解释器转发。 |
 | ../src/world-state.ts | 世界状态分区、版本校验、可见事实、选择与提交回执。 |
