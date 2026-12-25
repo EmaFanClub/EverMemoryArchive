@@ -325,6 +325,8 @@ export interface LiveConversationTurn {
   timestamp: string;
   /** Parsed sender display name or user ID */
   sender: string;
+  /** Normalized World from a trusted input or a committed receipt. */
+  world?: string;
   /** Parsed channel or world context (e.g. "qq:group:2000000001", "direct") */
   channel: string;
   /** A wake, a batch or an unknown speaker cannot attest a personal follow-up. */

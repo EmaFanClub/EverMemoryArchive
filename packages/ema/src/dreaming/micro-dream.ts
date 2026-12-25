@@ -38,6 +38,7 @@ import {
   readColdArchiveRecords,
   saveCognitiveStateIfUnchanged,
 } from "../compaction/archive-store.js";
+import { memoryScope, type committedActorTurns } from "../cognition/actor-memory.js";
 import { BlindReaderForgettingTeacher } from "./forgetting-teacher.js";
 import { planIndexMigration } from "./index-migration.js";
 import {
@@ -67,6 +68,8 @@ export * from "./index-migration.js";
 export * from "./forgetting-teacher.js";
 export * from "./micro-dream-coordinator.js";
 
+type ReadActorTurns = (cursors: Readonly<Record<string, number>>) => ReturnType<typeof committedActorTurns>;
+
 export class EmaMicroDreamEngine {
   public readonly config: {
     targetCharacter: string;
@@ -92,6 +95,7 @@ export class EmaMicroDreamEngine {
   public readonly client: PenguinServerLLMClient;
   public readonly selector: DreamSampleSelector;
   public readonly teacher: DreamForgettingTeacher;
+  private readonly readActorTurns?: ReadActorTurns;
   private readonly memoryRoute?: EmaMicroDreamConfig["memoryRoute"];
   private readonly dialogue?: EmaMicroDreamConfig["dialogue"];
 
@@ -99,6 +103,7 @@ export class EmaMicroDreamEngine {
     config: EmaMicroDreamConfig,
     options?: {
       client?: PenguinServerLLMClient;
+      readActorTurns?: ReadActorTurns;
     },
   ) {
     const maxIndexBytes = config.maxIndexBytes ?? DEFAULT_D1_MAX_INDEX_BYTES;
@@ -149,6 +154,7 @@ export class EmaMicroDreamEngine {
       });
     this.dialogue = config.dialogue;
     this.memoryRoute = config.memoryRoute;
+    this.readActorTurns = options?.readActorTurns;
   }
 
   private callOpts(): LlmCallOptions {
@@ -177,7 +183,9 @@ export class EmaMicroDreamEngine {
   ): Promise<MicroDreamD0Result> {
     const { routeSessionId, tracePathOverride } = options;
     const indexBytesBefore = measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex);
-    const snapshot = await this.client.readRouteSessionTurns(
+    // Old installations and explicit trace replays retain the trace reader.
+    const committed = !tracePathOverride ? this.readActorTurns?.(state.sessionTurnCursors) : undefined;
+    const snapshot = committed ?? await this.client.readRouteSessionTurns(
       this.config.companionAgentId,
       routeSessionId,
       {
@@ -188,7 +196,7 @@ export class EmaMicroDreamEngine {
 
     const canonicalSessionId = snapshot.sessionId || routeSessionId;
     const lastCursor =
-      state.sessionTurnCursors[canonicalSessionId] ?? state.sessionTurnCursors[routeSessionId] ?? 0;
+      state.sessionTurnCursors[canonicalSessionId] ?? (committed ? 0 : state.sessionTurnCursors[routeSessionId] ?? 0);
     const newTurns = snapshot.turns.filter((t) => t.turnIndex > lastCursor);
     if (newTurns.length === 0) {
       return {
@@ -228,10 +236,12 @@ export class EmaMicroDreamEngine {
       items: memoryItems,
     });
 
-    // Only the installed route can grant scope, never a summary or a mixed batch.
-    const memoryRoute = this.memoryRoute &&
-      newTurns.every(t => t.channel === this.memoryRoute?.channelId)
-      ? this.memoryRoute : undefined;
+    const pin = this.memoryRoute;
+    const world = firstTurn.world;
+    const same = newTurns.every(t => t.channel === firstTurn.channel && t.world === world);
+    const scope = !same ? undefined : world
+      ? memoryScope(world, firstTurn.channel, pin && { ...pin, world: pin.world ?? world })
+      : pin?.channelId === firstTurn.channel ? pin.scope : undefined;
     const d0Prompt = buildMicroDreamD0Prompt({
       targetCharacter: this.config.targetCharacter,
       firstTurnIndex: firstTurn.turnIndex,
@@ -292,7 +302,7 @@ export class EmaMicroDreamEngine {
       innerOSArc: newTurns.some(t => t.latentOS) ? innerOSArc : "",
       keyFacts,
       archiveRef,
-      ...(memoryRoute ? { scope: memoryRoute.scope } : {}),
+      ...(scope ? { scope } : {}),
     };
 
     // Transactional commit under cross-process lock: re-reads latest disk state so any concurrent

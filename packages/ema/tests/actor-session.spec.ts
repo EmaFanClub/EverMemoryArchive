@@ -19,7 +19,7 @@ it("advances over the submitted turn, not over independent receipts arriving dur
   log.messages.push(line("arrived after"), {...line("different audience"), channel:"group:y"});
   const restored = JSON.parse(JSON.stringify(log)) as typeof log;
   const second = await runActorSession(restored, route, async active => {
-    expect(active?.id).toBe("one");
+    expect(active?.handle).toBe("one");
     expect(actorDialogue("a", restored.messages, route, active).map(m => m.text))
       .toEqual(["arrived during inference", "arrived after"]);
     return { sessionId:"one" };
@@ -40,7 +40,14 @@ it("does not move the cursor on failure or reuse the previous audience after a c
       throw Error("offline");
     })).rejects.toThrow("offline");
   }
-  expect(log.actorSession?.id).toBe("one");
+  expect(log.actorSession?.handle).toBe("one");
+  const id = log.actorSession?.id;
+  const change = await runActorSession(log, {...route, channel:"group:y"}, async active => {
+    expect(active).toBeUndefined();
+    return {sessionId:"new-transport"};
+  });
+  change.commit(log, () => {});
+  expect(log.actorSession).toMatchObject({id, handle:"new-transport"});
   expect(log.messages).toEqual([line("first")]);
   const pin = {world:route.world, channelId:route.channel, scope:"friends"};
   expect(memoryScope(route.world, route.channel, pin)).toBe("friends");

@@ -1,10 +1,9 @@
 import { encounter } from "./shared-turn.js";
 import { routePosts, conversationCue } from "./inbox-receipts.js";
-import { currentOrigin, presentOrigin, withOrigin } from "./origin-store.js";
+import { normalizeFriendlySpeakerName, runForeground } from "./actor-runner.js";
 import type { ReadingPlan } from "./reading-plan.js";
 import { resolveActorContext, type ActorContext, type ActorOptions } from "./actor-context.js";
 export { computeAgentsStylePrefixHash } from "./actor-context.js";
-import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   EmaConversationFlowTracker,
@@ -16,10 +15,7 @@ import {
   buildWorldAgentTurnPrompt,
   buildWorldDeferElapsedPrompt,
   buildWorldIdleWakeupPrompt,
-  escapeXml,
   type EmaInput,
-  formatWorldLocalTimeContext,
-  type PersistentSessionResponse,
   type IdleWakeupActorSessionInput,
   type IdleWakeupActorSessionOutcome,
 } from "@prism-shadow/EverMemoryArchive";
@@ -28,9 +24,8 @@ import { recallWindow } from "./reading.js";
 import { noteTurn, type TurnMeta } from "./trajectory-store.js";
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
 import {
-  getPersonaChatState, appendConfirmedSpeech, type PersonaChatMessage,
+  appendConfirmedSpeech, type PersonaChatMessage,
   parseCompanionChatReply,
-  writeChatSessionAtomic,
 } from "./chat-session.js";
 
 export const sharedConversationFlowTracker = new EmaConversationFlowTracker();
@@ -38,24 +33,6 @@ export const sharedConversationFlowTracker = new EmaConversationFlowTracker();
 // Re-export canonical World-Agent turn & idle-wakeup prompt builders from `@prism-shadow/EverMemoryArchive`
 // so live `use-ema` runtime and the EMA behavioral test harness always share one source of truth.
 export { buildWorldAgentTurnPrompt, buildWorldDeferElapsedPrompt, buildWorldIdleWakeupPrompt };
-
-const OPAQUE_HEX_OPENID_RE = /^[0-9a-fA-F]{24,}$/;
-
-function normalizeFriendlySpeakerName(
-  rawName: string | undefined,
-  rawId: string | undefined,
-  protagonistName: string,
-): string {
-  const trimmed = (rawName || "").trim();
-  if (
-    !trimmed ||
-    OPAQUE_HEX_OPENID_RE.test(trimmed) ||
-    (rawId && trimmed === rawId && OPAQUE_HEX_OPENID_RE.test(rawId))
-  ) {
-    return protagonistName;
-  }
-  return trimmed;
-}
 
 function receivedMessage(item: EmaInput, now: number, index: number): PersonaChatMessage {
   const labels = (item.attachments ?? []).map(att => att.kind === "sticker"
@@ -74,7 +51,7 @@ type Observation = Omit<TurnMeta, "started" | "ended" | "failed" | "posted">;
 
 /** Defer, idle and arrivals differ in what was observed, not how a turn
  * runs or what counts as speech. Only a matching World receipt can speak. */
-async function worldTurn(ctx: ActorContext, dir: string, meta: Observation, turn: {
+async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   prompt: string;
   shared: ReturnType<typeof encounter>;
   batch?: readonly EmaInput[];
@@ -84,57 +61,27 @@ async function worldTurn(ctx: ActorContext, dir: string, meta: Observation, turn
 }) {
   const { world, channel } = meta;
   const started = Date.now();
-  let res: PersistentSessionResponse | undefined;
+  let turnResult: Awaited<ReturnType<typeof runForeground>> | undefined;
   try {
-    const pending = ctx.client.runInPersistentSession(turn.prompt, {
-      sessionId: ctx.targetSessionId, agentId: ctx.chat.agentId, projectId: ctx.projectId,
-      provider: ctx.provider, modelId: ctx.modelId, thinkingLevel: ctx.thinkingLevel,
-      title: `${ctx.charName} · 常驻会话`, approvalMode: "allow-all",
-      ...(turn.images?.length ? { images: turn.images } : {}),
-    });
+    const pending = runForeground(ctx, {world, channel, prompt:turn.prompt}, {images:turn.images});
     turn.submitted?.();
-    res = await pending;
+    turnResult = await pending;
   } finally {
-    turn.settled?.(!!res);
-    if (!meta.preview) noteTurn(dir, { ...meta, started, ended: Date.now(), failed: !res,
+    turn.settled?.(!!turnResult);
+    const res = turnResult?.res;
+    if (!meta.preview) noteTurn(ctx.directory, { ...meta, started, ended: Date.now(), failed: !res,
       posted: routePosts(res?.worldPosts, world, channel).length }, res?.toolCalls);
   }
+  const { res, commit } = turnResult;
   turn.shared.finish(res);
   const posts = routePosts(res.worldPosts, world, channel);
-  const chat = getPersonaChatState(ctx.safeId, path.dirname(dir), ctx.chat);
-  chat.messages.push(...(turn.batch ?? []).map((item, i) => receivedMessage(item, started, i)));
   const { os } = parseCompanionChatReply(res.text || "", { allowSilent: true });
   const sent = new Date().toISOString();
-  posts.forEach((p, i) => appendConfirmedSpeech(chat, world, channel, p.messageId, p.text, sent, i ? "" : os));
-  if (turn.batch?.length || posts.length || chat.worldRouteSessionId !== res.sessionId ||
-      chat.worldRouteStyleHash !== ctx.currentStyleHash) {
-    chat.worldRouteSessionId = res.sessionId;
-    chat.worldRouteStyleHash = ctx.currentStyleHash;
-    chat.updatedAt = sent;
-    writeChatSessionAtomic(dir, chat);
-  }
+  commit(chat => {
+    chat.messages.push(...(turn.batch ?? []).map((item, i) => receivedMessage(item, started, i)));
+    posts.forEach((p, i) => appendConfirmedSpeech(chat, world, channel, p.messageId, p.text, sent, i ? "" : os));
+  });
   return { res, posts };
-}
-
-export function recentTurns(ctx: ActorContext, world: string, channel: string,
-                            resumed = !!ctx.targetSessionId): string | undefined {
-  // A device ACK happens *after* the Actor turn and is therefore not a tool
-  // result in the warm session. Supply the confirmed bubble, not the draft.
-  const recent = ctx.chat.messages
-    .filter(m => m.world === world && m.channel === channel)
-    .slice(-6);
-  const lines = (resumed ? recent.slice(recent.map(m => m.role).lastIndexOf("user")+1)
-    .filter(m => m.role === "companion" && m.speaker === ctx.safeId && /^msg_c_(life|post)_/.test(m.id)) : recent)
-    .map(m => {
-      const speaker = m.role === "companion"
-        ? ctx.charName
-        : normalizeFriendlySpeakerName(m.senderName, m.senderId, ctx.protagonistName);
-      const ts = Date.parse(m.at);
-      const at = Number.isFinite(ts) ? ` at="${formatWorldLocalTimeContext(ts).slice(0, 16)}"` : "";
-      return `  <Turn role="${m.role}" speaker="${escapeXml(speaker)}"${at}>${escapeXml((m.text || "").slice(0, 140))}</Turn>`;
-    });
-  if (!lines.length) return;
-  return ['<RecentTurns note="历史对话，不是新来信">', ...lines, "</RecentTurns>"].join("\n");
 }
 
 interface CompanionSessionDispatchOptions extends ActorOptions {
@@ -169,14 +116,13 @@ export async function dispatchWorldDeferElapsedToAgentSession(
     { ...event, ...dialogueForRoute(options?.globalCfg, ctx.safeId, event.world, event.channelId) },
     nowMs, explicitWorldUrl);
 
-  const shared = encounter(path.join(personasDir,ctx.safeId),ctx.projectId,ctx.safeId,options?.globalCfg,
+  const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
     event.world,event.channelId,nowMs);
-  const { res } = await worldTurn(ctx, path.join(personasDir, ctx.safeId), {
+  const { res } = await worldTurn(ctx, {
     world: event.world, channel: event.channelId, kind: "defer",
     received: 0, shown: 0, preview: false,
   }, {
-    shared, prompt: withOrigin(path.join(personasDir, ctx.safeId),
-      [recentTurns(ctx, event.world, event.channelId), prompt + shared.hint].filter(Boolean).join("\n")),
+    shared, prompt: prompt + shared.hint,
   });
 
   return {
@@ -202,44 +148,36 @@ export async function dispatchWorldIdleWakeupToAgentSession(
 
   const nowMs = Date.now();
   const explicitWorldUrl = process.env.EMA_WORLD_URL?.trim() || undefined;
-  const recentTurnsRecap = recentTurns(ctx, event.targetWorld, event.targetChannelId);
   const route = dialogueForRoute(options?.globalCfg, ctx.safeId, event.targetWorld, event.targetChannelId);
   const drawer = route.stickerDrawer && route.dialogue === "native" && !event.preview;
   // Resolve once after host awaits. An edit while advisers were working must
   // neither expose old choices nor consume their reading trail.
-  const dir = path.join(personasDir, ctx.safeId);
-  const origin = currentOrigin(dir);
+  const dir = ctx.directory;
+  const origin = ctx.origin;
   const discoveries = options?.reading
     ? (route.dialogue === "native" && route.initiative === "outgoing" && route.publicShelf
        ? options.reading.take(dir, event, origin) : [])
     : event.discoveries;
-  // Only an assisted ambient turn consumes the old, actor-wide topic hints.
-  // Never read them on the scheduled or native path, or spread an untrusted snapshot.
-  let hints = {};
-  if (route.dialogue === "assisted" && !event.dueSelfSchedule) {
-    try {
-      const { softThreads, commonGround } = JSON.parse(fs.readFileSync(path.join(dir, "cognitive-state.json"), "utf8"));
-      hints = { softThreads, commonGround };
-    } catch { /* Optional history must not prevent a wake. */ }
-  }
+  // Only scoped evidence goes through the foreground reader. The legacy
+  // actor-wide topic hints have no authenticated audience.
   const prompt = buildWorldIdleWakeupPrompt(
-    { ...event, ...route, ...hints, discoveries,
-      ...(drawer ? { stickerTags: stickerDrawerTags(path.join(personasDir, ctx.safeId)) } : {}),
-      ...(recentTurnsRecap ? { recentTurnsRecap } : {}) },
+    { ...event, ...route, discoveries,
+      ...(drawer ? { stickerTags: stickerDrawerTags(ctx.directory) } : {}),
+    },
     nowMs,
     explicitWorldUrl,
     ctx.safeId,
   );
 
-  const shared = encounter(path.join(personasDir,ctx.safeId),ctx.projectId,ctx.safeId,options?.globalCfg,
+  const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
     event.targetWorld,event.targetChannelId,nowMs,[],!!event.preview);
-  const { res, posts } = await worldTurn(ctx, dir, {
+  const { res, posts } = await worldTurn(ctx, {
     world: event.targetWorld, channel: event.targetChannelId, kind: event.dueSelfSchedule?.kind ?? "idle",
     received: 0, shown: discoveries?.length ?? 0, preview: !!event.preview,
     reaction: Boolean(drawer && route.initiative === "outgoing" && isDiscoveryWindow(event) && event.sample),
     wakeId: event.dueSelfSchedule ? `wakeup_${event.dueSelfSchedule.id}_${event.nowMs}` : `wakeup_${event.nowMs}`,
   }, {
-    shared, prompt: presentOrigin(origin, prompt + shared.hint),
+    shared, prompt: prompt + shared.hint,
     images: drawer && route.initiative === "outgoing" && isDiscoveryWindow(event) && event.sample
       ? [event.sample.image] : undefined,
   });
@@ -376,7 +314,6 @@ export async function dispatchWorldInputToAgentSession(
     };
   });
 
-  const recentTurnsRecap = recentTurns(ctx, primaryWorld, primaryChannel);
 
   const route = dialogueForRoute(options?.globalCfg, ctx.safeId, primaryWorld, primaryChannel);
   // Cross-world control is opt-in per sender. Never parse recaps, titles or model output.
@@ -384,14 +321,14 @@ export async function dispatchWorldInputToAgentSession(
   let placeReceipts: string[] = [];
   if (pin?.publicShelf && pin.placeGuides?.length) {
     try {
-      placeReceipts = receivePlaceGuidance(path.join(personasDir, ctx.safeId), pin, normalizedBatch);
+      placeReceipts = receivePlaceGuidance(ctx.directory, pin, normalizedBatch);
     } catch {
       placeReceipts = ["去处设置暂不可用，本轮不能确认变更。"];
     }
   }
   const lookup = route.dialogue === "native" && pin && !placeReceipts.length
-    ? recallWindow(path.join(personasDir, ctx.safeId), pin, primaryWorld, primaryChannel, nowMs) : undefined;
-  const shared = encounter(path.join(personasDir,ctx.safeId),ctx.projectId,ctx.safeId,options?.globalCfg,
+    ? recallWindow(ctx.directory, pin, primaryWorld, primaryChannel, nowMs) : undefined;
+  const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
     primaryWorld,primaryChannel,nowMs,batch);
   const cue=conversationCue(batch,!!shared.hint);
   const context=options?.perception?.turn({actor:ctx.safeId,world:primaryWorld,channel:primaryChannel},!!cue);
@@ -401,21 +338,19 @@ export async function dispatchWorldInputToAgentSession(
     recentReading: lookup?.id,
     placeReceipts,
     ...(route.stickerDrawer && route.dialogue === "native"
-      ? { stickerTags: stickerDrawerTags(path.join(personasDir, ctx.safeId)) } : {}),
+      ? { stickerTags: stickerDrawerTags(ctx.directory) } : {}),
     inlineImagesCount: inlineImageUrls.length,
     personaId: ctx.safeId,
     flowState,
-    recentTurnsRecap,
     ...(options?.pendingSelfSchedules ? { pendingSelfSchedules: options.pendingSelfSchedules } : {}),
   });
 
-  const dir = path.join(personasDir, ctx.safeId);
   const contact = options?.responses?.begin(ctx.safeId, batch, () => options?.inboundStage?.("phone"));
-  const { res, posts } = await worldTurn(ctx, dir, {
+  const { res, posts } = await worldTurn(ctx, {
     world: primaryWorld, channel: primaryChannel, kind: "chat",
     received: normalizedBatch.length, shown: 0, preview: false,
   }, {
-    shared, prompt: withOrigin(dir, prompt + cue + shared.hint + (contact?.hint ?? "")),
+    shared, prompt: prompt + cue + shared.hint + (contact?.hint ?? ""),
     batch: normalizedBatch, images: inlineImageUrls,
     submitted() { context?.submitted(); options?.inboundStage?.("submitted"); },
     settled(ok) { context?.settled(ok); },

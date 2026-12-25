@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
-import { ensureEmaGlobalConfig, parseSessionTraceTurns } from "@prism-shadow/EverMemoryArchive";
+import { sendPersonaChatMessage } from "../src/studio-chat.js";
+import {
+  committedActorTurns, emptyMetrics, ensureEmaGlobalConfig, EmaMicroDreamEngine, loadOrCreateCognitiveState,
+  parseSessionTraceTurns, PenguinServerLLMClient, sceneWindow,
+} from "@prism-shadow/EverMemoryArchive";
 import { createPersona } from "../src/services/persona-store.js";
 import { closeAllBudgetLedgers } from "../src/services/budget-ledger.js";
 import { runLifeActor } from "../src/services/life-actor.js";
@@ -29,7 +33,7 @@ function fixture(missing = false) {
   writeFileSync(join(agent,"system_config.yaml"),"{}");
   const chat = () => getPersonaChatState(id,dir);
   const old = chat(), at = new Date().toISOString();
-  old.worldRouteSessionId = "live";
+  old.worldRouteSessionId = "unscoped-old-handle";
   old.messages = [
     {id:"a",speaker:"player",role:"user",world,channel,at,text:"下次还叫我阿南好吗"},
     {id:"b",speaker:id,role:"companion",world,channel,at,text:"好，我记住了"},
@@ -37,7 +41,7 @@ function fixture(missing = false) {
   ];
   writeChatSessionAtomic(role,old);
   writeFileSync(join(role,"cognitive-state.json"), JSON.stringify({memoryIndex:[
-    {sceneId:"one",scope:channel,summary:"说好下次叫她阿南。"},
+    {sceneId:"one",scope:channel,summary:"聊过称呼。",keyFacts:["说好下次叫她阿南。"]},
     {sceneId:"two",scope:"studio:chat",summary:"private-sentinel"},
     {sceneId:"old",scope:channel,summary:"outdated",rolledUpIntoEpochId:"past"},
   ]}));
@@ -51,9 +55,9 @@ function fixture(missing = false) {
     const body = init.body && JSON.parse(String(init.body));
     if (path.endsWith("/agents/resident/sessions")) {
       created++; mode = body.approvalMode;
-      return Response.json({session:{sessionId:"restored"}});
+      return Response.json({session:{sessionId:created === 1 ? "live" : "restored" + created}});
     }
-    const [,session,op] = /^\/api\/sessions\/(live|restored)(\/\w+)?$/.exec(path)!;
+    const [,session,op] = /^\/api\/sessions\/(live|restored\d+)(\/\w+)?$/.exec(path)!;
     if (init.method === "PATCH") {
       mode = body.approvalMode ?? mode;
       return Response.json({});
@@ -62,7 +66,8 @@ function fixture(missing = false) {
     if (op === "/tasks") {
       tasks.push({session,mode,text:body.input[0].text});
       status("running");
-      emit({payload:{type:"text",role:"assistant",text:'{"action":"rest","seconds":600}'}});
+      const text = mode === "deny-all" ? '{"action":"rest","seconds":600}' : "<Action>收到。</Action>";
+      emit({payload:{type:"text",role:"assistant",text}});
       emit({payload:{type:"token_usage",request:{cache_write:47,cache_read:93,output:17}}});
       status("idle");
       return Response.json({});
@@ -75,14 +80,20 @@ function fixture(missing = false) {
   const usage = vi.fn();
   const tick = () => runLifeActor(owner, run => run({outside:true,event:"clock",signal:new AbortController().signal,
     decision:{rules:"choose",view:"{}"},usage}));
-  const inbound = () => dispatchWorldInputToAgentSession(id,[{id:"in",world,partId:channel,
+  const inbound = (partId = channel) => dispatchWorldInputToAgentSession(id,[{id:"in"+tasks.length,world,partId,
     sender:{name:"Reader",id:"visitor"},content:"收到啦",timestamp:Date.now()}],dir,
     {globalCfg:cfg,runtime:{dataRoot:home},provider:"custom",modelId:"offline"});
-  return {owner,usage,tick,inbound,tasks,chat,created:()=>created};
+  const studio = () => sendPersonaChatMessage(id, "private-recent", undefined, dir,
+    {globalCfg:cfg,runtime:{dataRoot:home},provider:"custom",modelId:"offline"});
+  return {owner,usage,tick,inbound,studio,tasks,chat,created:()=>created};
 }
 
 it.each([false,true])("resumes the Actor and carries only ACKs into the next real input; 404=%s", async missing => {
-  const f = fixture(missing), session = missing ? "restored" : "live";
+  const f = fixture(missing), session = missing ? "restored2" : "live";
+  await f.inbound();
+  const logical = f.chat().actorSession!.id;
+  expect(f.chat().worldRouteSessionId).toBeUndefined();
+  expect(f.tasks.shift()!.text).toContain("下次还叫我阿南好吗");
   await f.tick();
   expect(f.tasks).toHaveLength(1);
   expect(f.tasks[0]).toMatchObject({session, mode:"deny-all"});
@@ -91,22 +102,73 @@ it.each([false,true])("resumes the Actor and carries only ACKs into the next rea
   expect(f.tasks[0].text).not.toMatch(/other-audience|private-sentinel|outdated|<Input>/);
   expect(f.owner.reserve).toHaveBeenCalledOnce();
   expect(f.usage).toHaveBeenCalledExactlyOnceWith({cache_write:47,cache_read:93,output:17});
-  expect(f.chat().messages).toHaveLength(3);
+  expect(f.chat().messages).toHaveLength(4);
   const receipt = prepareLifeDelivery(f.owner.role,channel);
   receipt(false,Date.now(),"uncertain","unconfirmed");
   receipt(true,Date.now(),"ack","给你留了一杯茶。");
   receipt(true,Date.now(),"ack","给你留了一杯茶。");
-  expect(f.chat().messages).toHaveLength(4);
+  expect(f.chat().messages).toHaveLength(5);
   await f.inbound();
   expect(f.tasks).toHaveLength(2);
-  expect(f.created()).toBe(Number(missing));
+  expect(f.created()).toBe(1 + Number(missing));
+  expect(f.chat().actorSession).toMatchObject({id:logical, handle:session});
   expect(f.tasks[1]).toMatchObject({session,mode:"allow-all"});
   expect(f.tasks[1].text).toContain("给你留了一杯茶。");
   expect(f.tasks[1].text).not.toMatch(/unconfirmed|private-sentinel|other-audience/);
+  await f.tick();
+  expect(f.tasks[2].text).not.toContain("给你留了一杯茶。");
   const records = [f.tasks[0].text,'{"outsideLine":"unconfirmed"}'].map((text,i)=>JSON.stringify({
     type:"model_msg",payload:{type:"text",role:i?"assistant":"user",text}
   }));
   expect(parseSessionTraceTurns(records.join("\n"))).toEqual([]);
+});
+
+it("preserves the same actor across a private visit, a different group and a device decision", async () => {
+  const f = fixture();
+  await f.inbound();
+  const logical = f.chat().actorSession!.id;
+  await f.studio();
+  expect(f.tasks[1].text).toContain("private-recent");
+  expect(f.tasks[1].text).not.toMatch(/阿南|other-audience/);
+  await f.inbound("elsewhere");
+  expect(f.tasks[2].text).toContain("other-audience");
+  expect(f.tasks[2].text).not.toMatch(/阿南|private-/);
+  await f.tick();
+  expect(f.tasks[3].text).toContain("说好下次叫她阿南。");
+  expect(f.tasks[3].text).not.toMatch(/private-|other-audience/);
+  expect(new Set(f.tasks.map(t => t.session)).size).toBe(4);
+  expect(f.chat().actorSession?.id).toBe(logical);
+});
+
+it("consolidates an actual device reply once, independently of the current transport", async () => {
+  const f = fixture();
+  await f.inbound();
+  await f.tick();
+  const receipt = prepareLifeDelivery(f.owner.role, channel);
+  receipt(false,Date.now(),"missing","never-sent");
+  receipt(true,Date.now(),"ack","下次还是一起喝茶吧。");
+  await f.studio();
+  const statePath = join(home,"cognitive-state.json");
+  const state = loadOrCreateCognitiveState({statePath, agentId:id, companionName:"Reader", protagonistName:"A"});
+  const client = new PenguinServerLLMClient({baseUrl:"http://fixture.invalid"});
+  const prompts: string[] = [];
+  client.complete = async prompt => {
+    prompts.push(prompt);
+    return {sessionId:"worker",thinking:"",metrics:emptyMetrics(),
+      text:JSON.stringify({summary:"聊起喝茶。",keyFacts:["下次一起喝茶。"]})};
+  };
+  const engine = new EmaMicroDreamEngine({
+    targetCharacter:"Reader", companionAgentId:id, statePath, archiveDbPath:join(home,"cold.sqlite"),
+    syncAgentOnDisk:false, memoryRoute:{world, channelId:channel, scope:"friends"},
+  }, {client, readActorTurns: cursors => committedActorTurns(f.chat(),cursors)});
+  const d0 = () => engine.runMicroDreamD0(state,{routeSessionId:f.chat().actorSession!.id});
+  expect(await d0()).toMatchObject({status:"committed",archivedTurnsCount:2});
+  expect(await d0()).toMatchObject({status:"no_work"});
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain("下次还是一起喝茶吧。");
+  expect(prompts[0]).not.toMatch(/private-|never-sent|outsideLine|阿南|other-audience/);
+  expect(sceneWindow({directory:home,space:"friends"})[0]?.keyFacts).toEqual(["下次一起喝茶。"]);
+  expect(sceneWindow({directory:home,space:channel})).toEqual([]);
 });
 
 it("does not call or overwrite a busy Actor when a pending Life observation expires", async () => {

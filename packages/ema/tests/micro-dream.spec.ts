@@ -323,7 +323,8 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
     await coordinator.flushOnIdle(-1);
     expect(fs.readFileSync(agentsMdPath, "utf8")).toBe("ORIGINAL_AGENTS_MD");
     await coordinator.flushOnIdle();
-    expect(fs.readFileSync(agentsMdPath, "utf8")).toContain("试讲改期下周三");
+    expect(JSON.stringify(state.memoryIndex)).toContain("试讲改期下周三");
+    expect(fs.readFileSync(agentsMdPath, "utf8")).not.toContain("试讲改期下周三");
     expect(coordinator.getStatus().agentsSyncPending).toBe(false);
     expect(coordinator.getStatus().routeSessionId).toBe("sess-test-1");
     coordinator.dispose();
@@ -542,7 +543,8 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
       path.join(appDataDir, "agents", "sakana_test", "agent_state", "AGENTS.md"),
       "utf8",
     );
-    expect(agentsMd).toContain("主人花生过敏");
+    expect(JSON.stringify(state.l1MemoryIndex)).toContain("主人花生过敏");
+    expect(agentsMd).not.toContain("主人花生过敏");
   });
 
   it("NEVER commits D_1 when all attempts fail forgetting check (leaves state and AGENTS.md untouched)", async () => {

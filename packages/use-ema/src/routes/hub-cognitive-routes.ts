@@ -1,4 +1,5 @@
 import {
+  actorTraceId,
   formatSelfScheduleLocalTime,
   normalizeSelfScheduleKind,
   parseSelfScheduleTimeSpec,
@@ -238,7 +239,7 @@ export function registerHubCognitiveRoutes(
         return { ok: true, personaId, mode, status: coord.getStatus() };
       }
       const chat = getPersonaChatState(personaId, latestCfg.personasDir);
-      const sessionId = chat.worldRouteSessionId?.trim() || "";
+      const sessionId = chat.actorSession?.id ?? actorTraceId(chat);
       if (!sessionId) {
         return jsonRes({ error: `No active routeSessionId bound for ${personaId}.` }, 400);
       }

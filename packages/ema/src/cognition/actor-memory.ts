@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { historyWindow, withSnapshot } from "./history-window.js";
 import { unseen, type ActorAudience, type ActorSession } from "./actor-session.js";
-import type { EpochMemoryIndexItem, SceneMemoryIndexItem } from "./types.js";
+import type { EpochMemoryIndexItem, LiveConversationTurn, SceneMemoryIndexItem } from "./types.js";
 
 export interface ActorScene {
   scene: string;
@@ -12,6 +12,8 @@ export interface ActorScene {
 }
 
 interface Message {
+  actorTurn?: number;
+  os?: string;
   role: "user" | "companion";
   speaker: string;
   world?: string;
@@ -53,6 +55,48 @@ export function actorDialogue(
     if (text) lines.unshift({ role:m.role, text, at:m.at, senderName:m.senderName, senderId:m.senderId });
   }
   return lines;
+}
+
+/** D0 consumes the same committed evidence as the foreground, not a
+ * reconstruction of model output. Group by the actual append transaction:
+ * even adjacent device receipts are not answers to an earlier user. No
+ * additional worker, wake or paid call is scheduled here. */
+export function committedActorTurns(
+  log: { personaId:string; messages:readonly Message[]; actorSession?:ActorSession },
+  cursors: Readonly<Record<string, number>>,
+) {
+  const session = log.actorSession;
+  if (!session) return;
+  const turns: LiveConversationTurn[] = [];
+  const { messages } = log;
+  let i = Math.max(session.start, cursors[session.id] ?? 0);
+  while (i < messages.length) {
+    const m = messages[i];
+    // Only World turns already eligible for background consolidation.
+    // Private observations and Room receipts keep their existing local source.
+    if (!m.world || !m.channel || m.world === "studio") { i++; continue; }
+    if (turns.length && (m.world !== turns[0].world || m.channel !== turns[0].channel)) break;
+    const first = i++;
+    if (m.actorTurn !== undefined) {
+      while (i < messages.length && messages[i].actorTurn === m.actorTurn &&
+        messages[i].world === m.world && messages[i].channel === m.channel) i++;
+    }
+    const entries = messages.slice(first, i);
+    const received = entries.filter(x => x.role === "user");
+    const sent = entries.filter(x => x.role === "companion" && x.speaker === log.personaId);
+    if (!received.length && !sent.length) continue;
+    const sender = (x: Message) => x.senderName || "对方";
+    turns.push({
+      turnId: session.id + "#" + i, turnIndex: i, timestamp: m.at,
+      channel: m.channel, world: m.world,
+      sender: !received.length ? "自己" : received.length === 1 ? sender(m) : "多人",
+      ...(received.length !== 1 ? { ambiguousSource: true as const } : {}),
+      inputText: received.map(x => received.length === 1 ? x.text : sender(x) + "：" + x.text).join("\n"),
+      actionText: sent.map(x => x.text).join("\n"),
+      latentOS: sent[0]?.os || "",
+    });
+  }
+  return { sessionId:session.id, turns };
 }
 
 type Row = Record<string, unknown>;

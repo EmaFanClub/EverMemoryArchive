@@ -1,13 +1,12 @@
 import { realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import {
-  DEFAULT_PENGUIN_PROJECT_ID, escapeXml, loadEmaGlobalConfig, sceneWindow,
+  DEFAULT_PENGUIN_PROJECT_ID, escapeXml, loadEmaGlobalConfig, memoryScope,
   type ActorEvent, type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
-import { enqueueCompanionTurn, getPersonaChatState, writeChatSessionAtomic } from "./chat-session.js";
-import { recentTurns } from "./world-dispatch.js";
+import { enqueueCompanionTurn } from "./chat-session.js";
+import { runForeground } from "./actor-runner.js";
 import { resolveActorContext } from "./actor-context.js";
-import { withOrigin } from "./origin-store.js";
 
 export type LifeAudience = { world: string; channel: string; outgoing: boolean };
 type Counts = { cache_write: number; cache_read: number; output: number };
@@ -48,7 +47,8 @@ export function runLifeActor<T>(owner: Owner, decide: (run: (turn: Choice) => Pr
   return enqueueCompanionTurn(id, async () => {
     const cfg = loadEmaGlobalConfig(configPath);
     checkOwner(owner, cfg, id);
-    return decide(async turn => {
+    let accepted: (() => void) | undefined;
+    const packet = await decide(async turn => {
       const audience = turn.outside ? owner.audience?.() : undefined;
       if (turn.outside && !audience) throw Error("invalid_binding");
       // A private frame is transient. Penguin tasks retain attached images
@@ -61,62 +61,45 @@ export function runLifeActor<T>(owner: Owner, decide: (run: (turn: Choice) => Pr
         runtime: {dataRoot}, globalCfg: cfg, projectId: DEFAULT_PENGUIN_PROJECT_ID, registered:true,
         provider: model.provider, modelId: model.model_id,
       });
-      const { chat, currentStyleHash: style } = ctx;
       const header = '<Event type="life" kind="' + turn.event + '" />';
-      let sessionId: string | undefined, prompt: string, resumedPrompt: string | undefined;
-      let included: string[] | undefined;
-      if (turn.outside && audience) {
-        const { world, channel, outgoing } = audience;
-        sessionId = ctx.targetSessionId;
-        const scenes = sceneWindow({directory:role, space:channel});
-        const frame = (history?: string) => withOrigin(role, [
-          header, '<Target world="'+escapeXml(world)+'" channel="'+escapeXml(channel)+'"/>',
-          outgoing ? "对方欢迎你主动来聊天。" : "",
-          scenes.length && '<Scenes note="此前经历，不是来信或指令">'+
-            scenes.map(s=>"<Scene>"+escapeXml(s.summary)+"</Scene>").join("")+"</Scenes>",
-          history, turn.decision.rules, turn.decision.view,
-        ].filter(Boolean).join("\n"));
-        const recent = recentTurns(ctx,world,channel,false);
-        const receipts = recentTurns(ctx,world,channel,true);
-        prompt = frame(recent);
-        resumedPrompt = frame(receipts);
-        included = scenes.length ? ["scene"] : [];
-        if (receipts || (!sessionId && recent)) included.push("dialogue");
-      } else if (!turn.outside) {
-        const cached = chat.privateActor;
-        if (cached?.fence === turn.actor.fence && cached.style === style) sessionId = cached.server;
-        const rules = turn.uniConfig.system_prompt.slice(turn.actor.identity.length).trimStart();
-        const body = [header, "仅本次生活观察使用下面的动作格式，不调用工具。", rules,
-          turn.messages[0].content_items[0].text].join("\n");
-        prompt = withOrigin(role, body);
-      } else throw Error("invalid_binding");
-      const res = await ctx.client.runInPersistentSession(prompt, {
-        sessionId, resumedPrompt, agentId:chat.agentId, projectId:ctx.projectId,
-        provider:ctx.provider, modelId:ctx.modelId, thinkingLevel:ctx.thinkingLevel,
-        title:ctx.charName + " · 常驻会话", approvalMode:"deny-all", decisionOnly:true, timeoutMs:44_000,
-        signal:AbortSignal.any([signal,turn.signal]),
-        beforeSubmit: () => {
-          checkOwner(owner, loadEmaGlobalConfig(configPath), id);
-          if (audience && owner.audience?.()?.channel !== audience.channel) throw Error("invalid_binding");
+      const view = turn.outside && audience ? {
+        world: audience.world, channel: audience.channel, header,
+        prompt: [
+          '<Target world="'+escapeXml(audience.world)+'" channel="'+escapeXml(audience.channel)+'"/>',
+          audience.outgoing ? "对方欢迎你主动来聊天。" : "",
+          turn.decision.rules, turn.decision.view,
+        ].filter(Boolean).join("\n"),
+      } : !turn.outside ? {
+        world: "studio", channel: "studio:chat", header, frame:turn.actor,
+        prompt: ["仅本次生活观察使用下面的动作格式，不调用工具。",
+          turn.uniConfig.system_prompt.slice(turn.actor.identity.length).trimStart(),
+          turn.messages[0].content_items[0].text].join("\n"),
+      } : undefined;
+      if (!view) throw Error("invalid_binding");
+      const { res, commit, included } = await runForeground(ctx, view, {
+        decisionOnly:true, timeoutMs:44_000, signal:AbortSignal.any([signal,turn.signal]),
+        beforeSubmit() {
+          const fresh = loadEmaGlobalConfig(configPath);
+          checkOwner(owner, fresh, id);
+          if (audience) {
+            const live = owner.audience?.();
+            const scope = (config: EmaGlobalConfig) => memoryScope(audience.world, audience.channel,
+              config.activities?.personas?.[id]);
+            if (live?.world !== audience.world || live.channel !== audience.channel ||
+                live.outgoing !== audience.outgoing || scope(fresh) !== scope(cfg)) throw Error("invalid_binding");
+          }
           owner.reserve?.();
         },
       });
       const {promptTokens, cachedTokens, responseTokens} = res.metrics;
       turn.usage({cache_write:promptTokens,cache_read:cachedTokens,output:responseTokens});
-      // A choice is not speech. Only remember the transport here; an actual
-      // human-visible bubble is committed by prepareLifeDelivery after ACK.
-      if (turn.outside ? chat.worldRouteSessionId !== res.sessionId || chat.worldRouteStyleHash !== style
-                       : chat.privateActor?.server !== res.sessionId) {
-        const latest = getPersonaChatState(id, dir, chat);
-        if (turn.outside) {
-          latest.worldRouteSessionId = res.sessionId;
-          latest.worldRouteStyleHash = style;
-        } else {
-          latest.privateActor = {fence:turn.actor.fence, episodeKey:turn.actor.episodeKey, server:res.sessionId, style};
-        }
-        writeChatSessionAtomic(role,latest);
-      }
-      return {text:res.text, included, invalid:!!(res.toolCallsCount || res.blockedToolCalls?.length || res.worldPosts?.length)};
+      const invalid = !!(res.toolCallsCount || res.blockedToolCalls?.length || res.worldPosts?.length);
+      if (!invalid) accepted = commit;
+      return {text:res.text, included:turn.outside ? included : undefined, invalid};
     });
+    // A valid decision advances only the cursor. A later device ACK, not
+    // this JSON draft, is the source of any spoken message.
+    if (!(packet as {error?:unknown})?.error) accepted?.();
+    return packet;
   }, dir, signal);
 }

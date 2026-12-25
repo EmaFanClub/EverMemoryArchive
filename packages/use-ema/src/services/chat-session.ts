@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import type { ActorSession, EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import {
   EMA_WORLD_SKILL_NAME,
   assertSafeId,
@@ -62,6 +62,8 @@ export function enqueueCompanionTurn<T>(
 
 export interface PersonaChatMessage {
   id: string;
+  /** First position (one-based) of this transactional batch. Standalone ACKs have no pair. */
+  actorTurn?: number;
   role: "user" | "companion";
   speaker: string;
   os?: string;
@@ -83,13 +85,10 @@ export interface PersonaChatSession {
   resetId?: string;
   agentId: string;
   sessionId?: string;
-  hostSessionId?: string;
-  /** Persistent Penguin Agent Session ID for this companion's unified foreground route session (`actor.session`). */
+  /** One foreground cursor, regardless of which component opened the turn. */
+  actorSession?: ActorSession;
+  /** Read-only compatibility for background work on a pre-cursor archive. */
   worldRouteSessionId?: string;
-  /** SHA-256 hash of `AGENTS.md` personality/style sections (before `## 7.`); triggers session rotation when style changes. */
-  worldRouteStyleHash?: string;
-  /** Private Studio/Room transport, never a source of World publication rights. */
-  privateActor?: { fence: string; episodeKey?: string; host?: string; server?: string; style?: string };
   title: string;
   updatedAt: string;
   messages: PersonaChatMessage[];
@@ -122,22 +121,35 @@ function fileVersion(file: string): string | undefined {
 // An optimistic guard, not a serialized field or a replacement for the turn queue.
 const revisions = new WeakMap<PersonaChatSession, string | undefined>();
 
+// An ACK can land while the model is running. Lock only the final
+// read/append/rename, and never the network call or a background dream.
+function withArchiveLock<T>(dir: string, change: () => T): T {
+  const gate = path.join(dir, ".chat-session.lock.sqlite");
+  fileVersion(gate);
+  let lock: DatabaseSync | undefined;
+  try {
+    lock = new DatabaseSync(gate);
+    lock.exec("PRAGMA busy_timeout = 1000; BEGIN IMMEDIATE");
+    return change();
+  } catch (err) {
+    if (err instanceof ChatArchiveError) throw err;
+    throw new ChatArchiveError("unavailable");
+  } finally { lock?.close(); }
+}
+
 export function writeChatSessionAtomic(personaPath: string, chat: PersonaChatSession): void {
+  withArchiveLock(personaPath, () => saveChat(personaPath, chat));
+}
+
+function saveChat(personaPath: string, chat: PersonaChatSession) {
   const target = path.join(personaPath, "chat-session.json");
   const tmp = path.join(personaPath, ".chat-session." + crypto.randomUUID() + ".tmp");
   const expected = revisions.get(chat);
   if (chat.personaId !== path.basename(personaPath)) throw new ChatArchiveError("changed");
-  let lock: DatabaseSync | undefined;
   try {
     fs.writeFileSync(tmp, JSON.stringify(chat, null, 2), {
       encoding: "utf-8", mode: 0o600, flag: "wx", flush: true,
     });
-    // Use SQLite's process-scoped file lock, not a pid file or a hard link:
-    // a crashed writer leaves neither a lease to reclaim nor a second archive.
-    const gate = path.join(personaPath, ".chat-session.lock.sqlite");
-    fileVersion(gate); // reject links or special files before opening
-    lock = new DatabaseSync(gate);
-    lock.exec("PRAGMA busy_timeout = 1000; BEGIN IMMEDIATE");
     if (fileVersion(target) !== expected) throw new ChatArchiveError("changed");
     fs.renameSync(tmp, target);
     // Reads own one write. Callers must re-read before another mutation.
@@ -146,7 +158,6 @@ export function writeChatSessionAtomic(personaPath: string, chat: PersonaChatSes
     if (err instanceof ChatArchiveError) throw err;
     throw new ChatArchiveError("unavailable");
   } finally {
-    lock?.close();
     try { fs.unlinkSync(tmp); } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") warnNonFatal("chat-session", err);
     }
@@ -219,7 +230,21 @@ export function getPersonaChatState(
   if (started && (started.resetId !== saved?.resetId || (!saved && revisions.has(started)))) {
     throw new ChatArchiveError("changed");
   }
-  return saved ?? getDefaultChatSeed(personaId, personasDir);
+  return saved ?? (started ? { ...started, messages: [...started.messages] } : getDefaultChatSeed(personaId, personasDir));
+}
+
+/** The Studio greeting is a presentation default, never a Life utterance. */
+export function actorArchive(id: string, personasDir: string) {
+  return readSavedChat(id, personasDir) ?? { ...getDefaultChatSeed(id, personasDir), messages: [] };
+}
+
+export function updateChatSession(dir: string, start: PersonaChatSession,
+  change: (latest: PersonaChatSession) => boolean) {
+  return withArchiveLock(dir, () => {
+    const latest = getPersonaChatState(start.personaId, path.dirname(dir), start);
+    if (change(latest)) saveChat(dir, latest);
+    return latest;
+  });
 }
 
 /** Stable across retries, including when the device and a foreground
@@ -241,15 +266,17 @@ export function appendConfirmedSpeech(chat: PersonaChatSession, world: string, c
 export function prepareLifeDelivery(personaDir: string, channel: string,
   offer?: (confirmed: boolean, at: number) => void) {
   const id = path.basename(personaDir), dir = path.dirname(personaDir);
-  const started = getPersonaChatState(id, dir);
+  const started = actorArchive(id, dir);
   return (confirmed: boolean, at: number, receipt: string, text: string) => {
     if (!confirmed || !receipt || !text) return;
-    const chat = getPersonaChatState(id, dir, started);
     const sent = new Date(at).toISOString();
-    if (!appendConfirmedSpeech(chat, "qqbot", channel, receipt, text, sent)) return;
-    chat.updatedAt = sent;
-    writeChatSessionAtomic(personaDir, chat);
-    offer?.(true, at);
+    let added = false;
+    updateChatSession(personaDir, started, chat => {
+      added = appendConfirmedSpeech(chat, "qqbot", channel, receipt, text, sent);
+      if (added) chat.updatedAt = sent;
+      return added;
+    });
+    if (added) offer?.(true, at);
   };
 }
 

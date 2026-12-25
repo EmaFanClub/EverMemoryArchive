@@ -315,7 +315,8 @@ describe("Independent EMA assembly", () => {
     expect(JSON.stringify(state.personality)).toBe(identity);
     const md = readFileSync(join(app, "agents", agentId, "agent_state", "AGENTS.md"), "utf8");
     expect(md.startsWith(NATIVE_DIALOGUE_MARKER)).toBe(true);
-    expect(md).toContain("a fact");
+    expect(state.memoryIndex[0].summary).toBe("a fact");
+    expect(md).not.toContain("a fact"); // route evidence is not a global personality trait
     expect(md).toContain("尊重隐私");
     expect(md).not.toMatch(/<OS>|force-inner|fixed-rhythm/);
   });

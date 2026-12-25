@@ -21,6 +21,7 @@ import {
   readColdArchiveRecords,
   readPersonalMemoSnapshot,
   cognitionFor,
+  committedActorTurns,
   memoryModelsFor,
   resolveEffectiveWakeBand,
   type ActivitySchedulerStatus,
@@ -35,7 +36,7 @@ import {
   warnNonFatal,
   type UseEmaRuntimeOptions,
 } from "../shared.js";
-import { enqueueCompanionTurn } from "./chat-session.js";
+import { enqueueCompanionTurn, readSavedChat } from "./chat-session.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 import { getPersona } from "./persona-store.js";
 import { prepareReading } from "./reading-plan.js";
@@ -200,8 +201,8 @@ export function createCompanionMicroDreamCoordinator(options: {
       personaTomlPath,
       syncAgentOnDisk: true,
       syncAgentsPolicy: options.syncAgentsPolicy ?? "on_idle_or_d1",
-      ...(pinned?.initiative === "outgoing" ? {
-        memoryRoute: { channelId: pinned.channelId, scope: pinned.scope },
+      ...(pinned ? {
+        memoryRoute: { world:pinned.world, channelId: pinned.channelId, scope: pinned.scope },
       } : {}),
       dialogue,
       ...memoryModelsFor(options.globalCfg, safeId),
@@ -210,7 +211,11 @@ export function createCompanionMicroDreamCoordinator(options: {
       d1MaxAttempts: options.d1MaxAttempts,
       d1SampleCount: options.d1SampleCount,
     },
-    { client },
+    { client, readActorTurns(cursors) {
+      const log = readSavedChat(safeId, options.personasDir);
+      if (!log || (log.resetId && !log.actorSession)) return {sessionId:"", turns:[]};
+      return committedActorTurns(log, cursors);
+    } },
   );
 
   return new EmaMicroDreamCoordinator({

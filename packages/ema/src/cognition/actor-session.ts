@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 /**
  * One foreground session is the actor's committed log plus a disposable
@@ -7,7 +7,11 @@ import { createHash } from "node:crypto";
  * An event, a new memory and a delivery receipt are NOT identity changes.
  */
 export interface ActorSession {
+  /** Stable for the lifetime of this log. Only an explicit reset starts another. */
   id: string;
+  /** Existing history is still readable, but must not be archived a second time. */
+  start: number;
+  handle?: string;
   transport: "penguin" | "host";
   binding: string;
   seen: number;
@@ -38,6 +42,13 @@ interface Connection extends ActorAudience {
   episodes?: string;
 }
 
+/** Legacy transport IDs are still useful to read old traces, never to
+ * populate a foreground request for an unknown audience. */
+export function actorTraceId(log: {actorSession?: ActorSession; worldRouteSessionId?: string}) {
+  if (!log.actorSession) return log.worldRouteSessionId?.trim();
+  return log.actorSession.transport === "penguin" ? log.actorSession.handle : undefined;
+}
+
 export const actorDigest = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export function unseen(session: ActorSession, position: number) {
@@ -59,7 +70,7 @@ export async function runActorSession<T extends { sessionId: string }>(
   ]));
   const before = start.messages.length;
   const previous = start.actorSession;
-  const active = previous?.binding === binding && previous.seen <= before ? previous : undefined;
+  const active = previous?.handle && previous.binding === binding && previous.seen <= before ? previous : undefined;
   const result = await submit(active);
 
   function commit(latest: ActorLog, append: () => void, keep = true) {
@@ -67,12 +78,10 @@ export async function runActorSession<T extends { sessionId: string }>(
     if (latest.personaId !== start.personaId || latest.agentId !== start.agentId ||
         latest.resetId !== start.resetId || end < before) throw Error("Actor archive changed");
     append();
-    if (!keep) {
-      delete latest.actorSession;
-      return true;
-    }
     const next: ActorSession = {
-      id: result.sessionId, transport, binding, seen: latest.messages.length,
+      id: previous?.id ?? "actor-" + randomUUID(), start: previous?.start ?? before,
+      ...(keep ? { handle: result.sessionId } : {}),
+      transport, binding, seen: latest.messages.length,
       ...(end > before ? { late: [before, end] as [number, number] } : {}),
       ...(episodes ? { episodes } : {}),
     };

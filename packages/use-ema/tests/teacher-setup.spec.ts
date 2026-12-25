@@ -792,8 +792,9 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     await vi.waitFor(() => expect(host.status(id).planner).not.toBe("deciding"), {timeout:12000});
     expect(actor).toHaveBeenCalledOnce();
     const [cold,options] = actor.mock.calls[0];
-    expect(options).toMatchObject({agentId:"demo_contact",sessionId:"old-world",approvalMode:"deny-all"});
-    expect(options!.resumedPrompt).toContain("我答应了叫她阿南。");
+    expect(options).toMatchObject({agentId:"demo_contact",approvalMode:"deny-all"});
+    expect(options?.sessionId).toBeUndefined(); // legacy transport did not attest an audience
+    expect(cold).toContain("我答应了叫她阿南。");
     expect(cold).toContain("以后叫我阿南吧");
     expect([cold,options!.resumedPrompt].join()).not.toMatch(/private-|other-channel|<ActorContext>|<Input>/);
     expect(savedChat().messages).toHaveLength(4);
@@ -808,7 +809,8 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     expect(seen).toHaveLength(3);
     expect(savedChat().messages).toHaveLength(5);
     expect(savedChat().messages.at(-1)).toMatchObject({world:"qqbot",channel,role:"companion",text:message.outsideLine});
-    expect(savedChat().worldRouteSessionId).toBe("old-world");
+    expect(savedChat().worldRouteSessionId).toBeUndefined();
+    expect(savedChat().actorSession.handle).toBe("fixture-session");
     expect(actor).toHaveBeenCalledOnce();
   } finally {
     await host.dispose();

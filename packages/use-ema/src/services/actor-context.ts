@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -6,11 +5,12 @@ import {
   renderCompanionAgentsMd, PenguinServerLLMClient, loadEmaGlobalConfig,
   type ActorEvent, type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
-import { assertSafeId, type UseEmaRuntimeOptions } from "../shared.js";
-import { ensureRegisteredPenguinAgent, getPersonaChatState } from "./chat-session.js";
+import { assertSafeId, type UseEmaRuntimeOptions, type WorkbenchHost } from "../shared.js";
+import { ensureRegisteredPenguinAgent, actorArchive, type PersonaChatSession } from "./chat-session.js";
 import { listAvailableChatModels, resolvePenguinServerConnection } from "./model-catalog.js";
+import { refreshDialoguePrefix } from "./persona-sync.js";
 import { getPersona } from "./persona-store.js";
-import { withOrigin } from "./origin-store.js";
+import { withOrigin, currentOrigin } from "./origin-store.js";
 
 /** One actor, independent transports. Permission comes from the installed
  * binding, never a client-provided room flag, message or model output. */
@@ -27,7 +27,7 @@ export function assembleActorTurn(
     ? renderCompanionAgentsMd(JSON.parse(fs.readFileSync(checkpoint, "utf8")).personality, undefined, {
         dialogue: "native", preservedProtocolBlocks: anchor ? [anchor] : [],
       }).split("## 7. 情景记忆索引")[0].trimEnd()
-    : fs.readFileSync(path.join(directory, "AGENTS.md"), "utf8");
+    : fs.readFileSync(path.join(directory, "AGENTS.md"), "utf8").split("## 7. 情景记忆索引")[0].trimEnd();
   const identity = withOrigin(directory, profile);
   const frame = actorFrame(binding, now);
   if (options.offline) delete frame.current;
@@ -49,7 +49,7 @@ export function computeAgentsStylePrefixHash(agentsMdPath: string): string | und
     const memIdx = raw.indexOf("## 7.");
     const stylePrefix = (memIdx >= 0 ? raw.slice(0, memIdx) : raw).trim();
     if (!stylePrefix) return undefined;
-    return crypto.createHash("sha256").update(stylePrefix, "utf8").digest("hex").slice(0, 16);
+    return actorDigest(stylePrefix).slice(0, 16);
   } catch {
     return undefined;
   }
@@ -61,13 +61,17 @@ export interface ActorOptions {
   projectId?: string;
   runtime?: UseEmaRuntimeOptions;
   globalCfg?: EmaGlobalConfig;
-  /** A resident already has a published agent. A tick must not provision or edit one. */
+  /** An existing resident must not be provisioned again on a clock tick. */
   registered?: boolean;
 }
 
 export interface ActorContext {
   safeId: string;
-  chat: ReturnType<typeof getPersonaChatState>;
+  directory: string;
+  origin: ReturnType<typeof currentOrigin>;
+  config?: EmaGlobalConfig;
+  host?: Required<Pick<WorkbenchHost, "createSession" | "run" | "sessionResult">>;
+  chat: PersonaChatSession;
   charName: string;
   protagonistName: string;
   projectId: string;
@@ -75,17 +79,21 @@ export interface ActorContext {
   modelId: string;
   thinkingLevel: "low" | "medium" | "high" | "xhigh" | "max";
   client: PenguinServerLLMClient;
-  currentStyleHash: string | undefined;
-  targetSessionId: string | undefined;
+  identity: string;
 }
 
 export async function resolveActorContext(
   personaId: string,
   personasDir: string,
   options?: ActorOptions,
+  workbench?: WorkbenchHost,
 ): Promise<ActorContext> {
   const safeId = assertSafeId(personaId, "persona id");
-  const chat = getPersonaChatState(safeId, personasDir);
+  const directory = path.join(personasDir, safeId);
+  const chat = actorArchive(safeId, personasDir);
+  const host = workbench?.createSession && workbench.run && workbench.sessionResult
+    ? { createSession: workbench.createSession.bind(workbench), run: workbench.run.bind(workbench),
+        sessionResult: workbench.sessionResult.bind(workbench) } : undefined;
   const persona = getPersona(safeId, personasDir, options?.globalCfg);
   const charName =
     persona?.parsed?.persona?.persona?.display_name ||
@@ -98,7 +106,7 @@ export async function resolveActorContext(
   const projectId = options?.projectId || "default_project";
   const { baseUrl, token } = resolvePenguinServerConnection(options?.runtime?.dataRoot);
 
-  if (!options?.registered) await ensureRegisteredPenguinAgent(
+  if (!host && !options?.registered) await ensureRegisteredPenguinAgent(
     safeId,
     charName,
     personasDir,
@@ -119,44 +127,33 @@ export async function resolveActorContext(
     cfgModelGlobal?.modelId?.trim();
   const thinkingLevel =
     cfgModelPersona?.thinkingLevel || cfgModelGlobal?.thinkingLevel || "low";
-  if (!provider || !modelId) {
+  if (!host && (!provider || !modelId)) {
     const available = await listAvailableChatModels(options?.runtime, projectId);
     provider = provider || available.recommended?.provider || "penguin-go";
     modelId = modelId || available.recommended?.modelId || "gemini-4-argon";
   }
 
+  provider ??= "workbench";
+  modelId ??= "default";
   const effectiveAppDataDir =
     options?.globalCfg?.appDataDir ||
     (options?.runtime?.dataRoot
       ? path.join(options.runtime.dataRoot, "projects", projectId)
-      : loadEmaGlobalConfig().appDataDir);
-  const agentsMdPath = path.join(
+      : host ? "" : loadEmaGlobalConfig().appDataDir);
+  const agentsMdPath = effectiveAppDataDir && path.join(
     effectiveAppDataDir,
     "agents",
     chat.agentId,
     "agent_state",
     "AGENTS.md",
   );
-  const rawStyleHash = computeAgentsStylePrefixHash(agentsMdPath);
-  // Include resolved `provider/modelId` in style hash so switching the companion's main model
-  // smoothly rotates to a fresh session (with RecentTurns recap) instead of sticking to the old model.
-  const currentStyleHash = rawStyleHash
-    ? `${rawStyleHash}:${provider}/${modelId}`
-    : `${provider}/${modelId}`;
-
-  // Unified single-stream foreground route session (`actor.session`) per companion (RFC-0001 / RFC-0007).
-  // Automatically rotates when AGENTS.md style/persona sections or main model change.
-  const targetSessionId =
-    chat.worldRouteSessionId &&
-    currentStyleHash &&
-    chat.worldRouteStyleHash &&
-    chat.worldRouteStyleHash !== currentStyleHash
-      ? undefined
-      : chat.worldRouteSessionId;
-
+  // A resident or Workbench can be the first entry after an upgrade.
+  if ((host || options?.registered) && options?.globalCfg && fs.existsSync(agentsMdPath)) {
+    refreshDialoguePrefix(options.globalCfg, safeId, chat.agentId, directory, agentsMdPath);
+  }
+  const identity = JSON.stringify([directory, computeAgentsStylePrefixHash(agentsMdPath), provider, modelId]);
   return {
-    safeId,
-    chat,
+    safeId, directory, origin:currentOrigin(directory), config: options?.globalCfg, host, chat, identity,
     charName,
     protagonistName,
     projectId,
@@ -164,7 +161,5 @@ export async function resolveActorContext(
     modelId,
     thinkingLevel,
     client: new PenguinServerLLMClient({ baseUrl, token, projectId }),
-    currentStyleHash,
-    targetSessionId,
   };
 }

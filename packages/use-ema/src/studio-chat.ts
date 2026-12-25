@@ -4,7 +4,7 @@ import {privateLens} from "./services/private-lens.js";
 import {dialogueSightHint,finishWithSight,type SightReceipt} from "./services/turn-sight.js";
 import { roomEnvelope, roomHint, sleepRequestHint, roomView, type RoomView, type RoomMotion } from "./services/room-turn.js";
 import { DELIVERY_HINT, studioEnvelope } from "./services/delivery.js";
-import { withOrigin } from "./services/origin-store.js";
+import { runForeground } from "./services/actor-runner.js";
 /**
  * @penguinharness/use-ema - Companion Studio Backend & Route Handler
  *
@@ -20,7 +20,7 @@ import { assertSafeId, getPersonasDir, warnNonFatal, type UseEmaRuntimeOptions, 
 import { noteTurn } from "./services/trajectory-store.js";
 import { recordSessionBudgetSpend } from "./services/budget-ledger.js";
 import { getPersona } from "./services/persona-store.js";
-import { ChatArchiveError, enqueueCompanionTurn, getPersonaChatState, parseCompanionChatReply, writeChatSessionAtomic, type PersonaChatMessage, type PersonaChatSession } from "./services/chat-session.js";
+import { ChatArchiveError, enqueueCompanionTurn, parseCompanionChatReply, type PersonaChatMessage, type PersonaChatSession } from "./services/chat-session.js";
 import { assembleActorTurn, resolveActorContext } from "./services/actor-context.js";
 export { assembleActorTurn } from "./services/actor-context.js";
 
@@ -136,13 +136,10 @@ export async function sendPersonaChatMessage(
     if (!persona) {
       throw new Error(`Persona '${safeId}' not found.`);
     }
-    const chat = getPersonaChatState(safeId, personasDir);
     const personaPath = path.join(personasDir, safeId);
     const startedIn = fs.statSync(personaPath, { bigint: true });
-  const charName =
-    persona?.parsed?.persona?.persona?.display_name ||
-    persona?.parsed?.persona?.persona?.name ||
-    safeId;
+  const ctx = await resolveActorContext(safeId, personasDir, options, host);
+  const { charName, chat, directory, projectId:project } = ctx;
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const incomingBatch: EmaInput[] = options?.worldInput
@@ -160,6 +157,10 @@ export async function sendPersonaChatMessage(
         },
       ];
   const primaryInput = incomingBatch[0];
+  if (!primaryInput?.world || !primaryInput.partId ||
+      incomingBatch.some(item => item.world !== primaryInput.world || item.partId !== primaryInput.partId)) {
+    throw Error("Invalid mixed or empty actor input");
+  }
   const userMsg: PersonaChatMessage = {
     id: primaryInput?.id || `msg_u_${nowMs}`,
     role: "user",
@@ -171,7 +172,6 @@ export async function sendPersonaChatMessage(
     senderId: primaryInput?.sender?.id || "player",
     senderName: primaryInput?.sender?.name || "用户",
   };
-  const priorHistory = chat.messages.slice(-12);
 
   const room = !options?.worldInput && incomingBatch.length === 1 && userMsg.world === "studio"
     && userMsg.channel === "studio:chat" ? roomView(options?.room) : undefined;
@@ -179,8 +179,6 @@ export async function sendPersonaChatMessage(
     persona?.profile?.invariants &&
       Object.prototype.hasOwnProperty.call(persona.profile.invariants, "no_stage_brackets"),
   );
-  const directory = path.join(personasDir, safeId);
-  const project = options?.projectId || "default_project";
   const studio = !options?.worldInput && primaryInput?.world === "studio" &&
     primaryInput.partId === "studio:chat" && primaryInput.sender.id === "player";
   const life = studio ? options?.runtime?.life : undefined;
@@ -191,18 +189,12 @@ export async function sendPersonaChatMessage(
   const actor = studio && (!managed || root)
     ? assembleActorTurn(directory, project, "message", nowMs, { root, offline: managed && status !== "online" })
     : undefined;
-  const cached = chat.privateActor;
-  const scoped = actor && cached?.fence === actor.fence ? cached : undefined;
-  // New receipts change what to show, not who is present. Only an actual
-  // identity/grant change invalidates this private transport.
-  const sameEpisodes = !!actor?.episodeKey && scoped?.episodeKey === actor.episodeKey;
-  let saved: PersonaChatSession["privateActor"];
   // A private text turn is not a visit. Room, external batches and generic
   // transport retries cannot opt in by embedding an offer in the message.
   const isText = actor && !options?.fromRoom && !options?.room && !options?.viewChannel && !options?.worldInput;
   const textTurn = isText && !managed
     ? await openTextWorld(directory, project, userMsg.id) : undefined;
-  const previous = scoped && priorHistory.at(-1);
+  const previous = textTurn && chat.messages.filter(m => m.world === "studio" && m.channel === "studio:chat").at(-1);
   const receipt = previous && previous.role === "companion" && previous.speaker === safeId &&
     previous.channel === "studio:chat" && previous.world === "studio" ? previous.worldReceipt : undefined;
   const priorAction = textTurn && receipt && receipt.world === textTurn.frame.world &&
@@ -212,8 +204,7 @@ export async function sendPersonaChatMessage(
       receipt.stage === "rejected" ? "未执行" : "未确认") + "。以本轮状态为准，不自动重做。" : "";
   const incomingPrompt = buildCompanionChatPrompt({
     charName,
-    // Never backfill a world batch with unrelated Studio turns.
-    history: actor || options?.worldInput ? [] : priorHistory,
+    history: [], // The foreground reader supplies only the current audience’s history.
     currentBatch: incomingBatch,
     room,
     privateWorld:textTurn?.frame,
@@ -244,74 +235,25 @@ export async function sendPersonaChatMessage(
           ].filter(Boolean).join("\n"),
           compact:(left:number)=>actor.refit(left)?.context,
         }}) : undefined;
-  const prompt = (resuming = false) => actor
-    ? [actor.identity, resuming ? (actor.recentContext ?? actor.context) : actor.context, incomingPrompt + (isText && !textTurn
-      ? "\n本轮暂时没有实时世界回执。旧经历仅供回忆，不据此声称正在执行或已做成新的行动。可以正常聊天。" : "") + priorAction + sharedHint(shared,"private") + (lens?"\n"+dialogueSightHint(lens):room?"\n这轮只有现场线索，没有实时画面。不要据此推断自己永远不能看。":"")].join("\n\n")
-    : withOrigin(directory, incomingPrompt);
-
-  let rawModelOutput = "";
-  let traceCalls: Parameters<typeof noteTurn>[2];
-  let usedModel: { provider: string; modelId: string } | undefined;
-
-  if (host?.createSession && host?.run && host?.sessionResult) {
-    let session = actor ? scoped?.host : chat.hostSessionId;
-    if (!session) session = (await host.createSession({ agentId: chat.agentId })).sessionId;
-    if (actor) saved = { fence: actor.fence, episodeKey: actor.episodeKey, host: session };
-    else chat.hostSessionId = session;
-    await host.run(session, [{ text: prompt(!!scoped?.host && sameEpisodes) }]);
-    const deadline = Date.now() + 90_000;
-    while (Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 350));
-      const res = await host.sessionResult(session);
-      if (res.status === "completed") {
-        rawModelOutput = res.text || "";
-        break;
-      }
-      if (res.status === "failed") {
-        throw new Error(res.error || "Session task failed");
-      }
-    }
-    if (!rawModelOutput) {
-      throw new Error("Host session timed out waiting for completion");
-    }
-  } else {
-    const { client, projectId, provider, modelId, thinkingLevel, currentStyleHash, targetSessionId }
-      = await resolveActorContext(safeId, personasDir, options);
-    usedModel = { provider, modelId };
-    const res = await client.runInPersistentSession(prompt(), {
-      resumedPrompt: scoped?.server && sameEpisodes ? prompt(true) : undefined,
-      sessionId: actor ? (scoped && scoped.style === currentStyleHash ? scoped.server : undefined) : targetSessionId,
-      agentId: chat.agentId,
-      projectId,
-      provider,
-      modelId,
-      approvalMode: "allow-all",
-      thinkingLevel,
-      title: `${charName} · 常驻会话`,
-    });
-    if (res.sessionId && actor) {
-      saved = { fence: actor.fence, episodeKey: actor.episodeKey, server: res.sessionId, style: currentStyleHash };
-    } else if (res.sessionId) {
-      chat.worldRouteSessionId = res.sessionId;
-      if (currentStyleHash) {
-        chat.worldRouteStyleHash = currentStyleHash;
-      }
-    }
-    rawModelOutput = res.text;
-    traceCalls = res.toolCalls;
-    recordSessionBudgetSpend({
-      personaId: safeId,
-      personasDir,
-      track: "essential",
-      category: "chat_reply",
-      world: "web",
-      provider,
-      model: modelId,
-      metrics: (res as any).metrics,
-      summary: `对话回复：${userMessage.trim().slice(0, 40)}`,
-      trigger: "user_request",
-    });
-  }
+  const observation = incomingPrompt + (actor ? [
+    isText && !textTurn ? "\n本轮暂时没有实时世界回执。旧经历仅供回忆，不据此声称正在执行或已做成新的行动。可以正常聊天。" : "",
+    priorAction, sharedHint(shared,"private"),
+    lens ? "\n" + dialogueSightHint(lens) : room ? "\n这轮只有现场线索，没有实时画面。不要据此推断自己永远不能看。" : "",
+  ].join("") : "");
+  const {res, commit} = await runForeground(ctx, {
+    world: primaryInput.world, channel: primaryInput.partId,
+    prompt: actor ? actor.context + "\n\n" + observation : observation,
+    frame: actor && {fence:actor.fence, episodeKey:actor.episodeKey,
+      recentPrompt:actor.recentContext && actor.recentContext + "\n\n" + observation},
+  });
+  let rawModelOutput = res.text;
+  let keepTransport = true;
+  const usedModel = ctx.host ? undefined : {provider: ctx.provider, modelId: ctx.modelId};
+  if (usedModel) recordSessionBudgetSpend({
+    personaId: safeId, personasDir, track:"essential", category:"chat_reply",
+    world:"web", provider:ctx.provider, model:ctx.modelId, metrics:res.metrics,
+    summary: `对话回复：${userMessage.trim().slice(0, 40)}`, trigger:"user_request",
+  });
 
   // Resolve the observation inside the already claimed turn. No new input,
   // shared mark, history entry, action or speech for the intermediate step.
@@ -323,7 +265,7 @@ export async function sendPersonaChatMessage(
       // The planning session contains an unspoken draft, not the final turn.
       // Drop only its transport handles. The next call projects the committed
       // private dialogue; never replay a failed choice or store a frame.
-      if(actor)saved={fence:actor.fence};
+      keepTransport = false;
     }
     if(resolved.eyes)channel?.report(resolved.eyes);
   }
@@ -365,20 +307,12 @@ export async function sendPersonaChatMessage(
   if (!currentDir || currentDir.dev !== startedIn.dev || currentDir.ino !== startedIn.ino) {
     throw new ChatArchiveError("changed");
   }
-  const latestChat = getPersonaChatState(safeId, personasDir, chat);
-  if (saved) latestChat.privateActor = saved;
-  if (!actor && chat.hostSessionId) latestChat.hostSessionId = chat.hostSessionId;
-  if (!actor && chat.worldRouteSessionId) latestChat.worldRouteSessionId = chat.worldRouteSessionId;
-  if (!actor && chat.worldRouteStyleHash) latestChat.worldRouteStyleHash = chat.worldRouteStyleHash;
-  latestChat.messages.push(userMsg, replyMsg);
-  latestChat.updatedAt = replyMsg.at;
-
-  writeChatSessionAtomic(personaPath, latestChat);
+  const latestChat = commit(latest => latest.messages.push(userMsg, replyMsg), keepTransport);
   if (shared) shared.commit(update.mark,!!replyMsg.text?.trim(),Date.now());
   if (userMsg.world === "studio" && userMsg.channel === "studio:chat") {
     noteTurn(personaPath, { world: "studio", channel: "studio:chat", kind: "chat",
       started: nowMs, ended: Date.now(), received: incomingBatch.length,
-      posted: replyMsg.text || replyMsg.action ? 1 : 0, shown: 0, preview: false, failed: false }, traceCalls);
+      posted: replyMsg.text || replyMsg.action ? 1 : 0, shown: 0, preview: false, failed: false }, res.toolCalls);
   }
   try {
     const webWorld = options?.runtime?.worldHub?.webWorld as
