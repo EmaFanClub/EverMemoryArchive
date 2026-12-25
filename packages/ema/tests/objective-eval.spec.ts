@@ -232,6 +232,7 @@ describe("Deterministic Objective Style & IM Naturalness Evaluator", () => {
       objectiveEvalMode: "enforced",
     });
 
+    expect(enforced.items[0].origin).toBe("training");
     expect(enforced.items[0].teacherActionScore).toBe(96);
     expect(enforced.items[0].objectiveScore).toBeLessThanOrEqual(65);
     expect(enforced.items[0].actionScore).toBeLessThanOrEqual(65);

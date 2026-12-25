@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import {outcomeBroker} from "../server/outcomes.mjs";
 import {signalPacket} from "../server/contact.mjs";
-import {readTrajectory} from "../server/trajectory.mjs";
-import {reviewHints} from "../client/trajectory.mjs";
+import {readLongReview,readTrajectory} from "../server/trajectory.mjs";
+import {outcomeHint,reviewHints} from "../client/trajectory.mjs";
 
 test("only a one-shot, owner-bound resident action can supply an outcome",async()=>{
   const out=[],client=randomUUID(),id=randomUUID(),source="studio";
@@ -15,8 +15,11 @@ test("only a one-shot, owner-bound resident action can supply an outcome",async(
   assert(!broker.receive(x));
   broker.remember(client,source,id,"hug");
   for(const bad of [{status:"started"},{action:"nod"},{source:"resident"},{words:"private"},
-      {client:randomUUID()},{id:randomUUID()},{source:"rehearsal"}])assert(!broker.receive({...x,...bad}));
-  assert(broker.receive(x));
+      {client:randomUUID()},{id:randomUUID()},{source:"rehearsal"},
+      {detail:{phase:"prepare",cause:"secret"}},{detail:{phase:"prepare",text:"private"}},
+      {status:"completed",detail:{phase:"prepare"}}])assert(!broker.receive({...x,...bad}));
+  const detail={phase:"prepare",cause:"withdrawn"};
+  assert(broker.receive({...x,detail}));
   broker.remember(client,source,id,"nod");
   assert(!broker.receive({...x,status:"completed"}));
   broker.remember(client,source,id,"hug");
@@ -29,7 +32,7 @@ test("only a one-shot, owner-bound resident action can supply an outcome",async(
   ms+=520000;
   assert(!broker.receive({...x,source:"resident",id:23}));
   await broker.drain();broker.close();
-  assert.deepEqual(out,[{op:"outcome",action:"hug",status:"cancelled",at:1800000000},
+  assert.deepEqual(out,[{op:"outcome",action:"hug",status:"cancelled",at:1800000000,detail},
                         {op:"outcome",action:"pat",status:"completed",at:1800000000}]);
 });
 test("Inspector reports offered vs acknowledged, suppresses private text and unknown data",()=>{
@@ -46,4 +49,18 @@ test("Inspector reports offered vs acknowledged, suppresses private text and unk
   assert.match(reviewHints({...review,effect:"echo"}).join(" "),/又想起/);
   review.events[0].action="arbitrary";
   assert.equal(readTrajectory(batch),null);
+});
+
+test("long review separates a display receipt, a cancelled plan, and a later unrelated choice",()=>{
+  const at=1800000000,detail={phase:"prepare",cause:"withdrawn"};
+  const batch={v:1,days:30,at,rows:[{turn:2,at,action:"rest",result:"applied",
+    course:{change:"attempt",ref:3,source:1,channel:"voice",delivery:"displayed",theme:"secret"}}],
+    encounters:[{turn:1,at:at-10,course:{change:"formed",ref:3,source:1}}],
+    receipts:[{at:at-1,action:"hug",status:"cancelled",detail,text:"secret"},
+      {at:at+2,action:"hug",status:"completed"},{at:at-1,action:"secret",status:"failed"}]};
+  const data=readLongReview(batch,7,at);
+  assert.equal(data.intentions[0].steps.at(-1).result,"displayed");
+  assert.equal(data.receipts.length,1);
+  assert.match(outcomeHint(data.receipts[0]),/准备阶段.*主动撤回/);
+  assert.ok(!JSON.stringify(data).includes("secret"));
 });

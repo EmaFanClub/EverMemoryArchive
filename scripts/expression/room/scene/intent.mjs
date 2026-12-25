@@ -1,4 +1,4 @@
-import {ActionPlans,planChoices} from "../../../../packages/ema/src/action-plan.ts";
+import {ActionPlans,planChoices,planDetail} from "../../../../packages/ema/src/action-plan.ts";
 import {touches} from "./affection-policy.mjs";
 
 // The world supplies affordances. It cannot select a preferred goal.
@@ -13,6 +13,7 @@ const edges=[
 const plans=new ActionPlans();
 const pending=new WeakMap();
 const handles=new WeakMap();
+const withdrawn=new WeakSet();
 export const planHandle=s=>handles.get(s);
 export function continueConversation(s,epoch){
   const j=pending.get(s);
@@ -20,6 +21,8 @@ export function continueConversation(s,epoch){
 }
 export function withdraw(s,handle,stop){
   if(!handle||handles.get(s)!==handle)return false;
+  // Only this explicit, current actor choice can witness a withdrawal.
+  withdrawn.add(handle);
   // Do not stop something else if this plan has already ended.
   if(pending.has(s))plans.cancel(s);
   else stop();
@@ -40,7 +43,8 @@ function signal(s,token,status){
   feedback.set(s,{until:s.now+300,expires:Date.now()+300000,receipt:{goal:token.goal,step:token.step,status}});
 }
 export function cancelPreparation(s){
-  if(pending.has(s))plans.cancel(s);
+  const j=pending.get(s);
+  if(j){j.reason="interrupted";plans.cancel(s);}
 }
 export function isHandover(s,frame){
   const j=pending.get(s);
@@ -66,10 +70,14 @@ export function beginPlan(s,turn,m,id,commit,present,partner,can){
   // A valid answer may cross one observation refresh. Do not give a
   // later reply, a different visitor or a cloned scene this capability.
   const token=plans.choose(s,turn.routes,goal,r=>{
+    const actorStopped=withdrawn.has(handles.get(s));
     handles.delete(s);
     pending.delete(s);
     signal(s,r,r.status);
-    turn.trace({id:goal,stage:r.status,reason:j.reason});
+    const phase=r.step===goal?"perform":"prepare";
+    const cause=r.status==="cancelled"&&actorStopped?"withdrawn":j.reason;
+    const detail=planDetail(r.status,{phase,cause})??planDetail(r.status,{phase});
+    turn.trace({id:goal,stage:r.status,reason:cause,detail});
   });
   if(!token)return false;
   handles.set(s,{});
@@ -98,7 +106,11 @@ export function advancePlan(s,run){
   const j=pending.get(s);
   if(!j)return;
   const h=s.house,w=h?.dwelling;
-  if(!w||!valid(s,j)){j.reason="interrupted";return plans.cancel(s);}
+  if(!w||!valid(s,j)){
+    j.reason=h===j.owner&&(!h.objectsGranted||(touches.includes(j.goal)&&!h.allowAffection))
+      ?"permission":"interrupted";
+    return plans.cancel(s);
+  }
   if(s.now>=j.until||Date.now()>=j.expires){
     j.reason="expired";
     return plans.settle(s,j.token,"unconfirmed");
@@ -115,7 +127,10 @@ export function advancePlan(s,run){
   if(!next||!plans.claim(s,next,()=>valid(s,j)))return;
   signal(s,next,"acting");
   j.turn.trace({id:j.goal,stage:"acting"});
-  const settle=status=>plans.settle(s,next,status);
+  const settle=(status,detail)=>{
+    j.reason=detail?.cause;
+    return plans.settle(s,next,status);
+  };
   try {
     if(!run(j,settle))settle("rejected");
   }catch{settle("failed");}

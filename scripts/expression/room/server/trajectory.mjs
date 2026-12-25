@@ -1,4 +1,5 @@
-import { reviewTrajectory } from "../../../../packages/ema/src/cognition/trajectory-review.ts";
+import {planEvidence} from "../../../../packages/ema/src/action-plan.ts";
+import { courseEvidence, reviewTrajectory } from "../../../../packages/ema/src/cognition/trajectory-review.ts";
 import { residentIdentity, residentNode } from "./identity.mjs";
 import {houseIds,pulseObjects} from "../scene/household-state.mjs";
 import {hd0Local,hd0Labels,hd0Catalog} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
@@ -19,7 +20,8 @@ const bit=code([true,false]);
 const book=n=>nat(n,10),hand=nullable(book);
 const place=code(Object.keys(placeLabel));
 const zone=code(['shelf','night','table','tray','sofa']);
-const act=code(['rest','move','take','put','lower','reader','moveVase','read','next','shelf','bili','open','later','attention',...houseIds]);
+const actions=['rest','move','take','put','lower','reader','moveVase','read','next','shelf','bili','open','later','attention',...houseIds];
+const act=code(actions), actionIds=new Set(actions);
 const num=nullable(nat),epoch=x=>nat(x,4102444800),time=nullable(epoch);
 const fault=nullable(code(['setup','stream','format','auth','quota','rate','upstream','request','timeout',
   'connection','usage','action','transport']));
@@ -113,9 +115,11 @@ export function readLongReview(batch,days,now=Math.floor(Date.now()/1000)){
     check(Math.abs(epoch(batch.at)-now)<180&&Array.isArray(batch.rows)&&batch.rows.length<=135000);
     const scope={actor:residentIdentity.id,space:"studio:chat"};
     const facts=batch.rows.map(f=>{
+      const evidence=courseEvidence(f?.course,f?.turn,actionIds);
       check(f&&nat(f.turn)>0&&epoch(f.at)>0);
       const row={turn:f.turn,at:f.at,action:act(f.action),
         result:code(["applied","started","completed","failed","cancelled","unconfirmed"])(f.result)};
+      if(evidence)row.course=evidence;
       if(f.feeling===true){
         row.feeling=true;
         if(Array.isArray(f.considered))row.considered=f.considered.filter(id=>typeof id==="string"&&Object.hasOwn(hd0Labels,id)).slice(0,4);
@@ -130,6 +134,11 @@ export function readLongReview(batch,days,now=Math.floor(Date.now()/1000)){
       }
       return row;
     });
+    for(const f of list(v=>v,135000)(batch.encounters??[])){
+      const evidence=courseEvidence(f?.course,f?.turn,actionIds);
+      if(evidence)facts.push({turn:nat(f.turn),at:epoch(f.at),action:"attention",
+        result:"unconfirmed",encounter:true,course:evidence});
+    }
     const observations=list(o=>{
       const note={turn:nat(o.turn)};
       if(typeof o.topic==="string")note.topic=o.topic;
@@ -141,18 +150,27 @@ export function readLongReview(batch,days,now=Math.floor(Date.now()/1000)){
       return note;
     },8000)(batch.observations??[]);
     const studio=list(f=>({turn:nat(f.turn),at:epoch(f.at),action:"studio_os",result:"unconfirmed"}),800)(batch.studio??[]);
-    const sources=[{...scope,world:"hd0",catalog:hd0Catalog.map(d=>d.id),facts,observations}];
+    const sources=[{...scope,world:"hd0",catalog:[...actions,...hd0Catalog.map(d=>d.id)],facts,observations}];
     if(studio.length)sources.push({...scope,world:"studio",catalog:[],facts:studio,
       observations:observations.map(({turn,topic})=>({turn,topic}))});
     const report=reviewTrajectory(sources,
       {...scope,now:batch.at,days:Math.min(days,batch.days),timeZone:"Asia/Shanghai"});
     report.links.sort((a,b)=>Number(b.yesterday)-Number(a.yesterday)||Number(b.kind==="contrast")-Number(a.kind==="contrast"));
     report.gaps.sort((a,b)=>Number(b.kind==="unlisted")-Number(a.kind==="unlisted"));
-    const summary={...report,retention:batch.days};
+    const start=Math.floor((batch.at+28800)/86400)*86400-28800-(days-1)*86400;
+    const recognized=Object.keys(hd0Labels);
+    const receipts=list(e=>planEvidence(e,recognized),61)(batch.receipts??[])
+      .filter(e=>e&&e.at>=start&&e.at<=batch.at);
+    const summary={...report,retention:batch.days,receipts:receipts.slice(0,60),
+      moreReceipts:receipts.length>60};
     // Bounded display samples; a cap is never shown as a total.
-    for(const key of ["interests","gaps","links","routines","reflections"]){
+    for(const key of ["interests","gaps","links","routines","reflections","intentions"]){
       summary[key+"Total"]=report[key].length;
       summary[key]=report[key].slice(0,60);
+    }
+    for(const trail of summary.intentions){
+      trail.total=trail.steps.length;
+      if(trail.total>12)trail.steps=[trail.steps[0],...trail.steps.slice(-11)];
     }
     return summary;
   }catch{return null;}

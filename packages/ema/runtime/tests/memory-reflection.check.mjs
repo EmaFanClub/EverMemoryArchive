@@ -5,6 +5,7 @@ import {fixture} from "./fixture.mjs";
 
 const {page,reflection:r,continuity}=await import("../life/memory.mjs");
 const {finish}=await import("../life/dwelling.mjs");
+const {archive}=await import("../life/review-store.mjs");
 const {publicLine}=await import("../life/contact.mjs");
 const {loadLibrary}=await import("../life/reading.mjs");
 const feeling="这点遗憾倒让我舍不得走",wish="哪天想在屋顶放一只风筝",later="还想给风筝画上两片云";
@@ -39,11 +40,12 @@ async function live(run){
 }
 
 test("bounded receipts, adapter trimming, private feeling and wish survive restart until explicit release",()=>live(async x=>{
-  const l=x.l,req={op:"outcome",action:"hug",status:"cancelled",at:x.now};
+  const l=x.l,detail={phase:"prepare",cause:"withdrawn"};
+  const req={op:"outcome",action:"hug",status:"cancelled",at:x.now,detail};
   const mark=()=>[l.next,structuredClone(l.habitat),l.energy.meter(x.now)];
   const before=mark();
   for(const bad of [{action:"cook"},{status:"started"},{action:"HUG"},{at:true},{at:x.now-121},
-      {at:x.now+1},{words:"test"},{client:"fake"},{action:["hug"]}]){
+      {detail:{phase:"no"}},{detail:{...detail,comment:"untrusted"}},{at:x.now+1},{words:"test"},{client:"fake"},{action:["hug"]}]){
     assert.equal((await l.signal({...req,...bad},x.now)).ok,false);
   }
   assert.deepEqual(l.retrospect.events,[]);
@@ -53,11 +55,13 @@ test("bounded receipts, adapter trimming, private feeling and wish survive resta
   assert.equal(l.question(x.now).review,undefined);
   await x.reboot();
 
+  assert.deepEqual(archive(x.l.home,x.now).receipts,[{action:"hug",status:"cancelled",at:x.now,detail}]);
   const reflect=text=>q=>({review:{refs:[q.review.events.find(e=>e.action==="hug").id],feeling},
     wish:{text}});
   const trimmed=await x.step(reflect(wish),{shown:false});
   assert.equal(trimmed.q.review.events.length,1);
   assert.equal(trimmed.q.review.events[0].status,"cancelled");
+  assert.ok(!Object.hasOwn(trimmed.q.review.events[0],"detail"));
   assert.ok(!trimmed.q.allowed.includes("fly_kite"));
   assert.ok(!trimmed.row.review);
   assert.deepEqual(x.l.retrospect.memories,[]);

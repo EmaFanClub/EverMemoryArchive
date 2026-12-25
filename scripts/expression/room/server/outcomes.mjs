@@ -1,3 +1,4 @@
+import {planDetail} from "../../../../packages/ema/src/action-plan.ts";
 import {hd0Stage,hd0House} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import {contactBridge} from "./contact.mjs";
 
@@ -12,13 +13,14 @@ export function outcomeBroker(host,{bridge=contactBridge(host),now=Date.now}={})
   const tickets=new Map(),seen=new Map();
   let tail=Promise.resolve(),waiting=0,closed=false;
   const key=(source,id)=>source+":"+id;
-  function finish(k,status){
+  function finish(k,status,detail){
     const ticket=tickets.get(k);
     if(closed||!ticket)return false;
     clearTimeout(ticket.timer);
     tickets.delete(k);
     if(waiting>=12)return false;
     const packet={op:"outcome",action:ticket.action,status,at:Math.floor(now()/1000)};
+    if(detail)packet.detail=detail;
     waiting++;
     tail=tail.then(()=>bridge.outcome(packet)).catch(()=>{}).finally(()=>waiting--);
     return true;
@@ -37,12 +39,14 @@ export function outcomeBroker(host,{bridge=contactBridge(host),now=Date.now}={})
       tickets.set(k,{client,action,timer,until:now()+510000});
     },
     receive(x){
-      if(!x||Object.keys(x).some(k=>!["client","source","id","status"].includes(k))||
+      if(!x||Object.keys(x).some(k=>!["client","source","id","status","detail"].includes(k))||
           !ends.has(x.status)||!["resident","studio"].includes(x.source)||
           (x.source==="resident"?!Number.isSafeInteger(x.id):typeof x.id!=="string"))return false;
       const k=key(x.source,x.id),t=tickets.get(k);
       if(!t||t.client!==x.client||now()>=t.until)return false;
-      return finish(k,x.status);
+      const detail=planDetail(x.status,x.detail);
+      if(Object.hasOwn(x,"detail")&&!detail)return false;
+      return finish(k,x.status,detail);
     },
     drain:()=>tail,
     close(){

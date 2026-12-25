@@ -314,7 +314,7 @@ export class Life {
       if (typeof plan.note==="string" && reflection.copies(plan.note,[...this.retrospect.memories.map(m=>m.feeling),plan.review]))
         delete plan.note;
       const proposal=reflection.accept(this,q,answer,j.key);
-      j.safe(j.selected,plan);
+      j.safe(j.selected,plan,answer.lifeUpdate?.audit);
       const [edit,reading]=await this.run_plan(plan,clock(),{offered,interval});
       this.turn.edit=edit;
       const now=clock();

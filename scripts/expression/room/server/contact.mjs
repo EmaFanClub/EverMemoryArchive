@@ -1,3 +1,4 @@
+import {planDetail} from "../../../../packages/ema/src/action-plan.ts";
 import { residentNode } from "./identity.mjs";
 import {houseIds,sharedIds} from "../scene/household-state.mjs";
 import {hd0Local,hd0Labels,isHD0VisitorActivity} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
@@ -140,10 +141,11 @@ export function contactBridge(host,{launch=spawn}={}){
       return transmit({op:'eye',client,id,image,marks:input.marks});
     },
     // Not a signalPacket: the page never supplies the outbound record.
-    outcome({op,action,status,at}){
+    outcome({op,action,status,at,detail}){
+      const step=planDetail(status,detail);
       return op==="outcome"&&integer(at)&&Object.hasOwn(hd0Labels,action)&&
         ["completed","cancelled","failed","rejected","unconfirmed"].includes(status)?
-        transmit({op,action,status,at}):Promise.resolve(fail("invalid"));
+        transmit({op,action,status,at,...(step?{detail:step}:{})}):Promise.resolve(fail("invalid"));
     },
     close(){closed=true;reset();}
   };

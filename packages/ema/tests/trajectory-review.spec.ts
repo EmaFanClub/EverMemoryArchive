@@ -54,3 +54,65 @@ it("private fields, expired facts, ambiguous duplicate ids and future turns are 
     expect(reviewTag(s)).toBeUndefined();
   expect(()=>reviewTrajectory([],{...scope,days:91})).toThrow();
 });
+
+it("connects only named choices to their own receipts, not proximity, wishes or an available menu",()=>{
+  const x={goalSource:1,goalAction:"read"} as const;
+  const reach={ref:4,source:1};
+  const before=fact(1,0,{course:{...x,goal:"formed",...reach,change:"formed"}});
+  const wait=fact(2,1,{course:{...x,goal:"blocked",...reach,change:"wait"}});
+  const attempt=fact(3,2,{course:{...x,goal:"possible",...reach,change:"attempt",channel:"voice"}});
+  const unrelated=fact(4,3,{action:"read",result:"completed"});
+  const uncommitted=fact(5,4,{encounter:true,course:{...x,goal:"attempted"}});
+  const last=fact(6,5,{action:"read",result:"cancelled",course:{...x,goal:"chosen"}});
+  const rows=[before,wait,attempt,unrelated,uncommitted,last];
+  const snapshot=JSON.stringify(rows);
+  const report=reviewTrajectory([src([...rows].reverse()),src(rows)],scope);
+  expect(JSON.stringify(rows)).toBe(snapshot);
+  expect(report.intentions.map(t=>t.steps.map(s=>s.step))).toEqual([
+    ["formed","blocked","possible","attempted","chosen"],["formed","wait","attempt"],
+  ]);
+  const [a,b]=report.intentions;
+  expect(a.steps.at(-1)).toMatchObject({turn:6,result:"cancelled"});
+  expect(b.steps.at(-1)).toMatchObject({turn:3,result:"unconfirmed"});
+  expect(report.unmatched).toBe(0);
+  expect(reviewTrajectory([src([before]),src([last],"elsewhere")],scope).unmatched).toBe(1);
+  const dropped=fact(2,1,{course:{...x,goal:"dropped"}});
+  const late=reviewTrajectory([src([before,dropped,last])],scope);
+  expect(late.unmatched).toBe(1);
+  expect(late.intentions.find(t=>t.kind==="activity")?.steps.at(-1)?.step).toBe("dropped");
+});
+
+it("keeps replacements separate and treats a missing origin or a conflicting attempt as unknown",()=>{
+  const first=fact(1,0,{course:{goalSource:1,goal:"formed",goalAction:"read",change:"formed",source:1,ref:1}});
+  const second=fact(2,1,{course:{goalSource:2,goal:"formed",goalAction:"post",goalReplaces:1,
+    change:"replaced",ref:2,source:2,replaces:1}});
+  const corrupt=fact(3,2,{course:{goalSource:2,goal:"chosen",goalAction:"read",change:"attempt",ref:1,source:2}});
+  const result=reviewTrajectory([src([first,second,corrupt])],scope);
+  expect(result.intentions).toHaveLength(4);
+  expect(result.intentions.filter(t=>t.source===1).map(t=>t.steps.at(-1)?.step)).toEqual(["superseded","superseded"]);
+  expect(result.unmatched).toBe(2);
+  const unrelated={...src([first]),actor:"elsewhere"};
+  expect(reviewTrajectory([unrelated,src([corrupt])],scope).intentions).toHaveLength(0);
+  expect(reviewTrajectory([src([{...first,course:{...first.course,goalAction:"unregistered"}}])],scope)
+    .intentions.map(t=>t.kind)).toEqual(["contact"]);
+});
+
+it("does not let a contextual encounter or a forged fresh contact finish an older intention",()=>{
+  const contact={ref:7,source:1,change:"formed"} as const;
+  const goal={goalSource:1,goalAction:"read"} as const;
+  const rows=[
+    fact(1,0,{course:{...contact,...goal,goal:"formed"}}),
+    fact(2,300,{encounter:true,action:"read",result:"completed",
+      course:{...contact,...goal,goal:"chosen"}}),
+    fact(3,310,{encounter:true,course:{...contact,change:"attempt",channel:"outside",delivery:"sent"}}),
+    fact(4,320,{action:"read",course:{...goal,goal:"chosen"}}),
+    fact(5,330,{course:{source:5,ref:8,change:"unavailable"}})
+  ];
+  const result=reviewTrajectory([src(rows)],scope);
+  expect(result.unmatched).toBe(2);
+  expect(result.intentions.map(t=>t.steps.map(s=>s.step))).toEqual([
+    ["unavailable"],["formed","chosen"],["formed","attempt"],
+  ]);
+  expect(result.intentions[2].steps.at(-1)?.result).toBe("sent");
+  expect(result.routines.map(r=>[r.label,r.count])).toEqual([["park/walk",2]]);
+});

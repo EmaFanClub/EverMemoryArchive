@@ -102,13 +102,19 @@ export function snapshot(l,now,previous=[],spoken=null){
   return {at:now,current,events:[...events,...said.slice(-4)].filter(e=>now-86400000<=e.at&&e.at<=now)};
 }
 
+// The controller increments the habitat revision once per applied step. A
+// later device movement has a separate revision; never borrow it as proof.
+export function committedStep(packet) {
+  const after=Object.hasOwn(packet,"atCommit")?packet.atCommit:packet.after;
+  const rev=number(packet.before?.revision);
+  return rev!==null && number(after?.revision)===rev+1 ? after : null;
+}
+
 export function _observed_transition(packet){
   // A selected plan alone is not evidence. Later device travel must neither
   // invalidate nor create the witness for the originally committed action.
-  const {before,plan}=packet,after=Object.hasOwn(packet,"atCommit")?packet.atCommit:packet.after;
-  if(!record(before)||!record(after)||!record(plan))return null;
-  const rev=number(before.revision);
-  if(rev===null||number(after.revision)!==rev+1)return null;
+  const {before,plan}=packet,after=committedStep(packet);
+  if(!after||!record(plan))return null;
   if(!PLACES.includes(before.at)||!PLACES.includes(after.at)||after.at!==(plan.to||before.at))return null;
   const held=before.hand,current=after.hand;
   if([held,current].some(v=>v!==null&&book(v)===null))return null;
@@ -130,6 +136,16 @@ export function _observed_transition(packet){
   return null;
 }
 
+// Both the retrospective view and the actor feed use the same witness.
+export function leaseStage(p,issued,now){
+  const {action,stage,start,until,at}=p.execution??{};
+  if(typeof action!=="string"||!Object.hasOwn(DURATION,action)||p.plan?.action!==action||
+      ![start,until].every(positive)||start<issued||start>p.end||until<=start||until-start>DURATION[action])return;
+  if(stage==="started" && at===undefined)return stage;
+  if(!positive(at)||at<start||at>until||at>now)return;
+  if(stage==="cancelled"||stage==="completed"&&at===until)return stage;
+}
+
 export function* _terminal(rows,now){
   // Immediate changes require a state witness; leased work must have a
   // matching terminal Journal.result, not merely a planned finishing time.
@@ -144,11 +160,10 @@ export function* _terminal(rows,now){
       if(action)yield [p.end,key,p.end,action,"completed"];
       continue;
     }
-    const {action,stage,start,until,at}=p.execution??{};
-    if(typeof action!=="string"||!Object.hasOwn(DURATION,action)||p.plan?.action!==action||
-        !["completed","cancelled"].includes(stage)||![start,until,at].every(positive)||
-        start<issued||start>p.end||until<=start||until-start>DURATION[action]||
-        at<start||at>until||(stage==="completed"&&at!==until)||at<=now-EVENT_WINDOW||at>now)continue;
+    const stage=leaseStage(p,issued,now);
+    if(!stage||stage==="started")continue;
+    const {action,start,at}=p.execution;
+    if(at<=now-EVENT_WINDOW)continue;
     yield [at,key,start,action,stage];
   }
 }

@@ -205,7 +205,7 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
     if(chosen && menu.includes(chosen) && Number.isSafeInteger(actionMs) && actionMs>Math.max(0,clock()-started) && r.focus!=="stay" && !s.house.chatPending &&
       s.house.turn===epoch && !(s.now<s.house.quietUntil) &&
       current().ai?.residentSkill?.(s,menu,chosen,r.id,globalThis.document?.documentElement?.hasAttribute?.("data-outcomes")
-        ? status=>{void api("action-outcome",{source:"resident",id:r.id,status}).catch(()=>{});} : undefined)){
+        ? (status,detail)=>{void api("action-outcome",{source:"resident",id:r.id,status,...(detail?{detail}:{})}).catch(()=>{});} : undefined)){
       active=null;
       note('轨迹 #'+r.id+` · ${residentLabel}主动`+hd0Labels[chosen]);
       return;

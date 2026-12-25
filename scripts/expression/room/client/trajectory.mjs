@@ -218,8 +218,18 @@ const actionName=id=>names[id]??hd0Labels[id]??id;
 const factState={applied:"已执行这一步",completed:"已完成",started:"仅开始",cancelled:"中断",failed:"未完成",unconfirmed:"结果未知"};
 const pointer=p=>p.action==="studio_os"?p.day.slice(5)+" "+stamp(p.at).slice(0,5)+" · 工坊角色感受":p.day.slice(5)+" "+stamp(p.at).slice(0,5)+" · #"+p.turn+" "+actionName(p.action)+" · "+factState[p.result];
 
+export function outcomeHint(r){
+  const causes={withdrawn:"她主动撤回",permission:"权限不可用",changed:"现场变化",
+    interrupted:"中途停止",busy:"暂忙",expired:"超时"};
+  const phase=r.detail?.phase==="prepare"?"准备阶段":r.detail?.phase==="perform"?"执行阶段":"";
+  const reason=causes[r.detail?.cause];
+  const status=r.status==="rejected"?"未执行":factState[r.status];
+  return [when(r.at),actionName(r.action),phase,r.status==="cancelled"&&reason?null:status,reason]
+    .filter(Boolean).join(" · ");
+}
+
 function longView(host,data,refresh){
-  const title=text("header","","tr-header");
+  const title=text("div","","tr-header");
   const intro=text("div","");
   intro.append(text("h3","长期回顾"),text("small",data.through+" 止 · "+data.activeDays+" 个有记录的自然日 · "+data.turns+" 条经历"));
   const range=text("div","","tr-range");
@@ -254,7 +264,7 @@ function longView(host,data,refresh){
     if(g.days>g.examples.length)note(box,"仅列最近 5 天的代表轮次。最早见于 "+pointer(g.first));
     parent.append(box);
   }
-  if(!data.turns){
+  if(!data.turns&&!data.receipts?.length){
     note(host,"这个时段没有可用的自主决定或已识别的角色经历。");
     return;
   }
@@ -275,7 +285,33 @@ function longView(host,data,refresh){
     for(const g of data.routines)group(sub,g,actionName(g.last.action));
     a.append(sub);
   }
-  const b=area("02","想做，但世界还做不到？");
+  const b=area("02","她想做的事，后来怎样了？");
+  const steps={formed:"提出",replaced:"换了想法",superseded:"被新意图替代",wait:"等一等",
+    offered:"再次提供给她",unavailable:"尝试未获执行机会",blocked:"当时不可用",possible:"当时可选",
+    dropped:"主动放下",attempt:"尝试联系",attempted:"曾尝试",chosen:"选中"};
+  const proofs={...factState,sent:"已发送",displayed:"房间已显示",uncertain:"送达未知"};
+  for(const trail of data.intentions??[]){
+    const box=text("details",""), row=text("summary","");
+    const describe=s=>steps[s.step]+(s.result?" · "+proofs[s.result]:"");
+    const label=trail.kind==="contact"?"想联系对方":actionName(trail.action);
+    row.append(text("b",label+" · #"+trail.source),
+      text("span",describe(trail.steps.at(-1))));
+    box.append(row);
+    for(const [i,s] of trail.steps.entries()){
+      if(i===1&&trail.total>trail.steps.length)note(box,"省略中间 "+(trail.total-trail.steps.length)+" 次记录");
+      box.append(text("p","#"+s.turn+" · "+when(s.at)+" "+describe(s)));
+    }
+    b.append(box);
+  }
+  if(data.intentions?.length)note(b,"编号指向第一次提出的轮次。这里只记经过，不代表她现在还想做。");
+  if(data.unmatched)note(b,data.unmatched+" 条记录缺少可核对的来源或回执链，未串联。");
+  if(data.receipts?.length){
+    const box=text("details","","tr-fold");
+    box.append(text("summary","现场动作回执 · "+(data.moreReceipts?"最近 ":"")+data.receipts.length+" 条"));
+    note(box,"这些动作没有可核对的意图编号，单独列出。");
+    for(const r of data.receipts)box.append(text("p",outcomeHint(r)));
+    b.append(box);
+  }
   const open=data.gaps.filter(g=>g.kind==="unlisted");
   if(open.length){
     note(b,"以下牵挂可能涉及世界尚未登记的能力。需要核对，不代表她仍想做。");
@@ -311,9 +347,9 @@ function longView(host,data,refresh){
     c.append(sub);
   }
   if(data.unresolvedReferences)note(c,data.unresolvedReferences+" 条关联的来源不在可核对范围内，已排除。");
-  if(["interests","routines","gaps","links","reflections"].some(k=>data[k+"Total"]>data[k].length))
+  if(["interests","routines","gaps","links","reflections","intentions"].some(k=>data[k+"Total"]>data[k]?.length))
     note(host,"每类最多列 60 项。可缩短时间窗口核对。");
-  note(host,"北京时间 · 最近 30 天。回顾属于观察者，不写回她的记忆或人格。");
+  note(host,"北京时间 · 最近 "+data.days+" 天。回顾只供查看，不写回记忆或人格。");
 }
 
 const modes={prompt:"及时回应",balanced:"均衡",arrival:"按到达顺序"};
@@ -353,7 +389,7 @@ export function explainLetter(row){
   return {title:when(Math.floor(row.queued/1000))+" · "+evidence[row.basis],result,detail,steps};
 }
 function inboxView(host,data,load,older,newer){
-  const title=text("header","","tr-header"),caption=text("div","");
+  const title=text("div","","tr-header"),caption=text("div","");
   caption.append(text("h3","来信"),text("small","近 30 天 · 区分当轮来信与先前片段，按北京时间排列"));
   const controls=text("div","","tr-range");
   controls.style.flexWrap="wrap";

@@ -8,6 +8,9 @@ export type ReviewResult = "applied" | "started" | "completed" | "cancelled" | "
 export type ReviewEffect = "echo" | "offered" | "release";
 export interface TrajectoryFact {
   turn: number; at: number; action: string; result: ReviewResult;
+  course?: CourseEvidence;
+  /** Encounters can witness a decision, but are not independent activity samples. */
+  encounter?: boolean;
   feeling?: boolean; considered?: readonly string[];
   /** Backward reference to the actual source of a feeling. */
   ref?: number; refWorld?: string; effect?: ReviewEffect;
@@ -52,6 +55,7 @@ export interface TrajectoryReview {
   days: number; through: string; turns: number; activeDays: number; firstDay?: string;
   interests: EvidenceGroup[]; routines: EvidenceGroup[]; reflections: EvidenceGroup[]; gaps: GoalEvidence[];
   links: DecisionLink[]; unresolvedReferences: number;
+  intentions: IntentTrail[]; unmatched: number;
 }
 
 const results = new Set(["applied","started","completed","cancelled","failed","unconfirmed"]);
@@ -90,6 +94,89 @@ const calendar = (zone: string) => {
   return (seconds: number) => fmt.format(seconds*1000);
 };
 
+/**
+ * Link only actor-declared intentions. This is an observer, not a planner:
+ * the last observation is not a pending job, a preference or a motive.
+ */
+export interface CourseEvidence {
+  goal?: "formed" | "blocked" | "possible" | "attempted" | "chosen" | "dropped";
+  goalAction?: string; goalSource?: number; goalReplaces?: number;
+  change?: "formed" | "replaced" | "wait" | "offered" | "attempt" | "unavailable" | "dropped";
+  source?: number; ref?: number; replaces?: number;
+  channel?: "outside" | "voice" | "motion";
+  delivery?: "sent" | "uncertain" | "cancelled" | "displayed";
+}
+type Step = NonNullable<CourseEvidence["goal" | "change"]> | "superseded";
+export interface IntentTrail {
+  world: string; source: number; kind: "activity" | "contact"; action?: string;
+  steps: { turn: number; at: number; step: Step; result?: ReviewResult | CourseEvidence["delivery"] }[];
+}
+
+/** Finite projection at both adapter boundaries. No themes, body text or OS. */
+export function courseEvidence(raw: CourseEvidence | undefined, turn: number,
+  allowed: ReadonlySet<string>): CourseEvidence | undefined {
+  if (!raw || !positive(turn)) return;
+  const out: CourseEvidence = {};
+  if (positive(raw.goalSource) && raw.goalSource <= turn && token(raw.goalAction) &&
+      allowed.has(raw.goalAction) && ["formed","blocked","possible","attempted","chosen","dropped"].includes(raw.goal!)) {
+    out.goal=raw.goal; out.goalAction=raw.goalAction; out.goalSource=raw.goalSource;
+    if (raw.goal==="formed" && raw.goalSource===turn && positive(raw.goalReplaces) &&
+        raw.goalReplaces<turn) out.goalReplaces=raw.goalReplaces;
+  }
+  if (positive(raw.source) && raw.source<=turn && positive(raw.ref) &&
+      ["formed","replaced","wait","offered","attempt","unavailable","dropped"].includes(raw.change!)) {
+    out.change=raw.change; out.ref=raw.ref; out.source=raw.source;
+    if (raw.change==="replaced" && raw.source===turn && positive(raw.replaces) &&
+        raw.replaces<turn) out.replaces=raw.replaces;
+    if (raw.change==="attempt" && ["outside","voice","motion"].includes(raw.channel!)) {
+      out.channel=raw.channel;
+      if ((raw.channel==="outside" && ["sent","cancelled","uncertain"].includes(raw.delivery!)) ||
+          (raw.channel==="voice" && raw.delivery==="displayed")) out.delivery=raw.delivery;
+    }
+  }
+  return out.change || out.goal ? out : undefined;
+}
+
+function traceIntentions(ordered: Point[]) {
+  const found = new Map<string,IntentTrail>();
+  const refs = new Map<IntentTrail,number>();
+  let unmatched = 0;
+  for (const {p, f, catalog} of ordered) {
+    const c = courseEvidence(f.course,p.turn,catalog);
+    if (!c) continue;
+    const {world,turn,at} = p;
+    const note = (kind:IntentTrail["kind"], source:number, step:Step) => {
+      const key = world+"/"+kind+"/"+source;
+      const activity = kind==="activity";
+      let trail = found.get(key);
+      if (!trail && source===turn && (step==="formed" || !activity && ["replaced","attempt","unavailable"].includes(step))) {
+        trail={world,source,kind,steps:[],...(activity ? {action:c.goalAction} : {})};
+        if (!activity) refs.set(trail,c.ref!);
+        found.set(key,trail);
+      }
+      const last=trail?.steps.at(-1);
+      // A repeated aim can renew its original source. A newly formed
+      // contact has a fresh ref and cannot be spliced onto an earlier one.
+      if (!trail || !activity && source!==turn && (step==="formed" || step==="replaced") ||
+          last && (last.turn>=turn || ["chosen","attempt","dropped","superseded"].includes(last.step)) ||
+          (step!=="superseded" && (activity ? c.goalAction!==trail.action : c.ref!==refs.get(trail))) ||
+          step==="chosen" && (f.encounter || p.action!==trail.action || f.menu && !f.menu.includes(p.action))) {
+        unmatched++; return;
+      }
+      // An action result only witnesses that exact choice. A delivered message
+      // is not a read receipt, and a different action in this turn is unrelated.
+      const result = step==="chosen" ? p.result : step==="attempted" ? "unconfirmed" :
+        step==="attempt" ? c.delivery??"unconfirmed" : undefined;
+      trail.steps.push({turn,at,step,...(result ? {result} : {})});
+    };
+    if (c.goalReplaces) note("activity",c.goalReplaces,"superseded");
+    if (c.replaces) note("contact",c.replaces,"superseded");
+    if (c.goal && c.goalSource) note("activity",c.goalSource,c.goal);
+    if (c.change && c.source) note("contact",c.source,c.change);
+  }
+  return {intentions:[...found.values()].sort((a,b)=>b.steps.at(-1)!.at-a.steps.at(-1)!.at),unmatched};
+}
+
 export function reviewTrajectory(sources: readonly ReviewSource[], opt: ReviewOptions): TrajectoryReview {
   if (!opt.actor || !opt.space || !positive(opt.now) || !positive(opt.days) || opt.days>90)
     throw new Error("Invalid private review scope or time window");
@@ -127,6 +214,7 @@ export function reviewTrajectory(sources: readonly ReviewSource[], opt: ReviewOp
   const dayBefore=new Date(Date.parse(through)-86400000).toISOString().slice(0,10);
   for (const item of ordered) {
     const {p,f,catalog,finding}=item;
+    if (f.encounter) continue;
     const context=token(f.situation)?p.world+"/"+f.situation:"";
     if(context && done(p)){
       const history=histories.get(context)??[];
@@ -149,7 +237,7 @@ export function reviewTrajectory(sources: readonly ReviewSource[], opt: ReviewOp
     }
     if (!positive(f.ref) || !["echo","offered","release"].includes(f.effect??"")) continue;
     const previous=points.get((f.refWorld??p.world)+"/"+f.ref);
-    if (!previous || previous.p.at>=p.at || previous.f.feeling!==true) {
+    if (!previous || previous.f.encounter || previous.p.at>=p.at || previous.f.feeling!==true) {
       unresolvedReferences++;
       continue;
     }
@@ -180,5 +268,5 @@ export function reviewTrajectory(sources: readonly ReviewSource[], opt: ReviewOp
   }).sort(rank);
   return {days:opt.days,through,turns:points.size,activeDays:new Set(ordered.map(x=>x.p.day)).size,
     firstDay:ordered[0]?.p.day,interests:repeated(topics),routines:repeated(actions),reflections:repeated(cited),gaps,
-    links:links.reverse(),unresolvedReferences};
+    links:links.reverse(),unresolvedReferences,...traceIntentions(ordered)};
 }

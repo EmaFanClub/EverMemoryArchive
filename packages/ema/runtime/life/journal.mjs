@@ -1,5 +1,6 @@
 // A transcript of typed effects, never an input to a decision. One attempt has
 // one row, even when a lease, device or renderer confirms it much later.
+import {planEvidence} from "../../src/action-plan.ts";
 import {chmodSync, closeSync, lstatSync, openSync} from "node:fs";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
@@ -121,6 +122,11 @@ function update(j,key,edit,cutoff=-1){
   });
 }
 
+function prune(db,now){
+  db.prepare("DELETE FROM rounds WHERE started<=?").run(now-TTL);
+  db.prepare("DELETE FROM plan_receipts WHERE at<=?").run(now-TTL);
+}
+
 export class Journal {
   constructor(home,now){
     this.file=join(home,NAME);
@@ -156,8 +162,11 @@ export class Journal {
       db.exec(`CREATE TABLE IF NOT EXISTS rounds(id INTEGER PRIMARY KEY AUTOINCREMENT,
         started INTEGER NOT NULL,status TEXT NOT NULL,packet TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS cutoff ON rounds(started);
+        CREATE TABLE IF NOT EXISTS plan_receipts(
+          at INTEGER NOT NULL,action TEXT NOT NULL,status TEXT NOT NULL,
+          phase TEXT,cause TEXT, PRIMARY KEY(at,action,status));
         UPDATE rounds SET status='interrupted' WHERE status='running'`);
-      db.prepare("DELETE FROM rounds WHERE started<=?").run(now-TTL);
+      prune(db,now);
     });
     this.expire=now+60;
   }
@@ -178,13 +187,23 @@ export class Journal {
   }
 
   clean(now){
-    write(this,db=>db.prepare("DELETE FROM rounds WHERE started<=?").run(now-TTL));
+    write(this,db=>prune(db,now));
   }
 
   prune(now){
     if(now<this.expire)return;
     this.expire=Math.trunc(now)+60;
     this.safe(this.clean,Math.trunc(now));
+  }
+
+  // A broker receipt has no public correlation ID. Never match it to a
+  // nearby life turn, advance the decision cursor, or wait for a reflection.
+  witnessed(input){
+    const row=planEvidence(input,ROOM);
+    if(!row)return false;
+    const {at,action,status,detail}=row;
+    return write(this,db=>db.prepare("INSERT OR IGNORE INTO plan_receipts VALUES(?,?,?,?,?)")
+      .run(at,action,status,detail?.phase??null,detail?.cause??null).changes===1);
   }
 
   result(job){
@@ -259,8 +278,12 @@ export class Journal {
     const change=one(a.change,["none","wait","offered","formed","replaced","attempt","dropped","unavailable"]);
     if(!change||!one(company,["unknown","away","occupied","near","present"]))return;
     const d={change,company,opening:extra===true};
-    for(const k of ["source","ref","duration","delay"])if(number(a[k]))d[k]=a[k];
+    for(const k of ["source","ref","replaces","duration","delay"])if(number(a[k]))d[k]=a[k];
     if(one(a.goal,["formed","dropped","chosen","possible","blocked"]))d.goal=a.goal;
+    if(d.goal&&one(a.goalAction,ACTIONS)&&number(a.goalSource)){
+      d.goalAction=a.goalAction;d.goalSource=a.goalSource;
+      if(number(a.goalReplaces))d.goalReplaces=a.goalReplaces;
+    }
     if(one(a.channel,["outside","voice","motion"]))d.channel=a.channel;
     if(Array.isArray(a.media))d.media=pick(["phone","computer"],a.media);
     const m=a.medium;
@@ -327,8 +350,13 @@ export class Journal {
       effect:one(meta.effect,["offered","echo","release"]),wishes:list(meta.wishes,3).filter(v=>number(v))};
   }
 
-  selected(plan){
+  selected(plan,audit){
     this.data.plan=choice(plan);
+    // Checkpoint the reference, not a new intention. If execution fails or the
+    // host stops here it did not consume the goal, and no effect is confirmed.
+    if(audit?.goal==="chosen"&&number(audit.goalSource)&&audit.goalSource<this.key&&
+       audit.goalAction===this.data.plan?.action&&this.data.sense?.actions?.includes(audit.goalAction))
+      this.data.trySource=audit.goalSource;
     this.checkpoint("execute");
   }
 

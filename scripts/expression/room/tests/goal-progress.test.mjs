@@ -16,16 +16,16 @@ const frame=(r=1,id="sleep")=>({
  home:{v:1,rev:r,active:id?[id,1797696100,1797699000]:null,available:[],
  state:[0,0,0,0,2,0],plants:[[0,87],[5,3],[80,50],[15,31]]}});
 function setup(id="sleep"){
- const s=ai.initial(),result=[];
+ const s=ai.initial(),result=[],details=[];
  ai.liveStage(s);ai.setAffection(s,true);ai.setWorldObjects(s,true);
  const sync=(r=2,job=null)=>ai.mergeHome(s,frame(r,job),ai.residentPose);
  assert(sync(1,id));
  const tick=n=>{while(n-->0)ai.step(s,{x:0,z:0},cfg,1/30);};
  const turn=ai.offerTurn(s);
  const answer=(commit=async()=>({ok:true,serial:2}),skill="hug",present)=>ai.answerTurn(s,turn,{skill},randomUUID(),commit,present);
- turn.trace.onEnd=r=>result.push(r);
+ turn.trace.onEnd=(r,d)=>{result.push(r);details.push(d);};
  const last=()=>ai.offerTurn(s).view.feedback;
- return {s,turn,result,answer,sync,tick,last};
+ return {s,turn,result,answer,sync,tick,last,details};
 }
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 test("different world, two preparations, no implicit choice, cycle, untrusted grant or replay",()=>{
@@ -68,7 +68,7 @@ for(const [label,ack,rev,job,status] of [
 }
 for(const action of ["escape","stop","walk","disconnect","permission","withdraw"]){
  test(action+" cancels before contact, late ack and heartbeat remain inert",async()=>{
-   const {s,result,answer,sync,tick,last}=setup();
+   const {s,result,answer,sync,tick,last,details}=setup();
    let resolve,present=true;
    assert(answer(()=>new Promise(r=>resolve=r),"hug",()=>present));
    assert(!answer());assert(!ai.offerTurn(s).view.goals);
@@ -87,15 +87,18 @@ for(const action of ["escape","stop","walk","disconnect","permission","withdraw"
    tick(1);resolve({ok:true,serial:2});await flush();
    present=true;sync();tick(720);
    assert.deepEqual(result,["cancelled"]);assert.equal(last().goal,"hug");
+   assert.deepEqual(details,[{phase:"prepare",cause:action==="withdraw"?"withdrawn":
+     action==="permission"?"permission":"interrupted"}]);
    assert(!s.house.affection&&!s.hug);
  });
 }
 test("stop after rising cancels the actual approaching actor, no resumed stack",async()=>{
- const {s,result,answer,sync,tick,last}=setup();
+ const {s,result,answer,sync,tick,last,details}=setup();
  assert(answer());await flush();assert(sync());tick(49);
  assert.equal(last().status,"acting");assert(s.house.affection);
  ai.pauseCompany(s);tick(700);
  assert.deepEqual(result,["cancelled"]);assert.equal(last().status,"cancelled");
+ assert.equal(details[0].phase,"perform");assert.notEqual(details[0].cause,"withdrawn");
  assert(!s.house.affection&&!s.hug&&!s.house.dwelling.active);
 });
 test("fresh frame before ACK, no standing until release observed; one real seat exit",async()=>{

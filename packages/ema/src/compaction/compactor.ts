@@ -20,6 +20,7 @@ import type {
   SceneMemoryIndexItem,
   SceneWindow,
 } from "../cognition/types.js";
+import { observedOS } from "../cognition/turn-evidence.js";
 import {
   type LlmCallOptions,
   PenguinServerLLMClient,
@@ -136,10 +137,14 @@ export class EmaMemoryCompactor {
     const target = this.config.targetCharacter;
     const callMetrics: LlmCallMetrics[] = [];
 
+    // Training annotations may inform a training scene, never a live one.
+    const osForScene = (it: MemoryItem) =>
+      it.origin === "training" ? it.committedOS : observedOS(it);
+    const hasOS = items.some(osForScene);
     const trajectoryText = items
       .map(
         (it) =>
-          `[Turn ${it.turnIndexInScene}]\n${it.inputText}\n【${target}】(内心OS): （${it.committedOS}）\n【${target}】: ${it.gtActionText}`,
+          `[Turn ${it.turnIndexInScene}]\n${it.inputText}\n【${target}】(内心OS): （${osForScene(it) || "未记录"}）\n【${target}】: ${it.gtActionText}`,
       )
       .join("\n\n");
 
@@ -154,7 +159,7 @@ export class EmaMemoryCompactor {
           ? `\n## 遗漏细节强制补全要求 (Self-Healing Reflection Recovery)\n上一轮压缩遗漏了以下关键信息，本次压缩必须将其完整融入 summary 或 keyFacts 中：\n- ${extraRecoveryHint}`
           : ``,
         ``,
-        `## 本场景完整交互轨迹 (含内心 OS 与真实回复 Action)`,
+        `## 交互轨迹：未记录的 OS 不补写、不推断。全段未记录时 innerOSArc 留空。`,
         trajectoryText.slice(0, 14000),
         scene.trailingText ? `\n## 场景尾声旁白与对话\n${scene.trailingText.slice(0, 2000)}` : ``,
         ``,
@@ -176,10 +181,10 @@ export class EmaMemoryCompactor {
         keyFacts?: string[];
       }>(res.text);
       const summary = (parsed.summary || "").trim();
-      const innerOSArc = (parsed.innerOSArc || "").trim();
-      if (!summary || !innerOSArc) {
+      const innerOSArc = hasOS ? (parsed.innerOSArc || "").trim() : "";
+      if (!summary) {
         throw new Error(
-          `Invalid compaction output for scene ${scene.sceneId}: missing non-empty summary or innerOSArc`,
+          `Invalid compaction output for scene ${scene.sceneId}: missing non-empty summary`,
         );
       }
 
@@ -209,7 +214,7 @@ export class EmaMemoryCompactor {
       ): Promise<{ score: number; missing: string }> => {
         const sampleTurns = items.slice(0, 6).map((it) => ({
           input: it.inputText.slice(0, 220),
-          os: it.committedOS,
+          os: osForScene(it),
           action: it.gtActionText,
         }));
         const reflectPrompt = [
@@ -326,7 +331,7 @@ export class EmaMemoryCompactor {
       `要求：`,
       `1. title（不超过18字）：为这一阶段的共同经历起一个富有画面感的标题。`,
       `2. summary（不超过220字）：串联这 ${l0Batch.length} 幕的核心事件脉络、重要互动与关键转折。`,
-      `3. emotionalEvolutionArc（不超过80字）：提炼这一阶段中我对${protagonist}的情感变化与认知深化轨迹。`,
+      "3. emotionalEvolutionArc（不超过80字）：仅归纳有记录的内心变化；所有场景均无记录时留空，不从行为倒推心情。",
       `4. consolidatedKeyFacts（3～6条）：对各幕的 keyFacts 进行去重、合并与提炼，保留必须长期铭记的核心事实、习惯喜好与约定。`,
       ``,
       `## 待归并的 Level-0 场景记忆列表`,
@@ -364,10 +369,11 @@ export class EmaMemoryCompactor {
 
     const title = (parsed.title || "").trim();
     const summary = (parsed.summary || "").trim();
-    const emotionalEvolutionArc = (parsed.emotionalEvolutionArc || "").trim();
-    if (!title || !summary || !emotionalEvolutionArc) {
+    const emotionalEvolutionArc = l0Batch.some(s => s.innerOSArc?.trim())
+      ? (parsed.emotionalEvolutionArc || "").trim() : "";
+    if (!title || !summary) {
       throw new Error(
-        `Invalid L1 epoch rollup output for ${epochId}: missing title, summary, or emotionalEvolutionArc`,
+        `Invalid L1 epoch rollup output for ${epochId}: missing title or summary`,
       );
     }
 

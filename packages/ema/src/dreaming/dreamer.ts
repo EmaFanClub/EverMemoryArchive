@@ -11,7 +11,7 @@
  * - Phase 2 (Hindsight Evaluation, Anti-OOC Drift Audit & Anchor-Preserving Evolution):
  *   Evaluates daytime scenes using subsequent user reactions (`Input_{t+1..t+k}`) and
  *   synthesizes counterfactual targets `<OS_t^*, a_t^dream>`. Mutates P_{u,v} -> P_{u+1,0}
- *   using Anchor-Preserving Modulation when drift or low scores are observed.
+ *   using Anchor-Preserving Modulation only when refinement was explicitly enabled.
  * - Phase 3 (Counterfactual Dream Replay & Anchor Regression Gate):
  *   Replays the counterfactual scene window (and optional anchor benchmark scenes) under
  *   candidate P'; commits to `AGENTS.md` if and only if replay quality improves AND
@@ -68,7 +68,9 @@ export interface EmaDreamerConfig {
   };
   companionAgentId: string;
   evaluatorAgentId?: string;
-  /** Daytime mean score threshold below which persona mutation is triggered (default: 84) */
+  /** Opt into gated calibration. Scores and drift alone do not grant permission. */
+  allowPersonaRefinement?: boolean;
+  /** Trigger threshold for opted-in calibration (default: 84) */
   mutationScoreThreshold?: number;
   /** Minimum acceptable score on anchor regression benchmark scenes (default: 78) */
   anchorMinScore?: number;
@@ -246,7 +248,7 @@ export class EmaDreamEngine {
 
     const consolidatedFactCount = this.consolidateMemoryIndexFacts(state);
 
-    // Gather un-dreamed scene trajectories from SQLite cold archive (or synthesize from recent L0 items)
+    // Replay actual archived turns, not calibration targets or training examples.
     const archiveDbPath = this.config.archiveDbPath || this.config.archiveJsonlPath;
     const archivedRecords = archiveDbPath
       ? readColdArchiveRecords(archiveDbPath)
@@ -261,7 +263,9 @@ export class EmaDreamEngine {
     }> = [];
 
     for (const rec of archivedRecords) {
-      if (!dreamedSet.has(rec.sceneId) && rec.items && rec.items.length > 0) {
+      if (!dreamedSet.has(rec.sceneId) && Array.isArray(rec.items) &&
+          rec.items.every(it => it?.origin === "live" && typeof it.gtActionText === "string") &&
+          rec.items.some(it => it.gtActionText.trim())) {
         candidateScenes.push({
           sceneId: rec.sceneId,
           title: rec.title,
@@ -301,8 +305,8 @@ export class EmaDreamEngine {
       allMetrics.push(...hindsight.metrics);
 
       const sceneMean =
-        hindsight.calibratedItems.reduce((s, x) => s + x.combinedScore, 0) /
-        Math.max(1, hindsight.calibratedItems.length);
+        hindsight.evaluations.reduce((s, x) => s + x.combinedScore, 0) /
+        Math.max(1, hindsight.evaluations.length);
 
       for (const ev of hindsight.evaluations) {
         totalScoreSum += ev.combinedScore;
@@ -310,15 +314,7 @@ export class EmaDreamEngine {
         if (ev.driftDetected) driftFailureCount++;
       }
 
-      // Enrich the L0 memory index item's innerOSArc with hindsight-calibrated OS if available
-      const matchingL0 = state.memoryIndex.find((m) => m.sceneId === sc.sceneId);
-      if (matchingL0 && hindsight.evaluations.length > 0) {
-        const refinedOS = hindsight.evaluations[hindsight.evaluations.length - 1].synthesizedDreamOS;
-        if (refinedOS && refinedOS.length <= 80) {
-          matchingL0.innerOSArc = refinedOS;
-        }
-      }
-
+      // Counterfactuals are replay candidates, never corrections to lived history.
       if (!worstSceneForReplay || sceneMean < worstSceneForReplay.meanScore) {
         worstSceneForReplay = {
           counterfactualScene: hindsight.counterfactualScene,
@@ -331,7 +327,7 @@ export class EmaDreamEngine {
     }
 
     const meanDaytimeScore =
-      evaluatedTurnCount > 0 ? Number((totalScoreSum / evaluatedTurnCount).toFixed(1)) : 88.0;
+      evaluatedTurnCount > 0 ? Number((totalScoreSum / evaluatedTurnCount).toFixed(1)) : null;
 
     // =========================================================================
     // Phase 3: Anchor-Preserving Persona Evolution & Counterfactual Replay Gate
@@ -341,13 +337,13 @@ export class EmaDreamEngine {
     let replayScoreBefore: number | undefined;
     let replayScoreAfter: number | undefined;
     let anchorBenchmarkScore: number | undefined;
-    let gatePassed = true;
+    let gatePassed: boolean | null = null;
 
     const shouldAttemptMutation =
-      worstSceneForReplay !== null &&
-      (meanDaytimeScore < this.config.mutationScoreThreshold ||
-        driftFailureCount > 0 ||
-        this.config.forcePersonaRefinement);
+      worstSceneForReplay !== null && meanDaytimeScore !== null &&
+      (this.config.forcePersonaRefinement === true ||
+        (this.config.allowPersonaRefinement === true &&
+          (meanDaytimeScore < this.config.mutationScoreThreshold || driftFailureCount > 0)));
 
     if (shouldAttemptMutation && worstSceneForReplay) {
       replayScoreBefore = Number(worstSceneForReplay.meanScore.toFixed(1));

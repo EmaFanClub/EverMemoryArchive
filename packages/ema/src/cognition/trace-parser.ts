@@ -160,7 +160,6 @@ export function parseSessionTraceTurns(
     rawText: string;
     toolOutputs: string[];
     postLog: WorldPostLog;
-    thinkingChunks: string[];
     textChunks: string[];
   } | null = null;
 
@@ -218,6 +217,7 @@ export function parseSessionTraceTurns(
       return;
     }
 
+    let ambiguousSource = !!wake;
     let sender = defaultSender;
     let channel = defaultChannel;
     let inputText = rawUserText;
@@ -242,6 +242,11 @@ export function parseSessionTraceTurns(
         sender = nameMatch[1].trim();
       }
       const msgMatches = [...current.matchAll(/<Message\b([^>]*)>([\s\S]*?)<\/Message>/gi)];
+      // Speaker numbers are only local to a batch. A display name shared
+      // by several people or a background exchange cannot witness a reply.
+      ambiguousSource = msgMatches.length > 1 || sender === "多人" ||
+        (!!envelope && (!nameMatch || !channelHint || !msgMatches.length)) ||
+        msgMatches.some(m => /\s(?:speaker\s*=|replyTo\s*=\s*["'](?:unresolved|member)["'])/i.test(m[1]));
       if (msgMatches.length > 0) {
         inputText = msgMatches
           .map((m) => {
@@ -269,45 +274,19 @@ export function parseSessionTraceTurns(
     }
 
     const rawAssistantText = pendingUser.textChunks.join("\n").trim();
-    const osTagMatch = rawAssistantText.match(/<OS>([\s\S]*?)<\/OS>/i);
-    const actionTagMatch = rawAssistantText.match(/<Action>([\s\S]*?)<\/Action>/i);
-
-    let latentOS = "";
-    let actionText = rawAssistantText;
-
-    if (routed || pendingUser.postLog.attempted) {
-      actionText = messages.join("\n");
-      if (osTagMatch) {
-        latentOS = osTagMatch[1].trim();
-      } else if (pendingUser.thinkingChunks.length > 0) {
-        latentOS = pendingUser.thinkingChunks
-          .join(" ")
-          .replace(/\*\*[^*]+\*\*/g, "")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, 260);
-      }
-    } else if (osTagMatch && actionTagMatch) {
-      latentOS = osTagMatch[1].trim();
-      actionText = actionTagMatch[1].trim();
-    } else {
-      actionText = rawAssistantText
-        .replace(/<OS>[\s\S]*?<\/OS>/gi, "")
-        .replace(/<\/?Action>/gi, "")
-        .trim();
-      if (osTagMatch) {
-        latentOS = osTagMatch[1].trim();
-      } else if (pendingUser.thinkingChunks.length > 0) {
-        latentOS = pendingUser.thinkingChunks
-          .join(" ")
-          .replace(/\*\*[^*]+\*\*/g, "")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, 260);
-      } else {
-        latentOS = "（静静倾听着对方的话语，在心里温和地整理回应的思绪）";
-      }
-    }
+    // Only a single leading actor tag is evidence. Provider thinking, tool
+    // output, quoted examples and inferred feelings are not actor speech.
+    const os = rawAssistantText.match(/^<OS>([\s\S]*?)<\/OS>/i);
+    const latentOS = os && !/<\/?(?:OS|Action)>/i.test(os[1]) &&
+      !/<\/?OS>/i.test(rawAssistantText.slice(os[0].length)) ? os[1].trim() : "";
+    // Strip annotations before selecting explicit speech. Keep every
+    // completed segment but never import trailing notes or partial drafts.
+    const speech = rawAssistantText.replace(/<OS>[\s\S]*?(?:<\/OS>|$)/gi, "");
+    const actionText = routed || pendingUser.postLog.attempted ? messages.join("\n")
+      : /^\s*<Action>/i.test(speech)
+        ? [...speech.matchAll(/<Action>([\s\S]*?)<\/Action>/gi)].map(m => m[1].trim()).join("\n")
+        : speech.trim();
+    // Keep the incoming turn (and stable cursor) even if no post was confirmed.
 
     const turnIndex = turns.length + 1;
     turns.push({
@@ -316,6 +295,7 @@ export function parseSessionTraceTurns(
       timestamp: pendingUser.timestamp || new Date().toISOString(),
       sender,
       channel,
+      ...(ambiguousSource ? { ambiguousSource: true } : {}),
       inputText,
       latentOS,
       actionText,
@@ -356,7 +336,6 @@ export function parseSessionTraceTurns(
         rawText: p.text,
         toolOutputs: [],
         postLog: new WorldPostLog(),
-        thinkingChunks: [],
         textChunks: [],
       };
     } else if (pendingUser && (p.type === "tool_call" || p.type === "tool_call_output")) {
@@ -365,9 +344,7 @@ export function parseSessionTraceTurns(
         pendingUser.toolOutputs.push(p.output.replace(/\s+/g, " ").trim());
       }
     } else if (pendingUser && p.role === "assistant") {
-      if (p.type === "thinking" && typeof p.thinking === "string") {
-        pendingUser.thinkingChunks.push(p.thinking);
-      } else if (p.type === "text" && typeof p.text === "string") {
+      if (p.type === "text" && typeof p.text === "string") {
         pendingUser.textChunks.push(p.text);
       }
     }

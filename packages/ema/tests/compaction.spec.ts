@@ -26,6 +26,47 @@ function makeMockMetrics() {
 }
 
 describe("EMA Memory Compaction Engine (RFC-0006)", () => {
+  it.each([
+    ["no annotation", ""],
+    ["I quoted <OS>an example</OS>", ""],
+    ["<Action><OS>not metadata</OS>yes</Action>", ""],
+    ["<OS>one</OS><OS>two</OS>ok", ""],
+    ["<OS>incomplete", ""],
+    ["<OS>mine</OS><Action>ok</Action>", "mine"],
+  ])("recognizes only explicitly authored turn annotations: %s", (text, expected) => {
+    const lines = [{ role:"user", text:"hi" }, { role:"assistant", text }]
+      .map(payload => JSON.stringify({ type:"model_msg", payload:{ ...payload, type:"text" } }));
+    expect(parseSessionTraceTurns(lines.join("\n"))[0].latentOS).toBe(expected);
+  });
+
+  it("distinguishes completed speech from drafts, trailing notes and ambiguous group turns", () => {
+    const trace = [
+      {role:"user", text:"hi"},
+      {role:"assistant", text:"<OS>mine</OS><Action>one</Action><Action>two</Action>note"},
+      {role:"user", text:"hi"},
+      {role:"assistant", text:"<Action>not finished"},
+      {role:"user", text:"<Input><Channel>group</Channel><Message>first</Message><Message>second</Message></Input>"},
+      {role:"assistant", text:"ok"},
+    ].map(p=>JSON.stringify({type:"model_msg",payload:{type:"text",...p}})).join("\n");
+    const [spoken,draft,mixed]=parseSessionTraceTurns(trace);
+    expect(spoken.actionText).toBe("one\ntwo");
+    expect(draft.actionText).toBe("");
+    expect(mixed.ambiguousSource).toBe(true);
+  });
+
+  it.each([
+    '<Name>多人</Name><Message>hi</Message>',
+    '<Name>guest</Name><Message speaker="1">hi</Message>',
+    '<Name>guest</Name><Message replyTo="unresolved">hi</Message>',
+    '<Message>hi</Message>',
+  ])("does not join local or missing speaker labels across turns: %s", body => {
+    const trace = [
+      {role:"user", text:"<Input><Channel>group</Channel>" + body + "</Input>"},
+      {role:"assistant", text:"OK"},
+    ].map(p=>JSON.stringify({type:"model_msg",payload:{type:"text",...p}})).join("\n");
+    expect(parseSessionTraceTurns(trace)[0].ambiguousSource).toBe(true);
+  });
+
   it("parses Penguin session trace JSONL into committed turns while ignoring in-flight user turns", () => {
     const traceLines = [
       JSON.stringify({
@@ -90,7 +131,7 @@ describe("EMA Memory Compaction Engine (RFC-0006)", () => {
     expect(turns).toHaveLength(2);
     expect(turns[0].turnIndex).toBe(1);
     expect(turns[0].channel).toBe("direct");
-    expect(turns[0].latentOS).toContain("Sharing my thoughts on Hermann Hesse");
+    expect(turns[0].latentOS).toBe("");
     expect(turns[0].actionText).toBe("I was reading an essay about trees by Hesse.");
 
     expect(turns[1].turnIndex).toBe(2);
@@ -270,6 +311,9 @@ describe("EMA Memory Compaction Engine (RFC-0006)", () => {
     expect(res.compressionMutatedTo?.version).toBe("C_0_1");
     expect(res.newL1Items).toHaveLength(1);
     expect(state.l1MemoryIndex[0].title).toBe("初遇与阅读时光");
+    expect(state.l1MemoryIndex[0].emotionalEvolutionArc).toContain("默契");
+    const plain = await compactor.rollupL0BatchToL1([{...res.newL0Items[0], innerOSArc:""}], 2);
+    expect(plain.epochItem.emotionalEvolutionArc).toBe("");
     expect(state.sessionTurnCursors["s1"]).toBe(2);
 
     const coldRecords = readColdArchiveRecords(archivePath);

@@ -10,11 +10,12 @@ import type {
   CompanionPersonality,
   EpochMemoryIndexItem,
   LlmCallMetrics,
-  MemoryItem,
+  ScoredMemoryItem,
   SceneMemoryIndexItem,
   SceneWindow,
   TurnBundle,
 } from "./types.js";
+import { matchedTurn } from "./turn-evidence.js";
 import type { LlmCallOptions, PenguinServerLLMClient } from "./llm-client.js";
 import {
   extractJsonFromLlm,
@@ -243,7 +244,7 @@ export async function runCompanionSceneForward(options: {
 
       for (let j = 0; j < batch.length; j++) {
         const t = batch[j];
-        const matched = parsedArr.find((item) => item?.turnId === t.id) || parsedArr[j];
+        const matched = matchedTurn(parsedArr, t.id);
         if (
           !matched ||
           typeof matched.os !== "string" ||
@@ -291,7 +292,7 @@ export async function evaluateScenePredictionsWithTarget(options: {
   objectiveEvalMode?: "advisory" | "enforced";
   objectiveEvalConfig?: Partial<ObjectiveEvalConfig>;
 }): Promise<{
-  items: MemoryItem[];
+  items: ScoredMemoryItem[];
   metrics: LlmCallMetrics[];
 }> {
   const {
@@ -305,7 +306,7 @@ export async function evaluateScenePredictionsWithTarget(options: {
     objectiveEvalMode = "advisory",
     objectiveEvalConfig,
   } = options;
-  const items: MemoryItem[] = [];
+  const items: ScoredMemoryItem[] = [];
   const metrics: LlmCallMetrics[] = [];
 
   const objectiveEval = evaluateSceneObjectiveMetrics({
@@ -359,7 +360,7 @@ export async function evaluateScenePredictionsWithTarget(options: {
       `## 评分准则 (Rubric, 0-100分)`,
       `1. **OS 一致性 (osConsistent: boolean, osScore: 0-100)**:`,
       `   - 检查 \`predictedOS\` 是否能作为连接 \`input\` 与真实反应 \`groundTruthAction\` 的合理心理桥梁。`,
-      `   - 如果 \`predictedOS\` 与 \`groundTruthAction\` 的情感走向或潜台词矛盾，设 \`osConsistent: false\`，并在 \`committedOS\` 中给出修正后的真实内心独白 \`OS^*\`。`,
+      `   - 如果 \`predictedOS\` 与 \`groundTruthAction\` 的情感走向或潜台词矛盾，设 \`osConsistent: false\`，并在 \`committedOS\` 中给出训练用的另一种写法，不把它当成观察事实。`,
       `2. **Action 还原度与类人自然度 (actionScore: 0-100)**:`,
       `   - 语气与潜台词 (25分): 是否符合角色的人格语调、温柔度与真实情感分寸？`,
       `   - IM 类人自然度与弹性句长 (30分): 是否随输入复杂度自然缩放句长（短问短答、自然省主语、保留留白，不把自我肢体动作像广播一样念出来）？若出现 \`objectiveFlags\` 告警（如 \`LENGTH_BLOAT\`、\`COMMA_CHAINING\`、\`ADJACENT_REPEAT\`、\`NAME_CALLING_OVERUSE\`、\`LORE_STUFFING\`、\`DOUBLE_BUBBLE\`、\`ACTION_BROADCAST\`、\`CAUSAL_OVEREXPLAIN\`）或 AI 客服/咨询师三段式模板，必须对应扣分！`,
@@ -375,7 +376,7 @@ export async function evaluateScenePredictionsWithTarget(options: {
       `    "turnId": "回合ID",`,
       `    "osConsistent": true,`,
       `    "osScore": 85,`,
-      `    "committedOS": "经Teacher确认或修正后的角色真实内心OS（1句精炼心理活动）",`,
+      `    "committedOS": "仅用于训练的候选OS（1句精炼心理活动）",`,
       `    "actionScore": 82,`,
       `    "diagnostic": "简短诊断：指出predictedOS或predictedAction的优点或偏差原因"`,
       `  }`,
@@ -404,16 +405,16 @@ export async function evaluateScenePredictionsWithTarget(options: {
     for (let j = 0; j < chunk.length; j++) {
       const p = chunk[j];
       const obj = objectiveEval.perTurn[i + j];
-      const e = evalArr.find((x) => x?.turnId === p.turn.id) || evalArr[j];
-      if (!e || typeof e.osScore !== "number" || typeof e.actionScore !== "number") {
+      const e = matchedTurn(evalArr, p.turn.id);
+      if (!e || typeof e.osConsistent !== "boolean" || !Number.isFinite(e.osScore) || !Number.isFinite(e.actionScore)) {
         throw new Error(
-          `Missing valid numeric osScore/actionScore for turn ${p.turn.id} in Teacher evaluation output`,
+          `Missing unique scored evaluation or consistency flag for turn ${p.turn.id} in Teacher evaluation output`,
         );
       }
 
-      const osConsistent = typeof e.osConsistent === "boolean" ? e.osConsistent : true;
-      const osScore = Math.max(0, Math.min(100, e.osScore));
-      const teacherActionScore = Math.max(0, Math.min(100, e.actionScore));
+      const osConsistent = e.osConsistent;
+      const osScore = Math.max(0, Math.min(100, e.osScore!));
+      const teacherActionScore = Math.max(0, Math.min(100, e.actionScore!));
       const actionScore =
         objectiveEvalMode === "enforced"
           ? Math.max(
@@ -441,6 +442,7 @@ export async function evaluateScenePredictionsWithTarget(options: {
           : baseDiagnostic;
 
       items.push({
+        origin: "training",
         turnId: p.turn.id,
         sceneId: scene.sceneId,
         turnIndexInScene: p.turn.turnIndexInScene,

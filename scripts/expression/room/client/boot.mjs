@@ -531,7 +531,7 @@ if (studio) {
       const live=!aside&&row?.ticket&&row.scene===s&&!document.hidden&&sharedRoom.synced(s)&&!line.sceneChanged;
       const report=!!line.motion?.skill&&document.documentElement?.hasAttribute?.("data-outcomes");
       let sent=false;
-      const end=status=>{
+      const end=(status,detail)=>{
         if(sent)return;
         if(row&&line.motion?.skill==="sleep_with"&&status!=="rejected"){
           row.badge.textContent="一起睡 · "+({completed:"已就寝",cancelled:"已中断",failed:"未完成"}[status]??"结果未确认");
@@ -539,7 +539,7 @@ if (studio) {
           row.badge.textContent=hd0Labels[line.motion.skill]+" · "+({completed:"已完成",cancelled:"已中断",failed:"未完成",rejected:"未执行",unconfirmed:"结果未确认"}[status]??"结果未确认");
         sent=true;
         if(!report)return;
-        void api("action-outcome",{source:"studio",id:line.id,status}).catch(()=>{});
+        void api("action-outcome",{source:"studio",id:line.id,status,...(detail?{detail}:{})}).catch(()=>{});
       };
       if(live&&row.ticket.trace)row.ticket.trace.onEnd=end;
       const acted=live&&active.ai.answerTurn(s,row.ticket,line.motion,line.id,async id=>{
