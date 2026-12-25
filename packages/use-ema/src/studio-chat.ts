@@ -15,13 +15,14 @@ import { withOrigin } from "./services/origin-store.js";
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { actorBinding, actorDigest, actorFrame, actorProjection, type ActorEvent, sharedPrivateTurn, sharedHint, readSharedMark, buildPersonaStyleAnchorBlock, renderCompanionAgentsMd, formatWorldLocalTimeContext, escapeXml, formatBatchToXml, type EmaGlobalConfig, type EmaInput } from "@prism-shadow/EverMemoryArchive";
+import { actorBinding, sharedPrivateTurn, sharedHint, readSharedMark, formatWorldLocalTimeContext, escapeXml, formatBatchToXml, type EmaGlobalConfig, type EmaInput } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, getPersonasDir, warnNonFatal, type UseEmaRuntimeOptions, type WorkbenchHost } from "./shared.js";
 import { noteTurn } from "./services/trajectory-store.js";
 import { recordSessionBudgetSpend } from "./services/budget-ledger.js";
 import { getPersona } from "./services/persona-store.js";
 import { ChatArchiveError, enqueueCompanionTurn, getPersonaChatState, parseCompanionChatReply, writeChatSessionAtomic, type PersonaChatMessage, type PersonaChatSession } from "./services/chat-session.js";
-import { resolveCompanionRouteSessionContext } from "./services/world-dispatch.js";
+import { assembleActorTurn, resolveActorContext } from "./services/actor-context.js";
+export { assembleActorTurn } from "./services/actor-context.js";
 
 function toEmaInputFromChatMessage(msg: PersonaChatMessage): EmaInput {
   const parsedTs = Date.parse(msg.at);
@@ -96,36 +97,6 @@ export function buildCompanionChatPrompt(options: {
   ]
     .filter(Boolean)
     .join("\n");
-}
-
-/** One actor, independent transports. Permission comes from the installed
- * binding, never a client-provided room flag, message or model output. */
-export function assembleActorTurn(
-  directory: string, project: string, event: ActorEvent, now = Date.now(),
-  options: { root?: string; ceiling?: number; deferMemory?: boolean; offline?: boolean } = {},
-) {
-  const binding = actorBinding(directory, project, "studio:chat", options.root);
-  if (!binding) return;
-  // A newly published companion already has a compiled identity, not necessarily training.
-  const checkpoint = path.join(directory, "trained-checkpoint.json");
-  const anchor = buildPersonaStyleAnchorBlock(path.join(directory, "persona.toml"), "native");
-  const profile = fs.existsSync(checkpoint)
-    ? renderCompanionAgentsMd(JSON.parse(fs.readFileSync(checkpoint, "utf8")).personality, undefined, {
-        dialogue: "native", preservedProtocolBlocks: anchor ? [anchor] : [],
-      }).split("## 7. 情景记忆索引")[0].trimEnd()
-    : fs.readFileSync(path.join(directory, "AGENTS.md"), "utf8");
-  const identity = withOrigin(directory, profile);
-  const frame = actorFrame(binding, now);
-  if (options.offline) delete frame.current;
-  const projectView = (room: number) => actorProjection(frame, event, Math.min(8200, room), options.deferMemory);
-  const view = projectView((options.ceiling ?? 24000) - Buffer.byteLength(identity));
-  const fence = actorDigest([binding.key, binding.project, binding.space, binding.source, identity].join(":"));
-  // Refit the same observation. A slow lens or a tight transport must not read a later turn.
-  const refit = (room: number) => {
-    const grant = actorBinding(directory, project, binding.space, options.root);
-    return grant?.source === binding.source && grant.key === binding.key ? projectView(room) : undefined;
-  };
-  return { identity, ...view, fence, refit };
 }
 
 export async function sendPersonaChatMessage(
@@ -305,7 +276,7 @@ export async function sendPersonaChatMessage(
     }
   } else {
     const { client, projectId, provider, modelId, thinkingLevel, currentStyleHash, targetSessionId }
-      = await resolveCompanionRouteSessionContext(safeId, personasDir, options);
+      = await resolveActorContext(safeId, personasDir, options);
     usedModel = { provider, modelId };
     const res = await client.runInPersistentSession(prompt(), {
       resumedPrompt: scoped?.server && sameEpisodes ? prompt(true) : undefined,

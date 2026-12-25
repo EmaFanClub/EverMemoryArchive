@@ -18,63 +18,43 @@ const clockProtocol=[instructions[0],
 // The same actor can put down the phone and do something else. Project the
 // actual choices, not Studio chat, a visitor, a private theme, a page or a
 // screen, into the World session. Never spread the private observation here.
-function atDevice(state,opportunity,labels){
+async function visionMenu(state,frame){
+ if(!state.contact||!Array.isArray(frame?.targets))return {visionOffered:false,prompt:""}
+ const {details,roomEntities}=await import('./eye-world.mjs')
+ const sight=await import(new URL('./vision.ts',import.meta.url))
+ const packet=frame.image?sight.visualPacket(frame,roomEntities):undefined
+ const prompt=sight.viewPrompt(frame.targets.filter(t=>Object.hasOwn(roomEntities,t)),packet?frame.age:undefined,details)
+ return {sight,details,packet,visionOffered:true,prompt}
+}
+
+function observeDevice(state,opportunity,labels,vision){
  const {at,places,seats,hand,near,lastPageRead}=state.habitat
- const {media,opening,thought,last,company}=state.life
+ const {media,opening,thought,last,company,want,notNow,needs}=state.life
  const view={
    event:state.event,time:state.time,current:state.current,allowed:state.allowed,
    habitat:{at,places,seats,hand,lastPageRead,near:near?.map(({id,zone,canTake})=>({id,zone,canTake}))},
    items:state.items?.map(([id])=>id),
-   life:{company,outside:true,media,opening,thought:thought&&{id:thought.id,kind:thought.kind},
+   ...(state.contact?{contact:state.contact,nearbySkills:state.nearbySkills,touches:state.touches}:{}),
+   life:{company,outside:true,media,opening,want,notNow,needs,thought:thought&&{id:thought.id,kind:thought.kind},
      last:last?.via?{via:last.via,result:last.result}:undefined},
  }
  const rules=[
    '到了自己考虑下一步的时间，没有新来信。本轮只选一次，不用工具。用一行 JSON 返回 action（从 allowed 选）、seconds（60–43200 秒后再考虑）。选择不是执行回执，outsideLine 只是待发送的草稿。',
    'move 选 to；take、lower 或 open 选 index；read、next 可选座位 to 和 untilEnd:true。不必为了设备改变原来的事。',
-   state.allowed.map(k=>k+'='+labels[k]).join(' '),opportunity.contactPrompt
- ].join('\n')
- return {rules,view:JSON.stringify(view)}
+   state.allowed.map(k=>k+'='+labels[k]).join(' '),
+   state.contact?instructions[2]:'',vision.prompt,
+   '也可以保留或放下原来的念头（reach:{id,choose:wait/drop}），想做暂不可做的事可留 want:{name:notNow中的动作名}。',opportunity.contactPrompt
+ ].filter(Boolean).join('\n')
+ const decision={rules,view:JSON.stringify(view)}
+ return {request:{outside:true,decision},requestBytes:Buffer.byteLength(rules+decision.view),
+   included:[],reviewShown:false}
 }
 
-// One owner observation, one bounded decision. The host supplies the authorized
-// actor, priced model and transport. A check never opens a model stream.
-export async function decide({state,role,actorId,sub,runActor,assembleActorTurn,sdk,checking=false,root,signal}){
- let used=null,phase='setup'
- try{
-  const {WorldActionRegistry,describeWorldActions,describeWorldFacts}=sdk
-  const {hd0Personal,hd0Catalog,hd0Local,hd0Labels,hd0House,hd0LifeFacts,hd0Fixture,hd0Book,hd0SkillObject,matchesHD0Target}=sdk
-  const skills=new WorldActionRegistry("hd0")
-  skills.register(hd0Catalog)
-  state=structuredClone(state)
-  // The private graph travels owner -> adapter only, NEVER as part of
-  // the serialized model input. Only validated seasonal cues and recalls fit.
-  const frame=state.eyeFrame
-  delete state.eyeFrame
-  const lifeSource=state.courseFrame
-  delete state.courseFrame
-  delete state.contactRequest
-  // A turn inspecting a private image has no publication channel. Offering
-  // contact on other turns must not suppress the choice to look around.
-  if(frame?.image&&lifeSource){delete lifeSource.route;delete lifeSource.access}
-  delete state.life
-  const bank=state.associationBook
-  delete state.associationBook
-  delete state.weave
-  const event=state.event
-  if(!['clock','presence','arrival','call'].includes(event))throw Error()
-  const live=!!state.contact&&!!state.visitor&&["near","beside"].includes(state.contact)&&state.habitat?.hand===null
-  const local=hd0Local.map(d=>d.id).filter(id=>live&&state.nearbySkills?.includes(id)&&
-    (state.event==="call"||!state.allowed?.includes(id)))
-  const close=["pat","kiss","hug"].filter(id=>live&&state.touches?.includes(id))
-  const personal=[...hd0Personal,...hd0House].map(d=>d.id).filter(id=>state.allowed?.includes(id))
-  const offered=new Set([...personal,...close,...local])
-  const turn=skills.open(()=>({actor:role,revision:state.habitat.revision,availability:id=>offered.has(id)||"unsupported"}))
-  if(!personal.length)throw Error()
-  state.allowed=personal
-  if(local.length)state.nearbySkills=local;else delete state.nearbySkills
-  if(close.length)state.touches=close;else delete state.touches
-  const actor=assembleActorTurn(role,'default_project',event,Date.now(),{root,deferMemory:true})
-  if(!actor||actor.identity.length<100)throw Error()
+// Only the private observation needs a room, page, lens or association.
+// Do not assemble it and then try to redact it into a device turn.
+async function observeHome(state,actor,turn,opportunity,vision,bank,sub,sdk){
+  const {describeWorldActions,describeWorldFacts,hd0Catalog,hd0Labels,hd0LifeFacts,hd0SkillObject,hd0Fixture,hd0Book}=sdk
+  const event=state.event,personal=state.allowed
   const quiet=event==='clock'&&!state.contact&&!state.window&&!personal.includes('attention')
   const uniConfig={system_prompt:protocol}
   // Prefer the common projection byte-for-byte. Only shrink optional material
@@ -106,29 +86,13 @@ export async function decide({state,role,actorId,sub,runActor,assembleActorTurn,
     if(prior)packet.review={...state.review,previous:{id:prior.id,ago:prior.ago,...(feelingRef?{feelingRef}:{feeling:prior.feeling})}}
     return actor.context+'\n'+world+'\n'+(state.review?retrospective+'\n':'')+JSON.stringify(packet)
   }
-  // Fit the actual capabilities first. Missing Life or an oversized live
-  // observation is a setup failure, never a cheaper turn without the choice.
-  let opportunity
-  if(lifeSource&&["presence","clock","arrival"].includes(event)){
-    const {lifeFrame}=await import("./life-frame.mjs")
-    opportunity=lifeFrame(lifeSource,state,actor,sub,hd0Personal,hd0House)
-    state.life=opportunity.view
-    uniConfig.system_prompt+=opportunity.prompt
-  }
-  let sight,details,image,visualText='',visionOffered=false
-  if(frame&&state.contact&&Array.isArray(frame.targets)){
-    const eyeWorld=await import('./eye-world.mjs')
-    details=eyeWorld.details
-    sight=await import(new URL('./vision.ts',import.meta.url))
-    const packet=frame.image?sight.visualPacket(frame,eyeWorld.roomEntities):undefined
-    if(packet){image=packet.part;visualText='\n'+packet.text}
-    uniConfig.system_prompt+='\n'+sight.viewPrompt(frame.targets,image?frame.age:undefined,details)
-    if(image)uniConfig.system_prompt+='\n若本机相册已开启，你自己想留住刚看到的这一幕，才可在顶层加 "keepPhoto":true。只请求在本机留一张脱敏照片，不代表已保存。可省略。'
-    visionOffered=true
-  }
+  if(opportunity)uniConfig.system_prompt+=opportunity.prompt
+  const {sight,packet}=vision
+  const image=packet?.part, visualText=packet?'\n'+packet.text:''
+  if(vision.prompt)uniConfig.system_prompt+='\n'+vision.prompt
+  if(image)uniConfig.system_prompt+='\n若本机相册已开启，你自己想留住刚看到的这一幕，才可在顶层加 "keepPhoto":true。只请求在本机留一张脱敏照片，不代表已保存。可省略。'
   const size=()=>Buffer.byteLength(payload()+visualText)+Buffer.byteLength(uniConfig.system_prompt)
   if(quiet&&size()+Buffer.byteLength(actor.identity)+2>15360)uniConfig.system_prompt=uniConfig.system_prompt.replace(protocol,clockProtocol)
-  if(state.life?.outside)uniConfig.system_prompt=uniConfig.system_prompt.replace("不要对外发布。","除本轮明确授权的 outsideLine 外，不对外发布。")
   uniConfig.system_prompt=actor.identity+'\n\n'+uniConfig.system_prompt
   if(size()>16384)world=describe(false)
   if(size()>16384&&opportunity)uniConfig.system_prompt=uniConfig.system_prompt.replace(opportunity.prompt,opportunity.brief)
@@ -161,30 +125,83 @@ export async function decide({state,role,actorId,sub,runActor,assembleActorTurn,
       }
     }catch{delete state.weave;uniConfig.system_prompt=basePrompt;weave=undefined}
   }
-  const {allowsUtterance}=actor
-  const outside=!!state.life?.outside
-  const reviewShown=!outside&&!!state.review
   // Memory uses the remaining bytes. It cannot rewrite this turn's instructions.
   const extra=actor.supplement?.(16384-size())
   if(extra)Object.assign(actor,extra)
   if(size()>16384)throw Error("actor envelope overflow")
-  let {included}=actor
   const messages=[{role:'user',content_items:[{type:'text.done',text:payload()+visualText}]}]
   if(image)messages[0].content_items.push(image)
   // Only attest the visual part actually attached to this request. Do not
   // echo any other part of the turn into a receipt or the Inspector.
   const parts=messages[0].content_items
   const imageProof=image?await sight.visualDigest(parts[1].image_url,parts[0].text.slice(-visualText.length+1)):undefined
-  if(checking)return {ready:true,visionOffered,imageProof,imageAttached:messages[0].content_items.length===2,requestBytes:size(),included,reviewShown,sharedCount:included.includes("shared")?actor.shared?.length:0,courseReady:!!opportunity,mediaCount:state.life?.media?.length??0,semanticReady:!!weave,semanticOffered:!!state.weave}
+  return {request:{outside:false,actor,messages,uniConfig},weave,image,imageProof,
+    requestBytes:size(),reviewShown:!!state.review,included:actor.included}
+}
+
+// One owner observation, one bounded decision. The host supplies the authorized
+// actor, priced model and transport. A check never opens a model stream.
+export async function decide({state,role,actorId,sub,runActor,assembleActorTurn,sdk,checking=false,root,signal}){
+ let used=null,phase='setup'
+ try{
+  const {WorldActionRegistry}=sdk
+  const {hd0Personal,hd0Catalog,hd0Local,hd0Labels,hd0House,matchesHD0Target}=sdk
+  const skills=new WorldActionRegistry("hd0")
+  skills.register(hd0Catalog)
+  state=structuredClone(state)
+  // The private graph travels owner -> adapter only, NEVER as part of
+  // the serialized model input. Only validated seasonal cues and recalls fit.
+  const frame=state.eyeFrame
+  delete state.eyeFrame
+  const lifeSource=state.courseFrame
+  delete state.courseFrame
+  delete state.contactRequest
+  // A turn inspecting a private image has no publication channel. Offering
+  // contact on other turns must not suppress the choice to look around.
+  if(frame?.image&&lifeSource){delete lifeSource.route;delete lifeSource.access}
+  delete state.life
+  const bank=state.associationBook
+  delete state.associationBook
+  delete state.weave
+  const event=state.event
+  if(!['clock','presence','arrival','call'].includes(event))throw Error()
+  const live=!!state.contact&&!!state.visitor&&["near","beside"].includes(state.contact)&&state.habitat?.hand===null
+  const local=hd0Local.map(d=>d.id).filter(id=>live&&state.nearbySkills?.includes(id)&&
+    (state.event==="call"||!state.allowed?.includes(id)))
+  const close=["pat","kiss","hug"].filter(id=>live&&state.touches?.includes(id))
+  const personal=[...hd0Personal,...hd0House].map(d=>d.id).filter(id=>state.allowed?.includes(id))
+  const offered=new Set([...personal,...close,...local])
+  const turn=skills.open(()=>({actor:role,revision:state.habitat.revision,availability:id=>offered.has(id)||"unsupported"}))
+  if(!personal.length)throw Error()
+  state.allowed=personal
+  if(local.length)state.nearbySkills=local;else delete state.nearbySkills
+  if(close.length)state.touches=close;else delete state.touches
+  const actor=assembleActorTurn(role,'default_project',event,Date.now(),{root,deferMemory:true})
+  if(!actor||actor.identity.length<100)throw Error()
+  let opportunity
+  if(lifeSource&&["presence","clock","arrival"].includes(event)){
+    const {lifeFrame}=await import("./life-frame.mjs")
+    opportunity=lifeFrame(lifeSource,state,actor,sub,hd0Personal,hd0House)
+    state.life=opportunity.view
+  }
+  const {allowsUtterance}=actor
+  const outside=!!state.life?.outside
+  const vision=await visionMenu(state,frame)
+  const {sight,details,visionOffered}=vision
+  const view=outside?observeDevice(state,opportunity,hd0Labels,vision):
+    await observeHome(state,actor,turn,opportunity,vision,bank,sub,sdk)
+  const {request,weave,image,imageProof,requestBytes,reviewShown}=view
+  let {included}=view
+  if(checking)return {ready:true,visionOffered,imageProof,imageAttached:!!image,requestBytes,included,reviewShown,
+    sharedCount:included.includes("shared")?actor.shared?.length:0,courseReady:!!opportunity,
+    mediaCount:state.life?.media?.length??0,semanticReady:!!weave,semanticOffered:!!state.weave}
   phase='stream'
   signal?.throwIfAborted()
   const timeout=AbortSignal.timeout(44000)
   const requestSignal=signal?AbortSignal.any([signal,timeout]):timeout
   // A device is an opportunity, not a second speaker. Only the host can
   // resolve the recipient. The Actor chooses once; the writer still owns effects.
-  const observation=outside?{outside,decision:atDevice(state,opportunity,hd0Labels)}:
-    {outside,actor,messages,uniConfig}
-  const reply=await runActor({...observation,event,
+  const reply=await runActor({...request,event,
     signal:requestSignal,usage:counts=>{used=counts}})
   used=reply.usage??used
   requestSignal.throwIfAborted()

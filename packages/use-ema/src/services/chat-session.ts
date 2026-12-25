@@ -222,6 +222,19 @@ export function getPersonaChatState(
   return saved ?? getDefaultChatSeed(personaId, personasDir);
 }
 
+/** Stable across retries, including when the device and a foreground
+ * tool report the same World receipt. No receipt means no speech. */
+export function appendConfirmedSpeech(chat: PersonaChatSession, world: string, channel: string,
+  receipt: string, text: string, at: string, os?: string) {
+  if (!receipt?.trim() || !text?.trim()) return false;
+  const key = "msg_c_post_" + crypto.createHash("sha256").update(JSON.stringify([world,channel,receipt])).digest("hex");
+  const old = world === "qqbot" ? "msg_c_life_" +
+    crypto.createHash("sha256").update(JSON.stringify([channel,receipt])).digest("hex") : undefined;
+  if (chat.messages.some(m => m.role === "companion" && (m.id === key || (old && m.id === old)))) return false;
+  chat.messages.push({ id:key, role:"companion", speaker:chat.personaId, world, channel, text, at, ...(os ? { os } : {}) });
+  return true;
+}
+
 /** Snapshot the chat generation before handing a draft to the device. This is
  * the existing conversation, not a Life transcript. Never write a user turn,
  * a draft, or an unacknowledged send; never roll back a newer chat on ACK. */
@@ -231,11 +244,9 @@ export function prepareLifeDelivery(personaDir: string, channel: string,
   const started = getPersonaChatState(id, dir);
   return (confirmed: boolean, at: number, receipt: string, text: string) => {
     if (!confirmed || !receipt || !text) return;
-    const key = "msg_c_life_" + crypto.createHash("sha256").update(JSON.stringify([channel,receipt])).digest("hex");
     const chat = getPersonaChatState(id, dir, started);
-    if (chat.messages.some(m => m.role === "companion" && m.id === key)) return;
     const sent = new Date(at).toISOString();
-    chat.messages.push({ id: key, role: "companion", speaker: id, world: "qqbot", channel, text, at: sent });
+    if (!appendConfirmedSpeech(chat, "qqbot", channel, receipt, text, sent)) return;
     chat.updatedAt = sent;
     writeChatSessionAtomic(personaDir, chat);
     offer?.(true, at);
@@ -415,10 +426,3 @@ export async function ensureRegisteredPenguinAgent(
   inFlightAgentRegistrations.set(flightKey, tracked);
   return tracked;
 }
-
-/**
- * Computes a deterministic SHA-256 hash of the personality & style sections of `AGENTS.md`
- * (everything before `## 7.`). Normal memory index updates in Section 7 do not change this hash
- * (preserving KV cache), while edits to `persona.toml`, speech style rules, or `EMA_PERSONA_STYLE_ANCHOR`
- * change it and automatically rotate the persistent World session so new style rules take effect immediately.
- */

@@ -5,7 +5,8 @@ import {
   type ActorEvent, type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
 import { enqueueCompanionTurn, getPersonaChatState, writeChatSessionAtomic } from "./chat-session.js";
-import { recentTurns, resolveCompanionRouteSessionContext } from "./world-dispatch.js";
+import { recentTurns } from "./world-dispatch.js";
+import { resolveActorContext } from "./actor-context.js";
 import { withOrigin } from "./origin-store.js";
 
 export type LifeAudience = { world: string; channel: string; outgoing: boolean };
@@ -56,7 +57,7 @@ export function runLifeActor<T>(owner: Owner, decide: (run: (turn: Choice) => Pr
         if (!owner.see) throw Error("invalid_binding");
         return owner.see(turn);
       }
-      const ctx = await resolveCompanionRouteSessionContext(id, dir, {
+      const ctx = await resolveActorContext(id, dir, {
         runtime: {dataRoot}, globalCfg: cfg, projectId: DEFAULT_PENGUIN_PROJECT_ID, registered:true,
         provider: model.provider, modelId: model.model_id,
       });

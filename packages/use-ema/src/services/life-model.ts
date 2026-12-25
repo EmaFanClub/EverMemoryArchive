@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { parse } from "smol-toml";
 import * as sdk from "@prism-shadow/EverMemoryArchive";
 
-import { assembleActorTurn } from "../studio-chat.js";
+import { assembleActorTurn } from "./actor-context.js";
 import { runLifeActor, type LifeAudience } from "./life-actor.js";
 import { getOrCreateBudgetLedgerForPersona } from "./budget-ledger.js";
 import { isChatCapableModelId } from "./model-catalog.js";
