@@ -126,7 +126,7 @@ export interface EmaMicroDreamConfig {
   personaTomlPath?: string;
   syncAgentOnDisk?: boolean;
   /**
-   * When to overwrite `AGENTS.md` after D_0:
+   * Standalone archive sync. Live Actor turns project their own memory without an idle prefix rewrite.
    * - `"on_idle_or_d1"` (default): D_0 persists state without busting active chat KV cache;
    *   `AGENTS.md` is flushed on idle timer or immediately after an accepted D_1 compression.
    * - `"immediate"`: overwrite `AGENTS.md` after every D_0 run.
@@ -149,11 +149,7 @@ export interface EmaMicroDreamConfig {
     thinkingLevel?: "low" | "medium" | "high" | "xhigh" | "max";
   };
   /** Optional model override specifically for incremental D_0 (e.g. `penguin-go` / `gemini-3.8-flash`). */
-  d0Model?: {
-    provider?: string;
-    modelId?: string;
-    thinkingLevel?: "low" | "medium" | "high" | "xhigh" | "max";
-  };
+  d0Model?: EmaMicroDreamConfig["model"];
   /** Pluggable modules (RFC-0009 ready). */
   selector?: DreamSampleSelector;
   teacher?: DreamForgettingTeacher;

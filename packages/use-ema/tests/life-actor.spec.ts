@@ -1,11 +1,11 @@
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { sendPersonaChatMessage } from "../src/studio-chat.js";
 import {
-  actorDigest, committedActorTurns, emptyMetrics, ensureEmaGlobalConfig, EmaMicroDreamEngine, loadOrCreateCognitiveState,
+  actorDigest, emptyMetrics, ensureEmaGlobalConfig, loadOrCreateCognitiveState,
   parseSessionTraceTurns, PenguinServerLLMClient, sceneWindow,
 } from "@prism-shadow/EverMemoryArchive";
 import { createPersona } from "../src/services/persona-store.js";
@@ -109,11 +109,24 @@ it("returns a fresh or resumed decision transport to its actual session policy",
   expect(f.mode()).toBe("read-only");
 });
 
-it("takes a new World promise through its receipt, real D0 coordinator and the next Life decision", async () => {
+function dreamFixture(fact: string, scope?: string) {
   const f = fixture();
+  if (scope) f.cfg.activities = {personas:{[id]:{world, channelId:channel, scope}}};
   const state = loadOrCreateCognitiveState({statePath:join(home,"fresh.json"),agentId:id,companionName:"Reader"});
   writeFileSync(join(f.owner.role,"cognitive-state.json"), JSON.stringify(state));
+  const complete = vi.spyOn(PenguinServerLLMClient.prototype,"complete").mockResolvedValue({
+    sessionId:"worker",thinking:"",metrics:emptyMetrics(),text:JSON.stringify({summary:"聊过了。",keyFacts:[fact]}),
+  });
+  const coordinator = createCompanionMicroDreamCoordinator({
+    personaId:id,personasDir:f.dir,globalCfg:f.cfg,runtime:{dataRoot:home},
+  });
+  onTestFinished(() => coordinator.dispose());
+  return {...f, coordinator, complete};
+}
+
+it("takes a new World promise through its receipt, real D0 coordinator and the next Life decision", async () => {
   const input = "下次可以叫我小桥吗", answer = "好呀，小桥。", fact = "我答应以后叫她小桥。";
+  const f = dreamFixture(fact);
   f.events.push(
     {type:"tool_call",tool_call_id:"one",name:"exec_command",arguments:{
       command:'ema world post /world/qqbot/actions/message.post --channel '+channel+' --message "'+answer+'"',
@@ -122,27 +135,36 @@ it("takes a new World promise through its receipt, real D0 coordinator and the n
   );
   const {sessionId, actorSessionId} = await f.inbound(channel,input);
   expect(f.chat().messages.slice(-2).map(m => m.text)).toEqual([input, answer]);
-  const complete = vi.spyOn(PenguinServerLLMClient.prototype,"complete").mockResolvedValue({
-    sessionId:"worker",thinking:"",metrics:emptyMetrics(),text:JSON.stringify({summary:"说起称呼。",keyFacts:[fact]}),
+  expect(await f.coordinator.triggerD0(actorSessionId)).toMatchObject({
+    status:"committed",routeSessionId:f.chat().actorSession!.id,archivedTurnsCount:1,
   });
-  const coordinator = createCompanionMicroDreamCoordinator({
-    personaId:id,personasDir:f.dir,globalCfg:f.cfg,runtime:{dataRoot:home},
-  });
-  try {
-    expect(await coordinator.triggerD0(actorSessionId)).toMatchObject({
-      status:"committed",routeSessionId:f.chat().actorSession!.id,archivedTurnsCount:1,
-    });
-    expect(coordinator.getStatus().routeSessionId).toBe(f.chat().actorSession!.id);
-    expect(complete).toHaveBeenCalledOnce();
-    const evidence = complete.mock.calls[0][0];
-    expect(evidence).toContain(input);
-    expect(evidence).toContain(answer);
-    expect(evidence).not.toMatch(/收到。|阿南|other-audience/);
-    await f.tick();
-    expect(f.tasks[1].session).toBe(sessionId);
-    expect(f.tasks[1].text).toContain(fact);
-    expect(f.tasks[1].text).not.toContain(input);
-  } finally { coordinator.dispose(); }
+  expect(f.coordinator.getStatus().routeSessionId).toBe(f.chat().actorSession!.id);
+  expect(f.complete).toHaveBeenCalledOnce();
+  const evidence = f.complete.mock.calls[0][0];
+  expect(evidence).toContain(input);
+  expect(evidence).toContain(answer);
+  expect(evidence).not.toMatch(/收到。|阿南|other-audience/);
+  await f.tick();
+  expect(f.tasks[1].session).toBe(sessionId);
+  expect(f.tasks[1].text).toContain(fact);
+  expect(f.tasks[1].text).not.toContain(input);
+});
+
+it("drains distinct groups without a legacy trace read or an idle identity rewrite", async () => {
+  const f = dreamFixture("group-only");
+  const trace = vi.spyOn(PenguinServerLLMClient.prototype, "readRouteSessionTurns")
+    .mockResolvedValue({sessionId:"old",turns:[],tracePaths:[]});
+  expect((await f.coordinator.triggerD0("unscoped-old-handle"))?.status).toBe("no_work");
+  expect(trace).not.toHaveBeenCalled();
+  const batches = await Promise.all(["one","two","two","three"].map((group,i) =>
+    f.inbound("qqbot:" + group, "letter-" + i)));
+  const prefix = join(f.cfg.appDataDir,"agents",id,"agent_state","AGENTS.md");
+  writeFileSync(prefix, "authored");
+  for (const {actorSessionId} of batches) f.coordinator.notifyBatchProcessed(actorSessionId);
+  await f.coordinator.flushOnIdle();
+  expect(f.complete.mock.calls.map(([prompt]) => prompt.match(/letter-\d/g)))
+    .toEqual([["letter-0"],["letter-1","letter-2"],["letter-3"]]);
+  expect(readFileSync(prefix, "utf8")).toBe("authored");
 });
 
 it.each([false,true])("resumes the Actor and carries only ACKs into the next real input; 404=%s", async missing => {
@@ -254,34 +276,22 @@ it("serializes Room, private Life and World input, carrying a real local receipt
 });
 
 it("consolidates an actual device reply once, independently of the current transport", async () => {
-  const f = fixture();
+  const f = dreamFixture("下次一起喝茶。", "friends");
   await f.inbound();
   await f.tick();
   const receipt = prepareLifeDelivery(f.owner.role, channel);
   receipt(false,Date.now(),"missing","never-sent");
   receipt(true,Date.now(),"ack","下次还是一起喝茶吧。");
   await f.studio();
-  const statePath = join(home,"cognitive-state.json");
-  const state = loadOrCreateCognitiveState({statePath, agentId:id, companionName:"Reader", protagonistName:"A"});
-  const client = new PenguinServerLLMClient({baseUrl:"http://fixture.invalid"});
-  const prompts: string[] = [];
-  client.complete = async prompt => {
-    prompts.push(prompt);
-    return {sessionId:"worker",thinking:"",metrics:emptyMetrics(),
-      text:JSON.stringify({summary:"聊起喝茶。",keyFacts:["下次一起喝茶。"]})};
-  };
-  const engine = new EmaMicroDreamEngine({
-    targetCharacter:"Reader", companionAgentId:id, statePath, archiveDbPath:join(home,"cold.sqlite"),
-    syncAgentOnDisk:false, memoryRoute:{world, channelId:channel, scope:"friends"},
-  }, {client, readActorTurns: cursors => committedActorTurns(f.chat(),cursors)});
-  const d0 = () => engine.runMicroDreamD0(state,{routeSessionId:f.chat().actorSession!.id});
+  const d0 = () => f.coordinator.triggerD0(f.chat().actorSession!.id);
   expect(await d0()).toMatchObject({status:"committed",archivedTurnsCount:2});
   expect(await d0()).toMatchObject({status:"no_work"});
-  expect(prompts).toHaveLength(1);
-  expect(prompts[0]).toContain("下次还是一起喝茶吧。");
-  expect(prompts[0]).not.toMatch(/private-|never-sent|outsideLine|阿南|other-audience/);
-  expect(sceneWindow({directory:home,space:"friends"})[0]?.keyFacts).toEqual(["下次一起喝茶。"]);
-  expect(sceneWindow({directory:home,space:channel})).toEqual([]);
+  expect(f.complete).toHaveBeenCalledOnce();
+  const prompt = f.complete.mock.calls[0][0];
+  expect(prompt).toContain("下次还是一起喝茶吧。");
+  expect(prompt).not.toMatch(/private-|never-sent|outsideLine|阿南|other-audience/);
+  expect(sceneWindow({directory:f.owner.role,space:"friends"})[0]?.keyFacts).toEqual(["下次一起喝茶。"]);
+  expect(sceneWindow({directory:f.owner.role,space:channel})).toEqual([]);
 });
 
 it("does not call or overwrite a busy Actor when a pending Life observation expires", async () => {

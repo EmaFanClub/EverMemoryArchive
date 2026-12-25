@@ -628,8 +628,7 @@ export function mutateCognitiveStateAtomic<T>(
         latest = {
           ...fallbackState,
           ...parsed,
-          memoryIndex: Array.isArray(parsed.memoryIndex) ? parsed.memoryIndex : [],
-          l1MemoryIndex: Array.isArray(parsed.l1MemoryIndex) ? parsed.l1MemoryIndex : [],
+          ...archiveIndices(parsed),
           sessionTurnCursors:
             parsed.sessionTurnCursors && typeof parsed.sessionTurnCursors === "object"
               ? parsed.sessionTurnCursors

@@ -14,7 +14,6 @@
 import path from "node:path";
 import {
   type CompanionCognitiveState,
-  type EpochMemoryIndexItem,
   type LlmCallMetrics,
   type SceneMemoryIndexItem,
 } from "../cognition/types.js";
@@ -68,34 +67,31 @@ export * from "./micro-dream-coordinator.js";
 
 type ReadActorTurns = (cursors: Readonly<Record<string, number>>) => ReturnType<typeof committedActorTurns>;
 
-export class EmaMicroDreamEngine {
-  public readonly config: {
-    targetCharacter: string;
-    protagonistCharacter: string;
-    companionAgentId: string;
-    evaluatorAgentId: string;
-    archiveDbPath: string;
-    statePath: string;
-    telemetryPath: string;
-    appDataDir?: string;
-    personaTomlPath?: string;
-    syncAgentOnDisk: boolean;
-    syncAgentsPolicy: "immediate" | "on_idle_or_d1";
-    maxIndexBytes: number;
-    targetIndexBytes: number;
-    d1MaxAttempts: number;
-    d1SampleCount: number;
-    d1PassMinScore: number;
-    model?: EmaMicroDreamConfig["model"];
-    d0Model?: EmaMicroDreamConfig["d0Model"];
-  };
+function compressionCandidate(text: string) {
+  try {
+    const data = extractJsonFromLlm<{ l1MemoryIndex?: unknown; activeL0?: unknown }>(text);
+    if (!data || typeof data !== "object") return;
+    return {
+      rawCandidateL1: Array.isArray(data.l1MemoryIndex) ? data.l1MemoryIndex : [],
+      rawCandidateL0: Array.isArray(data.activeL0) ? data.activeL0 : [],
+    };
+  } catch {
+    return;
+  }
+}
 
+export class EmaMicroDreamEngine {
+  public readonly config;
   public readonly client: PenguinServerLLMClient;
   public readonly selector: DreamSampleSelector;
   public readonly teacher: DreamForgettingTeacher;
   private readonly readActorTurns?: ReadActorTurns;
-  private readonly memoryRoute?: EmaMicroDreamConfig["memoryRoute"];
-  private readonly dialogue?: EmaMicroDreamConfig["dialogue"];
+
+  // A live scene is projected on the next turn, not installed as identity.
+  // Standalone archive maintenance retains its prefix sync policy.
+  get autoSync() {
+    return this.config.syncAgentOnDisk && (!this.readActorTurns || this.config.syncAgentsPolicy === "immediate");
+  }
 
   constructor(
     config: EmaMicroDreamConfig,
@@ -118,18 +114,15 @@ export class EmaMicroDreamEngine {
       );
     }
 
+    const { selector, teacher, ...settings } = config;
     this.config = {
+      ...settings,
       targetCharacter: config.targetCharacter || "Companion",
       protagonistCharacter: config.protagonistCharacter || "Owner",
-      companionAgentId: config.companionAgentId,
       // Neutral stateless agent by default so Blind Reader never inherits companion AGENTS.md memory.
       evaluatorAgentId: config.evaluatorAgentId || "default_agent",
-      archiveDbPath: config.archiveDbPath,
-      statePath: config.statePath,
       telemetryPath:
         config.telemetryPath || path.join(path.dirname(config.statePath), "dream-telemetry.jsonl"),
-      appDataDir: config.appDataDir,
-      personaTomlPath: config.personaTomlPath,
       syncAgentOnDisk: config.syncAgentOnDisk ?? true,
       syncAgentsPolicy: config.syncAgentsPolicy ?? "on_idle_or_d1",
       maxIndexBytes,
@@ -137,21 +130,17 @@ export class EmaMicroDreamEngine {
       d1MaxAttempts: Math.max(1, config.d1MaxAttempts ?? 4),
       d1SampleCount: Math.max(1, config.d1SampleCount ?? 5),
       d1PassMinScore: config.d1PassMinScore ?? 80,
-      model: config.model,
-      d0Model: config.d0Model,
     };
 
     this.client = options?.client || new PenguinServerLLMClient();
-    this.selector = config.selector || new RandomTrajectorySelector();
+    this.selector = selector || new RandomTrajectorySelector();
     this.teacher =
-      config.teacher ||
+      teacher ||
       new BlindReaderForgettingTeacher({
         client: this.client,
         evaluatorAgentId: this.config.evaluatorAgentId,
         model: this.config.model,
       });
-    this.dialogue = config.dialogue;
-    this.memoryRoute = config.memoryRoute;
     this.readActorTurns = options?.readActorTurns;
   }
 
@@ -181,34 +170,24 @@ export class EmaMicroDreamEngine {
   ): Promise<MicroDreamD0Result> {
     const { routeSessionId, tracePathOverride } = options;
     const indexBytesBefore = measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex);
-    // Old installations and explicit trace replays retain the trace reader.
-    const committed = !tracePathOverride ? this.readActorTurns?.(state.sessionTurnCursors) : undefined;
-    const snapshot = committed ?? await this.client.readRouteSessionTurns(
-      this.config.companionAgentId,
-      routeSessionId,
-      {
-        defaultSender: this.config.protagonistCharacter,
-        tracePathOverride,
-      },
+    // A live reader owns its cursor. Only standalone trace readers and explicit
+    // replays resolve a model session, never a missing or reset Actor archive.
+    const cursors = state.sessionTurnCursors;
+    const read = !tracePathOverride && this.readActorTurns;
+    const snapshot = read ? read(cursors) : await this.client.readRouteSessionTurns(
+      this.config.companionAgentId, routeSessionId,
+      { defaultSender: this.config.protagonistCharacter, tracePathOverride },
     );
-
     const canonicalSessionId = snapshot.sessionId || routeSessionId;
-    const lastCursor =
-      state.sessionTurnCursors[canonicalSessionId] ?? (committed ? 0 : state.sessionTurnCursors[routeSessionId] ?? 0);
-    const newTurns = snapshot.turns.filter((t) => t.turnIndex > lastCursor);
-    if (newTurns.length === 0) {
-      return {
-        status: "no_work",
-        skipped: true,
-        reason: "no_new_turns",
-        routeSessionId: canonicalSessionId,
-        archivedTurnsCount: 0,
-        indexBytesBefore,
-        indexBytesAfter: indexBytesBefore,
-        agentsMdSynced: false,
-        d1Triggered: false,
-        metrics: emptyMetrics(),
-      };
+    const newTurns = read ? snapshot.turns : snapshot.turns.filter(
+      t => t.turnIndex > (cursors[canonicalSessionId] ?? cursors[routeSessionId] ?? 0),
+    );
+    const batch = { routeSessionId: canonicalSessionId, archivedTurnsCount: newTurns.length };
+    const unchanged = {
+      ...batch, indexBytesBefore, indexBytesAfter: indexBytesBefore, agentsMdSynced: false, d1Triggered: false,
+    };
+    if (!newTurns.length) {
+      return { ...unchanged, status: "no_work", skipped: true, reason: "no_new_turns", metrics: emptyMetrics() };
     }
 
     const firstTurn = newTurns[0];
@@ -217,8 +196,6 @@ export class EmaMicroDreamEngine {
     const sessionTag = canonicalSessionId.replace(/[^a-zA-Z0-9_-]/g, "").slice(-8) || "live";
     const sceneId = `live_${sessionTag}_${firstTurn.turnIndex}_${lastTurn.turnIndex}`;
     const archiveId = `arc_${sceneId}`;
-    const nextOrder =
-      state.memoryIndex.reduce((max, item) => Math.max(max, item.order || 0), 0) + 1;
     const dateTag = (firstTurn.timestamp || new Date().toISOString()).slice(0, 10);
     const channels = [...new Set(newTurns.map((t) => t.channel).filter(Boolean))];
     const setting = `${dateTag} · ${channels.join(", ") || "direct"}`;
@@ -234,7 +211,7 @@ export class EmaMicroDreamEngine {
       items: memoryItems,
     });
 
-    const pin = this.memoryRoute;
+    const pin = this.config.memoryRoute;
     const world = firstTurn.world;
     const same = newTurns.every(t => t.channel === firstTurn.channel && t.world === world);
     const scope = !same ? undefined : world
@@ -258,122 +235,52 @@ export class EmaMicroDreamEngine {
 
     const { title, summary, innerOSArc, keyFacts } = parseMicroDreamD0Output(result.text);
 
-    // Reject malformed/empty model output rather than committing fabricated text & advancing cursor.
     if (!summary) {
-      appendTelemetryRecord(this.config.telemetryPath, {
-        kind: "D0",
-        status: "rejected_invalid_output",
-        routeSessionId: canonicalSessionId,
-        sceneId,
-        archivedTurnsCount: newTurns.length,
-        metrics: result.metrics,
-      });
-      return {
-        status: "rejected_invalid_output",
-        skipped: false,
-        reason: "invalid_d0_json_output",
-        routeSessionId: canonicalSessionId,
-        archivedTurnsCount: newTurns.length,
-        indexBytesBefore,
-        indexBytesAfter: indexBytesBefore,
-        agentsMdSynced: false,
-        d1Triggered: false,
-        metrics: result.metrics,
+      // Keep the cursor where it was. No fabricated scene on malformed output.
+      const status = "rejected_invalid_output";
+      appendTelemetryRecord(this.config.telemetryPath, { kind: "D0", status, ...batch, sceneId, metrics: result.metrics });
+      return { ...unchanged, status, skipped: false, reason: "invalid_d0_json_output", metrics: result.metrics };
+    }
+
+    // Both scene order and cursor belong to the latest archive, not the
+    // snapshot taken before waiting for the summary.
+    const { state: committed, result: newSceneItem } = mutateCognitiveStateAtomic(this.config.statePath, state, latest => {
+      const item: SceneMemoryIndexItem = {
+        sceneId, chapter: "live_runtime", title: title || defaultTitle, setting, summary, keyFacts, archiveRef,
+        order: latest.memoryIndex.reduce((max, scene) => Math.max(max, scene.order || 0), 0) + 1,
+        innerOSArc: newTurns.some(t => t.latentOS) ? innerOSArc : "",
+        ...(scope ? { scope } : {}),
       };
-    }
+      return {
+        nextState: {
+          ...latest,
+          memoryIndex: [...latest.memoryIndex.filter(m => m.sceneId !== sceneId), item],
+          sessionTurnCursors: { ...latest.sessionTurnCursors, [canonicalSessionId]: lastTurn.turnIndex },
+        },
+        result: item,
+      };
+    });
+    // Advancing just updatedAt and the index would let a subsequent D1 save
+    // an old personality under the revision of a newer user edit.
+    Object.assign(state, committed);
 
-    const newSceneItem: SceneMemoryIndexItem = {
-      sceneId,
-      order: nextOrder,
-      chapter: "live_runtime",
-      title: title || defaultTitle,
-      setting,
-      summary,
-      innerOSArc: newTurns.some(t => t.latentOS) ? innerOSArc : "",
-      keyFacts,
-      archiveRef,
-      ...(scope ? { scope } : {}),
-    };
-
-    // Transactional commit under cross-process lock: re-reads latest disk state so any concurrent
-    // human ArchiveView edit/removal of older scenes is preserved while appending our new scene!
-    const { state: committedState } = mutateCognitiveStateAtomic(
-      this.config.statePath,
-      state,
-      (latest) => {
-        const nextMemoryIndex = [
-          ...latest.memoryIndex.filter((m) => m.sceneId !== sceneId),
-          newSceneItem,
-        ];
-        const nextCursors = {
-          ...latest.sessionTurnCursors,
-          [canonicalSessionId]: lastTurn.turnIndex,
-        };
-        // Carry old metadata through untouched. Only this scene and its
-        // source cursor belong to the D0 transaction.
-        return {
-          nextState: { ...latest, memoryIndex: nextMemoryIndex, sessionTurnCursors: nextCursors },
-          result: undefined,
-        };
-      },
-    );
-    state.memoryIndex = committedState.memoryIndex;
-    state.l1MemoryIndex = committedState.l1MemoryIndex;
-    state.sessionTurnCursors = committedState.sessionTurnCursors;
-    state.updatedAt = committedState.updatedAt;
-
-    let indexBytesAfter = measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex);
-    const metricsList: LlmCallMetrics[] = [result.metrics];
-
-    let d1Triggered = false;
-    let d1Result: CompressionDreamD1Result | undefined;
-    let agentsMdSynced = false;
-
-    if (indexBytesAfter > this.config.maxIndexBytes) {
-      d1Triggered = true;
-      d1Result = await this.runCompressionDreamD1(state, { force: true });
-      metricsList.push(d1Result.metrics);
-      indexBytesAfter = d1Result.bytesAfter;
-      agentsMdSynced = d1Result.accepted && this.config.syncAgentOnDisk;
-    }
-
-    if (
-      !agentsMdSynced &&
-      this.config.syncAgentOnDisk &&
-      (options.forceSyncAgentsMd || this.config.syncAgentsPolicy === "immediate")
-    ) {
+    const bytes = measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex);
+    const d1Result = bytes > this.config.maxIndexBytes
+      ? await this.runCompressionDreamD1(state, { force: true }) : undefined;
+    let agentsMdSynced = !!d1Result?.accepted && this.autoSync;
+    if (!agentsMdSynced && this.config.syncAgentOnDisk &&
+        (options.forceSyncAgentsMd || this.config.syncAgentsPolicy === "immediate")) {
       this.syncAgentsMd(state);
       agentsMdSynced = true;
     }
 
-    const totalMetrics = sumMetrics(metricsList);
-    appendTelemetryRecord(this.config.telemetryPath, {
-      kind: "D0",
-      status: "committed",
-      routeSessionId: canonicalSessionId,
-      sceneId,
-      archiveRef,
-      archivedTurnsCount: newTurns.length,
-      indexBytesBefore,
-      indexBytesAfter,
-      agentsMdSynced,
-      d1Triggered,
-      metrics: totalMetrics,
-    });
-
-    return {
-      status: "committed",
-      skipped: false,
-      routeSessionId: canonicalSessionId,
-      archivedTurnsCount: newTurns.length,
-      newSceneItem,
-      indexBytesBefore,
-      indexBytesAfter,
-      agentsMdSynced,
-      d1Triggered,
-      d1Result,
-      metrics: totalMetrics,
+    const outcome = {
+      ...batch, status: "committed" as const, indexBytesBefore,
+      indexBytesAfter: d1Result?.bytesAfter ?? bytes, agentsMdSynced, d1Triggered: !!d1Result,
+      metrics: sumMetrics(d1Result ? [result.metrics, d1Result.metrics] : [result.metrics]),
     };
+    appendTelemetryRecord(this.config.telemetryPath, { kind: "D0", ...outcome, sceneId, archiveRef });
+    return { ...outcome, skipped: false, newSceneItem, d1Result };
   }
 
   /**
@@ -391,21 +298,14 @@ export class EmaMicroDreamEngine {
     options?: { force?: boolean },
   ): Promise<CompressionDreamD1Result> {
     const bytesBefore = measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex);
-    if (!options?.force && bytesBefore <= this.config.maxIndexBytes) {
-      return {
-        skipped: true,
-        reason: "below_max_index_bytes",
-        bytesBefore,
-        bytesAfter: bytesBefore,
-        maxIndexBytes: this.config.maxIndexBytes,
-        targetIndexBytes: this.config.targetIndexBytes,
-        attemptsRun: 0,
-        accepted: false,
-        bestForgottenCount: 0,
-        bestAvgScore: 100,
-        attempts: [],
-        metrics: emptyMetrics(),
-      };
+    const { maxIndexBytes, targetIndexBytes } = this.config;
+    const unchanged: CompressionDreamD1Result = {
+      skipped: true, bytesBefore, bytesAfter: bytesBefore, maxIndexBytes, targetIndexBytes,
+      attemptsRun: 0, accepted: false, bestForgottenCount: 0, bestAvgScore: 0,
+      attempts: [], metrics: emptyMetrics(),
+    };
+    if (!options?.force && bytesBefore <= maxIndexBytes) {
+      return { ...unchanged, reason: "below_max_index_bytes", bestAvgScore: 100 };
     }
 
     const snapshotMemoryIndex = structuredClone(state.memoryIndex);
@@ -418,22 +318,9 @@ export class EmaMicroDreamEngine {
       archiveRecords,
       this.config.d1SampleCount,
     );
-    if (fixedSampledTrajectories.length === 0) {
-      return {
-        skipped: true,
-        reason: "no_archived_trajectories_for_verification",
-        rejectReason: "no_archived_trajectories_for_verification",
-        bytesBefore,
-        bytesAfter: bytesBefore,
-        maxIndexBytes: this.config.maxIndexBytes,
-        targetIndexBytes: this.config.targetIndexBytes,
-        attemptsRun: 0,
-        accepted: false,
-        bestForgottenCount: 0,
-        bestAvgScore: 0,
-        attempts: [],
-        metrics: emptyMetrics(),
-      };
+    if (!fixedSampledTrajectories.length) {
+      const reason = "no_archived_trajectories_for_verification";
+      return { ...unchanged, reason, rejectReason: reason };
     }
 
     const currentIndexMarkdown = formatMemoryIndexMarkdown(snapshotMemoryIndex, snapshotL1Index);
@@ -458,8 +345,8 @@ export class EmaMicroDreamEngine {
         attempt,
         maxAttempts: this.config.d1MaxAttempts,
         bytesBefore,
-        maxIndexBytes: this.config.maxIndexBytes,
-        targetIndexBytes: this.config.targetIndexBytes,
+        maxIndexBytes,
+        targetIndexBytes,
         lastRejectHint,
         feedbackMissingFacts,
         currentIndexMarkdown,
@@ -470,54 +357,17 @@ export class EmaMicroDreamEngine {
       const compRes = await this.client.complete(compressPrompt, this.callOpts());
       metricsList.push(compRes.metrics);
 
-      let rawL1: Array<Partial<EpochMemoryIndexItem>> = [];
-      let rawL0: Array<Partial<SceneMemoryIndexItem>> = [];
-      try {
-        const parsed = extractJsonFromLlm<{
-          l1MemoryIndex?: unknown;
-          activeL0?: unknown;
-        }>(compRes.text);
-        if (!parsed || typeof parsed !== "object") {
-          throw new Error("Non-object JSON");
-        }
-        rawL1 = Array.isArray(parsed.l1MemoryIndex)
-          ? (parsed.l1MemoryIndex as Array<Partial<EpochMemoryIndexItem>>)
-          : [];
-        rawL0 = Array.isArray(parsed.activeL0)
-          ? (parsed.activeL0 as Array<Partial<SceneMemoryIndexItem>>)
-          : [];
-      } catch {
-        const rejectReason = "invalid_compression_json";
+      const candidate = compressionCandidate(compRes.text);
+      const migration = candidate && planIndexMigration({ snapshotMemoryIndex, snapshotL1Index, ...candidate });
+      if (!migration?.valid) {
         attempts.push({
-          attempt,
-          candidateBytes: bytesBefore,
-          withinBudget: false,
-          migrationValid: false,
-          rejectReason,
+          attempt, candidateBytes: bytesBefore, withinBudget: false, migrationValid: false,
+          rejectReason: migration ? `invalid_migration:${migration.reason}` : "invalid_compression_json",
           compressionMetrics: compRes.metrics,
         });
-        lastRejectHint = "上一轮未输出合法 JSON，请严格输出指定字段的纯 JSON。";
-        continue;
-      }
-
-      const migration = planIndexMigration({
-        snapshotMemoryIndex,
-        snapshotL1Index,
-        rawCandidateL1: rawL1,
-        rawCandidateL0: rawL0,
-      });
-
-      if (!migration.valid) {
-        const rejectReason = `invalid_migration:${migration.reason}`;
-        attempts.push({
-          attempt,
-          candidateBytes: bytesBefore,
-          withinBudget: false,
-          migrationValid: false,
-          rejectReason,
-          compressionMetrics: compRes.metrics,
-        });
-        lastRejectHint = `上一轮索引迁移未通过闭包校验（${migration.reason}）：每个旧章节必须恰好引用一次（sourceEpochIds）；每个原活跃 sceneId 必须恰好保留在 activeL0 或某个 l1MemoryIndex.sourceSceneIds 中。`;
+        lastRejectHint = migration
+          ? `上一轮索引迁移未通过闭包校验（${migration.reason}）：每个旧章节必须恰好引用一次（sourceEpochIds）；每个原活跃 sceneId 必须恰好保留在 activeL0 或某个 l1MemoryIndex.sourceSceneIds 中。`
+          : "上一轮未输出合法 JSON，请严格输出指定字段的纯 JSON。";
         continue;
       }
 
@@ -526,7 +376,7 @@ export class EmaMicroDreamEngine {
         migration.nextL1,
       );
       const candidateBytes = Buffer.byteLength(candidateMarkdown, "utf8");
-      const withinBudget = candidateBytes <= this.config.targetIndexBytes;
+      const withinBudget = candidateBytes <= targetIndexBytes;
       const strictlyShrunk = candidateBytes < bytesBefore;
 
       // Evaluate forgetting on the FIXED sampled benchmark via Blind Reader + Fact Teacher.
@@ -538,55 +388,37 @@ export class EmaMicroDreamEngine {
       });
       metricsList.push(evalResult.metrics);
 
-      if (!evalResult.inconclusive) {
-        if (
-          evalResult.forgottenCount < bestObservedForgotten ||
-          (evalResult.forgottenCount === bestObservedForgotten &&
-            evalResult.avgScore > bestObservedAvgScore)
-        ) {
-          bestObservedForgotten = evalResult.forgottenCount;
-          bestObservedAvgScore = evalResult.avgScore;
-        }
+      if (!evalResult.inconclusive && (evalResult.forgottenCount < bestObservedForgotten ||
+          (evalResult.forgottenCount === bestObservedForgotten && evalResult.avgScore > bestObservedAvgScore))) {
+        bestObservedForgotten = evalResult.forgottenCount;
+        bestObservedAvgScore = evalResult.avgScore;
       }
 
       let rejectReason: string | undefined;
+      lastRejectHint = "";
       if (!withinBudget) {
-        rejectReason = `exceeds_target_bytes:${candidateBytes}>${this.config.targetIndexBytes}`;
+        rejectReason = `exceeds_target_bytes:${candidateBytes}>${targetIndexBytes}`;
+        lastRejectHint = `上一轮压缩后仍为 ${candidateBytes} 字节（超出目标 ${targetIndexBytes} 字节），请进一步精简重复措辞，务必压到 ${targetIndexBytes} 字节以内。`;
       } else if (!strictlyShrunk) {
         rejectReason = `did_not_shrink:${candidateBytes}>=${bytesBefore}`;
+        lastRejectHint = `上一轮压缩后为 ${candidateBytes} 字节，没有小于原体积 ${bytesBefore} 字节，请进一步精简。`;
       } else if (evalResult.inconclusive) {
         rejectReason = `inconclusive_eval:${evalResult.inconclusiveReason || "unknown"}`;
+        lastRejectHint = `上一轮评测结果不确定（${evalResult.inconclusiveReason}），请保持结构清晰后重试。`;
       } else if (!evalResult.passed) {
         rejectReason = `forgetting_gate_failed:forgotten=${evalResult.forgottenCount},score=${evalResult.avgScore}`;
       }
 
       attempts.push({
-        attempt,
-        candidateBytes,
-        withinBudget,
-        migrationValid: true,
+        attempt, candidateBytes, withinBudget, migrationValid: true, evalResult,
         ...(rejectReason ? { rejectReason } : {}),
-        evalResult,
         compressionMetrics: compRes.metrics,
       });
 
       if (!rejectReason) {
-        acceptedCandidate = {
-          migration,
-          bytes: candidateBytes,
-          evalResult,
-        };
+        acceptedCandidate = { migration, bytes: candidateBytes, evalResult };
         break;
       }
-
-      lastRejectHint = !withinBudget
-        ? `上一轮压缩后仍为 ${candidateBytes} 字节（超出目标 ${this.config.targetIndexBytes} 字节），请进一步精简重复措辞，务必压到 ${this.config.targetIndexBytes} 字节以内。`
-        : !strictlyShrunk
-          ? `上一轮压缩后为 ${candidateBytes} 字节，没有小于原体积 ${bytesBefore} 字节，请进一步精简。`
-          : evalResult.inconclusive
-            ? `上一轮评测结果不确定（${evalResult.inconclusiveReason}），请保持结构清晰后重试。`
-            : "";
-
       if (evalResult.missingFacts.length > 0) {
         const merged = new Set([...feedbackMissingFacts, ...evalResult.missingFacts]);
         feedbackMissingFacts = [...merged].slice(-12);
@@ -597,93 +429,50 @@ export class EmaMicroDreamEngine {
     let bytesAfter = bytesBefore;
     let finalRejectReason: string | undefined;
 
-    if (acceptedCandidate) {
-      // Cross-process optimistic CAS revision check under lock: refuse to overwrite if disk or
-      // in-memory state mutated concurrently during D_1 (e.g. human ArchiveView edit/removal).
-      if (state.updatedAt !== snapshotUpdatedAt) {
-        finalRejectReason = "stale_state_revision_during_d1";
-      } else {
-        const stagedState: CompanionCognitiveState = {
-          ...state,
-          l1MemoryIndex: acceptedCandidate.migration.nextL1,
-          memoryIndex: acceptedCandidate.migration.nextMemoryIndex,
-          updatedAt: snapshotUpdatedAt,
-        };
-        try {
-          saveCognitiveStateIfUnchanged(this.config.statePath, stagedState, snapshotUpdatedAt);
-          state.l1MemoryIndex = acceptedCandidate.migration.nextL1;
-          state.memoryIndex = acceptedCandidate.migration.nextMemoryIndex;
-          state.updatedAt = stagedState.updatedAt;
-          if (this.config.syncAgentOnDisk) {
-            this.syncAgentsMd(state);
-          }
-          accepted = true;
-          bytesAfter = measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex);
-        } catch (err) {
-          if (err instanceof StaleCognitiveStateError) {
-            finalRejectReason = "stale_state_revision_during_d1";
-          } else {
-            throw err;
-          }
-        }
-      }
+    // Check both the in-memory and on-disk revision before publishing the candidate.
+    if (!acceptedCandidate) {
+      finalRejectReason = attempts.at(-1)?.rejectReason || "no_candidate_passed_d1_gate";
+    } else if (state.updatedAt !== snapshotUpdatedAt) {
+      finalRejectReason = "stale_state_revision_during_d1";
     } else {
-      finalRejectReason =
-        attempts[attempts.length - 1]?.rejectReason || "no_candidate_passed_d1_gate";
+      const { migration, bytes } = acceptedCandidate;
+      const staged = { ...state, l1MemoryIndex: migration.nextL1, memoryIndex: migration.nextMemoryIndex };
+      try {
+        saveCognitiveStateIfUnchanged(this.config.statePath, staged, snapshotUpdatedAt);
+        Object.assign(state, staged);
+        if (this.autoSync) this.syncAgentsMd(state);
+        accepted = true;
+        bytesAfter = bytes;
+      } catch (err) {
+        if (!(err instanceof StaleCognitiveStateError)) throw err;
+        finalRejectReason = "stale_state_revision_during_d1";
+      }
     }
 
-    const totalMetrics = sumMetrics(metricsList);
-    appendTelemetryRecord(this.config.telemetryPath, {
-      kind: "D1",
-      selectorId: this.selector.id,
-      teacherId: this.teacher.id,
-      bytesBefore,
-      bytesAfter,
-      maxIndexBytes: this.config.maxIndexBytes,
-      targetIndexBytes: this.config.targetIndexBytes,
-      attemptsRun: attempts.length,
-      accepted,
+    const outcome = {
+      bytesBefore, bytesAfter, maxIndexBytes, targetIndexBytes, attemptsRun: attempts.length, accepted,
       ...(finalRejectReason ? { rejectReason: finalRejectReason } : {}),
-      bestForgottenCount: acceptedCandidate
-        ? acceptedCandidate.evalResult.forgottenCount
-        : bestObservedForgotten,
-      bestAvgScore: acceptedCandidate
-        ? acceptedCandidate.evalResult.avgScore
-        : bestObservedAvgScore,
-      missingFactCount: acceptedCandidate ? 0 : feedbackMissingFacts.length,
-      metrics: totalMetrics,
-    });
-
-    return {
-      skipped: false,
-      ...(finalRejectReason ? { rejectReason: finalRejectReason } : {}),
-      bytesBefore,
-      bytesAfter,
-      maxIndexBytes: this.config.maxIndexBytes,
-      targetIndexBytes: this.config.targetIndexBytes,
-      attemptsRun: attempts.length,
-      accepted,
-      bestForgottenCount: acceptedCandidate
-        ? acceptedCandidate.evalResult.forgottenCount
-        : bestObservedForgotten,
-      bestAvgScore: acceptedCandidate
-        ? acceptedCandidate.evalResult.avgScore
-        : bestObservedAvgScore,
-      attempts,
-      metrics: totalMetrics,
+      bestForgottenCount: acceptedCandidate?.evalResult.forgottenCount ?? bestObservedForgotten,
+      bestAvgScore: acceptedCandidate?.evalResult.avgScore ?? bestObservedAvgScore,
+      metrics: sumMetrics(metricsList),
     };
+    appendTelemetryRecord(this.config.telemetryPath, {
+      kind: "D1", ...outcome, selectorId: this.selector.id, teacherId: this.teacher.id,
+      missingFactCount: acceptedCandidate ? 0 : feedbackMissingFacts.length,
+    });
+    return { ...outcome, skipped: false, attempts };
   }
 
   public syncAgentsMd(state: CompanionCognitiveState): void {
     syncCompanionAgentState({
-      dialogue: this.dialogue,
+      dialogue: this.config.dialogue,
       personality: state.personality,
       memoryIndex: state.memoryIndex,
       l1MemoryIndex: state.l1MemoryIndex,
       agentId: this.config.companionAgentId,
       protagonistName: state.protagonistName,
       appDataDir: this.config.appDataDir,
-      ...(this.config.personaTomlPath ? { personaTomlPath: this.config.personaTomlPath } : {}),
+      personaTomlPath: this.config.personaTomlPath,
     });
   }
 }

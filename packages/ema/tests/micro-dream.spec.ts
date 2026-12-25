@@ -15,6 +15,7 @@ import {
   measureMemoryIndexBytes,
   planIndexMigration,
   readColdArchiveRecords,
+  saveCognitiveState,
   type LlmCallOptions,
   type LlmCallResponse,
 } from "../src/index.js";
@@ -205,12 +206,15 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
 
     const withoutEvidence = planIndexMigration({
       snapshotMemoryIndex: snapshotL0.map(s => ({...s,innerOSArc:""})), snapshotL1Index: [],
-      rawCandidateL1: [{epochId:"E",summary:"summary",sourceSceneIds:["s1"],emotionalEvolutionArc:"guess"}],
-      rawCandidateL0: [{sceneId:"s2",summary:"summary",innerOSArc:"guess"}],
+      rawCandidateL1: [{epochId:"E",summary:"summary",sourceSceneIds:["s1"],emotionalEvolutionArc:"guess",
+        consolidatedKeyFacts:JSON.parse('[{"guess":1},"fact"]')}],
+      rawCandidateL0: [{sceneId:"s2",summary:"summary",innerOSArc:"guess",keyFacts:JSON.parse('[42,"fact"]')}],
     });
     expect(withoutEvidence.valid).toBe(true);
     expect(withoutEvidence.candidateActiveL0[0].innerOSArc).toBe("");
     expect(withoutEvidence.nextL1[0].emotionalEvolutionArc).toBe("");
+    expect(withoutEvidence.nextL1[0].consolidatedKeyFacts).toEqual(["fact"]);
+    expect(withoutEvidence.candidateActiveL0[0].keyFacts).toEqual(["fact"]);
   });
 
   it("summarizes one batch in isolation, retries invalid JSON without advancing and syncs on a current idle flush", async () => {
@@ -385,6 +389,9 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
     const fakeClient = new PenguinServerLLMClient({ baseUrl: "http://localhost:9999" });
     fakeClient.complete = async (prompt: string, opts?: LlmCallOptions): Promise<LlmCallResponse> => {
       if (prompt.startsWith("[EMA 后台微做梦 D_0")) {
+        // A profile edit that lands while D0 is waiting must also survive D1.
+        saveCognitiveState(statePath, { ...state, protagonistName: "新称呼",
+          personality: { ...state.personality, coreIdentity: "作者刚改过的身份" } });
         return {
           text: JSON.stringify({
             title: "花生过敏与周三评审",
@@ -537,6 +544,9 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
     expect(res.d1Triggered).toBe(true);
     expect(res.d1Result?.accepted).toBe(true);
     expect(res.d1Result?.attemptsRun).toBe(2);
+    expect(JSON.parse(fs.readFileSync(statePath, "utf8"))).toMatchObject({
+      protagonistName: "新称呼", personality: { coreIdentity: "作者刚改过的身份" },
+    });
     expect(res.d1Result?.bestForgottenCount).toBe(0);
     expect(res.d1Result?.bestAvgScore).toBe(96);
     expect(judgeCalls).toBe(2);
