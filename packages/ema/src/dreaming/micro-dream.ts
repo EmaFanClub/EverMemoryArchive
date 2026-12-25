@@ -13,8 +13,6 @@
 
 import path from "node:path";
 import {
-  DEFAULT_COMMON_GROUND_DIMENSIONS,
-  type CommonGroundMap,
   type CompanionCognitiveState,
   type EpochMemoryIndexItem,
   type LlmCallMetrics,
@@ -258,15 +256,7 @@ export class EmaMicroDreamEngine {
       thinkingLevel: this.config.d0Model?.thinkingLevel ?? "low",
     });
 
-    const {
-      title,
-      summary,
-      innerOSArc,
-      keyFacts,
-      extractedSoftThreads,
-      extractedCommonGround,
-      chemistryLesson,
-    } = parseMicroDreamD0Output(result.text);
+    const { title, summary, innerOSArc, keyFacts } = parseMicroDreamD0Output(result.text);
 
     // Reject malformed/empty model output rather than committing fabricated text & advancing cursor.
     if (!summary) {
@@ -319,56 +309,10 @@ export class EmaMicroDreamEngine {
           ...latest.sessionTurnCursors,
           [canonicalSessionId]: lastTurn.turnIndex,
         };
-        let nextPlaybook = Array.isArray(latest.relationshipPlaybook)
-          ? [...latest.relationshipPlaybook]
-          : [];
-        if (chemistryLesson && !nextPlaybook.includes(chemistryLesson)) {
-          nextPlaybook.push(chemistryLesson);
-          if (nextPlaybook.length > 8) nextPlaybook = nextPlaybook.slice(-8);
-        }
-        let nextSoftThreads = Array.isArray(latest.softThreads) ? [...latest.softThreads] : [];
-        if (extractedSoftThreads.length > 0) {
-          for (const st of extractedSoftThreads) {
-            nextSoftThreads = nextSoftThreads.filter((x) => x.topic !== st.topic);
-            nextSoftThreads.push(st);
-          }
-          if (nextSoftThreads.length > 6) nextSoftThreads = nextSoftThreads.slice(-6);
-        }
-        let nextCommonGround: CommonGroundMap | undefined = latest.commonGround
-          ? {
-              explored: [...(latest.commonGround.explored || [])],
-              openDimensions: [...(latest.commonGround.openDimensions || [])],
-            }
-          : undefined;
-        if (extractedCommonGround.length > 0) {
-          if (!nextCommonGround) {
-            nextCommonGround = {
-              explored: [],
-              openDimensions: [...DEFAULT_COMMON_GROUND_DIMENSIONS],
-            };
-          }
-          for (const cg of extractedCommonGround) {
-            nextCommonGround.explored = nextCommonGround.explored.filter(
-              (x) => x.dimension !== cg.dimension,
-            );
-            nextCommonGround.explored.push(cg);
-            nextCommonGround.openDimensions = nextCommonGround.openDimensions.filter(
-              (d) => d !== cg.dimension,
-            );
-          }
-          if (nextCommonGround.explored.length > 12) {
-            nextCommonGround.explored = nextCommonGround.explored.slice(-12);
-          }
-        }
+        // Carry old metadata through untouched. Only this scene and its
+        // source cursor belong to the D0 transaction.
         return {
-          nextState: {
-            ...latest,
-            memoryIndex: nextMemoryIndex,
-            sessionTurnCursors: nextCursors,
-            ...(nextPlaybook.length > 0 ? { relationshipPlaybook: nextPlaybook } : {}),
-            ...(nextSoftThreads.length > 0 ? { softThreads: nextSoftThreads } : {}),
-            ...(nextCommonGround ? { commonGround: nextCommonGround } : {}),
-          },
+          nextState: { ...latest, memoryIndex: nextMemoryIndex, sessionTurnCursors: nextCursors },
           result: undefined,
         };
       },
@@ -376,9 +320,6 @@ export class EmaMicroDreamEngine {
     state.memoryIndex = committedState.memoryIndex;
     state.l1MemoryIndex = committedState.l1MemoryIndex;
     state.sessionTurnCursors = committedState.sessionTurnCursors;
-    state.relationshipPlaybook = committedState.relationshipPlaybook;
-    state.softThreads = committedState.softThreads;
-    state.commonGround = committedState.commonGround;
     state.updatedAt = committedState.updatedAt;
 
     let indexBytesAfter = measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex);

@@ -2,15 +2,7 @@ import type { LiveConversationTurn, SceneMemoryIndexItem } from "../cognition/ty
 import { extractJsonFromLlm } from "../cognition/persona-mutator.js";
 import { formatTurnsSnippet } from "./micro-dream-types.js";
 
-export interface ParsedMicroDreamD0Output {
-  title: string;
-  summary: string;
-  innerOSArc: string;
-  keyFacts: string[];
-  extractedSoftThreads: Array<{ topic: string; context: string; updatedAt: string }>;
-  extractedCommonGround: Array<{ dimension: string; summary: string; updatedAt: string }>;
-  chemistryLesson: string;
-}
+export type ParsedMicroDreamD0Output = Pick<SceneMemoryIndexItem, "title" | "summary" | "innerOSArc" | "keyFacts">;
 
 export function buildMicroDreamD0Prompt(params: {
   targetCharacter: string;
@@ -36,89 +28,21 @@ export function buildMicroDreamD0Prompt(params: {
   ].join("\n");
 }
 
+/** D0 has one output: a scene. A stray model field cannot become an
+ * actor-wide topic, rule about the relationship, or instruction to speak. */
 export function parseMicroDreamD0Output(rawText: string): ParsedMicroDreamD0Output {
-  let title = "";
-  let summary = "";
-  let innerOSArc = "";
-  let keyFacts: string[] = [];
-  let extractedSoftThreads: Array<{ topic: string; context: string; updatedAt: string }> = [];
-  let extractedCommonGround: Array<{ dimension: string; summary: string; updatedAt: string }> = [];
-  let chemistryLesson = "";
-
+  const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
+  let data: Partial<ParsedMicroDreamD0Output> = {};
   try {
-    const parsed = extractJsonFromLlm<{
-      title?: unknown;
-      summary?: unknown;
-      innerOSArc?: unknown;
-      keyFacts?: unknown;
-      softThreads?: unknown;
-      commonGroundUpdates?: unknown;
-      chemistryLesson?: unknown;
-    }>(rawText);
-    title = typeof parsed?.title === "string" ? parsed.title.trim().slice(0, 40) : "";
-    summary = typeof parsed?.summary === "string" ? parsed.summary.trim() : "";
-    innerOSArc = typeof parsed?.innerOSArc === "string" ? parsed.innerOSArc.trim() : "";
-    if (Array.isArray(parsed?.keyFacts)) {
-      keyFacts = parsed.keyFacts
-        .map((f) => String(f || "").trim())
-        .filter(Boolean)
-        .slice(0, 5);
-    }
-    if (Array.isArray(parsed?.softThreads)) {
-      const nowIso = new Date().toISOString();
-      const NOOP_THREAD_RE = /(?:静默守候|安静守候|静候|不打扰|配额已满|冷却期)/;
-      extractedSoftThreads = parsed.softThreads
-        .filter(
-          (item: any) =>
-            item &&
-            typeof item === "object" &&
-            typeof item.topic === "string" &&
-            item.topic.trim() &&
-            typeof item.context === "string" &&
-            item.context.trim() &&
-            !NOOP_THREAD_RE.test(`${item.topic} ${item.context}`),
-        )
-        .map((item: any) => ({
-          topic: String(item.topic).trim().slice(0, 32),
-          context: String(item.context).trim().slice(0, 120),
-          updatedAt: nowIso,
-        }))
-        .slice(0, 3);
-    }
-    if (Array.isArray(parsed?.commonGroundUpdates)) {
-      const nowIso = new Date().toISOString();
-      extractedCommonGround = parsed.commonGroundUpdates
-        .filter(
-          (item: any) =>
-            item &&
-            typeof item === "object" &&
-            typeof item.dimension === "string" &&
-            item.dimension.trim() &&
-            typeof item.summary === "string" &&
-            item.summary.trim(),
-        )
-        .map((item: any) => ({
-          dimension: String(item.dimension).trim().slice(0, 24),
-          summary: String(item.summary).trim().slice(0, 120),
-          updatedAt: nowIso,
-        }))
-        .slice(0, 3);
-    }
-    if (typeof parsed?.chemistryLesson === "string" && parsed.chemistryLesson.trim()) {
-      chemistryLesson = parsed.chemistryLesson.trim().slice(0, 80);
-    }
+    data = extractJsonFromLlm(rawText) ?? {};
   } catch {
-    // Handled by caller strict validation
+    // An empty summary is rejected by the caller without advancing the cursor.
   }
-
   return {
-    title,
-    summary,
-    innerOSArc,
-    keyFacts,
-    extractedSoftThreads,
-    extractedCommonGround,
-    chemistryLesson,
+    title: text(data.title).slice(0, 40),
+    summary: text(data.summary),
+    innerOSArc: text(data.innerOSArc),
+    keyFacts: Array.isArray(data.keyFacts) ? data.keyFacts.map(text).filter(Boolean).slice(0, 5) : [],
   };
 }
 

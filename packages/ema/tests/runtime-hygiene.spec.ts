@@ -91,21 +91,24 @@ describe("Runtime hygiene: zero-noise memory, silent wakeup short-circuit, and A
     await scheduler.disposeAsync();
   });
 
-  it("drops silent-waiting noise from D0 softThreads", () => {
+  it("keeps actual scene evidence, not speculative advice or generated small-talk lists", () => {
     const parsed = parseMicroDreamD0Output(
       JSON.stringify({
         title: "闲聊",
         summary: "聊了晚饭和音乐",
         innerOSArc: "轻松",
-        keyFacts: ["喜欢木吉他"],
+        keyFacts: ["喜欢木吉他", {topic:"invalid"}],
+        chemistryLesson: "以后必须每天提起",
+        commonGroundUpdates: [{ dimension:"音乐", summary:"每天听歌" }],
         softThreads: [
           { topic: "深夜静默守候", context: "配额已满，乖乖在角落不打扰" },
           { topic: "弥汐新投稿", context: "喜欢她唱的慢节奏英文歌" },
         ],
       }),
     );
-    expect(parsed.extractedSoftThreads).toHaveLength(1);
-    expect(parsed.extractedSoftThreads[0].topic).toBe("弥汐新投稿");
+    expect(parsed).toEqual({
+      title: "闲聊", summary: "聊了晚饭和音乐", innerOSArc: "轻松", keyFacts: ["喜欢木吉他"],
+    });
   });
 
   it("deduplicates repeated style constraints already present in EMA_PERSONA_STYLE_ANCHOR", () => {

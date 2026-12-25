@@ -248,6 +248,9 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
           summary: "主人私聊告诉我试讲从周五改到了下周三，我答应下周三给他加油。",
           innerOSArc: "认真记住改期并温柔鼓励。",
           keyFacts: ["主人试讲从周五改期至下周三（来源：qqbot私聊）"],
+          chemistryLesson: "每次都要鼓励",
+          softThreads: [{ topic:"试讲", context:"猜测" }],
+          commonGroundUpdates: [{ dimension:"工作", summary:"猜测" }],
         }),
         thinking: "",
         sessionId: "summary",
@@ -264,6 +267,8 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
       companionName: "鱼鱼",
       protagonistName: "主人",
     });
+    const legacy = { relationshipPlaybook:["legacy"], softThreads:[], commonGround:{explored:[], openDimensions:[]} };
+    fs.writeFileSync(statePath, JSON.stringify({ ...state, ...legacy }));
 
     const engine = new EmaMicroDreamEngine(
       {
@@ -309,6 +314,7 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
     expect(state.memoryIndex).toHaveLength(1);
     expect(state.memoryIndex[0].sceneId).toBe("live_s-test-1_1_1");
     expect(state.sessionTurnCursors["sess-test-1"]).toBe(1);
+    expect(JSON.parse(fs.readFileSync(statePath, "utf8"))).toMatchObject(legacy);
 
     // Cold archive holds idempotent raw trajectory (no duplicate even after failed attempt!)
     const archived = readColdArchiveRecords(archiveDbPath);
