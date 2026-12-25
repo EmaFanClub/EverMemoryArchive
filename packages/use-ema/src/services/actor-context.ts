@@ -9,7 +9,7 @@ import { assertSafeId, type UseEmaRuntimeOptions, type WorkbenchHost } from "../
 import { ensureRegisteredPenguinAgent, actorArchive, type PersonaChatSession } from "./chat-session.js";
 import { listAvailableChatModels, resolvePenguinServerConnection } from "./model-catalog.js";
 import { refreshDialoguePrefix } from "./persona-sync.js";
-import { getPersona } from "./persona-store.js";
+import { readActorProfile } from "./persona-store.js";
 import { withOrigin, currentOrigin } from "./origin-store.js";
 
 /** One actor, independent transports. Permission comes from the installed
@@ -66,12 +66,14 @@ export interface ActorOptions {
   registered?: boolean;
 }
 
+export type ActorHost = Required<Pick<WorkbenchHost, "createSession" | "run" | "sessionResult">>;
+
 export interface ActorContext {
   safeId: string;
   directory: string;
   origin: ReturnType<typeof currentOrigin>;
   config?: EmaGlobalConfig;
-  host?: Required<Pick<WorkbenchHost, "createSession" | "run" | "sessionResult">>;
+  transport: { kind:"host"; client:ActorHost } | { kind:"penguin"; client:PenguinServerLLMClient };
   chat: PersonaChatSession;
   charName: string;
   noStageBrackets: boolean;
@@ -80,7 +82,6 @@ export interface ActorContext {
   provider: string;
   modelId: string;
   thinkingLevel: "low" | "medium" | "high" | "xhigh" | "max";
-  client: PenguinServerLLMClient;
   identity: string;
 }
 
@@ -92,25 +93,16 @@ export async function resolveActorContext(
 ): Promise<ActorContext> {
   const safeId = assertSafeId(personaId, "persona id");
   const directory = path.join(personasDir, safeId);
-  const chat = actorArchive(safeId, personasDir);
+  const profile = readActorProfile(directory);
+  const chat = actorArchive(safeId, personasDir, profile.charName);
   const host = workbench?.createSession && workbench.run && workbench.sessionResult
     ? { createSession: workbench.createSession.bind(workbench), run: workbench.run.bind(workbench),
         sessionResult: workbench.sessionResult.bind(workbench) } : undefined;
-  const persona = getPersona(safeId, personasDir, options?.globalCfg);
-  const charName =
-    persona?.parsed?.persona?.persona?.display_name ||
-    persona?.parsed?.persona?.persona?.name ||
-    safeId;
-  const protagonistName =
-    persona?.profile?.owner ||
-    (persona?.parsed?.persona as any)?.dataset?.protagonist_character ||
-    "主人";
   const projectId = options?.projectId || "default_project";
-  const { baseUrl, token } = resolvePenguinServerConnection(options?.runtime?.dataRoot);
 
   if (!host && !options?.registered) await ensureRegisteredPenguinAgent(
     safeId,
-    charName,
+    profile.charName,
     personasDir,
     options?.globalCfg,
     options?.runtime,
@@ -156,13 +148,10 @@ export async function resolveActorContext(
   const origin = currentOrigin(directory);
   const identity = JSON.stringify([directory, computeAgentsStylePrefixHash(agentsMdPath), origin?.revision, provider, modelId]);
   return {
-    safeId, directory, origin, config: options?.globalCfg, host, chat, identity,
-    charName, noStageBrackets: Object.hasOwn(persona?.profile?.invariants ?? {}, "no_stage_brackets"),
-    protagonistName,
-    projectId,
-    provider,
-    modelId,
-    thinkingLevel,
-    client: new PenguinServerLLMClient({ baseUrl, token, projectId }),
+    safeId, directory, origin, config:options?.globalCfg, chat, identity, ...profile,
+    projectId, provider, modelId, thinkingLevel,
+    transport: host ? {kind:"host", client:host} : {kind:"penguin", client:new PenguinServerLLMClient({
+      ...resolvePenguinServerConnection(options?.runtime?.dataRoot), projectId,
+    })},
   };
 }

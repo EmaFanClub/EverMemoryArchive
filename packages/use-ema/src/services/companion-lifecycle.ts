@@ -38,7 +38,7 @@ import {
 } from "../shared.js";
 import { enqueueCompanionTurn, readSavedChat } from "./chat-session.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
-import { getPersona } from "./persona-store.js";
+import { personaExists, readActorProfile } from "./persona-store.js";
 import { prepareReading } from "./reading-plan.js";
 import { claimedWorld } from "./world-dispatch.js";
 
@@ -87,8 +87,7 @@ export function readCompanionDreamStatusSnapshot(options: {
   targetIndexBytes?: number;
 }): MicroDreamCoordinatorStatus | null {
   const safeId = assertSafeId(options.personaId, "persona id");
-  const persona = getPersona(safeId, options.personasDir, options.globalCfg);
-  if (!persona) return null;
+  if (!personaExists(safeId, options.personasDir)) return null;
 
   const agentId = toAgentId(safeId);
   const personaDir = path.join(options.personasDir, safeId);
@@ -152,17 +151,12 @@ export function createCompanionMicroDreamCoordinator(options: {
   syncAgentsPolicy?: "immediate" | "on_idle_or_d1";
 }): EmaMicroDreamCoordinator {
   const safeId = assertSafeId(options.personaId, "persona id");
-  const persona = getPersona(safeId, options.personasDir, options.globalCfg);
-  if (!persona) {
+  if (!personaExists(safeId, options.personasDir)) {
     throw new Error(`Persona "${safeId}" not found in ${options.personasDir}.`);
   }
-  const charName =
-    persona.parsed?.persona?.persona?.display_name ||
-    persona.parsed?.persona?.persona?.name ||
-    safeId;
-  const protagonistName = persona.profile?.owner || "主人";
   const agentId = toAgentId(safeId);
   const personaDir = path.join(options.personasDir, safeId);
+  const { charName, protagonistName } = readActorProfile(personaDir);
   const personaTomlPath = path.join(personaDir, "persona.toml");
   const statePath = path.join(personaDir, "cognitive-state.json");
   const archiveDbPath = path.join(personaDir, "cold-archive.sqlite");
@@ -247,8 +241,7 @@ export function readCompanionActivityStatusSnapshot(options: {
   }>;
 } | null {
   const safeId = assertSafeId(options.personaId, "persona id");
-  const persona = getPersona(safeId, options.personasDir, options.globalCfg);
-  if (!persona) return null;
+  if (!personaExists(safeId, options.personasDir)) return null;
 
   const dbPath = path.join(options.personasDir, safeId, "activities.sqlite");
   const personaActivityCfg = options.globalCfg.activities?.personas?.[safeId];
@@ -338,8 +331,7 @@ export function createCompanionActivityScheduler(options: {
   onActorWakeupCompleted?: (sessionId: string) => void;
 }): EmaActivityScheduler {
   const safeId = assertSafeId(options.personaId, "persona id");
-  const persona = getPersona(safeId, options.personasDir, options.globalCfg);
-  if (!persona) {
+  if (!personaExists(safeId, options.personasDir)) {
     throw new Error(`Persona "${safeId}" not found in ${options.personasDir}.`);
   }
   const personaDir = path.join(options.personasDir, safeId);

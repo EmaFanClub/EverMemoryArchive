@@ -13,7 +13,7 @@ import {
   warnNonFatal,
   type UseEmaRuntimeOptions,
 } from "../shared.js";
-import { compileAndSyncPersona, getPersona } from "./persona-store.js";
+import { compileAndSyncPersona, getPersona, readActorProfile } from "./persona-store.js";
 import { patchCompanionSystemConfigYaml, refreshDialoguePrefix, syncCompanionWorldSkill } from "./persona-sync.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 
@@ -163,6 +163,13 @@ function saveChat(personaPath: string, chat: PersonaChatSession) {
   }
 }
 
+function emptyArchive(id: string, displayName: string): PersonaChatSession {
+  return {
+    personaId:id, agentId:toAgentId(id), title:`与 ${displayName} 对话`,
+    updatedAt:new Date().toISOString(), messages:[],
+  };
+}
+
 function getDefaultChatSeed(
   personaId: string,
   personasDir = getPersonasDir(),
@@ -181,10 +188,7 @@ function getDefaultChatSeed(
     : `你好，我是${displayName}。`;
 
   return {
-    personaId: safeId,
-    agentId: toAgentId(safeId),
-    title: `与 ${displayName} 对话`,
-    updatedAt: new Date().toISOString(),
+    ...emptyArchive(safeId, displayName),
     messages: [
       {
         id: "msg_greeting_1",
@@ -233,8 +237,9 @@ export function getPersonaChatState(
 }
 
 /** The Studio greeting is a presentation default, never a Life utterance. */
-export function actorArchive(id: string, personasDir: string) {
-  return readSavedChat(id, personasDir) ?? { ...getDefaultChatSeed(id, personasDir), messages: [] };
+export function actorArchive(id: string, personasDir: string, displayName?: string) {
+  return readSavedChat(id, personasDir) ??
+    emptyArchive(id, displayName ?? readActorProfile(path.join(personasDir, id)).charName);
 }
 
 export function updateChatSession(dir: string, start: PersonaChatSession,

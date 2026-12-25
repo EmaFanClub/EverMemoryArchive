@@ -383,6 +383,30 @@ function loadWorkspaceConfig(personaId: string, cfg?: EmaGlobalConfig) {
   return { path: defaultPath, mode: "gallery" as const };
 }
 
+function ownerLabel(pronouns: unknown) {
+  const names = Array.isArray(pronouns)
+    ? pronouns.filter((p): p is string => typeof p === "string" && !!p.trim()).map(p => p.trim())
+    : [];
+  const label = names.find(p => p.includes("主人")) || names[0] || "你";
+  return label.replace(/^(.+?)[（(][\s\S]*$/, "$1").trim() || label;
+}
+
+/** Runtime needs only the authored labels, not the Workbench gallery,
+ * training sessions, scripts or user-memory catalogue. */
+export function readActorProfile(directory: string) {
+  const file = path.join(directory, "persona.toml");
+  const card = (fs.existsSync(file) ? parseToml(fs.readFileSync(file, "utf8")) : {}) as {
+    persona?: { name?:string; display_name?:string };
+    speech_style?: { pronouns_target?:unknown };
+    invariants?: object;
+  };
+  return {
+    charName: card.persona?.display_name || card.persona?.name || path.basename(directory),
+    protagonistName: ownerLabel(card.speech_style?.pronouns_target),
+    noStageBrackets: Object.hasOwn(card.invariants ?? {}, "no_stage_brackets"),
+  };
+}
+
 export function getPersona(
   id: string,
   personasDir = getPersonasDir(),
@@ -461,16 +485,6 @@ export function getPersona(
 
   const pBlock = parsedPersona?.persona || {};
   const speechObj = parsedPersona?.speech_style || {};
-  const targetPronouns = Array.isArray(speechObj.pronouns_target)
-    ? speechObj.pronouns_target
-        .filter((t: unknown): t is string => typeof t === "string" && t.trim().length > 0)
-        .map((t: string) => t.trim())
-    : [];
-  const rawOwnerLabel =
-    targetPronouns.find((t: string) => t.includes("主人")) || targetPronouns[0] || "你";
-  const ownerLabel =
-    rawOwnerLabel.replace(/^(.+?)[（(][\s\S]*$/, "$1").trim() || rawOwnerLabel || "你";
-
   const ov = trainedSummary?.overallSummary || {};
   const sessionsPath = path.join(personaPath, "training-sessions.json");
   const customSessions = fs.existsSync(sessionsPath)
@@ -496,7 +510,7 @@ export function getPersona(
       id: safeId,
       name: pBlock.name || parsedPackageJson?.fullName || parsedPackageJson?.name || safeId,
       displayName: pBlock.display_name || parsedPackageJson?.fullName || parsedPackageJson?.name || safeId,
-      owner: ownerLabel,
+      owner: ownerLabel(speechObj.pronouns_target),
       archetype: pBlock.archetype || parsedPackageJson?.archetype || "companion",
       summary: pBlock.summary || parsedPackageJson?.description || "",
       tone: speechObj.tone || "",

@@ -11,7 +11,7 @@ import { actorBinding, sharedPrivateTurn, sharedHint, readSharedMark, formatWorl
 import { assertSafeId, getPersonasDir, warnNonFatal, type UseEmaRuntimeOptions, type WorkbenchHost } from "./shared.js";
 import { noteTurn } from "./services/trajectory-store.js";
 import { recordSessionBudgetSpend } from "./services/budget-ledger.js";
-import { getPersona } from "./services/persona-store.js";
+import { personaExists } from "./services/persona-store.js";
 import { ChatArchiveError, enqueueCompanionTurn, parseCompanionChatReply, type PersonaChatMessage, type PersonaChatSession } from "./services/chat-session.js";
 import { assembleActorTurn, resolveActorContext } from "./services/actor-context.js";
 export { assembleActorTurn } from "./services/actor-context.js";
@@ -117,8 +117,7 @@ export async function sendPersonaChatMessage(
   if (options?.projectId) {
     assertSafeId(options.projectId, "projectId");
   }
-  const personaCheck = getPersona(safeId, personasDir, options?.globalCfg);
-  if (!personaCheck) {
+  if (!personaExists(safeId, personasDir)) {
     throw new Error(`Persona '${safeId}' not found.`);
   }
   return enqueueCompanionTurn(safeId, async () => {
@@ -202,7 +201,7 @@ export async function sendPersonaChatMessage(
     });
     let rawModelOutput = res.text;
     let keepTransport = true;
-    const usedModel = ctx.host ? undefined : {provider: ctx.provider, modelId: ctx.modelId};
+    const usedModel = ctx.transport.kind === "host" ? undefined : {provider: ctx.provider, modelId: ctx.modelId};
     if (usedModel) recordSessionBudgetSpend({
       personaId: safeId, personasDir, track:"essential", category:"chat_reply",
       world:"web", provider:ctx.provider, model:ctx.modelId, metrics:res.metrics,

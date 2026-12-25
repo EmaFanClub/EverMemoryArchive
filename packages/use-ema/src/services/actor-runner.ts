@@ -2,7 +2,7 @@ import {
   actorDialogue, emptyMetrics, escapeXml, formatWorldLocalTimeContext, memoryScope, runActorSession, sceneWindow,
   type ActorSession, type PersistentSessionOptions, type PersistentSessionResponse,
 } from "@prism-shadow/EverMemoryArchive";
-import type { ActorContext } from "./actor-context.js";
+import type { ActorContext, ActorHost } from "./actor-context.js";
 import { updateChatSession, type PersonaChatSession } from "./chat-session.js";
 import { presentOrigin } from "./origin-store.js";
 
@@ -33,9 +33,8 @@ interface Observation {
   frame?: { fence: string; valid(): boolean; episodeKey?: string; recentPrompt?: string };
 }
 
-async function runWorkbench(ctx: ActorContext, prompt: string, id?: string): Promise<PersistentSessionResponse> {
-  const host = ctx.host!;
-  const sessionId = id || (await host.createSession({agentId: ctx.chat.agentId})).sessionId;
+async function runWorkbench(host: ActorHost, agentId: string, prompt: string, id?: string): Promise<PersistentSessionResponse> {
+  const sessionId = id || (await host.createSession({agentId})).sessionId;
   await host.run(sessionId, [{text: prompt}]);
   const deadline = Date.now() + 90_000;
   while (Date.now() < deadline) {
@@ -55,7 +54,7 @@ async function runWorkbench(ctx: ActorContext, prompt: string, id?: string): Pro
 export async function runForeground(ctx: ActorContext, view: Observation,
   controls: Pick<PersistentSessionOptions, "images" | "signal" | "beforeSubmit" | "decisionOnly" | "timeoutMs"> = {},
 ) {
-  const { directory, safeId, chat, host, projectId, identity } = ctx;
+  const { directory, safeId, chat, transport, projectId, identity } = ctx;
   const { world, channel, frame } = view;
   const scope = memoryScope(world, channel, ctx.config?.activities?.personas?.[safeId]);
   const scenes = frame || world === "studio" ? [] : sceneWindow({directory, space:scope});
@@ -90,7 +89,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   const cold = render();
   let used = cold;
   const turn = await runActorSession(chat, {
-    world, channel, scope, transport:host ? "host" : "penguin", identity, project:projectId,
+    world, channel, scope, transport:transport.kind, identity, project:projectId,
     grant:frame?.fence, episodes:frame?.episodeKey,
   }, active => {
     if (active) used = render(active);
@@ -98,11 +97,11 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       if (frame && !frame.valid()) throw Error("invalid_binding");
       controls.beforeSubmit?.();
     };
-    if (host) {
+    if (transport.kind === "host") {
       beforeSubmit();
-      return runWorkbench(ctx, used.text, active?.handle);
+      return runWorkbench(transport.client, chat.agentId, used.text, active?.handle);
     }
-    return ctx.client.runInPersistentSession(cold.text, {
+    return transport.client.runInPersistentSession(cold.text, {
       ...controls, beforeSubmit, sessionId:active?.handle, resumedPrompt:active ? used.text : undefined,
       projectId, agentId:chat.agentId, provider:ctx.provider, modelId:ctx.modelId, thinkingLevel:ctx.thinkingLevel,
       title: `${ctx.charName} · 常驻会话`,

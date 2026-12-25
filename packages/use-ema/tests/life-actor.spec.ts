@@ -197,6 +197,33 @@ it("preserves the same actor across a private visit, a different group and a dev
   expect(f.chat().actorSession?.id).toBe(logical);
 });
 
+it("keeps the Workbench host and Life usable without reading training UI data", async () => {
+  const f = fixture();
+  writeFileSync(join(f.owner.role,"training-sessions.json"), "not a valid gallery");
+  await f.tick();
+  const logical = f.chat().actorSession!.id;
+  const prompts: string[] = [];
+  const host = {
+    createSession:vi.fn(async () => ({sessionId:"workbench"})),
+    async run(sessionId:string, inputs:{text:string}[]) {
+      prompts.push(inputs[0].text);
+      return {sessionId,queued:false};
+    },
+    async sessionResult() { return {status:"completed" as const,text:"<Action>说好啦。</Action>",error:null}; },
+  };
+  const send = (text:string) => sendPersonaChatMessage(id,text,host,f.dir,{globalCfg:f.cfg});
+  await send("private-first");
+  await send("private-next");
+  expect(host.createSession).toHaveBeenCalledOnce();
+  expect(prompts[1]).toContain("private-next");
+  expect(prompts.join("")).not.toMatch(/阿南|other-audience/);
+  expect(f.chat().actorSession).toMatchObject({id:logical,transport:"host",handle:"workbench"});
+  await f.tick();
+  expect(f.tasks).toHaveLength(2);
+  expect(f.tasks[1].text).not.toMatch(/private-|说好啦/);
+  expect(f.chat().actorSession).toMatchObject({id:logical,transport:"penguin"});
+});
+
 it("serializes Room, private Life and World input, carrying a real local receipt but never exporting the room", async () => {
   const f = fixture();
   const { role } = f.owner;
