@@ -947,6 +947,37 @@ describe("@penguinharness/ema-world-qqbot", () => {
     }
   });
 
+  it("uses the installed World instead of opening a competing gateway, database or actor session", async () => {
+    const root = fs.mkdtempDisposableSync(path.join(os.tmpdir(), "ema-qq-client-"));
+    const cfg = ensureEmaGlobalConfig({ dataRoot: root.path });
+    const output = vi.spyOn(console, "log").mockImplementation(() => {});
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const target = new URL(url);
+      expect(target.origin).toBe("http://localhost:12345");
+      const route = target.pathname.replace("/api/plugins/@penguinharness/use-ema", "");
+      requests.push(route);
+      if (route === "/world/routes") return Response.json({routes: []});
+      expect(init.method).toBe("POST");
+      expect(JSON.parse(String(init.body))).toEqual({channelId:"qqbot:group:fixture", message:"test", proactive:false});
+      return Response.json({ok:true, messageId:"fixture"});
+    });
+    try {
+      const args = ["--config", cfg.configPath];
+      await expect(runQQBotCli("run", args)).rejects.toThrow("UseEma starts");
+      await expect(runQQBotCli("send", [...args, "--group", "fixture", "-m", "test"])).rejects.toThrow("World offline");
+      expect(requests).toEqual([]);
+      fs.writeFileSync(path.join(root.path, "server.lock"), JSON.stringify({port:12345}));
+      await runQQBotCli("send", [...args, "--group", "fixture", "-m", "test"]);
+      expect(requests).toEqual(["/world/routes", "/world/qqbot/actions/message.post"]);
+      expect(fs.existsSync(cfg.world.qqbot!.dbPath)).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      output.mockRestore();
+      root.remove();
+    }
+  });
+
   it("supports headless SSH setup and status --no-probe without ever printing appSecret", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-qqbot-cli-"));
     const { configPath } = ensureEmaGlobalConfig({ dataRoot: tmpDir });

@@ -115,6 +115,7 @@ export const createWorld = (deps: {
   const world = createQQBotWorld({
     config: qqbotCfg,
     store: deps.store,
+    exposeRouterWebhook: true,
     getTtsSynthesizer: deps.getTtsSynthesizer,
     onInbound: deps.dispatchToCompanion
       ? async (input) => {

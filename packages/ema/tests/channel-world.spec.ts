@@ -5,12 +5,17 @@ import {
   formatBatchToXml,
   escapeXml,
   PenguinChannelWorld,
-  createMinimalPrototype,
   assertAgentIdentity,
-  DEFAULT_MINIMAL_SYSTEM_PROMPT,
 } from "../src/index.js";
 
-describe("Minimal Prototype - World & Router Architecture", () => {
+describe("World router and Penguin channel", () => {
+  it("uses the operating agent identity, never the server owner", () => {
+    expect(assertAgentIdentity({ PENGUIN_AGENT_ID: " a " })).toBe("a");
+    for (const env of [{}, { PENGUIN_AGENT_ID: "   " }]) {
+      expect(() => assertAgentIdentity(env)).toThrow("refusing to dispatch without an agent identity");
+    }
+  });
+
   describe("SimpleEmaRouter", () => {
     it("mounts routes and handles parameter extraction", async () => {
       const router = new SimpleEmaRouter();
@@ -323,59 +328,6 @@ describe("Minimal Prototype - World & Router Architecture", () => {
           "hello",
         );
       }).toThrow("refusing to dispatch without an agent identity");
-    });
-  });
-
-  describe("createMinimalPrototype (End-to-End)", () => {
-    it("assembles world, router, batcher, and completes turn through XML payload", async () => {
-      const mockEnv = { PENGUIN_AGENT_ID: "emafanclub_ema_dev" };
-      const receivedPrompts: string[] = [];
-      const dispatchedOutputs: Array<{ channel: string; text: string }> = [];
-
-      const proto = createMinimalPrototype({
-        channels: ["ch_ema_minimal_test"],
-        pollInterval: 10000,
-        stateFile: ":memory:",
-        batcherOptions: { debounceMs: 20, maxWaitMs: 100 },
-        env: mockEnv,
-        channelFetcher: () => [
-          {
-            id: "msg-proto-1",
-            sender: "user:admin",
-            text: "Hello from board",
-            timestamp: new Date().toISOString(),
-          },
-        ],
-        channelSender: (channel, text) => {
-          dispatchedOutputs.push({ channel, text });
-        },
-        llmInvoker: async (xmlPayload, sysPrompt) => {
-          receivedPrompts.push(xmlPayload);
-          expect(sysPrompt).toBe(DEFAULT_MINIMAL_SYSTEM_PROMPT);
-          return "Factual response to board query.";
-        },
-      });
-
-      // Query router to verify world routes mounted
-      const routes = proto.router.listRoutes();
-      expect(
-        routes.some((r) => r.prefix === "/world/channel/*" || r.prefix === "/world/channel"),
-      ).toBe(true);
-
-      // Wait for debounce batch flush
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      expect(receivedPrompts.length).toBe(1);
-      expect(receivedPrompts[0]).toContain("<Input>");
-      expect(receivedPrompts[0]).toContain("<World>channel</World>");
-      expect(receivedPrompts[0]).toContain("<Channel>ch_ema_minimal_test</Channel>");
-      expect(receivedPrompts[0]).toContain('<Message id="msg-proto-1">Hello from board</Message>');
-
-      expect(dispatchedOutputs.length).toBe(1);
-      expect(dispatchedOutputs[0].channel).toBe("ch_ema_minimal_test");
-      expect(dispatchedOutputs[0].text).toContain("Factual response to board query.");
-
-      proto.dispose();
     });
   });
 });

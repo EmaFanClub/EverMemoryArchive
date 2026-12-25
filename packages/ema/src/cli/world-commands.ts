@@ -6,8 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { acknowledgedMessageIds } from "../cognition/world-posts.js";
 import { loadEmaAgentConfig } from "../config.js";
-import { resolveWorldHubConnection } from "../world-server.js";
-import { requestWorldHubEndpoint } from "./hub-http.js";
+import { resolveWorldHubConnection, requestWorldHubEndpoint } from "../world-connection.js";
 
 function formatWorldCliResultCompact(targetPath: string, result: unknown): unknown {
   if (!result || typeof result !== "object" || Array.isArray(result)) return result;
@@ -340,7 +339,6 @@ export async function runWorldCliCommand(
 
   const conn = await resolveWorldHubConnection({
     configPath,
-    agentId,
     explicitUrl: explicitWorldUrl,
   });
   const agentCfg = agentId

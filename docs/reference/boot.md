@@ -11,7 +11,7 @@ EMA 有 **三个 main**。UseEma 是 Penguin 加载的父插件。它启动一�
 | 入口 | 启动位置 | 持有什么 |
 | --- | --- | --- |
 | UseEma | Penguin 调用 [`UseEmaPlugin.setup`](../../packages/use-ema/src/index.ts) | 角色、生活时钟、[Actor Session](actor.md)、[记忆](memory.md)、工坊路由、输入队列和两个子进程句柄 |
-| World | [`WorldProcess.start`](../../packages/use-ema/src/world-client.ts) 启动 [`boot`](../../packages/use-ema/src/world-main.ts) | 一个 [`createWorldHubInstance`](../../packages/ema/src/world-server.ts) 创建的 Hub，统一挂载各 World 的适配器、权限端口和存储 |
+| World | [`WorldProcess.start`](../../packages/use-ema/src/world-client.ts) 启动 [`boot`](../../packages/use-ema/src/world-main.ts) | 一个 [`createWorldHubInstance`](../../packages/ema/src/world-hub.ts) 创建的 Hub，统一挂载各 World 的适配器、权限端口和存储 |
 | Room | [`RoomProcess.start`](../../packages/use-ema/src/children.ts) 启动 [start.mjs](../../scripts/expression/room/start.mjs) | 本机 HTTP、房间画面、实况与交互。配对和取票仍由宿主内的 [`homeRoutes`](../../packages/ema-world-room/src/device.ts) 负责 |
 
 ## Penguin 装配顺序
@@ -23,7 +23,7 @@ EMA 有 **三个 main**。UseEma 是 Penguin 加载的父插件。它启动一�
 
 ## 谁在运行
 
-`/world/routes` 包含两侧的路由。认知和记忆请求在父进程处理；适配器请求经 [`worldFetch`](../../packages/use-ema/src/world-http.ts) 交给 World。反向入站、感知与送达回执走同一条 [IPC](../../packages/use-ema/src/world-ipc.ts)。[`runWorldCliCommand`](../../packages/ema/src/cli/world-commands.ts) 只处理 `ls`、`get`、`post`、`defer`，是客户端，不监听端口。
+`/world/routes` 包含两侧的路由。认知和记忆请求在父进程处理；适配器请求经 [`worldFetch`](../../packages/use-ema/src/world-http.ts) 交给 World。反向入站、感知与送达回执走同一条 [IPC](../../packages/use-ema/src/world-ipc.ts)。[`runWorldCliCommand`](../../packages/ema/src/cli/world-commands.ts) 只处理 `ls`、`get`、`post`、`defer`，是客户端，不监听端口。找不到正在运行的宿主时直接报离线，旧配置中的 host、port、url 不再用来寻找其他服务；需要指定目标时用 `--url`。QQ 的探测和发送也经同一个适配器，`status --no-probe` 只查配置。
 
 已注册、已挂载、平台已连接、消息已送达是不同状态。看 [World 与输入](world.md) 查适配器；看 [`LifeHost.status`](../../packages/use-ema/src/services/life-host.ts) 查角色；不要用工坊 `/health` 代替两者。
 

@@ -1,6 +1,6 @@
 # World 间的访问请求与授权
 
-**状态：本地实现。** 决策归宿主，数据源归提供者，使用归发起方。[World Hub](../packages/ema/src/world-server.ts) 为每个注册实例注入专有的 [EmaCtx.access](../packages/ema/src/interfaces.ts)，不再由天气插件扫描注册表、向每个插件塞专用端口。安装、注册、配置和对话都不会自动授权。
+**状态：本地实现。** 决策归宿主，数据源归提供者，使用归发起方。[World Hub](../packages/ema/src/world-hub.ts) 为每个注册实例注入专有的 [EmaCtx.access](../packages/ema/src/interfaces.ts)，不再由天气插件扫描注册表、向每个插件塞专用端口。安装、注册、配置和对话都不会自动授权。
 
 ## 用户怎么用
 

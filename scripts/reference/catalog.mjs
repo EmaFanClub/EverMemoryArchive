@@ -84,7 +84,7 @@ const contracts = [
   [core + "senses/types.ts", "EmaTtsSynthesizer", "world"],
   [core + "world-access.ts", "WorldAccessPort", "world"],
   ["packages/ema-world-bilibili/src/media-sense.ts", "BilibiliMediaSenseResult", "world"],
-  [core + "world-server.ts", "SharedWorldHub", "boot"],
+  [core + "world-hub.ts", "SharedWorldHub", "boot"],
   [core + "life-cycle.ts", "LifePulse LifeOutcome LifePort", "life"],
   [core + "cognition/actor-session.ts", "ActorSession ActorAudience", "actor"],
   [core + "cognition/actor-memory.ts", "ActorMessage ActorScene", "memory"],

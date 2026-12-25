@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { WorldAccess, type AccessOperation, type WorldAccessPort } from "../src/world-access.js";
 import { ensureEmaGlobalConfig } from "../src/config.js";
-import { createWorldHubInstance } from "../src/world-server.js";
+import { createWorldHubInstance } from "../src/world-hub.js";
 import type { EmaWorld } from "../src/interfaces.js";
 
 const releases: Array<() => void> = [];

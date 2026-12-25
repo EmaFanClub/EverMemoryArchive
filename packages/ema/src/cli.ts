@@ -4,11 +4,10 @@
  * Implements the canonical CLI entrypoint for EMA (bound in `ema-specs/specs/main.vil`):
  * - Training & Persona management: `wash`, `train`, `persona`, `eval`
  * - Memory & Dreaming maintenance: `compact`, `dream`, `memory`
- * - World interaction & platform login: `world ls|get|post|defer|serve`, `memo`, `qqbot`, `bilibili`, `run`
+ * - World interaction & platform login: `world ls|get|post|defer`, `memo`, `qqbot`, `bilibili`
  * - Sandbox policy & profiling: `sandbox status|check-bin|profile`
  */
 
-import { execFileSync } from "node:child_process";
 import { runMemoCliCommand, runMemoryCliCommand } from "./cli/memory-memo-commands.js";
 import { runScheduleCliCommand } from "./cli/schedule-commands.js";
 import { runPlacesCli } from "./cli/telegram-places.js";
@@ -23,12 +22,6 @@ import {
 } from "./cli/training-commands.js";
 import { runWorldCliCommand } from "./cli/world-commands.js";
 import { assertSandboxBinaryAllowed, loadEmaAgentConfig, loadEmaGlobalConfig } from "./config.js";
-import {
-  assertAgentIdentity,
-  createMinimalPrototype,
-  DEFAULT_MINIMAL_SYSTEM_PROMPT,
-  parseWatchDuration,
-} from "./minimal.js";
 import {
   buildLinuxBwrapWhitelistArgs,
   buildMacosSeatbeltWhitelistProfile,
@@ -54,7 +47,7 @@ Unified Single-TOML Persona & Training Commands:
 
 World & Runtime Commands:
   ema world ls [--config <path>] [--url <url>]
-    List active worlds on the UseEmaPlugin-hosted Hub or a configured endpoint
+    List active worlds on the running UseEma host or an explicit --url
 
   ema world get <path> [--config <path>] [--url <url>]
     Query resources from the EMA Router (e.g. /world/web/channels/web:chatroom:default/items)
@@ -77,14 +70,11 @@ World & Runtime Commands:
   ema sticker [save|ls|rm] [options]
     Manage companion sticker & meme vault (collect received stickers, index local drop-ins, search for --image replies)
 
-  ema qqbot [setup|status|run|send] [options]
-    Official QQ Bot headless CLI (WebSocket Gateway / Ed25519 Webhook, via @penguinharness/ema-world-qqbot)
+  ema qqbot [setup|status|send] [options]
+    Configure or inspect QQ; send through the running World adapter
 
   ema bilibili [login|post-dynamic] [options]
     Interactive QR login or dynamic publishing for Bilibili
-
-  ema run [options]
-    Run the Minimal Prototype with PenguinChannelWorld and transactional input batcher
 
 Memory & Maintenance Commands:
   ema compact --route-session <id> [--agent <id>] [--state <path>] [--archive <path>]
@@ -211,89 +201,6 @@ async function runPluginWorldCli(
   await fn(sub, rest);
 }
 
-async function runMinimalPrototypeCliCommand(args: string[]): Promise<void> {
-  let channel = "ch_ema_minimal_test";
-  let session = "session-2026-11-05-10-19-24-d6815237";
-  let watch = false;
-  let watchFor = "12h";
-  let pollInterval = 5000;
-  let stateFile = "/tmp/ema-minimal-workspace/seen-messages.json";
-
-  for (let i = 1; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === "--channel") channel = args[++i];
-    else if (arg === "--session") session = args[++i];
-    else if (arg === "--watch") watch = true;
-    else if (arg === "--watch-for") watchFor = args[++i];
-    else if (arg === "--poll-interval") pollInterval = parseInt(args[++i], 10);
-    else if (arg === "--state-file") stateFile = args[++i];
-  }
-
-  const agentId = assertAgentIdentity(process.env);
-  const durationMs = parseWatchDuration(watchFor);
-  const endTime = Date.now() + durationMs;
-
-  console.log("=== Minimal EMA Prototype Runner (RFC-0001) ===");
-  console.log(`World:           PenguinChannelWorld (/world/channel)`);
-  console.log(`Target Part:     ${channel}`);
-  console.log(`Persistent Sess: ${session}`);
-  console.log(`Operating Agent: ${agentId}`);
-  console.log(`Watch Mode:      ${watch}`);
-  console.log(`Watch Duration:  ${watchFor} (until ${new Date(endTime).toISOString()})`);
-  console.log(`Poll Interval:   ${pollInterval} ms`);
-  console.log(`State File:      ${stateFile}`);
-  console.log("-----------------------------------------------");
-
-  const proto = createMinimalPrototype({
-    channels: [channel],
-    pollInterval,
-    stateFile,
-    systemPrompt: DEFAULT_MINIMAL_SYSTEM_PROMPT,
-    batcherOptions: { debounceMs: 400, maxWaitMs: 1500 },
-    actor: {
-      id: "actor-ema-minimal",
-      name: "Ema Minimal",
-      session,
-      agentId,
-    },
-    llmInvoker: async (xmlPayload) => {
-      console.log(`\n[Input Pusher -> session ${session}]:\n${xmlPayload}`);
-
-      const stdout = execFileSync(
-        "penguin",
-        ["run", "--session", session, "-m", xmlPayload, "--approve", "deny-all"],
-        { encoding: "utf8", env: process.env },
-      );
-
-      return stdout.trim();
-    },
-  });
-
-  if (!watch) {
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    proto.dispose();
-    return;
-  }
-
-  const shutdown = () => {
-    console.log("\n[Runner] Shutting down Minimal Prototype...");
-    proto.dispose();
-    process.exit(0);
-  };
-
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
-
-  const waitInterval = setInterval(() => {
-    if (Date.now() >= endTime) {
-      clearInterval(waitInterval);
-      console.log(`\n[Runner] Watch duration (${watchFor}) completed. Exiting.`);
-      proto.dispose();
-      process.exit(0);
-    }
-  }, 10000);
-}
-
 export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise<void> {
   const args = argv;
   const command = args[0];
@@ -337,8 +244,6 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
         args[1],
         args.slice(2),
       );
-    case "run":
-      return runMinimalPrototypeCliCommand(args);
     case "wash":
     case "dataset":
       return runWashCliCommand(args);

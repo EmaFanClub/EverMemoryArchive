@@ -10,7 +10,7 @@
 | 托管角色 worker | [`LifeHost`](../../packages/use-ema/src/services/life-host.ts) 按角色持有 worker 和启停转换链 | 暂停或关闭时取消规划并等待对应 `close` |
 | Room、World 子进程 | [`ownChild`](../../packages/use-ema/src/children.ts) 保存进程句柄、IPC 和退出 Promise | 宿主卸载先断 IPC。正常退出等 exit，卡住的子进程在 5 秒后强制终止。父进程异常消失时，两个子进程各自监听 disconnect |
 | 前台回合与归档写锁 | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 和 [`withArchiveLock`](../../packages/use-ema/src/services/chat-session.ts) | 回合和短写各自在 `finally` 关闭 SQLite；前者覆盖推理，后者不等网络 |
-| World 注册与启动句柄 | [`createWorldHubInstance`](../../packages/ema/src/world-server.ts) 持有注册、授权端口、操作和 `start` 返回的句柄 | Hub 逆序释放；World 再关闭账本和按需打开的插件存储 |
+| World 注册与启动句柄 | [`createWorldHubInstance`](../../packages/ema/src/world-hub.ts) 持有注册、授权端口、操作和 `start` 返回的句柄 | Hub 逆序释放；World 再关闭账本和按需打开的插件存储 |
 | 消息队列、延迟、备忘与调度器 | [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) | 取消订阅、停表、释放各自存储。并非所有在途工作都有可等待的结束点 |
 | 预算账本 | [`getOrCreateBudgetLedgerForPersona`](../../packages/use-ema/src/services/budget-ledger.ts) 按数据库路径缓存，主体变化时更换 | [`closeAllBudgetLedgers`](../../packages/use-ema/src/services/budget-ledger.ts) 关闭模块级缓存，不是单个角色的私有析构 |
 | 模型传输句柄 | [`runActorSession`](../../packages/ema/src/cognition/actor-session.ts) 决定复用与替换 | 前台持久会话不随本地句柄的丢弃自动删除；服务端历史有独立寿命 |

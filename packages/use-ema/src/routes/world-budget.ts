@@ -123,11 +123,8 @@ export async function handleWorldAndBudgetRoute(
         success: true,
         installed,
         server: {
-          url: globalCfg.world.url,
           mode: "plugin-host",
           apiPrefix: "/api/plugins/@penguinharness/use-ema/world",
-          host: globalCfg.world.host,
-          port: globalCfg.world.port,
           dataDir: globalCfg.world.dataDir,
           online: serverOnline,
           activeWorlds,
@@ -526,7 +523,7 @@ export async function handleWorldAndBudgetRoute(
           agentCfg = {};
         }
       }
-      if (!agentCfg.world) agentCfg.world = { url: globalCfg.world.url };
+      agentCfg.world ??= {};
       agentCfg.world.web = { channel_id: chId };
       fs.writeFileSync(agentCfgPath, stringifyToml(agentCfg), "utf-8");
     }

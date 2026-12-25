@@ -169,7 +169,6 @@ export async function handleWorkbenchRequest(
         mission: "We build lifelong AI companions that grow, remember, and evolve with you.",
         worldHubMode: "plugin-host",
         worldApiPrefix: "/api/plugins/@penguinharness/use-ema/world",
-        worldServerUrl: globalCfg.world.url,
         worldDataDir: globalCfg.world.dataDir,
         personasDir,
         builtinPersonas: (builtinPersonas ?? []).map((p) => ({

@@ -520,7 +520,7 @@ owner_approved_bins = []
       ).toThrow(/\[EMA Config Panic\] Agent config\.toml for 'non_existent_agent_99999' not found/);
 
       const globalCfg = loadEmaGlobalConfig(tmpConfigPath);
-      expect(globalCfg.world.url).toBe("http://127.0.0.1:17495");
+      expect(globalCfg.world).not.toHaveProperty("url");
       expect(path.basename(globalCfg.world.dataDir)).toBe("worlds");
       expect(globalCfg.sandbox?.owner).toBe("rei");
       expect(globalCfg.sandbox?.allowedBins).toContain("node");
@@ -528,7 +528,7 @@ owner_approved_bins = []
 
       const sakanaCfg = loadEmaAgentConfig("sakana_kawaii", globalCfg.appDataDir);
       expect(sakanaCfg.agent.id).toBe("sakana_kawaii");
-      expect(sakanaCfg.world.url).toBe("http://127.0.0.1:17495");
+      expect(sakanaCfg.world).not.toHaveProperty("url");
       expect(sakanaCfg.sandbox?.ownerApprovedBins).toEqual([]);
 
       const { assertSandboxBinaryAllowed } = await import("../src/config.js");

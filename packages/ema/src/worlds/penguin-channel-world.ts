@@ -19,7 +19,7 @@ import {
   type EmaWorldPart,
   type Id,
 } from "../interfaces.js";
-import { assertAgentIdentity } from "../minimal.js";
+import { assertAgentIdentity } from "../channel.js";
 
 export interface PenguinChannelWorldOptions {
   /** Array of monitored channel IDs (Parts), e.g. ["ch_ema_minimal_test"] */

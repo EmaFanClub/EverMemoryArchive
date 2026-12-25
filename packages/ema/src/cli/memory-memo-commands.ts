@@ -10,15 +10,13 @@ import {
 } from "../compaction/index.js";
 import { loadEmaGlobalConfig } from "../config.js";
 import { parseDueExpression } from "../personal/index.js";
-import { resolveWorldHubConnection } from "../world-server.js";
-import { requestWorldHubEndpoint } from "./hub-http.js";
+import { resolveWorldHubConnection, requestWorldHubEndpoint } from "../world-connection.js";
 
 export async function runMemoryCliCommand(args: string[]): Promise<void> {
   const hasExplicitSub = Boolean(args[1] && !args[1].startsWith("-"));
   const sub = hasExplicitSub ? args[1] : "ls";
   const startIdx = hasExplicitSub ? 2 : 1;
   let configPath: string | undefined;
-  let agentId: string | undefined;
   let explicitWorldUrl: string | undefined;
   let flagPersona: string | undefined;
   let flagPersonaDir: string | undefined;
@@ -28,7 +26,6 @@ export async function runMemoryCliCommand(args: string[]): Promise<void> {
   for (let i = startIdx; i < args.length; i++) {
     const a = args[i];
     if (a === "--config" && i + 1 < args.length) configPath = args[++i];
-    else if ((a === "--agent" || a === "-a") && i + 1 < args.length) agentId = args[++i];
     else if ((a === "--url" || a === "--world-url") && i + 1 < args.length)
       explicitWorldUrl = args[++i].replace(/\/$/, "");
     else if ((a === "--persona" || a === "-p") && i + 1 < args.length) flagPersona = args[++i];
@@ -92,7 +89,6 @@ export async function runMemoryCliCommand(args: string[]): Promise<void> {
     try {
       const conn = await resolveWorldHubConnection({
         configPath,
-        agentId,
         explicitUrl: explicitWorldUrl,
       });
       return await requestWorldHubEndpoint(
@@ -224,7 +220,6 @@ export async function runMemoCliCommand(args: string[]): Promise<void> {
   const sub = hasExplicitSub ? args[1] : "ls";
   const startIdx = hasExplicitSub ? 2 : 1;
   let configPath: string | undefined;
-  let agentId: string | undefined;
   let explicitWorldUrl: string | undefined;
   let flagPersona: string | undefined;
   let flagKind: string | undefined;
@@ -243,7 +238,6 @@ export async function runMemoCliCommand(args: string[]): Promise<void> {
   for (let i = startIdx; i < args.length; i++) {
     const a = args[i];
     if (a === "--config" && i + 1 < args.length) configPath = args[++i];
-    else if ((a === "--agent" || a === "-a") && i + 1 < args.length) agentId = args[++i];
     else if ((a === "--url" || a === "--world-url") && i + 1 < args.length)
       explicitWorldUrl = args[++i].replace(/\/$/, "");
     else if ((a === "--persona" || a === "-p") && i + 1 < args.length) flagPersona = args[++i];
@@ -280,7 +274,6 @@ export async function runMemoCliCommand(args: string[]): Promise<void> {
 
   const conn = await resolveWorldHubConnection({
     configPath,
-    agentId,
     explicitUrl: explicitWorldUrl,
   });
 

@@ -7,12 +7,11 @@ import { ensureEmaGlobalConfig } from "../src/config.js";
 import {
   USE_EMA_WORLD_ROUTE_PREFIX,
   discoverHostedWorldHub,
-  createWorldHubInstance,
   resolveWorldHubConnection,
-  type SharedWorldHub,
-} from "../src/world-server.js";
+} from "../src/world-connection.js";
+import { createWorldHubInstance, type SharedWorldHub } from "../src/world-hub.js";
 
-describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
+describe("World child Hub & CLI Auto-Discovery", () => {
   const disposables: Array<() => Promise<void> | void> = [];
   let savedPenguinHome: string | undefined;
   let savedPenguinApiUrl: string | undefined;
@@ -186,7 +185,7 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
     expect(altDiscovered).toBeNull();
   });
 
-  it("throws fail-closed on HTTP 401/403 instead of silently falling back to standalone", async () => {
+  it("rejects HTTP 401/403 from the selected host", async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-auth-fail-"));
     disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
     const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
@@ -223,13 +222,9 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
       return new Response(JSON.stringify({ routes: [] }), { status: 200 });
     };
 
-    const resolved = await resolveWorldHubConnection({
-      configPath: cfg.configPath,
-      fetchImpl: mockFetch,
-    });
+    await expect(resolveWorldHubConnection({ configPath: cfg.configPath, fetchImpl: mockFetch }))
+      .rejects.toThrow("World offline");
     expect(fetched).toBe(false);
-    expect(resolved.mode).toBe("standalone");
-    expect(resolved.url).toBe(cfg.world.url.replace(/\/+$/, ""));
   });
 
   it("forces loopback host when server.lock contains a non-loopback LAN address", async () => {
@@ -259,17 +254,17 @@ describe("In-process SharedWorldHub & CLI Auto-Discovery", () => {
     expect(discovered?.mode).toBe("plugin-host");
   });
 
-  it("uses custom PENGUIN_HOME consistently for both discovery and standalone fallback", async () => {
+  it("does not create or use a standalone listener even with a legacy config", async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-custom-home-"));
     disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
-
-    const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
     process.env.PENGUIN_HOME = tmpRoot;
-
-    const resolved = await resolveWorldHubConnection({});
-    expect(resolved.mode).toBe("standalone");
-    expect(resolved.configPath).toBe(path.resolve(cfg.configPath));
-    expect(resolved.url).toBe(cfg.world.url.replace(/\/+$/, ""));
+    const {configPath} = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
+    const raw = fs.readFileSync(configPath, "utf8");
+    expect(raw).not.toMatch(/^(host|port|url)\s*=/m);
+    fs.writeFileSync(configPath, raw.replace("[world]", '[world]\nurl = "http://localhost:17480"'));
+    await expect(resolveWorldHubConnection()).rejects.toThrow("World offline");
+    const resolved = await resolveWorldHubConnection({explicitUrl: "http://localhost:1234/"});
+    expect(resolved).toEqual({mode: "explicit", url: "http://localhost:1234", configPath});
   });
 
   it("disposes unstarted trailing extraWorlds when an earlier world fails to start", async () => {

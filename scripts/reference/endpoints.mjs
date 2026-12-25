@@ -49,7 +49,7 @@ export function endpoints(
   const groups = [
     [
       "WorldHub 与内建通道",
-      [core + "world-server.ts", core + "worlds/penguin-channel-world.ts", core + "worlds/vrc.ts"],
+      [core + "world-hub.ts", core + "worlds/penguin-channel-world.ts", core + "worlds/vrc.ts"],
     ],
     [
       "认知、记忆与素材",
@@ -202,9 +202,7 @@ export function endpoints(
       table(["选项", "声明说明", "位置"], options),
       "## 核心 ema",
       fileLink(code("runEmaCli"), cli) +
-        " 分派以下命令。" +
-        code("ema run") +
-        " 运行原型，不能代表托管插件的启动过程。" +
+        " 分派以下命令。World 操作经现有宿主或显式指定的端点执行，CLI 不启动角色或 Hub。" +
         link("入口对照", "boot"),
       table(["命令或别名", "分派函数", "插件导出"], rows),
     ),

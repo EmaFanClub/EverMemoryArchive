@@ -8,8 +8,7 @@
  */
 
 import path from "node:path";
-import { resolveWorldHubConnection } from "../world-server.js";
-import { requestWorldHubEndpoint } from "./hub-http.js";
+import { resolveWorldHubConnection, requestWorldHubEndpoint } from "../world-connection.js";
 
 function printStickerUsage(): void {
   console.log(`Usage:

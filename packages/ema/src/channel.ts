@@ -10,6 +10,20 @@
  */
 
 /**
+ * Guard that verifies the calling agent's identity is present in the environment.
+ * Refuses dispatch without PENGUIN_AGENT_ID.
+ */
+export function assertAgentIdentity(env: Record<string, string | undefined> = process.env): string {
+  const agentId = env.PENGUIN_AGENT_ID?.trim();
+  if (!agentId) {
+    throw new Error(
+      "refusing to dispatch without an agent identity; channel send would run as the server owner",
+    );
+  }
+  return agentId;
+}
+
+/**
  * Temporal context anchoring relative calculations for LLM agents.
  */
 export interface EmaTemporalContext {

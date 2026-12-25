@@ -346,18 +346,21 @@ export function registerQQBotWorldRoutes(ctx: EmaCtx, host: QQBotRouteHost): Dis
       "Hot-reconfigure QQ Bot credentials/transport and wait briefly for WebSocket READY",
     ),
   );
-  if (host.config.transport === "webhook" && host.exposeRouterWebhook) {
+  if (host.exposeRouterWebhook) {
     handles.push(
       ctx.router.serve(
         "/world/qqbot/webhook",
         async (routeCtx) => {
+          // Transport can be switched live; never accept both transports.
+          if (host.config.transport !== "webhook") return new Response(null, { status: 404 });
           if (routeCtx.method !== "POST") {
             return jsonError(405, { error: "Method not allowed" });
           }
           if (!routeCtx.rawBodyBytes) {
             return jsonError(500, { error: "Router adapter did not supply raw request body bytes." });
           }
-          return await host.handleWebhookRequest(routeCtx.headers, routeCtx.rawBodyBytes);
+          if (routeCtx.rawBodyBytes.byteLength > 1024 * 1024) return new Response(null, {status: 413});
+          return host.handleWebhookRequest(routeCtx.headers, routeCtx.rawBodyBytes);
         },
         "Official QQ Bot HTTPS Webhook endpoint (Ed25519 verified)",
       ),

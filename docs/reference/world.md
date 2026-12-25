@@ -14,9 +14,8 @@
 | 位置 | 实际含义 |
 | --- | --- |
 | [`EmaCtx`](../../packages/ema/src/interfaces.ts) | SDK 给 World 的接口，声明了 `inputBatcher` |
-| [`createWorldHubInstance`](../../packages/ema/src/world-server.ts) | 此处传给 World 的 `push` 为空操作，`onBatch` 只返回空释放句柄 |
+| [`createWorldHubInstance`](../../packages/ema/src/world-hub.ts) | 此处传给 World 的 `push` 为空操作，`onBatch` 只返回空释放句柄 |
 | [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) | 真正的托管消息队列，通过工厂参数 `dispatchToCompanion` 接入 QQ |
-| [`createMinimalPrototype`](../../packages/ema/src/minimal.ts) | 原型把实际队列直接放入 `ctx`，有自己的串行链 |
 
 **当前边界：** [`WebWorld.ingest`](../../packages/ema-world-web/src/world.ts) 和 [`BilibiliInboundIngestor`](../../packages/ema-world-bilibili/src/world-ingest.ts) 中的 `ctx.inputBatcher.push` 本身不能证明输入进入了托管 Actor。也不能直接把空队列换成真实队列而保留 QQ 的双路径。切换必须同时明确每条事件只由哪条路径投递。
 
