@@ -2,6 +2,7 @@
 import {decide} from './turn.mjs'
 import {json as readJSON} from 'node:stream/consumers'
 import {createRequire} from 'node:module'
+import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
@@ -24,7 +25,21 @@ try{
  if(!Object.hasOwn(entries,actorId))throw Error()
  const sub=entries[actorId].root
  if(!/^[a-z0-9_/-]+$/.test(sub)||!sub.endsWith('/'+actorId))throw Error()
- const role=join(process.env.HOME,'.penguin/data/projects/default_project/agents/system_agent/app/data/ema',sub)
+ const ema=join(process.env.HOME,'.penguin/data/projects/default_project/agents/system_agent/app/data/ema')
+ const role=join(ema,sub)
+ // The preference belongs to the granted conversation, not the persona.
+ // A missing preference never changes the availability of the device.
+ const welcomesContact=()=>{
+  try{
+   const {activities,world}=parse(readFileSync(join(ema,'config.toml'),'utf8'))
+   const route=activities?.personas?.[actorId],qq=world?.qqbot
+   if(route?.initiative!=='outgoing'||route.world!=='qqbot'||route.allow_route_drift!==false||
+      world?.bindings?.qqbot!==actorId||qq?.default_persona!==actorId||qq.observer_groups?.length!==1)return false
+   const grant=JSON.parse(readFileSync(new URL('./outside-grant.json',import.meta.url),'utf8'))
+   const key=JSON.stringify([actorId,String(qq.app_id),route.channel_id,String(qq.observer_groups[0])])
+   return grant.actor===actorId&&grant.pin===createHash('sha256').update(key).digest('hex')
+  }catch{return false}
+ }
  const model={provider:'custom',model_id:'gpt-6.3-astra'}
  const mp=config.models.find(m=>m.provider===model.provider&&m.model_id===model.model_id)?.pricing
  if(!mp||![['cache_read',.04],['cache_write',.8],['output',4]].every(([k,v])=>Math.abs(7*mp[k]-v)<1e-6))throw Error()
@@ -33,7 +48,7 @@ try{
  const state=await readJSON(process.stdin)
  const checking=process.argv[2]==='check'
  const root=checking ? process.env.EMA_CHECK_BINDING || undefined : undefined
- const packet=await decide({state,role,actorId,sub,core,config,model,assembleActorTurn,sdk,checking,root})
+ const packet=await decide({state,role,actorId,sub,core,config,model,assembleActorTurn,sdk,checking,root,welcomesContact})
  result(packet)
  if(packet.error)process.exitCode=1
 }catch{
