@@ -48,11 +48,11 @@ export function endpoints(
   }
   const groups = [
     [
-      "WorldHub 与内建通道",
+      "World 子进程 · Hub 与内建通道",
       [core + "world-hub.ts", core + "worlds/penguin-channel-world.ts", core + "worlds/vrc.ts"],
     ],
     [
-      "认知、记忆与素材",
+      "UseEma · 认知、记忆与素材",
       ["cognitive", "memory-memo", "sticker-surf"].map(
         (n) => host + "routes/hub-" + n + "-routes.ts",
       ),
@@ -140,12 +140,12 @@ export function endpoints(
         "。委托处理器的方法标注由手册维护；普通分支取自方法条件。",
       table(["相对路径", "方法", "分派或处理器"], studio),
       "## Room 与 Real World",
-      "各自使用本插件的前缀，不挂在 Studio 的 WorldHub。",
+      "各自使用本插件的前缀。房间配对和取票在宿主完成；现实世界的管理请求经 UseEma 交给 World 中的 Real 适配器。",
       table(["插件", "相对路径", "方法", "分派"], extra),
       "## World 路由约定",
       "托管端由 " +
         fileLink(code("createUseEmaRoutes"), host + "routes.ts") +
-        " 将 World 请求交给 Hub。下列清单包含条件注册；Web 列出默认前缀，星号表示继续分派。注册点不一定限定请求方法，具体看处理器。",
+        " 分派。认知与记忆留在 UseEma，其他 World 请求经 IPC 交给子进程的 Hub。下列清单包含条件注册；Web 列出默认前缀，星号表示继续分派。",
       ...hub,
     ),
   );

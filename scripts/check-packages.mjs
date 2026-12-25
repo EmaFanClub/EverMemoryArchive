@@ -33,6 +33,8 @@ export const REPO_ROOT = path.resolve(__dirname, "..");
 const REQUIRED_USE_EMA_ASSETS = [
   "workbenches/ema/ui/dist/app.js",
   "workbenches/ema/ui/dist/style.css",
+  // fork() resolves this entry at runtime; static import checks cannot see it.
+  "dist/world-main.js",
   "dist/silk.wasm",
   "dist/media-preview-worker.js",
   "dist/magick.wasm",

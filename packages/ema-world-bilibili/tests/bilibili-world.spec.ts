@@ -5,7 +5,6 @@ import {
   formatBatchToXml,
   type EmaCtx,
   type EmaActor,
-  type EmaWorldRegistry,
 } from "@prism-shadow/EverMemoryArchive";
 import {
   BilibiliWorld,
@@ -19,8 +18,6 @@ import {
 describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
   let router: SimpleEmaRouter;
   let inputBatcher: SimpleEmaInputBatcher;
-  let registryMap: Map<string, unknown>;
-  let registry: EmaWorldRegistry;
   let ctx: EmaCtx;
   const mockEnv = { PENGUIN_AGENT_ID: "emafanclub_ema_dev" };
   const mockActor: EmaActor = {
@@ -33,25 +30,11 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
   beforeEach(() => {
     router = new SimpleEmaRouter();
     inputBatcher = new SimpleEmaInputBatcher({ dbPath: ":memory:" });
-    registryMap = new Map();
-    registry = {
-      register: (name, world) => {
-        registryMap.set(name, world);
-        return {
-          dispose: () => {
-            registryMap.delete(name);
-          },
-        };
-      },
-      get: (name) => registryMap.get(name) as any,
-      list: () =>
-        [...registryMap.entries()].map(([name, world]) => ({ name, world: world as any })),
-    };
-    ctx = { router, inputBatcher, registry };
+    ctx = { router, inputBatcher };
   });
 
   describe("Lifecycle & Router Mounting", () => {
-    it("registers with registry and mounts endpoints under /world/bilibili", async () => {
+    it("mounts and unmounts endpoints under /world/bilibili", async () => {
       const world = new BilibiliWorld({
         rooms: ["123456", "room:789012"],
         videoTargets: ["BV1xx411c7mD", "opus:998877"],
@@ -62,8 +45,6 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
       });
 
       const handle = world.start(ctx);
-
-      expect(registry.get("bilibili")).toBe(world);
 
       // 1. World overview
       const overview = await router.read<{ world: string; parts: Array<{ id: string }> }>(
@@ -111,7 +92,6 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
 
       // Disposed world routes return 404
       await expect(router.read("/world/bilibili/parts")).rejects.toThrow("Route not found");
-      expect(registry.get("bilibili")).toBeUndefined();
     });
 
     it("throws 404 for nonexistent part", async () => {

@@ -44,10 +44,8 @@ export async function handleWorldAndBudgetRoute(
   // World Configuration & Connection (Step 4: Connect World)
   if (req.method === "GET" && routePath === "/world-config") {
     const personaId = resolveTargetPersonaId(req.query?.id, personasDir);
-    const serverOnline = !!client?.routes;
-    const activeWorlds = [...new Set((client?.routes ?? []).map(
-      r => r.prefix.split("/")[2],
-    ).filter(Boolean))];
+    // The child always mounts Channel; disconnect clears all adapter ports.
+    const activeWorlds = client ? [...client.adapters.keys()] : [];
 
     const rawToml = parseToml(fs.readFileSync(globalCfg.configPath, "utf-8")) as any;
     const globalInstalled: string[] = Array.isArray(rawToml?.world?.installed)
@@ -100,7 +98,7 @@ export async function handleWorldAndBudgetRoute(
     }
 
     const readLiveStatusSafe = async (worldKey: string): Promise<Record<string, unknown> | null> => {
-      if (!client || !activeWorlds.includes(worldKey)) return null;
+      if (!client?.adapters.has(worldKey)) return null;
       try {
         return (await client.router.read(`/world/${worldKey}/status`, {
           method: "GET",
@@ -126,7 +124,7 @@ export async function handleWorldAndBudgetRoute(
           mode: "plugin-host",
           apiPrefix: "/api/plugins/@penguinharness/use-ema/world",
           dataDir: globalCfg.world.dataDir,
-          online: serverOnline,
+          online: activeWorlds.length > 0,
           activeWorlds,
         },
         worldPlugins: runtime?.worldPlugins ?? [],
@@ -608,9 +606,7 @@ export async function handleWorldAndBudgetRoute(
       : "配置已写入 config.toml";
     if (body.testConnection) {
       const targetWorld = body.connector || "web";
-      const mountedRoutes = client?.routes ?? [];
-      const targetMounted = mountedRoutes.some((r) => r.prefix.startsWith(`/world/${targetWorld}`));
-      if (!client || !targetMounted) {
+      if (!client?.adapters.has(targetWorld)) {
         probeMessage = `配置已保存，但尚未挂载 ${targetWorld} 世界插件（请在 Penguin 插件市场安装并启用 @penguinharness/ema-world-${targetWorld}）`;
       } else {
         try {

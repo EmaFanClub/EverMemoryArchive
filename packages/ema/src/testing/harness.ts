@@ -34,7 +34,7 @@ import {
 } from "../cognition/llm-client.js";
 import type { LlmCallMetrics } from "../cognition/types.js";
 import { SimpleEmaInputBatcher } from "../input-batcher.js";
-import type { Disposable, EmaAttachment, EmaCtx, EmaInput, EmaWorldRegistry } from "../interfaces.js";
+import type { Disposable, EmaAttachment, EmaCtx, EmaInput } from "../interfaces.js";
 import { buildWorldAgentTurnPrompt, buildWorldIdleWakeupPrompt } from "../prompts/world-turn.js";
 import { SimpleEmaRouter } from "../router.js";
 import type { EmaTestTurnResult } from "./assertions.js";
@@ -255,25 +255,12 @@ export class EmaTestHarness {
       now: () => this.currentTimeMs,
     });
 
-    const worldsMap = new Map<string, unknown>();
-    const registry: EmaWorldRegistry = {
-      register: (name, world) => {
-        worldsMap.set(name, world);
-        return { dispose: () => worldsMap.delete(name) };
-      },
-      get: (name) => worldsMap.get(name) as any,
-      list: () => [...worldsMap.entries()].map(([name, world]) => ({ name, world: world as any })),
-    };
-
     const ctx: EmaCtx = {
       router: this.router,
       inputBatcher: this.inputBatcher,
-      registry,
     };
 
-    this.disposables.push(registry.register("qqbot", this.qqWorld));
     this.disposables.push(this.qqWorld.start(ctx));
-    this.disposables.push(registry.register("bilibili", this.bilibiliWorld));
     this.disposables.push(this.bilibiliWorld.start(ctx));
 
     this.disposables.push(

@@ -159,7 +159,6 @@ describe("@penguinharness/ema-world-qqbot", () => {
     const ctx: EmaCtx = {
       router,
       inputBatcher: batcher,
-      registry: { register: () => ({ dispose: () => {} }), get: () => undefined, list: () => [] },
     };
     const handle = world.start(ctx);
 

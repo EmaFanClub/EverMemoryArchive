@@ -168,28 +168,18 @@ export interface EmaWorldPart {
 }
 
 /**
- * Registry of active worlds in the EMA runtime.
- */
-export interface EmaWorldRegistry {
-  register(name: string, world: EmaWorld): Disposable;
-  get(name: string): EmaWorld | undefined;
-  list(): ReadonlyArray<{ name: string; world: EmaWorld }>;
-}
-
-/**
- * Runtime execution context provided to an EmaWorld on startup.
+ * Instance-local ports. Only the Hub owns the adapter registry.
  */
 export interface EmaCtx {
   /** Instance-local SDK registry. Discovery is not an access grant. */
   readonly actions?: import("./world-actions.js").WorldActionRegistry;
-  /** Per-instance capability port, absent in legacy/minimal hosts. No owner methods. */
+  /** Per-instance capability port. No owner methods. */
   readonly access?: import("./world-access.js").WorldAccessPort;
   /** Unified resource router */
   readonly router: EmaRouter;
-  /** Input batcher queue */
-  readonly inputBatcher: EmaInputBatcher;
-  /** World registry */
-  readonly registry: EmaWorldRegistry;
+  /** Only present when an SDK consumer supplies a local queue. In the managed
+   * World process, adapters send actor input to UseEma over IPC instead. */
+  readonly inputBatcher?: EmaInputBatcher;
 }
 
 /**
@@ -201,6 +191,10 @@ export interface EmaCtx {
  */
 @Interface()
 export abstract class EmaWorld {
+  /** Release factory resources if start fails or is never reached.
+   * After a successful start, the returned handle owns all cleanup instead. */
+  dispose?(): void;
+
   /** Optional, synchronous setup facts. No network probe, raw diagnostics or user data.
    * defaultBinding describes the active route; it is not permission to change it. */
   setupStatus?(): {

@@ -6,14 +6,14 @@ import type { CompanionRuntime } from "./services/companion-runtime.js";
 import { ownChild } from "./children.js";
 import { worldFetch } from "./world-http.js";
 import { connect, type Call, type Handlers } from "./fork-ipc.js";
-import type { HostCalls, RouteList, SetupFacts, StudioTurn, WorldBoot, WorldCalls } from "./world-ipc.js";
+import type { HostCalls, SetupFacts, StudioTurn, WorldBoot, WorldCalls } from "./world-ipc.js";
 
 export type AdapterPort = {
   setupStatus?: () => SetupFacts | undefined | Promise<SetupFacts | undefined>;
   setDefaultPersona?: (id: string | null) => void | Promise<void>;
   ensureBatchFacesEnriched?: (batch: readonly EmaInput[]) => Promise<EmaInput[]>;
 };
-export type WorldClient = Pick<WorldProcess, "router" | "adapters" | "access" | "routes" | "recordStudioTurn">;
+export type WorldClient = Pick<WorldProcess, "router" | "adapters" | "access" | "recordStudioTurn">;
 
 /** UseEma owns the child and the live Actor callbacks, never a second Hub or adapter. */
 export class WorldProcess {
@@ -23,7 +23,6 @@ export class WorldProcess {
     list: () => this.call("listAccess"),
     decide: (...args: Parameters<WorldCalls["decide"]>) => this.call("decide", ...args),
   };
-  routes?: RouteList;
   private process?: ReturnType<typeof ownChild>;
   private call!: Call<WorldCalls>;
   private fetch!: ReturnType<typeof worldFetch>;
@@ -44,14 +43,17 @@ export class WorldProcess {
         if (handle) receipts.set(ref, handle);
       },
       drop(ref, superseded) {
-        if (superseded) receipts.get(ref)?.supersede();
+        const handle = receipts.get(ref);
         receipts.delete(ref);
+        if (superseded) handle?.supersede();
+        else handle?.release?.();
       },
       available: (id, channel) => companion.perceptionFor(id).available(channel),
       async prepare(id, channel, passive, via) {
-        const action = await companion.perceptionFor(id).prepare(channel, passive, via);
+        const action: ResponseAction = await companion.perceptionFor(id).prepare(channel, passive, via);
         const ref = ++sequence;
         if (child.connected) actions.set(ref, action);
+        else action.cancel?.();
         return ref;
       },
       valid: ref => actions.get(ref)?.valid() ?? false,
@@ -63,8 +65,9 @@ export class WorldProcess {
       },
     } satisfies Handlers<HostCalls>);
     child.once("disconnect", () => {
-      this.routes = undefined;
       this.adapters.clear();
+      for (const receipt of receipts.values()) receipt.release?.();
+      for (const action of actions.values()) action.cancel?.();
       receipts.clear();
       actions.clear();
     });
@@ -75,9 +78,9 @@ export class WorldProcess {
       : c.json({ error: "World offline" }, 503));
     const timeout = setTimeout(() => void lease.dispose(), 35000);
     try {
-      const result = await call("boot", { ...options, hostRoutes: this.router.listRoutes() });
-      this.routes = result.routes;
-      for (const { id, setup, binding, enrich, upgrade } of result.adapters) {
+      const hostRoutes = this.router.listRoutes().map(r => ({ ...r, worldName: "UseEma" }));
+      const adapters = await call("boot", { ...options, hostRoutes });
+      for (const { id, setup, binding, enrich, upgrade } of adapters) {
         if (id === "qqbot") this.upgrade = upgrade;
         this.adapters.set(id, {
           setupStatus: setup ? () => call("inspect", id) : undefined,
@@ -105,7 +108,7 @@ export class WorldProcess {
   }
 
   ownerRequest(id: string, req: Request) {
-    return this.routes ? this.fetch(req, id) : Promise.resolve(new Response(null, { status: 503 }));
+    return this.adapters.has(id) ? this.fetch(req, id) : Promise.resolve(new Response(null, { status: 503 }));
   }
 
   async recordStudioTurn(turn: StudioTurn) {

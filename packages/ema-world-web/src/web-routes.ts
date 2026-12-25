@@ -10,7 +10,6 @@ import {
   type EmaCtx,
   type EmaInput,
   type EmaNode,
-  type EmaRouteContext,
   type EmaTemporalContext,
   type EmaWorldPart,
 } from "@prism-shadow/EverMemoryArchive/world-sdk";
@@ -117,7 +116,6 @@ export interface WebWorldRouteHost {
   dispatchActionEndpoint(
     actionName: string,
     body: Record<string, unknown>,
-    routeCtx: EmaRouteContext,
   ): {
     success: boolean;
     action: string;
@@ -289,7 +287,6 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
           return host.dispatchActionEndpoint(
             "message.post",
             { ...body, channelId: channel.id, message: content },
-            routeCtx,
           );
         }
         const senderId = String(body.senderId ?? host.ownerId);
@@ -341,7 +338,7 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
       const actionName = safeDecode(routeCtx.params.actionName);
       if (routeCtx.method === "POST") {
         const body = (routeCtx.body || {}) as Record<string, unknown>;
-        return host.dispatchActionEndpoint(actionName, body, routeCtx);
+        return host.dispatchActionEndpoint(actionName, body);
       }
       const doc = host.getAction(actionName);
       if (!doc) throw new Error(`Action not found: ${actionName}`);

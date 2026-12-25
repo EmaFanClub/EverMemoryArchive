@@ -75,15 +75,7 @@ describe("BilibiliWorld Dual-Track Budget Gate & Watch/Listen Senses", () => {
       },
     });
 
-    const handle = world.start({
-      router,
-      registry: {
-        register: () => ({ dispose: () => {} }),
-        get: () => undefined,
-        list: () => [],
-      } as any,
-      batcher: { push: () => {}, onBatch: () => ({ dispose: () => {} }) } as any,
-    });
+    const handle = world.start({ router });
 
     // 1. First listen succeeds, records leisure spend & caches result
     const res1 = (await router.read("/world/bilibili/actions/listen", {

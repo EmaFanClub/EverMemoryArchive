@@ -17,7 +17,7 @@ it("hosts two adapters in one child; dispatch, stream cancellation and ACKs go t
   const root = mkdtempDisposableSync(join(tmpdir(), "ema-child-"));
   const world = new WorldProcess();
   const { configPath } = ensureEmaGlobalConfig({ dataRoot: root.path });
-  const bind = vi.fn(), posted = vi.fn(), media = vi.fn(async () => ({updatedInPlace: true}));
+  const bind = vi.fn(), posted = vi.fn(), release = vi.fn(), media = vi.fn(async () => ({updatedInPlace: true}));
   const host = {
     // Re-enter the child while servicing an incoming call. No per-direction serial queue.
     async dispatchToCompanion() {
@@ -26,7 +26,7 @@ it("hosts two adapters in one child; dispatch, stream cancellation and ACKs go t
     },
     enrichPendingMessage: media,
     perceptionFor: () => ({
-      observe: () => ({ bind, supersede: vi.fn() }),
+      observe: () => ({ bind, supersede: vi.fn(), release }),
       available: () => true,
       prepare: async () => ({valid: () => true, posted}),
     }),
@@ -46,6 +46,7 @@ it("hosts two adapters in one child; dispatch, stream cancellation and ACKs go t
     expect(bind.mock.calls[0][0]).toBe((message.metadata!.recentGroupContext as object[])[0]);
     expect(await world.router.read("/world/qqbot/ack")).toBe(true);
     expect(posted).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
 
     const web = world.adapters.get("web")!;
     await web.setDefaultPersona!("example");
@@ -78,7 +79,7 @@ it("rejects failed boot and drops pending calls on an unexpected exit, without r
     await other.start({ ...opts, entries: [entry("web")] }, {} as never);
     await expect(other.router.read("/world/web/exit")).rejects.toThrow(/disconnected/);
     expect(other.adapters.size).toBe(0);
-    expect(other.routes).toBeUndefined();
+    expect((await other.ownerRequest("web", new Request("http://localhost/"))).status).toBe(503);
     expect((await other.router.app.request("/world/web")).status).toBe(503);
   } finally { await Promise.all([world.dispose(), other.dispose()]); root.remove(); }
 });
@@ -92,6 +93,7 @@ it("uses the same WorldAccess for a paired Room and the owner's real adapter", a
     moduleUrl: new URL("../../ema-real-world/dist/index.js", import.meta.url).href };
   try {
     await world.start({ configPath, dataRoot: root.path, entries: [entry("qqbot"), real] }, {} as never);
+    expect([...world.adapters.keys()]).toEqual(["channel", "qqbot", "real"]);
     const owner = await world.ownerRequest("real", new Request("http://localhost/configure", {
       method: "POST", headers: {"x-ema-reality": "owner", "content-type": "application/json"},
       body: JSON.stringify({zone: "UTC", mode: "manual", condition: "snow", temperature: 4, humidity: 65}),

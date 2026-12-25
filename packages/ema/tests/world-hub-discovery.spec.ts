@@ -62,7 +62,11 @@ describe("World child Hub & CLI Auto-Discovery", () => {
     disposables.push(() => hub.dispose());
 
     expect(hub).not.toHaveProperty("httpServer");
+    expect([...hub.registry.keys()]).toEqual(["channel"]);
     expect(hub.listFormattedRoutes().some((r) => r.prefix.startsWith("/world/channel"))).toBe(true);
+    hub.dispose();
+    expect(hub.registry.size).toBe(0);
+    expect(hub.actionWorlds.size).toBe(0);
   });
 
   it("auto-discovers a live UseEmaPlugin-hosted World Hub via server.lock + api-token", async () => {
@@ -267,36 +271,41 @@ describe("World child Hub & CLI Auto-Discovery", () => {
     expect(resolved).toEqual({mode: "explicit", url: "http://localhost:1234", configPath});
   });
 
-  it("disposes unstarted trailing extraWorlds when an earlier world fails to start", async () => {
+  it("transfers ownership on start and unwinds every adapter once on partial failure", () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-hub-start-unwind-"));
     disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
     const cfg = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
 
-    let trailingDisposed = 0;
-    const failingWorld = {
-      start: () => {
-        throw new Error("boom-on-start");
+    const closed: string[] = [];
+    const make = (worldId: string) => ({
+      worldId,
+      world: {
+        start(ctx: unknown) {
+          expect(ctx).not.toHaveProperty("inputBatcher");
+          expect(ctx).not.toHaveProperty("registry");
+          if (worldId === "bad") throw Error("boom-on-start");
+          return { dispose() { closed.push("handle:" + worldId); } };
+        },
+        interact: () => ({ dispose() {} }),
+        dispose() { closed.push("unstarted:" + worldId); },
       },
-      interact: () => ({ dispose: () => {} }),
-    } as any;
-    const trailingWorld = {
-      start: () => ({ dispose: () => {} }),
-      interact: () => ({ dispose: () => {} }),
-      dispose: () => {
-        trailingDisposed++;
-      },
-    } as any;
-
-    expect(() =>
-      createWorldHubInstance({
-        configPath: cfg.configPath,
-        extraWorlds: [
-          { worldId: "alpha", world: failingWorld },
-          { worldId: "beta", world: trailingWorld },
-        ],
-      }),
-    ).toThrow(/boom-on-start/);
-    expect(trailingDisposed).toBe(1);
+    });
+    expect(() => createWorldHubInstance({
+      config: cfg, extraWorlds: ["first", "second", "bad", "trailing"].map(make),
+    })).toThrow(/boom-on-start/);
+    expect(closed).toEqual(["unstarted:trailing", "unstarted:bad", "handle:second", "handle:first"]);
+    closed.length = 0;
+    expect(() => createWorldHubInstance({ config: cfg, extraWorlds: [make("channel")] })).toThrow(/reserved/i);
+    expect(closed).toEqual(["unstarted:channel"]);
+    closed.length = 0;
+    const web = make("web"), bili = make("bilibili");
+    const hub = createWorldHubInstance({ config: cfg, extraWorlds: [web, bili] });
+    expect(hub.registry.get("web")).toBe(web.world);
+    expect(hub.registry.get("bilibili")).toBe(bili.world);
+    hub.dispose();
+    hub.dispose();
+    expect(closed).toEqual(["handle:bilibili", "handle:web"]);
+    expect(hub.registry.size).toBe(0);
   });
 
   it("sends multi-bubble --message posts sequentially and stops when pendingInbound arrives mid-burst", async () => {

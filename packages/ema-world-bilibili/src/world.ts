@@ -401,7 +401,6 @@ export class BilibiliWorld extends EmaWorld {
     this.active = true;
     this.runtimeCtx = ctx;
 
-    const registryHandle = ctx.registry.register("bilibili", this);
     const self = this;
     const routeHandler = createBilibiliRouteHandler({
       get active() {
@@ -415,9 +414,6 @@ export class BilibiliWorld extends EmaWorld {
       },
       get env() {
         return self.env;
-      },
-      get runtimeCtx() {
-        return self.runtimeCtx;
       },
       get rooms() {
         return self.rooms;
@@ -474,7 +470,7 @@ export class BilibiliWorld extends EmaWorld {
       inspectVideo: (opt) => self.inspectVideo(opt),
       watchVideoFrames: (opt) => self.watchVideoFrames(opt),
       listenVideoAudio: (opt) => self.listenVideoAudio(opt),
-      interact: (c, a, id, ...args) => self.interact(c, a, id, ...args),
+      interact: (a, id, ...args) => self.interact(ctx, a, id, ...args),
     });
 
     const routeHandleWildcard = ctx.router.serve(
@@ -528,24 +524,8 @@ export class BilibiliWorld extends EmaWorld {
 
     return {
       dispose: () => {
-        this.active = false;
-        if (this.commentTimer) {
-          clearInterval(this.commentTimer);
-          this.commentTimer = null;
-        }
-        if (this.dmTimer) {
-          clearInterval(this.dmTimer);
-          this.dmTimer = null;
-        }
-        for (const sub of this.streamDisposables) {
-          try {
-            sub.dispose();
-          } catch {}
-        }
-        this.streamDisposables = [];
-        routeHandleWildcard.dispose();
         routeHandleRoot.dispose();
-        registryHandle.dispose();
+        routeHandleWildcard.dispose();
         this.dispose();
       },
     };
@@ -553,6 +533,7 @@ export class BilibiliWorld extends EmaWorld {
 
   dispose(): void {
     this.active = false;
+    this.runtimeCtx = null;
     this.authMedia.dispose();
     if (this.commentTimer) {
       clearInterval(this.commentTimer);

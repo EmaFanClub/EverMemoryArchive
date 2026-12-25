@@ -66,7 +66,6 @@ describe("Adversarial Issues Verification Suite", () => {
       const handle = world.start({
         router: new SimpleEmaRouter(),
         inputBatcher: mockBatcher as never,
-        registry: { register: () => ({ dispose: () => {} }), get: () => undefined, list: () => [] },
       });
 
       expect(receivedInputs.length).toBe(1);
@@ -351,7 +350,6 @@ describe("Adversarial Issues Verification Suite", () => {
       const ctx = {
         router: new SimpleEmaRouter(),
         inputBatcher: new SimpleEmaInputBatcher({ dbPath: ":memory:" }),
-        registry: { register: () => ({ dispose: () => {} }), get: () => undefined, list: () => [] },
       };
 
       const actor = { id: "a1", name: "Ema", session: "s1", agentId: "emafanclub_ema_dev" };

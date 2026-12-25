@@ -20,7 +20,7 @@
 
 [`UseEmaPlugin.setup`](../../packages/use-ema/src/index.ts) 在同一个失败出口关闭 Life、子进程和父端资源栈。World 启动失败会拒绝 setup，不在父进程重建 Hub。Room 冷启动失败则收回本次子进程，下一次打开才能重试。
 
-在 World 中，工厂阶段由 [`boot`](../../packages/use-ema/src/world-main.ts) 负责尚未移交的实例。Hub 接手后，按启动顺序的反序释放已注册句柄，并在启动中断时清理未完成启动的实例。适配器清理先于账本和插件存储。
+在 World 中，工厂阶段由 [`boot`](../../packages/use-ema/src/world-main.ts) 负责尚未移交的实例。Hub 接手后，统一登记内置 Channel 和外部适配器，先挂完所有端口再逐个启动。适配器不用自注册，也拿不到其他实例的注册表。每次成功启动，清理责任从实例的 `dispose` 转到 `start` 返回的句柄。启动失败先清理尚未完成启动的实例，再按相反顺序释放已取得的句柄。适配器清理先于账本和插件存储。
 
 ## 正常卸载与异步缺口
 

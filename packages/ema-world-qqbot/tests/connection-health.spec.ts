@@ -48,12 +48,6 @@ class FakeWebSocket extends EventTarget {
   }
 }
 
-const registry: EmaCtx["registry"] = {
-  register: () => ({ dispose() {} }),
-  get: () => undefined,
-  list: () => [],
-};
-
 it("routes a bound QQ group to its actor, records only the platform ACK and deduplicates replay after Resume", async () => {
   const sockets: FakeWebSocket[] = [];
   const posts: Array<{ path: string; body: unknown }> = [];
@@ -123,7 +117,7 @@ it("routes a bound QQ group to its actor, records only the platform ACK and dedu
           : null;
       },
     });
-    handle = world.start({ router, inputBatcher, registry });
+    handle = world.start({ router, inputBatcher });
     await drain();
     const hello = { op: 10, d: { heartbeat_interval: 30_000 } };
     sockets[0].emitMessage(hello);
@@ -335,7 +329,7 @@ describe("Track 5: Connection Self-Healing & Health Alerting", () => {
     stores.push(store);
     const router = new SimpleEmaRouter();
     const batcher = new SimpleEmaInputBatcher({ dbPath: ":memory:" });
-    const ctx: EmaCtx = { router, inputBatcher: batcher, registry };
+    const ctx: EmaCtx = { router, inputBatcher: batcher };
     const sockets: FakeWebSocket[] = [];
 
     const world = createQQBotWorld({

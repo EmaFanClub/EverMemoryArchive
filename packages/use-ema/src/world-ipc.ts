@@ -1,5 +1,5 @@
 import type {
-  AccessFrame, ContextNotice, EmaInput, EmaWorld, SharedWorldHub, SimpleEmaRouter, WorldAccess,
+  AccessFrame, ContextNotice, EmaInput, EmaWorld, SimpleEmaRouter, WorldAccess,
 } from "@prism-shadow/EverMemoryArchive";
 import type {
   EmaWorldCompanionDispatchRequest, EmaWorldCompanionDispatchResult,
@@ -10,7 +10,6 @@ export type StudioTurn = {
   personaId: string; personaName: string; userText: string; companionText: string; timestamp: number;
 };
 export type SetupFacts = ReturnType<NonNullable<EmaWorld["setupStatus"]>>;
-export type RouteList = ReturnType<SharedWorldHub["listFormattedRoutes"]>;
 export type WorldBoot = {
   dataRoot: string;
   configPath: string;
@@ -28,9 +27,8 @@ export type WireResponse = {
 
 export interface WorldCalls {
   boot(options: WorldBoot): {
-    routes: RouteList;
-    adapters: { id: string; setup: boolean; binding: boolean; enrich: boolean; upgrade: boolean }[];
-  };
+    id: string; setup: boolean; binding: boolean; enrich: boolean; upgrade: boolean;
+  }[];
   request(input: WireRequest): WireResponse;
   pull(id: number): Uint8Array | undefined;
   cancel(id: number): void;

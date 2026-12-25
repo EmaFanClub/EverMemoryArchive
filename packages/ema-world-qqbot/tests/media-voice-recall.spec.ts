@@ -6,7 +6,6 @@ import {
   encodePcmToSilk,
   isSilkBuffer,
   type EmaTtsSynthesizer,
-  type EmaWorldRegistry,
 } from "@prism-shadow/EverMemoryArchive";
 import {
   QQBOT_MAX_MEDIA_BYTES,
@@ -24,12 +23,7 @@ function makeFakeAuth() {
 function makeTestCtx() {
   const router = new SimpleEmaRouter();
   const inputBatcher = new SimpleEmaInputBatcher({ debounceMs: 5, maxWaitMs: 10 });
-  const registry: EmaWorldRegistry = {
-    register: () => ({ dispose: () => {} }),
-    get: () => undefined,
-    list: () => [],
-  };
-  return { router, inputBatcher, registry };
+  return { router, inputBatcher };
 }
 
 function generateTestPcm24k(durationSec = 0.25): Uint8Array {

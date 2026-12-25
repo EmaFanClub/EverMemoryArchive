@@ -2,6 +2,15 @@
 
 一个 World 可以提供浏览、查看状态或设备动作，却不一定把每条观察交给 Actor。判断输入是否生效，要找到实际接收这条输入的回调，而不只是看注册表。
 
+## 哪些 World 在运行
+
+| 要确认 | 看哪里 |
+| --- | --- |
+| 插件声明了什么 | `/world-config` 的 `worldPlugins` 来自 UseEma 收到的贡献，内建 Channel 不在其中 |
+| 子进程挂载了什么 | [`boot`](../../packages/use-ema/src/world-main.ts) 根据 Hub 注册表返回 ID 和能力。[工坊](../../packages/use-ema/src/routes/world-budget.ts) 的 `server.activeWorlds` 包括内建 Channel 和没有公共路由的 Real。IPC 断开后列表清空，`server.online` 变为 `false` |
+| 哪个入口处理请求 | `ema world ls` 读取 `/world/routes`，列出两端的路由。标为 `UseEma` 的记忆、预算等路径在父端处理，不是适配器 |
+| 平台是否连上 | 查看对应的 `live` 状态，例如 `live.qqbot.gatewayState`。World 进程在线不保证 QQ 已连通 |
+
 ## QQ 来信经过哪里
 
 1. [`QQBotWorld.handleInboundEvent`](../../packages/ema-world-qqbot/src/world.ts) 识别来信、目标与重复事件。观察桥也能送入现场事件。两条来源的去重条件并不完全相同。
@@ -9,15 +18,15 @@
 3. [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) 解析目标角色，取消相应延迟，向自己的 [`SimpleEmaInputBatcher`](../../packages/ema/src/input-batcher.ts) 推送输入。返回 `handledByAgent: true` 表示由伴侣管线接手，不能据此声称已经回复。
 4. 批次回调复核接收者，经 [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 进入 [`inbound`](../../packages/use-ema/src/services/world-dispatch.ts) 和 [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts)。原始输入与匹配本次路线的确认发言在提交时进入日志，之后才通知记忆整理。
 
-## 两个同名的输入端
+## 输入队列的所有者
 
 | 位置 | 实际含义 |
 | --- | --- |
-| [`EmaCtx`](../../packages/ema/src/interfaces.ts) | SDK 给 World 的接口，声明了 `inputBatcher` |
-| [`createWorldHubInstance`](../../packages/ema/src/world-hub.ts) | 此处传给 World 的 `push` 为空操作，`onBatch` 只返回空释放句柄 |
-| [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) | 真正的托管消息队列，通过工厂参数 `dispatchToCompanion` 接入 QQ |
+| [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) | UseEma 持有唯一的托管输入队列，持久化在 `world.dataDir/input-batcher.sqlite` |
+| [`createWorldHubInstance`](../../packages/ema/src/world-hub.ts) | World 子进程不创建输入队列，也不再给适配器传入空实现；托管 QQ 只通过 `dispatchToCompanion` 投递一次 |
+| [`EmaCtx`](../../packages/ema/src/interfaces.ts) | 仅当 SDK 调用者显式注入本地队列时才有 `inputBatcher`。未指定存储的 SDK 队列使用内存，不再共享原型的临时数据库 |
 
-**当前边界：** [`WebWorld.ingest`](../../packages/ema-world-web/src/world.ts) 和 [`BilibiliInboundIngestor`](../../packages/ema-world-bilibili/src/world-ingest.ts) 中的 `ctx.inputBatcher.push` 本身不能证明输入进入了托管 Actor。也不能直接把空队列换成真实队列而保留 QQ 的双路径。切换必须同时明确每条事件只由哪条路径投递。
+**当前边界：** [`WebWorld.ingest`](../../packages/ema-world-web/src/world.ts)、[`BilibiliInboundIngestor`](../../packages/ema-world-bilibili/src/world-ingest.ts) 和内置 Channel 可以记录各自的事件。这些事件不会因此自动唤醒托管 Actor。Studio 的对话走自己的前台入口，不依赖 Web World 观察到一条消息。
 
 ## 声明能力与实际动作
 

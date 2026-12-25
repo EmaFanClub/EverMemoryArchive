@@ -7,8 +7,6 @@ import {
   type EmaInput,
   type Disposable,
   type EmaRouter,
-  type EmaInputBatcher,
-  type EmaWorldRegistry,
 } from "../src/interfaces.js";
 
 describe("Ema Interfaces and Contracts", () => {
@@ -53,22 +51,7 @@ describe("Ema Interfaces and Contracts", () => {
       listRoutes: () => [],
     };
 
-    const mockBatcher: EmaInputBatcher = {
-      push: () => {},
-      onBatch: () => ({ dispose: () => {} }),
-    };
-
-    const mockRegistry: EmaWorldRegistry = {
-      register: () => ({ dispose: () => {} }),
-      get: () => undefined,
-      list: () => [],
-    };
-
-    const ctx: EmaCtx = {
-      router: mockRouter,
-      inputBatcher: mockBatcher,
-      registry: mockRegistry,
-    };
+    const ctx: EmaCtx = { router: mockRouter };
 
     const handle = world.start(ctx);
     expect(world.started).toBe(true);

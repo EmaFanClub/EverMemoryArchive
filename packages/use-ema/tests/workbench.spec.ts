@@ -402,6 +402,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
     const { ensureEmaGlobalConfig } = await import("@prism-shadow/EverMemoryArchive");
     const { configPath } = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
     const worldClient = new WorldProcess();
+    worldClient.router.serve("/world/memory/fixture", () => ({ ok: true }));
     try {
       await worldClient.start({ configPath, dataRoot: tmpRoot, entries: [{
         worldId: "web", displayName: "Web", contributionId: "fixture.web",
@@ -419,6 +420,9 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(Array.isArray(body.routes)).toBe(true);
       expect(body.routes!.some((r) => r.prefix.startsWith("/world/channel"))).toBe(true);
       expect(body.routes!.some((r) => r.prefix.startsWith("/world/web"))).toBe(true);
+      expect(body.routes).toContainEqual(expect.objectContaining({
+        worldName: "UseEma", prefix: "/world/memory/fixture",
+      }));
 
       const health = await handleWorkbenchRequest(
         { method: "GET", path: "/health" },
@@ -435,8 +439,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       );
       expect(wc.status).toBe(200);
       expect((wc.body as any).server.online).toBe(true);
-      expect((wc.body as any).server.activeWorlds).toContain("channel");
-      expect((wc.body as any).server.activeWorlds).toContain("web");
+      expect((wc.body as any).server.activeWorlds).toEqual(["channel", "web"]);
 
       const probe = await handleWorkbenchRequest(
         {
@@ -818,7 +821,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
           live: { qqbot: { gatewayState: string } | null };
         };
         expect(cfgJson.worldPlugins.map((w) => w.worldId)).toEqual(["qqbot"]);
-        expect(cfgJson.server.activeWorlds).toContain("qqbot");
+        expect(cfgJson.server.activeWorlds).toEqual(["channel", "qqbot"]);
         expect(cfgJson.live.qqbot?.gatewayState).toBe("idle");
 
         // Live probe failure surfaces actionable inline error without connecting

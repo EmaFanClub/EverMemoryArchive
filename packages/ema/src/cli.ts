@@ -47,7 +47,7 @@ Unified Single-TOML Persona & Training Commands:
 
 World & Runtime Commands:
   ema world ls [--config <path>] [--url <url>]
-    List active worlds on the running UseEma host or an explicit --url
+    List routes on the running UseEma host or an explicit --url
 
   ema world get <path> [--config <path>] [--url <url>]
     Query resources from the EMA Router (e.g. /world/web/channels/web:chatroom:default/items)

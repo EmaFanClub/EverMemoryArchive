@@ -78,7 +78,7 @@ const contracts = [
   ],
   [
     core + "interfaces.ts",
-    "EmaActor EmaWorld EmaCtx EmaInput EmaInputBatcher EmaRouter EmaWorldRegistry Disposable",
+    "EmaActor EmaWorld EmaCtx EmaInput EmaInputBatcher EmaRouter Disposable",
     "world",
   ],
   [core + "senses/types.ts", "EmaTtsSynthesizer", "world"],

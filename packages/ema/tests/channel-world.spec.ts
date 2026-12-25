@@ -262,15 +262,8 @@ describe("World router and Penguin channel", () => {
         env: mockEnv,
       });
 
-      const handle = channelWorld.start({
-        router,
-        inputBatcher: batcher,
-        registry: {
-          register: () => ({ dispose: () => {} }),
-          get: () => undefined,
-          list: () => [],
-        },
-      });
+      const ctx = { router, inputBatcher: batcher };
+      const handle = channelWorld.start(ctx);
 
       // Check router serving parts
       const partsResult = await router.read<{ world: string; parts: Array<{ id: string }> }>(
@@ -291,15 +284,7 @@ describe("World router and Penguin channel", () => {
 
       // Test interact
       channelWorld.interact(
-        {
-          router,
-          inputBatcher: batcher,
-          registry: {
-            register: () => ({ dispose: () => {} }),
-            get: () => undefined,
-            list: () => [],
-          },
-        },
+        ctx,
         { id: "actor-1", name: "Ema", session: "sess-1", agentId: "emafanclub_ema_dev" },
         "ch_ema_minimal_test",
         "reply",

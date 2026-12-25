@@ -64,7 +64,7 @@ export class BilibiliInboundIngestor {
 
   /**
    * Ingests and processes a raw live streaming event (Danmaku, Gift, SuperChat, Guard, etc.)
-   * Normalizes into EmaInput and submits to ctx.inputBatcher.
+   * Records an EmaInput and notifies the SDK queue if one is attached.
    */
   emitLiveEvent(roomId: string, raw: BilibiliLiveRawEvent): void {
     if (!this.isActive() && !this.passive && !this.getRuntimeCtx()) return;
@@ -264,9 +264,7 @@ export class BilibiliInboundIngestor {
 
     if (input) {
       this.recordMessage(input, eventType, normalizedRoom);
-      if (this.getRuntimeCtx()?.inputBatcher) {
-        this.getRuntimeCtx()?.inputBatcher.push(input);
-      }
+      this.getRuntimeCtx()?.inputBatcher?.push(input);
 
       // Read-through indexing into seen_social_items & seen_social_nodes
       const senderUid = input.sender?.id ? input.sender.id.replace(/^user:/, "") : "anonymous";
@@ -344,9 +342,7 @@ export class BilibiliInboundIngestor {
           };
 
           this.recordMessage(input, "comment", target);
-          if (this.getRuntimeCtx()?.inputBatcher) {
-            this.getRuntimeCtx()?.inputBatcher.push(input);
-          }
+          this.getRuntimeCtx()?.inputBatcher?.push(input);
 
           // Read-through indexing into seen_social_items & seen_social_nodes
           const cleanBvid = target.replace(/^(video|opus):/, "");
@@ -423,9 +419,7 @@ export class BilibiliInboundIngestor {
           };
 
           this.recordMessage(input, "dm", mid);
-          if (this.getRuntimeCtx()?.inputBatcher) {
-            this.getRuntimeCtx()?.inputBatcher.push(input);
-          }
+          this.getRuntimeCtx()?.inputBatcher?.push(input);
         }
       } catch (err) {
         console.error(`[BilibiliWorld] Failed to poll DMs for ${mid}:`, err);

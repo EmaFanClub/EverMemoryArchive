@@ -25,15 +25,14 @@ type Adapter = EmaWorld & Partial<ContextSource> & {
     getPolicy: () => EmaBudgetPolicyConfig;
     getLedger: () => EmaBudgetLedger | null;
   }): void;
-  dispose?(): void;
 };
 
 if (!process.send || !process.connected) throw Error("World must be started by UseEma");
 const resources = new DisposableStack();
 const stores = resources.use(new DisposableStack());
 resources.defer(closeAllBudgetLedgers);
-const adapters = new Map<string, Adapter>();
 let hub: SharedWorldHub;
+const adapter = (id: string) => hub.registry.get(id) as Adapter | undefined;
 let room: ReturnType<SharedWorldHub["access"]["mount"]> | undefined;
 let sequence = 0;
 const lines = new WeakMap<object, number>();
@@ -75,14 +74,16 @@ async function boot({ dataRoot, configPath, entries, hostRoutes }: WorldBoot) {
     return source.createWorld;
   }));
   if (resources.disposed) throw Error("World stopped during boot");
+  const instances: (WorldBoot["entries"][number] & { world: Adapter })[] = [];
   try {
-    for (const [index, { worldId: id }] of entries.entries()) {
+    for (const [index, entry] of entries.entries()) {
+      const id = entry.worldId;
       const selfManaged = id === "bilibili" || id === "web";
       const custom = world.customDbPaths && Object.hasOwn(world.customDbPaths, id) && world.customDbPaths[id];
       const dbPath = custom || (selfManaged ? world[id].dbPath : path.join(world.dataDir, id + "-world.sqlite"));
       const storeFile = selfManaged ? path.join(world.dataDir, id + "-plugin-store.sqlite") : dbPath;
       let store: SqliteWorldStore | undefined;
-      const adapter = factories[index]({
+      const instance = factories[index]({
         config, dbPath,
         get store() {
           if (!store) {
@@ -95,28 +96,25 @@ async function boot({ dataRoot, configPath, entries, hostRoutes }: WorldBoot) {
         dispatchToCompanion: input => host("dispatch", { ...input, worldId: id }),
         enrichPendingMessage: input => host("media", { ...input, worldId: id }),
       });
-      adapters.set(id, adapter);
-      bindHost(id, adapter);
+      instances.push({ ...entry, world: instance });
+      bindHost(id, instance);
     }
   } catch (error) {
-    for (const adapter of [...adapters.values()].reverse()) {
-      try { adapter.dispose?.(); } catch { /* continue cleanup */ }
+    for (const { world: instance } of instances.reverse()) {
+      try { instance.dispose?.(); } catch { /* continue cleanup */ }
     }
     throw error;
   }
   // Ownership passes to the Hub, including unwind of a partially started adapter list.
   hub = createWorldHubInstance({
-    configPath, hostRoutes,
-    extraWorlds: entries.map(({ worldId, installation, operations }) => ({
-      worldId, world: adapters.get(worldId)!, installation, operations,
-    })),
+    config, hostRoutes, extraWorlds: instances,
     accessOwner: {
       owner: path.resolve(dataRoot || world.dataDir),
       project: [EMA_APP_ID, DEFAULT_PENGUIN_PROJECT_ID, path.resolve(configPath)].join(":"),
     },
   });
   resources.defer(() => hub.dispose());
-  adapters.get("bilibili")?.attachBudgetRuntime?.({
+  adapter("bilibili")?.attachBudgetRuntime?.({
     projectConfigPath: path.join(dataRoot, "projects", DEFAULT_PENGUIN_PROJECT_ID, ".project_config.toml"),
     getPolicy() {
       try { return validateBudgetPolicyConfig(loadEmaGlobalConfig(configPath).budget); }
@@ -131,25 +129,23 @@ async function boot({ dataRoot, configPath, entries, hostRoutes }: WorldBoot) {
       } catch { return null; }
     },
   });
-  return {
-    routes: hub.listFormattedRoutes(),
-    adapters: [...adapters].map(([id, a]) => ({
-      id, setup: !!a.setupStatus, binding: !!a.setDefaultPersona,
-      enrich: !!a.ensureBatchFacesEnriched, upgrade: !!a.handleObserverWsUpgrade,
-    })),
-  };
+  // A mounted adapter (e.g. Real) need not publish an HTTP route.
+  return Array.from(hub.registry, ([id, a]: [string, Adapter]) => ({
+    id, setup: !!a.setupStatus, binding: !!a.setDefaultPersona,
+    enrich: !!a.ensureBatchFacesEnriched, upgrade: !!a.handleObserverWsUpgrade,
+  }));
 }
 
 const { dispose: closeRequests, ...requests } = worldRequests((req, owner) => {
-  if (owner) return adapters.get(owner)?.ownerRequest?.(req) ?? new Response(null, {status: 404});
+  if (owner) return adapter(owner)?.ownerRequest?.(req) ?? new Response(null, {status: 404});
   return hub.router.app.fetch(req);
 });
 const host = connect<HostCalls>(process, {
   boot,
   ...requests,
-  inspect: id => adapters.get(id)?.setupStatus?.(),
-  bind: (id, personaId) => adapters.get(id)!.setDefaultPersona!(personaId),
-  studio: turn => adapters.get("web")?.recordStudioTurn?.(turn),
+  inspect: id => adapter(id)?.setupStatus?.(),
+  bind: (id, personaId) => adapter(id)!.setDefaultPersona!(personaId),
+  studio: turn => adapter("web")?.recordStudioTurn?.(turn),
   reality(installation, fields) {
     // The launcher's verified identity comes from UseEma, not a frame or a URL.
     room ??= hub.access.mount("hd0", { installation });
@@ -164,7 +160,7 @@ const host = connect<HostCalls>(process, {
   listAccess: () => hub.access.list(),
   decide: (...args) => hub.access.decide(...args),
   async enrich(id, input) {
-    const batch = await adapters.get(id)!.ensureBatchFacesEnriched!(input);
+    const batch = await adapter(id)!.ensureBatchFacesEnriched!(input);
     // Advanced serialization preserves identity inside a single packet. Receipts
     // stay beside the batch, never in user-controlled or persisted metadata.
     const links: [object, number][] = [];
@@ -179,7 +175,7 @@ const host = connect<HostCalls>(process, {
     return { batch, links };
   },
 } satisfies Handlers<WorldCalls>, ({ url, headers, head }, socket) => {
-  const qq = adapters.get("qqbot");
+  const qq = adapter("qqbot");
   if (!qq?.handleObserverWsUpgrade?.({ url, headers }, socket, head)) socket.destroy();
   else socket.resume();
 });
