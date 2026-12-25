@@ -1,0 +1,71 @@
+<figure class="map processes" aria-label="EMA 进程关系图">
+  <figcaption>
+    <strong>三个场景分别看，每框一个进程</strong>
+    <span>HTTP 请求</span>
+    <span class="launch">按需启动</span>
+  </figcaption>
+  <div class="lanes">
+    <div class="lane" role="group" aria-label="房间路由连接或按需启动本机 Room 服务">
+      <div class="proc">
+        <strong>
+          <svg aria-hidden="true"><use href="#i-layers" /></svg>
+          Penguin 插件宿主
+        </strong>
+        <div>{{UseEmaPlugin.setup}}</div>
+        <div>Companion · WorldHub · 托管 Life</div>
+        <div class="room-route">{{homeRoutes}} · 打开房间</div>
+      </div>
+      <div class="edges">
+        <span>先连接已有服务</span>
+        <span class="launch">冷启动 spawn</span>
+      </div>
+      <div class="proc">
+        <strong>
+          <svg aria-hidden="true"><use href="#i-chat" /></svg>
+          本机 Room 服务
+        </strong>
+        <div><code>start.mjs</code> · 监听本机 HTTP</div>
+        <div>展示与交互，不运行生活时钟</div>
+      </div>
+    </div>
+    <div class="lane" role="group" aria-label="独立 Life 按任务启动子进程">
+      <div class="proc">
+        <strong>
+          <svg aria-hidden="true"><use href="#i-clock" /></svg>
+          独立 Life 服务
+        </strong>
+        <div>{{runOwner}}</div>
+        <div>自有时钟，不由插件启动</div>
+      </div>
+      <div class="edges"><span class="launch">execFile</span></div>
+      <div class="proc">
+        <strong>
+          <svg aria-hidden="true"><use href="#i-code" /></svg>
+          短时子进程
+        </strong>
+        <div><code>plan.mjs</code> · 一次决策</div>
+        <div>浏览、联络也可分别按需启动</div>
+      </div>
+    </div>
+    <div class="lane" role="group" aria-label="另一次 CLI 调用向已启动的 World 服务查询路由">
+      <div class="proc">
+        <strong>
+          <svg aria-hidden="true"><use href="#i-world" /></svg>
+          ema world serve · 常驻
+        </strong>
+        <div>{{runEmaCli}}</div>
+        <div class="callee">{{ensureSharedWorldServer}}</div>
+      </div>
+      <div class="edges"><span class="reverse">查询路由</span></div>
+      <div class="proc">
+        <strong>
+          <svg aria-hidden="true"><use href="#i-search" /></svg>
+          ema world ls
+        </strong>
+        <div>另一次 CLI 调用，查询后退出</div>
+        <div>此例选用独立 World 服务</div>
+      </div>
+    </div>
+  </div>
+  <p class="hint">这张图描述源码中的启动方式，不是本机进程快照。点击函数名查看源码。</p>
+</figure>

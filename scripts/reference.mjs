@@ -154,7 +154,21 @@ function reference() {
     }
     return out + esc(line.slice(start));
   }
-  function render({ id, body, title, section }) {
+  const charts = new Map([
+    ["overview:运行地图", "map.html"],
+    ["boot:进程关系图", "process.html"],
+  ]);
+  function diagram(key, label) {
+    const file = charts.get(key);
+    if (!file) return "";
+    // Resolve diagram symbols through the same guide's checked Markdown links.
+    return template(file).replace(/\{\{([\w.]+)\}\}/g, (_, name) => {
+      const refs = [...guidesBySymbol].filter(([, s]) => s.name === name && s.topics.has(label));
+      if (refs.length !== 1) throw Error(`${key}: expected one source link for ${name}`);
+      return inline(refs[0][0]);
+    });
+  }
+  function render({ id, body, title, section, label }) {
     const blocks = body
       .slice(title.length + 2)
       .trim()
@@ -168,7 +182,7 @@ function reference() {
           const key = id + ":" + slug(name);
           if (keys.has(key) || lines.length !== 1) throw Error("Invalid section " + key);
           keys.add(key);
-          const chart = id === "overview" && name === "运行地图" ? template("map.html") : "";
+          const chart = diagram(key, label);
           return `<h2 id="${key}">${esc(name)}<a href="#${key}" aria-label="链接到此节">#</a></h2>${chart}`;
         }
         if (block.startsWith("```")) {

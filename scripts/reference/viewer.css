@@ -101,7 +101,7 @@ article pre { background: var(--soft); padding: 18px; font: 13px/1.7 var(--mono)
 .switch button { padding: 4px 12px; border-radius: 6px }
 .switch button[aria-pressed=true] { color: var(--blue); background: var(--tint); font-weight: 600 }
 .switch span { margin-left: auto; font-size: 12px }
-.flowgrid, #layers { background-image: radial-gradient(circle, var(--line) .75px, transparent .85px); background-size: 15px 15px }
+.flowgrid, #layers, .lanes { background-image: radial-gradient(circle, var(--line) .75px, transparent .85px); background-size: 15px 15px }
 .flowgrid { display: grid; grid-template-columns: 27fr 10fr 26fr 10fr 27fr; align-items: center; padding: 26px 5% }
 .flowgrid a, #layers a { display: flex; align-items: center; justify-content: center; color: var(--ink); background: var(--bg); border: 1px solid var(--stroke); border-radius: 8px; box-shadow: 0 2px 3px var(--shadow) }
 .flowgrid a { height: 62px; font-size: 14px; gap: 10px; font-weight: 600; line-height: 1.5 }
@@ -127,6 +127,27 @@ article pre { background: var(--soft); padding: 18px; font: 13px/1.7 var(--mono)
 #layers .contribution, .key .contribution { color: var(--purple) }
 .key { gap: 18px; padding: 0 20px }
 .key span::before { display: inline-block; content: ""; width: 7px; height: 7px; background: currentColor; border-radius: 50%; margin-right: 6px; vertical-align: 1px }
+
+/* One process per box. Only cross-process requests and launches get arrows. */
+.processes { font-size: 13px; line-height: 1.65 }
+.processes figcaption { display: flex; align-items: center; gap: 18px; padding: 12px 18px; background: var(--bg); border-bottom: 1px solid var(--line) }
+.processes figcaption strong { margin-right: auto }
+.processes figcaption span, .edges span { color: var(--blue); font-size: 12px; --rule: solid }
+.processes span.launch { color: var(--green); --rule: dashed }
+.processes figcaption span::before { content: ""; display: inline-block; width: 24px; margin-right: 7px; border-top: 2px var(--rule); vertical-align: middle }
+.lanes { padding: 20px 4%; display: grid; gap: 16px }
+.lane { display: grid; grid-template-columns: minmax(0, 1.1fr) max(100px, 18%) minmax(0, 1fr); align-items: center }
+.proc { padding: 12px 16px; border: 1px solid var(--stroke); border-radius: 9px; background: var(--bg); box-shadow: 0 2px 3px var(--shadow) }
+.proc strong { display: flex; gap: 8px; align-items: center; font-size: 15px; margin-bottom: 4px }
+.proc svg { color: var(--mid); width: 17px; height: 17px }
+.proc code { padding: 0; border: none; background: none; font-size: 12.5px }
+.proc a:hover { text-decoration: underline; text-underline-offset: 3px }
+.room-route { margin-top: 7px; padding-top: 6px; border-top: 1px solid var(--line) }
+.callee::before { content: ""; display: inline-block; width: 10px; height: 9px; margin: 0 6px 3px; border: solid var(--wire); border-width: 0 0 1.5px 1.5px; border-radius: 0 0 0 3px }
+.edges { display: flex; flex-direction: column; gap: 14px }
+.edges span { position: relative; text-align: center; padding-bottom: 3px; border-bottom: 2px var(--rule) }
+.edges span::after { content: ""; position: absolute; right: 1px; bottom: -5px; width: 7px; height: 7px; border: solid currentColor; border-width: 2px 2px 0 0; transform: rotate(45deg) }
+.edges .reverse::after { right: auto; left: 1px; transform: rotate(-135deg) }
 
 /* Search and line-addressable source excerpts also work in the offline document. */
 dialog { color: var(--body); background: var(--bg); padding: 0; border-radius: 13px; border: 1px solid var(--line); box-shadow: 0 18px 90px #070f2240; width: min(650px, 94vw); font-size: 14px }
@@ -162,6 +183,8 @@ mark { background: none; color: var(--blue); font-weight: 600 }
   .flowgrid { padding-inline: 3%; grid-template-columns: 29fr 7fr 26fr 9fr 29fr }
   .flowgrid a:not(.hub) { padding-left: 7%; gap: 6px }
   #layers a { font-size: 11px }
+  .lanes { padding-inline: 3% }
+  .proc { padding-inline: 12px }
 }
 @media (max-width: 860px) {
   .layout { display: block }
@@ -202,6 +225,15 @@ mark { background: none; color: var(--blue); font-weight: 600 }
   #layers a { font-size: 11px; height: 100% }
   #layers a:only-of-type { grid-column: 1/-1 }
   .key { padding-inline: 12px; gap: 12px }
+  .processes figcaption { gap: 4px 12px; flex-wrap: wrap; padding: 9px 12px }
+  .processes figcaption strong { flex-basis: 100% }
+  .processes figcaption span::before { width: 16px; margin-right: 5px }
+  .lanes { padding: 14px; gap: 22px }
+  .lane { grid-template-columns: 1fr }
+  .edges { flex-direction: row; justify-content: center; gap: 18px }
+  .edges span { padding: 9px 0 9px 9px; border-bottom: 0; border-left: 2px var(--rule) }
+  .edges span::after { bottom: 1px; left: -5px; transform: rotate(135deg) }
+  .edges .reverse::after { top: 1px; left: -5px; transform: rotate(-45deg) }
   .gridtable :is(table, tbody, tr) { display: block; font-size: 13px }
   .gridtable thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
   .gridtable tr { padding: 8px 12px }
