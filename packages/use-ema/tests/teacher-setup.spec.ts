@@ -694,7 +694,9 @@ it("runs the shipped Life writer from Teacher without a room, resumes once and r
     await vi.waitFor(() => expect(snapshot().habitat.at).toBe("desk"), { timeout: 12000 });
     const saved = snapshot();
     expect(calls).toHaveLength(1);
-    expect(calls[0][1]).toMatchObject({agentId:"demo_reader",approvalMode:"deny-all",modelId:"offline-model"});
+    // Only this decision suspends tools. The HTTP fixture in life-actor.spec
+    // verifies deny-all at task submission and restoration before real mail.
+    expect(calls[0][1]).toMatchObject({agentId:"demo_reader",decisionOnly:true,modelId:"offline-model"});
     expect(calls[0][0]).toContain('<Event type="life"');
     // A local view error must not leave a hold for a stream that never started.
     const local = planner(dataRoot, cfg(), id, dirname(dirname(file)), new AbortController().signal, engine);
@@ -792,7 +794,7 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     await vi.waitFor(() => expect(host.status(id).planner).not.toBe("deciding"), {timeout:12000});
     expect(actor).toHaveBeenCalledOnce();
     const [cold,options] = actor.mock.calls[0];
-    expect(options).toMatchObject({agentId:"demo_contact",approvalMode:"deny-all"});
+    expect(options).toMatchObject({agentId:"demo_contact",decisionOnly:true});
     expect(options?.sessionId).toBeUndefined(); // legacy transport did not attest an audience
     expect(cold).toContain("我答应了叫她阿南。");
     expect(cold).toContain("以后叫我阿南吧");
