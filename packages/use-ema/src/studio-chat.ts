@@ -15,14 +15,13 @@ import { withOrigin } from "./services/origin-store.js";
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { actorBinding, actorDigest, actorFrame, actorProjection, type ActorEvent, sharedPrivateTurn, sharedHint, readSharedMark, buildPersonaStyleAnchorBlock, renderCompanionAgentsMd, PenguinServerLLMClient, formatWorldLocalTimeContext, escapeXml, formatBatchToXml, loadEmaGlobalConfig, type EmaGlobalConfig, type EmaInput } from "@prism-shadow/EverMemoryArchive";
+import { actorBinding, actorDigest, actorFrame, actorProjection, type ActorEvent, sharedPrivateTurn, sharedHint, readSharedMark, buildPersonaStyleAnchorBlock, renderCompanionAgentsMd, formatWorldLocalTimeContext, escapeXml, formatBatchToXml, type EmaGlobalConfig, type EmaInput } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, getPersonasDir, warnNonFatal, type UseEmaRuntimeOptions, type WorkbenchHost } from "./shared.js";
 import { noteTurn } from "./services/trajectory-store.js";
 import { recordSessionBudgetSpend } from "./services/budget-ledger.js";
-import { listAvailableChatModels, resolvePenguinServerConnection } from "./services/model-catalog.js";
 import { getPersona } from "./services/persona-store.js";
-import { ChatArchiveError, enqueueCompanionTurn, ensureRegisteredPenguinAgent, getPersonaChatState, parseCompanionChatReply, writeChatSessionAtomic, type PersonaChatMessage, type PersonaChatSession } from "./services/chat-session.js";
-import { computeAgentsStylePrefixHash } from "./services/world-dispatch.js";
+import { ChatArchiveError, enqueueCompanionTurn, getPersonaChatState, parseCompanionChatReply, writeChatSessionAtomic, type PersonaChatMessage, type PersonaChatSession } from "./services/chat-session.js";
+import { resolveCompanionRouteSessionContext } from "./services/world-dispatch.js";
 
 function toEmaInputFromChatMessage(msg: PersonaChatMessage): EmaInput {
   const parsedTs = Date.parse(msg.at);
@@ -221,13 +220,12 @@ export async function sendPersonaChatMessage(
   const actor = studio && (!managed || root)
     ? assembleActorTurn(directory, project, "message", nowMs, { root, offline: managed && status !== "online" })
     : undefined;
-  type Session = typeof chat & { privateActor?: { fence: string; episodeKey?: string; host?: string; server?: string; style?: string } };
-  const cached = (chat as Session).privateActor;
+  const cached = chat.privateActor;
   const scoped = actor && cached?.fence === actor.fence ? cached : undefined;
-  // Reuse only a session with exactly this evidence. Do not stack 72 hours of
-  // receipts on every turn or resurrect expired evidence through the cache.
-  const resume = scoped?.episodeKey === actor?.episodeKey ? scoped : undefined;
-  let saved: Session["privateActor"];
+  // New receipts change what to show, not who is present. Only an actual
+  // identity/grant change invalidates this private transport.
+  const sameEpisodes = !!actor?.episodeKey && scoped?.episodeKey === actor.episodeKey;
+  let saved: PersonaChatSession["privateActor"];
   // A private text turn is not a visit. Room, external batches and generic
   // transport retries cannot opt in by embedding an offer in the message.
   const isText = actor && !options?.fromRoom && !options?.room && !options?.viewChannel && !options?.worldInput;
@@ -285,11 +283,11 @@ export async function sendPersonaChatMessage(
   let usedModel: { provider: string; modelId: string } | undefined;
 
   if (host?.createSession && host?.run && host?.sessionResult) {
-    let session = actor ? resume?.host : chat.hostSessionId;
+    let session = actor ? scoped?.host : chat.hostSessionId;
     if (!session) session = (await host.createSession({ agentId: chat.agentId })).sessionId;
     if (actor) saved = { fence: actor.fence, episodeKey: actor.episodeKey, host: session };
     else chat.hostSessionId = session;
-    await host.run(session, [{ text: prompt(!!resume?.host) }]);
+    await host.run(session, [{ text: prompt(!!scoped?.host && sameEpisodes) }]);
     const deadline = Date.now() + 90_000;
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 350));
@@ -306,63 +304,12 @@ export async function sendPersonaChatMessage(
       throw new Error("Host session timed out waiting for completion");
     }
   } else {
-    const projectId = options?.projectId
-      ? assertSafeId(options.projectId, "projectId")
-      : "default_project";
-    const { baseUrl, token } = resolvePenguinServerConnection(options?.runtime?.dataRoot);
-
-    await ensureRegisteredPenguinAgent(
-      safeId,
-      charName,
-      personasDir,
-      options?.globalCfg,
-      options?.runtime,
-      projectId,
-    );
-
-    const cfgModelPersona = options?.globalCfg?.model?.personas?.[safeId];
-    const cfgModelGlobal = options?.globalCfg?.model;
-    let provider =
-      options?.provider?.trim() ||
-      cfgModelPersona?.provider?.trim() ||
-      cfgModelGlobal?.provider?.trim();
-    let modelId =
-      options?.modelId?.trim() ||
-      cfgModelPersona?.modelId?.trim() ||
-      cfgModelGlobal?.modelId?.trim();
-    const thinkingLevel =
-      cfgModelPersona?.thinkingLevel || cfgModelGlobal?.thinkingLevel || "low";
-    if (!provider || !modelId) {
-      const available = await listAvailableChatModels(options?.runtime, projectId);
-      provider = provider || available.recommended?.provider || "penguin-go";
-      modelId = modelId || available.recommended?.modelId || "gemini-4-argon";
-    }
+    const { client, projectId, provider, modelId, thinkingLevel, currentStyleHash, targetSessionId }
+      = await resolveCompanionRouteSessionContext(safeId, personasDir, options);
     usedModel = { provider, modelId };
-
-    const effectiveAppDataDir =
-      options?.globalCfg?.appDataDir ||
-      (options?.runtime?.dataRoot
-        ? path.join(options.runtime.dataRoot, "projects", projectId)
-        : loadEmaGlobalConfig().appDataDir);
-    const agentsMdPath = path.join(effectiveAppDataDir, "agents", chat.agentId, "agent_state", "AGENTS.md");
-    const rawStyleHash = computeAgentsStylePrefixHash(agentsMdPath);
-    const currentStyleHash = rawStyleHash
-      ? `${rawStyleHash}:${provider}/${modelId}`
-      : `${provider}/${modelId}`;
-    const targetSessionId =
-      chat.worldRouteSessionId &&
-      currentStyleHash &&
-      chat.worldRouteStyleHash &&
-      chat.worldRouteStyleHash !== currentStyleHash
-        ? undefined
-        : chat.worldRouteSessionId;
-
-    // A transport cache is not identity. Never let a private experience enter
-    // the world dispatcher session or reuse its history for a bound private turn.
-    const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
     const res = await client.runInPersistentSession(prompt(), {
-      resumedPrompt: resume?.server && actor?.episodeKey ? prompt(true) : undefined,
-      sessionId: actor ? (resume?.style === currentStyleHash ? resume.server : undefined) : targetSessionId,
+      resumedPrompt: scoped?.server && sameEpisodes ? prompt(true) : undefined,
+      sessionId: actor ? (scoped && scoped.style === currentStyleHash ? scoped.server : undefined) : targetSessionId,
       agentId: chat.agentId,
       projectId,
       provider,
@@ -448,7 +395,7 @@ export async function sendPersonaChatMessage(
     throw new ChatArchiveError("changed");
   }
   const latestChat = getPersonaChatState(safeId, personasDir, chat);
-  if (saved) (latestChat as Session).privateActor = saved;
+  if (saved) latestChat.privateActor = saved;
   if (!actor && chat.hostSessionId) latestChat.hostSessionId = chat.hostSessionId;
   if (!actor && chat.worldRouteSessionId) latestChat.worldRouteSessionId = chat.worldRouteSessionId;
   if (!actor && chat.worldRouteStyleHash) latestChat.worldRouteStyleHash = chat.worldRouteStyleHash;
@@ -491,5 +438,5 @@ export async function sendPersonaChatMessage(
     chat: latestChat,
     ...(usedModel ? { model: usedModel } : {}),
   };
-  });
+  }, personasDir);
 }

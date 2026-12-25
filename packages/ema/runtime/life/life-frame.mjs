@@ -62,7 +62,7 @@ export function lifeFrame(input,state,actor,sub,personal,home){
  const blocked=input.company==="occupied";
  const onlyRoom=state.contact==="room";
  const brief=encounter?moment:"\nlife 是可选机会。reach:{kind:share/ask/company/invite,theme:2至14字私密主题} 或 {id,choose:wait/drop/try}。同室的 try 还须自行决定 publicLine 或可用 skill 并给 focus，occupied 不打扰。不把同室当邀请。可用 want:{name:notNow中的动作} 留想法，after:finish 在活动结束再考虑。"+mail+hint;
- return {view:api.view,prompt,brief,blocked,onlyRoom,finish(raw,speech,motion,privatePhrase){
+ return {view:api.view,prompt,brief,contactPrompt:mail+hint,blocked,onlyRoom,finish(raw,speech,motion,privatePhrase){
    const safe=s=>actor.allowsUtterance(s)&&!overlaps(s,context)&&!privatePhrase(s);
    const text=raw.outsideLine;
    const outside=api.view.outside&&outsideText(text)&&safe(text)&&!privateCopy(text,raw);

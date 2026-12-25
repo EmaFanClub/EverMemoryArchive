@@ -2,18 +2,29 @@
 // Only an operator-pinned route of the existing active plugin is eligible.
 import {createHash} from "node:crypto";
 import {accessReady,contactHour,outsideText} from "../../ema/runtime/life/life-frame.mjs";
-export function routeFor(actor,config,live){
+function configured(actor,config){
  const qq=config?.world?.qqbot,t=config?.activities?.personas?.[actor];
  const ch=t?.channel_id,groups=qq?.observer_groups,map=qq?.observer_group_map;
  if(!actor||!qq?.app_id||config.world.bindings?.qqbot!==actor||qq.default_persona!==actor||
     !/^qqbot:group:[\w-]{5,160}$/.test(ch)||t?.world!=="qqbot"||t.allow_route_drift!==false||
     !Array.isArray(groups)||groups.length!==1||!groups[0]||!map||Object.keys(map).length!==1||
-    String(map[ch]??map[ch.slice("qqbot:group:".length)])!==String(groups[0])||
-    live?.configured!==true||live?.gatewayState!=="ready"||live.defaultPersona!==actor||
-    String(live.appId)!==String(qq.app_id)||!Array.isArray(live.proactiveGroupPermissions)||
-    live.proactiveGroupPermissions.some(x=>x.channelId===ch&&x.status!=="allowed"))return;
+    String(map[ch]??map[ch.slice("qqbot:group:".length)])!==String(groups[0]))return;
  const key=JSON.stringify([actor,String(qq.app_id),ch,String(groups[0])]);
  return {channel:ch,pin:createHash("sha256").update(key).digest("hex")};
+}
+// Read authority is for the *same* installed conversation as the device.
+// A contact preference cannot select a destination or grant delivery.
+export function audienceFor(actor,config,grant){
+ const target=configured(actor,config);
+ if(target&&grant?.actor===actor&&target.pin===grant.pin)
+   return {world:"qqbot",channel:target.channel,outgoing:config.activities.personas[actor].initiative==="outgoing"};
+}
+export function routeFor(actor,config,live){
+ const target=configured(actor,config),qq=config?.world?.qqbot;
+ if(!target||live?.configured!==true||live?.gatewayState!=="ready"||live.defaultPersona!==actor||
+    String(live.appId)!==String(qq.app_id)||!Array.isArray(live.proactiveGroupPermissions)||
+    live.proactiveGroupPermissions.some(x=>x.channelId===target.channel&&x.status!=="allowed"))return;
+ return target;
 }
 export async function postOnce(target,grant,text,stamp,now,post){
  const hour=(Math.floor(now/3600)+8)%24;
@@ -35,7 +46,7 @@ export function captureOffer(sharedWorldTurn,binding,actor,cfg,target,at,invitat
 }
 // Same grant, receipt and fresh route proof for an embedded caller or the CLI.
 // No request can express a recipient. Grant absence never implies permission.
-export function privateChannel(actor,readGrant,config,request,onOffer){
+export function privateChannel(actor,readGrant,config,request,prepareDelivery){
  const read=()=>{try{return readGrant();}catch{return null;}};
  const grant=read();
  if(!actor||grant?.actor!==actor||!/^[a-f0-9]{64}$/.test(grant.pin))return null;
@@ -55,19 +66,22 @@ export function privateChannel(actor,readGrant,config,request,onOffer){
      const route=await inspect();
      if(!route)return "rejected";
      const {target,cfg}=route;
-     let finish;
-     if(invitation)try{finish=await onOffer?.(cfg,target,invitation);}catch{}
+     const finish=await prepareDelivery?.(cfg,target,invitation);
+     let receipt;
      const now=Math.floor(Date.now()/1000);
      if(!ready()||!accessReady(proof,"message",stamp,now))return "rejected";
      const ok=await postOnce(target,grant,text,stamp,now,async body=>{
        handedOff=true;
        const reply=await request("POST","actions/message.post",body);
+       receipt=reply?.result?.id;
        if(reply?.blocked===true&&reply.ok===false)handedOff=false;
        return reply;
      });
-     if(ok){try{finish?.(true,Date.now());}catch{}return true;}
+     // Losing local persistence after a real ACK must never trigger a resend.
+     if(ok){try{finish?.(true,Date.now(),receipt,text);}catch{}return true;}
    }catch{}
    return handedOff?false:"rejected";
  }
- return Object.assign(send,{ready,anytime:grant.anytime===true,open:async()=>!!await inspect()});
+ return Object.assign(send,{ready,anytime:grant.anytime===true,open:async()=>!!await inspect(),
+   audience:()=>ready()?audienceFor(actor,config(),grant):undefined});
 }

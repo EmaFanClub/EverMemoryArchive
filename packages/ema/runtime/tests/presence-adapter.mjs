@@ -10,20 +10,16 @@ export function adapter(choose, options = {}) {
   if (INSTALLED) throw Error("offline adapter only");
   return async state => {
     let failed;
-    const core = {
-      mapThinkingLevel:x => x, usageToTokenCounts:x => x,
-      async *streamProjectModel(args,finish) {
-        const item = args.messages[0].content_items[0];
-        const serialized = item.text.split("\n").findLast(s => s.startsWith("{") && s.endsWith("}") && s.includes('"event":'));
-        let plan;
-        try { plan = await choose(state, JSON.parse(serialized), args); }
-        catch (error) { failed = error; throw error; }
-        const text = typeof plan === "string" ? plan : JSON.stringify({...plan, revision:-1});
-        yield {content_items:[{type:"text.done",text}]};
-        yield {event_type:"stop",finish_reason:"stop"};
-        finish({status:"completed",usage:{cache_write:50,cache_read:2,output:10}});
-      },
-      ...options.core,
+    const runActor = async turn => {
+      const args = turn.outside ? {uniConfig:{system_prompt:turn.decision.rules},
+        messages:[{content_items:[{text:turn.decision.view}]}]} : turn;
+      const item = args.messages[0].content_items[0];
+      const serialized = item.text.split("\n").findLast(s => s.startsWith("{") && s.endsWith("}") && s.includes('"event":'));
+      let plan;
+      try { plan = await choose(state, JSON.parse(serialized), args); }
+      catch (error) { failed = error; throw error; }
+      const text = typeof plan === "string" ? plan : JSON.stringify({...plan, revision:-1});
+      return {text,usage:{cache_write:50,cache_read:2,output:10}};
     };
     const assembleActorTurn = (_role,_project,event) => ({
       identity:"x".repeat(5000), included:["dialogue"],
@@ -31,8 +27,8 @@ export function adapter(choose, options = {}) {
       allowsUtterance:s => !s.includes("offline-private"),
       ...options.actor,
     });
-    const result = await (options.decide ?? decide)({state,role:"offline",actorId:ACTOR,sub:BINDING.root,core,
-      config:{},model:{},assembleActorTurn,sdk:{...actions,...hd0},checking:!!options.checking});
+    const result = await (options.decide ?? decide)({state,role:"offline",actorId:ACTOR,sub:BINDING.root,
+      runActor,assembleActorTurn,sdk:{...actions,...hd0},checking:!!options.checking});
     if (failed) throw failed;
     // Preserve the wire shape: optional undefined fields are omitted.
     return JSON.parse(JSON.stringify(result));

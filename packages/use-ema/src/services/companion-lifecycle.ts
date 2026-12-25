@@ -453,7 +453,7 @@ export function createCompanionActivityScheduler(options: {
           options.onActorWakeupCompleted?.(outcome.sessionId);
         }
         return outcome;
-      });
+      }, options.personasDir);
     },
   });
 }

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
@@ -24,10 +25,32 @@ const inFlightAgentRegistrations = new Map<string, Promise<void>>();
  * Studio web chat turns/resets, and autonomous idle wakeups) per companion persona so they
  * never race on Penguin's single persistent `actor.session` or `chat-session.json`.
  */
-export function enqueueCompanionTurn<T>(personaId: string, fn: () => Promise<T>): Promise<T> {
+export function enqueueCompanionTurn<T>(
+  personaId: string, fn: () => Promise<T>, personasDir?: string, signal?: AbortSignal,
+): Promise<T> {
   const key = (personaId || "").trim() || "__default__";
   const prev = companionTurnChains.get(key) ?? Promise.resolve();
-  const next = prev.catch(() => {}).then(fn);
+  const next = prev.catch(() => {}).then(async () => {
+    signal?.throwIfAborted();
+    if (!personasDir) return fn();
+    // The standalone clock lives in another process. Hold a process-owned
+    // SQLite lease across read -> inference -> commit, not a second queue or
+    // a pid file. The short archive write lock remains available for real ACKs.
+    const file = path.join(personasDir, assertSafeId(key,"persona id"), ".actor-turn.sqlite");
+    fileVersion(file);
+    const lease = new DatabaseSync(file);
+    try {
+      for (;;) {
+        try { lease.exec("BEGIN IMMEDIATE"); break; }
+        catch (err) {
+          if ((err as {errcode?:number}).errcode !== 5) throw err; // SQLITE_BUSY
+          await delay(40, undefined, { signal });
+        }
+      }
+      signal?.throwIfAborted();
+      return await fn();
+    } finally { lease.close(); }
+  });
   const tracked = next.catch(() => {}).finally(() => {
     if (companionTurnChains.get(key) === tracked) {
       companionTurnChains.delete(key);
@@ -65,6 +88,8 @@ export interface PersonaChatSession {
   worldRouteSessionId?: string;
   /** SHA-256 hash of `AGENTS.md` personality/style sections (before `## 7.`); triggers session rotation when style changes. */
   worldRouteStyleHash?: string;
+  /** Private Studio/Room transport, never a source of World publication rights. */
+  privateActor?: { fence: string; episodeKey?: string; host?: string; server?: string; style?: string };
   title: string;
   updatedAt: string;
   messages: PersonaChatMessage[];
@@ -195,6 +220,26 @@ export function getPersonaChatState(
     throw new ChatArchiveError("changed");
   }
   return saved ?? getDefaultChatSeed(personaId, personasDir);
+}
+
+/** Snapshot the chat generation before handing a draft to the device. This is
+ * the existing conversation, not a Life transcript. Never write a user turn,
+ * a draft, or an unacknowledged send; never roll back a newer chat on ACK. */
+export function prepareLifeDelivery(personaDir: string, channel: string,
+  offer?: (confirmed: boolean, at: number) => void) {
+  const id = path.basename(personaDir), dir = path.dirname(personaDir);
+  const started = getPersonaChatState(id, dir);
+  return (confirmed: boolean, at: number, receipt: string, text: string) => {
+    if (!confirmed || !receipt || !text) return;
+    const key = "msg_c_life_" + crypto.createHash("sha256").update(JSON.stringify([channel,receipt])).digest("hex");
+    const chat = getPersonaChatState(id, dir, started);
+    if (chat.messages.some(m => m.role === "companion" && m.id === key)) return;
+    const sent = new Date(at).toISOString();
+    chat.messages.push({ id: key, role: "companion", speaker: id, world: "qqbot", channel, text, at: sent });
+    chat.updatedAt = sent;
+    writeChatSessionAtomic(personaDir, chat);
+    offer?.(true, at);
+  };
 }
 
 export function resetPersonaChatState(

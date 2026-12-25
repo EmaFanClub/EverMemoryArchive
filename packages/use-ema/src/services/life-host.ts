@@ -5,6 +5,7 @@ import { parse } from "smol-toml";
 import { actorBinding, actorDigest, sharedWorldTurn, DEFAULT_PENGUIN_PROJECT_ID as project,
   type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import { connection, planner, penguinCore } from "./life-model.js";
+import { prepareLifeDelivery } from "./chat-session.js";
 import { publishedInstance } from "./persona-store.js";
 import { SAFE_SEGMENT_RE } from "../shared.js";
 
@@ -153,7 +154,7 @@ export class LifeHost {
       };
       if (this.closed || this.workers.has(id)) return;
       if (!active()) throw Error("invalid_binding");
-      connection(this.dataRoot, core);
+      connection(this.dataRoot, core, this.cfg, id);
       const { dir, role, home, spaces } = this.paths(id);
       const grant = actorBinding(role, project, "studio:chat", spaces);
       if (!grant) throw Error("invalid_binding");
@@ -170,11 +171,12 @@ export class LifeHost {
           const pin = json(file);
           if (pin.instance === initial.instance) return pin;
         }, () => parse(readFileSync(this.cfg.configPath, "utf8")), this.world,
-        (config: object, target: object, offer: object) =>
-          captureOffer(sharedWorldTurn, grant, id, config, target, Date.now(), offer));
+        (config: object, target: {channel:string}, offer?: object) =>
+          prepareLifeDelivery(role, target.channel,
+            captureOffer(sharedWorldTurn, grant, id, config, target, Date.now(), offer)));
       }
       const abort = new AbortController();
-      const decide = planner(this.dataRoot, this.cfg, id, dir, abort.signal, core);
+      const decide = planner(this.dataRoot, this.cfg, id, dir, abort.signal, core, channel?.audience);
       const close: () => Promise<void> = await startClock(home, grant, (view: object) => decide(view, this.image), active,
         (status: LifeStatus) => this.reports.set(id, { ...status, state: "online" }),
         (reason: string) => void this.workers.get(id)?.stop(reason), channel);

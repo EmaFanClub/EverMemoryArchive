@@ -122,20 +122,23 @@ function dialogueWindow({ directory, persona, space }: ActorBinding, now: number
   }) ?? [];
 }
 
-function sceneWindow({ directory, space }: ActorBinding): ActorFrame["scenes"] {
+/** The caller resolves the audience. Read only its committed, unrolled scenes;
+ * no new preference store, no classification of what someone said. */
+export function sceneWindow({directory, space}: Pick<ActorBinding,"directory"|"space">, limit = 3): ActorFrame["scenes"] {
+  if (!space) return [];
   return withSnapshot(join(directory, "cognitive-state.json"), false, (fd, size) => {
     const scenes: ActorFrame["scenes"] = [];
     function take(raw: unknown) {
       const m = row(raw);
       if (m.scope !== space || m.rolledUpIntoEpochId || !code(m.sceneId)) return;
       const summary = clip(m.summary, 160);
-      if (summary && scenes.push({scene:code(m.sceneId), summary}) > 3) scenes.shift();
+      if (summary && scenes.push({scene:code(m.sceneId), summary}) > limit) scenes.shift();
     }
     if (size > 16 * 1024 * 1024) {
       historyWindow(fd, "memoryIndex", take);
     } else {
       const index = list(row(JSON.parse(readFileSync(fd, "utf8"))).memoryIndex);
-      for (let i = index.length - 1; i >= 0 && scenes.length < 3; i--) take(index[i]);
+      for (let i = index.length - 1; i >= 0 && scenes.length < limit; i--) take(index[i]);
       scenes.reverse();
     }
     return scenes;

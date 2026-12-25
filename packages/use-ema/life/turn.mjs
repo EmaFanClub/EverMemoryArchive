@@ -1,5 +1,3 @@
-import {randomUUID} from 'node:crypto'
-
 // These are capabilities of this executor, not identities or scripts.
 // The same rules and the same actor apply regardless of who is in view.
 const instructions=[
@@ -17,9 +15,30 @@ const clockProtocol=[instructions[0],
  'clock：按时考虑，不推断人在或离开。不填 focus/hold/publicLine/skill/touch。选择不等于做成。',
  ...instructions.slice(3)].join('\n')
 
+// The same actor can put down the phone and do something else. Project the
+// actual choices, not Studio chat, a visitor, a private theme, a page or a
+// screen, into the World session. Never spread the private observation here.
+function atDevice(state,opportunity,labels){
+ const {at,places,seats,hand,near,lastPageRead}=state.habitat
+ const {media,opening,thought,last,company}=state.life
+ const view={
+   event:state.event,time:state.time,current:state.current,allowed:state.allowed,
+   habitat:{at,places,seats,hand,lastPageRead,near:near?.map(({id,zone,canTake})=>({id,zone,canTake}))},
+   items:state.items?.map(([id])=>id),
+   life:{company,outside:true,media,opening,thought:thought&&{id:thought.id,kind:thought.kind},
+     last:last?.via?{via:last.via,result:last.result}:undefined},
+ }
+ const rules=[
+   '到了自己考虑下一步的时间，没有新来信。本轮只选一次，不用工具。用一行 JSON 返回 action（从 allowed 选）、seconds（60–43200 秒后再考虑）。选择不是执行回执，outsideLine 只是待发送的草稿。',
+   'move 选 to；take、lower 或 open 选 index；read、next 可选座位 to 和 untilEnd:true。不必为了设备改变原来的事。',
+   state.allowed.map(k=>k+'='+labels[k]).join(' '),opportunity.contactPrompt
+ ].join('\n')
+ return {rules,view:JSON.stringify(view)}
+}
+
 // One owner observation, one bounded decision. The host supplies the authorized
 // actor, priced model and transport. A check never opens a model stream.
-export async function decide({state,role,actorId,sub,core,config,model,assembleActorTurn,sdk,checking=false,root,signal,welcomesContact}){
+export async function decide({state,role,actorId,sub,runActor,assembleActorTurn,sdk,checking=false,root,signal}){
  let used=null,phase='setup'
  try{
   const {WorldActionRegistry,describeWorldActions,describeWorldFacts}=sdk
@@ -57,7 +76,7 @@ export async function decide({state,role,actorId,sub,core,config,model,assembleA
   const actor=assembleActorTurn(role,'default_project',event,Date.now(),{root,deferMemory:true})
   if(!actor||actor.identity.length<100)throw Error()
   const quiet=event==='clock'&&!state.contact&&!state.window&&!personal.includes('attention')
-  const uniConfig={system_prompt:protocol,thinking_level:core.mapThinkingLevel('low'),thinking_summary:false,max_tokens:768}
+  const uniConfig={system_prompt:protocol}
   // Prefer the common projection byte-for-byte. Only shrink optional material
   // if the current observation actually fills the transport.
   const facts=hd0LifeFacts(state)
@@ -94,7 +113,6 @@ export async function decide({state,role,actorId,sub,core,config,model,assembleA
     const {lifeFrame}=await import("./life-frame.mjs")
     opportunity=lifeFrame(lifeSource,state,actor,sub,hd0Personal,hd0House)
     state.life=opportunity.view
-    if(state.life.outside&&welcomesContact?.())state.life.contactPreference='对方欢迎你主动来聊天。'
     uniConfig.system_prompt+=opportunity.prompt
   }
   let sight,details,image,visualText='',visionOffered=false
@@ -144,12 +162,13 @@ export async function decide({state,role,actorId,sub,core,config,model,assembleA
     }catch{delete state.weave;uniConfig.system_prompt=basePrompt;weave=undefined}
   }
   const {allowsUtterance}=actor
-  const reviewShown=!!state.review
+  const outside=!!state.life?.outside
+  const reviewShown=!outside&&!!state.review
   // Memory uses the remaining bytes. It cannot rewrite this turn's instructions.
   const extra=actor.supplement?.(16384-size())
   if(extra)Object.assign(actor,extra)
   if(size()>16384)throw Error("actor envelope overflow")
-  const {included}=actor
+  let {included}=actor
   const messages=[{role:'user',content_items:[{type:'text.done',text:payload()+visualText}]}]
   if(image)messages[0].content_items.push(image)
   // Only attest the visual part actually attached to this request. Do not
@@ -158,26 +177,21 @@ export async function decide({state,role,actorId,sub,core,config,model,assembleA
   const imageProof=image?await sight.visualDigest(parts[1].image_url,parts[0].text.slice(-visualText.length+1)):undefined
   if(checking)return {ready:true,visionOffered,imageProof,imageAttached:messages[0].content_items.length===2,requestBytes:size(),included,reviewShown,sharedCount:included.includes("shared")?actor.shared?.length:0,courseReady:!!opportunity,mediaCount:state.life?.media?.length??0,semanticReady:!!weave,semanticOffered:!!state.weave}
   phase='stream'
-  let raw='',done='',stop='',bad=false
-  let status=''
   signal?.throwIfAborted()
   const timeout=AbortSignal.timeout(44000)
   const requestSignal=signal?AbortSignal.any([signal,timeout]):timeout
-  for await (const e of core.streamProjectModel({config,model,sessionId:'ema-life-'+randomUUID(),messages,uniConfig,idleTimeoutMs:34000,signal:requestSignal},fin=>{
-     status=fin?.status
-     if(fin?.usage)used=core.usageToTokenCounts(fin.usage)
-  })){
-    if(e.event_type==='stop'){stop=e.finish_reason;continue}
-    for(const p of e.content_items??[]){
-      if(p.type.includes('tool'))bad=true
-      if(p.type==='text.delta')raw+=p.text
-      if(p.type==='text.done')done+=p.text
-    }
-  }
+  // A device is an opportunity, not a second speaker. Only the host can
+  // resolve the recipient. The Actor chooses once; the writer still owns effects.
+  const observation=outside?{outside,decision:atDevice(state,opportunity,hd0Labels)}:
+    {outside,actor,messages,uniConfig}
+  const reply=await runActor({...observation,event,
+    signal:requestSignal,usage:counts=>{used=counts}})
+  used=reply.usage??used
   requestSignal.throwIfAborted()
   phase='format'
-  if(stop!=='stop'||bad||status!=='completed'||!used)throw Error()
-  const json=(done||raw).trim().replace(/^```(?:json)?\s*|\s*```$/g,'')
+  if(reply.invalid||!used)throw Error()
+  if(reply.included)included=reply.included
+  const json=reply.text.trim().replace(/^```(?:json)?\s*|\s*```$/g,'')
   const obj=JSON.parse(json)
   const {action,index,seconds,untilEnd,note,line,to,wish,focus,hold,publicLine,touch}=obj
   if(!personal.includes(action))throw Error()
@@ -198,7 +212,7 @@ export async function decide({state,role,actorId,sub,core,config,model,assembleA
       {id:obj.review.previous.id,effect:obj.review.previous.effect}:undefined
   }:undefined
   let linked
-  try{linked=weave?.finish(obj.association)}catch{/* a bad private edit cannot cancel the real action */}
+  try{if(!outside)linked=weave?.finish(obj.association)}catch{/* a bad private edit cannot cancel the real action */}
   const privatePhrase=s=>!!linked?.privatePhrase(s)||[opportunity?.view?.thought?.theme,obj.reach?.theme].some(k=>typeof k==="string"&&k&&s.includes(k))
   const speech=!cautious&&state.contact&&typeof publicLine==="string"&&publicLine.trim()&&[...publicLine].length<=108&&!privatePhrase(publicLine)&&allowsUtterance(publicLine)?publicLine:undefined
   const lifeUpdate=opportunity?.finish(obj,speech,body,s=>!!linked?.privatePhrase(s))

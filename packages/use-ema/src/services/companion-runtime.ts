@@ -287,7 +287,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
           scheduleMicroDreamAfterBatch(personaId, res.sessionId, latestCfg);
         }
         return res;
-      });
+      }, latestCfg.personasDir);
     },
   });
 
@@ -384,7 +384,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
           scheduleMicroDreamAfterBatch(personaId, res.sessionId, latestCfg);
         }
         return res;
-      });
+      }, latestCfg.personasDir);
   });
 
   // Replay any pending/crashed items left in input-batcher.sqlite from a previous run.

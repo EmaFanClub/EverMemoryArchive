@@ -179,7 +179,9 @@ export function parseSessionTraceTurns(
       /^<OriginTaste (?:source="author" kind="disposition" )?revision="\d+">\r?\n[^<]*\r?\n<\/OriginTaste>(?:\r?\n|$)/u,
       "",
     ).trimStart();
-    if (original && !rawUserText) {
+    // Life is a choice, not an incoming message or a confirmed utterance.
+    // The device ACK is committed separately, never inferred from a draft.
+    if ((original && !rawUserText) || rawUserText.startsWith('<Event type="life" ')) {
       pendingUser = null;
       return;
     }

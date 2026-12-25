@@ -79,11 +79,15 @@ async function observeTurn(
   }
 }
 
-function recentTurns(ctx: ResolvedCompanionRouteSession, world: string, channel: string): string | undefined {
-  if (ctx.targetSessionId) return;
-  const lines = ctx.chat.messages
+export function recentTurns(ctx: ResolvedCompanionRouteSession, world: string, channel: string,
+                            resumed = !!ctx.targetSessionId): string | undefined {
+  // A device ACK happens *after* the Actor turn and is therefore not a tool
+  // result in the warm session. Supply the confirmed bubble, not the draft.
+  const recent = ctx.chat.messages
     .filter(m => m.world === world && m.channel === channel)
-    .slice(-6)
+    .slice(-6);
+  const lines = (resumed ? recent.slice(recent.map(m => m.role).lastIndexOf("user")+1)
+    .filter(m => m.role === "companion" && m.speaker === ctx.safeId && m.id?.startsWith("msg_c_life_")) : recent)
     .map(m => {
       const speaker = m.role === "companion"
         ? ctx.charName
@@ -115,6 +119,8 @@ interface CompanionSessionDispatchOptions {
   projectId?: string;
   runtime?: UseEmaRuntimeOptions;
   globalCfg?: EmaGlobalConfig;
+  /** A resident already has a published agent. A tick must not provision or edit one. */
+  registered?: boolean;
   pendingSelfSchedules?: ReadonlyArray<{
     id: string;
     kind: string;
@@ -137,7 +143,7 @@ interface ResolvedCompanionRouteSession {
   targetSessionId: string | undefined;
 }
 
-async function resolveCompanionRouteSessionContext(
+export async function resolveCompanionRouteSessionContext(
   personaId: string,
   personasDir: string,
   options?: CompanionSessionDispatchOptions,
@@ -156,7 +162,7 @@ async function resolveCompanionRouteSessionContext(
   const projectId = options?.projectId || "default_project";
   const { baseUrl, token } = resolvePenguinServerConnection(options?.runtime?.dataRoot);
 
-  await ensureRegisteredPenguinAgent(
+  if (!options?.registered) await ensureRegisteredPenguinAgent(
     safeId,
     charName,
     personasDir,
@@ -308,7 +314,8 @@ export async function dispatchWorldDeferElapsedToAgentSession(
   const res = await observeTurn(path.join(personasDir, ctx.safeId), {
     world: event.world, channel: event.channelId, kind: "defer",
     received: 0, shown: 0, preview: false,
-  }, () => ctx.client.runInPersistentSession(withOrigin(path.join(personasDir,ctx.safeId),prompt+shared.hint), {
+  }, () => ctx.client.runInPersistentSession(withOrigin(path.join(personasDir,ctx.safeId),
+    [recentTurns(ctx,event.world,event.channelId),prompt+shared.hint].filter(Boolean).join("\n")), {
     sessionId: ctx.targetSessionId,
     agentId: ctx.chat.agentId,
     projectId: ctx.projectId,

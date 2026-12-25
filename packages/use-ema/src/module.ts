@@ -1,6 +1,7 @@
 import { provisionPersona } from "./services/provision-persona.js";
 import { sendPersonaChatMessage } from "./studio-chat.js";
 export { buildCompanionChatPrompt, assembleActorTurn, sendPersonaChatMessage } from "./studio-chat.js";
+export { runLifeActor } from "./services/life-actor.js";
 import { type SightReceipt } from "./services/turn-sight.js";
 import {turnReceipt} from "./services/turn-receipts.js";
 import { roomView } from "./services/room-turn.js";
@@ -86,6 +87,7 @@ export {
 } from "./services/persona-store.js";
 export {
   getPersonaChatState,
+  prepareLifeDelivery,
   parseCompanionChatReply,
   resetPersonaChatState,
   type PersonaChatMessage,
@@ -585,6 +587,7 @@ export async function handleWorkbenchRequest(
       try {
         const chat = await enqueueCompanionTurn(safeId, async () =>
           resetPersonaChatState(safeId, personasDir),
+          personasDir,
         );
         return { status: 200, body: { success: true, chat } };
       } catch (err: unknown) {

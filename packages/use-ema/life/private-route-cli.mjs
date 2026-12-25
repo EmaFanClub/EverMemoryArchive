@@ -22,9 +22,12 @@ async function main(mode){
     (method,path,body)=>client.request(method,"/api/plugins/@penguinharness/use-ema/world/qqbot/"+path,body),
     async(cfg,target,invitation)=>{
       const {actorBinding,sharedWorldTurn}=await import(pathToFileURL(join(EMA_SRC,"packages/ema/dist/cognition/actor-turn.js")));
+      const {prepareLifeDelivery}=await import(pathToFileURL(join(EMA_SRC,"packages/use-ema/dist/module.js")));
       const dir=join(root,"residents",actor,"personas",actor);
       const binding=actorBinding(dir,"default_project","studio:chat");
-      return captureOffer(sharedWorldTurn,binding,actor,cfg,target,Date.now(),invitation);
+      if(!binding)throw Error("invalid_binding");
+      return prepareLifeDelivery(dir,target.channel,
+        captureOffer(sharedWorldTurn,binding,actor,cfg,target,Date.now(),invitation));
     });
  if(mode==="check"){
    if(!await channel?.open())throw Error();
