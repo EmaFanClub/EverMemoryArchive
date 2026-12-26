@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,6 +8,12 @@ import type { WorkbenchHost } from "../src/shared.js";
 import { publicSpeech, splitActorText } from "@prism-shadow/EverMemoryArchive";
 import { getPersonaChatState, resetPersonaChatState, writeChatSessionAtomic } from "../src/services/chat-session.js";
 import { turnKey } from "../src/services/turn-receipts.js";
+
+const narrate=vi.hoisted(()=>vi.fn());
+vi.mock("../workbenches/ema/ui/src/sound-stage.js",()=>({
+  beginStudioReply:()=>narrate, showStudioComment:vi.fn(), leaveStage:vi.fn(),
+}));
+vi.mock("../workbenches/ema/ui/src/budget.js",()=>({refreshCurrentSpending:vi.fn()}));
 
 const roots:string[]=[];
 afterEach(()=>{for(const dir of roots.splice(0))rmSync(dir,{recursive:true,force:true});});
@@ -25,7 +31,7 @@ function fixture(host?:WorkbenchHost){
   return {id,dir,get,post,personasDir,file:join(dir,"chat-session.json"), read:()=>getPersonaChatState(id,personasDir)};
 }
 describe("archive safety",()=>{
-  it("keeps a text-only Room turn distinct from the same WebUI words and runs it only once",async()=>{
+  it("accepts each private send once, not each HTTP request or distinct text",async()=>{
     let calls=0;
     const f=fixture({
       async createSession(){return {sessionId:"local"};},
@@ -34,7 +40,12 @@ describe("archive safety",()=>{
     });
     const message="调暗些",projectId="default_project",turnId=randomUUID();
     const request={message,projectId,turnId,op:"send",world:"webui",channel:"webui:chat"};
-    expect((await f.post({message,projectId,world:"hd0",channel:"hd0:room",fromRoom:true})).status).toBe(200);
+    const web={message,projectId,turnId,world:"hd0",channel:"hd0:room",fromRoom:true};
+    const first=await (await f.post(web)).json();
+    expect(first).toMatchObject({success:true,reply:{world:"webui",channel:"webui:chat",text:""}});
+    expect(first.reply.id).toBe("msg_c_"+turnKey("webui:"+projectId,turnId));
+    expect(await (await f.post(web)).json()).toMatchObject({success:true,recovered:true,reply:first.reply,chat:first.chat});
+    expect((await f.post({...web,message:"改词"})).status).toBe(409);
     expect(await (await f.post(request,"/receipt")).json()).toMatchObject({state:"done",recovered:false,say:""});
     expect(await (await f.post(request,"/receipt")).json()).toEqual({state:"done",recovered:true,say:"",turnId,version:1});
     const rows=f.read().messages.filter(m=>m.id!=="msg_greeting_1");
@@ -42,6 +53,41 @@ describe("archive safety",()=>{
       ["webui","webui:chat"],["webui","webui:chat"],["hd0","hd0:room"],["hd0","hd0:room"],
     ]);
     expect(calls).toBe(2);
+    expect((await f.post({...web,turnId:randomUUID()})).status).toBe(200);
+    expect((await f.post({message,projectId})).status).toBe(200);
+    expect(calls).toBe(4);
+    await f.post({reset:true});
+    expect((await f.post(web)).status).toBe(409);
+    expect(f.read().messages).toHaveLength(1);
+    expect(calls).toBe(4);
+  });
+  it("does not queue a concurrent WebUI retry, even if the first request later fails",async()=>{
+    let release!:()=>void, started!:()=>void, calls=0;
+    const running=new Promise<void>(resolve=>{started=resolve;});
+    const gate=new Promise<void>(resolve=>{release=resolve;});
+    const f=fixture({
+      async createSession(){return {sessionId:"local"};},
+      async run(sessionId){calls++;started();await gate;return {sessionId,queued:true};},
+      async sessionResult(){return {status:"failed",text:"",error:"fixture"};},
+    });
+    const request={message:"test",projectId:"default_project",turnId:randomUUID()};
+    const initial=f.post(request);
+    await running;
+    try {
+      expect(await (await f.post(request)).json()).toMatchObject({state:"working"});
+    } finally {release();}
+    expect((await initial).ok).toBe(false);
+    expect(await (await f.post(request)).json()).toMatchObject({state:"failed"});
+    expect(calls).toBe(1);
+    expect(f.read().messages).toHaveLength(1);
+  });
+  it("never interprets an invalid WebUI key or a supplied Room as an unnumbered send",async()=>{
+    const f=fixture(), message="hello", projectId="default_project";
+    for (const patch of [{turnId:""}, {turnId:42}, {turnId:randomUUID(),room:{}}]) {
+      expect((await f.post({message,projectId,...patch})).status).toBe(400);
+    }
+    expect(existsSync(f.file)).toBe(false);
+    expect(existsSync(join(f.dir,".turns"))).toBe(false);
   });
   it("recovers only matching Room or legacy pairs under the original key, without executing a turn",async()=>{
     const f=fixture(),projectId="default_project",turnId=randomUUID();
@@ -121,4 +167,74 @@ describe("archive safety",()=>{
     expect(()=>f.read()).toThrow();
     expect(readdirSync(f.file)).toEqual([]);
   });
+});
+
+it("keeps a lost send separate from a new draft, a new Actor and a reset",async()=>{
+  const input={value:""};
+  let retry: HTMLButtonElement|undefined;
+  const send={before:(button:HTMLButtonElement)=>{retry=button;}};
+  vi.stubGlobal("window",{location:{pathname:"/projects/test"}});
+  vi.stubGlobal("crypto",{getRandomValues:crypto.getRandomValues.bind(crypto)});
+  vi.stubGlobal("document",{
+    getElementById:(id:string)=>id==="btn-use-send"?send:id==="use-chat-input"?input:id==="btn-use-retry"?retry:null,
+    createElement:()=>({remove(){retry=undefined;}}),
+  });
+  const sent: {message:string;turnId:string}[]=[];
+  const reply={id:"reply",role:"companion",speaker:"sample",text:"ok"};
+  const chat={messages:[reply]};
+  let outcome="lost";
+  vi.stubGlobal("fetch",async (_:string,init?:RequestInit)=>{
+    if(!init)return Response.json({chat});
+    const req=JSON.parse(String(init.body));
+    if(req.reset)return Response.json({chat:{messages:[]}});
+    sent.push(req);
+    if(outcome==="lost")throw Error("connection lost");
+    if(outcome==="failed")return Response.json({state:outcome},{status:500});
+    if(outcome==="invalid")return Response.json({state:outcome},{status:400});
+    return Response.json({success:true,chat,reply,recovered:outcome==="recovered"});
+  });
+  try {
+    const {state}=await import("../workbenches/ema/ui/src/state.js");
+    const {sendChatMessage,switchComposer,resetChatSession}=await import("../workbenches/ema/ui/src/chat.js");
+    const select=(id:string)=>{switchComposer(id);state.currentId=id;};
+    state.step="use";select("sample");
+    await sendChatMessage("hello");
+    expect(input.value).toBe("");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].turnId).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+    expect(retry).toBeDefined();
+    select("other");expect(retry).toBeUndefined();
+    select("sample");input.value="draft";
+    outcome="recovered";
+    retry!.onclick!.call(retry!, {} as MouseEvent);
+    await vi.waitFor(()=>expect(state.chatSending).toBe(false));
+    expect(sent[1]).toEqual(sent[0]);
+    expect(input.value).toBe("draft");
+    expect(narrate).not.toHaveBeenCalledWith(reply);
+    expect(retry).toBeUndefined();
+    outcome="done";
+    await sendChatMessage("hello");
+    expect(sent[2].turnId).not.toBe(sent[0].turnId);
+    expect(narrate).toHaveBeenCalledWith(reply);
+    outcome="failed";
+    await sendChatMessage("failed");
+    expect(state.chatSending).toBe(false);
+    expect(retry).toBeUndefined();
+    outcome="lost";
+    await sendChatMessage("lost");
+    expect(retry).toBeDefined();
+    await resetChatSession();
+    expect(retry).toBeUndefined();
+    outcome="invalid";
+    await sendChatMessage("rejected");
+    expect(input.value).toBe("draft");
+    input.value="";
+    await sendChatMessage("rejected");
+    expect(input.value).toBe("rejected");
+    input.value="";
+    vi.stubGlobal("crypto",undefined);
+    await sendChatMessage("unavailable");
+    expect(input.value).toBe("unavailable");
+    expect(sent.at(-1)?.message).toBe("rejected");
+  } finally {vi.unstubAllGlobals();}
 });
