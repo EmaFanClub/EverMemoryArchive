@@ -35,6 +35,15 @@ it("the plugin reads the managed device from this actor's grant, not an installe
     const write=(file:string,data:object)=>writeFileSync(join(space,file),JSON.stringify(data),{mode:0o600});
     write("grant.json",grant);
     write("shared-access.json",{...grant,route:sharedRoute(contactFor("qqbot",channel,id,cfg)!),since:begin-1});
+    write("experience.json",{...grant,at:begin,current:{},writer:true,media:["phone","computer"]});
+    const access=responseAccess(()=>({personaId:id,latestCfg:cfg}),dir,actors);
+    const turn=access.begin(id,[{id:"sample",world:"qqbot",partId:channel,
+      sender:{id:"official",name:"Fixture"},content:"你好",timestamp:begin}],vi.fn());
+    expect(turn.hint).toContain("mcp__ema__post");
+    expect(turn.hint).toMatch(/via.*phone.*computer/);
+    expect(turn.hint).not.toMatch(/--via|ema world post/);
+    await expect(access.bind("qqbot").prepare(channel,true)).rejects.toThrow(/via: phone or computer/);
+    turn.close();
     write("experience.json",{...grant,at:begin,device:{world:"qqbot",via:"phone",phase:"active",begin,until:begin+33000}});
     const live={configured:true,gatewayState:"ready",appId:"example",defaultPersona:id};
     const page={world:"qqbot",channelId:channel,items:[]};
@@ -97,7 +106,8 @@ it.skipIf(process.platform !== "linux")("reads the bound QQ conversation only on
       expect(turn.hint).toContain("正在休息");
       expect(turn.hint).toContain("不是镜头画面");
       expect(turn.hint).not.toMatch(/sofaWindow|沙发|Synthetic|Fixture|花开了吗/);
-      expect(turn.hint).toContain("--via computer");
+      expect(turn.hint).toMatch(/via.*computer/);
+      expect(turn.hint).not.toMatch(/--via|ema world post/);
       const before = Date.now();
       const [lease] = await Promise.all([
         port.prepare(channel, true, "computer"),

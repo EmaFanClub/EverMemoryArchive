@@ -154,10 +154,21 @@ describe("ordinary-user trajectory", () => {
     const d = dir();
     noteTurn(d, { ...meta, preview: true });
     expect(readdirSync(d)).toEqual([]);
-    noteTurn(d, { ...meta, posted: 0, wakeId: "a" });
+    const post = { toolName: "mcp__ema__post", arguments: { to: marker, messages: [marker] } };
+    noteTurn(d, { ...meta, posted: 0, wakeId: "a" }, [
+      post,
+      { ...post, decision: "deny" },
+      { toolName: "exec_command", command: "ema world post /world/qqbot/actions/message.post" },
+    ]);
     noteTurn(d, { ...meta, posted: 0, failed: true, wakeId: "b" });
     const r = getTrajectory(d, id, pin, 8, at);
     expect(r.events.map((e) => e.result).sort()).toEqual(["failed", "quiet"]);
+    expect(r.events.find((e) => e.result === "quiet")?.actions).toEqual([
+      { name: "post", blocked: false },
+      { name: "post", blocked: true },
+      { name: "other", blocked: false },
+    ]);
+    expect(readFileSync(join(d, "trajectory.sqlite")).includes(Buffer.from(marker))).toBe(false);
     expect(r.weeks.at(-1)?.totals.initiative).toBe(0);
   });
   it("reports a real cross-day revisit, not two hits on one day or a manual test", () => {

@@ -5,7 +5,7 @@ import { constants, openSync, fstatSync,closeSync,writeFileSync,renameSync,unlin
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { remoteActivityHint, sharedRoute, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
-  type InboxBasis, type InboxEvent, type InboxMode, type PersistentSessionResponse,
+  type InboxBasis, type InboxEvent, type InboxMode, type WorldPost,
 } from "@prism-shadow/EverMemoryArchive";
 import { boundActor, contactFor } from "./shared-turn.js";
 
@@ -40,7 +40,7 @@ export function conversationCue(batch:readonly EmaInput[],paired:boolean):string
     "当轮 Message 是来信；GroupContext 只是先前的片段，别当作新消息逐条补回。是否回应、怎么回应由你决定。\n";
 }
 
-export function routePosts(posts: PersistentSessionResponse["worldPosts"], world: string, channel: string): NonNullable<PersistentSessionResponse["worldPosts"]> {
+export function routePosts(posts: readonly WorldPost[] | undefined, world: string, channel: string) {
   return (posts ?? []).filter(p => p.world === world && p.channel === channel &&
     p.messageId?.trim());
 }
@@ -235,10 +235,10 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
       const turn={scope:s.scope,actor,phone,expires:Date.now()+120000};
       turns.set(k,turn);
       if(s.awake) {
-        const devices=s.media.map(v=>v==="phone"?"--via phone（随身手机）":"--via computer（去书桌前用电脑）");
+        const devices=s.media.map(v=>v==="phone"?"随身手机（phone）":"书桌上的电脑（computer）");
         const hint=devices.length
-          ? "如果决定回复，在原有 ema world post 命令中自己选择并加上一个设备参数："+devices.join(" 或 ")+
-            "。先使用设备再发送，不把参数写进消息，不复述私下经历；仍可以不回复。"
+          ? "如果想回复，用 mcp__ema__post 的 via 选择"+devices.join(" 或 ")+
+            "。先使用设备再发送，不复述私下经历；也可以不回复。"
           : "此刻没有可用的设备，可以暂时不回。不要改用主动发送。";
         const self=remoteActivityHint(s.activity,s.observedAt,Date.now());
         return {hint:self+"\n【QQ 设备】"+hint+"\n",close(){if(turns.get(k)===turn)turns.delete(k);}};
@@ -275,7 +275,7 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
       if(s.awake){
         if(!passive)throw Error("Device reply needs an open window");
         const choice=via??(s.media.length===1?s.media[0]:undefined);
-        if(!choice||!s.media.includes(choice))throw Error("Choose an available device with --via phone or --via computer");
+        if(!choice||!s.media.includes(choice))throw Error("Choose an available device in via: phone or computer");
         const session={via:choice,route:s.routeKey,since:s.since,token:randomBytes(32).toString("hex")};
         const change=(phase:"opening"|"active"|"posted")=>
           useMedium(join(personasDir,s.actor),s.source,{...session,phase},

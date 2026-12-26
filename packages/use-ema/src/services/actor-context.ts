@@ -11,6 +11,7 @@ import { listAvailableChatModels, resolvePenguinServerConnection } from "./model
 import { refreshDialoguePrefix } from "./persona-sync.js";
 import { publishedInstance, readActorProfile } from "./persona-store.js";
 import { withOrigin, currentOrigin } from "./origin-store.js";
+import { actorMcpConfig } from "./actor-mcp-config.js";
 
 /** One actor, independent transports. Permission comes from the installed
  * binding, never a client-provided room flag, message or model output. */
@@ -88,6 +89,7 @@ export async function resolveActorContext(
     ? workbench as SessionHost : undefined;
   const { globalCfg: config, runtime, registered } = options;
   const projectId = options.projectId || "default_project";
+  const attach = actorMcpConfig(runtime, config, directory, projectId, chat.agentId);
   if (!host && !registered) {
     await ensureRegisteredPenguinAgent(safeId, profile.charName, personasDir, config, runtime, projectId);
   }
@@ -115,7 +117,9 @@ export async function resolveActorContext(
   }
   const origin = currentOrigin(directory);
   const instance = publishedInstance(personasDir, safeId);
-  const identity = JSON.stringify([directory, instance, computeAgentsStylePrefixHash(agentsMdPath), origin?.revision, provider, modelId]);
+  const mcpUrl = attach?.(instance);
+  const identity = JSON.stringify([directory, instance, computeAgentsStylePrefixHash(agentsMdPath), origin?.revision,
+    provider, modelId, ...(mcpUrl ? [mcpUrl] : [])]);
   // The installation owns the actor's experience, not a particular audience.
   // A revoked managed grant must not fall through to a standalone installation.
   function installation() {
@@ -136,6 +140,6 @@ export async function resolveActorContext(
       };
   return {
     safeId, directory, origin, config, chat, identity, installation, ...profile,
-    projectId, provider, modelId, thinkingLevel, transport, actions:runtime?.actors?.actions,
+    projectId, provider, modelId, thinkingLevel, transport, actions:runtime?.actors?.actions, mcpUrl,
   };
 }

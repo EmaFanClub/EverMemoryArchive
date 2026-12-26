@@ -221,8 +221,15 @@ describe("@penguinharness/ema-world-qqbot", () => {
     expect(postedCalls[postedCalls.length - 1].body).toMatchObject({ msg_seq: 3 });
 
     // Exhaust remaining passive allowance (seq 4 & 5); 6th reply must require proactive: true
-    await world.replyToChannel("qqbot:group:group-open-1", "第4条");
-    await world.replyToChannel("qqbot:group:group-open-1", "第5条");
+    const first = postedCalls.length + 1;
+    const messages = ["第4条\n第二行", "第5条"];
+    const burst = await router.read("/world/qqbot/actions/message.post", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ channelId: "qqbot:group:group-open-1", messages, delayMs: 0 }),
+    });
+    expect(burst).toMatchObject({ sentCount: 2, sentMessages: messages,
+      messageIds: [`sent-${first}`, `sent-${first + 1}`], messageId: `sent-${first + 1}` });
+    expect(postedCalls.slice(-2).map(call => call.body.content)).toEqual(messages);
     await expect(world.replyToChannel("qqbot:group:group-open-1", "第6条超被动上限")).rejects.toThrow(
       /No active 60-minute passive reply window/,
     );

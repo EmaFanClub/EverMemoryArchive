@@ -67,6 +67,9 @@ export default defineConfig([
     noExternal: [
       "@prism-shadow/EverMemoryArchive",
       "@prismshadow/penguin-core",
+      "@modelcontextprotocol/server",
+      "yaml",
+      "zod",
       "hono",
       "smol-toml",
       "fast-xml-parser",

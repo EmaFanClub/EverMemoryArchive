@@ -14,7 +14,7 @@ import * as association from "./association.mjs";
 import { Contact, company } from "./contact.mjs";
 
 const clock=()=>Date.now()/1000;
-const labels=choices=>choices.map(({id,label})=>({id,label}));
+const labels=choices=>choices.map(({id,label,via})=>via?{id,label,via}:{id,label});
 const defaults=()=>({
   fault:null,until:false,last_call:0,errors:0,seen:[],outcome:"",prevent:false,
   memo:null,lingering:{},sight:{},last_attention:0,last_visit:0,retrospect:{},pulseSlots:[],attended:[],
@@ -324,7 +324,6 @@ export class ActorRuntime {
     if (turn.interrupted) return "expired";
     if (turn.receipt?.stage==="failed") throw Error("action");
     if (turn.pending?.via) {
-      if (answer.postAttempted) return "ok";
       const {via,text}=turn.pending, now=clock();
       if (!await this.channel.start(this,via,text,turn.revision,now,company(this,now))) return "expired";
       this.until=false;

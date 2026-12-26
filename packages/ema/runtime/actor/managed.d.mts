@@ -5,7 +5,7 @@ export type WorldObservation = {
   valid?():boolean; submitted?():void;
   recipient?():ContactTarget | undefined;
   act(id:string,...args:string[]):Promise<unknown>;
-  event:ActorEvent; offers:WorldObjectRef[]; contact?:string; facts?:unknown;
+  event:ActorEvent; offers:(WorldObjectRef & {via?:"phone"|"computer"})[]; contact?:string; facts?:unknown;
 };
 export type ActorPort = {
   readonly directory:string;
@@ -20,7 +20,7 @@ export type ActorPort = {
 };
 
 export function startActor(home:string, binding:ActorBinding, observe:(view:WorldObservation)=>Promise<{
-    speech?:string; note?:string; postAttempted?:boolean;
+    speech?:string; note?:string;
   }>, active:()=>boolean, report:(status:{activity:string;nextAt:number;attention:string;reason?:string})=>void,
   fail:(reason:string)=>void, openScene:Function, channel?:unknown, idleUntil?:(now:number)=>number
 ):Promise<ActorPort & {close():Promise<void>}>;

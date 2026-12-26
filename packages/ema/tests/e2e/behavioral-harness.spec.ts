@@ -114,6 +114,14 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
         raw: null,
       }).decision,
     ).toBe("deny");
+
+    // The isolated CLI URL grants no access to a host's task-bound messaging tool.
+    expect(firewall({
+      toolCallId: "tc7",
+      toolName: "mcp__ema__post",
+      arguments: { to: "contact", messages: ["早呀"] },
+      raw: null,
+    }).decision).toBe("deny");
   });
 
   it("exercises real `ema world` CLI over ephemeral HTTP, 8-min @-free live-flow window, controllable clock, and cooldown restraint", async () => {
@@ -134,7 +142,10 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
             "--message",
             "早呀，刚听完那首翻唱，22秒切鼓点那里超戳人，你平时偏爱电音还是纯钢琴呀？",
           ]);
-          expect(out).toContain("ok");
+          expect(JSON.parse(out)).toMatchObject({
+            ok: true, channelId: ctx.channelId,
+            messageId: ctx.harness.getAllOutboundMessages(ctx.channelId).at(-1)?.id,
+          });
           ctx.recordToolCall({
             toolName: "exec_command",
             command: `ema world post --url "${ctx.worldUrl}" /world/qqbot/actions/message.post`,

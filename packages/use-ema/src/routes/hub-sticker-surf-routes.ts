@@ -317,7 +317,7 @@ export function registerHubStickerAndSurfRoutes(
         );
       }
     },
-    "Download a public HTTPS image (cover/meme) into local surf-cache for --image sharing",
+    "Cache a public HTTPS image (cover/meme) locally without sending it",
   );
 
   return {

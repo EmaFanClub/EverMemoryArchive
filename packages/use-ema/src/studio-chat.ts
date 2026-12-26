@@ -185,7 +185,7 @@ export async function sendPersonaChatMessage(
       lens ? "\n" + dialogueSightHint(lens) : room ? "\n这轮只有现场线索，没有实时画面。不要据此推断自己永远不能看。" : "",
     ].join("") : "");
     const {res, commit, note} = await runForeground(ctx, {
-      audience:route, actions:()=>act, transient: !!lens,
+      audience:route, actions:act, transient: !!lens,
       prompt: observation, frame: actor,
     });
     if (sight?.receipt) channel?.report(sight.receipt);

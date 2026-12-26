@@ -254,7 +254,7 @@ describe("places: input world, destinations and actor are independent", () => {
       now,
     );
     expect(prompt).not.toMatch(/找他|想他|他的兴趣/);
-    expect(prompt).toContain("--proactive");
+    expect(prompt).toContain("mcp__ema__post");
     const r = buildWorldAgentTurnPrompt([event("hi")], now, undefined, {
       placeReceipts: ["<note>"],
     });

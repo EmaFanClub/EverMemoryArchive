@@ -79,6 +79,7 @@ function resolveEmaWorldSkillSourcePath(): string {
 const previousWorldSkills = new Set([
   "e72f8344f67404eec8337e238340d2666bef28a3e08966ec0b6500bfc9f6f62d", // 2026.12.21.1
   "57d63e2ca0b09ceb0cf4766cb02b1e7aae9bd6176f593f34cd10c6908a0988f3", // 2026.12.26.1
+  "4ceb643370dce3bb81af73efc0c2d8eceace2e2af5904ed716ffb6b899d3712a", // 2026.12.26.2
 ]);
 
 /**
@@ -110,15 +111,20 @@ function sanitizeDisplayName(displayName: string): string {
 }
 
 const actionGuide = [
-  "- 外部来信需要回复时用 ema world post；主动联系用现场给出的设备。Studio 直接说话。动作只通过真实工具执行，不在台词里写标签。",
+  "- 工坊和 Room 直接说话，动作只用现场工具执行。外部发言只用 mcp__ema__post：to 取本轮末尾给出的值，messages 是正文数组，每项一条气泡，仅在本轮提供设备时选用 via。没有 to 就不发，不拼命令。外部回合的最后文字只留给自己。",
   "- 可用 penguin ema act 查看现场，以实际回执为准。想留一句自己的感受可用 penguin ema act note 加一句话，不用逐轮记录。",
 ];
 
-// The old installation copied these defaults into agent_state. Replace only
-// the shipped text, not the owner’s other instructions, tools or permissions.
-const previousGuide = [
-  `- 需要向外部世界（如 QQ）发消息时，必须亲自通过 \`exec_command\` 调用 \`ema world post\`；你在回合结束时输出的纯文本仅作为内部记录，不会自动发给用户。`,
-  `- 主会话保持轻量、不阻塞：定时提醒与自主作息走 Penguin 原生 \`penguin schedule\`，任何耗时重活通过 \`run_subagent\`（\`run_in_background: true\`）或委托其他专职 Agent 异步完成，绝不在主会话里跑 \`sleep\` 或长时间阻塞操作。`,
+// Replace only complete shipped instruction blocks, never an owner's edited line.
+const previousGuides = [
+  [
+    "- 外部来信需要回复时用 ema world post；主动联系用现场给出的设备。Studio 直接说话。动作只通过真实工具执行，不在台词里写标签。",
+    actionGuide[1],
+  ],
+  [
+    `- 需要向外部世界（如 QQ）发消息时，必须亲自通过 \`exec_command\` 调用 \`ema world post\`；你在回合结束时输出的纯文本仅作为内部记录，不会自动发给用户。`,
+    `- 主会话保持轻量、不阻塞：定时提醒与自主作息走 Penguin 原生 \`penguin schedule\`，任何耗时重活通过 \`run_subagent\`（\`run_in_background: true\`）或委托其他专职 Agent 异步完成，绝不在主会话里跑 \`sleep\` 或长时间阻塞操作。`,
+  ],
 ];
 const formerInvariant = "- **always_os_grounded**: 每次回应前先以第一人称进行简短真实的内心思考 (<OS>)，再输出自然回复 (<Action>)。";
 
@@ -134,9 +140,16 @@ function refreshGuides(directory: string, name: string) {
     return;
   }
   const eol = raw.includes("\r\n") ? "\r\n" : "\n";
-  const block = (lines: string[]) => lines.map(line => "  " + line).join(eol);
-  const updated = raw.replace(block(previousGuide), block(actionGuide));
-  if (updated !== raw) fs.writeFileSync(yaml, updated);
+  const lines = raw.split(eol);
+  const start = lines.findIndex(line => /^system_prompt\s*:/.test(line));
+  if (start < 0) return;
+  for (let i = start + 1; i < lines.length && !/^\S/.test(lines[i]); i++) {
+    const previous = previousGuides.find(guide => guide.every((line, j) => lines[i + j] === "  " + line));
+    if (!previous) continue;
+    lines.splice(i, previous.length, ...actionGuide.map(line => "  " + line));
+    fs.writeFileSync(yaml, lines.join(eol));
+    break;
+  }
 }
 
 function buildCompanionBaseSystemPrompt(displayName: string): string {

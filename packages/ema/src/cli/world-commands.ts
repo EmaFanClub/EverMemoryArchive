@@ -4,7 +4,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { acknowledgedMessageIds } from "../cognition/world-posts.js";
+import { postWorldAction } from "../world-post.js";
 import { loadEmaAgentConfig } from "../config.js";
 import { resolveWorldHubConnection, requestWorldHubEndpoint } from "../world-connection.js";
 
@@ -402,9 +402,7 @@ export async function runWorldCliCommand(
       : [];
     const cliMessages = flagMessages.map((m) => m.trim()).filter((m) => m.length > 0);
     const burstMessages = cliMessages.length > 0 ? cliMessages : jsonMessages;
-    if (burstMessages.length === 1 && cliMessages.length === 1) {
-      payloadObj.message = burstMessages[0];
-    } else if (burstMessages.length > 1) {
+    if (cliMessages.length > 0 || burstMessages.length > 1) {
       payloadObj.message = burstMessages[0];
       delete payloadObj.messages;
     }
@@ -479,99 +477,7 @@ export async function runWorldCliCommand(
       }
     }
 
-    const postedChannelId =
-      typeof payloadObj.channelId === "string" ? payloadObj.channelId.trim() : "";
-    const world = targetPath.match(/^\/*world\/([^/?#]+)\//)?.[1] ?? "";
-    // A channel name alone can belong to several Worlds. Read or clear only
-    // the route actually being addressed, both between bubbles and after a post.
-    const pending = async (clearDefer: boolean): Promise<unknown[]> => {
-      if (!world || !postedChannelId) return [];
-      const query = new URLSearchParams({ world, channel: postedChannelId });
-      if (clearDefer) query.set("clearDefer", "1");
-      try {
-        const data = await requestWorldOverHttp(`/world/pending?${query}`, { method: "GET" });
-        return Array.isArray(data?.pendingInbound) ? data.pendingInbound : [];
-      } catch {
-        return []; // Older hubs may not offer /world/pending.
-      }
-    };
-
-    if (burstMessages.length > 1 && /\/actions\/message\.post(?:\?|$)/i.test(targetPath)) {
-      const jsonDelay =
-        typeof payloadObj.delayMs === "number" && Number.isFinite(payloadObj.delayMs)
-          ? Math.max(0, Math.min(5000, Math.round(payloadObj.delayMs)))
-          : undefined;
-      const delayMs = flagDelayMs ?? jsonDelay ?? 600;
-      delete payloadObj.delayMs;
-
-      let partial = false;
-      const messageIds: string[] = [];
-      let lastMode: string | undefined;
-      let interruptedByInbound = false;
-      let pendingInbound: unknown[] = [];
-
-      for (let idx = 0; idx < burstMessages.length; idx++) {
-        if (idx > 0) {
-          if (delayMs > 0) {
-            await new Promise((resolve) => setTimeout(resolve, delayMs));
-          }
-          pendingInbound = await pending(false);
-          if (pendingInbound.length) {
-            interruptedByInbound = true;
-            break;
-          }
-        }
-        const bubblePayload = { ...payloadObj, message: burstMessages[idx] };
-        try {
-          const res = await requestWorldOverHttp(targetPath, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(bubblePayload),
-          });
-          const ids = acknowledgedMessageIds(res, world, postedChannelId);
-          if (ids.length !== 1 || messageIds.includes(ids[0])) throw Error("Unconfirmed message");
-          messageIds.push(ids[0]);
-          if (typeof res.mode === "string") lastMode = res.mode;
-        } catch (err) {
-          if (!messageIds.length) throw err;
-          // Do not lose the confirmed prefix or retry an uncertain suffix.
-          partial = true;
-          break;
-        }
-      }
-
-      if (!partial && !interruptedByInbound) pendingInbound = await pending(true);
-
-      const sentMessages = burstMessages.slice(0, messageIds.length);
-      const summary: Record<string, unknown> = {
-        ok: true,
-        ...(postedChannelId ? { channelId: postedChannelId } : {}),
-        ...(lastMode ? { mode: lastMode } : {}),
-        sentCount: sentMessages.length,
-        totalCount: burstMessages.length,
-        sentMessages,
-        messageIds,
-        ...(messageIds.length > 0 ? { messageId: messageIds[messageIds.length - 1] } : {}),
-        interruptedByInbound,
-        ...(partial ? { partial: true } : {}),
-        ...(interruptedByInbound ? { remainingMessages: burstMessages.slice(messageIds.length) } : {}),
-        ...(pendingInbound.length > 0 ? { pendingInbound } : {}),
-      };
-      printWorldCliJson(targetPath, summary);
-      return;
-    }
-
-    const result = await requestWorldOverHttp(targetPath, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payloadObj),
-    });
-
-    if (result && typeof result === "object") {
-      const pendingInbound = await pending(true);
-      if (pendingInbound.length) result.pendingInbound = pendingInbound;
-    }
-
+    const result = await postWorldAction(requestWorldOverHttp, targetPath, payloadObj, burstMessages, flagDelayMs);
     printWorldCliJson(targetPath, result);
     return;
   }

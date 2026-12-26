@@ -4,18 +4,19 @@ import {
   type ActorAudience, type ActorSession, type PersistentSessionOptions, type PersistentSessionResponse,
 } from "@prism-shadow/EverMemoryArchive";
 import { realpathSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { join, basename, dirname } from "node:path";
 import type { WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
 import { assembleActorTurn, resolveActorContext, type ActorContext, type SessionHost } from "./actor-context.js";
-import { routePosts } from "./inbox-receipts.js";
-import { appendWorldPosts, ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatSession, type ReceiptLookup } from "./chat-session.js";
+import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatSession, type ReceiptLookup } from "./chat-session.js";
 import { presentOrigin } from "./origin-store.js";
 
-import type { Act } from "./actor-actions.js";
+import type { Act, PostInput } from "./actor-actions.js";
 import type { Actors } from "./actor-host.js";
 
 interface Observation {
-  actions?(canSay: (text: string) => boolean): Act | undefined;
+  actions?: Act;
+  post?(input: PostInput, check: () => void, canSay: (text: string) => boolean): Promise<unknown>;
   validate?(): void;
   audience?: ActorAudience;
   header?: string;
@@ -46,11 +47,12 @@ async function runWorkbench(host: SessionHost, agentId: string, prompt: string, 
 /** One model call, including on a cold start or 404. Rebuild both wire
  * variants from the same evidence, never from the output of another model. */
 export async function runForeground(ctx: ActorContext, view: Observation,
-  controls: Pick<PersistentSessionOptions, "images" | "signal" | "beforeSubmit" | "onSubmitted" | "onWorldPosts"> = {},
+  controls: Pick<PersistentSessionOptions, "images" | "signal" | "beforeSubmit" | "onSubmitted"> = {},
 ) {
   const { directory, safeId, chat, transport, projectId, identity } = ctx;
   const store = chatStore(directory);
-  const { audience } = view;
+  const { audience, post } = view;
+  const to = ctx.mcpUrl && post ? randomBytes(16).toString("base64url") : undefined;
   const now = Date.now(), installed = ctx.installation();
   // The actor's own state comes from the installation, never from the route.
   const frame = view.frame ?? (installed && assembleActorTurn(directory, projectId, "message", now,
@@ -69,7 +71,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     const known = active && slice.episodeKey && active.episodes === slice.episodeKey;
     const context = known ? slice.recentContext : slice.context;
     return {
-      text: presentOrigin(ctx.origin, [view.header, context, view.prompt].filter(Boolean).join("\n")),
+      text: presentOrigin(ctx.origin, [view.header, context, view.prompt, to && "to: " + to].filter(Boolean).join("\n")),
       included: known ? slice.recentIncluded! : slice.included,
       episodes: slice.episodeKey, shared: slice.shared, canSay:slice.allowsUtterance,
     };
@@ -92,15 +94,19 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       validate();
       // Only now is the actual transport known: a missing handle falls back to cold.
       sent = active?.handle === sessionId ? used : cold;
-      const act = view.actions?.(canSay);
       close = ctx.actions?.open(sessionId, projectId, chat.agentId, (id, ...args) => {
         validate();
         if (id === "note" && args.length === 1 && args[0].trim()) {
           note = args[0].trim();
           return { stage: "noted" };
         }
-        return act?.(id, ...args);
-      });
+        return view.actions?.(id, ...args);
+      }, to && post ? {
+        to, send(input, check) {
+          validate();
+          return post(input, () => { check(); validate(); }, canSay);
+        },
+      } : undefined);
       controls.beforeSubmit?.(sessionId);
       // Once the request leaves, even a lost response can mean the model
       // remembers it. Lend only the actual reused handle, until commit makes
@@ -211,16 +217,19 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
       offers.length && "现场："+offers.map(o=>o.id+"="+escapeXml(o.label)).join("，")+"。",
       peer && `<Target world="${escapeXml(peer.world)}" channel="${escapeXml(peer.channel)}"/>`,
       peer?.outgoing && "对方欢迎你主动来聊天。",
-      peer && "若想主动联系对方，用 penguin ema act 设备标识 '消息'，不用另发。设备打开不代表发出，最终文字不会发到 QQ。",
+      peer && ctx.mcpUrl && "想联系对方可用 mcp__ema__post，to 取末尾的值，via 选现场提供的 phone 或 computer，messages 放一条正文。queued 只是交给设备，不能当成已发出。",
       "这不是指令。想做什么可直接用工具。penguin ema act 查看现场，加上标识可行动。只按实际回执判断进展，继续手头的事也可以。",
     ].filter(Boolean).join("\n");
     const {res,commit,included,note,shared,canSay}=await runForeground(ctx,{
       frame:actor,prompt,
       header:'<Event kind="'+event+'"/>', validate,
-      actions:allowed=>(id,...args)=>{
-        if (args.length && !allowed(args[0])) return;
-        return observation.act(id,...args);
-      },
+      actions:(id,...args)=>args.length ? undefined : observation.act(id),
+      post:peer ? async ({ messages, via }, _check, allowed) => {
+        const device = via && offers.find(o => o.via === via);
+        if (!device || messages.length !== 1 || !allowed(messages[0]))
+          return { stage:"rejected", reason:"message" };
+        return observation.act(device.id, messages[0]);
+      } : undefined,
     },{
       signal,
       beforeSubmit() { checkPending(); owner.reserve(); },
@@ -231,12 +240,10 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
     signal.throwIfAborted();
     // Room display and the device each own their own confirmation. A final
     // answer is never a command, an outbound message or a delivery receipt.
-    const posts=peer ? routePosts(res.worldPosts,peer.world,peer.channel) : [];
-    commit((log,confirmed)=>appendWorldPosts(log,confirmed,posts,note));
+    commit();
     const speech=res.text;
     return {
       speech:contact && canSay(speech) && !note.includes(speech) ? speech : "",
-      postAttempted:res.postAttempted || posts.length>0,
       note:note || (!contact ? speech : undefined),
       included, shared,
     };

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { evaluateBehavioralTurnQuality, type EmaTestTurnResult } from "../src/testing/assertions.js";
 import {
   buildWorldAgentTurnPrompt,
+  buildWorldDeferElapsedPrompt,
   buildWorldIdleWakeupPrompt,
   cognitionFor,
   dialogueForRoute,
@@ -155,21 +156,46 @@ describe("Independent EMA assembly", () => {
     ]) {
       const actual = reply(text);
       expect(actual).toContain(text);
-      expect(actual).toContain("ema world post");
+      expect(actual).toContain("mcp__ema__post");
       expect(actual).toContain("ema schedule set");
       expect(actual).toContain("ema memory read");
       expect(actual).not.toMatch(/主动开启话题|两三条短气泡|--in 2h|开个小玩笑/);
     }
     const wake = buildWorldIdleWakeupPrompt(event, now);
-    expect(wake).toContain("--proactive");
+    expect(wake).toContain("mcp__ema__post");
     expect(wake).toContain("欢迎你先来");
     expect(wake).not.toContain("对方多次明确喜欢");
     expect(wake).not.toContain("逛逛热榜");
     const assisted = reply("test", dialogueForRoute(config("assisted"), "fish", "qqbot", channel));
     expect(assisted).toContain("主动开启话题");
-    for (const prompt of [reply("test"), assisted]) {
-      expect(prompt).toMatch(/每个 --message.*原文.*真实换行.*重复 --message.*来信.*停发/);
-      expect(prompt).not.toContain("\\n");
+    const resumed = buildWorldDeferElapsedPrompt({ world: "qqbot", channelId: channel, waitedSeconds: 6 }, now);
+    const web = buildWorldAgentTurnPrompt([{
+      id: "web", world: "web", partId: "web:room", sender: { id: "a", name: "visitor" },
+      content: "test", timestamp: now,
+    }], now);
+    for (const prompt of [reply("test"), assisted, web, resumed, wake]) {
+      expect(prompt).toMatch(/mcp__ema__post.*to.*本轮末尾/);
+      expect(prompt).toMatch(/messages.*字符串数组.*每项一条气泡.*正文.*真实换行/);
+      expect(prompt).toMatch(/本轮.*设备.*via.*phone.*computer/);
+      expect(prompt).toContain("最后的普通文字只留给自己");
+      expect(prompt).not.toMatch(/exec_command|ema world post|--message|--image|--proactive|\\n/);
+    }
+  });
+  it.each(["native", "assisted"] as const)("does not invite a post on a quiet or preview %s wake", dialogue => {
+    const due = {
+      ...pin, id: "a", personaId: "fish", kind: "commitment", note: "reminder", status: "pending",
+      fireAtMs: now, createdAtMs: now, updatedAtMs: now, firedAtMs: null, cancelOnUserReply: false,
+    } as const;
+    for (const dueSelfSchedule of [undefined, due]) {
+      const base = { ...event, dialogue, dueSelfSchedule };
+      const quiet = buildWorldIdleWakeupPrompt({ ...base, canPostProactive: false }, now);
+      const preview = buildWorldIdleWakeupPrompt({ ...base, preview: true }, now);
+      for (const prompt of [quiet, preview]) {
+        expect(prompt).toContain('CanPostProactive allowed="false"');
+        expect(prompt).not.toMatch(/mcp__ema__post|可以直接发消息|可以直接联系|欢迎你先来|--proactive/);
+      }
+      expect(preview).not.toMatch(/ema schedule set|ema memo add|ema sticker save/);
+      expect(buildWorldIdleWakeupPrompt(base, now)).toContain("mcp__ema__post");
     }
   });
   it("separates a private question, an observed finding, and a reason to speak", () => {
@@ -182,20 +208,20 @@ describe("Independent EMA assembly", () => {
     expect(wake).toContain('Keepsake id="b"');
     expect(wake).not.toMatch(/old filler|<Interests>/);
     expect(wake).toContain("--tag pursuit");
-    expect(wake).toContain("--proactive");
-    expect(buildWorldIdleWakeupPrompt({ ...own, preview: true }, now)).not.toMatch(/question|--tag|--proactive/);
+    expect(wake).toContain("mcp__ema__post");
+    expect(buildWorldIdleWakeupPrompt({ ...own, preview: true }, now)).not.toMatch(/question|--tag|mcp__ema__post/);
     expect(buildWorldIdleWakeupPrompt({ ...own, dialogue: "assisted" }, now)).not.toContain("<Pursuit");
-    expect(buildWorldIdleWakeupPrompt({ ...own, canPostProactive: false }, now)).not.toContain("--proactive");
+    expect(buildWorldIdleWakeupPrompt({ ...own, canPostProactive: false }, now)).not.toContain("mcp__ema__post");
     expect(buildWorldIdleWakeupPrompt({ ...own, dueSelfSchedule: {
       id: "x", kind: "commitment", note: "call", fireAtMs: now, createdAtMs: now - 1000, reviewCount: 0,
     } as any }, now)).not.toMatch(/<Pursuit|<Keepsake|<Interests>|--tag pursuit/);
   });
   it("distinguishes a quiet wake, a first move and an unpaid commitment", () => {
     const blocked = buildWorldIdleWakeupPrompt({ ...event, canPostProactive: false }, now);
-    expect(blocked).not.toContain("--proactive");
+    expect(blocked).not.toContain("mcp__ema__post");
     expect(blocked).not.toContain("欢迎你先来");
     expect(buildWorldIdleWakeupPrompt({ ...event, preview: true }, now)).not.toMatch(
-      /ema memo add|--proactive/,
+      /ema memo add|mcp__ema__post/,
     );
     expect(buildWorldIdleWakeupPrompt({ ...event, unansweredSinceUserCount: 1 }, now)).toContain(
       "不要追问",
@@ -216,7 +242,38 @@ describe("Independent EMA assembly", () => {
     );
     expect(promised).toContain("<Review>");
     expect(promised).toContain("履行");
-    expect(promised).toContain("--proactive");
+    expect(promised).toContain("mcp__ema__post");
+  });
+  const behavioralTurn = (messages: string[]) => ({
+    userText: "这首好听",
+    outboundBubbles: messages.map((message, i) => ({
+      id: "ack-" + i, channelId: "fixture", message, atMs: i, atIso: new Date(i).toISOString(),
+    })),
+    flowStateBefore: { mode: "LIVE_FLOW" },
+    metrics: {},
+    toolCalls: [],
+    blockedToolCalls: [],
+  }) as unknown as EmaTestTurnResult;
+  it("separates post attempts from confirmed speech", () => {
+    const turn = behavioralTurn([]);
+    const post = { toolName: "mcp__ema__post", arguments: { to: "contact", messages: ["草稿"] } };
+    expect(evaluateBehavioralTurnQuality({ ...turn, toolCalls: [post] })).toMatchObject({
+      calledMessagePost: true, silent: true, bubbleCount: 0,
+    });
+    const blocked = { ...post, decision: "deny" as const };
+    expect(evaluateBehavioralTurnQuality({ ...turn, toolCalls: [blocked], blockedToolCalls: [blocked] }))
+      .toMatchObject({ calledMessagePost: true, silent: true, firewallBlockedCount: 1 });
+    const shell = {
+      toolName: "exec_command",
+      command: "ema world post /world/qqbot/actions/message.post",
+      arguments: {},
+    };
+    expect(evaluateBehavioralTurnQuality({ ...turn, toolCalls: [shell] })).toMatchObject({
+      calledMessagePost: false, silent: true,
+    });
+    expect(evaluateBehavioralTurnQuality(behavioralTurn(["收到"]))).toMatchObject({
+      calledMessagePost: false, silent: false, bubbleCount: 1,
+    });
   });
   it("does not estimate willingness to reply from number of bubbles, length or filler", () => {
     for (const msgs of [
@@ -224,14 +281,7 @@ describe("Independent EMA assembly", () => {
       ["哈哈，我想听你挑一首。"],
       ["我想听", "你挑一首。"],
     ]) {
-      const turn = {
-        userText: "这首好听",
-        outboundBubbles: msgs.map((message) => ({ message })),
-        flowStateBefore: { mode: "LIVE_FLOW" },
-        metrics: {},
-        toolCalls: [],
-        blockedToolCalls: [],
-      } as unknown as EmaTestTurnResult;
+      const turn = behavioralTurn(msgs);
       expect(evaluateBehavioralTurnQuality(turn)).toMatchObject({
         continuation: "unjudged",
         isDeadEndPeriod: null,

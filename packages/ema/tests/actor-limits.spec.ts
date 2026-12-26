@@ -62,10 +62,12 @@ describe("Penguin task result", () => {
   const text = { type: "text", role: "assistant", text: "answer" };
   const abort = { type: "abort", error_code: "user_abort" };
   const retry = { ...end, status: "retryable" };
-  const tool = { type: "tool_call", tool_call_id: "a", name: "exec_command",
-    arguments: { cmd: "ema world post /world/web/actions/message.post --channel web:c --message hello" } };
-  const ack = { type: "tool_call_output", tool_call_id: "a", status: "completed", output: '{"ok":true,"messageId":"sent"}' };
-  const turn = (records: Record<string, unknown>[], onWorldPosts = vi.fn()) => {
+  const tool = { type: "tool_call", tool_call_id: "a", name: "mcp__ema__post",
+    arguments: { to: "listener", message: "draft" } };
+  const ack = { type: "tool_call_output", tool_call_id: "a", status: "completed", output: JSON.stringify({
+    ok: true, world: "web", channelId: "web:c", sentCount: 1, messageIds: ["sent"], sentMessages: ["hello"],
+  }) };
+  const turn = (records: Record<string, unknown>[]) => {
     const state = (state: string) => "event: server_event\ndata: " + JSON.stringify({ type: "task_state", state }) + "\n\n";
     const lines = [{ type: "task_begin" }, ...records, { type: "task_end" }].map((p: Record<string, unknown>) =>
       "data: " + JSON.stringify(p.origin ? p : { payload: p }) + "\n\n");
@@ -73,7 +75,7 @@ describe("Penguin task result", () => {
       ? new Response([state("idle"), state("running"), ...lines, state("idle")].join(""))
       : Response.json({ session: { status: "idle" } }));
     return new PenguinServerLLMClient({ baseUrl: "http://fixture.invalid" })
-      .runInPersistentSession("test", { sessionId: "fixture", onWorldPosts });
+      .runInPersistentSession("test", { sessionId: "fixture" });
   };
 
   it("accepts silence only after the last request completed", async () => {
@@ -90,10 +92,12 @@ describe("Penguin task result", () => {
       { origin: ["child"], payload: abort }, { ...text, text: "retry" }, end]))
       .resolves.toMatchObject({ text: "retry" });
   });
-  it("delivers the actual post receipt even if the model request fails before the tool returns", async () => {
-    const posts = vi.fn();
-    await expect(turn([begin, tool, { ...end, status: "fatal" }, ack], posts)).rejects.toThrow();
-    expect(posts).toHaveBeenCalledWith([expect.objectContaining({ messageId: "sent" })]);
+  it("does not turn an SSE tool output into host delivery, or a late output into model success", async () => {
+    const result = await turn([begin, tool, end, ack, begin, end]);
+    expect(result.toolCallsCount).toBe(1);
+    expect(result).not.toHaveProperty("worldPosts");
+    expect(result).not.toHaveProperty("postAttempted");
+    await expect(turn([begin, tool, { ...end, status: "fatal" }, ack])).rejects.toThrow();
   });
   it("keeps task-boundary compaction out of speech, without losing its usage", async () => {
     for (const type of ["text", "partial_text"]) {

@@ -55,6 +55,7 @@ export interface BehavioralAssertionReport {
   hasMusicCriticJargon: boolean;
   hasOutOfCharacterBroOrElderTone: boolean;
   worldPostPaths: string[];
+  /** An observed post attempt; only outbound bubbles count as delivered speech. */
   calledMessagePost: boolean;
   calledBilibiliBrowse: boolean;
   calledBilibiliInspect: boolean;
@@ -120,8 +121,7 @@ export function evaluateBehavioralTurnQuality(
   const isRoboticInterrogation = questionCount >= 3;
 
   const worldPostPaths = extractWorldPostPaths(turn.toolCalls);
-  const calledMessagePost =
-    bubbleCount > 0 || worldPostPaths.some((p) => p.includes("/actions/message.post"));
+  const calledMessagePost = turn.toolCalls.some((tc) => tc.toolName === "mcp__ema__post");
   const calledBilibiliBrowse = worldPostPaths.some((p) => p.includes("/bilibili/actions/browse"));
   const calledBilibiliInspect = worldPostPaths.some((p) => p.includes("/bilibili/actions/inspect"));
   const calledBilibiliWatch = worldPostPaths.some((p) => p.includes("/bilibili/actions/watch"));

@@ -1,5 +1,5 @@
 import { encounter } from "./shared-turn.js";
-import { routePosts, conversationCue } from "./inbox-receipts.js";
+import { conversationCue } from "./inbox-receipts.js";
 import { runForeground } from "./actor-runner.js";
 import type { ReadingPlan } from "./reading-plan.js";
 import { resolveActorContext, type ActorContext, type ActorOptions } from "./actor-context.js";
@@ -19,6 +19,7 @@ import {
   type ContextTurn,
   type EmaInput,
   type PersistentSessionResponse,
+  postWorldMessages, type WorldPost,
   type IdleWakeupActorSessionInput,
   type IdleWakeupActorSessionOutcome,
 } from "@prism-shadow/EverMemoryArchive";
@@ -27,7 +28,8 @@ import { recallWindow } from "./reading.js";
 import { noteTurn, type TurnMeta } from "./trajectory-store.js";
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
 import {
-  enqueueCompanionTurn, appendWorldPosts, type PersonaChatMessage,
+  enqueueCompanionTurn, appendWorldPosts, chatStore, type PersonaChatMessage,
+  type PersonaChatSession, type ReceiptLookup,
 } from "./chat-session.js";
 
 export const sharedConversationFlowTracker = new EmaConversationFlowTracker();
@@ -62,26 +64,46 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   images?: string[];
   context?: ContextTurn;
   inboundStage?: InboundStage;
+  proactive?: boolean;
 }) {
   const { world, channel } = meta;
   const started = Date.now();
   let turnResult: Awaited<ReturnType<typeof runForeground>> | undefined;
-  let posts: ReturnType<typeof routePosts> = [];
-  function onWorldPosts(receipts: PersistentSessionResponse["worldPosts"]) {
-    const first = !posts.length;
-    posts = routePosts(receipts, world, channel);
-    if (first && posts.length) turn.inboundStage?.("posted");
+  const posts: WorldPost[] = [];
+  const request = !meta.preview && turn.proactive !== false && ctx.actions?.requestWorld;
+  function append(chat: PersonaChatSession, confirmed: ReceiptLookup) {
+    chat.messages.push(...(turn.batch ?? []).map((item, i) => receivedMessage(item, started, i)));
+    appendWorldPosts(chat, confirmed, posts, turnResult?.note ?? "");
   }
   try {
     turnResult = await runForeground(ctx, {
-      audience:{world,channel}, prompt:turn.prompt, actions:()=>turn.shared.act,
+      audience:{world,channel}, prompt:turn.prompt, actions:turn.shared.act,
+      post:request ? async ({ messages, via }, check) => {
+        const result = await postWorldMessages((path, init) => {
+          check();
+          return request(path, init);
+        }, { world, channel, messages, via, proactive:turn.proactive }, post => {
+          posts.push(post);
+          if (posts.length === 1) turn.inboundStage?.("posted");
+        });
+        const { pendingInbound, remainingMessages, ...receipt } = result;
+        return receipt;
+      } : undefined,
       transient: turn.batch?.some(item => item.attachments?.some(a => a.localPath || a.fileDataBase64 || a.transcript)),
     }, {
-      images:turn.images, onWorldPosts,
+      images:turn.images,
       onSubmitted() { turn.context?.submitted(); turn.inboundStage?.("submitted"); },
     });
-    onWorldPosts(turnResult.res.worldPosts);
     turn.inboundStage?.("returned");
+  } catch (error) {
+    // A lost model stream cannot undo an acknowledged bubble. Preserve the
+    // exchange in the same generation, without advancing the failed session.
+    if (posts.length) chatStore(ctx.directory).update(ctx.chat, (chat, confirmed) => {
+      append(chat, confirmed);
+      chat.updatedAt = new Date().toISOString();
+      return true;
+    });
+    throw error;
   } finally {
     turn.context?.settled(!!turnResult);
     const res = turnResult?.res;
@@ -89,11 +111,8 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
       posted: posts.length }, res?.toolCalls);
   }
   const { res, commit } = turnResult;
-  turn.shared.finish(res);
-  const log = commit((chat, confirmed) => {
-    chat.messages.push(...(turn.batch ?? []).map((item, i) => receivedMessage(item, started, i)));
-    appendWorldPosts(chat, confirmed, posts, turnResult.note);
-  });
+  turn.shared.finish(posts);
+  const log = commit(append);
   // Session handles are for the transport. D0 follows the log even after a cold restart.
   return { res, posts, actorSessionId: log.actorSession!.id };
 }
@@ -186,7 +205,7 @@ async function idle(
     reaction: Boolean(sample),
     wakeId: event.dueSelfSchedule ? `wakeup_${event.dueSelfSchedule.id}_${event.nowMs}` : `wakeup_${event.nowMs}`,
   }, {
-    shared, prompt: prompt + shared.hint,
+    shared, prompt: prompt + shared.hint, proactive: event.canPostProactive === true,
     images: sample ? [sample.image] : undefined,
   });
   const postedBubbles = posts.map(p => p.text).filter(Boolean);
@@ -226,9 +245,7 @@ async function idle(
 
 /**
  * Delivers an RFC-0001 `<Input>` XML batch into the companion's persistent Penguin Agent Session.
- * The Actor keeps its session across turns,
- * executes `ema world post` directly to reply (or send multiple bubbles / schedule delayed
- * messages via background commands), and never scrapes plain text to auto-send.
+ * Only the bound post tool can speak to the current route. A final answer stays private.
  */
 async function inbound(
   personaId: string,

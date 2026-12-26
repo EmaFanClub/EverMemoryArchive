@@ -4,6 +4,7 @@
 
 import {
   MINIMAX_VALID_EMOTIONS,
+  sendWorldMessages,
   type Disposable,
   type EmaAttachment,
   type EmaCtx,
@@ -215,64 +216,23 @@ export function registerQQBotWorldRoutes(ctx: EmaCtx, host: QQBotRouteHost): Dis
         const proactive = body.proactive === true;
         if (body.via !== undefined && body.via !== "phone" && body.via !== "computer")
           return jsonError(400,{error:"Unknown device."});
-        if (burstMessages.length > 1) {
-          const delayMs =
-            typeof body.delayMs === "number" && Number.isFinite(body.delayMs)
-              ? Math.max(0, Math.min(5000, Math.round(body.delayMs)))
-              : 600;
-          const initialInboundCount = Number(
-            (host.getStatus() as { inboundCount?: number }).inboundCount ?? 0,
-          );
-          const sentMessages: string[] = [];
-          const messageIds: string[] = [];
-          let lastMode: string | undefined;
-          let interruptedByInbound = false;
-          for (let i = 0; i < burstMessages.length; i++) {
-            if (i > 0) {
-              if (delayMs > 0) {
-                await new Promise((resolve) => setTimeout(resolve, delayMs));
-              }
-              const currentInboundCount = Number(
-                (host.getStatus() as { inboundCount?: number }).inboundCount ?? 0,
-              );
-              if (currentInboundCount > initialInboundCount) {
-                interruptedByInbound = true;
-                break;
-              }
-            }
-            const res = (await host.replyToChannel(channelId, burstMessages[i], {
-              replyToMsgId,
-              ...(body.via ? {via:body.via} : {}),
-              proactive,
-            })) as { mode?: string; messageId?: string };
-            sentMessages.push(burstMessages[i]);
-            if (typeof res.mode === "string") lastMode = res.mode;
-            if (typeof res.messageId === "string" && res.messageId) messageIds.push(res.messageId);
-          }
-          return {
-            ok: true,
-            channelId,
-            ...(lastMode ? { mode: lastMode } : {}),
-            sentCount: sentMessages.length,
-            totalCount: burstMessages.length,
-            sentMessages,
-            messageIds,
-            ...(messageIds.length > 0 ? { messageId: messageIds[messageIds.length - 1] } : {}),
-            interruptedByInbound,
-            ...(interruptedByInbound
-              ? { remainingMessages: burstMessages.slice(sentMessages.length) }
-              : {}),
-          };
-        }
-        const result = await host.replyToChannel(channelId, text, {
-          attachment: body.attachment,
-          voiceText: voiceText || undefined,
-          voiceEmotion,
-          replyToMsgId,
-          ...(body.via ? {via:body.via} : {}),
-          proactive,
+        const send = async (message: string) => ({
+          ok: true, channelId,
+          ...await host.replyToChannel(channelId, message, {
+            attachment: body.attachment,
+            voiceText: voiceText || undefined,
+            voiceEmotion, replyToMsgId, proactive,
+            ...(body.via ? { via: body.via } : {}),
+          }),
         });
-        return { ok: true, channelId, ...result };
+        if (burstMessages.length < 2) return send(text);
+        const inbound = () => Number(host.getStatus().inboundCount ?? 0);
+        const before = inbound();
+        return sendWorldMessages({
+          world: "qqbot", channel: channelId, messages: burstMessages, send,
+          delayMs: typeof body.delayMs === "number" ? body.delayMs : undefined,
+          interrupted: () => inbound() > before, throwFirst: true,
+        });
       },
       "Send a text, media (image/audio/video/file), or TTS SILK voice message via official QQ Bot API",
     ),

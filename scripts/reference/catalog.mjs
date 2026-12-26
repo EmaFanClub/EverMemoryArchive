@@ -66,7 +66,8 @@ const packages = {
 // A description may also name source-checked operations on that contract, not additional interfaces.
 const contracts = [
   [host + "index.ts", "boot", {
-    PenguinPaths: "Penguin 向插件提供的数据根目录。",
+    PenguinConfig: "Penguin 向插件提供数据根目录、监听地址和实际端口。宿主据此为角色配置本机 MCP 入口。",
+    PenguinRunningTools: "按会话查询正在执行的工具调用和本轮事件。宿主核对调用编号、工具名与参数后才受理角色发言。",
     PenguinAppData: "按项目和应用标识查询数据、缓存和状态目录。",
     PenguinSetupUsage: "按项目、会话和时间范围查询每日费用。",
   }],
@@ -130,7 +131,8 @@ const contracts = [
     WorldState: "某一时刻的现场快照，列出角色位置、活动、物件和可选动作。",
   }],
   [host + "services/actor-actions.ts", "actor", {
-    Act: "接收动作标识及参数，返回当前任务的处理结果。",
+    Act: ["接收现场动作标识及参数，返回当前任务的处理结果。", "ActorActions.invoke"],
+    PostInput: ["角色向外部频道发言的参数。to 是本轮的临时收件对象，messages 每项一条正文，只有提供设备时才指定 via。", "ActorActions.post"],
   }],
   [host + "world-client.ts", "world", {
     OpenScene: "打开居住场景，返回初始状态和用于发送请求、关闭场景的方法。",

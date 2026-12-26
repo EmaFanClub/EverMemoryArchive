@@ -113,7 +113,7 @@ it("routes a bound QQ group to its actor, records only the platform ACK and dedu
         calls.push(req);
         // Simulate a host with one fixed actor, even when another actor was requested.
         return req.preferredPersonaId
-          ? { personaId: "demo-actor", replyText: "fixture reply" }
+          ? { personaId: "demo-actor", replyText: "not an instruction to send" }
           : null;
       },
     });
@@ -167,6 +167,13 @@ it("routes a bound QQ group to its actor, records only the platform ACK and dedu
       senderId: "member",
       content: "fixture input",
     });
+    // A legacy dispatch result can contain final text. Only an explicit World action may send it.
+    expect(posts).toEqual([]);
+    const sending = router.read("/world/qqbot/actions/message.post", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ channelId: channel, replyToMsgId: "in-1", message: "fixture reply" }),
+    });
+    await drain();
     expect(posts).toEqual([
       {
         path: "/v2/groups/room-a/messages",
@@ -176,7 +183,7 @@ it("routes a bound QQ group to its actor, records only the platform ACK and dedu
     expect(await status()).toMatchObject({ replyCount: 0 });
     expect(store.readRecent(channel)).toHaveLength(2);
     confirm(Response.json({ id: "platform-1" }));
-    await drain();
+    expect(await sending).toMatchObject({ ok: true, channelId: channel, result: { id: "platform-1" } });
     expect(store.getChannelMessageById(channel, "platform-1")).toMatchObject({
       content: "fixture reply",
       replyTo: "in-1",

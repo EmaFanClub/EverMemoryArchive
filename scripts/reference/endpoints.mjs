@@ -15,6 +15,13 @@ export function endpoints(
 ) {
   const http = slots.get("HttpModule.routes");
   const commands = slots.get("PluginCliCommandsProvider.commands");
+  function mount(id, auth) {
+    const route = http.find(({ c }) => c.id === id)?.c;
+    if (route?.auth !== auth) throw Error("Review HTTP mount and authentication: " + id);
+    return route.prefix;
+  }
+  const mcp = mount("UseEmaRoutes.mcp", "none");
+  const admin = mount("UseEmaRoutes.routes", "user");
   const location = (file, node) => at(file.split("/").at(-1), file, node);
   const studio = [];
   const files = [
@@ -142,11 +149,20 @@ export function endpoints(
       "## 插件前缀",
       slot("HttpModule.routes") + " · " + link("World：观察、行动与回执", "world"),
       table(
-        ["模块", "挂载前缀", "认证", "顺序"],
-        http.map(({ name, c }) => [mod(name), code(c.prefix), c.auth, c.order]),
+        ["模块", "挂载前缀", "宿主认证", "顺序", "贡献标识", "绑定"],
+        http.map(({ name, c, bind }) => [mod(name), code(c.prefix), c.auth, c.order, code(c.id), bind]),
       ),
+      "## 角色的对外发言",
+      "角色向外部频道发言只用 `mcp__ema__post`。" +
+        fileLink(code("createActorMcp"), host + "services/actor-mcp.ts") +
+        " 只把 " + code("POST " + mcp) + " 交给 MCP SDK。请求的 `Host` 必须是回环地址，且不能带 `Origin`。表中的 `none` 表示不走工坊的用户认证，发言权限由本轮任务核验。",
+      link("发言参数", "interfaces/PostInput") + "中的 `to` 只在本轮指明收件对象。" +
+        fileLink(code("ActorActions.post"), host + "services/actor-actions.ts") + " 核对同一会话" +
+        link("主任务正在执行的调用", "interfaces/PenguinRunningTools") +
+        "及其参数，每个调用编号只能认领一次。`queued` 只表示排队，只有实际回执确认的发言才入档。 " +
+        link("QQ 来信与主动联系", "world:qq-来信与主动联系"),
       "## Studio 与工坊",
-      "下表列出工坊插件前缀后的相对路径。`GET /persona/chat` 读取角色会话，`POST /persona/chat` 发送消息或重置。工坊私聊带 `turnId` 时，可用原编号和原文重试。对应模块：" +
+      "工坊管理接口挂在 " + code(admin) + "，使用 Penguin 用户认证。下表列出相对路径。`GET /persona/chat` 读取角色会话，`POST /persona/chat` 发送消息或重置。工坊私聊带 `turnId` 时，可用原编号和原文重试。对应模块：" +
         " " + mod("UseEmaPlugin"),
       "`POST /persona/chat/receipt` 供 Room 使用。`send` 提交带编号的消息，`status` 只查结果，不会重发。两个入口按角色、来源和项目分别核对编号。" +
         " " + link("私聊回执与重试", "storage:私聊回执与重试"),
@@ -165,7 +181,7 @@ export function endpoints(
     teacher = host + "services/teacher-setup.ts";
   const purpose = {
     sandbox: "查看沙箱状态、核对可执行文件或生成平台配置。",
-    world: "列出路由、读取资源、提交动作或安排延后处理。用 `ema world post` 调用 `message.post` 时，每个 `--message` 对应一条消息。同一条内分段，在参数值里用真实换行；发送多条纯文本消息，重复 `--message`。",
+    world: "列出路由、读取资源、提交动作或安排延后处理。`ema world post` 供人手动提交请求，不能代替角色的发言工具。",
     schedule: "设置、列出或取消角色为自己安排的提醒。",
     memory: "列出场景和时期，按场景编号读原文，或按时期编号查所属场景。",
     memo: "记录、查询和更新待办、备忘或书签。",
@@ -213,7 +229,8 @@ export function endpoints(
     "CLI 命令",
     page(
       "CLI 命令",
-      "命令行（CLI）有两个入口。`penguin ema` 调用 Penguin 宿主中的插件，处理当前任务或管理角色。独立的 `ema` 命令提供世界操作、记忆查询和训练工具。",
+      "`penguin ema` 调用 Penguin 宿主中的插件，处理现场动作或管理角色。独立的 `ema` 命令供人操作世界、查询记忆和训练。角色向外部频道发言使用 " +
+        link(code("mcp__ema__post"), "http:角色的对外发言") + "。",
       "## Penguin 与 Teacher",
       slot("PluginCliCommandsProvider.commands") +
         " · " +
@@ -227,7 +244,7 @@ export function endpoints(
         ]),
       ),
       "`penguin ema act` 不带参数时查看当前现场，带动作标识时返回处理结果。宿主按项目、角色和会话，把调用交给当前登记的任务。" +
-        " " + fileLink(code("ActorActions"), host + "services/actor-actions.ts") + " · " + link("角色会话", "actor"),
+        " " + fileLink(code("ActorActions.invoke"), host + "services/actor-actions.ts") + " · " + link("角色会话", "actor"),
       "教师助手（Teacher）通过 `penguin ema setup` 管理接入，返回 JSON 格式的状态或操作结果。",
       "`penguin ema setup memory <id>` 只查宿主本次运行中已有的整理状态，不会启动整理或返回对话原文。" +
         " " + link("回忆的验证", "memory:回忆的验证"),

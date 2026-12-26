@@ -42,6 +42,7 @@ import {
 import { createUseEmaRoutes } from "./routes.js";
 import { RoomProcess } from "./children.js";
 import { ActorHost } from "./services/actor-host.js";
+import { createActorMcp } from "./services/actor-mcp.js";
 import { teacherCommand } from "./services/teacher-setup.js";
 import type { CliCommandCode } from "@prismshadow/penguin-core/cli";
 import { registerHubCognitiveRoutes } from "./routes/hub-cognitive-routes.js";
@@ -53,10 +54,18 @@ import { createSenseRuntime } from "./services/sense-runtime.js";
 export const USE_EMA_PACKAGE = "@penguinharness/use-ema";
 export const USE_EMA_API_PREFIX = "/api/plugins/@penguinharness/use-ema";
 
-/** Consumer-side structural interface matching Penguin Server's `Paths` capability. */
+/** The server writes its actual port here once listening, including ephemeral ports. */
 @Interface()
-export abstract class PenguinPaths {
+export abstract class PenguinConfig {
   abstract root: string;
+  abstract host: string;
+  abstract port: number;
+}
+
+@Interface()
+export abstract class PenguinRunningTools {
+  abstract listToolCalls(sessionId: string): { toolCallId: string; name: string }[];
+  abstract liveRun(sessionId: string): { records: unknown[]; omitted: number } | null;
 }
 
 /** One system app's three folders in a Penguin Project (PRFC-0036 `AppDataPaths`). */
@@ -232,6 +241,12 @@ function collectPersonaContributions(
     ],
     "HttpModule.routes": [
       {
+        id: "UseEmaRoutes.mcp",
+        prefix: "/api/ema/mcp",
+        auth: "none",
+        order: 8,
+      },
+      {
         id: "UseEmaRoutes.routes",
         prefix: "/api/plugins/@penguinharness/use-ema",
         auth: "user",
@@ -241,12 +256,14 @@ function collectPersonaContributions(
   },
 })
 export class UseEmaPlugin {
-  @Use() private readonly paths!: PenguinPaths;
+  @Use() private readonly paths!: PenguinConfig;
+  @Use() private readonly runningTools!: PenguinRunningTools;
   @Use() private readonly appData!: PenguinAppData;
   @Use() private readonly usage!: PenguinSetupUsage;
   @Provide() personaRegistry!: EmaPersonaRegistry;
   @Provide() worldPluginRegistry!: EmaWorldPluginRegistry;
   @Bind("UseEmaRoutes.routes") routes!: Hono;
+  @Bind("UseEmaRoutes.mcp") mcp!: Hono;
   @Bind("use-ema.cli.act") act!: CliCommandCode;
   @Bind("use-ema.cli.setup") teacher!: CliCommandCode;
   private world!: WorldProcess;
@@ -277,12 +294,16 @@ export class UseEmaPlugin {
     const world = this.world = new WorldProcess();
     const mounts = new DisposableStack();
     const senses = createSenseRuntime(emaConfig.configPath);
-    const actors = new ActorHost(dataRoot, emaConfig, world.openScene, async (method, path, body) => {
-      const res = await this.routes.request("/world/qqbot/" + path, {
+    const requestWorld = async (path: string, init: RequestInit) => {
+      const res = await this.routes.request(path, init);
+      const ack = await res.json() as { ok?: boolean; blocked?: boolean };
+      if (!res.ok && !(ack?.ok === false && ack.blocked)) throw Error("World request failed");
+      return ack;
+    };
+    const actors = new ActorHost(dataRoot, emaConfig, world.openScene, (method, path, body) =>
+      requestWorld("/world/qqbot/" + path, {
         method, ...(body && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
-      });
-      return res.json();
-    });
+      }));
     const room = new RoomProcess(world, id => {
       const actor=actors.port(id);
       if (!actor) return;
@@ -362,6 +383,14 @@ export class UseEmaPlugin {
       };
       this.routes = createUseEmaRoutes(runtime);
       this.act = actors.actions;
+      this.mcp = createActorMcp(actors.actions, this.runningTools);
+      actors.actions.mcpUrl = () => {
+        const { host, port } = this.paths;
+        // On loopback Penguin reserves 127.0.0.1 for previews, not App APIs.
+        const loopback = host === "::1" || host === "::" ? "[::1]" : "localhost";
+        return port ? `http://${loopback}:${port}/api/ema/mcp` : undefined;
+      };
+      actors.actions.requestWorld = requestWorld;
       this.teacher = teacherCommand(runtime, world.adapters, actors, this.usage, id => companion.microDreamCoordinators.get(id)?.getStatus());
       effect(stop);
       actors.restore();

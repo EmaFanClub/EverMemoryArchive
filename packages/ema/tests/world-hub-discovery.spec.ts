@@ -10,6 +10,7 @@ import {
   resolveWorldHubConnection,
 } from "../src/world-connection.js";
 import { createWorldHubInstance, type SharedWorldHub } from "../src/world-hub.js";
+import { postWorldMessages } from "../src/world-post.js";
 
 describe("World child Hub & CLI Auto-Discovery", () => {
   const disposables: Array<() => Promise<void> | void> = [];
@@ -308,6 +309,57 @@ describe("World child Hub & CLI Auto-Discovery", () => {
     expect(hub.registry.size).toBe(0);
   });
 
+  it("confirms only the original structured text before checking for new input", async () => {
+    const world = "qqbot", channel = "qqbot:group:g1";
+    const text = "第一段。\n\n第二段是原文：\\n、\"引号\"、$1、--channel elsewhere";
+    const steps: unknown[] = [];
+    const result = await postWorldMessages(async (path, init) => {
+      if (init.method === "GET") {
+        steps.push(path);
+        return { pendingInbound: [{ text: "hold" }] };
+      }
+      steps.push(JSON.parse(String(init.body)));
+      return { ok: true, channelId: channel, result: { id: "first" } };
+    }, {
+      world, channel, messages: ["  " + text + "  ", "unsent"], delayMs: 0, via: "phone", replyToMsgId: "incoming",
+    }, post => { steps.push(post); });
+    expect(steps).toEqual([
+      { channelId: channel, message: text, via: "phone", replyToMsgId: "incoming" },
+      { world, channel, messageId: "first", text },
+      "/world/pending?world=qqbot&channel=qqbot%3Agroup%3Ag1",
+    ]);
+    expect(result).toMatchObject({ ok: true, world, channelId: channel, sentCount: 1,
+      sentMessages: [text], messageIds: ["first"], interruptedByInbound: true, uncertain: false });
+  });
+
+  it("stops at the first ambiguous structured receipt without replaying a prefix", async () => {
+    const channel = "qqbot:group:g1";
+    const single = { world: "qqbot", channel, messages: ["one"] };
+    expect(await postWorldMessages(async () => ({ ok: false, blocked: true }), single))
+      .toMatchObject({ ok: false, blocked: true, uncertain: false, sentMessages: [], messageIds: [] });
+    expect(await postWorldMessages(async () => ({ ok: true }), single))
+      .toMatchObject({ ok: false, uncertain: true, sentMessages: [], messageIds: [] });
+    for (const next of [
+      { ok: true, channelId: channel, messageId: "first" },
+      { ok: true, channelId: "other", messageId: "second" },
+      { ok: true, channelId: channel },
+      undefined,
+    ]) {
+      const attempted: string[] = [], confirmed: string[] = [];
+      const result = await postWorldMessages(async (_, init) => {
+        if (init.method === "GET") return { pendingInbound: [] };
+        attempted.push(JSON.parse(String(init.body)).message);
+        if (attempted.length === 1) return { ok: true, channelId: channel, messageId: "first" };
+        if (!next) throw Error("lost reply");
+        return next;
+      }, { world: "qqbot", channel, messages: ["one", "two", "three"], delayMs: 0 },
+      post => { confirmed.push(post.text); });
+      expect(attempted).toEqual(["one", "two"]);
+      expect(confirmed).toEqual(["one"]);
+      expect(result).toMatchObject({ partial: true, uncertain: true, sentMessages: confirmed, messageIds: ["first"] });
+    }
+  });
+
   it("sends multi-bubble --message posts sequentially and stops when pendingInbound arrives mid-burst", async () => {
     const { runWorldCliCommand } = await import("../src/cli/world-commands.js");
     const sent: string[] = [];
@@ -319,11 +371,15 @@ describe("World child Hub & CLI Auto-Discovery", () => {
         let raw = "";
         for await (const chunk of req) raw += chunk.toString();
         const body = JSON.parse(raw);
+        if (body.message === "no-id") {
+          res.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}');
+          return;
+        }
         if (body.message === "blocked") {
           res.writeHead(429, { "content-type": "application/json" }).end('{"ok":false}');
           return;
         }
-        sent.push(body.message);
+        sent.push(...(body.messages ?? [body.message]));
         res.statusCode = 200;
         res.setHeader("content-type", "application/json");
         res.end(JSON.stringify({ ok: true, mode: "passive", messageId: `m_${sent.length}` }));
@@ -418,8 +474,13 @@ describe("World child Hub & CLI Auto-Discovery", () => {
         partial: true, sentCount: 1, totalCount: 3, messageIds: ["m_1"],
       });
       await runWorldCliCommand(["world", "post", "--url", baseUrl,
-        "/world/qqbot/actions/message.post", "--channel", "room", "--message", "single"], () => {});
+        "/world/qqbot/actions/message.post", "--channel", "room",
+        "--body", JSON.stringify({ messages: ["extra", "extra"] }), "--message", "single"], () => {});
+      expect(sent).toEqual(["first", "single"]);
       expect(reads.at(-1)).toEqual({ world: "qqbot", channel: "room", clearDefer: "1" });
+      await expect(runWorldCliCommand(["world", "post", "--url", baseUrl,
+        "/world/qqbot/actions/message.post", "--channel", "room", "--message", "no-id"], () => {}))
+        .rejects.toThrow("Unconfirmed message");
     } finally {
       console.log = origLog;
     }

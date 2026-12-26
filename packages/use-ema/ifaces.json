@@ -1,5 +1,5 @@
 {
- "hash": "89e8b45f2a27bcbe373116157029ba265b90e04cc84ec2b43428a24643bb4f5b",
+ "hash": "02a63f087c48a4733a3f4f2795968200cc85684acb095f56ea4524e80aa60605",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -153,12 +153,55 @@
    },
    "slots": {}
   },
-  "@penguinharness/use-ema#PenguinPaths": {
-   "name": "PenguinPaths",
+  "@penguinharness/use-ema#PenguinConfig": {
+   "name": "PenguinConfig",
    "methods": {},
    "fields": {
     "root": {
      "data": "string"
+    },
+    "host": {
+     "data": "string"
+    },
+    "port": {
+     "data": "number"
+    }
+   },
+   "slots": {}
+  },
+  "@penguinharness/use-ema#PenguinRunningTools": {
+   "name": "PenguinRunningTools",
+   "methods": {
+    "listToolCalls": {
+     "params": [
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "data": {
+       "$ref": "typescript#Array<{ toolCallId: string; name: string; }>"
+      }
+     }
+    },
+    "liveRun": {
+     "params": [
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "data": [
+       "null",
+       "|",
+       {
+        "records": {
+         "$ref": "typescript#Array<unknown>"
+        },
+        "omitted": "number"
+       }
+      ]
+     }
     }
    },
    "slots": {}
@@ -271,10 +314,18 @@
    "[]"
   ],
   "typescript#Array<string>": "string[]",
+  "typescript#Array<unknown>": "unknown[]",
   "typescript#Array<{ date: string; cost: number; }>": [
    {
     "date": "string",
     "cost": "number"
+   },
+   "[]"
+  ],
+  "typescript#Array<{ toolCallId: string; name: string; }>": [
+   {
+    "toolCallId": "string",
+    "name": "string"
    },
    "[]"
   ],
@@ -298,7 +349,10 @@
    "kind": "module",
    "requires": {
     "paths": {
-     "iface": "@penguinharness/use-ema#PenguinPaths"
+     "iface": "@penguinharness/use-ema#PenguinConfig"
+    },
+    "runningTools": {
+     "iface": "@penguinharness/use-ema#PenguinRunningTools"
     },
     "appData": {
      "iface": "@penguinharness/use-ema#PenguinAppData"
@@ -370,6 +424,12 @@
      }
     ],
     "HttpModule.routes": [
+     {
+      "id": "UseEmaRoutes.mcp",
+      "prefix": "/api/ema/mcp",
+      "auth": "none",
+      "order": 8
+     },
      {
       "id": "UseEmaRoutes.routes",
       "prefix": "/api/plugins/@penguinharness/use-ema",

@@ -16,7 +16,6 @@ import { loadEmaGlobalConfig } from "../config.js";
 import type { LiveConversationTurn } from "./types.js";
 import { estimateCostUsd } from "./pricing.js";
 import { collectReply } from "./turn-evidence.js";
-import { WorldPostLog, type WorldPost } from "./world-posts.js";
 import { parseSessionTraceTurns, scanTraceShardForForkPosition } from "./trace-parser.js";
 import {
   parseSseStream,
@@ -583,10 +582,8 @@ export class PenguinServerLLMClient {
     let failure: Error | undefined;
     const thinkings: string[] = [];
     const toolCalls: ObservedToolCall[] = [];
-    const postLog = new WorldPostLog();
     const blockedToolCalls: ObservedToolCall[] = [];
     const toolCallsById = new Map<string, ObservedToolCall>();
-    const allowed = (p: WorldPost) => !p.callId || toolCallsById.get(p.callId)?.decision !== "deny";
     let toolCallsCount = 0;
     let promptTokens = 0;
     let cachedTokens = 0;
@@ -762,18 +759,11 @@ export class PenguinServerLLMClient {
             if (task && p.type === "tool_call") task = "tools";
             if (task === "running" && p.type === "request_end" && p.status === "completed") task = "answered";
             if (task === "answered" && p.type === "task_end") task = undefined;
-            // A failed request may still have a real World ACK in flight.
+            // A tool can still be running after the model request failed.
             // Drain to idle; retry_in_ms (including zero) means a retry follows.
             if (p.type === "abort" ||
                 (p.type === "request_end" && p.status !== "completed" && p.retry_in_ms === undefined)) {
               failure ??= new Error(`Model request failed (${p.status ?? "aborted"}): ${p.error_message || p.error_code || "unknown error"}`);
-            }
-            if (p.type === "tool_call" || p.type === "tool_call_output") {
-              const before = postLog.posts.length;
-              postLog.observe(p);
-              // A single output may acknowledge several bubbles of the same call.
-              const first = postLog.posts[before];
-              if (first && allowed(first)) options.onWorldPosts?.(postLog.posts.filter(allowed));
             }
             reply = collectReply(reply, p);
             if (p.type === "thinking" && typeof p.thinking === "string") {
@@ -871,8 +861,6 @@ export class PenguinServerLLMClient {
       sessionId,
       toolCallsCount,
       toolCalls,
-      postAttempted: postLog.attempted,
-      worldPosts: postLog.posts.filter(allowed),
       blockedToolCalls,
       metrics: {
         latencyMs,

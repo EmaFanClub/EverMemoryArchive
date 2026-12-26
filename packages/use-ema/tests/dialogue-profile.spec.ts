@@ -148,11 +148,35 @@ describe("Live dialogue projection", () => {
     const next=readFileSync(yaml,"utf8");
     expect(next.startsWith(header) && next.endsWith(footer)).toBe(true);
     expect(next).toContain("penguin ema act");
+    expect(next).toContain("mcp__ema__post");
+    expect(next).not.toContain("ema world post");
     expect(readFileSync(path,"utf8")).toBe("# Fish — EMA Companion Agent\n\n作者的语气");
     refresh();
     expect(readFileSync(yaml,"utf8")).toBe(next);
     expect(readFileSync(skill,"utf8")).toBe("handwritten skill");
     expect(readFileSync(statePath)).toEqual(snapshot);
+  });
+  it("updates only the shipped World guide, preserving edited lines and unrelated YAML", () => {
+    const { dir, path, cfg } = setup();
+    const yaml = join(path, "..", "system_config.yaml");
+    const block = [
+      "  - 外部来信需要回复时用 ema world post；主动联系用现场给出的设备。Studio 直接说话。动作只通过真实工具执行，不在台词里写标签。",
+      "  - 可用 penguin ema act 查看现场，以实际回执为准。想留一句自己的感受可用 penguin ema act note 加一句话，不用逐轮记录。",
+    ].join("\r\n");
+    const refresh = () => refreshDialoguePrefix(cfg, "shared", "shared", dir, path);
+    const header = "system_prompt: |\r\n  Own rules\r\n";
+    const tail = "\r\nnotes: |\r\n" + block + "\r\n";
+    writeFileSync(yaml, header + block + tail);
+    refresh();
+    const next = readFileSync(yaml, "utf8");
+    expect(next.startsWith(header) && next.endsWith(tail)).toBe(true);
+    expect(next).toContain("mcp__ema__post");
+    refresh();
+    expect(readFileSync(yaml, "utf8")).toBe(next);
+    const edited = header + block + "（自定义）" + tail;
+    writeFileSync(yaml, edited);
+    refresh();
+    expect(readFileSync(yaml, "utf8")).toBe(edited);
   });
   it("does not replace an agent's prompt from another persona's snapshot", () => {
     const { dir, path, statePath, cfg, state } = setup();

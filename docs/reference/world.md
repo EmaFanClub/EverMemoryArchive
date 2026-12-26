@@ -32,11 +32,13 @@
 
 [QQ 适配器](../../packages/ema-world-qqbot/src/world.ts)接收群消息和私聊。[观察桥](../../packages/ema-world-qqbot/src/observer-bridge.ts#L488)也能在有效回复窗口内转交符合条件的群聊跟进消息。[宿主](../../packages/use-ema/src/services/companion-runtime.ts#L347)核对接收角色后按来源和频道排队。没有可用窗口时，[共享授权](../../packages/use-ema/src/services/inbox-receipts.ts#L118)可以让角色知道联系人发了几条消息。计数不含正文，不算来信，也不开启回复窗口。
 
-**角色在交谈中能参考自己的近况。** [收到 QQ 来信时](../../packages/use-ema/src/services/actor-runner.ts#L56)，托管角色若[在线且绑定有效](../../packages/use-ema/src/services/actor-context.ts#L121)，可以参考自己的[当前活动摘要](../../packages/ema/src/cognition/actor-turn.ts#L85)，例如正在读的书和页码。摘要超过两分钟，或托管角色已离线，就不能当作当前状态。是否在回复里提到这本书，由她决定。
+**角色在交谈中能参考自己的近况。** [收到 QQ 来信时](../../packages/use-ema/src/services/actor-runner.ts#L58)，托管角色若[在线且绑定有效](../../packages/use-ema/src/services/actor-context.ts#L125)，可以参考自己的[当前活动摘要](../../packages/ema/src/cognition/actor-turn.ts#L85)，例如正在读的书和页码。摘要超过两分钟，或托管角色已离线，就不能当作当前状态。是否在回复里提到这本书，由她决定。
 
-**回复原频道和主动联系已授权的群，时机不同。** 例如访客还在房间里，角色可以回复群里的提问，却不一定能主动发起闲聊。对已绑定共享访问的来信，[回复时](../../packages/use-ema/src/services/inbox-receipts.ts#L269)还要核对设备，睡眠中仅限符合条件的床边手机。
+**角色通过 EMA 插件的 [`mcp__ema__post`](../../packages/use-ema/src/services/actor-mcp.ts#L9) 发送 QQ 文字。** 宿主在本轮提供临时收件对象 `to`，任务结束就失效。没有 `to` 就不能发送，角色也不能自行指定会话、身份或频道。`messages` 是非空字符串数组，每项一条气泡。只有本轮提供设备时，才用 `via` 选手机（`phone`）或电脑（`computer`）。
 
-[常规观察](attention.md#观察范围与联系权限)可以在房间动作旁列出可用的联系设备。角色明确选择设备并写下消息后，宿主才会尝试投递。
+**回复原频道和主动联系已授权的群，时机不同。** 访客还在房间里时，角色可以回复群里的提问，却不一定能主动发起闲聊。已绑定共享访问的来信还要[核对回复设备](../../packages/use-ema/src/services/inbox-receipts.ts#L269)。清醒时若只有一台设备可用，回复可省略 `via`；两台都可用时须选一台。睡眠中仅限符合条件的床边手机。
+
+[常规观察](attention.md#观察范围与联系权限)也可能提供主动联系的机会。通过设备主动联系时，角色必须[选定 `via` 并写一条消息](../../packages/use-ema/src/services/actor-runner.ts#L228)。宿主先把草稿交给设备，投递时再核验下列条件。
 
 | 主动联系的条件 | 约束 |
 | --- | --- |
@@ -46,6 +48,8 @@
 | 发送 | 仅可用当下空闲的[手机或电脑](../../packages/ema/runtime/hd0/device.mjs#L44)，交出前[复核授权、设备凭据、网关和时机](../../packages/use-ema/src/services/qq-delivery.mjs#L74)。从开始使用到交出消息须少于 30 秒。仍受[待答来信](../../packages/use-ema/src/services/companion-runtime.ts#L412)、[静默时段、冷却与日限额](../../packages/ema/src/activities/scheduler.ts#L459)约束 |
 
 [QQ 发送接口](../../packages/ema-world-qqbot/src/outbound.ts#L175)优先使用有效的 60 分钟回复窗口，窗口外才要求显式主动发送及相应的额度和权限。
+
+**回复多条消息时，每条都要单独确认。** 宿主通过 [`postWorldMessages`](../../packages/ema/src/world-post.ts) 依次发送，只有 QQ 返回有效编号的那一条才算发出。连发中途若发现同频道有新来信，余下的消息就停发。`ok` 只表示至少发出一条，全部发出还要看 `sentCount` 是否等于 `totalCount`。
 
 设备投递时，[`queued` 只表示已收到草稿](../../packages/ema/runtime/actor/service.mjs#L284)。打开设备、写完回答都不算发出。只有取得[频道匹配、消息编号有效的成功回执](../../packages/use-ema/src/services/qq-delivery.mjs#L48)才算发出（`sent`），不代表已读。明确取消（`cancelled`）或交出后结果不明（`uncertain`），均不自动补发。
 

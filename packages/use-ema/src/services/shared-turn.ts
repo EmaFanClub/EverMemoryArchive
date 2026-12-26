@@ -3,7 +3,7 @@ import { basename } from "node:path";
 import { routePosts } from "./inbox-receipts.js";
 import {
  actorBinding, sharedHint, sharedWorldTurn,
- type SharedRoute, type EmaGlobalConfig, type EmaInput, type PersistentSessionResponse,
+ type SharedRoute, type EmaGlobalConfig, type EmaInput, type WorldPost,
 } from "@prism-shadow/EverMemoryArchive";
 
 /** Identity projection only. No QQ client or message store: use the existing
@@ -33,7 +33,7 @@ export function boundActor(dir:string,project:string,actors?:Actors) {
 }
 export function encounter(dir:string,project:string,persona:string,config:EmaGlobalConfig|undefined,
  world:string,channel:string,at:number,batch:readonly EmaInput[]=[],preview=false,actors?:Actors){
- const none={hint:"",act:undefined,finish:(_res:PersistentSessionResponse)=>{}};
+ const none={hint:"",act:undefined,finish:(_posts:readonly WorldPost[])=>{}};
  if(preview)return none;
  try{
   const route=contactFor(world,channel,persona,config);
@@ -45,8 +45,8 @@ export function encounter(dir:string,project:string,persona:string,config:EmaGlo
   const window=sharedWorldTurn(binding,route,{at,inputs});
   if(!window)return none;
   return {hint:sharedHint(window,"world",inputs.length>0),
-    act:(id:string,...args:string[])=>id==="invite" ? window.invite(args[0],args[1],...args.slice(2)) : undefined,finish:(res:PersistentSessionResponse)=>{
-    const posted = routePosts(res.worldPosts, world, channel).some(p => p.text.trim());
+    act:(id:string,...args:string[])=>id==="invite" ? window.invite(args[0],args[1],...args.slice(2)) : undefined,finish:(posts:readonly WorldPost[])=>{
+    const posted = routePosts(posts, world, channel).some(p => p.text.trim());
     window.finish(posted,Date.now());
   }};
  }catch{return none;}

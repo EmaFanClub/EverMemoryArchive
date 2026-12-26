@@ -97,7 +97,7 @@ for (const phase of ["opening","submitting"]) test("old "+phase+" checkpoint is 
   } finally { await actor.close(); }
 });
 
-for(const scenario of ["phone","computer","revoked","already-posted","task-lost","silent","no-choice","no-grant","bad-id",
+for(const scenario of ["phone","computer","revoked","second-selection","task-lost","silent","no-choice","no-grant","bad-id",
   "restart","lost-ack","blocked","busy","during-observation","after-selection","already-answered","during-open","before-post","lost-proof",
   "grant-lost-at-commit","expired","occupied","route-drift","archive-failure","wrong-channel","empty-id"]){
   test("only a committed device request and its own ACK count: "+scenario,async t=>{
@@ -161,7 +161,8 @@ for(const scenario of ["phone","computer","revoked","already-posted","task-lost"
       if (scenario==="after-selection") incoming();
       if (scenario==="grant-lost-at-commit") grant=null;
       if (scenario==="task-lost") throw Error("SSE lost before commit");
-      return {speech,postAttempted:scenario==="already-posted",usage:{cache_read:0,cache_write:80,output:9}};
+      if (scenario==="second-selection") assert.equal((await act(choice,speech)).stage,"rejected");
+      return {speech,usage:{cache_read:0,cache_write:80,output:9}};
     };
     let l=await fixture({now,clock,observe});
     const state=()=>JSON.parse(readFileSync(l.store,"utf8"));
@@ -184,7 +185,7 @@ for(const scenario of ["phone","computer","revoked","already-posted","task-lost"
         assert.equal(page(l.home,now).rows[0].status,scenario==="during-observation"?"ok":"expired");
         return;
       }
-      if (["silent","no-choice","bad-id","no-grant","already-posted","task-lost"].includes(scenario)) {
+      if (["silent","no-choice","bad-id","no-grant","task-lost"].includes(scenario)) {
         assert.equal(state().outbound,null);
         assert.ok(!l.delivery);
         assert.ok(!l.lineAttempt);
@@ -221,7 +222,7 @@ for(const scenario of ["phone","computer","revoked","already-posted","task-lost"
         l.channel=route;
       }
       await l.tick(now+=45);
-      const success=["phone","computer","archive-failure"].includes(scenario);
+      const success=["phone","computer","second-selection","archive-failure"].includes(scenario);
       const uncertain=["lost-ack","wrong-channel","empty-id"].includes(scenario);
       const submitted=success||uncertain||scenario==="blocked";
       assert.equal(posts,Number(submitted));

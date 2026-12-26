@@ -40,6 +40,7 @@ export const trailWake = (id: string) => key(["wake", id]);
 // The classifier only emits a short enum. No command strings, tool outputs,
 // private arguments, assistant drafts, prompts or reasoning cross this boundary.
 function capability(o: Observation): Capability {
+  if (o.toolName === "mcp__ema__post") return "post";
   const s = o.command?.trim() ?? "";
   if (!/^(?:["']?[\w./-]+\/)?ema["']?\s/.test(s)) return "other";
   const cli = s.slice(s.indexOf(" ") + 1);
@@ -50,7 +51,6 @@ function capability(o: Observation): Capability {
   if (/^schedule\b/.test(cli)) return "plan";
   if (!/^world\s+(?:get|post)\s/.test(cli)) return "other";
   const path = cli.match(/(?:\s|["'])\/world\/[a-z0-9_-]+\/actions\/([a-z_.]+)\b/i)?.[1];
-  if (path === "message.post") return "post";
   if (path === "inspect" || path === "watch" || path === "listen") return path;
   if (path === "browse" || /\/world\/personal\/(discoveries|reactions)\b/.test(cli))
     return "browse";

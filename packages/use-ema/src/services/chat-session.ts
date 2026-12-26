@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   actorDigest, ActorStore, ActorStoreError as ChatArchiveError,
-  type ActorAudience, type ActorMessage, type ActorStoreChat, type EmaGlobalConfig, type PersistentSessionResponse,
+  type ActorAudience, type ActorMessage, type ActorStoreChat, type EmaGlobalConfig, type WorldPost,
 } from "@prism-shadow/EverMemoryArchive";
 import {
   assertSafeId,
@@ -127,7 +127,7 @@ function confirmedSpeech(speaker: string, world: string, channel: string, receip
 
 /** Only the first matching foreground receipt can carry the private note. */
 export function appendWorldPosts(chat: PersonaChatSession, confirmed: ReceiptLookup,
-  posts: NonNullable<PersistentSessionResponse["worldPosts"]>, note: string) {
+  posts: readonly WorldPost[], note: string) {
   const sent = new Date().toISOString();
   for (const [i,p] of posts.entries()) {
     if (!p.channel) continue;
