@@ -39,7 +39,7 @@ export function question(l,now) {
     lines:readable&&(habitat.hand==null||l.activity==="reading")?r.lines.map(line=>line.s):[],
     desk:desk?clip(desk.title,70):null,
     items:desk?desk.links.map((x,i)=>[i,clip(x.label,60),clip(x.by,25)]):[],
-    previous:readable?l.memo:null,notice:l.notice,
+    notice:l.notice,
   };
   return q;
 }
@@ -76,7 +76,6 @@ async function browse(l,a,idx,now) {
       delete l.habitat.readerParked;
       delete l.lost;
       delete l.lostEdition;
-      l.memo=null;
     }
   }
   l.habitat.at="desk";
@@ -88,21 +87,10 @@ async function browse(l,a,idx,now) {
     l.event(now,(r.tab.links[0]?.op==="text"?"查看视频资料 · ":"浏览 · ")+r.tab.title);
   }
 }
-function memo(r,text,line,at) {
-  const ref=Number.isInteger(line) && r.lines[line];
-  if (!ref || typeof text!=="string" || /[<>]|https?:|www\./iu.test(text)) return;
-  const chars=[...text];
-  if (chars.length<2 || chars.length>52) return;
-  const span=r.span();
-  for (let i=0;i<=chars.length-12;i++) if (span.includes(chars.slice(i,i+12).join(""))) return;
-  return {text:short(text),n:ref.number,row:ref.row,at,a:ref.a,b:ref.b};
-}
-
 export async function perform(l,p,now,seconds,key) {
   const {action:a}=p, r=l.r;
   if (!l.actions(now).includes(a)) throw Error("not offered");
   h.validate_target(l,p);
-  const seen=l.habitat.hand==null || l.activity==="reading";
   l.notice="";
   if (d.IDS.includes(a)) d.begin(l,a,now,seconds,{key});
   else if (["shelf","bili","open","later"].includes(a)) await browse(l,a,p.index,now);
@@ -110,11 +98,9 @@ export async function perform(l,p,now,seconds,key) {
   else if (a==="next" || a==="read") {
     if (a==="next") {
       if (!r.turn(1)) throw Error("last page");
-      l.memo=null;
     } else if (r.end) { r.line=0; r.clock=0; r.end=false; r.mark(); }
     l.pose(now,"reading");
     l.event(now,"读《"+r.book.title+"》 · 第 "+r.cursor.number+" 页");
-    if (seen && a==="read") l.memo=memo(r,p.note,p.line,now)??l.memo;
   } else if (!h.commit(l,p,now)) throw Error("not handled");
   if (["rest","read","next"].includes(a) && p.to) l.habitat.at=p.to;
   l.habitat.revision++;

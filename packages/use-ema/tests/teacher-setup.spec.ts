@@ -1,7 +1,7 @@
 import type { WorldClient } from "../src/world-client.js";
 import { Hono } from "hono";
 import * as penguin from "@prismshadow/penguin-core";
-import { penguinCore, planner } from "../src/services/life-model.js";
+import { penguinCore, planner } from "../src/services/actor-planner.js";
 import { openScene } from "./hd0.js";
 import { ActorHost } from "../src/services/actor-host.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "../src/services/budget-ledger.js";
@@ -695,7 +695,7 @@ it("runs the shipped Life writer from Teacher without a room, resumes once and r
     await vi.waitFor(() => expect(snapshot().habitat.at).toBe("desk"), { timeout: 12000 });
     const saved = snapshot();
     expect(calls).toHaveLength(1);
-    // Only this decision suspends tools. The HTTP fixture in life-actor.spec
+    // Only this decision suspends tools. The HTTP fixture in autonomous-turn.spec
     // verifies deny-all at task submission and restoration before real mail.
     expect(calls[0][1]).toMatchObject({agentId:"demo_reader",decisionOnly:true,modelId:"offline-model"});
     expect(calls[0][0]).toContain('<Event type="life"');

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { actorDigest, actorFrame, type ActorBinding, ContextPerception, sharedRoute } from "@prism-shadow/EverMemoryArchive";
+import { HD0World } from "../../ema/runtime/hd0/world.mjs";
 import { openScene } from "./hd0.js";
 import { startActor } from "../dist/life-runtime/life/managed.mjs";
 
@@ -32,6 +33,29 @@ afterEach(async () => {
   stop = undefined;
   vi.useRealTimers();
   rmSync(home, { recursive: true, force: true });
+});
+
+it("a rejected stale command cannot consume the preceding physical receipt; a broken listener retires just its scene", async () => {
+  const frames:unknown[]=[];
+  const world=new HD0World(async (id,frame)=>{
+    if (frame && id===2) throw Error("writer unavailable");
+    frames.push([id,frame]);
+  });
+  const brew={op:"perform",req:{action:"brew",revision:0},serial:0,key:1,seconds:600};
+  try {
+    await world.request(1,{op:"open",home});
+    await world.request(1,brew);
+    vi.setSystemTime((now+49)*1000);
+    await expect(world.request(1,brew)).rejects.toThrow("stale");
+    expect(frames).toMatchObject([[1,{events:[["brew","completed",now+48,"home",1]]}]]);
+    await world.request(2,{op:"open",home:join(home,"two")});
+    await world.request(2,brew);
+    await vi.advanceTimersByTimeAsync(49000);
+    expect(frames[1]).toEqual([2,null]);
+    await expect(world.request(2,{op:"sense"})).rejects.toThrow(/disconnected/);
+    expect((await world.request(1,{op:"sense"})).frame).toMatchObject({events:[]});
+    expect(frames).toHaveLength(2);
+  } finally { world.dispose(); }
 });
 
 it("ends the lease once after restart; a heartbeat is neither a decision nor a receipt", async () => {

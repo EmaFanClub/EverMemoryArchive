@@ -4,10 +4,10 @@ import { T, withRoom } from "./presence-fixture.mjs";
 import { adapter } from "./presence-adapter.mjs";
 import { hd0Local } from "../../src/worlds/hd0-actions.ts";
 const { actorProjection } = await import("../../src/cognition/actor-turn.ts");
-const { outsideText } = await import("../life/life-frame.mjs");
+const { outsideText } = await import("../actor/life-frame.mjs");
 const { postOnce } = await import("../../../use-ema/life/private-route.mjs");
-const { LOCAL } = await import("../life/memory.mjs");
-const { attach, dispatch, company, okToSend } = await import("../life/course.mjs");
+const { LOCAL } = await import("../actor/memory.mjs");
+const { attach, dispatch, company, okToSend } = await import("../actor/course.mjs");
 const noon=Date.parse("2026-06-18T12:00:00+08:00")/1000;
 
 test("ordinary conversation survives the final post boundary; routes, numbers and secrets do not", async()=>{

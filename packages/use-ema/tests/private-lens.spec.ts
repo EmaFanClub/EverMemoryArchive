@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { actorDigest } from "@prism-shadow/EverMemoryArchive";
 import { assemble } from "../../ema/runtime/build-life.mjs";
-import { CNY, Energy, HOLD } from "../../ema/runtime/life/energy.mjs";
+import { CNY, Energy, HOLD } from "../../ema/runtime/actor/energy.mjs";
 import { privateLens } from "../src/services/private-lens.js";
 import { finishWithSight } from "../src/services/turn-sight.js";
 

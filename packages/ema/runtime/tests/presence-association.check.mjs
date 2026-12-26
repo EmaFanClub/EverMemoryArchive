@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { T, gift, withRoom } from "./presence-fixture.mjs";
 const d = await import("../hd0/dwelling.mjs");
-const { reflection } = await import("../life/memory.mjs");
-const { effect } = await import("../life/association.mjs");
+const { reflection } = await import("../actor/memory.mjs");
+const { effect } = await import("../actor/association.mjs");
 
 test("Only the consumed handoff survives restart as a single reason, not a receipt id", async () => {
   const {rows} = await gift();

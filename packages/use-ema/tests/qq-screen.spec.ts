@@ -37,7 +37,7 @@ it.skipIf(process.platform !== "linux")("reads the bound QQ conversation only on
     writeFileSync(shared, JSON.stringify({ ...grant, route: sharedRoute(route), since, offset: 480, activities: ["read"] }),
       { mode: 0o600 });
     const proc = spawn(process.execPath, ["--no-warnings", "--import", "../tests/resolve.mjs", "../tests/writer.mjs"], {
-      cwd: fileURLToPath(new URL("../../ema/runtime/life/", import.meta.url)),
+      cwd: fileURLToPath(new URL("../../ema/runtime/actor/", import.meta.url)),
       env: { HOME: home },
     });
     const exit = once(proc, "exit");

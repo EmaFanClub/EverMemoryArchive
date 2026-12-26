@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixture } from "./fixture.mjs";
 import { read,save } from "../io.mjs";
-import { CNY,CAP,HOLD,Energy,day,midnight,price } from "../life/energy.mjs";
+import { CNY,CAP,HOLD,Energy,day,midnight,price } from "../actor/energy.mjs";
 import { acquireLifeLease } from "../../src/life-lease.ts";
 
-const {handle}=await import("../life/gate.mjs");
-const {SCOPE}=await import("../life/course.mjs");
+const {handle}=await import("../actor/gate.mjs");
+const {SCOPE}=await import("../actor/course.mjs");
 const {begin}=await import("../hd0/dwelling.mjs");
 const now=1797819000;
 const usage={cache_read:4500,cache_write:2000,output:130};
@@ -142,7 +142,7 @@ test("shutdown disarms an idle actor without scheduling another decision",async(
 });
 
 test("a refused reservation is a deferral, not a successful decision or a model failure",async()=>{
-  const {reduceFrame}=await import("../life/feed.mjs");
+  const {reduceFrame}=await import("../actor/feed.mjs");
   const life=await fixture({now});
   try {
     life.energy.cap=0;

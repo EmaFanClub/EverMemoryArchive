@@ -44,7 +44,7 @@ export interface WorldCalls {
 }
 
 export interface HostCalls {
-  physical(id: number, frame: object): void;
+  physical(id: number, frame: object | null): void;
   dispatch(input: EmaWorldCompanionDispatchRequest): EmaWorldCompanionDispatchResult | null;
   media(input: EmaWorldMediaEnrichRequest): { updatedInPlace: boolean } | null;
   observe(id: string, ref: number, notice: ContextNotice): void;

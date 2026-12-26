@@ -99,6 +99,37 @@ test("A consumed cup retains its peak; the actor's optional refill is real only 
     assert.equal(l.energy.meter(T).held,0);
   }));
 
+test("Busy means defer, not forget. Removing the shared sense drops even an unspent fact", async () => {
+  for (const consent of [true,false]) await withRoom(async r => {
+    await r.tea(false);
+    await r.tick(6);
+    assert.equal(r.calls.length,0);
+    assert.equal(r.l.question(T+6).nearbyChanges[0].count,3);
+    if (!consent) await r.near(7,null);
+    await r.near(9);
+    await r.tick(10);
+    assert.equal(r.calls.length,consent?1:0);
+    assert.ok(!r.l.question(T+10).nearbyChanges);
+  });
+});
+
+test("Choosing to finish the page defers a weak cluster, not a current concern", async () => {
+  for (const related of [false,true]) await withRoom(async r => {
+    const {l}=r;
+    await l.run_plan({action:"read",seconds:600,untilEnd:true,
+      ...(related && {wish:{text:"读完了再看看光线",target:"lamp"}})},T);
+    assert.ok(l.until);
+    await r.near(1); await r.serve(2,"lamp_dim"); await r.serve(3,"curtain_open");
+    assert.equal(l.attention.next(l,T+4).at,related?T+5:l.next);
+    await r.tick(5);
+    assert.equal(r.calls.length,related?1:0);
+    if (related) assert.deepEqual(r.calls[0].nearbyChanges[0].via,["concern"]);
+    else assert.equal(l.question(T+6).nearbyChanges.length,2);
+    assert.equal(l.activity,"reading");
+    assert.equal(l.next,T+600);
+  },{reading:true});
+});
+
 test("An imminent scheduled turn gets nearby facts without a second debit", () =>
   withRoom(async r => {
     const {l} = r;
@@ -140,7 +171,11 @@ for (const reason of ["sleep","gone","chat","off","mismatch","budget","imminent"
     await r.tick(reason === "visit" ? 9 : 15);
     assert.ok(!r.calls.length && !l.turn && !l.pulseSlots.length);
     if (reason === "imminent") assert.ok(l.question(T+16).nearbyChanges);
-    if (reason === "budget") assert.equal(r.rows()[0].status,"budget");
+    if (reason === "budget") {
+      assert.equal(r.rows()[0].status,"budget");
+      assert.ok(l.question(T+16).nearbyChanges);
+      assert.equal(l.attention.next(l,T+16).at,l.next);
+    }
   }));
 
 for (const reason of ["gone","chat","changed","slow","invalid","restart","sleep","hands","visitor","revoked"])

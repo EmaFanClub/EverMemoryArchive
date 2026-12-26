@@ -2,7 +2,7 @@
 // clocks, books, visitor packets and model decisions are supplied by the test.
 import assert from "node:assert/strict";
 import { fixture } from "./fixture.mjs";
-const { page } = await import("../life/memory.mjs");
+const { page } = await import("../actor/memory.mjs");
 
 export const T = 1797696200;
 export const CLIENT = "a".repeat(36);

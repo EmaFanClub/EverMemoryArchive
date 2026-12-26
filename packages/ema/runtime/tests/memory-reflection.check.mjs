@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {fixture} from "./fixture.mjs";
 
-const {page,reflection:r,continuity}=await import("../life/memory.mjs");
+const {page,reflection:r,continuity}=await import("../actor/memory.mjs");
 const {finish}=await import("../hd0/dwelling.mjs");
-const {archive}=await import("../life/review-store.mjs");
-const {publicLine}=await import("../life/contact.mjs");
+const {archive}=await import("../actor/review-store.mjs");
+const {publicLine}=await import("../actor/contact.mjs");
 const {loadLibrary}=await import("../hd0/reading.mjs");
 const feeling="这点遗憾倒让我舍不得走",wish="哪天想在屋顶放一只风筝",later="还想给风筝画上两片云";
 

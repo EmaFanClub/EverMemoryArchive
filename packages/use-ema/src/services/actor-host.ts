@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "smol-toml";
 import { actorBinding, actorDigest, sharedWorldTurn, DEFAULT_PENGUIN_PROJECT_ID as project,
   type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
-import { connection, planner, penguinCore } from "./life-model.js";
+import { connection, planner, penguinCore } from "./actor-planner.js";
 import { prepareLifeDelivery } from "./chat-session.js";
 import { publishedInstance } from "./persona-store.js";
 import type { OpenScene } from "../world-client.js";

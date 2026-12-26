@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { adapter } from "../../../../packages/ema/runtime/tests/presence-adapter.mjs";
 import { T, withRoom } from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
-import { HOLD } from "../../../../packages/ema/runtime/life/energy.mjs";
-const { idea } = await import("../../../../packages/ema/runtime/life/course.mjs");
+import { HOLD } from "../../../../packages/ema/runtime/actor/energy.mjs";
+const { idea } = await import("../../../../packages/ema/runtime/actor/course.mjs");
 
 const topic = "雾中的芦苇", line = "来看看窗边吧。";
 const cases = ["quiet","wait","drop","silent","voice","seat","interrupted","revoked",

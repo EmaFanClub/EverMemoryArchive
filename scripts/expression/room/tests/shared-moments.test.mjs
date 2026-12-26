@@ -4,7 +4,7 @@ import "../../../../packages/ema/runtime/tests/resolve.mjs";
 import {readTrajectory} from "../server/trajectory.mjs";
 import {explain} from "../client/trajectory.mjs";
 import {captureOffer} from "../../../../packages/use-ema/life/private-route.mjs";
-const {Journal,continuity}=await import("../../../../packages/ema/runtime/life/memory.mjs");
+const {Journal,continuity}=await import("../../../../packages/ema/runtime/actor/memory.mjs");
 test("room evidence: not a shared activity until the broker confirms the pair actually joined",()=>{
  const events=[["applied","life","read"],["completed","room","invite"],["rejected","room","read_with"],
    ["completed","room","read_with"],["completed","room","listen_with"],["unconfirmed","room","game_with"]]

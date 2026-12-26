@@ -1,6 +1,6 @@
 import test from "node:test";
 import "../../../../packages/ema/runtime/tests/resolve.mjs";
-const {Contact}=await import("../../../../packages/ema/runtime/life/contact.mjs");
+const {Contact}=await import("../../../../packages/ema/runtime/actor/contact.mjs");
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import * as ai from "../scene/entry.mjs";

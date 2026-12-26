@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fixture } from "./fixture.mjs";
 import { adapter } from "./presence-adapter.mjs";
-const { page } = await import("../life/journal.mjs");
+const { page } = await import("../actor/journal.mjs");
 const { begin, plates } = await import("../hd0/dwelling.mjs");
-const { dispatch, idea } = await import("../life/course.mjs");
+const { dispatch, idea } = await import("../actor/course.mjs");
 
 // Real world, decision adapter, journal and writer. Both the model stream
 // and outbound device transport terminate in this test.

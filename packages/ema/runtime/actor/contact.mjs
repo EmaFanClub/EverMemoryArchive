@@ -319,7 +319,7 @@ export class Contact {
     const brief=kind==="ambient", p=answer.plan, j=l.journal;
     if (l.closed || session!==this.session || now>=this.until || revision!==l.habitat.revision ||
         serial!==l.dwelling.rev || turn.interrupted) return "expired";
-    if (brief && (!l.attention.present(l,now) || this.cue!==q.contact ||
+    if (brief && (!this.enabled || !l.attention.present(l,now) || this.cue!==q.contact ||
         q.visitor?.seat!==this.visitor?.seat || q.visitor?.activity!==this.visitor?.activity ||
         now<start || now-start>=21 || l.next-now<12 || l.dwelling.current?.id==="sleep")) return "expired";
     if (!q.allowed.includes(p.action) || p.action==="attention" && !pick(p) ||

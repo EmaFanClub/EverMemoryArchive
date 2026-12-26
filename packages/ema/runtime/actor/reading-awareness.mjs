@@ -105,3 +105,35 @@ export const lingering = {
   question:(l,now) => ask("question",{memory:l.lingering,scene:scene(l),now:Math.trunc(now)}),
   scene,before,commit,
 };
+
+// Names and personal notes belong to the actor, not the physical library.
+export function retireShelf(snapshot) {
+  snapshot.memo = null;
+  snapshot.sight = {};
+  for (const row of Object.values(snapshot.lingering ?? {}))
+    if (row?.kind === "wish" && Object.hasOwn(row,"book")) {
+      delete row.book;
+      delete row.version;
+    }
+  for (const event of snapshot.retrospect?.events ?? [])
+    if (Object.hasOwn(event,"book")) {
+      event.retiredBook = event.book;
+      delete event.book;
+    }
+}
+
+export function readingNote(l,{action,note:text,line},at) {
+  if (action!=="read" || !Number.isInteger(line) || line<0 || !l.view.question.lines[line] ||
+      typeof text!=="string" || /[<>]|https?:|www\./iu.test(text)) return;
+  const chars=[...text];
+  if (chars.length<2 || chars.length>52) return;
+  const span=l.r.spanText??l.r.span();
+  for (let i=0;i<=chars.length-12;i++) if (span.includes(chars.slice(i,i+12).join(""))) return;
+  for (const {number,lines} of l.view.display.room.leaves) {
+    if (line<lines.length) {
+      const {a,b}=lines[line];
+      return {text:text.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu," ").trim(),n:number,row:line,at,a,b};
+    }
+    line-=lines.length;
+  }
+}

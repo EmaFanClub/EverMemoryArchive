@@ -10,11 +10,11 @@ import {DatabaseSync} from "node:sqlite";
 import {fileURLToPath} from "node:url";
 import {fixture} from "./fixture.mjs";
 import {read} from "../io.mjs";
-import {midnight} from "../life/energy.mjs";
-import {STATE} from "../life/identity.mjs";
+import {midnight} from "../actor/energy.mjs";
+import {STATE} from "../actor/identity.mjs";
 
-const {Journal,NAME,TTL,page,readJournal}=await import("../life/memory.mjs");
-const {archive,project,studio}=await import("../life/review-store.mjs");
+const {Journal,NAME,TTL,page,readJournal}=await import("../actor/memory.mjs");
+const {archive,project,studio}=await import("../actor/review-store.mjs");
 const now=1_800_000_000;
 const secret="这段话不能成为公开的材料";
 function temp(t){
@@ -266,7 +266,7 @@ test("trajectory CLI reads the pinned disposable home; input can only select a p
   j.selected({action:"rest",publicLine:secret});
   j.finish(l,at,"ok");
   const original=readFileSync(j.file);
-  const script=fileURLToPath(new URL("../life/trajectory.mjs",import.meta.url));
+  const script=fileURLToPath(new URL("../actor/trajectory.mjs",import.meta.url));
   const resolve=new URL("./resolve.mjs",import.meta.url).href;
   const run=input=>JSON.parse(execFileSync(process.execPath,["--no-warnings","--import",resolve,script],{
     input,encoding:"utf8",windowsHide:true,timeout:10000,env:{HOME:root,USERPROFILE:root,

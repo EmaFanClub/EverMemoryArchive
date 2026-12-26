@@ -42,7 +42,7 @@ it.skipIf(process.platform !== "linux")("commits a real text choice once, shares
     name:"A",coreIdentity:"A",version:"1",speechStyleRules:[],cognitiveOSPatterns:[],
     emotionalDynamics:[],behavioralHabits:[],antiOocConstraints:[]}}));
   const proc=spawn(process.execPath, ["--no-warnings", "--import", "../tests/resolve.mjs", "../tests/writer.mjs"],{
-    cwd:fileURLToPath(new URL("../../ema/runtime/life/",import.meta.url)),
+    cwd:fileURLToPath(new URL("../../ema/runtime/actor/",import.meta.url)),
     env: { HOME: home }});
   const exit=once(proc,"exit");
   let errors="";

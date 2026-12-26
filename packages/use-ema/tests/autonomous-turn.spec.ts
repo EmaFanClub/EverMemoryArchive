@@ -12,7 +12,7 @@ import { createPersona } from "../src/services/persona-store.js";
 import { createCompanionMicroDreamCoordinator } from "../src/services/companion-lifecycle.js";
 import { roomView } from "../src/services/room-turn.js";
 import { closeAllBudgetLedgers } from "../src/services/budget-ledger.js";
-import { runLifeActor } from "../src/services/life-actor.js";
+import { runAutonomousTurn } from "../src/services/autonomous-turn.js";
 import { dispatchWorldInputToAgentSession } from "../src/services/world-dispatch.js";
 import { getPersonaChatState, prepareLifeDelivery, writeChatSessionAtomic } from "../src/services/chat-session.js";
 
@@ -82,7 +82,7 @@ function fixture(missing = false) {
   const owner = {role, dataRoot:home, configPath:cfg.configPath, model:{provider:"custom",model_id:"offline"},
     audience:()=>({world,channel,outgoing:true}),reserve:vi.fn()};
   const usage = vi.fn();
-  const tick = () => runLifeActor(owner, run => run({outside:true,event:"clock",signal:new AbortController().signal,
+  const tick = () => runAutonomousTurn(owner, run => run({outside:true,event:"clock",signal:new AbortController().signal,
     decision:{rules:"choose",view:"{}"},usage}));
   const inbound = (partId = channel, content = "收到啦") => dispatchWorldInputToAgentSession(id,[{id:"in"+tasks.length,world,partId,
     sender:{name:"Reader",id:"visitor"},content,timestamp:Date.now()}],dir,
@@ -261,7 +261,7 @@ it("serializes Room, private Life and World input, carrying a real local receipt
   const at = Date.now();
   writeFileSync(join(space,"experience.json"),JSON.stringify({...grant,at,
     events:[{at,kind:"together",text:"private-tea"}]}),{mode:0o600});
-  const clock = runLifeActor(f.owner, (run, assemble) => {
+  const clock = runAutonomousTurn(f.owner, (run, assemble) => {
     const actor = assemble(role,grant.project,"clock",Date.now(),{root:home})!;
     return run({outside:false,event:"clock",actor,signal:new AbortController().signal,usage:f.usage,
       decision:{rules:"choose",view:actor.context}});
@@ -300,7 +300,7 @@ it("does not call or overwrite a busy Actor when a pending Life observation expi
   lock.exec("BEGIN IMMEDIATE");
   try {
     const decide = vi.fn();
-    const result = runLifeActor({...f.owner,signal:abort.signal},decide);
+    const result = runAutonomousTurn({...f.owner,signal:abort.signal},decide);
     await new Promise(resolve=>setTimeout(resolve,20));
     abort.abort();
     await expect(result).rejects.toThrow();

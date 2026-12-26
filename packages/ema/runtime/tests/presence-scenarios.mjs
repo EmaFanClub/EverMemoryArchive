@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { adapter } from "./presence-adapter.mjs";
 import { withRoom } from "./presence-fixture.mjs";
-const { idea } = await import("../life/course.mjs");
-const { page } = await import("../life/memory.mjs");
+const { idea } = await import("../actor/course.mjs");
+const { page } = await import("../actor/memory.mjs");
 const start = Date.parse("2026-12-18T13:19:00+08:00")/1000;
 
 export function weaveScenario() {

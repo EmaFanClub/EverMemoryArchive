@@ -6,12 +6,12 @@ import { fileURLToPath } from "node:url";
 import { mkdirSync, readFileSync, writeFileSync, lstatSync } from "node:fs";
 
 const base=fileURLToPath(new URL(".",import.meta.url));
-const life=join(base,"life");
-const contracts=["life-continuity","semantic-memory","world-attention","vision"];
+const actor=join(base,"actor");
+const contracts=["life-continuity","semantic-memory","vision"];
 // Avoid an extra top-level alias: a CLI may already use "req" for its input.
 const banner={js:'const require=process.getBuiltinModule("node:module").createRequire(import.meta.url);'};
 
-// Life always runs in UseEma. Optional read/interaction clients do not start a clock.
+// The actor runs in UseEma; retain the installed layout for existing clients.
 export async function assemble(output, { tools = false } = {}) {
   const adapter = join(base, "../../use-ema/life");
   const root=resolve(output), outdir=join(root,"life");
@@ -24,21 +24,21 @@ export async function assemble(output, { tools = false } = {}) {
     if (!lstatSync(f).isFile()) throw Error("Expected a source file: "+file);
     // The decision adapter discovers these pinned contracts relative to
     // itself. No TS loader in an installed package, including node_modules.
-    const data=readFileSync(f,"utf8").replaceAll("../../src/cognition/life-continuity.ts","./life-continuity.mjs").replace("../../ema/runtime/life/life-frame.mjs","./life-frame.mjs").replace(/(life-continuity|semantic-memory|world-attention|vision)\.ts(["'])/g,"$1.mjs$2");
+    const data=readFileSync(f,"utf8").replaceAll("../../src/cognition/life-continuity.ts","./life-continuity.mjs").replace("../../ema/runtime/actor/life-frame.mjs","./life-frame.mjs").replace(/(life-continuity|semantic-memory|vision)\.ts(["'])/g,"$1.mjs$2");
     writeFileSync(join(outdir,file),data,{flag:"wx"});
   }
-  for (const file of ["semantic.mjs","life-frame.mjs"]) project(life,file);
+  for (const file of ["semantic.mjs","life-frame.mjs"]) project(actor,file);
   for (const file of ["turn.mjs","private-route.mjs"]) project(adapter,file);
   const entries=Object.fromEntries(contracts.map(k=>[k,join(base,"../src/cognition",k+".ts")]));
   entries["eye-world"]=join(base,"../src/worlds/hd0-vision.ts");
   await build({...options,entryPoints:entries});
-  await build({...options,entryPoints:{managed:join(life,"managed.mjs"),engine:join(adapter,"engine.mjs")},minify:true,keepNames:true});
+  await build({...options,entryPoints:{managed:join(actor,"managed.mjs"),engine:join(adapter,"engine.mjs")},minify:true,keepNames:true});
   if (tools) {
     await build({...options,entryPoints:{offline:join(base,"tests/offline.mjs")}});
     const clients={owner:"owner",feed:"feed",trajectory:"trajectory",inbox:"inbox",
       "ema-observer":"observer-entry",lens:"lens"};
     await build({...options,entryPoints:Object.fromEntries(Object.entries(clients).map(([key,value])=>
-      [key,join(life,value+".mjs")]))});
+      [key,join(actor,value+".mjs")]))});
     const { buildScreen }=await import("../../use-ema/scripts/build-screen.mjs");
     await buildScreen(join(outdir,"screen.mjs"));
   }

@@ -145,6 +145,7 @@ it("keeps independent clocks and returns one HD0 completion without a Room or ac
   try {
     await world.start({ configPath, dataRoot:root.path, entries: [] }, {} as never);
     const a = await world.openScene(home, undefined, f => frames.push(f), offline);
+    await expect(world.openScene(home,undefined,()=>{},offline)).rejects.toThrow("busy");
     const b = await world.openScene(join(root.path, "B"), undefined, f => frames.push(f), offline);
     const move = {op:"perform", req:{action:"move",to:"desk",revision:0}, seconds:300, serial:0, key:3};
     await a.send(move);

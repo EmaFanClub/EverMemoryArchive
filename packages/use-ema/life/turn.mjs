@@ -66,6 +66,7 @@ async function observeHome(state,actor,turn,opportunity,vision,bank,sub,sdk){
     "\n家里的物件和日常进度不依赖谁在场。home.nowDoing 优先于底层姿势。myCupMl 和 otherCupMl 是茶几上自己和对方的杯量；refill 是可选的给对方续茶，不是邀请、代喝或必须回应的要求，杯子不证明人在场。recentNearby 仅是眼前可见的近期变化（从早到晚）；不等于有人叫你、邀请或要你停下。moistureDust 依次为湿度和积灰百分比。独立生活直接从 allowed 选 action，不填 skill 或 to。myPlate 是自己、otherPlate 是对方那一份（0 无，1 已备好，2 吃完了）。meal 只吃自己的，清洗不收走对方未动的那一份。一次只做一件事，做饭不等于吃完，晾晒要等干；seconds 决定你下一次想起身的时间，不必为了有人来改变安排。电视、膝枕或共同游戏需要对方在场和单独确认。不能自行打开别人的屏幕或账号。"
   let world=describe(true)
   if(!state.window&&["clock","presence"].includes(event))rules+='\n若一件牵挂确实指向眼前某件物品，wish 可用 target 绑定具体物件 ID（茶具 tea、餐具 dishes、灯 lamp、窗帘 curtain、晾衣架 rack、空调 cooler、盆栽 plant.living/plant.shelf/plant.desk/plant.balcony），与 book、place 三选一。完全可省略。它不会安排任务。'
+  if(state.heard)rules+='\nheard 是刚才各处的动静次数，不是新来信。'
   if(state.nearbyChanges)rules+='\nvia 仅说明关联：delivery 是你实际交给对方的这一份，concern 对应尚未放下的牵挂，experience 来自你回顾过的实际经历。都不证明对方的感受，不要求你反应。'
   if(state.nearbyChanges)rules+='\nnearbyChanges 是刚才同处一处时观察到的物件变化（前值、峰值、现值和合并次数）。不是有人呼唤、邀请或暗示需求，不证明动机。'
   if(state.window===true&&state.socialWindow!==true)rules+='\n只是一个很短的注意机会，不改变原计划。想继续手头的事可以选 action:attention,focus:stay，想看看或分心听可选 glance 或 listen；想做别的只从 allowed 自己选。无需汇报，也不用专门找话说。不给 wish、review、skill、touch。'

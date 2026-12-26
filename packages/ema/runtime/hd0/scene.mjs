@@ -6,14 +6,10 @@ import * as d from "./dwelling.mjs";
 import * as home from "./home.mjs";
 import * as activity from "./activity.mjs";
 import * as device from "./device.mjs";
+import { physical } from "./checkpoint.mjs";
 
 // The Hub is the only mutable owner of HD0. The host commits the returned
 // checkpoint verbatim beside the actor in resume.json, never a second store.
-const physical = {
-  activity:"resting", last_web:0, last_shelf:0, history:[], notice:"",
-  bili:"unverified", memo:null, failed_until:0,
-};
-
 export class Scene {
   constructor(directory, now, opts) {
     Object.assign(this, physical, {since:Math.floor(now),history:[]});
@@ -39,6 +35,7 @@ export class Scene {
   set dwelling(dwelling) { this.world.parts.dwelling=dwelling; }
 
   async restore(saved,now) {
+    this.catalogChanged=h.reconcile(saved);
     this.world.restore(saved);
     d.validate(this.dwelling,now,this.habitat.hand!=null);
     for (const k of [...Object.keys(physical),"since"]) if (Object.hasOwn(saved,k)) this[k]=saved[k];
@@ -70,7 +67,6 @@ export class Scene {
         this.lostEdition=saved.edition;
         this.activity="resting";
         this.notice="上次的章节暂时打不开，保留原书签";
-        this.memo=null;
       }
     } else if (saved.edition===r.book.edition && !Object.hasOwn(r.marks,r.book.edition)) {
       r.recovery.set(saved.edition,point);
@@ -108,7 +104,7 @@ export class Scene {
     const medium=device.project(this,now*1000);
     if (medium) homeView.device=medium;
     return {
-      state:this.checkpoint(), lost:this.lost, question:this.question(now),
+      state:this.checkpoint(), catalogChanged:this.catalogChanged, lost:this.lost, question:this.question(now),
       reader:{book:{edition:book.edition,title:book.title,empty:book.empty},cursor:r.cursor,
         clock:r.clock,end:r.end,can_next:r.can_next,spread:r.spread,spanText:r.span()},
       display:{room:r.observe(),habitat:h.public(this),home:homeView,
@@ -149,6 +145,9 @@ export class Scene {
       case "serve": return d.serve(this,req,now);
       case "house": return d.studio(this,req,now,key);
       case "medium": return device.handle(this,req,now);
+      case "posted":
+        if (this.habitat.revision===req.revision) device.posted(this,req,now);
+        return;
       case "reach":
         if (req.revision!==this.habitat.revision || req.to!=="desk" || this.habitat.hand!==null) return reject("stale");
         this.habitat.at=req.to;

@@ -48,8 +48,11 @@ export class WorldProcess {
     const call = this.call = connect<WorldCalls>(child, {
       physical: (id, frame) => {
         const home = this.scenes.get(id);
-        try { home?.onFrame(frame); }
-        catch (error) { home?.offline(); throw error; }
+        if (!frame) {
+          this.scenes.delete(id);
+          return home?.offline();
+        }
+        home?.onFrame(frame);
       },
       dispatch: companion.dispatchToCompanion,
       media: companion.enrichPendingMessage,

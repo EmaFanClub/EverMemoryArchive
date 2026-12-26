@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { fixture } from "./fixture.mjs";
 import { read } from "../io.mjs";
-const {page}=await import("../life/journal.mjs");
+const {page}=await import("../actor/journal.mjs");
 const {project,finish,IDS}=await import("../hd0/dwelling.mjs");
-const {reduceFrame}=await import("../life/feed.mjs");
+const {reduceFrame}=await import("../actor/feed.mjs");
 
 test("household effects are visible once, including interruption or a closed room",async()=>{
   const client=randomUUID(),chosen=new Set();

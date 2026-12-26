@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {weaveScenario} from "../../../../packages/ema/runtime/tests/presence-scenarios.mjs";
 import {openSemanticTurn} from "../../../../packages/ema/src/cognition/semantic-memory.ts";
-import {semanticView} from "../../../../packages/ema/runtime/life/semantic.mjs";
+import {semanticView} from "../../../../packages/ema/runtime/actor/semantic.mjs";
 import {readTrajectory} from "../server/trajectory.mjs";
 import {explain} from "../client/trajectory.mjs";
 import {skyForPresence} from "../server/real-world.mjs";

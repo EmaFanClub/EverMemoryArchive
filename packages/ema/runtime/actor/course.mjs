@@ -1,7 +1,7 @@
 import { isDeepStrictEqual as same } from "node:util";
 import { openWorldAccess, accessReady, outboundOpportunity } from "../../src/cognition/life-continuity.ts";
 import { DURATION } from "../hd0/dwelling.mjs";
-import { current, inventory, pocket, posted } from "../hd0/device.mjs";
+import { current, inventory, pocket } from "../hd0/device.mjs";
 import { SCOPE } from "./identity.mjs";
 import { record } from "../io.mjs";
 import { outsideText } from "./life-frame.mjs";
@@ -208,7 +208,10 @@ export async function dispatch(l,now) {
     }
   }
   l.pendingLine=null;
-  if (result==="sent") posted(l,t,now);
   receipt(l,t.key,result,now);
   l.journal.safe(l.journal.delivery,t.key,result,Math.floor(now));
+  if (result==="sent") {
+    const {via,started,revision}=t;
+    await l.command({op:"posted",req:{via,started,revision}},now);
+  }
 }

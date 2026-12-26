@@ -16,9 +16,9 @@ export class HD0World {
     if (this.#closed) throw Error("HD0 disconnected");
     const op = command.op;
     if (op === "open") {
-      if (this.#homes.has(id)) throw Error("busy");
+      if (this.#homes.has(id) || [...this.#homes.values()].some(e=>e.home===command.home)) throw Error("busy");
       const now = Date.now()/1000;
-      const entry = {busy:true,last:performance.now()};
+      const entry = {home:command.home,busy:true,last:performance.now()};
       this.#homes.set(id,entry);
       try {
         const body = await Scene.open(command.home,now,command.saved);
@@ -39,10 +39,15 @@ export class HD0World {
     entry.busy = true;
     clearTimeout(entry.timer);
     const body=entry.body, now=Date.now()/1000;
+    let changed;
     try {
-      this.#advance(entry,now);
+      changed=this.#advance(entry,now);
       const value = await body.execute(command,now);
       return {value,frame:body.frame(now)};
+    } catch (error) {
+      // A rejected choice cannot swallow a completion that preceded it.
+      if (changed) await this.publish(id,body.frame(now));
+      throw error;
     } finally {
       entry.busy = false;
       if (this.#homes.get(id)===entry) this.#arm(id,entry);
@@ -71,7 +76,10 @@ export class HD0World {
           await this.publish(id,entry.body.frame(now));
         if (this.#homes.get(id)===entry && !entry.busy) this.#arm(id,entry);
       } catch {
+        if (this.#homes.get(id)!==entry) return;
         this.#remove(id);
+        // The rest of the Hub may still be live. Retire this actor only.
+        try { await this.publish(id,null); } catch { /* IPC already closed */ }
       }
     },Math.max(1,delay));
     entry.timer.unref();

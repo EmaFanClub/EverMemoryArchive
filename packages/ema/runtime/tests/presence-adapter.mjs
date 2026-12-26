@@ -4,7 +4,7 @@ import "./resolve.mjs";
 import { decide } from "../../../use-ema/life/turn.mjs";
 import * as actions from "../../src/world-actions.ts";
 import * as hd0 from "../../src/worlds/hd0-actions.ts";
-import { ACTOR, BINDING, INSTALLED } from "../life/identity.mjs";
+import { ACTOR, BINDING, INSTALLED } from "../actor/identity.mjs";
 
 export function adapter(choose, options = {}) {
   if (INSTALLED) throw Error("offline adapter only");

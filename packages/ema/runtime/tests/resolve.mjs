@@ -7,7 +7,7 @@ const src = new URL("../../src/", import.meta.url).href;
 // builder colocates these same four dependencies next to it.
 const turn = new URL("../../../use-ema/life/turn.mjs", import.meta.url);
 const siblings = new Map([
-  ["semantic.mjs","../life/semantic.mjs"], ["life-frame.mjs","../life/life-frame.mjs"],
+  ["semantic.mjs","../actor/semantic.mjs"], ["life-frame.mjs","../actor/life-frame.mjs"],
   ["eye-world.mjs","../../src/worlds/hd0-vision.ts"], ["vision.ts","../../src/cognition/vision.ts"],
 ].map(([id,file]) => [new URL(id,turn).href,new URL(file,import.meta.url).href]));
 registerHooks({

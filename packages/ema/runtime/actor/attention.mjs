@@ -29,7 +29,7 @@ export class Attention {
 
   present(l,now) {
     const c=l.contact;
-    return c.enabled && c.until>now && c.place===l.habitat.at &&
+    return (c.enabled || c.occupied) && c.until>now && c.place===l.habitat.at &&
       (c.cue==="room" || nearby(c.cue) && c.visitor!=null);
   }
 
@@ -37,18 +37,18 @@ export class Attention {
   // facts across a departure, a change of visitor, or loss of visibility.
   visible(l,now) {
     const c=l.contact;
-    if (this.session!==c.session || !this.present(l,now) || !nearby(c.cue)) {
+    const seen=this.present(l,now) && nearby(c.cue);
+    if (this.session!==c.session || !seen) {
       this.scene.clear();
       this.session=c.session;
-      return false;
+      this.skippedAt=null;
     }
-    return true;
+    return seen;
   }
 
   changed(l,client,now,changes) {
     const c=l.contact;
-    this.visible(l,now);
-    if (!this.present(l,now) || !nearby(c.cue) || client!==c.client ||
+    if (!this.visible(l,now) || client!==c.client ||
         now<c.sampled || now-c.sampled>11 || l.dwelling.current?.id==="sleep") return;
     for (const delta of changes) this.scene.add(delta,now,l.dwelling.rev);
   }
@@ -58,9 +58,13 @@ export class Attention {
   }
 
   next(l,now) {
-    const {at}=this.sample(l,now), c=l.contact;
+    const change=this.sample(l,now), c=l.contact;
+    // Free time is permission to interrupt, not a prerequisite to see.
+    // A self-chosen reading focus defers a weak cluster, not a related fact.
+    const at=!c.enabled || change.at===this.skippedAt || (l.until && change.kind==="group")
+      ? Infinity : change.at;
     const idea=course.idea(l,now);
-    const social=idea && idea!==l.offeredIdea && c.freeSince!=null && this.present(l,now);
+    const social=idea && idea!==l.offeredIdea && c.enabled && c.freeSince!=null && this.present(l,now);
     const socialAt=social ? Math.max(c.freeSince+6,Number.isFinite(at)?at:0) : Infinity;
     const result=attentionDue({
       now,next:l.next,blocked:l.prevent,occupied:!!l.dwelling.current,foreground:this.foreground.size>0,
@@ -97,7 +101,7 @@ export class Attention {
   }
 
   skip(l,idea) {
-    this.scene.clear();
+    this.skippedAt=this.sample(l,l.clock()).at;
     if (idea) l.offeredIdea=idea;
   }
 

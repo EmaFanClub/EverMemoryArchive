@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import '../../../../packages/ema/runtime/tests/resolve.mjs';
-const {COOLDOWN}=await import('../../../../packages/ema/runtime/life/contact.mjs');
+const {COOLDOWN}=await import('../../../../packages/ema/runtime/actor/contact.mjs');
 import {contactView} from '../client/contact.mjs';
 const drain=()=>new Promise(resolve=>setImmediate(resolve));
 function fixture(t){

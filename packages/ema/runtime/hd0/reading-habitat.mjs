@@ -96,23 +96,11 @@ export function reconcile(snapshot, key=CATALOG_KEY) {
   if (h.catalog || !key || h.hand !== null || snapshot.pending) throw Error("shelf change deferred");
   h.retiredMarks = h.marks;
   if (h.mounted !== null) {
-    snapshot.memo = null;
     h.readerParked = true;
   }
   // Slot 0 has a new meaning. Preserve the old private evidence, not a claim
   // that the newly installed book is in hand, remembered, or already read.
   Object.assign(h,{catalog:key,bins:emptyBins(),marks:{},mounted:null,revision:h.revision+1,layout:(h.layout ?? 0)+1});
-  snapshot.sight = {};
-  for (const row of Object.values(snapshot.lingering ?? {}))
-    if (row?.kind === "wish" && Object.hasOwn(row,"book")) {
-      delete row.book;
-      delete row.version;
-    }
-  for (const event of snapshot.retrospect?.events ?? [])
-    if (Object.hasOwn(event,"book")) {
-      event.retiredBook = event.book;
-      delete event.book;
-    }
   return true;
 }
 
@@ -206,7 +194,6 @@ export function mount(l,i) {
     r.end = !!m.end;
     r.clock = Math.min(m.clock ?? 0,r.duration);
   }
-  l.memo = null;
   delete l.lost;
   delete l.lostEdition;
 }
@@ -268,7 +255,6 @@ export function commit(l,p,now) {
       l.r.mount(l.r.origin);
       h.mounted = null;
       delete h.readerParked;
-      l.memo = null;
       l.pose(now,"resting");
       event = "拿起阅读器";
       break;

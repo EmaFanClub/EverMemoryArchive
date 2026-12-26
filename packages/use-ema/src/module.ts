@@ -1,7 +1,7 @@
 import { provisionPersona } from "./services/provision-persona.js";
 import { sendPersonaChatMessage } from "./studio-chat.js";
 export { buildCompanionChatPrompt, assembleActorTurn, sendPersonaChatMessage } from "./studio-chat.js";
-export { runLifeActor } from "./services/life-actor.js";
+export { runAutonomousTurn as runLifeActor } from "./services/autonomous-turn.js";
 import { type SightReceipt } from "./services/turn-sight.js";
 import {turnReceipt} from "./services/turn-receipts.js";
 import { roomView } from "./services/room-turn.js";

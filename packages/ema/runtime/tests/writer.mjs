@@ -3,10 +3,10 @@
 import { Socket } from "node:net";
 import { join } from "node:path";
 import { openActor } from "./offline.mjs";
-import { openGate } from "../life/gate.mjs";
-import { continuity } from "../life/memory.mjs";
+import { openGate } from "./gate.mjs";
+import { continuity } from "../actor/memory.mjs";
 import { fixtureBook } from "../hd0/reading.mjs";
-import { INSTALLED, ROOT, STATE } from "../life/identity.mjs";
+import { INSTALLED, ROOT, STATE } from "../actor/identity.mjs";
 
 const offline=()=>{throw Error("Unexpected connection or model request")};
 Socket.prototype.connect=offline;

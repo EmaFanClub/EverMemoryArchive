@@ -4,9 +4,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture } from "./fixture.mjs";
 import { adapter } from "./presence-adapter.mjs";
-import { HOLD, CNY } from "../life/energy.mjs";
+import { HOLD, CNY } from "../actor/energy.mjs";
 import { read } from "../io.mjs";
-import { lingering } from "../life/reading-awareness.mjs";
+import { lingering } from "../actor/reading-awareness.mjs";
 import { habitat, node, item, BASE, LIST } from "../hd0/reading.mjs";
 
 const forbid = () => assert.fail("unexpected external call");

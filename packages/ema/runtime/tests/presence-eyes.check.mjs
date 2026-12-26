@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { adapter } from "./presence-adapter.mjs";
-import { createEyes, offer } from "../life/eyes.mjs";
-const { Contact } = await import("../life/contact.mjs");
+import { createEyes, offer } from "../actor/eyes.mjs";
+const { Contact } = await import("../actor/contact.mjs");
 
 const client = "a".repeat(36);
 const image = "data:image/jpeg;base64," + Buffer.concat([

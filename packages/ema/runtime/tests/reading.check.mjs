@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { digest, read, save } from "../io.mjs";
 import { BASE, CLASSIC, LIST, Room, Book, fixtureBook, loadLibrary, classic, item, node,
   recent, contents, chapter, habitat } from "../hd0/reading.mjs";
-import { perception, lingering } from "../life/reading-awareness.mjs";
+import { worldCheckpoint } from "../hd0/checkpoint.mjs";
+import { perception, lingering, retireShelf } from "../actor/reading-awareness.mjs";
 
 function temp(t) {
   const dir = mkdtempSync(join(tmpdir(),"ema-synthetic-reader-"));
@@ -121,7 +122,11 @@ test("old shelf migration defers a held or pending volume; archived marks do not
   snapshot.pending=false;
   delete snapshot.habitat.layout;
   delete snapshot.habitat.bins.sofa;
-  assert.equal(habitat.reconcile(snapshot,key),true);
+  const physical=worldCheckpoint(snapshot);
+  for (const k of ["next","memo","sight","lingering","retrospect"]) assert(!Object.hasOwn(physical,k));
+  assert.equal(habitat.reconcile(physical,key),true);
+  assert.equal(snapshot.memo,"previous");
+  retireShelf(snapshot);
   const h=snapshot.habitat;
   assert.equal(habitat.reconcile(snapshot,key),false);
   assert.deepEqual(h.retiredMarks,{0:stale});

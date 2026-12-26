@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {courseScenario} from "../../../../packages/ema/runtime/tests/presence-scenarios.mjs";
 import {openLifeTurn,readCourse,activityClock,outboundOpportunity} from "../../../../packages/ema/src/cognition/life-continuity.ts";
 import {postOnce,routeFor} from "../../../../packages/use-ema/life/private-route.mjs";
-import {lifeFrame} from "../../../../packages/ema/runtime/life/life-frame.mjs";
+import {lifeFrame} from "../../../../packages/ema/runtime/actor/life-frame.mjs";
 import {signalPacket} from "../server/contact.mjs";
 import {contactView} from "../client/contact.mjs";
 import {readTrajectory} from "../server/trajectory.mjs";

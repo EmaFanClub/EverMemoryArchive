@@ -1,6 +1,6 @@
 // Test transport only. This uses the very same Scene as the World child,
 // with the fixture clock, in-process fixture books and no real-time timer.
-import { ActorRuntime } from "../life/service.mjs";
+import { ActorRuntime } from "../actor/service.mjs";
 import { Scene } from "../hd0/scene.mjs";
 import { loadLibrary } from "../hd0/reading.mjs";
 export { Book } from "../hd0/reading.mjs";
@@ -29,7 +29,7 @@ export async function openActor(home,now,opts) {
   actor.tick=(now,elapsed,clock=()=>now)=>actor.step(now,clock);
   actor.decide=(now,clock=()=>now)=>actor.step(now,clock,true);
   actor.body=body;
-  for (const key of ["habitat","dwelling","r","activity","since","history","bili","lost","memo","world"])
+  for (const key of ["habitat","dwelling","r","activity","since","history","bili","lost","world"])
     Object.defineProperty(actor,key,{get:()=>body[key], set:v=>{body[key]=v;}});
   const persist=actor.persist.bind(actor);
   actor.persist=()=>{actor.view.state=body.checkpoint();persist();};

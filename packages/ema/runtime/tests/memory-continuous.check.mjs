@@ -8,12 +8,12 @@ import {randomUUID} from "node:crypto";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import "./resolve.mjs";
-import {ACTOR,PERSONA,STATE} from "../life/identity.mjs";
+import {ACTOR,PERSONA,STATE} from "../actor/identity.mjs";
 import {digest,read,save} from "../io.mjs";
 
-const {continuity:c,reflection:r,Journal,readJournal}=await import("../life/memory.mjs");
+const {continuity:c,reflection:r,Journal,readJournal}=await import("../actor/memory.mjs");
 const {Room,fixtureBook}=await import("../hd0/reading.mjs");
-const {materials}=await import("../life/review-store.mjs");
+const {materials}=await import("../actor/review-store.mjs");
 const now=1_800_000_000,cutoff=now-c.EVENT_WINDOW;
 const binding={v:1,actor:ACTOR,space:"studio:chat",source:digest("fixture")};
 function temp(t){

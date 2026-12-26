@@ -1,7 +1,7 @@
 // Neither actor nor browser supplies an address, handle, project or HTTP target.
 // Only an operator-pinned route of the existing active plugin is eligible.
 import {createHash} from "node:crypto";
-import {accessReady,contactHour,outsideText} from "../../ema/runtime/life/life-frame.mjs";
+import {accessReady,contactHour,outsideText} from "../../ema/runtime/actor/life-frame.mjs";
 function configured(actor,config){
  const qq=config?.world?.qqbot,t=config?.activities?.personas?.[actor];
  const ch=t?.channel_id,groups=qq?.observer_groups,map=qq?.observer_group_map;

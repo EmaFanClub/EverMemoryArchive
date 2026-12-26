@@ -4,12 +4,12 @@ import { pathToFileURL } from "node:url";
 import { parse } from "smol-toml";
 import * as sdk from "@prism-shadow/EverMemoryArchive";
 
-import { runLifeActor, type LifeAudience } from "./life-actor.js";
+import { runAutonomousTurn, type DecisionAudience } from "./autonomous-turn.js";
 import { getOrCreateBudgetLedgerForPersona } from "./budget-ledger.js";
 import { isChatCapableModelId } from "./model-catalog.js";
 
 type Core = Pick<typeof import("@prismshadow/penguin-core"), "projectConfigPath" | "projectConfigFromTable">;
-type LifePacket = {
+type DecisionPacket = {
   plan?: object; error?: string; cause?: string;
   usage?: {cache_write:number;cache_read:number;output:number};
 };
@@ -43,7 +43,7 @@ export function connection(dataRoot: string, core: Core, cfg?: sdk.EmaGlobalConf
 // A reservation and its settlement live in one call. A cancelled or unmetered
 // request leaves its hold intact; never replay the interrupted decision.
 export function planner(dataRoot: string, cfg: sdk.EmaGlobalConfig, id: string, dir: string,
-                        signal: AbortSignal, core: Core, audience?: () => LifeAudience | undefined) {
+                        signal: AbortSignal, core: Core, audience?: () => DecisionAudience | undefined) {
   const role = join(cfg.personasDir, id);
   const root = join(dir, "spaces");
   return async (view: object, modulePath: string) => {
@@ -65,7 +65,7 @@ export function planner(dataRoot: string, cfg: sdk.EmaGlobalConfig, id: string, 
     const state = { ...view, time: clock.localTimeText, budgetUSD: { currency: "USD",
       dailyLeft: money.dailyRemainingUsd, monthlyLeft: money.monthlyRemainingUsd, reserve: hold } };
     const { decide } = await import(pathToFileURL(join(modulePath, "turn.mjs")).href);
-    const packet = await runLifeActor<LifePacket>({ role, dataRoot, configPath:cfg.configPath, model, signal, audience, reserve },
+    const packet = await runAutonomousTurn<DecisionPacket>({ role, dataRoot, configPath:cfg.configPath, model, signal, audience, reserve },
       (runActor, assembleActorTurn) => decide({ state, role, actorId: id, sub: "personas/" + id, runActor, assembleActorTurn, root, signal,
       sdk: { WorldActionRegistry: sdk.WorldActionRegistry, describeWorldActions: sdk.describeWorldActions,
         describeWorldFacts: sdk.describeWorldFacts, hd0Personal: sdk.hd0Personal, hd0Catalog: sdk.hd0Catalog,

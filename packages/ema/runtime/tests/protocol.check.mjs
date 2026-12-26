@@ -10,9 +10,9 @@ import { tmpdir } from "node:os";
 import { assemble } from "../build-life.mjs";
 
 import { adapter } from "./presence-adapter.mjs";
-import { readMove } from "../life/owner.mjs";
-import { bounded, pipe } from "../life/protocol.mjs";
-const { openGate }=await import("../life/gate.mjs");
+import { readMove } from "../actor/owner.mjs";
+import { bounded, pipe } from "../actor/protocol.mjs";
+const { openGate }=await import("./gate.mjs");
 
 const move={book:1,source:"night",dest:"table",layout:1,revision:4};
 const doc=JSON.stringify(move);

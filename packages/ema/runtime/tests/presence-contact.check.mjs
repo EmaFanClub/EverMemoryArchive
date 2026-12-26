@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { T, CLIENT, attention, usage, withRoom } from "./presence-fixture.mjs";
-import { ACTOR, PERSONA, STATE } from "../life/identity.mjs";
+import { ACTOR, PERSONA, STATE } from "../actor/identity.mjs";
 import { read, save } from "../io.mjs";
-import { midnight } from "../life/energy.mjs";
-const { COOLDOWN, LEASE, length, publicLine } = await import("../life/contact.mjs");
-const { continuity, TTL } = await import("../life/memory.mjs");
+import { midnight } from "../actor/energy.mjs";
+const { COOLDOWN, LEASE, length, publicLine } = await import("../actor/contact.mjs");
+const { continuity, TTL } = await import("../actor/memory.mjs");
 
 const reader = run => withRoom(run,{reading:true});
 const other = "b".repeat(36);

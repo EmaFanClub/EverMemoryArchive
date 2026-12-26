@@ -8,7 +8,7 @@ import { enqueueCompanionTurn } from "./chat-session.js";
 import { runForeground } from "./actor-runner.js";
 import { assembleActorTurn, resolveActorContext } from "./actor-context.js";
 
-export type LifeAudience = { world: string; channel: string; outgoing: boolean };
+export type DecisionAudience = { world: string; channel: string; outgoing: boolean };
 type Counts = { cache_write: number; cache_read: number; output: number };
 type PrivateView = {
   outside: false;
@@ -23,7 +23,7 @@ type Answer = { text: string; usage?: Counts; invalid?: boolean; included?: stri
 type Owner = {
   role: string; dataRoot: string; configPath: string;
   model: {provider:string; model_id:string}; signal?: AbortSignal;
-  audience?: () => LifeAudience | undefined;
+  audience?: () => DecisionAudience | undefined;
   reserve?: () => void;
   see?: (turn: Choice & PrivateView) => Promise<Answer>;
 };
@@ -39,7 +39,7 @@ function checkOwner(o: Owner, cfg: EmaGlobalConfig, id: string) {
 
 /** Both hosts enter the foreground queue before assembling memory. Life has
  * no session id of its own and cannot choose a recipient from model output. */
-export function runLifeActor<T>(owner: Owner, decide: (
+export function runAutonomousTurn<T>(owner: Owner, decide: (
   run: (turn: Choice) => Promise<Answer>, assemble: typeof assembleActorTurn,
 ) => Promise<T>) {
   const { role, dataRoot, configPath, model } = owner;
@@ -62,7 +62,7 @@ export function runLifeActor<T>(owner: Owner, decide: (
         return owner.see(turn);
       }
       const header = '<Event type="life" kind="' + turn.event + '" />';
-      let audience: LifeAudience | undefined;
+      let audience: DecisionAudience | undefined;
       let view;
       if (turn.outside) {
         audience = owner.audience?.();
