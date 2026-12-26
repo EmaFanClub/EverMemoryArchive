@@ -11,8 +11,8 @@ $("#revision").title = data.revision + (data.dirty ? "（含未提交变更）" 
 const localFile = (file) => (offline ? "../../../" + file : "?source=" + encodeURIComponent(file));
 for (const a of $$("a[data-file]")) a.href = localFile(a.dataset.file);
 for (const a of $$("a[data-source]")) {
-  const { file, at, rev } = data.sources[a.dataset.source];
-  if (!rev || !offline) a.href = localFile(rev ? rev + ":" + file : file) + "#L" + at;
+  const { file, at } = data.sources[a.dataset.source];
+  a.href = localFile(file) + "#L" + at;
 }
 
 function node(tag, text, href) {
@@ -79,17 +79,25 @@ function menu(open) {
 }
 $("#menu").onclick = () => menu($("#shade").hidden);
 $("#shade").onclick = () => menu(false);
-let current,
+let current, linked,
   headings = [];
 function markSection() {
   const last =
     window.scrollY > 0 && innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
   const visible = headings.filter((h) => !h.hidden);
-  const active = last
+  // A centered line can belong to the next section, or to a short section
+  // just above the bottom of the document. Follow it while it remains visible.
+  const row = linked?.getBoundingClientRect();
+  const active = row && row.top < innerHeight && row.bottom > $("header").offsetHeight
+    ? visible.findLast(h => h.getBoundingClientRect().top <= row.top)
+    : last
     ? visible.at(-1)
     : visible.findLast((h) => h.getBoundingClientRect().top < 118) || visible[0];
-  for (const [i, a] of [...toc.children].entries())
+  for (const [i, a] of [...toc.children].entries()) {
     a.classList.toggle("selected", headings[i] === active);
+    if (headings[i] === active) a.setAttribute("aria-current", "location");
+    else a.removeAttribute("aria-current");
+  }
 }
 addEventListener("scroll", markSection, { passive: true });
 const review = reviewTools();
@@ -99,7 +107,7 @@ function route() {
   try {
     key = decodeURIComponent(key).replace(/^life(?=:|$)/, "attention");
   } catch {}
-  const p = pages.get(key.startsWith("graph/") ? "chronology" : key.split(":")[0]) ?? pages.get("overview");
+  const p = pages.get(key.split(":")[0]) ?? pages.get("overview");
   const article = articles.get(p.id);
   if (current !== p) {
     if (current) articles.get(current.id).hidden = true;
@@ -132,22 +140,23 @@ function route() {
       active.offsetTop > side.scrollTop + side.clientHeight - 40
     )
       side.scrollTop = active.offsetTop - side.clientHeight / 2;
-    headings = [...article.querySelectorAll("h2, .decision")];
-    toc.replaceChildren(...headings.map((h) => jump(h.id, (h.querySelector("h3") ?? h.firstChild).textContent)));
+    headings = [...article.querySelectorAll("h2")];
+    toc.replaceChildren(...headings.map((h) => jump(h.id, h.firstChild.textContent)));
     pager.replaceChildren();
     const ix = order.indexOf(p);
     if (ix > 0) pager.append(jump(order[ix - 1].id, "← " + order[ix - 1].label));
     if (ix + 1 < order.length) pager.append(jump(order[ix + 1].id, order[ix + 1].label + " →"));
   }
   const section = review(p.id, key, new URLSearchParams(query)) ?? document.getElementById(key);
+  linked = section?.classList.contains("linked-line") ? section : undefined;
   if (section && article.contains(section))
-    section.scrollIntoView({ block: section.matches("tr, .linked-line") ? "center" : "start" });
+    section.scrollIntoView({ block: (linked || section.matches("tr")) &&
+      section.offsetHeight < innerHeight - 2 * $("header").offsetHeight ? "center" : "start" });
   else scrollTo(0, 0);
   markSection();
 }
 addEventListener("hashchange", route);
 if ("scrollRestoration" in history) history.scrollRestoration = "manual";
-route();
 
 // Two independent views: runtime hand-offs and manifest relationships.
 for (const button of $$(".switch button"))
@@ -324,14 +333,11 @@ document.addEventListener("keydown", (e) => {
 function preview(index) {
   const s = data.sources[index];
   $("#path").textContent = s.file + ":" + s.at;
-  $("#version").textContent = s.rev ? "固定快照 · " + s.rev.slice(0, 8) : revision;
-  $("#version").title = s.blob ? "blob " + s.blob : data.revision;
+  $("#version").textContent = revision;
+  $("#version").title = data.revision;
   const open = $("#open");
-  open.hidden = !!s.rev && offline;
-  open.href = localFile(s.rev ? s.rev + ":" + s.file : s.file) + "#L" + s.at;
-  open.textContent = s.rev ? "当时的源码 ↗" : "本地源码 ↗";
-  $("#github").href = data.repo.replace(data.revision, s.rev ?? data.revision) + s.file + "#L" + s.at +
-    (s.end ? "-L" + s.end : "");
+  open.href = localFile(s.file) + "#L" + s.at;
+  $("#github").href = data.repo + s.file + "#L" + s.at;
   $("#source .contract")?.remove();
   const related = $("article[data-page^='interfaces/'] a[data-source='" + index + "']")?.closest(
     "article",
@@ -401,3 +407,6 @@ async function copy(text, message = "已复制", failure = "未能写入剪贴�
 $("#copy").onclick = () => copy(current.body);
 $("#share").onclick = () => copy(location.href);
 $("#position").onclick = () => copy($("#path").textContent);
+
+// The diagram and search index must be complete before scrolling to an initial line.
+route();

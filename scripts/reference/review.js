@@ -1,28 +1,38 @@
 "use strict";
 
-// A line number alone is only a hint. Committed manual lines have a stable
-// Git identity; generated and worktree lines also carry their exact text.
-function lineOrigin(r) {
-  return r.sha + ":" + (r.old ?? r.file) + ":" + r.at;
+// The readable line number is a hint. Use Git's original line for handbooks,
+// or a short content tag for a draft / generated row. Never paste the prose.
+function textTag(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return (h >>> 0).toString(36);
 }
-function lineHash(page, n, row, diagram, quote) {
-  const encode = s => encodeURIComponent(s).replaceAll("(", "%28").replaceAll(")", "%29");
-  const src = encode(lineOrigin(row)).replaceAll("%3A", ":").replaceAll("%2F", "/");
-  return "#" + page + ":L" + n + "?src=" + src + (diagram ? "&diagram=1" : "") +
-    (quote == null ? "" : "&text=" + encode(quote));
+function lineHash(page, n, row, diagram, text) {
+  const pin = text == null ? "@" + row.sha.slice(0, 10) + (row.at === n ? "" : "." + row.at) : "~" + textTag(text);
+  return "#" + page + (diagram ? ":D" : ":L") + n + pin;
 }
-function lineIndex(n, params, rows, lines) {
-  const src = params.get("src"), quote = params.get("text");
-  if (!src) return n-1;
-  const uncommitted = src.startsWith("worktree:") && quote != null;
-  const matches = [];
+function lineTarget(key, params, rows, lines) {
+  const match = /^[^:]+:[LD]([1-9]\d*)(?:@([a-f0-9]{10})(?:\.([1-9]\d*))?|~([a-z0-9]{1,7}))?$/.exec(key);
+  if (!match) return;
+  const [, n, rev, at = n, tag] = match;
+  const hint = Number(n) - 1;
+  const src = params.get("src"), quote = params.get("text"); // Pre-short-link bookmarks.
+  const found = i => ({ index: i, rev, at, src });
+  if (!tag && !rev && !src) return found(hint < rows.length ? hint : -1);
+  let candidate = -1;
   for (const [i, r] of rows.entries()) {
-    if (quote != null && quote !== lines[i]) continue;
-    if (!uncommitted && lineOrigin(r) !== src) continue;
-    if (i === n-1) return i;
-    matches.push(i);
+    if (tag) {
+      if (lines[i] == null || textTag(lines[i]) !== tag) continue;
+    } else if (rev) {
+      if (!r.sha.startsWith(rev) || r.at !== Number(at)) continue;
+    } else {
+      if (quote != null && quote !== lines[i]) continue;
+      if (!(src.startsWith("worktree:") && quote != null) && r.sha + ":" + (r.old ?? r.file) + ":" + r.at !== src) continue;
+    }
+    if (i === hint) return found(i);
+    candidate = candidate === -1 ? i : -2;
   }
-  return matches.length === 1 ? matches[0] : -1;
+  return found(candidate < 0 ? -1 : candidate);
 }
 
 // Kept inside the same offline viewer: no requests to GitHub or the worktree to view a diff.
@@ -55,23 +65,6 @@ function reviewTools() {
     }
     return row;
   }
-  const decisions = $$(".decision");
-  const topics = new Map([["", decisions.length]]);
-  for (const d of decisions) topics.set(d.dataset.topic, (topics.get(d.dataset.topic) ?? 0) + 1);
-  function filter(topic) {
-    for (const d of decisions) d.hidden = !!topic && topic !== d.dataset.topic;
-    for (const button of $("#topics").children)
-      button.setAttribute("aria-pressed", String(button.dataset.topic === topic));
-    for (const a of $("#toc").children) a.hidden = !!document.getElementById(a.hash.slice(1))?.hidden;
-    markSection();
-  }
-  for (const [topic, count] of topics) {
-    const button = node("button", (pages.get(topic)?.label ?? (topic || "全部")) + " " + count);
-    button.dataset.topic = topic;
-    button.onclick = () => filter(topic);
-    $("#topics").append(button);
-  }
-
   const picker = $("#trace-picker"), list = $("#rows"), picked = $("#picked");
   const docs = new Map(), manuals = new Map();
   function option(page, key, title, body) {
@@ -94,6 +87,9 @@ function reviewTools() {
     const pre = box("patch", "", "pre");
     pre.tabIndex = 0;
     const [header, ...content] = hunks[index].split("\n");
+    const oldCount = Number(/^@@ -\d+(?:,(\d+))? /.exec(header)[1] ?? 1);
+    if (content.filter(text => /^[- ]/.test(text)).length < oldCount)
+      pre.append(box("subtle", "仅显示改后内容。Git 增删统计包含省略的旧行。", "span"));
     pre.append(node("span", header));
     let at = Number(/ \+(\d+)/.exec(header)[1]);
     for (const text of content) {
@@ -115,19 +111,18 @@ function reviewTools() {
       meta.append(external(repo + "/commit/" + sha, sha.slice(0, 8)), node("time", c.at.replace("T", " ")));
       if (c.pr) meta.append(external(repo + "/pull/" + c.pr, "PR #" + c.pr));
     }
-    for (const event of c.events ?? []) meta.append(jump(event.id, "轨迹 · " + event.title));
     el.append(node("strong", c.title), meta, totals(c.totals));
     if (withFiles) {
       for (const f of c.files) {
         const file = box("file-stat");
         const name = f.old ? f.old + " → " + f.file : f.file;
-        const label = node("summary", name + (f.untracked ? " · 未跟踪" : f.evidence ? " · 轨迹源码" : ""));
+        const label = node("summary", name + (f.untracked ? " · 未跟踪" : ""));
         label.append(delta([f.add, f.del]));
         const details = node("details", "");
         details.append(label);
         details.ontoggle = () => {
           if (!details.open || details.childElementCount > 1) return;
-          if (!f.hunks?.length) details.append(box("subtle", "无文本差异。"));
+          if (!f.hunks?.length) details.append(box("subtle", "生成器和未收录的源码仅显示增删行数。"));
           else for (const i of f.hunks) details.append(patch(i));
         };
         file.append(details);
@@ -147,7 +142,7 @@ function reviewTools() {
       row.append(node("strong", title), value ? totals(value) : "缺少基线");
       panel.append(row);
     }
-    panel.append(box("subtle", "按 Git 增删行计。Reference 含手册、图和生成器；代码含测试，不重复计入 Reference。全仓含其他文本。未跟踪只计入这两类及轨迹账本。"));
+    panel.append(box("subtle", "按 Git 增删行计。Reference 含手册、图和生成器；代码含测试，不重复计入 Reference。全仓含其他文本。未跟踪只计入前两类。"));
     if (shallow) panel.append(box("subtle", "当前为浅克隆，历史不完整。"));
     const links = box("evidence");
     links.append(jump("changes:commit:worktree", "工作树差异"), jump("changes:recent", "最近 " + recent.length + " 次 Reference 提交 ↓"));
@@ -187,7 +182,7 @@ function reviewTools() {
   }
   function permalink(id, n, label = "") {
     const doc = docs.get(id), r = rows[id][n-1];
-    const exact = manuals.has(r.file) && commits[r.sha]?.at;
+    const exact = manuals.get(r.file) === id && commits[r.sha]?.at;
     const link = box("permalink", label, "a");
     link.href = lineHash(doc.page, n, r, doc.page !== id, exact ? null : doc.lines[n-1]);
     link.title = "复制第 " + n + " 行的永久链接";
@@ -201,34 +196,37 @@ function reviewTools() {
     return link;
   }
   function locate(page, key, params) {
-    $(".linked-line")?.classList.remove("linked-line");
+    for (const el of $$(".linked-line")) el.classList.remove("linked-line");
     $(".line-note")?.remove();
-    const match = /:L([1-9]\d*)$/.exec(key);
-    if (!match) return;
-    const article = articles.get(page), figure = params.has("diagram");
+    // A missing page falls back to the overview, never to its same-numbered row.
+    if (!key.startsWith(page + ":") || !docs.has(page)) return;
+    const article = articles.get(page), figure = key.startsWith(page + ":D") || params.get("diagram") === "1";
     const id = figure ? pages.get(page).diagram?.file : page;
-    const src = params.get("src"), quote = params.get("text");
     const lines = docs.get(id)?.lines ?? [];
-    const index = lineIndex(Number(match[1]), params, rows[id] ?? [], lines);
+    const match = lineTarget(key, params, rows[id] ?? [], lines);
+    if (!match) return;
+    const { index, rev, at } = match;
+    const file = figure ? id : pages.get(page).origin?.file;
+    const src = rev && file ? rev + ":" + file + ":" + at : match.src;
     if (figure && index >= 0) {
       toggle.ariaPressed = "true";
       annotate(page);
       const panel = article.querySelector(".diagram-history");
       if (panel) panel.open = true;
     }
-    const target = article.querySelector((figure ? "[data-diagram-line=" : "[data-ref-line=") + '"' + (index+1) + '"]');
+    const attr = figure ? "data-diagram-line" : "data-ref-line";
+    const target = index >= 0 && article.querySelector(`[${attr}="${index+1}"]`);
     if (target) {
       target.classList.add("linked-line");
+      if (match.src) history.replaceState(history.state, "", target.querySelector(".permalink").hash);
       return target;
     }
     const note = box("line-note");
     const found = lines[index] !== undefined;
     note.append(node("strong", found ? "Markdown 原文 · 第 " + (index+1) + " 行" : "此行已修改、移除或不再唯一，未定位到其他行。"));
-    if (src) note.append(node("code", src));
-    if (found) note.append(jump("changes:" + id + ":" + (index+1), "查看原文位置 →"));
-    if (found) note.append(node("p", lines[index]));
-    else if (quote != null) note.append(node("p", "链接附带的文字（未经 Git 核验）：" + quote));
-    else if (src && !offline) {
+    if (rev) note.append(node("code", rev + " · L" + at));
+    if (found) note.append(jump("changes:" + id + ":" + (index+1), "查看原文位置 →"), node("p", lines[index]));
+    else if (src && !offline && /^[0-9a-f]{10,40}:/.test(src)) {
       fetch("?original=" + encodeURIComponent(src)).then(async res => {
         if (res.ok) note.append(node("p", await res.text()));
       }).catch(() => {});
@@ -326,7 +324,6 @@ function reviewTools() {
     annotate(page);
     const selected = locate(page, key, params);
     if (selected) return selected;
-    if (page === "chronology") filter("");
     if (page !== "changes") return;
     if (!$("#impact").children.length) impact();
     const [, part, number] = key.split(":");

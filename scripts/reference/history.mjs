@@ -8,6 +8,8 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const flags = ["--no-optional-locks", "-c", "core.quotePath=false"];
 const diff = ["--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/"];
+// Compare the reviewed work against the start of the current Reference cycle.
+const defaultBase = "d7c688f8807b595b15881438c652a0383bef46a0";
 const site = ["docs/reference", "scripts/reference", "scripts/reference.mjs"];
 const inSite = (file) => site.some((root) => file === root || file.startsWith(root + "/"));
 const code = (file) => /\.(?:[cm]?[jt]sx?|css|html|py|sh|ps1)$/.test(file);
@@ -18,15 +20,28 @@ export function gitAt(root) {
   return (...args) => execFileSync("git", [...flags, ...args], settings(root)).replace(/\n$/, "");
 }
 
+// The separate design publication is not part of the handbook. Recognize
+// historical links and their Markdown sections, never the wording of a guide.
+const detached = /docs\/trajectory\/|scripts\/(?:reference\/trajectory\.mjs|design-trajectory(?:\.mjs|\/))/;
+const moved = (text) => detached.test(text) || /#(?:chronology\b|graph\/)/.test(text);
+const preview = /https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\/docs\/reference\b/i;
+
 // Only historical handbook rows and drawing templates are addressable.
 // Never use a request as a filesystem path or accept arbitrary Git revspecs.
 export function originalLine(git, ref) {
-  const match = /^([a-f0-9]{40}):(docs\/reference\/[\p{L}\p{N}_-]+\.md|scripts\/reference\/(?:map|process|attention)\.html):([1-9]\d{0,6})$/u.exec(ref);
+  const match = /^([a-f0-9]{10}|[a-f0-9]{40}):(docs\/reference\/[\p{L}\p{N}_-]+\.md|scripts\/reference\/(?:map|process|attention)\.html):([1-9]\d{0,6})$/u.exec(ref);
   if (!match) return;
-  const [, rev, file, line] = match;
+  const [, hash, file, line] = match;
   try {
+    const rev = hash.length === 40 ? hash : git("rev-parse", "--verify", hash + "^{commit}");
     git("merge-base", "--is-ancestor", rev, "HEAD");
-    return git("cat-file", "blob", rev + ":" + file).split("\n")[Number(line)-1];
+    const text = git("cat-file", "blob", rev + ":" + file);
+    let at = Number(line) - 1;
+    for (const section of text.split(/\n(?=## )/)) {
+      const rows = section.split("\n");
+      if (at < rows.length) return moved(section) || preview.test(rows[at]) ? undefined : rows[at];
+      at -= rows.length;
+    }
   } catch { /* Shallow history or an obsolete reference. */ }
 }
 
@@ -62,7 +77,7 @@ function untracked(root, git, inputs) {
   const list = git("ls-files", "-z", "--others", "--exclude-standard").split("\0");
   for (const file of list) {
     // Do not open arbitrary untracked files (saves, .env, local notes, ...).
-    if (!(inSite(file) && (code(file) || file.endsWith(".md"))) && !/^docs\/trajectory\/ledger\/[\w-]+\.json$/.test(file) &&
+    if (!(inSite(file) && (code(file) || file.endsWith(".md"))) &&
         !(code(file) && /^(packages|e2e|scripts)\//.test(file))) continue;
     const target = path.join(root, file);
     if (!fs.lstatSync(target).isFile()) continue;
@@ -70,7 +85,7 @@ function untracked(root, git, inputs) {
     if (text.includes("\0")) continue;
     const added = lines(text);
     files.push({ file, add: added.length, del: 0, untracked: true });
-    if (added.length && (inputs.has(file) || inSite(file)))
+    if (added.length && inputs.has(file))
       patches.set(file, ["@@ -0,0 +1," + added.length + " @@\n+" + added.join("\n+")]);
   }
   return { files, patches };
@@ -121,13 +136,14 @@ function patches(raw) {
   const map = new Map();
   for (const patch of raw.replaceAll("\r\n", "\n").split(/^diff --git /m).slice(1)) {
     const file = /^\+\+\+ b\/(.+)$/m.exec(patch)?.[1] ?? /^--- a\/(.+)$/m.exec(patch)?.[1];
-    if (file) map.set(file, patch.replace(/\n$/, "").split(/^(?=@@ )/m).slice(1));
+    if (!file) continue;
+    map.set(file, patch.replace(/\n$/, "").split(/^(?=@@ )/m).slice(1));
   }
   return map;
 }
 
 // The two git show results are immutable for these exact commits and paths.
-// Clone only the small metadata before attaching worktree and ledger information.
+// Clone only the small metadata before attaching worktree information.
 let last;
 function commitsAt(git, hashes, paths) {
   const key = JSON.stringify([hashes, paths]);
@@ -138,7 +154,9 @@ function commitsAt(git, hashes, paths) {
     ...hashes, "--", ...(opts.includes("-z") ? [] : paths)).split("\x1e").slice(1);
   for (const item of show("--format=%x1e%H %cI %s", "--numstat", "-z")) {
     const [sha, at, ...title] = item.slice(0, item.indexOf("\0")).split(" ");
-    commits[sha] = { at, title: title.join(" "), ...stats(item.slice(item.indexOf("\0") + 1)) };
+    const subject = title.join(" ");
+    const pr = /^Merge pull request #(\d+)\b/.exec(subject)?.[1];
+    commits[sha] = { at, title: subject, pr: pr ? Number(pr) : undefined, ...stats(item.slice(item.indexOf("\0") + 1)) };
   }
   for (const item of show("--format=%x1e%H", "-U2"))
     changes.set(item.slice(0, 40), patches(item.slice(40)));
@@ -146,7 +164,7 @@ function commitsAt(git, hashes, paths) {
   return { commits, changes };
 }
 
-export async function history({ root, revision, git, inputs, base, events, symbols = new Map() }) {
+export async function history({ root, revision, git, inputs, base = defaultBase }) {
   const boundaries = new Set();
   const shallow = path.resolve(root, git("rev-parse", "--git-path", "shallow"));
   if (fs.existsSync(shallow)) for (const h of lines(fs.readFileSync(shallow, "utf8"))) boundaries.add(h);
@@ -159,18 +177,8 @@ export async function history({ root, revision, git, inputs, base, events, symbo
   const origins = await blame(root, revision, files, dirty, fresh.patches, boundaries);
   const recent = lines(git("log", "-8", "--format=%H", revision, "--", ...site))
     .filter((sha) => !boundaries.has(sha));
-  const hashes = new Set(recent), paths = new Set(site), cited = new Map();
-  for (const event of events) {
-    if (!event.sha || boundaries.has(event.sha) || unavailable(event.sha)) continue;
-    hashes.add(event.sha);
-    if (!cited.has(event.sha)) cited.set(event.sha, new Set());
-    for (const id of event.symbols ?? []) {
-      const s = symbols.get(id);
-      if (s?.rev !== event.sha || !code(s.file)) continue;
-      paths.add(s.file);
-      cited.get(event.sha).add(s.file);
-    }
-  }
+  // Only the inputs that supplied a displayed line may contribute patch text.
+  const hashes = new Set(recent), paths = new Set(files);
   const rows = {};
   for (const [id, list] of inputs) {
     rows[id] = list.map(([file, line, kind]) => {
@@ -178,7 +186,7 @@ export async function history({ root, revision, git, inputs, base, events, symbo
       if (!origin) throw Error("Missing Reference blame: " + file + ":" + line);
       const [sha, old, at] = origin;
       if (sha !== "worktree" && sha !== "shallow") hashes.add(sha);
-      if (!inSite(old)) paths.add(old);
+      paths.add(old);
       return { file, line, kind, sha, at, old: old === file ? undefined : old };
     });
   }
@@ -190,10 +198,17 @@ export async function history({ root, revision, git, inputs, base, events, symbo
   changes.set("worktree", new Map([
     ...patches(git("diff", ...diff, "-U2", revision, "--", ...paths)), ...fresh.patches,
   ]));
-  // Embed only Reference diffs, directly cited files and hunks backing a displayed line.
+  // Embed only the patches behind displayed source and reference lines.
   const hunks = [], indexes = new Map();
   function keep(hunk) {
-    if (!indexes.has(hunk)) indexes.set(hunk, hunks.push(hunk) - 1);
+    if (!indexes.has(hunk)) {
+      // Keep the original header and line numbers. If the old side refers to
+      // a retired page, show only the new side; never invent replacement text.
+      const restricted = (text) => moved(text) || preview.test(text);
+      const shown = restricted(hunk) ? hunk.split("\n").filter(line => !line.startsWith("-")).join("\n") : hunk;
+      if (restricted(shown)) return;
+      indexes.set(hunk, hunks.push(shown) - 1);
+    }
     return indexes.get(hunk);
   }
   for (const list of Object.values(rows)) {
@@ -207,18 +222,12 @@ export async function history({ root, revision, git, inputs, base, events, symbo
     }
   }
   for (const [sha, entry] of Object.entries(commits)) {
-    entry.files = entry.files.filter(({ file }) => inSite(file) || cited.get(sha)?.has(file));
+    // Git owns the counts, including deletions. Only a hunk that actually
+    // backs a displayed line may also appear in a commit's file list.
+    entry.files = entry.files.filter(({ file, old }) => inSite(file) && !detached.test(file) && !detached.test(old));
     for (const file of entry.files) {
-      if (!inSite(file.file)) file.evidence = true;
-      file.hunks = (changes.get(sha)?.get(file.file) ?? []).map(keep);
+      file.hunks = (changes.get(sha)?.get(file.file) ?? []).filter(h => indexes.has(h)).map(h => indexes.get(h));
     }
-  }
-  // Hash-to-discussion joins are explicit. Matching paths, titles and dates are not proof.
-  for (const event of events) {
-    const entry = commits[event.sha];
-    if (!entry) continue;
-    (entry.events ??= []).push({ id: event.anchor, title: event.title });
-    if (event.pr) entry.pr = event.pr;
   }
   return { base, cycle: cycle?.totals, rows, commits, recent, hunks, shallow: Boolean(boundaries.size) };
 }

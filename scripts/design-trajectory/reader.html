@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>EMA 设计演进 · Penguin</title>
+<meta name="description" content="从一次调灯的反例出发，读 EMA 的设计取舍、复核结果和对应版本的代码位置。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23171b21'/%3E%3Cpath d='M10 7v18m0-5c0-7 12-3 12-12' fill='none' stroke='%23a3c9ff' stroke-width='2'/%3E%3Cg fill='%2390d7bc'%3E%3Ccircle cx='10' cy='7' r='3'/%3E%3Ccircle cx='10' cy='25' r='3'/%3E%3Ccircle cx='22' cy='7' r='3'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+:root {
+  --bg:#101214; --panel:#171b20; --line:#30353c; --ink:#f0f2f5; --body:#c8cfd8;
+  --muted:#a3afbd; --blue:#a3c9ff; --mint:#90d7bc; --amber:#edc38c; --purple:#c8b7fa;
+  --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+  --split:minmax(0,1.7fr) minmax(0,1fr); --gap:clamp(34px,6vw,84px);
+}
+* { box-sizing:border-box }
+body { margin:0; font:16px/1.8 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  color:var(--ink); background:var(--bg); -webkit-font-smoothing:antialiased }
+h1,h2,p,ol { margin:0; padding:0 }
+a,button,summary { cursor:pointer; color:inherit; text-decoration:none; touch-action:manipulation }
+button,input,select { color:inherit; font:inherit; border:0; background:none; padding:0 }
+button { text-align:left }
+a:hover,button:hover,summary:hover { color:var(--blue) }
+:focus-visible { outline:2px solid var(--blue); outline-offset:4px; border-radius:3px }
+[hidden] { display:none!important }
+::selection { color:white; background:#30547b }
+.wrap { width:min(1120px,91%); margin:auto }
+.row { display:flex; align-items:center; justify-content:space-between; gap:16px }
+.split { display:grid; grid-template-columns:var(--split); column-gap:var(--gap) }
+header { border-bottom:1px solid #272c33 }
+header .wrap { min-height:68px }
+.brand,.back { display:inline-flex; align-items:center; gap:10px }
+.brand { font-size:18px; font-weight:650; letter-spacing:-.03em }
+.brand span { font-size:15px; color:var(--muted); font-weight:500; letter-spacing:.02em }
+.brand span::before { content:"/"; margin-right:12px; color:#5f6976 }
+.back { color:var(--blue); font-size:14px; padding:6px 13px; border:1px solid #35455a; border-radius:8px }
+.back:hover { background:#1c2836; color:#d5e9ff }
+.intro { align-items:center; padding:clamp(35px,4.6vw,66px) 0 }
+.eyebrow { color:var(--blue); font:600 13px/1.5 var(--mono); letter-spacing:.085em }
+h1 { font-size:clamp(33px,3.55vw,49px); line-height:1.32; letter-spacing:-.032em; font-weight:640; margin:14px 0 }
+.intro p { color:var(--body); line-height:1.88; max-width:35em; text-wrap:pretty }
+.guide { list-style:none; position:relative; padding-left:23px; font-size:15px }
+.guide::before { content:""; position:absolute; left:4px; inset-block:16.66%; width:1px; background:#485461 }
+.guide li { position:relative; --tone:var(--blue) }
+.guide li:nth-child(2) { --tone:var(--amber) }
+.guide li:last-child { --tone:var(--mint) }
+.guide li::before,.event::before { content:""; position:absolute; width:9px; height:9px;
+  background:var(--tone); border-radius:50%; box-shadow:0 0 0 5px var(--bg) }
+.guide li::before { top:calc(50% - 4px); left:-23px }
+.guide a { display:grid; align-items:baseline; grid-template-columns:auto 1fr auto; gap:15px; padding:16px 0 }
+.guide li+li a { border-top:1px solid var(--line) }
+.guide b { color:var(--tone); font-size:13px; font-weight:550 }
+.guide a::after { content:"↘"; color:var(--tone) }
+.bar { position:sticky; top:0; z-index:2; background:var(--bg); border-block:1px solid var(--line); min-height:68px }
+#tabs { display:flex; align-items:stretch; gap:clamp(16px,2vw,32px); min-width:0; overflow-x:auto; scrollbar-width:thin }
+#tabs a { font-size:15px; line-height:66px; white-space:nowrap; color:var(--body); border-bottom:2px solid transparent }
+#tabs a:hover,#tabs [aria-current] { color:var(--blue) }
+#tabs [aria-current] { border-color:currentColor }
+#tabs a:focus-visible { outline-offset:-3px }
+.search,select { background:var(--panel); border:1px solid #38414e; border-radius:8px; height:39px; font-size:14px; min-width:0 }
+.search { width:242px; display:flex; align-items:center; gap:9px; padding:0 12px; color:var(--muted); flex-shrink:0 }
+.search:focus-within { border-color:var(--blue) }
+.search input { width:100%; min-width:0; color:var(--ink); outline:0 }
+.search input::placeholder { color:var(--muted) }
+.search svg { flex:none }
+select { display:none; padding:0 6px }
+.hint,footer { font-size:13px; color:var(--muted) }
+.hint { scroll-margin-top:69px; padding:17px 0 7px; gap:6px 18px; flex-wrap:wrap }
+#count { font-variant-numeric:tabular-nums }
+#empty { padding:44px 0; color:var(--body) }
+#empty a,footer a { color:var(--blue) }
+.event { --tone:var(--amber); position:relative; padding:29px 0 32px 26px;
+  border-bottom:1px solid #282f37; scroll-margin-top:87px; overflow-wrap:anywhere }
+.event.decision { --tone:var(--mint) }
+.event::before { top:36px; left:0 }
+.event.decision::before,.guide li:last-child::before { border-radius:1px; transform:rotate(45deg) }
+.event[aria-current]::before { box-shadow:0 0 0 5px color-mix(in srgb,var(--tone) 18%,var(--bg)) }
+.event[aria-current] h2 { color:var(--tone) }
+.event:focus { outline:none }
+.meta,.refs,.locator { display:flex; flex-wrap:wrap; align-items:baseline; gap:5px 14px; color:var(--muted); font-size:13px }
+.meta .kind { color:var(--tone) }
+time { font:12.5px var(--mono); letter-spacing:-.01em }
+h2 { font-size:clamp(20px,1.85vw,25px); font-weight:600; line-height:1.48; margin:9px 0; text-wrap:pretty }
+h2 a::after { content:" #"; color:var(--blue); font:500 .75em var(--mono); opacity:0 }
+h2 a:hover::after,h2 a:focus-visible::after,.event[aria-current] h2 a::after { opacity:1 }
+.note { color:var(--body); line-height:1.91; white-space:pre-line }
+.refs { margin-top:10px; gap:2px 18px }
+.locator,.revision { font:13.5px/1.6 var(--mono); color:var(--blue); min-width:0; padding:5px 0; overflow-wrap:anywhere }
+.locator { gap:0 7px }
+.locator small { font-size:12px; color:var(--muted) }
+.revision { color:var(--purple); padding:0 }
+.locator:hover,.revision:hover { color:#edf5ff; text-decoration:underline; text-underline-offset:4px }
+.relations { align-self:start; font-size:14px; line-height:1.55; min-width:0 }
+.edge { display:grid; grid-template-columns:16px 1fr; gap:1px 7px; margin:0 0 13px; color:#d7e2ee }
+.edge:last-child { margin-bottom:0 }
+.edge small { color:var(--muted); font-size:12.5px }
+.edge .arrow { color:var(--blue); font:16px/1.25 var(--mono); grid-row:span 2 }
+.edge.next .arrow { color:var(--mint) }
+.edge:hover small { color:inherit }
+summary { color:var(--blue); font-size:13px }
+details[open] summary { margin-bottom:13px }
+footer.row { padding:28px 0 48px; align-items:baseline }
+footer a { flex:none }
+#feedback { position:fixed; z-index:4; bottom:max(18px,env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
+  width:max-content; max-width:92%; padding:10px 17px; border-radius:9px; border:1px solid #405552;
+  background:#192625; color:#c1eddc; box-shadow:0 6px 28px #0006; font-size:14px }
+#manual { display:block; margin-top:8px; padding:8px; background:#101718; font:14px var(--mono); width:min(72ch,78vw) }
+#dismiss { margin-left:14px }
+@media(max-width:920px) {
+  :root { --split:minmax(0,1.5fr) minmax(0,1fr); --gap:30px }
+  #tabs { display:none }
+  select { display:block; max-width:43% }
+  .bar { min-height:62px; gap:10px }
+  .search { width:auto; flex:1 1 0 }
+  .search input,select { font-size:16px }
+  .guide a { gap:9px }
+}
+@media(max-width:760px) {
+  .split { display:block }
+  .wrap { width:min(90%,630px) }
+  header .wrap { min-height:58px; gap:10px }
+  .brand { gap:6px; font-size:16px }
+  .brand svg { width:23px }
+  .brand span,.back { font-size:13px }
+  .brand span::before { margin-right:7px }
+  .back { gap:5px; padding:5px 9px }
+  .intro { padding:30px 0 22px }
+  .eyebrow { font-size:12px }
+  h1 { font-size:clamp(25px,7.7vw,34px); margin:12px 0 }
+  .guide { margin-top:15px; font-size:14px; padding-left:20px }
+  .guide li::before { left:-20px }
+  .guide a { padding:11px 0 }
+  .hint { font-size:12px; padding:13px 0 0 }
+  .event { padding:24px 0 26px; scroll-margin-top:69px }
+  .event::before { top:31px }
+  .meta { padding-left:18px; gap:3px 11px }
+  .refs { gap:0 14px }
+  .locator,.revision { padding:8px 0 }
+  .relations { margin-top:14px; padding-left:13px; border-left:1px solid #3a4654 }
+  .edge { margin-bottom:12px }
+  footer.row { flex-wrap:wrap }
+}
+@media(max-width:430px) {
+  .brand span { display:none }
+}
+@media(max-width:380px) {
+  .search { padding:0 8px }
+  .search svg { display:none }
+  .search input::placeholder { font-size:13px }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap row">
+    <a class="brand" href="#top" aria-label="EMA 设计演进首页">
+      <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke-width="2" aria-hidden="true">
+        <path stroke="#a3c9ff" d="M7 6v16m0-5c0-8 14-2 14-11"/>
+        <g fill="#101214"><circle cx="7" cy="5" r="3" stroke="#a3c9ff"/><circle cx="21" cy="5" r="3" stroke="#90d7bc"/><circle cx="7" cy="23" r="3" stroke="#a3c9ff"/></g>
+      </svg>
+      Penguin <span>EMA 设计演进</span>
+    </a>
+    <a class="back" href="/share/design-trajactory/">Penguin 设计演进 <span aria-hidden="true">↗</span></a>
+  </div>
+</header>
+<main class="wrap">
+  <section class="intro split" aria-labelledby="headline">
+    <div>
+      <div class="eyebrow">EMA · DESIGN TRAJECTORY</div>
+      <h1 id="headline">灯已经暗了，<br>这次调灯算完成了吗？</h1>
+      <p>让她调暗灯光，再说一句话。只把灯变暗的时刻提前到她答完之前，旧版的 72 小时经历里就少了一条记录。该用什么来证明她做过这件事？</p>
+    </div>
+    <ol class="guide" id="guide" aria-label="顺着调灯的故事读"></ol>
+  </section>
+  <div class="bar row">
+    <nav id="tabs" aria-label="按主题筛选"></nav>
+    <select id="topic" aria-label="按主题筛选"></select>
+    <label class="search">
+      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6.3"/><path d="m13.2 13.2 4.9 4.9"/></svg>
+      <input id="query" type="search" autocomplete="off" spellcheck="false" placeholder="搜记录、符号或提交" aria-label="搜索标题、正文、代码符号或提交号">
+    </label>
+  </div>
+  <div class="row hint">
+    <span id="count" role="status"></span>
+    <span>点标题定位本条，点符号复制代码位置，点短 SHA 复制版本号。</span>
+  </div>
+  <noscript>请启用 JavaScript 阅读这份内嵌的设计记录。</noscript>
+  <div id="records"></div>
+  <p id="empty" hidden>没有匹配的记录。<a href="#graph">查看全部主题</a></p>
+</main>
+<footer class="wrap row">
+  <span>只标出记录中明确写下的前因与后续。复核时间和 Git 提交时间均不代表发布时间。</span>
+  <a href="#top">回到开头 ↑</a>
+</footer>
+<div id="feedback" hidden>
+  <span id="notice" role="status"></span><button id="dismiss" aria-label="关闭复制提示">×</button>
+  <input id="manual" aria-label="手动复制的内容" readonly hidden>
+</div>
+<script id="data" type="application/json">{{DATA}}</script>
+<script>
+(() => {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const {events, symbols, topics} = JSON.parse($("data").textContent);
+  const ordered = [...events].sort((a,b) => Date.parse(a.at) - Date.parse(b.at));
+  const byId = new Map(ordered.map(e => [e.id,e]));
+  const incoming = new Map(), outgoing = new Map(), rows = new Map();
+  const node = (tag, cls, text) => {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = text;
+    return el;
+  };
+  const pathTo = path => path ? "#graph/" + encodeURIComponent(path) : "#graph";
+  const address = e => pathTo(e.path) + "/" + encodeURIComponent(e.id);
+  const link = (url, cls, text) => Object.assign(node("a", cls, text), {href:url});
+  const topicName = path => topics[path] || path;
+  const stamp = at => new Date(Date.parse(at) + 8*3600000).toISOString().slice(0,19).replace("T"," ");
+
+  // Only recorded edges imply a relationship, including those across topics.
+  for (const e of ordered) {
+    incoming.set(e.id, []);
+    outgoing.set(e.id, []);
+  }
+  for (const e of ordered) {
+    for (const [parent,reason] of e.from || []) {
+      if (!byId.has(parent)) continue;
+      incoming.get(e.id).push({event:byId.get(parent),reason,next:false});
+      outgoing.get(parent).push({event:e,reason,next:true});
+    }
+  }
+  for (const [id, step, label] of [
+    ["lamp-before-answer", "反例", "灯先暗了，记录却不见了"],
+    ["tools-not-silence", "取舍", "把任务收尾和实际动作分开"],
+    ["physical-result", "证据", "调换先后顺序，都只记一次"]
+  ]) {
+    const e = byId.get(id);
+    if (!e) continue;
+    const item = node("li"), a = link(address(e));
+    a.append(node("b", "", step), node("span", "", label));
+    item.append(a);
+    $("guide").append(item);
+  }
+
+  let timer;
+  const feedback = $("feedback"), manual = $("manual");
+  $("dismiss").onclick = () => { feedback.hidden = true; };
+  async function copy(value, what) {
+    clearTimeout(timer);
+    manual.hidden = true;
+    try {
+      await navigator.clipboard.writeText(value);
+      $("notice").textContent = what + "已复制";
+      feedback.hidden = false;
+      timer = setTimeout(() => { feedback.hidden = true; }, 2400);
+    } catch {
+      $("notice").textContent = "请手动复制" + what;
+      manual.value = value;
+      feedback.hidden = manual.hidden = false;
+      manual.focus();
+      manual.select();
+    }
+  }
+  function copier(cls, label, value, what) {
+    const b = node("button", cls, label);
+    b.type = "button";
+    b.title = "复制" + what + "：" + value;
+    b.setAttribute("aria-label", b.title);
+    b.onclick = () => copy(value, what);
+    return b;
+  }
+  function edge({event,reason,next}) {
+    const a = link(address(event), next ? "edge next" : "edge");
+    a.append(node("span", "arrow", next ? "↓" : "↑"),
+      node("small", "", (next ? "后续" : "前因") + " · " + reason), node("span", "", event.title));
+    return a;
+  }
+  function relations(e) {
+    const before = incoming.get(e.id), after = outgoing.get(e.id);
+    const nav = node("nav", "relations");
+    nav.setAttribute("aria-label", "相关记录");
+    const links = before.length && after.length
+      ? [before[0],after[0],...before.slice(1),...after.slice(1)] : [...before,...after];
+    nav.append(...links.slice(0,2).map(edge));
+    if (links.length > 2) {
+      const more = node("details");
+      more.append(node("summary", "", "另有 " + (links.length - 2) + " 条关联"), ...links.slice(2).map(edge));
+      nav.append(more);
+    }
+    return nav;
+  }
+  function record(e) {
+    const refs = (e.symbols || []).filter(key => Object.hasOwn(symbols,key)).map(key => [key,symbols[key]]);
+    const item = node("article", "event split" + (e.clock === "git" ? " decision" : ""));
+    item.dataset.event = e.id;
+    item.tabIndex = -1;
+    const body = node("div"), meta = node("div", "meta"), time = node("time", "", stamp(e.at));
+    time.dateTime = e.at;
+    time.title = ({git:"提交时间",review:"复核时间",pr:"PR 创建时间"}[e.clock] || "记录时间") + " · 北京时间";
+    meta.append(node("span", "kind", e.kind), time);
+    if (!e.kind.includes(topicName(e.path))) meta.append(node("span", "", topicName(e.path)));
+    if (e.pr) meta.append(node("span", "", "PR #" + e.pr));
+    if (e.sha) meta.append(copier("revision", e.sha.slice(0,8), e.sha, "提交号"));
+    const title = node("h2");
+    title.append(link(address(e), "", e.title));
+    body.append(meta, title, node("p", "note", e.note));
+    if (refs.length) {
+      const list = node("div","refs");
+      let revision = e.sha;
+      for (const [key,s] of refs) {
+        const lines = "L" + s.line + (s.end > s.line ? "-L" + s.end : "");
+        const locator = s.rev + ":" + s.file + "#" + lines;
+        const button = copier("locator", s.symbol, locator, "代码位置");
+        button.dataset.symbol = key;
+        button.setAttribute("aria-label", s.symbol + "，" + button.title);
+        button.append(node("small", "", lines));
+        if (s.rev !== revision) list.append(copier("revision", "对照 " + s.rev.slice(0,8), s.rev, "提交号"));
+        revision = s.rev;
+        list.append(button);
+      }
+      body.append(list);
+    }
+    item.append(body);
+    if (incoming.get(e.id).length || outgoing.get(e.id).length) item.append(relations(e));
+    const terms = [e.title,e.note,e.kind,topicName(e.path),e.path,e.sha,e.pr && "#" + e.pr,
+      ...refs.flatMap(([,s]) => [s.file,s.module,s.symbol,s.rev,s.kind])].join(" ").toLowerCase();
+    rows.set(e.id, {item,terms});
+    return item;
+  }
+  $("records").append(...ordered.map(record));
+
+  const tabs = new Map(), query = $("query"), select = $("topic");
+  for (const [path,label] of [["","全部主题"],...Object.entries(topics)]) {
+    const a = link(pathTo(path), "", label);
+    tabs.set(path,a);
+    $("tabs").append(a);
+    select.add(new Option(label,path));
+  }
+  let topic = "", current = "";
+  function filter() {
+    const q = query.value.trim().toLowerCase();
+    let count = 0;
+    for (const e of ordered) {
+      const {item,terms} = rows.get(e.id);
+      item.hidden = Boolean(topic && e.path !== topic) || !terms.includes(q);
+      if (!item.hidden) count++;
+      if (e.id === current) item.setAttribute("aria-current","location");
+      else item.removeAttribute("aria-current");
+    }
+    $("count").textContent = count + " 条记录 · 北京时间";
+    $("empty").hidden = count !== 0;
+  }
+  function route() {
+    const [root, rawPath, rawId] = location.hash.slice(1).split("/");
+    let path = "", id = "";
+    if (root === "graph") {
+      try {
+        path = decodeURIComponent(rawPath || "");
+        id = decodeURIComponent(rawId || "");
+      } catch { path = id = ""; }
+    }
+    topic = tabs.has(path) ? path : "";
+    const target = byId.get(id);
+    current = target && target.path === topic ? id : "";
+    document.title = (current ? target.title + " · " : "") + "EMA 设计演进 · Penguin";
+    query.value = "";
+    select.value = topic;
+    for (const [key,a] of tabs) {
+      if (key === topic) a.setAttribute("aria-current","page");
+      else a.removeAttribute("aria-current");
+    }
+    filter();
+    if (current) {
+      const {item} = rows.get(current);
+      item.querySelector("details")?.setAttribute("open","");
+      item.focus({preventScroll:true});
+      item.scrollIntoView({block:"start"});
+    } else if (root === "graph") {
+      $("count").parentElement.scrollIntoView({block:"start"});
+    } else {
+      window.scrollTo(0,0);
+    }
+  }
+  select.onchange = () => { location.hash = pathTo(select.value); };
+  query.oninput = filter;
+  query.onkeydown = e => {
+    if (e.key !== "Enter" || e.isComposing) return;
+    const hits = ordered.filter(e => !rows.get(e.id).item.hidden);
+    if (hits.length === 1) location.hash = address(hits[0]);
+  };
+  document.addEventListener("click", e => {
+    const a = e.target.closest("a");
+    if (a && a.getAttribute("href") === location.hash && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      e.preventDefault();
+      route();
+    }
+  });
+  window.addEventListener("hashchange",route);
+  route();
+})();
+</script>
+</body>
+</html>

@@ -8,7 +8,6 @@ import ts from "typescript";
 import { catalog } from "./reference/catalog.mjs";
 import { penguin, renderTypeScript, origins } from "./reference/penguin.mjs";
 import { gitAt, history, originalLine } from "./reference/history.mjs";
-import { ledger, snapshots, reports } from "./reference/trajectory.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const folder = "docs/reference";
@@ -116,10 +115,7 @@ async function reference() {
   }
   const packages = catalog({ root, read, ast, declaration, add, guidesBySymbol });
   const { symbolMap, bundle, bindLinks, routes } = penguin(pages, revision, slug);
-  for (const [id, label, title] of [
-    ["changes", "参考变更", "Reference changes"],
-    ["chronology", "设计轨迹", "Design Trajectory"],
-  ]) pages.set(id, { id, section: "参考手册", label, title, body: "" });
+  pages.set("changes", { id: "changes", section: "参考手册", label: "参考变更", title: "Reference changes", body: "" });
   const url = (file, at) => repo + file + (at ? "#L" + at : "");
   function link(raw, target) {
     const code = raw.startsWith("`") && raw.endsWith("`");
@@ -129,7 +125,7 @@ async function reference() {
     if (guide)
       id = (guide[1] === "README" ? "overview" : guide[1]) + (guide[2] ? ":" + guide[2] : "");
     if (id) {
-      if (!pages.has(id.split(":")[0]) && !id.startsWith("graph/"))
+      if (!pages.has(id.split(":")[0]))
         throw Error("Missing reference page " + target);
       links.set(`[${raw}](${target})`, { id });
       return `<a href="#${esc(id)}">${label}</a>`;
@@ -281,10 +277,8 @@ async function reference() {
   for (const rows of inputs.values())
     for (const [file] of rows)
       if (!fileLines.has(file)) fileLines.set(file, read(file).split("\n"));
-  const { base, symbols, events } = ledger(root, read);
-  const trace = await history({ root, revision, git, inputs, base, events, symbols });
-  snapshots(root, symbols, sources, fileLines, trace.shallow);
-  articles.push(...reports({ events, symbols, pages, esc, repository }));
+  const trace = await history({ root, revision, git, inputs });
+  articles.push(template("changes.html"));
   const data = { packages, sources, pages: [...pages.values()], repo, revision, dirty, trace };
   const parts = {
     CSS: template("viewer.css"),
@@ -298,7 +292,6 @@ async function reference() {
     return parts[k];
   });
   const anchors = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
-  for (const e of events) if (e.sha) anchors.add("changes:commit:" + e.sha);
   for (const [, key] of html.matchAll(/href="#([^"]+)"/g)) {
     if (!pages.has(key) && !anchors.has(key)) throw Error("Broken reference anchor: #" + key);
   }
@@ -307,7 +300,7 @@ async function reference() {
     fileLines,
     bundle,
     routes,
-    info: `${pages.size} pages · ${packages.length} packages · ${sources.length} source locations · ${[...inputs.values()].flat().length} traced lines · ${events.length} decisions · ${revision.slice(0, 8)}${dirty ? " + worktree" : ""}`,
+    info: `${pages.size} pages · ${packages.length} packages · ${sources.length} source locations · ${[...inputs.values()].flat().length} traced lines · ${revision.slice(0, 8)}${dirty ? " + worktree" : ""}`,
   };
 }
 

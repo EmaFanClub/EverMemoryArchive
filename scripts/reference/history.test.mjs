@@ -5,7 +5,6 @@ import path from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { gitAt, history, originalLine } from "./history.mjs";
-import { ledger, snapshots } from "./trajectory.mjs";
 import { mdPathToSpaRoute, penguin, renderTypeScript } from "./penguin.mjs";
 
 test("Reference attribution: a rename, an edit, a deletion and a new page in an isolated tiny repository", async (t) => {
@@ -34,17 +33,18 @@ test("Reference attribution: a rename, an edit, a deletion and a new page in an 
   const manual = "# 手册\n说明一\n说明二\n说明三\n说明四\n说明五\n说明六\n说明七\n说明八\n说明九\n说明十\n";
   write(first, manual);
   write(code, "export const title = '最初';\n");
-  const base = checkpoint("原始版本");
+  const base = checkpoint("原始版本，参见 #11");
   fs.renameSync(path.join(root, first), path.join(root, now));
   const edited = manual.replace("说明二", "已提交");
   write(now, edited);
   write(code, "export const title = '当前';\nexport const n = 1;\n");
-  const revision = checkpoint("更名，修改说明和代码");
-  const events = [{ sha: revision, anchor: "graph/actor/example", title: "改动", pr: 7 }];
+  const revision = checkpoint("Merge pull request #7 from fixture/rename");
   const inputs = new Map([["now", [1, 3, 4].map((i) => [now, i, "手册"])]]);
-  const inspect = () => history({ root, git, revision, inputs, base, events });
+  const inspect = () => history({ root, git, revision, inputs, base });
   assert.equal(originalLine(git, base + ":" + first + ":3"), "说明二");
   assert.equal(originalLine(git, revision + ":" + now + ":3"), "已提交");
+  assert.equal(originalLine(git, revision.slice(0, 10) + ":" + now + ":3"), "已提交");
+  assert.equal(originalLine(git, revision.slice(0, 9) + ":" + now + ":3"), undefined);
   for (const ref of [base + ":" + code + ":1", base + ":docs/reference/../README.md:1", "HEAD:" + now + ":3", base + ":" + first + ":99"])
     assert.equal(originalLine(git, ref), undefined);
   const committed = await inspect();
@@ -67,73 +67,54 @@ test("Reference attribution: a rename, an edit, a deletion and a new page in an 
   assert.match(inProgress.hunks[inProgress.rows.extra[0].hunk], /\+未跟踪$/);
   assert.deepEqual(inProgress.commits.worktree.totals, { site: [3, 2], code: [1, 0], all: [4, 2] });
   assert.deepEqual(inProgress.cycle, { site: [4, 3], code: [3, 1], all: [7, 4] });
-  assert.equal(inProgress.commits[revision].events.length, 1);
   assert.doesNotMatch(JSON.stringify(inProgress), /not-a-source-file|test@invalid/);
 
-  const symbol = {
-    rev: base, blob: git("rev-parse", base + ":" + code), file: code, kind: "const",
-    module: "actor", symbol: "title", marker: "export const title", line: 1, end: 1,
-  };
-  const event = {
-    id: "sample", path: "actor", clock: "review", at: "2025-01-10T00:00:00Z",
-    kind: "复核", title: "标题", note: "说明", symbols: ["ref"], from: [],
-  };
-  const batch = { id: "example", base, symbols: { ref: symbol }, events: [event] };
-  const readBook = () => ledger(root, (file) => fs.readFileSync(path.join(root, file), "utf8"));
-  const journal = "docs/trajectory/ledger/00001-test.json";
-  write(journal, JSON.stringify(batch));
-  const book = readBook(), sources = [];
-  snapshots(root, book.symbols, sources, new Map(), false);
-  assert.equal(book.events[0].anchor, "graph/actor/sample");
-  assert.match(sources[0].lines[0], /最初/);
-  write("docs/trajectory/ledger/00002-test.json", JSON.stringify({
-    id: "implementation",
-    symbols: { changed: { ...symbol, rev: revision, blob: git("rev-parse", revision + ":" + code), end: 2 } },
-    events: [{ ...event, id: "done", clock: "git", sha: revision, at: "2025-01-10T01:00:00Z",
-      from: [["sample", "回到最初的问题"]], symbols: ["changed"] }],
-  }));
-  const appended = readBook();
-  assert.equal(appended.base, base);
-  assert.deepEqual(appended.events[0].next, [["done", "回到最初的问题"]]);
-  const report = await history({ root, git, revision, inputs, ...appended });
-  assert.deepEqual(report.cycle, { site: [4, 3], code: [3, 1], all: [9, 4] });
-  assert.equal(report.recent[0], revision);
-  assert.equal(report.commits[revision].events[0].id, "graph/actor/done");
-  const cited = report.commits[revision].files.find((file) => file.evidence);
-  assert.equal(cited.file, code);
-  assert.match(report.hunks[cited.hunks[0]], /\+export const title = '当前'/);
-  book.symbols.get("ref").blob = "0".repeat(40);
-  assert.throws(() => snapshots(root, book.symbols, [], new Map(), false), /source drift/);
-  event.from = [["missing", "引用了不存在的节点"]];
-  write(journal, JSON.stringify(batch));
-  assert.throws(readBook, /trajectory edge/);
+  assert.equal(inProgress.recent[0], revision);
 });
 
-test("Line permalinks follow original Git lines, never reuse a changed row, and quote unsaved text", () => {
-  const viewer = {};
-  runInNewContext(fs.readFileSync(new URL("./review.js", import.meta.url), "utf8"), viewer);
-  const row = { sha: "1".repeat(40), file: "docs/reference/甲+乙.md", at: 18 };
-  const params = hash => new URLSearchParams(new URL(hash, "http://localhost/docs/reference").hash.split("?")[1]);
+const viewer = {};
+runInNewContext(fs.readFileSync(new URL("./review.js", import.meta.url), "utf8"), viewer);
+const row = { sha: "1".repeat(40), file: "docs/reference/甲+乙.md", at: 18 };
+const changed = { ...row, sha: "2".repeat(40) };
+function target(hash, rows, lines = []) {
+  const [key, query] = hash.slice(1).split("?");
+  return viewer.lineTarget(key, new URLSearchParams(query), rows, lines)?.index;
+}
+
+test("Handbook links follow Git's original row after insertions and renames", () => {
   const link = viewer.lineHash("overview", 19, row, false);
-  const query = params(link);
-  assert.equal(query.get("src"), row.sha + ":" + row.file + ":18");
-  assert.ok(!query.has("text"));
+  assert.equal(link, "#overview:L19@1111111111.18");
+  assert.equal(viewer.lineHash("overview", 18, row, false), "#overview:L18@1111111111");
   const moved = { ...row, old: row.file, file: "docs/reference/新名.md" };
-  const changed = { ...row, sha: "2".repeat(40) };
   const rows = Array(19).fill(changed);
-  assert.equal(viewer.lineIndex(19, query, [...rows, moved], []), 19);
-  assert.equal(viewer.lineIndex(19, query, rows, []), -1);
-  const text = "茶 (半杯) & + #? % <script>";
-  const pending = viewer.lineHash("attention", 1, { ...row, sha: "worktree" }, true, text);
-  assert.doesNotMatch(pending, /[()]/);
-  const quoted = params(pending);
-  assert.equal(quoted.get("text"), text);
-  assert.equal(quoted.get("diagram"), "1");
-  assert.equal(viewer.lineIndex(1, quoted, [row, changed], ["其他", text]), 1);
-  assert.equal(viewer.lineIndex(1, quoted, [row, changed, row], ["其他", text, text]), -1);
-  const generated = params(viewer.lineHash("http", 1, row, false, "route"));
-  assert.equal(viewer.lineIndex(1, generated, [row, row], ["type", "route"]), 1);
-  assert.equal(viewer.lineIndex(1, generated, [row], ["type"]), -1);
+  assert.equal(target(link, [...rows, moved]), 19);
+  assert.equal(target(link, rows), -1);
+  assert.equal(target(link, [{ ...row, at: 19 }]), -1);
+  assert.equal(target("#overview:L2", rows), 1);
+  assert.equal(target("#overview:L20", rows), -1);
+  assert.equal(target("#overview:chapter:L1", rows), undefined);
+  assert.equal(target("#overview:L0", rows), undefined);
+  const src = row.sha + ":" + row.file + ":18";
+  const old = "#overview:L19?" + new URLSearchParams({src});
+  assert.equal(target(old, [...rows, moved]), 19);
+  assert.equal(target(old, rows), -1);
+});
+
+test("Draft, diagram and generated links use a short tag, not a copy of the text", () => {
+  const text = "茶 (半杯) & + #? % <script>".repeat(40);
+  const link = viewer.lineHash("attention", 1, {...row, sha:"worktree"}, true, text);
+  assert.match(link, /^#attention:D1~[a-z0-9]{1,7}$/);
+  const old = "#attention:L1?" + new URLSearchParams({src:"worktree:" + row.file + ":1", diagram:"1", text});
+  for (const hash of [link, old]) {
+    assert.equal(target(hash, [row, changed], ["其他", text]), 1);
+    assert.equal(target(hash, [row, changed, row], ["其他", text, text]), -1);
+    assert.equal(target(hash, [row, changed], [text, text]), 0);
+    assert.equal(target(hash, [row], ["已移除"]), -1);
+  }
+  const generated = viewer.lineHash("interfaces/Example", 1, row, false, "type");
+  assert.match(generated, /^#interfaces\/Example:L1~[a-z0-9]{1,7}$/);
+  assert.equal(target(generated, [row, row], ["route", "type"]), 1);
+  assert.equal(target(generated, [row], ["route"]), -1);
 });
 
 test("Penguin Markdown and link indexes: resolvable targets and true type names only", () => {

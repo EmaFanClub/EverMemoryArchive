@@ -91,7 +91,8 @@ th { background: var(--soft); font-size: 13px; white-space: nowrap; font-weight:
 td { border-top: 1px solid var(--line) }
 td:first-child { min-width: 112px }
 tr:hover { background: var(--soft) }
-tr:target { background: var(--tint); box-shadow: inset 3px 0 var(--blue) }
+tr:target, tr.linked-line { background: var(--tint); box-shadow: inset 3px 0 var(--blue) }
+tr.linked-line > th { background: transparent }
 article pre { background: var(--soft); padding: 18px; font: 13px/1.7 var(--mono); tab-size: 2 }
 #pager { display: flex; gap: 24px; margin-top: 42px; border-top: 1px solid var(--line); padding-top: 20px; font-size: 14px }
 #pager a:last-child:not(:first-child), #pager a:only-child[href="#maintain"] { margin-left: auto; text-align: right }
@@ -110,7 +111,8 @@ article pre { background: var(--soft); padding: 18px; font: 13px/1.7 var(--mono)
 .flowgrid a svg { color: var(--mid); width: 20px; height: 20px }
 .flowgrid small { display: block; font-size: 12px; color: var(--mid); font-weight: normal }
 .inlets { display: grid; gap: 13px }
-.flowgrid .hub { display: flex; flex-direction: column; height: 128px; text-align: center; background: var(--tint); border-color: var(--wire); color: var(--blue); gap: 7px; font-size: 16px }
+.flowgrid .hub { flex-direction: column; min-width: 0; height: auto; min-height: 128px; padding: 12px 8px; text-align: center; background: var(--tint); border-color: var(--wire); color: var(--blue); gap: 7px; font-size: 16px }
+.flowgrid .hub > * { flex: none; max-width: 100% }
 .hub svg { color: var(--blue) !important; width: 24px !important; height: 24px !important }
 .map .hub code { padding: 0; background: none; border: none; font-size: 11px; font-weight: normal }
 .wire { display: block; width: 100%; height: 152px; stroke: var(--wire); stroke-width: 1.6 }
@@ -237,8 +239,9 @@ mark { background: none; color: var(--blue); font-weight: 600 }
   .inlets, .outlets { width: 100%; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px }
   .flowgrid a:not(.hub) { padding: 6px 1px; flex-direction: column; text-align: center; height: auto; gap: 4px; font-size: 12px }
   .flowgrid small { font-size: 10px }
-  .flowgrid .hub { width: 68%; height: auto; padding: 12px 0; gap: 10px; font-size: 14px; flex-direction: row }
-  .hub code, .inputs, .output { display: none }
+  .flowgrid .hub { width: 68%; min-height: 0; gap: 4px 10px; font-size: 14px; flex-flow: row wrap }
+  .flowgrid .hub code { flex-basis: 100% }
+  .inputs, .output { display: none }
   .inlets::after, .outlets::before { content: "↓"; grid-column: 1/-1; display: block; text-align: center; color: var(--wire); line-height: 21px }
   .inlets::after { margin-bottom: 5px }
   .outlets { grid-template-columns: 1fr 28px 1fr }
@@ -275,7 +278,7 @@ mark { background: none; color: var(--blue); font-weight: 600 }
   #version { display: none }
 }
 
-/* Git and ledger views share the handbook's typography and compact, line-addressable links. */
+/* Git views share the handbook's typography and compact, line-addressable links. */
 #trace-link { flex: none }
 #blame { display: flex; gap: 6px; align-items: center; flex: none; padding: 6px 10px; border: 1px solid var(--stroke); border-radius: 7px; font-size: 13px; color: var(--ink) }
 #blame svg { width: 15px; height: 15px }
@@ -305,8 +308,17 @@ mark { background: none; color: var(--blue); font-weight: 600 }
 [data-ref-line] > :last-child:is(td,th) > .permalink { right: 5px; top: 8px }
 pre [data-ref-line] > .permalink { position: static; margin-left: 8px }
 p > [data-ref-line] { display: block }
-.linked-line, .line-note { background: var(--tint); box-shadow: inset 3px 0 var(--blue); scroll-margin-block: calc(var(--head) + 24px) }
-.line-note { margin: 8px 0 18px; padding: 10px 14px; font-size: 14px }
+.linked-line, .line-note { scroll-margin-block: calc(var(--head) + 24px) }
+/* Paint in the margin, never over the first glyph or inside the text measure. */
+.linked-line:not(tr) { position: relative; isolation: isolate }
+.linked-line:not(tr)::before {
+  content: ""; position: absolute; inset: -3px -6px -3px -11px; z-index: -1; pointer-events: none;
+  border-left: 3px solid var(--blue); border-radius: 5px; background: var(--tint)
+}
+li.linked-line::before { left: calc(-1.5em - 11px) }
+p > span.linked-line::before, .diagram-line.linked-line::before { inset-block: 0 }
+h2.linked-line::before { bottom: 0 }
+.line-note { margin: 8px 0 18px; padding: 10px 14px; font-size: 14px; background: var(--tint); box-shadow: inset 3px 0 var(--blue) }
 .line-note code { display: block; white-space: pre-wrap; overflow-wrap: anywhere }
 .line-info .permalink { margin: 8px 14px 0 0 }
 .trace-row { display: grid; grid-template-columns: minmax(0, 1fr) 28px; align-items: start }
@@ -320,6 +332,7 @@ p > [data-ref-line] { display: block }
   .blaming :is(h1,h2,p,li,span)[data-ref-line]:not(pre *) { position: relative; padding-left: calc(var(--gutter) + 10px) }
   .blaming :is(h1,h2,p,li,span)[data-ref-line]:not(pre *) > .age { position: absolute; top: 1px; left: 0 }
   .blaming > :is(ol,ul) { margin-left: var(--gutter) }
+  .blaming li.linked-line::before { left: calc(-1.5em - 11px - var(--gutter)) }
   .blaming li[data-ref-line]:not(pre *) { padding-left: 0 }
   .blaming li[data-ref-line]:not(pre *) > .age { left: calc(-1 * var(--gutter) - 1.5em) }
 }
@@ -329,12 +342,12 @@ p > [data-ref-line] { display: block }
   .blaming :is(h1,h2,p,li,span)[data-ref-line]:not(pre *) > .age { display: block; margin-top: 3px }
   .blaming .when { width: auto }
 }
-.subtle, .stamp, .edge, .evidence, .file-stat { font-size: 13px; color: var(--mid); line-height: 1.65 }
-#impact, #topics { margin: 17px 0 22px }
+.subtle, .evidence, .file-stat { font-size: 13px; color: var(--mid); line-height: 1.65 }
+#impact { margin: 17px 0 22px }
 #impact { border-block: 1px solid var(--line); padding: 7px 0 13px }
 #impact .subtle { margin: 9px 0 }
 .impact-row { display: flex; gap: 3px 15px; flex-wrap: wrap; justify-content: space-between; padding: 6px 0; font-size: 14px }
-.totals, .evidence, .line-choice, #topics { display: flex; align-items: center; gap: 4px 14px; flex-wrap: wrap }
+.totals, .evidence, .line-choice { display: flex; align-items: center; gap: 4px 14px; flex-wrap: wrap }
 .evidence:empty, #picked:empty { display: none }
 .totals { font-size: 13px; color: var(--mid) }
 .delta { font: 13px var(--mono); white-space: nowrap; margin-left: 3px }
@@ -346,7 +359,7 @@ p > [data-ref-line] { display: block }
 .revision-info strong { display: block; margin-bottom: 4px }
 .revision-info .totals { margin-top: 4px }
 #picked, .recent-change { border-bottom: 1px solid var(--line); padding: 18px 0 }
-#picked, .decision { scroll-margin-top: calc(var(--head) + 18px) }
+#picked { scroll-margin-top: calc(var(--head) + 18px) }
 .file-stat { display: flex; justify-content: space-between; gap: 12px; margin-top: 8px; font: 12px/1.65 var(--mono) }
 .file-stat > a { flex: none }
 .file-stat details { flex: 1; min-width: 0 }
@@ -371,19 +384,6 @@ pre.patch { overflow: auto; border: 1px solid var(--line); border-radius: 8px;  
 .patch .added { background: #15b18319 }
 .patch .removed { background: #e7235417 }
 .patch .focus-line { box-shadow: inset 3px 0 var(--green); background: #15b18330; color: var(--ink) }
-#topics { gap: 5px 8px; font-size: 13px; color: var(--mid) }
-#topics button { padding: 4px 9px; border-radius: 6px }
-#topics button[aria-pressed=true] { background: var(--tint); color: var(--blue); font-weight: 600 }
-.decision { position: relative; padding: 0 0 31px 22px; border-left: 1px solid var(--stroke); margin-left: 5px }
-.decision::before { content: ""; position: absolute; left: -5px; top: 6px; width: 7px; height: 7px; background: var(--bg); border: 1px solid var(--wire); border-radius: 50% }
-.decision:target::before { background: var(--blue); box-shadow: 0 0 0 5px var(--tint) }
-.decision .stamp { letter-spacing: .01em; font-size: 12px }
-.decision h3 { margin: 5px 0 8px; font-size: 18px; line-height: 1.55 }
-.decision h3 a { color: var(--ink) }
-.decision:target h3 a { color: var(--blue) }
-.decision .evidence { margin: 9px 0 }
-.edge { margin-top: 4px }
-.edge span { color: var(--mid); margin-right: 4px }
 @media (min-width: 861px) and (max-width: 1050px) {
   #global { gap: 12px; margin-left: 0 }
   .top { gap: 12px }
@@ -393,8 +393,6 @@ pre.patch { overflow: auto; border: 1px solid var(--line); border-radius: 8px;  
   #rows .line { grid-template-columns: 3ch 1fr; column-gap: 7px; row-gap: 0; font-size: 12px }
   .line span:last-child { grid-column: 2 }
   .line-info { padding: 9px }
-  .decision { padding-left: 15px }
-  .decision h3 { font-size: 17px }
   .totals { gap: 3px 9px }
   .line-choice { gap: 7px }
 }
