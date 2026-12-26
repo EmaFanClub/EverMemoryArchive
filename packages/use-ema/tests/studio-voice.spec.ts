@@ -94,6 +94,22 @@ describe("Studio voice, without an actor or QQ", () => {
     expect(JSON.stringify(calls)).not.toMatch(/never|hidden|stage/);
     expect(readFileSync(file)).toEqual(original);
   });
+  it("uses the saved Studio delivery only for WebUI chat and untagged legacy bubbles", async () => {
+    const { select, save, base, calls } = fixture();
+    for (const [origin, styled] of [
+      [{ world: "webui", channel: "webui:chat" }, true],
+      [{}, true],
+      [{ world: "hd0", channel: "hd0:room" }, false],
+      [{ world: "webui", channel: "other" }, false],
+      [{ channel: "webui:chat" }, false],
+    ] as const) {
+      save([{ ...base, ...origin, delivery: "joy.clear" }]);
+      expect((await select()).status).toBe(200);
+      const voice = calls.at(-1)!.voice_setting;
+      expect(voice.emotion).toBe(styled ? "happy" : undefined);
+      expect(voice.speed).toBe(styled ? 1.04 : 1);
+    }
+  });
   it("will not create or reset a missing session, or use another speaker's bubble", async () => {
     const { select, save, base, calls, file } = fixture();
     expect((await select()).status).toBe(404);

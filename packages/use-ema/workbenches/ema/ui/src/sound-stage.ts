@@ -1,4 +1,5 @@
-import { deliveryFrame, isDelivery } from "../../../../src/services/delivery.js";
+import { deliveryFrame, isDelivery, isStudioSource } from "../../../../src/services/delivery.js";
+import type { ChatMessageItem } from "./types.js";
 import { deliveryTrack, readingMs } from "./delivery-track.js";
 export { deliveryFrame };
 import { portraitKey, portraitStore, choosePortrait, snapshot, type Portrait } from "./portrait.js";
@@ -142,7 +143,7 @@ export function mouthLevel(samples: Float32Array, start: number, rate: number): 
 }
 
 // Only a send made after the user opted in can start automatic speech.
-// Not a chat observer: history, world events and re-renders never call this.
+// History, other channels and re-renders never start a Studio turn.
 export function beginStudioReply() {
   const checkbox = element("ema-auto-speech") as HTMLInputElement | null;
   if (
@@ -159,7 +160,7 @@ export function beginStudioReply() {
     speak = checkbox.checked,
     target = stage;
   const before = new Set(state.chat?.messages?.map((m) => m.id));
-  return (reply?: { id?: string; role?: string; speaker?: string; world?: string }) => {
+  return (reply?: Partial<ChatMessageItem>) => {
     if (
       epoch !== speechEpoch ||
       !checkbox.isConnected ||
@@ -168,13 +169,14 @@ export function beginStudioReply() {
       document.hidden ||
       reply?.role !== "companion" ||
       reply.speaker !== owner ||
-      reply.world ||
+      !isStudioSource(reply) ||
       !reply.id ||
       before.has(reply.id)
     )
       return turn?.cancel();
     const saved = state.chat?.messages.find((m) => m.id === reply.id);
-    if (saved?.role !== "companion" || saved.speaker !== owner || saved.world)
+    if (saved?.role !== "companion" || saved.speaker !== owner ||
+        saved.world !== reply.world || saved.channel !== reply.channel)
       return turn?.cancel();
     if (speak) void play(reply.id, turn);
     else {
@@ -206,7 +208,8 @@ async function play(id: string, turn?: ReturnType<typeof motion.listen>) {
     const ac = (ctx ??= new AudioContext());
     if (ac.state !== "running") await ac.resume();
     if (!current()) return;
-    const key = JSON.stringify([who, id, msg.at, msg.text, msg.delivery]);
+    const delivery = isStudioSource(msg) ? msg.delivery : undefined;
+    const key = JSON.stringify([who, id, msg.at, msg.text, delivery]);
     let buffer = last?.key === key ? last.audio : undefined;
     if (!buffer) {
       const res = await fetch(apiUrl("persona/voice"), {
@@ -244,7 +247,6 @@ async function play(id: string, turn?: ReturnType<typeof motion.listen>) {
     source.connect(ac.destination);
     const samples = buffer.getChannelData(0),
       rate = buffer.sampleRate;
-    const delivery = msg.world ? undefined : msg.delivery;
     // Plan once against this exact buffer. Reuse its clock, never shift the jaw.
     const pose =
       (stage || turn) && isDelivery(delivery)

@@ -143,10 +143,9 @@ describe("Studio delivery", () => {
       await vi.waitFor(() => expect(rig.mounted).toHaveBeenCalledOnce());
       beginStudioReply()?.(old);
       expect(frame).toBeUndefined();
-      beginStudioReply()?.({ ...old, id: "world", world: "qqbot" });
-      expect(frame).toBeUndefined();
+      const webui = { world: "webui", channel: "webui:chat" };
       const receive = beginStudioReply();
-      const next = { ...old, id: "new", delivery: "care.soft" };
+      const next = { ...old, ...webui, id: "new", delivery: "care.soft" };
       state.chat.messages.push(next);
       receive?.(next);
       expect(frame).toBeTypeOf("function");
@@ -157,8 +156,29 @@ describe("Studio delivery", () => {
       expect(frame).toBeUndefined();
       expect(rig.pose).toHaveBeenLastCalledWith([0, 0, 0, 0]);
       elem("ema-auto-speech").checked = true;
+      beginStudioReply()?.(next); // Already displayed; not a fresh answer.
+      for (const origin of [
+        { world: "qqbot", channel: "qqbot:group:test" },
+        { world: "hd0", channel: "hd0:room" },
+        { world: "studio", channel: "studio:chat" },
+        { world: "webui", channel: "web:chatroom:a" },
+        { world: "webui" },
+        { channel: "webui:chat" },
+      ]) {
+        const other = { ...old, ...origin, id: "other-" + state.chat.messages.length };
+        const deliver = beginStudioReply();
+        state.chat.messages.push(other);
+        deliver?.(other);
+      }
+      const mismatch = beginStudioReply();
+      state.chat.messages.push({ ...old, id: "mismatch" });
+      mismatch?.({ ...old, ...webui, id: "mismatch" });
+      const switched = beginStudioReply();
+      state.chat.messages.push({ ...old, ...webui, id: "switched", speaker: "b" });
+      switched?.({ ...old, ...webui, id: "switched" });
+      expect(fetch).not.toHaveBeenCalled();
       const auto = beginStudioReply();
-      const voiced = { ...old, id: "spoken" };
+      const voiced = { ...old, ...webui, id: "spoken" };
       state.chat.messages.push(voiced);
       auto?.(voiced);
       await vi.waitFor(() => expect(source.onended).toBeTypeOf("function"));

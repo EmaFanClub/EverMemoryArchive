@@ -98,6 +98,7 @@ export interface ChatMessageItem {
   worldReceipt?: { label?: string; stage: string };
   delivery?: unknown;
   world?: string;
+  channel?: string;
   id?: string;
   role: "user" | "assistant" | string;
   speaker?: string;

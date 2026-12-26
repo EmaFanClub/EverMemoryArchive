@@ -8,6 +8,14 @@ const styles = {
   anger: { emotion: "angry", tempo: 1, eyes: 0, form: -0.3, gaze: 0.02 },
 } as const;
 export type Delivery = `${keyof typeof styles}.${"soft" | "clear"}`;
+
+// The WebUI reply and the saved bubble must agree. Only legacy bubbles
+// without either source field had Studio delivery before routes were tagged.
+export function isStudioSource({ world, channel }: { world?: string; channel?: string }) {
+  return (world === "webui" && channel === "webui:chat") ||
+    (world === undefined && channel === undefined);
+}
+
 export function isDelivery(value: unknown): value is Delivery {
   if (typeof value !== "string" || value.length > 16) return false;
   const pieces = value.split(".");
