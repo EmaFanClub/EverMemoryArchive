@@ -70,6 +70,7 @@ export async function runActorSession<T extends { sessionId: string }>(
   // A fallback after 404 can fit a different slice than the warm prompt.
   function commit(latest: ActorLog, append: () => void, episodes = target.episodes) {
     const end = latest.messages.length;
+    const stored = latest.actorSession;
     if (latest.personaId !== start.personaId || latest.agentId !== start.agentId ||
         latest.resetId !== start.resetId || end < before) throw Error("Actor archive changed");
     append();
@@ -82,7 +83,8 @@ export async function runActorSession<T extends { sessionId: string }>(
       ...(!transient && remembered ? { episodes: remembered } : {}),
     };
     latest.actorSession = next;
-    return end !== next.seen || JSON.stringify(previous) !== JSON.stringify(next);
+    // Even a silent turn must restore the handle withdrawn before submission.
+    return end !== next.seen || JSON.stringify(stored) !== JSON.stringify(next);
   }
   return { result, commit };
 }
