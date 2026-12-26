@@ -277,7 +277,7 @@ export async function loadActivitySummary(): Promise<void> {
       render([
         {label:"当前活动", val:labels[a.activity] ?? hd0Labels[a.activity] ?? "—"},
         {label:"注意力", val:labels[a.attention] ?? "—"},
-        {label:"下次机会", val:fmtClock(a.nextAt * 1000)},
+        {label:"常规定时", val:fmtClock(a.nextAt * 1000)},
         {label:"今日主动交流", val:`${p.personaSentTodayCount ?? 0} 轮`},
       ]);
       if (ticksEl) ticksEl.textContent = a.reason ? "原因：" + a.reason : "";

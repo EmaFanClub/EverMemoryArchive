@@ -24,7 +24,7 @@ for (const action of ["meal","cook","lamp_bright","curtain_close"]) {
     r.action=action;
     await r.turn(5);
     const q=r.calls[0];
-    assert.ok(q.allowed.includes(action) && q.allowed.includes("attention"));
+    assert.ok(q.allowed.includes(action) && !q.allowed.includes("attention"));
     for (const id of ["sleep","game","refill","brew","water_desk","lamp_dim"]) assert(!q.allowed.includes(id));
     const job=l.dwelling.current;
     assert.equal(job.origin,"ambient");
@@ -102,7 +102,7 @@ test("nearby changes cannot take over a reader, move the book or replace the ala
   const {l}=r, before=held(l), alarm=l.next;
   await r.near(0); await r.serve(1,"lamp_dim"); await r.serve(2,"curtain_open");
   await r.turn(5);
-  assert.deepEqual(r.calls[0].allowed,["attention"]);
+  assert.deepEqual(r.calls[0].allowed,[]);
   assert.equal(l.activity,"reading");
   assert.deepEqual(held(l).slice(0,3),before.slice(0,3));
   assert.ok(l.r.clock>before[4],"reading continues while noticing the change");
@@ -118,7 +118,7 @@ test("a held book permits a chosen control, not a visitor's cup or a compulsory 
   await r.serve(4,"lamp_dim");
   r.action="lamp_off";
   await r.turn(7);
-  assert.deepEqual(r.calls[0].allowed,["attention","lamp_off","lamp_bright"]);
+  assert.deepEqual(r.calls[0].allowed,["lamp_off","lamp_bright"]);
   assert.equal(l.dwelling.current.id,"lamp_off");
   assert(l.advance_world(T+12,0));
   assert.deepEqual(held(l),before);

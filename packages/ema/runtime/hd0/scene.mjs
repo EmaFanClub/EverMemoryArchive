@@ -93,7 +93,7 @@ export class Scene {
     this.r.shot=what==="browsing"?2:0;
     this.since=Math.floor(now);
   }
-  actions(now) { return activity.actions(this,now); }
+  actions(now) { return device.project(this,now*1000) ? [] : activity.actions(this,now); }
   question(now) { return activity.question(this,now); }
 
   record(...event) { this.events.push(event); }
@@ -102,9 +102,9 @@ export class Scene {
   frame(now) {
     const r=this.r, book=r.book, homeView=d.project(this,now);
     const medium=device.project(this,now*1000);
-    if (medium) homeView.device=medium;
+    if (medium) Object.assign(homeView,{device:medium,available:[]});
     return {
-      media:medium && medium.phase!=="posted" ? [] : device.devices(this),phone:device.pocket(this),
+      media:device.devices(this,medium),phone:device.pocket(this),
       state:this.checkpoint(), catalogChanged:this.catalogChanged, lost:this.lost, question:this.question(now),
       reader:{book:{edition:book.edition,title:book.title,empty:book.empty},cursor:r.cursor,
         clock:r.clock,end:r.end,can_next:r.can_next,spread:r.spread,spanText:r.span()},
@@ -137,6 +137,10 @@ export class Scene {
 
   async execute(input,now) {
     const {op,req,key}=input;
+    // Room confirmations may predate a device opening at the same revision.
+    // A visitor still owns their serving; the resident cannot move for them.
+    if ((op==="seat" || op==="house" || op==="respond") && device.project(this,now*1000,input.held))
+      return reject("busy");
     switch (op) {
       case "sense": return;
       case "moveBook": return this.moveBook(req);

@@ -22,7 +22,27 @@
 
 房间中 [`roomAction`](../../packages/use-ema/src/services/room-turn.ts) 把工具请求交给 [`readHD0Motion`](../../packages/ema/src/worlds/hd0-actions.ts) 检查。直接动作、需先结束当前活动的目标和等待确认的邀请由实况区分。说出「我同意」不会替任何人按下同意。
 
-例如，她正在拿起手机准备联系你时，HD0 的 [`handle`](../../packages/ema/runtime/hd0/device.mjs) 负责设备占用和使用凭据。Studio 能看见手机正被使用，此前列出的冲突动作也不能再执行。草稿、收件人和发送权限不随设备进入 HD0。
+### 她拿起手机时，谁还能做什么
+
+假设你刚看见「泡茶」，她就拿起了手机。**即使人没挪动、场景版本号没变，那份菜单也可能已经过时。** HD0 的 [`handle`](../../packages/ema/runtime/hd0/device.mjs) 记录设备的占用和使用凭据。[场景](../../packages/ema/runtime/hd0/scene.mjs) 暂时收起她的冲突动作，执行时再查一次。你仍能给自己泡茶：访客的 `serve` 只看访客当时能用的物件，不替她行动。
+
+[Room](../../scripts/expression/room/scene/capabilities.mjs) 和 [Studio](../../scripts/expression/room/server/studio.mjs) 根据同一份实况收起需要她腾手、移动或中断活动的选项。她仍能说话或点头。回复途中手机才被拿起，话可以保留，过期动作和旧邀请不能接着执行。设备实况只带 World、设备、阶段与起止时间，不带草稿、收件人或发送权。
+
+## 她什么时候能主动发 QQ
+
+这里说的是**托管角色在常规回合中自己选设备联系**，不是收到来信后的回复。排查时分开看三件事：
+
+| 问题 | 判断依据 |
+| --- | --- |
+| 可以联系谁 | [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 读取本机已有的 `outside-grant.json`，核对角色实例；[`audienceFor`](../../packages/use-ema/src/services/qq-delivery.mjs) 核对角色、应用、频道和群的绑定。模型不能指定或更换收件人 |
+| 对方希望她主动吗 | `initiative = "outgoing"` 让 [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 告诉她「对方欢迎你主动来聊天」。这项偏好不授予发送权，也不保证她会联系。没有这项提示也不能据此断定设备一定不可用 |
+| 这次能选设备吗 | [`ActorRuntime.observation`](../../packages/ema/runtime/actor/service.mjs) 不把同一回合正在处理的房间变化转成外发机会。[`contactOptions`](../../packages/use-ema/src/services/qq-delivery.mjs) 只列 HD0 此刻可用的手机或电脑；没有设备选项不妨碍她做别的事 |
+
+普通授权还要求 [Room 确认过离开](../../packages/ema/runtime/actor/contact.mjs)，距离开**满 5 分钟、未满 24 小时**，且在北京时间 **09:00（含）到 22:00（不含）**。没有在场记录或失去连接都不能代替离开。已有授权中的 `anytime: true` 只放宽这里的离开和时段要求。对方正在忙，或距上次已发送或结果不明的设备尝试不足 24 小时，仍不提供机会。推理预算和[投递端](../../packages/use-ema/src/services/companion-runtime.ts)的未答来信、安静时段与日限额照常生效。
+
+选择 `qq.phone` 或 `qq.computer` 后，`queued` 只表示本轮收到了草稿。普通的「我想在家看电影」不会因为「在家」被拒绝；[`outsideText`](../../packages/use-ema/src/services/qq-delivery.mjs) 检查消息格式、链接和明显的敏感值，[原文检查](../../packages/ema/runtime/actor/reflection.mjs) 另行拦截照搬的私有片段。
+
+本轮提交后才开始使用设备。[`privateChannel`](../../packages/use-ema/src/services/qq-delivery.mjs) 等网关状态与本地会话快照返回，再向 HD0 取最新凭据，复核授权、在场和时限。从开始使用设备到提交须少于 30 秒。来信抢先、撤权或凭据失效，就不发送。只有匹配频道的有效平台回执才记为 `sent`；提交前取消记为 `cancelled`，已交出但未能确认记为 `uncertain`。没有自动重发队列，本地归档失败也不补发。
 
 ## QQ 来信经过哪里
 

@@ -82,6 +82,10 @@ export interface PersistentSessionOptions extends LlmCallOptions {
   signal?: AbortSignal;
   /** Reserve only when a session is ready and about to receive this task. */
   beforeSubmit?: (sessionId: string) => void;
+  /** The host has accepted this task, not necessarily completed it. */
+  onSubmitted?: () => void;
+  /** Cumulative confirmed root posts, also delivered if the stream later fails. */
+  onWorldPosts?: (posts: NonNullable<PersistentSessionResponse["worldPosts"]>) => void;
   /** Reuse an existing Penguin session ID if available; creates a new one if omitted or 404. */
   sessionId?: string;
   /** Only explicit owners (e.g. the test firewall) set policy. Otherwise Penguin owns it. */

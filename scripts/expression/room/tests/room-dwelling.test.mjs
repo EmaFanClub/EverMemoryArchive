@@ -88,6 +88,63 @@ test("an actual shared sip unlocks optional actor refill; neither text nor the s
   assert.deepEqual(sent,[{op:"house",skill:"refill",revision:1,serial:1}]);
   assert(!(await broker.confirm({client,id})).ok);
 });
+const phone={world:"qqbot",via:"phone",phase:"opening",begin:epoch*1000,until:(epoch+33)*1000};
+test("Room folds a new device reservation into an older menu without discarding the conversation",async()=>{
+  for (const active of [null,["music",epoch,epoch+180]]) {
+    const f=frame(active),{view}=ai.offerTurn(room(f));
+    const client=randomUUID(),id=randomUUID();
+    assert.ok(view.actions.includes(active?"break_activity":"cook"));
+    f.home.available=[];
+    if(!active) Object.assign(view,{seat:"sofa",pending:"tea"});
+    f.home.device=phone;
+    let seen;
+    const studio={send:async req=>{seen=req.room;return {ok:true,id};}};
+    const reply=await dispatchStudio({client,id,revision:1,room:view},
+      {studio,observer:{read:()=>f},objects:true,affection:true,seats:{remember(){}}});
+    assert.ok(reply.ok && seen);
+    assert.ok(seen.actions.includes("nod"));
+    assert.ok(!seen.actions.some(a=>["wave","sofa","break_activity","cook","tv","tea","read_with","listen_with"].includes(a)));
+    assert.equal(seen.pending,undefined);
+    assert.equal(seen.goals,undefined);
+  }
+});
+test("a same-revision device invalidates old Room invitations even if the household menu was already empty",()=>{
+  const f=frame();
+  f.home.available=[];
+  const s=room(f),turn=ai.offerTurn(s);
+  assert.ok(turn.view.actions.includes("tv"));
+  assert.equal(ai.answerTurn(s,turn,{skill:"tv"},randomUUID()),false);
+  assert.ok(s.house.ask);
+  f.home.device=phone;
+  f.timing.at++;
+  assert.ok(ai.mergeHome(s,f,ai.residentPose));
+  const {view}=ai.offerTurn(s);
+  assert.equal(view.pending,undefined);
+  assert.ok(view.actions.includes("look")&&!view.actions.includes("wave"));
+  delete f.home.device;
+  f.timing.at++;
+  assert.ok(ai.mergeHome(s,f,ai.residentPose));
+  assert.equal(ai.confirmCompany(s,true),false);
+  assert.ok(!s.daily);
+  assert.ok(ai.offerTurn(s).view.actions.includes("tv"));
+});
+
+test("opening QQ while Studio is deciding keeps the reply but cannot authorize the old write",async()=>{
+  const f=frame(),{view}=ai.offerTurn(room(f)),client=randomUUID(),id=randomUUID();
+  const observer={read:()=>f},broker=houseBroker(observer,{send:assert.fail});
+  const studio={send:async()=>{
+    f.home.device=phone;
+    f.home.available=[];
+    return {ok:true,id,say:"等一会儿吧。",motion:{skill:"cook"}};
+  }};
+  const reply=await dispatchStudio({client,id,revision:1,room:view},
+    {studio,observer,objects:true,affection:true,household:broker,seats:{remember(){}}});
+  assert.ok(reply.sceneChanged);
+  assert.equal(reply.say,"等一会儿吧。");
+  assert.equal(reply.motion,undefined);
+  assert.equal((await broker.confirm({client,id})).ok,false);
+});
+
 test("a fresh Studio choice gets one receipt for exactly its owner, id and serial",async()=>{
   const f=frame(),s=room(f),turn=ai.offerTurn(s);
   assert(cleanView(turn.view));

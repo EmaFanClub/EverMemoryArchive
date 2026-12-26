@@ -73,10 +73,11 @@ function scene(l) {
   if (h.hand !== null) close.push(h.hand);
   return {at:h.at,activity:l.activity,close,held:h.hand,edition:l.view.question.book ? l.r.book.edition : null};
 }
-export function impression(p) {
-  const target=hd0SkillObject(p.action)?.id;
-  return p.os && concerns.targets.has(target) ? {text:p.os,target} :
-    p.os && p.action==="take" ? {text:p.os,book:p.index} : undefined;
+export function impression({action,index},text) {
+  if (!text) return;
+  const target=hd0SkillObject(action)?.id;
+  if (concerns.targets.has(target)) return {text,target};
+  if (action==="take") return {text,book:index};
 }
 function capture(l,now,shown) {
   const s=scene(l),r=l.r;
@@ -116,9 +117,9 @@ export function retireShelf(snapshot) {
     }
 }
 
-export function readingNote(l,{action,os:text},at) {
+export function readingNote(l,text,at) {
   let line=l.r.cursor.row;
-  if (action!=="read" || !Number.isInteger(line) || line<0 || !l.view.question.lines[line] ||
+  if (!Number.isInteger(line) || line<0 || !l.view.question.lines[line] ||
       typeof text!=="string" || /[<>]|https?:|www\./iu.test(text)) return;
   const chars=[...text];
   if (chars.length<2 || chars.length>52) return;

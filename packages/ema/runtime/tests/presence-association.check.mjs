@@ -37,7 +37,7 @@ for (const [intent,change,reason] of [
   assert.ok(views[1].facts.onMind.some(x=>x.wish===note));
   assert.equal(r.l.next,next);
   assert.equal(r.l.dwelling.current,null);
-  assert.equal(r.rows()[0].plan.wantsSpeech,undefined);
+  assert.equal(r.rows()[0].plan,null);
   assert.ok(!JSON.stringify(r.rows()).includes(note));
 }));
 

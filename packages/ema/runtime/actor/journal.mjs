@@ -122,6 +122,17 @@ function update(j,key,edit,cutoff=-1){
   });
 }
 
+// World can settle a short activity while the same model turn is still open.
+// Both orders use the actual terminal receipt, never an elapsed deadline.
+function settle(e,{id,start,end,status,at}){
+  if(e?.stage!=="started"||e.action!==id||e.start!==start||e.until!==end||
+      !["completed","cancelled"].includes(status)||!number(at)||
+      at<start||at>end||(status==="completed"&&at!==end))return false;
+  e.stage=status;
+  e.at=at;
+  return true;
+}
+
 function prune(db,now){
   db.prepare("DELETE FROM rounds WHERE started<=?").run(now-TTL);
   db.prepare("DELETE FROM plan_receipts WHERE at<=?").run(now-TTL);
@@ -207,21 +218,15 @@ export class Journal {
   }
 
   result(job){
-    return update(this,job.key,p=>{
-      const e=p.execution;
-      if(e?.stage!=="started"||e.start!==job.start||e.action!==job.id||
-          !["completed","cancelled"].includes(job.status)||!number(job.at)||
-          job.at<e.start||job.at>e.until||(job.status==="completed"&&job.at!==e.until))return false;
-      e.stage=job.status;
-      e.at=job.at;
-      return true;
-    });
+    return update(this,job.key,p=>settle(p.execution,job));
   }
 
   shown(key,now,field="shown"){
     return update(this,key,p=>{
       if(!["shown","displayed"].includes(field)||p[field])return false;
-      if(field==="shown"?!["glance","listen"].includes(p.plan?.focus):!p.plan?.wantsSpeech)return false;
+      // Contact already matched the caption's one-use client/revision proof.
+      // A physical plan need not predict a later line of speech.
+      if(field==="shown"&&!["glance","listen"].includes(p.plan?.focus))return false;
       p[field]=Math.trunc(now);
       return true;
     },Math.trunc(now)-TTL);
@@ -326,20 +331,22 @@ export class Journal {
     this.checkpoint("execute");
   }
 
-  finish(l,now,status){
+  finish(l,now,status,fault=l.fault){
     if(this.key==null)return;
     const d=this.data;
     Object.assign(d,{end:Math.trunc(now),after:location(l),next:l.prevent?null:Math.trunc(l.next),
-      reason:["blocked","deferred","failed"].includes(status)?one(l.fault,FAULTS):null});
+      reason:["blocked","deferred","failed"].includes(status)?one(fault,FAULTS):null});
     if(status==="ok"){
       // Either page of the spread can be current. Never persist its content.
       if(d.plan?.action==="next"&&this._book!=null){
         d.advancedSpread=Number.isSafeInteger(this._spread)&&this._book===l.r.book.edition&&
           l.r.spread===this._spread+2;
       }
-      const job=l.dwelling?.current;
-      if(job&&job.key===this.key){
-        d.execution={action:one(job.id,IDS),start:number(job.start),until:number(job.end),stage:"started"};
+      const {current,last}=l.dwelling??{};
+      const job=current?.key===this.key?current:last;
+      if(job?.key===this.key&&job.id===d.plan?.action&&IDS.includes(job.id)){
+        const e={action:job.id,start:number(job.start),until:number(job.end),stage:"started"};
+        if(job===current||job.at<=d.end&&settle(e,job))d.execution=e;
       }
       if(!["visit","call","ambient"].includes(d.trigger)){
         for(const [i,edition] of this.refs.entries()){

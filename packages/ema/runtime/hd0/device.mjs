@@ -18,7 +18,8 @@ export function inventory(l,actions) {
   return {operation:"message",at:l.habitat.at,revision:l.habitat.revision,free:free(l),media:structuredClone(devicesInWorld),
     activities:Object.entries(focus).filter(([id])=>actions.includes(id)).map(([id,attention])=>({id,attention}))};
 }
-export function devices(l) {
+export function devices(l,medium) {
+  if (medium && medium.phase!=="posted") return [];
   const resources=free(l);
   return devicesInWorld.filter(d=>d.needs.every(r=>resources.includes(r))).map(d=>d.id);
 }
@@ -30,9 +31,9 @@ function current(l,now) {
   if (s && same(s.stamp,stamp(l))) return s;
 }
 export const view=(via,phase,begin,until)=>({world:"qqbot",via,phase,begin,until});
-export function project(l,now) {
+export function project(l,now,held) {
   if (pocket(l)==="dry") return;
-  const s=current(l,now);
+  const s=live(held,now)??current(l,now);
   if (s) return view(s.via,s.phase,s.begin,s.until);
 }
 
@@ -43,10 +44,9 @@ export function handle(l,req,seconds,revision) {
   if (!exact(req,outgoing?["via","phase","token"]:["via","phase","token","route","since"]) ||
       !["phone","computer"].includes(req.via) || !key(req.token)) return reject("invalid");
   const {via,phase,token}=req, now=Math.trunc(seconds*1000), s=current(l,now);
-  if (!devices(l).includes(via)) return reject("busy");
+  if (!devices(l,phase==="opening"?s:null).includes(via)) return reject("busy");
   let delay=0;
   if (phase==="opening") {
-    if (s && s.phase!=="posted") return reject("busy");
     const use={via,token,phase,begin:now,until:now+33000};
     const resume=!outgoing && s?.phase==="posted" && s.via===via && now-s.begin<60000;
     if (resume) use.begin=s.begin;

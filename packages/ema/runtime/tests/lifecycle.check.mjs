@@ -8,6 +8,7 @@ import { read,save } from "../io.mjs";
 import { CNY,CAP,HOLD,Energy,day,midnight,price } from "../actor/energy.mjs";
 import { acquireArchiveWriter } from "../../src/archive-writer.ts";
 
+const {page}=await import("../actor/journal.mjs");
 const {handle}=await import("../actor/gate.mjs");
 const {begin}=await import("../hd0/dwelling.mjs");
 const now=1797819000;
@@ -165,4 +166,56 @@ test("a switched parent directory cannot create a writer in a different home",t=
   symlinkSync(real,alias,process.platform==="win32"?"junction":"dir");
   assert.throws(()=>acquireArchiveWriter(join(alias,"state")),/invalid_binding/);
   assert.equal(existsSync(join(real,"state","writer.sqlite")),false);
+});
+
+test("silence finishes one task without choosing or performing a World action", async()=>{
+  const l=await fixture({now,observe:async()=>({usage})});
+  try {
+    await l.decide(now);
+    const [row]=page(l.home,now+1).rows;
+    assert.deepEqual([row.status,row.plan,row.execution],["ok",null,undefined]);
+    assert.equal(l.energy.meter(now).calls,1);
+    assert.equal(l.next,now+600);
+  } finally { await l.close(); }
+});
+
+test("a World push refreshes the current task, not a second model turn",async()=>{
+  let t=now;
+  const l=await fixture({now,clock:()=>t,observe:async({act})=>{
+    const first=await act("lamp_dim");
+    assert.deepEqual(first,{id:"lamp_dim",stage:"started"});
+    assert.deepEqual((await act("")).offers,[]);
+    t+=5;
+    l.advance_world(t,5);
+    const live=await act("");
+    assert.deepEqual(live.last,{id:"lamp_dim",stage:"completed"});
+    assert.ok(live.offers.some(o=>o.id==="rest"));
+    assert.deepEqual(await act("rest"),{id:"rest",stage:"completed"});
+    return {usage};
+  }});
+  try {
+    await l.decide(now,()=>t);
+    const rows=page(l.home,t+1).rows;
+    assert.deepEqual(rows.map(r=>[r.plan?.action,r.status]),[["rest","ok"],["lamp_dim","ok"]]);
+    assert.equal(rows[1].execution.stage,"completed");
+    assert.equal(l.energy.meter(now).calls,1);
+  } finally { await l.close(); }
+});
+
+test("another visitor's World change does not grant a stale task a new menu",async()=>{
+  let query,choice;
+  const l=await fixture({now,observe:async({act})=>{
+    const reply=await l.signal({op:"serve",skill:"lamp_dim",client:"a".repeat(36),
+      revision:l.habitat.revision,serial:l.dwelling.rev},now);
+    assert.equal(reply.ok,true);
+    query=await act("");
+    choice=await act("lamp_bright");
+    return {usage};
+  }});
+  try {
+    await l.decide(now);
+    assert.deepEqual(query,{stage:"rejected",reason:"expired"});
+    assert.deepEqual(choice,query);
+    assert.equal(l.dwelling.lamp,1);
+  } finally { await l.close(); }
 });

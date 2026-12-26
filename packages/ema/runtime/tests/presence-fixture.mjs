@@ -10,21 +10,21 @@ export const usage = {cache_read:3,cache_write:40,output:4};
 export async function attention(view,focus="stay",{action,touch,skill,publicLine="",os}={}) {
   const id=touch||skill||focus;
   const result = id!=="stay" ? await view.act("room."+id) :
-    action && action!=="attention" ? await view.act(action) : undefined;
+    action ? await view.act(action) : undefined;
   if (result?.reason==="unavailable") return {usage,error:"action"};
   return {usage,speech:publicLine,note:os};
 }
 
 export async function withRoom(run,{reading = false,start = T} = {}) {
   const r = {
-    client:CLIENT, calls:[], action:"attention", now:start,
+    client:CLIENT, calls:[], now:start,
     observe(view) {
       r.calls.push(structuredClone(r.l.turn.q));
       return attention(view,"stay",{action:r.action});
     },
-    send(n,op,fields = {},elapsed = 0) {
+    send(n,op,fields = {}) {
       r.now = start+n;
-      return r.l.signal({op,client:r.client,revision:r.l.habitat.revision,...fields},r.now,() => start+n+elapsed);
+      return r.l.signal({op,client:r.client,revision:r.l.habitat.revision,...fields},r.now,() => r.now);
     },
     near(n,ambient = true,fields = {}) {
       return r.send(n,"near",{cue:"near", visitor:{seat:"away",activity:"free"},

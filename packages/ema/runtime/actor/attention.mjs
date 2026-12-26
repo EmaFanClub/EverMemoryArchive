@@ -1,12 +1,10 @@
 // The actor hears changes even while busy. Only the chosen foreground sees a
 // snapshot. No session, model, motor, or timer lives in a sense adapter.
 import { Perception } from "../../src/cognition/world-attention.ts";
-import { attentionDue, retryAttention } from "../../src/cognition/attention.ts";
+import { attentionDue, attentionDeadline, retryAttention } from "../../src/cognition/attention.ts";
 import * as association from "./association.mjs";
 import { reject } from "../io.mjs";
-import { FAULTS, reflection } from "./memory.mjs";
-import { hd0Labels } from "../../src/worlds/hd0-actions.ts";
-import { company, publicLine } from "./contact.mjs";
+import { FAULTS } from "./journal.mjs";
 
 const nearby = cue => cue==="near" || cue==="beside";
 const empty = {rows:[],links:[],at:Infinity};
@@ -24,27 +22,22 @@ export class Attention {
   }
 
   notice(world,now,valid) {
-    const ref={world,until:now+45,valid};
+    const ref={world,live:at=>at<now+45 && this.notices.has(ref) && valid()};
     this.notices.add(ref);
     if (this.notices.size>16) this.notices.delete(this.notices.values().next().value);
     return ()=>this.notices.delete(ref);
-  }
-
-  present(l,now) {
-    const c=l.contact;
-    return (c.enabled || c.occupied) && c.until>now && c.place===l.habitat.at &&
-      (c.cue==="room" || nearby(c.cue) && c.visitor!=null);
   }
 
   // Witness and action permission have different lifetimes. Never connect
   // facts across a departure, a change of visitor, or loss of visibility.
   visible(l,now) {
     const c=l.contact;
-    const seen=this.present(l,now) && nearby(c.cue);
-    if (this.session!==c.session || !seen) {
+    const seen=(c.enabled || c.occupied) && c.until>now && c.place===l.habitat.at &&
+      nearby(c.cue) && c.visitor!=null;
+    if (this.witness!==c.witness || !seen) {
       this.scene.clear();
-      this.session=c.session;
-      this.skippedAt=null;
+      this.witness=c.witness;
+      this.skipped=null;
     }
     return seen;
   }
@@ -61,244 +54,137 @@ export class Attention {
   }
 
   next(l,now) {
-    const change=this.sample(l,now), c=l.contact;
+    const change=this.sample(l,now);
     // Free time is permission to interrupt, not a prerequisite to see.
     // A self-chosen reading focus defers a weak cluster, not a related fact.
-    const at=!c.enabled || change.at===this.skippedAt || (l.until && change.kind==="group")
-      ? Infinity : change.at;
+    const interrupt=l.contact.enabled && l.dwelling.rev!==this.skipped && (!l.until || change.kind!=="group");
     return attentionDue({
       now,next:l.next,blocked:l.prevent,occupied:!!l.dwelling.current,foreground:!!l.delivery || this.foreground.size>0,
       backoff:l.errors>0 || l.fault==="budget_limit" || l.dwelling.current?.id==="sleep",
       lastCall:Math.max(l.last_visit,l.last_attention,l.last_call),slots:l.pulseSlots,
-      changedAt:at,
+      change:interrupt ? change : undefined,
     });
   }
 
   observe(l,q,now,turn) {
-    const {rows,links}=this.sample(l,now);
-    if (rows.length) {
-      q.nearbyChanges=rows;
-      association.annotate(l,q,links,now);
+    const change=this.sample(l,now);
+    if (change.rows.length) {
+      q.nearbyChanges=change.rows;
+      association.annotate(l,q,change.links,now);
+      if (turn) {
+        turn.change=change;
+        turn.witness=this.witness;
+      }
     }
-    for (const ref of this.notices.values()) {
-      if (now>=ref.until || !ref.valid()) { this.notices.delete(ref); continue; }
+    if (turn) turn.notices=[];
+    for (const ref of this.notices) {
+      if (!ref.live(now)) { this.notices.delete(ref); continue; }
+      turn?.notices.push(ref);
       const heard=q.heard??=Object.create(null);
       heard[ref.world]=(heard[ref.world]??0)+1;
     }
-    if (turn) {
-      turn.links=links;
-      turn.notices=[...this.notices];
-    }
   }
 
-  // A refused budget did not buy an observation. Do not consume its causes.
-  attended(l,turn) {
-    const {kind,start:now,links,q}=turn;
-    if (kind==="ambient") {
+  // Check the actual snapshot at admission. A replacement notice with the
+  // same count cannot stand in for one that has been revoked.
+  valid(l,turn,now) {
+    if (l.closed || l.turn!==turn || turn.interrupted) return false;
+    if (turn.outgoing) return true;
+    const c=l.contact;
+    // An occupied visitor can be visible without offering a room action.
+    if (turn.contact && !c.valid(l,turn,now)) return false;
+    if (!turn.contact && turn.q.contact &&
+        (turn.session!==c.session || now>=c.until || c.place!==l.habitat.at)) return false;
+    if (turn.change && (now>=turn.change.expiresAt || turn.witness!==c.witness || !this.visible(l,now))) return false;
+    return turn.notices.every(ref=>ref.live(now));
+  }
+
+  // Only an accepted submission spent this snapshot, not a later answer.
+  attended(l,turn,now) {
+    if (turn.submitted) return;
+    turn.submitted=true;
+    if (turn.outgoing) return;
+    if (turn.kind==="ambient") {
       l.pulseSlots=[...l.pulseSlots.filter(t=>now-t<3600),Math.ceil(now)];
     }
-    if (!turn.view.outgoing && q.nearbyChanges) {
+    if (turn.change) {
       l.attended=[...l.attended.filter(x=>x.until>now),
-        ...links.filter(x=>x.kind!=="delivery").map(({key,until})=>({key,until}))].slice(-24);
-      if (turn.serial===l.dwelling.rev && turn.session===l.contact.session) this.scene.clear();
+        ...turn.change.links.filter(x=>x.kind!=="delivery" && x.until>now).map(({key,until})=>({key,until}))].slice(-24);
+      turn.change.consume();
     }
-    if (!turn.view.outgoing) for (const ref of turn.notices) this.notices.delete(ref);
+    for (const ref of turn.notices) this.notices.delete(ref);
   }
 
-  skip(l) {
-    this.skippedAt=this.sample(l,l.clock()).at;
+  skip(l,turn) {
+    if (turn.session===l.contact.session) this.skipped=turn.serial;
   }
 
   status(l,now) {
-    if (!this.visible(l,now)) return;
-    const active=l.turn?.kind==="ambient" && l.turn.session===this.session;
+    const active=l.turn?.kind==="ambient" && l.turn.session===l.contact.session && this.visible(l,now);
     const rows=active ? l.turn.q?.nearbyChanges : this.sample(l,now).rows;
     if (rows?.length) return {phase:active?"thinking":"batch", count:rows.reduce((n,x)=>n+x.count,0),
       objects:[...new Set(rows.map(x=>x.object))]};
   }
 }
 
-// Retain the concrete operations inside this turn. The session sees a label
-// and an opaque id; selecting it can never supply a different target.
-function observation(l,turn,now) {
-  const {q,kind}=turn, normal=kind==="timer";
-  const presence=company(l,now);
-  // A scene change merged into this opportunity already has a local audience.
-  const mail=normal && !q.nearbyChanges && l.journal.key ? l.channel?.offers(l,now,presence)??[] : [];
-  const outgoing=mail.length>0;
-  const options=q.offers.filter(o=>q.allowed.includes(o.action));
-  const inRoom=!outgoing && q.contact && (!normal || presence!=="occupied");
-  if (inRoom) options.push(...l.contact.options(q));
-  options.push(...mail);
-  turn.options=options;
-  const offers=options.map(({id,label,action,index})=>({
-    id,label:outgoing && index!=null ? hd0Labels[action] : label,
-  }));
-  if (outgoing) return {event:q.event,offers,outgoing};
-  if (normal) turn.recalled=association.recall(l,q,now);
-  const {habitat,book,current,time,position,home,lines,items,desk,notice,atEndOfSpread,
-    previous,heard,nearbyChanges,recentNearby,visitor,roomActivity,onMind,review}=q;
-  const facts={time,current,home,habitat,book,position,atEndOfSpread,desk,notice,
-    lines:lines?.slice(0,24).map(x=>x.slice(0,120)),items,previous,heard,nearbyChanges,
-    recentNearby,visitor,roomActivity,onMind:Object.values(onMind),memories:q.memories,
-    review:review && {events:review.events.map(({id,...fact})=>fact),
-      previous:review.previous && {feeling:review.previous.feeling,ago:review.previous.ago}},
-    company:presence,sky:l.contact.sky??undefined};
-  return {event:q.event,contact:inRoom?q.contact:undefined,offers,facts};
+function defer(l,fault,renew,now) {
+  const result=retryAttention(l.errors,{now,renew,error:fault,blocked:l.prevent});
+  l.fault=result.fault;
+  l.errors=result.errors;
+  l.next=result.next;
+  l.until=false;
+  if (result.stage==="budget") l.notice="今日额度预留不足，明天再想";
+  else {
+    l.outcome="deferred";
+    if (l.prevent) l.notice="用量超出预留，已暂停自主请求";
+    else if (!l.notice || fault!=="action") l.notice="暂时无法回应，保留上次位置";
+  }
+  return result.stage;
 }
 
-// A scene command runs here, while Penguin is still in the same task. Only
-// the current World snapshot resolves an id to an object and its revision.
-// Room captions and QQ openings are queued until the turn is committed.
-async function act(l,turn,clock,id,...args) {
-  const {q,view,revision,serial}=turn;
-  if (l.closed || l.turn!==turn || turn.interrupted || (l.active && !l.active()))
-    return {stage:"rejected",reason:"expired"};
-  if (!id) return {offers:turn.pending ? [] : view.offers,last:turn.receipt};
-  const choice=turn.options.find(o=>o.id===id);
-  if (revision!==l.habitat.revision || serial!==l.dwelling.rev) return {stage:"rejected",reason:"expired"};
-  if (turn.pending || !choice)
-    return {stage:"rejected",reason:"unavailable"};
-  const step={action:"attention",...choice,revision};
-  if (choice.via) {
-    const [text]=args;
-    if (args.length!==1 || !text || reflection.copies(text,[q.onMind,q.lines,q.items,q.book,q.review,q.previous,q.memories]))
-      return {stage:"rejected",reason:"message"};
-    step.text=text;
-  } else if (args.length) return {stage:"rejected",reason:"arguments"};
-  if (choice.via || turn.kind!=="timer" || !choice.action) {
-    turn.pending=step;
-    return {id,stage:"queued"};
-  }
-  if (turn.receipt) {
-    // A fresh physical frame has its own receipt, not a second model turn.
-    const j=l.journal, now=clock();
-    turn.remember?.(undefined,now);
-    j.safe(j.finish,l,now,turn.receipt.stage==="failed"?"failed":"ok");
-    turn.remember=turn.receipt=undefined;
-    j.safe(j.begin,l,now);
-    turn.current=l.question(now);
-    j.safe(j.offered,l,turn.current);
-  }
-  const stage=await l.performWorld(step,clock);
-  turn.receipt={id,stage};
-  turn.serial=l.dwelling.rev;
-  turn.revision=l.habitat.revision;
-  turn.options=view.outgoing || view.contact ? [] : l.view.question.offers;
-  view.offers=turn.options.map(({id,label})=>({id,label}));
-  l.emit(clock());
-  return turn.receipt;
-}
+const applied=turn=>turn.receipt && turn.receipt.stage!=="failed";
 
-// Change frames, a foreground invitation, and an autonomous deadline all
-// enter one session. A visible change never calls the model directly.
-export async function focus(actor,kind,now,clock) {
-  if (actor.turn || actor.closed || actor.prevent || actor.attention.foreground.size) return reject("busy");
-  const normal=kind==="timer", direct=kind==="visit" || kind==="call";
-  const j=actor.journal, c=actor.contact, prior=actor.fault;
-  const turn=actor.turn={kind,start:now,session:c.session,serial:actor.dwelling.rev,revision:actor.habitat.revision};
-  let status="interrupted", failure="transport", renew;
-  j.safe(j.begin,actor,now,normal?null:kind);
+// Admit one foreground task. Its tools, not a final reply, produce effects.
+export async function focus(l,kind,now,clock) {
+  if (l.turn || l.closed || l.prevent || l.attention.foreground.size) return reject("busy");
+  const timer=kind==="timer", j=l.journal;
+  const turn=l.turn={kind,start:now,session:l.contact.session,serial:l.dwelling.rev,revision:l.habitat.revision};
+  let status="interrupted", fault;
   try {
-    if (!normal && j.key==null) { status="failed"; return reject("unconfirmed"); }
-    if (kind==="visit") actor.last_visit=Math.trunc(now);
-    if (kind==="call") actor.last_attention=Math.trunc(now);
-    if (normal) {
-      actor.last_call=Math.floor(now);
-      actor.pause="在想下一件事";
-    }
-    const q=turn.q=actor.question(now,turn);
-    if (normal) {
-      reflection.offer(actor,q,now);
-    } else c.offer(actor,turn,now);
-    actor.persist();
-    actor.emit(now);
-    const view=turn.view=observation(actor,turn,now);
-    // A channel-scoped turn didn't see private observations or recalls.
-    const {at,hand}=q.habitat;
-    j.safe(j.offered,actor,view.outgoing?{habitat:{at,hand},allowed:q.allowed}:q);
-    let answer;
-    try { answer=await actor.observe({...view,act:act.bind(null,actor,turn,clock)}); }
-    finally { if (!answer?.renew) actor.attention.attended(actor,turn); }
-    if (actor.closed && actor.active) return;
-    if (actor.active && !actor.active()) throw Error("invalid_binding");
+    j.safe(j.begin,l,now,timer?null:kind);
+    if (!timer && j.key==null) throw Error("storage");
+    if (timer) l.last_call=Math.floor(now);
+    const view=l.observation(turn,clock);
+    l.persist();
+    l.emit(now);
+    const answer=await l.observe(view)??{};
+    if (l.closed && l.active) return;
+    if (l.active && !l.active()) throw Error("invalid_binding");
     j.safe(j.context,answer);
-    const cause=answer?.cause??answer?.error;
-    failure=FAULTS.includes(cause)?cause:"usage";
-    if (answer?.error && answer.renew) {
-      status="budget";
-      renew=answer.renew;
-      return reject("budget");
-    }
-    if (answer?.error) throw Error(failure);
-    failure="action";
-    if (turn.receipt?.stage==="failed") throw Error("action");
-    const {speech,note}=answer??{};
-    if (turn.pending?.via && answer?.postAttempted) turn.pending=null;
-    const step=turn.pending??{action:"attention",revision:turn.revision};
-    if (view.contact) {
-      step.focus??="stay";
-      const line=publicLine(q,{...step,publicLine:speech,os:note});
-      if (line) step.publicLine=line;
-    }
-    const seen=turn.current??q;
-    if (!view.outgoing && note && !reflection.copies(note,[seen.lines,seen.items,seen.onMind,seen.review,seen.previous,speech||null])) step.os=note;
-    if (normal) {
-      status=await actor.apply(step,clock);
-      actor.fault=null;
-      actor.errors=0;
-    } else {
-      const done=clock();
-      status=await c.accept(actor,turn,step,done);
-      if (direct) return status==="ok" ? c.reply(actor,done) : reject(status==="expired"?"expired":"unconfirmed");
-    }
-  } catch (err) {
-    if (actor.closed && actor.active) return;
-    if (FAULTS.includes(err.message)) failure=err.message;
-    if (actor.binding && ["invalid_binding","disconnected","budget_limit","pricing_missing","model_missing"].includes(err.message)) throw err;
-    status=err.blocked?"blocked":"failed";
-    return reject(err.blocked?"budget":"unconfirmed");
+    status=await l.finishTurn(turn,answer,clock);
+    if (timer) { l.fault=null; l.errors=0; }
+  } catch (error) {
+    if (l.closed && l.active) return;
+    if (l.binding && ["invalid_binding","disconnected","pricing_missing","model_missing"].includes(error.message)) throw error;
+    fault=FAULTS.includes(error.message)?error.message:"transport";
+    if (error.blocked) { l.prevent=true; l.fault=fault; }
+    if (error.message==="expired" || applied(turn)) status="expired";
+    else if (timer) status=defer(l,fault,error.renew,clock());
+    else status=error.renew?"budget":error.blocked?"blocked":"failed";
   } finally {
+    l.turn=null;
     const at=clock();
-    // A lost final answer cannot roll back an acknowledged World effect or
-    // schedule it again. The journal records the physical operation separately.
-    const applied=turn.receipt && turn.receipt.stage!=="failed";
-    if (applied && status==="failed") {
-      actor.notice="动作已有回执，未收到本轮最后的回答";
-      status="expired";
-    }
+    if (kind==="ambient" && !turn.submitted) l.attention.skip(l,turn);
+    if (timer && (status==="ok" || status==="expired") && (!turn.receipt || l.next<=at))
+      l.next=attentionDeadline(at,l.idleUntil(at),l.dwelling.current?.end);
+    const recorded=applied(turn)?"ok":status;
+    if (recorded!=="interrupted") j.safe(j.finish,l,at,recorded,fault);
     if (status!=="interrupted") {
-      if (status==="blocked") actor.prevent=true;
-      if (normal) {
-        actor.pause="";
-        if (status!=="ok" && status!=="expired") {
-          const result=retryAttention(actor.errors,{now:at,renew,error:failure,blocked:actor.prevent});
-          status=result.stage;
-          actor.fault=result.fault;
-          actor.errors=result.errors;
-          actor.next=result.next;
-          actor.until=false;
-          if (status==="budget") actor.notice="今日额度预留不足，明天再想";
-          else {
-            actor.outcome="deferred";
-            if (actor.prevent) actor.notice="用量超出预留，已暂停自主请求";
-            else if (!actor.notice || failure!=="action") actor.notice="暂时无法回应，保留上次位置";
-          }
-        }
-      } else {
-        if (status==="failed" || status==="blocked") actor.fault=failure;
-        // No retry loop for an unaffordable or unrecordable glance.
-        if (kind==="ambient" && (!turn.q || status==="budget")) actor.attention.skip(actor);
-      }
-      j.safe(j.finish,actor,at,applied?"ok":status);
-      if (!normal && !actor.prevent) actor.fault=prior;
-      actor._continuous_at=undefined;
-      actor.turn=null;
-      actor.persist();
-      actor.emit(at);
-    } else {
-      if (applied) j.safe(j.finish,actor,at,"ok");
-      actor.turn=null;
+      l._continuous_at=undefined;
+      l.persist();
+      l.emit(at);
     }
   }
+  if (status!=="ok") return reject(status==="expired"?"expired":status==="budget"||status==="blocked"?"budget":"unconfirmed");
+  if (kind==="visit" || kind==="call") return l.contact.reply(l,clock());
 }

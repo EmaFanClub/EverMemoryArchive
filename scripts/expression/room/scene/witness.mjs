@@ -19,13 +19,16 @@ export function factsOf(frame){
 export function contactFacts(frame){
   if(!factsOf(frame))return;
   const {at,hand,page,version}=frame.habitat;
-  return JSON.stringify([frame.activity,at,hand,page,version,frame.home.active,frame.home.available]);
+  return JSON.stringify([frame.activity,at,hand,page,version,frame.home.active,frame.home.available,!!frame.home.device]);
 }
 // Server and viewer agree on which actions transfer across a refresh.
 // A writer keeps its original CAS pair. A seat invitation is not a write.
 const writers=new Set([...hd0House.map(d=>d.id),"break_activity"]);
 const gestures=new Set(hd0Gestures.map(d=>d.id));
 const joint=new Set([...Object.keys(hd0Join),...hd0Company.map(d=>d.id),"leave"]);
+// Device use is a World fact, not a second Room lease. Keep speech, a
+// hands-free expression and withdrawal, never a new physical commitment.
+export const alongsideDevice=id=>gestures.has(id)&&id!=="wave"||id==="invite"||id==="leave";
 export const persistent=id=>writers.has(id);
 export const transient=id=>hd0Stage.some(d=>d.id===id)&&!persistent(id);
 export const physicalSkill=id=>gestures.has(id)||["hug","pat","kiss","invite"].includes(id);

@@ -114,14 +114,19 @@ export function clip(v:unknown,n:number) {
   return s.length<=n?s:Array.from(s.slice(0,2*n)).slice(0,n-1).join("")+"…";
 }
 
-function privatePair(a: Row, b: Row, actor: string, space: string, now: number): Pair | undefined {
+function privatePair(a: Row, b: Row, actor: string, space: string, now: number, turn: number): Pair | undefined {
   if(a.role!=="user"||a.world!=="studio"||a.channel!==space||a.speaker!=="player"||a.senderId!=="player"||
-     b.role!=="companion"||b.speaker!==actor||
-     (b.world!==undefined && b.world!=="studio")||(b.channel!==undefined && b.channel!==space))return;
+     b.role!=="companion"||b.speaker!==actor)return;
+  // Only the same committed Studio batch can attest a silent reply. Legacy
+  // pairs may omit routing on the companion entry, but must contain speech.
+  const legacy=a.actorTurn===undefined&&b.actorTurn===undefined;
+  if(legacy){
+    if((b.world!==undefined&&b.world!=="studio")||(b.channel!==undefined&&b.channel!==space))return;
+  }else if(a.actorTurn!==turn||b.actorTurn!==turn||b.world!=="studio"||b.channel!==space)return;
   const at=Date.parse(String(b.at)),start=Date.parse(String(a.at));
   if(!Number.isFinite(start)||!Number.isFinite(at)||at<start||at>now+1000)return;
   const visitor=clip(a.text,180),self=clip(b.text,200);
-  return visitor && self ? {at, visitor, self} : undefined;
+  return visitor && (self || (!legacy && b.text==="")) ? {at, visitor, self} : undefined;
 }
 
 /** Only closed adjacent private pairs. Older companion entries have no channel:
@@ -131,7 +136,7 @@ export function privatePairs(chat:unknown,actor:string,space:string,now:number):
   if(data.personaId!==actor || space!=="studio:chat")return pairs;
   const items=list(data.messages);
   for(let i=items.length-1;i>0 && pairs.length<6;i--){
-    const pair = privatePair(row(items[i-1]), row(items[i]), actor, space, now);
+    const pair = privatePair(row(items[i-1]), row(items[i]), actor, space, now, i);
     if (pair) pairs.unshift(pair);
   }
   return pairs;
@@ -145,10 +150,10 @@ export function dialogueWindow({ directory, persona, space }: {directory:string;
     }
     // Filter adjacent pairs before trimming: never stitch across worlds.
     const pairs: Pair[] = [];
-    let previous: Row = {};
+    let previous: Row = {}, turn = 0;
     const header = historyWindow(fd, "messages", item => {
       const current = row(item);
-      const pair = privatePair(previous, current, persona, space, now);
+      const pair = privatePair(previous, current, persona, space, now, turn++);
       if (pair && pairs.push(pair) > 6) pairs.shift();
       previous = current;
     });

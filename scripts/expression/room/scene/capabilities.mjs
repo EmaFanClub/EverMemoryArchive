@@ -6,6 +6,7 @@ import {mealIntent} from "./meal.mjs";
 import {sofaIntent} from "./sofa.mjs";
 import {hd0House,hd0Company,hd0Catalog,hd0Gestures,hd0Join,hd0Local,hd0Plants,hd0Places} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import {trackTurn} from "./action-trace.mjs";
+import {alongsideDevice} from "./witness.mjs";
 import {touchLane,scopeFor,beginAffection,cancelAffection} from "./affection.mjs";
 import {permits,touches} from "./affection-policy.mjs";
 import {blocked,service} from "./service.mjs";
@@ -47,6 +48,7 @@ function allowed(s,context,id,source){
   if(!context.live)return "offline";
   if(phase==="interrupted")return "paused";
   const world=s.house.dwelling;
+  if(world?.device&&!alongsideDevice(id))return "busy";
   if(id==="wave"&&(world?.active||s.house.foreground==="reading"||s.house.foreground==="browsing"||
       s.activities?.actors[1].book||s.tea||s.meal||s.sofa?.pillow))return "busy";
   if(world?.active){

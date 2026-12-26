@@ -42,7 +42,7 @@ function choices(l,now) {
 }
 
 export function observe(l,now,held,at=Math.trunc(now*1000)) {
-  const medium=device.live(held,now*1000)??device.project(l,now*1000);
+  const medium=device.project(l,now*1000,held);
   const a=l.habitat,{rev,current,last}=l.dwelling;
   const activity=current ? (current.id==="sleep"&&medium?.via==="phone"?"短暂醒来查看手机":d.LABEL[current.id])
     : {reading:"读书",resting:"休息",browsing:"浏览资料"}[l.activity]??"空闲";

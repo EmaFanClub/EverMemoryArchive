@@ -3,7 +3,9 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { actorDigest, type ActorMessage, type ActorSession, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import {
+  actorDigest, type ActorMessage, type ActorSession, type EmaGlobalConfig, type PersistentSessionResponse,
+} from "@prism-shadow/EverMemoryArchive";
 import {
   assertSafeId,
   getAgentStateDir,
@@ -225,6 +227,14 @@ export function appendConfirmedSpeech(chat: PersonaChatSession, world: string, c
   if (chat.messages.some(m => m.role === "companion" && (m.id === key || (old && m.id === old)))) return false;
   chat.messages.push({ id:key, role:"companion", speaker:chat.personaId, world, channel, text, at, ...(os ? { os } : {}) });
   return true;
+}
+
+/** Only the first matching receipt in a foreground turn carries its private note. */
+export function appendWorldPosts(chat: PersonaChatSession, posts: NonNullable<PersistentSessionResponse["worldPosts"]>, note: string) {
+  const sent = new Date().toISOString();
+  for (const [i,p] of posts.entries()) {
+    if (p.channel) appendConfirmedSpeech(chat, p.world, p.channel, p.messageId, p.text, sent, i ? undefined : note);
+  }
 }
 
 /** Snapshot the chat generation before handing a draft to the device. This is

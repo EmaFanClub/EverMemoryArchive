@@ -28,10 +28,13 @@ export async function openActor(home,now,opts) {
   };
   // Meter the fake transport here. A real actor only uses the host ledger.
   async function observe(view) {
+    if (!view.valid()) throw Error("expired");
     const at=actor.turn.start, meter=actor.energy, id=meter.hold(at);
-    if (id==null) return {error:"budget_limit",renew:midnight(at)};
+    if (id==null) throw Object.assign(Error("budget_limit"),{renew:midnight(at)});
+    view.submitted();
     const answer=await actor.respond(view);
     if (!answer?.error || answer.usage) meter.settle(id,answer?.usage);
+    if (answer?.error) throw Error(answer.cause??answer.error);
     return answer;
   }
   const actor=await ActorRuntime.open(home,now,{scope:digest(home),idleUntil:at=>at+600,...opts,openScene,observe});
@@ -51,10 +54,11 @@ export async function openActor(home,now,opts) {
     const {revision=actor.habitat.revision}=step;
     const prior=actor.turn;
     const memory=step.wish && lingering.before(actor,step.wish,now);
-    actor.turn={q:actor.question(now),serial:actor.dwelling.rev,revision,session:actor.contact.session,
-      view:{}};
+    actor.turn={q:actor.question(now),serial:actor.dwelling.rev,revision,session:actor.contact.session};
     try {
-      await actor.apply(step,()=>now);
+      const result=await actor.performWorld(step,()=>now);
+      if (result.stage==="failed") throw Error("action");
+      actor.turn.remember?.(step.os,now);
       if(memory) lingering.commit(actor,memory,now);
     } finally { actor.turn=prior; }
   };

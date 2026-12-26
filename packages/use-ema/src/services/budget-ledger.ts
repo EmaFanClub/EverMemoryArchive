@@ -218,26 +218,28 @@ export async function pricedModel(dataRoot: string, cfg: EmaGlobalConfig, id: st
 }
 
 // Reserve immediately before submission, not when a World changes. Meter
-// every response, including invalid Actions, before handing it to the actor.
+// every response before handing it to the actor.
 export async function leisureMeter(dataRoot:string,cfg:EmaGlobalConfig,id:string) {
   const ledger=getOrCreateBudgetLedgerForPersona(id,cfg.personasDir);
   if (!ledger) throw Error("disconnected");
   const {model,price,hold}=await pricedModel(dataRoot,cfg,id);
   const {policy}=ledger.getSummary(cfg.budget);
   let ticket:string|undefined;
+  const limit = () => Object.assign(Error("budget_limit"), {
+    renew: Math.ceil(getLocalTimeParts(Date.now(),policy.timeZone).dayEndMs/1000),
+  });
   return {
     model,
     reserve() {
       ticket=ledger.reserveLeisure(cfg.budget,hold,model.provider,model.model_id);
-      if (!ticket) throw Error("budget_limit");
+      if (!ticket) throw limit();
     },
     settle({promptTokens:input,cachedTokens:cached,responseTokens:output}:PersistentSessionResponse["metrics"]) {
       if (!ticket || ![input,cached,output].every(n=>Number.isSafeInteger(n)&&n>=0) || ![input,cached,output].some(Boolean))
         throw Error("usage");
       const cost=(input*price.cache_write+cached*price.cache_read+output*price.output)/1e6;
       ledger.settleLeisure(ticket,Math.max(0.000001,cost),input+cached,output);
-      if (cost>hold) throw Error("budget_limit");
+      if (cost>hold) throw limit();
     },
-    renew:Math.ceil(getLocalTimeParts(Date.now(),policy.timeZone).dayEndMs/1000),
   };
 }

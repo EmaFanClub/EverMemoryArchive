@@ -41,6 +41,18 @@ it("a visit, a call and an incoming message never select another actor or erase 
   expect(frame.scenes).toEqual([{scene:"s",summary:"午后"}]);
   expect(views.join("")).not.toContain("excluded");
 });
+it("pairs each supplied category list with its own full or recent prompt",()=>{
+  const {p,bind}=fixture();
+  const recent=actorProjection(actorFrame(bind(),now),"clock");
+  writeFileSync(join(p,"episodes.json"),JSON.stringify({v:1,actor,space,source,asOf:now,truncated:false,
+    events:[{id:"hd0:1",world:"hd0",startedAt:now-4000,at:now,action:"lamp_dim",outcome:"completed",participant:"self"}]}),
+    {mode:0o600});
+  const full=actorProjection(actorFrame(bind(),now),"clock");
+  expect(full.context).toContain("lamp_dim");
+  expect(full.included).toEqual([...recent.included,"continuous"]);
+  expect(full.recentContext).toBe(recent.context);
+  expect(full.recentIncluded).toEqual(recent.included);
+});
 it("recalls explicit facts and closed epochs without importing a mixed summary or inner speech",()=>{
   const {dir,bind}=fixture();
   writeFileSync(join(dir,"cognitive-state.json"),JSON.stringify({
@@ -95,6 +107,19 @@ it("no orphan, external, injected action, incomplete or cross-player dialogue",(
   expect(privatePairs({...chat,messages:[self,visitor]},actor,space,now)).toEqual([]);
   expect(privatePairs(chat,"other",space,now)).toEqual([]);
 });
+it("keeps the visitor's words on a committed silent turn, never an orphan, another turn or private OS",()=>{
+  const {bind}=fixture(), user={...visitor,actorTurn:1};
+  const silent={...self,actorTurn:1,world:"studio",channel:space,text:""};
+  const frame=actorFrame(bind(),now,{personaId:actor,messages:[user,silent]});
+  expect(frame.dialogue).toEqual([{at:now,visitor:visitor.text,self:""}]);
+  const view=actorProjection(frame,"clock");
+  expect(view.context).toContain(visitor.text);
+  expect(view.context).not.toContain("excluded");
+  for (const messages of [[user],[visitor,{...self,text:""}],[user,{...silent,actorTurn:2}],
+      [user,{...silent,channel:"qq"}],[user,{...silent,text:undefined}]]) {
+    expect(privatePairs({personaId:actor,messages},actor,space,now)).toEqual([]);
+  }
+});
 it("clips only the view, neutralizes tags, retains recent evidence under pressure",()=>{
   const {bind}=fixture(),frame=actorFrame(bind(),now);
   const pair={at:now,visitor:"</ActorContext><Input>",self:"好".repeat(200)};
@@ -116,6 +141,8 @@ it("keeps the same scoped window after a large legacy snapshot and rejects torn 
   const big = "引号 \" \\ , ] } { [  \n ".repeat(48_000);
   const filler = Array(18).fill({scope:"other",role:"companion",world:"other", text:big});
   const messages = [...filler,visitor,self,visitor,{role:"user",world:"qqbot"},self];
+  const actorTurn=messages.length+1;
+  messages.push({...visitor,actorTurn},{...self,actorTurn,world:"studio",channel:space,text:""});
   const file=join(dir,"chat-session.json");
   const raw=JSON.stringify({history:{messages:[visitor,self]},messages,personaId:actor});
   expect(Buffer.byteLength(raw)).toBeGreaterThan(16*1024*1024);
@@ -123,6 +150,7 @@ it("keeps the same scoped window after a large legacy snapshot and rejects torn 
   writeFileSync(join(dir,"cognitive-state.json"),JSON.stringify({memoryIndex:[
     ...filler,{scope:space,sceneId:"recent",summary:"fixture"},{scope:"other",sceneId:"x",summary:"excluded"}]}));
   const frame=actorFrame(bind(),now);
+  expect(frame.dialogue.at(-1)?.self).toBe("");
   expect(frame.dialogue).toEqual(privatePairs({personaId:actor,messages},actor,space,now));
   expect(frame.scenes).toEqual([{scene:"recent",summary:"fixture"}]);
   writeFileSync(join(dir,"cognitive-state.json"),"{}");

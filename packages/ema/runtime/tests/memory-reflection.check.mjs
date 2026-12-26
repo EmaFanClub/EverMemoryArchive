@@ -65,7 +65,7 @@ test("bounded receipts and a private impression survive restart without replayin
   assert.equal(x.l.retrospect.memories[0].at,x.now);
   const again=await x.step();
   assert.equal(again.q.review.previous.feeling,feeling);
-  assert.equal(publicLine({...again.q,contact:"near"},{focus:"stay",publicLine:feeling}),null);
+  assert.equal(publicLine({...again.q,contact:"near"},feeling),null);
   assert.equal(again.row.review.prior,row.id);
   assert.equal(again.row.review.effect,"offered");
   assert.equal(x.l.activity,"resting");

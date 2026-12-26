@@ -148,7 +148,7 @@ export function leaseStage(p,issued,now){
 
 export function* _terminal(rows,now){
   // Immediate changes require a state witness; leased work must have a
-  // matching terminal Journal.result, not merely a planned finishing time.
+  // matching terminal World receipt, not merely a planned finishing time.
   for(const row of rows){
     const [key,issued,raw]=Array.isArray(row)?row:[row.id,row.started,row.packet];
     let p;

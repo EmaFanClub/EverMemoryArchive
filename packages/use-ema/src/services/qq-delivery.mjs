@@ -7,11 +7,12 @@ import {accessReady} from "../../../ema/src/world-media.ts";
 // vocabulary of acceptable conversation. Private source checks are separate.
 export function outsideText(text){
  if(typeof text!=="string"||!/^.{2,56}$/u.test(text.trim())||[...text].length>56||!/\p{L}/u.test(text))return false;
- const s=text.normalize("NFKC");
+ const s=text.normalize("NFKC"),compact=s.replace(/[\p{P}\p{Z}]/gu,"");
  return !/[\p{C}\p{Zl}\p{Zp}@#<>{}\[\]/\\:=]/u.test(s)&&
    !/(?:https?|www|ftp|[\p{L}\d-]\.[a-z]{2,})/iu.test(s)&&
-   !/\p{N}{3}/u.test(s.replace(/[\p{P}\p{Z}]/gu,""))&&
-   !/(?:地址|位置|定位|在家|房间|附近|家里|地名|门口|街道|经度|纬度|坐标|小区|账[号户]|帐号|私聊|私信|微信|密码|验证码|密钥|QQ|群号|手机号|订单|邮箱|身份证)/iu.test(s.replace(/[^\p{L}]/gu,""));
+   !/\p{N}{3}/u.test(compact)&&
+   !/(?:密码|验证码|密钥|账[号户]|帐号|身份证|手机号|群号|微信号?|QQ号|邮箱|订单号?)(?:是|为|[a-z\d])/iu.test(compact)&&
+   !/(?:地址|坐标|经度|纬度|定位|私(?:聊|信)原文)(?:是|为|在|\d)|(?:街|路|巷|小区)\d+(?:号|栋|单元)/u.test(compact);
 }
 /** The channel owner can waive presence and quiet hours, not the other
  * checks. Never manufacture a departure or change the observed company. */
@@ -49,7 +50,7 @@ export async function postOnce(target,grant,text,stamp,now,post){
  if(!target?.pin||grant?.pin!==target.pin||!Number.isSafeInteger(now)||!Number.isSafeInteger(stamp)||now-stamp<0||now-stamp>=30||
     !contactHour(hour,grant.anytime)||!outsideText(text))return false;
  const res=await post({channelId:target.channel,content:text,proactive:true});
- return res?.ok===true&&res.channelId===target.channel&&!!res.result?.id;
+ return res?.ok===true&&res.channelId===target.channel&&typeof res.result?.id==="string"&&!!res.result.id.trim();
 }
 // Same grant, receipt and fresh route proof for an embedded caller or the CLI.
 // No request can express a recipient. Grant absence never implies permission.
@@ -65,19 +66,28 @@ export function privateChannel(actor,readGrant,config,request,prepareDelivery){
    if(!ready())return;
    const live=await request("GET","status"),cfg=config();
    const target=routeFor(actor,cfg,live);
-   if(ready()&&target?.pin===grant.pin)return {target,cfg};
+   if(ready()&&target?.pin===grant.pin)return target;
  }
- async function send(text,stamp,proof,live){
-   let handedOff=false;
+ function audience(){
+   try{if(ready())return audienceFor(actor,config(),grant);}catch{/* Invalidated configuration. */}
+ }
+ async function send(l,text,started,medium,live){
+   const target=await inspect().catch(()=>null);
+   if(!target || !live(l.clock()))return "cancelled";
+   let finish;
+   try{finish=await prepareDelivery?.(target);}catch{return "cancelled";}
+   // Ask HD0 last: neither a gateway wait nor a chat snapshot may spend
+   // yesterday's device proof. No await between this check and handoff.
+   const {proof}=await medium("proof",l.clock());
+   const at=l.clock(), now=Math.floor(at);
+   if(!live(at)||!audience()||!accessReady(proof,"message",started,now))return "cancelled";
+   const previous=l.lineAttempt;
+   l.outbound.phase="submitting";
+   l.lineAttempt=now;
+   l.persist();
+   let handedOff=false,receipt;
    try{
-     const route=await inspect();
-     if(!route)return "rejected";
-     const {target,cfg}=route;
-     const finish=await prepareDelivery?.(target);
-     let receipt;
-     const now=Math.floor(Date.now()/1000);
-     if(!live()||!ready()||!accessReady(proof,"message",stamp,now))return "rejected";
-     const ok=await postOnce(target,grant,text,stamp,now,async body=>{
+     const ok=await postOnce(target,grant,text,started,now,async body=>{
        handedOff=true;
        const reply=await request("POST","actions/message.post",body);
        receipt=reply?.result?.id;
@@ -85,12 +95,14 @@ export function privateChannel(actor,readGrant,config,request,prepareDelivery){
        return reply;
      });
      // Losing local persistence after a real ACK must never trigger a resend.
-     if(ok){try{finish?.(true,Date.now(),receipt,text);}catch{}return true;}
+     if(ok){try{await finish?.(true,Math.trunc(l.clock()*1000),receipt,text);}catch{}return "sent";}
    }catch{}
-   return handedOff?false:"rejected";
+   if(handedOff)return "uncertain";
+   l.lineAttempt=previous;
+   return "cancelled";
  }
- return Object.assign(send,{ready,start,offers:contactOptions,anytime:grant.anytime===true,open:async()=>!!await inspect(),
-   audience:()=>ready()?audienceFor(actor,config(),grant):undefined});
+ return {ready,audience,accepts:outsideText,offers:contactOptions,anytime:grant.anytime===true,
+   start:(...args)=>start(send,...args),open:async()=>!!await inspect()};
 }
 
 // The grant authorizes a channel, never a send. Local time, absence and the
@@ -116,7 +128,7 @@ export function contactOptions(l,now,company) {
 
 // The sole alarm is owned by the actor. The token and text never enter
 // resume.json, a World frame, a history entry or a retry queue.
-async function start(l,via,text,revision,at,company) {
+async function start(send,l,via,text,revision,at,company) {
   const key=l.journal.key, started=Math.floor(at), channel=l.channel;
   if (!key || !outsideText(text) || !contactOptions(l,at,company).some(o=>o.via===via)) return;
   const token=randomBytes(32).toString('hex');
@@ -127,44 +139,30 @@ async function start(l,via,text,revision,at,company) {
   l.journal.safe(l.journal.openDevice,trace);
   l.outbound={key,phase:"opening"};
   const ticket={interrupted:l.turn?.interrupted,at:Math.max(started+1,at+opening.delay/1000),async advance(now,presence) {
-    const stamp=Math.floor(now);
-    const current=()=>!ticket.interrupted && !l.closed && l.channel===channel;
-    const live=()=>current() && available(l,now,presence) &&
-      stamp>started && stamp-started<30;
+    const live=time=>!ticket.interrupted && l.channel===channel && available(l,time,presence(time)) &&
+      Math.floor(time)>started && Math.floor(time)-started<30;
     if (now<ticket.at) return;
     let result="cancelled";
-    if (live() && !trace.taken) {
-      if ((await medium("active",now))?.ok) {
-        trace.taken=stamp;
-        ticket.at=stamp+1;
-        l.journal.safe(l.journal.access,key,trace,l);
-        return;
-      }
-    } else if (live() && !trace.opened) {
-      if (await channel.open().catch(()=>false) && live() && (await medium("opened",now))?.ok) {
-        trace.opened=stamp;
-        ticket.at=stamp+1;
-        l.journal.safe(l.journal.access,key,trace,l);
-        return;
-      }
-    } else if (live()) {
-      const {proof}=await medium("proof",now);
-      if (live() && accessReady(proof,"message",started,stamp)) {
-        const previous=l.lineAttempt;
-        l.outbound.phase="submitting";
-        l.lineAttempt=stamp;
-        l.persist();
-        result="uncertain";
-        const ack=await channel(text,started,proof,current).catch(()=>false);
-        if (ack===true) result="sent";
-        if (ack==="rejected") { l.lineAttempt=previous; result="cancelled"; }
+    if (live(now)) {
+      if (trace.opened) result=await send(l,text,started,medium,live);
+      else {
+        const opening=!!trace.taken;
+        const ready=!opening || await channel.open().catch(()=>false);
+        const at=l.clock();
+        if (ready && live(at) && (await medium(opening?"opened":"active",at))?.ok) {
+          trace[opening?"opened":"taken"]=Math.floor(at);
+          ticket.at=Math.floor(at)+1;
+          l.journal.safe(l.journal.access,key,trace,l);
+          return;
+        }
       }
     }
+    const done=l.clock();
     l.delivery=null;
     l.outbound=null;
-    l.journal.safe(l.journal.delivery,key,result,stamp);
+    l.journal.safe(l.journal.delivery,key,result,Math.floor(done));
     l.persist();
-    await medium(result==="sent"?"posted":"cancelled",now);
+    await medium(result==="sent"?"posted":"cancelled",done);
   }};
   l.delivery=ticket;
   return true;

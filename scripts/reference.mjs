@@ -77,6 +77,7 @@ function reference() {
     "boot",
     "world",
     "actor",
+    "perception",
     "attention",
     "memory",
     "resources",

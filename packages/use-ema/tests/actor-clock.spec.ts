@@ -122,6 +122,7 @@ it("rejects a late answer even after a new owner takes over; an interrupted turn
   await expect(boot()).rejects.toThrow("busy");
   pending.resolve({speech:""});
   await closing;
+  expect(read().pending).toBe(true);
   await boot();
   await vi.advanceTimersByTimeAsync(299000);
   expect(decision).not.toHaveBeenCalled();

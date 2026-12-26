@@ -2,39 +2,19 @@
 import { hd0Labels, isHD0VisitorActivity } from "../../src/worlds/hd0-actions.ts";
 import { exact, record, reject } from "../io.mjs";
 import { responses } from "../hd0/dwelling.mjs";
-import { LOCAL, continuity, number, one } from "./memory.mjs";
+import { LOCAL, continuity, number, reflection } from "./memory.mjs";
 
 export const LEASE = 25, COOLDOWN = 45, VISIT_GAP = 15*60;
 const nearby = cue => cue === "near" || cue === "beside";
-const focus = ["glance","listen","stay"];
-export const pick = p => record(p) ? one(p.focus,focus) : null;
-export function length(p) {
-  const f = pick(p);
-  if (f !== "listen" && f !== "glance") return 0;
-  return Math.max(2, number(p.hold,9) || (f === "listen" ? 6 : 3));
-}
 
-// Only a named, optional public utterance. No copied private passages, notes,
-// reasoning or dialogue history, even if the proposal calls them public.
-export function publicLine(q,p) {
-  if (!q.contact || !pick(p) || typeof p.publicLine !== "string") return null;
-  const raw = p.publicLine;
+// A line of speech is optional, independent of any gesture.
+export function publicLine(q,raw,note) {
+  if (!q.contact || typeof raw!=="string") return null;
   if (!raw || [...raw].length > 108 || /[\p{C}\p{Z}]/u.test(raw.replaceAll(" ","")) ||
       /[<>{}\[\]/*\x60]|https?:|www\.|@|\p{Nd}{6}/iu.test(raw)) return null;
-  const text = raw.trim(), chars = [...text];
+  const text = raw.trim();
   if (!text || /^[（(]/u.test(text)) return null;
-  const privateInputs = [q.onMind,q.lines,q.items,q.previous,q.memories,q.review,q.events,p.os];
-  while (privateInputs.length) {
-    const item = privateInputs.pop();
-    if (typeof item === "string") {
-      if (([...item].length >= 4 && text.includes(item)) || (chars.length >= 4 && item.includes(text))) return null;
-      for (let i=0; i+8 <= chars.length; i++) {
-        if (item.includes(chars.slice(i,i+8).join(""))) return null;
-      }
-    } else if (item && typeof item === "object") {
-      for (const value of Object.values(item)) privateInputs.push(value);
-    }
-  }
+  if ([...text].length >= 4 && reflection.copiesPrivate(text,q,note)) return null;
   return text;
 }
 
@@ -88,11 +68,12 @@ export class Contact {
     this.clear();
   }
 
-  clear() {
+  clear(witness = {}) {
     this.enabled = this.occupied = false;
     this.client = this.place = null;
     this.sky = this.cue = this.effect = this.visitor = this.room_activity = null;
     this.sampled = this.until = this.freeze = 0; // A gaze never suspends the reader.
+    this.witness = witness;
     this.session = {};
     this.receipts.clear();
     this.changes = [];
@@ -123,49 +104,20 @@ export class Contact {
     if (this.local.length) q.nearbySkills = [...this.local];
   }
 
-  // Room gestures are ordinary offers, not extra model attributes.
-  options(q) {
-    if (q.contact==="room") return [];
-    return [
-      {id:"room.glance",label:"看一眼",focus:"glance"},
-      {id:"room.listen",label:"留心听一会儿",focus:"listen"},
-      ...(q.touches??[]).map(touch=>({id:"room."+touch,label:hd0Labels[touch],touch,focus:"glance"})),
-      ...(q.nearbySkills??[]).map(skill=>({id:"room."+skill,label:hd0Labels[skill],skill,focus:"glance"})),
-    ];
-  }
-
-  commit(l,q,p,now,{key = l.journal.key} = {}) {
-    if (!q.contact || !this.client) return;
-    this.effect = null;
-    this.freeze = 0;
-    const focus = pick(p);
-    if (this.place !== l.habitat.at || this.until <= now || !focus || key == null) return;
-    const f = this.effect = {id:key, focus, revision:l.habitat.revision, end:now+(length(p)||8), cue:q.contact};
-    // A one-shot action or caption may outlive a glance by one polling
-    // interval, but never widen the original permission or extend the lease.
-    const expires = Math.min(this.until,now+9);
-    if (focus !== "stay" && ["rest","attention"].includes(p.action) && l.habitat.hand === null) {
-      if (q.touches?.includes(p.touch)) Object.assign(f,{touch:p.touch, touch_until:expires});
-      else if (!p.to && q.nearbySkills?.includes(p.skill)) Object.assign(f,{skill:p.skill, skill_until:expires});
-    }
-    const remark = publicLine(q,p);
-    if (remark) Object.assign(f,{remark,expires});
-  }
-
   reply(l,now) {
     const f = this.effect;
     if (!f || f.revision !== l.habitat.revision || this.until <= now) return {ok:true};
-    const free = l.habitat.hand === null;
+    const free = l.habitat.hand === null && !l.dwelling.current && now < f.expires;
     const remark = now < f.expires && f.remark;
-    const touch = free && this.allow.includes(f.touch) && now < f.touch_until && f.touch;
-    const skill = free && this.local.includes(f.skill) && now < f.skill_until && f.skill;
+    const touch = free && this.allow.includes(f.touch) && f.touch;
+    const skill = free && this.local.includes(f.skill) && f.skill;
     delete f.remark;
     delete f.touch;
     delete f.skill;
     if (f.end <= now && !remark && !touch && !skill) return {ok:true};
     const remaining = end => Math.max(0,Math.min(9000,Math.trunc((end-now)*1000)));
     const out = {ok:true, id:f.id, focus:f.focus, revision:f.revision, cue:f.cue, remaining:remaining(f.end)};
-    if (touch || skill) out.actionRemaining = remaining(touch ? f.touch_until : f.skill_until);
+    if (touch || skill) out.actionRemaining = remaining(f.expires);
     if (touch) out.touch = touch;
     if (skill) out.skill = skill;
     if (remark) {
@@ -253,14 +205,21 @@ export class Contact {
     if (op === "call" && now-l.last_attention < COOLDOWN) return reject("cooldown");
 
     const trail = [];
+    const sameVisitor = this.client===client && this.visitor && visitor && nearby(this.cue) && nearby(cue);
     if (visitor && nearby(cue)) {
-      if (this.client === client && this.visitor && nearby(this.cue)) {
+      if (sameVisitor) {
         trail.push(...this.changes);
         if (cue !== this.cue) trail.push([now,cue]);
         if (visitor.activity !== this.visitor.activity) trail.push([now,visitor.activity]);
       } else trail.push([now,cue]);
     }
-    if (this.cue !== cue) this.clear();
+    // A new distance or a withdrawn offer retires any pending caption, not
+    // what the same visitor and actor still see together at this place.
+    const changed = this.visitor?.seat !== visitor?.seat || this.visitor?.activity !== visitor?.activity;
+    const paused = req.ambient === false && !this.occupied;
+    const withdrawn = req.ambient === undefined && (this.enabled || this.occupied);
+    if (this.cue !== cue || op === "near" && (changed || paused || withdrawn))
+      this.clear(sameVisitor && req.ambient !== undefined ? this.witness : undefined);
     this.changes = trail.slice(-3);
     this.client = client;
     this.cue = cue;
@@ -280,49 +239,72 @@ export class Contact {
     return this.reply(l,now);
   }
 
-  // Deliberation belongs to the actor. This adapter only narrows the live
-  // offer and checks the corresponding result against the same visit.
+  // Only this visit supplies its own gestures. A brief change may also
+  // suggest a physical response; arriving or calling never grants one.
   offer(l,turn,now) {
     const {kind,q}=turn;
-    const brief=kind==="ambient";
-    q.contact=this.cue;
-    q.allowed=["attention", ...(brief ? responses(l,now,q.nearbyChanges??[],q.allowed) : [])];
-    if (!brief) {
-      this.effect=null;
-      q.event=kind==="visit"?"arrival":"call";
-    } else q.window=true;
-    if (kind==="call") return;
-    delete q.touches;
-    delete q.nearbySkills;
-    delete q.review;
-    if (kind==="visit") delete q.visitor;
+    turn.contact=q.contact=this.cue;
+    if (kind!=="timer") {
+      if (kind==="ambient") {
+        q.window=true;
+        q.allowed=responses(l,now,q.nearbyChanges??[],q.allowed);
+      } else {
+        this.effect=null;
+        q.allowed=[];
+        q.event=kind==="visit"?"arrival":"call";
+        if (kind==="visit") l.last_visit=Math.trunc(now);
+        else l.last_attention=Math.trunc(now);
+      }
+      q.offers=q.offers.filter(o=>q.allowed.includes(o.action));
+      if (kind!=="call") {
+        delete q.touches;
+        delete q.nearbySkills;
+      }
+    }
+    if (q.contact!=="room") q.offers.push(
+      {id:"room.glance",label:"看一眼",focus:"glance"},
+      {id:"room.listen",label:"留心听一会儿",focus:"listen"},
+      ...(q.touches??[]).map(touch=>({id:"room."+touch,label:hd0Labels[touch],touch,focus:"glance"})),
+      ...(q.nearbySkills??[]).map(skill=>({id:"room."+skill,label:hd0Labels[skill],skill,focus:"glance"})),
+    );
   }
 
-  async accept(l,turn,p,now) {
-    const {kind,q,session,revision,serial,start}=turn;
-    const brief=kind==="ambient", j=l.journal;
-    if (l.closed || session!==this.session || now>=this.until || revision!==l.habitat.revision ||
-        serial!==l.dwelling.rev || turn.interrupted) return "expired";
-    if (brief && (!this.enabled || !l.attention.present(l,now) || this.cue!==q.contact ||
-        q.visitor?.seat!==this.visitor?.seat || q.visitor?.activity!==this.visitor?.activity ||
-        now<start || now-start>=21 || l.next-now<12 || l.dwelling.current?.id==="sleep")) return "expired";
-    if (!q.allowed.includes(p.action) || p.action==="attention" && !pick(p) ||
-        ("revision" in p && p.revision!==revision)) return "failed";
-    if (brief && (p.touch || p.to || p.skill)) return "failed";
-    const clean={action:p.action,focus:pick(p),hold:length(p)};
-    const line=publicLine(q,p);
-    if (line) clean.publicLine=line;
-    if (p.focus!=="stay") {
-      if (q.touches?.includes(p.touch)) clean.touch=p.touch;
-      else if (q.nearbySkills?.includes(p.skill)) clean.skill=p.skill;
+  valid(l,turn,now) {
+    const {kind,q,session,start,contact}=turn;
+    if (l.closed || l.active && !l.active() || turn.interrupted || !this.client || session!==this.session ||
+        now<start || now>=this.until || this.place!==l.habitat.at || this.cue!==contact ||
+        q.visitor?.seat!==this.visitor?.seat || q.visitor?.activity!==this.visitor?.activity) return false;
+    if (kind==="timer") return !this.occupied;
+    return kind!=="ambient" || this.enabled && now-start<21 && l.dwelling.current?.id!=="sleep";
+  }
+
+  async accept(l,turn,answer,clock) {
+    const {q,pending,receipt,revision,serial}=turn, j=l.journal;
+    let now=clock();
+    if (!this.valid(l,turn,now) || !receipt &&
+        (revision!==l.habitat.revision || serial!==l.dwelling.rev)) return "expired";
+    const {action,focus="stay",touch,skill}=pending??{};
+    const remark=publicLine(q,answer.speech,answer.note);
+    const pose={focus};
+    if (l.habitat.hand===null && !l.dwelling.current) {
+      if (this.allow.includes(touch)) pose.touch=touch;
+      if (this.local.includes(skill)) pose.skill=skill;
     }
-    j.safe(j.selected,clean);
-    if (p.action!=="attention") {
+    // "stay" keeps the Room camera still. Silence is not a chosen action.
+    if (!receipt && (pending || remark)) j.safe(j.selected,{...pose,action,publicLine:remark});
+    if (action) {
       const res=await l.command({op:"respond",key:j.key,serial,
-        req:{action:p.action,revision,rows:q.nearbyChanges??[]}},now);
+        req:{action,revision,rows:q.nearbyChanges??[]}},now);
       if (!res.ok) return "expired";
+      // World has started the action. Its revision is now different. The
+      // original audience and permission, however, must still be the same.
+      turn.receipt={id:pending.id,stage:"started"};
+      now=clock();
+      if (!this.valid(l,turn,now)) return "expired";
     }
-    this.commit(l,q,clean,now);
+    const duration=focus==="listen"?6:focus==="glance"?3:8;
+    if (j.key!=null) this.effect={id:j.key,...pose,revision:l.habitat.revision,cue:turn.contact,
+      end:now+duration,expires:Math.min(this.until,now+9),remark};
     return "ok";
   }
 }

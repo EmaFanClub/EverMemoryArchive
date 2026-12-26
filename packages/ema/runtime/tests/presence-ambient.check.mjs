@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { T, CLIENT, withRoom } from "./presence-fixture.mjs";
 import { Perception } from "../../src/cognition/world-attention.ts";
-import { permitted } from "../../src/cognition/attention.ts";
 import { read } from "../io.mjs";
 const d = await import("../hd0/dwelling.mjs");
 
@@ -22,19 +21,19 @@ test("Committed observations settle as writes, not fields; reversals and gaps do
   assert.ok(!ready(9));
   add(1,2,10,2);
   assert.ok(!ready(11) && ready(12));
-  assert.ok(view(49).length && !view(50).length);
+  assert.equal(view(49).length,2);
+  assert.equal(view(50).length,1);
+  assert.equal(view(55).length,0);
   for (let i=0;i<6;i++) add(0,1,50+i,i,"item"+i);
   assert.deepEqual(view(56).map(x => x.object),["item2","item3","item4","item5"]);
   assert.equal(view(49).length,0);
-  for (const bad of [null,[-1],[1.2],[true],["0"],[201]]) assert.ok(!permitted(bad,199));
-  assert.ok(!permitted([5],184) && permitted([5],185));
-  assert.ok(!permitted([0,180,360,540],3599) && permitted([0,180,360,540],3600));
 });
 
 test("Batched cup changes wake on their own deadline within a live lease; the Inspector receives no private inputs", () =>
   withRoom(async r => {
     const {l} = r;
     await r.tea();
+    l.next=T+47; // The first write expires at +46, not 45 seconds after the +5 decision.
     assert.ok(!(await r.send(3,"serve",{serial:1,skill:"drink"})).ok);
     assert.ok(!(await r.near(3,1)).ok);
     assert.deepEqual(l.question(T+3).nearbyChanges,[
@@ -48,21 +47,113 @@ test("Batched cup changes wake on their own deadline within a live lease; the In
     assert.equal(r.calls.length,1);
     const q = r.calls[0];
     assert.ok(q.event === "presence" && q.window);
-    assert.deepEqual(q.allowed,["attention","refill"]);
+    assert.deepEqual(q.allowed,["refill"]);
     for (const key of ["touches","nearbySkills","review"]) assert.ok(!(key in q));
     assert.equal(l.dwelling.current,null);
-    assert.equal(l.next,T+1800);
+    assert.equal(l.next,T+47);
     assert.equal(l.energy.meter(T).calls,1);
     assert.ok(!l.question(T+8).nearbyChanges);
     const [row] = r.rows();
     assert.equal(row.trigger,"ambient");
-    assert.equal(row.plan.focus,"stay");
+    assert.equal(row.plan,null);
     assert.equal(row.status,"ok");
     assert.deepEqual(row.sense.ambient,[{object:"tea",count:3}]);
     assert.ok(!JSON.stringify(row).includes("otherCupMl"));
     assert.ok(!("nearbyChanges" in read(l.store)));
     await r.near(12); await r.near(20);
     assert.equal(r.calls.length,1);
+  }));
+
+test("A cooldown ending at the oldest write's expiry still admits the two newer sips", () =>
+  withRoom(async r => {
+    await r.tea();
+    r.l.pulseSlots=[T-134];
+    assert.deepEqual(r.l.attention.next(r.l,T+4),{at:T+46,trigger:"idle"});
+    await r.near(20);
+    await r.near(40);
+    await r.turn(46);
+    assert.equal(r.calls[0].nearbyChanges[0].count,2);
+    assert.deepEqual(r.l.pulseSlots,[T-134,T+46]);
+  }));
+
+test("Admission consumes the submitted writes and notices, not the same field and channel arriving in flight", () =>
+  withRoom(async r => {
+    const {l}=r, submit=l.observe;
+    await r.tea();
+    l.attention.notice("qq",T+4,()=>true);
+    l.observe=async view=>{
+      await r.serve(8,"drink");
+      l.attention.notice("qq",T+8,()=>true);
+      const answer=await submit(view);
+      view.submitted(); // A duplicate acknowledgement cannot spend a second slot.
+      return answer;
+    };
+    await r.turn(6);
+    assert.equal(r.calls[0].heard.qq,1);
+    assert.equal(r.calls[0].nearbyChanges[0].count,3);
+    assert.deepEqual(l.pulseSlots,[T+8]);
+    const q=l.question(T+9);
+    assert.equal(q.heard.qq,1);
+    assert.deepEqual(q.nearbyChanges,[{object:"tea",field:"otherCupMl",before:50,after:0,peak:50,count:1}]);
+  }));
+
+test("An outgoing task cannot consume private notices it did not see",()=>withRoom(async r=>{
+  const {l}=r, submit=l.observe;
+  l.attention.notice("qq",T,()=>true);
+  l.channel={offers:()=>[{id:"qq.phone",via:"phone",label:"用手机联系"}]};
+  let observed;
+  l.observe=view=>submit(observed=view);
+  l.next=T+5;
+  await r.turn(5);
+  assert.ok(observed.outgoing && !observed.facts);
+  assert.equal(l.question(T+6).heard.qq,1);
+}));
+
+test("An occupied visitor still needs a live lease when the private observation is submitted",()=>withRoom(async r=>{
+  const {l}=r, submit=l.observe;
+  await r.near(0,false);
+  l.next=T+5;
+  l.observe=async view=>{ await r.send(6,"gone"); return submit(view); };
+  await r.tick(5);
+  assert.equal(l.energy.meter(T).calls,0);
+  assert.equal(r.rows()[0].status,"expired");
+}));
+
+for (const reason of ["replaced","revoked","expired","interrupted","gone"])
+  test("An invalid observation cannot reach submission: "+reason,()=>withRoom(async r=>{
+    const {l}=r, submit=l.observe;
+    await r.tea();
+    let authorized=true;
+    const release=l.attention.notice("qq",T-38,()=>authorized);
+    l.observe=async view=>{
+      if (reason==="replaced") { release(); l.attention.notice("qq",T+6,()=>true); }
+      if (reason==="revoked") authorized=false;
+      if (reason==="expired") r.now=T+7;
+      if (reason==="interrupted") l.input("inbound","queued");
+      if (reason==="gone") await r.send(7,"gone");
+      return submit(view);
+    };
+    await r.tick(6);
+    assert.equal(l.energy.meter(T).calls,0);
+    assert.ok(!r.calls.length && !l.pulseSlots.length);
+    const q=l.question(T+7);
+    assert.equal(q.heard?.qq,reason==="replaced"?1:undefined);
+    assert.equal(q.nearbyChanges?.[0].count,reason==="gone"?undefined:3);
+  }));
+
+test("A transport failure before submission neither consumes the facts nor retries the same batch", () =>
+  withRoom(async r => {
+    await r.tea();
+    const {l}=r;
+    let attempts=0;
+    l.observe=async()=>{ attempts++; throw Error("transport"); };
+    await r.tick(6);
+    await r.tick(7);
+    assert.equal(attempts,1);
+    assert.equal(l.question(T+7).nearbyChanges[0].count,3);
+    assert.deepEqual(l.pulseSlots,[]);
+    await r.serve(8,"drink");
+    assert.deepEqual(l.attention.next(l,T+9),{at:T+10,trigger:"ambient"});
   }));
 
 test("A lone sip expires without an alarm; multiple changes from a single write cannot buy a judgment", async () => {
@@ -153,7 +244,7 @@ for (const reason of ["sleep","gone","chat","off","mismatch","budget","imminent"
     if (reason === "sleep") d.begin(l.body,"sleep",T,300);
     if (reason === "imminent") l.next = T+30;
     if (reason === "visit") l.last_visit = T-1;
-    if (reason === "budget") l.energy.cap = 0;
+    if (reason === "budget") { l.energy.cap=0; l.attention.notice("qq",T,()=>true); }
     if (reason === "undo") {
       await r.near(0); await r.serve(1,"lamp_dim"); await r.serve(2,"lamp_bright");
     } else if (["old","mismatch"].includes(reason)) {
@@ -170,6 +261,7 @@ for (const reason of ["sleep","gone","chat","off","mismatch","budget","imminent"
     if (reason === "imminent") assert.ok(l.question(T+16).nearbyChanges);
     if (reason === "budget") {
       assert.equal(r.rows()[0].status,"budget");
+      assert.equal(l.question(T+16).heard.qq,1);
       assert.ok(l.question(T+16).nearbyChanges);
       assert.equal(l.attention.next(l,T+16).at,l.next);
     }

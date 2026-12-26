@@ -16,7 +16,7 @@ import { loadEmaGlobalConfig } from "../config.js";
 import type { LiveConversationTurn } from "./types.js";
 import { estimateCostUsd } from "./pricing.js";
 import { collectReply } from "./turn-evidence.js";
-import { WorldPostLog } from "./world-posts.js";
+import { WorldPostLog, type WorldPost } from "./world-posts.js";
 import { parseSessionTraceTurns, scanTraceShardForForkPosition } from "./trace-parser.js";
 import {
   parseSseStream,
@@ -60,17 +60,13 @@ export type {
   RouteSessionMetadata,
 } from "./sse-stream.js";
 
-interface StreamTurnOptions extends LlmCallOptions {
-  signal?: AbortSignal;
-  beforeSubmit?: PersistentSessionOptions["beforeSubmit"];
+interface StreamTurnOptions extends PersistentSessionOptions {
   patchBeforeStream?: Record<string, unknown>;
   swallowPatchError?: boolean;
   startedAt?: number;
   deleteAfter?: boolean;
   requireRunningOrOutputBeforeIdle?: boolean;
   defaultApprovalDecision?: "allow" | "deny";
-  onApprovalRequest?: PersistentSessionOptions["onApprovalRequest"];
-  onToolCall?: PersistentSessionOptions["onToolCall"];
 }
 
 export class PenguinServerLLMClient {
@@ -587,6 +583,7 @@ export class PenguinServerLLMClient {
     const postLog = new WorldPostLog();
     const blockedToolCalls: ObservedToolCall[] = [];
     const toolCallsById = new Map<string, ObservedToolCall>();
+    const allowed = (p: WorldPost) => !p.callId || toolCallsById.get(p.callId)?.decision !== "deny";
     let toolCallsCount = 0;
     let promptTokens = 0;
     let cachedTokens = 0;
@@ -654,6 +651,7 @@ export class PenguinServerLLMClient {
         { input: taskInput },
         abortController.signal,
       );
+      options.onSubmitted?.();
 
       watchdog.progress();
       let sawRunningAfterSubmit = false;
@@ -749,7 +747,13 @@ export class PenguinServerLLMClient {
               (p.type === "text" && p.role === "assistant" && p.text) ||
               (p.type === "thinking" && p.thinking)
             ) watchdog.progress();
-            if (p.type === "tool_call" || p.type === "tool_call_output") postLog.observe(p);
+            if (p.type === "tool_call" || p.type === "tool_call_output") {
+              const before = postLog.posts.length;
+              postLog.observe(p);
+              // A single output may acknowledge several bubbles of the same call.
+              const first = postLog.posts[before];
+              if (first && allowed(first)) options.onWorldPosts?.(postLog.posts.filter(allowed));
+            }
             reply = collectReply(reply, p);
             if (p.type === "thinking" && typeof p.thinking === "string") {
               thinkings.push(p.thinking);
@@ -852,7 +856,7 @@ export class PenguinServerLLMClient {
       toolCallsCount,
       toolCalls,
       postAttempted: postLog.attempted,
-      worldPosts: postLog.posts.filter(p => !p.callId || toolCallsById.get(p.callId)?.decision !== "deny"),
+      worldPosts: postLog.posts.filter(allowed),
       blockedToolCalls,
       metrics: {
         latencyMs,

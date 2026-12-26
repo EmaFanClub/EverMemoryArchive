@@ -2,7 +2,7 @@
 // only a later, settled turn may associate a feeling or release an old one.
 import {planDetail} from "../../src/action-plan.ts";
 import {habitat} from "../hd0/reading.mjs";
-import {lingering} from "./reading-awareness.mjs";
+import {lingering,impression,readingNote} from "./reading-awareness.mjs";
 import {ACTIONS,ROOM,PLACES} from "./journal.mjs";
 import {IDS} from "../hd0/dwelling.mjs";
 import {TARGETS,effect} from "./association.mjs";
@@ -129,6 +129,10 @@ export function offer(l,q,now){
   }
 }
 
+export function copiesPrivate(text,q,note) {
+  return copies(text,[q.onMind,q.lines,q.items,q.book,q.previous,q.memories,q.review,q.events,note]);
+}
+
 export function copies(text,value){
   if(typeof text!=="string")return false;
   // Match Unicode code points, not UTF-16 halves of supplementary characters.
@@ -204,4 +208,27 @@ export function commit(l,proposal,now,q){
     if(memories.length>3)memories.shift();
   }
   return info;
+}
+
+// Only a World operation needs the pre-action page and position. A quiet
+// observation can recall an earlier event without selecting a new action.
+export function capture(l,q,now,step) {
+  const before=lingering.capture(l,now,q.onMind);
+  const source=step.action==="read" && {view:l.view,r:{cursor:{...l.r.cursor},spanText:l.r.spanText??l.r.span()}};
+  return (note,at)=>{
+    const thoughts=before(impression(step,note));
+    const memo=source && readingNote(source,note,now);
+    if (memo) l.memo=memo;
+    lingering.commit(l,thoughts,at);
+    return thoughts.concern;
+  };
+}
+
+export function remember(l,turn,at,{speech,note}={}) {
+  const {q}=turn;
+  if (note && copies(note,[q.lines,q.items,q.onMind,q.review,q.previous,speech || null])) note=undefined;
+  const used=turn.remember?.(note,at);
+  if (turn.recalled) l.associations=turn.recalled;
+  const info=commit(l,accept(l,q,used?undefined:note,l.journal.key),at,q);
+  if (info) l.journal.safe(l.journal.reviewed,info);
 }

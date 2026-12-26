@@ -193,13 +193,8 @@ export class ActorHost {
         const cfg = loadEmaGlobalConfig(this.cfg.configPath);
         if (cfg.personasDir !== this.cfg.personasDir) throw Error("invalid_binding");
         const meter = await leisureMeter(this.dataRoot,cfg,id);
-        try {
-          return await runObservation({role,root:spaces,dataRoot:this.dataRoot,configPath:cfg.configPath,
-            actors:this,signal:abort.signal,audience:channel?.audience,...meter}, view);
-        } catch (err) {
-          if (err instanceof Error && err.message === "budget_limit") return {error:"budget_limit",renew:meter.renew};
-          throw err;
-        }
+        return runObservation({role,root:spaces,dataRoot:this.dataRoot,configPath:cfg.configPath,
+          actors:this,signal:abort.signal,audience:channel?.audience,...meter}, view);
       };
       const idleUntil = (now:number) => {
         const pin = loadEmaGlobalConfig(this.cfg.configPath).activities?.personas?.[id];

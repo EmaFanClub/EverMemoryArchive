@@ -138,8 +138,8 @@ export interface EmaBatcherOptions {
   maxBatchSize?: number;
   /**
    * When true, `flush()` marks drained rows as `'batched'` instead of `'completed'`, awaits
-   * batch listeners, calls `markCompleted` only on success, and `requeue`s rows back to
-   * `'pending'` on listener failure. Restart recovery requires persistent storage.
+   * batch listeners, and retries failures only in the absence of a matching post receipt.
+   * Restart recovery requires persistent storage.
    */
   deferredAck?: boolean;
 }
@@ -530,17 +530,11 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
                 console.error("[SimpleEmaInputBatcher] Error in deferred-ack batch listener:", err);
               }
             }
-            if (failed) {
-              this.note(batch,"failed");
-              // A post on the actual route has already happened. Never replay
-              // it merely because bookkeeping after the session failed.
-              if (this.confirmed.has(batch)) this.markCompleted(ids);
-              else if (this.pickRoute) waitingForRetry.push(...ids);
-              else this.requeue(ids);
-            } else {
-              this.note(batch,"done");
-              this.markCompleted(ids);
-            }
+            // A later stream or archive failure does not undo a real post.
+            this.note(batch, failed ? "failed" : "done");
+            if (!failed || this.confirmed.has(batch)) this.markCompleted(ids);
+            else if (this.pickRoute) waitingForRetry.push(...ids);
+            else this.requeue(ids);
             this.tickets.delete(batch);
           } else {
             for (const listener of this.listeners) {

@@ -8,7 +8,7 @@ import { join, basename, dirname } from "node:path";
 import type { WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
 import { assembleActorTurn, resolveActorContext, type ActorContext, type SessionHost } from "./actor-context.js";
 import { routePosts } from "./inbox-receipts.js";
-import { appendConfirmedSpeech, enqueueCompanionTurn, updateChatSession, type PersonaChatSession } from "./chat-session.js";
+import { appendWorldPosts, enqueueCompanionTurn, updateChatSession, type PersonaChatSession } from "./chat-session.js";
 import { presentOrigin } from "./origin-store.js";
 
 import type { Act } from "./actor-actions.js";
@@ -40,13 +40,18 @@ interface Observation {
   header?: string;
   prompt: string;
   /** A bound private frame already contains its own scoped memory. */
-  frame?: { fence: string; valid(): boolean; episodeKey?: string; recentPrompt?: string };
+  frame?: {
+    fence: string; valid(): boolean; episodeKey?: string; recentPrompt?: string;
+    included?: string[]; recentIncluded?: string[];
+  };
 }
 
-async function runWorkbench(host: SessionHost, agentId: string, prompt: string, beforeSubmit: (sessionId:string)=>void, id?: string): Promise<PersistentSessionResponse> {
+async function runWorkbench(host: SessionHost, agentId: string, prompt: string, options: PersistentSessionOptions): Promise<PersistentSessionResponse> {
+  const { sessionId: id } = options;
   const sessionId = id || (await host.createSession({agentId})).sessionId;
-  beforeSubmit(sessionId);
+  options.beforeSubmit?.(sessionId);
   await host.run(sessionId, [{text: prompt}]);
+  options.onSubmitted?.();
   const deadline = Date.now() + 90_000;
   while (Date.now() < deadline) {
     await new Promise(r => setTimeout(r, 350));
@@ -63,7 +68,7 @@ async function runWorkbench(host: SessionHost, agentId: string, prompt: string, 
 /** One model call, including on a cold start or 404. Rebuild both wire
  * variants from the same evidence, never from the output of another model. */
 export async function runForeground(ctx: ActorContext, view: Observation,
-  controls: Pick<PersistentSessionOptions, "images" | "signal" | "beforeSubmit"> = {},
+  controls: Pick<PersistentSessionOptions, "images" | "signal" | "beforeSubmit" | "onSubmitted" | "onWorldPosts"> = {},
 ) {
   const { directory, safeId, chat, transport, projectId, identity } = ctx;
   const { world, channel, frame } = view;
@@ -83,11 +88,11 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     while (Buffer.byteLength(memory()) > 8200) {
       if (lines.length > 2 || !index.length) lines.shift(); else index.shift();
     }
-    const recent = active && frame?.episodeKey && active.episodes === frame.episodeKey;
-    const content = recent && frame.recentPrompt || view.prompt;
+    const recent = active && frame?.episodeKey && active.episodes === frame.episodeKey && frame.recentPrompt;
     return {
-      text: presentOrigin(ctx.origin, [view.header, memory(), content].filter(Boolean).join("\n")),
-      included: [...(index.length ? ["scene"] : []), ...(lines.length ? ["dialogue"] : [])],
+      text: presentOrigin(ctx.origin, [view.header, memory(), recent || view.prompt].filter(Boolean).join("\n")),
+      included: frame ? (recent ? frame.recentIncluded : frame.included) ?? [] :
+        [...(index.length ? ["scene"] : []), ...(lines.length ? ["dialogue"] : [])],
     };
   }
 
@@ -115,10 +120,11 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       controls.beforeSubmit?.(sessionId);
     };
     try {
+      const options = { ...controls, beforeSubmit, sessionId:active?.handle };
       if (transport.kind === "host")
-        return await runWorkbench(transport.client, chat.agentId, used.text, beforeSubmit, active?.handle);
+        return await runWorkbench(transport.client, chat.agentId, used.text, options);
       return await transport.client.runInPersistentSession(cold.text, {
-        ...controls, beforeSubmit, sessionId:active?.handle, resumedPrompt:active ? used.text : undefined,
+        ...options, resumedPrompt:active ? used.text : undefined,
         projectId, agentId:chat.agentId, provider:ctx.provider, modelId:ctx.modelId, thinkingLevel:ctx.thinkingLevel,
         title: `${ctx.charName} · 常驻会话`,
       });
@@ -174,7 +180,11 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
     const provider=local?.provider || cfg.model?.provider, name=local?.modelId || cfg.model?.modelId;
     if (provider && provider!==model.provider || name && name!==model.model_id) throw Error("model_missing");
   };
+  function checkPending() {
+    if (observation.valid?.() === false) throw Error("expired");
+  }
   return enqueueCompanionTurn(id,async()=>{
+    checkPending();
     const cfg=loadEmaGlobalConfig(configPath);
     check(cfg);
     const ctx=await resolveActorContext(id,dir,{
@@ -216,22 +226,24 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
         if (args.length && !actor.allowsUtterance(args[0])) return;
         return observation.act(id,...args);
       },
-    },{ signal, beforeSubmit:()=>owner.reserve() });
+    },{
+      signal,
+      beforeSubmit() { checkPending(); owner.reserve(); },
+      onSubmitted() { observation.submitted?.(); },
+    });
     owner.settle(res.metrics);
     validate();
     signal.throwIfAborted();
     // Room display and the device each own their own confirmation. A final
     // answer is never a command, an outbound message or a delivery receipt.
     const posts=peer ? routePosts(res.worldPosts,world,channel) : [];
-    commit(log=>{
-      for (const p of posts) appendConfirmedSpeech(log,world,channel,p.messageId,p.text,new Date().toISOString());
-    });
+    commit(log=>appendWorldPosts(log,posts,note));
     const speech=res.text;
     return {
       speech:contact && actor.allowsUtterance(speech) && !note.includes(speech) ? speech : "",
       postAttempted:res.postAttempted || posts.length>0,
       note:peer ? undefined : note || (!contact ? speech : undefined),
-      included:peer?included:actor.included, shared:peer?undefined:actor.shared,
+      included, shared:peer?undefined:actor.shared,
     };
   },dir,signal);
 }

@@ -15,6 +15,7 @@ import {
   buildWorldAgentTurnPrompt,
   buildWorldDeferElapsedPrompt,
   buildWorldIdleWakeupPrompt,
+  type ContextTurn,
   type EmaInput,
   type PersistentSessionResponse,
   type IdleWakeupActorSessionInput,
@@ -25,7 +26,7 @@ import { recallWindow } from "./reading.js";
 import { noteTurn, type TurnMeta } from "./trajectory-store.js";
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
 import {
-  enqueueCompanionTurn, appendConfirmedSpeech, type PersonaChatMessage,
+  enqueueCompanionTurn, appendWorldPosts, type PersonaChatMessage,
 } from "./chat-session.js";
 
 export const sharedConversationFlowTracker = new EmaConversationFlowTracker();
@@ -48,6 +49,7 @@ function receivedMessage(item: EmaInput, now: number, index: number): PersonaCha
 }
 
 type Observation = Omit<TurnMeta, "started" | "ended" | "failed" | "posted">;
+type InboundStage = (stage:"submitted"|"returned"|"posted"|"phone")=>void;
 
 /** Defer, idle and arrivals differ in what was observed, not how a turn
  * runs or what counts as speech. Only a matching World receipt can speak. */
@@ -56,30 +58,36 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   shared: ReturnType<typeof encounter>;
   batch?: readonly EmaInput[];
   images?: string[];
-  submitted?: () => void;
-  settled?: (ok: boolean) => void;
+  context?: ContextTurn;
+  inboundStage?: InboundStage;
 }) {
   const { world, channel } = meta;
   const started = Date.now();
   let turnResult: Awaited<ReturnType<typeof runForeground>> | undefined;
   let posts: ReturnType<typeof routePosts> = [];
+  function onWorldPosts(receipts: PersistentSessionResponse["worldPosts"]) {
+    const first = !posts.length;
+    posts = routePosts(receipts, world, channel);
+    if (first && posts.length) turn.inboundStage?.("posted");
+  }
   try {
-    const pending = runForeground(ctx, {world, channel, prompt:turn.prompt, act:turn.shared.act}, {images:turn.images});
-    turn.submitted?.();
-    turnResult = await pending;
-    posts = routePosts(turnResult.res.worldPosts, world, channel);
+    turnResult = await runForeground(ctx, {world, channel, prompt:turn.prompt, act:turn.shared.act}, {
+      images:turn.images, onWorldPosts,
+      onSubmitted() { turn.context?.submitted(); turn.inboundStage?.("submitted"); },
+    });
+    onWorldPosts(turnResult.res.worldPosts);
+    turn.inboundStage?.("returned");
   } finally {
-    turn.settled?.(!!turnResult);
+    turn.context?.settled(!!turnResult);
     const res = turnResult?.res;
     if (!meta.preview) noteTurn(ctx.directory, { ...meta, started, ended: Date.now(), failed: !res,
       posted: posts.length }, res?.toolCalls);
   }
   const { res, commit } = turnResult;
   turn.shared.finish(res);
-  const sent = new Date().toISOString();
   const log = commit(chat => {
     chat.messages.push(...(turn.batch ?? []).map((item, i) => receivedMessage(item, started, i)));
-    posts.forEach((p, i) => appendConfirmedSpeech(chat, world, channel, p.messageId, p.text, sent, i ? "" : turnResult.note));
+    appendWorldPosts(chat, posts, turnResult.note);
   });
   // Session handles are for the transport. D0 follows the log even after a cold restart.
   return { res, posts, actorSessionId: log.actorSession!.id };
@@ -225,7 +233,7 @@ async function inbound(
     mediaScratchpad?: EmaMediaScratchpad;
     perception?: import("@prism-shadow/EverMemoryArchive").ContextPerception;
     responses?: ReturnType<typeof import("./inbox-receipts.js").responseAccess>;
-    inboundStage?: (stage:"submitted"|"returned"|"posted"|"phone")=>void;
+    inboundStage?: InboundStage;
   },
 ) {
   const safeId = assertSafeId(personaId, "persona id");
@@ -315,17 +323,14 @@ async function inbound(
   });
 
   const contact = options?.responses?.begin(ctx.safeId, batch, () => options?.inboundStage?.("phone"));
-  const { res, posts, actorSessionId } = await worldTurn(ctx, {
+  const { res, actorSessionId } = await worldTurn(ctx, {
     world: primaryWorld, channel: primaryChannel, kind: "chat",
     received: normalizedBatch.length, shown: 0, preview: false,
   }, {
     shared, prompt: prompt + cue + shared.hint + (contact?.hint ?? ""),
     batch: normalizedBatch, images: inlineImageUrls,
-    submitted() { context?.submitted(); options?.inboundStage?.("submitted"); },
-    settled(ok) { context?.settled(ok); },
+    context, inboundStage: options?.inboundStage,
   }).finally(() => { contact?.close(); lookup?.close(); });
-  options?.inboundStage?.("returned");
-  if (posts.length) options?.inboundStage?.("posted");
   sharedConversationFlowTracker.recordCompanionTurn({
     world: primaryWorld,
     channelId: primaryChannel,

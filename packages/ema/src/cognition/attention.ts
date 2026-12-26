@@ -10,23 +10,24 @@ export interface AttentionState {
   backoff?:boolean;
   lastCall:number;
   slots:readonly number[];
-  changedAt?:number;
+  change?:{ at:number; expiresAt:number };
 }
 
 export function attentionDue(s:AttentionState) {
   if (s.blocked || s.foreground) return {at:Infinity, trigger:"idle" as const};
   const planned = {at:s.occupied ? Infinity : s.next, trigger:"timer" as const};
-  const brief = Math.max(s.lastCall + 15, s.changedAt ?? Infinity);
-  // Existing short-interruption budget. Keep the facts for the next ordinary
-  // turn instead of discarding them because a separate interruption is costly.
-  if (s.backoff || !Number.isFinite(brief) || s.next - Math.max(brief,s.now) < 45 ||
-      !permitted(s.slots,Math.max(brief,s.now))) return planned;
-  return {at:brief, trigger:"ambient" as const};
-}
-
-export function permitted(slots:readonly number[], now:number) {
-  return Array.isArray(slots) && slots.every(t => Number.isSafeInteger(t) && t>=0 && now-t>=180)
-    && slots.filter(t => now-t<3600).length<4;
+  const {change,slots}=s;
+  // Merge only if this observation will still be available at the ordinary turn.
+  if (s.backoff || !change || !Number.isFinite(change.at) || !(s.now<change.expiresAt) ||
+      planned.at<change.expiresAt || !Array.isArray(slots) ||
+      !slots.every(t=>Number.isSafeInteger(t) && t>=0)) return planned;
+  // One deadline, including both rolling limits. An expiring part of the
+  // snapshot can leave a newer cause; re-sample before spending anything.
+  const [last,,,fourth]=[...slots].sort((a,b)=>b-a);
+  const at=Math.max(s.now,change.at,s.lastCall+15,(last??-Infinity)+180,(fourth??-Infinity)+3600);
+  if (!Number.isFinite(at) || at>=planned.at) return planned;
+  if (at>=change.expiresAt) return {at:change.expiresAt,trigger:"idle" as const};
+  return {at,trigger:"ambient" as const};
 }
 
 export function resumeAttention(now: number, previous?: {next: number; pending: boolean}): number {
@@ -49,7 +50,8 @@ export function pageDeadline(now: number, next: number, last: number) {
 }
 
 export function retryAttention(previous:number, f:{error:string; now:number; renew?:number; blocked?:boolean}) {
-  if (f.renew) return { next: Math.floor(f.renew) + 2, stage: "budget", errors: previous, fault: "budget_limit" };
+  if (f.renew) return { next: Math.floor(Math.max(f.renew,f.now)) + 2,
+    stage: "budget", errors: previous, fault: "budget_limit" };
   const errors = previous + 1;
   // No connector may increase retry frequency after repeated outages.
   const cap = 6 * 3600;

@@ -118,6 +118,44 @@ test("conversation, scene edits and scheduled actions commit against one revisio
   } finally { await l.close(); }
 });
 
+test("a device reserves the resident across Room, Studio and the timer, not the visitor's hands",async()=>{
+  const l=await fixture({now:stamp});
+  const at=stamp+1, {revision}=l.habitat, serial=l.dwelling.rev, client=randomUUID();
+  const medium=phase=>l.interact({op:"medium",selection:{via:"phone",phase,token:"a".repeat(64),
+    route:"f".repeat(64),since:1}},at+(phase==="active"?2:0));
+  try {
+    const before=await l.interact({op:"view"},stamp);
+    assert.ok(l.view.display.home.available.includes("shower"));
+    const rows=[{object:"lamp",field:"level"}];
+    assert.ok(d.responses(l,at,rows).includes("lamp_off"));
+    assert.ok((await medium("opening")).ok);
+    assert.deepEqual(l.view.display.home.available,[]);
+    assert.deepEqual(l.view.question.offers,[]);
+    assert.deepEqual(l.view.media,[]);
+    assert.equal((await l.interact({op:"house",skill:"shower",client,revision,serial},at)).reason,"busy");
+    assert.equal((await l.interact({op:"seat",seat:"sofaInner",kind:"tea",client,revision},at)).reason,"busy");
+    assert.equal((await l.command({op:"respond",serial,req:{action:"lamp_off",revision,rows}},at)).reason,"busy");
+    await assert.rejects(l.command({op:"perform",serial,req:{action:"move",to:"desk",revision}},at),/not offered/);
+    assert.equal((await l.interact({op:"select",selection:select(before,"brew",1)},at)).ok,false);
+    assert.equal(l.habitat.revision,revision);
+    assert.equal(l.dwelling.current,null);
+    assert.ok(l.view.display.home.visitor.includes("brew"));
+    assert.ok((await l.interact({op:"serve",skill:"brew",client,revision,serial},at)).ok);
+    assert.ok((await medium("active")).ok);
+    assert.deepEqual(l.view.display.home.available,[]);
+    assert.ok(l.body.frame(at+33).display.home.available.includes("shower"));
+
+    // A bedside response is a bounded phone gesture, not a second lease.
+    const bed=at+34;
+    d.begin(l.body,"sleep",bed);
+    l.glance={begin:bed*1000,until:(bed+8)*1000,posted:0};
+    const stop={op:"house",skill:"break_activity",client,revision:l.habitat.revision,serial:l.dwelling.rev};
+    assert.equal((await l.interact(stop,bed+1)).reason,"busy");
+    assert.equal(l.dwelling.current.id,"sleep");
+    assert.ok((await l.interact(stop,bed+8)).ok);
+  } finally {await l.close();}
+});
+
 test("the device handoff precedes display and does not survive a new action or restart",async()=>{
   let now=stamp;
   const l=await fixture({now,clock:()=>now});

@@ -1,7 +1,7 @@
 import {turnPerception} from "../../../../packages/ema/src/cognition/turn-perception.ts";
 import {chooseView,createVision,visualPacket} from "../../../../packages/ema/src/cognition/vision.ts";
 import {roomEntities,details} from "../../../../packages/ema/src/worlds/hd0-vision.ts";
-import {contactFacts,factsOf,transient,physicalSkill} from "../scene/witness.mjs";
+import {alongsideDevice,contactFacts,factsOf,transient,physicalSkill} from "../scene/witness.mjs";
 import { residentIdentity } from "./identity.mjs";
 import {houseIds} from "../scene/household-state.mjs";
 import { cleanView, cleanMotion } from "../scene/room-policy.mjs";
@@ -176,6 +176,10 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,seats,
       if(!frame.home||view.awareness.activity!==real)return detached();
       if(view.awareness.activity!=="resting")view.actions=view.actions.filter(id=>id!=="wave");
     }
+    if(frame.home?.device){
+      view.actions=view.actions.filter(alongsideDevice);
+      delete view.pending;
+    }
     view.actions=view.actions.filter(id=>{
       if(id==="break_activity")return objects&&!!frame.home?.active;
       if(hd0Company.some(d=>d.id===id))return objects&&!!frame.home&&!frame.home.active;
@@ -196,6 +200,7 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,seats,
     message.room=view;
   }
   const beforeFacts=factsOf(frame),beforeContact=contactFacts(frame),beforeHome=frame?.home?.rev;
+  const beforeDevice=!!frame?.home?.device;
   const open=f=>!!(message.room?.awareness&&f?.status==="ready"&&!f.physicalOnly&&
     f.habitat?.revision===revision&&f.home&&f.home.rev===beforeHome&&
     !["sleep","shower","wash"].includes(f.home.active?.[0])&&
@@ -204,7 +209,8 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,seats,
     ? ()=>open(physicalFrame(observer.read(x.client,"read"))) : undefined);
   if(x.room){
     const after=physicalFrame(observer.read(x.client,"read"));
-    const changed=after?.habitat?.revision!==revision||after?.home?.rev!==beforeHome;
+    const changed=after?.habitat?.revision!==revision||after?.home?.rev!==beforeHome||
+      !!after?.home?.device!==beforeDevice;
     // A semantic refresh can keep ephemeral choices, never transfer a
     // persistent write, an arrival token, or an expired/incomplete grant.
     const id=result.motion?.skill;
@@ -225,8 +231,9 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,seats,
     }
   }
   if(!result.ok||result.recovered||frame?.physicalOnly)return result;
-  seats.remember(x,result,frame);
-  if(message.room)household?.remember({...x,room:message.room},result,frame);
+  const checked={...x,room:message.room};
+  seats.remember(checked,result,frame);
+  if(message.room)household?.remember(checked,result,frame);
   return result;
 }
 

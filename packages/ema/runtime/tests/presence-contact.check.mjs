@@ -8,7 +8,7 @@ import { read, save } from "../io.mjs";
 import { midnight } from "../actor/energy.mjs";
 
 const { actor:ACTOR, persona:PERSONA, state:STATE }=installation();
-const { COOLDOWN, LEASE, length, publicLine } = await import("../actor/contact.mjs");
+const { COOLDOWN, LEASE, publicLine } = await import("../actor/contact.mjs");
 const { continuity, TTL } = await import("../actor/memory.mjs");
 
 const reader = run => withRoom(run,{reading:true});
@@ -22,22 +22,17 @@ const unchanged = l => structuredClone([l.activity,l.next,l.since,l.last_call,l.
 test("Public speech is optional, printable, code-point bounded and never a private passage", () => {
   const secret = "不想让别人知道的事情";
   const q = {contact:"near",onMind:{x:{wish:secret}}};
-  const speak = (text,state=q,extra={}) => publicLine(state,{publicLine:text,focus:"listen",...extra});
+  const speak = (text,state=q,note) => publicLine(state,text,note);
   for (const value of [secret,secret.slice(0,8)+"呀","www.invalid","（独白）","测试".repeat(55),
       "<break>","  (aside)","hello\nworld","https:","999999","１２３４５６","a\u200db",null,123])
     assert.equal(speak(value),null);
   assert.equal(speak("早",{}),null);
-  assert.equal(speak("早",q,{focus:null}),null);
   assert.equal(speak("  早  "),"早");
   assert.equal(speak("🌊".repeat(108)),"🌊".repeat(108));
   for (const data of [{lines:[secret]},{items:[[secret]]},{previous:{text:secret}},
       {events:[{feeling:secret}]},{memories:[secret]},{review:{previous:{feeling:secret}}}])
     assert.equal(speak(secret.slice(2,7),{contact:"near",...data}),null);
-  assert.equal(speak("唔"+secret+"呀",{contact:"near"},{os:secret}),null);
-  assert.equal(length({focus:"stay",hold:9}),0);
-  assert.equal(length({focus:"glance",hold:1}),2);
-  assert.equal(length({focus:"glance",hold:true}),3);
-  assert.equal(length({focus:"listen",hold:10}),6);
+  assert.equal(speak("唔"+secret+"呀",{contact:"near"},secret),null);
 });
 
 test("Clock and attention share perception; only typed context reaches the journal", () => reader(async r => {
@@ -101,13 +96,14 @@ for (const focus of ["stay","glance","listen"]) {
     l.respond = q => {
       seen = l.turn.q;
       trigger = r.rows()[0].trigger;
+      r.now++;
       return attention(q,focus,{...(focus !== "stay" && {publicLine:speech})});
     };
-    const out = await r.send(0,"visit",visit,1);
+    const out = await r.send(0,"visit",visit);
     assert.ok(out.ok && out.focus === focus && !("touch" in out));
     assert.equal(out.remark,focus === "stay" ? undefined : speech);
     assert.equal(trigger,"visit");
-    assert.deepEqual(seen.allowed,["attention"]);
+    assert.deepEqual(seen.allowed,[]);
     assert.ok(seen.contact === "arrival" && seen.event === "arrival" && seen.lines.length);
     for (const k of ["visitor","touches","nearbySkills"]) assert.ok(!(k in seen));
     assert.deepEqual(unchanged(l),before);
@@ -116,7 +112,8 @@ for (const focus of ["stay","glance","listen"]) {
     const [row] = r.rows();
     assert.equal(row.trigger,"visit");
     assert.equal(row.sense.contact,"arrival");
-    assert.equal(!!row.plan.wantsSpeech,focus !== "stay");
+    if (focus==="stay") assert.equal(row.plan,null);
+    else assert.equal(row.plan.wantsSpeech,true);
     if (focus !== "stay") {
       const {id} = out;
       for (const patch of [{text:"forged"},{client:other},{id:true},{revision:-1}])
@@ -150,12 +147,14 @@ for (const focus of ["stay","glance","listen"]) {
     l.respond = q => {
       seen = l.turn.q;
       pending = r.rows()[0];
+      r.now+=2;
       return attention(q,focus,{os:"private"});
     };
-    const out = await r.send(LEASE,"call",beside,2);
+    const out = await r.send(LEASE,"call",beside);
     assert.ok(out.ok && out.focus === focus);
+    assert.equal(out.remaining,focus==="listen"?6000:focus==="glance"?3000:8000);
     assert.deepEqual(unchanged(l),before);
-    assert.deepEqual(seen.allowed,["attention"]);
+    assert.deepEqual(seen.allowed,[]);
     assert.ok(seen.contact === "beside" && seen.lines.length && seen.event === "call");
     assert.ok(pending.status === "running" && pending.trigger === "call");
     assert.equal((await r.send(LEASE+2,"call",beside)).reason,"cooldown");
@@ -184,9 +183,12 @@ test("Late visits, exhausted budget and excess usage cannot produce an effect", 
   for (const reason of ["late","budget","over"]) await reader(async r => {
     const {l} = r;
     if (reason === "budget") l.energy.cap = 0;
-    l.respond = async q => ({...await attention(q,"listen",{publicLine:"expired"}),
-      ...(reason === "over" && {usage:{cache_read:0,cache_write:0,output:20000}})});
-    const out = await r.send(0,"visit",visit,reason === "late" ? LEASE+2 : 0);
+    l.respond = async q => {
+      if (reason === "late") r.now+=LEASE+2;
+      return {...await attention(q,"listen",{publicLine:"expired"}),
+        ...(reason === "over" && {usage:{cache_read:0,cache_write:0,output:20000}})};
+    };
+    const out = await r.send(0,"visit",visit);
     assert.equal(out.reason,reason === "late" ? "expired" : "budget");
     assert.ok(!l.contact.effect);
     assert.ok(!(await r.send(LEASE+3,"visit",visit)).ok);
@@ -287,6 +289,84 @@ test("Scheduled attention leaves the reader active and needs no second decision"
   assert.equal(l.energy.meter(T).calls,1);
 }));
 
+test("A step closer keeps the witnessed sip, not the old gesture permission", () => withRoom(async r => {
+  const {l}=r;
+  assert.ok((await r.send(0,"seated",{seat:"sofaInner",kind:"tea"})).ok);
+  await r.near(1,true,{touch:"all"});
+  const {session}=l.contact;
+  await r.serve(2,"drink");
+  await r.near(3,true,{cue:"beside",visitor});
+  assert.notEqual(l.contact.session,session);
+  const q=l.question(T+3);
+  assert.deepEqual(q.nearbyChanges[0].via,["delivery"]);
+  assert.equal(q.touches,undefined);
+  await r.near(4,null);
+  await r.near(5);
+  assert.equal(l.question(T+5).nearbyChanges,undefined);
+}));
+
+for (const change of ["same","next client","busy","interrupted","late"])
+  test("World accepted a refill before the reply: "+change, () => withRoom(async r => {
+    const {l}=r, line="给你添一点茶。";
+    assert.ok((await r.send(0,"seated",{seat:"sofaInner",kind:"tea"})).ok);
+    await r.near(1);
+    await r.serve(2,"drink");
+    const send=l.scene.send.bind(l.scene);
+    l.scene.send=async (input,at)=>{
+      const receipt=await send(input,at);
+      if (input.op==="respond" && receipt.value.ok) {
+        if (change==="next client") {
+          await r.send(7,"gone");
+          r.client=other;
+          await r.near(8);
+        }
+        if (change==="busy") await r.near(7,false);
+        if (change==="interrupted") l.input("chat","queued");
+        if (change==="late") r.now=T+28;
+      }
+      return receipt;
+    };
+    l.respond=q=>attention(q,"stay",{action:"refill",publicLine:line});
+    await r.tick(6);
+    const [row]=r.rows();
+    assert.equal(row.execution.stage,"started");
+    assert.equal(row.plan.action,"refill");
+    assert.equal(l.dwelling.current.key,row.id);
+    assert.equal(l.energy.meter(T).calls,1);
+    if (change!=="same") assert.ok(!l.contact.effect);
+    const reply=await r.near(change==="late"?29:9);
+    assert.equal(reply.remark,change==="same"?line:undefined);
+    assert.equal((await r.near(change==="late"?30:10)).remark,undefined);
+    assert.ok(!JSON.stringify(row).includes(line));
+  }));
+
+test("Withdrawing an offer before the first poll drops a queued line, even after resuming", () =>
+  withRoom(async r=>{
+    await r.tea();
+    r.l.respond=q=>attention(q,"listen",{publicLine:"要再喝一点吗？"});
+    await r.tick(6);
+    assert.ok(r.l.contact.effect?.remark);
+    assert.equal((await r.near(7,false)).remark,undefined);
+    assert.equal((await r.near(8)).remark,undefined);
+  }));
+
+test("A scheduled line needs no fake action and cannot overwrite a physical receipt", async () => {
+  for (const action of [undefined,"lamp_dim"]) await withRoom(async r=>{
+    const line="这一页很好看。";
+    await r.near(1);
+    r.l.respond=q=>attention(q,"stay",{action,publicLine:line});
+    await r.l.decide(T+2,()=>T+2);
+    const out=await r.near(3);
+    assert.equal(out.remark,line);
+    assert.equal((await r.near(3)).remark,undefined);
+    assert.ok((await r.send(4,"spoken",{id:out.id})).ok);
+    const [row]=r.rows();
+    assert.equal(row.plan.action,action??null);
+    assert.equal(row.execution?.stage,action?"started":undefined);
+    assert.ok(row.displayed);
+  });
+});
+
 test("Malformed calls, late answers and the midnight hold fence are isolated from ordinary planner health", () =>
   reader(async r => {
     const {l} = r, voice = {cue:"voice"};
@@ -298,8 +378,8 @@ test("Malformed calls, late answers and the midnight hold fence are isolated fro
     assert.equal(r.rows()[0].status,"failed");
     assert.equal(l.habitat.at,"sofaWindow");
     assert.equal(l.health().mode,"ready");
-    l.respond = q => attention(q,"listen");
-    assert.equal((await r.send(COOLDOWN+1,"call",voice,LEASE+1)).reason,"expired");
+    l.respond = q => { r.now+=LEASE+1; return attention(q,"listen"); };
+    assert.equal((await r.send(COOLDOWN+1,"call",voice)).reason,"expired");
     assert.ok(!l.contact.freeze);
     const n = midnight(T)-T-10;
     assert.equal((await r.send(n,"call",voice)).reason,"budget");

@@ -62,65 +62,75 @@ export interface VisibleChange {
   delivery?: {instance: string; since: number} | null;
 }
 type Revision = number | symbol;
-type Fact = {
-  row: { object: string; field: string; before: number; after: number; count: number; peak: number };
-  first: Revision; last: Revision; delivery?: VisibleChange["delivery"];
-};
+type Write = VisibleChange & { at: number; serial: Revision };
 
 export class Perception {
-  private readonly facts = new Map<string,Fact>();
-  private since = Infinity;
-  private last = -Infinity;
+  private readonly facts = new Map<string,Write[]>();
 
   clear() {
     this.facts.clear();
-    this.since = Infinity;
-    this.last = -Infinity;
+  }
+
+  // A write can expire or be consumed independently of later writes, even
+  // on the same field. Keep only the bounded, continuous, unobserved suffix.
+  private keep(key:string, writes:Write[]) {
+    const last = writes.at(-1);
+    if (!last || writes[0].before === last.after &&
+        !(last.consumable && writes.some(w=>w.before > last.after))) this.facts.delete(key);
+    else this.facts.set(key,writes);
   }
 
   private expire(now:number) {
-    if (now < this.since || now >= this.since + 45) this.clear();
+    for (const [key,writes] of this.facts) {
+      if (now < writes.at(-1)!.at || now >= writes[0].at+45)
+        this.keep(key,writes.filter(w=>now >= w.at && now < w.at+45));
+    }
   }
 
   add(delta:VisibleChange, now:number, serial:Revision = Symbol()) {
     this.expire(now);
-    const {fixture,field,before,after,consumable,delivery} = delta;
+    const {fixture,field,before,after} = delta;
     if (before === after) return false;
     const key = fixture + ":" + field;
-    const prior = this.facts.get(key);
-    const old = prior?.row.after === before ? prior : undefined;
+    const prior = this.facts.get(key) ?? [];
+    const writes = prior.at(-1)?.after === before ? prior.slice(-14) : [];
+    writes.push({...delta,at:now,serial});
     this.facts.delete(key);
-    if (!this.facts.size && !old) this.since = now;
-    const start = old?.row.before ?? before;
-    const peak = Math.max(before,after,old?.row.peak ?? 0);
-    // A toggle returning to its initial state cancels; consumption retains its peak.
-    if (start !== after || (consumable && old && peak > after)) {
-      this.facts.set(key, {
-        row: {object:fixture, field, before:start, after, peak, count:Math.min(15,(old?.row.count ?? 0)+1)},
-        first:old?.first ?? serial, last:serial, delivery:delivery === undefined ? old?.delivery : delivery,
-      });
-    }
+    this.keep(key,writes);
     if (this.facts.size > 4) this.facts.delete(this.facts.keys().next().value!);
-    this.last = now;
-    if (!this.facts.size) this.clear();
     return true;
   }
 
   sample(now:number, scope:{actor:string; world:string}, evidence:AttentionEvidence[], spent:string[]) {
     this.expire(now);
     const rows = [], observed = [], revisions = new Set<Revision>();
-    const refs: AttentionEvidence[] = [];
-    for (const {row, first, last, delivery} of this.facts.values()) {
-      rows.push({...row});
-      revisions.add(first).add(last);
-      const target = row.object;
+    const refs: AttentionEvidence[] = [], seen = new Set<Write>();
+    let expiresAt = Infinity, last = -Infinity;
+    for (const writes of this.facts.values()) {
+      const {fixture:target,field,before,at} = writes[0];
+      const {after,at:latest} = writes.at(-1)!;
+      let delivery: VisibleChange["delivery"], peak = before;
+      for (const w of writes) {
+        seen.add(w);
+        revisions.add(w.serial);
+        peak = Math.max(peak,w.after);
+        if (w.delivery !== undefined) delivery = w.delivery;
+      }
+      rows.push({object:target,field,before,after,peak,count:writes.length});
+      expiresAt = Math.min(expiresAt,at+45);
+      last = Math.max(last,latest);
       observed.push({target,instance:delivery?.instance});
       if (delivery) refs.push({...scope, target,kind:"delivery",key:delivery.instance,
         instance:delivery.instance, since:delivery.since,until:delivery.since+7200});
     }
     refs.push(...evidence);
     const {kind,links} = evaluateWorldAttention({...scope, now, observed, evidence:refs, changes:revisions.size, spent});
-    return {rows, kind, at:kind === "none" ? Infinity : this.last+2,
-      links:refs.filter(ref => links.some(l => l.kind===ref.kind && l.key===ref.key && l.target===ref.target))};
+    const matched = refs.filter(ref => links.some(l => l.kind===ref.kind && l.key===ref.key && l.target===ref.target));
+    for (const ref of matched) expiresAt = Math.min(expiresAt,ref.until,ref.since+spans[ref.kind]);
+    // Never clear a later observation or another visit, even at the same timestamp.
+    const consume = () => {
+      for (const [key,writes] of this.facts) this.keep(key,writes.filter(w=>!seen.has(w)));
+    };
+    return {rows, kind, at:kind === "none" ? Infinity : last+2, expiresAt, links:matched, consume};
   }
 }

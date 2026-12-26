@@ -79,6 +79,19 @@ test('plan is not proof of execution; failures, pending and interrupted attempts
   r.status='budget';r.step='reserve';r.sense=null;
   assert.match(explain(r).plan[0],/未请求模型/);
 });
+test('a pause or glance is not a physical action; displayed does not require a speech forecast',()=>{
+  const r=round();
+  r.sense.contact='near';
+  for(const plan of [null,{...r.plan,action:null,focus:'glance'},{...r.plan,action:'attention',focus:'glance'}]){
+    const d=explain(readTrajectory(page({...r,plan})).rows[0]);
+    assert.doesNotMatch(JSON.stringify(d),/已执行|动作未识别|没有收到/);
+    if(plan)assert.match(d.action,/看你一眼/);
+  }
+  assert.match(explain({...r,trigger:'ambient',plan:{action:'attention',focus:'glance'}}).action,/看你一眼/);
+  const d=explain(readTrajectory(page({...r,displayed:r.end+1})).rows[0]);
+  assert.match(d.attention.join(''),/已完整显示/);
+  assert.doesNotMatch(d.attention.join(''),/没有选择开口|尚无完整文字回执/);
+});
 test('bad schema or pagination cannot become an empty history or relay free text',()=>{
   for(const bad of [null,{unavailable:true},{v:1,rows:[]},page({...round(),reason:'private'}),
     page({...round(),recall:[{...round().recall[0],kind:'private'}]}),

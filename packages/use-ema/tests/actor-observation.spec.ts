@@ -6,7 +6,7 @@ import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { sendPersonaChatMessage } from "../src/studio-chat.js";
 import {
   actorBinding, actorDigest, emptyMetrics, ensureEmaGlobalConfig, loadOrCreateCognitiveState,
-  parseSessionTraceTurns, PenguinServerLLMClient, sceneWindow,
+  parseSessionTraceTurns, PenguinServerLLMClient, sceneWindow, SimpleEmaInputBatcher,
 } from "@prism-shadow/EverMemoryArchive";
 import { createPersona } from "../src/services/persona-store.js";
 import { createCompanionMicroDreamCoordinator } from "../src/services/companion-lifecycle.js";
@@ -15,7 +15,8 @@ import { closeAllBudgetLedgers } from "../src/services/budget-ledger.js";
 import { startActor } from "../../ema/runtime/actor/managed.mjs";
 import { openScene } from "./hd0.js";
 import { ActorActions } from "../src/services/actor-actions.js";
-import { runObservation } from "../src/services/actor-runner.js";
+import { runForeground, runObservation } from "../src/services/actor-runner.js";
+import { resolveActorContext } from "../src/services/actor-context.js";
 import { dispatchWorldInputToAgentSession } from "../src/services/world-dispatch.js";
 import { getPersonaChatState, prepareQQDelivery, writeChatSessionAtomic } from "../src/services/chat-session.js";
 
@@ -54,7 +55,7 @@ function fixture(missing = false) {
   const actions=new ActorActions(), act=vi.fn(async (_id:string)=>({stage:"completed"}));
   const actors={actions,port:()=>undefined, ownsClock:()=>false,space:()=>home,status:()=>({state:"unmanaged" as const})};
   const policies:string[]=[], approvals:string[]=[];
-  const control:{drop?:boolean;during?:()=>Promise<void>;reply?:string}={};
+  const control:{ready?:()=>void;reject?:boolean;drop?:boolean;during?:()=>Promise<void>;reply?:string}={};
   const events: unknown[] = [];
   const tasks: {session:string; mode:string; text:string}[] = [];
   const emit = (data:unknown, state = false) => stream.enqueue(new TextEncoder().encode(
@@ -74,15 +75,16 @@ function fixture(missing = false) {
       if (body.approvalMode) policies.push(mode=body.approvalMode);
       return Response.json({});
     }
-    if (op === "/stream") return new Response(new ReadableStream({start(c) {stream=c;status("idle");}}));
+    if (op === "/stream") return new Response(new ReadableStream({start(c) {stream=c;status("idle");control.ready?.();}}));
     if (op === "/tasks") {
       tasks.push({session,mode,text:body.input[0].text});
       status("running");
       const during=control.during;
       control.during=undefined;
       await during?.();
-      if(control.drop){control.drop=false;stream.close();return Response.json({})}
+      if(control.reject)return new Response("busy",{status:409});
       for (const payload of events.splice(0)) emit({payload});
+      if(control.drop){control.drop=false;stream.close();return Response.json({})}
       const text = control.reply ?? "收到。";
       emit({payload:{type:"text",role:"assistant",text}});
       emit({payload:{type:"token_usage",request:{cache_write:47,cache_read:93,output:17}}});
@@ -105,8 +107,133 @@ function fixture(missing = false) {
     {globalCfg:cfg,runtime:{dataRoot:home,actors},provider:"custom",modelId:"offline"});
   const studio = () => sendPersonaChatMessage(id, "private-recent", undefined, dir,
     {globalCfg:cfg,runtime:{dataRoot:home,actors},provider:"custom",modelId:"offline"});
-  return {owner,actions,control,act,policies,approvals,emit,usage,tick,inbound,studio,tasks,chat,dir,cfg,events,mode:()=>mode,created:()=>created};
+  return {owner,actions,control,act,policies,approvals,emit,usage,tick,inbound,studio,tasks,chat,dir,cfg,events,space,grant,mode:()=>mode,created:()=>created};
 }
+
+it("rechecks queued facts before reserving and only consumes the observation after acceptance", async()=>{
+  const f=fixture();
+  let current=false;
+  const submitted=vi.fn(()=>{current=false;});
+  const observe=()=>runObservation(f.owner,{act:f.act,event:"clock",offers:[],valid:()=>current,submitted});
+  await expect(observe()).rejects.toThrow("expired");
+  expect(f.created()).toBe(0);
+  current=true;
+  f.control.ready=()=>{current=false;};
+  await expect(observe()).rejects.toThrow("expired");
+  expect(f.owner.reserve).not.toHaveBeenCalled();
+  expect(f.tasks).toHaveLength(0);
+  current=true;
+  f.control.ready=undefined;
+  f.control.reject=true;
+  await expect(observe()).rejects.toThrow("HTTP 409");
+  expect(f.owner.reserve).toHaveBeenCalledOnce();
+  expect(submitted).not.toHaveBeenCalled();
+  f.control.reject=false;
+  f.control.during=async()=>{expect(submitted).not.toHaveBeenCalled();};
+  await observe();
+  expect(submitted).toHaveBeenCalledOnce();
+  expect(f.owner.settle).toHaveBeenCalledOnce();
+});
+
+it("reports a Workbench submission after run accepts but before completion",async()=>{
+  const f=fixture(), stages:string[]=[];
+  const ctx=await resolveActorContext(id,f.dir,{globalCfg:f.cfg},{
+    async createSession(){return {sessionId:"local"};},
+    async run(sessionId){stages.push("run");return {sessionId,queued:true};},
+    async sessionResult(){stages.push("result");return {status:"completed",text:"",error:null};},
+  });
+  await runForeground(ctx,{world,channel,prompt:"hello"},{
+    beforeSubmit:()=>stages.push("reserve"),onSubmitted:()=>stages.push("submitted"),
+  });
+  expect(stages).toEqual(["reserve","run","submitted","result"]);
+});
+
+function post(call:string,route=channel,text=call,ok=true) {
+  return [
+    {type:"tool_call",tool_call_id:call,name:"exec_command",arguments:{
+      command:'ema world post /world/qqbot/actions/message.post --channel '+route+' --message "'+text+'"',
+    }},
+    {type:"tool_call_output",tool_call_id:call,status:"completed",output:JSON.stringify({ok,messageId:call})},
+  ];
+}
+
+it.each(["archive","disconnect","other","draft","reject"])("retries only inputs without a matching receipt after %s",async fault=>{
+  const f=fixture(), stages:string[]=[];
+  const q=new SimpleEmaInputBatcher({deferredAck:true,attention:{
+    classify:()=>({actor:id,basis:"direct",mode:"prompt"}), record(){},
+  }});
+  onTestFinished(()=>q.dispose());
+  const error=vi.spyOn(console,"error").mockImplementation(()=>{});
+  q.onBatch(async batch=>{
+    await dispatchWorldInputToAgentSession(id,batch,f.dir,{
+      globalCfg:f.cfg,runtime:{dataRoot:home,actors:f.owner.actors},provider:"custom",modelId:"offline",
+      inboundStage(stage){stages.push(stage);q.note(batch,stage);},
+    });
+  });
+  let beforeAcceptance:string[]=[];
+  f.control.during=async()=>{
+    beforeAcceptance=[...stages];
+    if(fault==="archive"){
+      const newer=f.chat();
+      newer.resetId="new-generation";
+      writeChatSessionAtomic(f.owner.role,newer);
+    }
+  };
+  f.control.reject=fault==="reject";
+  f.control.drop=fault!=="archive";
+  const confirmed=fault==="archive" || fault==="disconnect";
+  if(confirmed)f.events.push(...post("first"),...post("second"));
+  else if(fault==="other")f.events.push(...post("other","elsewhere"));
+  else if(fault==="draft")f.events.push(post("draft")[0]);
+  q.push({id:"in",world,partId:channel,sender:{id:"visitor",name:"Reader"},content:"hello",timestamp:Date.now()});
+  await q.flush();
+  expect(error).toHaveBeenCalledOnce();
+  const firstStages=[...stages], pending=q.hasUnanswered(world,channel);
+  f.control.reject=f.control.drop=false;
+  await q.flush();
+  expect(f.tasks).toHaveLength(confirmed?1:2);
+  expect(pending).toBe(!confirmed);
+  expect(beforeAcceptance).toEqual([]);
+  expect(firstStages).toEqual(fault==="reject"?[]:confirmed
+    ? ["submitted","posted",...(fault==="archive"?["returned"]:[])] : ["submitted"]);
+  expect(q.hasUnanswered(world,channel)).toBe(false);
+});
+
+it("attaches the foreground note only to the first same-route ACK, not a device receipt",async()=>{
+  const f=fixture();
+  const device=prepareQQDelivery(f.owner.role,channel);
+  f.control.during=async()=>{
+    device(true,Date.now(),"device","independent");
+    await f.actions.invoke({agentId:id,sessionId:"live",projectId:"default_project",isAdmin:false,userId:"me"},"note","private");
+  };
+  f.events.push(...post("other","elsewhere"),...post("first"),...post("next"));
+  await f.tick();
+  expect(f.chat().messages.slice(3).map(m=>[m.text,m.os])).toEqual([
+    ["independent",undefined],["first","private"],["next",undefined],
+  ]);
+});
+
+it.each([false,true])("reports only memory on the wire and updates episodes without rotating the handle, 404=%s",async missing=>{
+  const f=fixture(missing), now=Date.now();
+  const write=(action:string)=>writeFileSync(join(f.space,"episodes.json"),JSON.stringify({
+    ...f.grant,asOf:now,truncated:false,events:[{id:"life:1",world:"life",startedAt:now-5000,at:now-2000,
+      action,outcome:"completed",participant:"self"}],
+  }),{mode:0o600});
+  const observe=async(expected:boolean)=>{
+    const result=await runObservation(f.owner,{act:f.act,event:"clock",offers:[]});
+    expect(/\+(reading|walking)/.test(f.tasks.at(-1)!.text)).toBe(expected);
+    expect(result.included.includes("continuous")).toBe(expected);
+    expect(result.included).toContain("scene");
+  };
+  write("reading");
+  await observe(true);
+  await observe(missing);
+  await observe(false);
+  write("walking");
+  await observe(true);
+  expect(f.tasks.at(-1)!.text).toContain("+walking");
+  expect(f.created()).toBe(missing?2:1);
+});
 
 it("settles usage but does not commit a stale audience after the model has answered", async () => {
   const f=fixture();
@@ -171,8 +298,12 @@ it("leaves ordinary approvals to Penguin and preserves the explicit test firewal
   const client=new PenguinServerLLMClient({baseUrl:"http://fixture.invalid"});
   const firewall=vi.fn(()=> "deny" as const);
   f.control.during=request;
-  const result=await client.runInPersistentSession("test",{agentId:id,onApprovalRequest:firewall});
+  f.events.push(...post("asked"));
+  const onWorldPosts=vi.fn();
+  const result=await client.runInPersistentSession("test",{agentId:id,onApprovalRequest:firewall,onWorldPosts});
   expect(firewall).toHaveBeenCalledOnce();
+  expect(onWorldPosts).not.toHaveBeenCalled();
+  expect(result.worldPosts).toEqual([]);
   expect(f.approvals).toEqual(["deny"]);
   expect(f.policies).toEqual(["always-ask"]);
   expect(result.blockedToolCalls).toMatchObject([{toolCallId:"asked",decision:"deny"}]);
@@ -263,12 +394,7 @@ function dreamFixture(fact: string, scope?: string) {
 it("takes a new World promise through its receipt, real D0 coordinator and the next actor decision", async () => {
   const input = "下次可以叫我小桥吗", answer = "好呀，小桥。", fact = "我答应以后叫她小桥。";
   const f = dreamFixture(fact);
-  f.events.push(
-    {type:"tool_call",tool_call_id:"one",name:"exec_command",arguments:{
-      command:'ema world post /world/qqbot/actions/message.post --channel '+channel+' --message "'+answer+'"',
-    }},
-    {type:"tool_call_output",tool_call_id:"one",status:"completed",output:'{"ok":true,"messageId":"sent"}'},
-  );
+  f.events.push(...post("one",channel,answer));
   const {sessionId, actorSessionId} = await f.inbound(channel,input);
   expect(f.chat().messages.slice(-2).map(m => m.text)).toEqual([input, answer]);
   expect(await f.coordinator.triggerD0(actorSessionId)).toMatchObject({
@@ -442,12 +568,7 @@ it("does not call or overwrite a busy Actor when a pending actor observation exp
 
 it.each([true,false])("acknowledges actual route posts and never treats the last sentence as another send, ACK=%s",async ok=>{
   const f=fixture(), text="写给她的消息";
-  f.events.push(
-    {type:"tool_call",tool_call_id:"sent1",name:"exec_command",arguments:{
-      command:'ema world post /world/qqbot/actions/message.post --channel '+channel+' --message "'+text+'"',
-    }},
-    {type:"tool_call_output",tool_call_id:"sent1",status:"completed",output:JSON.stringify({ok,messageId:"sent"})},
-  );
+  f.events.push(...post("sent1",channel,text,ok));
   const observation=await f.tick();
   expect(observation.postAttempted).toBe(true);
   expect(f.chat().messages.filter(m=>m.text===text)).toHaveLength(Number(ok));

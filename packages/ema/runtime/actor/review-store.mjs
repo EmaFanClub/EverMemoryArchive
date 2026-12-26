@@ -18,7 +18,7 @@ function evidence(packet,turn,at,now) {
   const c=packet?.course;
   if(!c)return;
   const observed=t=>number(t)>=at&&t<=now;
-  const delivered=c.channel==="voice"&&packet.plan?.wantsSpeech&&observed(packet.displayed)
+  const delivered=c.channel==="voice"&&observed(packet.displayed)
     ? "displayed" : c.channel==="outside"&&observed(c.reported) ? c.delivery : undefined;
   return courseEvidence({...c,delivery:delivered},turn,activities);
 }
