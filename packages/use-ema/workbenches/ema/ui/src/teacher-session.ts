@@ -5,6 +5,16 @@ const validId = (id: unknown): id is string =>
 
 type Session = { sessionId: string; agentId: string; projectId: string; archived?: boolean };
 
+// Move the original button with its click handler and busy state. Changing
+// a view must never start an agent task or open a session.
+export function placeTeacherEntry(home: boolean) {
+  const button = document.getElementById("teacher-open");
+  const anchor = document.getElementById(home ? "teacher-note" : "topbar-budget-pill");
+  if (!button || !anchor || button.nextElementSibling === anchor) return;
+  button.querySelector("span")!.textContent = home ? "在 Penguin 打开 Teacher" : "问 Teacher";
+  anchor.before(button);
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { credentials: "same-origin", cache: "no-store", ...init });
   if (res.status === 401) throw Error("请先登录 Penguin。");

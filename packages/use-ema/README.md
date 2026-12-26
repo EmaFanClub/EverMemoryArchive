@@ -14,9 +14,10 @@ UseEma runs inside Penguin. It owns one attached World process (one Hub, all ins
 2. Install @penguinharness/use-ema on the default Agent. In **EMA Studio → Teacher**, open
    Penguin's own chat for tool calls and approvals. For example: *Create Mira, who likes
    walking. Call me Rain. Use Studio only and keep autonomous turns paused.*
-3. Return to Studio and pick Mira to chat. The sidebar switches between Teacher and
-   companions. Teacher uses a separate management session; companions receive only
-   the ema-world skill, not the management skill. Manual setup remains available.
+3. Return to Studio and pick Mira to chat. Choose **问 Teacher** in the top bar whenever you
+   need help, for example: *Is Mira running? Has she organized any memories this time?*
+   Teacher is the assistant you ask for help, not a second companion or a background
+   monitor. Opening that separate chat does not send your draft or start a role turn.
 4. To let Mira live while Room is closed, agree on her daily and monthly allowance and
    authorize autonomous turns. The amount at the top opens the selected companion's dashboard.
    QQ and Room are separate installations. Neither is a prerequisite for Studio or autonomous activity.

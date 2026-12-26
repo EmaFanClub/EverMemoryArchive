@@ -5,6 +5,7 @@ import {
   DEFAULT_PENGUIN_PROJECT_ID,
   type EmaBudgetPolicyConfig,
   type EmaGlobalConfig,
+  type MicroDreamCoordinatorStatus,
 } from "@prism-shadow/EverMemoryArchive";
 import {
   resolveEmaConfig,
@@ -18,7 +19,7 @@ import { teacherMeter } from "./teacher-budget.js";
 import { canSelectStudioVoice, studioVoice } from "./studio-voice.js";
 import { handleWorldAndBudgetRoute } from "../routes/world-budget.js";
 import type { ActorHost, ActorStatus } from "./actor-host.js";
-import { listPersonas, publishedInstance } from "./persona-store.js";
+import { listPersonaIds, listPersonas, publishedInstance } from "./persona-store.js";
 import { getOrCreateBudgetLedgerForPersona } from "./budget-ledger.js";
 import { allowanceUsd, USD_TO_RMB } from "../currency.js";
 import { provisionPersona } from "./provision-persona.js";
@@ -27,6 +28,7 @@ import type { AdapterPort } from "../world-client.js";
 
 type Worlds = ReadonlyMap<string, AdapterPort>;
 type TeacherHost = Pick<ActorHost, "create" | "status" | "setEnabled">;
+type ReadMemory = (id: string) => MicroDreamCoordinatorStatus | undefined;
 const MANAGED_STATES = new Set(["online", "offline", "paused", "starting"]);
 type Options = {
   name?: string;
@@ -61,7 +63,7 @@ function allowed(caller: CliCommandCaller, cfg: EmaGlobalConfig) {
     "ema-teacher",
     "SKILL.md",
   );
-  return existsSync(skill) && !listPersonas(cfg.personasDir).some((p) => toAgentId(p.id) === id);
+  return existsSync(skill) && !listPersonaIds(cfg.personasDir).some((p) => toAgentId(p) === id);
 }
 
 // Return only bounded status fields. A host failure must not hide a committed
@@ -170,6 +172,7 @@ async function execute(
   target: string | undefined,
   opts: Options,
   host?: TeacherHost,
+  readMemory?: ReadMemory,
 ) {
   if (!caller?.isAdmin || caller.projectId !== DEFAULT_PENGUIN_PROJECT_ID)
     return { ok: false, stage: "access_denied" };
@@ -177,6 +180,23 @@ async function execute(
   if (!allowed(caller, cfg)) return { ok: false, stage: "access_denied" };
   if (target !== undefined && !SAFE_SEGMENT_RE.test(target))
     return { ok: false, stage: "invalid_id" };
+  if (verb === "memory") {
+    if (!target || Object.keys(opts).length || !listPersonaIds(cfg.personasDir).includes(target))
+      return { ok: false, stage: "invalid_request" };
+    const status = readMemory?.(target);
+    if (!status) return { ok: true, available: false };
+    const { running, indexBytes, activeL0Count: scenes, l1Count: periods, lastD0, lastD1 } = status;
+    const counts = [indexBytes, scenes, periods];
+    if (lastD0) counts.push(lastD0.archivedTurnsCount);
+    if (lastD1) counts.push(lastD1.bytesBefore, lastD1.bytesAfter);
+    if (typeof running !== "boolean" || (lastD1 && typeof lastD1.accepted !== "boolean") ||
+        counts.some(n => !Number.isSafeInteger(n) || n < 0)) return { ok: false, stage: "setup_failed" };
+    return {
+      ok: true, available: true, running, indexBytes, scenes, periods,
+      lastConsolidation: lastD0 ? { committed: lastD0.status === "committed", turns: lastD0.archivedTurnsCount } : undefined,
+      lastCompression: lastD1 ? { accepted: lastD1.accepted, bytesBefore: lastD1.bytesBefore, bytesAfter: lastD1.bytesAfter } : undefined,
+    };
+  }
   const { name, owner, summary, tone, persona, pause, resume, select, inherit } = opts;
   if (
     (verb !== "create" && [name, owner, summary, tone].some((v) => v !== undefined)) ||
@@ -309,13 +329,14 @@ export function teacherCommand(
   worlds: Worlds,
   host?: TeacherHost,
   usage?: PenguinSetupUsage,
+  readMemory?: ReadMemory,
 ): CliCommandCode {
   const meter = teacherMeter(runtime, usage);
   return {
     register(command, ctx) {
       (command as unknown as Node)
-        .argument("<action>", "inspect | create | actor | budget | voice | bind")
-        .argument("[id]", "World ID for inspect/bind; companion ID for create/actor/budget/voice")
+        .argument("<action>", "inspect | create | actor | memory | budget | voice | bind")
+        .argument("[id]", "World ID for inspect/bind; companion ID for create/actor/memory/budget/voice")
         .option("--persona <id>", "Default companion for an unbound World")
         .option("--name <name>", "Companion name")
         .option("--owner <name>", "How to address the user")
@@ -329,8 +350,8 @@ export function teacherCommand(
         .option("--resume", "Resume autonomous turns using the paid project model")
         .option("--confirm", "Apply an authorized change; create starts paid autonomous turns unless --pause")
         .action(async (verb, target, opts) => {
-          const finish = meter(ctx.caller);
-          const result = await execute(runtime, worlds, ctx.caller, verb, target, opts, host).catch(
+          const finish = verb === "memory" ? undefined : meter(ctx.caller);
+          const result = await execute(runtime, worlds, ctx.caller, verb, target, opts, host, readMemory).catch(
             () => ({ ok: false, stage: "setup_failed" }),
           );
           // An accounting outage must not turn a published companion into a failed setup.

@@ -362,7 +362,7 @@ export class UseEmaPlugin {
       };
       this.routes = createUseEmaRoutes(runtime);
       this.act = actors.actions;
-      this.teacher = teacherCommand(runtime, world.adapters, actors, this.usage);
+      this.teacher = teacherCommand(runtime, world.adapters, actors, this.usage, id => companion.microDreamCoordinators.get(id)?.getStatus());
       effect(stop);
       actors.restore();
       companion.start();
