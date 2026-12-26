@@ -66,13 +66,19 @@ test("device receipts have no second decision, draft or destination",async()=>{
 
 test('real writer to inspector: only object id/count, no private input or fabricated response',async()=>{
   const batch=await sample();
+  // The turn finished without a tool request or speech. Silence is not a stay decision.
+  assert.equal(batch.rows[0].plan,null);
   batch.rows[0].sense.ambient[0].text='ignored';
   const row=readTrajectory(batch)?.rows[0];
   assert.equal(row?.trigger,'ambient');
+  assert.equal(row.status,'ok');
+  assert.equal(row.plan,null);
+  assert.equal(row.shown,undefined);
+  assert.equal(row.displayed,undefined);
   assert.deepEqual(row.sense.ambient,[{object:'tea',count:3}]);
   const v=explain(row);
   assert.match(v.sense.join(''),/3 次变化合并带入/);
-  assert.match(v.attention.join(''),/继续专注.*没有选择开口/);
+  assert.deepEqual(v.attention,['未确认是否转移注意力。']);
   batch.rows[0].sense.ambient[0].object='private';
   assert.equal(readTrajectory(batch),null);
 });
