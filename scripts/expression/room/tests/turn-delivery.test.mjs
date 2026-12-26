@@ -8,6 +8,24 @@ const turn=()=>({words:"一行",id:randomUUID(),at:Date.now()});
 const store=()=>{const m=new Map();return {getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)};};
 const fail=async()=>{throw Error("offline")};
 const ports={available:()=>true,sleep:async()=>{},progress:()=>{}};
+test("a silent nod completes immediately; recovery accepts the same receipt without replaying it",async()=>{
+ const t=turn(),id=t.id,done={ok:true,id,say:"",motion:{skill:"nod"}};
+ let reads=0,resends=0;
+ const io={...ports,sendText:async()=>{resends++;},status:async()=>++reads===1?
+  {...done,voice:true}:{ok:false,reason:"uncertain"}};
+ assert.deepEqual(await deliverTurn(t,async()=>done,io),done);
+ assert.equal(reads,0);
+ assert.deepEqual(await deliverTurn(t,undefined,io),{ok:true,id,say:"",recovered:true,sceneChanged:true});
+ assert.equal(reads,1);assert.equal(resends,0);
+});
+test("incomplete or mismatched replies are not silence",async()=>{
+ const t=turn(),id=t.id;
+ for(const reply of [{ok:true,id},{ok:true,id,say:null},{ok:true,id:randomUUID(),say:""},
+  {ok:false,reason:"working"},{ok:false,reason:"unknown"}]){
+  const r=await deliverTurn(t,async()=>reply,{...ports,status:async()=>({ok:false,reason:"uncertain"})});
+  assert.deepEqual(r,{ok:false,reason:"uncertain"});
+ }
+});
 test("link drops after commit, then status drops: extra send, speech, action and lease never replay",async()=>{
  const t=turn();let sends=0,reads=0;
  const result=await deliverTurn(t,async()=>{sends++;throw Error();},{...ports,

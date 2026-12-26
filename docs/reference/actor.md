@@ -10,14 +10,14 @@
 
 ## 一次 Task 里能做什么
 
-**一轮**从工坊、Room 或 World 请求角色处理一件事开始，到本地提交结果或放弃本轮为止。没有来信时，[注意力](attention.md#从感知到行动)也可以提出一次观察。
+**一轮**从请求角色处理一件事开始，到本地提交结果或放弃本轮为止。目前，工坊网页私聊和 Room 对话都直接交给宿主，记作 `studio:chat`；QQ 来信先经过 World 适配器。[三种交谈的实际入口](world.md#三种交谈的实际入口)不同，到同一角色的前台队列才汇合。没有来信时，[注意力](attention.md#从感知到行动)也可以提出一次观察。
 
-**Task（任务）是交给执行环境的一次处理请求。** 宿主插件把这一轮的输入交给 Penguin 的 Agent 会话，请它以该角色的身份处理。工坊直接提供执行环境时，对应一次 `host.run`。排队时就已过期的观察不会发起 Task；一个 Task 内可以多次调用工具。
+**Task（任务）是交给执行环境的一次处理请求。** 在默认插件中，三种交谈都由宿主把这一轮的输入交给 Penguin 的 Agent 会话处理。只有另外提供了完整的工坊会话接口，工坊和 Room 对话才改用 `host.run`。排队时就已过期的观察不会发起 Task；一个 Task 内可以多次调用工具。
 
 - **输入：这次发生了什么？** 可以是一条私聊、同一频道的一批来信，或没有人说话时的一次现场观察。来信放在 `<Input>` 中；旧经历、现场和工具返回的事实都不是新来信。
 - **行动：她请求做什么？** 角色可以先用 `penguin ema act` 查看现场，再用 `penguin ema act room.nod` 请求点头。房间当时允许点头，工具才会返回 `queued`。这表示请求排入本轮，实际动作仍由 Room 核验。工具返回后，她可以继续判断，不需要另起一轮。
 - **回复：任务最后留下什么文字？** 回复是本次任务的最终文字，不含中途的过渡语，也不能证明对方收到了它。工坊可以把它作为台词，独处时它可能只是一句感想。只说「我点头了」不会触发点头，写好一句群回复也不会自动发出。
-- **沉默：没有文字时发生了什么？** 上例可以只请求点头，也可以什么都不做。要看任务是否正常结束，再分别看有没有动作和展示回执。断流留下的空文本不能当成一次成功的沉默。
+- **沉默：没有文字时发生了什么？** 上例可以只请求点头，也可以什么都不做。要看任务是否正常结束，再分别看有没有动作和展示回执。
 
 文字和行动经过不同的入口。Penguin 的事件流由 [`collectReply`](../../packages/ema/src/cognition/turn-evidence.ts) 拼接最终文字，[`publicSpeech`](../../packages/ema/src/cognition/turn-evidence.ts) 隔离旧的私密标记。[`ActorActions`](../../packages/use-ema/src/services/actor-actions.ts) 则按项目、Agent 和实际会话 ID 核对 `penguin ema act`，命令参数不能切换角色或收件人。Penguin 仍按原会话的配置审批工具。即使准许使用 [`sightTool`](../../packages/ema/src/cognition/conversation-sight.ts)，一次取景也只是给当前任务补充观察，不由视觉模型替她回答。
 
@@ -25,18 +25,18 @@
 
 **当前代码把两个问题绑在了一起：谁在听，以及角色自己还记得什么。** 本地游标保存一个逻辑会话 ID 和一个模型会话句柄。前者标识同一段聊天历史；后者让模型接着上次的上下文思考。只有最近一次成功提交的句柄可供下一轮复用。
 
-假设三轮都正常提交，Room 已绑定角色存档。A、B、C 是三次使用的模型会话，不是三个 Actor。
+假设 Room 已绑定角色存档，三轮都正常提交。**A、B、C 是同一个 Actor 先后使用的三个 Penguin 模型会话。** A 和 C 对应同一个 `studio:chat` 频道，只有 B 对应 QQ 群。工坊私聊与 Room 之间切换，本身不会改变频道。
 
 | 当前现场 | 模型会话如何切换 | 这次判断能接上什么 |
 | --- | --- | --- |
 | Room 收到你的邀请 | 首轮使用 A，提交后记住 A | 这次邀请是新来信。角色可以点头而不说话 |
 | QQ 群里有人问「现在方便吗？」 | 不续用 A，新建 B；提交后用 B 替换 A | 群聊的近期记录不含刚才的邀请。即使她答了「稍等」，也不能据此认定她想到了你在等她 |
-| 回到 Room | 不续用 B，也不找回 A；新建 C | 可以再读到你先前的邀请，但刚才发到群里的「稍等」不在房间的对话记录中 |
+| 回到同一个 Room | 不续用 B，也不找回 A；新建 C | 仍可从日志选到你先前的邀请，但不会继承 A 的完整上下文。群里的「稍等」虽已写入同一份日志，却不在本轮选出的私聊消息对中 |
 
 即使日志完好、模型服务始终在线，下面两处选择也会打断连续性。
 
 1. **决定是否续用。** [`runActorSession`](../../packages/ema/src/cognition/actor-session.ts) 把世界、频道、记忆范围和私有授权都算进 `binding`。其中一项变化就不传旧句柄。`id` 没有变，模型会话却换了。
-2. **决定新会话能读到什么。** [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 处理 QQ 来信时不附带 Room 的私有上下文。[`actorDialogue`](../../packages/ema/src/cognition/actor-memory.ts) 至多取同一世界、同一频道的 12 条近期消息，连她自己在别处说过的话也会跳过。[`sceneWindow`](../../packages/ema/src/cognition/actor-memory.ts) 只取匹配记忆范围的场景，范围缺失则不取。回到已绑定的 Room，[`assembleActorTurn`](../../packages/use-ema/src/services/actor-context.ts) 改从 `studio:chat` 取材，[`privatePairs`](../../packages/ema/src/cognition/actor-memory.ts) 只选私聊消息对。可能另有共同经历的线索，但不保证接上上一轮。
+2. **决定新会话能读到什么。** [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 处理 QQ 来信时不附带 Room 的私有上下文。[`actorDialogue`](../../packages/ema/src/cognition/actor-memory.ts) 至多取同一世界、同一频道的 12 条近期消息，连她自己在别处说过的话也会跳过。[`sceneWindow`](../../packages/ema/src/cognition/actor-memory.ts) 只取匹配记忆范围的场景，范围缺失则不取。回到已绑定的 Room，[`assembleActorTurn`](../../packages/use-ema/src/services/actor-context.ts) 改从 `studio:chat` 取材，[`privatePairs`](../../packages/ema/src/cognition/actor-memory.ts) 至多选 6 对近期私聊，工坊与 Room 的对话都在候选之列。可能另有共同经历的线索，但不保证接上上一轮。
 
 连续性不要求每轮读完全部聊天原文。问题在于，**还没轮到她判断刚才的经历是否相关，系统就因换了听众把它排除在外。** 主动联系 QQ 时也存在这个问题，见[记忆与归档](memory.md#d1-与下一轮可见性)。
 
@@ -118,4 +118,4 @@
 - **来信抢先。** [`ActorRuntime.input`](../../packages/ema/runtime/actor/service.mjs) 能让在途的背景短判断或主动联系失效，阻止尚未交出的草稿继续发送。它不强行终止每个正在运行的 Task，也不能收回已交给平台的消息。
 - **观察被取消或过期。** [`Attention.attended`](../../packages/ema/runtime/actor/attention.mjs) 只在接单时消费本次实际提交的观察，后来发生的变化仍留给下一轮。接单后若受众变化，托管观察仍结算已返回的用量，但不向失效的受众提交结果。常规判断中断后的下次时机由[注意力](attention.md#谁拥有时钟)重新安排。
 - **连接中断或宿主停止。** 成功、失败和取消都会解除本次工具登记，等已进入的操作返回。停止本地等待不能证明远端已停止，已开始的物理动作看 World 回执，不因重连重做。详见[资源与退出](resources.md)。
-- **Room 没拿到回复。** 使用回合编号的 [`turnReceipt`](../../packages/use-ema/src/services/turn-receipts.ts) 路径可以只读查询已提交的消息对，空回复也能证明该轮结束。恢复时不重播动作或语音；无法判明上次结果时，不盲目重启任务。
+- **Room 如何确认回合完成？** 服务端确认完成后，客户端 [`deliverTurn`](../../packages/ema/src/turn-delivery.ts) 只把 `ok === true`、`id` 与本轮 `turnId` 相同且 `say` 为字符串的回执认作成功；空串表示没有台词，断流或缺字段不等于沉默。首次回执即使没有台词也可以带一个动作请求，客户端收到不代表已经显示；通过 [`turnReceipt`](../../packages/use-ema/src/services/turn-receipts.ts) 查回已提交的结果时，不重播语音或动作。
