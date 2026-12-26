@@ -10,7 +10,7 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import type { EmaWorldFactory } from "./world-contract.js";
 import { connect, type Handlers, type Upgrade } from "./fork-ipc.js";
-import type { HostCalls, StudioTurn, WorldBoot, WorldCalls } from "./world-ipc.js";
+import type { HostCalls, WorldBoot, WorldCalls } from "./world-ipc.js";
 import { worldRequests } from "./world-http.js";
 import { createSenseRuntime } from "./services/sense-runtime.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "./services/budget-ledger.js";
@@ -18,7 +18,6 @@ import { listPersonas } from "./services/persona-store.js";
 
 type Adapter = EmaWorld & Partial<ContextSource> & {
   ensureBatchFacesEnriched?(batch: readonly EmaInput[]): Promise<EmaInput[]>;
-  recordStudioTurn?(turn: StudioTurn): void;
   handleObserverWsUpgrade?(req: Omit<Upgrade,"head">, socket: Socket, head: Buffer): boolean;
   ownerRequest?(req: Request): Response | Promise<Response>;
   attachBudgetRuntime?(deps: {
@@ -148,7 +147,6 @@ const host = connect<HostCalls>(process, {
   scene: (id, command) => hd0.request(id, command),
   inspect: id => adapter(id)?.setupStatus?.(),
   bind: (id, personaId) => adapter(id)!.setDefaultPersona!(personaId),
-  studio: turn => adapter("web")?.recordStudioTurn?.(turn),
   reality(installation, fields) {
     // The launcher's verified identity comes from UseEma, not a frame or a URL.
     room ??= hub.access.mount("hd0", { installation });

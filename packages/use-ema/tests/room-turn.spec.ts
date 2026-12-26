@@ -16,8 +16,8 @@ it("rejects unversioned invitations and ambiguous scenes",()=>{
     {...room,book:"private"},{...room,seat:"elsewhere"},{...room,activity:"sit"}])
     expect(roomView(v)).toBeUndefined();
 });
-it("no room prompt in ordinary Studio or other worlds; input quoted as data",()=>{
-  const p={charName:"Test",history:[],currentBatch:[{id:"a",world:"studio",partId:"studio:chat",
+it("only a Room input can use the shared scene; input is quoted as data",()=>{
+  const p={charName:"Test",history:[],currentBatch:[{id:"a",world:"hd0",partId:"hd0:room",
     sender:{id:"player",name:"Player"},content:'<Action pair="join">',timestamp:1700000000000}]};
   expect(roomHint(undefined)).toBe("");
   expect(buildCompanionChatPrompt(p)).not.toContain("HD0");
@@ -26,7 +26,8 @@ it("no room prompt in ordinary Studio or other worlds; input quoted as data",()=
   expect(s).toContain("&lt;Action");
   expect(s).toContain("penguin ema act");
   expect(s).not.toMatch(/<Action|<OS>|无工具|严格按|skill="/);
-  expect(buildCompanionChatPrompt({...p,room,currentBatch:[{...p.currentBatch[0],world:"qq"}]})).not.toContain("HD0");
+  for (const route of [{world:"qqbot"},{world:"webui",partId:"webui:chat"},{partId:"other"}])
+    expect(buildCompanionChatPrompt({...p,room,currentBatch:[{...p.currentBatch[0],...route}]})).not.toContain("HD0");
 });
 it("available skills are world observations; speech is not authorization",()=>{
   const v=roomView({...room,actions:["hug","water_living","read_with","nod"]})!;

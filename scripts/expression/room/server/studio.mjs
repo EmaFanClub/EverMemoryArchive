@@ -16,7 +16,9 @@ export function historyPage(messages,actor,exclude,cursor,hash){
   const omit=new Set(exclude.map(id=>"msg_u_"+hash(JSON.stringify(["studio:default_project",id]))));
   const rows=[];
   for(const m of messages){
-    if(m?.world!=="studio"||m.channel!=="studio:chat"||typeof m.id!=="string")continue;
+    const room=m?.world==="hd0"&&m.channel==="hd0:room";
+    const legacy=m?.world==="studio"&&m.channel==="studio:chat";
+    if(!(room||legacy)||typeof m.id!=="string")continue;
     if(m.role!=="user"&&!(m.role==="companion"&&m.speaker===actor))continue;
     if(omit.has(m.id))break;
     const text=typeof m.text==="string"?m.text.trim():"";

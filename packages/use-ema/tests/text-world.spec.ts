@@ -2,25 +2,67 @@ import { expect, it, vi } from "vitest";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, unlinkSync } from "node:fs";
 import { actorDigest, type WorldState } from "@prism-shadow/EverMemoryArchive";
 import { buildCompanionChatPrompt, sendPersonaChatMessage } from "../src/studio-chat.js";
 import { ActorActions } from "../src/services/actor-actions.js";
 import { openTextWorld } from "../src/services/text-world.js";
+import { roomView } from "../src/services/room-turn.js";
 
 it("only an ordinary private message can use the private text projection", () => {
   const privateWorld: WorldState = {
     world:"garden",at:1,revision:"a".repeat(64),v:1,
     self:{place:"暖房",activity:"整理花架"},objects:[],offers:[{id:"seed",label:"种下种子"}],
   };
-  function prompt(world="studio",partId="studio:chat",id="player") {
+  function prompt(world="webui",partId="webui:chat",id="player") {
     return buildCompanionChatPrompt({charName:"A",history:[],privateWorld,
       currentBatch:[{id:"one",world,partId,sender:{id,name:"B"},timestamp:1,content:"hi"}]});
   }
   expect(prompt()).toContain("种下种子");
-  for(const other of [prompt("qqbot","group"),prompt("web"),prompt("studio","other"),prompt("studio","studio:chat","other")])
+  for(const other of [prompt("qqbot","group"),prompt("web"),prompt("hd0","hd0:room"),prompt("webui","other"),prompt("webui","webui:chat","other")])
     expect(other).not.toContain("种下种子");
+});
+
+it("keeps identical WebUI and Room words distinct from input through commit", async () => {
+  const root=mkdtempSync(join(tmpdir(),"ema-origins-")), dir=join(root,"demo");
+  try {
+    mkdirSync(dir);
+    writeFileSync(join(dir,"persona.toml"),'[persona]\nid="demo"\n');
+    const prompts:string[]=[], actions=new ActorActions();
+    const host={
+      createSession:async()=>({sessionId:"offline"}),
+      async run(sessionId:string, batch:{text:string}[]) {
+        prompts.push(batch[0]!.text);
+        await actions.invoke({userId:"test",isAdmin:false,projectId:"default_project",agentId:"demo",sessionId},"room.nod");
+        return {sessionId,queued:false};
+      },
+      sessionResult:async()=>({status:"completed" as const,text:"好。",error:null}),
+    };
+    const actors={actions,port:()=>undefined,ownsClock:()=>true,space:()=>root,status:()=>({state:"online" as const})};
+    const runtime={actors};
+    const room=roomView({v:2,seat:"sofa",fish:"desk",activity:"read",phase:"solo",actions:["nod"]})!;
+    const send=(scene?:typeof room,fromRoom=false)=>sendPersonaChatMessage("demo","点点头",host,root,{runtime,room:scene,fromRoom});
+    const web=await send();
+    const {chat,motion}=await send(room);
+    expect(web.motion).toBeUndefined();
+    expect(motion).toEqual({skill:"nod"});
+    expect(chat.actorSession?.id).toBe(web.chat.actorSession?.id);
+    expect(chat.messages).toHaveLength(4);
+    for (const [i,world,channel] of [[0,"webui","webui:chat"],[1,"hd0","hd0:room"]] as const) {
+      const [input,reply]=chat.messages.slice(i*2);
+      expect(input).toMatchObject({role:"user",senderId:"player",text:"点点头",world,channel});
+      expect(reply).toMatchObject({role:"companion",speaker:"demo",text:"好。",world,channel,actorTurn:input!.actorTurn});
+      expect(prompts[i]).toContain(`<World>${world}</World>`);
+      expect(prompts[i]).toContain(`<Channel>${channel}</Channel>`);
+      expect(prompts[i]).toContain(`id="${input!.id}"`);
+    }
+    expect(new Set(chat.messages.map(m=>m.id)).size).toBe(4);
+    const withoutScene=await send(undefined,true);
+    expect(withoutScene.reply.channel).toBe("hd0:room");
+    expect(withoutScene.motion).toBeUndefined();
+  } finally {rmSync(root,{recursive:true,force:true});}
 });
 
 // Real text handler -> existing private UNIX writer -> persisted world -> next

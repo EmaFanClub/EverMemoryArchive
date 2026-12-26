@@ -35,7 +35,8 @@ export const sharedConversationFlowTracker = new EmaConversationFlowTracker();
 // so live `use-ema` runtime and the EMA behavioral test harness always share one source of truth.
 export { buildWorldAgentTurnPrompt, buildWorldDeferElapsedPrompt, buildWorldIdleWakeupPrompt };
 
-function receivedMessage(item: EmaInput, now: number, index: number): PersonaChatMessage {
+/** Keep the original message identity and source for both local and platform input. */
+export function receivedMessage(item: EmaInput, now: number, index = 0): PersonaChatMessage {
   const labels = (item.attachments ?? []).map(att => att.kind === "sticker"
     ? (item.content ? "" : "[表情]") : att.kind === "image" ? "[图片]" : `[${att.kind}]`);
   return {
@@ -71,7 +72,10 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
     if (first && posts.length) turn.inboundStage?.("posted");
   }
   try {
-    turnResult = await runForeground(ctx, {world, channel, prompt:turn.prompt, act:turn.shared.act}, {
+    turnResult = await runForeground(ctx, {
+      world, channel, prompt:turn.prompt, act:turn.shared.act,
+      transient: turn.batch?.some(item => item.attachments?.some(a => a.localPath || a.fileDataBase64 || a.transcript)),
+    }, {
       images:turn.images, onWorldPosts,
       onSubmitted() { turn.context?.submitted(); turn.inboundStage?.("submitted"); },
     });

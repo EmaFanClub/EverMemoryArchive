@@ -129,15 +129,26 @@ export function getTrajectory(
   }
   // Derive conversation days only from route-local role/time metadata. Never
   // return a sender, conversation, URL, title, free text, tool input or prompt.
-  const talk = new Map<number, number>();
-  const inbound: number[] = [];
-  const activity = (at: number, user: boolean, timestampConfirmed = true) => {
+  // Unlabelled history predates the split. Include it with Studio, never
+  // attribute it to WebUI or pair its posts with arrivals from another source.
+  const sources = pin
+    ? [pin]
+    : [
+        { world: "studio", channelId: "studio:chat" },
+        { world: "webui", channelId: "webui:chat" },
+      ];
+  const talk = new Map<number, number[]>();
+  const inbound = sources.map((): number[] => []);
+  const proactive = sources.map((): TrailEvent[] => []);
+  const activity = (source: number, at: number, user: boolean, timestampConfirmed = true) => {
     if (!valid(at, now)) return;
     bottom("together", at);
     if (at < from) return;
     const day = dateStart(at);
-    talk.set(day, (talk.get(day) ?? 0) | (user ? 1 : 2));
-    if (user && timestampConfirmed) inbound.push(at);
+    const flags = talk.get(day) ?? [];
+    flags[source] = (flags[source] ?? 0) | (user ? 1 : 2);
+    talk.set(day, flags);
+    if (user && timestampConfirmed) inbound[source].push(at);
   };
   const chat = join(dir, "chat-session.json");
   if (fs.existsSync(chat)) {
@@ -148,19 +159,13 @@ export function getTrajectory(
       if (history.personaId && history.personaId !== id) throw new Error();
       if (Array.isArray(history.messages))
         for (const m of history.messages) {
-          if (
-            !m ||
-            m.id === "msg_greeting_1" ||
-            (pin
-              ? m.world !== pin.world || m.channel !== pin.channelId
-              : !(
-                  (!m.world && !m.channel) ||
-                  (m.world === "studio" && m.channel === "studio:chat")
-                ))
-          )
-            continue;
-          if (m.role === "user" || m.role === "companion")
-            activity(Date.parse(m.at), m.role === "user");
+          if (!m || m.id === "msg_greeting_1") continue;
+          const source =
+            !pin && m.world === undefined && m.channel === undefined
+              ? 0
+              : sources.findIndex((s) => m.world === s.world && m.channel === s.channelId);
+          if (source >= 0 && (m.role === "user" || m.role === "companion"))
+            activity(source, Date.parse(m.at), m.role === "user");
         }
     } catch {
       warnings.push("chat");
@@ -242,21 +247,24 @@ export function getTrajectory(
         event.receipt = d.ack === 1;
         statuses.set(trailWake(token), event);
         increment(w, "initiative", at);
-        activity(at, false);
+        if (event.kind !== "chat" && event.kind !== "defer") proactive[0].push(event);
+        activity(0, at, false);
       }
     });
   }
   {
-    const target = pin ?? { world: "studio", channelId: "studio:chat" };
+    const routes = sources.map((s) => trailRoute(s.world, s.channelId));
     dbRead("trajectory", (db) => {
       const rows = sql(
         db,
-        "SELECT * FROM turns WHERE route=? AND ended BETWEEN ? AND ? ORDER BY ended",
-        trailRoute(target.world, target.channelId),
+        `SELECT * FROM turns WHERE route IN (${routes.map(() => "?").join(",")}) AND ended BETWEEN ? AND ? ORDER BY ended`,
+        ...routes,
         from,
         now,
       );
       for (const r of rows) {
+        const source = routes.indexOf(String(r.route));
+        if (source < 0) continue;
         const at = numberOf(r.ended),
           w = week(at);
         if (!w) continue;
@@ -278,38 +286,39 @@ export function getTrajectory(
         if (!existing) {
           events.push(event);
           if (posted && k !== "chat" && k !== "defer") {
+            if (event.result === "posted") proactive[source].push(event);
             increment(w, "initiative", at);
             bottom("initiative", at);
           }
         }
-        if (posted) activity(at, false);
-        if (received) activity(event.started, true, false);
+        if (posted) activity(source, at, false);
+        if (received) activity(source, event.started, true, false);
       }
     });
   }
   // A subsequent message in the same room is chronological context only. Stop at
   // the next proactive post; one inbound cannot count for two earlier posts.
-  const arrivals = [...new Set(inbound)].sort((a, b) => a - b);
-  const posts = events
-    .filter((e) => e.result === "posted" && e.kind !== "chat" && e.kind !== "defer")
-    .sort((a, b) => a.at - b.at);
-  let ix = 0;
-  for (let i = 0; i < posts.length; i++) {
-    const p = posts[i];
-    while (ix < arrivals.length && arrivals[ix] <= p.at) ix++;
-    const next = arrivals[ix];
-    if (next && next <= p.at + 3600000 && next < (posts[i + 1]?.at ?? Infinity)) {
-      p.later = next;
-      week(p.at)!.withInbound++;
-      ix++;
+  for (const [source, posts] of proactive.entries()) {
+    const arrivals = [...new Set(inbound[source])].sort((a, b) => a - b);
+    posts.sort((a, b) => a.at - b.at);
+    let ix = 0;
+    for (let i = 0; i < posts.length; i++) {
+      const p = posts[i];
+      while (ix < arrivals.length && arrivals[ix] <= p.at) ix++;
+      const next = arrivals[ix];
+      if (next && next <= p.at + 3600000 && next < (posts[i + 1]?.at ?? Infinity)) {
+        p.later = next;
+        week(p.at)!.withInbound++;
+        ix++;
+      }
     }
   }
   for (const [day, flags] of talk) {
     const w = week(day);
     if (!w) continue;
-    if (flags & 1) w.inboundDays++;
-    if (flags & 2) w.actorDays++;
-    if (flags === 3) {
+    if (flags.some((f) => f & 1)) w.inboundDays++;
+    if (flags.some((f) => f & 2)) w.actorDays++;
+    if (flags.includes(3)) {
       increment(w, "together", day);
       events.push({ at: day, kind: "dialogue", result: "recorded" });
     }

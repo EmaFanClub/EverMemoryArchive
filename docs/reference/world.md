@@ -11,23 +11,23 @@
 3. **换地方不换过去。** 她在 Room 读过的书，在 QQ 群里仍能想起。记得不等于获准对外说。来源用于核对消息和答复的去处，不用来给同一角色划分几套记忆。
 4. **结果由实际发生的地方确认。** 工坊等当轮答复，Room 断线后应能查回结果，即使她没说话也不重播动作或语音。QQ 可以先接收、稍后回复，以平台回执确认发出。写入对话记录不能证明界面已经展示、灯已经变暗或消息已经送出。
 
-**验收例。** 在工坊和 Room 各说一次「调暗些」，应有两条来源不同的来信。Room 断线重查，不多一条；访客再亲手调灯，变的是亮度，也不多一条。
+**验收例。** 在工坊和 Room 各说一次「调暗些」，应有[两条来源不同的来信](../../packages/use-ema/tests/chat-archive.spec.ts#L28)。Room 断线重查，不多一条；访客再亲手调灯，变的是亮度，也不多一条。
 
 ## 三种交谈的实际入口
 
-三条路都按角色排队，经 [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 进入同一个 [Actor Session](actor.md)。以下是当前实现，和上面的约定仍有差距。
+**三个入口共用角色的前台队列，不共用一个频道。** 宿主按角色排队，经 [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 进入同一个 [Actor Session](actor.md)。提交时，[`receivedMessage`](../../packages/use-ema/src/services/world-dispatch.ts) 把来信 [`EmaInput`](../../packages/ema/src/interfaces.ts) 的世界和频道（`world`、`partId`）写成日志里的 `world`、`channel`。
 
 | 交谈发生在哪里 | 现在怎样交给角色 | 结果在哪里确认 |
 | --- | --- | --- |
-| 工坊网页私聊 | [网页](../../packages/use-ema/workbenches/ema/ui/src/chat.ts#L158)把文字发到 `/persona/chat`。宿主直接调用 [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) | 宿主写入角色的对话记录，网页用[返回的记录](../../packages/use-ema/workbenches/ema/ui/src/chat.ts#L177)替换临时气泡 |
-| Room 当面交谈 | [房间](../../packages/use-ema/src/index.ts#L291)把话、现场和回合编号交给 `/persona/chat/receipt`，[宿主](../../packages/use-ema/src/module.ts#L521)复用工坊的对话函数 | Room 可按 [`turnId`](../../packages/use-ema/src/services/turn-receipts.ts#L16) 查回答复。角色[请求调灯](../../scripts/expression/room/server/household.mjs#L27)或访客[亲手调灯](../../scripts/expression/room/server/household.mjs#L31)另由居住场景确认 |
-| QQ 群里的正式来信 | [QQ 适配器](../../packages/ema-world-qqbot/src/world.ts#L816)先记录消息和回复窗口，再交给[宿主的来信队列](../../packages/use-ema/src/services/companion-runtime.ts#L347)按批次处理 | 入队只表示接收。原频道返回有效消息 ID 才能确认回复已发出 |
+| 工坊网页私聊 | [网页](../../packages/use-ema/workbenches/ema/ui/src/chat.ts#L158)把文字发到 `/persona/chat`。[`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) 记为 `webui`、`webui:chat` | 网页用[返回的记录](../../packages/use-ema/workbenches/ema/ui/src/chat.ts#L177)替换临时气泡。每次请求有新编号，不能靠重发相同文字查回上一轮 |
+| Room 当面交谈 | [房间](../../packages/use-ema/src/index.ts#L291)把话和回合编号交给 `/persona/chat/receipt`。即使没有附带现场，[宿主](../../packages/use-ema/src/module.ts#L523)也记为 `hd0`、`hd0:room` | 用原 `turnId` [查询回执](../../packages/use-ema/src/services/turn-receipts.ts#L24)。已提交的空回复也算结束。角色[请求调灯](../../scripts/expression/room/server/household.mjs#L27)或访客[亲手调灯](../../scripts/expression/room/server/household.mjs#L31)另由居住场景确认 |
+| QQ 群里的正式来信 | [QQ 适配器](../../packages/ema-world-qqbot/src/world.ts#L816)保留原世界、频道和消息编号，记录回复窗口，再交给[宿主的来信队列](../../packages/use-ema/src/services/companion-runtime.ts#L347)按批次处理 | 入队只表示接收。原频道返回有效消息 ID 才能确认回复已发出 |
 
-**来源没有保全。** QQ 路径从 [`EmaInput`](../../packages/ema/src/interfaces.ts) 取得世界和频道，经 [`receivedMessage`](../../packages/use-ema/src/services/world-dispatch.ts) 原样入档。工坊和 Room 却都[记为](../../packages/use-ema/src/studio-chat.ts#L106) `studio`、`studio:chat`，仅凭这两个字段无法区分。工坊的 [`openTextWorld`](../../packages/use-ema/src/services/text-world.ts) 提供现场和可用动作，不负责收信。
+**新来源不改旧回执。** 旧档中的 `studio`、`studio:chat` 没有区分工坊和 Room，不猜测、不回填。Room 沿用原项目和回合编号生成的[回执键](../../packages/use-ema/src/services/turn-receipts.ts#L13)。[回查](../../packages/use-ema/src/module.ts#L510)时，来信和回复必须相邻、编号匹配、属于同一角色，且同为新 Room 记录或同为旧 Studio 记录。原有[私聊授权](../../packages/use-ema/src/services/actor-context.ts)仍使用 `studio:chat`，并不要求把新消息记回旧频道。
 
-**多出一份跨世界的副本。** 可选的 [`WebWorld`](../../packages/ema-world-web/src/world.ts) 是共享网页聊天室，不是工坊私聊的收信端。它[接收消息](../../packages/ema-world-web/src/world.ts#L552)时可用的本地队列在托管环境中[并未提供](../../packages/ema/src/world-hub.ts#L107)。但[挂载它时](../../packages/use-ema/src/world-client.ts#L166)，宿主在工坊或 Room 对话提交后，会[尝试把双方非空正文](../../packages/use-ema/src/studio-chat.ts#L226)另记到[按角色命名的网页频道](../../packages/ema-world-web/src/world.ts#L900)。有索引副本不代表消息来自该频道、已向那里投递或已对公众可见。
+**工坊 WebUI 不是 Web 聊天室。** 可选的 Web 聊天室（`web`）仍由 [`WebWorld.ingest`](../../packages/ema-world-web/src/world.ts) 接收自己的消息，工坊和 Room 的私聊不再自动抄到那里。旧版写入的[索引副本](storage.md#世界与适配器)仍可查询，但不算新来信，也不能证明消息已向聊天室投递。
 
-**旧字段还承担了别的职责。** 当前的[近期召回](../../packages/ema/src/cognition/actor-memory.ts#L43)、[私聊配对](../../packages/ema/src/cognition/actor-memory.ts#L117)和[后台归档](../../packages/ema/src/cognition/actor-memory.ts#L73)仍依赖世界或频道，切换时[可能接不上刚才的经历](actor.md#切换现场时的实现差距)。改变新消息的来源前，要先拆开这些判断，保留 Room [原有重试键和旧消息回查](../../packages/use-ema/src/module.ts#L510)。旧记录只读，不猜测或回填出处。
+**来信和动作也可以发生在不同的世界。** 工坊通过 [`openTextWorld`](../../packages/use-ema/src/services/text-world.ts) 取得已绑定的现场和可用动作。她在工坊接到请求，在家里调灯，来信仍来自工坊，动作完成看 HD0 的回执。见[换了现场如何接续](actor.md#换了现场如何接续)。
 
 ## 世界与适配器
 
@@ -71,7 +71,7 @@
 
 **发送授权决定她能往哪个群发消息，不决定她知道什么。** 她记得访客说过的话，不等于可以把原话转发给群里的人。换了说话对象，仍是[同一个角色](actor.md)接着思考。若出于安全要求必须隔离彼此的经历，应另建 Actor。
 
-**当前实现还有一处限制。** [`ActorRuntime.observation`](../../packages/ema/runtime/actor/service.mjs) 只在常规定时回合检查主动联系的条件，正处理身边的变化时不提供 QQ 选项。有选项时，[`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 仍按目标群选取对话历史，不把房间的现场观察附给这次推理。这限制了她这一次能看到的材料，不是角色保持连续性的必要条件。
+[`ActorRuntime.observation`](../../packages/ema/runtime/actor/service.mjs) 只在常规定时回合检查主动联系的条件，正处理身边的变化时不提供 QQ 选项。有选项时，[`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 标明目标群，提交前再核对授权。指定收件人不会把她的经历切成一份只含群聊的历史。
 
 | 条件 | 对主动联系的作用 |
 | --- | --- |

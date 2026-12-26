@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   SimpleEmaRouter,
@@ -712,6 +713,27 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
   });
 
   describe("9. RFC-0002 Social Media Channel Architecture (Chatroom Channel)", () => {
+    it("reads legacy Studio items after restart without replaying them as Web events", async () => {
+      using dir = fs.mkdtempDisposableSync(path.join(tmpdir(), "ema-web-index-"));
+      const dbPath = path.join(dir.path, "web-world.sqlite");
+      const id = "web:studio_u_iris_1", channelId = "web:chatroom:iris";
+      const old = new WebWorld({ dbPath, initialSessions: ["iris"] });
+      try {
+        old.indexSocialItem({
+          id, channelId, authorNodeId: "web:person:owner", content: "earlier", createdAtMs: 1,
+          metadata: { role: "user", personaId: "iris" },
+        });
+      } finally { old.dispose(); }
+
+      const web = new WebWorld({ dbPath, heartbeatIntervalMs: 0 });
+      const handle = web.start(ctx);
+      try {
+        expect(await router.read(`/world/web/items/${id}`)).toMatchObject({ id, channelId, content: "earlier" });
+        expect(await router.read(`/world/web/channels/${channelId}/items`)).toMatchObject({ items: [{ id }] });
+        expect(await router.read("/world/web/sessions/iris/history")).toMatchObject({ events: [] });
+      } finally { handle.dispose(); }
+    });
+
     it("indexes EmaNode and WebChannel primitives and serves them via router", async () => {
       const world = new WebWorld({
         initialSessions: ["default"],

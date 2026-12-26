@@ -21,13 +21,13 @@ it("advances over the submitted turn, not over independent receipts arriving dur
   const restored = JSON.parse(JSON.stringify(log)) as typeof log;
   const second = await runActorSession(restored, route, async active => {
     expect(active?.handle).toBe("one");
-    expect(actorDialogue("a", restored.messages, route, active).map(m => m.text))
-      .toEqual(["arrived during inference", "arrived after"]);
+    expect(actorDialogue("a", restored.messages, route, active).map(m => [m.text, m.elsewhere]))
+      .toEqual([["arrived during inference", false], ["arrived after", false], ["different audience", true]]);
     return { sessionId:"one" };
   });
   second.commit(restored, () => {});
   expect(actorDialogue("a", restored.messages, route, restored.actorSession)).toEqual([]);
-  expect(actorDialogue("a", restored.messages, route)).toHaveLength(4);
+  expect(actorDialogue("a", restored.messages, route)).toHaveLength(5);
 });
 
 it("links adjacent senders by committed batch, not message offsets or display names", async () => {
@@ -45,28 +45,51 @@ it("links adjacent senders by committed batch, not message offsets or display na
   expect(JSON.stringify({turns,items})).not.toMatch(/first-id|other-id/);
 });
 
-it("does not move the cursor on failure or reuse the previous audience after a change", async () => {
+it("keeps a single handle when the listener changes, not when authority or transport changes", async () => {
   const log = archive();
-  const run = await runActorSession(log, route, async () => ({ sessionId:"one" }));
+  const run = await runActorSession(log, {...route, episodes:"slice"}, async () => ({ sessionId:"one" }));
   run.commit(log, () => {});
-  for (const change of [{channel:"group:y"},{world:"other"},{scope:"new"},{identity:"new"},{grant:"changed"},
-    {project:"another"},{transport:"host" as const}]) {
+  const before = log.actorSession;
+  for (const change of [{identity:"new"},{grant:"changed"},{project:"another"},{transport:"host" as const}]) {
     await expect(runActorSession(log, {...route, ...change}, async active => {
       expect(active).toBeUndefined();
       throw Error("offline");
     })).rejects.toThrow("offline");
   }
-  expect(log.actorSession?.handle).toBe("one");
-  const id = log.actorSession?.id;
-  const change = await runActorSession(log, {...route, channel:"group:y"}, async active => {
-    expect(active).toBeUndefined();
-    return {sessionId:"new-transport"};
-  });
-  change.commit(log, () => {});
-  expect(log.actorSession).toMatchObject({id, handle:"new-transport"});
+  expect(log.actorSession).toBe(before);
+  for (const target of [{world:"hd0", channel:"hd0:room", scope:"studio:chat"},
+    {world:"webui", channel:"webui:chat"}, {world:"studio", channel:"studio:chat"}, {channel:"group:y"}, route]) {
+    const change = await runActorSession(log, {...route, ...target}, async active => {
+      expect(active).toMatchObject({id:before!.id, handle:"one", episodes:"slice"});
+      return {sessionId:"one"};
+    });
+    change.commit(log, () => {});
+  }
+  expect(log.actorSession).toEqual(before);
   expect(log.messages).toEqual([line("first")]);
   const pin = {world:route.world, channelId:route.channel, scope:"friends"};
   expect(memoryScope(route.world, route.channel, pin)).toBe("friends");
   expect(memoryScope("other", route.channel, pin)).toBeUndefined();
   expect(memoryScope("group", "group:y", pin)).toBe("group:y");
+});
+
+it("commits a one-use turn without exposing either transport to the other", async () => {
+  const log = archive();
+  const first = await runActorSession(log, route, async () => ({sessionId:"previous"}));
+  first.commit(log, () => {});
+  const id = log.actorSession!.id;
+  const media = await runActorSession(log, {...route, transient:true, episodes:"one-off"}, async active => {
+    expect(active).toBeUndefined();
+    return {sessionId:"image"};
+  });
+  media.commit(log, () => log.messages.push(line("confirmed")));
+  expect(log.actorSession).toMatchObject({id, seen:2});
+  expect(log.actorSession).not.toHaveProperty("handle");
+  expect(log.actorSession).not.toHaveProperty("episodes");
+  const next = await runActorSession(log, route, async active => {
+    expect(active).toBeUndefined();
+    return {sessionId:"fresh"};
+  });
+  next.commit(log, () => {});
+  expect(log.actorSession).toMatchObject({id, handle:"fresh", seen:2});
 });

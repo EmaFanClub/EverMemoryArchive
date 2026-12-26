@@ -191,6 +191,56 @@ describe("ordinary-user trajectory", () => {
     });
     expect(getTrajectory(d, id, undefined, 4, at).events.some((e) => e.kind === "chat")).toBe(true);
   });
+  it("limits unbound workbench history and turn metadata to WebUI and legacy Studio", () => {
+    const d = dir();
+    const sources = [
+      { world: "webui", channel: "webui:chat" },
+      { world: "studio", channel: "studio:chat" },
+      { world: "hd0", channel: "hd0:room" },
+      { world: "webui", channel: "hd0:room" },
+      { world: "hd0", channel: "webui:chat" },
+      { world: "web", channel: "web:chatroom:x" },
+    ];
+    chat(
+      d,
+      sources.flatMap((source, i) => [
+        msg(at - i * day - 1000, source),
+        msg(at - i * day, { ...source, role: "companion" }),
+      ]),
+    );
+    const summary = getTrajectory(d, id, undefined, 4, at);
+    expect(summary.weeks.at(-1)?.totals.together).toBe(2);
+    expect(getTrajectory(d, id, pin, 4, at).events).toEqual([]);
+    chat(d, []);
+    sources.forEach((source, i) =>
+      noteTurn(d, {
+        ...meta,
+        ...source,
+        kind: "chat",
+        wakeId: undefined,
+        received: 1,
+        started: at - i * day - 1000,
+        ended: at - i * day,
+      }),
+    );
+    const report = getTrajectory(d, id, undefined, 4, at);
+    expect(report.events.filter((e) => e.kind === "chat").map((e) => e.at)).toEqual([at, at - day]);
+    expect(getTrajectory(d, id, pin, 4, at).events).toEqual([]);
+    expect(JSON.stringify([summary, report])).not.toContain(marker);
+  });
+  it("never pairs a legacy post with a new workbench arrival", () => {
+    const d = dir();
+    chat(d, [msg(at, { world: "webui", channel: "webui:chat" })]);
+    noteTurn(d, { ...meta, world: "studio", channel: "studio:chat", ended: at - 500 });
+    const report = getTrajectory(d, id, undefined, 4, at);
+    expect(report.weeks.at(-1)).toMatchObject({
+      inboundDays: 1,
+      actorDays: 1,
+      withInbound: 0,
+      totals: { together: 0 },
+    });
+    expect(report.events[0].later).toBeUndefined();
+  });
   it("bounds retained history and degrades on missing or damaged stores without creating one on read", () => {
     const d = dir();
     expect(getTrajectory(d, id, pin, 4, at).events).toEqual([]);

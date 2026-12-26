@@ -2,7 +2,8 @@ import { it, expect, afterEach } from "vitest";
 import { openSync,closeSync,mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { actorBinding, actorDigest, actorFrame, actorProjection, privatePairs, type ActorEvent } from "../src/cognition/actor-turn.js";
+import { actorBinding, actorDigest, actorFrame, actorProjection, privateOrigin, privatePairs, sceneWindow, type ActorEvent } from "../src/cognition/actor-turn.js";
+import { actorDialogue, committedActorTurns, memoryScope, type ActorMessage } from "../src/cognition/actor-memory.js";
 
 const now = 1790000000000, at = new Date(now).toISOString(), space = "studio:chat";
 const actor = "sample", project = "p", source = actorDigest("mock");
@@ -119,6 +120,70 @@ it("keeps the visitor's words on a committed silent turn, never an orphan, anoth
       [user,{...silent,channel:"qq"}],[user,{...silent,text:undefined}]]) {
     expect(privatePairs({personaId:actor,messages},actor,space,now)).toEqual([]);
   }
+});
+it("keeps the source of each committed local pair without reclassifying Studio or sending private turns to World D0",()=>{
+  const {bind}=fixture();
+  const room={world:"hd0",channel:"hd0:room"}, web={world:"webui",channel:"webui:chat"};
+  const messages:ActorMessage[]=[];
+  for(const route of [{world:"studio",channel:space},web,room]){
+    expect(privateOrigin(route.world,route.channel)).toBe(route.world);
+    expect(memoryScope(route.world,route.channel)).toBe(space);
+    const actorTurn=messages.length+1;
+    messages.push({...visitor,role:"user",...route,text:route.world,actorTurn},
+      {...self,role:"companion",...route,text:route===room?"":"好",actorTurn});
+  }
+  const log={personaId:actor,messages,actorSession:{id:"session",start:0,seen:6,binding:"bound",transport:"host" as const}};
+  const prior=actorFrame(bind(),now,log);
+  expect(prior.dialogue).toEqual([{at:now,visitor:"studio",self:"好"},{at:now,visitor:"webui",self:"好",origin:"webui"},
+    {at:now,visitor:"hd0",self:"",origin:"hd0"}]);
+  expect(committedActorTurns(log,{}).turns).toEqual([]);
+  messages.push({...visitor,role:"user",world:"qqbot",channel:"qqbot:group:example",text:"要一起读吗？",actorTurn:7});
+  expect(committedActorTurns(log,{}).turns).toMatchObject([{turnIndex:7,inputText:"要一起读吗？",actionText:""}]);
+  expect(privateOrigin(room.world,web.channel)).toBeUndefined();
+  expect(privatePairs({personaId:actor,messages:[{...visitor,...room,actorTurn:1},{...self,...web,actorTurn:1}]},actor,space,now)).toEqual([]);
+  expect(privatePairs({personaId:actor,messages:[{...visitor,...room},{...self,...room}]},actor,space,now)).toEqual([]);
+  expect(actorProjection(prior,"clock").context).not.toContain("excluded");
+});
+it("carries real words across worlds once, without exposing raw route ids, private notes, another actor or drafts",()=>{
+  const recent=new Date(Date.now()-1000).toISOString();
+  const here={world:"hd0",channel:"hd0:room"}, there={world:"qqbot",channel:"qqbot:group:hidden-route"};
+  const user={...visitor,role:"user" as const,...here,at:recent}, reply={...self,role:"companion" as const,...here,at:recent};
+  const messages:ActorMessage[]=[
+    {...user,text:"把灯调暗",actorTurn:1},{...reply,text:"",actorTurn:1},
+    {...user,...there,text:"书读到哪里了？",actorTurn:3,senderId:"hidden-id"},
+    {...reply,...there,text:"我再读一页",actorTurn:3},
+    {...reply,...there,text:"发出后才计入"},
+    {...reply,...there,text:"excluded",speaker:"another"},
+    {...user,...there,text:"excluded",channel:"ambiguous"},
+    {...reply,...there,text:"excluded",at:"invalid"},
+    {...reply,channel:"webui:chat",text:"excluded",actorTurn:9},
+    {...reply,text:"excluded"},
+  ];
+  const lines=actorDialogue(actor,messages,here);
+  expect(lines.map(l=>l.text)).toEqual(["把灯调暗","书读到哪里了？","我再读一页","发出后才计入"]);
+  expect(lines.map(l=>l.elsewhere)).toEqual([false,true,true,true]);
+  expect(JSON.stringify(lines)).not.toMatch(/excluded|hidden-|receipt/);
+  expect(actorDialogue(actor,messages,here,undefined,true)).toEqual(lines.slice(1));
+});
+it("recalls an actor's own closed epochs across sources, while a scoped query only sees its own child",()=>{
+  const {dir,bind}=fixture(),file=join(dir,"cognitive-state.json");
+  const state={agentId:actor,memoryIndex:[
+    {scope:space,sceneId:"a",summary:"调过灯",rolledUpIntoEpochId:"both"},
+    {scope:"friends",chapter:"live_runtime",sceneId:"b",summary:"约好读书",rolledUpIntoEpochId:"both"},
+    {scope:"qqbot:group:hidden-route",sceneId:"c",keyFacts:["留了书签"],innerOSArc:"excluded"},
+    {sceneId:"legacy",summary:"excluded"},
+  ],l1MemoryIndex:[{epochId:"both",sourceSceneIds:["a","b"],summary:"调暗灯继续读书",consolidatedKeyFacts:["一起看后半本"]}]};
+  writeFileSync(file,JSON.stringify(state));
+  const view=actorProjection(actorFrame(bind(),now),"clock").context;
+  expect(view).toContain("一起看后半本");
+  expect(view).toContain("留了书签");
+  expect(view).not.toMatch(/hidden-route|excluded/);
+  expect(sceneWindow({directory:dir,space})).toEqual([{scene:"a",summary:"调过灯"}]);
+  expect(sceneWindow({directory:dir,space:"friends"})).toEqual([{scene:"b",summary:"约好读书"}]);
+  expect(sceneWindow({directory:dir})).toEqual([]);
+  expect(sceneWindow({directory:dir,persona:"another"})).toEqual([]);
+  writeFileSync(file,JSON.stringify({...state,agentId:"another"}));
+  expect(actorFrame(bind(),now).scenes).toEqual([]);
 });
 it("clips only the view, neutralizes tags, retains recent evidence under pressure",()=>{
   const {bind}=fixture(),frame=actorFrame(bind(),now);

@@ -52,7 +52,6 @@ it("hosts two adapters in one child; dispatch, stream cancellation and ACKs go t
     const web = world.adapters.get("web")!;
     await web.setDefaultPersona!("example");
     expect(await web.setupStatus!()).toMatchObject({defaultBinding: {personaId: "example"}});
-    await world.recordStudioTurn({personaId: "example", personaName: "Test", userText: "x", companionText: "y", timestamp: 1});
     const bytes = Uint8Array.of(0, 255, 196, 128, 10);
     const response = await world.router.app.request("/world/web/bytes", {method: "POST", body: bytes});
     expect(response.status).toBe(201);
@@ -62,7 +61,7 @@ it("hosts two adapters in one child; dispatch, stream cancellation and ACKs go t
     const reader = stream.body!.getReader();
     expect(new TextDecoder().decode((await reader.read()).value)).toBe("data: open\n\n");
     await reader.cancel();
-    expect(await world.router.read("/world/web")).toMatchObject({pid, cancelled: true, turn: {userText: "x"}});
+    expect(await world.router.read("/world/web")).toMatchObject({pid, cancelled: true});
     await world.dispose();
     expect(() => process.kill(pid, 0)).toThrow();
     expect((await world.router.app.request("/world/web")).status).toBe(503);

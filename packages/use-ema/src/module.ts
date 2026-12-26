@@ -1,7 +1,7 @@
 import { provisionPersona } from "./services/provision-persona.js";
 import { sendPersonaChatMessage } from "./studio-chat.js";
 export { buildCompanionChatPrompt, assembleActorTurn, sendPersonaChatMessage } from "./studio-chat.js";
-import { type SightReceipt } from "@prism-shadow/EverMemoryArchive";
+import { privateOrigin, type SightReceipt } from "@prism-shadow/EverMemoryArchive";
 import {turnReceipt} from "./services/turn-receipts.js";
 import { roomView } from "./services/room-turn.js";
 /**
@@ -509,15 +509,19 @@ export async function handleWorkbenchRequest(
       const text=(m:PersonaChatMessage)=>m.text?.trim()||(m.action?.trim()?"（"+m.action.trim()+"）":"");
       const fetchPair=(key:string)=>{
         const messages=readSavedChat(id,personasDir)?.messages??[];
-        const i=messages.findIndex(m=>m.id==="msg_u_"+key&&m.role==="user"&&m.channel==="studio:chat");
-        if(i===-1)return;
-        const m=messages[i+1];
-        if(m?.role==="companion"&&m.speaker===id&&m.id==="msg_c_"+key&&m.channel==="studio:chat")
-          return {say:text(m)};
+        const i=messages.findIndex((input,index)=>{
+          if(input.id!=="msg_u_"+key||input.role!=="user")return false;
+          const origin=privateOrigin(input.world,input.channel),reply=messages[index+1];
+          return (origin==="hd0"||origin==="studio")&&reply?.role==="companion"&&
+            reply.speaker===id&&reply.id==="msg_c_"+key&&
+            reply.world===input.world&&reply.channel===input.channel;
+        });
+        if(i!==-1)return {say:text(messages[i+1])};
         return undefined;
       };
       const words=b.op==="send"?b.message!.trim():undefined;
       let eyes:SightReceipt|undefined;
+      // Keep the original nonce namespace. A text-only retry is still a Room turn.
       const receipt=await turnReceipt(path.join(personasDir,id),"studio:"+project,b.turnId,words,fetchPair,async key=>{
         const result=await sendPersonaChatMessage(id,words!,host,personasDir,{
           projectId:project,room:roomView(b.room),fromRoom:true,runtime,globalCfg,receiptKey:key,

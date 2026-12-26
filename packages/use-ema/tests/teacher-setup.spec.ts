@@ -751,10 +751,11 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
   const channel = "qqbot:group:fixture";
   const live = { configured: true, gatewayState: "ready", defaultPersona: id, appId: "123", proactiveGroupPermissions: [] };
   const seen: string[] = [];
+  const sent: unknown[] = [];
   const request = async (method: string, endpoint: string, body?: object) => {
     seen.push(method + " " + endpoint);
     if (method === "GET") return live;
-    expect(body).toMatchObject({ channelId: channel, proactive: true });
+    sent.push(body);
     return { ok: true, channelId: channel, result: { id: "fixture-ack" } };
   };
   const message = "一起去听弦乐吗？";
@@ -783,12 +784,15 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
         {id:"q1",role:"user",world:"qqbot",channel,text:"以后叫我阿南吧",speaker:"player",at},
         {id:"q2",role:"companion",world:"qqbot",channel,text:"好呀，阿南",speaker:id,at},
         {id:"s1",role:"user",world:"studio",channel:"studio:chat",senderId:"player",speaker:"player",text:"private-text",at},
-        {id:"s2",role:"companion",world:"studio",channel:"studio:chat",speaker:id,text:"private-reply",at},
+        {id:"s2",role:"companion",world:"studio",channel:"studio:chat",speaker:id,text:"private-reply",os:"raw-os",at},
+        {id:"q3",role:"companion",world:"qqbot",channel,speaker:"someone-else",text:"foreign-reply",at},
+        {id:"s3",role:"user",world:"studio",channel:"studio:chat",senderId:"player",speaker:"player",text:"orphan-input",at},
       ]}));
-    writeFileSync(join(persona,"cognitive-state.json"),JSON.stringify({memoryIndex:[
+    writeFileSync(join(persona,"cognitive-state.json"),JSON.stringify({agentId:"demo_contact",memoryIndex:[
       {scope:channel,sceneId:"a",summary:"我答应了叫她阿南。"},
       {scope:channel+"other",sceneId:"b",summary:"other-channel"},
       {scope:"studio:chat",sceneId:"c",summary:"private-scene"},
+      {sceneId:"d",summary:"unscoped-scene"},
     ]}));
     vi.useFakeTimers({ now: Date.now() });
     expect((await host.setEnabled(id, true)).state).toBe("online");
@@ -797,15 +801,24 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     expect(replyMock).toHaveBeenCalledOnce();
     const [cold,options] = replyMock.mock.calls[0];
     expect(options).toMatchObject({agentId:"demo_contact"});
-    expect(options?.sessionId).toBeUndefined(); // legacy transport did not attest an audience
+    expect(options?.sessionId).toBeUndefined(); // no verified actor binding on the legacy transport
     expect(cold).toContain("对方欢迎你主动来聊天。");
     expect(cold).toContain("我答应了叫她阿南。");
     expect(cold).toContain("以后叫我阿南吧");
-    expect([cold,options!.resumedPrompt].join()).not.toMatch(/private-|other-channel|<ActorContext>|<Input>/);
-    expect(savedChat().messages).toHaveLength(4);
+    // Her own history can inform the decision. It is neither a new input nor a delivery.
+    const history = JSON.parse(cold.match(/<ActorContext>(.*?)<\/ActorContext>/s)?.[1] ?? "{}");
+    expect(history.dialogue).toMatchObject([{ visitor:"private-text", self:"private-reply" }]);
+    expect(cold).toContain("private-scene");
+    expect(cold).toContain("other-channel");
+    const wire = [cold,options!.resumedPrompt].join();
+    expect(wire).not.toMatch(/raw-os|foreign-reply|orphan-input|unscoped-scene|<Input\b|<Observation\b|"current":/);
+    expect(wire).not.toContain(pin);
+    expect(sent).toEqual([]);
+    expect(savedChat().messages).toHaveLength(6);
     await vi.advanceTimersByTimeAsync(13000);
     const saved = JSON.parse(readFileSync(join(dir, "state", "resume.json"), "utf8"));
     expect(seen).toEqual(["GET status","GET status","POST actions/message.post"]);
+    expect(sent).toEqual([{ channelId: channel, content: message, proactive: true }]);
     expect(saved.outbound).toBeNull();
     expect(saved).not.toHaveProperty("course");
     expect(JSON.stringify(saved)).not.toContain(message);
@@ -813,7 +826,7 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     await host.setEnabled(id, true);
     await vi.advanceTimersByTimeAsync(20000);
     expect(seen).toHaveLength(3);
-    expect(savedChat().messages).toHaveLength(5);
+    expect(savedChat().messages).toHaveLength(7);
     expect(savedChat().messages.at(-1)).toMatchObject({world:"qqbot",channel,role:"companion",text:message});
     expect(savedChat().worldRouteSessionId).toBeUndefined();
     expect(savedChat().actorSession.handle).toBe("fixture-session");

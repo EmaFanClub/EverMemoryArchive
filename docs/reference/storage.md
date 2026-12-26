@@ -71,7 +71,7 @@
 | `input-batcher.sqlite` | [`SimpleEmaInputBatcher`](../../packages/ema/src/input-batcher.ts) 保存入站消息，重启把已组批未完成项放回待处理。完成批次时只清已完成且创建超过一小时的行，不清积压。删库可能丢来信 |
 | `access/grants.sqlite`、`channel-world.sqlite` | [`AccessStore`](../../packages/ema/src/access-store.ts) 存授权现态与决策记录；[`PenguinChannelWorld`](../../packages/ema/src/worlds/penguin-channel-world.ts) 存频道状态与已见消息 ID，未见统一过期。丢失可能改变授权或重复处理 |
 | `qqbot-world.sqlite` | [`SqliteWorldStore`](../../packages/ema/src/worlds/sqlite-store.ts) 存消息、回复窗口、观察与逐日额度。新写时清同频道过期窗口、清超过 24 小时的观察记录，不是消息只留一天 |
-| `web-world.sqlite` | 工坊或 Room 的 `studio:chat` 文字提交后，若有 Web 适配器，[`WebWorld.recordStudioTurn`](../../packages/ema-world-web/src/world.ts) 会尝试将双方的非空正文另存到 `web:chatroom:<角色 ID>` 的社交索引。这份副本不能证明消息来自 Web、已在界面显示或已由平台送达。[`WebWorldStorage`](../../packages/ema-world-web/src/web-storage.ts) 删会话不连带删除事件和索引，角色活动库的 14 天规则也不适用 |
+| `web-world.sqlite` | [Web 聊天室](world.md#三种交谈的实际入口)仍保存自己的消息与事件，工坊和 Room 的新私聊不再自动抄入。旧版留下的[索引副本仍可查询](../../packages/ema-world-web/tests/web-world.spec.ts#L716)，升级不删除旧记录，也不回收这部分空间。[`WebWorldStorage.deleteSession`](../../packages/ema-world-web/src/web-storage.ts) 只删会话，不连带删除事件和索引。角色活动库的 14 天规则不适用 |
 | `bilibili-world.sqlite` | [`BilibiliSocialStore`](../../packages/ema-world-bilibili/src/world-social-store.ts) 留下社交内容与已见事件。内存去重集合有限，不等于磁盘有总上限 |
 | 登录与连接 | QQ 的 `app_secret_file` 可指向外部文件。B 站的 `bilibili-profile/`、`bilibili-cookies.json`、`bilibili-storage-state.json` 及登录二维码属于登录流程，退出账号用对应入口。独立 CLI 可使用工作目录的 `.bilibili-profile`。不要把这些目录当公共附件 |
 | `media-scratchpad/`、`surf-cache/` | [`EmaMediaScratchpad.prune`](../../packages/ema/src/media-scratchpad.ts) 保存媒体时按最后访问 7 天和 500 MiB 默认预算淘汰。只计 `index.sqlite` 已索引的原件 `orig/` 和预览 `preview/`，保护当前项、尽力删文件。浏览图片另按内容去重，单张限 5 MiB，未见同等总量淘汰 |

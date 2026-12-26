@@ -897,64 +897,6 @@ export class WebWorld extends EmaWorld {
     };
   }
 
-  public recordStudioTurn(params: {
-    personaId: string;
-    personaName: string;
-    userText: string;
-    companionText: string;
-    timestamp?: number;
-  }): void {
-    const pid = params.personaId.trim() || "default";
-    const pName = params.personaName.trim() || pid;
-    const nowMs = params.timestamp ?? Date.now();
-    const channelId = `web:chatroom:${pid}`;
-    const companionNodeId = `web:person:${pid}`;
-    const ownerNodeId = `web:person:${this.ownerId}`;
-
-    this.registerPart({ id: pid, name: `${pName} Studio Chat` });
-    this.indexSocialNode({
-      id: companionNodeId,
-      world: "web",
-      node_kind: "person",
-      name: pName,
-      handle: pid,
-      channelIds: [channelId],
-      metadata: { personaId: pid },
-    });
-    this.indexSocialChannel({
-      id: channelId,
-      world: "web",
-      channel_kind: "chatroom",
-      ownerNodeId,
-      name: `${pName}的聊天室`,
-      description: `EMA Studio Web chatroom for ${pName}`,
-      linkedChannelIds: [],
-      metadata: { sessionId: pid, personaId: pid },
-    });
-    if (params.userText.trim()) {
-      this.indexSocialItem({
-        id: `web:studio_u_${pid}_${nowMs}`,
-        channelId,
-        authorNodeId: ownerNodeId,
-        name: this.ownerName,
-        content: params.userText.trim(),
-        createdAtMs: nowMs,
-        metadata: { role: "user", personaId: pid },
-      });
-    }
-    if (params.companionText.trim()) {
-      this.indexSocialItem({
-        id: `web:studio_c_${pid}_${nowMs + 1}`,
-        channelId,
-        authorNodeId: companionNodeId,
-        name: pName,
-        content: params.companionText.trim(),
-        createdAtMs: nowMs + 1,
-        metadata: { role: "companion", personaId: pid },
-      });
-    }
-  }
-
   public dispose(): void {
     this.active = false;
     this.ctx = null;

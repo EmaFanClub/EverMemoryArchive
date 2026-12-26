@@ -6,7 +6,7 @@ import type { CompanionRuntime } from "./services/companion-runtime.js";
 import { ownChild, type BoundRoom } from "./children.js";
 import { worldFetch } from "./world-http.js";
 import { connect, type Call, type Handlers } from "./fork-ipc.js";
-import type { HostCalls, SetupFacts, StudioTurn, WorldBoot, WorldCalls } from "./world-ipc.js";
+import type { HostCalls, SetupFacts, WorldBoot, WorldCalls } from "./world-ipc.js";
 
 export type OpenScene = (
   home: string, saved: object | undefined, onFrame: (frame: object) => void, offline: () => void,
@@ -21,7 +21,7 @@ export type AdapterPort = {
   setDefaultPersona?: (id: string | null) => void | Promise<void>;
   ensureBatchFacesEnriched?: (batch: readonly EmaInput[]) => Promise<EmaInput[]>;
 };
-export type WorldClient = Pick<WorldProcess, "router" | "adapters" | "access" | "recordStudioTurn">;
+export type WorldClient = Pick<WorldProcess, "router" | "adapters" | "access">;
 
 /** UseEma owns the child and the live Actor callbacks, never a second Hub or adapter. */
 export class WorldProcess {
@@ -161,10 +161,6 @@ export class WorldProcess {
 
   ownerRequest(id: string, req: Request) {
     return this.adapters.has(id) ? this.fetch(req, id) : Promise.resolve(new Response(null, { status: 503 }));
-  }
-
-  async recordStudioTurn(turn: StudioTurn) {
-    if (this.adapters.has("web")) await this.call("studio", turn);
   }
 
   handleUpgrade(req: IncomingMessage, socket: Socket, head: Buffer) {

@@ -123,9 +123,19 @@ describe("Confirmed speech is route-bound, not the last model message", () => {
     }
     expect(trace(msg,tool(post.arguments.cmd.replace("--channel ","--channel-id ")),ack(),end)[0].actionText).toBe("first");
   });
-  it("keeps direct replies but only the current Studio input when history has other channels",()=>{
-    const prompt=msg.text+'\n<Input><World>studio</World><Channel>studio:chat</Channel><Message>now</Message></Input>';
-    expect(trace(user(prompt),plain)).toMatchObject([{inputText:"now",channel:"studio:chat",actionText:"draft"}]);
+  it("accepts direct replies only for the current private World and channel pair", () => {
+    const incoming = (world: string, channel: string) => user(msg.text +
+      `\n<Input><World>${world}</World><Channel>${channel}</Channel><Message>now</Message></Input>`);
+    for (const [world, channel] of [["studio", "studio:chat"], ["webui", "webui:chat"], ["hd0", "hd0:room"]]) {
+      const prompt = incoming(world, channel);
+      expect(trace(prompt, plain)).toMatchObject([{ inputText: "now", channel, actionText: "draft" }]);
+      expect(trace(prompt, post, ok, plain)[0].actionText).toBe("");
+    }
+    for (const [world, channel] of [["studio", "hd0:room"], ["webui", "web:chatroom:x"], ["hd0", "webui:chat"]]) {
+      expect(trace(incoming(world, channel), plain)[0].actionText).toBe("");
+    }
+  });
+  it("keeps unwrapped direct replies even when the text mentions another channel", () => {
     expect(trace(user("ordinary"),plain)[0].actionText).toBe("draft");
     expect(trace(user("explain <Channel>web:chatroom:x</Channel>"),plain)[0])
       .toMatchObject({channel:"direct",actionText:"draft"});

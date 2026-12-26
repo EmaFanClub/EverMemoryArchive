@@ -2,7 +2,7 @@
 
 她刚在 Room 调暗了灯，拿起手机准备联系朋友。朋友看不见那盏灯，她却仍然知道自己刚做了什么。她可以说「房间里舒服多了」，也可以只问一句「还醒着吗？」**同一个 Actor 的经历应当连续。想得起来，和愿不愿意讲给眼前的人听，是两件事。**
 
-换谈话对象会改变她怎么说，不应替她换掉过去。如果出于安全要求，两组经历必须彼此隔离，就应分别创建独立的 Actor。当前实现还存在[切换现场时的断点](actor.md#切换现场时的实现差距)：有些经历在她做决定之前就被系统按频道筛掉了。
+换谈话对象会改变她怎么说，不应替她换掉过去。如果出于安全要求，两组经历必须彼此隔离，就应分别创建独立的 Actor。见[换了现场如何接续](actor.md#换了现场如何接续)。
 
 ## 各份记录的职责
 
@@ -14,7 +14,9 @@
 
 托管端在 [`createCompanionMicroDreamCoordinator`](../../packages/use-ema/src/services/companion-lifecycle.ts) 为引擎注入 `readActorTurns`。这个读者从角色的聊天存档读取已提交记录，不去模型服务拼历史。
 
-[`committedActorTurns`](../../packages/ema/src/cognition/actor-memory.ts) 从本代 `start` 和已整理游标较大者开始。没有 Actor 游标时不读旧模型会话兜底。它跳过 Studio 等不参与这条整理流的消息，按实际追加批次分组，遇到另一个 World 或频道时结束本批。**分批整理可以保留事情发生的场合**，不表示下一批属于另一个角色，也不删除上一批。
+[`committedActorTurns`](../../packages/ema/src/cognition/actor-memory.ts) 从本代 `start` 和已整理游标较大者开始。没有 Actor 游标时不读旧模型会话兜底。外部来信和已确认发言按实际提交批次分组，遇到另一个 World 或频道时结束本批。**分批整理是为了保留事情发生的场合**，不表示下一批属于另一个角色。
+
+本地私聊也写进同一份聊天档，但不混进外部来信的 D0。[`privateOrigin`](../../packages/ema/src/cognition/actor-memory.ts) 区分工坊的 `webui:chat`、Room 的 `hd0:room` 和旧记录的 `studio:chat`。旧档没记从哪个入口说的，就不猜。沿用 `studio:chat` 作为生活档授权键，也不改变新消息的来源。
 
 [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) 在入站批次、延迟唤醒和满足回执条件的空闲唤醒后通知 [`EmaMicroDreamCoordinator.notifyBatchProcessed`](../../packages/ema/src/dreaming/micro-dream-coordinator.ts)。整理在后台串行执行，通知可合并，不能把一次通知解释成对所有积压记录的无限扫描。
 
@@ -29,7 +31,7 @@
 | 阶段 | 实际读取与写入 |
 | --- | --- |
 | 来源 | 角色可以用 [`penguin ema act note`](#cli) 留一句感受。独处时的自然文字也可作为当时的感想。[`splitActorText`](../../packages/ema/src/cognition/turn-evidence.ts) 只在旧轨迹和离线训练里读成对标签；在线的 [`publicSpeech`](../../packages/ema/src/cognition/turn-evidence.ts) 只处理旧私密标记，不从台词中提取新记忆或动作 |
-| 工坊 | [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) 把自愿留下的 `os` 放进回复记录。Studio 私聊不属于上述 World D0 来源 |
+| 工坊与 Room 私聊 | [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) 把自愿留下的 `os` 放进回复记录，不用它代替台词 |
 | World 与主动联络 | [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts) 和面向外部频道的 [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 只把同一 World、同一频道确认发出的消息记为角色发言。没有回复的来信也可以单独入档。[`appendWorldPosts`](../../packages/use-ema/src/services/chat-session.ts) 只给首条发言附上本轮的 `note`，存为 `os`。设备草稿和最终回答都不算发帖；独立到达的设备确认不附 OS |
 | 整理与读取 | `committedActorTurns` 从该批首条已发记录读取 `latentOS`。D0 在整批都没有 OS 时把 `innerOSArc` 留空。前台的 [`dialogueLines`](../../packages/use-ema/src/services/actor-runner.ts) 只投影台词等信息，[`privatePairs`](../../packages/ema/src/cognition/actor-memory.ts) 也不会拼回独白 |
 
@@ -41,17 +43,15 @@
 
 - **灯调暗了吗？** [`Journal.finish`](../../packages/ema/runtime/actor/journal.mjs) 核对同一回合号和动作。若 World 已在回答结束前结算，就直接记完成或中断；仍在进行则只记开始，由 [`Journal.result`](../../packages/ema/runtime/actor/journal.mjs) 核对后到的终态。[`timeline`](../../packages/ema/runtime/actor/continuity.mjs) 不按预计结束时间补写完成。一次无动作的成功回合也不算一次实体操作。
 - **那句话显示了吗？** [`Contact.acknowledge`](../../packages/ema/runtime/actor/contact.mjs) 按客户端、回合号、现场版本和有效期核对一次性 `spoken` 回执。先动作后说话时，原计划可能没有 `wantsSpeech`。反过来，有开口意愿或转头回执 `shown` 也不能代替 `displayed`。轨迹只记展示时间，已显示的文字才可进入私有经历。
-- **没说话就没有私聊记录吗？** 工坊成对提交来信和回复。[`privatePairs`](../../packages/ema/src/cognition/actor-memory.ts) 保留同一批次、同一私聊里紧邻的两条记录；回复正文明确为空时，保留用户原话并让 `self` 为空。不用独白代替台词，不拼接孤立来信；旧档没有批次号时只接受有台词的完整对话。
+- **没说话就没有私聊记录吗？** 工坊和 Room 成对提交来信和回复。[`privatePairs`](../../packages/ema/src/cognition/actor-memory.ts) 取最近六组同一来源、同一批次的相邻记录。回复正文明确为空时，保留用户原话并让 `self` 为空。不会把工坊的来信和 Room 的一句话拼成问答；没有批次号的旧 Studio 档只接受有台词的完整对话。
 
 ## D1 与下一轮可见性
 
 索引超过配置的字节阈值时可进入 [`EmaMicroDreamEngine.runCompressionDreamD1`](../../packages/ema/src/dreaming/micro-dream.ts)。**已经写入、整理成摘要、下一轮实际想得起来，不能互相推断。** 最近的原话不必等 D0 就能用；有了摘要，也可能在检索时落选。
 
-**现在，换个场合可能接不上刚才的事。** 除了篇幅有限，还有三处会在模型作答前改变它拿到的线索：
-
-1. **近期对话。** [`actorDialogue`](../../packages/ema/src/cognition/actor-memory.ts) 只取同一 World、同一频道的近期消息，连角色自己刚说过的话也照此过滤。绑定后的 Room 和工坊私聊则由 [`actorFrame`](../../packages/ema/src/cognition/actor-turn.ts) 取私聊对、场景和生活经历。她在 QQ 答应稍后读书，回到 Room 时这句承诺可能不在输入里。
-2. **整理后的场景。** [`memoryScope`](../../packages/ema/src/cognition/actor-memory.ts) 根据当前路线确定范围，[`sceneWindow`](../../packages/ema/src/cognition/actor-memory.ts) 只取匹配的场景。一个时期若包含多个范围，就只取其中匹配的子场景。[`prefixMemory`](../../packages/ema/src/cognition/actor-memory.ts) 也不把实时经历写进通用人格前缀。给经历标明出处和让她只能想起这一处的事，效果不同。
-3. **主动联系。** [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 先整理她的近期经历，但在主动联系外部对象时，不把这份经历和现场观察交给模型。开头的例子里，灯确实调暗了，回执也可能还在；轮到她决定怎样开口时，刚才调灯这件事却可能不在输入里。
+1. **近期对话。** 她在 QQ 说「我再读一页」，回到 Room 仍有机会接上这句承诺。[`actorDialogue`](../../packages/ema/src/cognition/actor-memory.ts) 从本角色已提交的记录中取最近至多 12 条，标明来源和是否发生在别处。复用模型会话时只补尚未带入的记录，包括推理中晚到的回执。已有 [`actorFrame`](../../packages/ema/src/cognition/actor-turn.ts) 提供私聊对时，不重复附上。
+2. **整理后的场景。** [`memoryScope`](../../packages/ema/src/cognition/actor-memory.ts) 标记场景来自哪里。[`sceneWindow`](../../packages/ema/src/cognition/actor-memory.ts) 给角色本人取回有出处的场景，不按眼前的听众切开。显式指定范围的查询仍只取该范围；若一个时期包含其他来源，就回取匹配的子场景。[`prefixMemory`](../../packages/ema/src/cognition/actor-memory.ts) 不把实时经历改写成通用人格。
+3. **生活经历。** 绑定有效时，[`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 主动联系朋友也能带上最近的经历。开头的例子里，她可以想起自己刚调过灯。这份回忆不证明灯此刻还是暗的，也不给对方实时画面或设备操作权。
 
 **发给谁是另一个问题。** [`routePosts`](../../packages/use-ema/src/services/inbox-receipts.ts) 核对发帖回执属于哪个 World、哪个频道，避免把发给甲的话记成发给乙。它不判断角色应该记得什么，更不能替她判断一句话说给谁听才合适。
 

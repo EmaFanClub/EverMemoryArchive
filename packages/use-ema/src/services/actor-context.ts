@@ -9,7 +9,7 @@ import { assertSafeId, type UseEmaRuntimeOptions, type WorkbenchHost } from "../
 import { ensureRegisteredPenguinAgent, actorArchive, type PersonaChatSession } from "./chat-session.js";
 import { listAvailableChatModels, resolvePenguinServerConnection } from "./model-catalog.js";
 import { refreshDialoguePrefix } from "./persona-sync.js";
-import { readActorProfile } from "./persona-store.js";
+import { publishedInstance, readActorProfile } from "./persona-store.js";
 import { withOrigin, currentOrigin } from "./origin-store.js";
 
 /** One actor, independent transports. Permission comes from the installed
@@ -34,13 +34,12 @@ export function assembleActorTurn(
   if (options.offline) delete frame.current;
   const projectView = (room: number) => actorProjection(frame, event, Math.min(8200, room));
   const view = projectView((options.ceiling ?? 24000) - Buffer.byteLength(identity));
-  const fence = actorDigest([binding.key, binding.project, binding.space, binding.source, identity].join(":"));
   // Refit the same observation. A slow lens or a tight transport must not read a later turn.
   const valid = () => {
     const grant = actorBinding(directory, project, binding.space, options.root);
     return grant?.source === binding.source && grant.key === binding.key;
   };
-  return { identity, ...view, fence, valid, refit: (room:number) => valid() ? projectView(room) : undefined };
+  return { identity, ...view, fence: binding.source, valid, refit: (room:number) => valid() ? projectView(room) : undefined };
 }
 
 export function computeAgentsStylePrefixHash(agentsMdPath: string): string | undefined {
@@ -72,7 +71,7 @@ export async function resolveActorContext(
   personaId: string,
   personasDir: string,
   // The resident clock never provisions an agent on a tick.
-  options: ActorOptions & { registered?: boolean } = {},
+  options: ActorOptions & { registered?: boolean; actorRoot?: string } = {},
   workbench?: WorkbenchHost,
 ) {
   const safeId = assertSafeId(personaId, "persona id");
@@ -109,7 +108,19 @@ export async function resolveActorContext(
     refreshDialoguePrefix(config, safeId, chat.agentId, directory, agentsMdPath, profile.charName);
   }
   const origin = currentOrigin(directory);
-  const identity = JSON.stringify([directory, computeAgentsStylePrefixHash(agentsMdPath), origin?.revision, provider, modelId]);
+  const instance = publishedInstance(personasDir, safeId);
+  const identity = JSON.stringify([directory, instance, computeAgentsStylePrefixHash(agentsMdPath), origin?.revision, provider, modelId]);
+  // The installation owns the actor's experience, not a particular audience.
+  // A revoked managed grant must not fall through to a standalone installation.
+  function installation() {
+    if (publishedInstance(personasDir, safeId) !== instance) throw Error("invalid_binding");
+    const owner = runtime?.actors;
+    const managed = owner && owner.status(safeId).state !== "unmanaged";
+    const root = managed ? owner.space(safeId) : options.actorRoot;
+    if (managed && !root) return;
+    const binding = actorBinding(directory, projectId, "studio:chat", root);
+    return binding && { root, source: binding.source };
+  }
   const transport = host
     ? { kind: "host" as const, client: host }
     : {
@@ -117,7 +128,7 @@ export async function resolveActorContext(
         client: new PenguinServerLLMClient({ ...resolvePenguinServerConnection(runtime?.dataRoot), projectId }),
       };
   return {
-    safeId, directory, origin, config, chat, identity, ...profile,
+    safeId, directory, origin, config, chat, identity, installation, ...profile,
     projectId, provider, modelId, thinkingLevel, transport, actions:runtime?.actors?.actions,
   };
 }

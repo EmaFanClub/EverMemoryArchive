@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { historyWindow, withSnapshot } from "./history-window.js";
 import { unseen, type ActorAudience, type ActorSession } from "./actor-session.js";
 import type { EpochMemoryIndexItem, LiveConversationTurn, SceneMemoryIndexItem } from "./types.js";
@@ -25,13 +25,24 @@ export interface ActorMessage {
   senderId?: string;
 }
 
+const privateRoutes = { studio:"studio:chat", webui:"webui:chat", hd0:"hd0:room" } as const;
+type Origin = keyof typeof privateRoutes;
+
+/** Source of a local conversation, not the grant that owns its archive.
+ * Studio records predate the distinction: never infer a room or a device. */
+export function privateOrigin(world: unknown, channel: unknown): Origin | undefined {
+  if (typeof world !== "string" || !Object.hasOwn(privateRoutes, world)) return;
+  const origin = world as Origin;
+  return privateRoutes[origin] === channel ? origin : undefined;
+}
+
 /** Use an installed scope only for the route it actually binds. Outside a
  * pin a fully qualified channel still identifies its own audience. */
 export function memoryScope(
   world: string, channel: string, pin?: { world: string; channelId: string; scope: string },
 ): string | undefined {
   if (!world || !channel) return;
-  if (world === "studio") return channel === "studio:chat" ? channel : undefined;
+  if (Object.hasOwn(privateRoutes, world)) return privateOrigin(world, channel) ? "studio:chat" : undefined;
   if (pin?.world === world && pin.channelId === channel) {
     return pin.scope && pin.scope !== "studio:chat" ? pin.scope : undefined;
   }
@@ -42,18 +53,40 @@ export function memoryScope(
  * ACK may arrive at any time, including during a different incoming turn. */
 export function actorDialogue(
   actor: string, messages: readonly ActorMessage[], audience: ActorAudience, active?: ActorSession,
+  studioInFrame = false,
 ) {
-  const lines: Pick<ActorMessage, "role" | "text" | "at" | "senderName">[] = [];
+  type Line = Pick<ActorMessage, "role" | "text" | "at" | "senderName"> & {world:string; elsewhere:boolean};
+  const lines: Line[] = [];
+  const now = Date.now();
   for (let i = messages.length - 1; i >= 0 && lines.length < 12; --i) {
     if (active && !unseen(active, i)) {
       if (!active.late || i < active.late[0]) break;
       continue;
     }
     const m = messages[i];
-    if (m.world !== audience.world || m.channel !== audience.channel ||
+    // A local conversation is a committed pair, never a stray caption. A
+    // bound frame already carries these pairs, including silent replies.
+    if (!m.world || Object.hasOwn(privateRoutes, m.world)) {
+      if (studioInFrame || m.role !== "companion" || !i) continue;
+      const prev = messages[i-1];
+      const pair = privatePair(row(prev), row(m), actor, "studio:chat", now, i);
+      if (!pair) continue;
+      const world = pair.origin ?? "studio", elsewhere = world !== audience.world;
+      if (pair.self && lines.length === 11) break;
+      if (pair.self) lines.unshift({role:"companion",text:pair.self,at:m.at,world,elsewhere});
+      lines.unshift({role:"user",text:pair.visitor,at:prev.at,senderName:clip(prev.senderName,64),world,elsewhere});
+      continue;
+    }
+    if (typeof m.channel !== "string" || !m.channel || !code(m.world) ||
         (m.role !== "user" && !(m.role === "companion" && m.speaker === actor))) continue;
+    const elsewhere = m.world !== audience.world || m.channel !== audience.channel;
+    // A bare legacy channel is ambiguous outside its own route. New entries
+    // have a committed batch; independent QQ receipts use qualified routes.
+    if (elsewhere && !m.actorTurn && !m.channel.startsWith(m.world + ":")) continue;
+    const at = Date.parse(m.at);
+    if (!Number.isFinite(at) || at > now + 1000) continue;
     const text = clip(m.text, 240);
-    if (text) lines.unshift({ role: m.role, text, at: m.at, senderName: m.senderName });
+    if (text) lines.unshift({role:m.role,text,at:m.at,senderName:clip(m.senderName,64),world:m.world,elsewhere});
   }
   return lines;
 }
@@ -75,7 +108,7 @@ export function committedActorTurns(
     const m = messages[i];
     // Only World turns already eligible for background consolidation.
     // Private observations and Room receipts keep their existing local source.
-    if (!m.world || !m.channel || m.world === "studio") { i++; continue; }
+    if (!m.world || !m.channel || Object.hasOwn(privateRoutes, m.world)) { i++; continue; }
     if (turns.length && (m.world !== turns[0].world || m.channel !== turns[0].channel)) break;
     const first = i++;
     if (m.actorTurn !== undefined) {
@@ -104,7 +137,7 @@ export function committedActorTurns(
 }
 
 type Row = Record<string, unknown>;
-export type Pair = { at: number; visitor: string; self: string };
+export type Pair = { at: number; visitor: string; self: string; origin?: "webui" | "hd0" };
 export const row = (v:unknown): Row => v && typeof v==="object" && !Array.isArray(v) ? v as Row : {};
 export const list = (v:unknown):unknown[] => Array.isArray(v)?v:[];
 export const code = (v:unknown) => typeof v==="string" && /^[\w:.-]{1,100}$/.test(v)?v:"";
@@ -115,18 +148,19 @@ export function clip(v:unknown,n:number) {
 }
 
 function privatePair(a: Row, b: Row, actor: string, space: string, now: number, turn: number): Pair | undefined {
-  if(a.role!=="user"||a.world!=="studio"||a.channel!==space||a.speaker!=="player"||a.senderId!=="player"||
+  const origin = privateOrigin(a.world, a.channel);
+  if(space!=="studio:chat"||!origin||a.role!=="user"||a.speaker!=="player"||a.senderId!=="player"||
      b.role!=="companion"||b.speaker!==actor)return;
   // Only the same committed Studio batch can attest a silent reply. Legacy
   // pairs may omit routing on the companion entry, but must contain speech.
   const legacy=a.actorTurn===undefined&&b.actorTurn===undefined;
   if(legacy){
-    if((b.world!==undefined&&b.world!=="studio")||(b.channel!==undefined&&b.channel!==space))return;
-  }else if(a.actorTurn!==turn||b.actorTurn!==turn||b.world!=="studio"||b.channel!==space)return;
+    if(origin!=="studio"||(b.world!==undefined&&b.world!==a.world)||(b.channel!==undefined&&b.channel!==a.channel))return;
+  }else if(a.actorTurn!==turn||b.actorTurn!==turn||b.world!==a.world||b.channel!==a.channel)return;
   const at=Date.parse(String(b.at)),start=Date.parse(String(a.at));
   if(!Number.isFinite(start)||!Number.isFinite(at)||at<start||at>now+1000)return;
   const visitor=clip(a.text,180),self=clip(b.text,200);
-  return visitor && (self || (!legacy && b.text==="")) ? {at, visitor, self} : undefined;
+  return visitor && (self || (!legacy && b.text==="")) ? {at,visitor,self,...(origin==="studio"?{}:{origin})} : undefined;
 }
 
 /** Only closed adjacent private pairs. Older companion entries have no channel:
@@ -219,14 +253,17 @@ function recentScenes() {
 
 /** One bounded view of existing L0/L1 evidence. No preference extraction,
  * reclassification, second index or writeback. Large files stream the L0s. */
-export function sceneWindow({directory, space}: {directory: string; space?: string}): ActorScene[] {
-  if (!space) return [];
+export function sceneWindow({directory, space, persona}: {directory: string; space?: string; persona?: string}): ActorScene[] {
+  if (!space && (!persona || basename(directory) !== persona)) return [];
   return withSnapshot(join(directory, "cognitive-state.json"), false, (fd, size) => {
     const parents = new Map<string, string>();
     const active = recentScenes(), folded = recentScenes();
     function take(raw: unknown) {
       const m = row(raw), id = code(m.sceneId);
-      if (m.scope !== space || !id) return;
+      if (!id || typeof m.scope !== "string" || !m.scope.trim()) return;
+      // An explicit lookup stays scoped. The actor can also recall another
+      // route's own scenes, not anonymous legacy data or authored background.
+      if (space ? m.scope !== space : m.chapter !== "live_runtime" && !m.scope.includes(":")) return;
       const item = scene(id, m.summary, m.keyFacts);
       if (!m.rolledUpIntoEpochId) return active.add(item);
       parents.set(id, code(m.rolledUpIntoEpochId));
@@ -234,6 +271,7 @@ export function sceneWindow({directory, space}: {directory: string; space?: stri
     }
     const large = size > 16 * 1024 * 1024;
     const state = large ? historyWindow(fd, "memoryIndex", take) : row(JSON.parse(readFileSync(fd, "utf8")));
+    if (persona && state.agentId !== undefined && state.agentId !== persona.replace(/-/g, "_")) return [];
     if (!large) list(state.memoryIndex).forEach(take);
     const epochs = list(state.l1MemoryIndex) as EpochMemoryIndexItem[];
     if (!epochs.length) return active.items;

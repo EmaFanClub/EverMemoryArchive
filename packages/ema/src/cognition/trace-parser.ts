@@ -12,6 +12,7 @@ import {
   approximateTokens,
 } from "@prismshadow/penguin-core/context-limits";
 import type { LiveConversationTurn } from "./types.js";
+import { privateOrigin } from "./actor-memory.js";
 import { WorldPostLog } from "./world-posts.js";
 import { XMLParser } from "fast-xml-parser";
 import { collectReply, readArchiveXml, splitActorText } from "./turn-evidence.js";
@@ -241,7 +242,7 @@ export function parseSessionTraceTurns(
     const target=wake ? current?.Target : undefined;
     const channelHint=target?.["@channel"] ?? (typeof current?.Channel==="string" ? current.Channel : undefined);
     const worldHint=target?.["@world"] ?? (typeof current?.World==="string" ? current.World : undefined) ?? channelHint?.match(/^([a-z][\w-]*):/i)?.[1];
-    const routed = !!wake || (!!worldHint && worldHint !== "studio");
+    const routed = !!wake || (!!worldHint && !privateOrigin(worldHint, channelHint));
     const messages = pendingUser.postLog.posts
       .filter(p => !!worldHint && !!channelHint && p.world === worldHint && p.channel === channelHint)
       .map(p => p.text).filter(Boolean);
