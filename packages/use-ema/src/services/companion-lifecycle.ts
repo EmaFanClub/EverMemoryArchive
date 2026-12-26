@@ -39,7 +39,7 @@ import {
   warnNonFatal,
   type UseEmaRuntimeOptions,
 } from "../shared.js";
-import { enqueueCompanionTurn, readSavedChat } from "./chat-session.js";
+import { chatStore, enqueueCompanionTurn } from "./chat-session.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 import { personaExists, readActorProfile } from "./persona-store.js";
 import { prepareReading } from "./reading-plan.js";
@@ -195,6 +195,7 @@ export function createCompanionMicroDreamCoordinator(options: DreamOptions &
   }
 
   const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
+  const store = chatStore(personaDir);
   const pinned = options.globalCfg.activities?.personas?.[safeId];
   const { dialogue } = cognitionFor(options.globalCfg, safeId);
   const engine = new EmaMicroDreamEngine(
@@ -215,7 +216,7 @@ export function createCompanionMicroDreamCoordinator(options: DreamOptions &
       d1MaxAttempts: options.d1MaxAttempts,
       d1SampleCount: options.d1SampleCount,
     },
-    { client, readActorTurns: cursors => committedActorTurns(readSavedChat(safeId, options.personasDir), cursors) },
+    { client, readActorTurns: cursors => committedActorTurns(store, cursors) },
   );
 
   return new EmaMicroDreamCoordinator({

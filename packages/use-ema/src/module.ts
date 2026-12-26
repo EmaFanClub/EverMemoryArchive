@@ -29,7 +29,7 @@ import {
   updatePersonaAvatar,
   updatePersonaProfile,
 } from "./services/persona-store.js";
-import { ChatArchiveError, readSavedChat, enqueueCompanionTurn, ensureRegisteredPenguinAgent, getPersonaChatState, prepareWorldDelivery, resetPersonaChatState } from "./services/chat-session.js";
+import { ChatArchiveError, chatStore, enqueueCompanionTurn, ensureRegisteredPenguinAgent, getPersonaChatState, prepareWorldDelivery, resetPersonaChatState } from "./services/chat-session.js";
 import { handleArchiveAndBackupRoute } from "./routes/archive-backup.js";
 import { handleWorldAndBudgetRoute } from "./routes/world-budget.js";
 
@@ -641,7 +641,7 @@ export async function handleWorkbenchRequest(
   };
 }
 
-// The journal claims one request. Only the Actor log can supply a reply.
+// A claim alone cannot supply a reply; only an adjacent pair can.
 type ChatResult = Awaited<ReturnType<typeof sendPersonaChatMessage>>;
 async function privateTurn(
   personasDir: string, id: string, source: "webui" | "hd0", project: string,
@@ -649,29 +649,27 @@ async function privateTurn(
 ) {
   // Preserve the Room nonce namespace, even for speech without a scene.
   const scope = (source === "hd0" ? "studio:" : "webui:") + project;
+  const store = chatStore(path.join(personasDir, id));
+  const say = (reply: ChatResult["reply"]) => reply.text?.trim() || (reply.action?.trim() ? "（" + reply.action.trim() + "）" : "");
   let result: ChatResult | undefined;
   const read = (key: string) => {
-    const chat = readSavedChat(id, personasDir);
-    if (!chat) return;
-    const i = chat.messages.findIndex((input, index) => {
-      if (input.id !== "msg_u_" + key || input.role !== "user") return false;
-      const origin = privateOrigin(input.world, input.channel), reply = chat.messages[index + 1];
-      return (origin === source || (source === "hd0" && origin === "studio")) &&
-        reply?.role === "companion" && reply.speaker === id && reply.id === "msg_c_" + key &&
-        reply.world === input.world && reply.channel === input.channel;
-    });
-    if (i < 0) return;
-    const reply = chat.messages[i + 1];
-    result = { chat, reply };
-    return { say: reply.text?.trim() || (reply.action?.trim() ? "（" + reply.action.trim() + "）" : "") };
+    const pair = store.pair(key);
+    if (!pair) return;
+    const [input, reply] = pair, origin = privateOrigin(input.world, input.channel);
+    if (input.role !== "user" || reply.role !== "companion" || reply.speaker !== id ||
+        reply.world !== input.world || reply.channel !== input.channel ||
+        (origin !== source && !(source === "hd0" && origin === "studio"))) return;
+    if (source === "webui") {
+      const chat = store.read();
+      if (!chat?.messages.some(m => m.id === reply.id)) return;
+      result = { chat, reply };
+    }
+    return { say: say(reply) };
   };
-  const receipt = await turnReceipt(path.join(personasDir, id), scope, turnId, words, read, async key => {
-    const sent = await send(key);
-    const saved = read(key);
-    if (!saved) throw Error("Reply not committed");
-    result = sent;
-    return { say: saved.say, motion: sent.motion, delivery: sent.reply.delivery,
-      voiceId: sent.reply.text?.trim() ? sent.reply.id : undefined };
+  const receipt = await turnReceipt(store, scope, turnId, words, read, async key => {
+    result = await send(key);
+    const { reply, motion } = result;
+    return { say: say(reply), motion, delivery: reply.delivery, voiceId: reply.text?.trim() ? reply.id : undefined };
   });
   return { receipt, result };
 }

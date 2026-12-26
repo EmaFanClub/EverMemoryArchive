@@ -55,6 +55,56 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+
+describe("Penguin task result", () => {
+  const begin = { type: "request_begin" };
+  const end = { type: "request_end", status: "completed" };
+  const text = { type: "text", role: "assistant", text: "answer" };
+  const abort = { type: "abort", error_code: "user_abort" };
+  const retry = { ...end, status: "retryable" };
+  const tool = { type: "tool_call", tool_call_id: "a", name: "exec_command",
+    arguments: { cmd: "ema world post /world/web/actions/message.post --channel web:c --message hello" } };
+  const ack = { type: "tool_call_output", tool_call_id: "a", status: "completed", output: '{"ok":true,"messageId":"sent"}' };
+  const turn = (records: Record<string, unknown>[], onWorldPosts = vi.fn()) => {
+    const state = (state: string) => "event: server_event\ndata: " + JSON.stringify({ type: "task_state", state }) + "\n\n";
+    const lines = [{ type: "task_begin" }, ...records, { type: "task_end" }].map((p: Record<string, unknown>) =>
+      "data: " + JSON.stringify(p.origin ? p : { payload: p }) + "\n\n");
+    vi.stubGlobal("fetch", async (url: string) => url.endsWith("/stream")
+      ? new Response([state("idle"), state("running"), ...lines, state("idle")].join(""))
+      : Response.json({ session: { status: "idle" } }));
+    return new PenguinServerLLMClient({ baseUrl: "http://fixture.invalid" })
+      .runInPersistentSession("test", { sessionId: "fixture", onWorldPosts });
+  };
+
+  it("accepts silence only after the last request completed", async () => {
+    await expect(turn([begin, tool, end, ack, begin, end])).resolves.toMatchObject({ text: "" });
+  });
+  it.each([
+    [abort], [begin, text], [begin, text, { ...end, status: "aborted" }, abort], [begin, text, retry],
+    [begin, tool, end, ack, { type: "compaction_begin" }, { type: "compaction_end", status: "fatal" }],
+  ])("rejects incomplete root task %# even when the server returns to idle", async (...records) => {
+    await expect(turn(records)).rejects.toThrow();
+  });
+  it("keeps the successful retry and ignores a child's abort", async () => {
+    await expect(turn([begin, text, { ...retry, retry_in_ms: 0 }, begin,
+      { origin: ["child"], payload: abort }, { ...text, text: "retry" }, end]))
+      .resolves.toMatchObject({ text: "retry" });
+  });
+  it("delivers the actual post receipt even if the model request fails before the tool returns", async () => {
+    const posts = vi.fn();
+    await expect(turn([begin, tool, { ...end, status: "fatal" }, ack], posts)).rejects.toThrow();
+    expect(posts).toHaveBeenCalledWith([expect.objectContaining({ messageId: "sent" })]);
+  });
+  it("keeps task-boundary compaction out of speech, without losing its usage", async () => {
+    for (const type of ["text", "partial_text"]) {
+      await expect(turn([begin, text, end, { type: "compaction_begin" }, begin,
+        { ...text, type, text: "summary" }, { type: "token_usage", request: { total: 22 } }, end,
+        { type: "compaction_end", status: "completed" }]))
+        .resolves.toMatchObject({ text: "answer", metrics: { totalTokens: 22 } });
+    }
+  });
+});
+
 describe("Actor turn inactivity, not wall time", () => {
   it("does not let a stale status poll abort a turn that has made progress", async () => {
     vi.useFakeTimers();

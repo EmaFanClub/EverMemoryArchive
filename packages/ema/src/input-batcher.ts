@@ -146,6 +146,45 @@ export interface EmaBatcherOptions {
   deferredAck?: boolean;
 }
 
+type QueueKey = Pick<EmaInput, "world" | "id">;
+type MessageSource = QueueKey & Pick<EmaInput, "partId">;
+
+// The database may be shared. Inspect and upgrade only our table, after
+// acquiring the writer, so a second opener observes the already-upgraded key.
+function openQueue(db: DatabaseSync) {
+  db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; BEGIN IMMEDIATE");
+  try {
+    const columns = db.prepare("PRAGMA table_info(input_queue)").all();
+    if (!columns.some(c => c.name === "world" && c.pk)) {
+      db.exec(`CREATE TABLE ${columns.length ? "input_queue_v2" : "input_queue"} (
+        id TEXT NOT NULL, world TEXT NOT NULL, part_id TEXT NOT NULL,
+        sender_id TEXT NOT NULL, sender_name TEXT NOT NULL, is_owner INTEGER DEFAULT 0,
+        content TEXT NOT NULL, timestamp INTEGER NOT NULL, reply_to TEXT,
+        attachments TEXT, metadata TEXT, status TEXT DEFAULT 'pending',
+        created_at INTEGER NOT NULL, inbox_ticket TEXT, PRIMARY KEY (id, world)
+      )`);
+      if (columns.length) {
+        // Preserve rowid (FIFO tie-breaker). Older tables may lack attachments
+        // or tickets; an unknown column must abort the copy, never be discarded.
+        const names = columns.map(c => '"' + String(c.name).replaceAll('"', '""') + '"').join(",");
+        db.exec(`
+          INSERT INTO input_queue_v2(rowid,${names}) SELECT rowid,* FROM input_queue;
+          DROP TABLE input_queue;
+          ALTER TABLE input_queue_v2 RENAME TO input_queue;
+        `);
+      }
+    }
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_input_queue_status ON input_queue (status, timestamp);
+      UPDATE input_queue SET status = 'pending' WHERE status = 'batched';
+      COMMIT;
+    `);
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 export class SimpleEmaInputBatcher implements EmaInputBatcher {
   private debounceMs: number;
   private maxWaitMs: number;
@@ -162,12 +201,10 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   private readonly tickets = new WeakMap<ReadonlyArray<EmaInput>, Ticket[]>();
   private insertStmt!: StatementSync;
   private selectPendingStmt!: StatementSync;
-  private updateBatchedStmt!: StatementSync;
-  private updateCompletedStmt!: StatementSync;
-  private updatePendingStmt!: StatementSync;
+  private setStatusStmt!: StatementSync;
+  private legacySourceStmt!: StatementSync;
   private pruneCompletedStmt!: StatementSync;
-  private peekPendingByChannelStmt!: StatementSync;
-  private peekPendingAllStmt!: StatementSync;
+  private peekPendingStmt!: StatementSync;
   private selectPendingAttachmentsStmt!: StatementSync;
   private updatePendingAttachmentsStmt!: StatementSync;
 
@@ -207,40 +244,8 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   }
 
   private initSchema(): void {
-    this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA busy_timeout = 5000;
-      CREATE TABLE IF NOT EXISTS input_queue (
-        id TEXT PRIMARY KEY,
-        world TEXT NOT NULL,
-        part_id TEXT NOT NULL,
-        sender_id TEXT NOT NULL,
-        sender_name TEXT NOT NULL,
-        is_owner INTEGER DEFAULT 0,
-        content TEXT NOT NULL,
-        timestamp INTEGER NOT NULL,
-        reply_to TEXT,
-        attachments TEXT,
-        metadata TEXT,
-        status TEXT DEFAULT 'pending',
-        created_at INTEGER NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_input_queue_status ON input_queue (status, timestamp);
-    `);
-
-    // Backward-compatible schema migration for existing input-batcher.sqlite files
-    const columns = this.db.prepare("PRAGMA table_info(input_queue)").all() as Array<{
-      name?: string;
-    }>;
-    if (!columns.some((col) => col.name === "attachments")) {
-      this.db.exec("ALTER TABLE input_queue ADD COLUMN attachments TEXT");
-    }
-
+    openQueue(this.db);
     if (this.attention) {
-      // Migration is additive. Outstanding rows from older releases retain FIFO
-      // and have no invented receipt. Nothing extra enters EmaInput or the XML.
-      if (!columns.some(col => col.name === "inbox_ticket"))
-        this.db.exec("ALTER TABLE input_queue ADD COLUMN inbox_ticket TEXT");
       // Choose ONE route at each safe boundary. A fast follow-up pulls earlier
       // messages in that conversation along in the original order. After three
       // expedited batches, the oldest waiting route always gets its turn.
@@ -263,59 +268,45 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
     this.insertStmt = this.db.prepare(`
       INSERT OR IGNORE INTO input_queue (
         id, world, part_id, sender_id, sender_name, is_owner,
-        content, timestamp, reply_to, attachments, metadata, status, created_at${this.attention ? ', inbox_ticket' : ''}
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?${this.attention ? ', ?' : ''})
+        content, timestamp, reply_to, attachments, metadata, status, created_at, inbox_ticket
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
     `);
 
     this.selectPendingStmt = this.db.prepare(`
       SELECT * FROM input_queue
       WHERE status = 'pending'
-      ORDER BY timestamp ASC
+      ORDER BY timestamp, rowid
       LIMIT ?
     `);
 
-    this.updateBatchedStmt = this.db.prepare(`
-      UPDATE input_queue SET status = 'batched' WHERE id = ?
+    this.setStatusStmt = this.db.prepare(`
+      UPDATE input_queue SET status = ? WHERE world = ? AND id = ?
     `);
 
-    this.updateCompletedStmt = this.db.prepare(`
-      UPDATE input_queue SET status = 'completed' WHERE id = ?
-    `);
-
-    this.updatePendingStmt = this.db.prepare(`
-      UPDATE input_queue SET status = 'pending' WHERE id = ?
+    this.legacySourceStmt = this.db.prepare(`
+      SELECT world, part_id AS partId, id FROM input_queue WHERE id = ? LIMIT 2
     `);
 
     this.pruneCompletedStmt = this.db.prepare(`
       DELETE FROM input_queue WHERE status = 'completed' AND created_at < ?
     `);
 
-    this.peekPendingByChannelStmt = this.db.prepare(`
+    this.peekPendingStmt = this.db.prepare(`
       SELECT id, world, part_id, sender_id, sender_name, content, timestamp, attachments
       FROM input_queue
-      WHERE status = 'pending' AND part_id = ?
-      ORDER BY timestamp ASC
-      LIMIT ?
-    `);
-
-    this.peekPendingAllStmt = this.db.prepare(`
-      SELECT id, world, part_id, sender_id, sender_name, content, timestamp, attachments
-      FROM input_queue
-      WHERE status = 'pending'
-      ORDER BY timestamp ASC
+      WHERE status = 'pending' AND ($world IS NULL OR world = $world)
+        AND ($part IS NULL OR part_id = $part)
+      ORDER BY timestamp, rowid
       LIMIT ?
     `);
 
     this.selectPendingAttachmentsStmt = this.db.prepare(`
-      SELECT attachments FROM input_queue WHERE id = ? AND status = 'pending' LIMIT 1
+      SELECT attachments FROM input_queue WHERE world = ? AND part_id = ? AND id = ? AND status = 'pending'
     `);
 
     this.updatePendingAttachmentsStmt = this.db.prepare(`
-      UPDATE input_queue SET attachments = ? WHERE id = ? AND status = 'pending'
+      UPDATE input_queue SET attachments = ? WHERE world = ? AND part_id = ? AND id = ? AND status = 'pending'
     `);
-
-    // Reset dangling batched records from prior crash/shutdown
-    this.db.exec("UPDATE input_queue SET status = 'pending' WHERE status = 'batched'");
   }
 
   private observe(ticket: Ticket, stage: InboxStage, count: number): void {
@@ -361,7 +352,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
         input.attachments && input.attachments.length > 0 ? JSON.stringify(input.attachments) : null,
         input.metadata ? JSON.stringify(input.metadata) : null,
         queued,
-        ...(this.attention ? [ticket ? JSON.stringify(ticket) : null] : []),
+        ticket ? JSON.stringify(ticket) : null,
       );
       if (!write.changes) return;
       if (ticket) this.observe(ticket,"queued",1);
@@ -433,7 +424,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
     const allEmitted: EmaInput[] = [];
     this.flushing = true;
     let shouldScheduleRetry = false;
-    const waitingForRetry: string[] = [];
+    const waitingForRetry: QueueKey[] = [];
     try {
       while (!this.disposed) {
         this.pendingFlushAfterDrain = false;
@@ -463,11 +454,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
           }
 
           for (const row of rows) {
-            if (this.deferredAck) {
-              this.updateBatchedStmt.run(row.id);
-            } else {
-              this.updateCompletedStmt.run(row.id);
-            }
+            this.setStatusStmt.run(this.deferredAck ? "batched" : "completed", row.world, row.id);
           }
           if (!this.deferredAck) {
             this.pruneCompletedStmt.run(Date.now() - 3600000);
@@ -486,7 +473,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
         // Partition pending rows by (world, part_id) so batches are strictly homogeneous
         const partitions = new Map<string, typeof rows>();
         for (const row of rows) {
-          const key = `${row.world}:::${row.part_id}`;
+          const key = JSON.stringify([row.world, row.part_id]);
           let list = partitions.get(key);
           if (!list) {
             list = [];
@@ -520,7 +507,6 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
               ? this.expedited+1 : 0;
             this.note(batch,"batched");
           }
-          const ids = batch.map((b) => b.id);
           if (this.deferredAck) {
             let failed = false;
             for (const listener of this.listeners) {
@@ -534,9 +520,9 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
             }
             // A later stream or archive failure does not undo a real post.
             this.note(batch, failed ? "failed" : "done");
-            if (!failed || this.confirmed.has(batch)) this.markCompleted(ids);
-            else if (this.pickRoute) waitingForRetry.push(...ids);
-            else this.requeue(ids);
+            if (!failed || this.confirmed.has(batch)) this.markCompleted(partitionRows);
+            else if (this.pickRoute) waitingForRetry.push(...partitionRows);
+            else this.requeue(partitionRows);
             this.tickets.delete(batch);
           } else {
             for (const listener of this.listeners) {
@@ -586,43 +572,31 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
     return allEmitted;
   }
 
-  /**
-   * Requeues failed batch IDs back to `'pending'` in SQLite so they are retried safely.
-   */
-  requeue(ids: string[]): void {
-    if (this.disposed || ids.length === 0) return;
-    try {
-      this.db.exec("BEGIN IMMEDIATE");
-      try {
-        for (const id of ids) {
-          this.updatePendingStmt.run(id);
-        }
-        this.db.exec("COMMIT");
-      } catch (err) {
-        try {
-          this.db.exec("ROLLBACK");
-        } catch {}
-        throw err;
-      }
-    } catch (err) {
-      if (!this.disposed) {
-        console.error("[SimpleEmaInputBatcher] Failed to requeue in SQLite:", err);
-      }
-    }
+  // Older SDK users supplied a bare id. Never guess between Worlds, even
+  // when just one row still looks pending. Called inside the write transaction.
+  private legacySource(id: string): MessageSource | undefined {
+    const rows = this.legacySourceStmt.all(id);
+    return rows.length === 1 ? rows[0] as MessageSource : undefined;
   }
 
-  /**
-   * Marks processed batch IDs as completed in SQLite and prunes expired records.
-   */
-  markCompleted(ids: string[]): void {
-    if (this.disposed || ids.length === 0) return;
+  requeue(keys: readonly (QueueKey | string)[]): void {
+    this.finish(keys, "pending");
+  }
+
+  markCompleted(keys: readonly (QueueKey | string)[]): void {
+    this.finish(keys, "completed");
+  }
+
+  private finish(keys: readonly (QueueKey | string)[], status: "completed" | "pending"): void {
+    if (this.disposed || !keys.length) return;
     try {
       this.db.exec("BEGIN IMMEDIATE");
       try {
-        for (const id of ids) {
-          this.updateCompletedStmt.run(id);
+        for (const value of keys) {
+          const key = typeof value === "string" ? this.legacySource(value) : value;
+          if (key) this.setStatusStmt.run(status, key.world, key.id);
         }
-        this.pruneCompletedStmt.run(Date.now() - 3600000);
+        if (status === "completed") this.pruneCompletedStmt.run(Date.now() - 3600000);
         this.db.exec("COMMIT");
       } catch (err) {
         try {
@@ -632,7 +606,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
       }
     } catch (err) {
       if (!this.disposed) {
-        console.error("[SimpleEmaInputBatcher] Failed to mark completed in SQLite:", err);
+        console.error("[SimpleEmaInputBatcher] Failed to update input status:", err);
       }
     }
   }
@@ -664,11 +638,9 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
     attachmentsCount: number;
   }> {
     const limit = Math.max(1, Math.min(options?.limit ?? 20, 100));
-    const rawRows = (
-      options?.partId
-        ? this.peekPendingByChannelStmt.all(options.partId, limit)
-        : this.peekPendingAllStmt.all(limit)
-    ) as Array<{
+    const rows = this.peekPendingStmt.all({
+      $part: options?.partId || null, $world: options?.world || null,
+    }, limit) as Array<{
       id: string;
       world: string;
       part_id: string;
@@ -679,11 +651,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
       attachments: string | null;
     }>;
 
-    const filtered = options?.world
-      ? rawRows.filter((r) => r.world === options.world)
-      : rawRows;
-
-    return filtered.map((r) => {
+    return rows.map((r) => {
       let attachmentsCount = 0;
       if (r.attachments) {
         try {
@@ -709,14 +677,15 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
 
   /**
    * Atomically appends attachments (deduplicated by `url`) onto an existing `'pending'` row
-   * in SQLite before it is flushed to the Agent. Returns `true` if updated in-place, or `false`
-   * if the message was already flushed/completed (so the caller can push a follow-up item).
+   * of the original World and channel. A missing, ambiguous or drained row
+   * cannot be updated in-place.
    */
-  attachToPending(id: string, newAttachments: ReadonlyArray<EmaAttachment>): boolean {
-    if (!id || newAttachments.length === 0) return false;
+  attachToPending(source: MessageSource | string, newAttachments: ReadonlyArray<EmaAttachment>): boolean {
+    if (!source || newAttachments.length === 0) return false;
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      const row = this.selectPendingAttachmentsStmt.get(id) as
+      const key = typeof source === "string" ? this.legacySource(source) : source;
+      const row = key && this.selectPendingAttachmentsStmt.get(key.world, key.partId, key.id) as
         | { attachments: string | null }
         | undefined;
       if (!row) {
@@ -739,7 +708,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
         if (att.url) seenUrls.add(att.url);
         merged.push(att);
       }
-      const info = this.updatePendingAttachmentsStmt.run(JSON.stringify(merged), id);
+      const info = this.updatePendingAttachmentsStmt.run(JSON.stringify(merged), key.world, key.partId, key.id);
       this.db.exec("COMMIT");
       return Number(info.changes) > 0;
     } catch (err) {

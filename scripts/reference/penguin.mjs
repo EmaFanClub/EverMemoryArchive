@@ -1,6 +1,8 @@
 // Adapted from Penguin Harness (Apache-2.0), packages/docs/references/src/markdown.ts
 // and packages/docs/src/lib/reference-links.ts. Keep its Markdown, route and index
-// contract; EMA has a single-file viewer rather than the Penguin React + Shiki shell.
+// contract. Penguin's highlightSiteCode delegates to this public, React-free engine.
+import { highlight } from "@prismshadow/penguin-ui/highlighter";
+import { escapeAttribute } from "entities";
 import ts from "typescript";
 import path from "node:path";
 
@@ -78,23 +80,56 @@ export function penguin(pages, gitSha, slug) {
   return { symbolMap, bundle, bindLinks, routes };
 }
 
-// Resolve real TypeScript identifiers, never prose, comments, strings or a self-link.
-export function renderTypeScript(text, currentSymbol, map, esc) {
-  const source = ts.createSourceFile("signature.ts", text, ts.ScriptTarget.Latest, true);
-  let html = "", offset = 0;
+// Penguin Reference decorates Shiki tokens with ref-code-link / data-ref-to.
+// In Node, mark AST ranges before highlighting instead of walking a browser DOM.
+export async function renderCode(text, language, map, { currentSymbol, baseUrl = "" } = {}) {
+  const marks = [], routes = [];
+  const source = ts.createSourceFile("code." + language, text, ts.ScriptTarget.Latest, true);
   function visit(node) {
-    if (ts.isIdentifier(node) && ts.isTypeReferenceNode(node.parent)) {
-      const to = resolveIdentifierRoute(node.text, map, { currentSymbol });
-      if (to) {
-        const route = to.replace(/^\/reference\//, "").replace(/^kernel\//, "kernel:");
-        html += esc(text.slice(offset, node.getStart())) + `<a href="#${esc(route)}">${esc(node.text)}</a>`;
-        offset = node.end;
-      }
+    const parent = node.parent;
+    let to;
+    if (ts.isIdentifier(node) && (
+      ts.isTypeReferenceNode(parent) || ts.isExpressionWithTypeArguments(parent) ||
+      ts.isImportSpecifier(parent) || ts.isInterfaceDeclaration(parent) || ts.isTypeAliasDeclaration(parent) ||
+      ts.isClassDeclaration(parent) || ts.isFunctionDeclaration(parent) || ts.isDecorator(parent) ||
+      (parent.expression === node && (ts.isCallExpression(parent) || ts.isNewExpression(parent)))
+    )) {
+      to = resolveIdentifierRoute(node.text, map, { currentSymbol, isDecorator: ts.isDecorator(parent) });
+    } else if (ts.isStringLiteral(node) && node.text !== currentSymbol) {
+      const route = resolveIdentifierRoute(node.text, map, { currentSymbol });
+      if (Object.hasOwn(map.slots, node.text)) to = map.slots[node.text];
+      else if (language === "json" || route?.startsWith("/reference/packages/")) to = route;
+    }
+    if (to) {
+      const quote = Number(ts.isStringLiteral(node));
+      const start = node.getStart() + quote, end = node.end - quote;
+      if (text.slice(start, end) !== node.text) return;
+      const { line, character } = source.getLineAndCharacterOfPosition(start);
+      marks.push({ line, start: character, end: character + node.text.length, className: "ref" + routes.length });
+      routes.push(to);
     }
     ts.forEachChild(node, visit);
   }
-  visit(source);
-  return html + esc(text.slice(offset));
+  if (language !== "md") visit(source);
+  const html = await highlight(text, language, { marks });
+  const body = html?.match(/<code>(.*)<\/code>/s)?.[1];
+  if (!body) throw Error("Missing Penguin highlighter for " + language);
+  // Keep EMA's line anchors and blame wrappers. The engine escapes the source
+  // text and isolates each mark, including identifiers split across tokens.
+  let linked = 0;
+  const lines = body.split("\n").map((line) => {
+    const inner = line.match(/^<span class="line">(.*)<\/span>$/s)?.[1];
+    if (inner === undefined) throw Error("Invalid Penguin code line");
+    return inner.replace(/<span class="ref(\d+)">((?:<span [^>]+>[^<]*<\/span>)+)<\/span>/g, (_, n, tokens) => {
+      linked++;
+      const to = routes[n];
+      const key = to.replace(/^\/reference\//, "").replace(/^kernel\//, "kernel:");
+      return `<a class="ref-code-link" data-ref-to="${escapeAttribute(to)}" href="${escapeAttribute(baseUrl + "#" + key)}">${tokens}</a>`;
+    });
+  });
+  if (linked !== marks.length || lines.length !== text.split("\n").length)
+    throw Error("Penguin highlighting changed code lines or dropped symbol links");
+  return lines;
 }
 
 // Markdown isn't itself tracked for generated pages. Identify the producing add()

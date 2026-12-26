@@ -75,17 +75,29 @@ function resolveEmaWorldSkillSourcePath(): string {
   return path.join(USE_EMA_PACKAGE_ROOT, "skills", EMA_WORLD_SKILL_NAME, "SKILL.md");
 }
 
+// Only replace unmodified, previously shipped copies (SHA-256 after CRLF → LF).
+const previousWorldSkills = new Set([
+  "e72f8344f67404eec8337e238340d2666bef28a3e08966ec0b6500bfc9f6f62d", // 2026.12.21.1
+  "57d63e2ca0b09ceb0cf4766cb02b1e7aae9bd6176f593f34cd10c6908a0988f3", // 2026.12.26.1
+]);
+
 /**
  * Installs/updates the official `ema-world` Penguin Skill into a companion agent's
  * `agent_state/skills/ema-world/SKILL.md` (orthogonal to `AGENTS.md`, injected via `{{SKILLS}}`).
  */
 export function syncCompanionWorldSkill(agentStateDir: string): string | null {
+  const targetDir = path.join(agentStateDir, "skills", EMA_WORLD_SKILL_NAME);
+  const targetPath = path.join(targetDir, "SKILL.md");
+  const file = fs.lstatSync(targetPath, { throwIfNoEntry: false });
+  if (file) {
+    if (!file.isFile() || file.nlink !== 1) return null;
+    const text = fs.readFileSync(targetPath, "utf8").replaceAll("\r\n", "\n");
+    if (!previousWorldSkills.has(actorDigest(text))) return null;
+  }
   const srcPath = resolveEmaWorldSkillSourcePath();
   if (!fs.existsSync(srcPath)) return null;
-  const targetDir = path.join(agentStateDir, "skills", EMA_WORLD_SKILL_NAME);
   fs.mkdirSync(targetDir, { recursive: true });
-  const targetPath = path.join(targetDir, "SKILL.md");
-  fs.copyFileSync(srcPath, targetPath);
+  fs.copyFileSync(srcPath, targetPath, file ? 0 : fs.constants.COPYFILE_EXCL);
   return targetPath;
 }
 
@@ -111,12 +123,7 @@ const previousGuide = [
 const formerInvariant = "- **always_os_grounded**: 每次回应前先以第一人称进行简短真实的内心思考 (<OS>)，再输出自然回复 (<Action>)。";
 
 function refreshGuides(directory: string, name: string) {
-  const skill = path.join(directory, "skills", EMA_WORLD_SKILL_NAME, "SKILL.md");
-  // SHA-256 of the distributed 2026.12.21.1 skill, normalized to LF.
-  const previous = "e72f8344f67404eec8337e238340d2666bef28a3e08966ec0b6500bfc9f6f62d";
-  const file = fs.lstatSync(skill, { throwIfNoEntry:false });
-  if (!file || (file.isFile() && file.nlink === 1 && actorDigest(fs.readFileSync(skill, "utf8").replaceAll("\r\n","\n")) === previous))
-    syncCompanionWorldSkill(directory);
+  syncCompanionWorldSkill(directory);
 
   const yaml = path.join(directory, "system_config.yaml");
   const stat = fs.lstatSync(yaml, { throwIfNoEntry:false });

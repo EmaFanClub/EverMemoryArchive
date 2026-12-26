@@ -57,7 +57,7 @@ export function endpoints(
       ["cognitive", "memory-memo", "sticker-surf"].map(
         (n) => host + "routes/hub-" + n + "-routes.ts",
       ),
-      "这些请求由宿主处理。例如，`/world/pending` 查询待处理的来信，`/world/memory/scene` 按场景读取记忆。",
+      "宿主用 `/world/pending` 查询待处理的来信。`GET /world/memory/scenes` 列出记忆索引，`epoch` 展开一个时期包含的场景，`scene` 按场景编号从原文档案读取回合，不依赖索引可读。",
     ],
     [
       "QQ Bot",
@@ -146,8 +146,10 @@ export function endpoints(
         http.map(({ name, c }) => [mod(name), code(c.prefix), c.auth, c.order]),
       ),
       "## Studio 与工坊",
-      "Studio 是 EMA 工坊。下表列出工坊插件挂载前缀后的相对路径。例如，`GET /persona/chat` 读取聊天记录，`POST /persona/chat` 发送消息或重置会话。`POST /persona/chat/receipt` 按回合编号提交或查询结果。对应模块：" +
+      "下表列出工坊插件前缀后的相对路径。`GET /persona/chat` 读取角色会话，`POST /persona/chat` 发送消息或重置。工坊私聊带 `turnId` 时，可用原编号和原文重试。对应模块：" +
         " " + mod("UseEmaPlugin"),
+      "`POST /persona/chat/receipt` 供 Room 使用。`send` 提交带编号的消息，`status` 只查结果，不会重发。两个入口按角色、来源和项目分别核对编号。" +
+        " " + link("私聊回执与重试", "storage:私聊回执与重试"),
       table(["相对路径", "方法", "分派或处理器"], studio),
       "## Room 与 Real World",
       "这两组管理请求各用本插件的前缀。Room 的 `/status` 查询本机配对，`/open` 在房间就绪后返回访问地址。现实世界插件（Real World）供所有者查询状态、搜索城市和配置数据源。跨世界访问由工坊的 `/access/worlds` 审批。",
@@ -163,9 +165,9 @@ export function endpoints(
     teacher = host + "services/teacher-setup.ts";
   const purpose = {
     sandbox: "查看沙箱状态、核对可执行文件或生成平台配置。",
-    world: "列出路由、读取资源、提交动作或安排延后处理。",
+    world: "列出路由、读取资源、提交动作或安排延后处理。用 `ema world post` 调用 `message.post` 时，每个 `--message` 对应一条消息。同一条内分段，在参数值里用真实换行；发送多条纯文本消息，重复 `--message`。",
     schedule: "设置、列出或取消角色为自己安排的提醒。",
-    memory: "列出场景，按场景或时期标识读取记忆。",
+    memory: "列出场景和时期，按场景编号读原文，或按时期编号查所属场景。",
     memo: "记录、查询和更新待办、备忘或书签。",
     places: "列出已配置的内容来源或接收 Telegram 推荐。",
     sticker: "保存、查找或移除角色的表情素材。",
@@ -227,9 +229,11 @@ export function endpoints(
       "`penguin ema act` 不带参数时查看当前现场，带动作标识时返回处理结果。宿主按项目、角色和会话，把调用交给当前登记的任务。" +
         " " + fileLink(code("ActorActions"), host + "services/actor-actions.ts") + " · " + link("角色会话", "actor"),
       "教师助手（Teacher）通过 `penguin ema setup` 管理接入，返回 JSON 格式的状态或操作结果。",
+      "`penguin ema setup memory <id>` 只查宿主本次运行中已有的整理状态，不会启动整理或返回对话原文。" +
+        " " + link("回忆的验证", "memory:回忆的验证"),
       "可用操作：" + actions.join(" · ") + "。",
       "## Teacher 选项",
-      "`inspect` 只查询状态。提交变更需要 `--confirm`。新建角色默认开启自主活动，添加 `--pause` 可让它保持暂停。开启或恢复自主活动后，即使无人交谈也可能产生模型费用。",
+      "`inspect` 和 `memory` 只查询状态。提交变更需要 `--confirm`。新建角色默认开启自主活动，添加 `--pause` 可让它保持暂停。开启或恢复自主活动后，即使无人交谈也可能产生模型费用。",
       table(["选项", "命令帮助原文", "源码"], options),
       "## 核心 ema",
       "`ema` 按首个参数选择处理函数。`ema world` 访问正在运行的宿主或 `--url` 指定的服务。QQ 和 B 站专用命令调用相应插件导出的函数。" +

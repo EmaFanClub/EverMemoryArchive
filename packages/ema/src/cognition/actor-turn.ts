@@ -11,7 +11,7 @@ import { withSnapshot } from "./history-window.js";
 import { actorDigest, type ActorAudience } from "./actor-session.js";
 import { row, list, code, clip, evidence, ACTOR_MEMORY_BYTES, dialogueWindow, sceneWindow, type ActorScene, type DialogueItem } from "./actor-memory.js";
 export { actorDigest } from "./actor-session.js";
-export { privateOrigin, privatePairs, actorHistory, sceneWindow } from "./actor-memory.js";
+export { privateOrigin, actorHistory, sceneWindow } from "./actor-memory.js";
 
 import {sharedRecall,type SharedRecall} from "./shared-moments.js";
 export {sharedWorldTurn,sharedPrivateTurn,sharedRecall,sharedRoute,sharedHint} from "./shared-moments.js";

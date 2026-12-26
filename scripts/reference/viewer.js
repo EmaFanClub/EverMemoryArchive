@@ -387,6 +387,7 @@ function preview(index) {
   $("#version").title = data.revision;
   const open = $("#open");
   open.href = localFile(s.file) + "#L" + s.at;
+  open.title = offline ? "在本地仓库中打开文件，内容可能与此快照不同" : "在新标签页查看完整源码";
   $("#github").href = data.repo + s.file + "#L" + s.at;
   $("#source .contract")?.remove();
   const related = $("article[data-page^='interfaces/'] a[data-source='" + index + "']")?.closest(
@@ -399,7 +400,11 @@ function preview(index) {
   }
   $("#source code").replaceChildren(
     ...s.lines.map((line, i) => {
-      const row = node("span", line + "\n");
+      const row = node("span", "");
+      // Only the build-time highlighter emits markup. Plain source is text.
+      const html = s.html?.[i];
+      if (typeof html === "string") row.innerHTML = html + "\n";
+      else row.textContent = line + "\n";
       row.dataset.line = s.first + i;
       if (s.first + i === s.at) row.className = "target";
       return row;

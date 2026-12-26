@@ -9,6 +9,31 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import { createCompanionRuntime } from "../src/services/companion-runtime.js";
 
+it("targets a late attachment to the original World and channel rather than a namesake", async () => {
+  const dataRoot = mkdtempSync(join(tmpdir(), "ema-late-world-"));
+  const emaConfig = ensureEmaGlobalConfig({ dataRoot });
+  const preferredPersonaId = "actor";
+  mkdirSync(join(emaConfig.personasDir, preferredPersonaId));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const mediaScratchpad = new EmaMediaScratchpad({ dir: join(dataRoot, "scratchpad") });
+  const runtime = createCompanionRuntime({ dataRoot, emaConfig, mediaScratchpad });
+  try {
+    const msg = { preferredPersonaId, messageId: "local-id", channelId: "room" };
+    for (const worldId of ["one", "two"])
+      await runtime.dispatchToCompanion({ ...msg, worldId, senderName: "sender", content: worldId });
+    expect(await runtime.enrichPendingMessage({
+      ...msg, worldId: "two", summary: "image", attachment: { kind: "image" },
+    })).toEqual({ updatedInPlace: true });
+    expect(runtime.inputBatcher.peekPending().map(m => [m.world, m.id, m.attachmentsCount]))
+      .toEqual([["one", msg.messageId, 0], ["two", msg.messageId, 1]]);
+  } finally {
+    runtime.dispose();
+    mediaScratchpad.dispose();
+    vi.useRealTimers();
+    rmSync(dataRoot, { recursive: true, force: true });
+  }
+});
+
 it("a stale explicit QQ binding cannot put a group message in the default actor's inbox", async () => {
   const dataRoot = mkdtempSync(join(tmpdir(), "ema-qq-binding-"));
   const emaConfig = ensureEmaGlobalConfig({ dataRoot });

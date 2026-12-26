@@ -14,6 +14,7 @@ export * from "./world-state.js";
 export * from "./world-media.js";
 export * from "./worlds/hd0-actions.js";
 export * from "./archive-writer.js";
+export { ActorStore, ActorStoreError, ACTOR_STORE_FILE, type ActorStoreChat } from "./actor-store.js";
 export * from "./cognition/lingering.js";
 export type { AccessPartition } from "./access-store.js";
 export * from "./channel.js";

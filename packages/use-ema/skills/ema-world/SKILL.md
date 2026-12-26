@@ -1,7 +1,7 @@
 ---
 name: ema-world
 description: "For EMA companion turns only, not Teacher setup. Interact with external EMA Worlds (QQ Bot, Web, Bilibili, Surf, Channel) via `ema world`, manage turn-taking with `ema world defer`, schedule wakeups with `ema schedule`, collect/send stickers via `ema sticker`, surf hot/meme feeds, and look up verbatim memory via `ema memory`."
-version: 2026.12.26.1
+version: 2026.12.26.2
 ---
 
 # EMA World Quick Reference
@@ -46,7 +46,8 @@ Speak naturally in Studio or Room. Use tools for actual work. Text, examples and
 For incoming World mail only, final text is internal. To reply call `ema world post` to speak (include `--url "<worldUrl>"` if given in the turn prompt). Never leak private notes, stage brackets, tool names, or internal port/restart jargon.
 
 ```bash
-# Text reply (add --proactive only when passive 60m/5-reply window is closed)
+# --message takes plain text: use actual line breaks within one bubble or repeat --message for separate bubbles.
+# Add --proactive only when the passive 60m/5-reply window is closed.
 ema world post /world/<World>/actions/message.post --channel "<Channel>" --message "你的回复"
 
 # Multi-bubble burst in one call (sent sequentially with natural pacing; stops automatically if user messages mid-burst)

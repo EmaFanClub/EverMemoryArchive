@@ -10,7 +10,7 @@
 | 居住场景和动作计时器 | [HD0](../../packages/ema/runtime/hd0/world.mjs) 按打开的存档持有场景，宿主为每次打开分配[独立句柄](../../packages/use-ema/src/world-client.ts#L126) | 关闭场景清除计时器。旧句柄收到的迟到帧不能进入重开的场景 |
 | 本机实况与临时在场关系 | [`WorldProcess.bindRoom`](../../packages/use-ema/src/world-client.ts#L146) 订阅启动时绑定的[角色端口](../../packages/ema/runtime/actor/managed.mjs#L71) | Room 断开时退订并清除临时在场关系。反过来，角色端口关闭也会通知宿主断开绑定的 Room |
 | 房间的环境读取权限 | 启用现实环境后，首次读取或申请时，World 为 `hd0` [挂载访问端口](../../packages/use-ema/src/world-main.ts#L152) | Room 断开后宿主请求 `leaveRoom`，移除该端口及[内存中的规则](../../packages/ema/src/world-access.ts#L379)。这不会关闭 HD0 场景 |
-| 前台回合锁与对话写锁 | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 按角色串行执行，持锁期间可等待推理；[`withArchiveLock`](../../packages/use-ema/src/services/chat-session.ts) 只保护读改写 | 两把锁各自在 `finally` 中释放。推理期间仍能写入独立到达的发送回执 |
+| 前台回合租约与会话写入 | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 通过 `.actor-turn.sqlite` 按角色串行执行，租约覆盖推理；[会话库](storage.md#会话与锁) `actor.sqlite` 只在写入时开启短事务 | 每笔写入单独提交或回滚。设备回执不等前台结束；前台无论成功或失败都在 `finally` 中释放租约 |
 | 本轮工具调用权 | [`ActorActions.open`](../../packages/use-ema/src/services/actor-actions.ts#L18) 用实际会话、项目和代理身份登记本轮操作 | [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 在成功、失败或取消后撤销登记并等待已排入的调用结束；卸载时宿主清空登记 |
 | 模型会话句柄 | [`runActorSession`](../../packages/ema/src/cognition/actor-session.ts) 根据当前绑定决定复用或替换 | 更换本地句柄不删除角色日志，也不向模型服务发送删除历史的请求 |
 | 预算账本 | 宿主和 World 分别按数据库路径[缓存账本](../../packages/use-ema/src/services/budget-ledger.ts#L21)，角色实例改变时更换 | 各进程退出插件运行时调用 `closeAllBudgetLedgers` 关闭本模块的缓存，暂停单个角色不会清空全部账本 |
@@ -44,5 +44,5 @@
 调用清理函数与等待清理完成是两件事：
 
 - Penguin Core `0.2.21` 的 `bootModules` 用 `drain` 同步调用已登记的清理函数，不等待返回的 Promise。[安装用例](../../e2e/use-ema.install.mjs#L156)则逐个等待，两者的返回时刻不同。
-- [Companion](../../packages/use-ema/src/services/companion-runtime.ts#L524) 退订输入、关闭延迟队列和备忘存储。它调用调度器的同步 `dispose`，由 [`disposeAsync`](../../packages/ema/src/activities/scheduler.ts#L535) 在当前调度结束后关闭存储；Companion 不等待这一步。
+- [Companion](../../packages/use-ema/src/services/companion-runtime.ts#L525) 退订输入、关闭延迟队列和备忘存储。它调用调度器的同步 `dispose`，由 [`disposeAsync`](../../packages/ema/src/activities/scheduler.ts#L535) 在当前调度结束后关闭存储；Companion 不等待这一步。
 - [记忆整理器](../../packages/ema/src/dreaming/micro-dream-coordinator.ts#L258) 清除待处理通知和定时器，已开始的整理任务没有统一的等待接口。

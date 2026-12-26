@@ -1,9 +1,16 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createHash,randomUUID} from "node:crypto";
+import {spawn} from "node:child_process";
+import {mkdirSync,mkdtempSync,readdirSync,rmSync,writeFileSync} from "node:fs";
+import {join} from "node:path";
+import {tmpdir} from "node:os";
+import {ActorStore,ACTOR_STORE_FILE} from "../../../../packages/ema/src/actor-store.ts";
+import {residentIdentity} from "../server/identity.mjs";
 import {studioBridge,dispatchStudio,historyPage} from "../server/studio.mjs";
 import {turnPerception} from "../../../../packages/ema/src/cognition/turn-perception.ts";
 const hash=x=>createHash("sha256").update(x).digest("hex");
+const scan=messages=>visit=>{messages.forEach(visit);return {personaId:"x"};};
 const message=()=>({client:randomUUID(),id:randomUUID(),words:"test",confirm:true,revision:11,lens:true,
   room:{v:2,activity:"free",seat:"away",fish:"desk",phase:"solo",actions:["nod"],awareness:{activity:"resting",near:"near",recent:[]}}});
 test("other clients, stale turns, repeated polls or a later submission cannot claim a chat frame",async()=>{
@@ -67,20 +74,53 @@ test("history is a stable projection of committed dialogue, not private OS, a QQ
  const messages=Array.from({length:63},(_,i)=>({...row,id:"old"+i,text:String(i)}));
  messages.push({...row,id:"other",speaker:"y"},{...row,id:"wrong",channel:"other"},{...row,id:"world",world:"qq"},
     {...row,id:"msg_u_"+key,role:"user"},{...row,id:"msg_c_"+key});
- const first=historyPage(messages,"x",[id],undefined,hash);
+ const first=historyPage(scan(messages),"x",[id],undefined,hash);
  assert.equal(first.rows.length,48);assert.equal(first.rows.at(-1).text,"62");
- const prev=historyPage(messages,"x",[id],first.cursor,hash);
+ const prev=historyPage(scan(messages),"x",[id],first.cursor,hash);
  assert.equal(prev.rows.length,15);
  assert.equal(new Set([...prev.rows,...first.rows].map(m=>m.text)).size,63);
  assert.deepEqual(Object.keys(first.rows[0]),["role","text","at"]);
- assert(!historyPage(messages,"x",[],"wrong",hash).ok);
+ assert(!historyPage(scan(messages),"x",[],"wrong",hash).ok);
+ assert(!historyPage(scan(messages),"x",[id],hash("msg_c_"+key),hash).ok);
+ assert(!historyPage(scan(messages),"another",[],undefined,hash).ok);
+ const long=[{...row,id:"a",text:"a".repeat(50000)},{...row,id:"b",text:"b".repeat(30001)}];
+ const latest=historyPage(scan(long),"x",[],undefined,hash);
+ assert.equal(latest.rows.length,1);
+ assert.equal(historyPage(scan(long),"x",[],latest.cursor,hash).rows[0].text,long[0].text);
 });
 test("Room history keeps its old exclusion key and does not expose WebUI or other HD0 channels",()=>{
  const id=randomUUID(),key=hash(JSON.stringify(["studio:default_project",id]));
  const row={world:"hd0",channel:"hd0:room",role:"user",at:"2026-12-20T15:00:00Z",text:"调暗些"};
- const page=historyPage([{...row,id:"room"},{...row,id:"web",world:"webui",channel:"webui:chat"},
-   {...row,id:"other",channel:"hd0:other"},{...row,id:"msg_u_"+key},{...row,id:"later"}],"x",[id],undefined,hash);
+ const page=historyPage(scan([{...row,id:"room"},{...row,id:"web",world:"webui",channel:"webui:chat"},
+   {...row,id:"other",channel:"hd0:other"},{...row,id:"msg_u_"+key},{...row,id:"later"}]),"x",[id],undefined,hash);
  assert.deepEqual(page.rows,[{role:"user",text:row.text,at:row.at}]);
+});
+test("the history reader runs on a disposable host without a server, migration or fallback from a damaged store",async t=>{
+ const home=mkdtempSync(join(tmpdir(),"ema-room-read-"));
+ t.after(()=>rmSync(home,{recursive:true,force:true}));
+ const {id,service}=residentIdentity,root="personas/"+id;
+ const life=join(home,".local/share",service,"current/life");
+ const dir=join(home,".penguin/data/projects/default_project/agents/system_agent/app/data/ema",root);
+ for(const d of [life,dir])mkdirSync(d,{recursive:true});
+ writeFileSync(join(life,"installed-resident"),id);
+ writeFileSync(join(life,"identities.json"),JSON.stringify({[id]:{root,service}}));
+ const row={world:"hd0",channel:"hd0:room",id:"msg",role:"user",at:"2026-12-20T15:00:00Z",text:"legacy",os:"private"};
+ const seed={personaId:id,agentId:"test",title:"fixture",updatedAt:row.at,messages:[row]};
+ writeFileSync(join(dir,"chat-session.json"),JSON.stringify(seed));
+ const bridge=studioBridge("fixture",{launch:(_,args,options)=>{
+   const code=args.at(-1).split("node --input-type=module -e '")[1].slice(0,-1).replaceAll("'\\''","'");
+   return spawn(process.execPath,["--input-type=module","-e",code],{...options,env:{
+     HOME:home,USERPROFILE:home,PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,TMP:home,TEMP:home}});
+ }});
+ t.after(()=>bridge.close());
+ const read=()=>bridge.history({client:randomUUID(),exclude:[]});
+ assert.deepEqual(await read(),{ok:true,rows:[{role:"user",text:"legacy",at:row.at}]});
+ assert.deepEqual(readdirSync(dir),["chat-session.json"]);
+ new ActorStore(dir).reset({...seed,resetId:randomUUID(),messages:[
+   {...row,text:"committed"},{...row,id:"web",world:"webui",channel:"webui:chat",text:"private"}]});
+ assert.deepEqual(await read(),{ok:true,rows:[{role:"user",text:"committed",at:row.at}]});
+ writeFileSync(join(dir,ACTOR_STORE_FILE),"broken");
+ assert.deepEqual(await read(),{ok:false});
 });
 test("expired frame can neither resurrect a turn nor produce a model receipt",async()=>{
  const m=message(),v=turnPerception(m.client,m.id,{current:()=>true,select:x=>x,ttl:5,validate:()=>assert.fail()});

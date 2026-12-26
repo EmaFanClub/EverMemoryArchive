@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { historyWindow, withSnapshot } from "./history-window.js";
+import { ActorStore, ActorStoreError, historyWindow } from "../actor-store.js";
+import { withSnapshot } from "./history-window.js";
 import { unseen, type ActorAudience, type ActorSession } from "./actor-session.js";
 import type { EpochMemoryIndexItem, LiveConversationTurn, SceneMemoryIndexItem } from "./types.js";
 
@@ -53,32 +54,25 @@ export function memoryScope(
  * reconstruction of model output. Group by the actual append transaction:
  * even adjacent device receipts are not answers to an earlier user. No
  * additional worker, wake or paid call is scheduled here. */
-export function committedActorTurns(
-  log: { personaId:string; messages:readonly ActorMessage[]; actorSession?:ActorSession } | undefined,
-  cursors: Readonly<Record<string, number>>,
-) {
+export function committedActorTurns(store: ActorStore, cursors: Readonly<Record<string, number>>) {
   const turns: LiveConversationTurn[] = [];
-  if (!log?.actorSession) return { sessionId: "", turns };
-  const { messages, actorSession: session } = log;
-  let previousSender: string | undefined;
-  let i = Math.max(session.start, cursors[session.id] ?? 0);
-  while (i < messages.length) {
-    const m = messages[i];
-    // Only World turns already eligible for background consolidation.
-    // Private observations and Room receipts keep their existing local source.
-    if (!m.world || !m.channel || Object.hasOwn(privateRoutes, m.world) || !startsAt(m.actorTurn, i)) { i++; continue; }
-    if (turns.length && (m.world !== turns[0].world || m.channel !== turns[0].channel)) break;
-    const first = i++;
-    while (i < messages.length && sameBatch(messages[i-1], messages[i])) i++;
-    const entries = messages.slice(first, i);
-    const received = entries.filter(x => x.role === "user");
-    const sent = entries.filter(x => x.role === "companion" && x.speaker === log.personaId);
-    if (!received.length && !sent.length) continue;
+  const head = store.head();
+  if (!head?.actorSession) return { sessionId: "", turns };
+  const {actorSession:session, personaId} = head;
+  const from = Math.max(session.start, cursors[session.id] ?? 0);
+  const batch: ActorMessage[] = [];
+  let first = from, previousSender: string | undefined;
+  function finish() {
+    const m = batch[0], end = first + batch.length;
+    const received = batch.filter(x => x.role === "user");
+    const sent = batch.filter(x => x.role === "companion" && x.speaker === personaId);
+    batch.length = 0;
+    if (!received.length && !sent.length) return;
     const single = received.length === 1 ? received[0] : undefined;
     const sender = single?.senderId;
     turns.push({
-      turnId: session.id + "#" + i, turnIndex: i, timestamp: m.at,
-      channel: m.channel, world: m.world,
+      turnId: session.id + "#" + end, turnIndex: end, timestamp: m.at,
+      channel: m.channel!, world: m.world,
       sender: single ? single.senderName || "对方" : received.length ? "多人" : "自己",
       sameSourceAsPrevious: !!sender && sender === previousSender && first === turns.at(-1)?.turnIndex,
       ...(!sender ? { ambiguousSource: true } : {}),
@@ -88,6 +82,21 @@ export function committedActorTurns(
     });
     previousSender = sender;
   }
+
+  const snapshot = store.scan((m, i) => {
+    if (batch.length && !sameBatch(batch[batch.length-1], m)) finish();
+    if (!batch.length) {
+      // Private turns remain local. The next channel starts its own scene.
+      if (!m.world || !m.channel || Object.hasOwn(privateRoutes, m.world) || !startsAt(m.actorTurn, i)) return true;
+      if (turns.length && (m.world !== turns[0].world || m.channel !== turns[0].channel)) return false;
+      first = i;
+    }
+    batch.push(m);
+    return true;
+  }, from);
+  // A reset between head and scan must never apply the old cursor to a new log.
+  if (snapshot?.actorSession?.id !== session.id || snapshot.resetId !== head.resetId) return { sessionId:"", turns:[] };
+  if (batch.length) finish();
   return { sessionId:session.id, turns };
 }
 
@@ -192,10 +201,6 @@ export function actorHistory(chat: unknown, actor: string, now: number,
   return items.reverse();
 }
 
-export function privatePairs(chat: unknown, actor: string, space: string, now: number): DialogueItem[] {
-  return space === "studio:chat" ? actorHistory(chat,actor,now).filter(item => !item.world) : [];
-}
-
 /** Flat view for callers that display individual lines, not a second history. */
 export function actorDialogue(actor: string, messages: readonly ActorMessage[], audience: ActorAudience, active?: ActorSession) {
   type Line = Pick<ActorMessage, "role" | "text" | "at" | "senderName"> & {world:string; elsewhere:boolean};
@@ -212,24 +217,25 @@ export function dialogueWindow({directory, persona, space}: {directory:string; p
   now: number, audience?: ActorAudience, log?: unknown): DialogueItem[] {
   if (space !== "studio:chat" || basename(directory) !== persona) return [];
   if (log) return actorHistory(log,persona,now,audience);
-  return withSnapshot(join(directory, "chat-session.json"), false, (fd, size) => {
-    if (size <= 12 * 1024 * 1024) return actorHistory(JSON.parse(readFileSync(fd, "utf8")), persona, now, audience);
-    // Large snapshots stream forward. Validate the entire archive before
-    // returning the same bounded suffix as the in-memory reader.
-    const items: DialogueItem[] = [];
-    let previous: Row = {}, i = 0, start = 0, bytes = 1;
-    const header = historyWindow(fd, "messages", raw => {
-      const current = row(raw);
+  // The standalone reader keeps only the suffix that could fit on the wire.
+  const items: DialogueItem[] = [];
+  let previous: Row = {}, start = 0, bytes = 1;
+  try {
+    const head = new ActorStore(directory).scan((message,i) => {
+      const current = row(message);
       if (!sameBatch(previous, current)) start = i;
-      const item = dialogueItem(previous, current, i++, start, persona, now, audience);
+      const item = dialogueItem(previous, current, i, start, persona, now, audience);
       previous = current;
       if (!item) return;
       items.push(item);
       bytes += sizeOf(item) + 1;
       while (items.length > 1 && bytes > ACTOR_MEMORY_BYTES) bytes -= sizeOf(items.shift()!) + 1;
     });
-    return header.personaId === persona ? items : [];
-  }) ?? [];
+    return head?.personaId === persona ? items : [];
+  } catch (err) {
+    if (err instanceof ActorStoreError) return [];
+    throw err;
+  }
 }
 
 /** A mixed epoch can't be shown as a whole. Fall back to its own visible

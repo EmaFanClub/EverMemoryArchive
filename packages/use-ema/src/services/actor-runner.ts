@@ -8,7 +8,7 @@ import { join, basename, dirname } from "node:path";
 import type { WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
 import { assembleActorTurn, resolveActorContext, type ActorContext, type SessionHost } from "./actor-context.js";
 import { routePosts } from "./inbox-receipts.js";
-import { appendWorldPosts, ChatArchiveError, enqueueCompanionTurn, updateChatSession, type PersonaChatSession } from "./chat-session.js";
+import { appendWorldPosts, ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatSession, type ReceiptLookup } from "./chat-session.js";
 import { presentOrigin } from "./origin-store.js";
 
 import type { Act } from "./actor-actions.js";
@@ -49,6 +49,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   controls: Pick<PersistentSessionOptions, "images" | "signal" | "beforeSubmit" | "onSubmitted" | "onWorldPosts"> = {},
 ) {
   const { directory, safeId, chat, transport, projectId, identity } = ctx;
+  const store = chatStore(directory);
   const { audience } = view;
   const now = Date.now(), installed = ctx.installation();
   // The actor's own state comes from the installation, never from the route.
@@ -105,7 +106,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       // remembers it. Lend only the actual reused handle, until commit makes
       // it safe to resume again. A fresh session (including 404) is not saved yet.
       if (active?.handle === sessionId) {
-        updateChatSession(directory, chat, latest => {
+        store.update(chat, latest => {
           const cursor = latest.actorSession;
           if (!cursor || latest.agentId !== chat.agentId || latest.messages.length < chat.messages.length ||
               JSON.stringify(cursor) !== JSON.stringify(active)) throw new ChatArchiveError("changed");
@@ -133,11 +134,11 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     transient:view.transient || controls.images?.some(image => !!image.trim()),
   }, submit);
 
-  function commit(append?: (log: PersonaChatSession) => void) {
+  function commit(append?: (log: PersonaChatSession, confirmed: ReceiptLookup) => void, receiptKey?: string) {
     checkGrant();
-    return updateChatSession(directory, chat, latest => {
+    return store.update(chat, (latest, confirmed) => {
       const start = latest.messages.length;
-      const changed = turn.commit(latest, () => append?.(latest), sent.episodes);
+      const changed = turn.commit(latest, () => append?.(latest, confirmed), sent.episodes);
       for (let i = start; i < latest.messages.length; i++) latest.messages[i].actorTurn = start + 1;
       if (!changed) return false;
       // Retire legacy handles only after a successful, authenticated turn.
@@ -146,7 +147,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       }
       if (latest.messages.length !== start) latest.updatedAt = new Date().toISOString();
       return true;
-    });
+    }, receiptKey);
   }
   // Protect old private annotations at one display boundary. Neither speech
   // nor markup can supply a new note, a movement or a delivery receipt.
@@ -231,7 +232,7 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
     // Room display and the device each own their own confirmation. A final
     // answer is never a command, an outbound message or a delivery receipt.
     const posts=peer ? routePosts(res.worldPosts,peer.world,peer.channel) : [];
-    commit(log=>appendWorldPosts(log,posts,note));
+    commit((log,confirmed)=>appendWorldPosts(log,confirmed,posts,note));
     const speech=res.text;
     return {
       speech:contact && canSay(speech) && !note.includes(speech) ? speech : "",

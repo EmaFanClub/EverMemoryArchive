@@ -6,7 +6,7 @@
  * `EmaTestHarness` with `approvalMode: "always-ask"` + hard Tool Firewall + ephemeral
  * Shadow World Hub (`127.0.0.1:0`), guaranteeing:
  *  - ZERO messages ever sent to live QQ groups
- *  - ZERO mutation to live `chat-session.json` / `cognitive-state.json` / `budget.sqlite`
+ *  - ZERO mutation to the live Actor Store, legacy chat archive, cognitive state or budget
  *  - Automatic deletion of every forked Penguin session in `afterEach`
  */
 

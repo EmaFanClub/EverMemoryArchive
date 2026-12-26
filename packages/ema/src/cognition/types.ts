@@ -335,9 +335,9 @@ export interface LiveConversationTurn {
   sameSourceAsPrevious?: boolean;
   /** User input text */
   inputText: string;
-  /** Companion's latent inner monologue extracted from the emitted <OS>...</OS> tag */
+  /** Online: the note saved with the first confirmed post, if any. Trace replay reads the recorded private expression. */
   latentOS: string;
-  /** Companion's external reply / action text extracted from the emitted <Action>...</Action> tag */
+  /** Online: confirmed posts in this batch. Trace replay uses routed receipts or the recorded local speech. */
   actionText: string;
 }
 

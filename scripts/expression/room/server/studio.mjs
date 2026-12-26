@@ -1,4 +1,5 @@
 import {turnPerception} from "../../../../packages/ema/src/cognition/turn-perception.ts";
+import {scanActorLogSource} from "../../../../packages/ema/src/actor-store.ts";
 import {chooseView,createVision,visualPacket} from "../../../../packages/ema/src/cognition/vision.ts";
 import {roomEntities,details} from "../../../../packages/ema/src/worlds/hd0-vision.ts";
 import {alongsideDevice,contactFacts,factsOf,transient,physicalSkill} from "../scene/witness.mjs";
@@ -12,34 +13,36 @@ import { physicalFrame,residentCommand } from "./resident.mjs";
 
 // A read projection, not another conversation. Bind the page to the
 // resident and cut it at the earliest live turn still visible in this tab.
-export function historyPage(messages,actor,exclude,cursor,hash){
+export function historyPage(scan,actor,exclude,cursor,hash){
   const omit=new Set(exclude.map(id=>"msg_u_"+hash(JSON.stringify(["studio:default_project",id]))));
   const rows=[];
-  for(const m of messages){
+  let cut=false,found=!cursor,more=false,size=0;
+  const header=scan(m=>{
+    if(cut)return;
     const room=m?.world==="hd0"&&m.channel==="hd0:room";
     const legacy=m?.world==="studio"&&m.channel==="studio:chat";
-    if(!(room||legacy)||typeof m.id!=="string")continue;
-    if(m.role!=="user"&&!(m.role==="companion"&&m.speaker===actor))continue;
-    if(omit.has(m.id))break;
+    if(!(room||legacy)||typeof m.id!=="string")return;
+    if(m.role!=="user"&&!(m.role==="companion"&&m.speaker===actor))return;
+    if(omit.has(m.id)){cut=true;return;}
     const text=typeof m.text==="string"?m.text.trim():"";
-    if(text)rows.push({role:m.role,text,at:m.at,key:hash(m.id)});
-  }
-  const end=cursor?rows.findIndex(m=>m.key===cursor):rows.length;
-  if(end<0)return {ok:false};
-  let start=end,size=0;
-  while(start>0&&end-start<48){
-    size+=rows[start-1].text.length;
-    if(size>80000)break;
-    start--;
-  }
-  if(start===end&&end)return {ok:false};
-  return {ok:true,rows:rows.slice(start,end).map(({key,...row})=>row),
-    ...(start?{cursor:rows[start].key}:{})};
+    if(!text)return;
+    const key=hash(m.id);
+    if(key===cursor){cut=found=true;return;}
+    if(typeof m.at!=="string"||m.at.length>64)return;
+    rows.push({role:m.role,text,at:m.at,key});
+    size+=text.length;
+    while(rows.length>48||size>80000){
+      size-=rows.shift().text.length;
+      more=true;
+    }
+  });
+  if(header?.personaId!==actor||!found||more&&!rows.length)return {ok:false};
+  return {ok:true,rows:rows.map(({key,...row})=>row),...(more?{cursor:rows[0].key}:{})};
 }
 
 // Sent verbatim to the configured host. No room input goes into the shell,
 // the argv, the developer session, the resident feed or its evidence log.
-async function postOnHost(residentId,service,projectHistory) {
+async function postOnHost(residentId,service,projectHistory,scan) {
   let dispose=()=>{};
   const {createInterface}=await import("node:readline");
   const lines=createInterface({input:process.stdin,crlfDelay:Infinity});
@@ -63,8 +66,8 @@ async function postOnHost(residentId,service,projectHistory) {
     if(op==="history"){
       const {createHash}=await import("node:crypto");
       const entry=identity();
-      const path=process.env.HOME+"/.penguin/data/projects/default_project/agents/system_agent/app/data/ema/"+entry.root+"/chat-session.json";
-      const page=projectHistory(JSON.parse(readFileSync(path,"utf8")).messages,residentId,exclude,cursor,
+      const path=process.env.HOME+"/.penguin/data/projects/default_project/agents/system_agent/app/data/ema/"+entry.root;
+      const page=projectHistory(visit=>scan(path,visit),residentId,exclude,cursor,
         x=>createHash("sha256").update(x).digest("hex"));
       process.stdout.write(JSON.stringify(page)+"\n");
       return;
@@ -240,10 +243,13 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,seats,
 }
 
 export function studioBridge(host, { launch = spawn, exchange, register } = {}) {
-  const code = "await (" + postOnHost.toString() + ")(" + JSON.stringify(residentIdentity.id) + "," + JSON.stringify(residentIdentity.service) + "," + historyPage.toString() + ")";
   const args = exchange ? [] : residentCommand(host).slice(0, -1);
-  args.push("PATH=/opt/node/node-v24.5.0-linux-x64/bin:$HOME/.local/bin:$HOME/.penguin/data/bin:$PATH " +
-    "node --input-type=module -e '" + code.replaceAll("'", "'\\''") + "'");
+  function command(history){
+    const reader=history?.op==="history" ? ","+historyPage.toString()+",("+scanActorLogSource()+")" : "";
+    const code = "await (" + postOnHost.toString() + ")(" + JSON.stringify(residentIdentity.id) + "," + JSON.stringify(residentIdentity.service) + reader + ")";
+    return "PATH=/opt/node/node-v24.5.0-linux-x64/bin:$HOME/.local/bin:$HOME/.penguin/data/bin:$PATH " +
+      "node --input-type=module -e '" + code.replaceAll("'", "'\\''") + "'";
+  }
   const sent = new Set();
   let busy = false, closed = false, active = null, exposure;
 
@@ -251,7 +257,7 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
   function sendOnce(words, room, turnId, lookup, see, history) {
     if (exchange) return null;
     return new Promise((resolve) => {
-      const child = launch("ssh", args, {
+      const child = launch("ssh", [...args,command(history)], {
         stdio: ["pipe", "pipe", "ignore"], shell: false, windowsHide: true, timeout: lookup ? 18000 : 120000,
       });
       if(history)reading=child;else active = child;

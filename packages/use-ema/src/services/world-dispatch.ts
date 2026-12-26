@@ -90,9 +90,9 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   }
   const { res, commit } = turnResult;
   turn.shared.finish(res);
-  const log = commit(chat => {
+  const log = commit((chat, confirmed) => {
     chat.messages.push(...(turn.batch ?? []).map((item, i) => receivedMessage(item, started, i)));
-    appendWorldPosts(chat, posts, turnResult.note);
+    appendWorldPosts(chat, confirmed, posts, turnResult.note);
   });
   // Session handles are for the transport. D0 follows the log even after a cold restart.
   return { res, posts, actorSessionId: log.actorSession!.id };
@@ -114,7 +114,7 @@ interface CompanionSessionDispatchOptions extends ActorOptions {
 
 /**
  * Dispatches a lightweight `defer_elapsed` wakeup turn into the companion's persistent
- * Penguin Agent Session without polluting `chat-session.json` with a synthetic user message.
+ * Penguin Agent Session without adding a synthetic user message to the actor's log.
  */
 async function defer(
   personaId: string,

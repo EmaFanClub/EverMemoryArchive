@@ -1,7 +1,8 @@
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ACTOR_STORE_FILE, ActorStore } from "@prism-shadow/EverMemoryArchive";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { resolveEmaConfig } from "../src/shared.js";
 import { importPersonaCard } from "../src/services/persona-store.js";
@@ -59,12 +60,48 @@ it("publishes one persona after failed registration, reload and concurrent retri
   expect(existsSync(first.syncResult.personaAgentsMdPath)).toBe(true);
   // A lost response must not recompile the role over later edits or replace the archive.
   writeFileSync(first.syncResult.syncedAgentPath, "edited");
-  const memory = join(first.persona.path, "chat-session.json");
-  writeFileSync(memory, "existing archive");
+  const memory = join(first.persona.path, ACTOR_STORE_FILE);
+  const at = new Date().toISOString();
+  new ActorStore(first.persona.path).update(
+    { personaId: input.id, agentId: first.persona.agentId, title: "", updatedAt: at, messages: [] },
+    chat => {
+      chat.messages.push({ id: "one", role: "user", speaker: "player", at, text: "existing archive" });
+      return true;
+    },
+  );
+  const original = readFileSync(memory);
   expect((await create()).status).toBe(200);
   expect(readFileSync(first.syncResult.syncedAgentPath, "utf8")).toBe("edited");
-  expect(readFileSync(memory, "utf8")).toBe("existing archive");
+  expect(readFileSync(memory)).toEqual(original);
   expect(registry).toHaveBeenCalledTimes(2);
+});
+
+it("imports only card assets and never overwrites actor data, including legacy archives", () => {
+  const { personasDir } = resolveEmaConfig({ dataRoot });
+  const personaDir = join(dataRoot, "card"), target = join(personasDir, "example");
+  const cards = [{ personaId: "example", personaDir, contributionId: "fixture", name: "card", displayName: "Example" }];
+  const files = [
+    ACTOR_STORE_FILE, ACTOR_STORE_FILE + "-wal", ".actor-00000000-0000-4000-8000-000000000000.sqlite-journal",
+    ".actor-turn.sqlite", ".chat-session.lock.sqlite", ".creation.json", "chat-session.json",
+  ];
+  mkdirSync(join(personaDir, ".turns"), { recursive: true });
+  writeFileSync(join(personaDir, ".turns", "receipt"), "done");
+  writeFileSync(join(personaDir, "persona.toml"), '[persona]\nid="example"\n');
+  for (const name of files) writeFileSync(join(personaDir, name), "must not copy");
+  importPersonaCard("example", personasDir, cards);
+  expect(readdirSync(target)).toEqual(["persona.toml"]);
+  const overwrite = () => importPersonaCard("example", personasDir, cards, undefined, { overwrite: true });
+  expect(overwrite().success).toBe(true);
+  for (const name of files) {
+    const existing = join(target, name);
+    writeFileSync(existing, "original");
+    expect(overwrite).toThrow(/聊天或投递记录/);
+    expect(readFileSync(existing, "utf8")).toBe("original");
+    rmSync(existing);
+  }
+  mkdirSync(join(target, ".turns"));
+  expect(overwrite).toThrow(/聊天或投递记录/);
+  expect(existsSync(join(target, ".turns"))).toBe(true);
 });
 
 it("resumes a failed local sync without registering a second time", async () => {

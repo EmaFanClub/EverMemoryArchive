@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import * as penguin from "@prismshadow/penguin-core";
 import { openScene } from "./hd0.js";
 import { ActorHost } from "../src/services/actor-host.js";
+import { readSavedChat } from "../src/services/chat-session.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "../src/services/budget-ledger.js";
 import { assembleActorTurn } from "../src/studio-chat.js";
 import { dirname } from "node:path";
@@ -778,7 +779,7 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     const { pin } = routeFor(id, raw, live);
     writeFileSync(join(dir, "outside-grant.json"), JSON.stringify({actor:id,instance,pin,anytime:true}), {mode:0o600});
     const persona = join(cfg().personasDir,id), archive = join(persona,"chat-session.json");
-    const savedChat = () => JSON.parse(readFileSync(archive,"utf8"));
+    const savedChat = () => readSavedChat(id,cfg().personasDir)!;
     const at = new Date().toISOString();
     writeFileSync(archive, JSON.stringify({personaId:id,agentId:"demo_contact",worldRouteSessionId:"old-world",
       updatedAt:at,messages:[
@@ -833,8 +834,8 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     expect(seen).toHaveLength(3);
     expect(savedChat().messages).toHaveLength(7);
     expect(savedChat().messages.at(-1)).toMatchObject({world:"qqbot",channel,role:"companion",text:message});
-    expect(savedChat().worldRouteSessionId).toBeUndefined();
-    expect(savedChat().actorSession.handle).toBe("fixture-session");
+    expect(savedChat()).not.toHaveProperty("worldRouteSessionId");
+    expect(savedChat().actorSession?.handle).toBe("fixture-session");
     expect(replyMock).toHaveBeenCalledOnce();
   } finally {
     await host.dispose();
