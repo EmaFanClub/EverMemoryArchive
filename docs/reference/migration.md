@@ -17,16 +17,27 @@ Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-hos
 
 ## 旧会话与回执
 
-旧版将世界、频道和记忆范围计入模型会话的绑定。升级时若绑定不匹配，[`runActorSession`](../../packages/ema/src/cognition/actor-session.ts) 可从已提交的记录接续，无需重置聊天。部署要求安全隔离时，须先为各方单独创建 Actor，分别核对存档和授权。
+**先停掉共用角色目录的旧写入者，再升级。** 旧版不认识 `actor.sqlite`，两版不能靠[回合锁](storage.md#会话与锁)保持存档同步。混跑或直接降级可能丢失新进度，或再次执行同一个请求。
 
-- **聊天档。** [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 在确有变更的提交中移除旧的顶层 `sessionId`、`worldRouteSessionId`、`worldRouteStyleHash`、`hostSessionId` 和 `privateActor`。无需批量改档，传输和日志中的同名字段仍有效。
-- **私聊回执。** 旧版在 `.turns/` 中只识别单条文件，读不到[新库](storage.md#私聊回执与重试)中的执行记录。新旧版本混用或直接降级可能重复执行同一请求。
+[`ActorStore`](../../packages/ema/src/actor-store.ts) 按角色切换存档，不批量搬迁。[导入角色卡](../../packages/use-ema/src/services/persona-store.ts#L198)不会复制或覆盖这些会话和回执。
+
+1. **只读时**，没有新库的角色仍读 `chat-session.json`，查[私聊回执](storage.md#私聊回执与重试)时兼容 `.turns/receipts.sqlite` 和更早的单条文件 `.turns/<摘要>`。看历史、查状态不会触发迁移。
+2. **首次写入时**，先在同目录的临时库 `.actor-<UUID>.sqlite` 中用一个事务[导入会话、消息和回执](../../packages/ema/src/actor-store.ts#L296)。旧回执同号同指纹时以单条文件为准，指纹冲突则中止。提交并关闭后用硬链接发布为 `actor.sqlite`，不覆盖已有库。新请求另行提交。
+3. **切换后**，只认 `actor.sqlite`。[独立运行时](../../packages/ema/runtime/actor/review-store.mjs#L177)与[配对的 Room](../../scripts/expression/room/server/studio.mjs#L248) 也遵循这一规则。旧档保留，但不会随新消息、回执或重置而更新。不要删库让旧档重新生效。
+
+**切换中断时先核对发布状态。** 发布前中断，下次写入可从旧档重试，不接续临时库。若已发布却未移除临时文件名，同一文件可能仍有两个硬链接，程序会拒绝打开。遇到这种情况、新库损坏或实例不符，须停写核对，不能回退到旧档。[事务日志的恢复](storage.md#会话与锁)另由 SQLite 处理。
+
+**存档切换不等于重置模型会话。** 旧版将世界、频道和记忆范围计入模型会话的绑定。绑定不匹配时，[`runActorSession`](../../packages/ema/src/cognition/actor-session.ts) 可从已提交的记录接续。[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 在确有变更的提交中移除旧的顶层 `sessionId`、`worldRouteSessionId`、`worldRouteStyleHash`、`hostSessionId` 和 `privateActor`。传输和日志中的同名字段仍有效。
+
+需要安全隔离时，须先为各方单独创建 Actor，分别核对存档和授权。
 
 ## 适配器与 SDK
 
 宿主与适配器需一起更新。模块导出 `WORLD_ID`、`createWorld`，通过 [`WorldSource`](../../packages/use-ema/src/world-contract.ts) 绑定，取代父端工厂和 `ctx.registry.register` 自注册。跨世界访问改用 `ctx.access`。
 
 WorldHub 不再自建输入队列。托管角色使用宿主的 [`CompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts)；独立使用 SDK 时，如需本地收集事件，须显式传入 `ctx.inputBatcher`。未指定存储时不再读写旧原型目录。
+
+[`openQueue`](../../packages/ema/src/input-batcher.ts) 在打开旧队列时用一个事务把 `input_queue` 的单一消息号主键改成 `(id, world)`，保留原顺序、时间和已有的来信凭据。重启仍会将未完成批次放回[待处理队列](storage.md#世界与适配器)。旧版已忽略的同号来信无法靠迁移找回。
 
 ## 兼容路径的删除条件
 

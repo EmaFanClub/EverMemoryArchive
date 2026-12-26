@@ -11,13 +11,15 @@
 **Task（任务）**是宿主交给模型会话的一次处理请求。**回复**是任务正常结束时的最终文字，可以为空。**提交**是宿主将本轮确认的记录和处理进度一起写入本地会话。模型接单、宿主提交、平台确认发送是三个不同的事件。
 
 - **输入。** 一条私聊或同一频道的一批来信放在 `<Input>` 中。现场观察、旧经历和工具返回的事实都不是新来信。
-- **行动。** 一个任务可以多次调用工具。她可以用 `penguin ema act` 查看现场，再用 `penguin ema act room.nod` 请求点头。`queued` 只表示请求已排入本轮，实际动作仍由 Room 核验。
-- **文字。** 回复不含调用工具前的过渡语。工坊和 Room 可以把它作为台词，独处时它可能只是一句感想。说「我点头了」不会触发点头，写出群回复也不会自动发帖。
+- **行动。** 一个任务可以多次调用工具。她可以用 `penguin ema act` 查看现场，再用 `penguin ema act room.nod` 请求点头。`queued` 只表示请求已排入本轮，实际动作仍由 Room 核验。[`ActorActions`](../../packages/use-ema/src/services/actor-actions.ts) 按项目、Agent 和实际会话 ID 核对工具权限，命令参数不能切换角色或收件人。
+- **文字。** 写下「我点头了」不会触发点头，写好群回复也不等于发了帖。
 - **沉默。** 任务正常结束而没有台词，她可能只请求了点头，也可能什么都没做。断流留下的空文本不算沉默。
 
-**OS 是角色当下的私有想法，不是记忆，也不是模型的隐藏推理。** 朋友约她一起读书，又转身去接电话。她想：「她还在忙，等会儿再找她吧。」这个念头不必说出口，也不必写成笔记（`note`）。按设计，Teacher 能在当轮观察她表达出的想法。她不必每轮都表达，也不用固定格式。当轮观察和[跨轮留档](memory.md#角色的私有表达)是两件事。
+**按设计，角色的表达先属于她自己。只有她主动在 World 里说出来，才是台词。** 朋友去接电话时，她可以在自己的上文里留一句「等她回来，再一起读完这页」。这样的私语叫 OS。即使没有 Teacher 在场，一句普通文字就够了，不必调用工具或遵循固定格式。她也可以整轮都不写一个字。
 
-[`collectReply`](../../packages/ema/src/cognition/turn-evidence.ts) 从事件流拼接最终文字，[`publicSpeech`](../../packages/ema/src/cognition/turn-evidence.ts) 隔离旧的私密标记。[`ActorActions`](../../packages/use-ema/src/services/actor-actions.ts) 按项目、Agent 和实际会话 ID 核对本轮可用的工具。命令参数不能切换角色或收件人。
+**目前，普通文字不一定能只留给角色。** 工坊私聊和 Room 仍把最终回复当作台词。QQ 里是否发言，要看[原频道的发送回执](actor.md#提交与回执)。独处时的最终文字则可能留作感想。参见[私语的旁观与留存](memory.md#角色的私有表达)。
+
+默认接入中，[`collectReply`](../../packages/ema/src/cognition/turn-evidence.ts) 从 Penguin 事件流拼接最终文字，舍去调用工具前的过渡语，[`publicSpeech`](../../packages/ema/src/cognition/turn-evidence.ts) 隔离旧的私密标记。另行接入完整的 [`SessionHost`](../../packages/use-ema/src/services/actor-context.ts) 时，完成状态和回复文字由它提供。
 
 ## 换了现场如何接续
 
@@ -49,13 +51,13 @@
 | --- | --- | --- |
 | 排队 | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 接收请求，取得同一角色的执行权才开始准备 | 前一轮失败不阻塞下一轮。排队中的观察若已取消，轮到它时直接退出 |
 | 准备 | 宿主读日志，决定是否续用模型会话，在 `beforeSubmit` 核验绑定并登记本轮工具 | 托管观察在出队时和预算预扣前复查事实；过期就以 `expired` 退出，不预扣也不发任务 |
-| 等接单 | 默认由 Penguin 接单，`POST /api/sessions/{id}/tasks` 成功返回后触发 [`PersistentSessionOptions`](../../packages/ema/src/cognition/sse-stream.ts) 的 `onSubmitted`。工坊另有完整会话接口时以 `host.run` 成功为准 | 打开事件流和预算预扣都不算接单。请求被拒，注意力不消费这批观察 |
+| 等接单 | 默认由 Penguin 接单，`POST /api/sessions/{id}/tasks` 成功返回后触发 [`PersistentSessionOptions`](../../packages/ema/src/cognition/sse-stream.ts) 的 `onSubmitted`。使用可选的 `SessionHost` 时以 `host.run` 成功为准 | 打开事件流和预算预扣都不算接单。请求被拒，注意力不消费这批观察 |
 | 执行中，调用工具 | 角色选择操作，执行方把拒绝、排队、开始或完成等结果交回同一任务，角色可以接着判断 | 工具拒绝不等于任务失败；已发生的效果不因后续断流而撤销 |
-| 执行中，等待结束 | Penguin 事件流出现运行或输出证据后回到 `idle`，或工坊报告 `completed`，进入待提交 | 任务失败、超时或提前断流则退出，不用最后一个文字片段冒充完整结果 |
-| 待提交 | 入口核对结果；[`updateChatSession`](../../packages/use-ema/src/services/chat-session.ts) 重读最新存档，合并消息与游标 | 角色、Agent、重置代次不符或日志缩短就拒绝覆盖。写入失败不推进已处理位置 |
+| 执行中，等待结束 | Penguin 主任务的最后一次请求成功且不再调用工具，收到 `task_end` 后回到 `idle`。没有任务标记的旧事件流须先见到本轮运行或输出，再回到 `idle`。可选的 `SessionHost` 以 `completed` 为准 | [空闲不等于成功](../../packages/ema/tests/actor-limits.spec.ts#L79)。取消、重试耗尽、超时或提前断流留下的半句不提交。上下文压缩的摘要也不是回复 |
+| 待提交 | [`ActorStore.update`](../../packages/ema/src/actor-store.ts) 先合并任务执行期间到达的消息，再将本轮记录和游标一起提交 | 角色、Agent、重置代次不符或日志缩短就拒绝覆盖。写入失败不推进已处理位置 |
 | 已提交 | 入口收尾并释放执行权，下一轮从已提交状态开始 | 此后即使客户端断开，也不会把这次提交改回未完成 |
 
-[`.actor-turn.sqlite`](storage.md#会话与锁) 协调不同宿主实例的执行权，不存聊天正文。独立设备回执可以在推理期间写入。
+**前台排队不等于锁住聊天记录。** 不同宿主实例通过 [`.actor-turn.sqlite`](storage.md#会话与锁) 协调同一角色的执行权。等待模型时不占用 `actor.sqlite` 的写事务，设备可以独立写入回执。
 
 ## 提交与回执
 
@@ -63,16 +65,16 @@
 
 | 入口 | 本地提交 | 外部确认 |
 | --- | --- | --- |
-| [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) 处理工坊与 Room 的文字对话 | 来信和回复成对写入；回复正文可以为空 | Room 核对当下许可并执行动作。聊天记录不能证明对方看到了点头 |
+| [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) 处理工坊与 Room 的文字对话 | 来信和回复成对写入，回复正文可以为空。有回合编号时，完成标记与这对消息、游标一起提交 | Room 核对当下许可并执行动作。聊天记录不能证明对方看到了点头 |
 | [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts) 处理 World 来信、延迟或空闲唤醒 | 有来信就记来信；只把本次世界和频道确认发出的文字记作发言。唤醒不伪造来信 | 平台提供匹配路线的消息 ID；平台接受不证明人已读 |
 | [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 处理来访、变化或定时观察 | 不补来信，可以只更新游标。独处时的最终文字可留作感想 | 房间台词须由原客户端确认展示；主动联系的草稿在提交后还要重新核验 |
-| [`prepareWorldDelivery`](../../packages/use-ema/src/services/chat-session.ts) 返回的回调收到设备确认 | 只追加已经确认的发言，不开启新任务，不推进前台游标 | [主动联系 QQ](world.md#qq-来信与主动联系)时，设备投递结果不明不自动补发 |
+| [`prepareWorldDelivery`](../../packages/use-ema/src/services/chat-session.ts) 返回的回调收到设备确认 | 核对发送时的会话代次，单独追加已确认的发言，不开启新任务，不推进前台游标 | [主动联系 QQ](world.md#qq-来信与主动联系)时，设备投递结果不明不自动补发 |
 
 [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 将任务结果交给发起方提交。同一路线和消息 ID 的回执只记一次。[角色的私有表达](memory.md#角色的私有表达)不算对外发言。
 
 ## 游标与传输
 
-[`ActorSession`](../../packages/ema/src/cognition/actor-session.ts) 保存在 [`PersonaChatSession`](../../packages/use-ema/src/services/chat-session.ts) 中。**逻辑 ID 标记这代角色会话，句柄只标记当前可复用的模型会话。** 换句柄不重置聊天。
+宿主读到的[会话快照](#interfaces/PersonaChatSession)包含消息和可选的 [`ActorSession`](../../packages/ema/src/cognition/actor-session.ts) 游标。**逻辑 ID 标记这代角色会话，句柄只标记当前可复用的模型会话。** 换句柄不重置聊天。
 
 | 字段 | 作用 |
 | --- | --- |
@@ -83,13 +85,13 @@
 
 **普通回合。** 模型可能已经收到任务，宿主却没收到应答。为免下次接上未提交的对话，[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 在预检通过后、复用前从存档移除句柄，保留逻辑 ID、已处理位置和对话。只有 [`runActorSession`](../../packages/ema/src/cognition/actor-session.ts) 的结果成功提交，存档才重新记下句柄。成功但没有台词也一样。
 
-**带有一次性材料的回合单独使用模型会话。** 例如，本轮获准使用私有取景工具、附带原图，或附件带有本地路径、文件内容或转写。宿主不传入旧句柄，成功提交时仍更新同一份日志和游标，但[不保存这次的句柄](../../packages/ema/tests/actor-session.spec.ts#L76)。下一轮从已提交的记录接续。不保留句柄不代表服务端历史已被删除。
+**带有一次性材料的回合单独使用模型会话。** 例如，本轮获准使用私有取景工具、附带原图，或附件带有本地路径、文件内容或转写。宿主不传入旧句柄，成功提交时仍更新同一份日志和游标，但[不保存这次的句柄](../../packages/ema/tests/actor-session.spec.ts#L115)。下一轮从已提交的记录接续。不保留句柄不代表服务端历史已被删除。
 
 ## 回执与重置交错
 
 从角色已处理的 8 条记录开始。推理时，设备确认了先前发出的消息，写入第 9 条；前台随后提交来信和答复，写入第 10、11 条。此时 `seen = 11`，但模型还没见过第 9 条。宿主从零开始计数，用 `late = [8, 9)` 标出它。下一轮复用句柄时，[`unseen`](../../packages/ema/src/cognition/actor-session.ts) 让这条确认进入候选，不重送第 10、11 条。
 
-正常的聊天重置也要排队。[`resetPersonaChatState`](../../packages/use-ema/src/services/chat-session.ts) 写入新的 `resetId`，下一次成功提交才建立新的逻辑 ID。旧代设备回执不能改写新一代。重置聊天不会清空全部历史归档。
+正常的聊天重置也要排队。[`resetPersonaChatState`](../../packages/use-ema/src/services/chat-session.ts) 写入新的 `resetId`，下一次成功提交才建立新的逻辑 ID。旧代设备回执不能写入新一代，旧编号也不能取回已清除的答复或重开同一轮。重置聊天不会清空全部历史归档。
 
 ## 中断与恢复
 
@@ -101,7 +103,7 @@
 
 **发帖后断流。** 如果 QQ 已确认发出「稍等」，随后模型断流，群友仍可能读到这句话。回到 Room 时，本地只能从已提交的邀请接起。[`routePosts`](../../packages/use-ema/src/services/inbox-receipts.ts) 核对原频道回执后，[`SimpleEmaInputBatcher`](../../packages/ema/src/input-batcher.ts) 会在收尾时将该批次标为完成。若进程在标记写入前崩溃，原批次[仍可能重试](storage.md#世界与适配器)。
 
-**私聊断线。** [`privateTurn`](../../packages/use-ema/src/module.ts) 按角色、来源、项目和回合编号核对[私聊回执](storage.md#私聊回执与重试)。工坊和 Room 即使用了相同的编号，也不会认领对方的回复。
+**私聊断线。** [`privateTurn`](../../packages/use-ema/src/module.ts) 按角色、来源、项目和回合编号核对[私聊回执](storage.md#私聊回执与重试)。首次发送先占号，再执行任务。占号不等于完成：同号重试只能取回已提交的答复，失败或结果不明时不会自动重做。未带编号的兼容请求没有这项去重保障。
 
 - **工坊。** 发送结果未确认时，点击「核对并重试上条」，[`submit`](../../packages/use-ema/workbenches/ema/ui/src/chat.ts) 沿用原编号和原请求。已提交就取回答复，不重跑任务或朗读。直接发送相同文字会开启新一轮。
 - **Room。** 客户端 [`deliverTurn`](../../packages/ema/src/turn-delivery.ts) 只把成功、编号匹配且 `say` 为字符串的回执认作完成。空串表示没有台词，缺字段不算。查回已提交的结果不重播语音或动作。

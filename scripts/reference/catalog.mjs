@@ -22,7 +22,7 @@ const packages = {
   "ema-world-qqbot": [
     "世界",
     "接收 QQ 私聊和群消息，按频道发送或撤回消息。",
-    "适配器通过 onInbound 把来信交给宿主排队。入队只说明已接收；回复发出后，QQ 返回的消息编号才是发送凭据。",
+    "适配器把来信交给宿主。宿主接管回复后，适配器不会再替它发一次。是否已送达，要看 QQ 返回的消息编号。",
     "world",
   ],
   "ema-world-bilibili": [
@@ -63,7 +63,7 @@ const packages = {
   ],
 };
 
-// Include the public DI table plus the runtime contracts used at the boundaries in the handbook.
+// A description may also name source-checked operations on that contract, not additional interfaces.
 const contracts = [
   [host + "index.ts", "boot", {
     PenguinPaths: "Penguin 向插件提供的数据根目录。",
@@ -82,14 +82,14 @@ const contracts = [
     EmaWorldContribution: "世界插件声明的标识、能力、配置项及可申请的跨世界操作。",
     EmaWorldFactoryDeps: "创建适配器时传入的配置、存储和可选的来信、媒体处理函数。",
     EmaWorldCompanionDispatchRequest: "适配器交给宿主的来信，包含来源频道、说话人、内容和可选的接收角色。",
-    EmaWorldCompanionDispatchResult: "宿主返回接收角色和处理状态，适配器据此判断由谁发送回复。",
+    EmaWorldCompanionDispatchResult: "宿主指定接收角色和回复方。接管回复不表示来信已入队，也不表示回复已发出或送达。",
     EmaWorldMediaEnrichRequest: "按原消息编号补交迟到的附件和摘要。",
   }],
   [core + "interfaces.ts", "world", {
-    EmaActor: "角色与世界交互时使用的身份和会话标识。",
+    EmaActor: "适配器收到的操作方标识和会话信息，不是宿主托管的角色实例。",
     EmaWorld: "世界适配器的启动、交互与资源释放接口。",
     EmaCtx: "适配器启动时取得的路由器和可选服务。托管模式下输入队列留在宿主。",
-    EmaInput: "带有来源、发送者、时间和消息编号的输入事件，可附带媒体。",
+    EmaInput: "一次输入的来源、说话人、时间和消息编号。收到输入不表示角色已处理或已将它入档。",
     EmaInputBatcher: "接收单条输入，在一批消息就绪时通知订阅者。",
     EmaRouter: "按路径前缀登记处理器，读取资源或列出已登记的路由。",
     Disposable: "调用 dispose 结束订阅或释放相应资源。",
@@ -119,13 +119,13 @@ const contracts = [
     AttentionSample: "一次判断所用的可见目标、变化次数、相关线索和已用线索标识。",
     AttentionOpportunity: "判断结果：有关联、多项变化或暂无机会，并列出匹配的线索。",
   }],
-  [host + "services/actor-host.ts", "attention", {
-    ActorStatus: "宿主报告的角色托管状态、当前活动和下次检查时间。",
+  [host + "services/actor-host.ts", "boot:挂载与运行状态", {
+    ActorStatus: ["宿主对外报告的托管状态、当前活动和下次检查时间。角色在线与本轮能否发言是两项判断。", "ActorHost.status"],
   }],
-  ["packages/ema/runtime/actor/managed.d.mts", "attention", {
-    ActorPort: "宿主通过此端口通知角色有来信、转交房间请求或订阅现场变化。",
-    WorldObservation: "一次观察中的现场事实、可选动作和执行函数。房间动作和可用设备可以同时列出。",
-  }],
+  ["packages/ema/runtime/actor/managed.d.mts", "actor", {
+    ActorPort: ["宿主启动常驻角色后取得的本地端口。它转交来信通知和房间请求，也可订阅现场变化。", "startActor"],
+    WorldObservation: "常驻角色交给前台的一次观察。可用设备与房间动作可以并列，列出设备不代表已选定收件人。",
+  }, "packages/ema/runtime/actor/managed.mjs"],
   [core + "world-state.ts", "world", {
     WorldState: "某一时刻的现场快照，列出角色位置、活动、物件和可选动作。",
   }],
@@ -135,31 +135,42 @@ const contracts = [
   [host + "world-client.ts", "world", {
     OpenScene: "打开居住场景，返回初始状态和用于发送请求、关闭场景的方法。",
   }],
-  [core + "cognition/actor-session.ts", "actor", {
-    ActorSession: "记录角色会话标识、已处理到的消息位置和可复用的模型会话句柄。",
-    ActorAudience: "本轮交谈的世界、频道和可选范围，用于标明哪些经历发生在别处。",
+  [core + "cognition/actor-session.ts", "actor:游标与传输", {
+    ActorSession: ["宿主按游标补入新消息和迟到的回执。模型会话句柄失效时，角色仍可沿用原来的逻辑会话。", "runActorSession"],
+    ActorAudience: "本轮面向的世界、频道和可选范围。它标明听众，不授予角色档案的读取权。",
   }],
-  [core + "cognition/actor-memory.ts", "memory", {
-    ActorMessage: "角色日志中的一条来信或发言记录。通过设备主动发送的消息可凭平台回执单独入档。",
-    ActorScene: "供本轮回忆的场景或时期摘要及关键事实。",
+  [core + "cognition/actor-memory.ts", "memory:近期对话的选取", {
+    ActorMessage: ["角色日志中的一条来信或回复。私聊可提交空回复表示沉默；设备确认的发言可以单独入档。", "actorHistory", "committedActorTurns"],
+    ActorScene: ["从回忆索引选出的场景或时期摘要及关键事实，不含完整原文。", "sceneWindow"],
+    DialogueItem: "前台取用的一条外部消息或一对私聊记录。留空的一侧不补写，换现场也保留来源。",
   }],
-  [core + "cognition/actor-turn.ts", "actor", {
-    ActorFrame: "汇集角色的近期对话、记忆和生活经历。各处的对话按入档顺序排列，共用本轮的篇幅预算。",
-    ActorBinding: "核对安装授权后得到的角色、项目、私有目录和来源信息。",
+  [core + "cognition/actor-turn.ts", "actor:换了现场如何接续", {
+    ActorFrame: ["宿主在本地汇集的对话、场景和生活经历。前台按字节预算选取本轮材料，不直接发送整份对象。", "actorFrame", "actorProjection"],
+    ActorBinding: ["核对角色、项目和安装授权后取得的本地绑定。它决定可读的生活经历，不由来信指定。", "actorBinding"],
   }],
-  [core + "cognition/types.ts", "memory", {
-    LiveConversationTurn: "供后台整理的一轮对话，分开记录来信、角色表达的私有想法（OS）和对外发言。私有表达可以留空。",
-    MemoryItem: "单轮归档。保留原始输入，并区分私有想法（OS）和行动各自的预测值与提交值。",
-    SceneMemoryIndexItem: "场景整理（D0）把符合条件的回合归为一个场景。索引保存摘要、关键事实和可选的原文位置。",
-    EpochMemoryIndexItem: "索引压缩（D1）把多个场景归入同一时期，保留时期摘要和来源场景编号。",
-    CompanionCognitiveState: "角色保存的人格、记忆索引和各会话的整理进度。",
+  [core + "cognition/types.ts", "memory:后台整理与回忆索引", {
+    LiveConversationTurn: ["后台整理的一轮输入。在线路径按已提交的外部交谈分批，分别保留来信、确认的发言和可选的私有表达。", "liveItem"],
+    MemoryItem: ["场景档案中的一轮记录。在线整理和训练共用这个结构，判断私有表达是否可信还要看来源。", "liveItem", "observedOS"],
+  }, core + "cognition/turn-evidence.ts"],
+  [core + "cognition/types.ts", "memory:后台整理与回忆索引", {
+    SceneMemoryIndexItem: ["后台把一段交谈整理成场景，保存摘要、关键事实和可选的原文位置。", "EmaMicroDreamEngine.runMicroDreamD0"],
+    EpochMemoryIndexItem: ["压缩索引时把多个场景归入一个时期，保存时期摘要和来源场景编号。", "EmaMicroDreamEngine.runCompressionDreamD1"],
+    CompanionCognitiveState: "角色的人格、场景与时期索引、各会话的整理进度。这里的进度不是前台处理来信的游标。",
+  }, core + "dreaming/micro-dream.ts"],
+  [core + "dreaming/micro-dream-coordinator.ts", "memory:回忆的验证", {
+    MicroDreamCoordinatorStatus: ["本次运行的整理与压缩状态。Teacher 的记忆查询只返回部分统计和最近结果，不返回对话原文。", "EmaMicroDreamCoordinator.getStatus"],
   }],
-  [host + "services/chat-session.ts", "actor", {
-    PersonaChatSession: "单个角色的聊天存档，包含消息列表、重置标识和会话进度。",
-    PersonaChatMessage: "带有消息编号的聊天记录，可附带表达方式和世界动作回执。",
+  [core + "actor-store.ts", "storage:角色正本与整理", {
+    ActorStoreMeta: ["会话头，含角色标识、重置标识和可选的会话进度。读取会话头时不返回消息列表。", "ActorStore.head"],
+    ActorStoreMessage: ["带消息编号的入档记录。宿主按编号查找相邻的私聊来信和回复，不能只凭回执还原原话。", "ActorStore.pair"],
+    ActorStoreChat: ["本地会话库中的角色信息与消息快照。宿主同时提交带编号的私聊消息和完成回执，后台场景索引另存。", "ActorStore", "ActorStore.read", "ActorStore.update"],
+  }],
+  [host + "services/chat-session.ts", "actor:提交与回执", {
+    PersonaChatSession: ["宿主读取的角色会话快照，包含消息、重置标识和会话进度。工坊可在无记录时展示默认问候。", "getPersonaChatState"],
+    PersonaChatMessage: ["宿主使用的带编号消息，可附带表达方式、投递状态和世界动作回执。", "prepareWorldDelivery"],
   }],
   [host + "services/companion-runtime.ts", "resources", {
-    CompanionRuntime: "宿主接收来信、安排延后处理和协调记忆整理的服务。",
+    CompanionRuntime: ["宿主接收来信、安排延后处理并协调后台整理的服务。", "createCompanionRuntime"],
     CompanionRuntimeDeps: "创建托管服务所需的数据目录、配置、媒体暂存区和可选的角色与世界接口。",
   }],
 ];
@@ -201,6 +212,51 @@ const slotInfo = {
   "PluginCliCommandsProvider.commands":
     "插件把命令名和处理函数交给 Penguin。以 penguin ema 开头的命令经此执行，独立的 ema 命令由核心包分派。",
 };
+
+function connect({ root, ast }, entries, types) {
+  // Resolve the package entries, not every export in a source file. Restrict
+  // TypeScript to this workspace's source: no installed packages or dist.
+  const options = {
+    noLib: true, types: [], moduleResolution: ts.ModuleResolutionKind.Bundler,
+    paths: Object.fromEntries(entries.map(({ name, file }) => [name, [path.resolve(root, file)]])),
+  };
+  const relative = (file) => path.relative(root, path.resolve(root, file)).split(path.sep).join("/");
+  const local = (file) => /^packages\/[\w-]+\/(?:src|runtime)\/.+\.m?ts$/.test(relative(file));
+  const files = new Set([...entries, ...types].map((item) => item.file));
+  const checker = ts.createProgram([...files], options, {
+    ...ts.createCompilerHost(options),
+    getCurrentDirectory: () => root,
+    readFile: () => undefined,
+    fileExists: (file) => local(file) && fs.existsSync(path.resolve(root, file)),
+    getSourceFile: (file) => local(file) ? ast(relative(file)) : undefined,
+  }).getTypeChecker();
+  const known = new Map(types.map((t) => [t.node, t]));
+  const contract = (sym) => {
+    if (sym?.flags & ts.SymbolFlags.Alias) sym = checker.getAliasedSymbol(sym);
+    return known.get(sym?.declarations?.[0]);
+  };
+  for (const entry of entries) {
+    const module = checker.getSymbolAtLocation(ast(entry.file));
+    for (const s of checker.getExportsOfModule(module)) {
+      const t = contract(s);
+      if (t && t.name === s.name) t.entries.push(entry);
+    }
+  }
+  for (const t of types) {
+    function visit(node) {
+      const ref = ts.isTypeReferenceNode(node) ? node.typeName
+        : ts.isExpressionWithTypeArguments(node) ? node.expression
+        : ts.isImportTypeNode(node) ? node.qualifier : undefined;
+      const target = ref && contract(checker.getSymbolAtLocation(ref));
+      if (target && target !== t) {
+        t.uses.add(target.name);
+        target.usedBy.add(t.name);
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(t.node);
+  }
+}
 
 export function catalog(ctx) {
   const { root, read, declaration, add, guidesBySymbol } = ctx;
@@ -272,18 +328,25 @@ export function catalog(ctx) {
       }
     }
     const [role, summary, boundary, guide] = packages[dir];
-    return { dir, meta, role, summary, boundary, guide };
+    const entries = Object.entries(meta.exports).map(([key, value]) => {
+      const entry = typeof value === "string" ? value : (value.default ?? value.import);
+      const src = entry.replace(/^\.\/dist\//, "src/").replace(/\.js$/, ".ts");
+      return { key, entry, src, dir, file: base + src, name: meta.name + key.slice(1) };
+    });
+    return { dir, meta, role, summary, boundary, guide, entries };
   });
-  const types = contracts.flatMap(([file, guide, descriptions]) =>
-    Object.entries(descriptions).map(([name, purpose]) => ({
-      file,
-      name,
-      purpose,
-      guide,
-      dir: file.split("/")[1],
-      node: declaration(file, name),
-    })),
+  const types = contracts.flatMap(([file, guide, descriptions, implementation = file]) =>
+    Object.entries(descriptions).map(([name, description]) => {
+      const [purpose, ...operations] = Array.isArray(description) ? description : [description];
+      return {
+        file, name, purpose, operations, implementation, guide,
+        dir: file.split("/")[1],
+        node: declaration(file, name),
+        entries: [], uses: new Set(), usedBy: new Set(),
+      };
+    }),
   );
+  connect(ctx, all.flatMap((p) => p.entries), types);
   for (const name of pluginIfaces.keys()) {
     if (!types.some((t) => t.name === name)) throw Error("Document new plugin interface: " + name);
   }
@@ -351,11 +414,7 @@ export function catalog(ctx) {
           .join(" · "),
         table(
           ["导出路径", "对应源码", "构建产物"],
-          Object.entries(meta.exports).map(([k, v]) => {
-            const entry = typeof v === "string" ? v : (v.default ?? v.import);
-            const src = entry.replace(/^\.\/dist\//, "src/").replace(/\.js$/, ".ts");
-            return [code(k), fileLink(src, "packages/" + dir + "/" + src), code(entry)];
-          }),
+          p.entries.map(({ key, src, entry, file }) => [code(key), fileLink(src, file), code(entry)]),
         ),
         owned.length && "## 模块与贡献",
         owned.length &&
@@ -437,9 +496,10 @@ export function catalog(ctx) {
       .map((m) => mod(m.name));
   const inventoryRows = (items) =>
     table(
-      ["接口或类型", "用途", "声明包", "成员数"],
-      items.map(({ name, purpose, dir, node }) => [
-        iface(name), purpose, pkg(dir), (node.members ?? node.type?.members)?.length ?? "—",
+      ["接口或类型", "用途", "声明包", "导出路径"],
+      items.map(({ name, purpose, dir, entries }) => [
+        iface(name), purpose, pkg(dir),
+        entries.length ? list(entries.map((e) => code(e.dir === dir ? e.key : e.name))) : "未导出",
       ]),
     );
   add(
@@ -448,12 +508,14 @@ export function catalog(ctx) {
     "接口",
     page(
       "接口与数据契约",
-      "插件接口规定宿主和插件向彼此提供什么服务。运行时契约规定调用双方传入什么、返回什么。打开名称可查源码中的完整声明，包含内部类型。",
+      "从表中选择类型，打开名称可查完整声明和相关实现。导出路径中的 `.` 表示包根，`./` 开头的是子路径。「未导出」表示包入口没有导出这个名称。",
       "## 插件声明",
-      "这些接口登记在插件清单 `ifaces.json` 中。依赖注入指宿主把提供方的实现交给使用它的模块。",
+      "Penguin 按 `ifaces.json` 把提供者的实现交给声明依赖的插件模块。可从包里导入类型，不等于已取得相应服务。",
       inventoryRows(types.filter((t) => pluginIfaces.has(t.name))),
       "## 运行时契约",
-      "例如，适配器用 `EmaInput` 表示一次输入，角色用 `ActorMessage` 记录已提交的对话。两者的来源字段可以对照，写入时机不同。",
+      "宿主以 " + iface("EmaInput") + " 接收来信。回合提交后，" + iface("PersonaChatSession") +
+        " 表示可读的会话快照。前台选取近期对话，组成 " + iface("ActorFrame") +
+        "；后台另从符合条件的回合提取场景，更新 " + iface("CompanionCognitiveState") + " 中的索引。",
       inventoryRows(types.filter((t) => !pluginIfaces.has(t.name))),
     ),
   );
@@ -471,6 +533,10 @@ export function catalog(ctx) {
         t.name,
         t.purpose,
         list([pkg(t.dir), fileLink(code(t.name), t.file), link("相关运行路径", t.guide)]),
+        t.entries.length
+          ? "可从这里导入：" + list(t.entries.map((e) => fileLink(e.name, e.file)))
+          : "此类型供内部实现使用，包入口没有导出这个名称。",
+        t.operations.length && "相关实现：" + list(t.operations.map((name) => fileLink(code(name), t.implementation))),
         wiring && "## 依赖注入",
         wiring &&
           "提供者：" +
@@ -482,16 +548,9 @@ export function catalog(ctx) {
         "## 源码声明",
         "```ts\n" + signature + "\n```",
         "## 相关契约",
-        list(
-          types
-            .filter(
-              (other) =>
-                other !== t &&
-                (other.file === t.file || new RegExp("\\b" + other.name + "\\b").test(signature)),
-            )
-            .map((v) => iface(v.name))
-            .concat(link("接口索引", "interfaces")),
-        ),
+        t.uses.size && "声明中引用：" + list([...t.uses].map(iface)),
+        t.usedBy.size && "本册中引用它的声明：" + list([...t.usedBy].map(iface)),
+        link("接口索引", "interfaces"),
       ),
       { file: t.file, line: lineOf(t.node) },
     );
@@ -544,7 +603,17 @@ export function catalog(ctx) {
     );
   }
   endpoints(ctx, slots, { code, link, fileLink, at, table, page, mod, slot });
-  const symbols = [...guidesBySymbol.values()];
+  const symbols = [...guidesBySymbol.values()].map((s) => ({ ...s, topics: new Map(s.topics) }));
+  for (const { name: type, operations, implementation: file } of types) {
+    for (const name of operations) {
+      let symbol = symbols.find((s) => s.name === name && s.file.split("#")[0] === file);
+      if (!symbol) {
+        symbol = { name, file, topics: new Map() };
+        symbols.push(symbol);
+      }
+      symbol.topics.set(type, "interfaces/" + type);
+    }
+  }
   const sections = new Map();
   for (const { name, file, topics } of symbols.sort((a, b) => a.name.localeCompare(b.name, "en"))) {
     const dir = file.split("/")[1];
@@ -573,7 +642,7 @@ export function catalog(ctx) {
     "运行时符号",
     page(
       "运行时符号",
-      "符号指手册引用的函数、类、成员或类型。打开符号可定位源码声明，打开相关主题可回到它参与的运行步骤。每个包的详情页列出可供其他包导入的入口。" +
+      "符号指手册或接口页引用的函数、类、成员或类型。打开符号可定位声明，打开相关主题可查看用法。其他包能否导入某个类型，见接口页列出的导出路径。" +
         " " + link("工作区包", "packages"),
       ...[...sections].map(
         ([name, items]) => "## " + name + "\n\n" + table(["源码符号", "所属包", "相关主题"], items),
