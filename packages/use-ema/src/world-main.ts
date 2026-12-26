@@ -41,8 +41,8 @@ const lines = new WeakMap<object, number>();
 function bindHost(id: string, world: Adapter) {
   world.bindContextPerception?.(notice => {
     const ref = ++sequence;
-    void host("observe", id, ref, notice).catch(() => {});
     return {
+      accepted: host("observe", id, ref, notice).catch(() => false),
       bind: line => { lines.set(line, ref); },
       supersede: () => { void host("drop", ref, true).catch(() => {}); },
       release: () => { void host("drop", ref, false).catch(() => {}); },

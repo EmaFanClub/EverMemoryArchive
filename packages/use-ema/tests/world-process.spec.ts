@@ -27,7 +27,7 @@ it("hosts two adapters in one child; dispatch, stream cancellation and ACKs go t
     },
     enrichPendingMessage: media,
     perceptionFor: () => ({
-      observe: () => ({ bind, supersede: vi.fn(), release }),
+      observe: ({ sender }: { sender: string }) => sender === "sender" ? { bind, supersede: vi.fn(), release } : undefined,
       available: () => true,
       prepare: async () => ({valid: () => true, posted}),
     }),
@@ -40,6 +40,7 @@ it("hosts two adapters in one child; dispatch, stream cancellation and ACKs go t
     expect(pid).not.toBe(parent);
     expect(await world.router.read("/world/memory/fixture")).toEqual({ pid: parent });
     expect(await world.router.read("/world/qqbot/incoming")).toMatchObject({
+      accepted: true, unmapped: false,
       reply: { replyText: String(pid), handledByAgent: true }, media: { updatedInPlace: true },
     });
     expect(media).toHaveBeenCalledTimes(1);
