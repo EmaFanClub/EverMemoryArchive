@@ -68,13 +68,13 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   images?: string[];
   context?: ContextTurn;
   inboundStage?: InboundStage;
-  proactive?: boolean;
+  post: "reply" | "proactive" | false;
 }) {
   const { world, channel } = meta;
   const started = Date.now();
   let turnResult: Awaited<ReturnType<typeof runForeground>> | undefined;
   const posts: WorldPost[] = [];
-  const request = !meta.preview && turn.proactive !== false && ctx.actions?.requestWorld;
+  const request = !meta.preview && turn.post && ctx.actions?.requestWorld;
   function append(chat: PersonaChatSession, confirmed: ReceiptLookup) {
     chat.messages.push(...(turn.batch ?? []).map((item, i) => receivedMessage(item, started, i)));
     appendWorldPosts(chat, confirmed, posts);
@@ -86,11 +86,11 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
         ...turn.shared.choices,
         ...readingChoices(ctx.safeId, turn.discoveries ?? [], turn.recent, ctx.actions?.requestWorld),
       ],
-      post:request ? async ({ messages, via }, check) => {
+      reply:request ? async (messages, check) => {
         const result = await postWorldMessages((path, init) => {
           check();
           return request(path, init);
-        }, { world, channel, messages, via, proactive:turn.proactive }, post => {
+        }, { world, channel, messages, proactive:turn.post === "proactive" || undefined }, post => {
           posts.push(post);
           if (posts.length === 1) turn.inboundStage?.("posted");
         });
@@ -166,7 +166,7 @@ async function defer(
     world: event.world, channel: event.channelId, kind: "defer",
     received: 0, shown: 0, preview: false,
   }, {
-    shared, prompt: prompt + shared.hint,
+    shared, prompt: prompt + shared.hint, post: "reply",
   });
 
   return dispatchResult(ctx.safeId, res, actorSessionId);
@@ -205,7 +205,7 @@ async function idle(
     reaction: Boolean(sample),
     wakeId: event.dueSelfSchedule ? `wakeup_${event.dueSelfSchedule.id}_${event.nowMs}` : `wakeup_${event.nowMs}`,
   }, {
-    shared, prompt: prompt + shared.hint, proactive: event.canPostProactive === true,
+    shared, prompt: prompt + shared.hint, post: event.canPostProactive === true ? "proactive" : false,
     discoveries: browsing && route.publicShelf ? discoveries : undefined,
     images: sample ? [sample.image] : undefined,
   });
@@ -346,6 +346,7 @@ async function inbound(
     received: normalizedBatch.length, shown: 0, preview: false,
   }, {
     shared, prompt: prompt + cue + shared.hint + (contact?.hint ?? ""),
+    post: contact?.canReply === false ? false : "reply",
     batch: normalizedBatch, original: batch, images: inlineImageUrls, recent: lookup?.id,
     context, inboundStage: options?.inboundStage,
   }).finally(() => { contact?.close(); lookup?.close(); });

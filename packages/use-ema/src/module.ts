@@ -669,7 +669,7 @@ async function privateTurn(
   const receipt = await turnReceipt(store, scope, turnId, words, read, async key => {
     result = await send(key);
     const { reply, motion } = result;
-    return { say: say(reply), motion, delivery: reply.delivery, voiceId: reply.text?.trim() ? reply.id : undefined };
+    return { say: say(reply), motion, voiceId: reply.text?.trim() ? reply.id : undefined };
   });
   return { receipt, result };
 }

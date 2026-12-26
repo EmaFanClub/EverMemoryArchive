@@ -37,8 +37,7 @@ export function roomChoices(view: RoomView, get: () => RoomMotion | undefined, s
   const choices: Choice[] = [];
   function add(label:string, request:RoomMotion) {
     if (!readHD0Motion(view,request)) return;
-    choices.push({label, run(check,focus) {
-      if (focus !== undefined) return;
+    choices.push({label, run(check) {
       check();
       const prior = get();
       if (!request.focus && (prior?.skill || prior?.answer || prior?.cancelGoal)) return;

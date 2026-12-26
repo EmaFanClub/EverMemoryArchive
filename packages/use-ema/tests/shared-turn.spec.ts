@@ -32,8 +32,9 @@ it("same existing conversation: ACK-only invitation, observer reply, arrival, re
       const turn=event();
       expect(turn.hint).not.toMatch(/<Shared:|penguin|invite offer/);
       expect(turn).not.toHaveProperty("act");
-      expect(turn.choices).toHaveLength(1);
-      expect(turn.choices[0]?.run(()=>{},"今晚")).toEqual({stage:"queued"});
+      expect(turn.choices).toHaveLength(6);
+      const tonight=turn.choices.find(c=>c.label==="记录已发邀请：今晚 read");
+      expect(tonight?.run(()=>{})).toEqual({stage:"queued"});
       turn.finish(posts);
    };
    for(const wrong of [{channel:"elsewhere"},{world:"another"},{messageId:" "},{text:" "}]){
@@ -44,10 +45,10 @@ it("same existing conversation: ACK-only invitation, observer reply, arrival, re
    for(const turn of [event("passerby"),event("official",true)]){
      expect(turn.hint).toBe("");expect(turn.choices).toEqual([]);
    }
-   const respond=(sender:string,focus:string)=>{
+   const respond=(sender:string,reply:string)=>{
      const turn=event(sender);
-     const answer=turn.choices.find(c=>c.label.startsWith("记录对方"));
-     expect(answer?.run(()=>{},focus)).toEqual({stage:"queued"});
+     const answer=turn.choices.find(c=>c.label==="记录对方"+reply+"：今晚 read（#1）");
+     expect(answer?.run(()=>{})).toEqual({stage:"queued"});
      turn.finish([]);
    };
    await new Promise(done=>setTimeout(done,5));

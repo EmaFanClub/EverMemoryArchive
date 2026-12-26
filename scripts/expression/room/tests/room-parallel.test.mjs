@@ -32,7 +32,7 @@ for(const id of ["cook","water_living","game","laundry"]){
     assert.equal(t.view.doing,id);
     assert(!t.view.actions.includes("wave"));
     assert(t.view.actions.includes("nod"));
-    assert(ai.answerTurn(s,t,{skill:"nod",focus:"listen",delivery:"joy.soft"},randomUUID()));
+    assert(ai.answerTurn(s,t,{skill:"nod",focus:"listen"},randomUUID()));
     assert.equal(s.house.speechFocus.choice,"listen");
     assert.equal(s.house.beat.kind,"nod");
     s.now+=3;

@@ -1,4 +1,4 @@
-import type { ActorActions, ActorTool, PostInput } from "../src/services/actor-actions.js";
+import type { ActorActions, ActorTool } from "../src/services/actor-actions.js";
 
 // Stand in for Penguin's root tool registry, not the Actor's grant or handler.
 export function actorCall(actions: ActorActions, session: string, tool: ActorTool,
@@ -30,12 +30,12 @@ export function actorTools(actions: ActorActions, session: string, prompt: strin
       if (matches.length !== 1) throw Error("Expected one choice for " + label);
       return matches[0][1];
     },
-    post(messages: string[], { to: target = to, ...extra }: Partial<Omit<PostInput, "messages">> = {}) {
+    post(messages: string[], target = to) {
       if (!target) throw Error("Task has no unique post destination");
-      return actorCall(actions, session, "post", { to: target, messages, ...extra });
+      return actorCall(actions, session, "post", { to: target, messages });
     },
-    act(choice: string, focus?: string) {
-      return actorCall(actions, session, "act", { choice, ...(focus !== undefined && { focus }) });
+    act(choice: string) {
+      return actorCall(actions, session, "act", { choice });
     },
     recall(query: string, source = from) {
       if (!source) throw Error("Task has no memory reference");

@@ -97,16 +97,16 @@ it.each([
   { approve: true, lag: 0 },
   { approve: true, lag: 20 },
 ])("links an executing post to its root record (approve=$approve, lag=$lag ms)", async ({ approve, lag }) => {
-  const input: PostInput = { to: "test-ref", messages: ["第一句。\n\n第二句，$5 '\" --channel 不改变收件人", "字面量 \\n 不改写"], via: "phone" };
+  const input: PostInput = { to: "test-ref", messages: ["第一句。\n\n第二句，$5 '\" --channel 不改变收件人", "字面量 \\n 不改写"] };
   const channel = "qqbot:group:fixture";
   const qq = new FakeQqBotWorld(), router = new SimpleEmaRouter();
   const binding = qq.start({ router });
   router.serve("/world/pending", () => ({ pendingInbound: [] }));
   try {
-    const send: Speak = (body, check) => postWorldMessages(async (path, init) => {
+    const send: Speak = (messages, check) => postWorldMessages(async (path, init) => {
       check();
       return (await router.app.request(path, init)).json();
-    }, { world: "qqbot", channel, messages: body.messages, via: body.via, delayMs: 0 });
+    }, { world: "qqbot", channel, messages, delayMs: 0 });
     const posts = new Map([[input.to, send]]);
     const [output] = await run({ ...task, posts }, [{ tool: "post", input }], approve, lag);
     const sent = qq.getOutboundMessages();
@@ -123,18 +123,18 @@ it.each([
 });
 
 it("acts and recalls in one turn with no speech destination", async () => {
-  const query = "两行\n原文 $5 '\\n' 和 --channel", focus = "书桌";
-  const recalled = "原话：\n" + query, moved = { stage: "moved", focus };
+  const query = "两行\n原文 $5 '\\n' 和 --channel";
+  const recalled = "原话：\n" + query, moved = { stage: "moved", target: "书桌" };
   const recall = vi.fn(() => recalled);
-  const move = vi.fn((check: () => void, target?: string) => { check(); return { ...moved, focus: target }; });
+  const move = vi.fn((check: () => void) => { check(); return moved; });
   const outputs = await run({
     ...task,
-    choices: new Map([["choice-ref", { label: "看向", focus: [focus], run: move }]]),
+    choices: new Map([["choice-ref", { label: "看向书桌", run: move }]]),
     memory: { from: "memory-ref", recall },
   }, [
-    { tool: "act", input: { choice: "choice-ref", focus } },
+    { tool: "act", input: { choice: "choice-ref" } },
     { tool: "recall", input: { from: "memory-ref", query } },
-    { tool: "act", input: { choice: "choice-ref", focus: "未提供的对象" }, rejected: true },
+    { tool: "act", input: { choice: "choice-ref", focus: "书桌" }, rejected: true },
     { tool: "recall", input: { from: "old-ref", query }, rejected: true },
     { tool: "post", input: { to: "unbound", messages: ["not sent"] }, rejected: true },
   ]);
@@ -145,19 +145,20 @@ it("acts and recalls in one turn with no speech destination", async () => {
 });
 
 it("keeps scene speech and phone messages separate in one task", async () => {
-  const scene = { to: "scene-ref", messages: ["字面量 $x\n\\n --route"], delivery: "joy.soft" };
-  const phone = { to: "device-ref", messages: ["只发给手机那头"], via: "phone" };
+  const scene = { to: "scene-ref", messages: ["字面量 $x\n\\n --route"] };
+  const phone = { to: "device-ref", messages: ["只发给手机那头"] };
   const speak = vi.fn(async () => ({ stage: "spoken" })), send = vi.fn(async () => ({ stage: "sent" }));
   const posts = new Map<string, Speak>([[scene.to, speak], [phone.to, send]]);
   await run({ ...task, posts }, [
-    { tool: "post", input: { ...scene, delivery: "joy.random" }, rejected: true },
+    { tool: "post", input: { ...scene, delivery: "joy.soft" }, rejected: true },
+    { tool: "post", input: { ...phone, via: "phone" }, rejected: true },
     { tool: "post", input: { ...scene, channelId: phone.to }, rejected: true },
     { tool: "post", input: { ...phone, to: "unbound-ref" }, rejected: true },
     { tool: "post", input: phone },
     { tool: "post", input: scene },
   ]);
-  expect(speak).toHaveBeenCalledExactlyOnceWith(scene, expect.any(Function));
-  expect(send).toHaveBeenCalledExactlyOnceWith(phone, expect.any(Function));
+  expect(speak).toHaveBeenCalledExactlyOnceWith(scene.messages, expect.any(Function));
+  expect(send).toHaveBeenCalledExactlyOnceWith(phone.messages, expect.any(Function));
 });
 
 it("checks revocation again at the point of action", async () => {

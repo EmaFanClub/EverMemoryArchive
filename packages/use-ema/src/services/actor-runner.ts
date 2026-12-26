@@ -10,8 +10,7 @@ import type { ActionReceipt, WorldObservation } from "../../../ema/runtime/actor
 import { assembleActorTurn, resolveActorContext, type ActorContext, type SessionHost } from "./actor-context.js";
 import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatSession, type ReceiptLookup } from "./chat-session.js";
 import { presentOrigin } from "./origin-store.js";
-import { isDelivery, type Delivery } from "./delivery.js";
-import type { Choice, PostInput, Speak } from "./actor-actions.js";
+import type { Choice, Speak } from "./actor-actions.js";
 import type { Actors } from "./actor-host.js";
 
 interface Observation {
@@ -19,7 +18,7 @@ interface Observation {
   choices?: readonly Choice[];
   batch?: readonly EmaInput[];
   local?: "chat" | "presence";
-  post?(input: PostInput, check: () => void, canSay: (text: string) => boolean): Promise<unknown>;
+  reply?: Speak;
   validate?(): void;
   audience?: ActorAudience;
   header?: string;
@@ -31,16 +30,7 @@ interface Observation {
 const ref = () => randomBytes(12).toString("base64url");
 
 function describeChoices(choices: ReadonlyMap<string, Choice>) {
-  const rows: string[] = [];
-  let focus: readonly string[] | undefined;
-  for (const [id, choice] of choices) {
-    if (choice.focus !== focus) {
-      focus = choice.focus;
-      rows.push(focus ? "以下选项的 focus：" + focus.join("、") : "以下选项不需要 focus。");
-    }
-    rows.push("choice: " + id + " " + choice.label.replace(/[\r\n]+/g, " "));
-  }
-  return rows.join("\n");
+  return Array.from(choices, ([id, {label}]) => "choice: " + id + " " + label.replace(/[\r\n]+/g, " ")).join("\n");
 }
 
 // A completed move can put another object within reach. Offer the new
@@ -48,9 +38,8 @@ function describeChoices(choices: ReadonlyMap<string, Choice>) {
 function sceneChoices(scene: WorldObservation) {
   const choices = new Map<string, Choice>();
   function bind(offers: WorldObservation["offers"]) {
-    for (const { id, label, via } of offers) {
-      if (!via) choices.set(ref(), { label, run: async () => update(await scene.act(id)) });
-    }
+    for (const {id, label} of offers)
+      choices.set(ref(), { label, run: async () => update(await scene.act(id)) });
   }
   function update(receipt: ActionReceipt) {
     if (receipt.stage !== "completed" && receipt.stage !== "started") return receipt;
@@ -89,14 +78,14 @@ async function runWorkbench(host: SessionHost, agentId: string, prompt: string, 
   throw Error("Host session timed out waiting for completion");
 }
 
-/** One model call, including on a cold start or 404. Rebuild both wire
+/** One foreground task, including on a cold start or 404. Rebuild both wire
  * variants from the same evidence, never from the output of another model. */
 export async function runForeground(ctx: ActorContext, view: Observation,
   controls: Pick<PersistentSessionOptions, "images" | "signal" | "beforeSubmit" | "onSubmitted"> = {},
 ) {
   const { directory, safeId, chat, transport, projectId, identity } = ctx;
   const store = chatStore(directory);
-  const { audience, post } = view;
+  const { audience, scene, reply } = view;
   const actions = ctx.mcpUrl ? ctx.actions : undefined;
   const now = Date.now(), installed = ctx.installation();
   // The actor's own state comes from the installation, never from the route.
@@ -125,9 +114,9 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   // One task owns the current scene, its own memories and zero or more
   // destinations. The transport handle and reference values never leave it.
   const references: string[] = [];
-  const choices = view.scene ? sceneChoices(view.scene) : new Map<string, Choice>();
+  const choices = scene ? sceneChoices(scene) : new Map<string, Choice>();
   const posts = new Map<string, Speak>();
-  const speech: { text: string; delivery?: Delivery } = { text: "" };
+  let speech = "";
   const recalled: string[] = [];
   const from = ref();
   const memory = { from, recall(query: string) {
@@ -147,18 +136,20 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       for (const choice of actions.mediaChoices?.(safeId, view.batch) ?? []) choices.set(ref(), choice);
     }
     if (choices.size) references.push(describeChoices(choices));
-    if (view.local) offerPost(view.local === "presence" ? "向面前的人说话（限一条，不选设备）：" : "向面前的人说话（多段合为一句台词，不选设备）：", async ({ messages, via, delivery }) => {
+    if (view.local) offerPost(view.local === "presence" ? "在房间里说话（限一条）：" : "回复当前私聊（多段合为一句台词）：", async messages => {
       const text = messages.join("\n");
-      if (via || speech.text || (delivery && !isDelivery(delivery)) ||
-          (view.local === "presence" && (messages.length !== 1 || delivery || !canSay(text))))
+      if (speech || (view.local === "presence" && (messages.length !== 1 || !canSay(text))))
         return { stage: "rejected", reason: "message" };
-      speech.text = text;
-      if (isDelivery(delivery)) speech.delivery = delivery;
+      speech = text;
       return { stage: "queued" };
     });
-    if (post) offerPost(view.audience ? "回复当前交谈对象：" : "通过现场设备联系对方：",
-      async (input, check) => input.delivery
-        ? { stage: "rejected", reason: "delivery" } : post(input, check, canSay));
+    if (reply) offerPost("回复当前交谈对象：", reply);
+    for (const {label, post} of scene?.recipient?.targets ?? []) {
+      offerPost(label + "（限一条）：", async messages =>
+        messages.length === 1 && canSay(messages[0])
+          ? post(messages[0])
+          : { stage: "rejected", reason: "message" });
+    }
   }
   const cold = render();
   let sent = cold;
@@ -263,11 +254,11 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
       runtime:{dataRoot,actors:owner.actors},globalCfg:cfg,projectId:DEFAULT_PENGUIN_PROJECT_ID,registered:true,actorRoot:root,
       provider:model.provider,modelId:model.model_id,
     });
-    const {event,offers,contact,facts,recipient}=observation;
+    const {event,contact,facts,recipient}=observation;
     const installed=ctx.installation();
     const actor=installed && assembleActorTurn(role,ctx.projectId,event,Date.now(),{root,offline:installed.offline,log:ctx.chat});
     if (!actor?.valid()) throw Error("invalid_binding");
-    const peer=recipient?.();
+    const peer=recipient?.current();
     if (recipient && !peer) throw Error("stale");
     function validate() {
       const fresh=loadEmaGlobalConfig(configPath);
@@ -275,31 +266,21 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
       if (!actor?.valid()) throw Error("invalid_binding");
       if (peer) {
         const {world,channel}=peer;
-        const live=recipient?.();
+        const live=recipient?.current();
         const scope=(c:EmaGlobalConfig)=>memoryScope(world,channel,c.activities?.personas?.[id]);
         if (live?.world!==world || live.channel!==channel || live.outgoing!==peer.outgoing ||
             scope(fresh)!==scope(cfg)) throw Error("stale");
       }
     }
-    const devices = offers.filter(o => o.via);
     const prompt = [
-      contact ? "有人在场。想说话时用 mcp__ema__post，也可以不说。" : "现在没有人在和你说话。",
+      contact ? "有人在场。" : "现在没有人在和你说话。",
       facts !== undefined && "<Observation>" + escapeXml(JSON.stringify(facts)) + "</Observation>",
       peer?.outgoing && "对方欢迎你主动来聊天。",
-      peer && ctx.mcpUrl && "想联系对方时，选设备目标的 to，via 选 " +
-        devices.map(o => o.via).join(" 或 ") + "。只交给设备一条正文，排队不代表送达。",
-      "用 mcp__ema__act 选择现场行动，按真实回执判断进展。普通文字留给自己。",
     ].filter(Boolean).join("\n");
     const {res,commit,included,speech,shared}=await runForeground(ctx,{
       frame: actor, prompt, header: '<Event kind="' + event + '"/>', validate,
       local: contact ? "presence" : undefined,
       scene: observation,
-      post:peer ? async ({ messages, via }, _check, allowed) => {
-        const device = via && devices.find(o => o.via === via);
-        if (!device || messages.length !== 1 || !allowed(messages[0]))
-          return { stage:"rejected", reason:"message" };
-        return observation.act(device.id, messages[0]);
-      } : undefined,
     },{
       signal,
       beforeSubmit() { checkPending(); owner.reserve(); },
@@ -311,6 +292,6 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
     // Room display and the device each own their own confirmation. A final
     // answer is never a command, an outbound message or a delivery receipt.
     commit();
-    return { speech: speech.text, included, shared };
+    return { speech, included, shared };
   },dir,signal);
 }

@@ -26,7 +26,7 @@ function fixture(decision="hug"){
     exchange:async (text,room)=>{
       v.received.push(room);
       if(v.late)v.observed={status:"connecting"};
-      return {say:"模拟回复。",delivery:"care.soft",...(decision?{motion:{skill:decision}}:{})};
+      return {say:"模拟回复。",...(decision?{motion:{skill:decision}}:{})};
     }
   });
   const ports={studio,affection:true,seats:arrivals(),observer:{read:()=>v.observed}};

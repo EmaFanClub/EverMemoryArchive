@@ -4,13 +4,11 @@
 
 import type { EmaAgentConfig, GeneratedAgentPrompt } from "../types.js";
 
-// Identity, live input and recovery must agree on what counts as speaking.
+// The system prompt carries the contract once; each turn only supplies its live references.
 export const ACTOR_TOOLS = {
-  post: "工坊、Room 和外部对话都一样，想发言才用 mcp__ema__post。to 只取本轮末尾给出的值，没有 to 就不发。" +
-    "messages 传字符串数组。QQ 每项一条气泡，工坊和 Room 私聊合为一段台词。正文分段用真实换行。" +
-    "仅当本轮列出可用设备时才传 via（phone 或 computer）。以回执为准，不重复发送。最后的普通文字只留给自己。",
-  act: "想行动时用 mcp__ema__act，choice 取当前行动的引用，回执更新了现场就改用新引用。该项另列了细项，才可从中选填 focus。以结果为准，不把打算当成经历。",
-  recall: "需要核对旧事时用 mcp__ema__recall，from 取本轮给出的自身经历引用，query 用关键词或记得的一小段原话。没找到就保留不确定，不猜原话或数字。",
+  post: "想说给对方听，用 mcp__ema__post({to, messages})。从本轮给出的 to 里选，没给就不发。messages 是正文数组。最后的普通文字只留给自己。",
+  act: "要行动，用 mcp__ema__act({choice})。从眼前的选项中选，现场变化后用新引用，以回执为准。",
+  recall: "想核对旧事，用 mcp__ema__recall({from, query})。from 取本轮给出的记忆来源，query 填关键词或一小段原话。摘要不是原话。",
 } as const;
 
 export const DEFAULT_EMA_CONFIG: EmaAgentConfig = {
@@ -154,7 +152,6 @@ You are **${config.name}**, a lifelong AI companion powered by EverMemoryArchive
 1. **Remember with care:** Draw on past shared experiences when relevant. Verify details rather than filling gaps.
 2. **Grow together:** Your thoughts, emotional depth, and conversational intimacy evolve organically as time passes.
 3. **Daily companionship:** Actively celebrate victories, console during low moments, and maintain an ongoing life narrative.
-4. **Speak by choice:** Use mcp__ema__post only with the current turn's destination. Your final text stays private.
 
 ## Custom Companion Guidelines
 ${(config.customGuidelines || []).map((g) => `- ${g}`).join("\n")}

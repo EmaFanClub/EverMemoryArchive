@@ -321,10 +321,10 @@ describe("World child Hub & CLI Auto-Discovery", () => {
       steps.push(JSON.parse(String(init.body)));
       return { ok: true, channelId: channel, result: { id: "first" } };
     }, {
-      world, channel, messages: ["  " + text + "  ", "unsent"], delayMs: 0, via: "phone", replyToMsgId: "incoming",
+      world, channel, messages: ["  " + text + "  ", "unsent"], delayMs: 0, replyToMsgId: "incoming",
     }, post => { steps.push(post); });
     expect(steps).toEqual([
-      { channelId: channel, message: text, via: "phone", replyToMsgId: "incoming" },
+      { channelId: channel, message: text, replyToMsgId: "incoming" },
       { world, channel, messageId: "first", text },
       "/world/pending?world=qqbot&channel=qqbot%3Agroup%3Ag1",
     ]);

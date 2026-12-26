@@ -2,6 +2,7 @@ import type { WorldClient } from "../src/world-client.js";
 import { Hono } from "hono";
 import * as penguin from "@prismshadow/penguin-core";
 import { openScene } from "./hd0.js";
+import { actorTools } from "./actor-tools.js";
 import { ActorHost } from "../src/services/actor-host.js";
 import { readSavedChat } from "../src/services/chat-session.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "../src/services/budget-ledger.js";
@@ -22,7 +23,7 @@ import {
   updateEmaSensesSection,
 } from "@prism-shadow/EverMemoryArchive";
 import { readLibraryPackage, installSkill } from "@prismshadow/penguin-core";
-import { resolveEmaConfig } from "../src/shared.js";
+import { getAgentStateDir, resolveEmaConfig } from "../src/shared.js";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { createSenseRuntime } from "../src/services/sense-runtime.js";
 import { teacherCommand } from "../src/services/teacher-setup.js";
@@ -130,6 +131,12 @@ beforeEach(async () => {
     "fetch",
     fetchMock.mockReset().mockImplementation(async (_, init) => {
       const { agentId } = JSON.parse(String(init?.body));
+      // Penguin registration creates this file; EMA only attaches its tools to an existing agent.
+      if (actor instanceof ActorHost && actor.actions.mcpUrl) {
+        const state = getAgentStateDir(agentId, cfg());
+        mkdirSync(state, { recursive: true });
+        writeFileSync(join(state,"system_config.yaml"), "tools: { builtin: [] }\n", { flag:"wx" });
+      }
       return Response.json({ agent: { agentId } }, { status: 201 });
     }),
   );
@@ -660,18 +667,21 @@ it("ships the actor in the plugin, without a second runtime or model protocol", 
   expect(readFileSync(join(dist,"index.js"),"utf8")).not.toMatch(/life-runtime|lifeUpdate|openLifeTurn/);
 });
 
-function offlineActor(choice: string,...args:string[]) {
-  return vi.spyOn(PenguinServerLLMClient.prototype,"runInPersistentSession").mockImplementation(async (_prompt,opts) => {
+function offlineHost(request?: ConstructorParameters<typeof ActorHost>[3]) {
+  const host = new ActorHost(dataRoot, cfg(), openScene, request);
+  host.actions.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
+  return host;
+}
+
+function offlineActor(perform: (tools: ReturnType<typeof actorTools>) => Promise<void>) {
+  return vi.spyOn(PenguinServerLLMClient.prototype,"runInPersistentSession").mockImplementation(async (prompt,opts) => {
     const sessionId=opts!.sessionId??"fixture-session";
     opts!.beforeSubmit!(sessionId);
-    const tools=(actor as ActorHost).actions;
-    const owner={...caller,sessionId,agentId:opts!.agentId};
-    const scene=await tools.invoke(owner,"");
-    expect(scene).toMatchObject({offers:expect.arrayContaining([expect.objectContaining({id:choice})])});
-    const receipt=await tools.invoke(owner,choice,...args);
-    expect(receipt).toMatchObject({stage:args.length?"queued":"completed"});
-    return { sessionId:opts!.sessionId ?? "fixture-session", createdNewSession:!opts!.sessionId,
-      text:"", thinking:"", toolCallsCount:2, metrics:{
+    opts!.onSubmitted?.();
+    const input=opts!.sessionId ? opts!.resumedPrompt ?? prompt : prompt;
+    await perform(actorTools((actor as ActorHost).actions,sessionId,input));
+    return { sessionId, createdNewSession:!opts!.sessionId,
+      text:"", thinking:"", toolCallsCount:1, metrics:{
         ...emptyMetrics(),promptTokens:200,responseTokens:30,totalTokens:230,
       } };
   });
@@ -685,17 +695,21 @@ it("runs the published actor from Teacher without a room, resumes once and respe
   const pricing = { unit: "usd_per_mtok", cache_write: 2, cache_read: 0.2, output: 10 };
   const file = join(dirname(cfg().configPath), "actors", id, "state", "resume.json");
   const snapshot = () => JSON.parse(readFileSync(file, "utf8"));
-  const {calls} = offlineActor("move.desk").mock;
-  const boot = () => new ActorHost(dataRoot, cfg(), openScene);
-  let host = boot();
+  const movement = offlineActor(async tools => {
+    expect(await tools.act(tools.choice("走到书桌椅"))).toMatchObject({stage:"completed"});
+  });
+  const {calls}=movement.mock;
+  let host = offlineHost();
   actor = host;
-  const rival = boot();
+  const rival = offlineHost();
   const create = { name: "Test Reader", confirm: true };
   try {
     writeFileSync(project, stringify({ default_model: model, models: [{ ...model, pricing }] }));
     expect((await call("create", id, create)).actor).toMatchObject({ state: "online", attention: "ready" });
     expect((await call("create", id, create)).replayed).toBe(true);
     expect((await rival.setEnabled(id, true))).toEqual({ state: "offline", reason: "busy" });
+    await vi.waitFor(() => expect(calls).toHaveLength(1), { timeout: 12000 });
+    await movement.mock.results[0].value;
     await vi.waitFor(() => expect(snapshot().habitat.at).toBe("desk"), { timeout: 12000 });
     const saved = snapshot();
     expect(calls).toHaveLength(1);
@@ -703,7 +717,7 @@ it("runs the published actor from Teacher without a room, resumes once and respe
     expect(calls[0][0]).not.toMatch(/<OS>|<Action|intent=/);
     expect(calls[0][1]).toMatchObject({agentId:"demo_reader",modelId:"offline-model"});
     expect(calls[0][0]).toContain('<Event kind="clock"');
-    expect(calls[0][0]).toContain("move.desk");
+    expect(calls[0][0]).toMatch(/^choice: [\w-]+ 走到书桌椅$/m);
     expect(calls[0][0]).not.toMatch(/"seconds"|reach:|lifeUpdate|<Input>/);
     expect(calls).toHaveLength(1);
     expect(getOrCreateBudgetLedgerForPersona(id, cfg().personasDir)!.listRecentEntries()).toMatchObject([
@@ -712,7 +726,7 @@ it("runs the published actor from Teacher without a room, resumes once and respe
     await host.dispose();
     expect((await call("actor", id)).actor.state).toBe("offline");
     closeAllBudgetLedgers();
-    host = boot();
+    host = offlineHost();
     actor = host;
     host.restore();
     await vi.waitFor(() => expect(host.status(id)).toMatchObject({
@@ -727,7 +741,7 @@ it("runs the published actor from Teacher without a room, resumes once and respe
     expect(snapshot().habitat).toEqual(saved.habitat);
     expect((await call("actor", id, { pause: true, confirm: true })).actor.state).toBe("paused");
     await host.dispose();
-    host = boot();
+    host = offlineHost();
     actor = host;
     host.restore();
     expect((await call("create", id, create)).actor.state).toBe("paused");
@@ -761,8 +775,11 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     return { ok: true, channelId: channel, result: { id: "fixture-ack" } };
   };
   const message = "一起去听弦乐吗？";
-  const replyMock = offlineActor("qq.phone", message);
-  const host = new ActorHost(dataRoot, cfg(), openScene, request);
+  const replyMock = offlineActor(async tools => {
+    const phone = tools.target(/用手机在 QQ 群里说话/);
+    expect(await tools.post([message], phone)).toMatchObject({stage:"queued"});
+  });
+  const host = offlineHost(request);
   actor = host;
   try {
     const path = cfg().configPath, dir = join(dirname(path), "actors", id);
@@ -801,6 +818,7 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     await vi.advanceTimersByTimeAsync(6000);
     await vi.waitFor(() => expect(host.status(id).attention).not.toBe("deciding"), {timeout:12000});
     expect(replyMock).toHaveBeenCalledOnce();
+    await replyMock.mock.results[0].value;
     const [cold,options] = replyMock.mock.calls[0];
     expect(options).toMatchObject({agentId:"demo_contact"});
     expect(options?.sessionId).toBeUndefined(); // no verified actor binding on the legacy transport

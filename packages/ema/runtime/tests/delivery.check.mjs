@@ -145,25 +145,27 @@ for(const scenario of ["phone","both","computer","revoked","second-selection","t
       calls++;
       assert.equal(event,present?"presence":"clock");
       assert.ok(facts.habitat);
-      if (scenario==="no-grant") assert.ok(!offers.some(o=>o.id.startsWith("qq.")));
-      else assert.ok(offers.some(o=>o.id==="qq."+via));
-      const choice=scenario==="bad-id"?"qq.other":"qq."+via;
-      if (scenario==="during-observation") {
+      const target=view.recipient?.targets.find(t=>t.label.includes(via==="phone"?"手机":"电脑"));
+      assert.equal(!!target,scenario!=="no-grant");
+      assert.ok(!offers.some(o=>o.id.startsWith("qq.")));
+      if (scenario==="bad-id") {
+        assert.equal((await act("qq.phone")).stage,"rejected");
+      } else if (scenario==="during-observation") {
         incoming();
-        assert.deepEqual(await act(choice,speech),{stage:"rejected",reason:"unavailable"});
-        assert.deepEqual(view.current().offers,offers.filter(o=>!o.id.startsWith("qq.")));
+        assert.deepEqual(target.post(speech),{stage:"rejected",reason:"unavailable"});
+        assert.deepEqual(view.current().offers,offers);
       } else if (present) {
         assert.ok(offers.some(o=>o.id==="room.glance"));
         assert.ok(facts.onMind.some(x=>x.wish===secret));
-        assert.deepEqual(await act(choice,"密钥 abc"),{stage:"rejected",reason:"message"});
+        assert.deepEqual(target.post("密钥 abc"),{stage:"rejected",reason:"message"});
         assert.ok(route.accepts(secret));
-        assert.deepEqual(await act(choice,secret),{stage:"rejected",reason:"message"});
-        assert.deepEqual(await act(choice,speech),{id:choice,stage:"queued"});
-      } else if (!["no-choice","no-grant"].includes(scenario)) await act(choice,scenario==="silent"?"":speech);
+        assert.deepEqual(target.post(secret),{stage:"rejected",reason:"message"});
+        assert.deepEqual(target.post(speech),{stage:"queued"});
+      } else if (!["no-choice","no-grant"].includes(scenario)) target.post(scenario==="silent"?"":speech);
       if (scenario==="after-selection") incoming();
       if (scenario==="grant-lost-at-commit") grant=null;
       if (scenario==="task-lost") throw Error("SSE lost before commit");
-      if (scenario==="second-selection") assert.equal((await act(choice,speech)).stage,"rejected");
+      if (scenario==="second-selection") assert.equal(target.post(speech).stage,"rejected");
       return {speech:scenario==="both"?local:"",usage:{cache_read:0,cache_write:80,output:9}};
     };
     let l=await fixture({now,clock,observe});

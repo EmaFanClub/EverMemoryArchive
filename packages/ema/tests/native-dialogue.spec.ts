@@ -154,13 +154,11 @@ describe("Independent EMA assembly", () => {
     ]) {
       const actual = reply(text);
       expect(actual).toContain(text);
-      expect(actual).toContain("mcp__ema__post");
-      expect(actual).toContain("mcp__ema__act");
-      expect(actual).toContain("mcp__ema__recall");
+      expect(actual).not.toContain("mcp__ema__");
       expect(actual).not.toMatch(/主动开启话题|两三条短气泡|--in 2h|开个小玩笑/);
     }
     const wake = buildWorldIdleWakeupPrompt(event, now);
-    expect(wake).toContain("mcp__ema__post");
+    expect(wake).toContain('CanPostProactive allowed="true"');
     expect(wake).toContain("欢迎你先来");
     expect(wake).not.toContain("对方多次明确喜欢");
     expect(wake).not.toContain("逛逛热榜");
@@ -171,13 +169,10 @@ describe("Independent EMA assembly", () => {
       id: "web", world: "web", partId: "web:room", sender: { id: "a", name: "visitor" },
       content: "test", timestamp: now,
     }], now);
+    expect(resumed).toContain("<WaitedSeconds>6</WaitedSeconds>");
+    expect(resumed).toContain("没有新消息");
     for (const prompt of [reply("test"), assisted, web, resumed, wake]) {
-      expect(prompt).toMatch(/mcp__ema__post.*to.*本轮末尾/);
-      expect(prompt).toMatch(/messages.*字符串数组.*每项一条气泡.*正文.*真实换行/);
-      expect(prompt).toMatch(/本轮.*设备.*via.*phone.*computer/);
-      expect(prompt).toContain("最后的普通文字只留给自己");
-      expect(prompt).toMatch(/mcp__ema__act.*choice.*细项.*focus/);
-      expect(prompt).toMatch(/mcp__ema__recall.*from.*query.*关键词.*原话/);
+      expect(prompt).not.toMatch(/mcp__ema__|\b(?:via|delivery|focus)\b/);
       expect(prompt).not.toMatch(/exec_command|ema (?:world|memory|schedule|memo|sticker|act)|sceneId|epochId|\/world\/|--message|--image|--proactive|\\n/);
     }
   });
@@ -195,7 +190,9 @@ describe("Independent EMA assembly", () => {
         expect(prompt).not.toMatch(/mcp__ema__post|可以直接发消息|可以直接联系|欢迎你先来|--proactive/);
       }
       expect(preview).not.toMatch(/mcp__ema__|ema schedule set|ema memo add|ema sticker save/);
-      expect(buildWorldIdleWakeupPrompt(base, now)).toContain("mcp__ema__post");
+      expect(preview).toContain("只读预览，不发言、不行动");
+      expect(quiet).toMatch(/不向对方发言|这次不发消息/);
+      expect(buildWorldIdleWakeupPrompt(base, now)).toContain('CanPostProactive allowed="true"');
     }
   });
   it("separates a private question, an observed finding, and a reason to speak", () => {
@@ -208,17 +205,17 @@ describe("Independent EMA assembly", () => {
     expect(wake).toContain('Keepsake id="b"');
     expect(wake).not.toMatch(/old filler|<Interests>/);
     expect(wake).not.toMatch(/--tag|ema memo|ema schedule/);
-    expect(wake).toContain("mcp__ema__post");
+    expect(wake).toContain('CanPostProactive allowed="true"');
     expect(buildWorldIdleWakeupPrompt({ ...own, preview: true }, now)).not.toMatch(/question|--tag|mcp__ema__post/);
     expect(buildWorldIdleWakeupPrompt({ ...own, dialogue: "assisted" }, now)).not.toContain("<Pursuit");
-    expect(buildWorldIdleWakeupPrompt({ ...own, canPostProactive: false }, now)).not.toContain("mcp__ema__post");
+    expect(buildWorldIdleWakeupPrompt({ ...own, canPostProactive: false }, now)).toContain('CanPostProactive allowed="false"');
     expect(buildWorldIdleWakeupPrompt({ ...own, dueSelfSchedule: {
       id: "x", kind: "commitment", note: "call", fireAtMs: now, createdAtMs: now - 1000, reviewCount: 0,
     } as any }, now)).not.toMatch(/<Pursuit|<Keepsake|<Interests>|--tag pursuit/);
   });
   it("distinguishes a quiet wake, a first move and an unpaid commitment", () => {
     const blocked = buildWorldIdleWakeupPrompt({ ...event, canPostProactive: false }, now);
-    expect(blocked).not.toContain("mcp__ema__post");
+    expect(blocked).toContain('CanPostProactive allowed="false"');
     expect(blocked).not.toContain("欢迎你先来");
     expect(buildWorldIdleWakeupPrompt({ ...event, preview: true }, now)).not.toMatch(
       /ema memo add|mcp__ema__post/,
@@ -242,7 +239,7 @@ describe("Independent EMA assembly", () => {
     );
     expect(promised).toContain("<Review>");
     expect(promised).toContain("履行");
-    expect(promised).toContain("mcp__ema__post");
+    expect(promised).toContain('CanPostProactive allowed="true"');
   });
   const behavioralTurn = (messages: string[]) => ({
     userText: "这首好听",

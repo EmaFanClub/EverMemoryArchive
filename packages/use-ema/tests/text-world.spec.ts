@@ -65,7 +65,7 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
           expect(remembered).toContain("好。");
           expect(remembered).not.toContain(privateText);
           await tools.act(tools.choice("点头"));
-          await tools.post(["好。"], { delivery: "joy.soft" });
+          await tools.post(["好。"]);
         }
         return {sessionId,queued:false};
       },
@@ -95,7 +95,9 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
     expect(readFileSync(file,"utf8")).toContain(actions.mcpUrl!());
     expect(web.reply.text).toBe("好。");
     expect(web.motion).toBeUndefined();
-    expect(await send(true,room)).toMatchObject({state:"done",say:"好。",motion:{skill:"nod"},delivery:"joy.soft"});
+    const spoken = await send(true,room);
+    expect(spoken).toMatchObject({state:"done",say:"好。",motion:{skill:"nod"},voiceId:expect.any(String)});
+    expect(spoken).not.toHaveProperty("delivery");
     const chat=await history();
     expect(web.chat.actorSession.id).toBeTruthy();
     expect(chat.actorSession?.id).toBe(web.chat.actorSession.id);
@@ -159,7 +161,7 @@ it.skipIf(process.platform !== "linux")("commits a real text choice once, shares
         if (prompts.length===3)
           expect(await tools.act(tools.choice("泡茶"))).toMatchObject({stage:"started"});
         if (prompts.length!==2)
-          await tools.post([response],prompts.length===3 ? {delivery:"joy.soft"} : {});
+          await tools.post([response]);
         return {sessionId,queued:false};
       },
       sessionResult:async()=>({status:"completed" as const,text:prompts.length===2 ? response : "没有说出口。",error:null}),
@@ -176,7 +178,7 @@ it.skipIf(process.platform !== "linux")("commits a real text choice once, shares
     expect(snapshot().dwelling.current).toBeNull();
     response='我去泡壶茶。';
     const result=await send();
-    expect(result.reply).toMatchObject({text:"我去泡壶茶。",delivery:"joy.soft",
+    expect(result.reply).toMatchObject({text:"我去泡壶茶。",
       worldReceipt:{stage:"started",id:"brew",label:"泡茶"}});
     expect(result.motion).toBeUndefined();
     expect(snapshot().dwelling.current.id).toBe("brew");

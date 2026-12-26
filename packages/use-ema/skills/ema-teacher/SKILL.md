@@ -1,6 +1,6 @@
 ---
 name: ema-teacher
-version: 2026.12.26.1
+version: 2026.12.26.2
 description: "用户在 EMA 工坊找 Teacher 时，帮忙建立和照看角色、设置零花钱与音色、连接 World，排查对话、记忆整理、QQ 收发与自主活动。管理或排障先运行 penguin ema setup inspect，不用于扮演伴侣。"
 ---
 

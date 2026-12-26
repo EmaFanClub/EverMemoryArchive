@@ -125,17 +125,17 @@ const contracts = [
   }],
   ["packages/ema/runtime/actor/managed.d.mts", "actor", {
     ActorPort: ["宿主启动常驻角色后取得的本地端口。它转交来信通知和房间请求，也可订阅现场变化。", "startActor"],
-    WorldObservation: "常驻角色交给前台的一次观察。可用设备与房间动作可以并列，列出设备不代表已选定收件人。",
+    WorldObservation: "常驻角色交给前台的一次观察。现场事实、可联系的对象与可选行动可以同时出现。",
   }, "packages/ema/runtime/actor/managed.mjs"],
   [core + "world-state.ts", "world", {
     WorldState: "某一时刻的现场快照，列出角色位置、活动、物件和可选动作。",
   }],
   [host + "services/actor-actions.ts", "actor:任务与回复", {
     ActorTool: ["角色的三种工具：发言、行动、回忆。接入不同世界时，工具名称和参数结构保持不变。", "ActorActions.call"],
-    PostInput: "向本轮指定的对象发言。每项正文对应一条消息，设备和语气只在本轮提供时选用。",
-    ActInput: "选择本轮提供的现场行动。只有该行动列出细项时，才可从中指定一项。",
-    Choice: "现场提供的一项行动，包含说明、可选的细项列表和执行函数。",
-    RecallInput: "按关键词或记得的原话查找角色自己的经历。回忆来源独立于收件对象。",
+    PostInput: "向本轮可达的对象发言。正文按段提交，工坊和 Room 私聊合成一句台词，QQ 回复逐条发送。",
+    ActInput: "用本轮的引用选择一项具体行动。行动所针对的对象、时段等由该选项确定。",
+    Choice: "宿主把一项行动的说明和执行函数绑定在一起。角色用临时引用选择这项行动。",
+    RecallInput: "从自己的经历中查找一段连续文字，忽略大小写与空白。回忆来源独立于收件对象。",
   }],
   [host + "world-client.ts", "world", {
     OpenScene: "打开居住场景，返回初始状态和用于发送请求、关闭场景的方法。",

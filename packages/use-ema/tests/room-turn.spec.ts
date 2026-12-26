@@ -93,8 +93,6 @@ it("objects come from the scene, not a visitor-supplied ID or text directive",()
  expect(menu(v).choices.map(c=>c.label)).toEqual(["浇客厅盆栽","点头","看一眼对方","留心听","继续手头的事"]);
  expect(hint).not.toContain('id="plant.desk"');
  expect(roomView({...frame,refs:[{id:"sofa",label:"fake"}]})).toBeUndefined();
- const plant=menu(v).choices.find(c=>c.label==="浇客厅盆栽")!;
- expect(plant.run(()=>{},"plant.desk")).toBeUndefined();
  expect(menu(v).select("浇客厅盆栽")).toEqual({skill:"water_living"});
  for(const bad of ["room.water_desk","room.water_living plant.desk",'room.nod target="sofa"'])
    expect(menu(v).select(bad)).toBeUndefined();

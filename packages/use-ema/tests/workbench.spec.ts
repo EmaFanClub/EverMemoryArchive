@@ -798,8 +798,8 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         expect(tools).toHaveLength(3);
         expect(Object.fromEntries(tools.map(({ name, inputSchema }) =>
           [name, Object.keys(inputSchema.properties).sort()]))).toEqual({
-          post: ["delivery", "messages", "to", "via"],
-          act: ["choice", "focus"],
+          post: ["messages", "to"],
+          act: ["choice"],
           recall: ["from", "query"],
         });
         // Inspect the instance reached through Hono without granting a task or faking its handler.
@@ -1069,7 +1069,8 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         expect(patchedYaml).toContain("mode: discard");
         expect(patchedYaml).not.toContain("mode: summarize");
         expect(patchedYaml).toContain("- name: exec_command");
-        for (const guide of [agentPrompt, skillText, patchedYaml]) {
+        expect(agentPrompt).not.toContain("mcp__ema__");
+        for (const guide of [skillText, patchedYaml]) {
           for (const tool of ["post", "act", "recall"]) expect(guide).toContain("mcp__ema__" + tool);
           expect(guide).not.toMatch(/ema world post|penguin ema act|mcp__ema__(?:note|plan)/);
         }

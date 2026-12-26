@@ -1,5 +1,4 @@
-// The Actor describes its outward delivery, not a private thought,
-// a conclusion about the listener or an instruction for a specific avatar.
+// Presentation cues on saved Studio bubbles are for playback, not tool inputs.
 const styles = {
   joy: { emotion: "happy", tempo: 1.04, eyes: 0.5, form: 0.45, gaze: 0.07 },
   care: { emotion: "calm", tempo: 0.98, eyes: 0.12, form: 0.12, gaze: -0.1 },
@@ -25,7 +24,6 @@ export function isDelivery(value: unknown): value is Delivery {
     (pieces[1] === "soft" || pieces[1] === "clear")
   );
 }
-export const DELIVERY_HINT = "说话时可以用 post 的 delivery 表达语气，如 joy.soft。情绪有 joy、care、sadness、surprise、anger，程度 soft 或 clear。";
 
 function style(value: Delivery) {
   return styles[value.split(".")[0] as keyof typeof styles];

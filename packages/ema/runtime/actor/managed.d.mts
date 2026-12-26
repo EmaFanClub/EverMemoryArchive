@@ -1,14 +1,16 @@
 import type {ActorBinding, ActorEvent, WorldObjectRef} from "@prism-shadow/EverMemoryArchive";
 
 export type ContactTarget = {world:string; channel:string; outgoing:boolean};
-type Offer = WorldObjectRef & {via?:"phone"|"computer"};
 export type ActionReceipt = {stage:string;id?:string;reason?:string};
 export type WorldObservation = {
   valid?():boolean; submitted?():void;
-  recipient?():ContactTarget | undefined;
-  current?():{offers:Offer[];receipt?:ActionReceipt}|undefined;
-  act(id:string,text?:string):Promise<ActionReceipt>;
-  event:ActorEvent; offers:Offer[]; contact?:string; facts?:unknown;
+  recipient?:{
+    current():ContactTarget | undefined;
+    targets:{label:string;post(text:string):ActionReceipt}[];
+  };
+  current?():{offers:WorldObjectRef[];receipt?:ActionReceipt}|undefined;
+  act(id:string):Promise<ActionReceipt>;
+  event:ActorEvent; offers:WorldObjectRef[]; contact?:string; facts?:unknown;
 };
 export type ActorPort = {
   readonly directory:string;

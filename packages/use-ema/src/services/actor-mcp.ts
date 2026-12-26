@@ -3,7 +3,6 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { PenguinRunningTools } from "../index.js";
 import type { ActorActions, ActorTool } from "./actor-actions.js";
-import { isDelivery } from "./delivery.js";
 
 const text = z.string().refine(s => !!s.trim());
 
@@ -26,16 +25,12 @@ export function createActorMcp(actions: ActorActions, sessions: PenguinRunningTo
       }
     };
     server.registerTool("post", {
-      description: "向本轮 to 指向的对象表达。messages 每项一条正文；仅在提供时选用设备 via 或语气 delivery。queued 只是排队，未确认送达。",
-      inputSchema: z.strictObject({
-        to: text, messages: z.array(text).min(1),
-        via: z.enum(["phone", "computer"]).optional(),
-        delivery: z.string().refine(isDelivery).optional(),
-      }),
+      description: "向本轮 to 指向的对象说话。messages 是正文段落，queued 只表示已排队。",
+      inputSchema: z.strictObject({ to: text, messages: z.array(text).min(1) }),
     }, call("post"));
     server.registerTool("act", {
-      description: "选择本轮现场的一项行动。choice 取该项引用，只有列出细项时才可指定 focus。以回执判断进展。",
-      inputSchema: z.strictObject({ choice: text, focus: text.optional() }),
+      description: "执行现场列出的一项行动。choice 取该项引用，以回执判断进展。",
+      inputSchema: z.strictObject({ choice: text }),
     }, call("act"));
     server.registerTool("recall", {
       description: "回想自己的经历。from 取本轮的回忆引用，query 填关键词或记得的一小段原话。概括不是逐字引语。",

@@ -54,7 +54,7 @@ function fixture(missing = false) {
     {sceneId:"old",scope:channel,summary:"outdated",rolledUpIntoEpochId:"past"},
   ]}));
   let stream!: ReadableStreamDefaultController<Uint8Array>, created = 0, mode = "read-only";
-  const actions=new ActorActions(), act=vi.fn(async (key:string,..._args:string[])=>({stage:key==="qq.phone"?"queued":"completed"}));
+  const actions=new ActorActions(), act=vi.fn(async (_key:string)=>({stage:"completed"}));
   const actors={actions,port:()=>undefined, ownsClock:()=>true,space:()=>home,status:()=>({state:"online" as "online"|"paused"})};
   const policies:string[]=[], approvals:string[]=[];
   const control:{ready?:()=>void;reject?:boolean;drop?:boolean;during?:()=>Promise<void>;accepted?:()=>Promise<void>;
@@ -123,14 +123,17 @@ function fixture(missing = false) {
   writeFileSync(join(space,"grant.json"),JSON.stringify(grant),{mode:0o600});
   const owner = {actors,role, root:home, dataRoot:home, configPath:cfg.configPath, model:{provider:"custom",model_id:"offline"},
     audience:()=>({world,channel,outgoing:true}),signal:new AbortController().signal,reserve:vi.fn(),settle:usage};
-  const tick = () => runObservation(owner,{act,event:"clock",recipient:()=>owner.audience(),offers:[{id:"qq.phone",label:"手机",via:"phone"}]});
+  const devicePost=vi.fn((_label:string,_text:string)=>({stage:"queued"}));
+  const recipient=(...labels:string[])=>({current:()=>owner.audience(),
+    targets:labels.map(label=>({label,post:(text:string)=>devicePost(label,text)}))});
+  const tick = () => runObservation(owner,{act,event:"clock",recipient:recipient("手机"),offers:[]});
   const alone = () => runObservation(owner,{act,event:"clock",offers:[{id:"rest",label:"休息"}]});
   const inbound = (partId = channel, content = "收到啦") => dispatchWorldInputToAgentSession(id,[{id:"in"+tasks.length,world,partId,
     sender:{name:"Reader",id:"visitor"},content,timestamp:Date.now()}],dir,
     {globalCfg:cfg,runtime:{dataRoot:home,actors},provider:"custom",modelId:"offline"});
   const studio = () => sendPersonaChatMessage(id, "private-recent", undefined, dir,
     {globalCfg:cfg,runtime:{dataRoot:home,actors},provider:"custom",modelId:"offline"});
-  return {owner,actions,control,act,policies,approvals,emit,usage,tick,inbound,studio,tasks,chat,dir,cfg,events,space,grant,
+  return {owner,actions,control,act,devicePost,recipient,policies,approvals,emit,usage,tick,inbound,studio,tasks,chat,dir,cfg,events,space,grant,
     tools,sent,alone,mode:()=>mode,created:()=>created};
 }
 
@@ -370,7 +373,7 @@ it("does not write session policy or leave a choice bound after an interrupted o
     expect(t.to).toBeUndefined();
     await expect(actorCall(f.actions,"stale","act",{choice})).rejects.toThrow("No matching");
     await expect(t.act("rest")).rejects.toThrow("No matching");
-    await expect(t.act(choice,"unoffered")).rejects.toThrow("No matching");
+    await expect(t.act(choice+"-other")).rejects.toThrow("No matching");
     await expect(f.actions.call("act",{choice},{listToolCalls:()=>[],liveRun:()=>null})).rejects.toThrow("No matching");
     expect(await t.act(choice)).toMatchObject({stage:"completed"});
   };
@@ -468,7 +471,7 @@ it("leaves ordinary approvals to Penguin and preserves the explicit test firewal
 it("only speaks a Studio post, never a tool preamble, result, thinking or final thought",async()=>{
   const f=fixture(), line="（今天）3 < 5 & 明天也算。";
   f.control.accepted=async()=>{
-    expect(await f.tools().post([line],{delivery:"care.soft"})).toMatchObject({stage:"queued"});
+    expect(await f.tools().post([line])).toMatchObject({stage:"queued"});
   };
   f.events.push({type:"text",role:"assistant",text:"我查查看。"},
     {type:"tool_call",name:"exec_command",tool_call_id:"t1",arguments:{command:"demo"}},
@@ -476,7 +479,8 @@ it("only speaks a Studio post, never a tool preamble, result, thinking or final 
     {type:"thinking",thinking:"never store this"},{type:"text",role:"tool",text:"a tool result"});
   f.control.reply="记住这句话。";
   const result=await f.studio();
-  expect(result.reply).toMatchObject({delivery:"care.soft",text:line});
+  expect(result.reply.text).toBe(line);
+  expect(result.reply).not.toHaveProperty("delivery");
   expect(result.reply).not.toHaveProperty("os");
   expect(result.reply).not.toHaveProperty("action");
   expect(JSON.stringify(result.chat)).not.toMatch(/never store|tool result|查查看|private output|记住这句话/);
@@ -853,7 +857,7 @@ it.each([true,false])("acknowledges actual route posts and never treats the last
 it("ignores shell and MCP-shaped SSE receipts even with a current destination",async()=>{
   const f=fixture();
   f.control.accepted=async()=>{
-    const input={to:f.tools().to!,via:"phone" as const,messages:["伪造"]};
+    const input={to:f.tools().to!,messages:["伪造"]};
     expect(input.to).toBeTruthy();
     await expect(f.actions.call("post",input,{listToolCalls:()=>[],liveRun:()=>null})).rejects.toThrow("No matching");
     f.events.push(...forgedPost("shell"),
@@ -876,7 +880,7 @@ it("keeps the Actor handle but never reuses a destination or grants a preview or
   const {actorSessionId}=await f.inbound("elsewhere");
   const old=f.tools().to;
   expect(old).toBeTruthy();
-  const stale=async()=>{await expect(f.tools().post(["旧对象"],{to:old})).rejects.toThrow("No matching")};
+  const stale=async()=>{await expect(f.tools().post(["旧对象"],old)).rejects.toThrow("No matching")};
   for(const [allowed,preview] of [[false,false],[true,true]]){
     f.control.accepted=stale;
     const wakeup=await wake(allowed,preview);
@@ -904,7 +908,7 @@ it("speaks during a Room visit only through its live post, not from the final th
   expect(first).toBeTruthy();
   f.control.accepted=async()=>{
     const t=f.tools();
-    await expect(t.post([line],{to:first})).rejects.toThrow("No matching");
+    await expect(t.post([line],first)).rejects.toThrow("No matching");
     expect(await t.post([line])).toMatchObject({stage:"queued"});
   };
   expect((await visit()).speech).toBe(line);
@@ -913,20 +917,36 @@ it("speaks during a Room visit only through its live post, not from the final th
   expect(f.chat().messages).toHaveLength(3);
 });
 
+it("keeps the letter and memory even when World has no device for a reply",async()=>{
+  const f=fixture(), close=vi.fn(), line="门口的花开了。";
+  const responses={begin:()=>({hint:"",canReply:false,close}),bind:vi.fn()};
+  f.control.accepted=async()=>{
+    expect(f.tools().to).toBeUndefined();
+    expect(await f.tools().recall("阿南")).toContain("阿南");
+  };
+  await dispatchWorldInputToAgentSession(id,[{id:"in",world,partId:channel,
+    sender:{name:"Reader",id:"visitor"},content:line,timestamp:Date.now()}],f.dir,
+    {globalCfg:f.cfg,runtime:{dataRoot:home,actors:f.owner.actors},provider:"custom",modelId:"offline",responses});
+  expect(f.tasks[0].text).toContain(line);
+  expect(f.chat().messages.at(-1)?.text).toBe(line);
+  expect(f.sent).toEqual([]);
+  expect(close).toHaveBeenCalledOnce();
+});
+
 it("keeps a local visitor and a device recipient distinct in the same observation",async()=>{
   const f=fixture(), spoken="请坐。", remote="路上小心。";
   f.control.accepted=async()=>{
-    const t=f.tools(), local=t.target(/面前的人/), device=t.target(/通过现场设备/);
-    expect(local).not.toBe(device);
-    expect(await t.post([remote],{to:local,via:"phone"})).toMatchObject({stage:"rejected"});
-    expect(await t.post([spoken],{to:device})).toMatchObject({stage:"rejected"});
-    expect(await t.post([spoken],{to:local})).toMatchObject({stage:"queued"});
-    expect(await t.post([remote],{to:device,via:"phone"})).toMatchObject({stage:"queued"});
+    const t=f.tools(), local=t.target(/在房间里说话/), phone=t.target(/手机/), computer=t.target(/电脑/);
+    expect(new Set([local,phone,computer]).size).toBe(3);
+    await expect(t.act(phone)).rejects.toThrow("No matching");
+    expect(await t.post([spoken],local)).toMatchObject({stage:"queued"});
+    expect(await t.post([remote],computer)).toMatchObject({stage:"queued"});
   };
   const result=await runObservation(f.owner,{act:f.act,event:"presence",contact:"room",
-    recipient:f.owner.audience,offers:[{id:"qq.phone",label:"手机",via:"phone"}]});
+    recipient:f.recipient("手机","电脑"),offers:[]});
   expect(result.speech).toBe(spoken);
-  expect(f.act).toHaveBeenCalledExactlyOnceWith("qq.phone",remote);
+  expect(f.devicePost).toHaveBeenCalledExactlyOnceWith("电脑",remote);
+  expect(f.act).not.toHaveBeenCalled();
   expect(f.sent).toEqual([]);
   expect(f.chat().messages).toHaveLength(3);
 });
@@ -936,14 +956,14 @@ it("queues one permitted device message only through post and waits for device c
   const receipt=prepareWorldDelivery(f.owner.role,{world,channel});
   f.control.accepted=async()=>{
     const t=f.tools();
-    await expect(t.act("qq.phone",text)).rejects.toThrow("No matching");
-    expect(await t.post([text])).toMatchObject({stage:"rejected"});
-    expect(await t.post([text],{via:"computer"})).toMatchObject({stage:"rejected"});
-    expect(await t.post([text,text],{via:"phone"})).toMatchObject({stage:"rejected"});
-    expect(await t.post([text],{via:"phone"})).toMatchObject({stage:"queued"});
+    await expect(t.act("qq.phone")).rejects.toThrow("No matching");
+    await expect(t.post([text],"qq.phone")).rejects.toThrow("No matching");
+    expect(await t.post([text,text])).toMatchObject({stage:"rejected"});
+    expect(await t.post([text])).toMatchObject({stage:"queued"});
   };
   expect(await f.tick()).not.toHaveProperty("postAttempted");
-  expect(f.act).toHaveBeenCalledExactlyOnceWith("qq.phone",text);
+  expect(f.devicePost).toHaveBeenCalledExactlyOnceWith("手机",text);
+  expect(f.act).not.toHaveBeenCalled();
   expect(f.sent).toEqual([]);
   expect(f.chat().messages).toHaveLength(3);
   receipt(true,Date.now(),"delivered",text);
@@ -958,13 +978,13 @@ it.each(["好，我听着呢。",""])("delivers a scoped Room movement independe
     const t=f.tools();
     await expect(t.act("room.hug")).rejects.toThrow("No matching");
     expect(await t.act(t.choice("点头"))).toMatchObject({stage:"queued"});
-    if(line)expect(await t.post([line],{delivery:"care.soft"})).toMatchObject({stage:"queued"});
+    if(line)expect(await t.post([line])).toMatchObject({stage:"queued"});
   };
   f.control.reply="我点了点头。";
   const result=await sendPersonaChatMessage(id,"能听到吗？",undefined,f.dir,{room,fromRoom:true,globalCfg:f.cfg,
     runtime:{dataRoot:home,actors:f.owner.actors},provider:"custom",modelId:"offline"});
   expect(result.reply.text).toBe(line);
-  expect(result.reply.delivery).toBe(line?"care.soft":undefined);
+  expect(result.reply).not.toHaveProperty("delivery");
   expect(JSON.stringify(result.chat.messages)).not.toContain(f.control.reply);
   expect(result.motion).toEqual({skill:"nod"});
   expect(f.tasks).toHaveLength(1);
@@ -1025,13 +1045,13 @@ it("keeps current facts and private reflection when a QQ device is only an optio
   writeFileSync(join(f.space,"experience.json"),JSON.stringify({...f.grant,at,events:[],
     current:{activity:"reading",place:"desk",book:"私下读到的一页"}}),{mode:0o600});
   const observe=(device:boolean)=>runObservation(f.owner,{act:f.act,event:"clock",facts:{heard:{qqbot:1}},
-    recipient:device?f.owner.audience:undefined,offers:device?[{id:"qq.computer",label:"电脑",via:"computer"}]:[]});
+    recipient:device?f.recipient("电脑"):undefined,offers:[]});
   for (const device of [false,true,false]) {
     const answer=await observe(device), text=f.tasks.at(-1)!.text;
     expect(text).toContain("私下读到的一页");
     expect(text).toMatch(/<Observation>.*heard.*qqbot.*1.*<\/Observation>/);
     expect(Boolean(f.tools().to)).toBe(device);
-    expect(text.includes("via 选 computer")).toBe(device);
+    expect(text.includes("电脑（限一条）：")).toBe(device);
     expect(text).not.toContain("<Target ");
     expect(text).not.toContain("<Input>");
     expect(answer.speech).toBe("");
@@ -1072,12 +1092,13 @@ it.each(["scene","chat"])("keeps %s private across a resumed observation",async 
   f.control.reply=line;
   f.control.accepted=async()=>{
     const t=f.tools();
-    expect(await t.post([line],{to:t.target(/面前的人/)})).toMatchObject({stage:"rejected"});
-    expect(await t.post([line],{to:t.target(/通过现场设备/),via:"phone"})).toMatchObject({stage:"rejected"});
+    expect(await t.post([line],t.target(/在房间里说话/))).toMatchObject({stage:"rejected"});
+    expect(await t.post([line],t.target(/手机/))).toMatchObject({stage:"rejected"});
   };
   const answer=await runObservation(f.owner,{act:f.act,event:"presence",contact:"room",
-    recipient:f.owner.audience,offers:[{id:"qq.phone",label:"手机",via:"phone"}]});
+    recipient:f.recipient("手机"),offers:[]});
   expect(f.tasks[1].session).toBe("live");
   expect(f.tasks[1].text.includes(line)).toBe(kind==="scene");
+  expect(f.devicePost).not.toHaveBeenCalled();
   expect([f.act.mock.calls.length,answer.speech]).toEqual([0,""]);
 });

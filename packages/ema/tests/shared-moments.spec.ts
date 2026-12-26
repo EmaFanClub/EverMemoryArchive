@@ -8,14 +8,15 @@ const world={world:"garden",channel:"plot",account:"npc",people:["guest","same-g
 const t=Date.UTC(2026,11,19,9);
 type Window=ReturnType<typeof sharedWorldTurn>;
 const live=()=>{};
-const draw=(w:Window)=>w?.choices.find(c=>c.label==="记录已发出的邀请：draw");
-const response=(w:Window,ref=1)=>w?.choices.find(c=>c.label.startsWith("记录对方")&&c.label.endsWith("（#"+ref+"）"));
+const choice=(w:Window,label:string)=>w?.choices.find(c=>c.label===label);
+const draw=(w:Window)=>choice(w,"记录已发邀请：今晚 draw");
+const response=(w:Window,ref=1,reply="明确答应")=>choice(w,"记录对方"+reply+"：今晚 draw（#"+ref+"）");
 function offer(w:Window,posted:boolean,at:number){
- draw(w)?.run(live,"今晚");
+ draw(w)?.run(live);
  return w?.finish(posted,at);
 }
-function answer(w:Window,focus:string,at:number){
- response(w)?.run(live,focus);
+function answer(w:Window,reply:string,at:number){
+ response(w,1,reply)?.run(live);
  return w?.finish(false,at);
 }
 function fixture(){
@@ -31,7 +32,7 @@ function fixture(){
  const b=actorBinding(dir,"p","private",root)!;
  const input=(at:number,id=String(at),sender="guest")=>({at,inputs:[{at,sender,id,content:"来信秘密花园"}]});
  const turn=(at:number,id?:string,sender?:string)=>sharedWorldTurn(b,world,input(at,id,sender));
- const reply=(i:number,focus:string)=>answer(turn(t+i),focus,t+i);
+ const reply=(i:number,label:string)=>answer(turn(t+i),label,t+i);
  return {state,save,b,grant,input,turn,reply,read:(now=t+500)=>sharedRecall(b,now),close:()=>rmSync(root,{recursive:true,force:true})};
 }
 it("a received answer is distinct from an actual offer; before/during/past are observations",()=>{
@@ -42,6 +43,7 @@ it("a received answer is distinct from an actual offer; before/during/past are o
   expect(offer(f.turn(t+2),true,t+2)).toBe(true);
   expect(f.read()[0]?.state).toBe("offered");
   expect(f.reply(3,"明确答应")).toBe(true);
+  expect(response(f.turn(t+4))).toBeUndefined();
   expect(f.read()[0]).toMatchObject({from:"garden",activity:"draw",state:"accepted",period:"before",before:"offered"});
   expect(f.read(t+3600000)[0]?.period).toBe("during");
   expect(f.read(t+9*3600000)[0]?.period).toBe("past");
@@ -111,24 +113,35 @@ it("only a real task call and an acknowledged invitation produce a shared memory
   expect(sharedHint(a,"world")).not.toMatch(/<Shared:|penguin|invite offer/);
   expect(a).not.toHaveProperty("invite");
   expect(a).not.toHaveProperty("commit");
-  expect(a.choices).toHaveLength(2);
+  expect(a.choices.map(c=>c.label)).toEqual(["draw","swim"].flatMap(activity=>
+   ["一会儿","今天","今晚","明天","明晚","改天"].map(when=>"记录已发邀请："+when+" "+activity)));
   const pick=draw(a)!;
-  expect(pick.focus).toContain("今晚");
-  expect(pick.run(live)).toBeUndefined();
-  expect(pick.run(live,"secret")).toBeUndefined();
-  expect(()=>pick.run(()=>{throw Error("expired");},"今晚")).toThrow("expired");
-  expect(pick.run(live,"今晚")).toEqual({stage:"queued"});
-  expect(pick.run(live,"明天")).toBeUndefined();
+  expect(Object.keys(pick).sort()).toEqual(["label","run"]);
+  expect(()=>pick.run(()=>{throw Error("expired");})).toThrow("expired");
+  expect(pick.run(live)).toEqual({stage:"queued"});
+  expect(choice(a,"记录已发邀请：明天 draw")!.run(live)).toBeUndefined();
   expect(b.finish(true,t+1)).toBe(false);
-  expect(draw(b)?.run(live,"今晚")).toBeUndefined();
+  expect(draw(b)!.run(live)).toBeUndefined();
   expect(a.finish(false,t+2)).toBe(false);
   const c=f.turn(t+3)!;
   expect(offer(c,true,t+3)).toBe(true);
   expect(c.finish(true,t+4)).toBe(false);
   const d=f.turn(t+5)!;
   expect(response(d,99)).toBeUndefined();
-  expect(response(d)?.run(live,"明确答应")).toEqual({stage:"queued"});
+  expect(response(d)?.run(live)).toEqual({stage:"queued"});
   expect(d.finish(false,t+5)).toBe(true);
+ }finally{f.close();}
+});
+it("binds the chosen activity and time once even when the grant repeats an activity",()=>{
+ const f=fixture();
+ try{
+  f.save("shared-access",{...f.grant,activities:["swim","swim"]});
+  const w=f.turn(t)!;
+  expect(w.choices).toHaveLength(6);
+  expect(draw(w)).toBeUndefined();
+  expect(choice(w,"记录已发邀请：明晚 swim")?.run(live)).toEqual({stage:"queued"});
+  expect(w.finish(true,t)).toBe(true);
+  expect(f.read()[0]).toMatchObject({activity:"swim",when:"tomorrowNight",state:"offered"});
  }finally{f.close();}
 });
 it("retires only the invitation whose withdrawal was actually delivered",()=>{
@@ -138,8 +151,8 @@ it("retires only the invitation whose withdrawal was actually delivered",()=>{
   expect(offer(f.turn(t+1),true,t+1)).toBe(true);
   for(const [i,posted] of [[2,false],[3,true]] as const){
    const w=f.turn(t+i)!;
-   const withdraw=w.choices.find(c=>c.label.startsWith("记录我已撤回")&&c.label.endsWith("（#1）"))!;
-   expect(withdraw.run(live,"今晚")).toBeUndefined();
+   const withdraw=choice(w,"记录已撤回：今晚 draw（#1）")!;
+   expect(Object.keys(withdraw).sort()).toEqual(["label","run"]);
    expect(withdraw.run(live)).toEqual({stage:"queued"});
    expect(w.finish(posted,t+i)).toBe(posted);
    expect(f.read().find(row=>row.ref===1)?.state).toBe(posted?"withdrawn":"offered");

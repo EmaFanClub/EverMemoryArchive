@@ -35,7 +35,7 @@ World 和宿主各有自己的事件循环。适配器执行同步操作时，Pe
 | 工坊 [`GET /world-config`](../../packages/use-ema/src/routes/world-budget.ts#L123) | `server.activeWorlds` 来自宿主当前持有的适配器清单。外部连接另看实时状态，例如 QQ 网关就绪时 `live.qqbot.gatewayState` 为 `ready` |
 | [`ActorHost.status`](../../packages/use-ema/src/services/actor-host.ts#L101) | 指定角色未托管、暂停、启动中、在线或离线。工坊的 `/health` 只反映插件自身的状态 |
 
-插件只为[确认归属的 EMA 角色](../../packages/use-ema/src/services/actor-mcp-config.ts#L17)接入本机 MCP 工具，不给 Teacher 或同名的其他 Agent 安装。`post`、`act`、`recall` 的定义保持稳定；收件对象、可选动作和记忆来源由[当前任务](actor.md#提交与回执)提供。初次接入或服务端口改变时，下一轮重开[模型会话句柄](actor.md#游标与传输)，保留角色记录。
+插件只为[确认归属的 EMA 角色](../../packages/use-ema/src/services/actor-mcp-config.ts#L17)接入本机 MCP 工具，不给 Teacher 或同名的其他 Agent 安装。Penguin 在建立模型会话时识别[发言、行动和回忆](actor.md#任务与回复)三种工具，[当前任务](actor.md#提交与回执)再提供可达的对象、具体行动和记忆来源。初次接入、服务端口或工具定义改变时，下一轮重开[模型会话句柄](actor.md#游标与传输)，保留角色记录。
 
 `ema world` 是命令行客户端，`ls`、`get`、`post` 和 `defer` 都不启动监听服务。`ema world post` 供人工操作，角色[在 QQ 发言](world.md#qq-来信与主动联系)则使用 MCP 工具。未指定 `--url` 时，客户端[查找正在运行的宿主](../../packages/ema/src/world-connection.ts#L218)，找不到就报离线。QQ 的 [`status --no-probe`](../../packages/ema-world-qqbot/src/cli.ts#L173) 只检查配置。
 

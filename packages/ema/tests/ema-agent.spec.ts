@@ -3,7 +3,6 @@ import {
   buildEmaSystemPrompt,
   buildEmaAgentsMd,
   generateEmaAgent,
-  DEFAULT_EMA_CONFIG,
 } from "../src/prompts/ema-agent.js";
 import { EMA_AGENT_PRESETS } from "../src/prompts/presets.js";
 
@@ -14,10 +13,10 @@ describe("EMA Agent System Prompt Generation", () => {
       "We build lifelong AI companions that grow, remember, and evolve with you.",
     );
     expect(prompt).toContain("Ema");
-    expect(prompt).toMatch(/mcp__ema__post.*没有 to 就不发.*只留给自己/);
-    expect(prompt).toMatch(/mcp__ema__act.*choice.*focus/);
-    expect(prompt).toMatch(/mcp__ema__recall.*from.*query.*关键词/);
-    expect(prompt).not.toMatch(/sceneId|epochId|ema memory|ema schedule|exec_command/);
+    expect(prompt).toMatch(/mcp__ema__post\(\{to, messages\}\).*没给就不发.*只留给自己/);
+    expect(prompt).toMatch(/mcp__ema__act\(\{choice\}\).*回执/);
+    expect(prompt).toMatch(/mcp__ema__recall\(\{from, query\}\).*关键词/);
+    expect(prompt).not.toMatch(/\b(?:via|delivery|focus)\b|sceneId|epochId|ema memory|ema schedule|exec_command/);
   });
 
   it("customizes agent name, role, warmth, and guidelines", () => {
@@ -45,6 +44,7 @@ describe("EMA Agent System Prompt Generation", () => {
     expect(agentsMd).toContain("# Lumi — Curious Explorer");
     expect(agentsMd).toContain("EverMemoryArchive (EMA)");
     expect(agentsMd).toContain("Memory & Relationship Rules");
+    expect(agentsMd).not.toContain("mcp__ema__");
   });
 
   it("generates complete package with metadata", () => {

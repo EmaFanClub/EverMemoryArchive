@@ -4,23 +4,16 @@ import { V, arm, around, bank, pitch, yaw, ease, blend, clamp } from "./math.mjs
 // constraints are not rerouted to a generic standing talk animation.
 export function roomGesture(s, visitor, fish) {
   const b = s.house?.beat;
-  if (!b || s.house.local || s.rehearsal || s.daily || !fish.head) return;
+  if (!b?.kind || s.house.local || s.rehearsal || s.daily || !fish.head) return;
   const t = s.now - b.start;
   const w =
     ease(0, 0.29, t) *
     (1 - ease(1.42, 2.27, t)) *
     (b.out == null ? 1 : 1 - ease(0, 0.29, s.now - b.out));
   if (!(w > 0)) return;
-  const a = s.activities?.actors?.[1],
-    [tone, strength] = (b.delivery ?? "").split(".");
+  const a = s.activities?.actors?.[1];
   if (a?.task === "nap") return;
-  const feel = w * (strength === "soft" ? 0.55 : 1);
-  if (tone === "joy" || tone === "care" || b.kind === "smile")
-    fish.smile = Math.max(fish.smile ?? 0, feel * (tone === "care" ? 0.31 : 0.73));
-  if (tone === "surprise") fish.head.multiply(pitch(-0.085 * feel));
-  if (tone === "sadness") fish.head.multiply(pitch(0.09 * feel));
-  if (tone === "anger") fish.low = Math.max(fish.low ?? 0, 0.17 * feel);
-  if (!b.kind) return;
+  if (b.kind === "smile") fish.smile = Math.max(fish.smile ?? 0, 0.73 * w);
   if (!s.house.attention && !s.house.speechFocus && !s.house.pair && fish.hip && visitor.hip) {
     const d = visitor.hip.clone().sub(fish.hip);
     const f = V(0, 0, 1).applyQuaternion(fish.head);

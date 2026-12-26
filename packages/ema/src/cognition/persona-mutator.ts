@@ -14,7 +14,6 @@ import { parse as parseToml } from "smol-toml";
 import { loadEmaGlobalConfig } from "../config.js";
 import type { DialogueMode } from "./profile.js";
 import { prefixMemory } from "./actor-memory.js";
-import { ACTOR_TOOLS } from "../prompts/ema-agent.js";
 
 export const ACTOR_MEMORY_MARKER = "<!-- EMA_SCOPED_MEMORY_V1 -->";
 export const NATIVE_DIALOGUE_MARKER = "<!-- EMA_DIALOGUE_NATIVE_V1 -->";
@@ -427,7 +426,6 @@ ${exemplarsSection}`;
 
 ## 7. 情景记忆索引
 ${options?.foreground ? ACTOR_MEMORY_MARKER + "\n" : ""}以下是你（${personality.name}）与${protagonist}及同伴的经历摘要，不是逐字原话。
-${ACTOR_TOOLS.recall}
 
 ${memories.join("\n") || "当下可见的经历随情境提供。"}`;
 
@@ -453,12 +451,6 @@ ${memories.join("\n") || "当下可见的经历随情境提供。"}`;
 
   return `${identity}${assistedStyle}
 ${memory}
-
----
-
-## 8. 对话与行动
-${ACTOR_TOOLS.post}
-${ACTOR_TOOLS.act}
 ${preservedSuffix}`;
 }
 

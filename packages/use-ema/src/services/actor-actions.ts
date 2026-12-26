@@ -4,17 +4,16 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { EmaInput, postWorldMessages } from "@prism-shadow/EverMemoryArchive";
 import type { PenguinRunningTools } from "../index.js";
 
-export type PostInput = { to: string; messages: string[]; via?: "phone" | "computer"; delivery?: string };
-export type ActInput = { choice: string; focus?: string };
+export type PostInput = { to: string; messages: string[] };
+export type ActInput = { choice: string };
 export type RecallInput = { from: string; query: string };
 type Input = PostInput | ActInput | RecallInput;
 export type ActorTool = "post" | "act" | "recall";
 export type Choice = {
   label: string;
-  focus?: readonly string[];
-  run(check: () => void, focus?: string): unknown;
+  run(check: () => void): unknown;
 };
-export type Speak = (input: PostInput, check: () => void) => Promise<unknown>;
+export type Speak = (messages: string[], check: () => void) => Promise<unknown>;
 type Grants = {
   posts?: ReadonlyMap<string, Speak>;
   choices: ReadonlyMap<string, Choice>;
@@ -31,17 +30,17 @@ type Task = Grants & {
 function resolve(task: Grants, tool: ActorTool, input: Input) {
   if (tool === "post" && "to" in input) {
     const send = task.posts?.get(input.to);
-    if (send) return (check: () => void) => send(input, check);
+    if (send) return (check: () => void) => send(input.messages, check);
   }
   if (tool === "recall" && "from" in input && task.memory.from === input.from)
     return () => task.memory.recall(input.query);
   if (tool === "act" && "choice" in input) {
     const choice = task.choices.get(input.choice);
-    if (choice && (input.focus === undefined || choice.focus?.includes(input.focus)))
+    if (choice)
       return async (check: () => void) => {
         // An earlier call in the same task may already have changed the scene.
         if (task.choices.get(input.choice) !== choice) throw Error("Expired EMA choice");
-        return (await choice.run(check, input.focus)) ?? { stage: "rejected", reason: "unavailable" };
+        return (await choice.run(check)) ?? { stage: "rejected", reason: "unavailable" };
       };
   }
   return undefined;

@@ -12,9 +12,9 @@
 
 **角色的表达先属于她自己。** 朋友去接电话时，她可以在自己的上文里留一句「等她回来，再一起读完这页」。这样的[私语](memory.md#角色的私有表达)叫 OS。没有 Teacher 在场也一样，不必调用工具、遵循固定格式或每轮都写字。
 
-- **发言。** 在工坊私聊、Room 和 QQ，她都要用 `post` 明确[向谁说什么](world.md#行动与回执)。任务结束时的普通文字不会自动送出。
-- **行动。** 她可以用 `act` 请求[点头](../../packages/use-ema/src/services/room-turn.ts#L36)，不说一句话。`queued` 表示请求已排队，动作是否执行由 Room 确认。
-- **回忆。** 记不清约定时，她可以用 `recall` [查找自己的经历](memory.md#近期对话的选取)。即使本轮没有收件对象，她[仍能回想和行动](../../packages/use-ema/tests/actor-mcp-session.spec.ts#L125)。
+- **发言。** 用 [`post({to, messages})`](#http:角色的对外发言) 决定[向谁说什么](world.md#行动与回执)。任务结束时的普通文字不会自动送出。
+- **行动。** 用 [`act({choice})`](#http:现场行动与回忆) 选择一项具体行动。例如，她可以只请求[点头](../../packages/use-ema/src/services/room-turn.ts#L36)，不说一句话。`queued` 表示请求已排队，动作是否执行由 Room 确认。
+- **回忆。** 记不清约定时，用 [`recall({from, query})`](#http:现场行动与回忆) [查找自己的经历](memory.md#近期对话的选取)。即使本轮没有收件对象，她[仍能回想和行动](../../packages/use-ema/tests/actor-mcp-session.spec.ts#L125)。
 
 **提交**是宿主把本轮能确认的记录和处理进度一起写入本地会话。私聊任务正常结束而没有发言，可以提交空回复。断流留下的空文本不算沉默。
 
@@ -47,7 +47,7 @@
 | 回合状态 | 推进条件 | 失败与并发 |
 | --- | --- | --- |
 | 排队 | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 接收请求，取得同一角色的执行权才开始准备 | 前一轮失败不阻塞下一轮。排队中的观察若已取消，轮到它时直接退出 |
-| 准备 | 宿主读日志，决定是否续用模型会话，在 `beforeSubmit` 核验绑定并登记本轮工具 | 托管观察在出队时和预算预扣前复查事实；过期就以 `expired` 退出，不预扣也不发任务 |
+| 准备 | 宿主读日志，决定是否续用模型会话，在 `beforeSubmit` 核验绑定并登记本轮可用的引用 | 托管观察在出队时和预算预扣前复查事实；过期就以 `expired` 退出，不预扣也不发任务 |
 | 等接单 | 默认由 Penguin 接单，`POST /api/sessions/{id}/tasks` 成功返回后触发 [`PersistentSessionOptions`](../../packages/ema/src/cognition/sse-stream.ts) 的 `onSubmitted`。使用可选的 [`SessionHost`](../../packages/use-ema/src/services/actor-context.ts) 时以 `host.run` 成功为准 | 打开事件流和预算预扣都不算接单。请求被拒，注意力不消费这批观察 |
 | 执行中，调用工具 | 角色选择操作，执行方把拒绝、排队、开始或完成等结果交回同一任务，角色可以接着判断 | 工具拒绝不等于任务失败；已发生的效果不因后续断流而撤销 |
 | 执行中，等待结束 | Penguin 主任务的最后一次请求成功且不再调用工具，收到 `task_end` 后回到 `idle`。没有任务标记的旧事件流须先见到本轮运行或输出，再回到 `idle`。可选的 `SessionHost` 以 `completed` 为准 | [空闲不等于成功](../../packages/ema/tests/actor-limits.spec.ts#L81)。取消、重试耗尽、超时或提前断流留下的半句不提交。上下文压缩的摘要也不是回复 |
@@ -62,12 +62,12 @@
 
 | 入口 | 本地提交 | 外部确认 |
 | --- | --- | --- |
-| [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) 处理工坊与 Room 的私聊 | 来信和 `post` 选定的答复成对提交；[未发言就记空回复](../../packages/use-ema/tests/actor-observation.spec.ts#L499)。有回合编号时，完成标记与这对消息、游标一起提交 | Room 核对当下许可并执行动作。聊天记录不能证明对方看到了点头 |
+| [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) 处理工坊与 Room 的私聊 | 来信和 `post` 选定的答复成对提交；[未发言就记空回复](../../packages/use-ema/tests/actor-observation.spec.ts#L503)。有回合编号时，完成标记与这对消息、游标一起提交 | Room 核对当下许可并执行动作。聊天记录不能证明对方看到了点头 |
 | [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts) 处理 World 来信、延迟或空闲唤醒 | 正常结束时，来信、原频道逐条确认的发言和游标一起提交。唤醒不伪造来信 | 第一条确认就[通知输入队列](../../packages/use-ema/src/services/world-dispatch.ts#L95)，不等模型结束。平台接受不证明人已读 |
-| [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 处理来访、变化或定时观察 | 不补来信，可以只更新游标 | [当面发言](../../packages/use-ema/tests/actor-observation.spec.ts#L898)须由原客户端确认展示；设备草稿在提交后还要重新核验 |
+| [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 处理来访、变化或定时观察 | 不补来信，可以只更新游标 | [当面发言](../../packages/use-ema/tests/actor-observation.spec.ts#L902)须由原客户端确认展示；设备草稿在提交后还要重新核验 |
 | [`prepareWorldDelivery`](../../packages/use-ema/src/services/chat-session.ts) 返回的回调收到设备确认 | 核对发送时的会话代次，单独追加已确认的发言，不开启新任务，不推进前台游标 | [主动联系 QQ](world.md#qq-来信与主动联系)时，设备投递结果不明不自动补发 |
 
-[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 将任务结果交给发起方提交。宿主按世界、频道和平台消息编号去重。[事件流里看似成功的工具输出](../../packages/use-ema/tests/actor-observation.spec.ts#L853)不能替代发送回执，[角色的私语](memory.md#角色的私有表达)也不算对外发言。
+[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 将任务结果交给发起方提交。宿主按世界、频道和平台消息编号去重。[事件流里看似成功的工具输出](../../packages/use-ema/tests/actor-observation.spec.ts#L857)不能替代发送回执，[角色的私语](memory.md#角色的私有表达)也不算对外发言。
 
 ## 游标与传输
 
@@ -80,7 +80,7 @@
 | `seen`、`late` | `seen` 是提交后日志的长度，`late` 标记已经写入但本轮尚未见到的区间。两者都不表示收件人已读 |
 | `episodes` | 已提供的生活片段摘要。复用时可省去相同的片段；内容变化不会迫使角色更换句柄 |
 
-**工具和现场分开。** `post`、`act`、`recall` 随会话登记。换了交谈对象、走到别处，改变的是本轮的收件对象和可选行动，不必重新登记工具。旧版只认识 `post` 的会话会[重新连接一次](../../packages/use-ema/tests/actor-mcp-config.spec.ts#L38)，沿用原来的逻辑 ID 和聊天记录。
+**工具和现场分开。** 换了交谈对象、走到别处，改变的是本轮可用的引用，不必重新登记工具。宿主把[工具说明的摘要](../../packages/use-ema/src/services/actor-context.ts#L126)计入模型会话的绑定。本次升级更新了工具说明，即使工具名称没变，也会[重新连接一次](../../packages/use-ema/tests/actor-mcp-config.spec.ts#L38)，沿用原来的逻辑 ID 和聊天记录。
 
 **普通回合。** 模型可能已经收到任务，宿主却没收到应答。为免下次接上未提交的对话，[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 在预检通过后、复用前从存档移除句柄，保留逻辑 ID、已处理位置和对话。只有 [`runActorSession`](../../packages/ema/src/cognition/actor-session.ts) 的结果成功提交，存档才重新记下句柄。成功但没有台词也一样。
 
@@ -100,9 +100,9 @@
 - **查询旧会话返回 404。** [`PenguinServerLLMClient.runInPersistentSession`](../../packages/ema/src/cognition/llm-client.ts) 确认句柄已失效后新建会话。宿主用本轮开始时的同一份快照，在相同字节上限内恢复上文，仍只发一次任务。忙碌或临时网络故障不触发这条路径。
 - **任务已发起但未提交。** 请求结果不明、接单后超时断流或本地写入失败时，下一轮从已提交记录接起，不复用这次的句柄。旧任务不能借它调用下一轮的工具。
 
-**发帖后断流。** QQ 已确认发出「稍等」，随后模型断流。若聊天未重置，宿主会[单独保存来信和已确认的发言](../../packages/use-ema/src/services/world-dispatch.ts#L107)，不推进失败回合的游标，也不复用它的句柄。[输入队列](../../packages/use-ema/tests/actor-observation.spec.ts#L184)在收尾时将这批来信标为完成。若进程在标记写入前崩溃，原批次[仍可能重试](storage.md#世界与适配器)。
+**发帖后断流。** QQ 已确认发出「稍等」，随后模型断流。若聊天未重置，宿主会[单独保存来信和已确认的发言](../../packages/use-ema/src/services/world-dispatch.ts#L107)，不推进失败回合的游标，也不复用它的句柄。[输入队列](../../packages/use-ema/tests/actor-observation.spec.ts#L187)在收尾时将这批来信标为完成。若进程在标记写入前崩溃，原批次[仍可能重试](storage.md#世界与适配器)。
 
 **私聊断线。** [`privateTurn`](../../packages/use-ema/src/module.ts) 按角色、来源、项目和回合编号核对[私聊回执](storage.md#私聊回执与重试)。首次发送先占号，再执行任务。占号不等于完成：同号重试只能取回已提交的答复，失败或结果不明时不会自动重做。未带编号的兼容请求没有这项去重保障。
 
 - **工坊。** 发送结果未确认时，点击「核对并重试上条」，[`submit`](../../packages/use-ema/workbenches/ema/ui/src/chat.ts) 沿用原编号和原请求。已提交就取回答复，不重跑任务或朗读。直接发送相同文字会开启新一轮。
-- **Room。** 客户端 [`deliverTurn`](../../packages/ema/src/turn-delivery.ts) 只把成功、编号匹配且 `say` 为字符串的回执认作完成。空串表示没有台词，缺字段不算。查回已提交的结果不重播语音或动作。
+- **Room。** 客户端 [`deliverTurn`](../../packages/ema/src/turn-delivery.ts) 只把成功、编号匹配且 `say` 为字符串的回执认作完成。空串表示没有台词，缺字段不算。[前台 Room](../../packages/ema-world-room/tests/packages.test.mjs#L54) 收到空台词和点头动作时，只显示点头，不把动作描述念出来。查回已提交的结果不重播语音或动作。

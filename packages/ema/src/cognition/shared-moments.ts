@@ -132,24 +132,22 @@ function open(b:ActorBinding,route:SharedRoute|undefined,t:Turn) {
  const rows=recall(db,g,t.at).filter(x=>x.period!=="past"&&!terminal(x.state)&&(!route||x.from===route.world&&!db.moments.find(m=>m.id===x.ref)?.privateChange));
  if(!route&&!rows.length)return;
  const inputKey=t.inputs.length?hash([!!route,g.route,t.inputs.map(i=>i.id)]):randomBytes(32).toString("hex");
- const choices:{label:string;focus?:readonly string[];run:(check:()=>void,focus?:string)=>unknown}[]=[];
+ const choices:{label:string;run(check:()=>void):unknown}[]=[];
  let pending:Change|undefined, closed=false;
- function queue(check:()=>void,change:Change){
-  if(closed||pending)return;
-  check();
-  pending=change;
-  return {stage:"queued"};
- }
- if(route)for(const activity of new Set(g.activities)){
-  choices.push({label:"记录已发出的邀请："+activity,focus:times.map(k=>timeLabel[k]),run(check,focus){
-   const when=times.find(k=>timeLabel[k]===focus);
-   if(!when)return;
-   return queue(check,(posted,at)=>{
-    if(!posted)return false;
-    db.moments.push({id:++db.seq,from:route.world,activity,when,history:[{at,proof:inputKey,state:"offered"}]});
-    return true;
-   });
+ function choice(label:string,change:Change){
+  choices.push({label,run(check){
+   if(closed||pending)return;
+   check();
+   pending=change;
+   return {stage:"queued"};
   }});
+ }
+ if(route)for(const activity of new Set(g.activities))for(const when of times){
+  choice("记录已发邀请："+timeLabel[when]+" "+activity,(posted,at)=>{
+   if(!posted)return false;
+   db.moments.push({id:++db.seq,from:route.world,activity,when,history:[{at,proof:inputKey,state:"offered"}]});
+   return true;
+  });
  }
  for(const row of rows){
   const m=db.moments.find(x=>x.id===row.ref)!;
@@ -161,18 +159,13 @@ function open(b:ActorBinding,route:SharedRoute|undefined,t:Turn) {
    m.history.push({at,proof:inputKey,state});
    return true;
   };
-  choices.push({label:"记录我已撤回的邀请："+title,run(check,focus){
-   if(focus!==undefined)return;
-   return queue(check,(posted,at)=>posted&&record("withdrawn",at));
-  }});
+  choice("记录已撤回："+title,(posted,at)=>posted&&record("withdrawn",at));
   const prior=m.history.at(-1)!;
   if(!t.inputs.length||t.inputs.some(i=>i.at<=prior.at))continue;
-  const allowed=answers.filter(k=>k!==prior.state&&(!route||k!=="different"));
-  choices.push({label:"记录对方这次对邀请的回应："+title,focus:allowed.map(k=>answerLabel[k]),run(check,focus){
-   const next=allowed.find(k=>answerLabel[k]===focus);
-   if(!next)return;
-   return queue(check,(_,at)=>record(next,at));
-  }});
+  for(const next of answers){
+   if(next===prior.state||route&&next==="different")continue;
+   choice("记录对方"+answerLabel[next]+"："+title,(_,at)=>record(next,at));
+  }
  }
  function finish(posted:boolean,at:number){
   if(closed)return false;

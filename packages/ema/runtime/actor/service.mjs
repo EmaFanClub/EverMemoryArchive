@@ -14,7 +14,7 @@ import * as association from "./association.mjs";
 import { Contact, company } from "./contact.mjs";
 
 const clock=()=>Date.now()/1000;
-const labels=choices=>choices.map(({id,label,via})=>via?{id,label,via}:{id,label});
+const labels=choices=>choices.map(({id,label})=>({id,label}));
 const defaults=()=>({
   fault:null,until:false,last_call:0,errors:0,seen:[],outcome:"",prevent:false,
   memo:null,lingering:{},sight:{},last_attention:0,last_visit:0,retrospect:{},pulseSlots:[],attended:[],
@@ -237,7 +237,7 @@ export class ActorRuntime {
     return q;
   }
 
-  // Devices add actions to the same private observation, not another audience.
+  // A contact adds speech targets, not extra actions or a new observation.
   observation(turn,clock) {
     const {kind,start:now}=turn, timer=kind==="timer";
     const q=turn.q=this.question(now,turn), presence=company(this,now);
@@ -245,7 +245,7 @@ export class ActorRuntime {
     if (timer) {
       reflection.offer(this,q,now);
       turn.recalled=association.recall(this,q,now);
-      if (this.journal.key && this.channel) q.offers.push(...this.channel.offers(this,now,presence));
+      if (this.journal.key && this.channel) q.targets=this.channel.offers(this,now,presence);
     }
     const {habitat,book,current,time,position,home,lines,items,desk,notice,atEndOfSpread,
       previous,heard,nearbyChanges,recentNearby,visitor,roomActivity,onMind,review}=q;
@@ -253,18 +253,27 @@ export class ActorRuntime {
     const available=()=>{
       if (this.closed || this.turn!==turn || turn.interrupted || (this.active && !this.active()) ||
           turn.revision!==this.habitat.revision || turn.serial!==this.dwelling.rev) return;
-      return turn.pending ? [] : turn.receipt ? this.view.question.offers : q.offers;
+      return turn.pending ? {offers:[]} : turn.receipt ? this.view.question : q;
+    };
+    const post=(target,text)=>{
+      if (!available()?.targets?.includes(target)) return {stage:"rejected",reason:"unavailable"};
+      if (!this.channel.accepts(text) || reflection.copiesPrivate(text,q)) return {stage:"rejected",reason:"message"};
+      turn.pending={via:target.via,text};
+      return {stage:"queued"};
     };
     return {
       event:q.event,offers:labels(q.offers),contact:turn.contact,
       current:()=>{
-        const choices=available();
-        return choices && {offers:labels(choices),receipt:turn.receipt};
+        const scene=available();
+        return scene && {offers:labels(scene.offers),receipt:turn.receipt};
       },
-      recipient:q.offers.some(o=>o.via) ? this.channel.audience : undefined,
+      recipient:q.targets?.length ? {
+        current:this.channel.audience,
+        targets:q.targets.map(t=>({label:t.label,post:text=>post(t,text)})),
+      } : undefined,
       valid:()=>this.attention.valid(this,turn,clock()),
       submitted:()=>this.attention.attended(this,turn,clock()),
-      act:(id,text)=>this.act(turn,clock,available(),id,text),
+      act:id=>this.act(turn,clock,available()?.offers,id),
       facts:{time,current,home,habitat,book,position,atEndOfSpread,desk,notice,
         lines:lines?.slice(0,24).map(x=>x.slice(0,120)),items,previous,heard,nearbyChanges,
         recentNearby,visitor,roomActivity,onMind:Object.values(onMind),memories:q.memories,
@@ -274,17 +283,12 @@ export class ActorRuntime {
     };
   }
 
-  async act(turn,clock,choices,id,text) {
+  async act(turn,clock,choices,id) {
     if (!choices) return {stage:"rejected",reason:"expired"};
     const choice=choices.find(o=>o.id===id);
     if (!choice) return {stage:"rejected",reason:"unavailable"};
-    if (choice.via) {
-      if (typeof text!=="string" || !this.channel.accepts(text) || reflection.copiesPrivate(text,turn.q))
-        return {stage:"rejected",reason:"message"};
-      turn.pending={...choice,text};
-    } else if (text!==undefined) return {stage:"rejected",reason:"arguments"};
-    else if (turn.kind==="timer" && choice.action) return this.performWorld(choice,clock);
-    else turn.pending=choice;
+    if (turn.kind==="timer" && choice.action) return this.performWorld(choice,clock);
+    turn.pending=choice;
     return {id,stage:"queued"};
   }
 
@@ -413,7 +417,7 @@ export class ActorRuntime {
     if (this.attention.foreground.size) {
       const turn=this.turn;
       if (turn?.kind==="ambient" || turn?.pending?.via) turn.interrupted=true;
-      else if (turn?.kind==="timer") turn.q.offers=turn.q.offers.filter(o=>!o.via);
+      else if (turn?.kind==="timer") delete turn.q.targets;
       if (this.delivery) {
         this.delivery.interrupted=true;
         this.delivery.at=this.clock();

@@ -31,12 +31,12 @@ export function sceneSignal(s){
 }
 // Voice and head can end before, after or between task transitions.
 // The lane carries no words, coordinates or callback with motor authority.
-export function voiceFocus(s,choice,delivery){
+export function voiceFocus(s,choice){
   const h=s.house;
   if(!h||h.local||s.rehearsal||h.withdrawn||h.dwelling?.active?.[0]==="sleep")return;
   if(!["stay","listen","glance"].includes(choice))return;
   h.speechFocus={choice,start:s.now,until:s.now+(choice==="glance"?1.6:choice==="listen"?4:3),
-    delivery,revision:h.revision};
+    revision:h.revision};
 }
 export function releaseFocus(s){
   const a=s?.house?.speechFocus;

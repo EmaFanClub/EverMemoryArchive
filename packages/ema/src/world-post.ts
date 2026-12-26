@@ -92,17 +92,17 @@ async function send(request: RequestWorld, target: TextPost & {
   return { ...result, ...(pendingInbound.length ? { pendingInbound } : {}) };
 }
 
-/** Only the host selects the route and any device or proactive permission. */
+/** The host binds the route; the receiving World handles the device. */
 export async function postWorldMessages(request: RequestWorld, target: TextPost & {
-  proactive?: boolean; via?: "phone" | "computer"; replyToMsgId?: string;
+  proactive?: boolean; replyToMsgId?: string;
 }, onConfirmed?: Confirm) {
-  const { world, channel, delayMs, proactive, via, replyToMsgId } = target;
+  const { world, channel, delayMs, proactive, replyToMsgId } = target;
   const messages = target.messages.map(text => text.trim());
   if (!/^[\w-][\w.-]*$/.test(world) || !channel.trim() || channel.trim() !== channel ||
       !messages.length || messages.some(text => !text)) throw Error("Invalid World post");
   const result = await send(request, {
     world, channel, path: `/world/${world}/actions/message.post`, messages, delayMs, onConfirmed,
-    body: { channelId: channel, proactive, via, replyToMsgId },
+    body: { channelId: channel, proactive, replyToMsgId },
   });
   return { ...result, world, uncertain: !!result.uncertain };
 }

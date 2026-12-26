@@ -3,7 +3,6 @@ import { textWorldHint, type ActionReceipt, type WorldState } from "@prism-shado
 import {privateLens} from "./services/private-lens.js";
 import {dialogueSightHint,sightTool,type SightReceipt} from "@prism-shadow/EverMemoryArchive";
 import { roomChoices, roomHint, roomView, type RoomView, type RoomMotion } from "./services/room-turn.js";
-import { DELIVERY_HINT } from "./services/delivery.js";
 import { runForeground } from "./services/actor-runner.js";
 import { receivedMessage } from "./services/world-dispatch.js";
 import * as fs from "node:fs";
@@ -58,10 +57,8 @@ export function buildCompanionChatPrompt(options: {
     `### 当前收到的外部世界输入 (RFC-0001 XML)`,
     currentInputXml,
     ``,
-    origin ? DELIVERY_HINT : "",
     origin === "hd0" || origin === "studio" ? roomHint(options.room) : "",
     world && textWorldHint(world),
-    "想对对方说话时用 mcp__ema__post。行动用 mcp__ema__act，进展以回执为准。普通文字留给自己。",
     omitStageBrackets && "台词不写舞台旁白。",
   ]
     .filter(Boolean)
@@ -191,7 +188,7 @@ export async function sendPersonaChatMessage(
       role: "companion",
       speaker: safeId,
       ...route,
-      ...speech,
+      text: speech,
       at: new Date().toISOString(),
     };
 
@@ -203,7 +200,7 @@ export async function sendPersonaChatMessage(
     const latestChat = commit(latest => latest.messages.push(receivedMessage(input, nowMs), replyMsg), options?.receiptKey);
     shared?.finish(!!replyMsg.text?.trim(),Date.now());
     noteTurn(directory, { ...route, kind: "chat",
-      started: nowMs, ended: Date.now(), received: 1, posted: speech.text ? 1 : 0, shown: 0, preview: false, failed: false }, res.toolCalls);
+      started: nowMs, ended: Date.now(), received: 1, posted: speech ? 1 : 0, shown: 0, preview: false, failed: false }, res.toolCalls);
 
     return {
       reply: replyMsg,

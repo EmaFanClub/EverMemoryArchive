@@ -104,13 +104,13 @@ describe("RFC-0009 r_k=retrieve: Verbatim Cold-Archive Dereference", () => {
     expect(expanded!.childScenes).toHaveLength(1);
     expect(expanded!.childScenes[0].sceneId).toBe("live_poetry_18");
 
-    // The operator can still inspect the archive, but the actor only needs a current recall reference.
+    // The persona carries evidence; the system prompt owns the tool contract.
     const agentsMd = renderCompanionAgentsMd(state.personality, state.memoryIndex, {
       l1MemoryIndex: state.l1MemoryIndex,
     });
     expect(agentsMd).toContain("Autumn 2023 Community Events");
-    expect(agentsMd).toMatch(/mcp__ema__recall.*from.*query/);
-    expect(agentsMd).not.toMatch(/ema memory|epoch_fall_2023|live_poetry_18|sceneId|epochId/);
+    expect(agentsMd).toContain("不是逐字原话");
+    expect(agentsMd).not.toMatch(/mcp__ema__|ema memory|epoch_fall_2023|live_poetry_18|sceneId|epochId/);
   });
 
   it("supports `ema memory read` and `ema memory epoch` via CLI against local persona dir", async () => {

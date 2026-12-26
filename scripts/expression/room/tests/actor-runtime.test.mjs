@@ -72,7 +72,7 @@ test("independent hand ownership; head and voice can blend without borrowing a p
 test("a free hand may wave, a book keeps its grip, listening does not reset legs", () => {
   const m = createMotionComposer(),
     s = make();
-  s.house.beat = { kind: "wave", delivery: "joy.soft", start: 2.2 };
+  s.house.beat = { kind: "wave", start: 2.2 };
   s.house.attention = { id: 18, start: 2, kind: "listen", duration: 4, revision: 1 };
   for (const carrying of [false, true]) {
     const [v, r] = m.begin(poseView(s), base);
@@ -89,7 +89,7 @@ test("a free hand may wave, a book keeps its grip, listening does not reset legs
     assert.equal(r.feet[0].p.x, 0.1);
     assert.equal(m.status()[1].channels.leftHand, carrying ? "personal" : "gesture");
     if (carrying) assert.equal(r.arms[0].p.z, 0.39);
-    assert(r.smile > 0);
+    assert.equal(r.smile ?? 0, 0);
   }
 });
 test("actor-local memory survives snapshots and hot swap, not a new body, time jump or rewind", () => {

@@ -11,9 +11,9 @@ Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-hos
 
 ## 从回复标签迁移
 
-旧对话和训练样本中的动作标签只作文本保留。新的动作请求改用 [Penguin 工具](actor.md#任务与回复)。输入中标记来源与受众的 XML 不受影响。
+旧对话和训练样本中的动作标签只作文本保留。新回合通过[三种工具](actor.md#任务与回复)表达意图：用 `post` 发言、`act` 行动、`recall` 回忆。输入中标记来源与受众的 XML 不受影响。
 
-[`refreshDialoguePrefix`](../../packages/use-ema/src/services/persona-sync.ts) 根据现有认知快照更新旧版默认提示和原版 `ema-world` 说明，不改源人设或认知快照。手改过的技能说明与既有会话权限需在 Penguin 分别核对。
+[`refreshDialoguePrefix`](../../packages/use-ema/src/services/persona-sync.ts) 将能完整识别的旧版工具说明更新为[当前系统提示](../../packages/ema/src/prompts/ema-agent.ts#L8)，不需要先生成认知快照，也不改源人设。手改过的提示和 `ema-world` 技能说明需在 Penguin 核对：发言只填本轮的对象和正文，行动只选现场提供的具体选项。升级后[重新连接模型会话](actor.md#游标与传输)不等于重置聊天。
 
 ## 旧会话与回执
 

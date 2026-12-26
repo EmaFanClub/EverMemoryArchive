@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import {
   PenguinServerLLMClient,
+  emptyMetrics,
+  ensureEmaGlobalConfig,
   parseSessionTraceTurns,
   interestAgent,
   continuityAgent,
@@ -15,6 +17,9 @@ import { readOfferedPage, readingWindow } from "../src/services/reading.js";
 import { currentOrigin, originRequest, withOrigin } from "../src/services/origin-store.js";
 import { getTrajectory } from "../src/services/trajectory.js";
 import { dispatchWorldIdleWakeupToAgentSession } from "../src/services/world-dispatch.js";
+import { ActorActions } from "../src/services/actor-actions.js";
+import { getAgentStateDir } from "../src/shared.js";
+import { actorTools } from "./actor-tools.js";
 import { closeAllBudgetLedgers } from "../src/services/budget-ledger.js";
 import { template, shortlist } from "../src/origin-taste.js";
 
@@ -202,32 +207,63 @@ describe("one subject over time", () => {
     vi.stubGlobal("fetch", async () => {
       throw Error("no network");
     });
+    const cfg = ensureEmaGlobalConfig({ dataRoot: root, personasDir: root });
+    cfg.activities = { personas: { [id]: pin } };
+    cfg.cognition = { personas: { [id]: { dialogue: "native", memory: "actor" } } };
+    const state = getAgentStateDir(id, cfg);
+    mkdirSync(state, { recursive: true });
+    writeFileSync(join(state, "system_config.yaml"), "tools: { builtin: [] }\n");
+    writeFileSync(join(dir, ".creation.json"), JSON.stringify({
+      registered: true, instance: crypto.randomUUID(), syncResult: { personaId: id },
+    }));
+    const actions = new ActorActions();
+    actions.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
+    const actors = { actions, port: () => undefined, ownsClock: () => false,
+      space: () => undefined, status: () => ({ state: "unmanaged" as const }) };
+    const request = vi.fn(async (path: string, init: RequestInit) => {
+      const url = new URL(path, "http://fixture.invalid");
+      if (init.method !== "GET" || url.pathname !== "/world/personal/discoveries" ||
+          url.searchParams.get("persona") !== id) throw Error("unexpected World request");
+      const item = readOfferedPage(dir, pin, url.searchParams.get("page")!, shelf, later + 2);
+      return { ok: true, externalData: true, excerptOnly: true, item };
+    });
+    actions.requestWorld = request;
     const host = vi
       .spyOn(PenguinServerLLMClient.prototype, "runInPersistentSession")
-      .mockImplementation(async (prompt) => {
+      .mockImplementation(async (prompt, options) => {
         expect(prompt).toContain(song.title);
         expect(prompt).toContain(sequel.title);
         expect(prompt).not.toContain('<Headline source="public">搞笑段子');
         expect(prompt).not.toContain("synopsis-");
         expect(prompt).not.toContain("example.org");
-        const pages = [...prompt.matchAll(/&page=([a-f0-9]{24})/g)];
-        expect(pages).toHaveLength(2);
-        expect(readOfferedPage(dir, pin, pages[1][1], shelf, later + 2)).toEqual(sequel);
-        return { sessionId: "actor-test", text: "", worldPosts: [], toolCallsCount: 0 } as any;
+        expect(prompt).not.toContain("&page=");
+        const sessionId = "actor-test";
+        options!.beforeSubmit!(sessionId);
+        options!.onSubmitted?.();
+        const tools = actorTools(actions, sessionId, prompt);
+        expect(prompt.match(/^choice: \S+ 翻开书架上第 \d+ 条的摘录$/gm)).toHaveLength(2);
+        const second = tools.choice("翻开书架上第 2 条的摘录");
+        expect(tools.choice("翻开书架上第 1 条的摘录")).not.toBe(second);
+        expect(request).not.toHaveBeenCalled();
+        expect(await tools.act(second)).toEqual({
+          stage: "completed", externalData: true, excerptOnly: true,
+          items: [{ source: sequel.source, title: sequel.title, excerpt: sequel.excerpt }],
+        });
+        return { sessionId, createdNewSession: true, text: "", thinking: "", metrics: emptyMetrics(), toolCallsCount: 1 };
       });
-    const cfg = {
-      appDataDir: root,
-      activities: { personas: { [id]: pin } },
-      cognition: { personas: { [id]: { dialogue: "native", memory: "actor" } } },
-    };
     const result = await dispatchWorldIdleWakeupToAgentSession(id, event, root, {
       reading,
       provider: "mock",
       modelId: "mock",
-      runtime: { dataRoot: root },
-      globalCfg: cfg as any,
+      runtime: { dataRoot: root, actors },
+      globalCfg: cfg,
     });
     expect(host).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/^\/world\/personal\/discoveries\?/), { method: "GET" },
+    );
+    expect((await request.mock.results[0].value).item).toEqual(sequel);
+    expect(result.replyText).toBe("");
     expect(result.adapterMessageId).toBeUndefined();
     expect(reading!.close(true)).toEqual([song.url, sequel.url]);
     expect(getTrajectory(dir, id, pin, 4, later + 5).weeks.at(-1)).toMatchObject({

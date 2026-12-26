@@ -128,7 +128,7 @@ describe("ordinary-user trajectory", () => {
     const d = dir();
     plans(d);
     const calls = [
-      { toolName: "mcp__ema__act", decision: "deny", arguments: { focus: marker } },
+      { toolName: "mcp__ema__act", decision: "deny", arguments: { choice: marker } },
       { toolName: "mcp__ema__recall", arguments: { query: marker } },
       { toolName: "exec_command", command: "ema world get /world/bilibili/actions/browse " + marker },
       { toolName: "exec_command", command: "ema sticker save " + marker },

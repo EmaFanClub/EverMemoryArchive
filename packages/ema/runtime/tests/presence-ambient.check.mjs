@@ -100,7 +100,7 @@ test("Admission consumes the submitted writes and notices, not the same field an
 test("A device only adds an option; the same observation spends only the notices it saw",async()=>{
   const sample=phone=>withRoom(async r=>{
     const {l}=r, submit=l.observe;
-    if (phone) l.channel={offers:()=>[{id:"qq.phone",via:"phone",label:"用手机联系"}]};
+    if (phone) l.channel={offers:()=>[{via:"phone",label:"用手机联系"}]};
     l.attention.notice("qq",T,()=>true);
     let observed,withdrawNew;
     l.observe=view=>{
@@ -114,8 +114,8 @@ test("A device only adds an option; the same observation spends only the notices
     assert.equal(l.question(T+6).heard.qq,1);
     withdrawNew();
     assert.equal(l.question(T+6).heard,undefined);
-    assert.equal(observed.offers.some(o=>o.id==="qq.phone"),phone);
-    return [observed.facts,observed.offers.filter(o=>o.id!=="qq.phone"),l.next];
+    assert.equal(observed.recipient?.targets[0].label==="用手机联系",phone);
+    return [observed.facts,observed.offers,l.next];
   });
   assert.deepEqual(await sample(true),await sample(false));
 });

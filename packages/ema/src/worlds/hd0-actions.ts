@@ -255,12 +255,11 @@ export interface HD0Motion {
   skill?: string;
   target?: string;
   focus?: "stay" | "glance" | "listen";
-  delivery?: string;
 }
 
 // Studio, the room bridge and the renderer validate the same wire selection.
 // A planned skill still has to pass the executor's live preparation checks.
-export function readHD0Motion(input: unknown, motion: unknown, delivery?: unknown): HD0Motion | undefined {
+export function readHD0Motion(input: unknown, motion: unknown): HD0Motion | undefined {
   const view = readHD0View(input);
   if (!view || (motion != null && (typeof motion !== "object" || Array.isArray(motion)))) return;
   const m = (motion ?? {}) as Record<string, unknown>;
@@ -270,7 +269,7 @@ export function readHD0Motion(input: unknown, motion: unknown, delivery?: unknow
   if ("pair" in m || "gesture" in m || "goal" in m) return;
   if (m.cancelGoal !== undefined) {
     if (m.cancelGoal !== true || !view.feedback || !["preparing","acting"].includes(view.feedback.status) ||
-        Object.keys(m).some(k => k !== "cancelGoal" && k !== "delivery")) return;
+        Object.keys(m).some(k => k !== "cancelGoal")) return;
     safe.cancelGoal = true;
   }
   if (skill !== undefined) {
@@ -295,7 +294,5 @@ export function readHD0Motion(input: unknown, motion: unknown, delivery?: unknow
     if (!safe.skill || typeof target !== "string" || hd0SkillObject(safe.skill)?.id !== target) return;
     safe.target = target;
   }
-  if (typeof delivery === "string" && /^(?:joy|care|sadness|surprise|anger)\.(soft|clear)$/.test(delivery))
-    safe.delivery = delivery;
   return Object.keys(safe).length ? safe : undefined;
 }

@@ -35,11 +35,12 @@ function fixture(id = "scene-demo") {
   return { cfg, id, file, state, load, yaml, read: () => readFileSync(file, "utf8") };
 }
 
-it("refreshes a post-only transport once without switching actors or losing continuity", async () => {
+it("refreshes a transport with obsolete argument shapes once without changing the Actor session", async () => {
   const f = fixture();
   const { chat, projectId: project, identity } = await f.load(local);
   const before = JSON.parse(identity);
-  expect(before.pop()).toEqual(["post", "act", "recall"]);
+  // The previous handle discovered the same tool names with different inputs.
+  before[before.length - 1] = ["post", "act", "recall"];
   let opened = 0;
   async function run(key: string) {
     const turn = await runActorSession(chat, { transport: "penguin", project, identity: key },

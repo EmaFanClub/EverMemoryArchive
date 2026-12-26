@@ -123,7 +123,7 @@ function available(l,at,company) {
 
 export function contactOptions(l,now,company) {
   if (l.delivery || !available(l,now,company) || !l.channel.audience()) return [];
-  return l.view.media.map(via=>({id:"qq."+via,via,label:via==="phone"?"用手机打开 QQ 联系她":"去书桌用电脑打开 QQ 联系她"}));
+  return l.view.media.map(via=>({via,label:via==="phone"?"用手机在 QQ 群里说话":"到书桌前用电脑在 QQ 群里说话"}));
 }
 
 // The sole alarm is owned by the actor. The token and text never enter

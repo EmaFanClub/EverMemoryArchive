@@ -13,6 +13,8 @@ import { publishedInstance, readActorProfile } from "./persona-store.js";
 import { withOrigin, currentOrigin } from "./origin-store.js";
 import { actorMcpConfig } from "./actor-mcp-config.js";
 
+const toolContract = actorDigest(JSON.stringify(ACTOR_TOOLS));
+
 /** One actor, independent transports. Permission comes from the installed
  * binding, never a client-provided room flag, message or model output. */
 export function assembleActorTurn(
@@ -118,10 +120,10 @@ export async function resolveActorContext(
   const origin = currentOrigin(directory);
   const instance = publishedInstance(personasDir, safeId);
   const mcpUrl = attach?.(instance);
-  // A handle started with only post cannot discover new tools. A scene change
-  // never changes this list or the actor’s logical session.
+  // Penguin discovers tools at handle creation. A new signature changes the
+  // binding, not the actor's history; changing scenes does neither.
   const identity = JSON.stringify([directory, instance, computeAgentsStylePrefixHash(agentsMdPath), origin?.revision,
-    provider, modelId, ...(mcpUrl ? [mcpUrl, Object.keys(ACTOR_TOOLS)] : [])]);
+    provider, modelId, ...(mcpUrl ? [mcpUrl, toolContract] : [])]);
   // The installation owns the actor's experience, not a particular audience.
   // A revoked managed grant must not fall through to a standalone installation.
   function installation() {
