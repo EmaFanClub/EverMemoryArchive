@@ -650,7 +650,7 @@ async function privateTurn(
   // Preserve the Room nonce namespace, even for speech without a scene.
   const scope = (source === "hd0" ? "studio:" : "webui:") + project;
   const store = chatStore(path.join(personasDir, id));
-  const say = (reply: ChatResult["reply"]) => reply.text?.trim() || (reply.action?.trim() ? "（" + reply.action.trim() + "）" : "");
+  const say = (reply: ChatResult["reply"]) => reply.text ?? "";
   let result: ChatResult | undefined;
   const read = (key: string) => {
     const pair = store.pair(key);

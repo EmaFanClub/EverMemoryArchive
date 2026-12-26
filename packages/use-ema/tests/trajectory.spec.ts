@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { ActorStore, ACTOR_STORE_FILE } from "@prism-shadow/EverMemoryArchive";
 import { getTrajectory } from "../src/services/trajectory.js";
-import { noteTurn, type TurnMeta } from "../src/services/trajectory-store.js";
+import { decodeAttempts, noteTurn, type TurnMeta } from "../src/services/trajectory-store.js";
 import { handleWorkbenchRequest } from "../src/module.js";
 const id = "sample",
   pin = { world: "qqbot", channelId: "room-X", scope: "bound" };
@@ -127,19 +127,24 @@ describe("ordinary-user trajectory", () => {
   it("matches a recorded turn to its delivery once and never persists command text, drafts or destinations", () => {
     const d = dir();
     plans(d);
-    for (let i = 0; i < 2; i++)
-      noteTurn(d, meta, [
-        { toolName: "exec_command", command: "ema sticker save " + marker, decision: "deny" },
-        {
-          toolName: "exec_command",
-          command: "ema world get /world/bilibili/actions/browse " + marker,
-        },
-      ]);
+    const calls = [
+      { toolName: "mcp__ema__act", decision: "deny", arguments: { focus: marker } },
+      { toolName: "mcp__ema__recall", arguments: { query: marker } },
+      { toolName: "exec_command", command: "ema world get /world/bilibili/actions/browse " + marker },
+      { toolName: "exec_command", command: "ema sticker save " + marker },
+    ] as const;
+    for (let i = 0; i < 2; i++) noteTurn(d, meta, calls);
     noteTurn(d, { ...meta, channel: "room-Y", wakeId: "foreign" });
     const r = getTrajectory(d, id, pin, 4, at + 5000);
     const e = r.events.filter((x) => x.result === "posted");
     expect(e).toHaveLength(1);
     expect(e[0].actions).toEqual([
+      { name: "act", blocked: true },
+      { name: "recall", blocked: false },
+      { name: "other", blocked: false },
+      { name: "other", blocked: false },
+    ]);
+    expect(decodeAttempts('[{"name":"save","blocked":true},{"name":"browse"}]')).toEqual([
       { name: "save", blocked: true },
       { name: "browse", blocked: false },
     ]);
@@ -155,10 +160,11 @@ describe("ordinary-user trajectory", () => {
     noteTurn(d, { ...meta, preview: true });
     expect(readdirSync(d)).toEqual([]);
     const post = { toolName: "mcp__ema__post", arguments: { to: marker, messages: [marker] } };
+    const shell = { toolName: "exec_command", command: "ema world post /world/qqbot/actions/message.post" };
     noteTurn(d, { ...meta, posted: 0, wakeId: "a" }, [
       post,
       { ...post, decision: "deny" },
-      { toolName: "exec_command", command: "ema world post /world/qqbot/actions/message.post" },
+      shell,
     ]);
     noteTurn(d, { ...meta, posted: 0, failed: true, wakeId: "b" });
     const r = getTrajectory(d, id, pin, 8, at);

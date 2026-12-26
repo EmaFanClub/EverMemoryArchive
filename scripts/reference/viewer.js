@@ -108,9 +108,17 @@ function markSection() {
 }
 addEventListener("scroll", markSection, { passive: true });
 const review = reviewTools();
-// Match only published section bookmarks, never a line or diagram identity.
-const movedSections = new Map();
+// Match only exact published bookmarks, never a line or diagram identity.
+const movedSections = new Map([
+  ["cli:penguin-ema-act", "http:现场行动与回忆"],
+  ["interfaces/Act", "interfaces/ActInput"],
+  ["interfaces/Act:源码声明", "interfaces/ActInput:源码声明"],
+  ["interfaces/Act:相关契约", "interfaces/ActInput:相关契约"],
+  ["kernel:collectreply", "actor:任务与回复"],
+  ["kernel:publicspeech", "actor:任务与回复"],
+]);
 for (const [page, currentSlug, ...oldSlugs] of [
+  ["kernel", "actoractions-call", "actoractions-invoke", "actoractions-post"],
   ["world", "事件与来信", "world-合流设计", "三种交谈的实际入口", "观察与输入"],
   ["world", "行动与回执", "居住场景"],
   ["world", "qq-来信与主动联系", "qq-来信经过哪里", "她什么时候能主动发-qq"],

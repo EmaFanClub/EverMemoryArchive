@@ -250,12 +250,21 @@ export class ActorRuntime {
     const {habitat,book,current,time,position,home,lines,items,desk,notice,atEndOfSpread,
       previous,heard,nearbyChanges,recentNearby,visitor,roomActivity,onMind,review}=q;
     this.journal.safe(this.journal.offered,this,q);
+    const available=()=>{
+      if (this.closed || this.turn!==turn || turn.interrupted || (this.active && !this.active()) ||
+          turn.revision!==this.habitat.revision || turn.serial!==this.dwelling.rev) return;
+      return turn.pending ? [] : turn.receipt ? this.view.question.offers : q.offers;
+    };
     return {
       event:q.event,offers:labels(q.offers),contact:turn.contact,
+      current:()=>{
+        const choices=available();
+        return choices && {offers:labels(choices),receipt:turn.receipt};
+      },
       recipient:q.offers.some(o=>o.via) ? this.channel.audience : undefined,
       valid:()=>this.attention.valid(this,turn,clock()),
       submitted:()=>this.attention.attended(this,turn,clock()),
-      act:this.act.bind(this,turn,clock),
+      act:(id,text)=>this.act(turn,clock,available(),id,text),
       facts:{time,current,home,habitat,book,position,atEndOfSpread,desk,notice,
         lines:lines?.slice(0,24).map(x=>x.slice(0,120)),items,previous,heard,nearbyChanges,
         recentNearby,visitor,roomActivity,onMind:Object.values(onMind),memories:q.memories,
@@ -265,20 +274,15 @@ export class ActorRuntime {
     };
   }
 
-  async act(turn,clock,id,...args) {
-    if (this.closed || this.turn!==turn || turn.interrupted || (this.active && !this.active()) ||
-        turn.revision!==this.habitat.revision || turn.serial!==this.dwelling.rev)
-      return {stage:"rejected",reason:"expired"};
-    const choices=turn.pending ? [] : turn.receipt ? this.view.question.offers : turn.q.offers;
-    if (!id) return {offers:labels(choices),last:turn.receipt};
+  async act(turn,clock,choices,id,text) {
+    if (!choices) return {stage:"rejected",reason:"expired"};
     const choice=choices.find(o=>o.id===id);
     if (!choice) return {stage:"rejected",reason:"unavailable"};
     if (choice.via) {
-      const [text]=args;
-      if (args.length!==1 || !this.channel.accepts(text) || reflection.copiesPrivate(text,turn.q))
+      if (typeof text!=="string" || !this.channel.accepts(text) || reflection.copiesPrivate(text,turn.q))
         return {stage:"rejected",reason:"message"};
       turn.pending={...choice,text};
-    } else if (args.length) return {stage:"rejected",reason:"arguments"};
+    } else if (text!==undefined) return {stage:"rejected",reason:"arguments"};
     else if (turn.kind==="timer" && choice.action) return this.performWorld(choice,clock);
     else turn.pending=choice;
     return {id,stage:"queued"};
@@ -327,7 +331,9 @@ export class ActorRuntime {
       const {via,text}=turn.pending, now=clock();
       if (!await this.channel.start(this,via,text,turn.revision,now,company(this,now))) return "expired";
       this.until=false;
-      return "ok";
+      // The device owns only its own payload. A separate local post can
+      // still be addressed to somebody present in the room.
+      return turn.contact && answer.speech ? this.contact.accept(this,turn,answer,clock) : "ok";
     }
     if (turn.kind==="timer") {
       if (!turn.receipt) perception.remember(this.sight,perception.snapshot(this.habitat));

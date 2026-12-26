@@ -17,8 +17,13 @@ export interface TurnMeta {
   wakeId?: string;
   reaction?: boolean;
 }
-type Observation = { toolName: string; command?: string; decision?: "allow" | "deny" };
+type Observation = { toolName: string; decision?: "allow" | "deny" };
 const capabilityNames = [
+  "post",
+  "act",
+  "recall",
+  "other",
+  // Old entries remain readable; new turns never infer a capability from argv.
   "browse",
   "inspect",
   "watch",
@@ -28,8 +33,6 @@ const capabilityNames = [
   "memory",
   "memo",
   "plan",
-  "post",
-  "other",
 ] as const;
 export type Capability = (typeof capabilityNames)[number];
 export type Attempt = { name: Capability; blocked: boolean };
@@ -39,21 +42,10 @@ export const trailWake = (id: string) => key(["wake", id]);
 
 // The classifier only emits a short enum. No command strings, tool outputs,
 // private arguments, assistant drafts, prompts or reasoning cross this boundary.
-function capability(o: Observation): Capability {
-  if (o.toolName === "mcp__ema__post") return "post";
-  const s = o.command?.trim() ?? "";
-  if (!/^(?:["']?[\w./-]+\/)?ema["']?\s/.test(s)) return "other";
-  const cli = s.slice(s.indexOf(" ") + 1);
-  if (/^sticker\s+(save|add)\b/.test(cli)) return "save";
-  if (/^sticker\b/.test(cli)) return "sticker";
-  if (/^memory\b/.test(cli)) return "memory";
-  if (/^memo\b/.test(cli)) return "memo";
-  if (/^schedule\b/.test(cli)) return "plan";
-  if (!/^world\s+(?:get|post)\s/.test(cli)) return "other";
-  const path = cli.match(/(?:\s|["'])\/world\/[a-z0-9_-]+\/actions\/([a-z_.]+)\b/i)?.[1];
-  if (path === "inspect" || path === "watch" || path === "listen") return path;
-  if (path === "browse" || /\/world\/personal\/(discoveries|reactions)\b/.test(cli))
-    return "browse";
+function capability(toolName: string): Capability {
+  if (toolName === "mcp__ema__post") return "post";
+  if (toolName === "mcp__ema__act") return "act";
+  if (toolName === "mcp__ema__recall") return "recall";
   return "other";
 }
 export function decodeAttempts(s: unknown): Attempt[] {
@@ -74,7 +66,7 @@ export function noteTurn(dir: string, m: TurnMeta, calls: readonly Observation[]
   try {
     const actions = calls
       .slice(0, 24)
-      .map((o) => ({ name: capability(o), blocked: o.decision === "deny" }));
+      .map((o) => ({ name: capability(o.toolName), blocked: o.decision === "deny" }));
     const bounded = (n: number) => Math.max(0, Math.min(10000, Math.trunc(n)));
     db = new DatabaseSync(join(dir, "trajectory.sqlite"));
     db.exec(

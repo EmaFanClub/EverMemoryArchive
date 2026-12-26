@@ -11,7 +11,7 @@ import { withSnapshot } from "./history-window.js";
 import { actorDigest, type ActorAudience } from "./actor-session.js";
 import { row, list, code, clip, evidence, ACTOR_MEMORY_BYTES, dialogueWindow, sceneWindow, type ActorScene, type DialogueItem } from "./actor-memory.js";
 export { actorDigest } from "./actor-session.js";
-export { privateOrigin, actorHistory, sceneWindow } from "./actor-memory.js";
+export { privateOrigin, actorHistory, sceneWindow, recallMemory } from "./actor-memory.js";
 
 import {sharedRecall,type SharedRecall} from "./shared-moments.js";
 export {sharedWorldTurn,sharedPrivateTurn,sharedRecall,sharedRoute,sharedHint} from "./shared-moments.js";
@@ -132,7 +132,7 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,ceiling=ACTOR_
     ...data.scenes.flatMap(x => [x.summary, ...(x.keyFacts ?? [])]).filter(Boolean),
     ...data.experience.map(x => x.text),
   ];
-  const allowsUtterance = (s:string) => !remembered.some(t =>
+  const allowsUtterance = (s:string, extra:readonly string[] = []) => !remembered.concat(extra).some(t =>
     (s.length >= 4 && t.includes(s)) || (t.length >= 4 && s.includes(t)) ||
     Array.from(s).some((_,i) => i + 8 <= s.length && t.includes(s.slice(i,i+8))));
   if(data.shared?.length)included.push("shared");

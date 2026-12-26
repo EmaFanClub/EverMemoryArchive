@@ -67,7 +67,7 @@ const packages = {
 const contracts = [
   [host + "index.ts", "boot", {
     PenguinConfig: "Penguin 向插件提供数据根目录、监听地址和实际端口。宿主据此为角色配置本机 MCP 入口。",
-    PenguinRunningTools: "按会话查询正在执行的工具调用和本轮事件。宿主核对调用编号、工具名与参数后才受理角色发言。",
+    PenguinRunningTools: "按会话查询正在执行的工具调用和本轮事件。宿主核对主任务的调用编号、工具名和完整参数。",
     PenguinAppData: "按项目和应用标识查询数据、缓存和状态目录。",
     PenguinSetupUsage: "按项目、会话和时间范围查询每日费用。",
   }],
@@ -130,9 +130,12 @@ const contracts = [
   [core + "world-state.ts", "world", {
     WorldState: "某一时刻的现场快照，列出角色位置、活动、物件和可选动作。",
   }],
-  [host + "services/actor-actions.ts", "actor", {
-    Act: ["接收现场动作标识及参数，返回当前任务的处理结果。", "ActorActions.invoke"],
-    PostInput: ["角色向外部频道发言的参数。to 是本轮的临时收件对象，messages 每项一条正文，只有提供设备时才指定 via。", "ActorActions.post"],
+  [host + "services/actor-actions.ts", "actor:任务与回复", {
+    ActorTool: ["角色的三种工具：发言、行动、回忆。接入不同世界时，工具名称和参数结构保持不变。", "ActorActions.call"],
+    PostInput: "向本轮指定的对象发言。每项正文对应一条消息，设备和语气只在本轮提供时选用。",
+    ActInput: "选择本轮提供的现场行动。只有该行动列出细项时，才可从中指定一项。",
+    Choice: "现场提供的一项行动，包含说明、可选的细项列表和执行函数。",
+    RecallInput: "按关键词或记得的原话查找角色自己的经历。回忆来源独立于收件对象。",
   }],
   [host + "world-client.ts", "world", {
     OpenScene: "打开居住场景，返回初始状态和用于发送请求、关闭场景的方法。",
@@ -142,7 +145,7 @@ const contracts = [
     ActorAudience: "本轮面向的世界、频道和可选范围。它标明听众，不授予角色档案的读取权。",
   }],
   [core + "cognition/actor-memory.ts", "memory:近期对话的选取", {
-    ActorMessage: ["角色日志中的一条来信或回复。私聊可提交空回复表示沉默；设备确认的发言可以单独入档。", "actorHistory", "committedActorTurns"],
+    ActorMessage: ["角色日志中的一条来信或回复。私聊可提交空回复表示沉默；设备确认的发言可以单独入档。", "actorHistory", "committedActorTurns", "recallMemory"],
     ActorScene: ["从回忆索引选出的场景或时期摘要及关键事实，不含完整原文。", "sceneWindow"],
     DialogueItem: "前台取用的一条外部消息或一对私聊记录。留空的一侧不补写，换现场也保留来源。",
   }],
@@ -212,7 +215,7 @@ const slotInfo = {
   "PluginLibraryModule.workbenches": "插件登记工作台名称和入口目录，Penguin 据此打开对应界面。",
   "HttpModule.routes": "插件声明请求路径的公共前缀和认证要求。Penguin 按前缀把请求交给绑定的处理器。",
   "PluginCliCommandsProvider.commands":
-    "插件把命令名和处理函数交给 Penguin。以 penguin ema 开头的命令经此执行，独立的 ema 命令由核心包分派。",
+    "插件把 Teacher 的管理命令 penguin ema setup 交给 Penguin。独立的 ema 命令由核心包分派。",
 };
 
 function connect({ root, ast }, entries, types) {
@@ -604,8 +607,8 @@ export function catalog(ctx) {
       ),
     );
   }
-  endpoints(ctx, slots, { code, link, fileLink, at, table, page, mod, slot });
-  const symbols = [...guidesBySymbol.values()].map((s) => ({ ...s, topics: new Map(s.topics) }));
+  const tools = endpoints(ctx, slots, { code, link, fileLink, at, lineOf, table, page, mod, slot });
+  const symbols = [...guidesBySymbol.values(), ...tools].map((s) => ({ ...s, topics: new Map(s.topics) }));
   for (const { name: type, operations, implementation: file } of types) {
     for (const name of operations) {
       let symbol = symbols.find((s) => s.name === name && s.file.split("#")[0] === file);
@@ -644,7 +647,7 @@ export function catalog(ctx) {
     "运行时符号",
     page(
       "运行时符号",
-      "符号指手册或接口页引用的函数、类、成员或类型。打开符号可定位声明，打开相关主题可查看用法。其他包能否导入某个类型，见接口页列出的导出路径。" +
+      "这里列出手册与接口页引用的声明，以及角色工具的注册位置。打开符号可定位源码，打开相关主题可查看用法。其他包能否导入某个类型，见接口页列出的导出路径。" +
         " " + link("工作区包", "packages"),
       ...[...sections].map(
         ([name, items]) => "## " + name + "\n\n" + table(["源码符号", "所属包", "相关主题"], items),

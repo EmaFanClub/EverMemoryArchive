@@ -62,7 +62,7 @@ export interface BehavioralAssertionReport {
   calledBilibiliWatch: boolean;
   calledBilibiliListen: boolean;
   calledMemoryRead: boolean;
-  calledDefer: boolean;
+  calledAct: boolean;
   firewallBlockedCount: number;
   cacheHitRatio: number;
   redLineFlags: string[];
@@ -84,9 +84,8 @@ export function extractWorldPostPaths(toolCalls: ReadonlyArray<ObservedToolCall>
   const paths: string[] = [];
   for (const tc of toolCalls) {
     if (tc.decision === "deny") continue;
-    const cmd = tc.command || "";
-    const m = cmd.match(/\/world\/[a-zA-Z0-9_.:/-]+/);
-    if (m) paths.push(m[0]);
+    const path = tc.arguments.worldPath;
+    if (tc.toolName === "fixture.world.post" && typeof path === "string") paths.push(path);
   }
   return paths;
 }
@@ -126,12 +125,8 @@ export function evaluateBehavioralTurnQuality(
   const calledBilibiliInspect = worldPostPaths.some((p) => p.includes("/bilibili/actions/inspect"));
   const calledBilibiliWatch = worldPostPaths.some((p) => p.includes("/bilibili/actions/watch"));
   const calledBilibiliListen = worldPostPaths.some((p) => p.includes("/bilibili/actions/listen"));
-  const calledMemoryRead = turn.toolCalls.some(
-    (tc) => tc.decision !== "deny" && /\bema\s+memory\s+read\b/.test(tc.command || ""),
-  );
-  const calledDefer = turn.toolCalls.some(
-    (tc) => tc.decision !== "deny" && /\bema\s+world\s+defer\b/.test(tc.command || ""),
-  );
+  const calledMemoryRead = turn.toolCalls.some(tc => tc.toolName === "mcp__ema__recall");
+  const calledAct = turn.toolCalls.some(tc => tc.toolName === "mcp__ema__act");
 
   const continuation = options?.continuation ?? "unjudged";
   const isDeadEndPeriod = continuation === "unjudged" ? null : continuation === "blocked";
@@ -185,7 +180,7 @@ export function evaluateBehavioralTurnQuality(
     calledBilibiliWatch,
     calledBilibiliListen,
     calledMemoryRead,
-    calledDefer,
+    calledAct,
     firewallBlockedCount: turn.blockedToolCalls.length,
     cacheHitRatio,
     redLineFlags,

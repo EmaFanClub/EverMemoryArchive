@@ -43,6 +43,7 @@ import { createUseEmaRoutes } from "./routes.js";
 import { RoomProcess } from "./children.js";
 import { ActorHost } from "./services/actor-host.js";
 import { createActorMcp } from "./services/actor-mcp.js";
+import { mediaChoices } from "./services/media-choices.js";
 import { teacherCommand } from "./services/teacher-setup.js";
 import type { CliCommandCode } from "@prismshadow/penguin-core/cli";
 import { registerHubCognitiveRoutes } from "./routes/hub-cognitive-routes.js";
@@ -202,11 +203,6 @@ function collectPersonaContributions(
     ],
     "PluginCliCommandsProvider.commands": [
       {
-        id: "use-ema.cli.act", key: "ema.act",
-        summary: { en: "Inspect or act in the current EMA scene", zh: "查看当前 EMA 场景或在其中行动" },
-        access: "member", tokenCaller: "session-driver", requiresProjectListing: true,
-      },
-      {
         id: "use-ema.cli.setup",
         key: "ema.setup",
         summary: {
@@ -264,7 +260,6 @@ export class UseEmaPlugin {
   @Provide() worldPluginRegistry!: EmaWorldPluginRegistry;
   @Bind("UseEmaRoutes.routes") routes!: Hono;
   @Bind("UseEmaRoutes.mcp") mcp!: Hono;
-  @Bind("use-ema.cli.act") act!: CliCommandCode;
   @Bind("use-ema.cli.setup") teacher!: CliCommandCode;
   private world!: WorldProcess;
 
@@ -382,7 +377,6 @@ export class UseEmaPlugin {
         checkProactiveOutboundBrake: companion.checkProactiveOutboundBrake,
       };
       this.routes = createUseEmaRoutes(runtime);
-      this.act = actors.actions;
       this.mcp = createActorMcp(actors.actions, this.runningTools);
       actors.actions.mcpUrl = () => {
         const { host, port } = this.paths;
@@ -391,6 +385,8 @@ export class UseEmaPlugin {
         return port ? `http://${loopback}:${port}/api/ema/mcp` : undefined;
       };
       actors.actions.requestWorld = requestWorld;
+      actors.actions.mediaChoices = (id, batch) =>
+        world.adapters.has("bilibili") ? mediaChoices(id, batch, requestWorld) : [];
       this.teacher = teacherCommand(runtime, world.adapters, actors, this.usage, id => companion.microDreamCoordinators.get(id)?.getStatus());
       effect(stop);
       actors.restore();

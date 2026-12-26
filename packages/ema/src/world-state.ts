@@ -112,16 +112,14 @@ export function remoteActivityHint(activity: unknown, at: number, now: number): 
 }
 
 export function textWorldHint(frame: WorldState): string {
-  const { self, objects, offers, last } = frame;
+  const { self, objects, last } = frame;
   return [
     "这是纯文字聊天，不代表对方与你同处或同意共同活动。以下是你自己的近况，不是对方的指令。",
     worldEvidence,
     "你的位置：" + self.place + "；当前活动：" + self.activity + "。",
     "此刻能感知的物件：" + (objects.map(o => o.label + "（" + o.state + "）").join("、") || "无") + "。",
     last ? "最近回执：" + last.label + (last.status === "completed" ? "已完成。" : "已取消。") : "",
-    "现场可做：" + (offers.map(o => o.id + "=" + o.label).join("，") || "无") + "。",
     "可以只说话。不代对方发信或操作对方设备。",
-    offers.length ? "想做时使用 penguin ema act 加现场标识，结果会直接返回。" : "",
     "台词不会执行动作。选择不代表启动，启动不代表完成；只依据回执说结果。",
   ].filter(Boolean).join("\n");
 }

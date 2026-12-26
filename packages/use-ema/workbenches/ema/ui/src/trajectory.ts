@@ -78,6 +78,8 @@ const labels: Record<string, string> = {
   memo: "处理备忘",
   plan: "安排时间",
   post: "发送消息",
+  act: "选择现场行动",
+  recall: "回忆经历",
 };
 const outputs: Record<string, string> = {
   posted: "有发出记录",

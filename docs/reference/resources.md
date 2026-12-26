@@ -9,21 +9,21 @@
 | 存档写锁 `writer.sqlite` | [`ActorRuntime.open`](../../packages/ema/runtime/actor/service.mjs) 在读取检查点之前取得[独占写锁](../../packages/ema/src/archive-writer.ts)，持续到该角色关闭 | 恢复失败也要释放。正常关闭时先等在途操作结束，再尝试关闭场景，最后释放写锁 |
 | 居住场景和动作计时器 | [HD0](../../packages/ema/runtime/hd0/world.mjs) 按打开的存档持有场景，宿主为每次打开分配[独立句柄](../../packages/use-ema/src/world-client.ts#L126) | 关闭场景清除计时器。旧句柄收到的迟到帧不能进入重开的场景 |
 | 本机实况与临时在场关系 | [`WorldProcess.bindRoom`](../../packages/use-ema/src/world-client.ts#L146) 订阅启动时绑定的[角色端口](../../packages/ema/runtime/actor/managed.mjs#L71) | Room 断开时退订并清除临时在场关系。反过来，角色端口关闭也会通知宿主断开绑定的 Room |
-| 房间的环境读取权限 | 启用现实环境后，首次读取或申请时，World 为 `hd0` [挂载访问端口](../../packages/use-ema/src/world-main.ts#L152) | Room 断开后宿主请求 `leaveRoom`，移除该端口及[内存中的规则](../../packages/ema/src/world-access.ts#L379)。这不会关闭 HD0 场景 |
+| 房间的环境读取权限 | 启用现实环境后，首次读取或申请时，World 为 `hd0` [挂载访问端口](../../packages/use-ema/src/world-main.ts#L153) | Room 断开后宿主请求 `leaveRoom`，移除该端口及[内存中的规则](../../packages/ema/src/world-access.ts#L379)。这不会关闭 HD0 场景 |
 | 前台回合租约与会话写入 | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 通过 `.actor-turn.sqlite` 按角色串行执行，租约覆盖推理；[会话库](storage.md#会话与锁) `actor.sqlite` 只在写入时开启短事务 | 每笔写入单独提交或回滚。设备回执不等前台结束；前台无论成功或失败都在 `finally` 中释放租约 |
-| 本轮工具调用权 | [`ActorActions.open`](../../packages/use-ema/src/services/actor-actions.ts) 按实际会话、项目和 Agent 登记现场操作与本轮可用的发送对象 | [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 在任务结束、失败或取消时撤销登记，再等在途操作结束。排队中尚未执行的调用随登记失效；卸载时清空登记 |
+| 本轮工具调用权 | [`ActorActions.open`](../../packages/use-ema/src/services/actor-actions.ts) 为实际模型会话登记本轮的收件对象、现场行动和角色自己的记忆来源 | [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 在任务结束、失败或取消时撤销登记，再等在途操作结束。排队中尚未执行的调用随登记失效；卸载时清空登记 |
 | 模型会话句柄 | [`runActorSession`](../../packages/ema/src/cognition/actor-session.ts) 根据当前绑定决定复用或替换 | 更换本地句柄不删除角色日志，也不向模型服务发送删除历史的请求 |
 | 预算账本 | 宿主和 World 分别按数据库路径[缓存账本](../../packages/use-ema/src/services/budget-ledger.ts#L21)，角色实例改变时更换 | 各进程退出插件运行时调用 `closeAllBudgetLedgers` 关闭本模块的缓存，暂停单个角色不会清空全部账本 |
 
 ## 启动失败的边界
 
-**World 决定插件能否完成装配。** [宿主](../../packages/use-ema/src/world-client.ts#L102) 为启动握手设置 35 秒计时器。启动报错或到期会请求子进程停止。父端等待退出，[`setup`](../../packages/use-ema/src/index.ts#L399) 走统一清理路径并向 Penguin 报错，不在宿主内另建 Hub。
+**World 决定插件能否完成装配。** [宿主](../../packages/use-ema/src/world-client.ts#L102) 为启动握手设置 35 秒计时器。启动报错或到期会请求子进程停止。父端等待退出，[`setup`](../../packages/use-ema/src/index.ts#L395) 走统一清理路径并向 Penguin 报错，不在宿主内另建 Hub。
 
 子进程按适配器的装配进度移交清理责任：
 
 1. [World 子进程](../../packages/use-ema/src/world-main.ts#L79) 调用各个工厂。创建中途出错时，按创建的相反顺序清理已返回的实例。
 2. [WorldHub](../../packages/ema/src/world-hub.ts#L41) 接手后，每个适配器在 `start` 成功前由实例自身负责清理，成功后改用返回的句柄。若后续启动失败，Hub 先清理尚未完成启动的实例，再逆序释放已取得的句柄。某个清理函数抛错不会跳过其他适配器。
-3. [World 退出](../../packages/use-ema/src/world-main.ts#L184)时取消待处理的 HTTP 请求，依次释放已登记的 Hub、预算账本和按需打开的插件存储。
+3. [World 退出](../../packages/use-ema/src/world-main.ts#L185)时取消待处理的 HTTP 请求，依次释放已登记的 Hub、预算账本和按需打开的插件存储。
 
 **角色和 Room 分别启动。** 单个[角色恢复](../../packages/use-ema/src/services/actor-host.ts#L157)失败时，宿主把该角色标为离线。Room 进程启动后，宿主最多等 35 秒接收[端口就绪通知](../../packages/use-ema/src/children.ts#L77)。通知无效或超时会收回该进程，下次打开可以重试。就绪后的[取票失败](../../packages/ema-world-room/src/device.ts#L51)只拒绝本次访问，不能据此判断进程已退出。
 
@@ -37,12 +37,12 @@
 
 ## 插件卸载与等待范围
 
-[`UseEmaPlugin.setup` 登记的 `stop`](../../packages/use-ema/src/index.ts#L326) 在第一次等待前就发起 Room、World 断开和角色停止。[`ActorHost.dispose`](../../packages/use-ema/src/services/actor-host.ts#L222) 撤销工具登记，等待启停任务，再停止仍存活的角色。插件用 `Promise.all` 等待这三项，在 `finally` 中逆序释放房间绑定、Companion、账本和媒体暂存。
+[`UseEmaPlugin.setup` 登记的 `stop`](../../packages/use-ema/src/index.ts#L321) 在第一次等待前就发起 Room、World 断开和角色停止。[`ActorHost.dispose`](../../packages/use-ema/src/services/actor-host.ts#L222) 撤销工具登记，等待启停任务，再停止仍存活的角色。插件用 `Promise.all` 等待这三项，在 `finally` 中逆序释放房间绑定、Companion、账本和媒体暂存。
 
-**5 秒是宿主发出强制终止信号前的等待时间。** [`ownChild`](../../packages/use-ema/src/children.ts) 断开 IPC 后等待子进程退出，5 秒未退出就发出 `SIGKILL`。即便父端异常消失，[World](../../packages/use-ema/src/world-main.ts#L184) 和 [Room](../../scripts/expression/room/start.mjs#L498) 也各自监听断开信号，进入清理时另设 3 秒的退出计时器。两者都不限制宿主中所有清理任务的总耗时。
+**5 秒是宿主发出强制终止信号前的等待时间。** [`ownChild`](../../packages/use-ema/src/children.ts) 断开 IPC 后等待子进程退出，5 秒未退出就发出 `SIGKILL`。即便父端异常消失，[World](../../packages/use-ema/src/world-main.ts#L185) 和 [Room](../../scripts/expression/room/start.mjs#L498) 也各自监听断开信号，进入清理时另设 3 秒的退出计时器。两者都不限制宿主中所有清理任务的总耗时。
 
 调用清理函数与等待清理完成是两件事：
 
-- Penguin Core `0.2.21` 的 `bootModules` 用 `drain` 同步调用已登记的清理函数，不等待返回的 Promise。[安装用例](../../e2e/use-ema.install.mjs#L156)则逐个等待，两者的返回时刻不同。
+- Penguin Core `0.2.21` 的 `bootModules` 用 `drain` 同步调用已登记的清理函数，不等待返回的 Promise。[安装用例](../../e2e/use-ema.install.mjs#L161)则逐个等待，两者的返回时刻不同。
 - [Companion](../../packages/use-ema/src/services/companion-runtime.ts#L525) 退订输入、关闭延迟队列和备忘存储。它调用调度器的同步 `dispose`，由 [`disposeAsync`](../../packages/ema/src/activities/scheduler.ts#L535) 在当前调度结束后关闭存储；Companion 不等待这一步。
 - [记忆整理器](../../packages/ema/src/dreaming/micro-dream-coordinator.ts#L258) 清除待处理通知和定时器，已开始的整理任务没有统一的等待接口。

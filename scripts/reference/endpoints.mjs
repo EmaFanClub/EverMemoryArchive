@@ -11,7 +11,7 @@ function walk(node, visit) {
 export function endpoints(
   { ast, declaration, add },
   slots,
-  { code, link, fileLink, at, table, page, mod, slot },
+  { code, link, fileLink, at, lineOf, table, page, mod, slot },
 ) {
   const http = slots.get("HttpModule.routes");
   const commands = slots.get("PluginCliCommandsProvider.commands");
@@ -22,6 +22,25 @@ export function endpoints(
   }
   const mcp = mount("UseEmaRoutes.mcp", "none");
   const admin = mount("UseEmaRoutes.routes", "user");
+  const actorMcp = host + "services/actor-mcp.ts", actionsFile = host + "services/actor-actions.ts";
+  const registrations = new Map(), tools = [];
+  walk(declaration(actorMcp, "createActorMcp"), (n) => {
+    if (ts.isCallExpression(n) && n.expression.name?.text === "registerTool")
+      registrations.set(n.arguments[0].text, n);
+  });
+  function tool(name, type, section) {
+    const node = registrations.get(name);
+    if (!node) throw Error("Missing EMA tool: " + name);
+    const fields = declaration(actionsFile, type).type.members.map((m) => m.name.text + (m.questionToken ? "?" : ""));
+    const schema = node.arguments[1].properties.find((p) => p.name?.text === "inputSchema")?.initializer;
+    const inputs = schema?.arguments[0].properties.map((p) =>
+      p.name.text + (p.initializer.expression?.name?.text === "optional" ? "?" : ""));
+    if (inputs?.join() !== fields.join()) throw Error("Check MCP input against " + type);
+    const symbol = "mcp__ema__" + name;
+    tools.push({ name: symbol, file: actorMcp + "#L" + lineOf(node), topics: new Map([[section, "http:" + section]]) });
+    return link(code(name + "({" + fields.join(",") + "})"), "interfaces/" + type) +
+      " · " + at(code(symbol), actorMcp, node);
+  }
   const location = (file, node) => at(file.split("/").at(-1), file, node);
   const studio = [];
   const files = [
@@ -152,15 +171,24 @@ export function endpoints(
         ["模块", "挂载前缀", "宿主认证", "顺序", "贡献标识", "绑定"],
         http.map(({ name, c, bind }) => [mod(name), code(c.prefix), c.auth, c.order, code(c.id), bind]),
       ),
+      fileLink(code("createActorMcp"), actorMcp) + " 只把 " + code("POST " + mcp) +
+        " 交给 MCP SDK。请求的 `Host` 必须是回环地址，且不能带 `Origin`。表中的 `none` 表示不走工坊的用户认证。",
+      link("角色工具", "interfaces/ActorTool") + "固定为发言、行动和回忆。增删 World 不改变工具名和参数结构，只改变本轮提供的对象与选项。",
+      fileLink(code("ActorActions.call"), actionsFile) + " 先核对本轮提供的引用，再核对同一会话" +
+        link("主任务正在执行的工具调用", "interfaces/PenguinRunningTools") +
+        "。工具名和完整参数必须一致。同一任务按调用编号分别受理，每个编号只用一次。排到执行时还要确认任务和调用仍然有效。",
       "## 角色的对外发言",
-      "角色向外部频道发言只用 `mcp__ema__post`。" +
-        fileLink(code("createActorMcp"), host + "services/actor-mcp.ts") +
-        " 只把 " + code("POST " + mcp) + " 交给 MCP SDK。请求的 `Host` 必须是回环地址，且不能带 `Origin`。表中的 `none` 表示不走工坊的用户认证，发言权限由本轮任务核验。",
-      link("发言参数", "interfaces/PostInput") + "中的 `to` 只在本轮指明收件对象。" +
-        fileLink(code("ActorActions.post"), host + "services/actor-actions.ts") + " 核对同一会话" +
-        link("主任务正在执行的调用", "interfaces/PenguinRunningTools") +
-        "及其参数，每个调用编号只能认领一次。`queued` 只表示排队，只有实际回执确认的发言才入档。 " +
-        link("QQ 来信与主动联系", "world:qq-来信与主动联系"),
+      tool("post", "PostInput", "角色的对外发言"),
+      "工坊私聊、Room 和 QQ 都要显式调用 `post` 才能发言。任务结束时的普通文字是角色的私语，不会自动发给对方。",
+      "`to` 指向本轮提供的收件对象，`messages` 放正文。QQ 回复逐条发，工坊和 Room 私聊合成一段台词；当面来访或主动使用设备时只提交一条。只有本轮提供时，才可用 `via` 选设备、用 `delivery` 选语气。`queued` 只表示排队，发言以" +
+        link("实际回执", "actor:提交与回执") + "为准。",
+      "## 现场行动与回忆",
+      tool("act", "ActInput", "现场行动与回忆"),
+      "`choice` 指向本轮的一项" + link("现场行动", "interfaces/Choice") +
+        "。只有这项行动列出细项时，才可用 `focus` 指定其中一个值。行动是否完成要看现场回执。回执若带有新的 `choices`，下一步使用其中的引用，旧选择随之失效。",
+      tool("recall", "RecallInput", "现场行动与回忆"),
+      "`from` 指向本轮的回忆来源，与收件对象 `to` 无关。没有收件对象也能回想。`query` 填关键词或记得的一段原话，按文字匹配，不做语义搜索。 " +
+        link("近期对话与主动回想", "memory:近期对话的选取"),
       "## Studio 与工坊",
       "工坊管理接口挂在 " + code(admin) + "，使用 Penguin 用户认证。下表列出相对路径。`GET /persona/chat` 读取角色会话，`POST /persona/chat` 发送消息或重置。工坊私聊带 `turnId` 时，可用原编号和原文重试。对应模块：" +
         " " + mod("UseEmaPlugin"),
@@ -229,8 +257,8 @@ export function endpoints(
     "CLI 命令",
     page(
       "CLI 命令",
-      "`penguin ema` 调用 Penguin 宿主中的插件，处理现场动作或管理角色。独立的 `ema` 命令供人操作世界、查询记忆和训练。角色向外部频道发言使用 " +
-        link(code("mcp__ema__post"), "http:角色的对外发言") + "。",
+      "Teacher 通过 `penguin ema setup` 管理接入。独立的 `ema` 命令供人操作世界、查询记忆和训练。角色使用 MCP 工具" +
+        link("发言", "http:角色的对外发言") + "、" + link("行动和回忆", "http:现场行动与回忆") + "。",
       "## Penguin 与 Teacher",
       slot("PluginCliCommandsProvider.commands") +
         " · " +
@@ -243,9 +271,7 @@ export function endpoints(
           bind,
         ]),
       ),
-      "`penguin ema act` 不带参数时查看当前现场，带动作标识时返回处理结果。宿主按项目、角色和会话，把调用交给当前登记的任务。" +
-        " " + fileLink(code("ActorActions.invoke"), host + "services/actor-actions.ts") + " · " + link("角色会话", "actor"),
-      "教师助手（Teacher）通过 `penguin ema setup` 管理接入，返回 JSON 格式的状态或操作结果。",
+      "`penguin ema setup` 返回 JSON 格式的状态或操作结果。",
       "`penguin ema setup memory <id>` 只查宿主本次运行中已有的整理状态，不会启动整理或返回对话原文。" +
         " " + link("回忆的验证", "memory:回忆的验证"),
       "可用操作：" + actions.join(" · ") + "。",
@@ -258,4 +284,6 @@ export function endpoints(
       table(["命令或别名", "用途", "分派函数", "插件导出"], rows),
     ),
   );
+  if (tools.length !== registrations.size) throw Error("Review EMA tool registrations");
+  return tools;
 }

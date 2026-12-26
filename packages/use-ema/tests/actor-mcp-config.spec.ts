@@ -35,7 +35,25 @@ function fixture(id = "scene-demo") {
   return { cfg, id, file, state, load, yaml, read: () => readFileSync(file, "utf8") };
 }
 
-it("adds the local tool to an existing, unmanaged EMA persona; only a changed endpoint replaces its handle", async () => {
+it("refreshes a post-only transport once without switching actors or losing continuity", async () => {
+  const f = fixture();
+  const { chat, projectId: project, identity } = await f.load(local);
+  const before = JSON.parse(identity);
+  expect(before.pop()).toEqual(["post", "act", "recall"]);
+  let opened = 0;
+  async function run(key: string) {
+    const turn = await runActorSession(chat, { transport: "penguin", project, identity: key },
+      async active => ({ sessionId: active?.handle ?? "s" + ++opened }));
+    turn.commit(chat, () => {});
+    return chat.actorSession!;
+  }
+  const first = await run(JSON.stringify(before));
+  expect(first.handle).toBe("s1");
+  expect(await run(identity)).toMatchObject({ id: first.id, handle: "s2" });
+  expect(await run((await f.load(local)).identity)).toMatchObject({ id: first.id, handle: "s2" });
+});
+
+it("adds the local tools to an existing unmanaged EMA persona and reconnects on endpoint changes", async () => {
   const f = fixture();
   const log = (await f.load()).chat;
   expect(f.read()).toBe(f.yaml);

@@ -25,7 +25,7 @@ export function isDelivery(value: unknown): value is Delivery {
     (pieces[1] === "soft" || pieces[1] === "clear")
   );
 }
-export const DELIVERY_HINT = "想指定这句的语气时，可用 penguin ema act cue.joy.soft。情绪可用 joy、care、sadness、surprise、anger，程度 soft 或 clear。";
+export const DELIVERY_HINT = "说话时可以用 post 的 delivery 表达语气，如 joy.soft。情绪有 joy、care、sadness、surprise、anger，程度 soft 或 clear。";
 
 function style(value: Delivery) {
   return styles[value.split(".")[0] as keyof typeof styles];

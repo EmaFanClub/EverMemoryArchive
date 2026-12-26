@@ -8,7 +8,7 @@ import * as path from "node:path";
 import {
   EmaConversationFlowTracker,
   normalizeFriendlySpeakerName,
-  stickerDrawerTags,
+  type DiscoveryCard,
   isDiscoveryWindow,
   receivePlaceGuidance,
   dialogueForRoute,
@@ -25,6 +25,7 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, getPersonasDir } from "../shared.js";
 import { recallWindow } from "./reading.js";
+import { readingChoices } from "./media-choices.js";
 import { noteTurn, type TurnMeta } from "./trajectory-store.js";
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
 import {
@@ -61,6 +62,9 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   prompt: string;
   shared: ReturnType<typeof encounter>;
   batch?: readonly EmaInput[];
+  original?: readonly EmaInput[];
+  discoveries?: readonly DiscoveryCard[];
+  recent?: string;
   images?: string[];
   context?: ContextTurn;
   inboundStage?: InboundStage;
@@ -73,11 +77,15 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   const request = !meta.preview && turn.proactive !== false && ctx.actions?.requestWorld;
   function append(chat: PersonaChatSession, confirmed: ReceiptLookup) {
     chat.messages.push(...(turn.batch ?? []).map((item, i) => receivedMessage(item, started, i)));
-    appendWorldPosts(chat, confirmed, posts, turnResult?.note ?? "");
+    appendWorldPosts(chat, confirmed, posts);
   }
   try {
     turnResult = await runForeground(ctx, {
-      audience:{world,channel}, prompt:turn.prompt, actions:turn.shared.act,
+      audience:{world,channel}, prompt:turn.prompt, batch: turn.original,
+      choices: [
+        ...turn.shared.choices,
+        ...readingChoices(ctx.safeId, turn.discoveries ?? [], turn.recent, ctx.actions?.requestWorld),
+      ],
       post:request ? async ({ messages, via }, check) => {
         const result = await postWorldMessages((path, init) => {
           check();
@@ -114,10 +122,10 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   turn.shared.finish(posts);
   const log = commit(append);
   // Session handles are for the transport. D0 follows the log even after a cold restart.
-  return { res, posts, actorSessionId: log.actorSession!.id };
+  return { res: { ...res, text: posts.map(p => p.text).join("\n") }, posts, actorSessionId: log.actorSession!.id };
 }
 
-function dispatchResult(personaId: string, res?: PersistentSessionResponse, actorSessionId = "") {
+function dispatchResult(personaId: string, res?: Pick<PersistentSessionResponse, "sessionId" | "text" | "toolCallsCount">, actorSessionId = "") {
   return {
     personaId, actorSessionId,
     sessionId: res?.sessionId ?? "",
@@ -148,10 +156,9 @@ async function defer(
 ) {
   const ctx = await resolveActorContext(personaId, personasDir, options);
   const nowMs = Date.now();
-  const explicitWorldUrl = process.env.EMA_WORLD_URL?.trim() || undefined;
   const prompt = buildWorldDeferElapsedPrompt(
     { ...event, ...dialogueForRoute(options?.globalCfg, ctx.safeId, event.world, event.channelId) },
-    nowMs, explicitWorldUrl);
+    nowMs);
 
   const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
     event.world,event.channelId,nowMs,[],false,options?.runtime?.actors);
@@ -178,24 +185,17 @@ async function idle(
   const ctx = await resolveActorContext(personaId, personasDir, options);
 
   const nowMs = Date.now();
-  const explicitWorldUrl = process.env.EMA_WORLD_URL?.trim() || undefined;
   const route = dialogueForRoute(options?.globalCfg, ctx.safeId, event.targetWorld, event.targetChannelId);
   const drawer = route.stickerDrawer && route.dialogue === "native" && !event.preview;
   // Resolve once after host awaits. An edit while advisers were working must
   // neither expose old choices nor consume their reading trail.
-  const sample = drawer && route.initiative === "outgoing" && isDiscoveryWindow(event) ? event.sample : undefined;
+  const browsing = route.dialogue === "native" && route.initiative === "outgoing" && isDiscoveryWindow(event);
+  const sample = drawer && browsing ? event.sample : undefined;
   const discoveries = options?.reading
-    ? (route.dialogue === "native" && route.initiative === "outgoing" && route.publicShelf
+    ? (browsing && route.publicShelf
        ? options.reading.take(ctx.directory, event, ctx.origin) : [])
     : event.discoveries;
-  const prompt = buildWorldIdleWakeupPrompt(
-    { ...event, ...route, discoveries,
-      ...(drawer ? { stickerTags: stickerDrawerTags(ctx.directory) } : {}),
-    },
-    nowMs,
-    explicitWorldUrl,
-    ctx.safeId,
-  );
+  const prompt = buildWorldIdleWakeupPrompt({ ...event, ...route, discoveries }, nowMs);
 
   const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
     event.targetWorld,event.targetChannelId,nowMs,[],!!event.preview,options?.runtime?.actors);
@@ -206,6 +206,7 @@ async function idle(
     wakeId: event.dueSelfSchedule ? `wakeup_${event.dueSelfSchedule.id}_${event.nowMs}` : `wakeup_${event.nowMs}`,
   }, {
     shared, prompt: prompt + shared.hint, proactive: event.canPostProactive === true,
+    discoveries: browsing && route.publicShelf ? discoveries : undefined,
     images: sample ? [sample.image] : undefined,
   });
   const postedBubbles = posts.map(p => p.text).filter(Boolean);
@@ -276,7 +277,6 @@ async function inbound(
 
   const ctx = await resolveActorContext(safeId, personasDir, options);
   const nowMs = Date.now();
-  const explicitWorldUrl = process.env.EMA_WORLD_URL?.trim() || undefined;
 
   let effectiveBatch: ReadonlyArray<EmaInput> = batch;
   let inlineImageUrls: string[] = [];
@@ -331,15 +331,11 @@ async function inbound(
     primaryWorld,primaryChannel,nowMs,batch,false,options?.runtime?.actors);
   const cue=conversationCue(batch,!!shared.hint);
   const context=options?.perception?.turn({actor:ctx.safeId,world:primaryWorld,channel:primaryChannel},!!cue);
-  const prompt = buildWorldAgentTurnPrompt(normalizedBatch, nowMs, explicitWorldUrl, {
+  const prompt = buildWorldAgentTurnPrompt(normalizedBatch, nowMs, {
     ...route,
     pairedConversation:!!cue,contextLine:context?.include,
-    recentReading: lookup?.id,
     placeReceipts,
-    ...(route.stickerDrawer && route.dialogue === "native"
-      ? { stickerTags: stickerDrawerTags(ctx.directory) } : {}),
     inlineImagesCount: inlineImageUrls.length,
-    personaId: ctx.safeId,
     flowState,
     pendingSelfSchedules: options?.pendingSelfSchedules,
   });
@@ -350,7 +346,7 @@ async function inbound(
     received: normalizedBatch.length, shown: 0, preview: false,
   }, {
     shared, prompt: prompt + cue + shared.hint + (contact?.hint ?? ""),
-    batch: normalizedBatch, images: inlineImageUrls,
+    batch: normalizedBatch, original: batch, images: inlineImageUrls, recent: lookup?.id,
     context, inboundStage: options?.inboundStage,
   }).finally(() => { contact?.close(); lookup?.close(); });
   sharedConversationFlowTracker.recordCompanionTurn({

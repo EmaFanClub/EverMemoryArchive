@@ -61,14 +61,12 @@ function reply(text: string, options = route) {
       },
     ],
     now,
-    undefined,
     options,
   );
 }
 const event = {
   targetWorld: "qqbot",
   targetChannelId: channel,
-  targetScope: channel,
   canPostProactive: true,
   policyReason: "allowed",
   hoursSinceLastUserMessage: 3,
@@ -157,8 +155,8 @@ describe("Independent EMA assembly", () => {
       const actual = reply(text);
       expect(actual).toContain(text);
       expect(actual).toContain("mcp__ema__post");
-      expect(actual).toContain("ema schedule set");
-      expect(actual).toContain("ema memory read");
+      expect(actual).toContain("mcp__ema__act");
+      expect(actual).toContain("mcp__ema__recall");
       expect(actual).not.toMatch(/主动开启话题|两三条短气泡|--in 2h|开个小玩笑/);
     }
     const wake = buildWorldIdleWakeupPrompt(event, now);
@@ -178,7 +176,9 @@ describe("Independent EMA assembly", () => {
       expect(prompt).toMatch(/messages.*字符串数组.*每项一条气泡.*正文.*真实换行/);
       expect(prompt).toMatch(/本轮.*设备.*via.*phone.*computer/);
       expect(prompt).toContain("最后的普通文字只留给自己");
-      expect(prompt).not.toMatch(/exec_command|ema world post|--message|--image|--proactive|\\n/);
+      expect(prompt).toMatch(/mcp__ema__act.*choice.*细项.*focus/);
+      expect(prompt).toMatch(/mcp__ema__recall.*from.*query.*关键词.*原话/);
+      expect(prompt).not.toMatch(/exec_command|ema (?:world|memory|schedule|memo|sticker|act)|sceneId|epochId|\/world\/|--message|--image|--proactive|\\n/);
     }
   });
   it.each(["native", "assisted"] as const)("does not invite a post on a quiet or preview %s wake", dialogue => {
@@ -194,7 +194,7 @@ describe("Independent EMA assembly", () => {
         expect(prompt).toContain('CanPostProactive allowed="false"');
         expect(prompt).not.toMatch(/mcp__ema__post|可以直接发消息|可以直接联系|欢迎你先来|--proactive/);
       }
-      expect(preview).not.toMatch(/ema schedule set|ema memo add|ema sticker save/);
+      expect(preview).not.toMatch(/mcp__ema__|ema schedule set|ema memo add|ema sticker save/);
       expect(buildWorldIdleWakeupPrompt(base, now)).toContain("mcp__ema__post");
     }
   });
@@ -207,7 +207,7 @@ describe("Independent EMA assembly", () => {
     expect(wake).toContain('Pursuit id="a" state="open"');
     expect(wake).toContain('Keepsake id="b"');
     expect(wake).not.toMatch(/old filler|<Interests>/);
-    expect(wake).toContain("--tag pursuit");
+    expect(wake).not.toMatch(/--tag|ema memo|ema schedule/);
     expect(wake).toContain("mcp__ema__post");
     expect(buildWorldIdleWakeupPrompt({ ...own, preview: true }, now)).not.toMatch(/question|--tag|mcp__ema__post/);
     expect(buildWorldIdleWakeupPrompt({ ...own, dialogue: "assisted" }, now)).not.toContain("<Pursuit");
@@ -269,7 +269,12 @@ describe("Independent EMA assembly", () => {
       arguments: {},
     };
     expect(evaluateBehavioralTurnQuality({ ...turn, toolCalls: [shell] })).toMatchObject({
-      calledMessagePost: false, silent: true,
+      calledMessagePost: false, calledAct: false, calledMemoryRead: false, worldPostPaths: [], silent: true,
+    });
+    const act = { toolName: "mcp__ema__act", arguments: { choice: "offered" } };
+    const recall = { toolName: "mcp__ema__recall", arguments: { from: "own", query: "前天" } };
+    expect(evaluateBehavioralTurnQuality({ ...turn, toolCalls: [act, recall] })).toMatchObject({
+      calledAct: true, calledMemoryRead: true, calledMessagePost: false, silent: true,
     });
     expect(evaluateBehavioralTurnQuality(behavioralTurn(["收到"]))).toMatchObject({
       calledMessagePost: false, silent: false, bubbleCount: 1,

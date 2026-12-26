@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-  actorBinding, actorDigest, actorFrame, actorHistory, actorProjection, buildPersonaStyleAnchorBlock,
+  ACTOR_TOOLS, actorBinding, actorDigest, actorFrame, actorHistory, actorProjection, buildPersonaStyleAnchorBlock,
   renderCompanionAgentsMd, PenguinServerLLMClient, loadEmaGlobalConfig,
   type ActorAudience, type ActorEvent, type ActorSession, type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
@@ -46,7 +46,7 @@ export function assembleActorTurn(
     const dialogue = active && log ? actorHistory(log, frame.actor, now, audience, active) : frame.dialogue;
     return actorProjection({...frame, dialogue}, event, Math.min(room, budget));
   }
-  return { identity, ...view, fence: binding.source, valid, refit };
+  return { identity, ...view, experience:frame.experience, fence: binding.source, valid, refit };
 }
 
 export function computeAgentsStylePrefixHash(agentsMdPath: string): string | undefined {
@@ -118,8 +118,10 @@ export async function resolveActorContext(
   const origin = currentOrigin(directory);
   const instance = publishedInstance(personasDir, safeId);
   const mcpUrl = attach?.(instance);
+  // A handle started with only post cannot discover new tools. A scene change
+  // never changes this list or the actor’s logical session.
   const identity = JSON.stringify([directory, instance, computeAgentsStylePrefixHash(agentsMdPath), origin?.revision,
-    provider, modelId, ...(mcpUrl ? [mcpUrl] : [])]);
+    provider, modelId, ...(mcpUrl ? [mcpUrl, Object.keys(ACTOR_TOOLS)] : [])]);
   // The installation owns the actor's experience, not a particular audience.
   // A revoked managed grant must not fall through to a standalone installation.
   function installation() {

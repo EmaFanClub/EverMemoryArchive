@@ -2,8 +2,8 @@ import { openTextWorld } from "./services/text-world.js";
 import { textWorldHint, type ActionReceipt, type WorldState } from "@prism-shadow/EverMemoryArchive";
 import {privateLens} from "./services/private-lens.js";
 import {dialogueSightHint,sightTool,type SightReceipt} from "@prism-shadow/EverMemoryArchive";
-import { roomAction, roomHint, roomView, type RoomView, type RoomMotion } from "./services/room-turn.js";
-import { DELIVERY_HINT, isDelivery, type Delivery } from "./services/delivery.js";
+import { roomChoices, roomHint, roomView, type RoomView, type RoomMotion } from "./services/room-turn.js";
+import { DELIVERY_HINT } from "./services/delivery.js";
 import { runForeground } from "./services/actor-runner.js";
 import { receivedMessage } from "./services/world-dispatch.js";
 import * as fs from "node:fs";
@@ -61,7 +61,8 @@ export function buildCompanionChatPrompt(options: {
     origin ? DELIVERY_HINT : "",
     origin === "hd0" || origin === "studio" ? roomHint(options.room) : "",
     world && textWorldHint(world),
-    omitStageBrackets ? "直接自然地回复，不写舞台旁白。行动以工具回执为准。" : "直接自然地回复。",
+    "想对对方说话时用 mcp__ema__post。行动用 mcp__ema__act，进展以回执为准。普通文字留给自己。",
+    omitStageBrackets && "台词不写舞台旁白。",
   ]
     .filter(Boolean)
     .join("\n");
@@ -125,9 +126,8 @@ export async function sendPersonaChatMessage(
       managed ? () => actors?.port(safeId) : undefined) : undefined;
     const previous = textTurn && chat.messages.filter(m => m.world === route.world && m.channel === route.channel).at(-1);
     const receipt = previous?.role === "companion" && previous.speaker === safeId ? previous.worldReceipt : undefined;
-    const priorAction = textTurn && receipt && receipt.world === textTurn.frame.world &&
-      receipt.id && /^[a-zA-Z][a-zA-Z0-9_.:-]{0,63}$/.test(receipt.id)
-      ? "\n上次文字选择 " + receipt.id + " 当时的回执：" + (receipt.stage === "started" ? "开始了，不代表完成" :
+    const priorAction = textTurn && receipt && receipt.world === textTurn.frame.world
+      ? "\n上次" + escapeXml(receipt.label || "行动") + "的回执：" + (receipt.stage === "started" ? "开始了，不代表完成" :
         receipt.stage === "completed" ? "完成" : receipt.stage === "cancelled" ? "已中断" :
         receipt.stage === "rejected" ? "未执行" : "未确认") + "。以本轮状态为准，不自动重做。" : "";
     const incomingPrompt = buildCompanionChatPrompt({
@@ -150,42 +150,27 @@ export async function sendPersonaChatMessage(
       ? await privateLens({channel:channel.channel,actorId:safeId,turn:channel.turn,project,directory}) : undefined;
     const sight=lens && sightTool(lens);
     let motion: RoomMotion | undefined;
-    let delivery: Delivery | undefined;
     let worldReceipt: ActionReceipt | undefined;
-    async function act(id:string,...args:string[]) {
-      if (!id) {
-        const frame = !worldReceipt && textTurn?.frame;
-        const scene = room ?? (frame ? {self:frame.self,objects:frame.objects,offers:frame.offers} : undefined);
-        return { scene, motion, delivery, worldReceipt };
-      }
-      if (id==="sight") return sight?.look(...args);
-      if (id==="invite") return shared?.invite(args[0],args[1],...args.slice(2));
-      if (args.length) return;
-      if (id.startsWith("cue.")) {
-        const cue=id.slice(4);
-        if (!isDelivery(cue)) return;
-        delivery=cue;
-        return {stage:"queued", delivery};
-      }
-      if (room) {
-        const requested=roomAction(room,id,motion);
-        if (!requested) return;
-        motion=requested;
-        return {stage:"queued", motion};
-      }
-      if (textTurn && !worldReceipt && textTurn.frame.offers.some(o=>o.id===id)) {
-        worldReceipt=await textTurn.choose(id);
-        return worldReceipt;
-      }
-      return;
-    }
+    const choices = [
+      ...(shared?.choices ?? []),
+      ...(sight?.choices ?? []),
+      ...(room ? roomChoices(room, () => motion, m => { motion = m; }) : []),
+      ...(textTurn ? textTurn.frame.offers.map(({id, label}) => ({
+        label,
+        async run() {
+          if (worldReceipt) return undefined;
+          worldReceipt = await textTurn.choose(id);
+          return worldReceipt;
+        },
+      })) : []),
+    ];
     const observation = incomingPrompt + (actor ? [
       isText && !textTurn ? "\n本轮暂时没有实时世界回执。旧经历仅供回忆，不据此声称正在执行或已做成新的行动。可以正常聊天。" : "",
       priorAction, sharedHint(shared,"private"),
       lens ? "\n" + dialogueSightHint(lens) : room ? "\n这轮只有现场线索，没有实时画面。不要据此推断自己永远不能看。" : "",
     ].join("") : "");
-    const {res, commit, note} = await runForeground(ctx, {
-      audience:route, actions:act, transient: !!lens,
+    const {res, commit, speech} = await runForeground(ctx, {
+      audience: route, local: "chat", choices, batch: [input], transient: !!lens,
       prompt: observation, frame: actor,
     });
     if (sight?.receipt) channel?.report(sight.receipt);
@@ -206,9 +191,7 @@ export async function sendPersonaChatMessage(
       role: "companion",
       speaker: safeId,
       ...route,
-      ...(note ? { os: note } : {}),
-      ...(delivery ? { delivery } : {}),
-      text: res.text,
+      ...speech,
       at: new Date().toISOString(),
     };
 
@@ -220,7 +203,7 @@ export async function sendPersonaChatMessage(
     const latestChat = commit(latest => latest.messages.push(receivedMessage(input, nowMs), replyMsg), options?.receiptKey);
     shared?.finish(!!replyMsg.text?.trim(),Date.now());
     noteTurn(directory, { ...route, kind: "chat",
-      started: nowMs, ended: Date.now(), received: 1, posted: res.text ? 1 : 0, shown: 0, preview: false, failed: false }, res.toolCalls);
+      started: nowMs, ended: Date.now(), received: 1, posted: speech.text ? 1 : 0, shown: 0, preview: false, failed: false }, res.toolCalls);
 
     return {
       reply: replyMsg,

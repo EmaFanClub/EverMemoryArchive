@@ -66,9 +66,9 @@ export interface MockActorTurnContext {
   prompt: string;
   worldUrl: string;
   flowState: ConversationFlowSnapshot;
-  /** Dispatches a real HTTP POST to the isolated test World Server (same contract as `ema world post`). */
+  /** Dispatches a real HTTP POST to the isolated test World Server. */
   postWorldAction: (worldPath: string, body?: Record<string, unknown>) => Promise<any>;
-  /** Dispatches a real HTTP GET to the isolated test World Server (same contract as `ema world get`). */
+  /** Dispatches a real HTTP GET to the isolated test World Server. */
   getWorldResource: (worldPath: string) => Promise<any>;
   /** Records a simulated tool call for assertion parity with live/fork modes. */
   recordToolCall: (call: ObservedToolCall) => void;
@@ -420,6 +420,25 @@ export class EmaTestHarness {
     this.started = true;
   }
 
+  // These are direct fixture requests, not shell commands or actor MCP calls.
+  private mockTools(toolCalls: ObservedToolCall[], blocked: ObservedToolCall[]):
+      Pick<MockActorTurnContext, "postWorldAction" | "getWorldResource" | "recordToolCall"> {
+    return {
+      postWorldAction: (worldPath, body) => {
+        toolCalls.push({ toolName: "fixture.world.post", arguments: { worldPath } });
+        return this.postWorldAction(worldPath, body);
+      },
+      getWorldResource: worldPath => {
+        toolCalls.push({ toolName: "fixture.world.get", arguments: { worldPath } });
+        return this.getWorldResource(worldPath);
+      },
+      recordToolCall: call => {
+        toolCalls.push(call);
+        if (call.decision === "deny") blocked.push(call);
+      },
+    };
+  }
+
   async postWorldAction(worldPath: string, body: Record<string, unknown> = {}): Promise<any> {
     const normalized = worldPath.startsWith("/") ? worldPath : `/${worldPath}`;
     const res = await fetch(`${this.activeWorldUrl}${normalized}`, {
@@ -570,8 +589,7 @@ export class EmaTestHarness {
       limit: 3,
     });
 
-    const prompt = buildWorldAgentTurnPrompt([injected.input], this.currentTimeMs, this.activeWorldUrl, {
-      personaId: this.personaId,
+    const prompt = buildWorldAgentTurnPrompt([injected.input], this.currentTimeMs, {
       flowState: flowBefore,
       pendingSelfSchedules,
     });
@@ -594,28 +612,7 @@ export class EmaTestHarness {
         prompt,
         worldUrl: this.activeWorldUrl,
         flowState: flowBefore,
-        postWorldAction: async (worldPath, body) => {
-          toolCalls.push({
-            toolName: "exec_command",
-            command: `ema world post --url "${this.activeWorldUrl}" ${worldPath}`,
-            arguments: { worldPath, ...(body ?? {}) },
-            decision: "allow",
-          });
-          return this.postWorldAction(worldPath, body);
-        },
-        getWorldResource: async (worldPath) => {
-          toolCalls.push({
-            toolName: "exec_command",
-            command: `ema world get --url "${this.activeWorldUrl}" ${worldPath}`,
-            arguments: { worldPath },
-            decision: "allow",
-          });
-          return this.getWorldResource(worldPath);
-        },
-        recordToolCall: (call) => {
-          toolCalls.push(call);
-          if (call.decision === "deny") blockedToolCalls.push(call);
-        },
+        ...this.mockTools(toolCalls, blockedToolCalls),
       });
       rawAgentText = out?.rawAgentText ?? "";
       metrics = {
@@ -717,7 +714,6 @@ export class EmaTestHarness {
       {
         targetWorld: "qqbot",
         targetChannelId: channelId,
-        targetScope: channelId,
         hoursSinceLastUserMessage,
         canPostProactive,
         policyReason,
@@ -727,8 +723,6 @@ export class EmaTestHarness {
         unansweredSinceUserCount: options?.consecutiveUnansweredCount,
       },
       this.currentTimeMs,
-      this.activeWorldUrl,
-      this.personaId,
     );
 
     const flowBefore = this.flowTracker.getSnapshot("qqbot", channelId, this.currentTimeMs);
@@ -766,28 +760,7 @@ export class EmaTestHarness {
         prompt,
         worldUrl: this.activeWorldUrl,
         flowState: flowBefore,
-        postWorldAction: async (worldPath, body) => {
-          toolCalls.push({
-            toolName: "exec_command",
-            command: `ema world post --url "${this.activeWorldUrl}" ${worldPath}`,
-            arguments: { worldPath, ...(body ?? {}) },
-            decision: "allow",
-          });
-          return this.postWorldAction(worldPath, body);
-        },
-        getWorldResource: async (worldPath) => {
-          toolCalls.push({
-            toolName: "exec_command",
-            command: `ema world get --url "${this.activeWorldUrl}" ${worldPath}`,
-            arguments: { worldPath },
-            decision: "allow",
-          });
-          return this.getWorldResource(worldPath);
-        },
-        recordToolCall: (call) => {
-          toolCalls.push(call);
-          if (call.decision === "deny") blockedToolCalls.push(call);
-        },
+        ...this.mockTools(toolCalls, blockedToolCalls),
       });
       rawAgentText = out?.rawAgentText ?? "";
       metrics = { ...metrics, latencyMs: Date.now() - mockStarted, ...(out?.metrics ?? {}) };

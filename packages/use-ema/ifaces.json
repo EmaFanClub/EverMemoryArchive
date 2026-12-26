@@ -1,5 +1,5 @@
 {
- "hash": "02a63f087c48a4733a3f4f2795968200cc85684acb095f56ea4524e80aa60605",
+ "hash": "9079460e68bfdd6510ad6393e139cfd92f8373dbc34d4da5c5117eb0d47e0fa1",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -381,17 +381,6 @@
      }
     ],
     "PluginCliCommandsProvider.commands": [
-     {
-      "id": "use-ema.cli.act",
-      "key": "ema.act",
-      "summary": {
-       "en": "Inspect or act in the current EMA scene",
-       "zh": "查看当前 EMA 场景或在其中行动"
-      },
-      "access": "member",
-      "tokenCaller": "session-driver",
-      "requiresProjectListing": true
-     },
      {
       "id": "use-ema.cli.setup",
       "key": "ema.setup",

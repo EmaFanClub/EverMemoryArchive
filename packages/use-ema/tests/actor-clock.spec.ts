@@ -231,9 +231,10 @@ it("allows successive World commands inside one task without replaying an earlie
   const calls=vi.fn(async (view:any)=>{
     expect(await view.act("move.desk")).toEqual({id:"move.desk",stage:"completed"});
     expect(read().habitat.at).toBe("desk");
-    const current=await view.act();
-    expect(current.last).toEqual({id:"move.desk",stage:"completed"});
+    const current=view.current();
+    expect(current.receipt).toEqual({id:"move.desk",stage:"completed"});
     expect(current.offers).not.toContainEqual(expect.objectContaining({id:"move.desk"}));
+    expect(current.offers).toContainEqual(expect.objectContaining({id:"brew"}));
     expect(await view.act("move.desk")).toMatchObject({stage:"rejected"});
     expect(await view.act("brew")).toEqual({id:"brew",stage:"started"});
     expect(read().dwelling.current.id).toBe("brew");

@@ -45,40 +45,49 @@ export function offerConversationSight(binding:Binding):ConversationLens|undefin
 }
 
 export function dialogueSightHint(lens?:ConversationLens) {
-  if(!lens)return ""
-  const list=(ids:readonly string[])=>ids.map(k=>lens.labels?.[k]?k+"（"+lens.labels[k]+"）":k).join("、")
-  return [
-    "这轮可以看一次。需要时用 penguin ema act sight observe 看前方，或用 sight lookAround left/right 环视。",
-    lens.targets.length?"也可以 sight lookAt 或 sight inspect 加目标："+list(lens.targets)+"。":"",
-    lens.details.length?"需要放大时可在末尾加细节："+list(lens.details)+"。":"",
-    "能瞄准不代表看见。只按这次观察结果说话；想保留刚看到的一幕可用 sight keep 请求在本机留一张脱敏照片。"
-  ].filter(Boolean).join("\n")
+  return lens?"这轮可以看一次。能瞄准不代表看见，只按实际观察结果说话。看到后才可请求在本机留一张脱敏照片。":""
 }
 
 /** The lens reports observations, never a replacement reply or an action. */
 export function sightTool(lens:ConversationLens){
   let receipt:SightReceipt|undefined
-  async function look(...args:string[]){
-    const [action,...rest]=args
-    if(action==="keep"&&!rest.length&&receipt?.phase==="used"){
-      receipt.keepPhoto=true
-      return {stage:"requested"}
-    }
-    const target=action==="observe"?undefined:rest.shift()
-    const aim={action,target,focus:rest[0]}
-    if(receipt||rest.length>1||!valid(lens,aim))return
-    receipt={id:lens.id,phase:"failed"}
-    try{
-      const frame=await lens.inspect(aim)
-      const text=frame?.answer.trim()
+  // Two books or cups can share a name. Keep each bound to its own frame ID.
+  function names(ids:readonly string[]){
+    const labels=ids.map(id=>lens.labels?.[id]??id)
+    return labels.map((name,i)=>labels.indexOf(name)===labels.lastIndexOf(name)?name:name+"#"+ids[i])
+  }
+  const details=names(lens.details),targets=names(lens.targets)
+  function aim(label:string,action:string,target?:string){
+    return {label,focus:details,async run(check:()=>void,focus?:string){
+      if(focus!==undefined&&!details.includes(focus))return
+      const q={action,target,focus:focus===undefined?undefined:lens.details[details.indexOf(focus)]}
+      if(receipt||!valid(lens,q))return
+      check()
+      receipt={id:lens.id,phase:"failed"}
+      let frame:Answer|undefined
+      try{
+        frame=await lens.inspect(q)
+      }catch{/* No adapter diagnostics or frames in the conversation. */}
+      check()
+      const text=typeof frame?.answer==="string"&&frame.answer.trim()
       if(frame&&text&&text.length<=6000&&!text.includes("data:image/")&&/^[0-9a-f]{64}$/.test(frame.proof)){
         receipt={id:lens.id,phase:"used",proof:frame.proof}
         return {stage:"observed",observation:text}
       }
-    }catch{/* No adapter diagnostics or frames in the conversation. */}
-    return {stage:"failed"}
+      return {stage:"failed"}
+    }}
   }
-  return {look,get receipt(){return receipt}}
+  const choices=[
+    aim("看向前方","observe"),aim("向左环视","lookAround","left"),aim("向右环视","lookAround","right"),
+    ...lens.targets.flatMap((id,i)=>[aim("看向"+targets[i],"lookAt",id),aim("仔细观察"+targets[i],"inspect",id)]),
+    {label:"请求保留本次脱敏照片",run(check:()=>void,focus?:string){
+      if(focus!==undefined||receipt?.phase!=="used")return
+      check()
+      receipt.keepPhoto=true
+      return {stage:"requested"}
+    }}
+  ]
+  return {choices,get receipt(){return receipt}}
 }
 
 export type ConversationVisualPart={part:{type:"image_url.done";image_url:string};text:string}

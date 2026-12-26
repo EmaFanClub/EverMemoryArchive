@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { ActorStore, ActorStoreError, historyWindow } from "../actor-store.js";
+import { ActorStore, ActorStoreError, historyWindow, type ActorStoreChat } from "../actor-store.js";
+import { verbatimScenes } from "../compaction/verbatim.js";
+import type { ActorFrame } from "./actor-turn.js";
 import { withSnapshot } from "./history-window.js";
 import { unseen, type ActorAudience, type ActorSession } from "./actor-session.js";
 import type { EpochMemoryIndexItem, LiveConversationTurn, SceneMemoryIndexItem } from "./types.js";
@@ -50,6 +52,8 @@ export function memoryScope(
   return channel.startsWith(world + ":") && channel !== pin?.scope ? channel : undefined;
 }
 
+const turnId = (session:string, end:number) => session + "#" + end;
+
 /** D0 consumes the same committed evidence as the foreground, not a
  * reconstruction of model output. Group by the actual append transaction:
  * even adjacent device receipts are not answers to an earlier user. No
@@ -71,7 +75,7 @@ export function committedActorTurns(store: ActorStore, cursors: Readonly<Record<
     const single = received.length === 1 ? received[0] : undefined;
     const sender = single?.senderId;
     turns.push({
-      turnId: session.id + "#" + end, turnIndex: end, timestamp: m.at,
+      turnId: turnId(session.id, end), turnIndex: end, timestamp: m.at,
       channel: m.channel!, world: m.world,
       sender: single ? single.senderName || "对方" : received.length ? "多人" : "自己",
       sameSourceAsPrevious: !!sender && sender === previousSender && first === turns.at(-1)?.turnIndex,
@@ -175,28 +179,37 @@ function dialogueItem(previous: Row, m: Row, i: number, start: number, actor: st
     ...(senderName ? {senderName} : {}), ...(audience && !here ? {elsewhere:true} : {})};
 }
 
-/** Walk back only as far as could fit on the wire. Keep the newest unit
- * even if it alone needs fitting. The final projection owns that decision. */
-export function actorHistory(chat: unknown, actor: string, now: number,
-  audience?: ActorAudience, active?: ActorSession): DialogueItem[] {
-  const log = row(chat), items: DialogueItem[] = [];
-  if (log.personaId !== actor) return items;
+/** Reverse the same append batches used for D0. Keep their actual end,
+ * even when a match is an earlier bubble of a multi-message reply. */
+function* dialogue(chat:unknown, actor:string, now:number, audience?:ActorAudience, active?:ActorSession) {
+  const log = row(chat);
+  if (log.personaId !== actor) return;
   const messages = list(log.messages);
-  let bytes = 1, start = messages.length;
-  for (let i = messages.length - 1; i >= 0 && bytes < ACTOR_MEMORY_BYTES; --i) {
+  let start = messages.length, end = start;
+  for (let i = messages.length - 1; i >= 0; --i) {
     if (active && !unseen(active, i)) {
       if (!active.late || i < active.late[0]) break;
       continue;
     }
     if (i < start) {
+      end = i + 1;
       start = i;
       while (start > 0 && sameBatch(row(messages[start - 1]), row(messages[start]))) --start;
     }
     const item = dialogueItem(row(messages[i - 1]), row(messages[i]), i, start, actor, now, audience);
-    if (!item) continue;
+    if (item) yield {item, i, start, end};
+  }
+}
+
+export function actorHistory(chat:unknown, actor:string, now:number,
+  audience?:ActorAudience, active?:ActorSession):DialogueItem[] {
+  const items:DialogueItem[] = [];
+  let bytes = 1;
+  for (const {item} of dialogue(chat,actor,now,audience,active)) {
     bytes += sizeOf(item) + 1;
     if (items.length && bytes > ACTOR_MEMORY_BYTES) break;
     items.push(item);
+    if (bytes >= ACTOR_MEMORY_BYTES) break;
   }
   return items.reverse();
 }
@@ -307,37 +320,119 @@ function recentScenes() {
   return { items, add };
 }
 
+type SceneSource = {directory: string; space?: string; persona?: string};
+
 /** One bounded view of existing L0/L1 evidence. No preference extraction,
  * reclassification, second index or writeback. Large files stream the L0s. */
-export function sceneWindow({directory, space, persona}: {directory: string; space?: string; persona?: string}): ActorScene[] {
-  if (!space && (!persona || basename(directory) !== persona)) return [];
+export function sceneWindow(source: SceneSource): ActorScene[] {
+  return readScenes(source)?.scenes ?? [];
+}
+
+const missing = "没有找到相关经历。";
+const compact = (text:string) => text.toLowerCase().replace(/\s+/gu, "");
+
+/** Match a remembered fragment, not an inferred topic. Keep the source
+ * spelling, and mark both cuts if it falls deep inside a long message. */
+function fragment(key:string) {
+  return (line:string) => {
+    const at = compact(line).indexOf(key);
+    if (at < 0) return "";
+    if (line.length <= 200) return line;
+    let start = 0, offset = 0;
+    for (const char of line) {
+      if (offset >= at) break;
+      start += char.length;
+      offset += compact(char).length;
+    }
+    const left = Array.from(line.slice(Math.max(0,start-96),start)).slice(-48).join("");
+    const right = Array.from(line.slice(start,start+300)).slice(0,150).join("");
+    return (left.length < start ? "…" : "") + left + right + (start + right.length < line.length ? "…" : "");
+  };
+}
+
+/** The caller supplies the current actor's snapshot and installed experiences.
+ * No audience, file, route or identifier is accepted from the model. */
+export function recallMemory(directory:string, chat:ActorStoreChat, query:string,
+  experience:ActorFrame["experience"] = []):string {
+  const actor = basename(directory), key = compact(query);
+  if (!key || chat.personaId !== actor || chat.agentId !== actor.replace(/-/g,"_")) return missing;
+  if (new ActorStore(directory).head()?.resetId !== chat.resetId) return missing;
+  const excerpt = fragment(key);
+  const found:string[] = [], matched = new Set<string>();
+  const add = (source:string, text:string, at?:number) => {
+    if (!text || found.length >= 4) return;
+    const date = at ? new Date(at).toLocaleDateString("zh-CN") + " " : "";
+    found.push(date + source + "：「" + text + "」");
+  };
+
+  const session = chat.actorSession;
+  for (const {item,i,start,end} of dialogue(chat,actor,Date.now())) {
+    const visitor = item.visitor && excerpt(chat.messages[item.world ? i : i-1].text);
+    const self = item.self && excerpt(chat.messages[i].text);
+    if (!visitor && !self) continue;
+    if (item.world && session && start >= session.start) matched.add(turnId(session.id,end));
+    add("收到的原话", visitor, item.at);
+    add("自己说过", self, item.at);
+    if (found.length >= 4) break;
+  }
+  for (let i = experience.length-1; i >= 0 && found.length < 4; --i) {
+    add("最近的经历", excerpt(experience[i].text), experience[i].at);
+  }
+  const index = found.length < 4 && readScenes({directory, persona:actor}, excerpt);
+  if (index) {
+    for (const scene of verbatimScenes(join(directory,"cold-archive.sqlite"), index.ids)) {
+      for (const turn of scene.items.reverse()) {
+        if (turn?.origin !== "live" || turn.sceneId !== scene.sceneId || matched.has(turn.turnId)) continue;
+        // The transport header is not part of the speaker's words.
+        if (typeof turn.inputText === "string") add("收到的原话",
+          excerpt(turn.inputText.replace(/^\[[^\]\n]* \| [^\]\n]* \| [^\]\n]*\] /u, "")));
+        if (typeof turn.gtActionText === "string") add("自己说过", excerpt(turn.gtActionText));
+        if (found.length >= 4) break;
+      }
+      if (found.length >= 4) break;
+    }
+    for (const scene of index.scenes.reverse()) {
+      add("回忆摘要", scene.summary);
+      for (const fact of scene.keyFacts ?? []) add("记下的事", fact);
+    }
+  }
+  return found.join("\n") || missing;
+}
+
+function readScenes({directory, space, persona}: SceneSource, excerpt?: (text:string) => string) {
+  if (!space && (!persona || basename(directory) !== persona)) return;
   return withSnapshot(join(directory, "cognitive-state.json"), false, (fd, size) => {
     const parents = new Map<string, string>();
     const active = recentScenes(), folded = recentScenes();
+    const ids = new Set<string>();
+    function select(id:string, summary:unknown, facts:unknown, epoch = false) {
+      if (!excerpt) return scene(id, summary, facts, epoch);
+      return scene(id, excerpt(plain(summary)), list(facts).map(f => excerpt(plain(f))), epoch);
+    }
     function take(raw: unknown) {
       const m = row(raw), id = code(m.sceneId);
       if (!id || typeof m.scope !== "string" || !m.scope.trim()) return;
       // An explicit lookup stays scoped. The actor can also recall another
       // route's own scenes, not anonymous legacy data or authored background.
       if (space ? m.scope !== space : m.chapter !== "live_runtime" && !m.scope.includes(":")) return;
-      const item = scene(id, m.summary, m.keyFacts);
-      if (!m.rolledUpIntoEpochId) return active.add(item);
-      parents.set(id, code(m.rolledUpIntoEpochId));
-      folded.add(item);
+      if (excerpt) ids.add(id);
+      if (m.rolledUpIntoEpochId) parents.set(id, code(m.rolledUpIntoEpochId));
+      const target = m.rolledUpIntoEpochId && !excerpt ? folded : active;
+      target.add(select(id, m.summary, m.keyFacts));
     }
     const large = size > 16 * 1024 * 1024;
     const state = large ? historyWindow(fd, "memoryIndex", take) : row(JSON.parse(readFileSync(fd, "utf8")));
-    if (persona && state.agentId !== undefined && state.agentId !== persona.replace(/-/g, "_")) return [];
+    if (persona && state.agentId !== undefined && state.agentId !== persona.replace(/-/g, "_")) return;
     if (!large) list(state.memoryIndex).forEach(take);
     const epochs = list(state.l1MemoryIndex) as EpochMemoryIndexItem[];
-    if (!epochs.length) return active.items;
+    if (!epochs.length) return {scenes:active.items, ids};
     const children = new Map(folded.items.map(m => [m.scene, m]));
     const view = recentScenes();
     for (const item of rollups(epochs, parents)) {
       view.add(typeof item === "string" ? children.get(item)
-        : scene(item.epochId, item.summary, item.consolidatedKeyFacts, true));
+        : select(item.epochId, item.summary, item.consolidatedKeyFacts, true));
     }
     active.items.forEach(view.add);
-    return view.items;
-  }) ?? [];
+    return {scenes:view.items, ids};
+  });
 }

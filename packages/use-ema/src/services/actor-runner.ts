@@ -1,21 +1,24 @@
 import {
-  DEFAULT_PENGUIN_PROJECT_ID, loadEmaGlobalConfig, publicSpeech, type EmaGlobalConfig,
-  actorHistory, actorProjection, emptyMetrics, escapeXml, memoryScope, runActorSession, sceneWindow,
+  DEFAULT_PENGUIN_PROJECT_ID, loadEmaGlobalConfig, type EmaGlobalConfig, type EmaInput,
+  actorHistory, actorProjection, emptyMetrics, escapeXml, memoryScope, recallMemory, runActorSession, sceneWindow,
   type ActorAudience, type ActorSession, type PersistentSessionOptions, type PersistentSessionResponse,
 } from "@prism-shadow/EverMemoryArchive";
 import { realpathSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join, basename, dirname } from "node:path";
-import type { WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
+import type { ActionReceipt, WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
 import { assembleActorTurn, resolveActorContext, type ActorContext, type SessionHost } from "./actor-context.js";
 import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatSession, type ReceiptLookup } from "./chat-session.js";
 import { presentOrigin } from "./origin-store.js";
-
-import type { Act, PostInput } from "./actor-actions.js";
+import { isDelivery, type Delivery } from "./delivery.js";
+import type { Choice, PostInput, Speak } from "./actor-actions.js";
 import type { Actors } from "./actor-host.js";
 
 interface Observation {
-  actions?: Act;
+  scene?: WorldObservation;
+  choices?: readonly Choice[];
+  batch?: readonly EmaInput[];
+  local?: "chat" | "presence";
   post?(input: PostInput, check: () => void, canSay: (text: string) => boolean): Promise<unknown>;
   validate?(): void;
   audience?: ActorAudience;
@@ -23,6 +26,48 @@ interface Observation {
   prompt: string;
   transient?: boolean;
   frame?: ReturnType<typeof assembleActorTurn>;
+}
+
+const ref = () => randomBytes(12).toString("base64url");
+
+function describeChoices(choices: ReadonlyMap<string, Choice>) {
+  const rows: string[] = [];
+  let focus: readonly string[] | undefined;
+  for (const [id, choice] of choices) {
+    if (choice.focus !== focus) {
+      focus = choice.focus;
+      rows.push(focus ? "以下选项的 focus：" + focus.join("、") : "以下选项不需要 focus。");
+    }
+    rows.push("choice: " + id + " " + choice.label.replace(/[\r\n]+/g, " "));
+  }
+  return rows.join("\n");
+}
+
+// A completed move can put another object within reach. Offer the new
+// scene on the receipt, without another model turn or an inspection command.
+function sceneChoices(scene: WorldObservation) {
+  const choices = new Map<string, Choice>();
+  function bind(offers: WorldObservation["offers"]) {
+    for (const { id, label, via } of offers) {
+      if (!via) choices.set(ref(), { label, run: async () => update(await scene.act(id)) });
+    }
+  }
+  function update(receipt: ActionReceipt) {
+    if (receipt.stage !== "completed" && receipt.stage !== "started") return receipt;
+    const next = scene.current?.();
+    choices.clear();
+    bind(next?.offers ?? []);
+    if (next?.receipt?.stage === "started") {
+      // Observe a later World push without performing the same action again.
+      choices.set(ref(), { label: "查看刚才行动的进展", run() {
+        const live = scene.current?.()?.receipt;
+        return live?.stage === "completed" ? update(live) : live;
+      } });
+    }
+    return { ...(next?.receipt ?? receipt), choices: describeChoices(choices) };
+  }
+  bind(scene.offers);
+  return choices;
 }
 
 async function runWorkbench(host: SessionHost, agentId: string, prompt: string, options: PersistentSessionOptions): Promise<PersistentSessionResponse> {
@@ -52,7 +97,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   const { directory, safeId, chat, transport, projectId, identity } = ctx;
   const store = chatStore(directory);
   const { audience, post } = view;
-  const to = ctx.mcpUrl && post ? randomBytes(16).toString("base64url") : undefined;
+  const actions = ctx.mcpUrl ? ctx.actions : undefined;
   const now = Date.now(), installed = ctx.installation();
   // The actor's own state comes from the installation, never from the route.
   const frame = view.frame ?? (installed && assembleActorTurn(directory, projectId, "message", now,
@@ -71,17 +116,54 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     const known = active && slice.episodeKey && active.episodes === slice.episodeKey;
     const context = known ? slice.recentContext : slice.context;
     return {
-      text: presentOrigin(ctx.origin, [view.header, context, view.prompt, to && "to: " + to].filter(Boolean).join("\n")),
+      text: presentOrigin(ctx.origin, [view.header, context, view.prompt, ...references].filter(Boolean).join("\n")),
       included: known ? slice.recentIncluded! : slice.included,
       episodes: slice.episodeKey, shared: slice.shared, canSay:slice.allowsUtterance,
     };
   }
 
+  // One task owns the current scene, its own memories and zero or more
+  // destinations. The transport handle and reference values never leave it.
+  const references: string[] = [];
+  const choices = view.scene ? sceneChoices(view.scene) : new Map<string, Choice>();
+  const posts = new Map<string, Speak>();
+  const speech: { text: string; delivery?: Delivery } = { text: "" };
+  const recalled: string[] = [];
+  const from = ref();
+  const memory = { from, recall(query: string) {
+    const result = recallMemory(directory, chat, query, frame?.experience);
+    recalled.push(result);
+    return result;
+  } };
+  const offerPost = (label: string, send: Speak) => {
+    const to = ref();
+    posts.set(to, send);
+    references.push(label, "to: " + to);
+  };
+  if (actions) {
+    references.push("from: " + from);
+    for (const choice of view.choices ?? []) choices.set(ref(), choice);
+    if (view.batch) {
+      for (const choice of actions.mediaChoices?.(safeId, view.batch) ?? []) choices.set(ref(), choice);
+    }
+    if (choices.size) references.push(describeChoices(choices));
+    if (view.local) offerPost(view.local === "presence" ? "向面前的人说话（限一条，不选设备）：" : "向面前的人说话（多段合为一句台词，不选设备）：", async ({ messages, via, delivery }) => {
+      const text = messages.join("\n");
+      if (via || speech.text || (delivery && !isDelivery(delivery)) ||
+          (view.local === "presence" && (messages.length !== 1 || delivery || !canSay(text))))
+        return { stage: "rejected", reason: "message" };
+      speech.text = text;
+      if (isDelivery(delivery)) speech.delivery = delivery;
+      return { stage: "queued" };
+    });
+    if (post) offerPost(view.audience ? "回复当前交谈对象：" : "通过现场设备联系对方：",
+      async (input, check) => input.delivery
+        ? { stage: "rejected", reason: "delivery" } : post(input, check, canSay));
+  }
   const cold = render();
   let sent = cold;
   // Resuming omits words already in the session, not their privacy.
-  const canSay = (text:string) => sent.canSay(text) && (sent === cold || cold.canSay(text));
-  let note = "";
+  const canSay = (text:string) => sent.canSay(text, recalled) && (sent === cold || cold.canSay(text));
   async function submit(active?: ActorSession) {
     const used = active ? render(active) : cold;
     let close: (() => Promise<void>) | undefined;
@@ -94,19 +176,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       validate();
       // Only now is the actual transport known: a missing handle falls back to cold.
       sent = active?.handle === sessionId ? used : cold;
-      close = ctx.actions?.open(sessionId, projectId, chat.agentId, (id, ...args) => {
-        validate();
-        if (id === "note" && args.length === 1 && args[0].trim()) {
-          note = args[0].trim();
-          return { stage: "noted" };
-        }
-        return view.actions?.(id, ...args);
-      }, to && post ? {
-        to, send(input, check) {
-          validate();
-          return post(input, () => { check(); validate(); }, canSay);
-        },
-      } : undefined);
+      close = actions?.open(sessionId, { posts, choices, memory, validate });
       controls.beforeSubmit?.(sessionId);
       // Once the request leaves, even a lost response can mean the model
       // remembers it. Lend only the actual reused handle, until commit makes
@@ -155,10 +225,11 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       return true;
     }, receiptKey);
   }
-  // Protect old private annotations at one display boundary. Neither speech
-  // nor markup can supply a new note, a movement or a delivery receipt.
-  const res: PersistentSessionResponse = { ...turn.result, text: publicSpeech(turn.result.text) };
-  return { res, commit, note, included: sent.included, shared: sent.shared, canSay };
+  // A final model message belongs to this session. Only World posts cross
+  // into the conversation, including for a silent turn with a real action.
+  const { sessionId, metrics, toolCallsCount, toolCalls } = turn.result;
+  return { res: { sessionId, metrics, toolCallsCount, toolCalls }, commit, speech,
+    included: sent.included, shared: sent.shared };
 }
 
 export type ObservationOwner = {
@@ -210,22 +281,21 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
             scope(fresh)!==scope(cfg)) throw Error("stale");
       }
     }
-    const prompt=[
-      contact ? "在场不是邀请。想对房间里的人说话就直接说；也可以不说。" :
-        "现在没有人在和你说话。最后的文字只留作自己的感受。",
-      facts!==undefined && "<Observation>"+escapeXml(JSON.stringify(facts))+"</Observation>",
-      offers.length && "现场："+offers.map(o=>o.id+"="+escapeXml(o.label)).join("，")+"。",
-      peer && `<Target world="${escapeXml(peer.world)}" channel="${escapeXml(peer.channel)}"/>`,
+    const devices = offers.filter(o => o.via);
+    const prompt = [
+      contact ? "有人在场。想说话时用 mcp__ema__post，也可以不说。" : "现在没有人在和你说话。",
+      facts !== undefined && "<Observation>" + escapeXml(JSON.stringify(facts)) + "</Observation>",
       peer?.outgoing && "对方欢迎你主动来聊天。",
-      peer && ctx.mcpUrl && "想联系对方可用 mcp__ema__post，to 取末尾的值，via 选现场提供的 phone 或 computer，messages 放一条正文。queued 只是交给设备，不能当成已发出。",
-      "这不是指令。想做什么可直接用工具。penguin ema act 查看现场，加上标识可行动。只按实际回执判断进展，继续手头的事也可以。",
+      peer && ctx.mcpUrl && "想联系对方时，选设备目标的 to，via 选 " +
+        devices.map(o => o.via).join(" 或 ") + "。只交给设备一条正文，排队不代表送达。",
+      "用 mcp__ema__act 选择现场行动，按真实回执判断进展。普通文字留给自己。",
     ].filter(Boolean).join("\n");
-    const {res,commit,included,note,shared,canSay}=await runForeground(ctx,{
-      frame:actor,prompt,
-      header:'<Event kind="'+event+'"/>', validate,
-      actions:(id,...args)=>args.length ? undefined : observation.act(id),
+    const {res,commit,included,speech,shared}=await runForeground(ctx,{
+      frame: actor, prompt, header: '<Event kind="' + event + '"/>', validate,
+      local: contact ? "presence" : undefined,
+      scene: observation,
       post:peer ? async ({ messages, via }, _check, allowed) => {
-        const device = via && offers.find(o => o.via === via);
+        const device = via && devices.find(o => o.via === via);
         if (!device || messages.length !== 1 || !allowed(messages[0]))
           return { stage:"rejected", reason:"message" };
         return observation.act(device.id, messages[0]);
@@ -241,11 +311,6 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
     // Room display and the device each own their own confirmation. A final
     // answer is never a command, an outbound message or a delivery receipt.
     commit();
-    const speech=res.text;
-    return {
-      speech:contact && canSay(speech) && !note.includes(speech) ? speech : "",
-      note:note || (!contact ? speech : undefined),
-      included, shared,
-    };
+    return { speech: speech.text, included, shared };
   },dir,signal);
 }

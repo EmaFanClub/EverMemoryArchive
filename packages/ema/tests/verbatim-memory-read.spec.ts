@@ -104,12 +104,13 @@ describe("RFC-0009 r_k=retrieve: Verbatim Cold-Archive Dereference", () => {
     expect(expanded!.childScenes).toHaveLength(1);
     expect(expanded!.childScenes[0].sceneId).toBe("live_poetry_18");
 
-    // AGENTS.md must instruct verbatim lookup via `ema memory read <sceneId>`
+    // The operator can still inspect the archive, but the actor only needs a current recall reference.
     const agentsMd = renderCompanionAgentsMd(state.personality, state.memoryIndex, {
       l1MemoryIndex: state.l1MemoryIndex,
     });
-    expect(agentsMd).toContain("ema memory read <sceneId>");
-    expect(agentsMd).toContain("ema memory epoch <epochId>");
+    expect(agentsMd).toContain("Autumn 2023 Community Events");
+    expect(agentsMd).toMatch(/mcp__ema__recall.*from.*query/);
+    expect(agentsMd).not.toMatch(/ema memory|epoch_fall_2023|live_poetry_18|sceneId|epochId/);
   });
 
   it("supports `ema memory read` and `ema memory epoch` via CLI against local persona dir", async () => {

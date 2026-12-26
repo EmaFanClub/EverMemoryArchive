@@ -5,21 +5,23 @@ const proof="a".repeat(64),answer="线绕过来了。";
 const make=(inspect,current=()=>true)=>offerConversationSight({
   targets:["loom","basket"],details:["thread"],labels:{loom:"织机",thread:"线轴"},id:"weave",current,inspect});
 
+const select=(tool,label,focus,check=()=>{})=>tool.choices.find(c=>c.label===label)?.run(check,focus);
+
 test("an aim has a concrete observation, never a replacement answer or motion",async()=>{
   const calls=[];
   const lens=make(async q=>{calls.push(q);return {answer,proof}});
   const tool=sightTool(lens);
-  assert.ok(dialogueSightHint(lens).includes("织机"));
-  assert.equal(dialogueSightHint(lens).includes("Action"),false);
-  assert.equal(await tool.look("keep"),undefined);
-  assert.equal(await tool.look("inspect","unregistered"),undefined);
-  assert.equal(await tool.look("lookAt","loom","bad"),undefined);
+  assert.doesNotMatch(dialogueSightHint(lens),/织机|Action|penguin/);
+  assert.deepEqual(tool.choices.find(c=>c.label==="仔细观察织机").focus,["线轴"]);
+  assert.equal(await select(tool,"请求保留本次脱敏照片"),undefined);
+  assert.equal(await select(tool,"仔细观察unregistered"),undefined);
+  assert.equal(await select(tool,"看向织机","bad"),undefined);
   assert.equal(calls.length,0);
-  assert.deepEqual(await tool.look("inspect","loom","thread"),{stage:"observed",observation:answer});
+  assert.deepEqual(await select(tool,"仔细观察织机","线轴"),{stage:"observed",observation:answer});
   assert.deepEqual(calls,[{action:"inspect",target:"loom",focus:"thread"}]);
   assert.deepEqual(tool.receipt,{id:"weave",phase:"used",proof});
-  assert.equal(await tool.look("observe"),undefined);
-  assert.deepEqual(await tool.look("keep"),{stage:"requested"});
+  assert.equal(await select(tool,"看向前方"),undefined);
+  assert.deepEqual(await select(tool,"请求保留本次脱敏照片"),{stage:"requested"});
   assert.equal(tool.receipt.keepPhoto,true);
 });
 
@@ -28,24 +30,51 @@ test("only the explicit aim is captured; a guessed target is never substituted",
   const lens=make(async q=>{calls.push(q);return {answer,proof}});
   assert.equal(await lens.inspect({action:"observe",target:"loom"}),undefined);
   assert.equal(await lens.inspect({action:"lookAround",target:"basket"}),undefined);
-  await sightTool(lens).look("lookAround","right");
+  await select(sightTool(lens),"向右环视");
   assert.deepEqual(calls,[{action:"lookAround",target:"right"}]);
 });
+
+test("shared labels do not conflate details or grant arbitrary focus",async()=>{
+  const calls=[];
+  const lens=offerConversationSight({targets:[],details:["book0","book1"],labels:{book0:"书",book1:"书"},
+    id:"two",current:()=>true,inspect:async aim=>{calls.push(aim);return {answer,proof}}});
+  const tool=sightTool(lens);
+  assert.equal(await select(tool,"看向前方","书"),undefined);
+  assert.equal(await select(tool,"看向前方","book1"),undefined);
+  await select(tool,"看向前方","书#book1");
+  assert.deepEqual(calls,[{action:"observe",focus:"book1"}]);
+  assert.equal(await select(tool,"请求保留本次脱敏照片","书#book1"),undefined);
+  assert.equal(tool.receipt.keepPhoto,undefined);
+});
+
+test("check gates capture and disclosure, not just the final reply",async()=>{
+  let live=false,shots=0;
+  const check=()=>{if(!live)throw Error("expired")};
+  const tool=sightTool(make(async()=>{shots++;live=false;return {answer,proof}}));
+  await assert.rejects(select(tool,"看向前方",undefined,check),/expired/);
+  assert.equal(shots,0);
+  assert.equal(tool.receipt,undefined);
+  live=true;
+  await assert.rejects(select(tool,"看向前方",undefined,check),/expired/);
+  assert.equal(shots,1);
+  assert.deepEqual(tool.receipt,{id:"weave",phase:"failed"});
+});
+
 test("revocation before or during acquisition invalidates the observation",async()=>{
   let live=false;
   assert.equal(make(async()=>assert.fail(),()=>live),undefined);
   live=true;
   const lens=make(async()=>{live=false;return {answer,proof}},()=>live);
   const tool=sightTool(lens);
-  assert.deepEqual(await tool.look("observe"),{stage:"failed"});
+  assert.deepEqual(await select(tool,"看向前方"),{stage:"failed"});
   assert.deepEqual(tool.receipt,{phase:"failed",id:"weave"});
-  assert.equal(await tool.look("keep"),undefined);
+  assert.equal(await select(tool,"请求保留本次脱敏照片"),undefined);
 });
 
 test("one request even across concurrent handlers sharing the same grant",async()=>{
   let n=0;
   const lens=make(async()=>{n++;return {answer,proof}});
-  const results=await Promise.all([sightTool(lens).look("observe"),sightTool(lens).look("observe")]);
+  const results=await Promise.all([select(sightTool(lens),"看向前方"),select(sightTool(lens),"看向前方")]);
   assert.equal(n,1);
   assert.deepEqual(results.map(r=>r.stage).sort(),["failed","observed"]);
 });
@@ -53,7 +82,7 @@ test("one request even across concurrent handlers sharing the same grant",async(
 test("a sight tool never returns image bytes, diagnostics, an unproven observation or a fabricated receipt",async()=>{
   for(const value of [undefined,{answer,proof:"bad"},{answer:"data:image/png;base64,X",proof},{answer:"",proof}]){
     const tool=sightTool(make(async()=>value));
-    assert.deepEqual(await tool.look("observe"),{stage:"failed"});
+    assert.deepEqual(await select(tool,"看向前方"),{stage:"failed"});
     assert.deepEqual(tool.receipt,{id:"weave",phase:"failed"});
   }
 });
@@ -75,6 +104,6 @@ test("description uses only the frame and aim, once, with settled usage",async()
 });
 test("a missing exposure does not synthesize a fallback reply",async()=>{
   const tool=sightTool(make(async()=>undefined));
-  assert.deepEqual(await tool.look("observe"),{stage:"failed"});
-  assert.equal(await tool.look("keep"),undefined);
+  assert.deepEqual(await select(tool,"看向前方"),{stage:"failed"});
+  assert.equal(await select(tool,"请求保留本次脱敏照片"),undefined);
 });

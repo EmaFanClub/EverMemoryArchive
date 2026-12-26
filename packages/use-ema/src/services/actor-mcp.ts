@@ -2,16 +2,13 @@ import { McpServer, WebStandardStreamableHTTPServerTransport } from "@modelconte
 import { Hono } from "hono";
 import { z } from "zod";
 import type { PenguinRunningTools } from "../index.js";
-import type { ActorActions } from "./actor-actions.js";
+import type { ActorActions, ActorTool } from "./actor-actions.js";
+import { isDelivery } from "./delivery.js";
 
-// The tool definition is stable across turns. Routing, grants and receipts
-// belong to the active Actor task, never to the MCP transport session.
-const inputSchema = z.strictObject({
-  to: z.string().min(1),
-  messages: z.array(z.string().refine(s => !!s.trim())).min(1),
-  via: z.enum(["phone", "computer"]).optional(),
-});
+const text = z.string().refine(s => !!s.trim());
 
+// The definitions stay fixed. A scene changes the offered objects, not the
+// tool list or the identity of the actor using it.
 export function createActorMcp(actions: ActorActions, sessions: PenguinRunningTools) {
   const app = new Hono();
   app.post("/", async c => {
@@ -19,17 +16,31 @@ export function createActorMcp(actions: ActorActions, sessions: PenguinRunningTo
     if (c.req.header("origin") || !/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(host))
       return c.body(null, 403);
     const server = new McpServer({ name: "ema", version: "1.0.0" });
-    server.registerTool("post", {
-      description: "向本轮 to 指向的对象发言。messages 每项一条正文；仅在有设备选项时指定 via。queued 是待送，只有已确认的消息才算发出。",
-      inputSchema,
-    }, async input => {
+    const call = (name: ActorTool) => async (input: Parameters<ActorActions["call"]>[1]) => {
       try {
-        const result = await actions.post(input, sessions);
-        return { content: [{ type: "text", text: JSON.stringify(result) }] };
+        const result = await actions.call(name, input, sessions);
+        return { content: [{ type: "text" as const, text: typeof result === "string" ? result : JSON.stringify(result) }] };
       } catch {
-        return { isError: true, content: [{ type: "text", text: "本轮发言不可用或无法确认，请勿重发。" }] };
+        return { isError: true, content: [{ type: "text" as const, text: name === "post"
+          ? "本轮发言不可用或无法确认，请勿重发。" : "这次引用已不可用或未能确认结果。" }] };
       }
-    });
+    };
+    server.registerTool("post", {
+      description: "向本轮 to 指向的对象表达。messages 每项一条正文；仅在提供时选用设备 via 或语气 delivery。queued 只是排队，未确认送达。",
+      inputSchema: z.strictObject({
+        to: text, messages: z.array(text).min(1),
+        via: z.enum(["phone", "computer"]).optional(),
+        delivery: z.string().refine(isDelivery).optional(),
+      }),
+    }, call("post"));
+    server.registerTool("act", {
+      description: "选择本轮现场的一项行动。choice 取该项引用，只有列出细项时才可指定 focus。以回执判断进展。",
+      inputSchema: z.strictObject({ choice: text, focus: text.optional() }),
+    }, call("act"));
+    server.registerTool("recall", {
+      description: "回想自己的经历。from 取本轮的回忆引用，query 填关键词或记得的一小段原话。概括不是逐字引语。",
+      inputSchema: z.strictObject({ from: text, query: text }),
+    }, call("recall"));
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined, enableJsonResponse: true,
     });

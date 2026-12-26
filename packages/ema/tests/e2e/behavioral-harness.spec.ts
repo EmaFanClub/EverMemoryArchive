@@ -146,12 +146,6 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
             ok: true, channelId: ctx.channelId,
             messageId: ctx.harness.getAllOutboundMessages(ctx.channelId).at(-1)?.id,
           });
-          ctx.recordToolCall({
-            toolName: "exec_command",
-            command: `ema world post --url "${ctx.worldUrl}" /world/qqbot/actions/message.post`,
-            arguments: {},
-            decision: "allow",
-          });
           return;
         }
         if (ctx.turnIndex === 2) {
@@ -394,7 +388,8 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
       mockActor: async (ctx) => {
         if (ctx.prompt.includes('type="self_schedule"')) {
           expect(ctx.prompt).toContain("<MyNote>问问主人开完会没</MyNote>");
-          expect(ctx.prompt).toContain("ema memory read");
+          expect(ctx.prompt).toContain("mcp__ema__recall");
+          expect(ctx.prompt).not.toMatch(/ema memory|sceneId/);
           expect(ctx.prompt).not.toContain("<Moment ");
         } else {
           expect(ctx.prompt).toContain('<Event type="ambient_check">');

@@ -8,19 +8,16 @@ import {
 import { EMA_AGENT_PRESETS } from "../src/prompts/presets.js";
 
 describe("EMA Agent System Prompt Generation", () => {
-  it("generates default system prompt with core mission and memory architecture", () => {
+  it("distinguishes speech, action and recall in a new companion's system prompt", () => {
     const prompt = buildEmaSystemPrompt();
     expect(prompt).toContain(
       "We build lifelong AI companions that grow, remember, and evolve with you.",
     );
-    expect(prompt).toContain("Working Buffer Memory");
-    expect(prompt).toContain("Episodic Memory Tiers");
-    expect(prompt).toContain("Semantic Long-Term Knowledge Categories");
-    expect(prompt).toContain("过往事件 (Past Events)");
-    expect(prompt).toContain("人物画像 (Person Profiles)");
-    expect(prompt).toContain("百科知识 (World Knowledge)");
-    expect(prompt).toContain("经验方法 (Procedural Knowledge)");
     expect(prompt).toContain("Ema");
+    expect(prompt).toMatch(/mcp__ema__post.*没有 to 就不发.*只留给自己/);
+    expect(prompt).toMatch(/mcp__ema__act.*choice.*focus/);
+    expect(prompt).toMatch(/mcp__ema__recall.*from.*query.*关键词/);
+    expect(prompt).not.toMatch(/sceneId|epochId|ema memory|ema schedule|exec_command/);
   });
 
   it("customizes agent name, role, warmth, and guidelines", () => {

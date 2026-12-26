@@ -181,16 +181,16 @@ test("silence finishes one task without choosing or performing a World action", 
 
 test("a World push refreshes the current task, not a second model turn",async()=>{
   let t=now;
-  const l=await fixture({now,clock:()=>t,observe:async({act})=>{
-    const first=await act("lamp_dim");
+  const l=await fixture({now,clock:()=>t,observe:async view=>{
+    const first=await view.act("lamp_dim");
     assert.deepEqual(first,{id:"lamp_dim",stage:"started"});
-    assert.deepEqual((await act("")).offers,[]);
+    assert.deepEqual(view.current().offers,[]);
     t+=5;
     l.advance_world(t,5);
-    const live=await act("");
-    assert.deepEqual(live.last,{id:"lamp_dim",stage:"completed"});
+    const live=view.current();
+    assert.deepEqual(live.receipt,{id:"lamp_dim",stage:"completed"});
     assert.ok(live.offers.some(o=>o.id==="rest"));
-    assert.deepEqual(await act("rest"),{id:"rest",stage:"completed"});
+    assert.deepEqual(await view.act("rest"),{id:"rest",stage:"completed"});
     return {usage};
   }});
   try {
@@ -225,18 +225,18 @@ test("a stale Room request still projects the completion carried by its reply on
 
 test("another visitor's World change does not grant a stale task a new menu",async()=>{
   let query,choice;
-  const l=await fixture({now,observe:async({act})=>{
+  const l=await fixture({now,observe:async view=>{
     const reply=await l.signal({op:"serve",skill:"lamp_dim",client:"a".repeat(36),
       revision:l.habitat.revision,serial:l.dwelling.rev},now);
     assert.equal(reply.ok,true);
-    query=await act("");
-    choice=await act("lamp_bright");
+    query=view.current();
+    choice=await view.act("lamp_bright");
     return {usage};
   }});
   try {
     await l.decide(now);
-    assert.deepEqual(query,{stage:"rejected",reason:"expired"});
-    assert.deepEqual(choice,query);
+    assert.equal(query,undefined);
+    assert.deepEqual(choice,{stage:"rejected",reason:"expired"});
     assert.equal(l.dwelling.lamp,1);
   } finally { await l.close(); }
 });

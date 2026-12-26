@@ -23,7 +23,7 @@ type Adapter = EmaWorld & Partial<ContextSource> & {
   attachBudgetRuntime?(deps: {
     projectConfigPath: string;
     getPolicy: () => EmaBudgetPolicyConfig;
-    getLedger: () => EmaBudgetLedger | null;
+    getLedger: (forActor?: string) => EmaBudgetLedger | null;
   }): void;
 };
 
@@ -121,11 +121,12 @@ async function boot({ dataRoot, configPath, entries, hostRoutes }: WorldBoot) {
       try { return validateBudgetPolicyConfig(loadEmaGlobalConfig(configPath).budget); }
       catch { return validateBudgetPolicyConfig(config.budget ?? DEFAULT_BUDGET_POLICY); }
     },
-    getLedger() {
+    getLedger(forActor) {
       try {
         const latest = loadEmaGlobalConfig(configPath);
         const actor = latest.world.bindings?.bilibili || latest.world.qqbot?.defaultPersona ||
           listPersonas(latest.personasDir)[0]?.id;
+        if (forActor !== undefined && actor !== forActor) return null;
         return actor ? getOrCreateBudgetLedgerForPersona(actor, latest.personasDir) : null;
       } catch { return null; }
     },
