@@ -4,7 +4,7 @@ import { WorldOwner } from "../../src/world-state.ts";
 import { habitat as h } from "./reading.mjs";
 import * as d from "./dwelling.mjs";
 import * as device from "./device.mjs";
-import { reject } from "./io.mjs";
+import { reject } from "../io.mjs";
 
 export const create = now => new WorldOwner("hd0",{habitat:h.initial(),dwelling:d.initial(now)});
 const title=s=>s.replace(/[<>\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,"").trim().slice(0,56)||"书";
@@ -36,12 +36,12 @@ function objects(l,now) {
 }
 
 function choices(l,now) {
-  if (device.current(l,now*1000) || l.pause || l.errors || l.prevent || l.pendingLine || l.next-now<3) return {};
+  if (device.current(l,now*1000)) return {};
   const job=l.dwelling.current;
   if (job) return job.end>now?{break_activity:"停下当前活动"}:{};
   const allowed=l.actions(now), at=l.habitat.at, result={};
   for (const k of allowed) {
-    if (d.local(k,now,l.next)) result[k]=d.LABEL[k];
+    if (d.local(k)) result[k]=d.LABEL[k];
   }
   if (allowed.includes("move")) for (const [k,name] of Object.entries(h.PLACES))
     if (k!==at) result["move."+k]="走到"+name;
@@ -61,24 +61,19 @@ export function observe(l,now,at=Math.trunc(now*1000)) {
     last && {id:last.id,label:d.LABEL[last.id],status:last.status});
 }
 
-export function act(l,req,now) {
-  const j=l.journal;
-  let started=false;
+export function act(l,req,now,key) {
   function prepare(choice) {
-    const prev=structuredClone({since:l.since,activity:l.activity,history:l.history,until:l.until,retrospect:l.retrospect});
+    const prev=structuredClone({since:l.since,activity:l.activity,history:l.history,events:l.events});
     const shot=l.r.shot;
     const undo=()=>{Object.assign(l,prev);l.r.shot=shot;};
     try {
       if (choice==="break_activity") {
-        if (!d.finish(l,now,true,{commit:false})) throw Error("expired");
+        if (!d.finish(l,now,true)) throw Error("expired");
         return {stage:"cancelled",undo};
       }
       const [action,to]=choice.split("."), plan=to?{action,to}:{action};
-      started=true;
-      j.safe(j.begin,l,now,"studio");
-      j.safe(j.selected,plan);
       if (d.IDS.includes(action)) {
-        d.begin(l,action,now,undefined,{origin:"studio",key:j.key});
+        d.begin(l,action,now,undefined,{origin:"studio",key});
         return {stage:"started",undo};
       }
       h.validate_target(l,plan);
@@ -87,21 +82,10 @@ export function act(l,req,now) {
         l.event(now,action==="read"?"从书签继续读":"停一会儿");
       } else if (!["move","put"].includes(action) || !h.commit(l,plan,now)) throw Error("not local");
       l.habitat.revision++;
-      if (l.activity!=="reading") l.until=false;
       return {stage:action==="read"?"started":"completed",undo};
     } catch (e) { undo(); throw e; }
   }
 
-  let result;
-  try { result=l.world.select(req,Math.trunc(now*1000),at=>observe(l,now,at),prepare,()=>l.persist()); }
-  catch {
-    if (started) j.safe(j.finish,l,now,"failed");
-    return reject("failed");
-  }
-  if (result.ok&&!result.duplicate) {
-    if (started) j.safe(j.finish,l,now,"ok");
-    else d.report(l);
-    l.emit(now);
-  }
-  return result;
+  try { return l.world.select(req,Math.trunc(now*1000),at=>observe(l,now,at),prepare,()=>l.checkpoint()); }
+  catch { return reject("failed"); }
 }

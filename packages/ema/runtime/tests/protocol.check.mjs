@@ -36,10 +36,10 @@ test("composed image keeps optional model contracts and CLI bindings without a s
     assert.doesNotMatch(readFileSync(join(cwd,file),"utf8"),/\b(?:vision|semantic-memory|life-continuity|world-attention)\.ts['"]/);
   }
   const {decide}=await import(pathToFileURL(join(cwd,"turn.mjs")));
-  const {Life,Book}=await import(pathToFileURL(join(cwd,"managed.mjs")));
+  const {openActor,Book}=await import(pathToFileURL(join(cwd,"offline.mjs")));
   let offered=false;
   const now=1797696200;
-  const life=await Life.open(join(root,"test"),now,{clock:()=>now,
+  const life=await openActor(join(root,"test"),now,{clock:()=>now,
     book:new Book("Sample","Test","A","local","fixture","text ".repeat(300)),
     brain:adapter((_state,wire)=>{
       offered=!!wire.life;

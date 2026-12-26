@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { fixture } from "./fixture.mjs";
-import { read } from "../life/io.mjs";
+import { read } from "../io.mjs";
 const {page}=await import("../life/journal.mjs");
-const {project,finish,IDS}=await import("../life/dwelling.mjs");
+const {project,finish,IDS}=await import("../hd0/dwelling.mjs");
 const {reduceFrame}=await import("../life/feed.mjs");
 
 test("household effects are visible once, including interruption or a closed room",async()=>{
@@ -35,7 +35,7 @@ test("household effects are visible once, including interruption or a closed roo
     }
     if (job.end===alarm) {
       now=job.end;
-      assert(finish(l,now) && !finish(l,now));
+      assert(l.advance_world(now,0) && !l.advance_world(now,0));
       assert.equal(l.dwelling[{sleep:"rested",game:"played",music:"record"}[action]],180);
     } else {
       now=job.end+1;
@@ -91,10 +91,11 @@ test("household effects are visible once, including interruption or a closed roo
     assert(!(await signal("tv")).ok && !(await signal("cook","house",{text:"x"})).ok);
     const req={op:"house",skill:"cook",client,revision:l.habitat.revision,serial:l.dwelling.rev};
     assert((await l.signal(req,now)).ok);
+    const selected=l.dwelling.current.key;
     assert(!(await l.signal(req,now)).ok && !(await signal("cook")).ok);
     now+=4;
     assert((await signal("break_activity")).ok);
-    assert.equal(recent().execution.stage,"cancelled");
+    assert.equal(page(l.home,now).rows.find(r=>r.id===selected).execution.stage,"cancelled");
     assert.equal(l.dwelling.kitchen,"clean");
     assert((await signal("cook")).ok);
     assert.equal(recent().trigger,"studio");

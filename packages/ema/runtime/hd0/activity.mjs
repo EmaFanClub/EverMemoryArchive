@@ -1,5 +1,4 @@
-import { lifeInterval, lifeDeadline, pageDeadline } from "../../src/life-cycle.ts";
-import { Book, habitat as h, perception, lingering, node, LIST, recent } from "./reading.mjs";
+import { Book, habitat as h, node, LIST, recent } from "./reading.mjs";
 import * as d from "./dwelling.mjs";
 
 const clip=(s,n)=>Array.from(s).slice(0,n).join("");
@@ -29,24 +28,19 @@ export function actions(l,now) {
 }
 
 export function question(l,now) {
-  const r=l.r, desk=l.habitat.at==="desk" && online(l) ? r.window() : null, m=l.energy?.meter(now);
+  const r=l.r, desk=l.habitat.at==="desk" && online(l) ? r.window() : null;
   const readable=h.has_book(l)&&!l.lost;
   const habitat=h.summary(l);
-  habitat.changes=perception.compare(l.sight,perception.snapshot(l.habitat));
   const q={
     habitat,time:new Date((now+28800)*1000).toISOString().slice(0,16).replace("T"," "),
-    ...(m&&{budgetCNY:{剩余元:m.left,饥饿百分比:m.hunger,本次上限元:l.energy.ceiling,距重置分钟:Math.floor((m.renew-now)/60)}}),
     current:l.activity,home:d.summary(l.dwelling,now),allowed:l.actions(now),
     book:readable?[r.book.title,r.book.section]:null,position:readable?[r.cursor.number,r.cursor.row+1]:null,
     atEndOfSpread:readable?r.end:null,
     lines:readable&&(habitat.hand==null||l.activity==="reading")?r.lines.map(line=>line.s):[],
     desk:desk?clip(desk.title,70):null,
     items:desk?desk.links.map((x,i)=>[i,clip(x.label,60),clip(x.by,25)]):[],
-    previous:readable?l.memo:null,notice:l.notice,onMind:lingering.question(l,now),
+    previous:readable?l.memo:null,notice:l.notice,
   };
-  l.contact.observe(l,q,now);
-  l.pulse.observe(l,q,now);
-  q.event=q.contact?"presence":"clock";
   return q;
 }
 
@@ -59,9 +53,6 @@ async function browse(l,a,idx,now) {
     let result;
     if (a==="bili" || link?.op==="inspect") {
       if (a==="bili") l.last_web=now;
-      l.pause="正在打开 B 站";
-      l.persist();
-      l.emit(now);
       try {
         const page=await r.bili(link||{op:"bili"});
         if (!page?.links?.length) throw Error("empty");
@@ -107,16 +98,13 @@ function memo(r,text,line,at) {
   return {text:short(text),n:ref.number,row:ref.row,at,a:ref.a,b:ref.b};
 }
 
-export async function runPlan(l,p,now,{offered,interval}={}) {
+export async function perform(l,p,now,seconds,key) {
   const {action:a}=p, r=l.r;
   if (!l.actions(now).includes(a)) throw Error("not offered");
-  let delay=interval??lifeInterval(p);
   h.validate_target(l,p);
-  const before=perception.snapshot(l.habitat), thoughts=lingering.before(l,p,now,offered);
   const seen=l.habitat.hand==null || l.activity==="reading";
   l.notice="";
-  l.until=false;
-  if (d.IDS.includes(a)) d.begin(l,a,now,delay,{key:l.journal.key});
+  if (d.IDS.includes(a)) d.begin(l,a,now,seconds,{key});
   else if (["shelf","bili","open","later"].includes(a)) await browse(l,a,p.index,now);
   else if (a==="rest") { l.pose(now,"resting"); l.event(now,"停一会儿"); }
   else if (a==="next" || a==="read") {
@@ -131,18 +119,10 @@ export async function runPlan(l,p,now,{offered,interval}={}) {
   if (["rest","read","next"].includes(a) && p.to) l.habitat.at=p.to;
   l.habitat.revision++;
   h.mark(l);
-  l.until=l.activity==="reading" && p.untilEnd===true;
-  if (l.until) {
-    const seconds=r.lines.slice(r.line).reduce((s,{s:text})=>s+.6+[...text].length/6.3+
-      .1*(text.match(/[，！？、。；]/g)?.length??0),0);
-    delay=Math.max(delay,Math.round(seconds)+8);
+  if (l.activity==="reading" && p.untilEnd===true) {
+    return Math.round(r.lines.slice(r.line).reduce((s,{s:text})=>s+.6+[...text].length/6.3+
+      .1*(text.match(/[，。；：、！？]/g)?.length??0),0))+8;
   }
-  l.next=lifeDeadline(delay,{now});
-  l.outcome=a;
-  lingering.commit(l,thoughts,now);
-  perception.remember(l.sight,before);
-  if (["take","put","lower","moveVase"].includes(a)) perception.remember(l.sight,perception.snapshot(l.habitat));
-  return interval==null ? thoughts[3] : [thoughts[3],l.until?delay:undefined];
 }
 
 export function advanceWorld(l,now,elapsed) {
@@ -153,9 +133,7 @@ export function advanceWorld(l,now,elapsed) {
   if (r.end) {
     l.event(now,"视线停在第 "+r.cursor.number+" 页末");
     l.record("read",r.can_next?"page_end":"last_line",now,"life");
-    if (l.until) { l.next=pageDeadline(now,l.next,l.last_call); l.until=false; }
   }
   if (r.line===old&&!r.end) return changed;
-  l.persist();
   return true;
 }

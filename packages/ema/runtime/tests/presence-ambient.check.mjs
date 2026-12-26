@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { T, CLIENT, attention, withRoom } from "./presence-fixture.mjs";
 import { Window, permitted } from "../life/observation-window.mjs";
-import { read } from "../life/io.mjs";
-const d = await import("../life/dwelling.mjs");
+import { read } from "../io.mjs";
+const d = await import("../hd0/dwelling.mjs");
 
 test("Committed observations settle as writes, not fields; reversals and gaps do not accumulate", () => {
   const w = new Window();
@@ -37,7 +37,7 @@ test("Batched cup changes need permission and a fresh beat; the Inspector receiv
     assert.deepEqual(l.question(T+3).nearbyChanges,[
       {object:"tea",field:"otherCupMl",before:0,after:50,peak:150,count:3},
     ]);
-    assert.deepEqual(d.project(l,T+3).pulse,{phase:"batch",objects:["tea"],count:3});
+    assert.deepEqual(l.pulse.status(l,T+3),{phase:"batch",objects:["tea"],count:3});
     await r.near(4);
     await l.tick(T+5,1,() => T+5);
     assert.ok(!r.calls.length && !r.rows().length);
@@ -72,7 +72,7 @@ test("A lone sip expires without an alarm; multiple changes from a single write 
   await withRoom(async r => {
     const {l} = r;
     Object.assign(l.dwelling,{cups:[0,50],tea:1});
-    d.begin(l,"drink",T,20);
+    d.begin(l.body,"drink",T,20);
     await r.near(0); await r.serve(1,"refill"); await r.near(5);
     assert.equal(l.question(T+5).nearbyChanges.length,2);
     assert.ok(!r.calls.length && !l.pulse.job);
@@ -89,7 +89,7 @@ test("A consumed cup retains its peak; the actor's optional refill is real only 
     const j = l.dwelling.current;
     assert.ok(j.id === "refill" && j.origin === "ambient");
     assert.deepEqual(d.cups(l.dwelling),[0,0]);
-    assert.ok(d.finish(l,j.end));
+    assert.ok(l.advance_world(j.end,0));
     assert.deepEqual(d.cups(l.dwelling),[150,0]);
     assert.equal(r.rows()[0].execution.stage,"completed");
     assert.equal(l.next,T+1800);
@@ -119,7 +119,7 @@ test("An imminent scheduled turn gets nearby facts without a second debit", () =
 for (const reason of ["sleep","gone","chat","off","mismatch","budget","imminent","visit","undo","old"])
   test("No ambient launch: "+reason, () => withRoom(async r => {
     const {l} = r;
-    if (reason === "sleep") d.begin(l,"sleep",T,300);
+    if (reason === "sleep") d.begin(l.body,"sleep",T,300);
     if (reason === "imminent") l.next = T+30;
     if (reason === "visit") l.last_visit = T-1;
     if (reason === "budget") l.energy.cap = 0;
@@ -153,7 +153,7 @@ for (const reason of ["gone","chat","changed","slow","invalid","restart","sleep"
       if (reason === "gone") await r.send(7,"gone");
       if (reason === "chat") await r.near(7,false);
       if (reason === "changed") await r.serve(7,"drink");
-      if (reason === "sleep") d.begin(l,"sleep",T+7,240);
+      if (reason === "sleep") d.begin(l.body,"sleep",T+7,240);
       if (reason === "hands") l.habitat.hand = 1;
       if (reason === "revoked") l.pulse.discard(T+7);
     } finally { gate.resolve(); }

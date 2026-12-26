@@ -1,7 +1,7 @@
 // Compare only the place in view; a missing book never discloses its new
 // location or who moved it. Observing is read-only until the owner commits.
-import { exact, record } from "./io.mjs";
-import { CATALOG, PLACES, has_book, nearby, surface, validId } from "./reading-habitat.mjs";
+import { exact, record } from "../io.mjs";
+import { CATALOG, PLACES, nearby, surface, validId } from "../hd0/reading-habitat.mjs";
 import { lingeringCommand, lingeringText } from "../../src/cognition/lingering.ts";
 
 const AREAS = {night:["night"],sofa:["sofa"],table:["table"],shelf:["shelf","tray"]};
@@ -74,7 +74,7 @@ function scene(l) {
   const h = l.habitat;
   const close = nearby(h).map(b => b.id);
   if (h.hand !== null) close.push(h.hand);
-  return {at:h.at,activity:l.activity,close,held:h.hand,edition:has_book(l) && !l.lost ? l.r.book.edition : null};
+  return {at:h.at,activity:l.activity,close,held:h.hand,edition:l.view.question.book ? l.r.book.edition : null};
 }
 function before(l,p,now,offered=null) {
   const s = scene(l), r = l.r;
@@ -86,7 +86,7 @@ function before(l,p,now,offered=null) {
   const text = p.wish?.text;
   if (s.edition && (s.held === null || s.activity === "reading") && typeof text === "string") {
     const n = [...text.trim()].length;
-    if (n >= 10 && n <= 42) facts.span = r.span();
+    if (n >= 10 && n <= 42) facts.span = r.spanText??r.span();
   }
   if (offered != null) {
     const keys = offered instanceof Map ? offered.keys() : offered[Symbol.iterator] ? offered : Object.keys(offered);

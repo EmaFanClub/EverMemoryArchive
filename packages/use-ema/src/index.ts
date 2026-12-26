@@ -272,7 +272,7 @@ export class UseEmaPlugin {
     const room = new RoomProcess(world);
     const mounts = new DisposableStack();
     const senses = createSenseRuntime(emaConfig.configPath);
-    const life = new LifeHost(dataRoot, emaConfig, undefined, undefined, async (method, path, body) => {
+    const life = new LifeHost(dataRoot, emaConfig, world.openScene, undefined, undefined, async (method, path, body) => {
       const res = await this.routes.request("/world/qqbot/" + path, {
         method, ...(body && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
       });

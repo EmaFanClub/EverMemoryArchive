@@ -3,7 +3,7 @@
 import { createConnection } from "node:net";
 import { INSTALLED, stateHome } from "./identity.mjs";
 import { lstatSync } from "node:fs";
-import { exact, reject } from "./io.mjs";
+import { exact, reject } from "../io.mjs";
 import { bounded, line, pipe } from "./protocol.mjs";
 
 const attention = new Set(["eye","call","visit","near","gone","shown","spoken","seated","house","serve","outcome"]);

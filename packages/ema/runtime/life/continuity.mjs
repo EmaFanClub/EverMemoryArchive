@@ -5,9 +5,9 @@ import {basename,dirname,join} from "node:path";
 import {isDeepStrictEqual as equal} from "node:util";
 import {readEpisodeFeed} from "../../src/cognition/continuous-memory.ts";
 import {STATE,PERSONA,ROOT} from "./identity.mjs";
-import {digest,owned,exact,record,read,save} from "./io.mjs";
-import {DURATION} from "./dwelling.mjs";
-import {devices,pocket,project} from "./device.mjs";
+import {digest,owned,exact,record,read,save} from "../io.mjs";
+import {DURATION} from "../hd0/dwelling.mjs";
+import {devices,pocket,project} from "../hd0/device.mjs";
 import {NAME,PLACES,book,number,readJournal} from "./journal.mjs";
 
 export {digest,owned};

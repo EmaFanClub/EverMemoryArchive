@@ -1,8 +1,9 @@
-import { accessReady, outboundOpportunity } from "../../src/cognition/life-continuity.ts";
-import { DURATION } from "./dwelling.mjs";
-import { current, inventory, reserve, posted } from "./device.mjs";
+import { isDeepStrictEqual as same } from "node:util";
+import { openWorldAccess, accessReady, outboundOpportunity } from "../../src/cognition/life-continuity.ts";
+import { DURATION } from "../hd0/dwelling.mjs";
+import { current, inventory, pocket, posted } from "../hd0/device.mjs";
 import { SCOPE } from "./identity.mjs";
-import { record } from "./io.mjs";
+import { record } from "../io.mjs";
 import { outsideText } from "./life-frame.mjs";
 export { SCOPE };
 
@@ -66,6 +67,49 @@ export function receipt(l,key,result,now) {
   }
 }
 
+// Only in RAM. No draft, route or device token enters a saved experience.
+function reserve(l,frame,plan,update,id,now) {
+  const {media,free}=inventory(l,[]);
+  const scene=frame.access, choice=update.access;
+  if (typeof l.channel?.open!=="function" || !record(scene) || !record(choice) ||
+      scene.operation!=="message" || !same(scene.media,media) ||
+      choice.via!==update.course.last?.via || l.habitat.revision!==scene.revision+1) return;
+  const step=openWorldAccess(scene,true,[plan.action]).choose(choice.via,plan.action,plan.to);
+  // This is the writer's own in-flight decision, not a second device request.
+  const medium=media.find(m=>m.id===step?.via);
+  if (!medium || l.prevent || !same(step,choice) || !medium.needs.every(r=>free.includes(r))) return;
+  const {via}=step;
+  const snapshot={...scene,after:plan.to||scene.at};
+  const ticket={
+    key:id,started:Math.floor(now),snapshot,choice:step,revision:l.habitat.revision,
+    via,line:update.outsideLine,invitation:update.invitation??null,channel:l.channel,
+    trace() {
+      return {via,started:this.started,attention:step.attention,travel:step.from!==step.at,
+        ...(this.taken!=null&&{taken:this.taken}),...(this.opened!=null&&{opened:this.opened})};
+    },
+    valid() {
+      const job=l.dwelling.current, h=l.habitat;
+      const action=job ? job.key===id && job.id : l.activity==="resting" && "rest";
+      return this.channel===l.channel && action===step.action && h.revision===this.revision &&
+        (h.hand==null || via==="phone" && pocket(l)==="pocket") &&
+        h.at===(this.taken==null?snapshot.after:step.at);
+    },
+    async take(at) {
+      if (l.habitat.at!==step.at) {
+        const res=await l.command({op:"reach",req:{revision:this.revision,to:step.at}},at);
+        if (!res?.ok) throw Error("stale");
+        this.revision++;
+      }
+      this.taken=Math.floor(at);
+    },
+    proof() {
+      return {choice:step,snapshot,taken:this.taken,opened:this.opened,at:l.habitat.at,
+        revision:l.habitat.revision,openedRevision:this.openedRevision};
+    },
+  };
+  if (ticket.valid()) return ticket;
+}
+
 function propose(l,frame,plan,update,key,now) {
   if (frame.turn!==key || !frame.opening ||
       !okToSend(l,now) || l.pendingLine || plan.publicLine || plan.skill || plan.touch ||
@@ -127,7 +171,7 @@ export async function dispatch(l,now) {
   if (live()) {
     if (t.taken==null) {
       if (age<(t.choice.at!==l.habitat.at?3:1)) return;
-      t.take(now); checkpoint(l,t,"acquired"); return;
+      await t.take(now); checkpoint(l,t,"acquired"); return;
     }
     if (t.opened==null) {
       if (now<t.taken+1) return;

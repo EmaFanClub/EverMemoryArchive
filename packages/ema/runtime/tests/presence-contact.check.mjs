@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { T, CLIENT, attention, usage, withRoom } from "./presence-fixture.mjs";
 import { ACTOR, PERSONA, STATE } from "../life/identity.mjs";
-import { read, save } from "../life/io.mjs";
+import { read, save } from "../io.mjs";
 import { midnight } from "../life/energy.mjs";
 const { COOLDOWN, LEASE, length, publicLine } = await import("../life/contact.mjs");
 const { continuity, TTL } = await import("../life/memory.mjs");
@@ -69,7 +69,7 @@ test("Experience projection needs a scoped, private grant; pending lines are not
   assert.equal(publish(0),false);
   const file = join(grant,"grant.json");
   save(file,{v:1,actor:ACTOR,key,space:"studio:chat",project:"default_project",source:continuity.digest(home)});
-  shadow.memo = {text:"reflection sample",at:T};
+  shadow.view = {...shadow.view,state:{...shadow.view.state,memo:{text:"reflection sample",at:T}}};
   shadow.lingering = {x:"private-sentinel"};
   if (typeof process.getuid !== "function") return assert.equal(publish(0),false);
   assert.ok(publish(0));

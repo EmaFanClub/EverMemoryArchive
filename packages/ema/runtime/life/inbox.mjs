@@ -7,9 +7,9 @@ import { pathToFileURL } from "node:url";
 import { actorBinding, sharedRoute } from "../../src/cognition/actor-turn.ts";
 import { DEFAULT_GLOBAL_CONFIG_PATH } from "../../src/config-types.ts";
 import { ACTOR, INSTALLED, ROOT, stateHome } from "./identity.mjs";
-import { exact, owned, read, save } from "./io.mjs";
+import { exact, owned, read, save } from "../io.mjs";
 import { projection } from "./continuity.mjs";
-import { permitted } from "./device.mjs";
+import { permitted } from "./identity.mjs";
 
 const modes = ["prompt","balanced","arrival"];
 const bases = ["direct","reply","owner","contact","ordinary"];

@@ -1,7 +1,7 @@
 // HD0 owns physical reachability and the mounted edition, not reading policy.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { digest, exact, read } from "./io.mjs";
+import { digest, exact, read } from "../io.mjs";
 import { Book, classic } from "./reading-library.mjs";
 import { matchesHD0Target } from "../../src/worlds/hd0-actions.ts";
 

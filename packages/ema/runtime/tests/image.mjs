@@ -14,7 +14,7 @@ const deny=()=>{throw Error("offline")};
 Socket.prototype.connect=deny;
 globalThis.fetch=deny;
 const load=f=>import(pathToFileURL(resolve(f)));
-const {Life,Book}=await load("managed.mjs");
+const {openActor,Book}=await load("offline.mjs");
 const {page}=await load("trajectory.mjs");
 let now=start+(restart?60:0);
 const calls=[];
@@ -29,7 +29,7 @@ const options={
 };
 if (mode==="lease") {
   try {
-    const l=await Life.open(homedir(),now,options);
+    const l=await openActor(homedir(),now,options);
     await l.close();
     console.log("admitted");
   } catch (e) { if(e.message!=="busy")throw e;console.log("busy"); }
@@ -37,11 +37,11 @@ if (mode==="lease") {
   assert(["first","restart"].includes(mode));
   assert.equal(existsSync(home),restart);
   let meter,stopped=false;
-  const life=await Life.open(home,now,options);
+  const life=await openActor(home,now,options);
   try {
     assert(!life.channel && !life.contact.client);
     assert.equal(!!life.dwelling.last,restart);
-    await assert.rejects(Life.open(home,now,options),/busy/);
+    await assert.rejects(openActor(home,now,options),/busy/);
     await life.serve({
       wait(seconds) {
         assert(seconds>0 && seconds<=8 && now<=start+60);

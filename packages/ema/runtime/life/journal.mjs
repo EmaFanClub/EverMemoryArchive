@@ -5,9 +5,9 @@ import {chmodSync, closeSync, lstatSync, openSync} from "node:fs";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {hd0Local} from "../../src/worlds/hd0-actions.ts";
-import {IDS} from "./dwelling.mjs";
-import {record} from "./io.mjs";
-import {habitat} from "./reading.mjs";
+import {IDS} from "../hd0/dwelling.mjs";
+import {record} from "../io.mjs";
+import {habitat} from "../hd0/reading.mjs";
 
 export const NAME="trajectory.sqlite", TTL=30*86400, PAGE=10;
 export const PLACES=["desk","table","night","shelf","bed","sofaInner","sofaWindow"];
@@ -230,7 +230,7 @@ export class Journal {
   begin(l,now,source=null){
     this.key=null;
     this.refs=[];
-    this._book=l.r?.book;
+    this._book=l.r?.book?.edition;
     this._spread=l.r?.spread;
     const trigger=source??(l.errors?"retry":"timer");
     if(!one(trigger,triggers))throw Error("invalid trigger");
@@ -368,7 +368,7 @@ export class Journal {
     if(status==="ok"){
       // Either page of the spread can be current. Never persist its content.
       if(d.plan?.action==="next"&&this._book!=null){
-        d.advancedSpread=Number.isSafeInteger(this._spread)&&this._book===l.r.book&&
+        d.advancedSpread=Number.isSafeInteger(this._spread)&&this._book===l.r.book.edition&&
           l.r.spread===this._spread+2;
       }
       const job=l.dwelling?.current;

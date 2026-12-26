@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import { stateHome } from "./identity.mjs";
-import { read } from "./io.mjs";
+import { read } from "../io.mjs";
 import { faults, transient, readHousehold, readHabitat } from "../../src/worlds/hd0-view.ts";
 import { hd0House, hd0Shared } from "../../src/worlds/hd0-actions.ts";
 

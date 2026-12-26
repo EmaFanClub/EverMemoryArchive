@@ -1,8 +1,8 @@
 // Provisioned beside the installed entry, never derived from a request.
 import { homedir } from "node:os";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
-import { basename, join } from "node:path";
-import { read, digest, owned } from "./io.mjs";
+import { basename, dirname, join } from "node:path";
+import { read, digest, owned, record, key } from "../io.mjs";
 
 export const ROOT = homedir();
 const file = join(import.meta.dirname, "installed-resident");
@@ -30,4 +30,13 @@ export function stateHome() {
   const home=join(ROOT,STATE);
   if (realpathSync(home)!==home || (INSTALLED && !owned(home,true))) throw Error("invalid state directory");
   return home;
+}
+
+export function permitted([path,binding],request,now) {
+  const grant=join(dirname(path),"shared-access.json");
+  if (!record(request)||!owned(grant)) return false;
+  const g=read(grant);
+  return record(g) && Object.keys(binding).every(k=>g[k]===binding[k]) && g.key===basename(dirname(path)) &&
+    g.project==="default_project" && key(g.route) && g.route===request.route &&
+    Number.isSafeInteger(g.since) && g.since>0 && g.since<=now && request.since===g.since;
 }

@@ -4,9 +4,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { digest, read, save } from "../life/io.mjs";
+import { digest, read, save } from "../io.mjs";
 import { BASE, CLASSIC, LIST, Room, Book, fixtureBook, loadLibrary, classic, item, node,
-  recent, contents, chapter, habitat, perception, lingering } from "../life/reading.mjs";
+  recent, contents, chapter, habitat } from "../hd0/reading.mjs";
+import { perception, lingering } from "../life/reading-awareness.mjs";
 
 function temp(t) {
   const dir = mkdtempSync(join(tmpdir(),"ema-synthetic-reader-"));
@@ -255,7 +256,7 @@ test("local evidence validates IDs and distinguishes reorder, shift and first re
 
 test("the shared rules receive only visible facts; copied passages and unoffered edits do not survive", t => {
   loadLibrary({directory:temp(t)});
-  const l = {r:new Room(null,{book:fixtureBook()}),habitat:habitat.initial(),activity:"reading",lingering:{}};
+  const l = {r:new Room(null,{book:fixtureBook()}),habitat:habitat.initial(),activity:"reading",lingering:{},view:{question:{book:["fixture"]}}};
   const observed = lingering.before(l,{wish:{text:l.r.span().slice(0,15)}},100);
   assert.equal(observed[3],null);
   assert.ok(!JSON.stringify(observed).includes("line one"));

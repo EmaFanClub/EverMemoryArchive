@@ -93,7 +93,7 @@ it("uses the same WorldAccess for a paired Room and the owner's real adapter", a
     moduleUrl: new URL("../../ema-real-world/dist/index.js", import.meta.url).href };
   try {
     await world.start({ configPath, dataRoot: root.path, entries: [entry("qqbot"), real] }, {} as never);
-    expect([...world.adapters.keys()]).toEqual(["channel", "qqbot", "real"]);
+    expect([...world.adapters.keys()]).toEqual(["channel", "hd0", "qqbot", "real"]);
     const owner = await world.ownerRequest("real", new Request("http://localhost/configure", {
       method: "POST", headers: {"x-ema-reality": "owner", "content-type": "application/json"},
       body: JSON.stringify({zone: "UTC", mode: "manual", condition: "snow", temperature: 4, humidity: 65}),
@@ -133,3 +133,37 @@ it("uses the same WorldAccess for a paired Room and the owner's real adapter", a
     expect(() => process.kill(pid, 0)).toThrow();
   } finally { await Promise.all([room.dispose(), world.dispose()]); }
 });
+
+it("keeps independent clocks and returns one HD0 completion without a Room or actor tick", async () => {
+  using root = mkdtempDisposableSync(join(tmpdir(), "ema-hd0-"));
+  const world = new WorldProcess();
+  const { configPath } = ensureEmaGlobalConfig({ dataRoot: root.path });
+  type Snapshot = {state: {habitat:{at:string}, dwelling: {current:{start:number; end:number}}}};
+  const frames: object[] = [], offline = vi.fn();
+  const home = join(root.path, "A");
+  try {
+    await world.start({ configPath, dataRoot:root.path, entries: [] }, {} as never);
+    const a = await world.openScene(home, undefined, f => frames.push(f), offline);
+    const b = await world.openScene(join(root.path, "B"), undefined, f => frames.push(f), offline);
+    const move = {op:"perform", req:{action:"move",to:"desk",revision:0}, seconds:300, serial:0, key:3};
+    await a.send(move);
+    await expect(a.send(move)).rejects.toThrow("stale");
+    const { frame } = await a.send({op:"perform", req:{action:"brew",revision:1}, seconds:600, serial:0, key:4});
+    const {state} = frame as Snapshot;
+    expect(state.habitat.at).toBe("desk");
+    expect((await b.send({op:"sense"})).frame).toEqual(expect.objectContaining({state:(b.frame as Snapshot).state}));
+    await a.close();
+    await expect(a.send(move)).rejects.toThrow(/disconnected/);
+    const end = Math.floor(Date.now()/1000)+2;
+    Object.assign(state.dwelling.current, {start:end-48, end});
+    const resumed = await world.openScene(home, state, f => frames.push(f), offline);
+    await vi.waitFor(() => expect(frames).toHaveLength(1), {timeout: 4000});
+    expect(frames[0]).toMatchObject({ state: { dwelling: {
+      cups:[0,150], last:{id:"brew", key:4, status:"completed"},
+    }}, events:[["brew","completed",end,"home",4]] });
+    expect((await resumed.send({op:"sense"})).frame).toMatchObject({events:[]});
+    expect(frames).toHaveLength(1);
+    await Promise.all([resumed.close(), b.close()]);
+    expect(offline).not.toHaveBeenCalled();
+  } finally { await world.dispose(); }
+}, 10000);

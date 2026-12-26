@@ -3,7 +3,7 @@
 import { join, resolve } from "node:path";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { ACTOR, BINDING, INSTALLED, PERSONA, ROOT, stateHome } from "./identity.mjs";
-import { owned, read } from "./io.mjs";
+import { owned, read } from "../io.mjs";
 import { projection } from "./continuity.mjs";
 import { eyeGrant, eyePacket } from "./eyes.mjs";
 import { Energy } from "./energy.mjs";

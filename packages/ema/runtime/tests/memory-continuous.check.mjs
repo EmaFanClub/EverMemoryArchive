@@ -9,10 +9,10 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import "./resolve.mjs";
 import {ACTOR,PERSONA,STATE} from "../life/identity.mjs";
-import {digest,read,save} from "../life/io.mjs";
+import {digest,read,save} from "../io.mjs";
 
 const {continuity:c,reflection:r,Journal,readJournal}=await import("../life/memory.mjs");
-const {Room,fixtureBook}=await import("../life/reading.mjs");
+const {Room,fixtureBook}=await import("../hd0/reading.mjs");
 const {materials}=await import("../life/review-store.mjs");
 const now=1_800_000_000,cutoff=now-c.EVENT_WINDOW;
 const binding={v:1,actor:ACTOR,space:"studio:chat",source:digest("fixture")};

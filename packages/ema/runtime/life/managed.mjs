@@ -2,11 +2,9 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readEpisodeFeed } from "../../src/cognition/continuous-memory.ts";
-import { Life } from "./service.mjs";
-import { Book } from "./reading.mjs";
-import { digest, read } from "./io.mjs";
+import { ActorRuntime } from "./service.mjs";
+import { digest, read } from "../io.mjs";
 
-export { Life, Book };
 
 function restore(l,s,now) {
   const {persona:actor,space,privateDir,source}=l.binding;
@@ -25,7 +23,7 @@ function restore(l,s,now) {
   const prior=readEpisodeFeed(read(feed),{actor,space,source},Math.trunc(now*1000)+999);
   if (existsSync(feed) && !prior) throw Error("storage");
   const old=prior?.events.filter(e=>e.world==="life" && /^life:\d{1,14}$/.test(e.id))??[];
-  const job=l.dwelling.current;
+  const job=s.dwelling?.current;
   const high=Math.max(0,s.turn??0,l.habitat.revision,...old.map(e=>Number(e.id.slice(5))));
   if (!Number.isSafeInteger(high)) throw Error("storage");
   l.legacy=high;
@@ -34,16 +32,14 @@ function restore(l,s,now) {
   l.journal.adopt(high,job);
 }
 
-export async function startClock(home,binding,brain,active,report,fail,channel=null) {
+export async function startActor(home,binding,brain,active,report,fail,openScene,channel=null) {
   const {persona,project,space,source}=binding;
   if (digest(home)!==source || !active()) throw Error("invalid_binding");
   let l;
   try {
-    l=await Life.open(home,Date.now()/1000,{
-      binding,active,report,brain,restore,
+    l=await ActorRuntime.open(home,Date.now()/1000,{
+      binding,active,report,brain,restore,openScene,offline:()=>fail("disconnected"),
       scope:digest(JSON.stringify(["personas/"+persona,project,space])),
-      // An unstocked e-reader has a cursor but no readable edition.
-      fetch:null,book:new Book("","","","","","\n"),
     });
     if (!active()) throw Error("invalid_binding");
     l.channel=channel;

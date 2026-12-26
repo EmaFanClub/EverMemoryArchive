@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture } from "./fixture.mjs";
-import { read, save } from "../life/io.mjs";
-import { BASE, chapter, fixtureBook, habitat, node } from "../life/reading.mjs";
+import { read, save } from "../io.mjs";
+import { BASE, chapter, fixtureBook, habitat, node } from "../hd0/reading.mjs";
 
 const now=1797573934;
 const offline=()=>{ throw Error("offline"); };

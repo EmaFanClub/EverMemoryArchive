@@ -7,6 +7,7 @@ import { actorBinding, actorDigest, sharedWorldTurn, DEFAULT_PENGUIN_PROJECT_ID 
 import { connection, planner, penguinCore } from "./life-model.js";
 import { prepareLifeDelivery } from "./chat-session.js";
 import { publishedInstance } from "./persona-store.js";
+import type { OpenScene } from "../world-client.js";
 import { SAFE_SEGMENT_RE } from "../shared.js";
 
 export type LifeStatus = {
@@ -36,7 +37,7 @@ export class LifeHost {
   private closed = false;
   private readonly transitions = new Map<string, Promise<void>>();
 
-  constructor(private dataRoot: string, private cfg: EmaGlobalConfig,
+  constructor(private dataRoot: string, private cfg: EmaGlobalConfig, private openScene: OpenScene,
               private image = fileURLToPath(new URL("./life-runtime/life/", import.meta.url)),
               private loadCore = penguinCore,
               private world?: (method: string, path: string, body?: object) => Promise<unknown>) {
@@ -145,7 +146,7 @@ export class LifeHost {
       this.reports.set(id, { state: "starting" });
       const core = await this.loadCore(this.image);
       const entry = (name: string) => import(pathToFileURL(join(this.image, name + ".mjs")).href);
-      const { startClock } = await entry("managed");
+      const { startActor } = await entry("managed");
       const active = () => {
         try {
           const record = this.binding(id);
@@ -177,9 +178,9 @@ export class LifeHost {
       }
       const abort = new AbortController();
       const decide = planner(this.dataRoot, this.cfg, id, dir, abort.signal, core, channel?.audience);
-      const close: () => Promise<void> = await startClock(home, grant, (view: object) => decide(view, this.image), active,
+      const close: () => Promise<void> = await startActor(home, grant, (view: object) => decide(view, this.image), active,
         (status: LifeStatus) => this.reports.set(id, { ...status, state: "online" }),
-        (reason: string) => void this.workers.get(id)?.stop(reason), channel);
+        (reason: string) => void this.workers.get(id)?.stop(reason), this.openScene, channel);
       const stop = async (reason = "disconnected") => {
         abort.abort();
         try { await close(); }

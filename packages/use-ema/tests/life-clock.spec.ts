@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { actorDigest, actorFrame, type ActorBinding } from "@prism-shadow/EverMemoryArchive";
-import { startClock } from "../dist/life-runtime/life/managed.mjs";
+import { openScene } from "./hd0.js";
+import { startActor } from "../dist/life-runtime/life/managed.mjs";
 
 const now = 1800000000;
 let home: string, binding: ActorBinding;
@@ -12,7 +13,7 @@ const file = () => join(home, "resume.json");
 const read = () => JSON.parse(readFileSync(file(), "utf8"));
 const decision = vi.fn(async () => ({ plan: { action: "brew", seconds: 3600, revision: 0 } }));
 async function boot(decide = decision as () => ReturnType<typeof decision>) {
-  stop = await startClock(home, binding, decide, () => true, () => {}, (reason: string) => { throw Error(reason); });
+  stop = await startActor(home, binding, decide, () => true, () => {}, (reason: string) => { throw Error(reason); }, openScene);
 }
 beforeEach(() => {
   vi.useFakeTimers({ now: now * 1000 });

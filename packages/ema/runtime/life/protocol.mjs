@@ -1,6 +1,6 @@
 // Shared wire framing. This module must never run a CLI when bundled.
 import { join } from "node:path";
-import { record } from "./io.mjs";
+import { record } from "../io.mjs";
 
 export const pipe = home => join(home,"books.sock");
 export function bounded(buf) {

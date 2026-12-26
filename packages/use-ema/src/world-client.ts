@@ -8,6 +8,14 @@ import { worldFetch } from "./world-http.js";
 import { connect, type Call, type Handlers } from "./fork-ipc.js";
 import type { HostCalls, SetupFacts, StudioTurn, WorldBoot, WorldCalls } from "./world-ipc.js";
 
+export type OpenScene = (
+  home: string, saved: object | undefined, onFrame: (frame: object) => void, offline: () => void,
+) => Promise<{
+  frame: object;
+  send(input: object): Promise<{ value?: unknown; frame?: object }>;
+  close(): Promise<void>;
+}>;
+
 export type AdapterPort = {
   setupStatus?: () => SetupFacts | undefined | Promise<SetupFacts | undefined>;
   setDefaultPersona?: (id: string | null) => void | Promise<void>;
@@ -24,6 +32,8 @@ export class WorldProcess {
     decide: (...args: Parameters<WorldCalls["decide"]>) => this.call("decide", ...args),
   };
   private process?: ReturnType<typeof ownChild>;
+  private nextScene = 0;
+  private readonly scenes = new Map<number, {onFrame(frame: object): void; offline(): void}>();
   private call!: Call<WorldCalls>;
   private fetch!: ReturnType<typeof worldFetch>;
   private upgrade = false;
@@ -36,6 +46,11 @@ export class WorldProcess {
     const actions = new Map<number, ResponseAction>();
     let sequence = 0;
     const call = this.call = connect<WorldCalls>(child, {
+      physical: (id, frame) => {
+        const home = this.scenes.get(id);
+        try { home?.onFrame(frame); }
+        catch (error) { home?.offline(); throw error; }
+      },
       dispatch: companion.dispatchToCompanion,
       media: companion.enrichPendingMessage,
       observe(id, ref, notice) {
@@ -66,6 +81,9 @@ export class WorldProcess {
     } satisfies Handlers<HostCalls>);
     child.once("disconnect", () => {
       this.adapters.clear();
+      const homes = [...this.scenes.values()];
+      this.scenes.clear();
+      for (const home of homes) home.offline();
       for (const receipt of receipts.values()) receipt.release?.();
       for (const action of actions.values()) action.cancel?.();
       receipts.clear();
@@ -97,6 +115,27 @@ export class WorldProcess {
       throw error;
     } finally { clearTimeout(timeout); }
   }
+
+  /** The binding and storage location come only from the owner's archive.
+   * A reopened actor gets a new handle: late frames cannot enter a new turn. */
+  readonly openScene: OpenScene = async (home, saved, onFrame, offline) => {
+    const id = ++this.nextScene;
+    this.scenes.set(id, { onFrame, offline });
+    const close = async () => {
+      if (this.scenes.delete(id)) await this.call("scene", id, { op:"close" });
+    };
+    try {
+      const { frame } = await this.call("scene", id, { op:"open", home, saved });
+      if (!frame || !this.scenes.has(id)) throw Error("disconnected");
+      return { frame, close, send: async input => {
+        if (!this.scenes.has(id)) throw Error("disconnected");
+        return this.call("scene", id, input);
+      }};
+    } catch (error) {
+      await close().catch(() => {});
+      throw error;
+    }
+  };
 
   /** Only an opted-in, paired Room can ask for or read HD0's granted fields. */
   bindRoom(child: ChildProcess, installation: string) {

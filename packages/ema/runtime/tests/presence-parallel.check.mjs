@@ -1,34 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { T, CLIENT, attention, withRoom } from "./presence-fixture.mjs";
-import { read } from "../life/io.mjs";
+import { read } from "../io.mjs";
 
-// Release the fake model only after the real owner has pumped time. No
-// second scheduler, model, browser or live room is involved in the wait.
+// Simulate one physical frame arriving from World during a foreground call.
 async function duringCall(l) {
-  const gate = Promise.withResolvers(), start = performance.now();
-  const clock = () => T+(performance.now()-start)/1000;
-  const timer = setTimeout(() => gate.reject(Error("owner did not advance")),5000);
-  l.clock = clock;
-  l.pump_calls = true;
-  const advance = l.advance_world.bind(l);
-  l.advance_world = (now,elapsed) => {
-    const result = advance(now,elapsed);
-    if (l.pumped >= .38) gate.resolve();
-    return result;
-  };
-  l.brain = async q => {
+  const started=Promise.withResolvers(), release=Promise.withResolvers();
+  l.brain=async q=>{
     assert.deepEqual(q.allowed,["attention"]);
-    await gate.promise;
+    started.resolve();
+    await release.promise;
     return attention("listen",{hold:6});
   };
-  try {
-    const reply = await l.signal({op:"call",client:CLIENT,revision:l.habitat.revision,cue:"near"},T,clock);
-    return {reply,elapsed:clock()-T};
-  } finally {
-    clearTimeout(timer);
-    l.advance_world = advance;
-  }
+  const turn=l.signal({op:"call",client:CLIENT,revision:l.habitat.revision,cue:"near"},T,()=>T+.5);
+  await started.promise;
+  l.advance_world(T+.5,.5);
+  release.resolve();
+  return {reply:await turn,elapsed:.5};
 }
 
 test("Reader advances during a slow call, then the owner's next tick deducts that exact time once", () =>
@@ -40,9 +28,8 @@ test("Reader advances during a slow call, then the owner's next tick deducts tha
     const before = l.r.clock;
     const {reply,elapsed} = await duringCall(l);
     assert.ok(reply.ok && reply.focus === "listen");
-    assert.ok(l.pumped >= .38 && l.r.clock-before >= .38 && read(l.out).clock > before);
+    assert.ok(l.r.clock-before >= .38 && read(l.out).clock > before);
     await l.tick(T+elapsed,elapsed);
-    assert.equal(l.pumped,0);
     assert.ok(Math.abs(l.r.clock-before-elapsed) < .08);
     assert.equal(l.energy.meter(T).calls,1);
     assert.equal(l.next,wake);

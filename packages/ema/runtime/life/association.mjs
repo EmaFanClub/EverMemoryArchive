@@ -3,7 +3,7 @@
 import { evaluateWorldAttention } from "../../src/cognition/world-attention.ts";
 import { lingeringCommand } from "../../src/cognition/lingering.ts";
 import { ACTOR } from "./identity.mjs";
-import { lingering } from "./reading.mjs";
+import { lingering } from "./reading-awareness.mjs";
 import { reflection } from "./memory.mjs";
 
 export const TARGETS = Object.freeze(lingeringCommand({op:"catalog"}).targets);

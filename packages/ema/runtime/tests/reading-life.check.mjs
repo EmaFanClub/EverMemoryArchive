@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import { fixture } from "./fixture.mjs";
 import { adapter } from "./presence-adapter.mjs";
 import { HOLD, CNY } from "../life/energy.mjs";
-import { read } from "../life/io.mjs";
-import { habitat, lingering, node, item, BASE, LIST } from "../life/reading.mjs";
+import { read } from "../io.mjs";
+import { lingering } from "../life/reading-awareness.mjs";
+import { habitat, node, item, BASE, LIST } from "../hd0/reading.mjs";
 
 const forbid = () => assert.fail("unexpected external call");
 const usage = {cache_write:500,cache_read:20,output:18};
@@ -77,15 +78,15 @@ async function visit(run,options={}) {
       this.l=await open(home);
       if (check) assert.deepEqual(state(this.l),before);
     },
-    move(dest,source="night",book=2) {
+    async move(dest,source="night",book=2) {
       const {revision,layout}=this.l.habitat;
       const packet={revision,layout,source,dest,book};
-      this.l.move_book(packet,this.now);
+      await this.l.move_book(packet,this.now);
       return packet;
     },
-    reject(packet) {
+    async reject(packet) {
       const previous=structuredClone(state(this.l));
-      assert.throws(() => this.l.move_book(packet,this.now));
+      await assert.rejects(() => this.l.move_book(packet,this.now));
       assert.deepEqual(state(this.l),previous);
     }
   };
@@ -197,13 +198,13 @@ test("three unseen destinations have identical input; only local observation rec
     const q=structuredClone(v.view());
     const before=structuredClone(state(v.l).slice(2));
     const marks=structuredClone(v.l.habitat.marks);
-    const packet=v.move(dest);
+    const packet=await v.move(dest);
     assert.deepEqual(state(v.l).slice(2),before);
     assert.deepEqual(v.l.habitat.marks,marks);
     assert.deepEqual(v.view(),q);
-    v.reject(packet);
-    v.reject({...packet,layout:1,source:dest,book:true});
-    v.reject({...packet,layout:1,source:dest,path:"extra"});
+    await v.reject(packet);
+    await v.reject({...packet,layout:1,source:dest,book:true});
+    await v.reject({...packet,layout:1,source:dest,path:"extra"});
     await v.reboot();
     assert.deepEqual(v.view(),q);
     await v.step("move",{to:"night"});
@@ -225,7 +226,7 @@ test("three unseen destinations have identical input; only local observation rec
       await v.step("take",{index:2});
       assert.equal(v.l.r.cursor.a,marks[2].at);
       assert.deepEqual(v.changes(),[]);
-      v.reject({layout:1,revision:v.l.habitat.revision,source:"hand",book:2,dest:"night"});
+      await v.reject({layout:1,revision:v.l.habitat.revision,source:"hand",book:2,dest:"night"});
       await v.step("put");
       assert.deepEqual(v.l.habitat.bins.sofa,[2]);
       assert.deepEqual(v.changes(),[]);
@@ -240,20 +241,20 @@ test("return before sight is invisible; failed decision does not acknowledge; st
   await v.focus(2);
   await v.leave();
   await v.step("move",{to:"desk"});
-  v.move("sofa");
-  v.move("night","sofa");
+  await v.move("sofa");
+  await v.move("night","sofa");
   await v.step("move",{to:"night"});
   assert.deepEqual(v.changes(),[]);
-  v.move("sofa");
+  await v.move("sofa");
   v.l.brain=()=>({error:"timeout"});
   await v.l.decide(v.now,()=>v.now);
   assert.equal(v.changes()[0].kind,"missing");
   await v.step("rest");
   assert.deepEqual(v.changes(),[]);
-  v.move("night","sofa");
+  await v.move("night","sofa");
   assert.equal(v.changes()[0].kind,"familiar");
   for (const [book,dest] of [[8,"night"],[10,"sofa"]])
-    v.reject({layout:4,revision:v.l.habitat.revision,source:"table",book,dest});
+    await v.reject({layout:4,revision:v.l.habitat.revision,source:"table",book,dest});
 }));
 
 test("a cue can be ignored, revisited after restart, changed, and released without being published", () => visit(async v => {

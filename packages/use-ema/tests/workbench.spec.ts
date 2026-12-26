@@ -821,7 +821,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
           live: { qqbot: { gatewayState: string } | null };
         };
         expect(cfgJson.worldPlugins.map((w) => w.worldId)).toEqual(["qqbot"]);
-        expect(cfgJson.server.activeWorlds).toEqual(["channel", "qqbot"]);
+        expect(cfgJson.server.activeWorlds).toEqual(["channel", "hd0", "qqbot"]);
         expect(cfgJson.live.qqbot?.gatewayState).toBe("idle");
 
         // Live probe failure surfaces actionable inline error without connecting

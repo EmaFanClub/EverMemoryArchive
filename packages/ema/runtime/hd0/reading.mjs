@@ -2,13 +2,12 @@
 // Page turns are explicit. The line clock stops at the end of the current spread.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { read, save } from "./io.mjs";
+import { read, save } from "../io.mjs";
 import { Book, LIST, classic, recent, contents, chapter, isChapter, node, item } from "./reading-library.mjs";
 
 export * from "./reading-library.mjs";
 export * as habitat from "./reading-habitat.mjs";
 export { loadLibrary } from "./reading-habitat.mjs";
-export { perception, lingering } from "./reading-awareness.mjs";
 
 const STOP = "，。；：、！？…—”’》」』）】〕〉,.!?:;)]";
 const OPEN = "“‘《「『（【〔〈([";

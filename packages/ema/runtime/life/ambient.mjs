@@ -2,8 +2,8 @@
 // Shared object writes supply evidence, never messages, commands or model calls.
 import { Window, permitted, SETTLE } from "./observation-window.mjs";
 import { pick, length, publicLine } from "./contact.mjs";
-import { record } from "./io.mjs";
-import * as dwelling from "./dwelling.mjs";
+import { record } from "../io.mjs";
+import * as dwelling from "../hd0/dwelling.mjs";
 import * as association from "./association.mjs";
 import * as course from "./course.mjs";
 
@@ -33,7 +33,7 @@ export class Pulse {
       c.place === l.habitat.at && !l.prevent && !l.errors && l.dwelling.current?.id !== "sleep";
   }
 
-  changed(l,client,prior,now) {
+  changed(l,client,prior,now,changes) {
     const c = l.contact;
     if (c.cue === "room" || !this.open(l,now) || c.client !== client || now-c.sampled > 11) return;
     if (this.session !== c.session) {
@@ -41,7 +41,7 @@ export class Pulse {
       this.session = c.session;
     }
     if (!this.buffer.view(now).length) this.tickets.clear();
-    for (const delta of dwelling.deltas(prior,l.dwelling,now)) {
+    for (const delta of changes) {
       if (!this.buffer.add(delta,now,l.dwelling.rev)) continue;
       const ticket = association.take(prior,l.dwelling,delta,l);
       if (ticket) this.tickets.set(delta.fixture,ticket);
@@ -79,7 +79,7 @@ export class Pulse {
 
   // Polling never starts work. Settle a completed request once, even if its
   // context went stale; wait for a fresh sample before applying any decision.
-  poll(l,now,fresh = false) {
+  async poll(l,now,fresh = false) {
     const j = this.job;
     if (this.session !== l.contact.session || !this.open(l,now)) {
       if (this.phase || this.buffer.facts.size) this.discard(now);
@@ -90,7 +90,7 @@ export class Pulse {
       try {
         if (j.failure) throw j.failure;
         if (!record(answer) || !answer.usage) throw Error("usage");
-        l.energy.settle(j.rid,answer.usage);
+        l.energy?.settle(j.rid,answer.usage);
         if (answer.error) throw Error("decision failed");
         log.safe(log.context,answer);
         j.settled = true;
@@ -117,8 +117,8 @@ export class Pulse {
     log.safe(log.selected,clean);
     if (p.action !== "attention") {
       if (!dwelling.responses(l,now,j.rows).includes(p.action)) return this.finish(l,now,"expired");
-      dwelling.begin(l,p.action,now,dwelling.DURATION[p.action],{origin:"ambient",key:log.key});
-      l.habitat.revision++;
+      const res=await l.command({op:"respond",key:log.key,serial:j.serial,req:{action:p.action,revision:j.rev,rows:j.rows}},now);
+      if (!res.ok) return this.finish(l,now,"expired");
       l.persist();
     }
     l.contact.commit(l,q,clean,now,{key:log.key});
@@ -184,8 +184,8 @@ export class Pulse {
     const log = l.journal.fork();
     log.safe(log.begin,l,now,"ambient");
     if (log.key == null) return this.discard(now,"failed");
-    const rid = l.energy.hold(now);
-    if (rid == null) {
+    const rid = l.energy?.hold(now);
+    if (l.energy && rid == null) {
       log.safe(log.finish,l,now,"budget");
       return this.discard(now,"limited");
     }
@@ -218,6 +218,6 @@ export class Pulse {
     if (!this.job) return;
     this.discard(now);
     await this.job.future;
-    this.poll(l,now);
+    await this.poll(l,now);
   }
 }

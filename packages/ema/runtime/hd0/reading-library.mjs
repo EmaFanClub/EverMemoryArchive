@@ -2,7 +2,7 @@
 import { decodeHTML } from "entities";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { digest, read } from "./io.mjs";
+import { digest, read } from "../io.mjs";
 
 export const BASE = "https://www.yamibo.com";
 export const LIST = BASE + "/novel/list?q=1";

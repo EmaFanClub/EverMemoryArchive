@@ -34,6 +34,7 @@ export async function assemble(output, { tools = false } = {}) {
   await build({...options,entryPoints:entries});
   await build({...options,entryPoints:{managed:join(life,"managed.mjs"),engine:join(adapter,"engine.mjs")},minify:true,keepNames:true});
   if (tools) {
+    await build({...options,entryPoints:{offline:join(base,"tests/offline.mjs")}});
     const clients={owner:"owner",feed:"feed",trajectory:"trajectory",inbox:"inbox",
       "ema-observer":"observer-entry",lens:"lens"};
     await build({...options,entryPoints:Object.fromEntries(Object.entries(clients).map(([key,value])=>

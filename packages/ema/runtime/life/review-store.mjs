@@ -4,9 +4,9 @@ import {constants,closeSync,fstatSync,lstatSync,openSync,readSync,realpathSync} 
 import {spawnSync} from "node:child_process";
 import {join} from "node:path";
 import {ACTOR,PERSONA,ROOT} from "./identity.mjs";
-import {record} from "./io.mjs";
+import {record} from "../io.mjs";
 import {committedStep,leaseStage,projection} from "./continuity.mjs";
-import {IDS} from "./dwelling.mjs";
+import {IDS} from "../hd0/dwelling.mjs";
 import {ACTIONS,ACTIVITY,PLACES,ROOM,TTL,number,one,readJournal} from "./journal.mjs";
 import {planEvidence} from "../../src/action-plan.ts";
 import {courseEvidence,reviewTag} from "../../src/cognition/trajectory-review.ts";

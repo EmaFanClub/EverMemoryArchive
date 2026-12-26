@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { chooseView, createVision, visualPacket } from "../../src/cognition/vision.ts";
 import { details, roomEntities } from "../../src/worlds/hd0-vision.ts";
 import { ACTOR, INSTALLED } from "./identity.mjs";
-import { exact, key, reject } from "./io.mjs";
+import { exact, key, reject } from "../io.mjs";
 
 const targets = ["desk","sofa","bed","shelf","table","window","visitor"];
 const prefix = "data:image/jpeg;base64,";

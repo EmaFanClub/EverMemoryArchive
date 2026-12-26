@@ -2,6 +2,7 @@ import type { WorldClient } from "../src/world-client.js";
 import { Hono } from "hono";
 import * as penguin from "@prismshadow/penguin-core";
 import { penguinCore, planner } from "../src/services/life-model.js";
+import { openScene } from "./hd0.js";
 import { LifeHost } from "../src/services/life-host.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "../src/services/budget-ledger.js";
 import { assembleActorTurn } from "../src/studio-chat.js";
@@ -681,7 +682,7 @@ it("runs the shipped Life writer from Teacher without a room, resumes once and r
   const snapshot = () => JSON.parse(readFileSync(file, "utf8"));
   const engine = await penguinCore(image);
   const {calls} = offlineActor({action:"move",to:"desk",seconds:1800}).mock;
-  const boot = () => new LifeHost(dataRoot, cfg(), image);
+  const boot = () => new LifeHost(dataRoot, cfg(), openScene, image);
   let host = boot();
   life = host;
   const rival = boot();
@@ -757,7 +758,7 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
   };
   const message = { action: "rest", seconds: 1800, via: "phone", reach: {choose:"try"}, outsideLine: "一起去听弦乐吗？" };
   const actor = offlineActor(message);
-  const host = new LifeHost(dataRoot, cfg(), image, undefined, request);
+  const host = new LifeHost(dataRoot, cfg(), openScene, image, undefined, request);
   life = host;
   try {
     const path = cfg().configPath, dir = join(dirname(path), "life", id);
@@ -823,7 +824,7 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
 
 it("keeps the published companion, refuses unpriced calls and rejects stale identity on restart", async () => {
   const image = join(import.meta.dirname, "../dist/life-runtime/life");
-  const boot = () => new LifeHost(dataRoot, cfg(), image);
+  const boot = () => new LifeHost(dataRoot, cfg(), openScene, image);
   const project = penguin.projectConfigPath(dataRoot, caller.projectId);
   const id = "demo-offline";
   const model = { provider: "custom", model_id: "offline-model" };

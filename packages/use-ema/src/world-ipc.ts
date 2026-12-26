@@ -32,6 +32,7 @@ export interface WorldCalls {
   request(input: WireRequest): WireResponse;
   pull(id: number): Uint8Array | undefined;
   cancel(id: number): void;
+  scene(id: number, command: object): { frame?: object; value?: unknown };
   inspect(id: string): SetupFacts | undefined;
   bind(id: string, personaId: string | null): void;
   studio(turn: StudioTurn): void;
@@ -43,6 +44,7 @@ export interface WorldCalls {
 }
 
 export interface HostCalls {
+  physical(id: number, frame: object): void;
   dispatch(input: EmaWorldCompanionDispatchRequest): EmaWorldCompanionDispatchResult | null;
   media(input: EmaWorldMediaEnrichRequest): { updatedInPlace: boolean } | null;
   observe(id: string, ref: number, notice: ContextNotice): void;

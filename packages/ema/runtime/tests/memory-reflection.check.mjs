@@ -4,10 +4,10 @@ import {readFileSync} from "node:fs";
 import {fixture} from "./fixture.mjs";
 
 const {page,reflection:r,continuity}=await import("../life/memory.mjs");
-const {finish}=await import("../life/dwelling.mjs");
+const {finish}=await import("../hd0/dwelling.mjs");
 const {archive}=await import("../life/review-store.mjs");
 const {publicLine}=await import("../life/contact.mjs");
-const {loadLibrary}=await import("../life/reading.mjs");
+const {loadLibrary}=await import("../hd0/reading.mjs");
 const feeling="这点遗憾倒让我舍不得走",wish="哪天想在屋顶放一只风筝",later="还想给风筝画上两片云";
 
 async function live(run){
@@ -109,13 +109,14 @@ test("a household plan is not an experience; finish/cancel is recorded exactly o
   assert.deepEqual(x.l.retrospect.events,[]);
   x.now+=3;
   await x.reboot();
-  assert.ok(finish(x.l,x.now,true));
+  assert.ok(finish(x.l.body,x.now,true));
+  x.l.receive(x.l.body.frame(x.now),x.now);
   assert.equal(x.l.retrospect.events.at(-1).status,"cancelled");
   // Trimming leaves the cancellation available alongside a later completion.
   await x.step(()=>({}),{action:"cook",shown:false});
   x.now=x.l.dwelling.current.end;
-  assert.ok(finish(x.l,x.now));
-  assert.ok(!finish(x.l,x.now));
+  assert.ok(x.l.advance_world(x.now,0));
+  assert.ok(!x.l.advance_world(x.now,0));
   await x.reboot();
   const events=x.l.retrospect.events;
   assert.deepEqual(events.map(e=>e.status),["cancelled","completed"]);

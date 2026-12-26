@@ -1,11 +1,12 @@
 // A bounded private retrospective. A source records an observed transition;
 // only a later, settled turn may associate a feeling or release an old one.
 import {planDetail} from "../../src/action-plan.ts";
-import {habitat,lingering} from "./reading.mjs";
+import {habitat} from "../hd0/reading.mjs";
+import {lingering} from "./reading-awareness.mjs";
 import {ACTIONS,ROOM,PLACES} from "./journal.mjs";
-import {IDS} from "./dwelling.mjs";
+import {IDS} from "../hd0/dwelling.mjs";
 import {TARGETS,effect} from "./association.mjs";
-import {record as object,exact,reject} from "./io.mjs";
+import {record as object,exact,reject} from "../io.mjs";
 
 export {ROOM};
 export const DAY=86400;
@@ -157,7 +158,7 @@ export function accept(l,q,answer,turn){
   if(!text||!Array.isArray(refs)||refs.length<1||refs.length>4||
       refs.some(id=>!number(id)||!ids.has(id))||new Set(refs).size!==refs.length||
       copies(text,[q.lines,q.items,q.events,q.onMind,q.previous,q.review])||
-      copies(text,l.r.span())||copies(text,plan.publicLine)||
+      copies(text,l.r.spanText??l.r.span())||copies(text,plan.publicLine)||
       l.retrospect.memories.some(m=>m.feeling===text))text=null;
   const previous=packet.previous?.id??null;
   const response=obj.previous;

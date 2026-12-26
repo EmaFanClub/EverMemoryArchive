@@ -9,7 +9,7 @@ import {tmpdir} from "node:os";
 import {DatabaseSync} from "node:sqlite";
 import {fileURLToPath} from "node:url";
 import {fixture} from "./fixture.mjs";
-import {read} from "../life/io.mjs";
+import {read} from "../io.mjs";
 import {midnight} from "../life/energy.mjs";
 import {STATE} from "../life/identity.mjs";
 
@@ -323,7 +323,7 @@ test("return to a moved book: the journal sees only local discovery and never dr
   await x.act("put");
   await x.act("move",{to:"desk"});
   const {revision,layout}=x.l.habitat;
-  x.l.move_book({revision,layout,book:2,source:"night",dest:"sofa"},x.now);
+  await x.l.move_book({revision,layout,book:2,source:"night",dest:"sofa"},x.now);
   assert.deepEqual(page(x.l.home,x.now).rows,[]);
   const a=await x.attempt("move",{to:"night"});
   assert.deepEqual(a.sense.changes,[]);

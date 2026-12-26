@@ -4,13 +4,13 @@ import { mkdtempSync,rmSync,symlinkSync,existsSync,mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixture } from "./fixture.mjs";
-import { read,save } from "../life/io.mjs";
+import { read,save } from "../io.mjs";
 import { CNY,CAP,HOLD,Energy,day,midnight,price } from "../life/energy.mjs";
 import { acquireLifeLease } from "../../src/life-lease.ts";
 import { driveLife } from "../../src/life-cycle.ts";
 const {handle}=await import("../life/gate.mjs");
 const {SCOPE}=await import("../life/course.mjs");
-const {begin}=await import("../life/dwelling.mjs");
+const {begin}=await import("../hd0/dwelling.mjs");
 const now=1797819000;
 const usage={cache_read:4500,cache_write:2000,output:130};
 function temp(t) {
@@ -103,7 +103,7 @@ test("overlapping clocks cannot replay a decision or replace the active frame",a
 test("sleep only polls for a brief display receipt and keeps its alarm and budget",async()=>{
   const l=await fixture({now});
   try {
-    begin(l,"sleep",now,600);
+    begin(l.body,"sleep",now,600);
     const waits=[],alarm=l.next,meter=l.energy.meter(now);
     const gate={wait(seconds) {
       waits.push(seconds);

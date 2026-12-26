@@ -1,10 +1,7 @@
 // Presence is a short, client-bound lease, not speech, consent or an alarm.
 import { isHD0VisitorActivity } from "../../src/worlds/hd0-actions.ts";
-import { sharedTea } from "../../src/worlds/resident.ts";
-import { exact, record, reject } from "./io.mjs";
+import { exact, record, reject } from "../io.mjs";
 import { FAULTS, LOCAL, continuity, number, one } from "./memory.mjs";
-import { habitat } from "./reading.mjs";
-import * as dwelling from "./dwelling.mjs";
 import * as course from "./course.mjs";
 import * as eyes from "./eyes.mjs";
 
@@ -171,7 +168,7 @@ export class Contact {
     return out;
   }
 
-  seated(l,req,now) {
+  async seated(l,req,now) {
     if (l.dwelling.current) return reject("busy");
     if (!exact(req,["op","client","revision","seat","kind"]) ||
         !["sofaInner","sofaWindow"].includes(req.seat) ||
@@ -182,20 +179,9 @@ export class Contact {
     if (l.pause || l.prevent || l.errors || l.habitat.hand !== null) return reject("busy");
     // A receipt for an observed arrival. No inference, reading progress,
     // visitor book, new clock, or action until both servings have arrived.
-    if (req.seat !== l.habitat.at) {
-      const plan = {action:"move",to:req.seat};
-      habitat.validate_target(l,plan);
-      habitat.commit(l,plan,now);
-      l.until = false;
-      l.outcome = "move";
-      habitat.mark(l);
-    }
-    if (req.kind === "tea") sharedTea(l.dwelling,now);
-    l.habitat.revision++;
-    this.clear();
-    l.persist();
-    l.emit(now);
-    return {ok:true};
+    const res=await l.interact({...req,op:"seat"},now);
+    if (res?.ok) this.clear();
+    return res;
   }
 
   acknowledge(l,req,now) {
@@ -223,8 +209,7 @@ export class Contact {
     if (!record(req) || typeof req.client !== "string" || !/^[a-f0-9-]{36}$/.test(req.client))
       return reject("invalid");
     const {op,client,cue,visitor} = req;
-    if (op === "house") return dwelling.studio(l,req,now);
-    if (op === "serve") return dwelling.serve(l,req,now);
+    if (op === "house" || op === "serve") return l.interact(req,now);
     if (op === "seated") return this.seated(l,req,now);
     const lens = ["visit","near","call"].includes(op) && req.lens === "quad-v1";
     if (!valid(req,lens)) return reject("invalid");
@@ -299,7 +284,7 @@ export class Contact {
     else if (this.freeSince === null || now-this.sampled > 11) this.freeSince = now;
     this.sampled = now;
     const before = l.habitat.revision;
-    l.pulse?.sample(l,now);
+    await l.pulse?.sample(l,now);
     // New work changed the revision. Do not attach its receipt to an old heartbeat.
     return l.habitat.revision === before ? this.reply(l,now) : {ok:true};
   }
@@ -317,8 +302,8 @@ export class Contact {
       if (visit) l.last_visit = Math.trunc(now);
       else l.last_attention = Math.trunc(now);
       l.persist();
-      const rid = l.energy.hold(now);
-      if (rid == null) {
+      const rid = l.energy?.hold(now);
+      if (l.energy && rid == null) {
         result = "budget";
         return reject("budget");
       }
@@ -338,11 +323,11 @@ export class Contact {
       }
       j.offered(l,q);
       const revision = l.habitat.revision;
-      const answer = await l.attention_decision(this.view.offer(l,q,now));
+      const answer = await l.brain(this.view.offer(l,q,now));
       j.safe(j.context,answer);
       failure = one(answer?.cause,FAULTS) ?? "usage";
       if (!answer?.usage) throw Error("usage");
-      l.energy.settle(rid,answer.usage);
+      l.energy?.settle(rid,answer.usage);
       if (answer.error) throw Error("decision failed");
       failure = "format";
       const p = answer.plan;

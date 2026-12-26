@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { T, gift, withRoom } from "./presence-fixture.mjs";
-const d = await import("../life/dwelling.mjs");
+const d = await import("../hd0/dwelling.mjs");
 const { reflection } = await import("../life/memory.mjs");
 const { effect } = await import("../life/association.mjs");
 
@@ -21,15 +21,15 @@ for (const reason of ["plain","cancelled","lost","rebuilt","away","cooldown","sl
     else assert.ok((await r.send(0,"seated",{seat:"sofaInner",kind:"tea"})).ok);
     if (reason === "cancelled") {
       await r.serve(1,"drink");
-      d.begin(l,"refill",T+2,9);
-      d.finish(l,T+3,true);
+      d.begin(l.body,"refill",T+2,9);
+      d.finish(l.body,T+3,true);
     }
     if (reason === "lost") await r.serve(1,"drink");
     if (reason === "rebuilt") {
       for (const n of [1,2,3]) await r.serve(n,"drink");
       await r.serve(4,"brew");
     }
-    if (reason === "sleep") d.begin(l,"sleep",T+1,120);
+    if (reason === "sleep") d.begin(l.body,"sleep",T+1,120);
     if (reason === "cooldown") l.pulseSlots = [T];
     const n = reason === "expired" ? 7250 : 6;
     l.next = T+n+120;
@@ -96,18 +96,18 @@ for (const kind of ["completed","cancelled","released"])
 for (const order of ["host","guest","both"])
   test("Eating and clearing preserve the other serving: "+order, () => withRoom(async r => {
     let {l} = r;
-    d.begin(l,"cook",T,60);
+    d.begin(l.body,"cook",T,60);
     assert.ok(!(await r.send(2,"serve",{skill:"meal",serial:l.dwelling.rev})).ok);
-    assert.ok(d.finish(l,T+55));
+    assert.ok(l.advance_world(T+55,0));
     assert.deepEqual(d.plates(l.dwelling),[1,1]);
     if (order === "guest") await r.serve(56,"meal");
     assert.ok(d.choices(l,T+57).includes("meal"));
-    d.begin(l,"meal",T+57,60);
+    d.begin(l.body,"meal",T+57,60);
     if (order === "both") await r.serve(58,"meal");
-    assert.ok(d.finish(l,T+96));
+    assert.ok(l.advance_world(T+96,0));
     if (order === "host") {
-      d.begin(l,"clear",T+97,60);
-      assert.ok(d.finish(l,T+141));
+      d.begin(l.body,"clear",T+97,60);
+      assert.ok(l.advance_world(T+141,0));
       await r.reopen(142);
       l = r.l;
       assert.deepEqual(d.plates(l.dwelling),[1,0]);
