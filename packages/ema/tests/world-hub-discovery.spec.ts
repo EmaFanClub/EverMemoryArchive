@@ -311,6 +311,7 @@ describe("World child Hub & CLI Auto-Discovery", () => {
   it("sends multi-bubble --message posts sequentially and stops when pendingInbound arrives mid-burst", async () => {
     const { runWorldCliCommand } = await import("../src/cli/world-commands.js");
     const sent: string[] = [];
+    const reads: Record<string, string>[] = [];
     let pendingInbound: Array<{ text: string }> = [];
     const server = http.createServer(async (req, res) => {
       const url = new URL(req.url || "/", "http://127.0.0.1");
@@ -329,6 +330,7 @@ describe("World child Hub & CLI Auto-Discovery", () => {
         return;
       }
       if (url.pathname === "/world/pending" && req.method === "GET") {
+        reads.push(Object.fromEntries(url.searchParams));
         res.statusCode = 200;
         res.setHeader("content-type", "application/json");
         res.end(JSON.stringify({ pendingInbound }));
@@ -347,6 +349,8 @@ describe("World child Hub & CLI Auto-Discovery", () => {
     const origLog = console.log;
     console.log = (...a: unknown[]) => logged.push(a.map(String).join(" "));
     try {
+      const paragraphs = "窗外下雨。\n\n桌上有书。";
+      const literal = "原文里的符号：\\n";
       await runWorldCliCommand(
         [
           "world",
@@ -359,17 +363,19 @@ describe("World child Hub & CLI Auto-Discovery", () => {
           "--delay-ms",
           "0",
           "--message",
-          "第一句",
+          paragraphs,
           "--message",
-          "第二句",
+          literal,
         ],
         () => {},
       );
-      expect(sent).toEqual(["第一句", "第二句"]);
+      expect(sent).toEqual([paragraphs, literal]);
       const out1 = JSON.parse(logged.at(-1) || "{}");
       expect(out1.sentCount).toBe(2);
       expect(out1.totalCount).toBe(2);
       expect(out1.messageIds).toEqual(["m_1", "m_2"]);
+      const route = { world: "qqbot", channel: "qqbot:group:g1" };
+      expect(reads).toEqual([route, { ...route, clearDefer: "1" }]);
 
       // Now simulate inbound arrival mid-burst: only bubble 1 should be sent
       sent.length = 0;
@@ -411,6 +417,9 @@ describe("World child Hub & CLI Auto-Discovery", () => {
       expect(JSON.parse(logged.at(-1)!)).toMatchObject({
         partial: true, sentCount: 1, totalCount: 3, messageIds: ["m_1"],
       });
+      await runWorldCliCommand(["world", "post", "--url", baseUrl,
+        "/world/qqbot/actions/message.post", "--channel", "room", "--message", "single"], () => {});
+      expect(reads.at(-1)).toEqual({ world: "qqbot", channel: "room", clearDefer: "1" });
     } finally {
       console.log = origLog;
     }

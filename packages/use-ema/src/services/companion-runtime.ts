@@ -380,7 +380,8 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
   const enrichPendingMessage = async (
     req: EmaWorldMediaEnrichRequest,
   ): Promise<{ updatedInPlace: boolean } | null> => {
-    if (inputBatcher.attachToPending(req.messageId, [req.attachment])) {
+    const source = { world: req.worldId, partId: req.channelId, id: req.messageId };
+    if (inputBatcher.attachToPending(source, [req.attachment])) {
       return { updatedInPlace: true };
     }
     const resolved = resolveTargetPersona(req.worldId, req.preferredPersonaId);

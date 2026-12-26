@@ -66,14 +66,14 @@ export interface EmaWorldCompanionDispatchRequest {
   preferredPersonaId?: string;
 }
 
-/** Companion reply produced by EMA's hosted responder for outbound world delivery. */
+/** Who owns the reply. This is not a queue, execution, or platform delivery receipt. */
 export interface EmaWorldCompanionDispatchResult {
   personaId: string;
+  /** Reply content for adapters handling delivery themselves; empty in managed mode. */
   replyText: string;
   /**
-   * When true, the companion ran inside a persistent Penguin Agent Session and
-   * owns outbound world delivery directly via `ema world post` CLI calls
-   * (so the World plugin must NOT duplicate-send `replyText`).
+   * When true, the host takes responsibility for any reply. The adapter must
+   * not send `replyText`. The hosted responder returns before the actor runs.
    */
   handledByAgent?: boolean;
   sessionId?: string;
@@ -100,7 +100,7 @@ export interface EmaWorldFactoryDeps {
   dbPath: string;
   /** Optional dynamic getter for server-side TTS synthesis (keeps API keys out of agent sandbox). */
   getTtsSynthesizer?: () => EmaTtsSynthesizer | null;
-  /** Optional hosted companion auto-responder backed by Studio's chat pipeline. */
+  /** Hand incoming messages to the host for routing to a companion. */
   dispatchToCompanion?: (
     req: EmaWorldCompanionDispatchRequest,
   ) => Promise<EmaWorldCompanionDispatchResult | null>;

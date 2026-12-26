@@ -481,6 +481,20 @@ export async function runWorldCliCommand(
 
     const postedChannelId =
       typeof payloadObj.channelId === "string" ? payloadObj.channelId.trim() : "";
+    const world = targetPath.match(/^\/*world\/([^/?#]+)\//)?.[1] ?? "";
+    // A channel name alone can belong to several Worlds. Read or clear only
+    // the route actually being addressed, both between bubbles and after a post.
+    const pending = async (clearDefer: boolean): Promise<unknown[]> => {
+      if (!world || !postedChannelId) return [];
+      const query = new URLSearchParams({ world, channel: postedChannelId });
+      if (clearDefer) query.set("clearDefer", "1");
+      try {
+        const data = await requestWorldOverHttp(`/world/pending?${query}`, { method: "GET" });
+        return Array.isArray(data?.pendingInbound) ? data.pendingInbound : [];
+      } catch {
+        return []; // Older hubs may not offer /world/pending.
+      }
+    };
 
     if (burstMessages.length > 1 && /\/actions\/message\.post(?:\?|$)/i.test(targetPath)) {
       const jsonDelay =
@@ -491,7 +505,6 @@ export async function runWorldCliCommand(
       delete payloadObj.delayMs;
 
       let partial = false;
-      const world = targetPath.match(/\/world\/([^/]+)\//)?.[1] ?? "";
       const messageIds: string[] = [];
       let lastMode: string | undefined;
       let interruptedByInbound = false;
@@ -502,24 +515,10 @@ export async function runWorldCliCommand(
           if (delayMs > 0) {
             await new Promise((resolve) => setTimeout(resolve, delayMs));
           }
-          if (postedChannelId) {
-            try {
-              const pendingRes = await requestWorldOverHttp(
-                `/world/pending?channel=${encodeURIComponent(postedChannelId)}`,
-                { method: "GET" },
-              );
-              if (
-                pendingRes &&
-                Array.isArray(pendingRes.pendingInbound) &&
-                pendingRes.pendingInbound.length > 0
-              ) {
-                interruptedByInbound = true;
-                pendingInbound = pendingRes.pendingInbound;
-                break;
-              }
-            } catch {
-              // Hubs without /world/pending continue sending cleanly
-            }
+          pendingInbound = await pending(false);
+          if (pendingInbound.length) {
+            interruptedByInbound = true;
+            break;
           }
         }
         const bubblePayload = { ...payloadObj, message: burstMessages[idx] };
@@ -541,23 +540,7 @@ export async function runWorldCliCommand(
         }
       }
 
-      if (!partial && !interruptedByInbound && postedChannelId) {
-        try {
-          const pendingRes = await requestWorldOverHttp(
-            `/world/pending?channel=${encodeURIComponent(postedChannelId)}&clearDefer=1`,
-            { method: "GET" },
-          );
-          if (
-            pendingRes &&
-            Array.isArray(pendingRes.pendingInbound) &&
-            pendingRes.pendingInbound.length > 0
-          ) {
-            pendingInbound = pendingRes.pendingInbound;
-          }
-        } catch {
-          // Optional enrichment
-        }
-      }
+      if (!partial && !interruptedByInbound) pendingInbound = await pending(true);
 
       const sentMessages = burstMessages.slice(0, messageIds.length);
       const summary: Record<string, unknown> = {
@@ -584,22 +567,9 @@ export async function runWorldCliCommand(
       body: JSON.stringify(payloadObj),
     });
 
-    if (postedChannelId && result && typeof result === "object") {
-      try {
-        const pendingRes = await requestWorldOverHttp(
-          `/world/pending?channel=${encodeURIComponent(postedChannelId)}&clearDefer=1`,
-          { method: "GET" },
-        );
-        if (
-          pendingRes &&
-          Array.isArray(pendingRes.pendingInbound) &&
-          pendingRes.pendingInbound.length > 0
-        ) {
-          (result as Record<string, unknown>).pendingInbound = pendingRes.pendingInbound;
-        }
-      } catch {
-        // Older hubs without /world/pending simply skip this optional enrichment
-      }
+    if (result && typeof result === "object") {
+      const pendingInbound = await pending(true);
+      if (pendingInbound.length) result.pendingInbound = pendingInbound;
     }
 
     printWorldCliJson(targetPath, result);
