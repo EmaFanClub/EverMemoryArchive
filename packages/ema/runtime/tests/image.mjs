@@ -36,25 +36,23 @@ if (mode==="lease") {
 } else {
   assert(["first","restart"].includes(mode));
   assert.equal(existsSync(home),restart);
-  let meter,stopped=false;
+  let meter;
   const life=await openActor(home,now,options);
   try {
     assert(!life.channel && !life.contact.client);
     assert.equal(!!life.dwelling.last,restart);
     await assert.rejects(openActor(home,now,options),/busy/);
-    await life.serve({
-      wait(seconds) {
-        assert(seconds>0 && seconds<=8 && now<=start+60);
-        if(!life.dwelling.last) {
-          assert(!restart && !life.dwelling.cups?.[1]);
-          now+=seconds;
-          return;
-        }
-        assert.equal(life.dwelling.last.status,"completed");
-        meter=life.energy.meter(now);
-        stopped=true;
-      },
-    },()=>stopped);
+    if (!restart) {
+      now=life.attention.next(life,now).at;
+      assert.equal(now,start+5);
+      await life.tick(now);
+      assert.equal(life.attention.next(life,now).at,Infinity);
+      assert(!life.dwelling.cups?.[1]);
+      now=life.dwelling.current.end;
+      life.advance_world(now,48);
+    }
+    assert.equal(life.dwelling.last.status,"completed");
+    meter=life.energy.meter(now);
   } finally { await life.close(); }
   assert.deepEqual(calls,restart?[]:["clock"]);
   const state=JSON.parse(readFileSync(join(home,"resume.json"),"utf8"));

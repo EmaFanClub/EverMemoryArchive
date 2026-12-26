@@ -52,3 +52,75 @@ export function evaluateWorldAttention(s: AttentionSample): AttentionOpportunity
   // Overlapping reasons share one opportunity, never one call per reason.
   return {kind:links.length?"related":s.changes>=2?"group":"none",links};
 }
+
+/** A short view of *observed* changes, not a transcript, model or durable queue.
+ * One instance per actor and visible scene. A revision may touch several fields.
+ * A visibility break or a replaced object must not inherit an old association. */
+export interface VisibleChange {
+  fixture: string; field: string; before: number; after: number;
+  consumable?: boolean;
+  delivery?: {instance: string; since: number} | null;
+}
+type Revision = number | symbol;
+type Fact = {
+  row: { object: string; field: string; before: number; after: number; count: number; peak: number };
+  first: Revision; last: Revision; delivery?: VisibleChange["delivery"];
+};
+
+export class Perception {
+  private readonly facts = new Map<string,Fact>();
+  private since = Infinity;
+  private last = -Infinity;
+
+  clear() {
+    this.facts.clear();
+    this.since = Infinity;
+    this.last = -Infinity;
+  }
+
+  private expire(now:number) {
+    if (now < this.since || now >= this.since + 45) this.clear();
+  }
+
+  add(delta:VisibleChange, now:number, serial:Revision = Symbol()) {
+    this.expire(now);
+    const {fixture,field,before,after,consumable,delivery} = delta;
+    if (before === after) return false;
+    const key = fixture + ":" + field;
+    const prior = this.facts.get(key);
+    const old = prior?.row.after === before ? prior : undefined;
+    this.facts.delete(key);
+    if (!this.facts.size && !old) this.since = now;
+    const start = old?.row.before ?? before;
+    const peak = Math.max(before,after,old?.row.peak ?? 0);
+    // A toggle returning to its initial state cancels; consumption retains its peak.
+    if (start !== after || (consumable && old && peak > after)) {
+      this.facts.set(key, {
+        row: {object:fixture, field, before:start, after, peak, count:Math.min(15,(old?.row.count ?? 0)+1)},
+        first:old?.first ?? serial, last:serial, delivery:delivery === undefined ? old?.delivery : delivery,
+      });
+    }
+    if (this.facts.size > 4) this.facts.delete(this.facts.keys().next().value!);
+    this.last = now;
+    if (!this.facts.size) this.clear();
+    return true;
+  }
+
+  sample(now:number, scope:{actor:string; world:string}, evidence:AttentionEvidence[], spent:string[]) {
+    this.expire(now);
+    const rows = [], observed = [], revisions = new Set<Revision>();
+    const refs: AttentionEvidence[] = [];
+    for (const {row, first, last, delivery} of this.facts.values()) {
+      rows.push({...row});
+      revisions.add(first).add(last);
+      const target = row.object;
+      observed.push({target,instance:delivery?.instance});
+      if (delivery) refs.push({...scope, target,kind:"delivery",key:delivery.instance,
+        instance:delivery.instance, since:delivery.since,until:delivery.since+7200});
+    }
+    refs.push(...evidence);
+    const {kind,links} = evaluateWorldAttention({...scope, now, observed, evidence:refs, changes:revisions.size, spent});
+    return {rows, kind, at:kind === "none" ? Infinity : this.last+2,
+      links:refs.filter(ref => links.some(l => l.kind===ref.kind && l.key===ref.key && l.target===ref.target))};
+  }
+}

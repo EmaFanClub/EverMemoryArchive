@@ -14,6 +14,7 @@ export { acknowledgedMessageIds } from "./world-posts.js";
 export * from "./trajectory-review.js";
 export * from "./trajectory-observer.js";
 export * from "./world-attention.js";
+export * from "./attention.js";
 export * from "./semantic-memory.js";
 export * from "./life-continuity.js";
 export * from "./conversation-sight.js";

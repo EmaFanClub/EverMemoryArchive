@@ -117,8 +117,12 @@ export function courseScenario() {
     async function pulse(n,fields,near=false,interrupt=false) {
       plan = {action:"attention",focus:"stay",...fields};
       await signal(n,{near});
-      assert.ok(r.l.pulse.job);
-      await r.l.pulse.job.future;
+      const pending=r.tick(n);
+      if (interrupt) {
+        while (!r.l.turn) await new Promise(resolve=>setImmediate(resolve));
+        await signal(n+1,{near,idle:false});
+      }
+      await pending;
       return signal(n+1,{near,idle:!interrupt});
     }
     async function tick(n) {
@@ -142,7 +146,7 @@ export function courseScenario() {
 
     // Busy -> idle during an ongoing activity: one choice, no automatic reply.
     for (const n of [30,37,44]) await signal(n,{idle:false});
-    assert.ok(calls.length === 1 && !r.l.pulse.job);
+    assert.ok(calls.length === 1 && !r.l.turn);
     await signal(45);
     const spoken = await pulse(52,{reach:attempt(1),publicLine:"有空聊一会儿吗？"});
     assert.equal(spoken.remark,"有空聊一会儿吗？");
@@ -163,7 +167,7 @@ export function courseScenario() {
     assert.ok(!waited.remark && r.l.course.social.id === 2);
     await r.reopen(1549);
     await signal(1800); await signal(1807);
-    assert.ok(calls.length === 4 && !r.l.pulse.job);
+    assert.ok(calls.length === 4 && !r.l.turn);
     await turn(3320,{reach:{id:2,choose:"drop"}});
     assert.ok(!idea(r.l,start+3320));
     await turn(5120,{reach:create(2)});

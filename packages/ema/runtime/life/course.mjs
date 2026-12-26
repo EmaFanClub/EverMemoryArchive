@@ -159,22 +159,30 @@ export function recover(l,now) {
   l.journal.safe(l.journal.delivery,l.courseTurn,result,Math.floor(now));
 }
 
+export function deadline(l) {
+  const t=l.pendingLine;
+  if (!t) return Infinity;
+  if (t.opened!=null) return t.opened+1;
+  if (t.taken!=null) return t.taken+1;
+  return t.started+(t.choice.at!==l.habitat.at?3:1);
+}
+
 // Move, open, submit on different observations. A lost ACK is not authority
 // to resend, and a process restart has neither a draft nor a live ticket.
 export async function dispatch(l,now) {
   const t=l.pendingLine;
   if (!t) return;
-  const age=now-t.started, last=valid(l).last;
-  const live=()=>age>=0 && age<30 &&
+  const last=valid(l).last;
+  const live=()=>now>=t.started && now-t.started<30 && !l.closed &&
     t.key===l.courseTurn && last?.via===t.via && last.result==="attempt" && okToSend(l,now,true) && t.valid();
   let result="cancelled";
   if (live()) {
     if (t.taken==null) {
-      if (age<(t.choice.at!==l.habitat.at?3:1)) return;
+      if (now<deadline(l)) return;
       await t.take(now); checkpoint(l,t,"acquired"); return;
     }
     if (t.opened==null) {
-      if (now<t.taken+1) return;
+      if (now<deadline(l)) return;
       let ready;
       try { ready=await t.channel.open(); } catch {}
       if (ready===true && live()) {
@@ -182,7 +190,7 @@ export async function dispatch(l,now) {
         checkpoint(l,t,"opened"); return;
       }
     } else {
-      if (now<t.opened+1) return;
+      if (now<deadline(l)) return;
       const proof=t.proof();
       if (accessReady(proof,"message",t.started,Math.trunc(now))) {
         l.pendingLine=null;

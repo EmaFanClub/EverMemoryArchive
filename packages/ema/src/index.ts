@@ -12,7 +12,6 @@ export * from "./world-actions.js";
 export { planDetail, planEvidence, type PlanDetail, type PlanEvidence, type PlanResult } from "./action-plan.js";
 export * from "./world-state.js";
 export * from "./worlds/hd0-actions.js";
-export * from "./life-cycle.js";
 export * from "./life-lease.js";
 export * from "./cognition/lingering.js";
 export type { AccessPartition } from "./access-store.js";

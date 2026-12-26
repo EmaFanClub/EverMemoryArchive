@@ -26,6 +26,8 @@ export async function openActor(home,now,opts) {
   const actor=await ActorRuntime.open(home,now,{...opts,openScene});
   // Expose the actual simulation for tests which place objects, turn a page
   // or inject a filesystem fault directly rather than going through Room.
+  actor.tick=(now,elapsed,clock=()=>now)=>actor.step(now,clock);
+  actor.decide=(now,clock=()=>now)=>actor.step(now,clock,true);
   actor.body=body;
   for (const key of ["habitat","dwelling","r","activity","since","history","bili","lost","memo","world"])
     Object.defineProperty(actor,key,{get:()=>body[key], set:v=>{body[key]=v;}});
@@ -33,7 +35,7 @@ export async function openActor(home,now,opts) {
   actor.persist=()=>{actor.view.state=body.checkpoint();persist();};
   const question=actor.question.bind(actor);
   actor.actions=at=>body.actions(at);
-  actor.question=at=>{actor.view.question=body.question(at);return question(at);};
+  actor.question=(at,turn)=>{actor.view.question=body.question(at);return question(at,turn);};
   actor.advance_world=(at,elapsed)=>{
     const changed=body.advance(at,elapsed);
     prior=at;

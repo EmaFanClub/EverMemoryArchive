@@ -1,4 +1,4 @@
-// UseEma owns the Life clock. Clients may observe it but never start it.
+// Bind the single Actor to one archive and a child World scene.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readEpisodeFeed } from "../../src/cognition/continuous-memory.ts";
@@ -49,17 +49,6 @@ export async function startActor(home,binding,brain,active,report,fail,openScene
     await l?.close();
     throw Error(e.message==="busy"?"busy":"storage");
   }
-  let interrupt;
-  const gate={
-    wait(seconds) {
-      return new Promise(resolve=>{
-        const timer=setTimeout(resolve,Math.ceil(seconds*1000));
-        timer.unref?.();
-        interrupt=()=>{clearTimeout(timer); resolve();};
-      });
-    },
-    interrupt(){interrupt?.();}
-  };
-  void l.serve(gate,()=>false).catch(err=>fail(err.message));
+  l.start(fail);
   return ()=>l.close();
 }

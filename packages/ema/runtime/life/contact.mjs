@@ -1,7 +1,8 @@
 // Presence is a short, client-bound lease, not speech, consent or an alarm.
 import { isHD0VisitorActivity } from "../../src/worlds/hd0-actions.ts";
 import { exact, record, reject } from "../io.mjs";
-import { FAULTS, LOCAL, continuity, number, one } from "./memory.mjs";
+import * as dwelling from "../hd0/dwelling.mjs";
+import { LOCAL, continuity, number, one } from "./memory.mjs";
 import * as course from "./course.mjs";
 import * as eyes from "./eyes.mjs";
 
@@ -205,7 +206,7 @@ export class Contact {
     return ok ? {ok:true} : reject("unconfirmed");
   }
 
-  async signal(l,req,now,clock = () => now) {
+  async signal(l,req,now) {
     if (!record(req) || typeof req.client !== "string" || !/^[a-f0-9-]{36}$/.test(req.client))
       return reject("invalid");
     const {op,client,cue,visitor} = req;
@@ -242,7 +243,7 @@ export class Contact {
     } else if (!nearby(cue) && cue !== (op === "call" ? "voice" : "room")) return reject("invalid");
     if (cue === "beside" && !["sofaWindow","sofaInner","desk","bed"].includes(l.habitat.at))
       return reject("invalid");
-    if (l.pause || l.prevent || (op === "call" && l.errors)) return reject("busy");
+    if (op !== "near" && (l.turn || l.stepping || l.prevent || op === "call" && l.errors)) return reject("busy");
     if (op === "call" && now-l.last_attention < COOLDOWN) return reject("cooldown");
 
     const trail = [];
@@ -275,7 +276,7 @@ export class Contact {
     this.place = l.habitat.at;
     this.sky = req.sky ?? null;
     this.until = now+LEASE;
-    if (op !== "near") return this.call(l,now,clock);
+    if (op !== "near") return {attention:op};
 
     this.departureWitness = {client,at:now};
     this.enabled = req.ambient === true;
@@ -283,88 +284,65 @@ export class Contact {
     if (!this.enabled) this.freeSince = null;
     else if (this.freeSince === null || now-this.sampled > 11) this.freeSince = now;
     this.sampled = now;
-    const before = l.habitat.revision;
-    await l.pulse?.sample(l,now);
-    // New work changed the revision. Do not attach its receipt to an old heartbeat.
-    return l.habitat.revision === before ? this.reply(l,now) : {ok:true};
+    return this.reply(l,now);
   }
 
-  async call(l,now,clock) {
-    // No run_plan: attention cannot take a book, consume a wish, stop the
-    // clock or steal the scheduled turn. Only confirmed usage settles a hold.
-    const j = l.journal, visit = this.cue === "arrival", session = this.session;
-    this.effect = null;
-    j.safe(j.begin,l,now,visit ? "visit" : "call");
-    if (j.key == null) return reject("unconfirmed");
-    let result = "interrupted", failure = null;
-    const previous = l.fault;
-    try {
-      if (visit) l.last_visit = Math.trunc(now);
-      else l.last_attention = Math.trunc(now);
-      l.persist();
-      const rid = l.energy?.hold(now);
-      if (l.energy && rid == null) {
-        result = "budget";
-        return reject("budget");
-      }
-      failure = "transport";
-      const q = l.question(now);
-      l.pulse?.discard(now);
-      Object.assign(q,{contact:this.cue, allowed:["attention"], event:visit ? "arrival" : "call"});
-      const encounter = () => visit && l.dwelling.current?.id !== "sleep" && !this.occupied;
-      if (visit) {
-        delete q.visitor;
-        delete q.touches;
-        delete q.nearbySkills;
-        if (encounter()) {
-          course.attach(l,q,now,j.key,false);
-          if (q.courseFrame) q.courseFrame.company = "present";
-        }
-      }
-      j.offered(l,q);
-      const revision = l.habitat.revision;
-      const answer = await l.brain(this.view.offer(l,q,now));
-      j.safe(j.context,answer);
-      failure = one(answer?.cause,FAULTS) ?? "usage";
-      if (!answer?.usage) throw Error("usage");
-      l.energy?.settle(rid,answer.usage);
-      if (answer.error) throw Error("decision failed");
-      failure = "format";
-      const p = answer.plan;
-      if (!pick(p) || p.action !== "attention") throw Error("invalid decision");
-      const clean = {action:"attention", focus:p.focus, hold:length(p)};
-      const line = publicLine(q,p);
-      if (line) clean.publicLine = line;
-      if (p.focus !== "stay") {
-        if (q.touches?.includes(p.touch)) clean.touch = p.touch;
-        else if (q.nearbySkills?.includes(p.skill)) clean.skill = p.skill;
-      }
-      j.selected(clean);
-      const done = clock();
-      if (done >= this.until || session !== this.session || revision !== l.habitat.revision) {
-        result = "expired";
-        return reject("expired");
-      }
-      this.commit(l,q,clean,done);
-      this.view.resolve(l,q,answer,done);
-      if (encounter()) course.finish(l,q,answer,clean,j,done,false);
-      result = "ok";
-      return this.reply(l,done);
-    } catch (error) {
-      if (error?.blocked === true) {
-        l.prevent = true;
-        result = "blocked";
-        return reject("budget");
-      }
-      result = "failed";
-      return reject("unconfirmed");
-    } finally {
-      const done = clock();
-      if (result === "failed" || result === "blocked") l.fault = failure;
-      j.safe(j.finish,l,done,result);
-      if (!l.prevent) l.fault = previous;
-      l.persist();
-      l.emit(done);
+  // Deliberation belongs to the actor. This adapter only narrows the live
+  // offer and checks the corresponding result against the same visit.
+  offer(l,turn,now) {
+    const {kind,q,idea}=turn;
+    const brief=kind==="ambient";
+    q.contact=this.cue;
+    q.allowed=["attention", ...(brief ? dwelling.responses(l,now,q.nearbyChanges??[],q.allowed) : [])];
+    if (!brief) {
+      this.effect=null;
+      q.event=kind==="visit"?"arrival":"call";
+    } else q.window=true;
+    if (kind==="call") return;
+    delete q.touches;
+    delete q.nearbySkills;
+    delete q.review;
+    if (kind==="visit") {
+      delete q.visitor;
+      course.attach(l,q,now,l.journal.key,false);
+      if (q.courseFrame) q.courseFrame.company="present";
+    } else if (idea) {
+      q.socialWindow=true;
+      if (this.visitor && nearby(this.cue) && !l.dwelling.current && l.habitat.hand===null)
+        q.nearbySkills=this.local.filter(k=>["sofa","bed","desk","stand"].includes(k));
+      course.attach(l,q,now,l.journal.key,false);
     }
+  }
+
+  async accept(l,turn,answer,now) {
+    const {kind,q,session,revision,serial,start}=turn;
+    const brief=kind==="ambient", p=answer.plan, j=l.journal;
+    if (l.closed || session!==this.session || now>=this.until || revision!==l.habitat.revision ||
+        serial!==l.dwelling.rev || turn.interrupted) return "expired";
+    if (brief && (!l.attention.present(l,now) || this.cue!==q.contact ||
+        q.visitor?.seat!==this.visitor?.seat || q.visitor?.activity!==this.visitor?.activity ||
+        now<start || now-start>=21 || l.next-now<12 || l.dwelling.current?.id==="sleep")) return "expired";
+    if (!q.allowed.includes(p.action) || p.action==="attention" && !pick(p) ||
+        ("revision" in p && p.revision!==revision)) return "failed";
+    if (brief && (p.touch || p.to || p.skill && (!q.socialWindow || !q.nearbySkills?.includes(p.skill) ||
+        !this.local.includes(p.skill) || !["glance","listen"].includes(pick(p)) || l.dwelling.current ||
+        l.habitat.hand!==null || p.action!=="attention"))) return "failed";
+    const clean={action:p.action,focus:pick(p),hold:length(p)};
+    const line=publicLine(q,p);
+    if (line) clean.publicLine=line;
+    if (p.focus!=="stay") {
+      if (q.touches?.includes(p.touch)) clean.touch=p.touch;
+      else if (q.nearbySkills?.includes(p.skill)) clean.skill=p.skill;
+    }
+    j.safe(j.selected,clean);
+    if (p.action!=="attention") {
+      const res=await l.command({op:"respond",key:j.key,serial,
+        req:{action:p.action,revision,rows:q.nearbyChanges??[]}},now);
+      if (!res.ok) return "expired";
+    }
+    this.commit(l,q,clean,now);
+    this.view.resolve(l,q,answer,now);
+    if (q.courseFrame) course.finish(l,q,answer,clean,j,now,false);
+    return "ok";
   }
 }

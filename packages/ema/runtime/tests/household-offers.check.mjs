@@ -104,7 +104,8 @@ test("nearby changes cannot take over a reader, move the book or replace the ala
   await r.turn(5);
   assert.deepEqual(r.calls[0].allowed,["attention"]);
   assert.equal(l.activity,"reading");
-  assert.deepEqual(held(l),before);
+  assert.deepEqual(held(l).slice(0,3),before.slice(0,3));
+  assert.ok(l.r.clock>before[4],"reading continues while noticing the change");
   assert.equal(l.next,alarm);
   assert.equal(l.dwelling.current,null);
 },{reading:true}));

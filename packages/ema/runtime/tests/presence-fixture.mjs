@@ -34,12 +34,15 @@ export async function withRoom(run,{reading = false,start = T} = {}) {
       await r.serve(2,"drink");
       await r.serve(3,"drink");
     },
+    tick(n) {
+      r.now=start+n;
+      return r.l.tick(r.now,0,()=>r.now);
+    },
     async turn(n) {
-      assert.ok((await r.near(n)).ok);
-      assert.ok(r.l.pulse.job,"expected an opportunity");
-      await r.l.pulse.job.future;
-      assert.ok((await r.near(n+1)).ok);
-      assert.equal(r.l.pulse.job,null);
+      const before=r.calls.length;
+      await r.tick(n);
+      assert.equal(r.calls.length,before+1,"one opportunity, without another near packet");
+      assert.equal(r.l.turn,null);
     },
     async reopen(n) {
       const { home } = r.l;
@@ -91,7 +94,7 @@ export async function gift() {
     await r.reopen(9);
     await r.near(220);
     await r.serve(221,"drink");
-    await r.near(225);
+    await r.tick(225);
     assert.equal(r.calls.length,1);
     return r.batch(226);
   });

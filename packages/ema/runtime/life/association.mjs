@@ -1,6 +1,5 @@
 // The attention policy sees scoped, opaque references only. No words from
 // the reader, memories, observer or wish are used to invent an association.
-import { evaluateWorldAttention } from "../../src/cognition/world-attention.ts";
 import { lingeringCommand } from "../../src/cognition/lingering.ts";
 import { ACTOR } from "./identity.mjs";
 import { lingering } from "./reading-awareness.mjs";
@@ -24,25 +23,9 @@ function* evidence(l, now) {
   }
 }
 
-// Only the transition consuming this specific handoff can supply its ticket.
-export function take(prior, current, {fixture,field,before,after},l) {
-  const ticket = prior.handoffs?.[fixture];
-  if (!ticket || Object.hasOwn(current.handoffs ?? {},fixture)) return null;
-  if (!(field === "otherCupMl" && after < before || field === "guestPlate" && before === 1 && after === 2)) return null;
-  const instance = "g" + ticket.rev;
-  return {...reference(l,"delivery",instance,fixture,ticket.at,7200), instance};
-}
-
-export function match(l, rows, tickets, now) {
-  if (!rows.length) return [];
-  const targets = new Set(rows.map(x => x.object));
-  const observed = Array.from(targets, target => tickets.has(target)
-    ? {target, instance:tickets.get(target).instance} : {target});
-  const spent = l.attended.filter(x => x.until > now).map(x => x.key);
-  const refs = [...tickets.values(), ...evidence(l,now)].filter(x => targets.has(x.target));
-  if (!refs.length) return [];
-  const { links } = evaluateWorldAttention({...scope(l), now, observed, evidence:refs, changes:rows.reduce((n,row)=>n+(row.count||1),0), spent});
-  return refs.filter(x => links.some(v => v.key === x.key && v.target === x.target && v.kind === x.kind));
+export function sample(l,perception,now) {
+  const spent = l.attended.filter(x=>x.until>now).map(x=>x.key);
+  return perception.sample(now,scope(l),[...evidence(l,now)],spent);
 }
 
 export function annotate(l, q, links, now) {

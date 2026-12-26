@@ -7,7 +7,7 @@ import { fixture } from "./fixture.mjs";
 import { read,save } from "../io.mjs";
 import { CNY,CAP,HOLD,Energy,day,midnight,price } from "../life/energy.mjs";
 import { acquireLifeLease } from "../../src/life-lease.ts";
-import { driveLife } from "../../src/life-cycle.ts";
+
 const {handle}=await import("../life/gate.mjs");
 const {SCOPE}=await import("../life/course.mjs");
 const {begin}=await import("../hd0/dwelling.mjs");
@@ -46,14 +46,7 @@ test("the shared monetary reservation survives restarts, competing writers and t
   } finally { a.close(); b.close(); }
 });
 
-test("no second clock in a passive world; the same writer lease excludes another Life",async t=>{
-  const events=[];
-  await driveLife({
-    frame(){events.push("tick");return {now,next:0,prevent:true,errors:0}},
-    idle(){events.push("idle")},
-    wait(){events.push("yield");return false},
-  });
-  assert.deepEqual(events,["tick","idle","yield"]);
+test("one actor writer per archive; its first quiet deadline needs no World alarm",async t=>{
   const home=temp(t);
   const l=await fixture({home,now});
   try {
@@ -89,7 +82,7 @@ test("overlapping clocks cannot replay a decision or replace the active frame",a
     const first=life.tick(now+5,1);
     await started.promise;
     await Promise.all([life.tick(now+99,1),life.decide(now+98)]);
-    assert.equal(life.input.now,now+5);
+    assert.equal(life.turn.start,now+5);
     assert((await handle(life,{op:"world.view"},null)).reason==="unbound");
     assert(!(await handle(life,{op:"operator.invitation",nonce:"a".repeat(64)})).ok);
     reply.resolve({plan:{action:"rest",seconds:600},usage});
@@ -100,19 +93,15 @@ test("overlapping clocks cannot replay a decision or replace the active frame",a
   } finally { await life.close(); }
 });
 
-test("sleep only polls for a brief display receipt and keeps its alarm and budget",async()=>{
-  const l=await fixture({now});
+test("sleep waits for a completion event; no model or sampling timer",async()=>{
+  const l=await fixture({now,clock:()=>now,active:()=>true});
   try {
     begin(l.body,"sleep",now,600);
-    const waits=[],alarm=l.next,meter=l.energy.meter(now);
-    const gate={wait(seconds) {
-      waits.push(seconds);
-      // A stale display expires; the actual lease and schedule remain intact.
-      l.glance={until:now*1000-1};
-    }};
-    await l.serve(gate,()=>waits.length>1 || (!!waits.length&&!l.glance));
-    assert.equal(waits.length,1);
-    assert(waits[0]>0 && waits[0]<=.35);
+    const alarm=l.next,meter=l.energy.meter(now);
+    l.emit(now);
+    l.start(assert.fail);
+    assert.equal(l.attention.next(l,now).at,Infinity);
+    assert.equal(l.alarm,now+55); // projection only
     assert.equal(l.next,alarm);
     assert.equal(l.dwelling.current.id,"sleep");
     assert.deepEqual(l.energy.meter(now),meter);
@@ -142,17 +131,13 @@ test("shutdown drains a pending decision before handing the lease to a successor
   } finally { await successor.close(); }
 });
 
-test("shutdown interrupts an idle gate without scheduling another decision",async()=>{
-  const life=await fixture({now});
-  const started=Promise.withResolvers(), done=Promise.withResolvers();
-  let interrupted=0;
-  const serving=life.serve({
-    wait(){started.resolve();return done.promise},
-    interrupt(){interrupted++;done.resolve()},
-  },()=>false);
-  await started.promise;
-  try { await life.close(); } finally { done.resolve(); await serving; }
-  assert.equal(interrupted,1);
+test("shutdown disarms an idle actor without scheduling another decision",async()=>{
+  const life=await fixture({now,clock:()=>now});
+  life.emit(now);
+  life.start(assert.fail);
+  assert.equal(life.alarm,now+5);
+  await life.close();
+  assert.equal(life.timer.hasRef(),false);
   assert.equal(read(life.store).last_call,0);
 });
 

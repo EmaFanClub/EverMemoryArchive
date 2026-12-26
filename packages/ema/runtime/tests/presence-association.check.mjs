@@ -36,8 +36,8 @@ for (const reason of ["plain","cancelled","lost","rebuilt","away","cooldown","sl
     await r.near(n); await r.serve(n+1,"drink");
     if (reason === "chat") await r.near(n+2,false);
     if (reason === "away") await r.send(n+2,"gone");
-    await r.near(n+5);
-    assert.ok(!l.pulse.job && !r.calls.length);
+    await r.tick(n+5);
+    assert.ok(!l.turn && !r.calls.length);
   }));
 
 for (const kind of ["related","dropped","unrelated","text","old","unknown"])
@@ -61,12 +61,12 @@ for (const kind of ["related","dropped","unrelated","text","old","unknown"])
       assert.deepEqual(r.calls[0].nearbyChanges[0].via,["concern"]);
       assert.equal(Object.values(r.calls[0].onMind)[0].target,"lamp");
       assert.ok(!JSON.stringify(r.rows()).includes(wish.text));
-      await r.reopen(15); await r.near(220); await r.serve(222,"lamp_bright"); await r.near(225);
+      await r.reopen(15); await r.near(220); await r.serve(222,"lamp_bright"); await r.tick(225);
       assert.equal(r.calls.length,1);
-      assert.ok(!r.l.pulse.job);
+      assert.ok(!r.l.turn);
     } else {
-      await r.near(9);
-      assert.ok(!r.l.pulse.job && !r.calls.length);
+      await r.tick(9);
+      assert.ok(!r.l.turn && !r.calls.length);
     }
   }));
 
@@ -88,8 +88,8 @@ for (const kind of ["completed","cancelled","released"])
       assert.deepEqual(r.rows()[0].sense.ambient[0].via,["experience"]);
       assert.ok(!JSON.stringify(r.rows()).includes("记下"));
     } else {
-      await r.near(10);
-      assert.ok(!r.l.pulse.job && !r.calls.length);
+      await r.tick(10);
+      assert.ok(!r.l.turn && !r.calls.length);
     }
   }));
 
