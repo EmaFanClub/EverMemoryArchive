@@ -7,6 +7,7 @@ import { digest, read, save } from "../io.mjs";
 import { WorldOwner } from "../../src/world-state.ts";
 const d=await import("../hd0/dwelling.mjs");
 const devices=await import("../hd0/device.mjs");
+const {deviceView}=await import("../actor/course.mjs");
 
 const stamp=1797696200;
 function select({world,at,revision},id,n) {
@@ -125,6 +126,15 @@ test("the device handoff precedes display and does not survive a new action or r
   try {
     l.publish=()=>true;
     l.next=stamp+900;
+    const before=await l.interact({op:"view"},stamp+86);
+    l.pendingLine={via:"phone",started:stamp+87,line:"private draft"};
+    const held=await l.interact({op:"view"},stamp+88);
+    assert.deepEqual(held.offers,[]);
+    assert.match(JSON.stringify(held),/正在打开 QQ/);
+    assert(!JSON.stringify(held).includes("private draft"));
+    assert(!(await l.interact({op:"select",selection:select(before,"brew",87)},stamp+89)).ok);
+    assert(!(await phone("phone","opening",89)).ok);
+    l.pendingLine=null;
     assert((await phone("phone","opening",90)).ok);
     assert(!(await phone("phone","active",90)).ok);
     assert.equal((await phone("phone","active",92)).device.phase,"active");
@@ -138,7 +148,9 @@ test("the device handoff precedes display and does not survive a new action or r
     const device=read(l.out).home.device;
     assert.deepEqual(Object.keys(device).sort(),["begin","phase","until","via","world"]);
     assert.equal(device.via,"computer");
-    assert(!devices.project(l,(stamp+128)*1000));
+    l.start(assert.fail);
+    assert.equal(l.alarm,device.until/1000); // expire the projection without waking the model
+    assert(!deviceView(l,(stamp+128)*1000));
     assert((await phone("phone","opening",130,"c")).ok);
     l.habitat.revision++;
     assert(!(await phone("phone","active",132,"c")).ok);
@@ -147,7 +159,7 @@ test("the device handoff precedes display and does not survive a new action or r
   const b=await fixture({home:l.home,now:stamp+134});
   try {
     assert.equal(b.habitat.at,"desk");
-    assert(!devices.project(b,(stamp+135)*1000));
+    assert(!deviceView(b,(stamp+135)*1000));
     assert.equal(devices.pocket(b),"pocket");
     assert.deepEqual(devices.inventory(b,["rest"]).free,["touch","screen"]);
     b.habitat.hand=0;

@@ -7,7 +7,8 @@ import {readEpisodeFeed} from "../../src/cognition/continuous-memory.ts";
 import {STATE,PERSONA,ROOT} from "./identity.mjs";
 import {digest,owned,exact,record,read,save} from "../io.mjs";
 import {DURATION} from "../hd0/dwelling.mjs";
-import {devices,pocket,project} from "../hd0/device.mjs";
+import {devices,pocket} from "../hd0/device.mjs";
+import {deviceView} from "./course.mjs";
 import {NAME,PLACES,book,number,readJournal} from "./journal.mjs";
 
 export {digest,owned};
@@ -292,9 +293,9 @@ export function publish(l,now,spoken=null,root=ROOT){
     }
     const ms=Math.trunc(now*1000);
     const data={...binding,...snapshot(l,ms,previous,spoken),
-      writer:basename(dirname(l.home)),media:devices(l)};
+      writer:basename(dirname(l.home)),media:l.pause || l.prevent || l.pendingLine ? [] : devices(l)};
     data.current.phone=pocket(l);
-    const use=project(l,ms);
+    const use=deviceView(l,ms);
     if(use){
       data.device=use;
       if(use.via==="phone")data.current.phone="hand";

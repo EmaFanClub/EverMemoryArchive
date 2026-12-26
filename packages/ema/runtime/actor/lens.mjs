@@ -1,4 +1,4 @@
-// Standalone Studio adapter only. Importing it must never open a Life writer,
+// Standalone Studio adapter only. Importing it must never open an actor writer,
 // provision a budget, or lend another installation this resident's grant.
 import { join, resolve } from "node:path";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";

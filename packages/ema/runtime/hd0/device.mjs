@@ -10,7 +10,7 @@ const focus = {rest:"free",meal:"shared",drink:"shared",music:"shared"};
 export const pocket = l => l.dwelling.current?.id==="shower" ? "dry" : "pocket";
 function free(l) {
   const job=l.dwelling.current;
-  if (l.pendingLine || pocket(l)==="dry" || job && focus[job.id]!=="shared") return [];
+  if (pocket(l)==="dry" || job && focus[job.id]!=="shared") return [];
   return !job && l.habitat.hand==null ? ["touch","screen"] : ["touch"];
 }
 export function inventory(l,actions) {
@@ -18,24 +18,19 @@ export function inventory(l,actions) {
     activities:Object.entries(focus).filter(([id])=>actions.includes(id)).map(([id,attention])=>({id,attention}))};
 }
 export function devices(l) {
-  if (l.pause || l.prevent || l.pendingLine) return [];
   const resources=free(l);
   return devicesInWorld.filter(d=>d.needs.every(r=>resources.includes(r))).map(d=>d.id);
 }
 
 const stamp=l=>[l.habitat.revision,l.habitat.at,l.since,l.dwelling.current?.start];
-export function current(l,now) {
-  const s=l.view ? l.view.display.home.device : l.device_use;
-  if (s && s.begin<=now && now<s.until && (l.view || same(s.stamp,stamp(l)))) return s;
+export const live=(s,now)=>s && s.begin<=now && now<s.until ? s : undefined;
+function current(l,now) {
+  const s=live(l.device_use,now);
+  if (s && same(s.stamp,stamp(l))) return s;
 }
-const view=(via,phase,begin,until)=>({world:"qqbot",via,phase,begin,until});
+export const view=(via,phase,begin,until)=>({world:"qqbot",via,phase,begin,until});
 export function project(l,now) {
   if (pocket(l)==="dry") return;
-  const g=l.glance, t=l.pendingLine;
-  if (g && g.begin<=now && now<g.until)
-    return view("phone",g.posted?"posted":now<g.begin+2350?"opening":"active",g.begin,g.until);
-  if (t && now>=t.started*1000 && now<(t.started+30)*1000)
-    return view(t.via,t.opened?"active":"opening",t.started*1000,(t.started+30)*1000);
   const s=current(l,now);
   if (s) return view(s.via,s.phase,s.begin,s.until);
 }

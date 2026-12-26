@@ -9,9 +9,8 @@ import { reject } from "../io.mjs";
 export const create = now => new WorldOwner("hd0",{habitat:h.initial(),dwelling:d.initial(now)});
 const title=s=>s.replace(/[<>\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,"").trim().slice(0,56)||"书";
 
-function objects(l,now) {
+function objects(l,now,medium) {
   const a=l.habitat, w=l.dwelling, here=h.surface(a.at);
-  const medium=device.project(l,Math.floor(now*1000));
   const out=[], put=(id,label,state)=>out.push({id,label,state});
   if (medium) put("communication",medium.via==="phone"?"手机":"电脑",
     {opening:"正在打开 QQ",active:"正在使用 QQ",posted:"QQ 已发送"}[medium.phase]);
@@ -36,7 +35,6 @@ function objects(l,now) {
 }
 
 function choices(l,now) {
-  if (device.current(l,now*1000)) return {};
   const job=l.dwelling.current;
   if (job) return job.end>now?{break_activity:"停下当前活动"}:{};
   const allowed=l.actions(now), at=l.habitat.at, result={};
@@ -52,16 +50,17 @@ function choices(l,now) {
   return result;
 }
 
-export function observe(l,now,at=Math.trunc(now*1000)) {
+export function observe(l,now,held,at=Math.trunc(now*1000)) {
+  const medium=device.live(held,now*1000)??device.project(l,now*1000);
   const a=l.habitat,{rev,current,last}=l.dwelling;
-  const activity=current ? (current.id==="sleep"&&l.glance?"短暂醒来查看手机":d.LABEL[current.id])
+  const activity=current ? (current.id==="sleep"&&medium?.via==="phone"?"短暂醒来查看手机":d.LABEL[current.id])
     : {reading:"读书",resting:"休息",browsing:"浏览资料"}[l.activity]??"空闲";
   const version=[a.revision,a.layout,rev,a.at,a.hand,l.activity,l.since];
-  return l.world.frame(at,version,{place:h.PLACES[a.at],activity},objects(l,now),choices(l,now),
+  return l.world.frame(at,version,{place:h.PLACES[a.at],activity},objects(l,now,medium),medium?{}:choices(l,now),
     last && {id:last.id,label:d.LABEL[last.id],status:last.status});
 }
 
-export function act(l,req,now,key) {
+export function act(l,req,now,key,held) {
   function prepare(choice) {
     const prev=structuredClone({since:l.since,activity:l.activity,history:l.history,events:l.events});
     const shot=l.r.shot;
@@ -86,6 +85,6 @@ export function act(l,req,now,key) {
     } catch (e) { undo(); throw e; }
   }
 
-  try { return l.world.select(req,Math.trunc(now*1000),at=>observe(l,now,at),prepare,()=>l.checkpoint()); }
+  try { return l.world.select(req,Math.trunc(now*1000),at=>observe(l,now,held,at),prepare,()=>l.checkpoint()); }
   catch { return reject("failed"); }
 }

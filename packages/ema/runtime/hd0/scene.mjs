@@ -139,8 +139,8 @@ export class Scene {
     switch (op) {
       case "sense": return;
       case "moveBook": return this.moveBook(req);
-      case "view": return home.observe(this,now);
-      case "select": return home.act(this,req,now,key);
+      case "view": return home.observe(this,now,input.held);
+      case "select": return home.act(this,req,now,key,input.held);
       case "seat": return this.seat(req,now);
       case "serve": return d.serve(this,req,now);
       case "house": return d.studio(this,req,now,key);

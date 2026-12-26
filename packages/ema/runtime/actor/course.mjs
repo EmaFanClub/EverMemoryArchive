@@ -1,7 +1,7 @@
 import { isDeepStrictEqual as same } from "node:util";
 import { openWorldAccess, accessReady, outboundOpportunity } from "../../src/cognition/life-continuity.ts";
 import { DURATION } from "../hd0/dwelling.mjs";
-import { current, inventory, pocket } from "../hd0/device.mjs";
+import { inventory, pocket, live, view } from "../hd0/device.mjs";
 import { SCOPE } from "./identity.mjs";
 import { record } from "../io.mjs";
 import { outsideText } from "./life-frame.mjs";
@@ -25,12 +25,31 @@ export function company(l,now) {
   const away=l.departed;
   return Number.isSafeInteger(away) && away>0 && !c.client && away<=now && now-away<86400 ? "away" : "unknown";
 }
+// Only the visible device phase may cross into an HD0 observation. The
+// draft, destination, ticket and bedside permission stay with this actor.
+const lifted=g=>g.begin+2350;
+export function heldDevice(l,now) {
+  if (pocket(l)==="dry") return;
+  const g=l.glance, t=l.pendingLine;
+  if (g && g.begin<=now && now<g.until)
+    return view("phone",g.posted?"posted":now<lifted(g)?"opening":"active",g.begin,g.until);
+  if (t && now>=t.started*1000 && now<(t.started+30)*1000)
+    return view(t.via,t.opened!=null?"active":"opening",t.started*1000,(t.started+30)*1000);
+}
+const observed=(l,now)=>live(l.view.display.home.device,now);
+export const deviceView=(l,now)=>heldDevice(l,now)??observed(l,now);
+export function displayDeadline(l) {
+  const d=l.projected_device;
+  if (!d) return Infinity;
+  return (l.glance && d.phase==="opening" ? lifted(l.glance) : d.until)/1000;
+}
+
 function route(l,at) {
   const now=Math.trunc(at), lastAttempt=l.lineAttempt;
   const presence=company(l,at);
   return {now,departed:l.departed,lastAttempt,localHour:Math.floor(now/3600+8)%24,
     unique:!!l.channel,
-    available:!!l.channel && presence!=="occupied" && !current(l,at*1000),
+    available:!!l.channel && presence!=="occupied" && !observed(l,at*1000),
     anytime:l.channel?.anytime===true,active:presence!=="away",normal:true};
 }
 function offer(l,now,held=false) {

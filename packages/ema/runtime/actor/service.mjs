@@ -12,7 +12,6 @@ import { FAULTS, Journal, reflection, continuity } from "./memory.mjs";
 import { Attention } from "./attention.mjs";
 import { Contact } from "./contact.mjs";
 import * as course from "./course.mjs";
-import * as device from "../hd0/device.mjs";
 import { focus } from "./decision.mjs";
 
 const clock=()=>Date.now()/1000;
@@ -53,7 +52,7 @@ export class ActorRuntime {
       course.recover(l,now);
       l.receive(l.view,now);
       const last=l.dwelling.last;
-      if (last?.key) l.journal.safe(l.journal.result,last);
+      if (!l.view.events.length && last?.key) l.journal.safe(l.journal.result,last);
       if (l.view.catalogChanged || l.view.events.length) l.persist();
       return l;
     } catch (error) {
@@ -110,10 +109,11 @@ export class ActorRuntime {
     }
   }
 
-  receive(frame,now) {
+  receive(frame,now,client) {
     if (frame.state.edition!==this.view.state.edition || frame.display.room.spread!==this.view.display.room.spread)
       this.memo=null;
     this.view=frame;
+    if (frame.changes.length) this.attention.changed(this,client,now,frame.changes);
     for (const event of frame.events) {
       this.record(...event);
       if (event[0]==="read" && this.until) {
@@ -138,9 +138,7 @@ export class ActorRuntime {
 
   async command(input,now) {
     const {value,frame}=await this.scene.send(input,now);
-    this.receive(frame,now);
-    if (frame.changes.length)
-      this.attention.changed(this,input.req.client,now,frame.changes);
+    this.receive(frame,now,input.req?.client);
     if (frame.events.length) this.persist();
     return value;
   }
@@ -149,10 +147,12 @@ export class ActorRuntime {
   async #interact(req,now) {
     const {op}=req;
     if (this.closed || (this.turn && op!=="serve" && op!=="view")) return reject("busy");
+    if (op==="medium" && (this.prevent || this.pendingLine)) return reject("busy");
     const change=(op==="house"||op==="select") && (req.skill??req.selection?.id)!=="break_activity";
     const j=change ? this.journal.fork() : null;
     if (change) j.safe(j.begin,this,now,"studio");
-    const result=await this.command({op,key:change?j.key:null,req:req.selection??req},now);
+    const held=op==="view" || op==="select" ? course.heldDevice(this,Math.trunc(now*1000)) : undefined;
+    const result=await this.command({op,held,key:change?j.key:null,req:req.selection??req},now);
     if (result?.ok && !result.duplicate && op!=="view") {
       if (op==="seat" || change) this.until=false;
       this.persist();
@@ -177,7 +177,7 @@ export class ActorRuntime {
     const {home,...display}=structuredClone(this.view.display), waking=continuity.respond_in_bed(this,home,now);
     const pulse=this.attention.status(this,now);
     if (pulse) home.pulse=pulse;
-    const medium=device.project(this,Math.trunc(now*1000));
+    const medium=course.deviceView(this,Math.trunc(now*1000));
     if (medium) home.device=medium;
     else delete home.device;
     const changed=waking||!same(this.projected_device,medium);
@@ -270,7 +270,7 @@ export class ActorRuntime {
     const now=this.clock();
     const {at}=this.attention.next(this,now);
     const wake=Math.min(at,course.deadline(this));
-    const next=Math.min(wake,this.emitted+(this.viewer?25:55),this.glance?.until/1000||Infinity);
+    const next=Math.min(wake,this.emitted+(this.viewer?25:55),course.displayDeadline(this));
     if (next===this.alarm) return;
     clearTimeout(this.timer);
     this.alarm=next;
