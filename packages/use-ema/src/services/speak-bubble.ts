@@ -1,5 +1,5 @@
 import { sanitizeTextForMiniMaxTts, type EmaGlobalConfig, type EmaTtsSynthesizer } from "@prism-shadow/EverMemoryArchive";
-import { voiceDelivery } from "./delivery.js";
+import { isStudioSource, voiceDelivery } from "./delivery.js";
 import { SAFE_SEGMENT_RE } from "../shared.js";
 import { readSavedChat } from "./chat-session.js";
 import { canSelectStudioVoice, studioVoice } from "./studio-voice.js";
@@ -62,7 +62,7 @@ export async function speakBubble(
       ...(voiceId ? { voiceId } : {}),
       text,
       outputFormat: "mp3",
-      ...(!msg.world ? voiceDelivery(msg.delivery, speed) : {}),
+      ...(isStudioSource(msg) ? voiceDelivery(msg.delivery, speed) : {}),
     });
     if (out.format !== "mp3" || !out.bytes.byteLength) return fail(502, "voice_unavailable");
     return new Response(new Uint8Array(out.bytes), {

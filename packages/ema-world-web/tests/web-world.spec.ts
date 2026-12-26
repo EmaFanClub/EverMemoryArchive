@@ -331,6 +331,29 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
   });
 
   describe("4. Router Endpoints on SimpleEmaRouter", () => {
+    it.each(["absent", "live", "disposed"])("acknowledges Web input without claiming batching (%s queue)", async mode => {
+      const delivered: string[] = [];
+      batcher.onBatch(batch => { delivered.push(...batch.map(item => item.id)); });
+      if (mode === "disposed") batcher.dispose();
+      const world = new WebWorld({ dbPath: ":memory:", env: mockEnv, heartbeatIntervalMs: 0 });
+      const handle = world.start(mode === "absent" ? { router } : ctx);
+      try {
+        const ids: string[] = [];
+        for (const endpoint of ["input", "events"]) {
+          const ack = await router.read<{ eventId: string }>(`/world/web/${endpoint}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sessionId: "default", modality: "chat", text: "hello" }),
+          });
+          expect(ack).toEqual({ success: true, eventId: expect.any(String), partId: "web:session:default" });
+          expect(await router.read(`/world/web/events/${ack.eventId}`)).toMatchObject({ content: "hello" });
+          ids.push(ack.eventId);
+        }
+        await batcher.flush();
+        expect(delivered.sort()).toEqual(mode === "live" ? ids.sort() : []);
+      } finally { handle.dispose(); }
+    });
+
     it("handles HTTP POST /world/web/input and shortcut endpoints", async () => {
       const world = new WebWorld({ dbPath: ":memory:", env: mockEnv });
       world.start(ctx);

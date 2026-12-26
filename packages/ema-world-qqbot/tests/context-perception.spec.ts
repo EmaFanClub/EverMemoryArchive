@@ -2,7 +2,7 @@ import {it,expect,vi} from "vitest";
 import {ContextPerception, SimpleEmaRouter, SqliteWorldStore, formatBatchToXml, type EmaCtx} from "@prism-shadow/EverMemoryArchive";
 import {createQQBotWorld} from "../src/index.js";
 
-function setup(){
+function setup(accepted?:Promise<boolean>){
  vi.useFakeTimers({toFake:["setTimeout","clearTimeout"]});
  const store=SqliteWorldStore.open(":memory:","qqbot");
  const live:string[]=[],queued:string[]=[],stages:string[]=[];
@@ -17,6 +17,7 @@ function setup(){
  });
  world.bindContextPerception(m=>{
   notices.push(m);
+  if(accepted)return {accepted,bind(){},supersede(){stages.push("superseded");}};
   return tracker.capture(scope,stage=>stages.push(stage));
  });
  const service=world.start({router:new SimpleEmaRouter(),inputBatcher:{push(m:{id:string}){queued.push(m.id);}}} as unknown as EmaCtx);
@@ -61,6 +62,33 @@ it("closed relay is a passive observation, not an input, a wake or permission; o
   x.relay("normal");await x.advance(1500);
   expect(x.live).toHaveLength(2);expect(x.queued).toHaveLength(2);
   expect(x.notices).toHaveLength(3);
+ }finally{x.close();}
+});
+it.each(["denied","rejected","accepted","official","stale"] as const)(
+ "only confirmed context suppresses a real open-window retry (%s)",async outcome=>{
+ const ack=Promise.withResolvers<boolean>(), x=setup(ack.promise);
+ try{
+  x.relay("follow",101);
+  if(outcome==="denied")ack.resolve(false);
+  await x.advance(10);
+  expect(x.queued).toEqual([]);
+  const official=await x.official(outcome==="official"?"follow":"other");
+  x.relay("follow",101,800,700,false);
+  await x.advance(900);
+  expect(x.queued).toEqual([official.id]);
+  x.relay("follow",101);x.relay("follow",101);
+  await x.advance(900);
+  if(outcome!=="denied")expect(x.queued).toEqual([official.id]);
+  if(outcome==="stale"){await x.advance(120001);ack.resolve(false);}
+  else if(outcome==="rejected")ack.reject(Error("IPC failed"));
+  else if(outcome!=="denied")ack.resolve(true);
+  await x.advance(1000);
+  const expected=outcome==="denied"||outcome==="rejected"
+    ? [official.id,expect.stringMatching(/^obs_flow_101_/)] : [official.id];
+  expect(x.queued).toEqual(expected);
+  expect(x.live).toEqual(expected);
+  expect(x.notices).toHaveLength(1);
+  expect(x.stages).toEqual(outcome==="official"?["superseded"]:[]);
  }finally{x.close();}
 });
 it("an observer replica arriving before the official envelope never steals a live turn",async()=>{

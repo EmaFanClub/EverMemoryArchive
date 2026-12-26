@@ -202,6 +202,27 @@ test("a World push refreshes the current task, not a second model turn",async()=
   } finally { await l.close(); }
 });
 
+test("a stale Room request still projects the completion carried by its reply once",async()=>{
+  let t=now;
+  const l=await fixture({now,clock:()=>t});
+  try {
+    const packet=(op,skill)=>({op,skill,client:"a".repeat(36),revision:l.habitat.revision,serial:l.dwelling.rev});
+    assert.ok((await l.signal(packet("house","lamp_dim"),t)).ok);
+    const stale=packet("serve","curtain_open");
+    t=l.dwelling.current.end;
+    // HD0 advances before checking the request. No separate timer push follows.
+    assert.ok(l.body.advance(t,t-now));
+    assert.equal((await l.signal(stale,t)).reason,"stale");
+    const frame=read(l.out);
+    assert.equal(read(l.store).dwelling.last.status,"completed");
+    assert.equal(frame.habitat.revision,l.habitat.revision);
+    assert.ok(!frame.home.active);
+    assert.equal((await l.signal(stale,t)).reason,"stale");
+    assert.equal(read(l.out).seq,frame.seq);
+    assert.equal(l.energy.meter(t).calls,0);
+  } finally { await l.close(); }
+});
+
 test("another visitor's World change does not grant a stale task a new menu",async()=>{
   let query,choice;
   const l=await fixture({now,observe:async({act})=>{

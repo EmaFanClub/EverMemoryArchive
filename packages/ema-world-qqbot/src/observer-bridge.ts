@@ -19,6 +19,7 @@ import type {
 } from "@prism-shadow/EverMemoryArchive/world-sdk";
 import {
   ObserverGroupContextBuffer,
+  type ObserverGroupContextMessage,
   QQBOT_OBSERVER_WAITING_NOTE,
   QQBOT_OFFICIAL_FACE_LIMIT_WARNING,
   extractObserverFacesFromPushPayload,
@@ -48,6 +49,8 @@ export interface QQBotObserverBridgeDeps {
   readonly onLiveFlowInbound: (input: EmaInput, groupOpenId: string, nowMs: number) => void;
 }
 
+type PendingObservation = { channel: string; sender: string; retry?: () => void };
+
 export class QQBotObserverBridge {
   readonly wsObserver: OneBotWsObserver;
   private readonly deps: QQBotObserverBridgeDeps;
@@ -58,7 +61,7 @@ export class QQBotObserverBridge {
   private contextSink?: ContextSink;
   bindContextPerception(sink: ContextSink) { this.contextSink = sink; }
   private readonly party: QQParty;
-  private readonly seenObserverFlowIds = new Set<string>();
+  private readonly seenObserverFlowIds = new Map<string, true | PendingObservation>();
   private observerPushCount = 0;
   private observerLiveFlowForwardedCount = 0;
 
@@ -102,6 +105,7 @@ export class QQBotObserverBridge {
   dispose(): void {
     this.observerContext.clear();
     this.contextSink = undefined;
+    this.seenObserverFlowIds.clear();
     this.boundPairs.dispose();
     this.party.dispose();
     this.wsObserver.dispose();
@@ -470,14 +474,7 @@ export class QQBotObserverBridge {
   }
 
   private maybeForwardLiveFlow(
-    ctxMsg: {
-      groupId: string;
-      userId: string;
-      senderName: string;
-      text: string;
-      messageId: string;
-      eventTime: number;
-    },
+    ctxMsg: ObserverGroupContextMessage,
     rawBody: unknown,
     nowMs: number,
     attention?: PartyAttention,
@@ -506,13 +503,25 @@ export class QQBotObserverBridge {
         const receipt=this.contextSink({channel:mapped.channelId,sender:"obs:"+ctxMsg.userId,reason:"reply-unavailable"});
         if(!receipt)return;
         this.contextHandles.set(stored,receipt);
-        this.remember(key);
-        // Do not suppress an official delivery just because we saw it first.
-        const {groupId,messageId}=ctxMsg;
-        this.boundPairs.accept(mapped.channelId,ctxMsg.userId,ctxMsg.text,ctxMsg.eventTime,nowMs,undefined,()=>{
-          receipt.supersede();
-          this.observerContext.forget(groupId,messageId);
-        });
+        const confirmed=()=>{
+          this.remember(key);
+          // A matching official message may already have arrived during the IPC call.
+          const {groupId,messageId}=ctxMsg;
+          this.boundPairs.accept(mapped.channelId,ctxMsg.userId,ctxMsg.text,ctxMsg.eventTime,nowMs,undefined,()=>{
+            receipt.supersede();
+            this.observerContext.forget(groupId,messageId);
+          });
+        };
+        if(!receipt.accepted)return confirmed();
+        const pending:PendingObservation={channel:mapped.channelId,sender:ctxMsg.userId};
+        this.remember(key,pending);
+        void receipt.accepted.catch(()=>false).then(accepted=>{
+          if(this.seenObserverFlowIds.get(key)!==pending)return;
+          if(accepted)return confirmed();
+          this.seenObserverFlowIds.delete(key);
+          this.contextHandles.delete(stored);
+          pending.retry?.();
+        }).catch(error=>this.deps.onError?.(error));
       } catch { /* context is still valid when telemetry is offline */ }
       return;
     }
@@ -574,9 +583,23 @@ export class QQBotObserverBridge {
     const dedupeKey = ctxMsg.messageId
       ? `msg:${ctxMsg.groupId}:${ctxMsg.messageId}`
       : `txt:${ctxMsg.groupId}:${ctxMsg.userId}:${Math.floor(nowMs / 2000)}:${content.slice(0, 40)}`;
-    if (this.seenObserverFlowIds.has(dedupeKey)) {
-      if (stored && attention?.action !== "context" && bound && Object.values(bound).includes(ctxMsg.userId)) {
-        this.observerContext.forget(ctxMsg.groupId, ctxMsg.messageId);
+    const seen = this.seenObserverFlowIds.get(dedupeKey);
+    if (seen) {
+      if (attention?.action !== "context" && bound && Object.values(bound).includes(ctxMsg.userId)) {
+        if (stored) this.observerContext.forget(ctxMsg.groupId, ctxMsg.messageId);
+        // Hold only a fresh, authenticated delivery, never the closed-window original.
+        if (seen === true || seen.channel !== mapped.channelId || seen.sender !== ctxMsg.userId) return;
+        seen.retry ??= () => {
+          const cfg = this.deps.getConfig();
+          if (!cfg.observerBotUserId || cfg.observerBotUserId === ctxMsg.userId ||
+              !Object.values(cfg.observerUserMap ?? {}).includes(ctxMsg.userId) ||
+              !this.getEffectiveObserverContextLimit() ||
+              this.resolveOfficialChannelForObserverGroup(ctxMsg.groupId)?.channelId !== seen.channel) return;
+          // Re-evaluate audience, freshness and the live reply window after IPC.
+          const now = this.deps.now();
+          const current = this.party.observe(cfg, seen.channel, ctxMsg, rawBody, now);
+          this.maybeForwardLiveFlow(ctxMsg, rawBody, now, current);
+        };
       }
       return;
     }
@@ -635,10 +658,10 @@ export class QQBotObserverBridge {
     forward();
   }
 
-  private remember(key:string){
-    this.seenObserverFlowIds.add(key);
+  private remember(key:string, state:true | PendingObservation=true){
+    this.seenObserverFlowIds.set(key,state);
     if (this.seenObserverFlowIds.size > 300) {
-      const oldest = this.seenObserverFlowIds.values().next().value;
+      const oldest = this.seenObserverFlowIds.keys().next().value;
       if (oldest) this.seenObserverFlowIds.delete(oldest);
     }
   }

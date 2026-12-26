@@ -9,100 +9,159 @@ const core = "packages/ema/src/",
 const packages = {
   "use-ema": [
     "接入",
-    "把 EMA 接入 Penguin 宿主，装配角色与工坊，管理 World 和 Room 子进程。",
-    "use-ema 是接入包。插件安装或装配完成不代表每个角色已在线。",
+    "在 Penguin 中运行 EMA 工坊和角色，管理世界服务（World）与房间界面（Room）两个子进程。",
+    "UseEmaPlugin 收集角色卡和世界适配器，把来信交给对应角色。宿主启动 World，访客打开房间时再按需启动 Room。",
     "boot",
   ],
   "ema-world-room": [
     "入口",
-    "在工作台打开本机已配对的 Room。",
-    "房间工作台通过 UseEmaPlugin.rooms 取得启动函数，不驱动角色。",
+    "核对本机配对信息，为工作台打开对应角色的房间（Room）。",
+    "房间插件通过 UseEmaPlugin.rooms 取得启动函数。它把启动方案交给宿主，等 Room 就绪后取回本次访问地址。角色仍由宿主管理。",
     "boot",
   ],
   "ema-world-qqbot": [
     "世界",
-    "将 QQ 事件交给已绑定的角色，接收发送结果。",
-    "工厂注入的 onInbound 才通向托管队列。平台确认不能用模型草稿代替。",
+    "接收 QQ 私聊和群消息，按频道发送或撤回消息。",
+    "适配器通过 onInbound 把来信交给宿主排队。入队只说明已接收；回复发出后，QQ 返回的消息编号才是发送凭据。",
     "world",
   ],
   "ema-world-bilibili": [
     "世界",
-    "提供 Bilibili 浏览、登录、视听和平台动作。",
-    "注册 World 不等于已观看。浏览器连接、预算和本轮感知要分别判断。",
+    "读取 B 站频道和视频，按请求分析画面、声音或提交平台操作。",
+    "适配器把视频资料和视听结果分开返回。标题和简介来自详情页；画面或声音的观察结果另有取样方式、缓存和用量信息。",
     "world",
   ],
   "ema-world-web": [
     "世界",
-    "提供 Web 聊天空间、历史与订阅。",
-    "Web 会话和事件记录属于 World，不能用来替代 Actor 会话提交。",
+    "接收 Web 聊天室的消息、触碰和设备数据，提供历史查询与事件订阅。",
+    "Web 聊天室按会话把事件写入 SQLite，向订阅者推送发布的消息和表情。入站接口返回事件编号，确认聊天室已接收。默认宿主不把这些事件派给角色。",
     "world",
   ],
   "ema-real-world": [
     "世界",
-    "经授权向其他 World 提供本地时间、天气与室外信息。",
-    "管理路由与面向 World 的只读端口分离。没有伴侣聊天入口。",
+    "按授权向其他世界提供当地时间、天气和室外温湿度。",
+    "所有者在现实世界工作台配置数据源，在 EMA 工坊逐项审批。适配器通过只读端口返回申请方获准读取的字段。",
     "world",
   ],
   "ema-persona-aoi-rei": [
     "角色卡",
-    "贡献苍星怜的人格素材目录。",
-    "素材、导入后的项目副本与运行中的 Actor 是三个不同对象。",
+    "向工坊提供苍星怜的角色卡和素材。",
+    "插件登记角色标识 aoi_rei 和显示名，工坊通过绑定函数取得包内只读素材目录。导入后的角色存档由项目管理。",
     "actor",
   ],
   "ema-persona-sakana": [
     "角色卡",
-    "贡献 Sakana 的人格素材目录。",
-    "安装角色卡不自动创建对话或启动生活。",
+    "向工坊提供大肥鱼（Sakana）的角色卡和素材。",
+    "插件登记角色标识 sakana-kawaii 和显示名，工坊通过绑定函数取得包内只读素材目录。导入后的角色存档由项目管理。",
     "actor",
   ],
   ema: [
     "核心",
-    "提供感知、注意力、Actor Session、记忆、World SDK、训练和命令行。",
-    "核心声明契约，平台适配器由 World 加载。CLI 是客户端，不另起宿主。",
+    "处理角色的感知、注意力、会话与记忆，提供世界适配器开发接口、训练工具和命令行。",
+    "核心把现场变化整理成可供角色判断的观察，按已提交的记录重建会话上下文。平台插件通过世界开发接口（World SDK）接入，由 World 子进程加载。",
     "actor",
   ],
 };
 
 // Include the public DI table plus the runtime contracts used at the boundaries in the handbook.
 const contracts = [
-  [host + "index.ts", "PenguinPaths PenguinAppData PenguinSetupUsage", "boot"],
-  [
-    host + "persona-contract.ts",
-    "EmaPersonaRegistry EmaPersonaRegistrySlots EmaPersonaCardContribution EmaPersonaCardBundle",
-    "boot",
-  ],
-  [
-    host + "world-contract.ts",
-    "EmaWorldPluginRegistry EmaWorldPluginRegistrySlots EmaWorldContribution EmaWorldFactoryDeps EmaWorldCompanionDispatchRequest EmaWorldCompanionDispatchResult EmaWorldMediaEnrichRequest",
-    "world",
-  ],
-  [
-    core + "interfaces.ts",
-    "EmaActor EmaWorld EmaCtx EmaInput EmaInputBatcher EmaRouter Disposable",
-    "world",
-  ],
-  [core + "senses/types.ts", "EmaTtsSynthesizer", "world"],
-  [core + "world-access.ts", "WorldAccessPort", "world"],
-  ["packages/ema-world-bilibili/src/media-sense.ts", "BilibiliMediaSenseResult", "world"],
-  [core + "world-hub.ts", "SharedWorldHub", "boot"],
-  [host + "world-ipc.ts", "WorldCalls HostCalls", "boot"],
-  [core + "cognition/attention.ts", "AttentionState", "attention"],
-  [core + "cognition/world-attention.ts", "VisibleChange AttentionEvidence AttentionSample AttentionOpportunity", "attention"],
-  [host + "services/actor-host.ts", "ActorStatus", "attention"],
-  ["packages/ema/runtime/actor/managed.d.mts", "ActorPort WorldObservation", "attention"],
-  [core + "world-state.ts", "WorldState", "world"],
-  [host + "services/actor-actions.ts", "Act", "actor"],
-  [host + "world-client.ts", "OpenScene", "world"],
-  [core + "cognition/actor-session.ts", "ActorSession ActorAudience", "actor"],
-  [core + "cognition/actor-memory.ts", "ActorMessage ActorScene", "memory"],
-  [core + "cognition/actor-turn.ts", "ActorFrame ActorBinding", "actor"],
-  [
-    core + "cognition/types.ts",
-    "LiveConversationTurn MemoryItem SceneMemoryIndexItem EpochMemoryIndexItem CompanionCognitiveState",
-    "memory",
-  ],
-  [host + "services/chat-session.ts", "PersonaChatSession PersonaChatMessage", "actor"],
-  [host + "services/companion-runtime.ts", "CompanionRuntime CompanionRuntimeDeps", "resources"],
+  [host + "index.ts", "boot", {
+    PenguinPaths: "Penguin 向插件提供的数据根目录。",
+    PenguinAppData: "按项目和应用标识查询数据、缓存和状态目录。",
+    PenguinSetupUsage: "按项目、会话和时间范围查询每日费用。",
+  }],
+  [host + "persona-contract.ts", "boot", {
+    EmaPersonaRegistry: "列出已收集的角色卡，或按角色标识查找一张卡。",
+    EmaPersonaRegistrySlots: "规定角色卡插件向宿主提交哪些信息和素材读取函数。",
+    EmaPersonaCardContribution: "工坊展示角色卡所需的标识、名称和简介。",
+    EmaPersonaCardBundle: "角色卡插件返回的只读素材目录及来源包名。",
+  }],
+  [host + "world-contract.ts", "world", {
+    EmaWorldPluginRegistry: "列出世界插件的声明，或按世界标识查询一项声明。",
+    EmaWorldPluginRegistrySlots: "分别接收世界适配器的模块来源和房间插件的启动回调。",
+    EmaWorldContribution: "世界插件声明的标识、能力、配置项及可申请的跨世界操作。",
+    EmaWorldFactoryDeps: "创建适配器时传入的配置、存储和可选的来信、媒体处理函数。",
+    EmaWorldCompanionDispatchRequest: "适配器交给宿主的来信，包含来源频道、说话人、内容和可选的接收角色。",
+    EmaWorldCompanionDispatchResult: "宿主返回接收角色和处理状态，适配器据此判断由谁发送回复。",
+    EmaWorldMediaEnrichRequest: "按原消息编号补交迟到的附件和摘要。",
+  }],
+  [core + "interfaces.ts", "world", {
+    EmaActor: "角色与世界交互时使用的身份和会话标识。",
+    EmaWorld: "世界适配器的启动、交互与资源释放接口。",
+    EmaCtx: "适配器启动时取得的路由器和可选服务。托管模式下输入队列留在宿主。",
+    EmaInput: "带有来源、发送者、时间和消息编号的输入事件，可附带媒体。",
+    EmaInputBatcher: "接收单条输入，在一批消息就绪时通知订阅者。",
+    EmaRouter: "按路径前缀登记处理器，读取资源或列出已登记的路由。",
+    Disposable: "调用 dispose 结束订阅或释放相应资源。",
+  }],
+  [core + "senses/types.ts", "world", {
+    EmaTtsSynthesizer: "查询语音服务状态，或把文字合成为语音。",
+  }],
+  [core + "world-access.ts", "world", {
+    WorldAccessPort: "世界通过此端口提供操作、申请访问或使用已获准的操作。",
+  }],
+  ["packages/ema-world-bilibili/src/media-sense.ts", "world", {
+    BilibiliMediaSenseResult: "B 站视听请求的结果，含处理方式、成功状态和可用的观察内容。",
+  }],
+  [core + "world-hub.ts", "boot", {
+    SharedWorldHub: "World 子进程集中管理适配器、访问权限、动作和路由的对象。",
+  }],
+  [host + "world-ipc.ts", "boot", {
+    WorldCalls: "宿主调用 World 子进程，启动适配器、转交请求或操作现场。",
+    HostCalls: "World 子进程回调宿主，报告现场变化、递交来信或核对回复条件。",
+  }],
+  [core + "cognition/attention.ts", "attention", {
+    AttentionState: "用于决定下次观察时机的忙闲状态、时限和近期调用记录。",
+  }],
+  [core + "cognition/world-attention.ts", "attention", {
+    VisibleChange: "一件可见物件的某项属性在变化前后的值。",
+    AttentionEvidence: "把目标与交付、牵挂或经历关联起来的限时线索。",
+    AttentionSample: "一次判断所用的可见目标、变化次数、相关线索和已用线索标识。",
+    AttentionOpportunity: "判断结果：有关联、多项变化或暂无机会，并列出匹配的线索。",
+  }],
+  [host + "services/actor-host.ts", "attention", {
+    ActorStatus: "宿主报告的角色托管状态、当前活动和下次检查时间。",
+  }],
+  ["packages/ema/runtime/actor/managed.d.mts", "attention", {
+    ActorPort: "宿主通过此端口通知角色有来信、转交房间请求或订阅现场变化。",
+    WorldObservation: "交给角色前台的观察事件、现场事实、可选动作和执行函数。",
+  }],
+  [core + "world-state.ts", "world", {
+    WorldState: "某一时刻的现场快照，列出角色位置、活动、物件和可选动作。",
+  }],
+  [host + "services/actor-actions.ts", "actor", {
+    Act: "接收动作标识及参数，返回当前任务的处理结果。",
+  }],
+  [host + "world-client.ts", "world", {
+    OpenScene: "打开居住场景，返回初始状态和用于发送请求、关闭场景的方法。",
+  }],
+  [core + "cognition/actor-session.ts", "actor", {
+    ActorSession: "记录角色会话标识、已处理到的消息位置和可复用的模型会话句柄。",
+    ActorAudience: "本轮交谈的世界、频道和可选范围，用于标明哪些经历发生在别处。",
+  }],
+  [core + "cognition/actor-memory.ts", "memory", {
+    ActorMessage: "聊天日志中的一条来信或角色回复，可带来源、批次和私密感受。",
+    ActorScene: "供本轮回忆的场景或时期摘要及关键事实。",
+  }],
+  [core + "cognition/actor-turn.ts", "actor", {
+    ActorFrame: "按角色汇集近期对话、记忆和生活经历，供本轮按篇幅选取。",
+    ActorBinding: "核对安装授权后得到的角色、项目、私有目录和来源信息。",
+  }],
+  [core + "cognition/types.ts", "memory", {
+    LiveConversationTurn: "供记忆整理使用的一轮对话，区分收到的内容、私密感受和实际发言。",
+    MemoryItem: "场景中单个回合的归档记录，区分输入、预测和提交结果。",
+    SceneMemoryIndexItem: "单个场景的索引，保存摘要、关键事实和可选的原始记录位置。",
+    EpochMemoryIndexItem: "多个场景合并后的时期摘要，保留来源场景标识。",
+    CompanionCognitiveState: "角色保存的人格、记忆索引和各会话的整理进度。",
+  }],
+  [host + "services/chat-session.ts", "actor", {
+    PersonaChatSession: "单个角色的聊天存档，包含消息列表、重置标识和会话进度。",
+    PersonaChatMessage: "带有消息编号的聊天记录，可附带表达方式和世界动作回执。",
+  }],
+  [host + "services/companion-runtime.ts", "resources", {
+    CompanionRuntime: "宿主接收来信、安排延后处理和协调记忆整理的服务。",
+    CompanionRuntimeDeps: "创建托管服务所需的数据目录、配置、媒体暂存区和可选的角色与世界接口。",
+  }],
 ];
 
 const code = (s) => "`" + s + "`";
@@ -132,15 +191,15 @@ const provide = (m) =>
     ([k, v]) => at(code(k), m.file, m.fields.get(k)) + " → " + iface(short(v)),
   );
 const slotInfo = {
-  "UseEmaPlugin.personas": "角色卡的元数据与素材工厂。被工坊收集，不是活跃角色列表。",
-  "UseEmaPlugin.worlds": "World 元数据和已安装模块的来源。只有 World 子进程调用 createWorld 并挂载适配器。",
-  "UseEmaPlugin.rooms": "房间工作台接收宿主插件提供的启动函数。工作台校验配对，宿主持有子进程。",
-  "PluginLibraryModule.cards": "插件库展示卡片，不会自动分配角色或启动服务。",
-  "PluginLibraryModule.skills": "交给宿主的技能目录。技能注册与命令权限分开。",
-  "PluginLibraryModule.workbenches": "工作台的名称与入口目录，供宿主展示。",
-  "HttpModule.routes": "用户侧 HTTP 路由组及挂载前缀。组内分派见 HTTP 索引。",
+  "UseEmaPlugin.personas": "角色卡插件交给工坊的是名称、标识和读取素材目录的函数。工坊据此列出可导入的角色卡。",
+  "UseEmaPlugin.worlds": "插件声明世界标识、能力和配置项，并提供已安装模块的地址。宿主收集这些信息，World 子进程调用 createWorld 创建适配器。",
+  "UseEmaPlugin.rooms": "房间插件登记一个接收启动函数的回调。宿主把启动函数交给插件，插件核对本机配对后再请求宿主打开 Room。",
+  "PluginLibraryModule.cards": "插件提供名称、简介和分类，Penguin 据此在插件库展示卡片。",
+  "PluginLibraryModule.skills": "插件提供技能名称和说明文件目录，供宿主加载。执行命令时仍需核对调用者的权限。",
+  "PluginLibraryModule.workbenches": "插件登记工作台名称和入口目录，Penguin 据此打开对应界面。",
+  "HttpModule.routes": "插件声明请求路径的公共前缀和认证要求。Penguin 按前缀把请求交给绑定的处理器。",
   "PluginCliCommandsProvider.commands":
-    "由 Penguin 命令行装配的命令。与核心 ema CLI 的分派表不同。",
+    "插件把命令名和处理函数交给 Penguin。以 penguin ema 开头的命令经此执行，独立的 ema 命令由核心包分派。",
 };
 
 export function catalog(ctx) {
@@ -215,10 +274,11 @@ export function catalog(ctx) {
     const [role, summary, boundary, guide] = packages[dir];
     return { dir, meta, role, summary, boundary, guide };
   });
-  const types = contracts.flatMap(([file, names, guide]) =>
-    names.split(" ").map((name) => ({
+  const types = contracts.flatMap(([file, guide, descriptions]) =>
+    Object.entries(descriptions).map(([name, purpose]) => ({
       file,
       name,
+      purpose,
       guide,
       dir: file.split("/")[1],
       node: declaration(file, name),
@@ -261,12 +321,12 @@ export function catalog(ctx) {
     "包",
     page(
       "工作区包",
-      "从各包的 package.json 读取导出和包关系。工作区依赖包括开发依赖；贡献槽是装配关系，不是 npm 依赖。",
+      "包是工作区中有独立 `package.json` 的代码或素材目录。按职责找到包后，打开目录名可查导出入口、插件模块和依赖。",
       "## 包与职责",
-      table(["目录", "角色", "边界"], all.map(summary)),
+      table(["目录", "类别", "职责"], all.map(summary)),
       "## 如何读依赖",
-      "工作区的 World 插件通过 SDK 使用核心，由宿主在启动时收集。插件向宿主贡献，不等于宿主静态导入插件。" +
-        link("查看贡献槽", "slots"),
+      "依赖来自包清单，包含开发依赖。宿主还通过贡献槽接收插件扩展。例如，QQ 插件依赖核心包 ema，同时向 use-ema 登记适配器。use-ema 无须把 QQ 插件列为依赖。" +
+        " " + link("贡献槽", "slots"),
     ),
   );
   for (const p of all) {
@@ -284,13 +344,13 @@ export function catalog(ctx) {
         meta.name,
         p.summary,
         "## 职责与边界",
-        p.boundary + " " + link("运行路径", guide),
+        p.boundary + " " + link("查看运行路径", guide),
         "## 入口与导出",
         [manifest, owned.length && fileLink("ifaces.json", "packages/" + dir + "/ifaces.json")]
           .filter(Boolean)
           .join(" · "),
         table(
-          ["导出", "源码", "构建入口"],
+          ["导出路径", "对应源码", "构建产物"],
           Object.entries(meta.exports).map(([k, v]) => {
             const entry = typeof v === "string" ? v : (v.default ?? v.import);
             const src = entry.replace(/^\.\/dist\//, "src/").replace(/\.js$/, ".ts");
@@ -308,7 +368,7 @@ export function catalog(ctx) {
         offered.length && list(offered),
         "## 工作区关系",
         "依赖：" + list(depends(p).map((q) => pkg(q.dir))),
-        "被依赖：" + list(all.filter((q) => depends(q).includes(p)).map((q) => pkg(q.dir))),
+        "依赖本包的工作区包：" + list(all.filter((q) => depends(q).includes(p)).map((q) => pkg(q.dir))),
       ),
       { file, line: read(file).split("\n").findIndex((s) => /"name"\s*:/.test(s)) + 1 },
     );
@@ -320,11 +380,11 @@ export function catalog(ctx) {
     "模块",
     page(
       "插件模块",
-      "按插件清单的 plugin.modules 列出可由宿主加载的模块。ActorHost 等服务由模块内部构造，不属于此清单。",
+      "模块是 Penguin 按插件清单 `ifaces.json` 的 `plugin.modules` 加载的类。模块通过贡献槽向宿主登记扩展。打开模块名可查它使用、提供的接口和绑定的实现。",
       "## 模块装配",
       table(
-        ["模块", "包", "贡献槽"],
-        modules.map((m) => [mod(m.name), pkg(m.dir), list(Object.keys(m.contributes).map(slot))]),
+        ["模块", "职责", "所属包", "贡献槽"],
+        modules.map((m) => [mod(m.name), packages[m.dir][1], pkg(m.dir), list(Object.keys(m.contributes).map(slot))]),
       ),
     ),
   );
@@ -342,10 +402,10 @@ export function catalog(ctx) {
           " · " +
           fileLink(code(m.name), m.file) +
           (m.setup ? " · " + fileLink(code(m.name + ".setup"), m.file) : ""),
-        packages[m.dir][1] + " " + packages[m.dir][2],
+        packages[m.dir][2],
         "## 注入与提供",
-        "@Use：" + list(use(m)),
-        "@Provide：" + list(provide(m)),
+        "使用的接口（`@Use`）：" + list(use(m)),
+        "提供的接口（`@Provide`）：" + list(provide(m)),
         accepted.length && "## 接收的扩展",
         accepted.length &&
           table(
@@ -377,8 +437,10 @@ export function catalog(ctx) {
       .map((m) => mod(m.name));
   const inventoryRows = (items) =>
     table(
-      ["接口", "声明包", "成员"],
-      items.map(({ name, dir, node }) => [iface(name), pkg(dir), (node.members ?? node.type?.members)?.length ?? "—"]),
+      ["接口或类型", "用途", "声明包", "成员数"],
+      items.map(({ name, purpose, dir, node }) => [
+        iface(name), purpose, pkg(dir), (node.members ?? node.type?.members)?.length ?? "—",
+      ]),
     );
   add(
     "interfaces",
@@ -386,10 +448,12 @@ export function catalog(ctx) {
     "接口",
     page(
       "接口与数据契约",
-      "第一组来自插件的 ifaces.json，第二组是运行路径用到的核心、宿主与 World 契约。签名取自当前源码，并非所有内部类型都是公共 API。",
+      "插件接口规定宿主和插件向彼此提供什么服务。运行时契约规定调用双方传入什么、返回什么。打开名称可查源码中的完整声明，包含内部类型。",
       "## 插件声明",
+      "这些接口登记在插件清单 `ifaces.json` 中。依赖注入指宿主把提供方的实现交给使用它的模块。",
       inventoryRows(types.filter((t) => pluginIfaces.has(t.name))),
       "## 运行时契约",
+      "例如，适配器用 `EmaInput` 表示一次输入，角色用 `ActorMessage` 记录已提交的对话。两者的来源字段可以对照，写入时机不同。",
       inventoryRows(types.filter((t) => !pluginIfaces.has(t.name))),
     ),
   );
@@ -405,13 +469,14 @@ export function catalog(ctx) {
       t.name,
       page(
         t.name,
+        t.purpose,
         list([pkg(t.dir), fileLink(code(t.name), t.file), link("相关运行路径", t.guide)]),
         wiring && "## 依赖注入",
         wiring &&
           "提供者：" +
             (providers.join(" · ") || "Penguin 宿主") +
-            "。消费者：" +
-            (consumers.join(" · ") || "本仓无直接 @Use 声明") +
+            "。使用方：" +
+            (consumers.join(" · ") || "工作区模块未通过 `@Use` 直接引用") +
             "。",
         regs.length && "贡献槽：" + list(regs),
         "## 源码声明",
@@ -438,10 +503,10 @@ export function catalog(ctx) {
     "贡献槽",
     page(
       "贡献槽",
-      "从接收方查贡献者。这里列出仓库中声明的关系，不是当前机器的启用清单。",
+      "贡献槽是模块接收扩展的入口。例如，多个世界插件都可把适配器登记到 `UseEmaPlugin.worlds`。贡献项数来自工作区声明，实际加载哪些插件取决于本机安装。",
       "## 扩展点",
       table(
-        ["槽", "接收方", "贡献项"],
+        ["槽", "接收方", "贡献项数"],
         rows.map(([key, items]) => [
           slot(key),
           registry.has(key) ? iface(registry.get(key)) : "Penguin",
@@ -508,9 +573,8 @@ export function catalog(ctx) {
     "运行时符号",
     page(
       "运行时符号",
-      "从实现反查运行路径。此处收录手册引用的声明，包括内部函数；它们并不都是对外导出的 API。包的导出边界见" +
-        link("工作区包", "packages") +
-        "。",
+      "符号指手册引用的函数、类、成员或类型。打开符号可定位源码声明，打开相关主题可回到它参与的运行步骤。每个包的详情页列出可供其他包导入的入口。" +
+        " " + link("工作区包", "packages"),
       ...[...sections].map(
         ([name, items]) => "## " + name + "\n\n" + table(["源码符号", "所属包", "相关主题"], items),
       ),

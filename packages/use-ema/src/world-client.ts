@@ -58,7 +58,9 @@ export class WorldProcess {
       media: companion.enrichPendingMessage,
       observe(id, ref, notice) {
         const handle = companion.perceptionFor(id).observe(notice);
-        if (handle) receipts.set(ref, handle);
+        if (!handle) return false;
+        receipts.set(ref, handle);
+        return true;
       },
       drop(ref, superseded) {
         const handle = receipts.get(ref);

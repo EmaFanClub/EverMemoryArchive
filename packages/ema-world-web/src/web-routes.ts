@@ -394,12 +394,8 @@ export function registerWebWorldRoutes(ctx: EmaCtx, host: WebWorldRouteHost): Di
     // Never trust caller-supplied `id` over HTTP to prevent cross-session message overwrite.
     const { id: _ignoredId, ...safeBody } = body;
     const input = host.ingest(safeBody);
-    return {
-      success: true,
-      eventId: input.id,
-      partId: input.partId,
-      batched: true,
-    };
+    // The optional batcher has no acknowledgement; this receipt covers Web ingestion only.
+    return { success: true, eventId: input.id, partId: input.partId };
   };
 
   serve(`${base}/input`, handleInputIngest, "WebWorld inbound input ingestion");

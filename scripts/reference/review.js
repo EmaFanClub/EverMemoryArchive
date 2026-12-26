@@ -142,7 +142,7 @@ function reviewTools() {
       row.append(node("strong", title), value ? totals(value) : "缺少基线");
       panel.append(row);
     }
-    panel.append(box("subtle", "按 Git 增删行计。Reference 含手册、图和生成器；代码含测试，不重复计入 Reference。全仓含其他文本。未跟踪只计入前两类。"));
+    panel.append(box("subtle", "Reference 统计手册、图和生成器，代码统计其余源码和测试。全仓还包括其他已跟踪文本。符合条件的未跟踪文件按新增行计入所属类别和全仓。"));
     if (shallow) panel.append(box("subtle", "当前为浅克隆，历史不完整。"));
     const links = box("evidence");
     links.append(jump("changes:commit:worktree", "工作树差异"), jump("changes:recent", "最近 " + recent.length + " 次 Reference 提交 ↓"));

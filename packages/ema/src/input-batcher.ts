@@ -24,6 +24,8 @@ import type { EmaAttachment, EmaInput, EmaInputBatcher, Disposable } from "./int
 export type ContextNotice = Readonly<{ channel:string; sender:string; reason:"reply-unavailable" }>;
 export type ContextStage = "observed"|"included"|"contextReturned"|"contextFailed"|"superseded";
 export interface ContextHandle {
+  /** A remote sink confirms admission asynchronously. A local handle is already accepted. */
+  readonly accepted?: Promise<boolean>;
   bind(line:object):void;
   supersede():void;
   /** The original ephemeral buffer item was evicted. */

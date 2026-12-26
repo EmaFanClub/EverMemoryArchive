@@ -272,7 +272,8 @@ it("settles usage but does not commit a stale audience after the model has answe
 it("never writes session policy or leaves a command bound after an interrupted observation", async () => {
   const f=fixture();
   await f.inbound();
-  const before=f.chat().actorSession;
+  const before=f.chat().actorSession!;
+  delete before.handle;
   const who={agentId:id,sessionId:"live",projectId:"default_project",isAdmin:false,userId:"me"};
   f.control.during=async()=>{
     await expect(f.actions.invoke({...who,agentId:"other"},"rest")).rejects.toThrow("No active");
@@ -281,20 +282,25 @@ it("never writes session policy or leaves a command bound after an interrupted o
     expect(await f.actions.invoke(who,"rest")).toMatchObject({stage:"completed"});
   };
   f.control.drop=true;
-  await expect(f.tick()).rejects.toThrow();
+  await expect(f.tick()).rejects.toThrow("SSE stream closed");
   expect(f.act).toHaveBeenCalledExactlyOnceWith("rest");
   await expect(f.actions.invoke(who,"rest")).rejects.toThrow("No active");
   expect(f.chat().actorSession).toEqual(before);
+  f.control.during=async()=>{
+    await expect(f.actions.invoke(who,"rest")).rejects.toThrow("No active");
+  };
   await f.inbound();
-  expect(f.tasks.map(t=>[t.session,t.mode])).toEqual(Array(3).fill(["live","read-only"]));
+  expect(f.tasks.map(t=>t.session)).toEqual(["live","live","restored2"]);
+  expect(f.tasks.every(t=>t.mode==="read-only")).toBe(true);
   expect(f.policies).toEqual([]);
   expect(f.tasks[1].text).not.toMatch(/<Action|<OS>|intent=|无工具/);
 });
 
-it("releases the scene on owner cancellation and keeps the previous session available",async()=>{
+it("releases the scene on cancellation without resuming the interrupted transport",async()=>{
   const f=fixture(), abort=new AbortController();
   await f.inbound();
-  const prior=f.chat().actorSession;
+  const prior=f.chat().actorSession!;
+  delete prior.handle;
   const who={agentId:id,sessionId:"live",projectId:"default_project",isAdmin:false,userId:"me"};
   f.owner.signal=abort.signal;
   f.control.during=async()=>{
@@ -306,8 +312,42 @@ it("releases the scene on owner cancellation and keeps the previous session avai
   await expect(f.actions.invoke(who,"rest")).rejects.toThrow("No active");
   expect(f.chat().actorSession).toEqual(prior);
   await f.inbound();
-  expect(f.tasks.map(t=>t.session)).toEqual(["live","live","live"]);
+  expect(f.tasks.map(t=>t.session)).toEqual(["live","live","restored2"]);
   expect(f.policies).toEqual([]);
+});
+
+it.each(["preflight","unknown","commit","silent"])("only resumes a clean handle after %s",async fault=>{
+  const f=fixture();
+  await f.inbound(channel,"committed-A");
+  const before=f.chat(), accepted=vi.fn();
+  const ctx=await resolveActorContext(id,f.dir,{globalCfg:f.cfg,runtime:{dataRoot:home,actors:f.owner.actors},
+    provider:"custom",modelId:"offline"});
+  f.control.during=async()=>{
+    // A new reader (even after a crash) must not see an in-flight handle.
+    expect(f.chat().actorSession).not.toHaveProperty("handle");
+    if(fault==="unknown")throw Error("response lost");
+  };
+  const pending=runForeground(ctx,{world,channel,prompt:"uncommitted-B"},{
+    beforeSubmit(){if(fault==="preflight")throw Error("budget");},onSubmitted:accepted,
+  });
+  if(fault==="preflight"||fault==="unknown"){
+    await expect(pending).rejects.toThrow(fault==="preflight"?"budget":"response lost");
+    f.control.during=undefined;
+    expect(accepted).not.toHaveBeenCalled();
+  }else{
+    const turn=await pending;
+    expect(accepted).toHaveBeenCalledOnce();
+    if(fault==="silent")turn.commit();
+    else expect(()=>turn.commit(()=>{throw Error("failed append")})).toThrow();
+  }
+  const clean=fault==="preflight"||fault==="silent";
+  if(!clean)delete before.actorSession!.handle;
+  expect(f.chat()).toEqual(before);
+  await f.studio();
+  expect(f.tasks.at(-1)!.session).toBe(clean?"live":"restored2");
+  if(!clean)expect(f.tasks.at(-1)!.text).toContain("committed-A");
+  expect(f.tasks.at(-1)!.text).not.toContain("uncommitted-B");
+  expect(f.chat().actorSession?.id).toBe(before.actorSession?.id);
 });
 
 it("leaves ordinary approvals to Penguin and preserves the explicit test firewall",async()=>{
@@ -532,6 +572,7 @@ it("checks installation changes during a task, on the next task and after revoca
   const before=f.chat().actorSession!;
   f.control.during=async()=>{writeFileSync(path,JSON.stringify({...f.grant,source:actorDigest("replacement")}))};
   await expect(f.inbound()).rejects.toThrow("invalid_binding");
+  delete before.handle;
   expect(f.chat().actorSession).toEqual(before);
   await f.inbound();
   unlinkSync(path);

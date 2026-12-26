@@ -27,10 +27,11 @@ export function createWorld({ dbPath, dispatchToCompanion, enrichPendingMessage 
           return { ok: true, status: { gatewayState: "ready", appId: body.appId } };
         }),
         router.serve("/world/qqbot/incoming", async () => {
+          const other = observe({ channel: "group", sender: "unmapped", reason: "reply-unavailable" });
           receipt = observe({ channel: "group", sender: "sender", reason: "reply-unavailable" });
           const reply = await dispatchToCompanion({ channelId: "group", senderName: "sender", content: "hello" });
           const media = await enrichPendingMessage({ channelId: "group", messageId: "item" });
-          return { reply, media };
+          return { reply, media, accepted: await receipt?.accepted, unmapped: await other?.accepted };
         }),
         router.serve("/world/qqbot/ack", async () => {
           if (!await available("group")) return false;

@@ -43,7 +43,7 @@ export interface HostCalls {
   physical(id: number, frame: object | null): void;
   dispatch(input: EmaWorldCompanionDispatchRequest): EmaWorldCompanionDispatchResult | null;
   media(input: EmaWorldMediaEnrichRequest): { updatedInPlace: boolean } | null;
-  observe(id: string, ref: number, notice: ContextNotice): void;
+  observe(id: string, ref: number, notice: ContextNotice): boolean;
   drop(ref: number, superseded: boolean): void;
   available(id: string, channel: string): boolean;
   prepare(id: string, channel: string, passive: boolean, via?: "phone" | "computer"): number;

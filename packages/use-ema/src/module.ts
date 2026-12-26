@@ -29,7 +29,7 @@ import {
   updatePersonaAvatar,
   updatePersonaProfile,
 } from "./services/persona-store.js";
-import { ChatArchiveError, readSavedChat, enqueueCompanionTurn, ensureRegisteredPenguinAgent, getPersonaChatState, resetPersonaChatState, type PersonaChatMessage } from "./services/chat-session.js";
+import { ChatArchiveError, readSavedChat, enqueueCompanionTurn, ensureRegisteredPenguinAgent, getPersonaChatState, resetPersonaChatState } from "./services/chat-session.js";
 import { handleArchiveAndBackupRoute } from "./routes/archive-backup.js";
 import { handleWorldAndBudgetRoute } from "./routes/world-budget.js";
 
@@ -506,32 +506,13 @@ export async function handleWorkbenchRequest(
       const id=assertSafeId(b.id,"persona id");
       const project=assertSafeId(b.projectId,"projectId");
       if(!personaExists(id,personasDir))return {status:404,body:{state:"invalid"}};
-      const text=(m:PersonaChatMessage)=>m.text?.trim()||(m.action?.trim()?"（"+m.action.trim()+"）":"");
-      const fetchPair=(key:string)=>{
-        const messages=readSavedChat(id,personasDir)?.messages??[];
-        const i=messages.findIndex((input,index)=>{
-          if(input.id!=="msg_u_"+key||input.role!=="user")return false;
-          const origin=privateOrigin(input.world,input.channel),reply=messages[index+1];
-          return (origin==="hd0"||origin==="studio")&&reply?.role==="companion"&&
-            reply.speaker===id&&reply.id==="msg_c_"+key&&
-            reply.world===input.world&&reply.channel===input.channel;
-        });
-        if(i!==-1)return {say:text(messages[i+1])};
-        return undefined;
-      };
       const words=b.op==="send"?b.message!.trim():undefined;
       let eyes:SightReceipt|undefined;
-      // Keep the original nonce namespace. A text-only retry is still a Room turn.
-      const receipt=await turnReceipt(path.join(personasDir,id),"studio:"+project,b.turnId,words,fetchPair,async key=>{
-        const result=await sendPersonaChatMessage(id,words!,host,personasDir,{
+      const {receipt}=await privateTurn(personasDir,id,"hd0",project,b.turnId,words,key=>
+        sendPersonaChatMessage(id,words!,host,personasDir,{
           projectId:project,room:roomView(b.room),fromRoom:true,runtime,globalCfg,receiptKey:key,
           ...(b.channel?{viewChannel:{channel:b.channel,turn:b.turnId!,report:(v:SightReceipt)=>{eyes=v}}}:{}),
-        });
-        const saved=fetchPair(key);
-        if(!saved)throw Error("Reply not committed");
-        return {say:saved.say, motion:result.motion, delivery:result.reply.delivery,
-          voiceId:result.reply.text?.trim()?result.reply.id:undefined};
-      });
+        }));
       return {status:200,body:{...receipt,turnId:b.turnId,version:1,...(eyes&&receipt.state==="done"&&!receipt.recovered?{eyes}:{})}};
     } catch {
       return {status:503,body:{state:"uncertain"}};
@@ -563,6 +544,7 @@ export async function handleWorkbenchRequest(
       id?: string;
       message?: string;
       text?: string;
+      turnId?: string;
       room?: unknown;
       reset?: boolean;
       action?: string;
@@ -600,7 +582,8 @@ export async function handleWorkbenchRequest(
       return { status: 400, body: { error: "Missing required 'message' parameter." } };
     }
     try {
-      const res = await sendPersonaChatMessage(safeId, msgText, host, personasDir, {
+      const send = (receiptKey?: string) => sendPersonaChatMessage(safeId, msgText, host, personasDir, {
+        receiptKey,
         room: roomView(body.room),
         fromRoom: body.room != null,
         provider: body.provider,
@@ -609,7 +592,19 @@ export async function handleWorkbenchRequest(
         runtime,
         globalCfg,
       });
-      return { status: 200, body: { success: true, ...res } };
+      if (body.turnId === undefined) return { status: 200, body: { success: true, ...await send() } };
+      if (typeof body.turnId !== "string" || body.room != null || typeof body.id !== "string" || !body.id.trim() ||
+          typeof body.projectId !== "string" || !body.projectId)
+        return { status: 400, body: { state: "invalid" } };
+      const project = assertSafeId(body.projectId, "projectId");
+      if (project !== body.projectId) return { status: 400, body: { state: "invalid" } };
+      const { receipt, result } = await privateTurn(personasDir, safeId, "webui", project, body.turnId, msgText, send);
+      if (receipt.state !== "done") {
+        const { state } = receipt;
+        const status = state === "invalid" ? 400 : state === "uncertain" ? 503 : state === "failed" ? 500 : 409;
+        return { status, body: { state } };
+      }
+      return { status: 200, body: { success: true, ...result, recovered: receipt.recovered } };
     } catch (err: unknown) {
       if (err instanceof ChatArchiveError) return { status: err.status, body: { error: err.message, code: err.code } };
       const msg = toErrorMessage(err);
@@ -644,4 +639,39 @@ export async function handleWorkbenchRequest(
       error: `Route not found: ${req.method} ${req.path}`,
     },
   };
+}
+
+// The journal claims one request. Only the Actor log can supply a reply.
+type ChatResult = Awaited<ReturnType<typeof sendPersonaChatMessage>>;
+async function privateTurn(
+  personasDir: string, id: string, source: "webui" | "hd0", project: string,
+  turnId: string, words: string | undefined, send: (key: string) => Promise<ChatResult>,
+) {
+  // Preserve the Room nonce namespace, even for speech without a scene.
+  const scope = (source === "hd0" ? "studio:" : "webui:") + project;
+  let result: ChatResult | undefined;
+  const read = (key: string) => {
+    const chat = readSavedChat(id, personasDir);
+    if (!chat) return;
+    const i = chat.messages.findIndex((input, index) => {
+      if (input.id !== "msg_u_" + key || input.role !== "user") return false;
+      const origin = privateOrigin(input.world, input.channel), reply = chat.messages[index + 1];
+      return (origin === source || (source === "hd0" && origin === "studio")) &&
+        reply?.role === "companion" && reply.speaker === id && reply.id === "msg_c_" + key &&
+        reply.world === input.world && reply.channel === input.channel;
+    });
+    if (i < 0) return;
+    const reply = chat.messages[i + 1];
+    result = { chat, reply };
+    return { say: reply.text?.trim() || (reply.action?.trim() ? "（" + reply.action.trim() + "）" : "") };
+  };
+  const receipt = await turnReceipt(path.join(personasDir, id), scope, turnId, words, read, async key => {
+    const sent = await send(key);
+    const saved = read(key);
+    if (!saved) throw Error("Reply not committed");
+    result = sent;
+    return { say: saved.say, motion: sent.motion, delivery: sent.reply.delivery,
+      voiceId: sent.reply.text?.trim() ? sent.reply.id : undefined };
+  });
+  return { receipt, result };
 }

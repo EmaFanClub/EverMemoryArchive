@@ -1,41 +1,48 @@
 # 资源与退出
 
-**关房间**只结束这次观看，角色和 World 仍可继续运行。**暂停角色**会中断这个角色的观察，关闭其场景和绑定的本机实况，释放存档写锁；其他角色不受影响。
-
-**卸载插件**才会同时要求所有托管角色、World 和 Room 停止。5 秒是宿主强制终止卡住的子进程前的等待时间，不保证所有资源在 5 秒内释放。查文件位置、写入者和恢复依据，见[存储与恢复](storage.md)。
+资源随持有它的组件释放。Room 退出只解除这次访问；暂停角色会关闭该角色的场景和存档写锁；插件卸载才同时停止所有托管角色和两个子进程。进程的启动依赖见[宿主与启动](boot.md)，磁盘上保留的记录见[存储与恢复](storage.md)。
 
 ## 生命周期表
 
-| 资源 | 取得与持有 | 结束或移交 |
+| 资源 | 持有者与存期 | 释放条件 |
 | --- | --- | --- |
-| 角色存档写锁 `writer.sqlite` | [`acquireArchiveWriter`](../../packages/ema/src/archive-writer.ts) 在恢复前取得；`ActorRuntime` 持有 | [`ActorRuntime.close`](../../packages/ema/runtime/actor/service.mjs) 撤销等待和观察者，等在途操作结束，按绑定和回合状态决定是否保存进度，最后关闭场景并释放租约 |
-| 托管角色（Penguin 进程内） | [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 按角色持有 worker 和启停转换链 | 暂停或关闭时中断在途观察并等待对应 `close` |
-| Room、World 子进程 | [`ownChild`](../../packages/use-ema/src/children.ts) 保存进程句柄、IPC 和退出 Promise | 宿主卸载先断 IPC。正常退出等 exit，卡住的子进程在 5 秒后强制终止。父进程异常消失时，两个子进程各自监听 disconnect |
-| 当次工具绑定 | [`ActorActions.open`](../../packages/use-ema/src/services/actor-actions.ts) 在提交前关联本次实际使用的 Session | [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 在成功、失败和取消后解除；插件卸载时撤销登记，不重写权限 |
-| 前台回合与归档写锁 | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 和 [`withArchiveLock`](../../packages/use-ema/src/services/chat-session.ts) | 回合和短写各自在 `finally` 关闭 SQLite；前者覆盖推理，后者不等网络 |
-| World 注册与启动句柄 | [`createWorldHubInstance`](../../packages/ema/src/world-hub.ts) 持有注册、授权端口、操作和 `start` 返回的句柄 | Hub 逆序释放；World 再关闭账本和按需打开的插件存储 |
-| HD0 物理进度 | [`WorldProcess.openScene`](../../packages/use-ema/src/world-client.ts) 分配每次打开独有的句柄。[这里的 HD0](../../packages/ema/runtime/hd0/world.mjs) 只为正在执行的工作计时 | 关场景清除定时器；旧句柄不能向新绑定投递。场景失效会通知对应角色，World 断开则所有对应角色离线 |
-| 本机实况订阅 | [`WorldProcess.bindRoom`](../../packages/use-ema/src/world-client.ts) 向 [`startActor`](../../packages/ema/runtime/actor/managed.mjs) 返回的角色端口订阅实况，并绑定动作和文字端口 | Room 断开时退订并清除临时在场关系，不释放角色写锁。反过来，角色关闭时会通知宿主断开这个 Room |
-| 房间的环境读取端口 | [`WorldProcess.bindRoom`](../../packages/use-ema/src/world-client.ts) 只给启用现实环境的配对房间绑定申请和读取。首次调用时挂载的是 `hd0` 的临时访问端口，不是物理世界实例 | Room 断连后 [`WorldCalls.leaveRoom`](../../packages/use-ema/src/world-ipc.ts) 注销该端口和临时许可，不关闭其他世界。World 退出时 Hub 一并释放 |
-| 消息队列、延迟、备忘与调度器 | [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) | 取消订阅、停表、释放各自存储。并非所有在途工作都有可等待的结束点 |
-| 预算账本 | [`getOrCreateBudgetLedgerForPersona`](../../packages/use-ema/src/services/budget-ledger.ts) 按数据库路径缓存，主体变化时更换 | [`closeAllBudgetLedgers`](../../packages/use-ema/src/services/budget-ledger.ts) 关闭模块级缓存，不是单个角色的私有析构 |
-| 模型传输句柄 | [`runActorSession`](../../packages/ema/src/cognition/actor-session.ts) 决定复用与替换 | 前台持久会话不随本地句柄的丢弃自动删除；服务端历史有独立寿命 |
+| 存档写锁 `writer.sqlite` | [`ActorRuntime.open`](../../packages/ema/runtime/actor/service.mjs) 在读取检查点之前取得[独占写锁](../../packages/ema/src/archive-writer.ts)，持续到该角色关闭 | 恢复失败也要释放。正常关闭时先等在途操作结束，再尝试关闭场景，最后释放写锁 |
+| 居住场景和动作计时器 | [HD0](../../packages/ema/runtime/hd0/world.mjs) 按打开的存档持有场景，宿主为每次打开分配[独立句柄](../../packages/use-ema/src/world-client.ts#L126) | 关闭场景清除计时器。旧句柄收到的迟到帧不能进入重开的场景 |
+| 本机实况与临时在场关系 | [`WorldProcess.bindRoom`](../../packages/use-ema/src/world-client.ts#L146) 订阅启动时绑定的[角色端口](../../packages/ema/runtime/actor/managed.mjs#L71) | Room 断开时退订并清除临时在场关系。反过来，角色端口关闭也会通知宿主断开绑定的 Room |
+| 房间的环境读取权限 | 启用现实环境后，首次读取或申请时，World 为 `hd0` [挂载访问端口](../../packages/use-ema/src/world-main.ts#L152) | Room 断开后宿主请求 `leaveRoom`，移除该端口及[内存中的规则](../../packages/ema/src/world-access.ts#L379)。这不会关闭 HD0 场景 |
+| 前台回合锁与对话写锁 | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 按角色串行执行，持锁期间可等待推理；[`withArchiveLock`](../../packages/use-ema/src/services/chat-session.ts) 只保护读改写 | 两把锁各自在 `finally` 中释放。推理期间仍能写入独立到达的发送回执 |
+| 本轮工具调用权 | [`ActorActions.open`](../../packages/use-ema/src/services/actor-actions.ts#L18) 用实际会话、项目和代理身份登记本轮操作 | [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 在成功、失败或取消后撤销登记并等待已排入的调用结束；卸载时宿主清空登记 |
+| 模型会话句柄 | [`runActorSession`](../../packages/ema/src/cognition/actor-session.ts) 根据当前绑定决定复用或替换 | 更换本地句柄不删除角色日志，也不向模型服务发送删除历史的请求 |
+| 预算账本 | 宿主和 World 分别按数据库路径[缓存账本](../../packages/use-ema/src/services/budget-ledger.ts#L21)，角色实例改变时更换 | 各进程退出插件运行时调用 `closeAllBudgetLedgers` 关闭本模块的缓存，暂停单个角色不会清空全部账本 |
 
 ## 启动失败的边界
 
-[`UseEmaPlugin.setup`](../../packages/use-ema/src/index.ts) 在同一个失败出口关闭 Actor、子进程和父端资源栈。World 启动失败会拒绝 setup，不在父进程重建 Hub。Room 冷启动失败则收回本次子进程，下一次打开才能重试。
+**World 决定插件能否完成装配。** [宿主](../../packages/use-ema/src/world-client.ts#L102) 为启动握手设置 35 秒计时器。启动报错或到期会请求子进程停止。父端等待退出，[`setup`](../../packages/use-ema/src/index.ts#L369) 走统一清理路径并向 Penguin 报错，不在宿主内另建 Hub。
 
-在 World 中，工厂阶段由 [`boot`](../../packages/use-ema/src/world-main.ts) 负责尚未移交的实例。Hub 接手后，统一登记内置 HD0、Channel 和外部适配器，先挂完所有端口再逐个启动。适配器不用自注册，也拿不到其他实例的注册表。每次成功启动，清理责任从实例的 `dispose` 转到 `start` 返回的句柄。启动失败先清理尚未完成启动的实例，再按相反顺序释放已取得的句柄。适配器清理先于账本和插件存储。
+子进程按适配器的装配进度移交清理责任：
 
-## 正常卸载与异步缺口
+1. [World 子进程](../../packages/use-ema/src/world-main.ts#L79) 调用各个工厂。创建中途出错时，按创建的相反顺序清理已返回的实例。
+2. [WorldHub](../../packages/ema/src/world-hub.ts#L41) 接手后，每个适配器在 `start` 成功前由实例自身负责清理，成功后改用返回的句柄。若后续启动失败，Hub 先清理尚未完成启动的实例，再逆序释放已取得的句柄。某个清理函数抛错不会跳过其他适配器。
+3. [World 退出](../../packages/use-ema/src/world-main.ts#L184)时取消待处理的 HTTP 请求，依次释放已登记的 Hub、预算账本和按需打开的插件存储。
 
-插件的退出回调先发起 Room、World 断开和角色停止，再等待，最后释放绑定、Companion、账本和媒体暂存。[`ownChild`](../../packages/use-ema/src/children.ts) 的 5 秒期限针对子进程退出，不是等待每次调用的超时，也不保证宿主已经等完回调。
+**角色和 Room 分别启动。** 单个[角色恢复](../../packages/use-ema/src/services/actor-host.ts#L157)失败时，宿主把该角色标为离线。Room 进程启动后，宿主最多等 35 秒接收[端口就绪通知](../../packages/use-ema/src/children.ts#L77)。通知无效或超时会收回该进程，下次打开可以重试。就绪后的[取票失败](../../packages/ema-world-room/src/device.ts#L51)只拒绝本次访问，不能据此判断进程已退出。
 
-World 意外断开时，[`connect`](../../packages/use-ema/src/fork-ipc.ts) 拒绝未完成的调用。[`WorldProcess.start`](../../packages/use-ema/src/world-client.ts) 注册的断开回调清空适配器，通知所绑定的角色离线，释放待处理的上下文句柄并取消待确认的响应动作。取消本地动作不能撤回已经发给平台的消息。详见[变化与回执怎么传](boot.md#变化与回执怎么传)。
+## 运行中断与恢复
 
-- 本仓核对过的 Penguin Core `0.2.21` 中，`bootModules` 的 `drain` 同步调用 `dispose()`，不等待返回的 Promise。不能从注册了异步 `effect` 推断宿主已等完。升级宿主时重新核对这个契约。
-- [`EmaActivityScheduler.disposeAsync`](../../packages/ema/src/activities/scheduler.ts) 会等在途 tick；同步的 `dispose` 只是发起它。上层使用的是同步形式。
-- [`EmaMicroDreamCoordinator.dispose`](../../packages/ema/src/dreaming/micro-dream-coordinator.ts) 取消待处理通知和定时器，不提供正在整理的任务全部结束的证明。
-- [安装用例](../../e2e/use-ema.install.mjs) 在清理时主动 `await`，不能用这个条件更强的替身证明宿主也会等待。
+- **暂停角色。** [`ActorHost.setEnabled`](../../packages/use-ema/src/services/actor-host.ts#L128) 先保存停用状态，再按该角色的启停顺序执行关闭。宿主中断观察，[`ActorRuntime.close`](../../packages/ema/runtime/actor/service.mjs#L443) 停表并等待在途操作。绑定已失效或定时回合仍在决策时，不用关闭时的状态覆盖已保存的进度。
+- **单个场景失效。** [HD0 的计时回调](../../packages/ema/runtime/hd0/world.mjs#L71) 在推进或发布失败时移除该场景，发送空帧通知宿主停止对应角色。其他场景可以继续运行。
+- **World 进程断开。** [IPC 通道](../../packages/use-ema/src/fork-ipc.ts#L25) 拒绝尚未完成的调用，不自动重发。宿主[清空适配器清单](../../packages/use-ema/src/world-client.ts#L87)，通知关联角色离线，释放上下文句柄，取消待确认的响应动作。新的适配器请求返回 `503`。插件不会自动重启 World。
 
-这些是从调用关系能确认的边界，不是某台正式机器已经发生资源泄漏的结论。修改时同时检查 [启动顺序](boot.md) 和 [迁移边界](migration.md)。
+中断本地等待无法撤回已经发往平台的消息。下一次打开存档时，宿主从 [`resume.json` 的检查点](../../packages/ema/runtime/actor/service.mjs#L28)恢复。对中断的设备发送，已进入提交阶段的记为 `uncertain`，此前中断的记为 `cancelled`，都不重新发送。正常的现场结果通过[动作回执](boot.md#现场变化与动作回执)返回。
+
+## 插件卸载与等待范围
+
+[`UseEmaPlugin.setup` 登记的 `stop`](../../packages/use-ema/src/index.ts#L304) 在第一次等待前就发起 Room、World 断开和角色停止。[`ActorHost.dispose`](../../packages/use-ema/src/services/actor-host.ts#L222) 撤销工具登记，等待启停任务，再停止仍存活的角色。插件用 `Promise.all` 等待这三项，在 `finally` 中逆序释放房间绑定、Companion、账本和媒体暂存。
+
+**5 秒是宿主发出强制终止信号前的等待时间。** [`ownChild`](../../packages/use-ema/src/children.ts) 断开 IPC 后等待子进程退出，5 秒未退出就发出 `SIGKILL`。即便父端异常消失，[World](../../packages/use-ema/src/world-main.ts#L184) 和 [Room](../../scripts/expression/room/start.mjs#L498) 也各自监听断开信号，进入清理时另设 3 秒的退出计时器。两者都不限制宿主中所有清理任务的总耗时。
+
+调用清理函数与等待清理完成是两件事：
+
+- Penguin Core `0.2.21` 的 `bootModules` 用 `drain` 同步调用已登记的清理函数，不等待返回的 Promise。[安装用例](../../e2e/use-ema.install.mjs#L156)则逐个等待，两者的返回时刻不同。
+- [Companion](../../packages/use-ema/src/services/companion-runtime.ts#L524) 退订输入、关闭延迟队列和备忘存储。它调用调度器的同步 `dispose`，由 [`disposeAsync`](../../packages/ema/src/activities/scheduler.ts#L535) 在当前调度结束后关闭存储；Companion 不等待这一步。
+- [记忆整理器](../../packages/ema/src/dreaming/micro-dream-coordinator.ts#L258) 清除待处理通知和定时器，已开始的整理任务没有统一的等待接口。

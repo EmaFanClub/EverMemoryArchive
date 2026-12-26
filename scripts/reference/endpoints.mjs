@@ -50,24 +50,35 @@ export function endpoints(
     [
       "World 子进程 · Hub 与内建通道",
       [core + "world-hub.ts", core + "worlds/penguin-channel-world.ts", core + "worlds/vrc.ts"],
+      "WorldHub 汇总宿主和世界适配器登记的路由。内建频道可查消息；启用 VRChat 适配器后还可查它的连接状态。",
     ],
     [
       "Penguin 宿主 · 认知、记忆与素材",
       ["cognitive", "memory-memo", "sticker-surf"].map(
         (n) => host + "routes/hub-" + n + "-routes.ts",
       ),
+      "这些请求由宿主处理。例如，`/world/pending` 查询待处理的来信，`/world/memory/scene` 按场景读取记忆。",
     ],
-    ["QQ Bot", ["packages/ema-world-qqbot/src/world-routes.ts"]],
-    ["Web", ["packages/ema-world-web/src/web-routes.ts"]],
+    [
+      "QQ Bot",
+      ["packages/ema-world-qqbot/src/world-routes.ts"],
+      "适配器接收平台事件，按频道查询、发送或撤回消息。发送结果要核对回复所在的频道和平台返回的消息编号。",
+    ],
+    [
+      "Web",
+      ["packages/ema-world-web/src/web-routes.ts"],
+      "Web 聊天室默认使用 `/world/web` 前缀。客户端用 `/input` 提交事件，按会话从 `history` 读取近期发布记录，或通过 `stream` 订阅后续事件。",
+    ],
     [
       "Bilibili",
       [
         "packages/ema-world-bilibili/src/world.ts",
         "packages/ema-world-bilibili/src/world-routes.ts",
       ],
+      "可按频道读取弹幕、评论或私信，也可查询可用动作并提交请求。账户登录状态与具体动作的结果分别返回。",
     ],
   ];
-  const hub = groups.flatMap(([title, files]) => {
+  const hub = groups.flatMap(([title, files, purpose]) => {
     const rows = [];
     for (const file of files) {
       const prev = rows.length;
@@ -96,7 +107,7 @@ export function endpoints(
       });
       if (prev === rows.length) throw Error("Review router in " + file);
     }
-    return ["## " + title, table(["注册路径或分派前缀", "源码"], rows)];
+    return ["## " + title, purpose, table(["注册路径或分派前缀", "源码"], rows)];
   });
   const room = "packages/ema-world-room/src/device.ts",
     real = "packages/ema-real-world/src/admin.ts";
@@ -127,7 +138,7 @@ export function endpoints(
     "HTTP 路由",
     page(
       "HTTP 路由",
-      "先选插件前缀，再找相对路径。下表描述源码中的分派，不是当前已开启的服务；具体的身份、请求体和前置条件以处理器为准。",
+      "Penguin 按插件前缀选择处理器，再用相对路径和请求方法找到具体操作。下表列出源码中可以注册的路径；是否已启用取决于本机安装和配置。",
       "## 插件前缀",
       slot("HttpModule.routes") + " · " + link("World：观察、行动与回执", "world"),
       table(
@@ -135,23 +146,38 @@ export function endpoints(
         http.map(({ name, c }) => [mod(name), code(c.prefix), c.auth, c.order]),
       ),
       "## Studio 与工坊",
-      "以下路径相对于 " +
-        mod("UseEmaPlugin") +
-        "。委托处理器的方法标注由手册维护；普通分支取自方法条件。",
+      "Studio 是 EMA 工坊。下表列出工坊插件挂载前缀后的相对路径。例如，`GET /persona/chat` 读取聊天记录，`POST /persona/chat` 发送消息或重置会话。`POST /persona/chat/receipt` 按回合编号提交或查询结果。对应模块：" +
+        " " + mod("UseEmaPlugin"),
       table(["相对路径", "方法", "分派或处理器"], studio),
       "## Room 与 Real World",
-      "各自使用本插件的前缀。房间配对和取票在宿主完成；宿主将现实世界的管理请求转交给 World 中的 Real 适配器。",
+      "这两组管理请求各用本插件的前缀。Room 的 `/status` 查询本机配对，`/open` 在房间就绪后返回访问地址。现实世界插件（Real World）供所有者查询状态、搜索城市和配置数据源。跨世界访问由工坊的 `/access/worlds` 审批。",
       table(["插件", "相对路径", "方法", "分派"], extra),
       "## World 路由约定",
-      "托管端由 " +
-        fileLink(code("createUseEmaRoutes"), host + "routes.ts") +
-        " 分派。认知与记忆留在宿主，其他 World 请求经 IPC 交给子进程的 Hub。下列清单包含条件注册；Web 列出默认前缀，星号表示继续分派。",
+      "下列 `/world/` 路径也接在工坊插件前缀后。宿主路由器先处理请求，没有匹配时才通过进程间通信（IPC）转给 World 子进程。`:id` 表示路径参数，`*` 表示处理器继续解析余下的路径。路由入口：" +
+        " " + fileLink(code("createUseEmaRoutes"), host + "routes.ts"),
       ...hub,
     ),
   );
 
   const cli = core + "cli.ts",
     teacher = host + "services/teacher-setup.ts";
+  const purpose = {
+    sandbox: "查看沙箱状态、核对可执行文件或生成平台配置。",
+    world: "列出路由、读取资源、提交动作或安排延后处理。",
+    schedule: "设置、列出或取消角色为自己安排的提醒。",
+    memory: "列出场景，按场景或时期标识读取记忆。",
+    memo: "记录、查询和更新待办、备忘或书签。",
+    places: "列出已配置的内容来源或接收 Telegram 推荐。",
+    sticker: "保存、查找或移除角色的表情素材。",
+    qq: "配置 QQ 连接、查看状态或发送消息。",
+    bilibili: "扫码登录 B 站或发布动态。",
+    dataset: "将角色脚本整理成按场景和回合排列的训练数据。",
+    persona: "查看、初始化或同步角色配置与 AGENTS.md。",
+    train: "用场景数据训练角色，保存训练检查点。",
+    eval: "对比基线和候选版本，输出多轮对话评估结果。",
+    compact: "按指定会话压缩记忆并更新索引。",
+    dream: "整理新增回合和记忆索引，可持续监测变化。",
+  };
   const rows = [],
     aliases = [],
     options = [];
@@ -161,8 +187,11 @@ export function endpoints(
     aliases.push(code("ema " + n.expression.text));
     if (!n.statements.length) return;
     const call = n.statements[0].expression;
+    const description = purpose[n.expression.text];
+    if (!description) throw Error("Document EMA command: " + n.expression.text);
     rows.push([
       aliases.splice(0).join(" / "),
+      description,
       at(call.expression.getText(), cli, n),
       call.expression.getText() === "runPluginWorldCli" ? code(call.arguments[2].text) : "—",
     ]);
@@ -182,7 +211,7 @@ export function endpoints(
     "CLI 命令",
     page(
       "CLI 命令",
-      "Penguin 插件命令与核心命令行有不同的入口。这里仅列出声明和分派，不执行命令。",
+      "命令行（CLI）有两个入口。`penguin ema` 调用 Penguin 宿主中的插件，处理当前任务或管理角色。独立的 `ema` 命令提供世界操作、记忆查询和训练工具。",
       "## Penguin 与 Teacher",
       slot("PluginCliCommandsProvider.commands") +
         " · " +
@@ -195,17 +224,17 @@ export function endpoints(
           bind,
         ]),
       ),
-      "场景工具：" + fileLink(code("ActorActions"), host + "services/actor-actions.ts") + " 只服务于当前任务。详见 " + link("Actor Session", "actor") + "。",
-      "Teacher 动作：" +
-        actions.join(" · ") +
-        "。查看托管状态不等于恢复运行；创建和恢复可能启动付费模型。",
+      "`penguin ema act` 不带参数时查看当前现场，带动作标识时返回处理结果。宿主按项目、角色和会话，把调用交给当前登记的任务。" +
+        " " + fileLink(code("ActorActions"), host + "services/actor-actions.ts") + " · " + link("角色会话", "actor"),
+      "教师助手（Teacher）通过 `penguin ema setup` 管理接入，返回 JSON 格式的状态或操作结果。",
+      "可用操作：" + actions.join(" · ") + "。",
       "## Teacher 选项",
-      table(["选项", "声明说明", "位置"], options),
+      "`inspect` 只查询状态。提交变更需要 `--confirm`。新建角色默认开启自主活动，添加 `--pause` 可让它保持暂停。开启或恢复自主活动后，即使无人交谈也可能产生模型费用。",
+      table(["选项", "命令帮助原文", "源码"], options),
       "## 核心 ema",
-      fileLink(code("runEmaCli"), cli) +
-        " 分派以下命令。World 操作经现有宿主或显式指定的端点执行，CLI 不启动角色或 Hub。" +
-        link("入口对照", "boot"),
-      table(["命令或别名", "分派函数", "插件导出"], rows),
+      "`ema` 按首个参数选择处理函数。`ema world` 访问正在运行的宿主或 `--url` 指定的服务。QQ 和 B 站专用命令调用相应插件导出的函数。" +
+        " " + fileLink(code("runEmaCli"), cli) + " · " + link("宿主与启动", "boot"),
+      table(["命令或别名", "用途", "分派函数", "插件导出"], rows),
     ),
   );
 }

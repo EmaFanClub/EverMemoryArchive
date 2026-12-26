@@ -44,16 +44,23 @@ const tree = $("#tree"),
   toc = $("#toc"),
   trail = $("#trail"),
   pager = $("#pager");
-const order = [];
-for (const section of ["参考手册", "运行时", "索引"]) {
-  tree.append(node("h3", section === "索引" ? "源码索引" : section));
-  for (const p of data.pages.filter((p) => p.section === section)) {
+const order = [], paths = new Map();
+const roots = data.pages.filter((p) => !p.id.includes("/"));
+for (const section of new Set(roots.map((p) => p.section))) {
+  const group = roots.filter((p) => p.section === section);
+  const tab = jump((group.find((p) => p.landing) ?? group[0]).id, section);
+  $("#global").append(tab);
+  tree.append(node("h3", section));
+  for (const p of group) {
     const items = data.pages.filter((x) => x.id.startsWith(p.id + "/"));
     const row = node("div", "");
     row.className = "entry";
     row.append(jump(p.id));
     tree.append(row);
     order.push(p, ...items);
+    paths.set(p.id, { section, tab, title: p.label });
+    for (const item of items)
+      paths.set(item.id, { section, tab, parent: p, title: p.label + " / " + item.label });
     if (!items.length) continue;
     const list = node("div", ""),
       toggle = node("button", items.length);
@@ -101,11 +108,45 @@ function markSection() {
 }
 addEventListener("scroll", markSection, { passive: true });
 const review = reviewTools();
+// Match only published section bookmarks, never a line or diagram identity.
+const movedSections = new Map();
+for (const [page, currentSlug, ...oldSlugs] of [
+  ["world", "事件与来信", "world-合流设计", "三种交谈的实际入口", "观察与输入"],
+  ["world", "行动与回执", "居住场景"],
+  ["world", "qq-来信与主动联系", "qq-来信经过哪里", "她什么时候能主动发-qq"],
+  ["perception", "现场与见证", "灯亮了谁能看见"],
+  ["perception", "交给注意力的事实", "什么时候算是在和她说话"],
+  ["perception", "时效与断线", "断线后还算刚刚发生吗"],
+  ["attention", "常规观察与短判断", "同一盏灯为什么有时值得打断她"],
+  ["attention", "前台优先级", "来信和背景动静"],
+  ["attention", "观察范围与联系权限", "没有主动联系时查什么"],
+  ["attention", "调度与恢复", "谁拥有时钟"],
+  ["actor", "任务与回复", "一次-task-里能做什么"],
+  ["actor", "提交与回执", "谁决定提交什么"],
+  ["actor", "中断与恢复", "一轮如何执行", "中断后从哪里继续"],
+  ["memory", "角色留下的感受", "os-到底在哪里被用到"],
+  ["memory", "短窗之外的原话", "例子-一句-以后不用表情"],
+  ["boot", "现场变化与动作回执", "变化与回执怎么传"],
+  ["boot", "进程关系图", "为什么保留-world-子进程"],
+  ["boot", "挂载与运行状态", "谁在运行"],
+  ["resources", "插件卸载与等待范围", "正常卸载与异步缺口"],
+  ["storage", "空间与恢复风险", "先看风险"],
+  ["migration", "旧会话与回执", "已退出在线选择", "换交谈对象-还是换-actor"],
+  ["migration", "适配器与-sdk", "不能仅靠同名判断的地方"],
+  ["migration", "兼容路径的删除条件", "当前仍在运行", "何时才算替换完成"],
+  ["maintain", "行链接与变更记录", "从正文追到这次修改"],
+  ["maintain", "内容来源", "哪些内容从哪里来"],
+  ["maintain", "更新正文与导航", "修改时怎么做"],
+  ["maintain", "校验范围", "校验不能证明什么"],
+]) {
+  for (const slug of oldSlugs) movedSections.set(page + ":" + slug, page + ":" + currentSlug);
+}
 function route() {
   menu(false);
   let [key, query] = location.hash.slice(1).split("?");
   try {
     key = decodeURIComponent(key).replace(/^life(?=:|$)/, "attention");
+    key = movedSections.get(key) ?? key;
   } catch {}
   const p = pages.get(key.split(":")[0]) ?? pages.get("overview");
   const article = articles.get(p.id);
@@ -114,25 +155,21 @@ function route() {
     current = p;
     article.hidden = false;
     document.title = p.title + " · EMA Reference";
-    const [group, detail] = p.id.split("/");
-    trail.replaceChildren(jump("overview", "Reference"));
-    if (detail) trail.append(" / ", jump(group));
+    const { section, tab, parent } = paths.get(p.id);
+    trail.replaceChildren(jump(tab.hash.slice(1), section));
+    if (parent) trail.append(" / ", jump(parent.id));
     trail.append(" / ", node("span", p.label));
     $("#copy").hidden = $("#trace-link").hidden = $("#blame").hidden = !p.body;
     $("#trace-link").href = "#changes:" + p.id;
-    const tab =
-      !p.body ? group : p.section === "运行时"
-        ? "boot"
-        : ["http", "cli", "kernel"].includes(group)
-          ? group
-          : p.section === "参考手册"
-            ? "overview"
-            : "packages";
-    for (const a of $$("#global a")) a.classList.toggle("selected", a.hash === "#" + tab);
+    for (const a of $$("#global a")) {
+      a.classList.toggle("selected", a === tab);
+      if (a === tab) a.setAttribute("aria-current", "location");
+      else a.removeAttribute("aria-current");
+    }
     const active = $("#tree a[href='#" + p.id + "']");
     $("#tree a[aria-current]")?.removeAttribute("aria-current");
     active.setAttribute("aria-current", "page");
-    if (detail && active.parentElement.hidden)
+    if (parent && active.parentElement.hidden)
       active.parentElement.previousElementSibling.querySelector("button").click();
     const side = $("#side");
     if (
@@ -144,8 +181,12 @@ function route() {
     toc.replaceChildren(...headings.map((h) => jump(h.id, h.firstChild.textContent)));
     pager.replaceChildren();
     const ix = order.indexOf(p);
-    if (ix > 0) pager.append(jump(order[ix - 1].id, "← " + order[ix - 1].label));
-    if (ix + 1 < order.length) pager.append(jump(order[ix + 1].id, order[ix + 1].label + " →"));
+    for (const [sibling, rel] of [[order[ix - 1], "prev"], [order[ix + 1], "next"]]) {
+      if (!sibling) continue;
+      const link = jump(sibling.id, rel === "prev" ? "← " + sibling.label : sibling.label + " →");
+      link.rel = rel;
+      pager.append(link);
+    }
   }
   const section = review(p.id, key, new URLSearchParams(query)) ?? document.getElementById(key);
   linked = section?.classList.contains("linked-line") ? section : undefined;
@@ -242,19 +283,20 @@ function selectHit(i) {
   el.classList.add("selected");
   el.scrollIntoView({ block: "nearest" });
 }
-const entries = data.pages.flatMap((p) => {
+const entries = order.flatMap((p) => {
   const article = articles.get(p.id);
+  const { section, title: pageTitle } = paths.get(p.id);
   let id = p.id,
-    title = p.label;
+    title = pageTitle;
   const items = [];
   for (const el of article.children) {
     if (el.tagName === "H2") {
       id = el.id;
-      title = p.label + " / " + el.firstChild.textContent;
+      title = pageTitle + " / " + el.firstChild.textContent;
     }
     if (el.matches(".map")) {
       const text = el.getAttribute("aria-label");
-      if (text) items.push({ id, title, text, section: p.section, heading: true });
+      if (text) items.push({ id, title, text, section, heading: true });
       continue;
     }
     if (el.matches("#impact, #picked, #rows, #recent, .line-choice")) continue;
@@ -270,8 +312,8 @@ const entries = data.pages.flatMap((p) => {
       items.push({
         id: r.id || id,
         title,
-        text,
-        section: p.section,
+        text: r.tagName === "H1" && !text.includes(p.label) ? p.label + " · " + text : text,
+        section,
         heading: r.tagName === "H1" || r.tagName === "H2",
       });
     }
@@ -295,7 +337,7 @@ function search() {
         })
         .sort((a, b) => b.score - a.score)
         .slice(0, 40)
-    : entries.filter((e) => e.heading && !e.id.includes(":")).slice(0, 15);
+    : entries.filter((e) => e.heading && !/[:/]/.test(e.id));
   hits.replaceChildren();
   for (const hit of results) {
     const link = jump(hit.id, "");

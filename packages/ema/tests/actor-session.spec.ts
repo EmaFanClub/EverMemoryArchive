@@ -93,3 +93,17 @@ it("commits a one-use turn without exposing either transport to the other", asyn
   next.commit(log, () => {});
   expect(log.actorSession).toMatchObject({id, handle:"fresh", seen:2});
 });
+
+it("persists a successful silent turn when the archive lent its handle during submission", async () => {
+  const log = archive();
+  const first = await runActorSession(log,route,async()=>({sessionId:"one"}));
+  first.commit(log,()=>{});
+  const latest = structuredClone(log);
+  const next = await runActorSession(log,route,async active=>{
+    expect(active?.handle).toBe("one");
+    delete latest.actorSession!.handle;
+    return {sessionId:"one"};
+  });
+  expect(next.commit(latest,()=>{})).toBe(true);
+  expect(latest.actorSession).toEqual(log.actorSession);
+});

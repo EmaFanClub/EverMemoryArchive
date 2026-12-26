@@ -8,7 +8,7 @@ import { join, basename, dirname } from "node:path";
 import type { WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
 import { assembleActorTurn, resolveActorContext, type ActorContext, type SessionHost } from "./actor-context.js";
 import { routePosts } from "./inbox-receipts.js";
-import { appendWorldPosts, enqueueCompanionTurn, updateChatSession, type PersonaChatSession } from "./chat-session.js";
+import { appendWorldPosts, ChatArchiveError, enqueueCompanionTurn, updateChatSession, type PersonaChatSession } from "./chat-session.js";
 import { presentOrigin } from "./origin-store.js";
 
 import type { Act } from "./actor-actions.js";
@@ -138,6 +138,18 @@ export async function runForeground(ctx: ActorContext, view: Observation,
         return view.act?.(id, ...args);
       });
       controls.beforeSubmit?.(sessionId);
+      // Once the request leaves, even a lost response can mean the model
+      // remembers it. Lend only the actual reused handle, until commit makes
+      // it safe to resume again. A fresh session (including 404) is not saved yet.
+      if (active?.handle === sessionId) {
+        updateChatSession(directory, chat, latest => {
+          const cursor = latest.actorSession;
+          if (!cursor || latest.agentId !== chat.agentId || latest.messages.length < chat.messages.length ||
+              JSON.stringify(cursor) !== JSON.stringify(active)) throw new ChatArchiveError("changed");
+          delete cursor.handle;
+          return true;
+        });
+      }
     };
     try {
       const options = { ...controls, beforeSubmit, sessionId:active?.handle };

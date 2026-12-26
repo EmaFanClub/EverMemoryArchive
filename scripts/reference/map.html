@@ -6,8 +6,8 @@
   </div>
   <div id="flow">
     <div class="flowgrid">
-      <a class="environment" href="#world" data-hint="World 是角色能感知和影响的环境。同一个 Room 里，你调亮灯和你开口问她，是两件不同的事。">
-        <strong>世界</strong><span>World</span><small>工坊 WebUI</small><small>Room · QQ</small>
+      <a class="environment" href="#world" data-hint="World 是角色能感知和影响的环境。你在 Room 调亮灯，改变的是家里的亮度；你问她亮不亮，才是给她的来信。">
+        <strong>世界</strong><span>World</span><small>现场与事件</small><small>可执行的行动</small>
       </a>
       <div class="route observe" role="group" aria-label="背景变化，经过感知与注意力">
         <a href="#perception" data-hint="灯在共享范围内，她也在近旁，才可能看见这次亮度变化。灯变亮了，不代表你在跟她说话。">
@@ -18,7 +18,7 @@
         </a>
       </div>
       <div class="route dialogue" role="group" aria-label="直接交谈，不等背景变化触发">
-        <a href="#world:三种交谈的实际入口" data-hint="来信保留发送者、时间、来源世界和频道，并指明接收角色。只有 QQ 通知条数时，不算收到来信。">
+        <a href="#world:事件与来信" data-hint="谁在何时、何处对她说了什么？只有明确交给她的消息才算来信。">
           <strong>直接交谈</strong><small>你在 Room 问她</small><small>「这样够亮吗？」</small>
         </a>
         <a href="#actor:前台回合的状态机" data-hint="明确交给她的消息可以直接排进这个角色的前台，不必等下一次观察。轮到她时，她仍然可以不回答。">
@@ -36,7 +36,7 @@
         <strong>记忆</strong><span>思考前，结合当下处境取用自己的经历。</span><span>事后，依据回执和已提交的记录整理。</span>
       </a>
     </div>
-    <p class="hint">来信保留各自的出处，按接收角色排队。换了频道，角色的经历仍然接续。她记得一件事，不等于她会说给别人听。</p>
+    <p class="hint">来信直接排队。背景变化先由感知记录，再由注意力选择时机。两条路都通向同一个角色。</p>
   </div>
   <div id="relations" hidden>
     <div id="layers"></div>
