@@ -160,6 +160,8 @@ Start with in-process strategies; use isolated offline workers to exercise the p
 
 ### P0 / P1 · One actor in changing surroundings
 
+> **Historical proposal.** This section preserves the original design and acceptance tests. The current [Actor and World contract](../specs/ARCHITECTURE.md#actor-and-world) imposes no six-exchange limit. A change of listener alone does not require rebuilding context or restricting the Actor’s recall. See [recent dialogue selection](../docs/reference/memory.md#近期对话的选取) and [continuity across conversations](../docs/reference/actor.md#换了现场如何接续).
+
 **P0 — Bind before recall.** [EMA core](../packages/ema/src/cognition/actor-turn.ts) checks the canonical persona directory, project, private space and source against an installation grant. [Studio](../packages/use-ema/src/services/actor-context.ts) renders the shared checkpoint, style anchor and authored revision. No grant means no shared projection. Do not inject an empty scene index as evidence of amnesia. No migration of prior history. QQ, groups, other actors and other users cannot borrow this projection or its transport.
 
 - Read at most six completed private exchanges, scoped summaries and key facts, and the last day of the actor's own activity, reflections and displayed utterances. Exclude hidden annotations, action fields, orphans and drafts. Current activity expires after two minutes without a heartbeat. Recollection does not prove an object is still in place.

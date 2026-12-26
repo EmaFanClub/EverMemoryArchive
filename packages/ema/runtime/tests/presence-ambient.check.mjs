@@ -97,17 +97,28 @@ test("Admission consumes the submitted writes and notices, not the same field an
     assert.deepEqual(q.nearbyChanges,[{object:"tea",field:"otherCupMl",before:50,after:0,peak:50,count:1}]);
   }));
 
-test("An outgoing task cannot consume private notices it did not see",()=>withRoom(async r=>{
-  const {l}=r, submit=l.observe;
-  l.attention.notice("qq",T,()=>true);
-  l.channel={offers:()=>[{id:"qq.phone",via:"phone",label:"用手机联系"}]};
-  let observed;
-  l.observe=view=>submit(observed=view);
-  l.next=T+5;
-  await r.turn(5);
-  assert.ok(observed.outgoing && !observed.facts);
-  assert.equal(l.question(T+6).heard.qq,1);
-}));
+test("A device only adds an option; the same observation spends only the notices it saw",async()=>{
+  const sample=phone=>withRoom(async r=>{
+    const {l}=r, submit=l.observe;
+    if (phone) l.channel={offers:()=>[{id:"qq.phone",via:"phone",label:"用手机联系"}]};
+    l.attention.notice("qq",T,()=>true);
+    let observed,withdrawNew;
+    l.observe=view=>{
+      observed=view;
+      withdrawNew=l.attention.notice("qq",T+5,()=>true);
+      return submit(view);
+    };
+    l.next=T+5;
+    await r.turn(5);
+    assert.equal(observed.facts.heard.qq,1);
+    assert.equal(l.question(T+6).heard.qq,1);
+    withdrawNew();
+    assert.equal(l.question(T+6).heard,undefined);
+    assert.equal(observed.offers.some(o=>o.id==="qq.phone"),phone);
+    return [observed.facts,observed.offers.filter(o=>o.id!=="qq.phone"),l.next];
+  });
+  assert.deepEqual(await sample(true),await sample(false));
+});
 
 test("An occupied visitor still needs a live lease when the private observation is submitted",()=>withRoom(async r=>{
   const {l}=r, submit=l.observe;

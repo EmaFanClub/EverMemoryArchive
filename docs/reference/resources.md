@@ -29,11 +29,11 @@
 
 ## 运行中断与恢复
 
-- **暂停角色。** [`ActorHost.setEnabled`](../../packages/use-ema/src/services/actor-host.ts#L128) 先保存停用状态，再按该角色的启停顺序执行关闭。宿主中断观察，[`ActorRuntime.close`](../../packages/ema/runtime/actor/service.mjs#L443) 停表并等待在途操作。绑定已失效或定时回合仍在决策时，不用关闭时的状态覆盖已保存的进度。
+- **暂停角色。** [`ActorHost.setEnabled`](../../packages/use-ema/src/services/actor-host.ts#L128) 先保存停用状态，再按该角色的启停顺序执行关闭。宿主中断观察，[`ActorRuntime.close`](../../packages/ema/runtime/actor/service.mjs#L438) 停表并等待在途操作。绑定已失效或定时回合仍在决策时，不用关闭时的状态覆盖已保存的进度。
 - **单个场景失效。** [HD0 的计时回调](../../packages/ema/runtime/hd0/world.mjs#L71) 在推进或发布失败时移除该场景，发送空帧通知宿主停止对应角色。其他场景可以继续运行。
 - **World 进程断开。** [IPC 通道](../../packages/use-ema/src/fork-ipc.ts#L25) 拒绝尚未完成的调用，不自动重发。宿主[清空适配器清单](../../packages/use-ema/src/world-client.ts#L87)，通知关联角色离线，释放上下文句柄，取消待确认的响应动作。新的适配器请求返回 `503`。插件不会自动重启 World。
 
-中断本地等待无法撤回已经发往平台的消息。下一次打开存档时，宿主从 [`resume.json` 的检查点](../../packages/ema/runtime/actor/service.mjs#L28)恢复。对中断的设备发送，已进入提交阶段的记为 `uncertain`，此前中断的记为 `cancelled`，都不重新发送。正常的现场结果通过[动作回执](boot.md#现场变化与动作回执)返回。
+中断本地等待无法撤回已经发往平台的消息。下一次打开存档时，宿主从 [`resume.json` 的检查点](../../packages/ema/runtime/actor/service.mjs#L29)恢复。对中断的设备发送，已进入提交阶段的记为 `uncertain`，此前中断的记为 `cancelled`，都不重新发送。正常的现场结果通过[动作回执](boot.md#现场变化与动作回执)返回。
 
 ## 插件卸载与等待范围
 

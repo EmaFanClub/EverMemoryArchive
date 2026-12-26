@@ -40,7 +40,7 @@ World 和宿主各有自己的事件循环。适配器执行同步操作时，Pe
 - **访客调亮灯。** 本机 Room 把操作交给已绑定的角色。[HD0](../../packages/ema/runtime/hd0/world.mjs#L15) 执行后，在同一次响应里返回操作结果 `value` 和现场帧 `frame`。宿主可直接读到新的亮度。
 - **角色调暗灯。** `started` 表示动作已开始。到期后 [HD0 的计时器](../../packages/ema/runtime/hd0/world.mjs#L65) 推送完成事件；如果下一条命令先检查到动作完成，事件也可以随命令返回。两种路径都不依赖 Room 刷新。
 
-[`ActorRuntime.receive`](../../packages/ema/runtime/actor/service.mjs#L135) 接收的是状态、变化和事件。完成事件的记录键和动作 ID 都与当前工具匹配，才能更新这次动作的回执。角色对现场变化的筛选见[感知](perception.md)；传输中断后的处理见[运行中断与恢复](resources.md#运行中断与恢复)。
+[`ActorRuntime.receive`](../../packages/ema/runtime/actor/service.mjs#L132) 接收的是状态、变化和事件。完成事件的记录键和动作 ID 都与当前工具匹配，才能更新这次动作的回执。角色对现场变化的筛选见[感知](perception.md)；传输中断后的处理见[运行中断与恢复](resources.md#运行中断与恢复)。
 
 ## 打开与关闭房间
 

@@ -10,14 +10,11 @@ import { perception, lingering, retireShelf } from "./reading-awareness.mjs";
 import { worldCheckpoint } from "../hd0/checkpoint.mjs";
 import { FAULTS, Journal, reflection, continuity } from "./memory.mjs";
 import { Attention, focus } from "./attention.mjs";
-import { hd0Labels } from "../../src/worlds/hd0-actions.ts";
 import * as association from "./association.mjs";
 import { Contact, company } from "./contact.mjs";
 
 const clock=()=>Date.now()/1000;
-const labels=(choices,outgoing)=>choices.map(({id,label,action,index})=>({
-  id,label:outgoing && index!=null ? hd0Labels[action] : label,
-}));
+const labels=choices=>choices.map(({id,label})=>({id,label}));
 const defaults=()=>({
   fault:null,until:false,last_call:0,errors:0,seen:[],outcome:"",prevent:false,
   memo:null,lingering:{},sight:{},last_attention:0,last_visit:0,retrospect:{},pulseSlots:[],attended:[],
@@ -240,46 +237,40 @@ export class ActorRuntime {
     return q;
   }
 
-  // Keep capabilities local. The channel gets public labels, not the
-  // private scene or target arguments. Its tool reads later World receipts.
+  // Devices add actions to the same private observation, not another audience.
   observation(turn,clock) {
     const {kind,start:now}=turn, timer=kind==="timer";
     const q=turn.q=this.question(now,turn), presence=company(this,now);
-    const mail=timer && !q.nearbyChanges && this.journal.key && this.channel?.offers(this,now,presence);
-    if (timer) reflection.offer(this,q,now);
-    if (mail?.length) {
-      turn.outgoing=true;
-      q.offers.push(...mail);
-    } else {
-      if (!timer || q.contact && presence!=="occupied") this.contact.offer(this,turn,now);
-      if (timer) turn.recalled=association.recall(this,q,now);
+    if (!timer || q.contact && presence!=="occupied") this.contact.offer(this,turn,now);
+    if (timer) {
+      reflection.offer(this,q,now);
+      turn.recalled=association.recall(this,q,now);
+      if (this.journal.key && this.channel) q.offers.push(...this.channel.offers(this,now,presence));
     }
     const {habitat,book,current,time,position,home,lines,items,desk,notice,atEndOfSpread,
       previous,heard,nearbyChanges,recentNearby,visitor,roomActivity,onMind,review}=q;
-    const {at,hand}=habitat;
-    this.journal.safe(this.journal.offered,this,turn.outgoing?{habitat:{at,hand},allowed:q.allowed}:q);
-    const view={
-      event:q.event,offers:labels(q.offers,turn.outgoing),
+    this.journal.safe(this.journal.offered,this,q);
+    return {
+      event:q.event,offers:labels(q.offers),contact:turn.contact,
+      recipient:q.offers.some(o=>o.via) ? this.channel.audience : undefined,
       valid:()=>this.attention.valid(this,turn,clock()),
       submitted:()=>this.attention.attended(this,turn,clock()),
       act:this.act.bind(this,turn,clock),
+      facts:{time,current,home,habitat,book,position,atEndOfSpread,desk,notice,
+        lines:lines?.slice(0,24).map(x=>x.slice(0,120)),items,previous,heard,nearbyChanges,
+        recentNearby,visitor,roomActivity,onMind:Object.values(onMind),memories:q.memories,
+        review:review && {events:review.events.map(({id,...fact})=>fact),
+          previous:review.previous && {feeling:review.previous.feeling,ago:review.previous.ago}},
+        company:presence,sky:this.contact.sky??undefined},
     };
-    if (turn.outgoing) return {...view,outgoing:true};
-    return {...view,contact:turn.contact,facts:{time,current,home,habitat,book,position,atEndOfSpread,desk,notice,
-      lines:lines?.slice(0,24).map(x=>x.slice(0,120)),items,previous,heard,nearbyChanges,
-      recentNearby,visitor,roomActivity,onMind:Object.values(onMind),memories:q.memories,
-      review:review && {events:review.events.map(({id,...fact})=>fact),
-        previous:review.previous && {feeling:review.previous.feeling,ago:review.previous.ago}},
-      company:presence,sky:this.contact.sky??undefined}};
   }
 
   async act(turn,clock,id,...args) {
     if (this.closed || this.turn!==turn || turn.interrupted || (this.active && !this.active()) ||
         turn.revision!==this.habitat.revision || turn.serial!==this.dwelling.rev)
       return {stage:"rejected",reason:"expired"};
-    const choices=turn.pending ? [] : !turn.receipt ? turn.q.offers :
-      turn.outgoing ? [] : this.view.question.offers;
-    if (!id) return {offers:labels(choices,turn.outgoing),last:turn.receipt};
+    const choices=turn.pending ? [] : turn.receipt ? this.view.question.offers : turn.q.offers;
+    if (!id) return {offers:labels(choices),last:turn.receipt};
     const choice=choices.find(o=>o.id===id);
     if (!choice) return {stage:"rejected",reason:"unavailable"};
     if (choice.via) {
@@ -306,7 +297,7 @@ export class ActorRuntime {
       j.safe(j.offered,this,q);
     }
     const before=perception.snapshot(this.habitat);
-    const remember=!turn.outgoing && reflection.capture(this,q,now,step);
+    const remember=reflection.capture(this,q,now,step);
     j.safe(j.selected,step);
     const {stage,reading}=await this.command({op:"perform",req:{action,to,index,untilEnd,target,revision},serial,key:j.key},now);
     turn.receipt={id,stage};
@@ -332,12 +323,14 @@ export class ActorRuntime {
   async finishTurn(turn,answer,clock) {
     if (turn.interrupted) return "expired";
     if (turn.receipt?.stage==="failed") throw Error("action");
-    if (turn.pending?.via && !answer.postAttempted) {
+    if (turn.pending?.via) {
+      if (answer.postAttempted) return "ok";
       const {via,text}=turn.pending, now=clock();
       if (!await this.channel.start(this,via,text,turn.revision,now,company(this,now))) return "expired";
       this.until=false;
+      return "ok";
     }
-    if (turn.kind==="timer" && !turn.outgoing) {
+    if (turn.kind==="timer") {
       if (!turn.receipt) perception.remember(this.sight,perception.snapshot(this.habitat));
       reflection.remember(this,turn,clock(),answer);
     }
@@ -413,7 +406,9 @@ export class ActorRuntime {
   input(ref,stage) {
     this.attention.input(ref,stage);
     if (this.attention.foreground.size) {
-      if (this.turn?.kind==="ambient" || this.turn?.outgoing) this.turn.interrupted=true;
+      const turn=this.turn;
+      if (turn?.kind==="ambient" || turn?.pending?.via) turn.interrupted=true;
+      else if (turn?.kind==="timer") turn.q.offers=turn.q.offers.filter(o=>!o.via);
       if (this.delivery) {
         this.delivery.interrupted=true;
         this.delivery.at=this.clock();

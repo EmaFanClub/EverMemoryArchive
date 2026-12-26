@@ -8,8 +8,8 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const flags = ["--no-optional-locks", "-c", "core.quotePath=false"];
 const diff = ["--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/"];
-// Start after PR #82, at its reviewed tree.
-const defaultBase = "7989768dc7bc390d3b63a6ede158fe08936e2645";
+// Start from the tree merged by PR #83.
+const defaultBase = "c423899e5d5b3ef6b9d133bea072035c3b1a7956";
 const site = ["docs/reference", "scripts/reference", "scripts/reference.mjs"];
 const inSite = (file) => site.some((root) => file === root || file.startsWith(root + "/"));
 const code = (file) => /\.(?:[cm]?[jt]sx?|css|html|py|sh|ps1)$/.test(file);

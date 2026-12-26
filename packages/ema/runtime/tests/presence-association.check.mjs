@@ -50,7 +50,8 @@ test("a merged observation isn't hidden by the availability of a private device"
   await r.tick(5);
   assert.equal(views.length,1);
   assert.ok(views[0].facts?.nearbyChanges?.length);
-  assert.ok(!views[0].offers.some(o=>o.id==="qq.phone"));
+  assert.equal(views[0].contact,"near");
+  for (const id of ["room.glance","qq.phone"]) assert.ok(views[0].offers.some(o=>o.id===id));
   assert.equal(r.l.attention.sample(r.l,T+5).rows.length,0);
 }));
 

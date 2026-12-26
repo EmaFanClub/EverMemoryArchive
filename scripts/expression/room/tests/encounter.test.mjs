@@ -20,7 +20,7 @@ for (const kind of ["quiet","glance","voice","unoffered","old-format","expired"]
     const out=await r.send(0,"visit",{cue:"arrival"});
     assert.equal(view.event,"arrival");
     assert.deepEqual(view.offers.map(o=>o.id),["room.glance","room.listen"]);
-    assert.ok(!view.facts.visitor && !view.facts.review && !view.outgoing);
+    assert.ok(!view.facts.visitor && !view.facts.review && !view.recipient);
     assert.deepEqual([l.habitat.revision,l.since,l.next,l.activity],before);
     assert.equal(out.remark,kind==="voice"?"刚好想见你。":undefined);
     if (kind==="glance") assert.equal(out.focus,"glance");

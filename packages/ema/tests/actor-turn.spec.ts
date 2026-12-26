@@ -3,7 +3,7 @@ import { openSync,closeSync,mkdtempSync, mkdirSync, readFileSync, rmSync, writeF
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { actorBinding, actorDigest, actorFrame, actorProjection, privateOrigin, privatePairs, sceneWindow, type ActorEvent } from "../src/cognition/actor-turn.js";
-import { actorDialogue, committedActorTurns, memoryScope, type ActorMessage } from "../src/cognition/actor-memory.js";
+import { ACTOR_MEMORY_BYTES, actorDialogue, actorHistory, committedActorTurns, memoryScope, type ActorMessage } from "../src/cognition/actor-memory.js";
 
 const now = 1790000000000, at = new Date(now).toISOString(), space = "studio:chat";
 const actor = "sample", project = "p", source = actorDigest("mock");
@@ -150,7 +150,7 @@ it("carries real words across worlds once, without exposing raw route ids, priva
   const user={...visitor,role:"user" as const,...here,at:recent}, reply={...self,role:"companion" as const,...here,at:recent};
   const messages:ActorMessage[]=[
     {...user,text:"把灯调暗",actorTurn:1},{...reply,text:"",actorTurn:1},
-    {...user,...there,text:"书读到哪里了？",actorTurn:3,senderId:"hidden-id"},
+    {...user,...there,text:"书读到哪里了？",actorTurn:3,senderId:"hidden-id",senderName:"a".repeat(32)},
     {...reply,...there,text:"我再读一页",actorTurn:3},
     {...reply,...there,text:"发出后才计入"},
     {...reply,...there,text:"excluded",speaker:"another"},
@@ -162,8 +162,43 @@ it("carries real words across worlds once, without exposing raw route ids, priva
   const lines=actorDialogue(actor,messages,here);
   expect(lines.map(l=>l.text)).toEqual(["把灯调暗","书读到哪里了？","我再读一页","发出后才计入"]);
   expect(lines.map(l=>l.elsewhere)).toEqual([false,true,true,true]);
+  expect(lines[1].senderName).toBeUndefined();
   expect(JSON.stringify(lines)).not.toMatch(/excluded|hidden-|receipt/);
-  expect(actorDialogue(actor,messages,here,undefined,true)).toEqual(lines.slice(1));
+  expect(actorHistory({personaId:actor,messages},actor,Date.now(),here).at(-1)).toMatchObject({
+    world:"qqbot", visitor:"", self:"发出后才计入", elsewhere:true,
+  });
+});
+it("restores one ordered history without counting pairs or lines, or replaying a closed turn",()=>{
+  const {dir,bind}=fixture(), messages:ActorMessage[]=[];
+  const routes=[{world:"hd0",channel:"hd0:room"},{world:"webui",channel:"webui:chat"},{world:"qqbot",channel:"qqbot:group:example"}];
+  for(let i=0;i<14;i++){
+    const route=routes[i%3], actorTurn=messages.length+1;
+    const text=i ? "Q"+i : "前".repeat(241)+"书签";
+    messages.push({...visitor,...route,role:"user",actorTurn,text},
+      {...self,...route,role:"companion",actorTurn,text:"A"+i});
+  }
+  const log={personaId:actor,messages}, history=actorHistory(log,actor,now);
+  expect(history.flatMap(p=>[p.visitor,p.self].filter(Boolean))).toEqual(messages.map(m=>m.text));
+  expect(privatePairs(log,actor,space,now)).toHaveLength(10);
+  expect(actorHistory(log,"other",now)).toEqual([]);
+  writeFileSync(join(dir,"chat-session.json"),JSON.stringify(log));
+  expect(actorFrame(bind(),now).dialogue).toEqual(history);
+  messages.push(messages[0],messages[1],{...messages[0],actorTurn:31,text:"orphan"});
+  expect(actorHistory(log,actor,now)).toEqual(history);
+});
+it("checks the actual start of a World batch, including a replay directly after its original",()=>{
+  const {dir,bind}=fixture(), here={world:"hd0",channel:"hd0:room"};
+  const batch={world:"qqbot",channel:"qqbot:group:example",actorTurn:1};
+  const ask={...visitor,...batch,text:"问"}, reply={...self,...batch,text:"答"};
+  const log={personaId:actor,messages:[ask,reply,{...ask,actorTurn:3,text:"另问"},ask,reply]};
+  const history=actorHistory(log,actor,now,here);
+  expect(history.map(p=>p.visitor||p.self)).toEqual(["问","答","另问"]);
+  expect(history.every(p=>p.elsewhere)).toBe(true);
+  writeFileSync(join(dir,"chat-session.json"),JSON.stringify(log));
+  expect(actorFrame(bind(),now,undefined,here).dialogue).toEqual(history);
+  const group=[ask,{...ask,senderId:"other"},reply,{...reply,text:"补充"}];
+  expect(actorHistory({personaId:actor,messages:[...group,...group]},actor,now).map(p=>p.visitor||p.self))
+    .toEqual(["问","问","答","补充"]);
 });
 it("recalls an actor's own closed epochs across sources, while a scoped query only sees its own child",()=>{
   const {dir,bind}=fixture(),file=join(dir,"cognitive-state.json");
@@ -205,7 +240,11 @@ it("keeps the same scoped window after a large legacy snapshot and rejects torn 
   const {dir,bind}=fixture();
   const big = "引号 \" \\ , ] } { [  \n ".repeat(48_000);
   const filler = Array(18).fill({scope:"other",role:"companion",world:"other", text:big});
-  const messages = [...filler,visitor,self,visitor,{role:"user",world:"qqbot"},self];
+  const posts=Array.from({length:80},(_,i)=>({...self,world:"qqbot",channel:"qqbot:group:example",text:"页".repeat(90)+i}));
+  const here={world:"hd0",channel:"hd0:room"};
+  const messages = [...filler,...posts,visitor,self,visitor,{role:"user",world:"qqbot"},self];
+  const stale={...posts[0],actorTurn:1,text:"stale"};
+  messages.push({...stale,role:"user",speaker:"player"},stale);
   const actorTurn=messages.length+1;
   messages.push({...visitor,actorTurn},{...self,actorTurn,world:"studio",channel:space,text:""});
   const file=join(dir,"chat-session.json");
@@ -214,9 +253,11 @@ it("keeps the same scoped window after a large legacy snapshot and rejects torn 
   writeFileSync(file,raw);
   writeFileSync(join(dir,"cognitive-state.json"),JSON.stringify({memoryIndex:[
     ...filler,{scope:space,sceneId:"recent",summary:"fixture"},{scope:"other",sceneId:"x",summary:"excluded"}]}));
-  const frame=actorFrame(bind(),now);
+  const frame=actorFrame(bind(),now,undefined,here);
   expect(frame.dialogue.at(-1)?.self).toBe("");
-  expect(frame.dialogue).toEqual(privatePairs({personaId:actor,messages},actor,space,now));
+  expect(frame.dialogue).toEqual(actorHistory({personaId:actor,messages},actor,now,here));
+  expect(frame.dialogue.at(-3)?.self).toBe(posts.at(-1)?.text);
+  expect(Buffer.byteLength(JSON.stringify(frame.dialogue))).toBeLessThanOrEqual(ACTOR_MEMORY_BYTES);
   expect(frame.scenes).toEqual([{scene:"recent",summary:"fixture"}]);
   writeFileSync(join(dir,"cognitive-state.json"),"{}");
   writeFileSync(file,raw.slice(0,-1));
@@ -249,4 +290,17 @@ it("limits private memories to the actual view without exposing an edit handle",
   expect(short.context).not.toContain("1".repeat(100));
   expect(short.context).toContain("2".repeat(100));
   expect(short.allowsUtterance("2".repeat(100))).toBe(false);
+});
+
+it("charges escaped bytes and drops whole exchanges from the oldest end", () => {
+  const dialogue = Array.from({length:19}, (_,i)=>({at:now+i, visitor:"问<&>"+i, self:"答"+i}));
+  const project = (start:number, limit?:number) => actorProjection({
+    actor, space, experience:[], scenes:[], dialogue:dialogue.slice(start),
+  },"message",limit).context;
+  const tail=project(4), exact=Buffer.byteLength(tail);
+  expect(exact).toBeLessThan(ACTOR_MEMORY_BYTES);
+  expect(project(0,exact)).toBe(tail);
+  expect(project(0,exact-1)).toBe(project(5));
+  expect(project(0)).not.toContain("问<&>");
+  expect(dialogue[0].visitor).toBe("问<&>0");
 });

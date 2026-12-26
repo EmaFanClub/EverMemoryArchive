@@ -194,7 +194,7 @@ export class ActorHost {
         if (cfg.personasDir !== this.cfg.personasDir) throw Error("invalid_binding");
         const meter = await leisureMeter(this.dataRoot,cfg,id);
         return runObservation({role,root:spaces,dataRoot:this.dataRoot,configPath:cfg.configPath,
-          actors:this,signal:abort.signal,audience:channel?.audience,...meter}, view);
+          actors:this,signal:abort.signal,...meter}, view);
       };
       const idleUntil = (now:number) => {
         const pin = loadEmaGlobalConfig(this.cfg.configPath).activities?.personas?.[id];

@@ -89,7 +89,6 @@ export class Attention {
   // same count cannot stand in for one that has been revoked.
   valid(l,turn,now) {
     if (l.closed || l.turn!==turn || turn.interrupted) return false;
-    if (turn.outgoing) return true;
     const c=l.contact;
     // An occupied visitor can be visible without offering a room action.
     if (turn.contact && !c.valid(l,turn,now)) return false;
@@ -103,7 +102,6 @@ export class Attention {
   attended(l,turn,now) {
     if (turn.submitted) return;
     turn.submitted=true;
-    if (turn.outgoing) return;
     if (turn.kind==="ambient") {
       l.pulseSlots=[...l.pulseSlots.filter(t=>now-t<3600),Math.ceil(now)];
     }

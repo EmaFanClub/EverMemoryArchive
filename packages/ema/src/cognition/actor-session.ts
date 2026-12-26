@@ -32,7 +32,7 @@ interface ActorLog {
   messages: readonly unknown[];
 }
 
-interface Connection extends ActorAudience {
+interface Connection {
   transport: ActorSession["transport"];
   project: string;
   identity: string;
