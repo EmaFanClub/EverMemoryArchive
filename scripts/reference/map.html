@@ -6,23 +6,23 @@
   </div>
   <div id="flow">
     <div class="flowgrid">
+      <a class="environment" href="#world" data-hint="World 是角色能感知和影响的环境。同一个 Room 里，你调亮灯和你开口问她，是两件不同的事。">
+        <strong>世界</strong><span>World</span><small>工坊 WebUI</small><small>Room · QQ</small>
+      </a>
       <div class="route observe" role="group" aria-label="背景变化，经过感知与注意力">
-        <a href="#world" data-hint="来访者调亮阅读灯。World 确认灯光的变化；角色不一定亲眼看见。">
-          <strong>世界变化</strong><span>World</span><small>阅读灯变亮</small>
-        </a>
-        <a href="#perception" data-hint="灯在共享范围内，角色也在近旁，才短暂留下她见证的变化。">
-          <strong>感知</strong><span>Perception</span><small>她看见了什么</small>
+        <a href="#perception" data-hint="灯在共享范围内，她也在近旁，才可能看见这次亮度变化。灯变亮了，不代表你在跟她说话。">
+          <strong>感知</strong><span>Perception</span><small>你在 Room 调亮灯</small>
         </a>
         <a href="#attention" data-hint="刚调暗的灯又亮了。注意力结合牵挂和手头的事，决定现在想、稍后想，还是让变化过去。">
           <strong>注意力</strong><span>Attention</span><small>是否现在想</small>
         </a>
       </div>
       <div class="route dialogue" role="group" aria-label="直接交谈，不等背景变化触发">
-        <a href="#actor" data-hint="工坊和 Room 的文字由 Studio 接收，按角色排队，不必等到下一个观察时刻。">
-          <strong>工坊、Room 文字</strong><small>经 Studio 接入</small>
+        <a href="#world:三种交谈的实际入口" data-hint="工坊 WebUI、Room 里的交谈和确认交给她的 QQ 来信都属于直接交谈，但实际接入路径不同。只有通知条数时，不会发起交谈。">
+          <strong>直接交谈</strong><small>你在 Room 问她</small><small>「这样够亮吗？」</small>
         </a>
-        <a href="#world:qq-来信经过哪里" data-hint="宿主按批次核对接收角色，再把 QQ 来信交给她。只有通知条数时，不会发起交谈。">
-          <strong>确认由她接收的 QQ 来信</strong><small>经宿主输入队列</small>
+        <a href="#actor:前台回合的状态机" data-hint="明确交给她的消息可以直接排进这个角色的前台，不必等下一次观察。轮到她时，她仍然可以不回答。">
+          <strong>按角色排队</strong><small>不等注意力筛选</small>
         </a>
       </div>
       <a class="hub" href="#actor" data-hint="同一个角色依次处理观察和交谈。她记得一段对话，不等于她会把这段话说给别人听。">
@@ -36,7 +36,7 @@
         <strong>记忆</strong><span>思考前，结合当下处境取用自己的经历。</span><span>事后，依据回执和已提交的记录整理。</span>
       </a>
     </div>
-    <p class="hint">直接交谈不必经过注意力筛选。记忆随角色接续是设计目标，当前实现仍会按交谈对象筛选部分经历。</p>
+    <p class="hint">图中区分的是角色何时思考。三种交谈的实际接入路径不同。记忆随角色接续是设计目标，当前实现仍会按交谈对象筛选部分经历。</p>
   </div>
   <div id="relations" hidden>
     <div id="layers"></div>
