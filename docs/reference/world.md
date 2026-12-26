@@ -34,7 +34,7 @@
 
 **角色在交谈中能参考自己的近况。** [收到 QQ 来信时](../../packages/use-ema/src/services/actor-runner.ts#L58)，托管角色若[在线且绑定有效](../../packages/use-ema/src/services/actor-context.ts#L125)，可以参考自己的[当前活动摘要](../../packages/ema/src/cognition/actor-turn.ts#L85)，例如正在读的书和页码。摘要超过两分钟，或托管角色已离线，就不能当作当前状态。是否在回复里提到这本书，由她决定。
 
-**角色通过 EMA 插件的 [`mcp__ema__post`](../../packages/use-ema/src/services/actor-mcp.ts#L9) 发送 QQ 文字。** 宿主在本轮提供临时收件对象 `to`，任务结束就失效。没有 `to` 就不能发送，角色也不能自行指定会话、身份或频道。`messages` 是非空字符串数组，每项一条气泡。只有本轮提供设备时，才用 `via` 选手机（`phone`）或电脑（`computer`）。
+**角色决定说什么，宿主绑定收件对象。** 发送 QQ 文字时，角色调用 [`mcp__ema__post`](../../packages/use-ema/src/services/actor-mcp.ts#L9)，传入本轮提供的 `to`。这个引用随任务结束失效。工具不接受自填的会话、身份或频道。`messages` 是非空字符串数组，每项一条气泡。只有本轮提供设备时，才用 `via` 选手机（`phone`）或电脑（`computer`）。
 
 **回复原频道和主动联系已授权的群，时机不同。** 访客还在房间里时，角色可以回复群里的提问，却不一定能主动发起闲聊。已绑定共享访问的来信还要[核对回复设备](../../packages/use-ema/src/services/inbox-receipts.ts#L269)。清醒时若只有一台设备可用，回复可省略 `via`；两台都可用时须选一台。睡眠中仅限符合条件的床边手机。
 

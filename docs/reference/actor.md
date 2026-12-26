@@ -61,7 +61,7 @@
 
 ## 提交与回执
 
-**现场动作和 QQ 发送共用[本轮的工具调用权](resources.md#生命周期表)。** MCP 连接不标识角色。宿主先用本轮的 `to` 找到任务，再[核对](../../packages/use-ema/src/services/actor-actions.ts#L20)所属 Penguin 会话：主任务必须正在执行通过审批的 `mcp__ema__post`，工具参数也必须一致。[`ActorActions.post`](../../packages/use-ema/src/services/actor-actions.ts) 在本轮对每个调用编号最多认领一次。
+**现场动作和 QQ 发言由同一个前台任务授权。** [调用权随任务结束而撤销](resources.md#生命周期表)。MCP 连接本身不标识角色。宿主先用本轮的 `to` 找到任务，再[核对](../../packages/use-ema/src/services/actor-actions.ts#L20)所属 Penguin 会话：主任务必须正在执行通过审批的 `mcp__ema__post`，工具参数也必须一致。[`ActorActions.post`](../../packages/use-ema/src/services/actor-actions.ts) 在本轮对每个调用编号最多认领一次。
 
 | 入口 | 本地提交 | 外部确认 |
 | --- | --- | --- |
