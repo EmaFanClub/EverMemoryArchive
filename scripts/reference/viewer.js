@@ -108,11 +108,45 @@ function markSection() {
 }
 addEventListener("scroll", markSection, { passive: true });
 const review = reviewTools();
+// Match only published section bookmarks, never a line or diagram identity.
+const movedSections = new Map();
+for (const [page, currentSlug, ...oldSlugs] of [
+  ["world", "事件与来信", "world-合流设计", "三种交谈的实际入口", "观察与输入"],
+  ["world", "行动与回执", "居住场景"],
+  ["world", "qq-来信与主动联系", "qq-来信经过哪里", "她什么时候能主动发-qq"],
+  ["perception", "现场与见证", "灯亮了谁能看见"],
+  ["perception", "交给注意力的事实", "什么时候算是在和她说话"],
+  ["perception", "时效与断线", "断线后还算刚刚发生吗"],
+  ["attention", "常规观察与短判断", "同一盏灯为什么有时值得打断她"],
+  ["attention", "前台优先级", "来信和背景动静"],
+  ["attention", "观察范围与联系权限", "没有主动联系时查什么"],
+  ["attention", "调度与恢复", "谁拥有时钟"],
+  ["actor", "任务与回复", "一次-task-里能做什么"],
+  ["actor", "提交与回执", "谁决定提交什么"],
+  ["actor", "中断与恢复", "一轮如何执行", "中断后从哪里继续"],
+  ["memory", "角色留下的感受", "os-到底在哪里被用到"],
+  ["memory", "短窗之外的原话", "例子-一句-以后不用表情"],
+  ["boot", "现场变化与动作回执", "变化与回执怎么传"],
+  ["boot", "进程关系图", "为什么保留-world-子进程"],
+  ["boot", "挂载与运行状态", "谁在运行"],
+  ["resources", "插件卸载与等待范围", "正常卸载与异步缺口"],
+  ["storage", "空间与恢复风险", "先看风险"],
+  ["migration", "旧会话与回执", "已退出在线选择", "换交谈对象-还是换-actor"],
+  ["migration", "适配器与-sdk", "不能仅靠同名判断的地方"],
+  ["migration", "兼容路径的删除条件", "当前仍在运行", "何时才算替换完成"],
+  ["maintain", "行链接与变更记录", "从正文追到这次修改"],
+  ["maintain", "内容来源", "哪些内容从哪里来"],
+  ["maintain", "更新正文与导航", "修改时怎么做"],
+  ["maintain", "校验范围", "校验不能证明什么"],
+]) {
+  for (const slug of oldSlugs) movedSections.set(page + ":" + slug, page + ":" + currentSlug);
+}
 function route() {
   menu(false);
   let [key, query] = location.hash.slice(1).split("?");
   try {
     key = decodeURIComponent(key).replace(/^life(?=:|$)/, "attention");
+    key = movedSections.get(key) ?? key;
   } catch {}
   const p = pages.get(key.split(":")[0]) ?? pages.get("overview");
   const article = articles.get(p.id);
