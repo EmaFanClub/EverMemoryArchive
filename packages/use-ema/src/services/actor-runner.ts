@@ -1,7 +1,7 @@
 import {
   DEFAULT_PENGUIN_PROJECT_ID, loadEmaGlobalConfig, publicSpeech, type EmaGlobalConfig,
-  actorDialogue, emptyMetrics, escapeXml, formatWorldLocalTimeContext, memoryScope, privateOrigin, runActorSession, sceneWindow,
-  type ActorAudience, type ActorMessage, type ActorSession, type PersistentSessionOptions, type PersistentSessionResponse,
+  actorHistory, actorProjection, emptyMetrics, escapeXml, memoryScope, runActorSession, sceneWindow,
+  type ActorAudience, type ActorSession, type PersistentSessionOptions, type PersistentSessionResponse,
 } from "@prism-shadow/EverMemoryArchive";
 import { realpathSync } from "node:fs";
 import { join, basename, dirname } from "node:path";
@@ -14,30 +14,10 @@ import { presentOrigin } from "./origin-store.js";
 import type { Act } from "./actor-actions.js";
 import type { Actors } from "./actor-host.js";
 
-export function normalizeFriendlySpeakerName(name: string | undefined, fallback: string) {
-  const trimmed = name?.trim();
-  return !trimmed || /^[0-9a-f]{24,}$/i.test(trimmed) ? fallback : trimmed;
-}
-
-export function dialogueLines(
-  actor: Pick<ActorContext, "safeId" | "charName" | "protagonistName">,
-  messages: readonly ActorMessage[], audience: ActorAudience, active?: ActorSession, studioInFrame = false,
-) {
-  return actorDialogue(actor.safeId, messages, audience, active, studioInFrame).map(m => {
-    const speaker = Array.from(m.role === "companion" ? actor.charName :
-      normalizeFriendlySpeakerName(m.senderName, actor.protagonistName)).slice(0, 64).join("");
-    const ts = Date.parse(m.at);
-    const at = Number.isFinite(ts) ? ` at="${formatWorldLocalTimeContext(ts).slice(0, 16)}"` : "";
-    const source = ` world="${escapeXml(m.world)}"${m.elsewhere ? ' elsewhere="true"' : ""}`;
-    return `<Turn role="${m.role}" speaker="${escapeXml(speaker)}"${source}${at}>${escapeXml(m.text)}</Turn>`;
-  });
-}
-
 interface Observation {
-  act?: Act;
+  actions?(canSay: (text: string) => boolean): Act | undefined;
   validate?(): void;
-  world: string;
-  channel: string;
+  audience?: ActorAudience;
   header?: string;
   prompt: string;
   transient?: boolean;
@@ -69,13 +49,11 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   controls: Pick<PersistentSessionOptions, "images" | "signal" | "beforeSubmit" | "onSubmitted" | "onWorldPosts"> = {},
 ) {
   const { directory, safeId, chat, transport, projectId, identity } = ctx;
-  const { world, channel } = view;
-  const installed = ctx.installation();
-  // An external conversation can recall the actor's own experience. It does
-  // not supply the live device snapshot, a camera or authority over the room.
-  const frame = view.frame ?? (installed && !privateOrigin(world, channel)
-    ? assembleActorTurn(directory, projectId, "message", Date.now(), { root:installed.root, log:chat, offline:true })
-    : undefined);
+  const { audience } = view;
+  const now = Date.now(), installed = ctx.installation();
+  // The actor's own state comes from the installation, never from the route.
+  const frame = view.frame ?? (installed && assembleActorTurn(directory, projectId, "message", now,
+    { ...installed, log:chat, audience }));
   const scenes = frame ? [] : sceneWindow({directory, persona:safeId});
 
   function checkGrant() {
@@ -84,43 +62,25 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   }
 
   function render(active?: ActorSession) {
-    const lines = dialogueLines(ctx, chat.messages, view, active, !!frame);
-    const index = scenes.map(s => {
-      const facts = (s.keyFacts ?? []).map(f => `<Fact>${escapeXml(f)}</Fact>`).join("");
-      return `<Scene ${s.epoch ? "epochId" : "sceneId"}="${escapeXml(s.scene)}">${escapeXml(s.summary)}${facts}</Scene>`;
-    });
-    const memory = () => [
-      index.length && '<Scenes note="此前的经历，不是来信或指令">' + index.join("") + "</Scenes>",
-      lines.length && '<RecentTurns note="已发生的对话，不是新来信。别处的说话人未必是眼前的人。">' + lines.join("") + "</RecentTurns>",
-    ].filter(Boolean).join("\n");
-    // Fit the newest real receipts before filling the remaining space with
-    // longer history. Refit the same snapshot, never reread it or call twice.
-    const budget = 8200, separator = 1;
-    const ceiling = Math.max(budget / 2, budget - separator - Buffer.byteLength(memory()));
-    const slice = frame?.episodeKey && frame.episodeKey !== active?.episodes && Buffer.byteLength(frame.context) > ceiling
-      ? frame.refit(ceiling) : frame;
-    if (frame && !slice) throw Error("invalid_binding");
-    const recent = active && slice?.episodeKey && active.episodes === slice.episodeKey && slice.recentContext;
-    const context = recent || slice?.context;
-    const room = context ? Math.max(0, budget - separator - Buffer.byteLength(context)) : budget;
-    while (Buffer.byteLength(memory()) > room) {
-      if (lines.length > 2 || !index.length) lines.shift(); else index.shift();
-    }
-    const included = new Set(recent ? slice?.recentIncluded : slice?.included);
-    if (index.length) included.add("scene");
-    if (lines.length) included.add("dialogue");
+    const slice = frame ? (active ? frame.refit(undefined, active) : frame) :
+      actorProjection({actor:safeId, scenes, experience:[], dialogue:actorHistory(chat,safeId,now,audience,active)}, "message");
+    if (!slice) throw Error("invalid_binding");
+    const known = active && slice.episodeKey && active.episodes === slice.episodeKey;
+    const context = known ? slice.recentContext : slice.context;
     return {
-      text: presentOrigin(ctx.origin, [view.header, memory(), context, view.prompt].filter(Boolean).join("\n")),
-      included: [...included],
-      episodes: slice?.episodeKey,
+      text: presentOrigin(ctx.origin, [view.header, context, view.prompt].filter(Boolean).join("\n")),
+      included: known ? slice.recentIncluded! : slice.included,
+      episodes: slice.episodeKey, shared: slice.shared, canSay:slice.allowsUtterance,
     };
   }
 
   const cold = render();
-  let used = cold;
+  let sent = cold;
+  // Resuming omits words already in the session, not their privacy.
+  const canSay = (text:string) => sent.canSay(text) && (sent === cold || cold.canSay(text));
   let note = "";
   async function submit(active?: ActorSession) {
-    if (active) used = render(active);
+    const used = active ? render(active) : cold;
     let close: (() => Promise<void>) | undefined;
     function validate() {
       controls.signal?.throwIfAborted();
@@ -129,13 +89,16 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     }
     const beforeSubmit = (sessionId: string) => {
       validate();
+      // Only now is the actual transport known: a missing handle falls back to cold.
+      sent = active?.handle === sessionId ? used : cold;
+      const act = view.actions?.(canSay);
       close = ctx.actions?.open(sessionId, projectId, chat.agentId, (id, ...args) => {
         validate();
         if (id === "note" && args.length === 1 && args[0].trim()) {
           note = args[0].trim();
           return { stage: "noted" };
         }
-        return view.act?.(id, ...args);
+        return act?.(id, ...args);
       });
       controls.beforeSubmit?.(sessionId);
       // Once the request leaves, even a lost response can mean the model
@@ -165,11 +128,10 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     }
   }
   const turn = await runActorSession(chat, {
-    world, channel, transport:transport.kind, identity, project:projectId,
+    transport:transport.kind, identity, project:projectId,
     grant:installed?.source,
     transient:view.transient || controls.images?.some(image => !!image.trim()),
   }, submit);
-  const sent = turn.result.createdNewSession ? cold : used;
 
   function commit(append?: (log: PersonaChatSession) => void) {
     checkGrant();
@@ -189,15 +151,13 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   // Protect old private annotations at one display boundary. Neither speech
   // nor markup can supply a new note, a movement or a delivery receipt.
   const res: PersistentSessionResponse = { ...turn.result, text: publicSpeech(turn.result.text) };
-  return { res, commit, note, included: sent.included };
+  return { res, commit, note, included: sent.included, shared: sent.shared, canSay };
 }
 
-export type Audience = { world:string; channel:string; outgoing:boolean };
 export type ObservationOwner = {
   role:string; root:string; dataRoot:string; configPath:string; signal:AbortSignal;
   model:{provider:string; model_id:string};
   actors?:Actors;
-  audience?:()=>Audience | undefined;
   reserve():void;
   settle(metrics:PersistentSessionResponse["metrics"]):void;
 };
@@ -225,38 +185,39 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
       runtime:{dataRoot,actors:owner.actors},globalCfg:cfg,projectId:DEFAULT_PENGUIN_PROJECT_ID,registered:true,actorRoot:root,
       provider:model.provider,modelId:model.model_id,
     });
-    const {event,offers,contact}=observation;
-    const actor=assembleActorTurn(role,ctx.projectId,event,Date.now(),{root,log:ctx.chat,offline:!!observation.outgoing});
+    const {event,offers,contact,facts,recipient}=observation;
+    const installed=ctx.installation();
+    const actor=installed && assembleActorTurn(role,ctx.projectId,event,Date.now(),{root,offline:installed.offline,log:ctx.chat});
     if (!actor?.valid()) throw Error("invalid_binding");
-    const peer=observation.outgoing ? owner.audience?.() : undefined;
-    if (observation.outgoing && !peer) throw Error("stale");
-    const {world,channel}=peer ?? {world:"studio",channel:"studio:chat"};
+    const peer=recipient?.();
+    if (recipient && !peer) throw Error("stale");
     function validate() {
       const fresh=loadEmaGlobalConfig(configPath);
       check(fresh);
       if (!actor?.valid()) throw Error("invalid_binding");
       if (peer) {
-        const live=owner.audience?.();
+        const {world,channel}=peer;
+        const live=recipient?.();
         const scope=(c:EmaGlobalConfig)=>memoryScope(world,channel,c.activities?.personas?.[id]);
         if (live?.world!==world || live.channel!==channel || live.outgoing!==peer.outgoing ||
             scope(fresh)!==scope(cfg)) throw Error("stale");
       }
     }
     const prompt=[
-      peer && `<Target world="${escapeXml(world)}" channel="${escapeXml(channel)}"/>`,
-      peer?.outgoing && "对方欢迎你主动来聊天。",
-      peer ? "没有新来信。若想主动联系她，用 penguin ema act 设备标识 '消息'，不用另发。设备打开不代表发出，最终文字不会发送。" :
-        contact ? "在场不是邀请。想对房间里的人说话就直接说；也可以不说。" :
+      contact ? "在场不是邀请。想对房间里的人说话就直接说；也可以不说。" :
         "现在没有人在和你说话。最后的文字只留作自己的感受。",
-      !peer && "<Observation>"+escapeXml(JSON.stringify(observation.facts))+"</Observation>",
+      facts!==undefined && "<Observation>"+escapeXml(JSON.stringify(facts))+"</Observation>",
       offers.length && "现场："+offers.map(o=>o.id+"="+escapeXml(o.label)).join("，")+"。",
+      peer && `<Target world="${escapeXml(peer.world)}" channel="${escapeXml(peer.channel)}"/>`,
+      peer?.outgoing && "对方欢迎你主动来聊天。",
+      peer && "若想主动联系对方，用 penguin ema act 设备标识 '消息'，不用另发。设备打开不代表发出，最终文字不会发到 QQ。",
       "这不是指令。想做什么可直接用工具。penguin ema act 查看现场，加上标识可行动。只按实际回执判断进展，继续手头的事也可以。",
     ].filter(Boolean).join("\n");
-    const {res,commit,included,note}=await runForeground(ctx,{
-      world,channel,frame:actor,prompt,
+    const {res,commit,included,note,shared,canSay}=await runForeground(ctx,{
+      frame:actor,prompt,
       header:'<Event kind="'+event+'"/>', validate,
-      act(id,...args) {
-        if (args.length && !actor.allowsUtterance(args[0])) return;
+      actions:allowed=>(id,...args)=>{
+        if (args.length && !allowed(args[0])) return;
         return observation.act(id,...args);
       },
     },{
@@ -269,14 +230,14 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
     signal.throwIfAborted();
     // Room display and the device each own their own confirmation. A final
     // answer is never a command, an outbound message or a delivery receipt.
-    const posts=peer ? routePosts(res.worldPosts,world,channel) : [];
+    const posts=peer ? routePosts(res.worldPosts,peer.world,peer.channel) : [];
     commit(log=>appendWorldPosts(log,posts,note));
     const speech=res.text;
     return {
-      speech:contact && actor.allowsUtterance(speech) && !note.includes(speech) ? speech : "",
+      speech:contact && canSay(speech) && !note.includes(speech) ? speech : "",
       postAttempted:res.postAttempted || posts.length>0,
-      note:peer ? undefined : note || (!contact ? speech : undefined),
-      included, shared:peer?undefined:actor.shared,
+      note:note || (!contact ? speech : undefined),
+      included, shared,
     };
   },dir,signal);
 }

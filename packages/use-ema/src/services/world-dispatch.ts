@@ -1,12 +1,13 @@
 import { encounter } from "./shared-turn.js";
 import { routePosts, conversationCue } from "./inbox-receipts.js";
-import { normalizeFriendlySpeakerName, runForeground } from "./actor-runner.js";
+import { runForeground } from "./actor-runner.js";
 import type { ReadingPlan } from "./reading-plan.js";
 import { resolveActorContext, type ActorContext, type ActorOptions } from "./actor-context.js";
 export { computeAgentsStylePrefixHash } from "./actor-context.js";
 import * as path from "node:path";
 import {
   EmaConversationFlowTracker,
+  normalizeFriendlySpeakerName,
   stickerDrawerTags,
   isDiscoveryWindow,
   receivePlaceGuidance,
@@ -73,7 +74,7 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   }
   try {
     turnResult = await runForeground(ctx, {
-      world, channel, prompt:turn.prompt, act:turn.shared.act,
+      audience:{world,channel}, prompt:turn.prompt, actions:()=>turn.shared.act,
       transient: turn.batch?.some(item => item.attachments?.some(a => a.localPath || a.fileDataBase64 || a.transcript)),
     }, {
       images:turn.images, onWorldPosts,

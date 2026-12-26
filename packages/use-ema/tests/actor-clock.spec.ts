@@ -202,7 +202,7 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
   await vi.advanceTimersByTimeAsync(2);
   expect(calls[0]?.facts.heard).toEqual({qqbot:1});
   expect(JSON.stringify(calls[0])).not.toMatch(/obs:peer|qqbot:group:pair|official/);
-  expect(calls[0]?.outgoing).toBeUndefined();
+  expect(calls[0].offers.some((o:{id:string})=>o.id==="qq.phone" || o.id==="qq.computer")).toBe(false);
   expect(JSON.stringify(read())).not.toContain("heard");
   await vi.advanceTimersByTimeAsync(read().next*1000-Date.now()+1);
   expect(calls).toHaveLength(2);

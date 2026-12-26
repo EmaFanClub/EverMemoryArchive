@@ -4,11 +4,11 @@ import {privateLens} from "./services/private-lens.js";
 import {dialogueSightHint,sightTool,type SightReceipt} from "@prism-shadow/EverMemoryArchive";
 import { roomAction, roomHint, roomView, type RoomView, type RoomMotion } from "./services/room-turn.js";
 import { DELIVERY_HINT, isDelivery, type Delivery } from "./services/delivery.js";
-import { dialogueLines, runForeground } from "./services/actor-runner.js";
+import { runForeground } from "./services/actor-runner.js";
 import { receivedMessage } from "./services/world-dispatch.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { actorBinding, privateOrigin, sharedPrivateTurn, sharedHint, formatWorldLocalTimeContext, formatBatchToXml, type EmaInput } from "@prism-shadow/EverMemoryArchive";
+import { actorBinding, actorDialogue, escapeXml, privateOrigin, sharedPrivateTurn, sharedHint, formatWorldLocalTimeContext, formatBatchToXml, type EmaInput } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, getPersonasDir, type WorkbenchHost } from "./shared.js";
 import { noteTurn } from "./services/trajectory-store.js";
 import { recordSessionBudgetSpend } from "./services/budget-ledger.js";
@@ -40,10 +40,13 @@ export function buildCompanionChatPrompt(options: {
   // Legacy standalone prompts carry a display name, not necessarily a persona ID.
   const speaker = options.personaId ?? history?.find(m =>
     m.role === "companion" && m.world === primaryWorld && m.channel === channel)?.speaker;
-  const recentHistory = history?.length && channel ? dialogueLines(
-    { safeId: speaker ?? charName, charName, protagonistName: "用户" },
-    history, { world: primaryWorld, channel },
-  ).join("\n") : "";
+  const recentHistory = history?.length && channel ? actorDialogue(speaker ?? charName, history,
+    {world:primaryWorld, channel}).map(m => {
+    const name = m.role === "companion" ? charName : m.senderName || "用户";
+    const source = `world="${escapeXml(m.world)}"${m.elsewhere ? ' elsewhere="true"' : ""}`;
+    const at = formatWorldLocalTimeContext(Date.parse(m.at)).slice(0, 16);
+    return `<Turn role="${m.role}" speaker="${escapeXml(name)}" ${source} at="${at}">${escapeXml(m.text)}</Turn>`;
+  }).join("\n") : "";
   const currentInputXml = formatBatchToXml(currentBatch);
 
   return [
@@ -110,13 +113,9 @@ export async function sendPersonaChatMessage(
     const ctx = await resolveActorContext(safeId, personasDir, options, host);
     const { charName, chat, directory, projectId:project } = ctx;
     const nowMs = Date.now();
-    const status = actors?.status(safeId).state;
-    const managed = status !== undefined && status !== "unmanaged";
-    const root = managed ? actors?.space(safeId) : undefined;
-    // A missing managed grant must not fall through to another installation's actor.
-    const actor = !managed || root
-      ? assembleActorTurn(directory, project, "message", nowMs, { root, log:chat, offline: managed && status !== "online" })
-      : undefined;
+    const installed = ctx.installation();
+    const managed = installed?.managed;
+    const actor = installed && assembleActorTurn(directory, project, "message", nowMs, { ...installed, log:chat, audience:route });
     // A missing or rejected scene must not fall back to the private text tools.
     const isText = actor && !fromRoom && !options?.viewChannel;
     const textTurn = isText ? await openTextWorld(directory, project, input.id,
@@ -136,7 +135,7 @@ export async function sendPersonaChatMessage(
       noStageBrackets: !!room || ctx.noStageBrackets,
       nowMs,
     });
-    const linked = actor?.shared?.length ? actorBinding(directory, project, "studio:chat", root) : undefined;
+    const linked = actor?.shared?.length ? actorBinding(directory, project, "studio:chat", installed?.root) : undefined;
     const shared = linked ? sharedPrivateTurn(linked, {at:nowMs,inputs:[
       {id:input.id,at:input.timestamp,sender:input.sender.id,content:input.content}
     ]}) : undefined;
@@ -183,7 +182,7 @@ export async function sendPersonaChatMessage(
       lens ? "\n" + dialogueSightHint(lens) : room ? "\n这轮只有现场线索，没有实时画面。不要据此推断自己永远不能看。" : "",
     ].join("") : "");
     const {res, commit, note} = await runForeground(ctx, {
-      ...route, act, transient: !!lens,
+      audience:route, actions:()=>act, transient: !!lens,
       prompt: observation, frame: actor,
     });
     if (sight?.receipt) channel?.report(sight.receipt);

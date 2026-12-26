@@ -1,9 +1,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-  actorBinding, actorDigest, actorFrame, actorProjection, buildPersonaStyleAnchorBlock,
+  actorBinding, actorDigest, actorFrame, actorHistory, actorProjection, buildPersonaStyleAnchorBlock,
   renderCompanionAgentsMd, PenguinServerLLMClient, loadEmaGlobalConfig,
-  type ActorEvent, type EmaGlobalConfig,
+  type ActorAudience, type ActorEvent, type ActorSession, type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, type UseEmaRuntimeOptions, type WorkbenchHost } from "../shared.js";
 import { ensureRegisteredPenguinAgent, actorArchive, type PersonaChatSession } from "./chat-session.js";
@@ -16,7 +16,7 @@ import { withOrigin, currentOrigin } from "./origin-store.js";
  * binding, never a client-provided room flag, message or model output. */
 export function assembleActorTurn(
   directory: string, project: string, event: ActorEvent, now = Date.now(),
-  options: { root?: string; ceiling?: number; offline?: boolean; log?: PersonaChatSession } = {},
+  options: { root?: string; ceiling?: number; offline?: boolean; log?: PersonaChatSession; audience?: ActorAudience } = {},
 ) {
   const binding = actorBinding(directory, project, "studio:chat", options.root);
   if (!binding) return;
@@ -30,16 +30,22 @@ export function assembleActorTurn(
     : fs.readFileSync(path.join(directory, "AGENTS.md"), "utf8");
   const profile = source.split("## 7. 情景记忆索引")[0].trimEnd();
   const identity = withOrigin(directory, profile);
-  const frame = actorFrame(binding, now, options.log);
+  const {log, audience} = options;
+  const frame = actorFrame(binding, now, log, audience);
   if (options.offline) delete frame.current;
-  const projectView = (room: number) => actorProjection(frame, event, Math.min(8200, room));
-  const view = projectView((options.ceiling ?? 24000) - Buffer.byteLength(identity));
-  // Refit the same observation. A slow lens or a tight transport must not read a later turn.
+  const budget = (options.ceiling ?? 24000) - Buffer.byteLength(identity);
+  const view = actorProjection(frame, event, budget);
   const valid = () => {
     const grant = actorBinding(directory, project, binding.space, options.root);
     return grant?.source === binding.source && grant.key === binding.key;
   };
-  return { identity, ...view, fence: binding.source, valid, refit: (room:number) => valid() ? projectView(room) : undefined };
+  // Reuse the same snapshot for a live cursor and for recovery after a lost handle.
+  function refit(room = budget, active?: ActorSession) {
+    if (!valid()) return;
+    const dialogue = active && log ? actorHistory(log, frame.actor, now, audience, active) : frame.dialogue;
+    return actorProjection({...frame, dialogue}, event, Math.min(room, budget));
+  }
+  return { identity, ...view, fence: binding.source, valid, refit };
 }
 
 export function computeAgentsStylePrefixHash(agentsMdPath: string): string | undefined {
@@ -115,11 +121,12 @@ export async function resolveActorContext(
   function installation() {
     if (publishedInstance(personasDir, safeId) !== instance) throw Error("invalid_binding");
     const owner = runtime?.actors;
-    const managed = owner && owner.status(safeId).state !== "unmanaged";
-    const root = managed ? owner.space(safeId) : options.actorRoot;
+    const state = owner?.status(safeId).state ?? "unmanaged";
+    const managed = state !== "unmanaged";
+    const root = managed ? owner?.space(safeId) : options.actorRoot;
     if (managed && !root) return;
     const binding = actorBinding(directory, projectId, "studio:chat", root);
-    return binding && { root, source: binding.source };
+    return binding && { root, source: binding.source, managed, offline: managed && state !== "online" };
   }
   const transport = host
     ? { kind: "host" as const, client: host }

@@ -98,7 +98,7 @@ for (const phase of ["opening","submitting"]) test("old "+phase+" checkpoint is 
 });
 
 for(const scenario of ["phone","computer","revoked","already-posted","task-lost","silent","no-choice","no-grant","bad-id",
-  "restart","lost-ack","blocked","busy","during-observation","already-answered","during-open","before-post","lost-proof",
+  "restart","lost-ack","blocked","busy","during-observation","after-selection","already-answered","during-open","before-post","lost-proof",
   "grant-lost-at-commit","expired","occupied","route-drift","archive-failure","wrong-channel","empty-id"]){
   test("only a committed device request and its own ACK count: "+scenario,async t=>{
     let now=noon,posts=0,acks=0,calls=0,checks=0;
@@ -139,24 +139,26 @@ for(const scenario of ["phone","computer","revoked","already-posted","task-lost"
         if (scenario==="archive-failure") throw Error("disk");
       };
     });
-    const observe=async ({event,offers,outgoing,facts,act})=>{
+    const observe=async ({event,offers,facts,act})=>{
       calls++;
-      if (scenario==="during-observation") incoming();
-      assert.equal(event,"clock");
-      if (scenario==="no-grant") {
-        assert.ok(!offers.some(o=>o.id.startsWith("qq.")));
-        assert.ok(!outgoing && facts);
-      } else {
-        assert.ok(outgoing && !facts);
-        assert.ok(offers.some(o=>o.id==="qq."+via));
-      }
+      assert.equal(event,scenario==="phone"?"presence":"clock");
+      assert.ok(facts.habitat);
+      if (scenario==="no-grant") assert.ok(!offers.some(o=>o.id.startsWith("qq.")));
+      else assert.ok(offers.some(o=>o.id==="qq."+via));
       const choice=scenario==="bad-id"?"qq.other":"qq."+via;
-      if (scenario==="phone") {
+      if (scenario==="during-observation") {
+        incoming();
+        assert.deepEqual(await act(choice,speech),{stage:"rejected",reason:"unavailable"});
+        assert.deepEqual((await act()).offers,offers.filter(o=>!o.id.startsWith("qq.")));
+      } else if (scenario==="phone") {
+        assert.ok(offers.some(o=>o.id==="room.glance"));
+        assert.ok(facts.onMind.some(x=>x.wish===secret));
         assert.deepEqual(await act(choice,"密钥 abc"),{stage:"rejected",reason:"message"});
         assert.ok(route.accepts(secret));
         assert.deepEqual(await act(choice,secret),{stage:"rejected",reason:"message"});
         assert.deepEqual(await act(choice,speech),{id:choice,stage:"queued"});
       } else if (!["no-choice","no-grant"].includes(scenario)) await act(choice,scenario==="silent"?"":speech);
+      if (scenario==="after-selection") incoming();
       if (scenario==="grant-lost-at-commit") grant=null;
       if (scenario==="task-lost") throw Error("SSE lost before commit");
       return {speech,postAttempted:scenario==="already-posted",usage:{cache_read:0,cache_write:80,output:9}};
@@ -165,16 +167,21 @@ for(const scenario of ["phone","computer","revoked","already-posted","task-lost"
     const state=()=>JSON.parse(readFileSync(l.store,"utf8"));
     try {
       l.channel=route;
-      if (scenario==="phone") l.lingering={w1:{kind:"wish",born:noon-1,text:secret}};
+      if (scenario==="phone") {
+        l.lingering={w1:{kind:"wish",born:noon-1,text:secret}};
+        assert.ok((await l.signal({op:"near",client:randomUUID(),revision:l.habitat.revision,cue:"near",
+          ambient:true,visitor:{seat:"away",activity:"free"}},now)).ok);
+      }
       await l.decide(now);
       assert.equal(posts,0);
+      if (scenario==="phone") assert.ok(!l.contact.effect);
+      if (scenario!=="task-lost") assert.equal(l.errors,0);
       assert.ok(!JSON.stringify(state()).includes(speech));
       assert.ok(!JSON.stringify(l.view).includes(speech));
-      if (["during-observation","grant-lost-at-commit"].includes(scenario)) {
+      if (["during-observation","after-selection","grant-lost-at-commit"].includes(scenario)) {
         assert.equal(l.delivery,null);
-        assert.equal(l.errors,0);
         assert.ok(l.next>now);
-        assert.equal(page(l.home,now).rows[0].status,"expired");
+        assert.equal(page(l.home,now).rows[0].status,scenario==="during-observation"?"ok":"expired");
         return;
       }
       if (["silent","no-choice","bad-id","no-grant","already-posted","task-lost"].includes(scenario)) {
@@ -227,6 +234,7 @@ for(const scenario of ["phone","computer","revoked","already-posted","task-lost"
       assert.ok(row.outbound.started<row.outbound.taken);
       if (scenario!=="during-open") assert.ok(row.outbound.taken<row.outbound.opened);
       assert.ok(!JSON.stringify(row).includes(speech));
+      assert.ok(!JSON.stringify(row).includes(secret));
       assert.equal(l.delivery,null);
     } finally {await l.close();}
   });

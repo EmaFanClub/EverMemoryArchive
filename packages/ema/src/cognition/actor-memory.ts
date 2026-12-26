@@ -49,48 +49,6 @@ export function memoryScope(
   return channel.startsWith(world + ":") && channel !== pin?.scope ? channel : undefined;
 }
 
-/** A previously submitted turn is already in the warm transport. A device
- * ACK may arrive at any time, including during a different incoming turn. */
-export function actorDialogue(
-  actor: string, messages: readonly ActorMessage[], audience: ActorAudience, active?: ActorSession,
-  studioInFrame = false,
-) {
-  type Line = Pick<ActorMessage, "role" | "text" | "at" | "senderName"> & {world:string; elsewhere:boolean};
-  const lines: Line[] = [];
-  const now = Date.now();
-  for (let i = messages.length - 1; i >= 0 && lines.length < 12; --i) {
-    if (active && !unseen(active, i)) {
-      if (!active.late || i < active.late[0]) break;
-      continue;
-    }
-    const m = messages[i];
-    // A local conversation is a committed pair, never a stray caption. A
-    // bound frame already carries these pairs, including silent replies.
-    if (!m.world || Object.hasOwn(privateRoutes, m.world)) {
-      if (studioInFrame || m.role !== "companion" || !i) continue;
-      const prev = messages[i-1];
-      const pair = privatePair(row(prev), row(m), actor, "studio:chat", now, i);
-      if (!pair) continue;
-      const world = pair.origin ?? "studio", elsewhere = world !== audience.world;
-      if (pair.self && lines.length === 11) break;
-      if (pair.self) lines.unshift({role:"companion",text:pair.self,at:m.at,world,elsewhere});
-      lines.unshift({role:"user",text:pair.visitor,at:prev.at,senderName:clip(prev.senderName,64),world,elsewhere});
-      continue;
-    }
-    if (typeof m.channel !== "string" || !m.channel || !code(m.world) ||
-        (m.role !== "user" && !(m.role === "companion" && m.speaker === actor))) continue;
-    const elsewhere = m.world !== audience.world || m.channel !== audience.channel;
-    // A bare legacy channel is ambiguous outside its own route. New entries
-    // have a committed batch; independent QQ receipts use qualified routes.
-    if (elsewhere && !m.actorTurn && !m.channel.startsWith(m.world + ":")) continue;
-    const at = Date.parse(m.at);
-    if (!Number.isFinite(at) || at > now + 1000) continue;
-    const text = clip(m.text, 240);
-    if (text) lines.unshift({role:m.role,text,at:m.at,senderName:clip(m.senderName,64),world:m.world,elsewhere});
-  }
-  return lines;
-}
-
 /** D0 consumes the same committed evidence as the foreground, not a
  * reconstruction of model output. Group by the actual append transaction:
  * even adjacent device receipts are not answers to an earlier user. No
@@ -137,7 +95,11 @@ export function committedActorTurns(
 }
 
 type Row = Record<string, unknown>;
-export type Pair = { at: number; visitor: string; self: string; origin?: "webui" | "hd0" };
+export const ACTOR_MEMORY_BYTES = 8200;
+export type DialogueItem = {
+  at: number; visitor: string; self: string; origin?: "webui" | "hd0";
+  world?: string; senderName?: string; elsewhere?: boolean;
+};
 export const row = (v:unknown): Row => v && typeof v==="object" && !Array.isArray(v) ? v as Row : {};
 export const list = (v:unknown):unknown[] => Array.isArray(v)?v:[];
 export const code = (v:unknown) => typeof v==="string" && /^[\w:.-]{1,100}$/.test(v)?v:"";
@@ -147,51 +109,124 @@ export function clip(v:unknown,n:number) {
   return s.length<=n?s:Array.from(s.slice(0,2*n)).slice(0,n-1).join("")+"…";
 }
 
-function privatePair(a: Row, b: Row, actor: string, space: string, now: number, turn: number): Pair | undefined {
+export function normalizeFriendlySpeakerName(name: string | undefined, fallback: string) {
+  const trimmed = name?.trim();
+  return !trimmed || /^[0-9a-f]{24,}$/i.test(trimmed) ? fallback : trimmed;
+}
+
+const sizeOf = (value: ActorScene | DialogueItem | string) => Buffer.byteLength(JSON.stringify(value));
+
+/** A private exchange is indivisible. Only a matching committed turn
+ * attests silence; a legacy Studio reply may omit its route, not its words. */
+function privatePair(a: Row, b: Row, actor: string, now: number, turn: number): DialogueItem | undefined {
   const origin = privateOrigin(a.world, a.channel);
-  if(space!=="studio:chat"||!origin||a.role!=="user"||a.speaker!=="player"||a.senderId!=="player"||
-     b.role!=="companion"||b.speaker!==actor)return;
-  // Only the same committed Studio batch can attest a silent reply. Legacy
-  // pairs may omit routing on the companion entry, but must contain speech.
-  const legacy=a.actorTurn===undefined&&b.actorTurn===undefined;
-  if(legacy){
-    if(origin!=="studio"||(b.world!==undefined&&b.world!==a.world)||(b.channel!==undefined&&b.channel!==a.channel))return;
-  }else if(a.actorTurn!==turn||b.actorTurn!==turn||b.world!==a.world||b.channel!==a.channel)return;
-  const at=Date.parse(String(b.at)),start=Date.parse(String(a.at));
-  if(!Number.isFinite(start)||!Number.isFinite(at)||at<start||at>now+1000)return;
-  const visitor=clip(a.text,180),self=clip(b.text,200);
-  return visitor && (self || (!legacy && b.text==="")) ? {at,visitor,self,...(origin==="studio"?{}:{origin})} : undefined;
+  if (!origin || a.role !== "user" || a.speaker !== "player" || a.senderId !== "player" ||
+      b.role !== "companion" || b.speaker !== actor) return;
+  const legacy = a.actorTurn === undefined && b.actorTurn === undefined;
+  if (legacy) {
+    if (origin !== "studio" || (b.world !== undefined && b.world !== a.world) ||
+        (b.channel !== undefined && b.channel !== a.channel)) return;
+  } else if (a.actorTurn !== turn || b.actorTurn !== turn || b.world !== a.world || b.channel !== a.channel) return;
+  const at = Date.parse(String(b.at)), start = Date.parse(String(a.at));
+  if (!Number.isFinite(start) || !Number.isFinite(at) || at < start || at > now + 1000) return;
+  const visitor = clip(a.text, ACTOR_MEMORY_BYTES), self = clip(b.text, ACTOR_MEMORY_BYTES);
+  return visitor && (self || (!legacy && b.text === "")) ? {at, visitor, self, ...(origin === "studio" ? {} : {origin})} : undefined;
 }
 
-/** Only closed adjacent private pairs. Older companion entries have no channel:
- * require their exact authenticated predecessor. Never recover an orphan or OS. */
-export function privatePairs(chat:unknown,actor:string,space:string,now:number):Pair[] {
-  const data=row(chat),pairs:Pair[]=[];
-  if(data.personaId!==actor || space!=="studio:chat")return pairs;
-  const items=list(data.messages);
-  for(let i=items.length-1;i>0 && pairs.length<6;i--){
-    const pair = privatePair(row(items[i-1]), row(items[i]), actor, space, now, i);
-    if (pair) pairs.unshift(pair);
+// A commit appends its inputs, then its receipts. Neither a route change
+// nor a new input after a receipt can continue the previous batch.
+function sameBatch(a: Row, b: Row) {
+  return a.actorTurn !== undefined && a.actorTurn === b.actorTurn && a.world === b.world &&
+    a.channel === b.channel && !(a.role === "companion" && b.role === "user");
+}
+
+/** World batches may include several speakers, no reply, or an independent
+ * delivery receipt. Keep each real line, never invent a conversational pair. */
+function dialogueItem(previous: Row, m: Row, i: number, start: number, actor: string, now: number, audience?: ActorAudience): DialogueItem | undefined {
+  const world = code(m.world);
+  if (!m.world || (world && Object.hasOwn(privateRoutes, world))) {
+    const pair = privatePair(previous, m, actor, now, i);
+    if (pair && audience && (previous.world !== audience.world || previous.channel !== audience.channel)) pair.elsewhere = true;
+    return pair;
   }
-  return pairs;
+  if (!world || typeof m.channel !== "string" || !m.channel ||
+      (m.role !== "user" && !(m.role === "companion" && m.speaker === actor))) return;
+  const here = audience?.world === world && audience.channel === m.channel;
+  // A bare legacy channel is ambiguous outside its own route. New batches
+  // start at their one-based append position; a stale turn cannot start again.
+  if (m.actorTurn === undefined ? !here && !m.channel.startsWith(world + ":") : m.actorTurn !== start + 1) return;
+  const at = Date.parse(String(m.at));
+  if (!Number.isFinite(at) || at > now + 1000) return;
+  const text = clip(m.text, ACTOR_MEMORY_BYTES);
+  if (!text) return;
+  const senderName = m.role === "user" && typeof m.senderName === "string" && clip(normalizeFriendlySpeakerName(m.senderName, ""), 64);
+  return {at, world, visitor:m.role === "user" ? text : "", self:m.role === "companion" ? text : "",
+    ...(senderName ? {senderName} : {}), ...(audience && !here ? {elsewhere:true} : {})};
 }
 
-export function dialogueWindow({ directory, persona, space }: {directory:string; persona:string; space:string}, now: number): Pair[] {
-  if (space !== "studio:chat") return [];
-  return withSnapshot(join(directory, "chat-session.json"), false, (fd, size) => {
-    if (size <= 12 * 1024 * 1024) {
-      return privatePairs(JSON.parse(readFileSync(fd, "utf8")), persona, space, now);
+/** Walk back only as far as could fit on the wire. Keep the newest unit
+ * even if it alone needs fitting. The final projection owns that decision. */
+export function actorHistory(chat: unknown, actor: string, now: number,
+  audience?: ActorAudience, active?: ActorSession): DialogueItem[] {
+  const log = row(chat), items: DialogueItem[] = [];
+  if (log.personaId !== actor) return items;
+  const messages = list(log.messages);
+  let bytes = 1, start = messages.length;
+  for (let i = messages.length - 1; i >= 0 && bytes < ACTOR_MEMORY_BYTES; --i) {
+    if (active && !unseen(active, i)) {
+      if (!active.late || i < active.late[0]) break;
+      continue;
     }
-    // Filter adjacent pairs before trimming: never stitch across worlds.
-    const pairs: Pair[] = [];
-    let previous: Row = {}, turn = 0;
-    const header = historyWindow(fd, "messages", item => {
-      const current = row(item);
-      const pair = privatePair(previous, current, persona, space, now, turn++);
-      if (pair && pairs.push(pair) > 6) pairs.shift();
+    if (i < start) {
+      start = i;
+      while (start > 0 && sameBatch(row(messages[start - 1]), row(messages[start]))) --start;
+    }
+    const item = dialogueItem(row(messages[i - 1]), row(messages[i]), i, start, actor, now, audience);
+    if (!item) continue;
+    bytes += sizeOf(item) + 1;
+    if (items.length && bytes > ACTOR_MEMORY_BYTES) break;
+    items.push(item);
+  }
+  return items.reverse();
+}
+
+export function privatePairs(chat: unknown, actor: string, space: string, now: number): DialogueItem[] {
+  return space === "studio:chat" ? actorHistory(chat,actor,now).filter(item => !item.world) : [];
+}
+
+/** Flat view for callers that display individual lines, not a second history. */
+export function actorDialogue(actor: string, messages: readonly ActorMessage[], audience: ActorAudience, active?: ActorSession) {
+  type Line = Pick<ActorMessage, "role" | "text" | "at" | "senderName"> & {world:string; elsewhere:boolean};
+  const lines: Line[] = [];
+  for (const item of actorHistory({personaId:actor, messages}, actor, Date.now(), audience, active)) {
+    const source = {world:item.world ?? item.origin ?? "studio", elsewhere:!!item.elsewhere, at:new Date(item.at).toISOString()};
+    if (item.visitor) lines.push({...source, role:"user", text:item.visitor, senderName:item.senderName});
+    if (item.self) lines.push({...source, role:"companion", text:item.self});
+  }
+  return lines;
+}
+
+export function dialogueWindow({directory, persona, space}: {directory:string; persona:string; space:string},
+  now: number, audience?: ActorAudience, log?: unknown): DialogueItem[] {
+  if (space !== "studio:chat" || basename(directory) !== persona) return [];
+  if (log) return actorHistory(log,persona,now,audience);
+  return withSnapshot(join(directory, "chat-session.json"), false, (fd, size) => {
+    if (size <= 12 * 1024 * 1024) return actorHistory(JSON.parse(readFileSync(fd, "utf8")), persona, now, audience);
+    // Large snapshots stream forward. Validate the entire archive before
+    // returning the same bounded suffix as the in-memory reader.
+    const items: DialogueItem[] = [];
+    let previous: Row = {}, i = 0, start = 0, bytes = 1;
+    const header = historyWindow(fd, "messages", raw => {
+      const current = row(raw);
+      if (!sameBatch(previous, current)) start = i;
+      const item = dialogueItem(previous, current, i++, start, persona, now, audience);
       previous = current;
+      if (!item) return;
+      items.push(item);
+      bytes += sizeOf(item) + 1;
+      while (items.length > 1 && bytes > ACTOR_MEMORY_BYTES) bytes -= sizeOf(items.shift()!) + 1;
     });
-    return header.personaId === persona ? pairs : [];
+    return header.personaId === persona ? items : [];
   }) ?? [];
 }
 
@@ -222,7 +257,6 @@ export function prefixMemory(index: SceneMemoryIndexItem[], epochs: EpochMemoryI
 }
 
 const SCENE_BYTES = 4096;
-const sizeOf = (value: ActorScene | string) => Buffer.byteLength(JSON.stringify(value));
 
 function scene(id: string, text: unknown, facts: unknown, epoch = false): ActorScene | undefined {
   const item: ActorScene = { scene:id, summary:clip(text, 240), ...(epoch ? { epoch:true } : {}) };
