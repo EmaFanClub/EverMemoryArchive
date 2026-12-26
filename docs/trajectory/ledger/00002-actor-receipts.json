@@ -1,0 +1,561 @@
+{
+  "id": "actor-receipts",
+  "symbols": {
+    "focus-end": {
+      "file": "packages/ema/runtime/actor/attention.mjs",
+      "module": "attention",
+      "blob": "380c40b0c1b05c4642039f3e4f39c0806b36a364",
+      "rev": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "function",
+      "symbol": "focus",
+      "line": 148,
+      "end": 190,
+      "marker": "export async function focus(l,kind,now,clock) {"
+    },
+    "due-before-expiry": {
+      "file": "packages/ema/src/cognition/attention.ts",
+      "module": "attention",
+      "blob": "e4a6b5b36d896767416d99e85db20279aed5012b",
+      "rev": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "function",
+      "symbol": "attentionDue",
+      "line": 16,
+      "end": 31,
+      "marker": "export function attentionDue(s:AttentionState) {"
+    },
+    "on-submission": {
+      "file": "packages/ema/runtime/actor/attention.mjs",
+      "module": "attention",
+      "blob": "380c40b0c1b05c4642039f3e4f39c0806b36a364",
+      "rev": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "method",
+      "symbol": "Attention.attended",
+      "line": 103,
+      "end": 116,
+      "marker": "attended(l,turn,now) {"
+    },
+    "interrupt": {
+      "file": "packages/ema/runtime/actor/service.mjs",
+      "module": "actor",
+      "blob": "cafd3fcdfe4fad0f8c65e7157ba81224c197bdd1",
+      "rev": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "method",
+      "symbol": "ActorRuntime.#shutdown",
+      "line": 442,
+      "end": 453,
+      "marker": "async #shutdown() {"
+    },
+    "world-push": {
+      "file": "packages/ema/runtime/actor/service.mjs",
+      "module": "world",
+      "blob": "cafd3fcdfe4fad0f8c65e7157ba81224c197bdd1",
+      "rev": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "method",
+      "symbol": "ActorRuntime.receive",
+      "line": 135,
+      "end": 163,
+      "marker": "receive(frame,now,client) {"
+    },
+    "first-tool": {
+      "file": "packages/ema/runtime/actor/service.mjs",
+      "module": "actor",
+      "blob": "cafd3fcdfe4fad0f8c65e7157ba81224c197bdd1",
+      "rev": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "method",
+      "symbol": "ActorRuntime.act",
+      "line": 274,
+      "end": 292,
+      "marker": "async act(turn,clock,id,...args) {"
+    },
+    "finish-receipt": {
+      "file": "packages/ema/runtime/actor/journal.mjs",
+      "module": "memory",
+      "blob": "faceea34d2e8120a770929fa1444b69401ed167e",
+      "rev": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "method",
+      "symbol": "Journal.finish",
+      "line": 334,
+      "end": 364,
+      "marker": "finish(l,now,status,fault=l.fault){"
+    },
+    "terminal": {
+      "file": "packages/ema/runtime/actor/journal.mjs",
+      "module": "memory",
+      "blob": "faceea34d2e8120a770929fa1444b69401ed167e",
+      "rev": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "function",
+      "symbol": "settle",
+      "line": 127,
+      "end": 134,
+      "marker": "function settle(e,{id,start,end,status,at}){"
+    },
+    "recent-evidence": {
+      "file": "packages/ema/src/cognition/world-attention.ts",
+      "module": "perception",
+      "blob": "c69a08fc54e1cfe18e668519e1f267c4aa4b4b94",
+      "rev": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "method",
+      "symbol": "Perception.sample",
+      "line": 104,
+      "end": 135,
+      "marker": "sample(now:number, scope:{actor:string; world:string}, evidence:A"
+    },
+    "same-audience": {
+      "file": "packages/ema/runtime/actor/contact.mjs",
+      "module": "perception",
+      "blob": "a34f22ea4e064a670d074ae4d177178f7028d153",
+      "rev": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "method",
+      "symbol": "Contact.accept",
+      "line": 281,
+      "end": 309,
+      "marker": "async accept(l,turn,answer,clock) {"
+    },
+    "keep-inbound": {
+      "file": "packages/ema/src/cognition/actor-memory.ts",
+      "module": "memory",
+      "blob": "35bd71e3b49c7cf25629f54aa36af0516d6241fe",
+      "rev": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "function",
+      "symbol": "privatePair",
+      "line": 117,
+      "end": 130,
+      "marker": "function privatePair(a: Row, b: Row, actor: string, space: string"
+    },
+    "first-post": {
+      "file": "packages/use-ema/src/services/world-dispatch.ts",
+      "module": "actor",
+      "blob": "eed81dddcbdfc048b861749f84f2749afd79e111",
+      "rev": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "function",
+      "symbol": "worldTurn",
+      "line": 56,
+      "end": 94,
+      "marker": "async function worldTurn(ctx: ActorContext, meta: Observation, tu"
+    },
+    "submit": {
+      "file": "packages/use-ema/src/services/actor-runner.ts",
+      "module": "actor",
+      "blob": "9d81d0112988a7b59a5012ef27aa207736e17867",
+      "rev": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "function",
+      "symbol": "runForeground",
+      "line": 70,
+      "end": 159,
+      "marker": "export async function runForeground(ctx: ActorContext, view: Obse"
+    },
+    "hold": {
+      "file": "packages/ema/runtime/hd0/device.mjs",
+      "module": "world",
+      "blob": "ec63e19211903623665b12d977e9e55e7a3fe102",
+      "rev": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "function",
+      "symbol": "inventory",
+      "line": 17,
+      "end": 20,
+      "marker": "export function inventory(l,actions) {"
+    },
+    "outbound": {
+      "file": "packages/use-ema/src/services/qq-delivery.mjs",
+      "module": "world",
+      "blob": "008dd70b403a3e240eafeecb2b60ab9ac6b0bce9",
+      "rev": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "function",
+      "symbol": "outsideText",
+      "line": 8,
+      "end": 16,
+      "marker": "export function outsideText(text){"
+    },
+    "channel": {
+      "file": "packages/use-ema/src/services/qq-delivery.mjs",
+      "module": "world",
+      "blob": "008dd70b403a3e240eafeecb2b60ab9ac6b0bce9",
+      "rev": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "function",
+      "symbol": "privateChannel",
+      "line": 57,
+      "end": 106,
+      "marker": "export function privateChannel(actor,readGrant,config,request,pre"
+    },
+    "date": {
+      "file": "scripts/reference/review.js",
+      "module": "maintain",
+      "blob": "25062ab0eaa3c01792a9f24ed1ec35c6446d42d3",
+      "rev": "a68ec6e1b488fbc63b2b7fcc82a558a2dd1166c7",
+      "kind": "function",
+      "symbol": "age",
+      "line": 180,
+      "end": 187,
+      "marker": "function age(row) {"
+    },
+    "git-origin": {
+      "file": "scripts/reference/history.mjs",
+      "module": "maintain",
+      "blob": "b5eacd8717d452bbaa2c3c70700732c66e596ac8",
+      "rev": "a68ec6e1b488fbc63b2b7fcc82a558a2dd1166c7",
+      "kind": "function",
+      "symbol": "history",
+      "line": 149,
+      "end": 224,
+      "marker": "export async function history({ root, revision, git, inputs, base"
+    },
+    "copy": {
+      "file": "scripts/reference/review.js",
+      "module": "maintain",
+      "blob": "25062ab0eaa3c01792a9f24ed1ec35c6446d42d3",
+      "rev": "a68ec6e1b488fbc63b2b7fcc82a558a2dd1166c7",
+      "kind": "function",
+      "symbol": "permalink",
+      "line": 188,
+      "end": 202,
+      "marker": "function permalink(id, n, label = \"\") {"
+    },
+    "resolve": {
+      "file": "scripts/reference/review.js",
+      "module": "maintain",
+      "blob": "25062ab0eaa3c01792a9f24ed1ec35c6446d42d3",
+      "rev": "a68ec6e1b488fbc63b2b7fcc82a558a2dd1166c7",
+      "kind": "function",
+      "symbol": "lineIndex",
+      "line": 14,
+      "end": 26,
+      "marker": "function lineIndex(n, params, rows, lines) {"
+    },
+    "old-line": {
+      "file": "scripts/reference/history.mjs",
+      "module": "maintain",
+      "blob": "b5eacd8717d452bbaa2c3c70700732c66e596ac8",
+      "rev": "a68ec6e1b488fbc63b2b7fcc82a558a2dd1166c7",
+      "kind": "function",
+      "symbol": "originalLine",
+      "line": 23,
+      "end": 31,
+      "marker": "export function originalLine(git, ref) {"
+    },
+    "actor-view": {
+      "file": "packages/ema/runtime/actor/service.mjs",
+      "module": "actor",
+      "blob": "cafd3fcdfe4fad0f8c65e7157ba81224c197bdd1",
+      "rev": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "method",
+      "symbol": "ActorRuntime.observation",
+      "line": 243,
+      "end": 272,
+      "marker": "observation(turn,clock) {"
+    },
+    "contract-link": {
+      "file": "scripts/reference.mjs",
+      "module": "maintain",
+      "blob": "21da0f2dbb6ba016176395499235560fb7f6a4bb",
+      "rev": "a68ec6e1b488fbc63b2b7fcc82a558a2dd1166c7",
+      "kind": "function",
+      "symbol": "declaration",
+      "line": 49,
+      "end": 59,
+      "marker": "function declaration(file, symbol) {"
+    }
+  },
+  "events": [
+    {
+      "id": "pending-on-restart",
+      "path": "actor",
+      "at": "2026-12-26T11:55:50Z",
+      "clock": "review",
+      "kind": "复核",
+      "title": "任务在关闭时被打断，重启算不算已经答完？",
+      "note": "关闭前已经把计时任务写成 pending，但释放时又按空闲覆盖，重启后第 299 秒内出现了第二次派发。等待线程退出只说明资源可以释放，不能说明模型已经答完。",
+      "from": [
+        [
+          "ack-before-archive",
+          "同样要用真实阶段判断重试"
+        ]
+      ]
+    },
+    {
+      "id": "blame-off-page",
+      "path": "maintain",
+      "at": "2026-12-26T11:59:39Z",
+      "clock": "review",
+      "kind": "复核",
+      "title": "审阅一句话，为什么要离开整页？",
+      "note": "从总览点逐行追溯，地址变成 changes:overview，读者还得在 Markdown 中找一遍。应该保留当前段落、图表和滚动位置，现场查看这行何时改、改了什么。",
+      "from": []
+    },
+    {
+      "id": "broken-preview",
+      "path": "maintain",
+      "at": "2026-12-26T12:10:40Z",
+      "clock": "review",
+      "kind": "复核",
+      "title": "移动一个声明，让整个 Reference 无法阅读",
+      "note": "observation 已交还 ActorRuntime，World 手册仍指旧文件。预览只返回 500，连上一版也读不到。校验应该报错，但不能把错误页当作唯一的审阅入口。",
+      "from": [
+        [
+          "blame-off-page",
+          "审阅不能依赖一次完美的编辑"
+        ]
+      ]
+    },
+    {
+      "id": "line-not-number",
+      "path": "maintain",
+      "at": "2026-12-26T12:12:57Z",
+      "clock": "review",
+      "kind": "复核",
+      "title": "反馈给协作者的是哪一句，不是今天的第几行",
+      "note": "感知入口插入后，总览里问第一口茶的那行从 18 移到 19。只发页地址要重找，只发数字会指向另一句。行链接需要保存足够证据，且在原句消失时停止猜测。",
+      "from": [
+        [
+          "blame-off-page",
+          "把审阅上下文交给另一个人"
+        ]
+      ]
+    },
+    {
+      "id": "tools-not-silence",
+      "path": "attention",
+      "at": "2026-12-26T12:24:29Z",
+      "clock": "git",
+      "sha": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "决定",
+      "title": "静默直接结束，动作只来自工具",
+      "note": "focus 负责一次前台任务的进入与收尾。工具向 World 执行，回话交还 Contact，静默不再制造 attention 动作。相同输入下，静默从一次虚构选择变成零次，调灯完成后同一任务可以看到并选择休息。",
+      "from": [
+        [
+          "no-fake-action",
+          "删除空操作而不是换个名字"
+        ],
+        [
+          "lamp-before-answer",
+          "完成会改变下一次工具调用能做的事"
+        ]
+      ],
+      "symbols": [
+        "focus-end",
+        "first-tool",
+        "world-push"
+      ]
+    },
+    {
+      "id": "physical-result",
+      "path": "memory",
+      "at": "2026-12-26T12:24:29Z",
+      "clock": "git",
+      "sha": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "决定",
+      "title": "灯的结果由物理回执决定，不由回答的时机决定",
+      "note": "动作编号、回合和起止时间相符才接纳终态。先完成再回答，与先回答再完成，都只记一次。没有回执不按预计结束时间补造成功；字幕展示另由 Room 确认。",
+      "from": [
+        [
+          "lamp-before-answer",
+          "调换完成与回答的先后"
+        ],
+        [
+          "tools-not-silence",
+          "区别实际行动与结束回合"
+        ]
+      ],
+      "symbols": [
+        "terminal",
+        "finish-receipt"
+      ]
+    },
+    {
+      "id": "witness-and-consent",
+      "path": "perception",
+      "at": "2026-12-26T12:24:29Z",
+      "clock": "git",
+      "sha": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "决定",
+      "title": "看见变化不等于获准对某个人说话",
+      "note": "每次写入各有有效期，老事实过期不抹掉新一口茶。见证可以延续，但交付台词要在 World 返回后重新核对来访者。复现时换页，续杯仍已开始，而新页面没有收到旧台词。",
+      "from": [
+        [
+          "same-visitor",
+          "按动作与受众分别确认"
+        ]
+      ],
+      "symbols": [
+        "recent-evidence",
+        "same-audience"
+      ]
+    },
+    {
+      "id": "spend-on-submit",
+      "path": "attention",
+      "at": "2026-12-26T12:24:29Z",
+      "clock": "git",
+      "sha": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "决定",
+      "title": "第 46 秒已过期，不能合到第 47 秒的普通唤醒",
+      "note": "比较真实过期时间与下一次唤醒，允许时第 5 秒即可短判断。遇到冷却或部分过期，先重采样；只有宿主真正接受任务才消费那份观察并计入配额。保留原有 180 秒和每小时四次的节奏。",
+      "from": [
+        [
+          "witness-and-consent",
+          "各条事实的期限约束调度"
+        ]
+      ],
+      "symbols": [
+        "due-before-expiry",
+        "on-submission",
+        "submit"
+      ]
+    },
+    {
+      "id": "real-silence",
+      "path": "memory",
+      "at": "2026-12-26T12:24:29Z",
+      "clock": "git",
+      "sha": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "决定",
+      "title": "只留下真实来信，不给无言的回合补台词",
+      "note": "同一私聊同一批次中，明确已提交的空回复可以与来信配对，自己一侧仍为空。孤立输入和私有感想不能据此变成已说过的话。",
+      "from": [
+        [
+          "silent-turn",
+          "区分静默和丢失"
+        ],
+        [
+          "tools-not-silence",
+          "不再用一个假动作表示回应"
+        ]
+      ],
+      "symbols": [
+        "keep-inbound"
+      ]
+    },
+    {
+      "id": "posted-is-not-returned",
+      "path": "actor",
+      "at": "2026-12-26T12:24:29Z",
+      "clock": "git",
+      "sha": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "决定",
+      "title": "同一路线的确认发帖立即交给原批次",
+      "note": "同路 ACK 先到、归档失败或 SSE 断流，重复 flush 创建的任务从两次变一次。异路回执、只有命令和被拒绝的发送仍不算已发。这不是对跨进程恰好一次的承诺。",
+      "from": [
+        [
+          "ack-before-archive",
+          "不要把本地归档当发帖的唯一凭证"
+        ]
+      ],
+      "symbols": [
+        "first-post",
+        "submit"
+      ]
+    },
+    {
+      "id": "pending-survives-close",
+      "path": "actor",
+      "at": "2026-12-26T12:24:29Z",
+      "clock": "git",
+      "sha": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "决定",
+      "title": "释放句柄不覆盖未决计时任务",
+      "note": "保留提交前的 pending，不在关闭时写回空闲。离线复验重启后前 299 秒未再次派发，满 300 秒才可重试。没有给恢复过程增加第二个时钟。",
+      "from": [
+        [
+          "pending-on-restart",
+          "把释放资源和确认任务完成分开"
+        ]
+      ],
+      "symbols": [
+        "interrupt"
+      ]
+    },
+    {
+      "id": "real-contact",
+      "path": "world",
+      "at": "2026-12-26T12:24:29Z",
+      "clock": "git",
+      "sha": "e1057054d5f739430a1b3ba4e26d28c1bda436f4",
+      "kind": "决定",
+      "title": "设备由 World 占用，普通聊天不按地点词拦截",
+      "note": "手机被占用时，即使场景版本没变，旧菜单中冲突的动作也不再有效。“我想在家看电影”不再因为“在家”被拦截。私有原文、路由授权和发送前的设备凭据仍分别核查。这里只用本地回执演练。",
+      "from": [
+        [
+          "message-or-fault",
+          "区分普通语句、隐私和通道故障"
+        ],
+        [
+          "same-visitor",
+          "发送前要再看受众是否有效"
+        ]
+      ],
+      "symbols": [
+        "hold",
+        "outbound",
+        "channel"
+      ]
+    },
+    {
+      "id": "in-place-blame",
+      "path": "maintain",
+      "at": "2026-12-26T12:25:02Z",
+      "clock": "git",
+      "sha": "a68ec6e1b488fbc63b2b7fcc82a558a2dd1166c7",
+      "kind": "决定",
+      "title": "在原页点时间查看差异，整轮行数另算",
+      "note": "正文和逐行追溯取同一份 Git 来源。点相对时间可看提交和差异，生成行标明声明或生成规则。Changes 用起点与当前树的差异，不累加各次提交。最后改动不代表设计起源，只有明确关联才展示 PR。",
+      "from": [
+        [
+          "blame-off-page",
+          "同一行保留阅读与审阅两个视角"
+        ]
+      ],
+      "symbols": [
+        "date",
+        "git-origin"
+      ]
+    },
+    {
+      "id": "coherent-preview",
+      "path": "maintain",
+      "at": "2026-12-26T12:25:02Z",
+      "clock": "git",
+      "sha": "a68ec6e1b488fbc63b2b7fcc82a558a2dd1166c7",
+      "kind": "决定",
+      "title": "断链仍报错，预览明确标出上一版",
+      "note": "修好 World 指向 ActorRuntime.observation 的引用。只在已有成功构建的预览中保留上一版，断链时显式显示警告和 stale 标识，下一次刷新成功后清除。离线构建和 --check 仍严格失败。",
+      "from": [
+        [
+          "broken-preview",
+          "把实时阅读和提交校验分开"
+        ],
+        [
+          "tools-not-silence",
+          "职责迁移必须同步修改手册引用"
+        ]
+      ],
+      "symbols": [
+        "actor-view",
+        "contract-link"
+      ]
+    },
+    {
+      "id": "line-permalinks",
+      "path": "maintain",
+      "at": "2026-12-26T12:25:02Z",
+      "clock": "git",
+      "sha": "a68ec6e1b488fbc63b2b7fcc82a558a2dd1166c7",
+      "kind": "决定",
+      "title": "把链环点一下，发送这一句而不是整页",
+      "note": "行末可直接复制，不需先开 Blame。手册按 Git 原提交、路径和行号重定位；旧行不再可定位时，明确说明并尝试读取原文。生成行和未提交行另在地址片段中保留文字。复制总览里的第一口茶，重开后高亮的是原句。",
+      "from": [
+        [
+          "line-not-number",
+          "插行后仍能追到原句"
+        ],
+        [
+          "in-place-blame",
+          "复制与追溯使用同一来源"
+        ]
+      ],
+      "symbols": [
+        "copy",
+        "resolve",
+        "old-line"
+      ]
+    }
+  ]
+}
