@@ -578,6 +578,9 @@ export class PenguinServerLLMClient {
     } : undefined);
 
     let reply = "";
+    let compacting = false;
+    let task: "running" | "tools" | "answered" | undefined;
+    let failure: Error | undefined;
     const thinkings: string[] = [];
     const toolCalls: ObservedToolCall[] = [];
     const postLog = new WorldPostLog();
@@ -747,6 +750,24 @@ export class PenguinServerLLMClient {
               (p.type === "text" && p.role === "assistant" && p.text) ||
               (p.type === "thinking" && p.thinking)
             ) watchdog.progress();
+            // Penguin also streams the context summary as a request. It costs
+            // tokens but cannot replace a reply or finish an actor's tool round.
+            if (p.type === "compaction_begin") compacting = true;
+            if (p.type === "compaction_end") compacting = false;
+            if (compacting && p.type !== "token_usage") continue;
+
+            // A native Task ends after a completed, tool-free request, even
+            // when it has no words. Older streams lack the Task brackets.
+            if (p.type === "task_begin" || (task && p.type === "request_begin")) task = "running";
+            if (task && p.type === "tool_call") task = "tools";
+            if (task === "running" && p.type === "request_end" && p.status === "completed") task = "answered";
+            if (task === "answered" && p.type === "task_end") task = undefined;
+            // A failed request may still have a real World ACK in flight.
+            // Drain to idle; retry_in_ms (including zero) means a retry follows.
+            if (p.type === "abort" ||
+                (p.type === "request_end" && p.status !== "completed" && p.retry_in_ms === undefined)) {
+              failure ??= new Error(`Model request failed (${p.status ?? "aborted"}): ${p.error_message || p.error_code || "unknown error"}`);
+            }
             if (p.type === "tool_call" || p.type === "tool_call_output") {
               const before = postLog.posts.length;
               postLog.observe(p);
@@ -802,19 +823,14 @@ export class PenguinServerLLMClient {
                 req.output ?? req.response_tokens ?? req.output_tokens ?? 0,
               );
               totalTokens += Number(req.total ?? req.total_tokens ?? 0);
-            } else if (p.type === "request_end" && p.status && p.status === "fatal") {
-              throw new Error(
-                `Model request failed (${p.status}): ${p.error_message || p.error_code || "unknown error"}`,
-              );
             }
           }
         } catch (err) {
-          if (err instanceof Error && err.message.startsWith("Model request failed")) {
-            throw err;
-          }
+          if (!(err instanceof SyntaxError)) throw err;
         }
       }
-      if (!completedIdle) {
+      if (failure) throw failure;
+      if (!completedIdle || task || compacting) {
         throw new Error(`SSE stream closed prematurely before task completed for session ${sessionId}`);
       }
     } catch (err) {
