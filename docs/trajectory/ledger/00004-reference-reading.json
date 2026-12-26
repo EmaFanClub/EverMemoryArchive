@@ -1,0 +1,125 @@
+{
+  "id": "reference-reading",
+  "symbols": {
+    "short-link": {
+      "file": "scripts/reference/review.js",
+      "module": "maintain",
+      "blob": "9faa8018572dc2b3acdf48a4d425e199a43db88d",
+      "rev": "e8b4debfef92fea5a25e1e875a6c3de24f07993d",
+      "kind": "function",
+      "symbol": "lineHash",
+      "line": 10,
+      "end": 13,
+      "marker": "function lineHash(page, n, row, diagram, text) {"
+    },
+    "short-target": {
+      "file": "scripts/reference/review.js",
+      "module": "maintain",
+      "blob": "9faa8018572dc2b3acdf48a4d425e199a43db88d",
+      "rev": "e8b4debfef92fea5a25e1e875a6c3de24f07993d",
+      "kind": "function",
+      "symbol": "lineTarget",
+      "line": 14,
+      "end": 36,
+      "marker": "function lineTarget(key, params, rows, lines) {"
+    },
+    "current-handbook": {
+      "file": "scripts/reference.mjs",
+      "module": "maintain",
+      "blob": "bd3a2ded5dd892012f897d3998e8ee123b53cb2b",
+      "rev": "e8b4debfef92fea5a25e1e875a6c3de24f07993d",
+      "kind": "function",
+      "symbol": "reference",
+      "line": 31,
+      "end": 305,
+      "marker": "async function reference() {"
+    },
+    "public-decisions": {
+      "file": "scripts/design-trajectory/ledger.mjs",
+      "module": "maintain",
+      "blob": "80fbd9300077ca761ac40b95a79897d4f80c9f2d",
+      "rev": "e8b4debfef92fea5a25e1e875a6c3de24f07993d",
+      "kind": "function",
+      "symbol": "publicRecords",
+      "line": 52,
+      "end": 61,
+      "marker": "export function publicRecords(book) {"
+    },
+    "margin-highlight": {
+      "file": "scripts/reference/viewer.css",
+      "module": "maintain",
+      "blob": "77cc624f7a7fe34f932e7ad6a1d40f687a9ab49d",
+      "rev": "e8b4debfef92fea5a25e1e875a6c3de24f07993d",
+      "kind": "selector",
+      "symbol": ".linked-line:not(tr)::before",
+      "line": 314,
+      "end": 317,
+      "marker": ".linked-line:not(tr)::before {"
+    }
+  },
+  "events": [
+    {
+      "id": "short-line-links",
+      "path": "maintain",
+      "at": "2026-12-26T13:01:27Z",
+      "clock": "git",
+      "sha": "e8b4debfef92fea5a25e1e875a6c3de24f07993d",
+      "kind": "决定",
+      "title": "复制第 3 行，为什么得到 1,039 个字符？",
+      "note": "工作树里的第 3 行是一整段话。旧链接把正文也放进了地址。改用短文本指纹后，复制同一段得到的链接从 1,039 个字符缩到 56 个。前面插入一行，仍能找到原段；草稿被改写后，找不到就提示，不高亮顶替它的内容。旧链接仍能打开。",
+      "from": [
+        [
+          "line-permalinks",
+          "保留跨行定位，不再把正文塞进链接"
+        ]
+      ],
+      "symbols": [
+        "short-link",
+        "short-target"
+      ]
+    },
+    {
+      "id": "separate-design-history",
+      "path": "maintain",
+      "at": "2026-12-26T13:01:27Z",
+      "clock": "git",
+      "sha": "e8b4debfef92fea5a25e1e875a6c3de24f07993d",
+      "kind": "决定",
+      "title": "手册讲现在怎么运行，设计演进讲为什么这样改",
+      "note": "从递茶到续杯，读者需要看懂感知、注意力、行动与记忆如何接续。Reference 改用这条主线说明整体设计，不再把问答索引和历史讨论放进总览。本轮核对的 96 页手册中，设计事件和历史源码快照均为 0。独立的 Design Trajectory 只保留公开的反例、取舍、依据和固定版本的代码坐标，不附源文件。",
+      "from": [
+        [
+          "in-place-blame",
+          "最后一次改动能定位实现，却不能解释设计起因"
+        ]
+      ],
+      "symbols": [
+        "current-handbook",
+        "public-decisions"
+      ]
+    },
+    {
+      "id": "margin-line-highlight",
+      "path": "maintain",
+      "at": "2026-12-26T13:01:27Z",
+      "clock": "git",
+      "sha": "e8b4debfef92fea5a25e1e875a6c3de24f07993d",
+      "kind": "决定",
+      "title": "高亮移到段外，让第一个字留在原处",
+      "note": "打开行链接时，蓝色标记压住了段首。把标记放到正文左侧，和文字留出 8 像素间隔，不挤动原来的换行。桌面和 390 像素宽的深色截图中，首字都能看清；检查的六种宽度均未出现横向滚动。",
+      "from": [
+        [
+          "quiet-links",
+          "让定位标记和复制入口都不打断阅读"
+        ],
+        [
+          "line-permalinks",
+          "定位到原句后还要看清段首"
+        ]
+      ],
+      "symbols": [
+        "margin-highlight"
+      ]
+    }
+  ]
+}
