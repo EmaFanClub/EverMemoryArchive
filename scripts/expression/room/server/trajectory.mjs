@@ -45,9 +45,9 @@ const plan=x=>({
   ...(x.touch!=null?{touch:code(['hug','pat','kiss'])(x.touch)}:{}),
   ...(x.wantsSpeech===true?{wantsSpeech:true}:{}),
   ...(x.focus!=null?{focus:code(['glance','listen','stay'])(x.focus)}:{}),action:nullable(act)(x.action),to:nullable(place)(x.to),book:hand(x.book),
-  item:nullable(i=>nat(i,4))(x.item),seconds:nullable(s=>nat(s,43200))(x.seconds),untilEnd:bit(x.untilEnd)});
+  item:nullable(i=>nat(i,4))(x.item),seconds:nullable(s=>nat(s,43200))(x.seconds??null),untilEnd:bit(x.untilEnd)});
 const review=x=>({
-  events:list(e=>({source:code(['life','home','room'])(e.source),action:code(Object.keys(hd0Labels))(e.action),
+  events:list(e=>({source:code(['hd0','life','home','room'])(e.source),action:code(Object.keys(hd0Labels))(e.action),
     status:code(['applied','page_end','last_line','completed','failed','cancelled','rejected','unconfirmed'])(e.status),
     at:epoch(e.at),turn:num(e.turn),used:bit(e.used)}),4)(x.events),
   feeling:bit(x.feeling),wish:bit(x.wish),prior:num(x.prior),
@@ -77,7 +77,17 @@ function course(c){
   if(c.delivery)d.delivery=code(["cancelled","sent","uncertain"])(c.delivery);
   return d;
 }
+// Receipt facts only. Never forward the device ticket, text or destination.
+function outbound(x) {
+  const row={via:code(["phone","computer"])(x.via),started:epoch(x.started)};
+  if(x.taken!=null && epoch(x.taken)>row.started)row.taken=x.taken;
+  if(x.opened!=null && epoch(x.opened)>row.taken)row.opened=x.opened;
+  if(x.reported!=null)row.reported=epoch(x.reported);
+  if(x.delivery)row.delivery=code(["cancelled","sent","uncertain"])(x.delivery);
+  return row;
+}
 const round=x=>({
+  ...(x.outbound?{outbound:outbound(x.outbound)}:{}),
   ...(x.course?{course:course(x.course)}:{}),
   ...(x.included?.includes("shared")&&x.shared?{shared:list(v=>({ref:nat(v.ref),
      state:code(["offered","accepted","deferred","unclear","declined","withdrawn"])(v.state),

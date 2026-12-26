@@ -3,6 +3,7 @@
 import { WorldOwner } from "../../src/world-state.ts";
 import { habitat as h } from "./reading.mjs";
 import * as d from "./dwelling.mjs";
+import { offers, enact } from "./activity.mjs";
 import * as device from "./device.mjs";
 import { reject } from "../io.mjs";
 
@@ -37,17 +38,7 @@ function objects(l,now,medium) {
 function choices(l,now) {
   const job=l.dwelling.current;
   if (job) return job.end>now?{break_activity:"停下当前活动"}:{};
-  const allowed=l.actions(now), at=l.habitat.at, result={};
-  for (const k of allowed) {
-    if (d.local(k)) result[k]=d.LABEL[k];
-  }
-  if (allowed.includes("move")) for (const [k,name] of Object.entries(h.PLACES))
-    if (k!==at) result["move."+k]="走到"+name;
-  if (allowed.includes("put")) result.put="把手里的书放下";
-  if (allowed.includes("read") && h.SEATS.includes(at) && l.activity!=="reading" && !l.r.end)
-    result.read="从现有书签开始读";
-  if (allowed.includes("rest") && l.activity!=="resting") result.rest="暂停手上的事休息";
-  return result;
+  return Object.fromEntries(offers(l,now,l.actions(now),true).map(({id,label})=>[id,label]));
 }
 
 export function observe(l,now,held,at=Math.trunc(now*1000)) {
@@ -66,22 +57,10 @@ export function act(l,req,now,key,held) {
     const shot=l.r.shot;
     const undo=()=>{Object.assign(l,prev);l.r.shot=shot;};
     try {
-      if (choice==="break_activity") {
-        if (!d.finish(l,now,true)) throw Error("expired");
-        return {stage:"cancelled",undo};
-      }
-      const [action,to]=choice.split("."), plan=to?{action,to}:{action};
-      if (d.IDS.includes(action)) {
-        d.begin(l,action,now,undefined,{origin:"studio",key});
-        return {stage:"started",undo};
-      }
-      h.validate_target(l,plan);
-      if (action==="read"||action==="rest") {
-        l.pose(now,action==="read"?"reading":"resting");
-        l.event(now,action==="read"?"从书签继续读":"停一会儿");
-      } else if (!["move","put"].includes(action) || !h.commit(l,plan,now)) throw Error("not local");
-      l.habitat.revision++;
-      return {stage:action==="read"?"started":"completed",undo};
+      const selected = choice==="break_activity" ? {action:choice} :
+        offers(l,now,l.actions(now),true).find(o=>o.id===choice);
+      if (!selected) throw Error("not local");
+      return {stage:enact(l,selected,now,key,"studio"),undo};
     } catch (e) { undo(); throw e; }
   }
 

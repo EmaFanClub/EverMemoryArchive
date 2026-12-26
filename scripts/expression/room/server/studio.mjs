@@ -44,22 +44,31 @@ async function postOnHost(residentId,service,projectHistory) {
   const next=lines[Symbol.asyncIterator]();
   try {
     const {words,room,turnId,op,lens,exclude,cursor,via,begin}=JSON.parse((await next.next()).value);
-    if(op==="history"){
-      const {readFileSync}=await import("node:fs");
-      const {createHash}=await import("node:crypto");
-      const base=process.env.HOME+"/.local/share/"+service+"/current/life/";
-      const read=p=>readFileSync(p,"utf8");
+    // Only data from the paired installation. Never load its executable code.
+    const {readFileSync,lstatSync}=await import("node:fs");
+    const base=process.env.HOME+"/.local/share/"+service+"/current/life/";
+    function read(p) {
+      const file=lstatSync(p);
+      if(!file.isFile() || file.size>1048576)throw Error();
+      return readFileSync(p,"utf8");
+    }
+    function identity(){
       if(read(base+"installed-resident").trim()!==residentId)throw Error();
       const entry=JSON.parse(read(base+"identities.json"))[residentId];
       if(entry.service!==service||!/^[a-z0-9_/-]+$/.test(entry.root)||!entry.root.endsWith("/"+residentId))throw Error();
+      return entry;
+    }
+    if(op==="history"){
+      const {createHash}=await import("node:crypto");
+      const entry=identity();
       const path=process.env.HOME+"/.penguin/data/projects/default_project/agents/system_agent/app/data/ema/"+entry.root+"/chat-session.json";
-      const page=projectHistory(JSON.parse(read(path)).messages,residentId,exclude,cursor,
+      const page=projectHistory(JSON.parse(readFileSync(path,"utf8")).messages,residentId,exclude,cursor,
         x=>createHash("sha256").update(x).digest("hex"));
       process.stdout.write(JSON.stringify(page)+"\n");
       return;
     }
     // Only the live sender owns this short-lived pipe. No frame in HTTP,
-    // process arguments, persistent conversation, delivery log or life cache.
+    // process arguments, persistent conversation, delivery log or actor archive.
     let channel;
     if(lens===true&&op==="send"&&room){
       const fs=await import("node:fs");
@@ -104,10 +113,16 @@ async function postOnHost(residentId,service,projectHistory) {
     const client = new ServerClient(conn, ui);
     const id = residentId;
     if(op==="qq-screen"){
-      // The installed Life adapter reads the original World; no second
-      // gateway, re-login or hot remount of the shared Penguin host.
-      const {screen}=await import(pathToFileURL(process.env.HOME+"/.local/share/"+service+"/current/life/screen.mjs"));
-      const page=await screen(client,{id,via,begin});
+      function pairedPin() {
+        identity();
+        const grant=JSON.parse(read(base+"outside-grant.json"));
+        if(grant.actor!==id||!/^[a-f0-9]{64}$/.test(grant.pin))throw Error();
+        return grant.pin;
+      }
+      // A pin narrows this host-only read. It never grants access on its own.
+      const pin=pairedPin();
+      const page=await client.request("POST","/api/plugins/@penguinharness/use-ema/persona/qq-screen",{id,via,begin,pin});
+      if(pairedPin()!==pin)throw Error();
       process.stdout.write(JSON.stringify(page)+"\n");
       return;
     }

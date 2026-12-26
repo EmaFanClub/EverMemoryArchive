@@ -5,11 +5,12 @@ import {join} from "node:path";
 import {it,expect,vi} from "vitest";
 import {EmaMediaScratchpad,ensureEmaGlobalConfig,loadEmaGlobalConfig,SimpleEmaRouter,
   updateEmaWorldConfig} from "@prism-shadow/EverMemoryArchive";
+import {registerHubCognitiveRoutes} from "../src/routes/hub-cognitive-routes.js";
+import type {SenseRuntime} from "../src/services/sense-runtime.js";
 import {createUseEmaRoutes} from "../src/routes.js";
 import {createPersona} from "../src/module.js";
 import {createCompanionRuntime} from "../src/services/companion-runtime.js";
-import {postOnce} from "../life/private-route.mjs";
-import {outboundOpportunity} from "../dist/life-runtime/life/life-continuity.mjs";
+import {postOnce,canContact} from "../src/services/qq-delivery.mjs";
 
 // No adapter calls, real HTTP boundary, ledger, actor selection and scheduler.
 it.each([true,false])("uses the pinned actor's actual quiet policy; owned clock=%s", async owned=>{
@@ -49,8 +50,18 @@ daily_proactive_cap=1
   try {
     runtime.start();
     const scheduler=runtime.activitySchedulers.get(actor)!;
+    const snapshot={state:"online" as const, activity:"reading", attention:"ready", nextAt:time/1000+180};
+    registerHubCognitiveRoutes({router},{companion:runtime,senses:{} as SenseRuntime,
+      actors:{status:id=>owned&&id===actor?snapshot:{state:"unmanaged"}}});
+    const status=async()=>{
+      const response=await router.app.request("/world/activity/status?persona="+actor);
+      expect(response.status).toBe(200);
+      return (await response.json() as any).status;
+    };
+    expect((await status()).actor).toEqual(owned?snapshot:undefined);
+    expect(posts).toBe(0);
     expect(scheduler.getStatus().timerActive).toBe(!owned);
-    if(owned)expect(await scheduler.runTick({dryRun:false})).toMatchObject({skipped:true,reason:"life_owned"});
+    if(owned)expect(await scheduler.runTick({dryRun:false})).toMatchObject({skipped:true,reason:"actor_owned"});
     const app=createUseEmaRoutes({worldClient:hub,checkProactiveOutboundBrake:runtime.checkProactiveOutboundBrake});
     const results:string[]=[];
     const send=async(body:object)=>{
@@ -61,8 +72,7 @@ daily_proactive_cap=1
       return reply;
     };
     const now=time/1000;
-    expect(outboundOpportunity({now,localHour:1,departed:0,lastAttempt:0,active:true,unique:true,
-      normal:true,available:true,anytime:true})).toBe(true);
+    expect(canContact(now,"unknown",0,true)).toBe(true);
     const attempt=()=>postOnce({channel:channelId,pin:"pin"},{pin:"pin",anytime:true},"一起聊天吗？",now,now,send);
     expect(await attempt()).toBe(owned);
     expect(results[0]).toBe(owned?"ok":"quiet_policy_blocked:quiet_hours");

@@ -6,8 +6,8 @@
 
 | 资源 | 取得与持有 | 结束或移交 |
 | --- | --- | --- |
-| 角色存档写锁 `writer.sqlite` | [`acquireLifeLease`](../../packages/ema/src/life-lease.ts) 在恢复前取得；`ActorRuntime` 持有 | [`ActorRuntime.close`](../../packages/ema/runtime/actor/service.mjs) 撤销等待和观察者，等在途操作结束，提交进度、关闭场景并释放租约 |
-| 托管角色 worker | [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 按角色持有 worker 和启停转换链 | 暂停或关闭时取消规划并等待对应 `close` |
+| 角色存档写锁 `writer.sqlite` | [`acquireArchiveWriter`](../../packages/ema/src/archive-writer.ts) 在恢复前取得；`ActorRuntime` 持有 | [`ActorRuntime.close`](../../packages/ema/runtime/actor/service.mjs) 撤销等待和观察者，等在途操作结束，提交进度、关闭场景并释放租约 |
+| 托管角色（进程内） | [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 按角色持有 worker 和启停转换链 | 暂停或关闭时中断在途观察并等待对应 `close` |
 | Room、World 子进程 | [`ownChild`](../../packages/use-ema/src/children.ts) 保存进程句柄、IPC 和退出 Promise | 宿主卸载先断 IPC。正常退出等 exit，卡住的子进程在 5 秒后强制终止。父进程异常消失时，两个子进程各自监听 disconnect |
 | 前台回合与归档写锁 | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 和 [`withArchiveLock`](../../packages/use-ema/src/services/chat-session.ts) | 回合和短写各自在 `finally` 关闭 SQLite；前者覆盖推理，后者不等网络 |
 | World 注册与启动句柄 | [`createWorldHubInstance`](../../packages/ema/src/world-hub.ts) 持有注册、授权端口、操作和 `start` 返回的句柄 | Hub 逆序释放；World 再关闭账本和按需打开的插件存储 |

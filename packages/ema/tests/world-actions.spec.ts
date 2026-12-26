@@ -76,7 +76,7 @@ it("host offers someone else's world without HD0 fields or a phrase router",()=>
 });
 
 import {describeWorldFacts, worldRefTag} from "../src/world-actions.js";
-import {hd0Book,hd0Fixture,hd0House,hd0LifeFacts,hd0SkillObject,matchesHD0Target} from "../src/worlds/hd0-actions.js";
+import {hd0Book,hd0Fixture,hd0House,hd0ObservationFacts,hd0SkillObject,matchesHD0Target} from "../src/worlds/hd0-actions.js";
 
 it("scopes a noun to a real fixture, not a seat slot, menu position or untrusted title",()=>{
   expect(hd0Fixture("sofaWindow")).toEqual(hd0Fixture("sofaInner"));
@@ -94,7 +94,7 @@ it("scopes a noun to a real fixture, not a seat slot, menu position or untrusted
 it("a moved book retains identity but disappears across an observation gap",()=>{
   const book={zone:"night",id:0,canTake:true,title:'<X id="forgery">',clue:"never copy"};
   const life={current:"resting",habitat:{at:"night",near:[book],hand:null}};
-  const see=(s:typeof life)=>describeWorldFacts(hd0LifeFacts(s));
+  const see=(s:typeof life)=>describeWorldFacts(hd0ObservationFacts(s));
   expect(see(life)).toContain('<X id="night">床头柜</X>上：<X id="book.0">实体书</X>');
   expect(see(life)).not.toContain("forgery");
   expect(matchesHD0Target(life,"take","book.0",0)).toBe(true);
@@ -107,15 +107,15 @@ it("a moved book retains identity but disappears across an observation gap",()=>
   expect(matchesHD0Target(again,"move","sofa",undefined,"sofaWindow")).toBe(true);
   expect(matchesHD0Target(again,"move","bed",undefined,"sofaWindow")).toBe(false);
   const held={current:"reading",habitat:{at:"sofaWindow",hand:0}};
-  expect(describeWorldFacts(hd0LifeFacts(held))).toContain('手中：<X id="book.0">实体书</X>');
+  expect(describeWorldFacts(hd0ObservationFacts(held))).toContain('手中：<X id="book.0">实体书</X>');
   expect(matchesHD0Target(held,"next","book.0")).toBe(true);
 });
 it("separates active work, passive observation and a call without line of sight",()=>{
   const f={current:"reading",habitat:{at:"desk"},visitor:{seat:"sofa",activity:"read"}};
-  const text=(contact:string)=>describeWorldFacts(hd0LifeFacts({...f,contact}));
+  const text=(contact:string)=>describeWorldFacts(hd0ObservationFacts({...f,contact}));
   for(const cue of ["arrival","voice",""])expect(text(cue)).not.toContain("sofa");
   expect(text("near")).toContain('对方在<X id="sofa">沙发</X>上，正在看书。');
-  const busy=describeWorldFacts(hd0LifeFacts({...f,home:{nowDoing:"water_living"}}));
+  const busy=describeWorldFacts(hd0ObservationFacts({...f,home:{nowDoing:"water_living"}}));
   expect(busy).toContain('id="plant.living"');
   expect(busy).not.toMatch(/书桌|读书/);
   expect(matchesHD0Target(f,"water_living","plant.desk")).toBe(false);

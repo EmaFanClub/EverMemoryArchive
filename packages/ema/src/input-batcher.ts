@@ -13,7 +13,7 @@ import { formatLocalHms } from "./input-xml.js";
 export { escapeXml, formatBatchToXml, MAX_OBSERVER_CONTEXT_MESSAGES, validateInputXml, type FormatBatchXmlOptions } from "./input-xml.js";
 import type { EmaAttachment, EmaInput, EmaInputBatcher, Disposable } from "./interfaces.js";
 
-/** Inbound scheduling is independent of life, ambient attention and outbound
+/** Inbound scheduling is independent of attention and outbound
  * grants. Only a mounted host interprets a World envelope. The queue stores
  * a private random receipt, never a copy of the payload in its event log. */
 /** Passive delivery and the right to start a turn are separate.

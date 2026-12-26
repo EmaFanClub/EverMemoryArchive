@@ -6,10 +6,9 @@ import { join } from "node:path";
 import { fixture } from "./fixture.mjs";
 import { read,save } from "../io.mjs";
 import { CNY,CAP,HOLD,Energy,day,midnight,price } from "../actor/energy.mjs";
-import { acquireLifeLease } from "../../src/life-lease.ts";
+import { acquireArchiveWriter } from "../../src/archive-writer.ts";
 
 const {handle}=await import("../actor/gate.mjs");
-const {SCOPE}=await import("../actor/course.mjs");
 const {begin}=await import("../hd0/dwelling.mjs");
 const now=1797819000;
 const usage={cache_read:4500,cache_write:2000,output:130};
@@ -56,8 +55,7 @@ test("one actor writer per archive; its first quiet deadline needs no World alar
 });
 
 test("a crash after applying a plan preserves the longer deadline; fractional checkpoints round up",async()=>{
-  const l=await fixture({now,brain:()=>({usage,plan:{action:"rest",seconds:3600},
-    lifeUpdate:{course:{v:1,scope:SCOPE},audit:{}}})});
+  const l=await fixture({now,idleUntil:t=>t+3600,observe:()=>({usage,action:{intent:"rest",speech:""}})});
   let snapshot;
   const persist=l.persist.bind(l);
   l.persist=()=>{persist();if(l.pause)snapshot=read(l.store)};
@@ -77,7 +75,7 @@ test("a crash after applying a plan preserves the longer deadline; fractional ch
 test("overlapping clocks cannot replay a decision or replace the active frame",async()=>{
   const started=Promise.withResolvers(),reply=Promise.withResolvers();
   let calls=0;
-  const life=await fixture({now,brain:()=>{calls++;started.resolve();return reply.promise}});
+  const life=await fixture({now,observe:()=>{calls++;started.resolve();return reply.promise}});
   try {
     const first=life.tick(now+5,1);
     await started.promise;
@@ -85,7 +83,7 @@ test("overlapping clocks cannot replay a decision or replace the active frame",a
     assert.equal(life.turn.start,now+5);
     assert((await handle(life,{op:"world.view"},null)).reason==="unbound");
     assert(!(await handle(life,{op:"operator.invitation",nonce:"a".repeat(64)})).ok);
-    reply.resolve({plan:{action:"rest",seconds:600},usage});
+    reply.resolve({action:{intent:"rest",speech:""},usage});
     await first;
     assert.equal(life.next,now+605);
     assert.equal(calls,1);
@@ -110,7 +108,7 @@ test("sleep waits for a completion event; no model or sampling timer",async()=>{
 
 test("shutdown drains a pending decision before handing the lease to a successor",async()=>{
   const started=Promise.withResolvers(), reply=Promise.withResolvers();
-  const life=await fixture({now,brain:()=>{started.resolve();return reply.promise}});
+  const life=await fixture({now,observe:()=>{started.resolve();return reply.promise}});
   const turn=life.decide(now);
   await started.promise;
   const a=life.close(), b=life.close();
@@ -120,7 +118,7 @@ test("shutdown drains a pending decision before handing the lease to a successor
     await assert.rejects(fixture({home:life.home,now}),/busy/);
     await life.tick(now+100,10);
   } finally {
-    reply.resolve({plan:{action:"rest",seconds:600},usage});
+    reply.resolve({action:{intent:"rest",speech:""},usage});
     await Promise.all([turn,a,b]);
   }
   const successor=await fixture({home:life.home,now:now+1});
@@ -142,7 +140,7 @@ test("shutdown disarms an idle actor without scheduling another decision",async(
 });
 
 test("a refused reservation is a deferral, not a successful decision or a model failure",async()=>{
-  const {reduceFrame}=await import("../actor/feed.mjs");
+  const {reduceFrame}=await import("../hd0/frame.mjs");
   const life=await fixture({now});
   try {
     life.energy.cap=0;
@@ -161,6 +159,6 @@ test("a switched parent directory cannot create a writer in a different home",t=
   const root=temp(t), real=join(root,"real"), alias=join(root,"alias");
   mkdirSync(join(real,"state"),{recursive:true});
   symlinkSync(real,alias,process.platform==="win32"?"junction":"dir");
-  assert.throws(()=>acquireLifeLease(join(alias,"state")),/invalid_binding/);
+  assert.throws(()=>acquireArchiveWriter(join(alias,"state")),/invalid_binding/);
   assert.equal(existsSync(join(real,"state","writer.sqlite")),false);
 });

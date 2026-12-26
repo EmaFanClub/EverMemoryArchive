@@ -7,7 +7,7 @@ import { Book, node, habitat } from "../hd0/reading.mjs";
 const d=await import("../hd0/dwelling.mjs");
 const {observe}=await import("../hd0/home.mjs");
 
-const perform=(l,action,extra={},now=T)=>l.run_plan({action,seconds:300,revision:l.habitat.revision,...extra},now);
+const perform=(l,action,extra={},now=T)=>l.perform({action,seconds:300,revision:l.habitat.revision,...extra},now);
 const held=l=>[l.habitat.hand,l.habitat.mounted,l.r.book.edition,l.r.cursor.a,l.r.clock,l.r.end];
 const local=(l,t)=>observe(l,t).offers.map(x=>x.id);
 
@@ -141,15 +141,14 @@ test("studio still rejects stale observations but never clips the physical lease
   assert.equal(l.dwelling.last.status,"cancelled");
 }));
 
-test("no electronic edition, network or local meter implies no such offer or budget",()=>withRoom(async r=>{
-  const {l}=r, original=l.energy;
+test("World offers never include a budget or unavailable media",()=>withRoom(async r=>{
+  const {l}=r;
   l.habitat.at="desk";
   l.r.origin=new Book("","","","",""," ");
   l.r.mount(l.r.origin);
   l.r.fetch=null;
   l.r.tab=node("old","offline",Array(8).fill({op:"chapter",label:"inaccessible",by:""}));
-  l.energy=null;
-  try {
+  {
     const q=l.question(T);
     assert(!("budgetCNY" in q));
     assert.equal(q.book,null);
@@ -166,5 +165,5 @@ test("no electronic edition, network or local meter implies no such offer or bud
     l.r.tab.offset=5;
     l.r.tab.links.fill(l.r.tab.links[0],5);
     assert(!l.actions(T).includes("open")); // only off-screen links remain
-  } finally { l.energy=original; }
+  }
 }));

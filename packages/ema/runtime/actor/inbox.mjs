@@ -6,10 +6,11 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { actorBinding, sharedRoute } from "../../src/cognition/actor-turn.ts";
 import { DEFAULT_GLOBAL_CONFIG_PATH } from "../../src/config-types.ts";
-import { ACTOR, INSTALLED, ROOT, stateHome } from "./identity.mjs";
+import { ROOT, stateHome, permitted, installation } from "./identity.mjs";
 import { exact, owned, read, save } from "../io.mjs";
 import { projection } from "./continuity.mjs";
-import { permitted } from "./identity.mjs";
+
+const { actor:ACTOR, installed:INSTALLED }=installation();
 
 const modes = ["prompt","balanced","arrival"];
 const bases = ["direct","reply","owner","contact","ordinary"];

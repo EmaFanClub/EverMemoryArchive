@@ -7,7 +7,7 @@ import { digest, read, save } from "../io.mjs";
 import { WorldOwner } from "../../src/world-state.ts";
 const d=await import("../hd0/dwelling.mjs");
 const devices=await import("../hd0/device.mjs");
-const {deviceView}=await import("../actor/course.mjs");
+const {deviceView}=await import("../actor/continuity.mjs");
 
 const stamp=1797696200;
 function select({world,at,revision},id,n) {
@@ -127,16 +127,14 @@ test("the device handoff precedes display and does not survive a new action or r
     l.publish=()=>true;
     l.next=stamp+900;
     const before=await l.interact({op:"view"},stamp+86);
-    l.pendingLine={via:"phone",started:stamp+87,line:"private draft"};
+    assert((await phone("phone","opening",87)).ok);
     const held=await l.interact({op:"view"},stamp+88);
     assert.deepEqual(held.offers,[]);
     assert.match(JSON.stringify(held),/正在打开 QQ/);
     assert(!JSON.stringify(held).includes("private draft"));
     assert(!(await l.interact({op:"select",selection:select(before,"brew",87)},stamp+89)).ok);
     assert(!(await phone("phone","opening",89)).ok);
-    l.pendingLine=null;
-    assert((await phone("phone","opening",90)).ok);
-    assert(!(await phone("phone","active",90)).ok);
+    assert(!(await phone("phone","active",88)).ok);
     assert.equal((await phone("phone","active",92)).device.phase,"active");
     assert.equal((await phone("phone","posted",93)).device.phase,"posted");
     assert.equal(l.habitat.at,"sofaWindow");

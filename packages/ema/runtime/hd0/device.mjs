@@ -1,4 +1,5 @@
 import { isDeepStrictEqual as same } from "node:util";
+import { openWorldAccess } from "../../src/world-media.ts";
 import { exact, key, reject } from "../io.mjs";
 
 const devicesInWorld = [
@@ -34,29 +35,46 @@ export function project(l,now) {
   const s=current(l,now);
   if (s) return view(s.via,s.phase,s.begin,s.until);
 }
-export function posted(l,t,now) {
-  if (now>=t.started && now-t.started<=60)
-    l.device_use={via:t.via,begin:t.started*1000,until:Math.floor(now*1000)+26000,phase:"posted",stamp:stamp(l)};
-}
-export function handle(l,req,seconds) {
-  if (!exact(req,["via","phase","token","route","since"]) ||
+
+// Both foreground and self-initiated QQ use one live medium and the same
+// physical transitions. The World knows neither a recipient nor a draft.
+export function handle(l,req,seconds,revision) {
+  const outgoing=revision!=null;
+  if (!exact(req,outgoing?["via","phase","token"]:["via","phase","token","route","since"]) ||
       !["phone","computer"].includes(req.via) || !key(req.token)) return reject("invalid");
   const {via,phase,token}=req, now=Math.trunc(seconds*1000), s=current(l,now);
   if (!devices(l).includes(via)) return reject("busy");
   let delay=0;
   if (phase==="opening") {
     if (s && s.phase!=="posted") return reject("busy");
-    const resume=s?.phase==="posted" && s.via===via && now-s.begin<60000;
+    const use={via,token,phase,begin:now,until:now+33000};
+    const resume=!outgoing && s?.phase==="posted" && s.via===via && now-s.begin<60000;
+    if (resume) use.begin=s.begin;
+    if (outgoing) {
+      if (revision!==l.habitat.revision) return reject("stale");
+      const action=l.dwelling.current?.id??"rest";
+      const snapshot=inventory(l,[action]);
+      const choice=openWorldAccess(snapshot,true,[action]).choose(via,action);
+      if (!choice) return reject("busy");
+      use.proof={snapshot,choice};
+      if (l.activity==="reading") l.pose(seconds,"resting");
+    }
     delay=resume?0:via==="phone"?1150:l.habitat.at==="desk"?450:3000;
-    l.device_use={via,token,phase,stamp:stamp(l),begin:resume?s.begin:now,ready:now+delay,until:now+33000};
-  } else if (!s || s.token!==token || s.via!==via) return reject("stale");
+    l.device_use={...use,stamp:stamp(l),ready:now+delay};
+  } else if (!s || s.token!==token || s.via!==via || outgoing!==!!s.proof) return reject("stale");
+  else if (phase==="cancelled" && outgoing) l.device_use=null;
   else if (phase==="active" && s.phase==="opening" && s.ready<=now) {
     if (via==="computer" && l.habitat.at!=="desk") {
       l.habitat.at="desk";
       l.habitat.revision++;
       s.stamp=stamp(l);
     }
+    if (outgoing) s.proof.taken=Math.floor(seconds);
     s.phase=phase;
+  } else if (phase==="opened" && outgoing && s.phase==="active" && !s.proof.opened) {
+    Object.assign(s.proof,{opened:Math.floor(seconds),openedRevision:l.habitat.revision});
+  } else if (phase==="proof" && outgoing && s.proof.opened && s.phase==="active") {
+    return {ok:true,proof:{...s.proof,at:l.habitat.at,revision:l.habitat.revision}};
   } else if (phase==="posted" && s.phase==="active") Object.assign(s,{phase,until:now+26000});
   else return reject("stale");
   return {ok:true,device:project(l,now),delay};

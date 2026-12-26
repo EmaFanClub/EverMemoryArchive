@@ -19,11 +19,5 @@ export async function handle(l,req,projection) {
   const now=l.clock();
   if (!Object.hasOwn(req,"op")) return {ok:true,layout:await l.move_book(req,now)};
   if (["world.view","world.choose","world.device"].includes(req.op)) return privateWorld(l,req,now,projection);
-  if (req.op==="eye") return l.contact.view.deliver(l,req,now);
-  const reply=await l.signal(req,now,l.clock);
-  if (reply?.ok && ["near","call","visit"].includes(req.op)) {
-    const view=l.contact.view.publicView(l,req.client,l.clock());
-    if (view) reply.eyes=view;
-  }
-  return reply;
+  return l.signal(req,now,l.clock);
 }

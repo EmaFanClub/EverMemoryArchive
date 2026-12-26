@@ -1,6 +1,6 @@
 # @penguinharness/use-ema
 
-UseEma runs inside Penguin. It owns one attached World process (one Hub, all installed adapters) and one on-demand attached Room process. Perception, attention, a single Actor Session per companion, and memory stay in UseEma. The name `life` remains in commands and storage for compatibility; there is no separate Life service. See [startup and shutdown](../../docs/reference/boot.md).
+UseEma runs inside Penguin. It owns one attached World process (one Hub, all installed adapters) and one on-demand attached Room process. Perception, attention, a single Actor Session per companion, and memory stay in UseEma. See [startup and shutdown](../../docs/reference/boot.md).
 
 > Penguin Hybrid Plugin & Multi-Companion Studio for **EverMemoryArchive (EMA)**.
 > Installs via Penguin's Plugins page and opens automatically via `card.onboarding: "ema"`.
@@ -35,7 +35,7 @@ where they were configured.
   autonomous turns on first publication. Confirm background model spend first; add `--pause` for text only.
   A requested allowance belongs on the initial create command, before the first model request.
   Replaying creation does not restart a paused companion or change an existing allowance.
-- `penguin ema setup life <id>` — check one writer. Use `--pause --confirm` or
+- `penguin ema setup actor <id>` — check one writer. Use `--pause --confirm` or
   `--resume --confirm` to change its persistent setting.
 - `penguin ema setup budget <id>` — read both caps. On create or budget, pass
   `--daily-cny 0.25 --monthly-cny 2 --confirm` or just the authorized field. This uses Studio's

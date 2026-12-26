@@ -475,7 +475,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     if (!scheduler) {
       return { accepted: false, reason: "no_scheduler" };
     }
-    if (scheduler.deliveryOnly) return { accepted: false, reason: "life_owned" };
+    if (scheduler.deliveryOnly) return { accepted: false, reason: "actor_owned" };
     const status = scheduler.getStatus();
     const fallbackRoute = status.pinnedRoute || status.lastActiveRoute;
     const channelId = event.channelId?.trim() || fallbackRoute?.channelId || "";

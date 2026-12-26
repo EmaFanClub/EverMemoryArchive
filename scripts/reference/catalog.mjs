@@ -86,9 +86,11 @@ const contracts = [
   ["packages/ema-world-bilibili/src/media-sense.ts", "BilibiliMediaSenseResult", "world"],
   [core + "world-hub.ts", "SharedWorldHub", "boot"],
   [host + "world-ipc.ts", "WorldCalls HostCalls", "boot"],
-  [core + "cognition/attention.ts", "AttentionState", "life"],
-  [core + "cognition/world-attention.ts", "VisibleChange AttentionEvidence AttentionSample AttentionOpportunity", "life"],
-  [host + "services/actor-host.ts", "ActorPort ActorStatus", "life"],
+  [core + "cognition/attention.ts", "AttentionState", "attention"],
+  [core + "cognition/world-attention.ts", "VisibleChange AttentionEvidence AttentionSample AttentionOpportunity", "attention"],
+  [host + "services/actor-host.ts", "ActorStatus", "attention"],
+  ["packages/ema/runtime/actor/managed.d.mts", "ActorPort WorldObservation", "attention"],
+  [core + "world-state.ts", "WorldAction", "world"],
   [host + "world-client.ts", "OpenScene", "world"],
   [core + "cognition/actor-session.ts", "ActorSession ActorAudience", "actor"],
   [core + "cognition/actor-memory.ts", "ActorMessage ActorScene", "memory"],
@@ -483,7 +485,7 @@ export function catalog(ctx) {
       ? "EMA 核心"
       : file.startsWith(host)
         ? "Penguin 宿主"
-        : file.startsWith("packages/ema/runtime/actor/") || file.startsWith("packages/use-ema/life/")
+        : file.startsWith("packages/ema/runtime/actor/")
           ? "常驻角色"
           : "World 与房间";
     if (!sections.has(section)) sections.set(section, []);

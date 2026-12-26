@@ -1,6 +1,9 @@
 // Test transport only. This uses the very same Scene as the World child,
 // with the fixture clock, in-process fixture books and no real-time timer.
+import { lingering } from "../actor/reading-awareness.mjs";
+import { digest } from "../io.mjs";
 import { ActorRuntime } from "../actor/service.mjs";
+import { Energy, midnight } from "../actor/energy.mjs";
 import { Scene } from "../hd0/scene.mjs";
 import { loadLibrary } from "../hd0/reading.mjs";
 export { Book } from "../hd0/reading.mjs";
@@ -23,12 +26,38 @@ export async function openActor(home,now,opts) {
       return {value,frame:frame(at)};
     },async close(){body.r.mark();}};
   };
-  const actor=await ActorRuntime.open(home,now,{...opts,openScene});
+  // Meter the fake transport here. A real actor only uses the host ledger.
+  async function observe(view) {
+    const at=actor.turn.start, meter=actor.energy, id=meter.hold(at);
+    if (id==null) return {error:"budget_limit",renew:midnight(at)};
+    const answer=await actor.respond(view);
+    if (!answer?.error || answer.usage) meter.settle(id,answer?.usage);
+    return answer;
+  }
+  const actor=await ActorRuntime.open(home,now,{scope:digest(home),idleUntil:at=>at+600,...opts,openScene,observe});
+  actor.respond=opts.observe;
+  try { actor.energy=new Energy(home); } catch (e) { await actor.close(); throw e; }
+  const close=actor.close.bind(actor);
+  let closing;
+  actor.close=()=>closing??=close().finally(()=>actor.energy.close());
   // Expose the actual simulation for tests which place objects, turn a page
   // or inject a filesystem fault directly rather than going through Room.
   actor.tick=(now,elapsed,clock=()=>now)=>actor.step(now,clock);
-  actor.decide=(now,clock=()=>now)=>actor.step(now,clock,true);
+  actor.decide=(now,clock=()=>now)=>{actor.next=now;return actor.step(now,clock);};
   actor.body=body;
+  // Invoke a World operation without a session or clock loop. Memory fixtures
+  // can arrange a prior observation independently of the model's Action.
+  actor.perform=async (step,now)=>{
+    const {revision=actor.habitat.revision}=step;
+    const prior=actor.turn;
+    const memory=step.wish && lingering.before(actor,step.wish,now);
+    actor.turn={q:actor.question(now),serial:actor.dwelling.rev,revision,session:actor.contact.session,
+      view:{}};
+    try {
+      await actor.apply(step,()=>now);
+      if(memory) lingering.commit(actor,memory,now);
+    } finally { actor.turn=prior; }
+  };
   for (const key of ["habitat","dwelling","r","activity","since","history","bili","lost","world"])
     Object.defineProperty(actor,key,{get:()=>body[key], set:v=>{body[key]=v;}});
   const persist=actor.persist.bind(actor);

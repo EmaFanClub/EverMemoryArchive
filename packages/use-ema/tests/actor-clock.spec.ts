@@ -8,23 +8,23 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { actorDigest, actorFrame, type ActorBinding, ContextPerception, sharedRoute } from "@prism-shadow/EverMemoryArchive";
 import { HD0World } from "../../ema/runtime/hd0/world.mjs";
 import { openScene } from "./hd0.js";
-import { startActor } from "../dist/life-runtime/life/managed.mjs";
+import { startActor } from "../../ema/runtime/actor/managed.mjs";
 
 const now = 1800000000;
 let home: string, binding: ActorBinding;
 let stop: (() => Promise<void>) | undefined;
 const file = () => join(home, "resume.json");
 const read = () => JSON.parse(readFileSync(file(), "utf8"));
-const decision = vi.fn(async () => ({ plan: { action: "brew", seconds: 3600, revision: 0 } }));
-async function boot(decide: (view:any)=>Promise<object> = decision) {
-  const actor = await startActor(home, binding, decide, () => true, () => {}, (reason: string) => { throw Error(reason); }, openScene);
+const decision = vi.fn(async (v:any) => ({action:{intent:v.offers.some((o:any)=>o.id==="brew")?"brew":undefined,speech:""}}));
+async function boot(decide: (view:any)=>Promise<object> = decision, seconds=600) {
+  const actor = await startActor(home, binding, decide, () => true, () => {}, (reason: string) => { throw Error(reason); }, openScene,null,(now:number)=>now+seconds);
   stop=actor.close;
   return actor;
 }
 beforeEach(() => {
   vi.useFakeTimers({ now: now * 1000 });
   decision.mockClear();
-  home = mkdtempSync(join(tmpdir(), "life-clock-"));
+  home = mkdtempSync(join(tmpdir(), "actor-clock-"));
   binding = { privateDir: home, directory: home, source: actorDigest(home), persona: "iris",
     key: actorDigest(home), space: "studio:chat", project: "default_project" };
 });
@@ -69,11 +69,14 @@ it("ends the lease once after restart; a heartbeat is neither a decision nor a r
   expect(read().dwelling.cups).toEqual([0, 150]);
   await stop!();
   await boot();
-  await vi.advanceTimersByTimeAsync(180000);
+  await vi.advanceTimersByTimeAsync(11000);
   expect(actorFrame(binding).recorded?.events.map(e => e.action)).toEqual(["brew"]);
   expect(actorFrame(binding).current?.place).toBe("table");
   expect(decision).toHaveBeenCalledTimes(1);
-  expect(read().next).toBe(now + 3605);
+  expect(read().next).toBe(now + 65);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(decision).toHaveBeenCalledTimes(2);
+  expect(read().dwelling.current).toBeNull();
 });
 
 it("does not reuse a receipt id from a previously managed writer or reset a missing checkpoint", async () => {
@@ -96,7 +99,7 @@ it("does not reuse a receipt id from a previously managed writer or reset a miss
   stop = undefined;
   unlinkSync(file());
   await expect(boot()).rejects.toThrow("storage");
-  expect(actorFrame(binding).recorded?.events.map(e => e.id)).toEqual(["life:2", "life:3"]);
+  expect(actorFrame(binding).recorded?.events.map(e => e.id)).toEqual(["life:2", "hd0:3"]);
   expect(decision).not.toHaveBeenCalled();
 });
 
@@ -107,7 +110,7 @@ it("rejects a late answer even after a new owner takes over; an interrupted turn
   expect(read().pending).toBe(true);
   const closing = stop!();
   await expect(boot()).rejects.toThrow("busy");
-  pending.resolve({ plan: { action: "brew", seconds: 60, revision: 0 } });
+  pending.resolve({action:{intent:"brew",speech:""}});
   await closing;
   await boot();
   await vi.advanceTimersByTimeAsync(299000);
@@ -121,7 +124,7 @@ it("notices one exact handoff on its own deadline without a second Room packet",
   const calls: any[]=[];
   const actor=await boot(async (q:any)=>{
     calls.push(q);
-    return {plan:q.window ? {action:"attention",focus:"stay"} : {action:"rest",seconds:600}};
+    return {action:{focus:"stay",speech:""}};
   });
   await vi.advanceTimersByTimeAsync(5000);
   await vi.advanceTimersByTimeAsync(16000);
@@ -136,8 +139,8 @@ it("notices one exact handoff on its own deadline without a second Room packet",
   expect(calls).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(1);
   expect(calls).toHaveLength(2);
-  expect(calls[1].nearbyChanges).toMatchObject([{object:"tea",via:["delivery"]}]);
-  expect(calls[1].allowed).toContain("attention");
+  expect(calls[1].facts.nearbyChanges).toMatchObject([{object:"tea",via:["delivery"]}]);
+  expect(calls[1].offers).not.toContainEqual(expect.objectContaining({id:"move.desk"}));
   expect(projected.at(-1)).toMatchObject({status:"ready",habitat:{at:"sofaInner"}});
   expect(JSON.stringify(projected)).not.toMatch(/handoffs|courseFrame|associationBook|sight|nearbyChanges/);
   leave();
@@ -163,7 +166,7 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
     world:{bindings:{qqbot:"iris"},qqbot:{appId:"app",defaultPersona:"iris",observerGroups:["group"],
       observerGroupMap:{pair:"group"},observerUserMap:{official:"peer"},observerBotUserId:"self"}}};
   const resolve=()=>({personaId:"iris",latestCfg});
-  const actor=await boot(async (q:any)=>{calls.push(q);return {plan:{action:"rest",seconds:60}};});
+  const actor=await boot(async (q:any)=>{calls.push(q);return {action:{intent:"rest",speech:""}};},60);
   const actors={ownsClock:()=>true,status:()=>({state:"online" as const}),space:()=>spaces,port:()=>actor};
   const sink=contextSink(world,resolve,home,new ContextPerception(),actors);
   const signal={channel,sender:"obs:peer",reason:"reply-unavailable" as const};
@@ -186,13 +189,13 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
   expect(calls).toHaveLength(0);
   stage("done");
   await vi.advanceTimersByTimeAsync(2);
-  expect(calls[0]?.heard).toEqual({qqbot:1});
+  expect(calls[0]?.facts.heard).toEqual({qqbot:1});
   expect(JSON.stringify(calls[0])).not.toMatch(/obs:peer|qqbot:group:pair|official/);
-  expect(calls[0]?.courseFrame?.opening).toBeUndefined();
+  expect(calls[0]?.outgoing).toBeUndefined();
   expect(JSON.stringify(read())).not.toContain("heard");
-  await vi.advanceTimersByTimeAsync(60000);
+  await vi.advanceTimersByTimeAsync(read().next*1000-Date.now()+1);
   expect(calls).toHaveLength(2);
-  expect(calls[1].heard).toBeUndefined();
+  expect(calls[1].facts.heard).toBeUndefined();
 });
 
 it("a text turn can choose an offered HD0 action once, with the same archive and no synthetic visit", async () => {

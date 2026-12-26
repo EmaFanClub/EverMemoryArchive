@@ -17,11 +17,11 @@ export function project(l,now) {
 }
 
 export function begin(l, skill, now, seconds, {origin="timer",key=null}={}) {
-  if (origin==="studio") seconds=house.durations[skill];
+  seconds??=house.durations[skill];
   const current=house.begin(l.dwelling,skill,now,seconds,l.habitat.hand != null,{origin,key});
   l.pose(current.start,"resting");
   l.event(current.start,"开始"+LABEL[skill]);
-  if (origin==="studio") l.habitat.revision++;
+  l.habitat.revision++;
   return current;
 }
 

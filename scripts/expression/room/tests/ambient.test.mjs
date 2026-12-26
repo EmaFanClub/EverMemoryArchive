@@ -51,6 +51,19 @@ test('spatial samples coalesce visits to a cup, yield to typing, and stop on hid
   }finally{globalThis.document=saved;}
 });
 
+test("device receipts have no second decision, draft or destination",async()=>{
+  const batch=await sample();
+  const row=batch.rows[0], started=row.start;
+  row.outbound={via:"phone",started,taken:started+2,opened:started+3,reported:started+4,
+    delivery:"uncertain",text:"private",token:"ticket",channel:"route"};
+  const safe=readTrajectory(batch).rows[0];
+  assert.deepEqual(safe.outbound,{via:"phone",started,taken:started+2,opened:started+3,
+    reported:started+4,delivery:"uncertain"});
+  assert.match(explain(safe).result.join(""),/拿起随身手机.*打开 QQ.*未确认，不重发/);
+  row.outbound.delivery="sent";
+  assert.match(explain(readTrajectory(batch).rows[0]).result.join(""),/已确认发送，不表示已读/);
+});
+
 test('real writer to inspector: only object id/count, no private input or fabricated response',async()=>{
   const batch=await sample();
   batch.rows[0].sense.ambient[0].text='ignored';

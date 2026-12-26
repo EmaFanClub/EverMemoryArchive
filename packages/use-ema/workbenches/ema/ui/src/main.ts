@@ -34,7 +34,7 @@ import { initAvatarCropper } from "./cropper.js";
 import {
   saveBudgetField,
   loadBudgetSummary,
-  loadLifeRhythmSummary,
+  loadActivitySummary,
   onDailyRmbCapInput,
   saveBudgetPolicy,
   setBudgetLedgerFilter,
@@ -300,9 +300,9 @@ document.addEventListener("DOMContentLoaded", () => {
     switchStep("budget");
   });
 
-  // World Autonomous Life Rhythm refresh
+  // World Activity refresh
   document.getElementById("btn-refresh-activity")?.addEventListener("click", () => {
-    void loadLifeRhythmSummary();
+    void loadActivitySummary();
   });
 
   // Budget view actions

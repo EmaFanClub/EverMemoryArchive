@@ -35,7 +35,7 @@ import {
 
 export * from "./pricing-policy.js";
 
-const LIFE_HOLD_PREFIX = "bud_life_";
+const LEISURE_HOLD_PREFIX = "bud_leisure_";
 
 function getLocalMonthBoundsMs(nowMs: number, timeZone: string): { monthStartMs: number; monthEndMs: number } {
   const formatter = new Intl.DateTimeFormat("en-US", {
@@ -273,7 +273,7 @@ export class EmaBudgetLedger {
   }
 
   /** Charge the full bound before dispatch. A crash leaves that charge in the ordinary ledger. */
-  reserveLife(
+  reserveLeisure(
     policy: Partial<EmaBudgetPolicyConfig> | undefined,
     holdUsd: number,
     provider: string,
@@ -283,15 +283,15 @@ export class EmaBudgetLedger {
     if (!Number.isFinite(holdUsd) || holdUsd <= 0) return;
     // Never round a reservation down to the ledger's six-place precision.
     const costUsd = Math.ceil(holdUsd * 1_000_000) / 1_000_000;
-    const source = { track: "leisure", category: "world_proactive", world: "life", trigger: "idle_wakeup" } as const;
+    const source = { track: "leisure", category: "world_proactive", world: "hd0", trigger: "idle_wakeup" } as const;
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const nowMs = this.clockNow();
       const gate = authorizeBudgetSpend({ ...source, estimatedUsd: costUsd, nowMs }, policy, this);
       let id: string | undefined;
       if (gate.allow) {
-        id = LIFE_HOLD_PREFIX + crypto.randomUUID();
-        this.insertSpend(id, nowMs, { ...source, provider, model, costUsd, summary: "Life · 预留" });
+        id = LEISURE_HOLD_PREFIX + crypto.randomUUID();
+        this.insertSpend(id, nowMs, { ...source, provider, model, costUsd, summary: "自主活动 · 预留" });
       }
       this.db.exec("COMMIT");
       return id;
@@ -301,17 +301,17 @@ export class EmaBudgetLedger {
     }
   }
 
-  /** Only a confirmed, nonempty usage report can consume a Life hold, once. */
-  settleLife(id: string, actualUsd: number, prompt: number, output: number): void {
+  /** Only a confirmed, nonempty usage report can consume a leisure hold, once. */
+  settleLeisure(id: string, actualUsd: number, prompt: number, output: number): void {
     this.assertOpen();
-    if (!id.startsWith(LIFE_HOLD_PREFIX) || !Number.isFinite(actualUsd) || actualUsd <= 0 ||
+    if (!id.startsWith(LEISURE_HOLD_PREFIX) || !Number.isFinite(actualUsd) || actualUsd <= 0 ||
         !Number.isSafeInteger(prompt) || prompt < 0 || !Number.isSafeInteger(output) || output < 0 ||
         prompt + output === 0) return;
     const costUsd = Number(actualUsd.toFixed(6));
     if (!costUsd) return;
     this.db.prepare(
-      `UPDATE budget_ledger SET cost_usd = ?, prompt_tokens = ?, response_tokens = ?, summary = 'Life · 已结算'
-       WHERE id = ? AND track = 'leisure' AND category = 'world_proactive' AND world = 'life'
+      `UPDATE budget_ledger SET cost_usd = ?, prompt_tokens = ?, response_tokens = ?, summary = '自主活动 · 已结算'
+       WHERE id = ? AND track = 'leisure' AND category = 'world_proactive' AND world = 'hd0'
          AND trigger = 'idle_wakeup' AND prompt_tokens = 0 AND response_tokens = 0`,
     ).run(costUsd, prompt, output, id);
   }

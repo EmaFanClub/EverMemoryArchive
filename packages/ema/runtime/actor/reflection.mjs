@@ -17,7 +17,7 @@ const clip=(s,n)=>Array.from(s).slice(0,n).join("");
 export function valid(action,status,source){
   if(source==="room")return ROOM.includes(action)&&STAGES.includes(status);
   if(source==="home")return IDS.includes(action)&&["completed","cancelled"].includes(status);
-  if(source!=="life")return false;
+  if(source!=="hd0")return false;
   if(action==="read"&&["page_end","last_line"].includes(status))return true;
   return ACTIONS.includes(action)&&!IDS.includes(action)&&status==="applied";
 }
@@ -34,9 +34,10 @@ export function clean(data,now){
       if(!(age>=0&&age<ttl))continue;
       const item={id:r.id,at:r.at,turn:number(r.turn)?r.turn:null};
       if(key==="events"){
-        if(!valid(r.action,r.status,r.source))continue;
-        Object.assign(item,{action:r.action,status:r.status,source:r.source});
-        if(r.source==="life"){
+        const source=r.source==="life"?"hd0":r.source;
+        if(!valid(r.action,r.status,source))continue;
+        Object.assign(item,{action:r.action,status:r.status,source});
+        if(source==="hd0"){
           if(PLACES.includes(r.place))item.place=r.place;
           if(lingering.paper(r.book))item.book=r.book;
           else if(Number.isSafeInteger(r.retiredBook)&&r.retiredBook>=0&&
@@ -62,11 +63,11 @@ export function record(l,action,status,at,source,turn=null){
   const state=l.retrospect=clean(l.retrospect,at);
   const rows=state.events;
   // Repetition of a page flip or unchanged pose has no extra weight.
-  if(source==="life"&&["read","next","rest"].includes(action)&&status==="applied"&&
+  if(source==="hd0"&&["read","next","rest"].includes(action)&&status==="applied"&&
       rows.at(-1)?.action===action)return true;
   if(!number(state.seq+1))return false;
   const item={id:++state.seq,at:Math.trunc(at),action,status,source,turn:number(turn)?turn:null};
-  if(source==="life"){
+  if(source==="hd0"){
     item.place=l.habitat.at;
     const hand=l.habitat.hand;
     if(["take","read","next"].includes(action)&&lingering.paper(hand))item.book=hand;
@@ -147,29 +148,22 @@ export function copies(text,value){
   return false;
 }
 
-export function accept(l,q,answer,turn){
-  // Check exactly what was offered before picking up another book. Trimming
-  // the review from the final prompt must not consume an unseen source.
-  const packet=answer.reviewShown===true?q.review:null;
-  if(!packet)return null;
-  const plan=answer.plan, obj=object(plan?.review)?plan.review:{};
-  const refs=obj.refs, ids=new Set(packet.events.map(e=>e.id));
-  let text=lingering.safe(obj.feeling);
-  if(!text||!Array.isArray(refs)||refs.length<1||refs.length>4||
-      refs.some(id=>!number(id)||!ids.has(id))||new Set(refs).size!==refs.length||
-      copies(text,[q.lines,q.items,q.events,q.onMind,q.previous,q.review])||
-      copies(text,l.r.spanText??l.r.span())||copies(text,plan.publicLine)||
-      l.retrospect.memories.some(m=>m.feeling===text))text=null;
-  const previous=packet.previous?.id??null;
-  const response=obj.previous;
-  const effect=previous&&object(response)&&number(response.id)&&response.id===previous&&
-    ["echo","release"].includes(response.effect)?response.effect:null;
-  return {ids,used:text?[...refs]:[],text,previous,effect,turn};
+// An optional first-person impression belongs to the experience actually
+// in view. Never ask for source ids, ratings or edits, or infer a target
+// from words. Ambiguous multi-event recollections stay unanchored.
+export function accept(l,q,os,turn) {
+  const packet=q.review;
+  if (!packet) return;
+  const ids=new Set(packet.events.map(e=>e.id));
+  const text=lingering.safe(os);
+  const unique=text && !copies(text,[q.lines,q.items,q.onMind,q.previous,packet]) &&
+    !copies(text,l.r.spanText??l.r.span()) && !l.retrospect.memories.some(m=>m.feeling===text);
+  return {ids,used:unique?[...ids]:[],text:unique?text:null,previous:packet.previous?.id,turn};
 }
 
 const wishKey=revision=>"w"+revision.toString(16);
 
-export function commit(l,proposal,edit,now,q){
+export function commit(l,proposal,now,q){
   // Only evidence metadata may cross to the journal, never the feeling.
   const state=l.retrospect=clean(l.retrospect,now);
   const memories=state.memories;
@@ -190,8 +184,7 @@ export function commit(l,proposal,edit,now,q){
     if(m.offered)m.returned=true;
     m.offered=true;
     info.prior=m.turn;
-    info.effect=p.effect||"offered";
-    if(p.effect==="release")memories.splice(memories.indexOf(m),1);
+    info.effect="offered";
   }
   const accepted=!!p.text&&number(state.seq+1)&&p.used.length>0&&
     p.used.every(id=>selected.some(e=>e.id===id));
@@ -201,16 +194,12 @@ export function commit(l,proposal,edit,now,q){
   if(accepted){
     const cue=selected.find(e=>e.id===p.used[0]).action;
     const m={id:++state.seq,at:Math.trunc(now),turn:p.turn,feeling:p.text,offered:false,cue};
-    for(const e of selected){
+    if (p.used.length===1) for(const e of selected){
       if(!p.used.includes(e.id)||e.status!=="completed")continue;
       const anchor=effect(e.action);
       if(anchor){m.anchor=anchor;break;}
     }
     info.feeling=true;
-    if(edit?.[1]?.kind==="wish"&&Object.hasOwn(l.lingering,wishKey(l.habitat.revision))){
-      m.wishRevision=l.habitat.revision;
-      info.wish=true;
-    }
     memories.push(m);
     if(memories.length>3)memories.shift();
   }

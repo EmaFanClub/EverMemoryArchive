@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { attentionDue, planDeadline, planInterval, pageDeadline, retryAttention, resumeAttention } from "../src/cognition/attention.js";
+import { attentionDue, attentionDeadline, pageDeadline, retryAttention, resumeAttention } from "../src/cognition/attention.js";
 import { Perception } from "../src/cognition/world-attention.js";
 
 it("preserves future alarms and quarantines interrupted turns instead of replaying them", () => {
@@ -10,22 +10,20 @@ it("preserves future alarms and quarantines interrupted turns instead of replayi
   expect(() => resumeAttention(100, { next: -1, pending: false })).toThrow();
 });
 
-it("shortens only for an audited lease and never truncates reading", () => {
+it("uses the actual lease, page or configured idle opportunity, never model-supplied seconds", () => {
   expect(pageDeadline(101.4, 230, 100)).toBe(160);
   expect(pageDeadline(200, 230, 100)).toBe(201);
-  expect(planInterval({ action: "next", untilEnd: true })).toBe(60);
-  expect(() => planInterval({ action: "rest", untilEnd: true })).toThrow();
-  const lease = { now: 100, duration: 90 };
-  expect(planDeadline(300, { ...lease, audit: { duration: 90, delay: 95 } })).toBe(195);
-  for (const audit of [{ duration: 91, delay: 95 }, { duration: 90, delay: 89 }])
-    expect(planDeadline(300, { ...lease, audit })).toBe(400);
+  expect(attentionDeadline(100,400)).toBe(400);
+  expect(attentionDeadline(100,400,190)).toBe(190);
+  expect(attentionDeadline(100,400,109)).toBe(160);
+  expect(attentionDeadline(100,400,undefined,421)).toBe(521);
 });
 
 const quiet={now:100,next:500,lastCall:0,slots:[]};
 
 it("selects one deadline: quiet intent, concern, or coalesced arrival; a foreground interrupts both", () => {
   expect(attentionDue(quiet)).toEqual({at:500,trigger:"timer"});
-  expect(attentionDue({...quiet,changedAt:112,socialAt:116})).toEqual({at:112,trigger:"ambient"});
+  expect(attentionDue({...quiet,changedAt:112})).toEqual({at:112,trigger:"ambient"});
   expect(attentionDue({...quiet,changedAt:112,next:140})).toEqual({at:140,trigger:"timer"});
   expect(attentionDue({...quiet,changedAt:112,foreground:true}).at).toBe(Infinity);
   expect(attentionDue({...quiet,changedAt:112,blocked:true}).at).toBe(Infinity);

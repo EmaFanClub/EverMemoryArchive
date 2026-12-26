@@ -1,8 +1,6 @@
 # Resident room · an observed place, not a quest
 
-This is an extension for an existing isolated EMA life host, not a new package
-or a second controller of the player's save. The service is
-the single writer. Presence of an observer is not an event for the resident.
+Room displays a projection and submits interactions. UseEma owns the Actor Session and archive; World owns the physical scene. Opening a viewer never starts another writer. See the [process diagram](../../../docs/reference/boot.md).
 
 ## Boundary
 
@@ -29,49 +27,17 @@ the single writer. Presence of an observer is not an event for the resident.
   The viewer may interpolate only two adjacent decisions while connected.
   It never advances a page, modifies the user's local room, or pays for a turn.
 
-## Short memory in the independent resident
+## Attention and memory
 
-The scene describes what is possible. An optional `wish` beside a normal
-action describes what the resident herself would like to remember, not an
-instruction for the host. There is no goal runner, due time, reward, completion
-flag, hidden retry, or extra turn. Omission is normal. No past dream or
-intention is fabricated from a bookmark during migration.
-
-* `wish: {text, book? | place?}` can bind one short line to a visible physical
-  book or a known place. A free thought can instead surface during a lull.
-  An exposed `onMind` key can be used as `ref` to change or release a thought.
-  No arbitrary object ID, unobserved spine, tool or action is accepted as a cue.
-* `paused` is a separate fact. An interrupted reading can supply a page and
-  line, not a verdict about the book. Leaving a screen means that a tab was
-  open, not that a video was watched. Resuming the same edition retires that
-  pause. Switching seats without pausing does not create one. Intentionally
-  ending an activity with `wish: {drop: true}` suppresses the interruption.
-  Forgetting never clears bookmarks or moves an object.
-* Thoughts can surface in quiet moments or when an association reappears.
-  Polling, previewing a scene and unsuccessful actions cannot consume them.
-  Exposure does not refresh their age. At most three wishes (under 24 h)
-  and two pauses (under 12 h) survive; these are bounds, not wake times.
-* The single writer saves the small map in `resume.json` alongside the action.
-  Only the resident's private decision input can contain `onMind`. It is not
-  a public timeline, chat, reader note, or data for the renderer. The service
-  does not publish these lines in `now.json`, and uses no extra model call.
+The [same session](../../../docs/reference/actor.md) receives an observation, not a fabricated incoming message. The Actor can keep quiet, leave work alone or select one offered Action. The World rechecks it. Current concerns, prior experience and observed changes can [attract attention](../../../docs/reference/attention.md); they do not prescribe an action. Neither Room nor HD0 writes wishes or schedules a model call. A bookmark records position, not enjoyment. Private thoughts, book text and chat are not Inspector data.
 
 ## Host integration
 
-The single writer now lives in [EMA Runtime](../../../packages/ema/runtime/README.md).
-The room is a client, not the life scheduler. Do not start a new owner on
-open, install or refresh. Life, its offline checks and the optional Penguin
-adapter have moved out of the room. Paths beginning with life/ below are
-relative to packages/ema/runtime for source checks, or the independent
-image root for deployed code. The UI does not own an installed identity,
-book cache, cross-world grants, browser credentials or the actor ledger.
-
-Run pnpm test:life at the repository root for the isolated, synthetic
-resume check. Checks that require a shelf use a disposable LIFE_SHELF.
+[UseEma](../../../packages/ema/runtime/README.md) owns the local binding. The UI does not own an installed identity, book cache, grants, credentials or ledger. Use `pnpm test:runtime` for isolated fixtures. The instructions below for viewing an older remote host do not apply to the attached local Room.
 
 Serve the local viewer with node start.mjs --sakana <configured-SSH-alias>
 --assets <local-Assets-directory>. Do not pass chat, cue or book bindings.
-The observer works without a display on the life host. The local lab still
+The observer works without a display on the remote host. The local lab still
 works independently when --sakana is omitted.
 
 For the pinned local home, set EMA_ROOM_VISIT_FILE to the owner's existing
@@ -86,7 +52,7 @@ The single resident writer accepts a typed, versioned move on its private
 local socket. Do not retry lost replies. Confirm from subsequent observations.
 Actual placements are distinct from the resident's prior observations: the
 planner sees only nearby differences, not the layout counter or a move log.
-Use the repository's `pnpm test:life` fixtures; never move a real book as
+Use the repository's `pnpm test:runtime` fixtures; never move a real book as
 a health check. An occupied sofa requires the new reader on rollback.
 
 
@@ -100,9 +66,9 @@ room may change between the start of an attempt and its receipt. A planned
 time is not a guarantee, especially with an end-of-spread trigger.
 
 The resident is the only writer of state/trajectory.sqlite, independent of
-resume.json, book placement and persona memory. One Life.decide attempt has
+resume.json, book placement and persona memory. One observation has
 one id (not the successful decision revision). Checkpoints mark reservation,
-observation before the planner, the selected command before execution and
+observation before the Actor Session, the selected command before execution and
 the resulting state after persistence. A loss of service leaves the result
 unconfirmed; startup marks unfinished rows interrupted, without replay. An
 unavailable recorder must not prevent an action. No synthetic backfill.
@@ -119,9 +85,9 @@ unavailable recorder must not prevent an action. No synthetic backfill.
 The rolling 30-day window uses the attempt start time. Reads exclude expired
 rows immediately. The writer prunes on startup and about once per minute
 while running. The owner-only bridge fetches 10 rows at a time by id with
-a fixed read-only helper. No raw planner output, page text, comments, chat,
+a fixed read-only helper. No raw model output, page text, comments, chat,
 URLs, external titles or personal configuration. No browser storage.
-Use the disposable journal fixtures in the root Life test suite and
+Use the disposable journal fixtures in the runtime test suite and
 node --test tests/trajectory.test.mjs for projection and privacy checks.
 
 ## Contact: presence and attention (P0 / P1)
@@ -135,10 +101,10 @@ are ephemeral (25 s lease). A cue is not proof of recognition.
 
 E / 叫鱼鱼 requests one decision about attention and optional speech. It is not the old come
 animation, an instruction to move, or a chat message. There is no response
-script or fallback animation. The same adapter chooses stay/glance/listen;
+script or fallback animation. The same actor chooses stay/glance/listen;
 only listen can hold reading briefly. The call is independently reserved
 against the same daily cap with a 45 s cooldown, no automatic retries and
-no autonomous schedule replacement. The normal planner may also choose a
+no autonomous schedule replacement. The actor may also choose a
 focus when a visitor is nearby. A hidden/disconnected page loses its lease.
 Local pair choreography is never a sensor. E / 叫鱼鱼 still reaches the
 resident during a local pair action as a voice cue (an enum, not audio)
@@ -165,7 +131,7 @@ Inspector distinguishes contact in the actual input, structured attention
 choice and a separate post-render acknowledgement from the initiating
 viewer. The acknowledgement does not prove the human saw the frame or
 that a model has subjective awareness. Past rows are never replayed.
-Run the root Life test suite and
+Run the runtime test suite and
 node --test tests/contact.test.mjs with disposable fixtures, not live calls.
 
 ## Optional Workbench text channel
@@ -204,7 +170,7 @@ levels for the mouth, not the length of subtitles. A hidden tab cancels
 pending audio and cannot replay it on return.
 
 A live visitor near her on a regular decision, or an explicit E call, can
-elicit one optional publicLine (up to 48 characters), independent of the
+elicit one optional spoken line (up to 48 characters), independent of the
 three focus choices. No extra polling inference, no invented listener
 reaction, no speech if the lease ends or the context is stale. This aside
 is transient, marked 鱼鱼 · 房间, and is not silently injected into Studio.
@@ -212,7 +178,7 @@ The same EMA voice adapter can read it only with output enabled. The
 Inspector records an affirmative wantsSpeech bit, not the text or proof
 of playback. A scheduled action, an E judgement and a Studio message
 remain distinct. Test with node --test tests/duplex.test.mjs and the
-disposable Life contact/adapter checks, not a live call.
+disposable contact and delivery checks, not a live call.
 
 ## Point at a target, then confirm an action
 

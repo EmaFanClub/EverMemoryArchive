@@ -44,7 +44,7 @@ function fixtures() {
 // Called by the owner at startup, never during module evaluation. An installed
 // resident must not fall back to an unbound harness when a volume is missing.
 export function loadLibrary({actor="offline",installed=false,directory=import.meta.dirname,
-                            shelf=process.env.LIFE_SHELF || join(directory,"../shelf")}={}) {
+                            shelf=process.env.EMA_HD0_SHELF || join(directory,"../shelf")}={}) {
   const file = join(directory,"installed-library.json");
   let entries, key = 0, retired = [];
   if (!installed && actor === "offline" && !existsSync(file) && !existsSync(join(directory,"installed-resident"))) {

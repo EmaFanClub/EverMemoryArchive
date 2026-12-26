@@ -3,13 +3,12 @@ import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { once } from "node:events";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, chmodSync, rmSync, writeFileSync, readdirSync, readFileSync, renameSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, chmodSync, rmSync, writeFileSync, renameSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
-import { assemble } from "../build-life.mjs";
-
-import { adapter } from "./presence-adapter.mjs";
+import { build } from "esbuild";
+import "./resolve.mjs";
 import { readMove } from "../actor/owner.mjs";
 import { bounded, pipe } from "../actor/protocol.mjs";
 const { openGate }=await import("./gate.mjs");
@@ -26,33 +25,13 @@ test("a one-shot book operation must not commit a valid prefix before EOF",async
   assert.throws(()=>bounded(Buffer.from([0xff])));
 });
 
-test("composed image keeps optional model contracts and CLI bindings without a source loader",async t=>{
+test("read-only clients check the installed identity; neither starts an actor",async t=>{
   const root=mkdtempSync(join(tmpdir(),"ema-bind-"));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
-  const image=await assemble(join(root,"resident"),{tools:true});
-  const cwd=join(image,"life");
-  for (const file of readdirSync(cwd)) {
-    assert(file.endsWith(".mjs"));
-    assert.doesNotMatch(readFileSync(join(cwd,file),"utf8"),/\b(?:vision|semantic-memory|life-continuity|world-attention)\.ts['"]/);
-  }
-  const {decide}=await import(pathToFileURL(join(cwd,"turn.mjs")));
-  const {openActor,Book}=await import(pathToFileURL(join(cwd,"offline.mjs")));
-  let offered=false;
-  const now=1797696200;
-  const life=await openActor(join(root,"test"),now,{clock:()=>now,
-    book:new Book("Sample","Test","A","local","fixture","text ".repeat(300)),
-    brain:adapter((_state,wire)=>{
-      offered=!!wire.life;
-      return {action:"rest",seconds:240};
-    },{decide})});
-  try {
-    await life.decide(now);
-    assert(offered);
-    assert.equal(life.next,now+240);
-    assert.equal(life.errors,0);
-    assert.equal(life.energy.meter(now).calls,1);
-  } finally { await life.close(); }
-
+  const cwd=join(root,"clients"),now=1797696200;
+  await build({absWorkingDir:fileURLToPath(new URL("../actor/",import.meta.url)),
+    entryPoints:["owner.mjs","feed.mjs"],outdir:cwd,outExtension:{".js":".mjs"},
+    format:"esm",platform:"node",target:"node24",bundle:true});
   const service="ema-example-life";
   const env={...process.env,HOME:root,USERPROFILE:root,EMA_EXPECTED_SERVICE:service};
   async function client(data,attention=false,expected=service) {

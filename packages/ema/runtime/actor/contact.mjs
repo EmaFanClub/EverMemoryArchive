@@ -1,10 +1,8 @@
 // Presence is a short, client-bound lease, not speech, consent or an alarm.
-import { isHD0VisitorActivity } from "../../src/worlds/hd0-actions.ts";
+import { hd0Labels, isHD0VisitorActivity } from "../../src/worlds/hd0-actions.ts";
 import { exact, record, reject } from "../io.mjs";
-import * as dwelling from "../hd0/dwelling.mjs";
+import { responses } from "../hd0/dwelling.mjs";
 import { LOCAL, continuity, number, one } from "./memory.mjs";
-import * as course from "./course.mjs";
-import * as eyes from "./eyes.mjs";
 
 export const LEASE = 25, COOLDOWN = 45, VISIT_GAP = 15*60;
 const nearby = cue => cue === "near" || cue === "beside";
@@ -25,8 +23,7 @@ export function publicLine(q,p) {
       /[<>{}\[\]/*\x60]|https?:|www\.|@|\p{Nd}{6}/iu.test(raw)) return null;
   const text = raw.trim(), chars = [...text];
   if (!text || /^[（(]/u.test(text)) return null;
-  const privateInputs = [q.onMind,q.lines,q.items,q.previous,q.events,q.review?.previous?.feeling,
-    p.review?.feeling,p.note,p.wish];
+  const privateInputs = [q.onMind,q.lines,q.items,q.previous,q.memories,q.review,q.events,p.os];
   while (privateInputs.length) {
     const item = privateInputs.pop();
     if (typeof item === "string") {
@@ -85,17 +82,16 @@ function valid(req,lens) {
 }
 
 export class Contact {
-  constructor(view = eyes) {
-    this.view = view;
+  constructor() {
     this.receipts = new Map();
     this.departureWitness = null;
     this.clear();
   }
 
   clear() {
-    this.lens = this.enabled = this.occupied = false;
-    this.eye = this.view_session = this.client = this.place = null;
-    this.sky = this.freeSince = this.cue = this.effect = this.visitor = this.room_activity = null;
+    this.enabled = this.occupied = false;
+    this.client = this.place = null;
+    this.sky = this.cue = this.effect = this.visitor = this.room_activity = null;
     this.sampled = this.until = this.freeze = 0; // A gaze never suspends the reader.
     this.session = {};
     this.receipts.clear();
@@ -125,6 +121,17 @@ export class Contact {
     if (l.dwelling.current || l.habitat.hand !== null) return;
     if (this.allow.length) q.touches = [...this.allow];
     if (this.local.length) q.nearbySkills = [...this.local];
+  }
+
+  // Room gestures are ordinary offers, not extra model attributes.
+  options(q) {
+    if (q.contact==="room") return [];
+    return [
+      {id:"room.glance",label:"看一眼",focus:"glance"},
+      {id:"room.listen",label:"留心听一会儿",focus:"listen"},
+      ...(q.touches??[]).map(touch=>({id:"room."+touch,label:hd0Labels[touch],touch,focus:"glance"})),
+      ...(q.nearbySkills??[]).map(skill=>({id:"room."+skill,label:hd0Labels[skill],skill,focus:"glance"})),
+    ];
   }
 
   commit(l,q,p,now,{key = l.journal.key} = {}) {
@@ -195,7 +202,6 @@ export class Contact {
         return reject("stale");
       this.receipts.delete(key);
       if (!j.safe(j.shown,key,now,"displayed")) return reject("unconfirmed");
-      course.receipt(l,key,"displayed",now);
       continuity.publish(l,now,proof.remark);
       return {ok:true};
     }
@@ -254,18 +260,7 @@ export class Contact {
         if (visitor.activity !== this.visitor.activity) trail.push([now,visitor.activity]);
       } else trail.push([now,cue]);
     }
-    if (this.cue !== cue) {
-      // A scoped view can survive arrival -> room -> near, not a visibility
-      // gap or a change of client. Never carry over a prior action grant.
-      const frame = lens && this.client === client && this.view.sweep(l,now);
-      this.clear();
-      if (frame) {
-        frame.session = this.session;
-        this.eye = frame;
-      }
-    }
-    this.lens = lens;
-    if (!lens) this.eye = null;
+    if (this.cue !== cue) this.clear();
     this.changes = trail.slice(-3);
     this.client = client;
     this.cue = cue;
@@ -281,8 +276,6 @@ export class Contact {
     this.departureWitness = {client,at:now};
     this.enabled = req.ambient === true;
     this.occupied = req.ambient === false;
-    if (!this.enabled) this.freeSince = null;
-    else if (this.freeSince === null || now-this.sampled > 11) this.freeSince = now;
     this.sampled = now;
     return this.reply(l,now);
   }
@@ -290,10 +283,10 @@ export class Contact {
   // Deliberation belongs to the actor. This adapter only narrows the live
   // offer and checks the corresponding result against the same visit.
   offer(l,turn,now) {
-    const {kind,q,idea}=turn;
+    const {kind,q}=turn;
     const brief=kind==="ambient";
     q.contact=this.cue;
-    q.allowed=["attention", ...(brief ? dwelling.responses(l,now,q.nearbyChanges??[],q.allowed) : [])];
+    q.allowed=["attention", ...(brief ? responses(l,now,q.nearbyChanges??[],q.allowed) : [])];
     if (!brief) {
       this.effect=null;
       q.event=kind==="visit"?"arrival":"call";
@@ -302,21 +295,12 @@ export class Contact {
     delete q.touches;
     delete q.nearbySkills;
     delete q.review;
-    if (kind==="visit") {
-      delete q.visitor;
-      course.attach(l,q,now,l.journal.key,false);
-      if (q.courseFrame) q.courseFrame.company="present";
-    } else if (idea) {
-      q.socialWindow=true;
-      if (this.visitor && nearby(this.cue) && !l.dwelling.current && l.habitat.hand===null)
-        q.nearbySkills=this.local.filter(k=>["sofa","bed","desk","stand"].includes(k));
-      course.attach(l,q,now,l.journal.key,false);
-    }
+    if (kind==="visit") delete q.visitor;
   }
 
-  async accept(l,turn,answer,now) {
+  async accept(l,turn,p,now) {
     const {kind,q,session,revision,serial,start}=turn;
-    const brief=kind==="ambient", p=answer.plan, j=l.journal;
+    const brief=kind==="ambient", j=l.journal;
     if (l.closed || session!==this.session || now>=this.until || revision!==l.habitat.revision ||
         serial!==l.dwelling.rev || turn.interrupted) return "expired";
     if (brief && (!this.enabled || !l.attention.present(l,now) || this.cue!==q.contact ||
@@ -324,9 +308,7 @@ export class Contact {
         now<start || now-start>=21 || l.next-now<12 || l.dwelling.current?.id==="sleep")) return "expired";
     if (!q.allowed.includes(p.action) || p.action==="attention" && !pick(p) ||
         ("revision" in p && p.revision!==revision)) return "failed";
-    if (brief && (p.touch || p.to || p.skill && (!q.socialWindow || !q.nearbySkills?.includes(p.skill) ||
-        !this.local.includes(p.skill) || !["glance","listen"].includes(pick(p)) || l.dwelling.current ||
-        l.habitat.hand!==null || p.action!=="attention"))) return "failed";
+    if (brief && (p.touch || p.to || p.skill)) return "failed";
     const clean={action:p.action,focus:pick(p),hold:length(p)};
     const line=publicLine(q,p);
     if (line) clean.publicLine=line;
@@ -341,8 +323,19 @@ export class Contact {
       if (!res.ok) return "expired";
     }
     this.commit(l,q,clean,now);
-    this.view.resolve(l,q,answer,now);
-    if (q.courseFrame) course.finish(l,q,answer,clean,j,now,false);
     return "ok";
   }
+}
+
+export function company(l,now) {
+  const c=l.contact;
+  if (c.client && c.until>now && c.place===l.habitat.at && ["room","near","beside"].includes(c.cue) &&
+      now>=c.sampled && now-c.sampled<10) {
+    if (c.occupied || l.dwelling.current?.id==="sleep") return "occupied";
+    if (!c.enabled) return "unknown";
+    if (c.cue==="room") return "present";
+    if (c.visitor) return "near";
+  }
+  const away=l.departed;
+  return Number.isSafeInteger(away) && away>0 && !c.client && away<=now && now-away<86400 ? "away" : "unknown";
 }

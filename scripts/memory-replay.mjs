@@ -62,45 +62,40 @@ console.table(summary);
 
 // Deterministic wiring check only. The fixture supplies decisions, not a score.
 const seed=newborn("A fictional visitor.");
-const view={id:"guild",at,actions:{wait:"stay",draw:"make a sketch"},blocked:["bind"]};
+const view={id:"guild",at,actions:{wait:"stay",draw:"make a sketch"}};
 const first=observe(fork(seed),{...view,scene:"A visitor left some paper."});
 const second=observe(fork(seed),{...view,scene:"The room is quiet."});
-const firstResult=first.witness({action:"draw",line:"A sketch.",want:{name:"bind"}},"cancelled");
+const firstResult=first.witness('<Action intent="draw">A sketch.</Action>',"cancelled");
 const a=firstResult.next;
-const b=second.witness({action:"wait",line:""},"completed").next;
+const b=second.witness('<Action intent="wait"></Action>',"completed").next;
 assert.equal(first.request.system,second.request.system);
 const next={id:"park",at:at+hour,actions:{wait:"stay",bind:"bind pages"},scene:"Another afternoon."};
-const probe=(life,mode)=>observe(fork(JSON.parse(JSON.stringify(life)),mode),next);
+const probe=(actor,mode)=>observe(fork(JSON.parse(JSON.stringify(actor)),mode),next);
 assert.deepEqual(probe(a,"empty").request,probe(b,"empty").request);
 assert.notEqual(probe(a).request.prompt,probe(b).request.prompt);
 assert.match(probe(a).request.prompt,/!draw/);
-assert.doesNotMatch(probe(a,"events").request.prompt,/A sketch|!draw|"want"/);
+assert.doesNotMatch(probe(a,"events").request.prompt,/A sketch|!draw/);
 assert.doesNotMatch(probe(a,"noReceipts").request.prompt,/!draw/);
-assert.match(probe(a,"noReceipts").request.prompt,/"available":true/);
-assert.doesNotMatch(probe(a,"noCourse").request.prompt,/"want"/);
-assert.match(probe(a,"noCourse").request.prompt,/!draw/);
 assert.doesNotMatch(probe(a,"self").request.prompt,/visitor left/);
-assert.match(probe(a).request.prompt,/"available":true/);
-assert.equal(probe(a).witness({action:"wait",line:""},"completed").audit.goal,"possible");
-assert.equal(probe(a).witness({action:"wait",line:"",want:"drop"},"completed").audit.goal,"dropped");
-assert.equal(probe(b).witness({action:"bind",line:""},"completed").audit.goal,undefined);
 assert.equal(a.receipts[0].outcome,"cancelled");
 assert.equal(seed.turn,0);
-assert.throws(()=>probe(b).witness({action:"draw",line:""},"completed"),/invalid decision/);
-// A different setting can expose the same skill: use the actor's source
-// and the host receipt, never the setting, material, lines or teacher score.
+assert.throws(()=>probe(b).witness('<Action intent="draw"></Action>',"completed"),/invalid selection/);
+const still=probe(b).witness("<Action></Action>").next;
+assert.deepEqual(still.receipts,b.receipts);
+assert.deepEqual(still.speech,b.speech);
+assert.equal(still.observations.at(-1).text,next.scene);
+assert.throws(()=>probe(b).witness("<Action></Action>","completed"),/unexpected receipt/);
 const beforeReview=JSON.stringify(a);
-const tried=probe(a).witness({action:"bind",line:""},"failed");
-const facts=[firstResult,tried].map(({audit,next:life},index)=>{
-  const receipt=life.receipts.at(-1);
-  return {turn:life.turn,at:Math.floor(receipt.at/1000),action:receipt.action,
-    result:receipt.outcome,course:audit,menu:Object.keys(index?next.actions:view.actions)};
+const tried=probe(a).witness('<Action intent="bind"></Action>',"failed");
+const facts=[firstResult,tried].map(({next:archive},index)=>{
+  const receipt=archive.receipts.at(-1);
+  return {turn:archive.turn,at:Math.floor(receipt.at/1000),action:receipt.action,
+    result:receipt.outcome,menu:Object.keys(index?next.actions:view.actions)};
 });
 const {actor,space}=a.receipts[0];
-const inspect=()=>reviewTrajectory([{actor,space,world:"life",catalog:["draw","wait","bind"],facts}],
+const inspect=()=>reviewTrajectory([{actor,space,world:"archive",catalog:["draw","wait","bind"],facts}],
   {actor,space,now:facts[1].at,days:7,timeZone:"UTC"});
-assert.deepEqual(inspect().intentions.map(x=>x.steps.map(s=>[s.step,s.result])),[
-  [["formed",undefined],["chosen","failed"]]]);
+assert.deepEqual(inspect().intentions,[]);
 assert.doesNotMatch(JSON.stringify(inspect()),/visitor left|A sketch/);
 assert.equal(JSON.stringify(a),beforeReview);
-console.log("Independent life forks, common probes, actor choice and history ablations: OK");
+console.log("Independent forks, one Action format and read-only receipt history: OK");

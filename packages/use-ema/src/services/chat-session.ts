@@ -231,20 +231,17 @@ export function appendConfirmedSpeech(chat: PersonaChatSession, world: string, c
 /** Snapshot the chat generation before handing a draft to the device. This is
  * the existing conversation, not a second transcript. Never write a user turn,
  * a draft, or an unacknowledged send; never roll back a newer chat on ACK. */
-export function prepareLifeDelivery(personaDir: string, channel: string,
-  offer?: (confirmed: boolean, at: number) => void) {
+export function prepareQQDelivery(personaDir: string, channel: string) {
   const id = path.basename(personaDir), dir = path.dirname(personaDir);
   const started = actorArchive(id, dir);
   return (confirmed: boolean, at: number, receipt: string, text: string) => {
     if (!confirmed || !receipt || !text) return;
     const sent = new Date(at).toISOString();
-    let added = false;
     updateChatSession(personaDir, started, chat => {
-      added = appendConfirmedSpeech(chat, "qqbot", channel, receipt, text, sent);
+      const added = appendConfirmedSpeech(chat, "qqbot", channel, receipt, text, sent);
       if (added) chat.updatedAt = sent;
       return added;
     });
-    if (added) offer?.(true, at);
   };
 }
 

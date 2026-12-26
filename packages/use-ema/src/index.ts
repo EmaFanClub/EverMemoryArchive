@@ -271,7 +271,7 @@ export class UseEmaPlugin {
     const world = this.world = new WorldProcess();
     const mounts = new DisposableStack();
     const senses = createSenseRuntime(emaConfig.configPath);
-    const actors = new ActorHost(dataRoot, emaConfig, world.openScene, undefined, undefined, async (method, path, body) => {
+    const actors = new ActorHost(dataRoot, emaConfig, world.openScene, async (method, path, body) => {
       const res = await this.routes.request("/world/qqbot/" + path, {
         method, ...(body && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
       });
@@ -341,7 +341,7 @@ export class UseEmaPlugin {
         if (companion.activitySchedulers.has(id)) companion.getOrCreateActivityScheduler(id,emaConfig);
       };
       mounts.defer(companion.dispose);
-      registerHubCognitiveRoutes(world, { companion, senses });
+      registerHubCognitiveRoutes(world, { companion, senses, actors });
       registerHubMemoryAndMemoRoutes(world, companion);
       registerHubStickerAndSurfRoutes(world, companion);
       await world.start({ dataRoot, configPath: emaConfig.configPath, entries: [...entries.values()] }, companion);

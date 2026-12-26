@@ -8,7 +8,7 @@
 
 新建后再查角色列表。若工坊返回以下创建阶段，可据此排障：
 
-- `ready`：注册并同步完成；`replayed=true` 表示复用已有结果。Teacher 创建另看 `life.state`，离线不代表角色创建失败，不换 ID 重建。已存在、导入或从工坊创建的角色不因查询而被托管。
+- `ready`：注册并同步完成；`replayed=true` 表示复用已有结果。Teacher 创建另看 `actor.state`，离线不代表角色创建失败，不换 ID 重建。已存在、导入或从工坊创建的角色不因查询而被托管。
 - `registration_pending` / `sync_pending`：未发布。查连接和权限，确认可重试后用原项目、原 ID、原内容续办。
 - `registration_unknown` / `conflict`：先核对 Penguin Agent 与已有角色，不抢用、不覆盖、不换名重建。
 

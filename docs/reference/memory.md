@@ -9,7 +9,7 @@
 | `chat-session.json` | 前台和确认回执写入的消息、逻辑会话和传输游标 | 各入口各一套人设 |
 | `cognitive-state.json` | 场景、时期索引和 `sessionTurnCursors`，供前台按范围读取 | 逐字聊天全文 |
 | `cold-archive.sqlite` | 原始回合存档，由场景的 `archiveRef` 指向 | 每次都要塞进模型的上下文 |
-| `experience.json`、`continuous-life.json` | 有绑定的私有活动、展示或共同经历投影 | 眼前画面、设备权限或全量聊天 |
+| `experience.json`、`episodes.json`（[`episodePath`](../../packages/ema/src/cognition/continuous-memory.ts) 沿用已有文件） | 有绑定的私有活动、展示或共同经历投影 | 眼前画面、设备权限或全量聊天 |
 | `personal-memo.sqlite` | 角色显式使用的备忘与书签，有自己的范围 | 从所有来信强制提取的行为规则 |
 
 ## 从提交到 D0
@@ -30,7 +30,7 @@
 | --- | --- |
 | 解析 | [`splitActorText`](../../packages/ema/src/cognition/turn-evidence.ts) 只承认开头唯一、闭合且不嵌套动作标签的 OS。[`parseCompanionChatReply`](../../packages/use-ema/src/services/chat-session.ts) 分开返回独白、动作和台词 |
 | 工坊 | [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) 把解析到的 `os` 放进回复记录。Studio 私聊不属于上述 World D0 来源 |
-| World 与主动联络 | [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts) 只给第一条匹配发帖传入 `os`，没有发帖回执就不写发言。[`prepareLifeDelivery`](../../packages/use-ema/src/services/chat-session.ts) 单独写设备确认时不附加 OS |
+| World 与主动联络 | [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts) 只给第一条匹配发帖传入 `os`，没有发帖回执就不写发言。[`prepareQQDelivery`](../../packages/use-ema/src/services/chat-session.ts) 单独写设备确认时不附加 OS |
 | 整理与读取 | `committedActorTurns` 从该批首条已发记录读取 `latentOS`。D0 在整批都没有 OS 时把 `innerOSArc` 留空。前台的 [`dialogueLines`](../../packages/use-ema/src/services/actor-runner.ts) 只投影台词等信息，[`privatePairs`](../../packages/ema/src/cognition/actor-memory.ts) 也不会拼回独白 |
 
 因此，有路径确实读取了 OS，但不能从存档里有这个字段推断每轮都带入了它，更不能据此断言它改善了角色表现。
@@ -47,6 +47,6 @@
 
 先看这句话和真实答复是否都在同一频道的已提交记录里。若下一次是同一受众，近期对话、可复用的模型上下文或已整理场景都有可能提供线索；跨受众、换句柄、窗口裁剪或摘要没有保留细节时，不能仅凭 `actorSession.id` 相同就断言模型看到了它。不要用全局禁令掩盖上下文缺口。
 
-**设备回执的边界：** [`prepareLifeDelivery`](../../packages/use-ema/src/services/chat-session.ts) 会尝试写入确认发言，但本身不通知 D0。后续合适的整理可以读到它，没有立即整理的保证。[`privateChannel`](../../packages/use-ema/life/private-route.mjs) 在平台确认后不会因本地保存失败重发。手动 `triggerD0` 证明的是“可读”，不是“已经自动触发”。
+**设备回执的边界：** [`prepareQQDelivery`](../../packages/use-ema/src/services/chat-session.ts) 会尝试写入确认发言，但本身不通知 D0。后续合适的整理可以读到它，没有立即整理的保证。[`privateChannel`](../../packages/use-ema/src/services/qq-delivery.mjs) 在平台确认后不会因本地保存失败重发。手动 `triggerD0` 证明的是“可读”，不是“已经自动触发”。
 
 继续读 [会话游标](actor.md)、[连续经历](../CONTINUOUS-MEMORY.md) 或 [轨迹与证据](../TRAJECTORY.md)。

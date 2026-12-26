@@ -6,16 +6,17 @@ import { read } from "../io.mjs";
 // Simulate one physical frame arriving from World during a foreground call.
 async function duringCall(l) {
   const started=Promise.withResolvers(), release=Promise.withResolvers();
-  l.brain=async q=>{
-    assert.deepEqual(q.allowed,["attention"]);
-    started.resolve();
+  l.respond=async q=>{
+    started.resolve(q.offers.map(o=>o.id));
     await release.promise;
     return attention("listen",{hold:6});
   };
   const turn=l.signal({op:"call",client:CLIENT,revision:l.habitat.revision,cue:"near"},T,()=>T+.5);
-  await started.promise;
-  l.advance_world(T+.5,.5);
-  release.resolve();
+  const offers=await Promise.race([started.promise,turn]);
+  try {
+    assert.deepEqual(offers,["room.glance","room.listen"]);
+    l.advance_world(T+.5,.5);
+  } finally { release.resolve(); }
   return {reply:await turn,elapsed:.5};
 }
 
@@ -39,7 +40,7 @@ test("Reader advances during a slow call, then the owner's next tick deducts tha
 test("World completion wins over a late gaze and both decisions remain accounted", () =>
   withRoom(async r => {
     const {l} = r;
-    l.brain = () => attention("stay",{action:"cook",seconds:180});
+    l.respond = () => attention("stay",{action:"cook",seconds:180});
     await l.decide(T,() => T);
     assert.equal(l.dwelling.current.id,"cook");
     l.dwelling.current.end = T+.27;
@@ -76,9 +77,7 @@ test("Only three coarse observations survive for 18 seconds; no extra wake, tran
 
 test("End of page is a valid standalone wake, not a fallback for malformed intervals", () =>
   withRoom(async r => {
-    for (const plan of [{action:"rest"},{action:"next",untilEnd:false},{action:"next",untilEnd:true,seconds:0},
-        {action:"read",untilEnd:1},{action:"read",untilEnd:true,seconds:null}])
-      await assert.rejects(r.l.run_plan(plan,T));
-    await r.l.run_plan({action:"next",untilEnd:true},T);
+    assert.ok(r.l.question(T).offers.some(o=>o.id==="next" && o.untilEnd));
+    await r.l.perform({action:"next",untilEnd:true},T);
     assert.ok(r.l.until && r.l.next >= T+60);
   },{reading:true}));

@@ -495,7 +495,7 @@ export class PenguinServerLLMClient {
     const agentId = options.agentId || "ema_minimal";
     const workspace = options.workspace || this.defaultWorkspace;
     const sessionMode = options.approvalMode ?? "allow-all";
-    const approvalMode = options.decisionOnly ? "deny-all" : sessionMode;
+    const approvalMode = options.noTools ? "deny-all" : sessionMode;
 
     let sessionId = options.sessionId?.trim() || "";
     let createdNewSession = false;
@@ -509,7 +509,7 @@ export class PenguinServerLLMClient {
             (session?.projectId && session.projectId !== projectId)) throw Error("invalid_binding");
         priorMode = session?.approvalMode;
         if (session?.status && session.status !== "idle") throw Error("Actor session busy");
-        if (options.decisionOnly && ((session?.modelId && session.modelId !== options.modelId) ||
+        if (options.noTools && ((session?.modelId && session.modelId !== options.modelId) ||
             (session?.provider && session.provider !== options.provider))) throw Error("model_missing");
       } catch (err) {
         // A transient lookup failure is not evidence the actor has disappeared.
@@ -563,7 +563,7 @@ export class PenguinServerLLMClient {
         deleteAfter: false,
         requireRunningOrOutputBeforeIdle: true,
         defaultApprovalDecision: approvalMode === "allow-all" && (!priorMode || priorMode === "allow-all") ? "allow" : "deny",
-        onApprovalRequest: options.decisionOnly ? undefined : options.onApprovalRequest,
+        onApprovalRequest: options.noTools ? undefined : options.onApprovalRequest,
         onToolCall: options.onToolCall,
       });
 
@@ -573,7 +573,7 @@ export class PenguinServerLLMClient {
       // Approval is a session property in Penguin. Never upgrade an existing
       // restriction, or restore tools while a timed-out choice may still run.
       const restore = createdNewSession ? sessionMode : priorMode;
-      if (options.decisionOnly && (completed || (!createdNewSession && !submitted)) &&
+      if (options.noTools && (completed || (!createdNewSession && !submitted)) &&
           restore && restore !== "deny-all") {
         await this.requestJson("PATCH", `/api/sessions/${encodeURIComponent(sessionId)}`,
           {approvalMode: restore}, undefined, 3000);

@@ -1,6 +1,7 @@
+import { bindLens, roomEntities, details, visualDigest } from "../../../ema/runtime/actor/lens.mjs"
 import { randomBytes } from "node:crypto"
 import { createConnection } from "node:net"
-import { readFileSync, realpathSync, lstatSync } from "node:fs"
+import { readFileSync, lstatSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -40,22 +41,9 @@ export async function privateLens(opts:{channel:unknown;actorId:string;directory
     const dir="/tmp/ema-turn-"+grant.nonce
     const uid=process.getuid?.(),folder=lstatSync(dir),pipe=join(dir,"frame"),socket=lstatSync(pipe)
     if(uid===undefined||!folder.isDirectory()||folder.uid!==uid||(folder.mode&0o077)||!socket.isSocket()||socket.uid!==uid)return
-    const home=homedir(),base=join(home,".local/share",grant.service,"current/life")
-    const active=realpathSync(base)
-    for(const name of ["installed-resident","eye-actor"]){
-      const file=join(active,name),s=lstatSync(file)
-      if(!s.isFile()||s.nlink!==1||s.size>128||readFileSync(file,"utf8").trim()!==actorId)return
-    }
-    const load=(file:string)=>{
-      const path=join(active,file)
-      if(!lstatSync(path).isFile())throw Error("missing adapter")
-      return import(pathToFileURL(path).href)
-    }
-    const {bindLens}=await load("lens.mjs")
+    const home=homedir()
     const account=bindLens(actorId,grant.service,directory)
     if(!account)return
-    const {roomEntities,details}=await load("eye-world.mjs")
-    const {visualDigest}=await load("vision.mjs")
     const targets=details.filter((k:string)=>["place","person"].includes(roomEntities[k].kind))
     const id=randomBytes(12).toString("hex")
     const labels=Object.fromEntries(details.map((k:string)=>[k,roomEntities[k].name]))

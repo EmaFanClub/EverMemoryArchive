@@ -30,7 +30,7 @@ it("a visit, a call and an incoming message never select another actor or erase 
   const {bind}=fixture(),frame=actorFrame(bind(),now);
   const events:ActorEvent[]=["message","arrival","clock","presence","call"];
   const views=events.map(e=>actorProjection(frame,e).context);
-  expect(new Set(views.map(v=>v.split("<Event")[0])).size).toBe(1);
+  expect(new Set(views).size).toBe(1);
   expect(frame.dialogue).toHaveLength(1);
   expect(frame.experience).toHaveLength(3);
   const view=actorProjection(frame,"clock");
@@ -148,14 +148,12 @@ it("matches decoded top-level keys and refuses a second spelling of the same key
   expect(()=>run('{"messages":[1,]}')).toThrow();
 });
 
-it("only links a matching reflection in this exact, trimmed view", () => {
-  const experience = [1, 2, 3].map(at => ({kind:"reflection" as const, at, text:"x".repeat(100)}));
+it("limits private memories to the actual view without exposing an edit handle", () => {
+  const experience = [1, 2, 3].map(at => ({kind:"reflection" as const, at, text:String(at).repeat(100)}));
   const frame = {actor, space, experience, dialogue:[], scenes:[]};
-  const full = actorProjection(frame, "clock", 4100, true);
-  expect(full.reflectionRef!(2, "x".repeat(100))).toBe("experience[1]");
-  expect(full.reflectionRef!(2, "other")).toBeUndefined();
-  const short = actorProjection(frame, "clock", Buffer.byteLength(full.context)-1, true);
-  expect(short.reflectionRef!(1, "x".repeat(100))).toBeUndefined();
-  expect(short.reflectionRef!(2, "x".repeat(100))).toBe("experience[0]");
-  expect(short.allowsUtterance("x".repeat(100))).toBe(false);
+  const full = actorProjection(frame, "clock");
+  const short = actorProjection(frame, "clock", Buffer.byteLength(full.context)-1);
+  expect(short.context).not.toContain("1".repeat(100));
+  expect(short.context).toContain("2".repeat(100));
+  expect(short.allowsUtterance("2".repeat(100))).toBe(false);
 });

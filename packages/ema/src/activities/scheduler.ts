@@ -192,7 +192,7 @@ export class EmaActivityScheduler {
     if (this.disposed || this.deliveryOnly) {
       return Promise.resolve({
         skipped: true,
-        reason: this.disposed ? "disposed" : "life_owned",
+        reason: this.disposed ? "disposed" : "actor_owned",
         evaluatedAtMs: startMs,
         delivered: false,
         expiredLoopsCount: 0,

@@ -1,10 +1,12 @@
 // The room has only two fixed local clients. Neither accepts a destination,
 // account, arbitrary writer operation, operator capability or path on stdin.
 import { createConnection } from "node:net";
-import { INSTALLED, stateHome } from "./identity.mjs";
+import { stateHome, installation } from "./identity.mjs";
 import { lstatSync } from "node:fs";
 import { exact, reject } from "../io.mjs";
 import { bounded, line, pipe } from "./protocol.mjs";
+
+const { installed:INSTALLED }=installation();
 
 const attention = new Set(["eye","call","visit","near","gone","shown","spoken","seated","house","serve","outcome"]);
 const unknown = () => reject("unconfirmed");

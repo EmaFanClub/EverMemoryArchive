@@ -1,16 +1,16 @@
 // Bind the single Actor to one archive and a child World scene.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { readEpisodeFeed } from "../../src/cognition/continuous-memory.ts";
+import { episodePath, readEpisodeFeed } from "../../src/cognition/continuous-memory.ts";
 import { ActorRuntime } from "./service.mjs";
 import { handle } from "./gate.mjs";
-import { reduceFrame } from "./feed.mjs";
+import { reduceFrame } from "../hd0/frame.mjs";
 import { digest, read, reject } from "../io.mjs";
 
 
 function restore(l,s,now) {
   const {persona:actor,space,privateDir,source}=l.binding;
-  const feed=join(privateDir,"continuous-life.json");
+  const feed=episodePath(privateDir);
   if (!s) {
     if ([feed,join(privateDir,"experience.json"),l.store].some(existsSync)) throw Error("storage");
     return;
@@ -34,13 +34,13 @@ function restore(l,s,now) {
   l.journal.adopt(high,job);
 }
 
-export async function startActor(home,binding,brain,active,report,fail,openScene,channel=null) {
+export async function startActor(home,binding,observe,active,report,fail,openScene,channel=null,idleUntil) {
   const {persona,project,space,source}=binding;
   if (digest(home)!==source || !active()) throw Error("invalid_binding");
   let l;
   try {
     l=await ActorRuntime.open(home,Date.now()/1000,{
-      binding,active,report,brain,restore,openScene,offline:()=>fail("disconnected"),
+      binding,active,report,observe,idleUntil,restore,openScene,offline:()=>fail("disconnected"),
       scope:digest(JSON.stringify(["personas/"+persona,project,space])),
     });
     if (!active()) throw Error("invalid_binding");

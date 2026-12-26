@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { actorDigest } from "@prism-shadow/EverMemoryArchive";
-import { assemble } from "../../ema/runtime/build-life.mjs";
 import { CNY, Energy, HOLD } from "../../ema/runtime/actor/energy.mjs";
 import { privateLens } from "../src/services/private-lens.js";
 import { finishWithSight } from "../src/services/turn-sight.js";
@@ -74,13 +73,8 @@ it("the installed standalone lens proves the live grant and accounts once in the
   let energy:Energy|undefined;
   try {
     for(const folder of [state,directory,space,lib])fs.mkdirSync(folder,{recursive:true,mode:0o700});
-    const imageRoot=await assemble(join(root,"current"),{tools:true});
-    const life=join(imageRoot,"life"),eyes=join(life,"eye-actor");
-    expect(fs.readFileSync(join(life,"lens.mjs"),"utf8")).not.toContain("import.meta.main");
-    const {screen}=await import(pathToFileURL(join(life,"screen.mjs")).href);
-    const request=vi.fn();
-    expect(await screen({request},{id:actorId,via:"phone",begin:now*1000})).toEqual({ok:false});
-    expect(request).not.toHaveBeenCalled();
+    const life=join(root,"current","life"),eyes=join(life,"eye-actor");
+    fs.mkdirSync(life,{recursive:true,mode:0o700});
     const grant=join(space,"grant.json");
     const setGrant=(source:string)=>fs.writeFileSync(grant,JSON.stringify({v:1,actor:actorId,key,project,space:"studio:chat",source}),{mode:0o600});
     setGrant(actorDigest(state));

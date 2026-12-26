@@ -1,4 +1,4 @@
-/** One conversational observation, not a life tick and never a queue.
+/** One conversational observation, never a queue or a background observer.
  * A world supplies its own permissions, sight lines and media validator. */
 type Choice = {id:string;action:string;target?:string;focus?:string}
 type Frame = {image:string;marks:unknown}

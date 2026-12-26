@@ -2,9 +2,8 @@ import { mkdirSync, lstatSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-/** Both the plugin and a headless port must hold this exact lease before
- * restoring any state. SQLite releases it on crash; there is no PID to reap. */
-export function acquireLifeLease(home: string) {
+/** One writer per published archive, including during plugin reload. SQLite releases it on crash; there is no PID to reap. */
+export function acquireArchiveWriter(home: string) {
   mkdirSync(home, { recursive: true, mode: 0o700 });
   // Check the ancestors too, before creating any database in another home.
   if (realpathSync(home) !== resolve(home)) throw Error("invalid_binding");

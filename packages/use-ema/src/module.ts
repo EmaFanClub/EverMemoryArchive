@@ -1,7 +1,6 @@
 import { provisionPersona } from "./services/provision-persona.js";
 import { sendPersonaChatMessage } from "./studio-chat.js";
 export { buildCompanionChatPrompt, assembleActorTurn, sendPersonaChatMessage } from "./studio-chat.js";
-export { runAutonomousTurn as runLifeActor } from "./services/autonomous-turn.js";
 import { type SightReceipt } from "./services/turn-sight.js";
 import {turnReceipt} from "./services/turn-receipts.js";
 import { roomView } from "./services/room-turn.js";
@@ -87,7 +86,7 @@ export {
 } from "./services/persona-store.js";
 export {
   getPersonaChatState,
-  prepareLifeDelivery,
+  prepareQQDelivery,
   parseCompanionChatReply,
   resetPersonaChatState,
   type PersonaChatMessage,
@@ -493,10 +492,10 @@ export async function handleWorkbenchRequest(
   // the companion queue or create a greeting, model call, voice or motion.
   if (req.method === "POST" && routePath === "/persona/qq-screen") {
     const {readQQScreen}=await import("./services/qq-screen.js");
-    return {status:200,body:await readQQScreen(globalCfg,req.body,uri=>{
+    return {status:200,body:await readQQScreen(()=>resolveEmaConfig(runtime),req.body,uri=>{
       if (!runtime?.worldClient) throw Error("World offline");
       return runtime.worldClient.router.read(uri, { method: "GET" });
-    })};
+    },runtime?.actors)};
   }
   if (req.method === "POST" && routePath === "/persona/chat/receipt") {
     const b=(req.body||{}) as {id?:string; projectId?:string; turnId?:string; op?:string; message?:string; room?:unknown; channel?:unknown};

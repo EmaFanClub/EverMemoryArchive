@@ -65,7 +65,7 @@ function routeOf(pin?: EmaPersonaActivityConfig) {
 }
 
 /** Read-only status and the live scheduler must describe the same clock. */
-function activitySettings(pin: EmaPersonaActivityConfig | undefined, options: ActivityOptions) {
+export function activitySettings(pin: EmaPersonaActivityConfig | undefined, options: Pick<ActivityOptions, 'heartbeatIntervalMs' | 'policy'> = {}) {
   const { minWakeMinutes, maxWakeMinutes } = pin ?? {};
   const ms = options.heartbeatIntervalMs;
   const heartbeatIntervalMinutes = ms && Number.isFinite(ms) && ms > 0

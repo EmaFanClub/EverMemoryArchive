@@ -1,12 +1,13 @@
 // node scripts/check-packages.mjs --smoke-use-ema (after build, Node 24+).
-// Only the extracted package runs. Penguin DI, registration and generation are in-memory doubles.
+// Pass a built plugin directory to check it without packing. All host calls are in-memory doubles.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const root = path.resolve("data");
-const read = (file) => readFileSync(path.join("package", file), "utf8");
+const pluginDir = path.resolve(process.argv[2] ?? "package");
+const read = (file) => readFileSync(path.join(pluginDir, file), "utf8");
 const pkg = JSON.parse(read("package.json"));
 assert.equal(pkg.name, "@penguinharness/use-ema");
 const table = JSON.parse(read("ifaces.json"));
@@ -66,7 +67,7 @@ globalThis.fetch = async (url, init) => {
   calls.push([init?.method, String(url), JSON.parse(init.body).agentId]);
   return Response.json({ agent: { agentId: "first_demo" } }, { status: 201 });
 };
-const wb = await import(pathToFileURL(path.resolve("package", workbench, "index.ts")));
+const wb = await import(pathToFileURL(path.resolve(pluginDir, workbench, "index.ts")));
 const { main } = wb.default.modules.Workbench.create({ use: { host: {} } }).api;
 assert.deepEqual((await main.handle({ method: "GET", path: "/health" })).body, {
   ok: true,
@@ -74,7 +75,7 @@ assert.deepEqual((await main.handle({ method: "GET", path: "/health" })).body, {
 });
 const draft = { id: "first-demo", name: "Test" };
 for (const pass of [1, 2]) {
-  const entry = pathToFileURL(path.resolve("package", pkg.main));
+  const entry = pathToFileURL(path.resolve(pluginDir, pkg.main));
   entry.searchParams.set("load", pass);
   const ema = await import(entry);
   assert.deepEqual(ema.default.modules, [ema.UseEmaPlugin]);
@@ -106,13 +107,16 @@ for (const pass of [1, 2]) {
       name: draft.name, pause: true, dailyCny: pass === 1 ? "0.25" : "3", confirm: true,
     });
     assert.equal(created.replayed, pass === 2);
-    assert.equal(created.life.state, "paused");
+    assert.equal(created.actor.state, "paused");
     if (pass === 1) await manage(plugin, "budget", draft.id, { monthlyCny: "2", confirm: true });
     const { leisure } = await manage(plugin, "budget", draft.id);
     assert.equal(leisure.dailyCny, 0.25);
     assert.equal(leisure.monthlyCny, 2);
     assert.equal((await manage(plugin, "voice", draft.id)).configured, false);
-    assert.equal((await manage(plugin, "life", draft.id)).life.state, "paused");
+    assert.equal((await manage(plugin, "actor", draft.id)).actor.state, "paused");
+    const activity = await request("/world/activity/status?persona=" + draft.id);
+    assert.equal(activity.status.actor.state, "paused");
+    assert.equal(activity.status.timerActive, false);
     const budget = await request("/budget?personaId=" + draft.id);
     assert.equal(budget.summary.policy.leisureDailyCapUsd, 0.0344);
     if (pass === 1) {
@@ -150,4 +154,4 @@ for (const pass of [1, 2]) {
 assert.deepEqual(calls, [
   ["POST", "https://penguin.invalid/api/projects/default_project/agents", "first_demo"],
 ]);
-console.log("[install] offline: 2 loads, 1 mock registration, paused Life, voice, personal caps and persisted text");
+console.log("[install] offline: 2 loads, 1 mock registration, paused actor, voice, personal caps and persisted text");

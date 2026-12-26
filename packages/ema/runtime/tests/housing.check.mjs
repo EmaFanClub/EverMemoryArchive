@@ -5,7 +5,7 @@ import { fixture } from "./fixture.mjs";
 import { read } from "../io.mjs";
 const {page}=await import("../actor/journal.mjs");
 const {project,finish,IDS}=await import("../hd0/dwelling.mjs");
-const {reduceFrame}=await import("../actor/feed.mjs");
+const {reduceFrame}=await import("../hd0/frame.mjs");
 
 test("household effects are visible once, including interruption or a closed room",async()=>{
   const client=randomUUID(),chosen=new Set();
@@ -19,12 +19,12 @@ test("household effects are visible once, including interruption or a closed roo
     assert(!q.contact && !q.visitor && !q.nearbySkills);
     assert(q.allowed.includes(action),action);
     chosen.add(action);
-    l.brain=packet=>({plan:{action,seconds:180,revision:packet.habitat.revision},
+    l.respond=()=>({action:{intent:action,speech:""},
       usage:{cache_write:500,cache_read:20,output:18}});
     await l.decide(++now);
     const job=structuredClone(l.dwelling.current),rev=l.dwelling.rev,alarm=l.next,before=l.energy.meter(now).calls;
     assert.equal(job?.id,action);
-    assert.equal(alarm,now+180);
+    assert.equal(alarm,Math.max(now+60,job.end));
     assert(!project(l,now).available.length);
     assert.equal(recent().execution.stage,"started");
     now+=2;
@@ -36,7 +36,8 @@ test("household effects are visible once, including interruption or a closed roo
     if (job.end===alarm) {
       now=job.end;
       assert(l.advance_world(now,0) && !l.advance_world(now,0));
-      assert.equal(l.dwelling[{sleep:"rested",game:"played",music:"record"}[action]],180);
+      const prop={sleep:"rested",game:"played",music:"record"}[action];
+      if (prop) assert.equal(l.dwelling[prop],job.end-job.start);
     } else {
       now=job.end+1;
       await l.tick(now,1);
@@ -48,7 +49,7 @@ test("household effects are visible once, including interruption or a closed roo
     }
     assert.equal(recent().execution.stage,"completed");
     assert.equal(l.next,alarm);
-    assert.equal(l.energy.meter(now).calls,before);
+    assert.equal(l.energy.meter(job.start).calls,before);
     l.emit(now);
     assert.deepEqual(reduceFrame(read(l.out),true,now).home,project(l,now));
     return project(l,now);
@@ -87,7 +88,7 @@ test("household effects are visible once, including interruption or a closed roo
       assert(!l.actions(now).includes("water_"+plant));
     }
     assert.equal(l.dwelling.pots.living.dose,180);
-    const budget=l.energy.meter(now),alarm=l.next;
+    const budget=l.energy.meter(now),alarm=l.next=now+180;
     assert(!(await signal("tv")).ok && !(await signal("cook","house",{text:"x"})).ok);
     const req={op:"house",skill:"cook",client,revision:l.habitat.revision,serial:l.dwelling.rev};
     assert((await l.signal(req,now)).ok);

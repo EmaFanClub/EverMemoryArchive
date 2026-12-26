@@ -1,15 +1,15 @@
-<figure class="map attention" aria-label="变化、经历与牵挂、自选时刻共同影响注意力；同一角色作出选择，世界返回真实结果">
+<figure class="map attention" aria-label="变化、经历与牵挂、活动进度共同影响注意力；同一角色作出选择，世界返回真实结果">
   <figcaption>哪些事值得现在想？<span>同一个角色 · 点击函数看实现</span></figcaption>
   <div class="paths">
     <div class="inputs">
       <div class="proc"><strong>外界变化</strong>可见事实 · 短时合并<div>{{Perception}}</div></div>
       <div class="proc"><strong>经历与牵挂</strong>交付 · 回顾 · 还在意<div>{{sample}}</div></div>
-      <div class="proc"><strong>自己的节奏</strong>原定时刻 · 当前专注<div>{{ActorRuntime.arm}}</div></div>
+      <div class="proc"><strong>自己的节奏</strong>忙闲 · 动作与阅读进度<div>{{ActorRuntime.arm}}</div></div>
     </div>
     <div class="converge" aria-hidden="true"></div>
     <div class="proc choice"><strong>注意力</strong>先处理来信，或稍后一起想<div>{{attentionDue}}</div></div>
-    <span class="down">一次机会</span>
-    <div class="proc choice"><strong>Actor Session</strong>继续手头的事、回应或行动<div>{{focus}} · {{runForeground}}</div></div>
+    <span class="down">同一条队列</span>
+    <div class="proc choice"><strong>Actor Session</strong>用同一种 Action，可行动也可沉默<div>{{runObservation}} · {{runForeground}}</div></div>
   </div>
-  <p class="hint">选择行动时：<a href="#world">World</a> 重验并执行 → {{ActorRuntime.receive}} 接收回执 → <a href="#memory">经历</a>影响下一次注意。选择不行动也可以。</p>
+  <p class="hint">执行前，由 <a href="#world">World</a> 重验动作并执行 → {{ActorRuntime.receive}} 接收回执 → <a href="#memory">经历</a>影响下一次注意。选择不行动也可以。</p>
 </figure>

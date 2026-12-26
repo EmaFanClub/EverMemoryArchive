@@ -1,13 +1,15 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-  EmaBudgetLedger,
+  EmaBudgetLedger, DEFAULT_PENGUIN_PROJECT_ID, getLocalTimeParts, type EmaGlobalConfig, type PersistentSessionResponse,
   computeActualTokenCostUsd,
   type EmaBudgetCategory,
   type EmaBudgetTrack,
 } from "@prism-shadow/EverMemoryArchive";
 import { asRecord, assertSafeId, warnNonFatal } from "../shared.js";
 
+import { parse } from "smol-toml";
+import { isChatCapableModelId } from "./model-catalog.js";
 import { publishedInstance } from "./persona-store.js";
 
 const budgetLedgersByPath = new Map<string, EmaBudgetLedger>();
@@ -192,4 +194,50 @@ export function recordSessionBudgetSpend(input: {
   } catch (err) {
     warnNonFatal("budget-ledger:record-spend", err);
   }
+}
+
+export async function pricedModel(dataRoot: string, cfg: EmaGlobalConfig, id: string) {
+  const {projectConfigPath,projectConfigFromTable} = await import("@prismshadow/penguin-core");
+  const file = projectConfigPath(dataRoot, DEFAULT_PENGUIN_PROJECT_ID);
+  const config = projectConfigFromTable(file, parse(fs.readFileSync(file, "utf8")));
+  const preferred = cfg?.model?.personas?.[id];
+  const model = {
+    provider: preferred?.provider || cfg?.model?.provider || config.default_model?.provider,
+    model_id: preferred?.modelId || cfg?.model?.modelId || config.default_model?.model_id,
+  };
+  const entry = config.models.find(m => m.provider === model?.provider && m.model_id === model.model_id);
+  if (!model.provider || !model.model_id || !entry || !isChatCapableModelId(model.model_id)) throw Error("model_missing");
+  const price = entry.pricing;
+  if (!price || price.unit !== "usd_per_mtok" ||
+      ![price.cache_read, price.cache_write, price.output].every(n => Number.isFinite(n) && n >= 0) ||
+      !price.cache_write || !price.output) throw Error("pricing_missing");
+  // Preserve the existing reservation floor, not a claim that a warm session
+  // has no history. Charge the actual uncached, cached and output counts.
+  const hold = (16384 * Math.max(price.cache_write, price.cache_read) + 1024 * price.output) / 1e6;
+  return { model: {provider:model.provider,model_id:model.model_id}, price, hold };
+}
+
+// Reserve immediately before submission, not when a World changes. Meter
+// every response, including invalid Actions, before handing it to the actor.
+export async function leisureMeter(dataRoot:string,cfg:EmaGlobalConfig,id:string) {
+  const ledger=getOrCreateBudgetLedgerForPersona(id,cfg.personasDir);
+  if (!ledger) throw Error("disconnected");
+  const {model,price,hold}=await pricedModel(dataRoot,cfg,id);
+  const {policy}=ledger.getSummary(cfg.budget);
+  let ticket:string|undefined;
+  return {
+    model,
+    reserve() {
+      ticket=ledger.reserveLeisure(cfg.budget,hold,model.provider,model.model_id);
+      if (!ticket) throw Error("budget_limit");
+    },
+    settle({promptTokens:input,cachedTokens:cached,responseTokens:output}:PersistentSessionResponse["metrics"]) {
+      if (!ticket || ![input,cached,output].every(n=>Number.isSafeInteger(n)&&n>=0) || ![input,cached,output].some(Boolean))
+        throw Error("usage");
+      const cost=(input*price.cache_write+cached*price.cache_read+output*price.output)/1e6;
+      ledger.settleLeisure(ticket,Math.max(0.000001,cost),input+cached,output);
+      if (cost>hold) throw Error("budget_limit");
+    },
+    renew:Math.ceil(getLocalTimeParts(Date.now(),policy.timeZone).dayEndMs/1000),
+  };
 }

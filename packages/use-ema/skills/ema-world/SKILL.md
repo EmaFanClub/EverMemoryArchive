@@ -19,7 +19,7 @@ version: 2026.12.21.1
   ema world defer --channel "<Channel>" --seconds 6 --reason "刚发图未配字，等几秒"
   ```
   End the turn immediately without posting; new user input cancels the defer automatically. Never chain `defer` endlessly or use shell `sleep`.
-- **Self-Schedule (minutes to days)** whenever YOU want to come back later, honor a promise, or plan your own activity:
+- **Self-Schedule (minutes to days)** is for a separately configured activity schedule. If the channel reports `actor_owned`, attention already owns the clock. Do not start a second timer or promise an unconfirmed reminder. When scheduling is available:
   ```bash
   # Casual follow-up thought (auto-cancels if user messages first)
   ema schedule set --channel "<Channel>" --in 2h --kind thought --note "刚才他说先去开会，晚点看看忙完没"

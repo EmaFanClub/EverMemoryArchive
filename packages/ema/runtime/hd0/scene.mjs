@@ -104,6 +104,7 @@ export class Scene {
     const medium=device.project(this,now*1000);
     if (medium) homeView.device=medium;
     return {
+      media:medium && medium.phase!=="posted" ? [] : device.devices(this),phone:device.pocket(this),
       state:this.checkpoint(), catalogChanged:this.catalogChanged, lost:this.lost, question:this.question(now),
       reader:{book:{edition:book.edition,title:book.title,empty:book.empty},cursor:r.cursor,
         clock:r.clock,end:r.end,can_next:r.can_next,spread:r.spread,spanText:r.span()},
@@ -144,23 +145,14 @@ export class Scene {
       case "seat": return this.seat(req,now);
       case "serve": return d.serve(this,req,now);
       case "house": return d.studio(this,req,now,key);
-      case "medium": return device.handle(this,req,now);
-      case "posted":
-        if (this.habitat.revision===req.revision) device.posted(this,req,now);
-        return;
-      case "reach":
-        if (req.revision!==this.habitat.revision || req.to!=="desk" || this.habitat.hand!==null) return reject("stale");
-        this.habitat.at=req.to;
-        this.habitat.revision++;
-        return {ok:true};
+      case "medium": return device.handle(this,req,now,input.revision);
       case "perform":
         if (req.revision!==this.habitat.revision || input.serial!==this.dwelling.rev) throw Error("stale");
-        return activity.perform(this,req,now,input.seconds,key);
+        return activity.perform(this,req,now,key);
       case "respond":
         if (req.revision!==this.habitat.revision || input.serial!==this.dwelling.rev ||
             !d.responses(this,now,req.rows).includes(req.action)) return reject("stale");
-        d.begin(this,req.action,now,d.DURATION[req.action],{origin:"ambient",key});
-        this.habitat.revision++;
+        d.begin(this,req.action,now,undefined,{origin:"ambient",key});
         return {ok:true};
       default: throw Error("unknown HD0 operation");
     }

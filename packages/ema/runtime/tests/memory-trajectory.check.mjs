@@ -1,5 +1,4 @@
 import test from "node:test";
-import {openLifeTurn} from "../../src/cognition/life-continuity.ts";
 import {reviewTrajectory} from "../../src/cognition/trajectory-review.ts";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
@@ -11,7 +10,9 @@ import {fileURLToPath} from "node:url";
 import {fixture} from "./fixture.mjs";
 import {read} from "../io.mjs";
 import {midnight} from "../actor/energy.mjs";
-import {STATE} from "../actor/identity.mjs";
+import { installation } from "../actor/identity.mjs";
+
+const { state:STATE }=installation();
 
 const {Journal,NAME,TTL,page,readJournal}=await import("../actor/memory.mjs");
 const {archive,project,studio}=await import("../actor/review-store.mjs");
@@ -55,15 +56,12 @@ test("one durable turn, independent ambient cursor, bounded context and late ide
     {ref:3,state:"accepted",period:"during",body:secret},{ref:true,state:"offered",period:"past"},
     {ref:2**48,state:"offered",period:"past"}]});
   j.selected({action:"rest",seconds:90,focus:"glance",publicLine:secret,skill:secret,note:secret});
-  const medium={via:"computer",attention:"foreground",travel:true,started:now};
-  j.course({change:"attempt",media:["computer",secret],channel:"outside",medium:{...medium,body:secret},
-    goal:"possible",duration:90,raw:secret},"occupied",true);
-  j.associated({change:"kept",id:3,kinds:["object",secret],recalled:[
-    {id:4,depth:2,via:["weather",secret]},{id:false,depth:1,via:["memory"]}]});
+  const medium={via:"computer",started:now};
+  j.openDevice({...medium,body:secret});
   j.reviewed({events:[{action:"hug",source:"room",status:"cancelled",at:now-1,used:true,body:secret}],
     feeling:true,wish:true,wishes:[1,secret],private:secret});
   l.habitat.revision++;
-  j.finish(l,now+1,"ok",["w2",null]);
+  j.finish(l,now+1,"ok");
   assert.equal(j.key,null);
   assert.ok(j.shown(key,now+1));
   assert.ok(!j.shown(key,now+2));
@@ -81,11 +79,9 @@ test("one durable turn, independent ambient cursor, bounded context and late ide
   const row=page(home,now+8).rows.at(-1);
   assert.deepEqual(row.shared,[{ref:3,state:"accepted",period:"during"}]);
   assert.deepEqual(row.included,["shared","continuous"]);
-  assert.equal(row.recall[0].follow,"released");
+  assert.equal(row.recall[0].follow,"no_link");
   assert.equal(row.recall[0].book,1);
-  assert.deepEqual(row.weave,{change:"kept",id:3,kinds:["object"],recalled:[{id:4,depth:2,via:["weather"]}]});
-  assert.deepEqual(row.course.medium,{...medium,taken:now+3,opened:now+6});
-  assert.equal(row.course.delivery,"sent");
+  assert.deepEqual(row.outbound,{...medium,taken:now+3,opened:now+6,delivery:"sent",reported:now+7});
   assert.equal(row.atCommit.at,"desk");
   assert.equal(row.after.at,"bed");
   assert.equal(row.displayed,now+2);
@@ -122,54 +118,6 @@ test("restart interrupts only unfinished rows; 23 records page once and expire o
   linkSync(j.file,other);
   assert.throws(()=>page(home,now),/invalid trajectory/);
   unlinkSync(other);
-});
-
-test("intention references survive restart without becoming tasks or exposing the theme",t=>{
-  const home=temp(t),j=new Journal(home,now),l=actor();
-  let prior;
-  function cycle(i,raw,options=["rest"],status="ok"){
-    const at=now+10*i;
-    j.begin(l,at);j.offered(l,{...offer(l),allowed:options});
-    const turn=j.key;
-    const {view,settle}=openLifeTurn({scope:"example",turn,now:at,normal:true,
-      options,potential:["rest","brew"],company:"near",prior});
-    assert.ok(!JSON.stringify(view).includes("goalSource"));
-    const {course,audit}=settle(raw,{spoken:false,motion:false,outside:false},()=>true);
-    j.selected(raw,audit);
-    if(status==="ok"){
-      prior=JSON.parse(JSON.stringify(course));
-      j.course(audit,"near",false);
-      if(raw.action==="brew")l.dwelling.current={key:turn,id:"brew",start:at,end:at+5};
-    }else l.fault="action";
-    j.finish(l,at+1,status);
-    return turn;
-  }
-  const first=cycle(0,{action:"rest",want:{name:"brew"},reach:{kind:"share",theme:"保密小事"}});
-  cycle(1,{action:"rest",reach:{id:1,choose:"wait"}});
-  cycle(2,{action:"rest",reach:{id:1,choose:"drop"}},["rest","brew"]);
-  cycle(3,{action:"brew"},["rest","brew"],"deferred");
-  const key=cycle(4,{action:"brew"},["rest","brew"]);
-  assert.ok(!prior.goal&&!prior.social);
-  const check=()=>{
-    const a=archive(home,now+50);
-    assert.equal(a.rows.length,4);
-    assert.equal(a.encounters.length,1);
-    assert.equal(a.rows[0].course.goalSource,first);
-    assert.ok(!JSON.stringify(a).includes("保密小事"));
-    const scope={actor:"demo",space:"test"};
-    const facts=[...a.rows,...a.encounters.map(e=>({...e,action:"attention",result:"unconfirmed",encounter:true}))];
-    const {intentions}=reviewTrajectory([{...scope,world:"demo",catalog:["brew","rest"],facts}],
-      {...scope,days:30,now:now+50,timeZone:"UTC"});
-    assert.deepEqual(intentions.map(p=>p.steps.map(s=>s.step)),[
-      ["formed","blocked","possible","attempted","chosen"],["formed","wait","dropped"]]);
-    return intentions[0].steps.at(-1).result;
-  };
-  assert.equal(check(),"started");
-  assert(j.result({key,id:"brew",start:now+40,end:now+45,status:"completed",at:now+45}));
-  assert.equal(check(),"completed");
-  const missing=project(100,now,{trigger:"timer",plan:{action:"brew"},course:{goal:"chosen"}});
-  assert.equal(missing.result,"unconfirmed");
-  assert.equal(missing.course,undefined);
 });
 
 test("a commitment, a matching lease and a timely receipt are different witnesses",()=>{
@@ -292,16 +240,18 @@ async function rehearsal(run){
   x.act=async(action,extra={})=>{
     x.now+=61;
     const l=x.l;
-    await l.run_plan({action,seconds:180,revision:l.habitat.revision,...extra},x.now);
+    await l.perform({action,seconds:180,revision:l.habitat.revision,...extra},x.now);
     l.persist();
     l.emit(x.now);
   };
   x.attempt=async(action,extra={})=>{
     const l=x.l,offers=[];
     x.now=Math.max(x.now+61,l.next);
-    l.brain=q=>{
-      offers.push(q);
-      return {plan:{action,seconds:130,...extra},usage:{cache_write:70,cache_read:21,output:4}};
+    l.respond=()=>{
+      offers.push(l.turn.q);
+      const suffix=extra.to??extra.index;
+      const intent=suffix==null?action:action+"."+suffix;
+      return {action:{intent,speech:""},usage:{cache_write:70,cache_read:21,output:4}};
     };
     await l.decide(x.now,()=>x.now+2);
     assert.equal(offers.length,1);
@@ -337,7 +287,7 @@ test("return to a moved book: the journal sees only local discovery and never dr
   assert.equal(d.after.hand,2);
   assert.equal(d.plan.book,2);
   assert.ok(d.recall.some(r=>r.kind==="reading"&&r.follow==="not_resumed"&&r.book===2));
-  const e=await x.attempt("read",{to:"bed"});
+  const e=await x.attempt("read");
   assert.deepEqual(e.recall,[]);
   assert.equal(e.after.activity,"reading");
   assert.equal(e.status,"ok");
@@ -356,21 +306,21 @@ test("return to a moved book: the journal sees only local discovery and never dr
   assert.equal(l.energy.meter(x.now).calls,5);
 }));
 
-test("wish release without prose; rejected action, model timeout and budget stop remain distinct",()=>rehearsal(async x=>{
+test("private recollections are not commands; rejected action, model timeout and budget stop remain distinct",()=>rehearsal(async x=>{
   await x.act("move",{to:"shelf"});
   await x.act("rest",{wish:{text:secret,book:1}});
   const l=x.l;
   l.memo={text:secret};
   const [ref]=Object.keys(l.question(x.now).onMind);
   assert.ok(ref);
-  const released=await x.attempt("rest",{wish:{ref,drop:true},note:secret});
+  const released=await x.attempt("rest");
   assert.equal(released.recall[0].kind,"wish");
   assert.equal(released.recall[0].book,1);
-  assert.equal(released.recall[0].follow,"released");
+  assert.ok(l.lingering[ref]);
   const rejected=await x.attempt("take",{index:10});
-  assert.deepEqual([rejected.status,rejected.step,rejected.reason,rejected.plan.book],
-    ["deferred","execute","action",10]);
-  l.brain=()=>({error:secret,cause:"timeout"});
+  assert.deepEqual([rejected.status,rejected.step,rejected.reason,rejected.plan],
+    ["deferred","model","action",null]);
+  l.respond=()=>({error:secret,cause:"timeout"});
   x.now=l.next;
   await l.decide(x.now,()=>x.now+44);
   const [failed]=page(l.home,x.now+45).rows;

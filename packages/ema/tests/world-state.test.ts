@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { remoteActivityHint, readWorldState, textWorldEnvelope, textWorldHint, type WorldState } from "../src/world-state.js";
+import { remoteActivityHint, readWorldAction, readWorldState, textWorldEnvelope, textWorldHint, type WorldState } from "../src/world-state.js";
 
 const now = 1_820_000_000_000;
 const frame: WorldState = {
@@ -74,6 +74,26 @@ it("grounds speech in visible state and receipts, not co-presence or implied exe
   const none = textWorldHint({ ...frame, offers: [], last: { ...frame.last!, status: "cancelled" } });
   expect(none).toContain("播种已取消");
   expect(none).not.toContain("intent=");
+});
+
+describe("readWorldAction", () => {
+  it("allows a silent observation or a silent choice, with no extra instructions", () => {
+    expect(readWorldAction("<Action></Action>", frame.offers)).toEqual({ speech: "" });
+    expect(readWorldAction('<OS>有点累。</OS><Action intent="rest"></Action>', frame.offers))
+      .toEqual({ os: "有点累。", intent: "rest", speech: "" });
+    expect(readWorldAction('<Action cue="joy.soft">嗯？</Action>', []))
+      .toEqual({ cue: "joy.soft", speech: "嗯？" });
+  });
+
+  it("never accepts an old plan, unknown id or more than one choice", () => {
+    const choice = '<Action intent="rest"></Action>';
+    for (const raw of ['{"action":"rest","seconds":60}', "rest", choice + choice, "现在" + choice,
+      '<Action focus="glance"></Action>',
+      '<Action intent="absent">再见</Action>', '<Action intent="rest" intent="rest"></Action>',
+      '<Action intent="rest" seconds="10"></Action>', '<Action>' + choice + '</Action>'])
+      expect(readWorldAction(raw, frame.offers)).toBeUndefined();
+    expect(readWorldAction(choice, [])).toBeUndefined();
+  });
 });
 
 describe("textWorldEnvelope", () => {

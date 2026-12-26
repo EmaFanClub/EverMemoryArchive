@@ -1,6 +1,6 @@
 # 宿主与启动
 
-EMA 有 **三个 main**。UseEma 是 Penguin 加载的父插件。它启动一个 World，在打开已配对的本机房间时再按需启动一个 Room。[持续感知与注意力](life.md)、Actor Session 和记忆在 UseEma 内，没有独立的 Life。
+EMA 有 **三个 main**。UseEma 是 Penguin 加载的父插件。它启动一个 World，在打开已配对的本机房间时再按需启动一个 Room。[持续感知与注意力](attention.md)、Actor Session 和记忆在 UseEma 内。不另起常驻服务或模型会话。
 
 ## 进程关系图
 
@@ -19,7 +19,7 @@ EMA 有 **三个 main**。UseEma 是 Penguin 加载的父插件。它启动一�
 1. UseEma 解析项目数据目录，在宿主内创建 World、Room 两个进程句柄的管理对象和 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts)。这时还没有启动子进程或角色。
 2. [`collectWorldContributions`](../../packages/use-ema/src/index.ts) 读取已安装插件绑定的模块来源和元数据。[`collectPersonaContributions`](../../packages/use-ema/src/index.ts) 收集角色卡。接着 [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) 创建托管运行时，UseEma 在父进程挂载认知、记忆、备忘等路由。
 3. [`ownChild`](../../packages/use-ema/src/children.ts) 使用 `fork`，明确指定 `detached: false`。World 装配内建的 HD0 和 Channel，并从已安装模块调用 `createWorld`，绑定入站回调，创建 Hub。启动成功后，World 把注册表中的适配器 ID 和能力交给父端，不传实例或另一份路由表。
-4. UseEma 接入房间工作台，挂载 [`createUseEmaRoutes`](../../packages/use-ema/src/routes.ts) 与 [`teacherCommand`](../../packages/use-ema/src/services/teacher-setup.ts)，注册卸载回调，调用 [`ActorHost.restore`](../../packages/use-ema/src/services/actor-host.ts) 排入恢复。此后 Companion 才重放待处理输入。托管角色只由 [Actor 的注意力](life.md#谁拥有时钟) 安排决策，不启动重复的空闲时钟。
+4. UseEma 接入房间工作台，挂载 [`createUseEmaRoutes`](../../packages/use-ema/src/routes.ts) 与 [`teacherCommand`](../../packages/use-ema/src/services/teacher-setup.ts)，注册卸载回调，调用 [`ActorHost.restore`](../../packages/use-ema/src/services/actor-host.ts) 排入恢复。此后 Companion 才重放待处理输入。托管角色只由 [注意力](attention.md#谁拥有时钟) 安排下一次机会，不启动重复的空闲时钟。
 
 ## 谁在运行
 
@@ -35,6 +35,6 @@ EMA 有 **三个 main**。UseEma 是 Penguin 加载的父插件。它启动一�
 
 **本地角色：** 启动记录明确指定 `--host @actor` 时，[访客端口](../../scripts/expression/room/server/real-world.mjs) 使用既有 IPC，绑定启动时的角色。实况来自同一份 World 投影，操作交回该 Actor；对话用 Studio 的回执接口。没有在线绑定就停止，不尝试 SSH。本地书架初始为空，不借用远端书库或演练读本。这里不提供旧远端专用的声音、历史、轨迹或 QQ 屏幕读取。
 
-**旧远端配对的边界：** 启动本机 Room 并不会迁移远端角色。现有 [`residentReader`](../../scripts/expression/room/server/resident.mjs) 通过 SSH 读配对主机的实况，[`residentNode`](../../scripts/expression/room/server/identity.mjs) 仍会检查该主机旧 Life 服务的状态，但不启动它。[`studioBridge`](../../scripts/expression/room/server/studio.mjs) 将对话送往对应的 Penguin。Room 进程已就绪，不代表已看到这个角色的实况。
+**旧远端配对的边界：** 启动本机 Room 并不会迁移远端角色。现有 [`residentReader`](../../scripts/expression/room/server/resident.mjs) 通过 SSH 读配对主机的实况，[`residentNode`](../../scripts/expression/room/server/identity.mjs) 仍会检查旧主机的服务状态，但不启动它。[`studioBridge`](../../scripts/expression/room/server/studio.mjs) 将对话送往对应的 Penguin。旧配对的 QQ 屏幕由同一宿主的 [插件接口](../../packages/use-ema/src/services/qq-screen.ts) 读取，不再执行安装目录的脚本。配对授权、设备、在线账号必须仍然一致。Room 进程已就绪，不代表已看到这个角色的实况。
 
 插件卸载时，UseEma 在第一次等待前就断开两个子进程的 IPC。子进程在父端异常消失时也按断开信号退出。详见 [资源与退出](resources.md)。

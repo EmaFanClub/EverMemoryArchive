@@ -16,7 +16,6 @@ export * from "./trajectory-observer.js";
 export * from "./world-attention.js";
 export * from "./attention.js";
 export * from "./semantic-memory.js";
-export * from "./life-continuity.js";
 export * from "./conversation-sight.js";
 export * from "./turn-perception.js";
 export * from "./continuous-memory.js";

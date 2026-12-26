@@ -43,6 +43,7 @@ const kind={wish:'短期心愿',reading:'中断的阅读',desk:'中断的浏览'
 const follow={changed:'已修改',released:'已放下',resumed:'本轮已继续',not_resumed:'本轮未继续',no_link:'未明确关联'};
 const action=r=>{
   const p=r.plan;
+  if(r.outbound)return '尝试用'+(r.outbound.via==='phone'?'手机':'电脑')+'联系';
   if(r.trigger==='ambient')return join(r.course?.opening?"一次交互机会":"物件变化",p?.action==='attention'?attentionLabel[p.focus]:hd0Labels[p?.action]||status[r.status]);
   if(r.trigger==='visit')return join('到访',attentionLabel[p?.focus]||status[r.status]);
   if(r.trigger==='call')return join('呼唤',attentionLabel[p?.focus]||status[r.status]);
@@ -139,23 +140,24 @@ function outcome(r){
 export function explain(r){
   const value={action:action(r),sense:viewOf(r),recall:memories(r),plan:decision(r),result:outcome(r)};
   if(r.trigger==='invitation')value.sense.unshift("你请人转达了联系邀请。这不是一条群消息，也不是她主动发起的。");
-  const d=r.course;
+  const d=r.course; // Older archives also recorded intentions.
+  const label={phone:"手机",computer:"电脑"};
   if(d){
     const event={offered:"已提供，没有要求回应",formed:"她想找你",replaced:"她换了想法",wait:"她想再等等",attempt:"她决定试试",dropped:"她已放下",unavailable:"现场条件不满足"}[d.change];
     if(event)value.recall.push(join("交互意图 #"+d.ref,event,d.source?"来自轨迹 #"+d.source:""));
     if(d.company!=="unknown")value.sense.push({present:"同室，未提供位置",near:"近旁，可以尝试交流",occupied:"暂不宜打扰",away:"收到离场信号"}[d.company]);
     if(d.goal)value.plan.push({formed:"保留当前不能做的事",chosen:"她重新选择了原先想做的事",possible:"之前的想法现在可做",blocked:"之前的想法仍有条件未满足",dropped:"放下了之前的想法"}[d.goal]);
     if(d.duration)value.plan.push("活动预计 "+d.duration+" 秒 · "+d.delay+" 秒后再决定");
-    const label={phone:"手机",computer:"电脑"};
     if(d.media?.length)value.sense.push("可用设备："+d.media.map(k=>label[k]).join("、"));
-    const m=d.medium;
-    if(m){
-      value.plan.push(stamp(m.started)+"  选了"+label[m.via]+(m.attention==="alongside"?" · 手头的事继续":" · 专心联系"));
-      if(m.taken)value.result.push(stamp(m.taken)+"  "+(m.via==="phone"?"拿起随身手机":m.travel?"到了书桌前":"使用桌上的电脑"));
-      if(m.opened)value.result.push(stamp(m.opened)+"  在"+label[m.via]+"上打开 QQ");
-    }
-    if(d.channel==="outside")value.result.push((d.reported?stamp(d.reported)+"  ":"")+(({sent:"原私人群已确认发送，不表示已读",cancelled:"现场改变，未投递",uncertain:"投递未确认，不重发"})[d.delivery]||"选择联系，尚无回执"));
   }
+  const m=r.outbound??d?.medium;
+  if(m){
+    value.plan.push(stamp(m.started)+"  选了"+label[m.via]+(m.attention==="alongside"?" · 手头的事继续":m.attention==="foreground"?" · 专心联系":""));
+    if(m.taken)value.result.push(stamp(m.taken)+"  "+(m.via==="phone"?"拿起随身手机":m.travel?"到了书桌前":"使用桌上的电脑"));
+    if(m.opened)value.result.push(stamp(m.opened)+"  在"+label[m.via]+"上打开 QQ");
+  }
+  const receipt=r.outbound??(d?.channel==="outside" && d);
+  if(receipt)value.result.push((receipt.reported?stamp(receipt.reported)+"  ":"")+(({sent:"原私人群已确认发送，不表示已读",cancelled:"现场改变，未投递",uncertain:"投递未确认，不重发"})[receipt.delivery]||"选择联系，尚无回执"));
   const choice=r.plan?.focus;
   if(r.sense?.contact||r.trigger==='call'||r.trigger==='visit'){
     if(r.status!=='ok'||!choice)value.attention=['未确认是否转移注意力。'];

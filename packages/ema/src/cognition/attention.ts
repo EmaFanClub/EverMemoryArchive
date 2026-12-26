@@ -11,13 +11,12 @@ export interface AttentionState {
   lastCall:number;
   slots:readonly number[];
   changedAt?:number;
-  socialAt?:number;
 }
 
 export function attentionDue(s:AttentionState) {
   if (s.blocked || s.foreground) return {at:Infinity, trigger:"idle" as const};
   const planned = {at:s.occupied ? Infinity : s.next, trigger:"timer" as const};
-  const brief = Math.max(s.lastCall + 15, Math.min(s.changedAt ?? Infinity, s.socialAt ?? Infinity));
+  const brief = Math.max(s.lastCall + 15, s.changedAt ?? Infinity);
   // Existing short-interruption budget. Keep the facts for the next ordinary
   // turn instead of discarding them because a separate interruption is costly.
   if (s.backoff || !Number.isFinite(brief) || s.next - Math.max(brief,s.now) < 45 ||
@@ -30,34 +29,19 @@ export function permitted(slots:readonly number[], now:number) {
     && slots.filter(t => now-t<3600).length<4;
 }
 
-type Selection = { action: string; seconds?: number; untilEnd?: boolean; now: number };
-type Applied = {
-  now: number;
-  reading?: number;
-  duration?: number;
-  audit?: { duration?: number; delay?: number };
-};
 export function resumeAttention(now: number, previous?: {next: number; pending: boolean}): number {
   if (!previous) return Math.floor(now) + 5;
   if (!Number.isSafeInteger(previous.next) || previous.next < 0) throw TypeError("invalid alarm");
   return Math.max(previous.next, Math.floor(now) + (previous.pending ? 300 : 2));
 }
 
-export function planInterval(plan: Omit<Selection, "now">): number {
-  if ((plan.action === "next" || plan.action === "read") &&
-      plan.untilEnd === true && plan.seconds === undefined) return 60;
-  const n = plan.seconds;
-  if (typeof n !== "number" || !Number.isInteger(n) || n < 60 || n > 43200) throw RangeError("bad time");
-  return n;
-}
-
-export function planDeadline(interval: number, result: Applied) {
-  const { duration, audit, reading } = result;
-  const delay = audit?.delay;
-  if (duration && audit?.duration === duration && typeof delay === "number" && Number.isInteger(delay)
-      && delay >= Math.max(60, duration) && delay <= interval) interval = delay;
-  if (reading && Number.isSafeInteger(reading)) interval = Math.max(interval, reading);
-  return Math.floor(result.now) + interval;
+/** Long-running work and page turns are signalled by the World. With
+ * nothing in flight, reuse the resident's own configured wake band. */
+export function attentionDeadline(now: number, idle: number, end?: number, reading?: number) {
+  const earliest = Math.floor(now) + 60;
+  if (Number.isFinite(end)) return Math.max(earliest, Math.ceil(end!));
+  if (reading && Number.isSafeInteger(reading)) return Math.max(earliest, Math.floor(now) + reading);
+  return Math.max(earliest, Math.ceil(idle));
 }
 
 export function pageDeadline(now: number, next: number, last: number) {

@@ -1,11 +1,14 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "smol-toml";
-import { actorBinding, actorDigest, sharedWorldTurn, DEFAULT_PENGUIN_PROJECT_ID as project,
+import { actorBinding, actorDigest, computeNextOrganicWakeDelayMs, loadEmaGlobalConfig, DEFAULT_PENGUIN_PROJECT_ID as project,
   type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
-import { connection, planner, penguinCore } from "./actor-planner.js";
-import { prepareLifeDelivery } from "./chat-session.js";
+import { startActor, type ActorPort, type WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
+import { leisureMeter, pricedModel } from "./budget-ledger.js";
+import { activitySettings } from "./companion-lifecycle.js";
+import { runObservation } from "./actor-runner.js";
+import { privateChannel } from "./qq-delivery.mjs";
+import { prepareQQDelivery } from "./chat-session.js";
 import { publishedInstance } from "./persona-store.js";
 import type { OpenScene } from "../world-client.js";
 import { SAFE_SEGMENT_RE } from "../shared.js";
@@ -13,22 +16,11 @@ import { SAFE_SEGMENT_RE } from "../shared.js";
 export type ActorStatus = {
   state: "online" | "offline" | "paused" | "unmanaged" | "starting";
   activity?: string;
-  planner?: string;
+  attention?: string;
   reason?: string;
   nextAt?: number;
 };
-/** A capability tied to this incarnation, never a path or persona from a World. */
-export type ActorPort = {
-  readonly directory:string;
-  readonly source:string;
-  readonly key:string;
-  input(ref:string, stage:string): void;
-  notice(world:string, valid:()=>boolean): ()=>void;
-  world(request:object): Promise<import("./text-world.js").Packet>;
-  refresh(): void;
-  room(packet:object): Promise<unknown>;
-  watch(listener:(frame:object|null)=>void): ()=>void;
-};
+export type { ActorPort };
 export type Actors = Pick<ActorHost,"status"|"space"|"port"|"ownsClock">;
 type Worker = { port:ActorPort; active():boolean; stop(reason?: string): Promise<void> };
 const offline = (reason: string): ActorStatus => ({ state: "offline", reason });
@@ -38,7 +30,7 @@ const directory = (path: string) => {
   if (realpathSync(path) !== resolve(path)) throw Error("invalid_binding");
 };
 const modelFailure = (err: unknown) => err instanceof Error &&
-  ["runtime_missing", "pricing_missing", "invalid_binding", "budget_limit", "disconnected", "busy", "storage"].includes(err.message)
+  ["pricing_missing", "invalid_binding", "budget_limit", "disconnected", "busy", "storage"].includes(err.message)
   ? err.message : "model_missing";
 
 // The teacher enrols a published creation, not a name from a directory scan.
@@ -47,14 +39,14 @@ export class ActorHost {
   private readonly workers = new Map<string, Worker>();
   private readonly reports = new Map<string, ActorStatus>();
   private readonly base: string;
+  private readonly previous: string;
   private closed = false;
   private readonly transitions = new Map<string, Promise<void>>();
 
   constructor(private dataRoot: string, private cfg: EmaGlobalConfig, private openScene: OpenScene,
-              private image = fileURLToPath(new URL("./life-runtime/life/", import.meta.url)),
-              private loadCore = penguinCore,
               private world?: (method: string, path: string, body?: object) => Promise<unknown>) {
-    this.base = join(dirname(cfg.configPath), "life");
+    this.base = join(dirname(cfg.configPath),"actors");
+    this.previous = join(dirname(cfg.configPath),"life");
   }
 
   onClaim?: (id:string) => void;
@@ -67,7 +59,9 @@ export class ActorHost {
   private paths(id: string) {
     if (!SAFE_SEGMENT_RE.test(id)) throw Error("invalid_binding");
     const role = join(this.cfg.personasDir, id);
-    const dir = join(this.base, id);
+    // Only an existing owner can pin the old absolute path. Never enrol there.
+    const current = join(this.base,id), previous = join(this.previous,id);
+    const dir = !existsSync(current) && existsSync(join(previous,"owner.json")) ? previous : current;
     return { dir, role, file: join(dir, "owner.json"), home: join(dir, "state"),
       spaces: join(dir, "spaces") };
   }
@@ -143,9 +137,12 @@ export class ActorHost {
   }
 
   restore() {
-    if (!existsSync(this.base) || !lstatSync(this.base).isDirectory()) return;
-    for (const entry of readdirSync(this.base, { withFileTypes: true })) {
-      if (entry.isDirectory() && SAFE_SEGMENT_RE.test(entry.name)) void this.start(entry.name);
+    for (const root of [this.base,this.previous]) {
+      if (!lstatSync(root,{throwIfNoEntry:false})?.isDirectory()) continue;
+      for (const entry of readdirSync(root,{withFileTypes:true})) {
+        const id=entry.name;
+        if (entry.isDirectory() && SAFE_SEGMENT_RE.test(id) && this.paths(id).dir===join(root,id)) void this.start(id);
+      }
     }
   }
 
@@ -161,13 +158,7 @@ export class ActorHost {
       const initial = this.binding(id);
       if (!initial.enabled) return await this.workers.get(id)?.stop();
       if (this.workers.has(id)) return;
-      if (!["managed.mjs", "turn.mjs", "engine.mjs", "private-route.mjs", "life-frame.mjs", "semantic.mjs", "semantic-memory.mjs",
-            "life-continuity.mjs"].every(name => existsSync(join(this.image, name))))
-        return void this.reports.set(id, offline("runtime_missing"));
       this.reports.set(id, { state: "starting" });
-      const core = await this.loadCore(this.image);
-      const entry = (name: string) => import(pathToFileURL(join(this.image, name + ".mjs")).href);
-      const { startActor } = await entry("managed");
       const active = () => {
         try {
           const record = this.binding(id);
@@ -176,15 +167,14 @@ export class ActorHost {
       };
       if (this.closed || this.workers.has(id)) return;
       if (!active()) throw Error("invalid_binding");
-      connection(this.dataRoot, core, this.cfg, id);
+      await pricedModel(this.dataRoot, this.cfg, id);
       const { dir, role, home, spaces } = this.paths(id);
       const grant = actorBinding(role, project, "studio:chat", spaces);
       if (!grant) throw Error("invalid_binding");
       // The grant lives beside the owner, not in an imported persona or in a prompt.
       const file = join(dir, "outside-grant.json");
-      let channel = null;
+      let channel: ReturnType<typeof privateChannel> = null;
       if (this.world && existsSync(file)) {
-        const { privateChannel, captureOffer } = await entry("private-route");
         channel = privateChannel(id, () => {
           if (!active()) return;
           const s = lstatSync(file);
@@ -193,15 +183,29 @@ export class ActorHost {
           const pin = json(file);
           if (pin.instance === initial.instance) return pin;
         }, () => parse(readFileSync(this.cfg.configPath, "utf8")), this.world,
-        (config: object, target: {channel:string}, offer?: object) =>
-          prepareLifeDelivery(role, target.channel,
-            captureOffer(sharedWorldTurn, grant, id, config, target, Date.now(), offer)));
+        target => prepareQQDelivery(role, target.channel));
       }
       const abort = new AbortController();
-      const decide = planner(this.dataRoot, this.cfg, id, dir, abort.signal, core, channel?.audience);
-      const port: ActorPort & {close():Promise<void>} = await startActor(home, grant, (view: object) => decide(view, this.image), active,
-        (status: ActorStatus) => this.reports.set(id, { ...status, state: "online" }),
-        (reason: string) => void this.workers.get(id)?.stop(reason), this.openScene, channel);
+      const observe = async (view: WorldObservation) => {
+        if (!active()) throw Error("invalid_binding");
+        const cfg = loadEmaGlobalConfig(this.cfg.configPath);
+        if (cfg.personasDir !== this.cfg.personasDir) throw Error("invalid_binding");
+        const meter = await leisureMeter(this.dataRoot,cfg,id);
+        try {
+          return await runObservation({role,root:spaces,dataRoot:this.dataRoot,configPath:cfg.configPath,
+            signal:abort.signal,audience:channel?.audience,...meter}, view);
+        } catch (err) {
+          if (err instanceof Error && err.message === "budget_limit") return {error:"budget_limit",renew:meter.renew};
+          throw err;
+        }
+      };
+      const idleUntil = (now:number) => {
+        const pin = loadEmaGlobalConfig(this.cfg.configPath).activities?.personas?.[id];
+        return computeNextOrganicWakeDelayMs({nowMs:now*1000,...activitySettings(pin)}).wakeAtMs / 1000;
+      };
+      const port = await startActor(home,grant,observe,active,
+        status => this.reports.set(id,{...status,state:"online"}),
+        reason => void this.workers.get(id)?.stop(reason),this.openScene,channel,idleUntil);
       let stopping: Promise<void> | undefined;
       const stop = (reason = "disconnected") => stopping ??= (async () => {
         abort.abort();

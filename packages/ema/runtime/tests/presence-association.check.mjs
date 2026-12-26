@@ -1,9 +1,59 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { T, gift, withRoom } from "./presence-fixture.mjs";
+import { readWorldAction } from "../../src/world-state.ts";
+import { T, gift, withRoom, usage } from "./presence-fixture.mjs";
 const d = await import("../hd0/dwelling.mjs");
 const { reflection } = await import("../actor/memory.mjs");
 const { effect } = await import("../actor/association.mjs");
+
+for (const [intent,change,reason] of [
+  ["lamp_dim","lamp_bright","concern"],
+  ["refill","drink","delivery"],
+]) test("one ordinary Action and one real change, not a scripted response: "+intent,()=>withRoom(async r=>{
+  const views=[], note="想知道她会不会喜欢这样。";
+  if (intent==="refill") {
+    await r.serve(0,"brew");
+    await r.serve(1,"drink");
+  }
+  r.l.respond=view=>{
+    views.push(view);
+    const raw=views.length===1 ? '<OS>'+note+'</OS><Action intent="'+intent+'"></Action>' : '<Action></Action>';
+    return {action:readWorldAction(raw,view.offers),usage};
+  };
+  r.l.next=T+2;
+  await r.tick(2);
+  assert.equal(r.l.dwelling.current.id,intent);
+  assert.ok(!views[0].offers.some(x=>"seconds" in x || "action" in x));
+  const end=r.l.dwelling.current.end-T;
+  assert.equal(r.l.dwelling.handoffs?.tea,undefined);
+  await r.tick(end);
+  assert.equal(r.l.dwelling.current,null);
+  const next=r.l.next;
+  await r.near(end+1);
+  await r.serve(end+2,change);
+  assert.equal(views.length,1);
+  await r.tick(17);
+  assert.equal(views.length,2);
+  assert.ok(views[1].facts.nearbyChanges[0].via.includes(reason));
+  assert.ok(views[1].facts.onMind.some(x=>x.wish===note));
+  assert.equal(r.l.next,next);
+  assert.equal(r.l.dwelling.current,null);
+  assert.equal(r.rows()[0].plan.wantsSpeech,undefined);
+  assert.ok(!JSON.stringify(r.rows()).includes(note));
+}));
+
+test("a merged observation isn't hidden by the availability of a private device",()=>withRoom(async r=>{
+  await r.tea();
+  r.l.next=T+5;
+  r.l.channel={offers:()=>[{id:"qq.phone",via:"phone",label:"用手机联系"}]};
+  const views=[];
+  r.l.respond=view=>{views.push(view);return {action:readWorldAction("<Action></Action>",view.offers),usage};};
+  await r.tick(5);
+  assert.equal(views.length,1);
+  assert.ok(views[0].facts?.nearbyChanges?.length);
+  assert.ok(!views[0].offers.some(o=>o.id==="qq.phone"));
+  assert.equal(r.l.attention.sample(r.l,T+5).rows.length,0);
+}));
 
 test("Only the consumed handoff survives restart as a single reason, not a receipt id", async () => {
   const {rows} = await gift();
@@ -44,12 +94,12 @@ for (const kind of ["related","dropped","unrelated","text","old","unknown"])
   test("Only a live, explicitly anchored wish may lower the threshold: "+kind, () => withRoom(async r => {
     const {l} = r, wish = {text:"我还惦记那盏灯"};
     if (kind !== "text") wish.target = {unrelated:"curtain",unknown:"hidden"}[kind] ?? "lamp";
-    await l.run_plan({action:"rest",wish,seconds:1800},T);
+    await l.perform({action:"rest",wish,seconds:1800},T);
     if (kind === "unknown") assert.deepEqual(Object.keys(l.lingering),[]);
     if (kind === "dropped") {
       const [ref] = Object.keys(l.lingering);
       assert.ok(ref);
-      await l.run_plan({action:"rest",wish:{ref,drop:true},seconds:1800},T+2,{offered:new Set([ref])});
+      delete l.lingering[ref];
       assert.deepEqual(Object.keys(l.lingering),[]);
     }
     if (kind === "old") Object.values(l.lingering)[0].born -= 86401;
@@ -76,10 +126,9 @@ for (const kind of ["completed","cancelled","released"])
     reflection.record(l,"curtain_close",kind === "cancelled" ? "cancelled" : "completed",T,"home");
     const [{id}] = l.retrospect.events;
     const proposal = {ids:new Set([id]),used:[id],effect:null,previous:null,text:"这件小事我记下了",turn:12};
-    reflection.commit(l,proposal,null,T+2,{onMind:{}});
+    reflection.commit(l,proposal,T+2,{onMind:{}});
     if (kind === "released") {
-      reflection.commit(l,{...proposal,ids:new Set(),used:[],text:null,
-        previous:l.retrospect.memories[0].id,effect:"release"},null,T+3,{onMind:{}});
+      l.retrospect.memories=[];
     }
     l.persist();
     await r.reopen(4); await r.near(6); await r.serve(7,"curtain_open");

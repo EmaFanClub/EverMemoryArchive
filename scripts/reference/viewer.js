@@ -95,7 +95,7 @@ function route() {
   menu(false);
   let key = location.hash.slice(1);
   try {
-    key = decodeURIComponent(key);
+    key = decodeURIComponent(key).replace(/^life(?=:|$)/, "attention");
   } catch {}
   const p = pages.get(key.split(":")[0]) ?? pages.get("overview");
   const article = articles.get(p.id);

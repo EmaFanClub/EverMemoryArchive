@@ -1,9 +1,12 @@
 // The actor hears changes even while busy. Only the chosen foreground sees a
 // snapshot. No session, model, motor, or timer lives in a sense adapter.
 import { Perception } from "../../src/cognition/world-attention.ts";
-import { attentionDue } from "../../src/cognition/attention.ts";
+import { attentionDue, retryAttention } from "../../src/cognition/attention.ts";
 import * as association from "./association.mjs";
-import * as course from "./course.mjs";
+import { record, reject } from "../io.mjs";
+import { FAULTS, reflection } from "./memory.mjs";
+import { hd0Labels } from "../../src/worlds/hd0-actions.ts";
+import { company, publicLine } from "./contact.mjs";
 
 const nearby = cue => cue==="near" || cue==="beside";
 const empty = {rows:[],links:[],at:Infinity};
@@ -63,16 +66,12 @@ export class Attention {
     // A self-chosen reading focus defers a weak cluster, not a related fact.
     const at=!c.enabled || change.at===this.skippedAt || (l.until && change.kind==="group")
       ? Infinity : change.at;
-    const idea=course.idea(l,now);
-    const social=idea && idea!==l.offeredIdea && c.enabled && c.freeSince!=null && this.present(l,now);
-    const socialAt=social ? Math.max(c.freeSince+6,Number.isFinite(at)?at:0) : Infinity;
-    const result=attentionDue({
-      now,next:l.next,blocked:l.prevent,occupied:!!l.dwelling.current,foreground:this.foreground.size>0,
+    return attentionDue({
+      now,next:l.next,blocked:l.prevent,occupied:!!l.dwelling.current,foreground:!!l.delivery || this.foreground.size>0,
       backoff:l.errors>0 || l.fault==="budget_limit" || l.dwelling.current?.id==="sleep",
       lastCall:Math.max(l.last_visit,l.last_attention,l.last_call),slots:l.pulseSlots,
-      changedAt:at,socialAt,
+      changedAt:at,
     });
-    return {...result,idea:socialAt<=now?idea:null};
   }
 
   observe(l,q,now,turn) {
@@ -86,23 +85,28 @@ export class Attention {
       const heard=q.heard??=Object.create(null);
       heard[ref.world]=(heard[ref.world]??0)+1;
     }
-    if (!turn) return;
-    const {kind,idea}=turn;
-    if (kind==="ambient") {
-      l.pulseSlots=[...l.pulseSlots.filter(t=>now-t<3600),Math.ceil(now)];
-      if (idea) l.offeredIdea=idea;
+    if (turn) {
+      turn.links=links;
+      turn.notices=[...this.notices];
     }
-    if (q.nearbyChanges) {
-      l.attended=[...l.attended.filter(x=>x.until>now),
-        ...links.filter(x=>x.kind!=="delivery").map(({key,until})=>({key,until}))].slice(-24);
-      this.scene.clear();
-    }
-    this.notices.clear();
   }
 
-  skip(l,idea) {
+  // A refused budget did not buy an observation. Do not consume its causes.
+  attended(l,turn) {
+    const {kind,start:now,links,q}=turn;
+    if (kind==="ambient") {
+      l.pulseSlots=[...l.pulseSlots.filter(t=>now-t<3600),Math.ceil(now)];
+    }
+    if (!turn.view.outgoing && q.nearbyChanges) {
+      l.attended=[...l.attended.filter(x=>x.until>now),
+        ...links.filter(x=>x.kind!=="delivery").map(({key,until})=>({key,until}))].slice(-24);
+      if (turn.serial===l.dwelling.rev && turn.session===l.contact.session) this.scene.clear();
+    }
+    if (!turn.view.outgoing) for (const ref of turn.notices) this.notices.delete(ref);
+  }
+
+  skip(l) {
     this.skippedAt=this.sample(l,l.clock()).at;
-    if (idea) l.offeredIdea=idea;
   }
 
   status(l,now) {
@@ -111,5 +115,148 @@ export class Attention {
     const rows=active ? l.turn.q?.nearbyChanges : this.sample(l,now).rows;
     if (rows?.length) return {phase:active?"thinking":"batch", count:rows.reduce((n,x)=>n+x.count,0),
       objects:[...new Set(rows.map(x=>x.object))]};
+  }
+}
+
+// Retain the concrete operations inside this turn. The session sees a label
+// and an opaque id; selecting it can never supply a different target.
+function observation(l,turn,now) {
+  const {q,kind}=turn, normal=kind==="timer";
+  const presence=company(l,now);
+  // A scene change merged into this opportunity already has a local audience.
+  const mail=normal && !q.nearbyChanges && l.journal.key ? l.channel?.offers(l,now,presence)??[] : [];
+  const outgoing=mail.length>0;
+  const options=q.offers.filter(o=>q.allowed.includes(o.action));
+  const inRoom=!outgoing && q.contact && (!normal || presence!=="occupied");
+  if (inRoom) options.push(...l.contact.options(q));
+  options.push(...mail);
+  turn.options=options;
+  const offers=options.map(({id,label,action,index})=>({
+    id,label:outgoing && index!=null ? hd0Labels[action] : label,
+  }));
+  if (outgoing) return {event:q.event,offers,outgoing};
+  if (normal) turn.recalled=association.recall(l,q,now);
+  const {habitat,book,current,time,position,home,lines,items,desk,notice,atEndOfSpread,
+    previous,heard,nearbyChanges,recentNearby,visitor,roomActivity,onMind,review}=q;
+  const facts={time,current,home,habitat,book,position,atEndOfSpread,desk,notice,
+    lines:lines?.slice(0,24).map(x=>x.slice(0,120)),items,previous,heard,nearbyChanges,
+    recentNearby,visitor,roomActivity,onMind:Object.values(onMind),memories:q.memories,
+    review:review && {events:review.events.map(({id,...fact})=>fact),
+      previous:review.previous && {feeling:review.previous.feeling,ago:review.previous.ago}},
+    company:presence,sky:l.contact.sky??undefined};
+  return {event:q.event,contact:inRoom?q.contact:undefined,offers,facts};
+}
+
+function selected(turn,answer) {
+  const {q,options,revision}=turn;
+  const {intent,speech,os}=answer.action;
+  const choice=intent && options.find(o=>o.id===intent);
+  if (intent && !choice) throw Error("action");
+  const step={action:"attention",...choice,revision};
+  if (choice?.via) {
+    if (!speech || reflection.copies(speech,[q.onMind,q.lines,q.items,q.book,q.review,q.previous,q.memories])) throw Error("format");
+    step.text=speech;
+  } else if (!turn.view.outgoing) {
+    if (turn.view.contact) {
+      step.focus??="stay";
+      const line=publicLine(q,{...step,publicLine:speech,os});
+      if (line) step.publicLine=line;
+    }
+    if (os && !reflection.copies(os,[q.lines,q.items,q.onMind,q.review,q.previous,speech||null])) step.os=os;
+  }
+  return step;
+}
+
+// Change frames, a foreground invitation, and an autonomous deadline all
+// enter one session. A visible change never calls the model directly.
+export async function focus(actor,kind,now,clock) {
+  if (actor.turn || actor.closed || actor.prevent || actor.attention.foreground.size) return reject("busy");
+  const normal=kind==="timer", direct=kind==="visit" || kind==="call";
+  const j=actor.journal, c=actor.contact, prior=actor.fault;
+  const turn=actor.turn={kind,start:now,session:c.session,serial:actor.dwelling.rev,revision:actor.habitat.revision};
+  let status="interrupted", failure="transport", renew;
+  j.safe(j.begin,actor,now,normal?null:kind);
+  try {
+    if (!normal && j.key==null) { status="failed"; return reject("unconfirmed"); }
+    if (kind==="visit") actor.last_visit=Math.trunc(now);
+    if (kind==="call") actor.last_attention=Math.trunc(now);
+    if (normal) {
+      actor.last_call=Math.floor(now);
+      actor.pause="在想下一件事";
+    }
+    const q=turn.q=actor.question(now,turn);
+    if (normal) {
+      reflection.offer(actor,q,now);
+    } else c.offer(actor,turn,now);
+    actor.persist();
+    actor.emit(now);
+    const view=turn.view=observation(actor,turn,now);
+    // A channel-scoped turn didn't see private observations or recalls.
+    const {at,hand}=q.habitat;
+    j.safe(j.offered,actor,view.outgoing?{habitat:{at,hand},allowed:q.allowed}:q);
+    let answer;
+    try { answer=await actor.observe(view); }
+    finally { if (!answer?.renew) actor.attention.attended(actor,turn); }
+    if (actor.closed && actor.active) return;
+    if (actor.active && !actor.active()) throw Error("invalid_binding");
+    j.safe(j.context,answer);
+    const cause=answer?.cause??answer?.error;
+    failure=FAULTS.includes(cause)?cause:"usage";
+    if (answer?.error && answer.renew) {
+      status="budget";
+      renew=answer.renew;
+      return reject("budget");
+    }
+    if (answer?.error) throw Error(failure);
+    failure=normal?"action":"format";
+    if (!record(answer?.action)) throw Error("format");
+    const step=selected(turn,answer);
+    if (normal) {
+      status=await actor.apply(step,clock);
+      actor.fault=null;
+      actor.errors=0;
+    } else {
+      const done=clock();
+      status=await c.accept(actor,turn,step,done);
+      if (direct) return status==="ok" ? c.reply(actor,done) : reject(status==="expired"?"expired":"unconfirmed");
+    }
+  } catch (err) {
+    if (actor.closed && actor.active) return;
+    if (FAULTS.includes(err.message)) failure=err.message;
+    if (actor.binding && ["invalid_binding","disconnected","budget_limit","pricing_missing","model_missing"].includes(err.message)) throw err;
+    status=err.blocked?"blocked":"failed";
+    return reject(err.blocked?"budget":"unconfirmed");
+  } finally {
+    const at=clock();
+    if (status!=="interrupted") {
+      if (status==="blocked") actor.prevent=true;
+      if (normal) {
+        actor.pause="";
+        if (status!=="ok" && status!=="expired") {
+          const result=retryAttention(actor.errors,{now:at,renew,error:failure,blocked:actor.prevent});
+          status=result.stage;
+          actor.fault=result.fault;
+          actor.errors=result.errors;
+          actor.next=result.next;
+          actor.until=false;
+          if (status==="budget") actor.notice="今日额度预留不足，明天再想";
+          else {
+            actor.outcome="deferred";
+            if (actor.prevent) actor.notice="用量超出预留，已暂停自主请求";
+            else if (!actor.notice || failure!=="action") actor.notice="暂时无法回应，保留上次位置";
+          }
+        }
+      } else {
+        if (status==="failed" || status==="blocked") actor.fault=failure;
+        // No retry loop for an unaffordable or unrecordable glance.
+        if (kind==="ambient" && (!turn.q || status==="budget")) actor.attention.skip(actor);
+      }
+      j.safe(j.finish,actor,at,status);
+      if (!normal && !actor.prevent) actor.fault=prior;
+      actor._continuous_at=undefined;
+      actor.turn=null;
+      actor.persist();
+      actor.emit(at);
+    } else actor.turn=null;
   }
 }

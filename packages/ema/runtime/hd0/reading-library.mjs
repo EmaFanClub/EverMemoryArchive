@@ -28,7 +28,7 @@ export function fixtureBook(text = "line one. ".repeat(750)) {
   return new Book("Sample", "Example", "A", "offline", "fixture", text);
 }
 
-export function classic(shelf = process.env.LIFE_SHELF || join(import.meta.dirname, "../shelf")) {
+export function classic(shelf = process.env.EMA_HD0_SHELF || join(import.meta.dirname, "../shelf")) {
   const meta = read(join(shelf, "edition.json"));
   const text = new TextDecoder("utf-8",{fatal:true,ignoreBOM:true})
     .decode(readFileSync(join(shelf, "40823.txt"))).replace(/\r\n?/g,"\n");

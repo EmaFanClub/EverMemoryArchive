@@ -7,14 +7,17 @@ const { page } = await import("../actor/memory.mjs");
 export const T = 1797696200;
 export const CLIENT = "a".repeat(36);
 export const usage = {cache_read:3,cache_write:40,output:4};
-export const attention = (focus = "stay", extra = {}) => ({usage,plan:{action:"attention",focus,...extra}});
+export const attention = (focus="stay",{action,touch,skill,publicLine="",os}={}) => ({
+  usage,action:{speech:publicLine,os,intent:touch||skill ? "room."+(touch||skill) :
+    focus!=="stay" ? "room."+focus : action==="attention" ? undefined : action},
+});
 
 export async function withRoom(run,{reading = false,start = T} = {}) {
   const r = {
     client:CLIENT, calls:[], action:"attention", now:start,
-    brain(q) {
-      r.calls.push(q);
-      return attention("stay",{action:r.action,revision:q.habitat.revision});
+    observe() {
+      r.calls.push(structuredClone(r.l.turn.q));
+      return attention("stay",{action:r.action});
     },
     send(n,op,fields = {},elapsed = 0) {
       r.now = start+n;
@@ -48,18 +51,18 @@ export async function withRoom(run,{reading = false,start = T} = {}) {
       const { home } = r.l;
       await r.l.close();
       r.now = start+n;
-      r.l = await fixture({home,now:r.now,clock:() => r.now,brain:r.brain});
+      r.l = await fixture({home,now:r.now,clock:() => r.now,observe:r.observe});
     },
     batch(n = 4000) { return page(r.l.home,start+n); },
     rows(n) { return r.batch(n).rows; },
   };
-  r.l = await fixture({now:reading ? start-183 : start, clock:() => r.now, brain:r.brain});
+  r.l = await fixture({now:reading ? start-183 : start, clock:() => r.now, observe:r.observe});
   try {
     if (reading) {
       for (const [n,plan] of [[-122,{action:"move",to:"shelf"}],[-61,{action:"take",index:0}],
           [0,{action:"read",to:"sofaWindow"}]]) {
         r.now = start+n;
-        await r.l.run_plan({seconds:180,revision:r.l.habitat.revision,...plan},r.now);
+        await r.l.perform({seconds:180,revision:r.l.habitat.revision,...plan},r.now);
         r.l.persist();
         r.l.emit(r.now);
       }

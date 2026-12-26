@@ -77,7 +77,7 @@ function reference() {
     "boot",
     "world",
     "actor",
-    "life",
+    "attention",
     "memory",
     "resources",
     "migration",
@@ -124,7 +124,7 @@ function reference() {
     const [rawPath, location] = target.split("#L");
     const file = path.posix.normalize(path.posix.join(folder, rawPath));
     if (
-      !/^(?:packages|docs|scripts|specs|e2e|rfcs)\/[\w./-]+\.(?:ts|mjs|md|json)$/.test(file) ||
+      !/^(?:packages|docs|scripts|specs|e2e|rfcs)\/[\w./-]+\.(?:ts|mts|mjs|md|json)$/.test(file) ||
       !fs.existsSync(path.join(root, file))
     )
       throw Error("Broken reference: " + target);
@@ -157,7 +157,7 @@ function reference() {
   const charts = new Map([
     ["overview:运行地图", "map.html"],
     ["boot:进程关系图", "process.html"],
-    ["life:从感知到行动", "attention.html"],
+    ["attention:从感知到行动", "attention.html"],
   ]);
   function diagram(key, label) {
     const file = charts.get(key);

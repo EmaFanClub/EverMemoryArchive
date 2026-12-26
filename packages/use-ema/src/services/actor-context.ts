@@ -16,7 +16,7 @@ import { withOrigin, currentOrigin } from "./origin-store.js";
  * binding, never a client-provided room flag, message or model output. */
 export function assembleActorTurn(
   directory: string, project: string, event: ActorEvent, now = Date.now(),
-  options: { root?: string; ceiling?: number; deferMemory?: boolean; offline?: boolean; log?: PersonaChatSession } = {},
+  options: { root?: string; ceiling?: number; offline?: boolean; log?: PersonaChatSession } = {},
 ) {
   const binding = actorBinding(directory, project, "studio:chat", options.root);
   if (!binding) return;
@@ -32,7 +32,7 @@ export function assembleActorTurn(
   const identity = withOrigin(directory, profile);
   const frame = actorFrame(binding, now, options.log);
   if (options.offline) delete frame.current;
-  const projectView = (room: number) => actorProjection(frame, event, Math.min(8200, room), options.deferMemory);
+  const projectView = (room: number) => actorProjection(frame, event, Math.min(8200, room));
   const view = projectView((options.ceiling ?? 24000) - Buffer.byteLength(identity));
   const fence = actorDigest([binding.key, binding.project, binding.space, binding.source, identity].join(":"));
   // Refit the same observation. A slow lens or a tight transport must not read a later turn.

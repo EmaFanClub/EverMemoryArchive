@@ -21,7 +21,7 @@ Ctrl K 或 Cmd K 搜索。点击源码链接查看构建时的片段和行号。
 | 信息 | 真正的来源 |
 | --- | --- |
 | 启动顺序、业务边界、已知缺口、迁移条件 | `docs/reference/*.md`，随实现人工维护 |
-| 运行地图、进程图与注意力图 | `scripts/reference/` 下的 `map.html`、`process.html`、`attention.html`。图中符号复用[启动页](boot.md)和[注意力页](life.md)的源码链接。变更进程边界或感知路径时核对箭头和所有者 |
+| 运行地图、进程图与注意力图 | `scripts/reference/` 下的 `map.html`、`process.html`、`attention.html`。图中符号复用[启动页](boot.md)和[注意力页](attention.md)的源码链接。变更进程边界或感知路径时核对箭头和所有者 |
 | 包、导出、工作区依赖 | `packages/*/package.json`，只表示声明关系，不包含所有动态导入 |
 | 模块、注入、提供、贡献及 HTTP 前缀 | 各插件 `ifaces.json`；修改装饰器后先用该插件的构建命令更新清单 |
 | 接口签名与源码位置 | [生成器](../../scripts/reference.mjs) 用 TypeScript 读取声明，不执行被引用的代码 |

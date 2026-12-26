@@ -44,8 +44,8 @@
   border-color: #34343d;
 }
 
-/* Autonomous Life Rhythm Card inside Persona View */
-.life-rhythm-card {
+/* Activity Card inside Persona View */
+.activity-rhythm-card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -57,20 +57,20 @@
   gap: 12px;
 }
 
-.life-rhythm-head {
+.activity-rhythm-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
 
-.life-rhythm-grid {
+.activity-rhythm-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
 
-.life-stat-box {
+.activity-stat-box {
   background: var(--bg);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
@@ -80,12 +80,12 @@
   gap: 3px;
 }
 
-.life-stat-label {
+.activity-stat-label {
   font-size: 11px;
   color: var(--fg-muted);
 }
 
-.life-stat-val {
+.activity-stat-val {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--fg);
@@ -95,13 +95,13 @@
   text-overflow: ellipsis;
 }
 
-.life-recent-ticks {
+.activity-recent-ticks {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.life-tick-row {
+.activity-tick-row {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -113,7 +113,7 @@
   font-size: 12px;
 }
 
-.life-tick-main {
+.activity-tick-main {
   color: var(--fg-secondary);
   min-width: 0;
   overflow: hidden;
@@ -121,7 +121,7 @@
   white-space: nowrap;
 }
 
-.life-tick-time {
+.activity-tick-time {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--fg-muted);
@@ -700,7 +700,7 @@
   }
 
   .budget-form-grid,
-  .life-rhythm-grid {
+  .activity-rhythm-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

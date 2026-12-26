@@ -1,14 +1,13 @@
-// Private, optional projections of committed experience. They neither make
-// decisions nor affect the writer's clock, reservations or action queue.
+// Public Room frames and private projections come from committed facts.
+// Neither owns the writer, schedules attention or initiates any actions.
 import {lstatSync,realpathSync} from "node:fs";
 import {basename,dirname,join} from "node:path";
 import {isDeepStrictEqual as equal} from "node:util";
-import {readEpisodeFeed} from "../../src/cognition/continuous-memory.ts";
-import {STATE,PERSONA,ROOT} from "./identity.mjs";
+import {episodePath,readEpisodeFeed} from "../../src/cognition/continuous-memory.ts";
+import {installation,ROOT} from "./identity.mjs";
 import {digest,owned,exact,record,read,save} from "../io.mjs";
 import {DURATION} from "../hd0/dwelling.mjs";
-import {devices,pocket} from "../hd0/device.mjs";
-import {deviceView} from "./course.mjs";
+import {live,view} from "../hd0/device.mjs";
 import {NAME,PLACES,book,number,readJournal} from "./journal.mjs";
 
 export {digest,owned};
@@ -23,12 +22,12 @@ const exists=path=>!!lstatSync(path,{throwIfNoEntry:false});
 const matches=(data,binding)=>record(data)&&Object.keys(binding).every(k=>data[k]===binding[k]);
 const rootPath=root=>typeof root==="string"?root:root?.root??ROOT;
 
-export function projection(home,root=ROOT){
+export function projection(home,root=ROOT,{state,persona}=installation()){
   // Paths and actor are pinned by the installed identity, never by a request.
   try {
     root=rootPath(root);
-    if(home!==join(root,STATE)||realpathSync.native(home)!==home)return null;
-    const actor=join(root,PERSONA),key=digest(actor);
+    if(home!==join(root,state)||realpathSync.native(home)!==home)return null;
+    const actor=join(root,persona),key=digest(actor);
     const dir=join(root,".local/share/ema/actor-spaces",key),grant=join(dir,"grant.json");
     if(!lstatSync(actor).isDirectory()||realpathSync.native(actor)!==actor||
         realpathSync.native(dir)!==dir||!owned(dir,true)||!owned(grant))return null;
@@ -188,7 +187,7 @@ function roomEvents(retrospect,asOf){
 
 function retainRoom(old,events,asOf){
   // The short retrospective can be consumed before 72h. Only exact canonical
-  // room receipts survive; life events are always rebuilt from the journal.
+  // room receipts survive; World events are always rebuilt from the journal.
   if(!exact(old,["v","actor","space","source","asOf","events","truncated"])||
       typeof old.truncated!=="boolean"||!positive(old.asOf)||old.asOf>asOf||
       !Array.isArray(old.events)||old.events.length>EVENT_LIMIT)return;
@@ -200,7 +199,7 @@ function retainRoom(old,events,asOf){
 }
 
 // Pure evidence projection. A prior export can preserve exact room receipts
-// but can never inject a life row or change the source binding.
+// but can never inject a World row or change the source binding.
 export function timeline(rows,retrospect,now,binding,old=null){
   const asOf=Math.trunc(now*1000),room=roomEvents(retrospect,asOf);
   if(old){
@@ -219,7 +218,7 @@ export function timeline(rows,retrospect,now,binding,old=null){
     }
   }
   const events=recent.sort(newest).slice(0,EVENT_LIMIT).map(([at,key,start,action,outcome])=>({
-    id:"life:"+key,world:"life",startedAt:start*1000,at:at*1000,action,outcome,participant:"self"
+    id:"hd0:"+key,world:"hd0",startedAt:start*1000,at:at*1000,action,outcome,participant:"self"
   }));
   events.push(...room.values());
   events.sort((a,b)=>a.at-b.at||(a.id<b.id?-1:a.id>b.id?1:0));
@@ -242,7 +241,7 @@ function boundTo(l,root) {
 }
 
 function continuous(l,now,root,bound){
-  const [path,binding]=bound,side=join(dirname(path),"continuous-life.json");
+  const [path,binding]=bound,side=episodePath(dirname(path));
   const current=new Set(roomEvents(l.retrospect,Math.trunc(now*1000)).keys());
   let old=null;
   if(exists(side)){
@@ -293,8 +292,8 @@ export function publish(l,now,spoken=null,root=ROOT){
     }
     const ms=Math.trunc(now*1000);
     const data={...binding,...snapshot(l,ms,previous,spoken),
-      writer:basename(dirname(l.home)),media:l.pause || l.prevent || l.pendingLine ? [] : devices(l)};
-    data.current.phone=pocket(l);
+      writer:basename(dirname(l.home)),media:l.pause || l.prevent || l.delivery ? [] : l.view.media};
+    data.current.phone=l.view.phone;
     const use=deviceView(l,ms);
     if(use){
       data.device=use;
@@ -307,4 +306,20 @@ export function publish(l,now,spoken=null,root=ROOT){
     catch { /* Missing, busy or damaged evidence must not block the live view. */ }
     return true;
   } catch {return false;}
+}
+
+const lifted=g=>g.begin+2350;
+export function heldDevice(l,now) {
+  if (l.view.phone==="dry") return;
+  const g=l.glance;
+  if (g && g.begin<=now && now<g.until)
+    return view("phone",g.posted?"posted":now<lifted(g)?"opening":"active",g.begin,g.until);
+
+}
+const observed=(l,now)=>live(l.view.display.home.device,now);
+export const deviceView=(l,now)=>heldDevice(l,now)??observed(l,now);
+export function displayDeadline(l) {
+  const d=l.projected_device;
+  if (!d) return Infinity;
+  return (l.glance && d.phase==="opening" ? lifted(l.glance) : d.until)/1000;
 }

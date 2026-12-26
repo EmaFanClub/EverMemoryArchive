@@ -1,3 +1,12 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
+// Reuse an existing grant-bound file in place. New archives have one neutral feed.
+export function episodePath(directory: string) {
+  const old = join(directory, "continuous-life.json");
+  return existsSync(old) ? old : join(directory, "episodes.json");
+}
+
 /**
  * The unranked reference arm. Every timestamp is Unix ms; at is when the
  * outcome became knowable, NOT a predicted end. Scope comes from a grant,

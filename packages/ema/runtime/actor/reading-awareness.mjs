@@ -1,8 +1,9 @@
 // Compare only the place in view; a missing book never discloses its new
 // location or who moved it. Observing is read-only until the owner commits.
+import { hd0SkillObject } from "../../src/worlds/hd0-actions.ts";
 import { exact, record } from "../io.mjs";
 import { CATALOG, PLACES, nearby, surface, validId } from "../hd0/reading-habitat.mjs";
-import { lingeringCommand, lingeringText } from "../../src/cognition/lingering.ts";
+import { concerns, lingeringText } from "../../src/cognition/lingering.ts";
 
 const AREAS = {night:["night"],sofa:["sofa"],table:["table"],shelf:["shelf","tray"]};
 const sorted = ids => [...new Set(ids)].sort((a,b) => a-b);
@@ -65,44 +66,34 @@ export const perception = {AREAS,clean,snapshot,contents,compare,remember};
 
 // Only small reader facts cross into the shared rules. The passage is supplied
 // solely to check whether a proposed wish copied text that was actually visible.
-const rules = lingeringCommand({op:"catalog"});
-function ask(op,data) {
-  const world = {places:PLACES,catalog:CATALOG.map(({title,version}) => ({title,version}))};
-  return lingeringCommand({op,world,...data});
-}
+const world = () => ({places:PLACES,catalog:CATALOG});
 function scene(l) {
   const h = l.habitat;
   const close = nearby(h).map(b => b.id);
   if (h.hand !== null) close.push(h.hand);
   return {at:h.at,activity:l.activity,close,held:h.hand,edition:l.view.question.book ? l.r.book.edition : null};
 }
-function before(l,p,now,offered=null) {
-  const s = scene(l), r = l.r;
-  const facts = {memory:l.lingering,scene:s,now:Math.trunc(now),wish:p.wish};
-  if (s.activity === "reading" && s.edition) {
-    const {number:page,row,a:offset} = r.cursor;
-    facts.reader = {page,row,offset,clock:r.clock,end:r.end,canNext:r.can_next};
-  }
-  const text = p.wish?.text;
-  if (s.edition && (s.held === null || s.activity === "reading") && typeof text === "string") {
-    const n = [...text.trim()].length;
-    if (n >= 10 && n <= 42) facts.span = r.spanText??r.span();
-  }
-  if (offered != null) {
-    const keys = offered instanceof Map ? offered.keys() : offered[Symbol.iterator] ? offered : Object.keys(offered);
-    facts.shown = Object.fromEntries(Array.from(keys,k => [k,null]));
-  }
-  return ask("before",facts);
+export function impression(p) {
+  const target=hd0SkillObject(p.action)?.id;
+  return p.os && concerns.targets.has(target) ? {text:p.os,target} :
+    p.os && p.action==="take" ? {text:p.os,book:p.index} : undefined;
+}
+function before(l,note,now,shown) {
+  const s=scene(l),r=l.r;
+  const reader=s.activity==="reading" && s.edition ?
+    {page:r.cursor.number,row:r.cursor.row,offset:r.cursor.a,clock:r.clock,end:r.end,canNext:r.can_next} : undefined;
+  const span=note?.text && s.edition ? r.spanText??r.span() : undefined;
+  return concerns.before(l.lingering,s,Math.trunc(now),world(),note,shown,reader,span);
 }
 function commit(l,observation,now) {
-  l.lingering = ask("commit",{observation,scene:scene(l),now:Math.trunc(now),revision:l.habitat.revision});
+  l.lingering = concerns.commit(observation,scene(l),Math.trunc(now),world(),l.habitat.revision);
 }
+const live=(memory,now)=>concerns.live(memory,Math.trunc(now),world());
 export const lingering = {
-  WISH_SPAN:rules.wish, TRACE_SPAN:rules.pause, TARGETS:new Set(rules.targets),
-  safe:lingeringText, paper:book => ask("paper",{book}),
-  live:(memory,now) => ask("live",{memory,now:Math.trunc(now)}),
-  present:(entry,now) => ask("present",{entry,now:Math.trunc(now)}),
-  question:(l,now) => ask("question",{memory:l.lingering,scene:scene(l),now:Math.trunc(now)}),
+  WISH_SPAN:concerns.spans.wish, TRACE_SPAN:concerns.spans.pause, TARGETS:concerns.targets,
+  safe:lingeringText, paper:book => concerns.paper(book,world()), live,
+  present:(entry,now) => concerns.present(entry,Math.trunc(now),world()),
+  question:(l,now) => concerns.recall(live(l.lingering,now),scene(l),Math.trunc(now),world()),
   scene,before,commit,
 };
 
@@ -122,7 +113,8 @@ export function retireShelf(snapshot) {
     }
 }
 
-export function readingNote(l,{action,note:text,line},at) {
+export function readingNote(l,{action,os:text},at) {
+  let line=l.r.cursor.row;
   if (action!=="read" || !Number.isInteger(line) || line<0 || !l.view.question.lines[line] ||
       typeof text!=="string" || /[<>]|https?:|www\./iu.test(text)) return;
   const chars=[...text];

@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { startActor } from "../dist/life-runtime/life/managed.mjs";
+import { startActor } from "../../ema/runtime/actor/managed.mjs";
 import { mkdtempDisposableSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -178,7 +178,7 @@ it("routes a paired Room's first sip to the same actor without a second near or 
   const directory=join(root.path,"personas","iris"), key=actorDigest(directory), privateDir=join(root.path,"spaces",key);
   mkdirSync(privateDir,{recursive:true,mode:0o700});
   const binding={directory,privateDir,project:"default_project",space:"studio:chat",source,key,persona:"iris"};
-  const brain=vi.fn(async (_:any)=>({plan:{action:"attention",focus:"stay"}}));
+  const brain=vi.fn(async (_:any)=>({action:{speech:"",focus:"stay"}}));
   const fail=vi.fn();
   const boot=()=>startActor(home,binding,brain,()=>true,()=>{},fail,world.openScene);
   let actor: Awaited<ReturnType<typeof boot>>;
@@ -214,8 +214,8 @@ it("routes a paired Room's first sip to the same actor without a second near or 
     expect(await send({op:"serve",skill:"drink"})).toMatchObject({ok:true});
     expect(brain).not.toHaveBeenCalled();
     await vi.waitFor(()=>expect(brain).toHaveBeenCalledTimes(1),{timeout:5000});
-    expect(brain.mock.calls[0][0]).toMatchObject({event:"presence",window:true,
-      nearbyChanges:[{object:"tea",via:["delivery"]}]});
+    expect(brain.mock.calls[0][0]).toMatchObject({event:"presence",facts:{
+      nearbyChanges:[{object:"tea",via:["delivery"]}]}});
     const frame=await send({op:"read"});
     expect(frame).toMatchObject({status:"ready",timing:{next}});
     expect(JSON.stringify(frame)).not.toMatch(/associationBook|handoffs|observed|onMind/);

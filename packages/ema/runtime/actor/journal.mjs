@@ -74,7 +74,7 @@ export function choice(plan){
     ...(one(plan.touch,CLOSE)?{touch:plan.touch}:{}),...(plan.publicLine?{wantsSpeech:true}:{}),
     focus:one(plan.focus,["stay","listen","glance"]),to:one(plan.to,PLACES),
     book:["take","lower"].includes(action)?book(plan.index):null,
-    item:action==="open"?number(plan.index,4):null,seconds:number(plan.seconds,43200),
+    item:action==="open"?number(plan.index,4):null,
     untilEnd:plan.untilEnd===true};
 }
 
@@ -197,7 +197,7 @@ export class Journal {
   }
 
   // A broker receipt has no public correlation ID. Never match it to a
-  // nearby life turn, advance the decision cursor, or wait for a reflection.
+  // nearby turn, advance the decision cursor, or wait for a reflection.
   witnessed(input){
     const row=planEvidence(input,ROOM);
     if(!row)return false;
@@ -268,36 +268,19 @@ export class Journal {
     for(const [key,row] of Object.entries(q.onMind??{}).slice(0,5)){
       this.data.recall.push(recall(row));
       // Edition identifiers are only needed in RAM, to recognize resumption.
-      this.refs.push([key,l.lingering?.[key]?.edition]);
+      this.refs.push(l.lingering?.[key]?.edition);
     }
     this.checkpoint("model");
   }
 
-  course(a,company,extra){
-    if(!this.data||!record(a))return;
-    const change=one(a.change,["none","wait","offered","formed","replaced","attempt","dropped","unavailable"]);
-    if(!change||!one(company,["unknown","away","occupied","near","present"]))return;
-    const d={change,company,opening:extra===true};
-    for(const k of ["source","ref","replaces","duration","delay"])if(number(a[k]))d[k]=a[k];
-    if(one(a.goal,["formed","dropped","chosen","possible","blocked"]))d.goal=a.goal;
-    if(d.goal&&one(a.goalAction,ACTIONS)&&number(a.goalSource)){
-      d.goalAction=a.goalAction;d.goalSource=a.goalSource;
-      if(number(a.goalReplaces))d.goalReplaces=a.goalReplaces;
-    }
-    if(one(a.channel,["outside","voice","motion"]))d.channel=a.channel;
-    if(Array.isArray(a.media))d.media=pick(["phone","computer"],a.media);
-    const m=a.medium;
-    if(d.channel==="outside"&&record(m)&&d.media?.includes(m.via)&&number(m.started)&&
-        one(m.attention,["foreground","alongside"])){
-      d.medium={via:m.via,started:m.started,travel:m.travel===true,attention:m.attention};
-    }
-    this.data.course=d;
+  openDevice({via,started}) {
+    if (this.data) this.data.outbound={via,started};
   }
 
   access(key,trace,l){
     return update(this,key,p=>{
-      const d=p.course,m=d?.medium;
-      if(!m||Object.hasOwn(d,"delivery")||m.started!==trace.started||m.via!==trace.via)return false;
+      const m=p.outbound;
+      if(!m||Object.hasOwn(m,"delivery")||m.started!==trace.started||m.via!==trace.via)return false;
       let previous=m.started;
       for(const k of ["taken","opened"]){
         const stamp=number(trace[k]);
@@ -316,8 +299,8 @@ export class Journal {
 
   delivery(key,status,at){
     return update(this,key,p=>{
-      const d=p.course;
-      if(d?.channel!=="outside"||Object.hasOwn(d,"delivery")||
+      const d=p.outbound??p.course; // An interrupted send may predate the archive migration.
+      if(!d||Object.hasOwn(d,"delivery")||
           !one(status,["cancelled","uncertain","sent"]))return false;
       d.delivery=status;
       if(number(at))d.reported=at;
@@ -325,24 +308,11 @@ export class Journal {
     });
   }
 
-  associated(a){
-    if(!this.data||!record(a))return;
-    const change=one(a.change,["created","forgotten","kept","none","ignored"]);
-    if(!change)return;
-    const kinds=["weather","person","object","memory"];
-    const recalled=list(a.recalled,2)
-      .filter(x=>record(x)&&number(x.id)&&[1,2].includes(x.depth))
-      .map(({id,depth,via})=>({id,depth,via:pick(kinds,via)}));
-    if(recalled.length||change!=="none"){
-      this.data.weave={change,id:number(a.id),kinds:pick(kinds,a.kinds),recalled};
-    }
-  }
-
   reviewed(meta){
-    // This is owner metadata, never plan.review. Keep a finite schema even if
+    // This is owner metadata, never the private thought. Keep a finite schema even if
     // a future owner adds private fields to the acknowledgement.
     const events=list(meta.events,4).map(e=>({
-      source:one(e.source,["life","room","home"]),action:one(e.action,[...ACTIONS,...ROOM]),
+      source:one(e.source,["hd0","room","home"]),action:one(e.action,[...ACTIONS,...ROOM]),
       status:one(e.status,["applied","page_end","last_line","completed","cancelled","failed","rejected","unconfirmed"]),
       at:number(e.at),turn:number(e.turn),used:e.used===true
     }));
@@ -350,17 +320,13 @@ export class Journal {
       effect:one(meta.effect,["offered","echo","release"]),wishes:list(meta.wishes,3).filter(v=>number(v))};
   }
 
-  selected(plan,audit){
+  selected(plan){
+    if(!this.data)return;
     this.data.plan=choice(plan);
-    // Checkpoint the reference, not a new intention. If execution fails or the
-    // host stops here it did not consume the goal, and no effect is confirmed.
-    if(audit?.goal==="chosen"&&number(audit.goalSource)&&audit.goalSource<this.key&&
-       audit.goalAction===this.data.plan?.action&&this.data.sense?.actions?.includes(audit.goalAction))
-      this.data.trySource=audit.goalSource;
     this.checkpoint("execute");
   }
 
-  finish(l,now,status,edit=null){
+  finish(l,now,status){
     if(this.key==null)return;
     const d=this.data;
     Object.assign(d,{end:Math.trunc(now),after:location(l),next:l.prevent?null:Math.trunc(l.next),
@@ -376,10 +342,9 @@ export class Journal {
         d.execution={action:one(job.id,IDS),start:number(job.start),until:number(job.end),stage:"started"};
       }
       if(!["visit","call","ambient"].includes(d.trigger)){
-        for(const [i,[key,edition]] of this.refs.entries()){
+        for(const [i,edition] of this.refs.entries()){
           const row=d.recall[i];
-          if(edit&&key===edit[0])row.follow=edit[1]!=null?"changed":"released";
-          else if(row.kind==="reading"&&l.activity==="reading"&&edition===l.r.book.edition)row.follow="resumed";
+          if(row.kind==="reading"&&l.activity==="reading"&&edition===l.r.book.edition)row.follow="resumed";
           else if(row.kind==="desk"&&l.activity==="browsing")row.follow="resumed";
           else row.follow=row.kind==="wish"?"no_link":"not_resumed";
         }

@@ -116,8 +116,9 @@ test("Busy means defer, not forget. Removing the shared sense drops even an unsp
 test("Choosing to finish the page defers a weak cluster, not a current concern", async () => {
   for (const related of [false,true]) await withRoom(async r => {
     const {l}=r;
-    await l.run_plan({action:"read",seconds:600,untilEnd:true,
-      ...(related && {wish:{text:"读完了再看看光线",target:"lamp"}})},T);
+    if (related) l.lingering={w1:{kind:"wish",born:T-1,text:"读完了再看看光线",target:"lamp"}};
+    await l.perform({action:"read",untilEnd:true},T);
+    const next=l.next;
     assert.ok(l.until);
     await r.near(1); await r.serve(2,"lamp_dim"); await r.serve(3,"curtain_open");
     assert.equal(l.attention.next(l,T+4).at,related?T+5:l.next);
@@ -126,7 +127,7 @@ test("Choosing to finish the page defers a weak cluster, not a current concern",
     if (related) assert.deepEqual(r.calls[0].nearbyChanges[0].via,["concern"]);
     else assert.equal(l.question(T+6).nearbyChanges.length,2);
     assert.equal(l.activity,"reading");
-    assert.equal(l.next,T+600);
+    assert.equal(l.next,next);
   },{reading:true});
 });
 
@@ -135,9 +136,9 @@ test("An imminent scheduled turn gets nearby facts without a second debit", () =
     const {l} = r;
     await r.serve(0,"brew"); await r.near(1); await r.serve(2,"drink");
     l.next = T+7;
-    l.brain = q => {
-      const answer = r.brain(q);
-      Object.assign(answer.plan,{action:"rest",seconds:180});
+    l.respond = q => {
+      const answer = r.observe(q);
+      answer.action.intent="rest";
       return answer;
     };
     await r.near(6);
@@ -184,7 +185,7 @@ for (const reason of ["gone","chat","changed","slow","invalid","restart","sleep"
     await r.tea();
     r.action = reason === "invalid" ? "hug" : "refill";
     const gate=Promise.withResolvers(), started=Promise.withResolvers();
-    l.brain=async q=>{ started.resolve(); await gate.promise; return r.brain(q); };
+    l.respond=async q=>{ started.resolve(); await gate.promise; return r.observe(q); };
     const thinking=r.tick(6);
     let closing;
     try {
@@ -227,9 +228,9 @@ test("A foreground turn settles once, without a second heartbeat or a second jou
 test("A rejected or unpriced answer cannot escape or release its reservation; overuse blocks further work", async () => {
   for (const reason of ["reject","missing","over"]) await withRoom(async r => {
     await r.tea();
-    r.l.brain = async () => {
+    r.l.respond = async () => {
       if (reason === "reject") throw Error("offline");
-      if (reason === "missing") return {plan:attention().plan};
+      if (reason === "missing") return {action:attention().action};
       return {...attention(),usage:{cache_read:0,cache_write:0,output:20000}};
     };
     await r.tick(6);

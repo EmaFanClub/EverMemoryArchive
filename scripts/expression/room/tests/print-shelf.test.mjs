@@ -28,8 +28,8 @@ test("a local actor has an empty shelf, not a copy of the rehearsal or remote sh
 });
 
 test("the public copy is complete, verified, and not packaged with the fixtures",
-  {skip: !process.env.LIFE_SHELF}, async () => {
-    const {id}=residentIdentity, doc=printShelf(process.env.LIFE_SHELF,id);
+  {skip: !process.env.EMA_HD0_SHELF}, async () => {
+    const {id}=residentIdentity, doc=printShelf(process.env.EMA_HD0_SHELF,id);
     const b=doc.entries[0];
     assert.equal(b.paper.length,51);
     assert.equal(b.author,"庐隐");

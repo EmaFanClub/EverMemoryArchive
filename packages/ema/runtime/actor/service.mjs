@@ -2,28 +2,26 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual as same } from "node:util";
-import { resumeAttention, planInterval, planDeadline, pageDeadline } from "../../src/cognition/attention.ts";
-import { acquireLifeLease } from "../../src/life-lease.ts";
-import { read, save, record, reject } from "../io.mjs";
-import { perception, lingering, readingNote, retireShelf } from "./reading-awareness.mjs";
+import { resumeAttention, attentionDeadline, pageDeadline } from "../../src/cognition/attention.ts";
+import { acquireArchiveWriter } from "../../src/archive-writer.ts";
+import { readAssociations } from "../../src/cognition/semantic-memory.ts";
+import { read, save, record, reject, digest } from "../io.mjs";
+import { perception, lingering, impression, readingNote, retireShelf } from "./reading-awareness.mjs";
 import { worldCheckpoint } from "../hd0/checkpoint.mjs";
-import { Energy } from "./energy.mjs";
 import { FAULTS, Journal, reflection, continuity } from "./memory.mjs";
-import { Attention } from "./attention.mjs";
-import { Contact } from "./contact.mjs";
-import * as course from "./course.mjs";
-import { focus } from "./decision.mjs";
+import { Attention, focus } from "./attention.mjs";
+import { Contact, company } from "./contact.mjs";
 
 const clock=()=>Date.now()/1000;
 const defaults=()=>({
   fault:null,until:false,last_call:0,errors:0,seen:[],outcome:"",prevent:false,
   memo:null,lingering:{},sight:{},last_attention:0,last_visit:0,retrospect:{},pulseSlots:[],attended:[],
-  associations:{},course:{},courseTurn:0,offeredIdea:0,lineAttempt:0,departed:0,
+  outbound:null,lineAttempt:0,departed:0,
 });
 const keys=[...Object.keys(defaults()),"next"];
 export class ActorRuntime {
   static async open(home,now=clock(),options={}) {
-    const lease=acquireLifeLease(home);
+    const lease=acquireArchiveWriter(home);
     let l;
     try {
       const file=join(home,"resume.json"), saved=read(file,null);
@@ -49,15 +47,22 @@ export class ActorRuntime {
         .slice(-24).map(({key,until})=>({key,until}));
       l.journal=new Journal(home,now);
       options.restore?.(l,saved,now);
-      course.recover(l,now);
+      // Interrupted device work is a receipt, never something to replay.
+      const old=saved?.course?.scope===l.scope && saved.course.last;
+      const pending=l.outbound ?? (old?.via && old.result==="attempt" &&
+        {key:saved.courseTurn,phase:old.phase});
+      if (pending) {
+        const status=pending.phase==="submitting"?"uncertain":"cancelled";
+        l.journal.safe(l.journal.delivery,pending.key,status,Math.floor(now));
+        l.outbound=null;
+      }
       l.receive(l.view,now);
       const last=l.dwelling.last;
       if (!l.view.events.length && last?.key) l.journal.safe(l.journal.result,last);
-      if (l.view.catalogChanged || l.view.events.length) l.persist();
+      if (pending || saved?.course || l.view.catalogChanged || l.view.events.length) l.persist();
       return l;
     } catch (error) {
       await l?.scene?.close().catch(()=>{});
-      l?.energy?.close();
       lease.close();
       throw error;
     }
@@ -66,7 +71,7 @@ export class ActorRuntime {
   constructor(home,now,opts,lease) {
     if (!lease) throw Error("lease required");
     this.home=home;
-    this.scope=opts.scope??course.SCOPE;
+    this.scope=opts.scope;
     this.binding=opts.binding;
     this.active=opts.active;
     this.report=opts.report;
@@ -75,13 +80,13 @@ export class ActorRuntime {
     this.store=join(home,"resume.json");
     this.seq=read(this.out).seq??0;
     Object.assign(this,defaults(),{next:resumeAttention(now),pause:"",notice:"",projected:0,
-      channel:null,pendingLine:null,glance:null});
+      channel:null,delivery:null,glance:null});
     this.clock=opts.clock??clock;
-    this.brain=opts.brain??(()=>{throw Error("missing planner")});
-    this.contact=new Contact(opts.eyes);
+    this.observe=opts.observe;
+    this.idleUntil=opts.idleUntil;
+    this.contact=new Contact();
     this.attention=new Attention();
     this.turn=null;
-    this.energy=opts.binding ? null : new Energy(home);
   }
 
   // Projection only. No physical reducer is constructed in the actor process.
@@ -102,6 +107,18 @@ export class ActorRuntime {
         !Number.isSafeInteger(this.errors) || this.errors<0) throw Error("bad checkpoint");
     this.next=resumeAttention(now,{next:Math.ceil(this.next),pending});
     this.sight=perception.clean(this.sight);
+    if (this.binding && saved.associations) {
+      const {persona,project,space}=this.binding;
+      const scope=digest(JSON.stringify(["personas/"+persona,project,space,"hd0"]));
+      const graph=readAssociations({scope,now:Math.floor(now),graph:saved.associations,cues:[]});
+      if (graph.links.length) this.associations=graph;
+    }
+    const prior=saved.course?.scope===this.scope && saved.course.social;
+    if (prior && lingering.safe(prior.theme) && Number.isSafeInteger(prior.born) && prior.born<=now &&
+        now-prior.born<86400 && record(this.lingering)) {
+      const key="w"+prior.born.toString(16);
+      this.lingering[key]??={kind:"wish",text:prior.theme,born:prior.born};
+    }
     this.lingering=lingering.live(this.lingering,now);
     if (pending) {
       this.until=false;
@@ -132,6 +149,7 @@ export class ActorRuntime {
     const data=Object.fromEntries(keys.map(k=>[k,this[k]]));
     if (this.binding) data.source=this.binding.source;
     if (this.legacy) data.legacy=this.legacy;
+    if (this.associations?.links.length) data.associations=this.associations;
     save(this.store,{...this.view.state,...data,pending:!!this.pause});
     if (!this.pause && !this.turn) this.publish(this.clock());
   }
@@ -147,11 +165,11 @@ export class ActorRuntime {
   async #interact(req,now) {
     const {op}=req;
     if (this.closed || (this.turn && op!=="serve" && op!=="view")) return reject("busy");
-    if (op==="medium" && (this.prevent || this.pendingLine)) return reject("busy");
+    if (op==="medium" && (this.prevent || this.delivery)) return reject("busy");
     const change=(op==="house"||op==="select") && (req.skill??req.selection?.id)!=="break_activity";
     const j=change ? this.journal.fork() : null;
     if (change) j.safe(j.begin,this,now,"studio");
-    const held=op==="view" || op==="select" ? course.heldDevice(this,Math.trunc(now*1000)) : undefined;
+    const held=op==="view" || op==="select" ? continuity.heldDevice(this,Math.trunc(now*1000)) : undefined;
     const result=await this.command({op,held,key:change?j.key:null,req:req.selection??req},now);
     if (result?.ok && !result.duplicate && op!=="view") {
       if (op==="seat" || change) this.until=false;
@@ -173,28 +191,26 @@ export class ActorRuntime {
   }
   emit(now) {
     this.emitted=now;
-    this.contact.view.sweep(this,now);
     const {home,...display}=structuredClone(this.view.display), waking=continuity.respond_in_bed(this,home,now);
     const pulse=this.attention.status(this,now);
     if (pulse) home.pulse=pulse;
-    const medium=course.deviceView(this,Math.trunc(now*1000));
+    const medium=continuity.deviceView(this,Math.trunc(now*1000));
     if (medium) home.device=medium;
     else delete home.device;
     const changed=waking||!same(this.projected_device,medium);
     this.projected_device=medium;
-    const planner=this.health();
-    this.report?.({activity:this.dwelling.current?.id??this.activity,nextAt:this.next,planner:planner.mode,reason:planner.fault??undefined});
-    const frame={schema:1,at:Math.trunc(now),seq:++this.seq,status:["blocked","deferred"].includes(planner.mode)?"deferred":"active",
-      activity:this.activity,planner,home,...display,since:this.since,next_at:Math.trunc(this.next),
-      untilEnd:this.until,history:this.history,budget:this.energy?.meter(now),memo:this.memo,bili:this.bili,busy:this.pause,notice:this.notice||this.view.state.notice};
+    const attention=this.health();
+    this.report?.({activity:this.dwelling.current?.id??this.activity,nextAt:this.next,attention:attention.mode,reason:attention.fault??undefined});
+    const frame={schema:1,at:Math.trunc(now),seq:++this.seq,status:["blocked","deferred"].includes(attention.mode)?"deferred":"active",
+      activity:this.activity,attention,home,...display,since:this.since,next_at:Math.trunc(this.next),
+      untilEnd:this.until,history:this.history,memo:this.memo,bili:this.bili,busy:this.pause,notice:this.notice||this.view.state.notice};
     save(this.out,frame);
     this.viewer?.(frame);
     if (!this.pause && (changed || now-this.projected>=(this.glance?3:55))) this.publish(now);
   }
   actions() { return this.view.question.allowed; }
   question(now,turn) {
-    const q=structuredClone(this.view.question), m=this.energy?.meter(now);
-    if (m) q.budgetCNY={剩余元:m.left,饥饿百分比:m.hunger,本次上限元:this.energy.ceiling,距重置分钟:Math.floor((m.renew-now)/60)};
+    const q=structuredClone(this.view.question);
     if (this.notice) q.notice=this.notice;
     q.previous=q.book?this.memo:null;
     q.habitat.changes=perception.compare(this.sight,perception.snapshot(this.habitat));
@@ -205,24 +221,49 @@ export class ActorRuntime {
     return q;
   }
 
-  async run_plan(p,now,{offered,interval,serial=this.dwelling.rev}={}) {
-    const seconds=interval??planInterval(p);
-    const before=perception.snapshot(this.habitat);
-    const thoughts=lingering.before(this,p,now,offered);
-    const memo=readingNote(this,p,now);
-    const {action,to,index,untilEnd,target,revision=this.habitat.revision}=p;
-    const reading=await this.command({op:"perform",req:{action,to,index,untilEnd,target,revision},
-      seconds,serial,key:this.journal.key},now);
-    this.notice="";
-    if (memo) this.memo=memo;
-    this.until=reading!=null;
-    this.next=planDeadline(seconds,{now,reading});
-    this.outcome=action;
-    lingering.commit(this,thoughts,now);
-    perception.remember(this.sight,before);
-    if (["take","put","lower","moveVase"].includes(action))
-      perception.remember(this.sight,perception.snapshot(this.habitat));
-    return interval==null ? thoughts[3] : [thoughts[3],reading];
+  async apply(step,clock) {
+    const {q,serial,revision,session,view}=this.turn, j=this.journal;
+    const {action,via,text,os}=step;
+    const now=clock();
+    if (revision!==this.habitat.revision || serial!==this.dwelling.rev) throw Error("stale");
+    j.safe(j.selected,step);
+    let status="ok";
+    if (via) {
+      if (this.turn.interrupted) status="expired";
+      else if (!await this.channel.start(this,via,text,revision,now,company(this,now))) throw Error("action");
+      this.until=false;
+    } else {
+      const before=perception.snapshot(this.habitat);
+      const thoughts=lingering.before(this,impression(step),now,view.outgoing?{}:q.onMind);
+      const memo=readingNote(this,step,now);
+      const review=!view.outgoing && reflection.accept(this,q,thoughts.concern?undefined:os,j.key);
+      let reading;
+      if (action!=="attention") {
+        const {to,index,untilEnd,target}=step;
+        reading=await this.command({op:"perform",req:{action,to,index,untilEnd,target,revision},serial,key:j.key},now);
+        this.until=reading!=null;
+        this.outcome=action;
+        this.notice="";
+      }
+      if (memo) this.memo=memo;
+      const at=clock();
+      if (!view.outgoing) {
+        lingering.commit(this,thoughts,at);
+        if (this.turn.recalled) this.associations=this.turn.recalled;
+        const info=reflection.commit(this,review,at,q);
+        if (info) j.safe(j.reviewed,info);
+        if (this.contact.session===session) this.contact.commit(this,q,step,at);
+      }
+      perception.remember(this.sight,before);
+      if (["take","put","lower","moveVase"].includes(action))
+        perception.remember(this.sight,perception.snapshot(this.habitat));
+      if (action!=="attention" && !this.dwelling.current) this.record(action,"applied",at,"hd0",j.key);
+      if (reading) this.next=attentionDeadline(at,0,undefined,reading);
+    }
+    const at=clock(), end=this.dwelling.current?.end;
+    if (!this.until || this.next<=at) this.next=attentionDeadline(at,this.idleUntil(at),end);
+    this.persist();
+    return status;
   }
   move_book(req,now) { return this.#using(()=>this.#moveBook(req,now)); }
   async #moveBook(req,now) {
@@ -269,8 +310,9 @@ export class ActorRuntime {
     if (!this.fail || this.closed || this.#active) return;
     const now=this.clock();
     const {at}=this.attention.next(this,now);
-    const wake=Math.min(at,course.deadline(this));
-    const next=Math.min(wake,this.emitted+(this.viewer?25:55),course.displayDeadline(this));
+    // An expired device may be available again. Refresh its World projection too.
+    const wake=Math.min(at,this.delivery?.at??Infinity,continuity.displayDeadline(this));
+    const next=Math.min(wake,this.emitted+(this.viewer?25:55));
     if (next===this.alarm) return;
     clearTimeout(this.timer);
     this.alarm=next;
@@ -292,11 +334,17 @@ export class ActorRuntime {
   // They supersede a pending distraction, never enqueue an extra inference.
   input(ref,stage) {
     this.attention.input(ref,stage);
-    if (this.attention.foreground.size && this.turn?.kind==="ambient") this.turn.interrupted=true;
+    if (this.attention.foreground.size) {
+      if (this.turn?.kind==="ambient" || this.turn?.view?.outgoing) this.turn.interrupted=true;
+      if (this.delivery) {
+        this.delivery.interrupted=true;
+        this.delivery.at=this.clock();
+      }
+    }
     this.arm();
   }
 
-  async step(now,clock,invited=false) {
+  async step(now,clock) {
     if (this.closed || this.turn || this.stepping) return;
     return this.#using(async()=>{
       this.stepping=true;
@@ -306,11 +354,9 @@ export class ActorRuntime {
         this.contact.available(this,now);
         await this.command({op:"sense"},now);
         if (this.closed) return;
-        if (!invited) await course.dispatch(this,now);
-        const {at,trigger,idea}=this.attention.next(this,now);
-        if (invited && !this.prevent && !this.dwelling.current && !this.attention.foreground.size)
-          return await focus(this,"timer",now,clock);
-        if (at<=now && !invited) return await focus(this,trigger,now,clock,idea);
+        if (this.delivery) await this.delivery.advance(now,company(this,now));
+        const {at,trigger}=this.attention.next(this,now);
+        if (at<=now) return await focus(this,trigger,now,clock);
         this.emit(now);
       } finally { this.stepping=false; }
     });
@@ -324,6 +370,6 @@ export class ActorRuntime {
     clearTimeout(this.timer);
     if (this.#active) await new Promise(resolve=>{this.#drained=resolve;});
     try { if (!this.active || this.active()) this.persist(); }
-    finally { try { await this.scene.close(); } finally { this.energy?.close(); this.lease.close(); } }
+    finally { try { await this.scene.close(); } finally { this.lease.close(); } }
   }
 }

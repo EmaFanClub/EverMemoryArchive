@@ -262,16 +262,15 @@ test("local evidence validates IDs and distinguishes reorder, shift and first re
 test("the shared rules receive only visible facts; copied passages and unoffered edits do not survive", t => {
   loadLibrary({directory:temp(t)});
   const l = {r:new Room(null,{book:fixtureBook()}),habitat:habitat.initial(),activity:"reading",lingering:{},view:{question:{book:["fixture"]}}};
-  const observed = lingering.before(l,{wish:{text:l.r.span().slice(0,15)}},100);
-  assert.equal(observed[3],null);
+  const observed = lingering.before(l,{text:l.r.span().slice(0,15)},100);
+  assert.equal(observed.concern,null);
   assert.ok(!JSON.stringify(observed).includes("line one"));
   assert.equal(lingering.paper(false),false);
   assert.equal(lingering.safe("https://example.invalid"),null);
   l.lingering.w1 = {kind:"wish",text:"留意细雨",born:90};
   l.activity="resting";
-  const plan={wish:{ref:"w1",drop:true}};
-  assert.equal(lingering.before(l,plan,100,[])[3],null);
-  assert.deepEqual(lingering.before(l,plan,100,{w1:{}})[3],["w1",null]);
-  assert.deepEqual(lingering.before(l,plan,100,new Set(["w1"]))[3],["w1",null]);
+  const attempt=lingering.before(l,{ref:"w1",drop:true},100,{w1:{}});
+  assert.equal(attempt.concern,null);
+  assert.equal(attempt.memory.w1.text,"留意细雨");
   assert.equal(l.lingering.w1.seen,undefined);
 });

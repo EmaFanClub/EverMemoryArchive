@@ -82,20 +82,20 @@ test("a book put away before shutdown recovers its paper mark when taken later",
   assert.ok(a.r.turn(1));
   a.r.clock=.75;
   const expected=cursor(a);
-  await a.run_plan({action:"put",seconds:60},now);
-  await a.run_plan({action:"take",index:2,seconds:60},now);
-  await a.run_plan({action:"put",seconds:60},now);
+  await a.perform({action:"put",seconds:60},now);
+  await a.perform({action:"take",index:2,seconds:60},now);
+  await a.perform({action:"put",seconds:60},now);
   await a.close();
   save(a.r.file,{});
   const b=await open();
-  await b.run_plan({action:"take",index:1,seconds:60},now);
+  await b.perform({action:"take",index:1,seconds:60},now);
   assert.deepEqual(cursor(b),expected);
 });
 
 test("a pending restart cancels the old page-end alarm but keeps the later deadline",async t=>{
   const book=fixtureBook("最后一行。");
   const open=session(t), a=await open({book});
-  await a.run_plan({action:"read",untilEnd:true},now);
+  await a.perform({action:"read",untilEnd:true},now);
   a.last_call=now-240;
   a.r.clock=a.r.duration-.1;
   await a.close();

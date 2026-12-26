@@ -126,27 +126,41 @@ export function textWorldHint(frame: WorldState): string {
   ].filter(Boolean).join("\n");
 }
 
-/** Decode one top-level selection, never prose. The host still has to check
- * revision and availability. Only the delivery backend interprets a cue. */
+/** Studio and a quiet moment use the same Action. Only an id from the
+ * current observation is executable. Speech, OS and model metadata never are. */
+export type WorldAction = {
+  intent?: string; speech: string; os?: string; cue?: string;
+};
+
+function parseAction(raw: string): WorldAction | undefined {
+  const m = /^(?:<OS>([^<>]*)<\/OS>\s*)?<Action(?:\s+([^<>]*))?>([^<>]*)<\/Action>$/u.exec(raw.trim());
+  if (!m) return;
+  const [, os, attrs = "", speech] = m;
+  const result: WorldAction = { speech: speech.trim() };
+  if (os?.trim()) result.os = os.trim();
+  for (const token of attrs.trim().split(/\s+/u).filter(Boolean)) {
+    const pair = /^(intent|cue)="([^"]+)"$/u.exec(token);
+    if (!pair || Object.hasOwn(result, pair[1])) return;
+    const [, key, id] = pair;
+    if (key === "intent" && identifier(id)) result.intent = id;
+    else if (key === "cue" && /^[a-z]+\.[a-z]+$/u.test(id)) result.cue = id;
+    else return;
+  }
+  return result;
+}
+
+export function readWorldAction(raw: string, offers: readonly WorldObjectRef[]): WorldAction | undefined {
+  const action = parseAction(raw);
+  return action?.intent && !offers.some(o => o.id === action.intent) ? undefined : action;
+}
+
 export function textWorldEnvelope(raw: string, frame?: WorldState): { raw: string; choice?: string } {
-  const m = /^(?:(<OS>[^<>]*<\/OS>)\s*)?<Action\s+([^<>]+)>([^<>]*)<\/Action>$/u.exec(raw.trim());
-  if (!m) return { raw };
-  const [, os = "", attrs, speech] = m;
-  const clean = (cue = "") => os + "<Action" + cue + ">" + speech + "</Action>";
-  let intent: string | undefined;
-  let cue = "";
-  for (const token of attrs.trim().split(/\s+/u)) {
-    const selection = /^intent="([^"]*)"$/u.exec(token);
-    if (selection && intent === undefined) intent = selection[1];
-    else if (!cue && /^cue="[a-z]+\.[a-z]+"$/u.test(token)) cue = " " + token;
-    else return { raw: clean() };
-  }
-  if (intent === undefined) return { raw };
-  const normalized = clean(cue);
-  if (!speech.trim() || !identifier(intent) || !frame?.offers.some(offer => offer.id === intent)) {
-    return { raw: normalized };
-  }
-  return { raw: normalized, choice: intent };
+  const action = parseAction(raw);
+  // A bad selection cannot act, but Studio can still present ordinary speech.
+  const clean = raw.trim().replace(/^(?:(<OS>[^<>]*<\/OS>)\s*)?<Action\s+[^<>]*>([^<>]*)<\/Action>$/u,
+    (_, os = "", speech) => os + "<Action" + (action?.cue ? ' cue="' + action.cue + '"' : "") + ">" + speech + "</Action>");
+  return action?.intent && action.speech && frame?.offers.some(o => o.id === action.intent)
+    ? { raw: clean, choice: action.intent } : { raw: clean };
 }
 
 type Receipt = { turn: string; id: string; stage: "started" | "completed" | "cancelled" };

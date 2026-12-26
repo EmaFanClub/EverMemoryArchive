@@ -66,12 +66,12 @@ function allowed(caller: CliCommandCaller, cfg: EmaGlobalConfig) {
 
 // Return only bounded status fields. A host failure must not hide a committed
 // persona, expose its private state, or turn an inspection into a restart.
-async function lifeResult(
+async function actorResult(
   host: TeacherHost | undefined,
   id: string,
   change?: { action: "create" | "setEnabled"; enabled: boolean },
 ): Promise<ActorStatus> {
-  if (!host) return { state: "offline", reason: "runtime_missing" };
+  if (!host) return { state: "offline", reason: "host_missing" };
   try {
     let status: ActorStatus;
     if (change?.action === "create") {
@@ -81,7 +81,7 @@ async function lifeResult(
       if (change && MANAGED_STATES.has(status.state))
         status = await host.setEnabled(id, change.enabled);
     }
-    const { state, reason, nextAt, activity, planner } = status;
+    const { state, reason, nextAt, activity, attention } = status;
     if (state !== "unmanaged" && !MANAGED_STATES.has(state))
       return { state: "offline", reason: "disconnected" };
     const tag = (value?: string) =>
@@ -91,7 +91,7 @@ async function lifeResult(
       reason: tag(reason),
       nextAt: Number.isSafeInteger(nextAt) ? nextAt : undefined,
       activity: tag(activity),
-      planner: tag(planner),
+      attention: tag(attention),
     };
   } catch {
     return { state: "offline", reason: "disconnected" };
@@ -182,9 +182,9 @@ async function execute(
     (verb !== "create" && [name, owner, summary, tone].some((v) => v !== undefined)) ||
     (verb !== "bind" && persona !== undefined) ||
     (verb !== "voice" && (select !== undefined || inherit)) ||
-    (pause && (resume || (verb !== "create" && verb !== "life"))) ||
-    (resume && verb !== "life") ||
-    (opts.confirm && (verb === "inspect" || (verb === "life" && !pause && !resume)))
+    (pause && (resume || (verb !== "create" && verb !== "actor"))) ||
+    (resume && verb !== "actor") ||
+    (opts.confirm && (verb === "inspect" || (verb === "actor" && !pause && !resume)))
   )
     return { ok: false, stage: "invalid_request" };
   const patch: Partial<EmaBudgetPolicyConfig> = {};
@@ -214,12 +214,12 @@ async function execute(
         if (!allowance(cfg, id, patch).ok) throw Error("unmanaged");
       } catch {
         return { ok: false, id, stage: "budget_not_saved", replayed,
-          life: await lifeResult(host, id, { action: "create", enabled: false }) };
+          actor: await actorResult(host, id, { action: "create", enabled: false }) };
       }
     }
     // Replaying a receipt cannot opt in a paused or previously unmanaged actor.
     const change = replayed === false ? { action: "create" as const, enabled: !pause } : undefined;
-    return { ok, id, stage, replayed, life: await lifeResult(host, id, change) };
+    return { ok, id, stage, replayed, actor: await actorResult(host, id, change) };
   }
   const personas = listPersonas(cfg.personasDir).map((p) => ({
     id: p.id,
@@ -248,22 +248,22 @@ async function execute(
     const configured = selected ? canSelectVoice : !!tts?.isConfigured;
     return { ...result, id: target, configured, canSelectVoice, selected };
   }
-  if (verb === "life") {
+  if (verb === "actor") {
     if (!target || !actors.has(target)) return { ok: false, stage: "invalid_request" };
-    if (!pause && !resume) return { ok: true, id: target, life: await lifeResult(host, target) };
+    if (!pause && !resume) return { ok: true, id: target, actor: await actorResult(host, target) };
     if (opts.confirm !== true) return { ok: false, stage: "confirmation_required" };
-    const status = await lifeResult(host, target, { action: "setEnabled", enabled: !pause });
+    const status = await actorResult(host, target, { action: "setEnabled", enabled: !pause });
     const ok = pause
       ? status.state === "paused"
       : status.state === "online" || status.state === "starting";
-    return { ok, id: target, stage: status.state, life: status };
+    return { ok, id: target, stage: status.state, actor: status };
   }
   const read = (id: string) => inspect(cfg, worlds, id, actors);
   if (verb === "inspect") {
     return {
       ok: true,
       personas: await Promise.all(
-        personas.map(async (p) => ({ ...p, life: await lifeResult(host, p.id) })),
+        personas.map(async (p) => ({ ...p, actor: await actorResult(host, p.id) })),
       ),
       worlds: await Promise.all((target ? [target] : [...worlds.keys()]).map(read)),
       voiceSettings: !!cfg.senses?.tts,
@@ -314,8 +314,8 @@ export function teacherCommand(
   return {
     register(command, ctx) {
       (command as unknown as Node)
-        .argument("<action>", "inspect | create | life | budget | voice | bind")
-        .argument("[id]", "World ID for inspect/bind; companion ID for create/life/budget/voice")
+        .argument("<action>", "inspect | create | actor | budget | voice | bind")
+        .argument("[id]", "World ID for inspect/bind; companion ID for create/actor/budget/voice")
         .option("--persona <id>", "Default companion for an unbound World")
         .option("--name <name>", "Companion name")
         .option("--owner <name>", "How to address the user")
@@ -337,7 +337,7 @@ export function teacherCommand(
           const applied = result.ok && opts.confirm === true &&
             !("replayed" in result && result.replayed) && !("stage" in result && result.stage === "unchanged");
           const actor = verb === "bind" ? opts.persona : verb === "create" ? target?.toLowerCase() : target;
-          const inspected = result.ok && !opts.confirm && ["inspect", "life", "voice", "budget"].includes(verb);
+          const inspected = result.ok && !opts.confirm && ["inspect", "actor", "voice", "budget"].includes(verb);
           if (finish && (applied || inspected)) {
             await finish(applied ? "apply" : "inspect", verb === "inspect" ? undefined : actor)
               .catch(() => console.warn("[use-ema] Teacher spend unavailable"));
