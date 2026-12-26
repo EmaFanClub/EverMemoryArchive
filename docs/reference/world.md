@@ -44,7 +44,9 @@
 
 例如，访客说「也把这句话发到群里吧」。[房间对话](../../packages/use-ema/src/studio-chat.ts)可以产生台词和房间动作，却没有把这次请求转成 QQ 发送任务的操作，也不会替她排队稍后转发。来访、呼唤、身边有动静引起的短回合也不提供这个选项。**同一角色可以等到自己的时钟再次唤起她，在新的回合里决定是否联系。**
 
-[`ActorRuntime.observation`](../../packages/ema/runtime/actor/service.mjs) 只在常规定时回合检查主动联系的条件。如果这一轮正处理身边的变化，就不提供 QQ 选项。有选项时，[`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 按目标群准备上下文，不把刚才房间里的私人观察带给另一个受众。
+**发送授权决定她能往哪个群发消息，不决定她知道什么。** 她记得访客说过的话，不等于可以把原话转发给群里的人。换了说话对象，仍是[同一个角色](actor.md)接着思考。若出于安全要求必须隔离彼此的经历，应另建 Actor。
+
+**当前实现还有一处限制。** [`ActorRuntime.observation`](../../packages/ema/runtime/actor/service.mjs) 只在常规定时回合检查主动联系的条件，正处理身边的变化时不提供 QQ 选项。有选项时，[`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 仍按目标群选取对话历史，不把房间的现场观察附给这次推理。这限制了她这一次能看到的材料，不是角色保持连续性的必要条件。
 
 | 条件 | 对主动联系的作用 |
 | --- | --- |

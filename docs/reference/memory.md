@@ -1,6 +1,8 @@
 # 记忆与归档
 
-用户在一个频道说「以后不用表情」，下一轮角色还会记得吗？先查原话有没有提交，再查是否被整理，最后查下一次面对的是谁、实际给了模型什么。**写入、整理、带入下一轮是三件事。** 即使都发生了，也不能保证模型一定照做。
+她刚在 Room 调暗了灯，拿起手机准备联系朋友。朋友看不见那盏灯，她却仍然知道自己刚做了什么。她可以说「房间里舒服多了」，也可以只问一句「还醒着吗？」**同一个 Actor 的经历应当连续。想得起来，和愿不愿意讲给眼前的人听，是两件事。**
+
+换谈话对象会改变她怎么说，不应替她换掉过去。如果出于安全要求，两组经历必须彼此隔离，就应分别创建独立的 Actor。当前实现还存在[切换现场时的断点](actor.md#切换现场时的实现差距)：有些经历在她做决定之前就被系统按频道筛掉了。
 
 ## 各份记录的职责
 
@@ -12,11 +14,13 @@
 
 托管端在 [`createCompanionMicroDreamCoordinator`](../../packages/use-ema/src/services/companion-lifecycle.ts) 为引擎注入 `readActorTurns`。这个读者从角色的聊天存档读取已提交记录，不去模型服务拼历史。
 
-[`committedActorTurns`](../../packages/ema/src/cognition/actor-memory.ts) 从本代 `start` 和已整理游标较大者开始。没有 Actor 游标时不读旧模型会话兜底。它跳过 Studio 等不参与这条整理流的消息，按实际追加批次分组，在不同 World 或频道之间截断。同一人连续说了两句，不一定是同一次提交。
+[`committedActorTurns`](../../packages/ema/src/cognition/actor-memory.ts) 从本代 `start` 和已整理游标较大者开始。没有 Actor 游标时不读旧模型会话兜底。它跳过 Studio 等不参与这条整理流的消息，按实际追加批次分组，遇到另一个 World 或频道时结束本批。**分批整理可以保留事情发生的场合**，不表示下一批属于另一个角色，也不删除上一批。
 
 [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) 在入站批次、延迟唤醒和满足回执条件的空闲唤醒后通知 [`EmaMicroDreamCoordinator.notifyBatchProcessed`](../../packages/ema/src/dreaming/micro-dream-coordinator.ts)。整理在后台串行执行，通知可合并，不能把一次通知解释成对所有积压记录的无限扫描。
 
 [`EmaMicroDreamEngine.runMicroDreamD0`](../../packages/ema/src/dreaming/micro-dream.ts) 先按场景标识保存原始记录，再请求摘要。摘要无效时不推进游标。摘要有效时在状态锁内更新场景索引和游标。已有冷档并不证明摘要已提交。独立轨迹回放有自己的来源，与在线 Actor 日志不是两条同时生效的读路径。
+
+**设备回执的边界：** [`prepareQQDelivery`](../../packages/use-ema/src/services/chat-session.ts) 会尝试写入确认发言，但本身不通知 D0。后续整理可以读到它，没有立即整理的保证。[`privateChannel`](../../packages/use-ema/src/services/qq-delivery.mjs) 在平台确认后不会因本地保存失败重发。手动 `triggerD0` 证明的是“可读”，不是“已经自动触发”。
 
 ## OS 到底在哪里被用到
 
@@ -41,18 +45,20 @@
 
 ## D1 与下一轮可见性
 
-索引超过配置的字节阈值时可进入 [`EmaMicroDreamEngine.runCompressionDreamD1`](../../packages/ema/src/dreaming/micro-dream.ts)。压缩允许改变呈现形式，但不能扩大记录原有的可见范围。
+索引超过配置的字节阈值时可进入 [`EmaMicroDreamEngine.runCompressionDreamD1`](../../packages/ema/src/dreaming/micro-dream.ts)。**已经写入、整理成摘要、下一轮实际想得起来，不能互相推断。** 最近的原话不必等 D0 就能用；有了摘要，也可能在检索时落选。
 
-- 对外回合：[`actorDialogue`](../../packages/ema/src/cognition/actor-memory.ts) 按 World 与频道选最近可见消息，[`memoryScope`](../../packages/ema/src/cognition/actor-memory.ts) 解析绑定的记忆范围。[`sceneWindow`](../../packages/ema/src/cognition/actor-memory.ts) 在混合范围的时期中只回取可见子场景。
-- 私有回合：[`actorFrame`](../../packages/ema/src/cognition/actor-turn.ts) 合并私聊对、场景与获授权的生活投影。[`actorProjection`](../../packages/ema/src/cognition/actor-turn.ts) 在预算内裁剪。是否有这份绑定由宿主决定。
-- 全局人格前缀：[`prefixMemory`](../../packages/ema/src/cognition/actor-memory.ts) 排除带范围和实时生成的场景，不把一个群里的约定升级成面向所有人的规则。
+**现在，换个场合可能接不上刚才的事。** 除了篇幅有限，还有三处会在模型作答前改变它拿到的线索：
 
-[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 按本轮实际提交的输入报告 `included`。复用句柄时，没重发的相同片段不报 `continuous`。72 小时是选取回执的窗口，不是强制更换句柄或删除已送内容的期限。见[游标与传输](actor.md#游标与传输)。
+1. **近期对话。** [`actorDialogue`](../../packages/ema/src/cognition/actor-memory.ts) 只取同一 World、同一频道的近期消息，连角色自己刚说过的话也照此过滤。绑定后的 Room 和工坊私聊则由 [`actorFrame`](../../packages/ema/src/cognition/actor-turn.ts) 取私聊对、场景和生活经历。她在 QQ 答应稍后读书，回到 Room 时这句承诺可能不在输入里。
+2. **整理后的场景。** [`memoryScope`](../../packages/ema/src/cognition/actor-memory.ts) 根据当前路线确定范围，[`sceneWindow`](../../packages/ema/src/cognition/actor-memory.ts) 只取匹配的场景。一个时期若包含多个范围，就只取其中匹配的子场景。[`prefixMemory`](../../packages/ema/src/cognition/actor-memory.ts) 也不把实时经历写进通用人格前缀。给经历标明出处和让她只能想起这一处的事，效果不同。
+3. **主动联系。** [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 先整理她的近期经历，但在主动联系外部对象时，不把这份经历和现场观察交给模型。开头的例子里，灯确实调暗了，回执也可能还在；轮到她决定怎样开口时，刚才调灯这件事却可能不在输入里。
+
+**发给谁是另一个问题。** [`routePosts`](../../packages/use-ema/src/services/inbox-receipts.ts) 核对发帖回执属于哪个 World、哪个频道，避免把发给甲的话记成发给乙。它不判断角色应该记得什么，更不能替她判断一句话说给谁听才合适。
+
+[`actorProjection`](../../packages/ema/src/cognition/actor-turn.ts) 还会按输入预算裁剪。[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 的 `included` 只报告本轮实际提交的片段类别。复用句柄时，没重发的相同片段不报 `continuous`，不表示上轮内容已消失。72 小时是选取回执的窗口，不是强制更换句柄的期限。见[游标与传输](actor.md#游标与传输)。
 
 ## 例子：一句“以后不用表情”
 
-先看这句话是否在对应频道的已提交记录里，再核对当时有没有答复。若下一次是同一受众，近期对话、可复用的模型上下文或已整理场景都有可能提供线索；跨受众、换句柄、窗口裁剪或摘要没有保留细节时，不能仅凭 `actorSession.id` 相同就断言模型看到了它。不要用全局禁令掩盖上下文缺口。
-
-**设备回执的边界：** [`prepareQQDelivery`](../../packages/use-ema/src/services/chat-session.ts) 会尝试写入确认发言，但本身不通知 D0。后续合适的整理可以读到它，没有立即整理的保证。[`privateChannel`](../../packages/use-ema/src/services/qq-delivery.mjs) 在平台确认后不会因本地保存失败重发。手动 `triggerD0` 证明的是“可读”，不是“已经自动触发”。
+一个朋友说「和我聊天以后不用表情」。她可以记得这位朋友的偏好，和别人聊天照样用表情。反过来，同一个朋友换到另一个频道，约定也没有因此失效。若她没接上，先核对原话和答复是否已提交，再查摘要是否保留细节、这次输入或沿用的上下文里是否有线索。仅凭 `actorSession.id` 相同不能确认连续性，把个人偏好写成全局禁令也解决不了这个问题。
 
 继续读[连续经历](../CONTINUOUS-MEMORY.md)、[轨迹与证据](../TRAJECTORY.md) 或[会话与锁](storage.md#会话与锁)。

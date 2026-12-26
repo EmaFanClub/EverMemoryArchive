@@ -18,7 +18,7 @@
 
 ## 从独立运行时迁移
 
-不再构建或动态加载 Life，也没有另一套决策返回值或旧模式开关。Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 管理角色的启停。[World](world.md) 维护场景、动作进度和设备。[注意力](attention.md) 选择何时思考，角色在[同一个会话](actor.md)里根据观察决定是否行动。对外发信仍由渠道核对授权和回执。
+不再构建或动态加载 Life，也没有另一套决策返回值或旧模式开关。Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 管理角色的启停。[World](world.md) 维护场景、动作进度和设备。[注意力](attention.md) 选择何时思考，角色自己决定是否行动。观察和对话共用角色的[前台队列](actor.md)。对外发信仍由渠道核对授权和回执。
 
 - 用 `penguin ema setup actor <id>` 检查、暂停或恢复。新角色的存档一律在 `actors/`。只有已经绑定的旧角色沿用原绝对路径，避免固定在原路径的授权失效。不会把存档或旧程序复制到新目录。
 - 旧存档中尚未过期的牵挂可由 [`ActorRuntime.restore`](../../packages/ema/runtime/actor/service.mjs) 恢复。重启时，[`ActorRuntime.open`](../../packages/ema/runtime/actor/service.mjs) 取消尚未进入提交阶段的设备操作，已进入提交阶段却没有结果的记为「不确定」。两者都不恢复草稿或补发。旧轨迹和预算仍可读，不再启动旧写入者。
@@ -34,7 +34,14 @@
 - 适配器导出 `WORLD_ID`、`createWorld`，通过 [`WorldSource`](../../packages/use-ema/src/world-contract.ts) 绑定已安装模块。旧的父端工厂和 `ctx.registry.register` 自注册已移除。Hub 持有实例，跨世界访问使用 `ctx.access`。宿主与适配器需一起更新。
 - 托管角色的[输入队列](world.md#qq-来信经过哪里)由 Penguin 宿主内的 [`CompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) 持有。WorldHub 不再另建队列，SDK 调用者如需本地收集事件须自己传入 `ctx.inputBatcher`。未指定存储时不再读写旧原型目录。
 - 旧部署的启动器、模型子进程和设备命令包装已移除。已有远程服务和存档不由插件接管；[旧版配对读者](boot.md#打开与关闭房间)不启动写者。迁移需先确认远端角色、存档与授权，再将实况和交互一起切到同一宿主，不能按角色名自动回退到本地。
-- 一个角色的一份日志和不同受众的记忆投影：[会话](actor.md) 维护连续性，[记忆](memory.md) 决定本次可见范围。不能为了合并实现就公开私聊内容。
+
+## 换交谈对象，还是换 Actor
+
+**换交谈对象不应切断同一个 Actor 的经历。** 她刚在房间里约好八点一起读书，转头在 QQ 群里收到同一时段的邀请，仍应能顾及先前的约定。记得这件事，不等于有权公开私聊。
+
+**当前的连续性缺口。** [`runActorSession`](../../packages/ema/src/cognition/actor-session.ts) 把世界、频道和记忆范围都算进模型会话的绑定。从房间切到 QQ 群时，宿主不能复用原模型会话，会按群聊范围重新选取[输入](memory.md)。即使日志和逻辑会话 ID 没变，她也可能接不上刚才的约定。
+
+**迁移时先确认是否需要安全隔离。** 若仍由同一个 Actor 接手，用上面的两次邀约检查她能否顾及时间冲突，又不透露私聊。若双方必须隔离，应单独创建 Actor，分别核对实例、存档和授权。换一个模型会话或删减本轮输入都不能代替这一步。当前没有让多个分身保持同一意识的机制。
 
 ## 何时才算替换完成
 

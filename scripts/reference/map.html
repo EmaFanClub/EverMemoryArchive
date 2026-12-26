@@ -25,18 +25,18 @@
           <strong>确认由她接收的 QQ 来信</strong><small>经宿主输入队列</small>
         </a>
       </div>
-      <a class="hub" href="#actor" data-hint="每个角色按顺序处理前台回合。观察和交谈接续同一份经历，角色可以说话、请求行动，也可以保持沉默。">
+      <a class="hub" href="#actor" data-hint="同一个角色依次处理观察和交谈。她记得一段对话，不等于她会把这段话说给别人听。">
         <svg aria-hidden="true"><use href="#i-layers" /></svg>
-        <strong>Actor Session</strong><small>同一个角色<br>按序思考与回应</small>
+        <strong>Actor Session</strong><small>同一个角色<br>决定此刻如何回应</small>
       </a>
-      <a class="outcome" href="#world:行动与回执" data-hint="说出“把灯调暗”不会改变灯光。她通过工具提出请求，World 核对现场。新的变化又可能被她看见。">
+      <a class="outcome" href="#world:行动与回执" data-hint="能把消息发到哪里、能执行哪些动作，要分别核对授权。这些权限不应决定她记得什么。">
         <strong>行动回到 World</strong><span>角色若请求行动，世界核对、执行并返回结果。</span>
       </a>
-      <a class="recall" href="#memory" data-hint="回合开始时只取用对当前受众可见的经历。事后区分动作结果和实际说出的话，再按条件整理已提交的记录。">
-        <strong>记忆</strong><span>思考前，按受众取用经历。</span><span>事后，依据回执和已提交的记录整理。</span>
+      <a class="recall" href="#memory" data-hint="换了交谈对象，不应给她换一份过去。若要严格隔离两份经历，应使用独立的 Actor。">
+        <strong>记忆</strong><span>思考前，结合当下处境取用自己的经历。</span><span>事后，依据回执和已提交的记录整理。</span>
       </a>
     </div>
-    <p class="hint">背景变化要挑时机，直接交谈不等这道筛选。两条路都通向同一个角色。</p>
+    <p class="hint">直接交谈不必经过注意力筛选。记忆随角色接续是设计目标，当前实现仍会按交谈对象筛选部分经历。</p>
   </div>
   <div id="relations" hidden>
     <div id="layers"></div>

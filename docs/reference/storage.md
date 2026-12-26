@@ -93,4 +93,4 @@
 
 - [`ActorHost.paths`](../../packages/use-ema/src/services/actor-host.ts) 仅在新的角色运行目录不存在、旧 `life/<角色 ID>/owner.json` 存在时沿用旧目录。[`episodePath`](../../packages/ema/src/cognition/continuous-memory.ts) 发现旧 `continuous-life.json` 也会原地使用。旧名字不是迁移完成的证明。独立运行的旧绑定还可能指向 `~/.local/share/ema/actor-spaces/`，要按启动方式确认。
 - 旧独立常驻实例的 `energy.sqlite` 是另一份用量账，不是每个托管角色都会创建。开发用 Room 示例手动保存视角时写入工作目录下的 `.ema/room/local-spot.json`，与正式现场检查点无关。
-- 开发工作树的构建目录、测试输出、历史发布包和离线副本不属于上述运行档。区分仍被安装引用的产物、唯一实验结果与可重建副本，再决定是否保留。设计账本 `docs/trajectory/ledger/` 记录工程取舍，不从任一 `trajectory.sqlite` 恢复，也不能用来重放用户对话。
+- 开发工作树的构建目录、测试输出、历史发布包和离线副本不属于上述运行档。区分仍被安装引用的产物、唯一实验结果与可重建副本，再决定是否保留。
