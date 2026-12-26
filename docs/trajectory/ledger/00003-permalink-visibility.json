@@ -1,0 +1,37 @@
+{
+  "id": "permalink-visibility",
+  "symbols": {
+    "row-link": {
+      "file": "scripts/reference/viewer.css",
+      "module": "maintain",
+      "blob": "ca419e0c41e9357df12796dc732ef2012a3c55b8",
+      "rev": "16c09214d21a92ab78c20de331766e2b301afcd5",
+      "kind": "selector",
+      "symbol": ".permalink:focus-visible",
+      "line": 297,
+      "end": 300,
+      "marker": ".permalink:has(svg)"
+    }
+  },
+  "events": [
+    {
+      "id": "quiet-links",
+      "path": "maintain",
+      "at": "2026-12-26T12:30:58Z",
+      "clock": "git",
+      "sha": "16c09214d21a92ab78c20de331766e2b301afcd5",
+      "kind": "审阅体验 · 修正",
+      "title": "每行可以复制，不代表每行都要显示图标",
+      "note": "常驻链环让读者先看到一排控件，而不是手册。总览默认 0 个，指向第 19 行只显示该行的 1 个，移开后回到 0 个。打开 Blame 仍只显示时间。键盘聚焦也能看到链环，触屏可从时间详情复制。链接格式不变。",
+      "from": [
+        [
+          "line-permalinks",
+          "保留逐行定位，取消整页常驻图标"
+        ]
+      ],
+      "symbols": [
+        "row-link"
+      ]
+    }
+  ]
+}
