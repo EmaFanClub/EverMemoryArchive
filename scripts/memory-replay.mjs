@@ -65,9 +65,9 @@ const seed=newborn("A fictional visitor.");
 const view={id:"guild",at,actions:{wait:"stay",draw:"make a sketch"}};
 const first=observe(fork(seed),{...view,scene:"A visitor left some paper."});
 const second=observe(fork(seed),{...view,scene:"The room is quiet."});
-const firstResult=first.witness('<Action intent="draw">A sketch.</Action>',"cancelled");
+const firstResult=first.witness("draw","cancelled","A sketch.");
 const a=firstResult.next;
-const b=second.witness('<Action intent="wait"></Action>',"completed").next;
+const b=second.witness("wait","completed").next;
 assert.equal(first.request.system,second.request.system);
 const next={id:"park",at:at+hour,actions:{wait:"stay",bind:"bind pages"},scene:"Another afternoon."};
 const probe=(actor,mode)=>observe(fork(JSON.parse(JSON.stringify(actor)),mode),next);
@@ -79,14 +79,14 @@ assert.doesNotMatch(probe(a,"noReceipts").request.prompt,/!draw/);
 assert.doesNotMatch(probe(a,"self").request.prompt,/visitor left/);
 assert.equal(a.receipts[0].outcome,"cancelled");
 assert.equal(seed.turn,0);
-assert.throws(()=>probe(b).witness('<Action intent="draw"></Action>',"completed"),/invalid selection/);
-const still=probe(b).witness("<Action></Action>").next;
+assert.throws(()=>probe(b).witness("draw","completed"),/invalid selection/);
+const still=probe(b).witness(undefined).next;
 assert.deepEqual(still.receipts,b.receipts);
 assert.deepEqual(still.speech,b.speech);
 assert.equal(still.observations.at(-1).text,next.scene);
-assert.throws(()=>probe(b).witness("<Action></Action>","completed"),/unexpected receipt/);
+assert.throws(()=>probe(b).witness(undefined,"completed"),/unexpected receipt/);
 const beforeReview=JSON.stringify(a);
-const tried=probe(a).witness('<Action intent="bind"></Action>',"failed");
+const tried=probe(a).witness("bind","failed");
 const facts=[firstResult,tried].map(({next:archive},index)=>{
   const receipt=archive.receipts.at(-1);
   return {turn:archive.turn,at:Math.floor(receipt.at/1000),action:receipt.action,
@@ -98,4 +98,4 @@ const inspect=()=>reviewTrajectory([{actor,space,world:"archive",catalog:["draw"
 assert.deepEqual(inspect().intentions,[]);
 assert.doesNotMatch(JSON.stringify(inspect()),/visitor left|A sketch/);
 assert.equal(JSON.stringify(a),beforeReview);
-console.log("Independent forks, one Action format and read-only receipt history: OK");
+console.log("Independent forks, tool calls and read-only receipt history: OK");

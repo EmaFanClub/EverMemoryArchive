@@ -12,7 +12,15 @@
 4. **我来决定。** [`focus`](../../packages/ema/runtime/actor/attention.mjs) 取得当前可见的事实和可选动作。[`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 经过对话也用的 [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts)，进入同一个 [Actor Session](actor.md)。没有来信就不编造来信。
 5. **看结果。** World 重新检查实际状态。[`ActorRuntime.receive`](../../packages/ema/runtime/actor/service.mjs) 接收动作回执，更新经历和下一次机会。选择、开始、中断、完成不能互相代替。私有想法、读书感想和聊天原文不随 HD0 物理存档交给子进程。
 
-**行动和对话用同一个格式。** HD0 列出此刻能做的事，渠道只加入已获授权的联系选项。[`readWorldAction`](../../packages/ema/src/world-state.ts) 只认本轮给出的标识。比如桌上能泡茶时，`<Action intent="brew"></Action>` 是想泡茶，`<Action></Action>` 是不改变手头的事。转头、倾听和使用设备也只在可用时列为普通动作，不另外填一张决策表。私下的 `OS` 不是台词。模型不填动作耗时、下次唤醒时间、收件地址或记忆编辑指令。
+**台词不执行动作。** 比如她在看书，想起茶还没泡。她可以什么也不做，也可以用 `penguin ema act` 看此刻的现场。若能泡茶，调用 `penguin ema act brew` 后，世界返回 `started`，她仍在同一个任务中，可以看回执再继续。等 HD0 确认泡好，才有完成记录。她只说「去泡茶吧」，杯子不会变。
+
+| 哪一步 | 由谁确认 |
+| --- | --- |
+| 注意到变化 | [`focus`](../../packages/ema/runtime/actor/attention.mjs) 给同一前台提供观察，不要求回复特定格式 |
+| 请求实体操作 | [`ActorActions`](../../packages/use-ema/src/services/actor-actions.ts) 只在当次任务有效。HD0 在执行时检查场景版本和具体目标；新状态可供下一次工具调用使用 |
+| 房间动作或主动联系 | `queued` 只表示收到请求。房间还要核对在场与同意，设备还要取得使用凭据和发送回执。新来信会让在途的主动联系草稿过期 |
+| 浏览未成功 | 旧位置保留，工具收到 `failed`。该次请求失败不等于会话断线，仍可根据新现场继续 |
+| 任务中断 | 已经执行的物理动作不因失去最后一句话而撤销或重做。尚未提交的设备草稿不补发 |
 
 ## 同样是喝一口茶
 

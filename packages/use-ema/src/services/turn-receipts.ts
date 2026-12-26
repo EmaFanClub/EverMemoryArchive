@@ -23,7 +23,8 @@ export async function turnReceipt<T extends Saved>(
   const fp=words===undefined?undefined:digest(JSON.stringify([key,words]));
   const committed=():Receipt<T>|undefined=>{
     const previous=read(key);
-    if(previous?.say)return {state:"done",recovered:true,say:previous.say};
+    // The committed pair, not a nonempty caption, is proof of a finished turn.
+    if(previous)return {state:"done",recovered:true,say:previous.say};
     return undefined;
   };
   const current=():Receipt<T>=>{
@@ -62,7 +63,6 @@ export async function turnReceipt<T extends Saved>(
   active.add(file);
   try{
     const result=await execute(key);
-    if(!result.say?.trim())throw Error("No committed reply");
     record("done");
     return {...result,state:"done",recovered:false};
   }catch{

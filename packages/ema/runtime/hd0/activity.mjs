@@ -152,16 +152,21 @@ export async function perform(l,p,now,key) {
   const {action:a}=p, r=l.r;
   if (!l.actions(now).includes(a)) throw Error("not offered");
   l.notice="";
+  const result={stage:"completed"};
   if (["shelf","bili","open","later"].includes(a)) {
     h.validate_target(l,p);
-    await browse(l,a,p.index,now);
+    // A failed fetch is a World result, not a lost inference. Return the
+    // updated connection state without moving the actor or advancing a page.
+    try { await browse(l,a,p.index,now); }
+    catch { return {stage:"failed"}; }
     l.habitat.revision++;
-  } else enact(l,p,now,key,"timer");
+  } else result.stage=enact(l,p,now,key,"timer");
   h.mark(l);
   if (l.activity==="reading" && p.untilEnd===true) {
-    return Math.round(r.lines.slice(r.line).reduce((s,{s:text})=>s+.6+[...text].length/6.3+
+    result.reading=Math.round(r.lines.slice(r.line).reduce((s,{s:text})=>s+.6+[...text].length/6.3+
       .1*(text.match(/[，。；：、！？]/g)?.length??0),0))+8;
   }
+  return result;
 }
 
 export function advanceWorld(l,now,elapsed) {

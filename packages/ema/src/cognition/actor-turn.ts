@@ -14,7 +14,7 @@ export { actorDigest } from "./actor-session.js";
 export { privatePairs, sceneWindow } from "./actor-memory.js";
 
 import {sharedRecall,type SharedRecall} from "./shared-moments.js";
-export {sharedWorldTurn,sharedPrivateTurn,sharedRecall,sharedRoute,sharedHint,readSharedMark} from "./shared-moments.js";
+export {sharedWorldTurn,sharedPrivateTurn,sharedRecall,sharedRoute,sharedHint} from "./shared-moments.js";
 export type {SharedRecall,SharedRoute} from "./shared-moments.js";
 export type ActorEvent = "message" | "arrival" | "call" | "clock" | "presence";
 export interface ActorBinding {

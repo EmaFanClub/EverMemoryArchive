@@ -524,7 +524,7 @@ if (studio) {
       const row=turns.get(line.id);
       if(line.recovered){
         row?.ticket?.port.choose(null,()=>false);
-        mark(line.id,"已找回回复 · 仅文字");
+        mark(line.id,line.say?"已找回回复 · 仅文字":"已送达 · 不重放动作");
         turns.delete(line.id);
         return;
       }
@@ -566,6 +566,7 @@ if (studio) {
         mark(line.id,row.ticket.view.goals?.includes(skill)?"准备结束手头的事 · 一起去睡觉":"已接受 · 一起去睡觉");
       }else if(live&&line.motion?.cancelGoal)mark(line.id,acted?"已停下":"原动作已结束");
       else if(live&&line.motion?.answer)mark(line.id,acted?"已接受邀请":line.motion.answer==="decline"?"邀请已结束":"现场已变化 · 未执行");
+      else if(!line.say&&(!live||!line.motion))mark(line.id,"已送达");
       else mark(line.id,row?.note||(!live?"现场已变化 · 仅聊天":!skill?({stay:"边做边聊",glance:"看一眼",listen:"边做边听"}[line.motion?.focus]||"仅回复 · 未选动作"):
         acted?`${residentLabel}选了「`+label+"」":(row.ticket.trace?.blocked||"现场已变化")+" · 未执行"));
       turns.delete(line.id);

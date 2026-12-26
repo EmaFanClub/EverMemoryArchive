@@ -88,6 +88,8 @@ export function renderUseChatStream() {
         ? (receipt.stage === "cancelled" ? "已停下" :
            (receipt.stage === "started" ? "已开始" : receipt.stage === "completed" ? "已完成" :
              receipt.stage === "rejected" ? "未执行" : "未确认") + " · " + receipt.label) : "";
+      const spoken = !!m.text?.trim();
+      if (!spoken && !tag && !hasOs) return "";
       const showOs = state.showOsByDefault || (Boolean(msgId) && state.expandedOsIds.has(msgId));
       return `
         <div class="msg-row companion">
@@ -95,7 +97,7 @@ export function renderUseChatStream() {
           <div class="msg-content">
             <div class="msg-meta">
               <span class="msg-speaker">${escapeHtml(charName)}</span>
-              ${m.role === "companion" && msgId && m.speaker === state.currentId && m.text?.trim() ? voiceButton(msgId) : ""}
+              ${m.role === "companion" && msgId && m.speaker === state.currentId && spoken ? voiceButton(msgId) : ""}
               ${
                 hasOs
                   ? `<button class="msg-os-toggle" data-toggle-os="${escapeHtml(m.id)}" type="button">${
@@ -105,7 +107,7 @@ export function renderUseChatStream() {
               }
             </div>
             ${hasOs && showOs ? `<div class="msg-os-box">${escapeHtml(m.os)}</div>` : ""}
-            <div class="msg-bubble">${escapeHtml(m.text)}</div>
+            ${spoken ? `<div class="msg-bubble">${escapeHtml(m.text)}</div>` : ""}
             ${tag ? `<small class="msg-meta">${escapeHtml(tag)}</small>` : ""}
           </div>
         </div>
@@ -174,7 +176,7 @@ export async function sendChatMessage(rawText: string): Promise<void> {
     ++chatLoadSeq;
     state.chat = data.chat;
     renderUseChatStream();
-    if (state.step === "use") narrate?.(data.reply);
+    if (state.step === "use") narrate?.(data.reply?.text?.trim() ? data.reply : undefined);
     refreshCurrentSpending();
   } catch (err) {
     if (targetId !== state.currentId) {

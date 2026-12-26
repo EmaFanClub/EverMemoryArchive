@@ -1,5 +1,5 @@
 {
- "hash": "4b2bb55fa568b27cc7e2cfeb76b1a8e2f5122353d5e16f2dc05d136cceb366f5",
+ "hash": "89e8b45f2a27bcbe373116157029ba265b90e04cc84ec2b43428a24643bb4f5b",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -328,11 +328,22 @@
     ],
     "PluginCliCommandsProvider.commands": [
      {
+      "id": "use-ema.cli.act",
+      "key": "ema.act",
+      "summary": {
+       "en": "Inspect or act in the current EMA scene",
+       "zh": "查看当前 EMA 场景或在其中行动"
+      },
+      "access": "member",
+      "tokenCaller": "session-driver",
+      "requiresProjectListing": true
+     },
+     {
       "id": "use-ema.cli.setup",
       "key": "ema.setup",
       "summary": {
-       "en": "Inspect EMA, create a companion, manage Life and its allowance, select a Studio voice or bind a World",
-       "zh": "查看 EMA 接入状态、创建伴侣、管理 Life 和零花钱、选择 Studio 音色或绑定世界"
+       "en": "Inspect EMA, create a companion, manage autonomous turns and their budget, select a Studio voice or bind a World",
+       "zh": "查看 EMA 接入状态、创建伴侣、管理自主活动和零花钱、选择 Studio 音色或绑定世界"
       },
       "access": "member",
       "tokenCaller": "session-driver",

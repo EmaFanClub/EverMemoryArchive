@@ -27,6 +27,7 @@ import type {
   SceneMemoryIndexItem,
   SceneWindow,
 } from "./types.js";
+import { splitActorText } from "./turn-evidence.js";
 import type { LlmCallOptions, PenguinServerLLMClient } from "./llm-client.js";
 
 /**
@@ -38,21 +39,11 @@ export function parseStudentTurnOutput(rawText: string): {
   action: string;
   formatValid: boolean;
 } {
-  const text = (rawText || "").trim();
-  const osMatch = text.match(/<OS>([\s\S]*?)<\/OS>/i);
-  const actionMatch = text.match(/<Action>([\s\S]*?)<\/Action>/i);
-
-  if (!osMatch || !actionMatch) {
-    throw new Error(
-      `Invalid Student turn output: missing <OS> or <Action> block in "${text.slice(0, 200)}"`,
-    );
-  }
-
-  const os = osMatch[1].trim();
-  const action = actionMatch[1].trim();
+  const { latentOS: os, speech: action, paired } = splitActorText(rawText);
+  if (!paired) throw Error("Invalid Student turn output: missing <OS> or <Action> block");
   if (!os || !action) {
     throw new Error(
-      `Invalid Student turn output: empty <OS> or <Action> block in "${text.slice(0, 200)}"`,
+      `Invalid Student turn output: empty <OS> or <Action> block`,
     );
   }
 
@@ -97,7 +88,7 @@ export function createInitialPersonalityTemplate(options: {
       `保持符合角色身份的句长、语调与口癖，避免长篇大论或使用现代客服/AI助手式说教。`,
     ],
     cognitiveOSPatterns: [
-      `先在潜变量内心独白 <OS> 中推演当前情境下的真实情绪与潜台词，再将其转化为自然的外显台词与动作 <Action>。`,
+      `感受当前情境，选择自己想说的话和想做的事。`,
       `视角边界（非读心铁律）：剧本中的「[旁白]」可能包含第一人称叙述者的未说出口心理活动。角色的 OS 与 Action 只能回应客观可见的动作神态与公开台词，绝不读心回应未公开的内心独白。`,
     ],
     behavioralHabits: [`在对话中自然融入标志性的肢体小动作、神态微表情与习惯性反应。`],
@@ -285,9 +276,8 @@ export function buildPersonaStyleAnchorBlock(
   // Only omit presentation scaffolding. Preserve bespoke persona boundaries.
   const invEntries = Object.entries(invariants)
     .filter(
-      ([key]) =>
-        dialogue !== "native" ||
-        !["always_os_grounded", "human_im_naturalness", "comma_flowing_cadence"].includes(key),
+      ([key]) => key !== "always_os_grounded" &&
+        (dialogue !== "native" || !["human_im_naturalness", "comma_flowing_cadence"].includes(key)),
     )
     .map(([k, v]) => [k, typeof v === "string" ? sanitizeAnchorFieldText(v) : ""] as const)
     .filter(([, v]) => v.length > 0);
@@ -375,10 +365,10 @@ export function renderCompanionAgentsMd(
 
   const exemplarsSection =
     Array.isArray(personality.goldenExemplars) && personality.goldenExemplars.length > 0
-      ? `\n## 6.5 原著《chapters.toml》语感与潜变量映射真句锚点 (Golden Few-Shot Exemplars)\n以下是你在不同情境下从潜变量内心独白 \`<OS>\` 到外显口语台词 \`<Action>\` 的标准范例（请对齐**「零舞台括号旁白 + 自然弹性的口语节奏 + 角色核心意象与情绪分寸」**；单条轻快回应与多气泡聊开均自然可行）：\n\n${personality.goldenExemplars
+      ? `\n## 6.5 原著《chapters.toml》语感与潜变量映射真句锚点 (Golden Few-Shot Exemplars)\n以下仅供体会语感：\n\n${personality.goldenExemplars
           .map(
             (ex, idx) =>
-              `- **范例 ${idx + 1}（${ex.scenario}）**\n  - 输入: ${ex.input}\n  - 内心 \`<OS>\`: （${ex.os}）\n  - 回应 \`<Action>\`: ${ex.action}`,
+              `- **范例 ${idx + 1}（${ex.scenario}）**\n  - 输入: ${ex.input}\n  - 回应: ${ex.action}`,
           )
           .join("\n")}\n`
       : "";
@@ -393,7 +383,8 @@ export function renderCompanionAgentsMd(
     const out: string[] = [];
     for (const raw of items) {
       const trimmed = (raw || "").trim();
-      if (!trimmed) continue;
+      // Old checkpoints sometimes copied the student wire format into style rules.
+      if (!trimmed || trimmed.includes("<OS>") || trimmed.includes("<Action>")) continue;
       if (dropCompiledAnchorPrefixes && skipIfIn && COMPILED_ANCHOR_PREFIX_RE.test(trimmed)) {
         continue;
       }
@@ -423,7 +414,7 @@ ${emotionalLines.map((d) => `- ${d}`).join("\n")}
 `;
   const assistedStyle = `## 3. 语言风格与台词铁律 (Speech Style Rules)
 ${speechLines.map((r) => `- ${r}`).join("\n")}${styleAnchorSection}
-## 4. 潜变量内心独白模式 (Latent \`<OS>\` Cognitive Patterns)
+## 4. 情绪与视角
 ${osLines.map((p) => `- ${p}`).join("\n")}
 
 ## 5. 标志性动作与习惯 (Behavioral Habits)
@@ -452,7 +443,7 @@ ${options?.foreground && !activeL0Count && !l1MemoryIndex.length
         styleAnchorSection.trim() || speechLines.join("\n"),
         // Older checkpoints duplicated cadence and transcript instructions in
         // antiOocConstraints. Prefer current, named TOML boundaries when available.
-        firstStyleAnchor ? "" : antiOocLines.filter((l) => !l.includes("<OS>")).join("\n"),
+        firstStyleAnchor ? "" : antiOocLines.join("\n"),
         "分清自己的念头、向对方的提议、双方的约定和已经发生的事。不要替对方做决定或编造共同经历。",
         memory,
         preservedSuffix,
@@ -467,15 +458,8 @@ ${memory}
 
 ---
 
-## 8. 对话交互与认知输出准则 (Interaction & \`<OS>\` -> \`<Action>\` Protocol)
-- 当用户（默认视作「${protagonist}」）或群聊好友与你日常对话时，直接以 **${personality.name}** 的身份回应（无需调用无关的文件/终端工具，不要输出任何系统元信息）。
-- 在每一次回复中，你**必须**严格遵循 \`Input -> <OS> -> <Action>\` 两阶段认知输出格式，先输出 \`<OS>...</OS>\` 第一人称中文内心独白，再输出 \`<Action>...</Action>\` 直接发出的自然口语台词：
-<OS>
-（第一人称内心独白：以「我」自称，自然感受此刻气氛、对方情绪与潜台词）
-</OS>
-<Action>
-（直接发出的自然口语台词，严格遵守上方语言风格、字数节奏与禁区铁律）
-</Action>
+## 8. 对话与行动
+直接以自己的身份自然说话。不输出模板、内心独白或舞台指令。需要行动时使用实际工具，以回执为准。
 ${preservedSuffix}`;
 }
 

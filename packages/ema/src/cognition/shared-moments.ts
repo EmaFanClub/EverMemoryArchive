@@ -127,8 +127,7 @@ function open(b:ActorBinding,route:SharedRoute|undefined,t:Turn) {
     typeof x.id!=="string"||!x.id||!x.content?.trim()||!(route?route.people.includes(x.sender):x.sender==="player")))return;
  const rows=sharedRecall(b,t.at).filter(x=>x.period!=="past"&&!terminal(x.state)&&(!route||x.from===route.world&&!db.moments.find(m=>m.id===x.ref)?.privateChange));
  if(!route&&!rows.length)return;
- const nonce=randomBytes(6).toString("hex");
- const inputKey=t.inputs.length?hash([!!route,g.route,t.inputs.map(i=>i.id)]):hash(nonce);
+ const inputKey=t.inputs.length?hash([!!route,g.route,t.inputs.map(i=>i.id)]):randomBytes(32).toString("hex");
  const ids=rows.map(k=>k.ref);
  let consumed=false;
  function commit(raw:unknown,posted:boolean,at:number){
@@ -166,35 +165,33 @@ function open(b:ActorBinding,route:SharedRoute|undefined,t:Turn) {
   }catch{return false;}
   finally{if(fd!==undefined){closeSync(fd);try{unlinkSync(lock);}catch{}}}
  }
- return {rows,activities:g.activities,nonce,commit};
+ let pending:unknown;
+ function invite(move:string,subject:string,when?:string,...extra:string[]){
+  if(pending || extra.length)return;
+  if(move==="offer"){
+   if(!route || !isConcept(subject) || !g.activities.includes(subject) || !oneOf(times,when))return;
+   pending={move,activity:subject,when};
+  }else{
+   const ref=ids.find(id=>String(id)===subject);
+   if(!ref || when!==undefined || !Object.hasOwn(transitions,move) || (route && move==="different"))return;
+   pending={move,ref};
+  }
+  return {stage:"queued"};
+ }
+ return {rows,activities:g.activities,commit,invite,finish:(posted:boolean,at:number)=>commit(pending,posted,at)};
 }
 export function sharedWorldTurn(b:ActorBinding,route:SharedRoute,t:Turn){return open(b,route,t);}
 export function sharedPrivateTurn(b:ActorBinding,t:Turn){return open(b,undefined,t);}
 
 type Window=NonNullable<ReturnType<typeof open>>;
-/** No re-prompt, follow-up tool, schedule or second inference. Tags are private
- * model output; world message.post and Studio bubbles never receive them. */
+
 export function sharedHint(window:Window|undefined,source:"private"|"world",canAnswer=true){
  if(!window)return "";
  const options:string[]=[];
- if(source==="world")options.push('仅当你本轮真的发出了邀请，可记 {"move":"offer","activity":"活动代号","when":"soon|today|tonight|tomorrow|tomorrowNight|later 选一"} 。活动代号：'+window.activities.join(",")+"。");
+ if(source==="world")options.push("确实发出邀请后可用 penguin ema act invite offer 活动 时间，活动："+window.activities.join(",")+"；时间："+times.join(",")+"。");
  if(window.rows.length){
-   options.push("同伴间此前的邀请（非新消息）"+JSON.stringify(window.rows)+"。");
-   if(canAnswer)options.push('只在本次对方明确回应其中一项时，可记 {"move":"accept","ref":对应编号}；拒绝用 pass，改天用 later，明确说还没决定用 unclear。若你确已对对方撤回，才用 withdraw。'+(source==="private"?"对方澄清不是自己用 different。":""));
+   options.push("此前的邀请（非新消息）"+JSON.stringify(window.rows)+"。");
+   if(canAnswer)options.push("对方本次明确回应时可用 penguin ema act invite 回应 编号，回应为 accept、pass、later 或 unclear。撤回已发邀请用 withdraw。"+(source==="private"?"对方澄清不是自己用 different。":""));
  }
- if(!options.length)return "";
- return "\n只要自然交流。没有变化就略过。普通的一起做事不是设提醒，不要为此安排定时任务。"+
-    options.join("")+"只认本轮实际发生的事，不拿图片、转述、假设、模糊应声或沉默当答应；不能确定相关就不写。"+
-    "如记下，仅在给系统的最终结果末尾单独追加 <Shared:"+window.nonce+">{单个JSON对象}</Shared>，不得放进消息、工具命令或朗读。";
-}
-export function readSharedMark(raw:string,window:Window|undefined){
- let mark:unknown;
- const clean=!raw.includes("<Shared:")?raw:raw.replace(/<Shared:[^>\n]*>[\s\S]*?(?:<\/Shared>|$)/gi,"").trimEnd();
- if(window){
-   const found=raw.match(/<Shared:([a-f0-9]{12})>\s*(\{[^\n<>]{1,180}\})\s*<\/Shared>\s*$/u);
-   if(found&&found[1]===window.nonce&&raw.indexOf("<Shared:")===found.index){
-     try{mark=JSON.parse(found[2]!);}catch{}
-   }
- }
- return {text:clean,mark};
+ return options.length ? "\n"+options.join("")+"邀请不是提醒。转述、假设、模糊应声或沉默都不是答应。不确定就不记。" : "";
 }

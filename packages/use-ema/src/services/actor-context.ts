@@ -106,7 +106,7 @@ export async function resolveActorContext(
   const agentsMdPath = appData && path.join(appData, "agents", chat.agentId, "agent_state", "AGENTS.md");
   // A resident or Workbench can be the first entry after an upgrade.
   if ((host || registered) && config && fs.existsSync(agentsMdPath)) {
-    refreshDialoguePrefix(config, safeId, chat.agentId, directory, agentsMdPath);
+    refreshDialoguePrefix(config, safeId, chat.agentId, directory, agentsMdPath, profile.charName);
   }
   const origin = currentOrigin(directory);
   const identity = JSON.stringify([directory, computeAgentsStylePrefixHash(agentsMdPath), origin?.revision, provider, modelId]);
@@ -118,6 +118,6 @@ export async function resolveActorContext(
       };
   return {
     safeId, directory, origin, config, chat, identity, ...profile,
-    projectId, provider, modelId, thinkingLevel, transport,
+    projectId, provider, modelId, thinkingLevel, transport, actions:runtime?.actors?.actions,
   };
 }

@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readWorldAction } from "../../src/world-state.ts";
 import { T, gift, withRoom, usage } from "./presence-fixture.mjs";
 const d = await import("../hd0/dwelling.mjs");
 const { reflection } = await import("../actor/memory.mjs");
@@ -9,16 +8,16 @@ const { effect } = await import("../actor/association.mjs");
 for (const [intent,change,reason] of [
   ["lamp_dim","lamp_bright","concern"],
   ["refill","drink","delivery"],
-]) test("one ordinary Action and one real change, not a scripted response: "+intent,()=>withRoom(async r=>{
+]) test("one ordinary tool call and one real change, not a scripted response: "+intent,()=>withRoom(async r=>{
   const views=[], note="想知道她会不会喜欢这样。";
   if (intent==="refill") {
     await r.serve(0,"brew");
     await r.serve(1,"drink");
   }
-  r.l.respond=view=>{
+  r.l.respond=async view=>{
     views.push(view);
-    const raw=views.length===1 ? '<OS>'+note+'</OS><Action intent="'+intent+'"></Action>' : '<Action></Action>';
-    return {action:readWorldAction(raw,view.offers),usage};
+    if (views.length===1) assert.equal((await view.act(intent)).stage,"started");
+    return {usage,note:views.length===1 ? note : undefined};
   };
   r.l.next=T+2;
   await r.tick(2);
@@ -47,7 +46,7 @@ test("a merged observation isn't hidden by the availability of a private device"
   r.l.next=T+5;
   r.l.channel={offers:()=>[{id:"qq.phone",via:"phone",label:"用手机联系"}]};
   const views=[];
-  r.l.respond=view=>{views.push(view);return {action:readWorldAction("<Action></Action>",view.offers),usage};};
+  r.l.respond=view=>{views.push(view);return {usage};};
   await r.tick(5);
   assert.equal(views.length,1);
   assert.ok(views[0].facts?.nearbyChanges?.length);

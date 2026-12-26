@@ -9,13 +9,24 @@
 3. [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 准备冷启动和复用时的输入。它调用 [`runActorSession`](../../packages/ema/src/cognition/actor-session.ts)，得到模型结果和一个尚未执行的 `commit`。
 4. 调用者决定哪些结果成立。[`updateChatSession`](../../packages/use-ema/src/services/chat-session.ts) 在短时写锁内重读最新存档、合并回执，最后用临时文件替换 `chat-session.json`。不能用模型调用前的旧对象直接覆盖磁盘。
 
+## 一次 Task 里能做什么
+
+**回复是说的话，不是给程序的操作单。** 角色可以直接回答，也可以先用工具、看结果、接着做别的事。工坊和 Room 展示最后的回答，不把工具调用前的过渡文字拼到里面。World 不把最终文字自动发给别人。
+
+例如，你说「听见就点点头吧」。角色可以调用 `penguin ema act room.nod`，然后结束任务，不必为了让程序读到动作再说一句话。Room 收到动作后仍要核对现场；没有台词就没有气泡和语音。若此时断线，重新查询只返回已提交的回合，不重放动作。
+
+- Penguin 按当前 Session 的配置提供和审批工具。观察不切换权限，也不在结束后补写权限。显式隔离的离线评测仍可挂自己的审批回调。
+- [`ActorActions`](../../packages/use-ema/src/services/actor-actions.ts) 是 UseEma 提供的 [Penguin 命令](#cli)，不是另一个执行循环。`penguin ema act` 查看当前场景，加标识请求操作。宿主提供项目、Agent 和 Session；参数不选择角色、存档或收件人。没有登记中的任务，命令就没有操作对象。
+- 只有在拿到实际 Session ID、即将提交任务时才绑定。正常结束、断流、取消都在 `finally` 解除，并等已进入的操作返回。这个绑定与角色的长期游标不是同一种资源。
+- 相机可用时，[`sightTool`](../../packages/ema/src/cognition/conversation-sight.ts) 把一次取景的观察结果交还当前任务。视觉模型不替角色回答，不把图片存进对话，也不因此更换 Session。
+
 ## 谁决定提交什么
 
 | 来源 | 调用者 | 提交边界 |
 | --- | --- | --- |
-| Studio、Room 文字 | [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) | 同一次追加用户与角色消息；镜头改写了未说出的草稿时，不保留原传输句柄 |
+| Studio、Room 文字 | [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) | 成对提交消息，成功结束的任务也可以没有台词。语气和动作来自工具，Room 另行确认执行 |
 | World 来信、延迟与空闲唤醒 | [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts) | 有来信就记来信，只追加匹配路线且有真实回执的发言 |
-| 到期、来访或新变化引起的注意 | [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) | 观察只推进同一游标，不伪造用户消息。和 Studio 共用 [`readWorldAction`](../../packages/ema/src/world-state.ts)，允许无言、无动作；设备草稿不是发言 |
+| 到期、来访或新变化引起的注意 | [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) | 观察推进同一游标，不捏造用户消息。允许无言、无动作；设备草稿不是发言，已确认的同路发帖才记入日志 |
 | 独立到达的设备确认 | [`prepareQQDelivery`](../../packages/use-ema/src/services/chat-session.ts) | 在短写锁内追加已确认发言，不创建假用户消息，不占住模型调用等待设备 |
 
 ## 游标与传输

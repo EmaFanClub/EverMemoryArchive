@@ -247,11 +247,12 @@ async function rehearsal(run){
   x.attempt=async(action,extra={})=>{
     const l=x.l,offers=[];
     x.now=Math.max(x.now+61,l.next);
-    l.respond=()=>{
+    l.respond=async view=>{
       offers.push(l.turn.q);
       const suffix=extra.to??extra.index;
-      const intent=suffix==null?action:action+"."+suffix;
-      return {action:{intent,speech:""},usage:{cache_write:70,cache_read:21,output:4}};
+      const receipt=await view.act(suffix==null?action:action+"."+suffix);
+      const usage={cache_write:70,cache_read:21,output:4};
+      return receipt.stage==="rejected" ? {error:"action",usage} : {usage};
     };
     await l.decide(x.now,()=>x.now+2);
     assert.equal(offers.length,1);

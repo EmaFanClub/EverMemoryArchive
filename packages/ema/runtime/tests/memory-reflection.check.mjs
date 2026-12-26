@@ -24,10 +24,11 @@ async function live(run){
     const l=x.l;
     x.now=Math.max(x.now+1,l.next);
     let sent;
-    l.respond=view=>{
+    l.respond=async view=>{
       sent=view.facts;
       x.calls++;
-      return {action:{intent:action,speech:"",os},usage:{cache_write:72,cache_read:12,output:25}};
+      await view.act(action);
+      return {note:os,usage:{cache_write:72,cache_read:12,output:25}};
     };
     await l.decide(x.now,clock);
     assert.equal(l.outcome,action);

@@ -26,7 +26,6 @@ import { noteTurn, type TurnMeta } from "./trajectory-store.js";
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
 import {
   enqueueCompanionTurn, appendConfirmedSpeech, type PersonaChatMessage,
-  parseCompanionChatReply,
 } from "./chat-session.js";
 
 export const sharedConversationFlowTracker = new EmaConversationFlowTracker();
@@ -65,7 +64,7 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   let turnResult: Awaited<ReturnType<typeof runForeground>> | undefined;
   let posts: ReturnType<typeof routePosts> = [];
   try {
-    const pending = runForeground(ctx, {world, channel, prompt:turn.prompt}, {images:turn.images});
+    const pending = runForeground(ctx, {world, channel, prompt:turn.prompt, act:turn.shared.act}, {images:turn.images});
     turn.submitted?.();
     turnResult = await pending;
     posts = routePosts(turnResult.res.worldPosts, world, channel);
@@ -77,14 +76,13 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   }
   const { res, commit } = turnResult;
   turn.shared.finish(res);
-  const parsed = parseCompanionChatReply(res.text || "", { allowSilent: true });
   const sent = new Date().toISOString();
   const log = commit(chat => {
     chat.messages.push(...(turn.batch ?? []).map((item, i) => receivedMessage(item, started, i)));
-    posts.forEach((p, i) => appendConfirmedSpeech(chat, world, channel, p.messageId, p.text, sent, i ? "" : parsed.os));
+    posts.forEach((p, i) => appendConfirmedSpeech(chat, world, channel, p.messageId, p.text, sent, i ? "" : turnResult.note));
   });
   // Session handles are for the transport. D0 follows the log even after a cold restart.
-  return { res, posts, parsed, actorSessionId: log.actorSession!.id };
+  return { res, posts, actorSessionId: log.actorSession!.id };
 }
 
 function dispatchResult(personaId: string, res?: PersistentSessionResponse, actorSessionId = "") {
@@ -169,7 +167,7 @@ async function idle(
 
   const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
     event.targetWorld,event.targetChannelId,nowMs,[],!!event.preview,options?.runtime?.actors);
-  const { res, posts, parsed, actorSessionId } = await worldTurn(ctx, {
+  const { res, posts, actorSessionId } = await worldTurn(ctx, {
     world: event.targetWorld, channel: event.targetChannelId, kind: event.dueSelfSchedule?.kind ?? "idle",
     received: 0, shown: discoveries?.length ?? 0, preview: !!event.preview,
     reaction: Boolean(sample),
@@ -181,7 +179,7 @@ async function idle(
   const postedBubbles = posts.map(p => p.text).filter(Boolean);
   const adapterMessageId = posts[0]?.messageId;
 
-  const cleanSummary = (parsed.text || parsed.action || parsed.os || res.text || "")
+  const cleanSummary = res.text
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 160);

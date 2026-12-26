@@ -20,8 +20,10 @@ test("shared cups and household effects survive two restores without a guest sch
   async function step(action){
     now++;
     assert.ok(l.question(now).allowed.includes(action),action);
-    l.respond=()=>({action:{intent:action,speech:""},
-      usage:{cache_write:500,cache_read:20,output:18}});
+    l.respond=async view=>{
+      await view.act(action);
+      return {usage:{cache_write:500,cache_read:20,output:18}};
+    };
     await l.decide(now,()=>now);
     assert.equal(l.outcome,action);
   }

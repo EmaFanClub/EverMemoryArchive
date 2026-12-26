@@ -15,6 +15,7 @@ import path from "node:path";
 import { loadEmaGlobalConfig } from "../config.js";
 import type { LiveConversationTurn } from "./types.js";
 import { estimateCostUsd } from "./pricing.js";
+import { collectReply } from "./turn-evidence.js";
 import { WorldPostLog } from "./world-posts.js";
 import { parseSessionTraceTurns, scanTraceShardForForkPosition } from "./trace-parser.js";
 import {
@@ -61,13 +62,13 @@ export type {
 
 interface StreamTurnOptions extends LlmCallOptions {
   signal?: AbortSignal;
-  beforeSubmit?: () => void;
+  beforeSubmit?: PersistentSessionOptions["beforeSubmit"];
   patchBeforeStream?: Record<string, unknown>;
   swallowPatchError?: boolean;
   startedAt?: number;
   deleteAfter?: boolean;
   requireRunningOrOutputBeforeIdle?: boolean;
-  defaultApprovalDecision: "allow" | "deny";
+  defaultApprovalDecision?: "allow" | "deny";
   onApprovalRequest?: PersistentSessionOptions["onApprovalRequest"];
   onToolCall?: PersistentSessionOptions["onToolCall"];
 }
@@ -494,12 +495,10 @@ export class PenguinServerLLMClient {
     const projectId = options.projectId || this.defaultProjectId;
     const agentId = options.agentId || "ema_minimal";
     const workspace = options.workspace || this.defaultWorkspace;
-    const sessionMode = options.approvalMode ?? "allow-all";
-    const approvalMode = options.noTools ? "deny-all" : sessionMode;
+    const approvalMode = options.onApprovalRequest ? "always-ask" : options.approvalMode;
 
     let sessionId = options.sessionId?.trim() || "";
     let createdNewSession = false;
-    let priorMode: PersistentSessionOptions["approvalMode"];
 
     if (sessionId) {
       try {
@@ -507,10 +506,9 @@ export class PenguinServerLLMClient {
           undefined, options.signal);
         if ((session?.agentId && options.agentId && session.agentId !== agentId) ||
             (session?.projectId && session.projectId !== projectId)) throw Error("invalid_binding");
-        priorMode = session?.approvalMode;
         if (session?.status && session.status !== "idle") throw Error("Actor session busy");
-        if (options.noTools && ((session?.modelId && session.modelId !== options.modelId) ||
-            (session?.provider && session.provider !== options.provider))) throw Error("model_missing");
+        if ((options.modelId && session?.modelId && session.modelId !== options.modelId) ||
+            (options.provider && session?.provider && session.provider !== options.provider)) throw Error("model_missing");
       } catch (err) {
         // A transient lookup failure is not evidence the actor has disappeared.
         if (!(err instanceof Error && err.message.startsWith("HTTP 404 on GET "))) throw err;
@@ -521,7 +519,7 @@ export class PenguinServerLLMClient {
     if (!sessionId) {
       const createBody: Record<string, unknown> = {
         workspace,
-        approvalMode,
+        ...(approvalMode && { approvalMode }),
         source: "cli",
         client: "cli",
       };
@@ -544,41 +542,20 @@ export class PenguinServerLLMClient {
     if (createdNewSession && options.thinkingLevel) {
       patchBody.thinkingLevel = options.thinkingLevel;
     }
-    if (options.onApprovalRequest || approvalMode !== "allow-all") {
-      patchBody.approvalMode = approvalMode;
-    }
+    if (approvalMode && !createdNewSession) patchBody.approvalMode = approvalMode;
 
-    // A missing server session needs the complete input again. Only omit
-    // repeated private background AFTER confirming this exact session exists.
     const body = !createdNewSession && options.resumedPrompt ? options.resumedPrompt : prompt;
-    let submitted = false, completed = false;
-    try {
-      const res = await this.streamSessionTurn(sessionId, body, {
-        ...options,
-        beforeSubmit: () => { options.beforeSubmit?.(); submitted = true; },
-        patchBeforeStream: Object.keys(patchBody).length > 0 ? patchBody : undefined,
-        // Security-critical approvalMode downgrades must fail closed rather than silently keeping allow-all.
-        swallowPatchError: !("approvalMode" in patchBody),
-        startedAt,
-        deleteAfter: false,
-        requireRunningOrOutputBeforeIdle: true,
-        defaultApprovalDecision: approvalMode === "allow-all" && (!priorMode || priorMode === "allow-all") ? "allow" : "deny",
-        onApprovalRequest: options.noTools ? undefined : options.onApprovalRequest,
-        onToolCall: options.onToolCall,
-      });
-
-      completed = true;
-      return { ...res, createdNewSession };
-    } finally {
-      // Approval is a session property in Penguin. Never upgrade an existing
-      // restriction, or restore tools while a timed-out choice may still run.
-      const restore = createdNewSession ? sessionMode : priorMode;
-      if (options.noTools && (completed || (!createdNewSession && !submitted)) &&
-          restore && restore !== "deny-all") {
-        await this.requestJson("PATCH", `/api/sessions/${encodeURIComponent(sessionId)}`,
-          {approvalMode: restore}, undefined, 3000);
-      }
-    }
+    const res = await this.streamSessionTurn(sessionId, body, {
+      ...options,
+      patchBeforeStream: patchBody,
+      swallowPatchError: !("approvalMode" in patchBody),
+      startedAt,
+      deleteAfter: false,
+      requireRunningOrOutputBeforeIdle: true,
+      // An ordinary task is an observer of approvals, not their approver.
+      defaultApprovalDecision: approvalMode && (approvalMode === "allow-all" ? "allow" : "deny"),
+    });
+    return { ...res, createdNewSession };
   }
 
   /**
@@ -604,7 +581,7 @@ export class PenguinServerLLMClient {
       return result?.session ?? result;
     } : undefined);
 
-    const texts: string[] = [];
+    let reply = "";
     const thinkings: string[] = [];
     const toolCalls: ObservedToolCall[] = [];
     const postLog = new WorldPostLog();
@@ -670,7 +647,7 @@ export class PenguinServerLLMClient {
       }
 
       options.signal?.throwIfAborted();
-      options.beforeSubmit?.();
+      options.beforeSubmit?.(sessionId);
       await this.requestJson(
         "POST",
         `/api/sessions/${encodeURIComponent(sessionId)}/tasks`,
@@ -694,14 +671,14 @@ export class PenguinServerLLMClient {
               ev.state === "idle" &&
               (!options.requireRunningOrOutputBeforeIdle ||
                 sawRunningAfterSubmit ||
-                texts.length > 0 ||
+                reply.length > 0 ||
                 toolCallsCount > 0)
             ) {
               completedIdle = true;
               break;
             }
           }
-          if (ev.type === "approval_request" && ev.toolCall?.payload?.tool_call_id) {
+          if (ev.type === "approval_request" && options.defaultApprovalDecision && ev.toolCall?.payload?.tool_call_id) {
             const payload = ev.toolCall.payload;
             const toolCallId = String(payload.tool_call_id);
             const toolName = String(payload.name || payload.tool_name || "");
@@ -773,9 +750,8 @@ export class PenguinServerLLMClient {
               (p.type === "thinking" && p.thinking)
             ) watchdog.progress();
             if (p.type === "tool_call" || p.type === "tool_call_output") postLog.observe(p);
-            if (p.type === "text" && p.role !== "user" && typeof p.text === "string") {
-              texts.push(p.text);
-            } else if (p.type === "thinking" && typeof p.thinking === "string") {
+            reply = collectReply(reply, p);
+            if (p.type === "thinking" && typeof p.thinking === "string") {
               thinkings.push(p.thinking);
             } else if (p.type === "tool_call") {
               toolCallsCount += 1;
@@ -838,6 +814,7 @@ export class PenguinServerLLMClient {
         throw new Error(`SSE stream closed prematurely before task completed for session ${sessionId}`);
       }
     } catch (err) {
+      options.signal?.throwIfAborted();
       if (abortController.signal.aborted) {
         const kind = actorWatch ? "no confirmed progress" : "deadline";
         throw new Error(`SSE stream timed out (${kind}, ${timeoutMs}ms); outcome unconfirmed for session ${sessionId}`);
@@ -869,11 +846,12 @@ export class PenguinServerLLMClient {
     });
 
     return {
-      text: texts.join("\n").trim(),
+      text: reply.trim(),
       thinking: thinkings.join("\n").trim(),
       sessionId,
       toolCallsCount,
       toolCalls,
+      postAttempted: postLog.attempted,
       worldPosts: postLog.posts.filter(p => !p.callId || toolCallsById.get(p.callId)?.decision !== "deny"),
       blockedToolCalls,
       metrics: {

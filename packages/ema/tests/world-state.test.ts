@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { remoteActivityHint, readWorldAction, readWorldState, textWorldEnvelope, textWorldHint, type WorldState } from "../src/world-state.js";
+import { remoteActivityHint, readWorldState, textWorldHint, type WorldState } from "../src/world-state.js";
 
 const now = 1_820_000_000_000;
 const frame: WorldState = {
@@ -67,69 +67,14 @@ describe("readWorldState", () => {
 it("grounds speech in visible state and receipts, not co-presence or implied execution", () => {
   const hint = textWorldHint(frame);
   for (const s of ["纯文字", "不代表对方与你同处", "花园", "散步", "花盆", "土壤干燥",
-    "播种已完成", "water:pot.1=浇水", "intent=", "自己决定", "只说话", "外部服务", "启动不代表完成"]) {
+    "播种已完成", "water:pot.1=浇水", "penguin ema act", "只说话", "启动不代表完成"]) {
     expect(hint).toContain(s);
   }
   expect(hint).not.toContain(frame.revision);
+  expect(hint).not.toMatch(/<Action|<OS>|intent=/);
   const none = textWorldHint({ ...frame, offers: [], last: { ...frame.last!, status: "cancelled" } });
   expect(none).toContain("播种已取消");
   expect(none).not.toContain("intent=");
-});
-
-describe("readWorldAction", () => {
-  it("allows a silent observation or a silent choice, with no extra instructions", () => {
-    expect(readWorldAction("<Action></Action>", frame.offers)).toEqual({ speech: "" });
-    expect(readWorldAction('<OS>有点累。</OS><Action intent="rest"></Action>', frame.offers))
-      .toEqual({ os: "有点累。", intent: "rest", speech: "" });
-    expect(readWorldAction('<Action cue="joy.soft">嗯？</Action>', []))
-      .toEqual({ cue: "joy.soft", speech: "嗯？" });
-  });
-
-  it("never accepts an old plan, unknown id or more than one choice", () => {
-    const choice = '<Action intent="rest"></Action>';
-    for (const raw of ['{"action":"rest","seconds":60}', "rest", choice + choice, "现在" + choice,
-      '<Action focus="glance"></Action>',
-      '<Action intent="absent">再见</Action>', '<Action intent="rest" intent="rest"></Action>',
-      '<Action intent="rest" seconds="10"></Action>', '<Action>' + choice + '</Action>'])
-      expect(readWorldAction(raw, frame.offers)).toBeUndefined();
-    expect(readWorldAction(choice, [])).toBeUndefined();
-  });
-});
-
-describe("textWorldEnvelope", () => {
-  it("consumes only intent, deferring delivery to the backend", () => {
-    const os = "<OS>再看看。</OS>";
-    const raw = os + '<Action cue="care.soft">好。\n稍等。</Action>';
-    for (const attrs of ['intent="water:pot.1" cue="care.soft"', 'cue="care.soft" intent="water:pot.1"']) {
-      const value = os + "\n<Action " + attrs + ">好。\n稍等。</Action>";
-      expect(textWorldEnvelope(value, frame)).toEqual({ raw, choice: "water:pot.1" });
-      expect(textWorldEnvelope(value)).toEqual({ raw });
-    }
-    expect(textWorldEnvelope('<Action intent="rest">好。</Action>', frame))
-      .toEqual({ raw: "<Action>好。</Action>", choice: "rest" });
-    expect(textWorldEnvelope(raw, frame)).toEqual({ raw });
-  });
-
-  it("preserves speech, not an unknown selection or ambiguous attributes", () => {
-    for (const attrs of ['intent="pot.1"', 'intent="sow"', 'intent="REST"', 'intent=""', "intent='rest'",
-      'intent="rest" extra="x"', 'intent="rest" intent="rest"', 'intent="rest" cue="x" cue="y"',
-      'intent="rest" cue="care.soft" cue="care.soft"', 'skill="rest"']) {
-      expect(textWorldEnvelope("<Action " + attrs + ">先聊。</Action>", frame))
-        .toEqual({ raw: "<Action>先聊。</Action>" });
-    }
-    expect(textWorldEnvelope('<Action intent="absent" cue="joy.soft">好。</Action>', frame))
-      .toEqual({ raw: '<Action cue="joy.soft">好。</Action>' });
-  });
-
-  it("never recovers intent from prose, nested markup, OS, silence or multiple actions", () => {
-    const action = '<Action intent="rest">好。</Action>';
-    for (const value of ['我想休息。', '<Action>intent="rest"</Action>', '<OS>intent="rest"</OS><Action>好。</Action>',
-      "<OS>" + action + "</OS><Action>好。</Action>", "<Action>" + action + "</Action>", action + action,
-      "<OS>一</OS><OS>二</OS>" + action, "引用：" + action, action + "！", action.replace("好。", "  "),
-      action.replace("好。", "<OS>私有</OS>"), action.replace("好。", "<X>休息</X>")]) {
-      expect(textWorldEnvelope(value, frame).choice).toBeUndefined();
-    }
-  });
 });
 
 it("preserves the actor without manufacturing eyesight, a raw location or stale state", () => {

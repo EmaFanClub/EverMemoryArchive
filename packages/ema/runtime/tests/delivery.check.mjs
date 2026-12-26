@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fixture } from "./fixture.mjs";
 import { hd0Local } from "../../src/worlds/hd0-actions.ts";
-import { readWorldAction } from "../../src/world-state.ts";
 import { outsideText, privateChannel, postOnce, routeFor } from "../../../use-ema/src/services/qq-delivery.mjs";
 const { LOCAL, page }=await import("../actor/memory.mjs");
 const noon=Date.parse("2026-06-18T12:00:00+08:00")/1000;
@@ -64,8 +63,8 @@ for (const phase of ["opening","submitting"]) test("old "+phase+" checkpoint is 
   } finally { await actor.close(); }
 });
 
-for(const scenario of ["phone","computer","revoked","silent","no-choice","no-grant","bad-id","restart","lost-ack","blocked","busy","during-observation","already-answered","during-open","before-post"]){
-  test("a bare Action is not a device ACK: "+scenario,async t=>{
+for(const scenario of ["phone","computer","revoked","already-posted","task-lost","silent","no-choice","no-grant","bad-id","restart","lost-ack","blocked","busy","during-observation","already-answered","during-open","before-post"]){
+  test("only a committed device request and its own ACK count: "+scenario,async t=>{
     let now=noon,posts=0,acks=0,calls=0,checks=0;
     function incoming() {
       l.input("fresh","queued");
@@ -89,7 +88,7 @@ for(const scenario of ["phone","computer","revoked","silent","no-choice","no-gra
       if (scenario==="blocked") return {blocked:true,ok:false};
       return {ok:true,channelId,result:{id:"receipt"}};
     },()=>()=>acks++);
-    const observe=({event,offers,outgoing,facts})=>{
+    const observe=async ({event,offers,outgoing,facts,act})=>{
       calls++;
       if (scenario==="during-observation") incoming();
       assert.equal(event,"clock");
@@ -101,9 +100,9 @@ for(const scenario of ["phone","computer","revoked","silent","no-choice","no-gra
         assert.ok(offers.some(o=>o.id==="qq."+via));
       }
       const choice=scenario==="bad-id"?"qq.other":"qq."+via;
-      const marker=["no-choice","no-grant"].includes(scenario)?"":' intent="'+choice+'"';
-      const raw='<Action'+marker+'>'+(scenario==="silent"?"":speech)+'</Action>';
-      return {action:readWorldAction(raw,offers),usage:{cache_read:0,cache_write:80,output:9}};
+      if (!["no-choice","no-grant"].includes(scenario)) await act(choice,scenario==="silent"?"":speech);
+      if (scenario==="task-lost") throw Error("SSE lost before commit");
+      return {speech,postAttempted:scenario==="already-posted",usage:{cache_read:0,cache_write:80,output:9}};
     };
     let l=await fixture({now,clock,observe});
     const state=()=>JSON.parse(readFileSync(l.store,"utf8"));
@@ -120,7 +119,8 @@ for(const scenario of ["phone","computer","revoked","silent","no-choice","no-gra
         assert.equal(page(l.home,now).rows[0].status,"expired");
         return;
       }
-      if (["silent","no-choice","bad-id","no-grant"].includes(scenario)) {
+      if (["silent","no-choice","bad-id","no-grant","already-posted","task-lost"].includes(scenario)) {
+        assert.equal(state().outbound,null);
         assert.ok(!l.delivery);
         assert.ok(!l.lineAttempt);
         return;

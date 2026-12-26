@@ -2,7 +2,7 @@ import type { Actors } from "./actor-host.js";
 import { basename } from "node:path";
 import { routePosts } from "./inbox-receipts.js";
 import {
- actorBinding, sharedHint, sharedWorldTurn, readSharedMark,
+ actorBinding, sharedHint, sharedWorldTurn,
  type SharedRoute, type EmaGlobalConfig, type EmaInput, type PersistentSessionResponse,
 } from "@prism-shadow/EverMemoryArchive";
 
@@ -33,7 +33,7 @@ export function boundActor(dir:string,project:string,actors?:Actors) {
 }
 export function encounter(dir:string,project:string,persona:string,config:EmaGlobalConfig|undefined,
  world:string,channel:string,at:number,batch:readonly EmaInput[]=[],preview=false,actors?:Actors){
- const none={hint:"",finish:(_res:PersistentSessionResponse)=>{}};
+ const none={hint:"",act:undefined,finish:(_res:PersistentSessionResponse)=>{}};
  if(preview)return none;
  try{
   const route=contactFor(world,channel,persona,config);
@@ -44,12 +44,10 @@ export function encounter(dir:string,project:string,persona:string,config:EmaGlo
   const inputs=batch.map(m=>({id:m.id,at:m.timestamp,sender:m.sender.id,content:m.content}));
   const window=sharedWorldTurn(binding,route,{at,inputs});
   if(!window)return none;
-  return {hint:sharedHint(window,"world",inputs.length>0),finish:(res:PersistentSessionResponse)=>{
-    const {text,mark}=readSharedMark(res.text||"",window);
-    res.text=text;
-    // Never use a draft or a result for another route. No new tool calls.
+  return {hint:sharedHint(window,"world",inputs.length>0),
+    act:(id:string,...args:string[])=>id==="invite" ? window.invite(args[0],args[1],...args.slice(2)) : undefined,finish:(res:PersistentSessionResponse)=>{
     const posted = routePosts(res.worldPosts, world, channel).some(p => p.text.trim());
-    window.commit(mark,posted,Date.now());
+    window.finish(posted,Date.now());
   }};
  }catch{return none;}
 }

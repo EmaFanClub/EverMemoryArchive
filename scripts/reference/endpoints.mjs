@@ -195,7 +195,8 @@ export function endpoints(
           bind,
         ]),
       ),
-      "动作：" +
+      "场景工具：" + fileLink(code("ActorActions"), host + "services/actor-actions.ts") + " 只服务于当前任务。详见 " + link("Actor Session", "actor") + "。",
+      "Teacher 动作：" +
         actions.join(" · ") +
         "。查看托管状态不等于恢复运行；创建和恢复可能启动付费模型。",
       "## Teacher 选项",

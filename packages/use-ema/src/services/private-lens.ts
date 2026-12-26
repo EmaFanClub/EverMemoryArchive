@@ -6,7 +6,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { parse as parseToml } from "smol-toml"
-import { offerConversationSight,continueConversation,type SightContinuation,type ConversationLens,type Aim } from "./turn-sight.js"
+import { offerConversationSight,describeExposure,type ConversationLens,type ConversationAim as Aim } from "@prism-shadow/EverMemoryArchive"
 
 // The room adapter runs under the same account and owns a private single-use
 // pipe. Only the aim leaves through this socket, not a prompt or a reply.
@@ -31,8 +31,7 @@ export function takeExposure(pipe:string,turn:string,actor:string,choice:Aim&{id
 
 // Only the standalone installation owns this socket, sight grant and meter.
 // No runtime loader, planner process, or fallback to a different budget.
-export async function privateLens(opts:{channel:unknown;actorId:string;directory:string;turn:string;project:string;
-  actor:{identity:string;context:string};question:string;actions:readonly string[];context:SightContinuation}):Promise<ConversationLens|undefined>{
+export async function privateLens(opts:{channel:unknown;actorId:string;directory:string;turn:string;project:string}):Promise<ConversationLens|undefined>{
   try{
     const {actorId,directory,turn,project}=opts
     const grant=opts.channel as {nonce:string;service:string}
@@ -65,14 +64,14 @@ export async function privateLens(opts:{channel:unknown;actorId:string;directory
       if(price?.unit!=="usd_per_mtok"||!Object.entries({cache_read:.04,cache_write:.8,output:4}).every(
         ([k,v])=>Number.isFinite(price[k])&&Math.abs(7*price[k]-v)<1e-6))return
       try{
-        return await continueConversation({
+        return await describeExposure({
           hold:account.hold,settle:account.settle,digest:visualDigest,
           run:(system,parts,done)=>core.streamProjectModel({
             config,model,sessionId:"ema-sight-"+id,
             messages:[{role:"user",content_items:parts}],signal:AbortSignal.timeout(38000),idleTimeoutMs:30000,
             uniConfig:{system_prompt:system,thinking_level:core.mapThinkingLevel("low"),thinking_summary:false,max_tokens:768}
           },(fin:any)=>done(fin?.status,fin?.usage&&core.usageToTokenCounts(fin.usage)))
-        },frame,opts.actor,opts.question,choice,opts.actions,opts.context)
+        },frame,choice)
       }finally{account.close()}
     }})
   }catch{return}

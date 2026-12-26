@@ -193,6 +193,11 @@ function collectPersonaContributions(
     ],
     "PluginCliCommandsProvider.commands": [
       {
+        id: "use-ema.cli.act", key: "ema.act",
+        summary: { en: "Inspect or act in the current EMA scene", zh: "查看当前 EMA 场景或在其中行动" },
+        access: "member", tokenCaller: "session-driver", requiresProjectListing: true,
+      },
+      {
         id: "use-ema.cli.setup",
         key: "ema.setup",
         summary: {
@@ -242,6 +247,7 @@ export class UseEmaPlugin {
   @Provide() personaRegistry!: EmaPersonaRegistry;
   @Provide() worldPluginRegistry!: EmaWorldPluginRegistry;
   @Bind("UseEmaRoutes.routes") routes!: Hono;
+  @Bind("use-ema.cli.act") act!: CliCommandCode;
   @Bind("use-ema.cli.setup") teacher!: CliCommandCode;
   private world!: WorldProcess;
 
@@ -355,6 +361,7 @@ export class UseEmaPlugin {
         checkProactiveOutboundBrake: companion.checkProactiveOutboundBrake,
       };
       this.routes = createUseEmaRoutes(runtime);
+      this.act = actors.actions;
       this.teacher = teacherCommand(runtime, world.adapters, actors, this.usage);
       effect(stop);
       actors.restore();

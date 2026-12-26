@@ -33,9 +33,10 @@ async function visit(run,options={}) {
       assert.ok(before.allowed.includes(action),action+" not offered");
       this.now++;
       if (decide) {
-        l.respond=q => {
+        l.respond=async q => {
           assert.deepEqual(q.facts.habitat,before.habitat);
-          return {action:{intent:action,speech:""},usage};
+          await q.act(action);
+          return {usage};
         };
         await l.decide(this.now,clock);
         assert.deepEqual(l.health(),{mode:"ready",fault:null});
@@ -367,9 +368,11 @@ test("unseen, malformed, stale, or unavailable targets cannot gain permission or
 test("failed browser action and failed decision cannot consume a private observation", () => visit(async v => {
   await v.step("rest",{wish:{text:"晚一点想看看窗外的灯"}});
   const [ref]=Object.keys(v.mind()), saved=structuredClone(v.l.lingering);
-  for (const response of [{action:{intent:"bili",os:"试试看",speech:""},usage},{error:"timeout"}]) {
-    v.l.respond=()=>response;
+  let receipt;
+  for (const response of [async q=>{receipt=await q.act("bili");return {usage,note:"试试看"};},()=>({error:"timeout"})]) {
+    v.l.respond=response;
     await v.l.decide(v.now,()=>v.now);
+    assert.deepEqual(receipt,{id:"bili",stage:"failed"});
     assert.ok(v.l.errors>0 && ref in v.mind());
     assert.deepEqual(v.l.lingering,saved);
   }
@@ -458,7 +461,10 @@ test("remote chapter recovery verifies the edition; failure retains the referenc
 });
 
 test("headless read, memo, timer, restart, then browse and inspect; expired login keeps the last desk", () => visit(async v => {
-  const choose=(intent,os)=>()=>({action:{intent,os,speech:""},usage});
+  const choose=(id,note)=>async q=>{
+    const result=await q.act(id);
+    return result.stage==="rejected" ? {error:"action",usage} : {note,usage};
+  };
   v.l.respond=choose("read","我在听雨。");
   await v.l.decide(v.now);
   assert.equal(v.l.memo.text,"我在听雨。");
@@ -502,13 +508,13 @@ test("headless read, memo, timer, restart, then browse and inspect; expired logi
 
 test("the World binds spine zero, seat and revision; an Actor never supplies executable arguments", () => visit(async v => {
   const l=v.l;
-  let intent="move.shelf",last;
-  l.respond=q=>{
-    last=q;
-    return {usage,action:{intent,speech:""}};
-  };
+  let last;
   const step=async id=>{
-    intent=id;
+    l.respond=async q=>{
+      last=q;
+      const result=await q.act(id);
+      return result.stage==="rejected" ? {error:"action",usage} : {usage};
+    };
     v.now=l.next;
     await l.decide(v.now);
     assert.ok(last.offers.every(o=>Object.keys(o).sort().join()==="id,label"));

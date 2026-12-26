@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { T, CLIENT, attention, withRoom } from "./presence-fixture.mjs";
+import { T, CLIENT, withRoom } from "./presence-fixture.mjs";
 import { Perception } from "../../src/cognition/world-attention.ts";
 import { permitted } from "../../src/cognition/attention.ts";
 import { read } from "../io.mjs";
@@ -136,11 +136,7 @@ test("An imminent scheduled turn gets nearby facts without a second debit", () =
     const {l} = r;
     await r.serve(0,"brew"); await r.near(1); await r.serve(2,"drink");
     l.next = T+7;
-    l.respond = q => {
-      const answer = r.observe(q);
-      answer.action.intent="rest";
-      return answer;
-    };
+    r.action="rest";
     await r.near(6);
     await l.tick(T+7,1,() => T+7);
     assert.equal(r.calls.length,1);
@@ -230,8 +226,8 @@ test("A rejected or unpriced answer cannot escape or release its reservation; ov
     await r.tea();
     r.l.respond = async () => {
       if (reason === "reject") throw Error("offline");
-      if (reason === "missing") return {action:attention().action};
-      return {...attention(),usage:{cache_read:0,cache_write:0,output:20000}};
+      if (reason === "missing") return {};
+      return {usage:{cache_read:0,cache_write:0,output:20000}};
     };
     await r.tick(6);
     assert.equal(r.l.energy.meter(T).calls,1);

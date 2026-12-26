@@ -7,7 +7,7 @@ export * from "./llm-client.js";
 export * from "./persona-mutator.js";
 export * from "./profile.js";
 export * from "./actor-turn.js";
-export { splitActorText } from "./turn-evidence.js";
+export { publicSpeech, splitActorText } from "./turn-evidence.js";
 export { runActorSession, type ActorSession, type ActorAudience } from "./actor-session.js";
 export { actorDialogue, committedActorTurns, memoryScope, type ActorMessage, type ActorScene } from "./actor-memory.js";
 export { acknowledgedMessageIds } from "./world-posts.js";

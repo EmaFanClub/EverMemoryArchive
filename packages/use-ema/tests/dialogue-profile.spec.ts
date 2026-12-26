@@ -51,7 +51,7 @@ function setup() {
   const personaTomlPath = join(dir, "persona.toml");
   writeFileSync(
     personaTomlPath,
-    '[speech_style]\ntone="gentle"\nrhythm="legacy usage quotas"\n[invariants]\nprotect="keep boundaries"',
+    '[speech_style]\ntone="gentle"\nrhythm="legacy usage quotas"\n[invariants]\nprotect="keep boundaries"\nalways_os_grounded="former-output-rule"',
   );
   const opts = {
     appDataDir: app,
@@ -122,7 +122,37 @@ describe("Live dialogue projection", () => {
     expect(readFileSync(statePath)).toEqual(raw);
     refreshDialoguePrefix({ ...cfg, cognition: undefined }, "shared", "shared", dir, path);
     expect(computeAgentsStylePrefixHash(path)).toBe(hash0);
-    expect(readFileSync(path, "utf8")).toContain("scripted-example");
+    const assisted = readFileSync(path, "utf8");
+    expect(assisted).toContain("scripted-example");
+    expect(assisted).toContain("keep boundaries");
+    expect(assisted).not.toMatch(/former-output-rule|<OS>|<Action>/);
+  });
+  it("refreshes generated action guidance once without changing authored text, policy or memory", () => {
+    const { dir, path, statePath, cfg } = setup();
+    const snapshot=readFileSync(statePath), state=join(path,"..");
+    const yaml=join(state,"system_config.yaml"), folder=join(state,"skills","ema-world");
+    mkdirSync(folder,{recursive:true});
+    const skill=join(folder,"SKILL.md");
+    writeFileSync(skill,"handwritten skill");
+    const previousGuide = [
+      `- 需要向外部世界（如 QQ）发消息时，必须亲自通过 \`exec_command\` 调用 \`ema world post\`；你在回合结束时输出的纯文本仅作为内部记录，不会自动发给用户。`,
+      `- 主会话保持轻量、不阻塞：定时提醒与自主作息走 Penguin 原生 \`penguin schedule\`，任何耗时重活通过 \`run_subagent\`（\`run_in_background: true\`）或委托其他专职 Agent 异步完成，绝不在主会话里跑 \`sleep\` 或长时间阻塞操作。`,
+    ];
+    const formerInvariant = "- **always_os_grounded**: 每次回应前先以第一人称进行简短真实的内心思考 (<OS>)，再输出自然回复 (<Action>)。";
+    const header="system_prompt: |\r\n  My own greeting\r\n";
+    const footer="\r\n  My other rules\r\nmode: read-only\r\n";
+    writeFileSync(yaml,header+previousGuide.map(line=>"  "+line).join("\r\n")+footer);
+    writeFileSync(path,"# Fish — EMA Companion Agent\n"+formerInvariant+"\n作者的语气");
+    const refresh=()=>refreshDialoguePrefix({...cfg,cognition:undefined},"shared","shared",dir,path);
+    refresh();
+    const next=readFileSync(yaml,"utf8");
+    expect(next.startsWith(header) && next.endsWith(footer)).toBe(true);
+    expect(next).toContain("penguin ema act");
+    expect(readFileSync(path,"utf8")).toBe("# Fish — EMA Companion Agent\n\n作者的语气");
+    refresh();
+    expect(readFileSync(yaml,"utf8")).toBe(next);
+    expect(readFileSync(skill,"utf8")).toBe("handwritten skill");
+    expect(readFileSync(statePath)).toEqual(snapshot);
   });
   it("does not replace an agent's prompt from another persona's snapshot", () => {
     const { dir, path, statePath, cfg, state } = setup();

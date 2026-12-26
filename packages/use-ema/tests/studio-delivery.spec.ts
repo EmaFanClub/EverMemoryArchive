@@ -1,6 +1,5 @@
 import { it, expect, vi, afterEach, describe } from "vitest";
 import {
-  studioEnvelope,
   deliveryFrame,
   voiceDelivery,
   isDelivery,
@@ -38,13 +37,9 @@ vi.mock("../workbenches/ema/ui/src/live2d.js", () => ({
 }));
 
 describe("Studio delivery", () => {
-  it("only accepts a cue authored on this complete action", () => {
-    const plain = "<OS>context</OS><Action>你好。</Action>";
-    expect(studioEnvelope(plain)).toEqual({ raw: plain });
-    expect(studioEnvelope(plain.replace("<Action>", '<Action cue="joy.soft">'))).toEqual({
-      raw: plain,
-      delivery: "joy.soft",
-    });
+  it("only accepts known delivery values, never extracts a cue from speech", () => {
+    expect(isDelivery("joy.soft")).toBe(true);
+    expect(isDelivery('<Action cue="joy.soft">speech</Action>')).toBe(false);
     for (const bad of [
       "joy",
       "unknown.soft",
@@ -61,13 +56,6 @@ describe("Studio delivery", () => {
       expect(voiceDelivery(bad, 1)).toEqual({});
       expect(deliveryFrame(bad, 0.5)).toEqual([0, 0, 0, 0]);
     }
-    expect(studioEnvelope('<Action cue="care.soft" other="x">嗨</Action>')).toEqual({
-      raw: "<Action>嗨</Action>",
-    });
-    expect(() =>
-      studioEnvelope('<OS><Action cue="joy.soft">x</Action></OS><Action>嗨</Action>'),
-    ).toThrow();
-    expect(() => studioEnvelope('<Action cue="joy.soft">x<OS>hidden</OS></Action>')).toThrow();
   });
   it("adapts to the configured rate and never opens the mouth", () => {
     expect(voiceDelivery("joy.clear", 1.25)).toEqual({ emotion: "happy", speed: 1.3 });

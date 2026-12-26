@@ -19,8 +19,10 @@ test("household effects are visible once, including interruption or a closed roo
     assert(!q.contact && !q.visitor && !q.nearbySkills);
     assert(q.allowed.includes(action),action);
     chosen.add(action);
-    l.respond=()=>({action:{intent:action,speech:""},
-      usage:{cache_write:500,cache_read:20,output:18}});
+    l.respond=async view=>{
+      await view.act(action);
+      return {usage:{cache_write:500,cache_read:20,output:18}};
+    };
     await l.decide(++now);
     const job=structuredClone(l.dwelling.current),rev=l.dwelling.rev,alarm=l.next,before=l.energy.meter(now).calls;
     assert.equal(job?.id,action);

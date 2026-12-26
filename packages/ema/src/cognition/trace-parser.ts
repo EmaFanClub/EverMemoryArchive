@@ -13,7 +13,8 @@ import {
 } from "@prismshadow/penguin-core/context-limits";
 import type { LiveConversationTurn } from "./types.js";
 import { WorldPostLog } from "./world-posts.js";
-import { splitActorText } from "./turn-evidence.js";
+import { XMLParser } from "fast-xml-parser";
+import { collectReply, readArchiveXml, splitActorText } from "./turn-evidence.js";
 
 export function scanTraceShardForForkPosition(
   traceJsonlContent: string,
@@ -131,6 +132,48 @@ export function estimateActiveContextTokensFromTrace(traceJsonlContent: string):
   return approximateMessagesTokens(records) + fallbackTokens;
 }
 
+// Only replay uses archived wire packets. Prompts can include prose and old
+// examples around them. Boundaries are literal; XML owns attributes and data.
+// Keep entity escapes in the archived input, exactly as in the original log.
+const wire = new XMLParser({
+  ignoreAttributes:false, attributeNamePrefix:"@", parseTagValue:false, processEntities:false,
+  isArray:name=>name==="Message" || name==="Attachment",
+});
+type Message = {
+  "#text"?:string; "@speaker"?:string; "@by"?:string; "@replyTo"?:string;
+  Attachment?:{"@kind"?:string}[];
+};
+type Packet = {
+  "@type"?:string; "@kind"?:string; "@revision"?:string; World?:string; Channel?:string;
+  Name?:string; Target?:{"@world"?:string;"@channel"?:string}; Message?:(Message|string)[];
+};
+
+function packet(raw:string, name:"OriginTaste"|"Input"|"Event") {
+  const end="</"+name+">";
+  let from=0, result:{value:Packet; end:number}|undefined;
+  while (from<raw.length) {
+    const start=raw.indexOf("<"+name,from);
+    if (start<0 || (name==="OriginTaste" && start!==0)) break;
+    const close=raw.indexOf(end,start);
+    const single=raw.indexOf("/>",start);
+    const stop=close>=0 ? close+end.length : single>=0 ? single+2 : -1;
+    if (stop<0) break;
+    from=stop;
+    const value=readArchiveXml(wire,raw.slice(start,stop))?.[name] as Packet|undefined;
+    if (value && (name!=="Input" || value.Message?.length)) result={value,end:stop};
+    if (name!=="Input") break;
+  }
+  return result;
+}
+
+function messageText(m:Message) {
+  const parts=(m.Attachment??[]).map(a=>a["@kind"]==="sticker"?"[表情]":a["@kind"]==="image"?"[图片]":"[附件]");
+  const body=[...parts,m["#text"]].join(" ").replace(/\s+/g," ").trim();
+  const speaker=m["@speaker"], name=m["@by"];
+  if (!body || !speaker || !/^[1-9]\d{0,3}$/.test(speaker)) return body;
+  return "【成员"+speaker+(name && name.length<=240?"·"+name:"")+"】"+body;
+}
+
 /**
  * Parses a Penguin session trace `.jsonl` file (or array of trace records) into committed
  * `LiveConversationTurn[]` tuples `<Input_t, latentOS_t, Action_t>`.
@@ -161,33 +204,28 @@ export function parseSessionTraceTurns(
     rawText: string;
     toolOutputs: string[];
     postLog: WorldPostLog;
-    textChunks: string[];
+    reply: string;
   } | null = null;
 
   const flushPending = () => {
     if (
       !pendingUser ||
-      (pendingUser.textChunks.length === 0 && !pendingUser.postLog.posts.length)
+      (!pendingUser.reply && !pendingUser.postLog.posts.length)
     ) {
       return;
     }
 
-    // Strip only the host's leading author envelope (legacy and current).
-    // Raw fallback turns must not turn a portrayal revision into an incoming message.
-    // A literal tag mentioned inside <Input> is not a header.
-    const original = pendingUser.rawText.trim();
-    const rawUserText = original.replace(
-      /^<OriginTaste (?:source="author" kind="disposition" )?revision="\d+">\r?\n[^<]*\r?\n<\/OriginTaste>(?:\r?\n|$)/u,
-      "",
-    ).trimStart();
-    // An observation is not an incoming message or a confirmed utterance.
-    // The device ACK is committed separately, never inferred from a draft.
-    if ((original && !rawUserText) || rawUserText.startsWith('<Event type="life" ') ||
-        /^<Event kind="(?:presence|clock|call|arrival)"\s*\/>/.test(rawUserText)) {
-      pendingUser = null;
+    const original=pendingUser.rawText.trim();
+    const origin=packet(original,"OriginTaste");
+    const rawUserText=origin?.value["@revision"] ? original.slice(origin.end).trimStart() : original;
+    const event=packet(rawUserText,"Event")?.value;
+    const type=event?.["@type"];
+    if ((original && !rawUserText) || type==="life" ||
+        ["presence","clock","call","arrival"].includes(event?.["@kind"]??"")) {
+      pendingUser=null;
       return;
     }
-    const rawAssistantPreview = pendingUser.textChunks.join("\n").trim();
+    const rawAssistantPreview = pendingUser.reply.trim();
     // Skip Penguin internal compaction summary prompts & context_summary headers
     if (
       rawUserText.startsWith("[context_summary]") ||
@@ -198,20 +236,11 @@ export function parseSessionTraceTurns(
       return;
     }
 
-    // The wake envelope is the actor's context, not something a person said.
-    // Reduce it before indexing: recap, configuration and tool instructions are not new evidence.
-    // Studio includes previous Inputs; only the last actual envelope belongs
-    // to this turn. An example <Input>...</Input> has no message.
-    const envelope = [...rawUserText.matchAll(/<Input\b[^>]*>([\s\S]*?)<\/Input>/gi)]
-      .filter(match => /<Message\b/i.test(match[1])).at(-1)?.[1];
-    const wake = rawUserText.match(/<Event\s+type=["'](idle_wakeup|defer_elapsed|self_schedule|ambient_check)["'](?:\s|>)/i);
-    const current = envelope ?? (wake ? rawUserText : "");
-    const target = wake ? rawUserText.match(/<Target\b[^>]*>/i)?.[0] : undefined;
-    const channelHint = target?.match(/\bchannel=["']([^"']+)["']/i)?.[1]
-      ?? current.match(/<Channel>([^<]+)<\/Channel>/i)?.[1]?.trim();
-    const worldHint = target?.match(/\bworld=["']([^"']+)["']/i)?.[1]
-      ?? current.match(/<World>([^<]+)<\/World>/i)?.[1]?.trim()
-      ?? channelHint?.match(/^([a-z][\w-]*):/i)?.[1];
+    const wake=type && ["idle_wakeup","defer_elapsed","self_schedule","ambient_check"].includes(type) ? type : undefined;
+    const current=wake ? event : packet(rawUserText,"Input")?.value;
+    const target=wake ? current?.Target : undefined;
+    const channelHint=target?.["@channel"] ?? (typeof current?.Channel==="string" ? current.Channel : undefined);
+    const worldHint=target?.["@world"] ?? (typeof current?.World==="string" ? current.World : undefined) ?? channelHint?.match(/^([a-z][\w-]*):/i)?.[1];
     const routed = !!wake || (!!worldHint && worldHint !== "studio");
     const messages = pendingUser.postLog.posts
       .filter(p => !!worldHint && !!channelHint && p.world === worldHint && p.channel === channelHint)
@@ -233,42 +262,20 @@ export function parseSessionTraceTurns(
     if (wake) {
       channel = channelHint || defaultChannel;
       sender = "内部唤醒";
-      inputText = `<Event type="${wake[1]}" /> 无新来信`;
+      inputText = `<Event type="${wake}" /> 无新来信`;
     } else if (qqMatch) {
       channel = `qq:group:${qqMatch[2]}`;
       sender = qqMatch[3].trim();
       inputText = `[QQ群「${qqMatch[1]}」- ${sender}]: ${qqMatch[4].trim()}`;
     } else {
-      // Detect Web / Channel XML wrapper if present
       if (channelHint) channel = channelHint;
-      const nameMatch = current.match(/<Name>([^<]+)<\/Name>/i);
-      if (nameMatch) {
-        sender = nameMatch[1].trim();
-      }
-      const msgMatches = [...current.matchAll(/<Message\b([^>]*)>([\s\S]*?)<\/Message>/gi)];
-      // Speaker numbers are only local to a batch. A display name shared
-      // by several people or a background exchange cannot witness a reply.
-      ambiguousSource = msgMatches.length > 1 || sender === "多人" ||
-        (!!envelope && (!nameMatch || !channelHint || !msgMatches.length)) ||
-        msgMatches.some(m => /\s(?:speaker\s*=|replyTo\s*=\s*["'](?:unresolved|member)["'])/i.test(m[1]));
-      if (msgMatches.length > 0) {
-        inputText = msgMatches
-          .map((m) => {
-            const body = m[2]
-              .replace(/<Attachment\b[^>]*kind=["']sticker["'][^>]*>/gi, "[表情] ")
-              .replace(/<Attachment\b[^>]*kind=["']image["'][^>]*>/gi, "[图片] ")
-              .replace(/<Attachment\b[^>]*>/gi, "[附件] ")
-              .replace(/<\/Attachment>/gi, "")
-              .replace(/\s+/g, " ")
-              .trim();
-            if (!body) return "";
-            const speaker = m[1].match(/\sspeaker="([1-9][0-9]{0,3})"/)?.[1];
-            if (!speaker) return body;
-            const name = m[1].match(/\sby="([^"]{1,240})"/)?.[1];
-            return "【成员" + speaker + (name ? "·" + name : "") + "】" + body;
-          })
-          .filter(Boolean)
-          .join(" / ");
+      if (typeof current?.Name==="string" && current.Name) sender = current.Name;
+      const batch=(current?.Message??[]).map(m=>typeof m==="string"?{"#text":m}:m);
+      ambiguousSource = batch.length>1 || sender==="多人" ||
+        (!!current && (!current.Name || !channelHint)) ||
+        batch.some(m=>!!m["@speaker"] || ["unresolved","member"].includes(m["@replyTo"]??""));
+      if (batch.length) {
+        inputText=batch.map(messageText).filter(Boolean).join(" / ");
       } else if (
         rawUserText.includes("[RFC-0002 Channel Event]") &&
         pendingUser.toolOutputs.length > 0
@@ -278,10 +285,7 @@ export function parseSessionTraceTurns(
     }
 
     const { latentOS, speech } = splitActorText(rawAssistantPreview);
-    const actionText = routed || pendingUser.postLog.attempted ? messages.join("\n")
-      : /^\s*<Action>/i.test(speech)
-        ? [...speech.matchAll(/<Action>([\s\S]*?)<\/Action>/gi)].map(m => m[1].trim()).join("\n")
-        : speech.trim();
+    const actionText = routed || pendingUser.postLog.attempted ? messages.join("\n") : speech;
     // Keep the incoming turn (and stable cursor) even if no post was confirmed.
 
     const turnIndex = turns.length + 1;
@@ -332,16 +336,13 @@ export function parseSessionTraceTurns(
         rawText: p.text,
         toolOutputs: [],
         postLog: new WorldPostLog(),
-        textChunks: [],
+        reply: "",
       };
-    } else if (pendingUser && (p.type === "tool_call" || p.type === "tool_call_output")) {
-      pendingUser.postLog.observe(p);
+    } else if (pendingUser) {
+      pendingUser.reply = collectReply(pendingUser.reply, p);
+      if (p.type === "tool_call" || p.type === "tool_call_output") pendingUser.postLog.observe(p);
       if (p.type === "tool_call_output" && typeof p.output === "string") {
         pendingUser.toolOutputs.push(p.output.replace(/\s+/g, " ").trim());
-      }
-    } else if (pendingUser && p.role === "assistant") {
-      if (p.type === "text" && typeof p.text === "string") {
-        pendingUser.textChunks.push(p.text);
       }
     }
   }

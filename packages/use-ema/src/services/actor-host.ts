@@ -6,6 +6,7 @@ import { actorBinding, actorDigest, computeNextOrganicWakeDelayMs, loadEmaGlobal
 import { startActor, type ActorPort, type WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
 import { leisureMeter, pricedModel } from "./budget-ledger.js";
 import { activitySettings } from "./companion-lifecycle.js";
+import { ActorActions } from "./actor-actions.js";
 import { runObservation } from "./actor-runner.js";
 import { privateChannel } from "./qq-delivery.mjs";
 import { prepareQQDelivery } from "./chat-session.js";
@@ -21,7 +22,7 @@ export type ActorStatus = {
   nextAt?: number;
 };
 export type { ActorPort };
-export type Actors = Pick<ActorHost,"status"|"space"|"port"|"ownsClock">;
+export type Actors = Pick<ActorHost,"status"|"space"|"port"|"ownsClock"> & Partial<Pick<ActorHost,"actions">>;
 type Worker = { port:ActorPort; active():boolean; stop(reason?: string): Promise<void> };
 const offline = (reason: string): ActorStatus => ({ state: "offline", reason });
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
@@ -36,6 +37,7 @@ const modelFailure = (err: unknown) => err instanceof Error &&
 // The teacher enrols a published creation, not a name from a directory scan.
 // Keep the switch and the lifetime outside the exportable character package.
 export class ActorHost {
+  readonly actions = new ActorActions();
   private readonly workers = new Map<string, Worker>();
   private readonly reports = new Map<string, ActorStatus>();
   private readonly base: string;
@@ -193,7 +195,7 @@ export class ActorHost {
         const meter = await leisureMeter(this.dataRoot,cfg,id);
         try {
           return await runObservation({role,root:spaces,dataRoot:this.dataRoot,configPath:cfg.configPath,
-            signal:abort.signal,audience:channel?.audience,...meter}, view);
+            actors:this,signal:abort.signal,audience:channel?.audience,...meter}, view);
         } catch (err) {
           if (err instanceof Error && err.message === "budget_limit") return {error:"budget_limit",renew:meter.renew};
           throw err;
@@ -224,6 +226,7 @@ export class ActorHost {
 
   async dispose() {
     this.closed = true;
+    this.actions.dispose();
     await Promise.all(this.transitions.values());
     await Promise.all([...this.workers.values()].map(w => w.stop()));
   }

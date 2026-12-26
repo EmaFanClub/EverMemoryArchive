@@ -3,7 +3,8 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, 
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createUseEmaRoutes } from "../src/routes.js";
-import { getPersonaChatState, parseCompanionChatReply, resetPersonaChatState, writeChatSessionAtomic } from "../src/services/chat-session.js";
+import { publicSpeech, splitActorText } from "@prism-shadow/EverMemoryArchive";
+import { getPersonaChatState, resetPersonaChatState, writeChatSessionAtomic } from "../src/services/chat-session.js";
 
 const roots:string[]=[];
 afterEach(()=>{for(const dir of roots.splice(0))rmSync(dir,{recursive:true,force:true});});
@@ -22,10 +23,15 @@ function fixture(){
 }
 describe("archive safety",()=>{
   it("keeps incomplete and quoted private annotations out of speech and memory", () => {
-    expect(parseCompanionChatReply("<OS>private", {allowSilent:true})).toEqual({os:"", action:"", text:""});
-    expect(parseCompanionChatReply("<Action>嗯</Action><OS>quote</OS>")).toEqual({os:"", action:"", text:"嗯"});
-    expect(parseCompanionChatReply("<OS>想想</OS><Action>（招手）「晚上好」</Action>"))
-      .toEqual({os:"想想", action:"招手", text:"晚上好"});
+    expect(publicSpeech("<OS>private")).toBe("");
+    expect(publicSpeech("<Action>嗯</Action><OS>quote</OS>")).toBe("嗯");
+    expect(publicSpeech("<OS>想想</OS><Action>（招手）「晚上好」</Action>")).toBe("（招手）「晚上好」");
+    expect(publicSpeech("请看 <Action> 或 <oscar>，2 < 4。")).toBe("请看 <Action> 或 <oscar>，2 < 4。");
+    expect(splitActorText("<OS>想想</OS><Action>有 &amp; 号</Action>")).toEqual({
+      latentOS:"想想", speech:"有 & 号", paired:true,
+    });
+    expect(splitActorText("<Action>嗯</Action><OS>quote</OS>").latentOS).toBe("");
+    expect(publicSpeech("<!DOCTYPE x><OS>private</OS>")).toBe("");
   });
   it("serves the first greeting without creating a file; commits once on write",async()=>{
     const f=fixture();

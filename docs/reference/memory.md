@@ -24,12 +24,12 @@
 
 ## OS 到底在哪里被用到
 
-这里的 `OS` 指角色显式输出的 `<OS>` 文本，不是模型服务的内部推理。判断它是否生效，需要分别检查“有记录”“参与整理”和“下一次输入可见”。
+这里的 OS 是角色愿意留下的感受，不是模型服务的内部推理。现在没有每轮必填的独白。判断它是否生效，需要分别检查“有记录”“参与整理”和“下一次输入可见”。
 
 | 阶段 | 实际读取与写入 |
 | --- | --- |
-| 解析 | [`splitActorText`](../../packages/ema/src/cognition/turn-evidence.ts) 只承认开头唯一、闭合且不嵌套动作标签的 OS。[`parseCompanionChatReply`](../../packages/use-ema/src/services/chat-session.ts) 分开返回独白、动作和台词 |
-| 工坊 | [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) 把解析到的 `os` 放进回复记录。Studio 私聊不属于上述 World D0 来源 |
+| 来源 | 角色可以用 [`penguin ema act note`](#cli) 留一句感受。独处时的自然文字也可作为当时的感想。[`splitActorText`](../../packages/ema/src/cognition/turn-evidence.ts) 只在旧轨迹和离线训练里读成对标签；在线的 [`publicSpeech`](../../packages/ema/src/cognition/turn-evidence.ts) 只处理旧私密标记，不从台词中提取新记忆或动作 |
+| 工坊 | [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) 把自愿留下的 `os` 放进回复记录。Studio 私聊不属于上述 World D0 来源 |
 | World 与主动联络 | [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts) 只给第一条匹配发帖传入 `os`，没有发帖回执就不写发言。[`prepareQQDelivery`](../../packages/use-ema/src/services/chat-session.ts) 单独写设备确认时不附加 OS |
 | 整理与读取 | `committedActorTurns` 从该批首条已发记录读取 `latentOS`。D0 在整批都没有 OS 时把 `innerOSArc` 留空。前台的 [`dialogueLines`](../../packages/use-ema/src/services/actor-runner.ts) 只投影台词等信息，[`privatePairs`](../../packages/ema/src/cognition/actor-memory.ts) 也不会拼回独白 |
 

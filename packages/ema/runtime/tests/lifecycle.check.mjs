@@ -55,7 +55,7 @@ test("one actor writer per archive; its first quiet deadline needs no World alar
 });
 
 test("a crash after applying a plan preserves the longer deadline; fractional checkpoints round up",async()=>{
-  const l=await fixture({now,idleUntil:t=>t+3600,observe:()=>({usage,action:{intent:"rest",speech:""}})});
+  const l=await fixture({now,idleUntil:t=>t+3600,observe:async view=>{await view.act("rest");return {usage};}});
   let snapshot;
   const persist=l.persist.bind(l);
   l.persist=()=>{persist();if(l.pause)snapshot=read(l.store)};
@@ -75,7 +75,7 @@ test("a crash after applying a plan preserves the longer deadline; fractional ch
 test("overlapping clocks cannot replay a decision or replace the active frame",async()=>{
   const started=Promise.withResolvers(),reply=Promise.withResolvers();
   let calls=0;
-  const life=await fixture({now,observe:()=>{calls++;started.resolve();return reply.promise}});
+  const life=await fixture({now,observe:async view=>{calls++;started.resolve();await reply.promise;await view.act("rest");return {usage}}});
   try {
     const first=life.tick(now+5,1);
     await started.promise;
@@ -83,7 +83,7 @@ test("overlapping clocks cannot replay a decision or replace the active frame",a
     assert.equal(life.turn.start,now+5);
     assert((await handle(life,{op:"world.view"},null)).reason==="unbound");
     assert(!(await handle(life,{op:"operator.invitation",nonce:"a".repeat(64)})).ok);
-    reply.resolve({action:{intent:"rest",speech:""},usage});
+    reply.resolve();
     await first;
     assert.equal(life.next,now+605);
     assert.equal(calls,1);
@@ -108,7 +108,11 @@ test("sleep waits for a completion event; no model or sampling timer",async()=>{
 
 test("shutdown drains a pending decision before handing the lease to a successor",async()=>{
   const started=Promise.withResolvers(), reply=Promise.withResolvers();
-  const life=await fixture({now,observe:()=>{started.resolve();return reply.promise}});
+  const life=await fixture({now,observe:async view=>{
+    started.resolve();await reply.promise;
+    assert.deepEqual(await view.act("rest"),{stage:"rejected",reason:"expired"});
+    return {usage};
+  }});
   const turn=life.decide(now);
   await started.promise;
   const a=life.close(), b=life.close();
@@ -118,7 +122,7 @@ test("shutdown drains a pending decision before handing the lease to a successor
     await assert.rejects(fixture({home:life.home,now}),/busy/);
     await life.tick(now+100,10);
   } finally {
-    reply.resolve({action:{intent:"rest",speech:""},usage});
+    reply.resolve();
     await Promise.all([turn,a,b]);
   }
   const successor=await fixture({home:life.home,now:now+1});

@@ -9,7 +9,7 @@ async function duringCall(l) {
   l.respond=async q=>{
     started.resolve(q.offers.map(o=>o.id));
     await release.promise;
-    return attention("listen",{hold:6});
+    return attention(q,"listen");
   };
   const turn=l.signal({op:"call",client:CLIENT,revision:l.habitat.revision,cue:"near"},T,()=>T+.5);
   const offers=await Promise.race([started.promise,turn]);
@@ -40,7 +40,7 @@ test("Reader advances during a slow call, then the owner's next tick deducts tha
 test("World completion wins over a late gaze and both decisions remain accounted", () =>
   withRoom(async r => {
     const {l} = r;
-    l.respond = () => attention("stay",{action:"cook",seconds:180});
+    l.respond = q => attention(q,"stay",{action:"cook"});
     await l.decide(T,() => T);
     assert.equal(l.dwelling.current.id,"cook");
     l.dwelling.current.end = T+.27;

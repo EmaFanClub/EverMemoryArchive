@@ -3,7 +3,7 @@
 import { Perception } from "../../src/cognition/world-attention.ts";
 import { attentionDue, retryAttention } from "../../src/cognition/attention.ts";
 import * as association from "./association.mjs";
-import { record, reject } from "../io.mjs";
+import { reject } from "../io.mjs";
 import { FAULTS, reflection } from "./memory.mjs";
 import { hd0Labels } from "../../src/worlds/hd0-actions.ts";
 import { company, publicLine } from "./contact.mjs";
@@ -147,24 +147,47 @@ function observation(l,turn,now) {
   return {event:q.event,contact:inRoom?q.contact:undefined,offers,facts};
 }
 
-function selected(turn,answer) {
-  const {q,options,revision}=turn;
-  const {intent,speech,os}=answer.action;
-  const choice=intent && options.find(o=>o.id===intent);
-  if (intent && !choice) throw Error("action");
+// A scene command runs here, while Penguin is still in the same task. Only
+// the current World snapshot resolves an id to an object and its revision.
+// Room captions and QQ openings are queued until the turn is committed.
+async function act(l,turn,clock,id,...args) {
+  const {q,view,revision,serial}=turn;
+  if (l.closed || l.turn!==turn || turn.interrupted || (l.active && !l.active()))
+    return {stage:"rejected",reason:"expired"};
+  if (!id) return {offers:turn.pending ? [] : view.offers,last:turn.receipt};
+  const choice=turn.options.find(o=>o.id===id);
+  if (revision!==l.habitat.revision || serial!==l.dwelling.rev) return {stage:"rejected",reason:"expired"};
+  if (turn.pending || !choice)
+    return {stage:"rejected",reason:"unavailable"};
   const step={action:"attention",...choice,revision};
-  if (choice?.via) {
-    if (!speech || reflection.copies(speech,[q.onMind,q.lines,q.items,q.book,q.review,q.previous,q.memories])) throw Error("format");
-    step.text=speech;
-  } else if (!turn.view.outgoing) {
-    if (turn.view.contact) {
-      step.focus??="stay";
-      const line=publicLine(q,{...step,publicLine:speech,os});
-      if (line) step.publicLine=line;
-    }
-    if (os && !reflection.copies(os,[q.lines,q.items,q.onMind,q.review,q.previous,speech||null])) step.os=os;
+  if (choice.via) {
+    const [text]=args;
+    if (args.length!==1 || !text || reflection.copies(text,[q.onMind,q.lines,q.items,q.book,q.review,q.previous,q.memories]))
+      return {stage:"rejected",reason:"message"};
+    step.text=text;
+  } else if (args.length) return {stage:"rejected",reason:"arguments"};
+  if (choice.via || turn.kind!=="timer" || !choice.action) {
+    turn.pending=step;
+    return {id,stage:"queued"};
   }
-  return step;
+  if (turn.receipt) {
+    // A fresh physical frame has its own receipt, not a second model turn.
+    const j=l.journal, now=clock();
+    turn.remember?.(undefined,now);
+    j.safe(j.finish,l,now,turn.receipt.stage==="failed"?"failed":"ok");
+    turn.remember=turn.receipt=undefined;
+    j.safe(j.begin,l,now);
+    turn.current=l.question(now);
+    j.safe(j.offered,l,turn.current);
+  }
+  const stage=await l.performWorld(step,clock);
+  turn.receipt={id,stage};
+  turn.serial=l.dwelling.rev;
+  turn.revision=l.habitat.revision;
+  turn.options=view.outgoing || view.contact ? [] : l.view.question.offers;
+  view.offers=turn.options.map(({id,label})=>({id,label}));
+  l.emit(clock());
+  return turn.receipt;
 }
 
 // Change frames, a foreground invitation, and an autonomous deadline all
@@ -195,7 +218,7 @@ export async function focus(actor,kind,now,clock) {
     const {at,hand}=q.habitat;
     j.safe(j.offered,actor,view.outgoing?{habitat:{at,hand},allowed:q.allowed}:q);
     let answer;
-    try { answer=await actor.observe(view); }
+    try { answer=await actor.observe({...view,act:act.bind(null,actor,turn,clock)}); }
     finally { if (!answer?.renew) actor.attention.attended(actor,turn); }
     if (actor.closed && actor.active) return;
     if (actor.active && !actor.active()) throw Error("invalid_binding");
@@ -208,9 +231,18 @@ export async function focus(actor,kind,now,clock) {
       return reject("budget");
     }
     if (answer?.error) throw Error(failure);
-    failure=normal?"action":"format";
-    if (!record(answer?.action)) throw Error("format");
-    const step=selected(turn,answer);
+    failure="action";
+    if (turn.receipt?.stage==="failed") throw Error("action");
+    const {speech,note}=answer??{};
+    if (turn.pending?.via && answer?.postAttempted) turn.pending=null;
+    const step=turn.pending??{action:"attention",revision:turn.revision};
+    if (view.contact) {
+      step.focus??="stay";
+      const line=publicLine(q,{...step,publicLine:speech,os:note});
+      if (line) step.publicLine=line;
+    }
+    const seen=turn.current??q;
+    if (!view.outgoing && note && !reflection.copies(note,[seen.lines,seen.items,seen.onMind,seen.review,seen.previous,speech||null])) step.os=note;
     if (normal) {
       status=await actor.apply(step,clock);
       actor.fault=null;
@@ -228,6 +260,13 @@ export async function focus(actor,kind,now,clock) {
     return reject(err.blocked?"budget":"unconfirmed");
   } finally {
     const at=clock();
+    // A lost final answer cannot roll back an acknowledged World effect or
+    // schedule it again. The journal records the physical operation separately.
+    const applied=turn.receipt && turn.receipt.stage!=="failed";
+    if (applied && status==="failed") {
+      actor.notice="动作已有回执，未收到本轮最后的回答";
+      status="expired";
+    }
     if (status!=="interrupted") {
       if (status==="blocked") actor.prevent=true;
       if (normal) {
@@ -251,12 +290,15 @@ export async function focus(actor,kind,now,clock) {
         // No retry loop for an unaffordable or unrecordable glance.
         if (kind==="ambient" && (!turn.q || status==="budget")) actor.attention.skip(actor);
       }
-      j.safe(j.finish,actor,at,status);
+      j.safe(j.finish,actor,at,applied?"ok":status);
       if (!normal && !actor.prevent) actor.fault=prior;
       actor._continuous_at=undefined;
       actor.turn=null;
       actor.persist();
       actor.emit(at);
-    } else actor.turn=null;
+    } else {
+      if (applied) j.safe(j.finish,actor,at,"ok");
+      actor.turn=null;
+    }
   }
 }

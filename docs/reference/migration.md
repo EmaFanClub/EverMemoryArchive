@@ -10,6 +10,12 @@
 | [`privateChannel`](../../packages/use-ema/src/services/qq-delivery.mjs) | 设备机会、平台确认与发言落盘的交接 | 保留真实回执语义和不盲目重发的边界；确认记忆如何消费 |
 | [`EmaMicroDreamEngine.runMicroDreamD0`](../../packages/ema/src/dreaming/micro-dream.ts) 中的轨迹读者 | 显式回放或没有注入 Actor 读者时读取模型轨迹 | 区分在线整理和离线轨迹，不把模型草稿重新当作在线发言 |
 
+## 从回复标签迁移
+
+当前前台用自然文字和 [Penguin 工具](actor.md#一次-task-里能做什么)，没有第二套标签动作入口。旧对话与离线训练样本可读，但其中的动作、语气、拍照和邀请标记均不具备执行权。带有来源与受众的输入仍可使用 XML；输入和回复不是同一种协议。
+
+已有角色进入前台时，[`refreshDialoguePrefix`](../../packages/use-ema/src/services/persona-sync.ts) 检查旧模板。只迁移对应的默认提示和原版 `ema-world` 说明，不修改源人设和认知快照；手改过的技能说明不会按版本号强行覆盖。更新插件不会把已有 Session 改成允许所有操作。已有权限若不符合预期，应在 Penguin 核对，不从一次观察结果推断用户授权。
+
 ## 从独立运行时迁移
 
 不再构建或动态加载 Life，也没有另一套决策返回值或旧模式开关。[`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 随 UseEma 加载。[World](world.md) 持有场景、动作、进度和设备；[注意力](attention.md) 只排机会；[Actor Session](actor.md) 读取观察、选择动作；渠道处理授权和回执。

@@ -81,12 +81,10 @@ export interface PersistentSessionOptions extends LlmCallOptions {
   /** An inactive actor must not submit a queued turn. */
   signal?: AbortSignal;
   /** Reserve only when a session is ready and about to receive this task. */
-  beforeSubmit?: () => void;
-  /** Non-publishing choice: temporarily suspend tools, not the next chat. */
-  noTools?: boolean;
+  beforeSubmit?: (sessionId: string) => void;
   /** Reuse an existing Penguin session ID if available; creates a new one if omitted or 404. */
   sessionId?: string;
-  /** Approval mode for the persistent companion session (default: "allow-all"). */
+  /** Only explicit owners (e.g. the test firewall) set policy. Otherwise Penguin owns it. */
   approvalMode?: "allow-all" | "deny-all" | "read-only" | "always-ask";
   /** Optional title shown when creating a new persistent session. */
   title?: string;
@@ -112,6 +110,8 @@ export interface PersistentSessionResponse extends LlmCallResponse {
   createdNewSession: boolean;
   /** Structured list of observed root-level tool calls during this turn. */
   toolCalls?: ObservedToolCall[];
+  /** A post was attempted, even when the transport lost its receipt. */
+  postAttempted?: boolean;
   /** Projected external speech, separate from commands and internal final text. */
   worldPosts?: import("./world-posts.js").WorldPost[];
   /** Subset of tool calls explicitly denied by `onApprovalRequest` / approval policy. */

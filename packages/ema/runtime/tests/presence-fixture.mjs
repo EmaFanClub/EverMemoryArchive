@@ -7,17 +7,20 @@ const { page } = await import("../actor/memory.mjs");
 export const T = 1797696200;
 export const CLIENT = "a".repeat(36);
 export const usage = {cache_read:3,cache_write:40,output:4};
-export const attention = (focus="stay",{action,touch,skill,publicLine="",os}={}) => ({
-  usage,action:{speech:publicLine,os,intent:touch||skill ? "room."+(touch||skill) :
-    focus!=="stay" ? "room."+focus : action==="attention" ? undefined : action},
-});
+export async function attention(view,focus="stay",{action,touch,skill,publicLine="",os}={}) {
+  const id=touch||skill||focus;
+  const result = id!=="stay" ? await view.act("room."+id) :
+    action && action!=="attention" ? await view.act(action) : undefined;
+  if (result?.reason==="unavailable") return {usage,error:"action"};
+  return {usage,speech:publicLine,note:os};
+}
 
 export async function withRoom(run,{reading = false,start = T} = {}) {
   const r = {
     client:CLIENT, calls:[], action:"attention", now:start,
-    observe() {
+    observe(view) {
       r.calls.push(structuredClone(r.l.turn.q));
-      return attention("stay",{action:r.action});
+      return attention(view,"stay",{action:r.action});
     },
     send(n,op,fields = {},elapsed = 0) {
       r.now = start+n;

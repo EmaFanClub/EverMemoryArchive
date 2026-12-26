@@ -3,9 +3,8 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { actorDigest, splitActorText, type ActorMessage, type ActorSession, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import { actorDigest, type ActorMessage, type ActorSession, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import {
-  EMA_WORLD_SKILL_NAME,
   assertSafeId,
   getAgentStateDir,
   getPersonasDir,
@@ -14,7 +13,7 @@ import {
   type UseEmaRuntimeOptions,
 } from "../shared.js";
 import { compileAndSyncPersona, readActorGreeting, readActorProfile } from "./persona-store.js";
-import { patchCompanionSystemConfigYaml, refreshDialoguePrefix, syncCompanionWorldSkill } from "./persona-sync.js";
+import { refreshDialoguePrefix } from "./persona-sync.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 
 const companionTurnChains = new Map<string, Promise<unknown>>();
@@ -258,23 +257,6 @@ export function resetPersonaChatState(
   return seed;
 }
 
-export function parseCompanionChatReply(rawText: string, options?: { allowSilent?: boolean }) {
-  const { latentOS, speech } = splitActorText(rawText || "");
-  const os = latentOS.replace(/^[（(]+|[）)]+$/g, "").trim();
-  const body = speech.match(/<Action>([\s\S]*?)<\/Action>/i)?.[1].trim() ?? speech;
-  const [, movement = "", spoken = ""] = body.match(/^[（(]([^）)]+)[）)]\s*([\s\S]*)$/) ?? [];
-  const action = spoken.trim() ? movement.trim() : "";
-  const text = (action ? spoken.trim() : body)
-    .replace(/^[「“]+|[」”]+$/g, "")
-    .replace(/」\s*「/g, " ")
-    .trim();
-  if (!text && action) return { os, action: "", text: `（${action}）` };
-  if (!text && !options?.allowSilent) {
-    throw new Error(rawText?.trim() ? "Invalid companion chat reply: missing spoken text" : "Empty companion chat reply");
-  }
-  return { os, action, text };
-}
-
 export async function registerPenguinAgent(
   projectId: string, agentId: string, charName: string, runtime?: UseEmaRuntimeOptions,
 ) {
@@ -332,9 +314,6 @@ export async function ensureRegisteredPenguinAgent(
       const agentStateDir = getAgentStateDir(safeId, globalCfg);
       fs.mkdirSync(agentStateDir, { recursive: true });
       const agentAgentsMd = path.join(agentStateDir, "AGENTS.md");
-      const agentWorldSkill = path.join(agentStateDir, "skills", EMA_WORLD_SKILL_NAME, "SKILL.md");
-      const agentSysCfg = path.join(agentStateDir, "system_config.yaml");
-
       if (!fs.existsSync(agentAgentsMd) || fs.statSync(agentAgentsMd).size === 0) {
         try {
           compileAndSyncPersona(safeId, personasDir, globalCfg);
@@ -342,30 +321,7 @@ export async function ensureRegisteredPenguinAgent(
           warnNonFatal("chat-session", err);
         }
       } else {
-        refreshDialoguePrefix(globalCfg, safeId, agentId, path.join(personasDir, safeId), agentAgentsMd);
-      }
-
-      // Decoupled from AGENTS.md sync so restoring/repairing SKILL.md or system_config.yaml
-      // never overwrites a trained or restored AGENTS.md memory index.
-      if (!fs.existsSync(agentWorldSkill)) {
-        try {
-          syncCompanionWorldSkill(agentStateDir);
-        } catch (err) {
-          warnNonFatal("chat-session", err);
-        }
-      }
-      if (fs.existsSync(agentSysCfg)) {
-        try {
-          const sysCfgRaw = fs.readFileSync(agentSysCfg, "utf8");
-          const needsSysPromptPatch =
-            sysCfgRaw.includes("You are PenguinHarness, an agent that completes") ||
-            /compaction:\s*\n(?:[ \t]+[^\n]*\n)*?[ \t]+mode:\s*summarize\b/.test(sysCfgRaw);
-          if (needsSysPromptPatch) {
-            patchCompanionSystemConfigYaml(agentSysCfg, charName);
-          }
-        } catch (err) {
-          warnNonFatal("chat-session", err);
-        }
+        refreshDialoguePrefix(globalCfg, safeId, agentId, path.join(personasDir, safeId), agentAgentsMd, charName);
       }
     }
   })();

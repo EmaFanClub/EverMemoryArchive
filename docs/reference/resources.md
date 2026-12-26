@@ -9,6 +9,7 @@
 | 角色存档写锁 `writer.sqlite` | [`acquireArchiveWriter`](../../packages/ema/src/archive-writer.ts) 在恢复前取得；`ActorRuntime` 持有 | [`ActorRuntime.close`](../../packages/ema/runtime/actor/service.mjs) 撤销等待和观察者，等在途操作结束，提交进度、关闭场景并释放租约 |
 | 托管角色（进程内） | [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 按角色持有 worker 和启停转换链 | 暂停或关闭时中断在途观察并等待对应 `close` |
 | Room、World 子进程 | [`ownChild`](../../packages/use-ema/src/children.ts) 保存进程句柄、IPC 和退出 Promise | 宿主卸载先断 IPC。正常退出等 exit，卡住的子进程在 5 秒后强制终止。父进程异常消失时，两个子进程各自监听 disconnect |
+| 当次工具绑定 | [`ActorActions.open`](../../packages/use-ema/src/services/actor-actions.ts) 在提交前关联本次实际使用的 Session | [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 在成功、失败和取消后解除；插件卸载时撤销登记，不重写权限 |
 | 前台回合与归档写锁 | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 和 [`withArchiveLock`](../../packages/use-ema/src/services/chat-session.ts) | 回合和短写各自在 `finally` 关闭 SQLite；前者覆盖推理，后者不等网络 |
 | World 注册与启动句柄 | [`createWorldHubInstance`](../../packages/ema/src/world-hub.ts) 持有注册、授权端口、操作和 `start` 返回的句柄 | Hub 逆序释放；World 再关闭账本和按需打开的插件存储 |
 | HD0 物理进度 | [`WorldProcess.openScene`](../../packages/use-ema/src/world-client.ts) 分配每次打开独有的句柄。[这里的 HD0](../../packages/ema/runtime/hd0/world.mjs) 只为正在执行的工作计时 | 关场景清除定时器；旧句柄不能向新绑定投递。场景失效会通知对应角色，World 断开则所有对应角色离线 |

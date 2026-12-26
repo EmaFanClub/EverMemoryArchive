@@ -20,6 +20,8 @@
 
 [`offers`](../../packages/ema/runtime/hd0/activity.mjs) 在场景中确定动作、目的地和物件。Studio 和无人说话时的观察共用这份来源，Studio 只取本地可执行的子集。两者都调用 [`enact`](../../packages/ema/runtime/hd0/activity.mjs) 改变场景。模型只选标识，不能用参数把目标换掉。
 
+房间中 [`roomAction`](../../packages/use-ema/src/services/room-turn.ts) 把工具请求交给 [`readHD0Motion`](../../packages/ema/src/worlds/hd0-actions.ts) 检查。直接动作、需先结束当前活动的目标和等待确认的邀请由实况区分。说出「我同意」不会替任何人按下同意。
+
 例如，她正在拿起手机准备联系你时，HD0 的 [`handle`](../../packages/ema/runtime/hd0/device.mjs) 负责设备占用和使用凭据。Studio 能看见手机正被使用，此前列出的冲突动作也不能再执行。草稿、收件人和发送权限不随设备进入 HD0。
 
 ## QQ 来信经过哪里

@@ -78,12 +78,15 @@ export function impression(p) {
   return p.os && concerns.targets.has(target) ? {text:p.os,target} :
     p.os && p.action==="take" ? {text:p.os,book:p.index} : undefined;
 }
-function before(l,note,now,shown) {
+function capture(l,now,shown) {
   const s=scene(l),r=l.r;
   const reader=s.activity==="reading" && s.edition ?
     {page:r.cursor.number,row:r.cursor.row,offset:r.cursor.a,clock:r.clock,end:r.end,canNext:r.can_next} : undefined;
-  const span=note?.text && s.edition ? r.spanText??r.span() : undefined;
-  return concerns.before(l.lingering,s,Math.trunc(now),world(),note,shown,reader,span);
+  const span=s.edition ? r.spanText??r.span() : undefined;
+  return note=>concerns.before(l.lingering,s,Math.trunc(now),world(),note,shown,reader,span);
+}
+function before(l,note,now,shown) {
+  return capture(l,now,shown)(note);
 }
 function commit(l,observation,now) {
   l.lingering = concerns.commit(observation,scene(l),Math.trunc(now),world(),l.habitat.revision);
@@ -94,7 +97,7 @@ export const lingering = {
   safe:lingeringText, paper:book => concerns.paper(book,world()), live,
   present:(entry,now) => concerns.present(entry,Math.trunc(now),world()),
   question:(l,now) => concerns.recall(live(l.lingering,now),scene(l),Math.trunc(now),world()),
-  scene,before,commit,
+  scene,capture,before,commit,
 };
 
 // Names and personal notes belong to the actor, not the physical library.

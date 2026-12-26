@@ -5,13 +5,16 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { sendPersonaChatMessage } from "../src/studio-chat.js";
 import {
-  actorDigest, emptyMetrics, ensureEmaGlobalConfig, loadOrCreateCognitiveState,
+  actorBinding, actorDigest, emptyMetrics, ensureEmaGlobalConfig, loadOrCreateCognitiveState,
   parseSessionTraceTurns, PenguinServerLLMClient, sceneWindow,
 } from "@prism-shadow/EverMemoryArchive";
 import { createPersona } from "../src/services/persona-store.js";
 import { createCompanionMicroDreamCoordinator } from "../src/services/companion-lifecycle.js";
 import { roomView } from "../src/services/room-turn.js";
 import { closeAllBudgetLedgers } from "../src/services/budget-ledger.js";
+import { startActor } from "../../ema/runtime/actor/managed.mjs";
+import { openScene } from "./hd0.js";
+import { ActorActions } from "../src/services/actor-actions.js";
 import { runObservation } from "../src/services/actor-runner.js";
 import { dispatchWorldInputToAgentSession } from "../src/services/world-dispatch.js";
 import { getPersonaChatState, prepareQQDelivery, writeChatSessionAtomic } from "../src/services/chat-session.js";
@@ -47,7 +50,11 @@ function fixture(missing = false) {
     {sceneId:"two",scope:"studio:chat",summary:"private-sentinel"},
     {sceneId:"old",scope:channel,summary:"outdated",rolledUpIntoEpochId:"past"},
   ]}));
-  let stream!: ReadableStreamDefaultController<Uint8Array>, created = 0, mode = "allow-all";
+  let stream!: ReadableStreamDefaultController<Uint8Array>, created = 0, mode = "read-only";
+  const actions=new ActorActions(), act=vi.fn(async (_id:string)=>({stage:"completed"}));
+  const actors={actions,port:()=>undefined, ownsClock:()=>false,space:()=>home,status:()=>({state:"unmanaged" as const})};
+  const policies:string[]=[], approvals:string[]=[];
+  const control:{drop?:boolean;during?:()=>Promise<void>;reply?:string}={};
   const events: unknown[] = [];
   const tasks: {session:string; mode:string; text:string}[] = [];
   const emit = (data:unknown, state = false) => stream.enqueue(new TextEncoder().encode(
@@ -57,20 +64,26 @@ function fixture(missing = false) {
     const path = new URL(url).pathname;
     const body = init.body && JSON.parse(String(init.body));
     if (path.endsWith("/agents/resident/sessions")) {
-      created++; mode = body.approvalMode;
+      created++;
+      if (body.approvalMode) policies.push(mode=body.approvalMode);
       return Response.json({session:{sessionId:created === 1 ? "live" : "restored" + created}});
     }
+    if (path.endsWith("/approvals/asked")) { approvals.push(body.decision); return Response.json({}); }
     const [,session,op] = /^\/api\/sessions\/(live|restored\d+)(\/\w+)?$/.exec(path)!;
     if (init.method === "PATCH") {
-      mode = body.approvalMode ?? mode;
+      if (body.approvalMode) policies.push(mode=body.approvalMode);
       return Response.json({});
     }
     if (op === "/stream") return new Response(new ReadableStream({start(c) {stream=c;status("idle");}}));
     if (op === "/tasks") {
       tasks.push({session,mode,text:body.input[0].text});
       status("running");
+      const during=control.during;
+      control.during=undefined;
+      await during?.();
+      if(control.drop){control.drop=false;stream.close();return Response.json({})}
       for (const payload of events.splice(0)) emit({payload});
-      const text = mode === "deny-all" ? '<Action intent="rest"></Action>' : "<Action>收到。</Action>";
+      const text = control.reply ?? "收到。";
       emit({payload:{type:"text",role:"assistant",text}});
       emit({payload:{type:"token_usage",request:{cache_write:47,cache_read:93,output:17}}});
       status("idle");
@@ -80,19 +93,19 @@ function fixture(missing = false) {
     return Response.json({session:{sessionId:session,agentId:id,approvalMode:mode,status:"idle"}});
   });
   const usage = vi.fn();
-  const key=actorDigest(role), space=join(home,key), source=actorDigest("home");
+  const key=actorDigest(role), space=join(home,key), source=actorDigest(join(home,"state"));
   const grant={v:1,actor:id,key,source,space:"studio:chat",project:"default_project"};
   mkdirSync(space,{mode:0o700});
   writeFileSync(join(space,"grant.json"),JSON.stringify(grant),{mode:0o600});
-  const owner = {role, root:home, dataRoot:home, configPath:cfg.configPath, model:{provider:"custom",model_id:"offline"},
+  const owner = {actors,role, root:home, dataRoot:home, configPath:cfg.configPath, model:{provider:"custom",model_id:"offline"},
     audience:()=>({world,channel,outgoing:true}),signal:new AbortController().signal,reserve:vi.fn(),settle:usage};
-  const tick = () => runObservation(owner,{outgoing:true,event:"clock",offers:[{id:"rest",label:"休息"}]});
+  const tick = () => runObservation(owner,{act,outgoing:true,event:"clock",offers:[{id:"rest",label:"休息"}]});
   const inbound = (partId = channel, content = "收到啦") => dispatchWorldInputToAgentSession(id,[{id:"in"+tasks.length,world,partId,
     sender:{name:"Reader",id:"visitor"},content,timestamp:Date.now()}],dir,
-    {globalCfg:cfg,runtime:{dataRoot:home},provider:"custom",modelId:"offline"});
+    {globalCfg:cfg,runtime:{dataRoot:home,actors},provider:"custom",modelId:"offline"});
   const studio = () => sendPersonaChatMessage(id, "private-recent", undefined, dir,
-    {globalCfg:cfg,runtime:{dataRoot:home},provider:"custom",modelId:"offline"});
-  return {owner,usage,tick,inbound,studio,tasks,chat,dir,cfg,events,mode:()=>mode,created:()=>created};
+    {globalCfg:cfg,runtime:{dataRoot:home,actors},provider:"custom",modelId:"offline"});
+  return {owner,actions,control,act,policies,approvals,emit,usage,tick,inbound,studio,tasks,chat,dir,cfg,events,mode:()=>mode,created:()=>created};
 }
 
 it("settles usage but does not commit a stale audience after the model has answered", async () => {
@@ -105,17 +118,127 @@ it("settles usage but does not commit a stale audience after the model has answe
   expect(f.chat().actorSession).toEqual(cursor);
 });
 
-it("returns a fresh or resumed decision transport to its actual session policy", async () => {
+it("never writes session policy or leaves a command bound after an interrupted observation", async () => {
+  const f=fixture();
+  await f.inbound();
+  const before=f.chat().actorSession;
+  const who={agentId:id,sessionId:"live",projectId:"default_project",isAdmin:false,userId:"me"};
+  f.control.during=async()=>{
+    await expect(f.actions.invoke({...who,agentId:"other"},"rest")).rejects.toThrow("No active");
+    await expect(f.actions.invoke({...who,projectId:"other"},"rest")).rejects.toThrow("No active");
+    await expect(f.actions.invoke({...who,sessionId:"stale"},"rest")).rejects.toThrow("No active");
+    expect(await f.actions.invoke(who,"rest")).toMatchObject({stage:"completed"});
+  };
+  f.control.drop=true;
+  await expect(f.tick()).rejects.toThrow();
+  expect(f.act).toHaveBeenCalledExactlyOnceWith("rest");
+  await expect(f.actions.invoke(who,"rest")).rejects.toThrow("No active");
+  expect(f.chat().actorSession).toEqual(before);
+  await f.inbound();
+  expect(f.tasks.map(t=>[t.session,t.mode])).toEqual(Array(3).fill(["live","read-only"]));
+  expect(f.policies).toEqual([]);
+  expect(f.tasks[1].text).not.toMatch(/<Action|<OS>|intent=|无工具/);
+});
+
+it("releases the scene on owner cancellation and keeps the previous session available",async()=>{
+  const f=fixture(), abort=new AbortController();
+  await f.inbound();
+  const prior=f.chat().actorSession;
+  const who={agentId:id,sessionId:"live",projectId:"default_project",isAdmin:false,userId:"me"};
+  f.owner.signal=abort.signal;
+  f.control.during=async()=>{
+    abort.abort(Error("owner paused"));
+    await expect(f.actions.invoke(who,"rest")).rejects.toThrow("owner paused");
+  };
+  await expect(f.tick()).rejects.toThrow("owner paused");
+  expect(f.act).not.toHaveBeenCalled();
+  await expect(f.actions.invoke(who,"rest")).rejects.toThrow("No active");
+  expect(f.chat().actorSession).toEqual(prior);
+  await f.inbound();
+  expect(f.tasks.map(t=>t.session)).toEqual(["live","live","live"]);
+  expect(f.policies).toEqual([]);
+});
+
+it("leaves ordinary approvals to Penguin and preserves the explicit test firewall",async()=>{
+  const f=fixture();
+  const request=async()=>f.emit({type:"approval_request",toolCall:{payload:{
+    tool_call_id:"asked",name:"exec_command",arguments:{command:"demo"},
+  }}},true);
+  f.control.during=request;
+  await f.tick();
+  expect(f.approvals).toEqual([]);
+  expect(f.policies).toEqual([]);
+  const client=new PenguinServerLLMClient({baseUrl:"http://fixture.invalid"});
+  const firewall=vi.fn(()=> "deny" as const);
+  f.control.during=request;
+  const result=await client.runInPersistentSession("test",{agentId:id,onApprovalRequest:firewall});
+  expect(firewall).toHaveBeenCalledOnce();
+  expect(f.approvals).toEqual(["deny"]);
+  expect(f.policies).toEqual(["always-ask"]);
+  expect(result.blockedToolCalls).toMatchObject([{toolCallId:"asked",decision:"deny"}]);
+});
+
+it("takes only final assistant speech, not a tool preamble, command, private note or thinking",async()=>{
+  const f=fixture();
+  const who={agentId:id,sessionId:"live",projectId:"default_project",isAdmin:false,userId:"me"};
+  f.control.during=async()=>{
+    await f.actions.invoke(who,"note","记住这句话。");
+    await f.actions.invoke(who,"cue.care.soft");
+  };
+  f.events.push({type:"text",role:"assistant",text:"我查查看。"},
+    {type:"tool_call",name:"exec_command",tool_call_id:"t1",arguments:{command:"penguin ema act"}},
+    {type:"tool_call_output",tool_call_id:"t1",output:"private output"},
+    {type:"thinking",thinking:"never store this"},{type:"text",role:"tool",text:"a tool result"});
+  f.control.reply="（今天）3 < 5 & 明天也算。";
+  const result=await f.studio();
+  expect(result.reply).toMatchObject({os:"记住这句话。",delivery:"care.soft",text:f.control.reply});
+  expect(result.reply).not.toHaveProperty("action");
+  expect(JSON.stringify(result.chat)).not.toMatch(/never store|tool result|查查看|private output/);
+  await expect(f.actions.invoke(who,"note","late")).rejects.toThrow("No active");
+});
+
+it("preserves real line breaks across text chunks and never discloses a split private annotation",async()=>{
+  const f=fixture();
+  const text=(text:string)=>({type:"text",role:"assistant",text});
+  f.events.push(text("草稿"),{type:"request_begin"},text("<O"),text("S>private</OS>晚"));
+  f.control.reply="安\n明天见。";
+  const {reply}=await f.studio();
+  expect(reply.text).toBe("晚安\n明天见。");
+  expect(reply.os).toBeUndefined();
+});
+
+it("advances a completed silent Studio turn without making up speech",async()=>{
+  const f=fixture();
+  f.control.reply="";
+  const first=await f.studio();
+  expect(first.reply.text).toBe("");
+  expect(first.reply).not.toHaveProperty("os");
+  expect(first.reply).not.toHaveProperty("action");
+  f.control.reply="在听。";
+  const next=await f.studio();
+  expect(next.chat.actorSession?.id).toBe(first.chat.actorSession?.id);
+  expect(f.tasks.map(t=>t.session)).toEqual(["live","live"]);
+});
+
+it("does not infer an action from an old tagged answer", async()=>{
+  const f=fixture();
+  f.control.reply='<Action intent="rest">我想歇一歇。</Action>';
+  await f.tick();
+  expect(f.act).not.toHaveBeenCalled();
+  expect(f.chat().messages).toHaveLength(3);
+});
+
+it("preserves a read-only session across resumed tasks and a budget refusal", async () => {
   const f = fixture();
   const client = new PenguinServerLLMClient({baseUrl:"http://fixture.invalid"});
   const {sessionId} = await client.runInPersistentSession("choose", {
-    agentId:id, approvalMode:"read-only", noTools:true,
+    agentId:id, approvalMode:"read-only",
   });
   expect(f.mode()).toBe("read-only");
-  await client.runInPersistentSession("choose again", {agentId:id, sessionId, noTools:true});
-  expect(f.tasks.map(t => t.mode)).toEqual(["deny-all","deny-all"]);
+  await client.runInPersistentSession("choose again", {agentId:id, sessionId});
+  expect(f.tasks.map(t => t.mode)).toEqual(["read-only","read-only"]);
   expect(f.mode()).toBe("read-only");
-  await expect(client.runInPersistentSession("no budget", {agentId:id, sessionId, noTools:true,
+  await expect(client.runInPersistentSession("no budget", {agentId:id, sessionId,
     beforeSubmit(){throw Error("budget");},
   })).rejects.toThrow("budget");
   expect(f.tasks).toHaveLength(2);
@@ -188,7 +311,7 @@ it.each([false,true])("resumes the Actor and carries only ACKs into the next rea
   expect(f.tasks.shift()!.text).toContain("下次还叫我阿南好吗");
   await f.tick();
   expect(f.tasks).toHaveLength(1);
-  expect(f.tasks[0]).toMatchObject({session, mode:"deny-all"});
+  expect(f.tasks[0]).toMatchObject({session, mode:"read-only"});
   expect(f.tasks[0].text).toContain("说好下次叫她阿南。");
   expect(f.tasks[0].text.includes("下次还叫我阿南好吗")).toBe(missing);
   expect(f.tasks[0].text).not.toMatch(/other-audience|private-sentinel|outdated|<Input>/);
@@ -204,7 +327,7 @@ it.each([false,true])("resumes the Actor and carries only ACKs into the next rea
   expect(f.tasks).toHaveLength(2);
   expect(f.created()).toBe(1 + Number(missing));
   expect(f.chat().actorSession).toMatchObject({id:logical, handle:session});
-  expect(f.tasks[1]).toMatchObject({session,mode:"allow-all"});
+  expect(f.tasks[1]).toMatchObject({session,mode:"read-only"});
   expect(f.tasks[1].text).toContain("给你留了一杯茶。");
   expect(f.tasks[1].text).not.toMatch(/unconfirmed|private-sentinel|other-audience/);
   await f.tick();
@@ -262,7 +385,7 @@ it("keeps the Workbench host and actor usable without reading training UI data",
 it("serializes Room, private actor and World input, carrying a real local receipt but never exporting the room", async () => {
   const f = fixture();
   const { role } = f.owner;
-  const key = actorDigest(role), space = join(home,key), source = actorDigest("home");
+  const key = actorDigest(role), space = join(home,key), source = actorDigest(join(home,"state"));
   const grant = {v:1,actor:id,key,source,space:"studio:chat",project:"default_project"};
   const actors = {port:()=>undefined, ownsClock:()=>true, space:() => home, status:() => ({state:"online" as const})};
   const room = roomView({v:2,seat:"sofa",fish:"desk",activity:"read",phase:"solo",actions:["nod"]});
@@ -272,7 +395,7 @@ it("serializes Room, private actor and World input, carrying a real local receip
   const at = Date.now();
   writeFileSync(join(space,"experience.json"),JSON.stringify({...grant,at,
     events:[{at,kind:"together",text:"private-tea"}]}),{mode:0o600});
-  const clock = runObservation(f.owner, {event:"clock",offers:[{id:"rest",label:"休息"}]});
+  const clock = runObservation(f.owner, {act:f.act,event:"clock",offers:[{id:"rest",label:"休息"}]});
   await Promise.all([clock, f.inbound()]);
   expect(f.tasks.map(t => t.session)).toEqual(["live","live","restored2"]);
   expect(f.tasks[0].text).toContain("HD0");
@@ -308,11 +431,100 @@ it("does not call or overwrite a busy Actor when a pending actor observation exp
   const lock = new DatabaseSync(join(f.owner.role,".actor-turn.sqlite"));
   lock.exec("BEGIN IMMEDIATE");
   try {
-    const result = runObservation({...f.owner,signal:abort.signal},{event:"clock",offers:[]});
+    const result = runObservation({...f.owner,signal:abort.signal},{act:f.act,event:"clock",offers:[]});
     await new Promise(resolve=>setTimeout(resolve,20));
     abort.abort();
     await expect(result).rejects.toThrow();
     expect(f.owner.reserve).not.toHaveBeenCalled();
     expect(f.tasks).toHaveLength(0);
   } finally { lock.close(); }
+});
+
+it.each([true,false])("acknowledges actual route posts and never treats the last sentence as another send, ACK=%s",async ok=>{
+  const f=fixture(), text="写给她的消息";
+  f.events.push(
+    {type:"tool_call",tool_call_id:"sent1",name:"exec_command",arguments:{
+      command:'ema world post /world/qqbot/actions/message.post --channel '+channel+' --message "'+text+'"',
+    }},
+    {type:"tool_call_output",tool_call_id:"sent1",status:"completed",output:JSON.stringify({ok,messageId:"sent"})},
+  );
+  const observation=await f.tick();
+  expect(observation.postAttempted).toBe(true);
+  expect(f.chat().messages.filter(m=>m.text===text)).toHaveLength(Number(ok));
+  expect(f.chat().messages.some(m=>m.text==="收到。")).toBe(false);
+});
+
+it.each(["好，我听着呢。",""])("delivers a scoped Room movement independently of the spoken line: %s",async line=>{
+  const f=fixture();
+  const caller={agentId:id,sessionId:"live",projectId:"default_project",isAdmin:false,userId:"me"};
+  let run!:(id:string,args:string[])=>Promise<void>,stdout="";
+  f.actions.register({
+    argument(){return this},action(fn:typeof run){run=fn},
+  } as never,{caller,stdout:{write(s:string){stdout+=s}}} as never);
+  await expect(run("room.nod",[])).rejects.toThrow("No active");
+  const room=roomView({v:2,seat:"sofa",fish:"desk",activity:"read",phase:"solo",actions:["nod"]});
+  f.control.during=async()=>{
+    await run("room.hug",[]);
+    await run("room.nod",[]);
+    await run("cue.care.soft",[]);
+  };
+  f.control.reply=line;
+  const result=await sendPersonaChatMessage(id,"能听到吗？",undefined,f.dir,{room,fromRoom:true,globalCfg:f.cfg,
+    runtime:{dataRoot:home,actors:f.owner.actors},provider:"custom",modelId:"offline"});
+  expect(stdout.trim().split("\n").map(line=>JSON.parse(line))).toMatchObject([
+    {stage:"rejected"},{stage:"queued",motion:{skill:"nod"}},{stage:"queued",delivery:"care.soft"}]);
+  expect(result.reply).toMatchObject({text:f.control.reply,delivery:"care.soft"});
+  expect(result.motion).toEqual({skill:"nod"});
+  expect(f.tasks).toHaveLength(1);
+  await expect(run("room.nod",[])).rejects.toThrow("No active");
+});
+
+it("lets a private Studio task see a real HD0 receipt before finishing, even without a spoken line",async()=>{
+  const f=fixture(), state=join(home,"state");
+  const who={userId:"test",isAdmin:false,projectId:"default_project",agentId:id,sessionId:"live"};
+  const binding=actorBinding(f.owner.role,who.projectId,"studio:chat",home)!;
+  mkdirSync(state,{mode:0o700});
+  const port=await startActor(state,binding,async()=>({speech:""}),()=>true,()=>{},
+    reason=>{throw Error(reason)},openScene,null,now=>now+600);
+  try {
+    const actors={...f.owner.actors,port:()=>port,status:()=>({state:"online" as const})};
+    const send=()=>sendPersonaChatMessage(id,"我在这儿",undefined,f.dir,{globalCfg:f.cfg,
+      runtime:{dataRoot:home,actors},provider:"custom",modelId:"offline"});
+    const saved=()=>JSON.parse(readFileSync(join(state,"resume.json"),"utf8"));
+    f.control.reply='<Action intent="brew" cue="joy.soft">这只是文本。</Action>';
+    const first=await send();
+    expect(first.reply.text).toBe(f.control.reply);
+    expect(first.reply.delivery).toBeUndefined();
+    expect(saved().dwelling.current).toBeNull();
+    f.control.during=async()=>{
+      const scene=await f.actions.invoke(who,"");
+      expect(scene).toMatchObject({scene:{offers:expect.arrayContaining([expect.objectContaining({id:"brew"})])}});
+      expect(scene).not.toHaveProperty("scene.revision");
+      expect(await f.actions.invoke(who,"brew")).toMatchObject({id:"brew",stage:"started"});
+      expect(saved().dwelling.current.id).toBe("brew");
+      expect(await f.actions.invoke(who,"brew")).toMatchObject({stage:"rejected"});
+      expect(await f.actions.invoke(who,"")).toMatchObject({worldReceipt:{id:"brew",stage:"started"}});
+    };
+    f.control.reply="";
+    const second=await send();
+    expect(second.reply).toMatchObject({text:"",worldReceipt:{stage:"started",id:"brew",label:"泡茶"}});
+    expect(second.chat.actorSession?.id).toBe(first.chat.actorSession?.id);
+    expect(saved().worldState.receipts).toHaveLength(1);
+    f.control.reply="茶还在泡呢。";
+    await send();
+    expect(f.tasks.map(t=>t.session)).toEqual(["live","live","live"]);
+    expect(f.tasks[2].text).toContain("开始了，不代表完成");
+  } finally {await port.close()}
+});
+
+it("drops task bindings on disposal and does not reopen them for a late submission",async()=>{
+  const f=fixture();
+  const who={agentId:id,sessionId:"live",projectId:"default_project",isAdmin:false,userId:"me"};
+  f.control.during=async()=>{
+    f.actions.dispose();
+    await expect(f.actions.invoke(who,"rest")).rejects.toThrow("No active");
+    expect(()=>f.actions.open("other",who.projectId,id,f.act)).toThrow("closed");
+  };
+  await f.tick();
+  expect(f.act).not.toHaveBeenCalled();
 });

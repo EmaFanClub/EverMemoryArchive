@@ -221,49 +221,67 @@ export class ActorRuntime {
     return q;
   }
 
-  async apply(step,clock) {
-    const {q,serial,revision,session,view}=this.turn, j=this.journal;
-    const {action,via,text,os}=step;
+  async performWorld(step,clock) {
+    const {serial,revision,view}=this.turn, j=this.journal;
+    const q=this.turn.current??this.turn.q;
+    const {action,to,index,untilEnd,target}=step;
     const now=clock();
     if (revision!==this.habitat.revision || serial!==this.dwelling.rev) throw Error("stale");
     j.safe(j.selected,step);
-    let status="ok";
-    if (via) {
-      if (this.turn.interrupted) status="expired";
-      else if (!await this.channel.start(this,via,text,revision,now,company(this,now))) throw Error("action");
+    const before=perception.snapshot(this.habitat);
+    const thoughtsAt=lingering.capture(this,now,q.onMind);
+    const source=action==="read" && {view:this.view,r:{cursor:{...this.r.cursor},spanText:this.r.spanText??this.r.span()}};
+    let result;
+    if (action!=="attention") {
+      result=await this.command({op:"perform",req:{action,to,index,untilEnd,target,revision},serial,key:j.key},now);
+      if (result.stage==="failed") return result.stage;
+      this.until=result.reading!=null;
+      this.outcome=action;
+      this.notice="";
+    }
+    // Preserve the pre-action page and objects for an optional personal note.
+    // Nothing in the note can cause (or repeat) a World operation.
+    if (!view.outgoing) this.turn.remember=(os,at)=>{
+      const thoughts=thoughtsAt(impression({...step,os}));
+      const memo=source && readingNote(source,{action,os},now);
+      const review=reflection.accept(this,q,thoughts.concern?undefined:os,j.key);
+      if (memo) this.memo=memo;
+      lingering.commit(this,thoughts,at);
+      if (this.turn.recalled) this.associations=this.turn.recalled;
+      const info=reflection.commit(this,review,at,q);
+      if (info) j.safe(j.reviewed,info);
+    };
+    perception.remember(this.sight,before);
+    if (["take","put","lower","moveVase"].includes(action))
+      perception.remember(this.sight,perception.snapshot(this.habitat));
+    const at=clock();
+    if (action!=="attention" && !this.dwelling.current) this.record(action,"applied",at,"hd0",j.key);
+    if (result) this.next=attentionDeadline(at,this.idleUntil(at),this.dwelling.current?.end,result.reading);
+    this.persist();
+    return result?.stage;
+  }
+
+  async apply(step,clock) {
+    const {q,session,revision,view,receipt}=this.turn;
+    if (this.turn.interrupted) {
+      this.next=attentionDeadline(clock(),this.idleUntil(clock()),this.dwelling.current?.end);
+      return "expired";
+    }
+    if (step.via) {
+      const now=clock();
+      this.journal.safe(this.journal.selected,step);
+      if (!await this.channel.start(this,step.via,step.text,revision,now,company(this,now))) throw Error("action");
       this.until=false;
     } else {
-      const before=perception.snapshot(this.habitat);
-      const thoughts=lingering.before(this,impression(step),now,view.outgoing?{}:q.onMind);
-      const memo=readingNote(this,step,now);
-      const review=!view.outgoing && reflection.accept(this,q,thoughts.concern?undefined:os,j.key);
-      let reading;
-      if (action!=="attention") {
-        const {to,index,untilEnd,target}=step;
-        reading=await this.command({op:"perform",req:{action,to,index,untilEnd,target,revision},serial,key:j.key},now);
-        this.until=reading!=null;
-        this.outcome=action;
-        this.notice="";
-      }
-      if (memo) this.memo=memo;
+      if (!receipt && await this.performWorld(step,clock)==="failed") throw Error("action");
       const at=clock();
-      if (!view.outgoing) {
-        lingering.commit(this,thoughts,at);
-        if (this.turn.recalled) this.associations=this.turn.recalled;
-        const info=reflection.commit(this,review,at,q);
-        if (info) j.safe(j.reviewed,info);
-        if (this.contact.session===session) this.contact.commit(this,q,step,at);
-      }
-      perception.remember(this.sight,before);
-      if (["take","put","lower","moveVase"].includes(action))
-        perception.remember(this.sight,perception.snapshot(this.habitat));
-      if (action!=="attention" && !this.dwelling.current) this.record(action,"applied",at,"hd0",j.key);
-      if (reading) this.next=attentionDeadline(at,0,undefined,reading);
+      this.turn.remember?.(step.os,at);
+      if (!view.outgoing && this.contact.session===session) this.contact.commit(this,q,step,at);
     }
     const at=clock(), end=this.dwelling.current?.end;
-    if (!this.until || this.next<=at) this.next=attentionDeadline(at,this.idleUntil(at),end);
+    if ((!receipt && !this.until) || this.next<=at) this.next=attentionDeadline(at,this.idleUntil(at),end);
     this.persist();
-    return status;
+    return "ok";
   }
   move_book(req,now) { return this.#using(()=>this.#moveBook(req,now)); }
   async #moveBook(req,now) {

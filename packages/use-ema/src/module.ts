@@ -1,7 +1,7 @@
 import { provisionPersona } from "./services/provision-persona.js";
 import { sendPersonaChatMessage } from "./studio-chat.js";
 export { buildCompanionChatPrompt, assembleActorTurn, sendPersonaChatMessage } from "./studio-chat.js";
-import { type SightReceipt } from "./services/turn-sight.js";
+import { type SightReceipt } from "@prism-shadow/EverMemoryArchive";
 import {turnReceipt} from "./services/turn-receipts.js";
 import { roomView } from "./services/room-turn.js";
 /**
@@ -87,7 +87,6 @@ export {
 export {
   getPersonaChatState,
   prepareQQDelivery,
-  parseCompanionChatReply,
   resetPersonaChatState,
   type PersonaChatMessage,
   type PersonaChatSession,
@@ -525,7 +524,7 @@ export async function handleWorkbenchRequest(
           ...(b.channel?{viewChannel:{channel:b.channel,turn:b.turnId!,report:(v:SightReceipt)=>{eyes=v}}}:{}),
         });
         const saved=fetchPair(key);
-        if(!saved?.say)throw Error("Reply not committed");
+        if(!saved)throw Error("Reply not committed");
         return {say:saved.say, motion:result.motion, delivery:result.reply.delivery,
           voiceId:result.reply.text?.trim()?result.reply.id:undefined};
       });

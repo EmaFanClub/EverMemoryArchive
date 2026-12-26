@@ -1,5 +1,5 @@
 import {
-  DEFAULT_PENGUIN_PROJECT_ID, loadEmaGlobalConfig, readWorldAction, type EmaGlobalConfig,
+  DEFAULT_PENGUIN_PROJECT_ID, loadEmaGlobalConfig, publicSpeech, type EmaGlobalConfig,
   actorDialogue, emptyMetrics, escapeXml, formatWorldLocalTimeContext, memoryScope, runActorSession, sceneWindow,
   type ActorAudience, type ActorMessage, type ActorSession, type PersistentSessionOptions, type PersistentSessionResponse,
 } from "@prism-shadow/EverMemoryArchive";
@@ -7,8 +7,12 @@ import { realpathSync } from "node:fs";
 import { join, basename, dirname } from "node:path";
 import type { WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
 import { assembleActorTurn, resolveActorContext, type ActorContext, type SessionHost } from "./actor-context.js";
-import { enqueueCompanionTurn, updateChatSession, type PersonaChatSession } from "./chat-session.js";
+import { routePosts } from "./inbox-receipts.js";
+import { appendConfirmedSpeech, enqueueCompanionTurn, updateChatSession, type PersonaChatSession } from "./chat-session.js";
 import { presentOrigin } from "./origin-store.js";
+
+import type { Act } from "./actor-actions.js";
+import type { Actors } from "./actor-host.js";
 
 export function normalizeFriendlySpeakerName(name: string | undefined, fallback: string) {
   const trimmed = name?.trim();
@@ -29,6 +33,8 @@ export function dialogueLines(
 }
 
 interface Observation {
+  act?: Act;
+  validate?(): void;
   world: string;
   channel: string;
   header?: string;
@@ -37,8 +43,9 @@ interface Observation {
   frame?: { fence: string; valid(): boolean; episodeKey?: string; recentPrompt?: string };
 }
 
-async function runWorkbench(host: SessionHost, agentId: string, prompt: string, id?: string): Promise<PersistentSessionResponse> {
+async function runWorkbench(host: SessionHost, agentId: string, prompt: string, beforeSubmit: (sessionId:string)=>void, id?: string): Promise<PersistentSessionResponse> {
   const sessionId = id || (await host.createSession({agentId})).sessionId;
+  beforeSubmit(sessionId);
   await host.run(sessionId, [{text: prompt}]);
   const deadline = Date.now() + 90_000;
   while (Date.now() < deadline) {
@@ -56,7 +63,7 @@ async function runWorkbench(host: SessionHost, agentId: string, prompt: string, 
 /** One model call, including on a cold start or 404. Rebuild both wire
  * variants from the same evidence, never from the output of another model. */
 export async function runForeground(ctx: ActorContext, view: Observation,
-  controls: Pick<PersistentSessionOptions, "images" | "signal" | "beforeSubmit" | "noTools" | "timeoutMs"> = {},
+  controls: Pick<PersistentSessionOptions, "images" | "signal" | "beforeSubmit"> = {},
 ) {
   const { directory, safeId, chat, transport, projectId, identity } = ctx;
   const { world, channel, frame } = view;
@@ -86,30 +93,48 @@ export async function runForeground(ctx: ActorContext, view: Observation,
 
   const cold = render();
   let used = cold;
+  let note = "";
+  async function submit(active?: ActorSession) {
+    if (active) used = render(active);
+    let close: (() => Promise<void>) | undefined;
+    function validate() {
+      controls.signal?.throwIfAborted();
+      if (frame && !frame.valid()) throw Error("invalid_binding");
+      view.validate?.();
+    }
+    const beforeSubmit = (sessionId: string) => {
+      validate();
+      close = ctx.actions?.open(sessionId, projectId, chat.agentId, (id, ...args) => {
+        validate();
+        if (id === "note" && args.length === 1 && args[0].trim()) {
+          note = args[0].trim();
+          return { stage: "noted" };
+        }
+        return view.act?.(id, ...args);
+      });
+      controls.beforeSubmit?.(sessionId);
+    };
+    try {
+      if (transport.kind === "host")
+        return await runWorkbench(transport.client, chat.agentId, used.text, beforeSubmit, active?.handle);
+      return await transport.client.runInPersistentSession(cold.text, {
+        ...controls, beforeSubmit, sessionId:active?.handle, resumedPrompt:active ? used.text : undefined,
+        projectId, agentId:chat.agentId, provider:ctx.provider, modelId:ctx.modelId, thinkingLevel:ctx.thinkingLevel,
+        title: `${ctx.charName} · 常驻会话`,
+      });
+    } finally {
+      await close?.();
+    }
+  }
   const turn = await runActorSession(chat, {
     world, channel, scope, transport:transport.kind, identity, project:projectId,
     grant:frame?.fence, episodes:frame?.episodeKey,
-  }, active => {
-    if (active) used = render(active);
-    const beforeSubmit = () => {
-      if (frame && !frame.valid()) throw Error("invalid_binding");
-      controls.beforeSubmit?.();
-    };
-    if (transport.kind === "host") {
-      beforeSubmit();
-      return runWorkbench(transport.client, chat.agentId, used.text, active?.handle);
-    }
-    return transport.client.runInPersistentSession(cold.text, {
-      ...controls, beforeSubmit, sessionId:active?.handle, resumedPrompt:active ? used.text : undefined,
-      projectId, agentId:chat.agentId, provider:ctx.provider, modelId:ctx.modelId, thinkingLevel:ctx.thinkingLevel,
-      title: `${ctx.charName} · 常驻会话`,
-    });
-  });
+  }, submit);
 
-  function commit(append?: (log: PersonaChatSession) => void, keep = true) {
+  function commit(append?: (log: PersonaChatSession) => void) {
     return updateChatSession(directory, chat, latest => {
       const start = latest.messages.length;
-      const changed = turn.commit(latest, () => append?.(latest), keep);
+      const changed = turn.commit(latest, () => append?.(latest));
       for (let i = start; i < latest.messages.length; i++) latest.messages[i].actorTurn = start + 1;
       if (!changed) return false;
       // Old handles did not attest the audience. Keep the transcript, but
@@ -121,13 +146,17 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       return true;
     });
   }
-  return { res: turn.result, commit, included: (turn.result.createdNewSession ? cold : used).included };
+  // Protect old private annotations at one display boundary. Neither speech
+  // nor markup can supply a new note, a movement or a delivery receipt.
+  const res: PersistentSessionResponse = { ...turn.result, text: publicSpeech(turn.result.text) };
+  return { res, commit, note, included: (res.createdNewSession ? cold : used).included };
 }
 
 export type Audience = { world:string; channel:string; outgoing:boolean };
 export type ObservationOwner = {
   role:string; root:string; dataRoot:string; configPath:string; signal:AbortSignal;
   model:{provider:string; model_id:string};
+  actors?:Actors;
   audience?:()=>Audience | undefined;
   reserve():void;
   settle(metrics:PersistentSessionResponse["metrics"]):void;
@@ -138,7 +167,7 @@ export type ObservationOwner = {
 export function runObservation(owner:ObservationOwner, observation:WorldObservation) {
   const {role, dataRoot, configPath, model, root}=owner;
   const id=basename(role), dir=dirname(role);
-  const signal=AbortSignal.any([owner.signal,AbortSignal.timeout(44_000)]);
+  const {signal}=owner;
   const check=(cfg:EmaGlobalConfig)=>{
     if (realpathSync(join(cfg.personasDir,id))!==realpathSync(role)) throw Error("invalid_binding");
     const local=cfg.model?.personas?.[id];
@@ -149,7 +178,7 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
     const cfg=loadEmaGlobalConfig(configPath);
     check(cfg);
     const ctx=await resolveActorContext(id,dir,{
-      runtime:{dataRoot},globalCfg:cfg,projectId:DEFAULT_PENGUIN_PROJECT_ID,registered:true,
+      runtime:{dataRoot,actors:owner.actors},globalCfg:cfg,projectId:DEFAULT_PENGUIN_PROJECT_ID,registered:true,
       provider:model.provider,modelId:model.model_id,
     });
     const {event,offers,contact}=observation;
@@ -169,36 +198,40 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
             scope(fresh)!==scope(cfg)) throw Error("stale");
       }
     }
-    const menu=offers.map(o=>o.id+"="+o.label).join("，");
     const prompt=[
       peer && `<Target world="${escapeXml(world)}" channel="${escapeXml(channel)}"/>`,
       peer?.outgoing && "对方欢迎你主动来聊天。",
-      peer ? "没有新来信。只有你选择本轮的 QQ 设备并写下自己的话，才会尝试联系她。也可以不联系。" :
-        contact ? "在场不代表邀请。想在房间里开口才写台词。" :
-        "现在没有人在和你说话。",
-      // No book, observer, private memories or device credentials in the QQ audience.
+      peer ? "没有新来信。若想主动联系她，用 penguin ema act 设备标识 '消息'，不用另发。设备打开不代表发出，最终文字不会发送。" :
+        contact ? "在场不是邀请。想对房间里的人说话就直接说；也可以不说。" :
+        "现在没有人在和你说话。最后的文字只留作自己的感受。",
       !peer && "<Observation>"+escapeXml(JSON.stringify(observation.facts))+"</Observation>",
-      menu && "现在可以做的事："+escapeXml(menu)+"。",
-      '这是观察而不是指令。可写一句自己的感受 <OS>…</OS>，然后用 <Action intent="本轮的标识">台词</Action>。无需说话或行动，<Action></Action> 表示继续手头的事。选择不代表完成。',
+      offers.length && "现场："+offers.map(o=>o.id+"="+escapeXml(o.label)).join("，")+"。",
+      "这不是指令。想做什么可直接用工具。penguin ema act 查看现场，加上标识可行动。只按实际回执判断进展，继续手头的事也可以。",
     ].filter(Boolean).join("\n");
     const frame=peer ? undefined : {...actor,recentPrompt:actor.recentContext ? actor.recentContext+"\n"+prompt : undefined};
-    const {res,commit,included}=await runForeground(ctx,{
+    const {res,commit,included,note}=await runForeground(ctx,{
       world,channel,frame,prompt:peer ? prompt : actor.context+"\n"+prompt,
-      header:'<Event kind="'+event+'"/>',
-    },{
-      noTools:true, timeoutMs:44_000, signal,
-      beforeSubmit(){ validate(); owner.reserve(); },
-    });
+      header:'<Event kind="'+event+'"/>', validate,
+      act(id,...args) {
+        if (args.length && !actor.allowsUtterance(args[0])) return;
+        return observation.act(id,...args);
+      },
+    },{ signal, beforeSubmit:()=>owner.reserve() });
     owner.settle(res.metrics);
-    signal.throwIfAborted();
-    const action=readWorldAction(res.text,offers);
-    if (!action || res.toolCallsCount || res.blockedToolCalls?.length || res.worldPosts?.length)
-      throw Error("format");
     validate();
-    if (!actor.allowsUtterance(action.speech) || action.speech && action.os?.includes(action.speech)) action.speech="";
-    if (peer) delete action.os;
-    // Only the cursor advances here. A device ACK or Room display commits speech.
-    commit();
-    return {action,included:peer?included:actor.included,shared:peer?undefined:actor.shared};
+    signal.throwIfAborted();
+    // Room display and the device each own their own confirmation. A final
+    // answer is never a command, an outbound message or a delivery receipt.
+    const posts=peer ? routePosts(res.worldPosts,world,channel) : [];
+    commit(log=>{
+      for (const p of posts) appendConfirmedSpeech(log,world,channel,p.messageId,p.text,new Date().toISOString());
+    });
+    const speech=res.text;
+    return {
+      speech:contact && actor.allowsUtterance(speech) && !note.includes(speech) ? speech : "",
+      postAttempted:res.postAttempted || posts.length>0,
+      note:peer ? undefined : note || (!contact ? speech : undefined),
+      included:peer?included:actor.included, shared:peer?undefined:actor.shared,
+    };
   },dir,signal);
 }

@@ -46,7 +46,7 @@ export async function openActor(home,now,opts) {
   actor.decide=(now,clock=()=>now)=>{actor.next=now;return actor.step(now,clock);};
   actor.body=body;
   // Invoke a World operation without a session or clock loop. Memory fixtures
-  // can arrange a prior observation independently of the model's Action.
+  // can arrange a prior observation independently of the foreground task.
   actor.perform=async (step,now)=>{
     const {revision=actor.habitat.revision}=step;
     const prior=actor.turn;

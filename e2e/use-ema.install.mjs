@@ -28,7 +28,11 @@ assert.match(guide, /^version: \d{4}\.\d{2}\.\d{2}\.\d+$/m);
 for (const ref of ["persona", "worlds", "room"]) {
   assert.ok(read(teacher.path + "/references/" + ref + ".md").trim());
 }
-const [setup] = entries["PluginCliCommandsProvider.commands"];
+const [act,setup] = entries["PluginCliCommandsProvider.commands"];
+assert.equal(act.key, "ema.act");
+assert.equal(act.access,"member");
+assert.equal(act.tokenCaller,"session-driver");
+assert.equal(act.requiresProjectListing,true);
 assert.equal(setup.key, "ema.setup");
 assert.equal(setup.access, "member");
 assert.equal(setup.tokenCaller, "session-driver");
@@ -86,6 +90,7 @@ for (const pass of [1, 2]) {
     await plugin.setup({ contributions: {}, effect: (fn) => effects.push(fn) });
     assert.deepEqual(plugin.worldPluginRegistry.list(), []);
     assert.equal(typeof plugin.teacher.register, "function");
+    assert.equal(typeof plugin.act.register, "function");
     const request = async (route, body) => {
       const res = await plugin.routes.request(
         prefix + route,
@@ -126,7 +131,7 @@ for (const pass of [1, 2]) {
           assert.equal(session, "first_demo");
           assert.match(inputs[0].text, /hello/);
         },
-        sessionResult: async () => ({ status: "completed", text: "<Action>hi</Action>" }),
+        sessionResult: async () => ({ status: "completed", text: "hi" }),
       };
       await ema.sendPersonaChatMessage(draft.id, "hello", host, health.personasDir);
     } else {

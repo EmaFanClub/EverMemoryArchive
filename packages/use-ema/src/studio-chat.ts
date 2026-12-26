@@ -1,18 +1,18 @@
 import { openTextWorld } from "./services/text-world.js";
-import { textWorldHint, textWorldEnvelope, type WorldState } from "@prism-shadow/EverMemoryArchive";
+import { textWorldHint, type ActionReceipt, type WorldState } from "@prism-shadow/EverMemoryArchive";
 import {privateLens} from "./services/private-lens.js";
-import {dialogueSightHint,finishWithSight,type SightReceipt} from "./services/turn-sight.js";
-import { roomEnvelope, roomHint, sleepRequestHint, roomView, type RoomView, type RoomMotion } from "./services/room-turn.js";
-import { DELIVERY_HINT, studioEnvelope } from "./services/delivery.js";
+import {dialogueSightHint,sightTool,type SightReceipt} from "@prism-shadow/EverMemoryArchive";
+import { roomAction, roomHint, roomView, type RoomView, type RoomMotion } from "./services/room-turn.js";
+import { DELIVERY_HINT, isDelivery, type Delivery } from "./services/delivery.js";
 import { dialogueLines, runForeground } from "./services/actor-runner.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { actorBinding, sharedPrivateTurn, sharedHint, readSharedMark, formatWorldLocalTimeContext, formatBatchToXml, type EmaInput } from "@prism-shadow/EverMemoryArchive";
+import { actorBinding, sharedPrivateTurn, sharedHint, formatWorldLocalTimeContext, formatBatchToXml, type EmaInput } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, getPersonasDir, warnNonFatal, type WorkbenchHost } from "./shared.js";
 import { noteTurn } from "./services/trajectory-store.js";
 import { recordSessionBudgetSpend } from "./services/budget-ledger.js";
 import { personaExists } from "./services/persona-store.js";
-import { ChatArchiveError, enqueueCompanionTurn, parseCompanionChatReply, type PersonaChatMessage, type PersonaChatSession } from "./services/chat-session.js";
+import { ChatArchiveError, enqueueCompanionTurn, type PersonaChatMessage, type PersonaChatSession } from "./services/chat-session.js";
 import { assembleActorTurn, resolveActorContext, type ActorOptions } from "./services/actor-context.js";
 export { assembleActorTurn } from "./services/actor-context.js";
 
@@ -56,14 +56,8 @@ export function buildCompanionChatPrompt(options: {
     ``,
     currentBatch.every((m) => m.world === "studio") ? DELIVERY_HINT : "",
     currentBatch.length === 1 && primaryWorld === "studio" ? roomHint(options.room) : "",
-    world ? textWorldHint(world) + "\n保持自然对话，不写舞台指示，不把状态清单念给对方。严格按下面两行格式回复：" :
-    (options.room && primaryWorld === "studio" && currentBatch.length === 1)
-      ? "仅限上面列出的现场能力。仍按下列两行结构回应。第二行是纯说话的形式，若你决定实际行动，在 Action 开标签上加一个 skill 属性；不调用外部工具，不把台词当执行结果。"
-      : `请直接回应对方（当前为无工具对话模式：若无法实际创建定时器或后台任务，请如实说明，绝不空口承诺“过几分钟准时发消息”），严格按以下两行格式输出：`,
-    `<OS>你此刻的第一人称内心真实想法（1句话，用“我”自称）</OS>`,
-    omitStageBrackets
-      ? `<Action>直接写出要发给对方的自然中文口语回复（禁止使用括号动作描写、禁止书面分号长句或客服式自我介绍，像真人在聊天软件里自然接话）</Action>`
-      : `<Action>（1句简短的神态或动作描写）你的实际回话台词</Action>`,
+    world && textWorldHint(world),
+    omitStageBrackets ? "直接自然地回复，不写舞台旁白。行动以工具回执为准。" : "直接自然地回复。",
   ]
     .filter(Boolean)
     .join("\n");
@@ -150,34 +144,51 @@ export async function sendPersonaChatMessage(
     const lens=!managed&&actor&&channel&&room?.awareness&&
       !["sleep","shower","wash"].includes(room.doing??"")&&
       !["sleep","shower","wash"].includes(room.activity)
-      ? await privateLens({channel:channel.channel,actorId:safeId,turn:channel.turn,project,directory,actor,
-          question:userMessage.trim(),actions:room.actions,context:{
-            scene:JSON.stringify({you:room.fish,doing:room.doing??room.awareness.activity,other:room.seat,
-              otherActivity:room.activity,phase:room.phase,feedback:room.feedback}),
-            rules:[
-              "现场线索不等于亲眼看见。动作由你发起，不把对方请求反过来理解。不把观察当成互动许可。自己发起共同活动要等确认。",
-              sleepRequestHint(room),
-              "仅在愿意时选行动。focus 可选 stay、glance、listen，可和 skill 同时出现。skill 和 goal 不可同时写。",
-              room.goals?.length?"如想先结束当前活动再行动，另可选 goal："+room.goals.join("/")+"。":"",
-              room.feedback&&["preparing","acting"].includes(room.feedback.status)?'想撤回正在执行的目标可写 goal="cancel"。':"",
-              room.pending?'上一条邀请 '+room.pending+' 仍在等回应。只有对方明确答应、你也愿意才写 answer="accept"，拒绝则 decline；不与 skill 并用。':"",
-              room.requested?'这次不主动发起新的亲近；仅当本轮对方明确请求而你也同意时才能写对应 skill 和 reply="request"。':"",
-            ].filter(Boolean).join("\n"),
-            compact:(left:number)=>actor.refit(left)?.context,
-          }}) : undefined;
+      ? await privateLens({channel:channel.channel,actorId:safeId,turn:channel.turn,project,directory}) : undefined;
+    const sight=lens && sightTool(lens);
+    let motion: RoomMotion | undefined;
+    let delivery: Delivery | undefined;
+    let worldReceipt: ActionReceipt | undefined;
+    async function act(id:string,...args:string[]) {
+      if (!id) {
+        const frame = !worldReceipt && textTurn?.frame;
+        const scene = room ?? (frame ? {self:frame.self,objects:frame.objects,offers:frame.offers} : undefined);
+        return { scene, motion, delivery, worldReceipt };
+      }
+      if (id==="sight") return sight?.look(...args);
+      if (id==="invite") return shared?.invite(args[0],args[1],...args.slice(2));
+      if (args.length) return;
+      if (id.startsWith("cue.")) {
+        const cue=id.slice(4);
+        if (!isDelivery(cue)) return;
+        delivery=cue;
+        return {stage:"queued", delivery};
+      }
+      if (room) {
+        const requested=roomAction(room,id,motion);
+        if (!requested) return;
+        motion=requested;
+        return {stage:"queued", motion};
+      }
+      if (textTurn && !worldReceipt && textTurn.frame.offers.some(o=>o.id===id)) {
+        worldReceipt=await textTurn.choose(id);
+        return worldReceipt;
+      }
+      return;
+    }
     const observation = incomingPrompt + (actor ? [
       isText && !textTurn ? "\n本轮暂时没有实时世界回执。旧经历仅供回忆，不据此声称正在执行或已做成新的行动。可以正常聊天。" : "",
       priorAction, sharedHint(shared,"private"),
       lens ? "\n" + dialogueSightHint(lens) : room ? "\n这轮只有现场线索，没有实时画面。不要据此推断自己永远不能看。" : "",
     ].join("") : "");
-    const {res, commit} = await runForeground(ctx, {
+    const {res, commit, note} = await runForeground(ctx, {
+      act,
       world: userMsg.world, channel: userMsg.channel,
       prompt: actor ? actor.context + "\n\n" + observation : observation,
       frame: actor && {fence:actor.fence, valid:actor.valid, episodeKey:actor.episodeKey,
         recentPrompt:actor.recentContext && actor.recentContext + "\n\n" + observation},
     });
-    let rawModelOutput = res.text;
-    let keepTransport = true;
+    if (sight?.receipt) channel?.report(sight.receipt);
     const usedModel = ctx.transport.kind === "host" ? undefined : {provider: ctx.provider, modelId: ctx.modelId};
     if (usedModel) recordSessionBudgetSpend({
       personaId: safeId, personasDir, track:"essential", category:"chat_reply",
@@ -185,48 +196,20 @@ export async function sendPersonaChatMessage(
       summary: `对话回复：${userMessage.trim().slice(0, 40)}`, trigger:"user_request",
     });
 
-    // Resolve the observation inside the already claimed turn. No new input,
-    // shared mark, history entry, action or speech for the intermediate step.
-    if(lens){
-      const draft=readSharedMark(rawModelOutput,shared).text;
-      const resolved=await finishWithSight(draft,lens);
-      if(resolved.raw!==draft){
-        rawModelOutput=resolved.raw;
-        // The planning session contains an unspoken draft, not the final turn.
-        // Drop only its transport handles. The next call projects the committed
-        // private dialogue; never replay a failed choice or store a frame.
-        keepTransport = false;
-      }
-      if(resolved.eyes)channel?.report(resolved.eyes);
-    }
-    const update = actor ? readSharedMark(rawModelOutput,shared) : {text:rawModelOutput,mark:undefined};
-    // Redaction is for display only. A control mark embedded inside an
-    // attribute must not splice an invalid intent into a valid choice.
-    const intact = rawModelOutput === update.text || (update.mark !== undefined &&
-      rawModelOutput.startsWith(update.text) && /^\s*<Shared:[0-9a-f]{12}>[^<>]+<\/Shared>\s*$/u
-        .test(rawModelOutput.slice(update.text.length)));
-    const textSelection = !room
-      ? textWorldEnvelope(update.text, intact ? textTurn?.frame : undefined) : undefined;
-    const embodied = roomEnvelope(textSelection?.raw ?? update.text, room);
-    const envelope = studioEnvelope(embodied.raw);
-    const parsed = parseCompanionChatReply(envelope.raw);
-    // Validate actual speech before consuming a turn. An uncertain response
-    // is not evidence of success, nor a reason to re-run a model or command.
-    const worldReceipt = textTurn && textSelection?.choice
-      ? await textTurn.choose(textSelection.choice) : undefined;
+    // Task completion and speaking are different events. A silent turn
+    // still advances the cursor and can have its own motion or receipt.
     const replyMsg: PersonaChatMessage = {
       ...(worldReceipt ? { worldReceipt: {
-        ...worldReceipt, label:textTurn?.frame.offers.find(o => o.id === worldReceipt.id)?.label,
+        ...worldReceipt, label:textTurn?.frame.offers.find(o => o.id === worldReceipt?.id)?.label,
       } } : {}),
       id: `msg_c_${options?.receiptKey ?? Date.now()}`,
       role: "companion",
       speaker: safeId,
       world: userMsg.world,
       channel: userMsg.channel,
-      os: parsed.os,
-      action: parsed.action,
-      ...(envelope.delivery ? { delivery: envelope.delivery } : {}),
-      text: parsed.text,
+      ...(note ? { os: note } : {}),
+      ...(delivery ? { delivery } : {}),
+      text: res.text,
       at: new Date().toISOString(),
     };
 
@@ -235,16 +218,16 @@ export async function sendPersonaChatMessage(
     if (!currentDir || currentDir.dev !== startedIn.dev || currentDir.ino !== startedIn.ino) {
       throw new ChatArchiveError("changed");
     }
-    const latestChat = commit(latest => latest.messages.push(userMsg, replyMsg), keepTransport);
-    if (shared) shared.commit(update.mark,!!replyMsg.text?.trim(),Date.now());
+    const latestChat = commit(latest => latest.messages.push(userMsg, replyMsg));
+    shared?.finish(!!replyMsg.text?.trim(),Date.now());
     noteTurn(directory, { world: "studio", channel: "studio:chat", kind: "chat",
-      started: nowMs, ended: Date.now(), received: 1, posted: 1, shown: 0, preview: false, failed: false }, res.toolCalls);
+      started: nowMs, ended: Date.now(), received: 1, posted: res.text ? 1 : 0, shown: 0, preview: false, failed: false }, res.toolCalls);
     try {
       await options?.runtime?.worldClient?.recordStudioTurn({
         personaId: safeId,
         personaName: charName,
         userText: userMsg.text,
-        companionText: replyMsg.text || replyMsg.action || "",
+        companionText: res.text,
         timestamp: nowMs,
       });
     } catch (err) {
@@ -253,7 +236,7 @@ export async function sendPersonaChatMessage(
 
     return {
       reply: replyMsg,
-      ...(embodied.motion ? { motion: embodied.motion } : {}),
+      ...(motion ? { motion } : {}),
       chat: latestChat,
       ...(usedModel ? { model: usedModel } : {}),
     };

@@ -1,21 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { T, withRoom, usage } from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
-import { readWorldAction } from "../../../../packages/ema/src/world-state.ts";
 
 for (const kind of ["quiet","glance","voice","unoffered","old-format","expired"]) {
   test("an arrival is an observation, not a request or an activity: "+kind,()=>withRoom(async r=>{
     const {l}=r, before=[l.habitat.revision,l.since,l.next,l.activity];
-    const choices={
-      quiet:"<Action></Action>",
-      glance:'<Action intent="room.glance"></Action>',
-      voice:'<OS>有点惦记那盏灯。</OS><Action intent="room.listen">刚好想见你。</Action>',
-      unoffered:'<Action intent="room.hug">还在吗？</Action>',
-      "old-format":'{"action":"rest","seconds":300}',
-      expired:'<Action intent="room.glance">你来啦。</Action>',
-    };
     let view;
-    l.respond=q=>{view=q;return {usage,action:readWorldAction(choices[kind],q.offers)}};
+    l.respond=async q=>{
+      view=q;
+      if(kind==="unoffered") assert.equal((await q.act("room.hug")).stage,"rejected");
+      if(kind==="glance"||kind==="expired") await q.act("room.glance");
+      if(kind==="voice") {
+        await q.act("room.listen");
+        return {usage,note:"有点惦记那盏灯。",speech:"刚好想见你。"};
+      }
+      return {usage,speech:kind==="old-format"?'<Action intent="room.glance">你来啦。</Action>':""};
+    };
     const out=await r.send(0,"visit",{cue:"arrival"},kind==="expired"?30:1);
     assert.equal(view.event,"arrival");
     assert.deepEqual(view.offers.map(o=>o.id),["room.glance","room.listen"]);
@@ -26,6 +26,6 @@ for (const kind of ["quiet","glance","voice","unoffered","old-format","expired"]
     assert.ok(!out.skill && !out.touch);
     assert.equal(l.energy.meter(T).calls,1);
     assert.ok(!JSON.stringify(r.rows()).includes("有点惦记"));
-    assert.equal(out.ok,["quiet","glance","voice"].includes(kind));
+    assert.equal(out.ok,kind!=="expired");
   }));
 }

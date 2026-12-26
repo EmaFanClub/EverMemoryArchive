@@ -658,11 +658,18 @@ it("ships the actor in the plugin, without a second runtime or model protocol", 
   expect(readFileSync(join(dist,"index.js"),"utf8")).not.toMatch(/life-runtime|lifeUpdate|openLifeTurn/);
 });
 
-function offlineActor(choice: string) {
+function offlineActor(choice: string,...args:string[]) {
   return vi.spyOn(PenguinServerLLMClient.prototype,"runInPersistentSession").mockImplementation(async (_prompt,opts) => {
-    opts!.beforeSubmit!();
+    const sessionId=opts!.sessionId??"fixture-session";
+    opts!.beforeSubmit!(sessionId);
+    const tools=(actor as ActorHost).actions;
+    const owner={...caller,sessionId,agentId:opts!.agentId};
+    const scene=await tools.invoke(owner,"");
+    expect(scene).toMatchObject({offers:expect.arrayContaining([expect.objectContaining({id:choice})])});
+    const receipt=await tools.invoke(owner,choice,...args);
+    expect(receipt).toMatchObject({stage:args.length?"queued":"completed"});
     return { sessionId:opts!.sessionId ?? "fixture-session", createdNewSession:!opts!.sessionId,
-      text:choice, thinking:"", toolCallsCount:0, metrics:{
+      text:"", thinking:"", toolCallsCount:2, metrics:{
         ...emptyMetrics(),promptTokens:200,responseTokens:30,totalTokens:230,
       } };
   });
@@ -676,7 +683,7 @@ it("runs the published actor from Teacher without a room, resumes once and respe
   const pricing = { unit: "usd_per_mtok", cache_write: 2, cache_read: 0.2, output: 10 };
   const file = join(dirname(cfg().configPath), "actors", id, "state", "resume.json");
   const snapshot = () => JSON.parse(readFileSync(file, "utf8"));
-  const {calls} = offlineActor('<Action intent="move.desk"></Action>').mock;
+  const {calls} = offlineActor("move.desk").mock;
   const boot = () => new ActorHost(dataRoot, cfg(), openScene);
   let host = boot();
   actor = host;
@@ -690,9 +697,9 @@ it("runs the published actor from Teacher without a room, resumes once and respe
     await vi.waitFor(() => expect(snapshot().habitat.at).toBe("desk"), { timeout: 12000 });
     const saved = snapshot();
     expect(calls).toHaveLength(1);
-    // Only this decision suspends tools. The HTTP fixture in actor-observation.spec
-    // verifies deny-all at task submission and restoration before real mail.
-    expect(calls[0][1]).toMatchObject({agentId:"demo_reader",noTools:true,modelId:"offline-model"});
+    expect(calls[0][1]?.approvalMode).toBeUndefined();
+    expect(calls[0][0]).not.toMatch(/<OS>|<Action|intent=/);
+    expect(calls[0][1]).toMatchObject({agentId:"demo_reader",modelId:"offline-model"});
     expect(calls[0][0]).toContain('<Event kind="clock"');
     expect(calls[0][0]).toContain("move.desk");
     expect(calls[0][0]).not.toMatch(/"seconds"|reach:|lifeUpdate|<Input>/);
@@ -751,7 +758,7 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     return { ok: true, channelId: channel, result: { id: "fixture-ack" } };
   };
   const message = "一起去听弦乐吗？";
-  const replyMock = offlineActor('<OS>这句不是台词</OS><Action intent="qq.phone">'+message+'</Action>');
+  const replyMock = offlineActor("qq.phone", message);
   const host = new ActorHost(dataRoot, cfg(), openScene, request);
   actor = host;
   try {
@@ -789,7 +796,7 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     await vi.waitFor(() => expect(host.status(id).attention).not.toBe("deciding"), {timeout:12000});
     expect(replyMock).toHaveBeenCalledOnce();
     const [cold,options] = replyMock.mock.calls[0];
-    expect(options).toMatchObject({agentId:"demo_contact",noTools:true});
+    expect(options).toMatchObject({agentId:"demo_contact"});
     expect(options?.sessionId).toBeUndefined(); // legacy transport did not attest an audience
     expect(cold).toContain("对方欢迎你主动来聊天。");
     expect(cold).toContain("我答应了叫她阿南。");

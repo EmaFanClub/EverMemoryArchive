@@ -66,14 +66,14 @@ export async function runActorSession<T extends { sessionId: string }>(
   const active = previous?.handle && previous.binding === binding && previous.seen <= before ? previous : undefined;
   const result = await submit(active);
 
-  function commit(latest: ActorLog, append: () => void, keep = true) {
+  function commit(latest: ActorLog, append: () => void) {
     const end = latest.messages.length;
     if (latest.personaId !== start.personaId || latest.agentId !== start.agentId ||
         latest.resetId !== start.resetId || end < before) throw Error("Actor archive changed");
     append();
     const next: ActorSession = {
       id: previous?.id ?? "actor-" + randomUUID(), start: previous?.start ?? before,
-      ...(keep ? { handle: result.sessionId } : {}),
+      handle: result.sessionId,
       transport, binding, seen: latest.messages.length,
       ...(end > before ? { late: [before, end] as [number, number] } : {}),
       ...(episodes ? { episodes } : {}),

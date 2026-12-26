@@ -133,7 +133,7 @@ async function postOnHost(residentId,service,projectHistory) {
     if(result?.version!==1 || result.turnId!==turnId)throw Error();
     const {state,say}=result;
     const replay=op!=="send"||result.recovered;
-    const value=state==="done" && typeof say==="string" && say.trim() && say.length<=6000
+    const value=state==="done" && typeof say==="string" && say.length<=6000
       ? {state,say,...(replay?{recovered:true}:{eyes:result.eyes,motion:result.motion,delivery:result.delivery,voiceId:result.voiceId})}
       : {state:["missing","working","failed","invalid","retired","conflict","uncertain"].includes(state)?state:"unknown"};
     process.stdout.write(JSON.stringify(value)+"\n");
@@ -290,7 +290,7 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
       try{
         const r=await (exchange??sendOnce)(undefined,undefined,x.id,true);
         if(r?.state==="missing")sent.delete(x.id);
-        if(r?.state==="done"&&typeof r.say==="string"&&r.say.trim()&&r.say.length<=6000)
+        if(r?.state==="done"&&typeof r.say==="string"&&r.say.length<=6000)
           return {ok:true,id:x.id,say:r.say,recovered:true,sceneChanged:true};
         return {ok:false,reason:r?.state??"unknown"};
       }catch{return {ok:false,reason:"unknown"};}
@@ -357,9 +357,9 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
         const eyes=exposure?.receipt(result?.eyes);
         if(result?.state && result.state!=="done")return {ok:false,reason:result.state};
         const say = typeof result === "string" ? result : result?.say;
-        if (typeof say === "string" && say.trim() && say.length <= 6000) {
+        if (typeof say === "string" && say.length <= 6000 && (say.trim() || result?.state==="done")) {
           if(result?.recovered)return {ok:true,id:x.id,say,recovered:true,sceneChanged:true};
-          const voice = result?.voiceId && register?.(x.client, x.id, { messageId: result.voiceId });
+          const voice = say && result?.voiceId && register?.(x.client, x.id, { messageId: result.voiceId });
           const motion = cleanMotion(view,result?.motion,result?.delivery);
           return { ok: true, id: x.id, say, ...(eyes?{eyes}:{}), ...(voice ? { voice: true } : {}), ...(motion ? {motion} : {}) };
         }

@@ -3,7 +3,7 @@ import {mkdtempSync,writeFileSync,mkdirSync,readFileSync,rmSync,unlinkSync} from
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {actorDigest,actorBinding,actorFrame,actorProjection,sharedRoute,sharedRecall,sharedWorldTurn,
-  sharedPrivateTurn,readSharedMark,sharedHint} from "../src/cognition/actor-turn.js";
+  sharedPrivateTurn,sharedHint} from "../src/cognition/actor-turn.js";
 const world={world:"garden",channel:"plot",account:"npc",people:["guest","same-guest"]};
 const t=Date.UTC(2026,11,19,9);
 const invite={move:"offer",activity:"draw",when:"tonight"};
@@ -92,14 +92,23 @@ it("private corrections do not travel back to the source; no other person's righ
   expect(f.read()).toEqual([]);
  }finally{f.close();}
 });
-it("only the current private marker is usable and it never becomes speech",()=>{
+it("only a real task call and an acknowledged invitation produce a shared memory",()=>{
  const f=fixture();
  try{
   const a=f.turn(t)!,b=f.turn(t+1)!;
-  const tag="<Shared:"+a.nonce+">"+JSON.stringify(invite)+"</Shared>";
-  expect(readSharedMark("words\n"+tag,a)).toEqual({text:"words",mark:invite});
-  expect(readSharedMark("words\n"+tag,b)).toEqual({text:"words",mark:undefined});
-  expect(readSharedMark("words\n"+tag+tag,a).mark).toBeUndefined();
-  expect(readSharedMark("words\n"+tag.slice(0,-5),a).text).toBe("words");
+  expect(sharedHint(a,"world")).not.toContain("<Shared:");
+  expect(a.invite("offer","missing","tonight")).toBeUndefined();
+  expect(a.invite("offer",invite.activity,invite.when)).toEqual({stage:"queued"});
+  expect(a.invite("offer",invite.activity,invite.when)).toBeUndefined();
+  expect(b.finish(true,t+1)).toBe(false);
+  expect(a.finish(false,t+2)).toBe(false);
+  const c=f.turn(t+3)!;
+  c.invite("offer",invite.activity,invite.when);
+  expect(c.finish(true,t+3)).toBe(true);
+  expect(c.finish(true,t+4)).toBe(false);
+  const d=f.turn(t+5)!;
+  expect(d.invite("accept","99")).toBeUndefined();
+  expect(d.invite("accept","1")).toEqual({stage:"queued"});
+  expect(d.finish(false,t+5)).toBe(true);
  }finally{f.close();}
 });

@@ -63,6 +63,12 @@ describe("MiniMax TTS sanitizer (fail-closed)", () => {
     expect(() => sanitizeTextForMiniMaxTts("外文 <OS")).toThrow(/private_block_malformed/);
   });
 
+  it("shares the display privacy boundary without interpreting tag attributes as speech", () => {
+    const line = '<Thinking reason="a &gt; b">never</Thinking><Action cue="secret">早安 &amp; 你好</Action>';
+    expect(sanitizeTextForMiniMaxTts(line)).toBe("早安 & 你好");
+    expect(sanitizeTextForMiniMaxTts("3 < 5，今天也一样")).toBe("3 < 5，今天也一样");
+  });
+
   it("truncates cleanly without slicing official vocal tags mid-token", () => {
     const cleaned = sanitizeTextForMiniMaxTts("你好(chuckle)世界", {
       allowOfficialTags: true,

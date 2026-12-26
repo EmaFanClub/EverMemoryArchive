@@ -23,7 +23,7 @@ export function conversation({
     try { result = await send(turn.words, turn.id,turn); } catch { /* unknown delivery */ }
     const next = extra;
     extra = null;
-    if (!result?.ok || result.id !== turn.id || !result.say?.trim()) {
+    if (!result?.ok || result.id !== turn.id || typeof result.say !== "string") {
       sending = false;
       pending(false);
       try{outbox?.remove(turn.id);}catch{onStorageError?.();}
@@ -32,8 +32,9 @@ export function conversation({
     }
     try{outbox?.advance(turn.id);}catch{onStorageError?.();}
     reply(result);
-    const voiced=!result.recovered&&!!result.voice&&!next&&turn.generation===generation();
-    const sync=speech?.start(residentLabel,result.say,!!next,undefined,voiced);
+    const spoken=!!result.say.trim();
+    const voiced=spoken&&!result.recovered&&!!result.voice&&!next&&turn.generation===generation();
+    const sync=spoken ? speech?.start(residentLabel,result.say,!!next,undefined,voiced) : undefined;
     if (next) return deliver(next);
     sending = false;
     pending(false);

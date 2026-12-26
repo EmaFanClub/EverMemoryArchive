@@ -27,7 +27,7 @@
 
 ### 同一起点，分开生活
 
-`scripts/twin-lab.mjs` 只提供离线实验接口。给定同一份 `newborn(identity)`，复制两份。每步由世界给出见闻和可选动作，调用 `observe(actor, world)`。只把返回的 `request` 给隔离的参与者。与对话共用 `Action`，不要求返回额外的计划或评审字段。世界核对执行结果后调用 `witness(answer, result)`，保存返回的 `next`。未选动作不产生执行回执；解析失败或缺失实际结果时不指定默认行为。
+`scripts/twin-lab.mjs` 只提供离线实验接口。给定同一份 `newborn(identity)`，复制两份。每步由世界给出见闻和可选动作，调用 `observe(actor, world)`。只把返回的 `request` 给隔离的参与者。台词只是台词，不从中猜动作。世界核对实际的工具调用后，用 `witness(id, result, speech)` 记录，保存返回的 `next`。没有调用就没有执行回执；标识不在现场或缺失实际结果时不指定默认行为。
 
 换一个新地点，用相同的时间、眼前情境、选项和顺序各问一次。从同一存档独立 `fork`：`empty` 的两份输入应逐字相同；`events` 仅保留外界经历；`self` 只留自己的发言和回执；`noReceipts` 只拿掉回执。再试换人和明确表达不同意愿的情境。观察者先封存预测，不把判断写回任一分支。
 
