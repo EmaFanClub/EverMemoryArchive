@@ -165,9 +165,12 @@ describe("Independent EMA assembly", () => {
     expect(wake).toContain("欢迎你先来");
     expect(wake).not.toContain("对方多次明确喜欢");
     expect(wake).not.toContain("逛逛热榜");
-    expect(reply("test", dialogueForRoute(config("assisted"), "fish", "qqbot", channel))).toContain(
-      "主动开启话题",
-    );
+    const assisted = reply("test", dialogueForRoute(config("assisted"), "fish", "qqbot", channel));
+    expect(assisted).toContain("主动开启话题");
+    for (const prompt of [reply("test"), assisted]) {
+      expect(prompt).toMatch(/每个 --message.*原文.*真实换行.*重复 --message.*来信.*停发/);
+      expect(prompt).not.toContain("\\n");
+    }
   });
   it("separates a private question, an observed finding, and a reason to speak", () => {
     const own = { ...event, recentOpeners: ["old filler"], interestsTopics: ["seed"],
