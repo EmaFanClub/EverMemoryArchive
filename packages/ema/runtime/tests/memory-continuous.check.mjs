@@ -25,6 +25,7 @@ function temp(t){
 }
 const host=home=>({home,pause:"",prevent:false,pendingLine:null,errors:0,next:now+100,
   habitat:{at:"desk",hand:null,revision:1},activity:"resting",dwelling:{current:null},
+  view:{media:["phone","computer"],phone:"pocket",display:{home:{}}},
   history:[],memo:null,retrospect:{memories:[{at:now,feeling:"not-for-the-sidecar"}]}});
 
 test("a single confirmed state witness, not the selected plan, proves each instantaneous action",()=>{

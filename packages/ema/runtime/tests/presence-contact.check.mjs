@@ -66,8 +66,11 @@ test("Experience projection needs a scoped, private grant; pending lines are not
   assert.equal(publish(0),false);
   const file = join(grant,"grant.json");
   save(file,{v:1,actor:ACTOR,key,space:"studio:chat",project:"default_project",source:continuity.digest(home)});
-  shadow.view = {...shadow.view,state:{...shadow.view.state,memo:{text:"reflection sample",at:T}}};
+  shadow.memo = {text:"reflection sample",at:T};
+  shadow.view = {...shadow.view,state:{...shadow.view.state,memo:{text:"private-sentinel",at:T}}};
   shadow.lingering = {x:"private-sentinel"};
+  const reflections = continuity.snapshot(shadow,T*1000).events.filter(e=>e.kind==="reflection");
+  assert.deepEqual(reflections.map(e=>e.text),["reflection sample"]);
   if (typeof process.getuid !== "function") return assert.equal(publish(0),false);
   assert.ok(publish(0));
   const projection = join(grant,"experience.json");
