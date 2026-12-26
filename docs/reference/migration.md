@@ -33,4 +33,4 @@ WorldHub 不再自建输入队列。托管角色使用宿主的 [`CompanionRunti
 只有最后一个调用者已经切换、未完成请求已有归属、需要恢复的旧档都能由新路径读取，才可删除旧入口。
 
 - [旧活动调度器](../../packages/use-ema/src/services/companion-lifecycle.ts)仍唤醒未托管角色。即使所有角色都已托管，替代实现也要接手投递策略与记录。
-- [`EmaMicroDreamEngine.runMicroDreamD0`](../../packages/ema/src/dreaming/micro-dream.ts) 仍为显式回放和未接入角色日志的调用者读取模型轨迹。在线角色日志为空时，不能改读轨迹代替已提交的对话。
+- [场景整理](memory.md#后台整理与回忆索引)时，[`EmaMicroDreamEngine.runMicroDreamD0`](../../packages/ema/src/dreaming/micro-dream.ts) 仅在显式回放或未接入角色日志时读取模型轨迹。在线角色日志为空时，不能改读轨迹代替已提交的对话。

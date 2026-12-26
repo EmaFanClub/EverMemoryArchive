@@ -148,10 +148,10 @@ const contracts = [
     ActorBinding: "核对安装授权后得到的角色、项目、私有目录和来源信息。",
   }],
   [core + "cognition/types.ts", "memory", {
-    LiveConversationTurn: "供记忆整理使用的一轮对话，区分收到的内容、私密感受和实际发言。",
-    MemoryItem: "场景中单个回合的归档记录，区分输入、预测和提交结果。",
-    SceneMemoryIndexItem: "单个场景的索引，保存摘要、关键事实和可选的原始记录位置。",
-    EpochMemoryIndexItem: "多个场景合并后的时期摘要，保留来源场景标识。",
+    LiveConversationTurn: "供后台整理的一轮对话，分开记录来信、角色表达的私有想法（OS）和对外发言。私有表达可以留空。",
+    MemoryItem: "单轮归档。保留原始输入，并区分私有想法（OS）和行动各自的预测值与提交值。",
+    SceneMemoryIndexItem: "场景整理（D0）把符合条件的回合归为一个场景。索引保存摘要、关键事实和可选的原文位置。",
+    EpochMemoryIndexItem: "索引压缩（D1）把多个场景归入同一时期，保留时期摘要和来源场景编号。",
     CompanionCognitiveState: "角色保存的人格、记忆索引和各会话的整理进度。",
   }],
   [host + "services/chat-session.ts", "actor", {
