@@ -88,8 +88,10 @@ if (resident) {
   if (args.binding !== undefined || args.cue !== undefined || args.book !== undefined)
     throw Error("正式房间不能绑定开发聊天、动作脚本或本地读物。");
 }
-const shelf = resident && process.env.EMA_ROOM_VISIT_FILE && process.env.EMA_ROOM_VISIT_FILE + ".library";
-if (resident && !shelf) throw Error("正式房间需要已校验的实体书架。");
+// A local Actor has no grant for the remote library or rehearsal books.
+const visitFile = resident ? process.env.EMA_ROOM_VISIT_FILE : undefined;
+const shelf = local ? null : visitFile && visitFile + ".library";
+if (resident && !local && !shelf) throw Error("正式房间需要已校验的实体书架。");
 const publisher = createPublisher({
   shelf,
   resident:resident && !together,
@@ -147,7 +149,6 @@ const exchange=actor?.signal;
 const observer = resident ? residentReader(host,{monitor:together,subscribe:actor?.subscribe}) : null;
 // An explicitly pinned visit can outlive a hidden browser tab.
 // Its private endpoint is local to this installation, not part of the room or its assets.
-const visitFile = resident && process.env.EMA_ROOM_VISIT_FILE;
 function readVisit(file) {
   const { port, key } = JSON.parse(readFileSync(file, "utf8"));
   if (!Number.isInteger(port) || port < 1024 || port > 65535 ||
