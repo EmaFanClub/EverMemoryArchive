@@ -4,8 +4,37 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import ts from "typescript";
 import { gitAt, history, originalLine } from "./history.mjs";
-import { mdPathToSpaRoute, penguin, renderTypeScript } from "./penguin.mjs";
+import { mdPathToSpaRoute, origins, penguin, renderTypeScript } from "./penguin.mjs";
+
+test("Generated descriptions use unique whole cells or prose, not a linked declaration", () => {
+  const catalog = "scripts/reference/catalog.mjs", endpoints = "scripts/reference/endpoints.mjs";
+  const sources = {
+    [catalog]: ['add("packages")', 'add("packages/" + dir)', '"载入房间的聊天记录"', '"登录后订阅频道消息。"', '"重复的说明文字。"', '"WebPlugin"'],
+    [endpoints]: ['add("http")', '"查询当前会话的状态"', '"重复的说明文字。"', '"Real World"'],
+  };
+  const ast = (file) => ts.createSourceFile(file, sources[file].join("\n"), ts.ScriptTarget.Latest, true);
+  const pkg = "[web](#packages/web)", route = "[处理器](./routes.ts)";
+  const pages = new Map([
+    ["packages", { id: "packages", body: [
+      "| " + pkg + " | 载入房间的聊天记录 |",
+      "| " + pkg + " | 重复的说明文字。 |",
+      "| " + pkg + " | 载入房间的聊天记录 | 登录后订阅频道消息。 |",
+      "| " + pkg + " | 只载入房间的聊天记录 |",
+      "| " + pkg + " | WebPlugin |",
+    ].join("\n") }],
+    ["packages/web", { id: "packages/web", origin: { file: "package.json", line: 2 },
+      body: "# web\n登录后订阅频道消息。 [查看运行路径](#world)" }],
+    ["http", { id: "http", body: "查询当前会话的状态 " + route + " · " + pkg + "\n| Real World | /status | " + route + " |" }],
+  ]);
+  const links = new Map([[route, { file: "routes.ts", at: 7 }]]);
+  const inputs = origins({ pages, links, charts: new Map(), ast, read: () => "" });
+  const ref = ["package.json", 2, "引用声明"];
+  assert.deepEqual(inputs.get("packages"), [[catalog, 3, "生成规则"], ref, ref, ref, ref]);
+  assert.deepEqual(inputs.get("packages/web"), [["package.json", 2, "声明"], [catalog, 4, "生成规则"]]);
+  assert.deepEqual(inputs.get("http"), [[endpoints, 2, "生成规则"], ["routes.ts", 7, "引用位置"]]);
+});
 
 test("Reference attribution: a rename, an edit, a deletion and a new page in an isolated tiny repository", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ema-reference-"));

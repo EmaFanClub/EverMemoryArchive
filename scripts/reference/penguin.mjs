@@ -109,7 +109,8 @@ export function origins({ pages, links, charts, read, ast }) {
         const key = n.arguments[0];
         calls.set(key.text ?? key.left.text, at(n));
       }
-      if (ts.isStringLiteral(n) && n.text.length > 5) literals.set(n.text, at(n));
+      if (ts.isStringLiteral(n) && n.text.length > 5)
+        literals.set(n.text, literals.has(n.text) ? null : at(n));
       ts.forEachChild(n, walk);
     }
     walk(src);
@@ -135,6 +136,17 @@ export function origins({ pages, links, charts, read, ast }) {
         while (at <= lines.length && !lines[at - 1].trim()) ++at;
         if (lines[at - 1]?.trim() !== row.trim()) throw Error("Signature line drift: " + p.id);
         return [p.origin.file, at++, "声明"];
+      }
+      // An authored description may share a row with links to its subject.
+      // Only a unique whole cell or paragraph before trailing links wins.
+      if (row.includes("](")) {
+        const cells = row.startsWith("| ")
+          ? row.slice(2, -2).split(" | ")
+          : [row.replace(/(?: (?:· )?\[[^\]]+\]\([^)]+\))+$/, "")];
+        const prose = cells.filter((cell) =>
+          literals.has(cell) && !cell.includes("](") && !/^[\w$./ -]+$/.test(cell));
+        const source = prose.length === 1 && literals.get(prose[0]);
+        if (source) return source;
       }
       for (const [md] of row.matchAll(/\[[^\]]+\]\([^)]+\)/g)) {
         const target = links.get(md);

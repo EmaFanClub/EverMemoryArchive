@@ -146,17 +146,15 @@ export function endpoints(
         http.map(({ name, c }) => [mod(name), code(c.prefix), c.auth, c.order]),
       ),
       "## Studio 与工坊",
-      "Studio 是 EMA 工坊。以下路径接在 " +
-        mod("UseEmaPlugin") +
-        " 的挂载前缀后。例如，`GET /persona/chat` 读取聊天记录，`POST /persona/chat` 发送消息或重置会话。`POST /persona/chat/receipt` 按回合编号提交或查询结果。",
+      "Studio 是 EMA 工坊。下表列出工坊插件挂载前缀后的相对路径。例如，`GET /persona/chat` 读取聊天记录，`POST /persona/chat` 发送消息或重置会话。`POST /persona/chat/receipt` 按回合编号提交或查询结果。对应模块：" +
+        " " + mod("UseEmaPlugin"),
       table(["相对路径", "方法", "分派或处理器"], studio),
       "## Room 与 Real World",
       "这两组管理请求各用本插件的前缀。Room 的 `/status` 查询本机配对，`/open` 在房间就绪后返回访问地址。现实世界插件（Real World）供所有者查询状态、搜索城市和配置数据源。跨世界访问由工坊的 `/access/worlds` 审批。",
       table(["插件", "相对路径", "方法", "分派"], extra),
       "## World 路由约定",
-      "下列 `/world/` 路径也接在工坊插件前缀后。" +
-        fileLink(code("createUseEmaRoutes"), host + "routes.ts") +
-        " 先把请求交给宿主路由器。没有匹配时，宿主才通过进程间通信（IPC）转给 World 子进程。`:id` 表示路径参数，`*` 表示处理器继续解析余下的路径。",
+      "下列 `/world/` 路径也接在工坊插件前缀后。宿主路由器先处理请求，没有匹配时才通过进程间通信（IPC）转给 World 子进程。`:id` 表示路径参数，`*` 表示处理器继续解析余下的路径。路由入口：" +
+        " " + fileLink(code("createUseEmaRoutes"), host + "routes.ts"),
       ...hub,
     ),
   );
@@ -226,19 +224,16 @@ export function endpoints(
           bind,
         ]),
       ),
-      "`penguin ema act` 不带参数时查看当前现场，带动作标识时返回处理结果。" +
-        fileLink(code("ActorActions"), host + "services/actor-actions.ts") +
-        " 核对调用者的项目、角色和会话，只接受当前任务的请求。见" + link("角色会话", "actor") + "。",
-      "教师助手（Teacher）通过 `penguin ema setup` 管理接入，返回 JSON 格式的状态或操作结果。可用操作：" +
-        actions.join(" · ") +
-        "。",
+      "`penguin ema act` 不带参数时查看当前现场，带动作标识时返回处理结果。宿主按项目、角色和会话，把调用交给当前登记的任务。" +
+        " " + fileLink(code("ActorActions"), host + "services/actor-actions.ts") + " · " + link("角色会话", "actor"),
+      "教师助手（Teacher）通过 `penguin ema setup` 管理接入，返回 JSON 格式的状态或操作结果。",
+      "可用操作：" + actions.join(" · ") + "。",
       "## Teacher 选项",
       "`inspect` 只查询状态。提交变更需要 `--confirm`。新建角色默认开启自主活动，添加 `--pause` 可让它保持暂停。开启或恢复自主活动后，即使无人交谈也可能产生模型费用。",
       table(["选项", "命令帮助原文", "源码"], options),
       "## 核心 ema",
-      fileLink(code("runEmaCli"), cli) +
-        " 按首个参数选择处理函数。`ema world` 访问正在运行的宿主或 `--url` 指定的服务。QQ 和 B 站专用命令调用相应插件导出的函数。见" +
-        link("宿主与启动", "boot") + "。",
+      "`ema` 按首个参数选择处理函数。`ema world` 访问正在运行的宿主或 `--url` 指定的服务。QQ 和 B 站专用命令调用相应插件导出的函数。" +
+        " " + fileLink(code("runEmaCli"), cli) + " · " + link("宿主与启动", "boot"),
       table(["命令或别名", "用途", "分派函数", "插件导出"], rows),
     ),
   );
