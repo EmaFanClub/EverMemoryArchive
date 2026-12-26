@@ -27,7 +27,7 @@ World 和宿主各有自己的事件循环。适配器执行同步操作时，Pe
 
 | 观察位置 | 可确认的状态 |
 | --- | --- |
-| [`ema world ls`](../../packages/ema/src/cli/world-commands.ts#L359) → `/world/routes` | 路由归属。标为 `UseEma` 的路由在宿主执行，未匹配的请求经 [`worldFetch`](../../packages/use-ema/src/world-http.ts) 转交 World。没有公开路由的适配器也能挂载 |
+| [`ema world ls`](../../packages/ema/src/cli/world-commands.ts#L360) → `/world/routes` | 路由归属。标为 `UseEma` 的路由在宿主执行，未匹配的请求经 [`worldFetch`](../../packages/use-ema/src/world-http.ts) 转交 World。没有公开路由的适配器也能挂载 |
 | 工坊 [`GET /world-config`](../../packages/use-ema/src/routes/world-budget.ts#L123) | `server.activeWorlds` 来自宿主当前持有的适配器清单。外部连接另看实时状态，例如 QQ 网关就绪时 `live.qqbot.gatewayState` 为 `ready` |
 | [`ActorHost.status`](../../packages/use-ema/src/services/actor-host.ts#L101) | 指定角色未托管、暂停、启动中、在线或离线。工坊的 `/health` 只反映插件自身的状态 |
 

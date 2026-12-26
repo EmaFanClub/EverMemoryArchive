@@ -9,7 +9,7 @@
 | 存档写锁 `writer.sqlite` | [`ActorRuntime.open`](../../packages/ema/runtime/actor/service.mjs) 在读取检查点之前取得[独占写锁](../../packages/ema/src/archive-writer.ts)，持续到该角色关闭 | 恢复失败也要释放。正常关闭时先等在途操作结束，再尝试关闭场景，最后释放写锁 |
 | 居住场景和动作计时器 | [HD0](../../packages/ema/runtime/hd0/world.mjs) 按打开的存档持有场景，宿主为每次打开分配[独立句柄](../../packages/use-ema/src/world-client.ts#L126) | 关闭场景清除计时器。旧句柄收到的迟到帧不能进入重开的场景 |
 | 本机实况与临时在场关系 | [`WorldProcess.bindRoom`](../../packages/use-ema/src/world-client.ts#L146) 订阅启动时绑定的[角色端口](../../packages/ema/runtime/actor/managed.mjs#L71) | Room 断开时退订并清除临时在场关系。反过来，角色端口关闭也会通知宿主断开绑定的 Room |
-| 房间的环境读取权限 | 启用现实环境后，首次读取或申请时，World 为 `hd0` [挂载访问端口](../../packages/use-ema/src/world-main.ts#L149) | Room 断开后宿主请求 `leaveRoom`，移除该端口及[内存中的规则](../../packages/ema/src/world-access.ts#L379)。这不会关闭 HD0 场景 |
+| 房间的环境读取权限 | 启用现实环境后，首次读取或申请时，World 为 `hd0` [挂载访问端口](../../packages/use-ema/src/world-main.ts#L152) | Room 断开后宿主请求 `leaveRoom`，移除该端口及[内存中的规则](../../packages/ema/src/world-access.ts#L379)。这不会关闭 HD0 场景 |
 | 前台回合锁与对话写锁 | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 按角色串行执行，持锁期间可等待推理；[`withArchiveLock`](../../packages/use-ema/src/services/chat-session.ts) 只保护读改写 | 两把锁各自在 `finally` 中释放。推理期间仍能写入独立到达的发送回执 |
 | 本轮工具调用权 | [`ActorActions.open`](../../packages/use-ema/src/services/actor-actions.ts#L18) 用实际会话、项目和代理身份登记本轮操作 | [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 在成功、失败或取消后撤销登记并等待已排入的调用结束；卸载时宿主清空登记 |
 | 模型会话句柄 | [`runActorSession`](../../packages/ema/src/cognition/actor-session.ts) 根据当前绑定决定复用或替换 | 更换本地句柄不删除角色日志，也不向模型服务发送删除历史的请求 |
