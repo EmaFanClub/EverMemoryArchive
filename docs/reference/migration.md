@@ -6,9 +6,15 @@
 
 | 实现 | 还负责什么 | 替换前需要解决什么 |
 | --- | --- | --- |
-| [`createCompanionActivityScheduler`](../../packages/use-ema/src/services/companion-lifecycle.ts) | 未托管角色的空闲时钟；Life 持有时钟时仍提供投递政策和记录 | 分清谁安排下一次唤醒，谁处理路由、静默策略与送达统计 |
+| [`createCompanionActivityScheduler`](../../packages/use-ema/src/services/companion-lifecycle.ts) | 只给未托管角色安排空闲唤醒；托管角色保留投递政策和记录 | 分清谁安排下一次唤醒，谁处理路由、静默策略与送达统计 |
 | [`privateChannel`](../../packages/use-ema/life/private-route.mjs) | 设备机会、平台确认与发言落盘的交接 | 保留真实回执语义和不盲目重发的边界；确认记忆如何消费 |
 | [`EmaMicroDreamEngine.runMicroDreamD0`](../../packages/ema/src/dreaming/micro-dream.ts) 中的轨迹读者 | 显式回放或没有注入 Actor 读者时读取模型轨迹 | 区分在线整理和离线轨迹，不把模型草稿重新当作在线发言 |
+
+## Life 退役之后
+
+旧的 `driveLife` 循环、`Pulse` 短任务和另一个观察窗口已经删除。[物理场景](world.md#同一个-hd0) 在 World 子进程；按角色的[感知、注意力与决策](life.md) 在 UseEma。没有保留新旧运行模式开关。
+
+以下名字仍有外部读者：`setup life`、安装目录、存档和预算键、旧轨迹的 `life` 事件、面向模块调用者的 `runLifeActor` 导出。导出指向 [`runAutonomousTurn`](../../packages/use-ema/src/services/autonomous-turn.ts)，不启动旧服务。普通升级不另建会话，不清空历史。只有兼容用例启动临时的旧协议写端。
 
 ## 已退出在线选择
 

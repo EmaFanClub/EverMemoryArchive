@@ -21,7 +21,7 @@ Ctrl K 或 Cmd K 搜索。点击源码链接查看构建时的片段和行号。
 | 信息 | 真正的来源 |
 | --- | --- |
 | 启动顺序、业务边界、已知缺口、迁移条件 | `docs/reference/*.md`，随实现人工维护 |
-| 运行地图与进程关系图 | `scripts/reference/map.html` 和 `process.html`。进程图中的 `{{符号名}}` 复用 [启动页](boot.md) 的源码链接；改动启动方式时同步核对进程边界和箭头 |
+| 运行地图、进程图与注意力图 | `scripts/reference/` 下的 `map.html`、`process.html`、`attention.html`。图中符号复用[启动页](boot.md)和[注意力页](life.md)的源码链接。变更进程边界或感知路径时核对箭头和所有者 |
 | 包、导出、工作区依赖 | `packages/*/package.json`，只表示声明关系，不包含所有动态导入 |
 | 模块、注入、提供、贡献及 HTTP 前缀 | 各插件 `ifaces.json`；修改装饰器后先用该插件的构建命令更新清单 |
 | 接口签名与源码位置 | [生成器](../../scripts/reference.mjs) 用 TypeScript 读取声明，不执行被引用的代码 |
@@ -30,7 +30,7 @@ Ctrl K 或 Cmd K 搜索。点击源码链接查看构建时的片段和行号。
 ## 修改时怎么做
 
 1. 改入口、时钟、提交或退出时，同步更新相关主题。新增一条路径时写清谁调用、提交什么，以及失败时谁收尾。替换旧路径还要更新 [迁移边界](migration.md)。
-2. 在 Markdown 中引用声明时，使用反引号包裹符号名作为链接文字，目标指向相对源码文件。例如 [`LifeHost.restore`](../../packages/use-ema/src/services/life-host.ts)。用普通链接文字引用整份文件。行号由构建时的声明计算，不要手填。
+2. 在 Markdown 中引用声明时，使用反引号包裹符号名作为链接文字，目标指向相对源码文件。例如 [`ActorHost.restore`](../../packages/use-ema/src/services/actor-host.ts)。用普通链接文字引用整份文件。行号由构建时的声明计算，不要手填。
 3. 新包或新接口应核对职责、提供者与消费者。[目录定义](../../scripts/reference/catalog.mjs) 维护包边界和选入的运行时契约；[端点索引](../../scripts/reference/endpoints.mjs) 维护动态分派与委托处理器的解释。
 4. 提交前运行 `pnpm check:reference`。工作区的 `pnpm check` 与 CI 都在插件构建后执行此项，核对声明、绑定、符号和站内锚点。HTML 不纳入版本控制。
 

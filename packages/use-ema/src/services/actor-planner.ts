@@ -34,7 +34,7 @@ export function connection(dataRoot: string, core: Core, cfg?: sdk.EmaGlobalConf
   if (!price || price.unit !== "usd_per_mtok" ||
       ![price.cache_read, price.cache_write, price.output].every(n => Number.isFinite(n) && n >= 0) ||
       !price.cache_write || !price.output) throw Error("pricing_missing");
-  // Preserve the Life reservation floor, not a claim that a warm session
+  // Preserve the existing reservation floor, not a claim that a warm session
   // has no history. Charge the actual uncached, cached and output counts.
   const hold = (16384 * Math.max(price.cache_write, price.cache_read) + 1024 * price.output) / 1e6;
   return { model: {provider:model.provider,model_id:model.model_id}, price, hold };

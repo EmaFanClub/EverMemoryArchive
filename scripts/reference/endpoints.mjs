@@ -197,7 +197,7 @@ export function endpoints(
       ),
       "动作：" +
         actions.join(" · ") +
-        "。查看 Life 状态不等于恢复生活；创建和恢复可能启动付费模型。",
+        "。查看托管状态不等于恢复运行；创建和恢复可能启动付费模型。",
       "## Teacher 选项",
       table(["选项", "声明说明", "位置"], options),
       "## 核心 ema",

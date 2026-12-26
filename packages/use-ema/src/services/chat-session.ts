@@ -33,7 +33,7 @@ export function enqueueCompanionTurn<T>(
   const next = prev.catch(() => {}).then(async () => {
     signal?.throwIfAborted();
     if (!personasDir) return fn();
-    // Life and chat share this queue. The lease also covers overlapping plugin
+    // Autonomous turns and chat share this queue. The lease also covers overlapping plugin
     // instances during reload; short archive writes remain available for ACKs.
     const file = path.join(personasDir, assertSafeId(key,"persona id"), ".actor-turn.sqlite");
     fileVersion(file);
@@ -200,7 +200,7 @@ export function getPersonaChatState(
   return saved ?? (started ? { ...started, messages: [...started.messages] } : getDefaultChatSeed(personaId, personasDir));
 }
 
-/** The Studio greeting is a presentation default, never a Life utterance. */
+/** The Studio greeting is a presentation default, never a turn by the actor. */
 export function actorArchive(id: string, personasDir: string, displayName?: string) {
   return readSavedChat(id, personasDir) ??
     emptyArchive(id, displayName ?? readActorProfile(path.join(personasDir, id)).charName);
@@ -229,7 +229,7 @@ export function appendConfirmedSpeech(chat: PersonaChatSession, world: string, c
 }
 
 /** Snapshot the chat generation before handing a draft to the device. This is
- * the existing conversation, not a Life transcript. Never write a user turn,
+ * the existing conversation, not a second transcript. Never write a user turn,
  * a draft, or an unacknowledged send; never roll back a newer chat on ACK. */
 export function prepareLifeDelivery(personaDir: string, channel: string,
   offer?: (confirmed: boolean, at: number) => void) {

@@ -17,7 +17,7 @@ import type { PenguinSetupUsage } from "../index.js";
 import { teacherMeter } from "./teacher-budget.js";
 import { canSelectStudioVoice, studioVoice } from "./studio-voice.js";
 import { handleWorldAndBudgetRoute } from "../routes/world-budget.js";
-import type { ActorHost } from "./actor-host.js";
+import type { ActorHost, ActorStatus } from "./actor-host.js";
 import { listPersonas, publishedInstance } from "./persona-store.js";
 import { getOrCreateBudgetLedgerForPersona } from "./budget-ledger.js";
 import { allowanceUsd, USD_TO_RMB } from "../currency.js";
@@ -26,8 +26,7 @@ import { provisionPersona } from "./provision-persona.js";
 import type { AdapterPort } from "../world-client.js";
 
 type Worlds = ReadonlyMap<string, AdapterPort>;
-type TeacherLife = Pick<ActorHost, "create" | "status" | "setEnabled">;
-type LifeStatus = ReturnType<TeacherLife["status"]>;
+type TeacherHost = Pick<ActorHost, "create" | "status" | "setEnabled">;
 const MANAGED_STATES = new Set(["online", "offline", "paused", "starting"]);
 type Options = {
   name?: string;
@@ -68,13 +67,13 @@ function allowed(caller: CliCommandCaller, cfg: EmaGlobalConfig) {
 // Return only bounded status fields. A host failure must not hide a committed
 // persona, expose its private state, or turn an inspection into a restart.
 async function lifeResult(
-  host: TeacherLife | undefined,
+  host: TeacherHost | undefined,
   id: string,
   change?: { action: "create" | "setEnabled"; enabled: boolean },
-): Promise<LifeStatus> {
+): Promise<ActorStatus> {
   if (!host) return { state: "offline", reason: "runtime_missing" };
   try {
-    let status: LifeStatus;
+    let status: ActorStatus;
     if (change?.action === "create") {
       status = await host.create(id, change.enabled);
     } else {
@@ -170,7 +169,7 @@ async function execute(
   verb: string,
   target: string | undefined,
   opts: Options,
-  life?: TeacherLife,
+  host?: TeacherHost,
 ) {
   if (!caller?.isAdmin || caller.projectId !== DEFAULT_PENGUIN_PROJECT_ID)
     return { ok: false, stage: "access_denied" };
@@ -215,12 +214,12 @@ async function execute(
         if (!allowance(cfg, id, patch).ok) throw Error("unmanaged");
       } catch {
         return { ok: false, id, stage: "budget_not_saved", replayed,
-          life: await lifeResult(life, id, { action: "create", enabled: false }) };
+          life: await lifeResult(host, id, { action: "create", enabled: false }) };
       }
     }
     // Replaying a receipt cannot opt in a paused or previously unmanaged actor.
     const change = replayed === false ? { action: "create" as const, enabled: !pause } : undefined;
-    return { ok, id, stage, replayed, life: await lifeResult(life, id, change) };
+    return { ok, id, stage, replayed, life: await lifeResult(host, id, change) };
   }
   const personas = listPersonas(cfg.personasDir).map((p) => ({
     id: p.id,
@@ -251,9 +250,9 @@ async function execute(
   }
   if (verb === "life") {
     if (!target || !actors.has(target)) return { ok: false, stage: "invalid_request" };
-    if (!pause && !resume) return { ok: true, id: target, life: await lifeResult(life, target) };
+    if (!pause && !resume) return { ok: true, id: target, life: await lifeResult(host, target) };
     if (opts.confirm !== true) return { ok: false, stage: "confirmation_required" };
-    const status = await lifeResult(life, target, { action: "setEnabled", enabled: !pause });
+    const status = await lifeResult(host, target, { action: "setEnabled", enabled: !pause });
     const ok = pause
       ? status.state === "paused"
       : status.state === "online" || status.state === "starting";
@@ -264,7 +263,7 @@ async function execute(
     return {
       ok: true,
       personas: await Promise.all(
-        personas.map(async (p) => ({ ...p, life: await lifeResult(life, p.id) })),
+        personas.map(async (p) => ({ ...p, life: await lifeResult(host, p.id) })),
       ),
       worlds: await Promise.all((target ? [target] : [...worlds.keys()]).map(read)),
       voiceSettings: !!cfg.senses?.tts,
@@ -308,7 +307,7 @@ async function execute(
 export function teacherCommand(
   runtime: UseEmaRoutesDeps,
   worlds: Worlds,
-  life?: TeacherLife,
+  host?: TeacherHost,
   usage?: PenguinSetupUsage,
 ): CliCommandCode {
   const meter = teacherMeter(runtime, usage);
@@ -326,12 +325,12 @@ export function teacherCommand(
         .option("--inherit", "Restore the default Studio voice")
         .option("--daily-cny <amount>", "Daily leisure cap (estimated CNY, up to two decimals)")
         .option("--monthly-cny <amount>", "Monthly leisure cap (estimated CNY, up to two decimals)")
-        .option("--pause", "Pause managed Life or create without starting it")
-        .option("--resume", "Resume managed Life using the paid project model")
-        .option("--confirm", "Apply an authorized change; create starts paid Life unless --pause")
+        .option("--pause", "Pause autonomous turns or create without starting them")
+        .option("--resume", "Resume autonomous turns using the paid project model")
+        .option("--confirm", "Apply an authorized change; create starts paid autonomous turns unless --pause")
         .action(async (verb, target, opts) => {
           const finish = meter(ctx.caller);
-          const result = await execute(runtime, worlds, ctx.caller, verb, target, opts, life).catch(
+          const result = await execute(runtime, worlds, ctx.caller, verb, target, opts, host).catch(
             () => ({ ok: false, stage: "setup_failed" }),
           );
           // An accounting outage must not turn a published companion into a failed setup.

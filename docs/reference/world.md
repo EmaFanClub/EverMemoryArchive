@@ -6,10 +6,19 @@
 
 | 要确认 | 看哪里 |
 | --- | --- |
-| 插件声明了什么 | `/world-config` 的 `worldPlugins` 来自 UseEma 收到的贡献，内建 Channel 不在其中 |
-| 子进程挂载了什么 | [`boot`](../../packages/use-ema/src/world-main.ts) 根据 Hub 注册表返回 ID 和能力。[工坊](../../packages/use-ema/src/routes/world-budget.ts) 的 `server.activeWorlds` 包括内建 Channel 和没有公共路由的 Real。IPC 断开后列表清空，`server.online` 变为 `false` |
+| 插件声明了什么 | `/world-config` 的 `worldPlugins` 来自 UseEma 收到的贡献，内建 HD0 和 Channel 不在其中 |
+| 子进程挂载了什么 | [`boot`](../../packages/use-ema/src/world-main.ts) 根据 Hub 注册表返回 ID 和能力。[工坊](../../packages/use-ema/src/routes/world-budget.ts) 的 `server.activeWorlds` 包括内建 HD0、Channel 以及已挂载但没有公共路由的 Real。IPC 断开后列表清空，`server.online` 变为 `false` |
 | 哪个入口处理请求 | `ema world ls` 读取 `/world/routes`，列出两端的路由。标为 `UseEma` 的记忆、预算等路径在父端处理，不是适配器 |
 | 平台是否连上 | 查看对应的 `live` 状态，例如 `live.qqbot.gatewayState`。World 进程在线不保证 QQ 已连通 |
+
+## 同一个 HD0
+
+1. [`HD0World`](../../packages/ema/runtime/hd0/world.mjs) 随 WorldHub 挂载。一个适配器可以持有多个隔离的 [`Scene`](../../packages/ema/runtime/hd0/scene.mjs)，每个打开的存档只有一份物理状态。装了适配器不代表角色在线。
+2. UseEma 通过 [`WorldProcess.openScene`](../../packages/use-ema/src/world-client.ts) 只传入 [`worldCheckpoint`](../../packages/ema/runtime/hd0/checkpoint.mjs) 选出的字段。书架、杯盘、移动、动作耗时、阅读进度和设备状态由 World 负责。角色的愿望和读书感想不进入物理模拟。
+3. [`openTextWorld`](../../packages/use-ema/src/services/text-world.ts) 为已绑定的私人工坊取得当前观察；本地 Room 将交互交给同一角色。两者都不复制场景。选择仍需 World 按当前版本和可用动作重验。旧部署的客户端不为本地托管角色做备用写者。
+4. [`Scene.execute`](../../packages/ema/runtime/hd0/scene.mjs) 接受动作。泡茶开始时杯子仍是空的；实际完成后，World 主动回传一次结果。UseEma 写入存档，更新[感知与经历](life.md)，Room 可以只看见经过裁剪的实况。无须等下一次推理或有人再打开房间。
+
+例如，她正在拿起手机准备联系你时，[`heldDevice`](../../packages/ema/runtime/actor/course.mjs) 只把设备、使用阶段和时间交给世界。Studio 能看见手机正被使用，此前列出的冲突动作也不能再执行。草稿、收件人和发送权限不随设备进入 HD0。
 
 ## QQ 来信经过哪里
 
@@ -44,9 +53,9 @@
 | --- | --- |
 | 是否选了视听动作 | [`dispatchBilibiliActionEndpoint`](../../packages/ema-world-bilibili/src/world-routes.ts) 分派 `watch` 和 `listen`，参数可以是网址或 BV 号。收到链接不等于走到这个分支 |
 | 实际感知到什么 | [`BilibiliAuthMediaController.watchVideoFrames`](../../packages/ema-world-bilibili/src/world-auth-media.ts) 与 [`BilibiliAuthMediaController.listenVideoAudio`](../../packages/ema-world-bilibili/src/world-auth-media.ts) 返回 [`BilibiliMediaSenseResult`](../../packages/ema-world-bilibili/src/media-sense.ts)。看 `success`、`modality` 和 `cached`：只有元数据不是看过画面，命中缓存不是此刻正在播放 |
-| 房间此时展示什么 | [`Life.emit`](../../packages/ema/runtime/life/service.mjs) 写入生活快照。[`reduceFrame`](../../packages/ema/runtime/life/feed.mjs) 只向房间投影实况所需字段。房间端的 [`residentReader`](../../scripts/expression/room/server/resident.mjs) 读取帧，[`describe`](../../scripts/expression/room/client/resident-feed.mjs) 和 [`homeTitle`](../../scripts/expression/room/scene/household-state.mjs) 决定活动标题 |
+| 房间此时展示什么 | [`ActorRuntime.emit`](../../packages/ema/runtime/actor/service.mjs) 写入生活快照。[`reduceFrame`](../../packages/ema/runtime/actor/feed.mjs) 只向房间投影实况所需字段。房间端的 [`residentReader`](../../scripts/expression/room/server/resident.mjs) 读取帧，[`describe`](../../scripts/expression/room/client/resident-feed.mjs) 和 [`homeTitle`](../../scripts/expression/room/scene/household-state.mjs) 决定活动标题 |
 
-Life 的 [`browse`](../../packages/ema/runtime/life/activity.mjs) 是生活内的浏览动作；房间里的 `music` 是 [`hd0House`](../../packages/ema/src/worlds/hd0-actions.ts) 中的虚拟唱片活动。这两者都不是 Bilibili World 的播放回执。在上述代码中，单次视听结果不会自动变成一段有起止时间的 Room 活动。
+HD0 的 [`browse`](../../packages/ema/runtime/hd0/activity.mjs) 是场景内的浏览动作；房间里的 `music` 是 [`hd0House`](../../packages/ema/src/worlds/hd0-actions.ts) 中的虚拟唱片活动。这两者都不是 Bilibili World 的播放回执。在上述代码中，单次视听结果不会自动变成一段有起止时间的 Room 活动。
 
 ## 哪些才算说过
 

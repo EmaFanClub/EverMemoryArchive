@@ -1,35 +1,24 @@
-# EMA Life · 生活宿主与世界状态
+# EMA · Actor 与 HD0
 
-Life 的调度和状态转换在 EMA 的 TypeScript 核心中。关闭房间不会销毁角色；
-打开新房间也不能新建第二个写入者。这里没有新的自主发言或默认动作。
+同一个角色有一个 Actor Session。UseEma 接受前台输入、管理感知和注意力、持有存档写锁。World 子进程负责推进 HD0；Room 只送来互动意图、展示收到的投影。关闭 Room 不停止角色，打开 Room 不创建第二份世界。
 
-具体入口、时钟归属与释放顺序见 [EMA Reference · Life 与时钟](../../../docs/reference/life.md) 和 [资源与退出](../../../docs/reference/resources.md)。
+见 [进程关系](../../../docs/reference/boot.md)、[持续感知与注意力](../../../docs/reference/life.md) 和 [资源与退出](../../../docs/reference/resources.md)。
 
-| 边界 | 职责 |
+| 边界 | 入口与职责 |
 | --- | --- |
-| ../src/life-cycle.ts | 唯一的到期判断、决策循环、恢复、退避与下次决策时间。端口负责等待，不自行重试。 |
-| ../src/worlds/resident.ts、../src/cognition/lingering.ts | 共用物件、动作、完成与中断规则，以及牵挂、暂挂和召回。 |
-| [life-host.ts](../../use-ema/src/services/life-host.ts)、[managed.mjs](life/managed.mjs) | Penguin 端口：宿主按角色恢复，托管时钟调用共用的生活循环。 |
-| ../src/life-lease.ts | UseEma 在读取任何进度前必须取得同一个存档的独占写锁。 |
-| life/service.mjs | Life 类库：恢复、推进、提交并关闭同一角色的生活状态。没有进程入口。 |
-| ../src/world-state.ts | 世界状态分区、版本校验、可见事实、选择与提交回执。 |
-| life/home.mjs、life/reading*.mjs、life/dwelling.mjs | 居住与阅读适配器：可见物件、书页和书签、杯盘等。 |
-| life/feed.mjs、../src/worlds/hd0-view.ts | 在实况源头筛掉私有字段；房间用同一组解码器再验证一次。 |
-| ../src/cognition | 联想、连续性、视觉、回顾等纯协议。房间和服务共享公开词表，不把私有运行目录打进 UI。 |
-| ../../use-ema/life | 可选的 Penguin 模型与私有联络适配器；不随核心自动加载。 |
-| ../../../scripts/expression/room | 展示、交互与受限的实况传输。没有定时调度权、发布权或存档写入权。 |
+| 谁持有角色 | [ActorHost](../../use-ema/src/services/actor-host.ts) 按发布身份串行启停。[startActor](actor/managed.mjs) 绑定一个存档和一个场景。 |
+| 谁推进物理世界 | [HD0World](hd0/world.mjs) 是 WorldHub 的内建适配器。[Scene](hd0/scene.mjs) 接受命令、推进活动和书页，发回可观察事实与真实结果。 |
+| 什么能被注意 | [Perception](../src/cognition/world-attention.ts) 合并可见的变化，[Attention](actor/attention.mjs) 结合牵挂、经历和前台输入，[attentionDue](../src/cognition/attention.ts) 选择下一次机会。 |
+| 谁判断 | [ActorRuntime](actor/service.mjs) 持有一个可重排的等待。[focus](actor/decision.mjs) 处理到期、到访、呼唤与临时注意，交给 [同一个会话](../../use-ema/src/services/actor-runner.ts)。 |
+| 谁提交 | [WorldOwner](../src/world-state.ts) 重验可执行动作并给出回执。Actor 持有 [写锁](../src/life-lease.ts)，将物理检查点与角色进度原子保存到同一份 `resume.json`。感想不交给 HD0。 |
+| 谁能看到 | [reduceFrame](actor/feed.mjs) 裁剪房间投影；[Room](../../../scripts/expression/room) 呈现、传递意图、上报展示结果，不创建时钟。 |
 
-## 文字与房间是两种入口
+## 同一份世界，多个入口
 
-- WorldOwner 持有具名状态分区。旧存档沿用原来的 habitat 和 dwelling 键，worldState 只存世界版本与最近 16 条幂等回执，不另存一份房间。旧版在下次保存时会忽略这份新元数据。不同世界的存档不可互相解释。
-- 角色的私人工坊对话走已有的 actor binding，向对应生活宿主的本地端口请求一次 world.view。宿主只投影本人的地点、活动、可感知的物件、最近活动结果和本轮允许的选择；这不是到访，也不生成另一个访客。不把书页、消息、屏幕或提示词交给动作端口。
-- 当前对话可以仅说话。模型也可明确选择一个 intent；宿主在同一写者上重新检查当前供给、版本和时间，再以 world.choose 提交。动作提交与幂等回执同存；没有后台待办，不自动补发。正在做事时至多允许主动中断，不能叠加。原定决策不因聊天提前。
-- 「已开始」记录当时的回执，绝非「已完成」。例如泡茶开始时杯子仍是空的；由生活时钟结束活动后，房间、生活决策和下一次文字观察才都能读到茶。回执不会作为角色的台词朗读。
-- 暂不把此通道用于 QQ、外部 world 批次、对方身体或设备。仅已装配且已有私有授权的 Linux 写者可用；无绑定、旧版、繁忙、超时都保留文字交流，没有可确认的动作时不伪造。模型等待期间不启动第二个写入者。
-- 新世界提供自身的具名分区、可观察投影、动作重验与内存变更/撤销；复用 WorldOwner.frame/select 和原子保存，不需要编写房间 UI。当前不是多世界全局事务或通用物理引擎。
-
-写锁是同一状态目录下的 `writer.sqlite` 即时事务。互斥不代表可以互换旧部署与托管存档。
-房间关闭不影响生活；运行时停机则停止，不补演停机时段。
+- 私人工坊对话可以用 `world.view` 观察本人可知的事实，用 `world.choose` 提交本次提供的选项。纯文字对话不会自动制造一次房间到访。动作标识、观察版本、回执一起核对，不自动重放。
+- 本地角色的已配对 Room 使用 `--host @actor`。旧 SSH 配对仍访问原主机，不靠同名角色自动切换。无绑定、旧版或设备不可用时，不伪造动作。
+- “正在泡茶”不代表茶已经泡好。完成由 World 计时并回传，即使没开房间或模型还在思考。只看见一口茶不一定需要单独判断；如果能对上自己交出去的那一杯，意义就不同。
+- 旧存档沿用 `habitat`、`dwelling` 和 `worldState`。后者保存版本与最近 16 条幂等回执，不另存一份房间。暂停或退出不会补演错过的推理。
 
 ## 开发与验证
 
@@ -46,17 +35,17 @@ Life 的调度和状态转换在 EMA 的 TypeScript 核心中。关闭房间不�
 还会通过临时身份和真实 Unix 套接字验证授权与撤销。无需打开房间或提供真实会话。
 
 `build:life` 只构建插件所需的模块，目标目录必须不存在。不会输出独立服务、运行角色或复制存档。
-测试用的兼容客户端用于读取旧部署投影或请求动作，不持有生活时钟。
+测试用的兼容客户端用于读取旧部署投影或请求动作，不驱动角色。
 
 ## Penguin 托管：Teacher 新建角色
 
-安装 use-ema 后，使用默认项目中已标价的聊天模型。托管 Life 直接运行在 Penguin 插件的 JavaScript 运行时，
+安装 use-ema 后，使用默认项目中已标价的聊天模型。常驻角色 直接运行在 Penguin 插件的 JavaScript 运行时，
 普通用户无需另装解释器或配置 PATH。
 Teacher 先说明持续调用费用，在确认创建时一并启用，或用 `--pause` 只注册。运行 `penguin ema setup life <id>`
-检查运行状态与下一次决策；`--pause --confirm` 暂停，`--resume --confirm` 恢复。角色能聊天不表示 Life 已在线。
+检查运行状态与下一次决策；`--pause --confirm` 暂停，`--resume --confirm` 恢复。角色能聊天不表示自主决策已在线。
 插件随 Penguin 自动加载；关闭 Room 不影响生活。关闭 Penguin 时停止，重开读取原存档，不补演停机时间。
 
-- 同一份角色存档只允许一个写入者。Life 在 UseEma 内运行，不为每个角色启动进程或监听端口。
+- 同一份角色存档只允许一个写入者。Actor 在 UseEma 内运行，不为每个角色启动进程或监听端口。
   角色的休闲日/月限额由 Penguin 端现有 EMA 账本执行；
   请求中断未取得用量则保留预留。不是独立部署版的固定模型、人民币价格和第二份账本。
 - 角色首次发布回执与同项目 life/<id>/owner.json 配对，state/ 保存进度，spaces/ 供同一角色的

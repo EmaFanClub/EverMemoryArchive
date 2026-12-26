@@ -5,7 +5,7 @@ This document is the top-level architectural map and engineering governance cont
 For the **current implementation**, see [EMA Reference](../docs/reference/README.md). Update its [runtime guides](../docs/reference/maintain.md) alongside changes to startup, ownership, turn commits, or retirement of old paths. The reference describes code, not new invariants.
 
 - **Algorithmic and protocol invariants live in `rfcs/`** and are **cited, not duplicated**, here. When this document and a ratified RFC disagree, the RFC wins.
-- **VIL lives in the sibling repository** `../ema-specs/specs/` (relative to the repository root). Start with `main.vil` and `arch.vil`; see `life.vil` for Life and `impl-binds/index.vil` for implementation bindings. A binding does not mean a capability is enabled.
+- **VIL lives in the sibling repository** `../ema-specs/specs/` (relative to the repository root). Start with `main.vil` and `arch.vil`; see `life.vil` for the historical Life model and `impl-binds/index.vil` for implementation bindings. A binding does not mean a capability is enabled.
 - Any **non-trivial rule not yet specified in an RFC** is explicitly marked **`[Not in RFC]`** together with its **necessity**, **enforcement mechanism**, and whether it should be promoted into a future RFC.
 
 ---
@@ -45,14 +45,15 @@ All core EMA cognitive, memory, training, world, and runtime invariants are defi
 
 ### Runtime ownership: three mains
 
-- **UseEma** runs inside Penguin. Life, Actor Session, memory and Studio stay here.
-- **World** is one attached child. It owns the only WorldHub, all installed adapters and WorldAccess. The plugin routes calls over IPC; no HTTP server is started by the World CLI.
+- **UseEma** runs inside Penguin. Perception, attention, Actor Session, memory and Studio stay here.
+- **World** is one attached child. It owns the only WorldHub, the built-in HD0 simulation, all installed adapters and WorldAccess. The plugin routes calls over IPC; no HTTP server is started by the World CLI.
 - **Room** is an attached child started on demand for a paired device. The Room workbench contributes a launch binding, not a fourth process. UseEma retains both IPC channels and both children stop on disconnect.
 
-### Life, World State & Room Vision
+### Continuous perception, attention & World state
 
-- **One writer.** [Life](../packages/ema/runtime/README.md) is a source runtime in `packages/ema`, not a plugin. UseEma acquires the SQLite writer lease for each managed actor and uses the TypeScript scheduler in `life-cycle.ts`. Text and room clients can observe the same World and request actions; the writer revalidates choices and commits changes with receipts. Opening a room does not start a second life.
-- **State is not sight.** A `WorldState` projection describes observable facts and available actions, not current pixels. The room can supply a fresh frame for an authorized Life observation (`eyes.mjs`) or a single conversation turn (`turn-perception.ts`). Choosing a view is not evidence that the Actor saw it. Only a validated frame actually used for that observation supports a claim of current sight.
+- **One writer per archive.** [ActorRuntime](../packages/ema/runtime/actor/service.mjs) owns the SQLite lease in UseEma. [HD0World](../packages/ema/runtime/hd0/world.mjs) owns the only mutable scene. It validates actions, advances physical work and publishes receipts without needing a Room heartbeat. The host commits the world checkpoint and actor progress together. Closing the viewer does not stop the actor.
+- **One decision path.** [Perception](../packages/ema/src/cognition/world-attention.ts) merges observed changes. [Attention](../packages/ema/runtime/actor/attention.mjs) weighs those against current concerns, evidence, foreground input and the time the actor chose. A passive fact is neither a prompt nor authority to reply. A chosen opportunity uses the same actor as dialogue. There is no Life driver, parallel reaction job or second clock for managed actors.
+- **State is not sight.** A `WorldState` projection describes observable facts and available actions, not current pixels. The room can supply a fresh frame for an authorized actor observation (`eyes.mjs`) or a single conversation turn (`turn-perception.ts`). Choosing a view is not evidence that the Actor saw it. Only a validated frame actually used for that observation supports a claim of current sight.
 - **Memory is not sight.** If a local album is enabled, the Actor decides whether to keep a room frame it used. The copy stays on the device. Saving it does not authorize sharing it. Saved images, recollections and imagined scenes cannot establish what is visible now.
 
 ---
@@ -65,7 +66,7 @@ The following rules are **not yet codified in RFC-0001..RFC-0009**. Each rule is
 
 - **Rule**: Any autonomous daytime activity that produces companion thoughts, world impressions, or proactive outreach (e.g., browsing social feeds, picking music, following up on a user promise) must execute inside the Actor's unified Router Session / cognition pipeline—not in disconnected one-off LLM calls with ad-hoc inline system prompts. Background compaction and dreaming remain isolated ephemeral workers per [RFC-0007](../rfcs/RFC-0007-dreaming-and-background-consolidation.md) (`foreground-route-session-non-blocking`).
 - **Why necessary**: Disconnected "shadow" LLM sessions lose `AGENTS.md` prefix continuity, drift out-of-character, omit `<OS>/<Action>` causal memory traces, and ignore active conversational promises made in chat (for example, failing to honor a user's recent preference change during autonomous browsing).
-- **Implementation**: Studio, Room, World and Life enter the same [foreground queue](../packages/use-ema/src/services/chat-session.ts) and [Actor Session](../packages/ema/src/cognition/actor-session.ts). The stable session key is `actorSession.id` in `chat-session.json`, not a model service ID. One cached transport is reused for compatible turns. A different audience, grant, identity, model or host, or a missing server session, requires rebuilding from [visible evidence](../packages/ema/src/cognition/actor-memory.ts), not a new actor. Private camera observations stay off the persistent transport.
+- **Implementation**: Studio, Room, World and autonomous turns enter the same [foreground queue](../packages/use-ema/src/services/chat-session.ts) and [Actor Session](../packages/ema/src/cognition/actor-session.ts). The stable session key is `actorSession.id` in `chat-session.json`, not a model service ID. One cached transport is reused for compatible turns. A different audience, grant, identity, model or host, or a missing server session, requires rebuilding from [visible evidence](../packages/ema/src/cognition/actor-memory.ts), not a new actor. Private camera observations stay off the persistent transport.
 - **Evidence**: A World draft is not speech. The foreground and scheduled D₀ share the committed World inputs and acknowledged messages, including delayed device receipts. Room activity retains its own local evidence. Live memories enter the current observation, not the global persona prefix.
 - **Status**: Candidate for a future RFC (_Autonomous Activities & Proactive Rhythm_) or an amendment to RFC-0001 / RFC-0007.
 

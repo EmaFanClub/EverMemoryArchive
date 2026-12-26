@@ -259,7 +259,7 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
         if(turn)throw Error("turn no longer bound");
         return;
       }
-      if(!turn&&s.awake)return; // Other channels and the independently gated Life sender.
+      if(!turn&&s.awake)return; // Other channels and authorized autonomous sends.
       if(!turn||turn.scope!==s.scope||turn.actor!==s.actor||turn.expires<=Date.now())throw Error("no live turn");
       return {...s,turn};
     }

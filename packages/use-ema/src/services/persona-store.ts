@@ -28,7 +28,7 @@ export function sanitizeSingleLineText(value: string, fallback = ""): string {
   return cleaned || fallback;
 }
 
-// Preferences and Life belong to a published creation, not to a reusable folder name.
+// Preferences and autonomous activity belong to a published creation, not to a reusable folder name.
 export function publishedInstance(personasDir: string, id: string): string | undefined {
   if (!SAFE_SEGMENT_RE.test(id)) return;
   const role = path.resolve(personasDir, id);

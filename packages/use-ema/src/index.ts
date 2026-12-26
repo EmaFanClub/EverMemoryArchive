@@ -196,8 +196,8 @@ function collectPersonaContributions(
         id: "use-ema.cli.setup",
         key: "ema.setup",
         summary: {
-          en: "Inspect EMA, create a companion, manage Life and its allowance, select a Studio voice or bind a World",
-          zh: "查看 EMA 接入状态、创建伴侣、管理 Life 和零花钱、选择 Studio 音色或绑定世界",
+          en: "Inspect EMA, create a companion, manage autonomous turns and their budget, select a Studio voice or bind a World",
+          zh: "查看 EMA 接入状态、创建伴侣、管理自主活动和零花钱、选择 Studio 音色或绑定世界",
         },
         // Use request-scoped output, never capture the server's stdout during a
         // registration. The handler still requires an admin, including for inspect.

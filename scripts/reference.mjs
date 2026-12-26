@@ -157,6 +157,7 @@ function reference() {
   const charts = new Map([
     ["overview:运行地图", "map.html"],
     ["boot:进程关系图", "process.html"],
+    ["life:从感知到行动", "attention.html"],
   ]);
   function diagram(key, label) {
     const file = charts.get(key);

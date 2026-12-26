@@ -37,8 +37,8 @@ function checkOwner(o: Owner, cfg: EmaGlobalConfig, id: string) {
     throw Error("model_missing");
 }
 
-/** Both hosts enter the foreground queue before assembling memory. Life has
- * no session id of its own and cannot choose a recipient from model output. */
+/** Autonomous turns join the same queue as incoming messages before reading memory.
+ * They have no separate session and cannot choose a recipient from model output. */
 export function runAutonomousTurn<T>(owner: Owner, decide: (
   run: (turn: Choice) => Promise<Answer>, assemble: typeof assembleActorTurn,
 ) => Promise<T>) {

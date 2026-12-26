@@ -150,6 +150,30 @@ article pre { background: var(--soft); padding: 18px; font: 13px/1.7 var(--mono)
 .edges span::after { content: ""; position: absolute; right: 1px; bottom: -5px; width: 7px; height: 7px; border: solid currentColor; border-width: 2px 2px 0 0; transform: rotate(45deg) }
 .edges .reverse::after { right: auto; left: 1px; transform: rotate(-135deg) }
 
+/* One actor's decision path, not another process diagram. */
+.attention { font-size: 13px; line-height: 1.65 }
+.attention figcaption { padding: 12px 18px; background: var(--bg); border-bottom: 1px solid var(--line); font-weight: 600 }
+.attention figcaption span { margin-left: 16px; font-size: 12px; font-weight: 400; color: var(--mid) }
+.paths { padding: 18px 4%; text-align: center }
+.paths .inputs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px }
+.paths .proc { padding: 10px 5px; color: var(--mid) }
+.paths .proc strong { justify-content: center; color: var(--ink); margin: 0 }
+.paths .choice { max-width: 330px; margin: auto; border-color: var(--wire) }
+.paths .choice:last-child { background: var(--tint) }
+.paths .converge { margin: 0 calc(100% / 6 - 4px); height: 15px; border: solid var(--wire); border-width: 0 1.5px 1.5px; border-radius: 0 0 6px 6px }
+.paths .converge::before, .paths .converge::after, .paths .down::after { content: ""; display: block; width: 0; height: 15px; margin: auto; border-left: 1.5px solid var(--wire) }
+.paths .down { color: var(--blue); font-size: 12px; display: block; margin-top: 18px; position: relative }
+.paths .down::before { content: ""; position: absolute; border-left: 1.5px solid var(--wire); height: 18px; top: -18px; left: 50% }
+.paths .converge + .choice { margin-top: 15px }
+@media (max-width: 580px) {
+  .attention figcaption span { display: block; margin: 2px 0 0 }
+  .paths .inputs { grid-template-columns: 1fr; gap: 6px }
+  .paths .inputs .proc { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 8px 10px; gap: 2px 10px }
+  .paths .inputs .proc div { width: 100%; text-align: left }
+  .paths .converge { border: 0; height: 0 }
+  .paths .converge::after { display: none }
+}
+
 /* Search and line-addressable source excerpts also work in the offline document. */
 dialog { color: var(--body); background: var(--bg); padding: 0; border-radius: 13px; border: 1px solid var(--line); box-shadow: 0 18px 90px #070f2240; width: min(650px, 94vw); font-size: 14px }
 dialog::backdrop { background: #101d3659; backdrop-filter: blur(3px) }

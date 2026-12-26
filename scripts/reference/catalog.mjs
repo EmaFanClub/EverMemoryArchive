@@ -9,14 +9,14 @@ const core = "packages/ema/src/",
 const packages = {
   "use-ema": [
     "宿主",
-    "在 Penguin 内运行 Studio、Teacher、Life、Actor 和记忆，持有 Room 与 World 子进程。",
+    "在 Penguin 内运行感知、注意力、Actor Session 和记忆，持有 Room 与 World 子进程。",
     "角色从前台队列进入模型；插件 setup 完成不代表每个角色已在线。",
     "boot",
   ],
   "ema-world-room": [
     "入口",
     "在工作台打开本机已配对的 Room。",
-    "房间工作台通过 UseEmaPlugin.rooms 取得启动函数，不管理 Life。",
+    "房间工作台通过 UseEmaPlugin.rooms 取得启动函数，不驱动角色。",
     "boot",
   ],
   "ema-world-qqbot": [
@@ -86,7 +86,10 @@ const contracts = [
   ["packages/ema-world-bilibili/src/media-sense.ts", "BilibiliMediaSenseResult", "world"],
   [core + "world-hub.ts", "SharedWorldHub", "boot"],
   [host + "world-ipc.ts", "WorldCalls HostCalls", "boot"],
-  [core + "life-cycle.ts", "LifePulse LifeOutcome LifePort", "life"],
+  [core + "cognition/attention.ts", "AttentionState", "life"],
+  [core + "cognition/world-attention.ts", "VisibleChange AttentionEvidence AttentionSample AttentionOpportunity", "life"],
+  [host + "services/actor-host.ts", "ActorPort ActorStatus", "life"],
+  [host + "world-client.ts", "OpenScene", "world"],
   [core + "cognition/actor-session.ts", "ActorSession ActorAudience", "actor"],
   [core + "cognition/actor-memory.ts", "ActorMessage ActorScene", "memory"],
   [core + "cognition/actor-turn.ts", "ActorFrame ActorBinding", "actor"],
@@ -315,7 +318,7 @@ export function catalog(ctx) {
     "模块",
     page(
       "插件模块",
-      "按插件清单的 plugin.modules 列出可由宿主加载的模块。LifeHost 等服务由模块内部构造，不属于此清单。",
+      "按插件清单的 plugin.modules 列出可由宿主加载的模块。ActorHost 等服务由模块内部构造，不属于此清单。",
       "## 模块装配",
       table(
         ["模块", "包", "贡献槽"],
@@ -372,7 +375,7 @@ export function catalog(ctx) {
   const inventoryRows = (items) =>
     table(
       ["接口", "声明包", "成员"],
-      items.map((t) => [iface(t.name), pkg(t.dir), t.node.members.length]),
+      items.map(({ name, dir, node }) => [iface(name), pkg(dir), (node.members ?? node.type?.members)?.length ?? "—"]),
     );
   add(
     "interfaces",
@@ -480,8 +483,8 @@ export function catalog(ctx) {
       ? "EMA 核心"
       : file.startsWith(host)
         ? "Penguin 宿主"
-        : file.startsWith("packages/ema/runtime/") || file.startsWith("packages/use-ema/life/")
-          ? "Life 适配器"
+        : file.startsWith("packages/ema/runtime/actor/") || file.startsWith("packages/use-ema/life/")
+          ? "常驻角色"
           : "World 与房间";
     if (!sections.has(section)) sections.set(section, []);
     const reference = types.find((t) => t.name === name && t.file === file);

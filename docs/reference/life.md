@@ -1,35 +1,51 @@
-# Life 与时钟
+# 持续感知与注意力
 
-Life 回答“何时考虑下一步”，Actor 回答“此刻选什么”，设备和 World 回答“实际做成了什么”。没有收到消息，仅凭这一点不能判定角色停止了运行。
+**感知保存“发生了什么”，注意力决定“要不要现在想”，Actor 才决定“我想怎么做”。** 我们说的“意识流”，就是同一个 [Actor Session](actor.md) 里接续下去的第一人称经历。背景里看见的变化不必都进入这条意识流。Life 不再是进程、会话或第二个决策者。
+
+## 从感知到行动
+
+这是同一个角色的认知路径。进程归属另见 [三个 main](boot.md#进程关系图)。持续的是接收事实和更新状态的能力，不是持续请求模型，也不是后台录屏。
+
+1. **看到。** World 提交变化后，[`Perception`](../../packages/ema/src/cognition/world-attention.ts) 合并同一物件的连续变化。一次提交改了多个字段也只算一次；开关复原会抵消，消耗保留峰值。最近的变化只在可见期间短暂保留，离开或撤回共享不会带到下一次见面。
+2. **在意。** [`sample`](../../packages/ema/runtime/actor/association.mjs) 提供角色自己的牵挂和回顾过的经历。[`evaluateWorldAttention`](../../packages/ema/src/cognition/world-attention.ts) 对照角色、世界、目标和交付实例，不根据台词猜测关系。已经用过的依据不会反复唤起她。
+3. **选择时机。** [`Attention.next`](../../packages/ema/runtime/actor/attention.mjs) 把眼前的变化、未放下的社交念头和角色自己选的下次时刻交给 [`attentionDue`](../../packages/ema/src/cognition/attention.ts)。临近原定回合就合并；有前台消息时先处理消息。到访或呼唤可以直接请求同一个判断入口。
+4. **我来决定。** [`focus`](../../packages/ema/runtime/actor/decision.mjs) 取得当时可见的事实与可选动作。[`planner`](../../packages/use-ema/src/services/actor-planner.ts) 经 [`runAutonomousTurn`](../../packages/use-ema/src/services/autonomous-turn.ts) 进入 [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts)。这是和对话相同的 [Actor Session](actor.md)，不是第二条意识流。注意到不等于一定要说话。
+5. **看结果。** World 重新检查实际状态。[`ActorRuntime.receive`](../../packages/ema/runtime/actor/service.mjs) 接收动作回执，更新经历和下一次机会。选择、开始、中断、完成不能互相代替。私有想法、读书感想和聊天原文不随 HD0 物理存档交给子进程。
+
+## 同样是喝一口茶
+
+| 当时的情况 | 接下来会怎样 |
+| --- | --- |
+| 只看见普通的一口 | 留在短时感知中，单凭这一口不另买一次推理 |
+| 是她亲手递给对方的那一杯 | World 对得上这次交付时，第一口就可以进入注意力判断。相邻变化先合并，通常等最后一次变化后 2 秒，不需要下一次房间心跳 |
+| 她选了读到页末 | 无关的成组动静让位；与牵挂、经历或具体交付有关的事实仍可争取一次短判断 |
+| 你正忙，仍开启共同感知 | 可见变化暂存，但不会因此发起短判断。转为空闲后，只考虑仍然有效的变化 |
+| 判断期间你开口、离开或物件又变了 | 旧的短判断不能再替她执行过期动作。已经发生的模型消耗仍要结算 |
+
+茶只是例子。World 只证明物件、变化和交付关系，不能替角色决定她是否在意。短判断沿用原有的预算与间隔；选择继续读书也不会重设她先前约好的下次时刻。
+
+## 来信和背景动静
+
+[`createInbox`](../../packages/use-ema/src/services/inbox-receipts.ts) 和 [Studio](../../packages/use-ema/src/studio-chat.ts) 会通知角色有前台输入在等。消息仍由原来的对话入口处理一次，不通过感知再投递一份。
+
+已授权、已绑定的 QQ 联系人有时能被听见，却暂时不能回复。[`contextSink`](../../packages/use-ema/src/services/inbox-receipts.ts) 只给本轮私有感知留短时计数，不带原文、姓名或路由。不为它单独调用模型，也不给发送权。原上下文被替换、已经纳入对话、授权失效或过期时，计数退出。其他 World 的本地事件不因已挂载就自动进入前台。
 
 ## 谁拥有时钟
 
-| 模式 | 如何进入 | 谁推进生活 |
-| --- | --- | --- |
-| Penguin 托管 | [`LifeHost.restore`](../../packages/use-ema/src/services/life-host.ts) 或 Teacher 创建、恢复 | [`startClock`](../../packages/ema/runtime/life/managed.mjs) 在插件进程中提供可打断的等待 |
-| 未由 Life 持有的活动角色 | [`createCompanionActivityScheduler`](../../packages/use-ema/src/services/companion-lifecycle.ts) | 在配置或按需创建并启动时，由 ActivityScheduler 安排空闲唤醒 |
+[`ActorHost.restore`](../../packages/use-ema/src/services/actor-host.ts) 按已启用的绑定恢复角色。[`startActor`](../../packages/ema/runtime/actor/managed.mjs) 调用 [`ActorRuntime.open`](../../packages/ema/runtime/actor/service.mjs)，先取得本存档写锁，再打开对应的 HD0 场景。[`ActorRuntime.arm`](../../packages/ema/runtime/actor/service.mjs) 只设一个可重排的等待，处理下一次注意力机会、设备阶段或投影保鲜。保鲜不请求模型。动作和阅读进度由 World 推进，即使没有打开 Room。
 
-[`LifeHost.ownsClock`](../../packages/use-ema/src/services/life-host.ts) 看的是 `owner.json` 是否存在或是否有既存角色绑定，**不是在线探针**。创建调度器时，Life 已拥有时钟的角色不注入空闲唤醒回调。此时 [`EmaActivityScheduler.start`](../../packages/ema/src/activities/scheduler.ts) 不开计时器，仍可做投递策略和记录。暂停 Life 不应悄悄启动另一套主动逻辑。
-
-注意判断时机：[`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) 按角色缓存调度器。已有对象再次取出时只按需调用 `start()`，不会重新选时钟。排查运行中才新增的托管绑定，还要看旧调度器何时创建和释放。
-
-## 从恢复到下一次决定
-
-1. [`Life.open`](../../packages/ema/runtime/life/service.mjs) 先获取 `writer.sqlite` 写者租约，再读 `resume.json`。租约针对一份状态目录，不是机器上全局只准一个角色。
-2. [`driveLife`](../../packages/ema/src/life-cycle.ts) 对同一端口串行执行。`frame` 提供当前时间、下次时刻和占用情况；未到期或仍在忙时走 `idle`，再由端口等待。生活时间使用 Unix 秒，聊天和多处 HTTP 事件使用毫秒。
-3. 到期且可执行时依次经过 `begin → choose → apply → finish`。预算、故障退避和动作时长都会影响下一次决定。决定泡茶不是泡好了，开始观看也不是看完。
-4. 托管端的 [`planner`](../../packages/use-ema/src/services/life-model.ts) 进入 [`runLifeActor`](../../packages/use-ema/src/services/life-actor.ts)。[`decide`](../../packages/use-ema/life/turn.mjs) 区分私有观察和对外设备机会，不把私有画面塞进外部对话。
+[`ActorHost.ownsClock`](../../packages/use-ema/src/services/actor-host.ts) 表示归属，不代表在线。托管之后，[`createCompanionActivityScheduler`](../../packages/use-ema/src/services/companion-lifecycle.ts) 只承担投递策略与记录，已缓存的旧定时器会被释放。暂停托管不会恢复旧定时器。未托管且另行配置活动的角色仍可使用原活动日程。
 
 ## 没有主动联系时查什么
 
-| 要确认 | 看什么 | 不能据此推断 |
-| --- | --- | --- |
-| 谁在负责 | 托管角色可查 `penguin ema setup life <id>` 返回的状态、原因与 `nextAt` | `unmanaged` 仅表示没有托管绑定 |
-| 本轮有联络机会吗 | [`audienceFor`](../../packages/use-ema/life/private-route.mjs) 中的已绑定目标、授权和 `initiative`；[`attach`](../../packages/ema/runtime/life/course.mjs) 提供的实际机会 | 欢迎主动联系不是命令，也不会授予新渠道 |
-| 角色是否选了发送 | `outsideLine` 是模型草稿；[`dispatch`](../../packages/ema/runtime/life/course.mjs) 分开处理取得设备、打开和提交 | 有草稿不表示送出 |
-| 平台是否确认 | [`privateChannel`](../../packages/use-ema/life/private-route.mjs) 和设备结果 `sent`、`cancelled`、`uncertain` | 状态不明不等于可以再发一遍 |
-| 是否进入后续记忆 | [Actor 日志与 D0](memory.md) | 发出、落盘、整理和下次可见不是同一个时刻 |
+| 想知道什么 | 看哪里 |
+| --- | --- |
+| 她还在运行吗 | `penguin ema setup life <id>` 的状态、原因与 `nextAt`。这是兼容命令名，`nextAt` 是原定时刻，不是发送承诺 |
+| 她当时能选主动联系吗 | [`audienceFor`](../../packages/use-ema/life/private-route.mjs) 的既有授权和 `initiative`；[`attach`](../../packages/ema/runtime/actor/course.mjs) 给出的实际机会。无人来访也能到期思考 |
+| 她选了什么，执行到了哪一步 | `outsideLine` 只是草稿。[`dispatch`](../../packages/ema/runtime/actor/course.mjs) 分开处理取得设备、打开和提交 |
+| 对方实际收到了吗 | [`privateChannel`](../../packages/use-ema/life/private-route.mjs) 的平台确认与 `sent`、`cancelled`、`uncertain`。平台确认也不等于人已读，状态不明不自动重发 |
+| 之后还记得吗 | [记忆与归档](memory.md) 区分落盘、整理与下回合可见范围 |
 
 ## 暂停与退出
 
-[`LifeHost.setEnabled`](../../packages/use-ema/src/services/life-host.ts) 更新托管开关，再把启停操作放进该角色的转换链。关闭房间不等于暂停 Life。当前只有 UseEma 启动 Life，旧部署的身份、存档和授权不会自动迁移。参见 [生活宿主说明](../../packages/ema/runtime/README.md)。
+[`ActorHost.setEnabled`](../../packages/use-ema/src/services/actor-host.ts) 按角色串行启停。关 Room 只撤销那次观看和在场关系，不停止角色。暂停角色才收回等待和场景，等待在途操作结束后释放写锁。见 [资源与退出](resources.md) 和 [迁移边界](migration.md)。

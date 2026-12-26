@@ -1,6 +1,6 @@
 # @penguinharness/use-ema
 
-UseEma runs inside Penguin. It owns one attached World process (one Hub, all installed adapters) and one on-demand attached Room process. Life, Actor Session and memory stay in UseEma. See [startup and shutdown](../../docs/reference/boot.md).
+UseEma runs inside Penguin. It owns one attached World process (one Hub, all installed adapters) and one on-demand attached Room process. Perception, attention, a single Actor Session per companion, and memory stay in UseEma. The name `life` remains in commands and storage for compatibility; there is no separate Life service. See [startup and shutdown](../../docs/reference/boot.md).
 
 > Penguin Hybrid Plugin & Multi-Companion Studio for **EverMemoryArchive (EMA)**.
 > Installs via Penguin's Plugins page and opens automatically via `card.onboarding: "ema"`.
@@ -9,17 +9,17 @@ UseEma runs inside Penguin. It owns one attached World process (one Hub, all ins
 
 ## First run in Penguin
 
-1. As the administrator, set a default chat model in the default project. For background Life,
+1. As the administrator, set a default chat model in the default project. For autonomous turns,
    set its input, cached input and output prices. No model is called by opening Studio.
 2. Install @penguinharness/use-ema on the default Agent. In **EMA Studio → Teacher**, open
    Penguin's own chat for tool calls and approvals. For example: *Create Mira, who likes
-   walking. Call me Rain. Use Studio only and keep background Life paused.*
+   walking. Call me Rain. Use Studio only and keep autonomous turns paused.*
 3. Return to Studio and pick Mira to chat. The sidebar switches between Teacher and
    companions. Teacher uses a separate management session; companions receive only
    the ema-world skill, not the management skill. Manual setup remains available.
 4. To let Mira live while Room is closed, agree on her daily and monthly allowance and
-   authorize Life. The amount at the top opens the selected companion's dashboard.
-   QQ and Room are separate installations. Neither is a prerequisite for Studio or Life.
+   authorize autonomous turns. The amount at the top opens the selected companion's dashboard.
+   QQ and Room are separate installations. Neither is a prerequisite for Studio or autonomous activity.
 
 For optional speech, the administrator can open **Teacher → 语音设置** from a local or HTTPS
 Studio page. Enter the shared MiniMax key there, not in chat. Ask Teacher to set a **public
@@ -32,7 +32,7 @@ where they were configured.
 - `penguin ema setup inspect` — list companions and mounted adapters. Inspect one with
   `penguin ema setup inspect qqbot`. No outbound probes, messages or synthesis.
 - `penguin ema setup create <id> --name <name> --confirm` — register, sync, then start
-  Life on first publication. Confirm background model spend first; add `--pause` for text only.
+  autonomous turns on first publication. Confirm background model spend first; add `--pause` for text only.
   A requested allowance belongs on the initial create command, before the first model request.
   Replaying creation does not restart a paused companion or change an existing allowance.
 - `penguin ema setup life <id>` — check one writer. Use `--pause --confirm` or
@@ -41,21 +41,21 @@ where they were configured.
   `--daily-cny 0.25 --monthly-cny 2 --confirm` or just the authorized field. This uses Studio's
   fixed estimate of 7.25 CNY/USD, rounded **down** to four USD decimals. Zero blocks autonomous
   spending. Other companions and project defaults are unchanged. If creation reports
-  `budget_not_saved`, check Life, save the allowance and confirm any resume separately.
+  `budget_not_saved`, check the companion’s status, save the allowance and confirm any resume separately.
 - `penguin ema setup voice <id>` — inspect Studio synthesis. Given a configured MiniMax key,
   choose a public voice ID with `--select "<voice-id>" --confirm`, or restore the default
   with `--inherit --confirm`. This does not audition, change QQ, or validate the ID upstream.
 - `penguin ema setup bind <world> --persona <id> --confirm` — only a ready adapter
   with an unoccupied default. Re-read the active and saved target. This is not a delivery receipt.
 
-Teacher setup is part of essential spending, not Life's allowance. It is a **partial
+Teacher setup is part of essential spending, not the companion's leisure allowance. It is a **partial
 estimate**: Penguin's priced usage from a successful inspection to the next confirmed
-change in that management session (within two minutes). Checking Life, budget or voice starts
+change in that management session (within two minutes). Checking status, budget or voice starts
 a new interval for that companion only. Keep other tasks out of this session; the host
 reports session totals, not the purpose of each request. Unpriced usage, unconfirmed
 changes and creation replays are not attributed. Opening the dashboard does not bill again.
 
-Teacher-managed Life runs in Penguin's own JavaScript runtime. No separate Python or Node.js
+A Teacher-managed companion runs in Penguin's own JavaScript runtime. No separate Python or Node.js
 installation, PATH setup, Room, browser, or QQ binding is required. Configure the default
 Penguin chat model with explicit per-token pricing.
 The plugin reserves against the companion's leisure limits before asking the model. Without a usage
