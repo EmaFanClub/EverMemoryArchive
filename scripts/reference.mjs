@@ -28,13 +28,51 @@ const slug = (text) =>
     .replace(/[^\p{L}\p{N}]+/gu, "-")
     .replace(/^-|-$/g, "");
 
+// Only roots are authored. A generated detail belongs to the index in its URL.
+function navigation(pages) {
+  const groups = [
+    ["角色与世界", [
+      ["overview", "架构总览"], ["world", "世界"], ["perception", "感知"],
+      ["attention", "注意力"], ["actor", "角色会话"], ["memory", "记忆"],
+    ]],
+    ["运行与恢复", [
+      ["boot", "宿主与启动"], ["resources", "资源与退出"], ["storage", "存储与恢复"],
+    ]],
+    ["接口与源码", [
+      ["packages", "包"], ["modules", "模块"], ["interfaces", "接口"], ["slots", "贡献槽"],
+      ["http", "HTTP"], ["cli", "CLI"], ["kernel", "符号"],
+    ]],
+    ["维护与变更", [
+      ["migration", "迁移边界"], ["maintain", "手册维护"], ["changes", "参考变更"],
+    ], "changes"],
+  ];
+  const remaining = new Map(pages), ordered = [];
+  for (const [section, roots, landing = roots[0][0]] of groups) {
+    if (!roots.some(([id]) => id === landing)) throw Error("Missing section landing: " + landing);
+    for (const [id, label] of roots) {
+      const page = remaining.get(id);
+      if (!page || id.includes("/")) throw Error("Missing or duplicate Reference root: " + id);
+      ordered.push({ ...page, section, label, landing: id === landing });
+      remaining.delete(id);
+      for (const [key, child] of remaining) {
+        if (!key.startsWith(id + "/")) continue;
+        if (!/^[^/]+\/[^/]+$/.test(key)) throw Error("Invalid Reference detail: " + key);
+        ordered.push({ ...child, section });
+        remaining.delete(key);
+      }
+    }
+  }
+  if (remaining.size) throw Error("Unlisted or orphan Reference pages: " + [...remaining.keys()].join(", "));
+  return ordered;
+}
+
 async function reference() {
   const revision = git("rev-parse", "HEAD");
   const dirty = Boolean(
     git("status", "--porcelain", "--", "packages", "scripts", "docs", "specs", "package.json"),
   );
   const repo = repository + "/blob/" + revision + "/";
-  const pages = new Map(),
+  const drafts = new Map(),
     sources = [],
     links = new Map(),
     parsed = new Map(),
@@ -72,51 +110,31 @@ async function reference() {
   }
   function add(id, section, label, markdown, origin) {
     const body = markdown.trim();
-    if (pages.has(id) || !/^# .+\n/.test(body)) throw Error("Invalid reference page " + id);
-    pages.set(id, { id, section, label, body, title: body.split("\n")[0].slice(2), origin });
+    if (drafts.has(id) || !/^# .+\n/.test(body)) throw Error("Invalid reference page " + id);
+    drafts.set(id, { id, section, label, body, title: body.split("\n")[0].slice(2), origin });
   }
-  const guides = [
-    "README",
-    "boot",
-    "world",
-    "actor",
-    "perception",
-    "attention",
-    "memory",
-    "storage",
-    "resources",
-    "migration",
-    "maintain",
-  ];
-  for (const name of guides) {
-    const body = read(`${folder}/${name}.md`);
-    const home = name === "README";
-    add(
-      home ? "overview" : name,
-      home || name === "maintain" ? "参考手册" : "运行时",
-      home ? "架构总览" : body.split("\n")[0].slice(2),
-      body,
-      { file: folder + "/" + name + ".md" },
-    );
-  }
-  for (const f of fs.readdirSync(path.join(root, folder))) {
-    if (f.endsWith(".md") && !guides.includes(f.slice(0, -3))) throw Error("Unlisted guide " + f);
+  for (const name of fs.readdirSync(path.join(root, folder))) {
+    if (!name.endsWith(".md")) continue;
+    const file = folder + "/" + name;
+    add(name === "README.md" ? "overview" : name.slice(0, -3), "", "", read(file), { file });
   }
   const guidesBySymbol = new Map();
-  for (const guide of pages.values()) {
+  for (const guide of drafts.values()) {
     let section = guide.id;
     for (const line of guide.body.split("\n")) {
       if (line.startsWith("## ")) section = guide.id + ":" + slug(line.slice(3));
       for (const [target, name, file] of line.matchAll(/\[`([^`]+)`\]\(\.\.\/\.\.\/([^)]+)\)/g)) {
         if (!guidesBySymbol.has(target))
           guidesBySymbol.set(target, { name, file, topics: new Map() });
-        guidesBySymbol.get(target).topics.set(guide.label, section);
+        guidesBySymbol.get(target).topics.set(guide.title, section);
       }
     }
   }
   const packages = catalog({ root, read, ast, declaration, add, guidesBySymbol });
-  const { symbolMap, bundle, bindLinks, routes } = penguin(pages, revision, slug);
-  pages.set("changes", { id: "changes", section: "参考手册", label: "参考变更", title: "Reference changes", body: "" });
+  const { symbolMap, bundle, bindLinks, routes } = penguin(drafts, revision, slug);
+  if (drafts.has("changes")) throw Error("Duplicate Reference page: changes");
+  drafts.set("changes", { id: "changes", title: "Reference changes", body: "" });
+  const pages = new Map(navigation(drafts).map((p) => [p.id, p]));
   const url = (file, at) => repo + file + (at ? "#L" + at : "");
   function link(raw, target) {
     const code = raw.startsWith("`") && raw.endsWith("`");
@@ -183,7 +201,7 @@ async function reference() {
       return inline(refs[0][0]);
     });
   }
-  function render({ id, body, title, section, label }) {
+  function render({ id, body, title, section }) {
     const blocks = body
       .slice(title.length + 2)
       .trim()
@@ -201,7 +219,7 @@ async function reference() {
           const key = id + ":" + slug(name);
           if (keys.has(key) || lines.length !== 1) throw Error("Invalid section " + key);
           keys.add(key);
-          const chart = diagram(key, label);
+          const chart = diagram(key, title);
           return `<h2 data-ref-line="${n}" id="${key}">${esc(name)}<a href="#${key}" aria-label="链接到此节">#</a></h2>${chart}`;
         }
         if (block.startsWith("```")) {

@@ -44,16 +44,23 @@ const tree = $("#tree"),
   toc = $("#toc"),
   trail = $("#trail"),
   pager = $("#pager");
-const order = [];
-for (const section of ["参考手册", "运行时", "索引"]) {
-  tree.append(node("h3", section === "索引" ? "源码索引" : section));
-  for (const p of data.pages.filter((p) => p.section === section)) {
+const order = [], paths = new Map();
+const roots = data.pages.filter((p) => !p.id.includes("/"));
+for (const section of new Set(roots.map((p) => p.section))) {
+  const group = roots.filter((p) => p.section === section);
+  const tab = jump((group.find((p) => p.landing) ?? group[0]).id, section);
+  $("#global").append(tab);
+  tree.append(node("h3", section));
+  for (const p of group) {
     const items = data.pages.filter((x) => x.id.startsWith(p.id + "/"));
     const row = node("div", "");
     row.className = "entry";
     row.append(jump(p.id));
     tree.append(row);
     order.push(p, ...items);
+    paths.set(p.id, { section, tab, title: p.label });
+    for (const item of items)
+      paths.set(item.id, { section, tab, parent: p, title: p.label + " / " + item.label });
     if (!items.length) continue;
     const list = node("div", ""),
       toggle = node("button", items.length);
@@ -114,25 +121,21 @@ function route() {
     current = p;
     article.hidden = false;
     document.title = p.title + " · EMA Reference";
-    const [group, detail] = p.id.split("/");
-    trail.replaceChildren(jump("overview", "Reference"));
-    if (detail) trail.append(" / ", jump(group));
+    const { section, tab, parent } = paths.get(p.id);
+    trail.replaceChildren(jump(tab.hash.slice(1), section));
+    if (parent) trail.append(" / ", jump(parent.id));
     trail.append(" / ", node("span", p.label));
     $("#copy").hidden = $("#trace-link").hidden = $("#blame").hidden = !p.body;
     $("#trace-link").href = "#changes:" + p.id;
-    const tab =
-      !p.body ? group : p.section === "运行时"
-        ? "boot"
-        : ["http", "cli", "kernel"].includes(group)
-          ? group
-          : p.section === "参考手册"
-            ? "overview"
-            : "packages";
-    for (const a of $$("#global a")) a.classList.toggle("selected", a.hash === "#" + tab);
+    for (const a of $$("#global a")) {
+      a.classList.toggle("selected", a === tab);
+      if (a === tab) a.setAttribute("aria-current", "location");
+      else a.removeAttribute("aria-current");
+    }
     const active = $("#tree a[href='#" + p.id + "']");
     $("#tree a[aria-current]")?.removeAttribute("aria-current");
     active.setAttribute("aria-current", "page");
-    if (detail && active.parentElement.hidden)
+    if (parent && active.parentElement.hidden)
       active.parentElement.previousElementSibling.querySelector("button").click();
     const side = $("#side");
     if (
@@ -144,8 +147,12 @@ function route() {
     toc.replaceChildren(...headings.map((h) => jump(h.id, h.firstChild.textContent)));
     pager.replaceChildren();
     const ix = order.indexOf(p);
-    if (ix > 0) pager.append(jump(order[ix - 1].id, "← " + order[ix - 1].label));
-    if (ix + 1 < order.length) pager.append(jump(order[ix + 1].id, order[ix + 1].label + " →"));
+    for (const [sibling, rel] of [[order[ix - 1], "prev"], [order[ix + 1], "next"]]) {
+      if (!sibling) continue;
+      const link = jump(sibling.id, rel === "prev" ? "← " + sibling.label : sibling.label + " →");
+      link.rel = rel;
+      pager.append(link);
+    }
   }
   const section = review(p.id, key, new URLSearchParams(query)) ?? document.getElementById(key);
   linked = section?.classList.contains("linked-line") ? section : undefined;
@@ -242,19 +249,20 @@ function selectHit(i) {
   el.classList.add("selected");
   el.scrollIntoView({ block: "nearest" });
 }
-const entries = data.pages.flatMap((p) => {
+const entries = order.flatMap((p) => {
   const article = articles.get(p.id);
+  const { section, title: pageTitle } = paths.get(p.id);
   let id = p.id,
-    title = p.label;
+    title = pageTitle;
   const items = [];
   for (const el of article.children) {
     if (el.tagName === "H2") {
       id = el.id;
-      title = p.label + " / " + el.firstChild.textContent;
+      title = pageTitle + " / " + el.firstChild.textContent;
     }
     if (el.matches(".map")) {
       const text = el.getAttribute("aria-label");
-      if (text) items.push({ id, title, text, section: p.section, heading: true });
+      if (text) items.push({ id, title, text, section, heading: true });
       continue;
     }
     if (el.matches("#impact, #picked, #rows, #recent, .line-choice")) continue;
@@ -270,8 +278,8 @@ const entries = data.pages.flatMap((p) => {
       items.push({
         id: r.id || id,
         title,
-        text,
-        section: p.section,
+        text: r.tagName === "H1" && !text.includes(p.label) ? p.label + " · " + text : text,
+        section,
         heading: r.tagName === "H1" || r.tagName === "H2",
       });
     }
@@ -295,7 +303,7 @@ function search() {
         })
         .sort((a, b) => b.score - a.score)
         .slice(0, 40)
-    : entries.filter((e) => e.heading && !e.id.includes(":")).slice(0, 15);
+    : entries.filter((e) => e.heading && !/[:/]/.test(e.id));
   hits.replaceChildren();
   for (const hit of results) {
     const link = jump(hit.id, "");

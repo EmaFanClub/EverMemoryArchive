@@ -95,7 +95,7 @@ tr:target, tr.linked-line { background: var(--tint); box-shadow: inset 3px 0 var
 tr.linked-line > th { background: transparent }
 article pre { background: var(--soft); padding: 18px; font: 13px/1.7 var(--mono); tab-size: 2 }
 #pager { display: flex; gap: 24px; margin-top: 42px; border-top: 1px solid var(--line); padding-top: 20px; font-size: 14px }
-#pager a:last-child:not(:first-child), #pager a:only-child[href="#maintain"] { margin-left: auto; text-align: right }
+#pager a[rel=next] { margin-left: auto; text-align: right }
 
 /* World and Actor Session frame both routes, above and below them on narrow pages. */
 .map { margin: 20px 0; border: 1px solid var(--line); background: var(--soft); border-radius: 12px; overflow: hidden }
