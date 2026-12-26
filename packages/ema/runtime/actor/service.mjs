@@ -188,11 +188,13 @@ export class ActorRuntime {
     if (change) j.safe(j.begin,this,now,"studio");
     const held=continuity.heldDevice(this,Math.trunc(now*1000));
     const result=await this.command({op,held,key:change?j.key:null,req:req.selection??req},now);
-    if (result?.ok && !result.duplicate && op!=="view") {
+    const applied=result?.ok && !result.duplicate && op!=="view";
+    if (applied) {
       if (op==="seat" || change) this.until=false;
       this.persist();
-      this.emit(now);
     }
+    // HD0 can finish earlier work before rejecting this request as stale.
+    if (applied || this.view.events.length) this.emit(now);
     if (change) {
       if (result?.ok) j.safe(j.selected,{action:(result.id||req.skill).split(".")[0]});
       j.safe(j.finish,this,now,result?.ok?"ok":"failed");
