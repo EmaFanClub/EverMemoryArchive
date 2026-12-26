@@ -294,10 +294,10 @@ mark { background: none; color: var(--blue); font-weight: 600 }
 .diagram-line { display: grid; grid-template-columns: var(--gutter) 1fr 24px; gap: 8px; font: 12px/1.7 var(--mono); padding: 3px 0; align-items: start }
 .blaming code .age { position: sticky; left: 0; background: var(--soft); margin-right: 8px }
 .permalink { color: var(--blue); vertical-align: middle; font: 13px/1.5 system-ui,sans-serif }
-.permalink:has(svg) { display: inline-grid; place-items: center; width: 24px; height: 24px; color: var(--mid); border-radius: 5px; opacity: .22 }
+.permalink:has(svg) { display: inline-grid; place-items: center; width: 24px; height: 24px; color: var(--mid); border-radius: 5px; opacity: 0; pointer-events: none }
 .permalink svg { width: 15px; height: 15px }
 .permalink:hover, .permalink:focus-visible { background: var(--tint); color: var(--blue) }
-:is([data-ref-line], .trace-row, .diagram-line):hover .permalink, .permalink:focus-visible, .linked-line .permalink, .blaming .permalink { opacity: 1 }
+:is([data-ref-line], .trace-row, .diagram-line):hover .permalink, .permalink:focus-visible { opacity: 1; pointer-events: auto }
 [data-ref-line], [data-ref-line] > :last-child:is(td,th) { position: relative }
 [data-ref-line]:not(tr, pre *) { padding-right: 26px }
 [data-ref-line] > :last-child:is(td,th) { padding-right: 32px }
@@ -315,7 +315,6 @@ p > [data-ref-line] { display: block }
 @media (max-width: 670px) {
   .gridtable [data-ref-line] > td:last-child { padding-right: 26px }
   [data-ref-line] > td:last-child > .permalink { top: 2px; right: 0 }
-  .permalink:has(svg) { opacity: .75 }
 }
 @media (min-width: 671px) {
   .blaming :is(h1,h2,p,li,span)[data-ref-line]:not(pre *) { position: relative; padding-left: calc(var(--gutter) + 10px) }

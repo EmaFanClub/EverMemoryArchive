@@ -165,7 +165,7 @@ function reviewTools() {
       external(localFile(r.file) + "#L" + r.line, r.file + ":" + r.line));
     if (r.sha !== "worktree" && r.sha !== "shallow") {
       const original = (r.old ?? r.file) + "#L" + r.at;
-      refs.append(external(repo + "/blob/" + r.sha + "/" + original, "原版 " + (r.old ?? "") + ":" + r.at));
+      refs.append(external(repo + "/blob/" + r.sha + "/" + original, r.old ? "原版 " + r.old + ":" + r.at : "原版第 " + r.at + " 行"));
     }
     if (commits[r.sha]?.files.length) refs.append(jump("changes:commit:" + r.sha, "相关文件差异"));
     info.append(refs, summary(r.sha, false));

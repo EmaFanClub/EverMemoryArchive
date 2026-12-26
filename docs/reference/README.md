@@ -27,7 +27,7 @@
 
 运行 `pnpm docs:reference` 后访问 `http://127.0.0.1:7368/docs/reference`。也可以运行 `node scripts/reference.mjs`，打开 `dist/docs/reference/index.html` 离线阅读。网页把包、插件模块、接口、贡献槽、HTTP 路由、CLI 命令和运行时符号连到声明处。使用 Ctrl K 或 Cmd K 搜索。
 
-- 点行末的链环可复制这行的永久链接。打开 **Blame**，点时间查看改动。看整轮增删用 [Reference changes](#changes)，追问为什么改用 [Design Trajectory](#chronology)。
+- 指向一行，点行末浮现的链环即可复制永久链接。打开 **Blame**，点时间查看改动。看整轮增删用 [Reference changes](#changes)，追问为什么改用 [Design Trajectory](#chronology)。
 - [维护与校验](maintain.md) 说明怎样更新手册、重建索引、检查断链。
 - [架构规范](../../specs/ARCHITECTURE.md) 描述应遵守的边界；[RFC 索引](../../rfcs/README.md) 记录设计及状态。这里单独标出当前实现与目标之间的距离。
 - 这是开发参考，不是运行状态面板。浏览和生成手册都不需要启动角色、连接外部世界或读取用户存档。
