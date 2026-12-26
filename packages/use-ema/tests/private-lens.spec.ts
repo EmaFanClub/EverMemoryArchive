@@ -7,10 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { actorDigest } from "@prism-shadow/EverMemoryArchive";
-import { assemble } from "../../ema/runtime/build-life.mjs";
-import { CNY, Energy, HOLD } from "../../ema/runtime/life/energy.mjs";
+import { CNY, Energy, HOLD } from "../../ema/runtime/actor/energy.mjs";
 import { privateLens } from "../src/services/private-lens.js";
-import { finishWithSight } from "../src/services/turn-sight.js";
+import { sightTool } from "@prism-shadow/EverMemoryArchive";
 
 it("an attached meter cannot bootstrap a missing or empty allowance",()=>{
   const home=fs.mkdtempSync(join(tmpdir(),"ema-sight-empty-"));
@@ -54,8 +53,7 @@ it("the installed standalone lens proves the live grant and accounts once in the
   const win=process.platform==="win32";
   const pipe=win?"\\\\.\\pipe\\ema-turn-"+nonce:join(channel,"frame");
   const now=1797696200,aim={action:"observe"};
-  const opts={channel:{service,nonce},directory,actorId,turn:"test",project,
-    actor:{identity:"fixture",context:"only this reply"},question:"hello",actions:[],context:{}};
+  const opts={channel:{service,nonce},directory,actorId,turn:"test",project};
   const jpeg="data:image/jpeg;base64,"+Buffer.concat([
     Buffer.from("ffd8ffc00011080240038003","hex"),Buffer.alloc(97560),Buffer.from("ffd9","hex"),
   ]).toString("base64");
@@ -74,13 +72,8 @@ it("the installed standalone lens proves the live grant and accounts once in the
   let energy:Energy|undefined;
   try {
     for(const folder of [state,directory,space,lib])fs.mkdirSync(folder,{recursive:true,mode:0o700});
-    const imageRoot=await assemble(join(root,"current"),{tools:true});
-    const life=join(imageRoot,"life"),eyes=join(life,"eye-actor");
-    expect(fs.readFileSync(join(life,"lens.mjs"),"utf8")).not.toContain("import.meta.main");
-    const {screen}=await import(pathToFileURL(join(life,"screen.mjs")).href);
-    const request=vi.fn();
-    expect(await screen({request},{id:actorId,via:"phone",begin:now*1000})).toEqual({ok:false});
-    expect(request).not.toHaveBeenCalled();
+    const life=join(root,"current","life"),eyes=join(life,"eye-actor");
+    fs.mkdirSync(life,{recursive:true,mode:0o700});
     const grant=join(space,"grant.json");
     const setGrant=(source:string)=>fs.writeFileSync(grant,JSON.stringify({v:1,actor:actorId,key,project,space:"studio:chat",source}),{mode:0o600});
     setGrant(actorDigest(state));
@@ -100,7 +93,7 @@ it("the installed standalone lens proves the live grant and accounts once in the
       '  finish({status:"completed",usage:{cache_write:11,cache_read:7,output:mode==="bad-usage"?-1:3}});',
       '  if(mode==="interrupted")throw Error("partial");',
       '  if(mode==="revoked")controls.revoke();',
-      '  yield {event_type:"message",content_items:[{type:"text.done",text:"<Action>seen</Action>"}]};',
+      '  yield {event_type:"message",content_items:[{type:"text.done",text:"seen"}]};',
       '  yield {event_type:"stop",finish_reason:"stop"};',
       '}',
     ].join("\n"));
@@ -133,9 +126,10 @@ it("the installed standalone lens proves the live grant and accounts once in the
       mode(name);
       const lens=await privateLens(opts);
       expect(lens).toBeDefined();
-      const result=await finishWithSight('<Action sight="observe">fallback</Action>',lens);
+      const tool=sightTool(lens!);
+      const result=await tool.look("observe");
       expect(await lens!.inspect(aim)).toBeUndefined();
-      return result;
+      return {raw:result && "observation" in result ? result.observation : undefined,eyes:tool.receipt};
     };
     image="data:image/jpeg;base64,"+"A".repeat(1200);
     expect((await reply("bad-header")).eyes?.phase).toBe("failed");
@@ -145,11 +139,11 @@ it("the installed standalone lens proves the live grant and accounts once in the
     expect((await reply("price")).eyes?.phase).toBe("failed");
     expect(calls).toHaveLength(0);
     expect(energy.meter(now).calls).toBe(0);
-    expect(await reply("valid")).toMatchObject({raw:"<Action>seen</Action>",eyes:{phase:"used",proof:expect.stringMatching(/^[a-f0-9]{64}$/)}});
+    expect(await reply("valid")).toMatchObject({raw:"seen",eyes:{phase:"used",proof:expect.stringMatching(/^[a-f0-9]{64}$/)}});
     expect(energy.meter(now)).toMatchObject({calls:1,held:0,spent:2108/CNY});
-    expect(await reply("interrupted")).toMatchObject({raw:"<Action>fallback</Action>",eyes:{phase:"failed"}});
+    expect(await reply("interrupted")).toMatchObject({raw:undefined,eyes:{phase:"failed"}});
     expect(energy.meter(now)).toMatchObject({calls:2,held:0,spent:4216/CNY});
-    expect(await reply("revoked")).toMatchObject({raw:"<Action>fallback</Action>",eyes:{phase:"failed"}});
+    expect(await reply("revoked")).toMatchObject({raw:undefined,eyes:{phase:"failed"}});
     expect(energy.meter(now)).toMatchObject({calls:3,held:0,spent:6324/CNY});
     fs.writeFileSync(eyes,actorId);
     expect((await reply("lost")).eyes?.phase).toBe("failed");

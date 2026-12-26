@@ -98,6 +98,9 @@ test('visitor command uses only the selected book, stale or held moves start no 
   assert.equal((await write(request,f)).reason,'busy');
   assert.deepEqual(await job,{ok:true,layout:1});
   assert.equal(calls,1);assert.deepEqual(packets,[request]);
+  const local=bookWriter('@actor',{launch,exchange:async msg=>{packets.push(msg);return {ok:true,layout:1}}});
+  assert.deepEqual(await local({...request,extra:'discard me'},f),{ok:true,layout:1});
+  assert.equal(calls,1);assert.deepEqual(packets,[request,request]);
 });
 
 test('visitor view: entering, calling and seeing status never publish; only one explicit move',async()=>{

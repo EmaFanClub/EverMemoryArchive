@@ -1,12 +1,13 @@
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import type { ActorPort } from "./actor-host.js";
+import { join, resolve } from "node:path";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import {
   actorBinding, actorDigest, readWorldState, type ActionReceipt, type WorldState,
 } from "@prism-shadow/EverMemoryArchive";
 
-type Packet = { device?: unknown; delay?: unknown; ok?: unknown; frame?: unknown; stage?: unknown; id?: unknown; reason?: unknown };
+export type Packet = { device?: unknown; delay?: unknown; ok?: unknown; frame?: unknown; stage?: unknown; id?: unknown; reason?: unknown };
 export interface TextTurn {
   frame: WorldState;
   choose(id: string): Promise<ActionReceipt>;
@@ -14,7 +15,12 @@ export interface TextTurn {
 
 // A private peer is derived solely from the installed Studio grant, never
 // from a room flag, message, model decision, account identifier or URL.
-function endpoint(directory: string, project: string, home: string) {
+type Owner = string | (() => ActorPort | undefined);
+function endpoint(directory: string, project: string, home: Owner) {
+  if (typeof home==="function") {
+    const port=home();
+    return project==="default_project" && port?.directory===resolve(directory) ? port : undefined;
+  }
   if (process.platform === "win32" || project !== "default_project") return;
   const data = join(home, ".local", "share");
   const binding = actorBinding(directory, project, "studio:chat", join(data, "ema", "actor-spaces"));
@@ -37,6 +43,7 @@ function endpoint(directory: string, project: string, home: string) {
 
 type Peer = NonNullable<ReturnType<typeof endpoint>>;
 function exchange(peer: Peer, body: object, timeout: number) {
+  if (!("pipe" in peer)) return peer.world(body);
   return new Promise<Packet | undefined>((resolve) => {
     const socket = createConnection(peer.pipe);
     let input = "", sent = false;
@@ -66,7 +73,7 @@ function exchange(peer: Peer, body: object, timeout: number) {
 /** On an old, unavailable or unbound host, ordinary chat stays ordinary.
  * A lost acknowledgement must never trigger an automatic second send. */
 export async function openTextWorld(directory: string, project: string, turn: string,
-                                    home = homedir()): Promise<TextTurn | undefined> {
+                                    home: Owner = homedir()): Promise<TextTurn | undefined> {
   try {
     const peer = endpoint(directory, project, home);
     if (!peer) return;
@@ -82,7 +89,8 @@ export async function openTextWorld(directory: string, project: string, turn: st
       consumed = true;
       try {
         const current = endpoint(directory, project, home);
-        if (!current || current.source !== peer.source || current.key !== peer.key || current.pipe !== peer.pipe)
+        if (!current || current.source !== peer.source || current.key !== peer.key ||
+            ("pipe" in peer ? !("pipe" in current) || peer.pipe !== current.pipe : current!==peer))
           return { world, id, stage:"rejected", reason:"permission" };
         const selection = { id, world, revision, at, turn:actorDigest(JSON.stringify([peer.key,peer.source,turn])) };
         const ack = await exchange(current, { op:"world.choose", selection }, 1500);
@@ -104,8 +112,8 @@ export async function openTextWorld(directory: string, project: string, turn: st
  * No message, QQ id, address or credentials may cross this boundary. */
 export async function useMedium(directory:string,source:string,session:{
   via:"phone"|"computer";phase:"opening"|"active"|"posted";token:string;route:string;since:number;
-}) {
-  const peer=endpoint(directory,"default_project",homedir());
+}, owner: Owner=homedir()) {
+  const peer=endpoint(directory,"default_project",owner);
   if (!peer || source!==peer.source) throw Error("Device owner changed");
   const ack=await exchange(peer,{op:"world.device",session},2100);
   const view=ack?.device as {via:string;phase:string;begin:number;until:number;world:string}|undefined;

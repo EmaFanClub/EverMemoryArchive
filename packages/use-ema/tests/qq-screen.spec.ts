@@ -1,4 +1,6 @@
 import { expect, it, vi } from "vitest";
+import { tmpdir } from "node:os";
+import { routePin } from "../src/services/qq-delivery.mjs";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
@@ -9,16 +11,9 @@ import { responseAccess } from "../src/services/inbox-receipts.js";
 import { readQQScreen } from "../src/services/qq-screen.js";
 import { contactFor } from "../src/services/shared-turn.js";
 
-// A real single writer and AF_UNIX gate, but no model, gateway, network or user data.
-it.skipIf(process.platform !== "linux")("reads the bound QQ conversation only on the acknowledged physical device", async () => {
-  const home = mkdtempSync("/tmp/ema-qq-");
-  vi.stubEnv("HOME", home);
-  const personasDir = join(home, ".penguin/data/projects/default_project/agents/system_agent/app/data/ema/fixtures");
-  const id = "offline", channel = "qqbot:group:groupLink";
-  const dir = join(personasDir, id), state = join(home, ".local/share/ema-offline-life/state");
-  const key = actorDigest(dir), space = join(home, ".local/share/ema/actor-spaces", key);
-  const shared = join(space, "shared-access.json");
-  const cfg = {
+const id = "offline", channel = "qqbot:group:groupLink";
+function config(personasDir:string) {
+  return {
     personasDir,
     activities: { personas: { [id]: { world: "qqbot", channelId: channel, allowRouteDrift: false } } },
     world: { bindings: { qqbot: id }, qqbot: {
@@ -26,7 +21,48 @@ it.skipIf(process.platform !== "linux")("reads the bound QQ conversation only on
       observerGroups: ["group"], observerGroupMap: { groupLink: "group" }, observerUserMap: { official: "visitor" },
     } },
   } as unknown as EmaGlobalConfig;
+}
 
+it("the plugin reads the managed device from this actor's grant, not an installed script",async()=>{
+  const dir=mkdtempSync(join(tmpdir(),"ema-screen-"));
+  try {
+    const role=join(dir,id), root=join(dir,"spaces"), key=actorDigest(role), space=join(root,key);
+    const actors={status:()=>({state:"online" as const}),space:()=>root,port:()=>undefined,ownsClock:()=>true};
+    const cfg=config(dir), begin=Date.now()-1000;
+    const grant={v:1,key,actor:id,project:"default_project",space:"studio:chat",source:actorDigest(join(dir,"state"))};
+    mkdirSync(role);
+    mkdirSync(space,{recursive:true,mode:0o700});
+    const write=(file:string,data:object)=>writeFileSync(join(space,file),JSON.stringify(data),{mode:0o600});
+    write("grant.json",grant);
+    write("shared-access.json",{...grant,route:sharedRoute(contactFor("qqbot",channel,id,cfg)!),since:begin-1});
+    write("experience.json",{...grant,at:begin,device:{world:"qqbot",via:"phone",phase:"active",begin,until:begin+33000}});
+    const live={configured:true,gatewayState:"ready",appId:"example",defaultPersona:id};
+    const page={world:"qqbot",channelId:channel,items:[]};
+    const read=vi.fn(async (uri:string)=>uri.endsWith("/status")?live:page);
+    const input={id,via:"phone",begin,pin:routePin(id,"example",channel,"group")};
+    const screen=()=>readQQScreen(()=>cfg,input,read,actors);
+    expect(await readQQScreen(()=>cfg,{...input,pin:"wrong"},read,actors)).toEqual({ok:false});
+    expect(read).not.toHaveBeenCalled();
+    expect(await screen()).toEqual({ok:true,via:"phone",begin,rows:[]});
+    expect(read.mock.calls.map(([path])=>path)).toEqual(["/world/qqbot/status","/world/qqbot/channels/"+encodeURIComponent(channel)+"/items?limit=30"]);
+    live.appId="other";
+    expect(await screen()).toEqual({ok:false});
+    live.appId="example";
+    read.mockImplementationOnce(async()=>{unlinkSync(join(space,"shared-access.json"));return live;});
+    expect(await screen()).toEqual({ok:false});
+    expect(read).toHaveBeenCalledTimes(4);
+  } finally {rmSync(dir,{recursive:true,force:true});}
+});
+
+// A real single writer and AF_UNIX gate, but no model, gateway, network or user data.
+it.skipIf(process.platform !== "linux")("reads the bound QQ conversation only on the acknowledged physical device", async () => {
+  const home = mkdtempSync("/tmp/ema-qq-");
+  vi.stubEnv("HOME", home);
+  const personasDir = join(home, ".penguin/data/projects/default_project/agents/system_agent/app/data/ema/fixtures");
+  const dir = join(personasDir, id), state = join(home, ".local/share/ema-offline-life/state");
+  const key = actorDigest(dir), space = join(home, ".local/share/ema/actor-spaces", key);
+  const shared = join(space, "shared-access.json");
+  const cfg = config(personasDir);
   try {
     mkdirSync(dir, { recursive: true });
     mkdirSync(space, { recursive: true, mode: 0o700 });
@@ -37,7 +73,7 @@ it.skipIf(process.platform !== "linux")("reads the bound QQ conversation only on
     writeFileSync(shared, JSON.stringify({ ...grant, route: sharedRoute(route), since, offset: 480, activities: ["read"] }),
       { mode: 0o600 });
     const proc = spawn(process.execPath, ["--no-warnings", "--import", "../tests/resolve.mjs", "../tests/writer.mjs"], {
-      cwd: fileURLToPath(new URL("../../ema/runtime/life/", import.meta.url)),
+      cwd: fileURLToPath(new URL("../../ema/runtime/actor/", import.meta.url)),
       env: { HOME: home },
     });
     const exit = once(proc, "exit");
@@ -92,26 +128,28 @@ it.skipIf(process.platform !== "linux")("reads the bound QQ conversation only on
         { ...own, id: "echo", metadata: {} }, { ...peer, id: "recalled", metadata: { recalled: true } },
         peer, peer,
       ];
-      const read = vi.fn(async (_uri: string) => ({ world: "qqbot", channelId: channel, items }));
-      expect(await readQQScreen(cfg, request, read)).toEqual({
+      const live = { configured:true, gatewayState:"ready", defaultPersona:id, appId:"example" };
+      const read = vi.fn(async (uri: string) => uri.endsWith("/status") ? live : { world: "qqbot", channelId: channel, items });
+      expect(await readQQScreen(()=>cfg, request, read)).toEqual({
         ok: true, via: "computer", begin, rows: [
           { side: "peer", at: peer.timestamp, text: peer.content },
           { side: "self", at: own.timestamp, text: own.content },
         ],
       });
-      expect(read).toHaveBeenCalledTimes(1);
-      expect(read.mock.calls[0][0]).toBe("/world/qqbot/channels/" + encodeURIComponent(channel) + "/items?limit=30");
-      expect(await readQQScreen(cfg, { ...request, via: "phone" }, read)).toEqual({ ok: false });
-      expect(await readQQScreen(cfg, { ...request, begin: begin - 1 }, read)).toEqual({ ok: false });
-      expect(await readQQScreen(cfg, { ...request, channel }, read)).toEqual({ ok: false });
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(read.mock.calls[1][0]).toBe("/world/qqbot/channels/" + encodeURIComponent(channel) + "/items?limit=30");
+      expect(await readQQScreen(()=>cfg, { ...request, via: "phone" }, read)).toEqual({ ok: false });
+      expect(await readQQScreen(()=>cfg, { ...request, begin: begin - 1 }, read)).toEqual({ ok: false });
+      expect(await readQQScreen(()=>cfg, { ...request, channel }, read)).toEqual({ ok: false });
       // Revoke during the read. Already-returned rows cannot escape the old binding.
-      expect(await readQQScreen(cfg, request, async () => {
+      expect(await readQQScreen(()=>cfg, request, async uri => {
+        if (uri.endsWith("/status")) return live;
         unlinkSync(shared);
         return { world: "qqbot", channelId: channel, items };
       })).toEqual({ ok: false });
       expect(() => readFileSync(shared)).toThrow();
-      expect(await readQQScreen(cfg, request, read)).toEqual({ ok: false });
-      expect(read).toHaveBeenCalledTimes(1);
+      expect(await readQQScreen(()=>cfg, request, read)).toEqual({ ok: false });
+      expect(read).toHaveBeenCalledTimes(2);
     } finally {
       proc.kill();
       await exit;

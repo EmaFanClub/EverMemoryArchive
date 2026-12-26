@@ -57,7 +57,7 @@ test('same sofa, no modes: load and C do not signal; a seat does not call; E nev
     assert.equal(sent.at(-1).confirm,true);
     await room.contact.call();
     assert.equal(sent.filter(p=>p.op==='call').length,1);
-    assert.match(labels.at(-1),/上次选择：继续手头的事/);
+    assert.match(labels.at(-1),/上次选择：未要求转头/);
     now+=46000; // use a new, eligible call rather than bypassing the cooldown
     choice='listen';
     await room.contact.call();
@@ -146,7 +146,9 @@ test('inspector separates a cue, a choice and a rendered pose, and excludes free
   assert.match(view().sense.join(),/呼唤.*邻座/);
   assert.match(view().attention.join(),/尚无画面回执/);
   row.shown=row.end+1;assert.match(view().attention.join(),/已渲染/);
-  row.plan.focus='stay';assert.match(view().attention.join(),/专注/);
+  row.plan.focus='stay';
+  assert.match(view().attention.join(),/没有请求转头/);
+  assert.doesNotMatch(view().attention.join(),/选择继续专注/);
   delete row.shown;delete row.plan.focus;row.trigger='timer';row.plan.action='read';
   assert.match(view().attention.join(),/未确认/);
   row.status='failed';row.trigger='call';row.reason='timeout';row.plan=null;

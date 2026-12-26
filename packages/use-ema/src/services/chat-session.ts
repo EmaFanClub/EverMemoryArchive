@@ -3,9 +3,10 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { actorDigest, splitActorText, type ActorMessage, type ActorSession, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import {
-  EMA_WORLD_SKILL_NAME,
+  actorDigest, type ActorMessage, type ActorSession, type EmaGlobalConfig, type PersistentSessionResponse,
+} from "@prism-shadow/EverMemoryArchive";
+import {
   assertSafeId,
   getAgentStateDir,
   getPersonasDir,
@@ -14,7 +15,7 @@ import {
   type UseEmaRuntimeOptions,
 } from "../shared.js";
 import { compileAndSyncPersona, readActorGreeting, readActorProfile } from "./persona-store.js";
-import { patchCompanionSystemConfigYaml, refreshDialoguePrefix, syncCompanionWorldSkill } from "./persona-sync.js";
+import { refreshDialoguePrefix } from "./persona-sync.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 
 const companionTurnChains = new Map<string, Promise<unknown>>();
@@ -33,7 +34,7 @@ export function enqueueCompanionTurn<T>(
   const next = prev.catch(() => {}).then(async () => {
     signal?.throwIfAborted();
     if (!personasDir) return fn();
-    // Life and chat share this queue. The lease also covers overlapping plugin
+    // Autonomous turns and chat share this queue. The lease also covers overlapping plugin
     // instances during reload; short archive writes remain available for ACKs.
     const file = path.join(personasDir, assertSafeId(key,"persona id"), ".actor-turn.sqlite");
     fileVersion(file);
@@ -200,7 +201,7 @@ export function getPersonaChatState(
   return saved ?? (started ? { ...started, messages: [...started.messages] } : getDefaultChatSeed(personaId, personasDir));
 }
 
-/** The Studio greeting is a presentation default, never a Life utterance. */
+/** The Studio greeting is a presentation default, never a turn by the actor. */
 export function actorArchive(id: string, personasDir: string, displayName?: string) {
   return readSavedChat(id, personasDir) ??
     emptyArchive(id, displayName ?? readActorProfile(path.join(personasDir, id)).charName);
@@ -228,23 +229,28 @@ export function appendConfirmedSpeech(chat: PersonaChatSession, world: string, c
   return true;
 }
 
+/** Only the first matching receipt in a foreground turn carries its private note. */
+export function appendWorldPosts(chat: PersonaChatSession, posts: NonNullable<PersistentSessionResponse["worldPosts"]>, note: string) {
+  const sent = new Date().toISOString();
+  for (const [i,p] of posts.entries()) {
+    if (p.channel) appendConfirmedSpeech(chat, p.world, p.channel, p.messageId, p.text, sent, i ? undefined : note);
+  }
+}
+
 /** Snapshot the chat generation before handing a draft to the device. This is
- * the existing conversation, not a Life transcript. Never write a user turn,
+ * the existing conversation, not a second transcript. Never write a user turn,
  * a draft, or an unacknowledged send; never roll back a newer chat on ACK. */
-export function prepareLifeDelivery(personaDir: string, channel: string,
-  offer?: (confirmed: boolean, at: number) => void) {
+export function prepareQQDelivery(personaDir: string, channel: string) {
   const id = path.basename(personaDir), dir = path.dirname(personaDir);
   const started = actorArchive(id, dir);
   return (confirmed: boolean, at: number, receipt: string, text: string) => {
     if (!confirmed || !receipt || !text) return;
     const sent = new Date(at).toISOString();
-    let added = false;
     updateChatSession(personaDir, started, chat => {
-      added = appendConfirmedSpeech(chat, "qqbot", channel, receipt, text, sent);
+      const added = appendConfirmedSpeech(chat, "qqbot", channel, receipt, text, sent);
       if (added) chat.updatedAt = sent;
       return added;
     });
-    if (added) offer?.(true, at);
   };
 }
 
@@ -259,23 +265,6 @@ export function resetPersonaChatState(
   if (current) revisions.set(seed, revisions.get(current));
   writeChatSessionAtomic(path.join(personasDir, safeId), seed);
   return seed;
-}
-
-export function parseCompanionChatReply(rawText: string, options?: { allowSilent?: boolean }) {
-  const { latentOS, speech } = splitActorText(rawText || "");
-  const os = latentOS.replace(/^[（(]+|[）)]+$/g, "").trim();
-  const body = speech.match(/<Action>([\s\S]*?)<\/Action>/i)?.[1].trim() ?? speech;
-  const [, movement = "", spoken = ""] = body.match(/^[（(]([^）)]+)[）)]\s*([\s\S]*)$/) ?? [];
-  const action = spoken.trim() ? movement.trim() : "";
-  const text = (action ? spoken.trim() : body)
-    .replace(/^[「“]+|[」”]+$/g, "")
-    .replace(/」\s*「/g, " ")
-    .trim();
-  if (!text && action) return { os, action: "", text: `（${action}）` };
-  if (!text && !options?.allowSilent) {
-    throw new Error(rawText?.trim() ? "Invalid companion chat reply: missing spoken text" : "Empty companion chat reply");
-  }
-  return { os, action, text };
 }
 
 export async function registerPenguinAgent(
@@ -335,9 +324,6 @@ export async function ensureRegisteredPenguinAgent(
       const agentStateDir = getAgentStateDir(safeId, globalCfg);
       fs.mkdirSync(agentStateDir, { recursive: true });
       const agentAgentsMd = path.join(agentStateDir, "AGENTS.md");
-      const agentWorldSkill = path.join(agentStateDir, "skills", EMA_WORLD_SKILL_NAME, "SKILL.md");
-      const agentSysCfg = path.join(agentStateDir, "system_config.yaml");
-
       if (!fs.existsSync(agentAgentsMd) || fs.statSync(agentAgentsMd).size === 0) {
         try {
           compileAndSyncPersona(safeId, personasDir, globalCfg);
@@ -345,30 +331,7 @@ export async function ensureRegisteredPenguinAgent(
           warnNonFatal("chat-session", err);
         }
       } else {
-        refreshDialoguePrefix(globalCfg, safeId, agentId, path.join(personasDir, safeId), agentAgentsMd);
-      }
-
-      // Decoupled from AGENTS.md sync so restoring/repairing SKILL.md or system_config.yaml
-      // never overwrites a trained or restored AGENTS.md memory index.
-      if (!fs.existsSync(agentWorldSkill)) {
-        try {
-          syncCompanionWorldSkill(agentStateDir);
-        } catch (err) {
-          warnNonFatal("chat-session", err);
-        }
-      }
-      if (fs.existsSync(agentSysCfg)) {
-        try {
-          const sysCfgRaw = fs.readFileSync(agentSysCfg, "utf8");
-          const needsSysPromptPatch =
-            sysCfgRaw.includes("You are PenguinHarness, an agent that completes") ||
-            /compaction:\s*\n(?:[ \t]+[^\n]*\n)*?[ \t]+mode:\s*summarize\b/.test(sysCfgRaw);
-          if (needsSysPromptPatch) {
-            patchCompanionSystemConfigYaml(agentSysCfg, charName);
-          }
-        } catch (err) {
-          warnNonFatal("chat-session", err);
-        }
+        refreshDialoguePrefix(globalCfg, safeId, agentId, path.join(personasDir, safeId), agentAgentsMd, charName);
       }
     }
   })();

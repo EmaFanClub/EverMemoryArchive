@@ -1,0 +1,81 @@
+// Test transport only. This uses the very same Scene as the World child,
+// with the fixture clock, in-process fixture books and no real-time timer.
+import { lingering } from "../actor/reading-awareness.mjs";
+import { digest } from "../io.mjs";
+import { ActorRuntime } from "../actor/service.mjs";
+import { Energy, midnight } from "../actor/energy.mjs";
+import { Scene } from "../hd0/scene.mjs";
+import { loadLibrary } from "../hd0/reading.mjs";
+export { Book } from "../hd0/reading.mjs";
+
+export async function openActor(home,now,opts) {
+  loadLibrary();
+  let body;
+  let prior=now;
+  const openScene=async (root,saved) => {
+    body=await Scene.open(root,now,saved,opts);
+    const frame=at=>{
+      const snapshot=body.frame(at);
+      snapshot.reader=body.r;
+      return snapshot;
+    };
+    return {frame:frame(now),async send(input,at) {
+      if (input.op==="sense") body.advance(at,Math.max(0,at-prior));
+      prior=at;
+      const value=await body.execute(input,at);
+      return {value,frame:frame(at)};
+    },async close(){body.r.mark();}};
+  };
+  // Meter the fake transport here. A real actor only uses the host ledger.
+  async function observe(view) {
+    if (!view.valid()) throw Error("expired");
+    const at=actor.turn.start, meter=actor.energy, id=meter.hold(at);
+    if (id==null) throw Object.assign(Error("budget_limit"),{renew:midnight(at)});
+    view.submitted();
+    const answer=await actor.respond(view);
+    if (!answer?.error || answer.usage) meter.settle(id,answer?.usage);
+    if (answer?.error) throw Error(answer.cause??answer.error);
+    return answer;
+  }
+  const actor=await ActorRuntime.open(home,now,{scope:digest(home),idleUntil:at=>at+600,...opts,openScene,observe});
+  actor.respond=opts.observe;
+  try { actor.energy=new Energy(home); } catch (e) { await actor.close(); throw e; }
+  const close=actor.close.bind(actor);
+  let closing;
+  actor.close=()=>closing??=close().finally(()=>actor.energy.close());
+  // Expose the actual simulation for tests which place objects, turn a page
+  // or inject a filesystem fault directly rather than going through Room.
+  actor.tick=(now,elapsed,clock=()=>now)=>actor.step(now,clock);
+  actor.decide=(now,clock=()=>now)=>{actor.next=now;return actor.step(now,clock);};
+  actor.body=body;
+  // Invoke a World operation without a session or clock loop. Memory fixtures
+  // can arrange a prior observation independently of the foreground task.
+  actor.perform=async (step,now)=>{
+    const {revision=actor.habitat.revision}=step;
+    const prior=actor.turn;
+    const memory=step.wish && lingering.before(actor,step.wish,now);
+    actor.turn={q:actor.question(now),serial:actor.dwelling.rev,revision,session:actor.contact.session};
+    try {
+      const result=await actor.performWorld(step,()=>now);
+      if (result.stage==="failed") throw Error("action");
+      actor.turn.remember?.(step.os,now);
+      if(memory) lingering.commit(actor,memory,now);
+    } finally { actor.turn=prior; }
+  };
+  for (const key of ["habitat","dwelling","r","activity","since","history","bili","lost","world"])
+    Object.defineProperty(actor,key,{get:()=>body[key], set:v=>{body[key]=v;}});
+  const persist=actor.persist.bind(actor);
+  actor.persist=()=>{actor.view.state=body.checkpoint();persist();};
+  const question=actor.question.bind(actor);
+  actor.actions=at=>body.actions(at);
+  actor.question=(at,turn)=>{actor.view.question=body.question(at);return question(at,turn);};
+  actor.advance_world=(at,elapsed)=>{
+    const changed=body.advance(at,elapsed);
+    prior=at;
+    actor.receive(body.frame(at),at);
+    if (changed) actor.persist();
+    actor.emit(at);
+    return changed;
+  };
+  return actor;
+}

@@ -17,7 +17,7 @@ export function library(s) {
   if (s.library) return s.library;
   let data;
   try {
-    if (!s.rehearsal) data = JSON.parse(globalThis.localStorage?.getItem(storage) ?? "null");
+    if (editions.length && !s.rehearsal) data = JSON.parse(globalThis.localStorage?.getItem(storage) ?? "null");
   } catch {}
   const bins = { table: [], tray: [], night: [], bin: [] },
     seen = new Set();
@@ -36,9 +36,9 @@ export function library(s) {
       old?.version === version && Number.isInteger(n) && n >= 0 && n < spreadCount(id);
     return { version, page: ok(old?.page) ? old.page : 0, pin: ok(old?.pin) ? old.pin : null };
   });
-  if (!catalog && !data && s.bookmark > 0 && s.bookmark < spreadCount(0)) marks[0].page = s.bookmark;
+  if (valid(0) && !catalog && !data && s.bookmark > 0 && s.bookmark < spreadCount(0)) marks[0].page = s.bookmark;
   return (s.library = {
-    ...(s.rehearsal ? { preview: true } : {}),
+    ...(s.rehearsal || !editions.length ? { preview: true } : {}),
     spines,
     selected: valid(data?.selected) ? data.selected : 0,
     bins,
@@ -97,6 +97,7 @@ function locked(s) {
   );
 }
 export function canOpenVolume(s) {
+  if (!editions.length) return false;
   const l = library(s),
     i = l.selected,
     k = locationOf(l, i);
@@ -119,6 +120,9 @@ export function shelfSnapshot(s) {
   const actions = l.candle ? ["light"] : [],
     book = volume(i),
     mark = l.marks[i];
+  const props = ["drawer", "label", "frame"];
+  if (!l.lit) props.push("candle");
+  if (!book) return {id:null, actions:actions.concat(props), reason:"书架上还没有书"};
   let reason = "",
     shift = 0;
   if (l.job) {
@@ -129,8 +133,7 @@ export function shelfSnapshot(s) {
     actions.push("close");
     reason = "这本书正在共读，合上后留在茶几上";
   } else {
-    actions.push("select", "drawer", "label", "frame");
-    if (!l.lit) actions.push("candle");
+    actions.push("select", ...props);
     if ([3, 4, 5].some((j) => valid(j) && locationOf(l, j) === "shelf")) actions.push("vase");
     if (l.loans?.includes(i))
       reason = (l.loans[0] === i ? "我" : s.house ? residentLabel : "Astra") + "正拿着这本书 · " + placeName(l, i, s);

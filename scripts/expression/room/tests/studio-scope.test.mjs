@@ -75,6 +75,13 @@ test("history is a stable projection of committed dialogue, not private OS, a QQ
  assert.deepEqual(Object.keys(first.rows[0]),["role","text","at"]);
  assert(!historyPage(messages,"x",[],"wrong",hash).ok);
 });
+test("Room history keeps its old exclusion key and does not expose WebUI or other HD0 channels",()=>{
+ const id=randomUUID(),key=hash(JSON.stringify(["studio:default_project",id]));
+ const row={world:"hd0",channel:"hd0:room",role:"user",at:"2026-12-20T15:00:00Z",text:"调暗些"};
+ const page=historyPage([{...row,id:"room"},{...row,id:"web",world:"webui",channel:"webui:chat"},
+   {...row,id:"other",channel:"hd0:other"},{...row,id:"msg_u_"+key},{...row,id:"later"}],"x",[id],undefined,hash);
+ assert.deepEqual(page.rows,[{role:"user",text:row.text,at:row.at}]);
+});
 test("expired frame can neither resurrect a turn nor produce a model receipt",async()=>{
  const m=message(),v=turnPerception(m.client,m.id,{current:()=>true,select:x=>x,ttl:5,validate:()=>assert.fail()});
  const req=v.request({id:"a".repeat(24),action:"observe"});

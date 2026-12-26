@@ -8,12 +8,14 @@ import {randomUUID} from "node:crypto";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import "./resolve.mjs";
-import {ACTOR,PERSONA,STATE} from "../life/identity.mjs";
-import {digest,read,save} from "../life/io.mjs";
+import { installation } from "../actor/identity.mjs";
+import {digest,read,save} from "../io.mjs";
 
-const {continuity:c,reflection:r,Journal,readJournal}=await import("../life/memory.mjs");
-const {Room,fixtureBook}=await import("../life/reading.mjs");
-const {materials}=await import("../life/review-store.mjs");
+const { actor:ACTOR, persona:PERSONA, state:STATE }=installation();
+
+const {continuity:c,reflection:r,Journal,readJournal}=await import("../actor/memory.mjs");
+const {Room,fixtureBook}=await import("../hd0/reading.mjs");
+const {materials}=await import("../actor/review-store.mjs");
 const now=1_800_000_000,cutoff=now-c.EVENT_WINDOW;
 const binding={v:1,actor:ACTOR,space:"studio:chat",source:digest("fixture")};
 function temp(t){
@@ -23,6 +25,7 @@ function temp(t){
 }
 const host=home=>({home,pause:"",prevent:false,pendingLine:null,errors:0,next:now+100,
   habitat:{at:"desk",hand:null,revision:1},activity:"resting",dwelling:{current:null},
+  view:{media:["phone","computer"],phone:"pocket",display:{home:{}}},
   history:[],memo:null,retrospect:{memories:[{at:now,feeling:"not-for-the-sidecar"}]}});
 
 test("a single confirmed state witness, not the selected plan, proves each instantaneous action",()=>{
@@ -67,7 +70,7 @@ test("real two-page reader and later device travel preserve the witness at commi
   j.begin(l,at);
   const key=j.key,device={via:"computer",started:at};
   j.selected({action:"rest"});
-  j.data.course={medium:device};
+  j.openDevice(device);
   l.activity="resting";
   l.habitat.revision++;
   j.finish(l,at+1,"ok");
@@ -100,9 +103,9 @@ test("72h is measured at terminal receipt; corrupt leases fail closed and the ne
   }
   const data=c.timeline(rows,{memories:[{feeling:"private"}]},now,binding);
   assert.deepEqual(data,{...binding,asOf:now*1000,truncated:false,events:[
-    {id:"life:2",world:"life",action:"sleep",participant:"self",startedAt:(cutoff-43000)*1000,
+    {id:"hd0:2",world:"hd0",action:"sleep",participant:"self",startedAt:(cutoff-43000)*1000,
       at:(cutoff+200)*1000,outcome:"completed"},
-    {id:"life:3",world:"life",action:"music",participant:"self",startedAt:(now-200)*1000,
+    {id:"hd0:3",world:"hd0",action:"music",participant:"self",startedAt:(now-200)*1000,
       at:(now-191)*1000,outcome:"cancelled"}
   ]});
   // More than two batches: exercise the bounded streaming compaction.
@@ -116,7 +119,7 @@ test("72h is measured at terminal receipt; corrupt leases fail closed and the ne
   assert.equal(large.events.length,2048);
   assert.equal(new Set(large.events.map(e=>e.id)).size,2048);
   assert.equal(large.events[0].at,(now-300-2045)*1000);
-  assert.equal(large.events.at(-1).id,"life:4");
+  assert.equal(large.events.at(-1).id,"hd0:4");
   assert.ok(Buffer.byteLength(JSON.stringify(large))<c.EVENT_BYTES);
   assert.deepEqual(c.timeline(rows,{},now+73*3600,binding,large).events,[]);
 });
@@ -177,7 +180,7 @@ test("only an owned, bound private space receives projections; busy journal neve
   {skip:typeof process.getuid!=="function"},t=>{
   const root=temp(t),actor=join(root,PERSONA),home=join(root,STATE);
   const key=digest(actor),dir=join(root,".local/share/ema/actor-spaces",key);
-  const main=join(dir,"experience.json"),side=join(dir,"continuous-life.json"),grant=join(dir,"grant.json");
+  const main=join(dir,"experience.json"),side=join(dir,"episodes.json"),grant=join(dir,"grant.json");
   const bound={...binding,source:digest(home)},good={...bound,key,project:"default_project"};
   for(const p of [actor,home,dir])mkdirSync(p,{mode:0o700,recursive:true});
   const l=host(home),j=new Journal(home,now);
@@ -210,7 +213,7 @@ test("only an owned, bound private space receives projections; busy journal neve
   assert.ok(publish(now));
   assert.ok(readFileSync(main,"utf8").includes("not-for-the-sidecar"));
   assert.ok(!readFileSync(side,"utf8").includes("not-for-the-sidecar"));
-  assert.deepEqual(read(side).events.map(e=>e.id),["life:2","life:3"]);
+  assert.deepEqual(read(side).events.map(e=>e.id),["hd0:2","hd0:3"]);
   assert.equal(lstatSync(side).mode&0o077,0);
   const saved=readFileSync(side);
   assert.ok(publish(now+1));
@@ -225,7 +228,7 @@ test("only an owned, bound private space receives projections; busy journal neve
     assert.equal(read(main).at,(now+60)*1000);
   } finally {db.close();}
   assert.ok(publish(now+61));
-  assert.deepEqual(read(side).events.map(e=>e.id),["life:2","life:3","life:4"]);
+  assert.deepEqual(read(side).events.map(e=>e.id),["hd0:2","hd0:3","hd0:4"]);
   l.retrospect=r.clean({},now+61);
   l.persist=()=>publish(now+61);
   assert.ok(r.outcome(l,{op:"outcome",action:"read_with",status:"completed",at:now+60},now+61).ok);

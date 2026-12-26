@@ -52,6 +52,7 @@ function commandPersona(raw: unknown, cfg: EmaGlobalConfig) {
 
 export interface HubCognitiveRoutesDeps {
   companion: CompanionRuntime;
+  actors?: Pick<import("../services/actor-host.js").Actors, "status">;
   senses: SenseRuntime;
 }
 
@@ -139,12 +140,17 @@ export function registerHubCognitiveRoutes(
     const activity = kind === "activity";
     const live = activity ? activitySchedulers : microDreamCoordinators;
     const ok = (body: object) => activity ? jsonRes(body, 200, true) : body;
+    // For managed actors the scheduler reports delivery policy, not the clock.
+    function statusFor(id: string, status: object) {
+      const actor = activity && deps.actors?.status(id);
+      return actor && actor.state !== "unmanaged" ? { ...status, actor } : status;
+    }
     host.router.serve(`/world/${kind}/status`, ctx => {
       if (ctx.method !== "GET") return jsonRes({ error: "GET required." }, 405, activity);
       const filter = ctx.query.get("persona")?.trim();
       if (!filter) {
         const personas: Record<string, unknown> = {};
-        for (const [id, worker] of live) personas[id] = worker.getStatus();
+        for (const [id, worker] of live) personas[id] = statusFor(id, worker.getStatus());
         return ok({ ok: true, personas });
       }
       let personaId: string;
@@ -154,13 +160,13 @@ export function registerHubCognitiveRoutes(
         return jsonRes({ error: err instanceof Error ? err.message : "Invalid persona id." }, 400, activity);
       }
       const worker = live.get(personaId);
-      if (worker) return ok({ ok: true, personaId, status: worker.getStatus() });
+      if (worker) return ok({ ok: true, personaId, status: statusFor(personaId, worker.getStatus()) });
       const globalCfg = loadLatestConfig();
       const options = { personaId, globalCfg, personasDir: globalCfg.personasDir };
       const status = activity ? readCompanionActivityStatusSnapshot(options)?.status
         : readCompanionDreamStatusSnapshot(options);
       if (!status) return jsonRes({ error: `Persona "${personaId}" not found.` }, 404, activity);
-      return ok({ ok: true, personaId, status });
+      return ok({ ok: true, personaId, status: statusFor(personaId, status) });
     }, description);
   }
 
@@ -383,7 +389,7 @@ export function registerHubCognitiveRoutes(
         if (!scheduler) {
           return jsonRes({ error: `Unable to initialize scheduler for ${pidOrErr}.` }, 500, true);
         }
-        if (scheduler.deliveryOnly) return jsonRes({ error: "life_owned" }, 409, true);
+        if (scheduler.deliveryOnly) return jsonRes({ error: "actor_owned" }, 409, true);
         const status = scheduler.getStatus();
         const fallbackRoute = status.pinnedRoute || status.lastActiveRoute;
         const channelId =

@@ -1,34 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { T, CLIENT, attention, withRoom } from "./presence-fixture.mjs";
-import { read } from "../life/io.mjs";
+import { read } from "../io.mjs";
 
-// Release the fake model only after the real owner has pumped time. No
-// second scheduler, model, browser or live room is involved in the wait.
+// Simulate one physical frame arriving from World during a foreground call.
 async function duringCall(l) {
-  const gate = Promise.withResolvers(), start = performance.now();
-  const clock = () => T+(performance.now()-start)/1000;
-  const timer = setTimeout(() => gate.reject(Error("owner did not advance")),5000);
-  l.clock = clock;
-  l.pump_calls = true;
-  const advance = l.advance_world.bind(l);
-  l.advance_world = (now,elapsed) => {
-    const result = advance(now,elapsed);
-    if (l.pumped >= .38) gate.resolve();
-    return result;
+  const started=Promise.withResolvers(), release=Promise.withResolvers();
+  l.respond=async q=>{
+    started.resolve(q.offers.map(o=>o.id));
+    await release.promise;
+    return attention(q,"listen");
   };
-  l.brain = async q => {
-    assert.deepEqual(q.allowed,["attention"]);
-    await gate.promise;
-    return attention("listen",{hold:6});
-  };
+  const turn=l.signal({op:"call",client:CLIENT,revision:l.habitat.revision,cue:"near"},T,()=>T+.5);
+  const offers=await Promise.race([started.promise,turn]);
   try {
-    const reply = await l.signal({op:"call",client:CLIENT,revision:l.habitat.revision,cue:"near"},T,clock);
-    return {reply,elapsed:clock()-T};
-  } finally {
-    clearTimeout(timer);
-    l.advance_world = advance;
-  }
+    assert.deepEqual(offers,["room.glance","room.listen"]);
+    l.advance_world(T+.5,.5);
+  } finally { release.resolve(); }
+  return {reply:await turn,elapsed:.5};
 }
 
 test("Reader advances during a slow call, then the owner's next tick deducts that exact time once", () =>
@@ -40,9 +29,8 @@ test("Reader advances during a slow call, then the owner's next tick deducts tha
     const before = l.r.clock;
     const {reply,elapsed} = await duringCall(l);
     assert.ok(reply.ok && reply.focus === "listen");
-    assert.ok(l.pumped >= .38 && l.r.clock-before >= .38 && read(l.out).clock > before);
+    assert.ok(l.r.clock-before >= .38 && read(l.out).clock > before);
     await l.tick(T+elapsed,elapsed);
-    assert.equal(l.pumped,0);
     assert.ok(Math.abs(l.r.clock-before-elapsed) < .08);
     assert.equal(l.energy.meter(T).calls,1);
     assert.equal(l.next,wake);
@@ -52,7 +40,7 @@ test("Reader advances during a slow call, then the owner's next tick deducts tha
 test("World completion wins over a late gaze and both decisions remain accounted", () =>
   withRoom(async r => {
     const {l} = r;
-    l.brain = () => attention("stay",{action:"cook",seconds:180});
+    l.respond = q => attention(q,"stay",{action:"cook"});
     await l.decide(T,() => T);
     assert.equal(l.dwelling.current.id,"cook");
     l.dwelling.current.end = T+.27;
@@ -89,9 +77,7 @@ test("Only three coarse observations survive for 18 seconds; no extra wake, tran
 
 test("End of page is a valid standalone wake, not a fallback for malformed intervals", () =>
   withRoom(async r => {
-    for (const plan of [{action:"rest"},{action:"next",untilEnd:false},{action:"next",untilEnd:true,seconds:0},
-        {action:"read",untilEnd:1},{action:"read",untilEnd:true,seconds:null}])
-      await assert.rejects(r.l.run_plan(plan,T));
-    await r.l.run_plan({action:"next",untilEnd:true},T);
+    assert.ok(r.l.question(T).offers.some(o=>o.id==="next" && o.untilEnd));
+    await r.l.perform({action:"next",untilEnd:true},T);
     assert.ok(r.l.until && r.l.next >= T+60);
   },{reading:true}));

@@ -13,9 +13,23 @@ test("missing and misbound resident shelves cannot load the rehearsal book pack"
   await assert.rejects(compile({shelf:"other",book:"personal"}));
 });
 
+test("a local actor has an empty shelf, not a copy of the rehearsal or remote shelf", async () => {
+  const {data}=await compile({shelf:null});
+  const code=data.get("behavior.mjs").toString();
+  const {editions}=await import("../scene/editions.mjs");
+  for (const book of editions) assert.ok(!code.includes(book.title));
+  const client=code.replaceAll("./vendor/three.module.min.js",import.meta.resolve("three"));
+  const {residentPose,shelfSnapshot}=await import("data:text/javascript;base64,"+Buffer.from(client).toString("base64"));
+  const s=residentPose({status:"ready",activity:"resting"});
+  assert.deepEqual(s.library.spines,[]);
+  assert.equal(shelfSnapshot(s).id,null);
+  s.places.after="read";
+  assert.ok(!shelfSnapshot(s).actions.includes("read"));
+});
+
 test("the public copy is complete, verified, and not packaged with the fixtures",
-  {skip: !process.env.LIFE_SHELF}, async () => {
-    const {id}=residentIdentity, doc=printShelf(process.env.LIFE_SHELF,id);
+  {skip: !process.env.EMA_HD0_SHELF}, async () => {
+    const {id}=residentIdentity, doc=printShelf(process.env.EMA_HD0_SHELF,id);
     const b=doc.entries[0];
     assert.equal(b.paper.length,51);
     assert.equal(b.author,"庐隐");

@@ -70,7 +70,7 @@ it("keeps the visitor's cup separate, permits one timely top-up and records only
     .toEqual([{ fixture: "tea", field: "otherCupMl", before: 150, after: 100, consumable: true }]);
   expect(house.choices(dwelling, epoch + 1200.99, false)).toContain("refill");
   expect(house.choices(dwelling, epoch + 1201, false)).not.toContain("refill");
-  expect(house.local("refill", epoch + 2, epoch + 99)).toBe(false);
+  expect(house.local("refill")).toBe(false);
   begin(2, "refill");
   expect(serve(4, "drink")).toBeNull();
   expect(finish(4, true)).toMatchObject({ landing: null });

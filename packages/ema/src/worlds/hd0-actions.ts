@@ -4,7 +4,7 @@ import type { ActionDefinition, WorldFact, WorldObjectRef } from "../world-actio
 const family = (group:string, labels:Record<string,string>):ActionDefinition[] =>
   Object.entries(labels).map(([id,label])=>Object.freeze({id,group,label}));
 
-export const hd0Personal = Object.freeze(family("life",{
+export const hd0Personal = Object.freeze(family("personal",{
   rest:"休息",move:"走到可达位置",take:"拿书",put:"放书",read:"读当前页",next:"翻页",
   lower:"取下高处的书",moveVase:"移花瓶",reader:"电子阅读器",shelf:"线上书库",
   bili:"看推荐",open:"打开条目",later:"换屏",attention:"选择是否留意",
@@ -89,7 +89,7 @@ export function hd0Book(id:unknown):WorldObjectRef|undefined {
 }
 type Visitor={seat?:unknown;activity?:unknown};
 type Habitat={at?:unknown;hand?:unknown;near?:readonly {id:number;zone:string;canTake:boolean}[]};
-type LifeView={current?:string;contact?:unknown;roomActivity?:unknown;visitor?:Visitor;habitat?:Habitat;home?:{nowDoing?:string|null}};
+type HD0Observation={current?:string;contact?:unknown;roomActivity?:unknown;visitor?:Visitor;habitat?:Habitat;home?:{nowDoing?:string|null}};
 // What is visible is separate from the action registry. An observation
 // never grants a motor skill, a partner, a message or a look at the screen.
 export const hd0VisitorVerbs = Object.freeze({
@@ -117,7 +117,7 @@ function here(at:unknown,activity:unknown,doing?:string|null):WorldFact {
 export function hd0SceneFacts(s:Pick<HD0Scene,"fish"|"seat"|"activity"|"doing"|"awareness">):WorldFact[] {
   return [here(s.fish,s.awareness?.activity,s.doing),location("对方",s.seat,s.activity)].filter(r=>r.length);
 }
-export function hd0LifeFacts(q:LifeView):WorldFact[] {
+export function hd0ObservationFacts(q:HD0Observation):WorldFact[] {
   const h=q.habitat;
   const rows=[here(h?.at,q.current,q.home?.nowDoing)];
   if(q.visitor&&(q.contact==="near"||q.contact==="beside"))
@@ -135,7 +135,7 @@ export function hd0LifeFacts(q:LifeView):WorldFact[] {
 }
 /** Optional equality check, never dispatch by target. Preserve the writer's
  * normal index, reachability, freshness, permission and confirmation gates. */
-export function matchesHD0Target(s:LifeView,skill:string,target:unknown,index?:number,to?:string):boolean {
+export function matchesHD0Target(s:HD0Observation,skill:string,target:unknown,index?:number,to?:string):boolean {
   if(target===undefined)return true;
   if(typeof target!=="string")return false;
   if(skill==="take"||skill==="lower"){

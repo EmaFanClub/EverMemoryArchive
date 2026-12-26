@@ -28,7 +28,7 @@ export function sanitizeSingleLineText(value: string, fallback = ""): string {
   return cleaned || fallback;
 }
 
-// Preferences and Life belong to a published creation, not to a reusable folder name.
+// Preferences and autonomous activity belong to a published creation, not to a reusable folder name.
 export function publishedInstance(personasDir: string, id: string): string | undefined {
   if (!SAFE_SEGMENT_RE.test(id)) return;
   const role = path.resolve(personasDir, id);
@@ -727,8 +727,6 @@ export function writePersonaDraft(
       pronouns_target: [ownerName, "你"],
     },
     invariants: {
-      always_os_grounded:
-        "每次回应前先以第一人称进行简短真实的内心思考 (<OS>)，再输出自然回复 (<Action>)。",
       natural_companion: "保持真实陪伴感，不说教，不使用生硬的客服套话。",
     },
   };

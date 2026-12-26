@@ -5,53 +5,50 @@ import {createServer} from "node:net";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {takeExposure} from "../src/services/private-lens";
-import {dialogueSightHint,finishWithSight,continueConversation} from "../src/services/turn-sight";
-const proof="c".repeat(64),action='<Action skill="nod">我看见了。</Action>';
-const directive='<Action sight="inspect" target="visitor" detail="cup0">还看不清。</Action>';
+import {dialogueSightHint,sightTool,describeExposure} from "@prism-shadow/EverMemoryArchive";
+const proof="c".repeat(64),action="杯子在桌上。";
 function lens(){return {id:"1",targets:["visitor","table"],details:["visitor","cup0"],inspect:vi.fn(async()=>({answer:action,proof}))}}
-it("no grant, ordinary conversation, or a word about looking never captures",async()=>{
+it("no grant, ordinary conversation, or a quoted command never captures",async()=>{
  const l=lens();
  expect(dialogueSightHint()).toBe("");
  expect(dialogueSightHint(l)).toContain("cup0");
- for(const raw of ['<Action>看看我</Action>','<Action skill="look">在呀</Action>','<Action>我想细看。</Action>']){
-   expect((await finishWithSight(raw,l)).raw).toBe(raw);
+ const tool=sightTool(l);
+ for(const raw of ["看看我","<Action sight=\"observe\">在呀</Action>","sight lookAt visitor"]){
+   expect(await tool.look(raw)).toBeUndefined();
  }
  expect(l.inspect).not.toHaveBeenCalled();
 });
-it("a voluntary aim resumes the same reply; the fallback is not spoken",async()=>{
- const l=lens();
- expect(await finishWithSight("<OS>test</OS>"+directive,l)).toEqual({raw:action,eyes:{phase:"used",id:"1",proof}});
+it("the same actor receives an observation, not a new spoken reply",async()=>{
+ const l=lens(),tool=sightTool(l);
+ expect(await tool.look("inspect","visitor","cup0")).toEqual({stage:"observed",observation:action});
  expect(l.inspect).toHaveBeenCalledExactlyOnceWith({action:"inspect",target:"visitor",focus:"cup0"});
+ expect(tool.receipt).toEqual({phase:"used",id:"1",proof});
 });
-it("invalid aims and second exposures never execute",async()=>{
- const l=lens();
- for(const raw of [directive.replace("visitor","anything"),directive.replace("cup0","unknown"),directive.replace("sight=",'sight="observe" sight=')]){
-   expect((await finishWithSight(raw,l)).raw).toBe("<Action>还看不清。</Action>");
- }
+it("invalid aims are inert, failed inspections do not permit another capture or a photo",async()=>{
+ const l=lens(),tool=sightTool(l);
+ for(const args of [["inspect","unknown"],["inspect","visitor","invalid"],["lookAround","up"],["observe","cup0","more"]])
+   expect(await tool.look(...args)).toBeUndefined();
  expect(l.inspect).not.toHaveBeenCalled();
- l.inspect.mockResolvedValueOnce({answer:directive,proof});
- expect((await finishWithSight(directive,l)).eyes?.phase).toBe("failed");
- expect(l.inspect).toHaveBeenCalledTimes(1);
+ l.inspect.mockRejectedValueOnce(Error("private adapter fault"));
+ expect(await tool.look("observe")).toEqual({stage:"failed"});
+ expect(await tool.look("observe")).toBeUndefined();
+ expect(await tool.look("keep")).toBeUndefined();
+ expect(l.inspect).toHaveBeenCalledOnce();
 });
-it("closed or interrupted exposure keeps one natural fallback",async()=>{
- const l=lens();
- l.inspect.mockRejectedValueOnce(Error("internal"));
- expect(await finishWithSight(directive,l)).toEqual({raw:"<Action>还看不清。</Action>",eyes:{phase:"failed",id:"1"}});
-});
-it("vision continuation uses one temporary image, accounts once, excludes partial model output",async()=>{
+it("vision description uses one temporary image, accounts once, excludes partial model output",async()=>{
  const frame={part:{type:"image_url.done" as const,image_url:"synthetic"},text:"AB/CD only"};
  for(const mode of ["done","tool","limit","lost","refused","large"]){
    const settle=vi.fn(),hold=vi.fn(()=>mode==="refused"?undefined:123),digest=vi.fn(async()=>proof);
    let runs=0;
-   const result=await continueConversation({settle,hold,digest,run:async function*(s,parts,finish){
+   const result=await describeExposure({settle,hold,digest,run:async function*(s,parts,finish){
      runs++;expect(parts).toHaveLength(2);expect(parts[1]).toBe(frame.part);
      expect(JSON.stringify(parts[0])).not.toContain("synthetic");
-     expect(s).toContain("actor");
+     expect(s).toContain("不代人说话");
      if(mode==="lost")return;
      finish("completed",{output:2});
      yield {event_type:"message",content_items:[{type:mode==="tool"?"tool.done":"text.done",text:action}]};
      yield {event_type:"stop",finish_reason:mode==="limit"?"length":"stop"};
-   }},frame,{identity:mode==="large"?"a".repeat(17000):"actor",context:"context"},"test",{action:"observe"},[]);
+   }},mode==="large"?{...frame,text:"a".repeat(17000)}:frame,{action:"observe"});
    expect(runs).toBe(["large","refused"].includes(mode)?0:1);
    expect(settle).toHaveBeenCalledTimes(runs&&mode!=="lost"?1:0);
    if(mode==="done"){expect(result).toEqual({answer:action,proof});expect(digest).toHaveBeenCalledWith("synthetic","AB/CD only")}

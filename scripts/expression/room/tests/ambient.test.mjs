@@ -51,15 +51,34 @@ test('spatial samples coalesce visits to a cup, yield to typing, and stop on hid
   }finally{globalThis.document=saved;}
 });
 
+test("device receipts have no second decision, draft or destination",async()=>{
+  const batch=await sample();
+  const row=batch.rows[0], started=row.start;
+  row.outbound={via:"phone",started,taken:started+2,opened:started+3,reported:started+4,
+    delivery:"uncertain",text:"private",token:"ticket",channel:"route"};
+  const safe=readTrajectory(batch).rows[0];
+  assert.deepEqual(safe.outbound,{via:"phone",started,taken:started+2,opened:started+3,
+    reported:started+4,delivery:"uncertain"});
+  assert.match(explain(safe).result.join(""),/拿起随身手机.*打开 QQ.*未确认，不重发/);
+  row.outbound.delivery="sent";
+  assert.match(explain(readTrajectory(batch).rows[0]).result.join(""),/已确认发送，不表示已读/);
+});
+
 test('real writer to inspector: only object id/count, no private input or fabricated response',async()=>{
   const batch=await sample();
+  // The turn finished without a tool request or speech. Silence is not a stay decision.
+  assert.equal(batch.rows[0].plan,null);
   batch.rows[0].sense.ambient[0].text='ignored';
   const row=readTrajectory(batch)?.rows[0];
   assert.equal(row?.trigger,'ambient');
+  assert.equal(row.status,'ok');
+  assert.equal(row.plan,null);
+  assert.equal(row.shown,undefined);
+  assert.equal(row.displayed,undefined);
   assert.deepEqual(row.sense.ambient,[{object:'tea',count:3}]);
   const v=explain(row);
   assert.match(v.sense.join(''),/3 次变化合并带入/);
-  assert.match(v.attention.join(''),/继续专注.*没有选择开口/);
+  assert.deepEqual(v.attention,['未确认是否转移注意力。']);
   batch.rows[0].sense.ambient[0].object='private';
   assert.equal(readTrajectory(batch),null);
 });

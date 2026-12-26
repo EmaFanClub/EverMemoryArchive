@@ -25,10 +25,10 @@ const stamp = (file) => {
 // The entire graph is built in memory. No previous build or asset export is an input.
 // Three is shared: changing a pose module must not load a second copy of the renderer.
 export async function compile({ root = here, book, cue, resident = false, shelf } = {}) {
-  if (shelf && book) throw Error("A resident shelf cannot be overridden");
+  if (shelf !== undefined && book) throw Error("A resident shelf cannot be overridden");
   const shelfFile = shelf instanceof URL ? fileURLToPath(shelf) : shelf;
   const archive = join(root, "scene/rehearsal-editions.mjs");
-  const entries = shelfFile && validateShelf(JSON.parse(readFileSync(shelfFile, "utf8")),residentIdentity.id);
+  const entries = shelfFile === null ? [] : shelfFile && validateShelf(JSON.parse(readFileSync(shelfFile, "utf8")),residentIdentity.id);
   const output = await build({
     absWorkingDir: root,
     entryPoints: resident ? {...entryPoints, boot:"client/resident.mjs", room:"client/resident.css"} : entryPoints,
@@ -54,7 +54,7 @@ export async function compile({ root = here, book, cue, resident = false, shelf 
           // Replace the whole fixture module: no sample prose or default opening pages
           // reach the resident, even in chunks loaded by the alternate viewer.
           if (entries) api.onLoad({ filter: /[\\/]rehearsal-editions\.mjs$/ }, () => {
-            const titles = editions.map(b=>b.title);
+            const titles = shelfFile ? editions.map(b=>b.title) : [];
             return { contents: "export const editions=" + JSON.stringify(entries) +
               ";export const retired=" + JSON.stringify(titles) + ";" };
           });
@@ -72,7 +72,7 @@ export async function compile({ root = here, book, cue, resident = false, shelf 
     output.outputFiles.map((file) => [basename(file.path), Buffer.from(file.contents)]),
   );
   const files = Object.keys(output.metafile.inputs).map((x) => (isAbsolute(x) ? x : join(root, x)));
-  if (entries) files.push(shelfFile,archive);
+  if (shelfFile) files.push(shelfFile,archive);
   if (book) files.push(book);
   if (cue) {
     files.push(cue);

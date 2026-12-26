@@ -41,7 +41,7 @@ import {
 } from "./world-contract.js";
 import { createUseEmaRoutes } from "./routes.js";
 import { RoomProcess } from "./children.js";
-import { LifeHost } from "./services/life-host.js";
+import { ActorHost } from "./services/actor-host.js";
 import { teacherCommand } from "./services/teacher-setup.js";
 import type { CliCommandCode } from "@prismshadow/penguin-core/cli";
 import { registerHubCognitiveRoutes } from "./routes/hub-cognitive-routes.js";
@@ -193,11 +193,16 @@ function collectPersonaContributions(
     ],
     "PluginCliCommandsProvider.commands": [
       {
+        id: "use-ema.cli.act", key: "ema.act",
+        summary: { en: "Inspect or act in the current EMA scene", zh: "查看当前 EMA 场景或在其中行动" },
+        access: "member", tokenCaller: "session-driver", requiresProjectListing: true,
+      },
+      {
         id: "use-ema.cli.setup",
         key: "ema.setup",
         summary: {
-          en: "Inspect EMA, create a companion, manage Life and its allowance, select a Studio voice or bind a World",
-          zh: "查看 EMA 接入状态、创建伴侣、管理 Life 和零花钱、选择 Studio 音色或绑定世界",
+          en: "Inspect EMA, create a companion, manage autonomous turns and their budget, select a Studio voice or bind a World",
+          zh: "查看 EMA 接入状态、创建伴侣、管理自主活动和零花钱、选择 Studio 音色或绑定世界",
         },
         // Use request-scoped output, never capture the server's stdout during a
         // registration. The handler still requires an admin, including for inspect.
@@ -242,6 +247,7 @@ export class UseEmaPlugin {
   @Provide() personaRegistry!: EmaPersonaRegistry;
   @Provide() worldPluginRegistry!: EmaWorldPluginRegistry;
   @Bind("UseEmaRoutes.routes") routes!: Hono;
+  @Bind("use-ema.cli.act") act!: CliCommandCode;
   @Bind("use-ema.cli.setup") teacher!: CliCommandCode;
   private world!: WorldProcess;
 
@@ -269,19 +275,36 @@ export class UseEmaPlugin {
     const emaConfig = ensureEmaGlobalConfig({ dataRoot, emaDataDir });
 
     const world = this.world = new WorldProcess();
-    const room = new RoomProcess(world);
     const mounts = new DisposableStack();
     const senses = createSenseRuntime(emaConfig.configPath);
-    const life = new LifeHost(dataRoot, emaConfig, undefined, undefined, async (method, path, body) => {
+    const actors = new ActorHost(dataRoot, emaConfig, world.openScene, async (method, path, body) => {
       const res = await this.routes.request("/world/qqbot/" + path, {
         method, ...(body && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
       });
       return res.json();
     });
+    const room = new RoomProcess(world, id => {
+      const actor=actors.port(id);
+      if (!actor) return;
+      return {
+        room:actor.room, watch:actor.watch,
+        chat:async (words, scene, turnId, lookup) => {
+          if (actors.port(id)!==actor) throw Error("Room actor offline");
+          const body={id, projectId:"default_project", turnId, op:lookup?"status":"send",
+            ...(!lookup && {message:words, room:scene})};
+          const res=await this.routes.request("/persona/chat/receipt", {
+            method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify(body),
+          });
+          const result = await res.json() as {version?:number; turnId?:string};
+          if (!res.ok || result.version!==1 || result.turnId!==turnId) throw Error("Room chat receipt");
+          return result;
+        },
+      };
+    });
     let stopping: Promise<void> | undefined;
     const stop = () => stopping ??= (async () => {
       // Penguin can drain effects synchronously: initiate BOTH disconnects before awaiting anything.
-      const closing = [room.dispose(), world.dispose(), life.dispose()];
+      const closing = [room.dispose(), world.dispose(), actors.dispose()];
       try { await Promise.all(closing); }
       finally { mounts.dispose(); }
     })();
@@ -316,11 +339,15 @@ export class UseEmaPlugin {
       mounts.defer(() => mediaScratchpad.dispose());
       mounts.defer(closeAllBudgetLedgers);
       const companion = createCompanionRuntime({
-        lifeOwnsClock: id => life.ownsClock(id),
+        actors,
         dataRoot, emaConfig, worldClient: world, mediaScratchpad,
       });
+      actors.onClaim=id=>{
+        // A live persona can become managed after an activity timer was cached.
+        if (companion.activitySchedulers.has(id)) companion.getOrCreateActivityScheduler(id,emaConfig);
+      };
       mounts.defer(companion.dispose);
-      registerHubCognitiveRoutes(world, { companion, senses });
+      registerHubCognitiveRoutes(world, { companion, senses, actors });
       registerHubMemoryAndMemoRoutes(world, companion);
       registerHubStickerAndSurfRoutes(world, companion);
       await world.start({ dataRoot, configPath: emaConfig.configPath, entries: [...entries.values()] }, companion);
@@ -328,15 +355,16 @@ export class UseEmaPlugin {
         if (typeof code === "function") mounts.defer((code as BindRoom)(room.start));
       }
       const runtime = {
-        dataRoot, configPath: emaConfig.configPath, life, builtinPersonas, worldPlugins,
+        dataRoot, configPath: emaConfig.configPath, actors, builtinPersonas, worldPlugins,
         worldClient: world,
         getTtsSynthesizer: senses.refreshSensesFromConfig,
         checkProactiveOutboundBrake: companion.checkProactiveOutboundBrake,
       };
       this.routes = createUseEmaRoutes(runtime);
-      this.teacher = teacherCommand(runtime, world.adapters, life, this.usage);
+      this.act = actors.actions;
+      this.teacher = teacherCommand(runtime, world.adapters, actors, this.usage);
       effect(stop);
-      life.restore();
+      actors.restore();
       companion.start();
     } catch (error) {
       await stop();

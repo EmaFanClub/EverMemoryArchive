@@ -23,6 +23,7 @@ async function load(path) {
   return import("data:text/javascript;base64," + Buffer.from(compiled.outputFiles[0].contents).toString("base64"));
 }
 const { EmaRoomPlugin } = await load("../src/index.ts");
+const { launchPlan } = await load("../src/launcher.ts");
 const { RoomProcess } = await load("../../use-ema/src/children.ts");
 const fixture = String.raw`
 import { createServer } from 'node:http';
@@ -56,7 +57,7 @@ const hash=b=>createHash("sha256").update(b).digest("hex");
 const origin="http://localhost:55000";
 const headers={"x-ema-project":"sample","sec-fetch-site":"same-origin",origin,"x-ema-room":"1","content-length":"0"};
 
-async function room(t) {
+async function room(t,actor) {
   const dir=mkdtempSync(join(realpathSync(tmpdir()),"ema-cold-"));
   const env={...process.env};
   const home=join(dir,"EMA","HD0-Visit","slot");
@@ -71,7 +72,10 @@ async function room(t) {
     launcher:{runtime:"penguin-v1",path:entry,hash:hash(fixture),host:"sample-host"}};
   const save=()=>writeFileSync(endpoint+".workbench", JSON.stringify(pair));
   const starts=()=>existsSync(endpoint+".starts")?readFileSync(endpoint+".starts","utf8").length:0;
-  const plugin=new EmaRoomPlugin(), owner=new RoomProcess({bindRoom:()=>assert.fail("reality not enabled")});
+  const plugin=new EmaRoomPlugin(), owner=new RoomProcess({bindRoom:(_child,reality,bound)=>{
+    assert.equal(reality,undefined);
+    assert.ok(actor && actor===bound);
+  }},id=>id===descriptor.actor?actor:undefined);
   plugin.setup();
   const release=plugin.host(owner.start);
   const app=plugin.routes;
@@ -132,6 +136,18 @@ test("Penguin opens a paired cold room without a system runtime, exactly once",a
   assert.equal(home.starts(),1);
 });
 
+test("only an explicit local pair selects the bound actor, with no SSH fallback",async t=>{
+  const home=await room(t);
+  const {launcher,actor}=home.pair;
+  const plan=await launchPlan({...launcher,host:"@actor"},home.endpoint,actor);
+  assert.deepEqual(plan.args.slice(1,3),["--host","@actor"]);
+  assert.equal(plan.env.EMA_ROOM_LOCAL,"1");
+  assert.equal(plan.env.EMA_ROOM_ACTOR,actor);
+  assert.equal((await launchPlan(launcher,home.endpoint,actor)).env.EMA_ROOM_LOCAL,undefined);
+  await assert.rejects(home.owner.start(plan,home.port),/offline/);
+  assert.equal(home.starts(),0);
+});
+
 test("an answering stranger, a stale grant or tampered host never triggers a launcher",async t=>{
   const h=await room(t);
   assert.deepEqual(await (await h.call()).json(),{error:"home",stage:"startup"});
@@ -174,8 +190,8 @@ test("a child cannot acknowledge another port or poison the next open",async t=>
   assert.equal(h.starts(),2);
 });
 
-test("replacing a launcher checks the installed packs and preserves the pairing",async t=>{
-  const h=await room(t);
+test("a replacement @actor launcher opens the paired room without a remote shelf or SSH",async t=>{
+  const h=await room(t,{});
   const folder=dirname(h.endpoint);
   const entry=await buildHost(join(folder,"room-code","replacement"));
   const installed=join(folder,"installed");
@@ -201,7 +217,7 @@ test("replacing a launcher checks the installed packs and preserves the pairing"
   const update=(actor)=>spawnSync(process.execPath,[
     fileURLToPath(new URL("../tools/pair.mjs",import.meta.url)),
     "--project","sample","--visit","slot","--actor",actor,"--update-launcher",
-    "--launcher",entry,"--host","sample-host","--features","notice-visit,world-actions,world-attention,share-life",
+    "--launcher",entry,"--host","@actor","--features","notice-visit,world-actions,world-attention,share-life",
   ],{encoding:"utf8",timeout:15000,windowsHide:true});
   assert.equal(update("unbound").status,1);
   assert.deepEqual(pair(),h.pair);
@@ -211,6 +227,13 @@ test("replacing a launcher checks the installed packs and preserves the pairing"
   assert.deepEqual({...after,launcher:h.pair.launcher},h.pair);
   assert.equal(after.launcher.path,entry);
   assert.equal(after.launcher.hash,hash(readFileSync(entry)));
+  assert.equal(after.launcher.host,"@actor");
+  assert.equal(existsSync(h.endpoint+".library"),false);
+  await h.offline();
+  const opened=await h.call();
+  assert.equal(opened.status,200);
+  assert.equal(new URL((await opened.json()).url).port,String(h.port));
+  await h.owner.dispose();
   writeFileSync(join(installed,"world.ema-room"),"changed");
   assert.equal(update("example").status,1);
   assert.deepEqual(pair(),after);

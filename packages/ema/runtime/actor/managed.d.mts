@@ -1,0 +1,24 @@
+import type {ActorBinding, ActorEvent, WorldObjectRef} from "@prism-shadow/EverMemoryArchive";
+
+export type WorldObservation = {
+  valid?():boolean; submitted?():void;
+  act(id:string,...args:string[]):Promise<unknown>;
+  event:ActorEvent; offers:WorldObjectRef[]; contact?:string; outgoing?:boolean; facts?:unknown;
+};
+export type ActorPort = {
+  readonly directory:string;
+  readonly source:string;
+  readonly key:string;
+  input(ref:string, stage:string):void;
+  notice(world:string, valid:()=>boolean):()=>void;
+  world(request:object):Promise<{ok?:unknown;reason?:unknown;device?:unknown;delay?:unknown;frame?:unknown;stage?:unknown;id?:unknown}>;
+  refresh():void;
+  room(packet:object):Promise<unknown>;
+  watch(listener:(frame:object|null)=>void):()=>void;
+};
+
+export function startActor(home:string, binding:ActorBinding, observe:(view:WorldObservation)=>Promise<{
+    speech?:string; note?:string; postAttempted?:boolean;
+  }>, active:()=>boolean, report:(status:{activity:string;nextAt:number;attention:string;reason?:string})=>void,
+  fail:(reason:string)=>void, openScene:Function, channel?:unknown, idleUntil?:(now:number)=>number
+):Promise<ActorPort & {close():Promise<void>}>;

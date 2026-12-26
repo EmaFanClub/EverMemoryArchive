@@ -8,15 +8,15 @@ const core = "packages/ema/src/",
   host = "packages/use-ema/src/";
 const packages = {
   "use-ema": [
-    "宿主",
-    "在 Penguin 内运行 Studio、Teacher、Life、Actor 和记忆，持有 Room 与 World 子进程。",
-    "角色从前台队列进入模型；插件 setup 完成不代表每个角色已在线。",
+    "接入",
+    "把 EMA 接入 Penguin 宿主，装配角色与工坊，管理 World 和 Room 子进程。",
+    "use-ema 是接入包。插件安装或装配完成不代表每个角色已在线。",
     "boot",
   ],
   "ema-world-room": [
     "入口",
     "在工作台打开本机已配对的 Room。",
-    "房间工作台通过 UseEmaPlugin.rooms 取得启动函数，不管理 Life。",
+    "房间工作台通过 UseEmaPlugin.rooms 取得启动函数，不驱动角色。",
     "boot",
   ],
   "ema-world-qqbot": [
@@ -57,7 +57,7 @@ const packages = {
   ],
   ema: [
     "核心",
-    "提供认知、记忆、生活循环、World SDK、训练和命令行。",
+    "提供感知、注意力、Actor Session、记忆、World SDK、训练和命令行。",
     "核心声明契约，平台适配器由 World 加载。CLI 是客户端，不另起宿主。",
     "actor",
   ],
@@ -86,7 +86,13 @@ const contracts = [
   ["packages/ema-world-bilibili/src/media-sense.ts", "BilibiliMediaSenseResult", "world"],
   [core + "world-hub.ts", "SharedWorldHub", "boot"],
   [host + "world-ipc.ts", "WorldCalls HostCalls", "boot"],
-  [core + "life-cycle.ts", "LifePulse LifeOutcome LifePort", "life"],
+  [core + "cognition/attention.ts", "AttentionState", "attention"],
+  [core + "cognition/world-attention.ts", "VisibleChange AttentionEvidence AttentionSample AttentionOpportunity", "attention"],
+  [host + "services/actor-host.ts", "ActorStatus", "attention"],
+  ["packages/ema/runtime/actor/managed.d.mts", "ActorPort WorldObservation", "attention"],
+  [core + "world-state.ts", "WorldState", "world"],
+  [host + "services/actor-actions.ts", "Act", "actor"],
+  [host + "world-client.ts", "OpenScene", "world"],
   [core + "cognition/actor-session.ts", "ActorSession ActorAudience", "actor"],
   [core + "cognition/actor-memory.ts", "ActorMessage ActorScene", "memory"],
   [core + "cognition/actor-turn.ts", "ActorFrame ActorBinding", "actor"],
@@ -102,11 +108,8 @@ const contracts = [
 const code = (s) => "`" + s + "`";
 const link = (label, id) => `[${label}](#${id})`;
 const fileLink = (label, file) => `[${label}](../../${file})`;
-const at = (label, file, node) =>
-  fileLink(
-    label,
-    file + "#L" + (node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1),
-  );
+const lineOf = (node) => node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1;
+const at = (label, file, node) => fileLink(label, file + "#L" + lineOf(node));
 function table(names, rows) {
   const row = (cols) => "| " + cols.join(" | ") + " |";
   return [row(names), row(names.map(() => "---")), ...rows.map(row)].join("\n");
@@ -131,7 +134,7 @@ const provide = (m) =>
 const slotInfo = {
   "UseEmaPlugin.personas": "角色卡的元数据与素材工厂。被工坊收集，不是活跃角色列表。",
   "UseEmaPlugin.worlds": "World 元数据和已安装模块的来源。只有 World 子进程调用 createWorld 并挂载适配器。",
-  "UseEmaPlugin.rooms": "房间工作台接收 UseEma 提供的启动函数。工作台校验配对，UseEma 持有子进程。",
+  "UseEmaPlugin.rooms": "房间工作台接收宿主插件提供的启动函数。工作台校验配对，宿主持有子进程。",
   "PluginLibraryModule.cards": "插件库展示卡片，不会自动分配角色或启动服务。",
   "PluginLibraryModule.skills": "交给宿主的技能目录。技能注册与命令权限分开。",
   "PluginLibraryModule.workbenches": "工作台的名称与入口目录，供宿主展示。",
@@ -271,7 +274,8 @@ export function catalog(ctx) {
     const owned = modules.filter((m) => m.dir === dir);
     const accepts = owned.flatMap(received);
     const offered = types.filter((t) => t.dir === dir).map((t) => iface(t.name));
-    const manifest = fileLink("package.json", "packages/" + dir + "/package.json");
+    const file = "packages/" + dir + "/package.json";
+    const manifest = fileLink("package.json", file);
     add(
       "packages/" + dir,
       "包",
@@ -306,6 +310,7 @@ export function catalog(ctx) {
         "依赖：" + list(depends(p).map((q) => pkg(q.dir))),
         "被依赖：" + list(all.filter((q) => depends(q).includes(p)).map((q) => pkg(q.dir))),
       ),
+      { file, line: read(file).split("\n").findIndex((s) => /"name"\s*:/.test(s)) + 1 },
     );
   }
 
@@ -315,7 +320,7 @@ export function catalog(ctx) {
     "模块",
     page(
       "插件模块",
-      "按插件清单的 plugin.modules 列出可由宿主加载的模块。LifeHost 等服务由模块内部构造，不属于此清单。",
+      "按插件清单的 plugin.modules 列出可由宿主加载的模块。ActorHost 等服务由模块内部构造，不属于此清单。",
       "## 模块装配",
       table(
         ["模块", "包", "贡献槽"],
@@ -359,6 +364,7 @@ export function catalog(ctx) {
           link("全部模块", "modules"),
         ]),
       ),
+      { file: m.file, line: lineOf(declaration(m.file, m.name)) },
     );
   }
   const provider = (t) =>
@@ -372,7 +378,7 @@ export function catalog(ctx) {
   const inventoryRows = (items) =>
     table(
       ["接口", "声明包", "成员"],
-      items.map((t) => [iface(t.name), pkg(t.dir), t.node.members.length]),
+      items.map(({ name, dir, node }) => [iface(name), pkg(dir), (node.members ?? node.type?.members)?.length ?? "—"]),
     );
   add(
     "interfaces",
@@ -422,6 +428,7 @@ export function catalog(ctx) {
             .concat(link("接口索引", "interfaces")),
         ),
       ),
+      { file: t.file, line: lineOf(t.node) },
     );
   }
   const rows = [...slots].sort(([a], [b]) => a.localeCompare(b, "en"));
@@ -480,8 +487,8 @@ export function catalog(ctx) {
       ? "EMA 核心"
       : file.startsWith(host)
         ? "Penguin 宿主"
-        : file.startsWith("packages/ema/runtime/") || file.startsWith("packages/use-ema/life/")
-          ? "Life 适配器"
+        : file.startsWith("packages/ema/runtime/actor/")
+          ? "常驻角色"
           : "World 与房间";
     if (!sections.has(section)) sections.set(section, []);
     const reference = types.find((t) => t.name === name && t.file === file);

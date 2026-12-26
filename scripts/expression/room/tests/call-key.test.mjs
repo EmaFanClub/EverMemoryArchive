@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {initial,liveStage,perform} from '../scene/entry.mjs';
 import {contactView,proximity} from '../client/contact.mjs';
-import {signalPacket} from '../server/contact.mjs';
+import {receipt,signalPacket} from '../server/contact.mjs';
 
 function fixture(t){
   const prev=globalThis.document;
@@ -57,21 +57,25 @@ test('E right after a pair action drains an in-flight near cue and departure bef
   const f=fixture(t),{view,s}=f;
   s.house.present=true;
   let reply;
-  f.respond=x=>x.op==='call'?{ok:true,id:73,revision:x.revision,focus:'stay',cue:x.cue,remaining:8400}:
+  // A stay receipt leaves the camera alone; it says nothing about her next activity.
+  f.respond=x=>x.op==='call'?receipt({ok:true,id:73,revision:x.revision,focus:'stay',cue:x.cue,remaining:8000},x):
     new Promise(resolve=>{reply=resolve;});
   f.tick();f.tick();
   assert.deepEqual(f.sent.map(x=>x.op),['near']);
   s.house.local=true;
   const decision=view.call();
   assert.equal(view.calling,true);
-  reply({ok:true,id:72,revision:8,focus:'glance',cue:'beside',remaining:8000});
+  reply({ok:true,id:72,revision:8,focus:'glance',cue:'beside',remaining:3000});
   await drain();
   assert.deepEqual(f.sent.map(x=>x.op),['near','gone']);
   assert.equal(s.house.attention,undefined);
   reply({ok:true});await decision;
+  assert.equal(s.house.attention,undefined);
+  view.rendered(73);await drain();
   assert.deepEqual(f.sent.map(x=>x.op),['near','gone','call']);
   assert.equal(f.sent.at(-1).cue,'voice');
-  assert.match(view.label,/轨迹 #73.*继续手头的事/);
+  assert.match(view.label,/^轨迹 #73 .*未要求转头 · 演练画面不变$/);
+  assert.doesNotMatch(view.label,/继续手头的事|继续专注|看一眼|已响应/);
   assert.equal(view.calling,false);
 });
 

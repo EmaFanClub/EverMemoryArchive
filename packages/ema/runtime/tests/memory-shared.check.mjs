@@ -4,10 +4,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import {fixture} from "./fixture.mjs";
-import {read} from "../life/io.mjs";
+import {read} from "../io.mjs";
 
 test("shared cups and household effects survive two restores without a guest scheduling a turn",async()=>{
-  const d=await import("../life/dwelling.mjs");
+  const d=await import("../hd0/dwelling.mjs");
   let now=1797696200;
   let l=await fixture({now,clock:()=>now});
   const home=l.home,client=randomUUID();
@@ -20,8 +20,10 @@ test("shared cups and household effects survive two restores without a guest sch
   async function step(action){
     now++;
     assert.ok(l.question(now).allowed.includes(action),action);
-    l.brain=q=>({plan:{action,seconds:180,revision:q.habitat.revision},
-      usage:{cache_write:500,cache_read:20,output:18}});
+    l.respond=async view=>{
+      await view.act(action);
+      return {usage:{cache_write:500,cache_read:20,output:18}};
+    };
     await l.decide(now,()=>now);
     assert.equal(l.outcome,action);
   }
@@ -49,24 +51,24 @@ test("shared cups and household effects survive two restores without a guest sch
     await step("refill");
     assert.ok(!await change("drink"));
     assert.deepEqual(d.cups(l.dwelling),[100,0]);
-    assert.ok(d.finish(l,now,true));
+    assert.ok(d.finish(l.body,now,true));
     assert.deepEqual(d.cups(l.dwelling),[100,0]);
     await step("refill");
     now=l.dwelling.current.end;
-    assert.ok(d.finish(l,now));
+    assert.ok(l.advance_world(now,0));
     assert.deepEqual(d.cups(l.dwelling),[150,0]);
     assert.ok(!l.question(now).allowed.includes("refill"));
 
     await step("brew");
     now=l.dwelling.current.end;
-    assert.ok(d.finish(l,now));
+    assert.ok(l.advance_world(now,0));
     await step("drink");
     const end=l.dwelling.current.end;
     assert.ok(await change("refill"));
     assert.ok(!await change("refill"));
     assert.equal(l.dwelling.current.end,end);
     now=end;
-    assert.ok(d.finish(l,now));
+    assert.ok(l.advance_world(now,0));
     assert.deepEqual(d.cups(l.dwelling),[150,150]);
     assert.ok(!await change("refill"));
     assert.ok(await change("cook"));

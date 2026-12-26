@@ -1,11 +1,24 @@
 import { connect } from "../../../../packages/use-ema/src/fork-ipc.ts";
 
+// A local actor and real-world grants share one bidirectional fork channel.
+// A paired SSH viewer does not get an actor capability from this process.
+export function actorLink() {
+  let deliver;
+  const call=connect(process,{project:frame=>deliver?.(frame)});
+  return {
+    call,
+    subscribe(receive) { deliver=receive; return ()=>{deliver=null;}; },
+    signal:packet=>call("signal",packet),
+    chat:(words,scene,id,lookup)=>call("chat",words,scene,id,lookup),
+  };
+}
+
 // Only the validated Room launch binds these two methods. No credentials,
 // settings, management route or second WorldAccess instance in Room.
-export function openReality(enabled) {
+export function openReality(enabled, channel) {
   if (!enabled) return null;
   if (!process.connected) throw Error("现实世界由 UseEma 提供，请从工坊打开配对房间。");
-  const call = connect(process, {});
+  const call = channel??connect(process, {});
   return {
     read: () => call("read"),
     request: fields => call("request", fields),

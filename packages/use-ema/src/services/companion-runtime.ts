@@ -32,7 +32,7 @@ export function routeTupleKey(world: string | undefined, channelId: string): str
 }
 
 export interface CompanionRuntimeDeps {
-  lifeOwnsClock?: (personaId: string) => boolean;
+  actors?: import("./actor-host.js").Actors;
   dataRoot: string;
   emaConfig: EmaGlobalConfig;
   worldClient?: WorldClient;
@@ -109,15 +109,16 @@ export interface CompanionRuntime {
 export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRuntime {
   const { dataRoot, emaConfig, worldClient, mediaScratchpad } = deps;
 
+  const actors=deps.actors;
   const perception=new ContextPerception();
-  const responses=responseAccess((w,p)=>resolveTargetPersona(w,p),emaConfig.personasDir);
+  const responses=responseAccess((w,p)=>resolveTargetPersona(w,p),emaConfig.personasDir,actors);
   const batcherDbPath = path.join(emaConfig.world.dataDir, "input-batcher.sqlite");
   const inputBatcher = new SimpleEmaInputBatcher({
     dbPath: batcherDbPath,
     debounceMs: 1200,
     maxWaitMs: 3000,
     deferredAck: true,
-    attention: createInbox((world,preferred)=>resolveTargetPersona(world,preferred),emaConfig.personasDir),
+    attention: createInbox((world,preferred)=>resolveTargetPersona(world,preferred),emaConfig.personasDir,actors),
   });
 
   const microDreamCoordinators = new Map<string, EmaMicroDreamCoordinator>();
@@ -169,17 +170,22 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     options?: { startTimer?: boolean },
   ): EmaActivityScheduler | null => {
     const existing = activitySchedulers.get(personaId);
-    if (existing) {
+    const managed=actors?.ownsClock(personaId)===true;
+    if (existing && existing.deliveryOnly===managed) {
       if (options?.startTimer) existing.start();
       return existing;
     }
+    if (existing) {
+      existing.dispose();
+      activitySchedulers.delete(personaId);
+    }
     try {
       const scheduler = createCompanionActivityScheduler({
-        clockOwner: deps.lifeOwnsClock?.(personaId) ? "life" : "activity",
+        clockOwner: managed ? "actor" : "activity",
         personaId,
         personasDir: latestCfg.personasDir,
         globalCfg: latestCfg,
-        runtime: { dataRoot, configPath: emaConfig.configPath, worldClient },
+        runtime: { dataRoot, configPath: emaConfig.configPath, worldClient, actors },
         onActorWakeupCompleted: id => scheduleMicroDreamAfterBatch(personaId, id, latestCfg),
       });
       if (options?.startTimer) {
@@ -208,7 +214,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
         personaId,
         personasDir: latestCfg.personasDir,
         globalCfg: latestCfg,
-        runtime: { dataRoot, configPath: emaConfig.configPath, worldClient },
+        runtime: { dataRoot, configPath: emaConfig.configPath, worldClient, actors },
       });
       microDreamCoordinators.set(personaId, coordinator);
       return coordinator;
@@ -267,7 +273,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
           },
           latestCfg.personasDir,
           {
-            runtime: { dataRoot, configPath: emaConfig.configPath, worldClient },
+            runtime: { dataRoot, configPath: emaConfig.configPath, worldClient, actors },
             globalCfg: latestCfg,
           },
         );
@@ -326,7 +332,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
         enrichedBatch,
         latestCfg.personasDir,
         {
-          runtime: { dataRoot, configPath: emaConfig.configPath, worldClient },
+          runtime: { dataRoot, configPath: emaConfig.configPath, worldClient, actors },
           globalCfg: latestCfg,
           mediaScratchpad,
           pendingSelfSchedules,
@@ -469,7 +475,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     if (!scheduler) {
       return { accepted: false, reason: "no_scheduler" };
     }
-    if (scheduler.deliveryOnly) return { accepted: false, reason: "life_owned" };
+    if (scheduler.deliveryOnly) return { accepted: false, reason: "actor_owned" };
     const status = scheduler.getStatus();
     const fallbackRoute = status.pinnedRoute || status.lastActiveRoute;
     const channelId = event.channelId?.trim() || fallbackRoute?.channelId || "";
@@ -548,7 +554,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
   return {
     perceptionFor(id) {
       return {
-        observe: contextSink(id, resolveTargetPersona, emaConfig.personasDir, perception),
+        observe: contextSink(id, resolveTargetPersona, emaConfig.personasDir, perception, actors),
         ...responses.bind(id),
       };
     },

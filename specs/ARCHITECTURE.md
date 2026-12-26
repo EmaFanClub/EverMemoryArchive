@@ -1,18 +1,32 @@
 # EverMemoryArchive Architecture & Governance Specification
 
-This document is the top-level architectural map and engineering governance contract for the `EverMemoryArchive` monorepo.
+This document defines the behavior that EMA must preserve. Review interfaces against that behavior, not against the current package or process layout.
 
-For the **current implementation**, see [EMA Reference](../docs/reference/README.md). Update its [runtime guides](../docs/reference/maintain.md) alongside changes to startup, ownership, turn commits, or retirement of old paths. The reference describes code, not new invariants.
+## Actor and World
+
+**Design contract (G-1, `[Not in RFC]`).** An Actor is the continuing subject of experience and choice. A World is an environment the Actor can observe and affect. Neither is defined by a window, process or model connection.
+
+1. **One lived history per Actor.** The Actor carries experiences, concerns and unfinished actions across conversations and time alone. Recall can be selective, but a change of listener, channel or input source must not partition memory. If security requires that the Actor itself cannot know both sides, use separate Actors.
+2. **One origin, one reception.** The workbench WebUI's private chat, the home presented in Room and QQ are all Worlds. Workbench administration is not conversation. Preserve the originating World, conversation or scene, speaker or cause, time and identity of each event. The Actor receives each addressed message once. Batching, relaying, retrying or indexing it must not create a second message or change its origin.
+3. **One foreground, two reasons to think.** Addressed speech enters the foreground without having to qualify as a noteworthy background event. Perception retains witnessed changes. Attention decides whether and when they warrant an observation, and schedules regular observations as activities progress, even in solitude. Conversation and observation enter the same Actor Session, one turn at a time. An observation is not a message from a user.
+4. **The Actor decides; the World verifies.** The Actor may speak, request an action, continue an activity or remain silent. A reply belongs to the original conversation. Knowing whom to address does not grant permission to disclose, act or send. Check each permission separately. The responsible World verifies the target and current conditions, then advances authorized actions even between turns.
+5. **Archive what happened.** Preserve input provenance and link each outcome to its request. A turn can finish silently. The World confirms action start and completion separately; a channel confirms a send, and a viewer confirms display. No one receipt proves the others. An unknown outcome is not permission to retry. Results can inform later perception and recall without becoming new requests.
+
+**Review example.** “Wait for me” arrives once in WebUI and once in Room. A retry of the Room request still leaves two messages with distinct origins. A visitor turning up the lamp changes the scene without adding a third message. When a QQ group asks whether the Actor is free, the Actor can take the request into account without revealing it to the group.
+
+## Reading this specification
+
+[EMA Reference](../docs/reference/README.md) explains this contract and distinguishes it from the current implementation. It does not define additional invariants. Update its [runtime guides](../docs/reference/maintain.md) alongside changes to startup, ownership, turn commits, or retirement of old paths.
 
 - **Algorithmic and protocol invariants live in `rfcs/`** and are **cited, not duplicated**, here. When this document and a ratified RFC disagree, the RFC wins.
-- **VIL lives in the sibling repository** `../ema-specs/specs/` (relative to the repository root). Start with `main.vil` and `arch.vil`; see `life.vil` for Life and `impl-binds/index.vil` for implementation bindings. A binding does not mean a capability is enabled.
+- **VIL lives in the sibling repository** `../ema-specs/specs/` (relative to the repository root). Start with `main.vil` and `arch.vil`; see `life.vil` for the historical Life model and `impl-binds/index.vil` for implementation bindings. A binding does not mean a capability is enabled.
 - Any **non-trivial rule not yet specified in an RFC** is explicitly marked **`[Not in RFC]`** together with its **necessity**, **enforcement mechanism**, and whether it should be promoted into a future RFC.
 
 ---
 
-## 1. Authoritative Invariants (Cited from RFCs)
+## 1. Invariants cited from RFCs
 
-All core EMA cognitive, memory, training, world, and runtime invariants are defined in [`rfcs/`](../rfcs/README.md):
+The [RFC index](../rfcs/README.md) records the status of each document. Citing a draft or a proposal under review does not ratify it or override the Actor and World contract.
 
 | Domain                                       | Source RFC                                                            | Authoritative Invariants / Contracts                                                                                                                              |
 | -------------------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -43,16 +57,19 @@ All core EMA cognitive, memory, training, world, and runtime invariants are defi
 | `packages/ema-world-web` (`@penguinharness/ema-world-web`)           | Web Room World plugin (shared browser chatrooms & SSE)                                                                          | Depends on core SDK only; zero runtime npm deps                             |
 | `packages/ema-persona-*`                                             | Built-in Persona catalog plugins (`sakana`, `aoi-rei`)                                                                                     | Data + minimal registration only; zero runtime npm deps                     |
 
-### Runtime ownership: three mains
+### Current deployment and ownership
 
-- **UseEma** runs inside Penguin. Life, Actor Session, memory and Studio stay here.
-- **World** is one attached child. It owns the only WorldHub, all installed adapters and WorldAccess. The plugin routes calls over IPC; no HTTP server is started by the World CLI.
-- **Room** is an attached child started on demand for a paired device. The Room workbench contributes a launch binding, not a fourth process. UseEma retains both IPC channels and both children stop on disconnect.
+The deployment below describes where the work runs. A logical World need not have its own process. In particular, the optional shared Web chatroom is not the workbench's private conversation.
 
-### Life, World State & Room Vision
+- **Penguin** loads the `use-ema` plugin to host EMA. The actor's perception, attention, Actor Session and memory run in the host process, as does Studio.
+- **World** is one attached child. It owns the only WorldHub, the built-in HD0 simulation, all installed adapters and WorldAccess. The plugin routes calls over IPC; no HTTP server is started by the World CLI.
+- **Room** is an attached child started on demand for a paired device. The Room workbench contributes a launch binding, not a fourth process. The plugin holds both IPC channels in Penguin; each child stops when its channel disconnects.
 
-- **One writer.** [Life](../packages/ema/runtime/README.md) is a source runtime in `packages/ema`, not a plugin. UseEma acquires the SQLite writer lease for each managed actor and uses the TypeScript scheduler in `life-cycle.ts`. Text and room clients can observe the same World and request actions; the writer revalidates choices and commits changes with receipts. Opening a room does not start a second life.
-- **State is not sight.** A `WorldState` projection describes observable facts and available actions, not current pixels. The room can supply a fresh frame for an authorized Life observation (`eyes.mjs`) or a single conversation turn (`turn-perception.ts`). Choosing a view is not evidence that the Actor saw it. Only a validated frame actually used for that observation supports a claim of current sight.
+### Current scene and foreground execution
+
+- **One writer per archive.** [ActorRuntime](../packages/ema/runtime/actor/service.mjs) owns the SQLite lease in the Penguin host process. [HD0World](../packages/ema/runtime/hd0/world.mjs) owns the only mutable scene. It validates actions, advances physical work and publishes receipts without needing a Room heartbeat. The host commits the world checkpoint and actor progress together. Closing the viewer does not stop the actor.
+- **One foreground.** [Perception](../packages/ema/src/cognition/world-attention.ts) merges visible changes. [Attention](../packages/ema/runtime/actor/attention.mjs) schedules observation opportunities, not responses. [runObservation](../packages/use-ema/src/services/actor-runner.ts) uses the same foreground as dialogue. Penguin owns task execution and tool approval. Studio and observations expose [scene commands](../packages/use-ema/src/services/actor-actions.ts) for the task lifetime. Natural text is not parsed into commands. There is no second clock or model protocol for managed actors.
+- **State is not sight.** A `WorldState` projection describes observable facts and available actions, not current pixels. The room can supply a fresh frame for a single authorized conversation turn (`turn-perception.ts`). Choosing a view is not evidence that the Actor saw it. Only a validated frame actually used for that observation supports a claim of current sight.
 - **Memory is not sight.** If a local album is enabled, the Actor decides whether to keep a room frame it used. The copy stays on the device. Saving it does not authorize sharing it. Saved images, recollections and imagined scenes cannot establish what is visible now.
 
 ---
@@ -61,13 +78,13 @@ All core EMA cognitive, memory, training, world, and runtime invariants are defi
 
 The following rules are **not yet codified in RFC-0001..RFC-0009**. Each rule is explicitly tagged **`[Not in RFC]`** with why it is necessary, how it is enforced today, and whether it should be promoted into an RFC.
 
-### G-1 `[Not in RFC]` Foreground Autonomous Activities Must Run Through the Actor's Router Session
+### G-1 `[Not in RFC]` One Actor across Worlds
 
-- **Rule**: Any autonomous daytime activity that produces companion thoughts, world impressions, or proactive outreach (e.g., browsing social feeds, picking music, following up on a user promise) must execute inside the Actor's unified Router Session / cognition pipeline—not in disconnected one-off LLM calls with ad-hoc inline system prompts. Background compaction and dreaming remain isolated ephemeral workers per [RFC-0007](../rfcs/RFC-0007-dreaming-and-background-consolidation.md) (`foreground-route-session-non-blocking`).
-- **Why necessary**: Disconnected "shadow" LLM sessions lose `AGENTS.md` prefix continuity, drift out-of-character, omit `<OS>/<Action>` causal memory traces, and ignore active conversational promises made in chat (for example, failing to honor a user's recent preference change during autonomous browsing).
-- **Implementation**: Studio, Room, World and Life enter the same [foreground queue](../packages/use-ema/src/services/chat-session.ts) and [Actor Session](../packages/ema/src/cognition/actor-session.ts). The stable session key is `actorSession.id` in `chat-session.json`, not a model service ID. One cached transport is reused for compatible turns. A different audience, grant, identity, model or host, or a missing server session, requires rebuilding from [visible evidence](../packages/ema/src/cognition/actor-memory.ts), not a new actor. Private camera observations stay off the persistent transport.
-- **Evidence**: A World draft is not speech. The foreground and scheduled D₀ share the committed World inputs and acknowledged messages, including delayed device receipts. Room activity retains its own local evidence. Live memories enter the current observation, not the global persona prefix.
-- **Status**: Candidate for a future RFC (_Autonomous Activities & Proactive Rhythm_) or an amendment to RFC-0001 / RFC-0007.
+- **Rule and rationale**: Apply [Actor and World](#actor-and-world) to conversation and autonomous activity alike. A separate decision maker can miss prior promises or repeat a completed action. [Background consolidation](../rfcs/RFC-0007-dreaming-and-background-consolidation.md) may organize evidence but must not act as the Actor.
+- **Current enforcement**: Conversation and autonomous turns share a [foreground queue](../packages/use-ema/src/services/chat-session.ts) and [Actor Session](../packages/ema/src/cognition/actor-session.ts). The logical session can outlive the model connection. Private camera observations stay off the persistent transport.
+- **Origin**: [Workbench and Room](../packages/use-ema/src/studio-chat.ts) use the [same incoming record as QQ](../packages/use-ema/src/services/world-dispatch.ts), with distinct World/channel pairs: `webui` / `webui:chat` and `hd0` / `hd0:room`. Legacy `studio` / `studio:chat` records keep their original labels. Private turns are no longer mirrored to the [shared Web chatroom](../packages/ema-world-web/src/world.ts). An old index copy proves neither new input nor delivery there.
+- **Continuity**: [Bounded recall](../packages/ema/src/cognition/actor-memory.ts) follows the Actor, not the listener. The [foreground](../packages/use-ema/src/services/actor-runner.ts) can reuse a model handle across Worlds, but not across resets or changes of Actor instance, agent, project, authored identity, model, transport or installation grant. Turns with one-use media neither resume nor save a handle; they still belong to the same log. The audience filters in [draft RFC-0009](../rfcs/RFC-0009-memory-model.md) and P0 of [draft RFC-0010](../rfcs/RFC-0010-shared-identity.md) do not govern Actor recall.
+- **Status**: The behavioral contract applies now. A future protocol revision may specify how to enforce it.
 
 ### G-2 `[Not in RFC]` Dual-Track Cost Budget & Multimodal Sense Authorization
 

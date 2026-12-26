@@ -38,7 +38,7 @@ function setup() {
   const save = (patch:object = {}) => put(feed, {...data, ...patch});
   save();
   const studio = (ceiling?:number) => assembleActorTurn(dir, project, "message", now, {root, ceiling});
-  const clock = () => assembleActorTurn(dir, project, "clock", now, {root, deferMemory:true});
+  const clock = () => assembleActorTurn(dir, project, "clock", now, {root});
   return {studio, clock, grant, save, source:binding.source};
 }
 
@@ -63,28 +63,20 @@ it("Studio prepends only granted receipts without replacing recent dialogue, sce
   expect(input).not.toMatch(/!music|join_reading|上一轮问题/);
 });
 
-it("Life defers one snapshot and reports only the slice actually fitting residual UTF-8 bytes", () => {
+it("fits the same receipts for observations and messages, without rereading between fits", () => {
   const {clock, studio, save} = setup();
-  const base = clock()!;
-  expect(base.included).toEqual(["dialogue"]);
-  expect(base.memoryStats).toBeUndefined();
-  expect(base.context).not.toContain("join_reading");
-  expect(base.supplement!(1)).toBeUndefined();
-  const full = base.supplement!(4097)!;
+  const full = clock()!;
+  expect(full.context).toBe(studio()!.context);
   expect(full.episodeKey).toBe(studio()!.episodeKey);
-  expect(full.recentContext).toBe(base.context);
-  expect(full.recentContext).not.toContain("!music");
-  expect(full.context.endsWith("\n"+base.context)).toBe(true);
   expect(full.included).toEqual(["dialogue", "continuous"]);
-  const bytes = Buffer.byteLength(full.context) - Buffer.byteLength(base.context);
-  expect(bytes).toBe(full.memoryStats.bytes+1);
-  expect(base.supplement!(bytes-1)?.memoryStats.count).toBe(1);
-  const narrow = studio(Buffer.byteLength(base.identity)+Buffer.byteLength(base.context)+12)!;
-  expect(narrow.included).toEqual(["dialogue"]);
-  expect(narrow.memoryStats).toBeUndefined();
+  const bytes = Buffer.byteLength(full.context), base = Buffer.byteLength(full.recentContext!);
+  expect(bytes - base).toBe(full.memoryStats!.bytes+1);
+  expect(full.refit(bytes-1)?.memoryStats?.count).toBe(1);
+  expect(full.refit(base)?.included).toEqual(["dialogue"]);
+  expect(full.refit(base)?.context).toBe(full.recentContext);
   save({events:[]});
-  expect(base.supplement!(bytes)).toEqual(full);
-  expect(clock()!.supplement!(4097)).toBeUndefined();
+  expect(full.refit(bytes)?.context).toBe(full.context);
+  expect(clock()!.memoryStats).toBeUndefined();
 });
 
 it("does not report continuous memory on a foreign feed or expose a turn without a grant", () => {
@@ -93,7 +85,7 @@ it("does not report continuous memory on a foreign feed or expose a turn without
     save(patch);
     expect(studio()!.included).toEqual(["dialogue"]);
     expect(studio()!.memoryStats).toBeUndefined();
-    expect(clock()!.supplement!(4097)).toBeUndefined();
+    expect(clock()!.memoryStats).toBeUndefined();
   }
   save(); unlinkSync(grant);
   expect(studio()).toBeUndefined();

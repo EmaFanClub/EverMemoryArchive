@@ -13,11 +13,15 @@ export function resolveIdentity(id = "sakana-kawaii") {
     || !/^[\p{L}\p{N} ·]{1,32}$/u.test(label)) throw Error("Invalid resident");
   return Object.freeze({id,service,label});
 }
-export const residentIdentity=resolveIdentity(process.env.EMA_ROOM_ACTOR);
+const local=process.connected && process.env.EMA_ROOM_LOCAL==="1";
+const actor=process.env.EMA_ROOM_ACTOR;
+if(local && (!actor || !/^[a-zA-Z0-9_-]{1,80}$/.test(actor))) throw Error("Unknown resident");
+export const residentIdentity=local ? Object.freeze({id:actor,label:bindings[actor]?.label??actor}) : resolveIdentity(actor);
 
 // Non-interactive SSH sessions do not read the login shell profile. All
 // interpolated words come from resolveIdentity, never from a client request.
 export function residentNode(active=false) {
+  if (local) throw Error("Local Room has no SSH host");
   const {service}=residentIdentity;
   const check=active ? 'systemctl --user is-active --quiet '+service+'.service && ' : '';
   return 'cd "$HOME/.local/share/'+service+'/current" && '+check+

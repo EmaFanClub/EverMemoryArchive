@@ -24,7 +24,7 @@ const where={room:'同室',beside:'邻座',near:'近旁',voice:'声音'};
 // original cue remains immutable for verification against the reply.
 import {hd0Local,hd0Labels} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 const tracks=(focus,was,now)=>was===now||(focus==='listen'&&['near','beside'].includes(now));
-const choices={glance:'看一眼',listen:'分心听你说',stay:'继续手头的事'};
+const choices={glance:'看一眼',listen:'分心听你说',stay:'未要求转头'};
 
 export function contactView(api,current,liveRevision,toast,clock=()=>performance.now(),phase=()=>null,readLast=null,onRemark=null,entry=null){
   // Tied to this page, NOT to s (reset/return-to-live replaces the scene).

@@ -1,8 +1,7 @@
 import { provisionPersona } from "./services/provision-persona.js";
 import { sendPersonaChatMessage } from "./studio-chat.js";
 export { buildCompanionChatPrompt, assembleActorTurn, sendPersonaChatMessage } from "./studio-chat.js";
-export { runLifeActor } from "./services/life-actor.js";
-import { type SightReceipt } from "./services/turn-sight.js";
+import { privateOrigin, type SightReceipt } from "@prism-shadow/EverMemoryArchive";
 import {turnReceipt} from "./services/turn-receipts.js";
 import { roomView } from "./services/room-turn.js";
 /**
@@ -87,8 +86,7 @@ export {
 } from "./services/persona-store.js";
 export {
   getPersonaChatState,
-  prepareLifeDelivery,
-  parseCompanionChatReply,
+  prepareQQDelivery,
   resetPersonaChatState,
   type PersonaChatMessage,
   type PersonaChatSession,
@@ -493,10 +491,10 @@ export async function handleWorkbenchRequest(
   // the companion queue or create a greeting, model call, voice or motion.
   if (req.method === "POST" && routePath === "/persona/qq-screen") {
     const {readQQScreen}=await import("./services/qq-screen.js");
-    return {status:200,body:await readQQScreen(globalCfg,req.body,uri=>{
+    return {status:200,body:await readQQScreen(()=>resolveEmaConfig(runtime),req.body,uri=>{
       if (!runtime?.worldClient) throw Error("World offline");
       return runtime.worldClient.router.read(uri, { method: "GET" });
-    })};
+    },runtime?.actors)};
   }
   if (req.method === "POST" && routePath === "/persona/chat/receipt") {
     const b=(req.body||{}) as {id?:string; projectId?:string; turnId?:string; op?:string; message?:string; room?:unknown; channel?:unknown};
@@ -511,22 +509,26 @@ export async function handleWorkbenchRequest(
       const text=(m:PersonaChatMessage)=>m.text?.trim()||(m.action?.trim()?"（"+m.action.trim()+"）":"");
       const fetchPair=(key:string)=>{
         const messages=readSavedChat(id,personasDir)?.messages??[];
-        const i=messages.findIndex(m=>m.id==="msg_u_"+key&&m.role==="user"&&m.channel==="studio:chat");
-        if(i===-1)return;
-        const m=messages[i+1];
-        if(m?.role==="companion"&&m.speaker===id&&m.id==="msg_c_"+key&&m.channel==="studio:chat")
-          return {say:text(m)};
+        const i=messages.findIndex((input,index)=>{
+          if(input.id!=="msg_u_"+key||input.role!=="user")return false;
+          const origin=privateOrigin(input.world,input.channel),reply=messages[index+1];
+          return (origin==="hd0"||origin==="studio")&&reply?.role==="companion"&&
+            reply.speaker===id&&reply.id==="msg_c_"+key&&
+            reply.world===input.world&&reply.channel===input.channel;
+        });
+        if(i!==-1)return {say:text(messages[i+1])};
         return undefined;
       };
       const words=b.op==="send"?b.message!.trim():undefined;
       let eyes:SightReceipt|undefined;
+      // Keep the original nonce namespace. A text-only retry is still a Room turn.
       const receipt=await turnReceipt(path.join(personasDir,id),"studio:"+project,b.turnId,words,fetchPair,async key=>{
         const result=await sendPersonaChatMessage(id,words!,host,personasDir,{
           projectId:project,room:roomView(b.room),fromRoom:true,runtime,globalCfg,receiptKey:key,
           ...(b.channel?{viewChannel:{channel:b.channel,turn:b.turnId!,report:(v:SightReceipt)=>{eyes=v}}}:{}),
         });
         const saved=fetchPair(key);
-        if(!saved?.say)throw Error("Reply not committed");
+        if(!saved)throw Error("Reply not committed");
         return {say:saved.say, motion:result.motion, delivery:result.reply.delivery,
           voiceId:result.reply.text?.trim()?result.reply.id:undefined};
       });

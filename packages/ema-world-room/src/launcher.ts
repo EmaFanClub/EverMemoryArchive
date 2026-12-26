@@ -16,7 +16,7 @@ export async function launchPlan(program: Program, endpoint: string, actor: stri
   if (typeof actor !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(actor) ||
       program.runtime !== "penguin-v1" ||
       Object.keys(program).some(k => !["runtime","path","hash","host","assets","features"].includes(k)) ||
-      typeof program.host !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,126}$/.test(program.host) ||
+      typeof program.host !== "string" || program.host!=="@actor" && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,126}$/.test(program.host) ||
       typeof program.path !== "string" || !isAbsolute(program.path) ||
       typeof program.hash !== "string" || !/^[a-f0-9]{64}$/.test(program.hash)) throw Error("launcher");
   const entry = program.path;
@@ -52,6 +52,7 @@ export async function launchPlan(program: Program, endpoint: string, actor: stri
   const env: NodeJS.ProcessEnv = {
     ELECTRON_RUN_AS_NODE: "1", EMA_ROOM_ACTOR: actor, EMA_ROOM_VISIT_FILE: endpoint,
   };
+  if (program.host==="@actor") env.EMA_ROOM_LOCAL="1";
   // Do not inherit a developer's NODE_OPTIONS, room overrides or model credentials.
   for (const key of ["SystemRoot","SystemDrive","WINDIR","ComSpec","ProgramData","ProgramFiles","ProgramFiles(x86)",
     "LOCALAPPDATA","APPDATA","USERPROFILE","HOME","HOMEDRIVE","HOMEPATH","USERNAME","TEMP","TMP",

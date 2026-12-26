@@ -39,6 +39,15 @@ it('atomic session wins even if ancillary hooks fail; other persona/project and 
  expect((await turnReceipt(make().dir,"a",id,undefined,()=>undefined,run)).state).toBe("missing");
  expect((await turnReceipt(dir,"a","../x","text",read,run)).state).toBe("invalid");
 });
+it("recovers a committed gesture without replaying the motion or inventing speech",async()=>{
+ const {dir,rows,read,id}=make();let calls=0;
+ const send=()=>turnReceipt(dir,"garden",id,"点一下头就好",read,async key=>{
+   calls++;rows.set(key,{say:""});return {say:"",motion:{skill:"nod"}};
+ });
+ expect(await send()).toEqual({state:"done",recovered:false,say:"",motion:{skill:"nod"}});
+ expect(await send()).toEqual({state:"done",recovered:true,say:""});
+ expect(calls).toBe(1);
+});
 it('do not re-invoke failed work or steal a stale claim after a worker crash',async()=>{
  const {dir,read,id}=make();let count=0;
  const call=()=>turnReceipt(dir,"garden",id,"text",read,async()=>{count++;throw Error("timed out");});

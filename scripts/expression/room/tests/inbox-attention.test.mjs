@@ -115,7 +115,7 @@ import { fileURLToPath } from "node:url";
 const runtime = new URL("../../../../packages/ema/runtime/",import.meta.url);
 const resolver = new URL("tests/resolve.mjs",runtime);
 await import(resolver);
-const {selection,receipts,report,replyStatus} = await import(new URL("life/inbox.mjs",runtime));
+const {selection,receipts,report,replyStatus} = await import(new URL("actor/inbox.mjs",runtime));
 const {sharedRoute} = await import(new URL("../src/cognition/shared-moments.ts",runtime));
 
 function scratch(t) {
@@ -127,7 +127,7 @@ function scratch(t) {
 test("native inspector: a bare source checkout has no actor grant and cannot change a mode",t=>{
   const home=scratch(t);
   const r=spawnSync(process.execPath,["--no-warnings","--import",resolver.href,
-    fileURLToPath(new URL("life/inbox.mjs",runtime))],{
+    fileURLToPath(new URL("actor/inbox.mjs",runtime))],{
     cwd:home,env:{...process.env,HOME:home,USERPROFILE:home},encoding:"utf8",
     input:'{"mode":"arrival"}',timeout:10000,windowsHide:true,shell:false});
   assert.equal(r.status,0,r.stderr);

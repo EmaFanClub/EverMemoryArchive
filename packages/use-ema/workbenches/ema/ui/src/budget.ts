@@ -17,6 +17,7 @@ import type {
   BudgetSummaryPayload,
 } from "./types.js";
 
+import { hd0Labels } from "../../../../../ema/src/worlds/hd0-actions.js";
 import { allowanceUsd, USD_TO_RMB } from "../../../../src/currency.js";
 
 const CATEGORY_COLORS: Record<string, string> = {
@@ -242,25 +243,44 @@ export function toggleBudgetLedgerExpanded(): void {
   renderLedgerRows(state.budget?.summary?.recentEntries || []);
 }
 
-export async function loadLifeRhythmSummary(): Promise<void> {
-  const metaEl = document.getElementById("life-rhythm-meta");
-  const gridEl = document.getElementById("life-rhythm-grid");
-  const ticksEl = document.getElementById("life-recent-ticks");
+export async function loadActivitySummary(): Promise<void> {
+  const metaEl = document.getElementById("activity-rhythm-meta");
+  const gridEl = document.getElementById("activity-rhythm-grid");
+  const ticksEl = document.getElementById("activity-recent-ticks");
   if (!gridEl) return;
+  const id = state.currentId;
   try {
-    const res = await fetch(apiUrl("world/activity/status"));
+    const res = await fetch(apiUrl("world/activity/status?persona=" + encodeURIComponent(id)));
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    const personas = data?.personas || {};
-    const pid =
-      state.currentId && personas[state.currentId]
-        ? state.currentId
-        : Object.keys(personas)[0];
-    const p = pid ? personas[pid] : null;
+    if (state.currentId !== id) return;
+    const p = id && data?.personaId === id ? data.status : null;
     if (!p) {
       if (metaEl) metaEl.textContent = "暂未启用";
       gridEl.innerHTML = "";
       if (ticksEl) ticksEl.innerHTML = "";
+      return;
+    }
+    const render = (rows: Array<{label:string; val:string}>) => {
+      gridEl.innerHTML = rows.map(({label,val}) =>
+        `<div class="activity-stat-box"><span class="activity-stat-label">${escapeHtml(label)}</span><span class="activity-stat-val">${escapeHtml(val)}</span></div>`
+      ).join("");
+    };
+    if (p.actor) {
+      const a = p.actor;
+      const labels: Record<string,string> = {
+        online:"在线", paused:"已暂停", offline:"离线", starting:"启动中",
+        ready:"待命", deciding:"思考中", deferred:"稍后再看", blocked:"已暂停",
+        resting:"休息", reading:"读书", browsing:"浏览资料",
+      };
+      if (metaEl) metaEl.textContent = labels[a.state] ?? "状态未知";
+      render([
+        {label:"当前活动", val:labels[a.activity] ?? hd0Labels[a.activity] ?? "—"},
+        {label:"注意力", val:labels[a.attention] ?? "—"},
+        {label:"常规定时", val:fmtClock(a.nextAt * 1000)},
+        {label:"今日主动交流", val:`${p.personaSentTodayCount ?? 0} 轮`},
+      ]);
+      if (ticksEl) ticksEl.textContent = a.reason ? "原因：" + a.reason : "";
       return;
     }
     const reasonMap: Record<string, string> = {
@@ -285,7 +305,7 @@ export async function loadLifeRhythmSummary(): Promise<void> {
         ? `所在群聊：${p.pinnedRoute.label}`
         : `所在频道：${p.pinnedRoute?.channelId || "未绑定"}`;
     }
-    gridEl.innerHTML = [
+    render([
       { label: "下次醒来", val: nextStr },
       { label: "休息时间", val: quietStr },
       {
@@ -298,12 +318,7 @@ export async function loadLifeRhythmSummary(): Promise<void> {
         label: "自排期 / 日记",
         val: `${p.pendingSelfSchedulesCount ?? 0} 条 / ${p.journalCount ?? 0} 篇`,
       },
-    ]
-      .map(
-        (box) =>
-          `<div class="life-stat-box"><span class="life-stat-label">${escapeHtml(box.label)}</span><span class="life-stat-val">${escapeHtml(box.val)}</span></div>`,
-      )
-      .join("");
+    ]);
 
     const upcomingSchedules: Array<Record<string, unknown>> = Array.isArray(p.upcomingSelfSchedules)
       ? p.upcomingSelfSchedules.slice(0, 4)
@@ -316,7 +331,7 @@ export async function loadLifeRhythmSummary(): Promise<void> {
     const scheduleRows = upcomingSchedules.map((s) => {
       const kindLabel = kindMap[String(s.kind || "thought")] || "安排";
       const noteText = String(s.note || "").trim() || "待定";
-      return `<div class="life-tick-row"><span class="life-tick-main"><strong>[计划·${escapeHtml(kindLabel)}]</strong> ${escapeHtml(noteText)}</span><span class="life-tick-time">${escapeHtml(fmtClock(s.fireAtMs))}</span></div>`;
+      return `<div class="activity-tick-row"><span class="activity-tick-main"><strong>[计划·${escapeHtml(kindLabel)}]</strong> ${escapeHtml(noteText)}</span><span class="activity-tick-time">${escapeHtml(fmtClock(s.fireAtMs))}</span></div>`;
     });
 
     const ticks: Array<Record<string, unknown>> = Array.isArray(p.recentTicks)
@@ -348,7 +363,7 @@ export async function loadLifeRhythmSummary(): Promise<void> {
                 : "本轮未主动发言"
               : "醒来看了一眼，没有发消息"
             : rawTitle;
-        return `<div class="life-tick-row"><span class="life-tick-main"><strong>[${escapeHtml(statusTag)}]</strong> ${escapeHtml(preview)}</span><span class="life-tick-time">${escapeHtml(fmtClock(t.evaluatedAtMs))}</span></div>`;
+        return `<div class="activity-tick-row"><span class="activity-tick-main"><strong>[${escapeHtml(statusTag)}]</strong> ${escapeHtml(preview)}</span><span class="activity-tick-time">${escapeHtml(fmtClock(t.evaluatedAtMs))}</span></div>`;
       });
       ticksEl.innerHTML =
         scheduleRows.length > 0 || tickRows.length > 0
@@ -356,7 +371,10 @@ export async function loadLifeRhythmSummary(): Promise<void> {
           : `<div class="meta-label">暂无安排与近期动态</div>`;
     }
   } catch {
+    if (state.currentId !== id) return;
     if (metaEl) metaEl.textContent = "作息状态暂不可用";
+    gridEl.innerHTML = "";
+    if (ticksEl) ticksEl.innerHTML = "";
   }
 }
 

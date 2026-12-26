@@ -64,7 +64,7 @@ export interface ActivitySchedulerOptions {
   allowInterimWakes?: boolean;
   store: EmaActivityStore;
   policy?: Partial<QuietPolicyConfig>;
-  /** Omit when Life owns the clock. Receipts and delivery checks remain available. */
+  /** Omit when attention owns the clock. Receipts and delivery checks remain available. */
   runIdleWakeupInActorSession?: (
     input: IdleWakeupActorSessionInput,
   ) => Promise<IdleWakeupActorSessionOutcome>;

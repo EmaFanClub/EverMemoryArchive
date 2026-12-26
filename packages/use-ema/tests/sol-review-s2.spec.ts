@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   loadOrCreateCognitiveState,
   saveCognitiveState,
+  publicSpeech,
   syncCompanionAgentState,
 } from "@prism-shadow/EverMemoryArchive";
 import {
@@ -13,7 +14,6 @@ import {
   resolveEmaConfig,
   updatePersonaProfile,
 } from "../src/module.js";
-import { parseCompanionChatReply } from "../src/services/chat-session.js";
 
 describe("Sol-Review Wave S2 Reliability Regressions (packages/use-ema)", () => {
   let tmpDir = "";
@@ -77,9 +77,8 @@ describe("Sol-Review Wave S2 Reliability Regressions (packages/use-ema)", () => 
   });
 
   it("allows silent companion replies when tool calls already posted outbound messages", () => {
-    const parsed = parseCompanionChatReply("", { allowSilent: true });
-    expect(parsed.text).toBe("");
-    expect(parsed.os).toBe("");
+    expect(publicSpeech("")).toBe("");
+    expect(publicSpeech("<OS>只留给自己的话</OS>")).toBe("");
   });
 
   it("validates connector and defaultPersona on POST /world-config", async () => {

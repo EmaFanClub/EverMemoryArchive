@@ -1,18 +1,19 @@
 import { openTextWorld } from "./services/text-world.js";
-import { textWorldHint, textWorldEnvelope, type WorldState } from "@prism-shadow/EverMemoryArchive";
+import { textWorldHint, type ActionReceipt, type WorldState } from "@prism-shadow/EverMemoryArchive";
 import {privateLens} from "./services/private-lens.js";
-import {dialogueSightHint,finishWithSight,type SightReceipt} from "./services/turn-sight.js";
-import { roomEnvelope, roomHint, sleepRequestHint, roomView, type RoomView, type RoomMotion } from "./services/room-turn.js";
-import { DELIVERY_HINT, studioEnvelope } from "./services/delivery.js";
+import {dialogueSightHint,sightTool,type SightReceipt} from "@prism-shadow/EverMemoryArchive";
+import { roomAction, roomHint, roomView, type RoomView, type RoomMotion } from "./services/room-turn.js";
+import { DELIVERY_HINT, isDelivery, type Delivery } from "./services/delivery.js";
 import { dialogueLines, runForeground } from "./services/actor-runner.js";
+import { receivedMessage } from "./services/world-dispatch.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { actorBinding, sharedPrivateTurn, sharedHint, readSharedMark, formatWorldLocalTimeContext, formatBatchToXml, type EmaInput } from "@prism-shadow/EverMemoryArchive";
-import { assertSafeId, getPersonasDir, warnNonFatal, type WorkbenchHost } from "./shared.js";
+import { actorBinding, privateOrigin, sharedPrivateTurn, sharedHint, formatWorldLocalTimeContext, formatBatchToXml, type EmaInput } from "@prism-shadow/EverMemoryArchive";
+import { assertSafeId, getPersonasDir, type WorkbenchHost } from "./shared.js";
 import { noteTurn } from "./services/trajectory-store.js";
 import { recordSessionBudgetSpend } from "./services/budget-ledger.js";
 import { personaExists } from "./services/persona-store.js";
-import { ChatArchiveError, enqueueCompanionTurn, parseCompanionChatReply, type PersonaChatMessage, type PersonaChatSession } from "./services/chat-session.js";
+import { ChatArchiveError, enqueueCompanionTurn, type PersonaChatMessage, type PersonaChatSession } from "./services/chat-session.js";
 import { assembleActorTurn, resolveActorContext, type ActorOptions } from "./services/actor-context.js";
 export { assembleActorTurn } from "./services/actor-context.js";
 
@@ -28,15 +29,15 @@ export function buildCompanionChatPrompt(options: {
   nowMs?: number;
 }): string {
   const { charName, history, currentBatch, noStageBrackets = false, nowMs = Date.now() } = options;
-  const primaryWorld = currentBatch[0]?.world || "studio";
-  const isExternalIm = primaryWorld !== "studio";
-  const world = !options.room && currentBatch.length === 1 && primaryWorld === "studio" &&
-    currentBatch[0]?.partId === "studio:chat" && currentBatch[0]?.sender.id === "player"
-    ? options.privateWorld : undefined;
-  const omitStageBrackets = noStageBrackets || isExternalIm || !!world;
+  const first = currentBatch[0];
+  const primaryWorld = first?.world || "webui";
+  const channel = first?.partId;
+  const origin = currentBatch.length === 1 && first?.sender.id === "player"
+    ? privateOrigin(first.world, channel) : undefined;
+  const world = !options.room && (origin === "webui" || origin === "studio") ? options.privateWorld : undefined;
+  const omitStageBrackets = noStageBrackets || !origin || !!world;
 
   // Legacy standalone prompts carry a display name, not necessarily a persona ID.
-  const channel = currentBatch[0]?.partId;
   const speaker = options.personaId ?? history?.find(m =>
     m.role === "companion" && m.world === primaryWorld && m.channel === channel)?.speaker;
   const recentHistory = history?.length && channel ? dialogueLines(
@@ -54,16 +55,10 @@ export function buildCompanionChatPrompt(options: {
     `### 当前收到的外部世界输入 (RFC-0001 XML)`,
     currentInputXml,
     ``,
-    currentBatch.every((m) => m.world === "studio") ? DELIVERY_HINT : "",
-    currentBatch.length === 1 && primaryWorld === "studio" ? roomHint(options.room) : "",
-    world ? textWorldHint(world) + "\n保持自然对话，不写舞台指示，不把状态清单念给对方。严格按下面两行格式回复：" :
-    (options.room && primaryWorld === "studio" && currentBatch.length === 1)
-      ? "仅限上面列出的现场能力。仍按下列两行结构回应。第二行是纯说话的形式，若你决定实际行动，在 Action 开标签上加一个 skill 属性；不调用外部工具，不把台词当执行结果。"
-      : `请直接回应对方（当前为无工具对话模式：若无法实际创建定时器或后台任务，请如实说明，绝不空口承诺“过几分钟准时发消息”），严格按以下两行格式输出：`,
-    `<OS>你此刻的第一人称内心真实想法（1句话，用“我”自称）</OS>`,
-    omitStageBrackets
-      ? `<Action>直接写出要发给对方的自然中文口语回复（禁止使用括号动作描写、禁止书面分号长句或客服式自我介绍，像真人在聊天软件里自然接话）</Action>`
-      : `<Action>（1句简短的神态或动作描写）你的实际回话台词</Action>`,
+    origin ? DELIVERY_HINT : "",
+    origin === "hd0" || origin === "studio" ? roomHint(options.room) : "",
+    world && textWorldHint(world),
+    omitStageBrackets ? "直接自然地回复，不写舞台旁白。行动以工具回执为准。" : "直接自然地回复。",
   ]
     .filter(Boolean)
     .join("\n");
@@ -93,6 +88,21 @@ export async function sendPersonaChatMessage(
   if (!personaExists(safeId, personasDir)) {
     throw new Error(`Persona '${safeId}' not found.`);
   }
+  const actors=options?.runtime?.actors;
+  const port=actors?.port(safeId);
+  const ref=crypto.randomUUID();
+  const key = options?.receiptKey ?? ref;
+  const room = roomView(options?.room);
+  // A Room receipt can carry words without sharing a scene. Neither the
+  // sender nor the message body can supply a route or grant a tool.
+  const fromRoom = options?.fromRoom === true || options?.room != null;
+  const input: EmaInput = {
+    id: `msg_u_${key}`, timestamp: Date.now(), content: userMessage.trim(),
+    ...(fromRoom ? { world:"hd0", partId:"hd0:room" } : { world:"webui", partId:"webui:chat" }),
+    sender: { id:"player", name:"用户" }, metadata: { targetPersona: safeId },
+  };
+  const route = { world: input.world, channel: input.partId };
+  port?.input(ref,"queued");
   return enqueueCompanionTurn(safeId, async () => {
     const personaPath = path.join(personasDir, safeId);
     const startedIn = fs.statSync(personaPath, { bigint: true, throwIfNoEntry: false });
@@ -100,27 +110,18 @@ export async function sendPersonaChatMessage(
     const ctx = await resolveActorContext(safeId, personasDir, options, host);
     const { charName, chat, directory, projectId:project } = ctx;
     const nowMs = Date.now();
-    // A Studio reply is displayed here. World mail goes through the World
-    // dispatcher: formatting a draft must never confirm external delivery.
-    const userMsg = {
-      id: `msg_u_${options?.receiptKey ?? nowMs}`, role:"user", speaker:"player",
-      text:userMessage.trim(), at:new Date(nowMs).toISOString(),
-      world:"studio", channel:"studio:chat", senderId:"player", senderName:"用户",
-    } satisfies PersonaChatMessage;
-    const room = roomView(options?.room);
-    const life = options?.runtime?.life;
-    const status = life?.status(safeId).state;
+    const status = actors?.status(safeId).state;
     const managed = status !== undefined && status !== "unmanaged";
-    const root = managed ? life?.space(safeId) : undefined;
+    const root = managed ? actors?.space(safeId) : undefined;
     // A missing managed grant must not fall through to another installation's actor.
     const actor = !managed || root
       ? assembleActorTurn(directory, project, "message", nowMs, { root, log:chat, offline: managed && status !== "online" })
       : undefined;
-    // A private text turn is not a visit.
-    const isText = actor && !options?.fromRoom && !options?.room && !options?.viewChannel;
-    const textTurn = isText && !managed
-      ? await openTextWorld(directory, project, userMsg.id) : undefined;
-    const previous = textTurn && chat.messages.filter(m => m.world === userMsg.world && m.channel === userMsg.channel).at(-1);
+    // A missing or rejected scene must not fall back to the private text tools.
+    const isText = actor && !fromRoom && !options?.viewChannel;
+    const textTurn = isText ? await openTextWorld(directory, project, input.id,
+      managed ? () => actors?.port(safeId) : undefined) : undefined;
+    const previous = textTurn && chat.messages.filter(m => m.world === route.world && m.channel === route.channel).at(-1);
     const receipt = previous?.role === "companion" && previous.speaker === safeId ? previous.worldReceipt : undefined;
     const priorAction = textTurn && receipt && receipt.world === textTurn.frame.world &&
       receipt.id && /^[a-zA-Z][a-zA-Z0-9_.:-]{0,63}$/.test(receipt.id)
@@ -129,10 +130,7 @@ export async function sendPersonaChatMessage(
         receipt.stage === "rejected" ? "未执行" : "未确认") + "。以本轮状态为准，不自动重做。" : "";
     const incomingPrompt = buildCompanionChatPrompt({
       charName,
-      currentBatch: [{
-        id: userMsg.id, world: userMsg.world, partId: userMsg.channel, content: userMsg.text,
-        timestamp: nowMs, sender: { id: userMsg.senderId, name: userMsg.senderName },
-      }],
+      currentBatch: [input],
       room,
       privateWorld:textTurn?.frame,
       noStageBrackets: !!room || ctx.noStageBrackets,
@@ -140,90 +138,75 @@ export async function sendPersonaChatMessage(
     });
     const linked = actor?.shared?.length ? actorBinding(directory, project, "studio:chat", root) : undefined;
     const shared = linked ? sharedPrivateTurn(linked, {at:nowMs,inputs:[
-      {id:userMsg.id,at:nowMs,sender:"player",content:userMsg.text}
+      {id:input.id,at:input.timestamp,sender:input.sender.id,content:input.content}
     ]}) : undefined;
     const channel=options?.viewChannel;
     // A managed actor has no standalone camera grant or resident allowance.
     const lens=!managed&&actor&&channel&&room?.awareness&&
       !["sleep","shower","wash"].includes(room.doing??"")&&
       !["sleep","shower","wash"].includes(room.activity)
-      ? await privateLens({channel:channel.channel,actorId:safeId,turn:channel.turn,project,directory,actor,
-          question:userMessage.trim(),actions:room.actions,context:{
-            scene:JSON.stringify({you:room.fish,doing:room.doing??room.awareness.activity,other:room.seat,
-              otherActivity:room.activity,phase:room.phase,feedback:room.feedback}),
-            rules:[
-              "现场线索不等于亲眼看见。动作由你发起，不把对方请求反过来理解。不把观察当成互动许可。自己发起共同活动要等确认。",
-              sleepRequestHint(room),
-              "仅在愿意时选行动。focus 可选 stay、glance、listen，可和 skill 同时出现。skill 和 goal 不可同时写。",
-              room.goals?.length?"如想先结束当前活动再行动，另可选 goal："+room.goals.join("/")+"。":"",
-              room.feedback&&["preparing","acting"].includes(room.feedback.status)?'想撤回正在执行的目标可写 goal="cancel"。':"",
-              room.pending?'上一条邀请 '+room.pending+' 仍在等回应。只有对方明确答应、你也愿意才写 answer="accept"，拒绝则 decline；不与 skill 并用。':"",
-              room.requested?'这次不主动发起新的亲近；仅当本轮对方明确请求而你也同意时才能写对应 skill 和 reply="request"。':"",
-            ].filter(Boolean).join("\n"),
-            compact:(left:number)=>actor.refit(left)?.context,
-          }}) : undefined;
+      ? await privateLens({channel:channel.channel,actorId:safeId,turn:channel.turn,project,directory}) : undefined;
+    const sight=lens && sightTool(lens);
+    let motion: RoomMotion | undefined;
+    let delivery: Delivery | undefined;
+    let worldReceipt: ActionReceipt | undefined;
+    async function act(id:string,...args:string[]) {
+      if (!id) {
+        const frame = !worldReceipt && textTurn?.frame;
+        const scene = room ?? (frame ? {self:frame.self,objects:frame.objects,offers:frame.offers} : undefined);
+        return { scene, motion, delivery, worldReceipt };
+      }
+      if (id==="sight") return sight?.look(...args);
+      if (id==="invite") return shared?.invite(args[0],args[1],...args.slice(2));
+      if (args.length) return;
+      if (id.startsWith("cue.")) {
+        const cue=id.slice(4);
+        if (!isDelivery(cue)) return;
+        delivery=cue;
+        return {stage:"queued", delivery};
+      }
+      if (room) {
+        const requested=roomAction(room,id,motion);
+        if (!requested) return;
+        motion=requested;
+        return {stage:"queued", motion};
+      }
+      if (textTurn && !worldReceipt && textTurn.frame.offers.some(o=>o.id===id)) {
+        worldReceipt=await textTurn.choose(id);
+        return worldReceipt;
+      }
+      return;
+    }
     const observation = incomingPrompt + (actor ? [
       isText && !textTurn ? "\n本轮暂时没有实时世界回执。旧经历仅供回忆，不据此声称正在执行或已做成新的行动。可以正常聊天。" : "",
       priorAction, sharedHint(shared,"private"),
       lens ? "\n" + dialogueSightHint(lens) : room ? "\n这轮只有现场线索，没有实时画面。不要据此推断自己永远不能看。" : "",
     ].join("") : "");
-    const {res, commit} = await runForeground(ctx, {
-      world: userMsg.world, channel: userMsg.channel,
-      prompt: actor ? actor.context + "\n\n" + observation : observation,
-      frame: actor && {fence:actor.fence, valid:actor.valid, episodeKey:actor.episodeKey,
-        recentPrompt:actor.recentContext && actor.recentContext + "\n\n" + observation},
+    const {res, commit, note} = await runForeground(ctx, {
+      ...route, act, transient: !!lens,
+      prompt: observation, frame: actor,
     });
-    let rawModelOutput = res.text;
-    let keepTransport = true;
+    if (sight?.receipt) channel?.report(sight.receipt);
     const usedModel = ctx.transport.kind === "host" ? undefined : {provider: ctx.provider, modelId: ctx.modelId};
     if (usedModel) recordSessionBudgetSpend({
       personaId: safeId, personasDir, track:"essential", category:"chat_reply",
-      world:"web", provider:ctx.provider, model:ctx.modelId, metrics:res.metrics,
-      summary: `对话回复：${userMessage.trim().slice(0, 40)}`, trigger:"user_request",
+      world:input.world, provider:ctx.provider, model:ctx.modelId, metrics:res.metrics,
+      summary: `对话回复：${input.content.slice(0, 40)}`, trigger:"user_request",
     });
 
-    // Resolve the observation inside the already claimed turn. No new input,
-    // shared mark, history entry, action or speech for the intermediate step.
-    if(lens){
-      const draft=readSharedMark(rawModelOutput,shared).text;
-      const resolved=await finishWithSight(draft,lens);
-      if(resolved.raw!==draft){
-        rawModelOutput=resolved.raw;
-        // The planning session contains an unspoken draft, not the final turn.
-        // Drop only its transport handles. The next call projects the committed
-        // private dialogue; never replay a failed choice or store a frame.
-        keepTransport = false;
-      }
-      if(resolved.eyes)channel?.report(resolved.eyes);
-    }
-    const update = actor ? readSharedMark(rawModelOutput,shared) : {text:rawModelOutput,mark:undefined};
-    // Redaction is for display only. A control mark embedded inside an
-    // attribute must not splice an invalid intent into a valid choice.
-    const intact = rawModelOutput === update.text || (update.mark !== undefined &&
-      rawModelOutput.startsWith(update.text) && /^\s*<Shared:[0-9a-f]{12}>[^<>]+<\/Shared>\s*$/u
-        .test(rawModelOutput.slice(update.text.length)));
-    const textSelection = !room
-      ? textWorldEnvelope(update.text, intact ? textTurn?.frame : undefined) : undefined;
-    const embodied = roomEnvelope(textSelection?.raw ?? update.text, room);
-    const envelope = studioEnvelope(embodied.raw);
-    const parsed = parseCompanionChatReply(envelope.raw);
-    // Validate actual speech before consuming a turn. An uncertain response
-    // is not evidence of success, nor a reason to re-run a model or command.
-    const worldReceipt = textTurn && textSelection?.choice
-      ? await textTurn.choose(textSelection.choice) : undefined;
+    // Task completion and speaking are different events. A silent turn
+    // still advances the cursor and can have its own motion or receipt.
     const replyMsg: PersonaChatMessage = {
       ...(worldReceipt ? { worldReceipt: {
-        ...worldReceipt, label:textTurn?.frame.offers.find(o => o.id === worldReceipt.id)?.label,
+        ...worldReceipt, label:textTurn?.frame.offers.find(o => o.id === worldReceipt?.id)?.label,
       } } : {}),
-      id: `msg_c_${options?.receiptKey ?? Date.now()}`,
+      id: `msg_c_${key}`,
       role: "companion",
       speaker: safeId,
-      world: userMsg.world,
-      channel: userMsg.channel,
-      os: parsed.os,
-      action: parsed.action,
-      ...(envelope.delivery ? { delivery: envelope.delivery } : {}),
-      text: parsed.text,
+      ...route,
+      ...(note ? { os: note } : {}),
+      ...(delivery ? { delivery } : {}),
+      text: res.text,
       at: new Date().toISOString(),
     };
 
@@ -232,27 +215,16 @@ export async function sendPersonaChatMessage(
     if (!currentDir || currentDir.dev !== startedIn.dev || currentDir.ino !== startedIn.ino) {
       throw new ChatArchiveError("changed");
     }
-    const latestChat = commit(latest => latest.messages.push(userMsg, replyMsg), keepTransport);
-    if (shared) shared.commit(update.mark,!!replyMsg.text?.trim(),Date.now());
-    noteTurn(directory, { world: "studio", channel: "studio:chat", kind: "chat",
-      started: nowMs, ended: Date.now(), received: 1, posted: 1, shown: 0, preview: false, failed: false }, res.toolCalls);
-    try {
-      await options?.runtime?.worldClient?.recordStudioTurn({
-        personaId: safeId,
-        personaName: charName,
-        userText: userMsg.text,
-        companionText: replyMsg.text || replyMsg.action || "",
-        timestamp: nowMs,
-      });
-    } catch (err) {
-      warnNonFatal("chat-send", err);
-    }
+    const latestChat = commit(latest => latest.messages.push(receivedMessage(input, nowMs), replyMsg));
+    shared?.finish(!!replyMsg.text?.trim(),Date.now());
+    noteTurn(directory, { ...route, kind: "chat",
+      started: nowMs, ended: Date.now(), received: 1, posted: res.text ? 1 : 0, shown: 0, preview: false, failed: false }, res.toolCalls);
 
     return {
       reply: replyMsg,
-      ...(embodied.motion ? { motion: embodied.motion } : {}),
+      ...(motion ? { motion } : {}),
       chat: latestChat,
       ...(usedModel ? { model: usedModel } : {}),
     };
-  }, personasDir);
+  }, personasDir).finally(()=>port?.input(ref,"done"));
 }

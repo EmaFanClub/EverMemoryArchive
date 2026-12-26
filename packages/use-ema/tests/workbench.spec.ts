@@ -439,7 +439,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       );
       expect(wc.status).toBe(200);
       expect((wc.body as any).server.online).toBe(true);
-      expect((wc.body as any).server.activeWorlds).toEqual(["channel", "web"]);
+      expect((wc.body as any).server.activeWorlds).toEqual(["channel", "hd0", "web"]);
 
       const probe = await handleWorkbenchRequest(
         {
@@ -821,7 +821,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
           live: { qqbot: { gatewayState: string } | null };
         };
         expect(cfgJson.worldPlugins.map((w) => w.worldId)).toEqual(["qqbot"]);
-        expect(cfgJson.server.activeWorlds).toEqual(["channel", "qqbot"]);
+        expect(cfgJson.server.activeWorlds).toEqual(["channel", "hd0", "qqbot"]);
         expect(cfgJson.live.qqbot?.gatewayState).toBe("idle");
 
         // Live probe failure surfaces actionable inline error without connecting

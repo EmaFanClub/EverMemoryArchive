@@ -1,34 +1,36 @@
-<figure class="map processes" aria-label="UseEma 是父入口，World 和 Room 是同级子进程">
+<figure class="map processes" aria-label="Penguin 宿主持有 World 和 Room 两个同级子进程">
   <figcaption>
-    <strong>三个 main · 每个框一个进程</strong>
+    <strong>一个宿主，两个同级子进程</strong>
     <span>随插件启动</span>
     <span class="launch">按需启动</span>
   </figcaption>
   <div class="lanes">
     <div class="proc parent">
-      <strong><svg aria-hidden="true"><use href="#i-layers" /></svg>UseEma · 父入口</strong>
-      <div>Penguin 宿主内的插件</div>
+      <strong><svg aria-hidden="true"><use href="#i-layers" /></svg>Penguin 宿主 · 父进程</strong>
+      <div>接入包 <a href="#packages/use-ema">use-ema</a> 的插件入口</div>
       <div>{{UseEmaPlugin.setup}}</div>
-      <div class="room-route">Life · Actor Session · 记忆</div>
+      <div class="room-route"><a href="#perception">持续感知</a> → <a href="#attention">注意力</a></div>
+      <div><a href="#actor">Actor Session</a> · <a href="#memory">记忆</a></div>
       <div>Companion · Studio · Teacher</div>
       <div class="room-route">{{ownChild}} · 持有两个子进程</div>
     </div>
     <div class="lane">
-      <div class="edges"><span>启动 World</span><span class="reverse">入站与回执</span></div>
+      <div class="edges"><span>场景命令</span><span class="reverse">变化 · 回执</span></div>
       <div class="proc">
         <strong><svg aria-hidden="true"><use href="#i-world" /></svg>World · 子进程</strong>
         <div>{{boot}} · WorldHub</div>
-        <div>QQ、Bilibili、Web、Real 等适配器</div>
+        <div>{{HD0World}} · 动作、进度与设备</div>
+        <div>QQ、Bilibili、Web、Real 等</div>
       </div>
     </div>
     <div class="lane">
-      <div class="edges"><span class="launch">打开 Room</span><span class="reverse launch">就绪 · 申请与读取</span></div>
+      <div class="edges"><span class="launch">实况投影</span><span class="reverse launch">在场 · 动作请求</span></div>
       <div class="proc">
         <strong><svg aria-hidden="true"><use href="#i-chat" /></svg>Room · 子进程</strong>
         <div><code>start.mjs</code> · 本机 HTTP</div>
-        <div>房间展示、实况与交互</div>
+        <div>展示实况，传递意图</div>
       </div>
     </div>
   </div>
-  <p class="hint">两条 IPC 连接都保留到退出。Room 和 World 互为同级，不各自启动 Life。点击函数名可查看源码。</p>
+  <p class="hint">两个子进程都不脱离父进程。关掉 Room，World 仍可推进动作，角色也能按自己的节奏思考。</p>
 </figure>

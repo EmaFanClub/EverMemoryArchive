@@ -47,7 +47,7 @@ export interface WorkbenchResponse {
 }
 
 export interface UseEmaRuntimeOptions {
-  life?: Pick<import("./services/life-host.js").LifeHost, "space" | "status">;
+  actors?: import("./services/actor-host.js").Actors;
   /** Penguin server data root (e.g. Paths.root). */
   dataRoot?: string;
   /** Explicit path to global EMA config.toml. */

@@ -1,5 +1,6 @@
 /** World main. No server socket, session, model loop or independent configuration discovery. */
 import path from "node:path";
+import { HD0World } from "../../ema/runtime/hd0/world.mjs";
 import type { Socket } from "node:net";
 import {
   createWorldHubInstance, loadEmaGlobalConfig, SqliteWorldStore, VrcWorld,
@@ -9,7 +10,7 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import type { EmaWorldFactory } from "./world-contract.js";
 import { connect, type Handlers, type Upgrade } from "./fork-ipc.js";
-import type { HostCalls, StudioTurn, WorldBoot, WorldCalls } from "./world-ipc.js";
+import type { HostCalls, WorldBoot, WorldCalls } from "./world-ipc.js";
 import { worldRequests } from "./world-http.js";
 import { createSenseRuntime } from "./services/sense-runtime.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "./services/budget-ledger.js";
@@ -17,7 +18,6 @@ import { listPersonas } from "./services/persona-store.js";
 
 type Adapter = EmaWorld & Partial<ContextSource> & {
   ensureBatchFacesEnriched?(batch: readonly EmaInput[]): Promise<EmaInput[]>;
-  recordStudioTurn?(turn: StudioTurn): void;
   handleObserverWsUpgrade?(req: Omit<Upgrade,"head">, socket: Socket, head: Buffer): boolean;
   ownerRequest?(req: Request): Response | Promise<Response>;
   attachBudgetRuntime?(deps: {
@@ -32,6 +32,7 @@ const resources = new DisposableStack();
 const stores = resources.use(new DisposableStack());
 resources.defer(closeAllBudgetLedgers);
 let hub: SharedWorldHub;
+const hd0: HD0World = new HD0World((id, frame) => host("physical", id, frame));
 const adapter = (id: string) => hub.registry.get(id) as Adapter | undefined;
 let room: ReturnType<SharedWorldHub["access"]["mount"]> | undefined;
 let sequence = 0;
@@ -107,7 +108,7 @@ async function boot({ dataRoot, configPath, entries, hostRoutes }: WorldBoot) {
   }
   // Ownership passes to the Hub, including unwind of a partially started adapter list.
   hub = createWorldHubInstance({
-    config, hostRoutes, extraWorlds: instances,
+    config, hostRoutes, hd0, extraWorlds: instances,
     accessOwner: {
       owner: path.resolve(dataRoot || world.dataDir),
       project: [EMA_APP_ID, DEFAULT_PENGUIN_PROJECT_ID, path.resolve(configPath)].join(":"),
@@ -143,9 +144,9 @@ const { dispose: closeRequests, ...requests } = worldRequests((req, owner) => {
 const host = connect<HostCalls>(process, {
   boot,
   ...requests,
+  scene: (id, command) => hd0.request(id, command),
   inspect: id => adapter(id)?.setupStatus?.(),
   bind: (id, personaId) => adapter(id)!.setDefaultPersona!(personaId),
-  studio: turn => adapter("web")?.recordStudioTurn?.(turn),
   reality(installation, fields) {
     // The launcher's verified identity comes from UseEma, not a frame or a URL.
     room ??= hub.access.mount("hd0", { installation });

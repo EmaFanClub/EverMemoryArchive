@@ -6,9 +6,6 @@ import type {
   EmaWorldMediaEnrichRequest, RegisteredWorldPluginEntry,
 } from "./world-contract.js";
 
-export type StudioTurn = {
-  personaId: string; personaName: string; userText: string; companionText: string; timestamp: number;
-};
 export type SetupFacts = ReturnType<NonNullable<EmaWorld["setupStatus"]>>;
 export type WorldBoot = {
   dataRoot: string;
@@ -32,9 +29,9 @@ export interface WorldCalls {
   request(input: WireRequest): WireResponse;
   pull(id: number): Uint8Array | undefined;
   cancel(id: number): void;
+  scene(id: number, command: object): { frame?: object; value?: unknown };
   inspect(id: string): SetupFacts | undefined;
   bind(id: string, personaId: string | null): void;
-  studio(turn: StudioTurn): void;
   enrich(id: string, batch: readonly EmaInput[]): { batch: EmaInput[]; links: [object, number][] };
   reality(installation: string, fields?: readonly string[]): AccessFrame;
   leaveRoom(): void;
@@ -43,6 +40,7 @@ export interface WorldCalls {
 }
 
 export interface HostCalls {
+  physical(id: number, frame: object | null): void;
   dispatch(input: EmaWorldCompanionDispatchRequest): EmaWorldCompanionDispatchResult | null;
   media(input: EmaWorldMediaEnrichRequest): { updatedInPlace: boolean } | null;
   observe(id: string, ref: number, notice: ContextNotice): void;

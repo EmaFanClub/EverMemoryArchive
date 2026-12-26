@@ -17,30 +17,7 @@ export function isDelivery(value: unknown): value is Delivery {
     (pieces[1] === "soft" || pieces[1] === "clear")
   );
 }
-export const DELIVERY_HINT =
-  '仅当你想让这句有明确的说法，可给这条 Action 加一个可选属性，如 <Action cue="joy.soft">台词</Action>。' +
-  "这是你选择表现出来的语气，不是对方的情绪。前半取 joy、care（宽慰）、sadness、surprise 或 anger，" +
-  "后半取 soft（收着）或 clear（明显）。平常可省略；不要把动作、标签或参数写进台词。";
-
-// Only one complete top-level Studio action may have a cue. Never parse chat
-// text, history, OS or a World post for one. Extra attributes lose authority.
-export function studioEnvelope(raw: string): { raw: string; delivery?: Delivery } {
-  if (!/<Action\s+[^<>]*\bcue\s*=/i.test(raw)) return { raw };
-  const envelope = /^(?:(<OS>[\s\S]*?<\/OS>)\s*)?<Action\s+([^<>]*)>([\s\S]*?)<\/Action>$/i.exec(
-    raw.trim(),
-  );
-  if (
-    !envelope ||
-    /<\/?(?:Action|OS|Thinking|Thought)\b/i.test(envelope[3]) ||
-    (raw.match(/<Action\b/gi)?.length ?? 0) !== 1
-  )
-    throw new Error("Invalid Studio delivery envelope");
-  const cue = /^cue="([^"]*)"$/.exec(envelope[2].trim())?.[1];
-  return {
-    raw: (envelope[1] ?? "") + "<Action>" + envelope[3] + "</Action>",
-    ...(isDelivery(cue) ? { delivery: cue } : {}),
-  };
-}
+export const DELIVERY_HINT = "想指定这句的语气时，可用 penguin ema act cue.joy.soft。情绪可用 joy、care、sadness、surprise、anger，程度 soft 或 clear。";
 
 function style(value: Delivery) {
   return styles[value.split(".")[0] as keyof typeof styles];

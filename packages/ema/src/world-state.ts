@@ -119,34 +119,11 @@ export function textWorldHint(frame: WorldState): string {
     "你的位置：" + self.place + "；当前活动：" + self.activity + "。",
     "此刻能感知的物件：" + (objects.map(o => o.label + "（" + o.state + "）").join("、") || "无") + "。",
     last ? "最近回执：" + last.label + (last.status === "completed" ? "已完成。" : "已取消。") : "",
-    "本轮仅可选：" + (offers.map(o => o.id + "=" + o.label).join("，") || "无") + "。",
-    "你自己决定做不做，可以只说话。不要调用外部服务、发信或操作对方的设备。",
-    offers.length ? '想现在做时，只在唯一的 Action 开标签上加 intent="本轮可选的标识"，至多一项，可与 cue 共存。' : "",
+    "现场可做：" + (offers.map(o => o.id + "=" + o.label).join("，") || "无") + "。",
+    "可以只说话。不代对方发信或操作对方设备。",
+    offers.length ? "想做时使用 penguin ema act 加现场标识，结果会直接返回。" : "",
     "台词不会执行动作。选择不代表启动，启动不代表完成；只依据回执说结果。",
   ].filter(Boolean).join("\n");
-}
-
-/** Decode one top-level selection, never prose. The host still has to check
- * revision and availability. Only the delivery backend interprets a cue. */
-export function textWorldEnvelope(raw: string, frame?: WorldState): { raw: string; choice?: string } {
-  const m = /^(?:(<OS>[^<>]*<\/OS>)\s*)?<Action\s+([^<>]+)>([^<>]*)<\/Action>$/u.exec(raw.trim());
-  if (!m) return { raw };
-  const [, os = "", attrs, speech] = m;
-  const clean = (cue = "") => os + "<Action" + cue + ">" + speech + "</Action>";
-  let intent: string | undefined;
-  let cue = "";
-  for (const token of attrs.trim().split(/\s+/u)) {
-    const selection = /^intent="([^"]*)"$/u.exec(token);
-    if (selection && intent === undefined) intent = selection[1];
-    else if (!cue && /^cue="[a-z]+\.[a-z]+"$/u.test(token)) cue = " " + token;
-    else return { raw: clean() };
-  }
-  if (intent === undefined) return { raw };
-  const normalized = clean(cue);
-  if (!speech.trim() || !identifier(intent) || !frame?.offers.some(offer => offer.id === intent)) {
-    return { raw: normalized };
-  }
-  return { raw: normalized, choice: intent };
 }
 
 type Receipt = { turn: string; id: string; stage: "started" | "completed" | "cancelled" };

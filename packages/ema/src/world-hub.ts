@@ -11,6 +11,8 @@ import type { Disposable, EmaWorld } from "./interfaces.js";
 export interface SharedWorldHubOptions {
   /** Use the same snapshot that the child passed to the factories. */
   config?: EmaGlobalConfig;
+  /** Internal physical world. Room borrows its real-world port only while paired. */
+  hd0?: EmaWorld;
   configPath?: string;
   /** Parent routes are listed for discovery only. They never execute in World. */
   hostRoutes?: ReturnType<SimpleEmaRouter["listRoutes"]>;
@@ -41,6 +43,7 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
   // Each successful start trades that responsibility for its returned handle.
   const extras = options.extraWorlds ?? [];
   const pending = new Set(extras.map(row => row.world));
+  if (options.hd0) pending.add(options.hd0);
   const registry = new Map<string, EmaWorld>();
   const actionWorlds = new Map<string, WorldActionRegistry>();
   const handles: Disposable[] = [];
@@ -75,6 +78,7 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
 
     pending.add(channelWorld);
     registry.set("channel", channelWorld);
+    if (options.hd0) registry.set("hd0", options.hd0);
     for (const { worldId, world: instance } of extras) {
       if (worldId === "channel" || worldId === "routes") throw Error(`Reserved worldId: ${worldId}`);
       if (registry.has(worldId)) throw Error(`Duplicate worldId: ${worldId}`);
@@ -102,6 +106,11 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
     for (const { instance, port, actions } of mounted) {
       own(instance.start({ router, access: port, actions }));
       pending.delete(instance);
+    }
+
+    if (options.hd0) {
+      own(options.hd0.start({ router }));
+      pending.delete(options.hd0);
     }
 
     const listFormattedRoutes = () => {

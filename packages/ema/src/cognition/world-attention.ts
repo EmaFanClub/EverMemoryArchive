@@ -52,3 +52,85 @@ export function evaluateWorldAttention(s: AttentionSample): AttentionOpportunity
   // Overlapping reasons share one opportunity, never one call per reason.
   return {kind:links.length?"related":s.changes>=2?"group":"none",links};
 }
+
+/** A short view of *observed* changes, not a transcript, model or durable queue.
+ * One instance per actor and visible scene. A revision may touch several fields.
+ * A visibility break or a replaced object must not inherit an old association. */
+export interface VisibleChange {
+  fixture: string; field: string; before: number; after: number;
+  consumable?: boolean;
+  delivery?: {instance: string; since: number} | null;
+}
+type Revision = number | symbol;
+type Write = VisibleChange & { at: number; serial: Revision };
+
+export class Perception {
+  private readonly facts = new Map<string,Write[]>();
+
+  clear() {
+    this.facts.clear();
+  }
+
+  // A write can expire or be consumed independently of later writes, even
+  // on the same field. Keep only the bounded, continuous, unobserved suffix.
+  private keep(key:string, writes:Write[]) {
+    const last = writes.at(-1);
+    if (!last || writes[0].before === last.after &&
+        !(last.consumable && writes.some(w=>w.before > last.after))) this.facts.delete(key);
+    else this.facts.set(key,writes);
+  }
+
+  private expire(now:number) {
+    for (const [key,writes] of this.facts) {
+      if (now < writes.at(-1)!.at || now >= writes[0].at+45)
+        this.keep(key,writes.filter(w=>now >= w.at && now < w.at+45));
+    }
+  }
+
+  add(delta:VisibleChange, now:number, serial:Revision = Symbol()) {
+    this.expire(now);
+    const {fixture,field,before,after} = delta;
+    if (before === after) return false;
+    const key = fixture + ":" + field;
+    const prior = this.facts.get(key) ?? [];
+    const writes = prior.at(-1)?.after === before ? prior.slice(-14) : [];
+    writes.push({...delta,at:now,serial});
+    this.facts.delete(key);
+    this.keep(key,writes);
+    if (this.facts.size > 4) this.facts.delete(this.facts.keys().next().value!);
+    return true;
+  }
+
+  sample(now:number, scope:{actor:string; world:string}, evidence:AttentionEvidence[], spent:string[]) {
+    this.expire(now);
+    const rows = [], observed = [], revisions = new Set<Revision>();
+    const refs: AttentionEvidence[] = [], seen = new Set<Write>();
+    let expiresAt = Infinity, last = -Infinity;
+    for (const writes of this.facts.values()) {
+      const {fixture:target,field,before,at} = writes[0];
+      const {after,at:latest} = writes.at(-1)!;
+      let delivery: VisibleChange["delivery"], peak = before;
+      for (const w of writes) {
+        seen.add(w);
+        revisions.add(w.serial);
+        peak = Math.max(peak,w.after);
+        if (w.delivery !== undefined) delivery = w.delivery;
+      }
+      rows.push({object:target,field,before,after,peak,count:writes.length});
+      expiresAt = Math.min(expiresAt,at+45);
+      last = Math.max(last,latest);
+      observed.push({target,instance:delivery?.instance});
+      if (delivery) refs.push({...scope, target,kind:"delivery",key:delivery.instance,
+        instance:delivery.instance, since:delivery.since,until:delivery.since+7200});
+    }
+    refs.push(...evidence);
+    const {kind,links} = evaluateWorldAttention({...scope, now, observed, evidence:refs, changes:revisions.size, spent});
+    const matched = refs.filter(ref => links.some(l => l.kind===ref.kind && l.key===ref.key && l.target===ref.target));
+    for (const ref of matched) expiresAt = Math.min(expiresAt,ref.until,ref.since+spans[ref.kind]);
+    // Never clear a later observation or another visit, even at the same timestamp.
+    const consume = () => {
+      for (const [key,writes] of this.facts) this.keep(key,writes.filter(w=>!seen.has(w)));
+    };
+    return {rows, kind, at:kind === "none" ? Infinity : last+2, expiresAt, links:matched, consume};
+  }
+}

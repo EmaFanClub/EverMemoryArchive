@@ -1,64 +1,42 @@
-<section class="map" aria-label="EMA 运行地图">
+<section class="map architecture" aria-label="EMA 逻辑架构图与包关系">
   <div class="switch">
-    <button type="button" aria-controls="flow" aria-pressed="true">运行路径</button>
+    <button type="button" aria-controls="flow" aria-pressed="true">逻辑架构图</button>
     <button type="button" aria-controls="relations" aria-pressed="false">包关系</button>
-    <span>点击节点查看详情</span>
+    <a href="#boot:进程关系图">进程关系图 →</a>
   </div>
   <div id="flow">
     <div class="flowgrid">
-      <div class="inlets">
-        <a href="#boot" data-hint="Room 将文字交给 Studio；开关房间不会创建或停止 Life。">
-          <svg><use href="#i-chat" /></svg><span>Studio / Room<small>工坊对话</small></span>
-        </a>
-        <a
-          href="#world"
-          data-hint="World 子进程中的 QQ 适配器通过 IPC 把来信交给 UseEma 的 Companion 队列。"
-        >
-          <svg><use href="#i-world" /></svg><span>QQ World<small>入站消息</small></span>
-        </a>
-        <a
-          href="#life"
-          data-hint="Life 决定何时行动。私有镜头在同一队列中走单独的传输，不发往外部 World。"
-        >
-          <svg><use href="#i-clock" /></svg><span>Life<small>文字决策</small></span>
-        </a>
-      </div>
-      <svg class="wire inputs" viewBox="0 0 72 152" preserveAspectRatio="none" aria-hidden="true">
-        <path
-          d="M0 1H14Q33 1 33 22V56Q33 76 52 76M0 151H14Q33 151 33 130V96Q33 76 52 76M0 76H69M62 71L69 76 62 81"
-        />
-      </svg>
-      <a
-        class="hub"
-        href="#actor"
-        data-hint="一个角色按顺序运行前台回合。逻辑 ID 连续，模型传输句柄可替换。"
-      >
-        <svg><use href="#i-layers" /></svg><span>Actor Session<small>按角色串行</small></span>
-        <code>runForeground</code>
+      <a class="environment" href="#world" data-hint="World 是角色能感知和影响的环境。同一个 Room 里，你调亮灯和你开口问她，是两件不同的事。">
+        <strong>世界</strong><span>World</span><small>工坊 WebUI</small><small>Room · QQ</small>
       </a>
-      <svg class="wire output" viewBox="0 0 72 152" preserveAspectRatio="none" aria-hidden="true">
-        <path d="M0 76H14Q34 76 34 56V42Q34 22 54 22H69M62 17L69 22 62 27" />
-      </svg>
-      <div class="outlets">
-        <a
-          href="#actor:谁决定提交什么"
-          data-hint="来信、对话和有实际回执的发言按来源提交。模型生成的设备草稿不是已说出的话。"
-        >
-          <svg><use href="#i-db" /></svg><span>提交日志<small>chat-session.json</small></span>
+      <div class="route observe" role="group" aria-label="背景变化，经过感知与注意力">
+        <a href="#perception" data-hint="灯在共享范围内，她也在近旁，才可能看见这次亮度变化。灯变亮了，不代表你在跟她说话。">
+          <strong>感知</strong><span>Perception</span><small>你在 Room 调亮灯</small>
         </a>
-        <svg class="wire down" viewBox="0 0 24 46" aria-hidden="true">
-          <path d="M12 0V43" stroke-dasharray="4 4" />
-          <path d="M7 37L12 44 17 37" />
-        </svg>
-        <a
-          href="#memory"
-          data-hint="D0 读取符合条件的已提交记录。设备回执可落盘，但其写入本身不通知 D0。"
-        >
-          <svg><use href="#i-book" /></svg><span>记忆整理<small>按条件触发 D0</small></span>
+        <a href="#attention" data-hint="刚调暗的灯又亮了。注意力结合牵挂和手头的事，决定现在想、稍后想，还是让变化过去。">
+          <strong>注意力</strong><span>Attention</span><small>是否现在想</small>
         </a>
       </div>
+      <div class="route dialogue" role="group" aria-label="直接交谈，不等背景变化触发">
+        <a href="#world:三种交谈的实际入口" data-hint="来信保留发送者、时间、来源世界和频道，并指明接收角色。只有 QQ 通知条数时，不算收到来信。">
+          <strong>直接交谈</strong><small>你在 Room 问她</small><small>「这样够亮吗？」</small>
+        </a>
+        <a href="#actor:前台回合的状态机" data-hint="明确交给她的消息可以直接排进这个角色的前台，不必等下一次观察。轮到她时，她仍然可以不回答。">
+          <strong>按角色排队</strong><small>不等注意力筛选</small>
+        </a>
+      </div>
+      <a class="hub" href="#actor" data-hint="QQ 群里有人问「现在方便吗？」时，她可以考虑要不要先读完手上这页，而不必向群里提起这本书。">
+        <svg aria-hidden="true"><use href="#i-layers" /></svg>
+        <strong>Actor Session</strong><small>同一个角色<br>决定此刻如何回应</small>
+      </a>
+      <a class="outcome" href="#world:行动与回执" data-hint="灯是否调暗看居住场景，台词是否展示看 Room，QQ 回复是否发出看原频道回执。写进对话记录不能代替这些确认。">
+        <strong>行动回到 World</strong><span>行动和发送先核对授权，结果由实际执行的地方确认。</span>
+      </a>
+      <a class="recall" href="#memory" data-hint="同一个角色的经历不按交谈对象拆分。若要严格隔离两份经历，应创建独立的 Actor。">
+        <strong>记忆</strong><span>思考前，结合当下处境取用自己的经历。</span><span>事后，依据回执和已提交的记录整理。</span>
+      </a>
     </div>
-    <p class="hint">实线表示文字回合主路径，虚线表示有条件的整理。指向节点查看交接边界。</p>
+    <p class="hint">来信保留各自的出处，按接收角色排队。换了频道，角色的经历仍然接续。她记得一件事，不等于她会说给别人听。</p>
   </div>
   <div id="relations" hidden>
     <div id="layers"></div>

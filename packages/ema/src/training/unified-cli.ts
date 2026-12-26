@@ -736,7 +736,6 @@ export function managePersonaFromConfig(options: {
         },
         invariants: {
           no_stage_brackets: "严禁使用（...）舞台括号描写动作，所有动作融进第一人称口语台词。",
-          always_os_grounded: "每次回应前先以第一人称 <OS> 体察对方心境，再输出 <Action>。",
         },
         dataset: {
           chapters_toml: "script/chapters.toml",

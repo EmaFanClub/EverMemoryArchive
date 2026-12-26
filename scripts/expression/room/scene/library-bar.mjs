@@ -202,9 +202,10 @@ export function installShelf(panel, opts, { close, focus, vinyl }) {
       t.title = volume(i).title + " · " + placeName(l, i, s);
       t.classList.toggle("marked", l.marks[i].pin !== null);
     });
-    $(".shelfEntry strong").textContent = view.title;
-    $(".shelfEntry p").textContent = volume(id).blurb;
-    $(".shelfEntry span").textContent =
+    $(".shelfEntry").hidden = id===null;
+    $(".shelfEntry strong").textContent = view.title ?? "";
+    $(".shelfEntry p").textContent = volume(id)?.blurb ?? "";
+    $(".shelfEntry span").textContent = id===null ? "" :
       (s.reading && !s.reading.quit ? "共读中" : l.job?.phase === "carry" ? "手中" : view.place) +
       " · " +
       (2 * view.page + 1) +

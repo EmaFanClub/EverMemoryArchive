@@ -15,6 +15,7 @@ import {
   buildWorldAgentTurnPrompt,
   buildWorldDeferElapsedPrompt,
   buildWorldIdleWakeupPrompt,
+  type ContextTurn,
   type EmaInput,
   type PersistentSessionResponse,
   type IdleWakeupActorSessionInput,
@@ -25,8 +26,7 @@ import { recallWindow } from "./reading.js";
 import { noteTurn, type TurnMeta } from "./trajectory-store.js";
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
 import {
-  enqueueCompanionTurn, appendConfirmedSpeech, type PersonaChatMessage,
-  parseCompanionChatReply,
+  enqueueCompanionTurn, appendWorldPosts, type PersonaChatMessage,
 } from "./chat-session.js";
 
 export const sharedConversationFlowTracker = new EmaConversationFlowTracker();
@@ -35,7 +35,8 @@ export const sharedConversationFlowTracker = new EmaConversationFlowTracker();
 // so live `use-ema` runtime and the EMA behavioral test harness always share one source of truth.
 export { buildWorldAgentTurnPrompt, buildWorldDeferElapsedPrompt, buildWorldIdleWakeupPrompt };
 
-function receivedMessage(item: EmaInput, now: number, index: number): PersonaChatMessage {
+/** Keep the original message identity and source for both local and platform input. */
+export function receivedMessage(item: EmaInput, now: number, index = 0): PersonaChatMessage {
   const labels = (item.attachments ?? []).map(att => att.kind === "sticker"
     ? (item.content ? "" : "[表情]") : att.kind === "image" ? "[图片]" : `[${att.kind}]`);
   return {
@@ -49,6 +50,7 @@ function receivedMessage(item: EmaInput, now: number, index: number): PersonaCha
 }
 
 type Observation = Omit<TurnMeta, "started" | "ended" | "failed" | "posted">;
+type InboundStage = (stage:"submitted"|"returned"|"posted"|"phone")=>void;
 
 /** Defer, idle and arrivals differ in what was observed, not how a turn
  * runs or what counts as speech. Only a matching World receipt can speak. */
@@ -57,34 +59,42 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   shared: ReturnType<typeof encounter>;
   batch?: readonly EmaInput[];
   images?: string[];
-  submitted?: () => void;
-  settled?: (ok: boolean) => void;
+  context?: ContextTurn;
+  inboundStage?: InboundStage;
 }) {
   const { world, channel } = meta;
   const started = Date.now();
   let turnResult: Awaited<ReturnType<typeof runForeground>> | undefined;
   let posts: ReturnType<typeof routePosts> = [];
+  function onWorldPosts(receipts: PersistentSessionResponse["worldPosts"]) {
+    const first = !posts.length;
+    posts = routePosts(receipts, world, channel);
+    if (first && posts.length) turn.inboundStage?.("posted");
+  }
   try {
-    const pending = runForeground(ctx, {world, channel, prompt:turn.prompt}, {images:turn.images});
-    turn.submitted?.();
-    turnResult = await pending;
-    posts = routePosts(turnResult.res.worldPosts, world, channel);
+    turnResult = await runForeground(ctx, {
+      world, channel, prompt:turn.prompt, act:turn.shared.act,
+      transient: turn.batch?.some(item => item.attachments?.some(a => a.localPath || a.fileDataBase64 || a.transcript)),
+    }, {
+      images:turn.images, onWorldPosts,
+      onSubmitted() { turn.context?.submitted(); turn.inboundStage?.("submitted"); },
+    });
+    onWorldPosts(turnResult.res.worldPosts);
+    turn.inboundStage?.("returned");
   } finally {
-    turn.settled?.(!!turnResult);
+    turn.context?.settled(!!turnResult);
     const res = turnResult?.res;
     if (!meta.preview) noteTurn(ctx.directory, { ...meta, started, ended: Date.now(), failed: !res,
       posted: posts.length }, res?.toolCalls);
   }
   const { res, commit } = turnResult;
   turn.shared.finish(res);
-  const parsed = parseCompanionChatReply(res.text || "", { allowSilent: true });
-  const sent = new Date().toISOString();
   const log = commit(chat => {
     chat.messages.push(...(turn.batch ?? []).map((item, i) => receivedMessage(item, started, i)));
-    posts.forEach((p, i) => appendConfirmedSpeech(chat, world, channel, p.messageId, p.text, sent, i ? "" : parsed.os));
+    appendWorldPosts(chat, posts, turnResult.note);
   });
   // Session handles are for the transport. D0 follows the log even after a cold restart.
-  return { res, posts, parsed, actorSessionId: log.actorSession!.id };
+  return { res, posts, actorSessionId: log.actorSession!.id };
 }
 
 function dispatchResult(personaId: string, res?: PersistentSessionResponse, actorSessionId = "") {
@@ -124,7 +134,7 @@ async function defer(
     nowMs, explicitWorldUrl);
 
   const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
-    event.world,event.channelId,nowMs);
+    event.world,event.channelId,nowMs,[],false,options?.runtime?.actors);
   const { res, actorSessionId } = await worldTurn(ctx, {
     world: event.world, channel: event.channelId, kind: "defer",
     received: 0, shown: 0, preview: false,
@@ -168,8 +178,8 @@ async function idle(
   );
 
   const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
-    event.targetWorld,event.targetChannelId,nowMs,[],!!event.preview);
-  const { res, posts, parsed, actorSessionId } = await worldTurn(ctx, {
+    event.targetWorld,event.targetChannelId,nowMs,[],!!event.preview,options?.runtime?.actors);
+  const { res, posts, actorSessionId } = await worldTurn(ctx, {
     world: event.targetWorld, channel: event.targetChannelId, kind: event.dueSelfSchedule?.kind ?? "idle",
     received: 0, shown: discoveries?.length ?? 0, preview: !!event.preview,
     reaction: Boolean(sample),
@@ -181,7 +191,7 @@ async function idle(
   const postedBubbles = posts.map(p => p.text).filter(Boolean);
   const adapterMessageId = posts[0]?.messageId;
 
-  const cleanSummary = (parsed.text || parsed.action || parsed.os || res.text || "")
+  const cleanSummary = res.text
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 160);
@@ -227,7 +237,7 @@ async function inbound(
     mediaScratchpad?: EmaMediaScratchpad;
     perception?: import("@prism-shadow/EverMemoryArchive").ContextPerception;
     responses?: ReturnType<typeof import("./inbox-receipts.js").responseAccess>;
-    inboundStage?: (stage:"submitted"|"returned"|"posted"|"phone")=>void;
+    inboundStage?: InboundStage;
   },
 ) {
   const safeId = assertSafeId(personaId, "persona id");
@@ -300,7 +310,7 @@ async function inbound(
   const lookup = route.dialogue === "native" && pin && !placeReceipts.length
     ? recallWindow(ctx.directory, pin, primaryWorld, primaryChannel, nowMs) : undefined;
   const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
-    primaryWorld,primaryChannel,nowMs,batch);
+    primaryWorld,primaryChannel,nowMs,batch,false,options?.runtime?.actors);
   const cue=conversationCue(batch,!!shared.hint);
   const context=options?.perception?.turn({actor:ctx.safeId,world:primaryWorld,channel:primaryChannel},!!cue);
   const prompt = buildWorldAgentTurnPrompt(normalizedBatch, nowMs, explicitWorldUrl, {
@@ -317,17 +327,14 @@ async function inbound(
   });
 
   const contact = options?.responses?.begin(ctx.safeId, batch, () => options?.inboundStage?.("phone"));
-  const { res, posts, actorSessionId } = await worldTurn(ctx, {
+  const { res, actorSessionId } = await worldTurn(ctx, {
     world: primaryWorld, channel: primaryChannel, kind: "chat",
     received: normalizedBatch.length, shown: 0, preview: false,
   }, {
     shared, prompt: prompt + cue + shared.hint + (contact?.hint ?? ""),
     batch: normalizedBatch, images: inlineImageUrls,
-    submitted() { context?.submitted(); options?.inboundStage?.("submitted"); },
-    settled(ok) { context?.settled(ok); },
+    context, inboundStage: options?.inboundStage,
   }).finally(() => { contact?.close(); lookup?.close(); });
-  options?.inboundStage?.("returned");
-  if (posts.length) options?.inboundStage?.("posted");
   sharedConversationFlowTracker.recordCompanionTurn({
     world: primaryWorld,
     channelId: primaryChannel,

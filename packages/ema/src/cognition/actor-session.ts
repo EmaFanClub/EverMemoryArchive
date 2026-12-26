@@ -1,10 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 
 /**
- * One foreground session is the actor's committed log plus a disposable
- * transport cursor. A transport remembers its entire prompt, so a handle
- * cannot cross a change of audience, grant, author identity, model or host.
- * An event, a new memory and a delivery receipt are NOT identity changes.
+ * One committed log, one replaceable model handle. A change of listener
+ * changes the task's permissions, not the actor who experienced the turn.
  */
 export interface ActorSession {
   /** Stable for the lifetime of this log. Only an explicit reset starts another. */
@@ -38,7 +36,10 @@ interface Connection extends ActorAudience {
   transport: ActorSession["transport"];
   project: string;
   identity: string;
+  /** Installation that owns this actor's experiences, independent of the current task. */
   grant?: string;
+  /** One-use material must never enter a transport that another task can resume. */
+  transient?: boolean;
   episodes?: string;
 }
 
@@ -57,26 +58,28 @@ export async function runActorSession<T extends { sessionId: string }>(
   target: Connection,
   submit: (active: ActorSession | undefined) => Promise<T>,
 ) {
-  const { transport, project, identity, grant, world, channel, scope, episodes } = target;
+  const { transport, project, identity, grant, transient } = target;
   const binding = actorDigest(JSON.stringify([
-    start.personaId, start.agentId, start.resetId, project, transport, identity, grant, world, channel, scope,
+    start.personaId, start.agentId, start.resetId, project, transport, identity, grant,
   ]));
   const before = start.messages.length;
   const previous = start.actorSession;
-  const active = previous?.handle && previous.binding === binding && previous.seen <= before ? previous : undefined;
+  const active = !transient && previous?.handle && previous.binding === binding && previous.seen <= before ? previous : undefined;
   const result = await submit(active);
 
-  function commit(latest: ActorLog, append: () => void, keep = true) {
+  // A fallback after 404 can fit a different slice than the warm prompt.
+  function commit(latest: ActorLog, append: () => void, episodes = target.episodes) {
     const end = latest.messages.length;
     if (latest.personaId !== start.personaId || latest.agentId !== start.agentId ||
         latest.resetId !== start.resetId || end < before) throw Error("Actor archive changed");
     append();
+    const remembered = episodes ?? (active?.handle === result.sessionId ? active.episodes : undefined);
     const next: ActorSession = {
       id: previous?.id ?? "actor-" + randomUUID(), start: previous?.start ?? before,
-      ...(keep ? { handle: result.sessionId } : {}),
+      ...(!transient ? { handle: result.sessionId } : {}),
       transport, binding, seen: latest.messages.length,
       ...(end > before ? { late: [before, end] as [number, number] } : {}),
-      ...(episodes ? { episodes } : {}),
+      ...(!transient && remembered ? { episodes: remembered } : {}),
     };
     latest.actorSession = next;
     return end !== next.seen || JSON.stringify(previous) !== JSON.stringify(next);

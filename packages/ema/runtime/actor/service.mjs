@@ -1,0 +1,454 @@
+// One managed actor per archive. UseEma holds the writer until all turns drain.
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { isDeepStrictEqual as same } from "node:util";
+import { resumeAttention, attentionDeadline, pageDeadline } from "../../src/cognition/attention.ts";
+import { acquireArchiveWriter } from "../../src/archive-writer.ts";
+import { readAssociations } from "../../src/cognition/semantic-memory.ts";
+import { read, save, record, reject, digest } from "../io.mjs";
+import { perception, lingering, retireShelf } from "./reading-awareness.mjs";
+import { worldCheckpoint } from "../hd0/checkpoint.mjs";
+import { FAULTS, Journal, reflection, continuity } from "./memory.mjs";
+import { Attention, focus } from "./attention.mjs";
+import { hd0Labels } from "../../src/worlds/hd0-actions.ts";
+import * as association from "./association.mjs";
+import { Contact, company } from "./contact.mjs";
+
+const clock=()=>Date.now()/1000;
+const labels=(choices,outgoing)=>choices.map(({id,label,action,index})=>({
+  id,label:outgoing && index!=null ? hd0Labels[action] : label,
+}));
+const defaults=()=>({
+  fault:null,until:false,last_call:0,errors:0,seen:[],outcome:"",prevent:false,
+  memo:null,lingering:{},sight:{},last_attention:0,last_visit:0,retrospect:{},pulseSlots:[],attended:[],
+  outbound:null,lineAttempt:0,departed:0,
+});
+const keys=[...Object.keys(defaults()),"next"];
+export class ActorRuntime {
+  static async open(home,now=clock(),options={}) {
+    const lease=acquireArchiveWriter(home);
+    let l;
+    try {
+      const file=join(home,"resume.json"), saved=read(file,null);
+      if (existsSync(file) && (!record(saved) || !Object.hasOwn(saved,"next") ||
+          (Object.hasOwn(saved,"source") && saved.source!==options.binding?.source)))
+        throw Error("foreign checkpoint");
+      l=new ActorRuntime(home,now,options,lease);
+      if (saved) l.restore(saved,now);
+      l.scene=await options.openScene(home,worldCheckpoint(saved),frame=>{
+        if (l.closed || l.active && !l.active()) return;
+        const at=l.clock();
+        l.receive(frame,at);
+        l.persist();
+        l.emit(at);
+        l.arm();
+      },options.offline);
+      l.view=l.scene.frame;
+      if (l.view.catalogChanged) retireShelf(l);
+      if (l.view.lost) l.memo=null;
+      l.retrospect=reflection.clean(l.retrospect,now);
+      l.attended=(Array.isArray(l.attended)?l.attended:[]).filter(x=>Number.isSafeInteger(x?.until) &&
+        x.until>now && x.until<=now+86400 && typeof x.key==="string" && x.key.length<40)
+        .slice(-24).map(({key,until})=>({key,until}));
+      l.journal=new Journal(home,now);
+      options.restore?.(l,saved,now);
+      // Interrupted device work is a receipt, never something to replay.
+      const old=saved?.course?.scope===l.scope && saved.course.last;
+      const pending=l.outbound ?? (old?.via && old.result==="attempt" &&
+        {key:saved.courseTurn,phase:old.phase});
+      if (pending) {
+        const status=pending.phase==="submitting"?"uncertain":"cancelled";
+        l.journal.safe(l.journal.delivery,pending.key,status,Math.floor(now));
+        l.outbound=null;
+      }
+      l.receive(l.view,now);
+      const last=l.dwelling.last;
+      if (!l.view.events.length && last?.key) l.journal.safe(l.journal.result,last);
+      if (pending || saved?.course || l.view.catalogChanged || l.view.events.length) l.persist();
+      return l;
+    } catch (error) {
+      await l?.scene?.close().catch(()=>{});
+      lease.close();
+      throw error;
+    }
+  }
+
+  constructor(home,now,opts,lease) {
+    if (!lease) throw Error("lease required");
+    this.home=home;
+    this.scope=opts.scope;
+    this.binding=opts.binding;
+    this.active=opts.active;
+    this.report=opts.report;
+    this.lease=lease;
+    this.out=join(home,"now.json");
+    this.store=join(home,"resume.json");
+    this.seq=read(this.out).seq??0;
+    Object.assign(this,defaults(),{next:resumeAttention(now),notice:"",projected:0,
+      channel:null,delivery:null,glance:null});
+    this.clock=opts.clock??clock;
+    this.observe=opts.observe;
+    this.idleUntil=opts.idleUntil;
+    this.contact=new Contact();
+    this.attention=new Attention();
+    this.turn=null;
+  }
+
+  // Projection only. No physical reducer is constructed in the actor process.
+  get pause() { return this.turn?.kind==="timer" ? "在想下一件事" : ""; }
+  get habitat() { return this.view.state.habitat; }
+  get dwelling() { return this.view.state.dwelling; }
+  get activity() { return this.view.state.activity; }
+  get history() { return this.view.state.history; }
+  get since() { return this.view.state.since; }
+  get r() { return this.view.reader; }
+  get lost() { return this.view.lost; }
+  get bili() { return this.view.state.bili; }
+
+  restore(saved,now) {
+    const pending=Object.hasOwn(saved,"pending")?saved.pending:false;
+    if (typeof pending!=="boolean") throw Error("bad checkpoint");
+    for (const k of keys) if (Object.hasOwn(saved,k)) this[k]=saved[k];
+    if (!Number.isFinite(this.next) || this.next<0 ||
+        !Number.isSafeInteger(this.errors) || this.errors<0) throw Error("bad checkpoint");
+    this.next=resumeAttention(now,{next:Math.ceil(this.next),pending});
+    this.sight=perception.clean(this.sight);
+    if (this.binding && saved.associations) {
+      const {persona,project,space}=this.binding;
+      const scope=digest(JSON.stringify(["personas/"+persona,project,space,"hd0"]));
+      const graph=readAssociations({scope,now:Math.floor(now),graph:saved.associations,cues:[]});
+      if (graph.links.length) this.associations=graph;
+    }
+    const prior=saved.course?.scope===this.scope && saved.course.social;
+    if (prior && lingering.safe(prior.theme) && Number.isSafeInteger(prior.born) && prior.born<=now &&
+        now-prior.born<86400 && record(this.lingering)) {
+      const key="w"+prior.born.toString(16);
+      this.lingering[key]??={kind:"wish",text:prior.theme,born:prior.born};
+    }
+    this.lingering=lingering.live(this.lingering,now);
+    if (pending) {
+      this.until=false;
+      this.notice="上次操作中断，保留已预扣的额度";
+    }
+  }
+
+  receive(frame,now,client) {
+    if (frame.state.edition!==this.view.state.edition || frame.display.room.spread!==this.view.display.room.spread)
+      this.memo=null;
+    this.view=frame;
+    if (frame.changes.length) this.attention.changed(this,client,now,frame.changes);
+    for (const event of frame.events) {
+      this.record(...event);
+      if (event[0]==="read" && this.until) {
+        this.next=pageDeadline(now,this.next,this.last_call);
+        this.until=false;
+      }
+    }
+    if (frame.events.length) {
+      const last=this.dwelling.last, turn=this.turn;
+      if (last?.key) {
+        this.journal.safe(this.journal.result,last);
+        // A World push may finish this very tool while its task is still
+        // running. Only that operation can advance the tool's version.
+        if (last.key===this.journal.key && last.id===turn?.receipt?.id && turn.receipt.stage==="started") {
+          turn.receipt={id:last.id,stage:last.status};
+          if (this.dwelling.rev===turn.serial+1 && this.habitat.revision===turn.revision+1) {
+            turn.serial=this.dwelling.rev;
+            turn.revision=this.habitat.revision;
+          }
+        }
+      }
+      this._continuous_at=undefined;
+    }
+  }
+
+  persist() {
+    const data=Object.fromEntries(keys.map(k=>[k,this[k]]));
+    if (this.binding) data.source=this.binding.source;
+    if (this.legacy) data.legacy=this.legacy;
+    if (this.associations?.links.length) data.associations=this.associations;
+    save(this.store,{...this.view.state,...data,pending:!!this.pause});
+    if (!this.turn) this.publish(this.clock());
+  }
+
+  async command(input,now) {
+    const {value,frame}=await this.scene.send(input,now);
+    this.receive(frame,now,input.req?.client);
+    if (frame.events.length) this.persist();
+    return value;
+  }
+
+  interact(req,now) { return this.#using(()=>this.#interact(req,now)); }
+  async #interact(req,now) {
+    const {op}=req;
+    if (this.closed || (this.turn && op!=="serve" && op!=="view")) return reject("busy");
+    if (op==="medium" && (this.prevent || this.delivery)) return reject("busy");
+    const change=(op==="house"||op==="select") && (req.skill??req.selection?.id)!=="break_activity";
+    const j=change ? this.journal.fork() : null;
+    if (change) j.safe(j.begin,this,now,"studio");
+    const held=continuity.heldDevice(this,Math.trunc(now*1000));
+    const result=await this.command({op,held,key:change?j.key:null,req:req.selection??req},now);
+    if (result?.ok && !result.duplicate && op!=="view") {
+      if (op==="seat" || change) this.until=false;
+      this.persist();
+      this.emit(now);
+    }
+    if (change) {
+      if (result?.ok) j.safe(j.selected,{action:(result.id||req.skill).split(".")[0]});
+      j.safe(j.finish,this,now,result?.ok?"ok":"failed");
+    }
+    return result;
+  }
+  publish(now) { return continuity.publish(this,now); }
+  record(...args) { reflection.record(this,...args); }
+  health() {
+    const limited=this.fault==="budget_limit";
+    return {mode:this.prevent?"blocked":this.turn?"deciding":this.errors||limited?"deferred":"ready",
+      fault:limited||FAULTS.includes(this.fault)?this.fault:null};
+  }
+  emit(now) {
+    this.emitted=now;
+    const {home,...display}=structuredClone(this.view.display), waking=continuity.respond_in_bed(this,home,now);
+    const pulse=this.attention.status(this,now);
+    if (pulse) home.pulse=pulse;
+    const medium=continuity.deviceView(this,Math.trunc(now*1000));
+    if (medium) home.device=medium;
+    else delete home.device;
+    const changed=waking||!same(this.projected_device,medium);
+    this.projected_device=medium;
+    const attention=this.health();
+    this.report?.({activity:this.dwelling.current?.id??this.activity,nextAt:this.next,attention:attention.mode,reason:attention.fault??undefined});
+    const frame={schema:1,at:Math.trunc(now),seq:++this.seq,status:["blocked","deferred"].includes(attention.mode)?"deferred":"active",
+      activity:this.activity,attention,home,...display,since:this.since,next_at:Math.trunc(this.next),
+      untilEnd:this.until,history:this.history,memo:this.memo,bili:this.bili,busy:this.pause,notice:this.notice||this.view.state.notice};
+    save(this.out,frame);
+    this.viewer?.(frame);
+    if (!this.pause && (changed || now-this.projected>=(this.glance?3:55))) this.publish(now);
+  }
+  actions() { return this.view.question.allowed; }
+  question(now,turn) {
+    const q=structuredClone(this.view.question);
+    if (this.notice) q.notice=this.notice;
+    q.previous=q.book?this.memo:null;
+    q.habitat.changes=perception.compare(this.sight,perception.snapshot(this.habitat));
+    q.onMind=lingering.question(this,now);
+    this.contact.observe(this,q,now);
+    this.attention.observe(this,q,now,turn);
+    q.event=q.contact?"presence":"clock";
+    return q;
+  }
+
+  // Keep capabilities local. The channel gets public labels, not the
+  // private scene or target arguments. Its tool reads later World receipts.
+  observation(turn,clock) {
+    const {kind,start:now}=turn, timer=kind==="timer";
+    const q=turn.q=this.question(now,turn), presence=company(this,now);
+    const mail=timer && !q.nearbyChanges && this.journal.key && this.channel?.offers(this,now,presence);
+    if (timer) reflection.offer(this,q,now);
+    if (mail?.length) {
+      turn.outgoing=true;
+      q.offers.push(...mail);
+    } else {
+      if (!timer || q.contact && presence!=="occupied") this.contact.offer(this,turn,now);
+      if (timer) turn.recalled=association.recall(this,q,now);
+    }
+    const {habitat,book,current,time,position,home,lines,items,desk,notice,atEndOfSpread,
+      previous,heard,nearbyChanges,recentNearby,visitor,roomActivity,onMind,review}=q;
+    const {at,hand}=habitat;
+    this.journal.safe(this.journal.offered,this,turn.outgoing?{habitat:{at,hand},allowed:q.allowed}:q);
+    const view={
+      event:q.event,offers:labels(q.offers,turn.outgoing),
+      valid:()=>this.attention.valid(this,turn,clock()),
+      submitted:()=>this.attention.attended(this,turn,clock()),
+      act:this.act.bind(this,turn,clock),
+    };
+    if (turn.outgoing) return {...view,outgoing:true};
+    return {...view,contact:turn.contact,facts:{time,current,home,habitat,book,position,atEndOfSpread,desk,notice,
+      lines:lines?.slice(0,24).map(x=>x.slice(0,120)),items,previous,heard,nearbyChanges,
+      recentNearby,visitor,roomActivity,onMind:Object.values(onMind),memories:q.memories,
+      review:review && {events:review.events.map(({id,...fact})=>fact),
+        previous:review.previous && {feeling:review.previous.feeling,ago:review.previous.ago}},
+      company:presence,sky:this.contact.sky??undefined}};
+  }
+
+  async act(turn,clock,id,...args) {
+    if (this.closed || this.turn!==turn || turn.interrupted || (this.active && !this.active()) ||
+        turn.revision!==this.habitat.revision || turn.serial!==this.dwelling.rev)
+      return {stage:"rejected",reason:"expired"};
+    const choices=turn.pending ? [] : !turn.receipt ? turn.q.offers :
+      turn.outgoing ? [] : this.view.question.offers;
+    if (!id) return {offers:labels(choices,turn.outgoing),last:turn.receipt};
+    const choice=choices.find(o=>o.id===id);
+    if (!choice) return {stage:"rejected",reason:"unavailable"};
+    if (choice.via) {
+      const [text]=args;
+      if (args.length!==1 || !this.channel.accepts(text) || reflection.copiesPrivate(text,turn.q))
+        return {stage:"rejected",reason:"message"};
+      turn.pending={...choice,text};
+    } else if (args.length) return {stage:"rejected",reason:"arguments"};
+    else if (turn.kind==="timer" && choice.action) return this.performWorld(choice,clock);
+    else turn.pending=choice;
+    return {id,stage:"queued"};
+  }
+
+  async performWorld(step,clock) {
+    const turn=this.turn, j=this.journal, now=clock();
+    const {serial,revision}=turn, {id,action,to,index,untilEnd,target}=step;
+    let q=turn.q;
+    if (turn.receipt) {
+      turn.remember?.(undefined,now);
+      j.safe(j.finish,this,now,turn.receipt.stage==="failed"?"failed":"ok");
+      turn.receipt=turn.remember=undefined;
+      j.safe(j.begin,this,now);
+      q=this.question(now);
+      j.safe(j.offered,this,q);
+    }
+    const before=perception.snapshot(this.habitat);
+    const remember=!turn.outgoing && reflection.capture(this,q,now,step);
+    j.safe(j.selected,step);
+    const {stage,reading}=await this.command({op:"perform",req:{action,to,index,untilEnd,target,revision},serial,key:j.key},now);
+    turn.receipt={id,stage};
+    turn.serial=this.dwelling.rev;
+    turn.revision=this.habitat.revision;
+    if (stage!=="failed") {
+      turn.remember=remember;
+      this.until=reading!=null;
+      this.outcome=action;
+      this.notice="";
+      perception.remember(this.sight,before);
+      if (["take","put","lower","moveVase"].includes(action))
+        perception.remember(this.sight,perception.snapshot(this.habitat));
+      const at=clock();
+      if (!this.dwelling.current) this.record(action,"applied",at,"hd0",j.key);
+      this.next=attentionDeadline(at,this.idleUntil(at),this.dwelling.current?.end,reading);
+      this.persist();
+      this.emit(at);
+    }
+    return turn.receipt;
+  }
+
+  async finishTurn(turn,answer,clock) {
+    if (turn.interrupted) return "expired";
+    if (turn.receipt?.stage==="failed") throw Error("action");
+    if (turn.pending?.via && !answer.postAttempted) {
+      const {via,text}=turn.pending, now=clock();
+      if (!await this.channel.start(this,via,text,turn.revision,now,company(this,now))) return "expired";
+      this.until=false;
+    }
+    if (turn.kind==="timer" && !turn.outgoing) {
+      if (!turn.receipt) perception.remember(this.sight,perception.snapshot(this.habitat));
+      reflection.remember(this,turn,clock(),answer);
+    }
+    return turn.contact ? this.contact.accept(this,turn,answer,clock) : "ok";
+  }
+  move_book(req,now) { return this.#using(()=>this.#moveBook(req,now)); }
+  async #moveBook(req,now) {
+    if (this.closed || this.pause) throw Error("busy");
+    const layout=await this.command({op:"moveBook",req},now);
+    this.persist();
+    this.emit(now);
+    return layout;
+  }
+  // Wait for live IPC and actor callbacks before releasing the writer.
+  #active=0;
+  #drained;
+  #closing;
+  async #using(fn) {
+    if (this.closed) return reject("busy");
+    this.#active++;
+    try { return await fn(); }
+    finally {
+      if (--this.#active===0) { this.#drained?.(); this.arm(); }
+    }
+  }
+  signal(req,now,clock=this.clock) {
+    return this.#using(async()=>{
+      if (req?.op==="outcome") return reflection.outcome(this,req,now);
+      const result=await this.contact.signal(this,req,now,clock);
+      if (result?.attention) return focus(this,result.attention,now,clock);
+      if (result?.ok && ["near","gone"].includes(req.op)) {
+        this.attention.visible(this,now);
+        if (!this.contact.enabled && this.turn?.kind==="ambient") this.turn.interrupted=true;
+      }
+      return result;
+    });
+  }
+
+  // World pushes completions. Wait for the next *real* deadline, not for a
+  // sampled frame. The lightweight 55s refresh only keeps read-only projections
+  // fresh; it neither reads the World nor creates a decision.
+  start(fail) {
+    this.fail=fail;
+    this.arm();
+  }
+
+  arm() {
+    if (!this.fail || this.closed || this.#active) return;
+    const now=this.clock();
+    const {at}=this.attention.next(this,now);
+    // An expired device may be available again. Refresh its World projection too.
+    const wake=Math.min(at,this.delivery?.at??Infinity,continuity.displayDeadline(this));
+    const next=Math.min(wake,this.emitted+(this.viewer?25:55));
+    if (next===this.alarm) return;
+    clearTimeout(this.timer);
+    this.alarm=next;
+    this.timer=setTimeout(()=>{
+      this.alarm=undefined;
+      if (this.#active || this.closed) return;
+      const at=this.clock();
+      if (this.active && !this.active()) return this.fail("invalid_binding");
+      if (at>=wake) void this.step(at,this.clock).catch(err=>this.fail(err.message));
+      else {
+        try { this.emit(at); this.arm(); }
+        catch { this.fail("storage"); }
+      }
+    },Math.max(1,Math.ceil((next-now)*1000)));
+    this.timer.unref?.();
+  }
+
+  // Inbound foreground messages already have their own admitted session turn.
+  // They supersede a pending distraction, never enqueue an extra inference.
+  input(ref,stage) {
+    this.attention.input(ref,stage);
+    if (this.attention.foreground.size) {
+      if (this.turn?.kind==="ambient" || this.turn?.outgoing) this.turn.interrupted=true;
+      if (this.delivery) {
+        this.delivery.interrupted=true;
+        this.delivery.at=this.clock();
+      }
+    }
+    this.arm();
+  }
+
+  async step(now,clock) {
+    if (this.closed || this.turn || this.stepping) return;
+    return this.#using(async()=>{
+      this.stepping=true;
+      try {
+        if (this.active && !this.active()) throw Error("invalid_binding");
+        this.journal.prune(now);
+        this.contact.available(this,now);
+        await this.command({op:"sense"},now);
+        if (this.closed) return;
+        if (this.delivery) await this.delivery.advance(now,at=>company(this,at));
+        const {at,trigger}=this.attention.next(this,now);
+        if (trigger!=="idle" && at<=now) return await focus(this,trigger,now,clock);
+        this.emit(now);
+      } finally { this.stepping=false; }
+    });
+  }
+
+  close() { return this.#closing??=this.#shutdown(); }
+  async #shutdown() {
+    this.closed=true;
+    this.viewer?.(null);
+    this.viewer=null;
+    clearTimeout(this.timer);
+    // A managed timer saved pending before submission. Draining releases
+    // the turn, but does not make an unanswered submission safe to replay.
+    const deciding=this.turn?.kind==="timer";
+    if (this.#active) await new Promise(resolve=>{this.#drained=resolve;});
+    try { if (!this.active || !deciding && this.active()) this.persist(); }
+    finally { try { await this.scene.close(); } finally { this.lease.close(); } }
+  }
+}

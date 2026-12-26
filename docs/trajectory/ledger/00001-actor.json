@@ -1,0 +1,177 @@
+{
+  "id": "actor-observation",
+  "base": "d7c688f8807b595b15881438c652a0383bef46a0",
+  "symbols": {
+    "focus-start": {
+      "file": "packages/ema/runtime/actor/attention.mjs",
+      "module": "attention",
+      "blob": "d6896dca7769c1993af59d70d3ea50fac93a7184",
+      "rev": "d7c688f8807b595b15881438c652a0383bef46a0",
+      "kind": "function",
+      "symbol": "focus",
+      "line": 195,
+      "end": 304,
+      "marker": "export async function focus("
+    },
+    "before-send": {
+      "file": "packages/use-ema/src/services/qq-delivery.mjs",
+      "module": "world",
+      "blob": "32b5686f4f3ef22743307176f2e56f97e5234a69",
+      "rev": "d7c688f8807b595b15881438c652a0383bef46a0",
+      "kind": "function",
+      "symbol": "outsideText",
+      "line": 8,
+      "end": 14,
+      "marker": "export function outsideText("
+    },
+    "room-lease": {
+      "file": "packages/ema/runtime/actor/contact.mjs",
+      "module": "perception",
+      "blob": "57553aca3fa09e1e8bd64197c189dcedb07f3a4b",
+      "rev": "d7c688f8807b595b15881438c652a0383bef46a0",
+      "kind": "method",
+      "symbol": "Contact.accept",
+      "line": 301,
+      "end": 326,
+      "marker": "async accept(l,turn,p,now)"
+    },
+    "speech-pair": {
+      "file": "packages/ema/src/cognition/actor-memory.ts",
+      "module": "memory",
+      "blob": "918c157c89d42d0f40c7c1bd315055c9f6002a92",
+      "rev": "d7c688f8807b595b15881438c652a0383bef46a0",
+      "kind": "function",
+      "symbol": "privatePair",
+      "line": 117,
+      "end": 125,
+      "marker": "function privatePair("
+    },
+    "old-post": {
+      "file": "packages/use-ema/src/services/world-dispatch.ts",
+      "module": "actor",
+      "blob": "c2192c5b434b8d4ac46edc8b185ea19aa32ba673",
+      "rev": "d7c688f8807b595b15881438c652a0383bef46a0",
+      "kind": "function",
+      "symbol": "worldTurn",
+      "line": 54,
+      "end": 86,
+      "marker": "async function worldTurn("
+    },
+    "old-finish": {
+      "file": "packages/ema/runtime/actor/journal.mjs",
+      "module": "memory",
+      "blob": "9cb2698fadab446dd2de0109f3e15fc11155acef",
+      "rev": "d7c688f8807b595b15881438c652a0383bef46a0",
+      "kind": "method",
+      "symbol": "Journal.finish",
+      "line": 329,
+      "end": 355,
+      "marker": "finish(l,now,status){"
+    }
+  },
+  "events": [
+    {
+      "id": "no-fake-action",
+      "path": "attention",
+      "at": "2026-12-26T11:19:23Z",
+      "clock": "review",
+      "kind": "Attention · 反例",
+      "title": "什么也没做，为什么还要执行一次动作？",
+      "note": "任务可以静默结束，但旧路径仍创建名为 attention 的动作，经过 apply 和 performWorld，最后写成已选。若先调灯再说话，选定的物理动作又无法预知随后会出现的台词。要拆开任务结束、动作回执和实际展示，而不是改一个动作名。",
+      "from": [],
+      "symbols": [
+        "focus-start"
+      ]
+    },
+    {
+      "id": "lamp-before-answer",
+      "path": "memory",
+      "at": "2026-12-26T11:19:24Z",
+      "clock": "review",
+      "kind": "World × Memory · 核对",
+      "title": "灯先暗下来，完成记录反而不见了",
+      "note": "保持同一调灯动作不变，只交换物理完成与模型结束的先后。完成先到时，短回顾仍有结果，72 小时结构化经历缺一条，工具也还显示进行中。物理结果由 World 证明，不能在回答结束时从正在执行的动作反推。",
+      "from": [
+        [
+          "no-fake-action",
+          "只改变完成时间"
+        ]
+      ],
+      "symbols": [
+        "old-finish"
+      ]
+    },
+    {
+      "id": "same-visitor",
+      "path": "perception",
+      "at": "2026-12-26T11:19:25Z",
+      "clock": "review",
+      "kind": "Perception × World · 反例",
+      "title": "续杯可以继续，给上一位来访者的话呢？",
+      "note": "World 已接受续杯，返回前换了来访页面。下一页拿到了原来那句台词；换页发生在操作前或回执后都不会。物理动作和对特定会话的回应有不同的有效期。这是页面租约的交错，不足以推断账号之间发生了什么。",
+      "from": [
+        [
+          "no-fake-action",
+          "同一回合不等于同一受众"
+        ]
+      ],
+      "symbols": [
+        "room-lease"
+      ]
+    },
+    {
+      "id": "silent-turn",
+      "path": "memory",
+      "at": "2026-12-26T11:19:26Z",
+      "clock": "review",
+      "kind": "Actor Session × Memory · 反例",
+      "title": "只点头的回合，为什么连对方的话也丢了？",
+      "note": "同样一条已提交的私聊，改成无言回应后，重新打开上下文时少了一整对。保留真实的来信，不补写一句回答；仍不得把孤立条目或私有感想当成对话。",
+      "from": [
+        [
+          "no-fake-action",
+          "没有台词也是一次真实交流"
+        ]
+      ],
+      "symbols": [
+        "speech-pair"
+      ]
+    },
+    {
+      "id": "ack-before-archive",
+      "path": "actor",
+      "at": "2026-12-26T11:19:27Z",
+      "clock": "review",
+      "kind": "Actor Session × World · 反例",
+      "title": "发帖已有回执，为什么队列还会再次派发？",
+      "note": "用模拟传输返回匹配同一路线的发帖回执，再让本地存档失败或提前断流。再次调度会创建第二次任务。来信去重和发帖确认不是同一件事；不能用禁止多条回复的方式解决这件事。没有向真实平台发送消息。",
+      "from": [
+        [
+          "no-fake-action",
+          "把已发生的副作用和模型任务区分开"
+        ]
+      ],
+      "symbols": [
+        "old-post"
+      ]
+    },
+    {
+      "id": "message-or-fault",
+      "path": "world",
+      "at": "2026-12-26T11:20:20Z",
+      "clock": "review",
+      "kind": "World · 反例",
+      "title": "一条普通的居家安排，为什么让整个角色故障退避？",
+      "note": "模拟授权下，同一句看电影的计划仅多出在家二字，设备就从进入打开流程变为整轮故障。工具明明已报排队，下一轮却连设备都不可选。应把消息检查和设备授权分开，让角色当场知道请求没有被接受；试验没有外发。",
+      "from": [
+        [
+          "ack-before-archive",
+          "反方向：排队也不是投递"
+        ]
+      ],
+      "symbols": [
+        "before-send"
+      ]
+    }
+  ]
+}

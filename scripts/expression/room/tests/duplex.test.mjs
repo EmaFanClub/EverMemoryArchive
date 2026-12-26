@@ -27,6 +27,27 @@ test("neither a draft nor another client can select or replay a paid Studio bubb
   assert.deepEqual(calls, [{ messageId: "opaque" }]);
   bridge.close(); voice.close();
 });
+test("a silent nod reaches Room once, without audio, an empty bubble or a replay",async()=>{
+  const x=packet(), room={v:2,activity:"free",seat:"away",fish:"desk",phase:"solo",actions:["nod"]};
+  const bridge=studioBridge("offline",{
+    exchange:async()=>({state:"done",say:"",motion:{skill:"nod"},voiceId:"not-a-voice"}),
+    register:()=>assert.fail("no voice registration"),
+  });
+  const received=[];
+  const talk=conversation({
+    send:(words,id)=>{x.id=id;return bridge.send({...x,room,words})},
+    reply:line=>received.push(line),interrupt(){},pending(){},failed:assert.fail,
+    speak:()=>assert.fail("no bubble"),play:()=>assert.fail("no audio"),
+  });
+  try {
+    talk.submit("听见就点点头吧");
+    await flush();
+    assert.equal(talk.busy,false);
+    assert.deepEqual(received,[{ok:true,id:x.id,say:"",motion:{skill:"nod"}}]);
+    assert.deepEqual(await bridge.lookup({id:x.id,client:x.client}),
+      {ok:true,id:x.id,say:"",recovered:true,sceneChanged:true});
+  } finally {bridge.close()}
+});
 test("a lost synthesis response cannot be retried; no text input in the audio route", async () => {
   let count = 0;
   const voice = voiceBridge("offline", { exchange: async () => { count++; throw Error(); } });

@@ -7,13 +7,14 @@
  * Security, privacy & resource invariants:
  * - Production endpoint strictly pinned to official MiniMax allowlist (zero SSRF, `redirect: "error"`).
  * - Never echoes provider response bodies, `status_msg`, raw network exceptions, URLs, or key file paths.
- * - Fail-closed linear scanner for `<OS>` / `<Thought>` / `<Thinking>` blocks: unclosed or mismatched
+ * - Shared private annotation filter for `<OS>` / `<Thought>` / `<Thinking>` blocks: unclosed or mismatched
  *   private blocks refuse synthesis outright rather than risking leaking internal thoughts to TTS.
  * - Streaming bounded HTTP response read, bounded hex decode, pre-WASM duration cap, and a shared
  *   process-wide bounded concurrency/queue gate across config hot-reloads.
  */
 
 import fs from "node:fs";
+import { publicSpeech } from "../cognition/turn-evidence.js";
 import path from "node:path";
 import { encodePcmToSilk, MAX_SILK_DURATION_SEC, QQ_VOICE_MAX_BYTES } from "./silk.js";
 import type {
@@ -83,7 +84,6 @@ export const MINIMAX_OFFICIAL_SOUND_TAGS: ReadonlySet<string> = new Set([
   "sneezes",
 ]);
 
-const PRIVATE_BLOCK_TAGS = new Set(["os", "thought", "thinking"]);
 
 /**
  * Process-wide bounded concurrency + queue gate shared across config reloads so hot-reloading
@@ -116,64 +116,6 @@ async function withBoundedTtsSlot<T>(fn: () => Promise<T>): Promise<T> {
       activeTtsJobs = Math.max(0, activeTtsJobs - 1);
     }
   }
-}
-
-/**
- * Linear, case-insensitive, same-name stack scanner that strips closed `<OS>`/`<Thought>`/`<Thinking>`
- * blocks and FAILS CLOSED on any unclosed, mismatched, or stray private block tag so internal
- * companion monologue can NEVER accidentally leak into TTS audio.
- */
-function stripPrivateBlocksFailClosed(input: string): string {
-  const tagRe = /<\s*(\/?)\s*(OS|Thought|Thinking)\b([^>]*)>/gi;
-  const stack: string[] = [];
-  let out = "";
-  let cursor = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = tagRe.exec(input)) !== null) {
-    const isClosing = match[1] === "/";
-    const tagName = match[2].toLowerCase();
-    const attrs = match[3] || "";
-    const isSelfClosing = !isClosing && /\/\s*$/.test(attrs);
-    if (!PRIVATE_BLOCK_TAGS.has(tagName)) continue;
-
-    if (stack.length === 0) {
-      out += input.slice(cursor, match.index);
-    }
-    cursor = tagRe.lastIndex;
-
-    if (isSelfClosing) {
-      continue;
-    }
-    if (!isClosing) {
-      stack.push(tagName);
-    } else {
-      const top = stack.pop();
-      if (top !== tagName) {
-        throw new Error(
-          "[EMA MiniMax TTS] Mismatched or stray private thought block tag; refusing synthesis (private_block_malformed).",
-        );
-      }
-      if (stack.length === 0) {
-        out += " ";
-      }
-    }
-  }
-
-  if (stack.length > 0) {
-    throw new Error(
-      "[EMA MiniMax TTS] Unclosed private thought block; refusing synthesis (private_block_unclosed).",
-    );
-  }
-  out += input.slice(cursor);
-
-  // Also reject truncated/incomplete private opening tags like `<OS` at end of string.
-  if (/<\s*\/?\s*(?:OS|Thought|Thinking)\b/i.test(out)) {
-    throw new Error(
-      "[EMA MiniMax TTS] Malformed private thought block delimiter; refusing synthesis (private_block_malformed).",
-    );
-  }
-  return out;
 }
 
 /**
@@ -217,13 +159,10 @@ export function sanitizeTextForMiniMaxTts(
       ? Math.min(options.maxChars, 2000)
       : DEFAULT_MINIMAX_TTS_MAX_CHARS;
 
-  // 1. Fail-closed removal of internal companion monologue blocks.
-  let text = stripPrivateBlocksFailClosed(rawText);
+  // Shared privacy boundary; the voice surface also omits markup.
+  let text = publicSpeech(rawText, "voice");
 
-  // 2. Strip any remaining benign XML/HTML tags (e.g. <br/>).
-  text = text.replace(/<\/?[a-zA-Z][^>]*>/g, " ");
-
-  // 3. Strip Chinese/CJK full-width & bracketed stage directions: （...）, 【...】, [...]
+  // Strip Chinese/CJK full-width & bracketed stage directions: （...）, 【...】, [...]
   for (let pass = 0; pass < 3; pass++) {
     const next = text
       .replace(/（[^（）]*）/g, " ")
@@ -233,7 +172,7 @@ export function sanitizeTextForMiniMaxTts(
     text = next;
   }
 
-  // 4. Handle ASCII parentheses: preserve official MiniMax vocal tags when allowed,
+  // Handle ASCII parentheses: preserve official MiniMax vocal tags when allowed,
   // strip all other stage directions like `(轻笑)` or `(looks away)`.
   for (let pass = 0; pass < 3; pass++) {
     let changed = false;
@@ -249,7 +188,7 @@ export function sanitizeTextForMiniMaxTts(
     if (!changed) break;
   }
 
-  // 5. Strip markdown code fences, unwrap bold/inline-code text, and strip single-asterisk stage actions.
+  // Strip markdown code fences, unwrap bold/inline-code text, and strip single-asterisk stage actions.
   text = text
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]*)`/g, "$1")
@@ -257,7 +196,7 @@ export function sanitizeTextForMiniMaxTts(
     .replace(/(?<!\*)\*[^*\n]{1,60}\*(?!\*)/g, " ")
     .replace(/[#*_~|>]+/g, " ");
 
-  // 6. Normalize whitespace and truncate cleanly without slicing official `(tag)` tokens.
+  // Normalize whitespace and truncate cleanly without slicing official `(tag)` tokens.
   text = text.replace(/\s+/g, " ").trim();
   return truncateTokenSafe(text, maxChars, allowOfficialTags);
 }

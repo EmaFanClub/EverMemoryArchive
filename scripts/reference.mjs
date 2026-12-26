@@ -2,17 +2,19 @@
 // Compile tracked descriptions + workspace declarations. Never load the EMA runtime or user data.
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { Script } from "node:vm";
 import ts from "typescript";
 import { catalog } from "./reference/catalog.mjs";
+import { penguin, renderTypeScript, origins } from "./reference/penguin.mjs";
+import { gitAt, history, originalLine } from "./reference/history.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const folder = "docs/reference";
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8").replaceAll("\r\n", "\n");
 const template = (name) => read("scripts/reference/" + name);
-const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+const git = gitAt(root);
+const repository = "https://github.com/EmaFanClub/EverMemoryArchive";
 const esc = (text) =>
   String(text)
     .replaceAll("&", "&amp;")
@@ -26,14 +28,15 @@ const slug = (text) =>
     .replace(/[^\p{L}\p{N}]+/gu, "-")
     .replace(/^-|-$/g, "");
 
-function reference() {
+async function reference() {
   const revision = git("rev-parse", "HEAD");
   const dirty = Boolean(
     git("status", "--porcelain", "--", "packages", "scripts", "docs", "specs", "package.json"),
   );
-  const repo = "https://github.com/EmaFanClub/EverMemoryArchive/blob/" + revision + "/";
+  const repo = repository + "/blob/" + revision + "/";
   const pages = new Map(),
     sources = [],
+    links = new Map(),
     parsed = new Map(),
     fileLines = new Map();
   function ast(file) {
@@ -67,18 +70,20 @@ function reference() {
     const first = Math.max(1, at - 2);
     return sources.push({ file, at, first, lines: lines.slice(first - 1, at + 12) }) - 1;
   }
-  function add(id, section, label, markdown) {
+  function add(id, section, label, markdown, origin) {
     const body = markdown.trim();
     if (pages.has(id) || !/^# .+\n/.test(body)) throw Error("Invalid reference page " + id);
-    pages.set(id, { id, section, label, body, title: body.split("\n")[0].slice(2) });
+    pages.set(id, { id, section, label, body, title: body.split("\n")[0].slice(2), origin });
   }
   const guides = [
     "README",
     "boot",
     "world",
     "actor",
-    "life",
+    "perception",
+    "attention",
     "memory",
+    "storage",
     "resources",
     "migration",
     "maintain",
@@ -91,6 +96,7 @@ function reference() {
       home || name === "maintain" ? "参考手册" : "运行时",
       home ? "架构总览" : body.split("\n")[0].slice(2),
       body,
+      { file: folder + "/" + name + ".md" },
     );
   }
   for (const f of fs.readdirSync(path.join(root, folder))) {
@@ -109,6 +115,8 @@ function reference() {
     }
   }
   const packages = catalog({ root, read, ast, declaration, add, guidesBySymbol });
+  const { symbolMap, bundle, bindLinks, routes } = penguin(pages, revision, slug);
+  pages.set("changes", { id: "changes", section: "参考手册", label: "参考变更", title: "Reference changes", body: "" });
   const url = (file, at) => repo + file + (at ? "#L" + at : "");
   function link(raw, target) {
     const code = raw.startsWith("`") && raw.endsWith("`");
@@ -118,24 +126,28 @@ function reference() {
     if (guide)
       id = (guide[1] === "README" ? "overview" : guide[1]) + (guide[2] ? ":" + guide[2] : "");
     if (id) {
-      if (!pages.has(id.split(":")[0])) throw Error("Missing reference page " + target);
+      if (!pages.has(id.split(":")[0]))
+        throw Error("Missing reference page " + target);
+      links.set(`[${raw}](${target})`, { id });
       return `<a href="#${esc(id)}">${label}</a>`;
     }
     const [rawPath, location] = target.split("#L");
     const file = path.posix.normalize(path.posix.join(folder, rawPath));
     if (
-      !/^(?:packages|docs|scripts|specs|e2e|rfcs)\/[\w./-]+\.(?:ts|mjs|md|json)$/.test(file) ||
+      !/^(?:packages|docs|scripts|specs|e2e|rfcs)\/[\w./-]+\.(?:ts|mts|mjs|md|json)$/.test(file) ||
       !fs.existsSync(path.join(root, file))
     )
       throw Error("Broken reference: " + target);
     if (file.endsWith(".md")) {
       if (!fileLines.has(file)) fileLines.set(file, read(file).split("\n"));
+      links.set(`[${raw}](${target})`, { file });
       return `<a href="${esc(url(file))}" target="_blank" rel="noopener" data-file="${esc(file)}">${label} ↗</a>`;
     }
     if (location !== undefined && !/^[1-9]\d*$/.test(location))
       throw Error("Invalid source location: " + target);
     const idx = source(file, code && !location ? raw.slice(1, -1) : "", Number(location));
     const { at } = sources[idx];
+    links.set(`[${raw}](${target})`, { file, at });
     return `<a class="source" data-source="${idx}" href="${esc(url(file, at))}" title="${esc(file)}:${at}">${label}</a>`;
   }
 
@@ -155,12 +167,15 @@ function reference() {
     return out + esc(line.slice(start));
   }
   const charts = new Map([
-    ["overview:运行地图", "map.html"],
+    ["overview:角色如何感知和行动", "map.html"],
     ["boot:进程关系图", "process.html"],
+    ["attention:从感知到行动", "attention.html"],
   ]);
+  const renderedCharts = new Set();
   function diagram(key, label) {
     const file = charts.get(key);
     if (!file) return "";
+    renderedCharts.add(key);
     // Resolve diagram symbols through the same guide's checked Markdown links.
     return template(file).replace(/\{\{([\w.]+)\}\}/g, (_, name) => {
       const refs = [...guidesBySymbol].filter(([, s]) => s.name === name && s.topics.has(label));
@@ -174,8 +189,12 @@ function reference() {
       .trim()
       .split(/\n{2,}/);
     const keys = new Set();
+    let offset = title.length + 2;
     const html = blocks
       .map((block) => {
+        const start = body.indexOf(block, offset);
+        offset = start + block.length;
+        const n = body.slice(0, start).split("\n").length;
         const lines = block.split("\n");
         if (block.startsWith("## ")) {
           const name = block.slice(3);
@@ -183,21 +202,27 @@ function reference() {
           if (keys.has(key) || lines.length !== 1) throw Error("Invalid section " + key);
           keys.add(key);
           const chart = diagram(key, label);
-          return `<h2 id="${key}">${esc(name)}<a href="#${key}" aria-label="链接到此节">#</a></h2>${chart}`;
+          return `<h2 data-ref-line="${n}" id="${key}">${esc(name)}<a href="#${key}" aria-label="链接到此节">#</a></h2>${chart}`;
         }
         if (block.startsWith("```")) {
           if (lines.at(-1) !== "```") throw Error("Unclosed fence in " + id);
-          return "<pre><code>" + esc(lines.slice(1, -1).join("\n")) + "</code></pre>";
+          const text = lines.slice(1, -1).join("\n");
+          const code = lines[0] === "```ts" ? renderTypeScript(text, title, symbolMap, esc) : esc(text);
+          const annotated = code.split("\n").map((s, i) => `<span data-ref-line="${n+i+1}">${s}</span>`);
+          return "<pre><code>" + annotated.join("\n") + "</code></pre>";
         }
         if (/^(- |\d+\. )/.test(block)) {
           const tag = block.startsWith("-") ? "ul" : "ol";
           return (
             `<${tag}>` +
-            lines.map((l) => "<li>" + inline(l.replace(/^(?:-|\d+\.) /, "")) + "</li>").join("") +
+            lines.map((l, i) => `<li data-ref-line="${n+i}">` + inline(l.replace(/^(?:-|\d+\.) /, "")) + "</li>").join("") +
             `</${tag}>`
           );
         }
-        if (!block.startsWith("|")) return "<p>" + inline(block) + "</p>";
+        if (!block.startsWith("|")) {
+          if (lines.length === 1) return `<p data-ref-line="${n}">${inline(block)}</p>`;
+          return "<p>" + lines.map((s, i) => `<span data-ref-line="${n+i}">${inline(s)}</span>`).join("\n") + "</p>";
+        }
         const cells = (l) =>
           l
             .split("|")
@@ -207,7 +232,7 @@ function reference() {
         const count = headers.length;
         if (lines.length < 3 || !cells(lines[1]).every((c) => /^:?-+:?$/.test(c)))
           throw Error("Invalid table in " + id);
-        const row = (l, tag = "td") => {
+        const row = (l, line, tag = "td") => {
           const cols = cells(l);
           if (cols.length !== count) throw Error("Table column mismatch: " + l);
           const cellsHTML = cols
@@ -218,7 +243,7 @@ function reference() {
             )
             .join("");
           if (tag === "th" || !["http", "cli", "kernel"].includes(id))
-            return "<tr>" + cellsHTML + "</tr>";
+            return `<tr data-ref-line="${line}">${cellsHTML}</tr>`;
           const key =
             id +
             ":" +
@@ -231,28 +256,39 @@ function reference() {
             );
           if (keys.has(key)) throw Error("Duplicate reference row " + key);
           keys.add(key);
-          return `<tr id="${key}">${cellsHTML}</tr>`;
+          return `<tr data-ref-line="${line}" id="${key}">${cellsHTML}</tr>`;
         };
         return (
           '<div class="gridtable" tabindex="0"><table><thead>' +
-          row(lines[0], "th") +
+          row(lines[0], n, "th") +
           "</thead><tbody>" +
           lines
             .slice(2)
-            .map((l) => row(l))
+            .map((l, i) => row(l, n+i+2))
             .join("") +
           "</tbody></table></div>"
         );
       })
       .join("\n");
-    return `<article data-page="${esc(id)}" data-section="${esc(section)}" hidden><h1>${esc(title)}</h1>${html}</article>`;
+    return `<article data-page="${esc(id)}" data-section="${esc(section)}" hidden><h1 data-ref-line="1">${esc(title)}</h1>${html}</article>`;
   }
-  const articles = [...pages.values()].map(render).join("\n");
-  const data = { packages, sources, pages: [...pages.values()], repo, revision, dirty };
+  const articles = [...pages.values()].filter((p) => p.body).map(render);
+  for (const key of charts.keys())
+    if (!renderedCharts.has(key)) throw Error("Missing Reference diagram section: #" + key);
+  bindLinks(links, dirty
+    ? (file, at) => "/docs/reference?source=" + encodeURIComponent(file) + (at ? "#L" + at : "")
+    : url);
+  const inputs = origins({ pages, links, charts, read, ast });
+  for (const rows of inputs.values())
+    for (const [file] of rows)
+      if (!fileLines.has(file)) fileLines.set(file, read(file).split("\n"));
+  const trace = await history({ root, revision, git, inputs });
+  articles.push(template("changes.html"));
+  const data = { packages, sources, pages: [...pages.values()], repo, revision, dirty, trace };
   const parts = {
     CSS: template("viewer.css"),
-    SCRIPT: template("viewer.js"),
-    BODY: articles,
+    SCRIPT: template("viewer.js") + "\n" + template("review.js"),
+    BODY: articles.join("\n"),
     DATA: json(data),
   };
   new Script(parts.SCRIPT, { filename: "viewer.js" });
@@ -267,34 +303,64 @@ function reference() {
   return {
     html,
     fileLines,
-    info: `${pages.size} pages · ${packages.length} packages · ${sources.length} source locations · ${revision.slice(0, 8)}${dirty ? " + worktree" : ""}`,
+    bundle,
+    routes,
+    info: `${pages.size} pages · ${packages.length} packages · ${sources.length} source locations · ${[...inputs.values()].flat().length} traced lines · ${revision.slice(0, 8)}${dirty ? " + worktree" : ""}`,
   };
 }
 
 const [mode, port = "7368"] = process.argv.slice(2);
 if (mode && !["--serve", "--check"].includes(mode))
   throw Error("Usage: node scripts/reference.mjs [--check | --serve [port]]");
-let result = reference();
+let result = await reference();
 console.log("EMA Reference · " + result.info);
 if (mode === "--serve") {
   // Only files already linked in the current reference. Never use a request value as a filesystem path.
-  createServer((req, res) => {
+  let building;
+  createServer(async (req, res) => {
     const [route, query] = req.url.split("?");
-    const source = new URLSearchParams(query).get("source");
+    const params = new URLSearchParams(query), source = params.get("source");
     const host = req.headers.host?.split(":")[0];
+    const alias = result.routes.get(route.replace(/^\/docs\//, "/"));
     if (
       !["127.0.0.1", "localhost"].includes(host) ||
       !["GET", "HEAD"].includes(req.method) ||
-      !["/", "/docs/reference", "/docs/reference/"].includes(route) ||
+      (!["/", "/docs/reference", "/docs/reference/"].includes(route) && !result.bundle.has(route) && !alias) ||
       (source && !result.fileLines.has(source))
     ) {
       res.writeHead(404).end();
       return;
     }
     try {
-      if (!source) result = reference();
-      const html = !source
-        ? result.html
+      if (params.has("original")) {
+        const text = originalLine(git, params.get("original"));
+        if (text === undefined) return res.writeHead(404).end();
+        res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin" }).end(text);
+        return;
+      }
+      if (alias && route !== "/docs/reference" && !source) {
+        res.writeHead(302, { Location: "/docs/reference#" + encodeURI(alias), "Cache-Control": "no-store" }).end();
+        return;
+      }
+      const asset = result.bundle.get(route);
+      let preview;
+      if (!source && !asset) {
+        building ??= reference().finally(() => { building = undefined; });
+        // Only the live preview may serve the last coherent snapshot.
+        // CLI checks and offline exports must still fail on a broken link.
+        try {
+          result = await building;
+          preview = result.html;
+        } catch (error) {
+          console.error(error);
+          res.setHeader("X-Reference-Status", "stale");
+          const alert = '<div class="stale" role="alert">最新修改未通过校验，正在显示上一次通过的版本。修正后刷新。</div>';
+          preview = result.html.replace("</header>", alert + "</header>");
+        }
+      }
+      const html = asset ? asset : !source
+        ? preview
         : `<!doctype html><meta charset="utf-8"><title>${esc(source)}</title>
         <style>body{color-scheme:light dark;background:Canvas;color:CanvasText}pre{font:14px/1.65 monospace;width:max-content;min-width:100%}
         a{color:GrayText;user-select:none;text-decoration:none}span{display:block;scroll-margin-top:25vh}span:target{background:#478fff35}</style>
@@ -307,7 +373,8 @@ if (mode === "--serve") {
           .join("")}</pre>`;
       res
         .writeHead(200, {
-          "Content-Type": "text/html; charset=utf-8",
+          "Content-Type": (asset ? (route.endsWith(".json") ? "application/json" : "text/markdown") : "text/html") + "; charset=utf-8",
+          "X-Content-Type-Options": "nosniff",
           "Cache-Control": "no-store",
           "Cross-Origin-Resource-Policy": "same-origin",
         })

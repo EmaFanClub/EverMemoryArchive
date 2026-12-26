@@ -22,7 +22,8 @@ export async function deliverTurn(turn:Outgoing, first:(()=>Promise<Reply>)|unde
   const attempt=async(fn:()=>Promise<Reply>)=>{
     try {
       const r=await fn()
-      if(r?.ok===true&&r.id===turn.id&&typeof r.say==="string"&&r.say.trim())return r
+      // An empty caption is a completed silent turn; a missing one is not.
+      if(r?.ok===true&&r.id===turn.id&&typeof r.say==="string")return r
       if(r?.ok===false&&typeof r.reason==="string")return r
     } catch { /* transport failure != permission to send */ }
     return uncertain()

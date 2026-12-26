@@ -59,6 +59,8 @@ export default defineConfig([
     platform: "node",
     target: "node24",
     dts: true,
+    // Penguin includes CommonJS dependencies; provide Node require in ESM chunks.
+    banner: { js: 'const require=process.getBuiltinModule("node:module").createRequire(import.meta.url);' },
     define: { __EMA_EMBEDDED_MEDIA__: "true" },
     clean: true,
     removeNodeProtocol: false,
@@ -77,15 +79,6 @@ export default defineConfig([
         throw Error("Refusing linked plugin output");
       fs.rmSync(path.join(dist, "vrc-probe.py"), { force: true });
       await bundleMedia(dist);
-      const { assemble } = await import("../ema/runtime/build-life.mjs");
-      const image = path.join(PKG_DIR, "dist/life-runtime");
-      // tsup clean only removes its JS outputs, not a previously generated Life directory.
-      if (fs.existsSync(image)) {
-        if (fs.realpathSync(image) !== path.join(fs.realpathSync(PKG_DIR), "dist/life-runtime"))
-          throw Error("Refusing linked Life output");
-        fs.rmSync(image, { recursive: true });
-      }
-      await assemble(image);
     },
   },
   {

@@ -29,7 +29,7 @@ doesn't require a headset or implement WebXR.
 
 When this device has a paired home for this project, opening the workbench
 asks UseEma to start or reuse its Room child. Room displays the paired
-resident; it has no Actor, Life clock or memory of its own. **换房间** returns to
+resident; it has no Actor, attention scheduler or memory of its own. **换房间** returns to
 the title screen; **回家** reconnects. A failed live connection does not
 launch a simulated resident. Other rooms opened from files are independent
 foreground scenes. Their starting pose is not a report from a life service.
@@ -57,7 +57,11 @@ node tools/pair.mjs --project PROJECT --visit VISIT --actor ACTOR --room FILE.em
 ```
 
 VISIT names an existing provisioned visit. ENTRY is the absolute path to that release's
-`scripts/expression/room/start.mjs`; HOST is its configured connection alias.
+`scripts/expression/room/start.mjs`; HOST is the configured SSH alias for an existing remote home.\nFor a local companion managed by this plugin, set `--host "@actor"` explicitly.
+The Room uses the pinned actor over IPC, never SSH. It opens with an empty shelf,
+not the remote library or rehearsal books. Remote-only voice, history, trajectory
+and QQ screen access are not part of this binding.
+
 For an already paired device (including a legacy launcher), replace **only**
 the launch record after installing a new release:
 

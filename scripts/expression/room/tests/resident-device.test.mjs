@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reduceFrame } from "../../../../packages/ema/runtime/life/feed.mjs";
+import { reduceFrame } from "../../../../packages/ema/runtime/hd0/frame.mjs";
 import { studioBridge } from "../server/studio.mjs";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";

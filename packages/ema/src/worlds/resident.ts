@@ -136,13 +136,13 @@ export function choices(w: Dwelling, now: number, held: boolean, moistureDust = 
   return held ? ids.filter(id => oneHand.has(id)) : ids;
 }
 
-// A short window can only schedule work that fits before the next alarm.
+// Physical leases have a minimum duration, unrelated to the next actor turn.
 // Text-only turns cannot handle the visitor's belongings.
 export function fits(id: string, now: number, next: number) {
   return next - Math.trunc(now) >= Math.min(60, durations[id]);
 }
-export function local(id: string, now: number, next: number) {
-  return Object.hasOwn(durations, id) && cupField.get(id) !== "otherCupMl" && fits(id, now, next);
+export function local(id: string) {
+  return Object.hasOwn(durations, id) && cupField.get(id) !== "otherCupMl";
 }
 
 export function responds(id: string, rows: readonly { object: string; field: string }[]) {

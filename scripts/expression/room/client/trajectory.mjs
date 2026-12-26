@@ -12,8 +12,8 @@ const names={attention:'判断注意力',
   lower:'把书降到取书托',moveVase:'移开花瓶',shelf:'浏览线上小说目录',bili:'查看 B 站推荐',
   open:'打开条目',later:'换一屏'
 };
-const status={ok:'已执行',running:'进行中',deferred:'待重试',blocked:'已暂停',budget:'预算不足',interrupted:'已中断',expired:'已过期',failed:'未确认'};
-const phases={reserve:'预留额度',model:'获取决定',execute:'执行动作',done:'执行完成'};
+const status={ok:'回合完成',running:'进行中',deferred:'待重试',blocked:'已暂停',budget:'预算不足',interrupted:'已中断',expired:'已过期',failed:'未确认'};
+const phases={reserve:'预留额度',model:'获取决定',execute:'执行动作',done:'回合结束'};
 const when=sec=>new Date((sec+28800)*1000).toISOString().slice(5,10).replace('-','/')+' '+stamp(sec);
 const timeSpan=n=>{
   const h=Math.floor(n/3600),m=Math.floor(n/60)%60,s=n%60;
@@ -41,12 +41,15 @@ const change=(r,c)=>{
 };
 const kind={wish:'短期心愿',reading:'中断的阅读',desk:'中断的浏览'};
 const follow={changed:'已修改',released:'已放下',resumed:'本轮已继续',not_resumed:'本轮未继续',no_link:'未明确关联'};
+const physical=p=>p?.action&&p.action!=='attention'; // Old attention rows were not World actions either.
 const action=r=>{
   const p=r.plan;
-  if(r.trigger==='ambient')return join(r.course?.opening?"一次交互机会":"物件变化",p?.action==='attention'?attentionLabel[p.focus]:hd0Labels[p?.action]||status[r.status]);
-  if(r.trigger==='visit')return join('到访',attentionLabel[p?.focus]||status[r.status]);
-  if(r.trigger==='call')return join('呼唤',attentionLabel[p?.focus]||status[r.status]);
-  if(!p)return status[r.status];
+  if(r.outbound)return '尝试用'+(r.outbound.via==='phone'?'手机':'电脑')+'联系';
+  const focus=attentionLabel[p?.focus]||status[r.status];
+  if(r.trigger==='ambient')return join(r.course?.opening?"一次交互机会":"物件变化",physical(p)?hd0Labels[p.action]:focus);
+  if(r.trigger==='visit')return join('到访',focus);
+  if(r.trigger==='call')return join('呼唤',focus);
+  if(!physical(p))return focus;
   const name=names[p.action]||hd0Labels[p.action]||'动作未识别';
   const dest=placeLabel[p.to];
   if(p.action==='move'&&dest)return '去'+dest;
@@ -110,7 +113,8 @@ function memories(r){
 }
 function decision(r){
   const p=r.plan;
-  if(!p)return [r.status==='budget'?'未请求模型。':r.status==='running'?'还在等待决定。':'没有收到可记录的决定。'];
+  if(!p&&r.status!=='ok')return [r.status==='budget'?'未请求模型。':r.status==='running'?'还在等待决定。':'没有收到可记录的决定。'];
+  if(!physical(p))return [action(r)];
   return [action(r),join(p.seconds!=null&&timeSpan(r.course?.delay??p.seconds)+'后再考虑',p.untilEnd&&'读至页末再考虑')].filter(Boolean);
 }
 function outcome(r){
@@ -128,7 +132,7 @@ function outcome(r){
     return [r.after&&at(r,r.after),r.next&&'原计划 '+when(r.next)].filter(Boolean);
   }
   const ok=r.status==='ok';
-  const result=ok&&r.after?'已执行 · 正式决定 #'+r.after.revision:
+  const result=ok&&r.after?(physical(r.plan)?'已执行 · 正式决定 #'+r.after.revision:'本轮没有实体动作回执。'):
     r.status==='budget'?'未预留到足够额度，没有执行动作。':
     join(phases[r.step]+'未完成',issues[r.reason],status[r.status]);
   const label=r.status==='deferred'?'计划重试':r.status==='budget'?'额度重置后再试':'下次计划';
@@ -139,35 +143,36 @@ function outcome(r){
 export function explain(r){
   const value={action:action(r),sense:viewOf(r),recall:memories(r),plan:decision(r),result:outcome(r)};
   if(r.trigger==='invitation')value.sense.unshift("你请人转达了联系邀请。这不是一条群消息，也不是她主动发起的。");
-  const d=r.course;
+  const d=r.course; // Older archives also recorded intentions.
+  const label={phone:"手机",computer:"电脑"};
   if(d){
     const event={offered:"已提供，没有要求回应",formed:"她想找你",replaced:"她换了想法",wait:"她想再等等",attempt:"她决定试试",dropped:"她已放下",unavailable:"现场条件不满足"}[d.change];
     if(event)value.recall.push(join("交互意图 #"+d.ref,event,d.source?"来自轨迹 #"+d.source:""));
     if(d.company!=="unknown")value.sense.push({present:"同室，未提供位置",near:"近旁，可以尝试交流",occupied:"暂不宜打扰",away:"收到离场信号"}[d.company]);
     if(d.goal)value.plan.push({formed:"保留当前不能做的事",chosen:"她重新选择了原先想做的事",possible:"之前的想法现在可做",blocked:"之前的想法仍有条件未满足",dropped:"放下了之前的想法"}[d.goal]);
     if(d.duration)value.plan.push("活动预计 "+d.duration+" 秒 · "+d.delay+" 秒后再决定");
-    const label={phone:"手机",computer:"电脑"};
     if(d.media?.length)value.sense.push("可用设备："+d.media.map(k=>label[k]).join("、"));
-    const m=d.medium;
-    if(m){
-      value.plan.push(stamp(m.started)+"  选了"+label[m.via]+(m.attention==="alongside"?" · 手头的事继续":" · 专心联系"));
-      if(m.taken)value.result.push(stamp(m.taken)+"  "+(m.via==="phone"?"拿起随身手机":m.travel?"到了书桌前":"使用桌上的电脑"));
-      if(m.opened)value.result.push(stamp(m.opened)+"  在"+label[m.via]+"上打开 QQ");
-    }
-    if(d.channel==="outside")value.result.push((d.reported?stamp(d.reported)+"  ":"")+(({sent:"原私人群已确认发送，不表示已读",cancelled:"现场改变，未投递",uncertain:"投递未确认，不重发"})[d.delivery]||"选择联系，尚无回执"));
   }
+  const m=r.outbound??d?.medium;
+  if(m){
+    value.plan.push(stamp(m.started)+"  选了"+label[m.via]+(m.attention==="alongside"?" · 手头的事继续":m.attention==="foreground"?" · 专心联系":""));
+    if(m.taken)value.result.push(stamp(m.taken)+"  "+(m.via==="phone"?"拿起随身手机":m.travel?"到了书桌前":"使用桌上的电脑"));
+    if(m.opened)value.result.push(stamp(m.opened)+"  在"+label[m.via]+"上打开 QQ");
+  }
+  const receipt=r.outbound??(d?.channel==="outside" && d);
+  if(receipt)value.result.push((receipt.reported?stamp(receipt.reported)+"  ":"")+(({sent:"原私人群已确认发送，不表示已读",cancelled:"现场改变，未投递",uncertain:"投递未确认，不重发"})[receipt.delivery]||"选择联系，尚无回执"));
   const choice=r.plan?.focus;
-  if(r.sense?.contact||r.trigger==='call'||r.trigger==='visit'){
+  if(r.sense?.contact||r.trigger==='call'||r.trigger==='visit'||r.displayed){
     if(r.status!=='ok'||!choice)value.attention=['未确认是否转移注意力。'];
     else if(r.sense?.contact==="room")value.attention=["只知道同室，不推断视线。"];
-    else if(choice==='stay')value.attention=['她选择继续专注原来的事。没有请求转头。'];
+    else if(choice==='stay')value.attention=['没有请求转头。'];
     else value.attention=[join('她选择',attentionLabel[choice]),r.shown?
       '本机已渲染转头 · '+stamp(r.shown):'尚无画面回执，不能确认动作已显示。'];
     if(r.plan?.skill)value.attention.push("选择了"+hd0Labels[r.plan.skill]+"。现场是否执行请查现场动作。");
     if(r.plan?.touch)value.attention.push('她想'+({hug:'抱抱你',pat:'摸摸你的头',kiss:'亲一下你的脸颊'})[r.plan.touch]+'。这是本轮选择，不代表已完成接触。');
-    if(r.plan?.wantsSpeech)value.attention.push(r.displayed?
-      '房间文字已完整显示 · '+stamp(r.displayed)+'。不表示已听见。':'她选择在房间里开口，尚无完整文字回执。');
-    if(['visit','ambient'].includes(r.trigger) && choice && r.status==='ok' && !r.plan?.wantsSpeech)
+    if(r.displayed)value.attention.push('房间文字已完整显示 · '+stamp(r.displayed)+'。不表示已听见。');
+    else if(r.plan?.wantsSpeech)value.attention.push('她选择在房间里开口，尚无完整文字回执。');
+    else if(['visit','ambient'].includes(r.trigger) && choice && r.status==='ok' && !physical(r.plan))
       value.attention.push('这次没有选择开口。');
   }
   return value;

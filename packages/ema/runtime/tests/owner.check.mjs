@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fixture } from "./fixture.mjs";
-import { digest, read, save } from "../life/io.mjs";
+import { digest, read, save } from "../io.mjs";
 import { WorldOwner } from "../../src/world-state.ts";
-const {observe,act}=await import("../life/home.mjs");
-const d=await import("../life/dwelling.mjs");
-const devices=await import("../life/device.mjs");
+const d=await import("../hd0/dwelling.mjs");
+const devices=await import("../hd0/device.mjs");
+const {deviceView}=await import("../actor/continuity.mjs");
 
 const stamp=1797696200;
 function select({world,at,revision},id,n) {
@@ -54,7 +54,7 @@ test("conversation, scene edits and scheduled actions commit against one revisio
     await l.close();
     l=await fixture({home:l.home,now:now=stamp+at,clock:()=>now});
   };
-  const view=t=>observe(l,stamp+t), choose=(req,t)=>act(l,req,now=stamp+t);
+  const view=t=>l.interact({op:"view"},stamp+t), choose=(req,t)=>l.interact({op:"select",selection:req},now=stamp+t);
   const offered=x=>x.offers.map(o=>o.id);
   try {
     l.next=stamp+900;
@@ -63,51 +63,51 @@ test("conversation, scene edits and scheduled actions commit against one revisio
     delete legacy.worldState;
     save(l.store,legacy);
     await reopen(0);
-    const first=view(0);
+    const first=(await view(0));
     for (const id of ["brew","move.desk","read"]) assert(offered(first).includes(id));
     for (const id of ["refill","bili","hug","drink","send"]) assert(!offered(first).includes(id));
-    assert.equal(choose(select(first,"drink",1),1).reason,"unavailable");
-    assert(!choose({...select(first,"brew",1),world:"other"},1).ok);
-    assert.equal(choose(select(first,"brew",1),91).reason,"expired");
+    assert.equal((await choose(select(first,"drink",1),1)).reason,"unavailable");
+    assert(!(await choose({...select(first,"brew",1),world:"other"},1)).ok);
+    assert.equal((await choose(select(first,"brew",1),91)).reason,"expired");
     assert(!l.dwelling.current);
     const req=select(first,"brew",2);
-    assert.equal(choose(req,2).stage,"started");
-    assert(choose(req,3).duplicate);
-    assert.equal(choose(select(first,"move.desk",2),3).reason,"conflict");
-    assert.equal(choose(select(first,"move.desk",3),3).reason,"stale");
-    assert.deepEqual(offered(view(3)),["break_activity"]);
+    assert.equal((await choose(req,2)).stage,"started");
+    assert((await choose(req,3)).duplicate);
+    assert.equal((await choose(select(first,"move.desk",2),3)).reason,"conflict");
+    assert.equal((await choose(select(first,"move.desk",3),3)).reason,"stale");
+    assert.deepEqual(offered((await view(3))),["break_activity"]);
     assert.equal(d.project(l,now).active[0],"brew");
     assert.equal(l.question(now).home.nowDoing,"brew");
     assert.equal(d.cups(l.dwelling)[1],0);
     await reopen(4);
-    assert(choose(req,5).duplicate);
+    assert((await choose(req,5)).duplicate);
     assert.equal(l.dwelling.current.start,stamp+2);
     l.advance_world(now=stamp+52,1);
-    const finished=view(53);
+    const finished=(await view(53));
     assert.equal(finished.last.status,"completed");
     assert(offered(finished).includes("drink"));
     assert.equal(l.question(now).home.myCupMl,150);
     assert.equal(finished.objects.find(o=>o.id==="cup").state,"150毫升");
     const scene={op:"serve",skill:"lamp_off",client:randomUUID(),revision:l.habitat.revision,serial:l.dwelling.rev};
     assert((await l.signal(scene,now=stamp+54)).ok);
-    assert.equal(choose(select(finished,"drink",4),55).reason,"stale");
-    assert.equal(view(55).objects.find(o=>o.id==="lamp").state,"关");
-    assert.equal(choose(select(view(55),"drink",5),56).stage,"started");
-    assert.equal(choose(select(view(57),"break_activity",6),58).stage,"cancelled");
-    assert.equal(view(59).last.status,"cancelled");
+    assert.equal((await choose(select(finished,"drink",4),55)).reason,"stale");
+    assert.equal((await view(55)).objects.find(o=>o.id==="lamp").state,"关");
+    assert.equal((await choose(select((await view(55)),"drink",5),56)).stage,"started");
+    assert.equal((await choose(select((await view(57)),"break_activity",6),58)).stage,"cancelled");
+    assert.equal((await view(59)).last.status,"cancelled");
     assert(!l.dwelling.current);
     l.advance_world(now=stamp+78,1);
     assert.deepEqual(d.cups(l.dwelling),[0,150]);
-    const move=select(view(79),"move.desk",7),persist=l.persist;
+    const move=select((await view(79)),"move.desk",7),checkpoint=l.body.checkpoint;
     const snapshot=()=>structuredClone([l.habitat,l.since,l.history,readFileSync(l.store)]);
     const saved=snapshot();
-    l.persist=()=>{throw Error("full")};
-    try { assert.equal(choose(move,80).reason,"failed"); }
-    finally { l.persist=persist; }
+    l.body.checkpoint=()=>{l.body.checkpoint=checkpoint;throw Error("full")};
+    try { assert.equal((await choose(move,80)).reason,"failed"); }
+    finally { l.body.checkpoint=checkpoint; }
     assert.deepEqual(snapshot(),saved);
-    assert.equal(choose(move,81).stage,"completed");
-    assert.equal(choose(select(view(82),"read",8),83).stage,"started");
-    assert.equal(view(84).self.activity,"读书");
+    assert.equal((await choose(move,81)).stage,"completed");
+    assert.equal((await choose(select((await view(82)),"read",8),83)).stage,"started");
+    assert.equal((await view(84)).self.activity,"读书");
     assert.equal(l.next,stamp+900);
     assert(!l.contact.client);
     await reopen(85);
@@ -118,47 +118,94 @@ test("conversation, scene edits and scheduled actions commit against one revisio
   } finally { await l.close(); }
 });
 
+test("a device reserves the resident across Room, Studio and the timer, not the visitor's hands",async()=>{
+  const l=await fixture({now:stamp});
+  const at=stamp+1, {revision}=l.habitat, serial=l.dwelling.rev, client=randomUUID();
+  const medium=phase=>l.interact({op:"medium",selection:{via:"phone",phase,token:"a".repeat(64),
+    route:"f".repeat(64),since:1}},at+(phase==="active"?2:0));
+  try {
+    const before=await l.interact({op:"view"},stamp);
+    assert.ok(l.view.display.home.available.includes("shower"));
+    const rows=[{object:"lamp",field:"level"}];
+    assert.ok(d.responses(l,at,rows).includes("lamp_off"));
+    assert.ok((await medium("opening")).ok);
+    assert.deepEqual(l.view.display.home.available,[]);
+    assert.deepEqual(l.view.question.offers,[]);
+    assert.deepEqual(l.view.media,[]);
+    assert.equal((await l.interact({op:"house",skill:"shower",client,revision,serial},at)).reason,"busy");
+    assert.equal((await l.interact({op:"seat",seat:"sofaInner",kind:"tea",client,revision},at)).reason,"busy");
+    assert.equal((await l.command({op:"respond",serial,req:{action:"lamp_off",revision,rows}},at)).reason,"busy");
+    await assert.rejects(l.command({op:"perform",serial,req:{action:"move",to:"desk",revision}},at),/not offered/);
+    assert.equal((await l.interact({op:"select",selection:select(before,"brew",1)},at)).ok,false);
+    assert.equal(l.habitat.revision,revision);
+    assert.equal(l.dwelling.current,null);
+    assert.ok(l.view.display.home.visitor.includes("brew"));
+    assert.ok((await l.interact({op:"serve",skill:"brew",client,revision,serial},at)).ok);
+    assert.ok((await medium("active")).ok);
+    assert.deepEqual(l.view.display.home.available,[]);
+    assert.ok(l.body.frame(at+33).display.home.available.includes("shower"));
+
+    // A bedside response is a bounded phone gesture, not a second lease.
+    const bed=at+34;
+    d.begin(l.body,"sleep",bed);
+    l.glance={begin:bed*1000,until:(bed+8)*1000,posted:0};
+    const stop={op:"house",skill:"break_activity",client,revision:l.habitat.revision,serial:l.dwelling.rev};
+    assert.equal((await l.interact(stop,bed+1)).reason,"busy");
+    assert.equal(l.dwelling.current.id,"sleep");
+    assert.ok((await l.interact(stop,bed+8)).ok);
+  } finally {await l.close();}
+});
+
 test("the device handoff precedes display and does not survive a new action or restart",async()=>{
   let now=stamp;
   const l=await fixture({now,clock:()=>now});
-  const phone=(via,phase,t,token="a")=>devices.handle(l,{via,phase,token:token.repeat(64),
-    route:"f".repeat(64),since:1},now=stamp+t);
+  const phone=(via,phase,t,token="a")=>l.interact({op:"medium",selection:{via,phase,token:token.repeat(64),
+    route:"f".repeat(64),since:1}},now=stamp+t);
   try {
     l.publish=()=>true;
     l.next=stamp+900;
-    assert(phone("phone","opening",90).ok);
-    assert(!phone("phone","active",90).ok);
-    assert.equal(phone("phone","active",92).device.phase,"active");
-    assert.equal(phone("phone","posted",93).device.phase,"posted");
+    const before=await l.interact({op:"view"},stamp+86);
+    assert((await phone("phone","opening",87)).ok);
+    const held=await l.interact({op:"view"},stamp+88);
+    assert.deepEqual(held.offers,[]);
+    assert.match(JSON.stringify(held),/正在打开 QQ/);
+    assert(!JSON.stringify(held).includes("private draft"));
+    assert(!(await l.interact({op:"select",selection:select(before,"brew",87)},stamp+89)).ok);
+    assert(!(await phone("phone","opening",89)).ok);
+    assert(!(await phone("phone","active",88)).ok);
+    assert.equal((await phone("phone","active",92)).device.phase,"active");
+    assert.equal((await phone("phone","posted",93)).device.phase,"posted");
     assert.equal(l.habitat.at,"sofaWindow");
-    assert.equal(phone("computer","opening",95,"b").delay,3000);
-    assert(!phone("computer","active",96,"b").ok);
-    assert(phone("computer","active",99,"b").ok && l.habitat.at==="desk");
-    assert(!phone("computer","posted",100).ok);
-    assert(phone("computer","posted",101,"b").ok);
+    assert.equal((await phone("computer","opening",95,"b")).delay,3000);
+    assert(!(await phone("computer","active",96,"b")).ok);
+    assert((await phone("computer","active",99,"b")).ok && l.habitat.at==="desk");
+    assert(!(await phone("computer","posted",100)).ok);
+    assert((await phone("computer","posted",101,"b")).ok);
     const device=read(l.out).home.device;
     assert.deepEqual(Object.keys(device).sort(),["begin","phase","until","via","world"]);
     assert.equal(device.via,"computer");
-    assert(!devices.project(l,(stamp+128)*1000));
-    assert(phone("phone","opening",130,"c").ok);
+    l.start(assert.fail);
+    assert.equal(l.alarm,device.until/1000); // expire the projection without waking the model
+    assert(!deviceView(l,(stamp+128)*1000));
+    assert((await phone("phone","opening",130,"c")).ok);
     l.habitat.revision++;
-    assert(!phone("phone","active",132,"c").ok);
+    assert(!(await phone("phone","active",132,"c")).ok);
     assert(!l.contact.client && l.next===stamp+900);
   } finally { await l.close(); }
   const b=await fixture({home:l.home,now:stamp+134});
   try {
     assert.equal(b.habitat.at,"desk");
-    assert(!devices.project(b,(stamp+135)*1000));
+    assert(!deviceView(b,(stamp+135)*1000));
     assert.equal(devices.pocket(b),"pocket");
     assert.deepEqual(devices.inventory(b,["rest"]).free,["touch","screen"]);
     b.habitat.hand=0;
     assert.deepEqual(devices.devices(b),["phone"]);
     b.habitat.hand=null;
-    d.begin(b,"shower",stamp+140,240);
+    d.begin(b.body,"shower",stamp+140,240);
     assert.equal(devices.pocket(b),"dry");
     assert.deepEqual(devices.inventory(b,["rest"]).free,[]);
     assert.deepEqual(devices.devices(b),[]);
-    d.finish(b,stamp+380);
+    b.advance_world(stamp+380,0);
     assert.equal(devices.pocket(b),"pocket");
   } finally { await b.close(); }
 });

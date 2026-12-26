@@ -1,12 +1,12 @@
 import test from "node:test";
 import "../../../../packages/ema/runtime/tests/resolve.mjs";
-const {Contact}=await import("../../../../packages/ema/runtime/life/contact.mjs");
+const {Contact}=await import("../../../../packages/ema/runtime/actor/contact.mjs");
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import * as ai from "../scene/entry.mjs";
 import { rainOptions } from "../scene/rain-policy.ts";
 import { signalPacket } from "../server/contact.mjs";
-import { hd0VisitorVerbs, hd0LifeFacts, readHD0Scene, hd0SceneFacts } from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+import { hd0VisitorVerbs, hd0ObservationFacts, readHD0Scene, hd0SceneFacts } from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 const {liveStage,initial,perform,step,mergeHome,residentPose,pointRain,expandRain,chooseRain,bindVisit,confirmedVisit}=ai;
 const cfg=JSON.parse(readFileSync(new URL("../client/tuning.json",import.meta.url)));
 const tick=(s,n)=>{for(let i=0;i<n*30;i++)step(s,{x:0,z:0},cfg,1/30)};
@@ -109,7 +109,7 @@ test("a single activity vocabulary reaches Studio, nearby and room-only without 
    const near=await observe({...packet,client,cue:"near",visitor});
    assert.deepEqual(near,{contact:"near",visitor,recentNearby:["near"]});
    for (const state of [room,near])
-     assert(hd0LifeFacts(state).flat().join("").includes(text),activity);
+     assert(hd0ObservationFacts(state).flat().join("").includes(text),activity);
  }
  assert.deepEqual(signalPacket(client,{...packet,roomActivity:"private text"}),{...packet,client});
  assert.equal((await c.signal(l,{...packet,client,roomActivity:"private text"},2)).reason,"invalid");

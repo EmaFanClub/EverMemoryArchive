@@ -8,12 +8,10 @@ type Pause = Note & { kind: "pause" } & ({ paused: "desk" } |
   { paused: "reading"; edition: string; page: number; row: number });
 type Entry = Wish | Pause;
 export type LingeringMemory = Record<string, Entry>;
-type Habitat = { at: string; places: Record<string, string> };
-type World = { places: Habitat["places"]; catalog: { version: number; title: string }[] };
+type World = { places: Record<string, string>; catalog: { version: number; title: string }[] };
 type Scene = { at: string; activity: string; held: number | null; close: number[]; edition: string | null };
 type Reader = { page: number; row: number; offset: number; clock: number; end: boolean; canNext: boolean };
-type Change = [string | null, Wish | null] | null;
-type Observation = [LingeringMemory, Scene, Pause | null, Change];
+type Observation = { memory: LingeringMemory; scene: Scene; trace: Pause | null; concern: Wish | null };
 
 const spans = { wish: 86400, pause: 43200 };
 const limits = { wish: 3, pause: 2 };
@@ -91,20 +89,11 @@ function recall(memory: LingeringMemory, s: Scene, now: number, w: World) {
   return hints;
 }
 
-function edit(raw: unknown, memory: LingeringMemory, shown: Dict, s: Scene, now: number,
-              w: World, span?: string): Change {
-  if (!record(raw)) return null;
-  const keys = Object.keys(raw);
-  if (keys.some(k => !["ref", "text", "drop", "book", "place", "target"].includes(k))) return null;
-  let ref: string | null = null;
-  if ("ref" in raw) {
-    if (typeof raw.ref !== "string" || !Object.hasOwn(shown, raw.ref) || !Object.hasOwn(memory, raw.ref)) return null;
-    ref = raw.ref;
-  }
-  if ("drop" in raw) {
-    if (raw.drop !== true || keys.length !== (ref ? 2 : 1)) return null;
-    return ref || s.activity === "reading" || s.activity === "browsing" ? [ref, null] : null;
-  }
+// The actor supplies ordinary inner speech. The chosen World action, not
+// free-form output, supplies the anchor. No reference or edit vocabulary.
+function impression(raw: unknown, memory: LingeringMemory, s: Scene, now: number,
+                    w: World, span?: string): Wish | null {
+  if (!record(raw) || Object.keys(raw).some(k => !["text", "book", "place", "target"].includes(k))) return null;
   const text = lingeringText(raw.text);
   if (!text || Object.values(memory).some(x => x.kind === "wish" && x.text === text)) return null;
   // A visible passage is not a new wish. Never return the reader's text.
@@ -125,13 +114,8 @@ function edit(raw: unknown, memory: LingeringMemory, shown: Dict, s: Scene, now:
   } else if ("place" in raw) {
     if (typeof raw.place !== "string" || !Object.hasOwn(w.places, raw.place)) return null;
     x.place = raw.place;
-  } else if (ref) {
-    const old = memory[ref];
-    if (old.book !== undefined) Object.assign(x, { book: old.book, version: old.version });
-    else if (old.place !== undefined) x.place = old.place;
-    else if (old.target !== undefined) x.target = old.target;
   }
-  return [ref, x];
+  return x;
 }
 
 function pause(s: Scene, now: number, w: World, reader?: Reader): Pause | null {
@@ -144,20 +128,19 @@ function pause(s: Scene, now: number, w: World, reader?: Reader): Pause | null {
   return x;
 }
 
-// All reference checks and visibility transitions belong to the pre-action view.
-function before(input: unknown, s: Scene, now: number, w: World, wish: unknown, offered?: Dict,
+// The pre-action view is read only. A failed action never consumes a cue.
+function before(input: unknown, s: Scene, now: number, w: World, note?: unknown, shown?: Dict,
                 reader?: Reader, span?: string): Observation {
   const memory = live(input, now, w);
-  const shown = offered ?? recall(memory, s, now, w);
-  const change = edit(wish, memory, shown, s, now, w, span);
+  shown ??= recall(memory, s, now, w);
   for (const [key, x] of Object.entries(memory)) {
     x.linked = linked(x, s);
     if (Object.hasOwn(shown, key)) x.seen = true;
   }
-  return [memory, s, pause(s, now, w, reader), change];
+  return { memory, scene:s, trace:pause(s, now, w, reader), concern:impression(note, memory, s, now, w, span) };
 }
 
-function commit([prior, s, trace, change]: Observation, dst: Scene, now: number, w: World, revision: number) {
+function commit({memory:prior, scene:s, trace, concern}: Observation, dst: Scene, now: number, w: World, revision: number) {
   const memory = live(prior, now, w);
   const rev = revision.toString(16);
   for (const [key, x] of Object.entries(memory)) {
@@ -169,55 +152,14 @@ function commit([prior, s, trace, change]: Observation, dst: Scene, now: number,
   }
   const interrupted = s.activity !== dst.activity || (s.activity === "reading" && s.edition !== dst.edition);
   if (trace && interrupted) memory["p" + rev] = trace;
-  if (change) {
-    const [ref, x] = change;
-    const old = ref ? memory[ref] : undefined;
-    if (ref) delete memory[ref];
-    // An intentional stop cannot leave a new interruption for that same book.
-    if (!ref && !x && interrupted) {
-      delete memory["p" + rev];
-      if (s.activity === "reading" && s.held !== null)
-        for (const [key, row] of Object.entries(memory)) if (row.book === s.held) delete memory[key];
+  if (concern) {
+    if (concern.book !== undefined) {
+      for (const [key, row] of Object.entries(memory))
+        if (row.kind === "wish" && row.book === concern.book) delete memory[key];
     }
-    for (const [key, row] of Object.entries(memory)) {
-      const book = row.kind === "pause" ? old?.book : x?.book;
-      if (book !== undefined && row.book === book) delete memory[key];
-    }
-    if (x) memory["w" + rev] = x;
+    memory["w" + rev] = concern;
   }
   return live(memory, now, w);
 }
 
-function resting(h: Habitat): Scene {
-  return { at: h.at, activity: "resting", held: null, close: [], edition: null };
-}
-
-// Unstocked managed residents only enter decisions at rest.
-export function observeLingering(input: unknown, habitat: Habitat, now: number) {
-  const world = { places: habitat.places, catalog: [] };
-  const memory = live(input, now, world);
-  return { memory, onMind: recall(memory, resting(habitat), now, world) };
-}
-
-export function rememberLingering(input: unknown, habitat: Habitat, now: number, revision: number,
-                                  wish: unknown, shown: Dict): LingeringMemory {
-  const world = { places: habitat.places, catalog: [] };
-  const scene = resting(habitat);
-  return commit(before(input, scene, now, world, wish, shown), scene, now, world, revision);
-}
-
-/** Local reader bridge. Snapshots cross the boundary, never a world handle. */
-export function lingeringCommand(data: any) {
-  const { op, memory, scene, now, world } = data;
-  switch (op) {
-    case "catalog": return { ...spans, targets: [...targets] };
-    case "safe": return lingeringText(data.text);
-    case "paper": return paper(data.book, world);
-    case "live": return live(memory, now, world);
-    case "present": return present(data.entry, now, world);
-    case "question": return recall(live(memory, now, world), scene, now, world);
-    case "before": return before(memory, scene, now, world, data.wish, data.shown, data.reader, data.span);
-    case "commit": return commit(data.observation, scene, now, world, data.revision);
-    default: throw Error("invalid lingering operation");
-  }
-}
+export const concerns = { spans, targets, paper, live, present, recall, before, commit };

@@ -18,7 +18,7 @@ import { loadTrajectory, resetTrajectory } from "./trajectory.js";
 import { loadPersonaArchive, renderMemoryDrawer } from "./archive.js";
 import { renderTrainView } from "./train.js";
 import { loadWorldConfig, stopWorldPolling } from "./worlds.js";
-import { loadBudgetSummary, refreshCurrentSpending, loadLifeRhythmSummary } from "./budget.js";
+import { loadBudgetSummary, refreshCurrentSpending, loadActivitySummary } from "./budget.js";
 import type { IdentityMode, PersonaDetail, StudioStep } from "./types.js";
 
 export function syncOnboardingMode() {
@@ -77,7 +77,7 @@ export function switchStep(step: string | null | undefined): void {
   } else {
     stopWorldPolling();
     if (activeView === "create" && state.identityMode !== "create") {
-      void loadLifeRhythmSummary();
+      void loadActivitySummary();
     } else if (activeView === "budget") {
       void loadBudgetSummary();
     }
@@ -391,7 +391,7 @@ export async function loadPersona(personaId: string): Promise<void> {
       await loadWorldConfig();
       if (seq !== personaLoadSeq) return;
     } else if (state.step === "create" && state.identityMode !== "create") {
-      void loadLifeRhythmSummary();
+      void loadActivitySummary();
     }
     await loadChatSession(personaId);
   } catch (err) {
@@ -444,7 +444,7 @@ export function setIdentityMode(mode: IdentityMode): void {
     const showRhythm = mode === "edit" && state.personas.length > 0;
     rhythmCard.style.display = showRhythm ? "flex" : "none";
     if (showRhythm) {
-      void loadLifeRhythmSummary();
+      void loadActivitySummary();
     }
   }
   renderPersonaCardsSection();
