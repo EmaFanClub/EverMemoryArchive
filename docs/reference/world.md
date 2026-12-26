@@ -32,15 +32,19 @@
 
 [QQ 适配器](../../packages/ema-world-qqbot/src/world.ts)接收群消息和私聊。[观察桥](../../packages/ema-world-qqbot/src/observer-bridge.ts#L488)也能在有效回复窗口内转交符合条件的群聊跟进消息。[宿主](../../packages/use-ema/src/services/companion-runtime.ts#L347)核对接收角色后按来源和频道排队。没有可用窗口时，[共享授权](../../packages/use-ema/src/services/inbox-receipts.ts#L118)可以让角色知道联系人发了几条消息。计数不含正文，不算来信，也不开启回复窗口。
 
-**回复原频道和主动联系已授权的群，时机不同。** 例如访客还在房间里，角色可以回复群里的提问，却不一定能主动发起闲聊。对已绑定共享访问的来信，[回复时](../../packages/use-ema/src/services/inbox-receipts.ts)还要核对设备，睡眠中仅限符合条件的床边手机。
+**角色在交谈中能参考自己的近况。** [收到 QQ 来信时](../../packages/use-ema/src/services/actor-runner.ts#L55)，托管角色若[在线且绑定有效](../../packages/use-ema/src/services/actor-context.ts#L121)，可以参考自己的[当前活动摘要](../../packages/ema/src/cognition/actor-turn.ts#L85)，例如正在读的书和页码。摘要超过两分钟，或托管角色已离线，就不能当作当前状态。是否在回复里提到这本书，由她决定。
+
+**回复原频道和主动联系已授权的群，时机不同。** 例如访客还在房间里，角色可以回复群里的提问，却不一定能主动发起闲聊。对已绑定共享访问的来信，[回复时](../../packages/use-ema/src/services/inbox-receipts.ts#L269)还要核对设备，睡眠中仅限符合条件的床边手机。
+
+[常规观察](attention.md#观察范围与联系权限)可以在房间动作旁列出可用的联系设备。角色明确选择设备并写下消息后，宿主才会尝试投递。
 
 | 主动联系的条件 | 约束 |
 | --- | --- |
-| 对象 | [本机授权](../../packages/use-ema/src/services/actor-host.ts)绑定角色实例，[接收方](../../packages/use-ema/src/services/qq-delivery.mjs)限定 QQ 应用、频道和唯一的群。`initiative = "outgoing"` 只表示对方欢迎联系，不授予发送权 |
-| 时机 | 仅在[常规观察](../../packages/ema/runtime/actor/service.mjs)且未处理身边变化时提供选项。默认限北京时间 09:00（含）至 22:00（不含），且[确认访客离开](../../packages/ema/runtime/actor/contact.mjs)满 5 分钟、未满 24 小时。掉线不算离开 |
-| 间隔 | `anytime: true` 免去离开和时段要求。访客忙碌时仍不能联系。上次设备投递已发送或结果不明，须间隔至少 24 小时 |
-| 发送 | 仅可用当下空闲的手机或电脑，交出前[复核授权、设备凭据、网关和时机](../../packages/use-ema/src/services/qq-delivery.mjs)。从开始使用到交出消息须少于 30 秒。仍受[待答来信](../../packages/use-ema/src/services/companion-runtime.ts#L411)、[静默时段、冷却与日限额](../../packages/ema/src/activities/scheduler.ts#L459)约束 |
+| 对象 | [本机授权](../../packages/use-ema/src/services/actor-host.ts#L176)绑定角色实例，[接收方](../../packages/use-ema/src/services/qq-delivery.mjs#L25)限定 QQ 应用、频道和唯一的群。`initiative = "outgoing"` 只表示对方欢迎联系，不授予发送权 |
+| 时机 | 默认限北京时间 09:00（含）至 22:00（不含），且[确认访客离开](../../packages/ema/runtime/actor/contact.mjs#L312)满 5 分钟、未满 24 小时。掉线不算离开。`anytime: true` 只免去[这两项要求](../../packages/use-ema/src/services/qq-delivery.mjs#L110) |
+| 忙碌与间隔 | 访客忙碌时仍不能联系。上次设备投递已发送或结果不明，须间隔至少 24 小时 |
+| 发送 | 仅可用当下空闲的[手机或电脑](../../packages/ema/runtime/hd0/device.mjs#L42)，交出前[复核授权、设备凭据、网关和时机](../../packages/use-ema/src/services/qq-delivery.mjs#L74)。从开始使用到交出消息须少于 30 秒。仍受[待答来信](../../packages/use-ema/src/services/companion-runtime.ts#L411)、[静默时段、冷却与日限额](../../packages/ema/src/activities/scheduler.ts#L459)约束 |
 
 [QQ 发送接口](../../packages/ema-world-qqbot/src/outbound.ts#L175)优先使用有效的 60 分钟回复窗口，窗口外才要求显式主动发送及相应的额度和权限。
 
-设备投递时，`queued` 只表示已收到草稿。取得频道匹配、消息编号有效的成功回执才算发出（`sent`），不代表已读。明确取消（`cancelled`）或交出后结果不明（`uncertain`），均不自动补发。
+设备投递时，[`queued` 只表示已收到草稿](../../packages/ema/runtime/actor/service.mjs#L284)。打开设备、写完回答都不算发出。只有取得[频道匹配、消息编号有效的成功回执](../../packages/use-ema/src/services/qq-delivery.mjs#L48)才算发出（`sent`），不代表已读。明确取消（`cancelled`）或交出后结果不明（`uncertain`），均不自动补发。

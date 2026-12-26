@@ -124,7 +124,7 @@ const contracts = [
   }],
   ["packages/ema/runtime/actor/managed.d.mts", "attention", {
     ActorPort: "宿主通过此端口通知角色有来信、转交房间请求或订阅现场变化。",
-    WorldObservation: "交给角色前台的观察事件、现场事实、可选动作和执行函数。",
+    WorldObservation: "一次观察中的现场事实、可选动作和执行函数。房间动作和可用设备可以同时列出。",
   }],
   [core + "world-state.ts", "world", {
     WorldState: "某一时刻的现场快照，列出角色位置、活动、物件和可选动作。",
@@ -140,11 +140,11 @@ const contracts = [
     ActorAudience: "本轮交谈的世界、频道和可选范围，用于标明哪些经历发生在别处。",
   }],
   [core + "cognition/actor-memory.ts", "memory", {
-    ActorMessage: "聊天日志中的一条来信或角色回复，可带来源、批次和私密感受。",
+    ActorMessage: "角色日志中的一条来信或发言记录。通过设备主动发送的消息可凭平台回执单独入档。",
     ActorScene: "供本轮回忆的场景或时期摘要及关键事实。",
   }],
   [core + "cognition/actor-turn.ts", "actor", {
-    ActorFrame: "按角色汇集近期对话、记忆和生活经历，供本轮按篇幅选取。",
+    ActorFrame: "汇集角色的近期对话、记忆和生活经历。各处的对话按入档顺序排列，共用本轮的篇幅预算。",
     ActorBinding: "核对安装授权后得到的角色、项目、私有目录和来源信息。",
   }],
   [core + "cognition/types.ts", "memory", {
