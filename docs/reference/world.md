@@ -14,9 +14,9 @@
 
 **来信的出处和行动的去处可以不同。** 角色居住的家叫 HD0，Room 是来访者观察和操作它的客户端。每个打开的存档只有一份[现场](../../packages/ema/runtime/hd0/scene.mjs)。[网页私聊](../../packages/use-ema/src/services/text-world.ts)绑定这处现场后，角色可以应私聊中的请求，调暗来访者在 Room 里看见的那盏灯。
 
-1. **选择。** 现场给出[当前可做的事和对应的物件](../../packages/ema/runtime/hd0/activity.mjs)。是否调灯由角色选择。答应请求并不会改变亮度。
-2. **执行。** [`Scene.execute`](../../packages/ema/runtime/hd0/scene.mjs) 在动作到达时复核现场。例如角色刚拿起手机，先前可选的调灯动作就可能被拒绝，来访者仍能自己调灯。
-3. **确认。** 调灯开始时灯还亮着，完成时亮度才改变。即使推理结束、Room 关闭，运行中的[居住世界](../../packages/ema/runtime/hd0/world.mjs#L65)仍会推进动作，送回结果。
+1. **选择。** 阅读灯现在开在最亮的一档。现场给出[调暗和关灯](../../packages/ema/src/worlds/resident.ts#L108)两种操作，角色决定是否动手。
+2. **执行。** 角色选择调暗后，居住世界[核对现场版本和可用操作](../../packages/ema/src/world-state.ts#L195)，条件仍满足才开始调灯。若来访者已在 Room 里把灯调暗，原来的操作就过期了。
+3. **确认。** 调灯开始时，灯仍在最亮的一档。[动作完成](../../packages/ema/src/worlds/resident.ts#L283)后，灯光才变为微亮。即使这轮对话已经结束、Room 已关闭，运行中的[居住世界](../../packages/ema/runtime/hd0/world.mjs#L65)仍会推进动作，送回结果。
 
 每项结果由实际发生的地方确认。场景确认动作完成，客户端确认台词展示，目标频道确认消息发出。断线后用原回合编号[查回 Room 答复](../../scripts/expression/room/server/studio.mjs#L294)，只能确认这轮留下了什么答复，包括空回复。回查不会重播动作或语音。
 
@@ -43,8 +43,10 @@
 | 对象 | [本机授权](../../packages/use-ema/src/services/actor-host.ts#L176)绑定角色实例，[接收方](../../packages/use-ema/src/services/qq-delivery.mjs#L25)限定 QQ 应用、频道和唯一的群。`initiative = "outgoing"` 只表示对方欢迎联系，不授予发送权 |
 | 时机 | 默认限北京时间 09:00（含）至 22:00（不含），且[确认访客离开](../../packages/ema/runtime/actor/contact.mjs#L312)满 5 分钟、未满 24 小时。掉线不算离开。`anytime: true` 只免去[这两项要求](../../packages/use-ema/src/services/qq-delivery.mjs#L110) |
 | 忙碌与间隔 | 访客忙碌时仍不能联系。上次设备投递已发送或结果不明，须间隔至少 24 小时 |
-| 发送 | 仅可用当下空闲的[手机或电脑](../../packages/ema/runtime/hd0/device.mjs#L42)，交出前[复核授权、设备凭据、网关和时机](../../packages/use-ema/src/services/qq-delivery.mjs#L74)。从开始使用到交出消息须少于 30 秒。仍受[待答来信](../../packages/use-ema/src/services/companion-runtime.ts#L411)、[静默时段、冷却与日限额](../../packages/ema/src/activities/scheduler.ts#L459)约束 |
+| 发送 | 仅可用当下空闲的[手机或电脑](../../packages/ema/runtime/hd0/device.mjs#L44)，交出前[复核授权、设备凭据、网关和时机](../../packages/use-ema/src/services/qq-delivery.mjs#L74)。从开始使用到交出消息须少于 30 秒。仍受[待答来信](../../packages/use-ema/src/services/companion-runtime.ts#L411)、[静默时段、冷却与日限额](../../packages/ema/src/activities/scheduler.ts#L459)约束 |
 
 [QQ 发送接口](../../packages/ema-world-qqbot/src/outbound.ts#L175)优先使用有效的 60 分钟回复窗口，窗口外才要求显式主动发送及相应的额度和权限。
 
 设备投递时，[`queued` 只表示已收到草稿](../../packages/ema/runtime/actor/service.mjs#L284)。打开设备、写完回答都不算发出。只有取得[频道匹配、消息编号有效的成功回执](../../packages/use-ema/src/services/qq-delivery.mjs#L48)才算发出（`sent`），不代表已读。明确取消（`cancelled`）或交出后结果不明（`uncertain`），均不自动补发。
+
+角色[打开或使用设备](../../packages/ema/src/worlds/hd0-actions.ts#L33)时，现场暂时收起调灯等选项。消息发出后，只要灯仍可调，她就能动手，即使 Room 还在[显示「已发送」](../../scripts/expression/room/client/together.mjs#L92)。来访者能否自己调灯，取决于[访客权限和物件状态](../../scripts/expression/room/scene/visit-actions.mjs#L61)。

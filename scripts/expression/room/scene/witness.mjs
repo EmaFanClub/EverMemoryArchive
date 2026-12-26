@@ -1,4 +1,4 @@
-import {hd0Stage,hd0Gestures,hd0House,hd0Company,hd0Join} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+import {hd0Stage,hd0Gestures,hd0House,hd0Company,hd0Join,hd0DeviceBusy} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import {actionStamps,evidenceClock} from "../../../../packages/ema/src/cognition/encounter.ts";
 const observations=evidenceClock(), contacts=evidenceClock();
 export const contactId=h=>(h.discontinuity??0)+":"+contacts.token(h,serial(h));
@@ -19,7 +19,7 @@ export function factsOf(frame){
 export function contactFacts(frame){
   if(!factsOf(frame))return;
   const {at,hand,page,version}=frame.habitat;
-  return JSON.stringify([frame.activity,at,hand,page,version,frame.home.active,frame.home.available,!!frame.home.device]);
+  return JSON.stringify([frame.activity,at,hand,page,version,frame.home.active,frame.home.available,hd0DeviceBusy(frame.home.device)]);
 }
 // Server and viewer agree on which actions transfer across a refresh.
 // A writer keeps its original CAS pair. A seat invitation is not a write.
