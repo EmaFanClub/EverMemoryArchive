@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createUseEmaRoutes } from "../src/routes.js";
 import type { WorkbenchHost } from "../src/shared.js";
-import { publicSpeech, splitActorText } from "@prism-shadow/EverMemoryArchive";
+import { actorDigest, publicSpeech, splitActorText } from "@prism-shadow/EverMemoryArchive";
+import { prepareQQDelivery, prepareWorldDelivery } from "../src/module.js";
 import { getPersonaChatState, resetPersonaChatState, writeChatSessionAtomic } from "../src/services/chat-session.js";
 import { turnKey } from "../src/services/turn-receipts.js";
 
@@ -31,6 +32,31 @@ function fixture(host?:WorkbenchHost){
   return {id,dir,get,post,personasDir,file:join(dir,"chat-session.json"), read:()=>getPersonaChatState(id,personasDir)};
 }
 describe("archive safety",()=>{
+  it("binds a device receipt to the original World, channel and chat generation",()=>{
+    const f=fixture(), at=Date.now(), channel="web:chatroom:sample", route={world:"web",channel};
+    const finish=prepareWorldDelivery(f.dir,route);
+    route.world="changed";
+    route.channel="changed";
+    finish(false,at,"ignored","not confirmed");
+    finish(true,at,"r","first");
+    finish(true,at,"r","duplicate");
+    prepareQQDelivery(f.dir,channel)(true,at,"r","second");
+    expect(f.read().messages.map(m=>[m.world,m.channel,m.text])).toEqual([
+      ["web",channel,"first"],["qqbot",channel,"second"],
+    ]);
+    const reset=resetPersonaChatState(f.id,f.personasDir);
+    expect(()=>finish(true,at,"late","stale")).toThrow();
+    expect(f.read()).toEqual(reset);
+  });
+  it("recognizes a legacy QQ receipt key only for QQ",()=>{
+    const f=fixture(), log=f.read(), channel="qqbot:group:sample", at=Date.now();
+    log.messages=[{id:"msg_c_life_"+actorDigest(JSON.stringify([channel,"r"])),role:"companion",
+      speaker:f.id,world:"qqbot",channel,at:new Date(at).toISOString(),text:"old"}];
+    writeChatSessionAtomic(f.dir,log);
+    prepareQQDelivery(f.dir,channel)(true,at,"r","duplicate");
+    prepareWorldDelivery(f.dir,{world:"other",channel})(true,at,"r","other");
+    expect(f.read().messages.map(m=>[m.world,m.text])).toEqual([["qqbot","old"],["other","other"]]);
+  });
   it("accepts each private send once, not each HTTP request or distinct text",async()=>{
     let calls=0;
     const f=fixture({

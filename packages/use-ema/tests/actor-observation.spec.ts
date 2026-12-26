@@ -18,7 +18,7 @@ import { ActorActions } from "../src/services/actor-actions.js";
 import { runForeground, runObservation } from "../src/services/actor-runner.js";
 import { assembleActorTurn, resolveActorContext } from "../src/services/actor-context.js";
 import { dispatchWorldInputToAgentSession } from "../src/services/world-dispatch.js";
-import { getPersonaChatState, prepareQQDelivery, writeChatSessionAtomic } from "../src/services/chat-session.js";
+import { getPersonaChatState, prepareWorldDelivery, writeChatSessionAtomic } from "../src/services/chat-session.js";
 
 const id = "resident", world = "qqbot", channel = "qqbot:group:example";
 let home: string;
@@ -201,7 +201,7 @@ it.each(["archive","disconnect","other","draft","reject"])("retries only inputs 
 
 it("attaches the foreground note only to the first same-route ACK, not a device receipt",async()=>{
   const f=fixture();
-  const device=prepareQQDelivery(f.owner.role,channel);
+  const device=prepareWorldDelivery(f.owner.role,{world,channel});
   f.control.during=async()=>{
     device(true,Date.now(),"device","independent");
     await f.actions.invoke({agentId:id,sessionId:"live",projectId:"default_project",isAdmin:false,userId:"me"},"note","private");
@@ -237,7 +237,7 @@ it.each([false,true])("reports only memory on the wire and updates episodes with
 
 it("fits a late device ACK before a full episode window, without exceeding 8200 bytes or replaying it",async()=>{
   const f=fixture(), now=Date.now();
-  const receipt=prepareQQDelivery(f.owner.role,channel), words="回执来了"+"茶".repeat(220);
+  const receipt=prepareWorldDelivery(f.owner.role,{world,channel}), words="回执来了"+"茶".repeat(220);
   f.control.during=async()=>{receipt(true,now,"late",words)};
   await f.inbound();
   expect(f.chat().actorSession?.late).toEqual([3,4]);
@@ -509,7 +509,7 @@ it.each([false,true])("resumes the Actor and carries only ACKs into the next rea
   expect(f.owner.reserve).toHaveBeenCalledOnce();
   expect(f.usage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({promptTokens:47,cachedTokens:93,responseTokens:17}));
   expect(f.chat().messages).toHaveLength(4);
-  const receipt = prepareQQDelivery(f.owner.role,channel);
+  const receipt = prepareWorldDelivery(f.owner.role,{world,channel});
   receipt(false,Date.now(),"uncertain","unconfirmed");
   receipt(true,Date.now(),"ack","给你留了一杯茶。");
   receipt(true,Date.now(),"ack","给你留了一杯茶。");
@@ -694,7 +694,7 @@ it("consolidates an actual device reply once, independently of the current trans
   const f = dreamFixture("下次一起喝茶。", "friends");
   await f.inbound();
   await f.tick();
-  const receipt = prepareQQDelivery(f.owner.role, channel);
+  const receipt = prepareWorldDelivery(f.owner.role,{world,channel});
   receipt(false,Date.now(),"missing","never-sent");
   receipt(true,Date.now(),"ack","下次还是一起喝茶吧。");
   await f.studio();
@@ -707,6 +707,17 @@ it("consolidates an actual device reply once, independently of the current trans
   expect(prompt).not.toMatch(/private-|never-sent|outsideLine|阿南|other-audience/);
   expect(sceneWindow({directory:f.owner.role,space:"friends"})[0]?.keyFacts).toEqual(["下次一起喝茶。"]);
   expect(sceneWindow({directory:f.owner.role,space:channel})).toEqual([]);
+});
+
+it("recalls and consolidates a Web receipt under its own channel, not the pinned QQ scope",async()=>{
+  const f=dreamFixture("web-only","friends"), route={world:"web",channel:"web:chatroom:sample"};
+  await f.tick();
+  prepareWorldDelivery(f.owner.role,route)(true,Date.now(),"ack","一起看完这章吧。");
+  await f.tick();
+  expect(f.tasks[1].text).toContain("一起看完这章吧。");
+  expect(await f.coordinator.triggerD0(f.chat().actorSession!.id)).toMatchObject({status:"committed",archivedTurnsCount:1});
+  expect(sceneWindow({directory:f.owner.role,space:route.channel})[0]?.keyFacts).toEqual(["web-only"]);
+  expect(sceneWindow({directory:f.owner.role,space:"friends"})).toEqual([]);
 });
 
 it("does not call or overwrite a busy Actor when a pending actor observation expires", async () => {
@@ -832,7 +843,7 @@ it("keeps current facts and private reflection when a QQ device is only an optio
 });
 
 it("carries both late QQ receipts once before filling the warm window with older scenes",async()=>{
-  const f=fixture(), receipt=prepareQQDelivery(f.owner.role,channel), words=["甲".repeat(220),"乙".repeat(220)];
+  const f=fixture(), receipt=prepareWorldDelivery(f.owner.role,{world,channel}), words=["甲".repeat(220),"乙".repeat(220)];
   f.control.during=async()=>words.forEach((text,i)=>receipt(true,Date.now(),"late"+i,text));
   await f.inbound();
   expect(f.chat().actorSession?.late).toEqual([3,5]);

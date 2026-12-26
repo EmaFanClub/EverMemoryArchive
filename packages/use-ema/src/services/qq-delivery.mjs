@@ -29,14 +29,14 @@ function configured(actor,config){
     !/^qqbot:group:[\w-]{5,160}$/.test(ch)||t?.world!=="qqbot"||t.allow_route_drift!==false||
     !Array.isArray(groups)||groups.length!==1||!groups[0]||!map||Object.keys(map).length!==1||
     String(map[ch]??map[ch.slice("qqbot:group:".length)])!==String(groups[0]))return;
- return {channel:ch,pin:routePin(actor,qq.app_id,ch,groups[0])};
+ return {world:t.world,channel:ch,pin:routePin(actor,qq.app_id,ch,groups[0])};
 }
 // Read authority is for the *same* installed conversation as the device.
 // A contact preference cannot select a destination or grant delivery.
 export function audienceFor(actor,config,grant){
  const target=configured(actor,config);
  if(target&&grant?.actor===actor&&target.pin===grant.pin)
-   return {world:"qqbot",channel:target.channel,outgoing:config.activities.personas[actor].initiative==="outgoing"};
+   return {world:target.world,channel:target.channel,outgoing:config.activities.personas[actor].initiative==="outgoing"};
 }
 export function routeFor(actor,config,live){
  const target=configured(actor,config),qq=config?.world?.qqbot;
@@ -75,7 +75,7 @@ export function privateChannel(actor,readGrant,config,request,prepareDelivery){
    const target=await inspect().catch(()=>null);
    if(!target || !live(l.clock()))return "cancelled";
    let finish;
-   try{finish=await prepareDelivery?.(target);}catch{return "cancelled";}
+   try{finish=await prepareDelivery?.({world:target.world,channel:target.channel});}catch{return "cancelled";}
    // Ask HD0 last: neither a gateway wait nor a chat snapshot may spend
    // yesterday's device proof. No await between this check and handoff.
    const {proof}=await medium("proof",l.clock());
