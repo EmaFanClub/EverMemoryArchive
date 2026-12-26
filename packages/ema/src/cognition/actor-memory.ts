@@ -66,13 +66,10 @@ export function committedActorTurns(
     const m = messages[i];
     // Only World turns already eligible for background consolidation.
     // Private observations and Room receipts keep their existing local source.
-    if (!m.world || !m.channel || Object.hasOwn(privateRoutes, m.world)) { i++; continue; }
+    if (!m.world || !m.channel || Object.hasOwn(privateRoutes, m.world) || !startsAt(m.actorTurn, i)) { i++; continue; }
     if (turns.length && (m.world !== turns[0].world || m.channel !== turns[0].channel)) break;
     const first = i++;
-    if (m.actorTurn !== undefined) {
-      while (i < messages.length && messages[i].actorTurn === m.actorTurn &&
-        messages[i].world === m.world && messages[i].channel === m.channel) i++;
-    }
+    while (i < messages.length && sameBatch(messages[i-1], messages[i])) i++;
     const entries = messages.slice(first, i);
     const received = entries.filter(x => x.role === "user");
     const sent = entries.filter(x => x.role === "companion" && x.speaker === log.personaId);
@@ -103,9 +100,9 @@ export type DialogueItem = {
 export const row = (v:unknown): Row => v && typeof v==="object" && !Array.isArray(v) ? v as Row : {};
 export const list = (v:unknown):unknown[] => Array.isArray(v)?v:[];
 export const code = (v:unknown) => typeof v==="string" && /^[\w:.-]{1,100}$/.test(v)?v:"";
+const plain = (v:unknown) => typeof v === "string" ? v.replace(/[\p{C}\s]+/gu," ").trim() : "";
 export function clip(v:unknown,n:number) {
-  if(typeof v!=="string")return "";
-  const s=v.replace(/[\p{C}\s]+/gu," ").trim();
+  const s=plain(v);
   return s.length<=n?s:Array.from(s.slice(0,2*n)).slice(0,n-1).join("")+"…";
 }
 
@@ -114,7 +111,8 @@ export function normalizeFriendlySpeakerName(name: string | undefined, fallback:
   return !trimmed || /^[0-9a-f]{24,}$/i.test(trimmed) ? fallback : trimmed;
 }
 
-const sizeOf = (value: ActorScene | DialogueItem | string) => Buffer.byteLength(JSON.stringify(value));
+export const evidence = (x:unknown)=>JSON.stringify(x).replace(/</g,"\\u003c").replace(/>/g,"\\u003e").replace(/&/g,"\\u0026");
+const sizeOf = (value: unknown) => Buffer.byteLength(evidence(value));
 
 /** A private exchange is indivisible. Only a matching committed turn
  * attests silence; a legacy Studio reply may omit its route, not its words. */
@@ -135,9 +133,13 @@ function privatePair(a: Row, b: Row, actor: string, now: number, turn: number): 
 
 // A commit appends its inputs, then its receipts. Neither a route change
 // nor a new input after a receipt can continue the previous batch.
-function sameBatch(a: Row, b: Row) {
+function sameBatch(a: Row | ActorMessage, b: Row | ActorMessage) {
   return a.actorTurn !== undefined && a.actorTurn === b.actorTurn && a.world === b.world &&
     a.channel === b.channel && !(a.role === "companion" && b.role === "user");
+}
+
+function startsAt(turn: unknown, start: number) {
+  return turn === undefined || turn === start + 1;
 }
 
 /** World batches may include several speakers, no reply, or an independent
@@ -154,7 +156,7 @@ function dialogueItem(previous: Row, m: Row, i: number, start: number, actor: st
   const here = audience?.world === world && audience.channel === m.channel;
   // A bare legacy channel is ambiguous outside its own route. New batches
   // start at their one-based append position; a stale turn cannot start again.
-  if (m.actorTurn === undefined ? !here && !m.channel.startsWith(world + ":") : m.actorTurn !== start + 1) return;
+  if (!startsAt(m.actorTurn, start) || (m.actorTurn === undefined && !here && !m.channel.startsWith(world + ":"))) return;
   const at = Date.parse(String(m.at));
   if (!Number.isFinite(at) || at > now + 1000) return;
   const text = clip(m.text, ACTOR_MEMORY_BYTES);
@@ -258,17 +260,31 @@ export function prefixMemory(index: SceneMemoryIndexItem[], epochs: EpochMemoryI
 
 const SCENE_BYTES = 4096;
 
+// The empty field already paid for its quotes. Only an overflowing value
+// needs a code-point walk, reserving three UTF-8 bytes for the ellipsis.
+function sceneText(text: string, room: number) {
+  if (text.length <= room && sizeOf(text) - 2 <= room) return text;
+  let end = 0;
+  for (const char of text) {
+    room -= sizeOf(char) - 2;
+    if (room < 3) break;
+    end += char.length;
+  }
+  return end ? text.slice(0, end) + "…" : "";
+}
+
 function scene(id: string, text: unknown, facts: unknown, epoch = false): ActorScene | undefined {
-  const item: ActorScene = { scene:id, summary:clip(text, 240), ...(epoch ? { epoch:true } : {}) };
-  // Keep a readable scene even when a legacy list of facts alone would
-  // overflow the entire window. The original index stays intact.
-  let bytes = sizeOf({ ...item, keyFacts:[] }) + 2;
+  const item: ActorScene = { scene:id, summary:"", ...(epoch ? { epoch:true } : {}) };
+  item.summary = sceneText(plain(text), SCENE_BYTES - sizeOf([item]));
+  let room = SCENE_BYTES - sizeOf([{ ...item, keyFacts:[""] }]);
   for (const fact of list(facts)) {
-    const line = clip(fact, 160);
-    if (!line) continue;
-    bytes += sizeOf(line) + 1;
-    if (bytes > SCENE_BYTES) break;
-    (item.keyFacts ??= []).push(line);
+    if (room <= 0) break;
+    const value = plain(fact);
+    if (!value) continue;
+    const line = sceneText(value, room);
+    if (line) (item.keyFacts ??= []).push(line);
+    if (line !== value) break;
+    room -= sizeOf(line) + 1; // next comma and quoted field
   }
   return item.summary || item.keyFacts ? item : undefined;
 }

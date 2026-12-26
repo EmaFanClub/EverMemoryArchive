@@ -401,7 +401,7 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
           }),
           thinking: "",
           sessionId: "summary",
-          metrics: emptyMetrics(),
+          metrics: { ...emptyMetrics(), promptTokens: 10, costUsd: 0.01 },
         };
       }
       if (prompt.startsWith("[EMA_D1_COMPRESS]")) {
@@ -428,7 +428,7 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
             }),
             thinking: "",
             sessionId: `d1-comp-${compressionAttempt}`,
-            metrics: emptyMetrics(),
+            metrics: { ...emptyMetrics(), promptTokens: 20, costUsd: 0.02 },
           };
         }
         return {
@@ -544,6 +544,12 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
     expect(res.d1Triggered).toBe(true);
     expect(res.d1Result?.accepted).toBe(true);
     expect(res.d1Result?.attemptsRun).toBe(2);
+    expect(res.metrics).toMatchObject({ promptTokens: 30, costUsd: 0.03 });
+    const stages = fs.readFileSync(telemetryPath, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    expect(stages).toMatchObject([
+      { kind: "D1", metrics: { promptTokens: 20, costUsd: 0.02 } },
+      { kind: "D0", metrics: { promptTokens: 10, costUsd: 0.01 } },
+    ]);
     expect(JSON.parse(fs.readFileSync(statePath, "utf8"))).toMatchObject({
       protagonistName: "新称呼", personality: { coreIdentity: "作者刚改过的身份" },
     });

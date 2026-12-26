@@ -9,7 +9,7 @@ import { episodePath, readEpisodeFeed } from "./continuous-memory.js";
 import { homedir } from "node:os";
 import { withSnapshot } from "./history-window.js";
 import { actorDigest, type ActorAudience } from "./actor-session.js";
-import { row, list, code, clip, ACTOR_MEMORY_BYTES, dialogueWindow, sceneWindow, type ActorScene, type DialogueItem } from "./actor-memory.js";
+import { row, list, code, clip, evidence, ACTOR_MEMORY_BYTES, dialogueWindow, sceneWindow, type ActorScene, type DialogueItem } from "./actor-memory.js";
 export { actorDigest } from "./actor-session.js";
 export { privateOrigin, privatePairs, actorHistory, sceneWindow } from "./actor-memory.js";
 
@@ -89,8 +89,6 @@ export function actorFrame(binding:ActorBinding,now=Date.now(), log?: {personaId
   }
   return frame;
 }
-
-const evidence = (x:unknown)=>JSON.stringify(x).replace(/</g,"\\u003c").replace(/>/g,"\\u003e").replace(/&/g,"\\u0026");
 
 /** The model, anti-echo gate and Inspector all refer to the same final slice.
  * Only included may cross the diagnostic boundary. */

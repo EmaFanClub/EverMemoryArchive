@@ -45,6 +45,17 @@ it("links adjacent senders by committed batch, not message offsets or display na
   expect(JSON.stringify({turns,items})).not.toMatch(/first-id|other-id/);
 });
 
+it("does not consolidate a replayed World batch, even after its cursor or directly after the original", () => {
+  const actorSession:ActorSession = {id:"s",start:0,seen:5,transport:"penguin",binding:"test"};
+  const ask = {...line("question"),role:"user" as const,speaker:"player",actorTurn:1};
+  const reply = {...line("reply"),actorTurn:1};
+  const log = {personaId:"a",actorSession,messages:[ask,reply,{...ask,actorTurn:3},ask,reply]};
+  expect(committedActorTurns(log,{}).turns.map(t=>t.turnIndex)).toEqual([2,3]);
+  expect(committedActorTurns(log,{s:3}).turns).toEqual([]);
+  const batch = [ask,ask,reply,reply];
+  expect(committedActorTurns({...log,messages:[...batch,...batch]},{}).turns.map(t=>t.turnIndex)).toEqual([4]);
+});
+
 it("keeps a single handle when the listener changes, not when authority or transport changes", async () => {
   const log = archive();
   const run = await runActorSession(log, {...route, episodes:"slice"}, async () => ({ sessionId:"one" }));

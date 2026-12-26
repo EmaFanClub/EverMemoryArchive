@@ -304,3 +304,33 @@ it("charges escaped bytes and drops whole exchanges from the oldest end", () => 
   expect(project(0)).not.toContain("问<&>");
   expect(dialogue[0].visitor).toBe("问<&>0");
 });
+
+it("keeps summary and fact tails when the complete scene fits exactly",()=>{
+  const {dir,bind}=fixture(), file=join(dir,"cognitive-state.json");
+  const summary="读".repeat(278)+"尾注", fact="页".repeat(178)+"书签";
+  const item={scene:"book",summary,keyFacts:[fact,""]};
+  item.keyFacts[1]="x".repeat(4096-Buffer.byteLength(JSON.stringify([item])));
+  const raw=JSON.stringify({memoryIndex:[{scope:space,sceneId:item.scene,summary,keyFacts:item.keyFacts}]});
+  writeFileSync(file,raw);
+  const frame=actorFrame(bind(),now), view=actorProjection(frame,"message");
+  expect(frame.scenes).toEqual([item]);
+  expect(view.context).toContain(summary);
+  expect(view.context).toContain(fact);
+  expect(readFileSync(file,"utf8")).toBe(raw);
+});
+
+it.each(["summary","fact"])("keeps an oversized %s readable within the escaped scene budget",field=>{
+  const {dir,bind}=fixture(), long='🌙<>&"\\'.repeat(2000);
+  const summary=field==="summary"?long:"读书", keyFacts=field==="fact"?[long]:[];
+  writeFileSync(join(dir,"cognitive-state.json"),JSON.stringify({memoryIndex:[{scope:space,sceneId:"s",summary,keyFacts}]}));
+  const frame=actorFrame(bind(),now), view=actorProjection(frame,"message");
+  const line=field==="summary"?frame.scenes[0].summary:frame.scenes[0].keyFacts![0];
+  expect(line.at(-1)).toBe("…");
+  expect(line).not.toMatch(/[\p{Cs}\uFFFD]/u);
+  expect(long.startsWith(line.slice(0,-1))).toBe(true);
+  const bytes=Buffer.byteLength(JSON.stringify(frame.scenes))+5*(line.match(/[<>&]/g)?.length??0);
+  expect(bytes).toBeGreaterThan(4085);
+  expect(bytes).toBeLessThanOrEqual(4096);
+  expect(view.included).toContain("scene");
+  expect(Buffer.byteLength(view.context)).toBeLessThanOrEqual(ACTOR_MEMORY_BYTES);
+});
