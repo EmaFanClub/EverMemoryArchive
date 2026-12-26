@@ -253,10 +253,10 @@ it("serializes Room, private Life and World input, carrying a real local receipt
   const grant = {v:1,actor:id,key,source,space:"studio:chat",project:"default_project"};
   mkdirSync(space,{mode:0o700});
   writeFileSync(join(space,"grant.json"),JSON.stringify(grant),{mode:0o600});
-  const life = {space:() => home, status:() => ({state:"online" as const})};
+  const actors = {port:()=>undefined, ownsClock:()=>true, space:() => home, status:() => ({state:"online" as const})};
   const room = roomView({v:2,seat:"sofa",fish:"desk",activity:"read",phase:"solo",actions:["nod"]});
   await sendPersonaChatMessage(id,"private-room",undefined,f.dir,{room, fromRoom:true, globalCfg:f.cfg,
-    runtime:{dataRoot:home,life},provider:"custom",modelId:"offline"});
+    runtime:{dataRoot:home,actors},provider:"custom",modelId:"offline"});
   const logical = f.chat().actorSession!.id;
   const at = Date.now();
   writeFileSync(join(space,"experience.json"),JSON.stringify({...grant,at,

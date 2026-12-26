@@ -124,7 +124,7 @@ async function defer(
     nowMs, explicitWorldUrl);
 
   const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
-    event.world,event.channelId,nowMs);
+    event.world,event.channelId,nowMs,[],false,options?.runtime?.actors);
   const { res, actorSessionId } = await worldTurn(ctx, {
     world: event.world, channel: event.channelId, kind: "defer",
     received: 0, shown: 0, preview: false,
@@ -168,7 +168,7 @@ async function idle(
   );
 
   const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
-    event.targetWorld,event.targetChannelId,nowMs,[],!!event.preview);
+    event.targetWorld,event.targetChannelId,nowMs,[],!!event.preview,options?.runtime?.actors);
   const { res, posts, parsed, actorSessionId } = await worldTurn(ctx, {
     world: event.targetWorld, channel: event.targetChannelId, kind: event.dueSelfSchedule?.kind ?? "idle",
     received: 0, shown: discoveries?.length ?? 0, preview: !!event.preview,
@@ -300,7 +300,7 @@ async function inbound(
   const lookup = route.dialogue === "native" && pin && !placeReceipts.length
     ? recallWindow(ctx.directory, pin, primaryWorld, primaryChannel, nowMs) : undefined;
   const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
-    primaryWorld,primaryChannel,nowMs,batch);
+    primaryWorld,primaryChannel,nowMs,batch,false,options?.runtime?.actors);
   const cue=conversationCue(batch,!!shared.hint);
   const context=options?.perception?.turn({actor:ctx.safeId,world:primaryWorld,channel:primaryChannel},!!cue);
   const prompt = buildWorldAgentTurnPrompt(normalizedBatch, nowMs, explicitWorldUrl, {

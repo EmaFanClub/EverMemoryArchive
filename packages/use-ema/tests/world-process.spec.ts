@@ -1,9 +1,10 @@
 import { expect, it, vi } from "vitest";
-import { mkdtempDisposableSync } from "node:fs";
+import { startActor } from "../dist/life-runtime/life/managed.mjs";
+import { mkdtempDisposableSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ensureEmaGlobalConfig, type EmaInput } from "@prism-shadow/EverMemoryArchive";
+import { actorDigest, ensureEmaGlobalConfig, type EmaInput } from "@prism-shadow/EverMemoryArchive";
 import { WorldProcess } from "../src/world-client.js";
 import { RoomProcess } from "../src/children.js";
 import type { CompanionRuntime } from "../src/services/companion-runtime.js";
@@ -167,3 +168,58 @@ it("keeps independent clocks and returns one HD0 completion without a Room or ac
     expect(offline).not.toHaveBeenCalled();
   } finally { await world.dispose(); }
 }, 10000);
+
+it("routes a paired Room's first sip to the same actor without a second near or a polling job", async () => {
+  using root=mkdtempDisposableSync(join(tmpdir(),"ema-attend-"));
+  const world=new WorldProcess();
+  const {configPath}=ensureEmaGlobalConfig({dataRoot:root.path});
+  const home=join(root.path,"actor"), source=actorDigest(home);
+  const directory=join(root.path,"personas","iris"), key=actorDigest(directory), privateDir=join(root.path,"spaces",key);
+  mkdirSync(privateDir,{recursive:true,mode:0o700});
+  const binding={directory,privateDir,project:"default_project",space:"studio:chat",source,key,persona:"iris"};
+  const brain=vi.fn(async (_:any)=>({plan:{action:"attention",focus:"stay"}}));
+  const fail=vi.fn();
+  const boot=()=>startActor(home,binding,brain,()=>true,()=>{},fail,world.openScene);
+  let actor: Awaited<ReturnType<typeof boot>>;
+  const room=new RoomProcess(world,id=>id==="iris" ? actor : undefined);
+  const bind=vi.spyOn(world,"bindRoom");
+  try {
+    await world.start({configPath,dataRoot:root.path,entries:[]},{} as never);
+    // Reopen a resident who has independently chosen a quiet half-hour.
+    actor=await boot();
+    await actor.close();
+    const file=join(home,"resume.json");
+    const next=Math.floor(Date.now()/1000)+1800;
+    writeFileSync(file,JSON.stringify({...JSON.parse(readFileSync(file,"utf8")),next}));
+    actor=await boot();
+    const args=[fileURLToPath(new URL("./fixtures/actor-room.mjs",import.meta.url)),"--host","@actor"];
+    const env={ELECTRON_RUN_AS_NODE:"1",EMA_ROOM_LOCAL:"1",EMA_ROOM_ACTOR:"iris"};
+    await room.start({args,env,cwd:root.path},0);
+    const [[child]]=bind.mock.calls;
+    const send=(probe:object)=>new Promise<any>((done,reject)=>{
+      function receive(packet:{frame?:unknown}) {
+        if (!packet.frame) return;
+        child.off("message",receive);
+        clearTimeout(timer);
+        done(packet.frame);
+      }
+      const timer=setTimeout(()=>reject(Error("no Room projection")),3000);
+      child.on("message",receive);
+      child.send({probe});
+    });
+    await vi.waitFor(async()=>expect(await send({op:"read"})).toMatchObject({status:"ready"}),{timeout:3000});
+    expect(await send({op:"seated",kind:"tea",seat:"sofaInner"})).toMatchObject({ok:true});
+    expect(await send({op:"near",cue:"near",ambient:true,visitor:{seat:"away",activity:"free"}})).toMatchObject({ok:true});
+    expect(await send({op:"serve",skill:"drink"})).toMatchObject({ok:true});
+    expect(brain).not.toHaveBeenCalled();
+    await vi.waitFor(()=>expect(brain).toHaveBeenCalledTimes(1),{timeout:5000});
+    expect(brain.mock.calls[0][0]).toMatchObject({event:"presence",window:true,
+      nearbyChanges:[{object:"tea",via:["delivery"]}]});
+    const frame=await send({op:"read"});
+    expect(frame).toMatchObject({status:"ready",timing:{next}});
+    expect(JSON.stringify(frame)).not.toMatch(/associationBook|handoffs|observed|onMind/);
+    await room.dispose();
+    expect((await actor.world({op:"world.view"})).ok).toBe(true);
+    expect(fail).not.toHaveBeenCalled();
+  } finally {await room.dispose();await actor?.close();await world.dispose();}
+},15000);

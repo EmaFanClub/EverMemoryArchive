@@ -93,6 +93,10 @@ export async function sendPersonaChatMessage(
   if (!personaExists(safeId, personasDir)) {
     throw new Error(`Persona '${safeId}' not found.`);
   }
+  const actors=options?.runtime?.actors;
+  const port=actors?.port(safeId);
+  const ref=crypto.randomUUID();
+  port?.input(ref,"queued");
   return enqueueCompanionTurn(safeId, async () => {
     const personaPath = path.join(personasDir, safeId);
     const startedIn = fs.statSync(personaPath, { bigint: true, throwIfNoEntry: false });
@@ -108,18 +112,17 @@ export async function sendPersonaChatMessage(
       world:"studio", channel:"studio:chat", senderId:"player", senderName:"用户",
     } satisfies PersonaChatMessage;
     const room = roomView(options?.room);
-    const life = options?.runtime?.life;
-    const status = life?.status(safeId).state;
+    const status = actors?.status(safeId).state;
     const managed = status !== undefined && status !== "unmanaged";
-    const root = managed ? life?.space(safeId) : undefined;
+    const root = managed ? actors?.space(safeId) : undefined;
     // A missing managed grant must not fall through to another installation's actor.
     const actor = !managed || root
       ? assembleActorTurn(directory, project, "message", nowMs, { root, log:chat, offline: managed && status !== "online" })
       : undefined;
     // A private text turn is not a visit.
     const isText = actor && !options?.fromRoom && !options?.room && !options?.viewChannel;
-    const textTurn = isText && !managed
-      ? await openTextWorld(directory, project, userMsg.id) : undefined;
+    const textTurn = isText ? await openTextWorld(directory, project, userMsg.id,
+      managed ? () => actors?.port(safeId) : undefined) : undefined;
     const previous = textTurn && chat.messages.filter(m => m.world === userMsg.world && m.channel === userMsg.channel).at(-1);
     const receipt = previous?.role === "companion" && previous.speaker === safeId ? previous.worldReceipt : undefined;
     const priorAction = textTurn && receipt && receipt.world === textTurn.frame.world &&
@@ -254,5 +257,5 @@ export async function sendPersonaChatMessage(
       chat: latestChat,
       ...(usedModel ? { model: usedModel } : {}),
     };
-  }, personasDir);
+  }, personasDir).finally(()=>port?.input(ref,"done"));
 }

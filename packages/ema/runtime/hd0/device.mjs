@@ -28,6 +28,8 @@ export function current(l,now) {
   const s=l.device_use;
   if (s && s.begin<=now && now<s.until && same(s.stamp,stamp(l))) return s;
   l.device_use=null;
+  const projected=l.view?.display.home.device;
+  if (projected && projected.begin<=now && now<projected.until) return projected;
 }
 const view=(via,phase,begin,until)=>({world:"qqbot",via,phase,begin,until});
 export function project(l,now) {

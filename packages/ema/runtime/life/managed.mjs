@@ -3,7 +3,9 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readEpisodeFeed } from "../../src/cognition/continuous-memory.ts";
 import { ActorRuntime } from "./service.mjs";
-import { digest, read } from "../io.mjs";
+import { handle } from "./gate.mjs";
+import { reduceFrame } from "./feed.mjs";
+import { digest, read, reject } from "../io.mjs";
 
 
 function restore(l,s,now) {
@@ -50,5 +52,35 @@ export async function startActor(home,binding,brain,active,report,fail,openScene
     throw Error(e.message==="busy"?"busy":"storage");
   }
   l.start(fail);
-  return ()=>l.close();
+  const live=()=>!l.closed && active();
+  const projection=()=>[join(binding.privateDir,"experience.json"),{v:1,actor:persona,source,space}];
+  return {
+    directory:binding.directory,key:binding.key,source,
+    close:()=>l.close(),
+    input(ref,stage) { if (live()) l.input(ref,stage); },
+    notice(world,valid) { return l.attention.notice(world,l.clock(),()=>live() && valid()); },
+    refresh() { if (live()) { l.emit(l.clock()); l.arm(); } },
+    world(request) {
+      if (!live() || !["world.view","world.choose","world.device"].includes(request.op)) return reject("unbound");
+      return handle(l,{...request,key:binding.key,source},projection);
+    },
+    room(packet) {
+      if (!live() || packet?.op?.startsWith?.("world.")) return reject("unbound");
+      return handle(l,packet,null);
+    },
+    watch(listener) {
+      if (!live()) throw Error("disconnected");
+      const send=frame=>listener(frame && live() ? reduceFrame(frame,true) : null);
+      l.viewer=send;
+      l.emit(l.clock());
+      l.arm();
+      return ()=>{
+        if (l.viewer!==send) return;
+        l.viewer=null;
+        l.contact.clear();
+        l.attention.visible(l,l.clock());
+        l.arm();
+      };
+    },
+  };
 }

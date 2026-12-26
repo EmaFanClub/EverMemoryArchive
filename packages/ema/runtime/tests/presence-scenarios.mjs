@@ -96,7 +96,9 @@ export function courseScenario() {
       }
       return plan;
     });
+    let interruptTurn;
     r.l.brain = r.brain = async q => {
+      await interruptTurn?.();
       const answer = await decide(q);
       assert.ok(answer.lifeUpdate);
       calls.push(q.event);
@@ -117,12 +119,8 @@ export function courseScenario() {
     async function pulse(n,fields,near=false,interrupt=false) {
       plan = {action:"attention",focus:"stay",...fields};
       await signal(n,{near});
-      const pending=r.tick(n);
-      if (interrupt) {
-        while (!r.l.turn) await new Promise(resolve=>setImmediate(resolve));
-        await signal(n+1,{near,idle:false});
-      }
-      await pending;
+      if (interrupt) interruptTurn=()=>signal(n+1,{near,idle:false});
+      try { await r.tick(n); } finally { interruptTurn=null; }
       return signal(n+1,{near,idle:!interrupt});
     }
     async function tick(n) {

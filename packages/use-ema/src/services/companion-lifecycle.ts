@@ -274,7 +274,7 @@ export function readCompanionActivityStatusSnapshot(options: ActivityOptions) {
 export function createCompanionActivityScheduler(options: ActivityOptions & {
   runtime?: UseEmaRuntimeOptions;
   projectId?: string;
-  clockOwner?: "life" | "activity";
+  clockOwner?: "actor" | "activity";
   /** Trusted, bounded local adapters. No model calls, World or memory authority. */
   readingAgents?: ReadingAgents;
   onActorWakeupCompleted?: (actorSessionId: string) => void;
@@ -296,7 +296,7 @@ export function createCompanionActivityScheduler(options: ActivityOptions & {
     allowInterimWakes: personaActivityCfg?.initiative === "outgoing",
     pinnedLabel: personaActivityCfg?.label,
     allowRouteDrift: false,
-    runIdleWakeupInActorSession: options.clockOwner === "life" ? undefined : async (input) => {
+    runIdleWakeupInActorSession: options.clockOwner === "actor" ? undefined : async (input) => {
       return enqueueCompanionTurn(safeId, async () => {
         const outgoing = personaActivityCfg?.initiative === "outgoing" &&
           input.targetWorld === personaActivityCfg.world &&

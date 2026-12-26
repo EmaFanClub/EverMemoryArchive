@@ -41,8 +41,10 @@ daily_proactive_cap=1
     return {ok:true,channelId:(ctx.body as any).channelId,result:{id:"fixture-ack"}};
   });
   const mediaScratchpad=new EmaMediaScratchpad({dir:join(dataRoot,"scratchpad")});
+  let claimed=owned;
   const runtime=createCompanionRuntime({dataRoot,emaConfig:loadEmaGlobalConfig(cfg.configPath),
-    worldClient:hub,lifeOwnsClock:id=>owned&&id===actor,
+    worldClient:hub,actors:{ownsClock:id=>claimed&&id===actor,
+      port:()=>undefined,space:()=>undefined,status:()=>({state:"unmanaged"})},
     mediaScratchpad});
   try {
     runtime.start();
@@ -70,5 +72,14 @@ daily_proactive_cap=1
     expect(results[2]).toContain("route_mismatch");
     expect(posts).toBe(owned?1:0);
     expect(scheduler.getStatus().timerActive).toBe(!owned);
+    if (!owned) {
+      const dispose=vi.spyOn(scheduler,"dispose");
+      claimed=true;
+      const delivery=runtime.getOrCreateActivityScheduler(actor,cfg,{startTimer:true})!;
+      expect(delivery).not.toBe(scheduler);
+      expect(dispose).toHaveBeenCalledOnce();
+      expect(delivery.deliveryOnly).toBe(true);
+      expect(delivery.getStatus().timerActive).toBe(false);
+    }
   } finally { runtime.dispose();mediaScratchpad.dispose();vi.useRealTimers();rmSync(dataRoot,{recursive:true,force:true}); }
 });

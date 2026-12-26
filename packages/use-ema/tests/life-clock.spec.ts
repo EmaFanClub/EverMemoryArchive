@@ -1,8 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { contextSink, createInbox } from "../src/services/inbox-receipts.js";
+import { contactFor } from "../src/services/shared-turn.js";
+import { openTextWorld } from "../src/services/text-world.js";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { actorDigest, actorFrame, type ActorBinding } from "@prism-shadow/EverMemoryArchive";
+import { actorDigest, actorFrame, type ActorBinding, ContextPerception, sharedRoute } from "@prism-shadow/EverMemoryArchive";
 import { openScene } from "./hd0.js";
 import { startActor } from "../dist/life-runtime/life/managed.mjs";
 
@@ -12,8 +15,10 @@ let stop: (() => Promise<void>) | undefined;
 const file = () => join(home, "resume.json");
 const read = () => JSON.parse(readFileSync(file(), "utf8"));
 const decision = vi.fn(async () => ({ plan: { action: "brew", seconds: 3600, revision: 0 } }));
-async function boot(decide = decision as () => ReturnType<typeof decision>) {
-  stop = await startActor(home, binding, decide, () => true, () => {}, (reason: string) => { throw Error(reason); }, openScene);
+async function boot(decide: (view:any)=>Promise<object> = decision) {
+  const actor = await startActor(home, binding, decide, () => true, () => {}, (reason: string) => { throw Error(reason); }, openScene);
+  stop=actor.close;
+  return actor;
 }
 beforeEach(() => {
   vi.useFakeTimers({ now: now * 1000 });
@@ -86,4 +91,100 @@ it("rejects a late answer even after a new owner takes over; an interrupted turn
   expect(read().dwelling.current).toBeNull();
   expect(actorFrame(binding).recorded).toBeUndefined();
   expect(read().next).toBe(now + 305);
+});
+
+it("notices one exact handoff on its own deadline without a second Room packet", async () => {
+  const calls: any[]=[];
+  const actor=await boot(async (q:any)=>{
+    calls.push(q);
+    return {plan:q.window ? {action:"attention",focus:"stay"} : {action:"rest",seconds:600}};
+  });
+  await vi.advanceTimersByTimeAsync(5000);
+  await vi.advanceTimersByTimeAsync(16000);
+  const client=crypto.randomUUID();
+  const send=(op:string, fields:object)=>actor.room({op,client,revision:read().habitat.revision,...fields});
+  const projected:any[]=[];
+  const leave=actor.watch((frame:object)=>projected.push(frame));
+  expect(await send("seated",{kind:"tea",seat:"sofaInner"})).toMatchObject({ok:true});
+  expect(await send("near",{cue:"near",ambient:true,visitor:{seat:"away",activity:"free"}})).toMatchObject({ok:true});
+  expect(await send("serve",{serial:read().dwelling.rev,skill:"drink"})).toMatchObject({ok:true});
+  await vi.advanceTimersByTimeAsync(1999);
+  expect(calls).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(calls).toHaveLength(2);
+  expect(calls[1].nearbyChanges).toMatchObject([{object:"tea",via:["delivery"]}]);
+  expect(calls[1].allowed).toContain("attention");
+  expect(projected.at(-1)).toMatchObject({status:"ready",habitat:{at:"sofaInner"}});
+  expect(JSON.stringify(projected)).not.toMatch(/handoffs|courseFrame|associationBook|sight|nearbyChanges/);
+  leave();
+  await vi.advanceTimersByTimeAsync(120000);
+  expect(calls).toHaveLength(2);
+  expect(read().next).toBe(now+605);
+  await vi.advanceTimersByTimeAsync(462000);
+  expect(calls.map(x=>x.event)).toEqual(["clock","presence","clock"]);
+});
+
+it("holds a due quiet turn behind an inbound message and consumes only live cues", async () => {
+  const calls:any[]=[];
+  const directory=join(home,"iris"), spaces=join(home,"spaces"), key=actorDigest(directory);
+  const privateDir=join(spaces,key);
+  mkdirSync(directory);
+  mkdirSync(privateDir,{recursive:true,mode:0o700});
+  binding={...binding,key,directory,privateDir};
+  const grant={v:1,actor:"iris",key,project:binding.project,space:binding.space,source:binding.source};
+  const save=(name:string,obj:object)=>writeFileSync(join(privateDir,name+".json"),JSON.stringify(obj),{mode:0o600});
+  save("grant",grant);
+  const channel="qqbot:group:pair", world="qqbot";
+  const latestCfg:any={personasDir:home,activities:{personas:{iris:{world,channelId:channel,allowRouteDrift:false}}},
+    world:{bindings:{qqbot:"iris"},qqbot:{appId:"app",defaultPersona:"iris",observerGroups:["group"],
+      observerGroupMap:{pair:"group"},observerUserMap:{official:"peer"},observerBotUserId:"self"}}};
+  const resolve=()=>({personaId:"iris",latestCfg});
+  const actor=await boot(async (q:any)=>{calls.push(q);return {plan:{action:"rest",seconds:60}};});
+  const actors={ownsClock:()=>true,status:()=>({state:"online" as const}),space:()=>spaces,port:()=>actor};
+  const sink=contextSink(world,resolve,home,new ContextPerception(),actors);
+  const signal={channel,sender:"obs:peer",reason:"reply-unavailable" as const};
+  expect(sink(signal)).toBeUndefined();
+  const route=sharedRoute(contactFor(world,channel,"iris",latestCfg)!);
+  save("shared-access",{...grant,route,since:Date.now()-5000});
+  expect(sink({...signal,sender:"obs:stranger"})).toBeUndefined();
+  expect(sink(signal)).toBeDefined(); // becomes ineligible when the person is re-bound below
+  save("shared-access",{...grant,route,since:Date.now()-1000});
+  sink(signal)!.supersede();
+  sink(signal)!.release!();
+  expect(sink(signal)).toBeDefined();
+  const inbox=createInbox(resolve,home,actors);
+  const stage=(stage:"queued"|"submitted"|"done")=>inbox.record({stage,ref:"in",at:Date.now(),
+    actor:"iris",basis:"contact",mode:"prompt",queued:now*1000,count:1});
+  stage("queued");
+  await vi.advanceTimersByTimeAsync(5100);
+  stage("submitted");
+  await vi.advanceTimersByTimeAsync(500);
+  expect(calls).toHaveLength(0);
+  stage("done");
+  await vi.advanceTimersByTimeAsync(2);
+  expect(calls[0]?.heard).toEqual({qqbot:1});
+  expect(JSON.stringify(calls[0])).not.toMatch(/obs:peer|qqbot:group:pair|official/);
+  expect(calls[0]?.courseFrame?.opening).toBeUndefined();
+  expect(JSON.stringify(read())).not.toContain("heard");
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(calls).toHaveLength(2);
+  expect(calls[1].heard).toBeUndefined();
+});
+
+it("a text turn can choose an offered HD0 action once, with the same archive and no synthetic visit", async () => {
+  const privateDir=join(home,"spaces",binding.key);
+  mkdirSync(privateDir,{recursive:true,mode:0o700});
+  binding={...binding,privateDir};
+  const actor=await boot();
+  const text=await openTextWorld(home,binding.project,"msg-1",()=>actor);
+  expect(text?.frame.offers.some(x=>x.id==="brew")).toBe(true);
+  expect(await text?.choose("brew")).toMatchObject({id:"brew",stage:"started"});
+  expect(await text?.choose("brew")).toMatchObject({stage:"rejected"});
+  expect(read().dwelling.current.id).toBe("brew");
+  await vi.advanceTimersByTimeAsync(47000);
+  expect(read().dwelling.current.id).toBe("brew");
+  expect(decision).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1002);
+  expect(read().dwelling.cups).toEqual([0,150]);
+  expect(decision).toHaveBeenCalledTimes(1);
 });

@@ -9,7 +9,7 @@ import { contactBridge } from "./server/contact.mjs";
 import { trajectoryReader } from "./server/trajectory.mjs";
 import {houseBroker} from "./server/household.mjs";
 import { residentCommand, residentReader, bookWriter } from "./server/resident.mjs";
-import { openReality, roomReality, skyForPresence } from "./server/real-world.mjs";
+import { actorLink, openReality, roomReality, skyForPresence } from "./server/real-world.mjs";
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -61,6 +61,8 @@ const { values: args } = parseArgs({
 if (args.host && args.sakana) throw Error("Only one resident host");
 const host = args.host ?? args.sakana;
 const resident = host !== undefined;
+const local = host==="@actor";
+if (local && process.env.EMA_ROOM_LOCAL!=="1") throw Error("Missing local Room binding");
 if (resident && !process.connected) throw Error("Paired Room must be started by UseEma");
 const desk = resident && args.together && args["studio-chat"] && process.env.EMA_ROOM_VISIT_FILE
   ? await installedHome(process.env.EMA_ROOM_VISIT_FILE+".workbench",residentIdentity) : null;
@@ -82,7 +84,7 @@ if(args.affection && !affection)throw Error("主动亲近仅限已启用工坊�
 if (args["studio-chat"] && !together) throw Error("工坊对话仅限本机专属共同房间。");
 if (together && (!resident || !process.env.EMA_ROOM_VISIT_FILE)) throw Error("共同房间需要本机专属入口。");
 if (resident) {
-  residentCommand(host);
+  if (!local) residentCommand(host);
   if (args.binding !== undefined || args.cue !== undefined || args.book !== undefined)
     throw Error("正式房间不能绑定开发聊天、动作脚本或本地读物。");
 }
@@ -139,8 +141,10 @@ if (args.check) {
 }
 const binding = args.binding ? loadBinding(resolve(args.binding)) : null;
 if (args.binding && !binding) throw Error("Invalid local chat binding");
-const reality = openReality(args["real-world"]);
-const observer = resident ? residentReader(host,{monitor:together}) : null;
+const actor=local ? actorLink() : undefined;
+const reality = openReality(args["real-world"],actor?.call);
+const exchange=actor?.signal;
+const observer = resident ? residentReader(host,{monitor:together,subscribe:actor?.subscribe}) : null;
 // An explicitly pinned visit can outlive a hidden browser tab.
 // Its private endpoint is local to this installation, not part of the room or its assets.
 const visitFile = resident && process.env.EMA_ROOM_VISIT_FILE;
@@ -152,14 +156,17 @@ function readVisit(file) {
   return { port, key };
 }
 const visit = visitFile ? readVisit(visitFile) : null;
-const voice = args["studio-chat"] ? voiceBridge(host) : null;
+const voice = args["studio-chat"] && !local ? voiceBridge(host) : null;
 const seats = arrivals();
-const studio = voice ? studioBridge(host, { register: voice.register }) : null;
-const outcomes=reportOutcomes?outcomeBroker(host):null;
-const attention = together ? contactBridge(host) : null;
+const studio = args["studio-chat"] ? studioBridge(host, {
+  register: voice?.register,
+  exchange:actor?.chat,
+}) : null;
+const attention = together ? contactBridge(host,{exchange}) : null;
+const outcomes=reportOutcomes?outcomeBroker(host,{bridge:contactBridge(host,{exchange})}):null;
 const household = objects?houseBroker(observer,attention):null;
-const readHistory = together ? trajectoryReader(host) : null;
-const writeBook = together ? bookWriter(host) : null;
+const readHistory = together && !local ? trajectoryReader(host) : null;
+const writeBook = together ? bookWriter(host,{exchange}) : null;
 const base = "/" + (visit?.key ?? randomBytes(21).toString("hex")) + "/";
 const body = Object.create(null);
 let lastSeen = Date.now(),

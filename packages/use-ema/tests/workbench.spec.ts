@@ -439,7 +439,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       );
       expect(wc.status).toBe(200);
       expect((wc.body as any).server.online).toBe(true);
-      expect((wc.body as any).server.activeWorlds).toEqual(["channel", "web"]);
+      expect((wc.body as any).server.activeWorlds).toEqual(["channel", "hd0", "web"]);
 
       const probe = await handleWorkbenchRequest(
         {

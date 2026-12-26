@@ -47,7 +47,7 @@ export function response(l,now,root=ROOT){
     const bound=boundTo(l,root);
     if(!bound)return null;
     const path=join(dirname(bound[0]),"response-gesture.json");
-    if(!owned(path,false,512))return null;
+    if(!local(l,path,false,512))return null;
     const g=read(path);
     if(!exact(g,["begin","until","posted","end","token"])||
         ![g.begin,g.until,g.posted,g.end].every(Number.isSafeInteger)||

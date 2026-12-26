@@ -64,7 +64,7 @@ export interface ActorOptions {
   globalCfg?: EmaGlobalConfig;
 }
 
-export type ActorHost = Required<Pick<WorkbenchHost, "createSession" | "run" | "sessionResult">>;
+export type SessionHost = Required<Pick<WorkbenchHost, "createSession" | "run" | "sessionResult">>;
 
 export type ActorContext = Awaited<ReturnType<typeof resolveActorContext>>;
 
@@ -80,7 +80,7 @@ export async function resolveActorContext(
   const profile = readActorProfile(directory);
   const chat = actorArchive(safeId, personasDir, profile.charName);
   const host = workbench?.createSession && workbench.run && workbench.sessionResult
-    ? workbench as ActorHost : undefined;
+    ? workbench as SessionHost : undefined;
   const { globalCfg: config, runtime, registered } = options;
   const projectId = options.projectId || "default_project";
   if (!host && !registered) {

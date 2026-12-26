@@ -3,7 +3,7 @@ import type { IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
 import { SimpleEmaRouter, type ContextHandle, type EmaInput, type ResponseAction } from "@prism-shadow/EverMemoryArchive";
 import type { CompanionRuntime } from "./services/companion-runtime.js";
-import { ownChild } from "./children.js";
+import { ownChild, type BoundRoom } from "./children.js";
 import { worldFetch } from "./world-http.js";
 import { connect, type Call, type Handlers } from "./fork-ipc.js";
 import type { HostCalls, SetupFacts, StudioTurn, WorldBoot, WorldCalls } from "./world-ipc.js";
@@ -137,13 +137,23 @@ export class WorldProcess {
     }
   };
 
-  /** Only an opted-in, paired Room can ask for or read HD0's granted fields. */
-  bindRoom(child: ChildProcess, installation: string) {
-    connect(child, {
-      read: () => this.call("reality", installation),
-      request: (fields: string[]) => this.call("reality", installation, fields),
+  /** One channel for the paired viewer. The two grants are independent. */
+  bindRoom(child: ChildProcess, installation?: string, actor?: BoundRoom) {
+    const send=connect<{project(frame:object):void}>(child, {
+      ...(installation && {
+        read: () => this.call("reality", installation),
+        request: (fields: string[]) => this.call("reality", installation, fields),
+      }),
+      ...(actor && {signal:actor.room, chat:actor.chat}),
     });
-    child.once("disconnect", () => { void this.call("leaveRoom").catch(() => {}); });
+    const unwatch=actor?.watch(frame=>{
+      if (frame===null) { if (child.connected) child.disconnect(); return; }
+      void send("project",frame).catch(()=>{});
+    });
+    child.once("disconnect", () => {
+      unwatch?.();
+      if (installation) void this.call("leaveRoom").catch(() => {});
+    });
   }
 
   ownerRequest(id: string, req: Request) {

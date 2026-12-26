@@ -61,9 +61,9 @@ export function receipt(v,p){
 
 // A single non-replaying line channel, opened on the first intentional interaction.
 // No per-frame SSH processes. No retries, and nothing is sent over the read feed.
-export function contactBridge(host,{launch=spawn}={}){
-  const args=residentCommand(host).slice(0,-1);
-  args.push(residentNode()+"owner.mjs --attention");
+export function contactBridge(host,{launch=spawn,exchange}={}){
+  const args=exchange?[]:residentCommand(host).slice(0,-1);
+  if (!exchange) args.push(residentNode()+"owner.mjs --attention");
   let proc=null,pending=null,idle=null,closed=false,grant=null;
   function attach(answer,p,v){
     if(!answer.ok||!['near','visit','call'].includes(p.op))return;
@@ -112,6 +112,12 @@ export function contactBridge(host,{launch=spawn}={}){
   function transmit(packet){
       if(!packet)return Promise.resolve(fail('invalid'));
       if(closed||pending)return Promise.resolve(fail('busy'));
+      if(exchange) return exchange(packet).then(v=>{
+        if(closed)return fail("unconfirmed");
+        const answer=receipt(v,packet);
+        attach(answer,packet,v.eyes);
+        return answer;
+      }).catch(()=>fail("unconfirmed"));
       if(!proc&&packet.op==='gone'&&!packet.depart)return Promise.resolve({ok:true});
       return new Promise(end=>{
         clearTimeout(idle);

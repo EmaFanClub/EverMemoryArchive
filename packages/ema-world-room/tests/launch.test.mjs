@@ -23,6 +23,7 @@ async function load(path) {
   return import("data:text/javascript;base64," + Buffer.from(compiled.outputFiles[0].contents).toString("base64"));
 }
 const { EmaRoomPlugin } = await load("../src/index.ts");
+const { launchPlan } = await load("../src/launcher.ts");
 const { RoomProcess } = await load("../../use-ema/src/children.ts");
 const fixture = String.raw`
 import { createServer } from 'node:http';
@@ -130,6 +131,18 @@ test("Penguin opens a paired cold room without a system runtime, exactly once",a
   assert.equal(readFileSync(home.endpoint+".stops","utf8"),"1");
   assert.equal((await home.call()).status,503);
   assert.equal(home.starts(),1);
+});
+
+test("only an explicit local pair selects the bound actor, with no SSH fallback",async t=>{
+  const home=await room(t);
+  const {launcher,actor}=home.pair;
+  const plan=await launchPlan({...launcher,host:"@actor"},home.endpoint,actor);
+  assert.deepEqual(plan.args.slice(1,3),["--host","@actor"]);
+  assert.equal(plan.env.EMA_ROOM_LOCAL,"1");
+  assert.equal(plan.env.EMA_ROOM_ACTOR,actor);
+  assert.equal((await launchPlan(launcher,home.endpoint,actor)).env.EMA_ROOM_LOCAL,undefined);
+  await assert.rejects(home.owner.start(plan,home.port),/offline/);
+  assert.equal(home.starts(),0);
 });
 
 test("an answering stranger, a stale grant or tampered host never triggers a launcher",async t=>{

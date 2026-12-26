@@ -58,7 +58,7 @@ for (const scenario of cases) test("An arrival permits but never supplies an int
         if (scenario === "sleep") assert.equal(l.dwelling.current.id,"sleep");
         else assert.ok(l.contact.occupied && l.contact.cue === "near");
         for (const n of [10,17,24]) quiet(await near(n,scenario !== "occupied"));
-        assert.ok(!calls.length && !l.pulse.job);
+        assert.ok(!calls.length && !l.turn);
         return;
       }
       quiet(arrival);
@@ -86,21 +86,29 @@ for (const scenario of cases) test("An arrival permits but never supplies an int
         if (scenario === "voice") plan.publicLine = line;
         else Object.assign(plan,{focus:"glance",skill:"sofa"});
       }
-      // Arrival is not proof of proximity. The first two samples still fall
-      // inside the quiet period. A fresh third may open a single opportunity.
-      for (const n of [10,17,24]) {
+      // Seeing the visitor is not a request for an inference. The actor
+      // wakes on the deadline even without a third packet from the viewer.
+      for (const n of [10,17]) {
         quiet(await near(n,scenario !== "busy"));
-        if (n < 24) assert.equal(l.pulse.job,null);
-      }
-      if (["quiet","busy","pulse-budget","cooldown"].includes(scenario)) {
-        assert.equal(l.pulse.job,null);
+        await r.tick(n);
         assert.equal(calls.length,1);
-        if (scenario === "pulse-budget") assert.equal(l.pulse.phase,"limited");
-        if (scenario === "cooldown") assert.equal(l.pulse.phase,"cooldown");
+      }
+      if (["interrupted","revoked"].includes(scenario)) {
+        const decide=l.brain;
+        l.brain=async q=>{
+          const result=await decide(q);
+          quiet(await near(24,scenario!=="interrupted",scenario!=="revoked"));
+          return result;
+        };
+      }
+      await r.tick(23);
+      if (["quiet","busy","pulse-budget","cooldown"].includes(scenario)) {
+        assert.equal(l.turn,null);
+        assert.equal(calls.length,1);
+        if (scenario === "pulse-budget") assert.equal(r.rows(25)[0].status,"budget");
+        if (scenario === "cooldown") assert.equal(l.attention.next(l,T+23).at,l.next);
         return;
       }
-      assert.ok(l.pulse.job);
-      await l.pulse.job.future;
       assert.equal(calls.length,2);
       const frame = calls.at(-1);
       assert.ok(frame.event === "presence" && frame.socialWindow && frame.contact === "near");
@@ -110,7 +118,7 @@ for (const scenario of cases) test("An arrival permits but never supplies an int
       assert.deepEqual(frame.nearbySkills,["sofa"]);
       assert.ok(!frame.touches);
       const reply = await near(25,scenario !== "interrupted",scenario !== "revoked");
-      assert.equal(l.pulse.job,null);
+      assert.equal(l.turn,null);
       if (scenario === "voice" || scenario === "seat") {
         assert.equal(reply.remark,scenario === "voice" ? line : undefined);
         assert.equal(reply.skill,scenario === "seat" ? "sofa" : undefined);
@@ -123,7 +131,8 @@ for (const scenario of cases) test("An arrival permits but never supplies an int
       assert.equal(idea(l,T+25),["voice","seat","drop"].includes(scenario) ? null : id);
       for (let n=32; n<609; n+=7) {
         quiet(await near(n));
-        assert.equal(l.pulse.job,null);
+        assert.equal(l.attention.next(l,T+n).at,l.next);
+        assert.equal(l.turn,null);
       }
       assert.equal(calls.length,2);
       const rows = r.rows(610);

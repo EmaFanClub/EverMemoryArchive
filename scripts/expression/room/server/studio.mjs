@@ -217,7 +217,7 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,seats,
 
 export function studioBridge(host, { launch = spawn, exchange, register } = {}) {
   const code = "await (" + postOnHost.toString() + ")(" + JSON.stringify(residentIdentity.id) + "," + JSON.stringify(residentIdentity.service) + "," + historyPage.toString() + ")";
-  const args = residentCommand(host).slice(0, -1);
+  const args = exchange ? [] : residentCommand(host).slice(0, -1);
   args.push("PATH=/opt/node/node-v24.5.0-linux-x64/bin:$HOME/.local/bin:$HOME/.penguin/data/bin:$PATH " +
     "node --input-type=module -e '" + code.replaceAll("'", "'\\''") + "'");
   const sent = new Set();
@@ -225,6 +225,7 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
 
   let reading=null;
   function sendOnce(words, room, turnId, lookup, see, history) {
+    if (exchange) return null;
     return new Promise((resolve) => {
       const child = launch("ssh", args, {
         stdio: ["pipe", "pipe", "ignore"], shell: false, windowsHide: true, timeout: lookup ? 18000 : 120000,

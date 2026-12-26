@@ -36,13 +36,20 @@ export function ownChild(entry: string | URL, args: string[] = [], env?: NodeJS.
   return { child, closed, dispose };
 }
 
+export interface BoundRoom {
+  watch(deliver:(frame:object|null)=>void): ()=>void;
+  room(packet:object):Promise<unknown>;
+  chat(words:string, scene:object | undefined, turnId:string, lookup:boolean):Promise<unknown>;
+}
+
 /** A device has one paired Room. Share readiness, never an authenticated frame ticket. */
 export class RoomProcess {
   private active?: { port: number; ready: Promise<void> };
   private lease?: ReturnType<typeof ownChild>;
   private closed = false;
 
-  constructor(private readonly world: Pick<WorldProcess, "bindRoom">) {}
+  constructor(private readonly world: Pick<WorldProcess, "bindRoom">,
+              private readonly resident?:(id:string)=>BoundRoom | undefined) {}
 
   readonly start: RoomLaunch = async (plan, port) => {
     if (this.closed) throw Error("room start");
@@ -56,6 +63,11 @@ export class RoomProcess {
   };
 
   private async launch({ args: [entry, ...args], cwd, env, reality }: Parameters<RoomLaunch>[0], port: number) {
+    // A remote pair stays remote. Only an owner-provisioned @actor selects
+    // this plugin's archive; neither the web viewer nor a reply supplies an id.
+    const local=args[0]==="--host" && args[1]==="@actor";
+    const actor=local && env.EMA_ROOM_ACTOR ? this.resident?.(env.EMA_ROOM_ACTOR) : undefined;
+    if (local && !actor) throw Error("Room actor offline");
     // Don't launch against or send a pairing challenge to an externally held port.
     {
       await using check = createServer(socket => socket.destroy());
@@ -70,8 +82,11 @@ export class RoomProcess {
       child.once("message", (ack: { type?: string; port?: number }) => {
         clearTimeout(timer);
         if (ack?.type !== "ema-room-ready" || ack.port !== port || !child.connected) return fail();
-        if (reality) this.world.bindRoom(child, reality);
-        resolve();
+        try {
+          if (actor) this.world.bindRoom(child,reality,actor);
+          else if (reality) this.world.bindRoom(child, reality);
+          resolve();
+        } catch { fail(); }
       });
       void closed.then(() => { clearTimeout(timer); fail(); });
     }).catch(async error => {

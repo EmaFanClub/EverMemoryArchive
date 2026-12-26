@@ -1,12 +1,13 @@
+import type { Actors } from "./actor-host.js";
 import { useMedium } from "./text-world.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { constants, openSync, fstatSync,closeSync,writeFileSync,renameSync,unlinkSync,existsSync, lstatSync, readFileSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { actorBinding, remoteActivityHint, sharedRoute, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
+import { remoteActivityHint, sharedRoute, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
   type InboxBasis, type InboxEvent, type InboxMode, type PersistentSessionResponse,
 } from "@prism-shadow/EverMemoryArchive";
-import { contactFor } from "./shared-turn.js";
+import { boundActor, contactFor } from "./shared-turn.js";
 
 type Target = {personaId:string;latestCfg:EmaGlobalConfig};
 type Resolve = (world:string, preferred?:string)=>Target|null;
@@ -114,7 +115,7 @@ export function recordReceipt(dir:string, event:InboxEvent){
 // The World ID comes from the mounted host, not the event. Use only the
 // already-approved one-peer route, including both identity namespaces. No
 // synthetic EmaInput, extra schedule, self-activity, model call or reply.
-export function contextSink(world:string, resolve:Resolve, personasDir:string, tracker:ContextPerception):ContextSink {
+export function contextSink(world:string, resolve:Resolve, personasDir:string, tracker:ContextPerception, actors?:Actors):ContextSink {
   return notice=>{
     if(notice.reason!=="reply-unavailable")return;
     const channel=notice.channel,sender=notice.sender;
@@ -124,7 +125,7 @@ export function contextSink(world:string, resolve:Resolve, personasDir:string, t
       const actor=target.personaId;
       const route=contactFor(world,channel,actor,target.latestCfg);
       if(!route?.people.includes(sender))return;
-      const b=actorBinding(join(personasDir,actor),"default_project","studio:chat");
+      const b=boundActor(join(personasDir,actor),"default_project",actors);
       if(!b||b.persona!==actor)return;
       const file=join(b.privateDir,"shared-access.json");
       if(!regular(file)||lstatSync(file).size>8192)return;
@@ -139,10 +140,18 @@ export function contextSink(world:string, resolve:Resolve, personasDir:string, t
       if(!bound)return;
       const {actor,dir}=bound;
       const event={ref:randomUUID(),actor,queued:Date.now(),basis:"contact" as const,mode:modeFor(dir),count:0};
-      const valid=()=>{const current=check();return current?.actor===actor&&current.dir===dir&&current.grant===bound.grant;};
-      return tracker.capture({actor,world,channel},stage=>{
+      const valid=()=>{
+        try {
+          const current=check();
+          return current?.actor===actor && current.dir===dir && current.grant===bound.grant;
+        } catch { return false; }
+      };
+      const release=actors?.port(actor)?.notice(world,valid);
+      const handle=tracker.capture({actor,world,channel},stage=>{
+        if(stage!=="observed")release?.();
         if(stage==="observed" || valid())recordReceipt(dir,{...event,at:Date.now(),stage});
       },valid);
+      return {...handle,release};
     }catch{return;}
   };
 }
@@ -166,7 +175,7 @@ function storeAction(file:string,action:Night){
   writeFileSync(tmp,JSON.stringify(action),{flag:"wx",mode:0o600});
   try{renameSync(tmp,file);}finally{if(existsSync(tmp))unlinkSync(tmp);}
 }
-export function responseAccess(resolve:Resolve,personasDir:string){
+export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors){
   const turns=new Map<string,Turn>();
   const key=(world:string,channel:string)=>JSON.stringify([world,channel]);
   const connected=new Set<string>();
@@ -174,7 +183,7 @@ export function responseAccess(resolve:Resolve,personasDir:string){
     const target=resolve(world);
     if(!target||target.latestCfg.personasDir!==personasDir)throw Error("route unavailable");
     const actor=target.personaId;
-    const b=actorBinding(join(personasDir,actor),"default_project","studio:chat");
+    const b=boundActor(join(personasDir,actor),"default_project",actors);
     if(!b){
       if(connected.has(actor)||turns.has(key(world,channel)))throw Error("actor unavailable");
       return; // hosts without a resident retain their normal transport contract
@@ -269,7 +278,8 @@ export function responseAccess(resolve:Resolve,personasDir:string){
         if(!choice||!s.media.includes(choice))throw Error("Choose an available device with --via phone or --via computer");
         const session={via:choice,route:s.routeKey,since:s.since,token:randomBytes(32).toString("hex")};
         const change=(phase:"opening"|"active"|"posted")=>
-          useMedium(join(personasDir,s.actor),s.source,{...session,phase});
+          useMedium(join(personasDir,s.actor),s.source,{...session,phase},
+            actors && actors.status(s.actor).state!=="unmanaged" ? ()=>actors.port(s.actor) : undefined);
         const {begin,delay}=await change("opening");
         if(delay)await new Promise<void>(ok=>setTimeout(ok,delay+20));
         if(check(channel)?.turn!==s.turn)throw Error("Device turn expired");
@@ -288,6 +298,7 @@ export function responseAccess(resolve:Resolve,personasDir:string){
       const resume=prior && prior.until>now+3000 && now-prior.begin<90000;
       const action:Night={begin:resume?prior.begin:now,until,end:s.end,posted:resume?prior.posted:0,token:randomUUID()};
       storeAction(s.path,action);
+      actors?.port(s.actor)?.refresh();
       const valid=()=>{
         const current=check(channel),clock=Date.now();
         return current?.turn===s.turn && current.glance?.token===action.token &&
@@ -302,8 +313,10 @@ export function responseAccess(resolve:Resolve,personasDir:string){
         if(valid()){
           try{s.turn.phone();}catch{/* evidence cannot authorize or duplicate sends */}
           return {valid,posted(){
-          if(examine(s.path,512).token===action.token)
+          if(examine(s.path,512).token===action.token) {
             storeAction(s.path,{...action,posted:Date.now()});
+            actors?.port(s.actor)?.refresh();
+          }
           }};
         }
         await new Promise<void>(done=>setTimeout(done,100));
@@ -315,8 +328,8 @@ export function responseAccess(resolve:Resolve,personasDir:string){
   return {begin,bind};
 }
 
-export function createInbox(resolve:Resolve,personasDir:string): InboxAttention {
-  const folder=(actor:string)=>actorBinding(join(personasDir,actor),"default_project","studio:chat")?.privateDir;
+export function createInbox(resolve:Resolve,personasDir:string,actors?:Actors): InboxAttention {
+  const folder=(actor:string)=>boundActor(join(personasDir,actor),"default_project",actors)?.privateDir;
   return {
     classify(input){
       const preferred=input.metadata?.targetPersona;
@@ -326,6 +339,7 @@ export function createInbox(resolve:Resolve,personasDir:string): InboxAttention 
       return { actor, basis:priorityBasis(input,target), mode:modeFor(folder(actor)) };
     },
     record(event){
+      actors?.port(event.actor)?.input(event.ref,event.stage);
       const dir=folder(event.actor);
       if(dir)recordReceipt(dir,event);
     }

@@ -17,7 +17,7 @@ import type { PenguinSetupUsage } from "../index.js";
 import { teacherMeter } from "./teacher-budget.js";
 import { canSelectStudioVoice, studioVoice } from "./studio-voice.js";
 import { handleWorldAndBudgetRoute } from "../routes/world-budget.js";
-import type { LifeHost } from "./life-host.js";
+import type { ActorHost } from "./actor-host.js";
 import { listPersonas, publishedInstance } from "./persona-store.js";
 import { getOrCreateBudgetLedgerForPersona } from "./budget-ledger.js";
 import { allowanceUsd, USD_TO_RMB } from "../currency.js";
@@ -26,7 +26,7 @@ import { provisionPersona } from "./provision-persona.js";
 import type { AdapterPort } from "../world-client.js";
 
 type Worlds = ReadonlyMap<string, AdapterPort>;
-type TeacherLife = Pick<LifeHost, "create" | "status" | "setEnabled">;
+type TeacherLife = Pick<ActorHost, "create" | "status" | "setEnabled">;
 type LifeStatus = ReturnType<TeacherLife["status"]>;
 const MANAGED_STATES = new Set(["online", "offline", "paused", "starting"]);
 type Options = {

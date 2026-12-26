@@ -10,15 +10,28 @@ import { publishedInstance } from "./persona-store.js";
 import type { OpenScene } from "../world-client.js";
 import { SAFE_SEGMENT_RE } from "../shared.js";
 
-export type LifeStatus = {
+export type ActorStatus = {
   state: "online" | "offline" | "paused" | "unmanaged" | "starting";
   activity?: string;
   planner?: string;
   reason?: string;
   nextAt?: number;
 };
-type Worker = { stop(reason?: string): Promise<void> };
-const offline = (reason: string): LifeStatus => ({ state: "offline", reason });
+/** A capability tied to this incarnation, never a path or persona from a World. */
+export type ActorPort = {
+  readonly directory:string;
+  readonly source:string;
+  readonly key:string;
+  input(ref:string, stage:string): void;
+  notice(world:string, valid:()=>boolean): ()=>void;
+  world(request:object): Promise<import("./text-world.js").Packet>;
+  refresh(): void;
+  room(packet:object): Promise<unknown>;
+  watch(listener:(frame:object|null)=>void): ()=>void;
+};
+export type Actors = Pick<ActorHost,"status"|"space"|"port"|"ownsClock">;
+type Worker = { port:ActorPort; active():boolean; stop(reason?: string): Promise<void> };
+const offline = (reason: string): ActorStatus => ({ state: "offline", reason });
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 const directory = (path: string) => {
   mkdirSync(path, { recursive: true, mode: 0o700 });
@@ -30,9 +43,9 @@ const modelFailure = (err: unknown) => err instanceof Error &&
 
 // The teacher enrols a published creation, not a name from a directory scan.
 // Keep the switch and the lifetime outside the exportable character package.
-export class LifeHost {
+export class ActorHost {
   private readonly workers = new Map<string, Worker>();
-  private readonly reports = new Map<string, LifeStatus>();
+  private readonly reports = new Map<string, ActorStatus>();
   private readonly base: string;
   private closed = false;
   private readonly transitions = new Map<string, Promise<void>>();
@@ -42,6 +55,13 @@ export class LifeHost {
               private loadCore = penguinCore,
               private world?: (method: string, path: string, body?: object) => Promise<unknown>) {
     this.base = join(dirname(cfg.configPath), "life");
+  }
+
+  onClaim?: (id:string) => void;
+
+  port(id:string): ActorPort | undefined {
+    const worker=this.workers.get(id);
+    return worker?.active()?worker.port:undefined;
   }
 
   private paths(id: string) {
@@ -82,7 +102,7 @@ export class LifeHost {
     } catch { return undefined; }
   }
 
-  status(id: string): LifeStatus {
+  status(id: string): ActorStatus {
     try {
       if (!existsSync(this.paths(id).file)) return { state: "unmanaged" };
       if (!this.binding(id).enabled) return { state: "paused" };
@@ -104,6 +124,7 @@ export class LifeHost {
       writeFileSync(join(spaces, key, "grant.json"), JSON.stringify(grant), { flag: "wx", mode: 0o600 });
       writeFileSync(file, JSON.stringify({ instance, enabled }), { flag: "wx", mode: 0o600 });
     } catch { return offline("invalid_binding"); }
+    this.onClaim?.(id);
     if (enabled) await this.start(id);
     return this.status(id);
   }
@@ -178,19 +199,20 @@ export class LifeHost {
       }
       const abort = new AbortController();
       const decide = planner(this.dataRoot, this.cfg, id, dir, abort.signal, core, channel?.audience);
-      const close: () => Promise<void> = await startActor(home, grant, (view: object) => decide(view, this.image), active,
-        (status: LifeStatus) => this.reports.set(id, { ...status, state: "online" }),
+      const port: ActorPort & {close():Promise<void>} = await startActor(home, grant, (view: object) => decide(view, this.image), active,
+        (status: ActorStatus) => this.reports.set(id, { ...status, state: "online" }),
         (reason: string) => void this.workers.get(id)?.stop(reason), this.openScene, channel);
-      const stop = async (reason = "disconnected") => {
+      let stopping: Promise<void> | undefined;
+      const stop = (reason = "disconnected") => stopping ??= (async () => {
         abort.abort();
-        try { await close(); }
+        try { await port.close(); }
         finally {
           this.workers.delete(id);
           this.reports.set(id, offline(modelFailure(Error(reason))));
         }
-      };
+      })();
       if (!active()) return await stop();
-      this.workers.set(id, { stop });
+      this.workers.set(id, { port, active, stop });
     } catch (err) {
       if (!this.closed && !this.workers.has(id)) this.reports.set(id, offline(modelFailure(err)));
     }

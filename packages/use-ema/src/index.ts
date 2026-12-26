@@ -41,7 +41,7 @@ import {
 } from "./world-contract.js";
 import { createUseEmaRoutes } from "./routes.js";
 import { RoomProcess } from "./children.js";
-import { LifeHost } from "./services/life-host.js";
+import { ActorHost } from "./services/actor-host.js";
 import { teacherCommand } from "./services/teacher-setup.js";
 import type { CliCommandCode } from "@prismshadow/penguin-core/cli";
 import { registerHubCognitiveRoutes } from "./routes/hub-cognitive-routes.js";
@@ -269,19 +269,36 @@ export class UseEmaPlugin {
     const emaConfig = ensureEmaGlobalConfig({ dataRoot, emaDataDir });
 
     const world = this.world = new WorldProcess();
-    const room = new RoomProcess(world);
     const mounts = new DisposableStack();
     const senses = createSenseRuntime(emaConfig.configPath);
-    const life = new LifeHost(dataRoot, emaConfig, world.openScene, undefined, undefined, async (method, path, body) => {
+    const actors = new ActorHost(dataRoot, emaConfig, world.openScene, undefined, undefined, async (method, path, body) => {
       const res = await this.routes.request("/world/qqbot/" + path, {
         method, ...(body && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
       });
       return res.json();
     });
+    const room = new RoomProcess(world, id => {
+      const actor=actors.port(id);
+      if (!actor) return;
+      return {
+        room:actor.room, watch:actor.watch,
+        chat:async (words, scene, turnId, lookup) => {
+          if (actors.port(id)!==actor) throw Error("Room actor offline");
+          const body={id, projectId:"default_project", turnId, op:lookup?"status":"send",
+            ...(!lookup && {message:words, room:scene})};
+          const res=await this.routes.request("/persona/chat/receipt", {
+            method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify(body),
+          });
+          const result = await res.json() as {version?:number; turnId?:string};
+          if (!res.ok || result.version!==1 || result.turnId!==turnId) throw Error("Room chat receipt");
+          return result;
+        },
+      };
+    });
     let stopping: Promise<void> | undefined;
     const stop = () => stopping ??= (async () => {
       // Penguin can drain effects synchronously: initiate BOTH disconnects before awaiting anything.
-      const closing = [room.dispose(), world.dispose(), life.dispose()];
+      const closing = [room.dispose(), world.dispose(), actors.dispose()];
       try { await Promise.all(closing); }
       finally { mounts.dispose(); }
     })();
@@ -316,9 +333,13 @@ export class UseEmaPlugin {
       mounts.defer(() => mediaScratchpad.dispose());
       mounts.defer(closeAllBudgetLedgers);
       const companion = createCompanionRuntime({
-        lifeOwnsClock: id => life.ownsClock(id),
+        actors,
         dataRoot, emaConfig, worldClient: world, mediaScratchpad,
       });
+      actors.onClaim=id=>{
+        // A live persona can become managed after an activity timer was cached.
+        if (companion.activitySchedulers.has(id)) companion.getOrCreateActivityScheduler(id,emaConfig);
+      };
       mounts.defer(companion.dispose);
       registerHubCognitiveRoutes(world, { companion, senses });
       registerHubMemoryAndMemoRoutes(world, companion);
@@ -328,15 +349,15 @@ export class UseEmaPlugin {
         if (typeof code === "function") mounts.defer((code as BindRoom)(room.start));
       }
       const runtime = {
-        dataRoot, configPath: emaConfig.configPath, life, builtinPersonas, worldPlugins,
+        dataRoot, configPath: emaConfig.configPath, actors, builtinPersonas, worldPlugins,
         worldClient: world,
         getTtsSynthesizer: senses.refreshSensesFromConfig,
         checkProactiveOutboundBrake: companion.checkProactiveOutboundBrake,
       };
       this.routes = createUseEmaRoutes(runtime);
-      this.teacher = teacherCommand(runtime, world.adapters, life, this.usage);
+      this.teacher = teacherCommand(runtime, world.adapters, actors, this.usage);
       effect(stop);
-      life.restore();
+      actors.restore();
       companion.start();
     } catch (error) {
       await stop();

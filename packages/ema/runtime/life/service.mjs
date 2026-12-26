@@ -184,9 +184,11 @@ export class ActorRuntime {
     this.projected_device=medium;
     const planner=this.health();
     this.report?.({activity:this.dwelling.current?.id??this.activity,nextAt:this.next,planner:planner.mode,reason:planner.fault??undefined});
-    save(this.out,{schema:1,at:Math.trunc(now),seq:++this.seq,status:["blocked","deferred"].includes(planner.mode)?"deferred":"active",
+    const frame={schema:1,at:Math.trunc(now),seq:++this.seq,status:["blocked","deferred"].includes(planner.mode)?"deferred":"active",
       activity:this.activity,planner,home,...display,since:this.since,next_at:Math.trunc(this.next),
-      untilEnd:this.until,history:this.history,budget:this.energy?.meter(now),memo:this.memo,bili:this.bili,busy:this.pause,notice:this.notice||this.view.state.notice});
+      untilEnd:this.until,history:this.history,budget:this.energy?.meter(now),memo:this.memo,bili:this.bili,busy:this.pause,notice:this.notice||this.view.state.notice};
+    save(this.out,frame);
+    this.viewer?.(frame);
     if (!this.pause && (changed || now-this.projected>=(this.glance?3:55))) this.publish(now);
   }
   actions() { return this.view.question.allowed; }
@@ -264,7 +266,7 @@ export class ActorRuntime {
     const now=this.clock();
     const {at}=this.attention.next(this,now);
     const wake=Math.min(at,course.deadline(this));
-    const next=Math.min(wake,this.emitted+55,this.glance?.until/1000||Infinity);
+    const next=Math.min(wake,this.emitted+(this.viewer?25:55),this.glance?.until/1000||Infinity);
     if (next===this.alarm) return;
     clearTimeout(this.timer);
     this.alarm=next;
@@ -313,6 +315,8 @@ export class ActorRuntime {
   close() { return this.#closing??=this.#shutdown(); }
   async #shutdown() {
     this.closed=true;
+    this.viewer?.(null);
+    this.viewer=null;
     clearTimeout(this.timer);
     if (this.#active) await new Promise(resolve=>{this.#drained=resolve;});
     try { if (!this.active || this.active()) this.persist(); }

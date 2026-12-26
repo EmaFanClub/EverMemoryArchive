@@ -60,7 +60,7 @@ export async function mediumScenario() {
     assert(!l.pendingLine);
     l.advance_world(t+1900,0);
     assert(idea(l,t+1900) && !l.lineAttempt && !events.length);
-    begin(l,"cook",t+2000,600);
+    begin(l.body,"cook",t+2000,600);
     l.advance_world(t+2300,0);
     l.habitat.at="sofaWindow";
     const start=t+2400;

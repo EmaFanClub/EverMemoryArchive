@@ -72,8 +72,8 @@ export function physicalFrame(f){
     return {status:"ready",...f.room,timing:f.timing,age:f.age,physicalOnly:true};
   }
 }
-export function residentReader(host,{monitor=false,launch=spawn,clock=()=>performance.now()}={}) {
-  const args=residentCommand(host,{monitor});
+export function residentReader(host,{monitor=false,launch=spawn,clock=()=>performance.now(),subscribe}={}) {
+  const args=subscribe?null:residentCommand(host,{monitor});
   let process=null,latest=null,observed=0,sequence=-1, retryAt=0,closed=false,started=0;
   const viewers=new Map();
   // Short, bounded wait on the one read-only stream. Never hold the action
@@ -87,6 +87,17 @@ export function residentReader(host,{monitor=false,launch=spawn,clock=()=>perfor
     if (prev && !prev.killed) prev.kill();
     wake();
   }
+  function receive(raw) {
+    let frame;
+    try {frame=readFrame(raw,monitor);} catch {}
+    if (!frame) {latest=stale();observed=clock();wake();return;}
+    if (frame.seq<=sequence) return;
+    sequence=frame.seq;
+    observed=clock()-frame.age*1000;
+    latest=frame.value;
+    wake();
+  }
+  const unsubscribe=subscribe?.(receive);
   function connect() {
     started=clock();sequence=-1;
     let child;
@@ -108,14 +119,7 @@ export function residentReader(host,{monitor=false,launch=spawn,clock=()=>perfor
       for(const line of lines) {
         // The monitor also carries bounded household identifiers, never arbitrary text.
         if(line.length>(monitor?2048:768))return ended();
-        let frame;
-        try {frame=readFrame(JSON.parse(line),monitor);} catch {}
-        if (!frame) {latest=stale();observed=clock();wake(); continue;}
-        if (frame.seq<=sequence)continue;
-        sequence=frame.seq;
-        observed=clock()-frame.age*1000;
-        latest=frame.value;
-        wake();
+        try { receive(JSON.parse(line)); } catch { receive(null); }
       }
     });
   }
@@ -139,7 +143,7 @@ export function residentReader(host,{monitor=false,launch=spawn,clock=()=>perfor
         waits.set(client,done);
       });
       if(closed||!viewers.has(client))return {status:"off"};
-      if(!process)return {status:"offline"};
+      if(!process&&!subscribe)return {status:"offline"};
       const next=this.read(client,"read");
       return next.home?{...next,watch:true}:next;
     },
@@ -151,22 +155,22 @@ export function residentReader(host,{monitor=false,launch=spawn,clock=()=>perfor
       }
       if(op!=="read")throw Error("只支持读取当前活动");
       viewers.set(client,clock());
-      if(!process && clock()>=retryAt)connect();
-      if(!process)return {status:"offline"};
-      if(!latest)return clock()-started>=freshness ? stale() : {status:"connecting"};
+      if(!subscribe && !process && clock()>=retryAt)connect();
+      if(!process&&!subscribe)return {status:"offline"};
+      if(!latest)return !subscribe&&clock()-started>=freshness ? stale() : {status:"connecting"};
       const age=clock()-observed;
       if(age<0||age>=freshness||latest.status==="stale")return stale();
       return {...latest,age:Math.floor(age/1000)};
     },
-    close(){closed=true;clearInterval(timer);viewers.clear();stop();}
+    close(){closed=true;unsubscribe?.();clearInterval(timer);viewers.clear();stop();}
   };
 }
 
 // This capability is constructed only by the explicit local --together process.
 // Static remote command and user-selected book coordinates on stdin, no account data.
-export function bookWriter(host,{launch=spawn}={}) {
-  const args=residentCommand(host).slice(0,-1);
-  args.push(residentNode(true)+"owner.mjs");
+export function bookWriter(host,{launch=spawn,exchange}={}) {
+  const args=exchange?[]:residentCommand(host).slice(0,-1);
+  if (!exchange) args.push(residentNode(true)+"owner.mjs");
   let busy=false;
   return async (m,f)=>{
     const h=f?.habitat;
@@ -181,6 +185,7 @@ export function bookWriter(host,{launch=spawn}={}) {
     if(source!==actual)return {ok:false,reason:"moved"};
     busy=true;
     try {
+      if (exchange) return await exchange({book,source,dest,layout,revision});
       return await new Promise(resolve=>{
         const fail=()=>resolve({ok:false,reason:"unconfirmed"});
         const child=launch("ssh",args,{stdio:["pipe","pipe","ignore"],shell:false,windowsHide:true,timeout:13500});

@@ -2,7 +2,7 @@ import {
   actorDialogue, emptyMetrics, escapeXml, formatWorldLocalTimeContext, memoryScope, runActorSession, sceneWindow,
   type ActorAudience, type ActorMessage, type ActorSession, type PersistentSessionOptions, type PersistentSessionResponse,
 } from "@prism-shadow/EverMemoryArchive";
-import type { ActorContext, ActorHost } from "./actor-context.js";
+import type { ActorContext, SessionHost } from "./actor-context.js";
 import { updateChatSession, type PersonaChatSession } from "./chat-session.js";
 import { presentOrigin } from "./origin-store.js";
 
@@ -33,7 +33,7 @@ interface Observation {
   frame?: { fence: string; valid(): boolean; episodeKey?: string; recentPrompt?: string };
 }
 
-async function runWorkbench(host: ActorHost, agentId: string, prompt: string, id?: string): Promise<PersistentSessionResponse> {
+async function runWorkbench(host: SessionHost, agentId: string, prompt: string, id?: string): Promise<PersistentSessionResponse> {
   const sessionId = id || (await host.createSession({agentId})).sessionId;
   await host.run(sessionId, [{text: prompt}]);
   const deadline = Date.now() + 90_000;

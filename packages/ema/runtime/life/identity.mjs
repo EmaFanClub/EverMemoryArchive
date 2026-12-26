@@ -34,7 +34,11 @@ export function stateHome() {
 
 export function permitted([path,binding],request,now) {
   const grant=join(dirname(path),"shared-access.json");
-  if (!record(request)||!owned(grant)) return false;
+  if (!record(request)) return false;
+  if (process.platform==="win32") {
+    const s=lstatSync(grant,{throwIfNoEntry:false});
+    if (!s?.isFile() || s.nlink!==1 || s.size>8192) return false;
+  } else if (!owned(grant)) return false;
   const g=read(grant);
   return record(g) && Object.keys(binding).every(k=>g[k]===binding[k]) && g.key===basename(dirname(path)) &&
     g.project==="default_project" && key(g.route) && g.route===request.route &&

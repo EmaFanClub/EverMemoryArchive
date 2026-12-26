@@ -1,3 +1,5 @@
+import type { Actors } from "./actor-host.js";
+import { basename } from "node:path";
 import { routePosts } from "./inbox-receipts.js";
 import {
  actorBinding, sharedHint, sharedWorldTurn, readSharedMark,
@@ -22,15 +24,22 @@ export function contactFor(world:string,channel:string,persona:string,config?:Em
  if(!open||!observer||open.startsWith("obs:")||open.startsWith("bot:"))return;
  return {world,channel,account:JSON.stringify([String(q.appId),String(g[0])]),people:[open,"obs:"+observer]};
 }
+// A provisioned actor never falls through to another installation's grant.
+export function boundActor(dir:string,project:string,actors?:Actors) {
+ const id=basename(dir);
+ if (!actors || actors.status(id).state==="unmanaged") return actorBinding(dir,project,"studio:chat");
+ const root=actors.space(id);
+ return root ? actorBinding(dir,project,"studio:chat",root) : undefined;
+}
 export function encounter(dir:string,project:string,persona:string,config:EmaGlobalConfig|undefined,
- world:string,channel:string,at:number,batch:readonly EmaInput[]=[],preview=false){
+ world:string,channel:string,at:number,batch:readonly EmaInput[]=[],preview=false,actors?:Actors){
  const none={hint:"",finish:(_res:PersistentSessionResponse)=>{}};
  if(preview)return none;
  try{
   const route=contactFor(world,channel,persona,config);
   if(!route||batch.some(item=>item.world!==world||item.partId!==channel||!item.id||
      (item.metadata?.targetPersona!==undefined&&item.metadata?.targetPersona!==persona)))return none;
-  const binding=actorBinding(dir,project,"studio:chat");
+  const binding=boundActor(dir,project,actors);
   if(!binding||binding.persona!==persona)return none;
   const inputs=batch.map(m=>({id:m.id,at:m.timestamp,sender:m.sender.id,content:m.content}));
   const window=sharedWorldTurn(binding,route,{at,inputs});
