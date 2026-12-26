@@ -1,8 +1,9 @@
 import { it, expect, afterEach } from "vitest";
-import { openSync,closeSync,mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { openSync,closeSync,mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, chmodSync, existsSync } from "node:fs";
+import { ActorStore, historyWindow } from "../src/actor-store.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { actorBinding, actorDigest, actorFrame, actorProjection, privateOrigin, privatePairs, sceneWindow, type ActorEvent } from "../src/cognition/actor-turn.js";
+import { actorBinding, actorDigest, actorFrame, actorProjection, privateOrigin, sceneWindow, type ActorEvent } from "../src/cognition/actor-turn.js";
 import { ACTOR_MEMORY_BYTES, actorDialogue, actorHistory, committedActorTurns, memoryScope, type ActorMessage } from "../src/cognition/actor-memory.js";
 
 const now = 1790000000000, at = new Date(now).toISOString(), space = "studio:chat";
@@ -12,13 +13,13 @@ const self = {role:"companion", speaker:actor, at, text:"留了书签", os:"excl
 const chat = {personaId:actor, messages:[visitor,self]};
 const homes:string[] = [];
 afterEach(()=>{ for(const h of homes.splice(0))rmSync(h,{recursive:true,force:true}); });
-function fixture(){
+function fixture(legacy=true){
   const root=mkdtempSync(join(tmpdir(),"ema-fixture-")); homes.push(root);
   const dir=join(root,actor), key=actorDigest(dir), p=join(root,key);
   mkdirSync(dir);mkdirSync(p,{mode:0o700});
   const save=(path:string,content:unknown)=>writeFileSync(path,JSON.stringify(content),{mode:0o600});
   save(join(p,"grant.json"),{v:1,actor,key,space,source,project});
-  save(join(dir,"chat-session.json"),chat);
+  if (legacy) save(join(dir,"chat-session.json"),chat);
   save(join(dir,"cognitive-state.json"),{memoryIndex:[
     {scope:space,sceneId:"s",summary:"午后"},
     {sceneId:"mixed",summary:"excluded"},{scope:"qq",sceneId:"q",summary:"excluded"}]});
@@ -103,10 +104,10 @@ it("bounds a fact-heavy scene without discarding its summary or editing the arch
 });
 it("no orphan, external, injected action, incomplete or cross-player dialogue",()=>{
   for (const [u,a] of [[{world:"qq"},{}],[{senderId:"other"},{}],[{channel:"qq"},{}],[{},{world:"qq"}],[{},{speaker:"other"}],[{},{at:"bad"}]]){
-    expect(privatePairs({...chat,messages:[{...visitor,...u},{...self,...a}]},actor,space,now)).toEqual([]);
+    expect(actorHistory({...chat,messages:[{...visitor,...u},{...self,...a}]},actor,now)).toEqual([]);
   }
-  expect(privatePairs({...chat,messages:[self,visitor]},actor,space,now)).toEqual([]);
-  expect(privatePairs(chat,"other",space,now)).toEqual([]);
+  expect(actorHistory({...chat,messages:[self,visitor]},actor,now)).toEqual([]);
+  expect(actorHistory(chat,"other",now)).toEqual([]);
 });
 it("keeps the visitor's words on a committed silent turn, never an orphan, another turn or private OS",()=>{
   const {bind}=fixture(), user={...visitor,actorTurn:1};
@@ -118,11 +119,11 @@ it("keeps the visitor's words on a committed silent turn, never an orphan, anoth
   expect(view.context).not.toContain("excluded");
   for (const messages of [[user],[visitor,{...self,text:""}],[user,{...silent,actorTurn:2}],
       [user,{...silent,channel:"qq"}],[user,{...silent,text:undefined}]]) {
-    expect(privatePairs({personaId:actor,messages},actor,space,now)).toEqual([]);
+    expect(actorHistory({personaId:actor,messages},actor,now)).toEqual([]);
   }
 });
 it("keeps the source of each committed local pair without reclassifying Studio or sending private turns to World D0",()=>{
-  const {bind}=fixture();
+  const {bind,dir}=fixture(), store=new ActorStore(dir);
   const room={world:"hd0",channel:"hd0:room"}, web={world:"webui",channel:"webui:chat"};
   const messages:ActorMessage[]=[];
   for(const route of [{world:"studio",channel:space},web,room]){
@@ -136,12 +137,15 @@ it("keeps the source of each committed local pair without reclassifying Studio o
   const prior=actorFrame(bind(),now,log);
   expect(prior.dialogue).toEqual([{at:now,visitor:"studio",self:"好"},{at:now,visitor:"webui",self:"好",origin:"webui"},
     {at:now,visitor:"hd0",self:"",origin:"hd0"}]);
-  expect(committedActorTurns(log,{}).turns).toEqual([]);
+  writeFileSync(join(dir,"chat-session.json"),JSON.stringify(log));
+  expect(committedActorTurns(store,{}).turns).toEqual([]);
   messages.push({...visitor,role:"user",world:"qqbot",channel:"qqbot:group:example",text:"要一起读吗？",actorTurn:7});
-  expect(committedActorTurns(log,{}).turns).toMatchObject([{turnIndex:7,inputText:"要一起读吗？",actionText:""}]);
+  writeFileSync(join(dir,"chat-session.json"),JSON.stringify(log));
+  expect(committedActorTurns(store,{}).turns).toMatchObject([{turnIndex:7,inputText:"要一起读吗？",actionText:""}]);
+  expect(existsSync(store.file)).toBe(false);
   expect(privateOrigin(room.world,web.channel)).toBeUndefined();
-  expect(privatePairs({personaId:actor,messages:[{...visitor,...room,actorTurn:1},{...self,...web,actorTurn:1}]},actor,space,now)).toEqual([]);
-  expect(privatePairs({personaId:actor,messages:[{...visitor,...room},{...self,...room}]},actor,space,now)).toEqual([]);
+  expect(actorHistory({personaId:actor,messages:[{...visitor,...room,actorTurn:1},{...self,...web,actorTurn:1}]},actor,now)).toEqual([]);
+  expect(actorHistory({personaId:actor,messages:[{...visitor,...room},{...self,...room}]},actor,now)).toEqual([]);
   expect(actorProjection(prior,"clock").context).not.toContain("excluded");
 });
 it("carries real words across worlds once, without exposing raw route ids, private notes, another actor or drafts",()=>{
@@ -179,7 +183,7 @@ it("restores one ordered history without counting pairs or lines, or replaying a
   }
   const log={personaId:actor,messages}, history=actorHistory(log,actor,now);
   expect(history.flatMap(p=>[p.visitor,p.self].filter(Boolean))).toEqual(messages.map(m=>m.text));
-  expect(privatePairs(log,actor,space,now)).toHaveLength(10);
+  expect(history.filter(item=>!item.world)).toHaveLength(10);
   expect(actorHistory(log,"other",now)).toEqual([]);
   writeFileSync(join(dir,"chat-session.json"),JSON.stringify(log));
   expect(actorFrame(bind(),now).dialogue).toEqual(history);
@@ -266,8 +270,7 @@ it("keeps the same scoped window after a large legacy snapshot and rejects torn 
   expect(actorFrame(bind(),now).dialogue).toEqual([]);
 });
 
-it("matches decoded top-level keys and refuses a second spelling of the same key",async()=>{
-  const {historyWindow}=await import("../src/cognition/history-window.js");
+it("matches decoded top-level keys and refuses a second spelling of the same key",()=>{
   const {dir}=fixture(),file=join(dir,"array.json");
   const run=(text:string)=>{
     writeFileSync(file,text);
@@ -280,6 +283,26 @@ it("matches decoded top-level keys and refuses a second spelling of the same key
   expect(run('{"x\\"messages":[0],'+key+':[1,2]}')).toEqual([1,2]);
   expect(()=>run('{"messages":[1],'+key+':[]}')).toThrow();
   expect(()=>run('{"messages":[1,]}')).toThrow();
+});
+
+it("reads the Actor Store without creating it, mutating it or reviving an obsolete transcript",()=>{
+  const {dir,bind}=fixture(false), store=new ActorStore(dir), binding=bind();
+  expect(actorFrame(binding,now).dialogue).toEqual([]);
+  expect(existsSync(store.file)).toBe(false);
+  const route={world:"hd0",channel:"hd0:room",actorTurn:1};
+  const log=store.update({personaId:actor,agentId:actor,title:"",updatedAt:at,messages:[]},latest=>{
+    latest.messages.push({...visitor,...route,id:"q",role:"user",text:"new"},
+      {...self,...route,id:"a",role:"companion",text:""});
+    return true;
+  });
+  writeFileSync(join(dir,"chat-session.json"),JSON.stringify(chat));
+  const saved=readFileSync(store.file);
+  expect(actorFrame(binding,now).dialogue).toEqual(actorHistory(log,actor,now));
+  expect(actorFrame(binding,now).dialogue).toEqual([{at:now,origin:"hd0",visitor:"new",self:""}]);
+  expect(readFileSync(store.file).equals(saved)).toBe(true);
+  writeFileSync(store.file,"damaged");
+  expect(actorFrame(binding,now).dialogue).toEqual([]);
+  expect(readFileSync(store.file,"utf8")).toBe("damaged");
 });
 
 it("limits private memories to the actual view without exposing an edit handle", () => {

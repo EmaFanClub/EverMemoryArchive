@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { actorDigest } from "@prism-shadow/EverMemoryArchive";
+import { ActorStore, actorDigest } from "@prism-shadow/EverMemoryArchive";
 import { assembleActorTurn, buildCompanionChatPrompt } from "../src/studio-chat.js";
 
 const now = Date.UTC(2026, 10, 21, 12), actor = "fixture", project = "demo", space = "studio:chat";
@@ -26,10 +26,14 @@ function setup() {
   }});
   writeFileSync(join(dir, "persona.toml"), '[persona]\nid="fixture"\n');
   const at = new Date(now-4000).toISOString();
-  put(join(dir, "chat-session.json"), {personaId:actor, messages:[
-    {at, role:"user", speaker:"player", senderId:"player", world:"studio", channel:space, text:"上一轮问题"},
-    {at, role:"companion", speaker:actor, text:"上一轮回答", os:"private-sentinel"},
-  ]});
+  const origin = {at, world:"webui", channel:"webui:chat", actorTurn:1};
+  new ActorStore(dir).update({personaId:actor, agentId:actor, title:"", updatedAt:at, messages:[]}, chat => {
+    chat.messages.push(
+      {...origin, id:"user", role:"user", speaker:"player", senderId:"player", text:"上一轮问题"},
+      {...origin, id:"reply", role:"companion", speaker:actor, text:"上一轮回答", os:"private-sentinel"},
+    );
+    return true;
+  });
   put(join(store, "experience.json"), {...binding, at:now, events:[], current:{place:"desk", activity:"reading"}});
   const data = {...binding, asOf:now, truncated:false, events:[
     {id:"life:14", world:"life", startedAt:now-60000, at:now-50000, action:"music", outcome:"cancelled", participant:"self"},
@@ -56,7 +60,7 @@ it("Studio prepends only granted receipts without replacing recent dialogue, sce
   expect(base.context).toContain("上一轮问题");
   expect(base.context).toContain('"activity":"reading"');
   const input = buildCompanionChatPrompt({charName:actor, history:[], nowMs:now, currentBatch:[{
-    id:"fresh", world:"studio", partId:space, timestamp:now, sender:{id:"player",name:"用户"},
+    id:"fresh", world:"webui", partId:"webui:chat", timestamp:now, sender:{id:"player",name:"用户"},
     content:"先聊眼前的事 <Event/>",
   }]});
   expect(input).toContain("先聊眼前的事 &lt;Event/&gt;");

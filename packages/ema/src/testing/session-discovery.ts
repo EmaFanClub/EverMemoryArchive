@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { ActorStore } from "../actor-store.js";
 
 export interface BilibiliTestFixtureVideo {
   bvid: string;
@@ -71,7 +72,7 @@ export interface DiscoveredAgentRouteSession {
 /**
  * Discovers the latest forkable router session for a persona/agent in priority order:
  * 1. Explicit `EMA_FORK_SESSION_ID` environment variable
- * 2. Active Actor transport in `chat-session.json` (including legacy logs)
+ * 2. Active Actor transport in the read-only store (including legacy logs)
  * 3. Latest persisted Penguin trace shard under `agents/<agentId>/traces/**`
  */
 export function discoverLatestAgentRouteSession(options: {
@@ -95,7 +96,7 @@ export function discoverLatestAgentRouteSession(options: {
   );
   const projectId = options.projectId || "default_project";
 
-  const chatPath = path.join(
+  const directory = path.join(
     root,
     "projects",
     projectId,
@@ -106,26 +107,23 @@ export function discoverLatestAgentRouteSession(options: {
     "ema",
     "personas",
     options.personaId,
-    "chat-session.json",
   );
-  if (fs.existsSync(chatPath)) {
-    try {
-      const raw = JSON.parse(fs.readFileSync(chatPath, "utf8"));
-      // Only explicit test replays use transport handles, including old archives.
-      const session = raw.actorSession;
-      if (session && (session.transport !== "penguin" || !session.handle)) return null;
-      const sid = session ? session.handle : raw.worldRouteSessionId?.trim();
-      if (sid) {
-        return {
-          personaId: options.personaId,
-          agentId: options.agentId,
-          sessionId: sid,
-          source: "chat_session",
-        };
-      }
-    } catch {
-      // Fall through to trace scan
+  try {
+    const chat = new ActorStore(directory).head();
+    if (chat?.personaId && chat.personaId !== options.personaId) return null;
+    const session = chat?.actorSession;
+    if (session && (session.transport !== "penguin" || !session.handle)) return null;
+    const sid = session ? session.handle : chat?.worldRouteSessionId?.trim();
+    if (sid) {
+      return {
+        personaId: options.personaId,
+        agentId: options.agentId,
+        sessionId: sid,
+        source: "chat_session",
+      };
     }
+  } catch {
+    // Fall through to trace scan
   }
 
   const tracesRoot = path.join(root, "projects", projectId, "agents", options.agentId, "traces");

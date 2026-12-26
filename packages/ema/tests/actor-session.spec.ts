@@ -1,6 +1,10 @@
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ActorStore } from "../src/actor-store.js";
 import { runActorSession, type ActorSession } from "../src/cognition/actor-session.js";
-import { actorDialogue, committedActorTurns, memoryScope } from "../src/cognition/actor-memory.js";
+import { actorDialogue, committedActorTurns, memoryScope, type ActorMessage } from "../src/cognition/actor-memory.js";
 import { turnsToMemoryItems } from "../src/dreaming/micro-dream-types.js";
 
 const route = { world:"group", channel:"group:x", scope:"friends", transport:"penguin" as const,
@@ -8,6 +12,15 @@ const route = { world:"group", channel:"group:x", scope:"friends", transport:"pe
 const line = (text: string) => ({ role:"companion" as const, speaker:"a", at:"2026-01-01", text,
   world:route.world, channel:route.channel });
 const archive = () => ({ personaId:"a", agentId:"a", messages:[line("first")], actorSession:undefined as ActorSession | undefined });
+
+function stored(log: {personaId:string; actorSession?:ActorSession; messages:ActorMessage[]}) {
+  const home = mkdtempSync(join(tmpdir(),"ema-session-")), dir = join(home,log.personaId);
+  onTestFinished(()=>rmSync(home,{recursive:true,force:true}));
+  mkdirSync(dir);
+  const store = new ActorStore(dir);
+  store.update({...log,agentId:log.personaId,title:"",updatedAt:"",messages:log.messages.map((m,i)=>({...m,id:"m"+i}))},()=>true);
+  return store;
+}
 
 it("advances over the submitted turn, not over independent receipts arriving during it", async () => {
   const log = archive();
@@ -38,7 +51,7 @@ it("links adjacent senders by committed batch, not message offsets or display na
     ({...line("hello"), actorTurn, role:"user" as const, senderId, senderName:"same name"});
   const messages = [...log.messages, user(2,"first-id"), {...line("yes"),actorTurn:2},
     user(4,"first-id"), {...line("ok"),actorTurn:4}, user(6,"other-id"), user(7), user(8)];
-  const {turns} = committedActorTurns({...log, messages}, {});
+  const {turns} = committedActorTurns(stored({...log, messages}), {});
   expect(turns.map(t => t.turnIndex)).toEqual([3,5,6,7,8]);
   const items = turnsToMemoryItems("one", turns);
   expect(items.map(t => !!t.sameSourceAsPrevious)).toEqual([false,true,false,false,false]);
@@ -50,10 +63,25 @@ it("does not consolidate a replayed World batch, even after its cursor or direct
   const ask = {...line("question"),role:"user" as const,speaker:"player",actorTurn:1};
   const reply = {...line("reply"),actorTurn:1};
   const log = {personaId:"a",actorSession,messages:[ask,reply,{...ask,actorTurn:3},ask,reply]};
-  expect(committedActorTurns(log,{}).turns.map(t=>t.turnIndex)).toEqual([2,3]);
-  expect(committedActorTurns(log,{s:3}).turns).toEqual([]);
+  const store = stored(log), scan = vi.spyOn(store,"scan");
+  expect(committedActorTurns(store,{}).turns.map(t=>t.turnIndex)).toEqual([2,3]);
+  expect(committedActorTurns(store,{s:3}).turns).toEqual([]);
+  expect(scan).toHaveBeenCalledWith(expect.any(Function),3);
   const batch = [ask,ask,reply,reply];
-  expect(committedActorTurns({...log,messages:[...batch,...batch]},{}).turns.map(t=>t.turnIndex)).toEqual([4]);
+  expect(committedActorTurns(stored({...log,messages:[...batch,...batch]}),{}).turns.map(t=>t.turnIndex)).toEqual([4]);
+});
+
+it("stops D0 at the next channel and discards a scan across a reset", () => {
+  const actorSession:ActorSession = {id:"old",start:0,seen:3,transport:"penguin",binding:"test"};
+  const store = stored({personaId:"a",actorSession,messages:[
+    line("one"), {...line("two"),channel:"group:y"}, line("three"),
+  ]});
+  expect(committedActorTurns(store,{}).turns.map(t=>t.turnIndex)).toEqual([1]);
+  expect(committedActorTurns(store,{old:1}).turns.map(t=>t.turnIndex)).toEqual([2]);
+  const head = store.head()!;
+  store.reset({...head,resetId:"reset",actorSession:{...actorSession,id:"new",seen:1},messages:[{...line("new"),id:"new"}]});
+  vi.spyOn(store,"head").mockReturnValueOnce(head);
+  expect(committedActorTurns(store,{})).toEqual({sessionId:"",turns:[]});
 });
 
 it("keeps a single handle when the listener changes, not when authority or transport changes", async () => {

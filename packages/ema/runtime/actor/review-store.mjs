@@ -9,6 +9,7 @@ import {committedStep,leaseStage,projection} from "./continuity.mjs";
 import {IDS} from "../hd0/dwelling.mjs";
 import {ACTIONS,ACTIVITY,PLACES,ROOM,TTL,number,one,readJournal} from "./journal.mjs";
 import {planEvidence} from "../../src/action-plan.ts";
+import {ActorStore} from "../../src/actor-store.ts";
 import {courseEvidence,reviewTag} from "../../src/cognition/trajectory-review.ts";
 
 const { actor:ACTOR, persona:PERSONA }=installation();
@@ -115,26 +116,34 @@ function instant(value){
   return ms+Number(fraction.padEnd(6,"0").slice(0,6))/1000;
 }
 
-export function* studio(chat,now,actor){
+export function studio(store,now,actor){
   // Only an explicitly authored studio OS immediately following the player.
   // Never use a message body, model trace, inferred thought, or other channel.
-  if(!record(chat)||chat.personaId!==actor||!Array.isArray(chat.messages))return;
-  const seen=new Set();
-  for(let i=1;i<chat.messages.length;i++){
-    const a=chat.messages[i-1],b=chat.messages[i];
-    if(!record(a)||!record(b)||a.world!=="studio"||b.world!=="studio"||
-        a.channel!=="studio:chat"||b.channel!=="studio:chat"||a.role!=="user"||
-        a.speaker!=="player"||a.senderId!=="player"||b.role!=="companion"||b.speaker!==actor||
-        typeof b.os!=="string"||b.os.length>480)continue;
-    const length=Array.from(b.os).length;
-    if(length<2||length>240)continue;
-    const start=instant(a.at),end=instant(b.at);
-    if(start===null||end===null||start>end)continue;
+  const rows=new Map();
+  let arrival=null,retired=-Infinity;
+  const header=store.scan(m=>{
+    const start=arrival;
+    arrival=null;
+    if(!record(m)||m.world!=="studio"||m.channel!=="studio:chat")return;
+    if(m.role==="user"&&m.speaker==="player"&&m.senderId==="player"){
+      arrival=instant(m.at);
+      return;
+    }
+    if(start===null||m.role!=="companion"||m.speaker!==actor||typeof m.os!=="string"||m.os.length>480)return;
+    const length=Array.from(m.os).length;
+    if(length<2||length>240)return;
+    const end=instant(m.at);
+    if(end===null||start>end)return;
     const at=Math.trunc(end/1000),turn=Math.trunc(end);
-    if(at<=now-TTL||at>now||seen.has(turn))continue;
-    seen.add(turn);
-    yield {turn,at,kind:"os",body:b.os};
-  }
+    if(at<=now-TTL||at>now||turn<=retired||rows.has(turn))return;
+    rows.set(turn,{turn,at,kind:"os",body:m.os});
+    if(rows.size>800){
+      const old=rows.keys().next().value;
+      retired=Math.max(retired,old);
+      rows.delete(old);
+    }
+  });
+  return header?.personaId===actor?[...rows.values()]:[];
 }
 
 function load(path,maxBytes){
@@ -163,8 +172,11 @@ function load(path,maxBytes){
 export function materials(home,root,now,rows,anchors){
   if(!projection(home,root))return [];
   const state=load(join(home,"resume.json"),4*1024*1024);
-  const chat=load(join(root,PERSONA,"chat-session.json"),12*1024*1024);
-  const data=[...studio(chat,now,ACTOR)].slice(-800);
+  let data=[];
+  if(process.getuid){
+    try {data=studio(new ActorStore(join(root,PERSONA)),now,ACTOR);}
+    catch { /* An unreadable chat cannot contribute even a partial projection. */ }
+  }
   for(const fact of rows){
     const turn=fact.turn,meta=anchors.get(turn);
     if(!meta)continue;

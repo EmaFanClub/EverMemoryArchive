@@ -18,7 +18,7 @@ import { ActorActions } from "../src/services/actor-actions.js";
 import { runForeground, runObservation } from "../src/services/actor-runner.js";
 import { assembleActorTurn, resolveActorContext } from "../src/services/actor-context.js";
 import { dispatchWorldInputToAgentSession } from "../src/services/world-dispatch.js";
-import { getPersonaChatState, prepareWorldDelivery, writeChatSessionAtomic } from "../src/services/chat-session.js";
+import { chatStore, getPersonaChatState, prepareWorldDelivery, resetPersonaChatState } from "../src/services/chat-session.js";
 
 const id = "resident", world = "qqbot", channel = "qqbot:group:example";
 let home: string;
@@ -45,7 +45,7 @@ function fixture(missing = false) {
     {id:"b",speaker:id,role:"companion",world,channel,at,text:"好，我记住了"},
     {id:"c",speaker:"player",role:"user",world,channel:"elsewhere",at,text:"other-audience"},
   ];
-  writeChatSessionAtomic(role,old);
+  writeFileSync(join(role,"chat-session.json"),JSON.stringify(old));
   writeFileSync(join(role,"cognitive-state.json"), JSON.stringify({memoryIndex:[
     {sceneId:"one",scope:channel,summary:"聊过称呼。",keyFacts:["说好下次叫她阿南。"]},
     {sceneId:"two",scope:"studio:chat",summary:"private-sentinel"},
@@ -173,11 +173,7 @@ it.each(["archive","disconnect","other","draft","reject"])("retries only inputs 
   let beforeAcceptance:string[]=[];
   f.control.during=async()=>{
     beforeAcceptance=[...stages];
-    if(fault==="archive"){
-      const newer=f.chat();
-      newer.resetId="new-generation";
-      writeChatSessionAtomic(f.owner.role,newer);
-    }
+    if(fault==="archive") resetPersonaChatState(id,f.dir);
   };
   f.control.reject=fault==="reject";
   f.control.drop=fault!=="archive";
@@ -570,17 +566,19 @@ it.each([false,true])("keeps commitments across Room → QQ → Room, not yester
 });
 
 it("restores the same conversation after a lost handle and stops replaying when warm",async()=>{
-  const f=fixture(true), log=f.chat(), at=new Date(Date.now()-4*86400000).toISOString();
-  for (let i=0; i<8; i++) {
-    const route=i%2 ? {world:"webui",channel:"webui:chat"} : {world:"hd0",channel:"hd0:room"};
-    const batch={...route,at,actorTurn:log.messages.length+1};
-    log.messages.push(
-      {...batch,id:"u"+i,role:"user",speaker:"player",senderId:"player",text:i ? "问题"+i : "从第三章接着读"},
-      {...batch,id:"s"+i,role:"companion",speaker:id,text:i ? "答复"+i : "",os:"private-annotation"},
-    );
-    if (i===3) log.messages.push({at,world,channel,id:"delivered",role:"companion",speaker:id,text:"已送达的问候"});
-  }
-  writeChatSessionAtomic(f.owner.role,log);
+  const f=fixture(true), at=new Date(Date.now()-4*86400000).toISOString();
+  chatStore(f.owner.role).update(f.chat(),log=>{
+    for (let i=0; i<8; i++) {
+      const route=i%2 ? {world:"webui",channel:"webui:chat"} : {world:"hd0",channel:"hd0:room"};
+      const batch={...route,at,actorTurn:log.messages.length+1};
+      log.messages.push(
+        {...batch,id:"u"+i,role:"user",speaker:"player",senderId:"player",text:i ? "问题"+i : "从第三章接着读"},
+        {...batch,id:"s"+i,role:"companion",speaker:id,text:i ? "答复"+i : "",os:"private-annotation"},
+      );
+      if (i===3) log.messages.push({at,world,channel,id:"delivered",role:"companion",speaker:id,text:"已送达的问候"});
+    }
+    return true;
+  });
   await f.inbound();
   const logical=f.chat().actorSession!.id;
   await f.tick(); // Penguin confirms that the first handle is gone.

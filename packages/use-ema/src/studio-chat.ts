@@ -13,7 +13,7 @@ import { assertSafeId, getPersonasDir, type WorkbenchHost } from "./shared.js";
 import { noteTurn } from "./services/trajectory-store.js";
 import { recordSessionBudgetSpend } from "./services/budget-ledger.js";
 import { personaExists } from "./services/persona-store.js";
-import { ChatArchiveError, enqueueCompanionTurn, type PersonaChatMessage, type PersonaChatSession } from "./services/chat-session.js";
+import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatMessage, type PersonaChatSession } from "./services/chat-session.js";
 import { assembleActorTurn, resolveActorContext, type ActorOptions } from "./services/actor-context.js";
 export { assembleActorTurn } from "./services/actor-context.js";
 
@@ -110,6 +110,9 @@ export async function sendPersonaChatMessage(
     const personaPath = path.join(personasDir, safeId);
     const startedIn = fs.statSync(personaPath, { bigint: true, throwIfNoEntry: false });
     if (!startedIn) throw new ChatArchiveError("changed");
+    // A reset already in the queue can retire this claim before its turn.
+    if (options?.receiptKey && chatStore(personaPath).receipt(key)?.phase !== "claimed")
+      throw new ChatArchiveError("changed");
     const ctx = await resolveActorContext(safeId, personasDir, options, host);
     const { charName, chat, directory, projectId:project } = ctx;
     const nowMs = Date.now();
@@ -209,12 +212,12 @@ export async function sendPersonaChatMessage(
       at: new Date().toISOString(),
     };
 
-    // Re-read latest chat-session.json before atomic save so concurrent metadata updates aren't clobbered.
+    // Never commit to a directory replaced while the model was running.
     const currentDir = fs.statSync(personaPath, { bigint: true, throwIfNoEntry: false });
     if (!currentDir || currentDir.dev !== startedIn.dev || currentDir.ino !== startedIn.ino) {
       throw new ChatArchiveError("changed");
     }
-    const latestChat = commit(latest => latest.messages.push(receivedMessage(input, nowMs), replyMsg));
+    const latestChat = commit(latest => latest.messages.push(receivedMessage(input, nowMs), replyMsg), options?.receiptKey);
     shared?.finish(!!replyMsg.text?.trim(),Date.now());
     noteTurn(directory, { ...route, kind: "chat",
       started: nowMs, ended: Date.now(), received: 1, posted: res.text ? 1 : 0, shown: 0, preview: false, failed: false }, res.toolCalls);

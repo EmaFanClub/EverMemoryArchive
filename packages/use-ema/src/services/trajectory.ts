@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { ActorStore } from "@prism-shadow/EverMemoryArchive";
 import { readingRoute } from "./reading.js";
 import {
   decodeAttempts,
@@ -138,9 +139,8 @@ export function getTrajectory(
         { world: "webui", channelId: "webui:chat" },
       ];
   const talk = new Map<number, number[]>();
-  const inbound = sources.map((): number[] => []);
   const proactive = sources.map((): TrailEvent[] => []);
-  const activity = (source: number, at: number, user: boolean, timestampConfirmed = true) => {
+  const activity = (source: number, at: number, user: boolean) => {
     if (!valid(at, now)) return;
     bottom("together", at);
     if (at < from) return;
@@ -148,29 +148,7 @@ export function getTrajectory(
     const flags = talk.get(day) ?? [];
     flags[source] = (flags[source] ?? 0) | (user ? 1 : 2);
     talk.set(day, flags);
-    if (user && timestampConfirmed) inbound[source].push(at);
   };
-  const chat = join(dir, "chat-session.json");
-  if (fs.existsSync(chat)) {
-    try {
-      const stat = fs.lstatSync(chat);
-      if (!stat.isFile() || stat.size > 16 * 1024 * 1024) throw new Error();
-      const history = JSON.parse(fs.readFileSync(chat, "utf8"));
-      if (history.personaId && history.personaId !== id) throw new Error();
-      if (Array.isArray(history.messages))
-        for (const m of history.messages) {
-          if (!m || m.id === "msg_greeting_1") continue;
-          const source =
-            !pin && m.world === undefined && m.channel === undefined
-              ? 0
-              : sources.findIndex((s) => m.world === s.world && m.channel === s.channelId);
-          if (source >= 0 && (m.role === "user" || m.role === "companion"))
-            activity(source, Date.parse(m.at), m.role === "user");
-        }
-    } catch {
-      warnings.push("chat");
-    }
-  }
   if (pin) {
     const route = [pin.world, pin.channelId, pin.scope];
     dbRead("activities", (db) => {
@@ -292,26 +270,47 @@ export function getTrajectory(
           }
         }
         if (posted) activity(source, at, false);
-        if (received) activity(source, event.started, true, false);
+        if (received) activity(source, event.started, true);
       }
     });
   }
-  // A subsequent message in the same room is chronological context only. Stop at
-  // the next proactive post; one inbound cannot count for two earlier posts.
-  for (const [source, posts] of proactive.entries()) {
-    const arrivals = [...new Set(inbound[source])].sort((a, b) => a - b);
-    posts.sort((a, b) => a.at - b.at);
-    let ix = 0;
-    for (let i = 0; i < posts.length; i++) {
-      const p = posts[i];
-      while (ix < arrivals.length && arrivals[ix] <= p.at) ix++;
-      const next = arrivals[ix];
-      if (next && next <= p.at + 3600000 && next < (posts[i + 1]?.at ?? Infinity)) {
-        p.later = next;
-        week(p.at)!.withInbound++;
-        ix++;
+  // Keep only day/role evidence and the first later arrival for each post.
+  // A corrupt tail or mismatched owner invalidates the whole projection.
+  for (const posts of proactive) posts.sort((a, b) => a.at - b.at);
+  try {
+    const days = new Map<string, [number, number, boolean]>();
+    const later = new Map<TrailEvent, number>();
+    let earliest = Infinity;
+    const history = new ActorStore(dir).scan(m => {
+      if (!m || m.id === "msg_greeting_1" || (m.role !== "user" && m.role !== "companion")) return;
+      const source = !pin && m.world === undefined && m.channel === undefined
+        ? 0 : sources.findIndex(s => m.world === s.world && m.channel === s.channelId);
+      const at = Date.parse(m.at);
+      if (source < 0 || !valid(at, now)) return;
+      earliest = Math.min(earliest, at);
+      if (at < from) return;
+      days.set(`${source}:${dateStart(at)}:${m.role}`, [source, at, m.role === "user"]);
+      if (m.role !== "user") return;
+      const posts = proactive[source];
+      let lo = 0, hi = posts.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (posts[mid].at < at) lo = mid + 1;
+        else hi = mid;
       }
+      const prior = posts[lo - 1];
+      if (prior && posts[lo]?.at !== at && at <= prior.at + 3600000)
+        later.set(prior, Math.min(at, later.get(prior) ?? Infinity));
+    });
+    if (history?.personaId && history.personaId !== id) throw new Error();
+    bottom("together", earliest);
+    for (const args of days.values()) activity(...args);
+    for (const [post, at] of later) {
+      post.later = at;
+      week(post.at)!.withInbound++;
     }
+  } catch {
+    warnings.push("chat");
   }
   for (const [day, flags] of talk) {
     const w = week(day);

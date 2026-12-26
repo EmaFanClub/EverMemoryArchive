@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -7,7 +8,7 @@ import { createUseEmaRoutes } from "../src/routes.js";
 import type { WorkbenchHost } from "../src/shared.js";
 import { actorDigest, publicSpeech, splitActorText } from "@prism-shadow/EverMemoryArchive";
 import { prepareQQDelivery, prepareWorldDelivery } from "../src/module.js";
-import { getPersonaChatState, resetPersonaChatState, writeChatSessionAtomic } from "../src/services/chat-session.js";
+import { chatStore, enqueueCompanionTurn, getPersonaChatState, resetPersonaChatState } from "../src/services/chat-session.js";
 import { turnKey } from "../src/services/turn-receipts.js";
 
 const narrate=vi.hoisted(()=>vi.fn());
@@ -29,7 +30,7 @@ function fixture(host?:WorkbenchHost){
   const get=()=>app.request(url+"?id="+id);
   const post=(patch:object,suffix="")=>app.request(url+suffix,{method:"POST",headers:{"content-type":"application/json"},
     body:JSON.stringify({id,...patch})});
-  return {id,dir,get,post,personasDir,file:join(dir,"chat-session.json"), read:()=>getPersonaChatState(id,personasDir)};
+  return {id,dir,get,post,personasDir,store:chatStore(dir),file:join(dir,"chat-session.json"), read:()=>getPersonaChatState(id,personasDir)};
 }
 describe("archive safety",()=>{
   it("binds a device receipt to the original World, channel and chat generation",()=>{
@@ -52,7 +53,7 @@ describe("archive safety",()=>{
     const f=fixture(), log=f.read(), channel="qqbot:group:sample", at=Date.now();
     log.messages=[{id:"msg_c_life_"+actorDigest(JSON.stringify([channel,"r"])),role:"companion",
       speaker:f.id,world:"qqbot",channel,at:new Date(at).toISOString(),text:"old"}];
-    writeChatSessionAtomic(f.dir,log);
+    writeFileSync(f.file,JSON.stringify(log));
     prepareQQDelivery(f.dir,channel)(true,at,"r","duplicate");
     prepareWorldDelivery(f.dir,{world:"other",channel})(true,at,"r","other");
     expect(f.read().messages.map(m=>[m.world,m.text])).toEqual([["qqbot","old"],["other","other"]]);
@@ -69,6 +70,10 @@ describe("archive safety",()=>{
     const web={message,projectId,turnId,world:"hd0",channel:"hd0:room",fromRoom:true};
     const first=await (await f.post(web)).json();
     expect(first).toMatchObject({success:true,reply:{world:"webui",channel:"webui:chat",text:""}});
+    expect(f.store.receipt(turnKey("webui:"+projectId,turnId))?.phase).toBe("done");
+    expect(f.read().actorSession?.seen).toBe(first.chat.messages.length);
+    expect(existsSync(f.file)).toBe(false);
+    expect(existsSync(join(f.dir,".turns"))).toBe(false);
     expect(first.reply.id).toBe("msg_c_"+turnKey("webui:"+projectId,turnId));
     expect(await (await f.post(web)).json()).toMatchObject({success:true,recovered:true,reply:first.reply,chat:first.chat});
     expect((await f.post({...web,message:"改词"})).status).toBe(409);
@@ -113,6 +118,7 @@ describe("archive safety",()=>{
       expect((await f.post({message,projectId,...patch})).status).toBe(400);
     }
     expect(existsSync(f.file)).toBe(false);
+    expect(existsSync(f.store.file)).toBe(false);
     expect(existsSync(join(f.dir,".turns"))).toBe(false);
   });
   it("recovers only matching Room or legacy pairs under the original key, without executing a turn",async()=>{
@@ -134,6 +140,7 @@ describe("archive safety",()=>{
         expect(await receipt("send")).toEqual(result);
       }else expect(result).toMatchObject({state:"missing"});
       expect(readFileSync(f.file,"utf8")).toBe(raw);
+      expect(existsSync(f.store.file)).toBe(false);
       expect(existsSync(join(f.dir,".turns"))).toBe(false);
     }
   });
@@ -148,21 +155,22 @@ describe("archive safety",()=>{
     expect(splitActorText("<Action>嗯</Action><OS>quote</OS>").latentOS).toBe("");
     expect(publicSpeech("<!DOCTYPE x><OS>private</OS>")).toBe("");
   });
-  it("serves the first greeting without creating a file; commits once on write",async()=>{
+  it("reads the greeting without creating a store; concurrent changes use the latest chat",async()=>{
     const f=fixture();
     writeFileSync(join(f.dir, "training-sessions.json"), "{invalid gallery");
     expect((await f.get()).status).toBe(200);
     const first=f.read(), competing=f.read();
     expect(first.messages[0].id).toBe("msg_greeting_1");
     expect(existsSync(f.file)).toBe(false);
-    writeChatSessionAtomic(f.dir,first);
-    expect(f.read()).toEqual(first);
-    expect(()=>writeChatSessionAtomic(f.dir,competing)).toThrow();
-    const old=f.read(), current=f.read();
-    current.title="new";
-    writeChatSessionAtomic(f.dir,current);
-    expect(()=>writeChatSessionAtomic(f.dir,old)).toThrow();
+    expect(existsSync(f.store.file)).toBe(false);
+    f.store.update(first,latest=>{latest.title="new";return true;});
+    f.store.update(competing,latest=>{
+      expect(latest.title).toBe("new");
+      latest.messages.push({...first.messages[0],id:"msg_c_more",text:"later"});
+      return true;
+    });
     expect(f.read().title).toBe("new");
+    expect(f.read().messages.map(m=>m.id)).toEqual(["msg_greeting_1","msg_c_more"]);
     expect(readdirSync(f.dir).some(n=>n.endsWith(".tmp"))).toBe(false);
     expect(resetPersonaChatState(f.id,f.personasDir).messages).toHaveLength(1);
   });
@@ -177,15 +185,59 @@ describe("archive safety",()=>{
         expect(readFileSync(f.file,"utf8")).toBe(raw);
       }
     });
-  it("rejects a reply from before a reset even when the persona directory did not change",()=>{
-    const f=fixture();
-    const started=f.read();
-    resetPersonaChatState(f.id,f.personasDir);
-    expect(()=>getPersonaChatState(f.id,f.personasDir,started)).toThrow();
-    const next=f.read();
-    resetPersonaChatState(f.id,f.personasDir);
-    expect(()=>getPersonaChatState(f.id,f.personasDir,next)).toThrow();
+  it("rejects a reply from before a reset even when the persona directory did not change",async()=>{
+    const f=fixture({
+      async createSession(){return {sessionId:"local"};},
+      async run(sessionId){return {sessionId,queued:true};},
+      async sessionResult(){
+        resetPersonaChatState(f.id,f.personasDir);
+        return {status:"completed",text:"late",error:null};
+      },
+    });
+    for (let i=0;i<2;i++) {
+      expect((await f.post({message:"before reset"})).status).toBe(409);
+      expect(f.read().messages).toHaveLength(1);
+      expect(f.read().actorSession).toBeUndefined();
+    }
+  });
+  it("does not start a claimed request behind a queued reset",async()=>{
+    const run=vi.fn(),f=fixture({async createSession(){return {sessionId:"local"};},run});
+    const projectId="default_project",turnId=randomUUID(),key=turnKey("webui:"+projectId,turnId);
+    let release!:()=>void;
+    const gate=new Promise<void>(done=>{release=done;});
+    const reset=enqueueCompanionTurn(f.id,async()=>{
+      await gate;
+      resetPersonaChatState(f.id,f.personasDir);
+    },f.personasDir);
+    const pending=f.post({projectId,turnId,message:"before reset"});
+    try {await vi.waitFor(()=>expect(f.store.receipt(key)?.phase).toBe("claimed"));}
+    finally {release();}
+    await reset;
+    expect(await (await pending).json()).toMatchObject({state:"failed"});
+    expect(run).not.toHaveBeenCalled();
     expect(f.read().messages).toHaveLength(1);
+  });
+  it("rolls back a silent pair and its cursor if the receipt cannot commit",async()=>{
+    let calls=0, armed=false;
+    const f=fixture({
+      async createSession(){return {sessionId:"local"};},
+      async run(sessionId){calls++;return {sessionId,queued:true};},
+      async sessionResult(){
+        const db=new DatabaseSync(f.store.file);
+        try {
+          db.exec("CREATE TRIGGER reject_done BEFORE UPDATE OF phase ON receipts WHEN NEW.phase='done' BEGIN SELECT RAISE(ABORT,'fixture'); END");
+          armed=true;
+        } finally {db.close();}
+        return {status:"completed",text:"",error:null};
+      },
+    });
+    const request={projectId:"default_project",turnId:randomUUID(),message:"silent"};
+    for (let i=0;i<2;i++) expect(await (await f.post(request)).json()).toMatchObject({state:"failed"});
+    expect(armed).toBe(true);
+    expect(calls).toBe(1);
+    expect(f.read().actorSession).toBeUndefined();
+    expect(f.read().messages.map(m=>m.id)).toEqual(["msg_greeting_1"]);
+    expect(f.store.receipt(turnKey("webui:default_project",request.turnId))?.phase).toBe("failed");
   });
   it("does not treat unavailable storage as first use",async()=>{
     const f=fixture();mkdirSync(f.file);

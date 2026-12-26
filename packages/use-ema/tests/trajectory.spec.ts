@@ -11,6 +11,7 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
+import { ActorStore, ACTOR_STORE_FILE } from "@prism-shadow/EverMemoryArchive";
 import { getTrajectory } from "../src/services/trajectory.js";
 import { noteTurn, type TurnMeta } from "../src/services/trajectory-store.js";
 import { handleWorkbenchRequest } from "../src/module.js";
@@ -23,7 +24,8 @@ const dirs: string[] = [];
 function dir() {
   const d = mkdtempSync(join(tmpdir(), "ema-footprints-"));
   dirs.push(d);
-  return d;
+  mkdirSync(join(d, id));
+  return join(d, id);
 }
 afterEach(() => {
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
@@ -74,6 +76,26 @@ const msg = (t: number, fields: object = {}) => ({
   ...fields,
 });
 describe("ordinary-user trajectory", () => {
+  it("reads only the committed store, preserving arrival order and discarding a damaged projection", () => {
+    const d = dir();
+    plans(d);
+    const messages = [5000, 1000].map(ms => ({
+      ...msg(at + ms), id: String(ms), role: "user" as const, speaker: marker,
+    }));
+    new ActorStore(d).reset({
+      personaId: id, agentId: "test", resetId: "sample", title: marker, updatedAt: messages[0].at, messages,
+    });
+    chat(d, [msg(at + 10)]);
+    const before = readdirSync(d);
+    const report = getTrajectory(d, id, pin, 4, at + 6000);
+    expect(report.events.find(x => x.later)?.later).toBe(at + 1000);
+    expect(JSON.stringify(report)).not.toContain(marker);
+    expect(readdirSync(d)).toEqual(before);
+    writeFileSync(join(d, ACTOR_STORE_FILE), "damaged");
+    const damaged = getTrajectory(d, id, pin, 4, at + 6000);
+    expect(damaged.warnings).toContain("chat");
+    expect(damaged.events.some(x => x.later)).toBe(false);
+  });
   it("reads legacy schedules by exact key and commit time, not by proximity; attaches a subsequent event once", () => {
     const d = dir();
     plans(d);
@@ -245,6 +267,14 @@ describe("ordinary-user trajectory", () => {
     const d = dir();
     expect(getTrajectory(d, id, pin, 4, at).events).toEqual([]);
     expect(readdirSync(d)).toEqual([]);
+    const legacy = join(d, "chat-session.json");
+    chat(d, [msg(at), msg(at, { role: "companion" })]);
+    writeFileSync(legacy, readFileSync(legacy, "utf8").slice(0, -1));
+    const partial = getTrajectory(d, id, pin, 4, at);
+    expect(partial.warnings).toEqual(["chat"]);
+    expect(partial.events).toEqual([]);
+    expect(readdirSync(d)).toEqual(["chat-session.json"]);
+    chat(d, []);
     noteTurn(d, { ...meta, started: at - 91 * day, ended: at - 91 * day, wakeId: "old" });
     noteTurn(d, meta);
     writeFileSync(join(d, "activities.sqlite"), "not sqlite");

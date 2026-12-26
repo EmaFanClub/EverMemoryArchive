@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import type { EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import { ACTOR_STORE_FILE, ActorStore, ActorStoreError, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import type { BuiltinPersonaEntry } from "../persona-contract.js";
 import {
   SAFE_SEGMENT_RE,
@@ -31,14 +31,11 @@ export function sanitizeSingleLineText(value: string, fallback = ""): string {
 // Preferences and autonomous activity belong to a published creation, not to a reusable folder name.
 export function publishedInstance(personasDir: string, id: string): string | undefined {
   if (!SAFE_SEGMENT_RE.test(id)) return;
-  const role = path.resolve(personasDir, id);
-  const file = path.join(role, ".creation.json");
-  const st = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (!st?.isFile() || st.size > 64 * 1024 || fs.realpathSync(role) !== role) return;
-  const { instance, registered, syncResult } = JSON.parse(fs.readFileSync(file, "utf8"));
-  if (registered === true && syncResult?.personaId === id && typeof instance === "string" &&
-      /^[a-f0-9-]{36}$/.test(instance)) return instance;
-  return undefined;
+  try { return new ActorStore(path.join(personasDir, id)).instance || undefined; }
+  catch (err) {
+    if (err instanceof ActorStoreError && err.code === "changed") return;
+    throw err;
+  }
 }
 
 export function personaExists(personaId: string, personasDir = getPersonasDir()): boolean {
@@ -196,6 +193,15 @@ export function listPersonaCards(
   return cards;
 }
 
+// Registration, chat, receipts and their SQLite sidecars belong to the
+// installation. Never inherit them from a card or replace them on import.
+function localArchive(name: string) {
+  const key = name.toLowerCase();
+  return [".creation.json", "chat-session.json", ".turns", ACTOR_STORE_FILE].includes(key) ||
+    key.startsWith(ACTOR_STORE_FILE + "-") || key.startsWith(".chat-session.") ||
+    (key.startsWith(".actor-") && key.includes(".sqlite"));
+}
+
 /**
  * Explicitly imports a contributed persona card into the user's writable `personasDir`.
  * Package assets remain immutable; the user receives an independent editable copy.
@@ -215,12 +221,12 @@ export function importPersonaCard(
 
   const targetId = assertSafeId(options?.targetId?.trim() || safeCardId, "persona id");
   const targetDir = path.join(personasDir, targetId);
-  if (fs.existsSync(targetDir) && !options?.overwrite) {
+  const target = fs.lstatSync(targetDir, { throwIfNoEntry: false });
+  if (target && (!target.isDirectory() || !options?.overwrite)) {
     throw new Error(`Persona '${targetId}' already exists`);
   }
-  if (options?.overwrite && ["chat-session.json", ".turns"].some(name =>
-    fs.lstatSync(path.join(targetDir, name), { throwIfNoEntry: false }) !== undefined)) {
-    throw new Error("已有聊天或投递记录，请为角色卡选择新的 ID。");
+  if (target && fs.readdirSync(targetDir).some(localArchive)) {
+    throw new Error("已有注册、聊天或投递记录，请为角色卡选择新的 ID。");
   }
   const targetAgentId = toAgentId(targetId);
   assertNotProvisioning(personasDir, targetAgentId);
@@ -234,16 +240,10 @@ export function importPersonaCard(
   }
 
   fs.mkdirSync(personasDir, { recursive: true });
-  if (fs.existsSync(targetDir)) {
-    fs.rmSync(targetDir, { recursive: true, force: true });
-  }
-  fs.cpSync(entry.personaDir, targetDir, { recursive: true });
-
-  // Remove any transient chat session file if present in card source
-  const staleChat = path.join(targetDir, "chat-session.json");
-  if (fs.existsSync(staleChat)) {
-    fs.rmSync(staleChat, { force: true });
-  }
+  if (target) fs.rmSync(targetDir, { recursive: true, force: true });
+  fs.cpSync(entry.personaDir, targetDir, {
+    recursive: true, filter: source => source === entry.personaDir || !localArchive(path.basename(source)),
+  });
 
   return {
     success: true,

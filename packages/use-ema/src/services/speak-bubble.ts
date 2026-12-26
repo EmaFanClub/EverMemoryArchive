@@ -1,7 +1,8 @@
+import { join } from "node:path";
 import { sanitizeTextForMiniMaxTts, type EmaGlobalConfig, type EmaTtsSynthesizer } from "@prism-shadow/EverMemoryArchive";
 import { isStudioSource, voiceDelivery } from "./delivery.js";
 import { SAFE_SEGMENT_RE } from "../shared.js";
-import { readSavedChat } from "./chat-session.js";
+import { chatStore } from "./chat-session.js";
 import { canSelectStudioVoice, studioVoice } from "./studio-voice.js";
 import { personaExists } from "./persona-store.js";
 
@@ -29,12 +30,9 @@ export async function speakBubble(
     return fail(400, "invalid_selection");
 
   const dir = cfg.personasDir;
-  let session;
-  try { session = personaExists(id, dir) ? readSavedChat(id, dir) : undefined; }
+  let msg;
+  try { msg = personaExists(id, dir) ? chatStore(join(dir, id)).unique(messageId) : undefined; }
   catch { return fail(404, "no_companion_reply"); }
-  const matches =
-    session?.personaId === id ? session.messages.filter((m) => m?.id === messageId) : [];
-  const msg = matches.length === 1 ? matches[0] : undefined;
   if (
     msg?.role !== "companion" ||
     msg.speaker !== id ||
