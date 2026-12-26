@@ -17,6 +17,7 @@
     <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></symbol>
     <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 20V6q0-3 3-3h11v18H7a2 2 0 0 1 0-4h12M9 3v7l2-1.5 2 1.5V3"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7 .2l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7-.2l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 14A9.5 9.5 0 0 1 10 3 9.5 9.5 0 1 0 21 14Z"/></symbol>
@@ -29,7 +30,7 @@
     <button id="menu" class="icon mobile" aria-expanded="false" aria-controls="side" aria-label="目录"><svg><use href="#i-menu"/></svg></button>
     <a href="#overview" class="brand"><svg><use href="#i-layers"/></svg>EMA <span>Reference</span></a>
     <nav id="global" aria-label="手册栏目">
-      <a href="#overview">总览</a><a href="#boot">运行时</a><a href="#packages">包与契约</a><a href="#http">HTTP</a><a href="#cli">CLI</a><a href="#kernel">符号</a>
+      <a href="#overview">总览</a><a href="#boot">运行时</a><a href="#packages">包与契约</a><a href="#http">HTTP</a><a href="#cli">CLI</a><a href="#kernel">符号</a><a href="#changes">变更</a><a href="#chronology">轨迹</a>
     </nav>
     <span class="spacer"></span>
     <span id="revision"><svg><use href="#i-git"/></svg><code></code></span>
@@ -43,7 +44,10 @@
       <nav id="tree" aria-label="手册目录"></nav>
     </aside>
     <main id="content" tabindex="-1">
-      <div class="toolbar"><nav id="trail" aria-label="位置"></nav><button id="copy" title="复制本页 Markdown"><svg><use href="#i-copy"/></svg>复制 Markdown</button></div>
+      <div class="toolbar"><nav id="trail" aria-label="位置"></nav><span class="spacer"></span>
+        <a id="trace-link" href="#changes">逐行追溯</a>
+        <button id="blame" aria-pressed="false" title="在本页显示每行最后修改的时间"><svg><use href="#i-git"/></svg>Blame</button>
+        <button id="copy" title="复制本页 Markdown"><svg><use href="#i-copy"/></svg>复制 Markdown</button></div>
       {{BODY}}
       <nav id="pager" aria-label="翻页"></nav>
     </main>
@@ -57,6 +61,10 @@
     <div class="bar"><svg><use href="#i-search"/></svg><input id="query" type="search" aria-label="搜索手册" placeholder="搜索主题、符号、路由或命令…" autocomplete="off"><button class="close">Esc</button></div>
     <div id="hits"></div>
     <div class="bar foot">↑ ↓ 选择　 Enter 打开　 Esc 关闭</div>
+  </dialog>
+  <dialog id="blame-detail" aria-labelledby="blame-title">
+    <div class="bar"><strong id="blame-title"></strong><span class="spacer"></span><button class="close" aria-label="关闭变更详情">×</button></div>
+    <div id="blame-body"></div>
   </dialog>
   <dialog id="source" aria-labelledby="path">
     <div class="bar"><svg><use href="#i-code"/></svg><strong id="path"></strong><button class="close" aria-label="关闭源码">×</button></div>

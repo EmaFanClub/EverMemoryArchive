@@ -108,11 +108,8 @@ const contracts = [
 const code = (s) => "`" + s + "`";
 const link = (label, id) => `[${label}](#${id})`;
 const fileLink = (label, file) => `[${label}](../../${file})`;
-const at = (label, file, node) =>
-  fileLink(
-    label,
-    file + "#L" + (node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1),
-  );
+const lineOf = (node) => node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1;
+const at = (label, file, node) => fileLink(label, file + "#L" + lineOf(node));
 function table(names, rows) {
   const row = (cols) => "| " + cols.join(" | ") + " |";
   return [row(names), row(names.map(() => "---")), ...rows.map(row)].join("\n");
@@ -277,7 +274,8 @@ export function catalog(ctx) {
     const owned = modules.filter((m) => m.dir === dir);
     const accepts = owned.flatMap(received);
     const offered = types.filter((t) => t.dir === dir).map((t) => iface(t.name));
-    const manifest = fileLink("package.json", "packages/" + dir + "/package.json");
+    const file = "packages/" + dir + "/package.json";
+    const manifest = fileLink("package.json", file);
     add(
       "packages/" + dir,
       "包",
@@ -312,6 +310,7 @@ export function catalog(ctx) {
         "依赖：" + list(depends(p).map((q) => pkg(q.dir))),
         "被依赖：" + list(all.filter((q) => depends(q).includes(p)).map((q) => pkg(q.dir))),
       ),
+      { file, line: read(file).split("\n").findIndex((s) => /"name"\s*:/.test(s)) + 1 },
     );
   }
 
@@ -365,6 +364,7 @@ export function catalog(ctx) {
           link("全部模块", "modules"),
         ]),
       ),
+      { file: m.file, line: lineOf(declaration(m.file, m.name)) },
     );
   }
   const provider = (t) =>
@@ -428,6 +428,7 @@ export function catalog(ctx) {
             .concat(link("接口索引", "interfaces")),
         ),
       ),
+      { file: t.file, line: lineOf(t.node) },
     );
   }
   const rows = [...slots].sort(([a], [b]) => a.localeCompare(b, "en"));

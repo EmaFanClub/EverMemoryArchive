@@ -11,8 +11,8 @@ $("#revision").title = data.revision + (data.dirty ? "（含未提交变更）" 
 const localFile = (file) => (offline ? "../../../" + file : "?source=" + encodeURIComponent(file));
 for (const a of $$("a[data-file]")) a.href = localFile(a.dataset.file);
 for (const a of $$("a[data-source]")) {
-  const { file, at } = data.sources[a.dataset.source];
-  a.href = localFile(file) + "#L" + at;
+  const { file, at, rev } = data.sources[a.dataset.source];
+  if (!rev || !offline) a.href = localFile(rev ? rev + ":" + file : file) + "#L" + at;
 }
 
 function node(tag, text, href) {
@@ -84,20 +84,22 @@ let current,
 function markSection() {
   const last =
     window.scrollY > 0 && innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
+  const visible = headings.filter((h) => !h.hidden);
   const active = last
-    ? headings.at(-1)
-    : headings.findLast((h) => h.getBoundingClientRect().top < 118) || headings[0];
+    ? visible.at(-1)
+    : visible.findLast((h) => h.getBoundingClientRect().top < 118) || visible[0];
   for (const [i, a] of [...toc.children].entries())
     a.classList.toggle("selected", headings[i] === active);
 }
 addEventListener("scroll", markSection, { passive: true });
+const review = reviewTools();
 function route() {
   menu(false);
-  let key = location.hash.slice(1);
+  let [key, query] = location.hash.slice(1).split("?");
   try {
     key = decodeURIComponent(key).replace(/^life(?=:|$)/, "attention");
   } catch {}
-  const p = pages.get(key.split(":")[0]) ?? pages.get("overview");
+  const p = pages.get(key.startsWith("graph/") ? "chronology" : key.split(":")[0]) ?? pages.get("overview");
   const article = articles.get(p.id);
   if (current !== p) {
     if (current) articles.get(current.id).hidden = true;
@@ -108,8 +110,10 @@ function route() {
     trail.replaceChildren(jump("overview", "Reference"));
     if (detail) trail.append(" / ", jump(group));
     trail.append(" / ", node("span", p.label));
+    $("#copy").hidden = $("#trace-link").hidden = $("#blame").hidden = !p.body;
+    $("#trace-link").href = "#changes:" + p.id;
     const tab =
-      p.section === "运行时"
+      !p.body ? group : p.section === "运行时"
         ? "boot"
         : ["http", "cli", "kernel"].includes(group)
           ? group
@@ -128,16 +132,16 @@ function route() {
       active.offsetTop > side.scrollTop + side.clientHeight - 40
     )
       side.scrollTop = active.offsetTop - side.clientHeight / 2;
-    headings = [...article.querySelectorAll("h2")];
-    toc.replaceChildren(...headings.map((h) => jump(h.id, h.firstChild.textContent)));
+    headings = [...article.querySelectorAll("h2, .decision")];
+    toc.replaceChildren(...headings.map((h) => jump(h.id, (h.querySelector("h3") ?? h.firstChild).textContent)));
     pager.replaceChildren();
     const ix = order.indexOf(p);
     if (ix > 0) pager.append(jump(order[ix - 1].id, "← " + order[ix - 1].label));
     if (ix + 1 < order.length) pager.append(jump(order[ix + 1].id, order[ix + 1].label + " →"));
   }
-  const section = document.getElementById(key);
+  const section = review(p.id, key, new URLSearchParams(query)) ?? document.getElementById(key);
   if (section && article.contains(section))
-    section.scrollIntoView({ block: section.tagName === "TR" ? "center" : "start" });
+    section.scrollIntoView({ block: section.matches("tr, .linked-line") ? "center" : "start" });
   else scrollTo(0, 0);
   markSection();
 }
@@ -238,7 +242,7 @@ const entries = data.pages.flatMap((p) => {
       id = el.id;
       title = p.label + " / " + el.firstChild.textContent;
     }
-    if (el.matches(".map")) continue;
+    if (el.matches(".map, #topics, #impact, #picked, #rows, #recent, .line-choice")) continue;
     const rows = el.matches(".gridtable") ? el.querySelectorAll("tbody tr") : [el];
     for (const r of rows) {
       const text = (
@@ -313,18 +317,21 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") menu(false);
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
-    if (!source.open && !find.open) openSearch();
+    if (!$("dialog[open]")) openSearch();
   }
 });
 
 function preview(index) {
   const s = data.sources[index];
   $("#path").textContent = s.file + ":" + s.at;
-  $("#version").textContent = revision;
+  $("#version").textContent = s.rev ? "固定快照 · " + s.rev.slice(0, 8) : revision;
+  $("#version").title = s.blob ? "blob " + s.blob : data.revision;
   const open = $("#open");
-  open.href = localFile(s.file) + "#L" + s.at;
-  open.textContent = "本地源码 ↗";
-  $("#github").href = data.repo + s.file + "#L" + s.at;
+  open.hidden = !!s.rev && offline;
+  open.href = localFile(s.rev ? s.rev + ":" + s.file : s.file) + "#L" + s.at;
+  open.textContent = s.rev ? "当时的源码 ↗" : "本地源码 ↗";
+  $("#github").href = data.repo.replace(data.revision, s.rev ?? data.revision) + s.file + "#L" + s.at +
+    (s.end ? "-L" + s.end : "");
   $("#source .contract")?.remove();
   const related = $("article[data-page^='interfaces/'] a[data-source='" + index + "']")?.closest(
     "article",
@@ -353,16 +360,15 @@ for (const d of $$("dialog")) {
 }
 document.addEventListener("click", (e) => {
   const a = e.target.closest("a");
-  if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  if (!a || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   if (a.classList.contains("skip")) {
     e.preventDefault();
     $("#content").focus();
   } else if (a.dataset.source !== undefined) {
     e.preventDefault();
     preview(a.dataset.source);
-  } else if (a.getAttribute("href").startsWith("#")) {
-    if (find.open) find.close();
-    if (source.open) source.close();
+  } else if (a.getAttribute("href")?.startsWith("#")) {
+    $("dialog[open]")?.close();
     menu(false);
     if (a.hash === location.hash) {
       e.preventDefault();
@@ -372,20 +378,21 @@ document.addEventListener("click", (e) => {
 });
 
 let timer;
-async function copy(text) {
+async function copy(text, message = "已复制", failure = "未能写入剪贴板，请手动复制") {
+  const parent = $("dialog[open]") ?? document.body;
   let ok = true;
   try {
     await navigator.clipboard.writeText(text);
   } catch {
     const field = node("textarea", text);
-    (source.open ? source : document.body).append(field);
+    parent.append(field);
     field.select();
     ok = document.execCommand("copy");
     field.remove();
   }
   const toast = $("#toast");
-  (source.open ? source : document.body).append(toast);
-  toast.textContent = ok ? "已复制" : "未能写入剪贴板，请手动复制";
+  parent.append(toast);
+  toast.textContent = ok ? message : failure;
   clearTimeout(timer);
   timer = setTimeout(() => {
     toast.textContent = "";
