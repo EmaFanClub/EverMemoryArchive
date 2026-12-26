@@ -4,11 +4,11 @@
 
 ## 当前仍在运行
 
-| 实现 | 还负责什么 | 替换前需要解决什么 |
+| 职责 | 何时仍需保留 | 替换前需要解决什么 |
 | --- | --- | --- |
-| [`createCompanionActivityScheduler`](../../packages/use-ema/src/services/companion-lifecycle.ts) | 只给未托管角色安排空闲唤醒；托管角色保留投递政策和记录 | 分清谁安排下一次唤醒，谁处理路由、静默策略与送达统计 |
-| [`privateChannel`](../../packages/use-ema/src/services/qq-delivery.mjs) | 设备机会、平台确认与发言落盘的交接 | 保留真实回执语义和不盲目重发的边界；确认记忆如何消费 |
-| [`EmaMicroDreamEngine.runMicroDreamD0`](../../packages/ema/src/dreaming/micro-dream.ts) 中的轨迹读者 | 显式回放或没有注入 Actor 读者时读取模型轨迹 | 区分在线整理和离线轨迹，不把模型草稿重新当作在线发言 |
+| 空闲唤醒 | 旧活动日程只唤醒未托管角色。角色托管后，[`createCompanionActivityScheduler`](../../packages/use-ema/src/services/companion-lifecycle.ts) 创建的调度器只保留投递策略与记录 | 分清谁安排下一次唤醒，谁处理路由、静默策略与送达统计 |
+| QQ 主动联系 | 角色使用设备发消息时，[`privateChannel`](../../packages/use-ema/src/services/qq-delivery.mjs) 核对授权和设备凭据，收到平台确认后才尝试记录发言 | 请求已交出但结果不明，或已确认但本地记录失败，都不能自动重发。还要确认记忆如何读取发言 |
+| 模型轨迹回放 | 只有显式回放或未接入角色日志时，[`EmaMicroDreamEngine.runMicroDreamD0`](../../packages/ema/src/dreaming/micro-dream.ts) 才读取模型轨迹 | 在线整理不能因角色日志为空就改读模型轨迹，把草稿当成已发出的消息 |
 
 ## 从回复标签迁移
 
@@ -18,10 +18,10 @@
 
 ## 从独立运行时迁移
 
-不再构建或动态加载 Life，也没有另一套决策返回值或旧模式开关。[`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 随 UseEma 加载。[World](world.md) 持有场景、动作、进度和设备；[注意力](attention.md) 只排机会；[Actor Session](actor.md) 读取观察、选择动作；渠道处理授权和回执。
+不再构建或动态加载 Life，也没有另一套决策返回值或旧模式开关。Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 管理角色的启停。[World](world.md) 维护场景、动作进度和设备。[注意力](attention.md) 选择何时思考，角色在[同一个会话](actor.md)里根据观察决定是否行动。对外发信仍由渠道核对授权和回执。
 
 - 用 `penguin ema setup actor <id>` 检查、暂停或恢复。新角色的存档一律在 `actors/`。只有已经绑定的旧角色沿用原绝对路径，避免固定在原路径的授权失效。不会把存档或旧程序复制到新目录。
-- [`ActorRuntime.restore`](../../packages/ema/runtime/actor/service.mjs) 可以读取旧存档的未过期牵挂。未提交的设备操作取消，已提交而没有回执的记为不确定，不会恢复草稿或补发。旧轨迹和预算仍可读，不再启动旧写入者。
+- 旧存档中尚未过期的牵挂可由 [`ActorRuntime.restore`](../../packages/ema/runtime/actor/service.mjs) 恢复。重启时，[`ActorRuntime.open`](../../packages/ema/runtime/actor/service.mjs) 取消尚未进入提交阶段的设备操作，已进入提交阶段却没有结果的记为「不确定」。两者都不恢复草稿或补发。旧轨迹和预算仍可读，不再启动旧写入者。
 
 ## 已退出在线选择
 
@@ -32,7 +32,7 @@
 ## 不能仅靠同名判断的地方
 
 - 适配器导出 `WORLD_ID`、`createWorld`，通过 [`WorldSource`](../../packages/use-ema/src/world-contract.ts) 绑定已安装模块。旧的父端工厂和 `ctx.registry.register` 自注册已移除。Hub 持有实例，跨世界访问使用 `ctx.access`。宿主与适配器需一起更新。
-- [输入队列](world.md) 归 UseEma。WorldHub 不再构造假队列，SDK 调用者如需本地收集事件须自己传入 `ctx.inputBatcher`。未指定存储时不再读写旧原型目录。
+- 托管角色的[输入队列](world.md#qq-来信经过哪里)由 Penguin 宿主内的 [`CompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) 持有。WorldHub 不再另建队列，SDK 调用者如需本地收集事件须自己传入 `ctx.inputBatcher`。未指定存储时不再读写旧原型目录。
 - 旧部署的启动器、模型子进程和设备命令包装已移除。已有远程服务和存档不由插件接管；[旧版配对读者](boot.md#打开与关闭房间)不启动写者。迁移需先确认远端角色、存档与授权，再将实况和交互一起切到同一宿主，不能按角色名自动回退到本地。
 - 一个角色的一份日志和不同受众的记忆投影：[会话](actor.md) 维护连续性，[记忆](memory.md) 决定本次可见范围。不能为了合并实现就公开私聊内容。
 

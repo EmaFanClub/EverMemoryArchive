@@ -158,7 +158,7 @@ function route() {
 addEventListener("hashchange", route);
 if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 
-// Two independent views: runtime hand-offs and manifest relationships.
+// Two independent views: logical architecture and manifest relationships.
 for (const button of $$(".switch button"))
   button.onclick = () => {
     for (const b of $$(".switch button")) {
@@ -187,7 +187,8 @@ function inspectMap(area, selector, show) {
     };
     a.onmouseleave = a.onblur = () => {
       hint.textContent = help;
-      for (const el of area.querySelectorAll(selector)) el.className = "";
+      for (const el of area.querySelectorAll(selector))
+        el.classList.remove("focus", "dep", "used", "contribution", "dim");
     };
   }
 }
@@ -251,7 +252,12 @@ const entries = data.pages.flatMap((p) => {
       id = el.id;
       title = p.label + " / " + el.firstChild.textContent;
     }
-    if (el.matches(".map, #topics, #impact, #picked, #rows, #recent, .line-choice")) continue;
+    if (el.matches(".map")) {
+      const text = el.getAttribute("aria-label");
+      if (text) items.push({ id, title, text, section: p.section, heading: true });
+      continue;
+    }
+    if (el.matches("#impact, #picked, #rows, #recent, .line-choice")) continue;
     const rows = el.matches(".gridtable") ? el.querySelectorAll("tbody tr") : [el];
     for (const r of rows) {
       const text = (

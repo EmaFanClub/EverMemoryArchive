@@ -1,66 +1,56 @@
-# 持续感知与注意力
+# 注意力：哪些事值得现在想
 
-**感知保存“发生了什么”，注意力决定“要不要现在想”，Actor 才决定“我想怎么做”。** 我们说的“意识流”，就是同一个 [Actor Session](actor.md) 里接续下去的第一人称经历。背景里看见的变化不必都进入这条意识流。没有另一套后台角色，也不需要模型填一份计划。
+你在房间里把阅读灯调亮了，她没有抬头。光凭这一点，分不清她是没看见、还没来得及想，还是已经想过，决定继续读书。
+
+**注意力只安排判断的时机。** 每次变化都请她作决定，连调两次灯就得打断她两次。只按固定时间判断，刚才那点动静又可能早就过去了。所以她既有自己的日常节奏，也能为眼下值得留意的事提前想一想。
 
 ## 从感知到行动
 
-这是同一个角色的认知路径。进程归属另见 [三个 main](boot.md#进程关系图)。持续的是接收事实和更新状态的能力，不是持续请求模型，也不是后台录屏。
+在[阅读灯的例子](../../packages/ema/runtime/tests/presence-association.check.mjs)里，她先调暗了灯，还惦记着你是否喜欢这样的光线。灯确实暗下来后，你在她近旁又把它调亮了。
 
-1. **看到。** [感知](perception.md)只保存共同见证的变化。[`Perception`](../../packages/ema/src/cognition/world-attention.ts) 分别计算每次写入的有效期。忙着不想被打扰，不等于什么都没看见。
-2. **在意。** [`sample`](../../packages/ema/runtime/actor/association.mjs) 取出相关的牵挂和经历。[`evaluateWorldAttention`](../../packages/ema/src/cognition/world-attention.ts) 对照角色、世界、目标和交付实例，不从台词猜测关系。
-3. **选择时机。** [`Attention.next`](../../packages/ema/runtime/actor/attention.mjs) 把变化、当前活动和常规定时交给 [`attentionDue`](../../packages/ema/src/cognition/attention.ts)。来信优先；能等就合并。一次房间动静不会因为 QQ 可用就变成对外联系。
-4. **自己决定。** [`focus`](../../packages/ema/runtime/actor/attention.mjs) 只开启一次前台任务。[`ActorRuntime.observation`](../../packages/ema/runtime/actor/service.mjs) 按受众提供现场和可用工具，不替角色选动作。[`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 和对话共用 [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts)，进入同一个 [Actor Session](actor.md)。可以用工具、说话，也可以什么都不做。
-5. **看结果。** [`ActorRuntime.act`](../../packages/ema/runtime/actor/service.mjs) 只接收当前可选的操作。World 执行后，[`ActorRuntime.receive`](../../packages/ema/runtime/actor/service.mjs) 接收实际回执。[`ActorRuntime.finishTurn`](../../packages/ema/runtime/actor/service.mjs) 收尾时不重新执行，房间表达由 [`Contact.accept`](../../packages/ema/runtime/actor/contact.mjs) 核对当时的来访者。
+[感知](perception.md#灯亮了谁能看见)能告诉她的是「灯变亮了」。变亮的恰好是她牵挂的那盏灯，注意力就有理由提前把这件事交给她。开关本身并不能说明你嫌暗，也不能替你开口。
 
-**回答结束和动作完成是两件事。** 例如，她调用 `penguin ema act` 查看现场，选了调暗灯。若灯先暗下来，再查现场就能看到 `completed`，她可以在同一任务里继续休息。若回答先结束，[记忆](memory.md)等 World 的实际回执。她只说「把灯调暗吧」，灯不会变；静默结束也不必选一个叫 `attention` 的动作。
+怎么回应，由[和你交谈的同一个角色](actor.md)决定。她可以看看你，可以问一句，也可以不出声。在这个例子里，她没有说话，也没把灯调回去。即使她说「把灯调暗吧」，灯也不会变；她得实际请求调灯，再由[世界](world.md)核对和执行。
 
-| 哪一步 | 由谁确认 |
+## 同一盏灯为什么有时值得打断她
+
+即使没人说话，她也可以在读到页末时想想接下来做什么。这样按日常节奏进行的观察称为**常规回合**。为刚发生的变化额外给她一次判断机会，称为**短判断**。短判断本身不会暂停阅读。
+
+| 同样看见灯变亮 | 现在要不要单独想一次 |
 | --- | --- |
-| 注意到变化 | 任务实际提交时才消费这次观察，等候时新来的变化不随它消失 |
-| 请求实体操作 | [`ActorActions`](../../packages/use-ema/src/services/actor-actions.ts) 只在当次任务有效。HD0 在执行时检查场景版本和具体目标；新状态可供下一次工具调用使用 |
-| 房间动作或主动联系 | `queued` 只表示收到请求。房间还要核对在场与同意，设备还要取得使用凭据和发送回执。新来信会让在途的主动联系草稿过期 |
-| 浏览未成功 | 旧位置保留，工具收到 `failed`。该次请求失败不等于会话断线，仍可根据新现场继续 |
-| 任务中断 | 已经执行的物理动作不因失去最后一句话而撤销或重做。尚未提交的设备草稿不补发 |
+| 只有这一次普通变化 | 不单独触发。常规回合来得及，仍能一起看到 |
+| 她还惦记这盏灯，或回顾过的某段经历与它有关 | 一次就可能值得提前判断。要能对上这盏灯，不能只凭聊天里出现过「灯」字 |
+| 你又拉开了窗帘 | 两次独立、仍有效的变化也可能引起注意。一次操作改了几个数值仍只算一次；灯调回原样，原先的调灯变化就抵消了 |
+| 她已决定先读完这一页 | 仅仅凑在一起的动静先让位。若其中有她牵挂的事，仍可提前判断 |
 
-## 同样是喝一口茶
+还有一种联系来自她做过的事。比如你开始吃饭，系统要能确认你动的是她为你备好的那一份，才能用这次交付作为理由。几条理由同时成立，也只争取一次判断机会。
 
-| 当时的情况 | 接下来会怎样 |
-| --- | --- |
-| 只看见普通的一口 | 留在短时感知中，单凭这一口不另买一次推理 |
-| 是她亲手递给对方的那一杯 | World 对得上这次交付时，第一口就可以进入注意力判断。相邻变化先合并，通常等最后一次变化后 2 秒，不需要下一次房间心跳 |
-| 她正专注地读这一页 | 无关的成组动静让位；与牵挂、经历或具体交付有关的事实仍可争取一次短判断 |
-| 你正忙，仍开启共同感知 | 可见变化暂存，但不会因此发起短判断。转为空闲后，只考虑仍然有效的变化 |
-| 判断期间你开口、离开或物件又变了 | 旧的短判断不能再替她执行过期动作。已经发生的模型消耗仍要结算 |
+**能一起想，就不分两次。** 相邻变化通常等最后一次变化过了 2 秒再看。每次物件变化最多保留 45 秒，后来拉开窗帘不会让先前的调灯重新计时。
 
-茶只是例子。World 只证明物件、变化和交付关系，不能替角色决定她是否在意。短判断沿用原有的预算与间隔；选择继续读书也不用另报下次时间。
+假设你们一直在近旁共享现场，其他条件也都满足。从你调亮灯的那一刻算，常规回合在第 44 秒，就能[合在这一轮里看](../../packages/ema/src/cognition/attention.ts)；在第 46 秒，灯光变化已经过期，所以要提前给她判断机会。等候中某一项先过期，只重新看剩下的，不补做旧判断。
 
 ## 来信和背景动静
 
-**有来信，先处理来信。** [`createInbox`](../../packages/use-ema/src/services/inbox-receipts.ts) 和 [Studio](../../packages/use-ema/src/studio-chat.ts) 通知角色有输入在等，正文仍只走原来的对话入口。尚未提交的主动联系草稿随之失效，处理完来信也不再补发。已经交给平台的消息等实际回执。
+**你正忙。** 如果你仍在共享现场，她可以看见变化，但不会为此另开一次短判断。等你空下来，只考虑仍有效的变化。离开或撤回共享，刚才的动静不会留给下一位来访者。
 
-**听见动静，不等于收到来信。** 对已授权、已绑定却暂时不能回复的 QQ 联系人，[`contextSink`](../../packages/use-ema/src/services/inbox-receipts.ts) 只在私有观察里留下短时计数，不带正文、姓名或路由，不单独唤醒角色，也不给发送权。上下文被替换、纳入对话、撤权或过期，旧计数就失效。其他 World 的本地事件不会因挂载而自动进入前台。
+**她正忙。** 同一角色的判断依次进行，感知却仍会更新。任务被接收时，只有[这次实际提交的变化](../../packages/ema/runtime/actor/attention.mjs)才算用过。等候期间你又调了一次灯，新变化仍按自己的时间保留。预算不足或提交前中断，不会把这批变化一并抹掉。
 
-[`Attention.valid`](../../packages/ema/runtime/actor/attention.mjs) 在提交前核对原来的来访和通知。旧通知撤回后又来一条，即使数字没变，也不能拿新通知替旧的。任务被接受时，[`Attention.attended`](../../packages/ema/runtime/actor/attention.mjs) 只消耗这次实际提交的观察。排队期间又喝的一口茶，或同一渠道后来的一条动静，仍留给下次。预算被拒、提交前中断，或对外联系时根本没展示的私有观察，都不会因此被清空。
+**你发来消息。** 工坊和房间里的文字、确认由她接收的 [QQ 来信](world.md)，直接进入对话，不必先通过物件变化的筛选。有来信在等，就不再启动新的常规回合或短判断。正在考虑的房间短回应、还没交给平台的主动联系草稿会失效。来信不会一概取消进行中的常规回合，更不会撤销已经执行的动作。
 
-## 谁拥有时钟
-
-[`ActorHost.restore`](../../packages/use-ema/src/services/actor-host.ts) 恢复已启用的角色。[`startActor`](../../packages/ema/runtime/actor/managed.mjs) 调用 [`ActorRuntime.open`](../../packages/ema/runtime/actor/service.mjs)，先取得本存档写锁，再打开对应的 HD0 场景。每个角色只有一个 [`ActorRuntime.arm`](../../packages/ema/runtime/actor/service.mjs) 等待点。设备进度和画面刷新也用它，刷新不请求模型。关掉 Room，World 仍推进动作和阅读。
-
-[`attentionDeadline`](../../packages/ema/src/cognition/attention.ts) 根据动作结束、阅读进度或空闲配置安排常规回合。**合不合并，看常规回合到来时事实还在不在。** 例如，第 2 秒就能判断、到第 45 秒失效的变化，可以等第 44 秒的常规回合，不能等第 46 秒。同一角色两次短判断至少相隔 180 秒，滚动一小时最多 4 次；等候期间若有事实先过期，就重新看余下的变化。常规回合遇到故障，[`retryAttention`](../../packages/ema/src/cognition/attention.ts) 从失败时起延后；额度不足时，等 [`leisureMeter`](../../packages/use-ema/src/services/budget-ledger.ts) 给出的下一次额度更新时间。不从角色的回答推断用量或重试时间。
-
-[`ActorHost.ownsClock`](../../packages/use-ema/src/services/actor-host.ts) 表示归属，不代表在线。托管之后，[`createCompanionActivityScheduler`](../../packages/use-ema/src/services/companion-lifecycle.ts) 只承担投递策略与记录，已缓存的旧定时器会被释放。暂停托管不会恢复旧定时器。未托管且另行配置活动的角色仍可使用原活动日程。
+到访和当面呼唤有各自的在场与间隔要求，也不用凑够两次变化。还有些来自已授权联系人的 QQ 通知暂时不能回复。她只能短暂知道有几条动静，看不到正文。这些通知不会单独触发判断，也不授予发送权。
 
 ## 没有主动联系时查什么
 
-| 想知道什么 | 看哪里 |
-| --- | --- |
-| 工坊为什么显示这个状态 | 「日常作息」按当前角色读取 `/world/activity/status?persona=<id>`。托管角色显示 [`ActorHost.status`](../../packages/use-ema/src/services/actor-host.ts) 的实际状态和时刻，不用投递策略的空定时器推断离线；查询不会唤醒角色 |
-| 她还在运行吗 | `penguin ema setup actor <id>` 返回的 `state`、`reason`、`attention` 与 `nextAt`。思考中显示 `deciding`。`nextAt` 是常规定时，动静可以让判断提前，前台消息或在做的事也可以让它推迟。它不是发送时间 |
-| 她当时能选主动联系吗 | [`audienceFor`](../../packages/use-ema/src/services/qq-delivery.mjs) 检查已有授权，`initiative` 只表达欢迎她先开口。当时设备是否可选看 [`contactOptions`](../../packages/use-ema/src/services/qq-delivery.mjs)，详见 [QQ 主动联系](world.md#她什么时候能主动发-qq) |
-| 她选了什么，执行到了哪一步 | 选了设备的台词仍是草稿。HD0 的 [`handle`](../../packages/ema/runtime/hd0/device.mjs) 验证拿起、打开与使用凭据；QQ 适配器在提交前再次核对授权 |
-| 对方实际收到了吗 | [`privateChannel`](../../packages/use-ema/src/services/qq-delivery.mjs) 的平台确认与 `sent`、`cancelled`、`uncertain`。平台确认也不等于人已读，状态不明不自动重发 |
-| 之后还记得吗 | [记忆与归档](memory.md) 区分落盘、整理与下回合可见范围 |
+**人在房间里，为什么没有收到她主动发的 QQ？** 回复你的来信和她自己先开口，走的是不同的路。这里说的是后者，按顺序看三件事：
 
-## 暂停与退出
+1. **她这次在考虑什么？** 到访、呼唤、房间里的短判断，以及正好带上灯光变化的常规回合，都不提供主动发 QQ 的选项。她能回应眼前的人，不等于可以把眼前的事发到群里。
+2. **这次能选设备吗？** 没有待看的房间变化时，常规回合才会检查主动联系的条件。普通授权要求房间确认你离开满 5 分钟；你仍在场就不满足。已有的 `anytime` 授权可放宽离开和时段要求，不能绕过忙碌、设备占用或频率限制。详见[主动联系的条件](world.md#她什么时候能主动发-qq)。
+3. **她选了吗，平台确认了吗？** 设备可选，她也可以不联系。选了设备仍只是草稿，交给平台后还要等回执，确认发送也不代表对方已读。
 
-[`ActorHost.setEnabled`](../../packages/use-ema/src/services/actor-host.ts) 按角色串行启停。关 Room 只撤销那次观看和在场关系，不停止角色。暂停角色才收回等待和场景，等在途操作结束后再释放写锁。中断当时的常规判断不会因等待结束变成已回答；重启时 [`resumeAttention`](../../packages/ema/src/cognition/attention.ts) 至少等 5 分钟，保留更晚的约定，不重放原任务。见 [资源与退出](resources.md) 和 [迁移边界](migration.md)。
+## 谁拥有时钟
+
+[托管角色的宿主](boot.md#进程关系图)为她安排下一次判断，房间页面不另设日程。动作完成、阅读进度和空闲安排都会影响常规回合。动作由世界推进，不用等角色再想一次才算完成。刷新画面也不需要她重新判断。
+
+短判断要避开刚开始的常规回合、到访或呼唤，至少间隔 15 秒。两次短判断至少相隔 180 秒，滚动一小时最多 4 次。常规判断失败会逐步延后；额度不足就等额度更新。用 `penguin ema setup actor <id>` 看到的 `nextAt` 是常规定时，不是发信时间。动静可以让判断提前，来信和未完成的活动也能让它推迟。
+
+关闭房间只结束这次在场，不会暂停角色。暂停角色才会撤掉等待。若上次常规判断中断，恢复时至少等 5 分钟，保留原本更晚的安排，不重放中断的任务。见[资源与退出](resources.md)。

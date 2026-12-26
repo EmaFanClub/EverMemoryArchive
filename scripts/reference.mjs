@@ -83,6 +83,7 @@ async function reference() {
     "perception",
     "attention",
     "memory",
+    "storage",
     "resources",
     "migration",
     "maintain",
@@ -166,13 +167,15 @@ async function reference() {
     return out + esc(line.slice(start));
   }
   const charts = new Map([
-    ["overview:运行地图", "map.html"],
+    ["overview:角色如何感知和行动", "map.html"],
     ["boot:进程关系图", "process.html"],
     ["attention:从感知到行动", "attention.html"],
   ]);
+  const renderedCharts = new Set();
   function diagram(key, label) {
     const file = charts.get(key);
     if (!file) return "";
+    renderedCharts.add(key);
     // Resolve diagram symbols through the same guide's checked Markdown links.
     return template(file).replace(/\{\{([\w.]+)\}\}/g, (_, name) => {
       const refs = [...guidesBySymbol].filter(([, s]) => s.name === name && s.topics.has(label));
@@ -270,6 +273,8 @@ async function reference() {
     return `<article data-page="${esc(id)}" data-section="${esc(section)}" hidden><h1 data-ref-line="1">${esc(title)}</h1>${html}</article>`;
   }
   const articles = [...pages.values()].filter((p) => p.body).map(render);
+  for (const key of charts.keys())
+    if (!renderedCharts.has(key)) throw Error("Missing Reference diagram section: #" + key);
   bindLinks(links, dirty
     ? (file, at) => "/docs/reference?source=" + encodeURIComponent(file) + (at ? "#L" + at : "")
     : url);

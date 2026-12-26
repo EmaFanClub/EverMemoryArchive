@@ -1,86 +1,77 @@
-# World 与输入
+# World：观察、行动与回执
 
-一个 World 可以提供浏览、查看状态或设备动作，却不一定把每条观察交给 Actor。判断输入是否生效，要找到实际接收这条输入的回调，而不只是看注册表。
+她说「我把阅读灯调暗了」，你再看时灯还是亮的。要知道发生了什么，先看她有没有请求调灯，再看灯的状态是否真的改变。同样，她在房间里说「我去群里告诉大家」，也不能据此在 QQ 聊天记录里添一句话。
 
-## 哪些 World 在运行
+**World 是角色能观察和影响的环境。** 角色决定想做什么，世界按当时的条件执行并回报结果。房间里的一盏灯和 QQ 群里的一条消息，分别由不同的世界确认。
 
-| 要确认 | 看哪里 |
-| --- | --- |
-| 插件声明了什么 | `/world-config` 的 `worldPlugins` 来自 UseEma 收到的贡献，内建 HD0 和 Channel 不在其中 |
-| 子进程挂载了什么 | [`boot`](../../packages/use-ema/src/world-main.ts) 根据 Hub 注册表返回 ID 和能力。[工坊](../../packages/use-ema/src/routes/world-budget.ts) 的 `server.activeWorlds` 包括内建 HD0、Channel 以及已挂载但没有公共路由的 Real。IPC 断开后列表清空，`server.online` 变为 `false` |
-| 哪个入口处理请求 | `ema world ls` 读取 `/world/routes`，列出两端的路由。标为 `UseEma` 的记忆、预算等路径在父端处理，不是适配器 |
-| 平台是否连上 | 查看对应的 `live` 状态，例如 `live.qqbot.gatewayState`。World 进程在线不保证 QQ 已连通 |
+## 世界与适配器
 
-## 同一个 HD0
+角色居住的家是 EMA 内建的一个世界，代码中称为 **HD0**，注册标识是 `hd0`。Room 是访客看见和操作这个居住场景的界面。访客关掉 Room，家里的时间仍在走。
 
-1. [`HD0World`](../../packages/ema/runtime/hd0/world.mjs) 随 WorldHub 挂载。一个适配器可以持有多个隔离的 [`Scene`](../../packages/ema/runtime/hd0/scene.mjs)，每个打开的存档只有一份物理状态。装了适配器不代表角色在线。
-2. UseEma 通过 [`WorldProcess.openScene`](../../packages/use-ema/src/world-client.ts) 只传入 [`worldCheckpoint`](../../packages/ema/runtime/hd0/checkpoint.mjs) 选出的字段。书架、杯盘、移动、动作耗时、阅读进度和设备状态由 World 负责。角色的愿望和读书感想不进入物理模拟。
-3. [`openTextWorld`](../../packages/use-ema/src/services/text-world.ts) 为已绑定的私人工坊取得当前观察；本地 Room 将交互交给同一角色。两者都不复制场景。选择仍需 World 按当前版本和可用动作重验。旧部署的客户端不为本地托管角色做备用写者。
-4. [`Scene.execute`](../../packages/ema/runtime/hd0/scene.mjs) 接受动作。泡茶开始时杯子仍是空的；实际完成后，World 主动回传一次结果。UseEma 写入存档，更新[感知与经历](attention.md)，Room 可以只看见经过裁剪的实况。无须等下一次推理或有人再打开房间。
+适配器把每个世界的具体规则接入 EMA。居住场景的适配器 [`HD0World`](../../packages/ema/runtime/hd0/world.mjs) 自己维护物件和时间；[`QQBotWorld`](../../packages/ema-world-qqbot/src/world.ts) 接收平台事件，向 QQ 提交消息；视频适配器 [`BilibiliWorld`](../../packages/ema-world-bilibili/src/world.ts) 可以取回画面或声音。它们都由 [WorldHub](../../packages/ema/src/world-hub.ts) 统一登记。
 
-[`offers`](../../packages/ema/runtime/hd0/activity.mjs) 在场景中确定动作、目的地和物件。Studio 和无人说话时的观察共用这份来源，Studio 只取本地可执行的子集。两者都调用 [`enact`](../../packages/ema/runtime/hd0/activity.mjs) 改变场景。模型只选标识，不能用参数把目标换掉。
+[插件声明](../../packages/use-ema/src/world-contract.ts)列出可提供的能力，[`boot`](../../packages/use-ema/src/world-main.ts) 实际挂载的适配器才出现在工坊的 `server.activeWorlds`。内建的居住场景不必出现在插件清单里；`ema world ls` 中标为 `UseEma` 的是宿主处理的路由，不是另一个世界或进程。适配器已挂载也不等于外部平台已连通，QQ 连接另看 `live.qqbot.gatewayState`。
 
-房间中 [`roomAction`](../../packages/use-ema/src/services/room-turn.ts) 把工具请求交给 [`readHD0Motion`](../../packages/ema/src/worlds/hd0-actions.ts) 检查。直接动作、需先结束当前活动的目标和等待确认的邀请由实况区分。说出「我同意」不会替任何人按下同意。
+跨世界读取也有边界。例如，房间想让窗外的光照跟着现实变化，须经 [`WorldProcess.bindRoom`](../../packages/use-ema/src/world-client.ts) 申请相应字段，由 [`WorldAccess`](../../packages/ema/src/world-access.ts) 核对授权。发现了数据来源，不代表已经获准读取，更不能据此声称读到了什么。
 
-### 她拿起手机时，谁还能做什么
+## 居住场景
 
-假设你刚看见「泡茶」，她就拿起了手机。**即使人没挪动、场景版本号没变，那份菜单也可能已经过时。** HD0 的 [`handle`](../../packages/ema/runtime/hd0/device.mjs) 记录设备的占用和使用凭据。[场景](../../packages/ema/runtime/hd0/scene.mjs) 暂时收起她的冲突动作，执行时再查一次。你仍能给自己泡茶：访客的 `serve` 只看访客当时能用的物件，不替她行动。
+每个打开的存档只有一份 [`Scene`](../../packages/ema/runtime/hd0/scene.mjs)。启动时宿主只把 [`worldCheckpoint`](../../packages/ema/runtime/hd0/checkpoint.mjs) 选出的现场状态交给它：书翻到哪一页、茶杯里有什么、动作进行到哪一步。角色对书的感想不在里面。Room 和[已绑定这个存档的 Studio 对话](../../packages/use-ema/src/services/text-world.ts)共用这处现场。
 
-[Room](../../scripts/expression/room/scene/capabilities.mjs) 和 [Studio](../../scripts/expression/room/server/studio.mjs) 根据同一份实况收起需要她腾手、移动或中断活动的选项。她仍能说话或点头。回复途中手机才被拿起，话可以保留，过期动作和旧邀请不能接着执行。设备实况只带 World、设备、阶段与起止时间，不带草稿、收件人或发送权。
+- **提出动作。** [`offers`](../../packages/ema/runtime/hd0/activity.mjs) 给出当前能做的事及对应物件。角色选一个标识，不能临时把目标换掉。Room 里的 [`roomAction`](../../packages/use-ema/src/services/room-turn.ts) 还区分直接动作、需要先停下手头活动的目标和等待同意的邀请。说「好」不能替对方确认。
+- **按实况执行。** 你刚看到她可以泡茶，她却先拿起手机。即使位置和场景版本没变，旧菜单也可能过期。[`Scene.execute`](../../packages/ema/runtime/hd0/scene.mjs) 会复核设备占用，拒绝冲突的旧请求。她仍能说话，茶具空着时你也能给自己泡茶；访客的 `serve` 不要求她腾手。
+- **等到完成。** 假如她放下手机后开始泡茶，刚开始时杯子仍是空的。世界自行推进耗时动作，完成后把结果送回宿主存档。关掉 Room、角色暂时不推理，都不妨碍这杯茶泡好。重新打开时看到的是[当前实况](../../packages/ema/runtime/hd0/frame.mjs)，不是把她说过的话演一遍。
 
-## 她什么时候能主动发 QQ
+## 观察与输入
 
-这里说的是**托管角色在常规回合中自己选设备联系**，不是收到来信后的回复。排查时分开看三件事：
+世界发生了变化，适配器可以先记下来。哪些变化能成为这位角色的[感知](perception.md)，什么时候值得她停下来想一想，取决于实际接入的输入和[注意力](attention.md)。例如，[Web](../../packages/ema-world-web/src/world.ts)、[视频](../../packages/ema-world-bilibili/src/world-ingest.ts)和[内建频道](../../packages/ema/src/worlds/penguin-channel-world.ts)记录一件事，并不会自动唤醒托管角色。Studio 里的直接交谈也不用等待 Web 适配器转发。
 
-| 问题 | 判断依据 |
-| --- | --- |
-| 可以联系谁 | [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 读取本机已有的 `outside-grant.json`，核对角色实例；[`audienceFor`](../../packages/use-ema/src/services/qq-delivery.mjs) 核对角色、应用、频道和群的绑定。模型不能指定或更换收件人 |
-| 对方希望她主动吗 | `initiative = "outgoing"` 让 [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 告诉她「对方欢迎你主动来聊天」。这项偏好不授予发送权，也不保证她会联系。没有这项提示也不能据此断定设备一定不可用 |
-| 这次能选设备吗 | [`ActorRuntime.observation`](../../packages/ema/runtime/actor/service.mjs) 不把同一回合正在处理的房间变化转成外发机会。[`contactOptions`](../../packages/use-ema/src/services/qq-delivery.mjs) 只列 HD0 此刻可用的手机或电脑；没有设备选项不妨碍她做别的事 |
-
-普通授权还要求 [Room 确认过离开](../../packages/ema/runtime/actor/contact.mjs)，距离开**满 5 分钟、未满 24 小时**，且在北京时间 **09:00（含）到 22:00（不含）**。没有在场记录或失去连接都不能代替离开。已有授权中的 `anytime: true` 只放宽这里的离开和时段要求。对方正在忙，或距上次已发送或结果不明的设备尝试不足 24 小时，仍不提供机会。推理预算和[投递端](../../packages/use-ema/src/services/companion-runtime.ts)的未答来信、安静时段与日限额照常生效。
-
-选择 `qq.phone` 或 `qq.computer` 后，`queued` 只表示本轮收到了草稿。普通的「我想在家看电影」不会因为「在家」被拒绝；[`outsideText`](../../packages/use-ema/src/services/qq-delivery.mjs) 检查消息格式、链接和明显的敏感值，[原文检查](../../packages/ema/runtime/actor/reflection.mjs) 另行拦截照搬的私有片段。
-
-本轮提交后才开始使用设备。[`privateChannel`](../../packages/use-ema/src/services/qq-delivery.mjs) 等网关状态与本地会话快照返回，再向 HD0 取最新凭据，复核授权、在场和时限。从开始使用设备到提交须少于 30 秒。来信抢先、撤权或凭据失效，就不发送。只有匹配频道的有效平台回执才记为 `sent`；提交前取消记为 `cancelled`，已交出但未能确认记为 `uncertain`。没有自动重发队列，本地归档失败也不补发。
+假设群里有人分享了一段视频。QQ 收到的是链接。她另外选了 [看画面或听声音](../../packages/ema-world-bilibili/src/world-routes.ts#L79) 后，才有[视听结果](../../packages/ema-world-bilibili/src/media-sense.ts)可查：只取到标题不算看过画面，读到缓存也不说明此刻正在播放。现在还没有把这一次视听结果接成一段有起止时间的 Room 活动。房间里的「听唱片」是[场景内的动作](../../packages/ema/src/worlds/hd0-actions.ts)，不能拿来代替视频播放回执。
 
 ## QQ 来信经过哪里
 
-1. [`QQBotWorld.handleInboundEvent`](../../packages/ema-world-qqbot/src/world.ts) 识别来信、目标与重复事件。观察桥也能送入现场事件。两条来源的去重条件并不完全相同。
-2. [`QQBotWorld.scheduleOnInboundHook`](../../packages/ema-world-qqbot/src/world.ts) 调用插件工厂接入的 `onInbound`。[`createWorld`](../../packages/ema-world-qqbot/src/index.ts) 在 World 子进程接收来信，经 IPC 交给 UseEma 的 `dispatchToCompanion`。
-3. [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) 解析目标角色，取消相应延迟，向自己的 [`SimpleEmaInputBatcher`](../../packages/ema/src/input-batcher.ts) 推送输入。返回 `handledByAgent: true` 表示由伴侣管线接手，不能据此声称已经回复。
-4. 批次回调复核接收者，经 [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 进入 [`inbound`](../../packages/use-ema/src/services/world-dispatch.ts) 和 [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts)。原始输入与匹配本次路线的确认发言在提交时进入日志，之后才通知记忆整理。
+群里有人说话，不一定会变成一条交给她处理的来信。没有有效回复窗口时，[观察桥](../../packages/ema-world-qqbot/src/observer-bridge.ts#L491)仍可能报告「已绑定的联系人在群里说话了」。宿主还要[核对联系人和共享授权](../../packages/use-ema/src/services/inbox-receipts.ts#L118)，这条线索本身不生成正式来信，也不打开回复窗口。
 
-## 输入队列的所有者
+1. [`QQBotWorld.handleInboundEvent`](../../packages/ema-world-qqbot/src/world.ts) 识别来信和目的地，经[适配器的来信回调](../../packages/ema-world-qqbot/src/index.ts)交给宿主。宿主找到接收角色，把消息放入 [`SimpleEmaInputBatcher`](../../packages/ema/src/input-batcher.ts)。这时的 `handledByAgent` 只表示已接手。
+2. [宿主](../../packages/use-ema/src/services/companion-runtime.ts)在批次就绪时复核接收者，按角色排队。[`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts) 把这批话交给同一角色的 [Actor Session](actor.md)，本次交谈的对象是原来的 QQ 频道。
+3. 她可以不回。要回复，须实际调用 `ema world post`。对于已绑定共享访问、符合条件的来信，[`responseAccess`](../../packages/use-ema/src/services/inbox-receipts.ts) 还会核对这次来信和可用设备；睡眠中只有满足条件的床边手机可以用于这次回复。**回复 QQ 来信不要求访客先离开 Room。**
 
-| 位置 | 实际含义 |
+宿主持有唯一的托管输入队列，存放在 `world.dataDir/input-batcher.sqlite`。[`createWorldHubInstance`](../../packages/ema/src/world-hub.ts) 不另建队列。独立使用 SDK 时，只有调用方显式提供了队列，[`EmaCtx`](../../packages/ema/src/interfaces.ts) 才有 `inputBatcher`。
+
+## 她什么时候能主动发 QQ
+
+**她可以在家里主动发 QQ，但在房间里回应访客的这一轮，没有直接向群里发消息的设备选项。** 角色住在这个家里，访客通过 Room 来看她。主动联系的对象则是预先绑定的 QQ 群。访客的在场信号不能证明访客就是群里的某个人。
+
+例如，访客说「也把这句话发到群里吧」。[房间对话](../../packages/use-ema/src/studio-chat.ts)可以产生台词和房间动作，却没有把这次请求转成 QQ 发送任务的操作，也不会替她排队稍后转发。来访、呼唤、身边有动静引起的短回合也不提供这个选项。**同一角色可以等到自己的时钟再次唤起她，在新的回合里决定是否联系。**
+
+[`ActorRuntime.observation`](../../packages/ema/runtime/actor/service.mjs) 只在常规定时回合检查主动联系的条件。如果这一轮正处理身边的变化，就不提供 QQ 选项。有选项时，[`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 按目标群准备上下文，不把刚才房间里的私人观察带给另一个受众。
+
+| 条件 | 对主动联系的作用 |
 | --- | --- |
-| [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) | UseEma 持有唯一的托管输入队列，持久化在 `world.dataDir/input-batcher.sqlite` |
-| [`createWorldHubInstance`](../../packages/ema/src/world-hub.ts) | World 子进程不创建输入队列，也不再给适配器传入空实现；托管 QQ 只通过 `dispatchToCompanion` 投递一次 |
-| [`EmaCtx`](../../packages/ema/src/interfaces.ts) | 仅当 SDK 调用者显式注入本地队列时才有 `inputBatcher`。未指定存储的 SDK 队列使用内存，不再共享原型的临时数据库 |
+| 授权给谁 | [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 核对本机 `outside-grant.json` 绑定的角色实例；[`audienceFor`](../../packages/use-ema/src/services/qq-delivery.mjs) 核对角色、QQ 应用、频道与唯一的群。这项授权不能拿来选别的收件人 |
+| 是否欢迎主动联系 | `initiative = "outgoing"` 在这条路径上告诉她「对方欢迎你主动来聊天」。这不是授权；没有这句提示也可能有设备选项 |
+| 能用什么设备 | [`contactOptions`](../../packages/use-ema/src/services/qq-delivery.mjs) 只给当下可用的手机或电脑。例如她正在淋浴，即使已获授权、时间也合适，两项都没有 |
 
-**当前边界：** [`WebWorld.ingest`](../../packages/ema-world-web/src/world.ts)、[`BilibiliInboundIngestor`](../../packages/ema-world-bilibili/src/world-ingest.ts) 和内置 Channel 可以记录各自的事件。这些事件不会因此自动唤醒托管 Actor。Studio 的对话走自己的前台入口，不依赖 Web World 观察到一条消息。
+**把主动联系的时机与访客是否离开挂钩，是 EMA 的联系策略，不是房间的物理限制或 QQ 的协议要求。** 例如，上午十点，群已授权、手机也空着，只因访客还在 Room，默认策略就不给她这个选项。
 
-## 声明能力与实际动作
+- 默认要求 [Room 报告离开](../../scripts/expression/room/client/boot.mjs#L94)，且 [`Contact.signal`](../../packages/ema/runtime/actor/contact.mjs) 能核对同一访客最近的在场记录。切到后台、掉线或从未见过访客，都不算确认离开。
+- [联系时段](../../packages/use-ema/src/services/qq-delivery.mjs#L110)限于离开后满 5 分钟、未满 24 小时，且是北京时间 09:00（含）至 22:00（不含）。授权里的 `anytime: true` 免去这两项要求，访客在线且空闲时也可能联系。
+- 即使有 `anytime`，若 [Room 报忙](../../scripts/expression/room/client/contact.mjs#L82)，例如访客正在输入，仍不提供选项。上次通过设备主动联系已发送或结果不明时，下一次须至少隔 24 小时。
 
-- [`EmaWorldPluginRegistry`](../../packages/use-ema/src/world-contract.ts) 只列元数据，不能在宿主创建实例；[`EmaWorld`](../../packages/ema/src/interfaces.ts) 定义 `start` 和 `interact`。由 World 子进程加载已安装模块并调用工厂。
-- [`WorldAccess`](../../packages/ema/src/world-access.ts) 管理跨 World 的操作授权。发现了提供者、获得授权、实际执行成功分别有不同的证据。[授权规则](../WORLD-ACCESS.md)
-- [`BilibiliWorld.start`](../../packages/ema-world-bilibili/src/world.ts) 挂接读写端点。QQ 收到原始视频链接，只证明链接到达；不能推断角色已经选择打开、看到了画面，或 Room 收到了活动状态。
-- [`RealWorld.start`](../../packages/ema-real-world/src/index.ts) 在 World 内接入环境数据。房间插件通过 `UseEmaPlugin.rooms` 绑定启动器，不是 World 提供者。启用 `real-world` 后，[配对房间](../../scripts/expression/room/server/real-world.mjs) 经 [`WorldProcess.bindRoom`](../../packages/use-ema/src/world-client.ts) 申请和读取字段。来源在「现实世界」设置，审批在「EMA 工坊 → 世界 → 访问权限」，不沿用旧版本机授权。
-- 除了清单里的贡献，宿主还可以按配置加入 [`VrcWorld`](../../packages/ema/src/worlds/vrc.ts)，Hub 内部也会创建 [`PenguinChannelWorld`](../../packages/ema/src/worlds/penguin-channel-world.ts)。所以不能把贡献者数量当作运行实例数。
+**有选项仍不等于能发出。** 推理受预算限制；提交时宿主还检查目标频道有无未答来信，并执行[安静时段、冷却和日限额](../../packages/ema/src/activities/scheduler.ts#L459)。网关还要在线，目标群若已明确拒绝主动发言，也不能发送。
 
-## 分享视频后 Room 能看见什么
+QQ 适配器的[通用发送接口](../../packages/ema-world-qqbot/src/outbound.ts#L169)并不检查 Room 里有没有访客。它先尝试使用有效的 60 分钟回复窗口；没有窗口才要求显式主动发送，并受相应额度和平台权限约束。所以，即使是她自己想联系大家，适配器仍可能按窗口内的回复投递。
 
-**不能直接把分享链接显示成“她正在看”。** 这里有三种独立的证据：
+## 行动与回执
 
-| 要确认 | 从哪里查 |
-| --- | --- |
-| 是否选了视听动作 | [`dispatchBilibiliActionEndpoint`](../../packages/ema-world-bilibili/src/world-routes.ts) 分派 `watch` 和 `listen`，参数可以是网址或 BV 号。收到链接不等于走到这个分支 |
-| 实际感知到什么 | [`BilibiliAuthMediaController.watchVideoFrames`](../../packages/ema-world-bilibili/src/world-auth-media.ts) 与 [`BilibiliAuthMediaController.listenVideoAudio`](../../packages/ema-world-bilibili/src/world-auth-media.ts) 返回 [`BilibiliMediaSenseResult`](../../packages/ema-world-bilibili/src/media-sense.ts)。看 `success`、`modality` 和 `cached`：只有元数据不是看过画面，命中缓存不是此刻正在播放 |
-| 房间此时展示什么 | [`ActorRuntime.emit`](../../packages/ema/runtime/actor/service.mjs) 写入生活快照。[`reduceFrame`](../../packages/ema/runtime/hd0/frame.mjs) 只向房间投影实况所需字段。房间端的 [`residentReader`](../../scripts/expression/room/server/resident.mjs) 读取帧，[`describe`](../../scripts/expression/room/client/resident-feed.mjs) 和 [`homeTitle`](../../scripts/expression/room/scene/household-state.mjs) 决定活动标题 |
+选了 `qq.phone` 或 `qq.computer`，`queued` 只说明收到草稿。[`outsideText`](../../packages/use-ema/src/services/qq-delivery.mjs) 检查格式、链接和敏感值，另有[私有原文检查](../../packages/ema/runtime/actor/reflection.mjs)。「我想在家看电影」不会因为「在家」被拒绝。
 
-HD0 的 [`browse`](../../packages/ema/runtime/hd0/activity.mjs) 是场景内的浏览动作；房间里的 `music` 是 [`hd0House`](../../packages/ema/src/worlds/hd0-actions.ts) 中的虚拟唱片活动。这两者都不是 Bilibili World 的播放回执。在上述代码中，单次视听结果不会自动变成一段有起止时间的 Room 活动。
+[本轮提交](../../packages/ema/runtime/actor/service.mjs#L330)后才开始用设备；本轮若已尝试过发帖，就不再通过设备发一次。居住场景负责[拿起、打开和使用凭据](../../packages/ema/runtime/hd0/device.mjs)，不决定收件人。[`privateChannel`](../../packages/use-ema/src/services/qq-delivery.mjs) 等网关检查和会话快照返回后，再取最新设备凭据，复核授权、在场状态和时间。从开始使用到交出消息必须少于 30 秒。
 
-## 哪些才算说过
+- `cancelled`：使用设备期间收到新来信、授权或设备凭据失效，或投递端明确拦截。草稿不补发。
+- `uncertain`：已交出，但没拿到可核验的确认。不能说一定没发出去，也不会自动重发。
+- `sent`：发送成功的回执包含匹配频道和有效消息 ID。这不表示群成员已读。
 
-World 的回复文本可能只是草稿。前台从工具结果筛选路线一致的发帖回执，设备另有确认回调；两者都用 [`appendConfirmedSpeech`](../../packages/use-ema/src/services/chat-session.ts) 去重。平台确认发送不代表用户读过。设备路径的落盘失败另见 [记忆与归档](memory.md)。
+对话发帖与设备主动发送各自确认。前者由 [`WorldPostLog`](../../packages/ema/src/cognition/world-posts.ts) 识别工具回执，再核对是否属于本次频道；后者等设备投递结果。两者都通过 [`appendConfirmedSpeech`](../../packages/use-ema/src/services/chat-session.ts) 去重写入[聊天记录](memory.md)。
+
+**设备主动发送不因本地归档失败而补发。** 回复来信则还要看输入队列：同一频道的回执能让原批次在收尾时标记完成。若平台已确认，进程却在写入完成标记前崩溃，重启后[原批次仍可能重试](actor.md#一轮如何执行)。

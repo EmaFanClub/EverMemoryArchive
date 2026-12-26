@@ -1,18 +1,12 @@
 # 记忆与归档
 
-要判断一句约定是否有机会影响下一次决定，分开查四件事：当时有没有发生、是否写入、是否被整理、下一次实际给了什么。即使四项都成立，也不能保证模型一定照做。
+用户在一个频道说「以后不用表情」，下一轮角色还会记得吗？先查原话有没有提交，再查是否被整理，最后查下一次面对的是谁、实际给了模型什么。**写入、整理、带入下一轮是三件事。** 即使都发生了，也不能保证模型一定照做。
 
 ## 各份记录的职责
 
-| 记录 | 写入与读取 | 不是 |
-| --- | --- | --- |
-| `chat-session.json` | 前台和确认回执写入的消息、逻辑会话和传输游标 | 各入口各一套人设 |
-| `cognitive-state.json` | 场景、时期索引和 `sessionTurnCursors`，供前台按范围读取 | 逐字聊天全文 |
-| `cold-archive.sqlite` | 原始回合存档，由场景的 `archiveRef` 指向 | 每次都要塞进模型的上下文 |
-| `trajectory.sqlite` | 生活回合、动作和展示回执，保留 30 天 | 聊天正文、模型推理或待执行的计划 |
-| `experience.json` | 有私有绑定时，提供近期活动、感受、共同经历和已展示的话 | 眼前画面或对方已读的证明 |
-| `episodes.json`（[`episodePath`](../../packages/ema/src/cognition/continuous-memory.ts) 沿用已有文件） | 最近 72 小时的结构化活动结果 | 聊天、感受正文或正在进行的活动 |
-| `personal-memo.sqlite` | 角色显式使用的备忘与书签，有自己的范围 | 从所有来信强制提取的行为规则 |
+- **原话和摘要。** `chat-session.json` 保存已提交消息。把回合整理成场景叫 D0，把场景索引进一步压缩、归入时期叫 D1。索引与游标在 `cognitive-state.json`，场景的 `archiveRef` 指向 `cold-archive.sqlite` 里的原始回合。能回查不等于每轮都发送全文。
+- **生活和回执。** 有私有绑定时，`experience.json` 提供近期活动、感受、共同经历和已展示的话；`episodes.json` 提供最近 72 小时已得知的活动结果，不把进行中的事写成完成。
+- **主动留下的内容。** 备忘与书签有自己的范围。来信不会自动变成全局行为规则。文件位置、两份同名的 `trajectory.sqlite` 和保留条件见[存储与恢复](storage.md)。
 
 ## 从提交到 D0
 
@@ -32,7 +26,7 @@
 | --- | --- |
 | 来源 | 角色可以用 [`penguin ema act note`](#cli) 留一句感受。独处时的自然文字也可作为当时的感想。[`splitActorText`](../../packages/ema/src/cognition/turn-evidence.ts) 只在旧轨迹和离线训练里读成对标签；在线的 [`publicSpeech`](../../packages/ema/src/cognition/turn-evidence.ts) 只处理旧私密标记，不从台词中提取新记忆或动作 |
 | 工坊 | [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) 把自愿留下的 `os` 放进回复记录。Studio 私聊不属于上述 World D0 来源 |
-| World 与主动联络 | [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts) 和面向外部频道的 [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 只提交同一 World、同一频道确认发出的消息。[`appendWorldPosts`](../../packages/use-ema/src/services/chat-session.ts) 只给首条附上本轮的 `note`，存为 `os`。设备草稿和最终回答都不算发帖；独立到达的设备确认不附 OS |
+| World 与主动联络 | [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts) 和面向外部频道的 [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 只把同一 World、同一频道确认发出的消息记为角色发言。没有回复的来信也可以单独入档。[`appendWorldPosts`](../../packages/use-ema/src/services/chat-session.ts) 只给首条发言附上本轮的 `note`，存为 `os`。设备草稿和最终回答都不算发帖；独立到达的设备确认不附 OS |
 | 整理与读取 | `committedActorTurns` 从该批首条已发记录读取 `latentOS`。D0 在整批都没有 OS 时把 `innerOSArc` 留空。前台的 [`dialogueLines`](../../packages/use-ema/src/services/actor-runner.ts) 只投影台词等信息，[`privatePairs`](../../packages/ema/src/cognition/actor-memory.ts) 也不会拼回独白 |
 
 因此，有路径确实读取了 OS，但不能从存档里有这个字段推断每轮都带入了它，更不能据此断言它改善了角色表现。
@@ -53,7 +47,7 @@
 - 私有回合：[`actorFrame`](../../packages/ema/src/cognition/actor-turn.ts) 合并私聊对、场景与获授权的生活投影。[`actorProjection`](../../packages/ema/src/cognition/actor-turn.ts) 在预算内裁剪。是否有这份绑定由宿主决定。
 - 全局人格前缀：[`prefixMemory`](../../packages/ema/src/cognition/actor-memory.ts) 排除带范围和实时生成的场景，不把一个群里的约定升级成面向所有人的规则。
 
-[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 对照本轮实际提交的输入报告 `included`。复用句柄且活动片段相同时，省去重复前缀，Inspector 也不报 `continuous`。片段变化时按预算发送新片段；确认远端句柄失效后，改送本轮完整输入。72 小时是选取回执的窗口，不是强制更换句柄或删除已送内容的期限。
+[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 按本轮实际提交的输入报告 `included`。复用句柄时，没重发的相同片段不报 `continuous`。72 小时是选取回执的窗口，不是强制更换句柄或删除已送内容的期限。见[游标与传输](actor.md#游标与传输)。
 
 ## 例子：一句“以后不用表情”
 
@@ -61,4 +55,4 @@
 
 **设备回执的边界：** [`prepareQQDelivery`](../../packages/use-ema/src/services/chat-session.ts) 会尝试写入确认发言，但本身不通知 D0。后续合适的整理可以读到它，没有立即整理的保证。[`privateChannel`](../../packages/use-ema/src/services/qq-delivery.mjs) 在平台确认后不会因本地保存失败重发。手动 `triggerD0` 证明的是“可读”，不是“已经自动触发”。
 
-继续读 [会话游标](actor.md)、[连续经历](../CONTINUOUS-MEMORY.md) 或 [轨迹与证据](../TRAJECTORY.md)。
+继续读[连续经历](../CONTINUOUS-MEMORY.md)、[轨迹与证据](../TRAJECTORY.md) 或[会话与锁](storage.md#会话与锁)。

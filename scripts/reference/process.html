@@ -1,13 +1,13 @@
-<figure class="map processes" aria-label="UseEma 是父入口，World 和 Room 是同级子进程">
+<figure class="map processes" aria-label="Penguin 宿主持有 World 和 Room 两个同级子进程">
   <figcaption>
-    <strong>三个 main · 每个框一个进程</strong>
+    <strong>一个宿主，两个同级子进程</strong>
     <span>随插件启动</span>
     <span class="launch">按需启动</span>
   </figcaption>
   <div class="lanes">
     <div class="proc parent">
-      <strong><svg aria-hidden="true"><use href="#i-layers" /></svg>UseEma · 父入口</strong>
-      <div>Penguin 宿主内的插件</div>
+      <strong><svg aria-hidden="true"><use href="#i-layers" /></svg>Penguin 宿主 · 父进程</strong>
+      <div>接入包 <a href="#packages/use-ema">use-ema</a> 的插件入口</div>
       <div>{{UseEmaPlugin.setup}}</div>
       <div class="room-route"><a href="#perception">持续感知</a> → <a href="#attention">注意力</a></div>
       <div><a href="#actor">Actor Session</a> · <a href="#memory">记忆</a></div>
@@ -15,7 +15,7 @@
       <div class="room-route">{{ownChild}} · 持有两个子进程</div>
     </div>
     <div class="lane">
-      <div class="edges"><span>启动 · 动作</span><span class="reverse">变化 · 回执</span></div>
+      <div class="edges"><span>场景命令</span><span class="reverse">变化 · 回执</span></div>
       <div class="proc">
         <strong><svg aria-hidden="true"><use href="#i-world" /></svg>World · 子进程</strong>
         <div>{{boot}} · WorldHub</div>
@@ -24,7 +24,7 @@
       </div>
     </div>
     <div class="lane">
-      <div class="edges"><span class="launch">启动 · 投影</span><span class="reverse launch">交互 · 申请</span></div>
+      <div class="edges"><span class="launch">实况投影</span><span class="reverse launch">在场 · 动作请求</span></div>
       <div class="proc">
         <strong><svg aria-hidden="true"><use href="#i-chat" /></svg>Room · 子进程</strong>
         <div><code>start.mjs</code> · 本机 HTTP</div>

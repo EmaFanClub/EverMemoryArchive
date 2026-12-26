@@ -1,64 +1,42 @@
-<section class="map" aria-label="EMA 运行地图">
+<section class="map architecture" aria-label="EMA 逻辑架构图与包关系">
   <div class="switch">
-    <button type="button" aria-controls="flow" aria-pressed="true">运行路径</button>
+    <button type="button" aria-controls="flow" aria-pressed="true">逻辑架构图</button>
     <button type="button" aria-controls="relations" aria-pressed="false">包关系</button>
-    <span>点击节点查看详情</span>
+    <a href="#boot:进程关系图">进程关系图 →</a>
   </div>
   <div id="flow">
     <div class="flowgrid">
-      <div class="inlets">
-        <a href="#boot" data-hint="Room 将文字交给 Studio；开关房间不会创建或停止角色。">
-          <svg><use href="#i-chat" /></svg><span>Studio / Room<small>工坊对话</small></span>
+      <div class="route observe" role="group" aria-label="背景变化，经过感知与注意力">
+        <a href="#world" data-hint="来访者调亮阅读灯。World 确认灯光的变化；角色不一定亲眼看见。">
+          <strong>世界变化</strong><span>World</span><small>阅读灯变亮</small>
         </a>
-        <a
-          href="#world"
-          data-hint="World 子进程中的 QQ 适配器通过 IPC 把来信交给 UseEma 的 Companion 队列。"
-        >
-          <svg><use href="#i-world" /></svg><span>QQ World<small>入站消息</small></span>
+        <a href="#perception" data-hint="灯在共享范围内，角色也在近旁，才短暂留下她见证的变化。">
+          <strong>感知</strong><span>Perception</span><small>她看见了什么</small>
         </a>
-        <a
-          href="#attention"
-          data-hint="感知保留眼前的变化。注意力结合牵挂与手头的事决定何时提交观察，不替角色选动作。"
-        >
-          <svg><use href="#i-clock" /></svg><span>注意力<small>选择时机</small></span>
+        <a href="#attention" data-hint="刚调暗的灯又亮了。注意力结合牵挂和手头的事，决定现在想、稍后想，还是让变化过去。">
+          <strong>注意力</strong><span>Attention</span><small>是否现在想</small>
         </a>
       </div>
-      <svg class="wire inputs" viewBox="0 0 72 152" preserveAspectRatio="none" aria-hidden="true">
-        <path
-          d="M0 1H14Q33 1 33 22V56Q33 76 52 76M0 151H14Q33 151 33 130V96Q33 76 52 76M0 76H69M62 71L69 76 62 81"
-        />
-      </svg>
-      <a
-        class="hub"
-        href="#actor"
-        data-hint="一个角色按顺序运行前台回合。逻辑 ID 连续，模型传输句柄可替换。"
-      >
-        <svg><use href="#i-layers" /></svg><span>Actor Session<small>按角色串行</small></span>
-        <code>runForeground</code>
+      <div class="route dialogue" role="group" aria-label="直接交谈，不等背景变化触发">
+        <a href="#actor" data-hint="工坊和 Room 的文字由 Studio 接收，按角色排队，不必等到下一个观察时刻。">
+          <strong>工坊、Room 文字</strong><small>经 Studio 接入</small>
+        </a>
+        <a href="#world:qq-来信经过哪里" data-hint="宿主按批次核对接收角色，再把 QQ 来信交给她。只有通知条数时，不会发起交谈。">
+          <strong>确认由她接收的 QQ 来信</strong><small>经宿主输入队列</small>
+        </a>
+      </div>
+      <a class="hub" href="#actor" data-hint="每个角色按顺序处理前台回合。观察和交谈接续同一份经历，角色可以说话、请求行动，也可以保持沉默。">
+        <svg aria-hidden="true"><use href="#i-layers" /></svg>
+        <strong>Actor Session</strong><small>同一个角色<br>按序思考与回应</small>
       </a>
-      <svg class="wire output" viewBox="0 0 72 152" preserveAspectRatio="none" aria-hidden="true">
-        <path d="M0 76H14Q34 76 34 56V42Q34 22 54 22H69M62 17L69 22 62 27" />
-      </svg>
-      <div class="outlets">
-        <a
-          href="#actor:谁决定提交什么"
-          data-hint="来信、对话和有实际回执的发言按来源提交。模型生成的设备草稿不是已说出的话。"
-        >
-          <svg><use href="#i-db" /></svg><span>提交日志<small>chat-session.json</small></span>
-        </a>
-        <svg class="wire down" viewBox="0 0 24 46" aria-hidden="true">
-          <path d="M12 0V43" stroke-dasharray="4 4" />
-          <path d="M7 37L12 44 17 37" />
-        </svg>
-        <a
-          href="#memory"
-          data-hint="D0 读取符合条件的已提交记录。设备回执可落盘，但其写入本身不通知 D0。"
-        >
-          <svg><use href="#i-book" /></svg><span>记忆整理<small>按条件触发 D0</small></span>
-        </a>
-      </div>
+      <a class="outcome" href="#world:行动与回执" data-hint="说出“把灯调暗”不会改变灯光。她通过工具提出请求，World 核对现场。新的变化又可能被她看见。">
+        <strong>行动回到 World</strong><span>角色若请求行动，世界核对、执行并返回结果。</span>
+      </a>
+      <a class="recall" href="#memory" data-hint="回合开始时只取用对当前受众可见的经历。事后区分动作结果和实际说出的话，再按条件整理已提交的记录。">
+        <strong>记忆</strong><span>思考前，按受众取用经历。</span><span>事后，依据回执和已提交的记录整理。</span>
+      </a>
     </div>
-    <p class="hint">实线表示文字回合主路径，虚线表示有条件的整理。指向节点查看交接边界。</p>
+    <p class="hint">背景变化要挑时机，直接交谈不等这道筛选。两条路都通向同一个角色。</p>
   </div>
   <div id="relations" hidden>
     <div id="layers"></div>

@@ -52,7 +52,7 @@ export function endpoints(
       [core + "world-hub.ts", core + "worlds/penguin-channel-world.ts", core + "worlds/vrc.ts"],
     ],
     [
-      "UseEma · 认知、记忆与素材",
+      "Penguin 宿主 · 认知、记忆与素材",
       ["cognitive", "memory-memo", "sticker-surf"].map(
         (n) => host + "routes/hub-" + n + "-routes.ts",
       ),
@@ -129,7 +129,7 @@ export function endpoints(
       "HTTP 路由",
       "先选插件前缀，再找相对路径。下表描述源码中的分派，不是当前已开启的服务；具体的身份、请求体和前置条件以处理器为准。",
       "## 插件前缀",
-      slot("HttpModule.routes") + " · " + link("World 与输入", "world"),
+      slot("HttpModule.routes") + " · " + link("World：观察、行动与回执", "world"),
       table(
         ["模块", "挂载前缀", "认证", "顺序"],
         http.map(({ name, c }) => [mod(name), code(c.prefix), c.auth, c.order]),
@@ -140,12 +140,12 @@ export function endpoints(
         "。委托处理器的方法标注由手册维护；普通分支取自方法条件。",
       table(["相对路径", "方法", "分派或处理器"], studio),
       "## Room 与 Real World",
-      "各自使用本插件的前缀。房间配对和取票在宿主完成；现实世界的管理请求经 UseEma 交给 World 中的 Real 适配器。",
+      "各自使用本插件的前缀。房间配对和取票在宿主完成；宿主将现实世界的管理请求转交给 World 中的 Real 适配器。",
       table(["插件", "相对路径", "方法", "分派"], extra),
       "## World 路由约定",
       "托管端由 " +
         fileLink(code("createUseEmaRoutes"), host + "routes.ts") +
-        " 分派。认知与记忆留在 UseEma，其他 World 请求经 IPC 交给子进程的 Hub。下列清单包含条件注册；Web 列出默认前缀，星号表示继续分派。",
+        " 分派。认知与记忆留在宿主，其他 World 请求经 IPC 交给子进程的 Hub。下列清单包含条件注册；Web 列出默认前缀，星号表示继续分派。",
       ...hub,
     ),
   );
