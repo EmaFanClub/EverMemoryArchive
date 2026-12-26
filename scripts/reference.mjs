@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { Script } from "node:vm";
 import ts from "typescript";
 import { catalog } from "./reference/catalog.mjs";
-import { penguin, renderTypeScript, origins } from "./reference/penguin.mjs";
+import { penguin, renderCode, origins } from "./reference/penguin.mjs";
 import { gitAt, history, originalLine } from "./reference/history.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -66,7 +66,7 @@ function navigation(pages) {
   return ordered;
 }
 
-async function reference() {
+async function reference(previous) {
   const revision = git("rev-parse", "HEAD");
   const dirty = Boolean(
     git("status", "--porcelain", "--", "packages", "scripts", "docs", "specs", "package.json"),
@@ -132,6 +132,17 @@ async function reference() {
   }
   const packages = catalog({ root, read, ast, declaration, add, guidesBySymbol });
   const { symbolMap, bundle, bindLinks, routes } = penguin(drafts, revision, slug);
+  // On refresh reuse only the preceding snapshot's fragments. A symbol added
+  // elsewhere can turn a formerly plain identifier into a link.
+  const symbols = JSON.stringify([symbolMap.symbols, symbolMap.kernel, symbolMap.slots]);
+  const snippets = new Map();
+  function codeLines(text, lang, currentSymbol = "") {
+    const key = lang + "\n" + currentSymbol + "\n" + text;
+    const prior = previous?.symbols === symbols && previous.snippets.get(key);
+    if (!snippets.has(key))
+      snippets.set(key, prior || renderCode(text, lang, symbolMap, { currentSymbol }));
+    return snippets.get(key);
+  }
   if (drafts.has("changes")) throw Error("Duplicate Reference page: changes");
   drafts.set("changes", { id: "changes", title: "Reference changes", body: "" });
   const pages = new Map(navigation(drafts).map((p) => [p.id, p]));
@@ -201,15 +212,15 @@ async function reference() {
       return inline(refs[0][0]);
     });
   }
-  function render({ id, body, title, section }) {
+  async function render({ id, body, title, section }) {
     const blocks = body
       .slice(title.length + 2)
       .trim()
       .split(/\n{2,}/);
     const keys = new Set();
     let offset = title.length + 2;
-    const html = blocks
-      .map((block) => {
+    const html = await Promise.all(
+      blocks.map(async (block) => {
         const start = body.indexOf(block, offset);
         offset = start + block.length;
         const n = body.slice(0, start).split("\n").length;
@@ -225,8 +236,10 @@ async function reference() {
         if (block.startsWith("```")) {
           if (lines.at(-1) !== "```") throw Error("Unclosed fence in " + id);
           const text = lines.slice(1, -1).join("\n");
-          const code = lines[0] === "```ts" ? renderTypeScript(text, title, symbolMap, esc) : esc(text);
-          const annotated = code.split("\n").map((s, i) => `<span data-ref-line="${n+i+1}">${s}</span>`);
+          const code = lines[0] === "```ts"
+            ? await codeLines(text, "ts", title)
+            : lines.slice(1, -1).map(esc);
+          const annotated = code.map((s, i) => `<span data-ref-line="${n+i+1}">${s}</span>`);
           return "<pre><code>" + annotated.join("\n") + "</code></pre>";
         }
         if (/^(- |\d+\. )/.test(block)) {
@@ -286,11 +299,11 @@ async function reference() {
             .join("") +
           "</tbody></table></div>"
         );
-      })
-      .join("\n");
-    return `<article data-page="${esc(id)}" data-section="${esc(section)}" hidden><h1 data-ref-line="1">${esc(title)}</h1>${html}</article>`;
+      }),
+    );
+    return `<article data-page="${esc(id)}" data-section="${esc(section)}" hidden><h1 data-ref-line="1">${esc(title)}</h1>${html.join("\n")}</article>`;
   }
-  const articles = [...pages.values()].filter((p) => p.body).map(render);
+  const articles = await Promise.all([...pages.values()].filter((p) => p.body).map(render));
   for (const key of charts.keys())
     if (!renderedCharts.has(key)) throw Error("Missing Reference diagram section: #" + key);
   bindLinks(links, dirty
@@ -301,10 +314,24 @@ async function reference() {
     for (const [file] of rows)
       if (!fileLines.has(file)) fileLines.set(file, read(file).split("\n"));
   const trace = await history({ root, revision, git, inputs });
+  // Only linked excerpts travel in the offline reader. The preview renders a
+  // whole source file on demand, from this same checked snapshot.
+  const palette = new Map();
+  for (const s of sources) {
+    const lines = await codeLines(s.lines.join("\n"), path.extname(s.file).slice(1));
+    // Thousands of tokens use the same few colour pairs. Share the CSS once.
+    s.html = lines.map((line) => line.replace(/<span style="(color:#[\da-f]+;--shiki-dark:#[\da-f]+)">/gi, (_, style) => {
+      if (!palette.has(style)) palette.set(style, "t" + palette.size);
+      return "<span class=" + palette.get(style) + ">";
+    }));
+  }
+  const colors = [...palette].map(([style, cls]) =>
+    `#source .${cls}{${style}} :root[data-theme="dark"] #source .${cls}{color:var(--shiki-dark)}`,
+  ).join("\n");
   articles.push(template("changes.html"));
   const data = { packages, sources, pages: [...pages.values()], repo, revision, dirty, trace };
   const parts = {
-    CSS: template("viewer.css"),
+    CSS: template("viewer.css") + "\n" + colors,
     SCRIPT: template("viewer.js") + "\n" + template("review.js"),
     BODY: articles.join("\n"),
     DATA: json(data),
@@ -321,6 +348,8 @@ async function reference() {
   return {
     html,
     fileLines,
+    symbolMap,
+    cache: { symbols, snippets },
     bundle,
     routes,
     info: `${pages.size} pages · ${packages.length} packages · ${sources.length} source locations · ${[...inputs.values()].flat().length} traced lines · ${revision.slice(0, 8)}${dirty ? " + worktree" : ""}`,
@@ -364,7 +393,7 @@ if (mode === "--serve") {
       const asset = result.bundle.get(route);
       let preview;
       if (!source && !asset) {
-        building ??= reference().finally(() => { building = undefined; });
+        building ??= reference(result.cache).finally(() => { building = undefined; });
         // Only the live preview may serve the last coherent snapshot.
         // CLI checks and offline exports must still fail on a broken link.
         try {
@@ -379,16 +408,7 @@ if (mode === "--serve") {
       }
       const html = asset ? asset : !source
         ? preview
-        : `<!doctype html><meta charset="utf-8"><title>${esc(source)}</title>
-        <style>body{color-scheme:light dark;background:Canvas;color:CanvasText}pre{font:14px/1.65 monospace;width:max-content;min-width:100%}
-        a{color:GrayText;user-select:none;text-decoration:none}span{display:block;scroll-margin-top:25vh}span:target{background:#478fff35}</style>
-        <pre>${result.fileLines
-          .get(source)
-          .map(
-            (line, i) =>
-              `<span id="L${i + 1}"><a href="#L${i + 1}">${String(i + 1).padStart(5)}   </a>${esc(line)}</span>`,
-          )
-          .join("")}</pre>`;
+        : await sourcePage(source, result);
       res
         .writeHead(200, {
           "Content-Type": (asset ? (route.endsWith(".json") ? "application/json" : "text/markdown") : "text/html") + "; charset=utf-8",
@@ -411,4 +431,18 @@ if (mode === "--serve") {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.writeFileSync(dest, result.html);
   console.log(dest);
+}
+
+async function sourcePage(file, { fileLines, symbolMap }) {
+  const lines = await renderCode(fileLines.get(file).join("\n"), path.extname(file).slice(1), symbolMap,
+    { baseUrl: "/docs/reference" });
+  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(file)}</title>
+    <style>body{--paper:#fff;background:var(--paper);color:#24292e}
+    pre{font:14px/1.65 monospace;display:grid;grid-template-columns:minmax(max-content,1fr);overflow-x:auto}
+    pre>span{display:block;min-height:1lh;scroll-margin-top:25vh}pre>span:target{background:#478fff35}
+    pre>span>a:first-child{position:sticky;left:0;display:inline-block;background:var(--paper);color:GrayText;user-select:none;text-decoration:none}
+    .ref-code-link{text-decoration:underline dotted;text-underline-offset:3px}
+    @media(prefers-color-scheme:dark){body{--paper:#24292e;color:#e1e4e8}[style*="--shiki-dark:"]{color:var(--shiki-dark)!important}}</style>
+    <pre>${lines.map((line, i) =>
+      `<span id="L${i + 1}"><a href="#L${i + 1}">${String(i + 1).padStart(5)}   </a>${line}</span>`).join("")}</pre>`;
 }

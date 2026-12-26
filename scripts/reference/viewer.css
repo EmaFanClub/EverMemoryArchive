@@ -3,6 +3,7 @@
   --bg: #fff; --soft: #f7f9fc; --ink: #152033; --body: #334155; --mid: #5c6a7e;
   --line: #e3e8ef; --stroke: #d3dae5; --blue: #2458bd; --tint: #edf4ff; --wire: #859cbf;
   --green: #117766; --purple: #8759b4; --shadow: #152f6010; --head: 60px;
+  --code-bg: #fff; --code-fg: #24292e;
   --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   font: 15px/1.8 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
 }
@@ -11,6 +12,7 @@
   --bg: #10151e; --soft: #171f2c; --ink: #eef2fc; --body: #c9d3e1; --mid: #a7b3c7;
   --line: #2b3646; --stroke: #394a60; --blue: #91baff; --tint: #1d304c; --wire: #647c9f;
   --green: #6dd9bd; --purple: #c7a7fa; --shadow: #0002;
+  --code-bg: #24292e; --code-fg: #e1e4e8;
 }
 * { box-sizing: border-box }
 body, h1, h2, h3, p, pre { margin: 0 }
@@ -81,7 +83,7 @@ article > p, article > ul, article > ol, article > pre, .gridtable { margin: 14p
 article > ul, article > ol { padding-left: 1.5em }
 li + li { margin-top: 11px }
 li::marker { color: var(--mid) }
-article > :not(.map) a:hover, #pager a:hover, #open:hover { text-decoration: underline; text-underline-offset: 3px }
+article > :not(.map) a:hover, #pager a:hover, #source .foot a:hover { text-decoration: underline; text-underline-offset: 3px }
 article :not(pre) > code { font: .9em/1.6 var(--mono); padding: .12em .32em; border-radius: 4px; border: 1px solid var(--line); background: var(--soft) }
 article .source code { color: var(--blue) }
 .gridtable, article pre { overflow: auto; border: 1px solid var(--line); border-radius: 9px }
@@ -94,6 +96,13 @@ tr:hover { background: var(--soft) }
 tr:target, tr.linked-line { background: var(--tint); box-shadow: inset 3px 0 var(--blue) }
 tr.linked-line > th { background: transparent }
 article pre { background: var(--soft); padding: 18px; font: 13px/1.7 var(--mono); tab-size: 2 }
+/* Penguin's paired token colors apply to both declarations and source excerpts. */
+article pre:has(code [style*="--shiki-dark:"]), #source pre { background: var(--code-bg); color: var(--code-fg) }
+:root[data-theme="dark"] pre code [style*="--shiki-dark:"] { color: var(--shiki-dark) !important }
+pre code .ref-code-link {
+  color: inherit; text-decoration: underline dotted var(--blue); text-underline-offset: 3px;
+}
+pre code .ref-code-link:is(:hover, :focus-visible) { text-decoration-style: solid; background: var(--tint) }
 #pager { display: flex; gap: 24px; margin-top: 42px; border-top: 1px solid var(--line); padding-top: 20px; font-size: 14px }
 #pager a[rel=next] { margin-left: auto; text-align: right }
 
@@ -213,11 +222,13 @@ body:has(dialog[open]) { overflow: hidden }
 mark { background: none; color: var(--blue); font-weight: 600 }
 #source { width: min(880px, 94vw) }
 #path { font: 13px/1.5 var(--mono); overflow-wrap: anywhere }
-#source pre { padding: 12px 0; font: 13px/1.85 var(--mono); background: var(--soft); max-height: 60vh; overflow: auto }
+#source pre { padding: 12px 0; font: 13px/1.85 var(--mono); max-height: 60vh; overflow: auto; tab-size: 2 }
 #source code { display: block; min-width: 100%; width: max-content }
-#source code span { display: block; padding-right: 16px }
-#source code span::before { content: attr(data-line); display: inline-block; width: 4ch; text-align: right; margin: 0 18px; color: var(--mid); user-select: none }
-#source .target { background: var(--tint); color: var(--blue); box-shadow: inset 3px 0 var(--blue) }
+#source code > [data-line] { display: block; padding-right: 16px }
+#source code > [data-line]::before { content: attr(data-line); display: inline-block; width: 4ch; text-align: right; margin: 0 18px; color: var(--mid); user-select: none }
+#source .target { background: var(--tint); box-shadow: inset 3px 0 var(--blue) }
+#source code > .target::before { color: var(--blue); font-weight: 600 }
+#source .foot a { white-space: nowrap }
 #toast:not(:empty) { position: fixed; bottom: 32px; left: 50%; transform: translateX(-50%); border-radius: 7px; background: var(--ink); color: var(--bg); font-size: 14px; padding: 7px 16px; z-index: 12 }
 
 @media (max-width: 1190px) {
@@ -282,6 +293,7 @@ mark { background: none; color: var(--blue); font-weight: 600 }
   .gridtable td::before { content: attr(data-label); color: var(--mid); font-size: 12px }
   #tree { font-size: 15px }
   #version { display: none }
+  #source code > [data-line]::before { margin: 0 10px 0 6px }
 }
 
 /* Git views share the handbook's typography and compact, line-addressable links. */

@@ -6,7 +6,8 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { gitAt, history, originalLine } from "./history.mjs";
-import { mdPathToSpaRoute, origins, penguin, renderTypeScript } from "./penguin.mjs";
+import { decodeHTML } from "entities";
+import { mdPathToSpaRoute, origins, penguin, renderCode } from "./penguin.mjs";
 
 test("Generated descriptions use unique whole cells or prose, not a linked declaration", () => {
   const catalog = "scripts/reference/catalog.mjs", endpoints = "scripts/reference/endpoints.mjs";
@@ -146,7 +147,7 @@ test("Draft, diagram and generated links use a short tag, not a copy of the text
   assert.equal(target(generated, [row], ["route"]), -1);
 });
 
-test("Penguin Markdown and link indexes: resolvable targets and true type names only", () => {
+test("Penguin Markdown and link indexes: resolvable targets and true type names only", async () => {
   const source = "[`Example.run`](../../packages/demo.ts)";
   const pages = new Map([
     ["overview", { id: "overview", section: "手册", title: "首页", body: "# 首页" }],
@@ -167,8 +168,14 @@ test("Penguin Markdown and link indexes: resolvable targets and true type names 
   assert.equal(symbolMap.symbols.Example, route);
   assert.equal(bundle.get("/docs/reference-md/interfaces/Example.md"), "# Example\n");
   assert.equal(JSON.parse(bundle.get("/docs/reference-md/search-index.json"))[0].to, route);
-  const render = (text, self = "") => renderTypeScript(text, self, symbolMap, (s) => s);
-  assert.equal(render("type A = Example;"), 'type A = <a href="#interfaces/Example">Example</a>;');
-  assert.equal(render("type A = 'Example'; // Example"), "type A = 'Example'; // Example");
-  assert.equal(render("type A = Example;", "Example"), "type A = Example;");
+  const text = "type A = Example;\n\nconst label = 'Example'; // Example </script> & 亮\n";
+  const lines = await renderCode(text, "ts", symbolMap);
+  assert.deepEqual(lines.map((line) => decodeHTML(line.replace(/<[^>]+>/g, ""))), text.split("\n"));
+  assert.match(lines[0], /style="color:#[\da-f]+;--shiki-dark:#[\da-f]+"/i);
+  assert.match(lines[0], /class="ref-code-link" data-ref-to="\/reference\/interfaces\/Example" href="#interfaces\/Example"/);
+  assert.doesNotMatch(lines[2], /<a |<\/script>/);
+  const self = await renderCode(text, "ts", symbolMap, { currentSymbol: "Example" });
+  assert.doesNotMatch(self.join(""), /<a /);
+  const [full] = await renderCode("type A = Example;", "mts", symbolMap, { baseUrl: "/docs/reference" });
+  assert.match(full, /href="\/docs\/reference#interfaces\/Example"/);
 });

@@ -36,6 +36,7 @@
     "release": "node scripts/release.mjs"
   },
   "devDependencies": {
+    "@prismshadow/penguin-ui": "0.2.20",
     "@types/node": "^22.13.0",
     "@types/three": "0.180.0",
     "entities": "6.0.1",
