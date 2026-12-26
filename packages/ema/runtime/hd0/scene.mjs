@@ -93,7 +93,7 @@ export class Scene {
     this.r.shot=what==="browsing"?2:0;
     this.since=Math.floor(now);
   }
-  actions(now) { return device.project(this,now*1000) ? [] : activity.actions(this,now); }
+  actions(now) { return device.busy(device.project(this,now*1000)) ? [] : activity.actions(this,now); }
   question(now) { return activity.question(this,now); }
 
   record(...event) { this.events.push(event); }
@@ -102,7 +102,8 @@ export class Scene {
   frame(now) {
     const r=this.r, book=r.book, homeView=d.project(this,now);
     const medium=device.project(this,now*1000);
-    if (medium) Object.assign(homeView,{device:medium,available:[]});
+    if (medium) homeView.device=medium;
+    if (device.busy(medium)) homeView.available=[];
     return {
       media:device.devices(this,medium),phone:device.pocket(this),
       state:this.checkpoint(), catalogChanged:this.catalogChanged, lost:this.lost, question:this.question(now),
@@ -139,7 +140,7 @@ export class Scene {
     const {op,req,key}=input;
     // Room confirmations may predate a device opening at the same revision.
     // A visitor still owns their serving; the resident cannot move for them.
-    if ((op==="seat" || op==="house" || op==="respond") && device.project(this,now*1000,input.held))
+    if ((op==="seat" || op==="house" || op==="respond") && device.busy(device.project(this,now*1000,input.held)))
       return reject("busy");
     switch (op) {
       case "sense": return;

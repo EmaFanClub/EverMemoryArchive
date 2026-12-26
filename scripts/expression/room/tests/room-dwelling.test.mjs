@@ -111,6 +111,7 @@ test("Room folds a new device reservation into an older menu without discarding 
 test("a same-revision device invalidates old Room invitations even if the household menu was already empty",()=>{
   const f=frame();
   f.home.available=[];
+  f.home.device={...phone,phase:"posted"};
   const s=room(f),turn=ai.offerTurn(s);
   assert.ok(turn.view.actions.includes("tv"));
   assert.equal(ai.answerTurn(s,turn,{skill:"tv"},randomUUID()),false);
@@ -130,7 +131,9 @@ test("a same-revision device invalidates old Room invitations even if the househ
 });
 
 test("opening QQ while Studio is deciding keeps the reply but cannot authorize the old write",async()=>{
-  const f=frame(),{view}=ai.offerTurn(room(f)),client=randomUUID(),id=randomUUID();
+  const f=frame(),client=randomUUID(),id=randomUUID();
+  f.home.device={...phone,phase:"posted"};
+  const {view}=ai.offerTurn(room(f));
   const observer={read:()=>f},broker=houseBroker(observer,{send:assert.fail});
   const studio={send:async()=>{
     f.home.device=phone;
@@ -146,7 +149,9 @@ test("opening QQ while Studio is deciding keeps the reply but cannot authorize t
 });
 
 test("a fresh Studio choice gets one receipt for exactly its owner, id and serial",async()=>{
-  const f=frame(),s=room(f),turn=ai.offerTurn(s);
+  const f=frame();
+  f.home.device={...phone,phase:"posted"};
+  const s=room(f),turn=ai.offerTurn(s);
   assert(cleanView(turn.view));
   assert(turn.view.actions.includes("cook"));
   assert(!turn.view.actions.includes("meal"));
@@ -156,7 +161,13 @@ test("a fresh Studio choice gets one receipt for exactly its owner, id and seria
   const channel={send:async(c,x)=>{assert.equal(c,client);sent.push(x);return {ok:true,serial:x.serial+1};}};
   const broker=houseBroker(observer,channel,()=>ms);
   const req={client,id,revision:1,room:turn.view};
-  const reply=await dispatchStudio(req,{studio:{send:async()=>({ok:true,id,motion:{skill:"cook"}})},
+  const reply=await dispatchStudio(req,{studio:{send:async message=>{
+    assert.ok(message.room.actions.includes("cook"));
+    delete f.home.device; // Hiding the receipt does not change the action.
+    f.timing.at++;
+    assert.ok(ai.mergeHome(s,f,ai.residentPose));
+    return {ok:true,id,motion:{skill:"cook"}};
+  }},
     observer,objects:true,affection:true,household:broker,seats:{remember(){}}});
   assert.equal((await broker.confirm({client:randomUUID(),id})).ok,false);
   assert.equal((await broker.confirm({client,id:randomUUID()})).ok,false);

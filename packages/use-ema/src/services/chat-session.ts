@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-  actorDigest, type ActorMessage, type ActorSession, type EmaGlobalConfig, type PersistentSessionResponse,
+  actorDigest, type ActorAudience, type ActorMessage, type ActorSession, type EmaGlobalConfig, type PersistentSessionResponse,
 } from "@prism-shadow/EverMemoryArchive";
 import {
   assertSafeId,
@@ -222,9 +222,9 @@ export function appendConfirmedSpeech(chat: PersonaChatSession, world: string, c
   receipt: string, text: string, at: string, os?: string) {
   if (!receipt?.trim() || !text?.trim()) return false;
   const key = "msg_c_post_" + actorDigest(JSON.stringify([world, channel, receipt]));
-  const old = world === "qqbot" ? "msg_c_life_" +
-    actorDigest(JSON.stringify([channel, receipt])) : undefined;
-  if (chat.messages.some(m => m.role === "companion" && (m.id === key || (old && m.id === old)))) return false;
+  // Legacy device keys omitted the World, but their message rows retained it.
+  const old = "msg_c_life_" + actorDigest(JSON.stringify([channel, receipt]));
+  if (chat.messages.some(m => m.role === "companion" && (m.id === key || (m.id === old && m.world === world)))) return false;
   chat.messages.push({ id:key, role:"companion", speaker:chat.personaId, world, channel, text, at, ...(os ? { os } : {}) });
   return true;
 }
@@ -240,14 +240,14 @@ export function appendWorldPosts(chat: PersonaChatSession, posts: NonNullable<Pe
 /** Snapshot the chat generation before handing a draft to the device. This is
  * the existing conversation, not a second transcript. Never write a user turn,
  * a draft, or an unacknowledged send; never roll back a newer chat on ACK. */
-export function prepareQQDelivery(personaDir: string, channel: string) {
+export function prepareWorldDelivery(personaDir: string, { world, channel }: ActorAudience) {
   const id = path.basename(personaDir), dir = path.dirname(personaDir);
   const started = actorArchive(id, dir);
   return (confirmed: boolean, at: number, receipt: string, text: string) => {
     if (!confirmed || !receipt || !text) return;
     const sent = new Date(at).toISOString();
     updateChatSession(personaDir, started, chat => {
-      const added = appendConfirmedSpeech(chat, "qqbot", channel, receipt, text, sent);
+      const added = appendConfirmedSpeech(chat, world, channel, receipt, text, sent);
       if (added) chat.updatedAt = sent;
       return added;
     });

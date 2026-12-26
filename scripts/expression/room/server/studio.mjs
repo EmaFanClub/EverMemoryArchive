@@ -5,7 +5,7 @@ import {alongsideDevice,contactFacts,factsOf,transient,physicalSkill} from "../s
 import { residentIdentity } from "./identity.mjs";
 import {houseIds} from "../scene/household-state.mjs";
 import { cleanView, cleanMotion } from "../scene/room-policy.mjs";
-import {hd0Company,hd0Local} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+import {hd0Company,hd0Local,hd0DeviceBusy} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import {touches} from "../scene/affection-policy.mjs";
 import { spawn } from "node:child_process";
 import { physicalFrame,residentCommand } from "./resident.mjs";
@@ -178,7 +178,7 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,seats,
       if(!frame.home||view.awareness.activity!==real)return detached();
       if(view.awareness.activity!=="resting")view.actions=view.actions.filter(id=>id!=="wave");
     }
-    if(frame.home?.device){
+    if(hd0DeviceBusy(frame.home?.device)){
       view.actions=view.actions.filter(alongsideDevice);
       delete view.pending;
     }
@@ -202,7 +202,7 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,seats,
     message.room=view;
   }
   const beforeFacts=factsOf(frame),beforeContact=contactFacts(frame),beforeHome=frame?.home?.rev;
-  const beforeDevice=!!frame?.home?.device;
+  const deviceWasBusy=hd0DeviceBusy(frame?.home?.device);
   const open=f=>!!(message.room?.awareness&&f?.status==="ready"&&!f.physicalOnly&&
     f.habitat?.revision===revision&&f.home&&f.home.rev===beforeHome&&
     !["sleep","shower","wash"].includes(f.home.active?.[0])&&
@@ -212,7 +212,7 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,seats,
   if(x.room){
     const after=physicalFrame(observer.read(x.client,"read"));
     const changed=after?.habitat?.revision!==revision||after?.home?.rev!==beforeHome||
-      !!after?.home?.device!==beforeDevice;
+      hd0DeviceBusy(after?.home?.device)!==deviceWasBusy;
     // A semantic refresh can keep ephemeral choices, never transfer a
     // persistent write, an arrival token, or an expired/incomplete grant.
     const id=result.motion?.skill;

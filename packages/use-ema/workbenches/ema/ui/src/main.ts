@@ -95,8 +95,8 @@ document.addEventListener("DOMContentLoaded", () => {
     setIdentityMode("create");
     switchStep("create");
   };
-  // When focus returns to the parent workbench the iframe need not get a
-  // focus event. Observe the one popup we opened; no background API polling.
+  // The host can regain focus without focusing its workbench iframe. Check
+  // only the popup the user opened, then refresh the roster, not the chat.
   let watcher: number | undefined;
   const refreshTeacher = () => {
     if (state.step === "teacher" && !document.hidden) void fetchPersonasList(undefined, true);
@@ -110,7 +110,7 @@ document.addEventListener("DOMContentLoaded", () => {
       watcher = window.setInterval(() => {
         if (tab.closed) {
           window.clearInterval(watcher);
-          refreshTeacher();
+          void fetchPersonasList(undefined, true);
         }
       }, 500);
     } catch (e) { showError(e instanceof Error ? e.message : "未能打开 Teacher"); }

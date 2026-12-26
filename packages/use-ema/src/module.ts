@@ -29,7 +29,7 @@ import {
   updatePersonaAvatar,
   updatePersonaProfile,
 } from "./services/persona-store.js";
-import { ChatArchiveError, readSavedChat, enqueueCompanionTurn, ensureRegisteredPenguinAgent, getPersonaChatState, resetPersonaChatState } from "./services/chat-session.js";
+import { ChatArchiveError, readSavedChat, enqueueCompanionTurn, ensureRegisteredPenguinAgent, getPersonaChatState, prepareWorldDelivery, resetPersonaChatState } from "./services/chat-session.js";
 import { handleArchiveAndBackupRoute } from "./routes/archive-backup.js";
 import { handleWorldAndBudgetRoute } from "./routes/world-budget.js";
 
@@ -84,12 +84,12 @@ export {
   updatePersonaProfile,
   type PersonaCardCatalogItem,
 } from "./services/persona-store.js";
+export const prepareQQDelivery = (personaDir: string, channel: string) => prepareWorldDelivery(personaDir, { world: "qqbot", channel });
 export {
   getPersonaChatState,
-  prepareQQDelivery,
+  prepareWorldDelivery,
   resetPersonaChatState,
-  type PersonaChatMessage,
-  type PersonaChatSession,
+  type PersonaChatMessage, type PersonaChatSession,
 } from "./services/chat-session.js";
 export {
   createCompanionActivityScheduler,

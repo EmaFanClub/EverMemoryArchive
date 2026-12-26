@@ -29,6 +29,9 @@ export const hd0Objects = Object.freeze(family("fixture",{
   lamp_dim:"调暗阅读灯",lamp_bright:"调亮阅读灯",lamp_off:"关阅读灯",
 }));
 export const hd0Local = Object.freeze([...hd0Places,...hd0Objects,...hd0Plants]);
+// Opening and using a device reserve the actor. A visible receipt does not.
+export const hd0DeviceBusy = (device?: { phase: string } | null) => !!device && device.phase !== "posted";
+
 // localV2 was shipped as a bitset. Keep its ordering frozen; portable actions
 // use identifiers instead. Joint actions can only REQUEST owner participation.
 export const hd0House = Object.freeze([...hd0Objects,...hd0Plants,...family("house",{

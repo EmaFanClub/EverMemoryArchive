@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>EMA</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./dist/style.css?v=40">
+  <link rel="stylesheet" href="./dist/style.css?v=41">
 </head>
 <body>
   <div class="ema-shell" data-view="teacher">
@@ -20,7 +20,7 @@
         <select id="companion-select" hidden aria-label="选择角色"></select>
         <nav id="companion-dropdown" aria-label="会话列表" style="display:none;">
           <div class="desk-brand">EMA Studio<button id="close-rail" aria-label="收起会话列表">×</button></div>
-          <button class="rail-item" id="pick-teacher"><img src="./icon.svg" alt="">Teacher</button>
+          <button class="rail-item" id="pick-teacher"><img src="./icon.svg" alt="">Teacher 首页</button>
           <div class="rail-label">我的伙伴</div>
           <div id="companion-dropdown-list"></div>
           <button id="btn-new-companion" class="rail-item">＋　添加伙伴</button>
@@ -42,7 +42,7 @@
           </nav>
           <div id="topbar-use-actions">
             <button id="btn-toggle-memory">记忆档案</button>
-            <label><input type="checkbox" id="toggle-show-os"> 显示独白</label>
+            <label title="仅显示伙伴在回复中已写下的感想，不是实时想法"><input type="checkbox" id="toggle-show-os"> 显示已留的感想</label>
             <button id="btn-reset-chat">重置会话</button>
           </div>
         </div>
@@ -75,9 +75,10 @@
             <path d="m185 123 27-7 36 4-19 17-24 1Z" fill="#c3d7ec"/><path d="m185 123 35 4 28-7-19 17-24 1Z" fill="#a3bcd7"/><path d="m214 106-11 19 22 1Z" fill="#f9efdc"/><path d="m214 106 3 21 13-2Z" fill="#c6d4e3"/><path d="m205 138 43-18-19 17Z" fill="#ffe4bc"/>
             <path d="M191 141h38m-22 5h17" stroke="#7190aa"/>
           </svg>
-          <h1>想和谁一起生活？</h1>
-          <p>跟 Teacher 聊聊你心里的那个人。<br>从一个名字，或是她喜欢做的事开始。</p>
-          <button title="进入 Penguin 的独立会话，保留工具调用详情" id="teacher-open">在 Penguin 打开 Teacher <span aria-hidden="true">↗</span></button>
+          <h1>你好，我是 Teacher</h1>
+          <p>我能帮你创建伙伴、调整零花钱。<br>也可以问我：「她最近整理过记忆吗？」</p>
+          <button id="teacher-open" type="button" title="在独立会话里查伙伴的运行状态、记忆整理进度或 QQ 连接"><span>在 Penguin 打开 Teacher</span> <span aria-hidden="true">↗</span></button>
+          <small id="teacher-note">点击后才打开独立会话，不会自动发送这里的聊天或草稿。</small>
           <div class="teacher-settings">
             <button id="manual-create" type="button">自己设置</button>
             <button id="voice-settings" type="button">语音设置</button>
@@ -647,6 +648,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script src="./dist/app.js?v=35"></script>
+  <script src="./dist/app.js?v=36"></script>
 </body>
 </html>

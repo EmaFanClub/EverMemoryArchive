@@ -1,6 +1,8 @@
 import { isDeepStrictEqual as same } from "node:util";
 import { openWorldAccess } from "../../src/world-media.ts";
+import { hd0DeviceBusy as busy } from "../../src/worlds/hd0-actions.ts";
 import { exact, key, reject } from "../io.mjs";
+export { busy };
 
 const devicesInWorld = [
   {id:"phone",kind:"portable",provides:["message"],needs:["touch"],alongside:true},
@@ -19,7 +21,7 @@ export function inventory(l,actions) {
     activities:Object.entries(focus).filter(([id])=>actions.includes(id)).map(([id,attention])=>({id,attention}))};
 }
 export function devices(l,medium) {
-  if (medium && medium.phase!=="posted") return [];
+  if (busy(medium)) return [];
   const resources=free(l);
   return devicesInWorld.filter(d=>d.needs.every(r=>resources.includes(r))).map(d=>d.id);
 }

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { openTeacherSession } from "../workbenches/ema/ui/src/teacher-session.js";
+import { openTeacherSession, placeTeacherEntry } from "../workbenches/ema/ui/src/teacher-session.js";
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -31,8 +31,33 @@ function host() {
   vi.stubGlobal("window", { open, location });
   vi.stubGlobal("localStorage", { getItem: cache.get.bind(cache), setItem: cache.set.bind(cache) });
   vi.stubGlobal("fetch", api);
-  return { visits, open, user, routes, writes: () => api.mock.calls.filter(([, x]) => x.method === "POST") };
+  return { visits, open, user, routes, api, writes: () => api.mock.calls.filter(([, x]) => x.method === "POST") };
 }
+
+it("moves the same Teacher entry without opening a session or requesting access", () => {
+  const h = host();
+  const label = { textContent: "在 Penguin 打开 Teacher" };
+  const button = { disabled: true, nextElementSibling: null as unknown, querySelector: () => label };
+  const anchor = () => ({ before: vi.fn(function (this: unknown, node: unknown) {
+    expect(node).toBe(button);
+    button.nextElementSibling = this;
+  }) });
+  const home = anchor(), bar = anchor();
+  const nodes = new Map<string, unknown>([
+    ["teacher-open", button], ["teacher-note", home], ["topbar-budget-pill", bar],
+  ]);
+  vi.stubGlobal("document", { getElementById: (id: string) => nodes.get(id) });
+  placeTeacherEntry(false);
+  placeTeacherEntry(false);
+  expect(bar.before).toHaveBeenCalledOnce();
+  expect(label.textContent).toBe("问 Teacher");
+  placeTeacherEntry(true);
+  expect(home.before).toHaveBeenCalledOnce();
+  expect(label.textContent).toBe("在 Penguin 打开 Teacher");
+  expect(button.disabled).toBe(true);
+  expect(h.open).not.toHaveBeenCalled();
+  expect(h.api).not.toHaveBeenCalled();
+});
 
 it("opens one native Teacher session per user; no tasks, persona chat or agent history", async () => {
   const h = host();

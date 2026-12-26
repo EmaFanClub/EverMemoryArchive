@@ -9,7 +9,7 @@ import { activitySettings } from "./companion-lifecycle.js";
 import { ActorActions } from "./actor-actions.js";
 import { runObservation } from "./actor-runner.js";
 import { privateChannel } from "./qq-delivery.mjs";
-import { prepareQQDelivery } from "./chat-session.js";
+import { prepareWorldDelivery } from "./chat-session.js";
 import { publishedInstance } from "./persona-store.js";
 import type { OpenScene } from "../world-client.js";
 import { SAFE_SEGMENT_RE } from "../shared.js";
@@ -185,7 +185,7 @@ export class ActorHost {
           const pin = json(file);
           if (pin.instance === initial.instance) return pin;
         }, () => parse(readFileSync(this.cfg.configPath, "utf8")), this.world,
-        target => prepareQQDelivery(role, target.channel));
+        target => prepareWorldDelivery(role, target));
       }
       const abort = new AbortController();
       const observe = async (view: WorldObservation) => {

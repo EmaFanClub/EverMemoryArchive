@@ -15,6 +15,8 @@
 - **文字。** 回复不含调用工具前的过渡语。工坊和 Room 可以把它作为台词，独处时它可能只是一句感想。说「我点头了」不会触发点头，写出群回复也不会自动发帖。
 - **沉默。** 任务正常结束而没有台词，她可能只请求了点头，也可能什么都没做。断流留下的空文本不算沉默。
 
+**OS 是角色当下的私有想法，不是记忆，也不是模型的隐藏推理。** 朋友约她一起读书，又转身去接电话。她想：「她还在忙，等会儿再找她吧。」这个念头不必说出口，也不必写成笔记（`note`）。按设计，Teacher 能在当轮观察她表达出的想法。她不必每轮都表达，也不用固定格式。当轮观察和[跨轮留档](memory.md#角色的私有表达)是两件事。
+
 [`collectReply`](../../packages/ema/src/cognition/turn-evidence.ts) 从事件流拼接最终文字，[`publicSpeech`](../../packages/ema/src/cognition/turn-evidence.ts) 隔离旧的私密标记。[`ActorActions`](../../packages/use-ema/src/services/actor-actions.ts) 按项目、Agent 和实际会话 ID 核对本轮可用的工具。命令参数不能切换角色或收件人。
 
 ## 换了现场如何接续
@@ -64,9 +66,9 @@
 | [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) 处理工坊与 Room 的文字对话 | 来信和回复成对写入；回复正文可以为空 | Room 核对当下许可并执行动作。聊天记录不能证明对方看到了点头 |
 | [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts) 处理 World 来信、延迟或空闲唤醒 | 有来信就记来信；只把本次世界和频道确认发出的文字记作发言。唤醒不伪造来信 | 平台提供匹配路线的消息 ID；平台接受不证明人已读 |
 | [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 处理来访、变化或定时观察 | 不补来信，可以只更新游标。独处时的最终文字可留作感想 | 房间台词须由原客户端确认展示；主动联系的草稿在提交后还要重新核验 |
-| [`prepareQQDelivery`](../../packages/use-ema/src/services/chat-session.ts) 收到独立设备确认 | 只追加已经确认的发言，不开启新任务，不推进前台游标 | [主动联系 QQ](world.md#qq-来信与主动联系)时，设备投递结果不明不自动补发 |
+| [`prepareWorldDelivery`](../../packages/use-ema/src/services/chat-session.ts) 返回的回调收到设备确认 | 只追加已经确认的发言，不开启新任务，不推进前台游标 | [主动联系 QQ](world.md#qq-来信与主动联系)时，设备投递结果不明不自动补发 |
 
-[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 将任务结果交给发起方提交。同一路线和消息 ID 的回执只记一次。[角色留下的感受](memory.md#角色留下的感受)与对外发言分别记录。
+[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 将任务结果交给发起方提交。同一路线和消息 ID 的回执只记一次。[角色的私有表达](memory.md#角色的私有表达)不算对外发言。
 
 ## 游标与传输
 

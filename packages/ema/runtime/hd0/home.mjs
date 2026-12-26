@@ -47,7 +47,7 @@ export function observe(l,now,held,at=Math.trunc(now*1000)) {
   const activity=current ? (current.id==="sleep"&&medium?.via==="phone"?"短暂醒来查看手机":d.LABEL[current.id])
     : {reading:"读书",resting:"休息",browsing:"浏览资料"}[l.activity]??"空闲";
   const version=[a.revision,a.layout,rev,a.at,a.hand,l.activity,l.since];
-  return l.world.frame(at,version,{place:h.PLACES[a.at],activity},objects(l,now,medium),medium?{}:choices(l,now),
+  return l.world.frame(at,version,{place:h.PLACES[a.at],activity},objects(l,now,medium),device.busy(medium)?{}:choices(l,now),
     last && {id:last.id,label:d.LABEL[last.id],status:last.status});
 }
 

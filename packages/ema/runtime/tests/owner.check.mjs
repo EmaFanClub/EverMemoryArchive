@@ -184,9 +184,21 @@ test("the device handoff precedes display and does not survive a new action or r
     const device=read(l.out).home.device;
     assert.deepEqual(Object.keys(device).sort(),["begin","phase","until","via","world"]);
     assert.equal(device.via,"computer");
+    assert.equal(device.phase,"posted");
     l.start(assert.fail);
     assert.equal(l.alarm,device.until/1000); // expire the projection without waking the model
     assert(!deviceView(l,(stamp+128)*1000));
+    // The receipt is still on screen, but the actor can already use the lamp.
+    const shown=await l.interact({op:"view"},now);
+    assert.ok(shown.objects.some(o=>o.id==="communication"&&o.state==="QQ 已发送"));
+    assert.ok(shown.offers.some(o=>o.id==="lamp_dim"));
+    assert.ok(l.view.question.offers.some(o=>o.id==="lamp_dim"));
+    assert.ok(l.view.display.home.available.includes("lamp_dim"));
+    assert.ok((await l.interact({op:"house",skill:"lamp_dim",client:randomUUID(),
+      revision:l.habitat.revision,serial:l.dwelling.rev},now)).ok);
+    assert.equal(deviceView(l,now*1000),undefined);
+    l.advance_world(now+=4,4);
+    assert.equal(l.dwelling.lamp,1);
     assert((await phone("phone","opening",130,"c")).ok);
     l.habitat.revision++;
     assert(!(await phone("phone","active",132,"c")).ok);

@@ -16,12 +16,16 @@ World 和宿主各有自己的事件循环。适配器执行同步操作时，Pe
 | World 子进程 | 插件调用 [`WorldProcess.start`](../../packages/use-ema/src/world-client.ts)，通过 IPC 请求 [`boot`](../../packages/use-ema/src/world-main.ts) | 该插件实例唯一的 WorldHub、内置 Channel 与居住世界 [`HD0World`](../../packages/ema/runtime/hd0/world.mjs)、已挂载的适配器及访问权限 |
 | Room 子进程 | 本机配对通过校验后，[`RoomProcess.start`](../../packages/use-ema/src/children.ts#L54) 启动 [start.mjs](../../scripts/expression/room/start.mjs#L475) | 本机 HTTP 服务、显示资源和访问连接。角色存档和物件状态仍由宿主与 World 持有 |
 
+**Teacher 由用户按需启动。** 宿主加载插件时，[`teacherCommand`](../../packages/use-ema/src/services/teacher-setup.ts) 提供管理命令，不启动助手。管理员可以从默认项目的默认 Agent 打开工坊，点击 Teacher 按钮。[`openTeacherSession`](../../packages/use-ema/workbenches/ema/ui/src/teacher-session.ts) 核对权限、`ema-teacher` 技能和命令后，打开或接续独立的 Penguin 会话。管理请求不会作为来信交给角色。
+
+问起角色最近有没有整理记忆，助手可以运行 `penguin ema setup memory <id>`。这条[只读命令](../../packages/use-ema/src/services/teacher-setup.ts#L183)只查宿主本次运行已有的[场景整理与索引压缩记录](memory.md#回忆的验证)，不触发整理，也不返回私聊或角色的私有想法。后台自动检查摘要的[评分器](memory.md#角色的私有表达)与这位助手各自独立。
+
 ## Penguin 装配顺序
 
 1. **确定数据位置。** 插件解析项目数据目录，准备 [EMA 配置](../../packages/ema/src/config.ts#L49)，创建 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 和两个子进程的管理对象。此时尚未创建子进程。
 2. **先接好宿主侧。** [插件](../../packages/use-ema/src/index.ts#L312)收集已安装的世界与角色卡，创建 [Companion 运行时](../../packages/use-ema/src/services/companion-runtime.ts)，挂载认知、记忆、备忘等路由。宿主在发送 `boot` 请求前就登记来信和现场变化的回调。
 3. **装配 World。** 子进程按宿主提供的模块地址加载工厂，创建适配器并绑定回调。[`createWorldHubInstance`](../../packages/ema/src/world-hub.ts#L97) 先为 Channel 和外部适配器挂好访问端口，再逐一启动它们，最后启动 HD0。宿主收到的是注册项的 ID 和能力清单，适配器实例留在 World。
-4. **开放入口并恢复角色。** [插件](../../packages/use-ema/src/index.ts#L353)绑定 Room 启动函数、[工坊路由](../../packages/use-ema/src/routes.ts)和[教师命令](../../packages/use-ema/src/services/teacher-setup.ts)，登记卸载回调。[`ActorHost.restore`](../../packages/use-ema/src/services/actor-host.ts) 按角色排入恢复任务；[`companion.start`](../../packages/use-ema/src/services/companion-runtime.ts#L510) 随即开始处理积压输入，不等待所有角色上线。托管角色下一次观察的时间由[注意力](attention.md#调度与恢复)安排。
+4. **开放入口并恢复角色。** [插件](../../packages/use-ema/src/index.ts#L353)绑定 Room 启动函数、[工坊路由](../../packages/use-ema/src/routes.ts)和管理命令，登记卸载回调。[`ActorHost.restore`](../../packages/use-ema/src/services/actor-host.ts) 按角色排入恢复任务；[`companion.start`](../../packages/use-ema/src/services/companion-runtime.ts#L510) 随即开始处理积压输入，不等待所有角色上线。托管角色下一次观察的时间由[注意力](attention.md#调度与恢复)安排。
 
 ## 挂载与运行状态
 

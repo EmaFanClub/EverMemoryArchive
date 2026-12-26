@@ -1,4 +1,5 @@
 import {loadOrigin,leaveOrigin} from "./origin.js";
+import { placeTeacherEntry } from "./teacher-session.js";
 import {
   CURRENT_PROJECT_ID,
   apiUrl,
@@ -125,12 +126,13 @@ function rememberedDesk() {
 
 function refreshHeader() {
   const teacher = state.step === "teacher" || !state.currentId;
+  placeTeacherEntry(state.step === "teacher");
   const back = document.getElementById("back-to-chat");
-  if (back) back.textContent = state.currentId ? "回到对话" : "返回 Teacher";
+  if (back) back.textContent = state.currentId ? "回到对话" : "返回首页";
   const av = imgById("nav-avatar");
   if (av) av.src = (!teacher && state.persona?.avatarDataUrl) || "./icon.svg";
   const label = document.getElementById("nav-companion-name");
-  if (label) label.textContent = teacher ? "Teacher" :
+  if (label) label.textContent = state.step === "teacher" ? "Teacher" : !state.currentId ? "添加伙伴" :
     state.persona?.profile?.displayName || state.personas.find(p => p.id === state.currentId)?.name || state.currentId;
   const shell = document.querySelector<HTMLElement>(".ema-shell")!;
   shell.dataset.view = state.step;
@@ -300,11 +302,12 @@ export async function fetchPersonasList(preferredId?: string, refresh = false): 
     state.personas = data.personas || [];
     state.personasLoaded = true;
 
-    const select = document.getElementById("companion-select");
+    const select = selectById("companion-select");
     if (select) {
       select.innerHTML = state.personas
         .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name || p.id)}</option>`)
         .join("");
+      if (state.currentId) select.value = state.currentId;
     }
 
     syncOnboardingMode();

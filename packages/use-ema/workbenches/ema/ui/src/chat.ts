@@ -117,7 +117,7 @@ export function renderUseChatStream() {
               ${
                 hasOs
                   ? `<button class="msg-os-toggle" data-toggle-os="${escapeHtml(m.id)}" type="button">${
-                      showOs ? "收起独白" : "内心独白"
+                      showOs ? "收起感想" : "查看感想"
                     }</button>`
                   : ""
               }

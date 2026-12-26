@@ -165,6 +165,7 @@ it("charges only the inspected companion's confirmed setup once, and preserves i
     await run("create", "lake", { ...create, name: "Lake" });
     await run("inspect");
     await run("voice", id);
+    await run("memory", id); // A read-only question must not claim the setup billing interval.
     tick();
     await run("voice", id, { select: "one", confirm: true });
     expect(dailyCostForSessions).toHaveBeenCalledTimes(2);
@@ -892,4 +893,44 @@ it("keeps the published companion, refuses unpriced calls and rejects stale iden
   } finally {
     await host.dispose();
   }
+});
+
+it("reports only this companion's live memory totals without starting or charging anything", async () => {
+  const id = "river", role = join(cfg().personasDir, id);
+  mkdirSync(role, { recursive: true });
+  const host = mountActor(), read = vi.fn(), dailyCostForSessions = vi.fn();
+  const cmd = teacherCommand({ dataRoot }, worlds, host, { dailyCostForSessions }, read);
+  const query = (target?: string, opts = {}, who = caller) => call("memory", target, opts, who, cmd);
+  for (const override of [{ isAdmin: false }, { projectId: "other" }, { agentId: "other" }])
+    expect((await query(id, {}, { ...caller, ...override })).stage).toBe("access_denied");
+  for (const opts of [{ confirm: true }, { pause: true }, { persona: "other" }, { dailyCny: "1" }])
+    expect((await query(id, opts)).stage).toBe("invalid_request");
+  expect((await query()).stage).toBe("invalid_request");
+  expect((await query("missing")).stage).toBe("invalid_request");
+  expect((await query("../river")).stage).toBe("invalid_id");
+  expect(read).not.toHaveBeenCalled();
+  expect(await query(id)).toEqual({ ok: true, available: false });
+  const status = { running: false, indexBytes: 900, activeL0Count: 2, l1Count: 1,
+    routeSessionId: "private-fixture", agentId: "private-fixture", lastD0: null, lastD1: null };
+  const current = { ok: true, available: true, running: false, indexBytes: 900, scenes: 2, periods: 1 };
+  read.mockReturnValueOnce(status);
+  expect(await query(id)).toEqual(current);
+  for (const accepted of [true, false]) {
+    const bytesAfter = accepted ? 900 : 1200;
+    read.mockReturnValueOnce({ ...status, indexBytes: bytesAfter,
+      lastD0: { status: accepted ? "committed" : "rejected_invalid_output", archivedTurnsCount: 4, summary: "private-fixture" },
+      lastD1: { accepted, bytesBefore: 1200, bytesAfter, rejectReason: "private-fixture" } });
+    expect(await query(id)).toEqual({ ...current, indexBytes: bytesAfter,
+      lastConsolidation: { committed: accepted, turns: 4 },
+      lastCompression: { accepted, bytesBefore: 1200, bytesAfter } });
+  }
+  read.mockReturnValueOnce({ ...status, indexBytes: "private-fixture" })
+    .mockImplementationOnce(() => { throw Error("private-fixture"); });
+  for (let n = 0; n < 2; n++) expect(await query(id)).toEqual({ ok: false, stage: "setup_failed" });
+  expect(read.mock.calls).toEqual(Array(6).fill([id]));
+  expect(host.status).not.toHaveBeenCalled();
+  expect(host.create).not.toHaveBeenCalled();
+  expect(dailyCostForSessions).not.toHaveBeenCalled();
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(readdirSync(role)).toEqual([]);
 });

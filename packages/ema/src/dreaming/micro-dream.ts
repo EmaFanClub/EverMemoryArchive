@@ -277,10 +277,11 @@ export class EmaMicroDreamEngine {
     const outcome = {
       ...batch, status: "committed" as const, indexBytesBefore,
       indexBytesAfter: d1Result?.bytesAfter ?? bytes, agentsMdSynced, d1Triggered: !!d1Result,
-      metrics: sumMetrics(d1Result ? [result.metrics, d1Result.metrics] : [result.metrics]),
     };
-    appendTelemetryRecord(this.config.telemetryPath, { kind: "D0", ...outcome, sceneId, archiveRef });
-    return { ...outcome, skipped: false, newSceneItem, d1Result };
+    // D1 writes its own spend. Only the caller gets the combined cost.
+    appendTelemetryRecord(this.config.telemetryPath, { kind: "D0", ...outcome, sceneId, archiveRef, metrics: result.metrics });
+    const metrics = sumMetrics(d1Result ? [result.metrics, d1Result.metrics] : [result.metrics]);
+    return { ...outcome, skipped: false, newSceneItem, d1Result, metrics };
   }
 
   /**
