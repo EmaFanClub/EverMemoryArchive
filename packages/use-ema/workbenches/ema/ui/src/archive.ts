@@ -324,7 +324,7 @@ export function renderArchivePanels() {
     }
 
     if (blocks.length === 0) {
-      listEl.innerHTML = `<div class="meta-label">暂无记忆索引条目。对话后后台微做梦 D_0 会自动沉淀记忆。</div>`;
+      listEl.innerHTML = `<div class="meta-label">暂无记忆索引条目。后台整理出新的场景后，会显示在这里。</div>`;
     } else {
       listEl.innerHTML = blocks.join("");
     }

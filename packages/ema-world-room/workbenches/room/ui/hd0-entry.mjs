@@ -51,10 +51,10 @@ async function api(name,data,signal) {
   if (pending.size>512) pending.delete(pending.values().next().value);
   const scene = mount.actor.share && cleanView(data.room);
   const room = scene ? {...scene, actions:scene.actions.filter(id=>foreground.has(id))} : undefined;
-  const {say,motion,delivery} = await mount.actor.turn(data.words,signal,room);
+  const {say,motion} = await mount.actor.turn(data.words,signal,room);
   // As in the managed room, the existing outstanding ticket, current pose
   // and invitation checks ultimately decide whether a selection can play.
-  const selected = room && cleanMotion(room,motion,delivery);
+  const selected = room && cleanMotion(room,motion);
   return {ok:true,id:data.id,say,...(selected?{motion:selected}:{})};
 }
 globalThis[slot]={...mount,revision:__ROOM_REVISION__,api,bind};

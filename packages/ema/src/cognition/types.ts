@@ -148,6 +148,14 @@ export interface ExternalPersonaSeedBundle {
   personality: CompanionPersonality;
 }
 
+/** The actor's own message boundaries. One message uses the existing text
+ * field; a joined batch needs the separate originals for verbatim recall. */
+interface SpeechSource {
+  world: string;
+  received: { at:string; speaker:string; text?:string }[];
+  sent: { at:string; text?:string }[];
+}
+
 /**
  * A committed episodic turn memory item: MemoryItem_t = <Input_t, OS_t, Action_t>.
  */
@@ -158,6 +166,7 @@ export interface MemoryItem {
   inputText: string;
   /** Missing on legacy rows: their OS cannot be verified. */
   origin?: "live" | "training" | "counterfactual";
+  speech?: SpeechSource;
   /** Adjacent live input from the same sender and channel, not proof of a reaction. */
   sameSourceAsPrevious?: true;
   /** Student's predicted or live latent OS_t */
@@ -325,6 +334,8 @@ export interface LiveConversationTurn {
   timestamp: string;
   /** Parsed sender display name or user ID */
   sender: string;
+  /** Present when built from the committed Actor log, not a formatted trace. */
+  speech?: SpeechSource;
   /** Normalized World from a trusted input or a committed receipt. */
   world?: string;
   /** Parsed channel or world context (e.g. "qq:group:2000000001", "direct") */

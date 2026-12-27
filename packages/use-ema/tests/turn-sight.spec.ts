@@ -8,31 +8,34 @@ import {takeExposure} from "../src/services/private-lens";
 import {dialogueSightHint,sightTool,describeExposure} from "@prism-shadow/EverMemoryArchive";
 const proof="c".repeat(64),action="杯子在桌上。";
 function lens(){return {id:"1",targets:["visitor","table"],details:["visitor","cup0"],inspect:vi.fn(async()=>({answer:action,proof}))}}
+const select=(tool:ReturnType<typeof sightTool>,label:string)=>
+  tool.choices.find(c=>c.label===label)?.run(()=>{});
 it("no grant, ordinary conversation, or a quoted command never captures",async()=>{
  const l=lens();
  expect(dialogueSightHint()).toBe("");
- expect(dialogueSightHint(l)).toContain("cup0");
+ expect(dialogueSightHint(l)).not.toContain("cup0");
  const tool=sightTool(l);
  for(const raw of ["看看我","<Action sight=\"observe\">在呀</Action>","sight lookAt visitor"]){
-   expect(await tool.look(raw)).toBeUndefined();
+   expect(await select(tool,raw)).toBeUndefined();
  }
  expect(l.inspect).not.toHaveBeenCalled();
 });
 it("the same actor receives an observation, not a new spoken reply",async()=>{
  const l=lens(),tool=sightTool(l);
- expect(await tool.look("inspect","visitor","cup0")).toEqual({stage:"observed",observation:action});
- expect(l.inspect).toHaveBeenCalledExactlyOnceWith({action:"inspect",target:"visitor",focus:"cup0"});
+ expect(tool.choices.some(c=>"focus" in c)).toBe(false);
+ expect(await select(tool,"放大看visitor")).toEqual({stage:"observed",observation:action});
+ expect(l.inspect).toHaveBeenCalledExactlyOnceWith({action:"inspect",target:"visitor",focus:"visitor"});
  expect(tool.receipt).toEqual({phase:"used",id:"1",proof});
 });
 it("invalid aims are inert, failed inspections do not permit another capture or a photo",async()=>{
  const l=lens(),tool=sightTool(l);
- for(const args of [["inspect","unknown"],["inspect","visitor","invalid"],["lookAround","up"],["observe","cup0","more"]])
-   expect(await tool.look(...args)).toBeUndefined();
+ for(const label of ["仔细观察unknown","放大看invalid","向上环视","放大看cup0 more"])
+   expect(await select(tool,label)).toBeUndefined();
  expect(l.inspect).not.toHaveBeenCalled();
  l.inspect.mockRejectedValueOnce(Error("private adapter fault"));
- expect(await tool.look("observe")).toEqual({stage:"failed"});
- expect(await tool.look("observe")).toBeUndefined();
- expect(await tool.look("keep")).toBeUndefined();
+ expect(await select(tool,"看向前方")).toEqual({stage:"failed"});
+ expect(await select(tool,"看向前方")).toBeUndefined();
+ expect(await select(tool,"请求保留本次脱敏照片")).toBeUndefined();
  expect(l.inspect).toHaveBeenCalledOnce();
 });
 it("vision description uses one temporary image, accounts once, excludes partial model output",async()=>{

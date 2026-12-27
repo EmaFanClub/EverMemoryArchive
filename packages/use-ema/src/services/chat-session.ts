@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   actorDigest, ActorStore, ActorStoreError as ChatArchiveError,
-  type ActorAudience, type ActorMessage, type ActorStoreChat, type EmaGlobalConfig, type PersistentSessionResponse,
+  type ActorAudience, type ActorMessage, type ActorStoreChat, type EmaGlobalConfig, type WorldPost,
 } from "@prism-shadow/EverMemoryArchive";
 import {
   assertSafeId,
@@ -117,21 +117,21 @@ export function actorArchive(id: string, personasDir: string, displayName?: stri
 
 /** Both delivery paths use the same receipt identity. Old device IDs did
  * not include the world, so only match them against that world's rows. */
-function confirmedSpeech(speaker: string, world: string, channel: string, receipt: string, text: string, at: string, os?: string) {
+function confirmedSpeech(speaker: string, world: string, channel: string, receipt: string, text: string, at: string) {
   if (!receipt?.trim() || !text?.trim()) return;
   const id = "msg_c_post_" + actorDigest(JSON.stringify([world, channel, receipt]));
   const legacy = "msg_c_life_" + actorDigest(JSON.stringify([channel, receipt]));
-  const message: PersonaChatMessage = { id, role:"companion", speaker, world, channel, text, at, ...(os ? { os } : {}) };
+  const message: PersonaChatMessage = { id, role:"companion", speaker, world, channel, text, at };
   return { message, legacy };
 }
 
-/** Only the first matching foreground receipt can carry the private note. */
+/** The turn’s private expression never becomes part of a sent bubble. */
 export function appendWorldPosts(chat: PersonaChatSession, confirmed: ReceiptLookup,
-  posts: NonNullable<PersistentSessionResponse["worldPosts"]>, note: string) {
+  posts: readonly WorldPost[]) {
   const sent = new Date().toISOString();
-  for (const [i,p] of posts.entries()) {
+  for (const p of posts) {
     if (!p.channel) continue;
-    const row = confirmedSpeech(chat.personaId, p.world, p.channel, p.messageId, p.text, sent, i ? undefined : note);
+    const row = confirmedSpeech(chat.personaId, p.world, p.channel, p.messageId, p.text, sent);
     if (row && !confirmed(row.message.id, row.legacy, p.world)) chat.messages.push(row.message);
   }
 }

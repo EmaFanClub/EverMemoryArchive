@@ -104,7 +104,7 @@ it("a scoped contact may supply context, never an ACK; no route, text or sender 
   const paired=!!conversationCue(batch,!!cue.hint);
   expect(paired).toBe(true);
   const ctx=tracker.turn(scope,paired);
-  const prompt=buildWorldAgentTurnPrompt(batch,Date.now(),undefined,{contextLine:ctx.include,pairedConversation:paired});
+  const prompt=buildWorldAgentTurnPrompt(batch,Date.now(),{contextLine:ctx.include,pairedConversation:paired});
   expect(prompt).toContain("earlier sample");
   expect(prompt).not.toContain("热聊跟随消息");
   const rows=()=>{const db=new DatabaseSync(join(folder,"inbox.sqlite"),{readOnly:true});

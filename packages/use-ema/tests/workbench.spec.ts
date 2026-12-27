@@ -14,6 +14,7 @@ import {
 } from "../src/module.js";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { UseEmaPlugin } from "../src/index.js";
+import { ActorActions } from "../src/services/actor-actions.js";
 import type { BuiltinPersonaEntry } from "../src/persona-contract.js";
 import { WorldProcess } from "../src/world-client.js";
 
@@ -739,7 +740,8 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         "ema",
       );
       let appDataCalled: [string, string] | null = null;
-      (plugin as any).paths = { root: tmpRoot };
+      const config = { root: tmpRoot, host: "127.0.0.1", port: 0 };
+      (plugin as any).paths = config;
       (plugin as any).appData = {
         dataPaths: async (projectId: string, appId: string) => {
           appDataCalled = [projectId, appId];
@@ -782,6 +784,34 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
 
       try {
         expect(appDataCalled).toEqual(["default_project", "ema"]);
+        expect(plugin).not.toHaveProperty("act");
+        const rpc = async (method: string, params: object = {}) => {
+          const res = await plugin.mcp.request("http://localhost/", {
+            method: "POST",
+            headers: { accept: "application/json, text/event-stream", "content-type": "application/json" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+          });
+          expect(res.status).toBe(200);
+          return (await res.json()).result;
+        };
+        const { tools }: { tools: { name: string; inputSchema: { properties: object } }[] } = await rpc("tools/list");
+        expect(tools).toHaveLength(3);
+        expect(Object.fromEntries(tools.map(({ name, inputSchema }) =>
+          [name, Object.keys(inputSchema.properties).sort()]))).toEqual({
+          post: ["messages", "to"],
+          act: ["choice"],
+          recall: ["from", "query"],
+        });
+        // Inspect the instance reached through Hono without granting a task or faking its handler.
+        const calls = vi.spyOn(ActorActions.prototype, "call");
+        disposers.push(() => { calls.mockRestore(); });
+        const unbound = await rpc("tools/call", { name: "post", arguments: { to: "expired", messages: ["not sent"] } });
+        expect(unbound.isError).toBe(true);
+        expect(calls).toHaveBeenCalledOnce();
+        const actions = calls.mock.contexts[0] as ActorActions;
+        expect(actions.mcpUrl?.()).toBeUndefined();
+        config.port = 17001;
+        expect(actions.mcpUrl?.()).toBe("http://localhost:17001/api/ema/mcp");
         expect(fs.existsSync(path.join(appDataDir, "config.toml"))).toBe(true);
         expect(fs.existsSync(path.join(tmpRoot, "ema"))).toBe(false);
         expect(plugin.worldPluginRegistry.list().map((w) => w.worldId)).toEqual(["qqbot"]);
@@ -957,7 +987,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(prompt).toContain("当前本地时间:");
       expect(prompt).not.toContain("（1句简短的神态或动作描写）");
 
-      // Verify compileAndSyncPersona keeps only own speaker dialogues, includes forbidden_quirks & world CLI protocol,
+      // Verify compileAndSyncPersona keeps only own speaker dialogues, forbidden quirks and the task tool contract,
       // and patches system_config.yaml without losing tools or Penguin placeholders.
       const { buildWorldAgentTurnPrompt, patchCompanionSystemConfigYaml } = await import(
         "../src/module.js"
@@ -978,7 +1008,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(agentPrompt).toContain("<Input>");
       expect(agentPrompt).toContain("<World>qqbot</World>");
       expect(agentPrompt).toContain("&lt;/Message&gt;&lt;/Input&gt;");
-      expect(agentPrompt).toContain("ema world post /world/qqbot/actions/message.post");
+      expect(agentPrompt).not.toMatch(/ema world post|exec_command|--message/);
 
       const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-agentsmd-"));
       try {
@@ -991,7 +1021,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         const compiled = compileAndSyncPersona("sakana-kawaii", personasDir);
         const agentsMd = fs.readFileSync(compiled.personaAgentsMdPath, "utf8");
         expect(agentsMd).toContain("## 表达禁区（务必避免）");
-        // Operational World CLI docs live in Penguin's orthogonal `skills/ema-world/SKILL.md`
+        // World tools are documented in Penguin's separate `skills/ema-world/SKILL.md`
         // slot — NEVER duct-taped into AGENTS.md with HTML comment markers.
         expect(agentsMd).not.toContain("<!-- EMA_WORLD_PROTOCOL_START -->");
         expect(agentsMd).not.toContain("ema world post");
@@ -1007,9 +1037,8 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         );
         const skillText = fs.readFileSync(syncedSkillPath!, "utf8");
         expect(skillText).toContain("name: ema-world");
-        expect(skillText).toContain("ema world post");
-        expect(skillText).toContain("ema schedule set");
-        expect(skillText).toContain("run_subagent");
+        expect(skillText).not.toMatch(/ema world post|message\.post|--message|--voice|--image|act qq\./);
+        expect(skillText).not.toMatch(/penguin ema act|ema (?:sticker|schedule)|run_subagent|mcp__ema__(?:note|plan)/);
 
         const fakeYamlPath = path.join(tmpRoot, "system_config.yaml");
         fs.writeFileSync(
@@ -1040,8 +1069,13 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         expect(patchedYaml).toContain("mode: discard");
         expect(patchedYaml).not.toContain("mode: summarize");
         expect(patchedYaml).toContain("- name: exec_command");
+        expect(agentPrompt).not.toContain("mcp__ema__");
+        for (const guide of [skillText, patchedYaml]) {
+          for (const tool of ["post", "act", "recall"]) expect(guide).toContain("mcp__ema__" + tool);
+          expect(guide).not.toMatch(/ema world post|penguin ema act|mcp__ema__(?:note|plan)/);
+        }
 
-        // Verify parseSessionTraceTurns extracts real `ema world post` CLI replies & deferredAck InputBatcher
+        // Replay uses the confirmed World text, not the draft or the final private text.
         const { parseSessionTraceTurns, SimpleEmaInputBatcher } = await import(
           "@prism-shadow/EverMemoryArchive"
         );
@@ -1060,17 +1094,18 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
             timestamp: "2026-12-07T02:00:02Z",
             payload: {
               type: "tool_call",
-              name: "exec_command",
+              name: "mcp__ema__post",
               tool_call_id: "post-1",
-              arguments: JSON.stringify({
-                command: 'ema world post /world/qqbot/actions/message.post --channel "qqbot:c2c:u1" --message "在呢，这么晚还没睡呀"',
-              }),
+              arguments: JSON.stringify({ to: "current", messages: ["在呢，这么晚还没睡呀", "未发出的后半句"] }),
             },
           }),
           JSON.stringify({
             type: "model_msg",
-            payload: { type: "tool_call_output", tool_call_id: "post-1",
-              output: JSON.stringify({ ok: true, messageId: "sent-1" }) },
+            payload: { type: "tool_call_output", tool_call_id: "post-1", status: "completed",
+              output: JSON.stringify({
+                ok: true, world: "qqbot", channelId: "qqbot:c2c:u1", sentCount: 1, totalCount: 2,
+                messageIds: ["sent-1"], sentMessages: ["在呢，这么晚还没睡呀"], interruptedByInbound: true,
+              }) },
           }),
           JSON.stringify({
             type: "model_msg",

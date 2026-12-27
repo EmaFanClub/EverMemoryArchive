@@ -2,10 +2,10 @@ import {it,expect,vi} from "vitest";
 import {ContextPerception, SimpleEmaRouter, SqliteWorldStore, formatBatchToXml, type EmaCtx} from "@prism-shadow/EverMemoryArchive";
 import {createQQBotWorld} from "../src/index.js";
 
-function setup(accepted?:Promise<boolean>){
+function setup(accepted?:Promise<boolean>,nickname="fixture"){
  vi.useFakeTimers({toFake:["setTimeout","clearTimeout"]});
  const store=SqliteWorldStore.open(":memory:","qqbot");
- const live:string[]=[],queued:string[]=[],stages:string[]=[];
+ const live:string[]=[],queued:string[]=[],stages:string[]=[],names:string[]=[];
  const notices:unknown[]=[];
  let now=1766000000000,i=1;
  const scope={world:"qqbot",channel:"qqbot:group:ROOM",actor:"fixture"},tracker=new ContextPerception();
@@ -13,7 +13,7 @@ function setup(accepted?:Promise<boolean>){
   config:{dbPath:":memory:",appId:"fixture",transport:"passive",sandbox:true,observerToken:"fixture",
    observerContextMessages:2,observerBotUserId:"801",observerGroups:["700"],
    observerGroupMap:{ROOM:"700"},observerUserMap:{ONE:"800"}},
-  store,now:()=>now,onInbound:m=>{live.push(m.id);}
+  store,now:()=>now,onInbound:m=>{live.push(m.id);names.push(m.sender.name);}
  });
  world.bindContextPerception(m=>{
   notices.push(m);
@@ -23,7 +23,7 @@ function setup(accepted?:Promise<boolean>){
  const service=world.start({router:new SimpleEmaRouter(),inputBatcher:{push(m:{id:string}){queued.push(m.id);}}} as unknown as EmaCtx);
  function relay(text:string,id=++i,user=800,group=700,auth=true){
   world.ingestObserverPush({post_type:"message",message_type:"group",group_id:group,self_id:888,user_id:user,message_id:id,
-   time:Math.floor(now/1000),raw_message:text,sender:{nickname:"fixture"}},{authenticatedSource:auth});
+   time:Math.floor(now/1000),raw_message:text,sender:{nickname}},{authenticatedSource:auth});
  }
  const official=(content:string)=>world.handleInboundEvent({eventType:"GROUP_MESSAGE_CREATE",data:{id:"new-"+(++i),group_openid:"ROOM",
   content,author:{member_openid:"ONE"},timestamp:new Date(now).toISOString()}});
@@ -34,9 +34,23 @@ function setup(accepted?:Promise<boolean>){
   const xml=formatBatchToXml(batch,{contextLine:turn.include});
   return {xml,turn};
  }
- return {store,live,queued,stages,notices,relay,official,advance,read,
+ return {store,live,queued,stages,notices,relay,official,advance,read,names,
   close(){service.dispose();store.close();vi.useRealTimers();}};
 }
+
+it("uses the same anonymous names in group context and live follow-ups",async()=>{
+ const x=setup(undefined,"");
+ try{
+  x.relay("first",11,91001234);x.relay("second",12,91001235);
+  const {xml}=await x.read(await x.official("now"));
+  const names=Array.from(xml.matchAll(/sender="([^"]+)"/g),m=>m[1]);
+  expect(new Set(names).size).toBe(2);
+  expect(xml).not.toMatch(/91001234|91001235/);
+  await x.advance(1200);
+  x.relay("later",13,91001234);await x.advance(1200);
+  expect(x.names[1]).toBe(names[0]);
+ }finally{x.close();}
+});
 
 it("closed relay is a passive observation, not an input, a wake or permission; only real lines handed off are credited",async()=>{
  const x=setup();

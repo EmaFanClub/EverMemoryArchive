@@ -190,6 +190,8 @@ export class FakeQqBotWorld extends EmaWorld {
 
           return {
             ok: true,
+            messageId: id,
+            channelId,
             id,
             channel: channelId,
             message: rec.message,

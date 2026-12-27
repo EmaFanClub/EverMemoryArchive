@@ -1,3 +1,4 @@
+import { readingChoices } from "../src/services/media-choices.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -77,7 +78,7 @@ const event = {
   publicShelf: true,
 };
 const prompt = (discoveries: (typeof first)[], extra = {}) =>
-  buildWorldIdleWakeupPrompt({ ...event, discoveries, ...extra }, t, undefined, id);
+  buildWorldIdleWakeupPrompt({ ...event, discoveries, ...extra }, t);
 
 describe("an actor can pick up one thread on its own time", () => {
   it("offers direct actions, not fake reads, including on an unanswered day", () => {
@@ -85,7 +86,9 @@ describe("an actor can pick up one thread on its own time", () => {
       w = readingWindow(d, pin, [first, second], t);
     const p = prompt(w.cards);
     expect(p).toContain("&lt;Test&gt;");
-    expect(p).toContain("&page=" + w.cards[0].page);
+    expect(p).not.toContain(w.cards[0].page);
+    expect(p).not.toContain(first.url);
+    expect(p).not.toContain("/world/personal/discoveries");
     expect(p).toContain("不要追问");
     expect(p).not.toContain(first.excerpt);
     for (const extra of [
@@ -98,7 +101,7 @@ describe("an actor can pick up one thread on its own time", () => {
       { initiative: undefined },
       { publicShelf: false },
     ]) {
-      expect(prompt(w.cards, extra)).not.toContain("&page=");
+      expect(prompt(w.cards, extra)).not.toContain("&lt;Test&gt;");
     }
     w.close(true);
     expect(existsSync(join(d, "reading.sqlite"))).toBe(false);
@@ -183,14 +186,11 @@ describe("an actor can pick up one thread on its own time", () => {
     expect(lookup(pin.world, "other")).toBeUndefined();
     expect(lookup(pin.world, pin.channelId, t + 50 * hour)).toBeUndefined();
     const ticket = lookup()!;
-    const p = buildWorldAgentTurnPrompt([], at, undefined, {
+    const p = buildWorldAgentTurnPrompt([], at, {
       dialogue: "native",
       initiative: "outgoing",
-      publicShelf: true,
-      personaId: id,
-      recentReading: ticket.id,
     });
-    expect(p).toContain("&recent=" + ticket.id);
+    expect(p).not.toContain("/world/personal/discoveries");
     expect(p).not.toContain(first.title);
     expect(recalledPages(d, pin, ticket.id, [second], at)).toEqual([]);
     expect(recalledPages(d, pin, ticket.id, [first, second], at)).toMatchObject([
@@ -201,7 +201,27 @@ describe("an actor can pick up one thread on its own time", () => {
     expect(recalledPages(d, pin, ticket.id, [first], at)).toBeUndefined();
     expect(getTrajectory(d, id, pin, 4, at).events).toHaveLength(1);
   });
-  it("serves only the selected excerpt through the real hub; listing and recalling are not opens", async () => {
+  it("offers only bound pages and checks the live action before requesting or returning data", async () => {
+    const w = readingWindow(dir(), pin, [first, { ...second, excerpt: "" }]);
+    let calls = 0;
+    const request = async () => {
+      calls++;
+      return { ok: true, externalData: true, excerptOnly: true, item: first };
+    };
+    try {
+      expect(readingChoices(id, w.cards, undefined)).toEqual([]);
+      const choices = readingChoices(id, w.cards, undefined, request);
+      expect(choices).toHaveLength(1);
+      const expired = () => { throw Error("expired"); };
+      await expect(choices[0].run(expired)).rejects.toThrow("expired");
+      expect(calls).toBe(0);
+      await expect(choices[0].run(() => { if (calls) expired(); })).rejects.toThrow("expired");
+      expect(calls).toBe(1);
+    } finally {
+      w.close(false);
+    }
+  });
+  it("uses the real hub for act; only opening the selected excerpt earns a receipt", async () => {
     const d = dir(),
       base = join(d, "..");
     const now = Date.now();
@@ -230,11 +250,27 @@ describe("an actor can pick up one thread on its own time", () => {
       (hub.router as SimpleEmaRouter).app.request(
         "/world/personal/discoveries?persona=demo" + suffix,
       );
+    const request = async (route: string, init: RequestInit) => {
+      const response = await hub.router.app.request(route, init);
+      if (!response.ok) throw Error("Unavailable: " + route);
+      return response.json();
+    };
+    const check = () => {};
     try {
+      const choices = readingChoices(id, w.cards, undefined, request);
+      expect(choices).toHaveLength(2);
       expect((await get("")).status).toBe(200);
       expect((await get("&page=unknown")).status).toBe(404);
       expect(existsSync(join(d, "reading.sqlite"))).toBe(false);
       const suffix = "&page=" + w.cards[0].page;
+      const opened = await choices[0].run(check);
+      expect(opened).toMatchObject({
+        stage: "completed", externalData: true, excerptOnly: true,
+        items: [{ title: first.title, excerpt: first.excerpt }],
+      });
+      for (const hidden of [w.cards[0].page!, first.url, second.excerpt, id, "/world/"])
+        expect(JSON.stringify([choices, opened])).not.toContain(hidden);
+      expect(await choices[0].run(check)).toBeUndefined();
       const response = await get(suffix);
       expect(response.headers.get("cache-control")).toBe("no-store");
       expect(await response.json()).toMatchObject({
@@ -244,10 +280,19 @@ describe("an actor can pick up one thread on its own time", () => {
       });
       w.close(true);
       expect((await get(suffix)).status).toBe(404);
+      expect(await choices[1].run(check)).toBeUndefined();
       const recall = recallWindow(d, pin, pin.world, pin.channelId)!;
-      const found = await get("&recent=" + recall.id);
-      expect(await found.json()).toMatchObject({ items: [{ title: first.title }] });
+      const recent = readingChoices(id, [], recall.id, request);
+      expect(recent).toHaveLength(1);
+      const found = await recent[0].run(check);
+      expect(found).toMatchObject({
+        stage: "completed", items: [{ title: first.title, excerpt: first.excerpt, openedAt: expect.any(String) }],
+      });
+      for (const hidden of [recall.id, first.url, second.excerpt, id, "/world/"])
+        expect(JSON.stringify([recent, found])).not.toContain(hidden);
+      const stale = readingChoices(id, [], recall.id, request);
       recall.close();
+      expect(await stale[0].run(check)).toBeUndefined();
       expect(getTrajectory(d, id, pin, 4).weeks.at(-1)?.page).toBe(1);
     } finally {
       w.close(false);

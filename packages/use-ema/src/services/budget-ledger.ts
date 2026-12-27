@@ -214,7 +214,7 @@ export async function pricedModel(dataRoot: string, cfg: EmaGlobalConfig, id: st
   // Preserve the existing reservation floor, not a claim that a warm session
   // has no history. Charge the actual uncached, cached and output counts.
   const hold = (16384 * Math.max(price.cache_write, price.cache_read) + 1024 * price.output) / 1e6;
-  return { model: {provider:model.provider,model_id:model.model_id}, price, hold };
+  return { config, model: {provider:model.provider,model_id:model.model_id}, price, hold };
 }
 
 // Reserve immediately before submission, not when a World changes. Meter

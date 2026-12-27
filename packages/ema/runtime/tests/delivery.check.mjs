@@ -97,7 +97,7 @@ for (const phase of ["opening","submitting"]) test("old "+phase+" checkpoint is 
   } finally { await actor.close(); }
 });
 
-for(const scenario of ["phone","computer","revoked","already-posted","task-lost","silent","no-choice","no-grant","bad-id",
+for(const scenario of ["phone","both","computer","revoked","second-selection","task-lost","silent","no-choice","no-grant","bad-id",
   "restart","lost-ack","blocked","busy","during-observation","after-selection","already-answered","during-open","before-post","lost-proof",
   "grant-lost-at-commit","expired","occupied","route-drift","archive-failure","wrong-channel","empty-id"]){
   test("only a committed device request and its own ACK count: "+scenario,async t=>{
@@ -111,6 +111,7 @@ for(const scenario of ["phone","computer","revoked","already-posted","task-lost"
     const via=scenario==="computer"?"computer":"phone";
     const profile=structuredClone(cfg),secret="只在心里记下的雨声";
     let grant=scenario==="no-grant"?null:{actor:id,pin,anytime:true};
+    const present=scenario==="phone" || scenario==="both", local="我先回一条消息。";
     const speech=scenario==="phone"?"我想在家看电影。":"想和你去看看潮汐。";
     const route=privateChannel(id,()=>grant,()=>profile,async (method,path,body)=>{
       if (method==="GET") {
@@ -139,35 +140,39 @@ for(const scenario of ["phone","computer","revoked","already-posted","task-lost"
         if (scenario==="archive-failure") throw Error("disk");
       };
     });
-    const observe=async ({event,offers,facts,act})=>{
+    const observe=async view=>{
+      const {event,offers,facts,act}=view;
       calls++;
-      assert.equal(event,scenario==="phone"?"presence":"clock");
+      assert.equal(event,present?"presence":"clock");
       assert.ok(facts.habitat);
-      if (scenario==="no-grant") assert.ok(!offers.some(o=>o.id.startsWith("qq.")));
-      else assert.ok(offers.some(o=>o.id==="qq."+via));
-      const choice=scenario==="bad-id"?"qq.other":"qq."+via;
-      if (scenario==="during-observation") {
+      const target=view.recipient?.targets.find(t=>t.label.includes(via==="phone"?"手机":"电脑"));
+      assert.equal(!!target,scenario!=="no-grant");
+      assert.ok(!offers.some(o=>o.id.startsWith("qq.")));
+      if (scenario==="bad-id") {
+        assert.equal((await act("qq.phone")).stage,"rejected");
+      } else if (scenario==="during-observation") {
         incoming();
-        assert.deepEqual(await act(choice,speech),{stage:"rejected",reason:"unavailable"});
-        assert.deepEqual((await act()).offers,offers.filter(o=>!o.id.startsWith("qq.")));
-      } else if (scenario==="phone") {
+        assert.deepEqual(target.post(speech),{stage:"rejected",reason:"unavailable"});
+        assert.deepEqual(view.current().offers,offers);
+      } else if (present) {
         assert.ok(offers.some(o=>o.id==="room.glance"));
         assert.ok(facts.onMind.some(x=>x.wish===secret));
-        assert.deepEqual(await act(choice,"密钥 abc"),{stage:"rejected",reason:"message"});
+        assert.deepEqual(target.post("密钥 abc"),{stage:"rejected",reason:"message"});
         assert.ok(route.accepts(secret));
-        assert.deepEqual(await act(choice,secret),{stage:"rejected",reason:"message"});
-        assert.deepEqual(await act(choice,speech),{id:choice,stage:"queued"});
-      } else if (!["no-choice","no-grant"].includes(scenario)) await act(choice,scenario==="silent"?"":speech);
+        assert.deepEqual(target.post(secret),{stage:"rejected",reason:"message"});
+        assert.deepEqual(target.post(speech),{stage:"queued"});
+      } else if (!["no-choice","no-grant"].includes(scenario)) target.post(scenario==="silent"?"":speech);
       if (scenario==="after-selection") incoming();
       if (scenario==="grant-lost-at-commit") grant=null;
       if (scenario==="task-lost") throw Error("SSE lost before commit");
-      return {speech,postAttempted:scenario==="already-posted",usage:{cache_read:0,cache_write:80,output:9}};
+      if (scenario==="second-selection") assert.equal(target.post(speech).stage,"rejected");
+      return {speech:scenario==="both"?local:"",usage:{cache_read:0,cache_write:80,output:9}};
     };
     let l=await fixture({now,clock,observe});
     const state=()=>JSON.parse(readFileSync(l.store,"utf8"));
     try {
       l.channel=route;
-      if (scenario==="phone") {
+      if (present) {
         l.lingering={w1:{kind:"wish",born:noon-1,text:secret}};
         assert.ok((await l.signal({op:"near",client:randomUUID(),revision:l.habitat.revision,cue:"near",
           ambient:true,visitor:{seat:"away",activity:"free"}},now)).ok);
@@ -175,6 +180,7 @@ for(const scenario of ["phone","computer","revoked","already-posted","task-lost"
       await l.decide(now);
       assert.equal(posts,0);
       if (scenario==="phone") assert.ok(!l.contact.effect);
+      if (scenario==="both") assert.equal(l.contact.reply(l,now).remark,local);
       if (scenario!=="task-lost") assert.equal(l.errors,0);
       assert.ok(!JSON.stringify(state()).includes(speech));
       assert.ok(!JSON.stringify(l.view).includes(speech));
@@ -184,7 +190,7 @@ for(const scenario of ["phone","computer","revoked","already-posted","task-lost"
         assert.equal(page(l.home,now).rows[0].status,scenario==="during-observation"?"ok":"expired");
         return;
       }
-      if (["silent","no-choice","bad-id","no-grant","already-posted","task-lost"].includes(scenario)) {
+      if (["silent","no-choice","bad-id","no-grant","task-lost"].includes(scenario)) {
         assert.equal(state().outbound,null);
         assert.ok(!l.delivery);
         assert.ok(!l.lineAttempt);
@@ -221,7 +227,7 @@ for(const scenario of ["phone","computer","revoked","already-posted","task-lost"
         l.channel=route;
       }
       await l.tick(now+=45);
-      const success=["phone","computer","archive-failure"].includes(scenario);
+      const success=["phone","both","computer","second-selection","archive-failure"].includes(scenario);
       const uncertain=["lost-ack","wrong-channel","empty-id"].includes(scenario);
       const submitted=success||uncertain||scenario==="blocked";
       assert.equal(posts,Number(submitted));

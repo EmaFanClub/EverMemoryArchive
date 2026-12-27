@@ -246,7 +246,6 @@ describe("places: input world, destinations and actor are independent", () => {
         initiative: "outgoing",
         targetWorld: pin.world,
         targetChannelId: pin.channelId,
-        targetScope: pin.scope,
         canPostProactive: true,
         hoursSinceLastUserMessage: 1,
         policyReason: "ok",
@@ -254,8 +253,8 @@ describe("places: input world, destinations and actor are independent", () => {
       now,
     );
     expect(prompt).not.toMatch(/找他|想他|他的兴趣/);
-    expect(prompt).toContain("--proactive");
-    const r = buildWorldAgentTurnPrompt([event("hi")], now, undefined, {
+    expect(prompt).toContain('CanPostProactive allowed="true"');
+    const r = buildWorldAgentTurnPrompt([event("hi")], now, {
       placeReceipts: ["<note>"],
     });
     expect(r).toContain("<PlaceReceipt>&lt;note&gt;</PlaceReceipt>");

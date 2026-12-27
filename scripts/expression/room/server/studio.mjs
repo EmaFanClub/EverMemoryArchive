@@ -139,7 +139,7 @@ async function postOnHost(residentId,service,projectHistory,scan) {
     const {state,say}=result;
     const replay=op!=="send"||result.recovered;
     const value=state==="done" && typeof say==="string" && say.length<=6000
-      ? {state,say,...(replay?{recovered:true}:{eyes:result.eyes,motion:result.motion,delivery:result.delivery,voiceId:result.voiceId})}
+      ? {state,say,...(replay?{recovered:true}:{eyes:result.eyes,motion:result.motion,voiceId:result.voiceId})}
       : {state:["missing","working","failed","invalid","retired","conflict","uncertain"].includes(state)?state:"unknown"};
     process.stdout.write(JSON.stringify(value)+"\n");
   } catch {
@@ -375,7 +375,7 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
         if (typeof say === "string" && say.length <= 6000 && (say.trim() || result?.state==="done")) {
           if(result?.recovered)return {ok:true,id:x.id,say,recovered:true,sceneChanged:true};
           const voice = say && result?.voiceId && register?.(x.client, x.id, { messageId: result.voiceId });
-          const motion = cleanMotion(view,result?.motion,result?.delivery);
+          const motion = cleanMotion(view,result?.motion);
           return { ok: true, id: x.id, say, ...(eyes?{eyes}:{}), ...(voice ? { voice: true } : {}), ...(motion ? {motion} : {}) };
         }
       } catch { /* do not echo SSH, provider or persona errors */ }

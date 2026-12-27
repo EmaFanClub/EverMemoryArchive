@@ -1,5 +1,5 @@
 import { encounter } from "./shared-turn.js";
-import { routePosts, conversationCue } from "./inbox-receipts.js";
+import { conversationCue } from "./inbox-receipts.js";
 import { runForeground } from "./actor-runner.js";
 import type { ReadingPlan } from "./reading-plan.js";
 import { resolveActorContext, type ActorContext, type ActorOptions } from "./actor-context.js";
@@ -7,8 +7,8 @@ export { computeAgentsStylePrefixHash } from "./actor-context.js";
 import * as path from "node:path";
 import {
   EmaConversationFlowTracker,
-  normalizeFriendlySpeakerName,
-  stickerDrawerTags,
+  worldSpeaker,
+  type DiscoveryCard,
   isDiscoveryWindow,
   receivePlaceGuidance,
   dialogueForRoute,
@@ -19,15 +19,18 @@ import {
   type ContextTurn,
   type EmaInput,
   type PersistentSessionResponse,
+  postWorldMessages, type WorldPost,
   type IdleWakeupActorSessionInput,
   type IdleWakeupActorSessionOutcome,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, getPersonasDir } from "../shared.js";
 import { recallWindow } from "./reading.js";
+import { readingChoices } from "./media-choices.js";
 import { noteTurn, type TurnMeta } from "./trajectory-store.js";
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
 import {
-  enqueueCompanionTurn, appendWorldPosts, type PersonaChatMessage,
+  enqueueCompanionTurn, appendWorldPosts, chatStore, type PersonaChatMessage,
+  type PersonaChatSession, type ReceiptLookup,
 } from "./chat-session.js";
 
 export const sharedConversationFlowTracker = new EmaConversationFlowTracker();
@@ -51,7 +54,7 @@ export function receivedMessage(item: EmaInput, now: number, index = 0): Persona
 }
 
 type Observation = Omit<TurnMeta, "started" | "ended" | "failed" | "posted">;
-type InboundStage = (stage:"submitted"|"returned"|"posted"|"phone")=>void;
+type InboundStage = (stage:"submitted"|"returned"|"posted"|"uncertain"|"phone")=>void;
 
 /** Defer, idle and arrivals differ in what was observed, not how a turn
  * runs or what counts as speech. Only a matching World receipt can speak. */
@@ -59,29 +62,61 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   prompt: string;
   shared: ReturnType<typeof encounter>;
   batch?: readonly EmaInput[];
+  original?: readonly EmaInput[];
+  discoveries?: readonly DiscoveryCard[];
+  recent?: string;
   images?: string[];
   context?: ContextTurn;
   inboundStage?: InboundStage;
+  post: "reply" | "proactive" | false;
 }) {
   const { world, channel } = meta;
   const started = Date.now();
   let turnResult: Awaited<ReturnType<typeof runForeground>> | undefined;
-  let posts: ReturnType<typeof routePosts> = [];
-  function onWorldPosts(receipts: PersistentSessionResponse["worldPosts"]) {
-    const first = !posts.length;
-    posts = routePosts(receipts, world, channel);
-    if (first && posts.length) turn.inboundStage?.("posted");
+  const posts: WorldPost[] = [];
+  const request = !meta.preview && turn.post && ctx.actions?.requestWorld;
+  function append(chat: PersonaChatSession, confirmed: ReceiptLookup) {
+    chat.messages.push(...(turn.batch ?? []).map((item, i) => receivedMessage(item, started, i)));
+    appendWorldPosts(chat, confirmed, posts);
   }
   try {
     turnResult = await runForeground(ctx, {
-      audience:{world,channel}, prompt:turn.prompt, actions:()=>turn.shared.act,
+      audience:{world,channel}, prompt:turn.prompt, batch: turn.original,
+      choices: [
+        ...turn.shared.choices,
+        ...readingChoices(ctx.safeId, turn.discoveries ?? [], turn.recent, ctx.actions?.requestWorld),
+      ],
+      reply:request ? async (messages, check) => {
+        let handedOff = false;
+        const result = await postWorldMessages((path, init) => {
+          check();
+          const response = request(path, init);
+          if (init.method === "POST") handedOff = true;
+          return response;
+        }, { world, channel, messages, proactive:turn.post === "proactive" || undefined }, post => {
+          posts.push(post);
+          if (posts.length === 1) turn.inboundStage?.("posted");
+        });
+        // A lost first receipt is not permission to repeat a possible send.
+        if (handedOff && result.uncertain && !posts.length) turn.inboundStage?.("uncertain");
+        const { pendingInbound, remainingMessages, ...receipt } = result;
+        return receipt;
+      } : undefined,
       transient: turn.batch?.some(item => item.attachments?.some(a => a.localPath || a.fileDataBase64 || a.transcript)),
     }, {
-      images:turn.images, onWorldPosts,
+      images:turn.images,
       onSubmitted() { turn.context?.submitted(); turn.inboundStage?.("submitted"); },
     });
-    onWorldPosts(turnResult.res.worldPosts);
     turn.inboundStage?.("returned");
+  } catch (error) {
+    // A lost model stream cannot undo an acknowledged bubble. Preserve the
+    // exchange in the same generation, without advancing the failed session.
+    if (posts.length) chatStore(ctx.directory).update(ctx.chat, (chat, confirmed) => {
+      append(chat, confirmed);
+      chat.updatedAt = new Date().toISOString();
+      return true;
+    });
+    throw error;
   } finally {
     turn.context?.settled(!!turnResult);
     const res = turnResult?.res;
@@ -89,16 +124,13 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
       posted: posts.length }, res?.toolCalls);
   }
   const { res, commit } = turnResult;
-  turn.shared.finish(res);
-  const log = commit((chat, confirmed) => {
-    chat.messages.push(...(turn.batch ?? []).map((item, i) => receivedMessage(item, started, i)));
-    appendWorldPosts(chat, confirmed, posts, turnResult.note);
-  });
+  turn.shared.finish(posts);
+  const log = commit(append);
   // Session handles are for the transport. D0 follows the log even after a cold restart.
-  return { res, posts, actorSessionId: log.actorSession!.id };
+  return { res: { ...res, text: posts.map(p => p.text).join("\n") }, posts, actorSessionId: log.actorSession!.id };
 }
 
-function dispatchResult(personaId: string, res?: PersistentSessionResponse, actorSessionId = "") {
+function dispatchResult(personaId: string, res?: Pick<PersistentSessionResponse, "sessionId" | "text" | "toolCallsCount">, actorSessionId = "") {
   return {
     personaId, actorSessionId,
     sessionId: res?.sessionId ?? "",
@@ -129,10 +161,9 @@ async function defer(
 ) {
   const ctx = await resolveActorContext(personaId, personasDir, options);
   const nowMs = Date.now();
-  const explicitWorldUrl = process.env.EMA_WORLD_URL?.trim() || undefined;
   const prompt = buildWorldDeferElapsedPrompt(
     { ...event, ...dialogueForRoute(options?.globalCfg, ctx.safeId, event.world, event.channelId) },
-    nowMs, explicitWorldUrl);
+    nowMs);
 
   const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
     event.world,event.channelId,nowMs,[],false,options?.runtime?.actors);
@@ -140,7 +171,7 @@ async function defer(
     world: event.world, channel: event.channelId, kind: "defer",
     received: 0, shown: 0, preview: false,
   }, {
-    shared, prompt: prompt + shared.hint,
+    shared, prompt: prompt + shared.hint, post: "reply",
   });
 
   return dispatchResult(ctx.safeId, res, actorSessionId);
@@ -159,24 +190,17 @@ async function idle(
   const ctx = await resolveActorContext(personaId, personasDir, options);
 
   const nowMs = Date.now();
-  const explicitWorldUrl = process.env.EMA_WORLD_URL?.trim() || undefined;
   const route = dialogueForRoute(options?.globalCfg, ctx.safeId, event.targetWorld, event.targetChannelId);
   const drawer = route.stickerDrawer && route.dialogue === "native" && !event.preview;
   // Resolve once after host awaits. An edit while advisers were working must
   // neither expose old choices nor consume their reading trail.
-  const sample = drawer && route.initiative === "outgoing" && isDiscoveryWindow(event) ? event.sample : undefined;
+  const browsing = route.dialogue === "native" && route.initiative === "outgoing" && isDiscoveryWindow(event);
+  const sample = drawer && browsing ? event.sample : undefined;
   const discoveries = options?.reading
-    ? (route.dialogue === "native" && route.initiative === "outgoing" && route.publicShelf
+    ? (browsing && route.publicShelf
        ? options.reading.take(ctx.directory, event, ctx.origin) : [])
     : event.discoveries;
-  const prompt = buildWorldIdleWakeupPrompt(
-    { ...event, ...route, discoveries,
-      ...(drawer ? { stickerTags: stickerDrawerTags(ctx.directory) } : {}),
-    },
-    nowMs,
-    explicitWorldUrl,
-    ctx.safeId,
-  );
+  const prompt = buildWorldIdleWakeupPrompt({ ...event, ...route, discoveries }, nowMs);
 
   const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
     event.targetWorld,event.targetChannelId,nowMs,[],!!event.preview,options?.runtime?.actors);
@@ -186,7 +210,8 @@ async function idle(
     reaction: Boolean(sample),
     wakeId: event.dueSelfSchedule ? `wakeup_${event.dueSelfSchedule.id}_${event.nowMs}` : `wakeup_${event.nowMs}`,
   }, {
-    shared, prompt: prompt + shared.hint,
+    shared, prompt: prompt + shared.hint, post: event.canPostProactive === true ? "proactive" : false,
+    discoveries: browsing && route.publicShelf ? discoveries : undefined,
     images: sample ? [sample.image] : undefined,
   });
   const postedBubbles = posts.map(p => p.text).filter(Boolean);
@@ -226,9 +251,7 @@ async function idle(
 
 /**
  * Delivers an RFC-0001 `<Input>` XML batch into the companion's persistent Penguin Agent Session.
- * The Actor keeps its session across turns,
- * executes `ema world post` directly to reply (or send multiple bubbles / schedule delayed
- * messages via background commands), and never scrapes plain text to auto-send.
+ * Only the bound post tool can speak to the current route. A final answer stays private.
  */
 async function inbound(
   personaId: string,
@@ -259,7 +282,6 @@ async function inbound(
 
   const ctx = await resolveActorContext(safeId, personasDir, options);
   const nowMs = Date.now();
-  const explicitWorldUrl = process.env.EMA_WORLD_URL?.trim() || undefined;
 
   let effectiveBatch: ReadonlyArray<EmaInput> = batch;
   let inlineImageUrls: string[] = [];
@@ -293,8 +315,8 @@ async function inbound(
   });
 
   const normalizedBatch: ReadonlyArray<EmaInput> = effectiveBatch.map((item) => {
-    const name = normalizeFriendlySpeakerName(item.sender?.name, ctx.protagonistName);
-    return name === item.sender?.name ? item : { ...item, sender: { ...item.sender, name } };
+    const name = worldSpeaker(item.world, item.partId, item.sender.id, item.sender.name);
+    return name === item.sender.name ? item : { ...item, sender: { ...item.sender, name } };
   });
 
   const route = dialogueForRoute(options?.globalCfg, ctx.safeId, primaryWorld, primaryChannel);
@@ -314,15 +336,11 @@ async function inbound(
     primaryWorld,primaryChannel,nowMs,batch,false,options?.runtime?.actors);
   const cue=conversationCue(batch,!!shared.hint);
   const context=options?.perception?.turn({actor:ctx.safeId,world:primaryWorld,channel:primaryChannel},!!cue);
-  const prompt = buildWorldAgentTurnPrompt(normalizedBatch, nowMs, explicitWorldUrl, {
+  const prompt = buildWorldAgentTurnPrompt(normalizedBatch, nowMs, {
     ...route,
     pairedConversation:!!cue,contextLine:context?.include,
-    recentReading: lookup?.id,
     placeReceipts,
-    ...(route.stickerDrawer && route.dialogue === "native"
-      ? { stickerTags: stickerDrawerTags(ctx.directory) } : {}),
     inlineImagesCount: inlineImageUrls.length,
-    personaId: ctx.safeId,
     flowState,
     pendingSelfSchedules: options?.pendingSelfSchedules,
   });
@@ -333,7 +351,8 @@ async function inbound(
     received: normalizedBatch.length, shown: 0, preview: false,
   }, {
     shared, prompt: prompt + cue + shared.hint + (contact?.hint ?? ""),
-    batch: normalizedBatch, images: inlineImageUrls,
+    post: contact?.canReply === false ? false : "reply",
+    batch: normalizedBatch, original: batch, images: inlineImageUrls, recent: lookup?.id,
     context, inboundStage: options?.inboundStage,
   }).finally(() => { contact?.close(); lookup?.close(); });
   sharedConversationFlowTracker.recordCompanionTurn({

@@ -1,10 +1,15 @@
 import type {ActorBinding, ActorEvent, WorldObjectRef} from "@prism-shadow/EverMemoryArchive";
 
 export type ContactTarget = {world:string; channel:string; outgoing:boolean};
+export type ActionReceipt = {stage:string;id?:string;reason?:string};
 export type WorldObservation = {
   valid?():boolean; submitted?():void;
-  recipient?():ContactTarget | undefined;
-  act(id:string,...args:string[]):Promise<unknown>;
+  recipient?:{
+    current():ContactTarget | undefined;
+    targets:{label:string;post(text:string):ActionReceipt}[];
+  };
+  current?():{offers:WorldObjectRef[];receipt?:ActionReceipt}|undefined;
+  act(id:string):Promise<ActionReceipt>;
   event:ActorEvent; offers:WorldObjectRef[]; contact?:string; facts?:unknown;
 };
 export type ActorPort = {
@@ -20,7 +25,7 @@ export type ActorPort = {
 };
 
 export function startActor(home:string, binding:ActorBinding, observe:(view:WorldObservation)=>Promise<{
-    speech?:string; note?:string; postAttempted?:boolean;
+    speech?:string; note?:string;
   }>, active:()=>boolean, report:(status:{activity:string;nextAt:number;attention:string;reason?:string})=>void,
   fail:(reason:string)=>void, openScene:Function, channel?:unknown, idleUntil?:(now:number)=>number
 ):Promise<ActorPort & {close():Promise<void>}>;

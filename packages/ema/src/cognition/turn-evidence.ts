@@ -90,7 +90,8 @@ export function liveItem(
     t.channel && previous.channel === t.channel && t.sender && previous.sender === t.sender
   ));
   return {
-    origin: "live", turnId, sceneId, turnIndexInScene: index + 1, inputText,
+    origin: "live", turnId, sceneId, turnIndexInScene: index + 1,
+    ...(t.speech ? {speech:t.speech, inputText:t.inputText} : {inputText}),
     ...(adjacent ? { sameSourceAsPrevious: true } : {}),
     predictedOS: t.latentOS, committedOS: t.latentOS,
     predictedAction: t.actionText, gtActionText: t.actionText,

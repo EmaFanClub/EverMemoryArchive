@@ -66,15 +66,12 @@ export interface EmaWorldCompanionDispatchRequest {
   preferredPersonaId?: string;
 }
 
-/** Who owns the reply. This is not a queue, execution, or platform delivery receipt. */
+/** Dispatch selects the recipient; it neither authorizes a send nor confirms delivery. */
 export interface EmaWorldCompanionDispatchResult {
   personaId: string;
-  /** Reply content for adapters handling delivery themselves; empty in managed mode. */
+  /** Legacy field, empty in managed mode. QQ sends only explicit message.post actions. */
   replyText: string;
-  /**
-   * When true, the host takes responsibility for any reply. The adapter must
-   * not send `replyText`. The hosted responder returns before the actor runs.
-   */
+  /** The host handles the conversation, not evidence of queueing or actor execution. */
   handledByAgent?: boolean;
   sessionId?: string;
   toolCallsCount?: number;

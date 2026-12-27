@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { actorDigest, sharedRoute, type EmaGlobalConfig, type EmaInput } from "@prism-shadow/EverMemoryArchive";
+import type { ActorPort } from "../src/services/actor-host.js";
 import { responseAccess } from "../src/services/inbox-receipts.js";
 import { readQQScreen } from "../src/services/qq-screen.js";
 import { contactFor } from "../src/services/shared-turn.js";
@@ -23,9 +24,7 @@ function config(personasDir:string) {
   } as unknown as EmaGlobalConfig;
 }
 
-it("the plugin reads the managed device from this actor's grant, not an installed script",async()=>{
-  const dir=mkdtempSync(join(tmpdir(),"ema-screen-"));
-  try {
+function managed(dir:string){
     const role=join(dir,id), root=join(dir,"spaces"), key=actorDigest(role), space=join(root,key);
     const actors={status:()=>({state:"online" as const}),space:()=>root,port:()=>undefined,ownsClock:()=>true};
     const cfg=config(dir), begin=Date.now()-1000;
@@ -35,6 +34,66 @@ it("the plugin reads the managed device from this actor's grant, not an installe
     const write=(file:string,data:object)=>writeFileSync(join(space,file),JSON.stringify(data),{mode:0o600});
     write("grant.json",grant);
     write("shared-access.json",{...grant,route:sharedRoute(contactFor("qqbot",channel,id,cfg)!),since:begin-1});
+    return {role,space,actors,cfg,begin,grant,write};
+}
+
+it("reuses the live QQ device or the first World offer without requiring an actor choice",async()=>{
+  const dir=mkdtempSync(join(tmpdir(),"ema-reply-"));
+  try {
+    const {role,actors,cfg,begin,grant,write}=managed(dir);
+    const publish=(media:readonly string[],device?:object)=>write("experience.json",{...grant,at:begin,current:{},writer:true,media,device});
+    const phases:string[]=[];
+    const port={directory:role,source:grant.source,async world(request:object){
+      const {via,phase}=(request as {session:{via:string;phase:string}}).session;
+      const device={world:"qqbot",via,phase,begin,until:begin+33000};
+      phases.push(via+":"+phase);
+      publish([],device); // Opening and using the device occupies it.
+      return {ok:true,delay:0,device};
+    }} as ActorPort;
+    const access=responseAccess(()=>({personaId:id,latestCfg:cfg}),dir,{...actors,port:()=>port});
+    const gate=access.bind("qqbot");
+    const start=()=>access.begin(id,[{id:"sample",world:"qqbot",partId:channel,
+      sender:{id:"official",name:"Fixture"},content:"你好",timestamp:begin}],vi.fn());
+    const held={world:"qqbot",via:"computer",phase:"posted",begin,until:begin+26000};
+    for(const [media,device,expected] of [
+      [["phone","computer"],undefined,"phone"],
+      [["computer","phone"],undefined,"computer"],
+      [["phone","computer"],held,"computer"],
+      [["phone"],held,"phone"],
+      [["phone","computer"],{...held,until:begin+1},"phone"],
+    ] as const){
+      publish(media,device);
+      const turn=start();
+      expect(turn.canReply).toBe(true);
+      expect(turn.hint).not.toMatch(/via|phone|computer|QQ 设备|mcp__ema/);
+      const action=await gate.prepare(channel,true);
+      expect(gate.available(channel)&&action.valid()).toBe(true);
+      expect(phases).toEqual([expected+":opening",expected+":active"]);
+      await action.posted();
+      expect(phases.pop()).toBe(expected+":posted");
+      phases.length=0;
+      turn.close();
+      expect(action.valid()).toBe(false);
+    }
+    publish(["phone"]);
+    const turn=start();
+    await expect(gate.prepare(channel,false)).rejects.toThrow("open window");
+    await expect(gate.prepare(channel,true,"computer")).rejects.toThrow("No available reply device");
+    publish([],held);
+    await expect(gate.prepare(channel,true)).rejects.toThrow("No available reply device");
+    turn.close();
+    const busy=start();
+    expect(busy.canReply).toBe(false);
+    await expect(gate.prepare(channel,true)).rejects.toThrow("No available reply device");
+    expect(phases).toEqual([]);
+    busy.close();
+  } finally {rmSync(dir,{recursive:true,force:true});}
+});
+
+it("the plugin reads the managed device from this actor's grant, not an installed script",async()=>{
+  const dir=mkdtempSync(join(tmpdir(),"ema-screen-"));
+  try {
+    const {space,actors,cfg,begin,grant,write}=managed(dir);
     write("experience.json",{...grant,at:begin,device:{world:"qqbot",via:"phone",phase:"active",begin,until:begin+33000}});
     const live={configured:true,gatewayState:"ready",appId:"example",defaultPersona:id};
     const page={world:"qqbot",channelId:channel,items:[]};
@@ -97,7 +156,8 @@ it.skipIf(process.platform !== "linux")("reads the bound QQ conversation only on
       expect(turn.hint).toContain("正在休息");
       expect(turn.hint).toContain("不是镜头画面");
       expect(turn.hint).not.toMatch(/sofaWindow|沙发|Synthetic|Fixture|花开了吗/);
-      expect(turn.hint).toContain("--via computer");
+      expect(turn.canReply).toBe(true);
+      expect(turn.hint).not.toMatch(/via|phone|computer|QQ 设备|mcp__ema/);
       const before = Date.now();
       const [lease] = await Promise.all([
         port.prepare(channel, true, "computer"),

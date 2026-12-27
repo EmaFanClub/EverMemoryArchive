@@ -98,7 +98,8 @@ export class WorldProcess {
     // Registered cognitive/memory routes run here. Hono dispatches only unmatched paths to World.
     this.router.app.notFound(c => child.connected
       ? this.fetch(c.req.raw)
-      : c.json({ error: "World offline" }, 503));
+      : c.json({ error: "World offline", ...(c.req.method === "POST" && c.req.path.endsWith("/actions/message.post")
+        && { ok: false, blocked: true }) }, 503));
     const timeout = setTimeout(() => void lease.dispose(), 35000);
     try {
       const hostRoutes = this.router.listRoutes().map(r => ({ ...r, worldName: "UseEma" }));

@@ -28,19 +28,17 @@ assert.match(guide, /^version: \d{4}\.\d{2}\.\d{2}\.\d+$/m);
 for (const ref of ["persona", "worlds", "room"]) {
   assert.ok(read(teacher.path + "/references/" + ref + ".md").trim());
 }
-const [act,setup] = entries["PluginCliCommandsProvider.commands"];
-assert.equal(act.key, "ema.act");
-assert.equal(act.access,"member");
-assert.equal(act.tokenCaller,"session-driver");
-assert.equal(act.requiresProjectListing,true);
+const commands = entries["PluginCliCommandsProvider.commands"];
+assert.equal(commands.length, 1);
+const [setup] = commands;
 assert.equal(setup.key, "ema.setup");
 assert.equal(setup.access, "member");
 assert.equal(setup.tokenCaller, "session-driver");
 assert.equal(setup.requiresProjectListing, true);
 const prefix = "/api/plugins/" + pkg.name;
 assert.deepEqual(
-  entries["HttpModule.routes"].map((r) => r.prefix),
-  [prefix],
+  entries["HttpModule.routes"].map(({ prefix, auth }) => [prefix, auth]),
+  [["/api/ema/mcp", "none"], [prefix, "user"]],
 );
 const workbench = entries["PluginLibraryModule.workbenches"][0].path;
 const html = read(workbench + "/ui/index.html");
@@ -90,7 +88,12 @@ for (const pass of [1, 2]) {
     await plugin.setup({ contributions: {}, effect: (fn) => effects.push(fn) });
     assert.deepEqual(plugin.worldPluginRegistry.list(), []);
     assert.equal(typeof plugin.teacher.register, "function");
-    assert.equal(typeof plugin.act.register, "function");
+    const tools = await plugin.mcp.request("/", {
+      method: "POST",
+      headers: { accept: "application/json, text/event-stream", "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    assert.deepEqual((await tools.json()).result.tools.map(t => t.name).sort(), ["act", "post", "recall"]);
     const request = async (route, body) => {
       const res = await plugin.routes.request(
         prefix + route,
@@ -133,7 +136,9 @@ for (const pass of [1, 2]) {
         },
         sessionResult: async () => ({ status: "completed", text: "hi" }),
       };
-      await ema.sendPersonaChatMessage(draft.id, "hello", host, health.personasDir);
+      // A host with no running tool grant cannot speak on a companion's behalf.
+      const turn = await ema.sendPersonaChatMessage(draft.id, "hello", host, health.personasDir);
+      assert.equal(turn.reply.text, "");
     } else {
       // The typed provisioning route sees the same creation, with no extra registration.
       const replay = await request("/persona/create", draft);
@@ -147,7 +152,7 @@ for (const pass of [1, 2]) {
     const { chat } = await request("/persona/chat?id=" + draft.id);
     assert.deepEqual(
       chat.messages.slice(-2).map((m) => m.text),
-      ["hello", "hi"],
+      ["hello", ""],
     );
     console.log(
       `[install] ${pkg.name}@${pkg.version} health=${health.version} node=${process.version} pass=${pass} text=ok`,
@@ -159,4 +164,4 @@ for (const pass of [1, 2]) {
 assert.deepEqual(calls, [
   ["POST", "https://penguin.invalid/api/projects/default_project/agents", "first_demo"],
 ]);
-console.log("[install] offline: 2 loads, 1 mock registration, paused actor, voice, personal caps and persisted text");
+console.log("[install] offline: 2 loads, 1 mock registration, paused actor, voice, personal caps, three tools and a silent turn");

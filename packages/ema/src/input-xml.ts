@@ -73,7 +73,7 @@ function formatAttachmentXmlNode(att: EmaAttachment): Record<string, string | nu
   }
   if (att.size && att.size > 0) node["@_bytes"] = att.size;
   if (att.fileName) node["@_name"] = sanitizeXmlSafeText(att.fileName, 160);
-  if (att.localPath) node["@_path"] = sanitizeXmlSafeText(att.localPath, 512);
+  // The host attaches previews separately. Local storage is not part of the actor's view.
   if (att.sha256) node["@_sha256"] = att.sha256.slice(0, 16);
   if (att.platformRef) node["@_status"] = sanitizeXmlSafeText(att.platformRef, 128);
   if (att.transcript && att.transcript.trim()) {

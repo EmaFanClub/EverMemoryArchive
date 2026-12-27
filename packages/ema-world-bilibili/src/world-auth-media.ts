@@ -28,8 +28,15 @@ import {
 } from "./media-sense.js";
 import type { BilibiliSocialStore } from "./world-social-store.js";
 
+export interface BilibiliMediaSource {
+  bvid: string;
+  trigger?: "user_request" | "idle_wakeup" | "manual_test";
+  /** Constrains the existing World binding; never selects a different ledger. */
+  forActor?: string;
+}
+
 export interface BilibiliBudgetRuntimeOptions {
-  getLedger: () => EmaBudgetLedger | null;
+  getLedger: (forActor?: string) => EmaBudgetLedger | null;
   getPolicy: () => EmaBudgetPolicyConfig;
   projectConfigPath?: string;
   senseCaller?: (input: MmspSenseCallInput) => Promise<MmspSenseCallOutput>;
@@ -106,12 +113,7 @@ export class BilibiliAuthMediaController {
     startedAt: number;
   } | null = null;
 
-  private budgetRuntime: {
-    getLedger: () => EmaBudgetLedger | null;
-    getPolicy: () => EmaBudgetPolicyConfig;
-    projectConfigPath?: string;
-    senseCaller?: (input: MmspSenseCallInput) => Promise<MmspSenseCallOutput>;
-  } | null = null;
+  private budgetRuntime: BilibiliBudgetRuntimeOptions | null = null;
   private videoInspector = inspectBilibiliVideoViaBrowser;
   private videoWatcher = watchBilibiliVideoFramesViaBrowser;
   private videoListener = listenBilibiliVideoAudioViaBrowser;
@@ -155,6 +157,12 @@ export class BilibiliAuthMediaController {
     if (runtime.videoInspector) this.videoInspector = runtime.videoInspector;
     if (runtime.videoWatcher) this.videoWatcher = runtime.videoWatcher;
     if (runtime.videoListener) this.videoListener = runtime.videoListener;
+  }
+
+  private mediaLedger(forActor?: string) {
+    const ledger = this.budgetRuntime?.getLedger(forActor);
+    if (forActor !== undefined && !ledger) throw Error("No matching Bilibili actor budget");
+    return ledger;
   }
 
   dispose(): void {
@@ -535,10 +543,7 @@ export class BilibiliAuthMediaController {
   /**
    * L1 text-only inspection of a Bilibili video page (cached, negligible cost).
    */
-  async inspectVideo(options: {
-    bvid: string;
-    trigger?: "user_request" | "idle_wakeup" | "manual_test";
-  }): Promise<
+  async inspectVideo(options: BilibiliMediaSource): Promise<
     BilibiliInspectResult & { cached?: boolean; budgetDecision?: BudgetAuthorizationDecision }
   > {
     const bvid = extractBvidFromInput(options.bvid);
@@ -565,7 +570,12 @@ export class BilibiliAuthMediaController {
 
     const trigger = options.trigger || "idle_wakeup";
     const track: EmaBudgetTrack = trigger === "user_request" ? "essential" : "leisure";
-    const ledger = this.budgetRuntime?.getLedger() || null;
+    const ledger = this.mediaLedger(options.forActor);
+    const spend = {
+      track, trigger, category: track === "essential" ? "user_media_inspect" : "world_inspect",
+      world: "bilibili", itemId: bvid, modality: "metadata_only",
+    } as const;
+    const costUsd = 0.0005;
     if (ledger) {
       const cached = ledger.getCachedMediaSense("bilibili", bvid, "metadata_only");
       if (cached) {
@@ -573,6 +583,16 @@ export class BilibiliAuthMediaController {
           ...(cached.payload as unknown as BilibiliInspectResult),
           cached: true,
         };
+      }
+      if (options.forActor) {
+        // The fallback is itself a paid action. An exhausted allowance must not start a browser.
+        const decision = authorizeBudgetSpend({ ...spend, estimatedUsd: costUsd }, this.budgetRuntime?.getPolicy(), ledger);
+        if (!decision.allow || (decision.usedApprovalId && !ledger.consumeActiveApproval("bilibili", bvid, "metadata_only"))) {
+          return {
+            success: false, authenticated: this.lastBrowseAuthenticated, bvid, url: "",
+            modality: "metadata_only", budgetDecision: decision, message: "Bilibili inspection unavailable.",
+          };
+        }
       }
     }
 
@@ -588,14 +608,8 @@ export class BilibiliAuthMediaController {
         payload: res as unknown as Record<string, unknown>,
       });
       ledger.recordSpend({
-        track,
-        category: track === "essential" ? "user_media_inspect" : "world_inspect",
-        world: "bilibili",
-        itemId: bvid,
-        modality: "metadata_only",
-        costUsd: 0.0005,
+        ...spend, costUsd,
         summary: `查看B站详情：${res.metadata?.title || bvid}`,
-        trigger,
       });
     }
     return res;
@@ -604,10 +618,8 @@ export class BilibiliAuthMediaController {
   /**
    * L2 keyframe visual inspection of a Bilibili video (gated by dual-track BudgetGate).
    */
-  async watchVideoFrames(options: {
-    bvid: string;
+  async watchVideoFrames(options: BilibiliMediaSource & {
     maxFrames?: number;
-    trigger?: "user_request" | "idle_wakeup" | "manual_test";
   }): Promise<
     BilibiliMediaSenseResult & {
       budgetDecision?: BudgetAuthorizationDecision;
@@ -652,7 +664,7 @@ export class BilibiliAuthMediaController {
       }
       const trigger = options.trigger || "idle_wakeup";
       const track: EmaBudgetTrack = trigger === "user_request" ? "essential" : "leisure";
-      const ledger = this.budgetRuntime?.getLedger() || null;
+      const ledger = this.mediaLedger(options.forActor);
       const defaults = this.budgetRuntime?.getPolicy() || DEFAULT_BUDGET_POLICY;
       const policy = ledger?.policy(defaults) ?? defaults;
       const frameCount = Math.max(
@@ -689,7 +701,7 @@ export class BilibiliAuthMediaController {
         );
         if (!decision.allow) {
           let approvalRequestId: string | undefined;
-          if (decision.canRequestApproval || decision.requiresApproval) {
+          if (!options.forActor && (decision.canRequestApproval || decision.requiresApproval)) {
             const req = ledger.createApprovalRequest({
               track,
               category: "world_watch_frames",
@@ -702,7 +714,7 @@ export class BilibiliAuthMediaController {
             });
             approvalRequestId = req.id;
           }
-          const fallback = await this.inspectVideo({ bvid, trigger });
+          const fallback = await this.inspectVideo({ bvid, trigger, forActor: options.forActor });
           return {
             success: fallback.success,
             authenticated: fallback.authenticated,
@@ -762,12 +774,10 @@ export class BilibiliAuthMediaController {
   /**
    * L2/L3 native audio listening of a Bilibili video clip (gated by dual-track BudgetGate).
    */
-  async listenVideoAudio(options: {
-    bvid: string;
+  async listenVideoAudio(options: BilibiliMediaSource & {
     mode?: "clip" | "full";
     clipSeconds?: number;
     startSeconds?: number;
-    trigger?: "user_request" | "idle_wakeup" | "manual_test";
   }): Promise<
     BilibiliMediaSenseResult & {
       budgetDecision?: BudgetAuthorizationDecision;
@@ -812,7 +822,7 @@ export class BilibiliAuthMediaController {
       }
       const trigger = options.trigger || "idle_wakeup";
       const track: EmaBudgetTrack = trigger === "user_request" ? "essential" : "leisure";
-      const ledger = this.budgetRuntime?.getLedger() || null;
+      const ledger = this.mediaLedger(options.forActor);
       const defaults = this.budgetRuntime?.getPolicy() || DEFAULT_BUDGET_POLICY;
       const policy = ledger?.policy(defaults) ?? defaults;
       const modality = options.mode === "full" ? "audio_full" : "audio_clip";
@@ -855,7 +865,7 @@ export class BilibiliAuthMediaController {
         );
         if (!decision.allow) {
           let approvalRequestId: string | undefined;
-          if (decision.canRequestApproval || decision.requiresApproval) {
+          if (!options.forActor && (decision.canRequestApproval || decision.requiresApproval)) {
             const req = ledger.createApprovalRequest({
               track,
               category: modality === "audio_full" ? "world_listen_full" : "world_listen_clip",
@@ -871,7 +881,7 @@ export class BilibiliAuthMediaController {
             });
             approvalRequestId = req.id;
           }
-          const fallback = await this.inspectVideo({ bvid, trigger });
+          const fallback = await this.inspectVideo({ bvid, trigger, forActor: options.forActor });
           return {
             success: fallback.success,
             authenticated: fallback.authenticated,

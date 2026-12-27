@@ -202,7 +202,7 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
   await vi.advanceTimersByTimeAsync(2);
   expect(calls[0]?.facts.heard).toEqual({qqbot:1});
   expect(JSON.stringify(calls[0])).not.toMatch(/obs:peer|qqbot:group:pair|official/);
-  expect(calls[0].offers.some((o:{id:string})=>o.id==="qq.phone" || o.id==="qq.computer")).toBe(false);
+  expect(calls[0].recipient).toBeUndefined();
   expect(JSON.stringify(read())).not.toContain("heard");
   await vi.advanceTimersByTimeAsync(read().next*1000-Date.now()+1);
   expect(calls).toHaveLength(2);
@@ -231,9 +231,10 @@ it("allows successive World commands inside one task without replaying an earlie
   const calls=vi.fn(async (view:any)=>{
     expect(await view.act("move.desk")).toEqual({id:"move.desk",stage:"completed"});
     expect(read().habitat.at).toBe("desk");
-    const current=await view.act();
-    expect(current.last).toEqual({id:"move.desk",stage:"completed"});
+    const current=view.current();
+    expect(current.receipt).toEqual({id:"move.desk",stage:"completed"});
     expect(current.offers).not.toContainEqual(expect.objectContaining({id:"move.desk"}));
+    expect(current.offers).toContainEqual(expect.objectContaining({id:"brew"}));
     expect(await view.act("move.desk")).toMatchObject({stage:"rejected"});
     expect(await view.act("brew")).toEqual({id:"brew",stage:"started"});
     expect(read().dwelling.current.id).toBe("brew");

@@ -9,8 +9,10 @@ export * from "./profile.js";
 export * from "./actor-turn.js";
 export { publicSpeech, splitActorText } from "./turn-evidence.js";
 export { runActorSession, type ActorSession, type ActorAudience } from "./actor-session.js";
-export { actorDialogue, committedActorTurns, memoryScope, normalizeFriendlySpeakerName, type ActorMessage, type ActorScene } from "./actor-memory.js";
-export { acknowledgedMessageIds } from "./world-posts.js";
+export { actorDialogue, committedActorTurns, memoryScope, normalizeFriendlySpeakerName, worldSpeaker,
+  DEFAULT_ACTOR_CONTEXT_BYTES, type ActorMessage, type ActorScene } from "./actor-memory.js";
+export { microDream, type MemoryReader, type MicroDream } from "./memory-association.js";
+export { acknowledgedMessageIds, type WorldPost } from "./world-posts.js";
 export * from "./trajectory-review.js";
 export * from "./trajectory-observer.js";
 export * from "./world-attention.js";

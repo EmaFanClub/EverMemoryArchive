@@ -25,6 +25,9 @@ import {
   type QQBotWorldConfig,
 } from "./world-helpers.js";
 
+/** A reply gate refused the post before it could reach QQ. */
+export class QQPostBlocked extends Error {}
+
 export interface QQBotOutboundDeps {
   /** The host owns embodiment; a live reply window is not proof of readiness. */
   readonly canRespond?:(channel:string)=>boolean|Promise<boolean>;
@@ -170,7 +173,7 @@ export async function replyToQQBotChannel(
     try{return !deps.canRespond || await deps.canRespond(channelId)===true;}
     catch{return false;}
   };
-  if(!await available())throw new Error("[EMA] Response blocked by actor availability.");
+  if(!await available())throw new QQPostBlocked("[EMA] Response blocked by actor availability.");
   const reserveNow = deps.now();
   const replyWindow = deps.store.consumeReplyWindow(channelId, reserveNow, options.replyToMsgId);
   let reservedProactiveQuota: { scope: string; day: string } | null = null;
@@ -181,7 +184,7 @@ export async function replyToQQBotChannel(
       );
     }
     if (options.proactive !== true) {
-      throw new Error(
+      throw new QQPostBlocked(
         `[EMA QQBot] No active 60-minute passive reply window for '${channelId}'. Pass proactive=true to send an active message.`,
       );
     }
@@ -255,7 +258,7 @@ export async function replyToQQBotChannel(
   }catch(err){
     action?.cancel?.();
     refundPreSendReservation();
-    throw err;
+    throw new QQPostBlocked(err instanceof Error ? err.message : String(err), { cause: err });
   }
   const wireContent = isAudioSend ? "" : trimmedContent;
   let result: QQBotSendResult;

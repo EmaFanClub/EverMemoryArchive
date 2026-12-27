@@ -180,7 +180,6 @@ describe("passive discovery and intentional curation", () => {
     const event = {
       targetWorld: "qqbot",
       targetChannelId: channel,
-      targetScope: channel,
       policyReason: "allowed",
       hoursSinceLastUserMessage: 2,
       dialogue: "native" as const,
@@ -206,10 +205,10 @@ describe("passive discovery and intentional curation", () => {
       ],
     };
     const render = (extra: object) =>
-      buildWorldIdleWakeupPrompt({ ...event, ...extra }, now, undefined, "example");
+      buildWorldIdleWakeupPrompt({ ...event, ...extra }, now);
     expect(render({})).toContain("&lt;outside&gt;");
-    expect(render({})).toContain("personal/reactions?persona=example");
-    expect(render({})).not.toContain("do-not-serialize");
+    expect(render({})).toContain('source="Microsoft Fluent Emoji">test</Reaction>');
+    expect(render({})).not.toMatch(/do-not-serialize|fixture\.png|https?:|\/world\/|ema sticker/);
     for (const opts of [
       { preview: true },
       { canPostProactive: false },
@@ -222,7 +221,7 @@ describe("passive discovery and intentional curation", () => {
     }
     expect(isDiscoveryWindow({ ...event, dueSelfSchedule: { kind: "commitment" } })).toBe(false);
   });
-  it("only suggests keeping received stickers with a real preview, not ordinary photos", () => {
+  it("keeps attachment status without teaching file access or sticker commands", () => {
     const render = (kind: "image" | "sticker", status: string) =>
       buildWorldAgentTurnPrompt(
         [
@@ -237,11 +236,15 @@ describe("passive discovery and intentional curation", () => {
           },
         ],
         now,
-        undefined,
-        { dialogue: "native", stickerDrawer: true, personaId: "example" },
+        { dialogue: "native", inlineImagesCount: status === "inline_preview" ? 1 : 0 },
       );
-    expect(render("image", "inline_preview")).not.toContain("ema sticker save");
-    expect(render("sticker", "scratchpad_only")).not.toContain("ema sticker save");
-    expect(render("sticker", "inline_preview")).toContain("ema sticker save");
+    for (const prompt of [render("image", "inline_preview"), render("sticker", "inline_preview")]) {
+      expect(prompt).toContain("1 张预览图");
+      expect(prompt).toContain('status="inline_preview"');
+      expect(prompt).not.toMatch(/demo\.png|path=|ema sticker|本地路径/);
+    }
+    const unseen = render("sticker", "scratchpad_only");
+    expect(unseen).toContain('status="scratchpad_only"');
+    expect(unseen).not.toMatch(/张预览图|demo\.png|path=|ema sticker/);
   });
 });

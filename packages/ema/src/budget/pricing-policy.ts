@@ -7,6 +7,7 @@ export type EmaBudgetTrack = "essential" | "leisure";
 export type EmaBudgetCategory =
   | "teacher"
   | "chat_reply"
+  | "memory_recall"
   | "dream_d0"
   | "dream_d1"
   | "user_media_inspect"

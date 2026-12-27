@@ -84,8 +84,6 @@ export interface PersistentSessionOptions extends LlmCallOptions {
   beforeSubmit?: (sessionId: string) => void;
   /** The host has accepted this task, not necessarily completed it. */
   onSubmitted?: () => void;
-  /** Cumulative confirmed root posts, also delivered if the stream later fails. */
-  onWorldPosts?: (posts: NonNullable<PersistentSessionResponse["worldPosts"]>) => void;
   /** Reuse an existing Penguin session ID if available; creates a new one if omitted or 404. */
   sessionId?: string;
   /** Only explicit owners (e.g. the test firewall) set policy. Otherwise Penguin owns it. */
@@ -114,10 +112,6 @@ export interface PersistentSessionResponse extends LlmCallResponse {
   createdNewSession: boolean;
   /** Structured list of observed root-level tool calls during this turn. */
   toolCalls?: ObservedToolCall[];
-  /** A post was attempted, even when the transport lost its receipt. */
-  postAttempted?: boolean;
-  /** Projected external speech, separate from commands and internal final text. */
-  worldPosts?: import("./world-posts.js").WorldPost[];
   /** Subset of tool calls explicitly denied by `onApprovalRequest` / approval policy. */
   blockedToolCalls?: ObservedToolCall[];
 }

@@ -221,8 +221,15 @@ describe("@penguinharness/ema-world-qqbot", () => {
     expect(postedCalls[postedCalls.length - 1].body).toMatchObject({ msg_seq: 3 });
 
     // Exhaust remaining passive allowance (seq 4 & 5); 6th reply must require proactive: true
-    await world.replyToChannel("qqbot:group:group-open-1", "第4条");
-    await world.replyToChannel("qqbot:group:group-open-1", "第5条");
+    const first = postedCalls.length + 1;
+    const messages = ["第4条\n第二行", "第5条"];
+    const burst = await router.read("/world/qqbot/actions/message.post", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ channelId: "qqbot:group:group-open-1", messages, delayMs: 0 }),
+    });
+    expect(burst).toMatchObject({ sentCount: 2, sentMessages: messages,
+      messageIds: [`sent-${first}`, `sent-${first + 1}`], messageId: `sent-${first + 1}` });
+    expect(postedCalls.slice(-2).map(call => call.body.content)).toEqual(messages);
     await expect(world.replyToChannel("qqbot:group:group-open-1", "第6条超被动上限")).rejects.toThrow(
       /No active 60-minute passive reply window/,
     );
@@ -241,6 +248,7 @@ describe("@penguinharness/ema-world-qqbot", () => {
       }),
     );
     expect(badProactiveRes.status).toBe(500);
+    expect(await badProactiveRes.json()).toMatchObject({ok:false,blocked:true});
 
     const r3 = await world.replyToChannel("qqbot:group:group-open-1", "主动问候", { proactive: true });
     expect(r3.mode).toBe("proactive");
@@ -328,10 +336,11 @@ describe("@penguinharness/ema-world-qqbot", () => {
     const store=openMemoryStore(), router=new SimpleEmaRouter();
     const now=Date.now(),channelId="qqbot:group:offline";
     const order:string[]=[];
+    let available=false, missingId=false;
     const mock:typeof fetch=async url=>{
       if(String(url).includes("getAppAccessToken"))return Response.json({access_token:"fixture",expires_in:7200});
       order.push("transport");
-      return Response.json({id:"ack",timestamp:now});
+      return Response.json({id:missingId?undefined:"ack",timestamp:now});
     };
     const config={dbPath:":memory:",appId:"fixture",appSecret:"fixture",transport:"passive" as const,sandbox:false};
     const auth=createQQBotTokenManager({...config,fetchImpl:mock});
@@ -342,24 +351,38 @@ describe("@penguinharness/ema-world-qqbot", () => {
       await world.handleInboundEvent({eventType:"GROUP_AT_MESSAGE_CREATE",data:{
         id:"inbound",group_openid:"offline",author:{member_openid:"peer"},
         content:"在吗？",timestamp:new Date(now-1000).toISOString()}});
-      world.bindResponseGate(()=>true,async (channel,passive,via)=>{
+      world.bindResponseGate(()=>available,async (channel,passive,via)=>{
         expect(channel).toBe(channelId);
         expect(passive).toBe(true);
         order.push("open:"+via);
         return {valid:()=>via==="phone",posted:async ()=>{
           order.push(store.readRecent(channel,1)[0]!.id);
+          available=false;
         }};
       });
-      const post=(via:string)=>router.read("/world/qqbot/actions/message.post",{
-        method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({channelId,message:"在。",via})});
-      await expect(post("other")).rejects.toThrow();
-      await expect(post("computer")).rejects.toThrow();
+      const post=(via:string,messages=["在。"])=>router.app.request("/world/qqbot/actions/message.post",{
+        method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({channelId,messages,delayMs:0,via})});
+      expect((await post("other")).status).toBe(400);
+      expect(await (await post("phone")).json()).toMatchObject({ok:false,blocked:true});
+      available=true;
+      expect(await (await post("computer")).json()).toMatchObject({ok:false,blocked:true});
       expect(order).toEqual(["open:computer"]);
-      await post("phone");
+      const burst=await (await post("phone",["在。","第二句"])).json();
+      expect(burst).toMatchObject({ok:true,partial:true,sentMessages:["在。"],messageIds:["ack"]});
+      expect(burst).not.toHaveProperty("blocked");
       const page=await router.read<{items:EmaInput[]}>("/world/qqbot/channels/"+encodeURIComponent(channelId)+"/items?limit=30");
       expect(order).toEqual(["open:computer","open:phone","transport","ack"]);
       expect(page.items.map(m=>m.id)).toEqual(["inbound","ack"]);
       expect(page.items[1]).toMatchObject({world:"qqbot",partId:channelId,sender:{id:"bot:fixture"},metadata:{direction:"outbound"}});
+      available=true;
+      missingId=true;
+      const unconfirmed=await post("phone");
+      expect(unconfirmed.status).toBe(500);
+      expect(await unconfirmed.json().catch(()=>({}))).not.toHaveProperty("blocked");
+      world.bindResponseGate(()=>true,async()=>{throw Error("Device turn expired");});
+      const expired=await post("phone");
+      expect(await expired.json()).toMatchObject({ok:false,blocked:true,error:"Device turn expired"});
+      expect(order.slice(4)).toEqual(["open:phone","transport"]);
     }finally{handle.dispose();}
   });
 

@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { verbatimScenes } from "./verbatim.js";
 import type {
   CompanionCognitiveState,
   CompanionPersonality,
@@ -292,7 +293,7 @@ export function readColdArchiveRecordsBounded(
 
 /**
  * Strictly read-only verbatim cold-archive dereference for a single `sceneId` (RFC-0009 `r_k = retrieve`).
- * Opens `cold-archive.sqlite` in `{ readOnly: true }` mode, never mutates or creates files,
+ * Opens `cold-archive.sqlite` read-only (SQLite may acquire shared WAL locks),
  * and returns the complete lossless turns sorted chronologically by `turnIndexInScene`, or `null`.
  */
 export function readColdArchiveSceneVerbatim(
@@ -303,46 +304,8 @@ export function readColdArchiveSceneVerbatim(
   if (!cleanId || cleanId.length > 200 || /[\r\n\0]/.test(cleanId)) {
     return null;
   }
-  if (!archiveDbPath || (archiveDbPath !== ":memory:" && !fs.existsSync(archiveDbPath))) {
-    return null;
-  }
-  const db = new DatabaseSync(archiveDbPath, { readOnly: true });
-  try {
-    const row = db
-      .prepare(
-        `SELECT archive_id, scene_id, title, setting, archived_at, items_json
-         FROM cold_archive_scenes
-         WHERE scene_id = ?
-         LIMIT 1`,
-      )
-      .get(cleanId) as
-      | {
-          archive_id: string;
-          scene_id: string;
-          title: string;
-          setting: string;
-          archived_at: string;
-          items_json: string;
-        }
-      | undefined;
-    if (!row) return null;
-    const parsed = JSON.parse(row.items_json) as MemoryItem[];
-    const items = Array.isArray(parsed)
-      ? [...parsed].sort((a, b) => (a.turnIndexInScene ?? 0) - (b.turnIndexInScene ?? 0))
-      : [];
-    return {
-      archiveId: row.archive_id,
-      sceneId: row.scene_id,
-      title: row.title,
-      setting: row.setting,
-      archivedAt: row.archived_at,
-      items,
-    };
-  } catch {
-    return null;
-  } finally {
-    db.close();
-  }
+  for (const scene of verbatimScenes(archiveDbPath, cleanId)) return scene;
+  return null;
 }
 
 type MemoryIndices = Pick<CompanionCognitiveState, "memoryIndex" | "l1MemoryIndex">;

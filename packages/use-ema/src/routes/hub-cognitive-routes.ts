@@ -171,7 +171,7 @@ export function registerHubCognitiveRoutes(
     }, description);
   }
 
-  serveStatus("dream", "Read-only inspection of D_0 / D_1 micro-dream status and Memory Index byte budget");
+  serveStatus("dream", "Inspect background indexing, compression and the memory index byte budget");
   serveStatus("activity", "Read-only summary inspection of Open Loops, Dream Journal & Quiet Policy status");
 
   host.router.serve(
@@ -260,7 +260,7 @@ export function registerHubCognitiveRoutes(
         status: coord.getStatus(),
       };
     },
-    "Manually trigger D_0 micro-dream, D_1 compression dream, or idle flush",
+    "Trigger scene indexing (D_0), index compression (D_1), or idle flush",
   );
 
   host.router.serve(

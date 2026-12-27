@@ -223,7 +223,7 @@ export function confirmCompany(s,yes) {
 }
 export function answerTurn(s, turn, motion, id, commit, present=()=>true) {
   if(!turn?.port||turn.port.receipt.stage!=="offered"||invitations.read(s.house?.ask,s.now)?.turn.turn===turn)return false;
-  const m=cleanMotion(turn.view,motion,motion?.delivery);
+  const m=cleanMotion(turn.view,motion);
   const accepting=m?.skill==="sleep_with"&&m.reply==="request";
   if(accepting&&(!directed.delete(turn)||turn.source!=="studio"||s.house?.ask||
       turn.dialogue!==turn.epoch||!present(false)||!current(s,turn,m.skill))){
@@ -242,7 +242,7 @@ export function answerTurn(s, turn, motion, id, commit, present=()=>true) {
     return beginPlan(s,turn,m,id,commit,present,partnerKey.bind(null,s),can);
   }
   if(m?.focus&&current(s,turn,m.skill)){
-    voiceFocus(s,m.focus,m.delivery);
+    voiceFocus(s,m.focus);
     turn.trace?.({stage:m.focus});
   }
   if(m?.answer){
@@ -253,7 +253,6 @@ export function answerTurn(s, turn, motion, id, commit, present=()=>true) {
   }
   if(!m?.skill){
     turn.port.choose(motion?.skill??null,()=>false);
-    if(m?.delivery&&current(s,turn))s.house.beat={start:s.now,delivery:m.delivery};
     return false;
   }
   if(s.house?.dwelling&&(hd0House.some(d=>d.id===m.skill)||m.skill==="break_activity")){
@@ -292,10 +291,6 @@ function execute(s,turn,m,id){
     const h=s.house;
     const started=startSkill(s,skill,port,id,k=>join(s,turn,k,id),turn.source);
     if(!started)return false;
-    if(m.delivery){
-      if(!hd0Gestures.some(x=>x.id===skill))h.beat={start:s.now};
-      h.beat.delivery=m.delivery;
-    }
     h.present=true;
     if(turn.source!=="resident"&&!(turn.ticket&&turn.ticket===h.ask&&hd0Gestures.some(a=>a.id===skill)))
       h.turn=turn.epoch+1;

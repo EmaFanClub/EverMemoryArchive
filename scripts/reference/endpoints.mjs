@@ -11,10 +11,36 @@ function walk(node, visit) {
 export function endpoints(
   { ast, declaration, add },
   slots,
-  { code, link, fileLink, at, table, page, mod, slot },
+  { code, link, fileLink, at, lineOf, table, page, mod, slot },
 ) {
   const http = slots.get("HttpModule.routes");
   const commands = slots.get("PluginCliCommandsProvider.commands");
+  function mount(id, auth) {
+    const route = http.find(({ c }) => c.id === id)?.c;
+    if (route?.auth !== auth) throw Error("Review HTTP mount and authentication: " + id);
+    return route.prefix;
+  }
+  const mcp = mount("UseEmaRoutes.mcp", "none");
+  const admin = mount("UseEmaRoutes.routes", "user");
+  const actorMcp = host + "services/actor-mcp.ts", actionsFile = host + "services/actor-actions.ts";
+  const registrations = new Map(), tools = [];
+  walk(declaration(actorMcp, "createActorMcp"), (n) => {
+    if (ts.isCallExpression(n) && n.expression.name?.text === "registerTool")
+      registrations.set(n.arguments[0].text, n);
+  });
+  function tool(name, type, section) {
+    const node = registrations.get(name);
+    if (!node) throw Error("Missing EMA tool: " + name);
+    const fields = declaration(actionsFile, type).type.members.map((m) => m.name.text + (m.questionToken ? "?" : ""));
+    const schema = node.arguments[1].properties.find((p) => p.name?.text === "inputSchema")?.initializer;
+    const inputs = schema?.arguments[0].properties.map((p) =>
+      p.name.text + (p.initializer.expression?.name?.text === "optional" ? "?" : ""));
+    if (inputs?.join() !== fields.join()) throw Error("Check MCP input against " + type);
+    const symbol = "mcp__ema__" + name;
+    tools.push({ name: symbol, file: actorMcp + "#L" + lineOf(node), topics: new Map([[section, "http:" + section]]) });
+    return link(code(name + "({" + fields.join(",") + "})"), "interfaces/" + type) +
+      " · " + at(code(symbol), actorMcp, node);
+  }
   const location = (file, node) => at(file.split("/").at(-1), file, node);
   const studio = [];
   const files = [
@@ -142,11 +168,32 @@ export function endpoints(
       "## 插件前缀",
       slot("HttpModule.routes") + " · " + link("World：观察、行动与回执", "world"),
       table(
-        ["模块", "挂载前缀", "认证", "顺序"],
-        http.map(({ name, c }) => [mod(name), code(c.prefix), c.auth, c.order]),
+        ["模块", "挂载前缀", "宿主认证", "顺序", "贡献标识", "绑定"],
+        http.map(({ name, c, bind }) => [mod(name), code(c.prefix), c.auth, c.order, code(c.id), bind]),
       ),
+      fileLink(code("createActorMcp"), actorMcp) + " 只把 " + code("POST " + mcp) +
+        " 交给 MCP SDK。请求的 `Host` 必须是回环地址，且不能带 `Origin`。表中的 `none` 表示不走工坊的用户认证。",
+      link("角色工具", "interfaces/ActorTool") + "固定为发言、行动和回忆。增删 World 不改变工具名和参数结构，只改变本轮提供的对象与选项。",
+      fileLink(code("ActorActions.call"), actionsFile) + " 先核对本轮提供的引用，再核对同一会话" +
+        link("主任务正在执行的工具调用", "interfaces/PenguinRunningTools") +
+        "。工具名和完整参数必须一致。同一任务按调用编号分别受理，每个编号只用一次。排到执行时还要确认任务和调用仍然有效。",
+      "## 角色的对外发言",
+      tool("post", "PostInput", "角色的对外发言"),
+      "工坊私聊、Room 和 QQ 都要显式调用 `post` 才能发言。任务结束时的普通文字是角色的私语，不会自动发给对方。",
+      "`to` 指向本轮可达的对象。回复原频道、向来访者说话、" + link("主动联系 QQ 群", "world:qq-来信与主动联系") +
+        "各用对应的引用。World 负责使用设备，客户端负责台词的声音表现。",
+      "`messages` 至少包含一段非空正文。工坊和 Room 私聊每轮接受一次发言，多段用换行合成一句台词。QQ 回复逐条发送。观察中向来访者说话或主动联系 QQ 群，每个对象只收一条。`queued` 只表示排队，发言以" +
+        link("实际回执", "actor:提交与回执") + "为准。",
+      "## 现场行动与回忆",
+      tool("act", "ActInput", "现场行动与回忆"),
+      "`choice` 指向本轮的一项" + link("具体行动", "interfaces/Choice") +
+        "。记录指定时段的邀请、记下对方的回应、放大看一处细节，各有自己的引用。记录邀请不能代替发言。",
+      "居住场景的行动回执中，`started` 表示开始，`completed` 才表示完成。若回执包含 `choices`，这是按行列出的选项文本，每行是 `choice: 引用 说明`。旧引用随之失效，即使新文本为空也一样。若列出「查看刚才行动的进展」，用它的新引用查询，不必重复执行。",
+      tool("recall", "RecallInput", "现场行动与回忆"),
+      "`from` 指向本轮的回忆来源，与收件对象 `to` 无关。没有收件对象也能回想。`query` 填关键词或记得的一段原话。忽略大小写和空白后按连续文字匹配，不分词，也不做语义搜索。例如「约定 第三章」匹配不到「约定明天读第三章」。 " +
+        link("近期对话与主动回想", "memory:近期对话的选取"),
       "## Studio 与工坊",
-      "下表列出工坊插件前缀后的相对路径。`GET /persona/chat` 读取角色会话，`POST /persona/chat` 发送消息或重置。工坊私聊带 `turnId` 时，可用原编号和原文重试。对应模块：" +
+      "工坊管理接口挂在 " + code(admin) + "，使用 Penguin 用户认证。下表列出相对路径。`GET /persona/chat` 读取角色会话，`POST /persona/chat` 发送消息或重置。工坊私聊带 `turnId` 时，可用原编号和原文重试。对应模块：" +
         " " + mod("UseEmaPlugin"),
       "`POST /persona/chat/receipt` 供 Room 使用。`send` 提交带编号的消息，`status` 只查结果，不会重发。两个入口按角色、来源和项目分别核对编号。" +
         " " + link("私聊回执与重试", "storage:私聊回执与重试"),
@@ -165,7 +212,7 @@ export function endpoints(
     teacher = host + "services/teacher-setup.ts";
   const purpose = {
     sandbox: "查看沙箱状态、核对可执行文件或生成平台配置。",
-    world: "列出路由、读取资源、提交动作或安排延后处理。用 `ema world post` 调用 `message.post` 时，每个 `--message` 对应一条消息。同一条内分段，在参数值里用真实换行；发送多条纯文本消息，重复 `--message`。",
+    world: "列出路由、读取资源、提交动作或安排延后处理。`ema world post` 供人手动提交请求，不能代替角色的发言工具。",
     schedule: "设置、列出或取消角色为自己安排的提醒。",
     memory: "列出场景和时期，按场景编号读原文，或按时期编号查所属场景。",
     memo: "记录、查询和更新待办、备忘或书签。",
@@ -213,7 +260,8 @@ export function endpoints(
     "CLI 命令",
     page(
       "CLI 命令",
-      "命令行（CLI）有两个入口。`penguin ema` 调用 Penguin 宿主中的插件，处理当前任务或管理角色。独立的 `ema` 命令提供世界操作、记忆查询和训练工具。",
+      "Teacher 通过 `penguin ema setup` 管理接入。独立的 `ema` 命令供人操作世界、查询记忆和训练。角色使用 MCP 工具" +
+        link("发言", "http:角色的对外发言") + "、" + link("行动和回忆", "http:现场行动与回忆") + "。",
       "## Penguin 与 Teacher",
       slot("PluginCliCommandsProvider.commands") +
         " · " +
@@ -226,9 +274,7 @@ export function endpoints(
           bind,
         ]),
       ),
-      "`penguin ema act` 不带参数时查看当前现场，带动作标识时返回处理结果。宿主按项目、角色和会话，把调用交给当前登记的任务。" +
-        " " + fileLink(code("ActorActions"), host + "services/actor-actions.ts") + " · " + link("角色会话", "actor"),
-      "教师助手（Teacher）通过 `penguin ema setup` 管理接入，返回 JSON 格式的状态或操作结果。",
+      "`penguin ema setup` 返回 JSON 格式的状态或操作结果。",
       "`penguin ema setup memory <id>` 只查宿主本次运行中已有的整理状态，不会启动整理或返回对话原文。" +
         " " + link("回忆的验证", "memory:回忆的验证"),
       "可用操作：" + actions.join(" · ") + "。",
@@ -241,4 +287,6 @@ export function endpoints(
       table(["命令或别名", "用途", "分派函数", "插件导出"], rows),
     ),
   );
+  if (tools.length !== registrations.size) throw Error("Review EMA tool registrations");
+  return tools;
 }

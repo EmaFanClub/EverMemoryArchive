@@ -5,7 +5,7 @@ import { constants, openSync, fstatSync,closeSync,writeFileSync,renameSync,unlin
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { remoteActivityHint, sharedRoute, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
-  type InboxBasis, type InboxEvent, type InboxMode, type PersistentSessionResponse,
+  type InboxBasis, type InboxEvent, type InboxMode, type WorldPost,
 } from "@prism-shadow/EverMemoryArchive";
 import { boundActor, contactFor } from "./shared-turn.js";
 
@@ -40,7 +40,7 @@ export function conversationCue(batch:readonly EmaInput[],paired:boolean):string
     "当轮 Message 是来信；GroupContext 只是先前的片段，别当作新消息逐条补回。是否回应、怎么回应由你决定。\n";
 }
 
-export function routePosts(posts: PersistentSessionResponse["worldPosts"], world: string, channel: string): NonNullable<PersistentSessionResponse["worldPosts"]> {
+export function routePosts(posts: readonly WorldPost[] | undefined, world: string, channel: string) {
   return (posts ?? []).filter(p => p.world === world && p.channel === channel &&
     p.messageId?.trim());
 }
@@ -194,13 +194,14 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
        !Number.isSafeInteger(snap.at)||now-snap.at>120000||snap.at>now+1000||!snap.current)throw Error("stale body");
     const {sleep,glance}=snap.current;
     if(sleep===undefined){
-      if(world!=="qqbot"||!snap.writer||!Array.isArray(snap.media))return;
+      if(world!=="qqbot"||!snap.writer)return;
       const route=contactFor(world,channel,actor,target.latestCfg);
       if(!route||!existsSync(join(b.privateDir,"shared-access.json")))return;
       const g=examine(join(b.privateDir,"shared-access.json"),8192);
       if(g.v!==1||g.key!==b.key||g.actor!==actor||g.space!==b.space||g.source!==b.source||
           g.project!==b.project||g.route!==sharedRoute(route)||!Number.isSafeInteger(g.since)||g.since<=0||g.since>now)return;
-      const media=(["phone","computer"] as const).filter(k=>snap.media.includes(k));
+      const media:("phone"|"computer")[]=Array.isArray(snap.media)
+        ? snap.media.filter((v:unknown)=>v==="phone"||v==="computer") : [];
       return {awake:true as const,actor,route,media,source:b.source,device:snap.device,
         activity:snap.current.activity as unknown,observedAt:snap.at as number,
         since:g.since as number,routeKey:g.route as string,
@@ -223,7 +224,7 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
   }
   function begin(actor:string,batch:readonly EmaInput[],phone:()=>void){
     const first=batch[0];
-    const none={hint:"",close(){}};
+    const none={hint:"",canReply:true,close(){}};
     if(!first)return none;
     const {world,partId:channel}=first;
     try {
@@ -234,21 +235,14 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
       const k=key(world,channel);
       const turn={scope:s.scope,actor,phone,expires:Date.now()+120000};
       turns.set(k,turn);
-      if(s.awake) {
-        const devices=s.media.map(v=>v==="phone"?"--via phone（随身手机）":"--via computer（去书桌前用电脑）");
-        const hint=devices.length
-          ? "如果决定回复，在原有 ema world post 命令中自己选择并加上一个设备参数："+devices.join(" 或 ")+
-            "。先使用设备再发送，不把参数写进消息，不复述私下经历；仍可以不回复。"
-          : "此刻没有可用的设备，可以暂时不回。不要改用主动发送。";
-        const self=remoteActivityHint(s.activity,s.observedAt,Date.now());
-        return {hint:self+"\n【QQ 设备】"+hint+"\n",close(){if(turns.get(k)===turn)turns.delete(k);}};
-      }
+      const close=()=>{if(turns.get(k)===turn)turns.delete(k);};
+      if(s.awake)return {hint:remoteActivityHint(s.activity,s.observedAt,Date.now()),canReply:s.media.length>0,close};
       const last=s.glance;
       const state=last&&last.until>Date.now()
         ? "你刚才短暂醒来拿起了手机。"+(last.posted?"刚才的回复已发出。":"还没有确认发送。")
         : (s.recent?"这段睡眠中，你之前曾短暂醒来拿起手机，随后放下继续睡了。":"")+"你在睡眠中，手机有新提醒。";
       return {hint:"\n【此刻的身体】"+state+"可以不回应。只有选择实际回复，才会先自动短暂醒来、在床上拿起手机再发；连续回复时沿用手里的手机。放下后继续原来的睡眠。这不是已经发送的凭据，不必解说动作，不向群里透露私下信息。\n",
-        close(){if(turns.get(k)===turn)turns.delete(k);}};
+        canReply:true,close};
     }catch{return none;}
   }
   function bind(world:string){
@@ -274,8 +268,12 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
       }
       if(s.awake){
         if(!passive)throw Error("Device reply needs an open window");
-        const choice=via??(s.media.length===1?s.media[0]:undefined);
-        if(!choice||!s.media.includes(choice))throw Error("Choose an available device with --via phone or --via computer");
+        // Reuse a live device only if the World still offers it. Otherwise keep its order.
+        const now=Date.now(), device=s.device;
+        const held=device?.world===world && device.begin<=now && now<device.until
+          ? s.media.find(v=>v===device.via) : undefined;
+        const choice=via??held??s.media[0];
+        if(!choice||!s.media.includes(choice))throw Error("No available reply device");
         const session={via:choice,route:s.routeKey,since:s.since,token:randomBytes(32).toString("hex")};
         const change=(phase:"opening"|"active"|"posted")=>
           useMedium(join(personasDir,s.actor),s.source,{...session,phase},

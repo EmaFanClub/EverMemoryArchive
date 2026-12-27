@@ -51,3 +51,15 @@ test("appearance cannot select a recipient or grant room access",async()=>{
   assert.equal(calls.length,2);
   await assert.rejects(api.select("two").turn("test"));
 });
+test("a silent gesture completes without turning a legacy action into speech",async()=>{
+  const reply={role:"companion",speaker:"one",text:""}, motion={skill:"nod"};
+  const api=ownerApi("/api/projects/sample/room",async(_,init)=>Response.json(
+    init.method ? {success:true,reply,motion} : {personas:[{id:"one",name:"First"}]}));
+  await api.list();
+  const visitor=api.select("one",true);
+  assert.deepEqual(await visitor.turn("点头吧",undefined,{v:2}),{say:"",motion});
+  reply.action="点头";
+  assert.deepEqual(await visitor.turn("再来一次",undefined,{v:2}),{say:"",motion});
+  delete reply.text;
+  await assert.rejects(visitor.turn("还在吗？"),/无效回复/);
+});

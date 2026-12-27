@@ -127,7 +127,7 @@ it("the installed standalone lens proves the live grant and accounts once in the
       const lens=await privateLens(opts);
       expect(lens).toBeDefined();
       const tool=sightTool(lens!);
-      const result=await tool.look("observe");
+      const result=await tool.choices.find(c=>c.label==="看向前方")!.run(()=>{});
       expect(await lens!.inspect(aim)).toBeUndefined();
       return {raw:result && "observation" in result ? result.observation : undefined,eyes:tool.receipt};
     };

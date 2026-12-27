@@ -140,7 +140,7 @@ export interface EmaBatcherOptions {
   maxBatchSize?: number;
   /**
    * When true, `flush()` marks drained rows as `'batched'` instead of `'completed'`, awaits
-   * batch listeners, and retries failures only in the absence of a matching post receipt.
+   * batch listeners, and retries failures only if no post succeeded or remains uncertain.
    * Restart recovery requires persistent storage.
    */
   deferredAck?: boolean;
@@ -197,7 +197,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   private pickRoute?: StatementSync;
   private expedited = 0;
   private fastDeadline = 0;
-  private readonly confirmed = new WeakSet<ReadonlyArray<EmaInput>>();
+  private readonly noReplay = new WeakSet<ReadonlyArray<EmaInput>>();
   private readonly tickets = new WeakMap<ReadonlyArray<EmaInput>, Ticket[]>();
   private insertStmt!: StatementSync;
   private selectPendingStmt!: StatementSync;
@@ -315,8 +315,9 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   }
 
   /** Requires the exact batch delivered to the foreground listener. */
-  note(batch: ReadonlyArray<EmaInput>, stage: InboxStage): void {
-    if (stage==="posted") this.confirmed.add(batch);
+  note(batch: ReadonlyArray<EmaInput>, stage: InboxStage | "uncertain"): void {
+    if (stage==="posted" || stage==="uncertain") this.noReplay.add(batch);
+    if (stage==="uncertain") return; // Retry decision only, not a delivery receipt.
     for (const t of this.tickets.get(batch) ?? []) this.observe(t, stage, batch.length);
   }
   recipient(batch: ReadonlyArray<EmaInput>): string | undefined {
@@ -518,9 +519,9 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
                 console.error("[SimpleEmaInputBatcher] Error in deferred-ack batch listener:", err);
               }
             }
-            // A later stream or archive failure does not undo a real post.
+            // A later stream or archive failure cannot undo a hand-off.
             this.note(batch, failed ? "failed" : "done");
-            if (!failed || this.confirmed.has(batch)) this.markCompleted(partitionRows);
+            if (!failed || this.noReplay.has(batch)) this.markCompleted(partitionRows);
             else if (this.pickRoute) waitingForRetry.push(...partitionRows);
             else this.requeue(partitionRows);
             this.tickets.delete(batch);

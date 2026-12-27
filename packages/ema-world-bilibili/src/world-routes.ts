@@ -16,10 +16,9 @@ import {
   type EmaTemporalEnvelope,
 } from "./types.js";
 import type { BilibiliBrowseFeedOptions, BilibiliBrowseFeedResult } from "./login.js";
-import type { BilibiliInspectResult, BilibiliMediaSenseResult } from "./media-sense.js";
-import type { BilibiliAuthStatus } from "./world-auth-media.js";
+import type { BilibiliAuthMediaController, BilibiliAuthStatus, BilibiliMediaSource } from "./world-auth-media.js";
 
-export interface BilibiliRouteHost {
+export interface BilibiliRouteHost extends Pick<BilibiliAuthMediaController, "inspectVideo" | "watchVideoFrames" | "listenVideoAudio"> {
   readonly active: boolean;
   readonly passive: boolean;
   readonly timezone: string;
@@ -57,22 +56,6 @@ export interface BilibiliRouteHost {
   cancelQrLoginForWorkbench(): Promise<BilibiliAuthStatus>;
   logoutWorkbenchAuth(): Promise<BilibiliAuthStatus>;
   browseFeedViaBrowser(options?: BilibiliBrowseFeedOptions): Promise<BilibiliBrowseFeedResult>;
-  inspectVideo(options: {
-    bvid: string;
-    trigger?: "user_request" | "idle_wakeup" | "manual_test";
-  }): Promise<BilibiliInspectResult & { cached?: boolean }>;
-  watchVideoFrames(options: {
-    bvid: string;
-    maxFrames?: number;
-    trigger?: "user_request" | "idle_wakeup" | "manual_test";
-  }): Promise<BilibiliMediaSenseResult>;
-  listenVideoAudio(options: {
-    bvid: string;
-    mode?: "clip" | "full";
-    clipSeconds?: number;
-    startSeconds?: number;
-    trigger?: "user_request" | "idle_wakeup" | "manual_test";
-  }): Promise<BilibiliMediaSenseResult>;
   interact(actor: EmaActor, id: Id, ...args: unknown[]): unknown;
 }
 
@@ -111,64 +94,23 @@ export async function dispatchBilibiliActionEndpoint(
     };
   }
 
-  if (actionName.toLowerCase() === "inspect") {
+  const action = actionName.toLowerCase();
+  if (action === "inspect" || action === "watch" || action === "listen") {
     const bvid = String(body.bvid || body.url || "").trim();
-    if (!bvid) throw new Error("Missing required parameter 'bvid' for action 'inspect'");
-    const trigger =
-      body.trigger === "user_request" || body.trigger === "manual_test"
-        ? body.trigger
-        : "idle_wakeup";
-    const inspectRes = await host.inspectVideo({ bvid, trigger });
-    return {
-      success: inspectRes.success,
-      action: "inspect",
-      target: inspectRes.bvid,
-      message: inspectRes.message,
-      result: inspectRes,
+    if (!bvid) throw new Error(`Missing required parameter 'bvid' for action '${action}'`);
+    const { forActor, trigger } = body;
+    if (forActor !== undefined && (typeof forActor !== "string" || !forActor.trim()))
+      throw Error("Invalid Bilibili actor");
+    const source: BilibiliMediaSource = {
+      bvid, forActor,
+      trigger: !forActor && (trigger === "user_request" || trigger === "manual_test") ? trigger : "idle_wakeup",
     };
-  }
-
-  if (actionName.toLowerCase() === "watch") {
-    const bvid = String(body.bvid || body.url || "").trim();
-    if (!bvid) throw new Error("Missing required parameter 'bvid' for action 'watch'");
-    const trigger =
-      body.trigger === "user_request" || body.trigger === "manual_test"
-        ? body.trigger
-        : "idle_wakeup";
-    const maxFrames =
-      typeof body.maxFrames === "number" && Number.isFinite(body.maxFrames)
-        ? Math.round(body.maxFrames)
-        : undefined;
-    const watchRes = await host.watchVideoFrames({ bvid, maxFrames, trigger });
-    return {
-      success: watchRes.success,
-      action: "watch",
-      target: watchRes.bvid,
-      message: watchRes.message,
-      result: watchRes,
-    };
-  }
-
-  if (actionName.toLowerCase() === "listen") {
-    const bvid = String(body.bvid || body.url || "").trim();
-    if (!bvid) throw new Error("Missing required parameter 'bvid' for action 'listen'");
-    const trigger =
-      body.trigger === "user_request" || body.trigger === "manual_test"
-        ? body.trigger
-        : "idle_wakeup";
-    const mode = body.mode === "full" ? "full" : "clip";
-    const clipSeconds =
-      typeof body.clipSeconds === "number" && Number.isFinite(body.clipSeconds)
-        ? Math.round(body.clipSeconds)
-        : undefined;
-    const listenRes = await host.listenVideoAudio({ bvid, mode, clipSeconds, trigger });
-    return {
-      success: listenRes.success,
-      action: "listen",
-      target: listenRes.bvid,
-      message: listenRes.message,
-      result: listenRes,
-    };
+    const count = (n: unknown) => typeof n === "number" && Number.isFinite(n) ? Math.round(n) : undefined;
+    const result = action === "inspect" ? await host.inspectVideo(source)
+      : action === "watch" ? await host.watchVideoFrames({ ...source, maxFrames: count(body.maxFrames) })
+      : await host.listenVideoAudio({ ...source, mode: !forActor && body.mode === "full" ? "full" : "clip",
+        clipSeconds: count(body.clipSeconds) });
+    return { success: result.success, action, target: result.bvid, message: result.message, result };
   }
 
   for (const [paramName, paramDoc] of Object.entries(actionDoc.parameters)) {

@@ -108,9 +108,9 @@ describe("Live dialogue projection", () => {
     expect(hash0).not.toBe(hash1);
     const native = readFileSync(path, "utf8");
     expect(native.startsWith(NATIVE_DIALOGUE_MARKER)).toBe(true);
-    for (const s of ["keep boundaries", "true fact", "keep-route", "ema memory read", "Partner"])
+    for (const s of ["keep boundaries", "true fact", "keep-route", "Partner"])
       expect(native).toContain(s);
-    expect(native).not.toMatch(/scripted-example|legacy usage quotas|<OS>/);
+    expect(native).not.toMatch(/scripted-example|legacy usage quotas|<OS>|ema memory|sceneId|epochId|mcp__ema__/);
     refreshDialoguePrefix(cfg, "shared", "shared", dir, path);
     expect(readFileSync(path, "utf8")).toBe(native);
     syncCompanionAgentState({
@@ -125,7 +125,8 @@ describe("Live dialogue projection", () => {
     const assisted = readFileSync(path, "utf8");
     expect(assisted).toContain("scripted-example");
     expect(assisted).toContain("keep boundaries");
-    expect(assisted).not.toMatch(/former-output-rule|<OS>|<Action>/);
+    expect(assisted).not.toMatch(/former-output-rule|<OS>|<Action>|ema memory|sceneId|epochId|(?:chapters|persona)\.toml/);
+    expect(assisted).not.toContain("mcp__ema__");
   });
   it("refreshes generated action guidance once without changing authored text, policy or memory", () => {
     const { dir, path, statePath, cfg } = setup();
@@ -147,12 +148,98 @@ describe("Live dialogue projection", () => {
     refresh();
     const next=readFileSync(yaml,"utf8");
     expect(next.startsWith(header) && next.endsWith(footer)).toBe(true);
-    expect(next).toContain("penguin ema act");
+    expect(next).toContain("mcp__ema__act({choice})");
+    expect(next).toContain("mcp__ema__post({to, messages})");
+    expect(next).toContain("mcp__ema__recall({from, query})");
+    expect(next).not.toMatch(/ema world post|penguin ema act|exec_command|penguin schedule|\b(?:via|delivery|focus)\b/);
     expect(readFileSync(path,"utf8")).toBe("# Fish — EMA Companion Agent\n\n作者的语气");
     refresh();
     expect(readFileSync(yaml,"utf8")).toBe(next);
     expect(readFileSync(skill,"utf8")).toBe("handwritten skill");
     expect(readFileSync(statePath)).toEqual(snapshot);
+  });
+  it.each([
+    "外部来信需要回复时用 ema world post；主动联系用现场给出的设备。Studio 直接说话。动作只通过真实工具执行，不在台词里写标签。",
+    "工坊和 Room 直接说话，动作只用现场工具执行。外部发言只用 mcp__ema__post：to 取本轮末尾给出的值，messages 是正文数组，每项一条气泡，仅在本轮提供设备时选用 via。没有 to 就不发，不拼命令。外部回合的最后文字只留给自己。",
+  ])("updates only the shipped World guide, preserving edited lines and unrelated YAML (%#)", previous => {
+    const { dir, path, cfg } = setup();
+    const yaml = join(path, "..", "system_config.yaml");
+    const block = [
+      "  - " + previous,
+      "  - 可用 penguin ema act 查看现场，以实际回执为准。想留一句自己的感受可用 penguin ema act note 加一句话，不用逐轮记录。",
+    ].join("\r\n");
+    const refresh = () => refreshDialoguePrefix(cfg, "shared", "shared", dir, path);
+    const header = "system_prompt: |\r\n  Own rules\r\n";
+    const tail = "\r\nnotes: |\r\n" + block + "\r\n";
+    writeFileSync(yaml, header + block + tail);
+    refresh();
+    const next = readFileSync(yaml, "utf8");
+    expect(next.startsWith(header) && next.endsWith(tail)).toBe(true);
+    const prompt = next.slice(header.length, -tail.length);
+    expect(prompt).toContain("mcp__ema__post");
+    expect(prompt).toContain("mcp__ema__act");
+    expect(prompt).toContain("mcp__ema__recall");
+    expect(prompt).not.toMatch(/直接说话|penguin ema act|ema world post/);
+    refresh();
+    expect(readFileSync(yaml, "utf8")).toBe(next);
+    const edited = header + block + "（自定义）" + tail;
+    writeFileSync(yaml, edited);
+    refresh();
+    expect(readFileSync(yaml, "utf8")).toBe(edited);
+  });
+  it("moves an installed three-tool contract out of the persona without rewriting authored text", () => {
+    const { dir, path, cfg } = setup();
+    const yaml = join(path, "..", "system_config.yaml");
+    const post = "工坊、Room 和外部对话都一样，想发言才用 mcp__ema__post。to 只取本轮末尾给出的值，没有 to 就不发。messages 传字符串数组。QQ 每项一条气泡，工坊和 Room 私聊合为一段台词。正文分段用真实换行。仅当本轮列出可用设备时才传 via（phone 或 computer）。以回执为准，不重复发送。最后的普通文字只留给自己。";
+    const act = "想行动时用 mcp__ema__act，choice 取当前行动的引用，回执更新了现场就改用新引用。该项另列了细项，才可从中选填 focus。以结果为准，不把打算当成经历。";
+    const recall = "需要核对旧事时用 mcp__ema__recall，from 取本轮给出的自身经历引用，query 用关键词或记得的一小段原话。没找到就保留不确定，不猜原话或数字。";
+    const lines = (values: string[]) => values.join("\r\n");
+    const old = lines(["system_prompt: |", "  我的称呼", ...[post, act, recall].map(s => "  - " + s), "max_turns: 5"]);
+    const prefix = lines(["# 我的角色", "## 7. 情景记忆索引", ACTOR_MEMORY_MARKER, recall,
+      "我的经历", "---", "", "## 8. 对话与行动", post, act, "我的约定"]);
+    const refresh = () => refreshDialoguePrefix({ ...cfg, cognition: undefined }, "shared", "shared", dir, path);
+    writeFileSync(yaml, old);
+    writeFileSync(path, prefix);
+    refresh();
+    const next = readFileSync(yaml, "utf8"), memory = readFileSync(path, "utf8");
+    expect(memory).toBe(lines(["# 我的角色", "## 7. 情景记忆索引", ACTOR_MEMORY_MARKER, "我的经历", "我的约定"]));
+    expect(next).toContain("  我的称呼\r\n");
+    expect(next).toContain("max_turns: 5");
+    const skill = readFileSync(join(path, "..", "skills", "ema-world", "SKILL.md"), "utf8");
+    for (const body of [next, skill]) {
+      expect(body.match(/mcp__ema__\w+\(\{[^}]+\}\)/g)).toEqual([
+        "mcp__ema__post({to, messages})", "mcp__ema__act({choice})", "mcp__ema__recall({from, query})",
+      ]);
+      expect(body).not.toMatch(/\b(?:via|delivery|focus)\b/);
+    }
+    refresh();
+    expect(readFileSync(yaml, "utf8")).toBe(next);
+    expect(readFileSync(path, "utf8")).toBe(memory);
+    const personal = old.replace(act, "我自己写的行动说明");
+    const custom = prefix.replace(act, "自定规则").replace(recall, "手写回忆");
+    writeFileSync(yaml, personal);
+    writeFileSync(path, custom);
+    refresh();
+    expect(readFileSync(yaml, "utf8")).toBe(personal);
+    expect(readFileSync(path, "utf8")).toBe(custom);
+  });
+  it("does not recognize other YAML fields or quoted setup text as the default role", () => {
+    const { dir, path, cfg } = setup();
+    const yaml = join(path, "..", "system_config.yaml");
+    const stock = "  You are PenguinHarness, an agent that completes the user's requests.";
+    const refresh = () => refreshDialoguePrefix(cfg, "shared", "shared", dir, path);
+    for (const body of [["  Custom role", stock], ["  # Role", stock, "", "  Custom instructions"]]) {
+      const own = ["system_prompt: |", ...body, "notes: |", stock].join("\n");
+      writeFileSync(yaml, own);
+      refresh();
+      expect(readFileSync(yaml, "utf8")).toBe(own);
+    }
+    writeFileSync(yaml, ["system_prompt: >-", "  # Role", stock, "max_turns: 5"].join("\n"));
+    refresh();
+    const patched = readFileSync(yaml, "utf8");
+    expect(patched).toContain("mcp__ema__post");
+    expect(patched).toContain("max_turns: 5");
+    expect(patched).not.toMatch(/\{\{(?:VAULT|CWD|SCHEDULES|SHELL|PROJECT_DIR|MEMORY)\}\}/);
   });
   it("does not replace an agent's prompt from another persona's snapshot", () => {
     const { dir, path, statePath, cfg, state } = setup();

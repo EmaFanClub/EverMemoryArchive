@@ -13,7 +13,7 @@ import {
 } from "@prismshadow/penguin-core/context-limits";
 import type { LiveConversationTurn } from "./types.js";
 import { privateOrigin } from "./actor-memory.js";
-import { WorldPostLog } from "./world-posts.js";
+import { acknowledgedMessageIds, type WorldPost } from "./world-posts.js";
 import { XMLParser } from "fast-xml-parser";
 import { collectReply, readArchiveXml, splitActorText } from "./turn-evidence.js";
 
@@ -175,12 +175,49 @@ function messageText(m:Message) {
   return "【成员"+speaker+(name && name.length<=240?"·"+name:"")+"】"+body;
 }
 
+// Archive replay only. Live delivery is recorded by the World, not by SSE.
+// The target is opaque and the requested words may differ from what was sent.
+class TracePosts {
+  private readonly calls = new Map<string, boolean>();
+  readonly posts: WorldPost[] = [];
+  attempted = false;
+
+  observe(p: Record<string, unknown>) {
+    const id = p.tool_call_id;
+    if (typeof id !== "string" || !id.trim()) return;
+    const named = p.name !== undefined || p.tool_name !== undefined;
+    const other = [p.name, p.tool_name].some(name => name !== undefined && name !== "mcp__ema__post");
+    if (p.type === "tool_call") {
+      const post = named && !other && (p.role === undefined || p.role === "assistant");
+      this.attempted ||= post;
+      // Reusing an ID makes its output ambiguous even if one call was a post.
+      this.calls.set(id, post && !this.calls.has(id));
+      return;
+    }
+    if (p.type !== "tool_call_output" || !this.calls.get(id)) return;
+    this.calls.set(id, false);
+    if (p.status !== "completed" || typeof p.output !== "string" || other ||
+        (p.role !== undefined && p.role !== "user")) return;
+    let ack: Record<string, unknown>;
+    try { ack = JSON.parse(p.output); } catch { return; }
+    if (ack?.ok !== true) return;
+    const {world, channelId, sentCount, messageIds, sentMessages} = ack;
+    if (typeof world !== "string" || !world.trim() || typeof channelId !== "string" || !channelId.trim() ||
+        !Array.isArray(messageIds) || messageIds.length !== sentCount ||
+        !Array.isArray(sentMessages) || sentMessages.length !== sentCount ||
+        !sentMessages.every(text => typeof text === "string")) return;
+    acknowledgedMessageIds(ack, world, channelId).forEach((messageId, i) => {
+      this.posts.push({callId:id, world, channel:channelId, messageId, text:sentMessages[i]});
+    });
+  }
+}
+
 /**
  * Parses a Penguin session trace `.jsonl` file (or array of trace records) into committed
  * `LiveConversationTurn[]` tuples `<Input_t, latentOS_t, Action_t>`.
  *
  * Concurrency-safe for parallel Route Sessions: any trailing in-flight user turn that does not
- * yet have a committed assistant text reply or `ema world post` tool call is ignored until it lands.
+ * yet have a committed assistant reply or a paired post receipt is ignored until it lands.
  */
 export function parseSessionTraceTurns(
   traceJsonlContent: string,
@@ -203,8 +240,7 @@ export function parseSessionTraceTurns(
   let pendingUser: {
     timestamp: string;
     rawText: string;
-    toolOutputs: string[];
-    postLog: WorldPostLog;
+    postLog: TracePosts;
     reply: string;
   } | null = null;
 
@@ -243,9 +279,12 @@ export function parseSessionTraceTurns(
     const channelHint=target?.["@channel"] ?? (typeof current?.Channel==="string" ? current.Channel : undefined);
     const worldHint=target?.["@world"] ?? (typeof current?.World==="string" ? current.World : undefined) ?? channelHint?.match(/^([a-z][\w-]*):/i)?.[1];
     const routed = !!wake || (!!worldHint && !privateOrigin(worldHint, channelHint));
-    const messages = pendingUser.postLog.posts
-      .filter(p => !!worldHint && !!channelHint && p.world === worldHint && p.channel === channelHint)
-      .map(p => p.text).filter(Boolean);
+    const confirmed = new Map<string, string>();
+    for (const post of pendingUser.postLog.posts) {
+      if (post.world === worldHint && post.channel === channelHint && !confirmed.has(post.messageId))
+        confirmed.set(post.messageId, post.text);
+    }
+    const messages = [...confirmed.values()].filter(Boolean);
     if (wake && !messages.length) {
       pendingUser = null;
       return;
@@ -277,11 +316,6 @@ export function parseSessionTraceTurns(
         batch.some(m=>!!m["@speaker"] || ["unresolved","member"].includes(m["@replyTo"]??""));
       if (batch.length) {
         inputText=batch.map(messageText).filter(Boolean).join(" / ");
-      } else if (
-        rawUserText.includes("[RFC-0002 Channel Event]") &&
-        pendingUser.toolOutputs.length > 0
-      ) {
-        inputText = `[频道消息事件 (${channel})]: ${pendingUser.toolOutputs.join(" ").slice(0, 360)}`;
       }
     }
 
@@ -335,16 +369,12 @@ export function parseSessionTraceTurns(
       pendingUser = {
         timestamp: parsed.timestamp || new Date().toISOString(),
         rawText: p.text,
-        toolOutputs: [],
-        postLog: new WorldPostLog(),
+        postLog: new TracePosts(),
         reply: "",
       };
     } else if (pendingUser) {
       pendingUser.reply = collectReply(pendingUser.reply, p);
       if (p.type === "tool_call" || p.type === "tool_call_output") pendingUser.postLog.observe(p);
-      if (p.type === "tool_call_output" && typeof p.output === "string") {
-        pendingUser.toolOutputs.push(p.output.replace(/\s+/g, " ").trim());
-      }
     }
   }
 

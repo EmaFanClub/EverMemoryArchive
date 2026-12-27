@@ -4,7 +4,8 @@ import { ActorStore, historyWindow } from "../src/actor-store.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { actorBinding, actorDigest, actorFrame, actorProjection, privateOrigin, sceneWindow, type ActorEvent } from "../src/cognition/actor-turn.js";
-import { ACTOR_MEMORY_BYTES, actorDialogue, actorHistory, committedActorTurns, memoryScope, type ActorMessage } from "../src/cognition/actor-memory.js";
+import { DEFAULT_ACTOR_CONTEXT_BYTES, actorDialogue, actorHistory, committedActorTurns, dialogueRow, evidence, memoryScope, recallMemory, type ActorMessage } from "../src/cognition/actor-memory.js";
+import { microDream } from "../src/cognition/memory-association.js";
 
 const now = 1790000000000, at = new Date(now).toISOString(), space = "studio:chat";
 const actor = "sample", project = "p", source = actorDigest("mock");
@@ -166,12 +167,133 @@ it("carries real words across worlds once, without exposing raw route ids, priva
   const lines=actorDialogue(actor,messages,here);
   expect(lines.map(l=>l.text)).toEqual(["把灯调暗","书读到哪里了？","我再读一页","发出后才计入"]);
   expect(lines.map(l=>l.elsewhere)).toEqual([false,true,true,true]);
-  expect(lines[1].senderName).toBeUndefined();
-  expect(JSON.stringify(lines)).not.toMatch(/excluded|hidden-|receipt/);
+  const recalled=recallMemory(fixture(false).dir,{personaId:actor,agentId:actor,title:"",updatedAt:recent,
+    messages:messages.map((m,i)=>({...m,id:"m"+i}))},"读到哪里");
+  expect(lines[1].senderName).toMatch(/^访客·[0-9a-f]{8}$/);
+  expect(recalled).toContain("QQ "+lines[1].senderName+" 收到的原话");
+  expect(JSON.stringify(lines)+recalled).not.toMatch(/excluded|hidden-|receipt|a{32}/);
   expect(actorHistory({personaId:actor,messages},actor,Date.now(),here).at(-1)).toMatchObject({
     world:"qqbot", visitor:"", self:"发出后才计入", elsewhere:true,
   });
 });
+it("predicts positions only, then restores intact earlier words and corrections in order",async()=>{
+  const here={world:"qqbot",channel:"qqbot:group:hidden-route"};
+  const old=new Date(now-28*86400000).toISOString(), atEdge=new Date(now-72*3600000).toISOString();
+  const previous="原来计划到南站集合，"+"沿河走。".repeat(30)+"还有一句不能漏掉。";
+  const log={personaId:actor,messages:[
+    {...visitor,at:old,text:previous},{...self,at:old,text:"那到时候见"},
+    {...visitor,...here,at:old,text:"改在北站。",actorTurn:3,senderName:"小春"},
+    {...self,...here,at:old,text:"foreign",speaker:"another"},
+    {...visitor,...here,at:new Date(now+20000).toISOString(),text:"future"},
+    {...visitor,...here,at:atEdge,text:"要出门啦。"},
+  ]};
+  const predict=async (_:string,index:string,cue:string)=>{
+    expect(cue).toBe("集合地点？");
+    expect(index).toContain("改在北站");
+    expect(index).toContain("还有一句不能漏掉");
+    expect(index).not.toMatch(/foreign|future|excluded|hidden-route/);
+    expect(index.split("\n").map(line=>JSON.parse(line)[0])).toEqual([1,2,null]);
+    expect(index).toContain("要出门");
+    return '[2,1,2,3,4,5,0,-1,"杜撰的话",{}]';
+  };
+  const dream=await microDream(log,actor,now,here,"集合地点？",predict,1);
+  expect(dream?.picks.map(p=>p.index)).toEqual([2,1]);
+  const frame={actor,dialogue:actorHistory(log,actor,now,here).slice(-1),experience:[],scenes:[]};
+  const view=actorProjection(frame,"message",8200,dream);
+  expect(view.context).toMatch(/南站.*不能漏掉.*到时候见.*小春.*改在北站.*要出门/s);
+  expect(view.context).not.toMatch(/杜撰|excluded|hidden-route/);
+  expect(view.recalled).toEqual([1,2]);
+  expect(view.allowsUtterance("那到时候见")).toBe(false);
+  const active={id:"live",start:0,binding:"bound",transport:"penguin" as const,seen:6,recalled:view.recalled};
+  const warm=actorProjection({...frame,dialogue:[]},"message",8200,dream,active);
+  expect(warm.context).not.toMatch(/南站|北站|要出门/);
+  expect(warm.included).not.toContain("recalled");
+  const noTail={...frame,dialogue:[]};
+  const onePick={...dream!,picks:dream!.picks.slice(0,1)};
+  const deltaSize=Buffer.byteLength(actorProjection(noTail,"message",8200,onePick).context);
+  expect(actorProjection(noTail,"message",deltaSize,onePick).recalled).toEqual([2]);
+  expect(actorProjection(noTail,"message",deltaSize-1,onePick).recalled).toEqual([]);
+  const late={...active,recalled:[1],late:[2,3] as [number,number]};
+  const delta=actorProjection({...frame,dialogue:actorHistory(log,actor,now,here,late)},"message",8200,dream,late);
+  expect(delta.context.split("北站")).toHaveLength(2);
+  expect(delta.included).toEqual(["dialogue"]);
+  const short=actorProjection(frame,"message",Buffer.byteLength(view.context)-1,dream);
+  expect(short.context).not.toMatch(/南站|到时候见/);
+  expect(short.context).toMatch(/改在北站.*要出门/);
+  expect(short.recalled).toEqual([2]);
+  const skip=async ():Promise<string>=>{throw Error("unexpected request")};
+  expect(await microDream(log,actor,now,here," ",skip,1)).toBeUndefined();
+  expect(await microDream(log,"someone-else",now,here,"x",skip,1)).toBeUndefined();
+  expect(await microDream(log,actor,now,here,"x",skip,3)).toBeUndefined();
+  expect(await microDream(log,actor,now,here,"x",async()=>"invented",1)).toBeUndefined();
+});
+
+it("charges shared dialogue headers once and restores them when a pick splits a run",()=>{
+  const old=now-5*86400000;
+  const a={at:old,world:"qqbot",visitor:"集合<&>",self:""};
+  const b={...a,at:old+60000,visitor:"改期"};
+  const recent={...a,at:now,visitor:"今天呢"};
+  const frame={actor,dialogue:[recent],experience:[],scenes:[]};
+  const dream={first:0,since:now-72*3600000,picks:[{index:2,item:b},{index:0,item:a}]};
+  const exact=actorProjection({...frame,dialogue:[a,b,recent]},"message").context;
+  const limit=Buffer.byteLength(exact);
+  expect(actorProjection(frame,"message",limit,dream).context).toBe(exact);
+  expect(actorProjection(frame,"message",limit-1,dream).recalled).toEqual([2]);
+  const middle={...a,at:old+30000,world:"web",visitor:"收到"};
+  const split={...dream,picks:[...dream.picks,{index:1,item:middle}]};
+  const full=actorProjection({...frame,dialogue:[a,middle,b,recent]},"message").context;
+  expect(actorProjection(frame,"message",Buffer.byteLength(full),split).context).toBe(full);
+  expect(actorProjection(frame,"message",Buffer.byteLength(full)-1,split).context).toBe(exact);
+});
+
+it("uses complete records within the directory budget instead of cutting their last clauses",async()=>{
+  const here={world:"qqbot",channel:"qqbot:group:example"};
+  const at=new Date(now-4*86400000).toISOString();
+  const messages=Array.from({length:160},(_,i)=>({...visitor,...here,actorTurn:i+1,at,
+    text:"摘录"+i+"<&>".repeat(50)+"原文的结尾"}));
+  const dream=await microDream({personaId:actor,messages},actor,now,here,"哪条记录？",async(_,index)=>{
+    expect(Buffer.byteLength(index)).toBeLessThanOrEqual(16384);
+    expect(index).toContain("摘录159");
+    expect(index).not.toContain("摘录0<");
+    for(const line of index.split("\n"))expect(JSON.parse(line)[3]).toMatch(/原文的结尾$/);
+    return "[159]";
+  },0);
+  expect(dream?.picks[0].item.visitor).toBe(messages.at(-1)!.text);
+});
+
+it("uses the supplied room; associations supplement the ordinary timeline rather than replacing it",async()=>{
+  const here={world:"qqbot",channel:"qqbot:group:sample"};
+  const messages=Array.from({length:144},(_,i)=>({...visitor,...here,actorTurn:i+1,
+    at:new Date(now-(i<134?9:1)*86400000+i*1000).toISOString(),
+    text:i===0?"上次去书店留下了蓝伞":i===125?"还有一本散文集":i===143?"明天经过老书店":
+      "下班路上拍了第"+i+"张河岸的照片，阳光很好，今天也走了很远。"}));
+  const log={personaId:actor,messages};
+  const frame={actor,dialogue:actorHistory(log,actor,now,here),experience:[],scenes:[]};
+  const ask=(visible:number,read:Parameters<typeof microDream>[5])=>microDream(log,actor,now,here,"去书店带什么？",read,visible);
+  const direct=actorProjection(frame,"message",23015);
+  expect(direct.visible).toBe(messages.length);
+  expect(Buffer.byteLength(direct.context)).toBeGreaterThan(8200);
+  expect(await ask(direct.visible,async()=>{throw Error("no missing rows")})).toBeUndefined();
+  const small=actorProjection(frame,"message",8200);
+  expect(small.context).not.toContain("蓝伞");
+  expect(small.context).toContain("散文集");
+  const empty=await ask(small.visible,async()=>"[]");
+  expect(actorProjection(frame,"message",8200,empty).context).toBe(small.context);
+  const choice=await ask(small.visible,async(_,index)=>{
+    expect(index).toContain("蓝伞");
+    expect(index).toContain("老书店");
+    expect(index).not.toContain("散文集");
+    return "[125,0,0,143,null]";
+  });
+  const view=actorProjection(frame,"message",8200,choice);
+  expect(view.context).toMatch(/蓝伞.*散文集.*老书店/s);
+  expect(view.recalled).toEqual([0]);
+  expect(view.context.split("散文集")).toHaveLength(2);
+  expect(Buffer.byteLength(view.context)).toBeLessThanOrEqual(8200);
+  const tooBig={...choice!,picks:[{index:0,item:{at:now-9*86400000,visitor:"长".repeat(4000),self:""}}]};
+  expect(actorProjection(frame,"message",8200,tooBig).context).toBe(small.context);
+});
+
 it("restores one ordered history without counting pairs or lines, or replaying a closed turn",()=>{
   const {dir,bind}=fixture(), messages:ActorMessage[]=[];
   const routes=[{world:"hd0",channel:"hd0:room"},{world:"webui",channel:"webui:chat"},{world:"qqbot",channel:"qqbot:group:example"}];
@@ -261,7 +383,8 @@ it("keeps the same scoped window after a large legacy snapshot and rejects torn 
   expect(frame.dialogue.at(-1)?.self).toBe("");
   expect(frame.dialogue).toEqual(actorHistory({personaId:actor,messages},actor,now,here));
   expect(frame.dialogue.at(-3)?.self).toBe(posts.at(-1)?.text);
-  expect(Buffer.byteLength(JSON.stringify(frame.dialogue))).toBeLessThanOrEqual(ACTOR_MEMORY_BYTES);
+  expect(Buffer.byteLength(evidence(frame.dialogue.map((d,i,rows)=>dialogueRow(d,rows[i-1]))))).toBeLessThanOrEqual(DEFAULT_ACTOR_CONTEXT_BYTES);
+  expect(Buffer.byteLength(actorProjection(frame,"message").context)).toBeLessThanOrEqual(DEFAULT_ACTOR_CONTEXT_BYTES);
   expect(frame.scenes).toEqual([{scene:"recent",summary:"fixture"}]);
   writeFileSync(join(dir,"cognitive-state.json"),"{}");
   writeFileSync(file,raw.slice(0,-1));
@@ -321,7 +444,7 @@ it("charges escaped bytes and drops whole exchanges from the oldest end", () => 
     actor, space, experience:[], scenes:[], dialogue:dialogue.slice(start),
   },"message",limit).context;
   const tail=project(4), exact=Buffer.byteLength(tail);
-  expect(exact).toBeLessThan(ACTOR_MEMORY_BYTES);
+  expect(exact).toBeLessThan(DEFAULT_ACTOR_CONTEXT_BYTES);
   expect(project(0,exact)).toBe(tail);
   expect(project(0,exact-1)).toBe(project(5));
   expect(project(0)).not.toContain("问<&>");
@@ -355,5 +478,5 @@ it.each(["summary","fact"])("keeps an oversized %s readable within the escaped s
   expect(bytes).toBeGreaterThan(4085);
   expect(bytes).toBeLessThanOrEqual(4096);
   expect(view.included).toContain("scene");
-  expect(Buffer.byteLength(view.context)).toBeLessThanOrEqual(ACTOR_MEMORY_BYTES);
+  expect(Buffer.byteLength(view.context)).toBeLessThanOrEqual(DEFAULT_ACTOR_CONTEXT_BYTES);
 });

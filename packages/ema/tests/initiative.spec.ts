@@ -25,7 +25,6 @@ const wake = {
 const event = {
   targetWorld: route.world,
   targetChannelId: scope,
-  targetScope: scope,
   hoursSinceLastUserMessage: 3,
   canPostProactive: true,
   policyReason: "allowed",
@@ -105,7 +104,7 @@ describe("Opt-in opening rhythm", () => {
     expect(active).toContain("主动");
     expect(active).not.toContain("old hello");
     expect(active).toContain("track &lt;/Initiative&gt;");
-    expect(active).toContain("--tag keepsake");
+    expect(active).not.toMatch(/--tag keepsake|ema memo|ema schedule/);
     expect(prompt({ initiative: "outgoing", unansweredSinceUserCount: 1 })).toContain("不续催");
     expect(prompt({ initiative: "outgoing", canPostProactive: false })).toContain("这次不发消息");
     expect(prompt({ initiative: "outgoing", preview: true })).not.toContain("ema memo add");

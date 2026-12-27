@@ -63,6 +63,10 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
     if (deps.worldClient && (subPath === "/world" || subPath.startsWith("/world/"))) {
       const targetUrl = new URL(`${subPath}${reqUrl.search}`, reqUrl.origin);
       const rawReq = c.req.raw;
+      const msgPostMatch =
+        rawReq.method === "POST"
+          ? subPath.match(/^\/world\/([^/]+)\/actions\/message\.post$/)
+          : null;
       const hasBody = rawReq.method !== "GET" && rawReq.method !== "HEAD";
       let bodyBytes: Uint8Array | undefined;
       if (hasBody) {
@@ -70,17 +74,13 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
           bodyBytes = await readRequestBytesBounded(rawReq, EMA_ROUTER_MAX_BODY_BYTES);
         } catch (err) {
           if (err instanceof PayloadTooLargeError) {
-            return c.json({ error: "Payload too large." }, 413);
+            return c.json({ error: "Payload too large.", ...(msgPostMatch && { ok: false, blocked: true }) }, 413);
           }
           throw err;
         }
       }
       let channel: string | undefined;
       let proactiveBrake: ProactiveOutboundBrakeDecision | null = null;
-      const msgPostMatch =
-        rawReq.method === "POST"
-          ? subPath.match(/^\/world\/([^/]+)\/actions\/message\.post$/)
-          : null;
       if (msgPostMatch && bodyBytes && deps.checkProactiveOutboundBrake) {
         try {
           const parsed = JSON.parse(Buffer.from(bodyBytes).toString("utf8")) as Record<

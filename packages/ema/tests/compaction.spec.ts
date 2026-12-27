@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import {
   EmaMemoryCompactor,
   extractPreservedProtocolBlocks,
+  formatMemoryIndexMarkdown,
   loadOrCreateCognitiveState,
   parseSessionTraceTurns,
   readColdArchiveRecords,
@@ -188,6 +189,7 @@ describe("EMA Memory Compaction Engine (RFC-0006)", () => {
 
   it("performs self-healing reflection retry, evolves compression prompt C, and rolls up L0 -> L1", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-compact-test-"));
+    onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
     const statePath = path.join(tmpDir, "state.json");
     const archivePath = path.join(tmpDir, "archive.sqlite");
 
@@ -328,10 +330,14 @@ describe("EMA Memory Compaction Engine (RFC-0006)", () => {
       l1MemoryIndex: state.l1MemoryIndex,
       preservedProtocolBlocks: blocks,
     });
-    expect(rendered).toContain("Level-1 Epoch MemoryIndex");
+    // The archive labels levels; the role receives the actual experience once.
+    expect(formatMemoryIndexMarkdown(state.memoryIndex, state.l1MemoryIndex)).toContain("Level-1 Epoch MemoryIndex");
+    const epoch = state.l1MemoryIndex[0];
+    expect(rendered).toContain(epoch.title);
+    expect(rendered.split(epoch.summary)).toHaveLength(2);
+    expect(rendered).not.toContain(res.newL0Items[0].summary);
+    expect(rendered).not.toContain("Level-1 Epoch MemoryIndex");
     expect(rendered).toContain("EMA_QQ_CHANNEL_PROTOCOL_START");
     expect(compactCalls).toBeGreaterThanOrEqual(3);
-
-    fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 });

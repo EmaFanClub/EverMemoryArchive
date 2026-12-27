@@ -22,7 +22,7 @@ const packages = {
   "ema-world-qqbot": [
     "世界",
     "接收 QQ 私聊和群消息，按频道发送或撤回消息。",
-    "适配器把来信交给宿主。宿主接管回复后，适配器不会再替它发一次。是否已送达，要看 QQ 返回的消息编号。",
+    "适配器把来信交给宿主。宿主接管回复后，适配器不会再替它发一次。QQ 在原频道返回有效消息编号，才确认该条已发出。请求交出后若回执丢失，发送结果不明。",
     "world",
   ],
   "ema-world-bilibili": [
@@ -66,7 +66,8 @@ const packages = {
 // A description may also name source-checked operations on that contract, not additional interfaces.
 const contracts = [
   [host + "index.ts", "boot", {
-    PenguinPaths: "Penguin 向插件提供的数据根目录。",
+    PenguinConfig: "Penguin 向插件提供数据根目录、监听地址和实际端口。宿主据此为角色配置本机 MCP 入口。",
+    PenguinRunningTools: "按会话查询正在执行的工具调用和本轮事件。宿主核对主任务的调用编号、工具名和完整参数。",
     PenguinAppData: "按项目和应用标识查询数据、缓存和状态目录。",
     PenguinSetupUsage: "按项目、会话和时间范围查询每日费用。",
   }],
@@ -124,28 +125,36 @@ const contracts = [
   }],
   ["packages/ema/runtime/actor/managed.d.mts", "actor", {
     ActorPort: ["宿主启动常驻角色后取得的本地端口。它转交来信通知和房间请求，也可订阅现场变化。", "startActor"],
-    WorldObservation: "常驻角色交给前台的一次观察。可用设备与房间动作可以并列，列出设备不代表已选定收件人。",
+    WorldObservation: "常驻角色交给前台的一次观察。现场事实、可联系的对象与可选行动可以同时出现。",
   }, "packages/ema/runtime/actor/managed.mjs"],
   [core + "world-state.ts", "world", {
     WorldState: "某一时刻的现场快照，列出角色位置、活动、物件和可选动作。",
   }],
-  [host + "services/actor-actions.ts", "actor", {
-    Act: "接收动作标识及参数，返回当前任务的处理结果。",
+  [host + "services/actor-actions.ts", "actor:任务与回复", {
+    ActorTool: ["角色的三种工具：发言、行动、回忆。接入不同世界时，工具名称和参数结构保持不变。", "ActorActions.call"],
+    PostInput: "向本轮可达的对象发言。正文按段提交，工坊和 Room 私聊合成一句台词，QQ 回复逐条发送。",
+    ActInput: "用本轮的引用选择一项具体行动。行动所针对的对象、时段等由该选项确定。",
+    Choice: "宿主把一项行动的说明和执行函数绑定在一起。角色用临时引用选择这项行动。",
+    RecallInput: "从自己的经历中查找一段连续文字，忽略大小写与空白。回忆来源独立于收件对象。",
   }],
   [host + "world-client.ts", "world", {
     OpenScene: "打开居住场景，返回初始状态和用于发送请求、关闭场景的方法。",
   }],
   [core + "cognition/actor-session.ts", "actor:游标与传输", {
-    ActorSession: ["宿主按游标补入新消息和迟到的回执。模型会话句柄失效时，角色仍可沿用原来的逻辑会话。", "runActorSession"],
+    ActorSession: ["宿主按游标补入新消息和迟到的回执，记住本句柄已经取回的原文位置。句柄失效不改变角色的逻辑会话。", "runActorSession"],
     ActorAudience: "本轮面向的世界、频道和可选范围。它标明听众，不授予角色档案的读取权。",
   }],
   [core + "cognition/actor-memory.ts", "memory:近期对话的选取", {
-    ActorMessage: ["角色日志中的一条来信或回复。私聊可提交空回复表示沉默；设备确认的发言可以单独入档。", "actorHistory", "committedActorTurns"],
+    ActorMessage: ["角色日志中的一条来信或发言。回想外部来信时，[`worldSpeaker`](../../packages/ema/src/channel.ts) 生成的署名与原话分开，不证明跨世界身份。私聊可提交空回复表示沉默；平台确认的主动发言可以单独入档。", "actorHistory", "committedActorTurns", "recallMemory"],
     ActorScene: ["从回忆索引选出的场景或时期摘要及关键事实，不含完整原文。", "sceneWindow"],
     DialogueItem: "前台取用的一条外部消息或一对私聊记录。留空的一侧不补写，换现场也保留来源。",
   }],
+  [core + "cognition/memory-association.ts", "memory:微做梦", {
+    MemoryReader: ["根据眼前的线索从旧事目录中选择原文位置，不代角色回答，也不调用 World 工具。", "microDream"],
+    MicroDream: ["从聊天档取回的候选原话及其位置。无论前台一次选取还是并行补回，都按入档顺序呈现原话。", "microDream", "fitRecollection"],
+  }],
   [core + "cognition/actor-turn.ts", "actor:换了现场如何接续", {
-    ActorFrame: ["宿主在本地汇集的对话、场景和生活经历。前台按字节预算选取本轮材料，不直接发送整份对象。", "actorFrame", "actorProjection"],
+    ActorFrame: ["宿主在本地汇集的对话、场景和生活经历。前台按本轮预算选取材料。", "actorFrame", "actorProjection"],
     ActorBinding: ["核对角色、项目和安装授权后取得的本地绑定。它决定可读的生活经历，不由来信指定。", "actorBinding"],
   }],
   [core + "cognition/types.ts", "memory:后台整理与回忆索引", {
@@ -167,7 +176,7 @@ const contracts = [
   }],
   [host + "services/chat-session.ts", "actor:提交与回执", {
     PersonaChatSession: ["宿主读取的角色会话快照，包含消息、重置标识和会话进度。工坊可在无记录时展示默认问候。", "getPersonaChatState"],
-    PersonaChatMessage: ["宿主使用的带编号消息，可附带表达方式、投递状态和世界动作回执。", "prepareWorldDelivery"],
+    PersonaChatMessage: ["宿主使用的带编号消息。delivery 是旧气泡的回放语气，worldReceipt 是世界动作回执。外部发言逐条取得平台发送确认后，正文才入档。", "appendWorldPosts", "prepareWorldDelivery"],
   }],
   [host + "services/companion-runtime.ts", "resources", {
     CompanionRuntime: ["宿主接收来信、安排延后处理并协调后台整理的服务。", "createCompanionRuntime"],
@@ -210,7 +219,7 @@ const slotInfo = {
   "PluginLibraryModule.workbenches": "插件登记工作台名称和入口目录，Penguin 据此打开对应界面。",
   "HttpModule.routes": "插件声明请求路径的公共前缀和认证要求。Penguin 按前缀把请求交给绑定的处理器。",
   "PluginCliCommandsProvider.commands":
-    "插件把命令名和处理函数交给 Penguin。以 penguin ema 开头的命令经此执行，独立的 ema 命令由核心包分派。",
+    "插件把 Teacher 的管理命令 penguin ema setup 交给 Penguin。独立的 ema 命令由核心包分派。",
 };
 
 function connect({ root, ast }, entries, types) {
@@ -602,8 +611,8 @@ export function catalog(ctx) {
       ),
     );
   }
-  endpoints(ctx, slots, { code, link, fileLink, at, table, page, mod, slot });
-  const symbols = [...guidesBySymbol.values()].map((s) => ({ ...s, topics: new Map(s.topics) }));
+  const tools = endpoints(ctx, slots, { code, link, fileLink, at, lineOf, table, page, mod, slot });
+  const symbols = [...guidesBySymbol.values(), ...tools].map((s) => ({ ...s, topics: new Map(s.topics) }));
   for (const { name: type, operations, implementation: file } of types) {
     for (const name of operations) {
       let symbol = symbols.find((s) => s.name === name && s.file.split("#")[0] === file);
@@ -642,7 +651,7 @@ export function catalog(ctx) {
     "运行时符号",
     page(
       "运行时符号",
-      "符号指手册或接口页引用的函数、类、成员或类型。打开符号可定位声明，打开相关主题可查看用法。其他包能否导入某个类型，见接口页列出的导出路径。" +
+      "这里列出手册与接口页引用的声明，以及角色工具的注册位置。打开符号可定位源码，打开相关主题可查看用法。其他包能否导入某个类型，见接口页列出的导出路径。" +
         " " + link("工作区包", "packages"),
       ...[...sections].map(
         ([name, items]) => "## " + name + "\n\n" + table(["源码符号", "所属包", "相关主题"], items),

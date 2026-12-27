@@ -1,8 +1,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-  actorBinding, actorDigest, actorFrame, actorHistory, actorProjection, buildPersonaStyleAnchorBlock,
+  ACTOR_TOOLS, actorBinding, actorDigest, actorFrame, actorHistory, actorProjection, buildPersonaStyleAnchorBlock,
   renderCompanionAgentsMd, PenguinServerLLMClient, loadEmaGlobalConfig,
+  cognitionFor, DEFAULT_PENGUIN_PROJECT_ID, DEFAULT_ACTOR_CONTEXT_BYTES, sceneWindow, type ActorFrame, type MicroDream,
   type ActorAudience, type ActorEvent, type ActorSession, type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, type UseEmaRuntimeOptions, type WorkbenchHost } from "../shared.js";
@@ -11,6 +12,10 @@ import { listAvailableChatModels, resolvePenguinServerConnection } from "./model
 import { refreshDialoguePrefix } from "./persona-sync.js";
 import { publishedInstance, readActorProfile } from "./persona-store.js";
 import { withOrigin, currentOrigin } from "./origin-store.js";
+import { actorMcpConfig } from "./actor-mcp-config.js";
+import { memoryReader } from "./memory-reader.js";
+
+const toolContract = actorDigest(JSON.stringify(ACTOR_TOOLS));
 
 /** One actor, independent transports. Permission comes from the installed
  * binding, never a client-provided room flag, message or model output. */
@@ -31,21 +36,34 @@ export function assembleActorTurn(
   const profile = source.split("## 7. 情景记忆索引")[0].trimEnd();
   const identity = withOrigin(directory, profile);
   const {log, audience} = options;
-  const frame = actorFrame(binding, now, log, audience);
+  const budget = (options.ceiling ?? DEFAULT_ACTOR_CONTEXT_BYTES) - Buffer.byteLength(identity);
+  const frame = actorFrame(binding, now, log, audience, budget);
   if (options.offline) delete frame.current;
-  const budget = (options.ceiling ?? 24000) - Buffer.byteLength(identity);
-  const view = actorProjection(frame, event, budget);
   const valid = () => {
     const grant = actorBinding(directory, project, binding.space, options.root);
     return grant?.source === binding.source && grant.key === binding.key;
   };
-  // Reuse the same snapshot for a live cursor and for recovery after a lost handle.
-  function refit(room = budget, active?: ActorSession) {
-    if (!valid()) return;
-    const dialogue = active && log ? actorHistory(log, frame.actor, now, audience, active) : frame.dialogue;
-    return actorProjection({...frame, dialogue}, event, Math.min(room, budget));
+  return { identity, experience:frame.experience, fence:binding.source, valid,
+    ...projection(frame,event,now,budget,log,audience,valid) };
+}
+
+// Installed and standalone actors refit the same snapshot for a resumed
+// session or the cold fallback, without asking the model a second time.
+function projection(frame:ActorFrame, event:ActorEvent, now:number, budget:number,
+  log?:PersonaChatSession, audience?:ActorAudience, valid?:()=>boolean) {
+  function refit(room=budget, active?:ActorSession, dream?:MicroDream) {
+    if (valid && !valid()) return;
+    const limit=Math.min(room,budget);
+    const dialogue=active && log ? actorHistory(log,frame.actor,now,audience,active,limit) : frame.dialogue;
+    return actorProjection({...frame,dialogue},event,limit,dream,active);
   }
-  return { identity, ...view, fence: binding.source, valid, refit };
+  return {...actorProjection(frame,event,budget),refit};
+}
+
+export function standaloneMemory(ctx:ActorContext, now:number, audience?:ActorAudience) {
+  const {directory,chat,safeId:actor}=ctx;
+  return projection({actor,scenes:sceneWindow({directory,persona:actor}),experience:[],
+    dialogue:actorHistory(chat,actor,now,audience)},"message",now,DEFAULT_ACTOR_CONTEXT_BYTES,chat,audience);
 }
 
 export function computeAgentsStylePrefixHash(agentsMdPath: string): string | undefined {
@@ -88,6 +106,7 @@ export async function resolveActorContext(
     ? workbench as SessionHost : undefined;
   const { globalCfg: config, runtime, registered } = options;
   const projectId = options.projectId || "default_project";
+  const attach = actorMcpConfig(runtime, config, directory, projectId, chat.agentId);
   if (!host && !registered) {
     await ensureRegisteredPenguinAgent(safeId, profile.charName, personasDir, config, runtime, projectId);
   }
@@ -115,7 +134,11 @@ export async function resolveActorContext(
   }
   const origin = currentOrigin(directory);
   const instance = publishedInstance(personasDir, safeId);
-  const identity = JSON.stringify([directory, instance, computeAgentsStylePrefixHash(agentsMdPath), origin?.revision, provider, modelId]);
+  const mcpUrl = attach?.(instance);
+  // Penguin discovers tools at handle creation. A new signature changes the
+  // binding, not the actor's history; changing scenes does neither.
+  const identity = JSON.stringify([directory, instance, computeAgentsStylePrefixHash(agentsMdPath), origin?.revision,
+    provider, modelId, ...(mcpUrl ? [mcpUrl, toolContract] : [])]);
   // The installation owns the actor's experience, not a particular audience.
   // A revoked managed grant must not fall through to a standalone installation.
   function installation() {
@@ -136,6 +159,9 @@ export async function resolveActorContext(
       };
   return {
     safeId, directory, origin, config, chat, identity, installation, ...profile,
-    projectId, provider, modelId, thinkingLevel, transport, actions:runtime?.actors?.actions,
+    readMemory: !host && runtime?.dataRoot && config && projectId===DEFAULT_PENGUIN_PROJECT_ID &&
+      cognitionFor(config,safeId).memory==="actor"
+      ? memoryReader(runtime.dataRoot,config,safeId,provider,modelId) : undefined,
+    projectId, provider, modelId, thinkingLevel, transport, actions:runtime?.actors?.actions, mcpUrl,
   };
 }

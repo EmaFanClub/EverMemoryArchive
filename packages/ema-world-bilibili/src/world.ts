@@ -49,6 +49,7 @@ import {
   BilibiliAuthMediaController,
   type BilibiliAuthStatus,
   type BilibiliBudgetRuntimeOptions,
+  type BilibiliMediaSource,
 } from "./world-auth-media.js";
 import {
   BilibiliRateLimiter,
@@ -364,25 +365,18 @@ export class BilibiliWorld extends EmaWorld {
   ): Promise<BilibiliBrowseFeedResult> {
     return this.authMedia.browseFeedViaBrowser(options);
   }
-  async inspectVideo(options: {
-    bvid: string;
-    trigger?: "user_request" | "idle_wakeup" | "manual_test";
-  }): Promise<BilibiliInspectResult & { cached?: boolean }> {
+  async inspectVideo(options: BilibiliMediaSource): Promise<BilibiliInspectResult & { cached?: boolean }> {
     return this.authMedia.inspectVideo(options);
   }
-  async watchVideoFrames(options: {
-    bvid: string;
+  async watchVideoFrames(options: BilibiliMediaSource & {
     maxFrames?: number;
-    trigger?: "user_request" | "idle_wakeup" | "manual_test";
   }): Promise<BilibiliMediaSenseResult> {
     return this.authMedia.watchVideoFrames(options);
   }
-  async listenVideoAudio(options: {
-    bvid: string;
+  async listenVideoAudio(options: BilibiliMediaSource & {
     mode?: "clip" | "full";
     clipSeconds?: number;
     startSeconds?: number;
-    trigger?: "user_request" | "idle_wakeup" | "manual_test";
   }): Promise<BilibiliMediaSenseResult> {
     return this.authMedia.listenVideoAudio(options);
   }

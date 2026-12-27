@@ -67,11 +67,12 @@ describe("readWorldState", () => {
 it("grounds speech in visible state and receipts, not co-presence or implied execution", () => {
   const hint = textWorldHint(frame);
   for (const s of ["纯文字", "不代表对方与你同处", "花园", "散步", "花盆", "土壤干燥",
-    "播种已完成", "water:pot.1=浇水", "penguin ema act", "只说话", "启动不代表完成"]) {
+    "播种已完成", "只说话", "启动不代表完成"]) {
     expect(hint).toContain(s);
   }
   expect(hint).not.toContain(frame.revision);
-  expect(hint).not.toMatch(/<Action|<OS>|intent=/);
+  expect(hint).not.toMatch(/<Action|<OS>|intent=|water:pot|penguin ema/);
+  expect(hint).toBe(textWorldHint({ ...frame, offers: [] }));
   const none = textWorldHint({ ...frame, offers: [], last: { ...frame.last!, status: "cancelled" } });
   expect(none).toContain("播种已取消");
   expect(none).not.toContain("intent=");

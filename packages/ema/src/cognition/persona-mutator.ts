@@ -94,7 +94,6 @@ export function createInitialPersonalityTemplate(options: {
     behavioralHabits: [`在对话中自然融入标志性的肢体小动作、神态微表情与习惯性反应。`],
     antiOocConstraints: [
       `绝对禁止使用现代AI助手腔调（禁止说「作为AI」「很高兴为你服务」「我们可以从以下几个方面来看」）。`,
-      `禁止在日常对话中调用无关的代码或文件工具；直接以角色身份回应。`,
     ],
     mutationHistory: [],
   };
@@ -231,9 +230,7 @@ export function buildPersonaStyleAnchorBlock(
 
   const lines: string[] = [
     PERSONA_STYLE_ANCHOR_START,
-    dialogue === "native"
-      ? "### 语气和边界"
-      : "### 硬性说话节奏与禁区铁律（来自 `persona.toml`，最高优先级，绝不可突破）",
+    dialogue === "native" ? "### 语气和边界" : "### 说话节奏与表达禁区",
   ];
 
   const tone = typeof speech.tone === "string" ? sanitizeAnchorFieldText(speech.tone) : "";
@@ -347,11 +344,13 @@ export function renderCompanionAgentsMd(
 ): string {
   const protagonist = options?.protagonistName || "对方";
   const l1MemoryIndex = options?.l1MemoryIndex || [];
-  const activeL0Count = memoryIndex.filter((m) => !m.rolledUpIntoEpochId).length;
-  const totalMemoryDesc =
-    l1MemoryIndex.length > 0
-      ? `L1 阶段记忆 ${l1MemoryIndex.length} 卷 + L0 近期场景记忆 ${activeL0Count} 幕`
-      : `共 ${activeL0Count} 个场景记忆`;
+  // Render the authored background, not the storage index or its lookup keys.
+  const memories = [
+    ...l1MemoryIndex.map(ep =>
+      [ep.title, ep.timeSpan, ep.summary, ep.emotionalEvolutionArc, ...(ep.consolidatedKeyFacts ?? [])]),
+    ...memoryIndex.filter(item => !item.rolledUpIntoEpochId).map(item =>
+      [item.title, item.setting, isPrivateMemoryScope(item.scope) ? "私域" : "", item.summary, item.innerOSArc, ...(item.keyFacts ?? [])]),
+  ].map(parts => "- " + parts.filter(Boolean).join("；"));
 
   const allBlocks = options?.preservedProtocolBlocks ?? [];
   // Keep at most ONE style anchor block (identified strictly by its own standalone block ID).
@@ -365,7 +364,7 @@ export function renderCompanionAgentsMd(
 
   const exemplarsSection =
     Array.isArray(personality.goldenExemplars) && personality.goldenExemplars.length > 0
-      ? `\n## 6.5 原著《chapters.toml》语感与潜变量映射真句锚点 (Golden Few-Shot Exemplars)\n以下仅供体会语感：\n\n${personality.goldenExemplars
+      ? `\n## 6.5 语感参考\n以下仅供体会语感：\n\n${personality.goldenExemplars
           .map(
             (ex, idx) =>
               `- **范例 ${idx + 1}（${ex.scenario}）**\n  - 输入: ${ex.input}\n  - 回应: ${ex.action}`,
@@ -425,13 +424,10 @@ ${antiOocLines.map((c) => `- ${c}`).join("\n")}
 ${exemplarsSection}`;
   const memory = `---
 
-## 7. 情景记忆索引 (In-Context MemoryIndex — ${totalMemoryDesc})
-${options?.foreground ? ACTOR_MEMORY_MARKER + "\n" : ""}以下是你（${personality.name}）与${protagonist}及同伴们共同经历并沉淀的记忆目录（有损索引/地图）。
-**原文保真铁律（RFC-0009 \`r_k = retrieve\`）**：每条开头的 \`sceneId\` 均指向不可变冷归档逐字原文。凡涉及精确原话、标语、条文、数字、具体日期或下方索引未逐字写明的重要细节，**严禁凭印象猜测或编造**——必须先按对应的 \`sceneId\` 调用 \`ema memory read <sceneId>\`（若在 L1 阶段汇总中，先调用 \`ema memory epoch <epochId>\` 展开子幕 \`sceneId\`）核对逐字原文后再作答；若原文中确实未提及，直接坦诚说明未提及。
+## 7. 情景记忆索引
+${options?.foreground ? ACTOR_MEMORY_MARKER + "\n" : ""}以下是你（${personality.name}）与${protagonist}及同伴的经历摘要，不是逐字原话。
 
-${options?.foreground && !activeL0Count && !l1MemoryIndex.length
-    ? "当下可见的经历随情境提供。"
-    : formatMemoryIndexMarkdown(memoryIndex, l1MemoryIndex)}`;
+${memories.join("\n") || "当下可见的经历随情境提供。"}`;
 
   if (options?.dialogue === "native") {
     // Identity and evidence live across models. The examples, frequency targets
@@ -455,11 +451,6 @@ ${options?.foreground && !activeL0Count && !l1MemoryIndex.length
 
   return `${identity}${assistedStyle}
 ${memory}
-
----
-
-## 8. 对话与行动
-直接以自己的身份自然说话。不输出模板、内心独白或舞台指令。需要行动时使用实际工具，以回执为准。
 ${preservedSuffix}`;
 }
 

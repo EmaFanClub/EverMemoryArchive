@@ -43,9 +43,9 @@ export function ownerApi(pathname, request = fetch) {
           const reply=response?.reply;
           if (response?.success!==true || reply?.role!=="companion" || reply.speaker!==id)
             throw Error("回复归属不匹配");
-          const say=reply.text?.trim() || (reply.action?.trim() ? "（"+reply.action.trim()+"）" : "");
-          if (!say || say.length>6000) throw Error("无效回复");
-          return {say,...(room ? {motion:response.motion,delivery:reply.delivery} : {})};
+          const say=reply.text;
+          if (typeof say!=="string" || say.length>6000) throw Error("无效回复");
+          return {say,...(room ? {motion:response.motion} : {})};
         },
       });
     },

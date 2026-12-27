@@ -29,6 +29,7 @@ export * from "./config.js";
 export * from "./sandbox/index.js";
 export * from "./world-hub.js";
 export * from "./world-connection.js";
+export { postWorldMessages } from "./world-post.js";
 export * from "./prompts/index.js";
 export * from "./builder.js";
 export * from "./cognition/index.js";

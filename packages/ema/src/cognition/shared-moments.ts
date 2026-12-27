@@ -15,7 +15,10 @@ export type SharedRoute={world:string;channel:string;account:string;people:reado
 type Input={id:string;at:number;sender:string;content:string};
 type Access={v:1;actor:string;key:string;space:string;source:string;project:string;
   route:string;since:number;offset:number;activities:string[]};
-const times=["soon","today","tonight","tomorrow","tomorrowNight","later"] as const;
+const timeLabel={soon:"一会儿",today:"今天",tonight:"今晚",tomorrow:"明天",tomorrowNight:"明晚",later:"改天"};
+const answerLabel={accepted:"明确答应",declined:"明确拒绝",deferred:"改天再说",unclear:"回应未明",different:"并非本人"};
+const times=Object.keys(timeLabel) as (keyof typeof timeLabel)[];
+const answers=Object.keys(answerLabel) as (keyof typeof answerLabel)[];
 const states=["offered","accepted","unclear","deferred","declined","withdrawn","different"] as const;
 type When=typeof times[number];
 type State=typeof states[number];
@@ -96,12 +99,14 @@ function view(m:Moment,g:Access,now:number):SharedRecall{
    period:now<start?"before":now<end?"during":"past",state:last.state,
    ...(prev?{before:prev.state}:{}),ageMinutes:Math.max(0,Math.floor((now-last.at)/60000))};
 }
+function recall(db:Index,g:Access,now:number):SharedRecall[]{
+ const weight=(x:SharedRecall)=>x.period==="past"?0:x.state==="accepted"&&x.period==="during"?3:x.state==="accepted"?2:1;
+ return db.moments.map(m=>view(m,g,now)).filter(x=>x.state!=="different")
+   .sort((x,y)=>weight(y)-weight(x)||x.ageMinutes-y.ageMinutes||y.ref-x.ref).slice(0,3);
+}
 export function sharedRecall(b:ActorBinding,now:number):SharedRecall[]{
  const a=access(b,now);
- if(!a)return [];
- const weight=(x:SharedRecall)=>x.period==="past"?0:x.state==="accepted"&&x.period==="during"?3:x.state==="accepted"?2:1;
- return a.db.moments.map(m=>view(m,a.g,now)).filter(x=>x.state!=="different")
-   .sort((x,y)=>weight(y)-weight(x)||x.ageMinutes-y.ageMinutes||y.ref-x.ref).slice(0,3);
+ return a?recall(a.db,a.g,now):[];
 }
 function save(file:string,db:Index){
  const f=file+"."+randomBytes(12).toString("hex");
@@ -112,73 +117,75 @@ function save(file:string,db:Index){
   renameSync(f,file);
  }finally{if(fd!==undefined)closeSync(fd);try{unlinkSync(f);}catch{}}
 }
-const transitions={accept:"accepted",pass:"declined",later:"deferred",unclear:"unclear",withdraw:"withdrawn",different:"different"} as const;
 const terminal=(s:State)=>["withdrawn","declined","different"].includes(s);
 type Turn={at:number;inputs:readonly Input[]};
-/** No arbitrary activity strings, dates, messages, or person identifiers in the model's patch.
- * Subsequent turns must refer to the same *previously acknowledged* offer. */
+type Change=(posted:boolean,at:number)=>boolean;
+/** Bind each choice to this grant and a single activity or previously acknowledged offer. */
 function open(b:ActorBinding,route:SharedRoute|undefined,t:Turn) {
  const a=access(b,t.at);
  if(!a||t.inputs.length>10)return;
- const {g,db}=a;
+ const {g,db,file,version}=a;
  if(route&&sharedRoute(route)!==g.route)return;
  if(!route&&!t.inputs.length)return;
  if(t.inputs.some(x=>!stamp(x.at)||x.at<g.since||x.at>t.at+1000||t.at-x.at>15*60000||
     typeof x.id!=="string"||!x.id||!x.content?.trim()||!(route?route.people.includes(x.sender):x.sender==="player")))return;
- const rows=sharedRecall(b,t.at).filter(x=>x.period!=="past"&&!terminal(x.state)&&(!route||x.from===route.world&&!db.moments.find(m=>m.id===x.ref)?.privateChange));
+ const rows=recall(db,g,t.at).filter(x=>x.period!=="past"&&!terminal(x.state)&&(!route||x.from===route.world&&!db.moments.find(m=>m.id===x.ref)?.privateChange));
  if(!route&&!rows.length)return;
  const inputKey=t.inputs.length?hash([!!route,g.route,t.inputs.map(i=>i.id)]):randomBytes(32).toString("hex");
- const ids=rows.map(k=>k.ref);
- let consumed=false;
- function commit(raw:unknown,posted:boolean,at:number){
-  if(consumed||!obj(raw)||!stamp(at)||at<t.at||at-t.at>5*60000)return false;
-  consumed=true;
+ const choices:{label:string;run(check:()=>void):unknown}[]=[];
+ let pending:Change|undefined, closed=false;
+ function choice(label:string,change:Change){
+  choices.push({label,run(check){
+   if(closed||pending)return;
+   check();
+   pending=change;
+   return {stage:"queued"};
+  }});
+ }
+ if(route)for(const activity of new Set(g.activities))for(const when of times){
+  choice("记录已发邀请："+timeLabel[when]+" "+activity,(posted,at)=>{
+   if(!posted)return false;
+   db.moments.push({id:++db.seq,from:route.world,activity,when,history:[{at,proof:inputKey,state:"offered"}]});
+   return true;
+  });
+ }
+ for(const row of rows){
+  const m=db.moments.find(x=>x.id===row.ref)!;
+  const title=timeLabel[m.when]+" "+m.activity+"（#"+m.id+"）";
+  const record=(state:State,at:number)=>{
+   if(at>=windowOf(m,g.offset)[1])return false;
+   if(m.history.length===6)m.history.splice(1,1);
+   if(!route)m.privateChange=true;
+   m.history.push({at,proof:inputKey,state});
+   return true;
+  };
+  choice("记录已撤回："+title,(posted,at)=>posted&&record("withdrawn",at));
+  const prior=m.history.at(-1)!;
+  if(!t.inputs.length||t.inputs.some(i=>i.at<=prior.at))continue;
+  for(const next of answers){
+   if(next===prior.state||route&&next==="different")continue;
+   choice("记录对方"+answerLabel[next]+"："+title,(_,at)=>record(next,at));
+  }
+ }
+ function finish(posted:boolean,at:number){
+  if(closed)return false;
+  closed=true;
+  if(!pending||!stamp(at)||at<t.at||at-t.at>5*60000)return false;
   // Synchronous read/replace guarded across service and plugin processes.
-  const lock=a!.file+".lock";
+  const lock=file+".lock";
   let fd:number|undefined;
   try{
    fd=openSync(lock,"wx",0o600);
    const current=access(b,at);
-   if(!current||current.version!==a!.version||current.db.scope!==db.scope||
-      db.moments.some(m=>m.history.some(e=>e.proof===inputKey)))return false;
-   if(raw.move==="offer"){
-    if(!route||posted!==true||Object.keys(raw).length!==3||!isConcept(raw.activity)||!g.activities.includes(raw.activity)||!oneOf(times,raw.when))return false;
-    db.moments.push({id:++db.seq,from:route.world,activity:raw.activity,when:raw.when,
-      history:[{at,proof:inputKey,state:"offered"}]});
-   }else{
-    if(Object.keys(raw).length!==2||!stamp(raw.ref)||!ids.includes(raw.ref)||!oneOf(Object.keys(transitions),raw.move))return false;
-    const m=db.moments.find(m=>m.id===raw.ref);
-    if(!m||at>=windowOf(m,g.offset)[1])return false;
-    const prior=m.history.at(-1)!;
-    const next=transitions[raw.move as keyof typeof transitions];
-    if(prior.state===next||terminal(prior.state)||raw.move==="different"&&route)return false;
-    if(raw.move==="withdraw"){
-     if(!posted)return false;
-    }else if(!t.inputs.length||t.inputs.some(i=>i.at<=prior.at))return false;
-    if(m.history.length===6)m.history.splice(1,1);
-    if(!route)m.privateChange=true;
-    m.history.push({at,proof:inputKey,state:next});
-   }
+   if(!current||current.version!==version||current.db.scope!==db.scope||
+      db.moments.some(m=>m.history.some(e=>e.proof===inputKey))||!pending(posted===true,at))return false;
    db.moments=db.moments.sort((x,y)=>x.history.at(-1)!.at-y.history.at(-1)!.at).slice(-12);
-   save(a!.file,db);
+   save(file,db);
    return true;
   }catch{return false;}
   finally{if(fd!==undefined){closeSync(fd);try{unlinkSync(lock);}catch{}}}
  }
- let pending:unknown;
- function invite(move:string,subject:string,when?:string,...extra:string[]){
-  if(pending || extra.length)return;
-  if(move==="offer"){
-   if(!route || !isConcept(subject) || !g.activities.includes(subject) || !oneOf(times,when))return;
-   pending={move,activity:subject,when};
-  }else{
-   const ref=ids.find(id=>String(id)===subject);
-   if(!ref || when!==undefined || !Object.hasOwn(transitions,move) || (route && move==="different"))return;
-   pending={move,ref};
-  }
-  return {stage:"queued"};
- }
- return {rows,activities:g.activities,commit,invite,finish:(posted:boolean,at:number)=>commit(pending,posted,at)};
+ return {rows,choices,finish};
 }
 export function sharedWorldTurn(b:ActorBinding,route:SharedRoute,t:Turn){return open(b,route,t);}
 export function sharedPrivateTurn(b:ActorBinding,t:Turn){return open(b,undefined,t);}
@@ -187,11 +194,7 @@ type Window=NonNullable<ReturnType<typeof open>>;
 
 export function sharedHint(window:Window|undefined,source:"private"|"world",canAnswer=true){
  if(!window)return "";
- const options:string[]=[];
- if(source==="world")options.push("确实发出邀请后可用 penguin ema act invite offer 活动 时间，活动："+window.activities.join(",")+"；时间："+times.join(",")+"。");
- if(window.rows.length){
-   options.push("此前的邀请（非新消息）"+JSON.stringify(window.rows)+"。");
-   if(canAnswer)options.push("对方本次明确回应时可用 penguin ema act invite 回应 编号，回应为 accept、pass、later 或 unclear。撤回已发邀请用 withdraw。"+(source==="private"?"对方澄清不是自己用 different。":""));
- }
- return options.length ? "\n"+options.join("")+"邀请不是提醒。转述、假设、模糊应声或沉默都不是答应。不确定就不记。" : "";
+ const prior=window.rows.length?"此前的邀请（非新消息）："+JSON.stringify(window.rows)+"。":"";
+ return "\n"+(source==="world"?"只记录实际发出或撤回的邀请。":"")+prior+
+   (prior&&canAnswer?"只按对方本次回应更新。":"")+"邀请不是提醒。转述、假设、含糊应声或沉默都不算答应。";
 }
