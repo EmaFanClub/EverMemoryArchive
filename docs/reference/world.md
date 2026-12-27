@@ -26,7 +26,7 @@
 
 **视线和注意方向可以改选。** 她可以选[看一眼、留心听或继续手头的事](../../packages/use-ema/src/services/room-turn.ts#L63)。当时的选择可以随动作送出，之后若改选，收尾时只补最后的变化。单独的视线选择等到收尾，不另发动作。配对房间断线后用原编号[查回 Room 答复](../../scripts/expression/room/server/studio.mjs#L368)，不会重播动作或语音。
 
-一次观察可以接连做几件事。例如，[走到书桌旁](../../packages/use-ema/tests/actor-clock.spec.ts#L230)以后，回执列出桌边能做的事。她接着泡茶，选用的是[新位置的行动](../../packages/use-ema/tests/actor-observation.spec.ts#L344)，上一步的引用已经失效。泡茶需要时间。她若查看进展，得到的是[这次行动的最新回执](../../packages/ema/runtime/tests/lifecycle.check.mjs#L182)，不会重新泡一壶。
+一次观察可以接连做几件事。例如，[走到书桌旁](../../packages/use-ema/tests/actor-clock.spec.ts#L230)以后，回执列出桌边能做的事。她接着泡茶，选用的是[新位置的行动](../../packages/use-ema/tests/actor-observation.spec.ts#L346)，上一步的引用已经失效。泡茶需要时间。她若查看进展，得到的是[这次行动的最新回执](../../packages/ema/runtime/tests/lifecycle.check.mjs#L182)，不会重新泡一壶。
 
 ## 世界与适配器
 

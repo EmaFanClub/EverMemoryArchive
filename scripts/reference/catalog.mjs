@@ -151,7 +151,7 @@ const contracts = [
   }],
   [core + "cognition/memory-association.ts", "memory:微做梦", {
     MemoryReader: ["根据来信、已提交的交谈或注意力选中的变化，从目录中选出原文位置。不调用工具。", "memoryCue", "prepareMicroDream", "microDream"],
-    MicroDream: ["本轮选出的原话、位置和计算时间范围的基准时刻。跨轮只暂存位置。前台按当前快照重取原话，优先为近 30 天的记录留出篇幅，按入档顺序呈现。", "microDream", "recollect", "fitRecollection"],
+    MicroDream: ["按本轮快照取回的原话、位置和计算时间范围的基准时刻。后台暂存选取输入的指纹和原话位置。本轮选中的原话优先，之前的联想可以补充，按入档顺序呈现。", "microDream", "recollect", "fitRecollection"],
   }],
   [core + "cognition/actor-turn.ts", "actor:换了现场如何接续", {
     ActorFrame: ["宿主在本地汇集的对话、场景和生活经历。前台按本轮预算选取材料。", "actorFrame", "actorProjection"],
