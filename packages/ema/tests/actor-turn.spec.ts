@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { actorBinding, actorDigest, actorFrame, actorProjection, privateOrigin, sceneWindow, type ActorEvent } from "../src/cognition/actor-turn.js";
 import { DEFAULT_ACTOR_CONTEXT_BYTES, actorDialogue, actorHistory, committedActorTurns, dialogueRow, evidence, memoryScope, recallMemory, type ActorMessage } from "../src/cognition/actor-memory.js";
-import { microDream } from "../src/cognition/memory-association.js";
+import { microDream, recollect } from "../src/cognition/memory-association.js";
+import { runActorSession, type ActorSession } from "../src/cognition/actor-session.js";
 
 const now = 1790000000000, at = new Date(now).toISOString(), space = "studio:chat";
 const actor = "sample", project = "p", source = actorDigest("mock");
@@ -228,13 +229,171 @@ it("predicts positions only, then restores intact earlier words and corrections 
   expect(await microDream(log,actor,now,here,"x",async()=>"invented",1)).toBeUndefined();
 });
 
+it("hands ranked positions to the next turn without protecting the entire month",async()=>{
+  const here={world:"qqbot",channel:"qqbot:group:book"};
+  const day=86400000, next=now+9000;
+  const messages=Array.from({length:20},(_,i)=>({...visitor,...here,actorTurn:i+1,
+    at:new Date(i===19?now:now-8*day+i*1000).toISOString(),
+    text:i===0?"陶工把蓝盒交给了弥月。":i===2?"要找的那位是陶工。":i===19?"说起蓝盒。":
+      "路上看到一排树，风吹动了叶子。"}));
+  const log={personaId:actor,messages};
+  const frame={actor,dialogue:actorHistory(log,actor,now,here),experience:[],scenes:[]};
+  const limit=Buffer.byteLength(actorProjection(frame,"message",1024).context);
+  const direct=actorProjection(frame,"message",limit);
+  expect(direct.context).not.toContain("陶工");
+  const plan=await microDream(log,actor,now,here,"说起蓝盒。",async()=>"[0,2]",direct.visible);
+  const positions=plan!.picks.map(p=>p.index);
+  const hand=recollect(log,actor,next,here,positions,direct.visible);
+  const view=actorProjection(frame,"message",limit,hand);
+  expect(view.recalled).toEqual([0,2]);
+  expect(hand?.picks.map(p=>p.index)).toEqual(positions);
+  expect(view.context).toMatch(/弥月.*要找的那位.*说起蓝盒/s);
+  expect(recollect(log,actor,next,here,positions,messages.length)).toBeUndefined();
+});
+
+it("keeps earlier picks known on a warm handle while their directory still covers them",async()=>{
+  const here={world:"qqbot",channel:"qqbot:group:book"};
+  const log={personaId:actor,messages:["甲","乙","丙"].map((text,i)=>({...visitor,...here,actorTurn:i+1,text}))};
+  const active={id:"live",start:0,binding:"bound",transport:"penguin" as const,seen:3,recalled:[] as readonly number[]};
+  const frame={actor,dialogue:[],experience:[],scenes:[]};
+  const sent:boolean[]=[];
+  for(const index of [0,2,0]){
+    const plan=await microDream(log,actor,now,here,"接着说。",async()=>JSON.stringify([index]),0);
+    const hand=recollect(log,actor,now,here,plan!.picks.map(p=>p.index),0);
+    const view=actorProjection(frame,"message",1024,hand,active);
+    sent.push(view.included.includes("recalled"));
+    active.recalled=view.recalled;
+  }
+  expect(sent).toEqual([true,true,false]);
+});
+
+it("does not resend a known position when switching rooms moves the directory edge",async()=>{
+  const actor="a", limit=32*1024, target={transport:"penguin" as const,project,identity:actor};
+  const room=(key:string)=>({world:"qqbot",channel:"qqbot:group:"+key});
+  const line=(i:number,text:string,key:string,time:number)=>({...room(key),role:"user",speaker:"player",
+    senderName:"Q",text,actorTurn:i+1,at:new Date(time).toISOString()});
+  const messages=Array.from({length:380},(_,i)=>line(i,"编号"+i+"x".repeat(120),"A",now-8*86400000));
+  const log={personaId:actor,agentId:actor,messages,actorSession:undefined as ActorSession|undefined};
+  const start=await runActorSession(log,target,async()=>({sessionId:"live"}));
+  start.commit(log,()=>{});
+  const id=log.actorSession!.id, sent:boolean[]=[];
+  for(const k of ["A","B","A"]){
+    const here=room(k), index=k==="A"?65:67;
+    messages.push(line(messages.length,"下一句",k,now));
+    const frame={actor,dialogue:actorHistory(log,actor,now,here,undefined,limit),experience:[],scenes:[]};
+    const {visible}=actorProjection(frame,"message",limit);
+    const plan=await microDream(log,actor,now,here,"下一句",async()=>JSON.stringify([index]),visible);
+    expect(plan?.picks.map(p=>p.index)).toEqual([index]);
+    const turn=await runActorSession(log,target,async active=>{
+      expect(active).toMatchObject({id,handle:"live"});
+      const hand=recollect(log,actor,now,here,[index],visible);
+      const delta={...frame,dialogue:actorHistory(log,actor,now,here,active,limit)};
+      const view=actorProjection(delta,"message",limit,hand,active);
+      sent.push(view.included.includes("recalled"));
+      return {sessionId:"live",recalled:view.recalled};
+    });
+    turn.commit(log,()=>{},undefined,turn.result.recalled);
+  }
+  expect(sent).toEqual([true,true,false]);
+});
+
+it("retires only the oldest remembered positions of a full handle",()=>{
+  const active={id:"live",start:0,binding:"bound",transport:"penguin" as const,seen:2049,
+    recalled:Array.from({length:2048},(_,i)=>i)};
+  const item={at:now,visitor:"新带入的一句",self:""};
+  const dream={now,picks:[{index:2048,item}]};
+  const view=actorProjection({actor,dialogue:[],experience:[],scenes:[]},"message",1024,dream,active);
+  expect(view.recalled).toEqual(active.recalled.slice(1).concat(2048));
+});
+
+it("rechecks the current audience, month boundary and eligible records without a reader",()=>{
+  const here={world:"qqbot",channel:"qqbot:group:book"}, day=86400000;
+  const log={personaId:actor,messages:[
+    {...visitor,...here,actorTurn:1,at:new Date(now-30*day).toISOString(),text:"北站。"},
+    {...visitor,...here,actorTurn:2,at:new Date(now-8*day).toISOString(),text:"出发了。".repeat(10)},
+    {...visitor,...here,actorTurn:3,at:new Date(now+60000).toISOString(),text:"future"},
+    {...visitor,actorTurn:4,text:"orphan"},
+  ]};
+  const positions=[2,3,0,0,1];
+  expect(recollect(log,"other",now,here,positions,1)).toBeUndefined();
+  const edge=recollect(log,actor,now,here,positions,1);
+  const frame={actor,dialogue:actorHistory(log,actor,now,here).slice(-1),scenes:[],experience:[]};
+  const limit=Buffer.byteLength(actorProjection(frame,"message").context);
+  expect(actorProjection(frame,"message",limit,edge).recalled).toEqual([0]);
+  expect(edge?.picks.map(p=>p.index)).toEqual([0]);
+  expect(edge?.picks[0].item.elsewhere).toBeUndefined();
+  const later=recollect(log,actor,now+1,{...here,channel:"qqbot:group:other"},positions,1);
+  expect(actorProjection(frame,"message",limit,later).recalled).toEqual([]);
+  expect(later?.picks[0].item).toMatchObject({visitor:"北站。",elsewhere:true});
+});
+
+it("routes only selectable month gaps to the foreground, not visible or oversized records",async()=>{
+  const here={world:"qqbot",channel:"qqbot:group:book"}, day=86400000;
+  const line=(age:number,text:string)=>({...visitor,...here,at:new Date(now-age).toISOString(),text});
+  const check=async(age:number,text:string)=>{
+    const log={personaId:actor,messages:[line(40*day,"远处"),line(age,text),line(0,"现在")]};
+    const calls:string[]=[];
+    for(const phase of ["month","older"] as const){
+      await microDream(log,actor,now,here,"线索",async()=>{
+        calls.push(phase);
+        return "[]";
+      },1,phase);
+    }
+    return calls;
+  };
+  expect(await check(30*day,"月内")).toEqual(["month"]);
+  expect(await check(30*day+1,"月外")).toEqual(["older"]);
+  expect(await check(day,"字".repeat(6000))).toEqual(["older"]);
+});
+
+it("protects the direct month when only an older position is picked, even across turns",async()=>{
+  const here={world:"qqbot",channel:"qqbot:group:book"}, day=86400000;
+  const messages=[40,15,8,0].map((age,i)=>({...visitor,...here,actorTurn:i+1,
+    at:new Date(now-age*day).toISOString(),text:["远处","月内","这段仍在眼前".repeat(20),"今天"][i]}));
+  const log={personaId:actor,messages};
+  const frame={actor,dialogue:actorHistory(log,actor,now,here).slice(-2),scenes:[],experience:[]};
+  const direct=actorProjection(frame,"message"), limit=Buffer.byteLength(direct.context);
+  for(const i of [0,1]){
+    const plan=await microDream(log,actor,now,here,"线索",async()=>JSON.stringify([i]),2,"month");
+    const next=recollect(log,actor,now,here,[i],2);
+    for(const choice of [plan,next]){
+      expect(choice?.picks.map(p=>p.index)).toEqual([i]);
+      const view=actorProjection(frame,"message",limit,choice);
+      expect(view.recalled).toEqual(i ? [1] : []);
+      if (!i) expect(view.context).toBe(direct.context);
+      else expect(view.context).toMatch(/月内.*今天/);
+    }
+  }
+});
+
+it("does not let an older pick borrow a monthly pick's priority in either order",async()=>{
+  const here={world:"qqbot",channel:"qqbot:group:book"};
+  const messages=[40,29,28,27].map((age,i)=>({...visitor,...here,actorTurn:i+1,
+    at:new Date(now-age*86400000).toISOString(),text:age+"天前的记录"+"字".repeat(30)}));
+  const log={personaId:actor,messages}, all=actorHistory(log,actor,now,here);
+  const frame={actor,dialogue:all.slice(-2),scenes:[],experience:[]};
+  const direct=actorProjection(frame,"message"), limit=Buffer.byteLength(direct.context);
+  const one=Buffer.byteLength(actorProjection({...frame,dialogue:[all[1]]},"message").context);
+  const active={id:"live",start:0,binding:"bound",transport:"penguin" as const,seen:2};
+  for(const ids of [[0,1],[1,0]]){
+    const plan=await microDream(log,actor,now,here,"线索",async()=>JSON.stringify(ids),2);
+    for(const choice of [plan,recollect(log,actor,now,here,ids,2)]){
+      const cold=actorProjection(frame,"message",limit,choice);
+      expect(cold.recalled).toEqual([1]);
+      expect(cold.context).toMatch(/29天前.*27天前/);
+      expect(actorProjection(frame,"message",limit,choice,active).context).toBe(direct.context);
+      expect(actorProjection({...frame,dialogue:[]}, "message",one,choice,active).recalled).toEqual([1]);
+    }
+  }
+});
+
 it("charges shared dialogue headers once and restores them when a pick splits a run",()=>{
   const old=now-5*86400000;
   const a={at:old,world:"qqbot",visitor:"集合<&>",self:""};
   const b={...a,at:old+60000,visitor:"改期"};
   const recent={...a,at:now,visitor:"今天呢"};
   const frame={actor,dialogue:[recent],experience:[],scenes:[]};
-  const dream={first:0,since:now-72*3600000,picks:[{index:2,item:b},{index:0,item:a}]};
+  const dream={now,picks:[{index:2,item:b},{index:0,item:a}]};
   const exact=actorProjection({...frame,dialogue:[a,b,recent]},"message").context;
   const limit=Buffer.byteLength(exact);
   expect(actorProjection(frame,"message",limit,dream).context).toBe(exact);

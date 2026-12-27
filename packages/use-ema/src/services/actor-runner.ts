@@ -156,17 +156,15 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     }
   }
   let cold:ReturnType<typeof render>, sent!:typeof cold;
-  let commitMemory:((session:ActorSession)=>void)|undefined;
+  let lookup:Awaited<ReturnType<NonNullable<ActorContext["readMemory"]>>>|undefined;
   // Resuming omits words already in the session, not their privacy.
   const canSay = (text:string) => sent.canSay(text, recalled) && (sent === cold || cold.canSay(text));
-  async function submit(active?: ActorSession) {
-    let dream:MicroDream|undefined;
+  async function submit(active?: ActorSession, bound?: ActorSession) {
     if (ctx.readMemory && !view.transient && !controls.images?.length) {
       validate();
-      const lookup=await ctx.readMemory(chat,now,audience,view.batch ?? [],memoryView.visible,active,controls.signal);
-      dream=lookup.dream;
-      commitMemory=lookup.commit;
+      lookup=await ctx.readMemory(chat,now,audience,view.batch ?? [],memoryView.visible,bound,validate,controls.signal);
     }
+    const dream=lookup?.dream;
     cold=sent=render(dream);
     const used = active ? render(dream,active) : cold;
     let close: (() => Promise<void>) | undefined;
@@ -210,8 +208,10 @@ export async function runForeground(ctx: ActorContext, view: Observation,
 
   function commit(append?: (log: PersonaChatSession, confirmed: ReceiptLookup) => void, receiptKey?: string) {
     checkGrant();
+    let start = chat.messages.length;
     const saved=store.update(chat, (latest, confirmed) => {
-      const start = latest.messages.length;
+      // Device receipts may have arrived since inference began.
+      start = latest.messages.length;
       const changed = turn.commit(latest, () => append?.(latest, confirmed), sent.episodes, sent.recalled);
       for (let i = start; i < latest.messages.length; i++) latest.messages[i].actorTurn = start + 1;
       if (!changed) return false;
@@ -222,7 +222,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       if (latest.messages.length !== start) latest.updatedAt = new Date().toISOString();
       return true;
     }, receiptKey);
-    if (saved.actorSession) commitMemory?.(saved.actorSession);
+    lookup?.commit(saved,start,memoryView.visibleAfter,checkGrant);
     return saved;
   }
   // A final model message belongs to this session. Only World posts cross

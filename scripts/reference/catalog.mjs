@@ -150,8 +150,8 @@ const contracts = [
     DialogueItem: "前台取用的一条外部消息或一对私聊记录。留空的一侧不补写，换现场也保留来源。",
   }],
   [core + "cognition/memory-association.ts", "memory:微做梦", {
-    MemoryReader: ["根据眼前的线索从旧事目录中选择原文位置，不代角色回答，也不调用 World 工具。", "microDream"],
-    MicroDream: ["从聊天档取回的候选原话及其位置。无论前台一次选取还是并行补回，都按入档顺序呈现原话。", "microDream", "fitRecollection"],
+    MemoryReader: ["从目录中选出原文位置。近 30 天有候选时按来信选取，只有更早的候选时在交谈提交后预测。两者使用同一指令，不调用工具。", "microDream"],
+    MicroDream: ["本轮选出的原话、位置和计算时间范围的基准时刻。跨轮只暂存位置。前台按当前快照重取原话，优先为近 30 天的记录留出篇幅，按入档顺序呈现。", "microDream", "recollect", "fitRecollection"],
   }],
   [core + "cognition/actor-turn.ts", "actor:换了现场如何接续", {
     ActorFrame: ["宿主在本地汇集的对话、场景和生活经历。前台按本轮预算选取材料。", "actorFrame", "actorProjection"],

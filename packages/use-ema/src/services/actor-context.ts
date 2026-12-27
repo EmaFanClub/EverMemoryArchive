@@ -57,7 +57,11 @@ function projection(frame:ActorFrame, event:ActorEvent, now:number, budget:numbe
     const dialogue=active && log ? actorHistory(log,frame.actor,now,audience,active,limit) : frame.dialogue;
     return actorProjection({...frame,dialogue},event,limit,dream,active);
   }
-  return {...actorProjection(frame,event,budget),refit};
+  function visibleAfter(saved:PersonaChatSession, at:number) {
+    const dialogue=actorHistory(saved,frame.actor,at,audience,undefined,budget);
+    return actorProjection({...frame,dialogue},event,budget).visible;
+  }
+  return {...actorProjection(frame,event,budget),refit,visibleAfter};
 }
 
 export function standaloneMemory(ctx:ActorContext, now:number, audience?:ActorAudience) {
@@ -159,9 +163,9 @@ export async function resolveActorContext(
       };
   return {
     safeId, directory, origin, config, chat, identity, installation, ...profile,
-    readMemory: !host && runtime?.dataRoot && config && projectId===DEFAULT_PENGUIN_PROJECT_ID &&
+    readMemory: !host && runtime?.dataRoot && runtime.actors?.readers && config && projectId===DEFAULT_PENGUIN_PROJECT_ID &&
       cognitionFor(config,safeId).memory==="actor"
-      ? memoryReader(runtime.dataRoot,config,safeId,provider,modelId) : undefined,
+      ? memoryReader(runtime.actors.readers,runtime.dataRoot,config,safeId,provider,modelId,instance) : undefined,
     projectId, provider, modelId, thinkingLevel, transport, actions:runtime?.actors?.actions, mcpUrl,
   };
 }

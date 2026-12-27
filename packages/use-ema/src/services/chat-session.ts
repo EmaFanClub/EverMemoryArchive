@@ -62,6 +62,11 @@ export function enqueueCompanionTurn<T>(
   return next;
 }
 
+// Follow the queue, never join it: new foreground work must not wait for a reader.
+export async function whenCompanionIdle(id: string) {
+  for (let tail = companionTurnChains.get(id); tail; tail = companionTurnChains.get(id)) await tail;
+}
+
 export interface PersonaChatMessage extends ActorMessage {
   id: string;
   action?: string;

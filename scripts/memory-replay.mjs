@@ -119,6 +119,9 @@ if (process.argv[2]==="--locomo") {
   const coverage=()=>({questions:new Set(),pairs:0,direct:0,cold:0});
   const evidence={...coverage(),resumed:0,outsideDirectory:0};
   const multi=coverage(),crossSession=coverage(),crossDate=coverage();
+  const history=()=>({...coverage(),outsideDirectory:0,notFitted:0,displaced:0,resumed:0});
+  const older=history(),olderMulti=history(),olderAdversarial=history();
+  let windowsWithGain=0;
   for (const {conversation:c,qa} of JSON.parse(source)) {
     const sessions=Object.keys(c).filter(k=>/^session_\d+$/.test(k)).map(k=>({
       session:k,at:Date.parse(c[k+"_date_time"].split(" on ").reverse().join(" ")+" UTC"), rows:c[k],
@@ -135,10 +138,14 @@ if (process.argv[2]==="--locomo") {
     const frame={actor,space:"studio:chat",dialogue:actorHistory(chat,actor,now,audience,undefined,limit),scenes:[],experience:[]};
     const direct=actorProjection(frame,"message",limit);
     const missingBefore=rows.length-direct.visible;
+    let olderOnly=false, gained=false;
     // Get the actual addressable positions once per snapshot. No inference.
     const directory=await microDream(chat,actor,now,audience,"oracle",async(_,index)=>{
       const ids=index.split("\n").map(line=>JSON.parse(line)[0]).filter(Number.isInteger);
-      if (ids.length) predictions[ids.some(i=>now-rows[i].at<=30*24*hour)?"monthGap":"olderOnly"]++;
+      if (ids.length) {
+        olderOnly=ids.every(i=>now-rows[i].at>30*24*hour);
+        predictions[olderOnly?"olderOnly":"monthGap"]++;
+      }
       return JSON.stringify(ids);
     },direct.visible);
     const available=new Map(directory?.picks.map(p=>[p.index,p]));
@@ -161,8 +168,10 @@ if (process.argv[2]==="--locomo") {
     const positions=new Map(rows.map((m,i)=>[m.dia_id,i]));
     for (const q of qa) {
       const ids=[...new Set(q.evidence)].map(id=>positions.get(id));
-      if (ids.some(i=>i==null || i<rows.length-month || rows[i].img_url)) continue;
+      if (ids.some(i=>i==null || rows[i].img_url)) continue;
       if (!ids.some(i=>i<rows.length-recent)) continue;
+      const beyond=ids.some(i=>i<rows.length-month);
+      if (beyond && !(fullLog && olderOnly)) continue;
       const missing=ids.filter(i=>i<missingBefore);
       const picks=missing.map(i=>available.get(i)).filter(Boolean);
       const selection=directory && {...directory,picks};
@@ -171,8 +180,15 @@ if (process.argv[2]==="--locomo") {
       assert.ok(Math.max(Buffer.byteLength(cold.context),Buffer.byteLength(warm.context))<=limit);
       const suffix=cold.visible-cold.recalled.length;
       const included=ids.every(i=>i>=rows.length-suffix || cold.recalled.includes(i));
-      const groups=[evidence];
-      if (ids.length>1) {
+      const groups=beyond?[older]:[evidence];
+      if (beyond) {
+        // Known positions are an upper bound. An older row cannot buy
+        // space by evicting the last month or another required source.
+        assert.ok(suffix>=Math.min(month,direct.visible));
+        if (ids.length>1) groups.push(olderMulti);
+        if (q.category===5) groups.push(olderAdversarial);
+        if (missing.length && included) gained=true;
+      } else if (ids.length>1) {
         groups.push(multi);
         const first=rows[ids[0]];
         if (ids.some(i=>rows[i].session!==first.session)) groups.push(crossSession);
@@ -183,7 +199,14 @@ if (process.argv[2]==="--locomo") {
         group.pairs++;
         if (!missing.length) group.direct++;
         if (included) group.cold++;
+        if (beyond) {
+          if (picks.length<missing.length) group.outsideDirectory++;
+          else if (!missing.every(i=>cold.recalled.includes(i))) group.notFitted++;
+          else if (!included) group.displaced++;
+          if (missing.every(i=>warm.recalled.includes(i))) group.resumed++;
+        }
       }
+      if (beyond) continue;
       if (missing.every(i=>warm.recalled.includes(i))) evidence.resumed++;
       if (picks.length<missing.length) evidence.outsideDirectory++;
       if (last) {
@@ -191,6 +214,7 @@ if (process.argv[2]==="--locomo") {
         if (included && suffix>=recent) totals.complete++;
       }
     }
+    if (gained) windowsWithGain++;
   }
   console.log("LoCoMo 30-day windows · evidence only, NOT answers",{limit,fullLog,...totals});
   console.log("Rolling 72-hour coverage · overlapping windows",rolling);
@@ -198,5 +222,8 @@ if (process.argv[2]==="--locomo") {
   const report=group=>({...group,questions:group.questions.size});
   console.log("Rolling 30-day evidence · direct vs cold oracle upper bound, NOT answers",{
     ...report(evidence),multi:report(multi),crossSession:report(crossSession),crossDate:report(crossDate),
+  });
+  if (fullLog) console.log("Older-only windows · known positions, NOT prediction quality",{
+    windowsWithGain,...report(older),multi:report(olderMulti),adversarial:report(olderAdversarial),
   });
 }

@@ -321,8 +321,10 @@ export class UseEmaPlugin {
     const stop = () => stopping ??= (async () => {
       // Penguin can drain effects synchronously: initiate BOTH disconnects before awaiting anything.
       const closing = [room.dispose(), world.dispose(), actors.dispose()];
-      try { await Promise.all(closing); }
-      finally { mounts.dispose(); }
+      // Keep the ledgers open for final usage even if a sibling disconnect fails.
+      const failed = (await Promise.allSettled(closing)).find(result => result.status === "rejected");
+      mounts.dispose();
+      if (failed) throw failed.reason;
     })();
     try {
       const entries = collectWorldContributions(contributions.worlds ?? [], world, mounts);

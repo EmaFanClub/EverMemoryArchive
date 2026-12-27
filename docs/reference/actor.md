@@ -62,12 +62,12 @@
 
 | 入口 | 本地提交 | 外部确认 |
 | --- | --- | --- |
-| [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) 处理工坊与 Room 的私聊 | 来信和 `post` 选定的答复成对提交；[未发言就记空回复](../../packages/use-ema/tests/actor-observation.spec.ts#L535)。有回合编号时，完成标记与这对消息、游标一起提交 | Room 核对当下许可并执行动作。聊天记录不能证明对方看到了点头 |
+| [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) 处理工坊与 Room 的私聊 | 来信和 `post` 选定的答复成对提交；[未发言就记空回复](../../packages/use-ema/tests/actor-observation.spec.ts#L536)。有回合编号时，完成标记与这对消息、游标一起提交 | Room 核对当下许可并执行动作。聊天记录不能证明对方看到了点头 |
 | [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts) 处理 World 来信、延迟或空闲唤醒 | 正常结束时，来信[逐条保留署名](../../packages/use-ema/src/services/world-dispatch.ts#L52)，连同原频道确认的发言和游标一起提交。唤醒不伪造来信 | 宿主收到首条确认或得知发送结果不明，就[通知输入队列](../../packages/use-ema/src/services/world-dispatch.ts#L98)。停止重试不等于确认发送 |
-| [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 处理来访、变化或定时观察 | 不补来信，可以只更新游标 | [当面发言](../../packages/use-ema/tests/actor-observation.spec.ts#L1073)须由原客户端确认展示；设备草稿在提交后还要重新核验 |
+| [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 处理来访、变化或定时观察 | 不补来信，可以只更新游标 | [当面发言](../../packages/use-ema/tests/actor-observation.spec.ts#L1277)须由原客户端确认展示；设备草稿在提交后还要重新核验 |
 | [`prepareWorldDelivery`](../../packages/use-ema/src/services/chat-session.ts) 返回的回调收到设备确认 | 核对发送时的会话代次，单独追加已确认的发言，不开启新任务，不推进前台游标 | [主动联系 QQ](world.md#qq-来信与主动联系)时，设备投递结果不明不自动补发 |
 
-[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 将任务结果交给发起方提交。宿主按世界、频道和平台消息编号去重。[事件流里看似成功的工具输出](../../packages/use-ema/tests/actor-observation.spec.ts#L1028)不能替代发送回执，[角色的私语](memory.md#角色的私有表达)也不算对外发言。
+[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 将任务结果交给发起方提交。宿主按世界、频道和平台消息编号去重。[事件流里看似成功的工具输出](../../packages/use-ema/tests/actor-observation.spec.ts#L1232)不能替代发送回执，[角色的私语](memory.md#角色的私有表达)也不算对外发言。
 
 ## 游标与传输
 
@@ -81,11 +81,11 @@
 | `episodes` | 已提供的生活片段摘要。复用时可省去相同的片段；内容变化不会迫使角色更换句柄 |
 | `recalled` | 当前句柄已带回的旧消息位置。只有确实放入上文、随后成功提交的记录才计入；换句柄时重新计算 |
 
-**工具和现场分开。** 换了交谈对象、走到别处，改变的是本轮可用的引用，不必重新登记工具。宿主把[工具说明的摘要](../../packages/use-ema/src/services/actor-context.ts#L141)计入模型会话的绑定。本次升级更新了工具说明，即使工具名称没变，也会[重新连接一次](../../packages/use-ema/tests/actor-mcp-config.spec.ts#L38)，沿用原来的逻辑 ID 和聊天记录。
+**工具和现场分开。** 换了交谈对象、走到别处，改变的是本轮可用的引用，不必重新登记工具。宿主把[工具说明的摘要](../../packages/use-ema/src/services/actor-context.ts#L145)计入模型会话的绑定。本次升级更新了工具说明，即使工具名称没变，也会[重新连接一次](../../packages/use-ema/tests/actor-mcp-config.spec.ts#L38)，沿用原来的逻辑 ID 和聊天记录。
 
 **普通回合。** 模型可能已经收到任务，宿主却没收到应答。为免下次接上未提交的对话，[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 在预检通过后、复用前从存档移除句柄，保留逻辑 ID、已处理位置和对话。只有 [`runActorSession`](../../packages/ema/src/cognition/actor-session.ts) 的结果成功提交，存档才重新记下句柄。成功但没有台词也一样。
 
-**带有一次性材料的回合单独使用模型会话。** 例如，本轮获准使用私有取景工具、附带原图，或附件带有本地路径、文件内容或转写。宿主不传入旧句柄，成功提交时仍更新同一份日志和游标，但[不保存这次的句柄](../../packages/ema/tests/actor-session.spec.ts#L115)。下一轮从已提交的记录接续。不保留句柄不代表服务端历史已被删除。
+**带有一次性材料的回合单独使用模型会话。** 例如，本轮获准使用私有取景工具、附带原图，或附件带有本地路径、文件内容或转写。宿主不传入旧句柄，成功提交时仍更新同一份日志和游标，但[不保存这次的句柄](../../packages/ema/tests/actor-session.spec.ts#L135)。下一轮从已提交的记录接续。不保留句柄不代表服务端历史已被删除。
 
 ## 回执与重置交错
 
@@ -101,7 +101,7 @@
 - **查询旧会话返回 404。** [`PenguinServerLLMClient.runInPersistentSession`](../../packages/ema/src/cognition/llm-client.ts) 确认句柄已失效后新建会话。宿主用本轮开始时的同一份快照，在相同字节上限内恢复上文，仍只发一次任务。忙碌或临时网络故障不触发这条路径。
 - **任务已发起但未提交。** 请求结果不明、接单后超时断流或本地写入失败时，下一轮从已提交记录接起，不复用这次的句柄。旧任务不能借它调用下一轮的工具。
 
-**回复 QQ 时断流。** 如果发送请求还没交给 World，或交出的请求都被明确拦截（`blocked`），这批来信[可以重新排队](../../packages/use-ema/tests/actor-observation.spec.ts#L193)。只要有一条已确认或交出后结果不明，[输入队列](../../packages/ema/src/input-batcher.ts#L318)就会在收尾时把这批来信标为完成，避免重发。若进程在标记写入前崩溃，原批次[仍可能重试](storage.md#世界与适配器)。
+**回复 QQ 时断流。** 如果发送请求还没交给 World，或交出的请求都被明确拦截（`blocked`），这批来信[可以重新排队](../../packages/use-ema/tests/actor-observation.spec.ts#L194)。只要有一条已确认或交出后结果不明，[输入队列](../../packages/ema/src/input-batcher.ts#L318)就会在收尾时把这批来信标为完成，避免重发。若进程在标记写入前崩溃，原批次[仍可能重试](storage.md#世界与适配器)。
 
 例如，QQ 确认了「稍等」，第二句「我马上来」的回执丢失，随后模型断流。若聊天未重置，宿主[单独保存来信和「稍等」](../../packages/use-ema/src/services/world-dispatch.ts#L114)，不推进失败回合的游标，也不把第二句记成已发出的承诺。
 
