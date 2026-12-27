@@ -368,11 +368,17 @@ describe("EMA Training Prototype (RFC-0003 / RFC-0004 / RFC-0005)", () => {
     });
 
     expect(bundle.washedDataset.scenes).toHaveLength(2);
-    expect(bundle.initialPersonality.goldenExemplars?.length).toBeGreaterThanOrEqual(2);
+    const exemplars = bundle.initialPersonality.goldenExemplars ?? [];
+    expect(exemplars.length).toBeGreaterThanOrEqual(2);
 
     const renderedMd = renderCompanionAgentsMd(bundle.initialPersonality, []);
-    expect(renderedMd).toContain("Golden Few-Shot Exemplars");
-    expect(renderedMd).toContain("铁饭盆");
+    expect(renderedMd).toMatch(/^# 大肥鱼 \(鱼鱼\) /);
+    const reference = renderedMd.split("\n## 6.5 语感参考\n")[1]?.split("\n---")[0];
+    expect(reference).toContain("背着铁饭盆游过来的大肥鱼");
+    for (const { input, action, os } of exemplars) {
+      expect(reference).toContain(`输入: ${input}\n  - 回应: ${action}`);
+      expect(reference).not.toContain(os);
+    }
 
     const filtered = filterPostTrainingMemoryIndex(
       [
