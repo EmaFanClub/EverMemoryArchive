@@ -822,3 +822,40 @@ it.each(["summary","fact"])("keeps an oversized %s readable within the escaped s
   expect(view.included).toContain("scene");
   expect(Buffer.byteLength(view.context)).toBeLessThanOrEqual(DEFAULT_ACTOR_CONTEXT_BYTES);
 });
+
+it.each([
+  ["铜箔画和纸鸢分别收在哪？","铜箔画收在茶盘下。","纸鸢靠在门后。"],
+  ["谁最后收到了那幅铜箔画？","铜箔画暂存 Juniper 手上。","Juniper 次日转交阿岚。"],
+])("offers separated evidence in one bounded menu: %s",async(cue,first,second)=>{
+  const {here,messages}=separatedHistory(), menus:string[]=[];
+  messages[3].text=first;
+  messages[73].text=second;
+  messages[73].channel="qqbot:craft";
+  messages[117].text="小店也卖铜箔画图册。";
+  const dream=await microDream({personaId:actor,messages},actor,now,here,cue,async(_,index)=>{
+    menus.push(index);
+    // The reader can return only positions it actually sees.
+    return JSON.stringify(index.split("\n").map(s=>JSON.parse(s)[0]).filter(i=>i===3||i===73));
+  },200,"older");
+  expect(menus).toHaveLength(1);
+  expect(Buffer.byteLength(menus[0])).toBeLessThanOrEqual(16*1024);
+  expect(dream?.picks.map(p=>p.item.visitor)).toEqual([first,second]);
+});
+
+it("does not relaunch a monthly association across the month boundary",async()=>{
+  const {here,messages}=separatedHistory(73);
+  messages[300].text="Aqua Plaza Violet"; // Original menu: Violet leads to 73, not onward via Sepia.
+  messages[73].text="Aqua Violet Sepia";
+  messages[3].text="Sepia Sunset";
+  messages[220].text="长".repeat(1600); // Leave room for earlier candidates, not chronological fill.
+  for(let i=76;i<=81;i++)Object.assign(messages[i],{speaker:actor,role:"companion",text:"Aqua Plaza"});
+  const plan=prepareMicroDream({personaId:actor,messages},actor,now,here,"Aqua Plaza",200,"month");
+  expect(await plan?.(async()=>"[3,73,300]")).toEqual([73,300]);
+});
+
+function separatedHistory(monthFrom=Infinity) {
+  const here={world:"qqbot",channel:"qqbot:book"};
+  const messages=Array.from({length:520},(_,i)=>({...visitor,...here,actorTurn:i+1,
+    at:new Date(now-(i>=monthFrom?10:40)*86400000+i*60000).toISOString(),text:"展览日志"+i+"，"+"今日已闭馆。".repeat(6)}));
+  return {here,messages};
+}

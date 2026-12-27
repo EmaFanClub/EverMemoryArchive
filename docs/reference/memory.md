@@ -23,7 +23,7 @@
 
 你在来信里写过「我叫小禾」，这句自我介绍就留在正文里。换个世界再遇到自称小禾的人，怜可以对照这句话和你们相处的经历，自己判断是否相识。
 
-[微做梦](memory.md#微做梦)一次能找回多条原话，却未必找全经过。如果只找回邀请和改期的消息，漏了取消的那句，怜知道你们约过，却不能确定约定还有效。
+**连续联想**是顺着一段原话中的线索，再找另一段；**多处关联**是把找回的材料合起来判断。[微做梦](memory.md#微做梦)一次能找回多条原话，却未必找全经过。如果只找回邀请和改期的消息，漏了取消的那句，怜知道你们约过，却不能确定约定还有效。
 
 ## 当前覆盖
 
@@ -63,7 +63,7 @@
 
 **能补入多少原话，取决于每条原话的时间和本轮的余量。** [`fitRecollection`](../../packages/ema/src/cognition/memory-association.ts) [先尝试近 30 天的原话](../../packages/ema/tests/actor-turn.spec.ts#L552)，再尝试更早的。各组内按模型给出的次序取舍，最后按入档顺序呈现。复用会话时，只用新增对话和迟到回执留下的余量。重建时，近 30 天的原话可以替换 72 小时以前的交谈；[更早的原话](../../packages/ema/tests/actor-turn.spec.ts#L532)只能替换 30 天以前的交谈。两者都不占用已留给活动回执的篇幅。[一条也放不下](../../packages/ema/tests/actor-turn.spec.ts#L606)时，原有上文不变。
 
-[角色配置](../NATIVE.md)中的 `memory = "actor"` 在 Penguin 默认项目启用[这项选择](../../packages/use-ema/src/services/actor-context.ts#L167)，默认的 `standard` 不启用。线索来自[文字来信](../../packages/use-ema/src/services/memory-reader.ts#L110)或[注意力选中的变化](attention.md#提交与消费)。一次性取景、图片、[迟到的附件](../../packages/use-ema/tests/actor-observation.spec.ts#L1146)不发起选择。
+使用 Penguin 传输和默认项目时，[角色配置](../NATIVE.md)中的 `memory = "actor"` 才启用[这项选择](../../packages/use-ema/src/services/actor-context.ts#L167)，默认的 `standard` 不启用。线索来自[文字来信](../../packages/use-ema/src/services/memory-reader.ts#L110)或[注意力选中的变化](attention.md#提交与消费)。一次性取景、图片、[迟到的附件](../../packages/use-ema/tests/actor-observation.spec.ts#L1146)不发起选择。
 
 [`memoryReader`](../../packages/use-ema/src/services/memory-reader.ts) 使用同一模型和选取指令，不带私语或工具，只接受目录中的位置。**即使没有来信，现场变化也可能增加一次模型调用。** 用量单列为 `memory_recall`。同一宿主上，每个角色[一次只运行一项选择](../../packages/use-ema/tests/actor-observation.spec.ts#L1032)，忙时仅保留最新一份待选材料。后台排队不计入[8 秒取消时限](../../packages/use-ema/src/services/memory-reader.ts#L32)。前台按来信选取时，等上次请求结束、加载 SDK、核价和本次请求共用这段时间，不保证整轮在 8 秒内完成。
 
@@ -104,9 +104,13 @@
 
 多条来信合在一起超长时，[`memoryCue`](../../packages/ema/src/cognition/memory-association.ts) [优先保留最后一条来信](../../packages/ema/tests/actor-turn.spec.ts#L354)。这一条本身就过长时取首尾；她已确认的发言只用剩下的篇幅。线索里完整出现的消息，按入档位置从目录的近期背景中省去。[私聊来回两句都完整时](../../packages/ema/tests/actor-turn.spec.ts#L480)才省去这一对。
 
-**先保留已有候选和背景，再用余量找较早的原话。** 两部分各自写明日期和来源，相邻记录同日同来源时只写时分。[原话保持完整](../../packages/ema/tests/actor-turn.spec.ts#L591)。省出的空间先补近 30 天的原话，再补更早的。宿主在本机按[当时线索中的词](../../packages/ema/tests/actor-turn.spec.ts#L428)预筛，每组推荐一处匹配，尽量带上[前后各一条](../../packages/ema/tests/actor-turn.spec.ts#L398)，剩余空间从新到旧填。交谈时只用已收到的来信正文匹配，不用昵称或她自己的发言。修伞和还伞都提到同一把伞，未必是同一次约定。模型仍看完整线索，在同一次请求里决定选哪些原话。
+**先装基础候选和背景，再分配余量。** 两部分各自写明日期和来源，相邻记录同日同来源时只写时分，[原话保持完整](../../packages/ema/tests/actor-turn.spec.ts#L591)。省出的空间先补近 30 天的原话，再补更早的。每组先放原排序中最匹配的一条，再按混合检索补至多四条直接匹配，尽量带上首条的[前后各一条](../../packages/ema/tests/actor-turn.spec.ts#L398)。随后沿线索再找至多一条，最后从新到旧填空。原先靠余量带入的记录可能被换掉。
 
-**目录不送给角色，选中的原话仍要放进本轮记忆。** 每轮另有[现场事实、来信和行动选项](../../packages/use-ema/src/services/actor-runner.ts#L116)。沿用模型会话时，这些输入、角色的回复和工具结果都可能逐轮累积。单次选取和本轮记忆各有上限，不能据此推算整段会话占了多少上下文。
+**混合检索合并两份排序。** 一份看[当时线索中的词](../../packages/ema/tests/actor-turn.spec.ts#L428)在原话里有没有出现；另一份比较整词和相邻汉字对，考虑它们有多少见、在这句话里有多集中。交谈时，预筛从收到的正文出发，不拿昵称或她刚发出的回信作线索。
+
+**连续联想可以越过邻句。** 你问「谁最后收到了那幅[铜箔画](../../packages/ema/tests/actor-turn.spec.ts#L826)？」目录里有一句她听到的原话：「铜箔画暂存 Juniper 手上。」你没提 Juniper，原话却给了一个新线索。隔了许多句的「Juniper 次日转交阿岚」也可能因此进入候选。人名相同，不能证明转交的就是这幅画。宿主[不会拿这条新候选继续找](../../packages/ema/tests/actor-turn.spec.ts#L845)阿岚的其他消息。模型看完整线索，在同一次请求里取舍，也可以一条不选。
+
+**角色不直接读目录，选中的原话也要有余量才能补入。** 后台选中的要等后续回合。每轮另有[现场事实、来信和行动选项](../../packages/use-ema/src/services/actor-runner.ts#L116)。沿用模型会话时，这些输入、角色的回复和工具结果都可能逐轮累积。单次选取和本轮记忆各有上限，不能据此推算整段会话占了多少上下文。
 
 [四天后](../../packages/use-ema/tests/actor-observation.spec.ts#L713)，你们已经在 Room 和工坊又聊了七轮，期间她也向别人发过一句问候。只要篇幅容得下，重建上文时仍能找回「从第三章接着读」。下一轮沿用这个会话，不再重送这段原话。
 
@@ -118,7 +122,7 @@
 
 [阅读灯的离线对照](../CONTINUOUS-MEMORY.md#L103)沿着同一段经历，核对她先后注意到什么、何时多了一次请求、原话在哪一轮进入上文。[旧版一次盲选与见题检索的对照](../CONTINUOUS-MEMORY.md#L51)只测当时能否补齐原话，没有随注意力的变化更新。
 
-沿用[连续记忆基线与消融实验](../CONTINUOUS-MEMORY.md)：先按时间呈现同一批经历，再逐项拿掉新增机制。三天内逐件核对有无缺失，因篇幅被舍去的也计入缺失。一个月内换一种说法，看她能否自然关联到同一段经历。再把「因雨取消」改成「一起看到了」，或换一个没参加的人，检查她是否随事实改变判断。日常谈话中无端翻出旧事，也算问题。
+[混合检索与连续联想的对照](../CONTINUOUS-MEMORY.md#L159)固定线索和篇幅，比较各自能带齐哪些原话，又漏了哪些。沿用[连续记忆基线与消融实验](../CONTINUOUS-MEMORY.md)时，还要逐件核对三天内的缺失，一个月内换种说法看她能否自然关联。把「因雨取消」改成「一起看到了」，或换一个没参加的人，检查她是否随事实改变判断。日常谈话中无端翻出旧事，也算问题。
 
 聊天档能证明你提过「第三章」。重取原话时，要认清这是谁的提议；若同样的话说在外部频道，还要看摘要有没有把提议写成承诺。即使[本轮输入含有原话](../../packages/use-ema/tests/actor-observation.spec.ts#L733)，也要看她怎样用。比如你只问：「上次我提议从哪儿读？」她能答出「第三章」，又没把提议误当成阅读进度，才算用对了这段记忆。
 

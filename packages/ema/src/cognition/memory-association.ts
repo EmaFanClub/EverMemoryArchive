@@ -135,9 +135,81 @@ function scorer(cue:string,base:Entry[]) {
   return {score,perRow:weights.reduce((n,[word])=>n+Buffer.byteLength(word),0)};
 }
 
-/** Only spend space saved by sharing a day/source stamp. Keep the original
- * rows in place, then offer one older passage to the same reader. */
-function extend(rows:Entry[], pool:Entry[], score:(item:DialogueItem)=>number, month:number, room:number) {
+// Whole words and overlapping Han pairs. Read full Unicode code points;
+// a pair has one numeric key, distinct from any word (including digits).
+type Term=string|number;
+function terms(text:string) {
+  const out:Term[]=[];
+  for (const [i,part] of text.toLowerCase().split(/(\p{Script=Han}+)/u).entries()) {
+    if (i%2===0) {
+      for (const w of part.match(/[\p{L}\p{M}\p{N}]+/gu)??[]) out.push(w);
+    } else {
+      let prev=0;
+      for (let j=0;j<part.length;++j) {
+        const cp=part.codePointAt(j)!;
+        if (prev) out.push(prev*0x110000+cp);
+        prev=cp;
+        if (cp>0xffff) ++j;
+      }
+    }
+  }
+  return out;
+}
+
+// BM25 over this layer. Collect frequencies only for matching terms.
+function sparse(query:Set<Term>,docs:Term[][]) {
+  const hits=new Map<Term,Map<number,number>>();
+  let total=0;
+  for (let i=0;i<docs.length;++i) {
+    total+=docs[i].length;
+    for (const term of docs[i]) if (query.has(term)) {
+      let tf=hits.get(term);
+      if (!tf) hits.set(term,tf=new Map());
+      tf.set(i,(tf.get(i)??0)+1);
+    }
+  }
+  const mean=total/docs.length||1, values=docs.map(()=>0);
+  for (const tf of hits.values()) {
+    const weight=Math.log((docs.length+1)/(tf.size+.5));
+    for (const [i,n] of tf) values[i]+=weight*n*2.2/(n+1.2*(.25+.75*docs[i].length/mean));
+  }
+  return values;
+}
+
+const order=(values:number[])=>values.map((_,i)=>i).filter(i=>values[i]>0).sort((a,b)=>values[b]-values[a]);
+function hybrid(primary:number[],query:Set<Term>,docs:Term[][]) {
+  const votes=primary.map(()=>0);
+  for (const signal of [primary,sparse(query,docs)]) {
+    let last=0, rank=0;
+    for (const [n,i] of order(signal).entries()) {
+      if (signal[i]!==last) { last=signal[i]; rank=n+1; }
+      votes[i]+=1/rank;
+    }
+  }
+  return order(votes);
+}
+
+// Follow one received passage using only clues absent from the cue.
+// The new passage must add something, not merely repeat its source.
+function continuation(query:Set<Term>,sources:Entry[],layer:Entry[],docs:Term[][]) {
+  const heard=sources.map(({item})=>terms(item.visitor));
+  const source=order(sparse(query,heard))[0];
+  if (source===undefined) return;
+  const original=new Set(heard[source]), novel=new Set([...original].filter(t=>!query.has(t)));
+  if (!novel.size) return;
+  return order(sparse(novel,docs)).find(i=>{
+    if (Math.abs(sources[source].i-layer[i].i)<=1 || sources.includes(layer[i]) || !docs[i].some(t=>!original.has(t))) return false;
+    let first:Term|undefined;
+    for (const t of docs[i]) if (novel.has(t)) {
+      if ((typeof t==="string" && t.length>=4) || (first!==undefined && first!==t)) return true;
+      first=t;
+    }
+    return false;
+  });
+}
+
+/** Only spend space saved by sharing a day/source stamp. */
+function extend(rows:Entry[], background:Entry[], pool:Entry[], cue:string, score:(item:DialogueItem)=>number, month:number, room:number) {
   function insert(row:Entry) {
     let p=rows.length;
     while (p && rows[p-1].i<row.i) --p;
@@ -149,19 +221,34 @@ function extend(rows:Entry[], pool:Entry[], score:(item:DialogueItem)=>number, m
     room-=size;
     return true;
   }
-  // Within each horizon prefer one clue with its actual neighbours, then
-  // fill chronologically. A lexical hit is never a decision to recall.
+  // Freeze the starting passages: a monthly continuation must not itself
+  // become a source when looking farther back.
+  const original=rows.concat(background), query=new Set(terms(cue));
   for (const monthly of [true,false]) {
     const eligible=(r:Entry)=> (r.item.at>=month)===monthly;
+    const layer=pool.filter(r=>eligible(r) && r.item.visitor.length+r.item.self.length<=room);
+    if (!layer.length) continue;
+    const primary=layer.map(r=>score(r.item));
     let best=-1, high=0;
-    for (const [i,row] of pool.entries()) {
-      if (!eligible(row) || row.item.visitor.length+row.item.self.length>room) continue;
-      const value=score(row.item);
-      if (value>high && cost(row,rows.at(-1))<=room) { best=i; high=value; }
+    for (let i=0;i<layer.length;++i) if (primary[i]>high && cost(layer[i],rows.at(-1))<=room) {
+      high=primary[i]; best=i;
     }
-    if (best>=0 && insert(pool[best])) {
-      for (const i of [best-1,best+1]) if (pool[i] && eligible(pool[i])) insert(pool[i]);
+    const sources=original.slice();
+    const accepted=best>=0 && insert(layer[best]);
+    if (accepted) sources.push(layer[best]);
+    const docs=layer.map(({item})=>terms(item.visitor+"\n"+item.self));
+    const direct=hybrid(primary,query,docs);
+    const limit=rows.length+4;
+    for (const i of direct) {
+      if (rows.length>=limit) break;
+      if (i!==best && insert(layer[i])) sources.push(layer[i]);
     }
+    if (accepted) {
+      const at=pool.indexOf(layer[best]);
+      for (const i of [at-1,at+1]) if (pool[i] && eligible(pool[i])) insert(pool[i]);
+    }
+    const linked=continuation(query,sources,layer,docs);
+    if (linked!==undefined) insert(layer[linked]);
     for (const row of pool) if (eligible(row) && !insert(row)) break;
   }
 }
@@ -175,7 +262,7 @@ function menu(chat:unknown, actor:string, now:number, audience:ActorAudience|und
   if (!text) return;
   const source=typeof cue!=="string" && cue.text===text ? cue : undefined;
   const since = now - CONTINUOUS_WINDOW_MS, month = now - MONTH;
-  const rows:Entry[]=[], recent:DialogueItem[]=[];
+  const rows:Entry[]=[], recent:Entry[]=[];
   const repeated=new Set<number>();
   let left = INDEX_BYTES+1, saved=0, gap = false, count=0, blocked:Entry|undefined;
   function include(key:number|null, size:number) {
@@ -190,7 +277,7 @@ function menu(chat:unknown, actor:string, now:number, audience:ActorAudience|und
     if (visible-- > 0) {
       if (item.at>=since) {
         if (source?.positions.has(i) && (item.world || source.positions.has(i-1))) repeated.add(recent.length);
-        recent.push(item);
+        recent.push({item,i});
       }
       continue;
     }
@@ -203,19 +290,21 @@ function menu(chat:unknown, actor:string, now:number, audience:ActorAudience|und
     if (item.at>=month) gap=true;
     // A first hop can live in today's conversation. Interleave the two
     // sources while budgeting, then present each in chronological order.
-    if (recent[count]) include(null,bytes(line(null,recent[count])));
+    if (recent[count]) include(null,bytes(line(null,recent[count].item)));
   }
   if (!rows.length || (phase && gap!==(phase==="month"))) return;
-  if (!blocked) for (const item of recent.slice(count)) if (!include(null,bytes(line(null,item)))) break;
-  const context=recent.slice(0,count).filter((_,i)=>!repeated.has(i)).reverse().map((item,j,a)=>line(null,item,a[j-1]));
+  if (!blocked) for (const {item} of recent.slice(count)) if (!include(null,bytes(line(null,item)))) break;
+  const background=recent.slice(0,count).filter((_,i)=>!repeated.has(i));
+  const context=background.slice().reverse().map(({item},j,a)=>line(null,item,a[j-1]?.item));
   if (blocked) {
     let room=INDEX_BYTES+1-context.reduce((n,s)=>n+bytes(s),0);
     for (let i=0;i<rows.length;i++) room-=cost(rows[i],rows[i-1]);
     if (room>=bytes('[0,"00:00","","x"]')) {
-      const {score,perRow}=scorer(source?.focus??text,rows);
+      const focus=source?.focus??text;
+      const {score,perRow}=scorer(focus,rows);
       const budget=SCAN_BYTES-perRow-Buffer.byteLength(blocked.item.visitor)-Buffer.byteLength(blocked.item.self);
       const range={first:Math.max(0,blocked.i+1-LOOKBACK),end:blocked.i,bytes:budget,perRow};
-      if (budget>=0) extend(rows,[blocked,...dialogue(chat,actor,now,audience,undefined,range)],score,month,room);
+      if (budget>=0) extend(rows,background,[blocked,...dialogue(chat,actor,now,audience,undefined,range)],focus,score,month,room);
     }
   }
   const lines=rows.reverse().map(({i,item},j,a)=>line(i,item,a[j-1]?.item));
