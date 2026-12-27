@@ -7,7 +7,7 @@ import * as penguin from "@prismshadow/penguin-core";
 import { stringify } from "smol-toml";
 import { sendPersonaChatMessage } from "../src/studio-chat.js";
 import {
-  actorBinding, actorDigest, emptyMetrics, ensureEmaGlobalConfig, loadOrCreateCognitiveState,
+  actorBinding, actorDigest, DEFAULT_ACTOR_CONTEXT_BYTES, emptyMetrics, ensureEmaGlobalConfig, loadOrCreateCognitiveState,
   parseSessionTraceTurns, PenguinServerLLMClient, sceneWindow, SimpleEmaInputBatcher,
 } from "@prism-shadow/EverMemoryArchive";
 import { createPersona } from "../src/services/persona-store.js";
@@ -38,7 +38,7 @@ afterEach(() => {
 
 // Fake the Penguin and World boundaries, not task binding, receipt validation,
 // the archive or the next-turn projection.
-function fixture(missing = false) {
+function fixture(missing = false, at = new Date().toISOString()) {
   home = realpathSync(mkdtempSync(join(tmpdir(),"ema-foreground-")));
   const cfg = ensureEmaGlobalConfig({dataRoot:home}), dir = cfg.personasDir, role = join(dir,id);
   createPersona({id,name:"Reader",summary:"test",owner:"Reader"},dir,cfg);
@@ -47,7 +47,7 @@ function fixture(missing = false) {
   mkdirSync(agent,{recursive:true});
   writeFileSync(join(agent,"system_config.yaml"),"{}");
   const chat = () => getPersonaChatState(id,dir);
-  const old = { ...chat(), worldRouteSessionId: "unscoped-old-handle" }, at = new Date().toISOString();
+  const old = { ...chat(), worldRouteSessionId: "unscoped-old-handle" };
   old.messages = [
     {id:"a",speaker:"player",role:"user",world,channel,at,text:"下次还叫我阿南好吗"},
     {id:"b",speaker:id,role:"companion",world,channel,at,text:"好，我记住了"},
@@ -273,7 +273,7 @@ it.each([false,true])("reports only memory on the wire and updates episodes with
   expect(f.created()).toBe(missing?2:1);
 });
 
-it("fits a late device ACK before a full episode window, without exceeding 8200 bytes or replaying it",async()=>{
+it("fits a late device ACK under the host allocation and under an explicit smaller ceiling",async()=>{
   const f=fixture(), now=Date.now();
   const receipt=prepareWorldDelivery(f.owner.role,{world,channel}), words="回执来了"+"茶".repeat(220);
   f.control.during=async()=>{receipt(true,now,"late",words)};
@@ -285,13 +285,17 @@ it("fits a late device ACK before a full episode window, without exceeding 8200 
     events:Array.from({length:400},(_,i)=>({id:"e:"+i,world:"life",startedAt:now-1000,at:now,
       action:"reading",outcome:"completed",participant:"self"}))}),{mode:0o600});
   const full=assembleActorTurn(f.owner.role,"default_project","clock",now,{root:home,log:f.chat()})!;
-  expect(Buffer.byteLength(full.context+words)).toBeGreaterThan(8200);
+  const tight=full.refit(8200,f.chat().actorSession);
+  expect(tight?.context).toContain(words);
+  expect(Buffer.byteLength(tight!.context)).toBeLessThanOrEqual(8200);
+  expect(tight?.episodeKey).not.toBe(full.episodeKey);
   const result=await runObservation(f.owner,{act:f.act,event:"clock",offers:[]});
   const sent=f.tasks[1].text.split("\n").slice(1).join("\n").split("</ActorContext>")[0]+"</ActorContext>";
-  expect(Buffer.byteLength(sent)).toBeLessThanOrEqual(8200);
+  expect(Buffer.byteLength(sent)).toBeGreaterThan(8200);
+  expect(Buffer.byteLength(sent)+Buffer.byteLength(full.identity)).toBeLessThanOrEqual(DEFAULT_ACTOR_CONTEXT_BYTES);
   expect(sent.split(words)).toHaveLength(2);
   expect(result.included).toEqual(expect.arrayContaining(["dialogue","continuous"]));
-  expect(f.chat().actorSession?.episodes).not.toBe(full.episodeKey);
+  expect(f.chat().actorSession?.episodes).toBe(full.episodeKey);
   await f.tick();
   expect(f.tasks[2].text).not.toContain(words);
   expect(f.created()).toBe(1);
@@ -708,10 +712,28 @@ it("restores the same conversation after a lost handle and stops replaying when 
   expect(f.chat().actorSession!.id).toBe(logical);
 });
 
-it.each([false,true])("adds the recalled evidence once to the actual handle (lost=%s)",async missing=>{
-  const f=fixture(missing), at=new Date(Date.now()-10*86400000).toISOString();
+it("defaults to 32 KiB including identity and follows both smaller and larger host allocations",()=>{
+  const f=fixture(), now=Date.now();
+  const log=f.chat(), at=new Date(now-86400000).toISOString();
+  for(let i=0;i<500;i++) log.messages.push({id:"row-"+i,world,channel,speaker:"player",role:"user",at,
+    text:"记录"+i+"（"+"字".repeat(35)+"）"});
+  const open=(ceiling?:number)=>assembleActorTurn(f.owner.role,"default_project","message",now,{root:home,log,ceiling})!;
+  const normal=open();
+  expect(normal.context).toBe(open(32*1024).context);
+  for(const [turn,limit] of [[open(12*1024),12*1024],[normal,32*1024],[open(48*1024),48*1024]] as const){
+    const bytes=Buffer.byteLength(turn.identity)+Buffer.byteLength(turn.context);
+    expect(bytes).toBeGreaterThan(limit-200);
+    expect(bytes).toBeLessThanOrEqual(limit);
+    expect(turn.refit(64*1024)?.context).toBe(turn.context);
+    expect(turn.context).toContain("记录499");
+  }
+});
+
+function memoryFixture(missing:boolean,overflow:boolean,days=10,gate?:Promise<void>){
+  const at=new Date(Date.now()-days*86400000).toISOString(), f=fixture(missing,at);
   chatStore(f.owner.role).update(f.chat(),log=>{
-    for (let i=0;i<100;i++) log.messages.push({id:"old-"+i,world,channel,speaker:"player",role:"user",at,
+    const count=overflow ? Math.ceil(DEFAULT_ACTOR_CONTEXT_BYTES/90)+36 : 100;
+    for (let i=0;i<count;i++) log.messages.push({id:"old-"+i,world,channel,speaker:"player",role:"user",at,
       text:i ? "等车的时候我又顺手拍了一张那条路边的风景，编号"+i : "秋游改去白鹭湖了。"});
     return true;
   });
@@ -720,24 +742,31 @@ it.each([false,true])("adds the recalled evidence once to the actual handle (los
   const pricing={unit:"usd_per_mtok",cache_read:1,cache_write:2,output:10};
   writeFileSync(penguin.projectConfigPath(home,"default_project"),stringify({default_model:model,models:[{...model,pricing}]}));
   const pick=vi.mocked(penguin.streamProjectModel).mockReset().mockImplementation(async function* (_request,finish) {
+    if (gate) await gate;
     const event={role:"assistant",event_type:"delta",usage_metadata:null,finish_reason:null} as const;
     yield {...event,content_items:[{type:"text.delta" as const,text:"[3]"}]};
     yield {...event,content_items:[{type:"text.done" as const,text:"[3]"}]};
     await finish({status:"completed",usage:{prompt_tokens:10,cached_tokens:20,response_tokens:5,thoughts_tokens:null}});
   });
   const input={id:"1",world,partId:channel,content:"周末出门去哪儿？",timestamp:Date.now(),sender:{id:"visitor",name:"Reader"}};
+  const context=()=>resolveActorContext(id,f.dir,{globalCfg:f.cfg,runtime:{dataRoot:home,actors:f.owner.actors},
+    provider:"custom",modelId:"offline"});
+  return {f,pick,model,input,context};
+}
+
+it.each([[false,false],[true,false],[false,true],[true,true]])("sends a record once per handle (lost=%s, overflow=%s)",async(missing,overflow)=>{
+  const {f,pick,model,input,context}=memoryFixture(missing,overflow);
   for (let i=0;i<3;++i) {
-    const ctx=await resolveActorContext(id,f.dir,{globalCfg:f.cfg,runtime:{dataRoot:home,actors:f.owner.actors},
-      provider:"custom",modelId:"offline"});
+    const ctx=await context();
     expect(ctx.readMemory).toBeDefined();
     const turn=await runForeground(ctx,{audience:{world,channel},batch:[input],prompt:input.content});
     const carries=i===0 || (missing && i===1);
     expect(f.tasks[i].text.includes("秋游改去白鹭湖")).toBe(carries);
-    expect(turn.included.includes("recalled")).toBe(carries);
-    expect(f.chat().actorSession?.recalled).toEqual(i?[3]:undefined);
+    expect(turn.included.includes("recalled")).toBe(overflow && carries);
+    expect(f.chat().actorSession?.recalled).toEqual(i && overflow ? [3] : undefined);
     turn.commit();
   }
-  expect(pick).toHaveBeenCalledTimes(3);
+  expect(pick).toHaveBeenCalledTimes(overflow ? 3 : 0);
   for(const [request] of pick.mock.calls) {
     expect(request.model).toEqual(model);
     expect(request.uniConfig?.tools).toEqual([]);
@@ -746,11 +775,80 @@ it.each([false,true])("adds the recalled evidence once to the actual handle (los
     expect(JSON.stringify(request.messages)).not.toMatch(/\b(to|from|choice):|private-sentinel/);
   }
   const ledger=getOrCreateBudgetLedgerForPersona(id,f.dir)!.getSummary();
-  expect(ledger.essential.todayBreakdown).toContainEqual({category:"memory_recall",count:3,costUsd:0.00027});
+  if (overflow) expect(ledger.essential.todayBreakdown).toContainEqual({category:"memory_recall",count:3,costUsd:0.00027});
+  else expect(ledger.essential.todayBreakdown.some(row=>row.category==="memory_recall")).toBe(false);
   expect(JSON.stringify(ledger.recentEntries)).not.toContain("白鹭湖");
   expect(f.created()).toBe(missing?2:1);
   expect(f.chat().messages.filter(m=>m.text.includes("白鹭湖"))).toHaveLength(1);
   expect(f.sent).toEqual([]);
+});
+
+it.each([true,false])("hands an older prediction to the next audience only after commit (committed=%s)",async committed=>{
+  const gate=Promise.withResolvers<void>();
+  const {f,pick,input,context}=memoryFixture(false,true,40,gate.promise);
+  chatStore(f.owner.role).update(f.chat(),log=>{
+    log.messages.push({id:"recent",world,channel,speaker:"player",role:"user",
+      at:new Date(Date.now()-86400000).toISOString(),text:"昨天买好车票了。"});
+    return true;
+  });
+  const first=runForeground(await context(),{audience:{world,channel},batch:[input],prompt:input.content});
+  try {
+    await vi.waitFor(()=>{
+      expect(pick).toHaveBeenCalledOnce();
+      expect(f.tasks).toHaveLength(1);
+    });
+    const turn=await first;
+    expect(f.tasks[0].text).toContain("昨天买好车票");
+    expect(f.tasks[0].text).not.toContain("白鹭湖");
+    if (committed) turn.commit();
+    else {
+      const fail=vi.fn(()=>{throw Error("failed append")});
+      expect(()=>turn.commit(fail)).toThrow();
+      expect(fail).toHaveBeenCalledOnce();
+      expect(f.chat().actorSession).toBeUndefined();
+    }
+    expect(f.chat().actorSession?.recalled).toBeUndefined();
+  } finally {
+    gate.resolve();
+    await first;
+  }
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  const observe=async()=>runForeground(await context(),{audience:{world,channel:"qqbot:group:other"},prompt:"看看周围"});
+  const next=await observe();
+  expect(next.included.includes("recalled")).toBe(committed);
+  if (committed) expect(f.tasks[1].text).toContain('别处:qqbot","","秋游改去白鹭湖了。');
+  else expect(f.tasks[1].text).not.toContain("白鹭湖");
+  next.commit();
+  expect(f.chat().actorSession?.recalled).toEqual(committed ? [3] : undefined);
+  (await observe()).commit();
+  expect(f.tasks[2].text).not.toContain("白鹭湖");
+  expect(pick).toHaveBeenCalledOnce();
+});
+
+it("keeps one older prediction in flight across a second committed letter",async()=>{
+  const gate=Promise.withResolvers<void>();
+  const {f,pick,input,context}=memoryFixture(false,true,40,gate.promise);
+  try {
+    await f.inbound(channel,input.content);
+    await vi.waitFor(()=>expect(pick).toHaveBeenCalledOnce());
+    await f.inbound(channel,"车几点开？");
+    expect(f.chat().messages.slice(-2).map(m=>m.text)).toEqual([input.content,"车几点开？"]);
+    expect(f.tasks[1].text).not.toContain("白鹭湖");
+    expect(pick).toHaveBeenCalledOnce();
+  } finally {
+    gate.resolve();
+  }
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  (await runForeground(await context(),{prompt:"看看周围"})).commit();
+  expect(f.tasks[2].text).toContain("秋游改去白鹭湖");
+  expect(pick).toHaveBeenCalledOnce();
+});
+
+it("does not use a late attachment as a new recall cue",async()=>{
+  const {pick,input,context}=memoryFixture(false,true);
+  const supplement={...input,id:"2",metadata:{lateMediaEnrichFor:input.id}};
+  (await runForeground(await context(),{audience:{world,channel},batch:[supplement],prompt:input.content})).commit();
+  expect(pick).not.toHaveBeenCalled();
 });
 
 it("checks installation changes during a task, on the next task and after revocation",async()=>{
@@ -1132,7 +1230,7 @@ it("carries both late QQ receipts once before filling the warm window with older
   await f.tick();
   expect(f.created()).toBe(1);
   const sent=f.tasks[1].text.split("\n").slice(1).join("\n").split("</ActorContext>")[0]+"</ActorContext>";
-  expect(Buffer.byteLength(sent)).toBeLessThanOrEqual(8200);
+  expect(Buffer.byteLength(sent)).toBeLessThanOrEqual(DEFAULT_ACTOR_CONTEXT_BYTES);
   expect(f.tasks.slice(1).map(t=>words.map(w=>t.text.split(w).length-1))).toEqual([[1,1],[0,0]]);
 });
 

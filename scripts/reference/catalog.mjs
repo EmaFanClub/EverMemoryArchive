@@ -145,14 +145,16 @@ const contracts = [
     ActorAudience: "本轮面向的世界、频道和可选范围。它标明听众，不授予角色档案的读取权。",
   }],
   [core + "cognition/actor-memory.ts", "memory:近期对话的选取", {
-    ActorMessage: ["角色日志中的一条来信或回复。私聊可提交空回复表示沉默；设备确认的发言可以单独入档。", "actorHistory", "committedActorTurns", "microDream", "recallMemory"],
-    MemoryReader: ["读一份旧事目录和眼前的线索，只选择原文位置。不接收 World 工具。", "microDream"],
-    MicroDream: ["本轮选中的聊天档位置及对应原话。前台按价值取舍，按原来的顺序呈现。", "microDream"],
+    ActorMessage: ["角色日志中的一条来信或回复。私聊可提交空回复表示沉默；设备确认的发言可以单独入档。", "actorHistory", "committedActorTurns", "recallMemory"],
     ActorScene: ["从回忆索引选出的场景或时期摘要及关键事实，不含完整原文。", "sceneWindow"],
     DialogueItem: "前台取用的一条外部消息或一对私聊记录。留空的一侧不补写，换现场也保留来源。",
   }],
+  [core + "cognition/memory-association.ts", "memory:微做梦", {
+    MemoryReader: ["根据眼前的线索从旧事目录中选择原文位置，不代角色回答，也不调用 World 工具。", "microDream"],
+    MicroDream: ["从聊天档取回的候选原话及其位置。无论前台一次选取还是并行补回，都按入档顺序呈现原话。", "microDream", "fitRecollection"],
+  }],
   [core + "cognition/actor-turn.ts", "actor:换了现场如何接续", {
-    ActorFrame: ["宿主在本地汇集的对话、场景和生活经历。前台按字节预算选取本轮材料，不直接发送整份对象。", "actorFrame", "actorProjection"],
+    ActorFrame: ["宿主在本地汇集的对话、场景和生活经历。前台按本轮预算选取材料。", "actorFrame", "actorProjection"],
     ActorBinding: ["核对角色、项目和安装授权后取得的本地绑定。它决定可读的生活经历，不由来信指定。", "actorBinding"],
   }],
   [core + "cognition/types.ts", "memory:后台整理与回忆索引", {

@@ -1,13 +1,13 @@
 import {
   DEFAULT_PENGUIN_PROJECT_ID, loadEmaGlobalConfig, type EmaGlobalConfig, type EmaInput,
-  actorHistory, actorProjection, emptyMetrics, escapeXml, memoryScope, microDream, recallMemory, runActorSession, sceneWindow,
-  type ActorAudience, type ActorSession, type PersistentSessionOptions, type PersistentSessionResponse,
+  emptyMetrics, escapeXml, memoryScope, recallMemory, runActorSession,
+  type ActorAudience, type ActorSession, type MicroDream, type PersistentSessionOptions, type PersistentSessionResponse,
 } from "@prism-shadow/EverMemoryArchive";
 import { realpathSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join, basename, dirname } from "node:path";
 import type { ActionReceipt, WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
-import { assembleActorTurn, resolveActorContext, type ActorContext, type SessionHost } from "./actor-context.js";
+import { assembleActorTurn, resolveActorContext, standaloneMemory, type ActorContext, type SessionHost } from "./actor-context.js";
 import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatSession, type ReceiptLookup } from "./chat-session.js";
 import { presentOrigin } from "./origin-store.js";
 import type { Choice, Speak } from "./actor-actions.js";
@@ -91,32 +91,20 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   // The actor's own state comes from the installation, never from the route.
   const frame = view.frame ?? (installed && assembleActorTurn(directory, projectId, "message", now,
     { ...installed, log:chat, audience }));
-  const scenes = frame ? [] : sceneWindow({directory, persona:safeId});
+  const memoryView = frame ?? standaloneMemory(ctx,now,audience);
 
   function checkGrant() {
     if (ctx.installation()?.source !== installed?.source ||
         (frame && (frame.fence !== installed?.source || !frame.valid()))) throw Error("invalid_binding");
   }
 
-  const standalone = (active?:ActorSession) => ({
-    actor:safeId, scenes, experience:[], dialogue:actorHistory(chat,safeId,now,audience,active),
-  });
-  // A real incoming text is a cue. Never ask the reader about tool offers,
-  // time ticks, outgoing preferences, attachments or a pending private lens.
-  const cue = view.batch?.filter(m=>m.content.trim()).map(m=>m.sender.name+"："+m.content).join("\n");
-  async function associate() {
-    if (!cue || !ctx.readMemory || view.transient || controls.images?.length) return;
+  function validate() {
     controls.signal?.throwIfAborted();
     checkGrant();
     view.validate?.();
-    const full = frame ?? actorProjection(standalone(),"message");
-    return microDream(chat,safeId,now,audience,cue,ctx.readMemory(controls.signal),full.visible)
-      .catch(()=>undefined);
   }
-  const dream = await associate();
-  function render(active?: ActorSession) {
-    const slice = frame ? (active || dream ? frame.refit(undefined, active, dream) : frame) :
-      actorProjection(standalone(active), "message", undefined, dream, active);
+  function render(dream?:MicroDream,active?: ActorSession) {
+    const slice = active || dream ? memoryView.refit(undefined,active,dream) : memoryView;
     if (!slice) throw Error("invalid_binding");
     const known = active && slice.episodeKey && active.episodes === slice.episodeKey;
     const context = known ? slice.recentContext : slice.context;
@@ -167,18 +155,21 @@ export async function runForeground(ctx: ActorContext, view: Observation,
           : { stage: "rejected", reason: "message" });
     }
   }
-  const cold = render();
-  let sent = cold;
+  let cold:ReturnType<typeof render>, sent!:typeof cold;
+  let commitMemory:((session:ActorSession)=>void)|undefined;
   // Resuming omits words already in the session, not their privacy.
   const canSay = (text:string) => sent.canSay(text, recalled) && (sent === cold || cold.canSay(text));
   async function submit(active?: ActorSession) {
-    const used = active ? render(active) : cold;
-    let close: (() => Promise<void>) | undefined;
-    function validate() {
-      controls.signal?.throwIfAborted();
-      checkGrant();
-      view.validate?.();
+    let dream:MicroDream|undefined;
+    if (ctx.readMemory && !view.transient && !controls.images?.length) {
+      validate();
+      const lookup=await ctx.readMemory(chat,now,audience,view.batch ?? [],memoryView.visible,active,controls.signal);
+      dream=lookup.dream;
+      commitMemory=lookup.commit;
     }
+    cold=sent=render(dream);
+    const used = active ? render(dream,active) : cold;
+    let close: (() => Promise<void>) | undefined;
     const beforeSubmit = (sessionId: string) => {
       validate();
       // Only now is the actual transport known: a missing handle falls back to cold.
@@ -219,7 +210,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
 
   function commit(append?: (log: PersonaChatSession, confirmed: ReceiptLookup) => void, receiptKey?: string) {
     checkGrant();
-    return store.update(chat, (latest, confirmed) => {
+    const saved=store.update(chat, (latest, confirmed) => {
       const start = latest.messages.length;
       const changed = turn.commit(latest, () => append?.(latest, confirmed), sent.episodes, sent.recalled);
       for (let i = start; i < latest.messages.length; i++) latest.messages[i].actorTurn = start + 1;
@@ -231,6 +222,8 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       if (latest.messages.length !== start) latest.updatedAt = new Date().toISOString();
       return true;
     }, receiptKey);
+    if (saved.actorSession) commitMemory?.(saved.actorSession);
+    return saved;
   }
   // A final model message belongs to this session. Only World posts cross
   // into the conversation, including for a silent turn with a real action.

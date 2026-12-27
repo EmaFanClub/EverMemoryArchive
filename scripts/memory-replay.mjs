@@ -105,32 +105,47 @@ console.log("Independent forks, tool calls and read-only receipt history: OK");
 if (process.argv[2]==="--locomo") {
   const {readFileSync}=await import("node:fs");
   const {createHash}=await import("node:crypto");
-  const {actorHistory,microDream,actorProjection}=await import("../packages/ema/dist/cognition/index.js");
+  const {actorHistory,microDream,actorProjection,DEFAULT_ACTOR_CONTEXT_BYTES}=await import("../packages/ema/dist/cognition/index.js");
+  const limit=Number(process.argv.slice(4).find(x=>x!=="--full-log") ?? DEFAULT_ACTOR_CONTEXT_BYTES);
+  const fullLog=process.argv.includes("--full-log");
+  assert.ok(Number.isSafeInteger(limit) && limit>0,"expected memory bytes after identity");
   const source=readFileSync(process.argv[3]);
   assert.equal(createHash("sha256").update(source).digest("hex"),
     "79fa87e90f04081343b8c8debecb80a9a6842b76a7aa537dc9fdf651ea698ff4");
   const actor="aoi_rei", audience={world:"qqbot",channel:"qqbot:group:fiction"};
   const totals={recent:0,carried:0,older:0,positive:0,adversarial:0,complete:0};
-  const rolling={windows:0,complete:0,recent:0,carried:0};
-  const questions=new Set(), evidence={pairs:0,cold:0,resumed:0,outsideDirectory:0};
+  const rolling={windows:0,complete:0,recent:0,carried:0,wholeMonth:0};
+  const predictions={monthGap:0,olderOnly:0};
+  const coverage=()=>({questions:new Set(),pairs:0,direct:0,cold:0});
+  const evidence={...coverage(),resumed:0,outsideDirectory:0};
+  const multi=coverage(),crossSession=coverage(),crossDate=coverage();
   for (const {conversation:c,qa} of JSON.parse(source)) {
     const sessions=Object.keys(c).filter(k=>/^session_\d+$/.test(k)).map(k=>({
-      at:Date.parse(c[k+"_date_time"].split(" on ").reverse().join(" ")+" UTC"), rows:c[k],
+      session:k,at:Date.parse(c[k+"_date_time"].split(" on ").reverse().join(" ")+" UTC"), rows:c[k],
     })).sort((a,b)=>a.at-b.at);
     for (let end=1;end<=sessions.length;end++)
       await measure(sessions.slice(0,end),qa,end===sessions.length);
   }
   async function measure(sessions,qa,last) {
     const now=sessions.at(-1).at+hour;
-    const rows=sessions.flatMap(s=>s.rows.map((m,i)=>({...m,at:s.at+i*1000})))
-      .filter(m=>m.at>=now-30*24*hour && m.text?.trim()).sort((a,b)=>a.at-b.at);
+    const rows=sessions.flatMap(s=>s.rows.map((m,i)=>({...m,session:s.session,at:s.at+i*1000})))
+      .filter(m=>(fullLog || m.at>=now-30*24*hour) && m.text?.trim()).sort((a,b)=>a.at-b.at);
     const chat={personaId:actor,messages:rows.map((m,i)=>({...audience,role:"user",speaker:"player",
       senderName:m.speaker,text:m.text,actorTurn:i+1,at:new Date(m.at).toISOString()}))};
-    const frame={actor,space:"studio:chat",dialogue:actorHistory(chat,actor,now,audience),scenes:[],experience:[]};
-    const {visible}=actorProjection(frame,"message");
-    const choose=ids=>microDream(chat,actor,now,audience,"oracle",async()=>JSON.stringify(ids),visible);
+    const frame={actor,space:"studio:chat",dialogue:actorHistory(chat,actor,now,audience,undefined,limit),scenes:[],experience:[]};
+    const direct=actorProjection(frame,"message",limit);
+    const missingBefore=rows.length-direct.visible;
+    // Get the actual addressable positions once per snapshot. No inference.
+    const directory=await microDream(chat,actor,now,audience,"oracle",async(_,index)=>{
+      const ids=index.split("\n").map(line=>JSON.parse(line)[0]).filter(Number.isInteger);
+      if (ids.length) predictions[ids.some(i=>now-rows[i].at<=30*24*hour)?"monthGap":"olderOnly"]++;
+      return JSON.stringify(ids);
+    },direct.visible);
+    const available=new Map(directory?.picks.map(p=>[p.index,p]));
     const recent=rows.filter(m=>now-m.at<=72*hour).length;
-    const carried=Math.min(recent,actorProjection(frame,"message",8200,await choose([])).visible);
+    const month=rows.filter(m=>now-m.at<=30*24*hour).length;
+    const carried=Math.min(recent,direct.visible);
+    if (direct.visible>=month) rolling.wholeMonth++;
     rolling.windows++;
     rolling.recent+=recent;
     rolling.carried+=carried;
@@ -138,36 +153,50 @@ if (process.argv[2]==="--locomo") {
     if (last) {
       totals.recent+=recent;
       totals.carried+=carried;
-      totals.older+=rows.length-recent;
+      totals.older+=month-recent;
     }
-    // Counterfactual: recent dialogue is still present, nothing is pending.
-    // Never feed questions, answers or future rows to a model.
+    // Conditional upper bound: the active handle still has the direct suffix.
     const active={seen:rows.length};
-    const delta={...frame,dialogue:actorHistory(chat,actor,now,audience,active)};
+    const delta={...frame,dialogue:actorHistory(chat,actor,now,audience,active,limit)};
+    const positions=new Map(rows.map((m,i)=>[m.dia_id,i]));
     for (const q of qa) {
-      const ids=q.evidence.map(id=>rows.findIndex(m=>m.dia_id===id));
-      if (ids.some(i=>i<0 || rows[i].img_url)) continue;
-      const old=ids.filter(i=>now-rows[i].at>72*hour);
-      if (!old.length) continue;
-      const selection=await choose(old);
-      const cold=actorProjection(frame,"message",8200,selection);
-      const warm=actorProjection(delta,"message",8200,selection,active);
-      assert.ok(Math.max(Buffer.byteLength(cold.context),Buffer.byteLength(warm.context))<=8200);
+      const ids=[...new Set(q.evidence)].map(id=>positions.get(id));
+      if (ids.some(i=>i==null || i<rows.length-month || rows[i].img_url)) continue;
+      if (!ids.some(i=>i<rows.length-recent)) continue;
+      const missing=ids.filter(i=>i<missingBefore);
+      const picks=missing.map(i=>available.get(i)).filter(Boolean);
+      const selection=directory && {...directory,picks};
+      const cold=picks.length ? actorProjection(frame,"message",limit,selection) : direct;
+      const warm=actorProjection(delta,"message",limit,selection,active);
+      assert.ok(Math.max(Buffer.byteLength(cold.context),Buffer.byteLength(warm.context))<=limit);
       const suffix=cold.visible-cold.recalled.length;
       const included=ids.every(i=>i>=rows.length-suffix || cold.recalled.includes(i));
-      questions.add(q);
-      evidence.pairs++;
-      if (included) evidence.cold++;
-      // If no prediction is needed, the whole log already fits.
-      if (selection ? old.every(i=>warm.recalled.includes(i)) : included) evidence.resumed++;
-      if (selection && old.some(i=>!selection.picks.some(p=>p.index===i))) evidence.outsideDirectory++;
+      const groups=[evidence];
+      if (ids.length>1) {
+        groups.push(multi);
+        const first=rows[ids[0]];
+        if (ids.some(i=>rows[i].session!==first.session)) groups.push(crossSession);
+        if (ids.some(i=>Math.floor(rows[i].at/(24*hour))!==Math.floor(first.at/(24*hour)))) groups.push(crossDate);
+      }
+      for (const group of groups) {
+        group.questions.add(q);
+        group.pairs++;
+        if (!missing.length) group.direct++;
+        if (included) group.cold++;
+      }
+      if (missing.every(i=>warm.recalled.includes(i))) evidence.resumed++;
+      if (picks.length<missing.length) evidence.outsideDirectory++;
       if (last) {
         totals[q.category===5?"adversarial":"positive"]++;
         if (included && suffix>=recent) totals.complete++;
       }
     }
   }
-  console.log("LoCoMo 30-day windows · evidence only, NOT answers",totals);
+  console.log("LoCoMo 30-day windows · evidence only, NOT answers",{limit,fullLog,...totals});
   console.log("Rolling 72-hour coverage · overlapping windows",rolling);
-  console.log("Rolling 30-day evidence · known positions, NOT answers",{questions:questions.size,...evidence});
+  console.log("Prediction windows · month gap vs older-only candidates, NOT model calls",predictions);
+  const report=group=>({...group,questions:group.questions.size});
+  console.log("Rolling 30-day evidence · direct vs cold oracle upper bound, NOT answers",{
+    ...report(evidence),multi:report(multi),crossSession:report(crossSession),crossDate:report(crossDate),
+  });
 }
