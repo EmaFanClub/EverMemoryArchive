@@ -20,9 +20,13 @@
 2. **执行。** 角色选择调暗后，居住世界[核对现场版本和可用操作](../../packages/ema/src/world-state.ts#L193)，条件仍满足才开始调灯。若来访者已在 Room 里把灯调暗，原来的操作就过期了。
 3. **确认。** 调灯开始时，灯仍在最亮的一档。[动作完成](../../packages/ema/src/worlds/resident.ts#L283)后，灯光才变为微亮。即使这轮对话已经结束、Room 已关闭，运行中的[居住世界](../../packages/ema/runtime/hd0/world.mjs#L65)仍会推进动作，送回结果。
 
-她若想告诉你「灯调暗了」，还要用 [`mcp__ema__post`](#http:角色的对外发言) 发言。`to` 指向本轮可达的对象，`messages` 放她决定说出的正文。工坊和 Room 私聊将多段正文合为一句台词，是否朗读、怎样播放由客户端处理。**场景确认调灯，客户端确认展示台词。** 断线后用原编号[查回 Room 答复](../../scripts/expression/room/server/studio.mjs#L300)，不会重播动作或语音。
+她若想告诉你「灯调暗了」，还要用 [`mcp__ema__post`](#http:角色的对外发言) 发言。`to` 指向本轮可达的对象，`messages` 放她决定说出的正文。工坊和 Room 私聊将多段正文合为一句台词，提交后才交给客户端。是否朗读、怎样播放由客户端决定。
 
-一次观察可以接连做几件事。例如，[走到书桌旁](../../packages/use-ema/tests/actor-clock.spec.ts#L230)以后，回执列出桌边能做的事。她接着泡茶，选用的是[新位置的行动](../../packages/use-ema/tests/actor-observation.spec.ts#L340)，上一步的引用已经失效。泡茶需要时间。她若查看进展，得到的是[这次行动的最新回执](../../packages/ema/runtime/tests/lifecycle.check.mjs#L182)，不会重新泡一壶。
+**在 Room 里，动作不必等台词。** 例如，她可以[先歪头，稍后说「可以了」](../../scripts/expression/room/tests/room-handshake.test.mjs#L187)。本轮提供的点头、回应邀请、取消目标等动作，一经选定就不能换成另一个。在共享现场的[前台房间](../../packages/ema-world-room/workbenches/room/ui/bridge.mjs#L62)或支持[分步交付](../../scripts/expression/room/server/studio.mjs#L285)的配对房间里，动作和台词经同一请求先后送到页面。现场和许可仍有效才执行。不支持分步交付时，两者仍在最后一起返回。见[动作与台词的时序对照](../CONTINUOUS-MEMORY.md#L252)。
+
+**视线和注意方向可以改选。** 她可以选[看一眼、留心听或继续手头的事](../../packages/use-ema/src/services/room-turn.ts#L63)。当时的选择可以随动作送出，之后若改选，收尾时只补最后的变化。单独的视线选择等到收尾，不另发动作。配对房间断线后用原编号[查回 Room 答复](../../scripts/expression/room/server/studio.mjs#L368)，不会重播动作或语音。
+
+一次观察可以接连做几件事。例如，[走到书桌旁](../../packages/use-ema/tests/actor-clock.spec.ts#L230)以后，回执列出桌边能做的事。她接着泡茶，选用的是[新位置的行动](../../packages/use-ema/tests/actor-observation.spec.ts#L344)，上一步的引用已经失效。泡茶需要时间。她若查看进展，得到的是[这次行动的最新回执](../../packages/ema/runtime/tests/lifecycle.check.mjs#L182)，不会重新泡一壶。
 
 ## 世界与适配器
 
@@ -38,7 +42,7 @@
 
 [QQ 适配器](../../packages/ema-world-qqbot/src/world.ts)接收群消息和私聊。[观察桥](../../packages/ema-world-qqbot/src/observer-bridge.ts#L493)也能在有效回复窗口内转交符合条件的群聊跟进消息。[宿主](../../packages/use-ema/src/services/companion-runtime.ts#L347)核对接收角色后按来源和频道排队。没有可用窗口时，[共享授权](../../packages/use-ema/src/services/inbox-receipts.ts#L118)可以让角色知道联系人发了几条消息。计数不含正文，不算来信，也不开启回复窗口。
 
-**角色在交谈中能参考自己的近况。** [收到 QQ 来信时](../../packages/use-ema/src/services/actor-runner.ts#L99)，托管角色若[在线且绑定有效](../../packages/use-ema/src/services/actor-context.ts#L157)，可以参考自己的[当前活动摘要](../../packages/ema/src/cognition/actor-turn.ts#L86)，例如正在读的书和页码。摘要超过两分钟，或托管角色已离线，就不能当作当前状态。是否在回复里提到这本书，由她决定。
+**角色在交谈中能参考自己的近况。** [收到 QQ 来信时](../../packages/use-ema/src/services/actor-runner.ts#L99)，托管角色若[在线且绑定有效](../../packages/use-ema/src/services/actor-context.ts#L163)，可以参考自己的[当前活动摘要](../../packages/ema/src/cognition/actor-turn.ts#L86)，例如正在读的书和页码。摘要超过两分钟，或托管角色已离线，就不能当作当前状态。是否在回复里提到这本书，由她决定。
 
 **回复原频道。** 访客还在房间里时，角色可以回复群里的提问，却不一定能主动发起闲聊。`to` 是本轮回复对象的临时引用，不是群号。已绑定共享访问时，World [优先沿用手边仍获准的设备](../../packages/use-ema/src/services/inbox-receipts.ts#L273)，否则按现场顺序取第一台可用设备。清醒时没有设备可用，就[不提供该回复对象](../../packages/use-ema/src/services/world-dispatch.ts#L354)。睡眠中只考虑符合条件的床边手机。
 
