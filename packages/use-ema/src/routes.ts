@@ -4,11 +4,13 @@
  */
 
 import { Hono } from "hono";
+import { stream } from "hono/streaming";
 import { voiceSetup } from "./services/voice-setup.js";
 import { worldAccessRoute } from "./routes/world-access.js";
 import { createVrcDesktop } from "./services/vrc-desktop.js";
 import { resolveEmaConfig } from "./shared.js";
 import { speakBubble } from "./services/speak-bubble.js";
+import type { RoomMotion } from "./services/room-turn.js";
 import type { EmaTtsSynthesizer } from "@prism-shadow/EverMemoryArchive";
 import {
   acknowledgedMessageIds,
@@ -173,16 +175,28 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
       return speakBubble(body, resolveEmaConfig(deps), deps.getTtsSynthesizer);
     }
 
-    const res = await handleWorkbenchRequest(
-      {
-        method: c.req.method,
-        path: subPath,
-        query,
-        body,
-      },
-      deps.host,
-      deps,
-    );
+    // A local fork supplies its live sink in Hono's per-request bindings.
+    // SSH carries the same event and final receipt on its one authenticated POST.
+    const invoke = (onMotion?: (m: RoomMotion) => void) => handleWorkbenchRequest(
+      {method:c.req.method, path:subPath, query, body, onMotion}, deps.host, deps);
+    const local: {onMotion?: (m: RoomMotion) => void} = c.env ?? {};
+    let res;
+    if (route === "/persona/chat/receipt" && c.req.method === "POST" && query.stream === "1" &&
+        body && typeof body === "object" && "turnId" in body && "op" in body && body.op === "send") {
+      const id = body.turnId;
+      let publish!: (motion: RoomMotion) => void;
+      const first = new Promise<{motion: RoomMotion}>(resolve => { publish = motion => resolve({motion}); });
+      const done = invoke(publish);
+      const event = await Promise.race([first, done]);
+      if ("motion" in event) {
+        c.header("Content-Type","application/x-ndjson");
+        return stream(c, async out => {
+          await out.writeln(JSON.stringify({ok:true,id,motion:event.motion}));
+          await out.writeln(JSON.stringify((await done).body));
+        });
+      }
+      res = event; // No movement: preserve the ordinary JSON and status.
+    } else res = await invoke(local.onMotion);
 
     const status = (res.status ?? 200) as 200;
     if (res.headers) {

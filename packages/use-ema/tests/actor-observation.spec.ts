@@ -1,11 +1,15 @@
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import * as penguin from "@prismshadow/penguin-core";
 import { stringify } from "smol-toml";
 import { sendPersonaChatMessage } from "../src/studio-chat.js";
+import { createUseEmaRoutes } from "../src/routes.js";
+import { pairedRoom, RoomProcess } from "../src/children.js";
+import { WorldProcess } from "../src/world-client.js";
 import {
   actorBinding, actorDigest, DEFAULT_ACTOR_CONTEXT_BYTES, emptyMetrics, ensureEmaGlobalConfig, loadOrCreateCognitiveState,
   parseSessionTraceTurns, PenguinServerLLMClient, sceneWindow, SimpleEmaInputBatcher,
@@ -1439,6 +1443,104 @@ it.each(["好，我听着呢。",""])("delivers a scoped Room movement independe
   expect(result.motion).toEqual({skill:"nod"});
   expect(f.tasks).toHaveLength(1);
   await expect(f.tools().act(f.tools().choice("点头"))).rejects.toThrow("No matching");
+});
+
+function liveRoom() {
+  const f=fixture(), turnId=crypto.randomUUID();
+  writeFileSync(f.cfg.configPath,'\n[model.personas.resident]\nprovider="custom"\nmodel_id="offline"\n',{flag:"a"});
+  const routes=createUseEmaRoutes({dataRoot:home,actors:f.owner.actors});
+  const room=roomView({v:2,seat:"sofa",activity:"read",fish:"away",phase:"solo",doing:"cook",
+    actions:["nod","break_activity"],awareness:{activity:"working",near:"near",recent:["near","read"]}})!;
+  const request=(op="send")=>routes.request("/persona/chat/receipt?stream=1",{
+    method:"POST",headers:{"content-type":"application/octet-stream"},
+    body:JSON.stringify({id,projectId:"default_project",turnId,op,message:"probe",room}),
+  });
+  return {f,routes,room,turnId,request};
+}
+
+it("hands the first motor to the paired Room before a silent task finishes; a late focus is not a second motor",async()=>{
+  const {f,routes,room,turnId,request}=liveRoom();
+  const world=new WorldProcess(), bind=vi.spyOn(world,"bindRoom");
+  const port={watch:()=>()=>{},room:async()=>({})};
+  const pair=new RoomProcess(world,id=>pairedRoom(id,{port:()=>port},routes));
+  const gate=Promise.withResolvers<void>();
+  try {
+    await pair.start({args:[fileURLToPath(new URL("./fixtures/actor-room.mjs",import.meta.url)),"--host","@actor"],
+      env:{ELECTRON_RUN_AS_NODE:"1",EMA_ROOM_LOCAL:"1",EMA_ROOM_ACTOR:id},cwd:home},0);
+    const [[child]]=bind.mock.calls;
+    const events:unknown[]=[];
+    child.on("message",msg=>{if(msg.motion||msg.receipt)events.push(msg)});
+    f.control.accepted=async()=>{
+      // Same durable turn, wrong live request. It cannot steal the open sink.
+      child.send({id:-1,method:"motion",args:[turnId,{skill:"nod"},crypto.randomUUID()]});
+      const t=f.tools();
+      await t.act(t.choice("看一眼对方"));
+      expect(await t.act(t.choice("点头"))).toEqual({stage:"queued"});
+      expect(await t.act(t.choice("点头"))).toMatchObject({stage:"rejected"});
+      await gate.promise;
+      await t.act(t.choice("留心听"));
+    };
+    child.send({probe:{op:"chat",id:turnId,room}});
+    await vi.waitFor(()=>expect(events).toEqual([{motion:{skill:"nod",focus:"glance"}}]),{timeout:3000});
+    expect(await (await request("status")).json()).toMatchObject({state:"working"});
+    expect(await (await request()).json()).toMatchObject({state:"working"});
+    gate.resolve();
+    await vi.waitFor(()=>expect(events).toHaveLength(2));
+    expect(events[1]).toMatchObject({receipt:{state:"done",turnId,recovered:false,say:"",motion:{focus:"listen"}}});
+    expect(events[1]).not.toHaveProperty("receipt.motion.skill");
+    expect(await (await request()).json()).toEqual({state:"done",turnId,version:1,recovered:true,say:""});
+    expect(f.tasks).toHaveLength(1);
+  } finally {gate.resolve();await pair.dispose()}
+},10000);
+
+it.each(["ok","model disconnect","Room disconnect"])("streams only the authorized motor while the Room task is open (%s)",async mode=>{
+  const {f,request,turnId}=liveRoom(), gate=Promise.withResolvers<void>();
+  const drop=mode==="model disconnect";
+  f.control.drop=drop;
+  f.control.accepted=async()=>{
+    const t=f.tools();
+    await t.act(t.choice("点头"));
+    await gate.promise;
+    await t.post(["ACK"]);
+  };
+  try {
+    const res=await request();
+    expect(res.headers.get("content-type")).toContain("application/x-ndjson");
+    const reader=res.body!.getReader();
+    const line=async()=>JSON.parse(new TextDecoder().decode((await reader.read()).value));
+    expect(await line()).toEqual({ok:true,id:turnId,motion:{skill:"nod"}});
+    expect(await (await request("status")).json()).toMatchObject({state:"working"});
+    if(mode==="Room disconnect") await reader.cancel();
+    gate.resolve();
+    if(mode==="Room disconnect") {
+      await vi.waitFor(async()=>expect(await (await request("status")).json()).toMatchObject({state:"done"}));
+    } else {
+      const receipt=await line();
+      expect(receipt).toMatchObject(drop?{state:"failed"}:{state:"done",recovered:false,say:"ACK"});
+      expect(receipt).not.toHaveProperty("motion");
+      expect((await reader.read()).done).toBe(true);
+    }
+    const retry=await (await request()).json();
+    expect(retry).toMatchObject(drop?{state:"failed"}:{state:"done",recovered:true,say:"ACK"});
+    expect(retry).not.toHaveProperty("motion");
+    expect(f.tasks).toHaveLength(1);
+  } finally {gate.resolve()}
+});
+
+it.each(["revoke","reset"])("rechecks the live Room claim before hand-off (%s)",async mode=>{
+  const {f,request}=liveRoom();
+  let rejected=false;
+  f.control.accepted=async()=>{
+    const t=f.tools();
+    if(mode==="revoke")unlinkSync(join(f.space,"grant.json"));
+    else resetPersonaChatState(id,f.dir);
+    await t.act(t.choice("点头")).catch(()=>{rejected=true});
+  };
+  const res=await request();
+  expect(rejected).toBe(true);
+  expect(res.headers.get("content-type")).toContain("application/json");
+  expect(await res.json()).toMatchObject({state:"failed"});
+  expect(f.tasks).toHaveLength(1);
 });
 
 it("lets a private Studio task see a real HD0 receipt before finishing, even without a spoken line",async()=>{

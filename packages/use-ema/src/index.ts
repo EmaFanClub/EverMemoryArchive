@@ -40,7 +40,7 @@ import {
   type RegisteredWorldPluginEntry,
 } from "./world-contract.js";
 import { createUseEmaRoutes } from "./routes.js";
-import { RoomProcess } from "./children.js";
+import { RoomProcess, pairedRoom } from "./children.js";
 import { ActorHost } from "./services/actor-host.js";
 import { createActorMcp } from "./services/actor-mcp.js";
 import { mediaChoices } from "./services/media-choices.js";
@@ -299,24 +299,7 @@ export class UseEmaPlugin {
       requestWorld("/world/qqbot/" + path, {
         method, ...(body && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
       }));
-    const room = new RoomProcess(world, id => {
-      const actor=actors.port(id);
-      if (!actor) return;
-      return {
-        room:actor.room, watch:actor.watch,
-        chat:async (words, scene, turnId, lookup) => {
-          if (actors.port(id)!==actor) throw Error("Room actor offline");
-          const body={id, projectId:"default_project", turnId, op:lookup?"status":"send",
-            ...(!lookup && {message:words, room:scene})};
-          const res=await this.routes.request("/persona/chat/receipt", {
-            method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify(body),
-          });
-          const result = await res.json() as {version?:number; turnId?:string};
-          if (!res.ok || result.version!==1 || result.turnId!==turnId) throw Error("Room chat receipt");
-          return result;
-        },
-      };
-    });
+    const room = new RoomProcess(world, id => pairedRoom(id, actors, this.routes));
     let stopping: Promise<void> | undefined;
     const stop = () => stopping ??= (async () => {
       // Penguin can drain effects synchronously: initiate BOTH disconnects before awaiting anything.

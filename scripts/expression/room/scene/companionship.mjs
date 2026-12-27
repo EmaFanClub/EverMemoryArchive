@@ -200,10 +200,17 @@ function prepare(s,source,only){
     key:fingerprint(s),keys,epoch,deadline:s.now+60,book:actors(s)[0].book,port,trace,source,ticket};
   return owner;
 }
-function current(s,t,skill){
-  return live(s)&&!s.house.withdrawn&&t.epoch===(s.house.turn??0)&&s.now<t.deadline&&
+function current(s,t,skill,epoch=t.epoch){
+  return live(s)&&!s.house.withdrawn&&epoch===(s.house.turn??0)&&s.now<t.deadline&&
     t.book===actors(s)[0].book&&
     (skill&&t.keys?.[skill]?t.keys[skill]===scene(s).keys?.[skill]:t.key===fingerprint(s));
+}
+// A motor may advance the scene clock itself. Only its original dialogue and
+// the epoch immediately after it ran can still receive a voice choice.
+export function finishFocus(s,turn,epoch,focus){
+  if(turn.dialogue!==s.house?.dialogueEpoch||!current(s,turn,undefined,epoch))return;
+  const choice=cleanMotion(turn.view,{focus})?.focus;
+  if(choice)voiceFocus(s,choice);
 }
 // State snapshots are structuredClone'd. A clone must not inherit a
 // confirmation token, executor, or callback into the old scene.

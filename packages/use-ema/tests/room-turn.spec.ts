@@ -4,9 +4,10 @@ import {buildCompanionChatPrompt} from "../src/module.js";
 
 function menu(view:RoomView) {
   let motion:RoomMotion|undefined;
-  const choices=roomChoices(view,()=>motion,m=>{motion=m});
+  const motors:RoomMotion[]=[];
+  const choices=roomChoices(view,()=>motion,(m,motor)=>{motion=m;if(motor)motors.push(m)});
   return {
-    choices,
+    choices,motors,
     select(label:string){
       const result=choices.find(c=>c.label===label)?.run(()=>{});
       if (!result) return;
@@ -80,6 +81,8 @@ it("allows attention during speech without granting a second motor or cancelling
   expect(first.select("停下自己正在做的事")).toBeUndefined();
   expect(second.select("看一眼对方")).toEqual({focus:"glance"});
   expect(second.select("点头")).toEqual({skill:"nod",focus:"glance"});
+  expect(first.motors).toEqual([{skill:"nod"}]);
+  expect(second.motors).toEqual([{skill:"nod",focus:"glance"}]);
   for(const a of [{...awareness,words:"private"},{...awareness,activity:"reading"},
     {...awareness,near:"none"},{...awareness,recent:["free","near","sit","near"]}])
     expect(roomView({...frame,awareness:a})).toBeUndefined();

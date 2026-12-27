@@ -3,6 +3,8 @@ import { once } from "node:events";
 import { createServer } from "node:net";
 import type { WorldProcess } from "./world-client.js";
 import type { RoomLaunch } from "./world-contract.js";
+import type { RoomMotion } from "./services/room-turn.js";
+import type { Hono } from "hono";
 
 /** One owner per child. The IPC connection is also the child's parent-liveness signal. */
 export function ownChild(entry: string | URL, args: string[] = [], env?: NodeJS.ProcessEnv, cwd?: string) {
@@ -39,7 +41,30 @@ export function ownChild(entry: string | URL, args: string[] = [], env?: NodeJS.
 export interface BoundRoom {
   watch(deliver:(frame:object|null)=>void): ()=>void;
   room(packet:object):Promise<unknown>;
-  chat(words:string, scene:object | undefined, turnId:string, lookup:boolean):Promise<unknown>;
+  chat(words:string, scene:object | undefined, turnId:string, lookup:boolean, onMotion?:(m:RoomMotion)=>void):Promise<unknown>;
+}
+
+export function pairedRoom(id: string, actors: {port(id:string): Pick<BoundRoom,"room"|"watch"> | undefined},
+  routes: Pick<Hono,"request">): BoundRoom | undefined {
+  const actor=actors.port(id);
+  if (!actor) return;
+  return {
+    room:actor.room, watch:actor.watch,
+    chat:async (words, scene, turnId, lookup, onMotion) => {
+      if (actors.port(id)!==actor) throw Error("Room actor offline");
+      const body={id, projectId:"default_project", turnId, op:lookup?"status":"send",
+        ...(!lookup && {message:words, room:scene})};
+      const res=await routes.request("/persona/chat/receipt", {
+        method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify(body),
+      }, onMotion && {onMotion:(m:RoomMotion)=>{
+        if (actors.port(id)===actor) onMotion(m);
+      }});
+      const result = await res.json() as {version?:number; turnId?:string};
+      if (actors.port(id)!==actor) throw Error("Room actor offline");
+      if (!res.ok || result.version!==1 || result.turnId!==turnId) throw Error("Room chat receipt");
+      return result;
+    },
+  };
 }
 
 /** A device has one paired Room. Share readiness, never an authenticated frame ticket. */

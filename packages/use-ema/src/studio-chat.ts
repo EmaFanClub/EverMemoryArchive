@@ -75,6 +75,7 @@ export async function sendPersonaChatMessage(
     viewChannel?: {channel:unknown; turn:string; report:(r:SightReceipt)=>void};
     room?: RoomView;
     fromRoom?: boolean;
+    onMotion?: (m: RoomMotion) => void;
   },
 ): Promise<{
   reply: PersonaChatMessage;
@@ -108,9 +109,17 @@ export async function sendPersonaChatMessage(
     const personaPath = path.join(personasDir, safeId);
     const startedIn = fs.statSync(personaPath, { bigint: true, throwIfNoEntry: false });
     if (!startedIn) throw new ChatArchiveError("changed");
+    const checkDirectory = () => {
+      const current = fs.statSync(personaPath, { bigint: true, throwIfNoEntry: false });
+      if (!current || current.dev !== startedIn.dev || current.ino !== startedIn.ino)
+        throw new ChatArchiveError("changed");
+    };
     // A reset already in the queue can retire this claim before its turn.
-    if (options?.receiptKey && chatStore(personaPath).receipt(key)?.phase !== "claimed")
-      throw new ChatArchiveError("changed");
+    function checkClaim() {
+      if (options?.receiptKey && chatStore(personaPath).receipt(key)?.phase !== "claimed")
+        throw new ChatArchiveError("changed");
+    }
+    checkClaim();
     const ctx = await resolveActorContext(safeId, personasDir, options, host);
     const { charName, chat, directory, projectId:project } = ctx;
     const nowMs = Date.now();
@@ -146,12 +155,21 @@ export async function sendPersonaChatMessage(
       !["sleep","shower","wash"].includes(room.activity)
       ? await privateLens({channel:channel.channel,actorId:safeId,turn:channel.turn,project,directory}) : undefined;
     const sight=lens && sightTool(lens);
-    let motion: RoomMotion | undefined;
+    let motion: RoomMotion | undefined, handed: RoomMotion | undefined;
+    function selectMotion(m: RoomMotion, motor: boolean) {
+      // Keep the motor selected for the rest of this turn. Hand-off is not
+      // bodily completion, and a lost delivery is not permission to replay it.
+      if (!motor || !options?.onMotion) { motion = m; return; }
+      checkDirectory();
+      checkClaim();
+      motion = handed = m;
+      options.onMotion(m);
+    }
     let worldReceipt: ActionReceipt | undefined;
     const choices = [
       ...(shared?.choices ?? []),
       ...(sight?.choices ?? []),
-      ...(room ? roomChoices(room, () => motion, m => { motion = m; }) : []),
+      ...(room ? roomChoices(room, () => motion, selectMotion) : []),
       ...(textTurn ? textTurn.frame.offers.map(({id, label}) => ({
         label,
         async run() {
@@ -193,15 +211,14 @@ export async function sendPersonaChatMessage(
     };
 
     // Never commit to a directory replaced while the model was running.
-    const currentDir = fs.statSync(personaPath, { bigint: true, throwIfNoEntry: false });
-    if (!currentDir || currentDir.dev !== startedIn.dev || currentDir.ino !== startedIn.ino) {
-      throw new ChatArchiveError("changed");
-    }
+    checkDirectory();
     const latestChat = commit(latest => latest.messages.push(receivedMessage(input, nowMs), replyMsg), options?.receiptKey);
     shared?.finish(!!replyMsg.text?.trim(),Date.now());
     noteTurn(directory, { ...route, kind: "chat",
       started: nowMs, ended: Date.now(), received: 1, posted: speech ? 1 : 0, shown: 0, preview: false, failed: false }, res.toolCalls);
 
+    // A later, independent focus still belongs to the reply.
+    if (handed) motion = motion?.focus && motion.focus !== handed.focus ? { focus: motion.focus } : undefined;
     return {
       reply: replyMsg,
       ...(motion ? { motion } : {}),

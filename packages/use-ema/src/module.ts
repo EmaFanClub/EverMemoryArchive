@@ -3,7 +3,7 @@ import { sendPersonaChatMessage } from "./studio-chat.js";
 export { buildCompanionChatPrompt, assembleActorTurn, sendPersonaChatMessage } from "./studio-chat.js";
 import { privateOrigin, type SightReceipt } from "@prism-shadow/EverMemoryArchive";
 import {turnReceipt} from "./services/turn-receipts.js";
-import { roomView } from "./services/room-turn.js";
+import { roomView, type RoomMotion } from "./services/room-turn.js";
 /**
  * @penguinharness/use-ema - Companion Studio Backend & Route Handler
  *
@@ -114,7 +114,7 @@ export function workbenchRoutePath(path: string): string {
  * Dispatches an incoming studio/workbench API request.
  */
 export async function handleWorkbenchRequest(
-  req: WorkbenchRequest,
+  req: WorkbenchRequest & {onMotion?:(m:RoomMotion)=>void},
   host?: WorkbenchHost,
   runtime?: UseEmaRuntimeOptions,
 ): Promise<WorkbenchResponse> {
@@ -510,7 +510,7 @@ export async function handleWorkbenchRequest(
       let eyes:SightReceipt|undefined;
       const {receipt}=await privateTurn(personasDir,id,"hd0",project,b.turnId,words,key=>
         sendPersonaChatMessage(id,words!,host,personasDir,{
-          projectId:project,room:roomView(b.room),fromRoom:true,runtime,globalCfg,receiptKey:key,
+          projectId:project,room:roomView(b.room),fromRoom:true,runtime,globalCfg,receiptKey:key,onMotion:req.onMotion,
           ...(b.channel?{viewChannel:{channel:b.channel,turn:b.turnId!,report:(v:SightReceipt)=>{eyes=v}}}:{}),
         }));
       return {status:200,body:{...receipt,turnId:b.turnId,version:1,...(eyes&&receipt.state==="done"&&!receipt.recovered?{eyes}:{})}};

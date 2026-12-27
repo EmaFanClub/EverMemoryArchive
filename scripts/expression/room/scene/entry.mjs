@@ -90,7 +90,7 @@ import { distance, clear } from "./floor.mjs";
 
 export { setRoomRate, seekRhythm, rhythmSnapshot, setRhythmIntent } from "./rhythm.mjs";
 import { endCompany, tickCompany } from "./companionship.mjs";
-export { commitVisitor, objectPreview, offerTurn, answerTurn, endCompany, softenSpeech, surroundings } from "./companionship.mjs";
+export { commitVisitor, objectPreview, offerTurn, answerTurn, finishFocus, endCompany, softenSpeech, surroundings } from "./companionship.mjs";
 import { cancelAffection } from "./affection.mjs";
 import { stopSkill } from "./capabilities.mjs";
 export { setWorldObjects, soloPending } from "./capabilities.mjs";
