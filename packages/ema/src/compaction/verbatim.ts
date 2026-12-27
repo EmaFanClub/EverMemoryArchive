@@ -6,7 +6,7 @@ import type { MemoryItem } from "../cognition/types.js";
 /** A direct lookup and an actor's recall use the same original, not the
  * flattened table (which lacks provenance). Stream at most one scene at a
  * time; the actor's existing set of visible IDs stays in memory only once. */
-export function* verbatimScenes(file:string, selection:string | ReadonlySet<string>): Generator<ColdArchiveEntry> {
+export function* verbatimScenes(file:string, selection:string | Pick<ReadonlySet<string>, "size" | "has">): Generator<ColdArchiveEntry> {
   if (typeof selection !== "string" && !selection.size) return;
   for (const suffix of ["", "-wal", "-shm", "-journal"]) {
     const stat = lstatSync(file + suffix, {throwIfNoEntry:false});

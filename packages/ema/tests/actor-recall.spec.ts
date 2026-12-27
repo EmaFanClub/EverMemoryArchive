@@ -65,7 +65,10 @@ it("checks older originals even if a later summary used different words; ignores
       gtActionText:"海边集合",predictedAction:"猜测",predictedOS:"想法",committedOS:"内心",
       actionScore:null,osConsistent:null,osScore:null,combinedScore:null,diagnostic:""};
     appendColdArchiveRecord(join(directory,"cold-archive.sqlite"), {sceneId,archiveId:"a"+sceneId,title:"",setting:"",
-      items:[item,{...item,turnId:sceneId+"-2",turnIndexInScene:2,origin:"training",inputText:"练习内容"}]});
+      items:[item,{...item,turnId:sceneId+"-2",turnIndexInScene:2,origin:"training",inputText:"练习内容"},
+        {...item,turnId:sceneId+"-3",turnIndexInScene:3,inputText:"["+at+" | qqbot:group:hidden | 甲] 乙] 歧义",gtActionText:"想想\n明天"},
+        {...item,turnId:sceneId+"-4",turnIndexInScene:4,inputText:"["+at+" | qqbot:group:other | 甲] 错组"},
+        {...item,turnId:sceneId+"-5",turnIndexInScene:5,inputText:"["+at+" | qqbot:group:hidden | 多人] 甲：混合"}]});
   }
   // A read-only SQLite connection may acquire -shm/-wal for its read lock.
   const snapshot = () => readdirSync(directory).filter(name => !/^cold-archive\.sqlite-(?:wal|shm)$/.test(name))
@@ -77,7 +80,7 @@ it("checks older originals even if a later summary used different words; ignores
   expect(recallMemory(directory,chat,"海边集合")).toContain("自己说过");
   expect(recallMemory(directory,chat,"旅行")).toContain("曾经一起旅行");
   expect(recallMemory(directory,chat,"行程")).toContain("之前的行程");
-  for (const q of ["不该出现","无主记忆","猜测","想法","练习内容","内心","hidden"]) {
+  for (const q of ["不该出现","无主记忆","猜测","想法","练习内容","内心","hidden","歧义","错组","混合","想想明天"]) {
     expect(recallMemory(directory,chat,q)).toBe(missing);
   }
   expect(snapshot()).toEqual(before);
@@ -106,6 +109,46 @@ it("does not repeat a matched QQ bubble as the archive's joined reply to the sam
     {sceneId,scope:base.channel,chapter:"live_runtime",summary:"商量去哪里"},
   ]}));
   expect(recallMemory(directory,chat,"先想想")).toBe(before);
+});
+
+it("searches each speaker's actual message, not the envelope or adjacent bubbles, even with only a cold copy", () => {
+  const base={world:"qqbot",channel:"qqbot:group:8400012",at};
+  const heard=(id:string,actorTurn:number,senderName:string,text:string)=>
+    ({...base,id,actorTurn,role:"user" as const,speaker:"player",senderName,text});
+  const sent=(id:string,text:string)=>({...base,id,actorTurn:3,role:"companion" as const,speaker:"river",text});
+  chat.messages.push(
+    heard("a",1,"[主持]蓝桥","下次赏银杏。"),
+    heard("b",2,"[主持] 蓝桥","好久不见"),
+    heard("c",3,"甲","我会去。"),heard("d",3,"乙","我不会去。"),
+    sent("e","我先想想"),sent("f","明天再说"),
+    heard("g",7,"丙","[时间 | 来源 | 署名] 这是实际文字"),
+    ...Array.from({length:5},(_,i)=>({...heard("h"+i,8,"丁","约定"+i),at:i<4?at:"2025-01-02T13:23:00Z"})),
+    {...sent("k","确认约定"),actorTurn:8,at:"2025-01-02T13:23:00Z"},
+  );
+  chat.actorSession={id:"example",start:0,transport:"penguin",binding:"local",seen:chat.messages.length};
+  const store=new ActorStore(directory);
+  store.update(chat,()=>true);
+  const first=recallMemory(directory,chat,"我不会");
+  expect(first).toContain("乙");
+  expect(first).not.toContain("甲");
+  const latest=recallMemory(directory,chat,"约定");
+  expect(latest).toMatch(/确认约定.*约定4.*约定3.*约定2/s);
+  const sceneId="live_example_7";
+  appendColdArchiveRecord(join(directory,"cold-archive.sqlite"),{sceneId,archiveId:"one",title:"",setting:"",
+    items:turnsToMemoryItems(sceneId,committedActorTurns(store,{}).turns)});
+  writeFileSync(join(directory,"cognitive-state.json"),JSON.stringify({agentId:"river",memoryIndex:[
+    {sceneId,scope:base.channel,chapter:"live_runtime",summary:"谈起了出行"},
+  ]}));
+  const next={...chat,actorSession:undefined,messages:[],resetId:"next"};
+  store.reset(next);
+  for (const q of ["主持","蓝桥","8400012","甲：","想想明天","会去。乙"]) {
+    expect(recallMemory(directory,next,q)).toBe(missing);
+  }
+  expect(recallMemory(directory,next,"我不会")).toBe(first);
+  expect(recallMemory(directory,next,"约定")).toBe(latest);
+  expect(recallMemory(directory,next,"银杏")).toContain("收到的原话：「下次赏银杏。」");
+  expect(recallMemory(directory,next,"先想想")).not.toContain("明天再说");
+  expect(recallMemory(directory,next,"署名")).toContain("「[时间 | 来源 | 署名] 这是实际文字」");
 });
 
 it("uses only the current actor and supplied experience and stops on a conversation reset", () => {

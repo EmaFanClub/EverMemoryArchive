@@ -190,10 +190,10 @@ function forgedPost(call:string) {
   ];
 }
 
-it.each(["archive","disconnect","other","draft","forged","reject"])("retries only inputs without a matching receipt after %s",async fault=>{
-  const f=fixture(), stages:string[]=[];
+it.each(["archive","disconnect","partial","lost","other","blocked","beforeSend","draft","forged","reject"])("retries only inputs without a possible delivery after %s",async fault=>{
+  const f=fixture(), stages:string[]=[], observed:string[]=[];
   const q=new SimpleEmaInputBatcher({deferredAck:true,attention:{
-    classify:()=>({actor:id,basis:"direct",mode:"prompt"}), record(){},
+    classify:()=>({actor:id,basis:"direct",mode:"prompt"}), record(e){observed.push(e.stage);},
   }});
   onTestFinished(()=>q.dispose());
   const error=vi.spyOn(console,"error").mockImplementation(()=>{});
@@ -207,8 +207,20 @@ it.each(["archive","disconnect","other","draft","forged","reject"])("retries onl
   f.control.during=async()=>{beforeAcceptance=[...stages];};
   f.control.reject=fault==="reject";
   f.control.drop=fault!=="archive";
-  const confirmed=fault==="archive" || fault==="disconnect";
-  if(confirmed || fault==="other")f.control.accepted=async()=>{
+  const confirmed=fault==="archive" || fault==="disconnect" || fault==="partial";
+  const uncertain=fault==="lost" || fault==="other";
+  const retry=!confirmed && !uncertain;
+  const request=f.actions.requestWorld!;
+  f.actions.requestWorld=(path,init)=>{
+    if(init.method!=="POST")return request(path,init);
+    if(fault==="beforeSend")throw Error("refused before hand-off");
+    if(fault==="blocked")return Promise.resolve({ok:false,blocked:true});
+    const response=request(path,init);
+    if(fault==="lost" || (fault==="partial" && f.sent.length===2))
+      return response.then(()=>{throw Error("lost receipt");});
+    return response;
+  };
+  if(confirmed || uncertain || fault==="beforeSend" || fault==="blocked")f.control.accepted=async()=>{
     if(fault==="other")f.control.ackChannel="elsewhere";
     await f.tools().post(confirmed?["first","second"]:["other"]);
     if(fault==="archive") resetPersonaChatState(id,f.dir);
@@ -221,15 +233,25 @@ it.each(["archive","disconnect","other","draft","forged","reject"])("retries onl
   const firstStages=[...stages], pending=q.hasUnanswered(world,channel);
   f.control.reject=f.control.drop=false;
   await q.flush();
-  expect(f.tasks).toHaveLength(confirmed?1:2);
-  expect(f.sent.map(m=>m.message)).toEqual(confirmed?["first","second"]:fault==="other"?["other"]:[]);
-  expect(pending).toBe(!confirmed);
+  expect(f.tasks).toHaveLength(retry?2:1);
+  expect(f.sent.map(m=>m.message)).toEqual(confirmed?["first","second"]:uncertain?["other"]:[]);
+  expect(pending).toBe(retry);
   expect(beforeAcceptance).toEqual([]);
   expect(firstStages).toEqual(fault==="reject"?[]:confirmed
-    ? ["submitted","posted",...(fault==="archive"?["returned"]:[])] : ["submitted"]);
+    ? ["submitted","posted",...(fault==="archive"?["returned"]:[])] : uncertain?["submitted","uncertain"]:["submitted"]);
+  expect(observed.includes("posted")).toBe(confirmed);
   expect(q.hasUnanswered(world,channel)).toBe(false);
   // A transport loss preserves the confirmed exchange; an explicit reset wins over it.
   if(fault==="disconnect")expect(f.chat().messages.slice(3).map(m=>m.text)).toEqual(["hello","first","second"]);
+  if(fault==="partial")expect(f.chat().messages.slice(3).map(m=>m.text)).toEqual(["hello","first"]);
+  if(uncertain){
+    expect(f.chat().messages.slice(3)).toEqual([]);
+    q.push({id:"later",world,partId:channel,sender:{id:"visitor",name:"Reader"},content:"next",timestamp:Date.now()});
+    await q.flush();
+    expect(f.tasks).toHaveLength(2);
+    expect(f.sent).toHaveLength(1);
+    expect(f.chat().messages.slice(3).map(m=>m.text)).toEqual(["next"]);
+  }
   if(fault==="archive")expect(f.chat().messages.some(m=>["hello","first","second"].includes(m.text))).toBe(false);
 });
 
@@ -1250,4 +1272,25 @@ it.each(["scene","chat"])("keeps %s private across a resumed observation",async 
   expect(f.tasks[1].text.includes(line)).toBe(kind==="scene");
   expect(f.devicePost).not.toHaveBeenCalled();
   expect([f.act.mock.calls.length,answer.speech]).toEqual([0,""]);
+});
+
+it("keeps anonymous QQ speakers distinct across input, memory lookup and archive",async()=>{
+  const {f,pick}=memoryFixture(false,true), a="a".repeat(32), b="b".repeat(32);
+  const batch=[a,b,a,"friend"].map((sender,i)=>({
+    id:"m"+i,world,partId:channel,sender:{id:sender,name:i===3?"小春":sender},
+    content:"好",timestamp:Date.now(),
+  }));
+  await dispatchWorldInputToAgentSession(id,batch,f.dir,{globalCfg:f.cfg,
+    runtime:{dataRoot:home,actors:f.owner.actors},provider:"custom",modelId:"offline"});
+  const rows=f.chat().messages.slice(-batch.length), prompt=f.tasks[0].text;
+  expect(rows.map(r=>r.senderId)).toEqual([a,b,a,"friend"]);
+  const names=rows.map(r=>r.senderName);
+  expect(names[0]).not.toBe(names[1]);
+  expect(names[2]).toBe(names[0]);
+  expect(names[3]).toBe("小春");
+  expect(Array.from(prompt.matchAll(/by="([^"]+)"/g),m=>m[1])).toEqual(names);
+  const lookup=JSON.stringify(pick.mock.calls[0][0].messages);
+  expect(lookup).toContain(names.map(name=>name+"：好").join(" "));
+  expect(prompt+lookup).not.toContain(a);
+  expect(prompt+lookup).not.toContain(b);
 });

@@ -7,7 +7,7 @@ export { computeAgentsStylePrefixHash } from "./actor-context.js";
 import * as path from "node:path";
 import {
   EmaConversationFlowTracker,
-  normalizeFriendlySpeakerName,
+  worldSpeaker,
   type DiscoveryCard,
   isDiscoveryWindow,
   receivePlaceGuidance,
@@ -54,7 +54,7 @@ export function receivedMessage(item: EmaInput, now: number, index = 0): Persona
 }
 
 type Observation = Omit<TurnMeta, "started" | "ended" | "failed" | "posted">;
-type InboundStage = (stage:"submitted"|"returned"|"posted"|"phone")=>void;
+type InboundStage = (stage:"submitted"|"returned"|"posted"|"uncertain"|"phone")=>void;
 
 /** Defer, idle and arrivals differ in what was observed, not how a turn
  * runs or what counts as speech. Only a matching World receipt can speak. */
@@ -87,13 +87,18 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
         ...readingChoices(ctx.safeId, turn.discoveries ?? [], turn.recent, ctx.actions?.requestWorld),
       ],
       reply:request ? async (messages, check) => {
+        let handedOff = false;
         const result = await postWorldMessages((path, init) => {
           check();
-          return request(path, init);
+          const response = request(path, init);
+          if (init.method === "POST") handedOff = true;
+          return response;
         }, { world, channel, messages, proactive:turn.post === "proactive" || undefined }, post => {
           posts.push(post);
           if (posts.length === 1) turn.inboundStage?.("posted");
         });
+        // A lost first receipt is not permission to repeat a possible send.
+        if (handedOff && result.uncertain && !posts.length) turn.inboundStage?.("uncertain");
         const { pendingInbound, remainingMessages, ...receipt } = result;
         return receipt;
       } : undefined,
@@ -310,8 +315,8 @@ async function inbound(
   });
 
   const normalizedBatch: ReadonlyArray<EmaInput> = effectiveBatch.map((item) => {
-    const name = normalizeFriendlySpeakerName(item.sender?.name, ctx.protagonistName);
-    return name === item.sender?.name ? item : { ...item, sender: { ...item.sender, name } };
+    const name = worldSpeaker(item.world, item.partId, item.sender.id, item.sender.name);
+    return name === item.sender.name ? item : { ...item, sender: { ...item.sender, name } };
   });
 
   const route = dialogueForRoute(options?.globalCfg, ctx.safeId, primaryWorld, primaryChannel);

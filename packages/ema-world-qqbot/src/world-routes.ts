@@ -13,6 +13,7 @@ import {
   type StoredObserverFace,
 } from "@prism-shadow/EverMemoryArchive/world-sdk";
 import { normalizeFaceSummary } from "./observer.js";
+import { QQPostBlocked } from "./outbound.js";
 import type { QQBotWorldConfig } from "./world-helpers.js";
 
 export interface QQBotRouteHost {
@@ -225,14 +226,18 @@ export function registerQQBotWorldRoutes(ctx: EmaCtx, host: QQBotRouteHost): Dis
             ...(body.via ? { via: body.via } : {}),
           }),
         });
-        if (burstMessages.length < 2) return send(text);
+        function refused(error: unknown) {
+          if (!(error instanceof QQPostBlocked)) throw error;
+          return jsonError(500, { ok: false, blocked: true, error: error.message });
+        }
+        if (burstMessages.length < 2) return send(text).catch(refused);
         const inbound = () => Number(host.getStatus().inboundCount ?? 0);
         const before = inbound();
         return sendWorldMessages({
           world: "qqbot", channel: channelId, messages: burstMessages, send,
           delayMs: typeof body.delayMs === "number" ? body.delayMs : undefined,
           interrupted: () => inbound() > before, throwFirst: true,
-        });
+        }).catch(refused);
       },
       "Send a text, media (image/audio/video/file), or TTS SILK voice message via official QQ Bot API",
     ),

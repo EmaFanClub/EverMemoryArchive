@@ -22,7 +22,7 @@ const packages = {
   "ema-world-qqbot": [
     "世界",
     "接收 QQ 私聊和群消息，按频道发送或撤回消息。",
-    "适配器把来信交给宿主。宿主接管回复后，适配器不会再替它发一次。是否已送达，要看 QQ 返回的消息编号。",
+    "适配器把来信交给宿主。宿主接管回复后，适配器不会再替它发一次。QQ 在原频道返回有效消息编号，才确认该条已发出。请求交出后若回执丢失，发送结果不明。",
     "world",
   ],
   "ema-world-bilibili": [
@@ -145,7 +145,7 @@ const contracts = [
     ActorAudience: "本轮面向的世界、频道和可选范围。它标明听众，不授予角色档案的读取权。",
   }],
   [core + "cognition/actor-memory.ts", "memory:近期对话的选取", {
-    ActorMessage: ["角色日志中的一条来信或回复。私聊可提交空回复表示沉默；设备确认的发言可以单独入档。", "actorHistory", "committedActorTurns", "recallMemory"],
+    ActorMessage: ["角色日志中的一条来信或发言。回想外部来信时，[`worldSpeaker`](../../packages/ema/src/channel.ts) 生成的署名与原话分开，不证明跨世界身份。私聊可提交空回复表示沉默；平台确认的主动发言可以单独入档。", "actorHistory", "committedActorTurns", "recallMemory"],
     ActorScene: ["从回忆索引选出的场景或时期摘要及关键事实，不含完整原文。", "sceneWindow"],
     DialogueItem: "前台取用的一条外部消息或一对私聊记录。留空的一侧不补写，换现场也保留来源。",
   }],
@@ -176,7 +176,7 @@ const contracts = [
   }],
   [host + "services/chat-session.ts", "actor:提交与回执", {
     PersonaChatSession: ["宿主读取的角色会话快照，包含消息、重置标识和会话进度。工坊可在无记录时展示默认问候。", "getPersonaChatState"],
-    PersonaChatMessage: ["宿主使用的带编号消息，可附带表达方式、投递状态和世界动作回执。", "prepareWorldDelivery"],
+    PersonaChatMessage: ["宿主使用的带编号消息。delivery 是旧气泡的回放语气，worldReceipt 是世界动作回执。外部发言逐条取得平台发送确认后，正文才入档。", "appendWorldPosts", "prepareWorldDelivery"],
   }],
   [host + "services/companion-runtime.ts", "resources", {
     CompanionRuntime: ["宿主接收来信、安排延后处理并协调后台整理的服务。", "createCompanionRuntime"],

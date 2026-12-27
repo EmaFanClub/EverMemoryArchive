@@ -1,11 +1,14 @@
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { ActorStore, ActorStoreError, historyWindow, type ActorStoreChat } from "../actor-store.js";
+import { normalizeFriendlySpeakerName, worldSpeaker } from "../channel.js";
 import { verbatimScenes } from "../compaction/verbatim.js";
 import type { ActorFrame } from "./actor-turn.js";
 import { withSnapshot } from "./history-window.js";
 import { unseen, type ActorAudience, type ActorSession } from "./actor-session.js";
 import type { EpochMemoryIndexItem, LiveConversationTurn, SceneMemoryIndexItem } from "./types.js";
+
+export { normalizeFriendlySpeakerName, worldSpeaker };
 
 export interface ActorScene {
   scene: string;
@@ -74,13 +77,18 @@ export function committedActorTurns(store: ActorStore, cursors: Readonly<Record<
     if (!received.length && !sent.length) return;
     const single = received.length === 1 ? received[0] : undefined;
     const sender = single?.senderId;
+    const line = (x:ActorMessage, count:number) => count === 1 ? {at:x.at} : {at:x.at,text:x.text};
+    const incoming = received.map(x => ({...line(x,received.length),
+      speaker:worldSpeaker(m.world!, m.channel!, x.senderId, x.senderName),
+    }));
     turns.push({
       turnId: turnId(session.id, end), turnIndex: end, timestamp: m.at,
       channel: m.channel!, world: m.world,
-      sender: single ? single.senderName || "对方" : received.length ? "多人" : "自己",
+      sender: single ? incoming[0].speaker : received.length ? "多人" : "自己",
+      speech: {world:m.world!, received:incoming, sent:sent.map(x => line(x,sent.length))},
       sameSourceAsPrevious: !!sender && sender === previousSender && first === turns.at(-1)?.turnIndex,
       ...(!sender ? { ambiguousSource: true } : {}),
-      inputText: single ? single.text : received.map(x => (x.senderName || "对方") + "：" + x.text).join("\n"),
+      inputText: single ? single.text : incoming.map(x => x.speaker + "：" + x.text).join("\n"),
       actionText: sent.map(x => x.text).join("\n"),
       latentOS: sent[0]?.os || "",
     });
@@ -128,11 +136,6 @@ const plain = (v:unknown) => typeof v === "string" ? v.replace(/[\p{C}\s]+/gu," 
 export function clip(v:unknown,n:number) {
   const s=plain(v);
   return s.length<=n?s:Array.from(s.slice(0,2*n)).slice(0,n-1).join("")+"…";
-}
-
-export function normalizeFriendlySpeakerName(name: string | undefined, fallback: string) {
-  const trimmed = name?.trim();
-  return !trimmed || /^[0-9a-f]{24,}$/i.test(trimmed) ? fallback : trimmed;
 }
 
 export const evidence = (x:unknown)=>JSON.stringify(x).replace(/</g,"\\u003c").replace(/>/g,"\\u003e").replace(/&/g,"\\u0026");
@@ -185,7 +188,9 @@ function dialogueItem(previous: Row, m: Row, i: number, start: number, actor: st
   if (!Number.isFinite(at) || at > now + 1000) return;
   const text = plain(m.text);
   if (!text) return;
-  const senderName = m.role === "user" && typeof m.senderName === "string" && clip(normalizeFriendlySpeakerName(m.senderName, ""), 64);
+  const id = typeof m.senderId === "string" ? m.senderId : undefined;
+  const name = typeof m.senderName === "string" ? m.senderName : undefined;
+  const senderName = m.role === "user" && clip(id ? worldSpeaker(world,m.channel,id,name) : normalizeFriendlySpeakerName(name,""), 64);
   return {at, world, visitor:m.role === "user" ? text : "", self:m.role === "companion" ? text : "",
     ...(senderName ? {senderName} : {}), ...(audience && !here ? {elsewhere:true} : {})};
 }
@@ -361,6 +366,20 @@ function fragment(key:string) {
   };
 }
 
+/** The old D0 envelope was not escaped. Only a single unambiguous boundary
+ * with the indexed channel and the writer's ISO timestamp is reversible. */
+function legacyInput(text:string, scope:string | undefined) {
+  if (!text.startsWith("[")) return text.startsWith("【") ? "" : text;
+  const end = text.indexOf("] ");
+  if (end < 0 || end !== text.lastIndexOf("] ")) return "";
+  const [stamp, channel, speaker, extra] = text.slice(1,end).split(" | ");
+  if (channel !== scope || !speaker || speaker === "多人" || extra !== undefined) return "";
+  const time = Date.parse(stamp);
+  if (!Number.isFinite(time)) return "";
+  const iso = new Date(time).toISOString();
+  return stamp === iso || stamp === iso.replace(".000Z","Z") ? text.slice(end+2) : "";
+}
+
 /** The caller supplies the current actor's snapshot and installed experiences.
  * No audience, file, route or identifier is accepted from the model. */
 export function recallMemory(directory:string, chat:ActorStoreChat, query:string,
@@ -370,20 +389,35 @@ export function recallMemory(directory:string, chat:ActorStoreChat, query:string
   if (new ActorStore(directory).head()?.resetId !== chat.resetId) return missing;
   const excerpt = fragment(key);
   const found:string[] = [], matched = new Set<string>();
-  const add = (source:string, text:string, at?:number) => {
+  const add = (source:string, text:string, at?:number, world?:string, speaker?:string) => {
     if (!text || found.length >= 4) return;
     const date = at ? new Date(at).toLocaleDateString("zh-CN") + " " : "";
-    found.push(date + source + "：「" + text + "」");
+    const place = world === "qqbot" ? "QQ" : world === "hd0" ? "Room" : world === "webui" ? "工坊" : code(world);
+    const label = [place, clip(speaker,64), source].filter(Boolean).join(" ");
+    found.push(date + label + "：「" + text + "」");
+  };
+  // Same newest-first order as the actor log, including within a batch.
+  const quotes = (source:string, world:string, messages:unknown, single:string) => {
+    const lines = list(messages);
+    for (let i=lines.length-1; i>=0 && found.length<4; --i) {
+      const {at, text, speaker} = row(lines[i]);
+      const body = lines.length === 1 ? single : text;
+      if (typeof body === "string" && typeof at === "string")
+        add(source, excerpt(body), Date.parse(at), world, typeof speaker === "string" ? speaker : undefined);
+    }
   };
 
   const session = chat.actorSession;
   for (const {item,i,start,end} of dialogue(chat,actor,Date.now())) {
-    const visitor = item.visitor && excerpt(chat.messages[item.world ? i : i-1].text);
+    const message = chat.messages[item.world ? i : i-1];
+    const visitor = item.visitor && excerpt(message.text);
     const self = item.self && excerpt(chat.messages[i].text);
     if (!visitor && !self) continue;
     if (item.world && session && start >= session.start) matched.add(turnId(session.id,end));
-    add("收到的原话", visitor, item.at);
-    add("自己说过", self, item.at);
+    const world = item.world ?? item.origin ?? "studio";
+    const speaker = item.world && visitor ? worldSpeaker(world,message.channel!,message.senderId,message.senderName) : undefined;
+    add("收到的原话", visitor, item.at, world, speaker);
+    add("自己说过", self, item.at, world);
     if (found.length >= 4) break;
   }
   for (let i = experience.length-1; i >= 0 && found.length < 4; --i) {
@@ -391,13 +425,21 @@ export function recallMemory(directory:string, chat:ActorStoreChat, query:string
   }
   const index = found.length < 4 && readScenes({directory, persona:actor}, excerpt);
   if (index) {
-    for (const scene of verbatimScenes(join(directory,"cold-archive.sqlite"), index.ids)) {
+    for (const scene of verbatimScenes(join(directory,"cold-archive.sqlite"), index.scopes)) {
       for (const turn of scene.items.reverse()) {
         if (turn?.origin !== "live" || turn.sceneId !== scene.sceneId || matched.has(turn.turnId)) continue;
-        // The transport header is not part of the speaker's words.
-        if (typeof turn.inputText === "string") add("收到的原话",
-          excerpt(turn.inputText.replace(/^\[[^\]\n]* \| [^\]\n]* \| [^\]\n]*\] /u, "")));
-        if (typeof turn.gtActionText === "string") add("自己说过", excerpt(turn.gtActionText));
+        const {speech, inputText, gtActionText} = turn;
+        if (speech) {
+          quotes("自己说过", speech.world, speech.sent, gtActionText);
+          quotes("收到的原话", speech.world, speech.received, inputText);
+        } else {
+          // A legacy newline may be either a bubble break or a line break.
+          if (typeof gtActionText === "string") {
+            for (const line of gtActionText.split("\n").reverse()) add("自己说过", excerpt(line));
+          }
+          if (typeof inputText === "string") add("收到的原话",
+            excerpt(legacyInput(inputText, index.scopes.get(scene.sceneId))));
+        }
         if (found.length >= 4) break;
       }
       if (found.length >= 4) break;
@@ -415,7 +457,7 @@ function readScenes({directory, space, persona}: SceneSource, excerpt?: (text:st
   return withSnapshot(join(directory, "cognitive-state.json"), false, (fd, size) => {
     const parents = new Map<string, string>();
     const active = recentScenes(), folded = recentScenes();
-    const ids = new Set<string>();
+    const scopes = new Map<string,string>();
     function select(id:string, summary:unknown, facts:unknown, epoch = false) {
       if (!excerpt) return scene(id, summary, facts, epoch);
       return scene(id, excerpt(plain(summary)), list(facts).map(f => excerpt(plain(f))), epoch);
@@ -426,7 +468,7 @@ function readScenes({directory, space, persona}: SceneSource, excerpt?: (text:st
       // An explicit lookup stays scoped. The actor can also recall another
       // route's own scenes, not anonymous legacy data or authored background.
       if (space ? m.scope !== space : m.chapter !== "live_runtime" && !m.scope.includes(":")) return;
-      if (excerpt) ids.add(id);
+      if (excerpt) scopes.set(id, m.scope);
       if (m.rolledUpIntoEpochId) parents.set(id, code(m.rolledUpIntoEpochId));
       const target = m.rolledUpIntoEpochId && !excerpt ? folded : active;
       target.add(select(id, m.summary, m.keyFacts));
@@ -436,7 +478,7 @@ function readScenes({directory, space, persona}: SceneSource, excerpt?: (text:st
     if (persona && state.agentId !== undefined && state.agentId !== persona.replace(/-/g, "_")) return;
     if (!large) list(state.memoryIndex).forEach(take);
     const epochs = list(state.l1MemoryIndex) as EpochMemoryIndexItem[];
-    if (!epochs.length) return {scenes:active.items, ids};
+    if (!epochs.length) return {scenes:active.items, scopes};
     const children = new Map(folded.items.map(m => [m.scene, m]));
     const view = recentScenes();
     for (const item of rollups(epochs, parents)) {
@@ -444,6 +486,6 @@ function readScenes({directory, space, persona}: SceneSource, excerpt?: (text:st
         : select(item.epochId, item.summary, item.consolidatedKeyFacts, true));
     }
     active.items.forEach(view.add);
-    return {scenes:view.items, ids};
+    return {scenes:view.items, scopes};
   });
 }

@@ -4,7 +4,7 @@ import { ActorStore, historyWindow } from "../src/actor-store.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { actorBinding, actorDigest, actorFrame, actorProjection, privateOrigin, sceneWindow, type ActorEvent } from "../src/cognition/actor-turn.js";
-import { DEFAULT_ACTOR_CONTEXT_BYTES, actorDialogue, actorHistory, committedActorTurns, dialogueRow, evidence, memoryScope, type ActorMessage } from "../src/cognition/actor-memory.js";
+import { DEFAULT_ACTOR_CONTEXT_BYTES, actorDialogue, actorHistory, committedActorTurns, dialogueRow, evidence, memoryScope, recallMemory, type ActorMessage } from "../src/cognition/actor-memory.js";
 import { microDream } from "../src/cognition/memory-association.js";
 
 const now = 1790000000000, at = new Date(now).toISOString(), space = "studio:chat";
@@ -167,8 +167,11 @@ it("carries real words across worlds once, without exposing raw route ids, priva
   const lines=actorDialogue(actor,messages,here);
   expect(lines.map(l=>l.text)).toEqual(["把灯调暗","书读到哪里了？","我再读一页","发出后才计入"]);
   expect(lines.map(l=>l.elsewhere)).toEqual([false,true,true,true]);
-  expect(lines[1].senderName).toBeUndefined();
-  expect(JSON.stringify(lines)).not.toMatch(/excluded|hidden-|receipt/);
+  const recalled=recallMemory(fixture(false).dir,{personaId:actor,agentId:actor,title:"",updatedAt:recent,
+    messages:messages.map((m,i)=>({...m,id:"m"+i}))},"读到哪里");
+  expect(lines[1].senderName).toMatch(/^访客·[0-9a-f]{8}$/);
+  expect(recalled).toContain("QQ "+lines[1].senderName+" 收到的原话");
+  expect(JSON.stringify(lines)+recalled).not.toMatch(/excluded|hidden-|receipt|a{32}/);
   expect(actorHistory({personaId:actor,messages},actor,Date.now(),here).at(-1)).toMatchObject({
     world:"qqbot", visitor:"", self:"发出后才计入", elsewhere:true,
   });

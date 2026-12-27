@@ -7,7 +7,7 @@
 
 import crypto from "node:crypto";
 import { QQParty } from "./party.js";
-import type { ContextHandle, ContextSink, PartyAttention } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { worldSpeaker, type ContextHandle, type ContextSink, type PartyAttention } from "@prism-shadow/EverMemoryArchive/world-sdk";
 import { BoundFlowPairs } from "./flow-pairs.js";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
@@ -50,6 +50,11 @@ export interface QQBotObserverBridgeDeps {
 }
 
 type PendingObservation = { channel: string; sender: string; retry?: () => void };
+
+function observerSender(channel: string, message: ObserverGroupContextMessage) {
+  const id = "obs:" + message.userId;
+  return { id, name: worldSpeaker("qqbot", channel, id, message.senderName) };
+}
 
 export class QQBotObserverBridge {
   readonly wsObserver: OneBotWsObserver;
@@ -279,7 +284,7 @@ export class QQBotObserverBridge {
                   ...(nextItem.metadata ?? {}),
                   recentGroupContext: recent.map(m => {
                     const line = {
-                      sender: m.senderName,
+                      sender: observerSender(nextItem.partId, m).name,
                       ...(m.partyAudience === "member" ? { audience: "member" } : {}),
                       text: m.text,
                       eventTime: m.eventTime,
@@ -629,10 +634,7 @@ export class QQBotObserverBridge {
       id: `obs_flow_${ctxMsg.messageId || nowMs}_${crypto.randomBytes(2).toString("hex")}`,
       world: "qqbot",
       partId: mapped.channelId,
-      sender: {
-        id: `obs:${ctxMsg.userId || "member"}`,
-        name: ctxMsg.senderName || "群友",
-      },
+      sender: observerSender(mapped.channelId, ctxMsg),
       content,
       timestamp: nowMs,
       metadata: {

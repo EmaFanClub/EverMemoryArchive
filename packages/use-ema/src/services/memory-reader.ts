@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { microDream, type ActorAudience, type ActorSession, type EmaGlobalConfig, type EmaInput, type MemoryReader } from "@prism-shadow/EverMemoryArchive";
+import {
+  microDream, worldSpeaker, type ActorAudience, type ActorSession, type EmaGlobalConfig, type EmaInput, type MemoryReader,
+} from "@prism-shadow/EverMemoryArchive";
 import { pricedModel, recordSessionBudgetSpend } from "./budget-ledger.js";
 
 // A pending prediction belongs to its committing turn, not to a model
@@ -47,7 +49,7 @@ export function memoryReader(dataRoot:string, cfg:EmaGlobalConfig, id:string, pr
     let next:Forecast|undefined;
     // A late attachment belongs to the original message, not a fresh cue.
     const cue=batch.filter(m=>m.content.trim() && !m.metadata?.lateMediaEnrichFor)
-      .map(m=>m.sender.name+"："+m.content).join("\n");
+      .map(m=>worldSpeaker(m.world,m.partId,m.sender.id,m.sender.name)+"："+m.content).join("\n");
     const dream=await microDream(chat,id,now,audience,cue,read(signal),visible,{
       previous,
       later(predict) {
