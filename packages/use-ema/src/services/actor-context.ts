@@ -23,7 +23,8 @@ export function assembleActorTurn(
   directory: string, project: string, event: ActorEvent, now = Date.now(),
   options: { root?: string; ceiling?: number; offline?: boolean; log?: PersonaChatSession; audience?: ActorAudience } = {},
 ) {
-  const binding = actorBinding(directory, project, "studio:chat", options.root);
+  const { root } = options;
+  const binding = actorBinding(directory, project, "studio:chat", root);
   if (!binding) return;
   // A newly published companion already has a compiled identity, not necessarily training.
   const checkpoint = path.join(directory, "trained-checkpoint.json");
@@ -40,7 +41,7 @@ export function assembleActorTurn(
   const frame = actorFrame(binding, now, log, audience, budget);
   if (options.offline) delete frame.current;
   const valid = () => {
-    const grant = actorBinding(directory, project, binding.space, options.root);
+    const grant = actorBinding(directory, project, binding.space, root);
     return grant?.source === binding.source && grant.key === binding.key;
   };
   return { identity, experience:frame.experience, fence:binding.source, valid,
@@ -108,7 +109,7 @@ export async function resolveActorContext(
   const chat = actorArchive(safeId, personasDir, profile.charName);
   const host = workbench?.createSession && workbench.run && workbench.sessionResult
     ? workbench as SessionHost : undefined;
-  const { globalCfg: config, runtime, registered } = options;
+  const { globalCfg: config, runtime, registered, actorRoot } = options;
   const projectId = options.projectId || "default_project";
   const attach = actorMcpConfig(runtime, config, directory, projectId, chat.agentId);
   if (!host && !registered) {
@@ -150,7 +151,7 @@ export async function resolveActorContext(
     const owner = runtime?.actors;
     const state = owner?.status(safeId).state ?? "unmanaged";
     const managed = state !== "unmanaged";
-    const root = managed ? owner?.space(safeId) : options.actorRoot;
+    const root = managed ? owner?.space(safeId) : actorRoot;
     if (managed && !root) return;
     const binding = actorBinding(directory, projectId, "studio:chat", root);
     return binding && { root, source: binding.source, managed, offline: managed && state !== "online" };

@@ -78,6 +78,13 @@ async function runWorkbench(host: SessionHost, agentId: string, prompt: string, 
   throw Error("Host session timed out waiting for completion");
 }
 
+// A queued association needs this fence, not the observation or chat snapshot.
+function grantCheck(installation:ActorContext["installation"], source?:string, fence?:string, valid?:()=>boolean) {
+  return () => {
+    if (installation()?.source !== source || (valid && (fence !== source || !valid()))) throw Error("invalid_binding");
+  };
+}
+
 /** One foreground task, including on a cold start or 404. Rebuild both wire
  * variants from the same evidence, never from the output of another model. */
 export async function runForeground(ctx: ActorContext, view: Observation,
@@ -93,10 +100,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     { ...installed, log:chat, audience }));
   const memoryView = frame ?? standaloneMemory(ctx,now,audience);
 
-  function checkGrant() {
-    if (ctx.installation()?.source !== installed?.source ||
-        (frame && (frame.fence !== installed?.source || !frame.valid()))) throw Error("invalid_binding");
-  }
+  const checkGrant=grantCheck(ctx.installation, installed?.source, frame?.fence, frame?.valid);
 
   function validate() {
     controls.signal?.throwIfAborted();
@@ -188,7 +192,10 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       }
     };
     try {
-      const options = { ...controls, beforeSubmit, sessionId:active?.handle };
+      const options = { ...controls, beforeSubmit, sessionId:active?.handle, onSubmitted() {
+        controls.onSubmitted?.();
+        if (view.scene && controls.onSubmitted) lookup?.submitted(view.scene.association,checkGrant);
+      } };
       if (transport.kind === "host")
         return await runWorkbench(transport.client, chat.agentId, used.text, options);
       return await transport.client.runInPersistentSession(cold.text, {
@@ -204,7 +211,10 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     transport:transport.kind, identity, project:projectId,
     grant:installed?.source,
     transient:view.transient || controls.images?.some(image => !!image.trim()),
-  }, submit);
+  }, submit).catch(error=>{
+    lookup?.failed();
+    throw error;
+  });
 
   function commit(append?: (log: PersonaChatSession, confirmed: ReceiptLookup) => void, receiptKey?: string) {
     checkGrant();
@@ -228,7 +238,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   // A final model message belongs to this session. Only World posts cross
   // into the conversation, including for a silent turn with a real action.
   const { sessionId, metrics, toolCallsCount, toolCalls } = turn.result;
-  return { res: { sessionId, metrics, toolCallsCount, toolCalls }, commit, speech,
+  return { res: { sessionId, metrics, toolCallsCount, toolCalls }, commit, speech, failed:lookup?.failed,
     included: sent.included, shared: sent.shared };
 }
 
@@ -286,7 +296,7 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
       facts !== undefined && "<Observation>" + escapeXml(JSON.stringify(facts)) + "</Observation>",
       peer?.outgoing && "对方欢迎你主动来聊天。",
     ].filter(Boolean).join("\n");
-    const {res,commit,included,speech,shared}=await runForeground(ctx,{
+    const {res,commit,included,speech,shared,failed}=await runForeground(ctx,{
       frame: actor, prompt, header: '<Event kind="' + event + '"/>', validate,
       local: contact ? "presence" : undefined,
       scene: observation,
@@ -295,12 +305,16 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
       beforeSubmit() { checkPending(); owner.reserve(); },
       onSubmitted() { observation.submitted?.(); },
     });
-    owner.settle(res.metrics);
-    validate();
-    signal.throwIfAborted();
-    // Room display and the device each own their own confirmation. A final
-    // answer is never a command, an outbound message or a delivery receipt.
-    commit();
-    return { speech, included, shared };
+    try {
+      owner.settle(res.metrics);
+      validate();
+      signal.throwIfAborted();
+      // Room display and the device each own their own confirmation.
+      commit();
+      return { speech, included, shared };
+    } catch (error) {
+      failed?.();
+      throw error;
+    }
   },dir,signal);
 }

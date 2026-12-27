@@ -19,7 +19,7 @@ memory = "actor"
 | `dialogue = "assisted"`（默认） | 保留旧示例、输出格式和节奏指导。 |
 | `dialogue = "native"` | 保留身份、情感特质、TOML 语气与边界、记忆索引和回源方式。移除脚本示例、强制内心独白格式、气泡数量建议和对热聊程度的猜测。 |
 | `memory = "standard"`（默认） | 旧的轻量 D₀ 和后台默认 D₁。 |
-| `memory = "actor"` | 明确绑定 `[model.personas.example]` 或 `[model]` 的 provider/model_id；增量整理 low，深度整理 high。未配置模型时拒绝启动这套配置。Penguin 默认项目的文字来信可触发[微做梦](reference/memory.md#微做梦)：目录中有近 30 天的候选时，按本轮来信选取；只有更早的候选时，交谈提交后再预测。两者共用同一已定价模型，不带工具，按实际用量单列为 `memory_recall`。 |
+| `memory = "actor"` | 明确绑定 `[model.personas.example]` 或 `[model]` 的 provider/model_id；增量整理 low，深度整理 high。未配置模型时拒绝启动这套配置。Penguin 默认项目可用[微做梦](reference/memory.md#微做梦)找回原话：文字来信有近 30 天的候选时当轮选取，只有更早的候选时交谈提交后再选。观察接单时，注意力选中的现场变化也可触发一次后台选取。共用同一已定价模型，不带工具，按实际用量单列为 `memory_recall`。 |
 
 **升级注意**：旧版中 `initiative = "outgoing"` 还会隐式让后台跟随前台。现在两者独立。
 希望沿用前台模型的既有实例请显式配置 `memory = "actor"`，再加载新版。

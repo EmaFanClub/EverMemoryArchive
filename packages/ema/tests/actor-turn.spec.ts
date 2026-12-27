@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { actorBinding, actorDigest, actorFrame, actorProjection, privateOrigin, sceneWindow, type ActorEvent } from "../src/cognition/actor-turn.js";
 import { DEFAULT_ACTOR_CONTEXT_BYTES, actorDialogue, actorHistory, committedActorTurns, dialogueRow, evidence, memoryScope, recallMemory, type ActorMessage } from "../src/cognition/actor-memory.js";
-import { microDream, recollect } from "../src/cognition/memory-association.js";
+import { memoryCue, microDream, prepareMicroDream, recollect } from "../src/cognition/memory-association.js";
 import { runActorSession, type ActorSession } from "../src/cognition/actor-session.js";
 
 const now = 1790000000000, at = new Date(now).toISOString(), space = "studio:chat";
@@ -325,6 +325,102 @@ it("rechecks the current audience, month boundary and eligible records without a
   const later=recollect(log,actor,now+1,{...here,channel:"qqbot:group:other"},positions,1);
   expect(actorProjection(frame,"message",limit,later).recalled).toEqual([]);
   expect(later?.picks[0].item).toMatchObject({visitor:"北站。",elsewhere:true});
+});
+
+it("omits only complete cues by position, preserving namesakes, receipts and the clipped tail",async()=>{
+  const here={world:"qqbot",channel:"qqbot:group:book"};
+  const messages=["下一句？","下一句？","下一句？","确认了。","长".repeat(1100),"再等等。"].map((text,i)=>({
+    ...visitor,...here,text,senderName:i===1?"乙":"甲",actorTurn:i+1,
+    ...(i===3?{role:"companion",speaker:actor}:{})
+  }));
+  const cue=memoryCue([2,4,5].map(index=>({index,text:"甲："+messages[index].text})));
+  expect([...cue.positions]).toEqual([2,5]);
+  const rows:string[][]=[];
+  await microDream({personaId:actor,messages},actor,now,here,cue,async(_,index)=>{
+    for(const row of index.split("\n")) rows.push(JSON.parse(row));
+    return "[]";
+  },5);
+  expect(rows.map(r=>[r[0],r[2],r[3],r[4]])).toEqual([
+    [0,"甲","下一句？",undefined],[null,"乙","下一句？",undefined],
+    [null,"","", "确认了。"],[null,"甲",messages[4].text,undefined],
+  ]);
+  const full={index:2,text:"字".repeat(1024)};
+  expect(memoryCue([full]).positions.has(2)).toBe(true);
+  expect([...memoryCue([full,{index:3,text:"末句"}]).positions]).toEqual([3]);
+  const unicode={index:2,text:"😀".repeat(1023)+"？"};
+  expect(memoryCue([unicode])).toEqual({text:unicode.text,positions:new Set([2])});
+});
+
+it("retains the last incoming line before and after commit even behind a long message or before a long reply",()=>{
+  const batch=["甲：门厅见。","甲："+"绘".repeat(1100),"甲：到底在哪扇门？"].map((text,i)=>({index:i+1,text}));
+  const reply={index:4,text:"我："+"答".repeat(2000)};
+  const cue=memoryCue(batch);
+  expect(cue.text).toBe(batch[0].text+" 甲："+"绘".repeat(1004)+"… "+batch[2].text);
+  expect([...cue.positions]).toEqual([1,3]);
+  expect(memoryCue([...batch,reply],4)).toEqual(cue);
+  const exact={index:3,text:"😀".repeat(1023)+"？"};
+  expect(memoryCue([exact,reply],4)).toEqual({text:exact.text,positions:new Set([3])});
+  const long={index:3,text:"甲："+"😀".repeat(1300)+"门？"};
+  expect(memoryCue([long,reply],4)).toEqual({
+    text:"甲："+"😀".repeat(510)+"…" + "😀".repeat(509)+"门？",positions:new Set(),
+  });
+});
+
+it("reclaims duplicate background bytes for candidates without losing an eligible row",async()=>{
+  const time=Date.parse("2026-12-01T12:00:00Z"), limit=31783, here={world:"qqbot",channel:"qqbot:group:fiction"};
+  const messages=Array.from({length:400},(_,i)=>({...here,role:"user",speaker:"player",senderName:"值日生",actorTurn:i+1,
+    at:new Date(time-(i<165?40:2)*86400000+i*60000).toISOString(),
+    text:"记录"+String(i+1).padStart(3,"0")+"：巡馆的人记下窗框和走廊的颜色，墙上贴着按季节轮换的展览日历。"}));
+  const log={personaId:actor,messages}, dialogue=actorHistory(log,actor,time,here,undefined,limit);
+  const {visible}=actorProjection({actor,space,dialogue,scenes:[],experience:[]},"message",limit);
+  const batch=messages.slice(-5).map((m,i)=>({index:395+i,text:m.senderName+"："+m.text}));
+  const menus:number[][]=[], repeated:number[]=[];
+  for(const cue of [batch.map(line=>line.text).join("\n"),memoryCue(batch)]){
+    await microDream(log,actor,time,here,cue,async(_,index,text)=>{
+      expect(text).toBe(batch.map(line=>line.text).join(" "));
+      expect(Buffer.byteLength(index)).toBeLessThanOrEqual(16*1024);
+      const rows=index.split("\n").map(line=>JSON.parse(line));
+      menus.push(rows.filter(r=>r[0]!==null).map(r=>r[0]));
+      repeated.push(rows.filter(r=>r[0]===null && batch.some(line=>line.text===r[2]+"："+r[3])).length);
+      return "[]";
+    },visible,"older");
+  }
+  expect(repeated).toEqual([5,0]);
+  expect(menus.map(m=>m.length)).toEqual([55,60]);
+  expect(menus[1].slice(-menus[0].length)).toEqual(menus[0]);
+});
+
+it("keeps a private exchange whole unless both messages are present in the cue",async()=>{
+  const log={personaId:actor,messages:[visitor,self,visitor,self]};
+  const lines=[{index:2,text:"问："+visitor.text},{index:3,text:"我："+self.text}];
+  const seen:unknown[]=[];
+  for(const cue of [memoryCue(lines.slice(1)),memoryCue(lines),lines.map(x=>x.text).join("\n")]){
+    await microDream(log,actor,now,undefined,cue,async(_,index)=>{
+      seen.push(index.split("\n").map(r=>JSON.parse(r)[0]));
+      return "[]";
+    },1);
+  }
+  expect(seen).toEqual([[1,null],[1],[1,null]]);
+});
+
+it("prepares only a bounded eligible menu and ranks it without rereading the chat",async()=>{
+  const here={world:"qqbot",channel:"qqbot:group:book"};
+  const messages=["收录甲","收录乙","我刚听到的"].map((text,i)=>({...visitor,...here,text,actorTurn:i+1}));
+  const log={personaId:actor,messages}, cue="正在讨论的展览。";
+  expect(prepareMicroDream(log,actor,now,here,cue,3)).toBeUndefined();
+  expect(prepareMicroDream(log,actor,now,here,cue,1,"older")).toBeUndefined();
+  const seen:string[][]=[];
+  const read=async(...args:string[])=>{
+    seen.push(args);
+    return '[1,2,1,"0",99,0]';
+  };
+  const plan=prepareMicroDream(log,actor,now,here,cue,1);
+  expect(seen).toEqual([]);
+  const direct=await microDream(log,actor,now,here,cue,read,1);
+  messages.length=0;
+  expect(await plan?.(read)).toEqual([1,0]);
+  expect(direct?.picks.map(p=>p.index)).toEqual([1,0]);
+  expect(seen[1]).toEqual(seen[0]);
 });
 
 it("routes only selectable month gaps to the foreground, not visible or oversized records",async()=>{

@@ -125,7 +125,7 @@ const contracts = [
   }],
   ["packages/ema/runtime/actor/managed.d.mts", "actor", {
     ActorPort: ["宿主启动常驻角色后取得的本地端口。它转交来信通知和房间请求，也可订阅现场变化。", "startActor"],
-    WorldObservation: "常驻角色交给前台的一次观察。现场事实、可联系的对象与可选行动可以同时出现。",
+    WorldObservation: "常驻角色交给前台的一次观察。现场事实、可联系的对象与可选行动可以同时出现。注意力选中的变化另作联想线索，接单后才可用。",
   }, "packages/ema/runtime/actor/managed.mjs"],
   [core + "world-state.ts", "world", {
     WorldState: "某一时刻的现场快照，列出角色位置、活动、物件和可选动作。",
@@ -150,7 +150,7 @@ const contracts = [
     DialogueItem: "前台取用的一条外部消息或一对私聊记录。留空的一侧不补写，换现场也保留来源。",
   }],
   [core + "cognition/memory-association.ts", "memory:微做梦", {
-    MemoryReader: ["从目录中选出原文位置。近 30 天有候选时按来信选取，只有更早的候选时在交谈提交后预测。两者使用同一指令，不调用工具。", "microDream"],
+    MemoryReader: ["根据来信、已提交的交谈或注意力选中的变化，从目录中选出原文位置。不调用工具。", "memoryCue", "prepareMicroDream", "microDream"],
     MicroDream: ["本轮选出的原话、位置和计算时间范围的基准时刻。跨轮只暂存位置。前台按当前快照重取原话，优先为近 30 天的记录留出篇幅，按入档顺序呈现。", "microDream", "recollect", "fitRecollection"],
   }],
   [core + "cognition/actor-turn.ts", "actor:换了现场如何接续", {
