@@ -1574,3 +1574,39 @@ it("keeps anonymous QQ speakers distinct across input, memory lookup and archive
   expect(prompt+lookup).not.toContain(a);
   expect(prompt+lookup).not.toContain(b);
 });
+
+it.each(["归还孔雀蓝折伞","修补孔雀蓝折伞","归还琥珀色茶壶"])("offers an older correction for the next turn without forcing a match: %s",async event=>{
+  const {f,pick,selections,charge}=memoryFixture(false,false,40);
+  const incoming="我想起了那次"+event+"的事。", reply="这会儿我正在美术馆展柜旁整理旧照片。";
+  const change="归还孔雀蓝折伞的碰面地点改了，不在石塔北门，改到白榆桥西侧的钟亭。";
+  chatStore(f.owner.role).update(f.chat(),log=>{
+    const old=log.messages[3];
+    const add=(text:string)=>log.messages.push({...old,id:"book-"+log.messages.length,text});
+    add("归还孔雀蓝折伞那次，我们先约在石塔北门碰面。");
+    add(change);
+    add("修补孔雀蓝折伞的摊主今天去赶集，补伞要再等几天。");
+    // A competing passage matches the sender's name and our own reply, not the object.
+    for(let i=0;i<700;i++)add(i===80 ? "Reader 那次归还旧书的事我还记得。"+reply
+      : "读到第"+i+"页了，街角来了新邻居，我想把这段抄进书摘本。");
+    return true;
+  });
+  const stream=pick.getMockImplementation()!, relevant=event==="归还孔雀蓝折伞";
+  pick.mockImplementationOnce((request,finish)=>{
+    const part=request.messages[0].content_items[0];
+    const [index,cue]=(part.type==="text.done"?part.text:"").split("\n眼前：");
+    const row=index.split("\n").find(s=>s.includes("碰面地点改了"));
+    selections[0]=row && cue.includes("那次归还孔雀蓝折伞")?[JSON.parse(row)[0]]:[];
+    return stream(request,finish);
+  });
+  selections[1]=[];
+  f.control.accepted=async()=>{await f.tools().post([reply]);};
+  await f.inbound(channel,incoming);
+  await vi.waitFor(()=>expect(charge()?.count).toBe(1));
+  expect(f.tasks[0].text).not.toContain(change);
+  const request=JSON.stringify(pick.mock.calls[0][0].messages);
+  expect(request).toContain("眼前：Reader："+incoming+" 我："+reply);
+  expect(request).not.toContain("最后约在哪？");
+  await f.inbound(channel,"最后约在哪？");
+  await vi.waitFor(()=>expect(charge()?.count).toBe(2));
+  expect(f.tasks[1].text.includes(change)).toBe(relevant);
+});

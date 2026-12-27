@@ -4,7 +4,7 @@ import { ActorStore, historyWindow } from "../src/actor-store.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { actorBinding, actorDigest, actorFrame, actorProjection, privateOrigin, sceneWindow, type ActorEvent } from "../src/cognition/actor-turn.js";
-import { DEFAULT_ACTOR_CONTEXT_BYTES, actorDialogue, actorHistory, committedActorTurns, dialogueRow, evidence, memoryScope, recallMemory, type ActorMessage } from "../src/cognition/actor-memory.js";
+import { DEFAULT_ACTOR_CONTEXT_BYTES, actorDialogue, actorHistory, committedActorTurns, dialogue, dialogueRow, evidence, memoryScope, recallMemory, type ActorMessage } from "../src/cognition/actor-memory.js";
 import { memoryCue, microDream, prepareMicroDream, recollect } from "../src/cognition/memory-association.js";
 import { runActorSession, type ActorSession } from "../src/cognition/actor-session.js";
 
@@ -374,20 +374,107 @@ it("reclaims duplicate background bytes for candidates without losing an eligibl
   const log={personaId:actor,messages}, dialogue=actorHistory(log,actor,time,here,undefined,limit);
   const {visible}=actorProjection({actor,space,dialogue,scenes:[],experience:[]},"message",limit);
   const batch=messages.slice(-5).map((m,i)=>({index:395+i,text:m.senderName+"："+m.text}));
-  const menus:number[][]=[], repeated:number[]=[];
+  const menus:number[][]=[], background:string[][]=[], repeated:number[]=[];
   for(const cue of [batch.map(line=>line.text).join("\n"),memoryCue(batch)]){
     await microDream(log,actor,time,here,cue,async(_,index,text)=>{
       expect(text).toBe(batch.map(line=>line.text).join(" "));
       expect(Buffer.byteLength(index)).toBeLessThanOrEqual(16*1024);
       const rows=index.split("\n").map(line=>JSON.parse(line));
       menus.push(rows.filter(r=>r[0]!==null).map(r=>r[0]));
+      background.push(rows.filter(r=>r[0]===null).map(r=>r[3]));
       repeated.push(rows.filter(r=>r[0]===null && batch.some(line=>line.text===r[2]+"："+r[3])).length);
       return "[]";
     },visible,"older");
   }
   expect(repeated).toEqual([5,0]);
-  expect(menus.map(m=>m.length)).toEqual([55,60]);
+  for (const [i,n] of [55,60].entries()) {
+    expect(menus[i].slice(-n)).toEqual(Array.from({length:n},(_,j)=>154-n+j));
+    expect(background[i]).toEqual(messages.slice(346,i?395:400).map(m=>m.text));
+  }
+  expect(menus.map(m=>m.length)).toEqual([70,75]);
   expect(menus[1].slice(-menus[0].length)).toEqual(menus[0]);
+});
+
+it("offers a distant clue with its denial and correction, without selecting on the actor's behalf",async()=>{
+  const here={world:"qqbot",channel:"qqbot:book"}, past=now-40*86400000;
+  const messages=Array.from({length:520},(_,i)=>({...visitor,...here,actorTurn:i+1,senderName:"Kai",
+    at:new Date(past+i*60000).toISOString(),text:"展览日志"+i+"，"+ "今日已闭馆。".repeat(6)}));
+  messages[0].text="同名的两个人原定东门见。";
+  messages[0].at=new Date(past-86400000).toISOString();
+  messages[1].text="The Juniper brooch 不是另一位 Kai 的。";
+  messages[2].text="更正：在西桥交接。";
+  messages[2].channel="qqbot:craft";
+  Object.assign(messages[3],{text:"Juniper brooch 未来",at:new Date(now+60000).toISOString()});
+  Object.assign(messages[4],{text:"Juniper brooch 错角色",role:"companion",speaker:"other"});
+  const log={personaId:actor,messages}, cue="有人提起了 JUNIPER brooch。";
+  const frame={actor,dialogue:actorHistory(log,actor,now,here),experience:[],scenes:[]};
+  const direct=actorProjection(frame,"message");
+  const plan=prepareMicroDream(log,actor,now,here,cue,direct.visible,"older")!;
+  let menu="";
+  expect(await plan(async(_,index)=>{menu=index;return "[]";})).toEqual([]);
+  expect(menu).not.toMatch(/未来|错角色|qqbot:craft/);
+  expect(Buffer.byteLength(menu)).toBeLessThanOrEqual(16384);
+  const rows=menu.split("\n").map(r=>JSON.parse(r));
+  expect(rows.slice(0,3)).toEqual(messages.slice(0,3).map((m,i)=>
+    [i,m.at.slice(0,16)+"Z "+(i===2?"别处:":"")+"qqbot","Kai",m.text]));
+  expect(rows.slice(3).some(r=>r[1].length===5)).toBe(true);
+  expect(direct.context).not.toContain("Juniper");
+  const ids=await plan(async()=>"[2,1,0,3,4]");
+  expect(ids).toEqual([2,1,0]);
+  const choice=recollect(log,actor,now,here,ids,direct.visible);
+  expect(actorProjection(frame,"message",undefined,choice).context).toMatch(/同名.*Juniper.*不是.*更正/s);
+});
+
+it("uses only displayed incoming words for the same monthly and older search, not names, labels or receipts",async()=>{
+  const here={world:"qqbot",channel:"qqbot:book"}, speaker="甲   乙：EvergreenHill", body="青瓷小鹿";
+  const incoming={index:0,speaker,body,text:body+" [图片]"};
+  const cue=memoryCue([incoming,{index:1,text:"我：今天的纪念展临时闭馆。"}],1);
+  expect(cue.text).toBe("甲 乙：EvergreenHill：青瓷小鹿 [图片] 我：今天的纪念展临时闭馆。");
+  expect(cue.focus).toBe(body);
+  const long="首"+"😀".repeat(700)+"藏在中间"+"字".repeat(700)+"尾";
+  const clipped=memoryCue([{index:0,speaker,text:long,body:long}]);
+  expect(clipped.focus).not.toMatch(/EvergreenHill|藏在中间/);
+  expect(clipped.focus).toMatch(/^首.*尾$/u);
+  for (const age of [4,40]) {
+    const messages=Array.from({length:520},(_,i)=>({...visitor,...here,actorTurn:i+1,
+      at:new Date(now-age*86400000+i*1000).toISOString(),text:"展览日志"+i+"。".repeat(35)}));
+    messages[0].text="青瓷小鹿已交给她。";
+    messages[70].text="EvergreenHill 在纪念展闭馆时拍了图片。";
+    const log={personaId:actor,messages};
+    const input=age===4 ? {...memoryCue([incoming]),positions:new Set<number>()} : cue;
+    const plan=prepareMicroDream(log,actor,now,here,input,200,age===4?"month":"older");
+    expect(await plan?.(async()=>"[0,70]")).toEqual([0]);
+  }
+});
+
+it("keeps the old request phase across late dates, oversized records and sparse ranges",async()=>{
+  const here={world:"qqbot",channel:"qqbot:book"}, old=new Date(now-40*86400000).toISOString();
+  const messages=Array.from({length:350},(_,i)=>({...visitor,...here,actorTurn:i+1,at:old,text:"记录"+i+"。".repeat(28)}));
+  const log={personaId:actor,messages};
+  messages[0]={...messages[0],text:"晚到",at};
+  expect(prepareMicroDream(log,actor,now,here,"晚到",0,"month")).toBeUndefined();
+  const plan=prepareMicroDream(log,actor,now,here,"晚到",0,"older");
+  expect(await plan?.(async()=>"[0]")).toEqual([0]);
+  const huge={personaId:actor,messages:[{...messages[0],text:"长".repeat(5700)}]};
+  expect(prepareMicroDream(huge,actor,now,here,"长",0)).toBeUndefined();
+  const sparse=Array.from({length:3000},()=>({}));
+  Object.defineProperty(sparse,0,{get(){throw Error("outside search window");}});
+  sparse.push(...messages.map((m,i)=>({...m,actorTurn:3001+i})));
+  expect(prepareMicroDream({personaId:actor,messages:sparse},actor,now,here,"记录",0)).toBeDefined();
+});
+
+it("bounds a lookback without forging a cut pair or accepting a replayed batch",()=>{
+  const here={world:"qqbot",channel:"qqbot:book"};
+  const log={personaId:actor,messages:[visitor,self,{...visitor,...here,actorTurn:3},{...self,...here,actorTurn:3}]};
+  const indices=(first:number,end:number)=>[...dialogue(log,actor,now,here,undefined,{first,end})].map(r=>r.i);
+  expect(indices(0,4)).toEqual([3,2,1]);
+  expect(indices(1,3)).toEqual([2]);
+  expect(indices(3,4)).toEqual([]);
+  expect(indices(0,1)).toEqual([]);
+  const large={...visitor,text:"长".repeat(100000)};
+  Object.defineProperty(large,"at",{get(){throw Error("over budget before parsing");}});
+  expect([...dialogue({personaId:actor,messages:[large,self]},actor,now,here,undefined,
+    {first:0,end:2,bytes:256*1024,perRow:1})]).toEqual([]);
 });
 
 it("keeps a private exchange whole unless both messages are present in the cue",async()=>{

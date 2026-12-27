@@ -105,9 +105,12 @@ console.log("Independent forks, tool calls and read-only receipt history: OK");
 if (process.argv[2]==="--locomo") {
   const {readFileSync}=await import("node:fs");
   const {createHash}=await import("node:crypto");
-  const {actorHistory,microDream,actorProjection,DEFAULT_ACTOR_CONTEXT_BYTES}=await import("../packages/ema/dist/cognition/index.js");
-  const limit=Number(process.argv.slice(4).find(x=>x!=="--full-log") ?? DEFAULT_ACTOR_CONTEXT_BYTES);
-  const fullLog=process.argv.includes("--full-log");
+  const {actorHistory,microDream,actorProjection,DEFAULT_ACTOR_CONTEXT_BYTES,
+    memoryCue,prepareMicroDream,recollect,worldSpeaker}=await import("../packages/ema/dist/cognition/index.js");
+  const args=process.argv.slice(4), fullLog=args.includes("--full-log");
+  const submitted=args.find(x=>x.startsWith("--submitted="))?.slice("--submitted=".length);
+  assert.ok(submitted===undefined || fullLog && ["prior","after"].includes(submitted),"expected --full-log --submitted=prior|after");
+  const limit=Number(args.find(x=>x!=="--full-log" && !x.startsWith("--submitted=")) ?? DEFAULT_ACTOR_CONTEXT_BYTES);
   assert.ok(Number.isSafeInteger(limit) && limit>0,"expected memory bytes after identity");
   const source=readFileSync(process.argv[3]);
   assert.equal(createHash("sha256").update(source).digest("hex"),
@@ -120,7 +123,10 @@ if (process.argv[2]==="--locomo") {
   const evidence={...coverage(),resumed:0,outsideDirectory:0};
   const multi=coverage(),crossSession=coverage(),crossDate=coverage();
   const history=()=>({...coverage(),outsideDirectory:0,notFitted:0,displaced:0,resumed:0});
-  const older=history(),olderMulti=history(),olderAdversarial=history();
+  const older=history(),olderMulti=history(),olderAdversarial=history(),dedup=history();
+  const plans={prepared:0,withCandidates:0,indexBytes:0,inputBytes:0,maxIndexBytes:0,prepareCpuUs:0};
+  const positionsIn=index=>index.split("\n").map(line=>JSON.parse(line)[0]).filter(Number.isInteger);
+  const available=directory=>new Map(directory?.picks.map(p=>[p.index,p]));
   let windowsWithGain=0;
   for (const {conversation:c,qa} of JSON.parse(source)) {
     const sessions=Object.keys(c).filter(k=>/^session_\d+$/.test(k)).map(k=>({
@@ -129,26 +135,53 @@ if (process.argv[2]==="--locomo") {
     for (let end=1;end<=sessions.length;end++)
       await measure(sessions.slice(0,end),qa,end===sessions.length);
   }
+  function view(chat,now) {
+    const frame={actor,space:"studio:chat",dialogue:actorHistory(chat,actor,now,audience,undefined,limit),scenes:[],experience:[]};
+    const active={seen:chat.messages.length};
+    // The live handle is assumed to retain the direct suffix, with no late receipts.
+    const delta={...frame,dialogue:actorHistory(chat,actor,now,audience,active,limit)};
+    return {chat,frame,active,delta,direct:actorProjection(frame,"message",limit)};
+  }
+  // Build one real older-only menu from a committed message. Return all addressable
+  // positions for capacity scoring, not a simulated reply or a prediction.
+  async function prepared(snapshot,now) {
+    const {chat,direct}=snapshot, end=chat.messages.length, row=chat.messages.at(-1), at=Date.parse(row.at);
+    const name=worldSpeaker(row.world,row.channel,"",row.senderName);
+    const cue=memoryCue([{index:end-1,speaker:name,text:row.text,body:row.text}],end);
+    const visible=at===now?direct.visible:view(chat,at).direct.visible;
+    const start=process.cpuUsage();
+    const plan=prepareMicroDream(chat,actor,at,audience,cue,visible,"older");
+    const cpu=process.cpuUsage(start);
+    plans.prepared++;
+    plans.prepareCpuUs+=cpu.user+cpu.system;
+    const ids=plan?await plan(async(system,index,text)=>{
+      const bytes=Buffer.byteLength(index);
+      plans.withCandidates++;
+      plans.indexBytes+=bytes;
+      plans.maxIndexBytes=Math.max(plans.maxIndexBytes,bytes);
+      plans.inputBytes+=Buffer.byteLength(system+index+"\n眼前："+text);
+      return JSON.stringify(positionsIn(index));
+    }):[];
+    return {...snapshot,available:available(recollect(chat,actor,now,audience,ids,direct.visible))};
+  }
   async function measure(sessions,qa,last) {
     const now=sessions.at(-1).at+hour;
     const rows=sessions.flatMap(s=>s.rows.map((m,i)=>({...m,session:s.session,at:s.at+i*1000})))
       .filter(m=>(fullLog || m.at>=now-30*24*hour) && m.text?.trim()).sort((a,b)=>a.at-b.at);
     const chat={personaId:actor,messages:rows.map((m,i)=>({...audience,role:"user",speaker:"player",
       senderName:m.speaker,text:m.text,actorTurn:i+1,at:new Date(m.at).toISOString()}))};
-    const frame={actor,space:"studio:chat",dialogue:actorHistory(chat,actor,now,audience,undefined,limit),scenes:[],experience:[]};
-    const direct=actorProjection(frame,"message",limit);
-    const missingBefore=rows.length-direct.visible;
+    const initial=view(chat,now), {direct}=initial;
     let olderOnly=false, gained=false;
     // Get the actual addressable positions once per snapshot. No inference.
     const directory=await microDream(chat,actor,now,audience,"oracle",async(_,index)=>{
-      const ids=index.split("\n").map(line=>JSON.parse(line)[0]).filter(Number.isInteger);
+      const ids=positionsIn(index);
       if (ids.length) {
         olderOnly=ids.every(i=>now-rows[i].at>30*24*hour);
         predictions[olderOnly?"olderOnly":"monthGap"]++;
       }
       return JSON.stringify(ids);
     },direct.visible);
-    const available=new Map(directory?.picks.map(p=>[p.index,p]));
+    initial.available=available(directory);
     const recent=rows.filter(m=>now-m.at<=72*hour).length;
     const month=rows.filter(m=>now-m.at<=30*24*hour).length;
     const carried=Math.min(recent,direct.visible);
@@ -162,9 +195,9 @@ if (process.argv[2]==="--locomo") {
       totals.carried+=carried;
       totals.older+=month-recent;
     }
-    // Conditional upper bound: the active handle still has the direct suffix.
-    const active={seen:rows.length};
-    const delta={...frame,dialogue:actorHistory(chat,actor,now,audience,active,limit)};
+    // Freeze the prior plan before reading even the first question.
+    const prior=olderOnly && submitted==="prior"?await prepared(initial,now):initial;
+    const after=new Map(), seen=new Set();
     const positions=new Map(rows.map((m,i)=>[m.dia_id,i]));
     for (const q of qa) {
       const ids=[...new Set(q.evidence)].map(id=>positions.get(id));
@@ -172,19 +205,35 @@ if (process.argv[2]==="--locomo") {
       if (!ids.some(i=>i<rows.length-recent)) continue;
       const beyond=ids.some(i=>i<rows.length-month);
       if (beyond && !(fullLog && olderOnly)) continue;
-      const missing=ids.filter(i=>i<missingBefore);
-      const picks=missing.map(i=>available.get(i)).filter(Boolean);
-      const selection=directory && {...directory,picks};
-      const cold=picks.length ? actorProjection(frame,"message",limit,selection) : direct;
+      let source=beyond?prior:initial;
+      if (beyond && submitted==="after") {
+        // A fresh fork per question; this menu is only for a subsequent turn.
+        if (!after.has(q.question)) {
+          const row={...audience,role:"user",speaker:"player",senderName:"访客",text:q.question,
+            actorTurn:rows.length+1,at:new Date(now).toISOString()};
+          after.set(q.question,await prepared(view({...chat,messages:[...chat.messages,row]},now),now));
+        }
+        source=after.get(q.question);
+      }
+      const {frame,active,delta}=source;
+      const missing=ids.filter(i=>i<active.seen-source.direct.visible);
+      const picks=missing.map(i=>source.available.get(i)).filter(Boolean);
+      const selection=picks.length?{now,picks}:undefined;
+      const cold=picks.length ? actorProjection(frame,"message",limit,selection) : source.direct;
       const warm=actorProjection(delta,"message",limit,selection,active);
       assert.ok(Math.max(Buffer.byteLength(cold.context),Buffer.byteLength(warm.context))<=limit);
       const suffix=cold.visible-cold.recalled.length;
-      const included=ids.every(i=>i>=rows.length-suffix || cold.recalled.includes(i));
+      const included=ids.every(i=>i>=active.seen-suffix || cold.recalled.includes(i));
       const groups=beyond?[older]:[evidence];
       if (beyond) {
         // Known positions are an upper bound. An older row cannot buy
         // space by evicting the last month or another required source.
-        assert.ok(suffix>=Math.min(month,direct.visible));
+        assert.ok(suffix>=Math.min(month+active.seen-rows.length,source.direct.visible));
+        if (submitted) {
+          const key=JSON.stringify([q.question,[...new Set(q.evidence)].sort()]);
+          if (!seen.has(key)) groups.push(dedup);
+          seen.add(key);
+        }
         if (ids.length>1) groups.push(olderMulti);
         if (q.category===5) groups.push(olderAdversarial);
         if (missing.length && included) gained=true;
@@ -225,5 +274,8 @@ if (process.argv[2]==="--locomo") {
   });
   if (fullLog) console.log("Older-only windows · known positions, NOT prediction quality",{
     windowsWithGain,...report(older),multi:report(olderMulti),adversarial:report(olderAdversarial),
+  });
+  if (submitted) console.log("Submitted cue · following turn only, NOT answers or model calls",{
+    submitted,...plans,deduplicated:report(dedup),
   });
 }

@@ -114,7 +114,8 @@ function* conversation(batch:readonly EmaInput[], saved?:PersonaChatSession, sta
     const row=saved?.messages[start+i];
     if (saved && (row?.role!=="user" || row.id!==m.id || row.world!==m.world || row.channel!==m.partId)) continue;
     received=true;
-    yield {index:start+i,text:worldSpeaker(m.world,m.partId,m.sender.id,m.sender.name)+"："+(row?.text ?? m.content)};
+    yield {index:start+i,speaker:worldSpeaker(m.world,m.partId,m.sender.id,m.sender.name),
+      text:row?.text ?? m.content,body:m.content};
   }
   if (received && saved) for (let index=start+batch.length;index<saved.messages.length;index++) {
     const row=saved.messages[index];
@@ -173,8 +174,10 @@ export function memoryReader(readers:MemoryReaders, dataRoot:string, cfg:EmaGlob
       try { return await reading; }
       finally { slot.flight=undefined; }
     };
-    const letter=memoryCue(conversation(batch)).text;
-    const selected=letter ? await microDream(chat,id,now,audience,letter,read,visible,"month") : undefined;
+    const letter=memoryCue(conversation(batch));
+    // Incoming lines have speakers and bodies, but no committed positions yet.
+    const selected=letter.text ? await microDream(chat,id,now,audience,
+      {...letter,positions:new Set<number>()},read,visible,"month") : undefined;
     const positions=slot.positions;
     const dream=selected ?? (positions && recollect(chat,id,now,audience,positions,visible));
 
@@ -212,7 +215,7 @@ export function memoryReader(readers:MemoryReaders, dataRoot:string, cfg:EmaGlob
         observation.session=slot.session;
         observation.state="committed";
         if (observation.positions) slot.positions=observation.positions;
-      } else if (letter && !attempted) {
+      } else if (letter.text && !attempted) {
         try {
           const cue=memoryCue(conversation(batch,saved,start), start+batch.length);
           const at=Date.now();
