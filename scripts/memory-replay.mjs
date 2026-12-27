@@ -112,14 +112,15 @@ if (process.argv[2]==="--locomo") {
   const actor="aoi_rei", audience={world:"qqbot",channel:"qqbot:group:fiction"};
   const totals={recent:0,carried:0,older:0,positive:0,adversarial:0,complete:0};
   const rolling={windows:0,complete:0,recent:0,carried:0};
+  const questions=new Set(), evidence={pairs:0,cold:0,resumed:0,outsideDirectory:0};
   for (const {conversation:c,qa} of JSON.parse(source)) {
     const sessions=Object.keys(c).filter(k=>/^session_\d+$/.test(k)).map(k=>({
       at:Date.parse(c[k+"_date_time"].split(" on ").reverse().join(" ")+" UTC"), rows:c[k],
     })).sort((a,b)=>a.at-b.at);
     for (let end=1;end<=sessions.length;end++)
-      await measure(sessions.slice(0,end),end===sessions.length ? qa : undefined);
+      await measure(sessions.slice(0,end),qa,end===sessions.length);
   }
-  async function measure(sessions,qa) {
+  async function measure(sessions,qa,last) {
     const now=sessions.at(-1).at+hour;
     const rows=sessions.flatMap(s=>s.rows.map((m,i)=>({...m,at:s.at+i*1000})))
       .filter(m=>m.at>=now-30*24*hour && m.text?.trim()).sort((a,b)=>a.at-b.at);
@@ -127,31 +128,46 @@ if (process.argv[2]==="--locomo") {
       senderName:m.speaker,text:m.text,actorTurn:i+1,at:new Date(m.at).toISOString()}))};
     const frame={actor,space:"studio:chat",dialogue:actorHistory(chat,actor,now,audience),scenes:[],experience:[]};
     const {visible}=actorProjection(frame,"message");
-    const project=async indices=>{
-      const selection=await microDream(chat,actor,now,audience,"oracle",async()=>JSON.stringify(indices),visible);
-      return actorProjection(frame,"message",8200,selection);
-    };
+    const choose=ids=>microDream(chat,actor,now,audience,"oracle",async()=>JSON.stringify(ids),visible);
     const recent=rows.filter(m=>now-m.at<=72*hour).length;
-    const carried=Math.min(recent,(await project([])).visible);
+    const carried=Math.min(recent,actorProjection(frame,"message",8200,await choose([])).visible);
     rolling.windows++;
     rolling.recent+=recent;
     rolling.carried+=carried;
     if (carried===recent) rolling.complete++;
-    if (!qa) return; // Score the original questions only at the final cutoff.
-    totals.recent+=recent;
-    totals.carried+=carried;
-    totals.older+=rows.length-recent;
+    if (last) {
+      totals.recent+=recent;
+      totals.carried+=carried;
+      totals.older+=rows.length-recent;
+    }
+    // Counterfactual: recent dialogue is still present, nothing is pending.
+    // Never feed questions, answers or future rows to a model.
+    const active={seen:rows.length};
+    const delta={...frame,dialogue:actorHistory(chat,actor,now,audience,active)};
     for (const q of qa) {
       const ids=q.evidence.map(id=>rows.findIndex(m=>m.dia_id===id));
       if (ids.some(i=>i<0 || rows[i].img_url)) continue;
       const old=ids.filter(i=>now-rows[i].at>72*hour);
       if (!old.length) continue;
-      const view=await project(old);
-      assert.ok(Buffer.byteLength(view.context)<=8200);
-      totals[q.category===5?"adversarial":"positive"]++;
-      if (old.every(i=>view.recalled.includes(i)) && view.visible-view.recalled.length===recent) totals.complete++;
+      const selection=await choose(old);
+      const cold=actorProjection(frame,"message",8200,selection);
+      const warm=actorProjection(delta,"message",8200,selection,active);
+      assert.ok(Math.max(Buffer.byteLength(cold.context),Buffer.byteLength(warm.context))<=8200);
+      const suffix=cold.visible-cold.recalled.length;
+      const included=ids.every(i=>i>=rows.length-suffix || cold.recalled.includes(i));
+      questions.add(q);
+      evidence.pairs++;
+      if (included) evidence.cold++;
+      // If no prediction is needed, the whole log already fits.
+      if (selection ? old.every(i=>warm.recalled.includes(i)) : included) evidence.resumed++;
+      if (selection && old.some(i=>!selection.picks.some(p=>p.index===i))) evidence.outsideDirectory++;
+      if (last) {
+        totals[q.category===5?"adversarial":"positive"]++;
+        if (included && suffix>=recent) totals.complete++;
+      }
     }
   }
   console.log("LoCoMo 30-day windows · evidence only, NOT answers",totals);
   console.log("Rolling 72-hour coverage · overlapping windows",rolling);
+  console.log("Rolling 30-day evidence · known positions, NOT answers",{questions:questions.size,...evidence});
 }

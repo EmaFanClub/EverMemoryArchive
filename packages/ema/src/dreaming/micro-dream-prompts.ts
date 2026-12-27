@@ -14,7 +14,7 @@ export function buildMicroDreamD0Prompt(params: {
 }): string {
   const { targetCharacter, firstTurnIndex, lastTurnIndex, channels, archiveRef, newTurns } = params;
   return [
-    `[EMA 后台微做梦 D_0 — 仅整理记忆索引，严禁调用任何工具或发送消息]`,
+    `[EMA 后台场景整理 D_0 — 仅整理记忆索引，严禁调用任何工具或发送消息]`,
     `你刚刚处理完一组新消息（回合 ${firstTurnIndex}..${lastTurnIndex}，频道：${channels.join(", ") || "direct"}，冷归档指针：${archiveRef}）。`,
     `请以「${targetCharacter}」的第一人称视角，把刚刚这组新互动浓缩成一条极简、高信息密度的 Memory Index 项，要求保留所有关键事实、人物/频道上下文、时间约定、更正与情绪变化，绝不编造。`,
     ``,

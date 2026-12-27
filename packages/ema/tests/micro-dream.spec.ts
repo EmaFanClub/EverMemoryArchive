@@ -64,7 +64,7 @@ function writeSampleTrace(tracePath: string, turns: Array<{ user: string; assist
   fs.writeFileSync(tracePath, `${lines.join("\n")}\n`, "utf8");
 }
 
-describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
+describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
   it("finds exact 0-based root assistant ordinal while skipping compaction spans, scalars, and subagents", () => {
     const trace = [
       JSON.stringify({ type: "event_msg", payload: { type: "session_meta" } }), // 0
@@ -388,7 +388,7 @@ describe("Micro-Dreaming D_0 & Forgetting-Checked Compression D_1", () => {
 
     const fakeClient = new PenguinServerLLMClient({ baseUrl: "http://localhost:9999" });
     fakeClient.complete = async (prompt: string, opts?: LlmCallOptions): Promise<LlmCallResponse> => {
-      if (prompt.startsWith("[EMA 后台微做梦 D_0")) {
+      if (prompt.startsWith("[EMA 后台场景整理 D_0")) {
         // A profile edit that lands while D0 is waiting must also survive D1.
         saveCognitiveState(statePath, { ...state, protagonistName: "新称呼",
           personality: { ...state.personality, coreIdentity: "作者刚改过的身份" } });
