@@ -111,11 +111,16 @@ if (process.argv[2]==="--locomo") {
     "79fa87e90f04081343b8c8debecb80a9a6842b76a7aa537dc9fdf651ea698ff4");
   const actor="aoi_rei", audience={world:"qqbot",channel:"qqbot:group:fiction"};
   const totals={recent:0,carried:0,older:0,positive:0,adversarial:0,complete:0};
+  const rolling={windows:0,complete:0,recent:0,carried:0};
   for (const {conversation:c,qa} of JSON.parse(source)) {
     const sessions=Object.keys(c).filter(k=>/^session_\d+$/.test(k)).map(k=>({
       at:Date.parse(c[k+"_date_time"].split(" on ").reverse().join(" ")+" UTC"), rows:c[k],
-    }));
-    const now=Math.max(...sessions.map(s=>s.at))+hour;
+    })).sort((a,b)=>a.at-b.at);
+    for (let end=1;end<=sessions.length;end++)
+      await measure(sessions.slice(0,end),end===sessions.length ? qa : undefined);
+  }
+  async function measure(sessions,qa) {
+    const now=sessions.at(-1).at+hour;
     const rows=sessions.flatMap(s=>s.rows.map((m,i)=>({...m,at:s.at+i*1000})))
       .filter(m=>m.at>=now-30*24*hour && m.text?.trim()).sort((a,b)=>a.at-b.at);
     const chat={personaId:actor,messages:rows.map((m,i)=>({...audience,role:"user",speaker:"player",
@@ -127,8 +132,14 @@ if (process.argv[2]==="--locomo") {
       return actorProjection(frame,"message",8200,selection);
     };
     const recent=rows.filter(m=>now-m.at<=72*hour).length;
+    const carried=Math.min(recent,(await project([])).visible);
+    rolling.windows++;
+    rolling.recent+=recent;
+    rolling.carried+=carried;
+    if (carried===recent) rolling.complete++;
+    if (!qa) return; // Score the original questions only at the final cutoff.
     totals.recent+=recent;
-    totals.carried+=(await project([])).visible;
+    totals.carried+=carried;
     totals.older+=rows.length-recent;
     for (const q of qa) {
       const ids=q.evidence.map(id=>rows.findIndex(m=>m.dia_id===id));
@@ -142,4 +153,5 @@ if (process.argv[2]==="--locomo") {
     }
   }
   console.log("LoCoMo 30-day windows · evidence only, NOT answers",totals);
+  console.log("Rolling 72-hour coverage · overlapping windows",rolling);
 }

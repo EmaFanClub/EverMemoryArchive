@@ -186,7 +186,8 @@ it("predicts positions only, then restores intact earlier words and corrections 
   const predict=async (_:string,index:string,cue:string)=>{
     expect(cue).toBe("集合地点？");
     expect(index).toContain("改在北站");
-    expect(index).not.toMatch(/不能漏掉|要出门|foreign|future|excluded|hidden-route/);
+    expect(index).toContain("还有一句不能漏掉");
+    expect(index).not.toMatch(/要出门|foreign|future|excluded|hidden-route/);
     return '[2,1,2,3,4,5,0,-1,"杜撰的话",{}]';
   };
   const dream=await microDream(log,actor,now,here,"集合地点？",predict);
@@ -214,6 +215,20 @@ it("predicts positions only, then restores intact earlier words and corrections 
   expect(await microDream(log,"someone-else",now,here,"x",skip)).toBeUndefined();
   expect(await microDream(log,actor,now,here,"x",skip,3)).toBeUndefined();
   expect(await microDream(log,actor,now,here,"x",async()=>"invented")).toBeUndefined();
+});
+
+it("keeps the directory bounded but expands a selected preview from its original message",async()=>{
+  const here={world:"qqbot",channel:"qqbot:group:example"};
+  const at=new Date(now-4*86400000).toISOString();
+  const messages=Array.from({length:160},(_,i)=>({...visitor,...here,actorTurn:i+1,at,
+    text:"摘录"+i+"<&>".repeat(50)+"原文的结尾"}));
+  const dream=await microDream({personaId:actor,messages},actor,now,here,"哪条记录？",async(_,index)=>{
+    expect(Buffer.byteLength(index)).toBeLessThanOrEqual(16384);
+    expect(index).toContain("摘录159");
+    expect(index).not.toContain("原文的结尾");
+    return "[159]";
+  });
+  expect(dream?.picks[0].item.visitor).toBe(messages.at(-1)!.text);
 });
 
 it("restores one ordered history without counting pairs or lines, or replaying a closed turn",()=>{

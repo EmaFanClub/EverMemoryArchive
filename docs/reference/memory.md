@@ -41,7 +41,7 @@
 
 你说「今晚总算放晴了」。她也许会想到三周前没看成的流星。**微做梦只决定值得翻回哪几页，是否重提这件事由角色自己决定。**
 
-1. **预测。** 当聊天档里有普通上文放不下的旧事，宿主把这次来信和三天前的聊天目录交给[角色选用的模型](../../packages/use-ema/src/services/actor-context.ts#L84)。它可以同时选出邀请、天气变化和取消的记录，也可以返回空列表。它拿不到发言、行动或检索工具。
+1. **预测。** 当普通上文放不下全部交谈，宿主把这次来信和超过 72 小时的交谈目录交给[角色选用的模型](../../packages/use-ema/src/services/actor-context.ts#L84)。它可以同时选出邀请、天气变化和取消的记录，也可以返回空列表。它拿不到发言、行动或检索工具。
 2. **回到原文。** [记忆层](../../packages/ema/src/cognition/actor-memory.ts#L237)只接受目录中存在的位置，从同一份快照取回消息或成对的私聊。预测文字不会变成事实。先保留最近的交谈和能放下的活动回执，再按预测顺序选入整条旧记录，按入档顺序呈现。
 3. **接入同一个会话。** 角色在决定本轮行动前看到原话。已经带回的部分随[会话游标](actor.md#游标与传输)一起提交，复用句柄只补差量。[句柄失效](../../packages/use-ema/tests/actor-observation.spec.ts#L711)时用同一次预测恢复，不再问模型一遍。
 
@@ -49,12 +49,12 @@
 
 ## 近期对话的选取
 
-**近期对话按角色选取，不按聊天窗口分配条数。** [沿用原模型会话](actor.md#换了现场如何接续)时，前台补入新增的对话和[迟到的回执](../../packages/use-ema/tests/actor-observation.spec.ts#L1121)。需要新建会话时，宿主从本角色的[聊天档末尾向前选取](../../packages/ema/src/cognition/actor-memory.ts#L195)，再按[入档顺序](../../packages/ema/tests/actor-turn.spec.ts#L219)交给她。
+**近期对话按角色选取，不按聊天窗口分配条数。** [沿用原模型会话](actor.md#换了现场如何接续)时，前台补入新增的对话和[迟到的回执](../../packages/use-ema/tests/actor-observation.spec.ts#L1121)。需要新建会话时，宿主从本角色的[聊天档末尾向前选取](../../packages/ema/src/cognition/actor-memory.ts#L195)，再按[入档顺序](../../packages/ema/tests/actor-turn.spec.ts#L234)交给她。
 
 - 房间和工坊的私聊取同一来源、同一批次中[相邻的来信和答复](../../packages/ema/src/cognition/actor-memory.ts#L143)。正式提交的空回复算作沉默，只有来信的残段不算。没有批次号的旧 Studio 对话只取有台词的完整记录。
 - 外部来信和已确认的发言逐条选取。角色用 [`post({to, messages})`](../../packages/use-ema/src/services/actor-mcp.ts#L27) 选对象、写下「稍等」「我读完这页就来」两条消息。第一条得到 [World 的发送确认](world.md#qq-来信与主动联系)，第二条被新来信打断。聊天档只把「稍等」记作她说过的话。不能凭发送请求认定她作了承诺，也不能把相邻两条消息直接配成问答。
 
-[选取上文](../../packages/ema/src/cognition/actor-memory.ts#L281)时，前台沿用本轮已读的会话快照。没有快照时，按入档顺序扫描[会话正本](storage.md#会话与锁)，取本轮容得下的最近一段。读取不会触发[旧档迁移](migration.md#旧会话与回执)。新库损坏时，[不回退到旧档](../../packages/ema/tests/actor-turn.spec.ts#L333)，也不把读到一半的对话交给角色。
+[选取上文](../../packages/ema/src/cognition/actor-memory.ts#L288)时，前台沿用本轮已读的会话快照。没有快照时，按入档顺序扫描[会话正本](storage.md#会话与锁)，取本轮容得下的最近一段。读取不会触发[旧档迁移](migration.md#旧会话与回执)。新库损坏时，[不回退到旧档](../../packages/ema/tests/actor-turn.spec.ts#L348)，也不把读到一半的对话交给角色。
 
 **近期对话由宿主补入，主动回想由角色发起。** 如果她只记得「接着读」，可以用 [`mcp__ema__recall`](#http:现场行动与回忆) 查找当时的原话。`from` 指向本轮提供的本人记忆来源。`query` 按连续片段查找，忽略空白与大小写：「第三章 接着读」能命中「从第三章接着读」，「第三章 读书」不会拆成两个词分别查。
 
@@ -72,7 +72,7 @@
 
 **前台的记忆材料连同标记[不超过 8200 个 UTF-8 字节](../../packages/ema/src/cognition/actor-turn.ts#L96)。** [相邻记录](../../packages/ema/src/cognition/actor-memory.ts#L117)共用日期和来源，每一条仍区分说话人、听到的话和自己说过的话。空间不足时保留近期记录的末尾。单条交谈太长也可能只带入节选。取舍不改写原档。
 
-微做梦另读一份最多 16 KiB 的临时目录，从新到旧取材，每侧最多展示 64 个字符。它只用于选择，不占用前台的 8200 字节。采用预测时，旧事从原文取回，不再叠加场景摘要。普通接续仍可读取[已整理的摘要和事实](../../packages/ema/src/cognition/actor-memory.ts#L379)，[最多占 4096 字节](../../packages/ema/src/cognition/actor-memory.ts#L332)。
+微做梦另读一份最多 16 KiB 的临时目录，从新到旧取材。所选记录能完整放下时保留全文，放不下才将每侧缩为最多 64 个字符。目录只用于选择，不占用前台的 8200 字节。采用预测时，旧事从原文取回，不再叠加场景摘要。普通接续仍可读取[已整理的摘要和事实](../../packages/ema/src/cognition/actor-memory.ts#L386)，[最多占 4096 字节](../../packages/ema/src/cognition/actor-memory.ts#L339)。
 
 [四天后](../../packages/use-ema/tests/actor-observation.spec.ts#L683)，你们已经在 Room 和工坊又聊了七轮，期间她也向别人发过一句问候。只要篇幅容得下，重建上文时仍能找回「从第三章接着读」。下一轮沿用这个会话，不再重送这段原话。
 
