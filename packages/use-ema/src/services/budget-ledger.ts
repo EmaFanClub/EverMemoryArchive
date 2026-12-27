@@ -8,8 +8,7 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import { asRecord, assertSafeId, warnNonFatal } from "../shared.js";
 
-import { parse } from "smol-toml";
-import { isChatCapableModelId } from "./model-catalog.js";
+import { actorModelPreference, projectChatModel } from "./model-catalog.js";
 import { publishedInstance } from "./persona-store.js";
 
 const budgetLedgersByPath = new Map<string, EmaBudgetLedger>();
@@ -197,16 +196,7 @@ export function recordSessionBudgetSpend(input: {
 }
 
 export async function pricedModel(dataRoot: string, cfg: EmaGlobalConfig, id: string) {
-  const {projectConfigPath,projectConfigFromTable} = await import("@prismshadow/penguin-core");
-  const file = projectConfigPath(dataRoot, DEFAULT_PENGUIN_PROJECT_ID);
-  const config = projectConfigFromTable(file, parse(fs.readFileSync(file, "utf8")));
-  const preferred = cfg?.model?.personas?.[id];
-  const model = {
-    provider: preferred?.provider || cfg?.model?.provider || config.default_model?.provider,
-    model_id: preferred?.modelId || cfg?.model?.modelId || config.default_model?.model_id,
-  };
-  const entry = config.models.find(m => m.provider === model?.provider && m.model_id === model.model_id);
-  if (!model.provider || !model.model_id || !entry || !isChatCapableModelId(model.model_id)) throw Error("model_missing");
+  const { config, entry } = await projectChatModel(dataRoot, DEFAULT_PENGUIN_PROJECT_ID, actorModelPreference(cfg, id));
   const price = entry.pricing;
   if (!price || price.unit !== "usd_per_mtok" ||
       ![price.cache_read, price.cache_write, price.output].every(n => Number.isFinite(n) && n >= 0) ||
@@ -214,7 +204,7 @@ export async function pricedModel(dataRoot: string, cfg: EmaGlobalConfig, id: st
   // Preserve the existing reservation floor, not a claim that a warm session
   // has no history. Charge the actual uncached, cached and output counts.
   const hold = (16384 * Math.max(price.cache_write, price.cache_read) + 1024 * price.output) / 1e6;
-  return { config, model: {provider:model.provider,model_id:model.model_id}, price, hold };
+  return { config, model: {provider:entry.provider,model_id:entry.model_id}, price, hold };
 }
 
 // Reserve immediately before submission, not when a World changes. Meter

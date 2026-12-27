@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { createUseEmaRoutes } from "../src/routes.js";
 import type { WorkbenchHost } from "../src/shared.js";
@@ -314,5 +314,74 @@ it("keeps a lost send separate from a new draft, a new Actor and a reset",async(
     await sendChatMessage("unavailable");
     expect(input.value).toBe("unavailable");
     expect(sent.at(-1)?.message).toBe("rejected");
+  } finally {vi.unstubAllGlobals();}
+});
+
+it("follows the actor's model until an explicit Studio choice, including after reload",async()=>{
+  const model={provider:"custom",modelId:"other"};
+  const saved=new Map<string,string>(), clicks=new Map<string,()=>void>();
+  const label={textContent:""}, trigger={classList:{remove(){}},setAttribute(){}};
+  const list={innerHTML:"",querySelectorAll(){
+    return Array.from(this.innerHTML.matchAll(/data-model-key="([^"]*)"/g),([,key])=>({
+      getAttribute:()=>key,addEventListener:(_:string,click:()=>void)=>clicks.set(key,click),
+    }));
+  }};
+  vi.stubGlobal("window",{location:{pathname:"/projects/test"}});
+  vi.stubGlobal("document",{getElementById:(id:string)=>id==="model-trigger"?trigger:
+    id==="model-trigger-label"?label:id==="model-dropdown-list"?list:null});
+  vi.stubGlobal("localStorage",{getItem:saved.get.bind(saved),setItem:saved.set.bind(saved),removeItem:saved.delete.bind(saved)});
+  const sent:Record<string,unknown>[]=[];
+  vi.stubGlobal("fetch",async (_:string,init?:RequestInit)=>{
+    if(!init)return Response.json({models:[model],recommended:model});
+    sent.push(JSON.parse(String(init.body)));
+    return Response.json({success:true,chat:{messages:[]}});
+  });
+  try {
+    const {state}=await import("../workbenches/ema/ui/src/state.js");
+    const {loadAvailableModels}=await import("../workbenches/ema/ui/src/models.js");
+    const {sendChatMessage}=await import("../workbenches/ema/ui/src/chat.js");
+    state.currentId="sample";state.step="use";
+    await loadAvailableModels();
+    expect(label.textContent).toBe("跟随角色");
+    await sendChatMessage("default");
+    clicks.get("custom::other")!();
+    await sendChatMessage("manual");
+    state.selectedModel=null;
+    await loadAvailableModels();
+    await sendChatMessage("reloaded");
+    clicks.get("")!();
+    expect(saved.has("ema.selectedModel")).toBe(false);
+    await sendChatMessage("follow");
+    expect(sent).toHaveLength(4);
+    for(const i of [0,3]) {
+      expect(sent[i]).not.toHaveProperty("provider");
+      expect(sent[i]).not.toHaveProperty("modelId");
+    }
+    for(const i of [1,2])expect(sent[i]).toMatchObject(model);
+  } finally {vi.unstubAllGlobals();}
+});
+
+it("follows the current project's model without making chat depend on a price",async()=>{
+  const {projectConfigPath}=await import("@prismshadow/penguin-core");
+  const {stringify}=await import("smol-toml");
+  const {resolveActorContext}=await import("../src/services/actor-context.js");
+  const {pricedModel}=await import("../src/services/budget-ledger.js");
+  const {resolveEmaConfig}=await import("../src/shared.js");
+  const {id,personasDir}=fixture(), runtime={dataRoot:dirname(personasDir)};
+  const globalCfg=resolveEmaConfig(runtime);
+  const catalog=vi.fn(async()=>Response.json({models:[{provider:"custom",modelId:"catalog"}]}));
+  vi.stubGlobal("fetch",catalog);
+  try {
+    const chat=(projectId:string)=>resolveActorContext(id,personasDir,{runtime,globalCfg,projectId,registered:true});
+    for(const projectId of ["default_project","another_project"]){
+      const file=projectConfigPath(runtime.dataRoot,projectId);
+      const model={provider:"custom",model_id:projectId+"-default"};
+      mkdirSync(dirname(file),{recursive:true});
+      writeFileSync(file,stringify({default_model:model,models:[model]}));
+      expect(await chat(projectId)).toMatchObject({provider:model.provider,modelId:model.model_id});
+    }
+    await expect(pricedModel(runtime.dataRoot,globalCfg,id)).rejects.toThrow("pricing_missing");
+    expect(catalog).not.toHaveBeenCalled();
+    expect(await chat("empty_project")).toMatchObject({modelId:"catalog"});
   } finally {vi.unstubAllGlobals();}
 });

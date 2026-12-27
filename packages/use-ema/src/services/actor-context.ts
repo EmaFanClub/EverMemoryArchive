@@ -8,7 +8,7 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, type UseEmaRuntimeOptions, type WorkbenchHost } from "../shared.js";
 import { ensureRegisteredPenguinAgent, actorArchive, type PersonaChatSession } from "./chat-session.js";
-import { listAvailableChatModels, resolvePenguinServerConnection } from "./model-catalog.js";
+import { actorModelPreference, listAvailableChatModels, projectChatModel, resolvePenguinServerConnection } from "./model-catalog.js";
 import { refreshDialoguePrefix } from "./persona-sync.js";
 import { publishedInstance, readActorProfile } from "./persona-store.js";
 import { withOrigin, currentOrigin } from "./origin-store.js";
@@ -110,21 +110,27 @@ export async function resolveActorContext(
   const host = workbench?.createSession && workbench.run && workbench.sessionResult
     ? workbench as SessionHost : undefined;
   const { globalCfg: config, runtime, registered, actorRoot } = options;
-  const projectId = options.projectId || "default_project";
+  const projectId = options.projectId || DEFAULT_PENGUIN_PROJECT_ID;
   const attach = actorMcpConfig(runtime, config, directory, projectId, chat.agentId);
   if (!host && !registered) {
     await ensureRegisteredPenguinAgent(safeId, profile.charName, personasDir, config, runtime, projectId);
   }
 
-  const defaults = config?.model;
-  const local = defaults?.personas?.[safeId];
-  let provider = options.provider?.trim() || local?.provider?.trim() || defaults?.provider?.trim();
-  let modelId = options.modelId?.trim() || local?.modelId?.trim() || defaults?.modelId?.trim();
-  const thinkingLevel = local?.thinkingLevel || defaults?.thinkingLevel || "low";
+  const preferred = actorModelPreference(config, safeId, options);
+  const { thinkingLevel } = preferred;
+  let { provider, modelId } = preferred;
   if (!host && (!provider || !modelId)) {
-    const available = await listAvailableChatModels(runtime, projectId);
-    provider = provider || available.recommended?.provider || "penguin-go";
-    modelId = modelId || available.recommended?.modelId || "gemini-4-argon";
+    const project = runtime?.dataRoot
+      ? await projectChatModel(runtime.dataRoot, projectId, preferred).catch(() => undefined)
+      : undefined;
+    if (project) {
+      provider = project.entry.provider;
+      modelId = project.entry.model_id;
+    } else {
+      const available = await listAvailableChatModels(runtime, projectId);
+      provider = provider || available.recommended?.provider || "penguin-go";
+      modelId = modelId || available.recommended?.modelId || "gemini-4-argon";
+    }
   }
 
   provider ??= "workbench";

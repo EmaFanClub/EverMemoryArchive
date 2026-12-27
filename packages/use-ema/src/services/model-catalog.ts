@@ -1,6 +1,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { parse } from "smol-toml";
+import type { EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import {
+  assertSafeId,
   getDataRootOverride,
   warnNonFatal,
   type UseEmaRuntimeOptions,
@@ -20,6 +23,30 @@ export function isChatCapableModelId(modelId: string): boolean {
   const id = (modelId || "").trim();
   if (!id) return false;
   return !NON_CHAT_MODEL_RE.test(id);
+}
+
+export function actorModelPreference(cfg: EmaGlobalConfig | undefined, id: string,
+  explicit?: { provider?: string; modelId?: string }) {
+  const defaults = cfg?.model;
+  const local = defaults?.personas?.[id];
+  return {
+    provider: explicit?.provider?.trim() || local?.provider?.trim() || defaults?.provider?.trim(),
+    modelId: explicit?.modelId?.trim() || local?.modelId?.trim() || defaults?.modelId?.trim(),
+    thinkingLevel: local?.thinkingLevel || defaults?.thinkingLevel || "low",
+  };
+}
+
+// Read the same project model for chat and metered observation. Only the
+// metered caller requires a price; loading a turn must not migrate the file.
+export async function projectChatModel(dataRoot: string, projectId: string, preferred: ReturnType<typeof actorModelPreference>) {
+  const { projectConfigPath, projectConfigFromTable } = await import("@prismshadow/penguin-core");
+  const file = projectConfigPath(dataRoot, assertSafeId(projectId, "project id"));
+  const config = projectConfigFromTable(file, parse(fs.readFileSync(file, "utf8")));
+  const provider = preferred.provider || config.default_model?.provider;
+  const modelId = preferred.modelId || config.default_model?.model_id;
+  const entry = config.models.find(m => m.provider === provider && m.model_id === modelId);
+  if (!provider || !modelId || !entry || !isChatCapableModelId(modelId)) throw Error("model_missing");
+  return { config, entry };
 }
 
 /**
