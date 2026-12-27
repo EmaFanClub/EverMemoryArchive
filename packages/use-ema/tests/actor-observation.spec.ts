@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import * as penguin from "@prismshadow/penguin-core";
+import { stringify } from "smol-toml";
 import { sendPersonaChatMessage } from "../src/studio-chat.js";
 import {
   actorBinding, actorDigest, emptyMetrics, ensureEmaGlobalConfig, loadOrCreateCognitiveState,
@@ -11,7 +13,7 @@ import {
 import { createPersona } from "../src/services/persona-store.js";
 import { createCompanionMicroDreamCoordinator } from "../src/services/companion-lifecycle.js";
 import { roomView } from "../src/services/room-turn.js";
-import { closeAllBudgetLedgers } from "../src/services/budget-ledger.js";
+import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "../src/services/budget-ledger.js";
 import { startActor } from "../../ema/runtime/actor/managed.mjs";
 import { openScene } from "./hd0.js";
 import { actorCall, actorTools } from "./actor-tools.js";
@@ -20,6 +22,10 @@ import { runForeground, runObservation } from "../src/services/actor-runner.js";
 import { assembleActorTurn, resolveActorContext } from "../src/services/actor-context.js";
 import { dispatchWorldIdleWakeupToAgentSession, dispatchWorldInputToAgentSession } from "../src/services/world-dispatch.js";
 import { chatStore, getPersonaChatState, prepareWorldDelivery, resetPersonaChatState } from "../src/services/chat-session.js";
+
+vi.mock("@prismshadow/penguin-core", async original=>({
+  ...await original<typeof penguin>(), streamProjectModel:vi.fn(),
+}));
 
 const id = "resident", world = "qqbot", channel = "qqbot:group:example";
 let home: string;
@@ -700,6 +706,51 @@ it("restores the same conversation after a lost handle and stops replaying when 
   }
   expect(f.tasks[2].text).not.toMatch(/从第三章接着读|已送达的问候|答复7/);
   expect(f.chat().actorSession!.id).toBe(logical);
+});
+
+it.each([false,true])("adds the recalled evidence once to the actual handle (lost=%s)",async missing=>{
+  const f=fixture(missing), at=new Date(Date.now()-10*86400000).toISOString();
+  chatStore(f.owner.role).update(f.chat(),log=>{
+    for (let i=0;i<100;i++) log.messages.push({id:"old-"+i,world,channel,speaker:"player",role:"user",at,
+      text:i ? "等车的时候我又顺手拍了一张那条路边的风景，编号"+i : "秋游改去白鹭湖了。"});
+    return true;
+  });
+  f.cfg.cognition={personas:{[id]:{dialogue:"assisted",memory:"actor"}}};
+  const model={provider:"custom",model_id:"offline"};
+  const pricing={unit:"usd_per_mtok",cache_read:1,cache_write:2,output:10};
+  writeFileSync(penguin.projectConfigPath(home,"default_project"),stringify({default_model:model,models:[{...model,pricing}]}));
+  const pick=vi.mocked(penguin.streamProjectModel).mockReset().mockImplementation(async function* (_request,finish) {
+    const event={role:"assistant",event_type:"delta",usage_metadata:null,finish_reason:null} as const;
+    yield {...event,content_items:[{type:"text.delta" as const,text:"[3]"}]};
+    yield {...event,content_items:[{type:"text.done" as const,text:"[3]"}]};
+    await finish({status:"completed",usage:{prompt_tokens:10,cached_tokens:20,response_tokens:5,thoughts_tokens:null}});
+  });
+  const input={id:"1",world,partId:channel,content:"周末出门去哪儿？",timestamp:Date.now(),sender:{id:"visitor",name:"Reader"}};
+  for (let i=0;i<3;++i) {
+    const ctx=await resolveActorContext(id,f.dir,{globalCfg:f.cfg,runtime:{dataRoot:home,actors:f.owner.actors},
+      provider:"custom",modelId:"offline"});
+    expect(ctx.readMemory).toBeDefined();
+    const turn=await runForeground(ctx,{audience:{world,channel},batch:[input],prompt:input.content});
+    const carries=i===0 || (missing && i===1);
+    expect(f.tasks[i].text.includes("秋游改去白鹭湖")).toBe(carries);
+    expect(turn.included.includes("recalled")).toBe(carries);
+    expect(f.chat().actorSession?.recalled).toEqual(i?[3]:undefined);
+    turn.commit();
+  }
+  expect(pick).toHaveBeenCalledTimes(3);
+  for(const [request] of pick.mock.calls) {
+    expect(request.model).toEqual(model);
+    expect(request.uniConfig?.tools).toEqual([]);
+    expect(request.sessionId).not.toMatch(/live|restored/);
+    expect(JSON.stringify(request.messages)).toMatch(/秋游改去白鹭湖.*Reader：周末出门去哪儿？/);
+    expect(JSON.stringify(request.messages)).not.toMatch(/\b(to|from|choice):|private-sentinel/);
+  }
+  const ledger=getOrCreateBudgetLedgerForPersona(id,f.dir)!.getSummary();
+  expect(ledger.essential.todayBreakdown).toContainEqual({category:"memory_recall",count:3,costUsd:0.00027});
+  expect(JSON.stringify(ledger.recentEntries)).not.toContain("白鹭湖");
+  expect(f.created()).toBe(missing?2:1);
+  expect(f.chat().messages.filter(m=>m.text.includes("白鹭湖"))).toHaveLength(1);
+  expect(f.sent).toEqual([]);
 });
 
 it("checks installation changes during a task, on the next task and after revocation",async()=>{

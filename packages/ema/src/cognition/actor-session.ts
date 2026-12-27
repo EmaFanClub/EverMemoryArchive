@@ -16,6 +16,8 @@ export interface ActorSession {
   /** Receipts that arrived during inference, before this turn was appended. */
   late?: [number, number];
   episodes?: string;
+  /** Positions already brought back for this handle, not copies of the text. */
+  recalled?: readonly number[];
 }
 
 export interface ActorAudience {
@@ -68,7 +70,7 @@ export async function runActorSession<T extends { sessionId: string }>(
   const result = await submit(active);
 
   // A fallback after 404 can fit a different slice than the warm prompt.
-  function commit(latest: ActorLog, append: () => void, episodes = target.episodes) {
+  function commit(latest: ActorLog, append: () => void, episodes = target.episodes, recalled?:readonly number[]) {
     const end = latest.messages.length;
     const stored = latest.actorSession;
     if (latest.personaId !== start.personaId || latest.agentId !== start.agentId ||
@@ -81,6 +83,7 @@ export async function runActorSession<T extends { sessionId: string }>(
       transport, binding, seen: latest.messages.length,
       ...(end > before ? { late: [before, end] as [number, number] } : {}),
       ...(!transient && remembered ? { episodes: remembered } : {}),
+      ...(!transient && recalled?.length ? { recalled } : {}),
     };
     latest.actorSession = next;
     // Even a silent turn must restore the handle withdrawn before submission.

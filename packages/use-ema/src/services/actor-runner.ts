@@ -1,6 +1,6 @@
 import {
   DEFAULT_PENGUIN_PROJECT_ID, loadEmaGlobalConfig, type EmaGlobalConfig, type EmaInput,
-  actorHistory, actorProjection, emptyMetrics, escapeXml, memoryScope, recallMemory, runActorSession, sceneWindow,
+  actorHistory, actorProjection, emptyMetrics, escapeXml, memoryScope, microDream, recallMemory, runActorSession, sceneWindow,
   type ActorAudience, type ActorSession, type PersistentSessionOptions, type PersistentSessionResponse,
 } from "@prism-shadow/EverMemoryArchive";
 import { realpathSync } from "node:fs";
@@ -98,16 +98,32 @@ export async function runForeground(ctx: ActorContext, view: Observation,
         (frame && (frame.fence !== installed?.source || !frame.valid()))) throw Error("invalid_binding");
   }
 
+  const standalone = (active?:ActorSession) => ({
+    actor:safeId, scenes, experience:[], dialogue:actorHistory(chat,safeId,now,audience,active),
+  });
+  // A real incoming text is a cue. Never ask the reader about tool offers,
+  // time ticks, outgoing preferences, attachments or a pending private lens.
+  const cue = view.batch?.filter(m=>m.content.trim()).map(m=>m.sender.name+"："+m.content).join("\n");
+  async function associate() {
+    if (!cue || !ctx.readMemory || view.transient || controls.images?.length) return;
+    controls.signal?.throwIfAborted();
+    checkGrant();
+    view.validate?.();
+    const full = frame ?? actorProjection(standalone(),"message");
+    return microDream(chat,safeId,now,audience,cue,ctx.readMemory(controls.signal),full.visible)
+      .catch(()=>undefined);
+  }
+  const dream = await associate();
   function render(active?: ActorSession) {
-    const slice = frame ? (active ? frame.refit(undefined, active) : frame) :
-      actorProjection({actor:safeId, scenes, experience:[], dialogue:actorHistory(chat,safeId,now,audience,active)}, "message");
+    const slice = frame ? (active || dream ? frame.refit(undefined, active, dream) : frame) :
+      actorProjection(standalone(active), "message", undefined, dream, active);
     if (!slice) throw Error("invalid_binding");
     const known = active && slice.episodeKey && active.episodes === slice.episodeKey;
     const context = known ? slice.recentContext : slice.context;
     return {
       text: presentOrigin(ctx.origin, [view.header, context, view.prompt, ...references].filter(Boolean).join("\n")),
       included: known ? slice.recentIncluded! : slice.included,
-      episodes: slice.episodeKey, shared: slice.shared, canSay:slice.allowsUtterance,
+      episodes: slice.episodeKey, recalled:slice.recalled, shared: slice.shared, canSay:slice.allowsUtterance,
     };
   }
 
@@ -205,7 +221,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     checkGrant();
     return store.update(chat, (latest, confirmed) => {
       const start = latest.messages.length;
-      const changed = turn.commit(latest, () => append?.(latest, confirmed), sent.episodes);
+      const changed = turn.commit(latest, () => append?.(latest, confirmed), sent.episodes, sent.recalled);
       for (let i = start; i < latest.messages.length; i++) latest.messages[i].actorTurn = start + 1;
       if (!changed) return false;
       // Retire legacy handles only after a successful, authenticated turn.

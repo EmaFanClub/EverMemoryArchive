@@ -827,9 +827,9 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     expect(cold).toContain("以后叫我阿南吧");
     // Her own history can inform the decision. It is neither a new input nor a delivery.
     const history = JSON.parse(cold.match(/<ActorContext>(.*?)<\/ActorContext>/s)?.[1] ?? "{}");
-    expect(history.dialogue[0]).toMatchObject({world:"qqbot",visitor:"以后叫我阿南吧"});
-    expect(history.dialogue).toEqual(expect.arrayContaining([expect.objectContaining({world:"qqbot",self:"好呀，阿南"})]));
-    expect(history.dialogue.at(-1)).toMatchObject({visitor:"private-text",self:"private-reply"});
+    expect(history.dialogue[0]).toEqual([expect.stringContaining("qqbot"),"","以后叫我阿南吧"]);
+    expect(history.dialogue[1].slice(1)).toEqual(["","","好呀，阿南"]);
+    expect(history.dialogue.at(-1)).toEqual([expect.stringContaining("studio"),"","private-text","private-reply"]);
     expect(cold).toContain("private-scene");
     expect(cold).toContain("other-channel");
     const wire = [cold,options!.resumedPrompt].join();

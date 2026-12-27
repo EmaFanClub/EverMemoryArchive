@@ -17,13 +17,13 @@
 
 ## 当前覆盖
 
-**现有实现只对部分活动建立了连续时间线，尚未达到上述两项目标。** 角色可以接着刚才的话往下想，不必等后台整理；但现在的三条读取路径各有缺口。
+**近期原话直接接续，跨天的旧事可以由来信唤起。** 两者取自同一本聊天档，不必等后台整理。恢复时的篇幅、目录能覆盖的范围和预测是否准确，都会影响她当下能用到什么。现在尚未达到任意消息量下三天无缺页、一个月必关联的目标。
 
 | 材料 | 前台现在能用到什么 | 可能漏掉什么 |
 | --- | --- | --- |
 | 交谈 | [同一角色会话](actor.md#换了现场如何接续)沿用上文，重连时从已提交的对话末尾恢复 | 恢复按篇幅取舍，今天的约定也可能被后来的留言挤掉 |
-| 活动 | [连续时间线](../../packages/ema/src/cognition/continuous-memory.ts#L80)按得知结果的时间取最近三天的回执，保留完成、中断和失败的区别 | [快照有容量上限](storage.md#世界与适配器)，进入前台时又只使用[其余材料留下的空间](../../packages/ema/src/cognition/actor-turn.ts#L142)。有回执不等于本轮看到了它 |
-| 较早的经历 | [场景和时期索引](memory.md#后台整理与回忆索引)帮助回顾，角色也能主动核对原话 | 索引未覆盖所有经历，按原话查找还需要她自己决定查什么 |
+| 活动 | [连续时间线](../../packages/ema/src/cognition/continuous-memory.ts#L80)按得知结果的时间取最近三天的回执，保留完成、中断和失败的区别 | [快照有容量上限](storage.md#世界与适配器)，进入前台时又只使用[其余材料留下的空间](../../packages/ema/src/cognition/actor-turn.ts#L133)。有回执不等于本轮看到了它 |
+| 较早的交谈 | [微做梦](memory.md#微做梦)按眼前线索带回原话，角色也能主动核对原话 | 只覆盖聊天档中进入目录的记录。线索可能藏在节选之外；找到一件事，也可能漏掉后来的更正 |
 
 ## 在场与入档
 
@@ -37,14 +37,24 @@
 
 按设计，用户按需请来并授权的 Teacher 可以旁观角色当轮表达的想法，不能读取模型的隐藏推理。**目前 Teacher 还不能实时旁观。** 后台的[自动评分器](../../packages/ema/src/dreaming/forgetting-teacher.ts#L17)事后抽查已保存的材料，不是用户请来的 Teacher。
 
+## 微做梦
+
+你说「今晚总算放晴了」。她也许会想到三周前没看成的流星。**微做梦只决定值得翻回哪几页，是否重提这件事由角色自己决定。**
+
+1. **预测。** 当聊天档里有普通上文放不下的旧事，宿主把这次来信和三天前的聊天目录交给[角色选用的模型](../../packages/use-ema/src/services/actor-context.ts#L84)。它可以同时选出邀请、天气变化和取消的记录，也可以返回空列表。它拿不到发言、行动或检索工具。
+2. **回到原文。** [记忆层](../../packages/ema/src/cognition/actor-memory.ts#L237)只接受目录中存在的位置，从同一份快照取回消息或成对的私聊。预测文字不会变成事实。先保留最近的交谈和能放下的活动回执，再按预测顺序选入整条旧记录，按入档顺序呈现。
+3. **接入同一个会话。** 角色在决定本轮行动前看到原话。已经带回的部分随[会话游标](actor.md#游标与传输)一起提交，复用句柄只补差量。[句柄失效](../../packages/use-ema/tests/actor-observation.spec.ts#L711)时用同一次预测恢复，不再问模型一遍。
+
+目前[入口](../../packages/use-ema/src/services/actor-runner.ts#L107)是 Penguin 默认项目中配置了 [`memory = "actor"`](../NATIVE.md) 的文字来信。一次性取景、图片、无人来信时的定时观察不会另发预测请求。普通上文已经装得下时也不发。一次预测最多等 8 秒；未取得有效结果时照常接续。它没有长期运行的第二个角色、独立聊天档或新的定时器。
+
 ## 近期对话的选取
 
-**近期对话按角色选取，不按聊天窗口分配条数。** [沿用原模型会话](actor.md#换了现场如何接续)时，前台只补入新增的对话和[迟到的回执](../../packages/use-ema/tests/actor-observation.spec.ts#L1070)。需要新建会话时，宿主从本角色的[聊天档末尾向前选取](../../packages/ema/src/cognition/actor-memory.ts#L184)，再按[入档顺序](../../packages/ema/tests/actor-turn.spec.ts#L175)交给她。
+**近期对话按角色选取，不按聊天窗口分配条数。** [沿用原模型会话](actor.md#换了现场如何接续)时，前台补入新增的对话和[迟到的回执](../../packages/use-ema/tests/actor-observation.spec.ts#L1121)。需要新建会话时，宿主从本角色的[聊天档末尾向前选取](../../packages/ema/src/cognition/actor-memory.ts#L195)，再按[入档顺序](../../packages/ema/tests/actor-turn.spec.ts#L219)交给她。
 
-- 房间和工坊的私聊取同一来源、同一批次中[相邻的来信和答复](../../packages/ema/src/cognition/actor-memory.ts#L132)。正式提交的空回复算作沉默，只有来信的残段不算。没有批次号的旧 Studio 对话只取有台词的完整记录。
+- 房间和工坊的私聊取同一来源、同一批次中[相邻的来信和答复](../../packages/ema/src/cognition/actor-memory.ts#L143)。正式提交的空回复算作沉默，只有来信的残段不算。没有批次号的旧 Studio 对话只取有台词的完整记录。
 - 外部来信和已确认的发言逐条选取。角色用 [`post({to, messages})`](../../packages/use-ema/src/services/actor-mcp.ts#L27) 选对象、写下「稍等」「我读完这页就来」两条消息。第一条得到 [World 的发送确认](world.md#qq-来信与主动联系)，第二条被新来信打断。聊天档只把「稍等」记作她说过的话。不能凭发送请求认定她作了承诺，也不能把相邻两条消息直接配成问答。
 
-[选取上文](../../packages/ema/src/cognition/actor-memory.ts#L229)时，前台沿用本轮已读的会话快照。没有快照时，按入档顺序扫描[会话正本](storage.md#会话与锁)，取本轮容得下的最近一段。读取不会触发[旧档迁移](migration.md#旧会话与回执)。新库损坏时，[不回退到旧档](../../packages/ema/tests/actor-turn.spec.ts#L288)，也不把读到一半的对话交给角色。
+[选取上文](../../packages/ema/src/cognition/actor-memory.ts#L281)时，前台沿用本轮已读的会话快照。没有快照时，按入档顺序扫描[会话正本](storage.md#会话与锁)，取本轮容得下的最近一段。读取不会触发[旧档迁移](migration.md#旧会话与回执)。新库损坏时，[不回退到旧档](../../packages/ema/tests/actor-turn.spec.ts#L333)，也不把读到一半的对话交给角色。
 
 **近期对话由宿主补入，主动回想由角色发起。** 如果她只记得「接着读」，可以用 [`mcp__ema__recall`](#http:现场行动与回忆) 查找当时的原话。`from` 指向本轮提供的本人记忆来源。`query` 按连续片段查找，忽略空白与大小写：「第三章 接着读」能命中「从第三章接着读」，「第三章 读书」不会拆成两个词分别查。
 
@@ -52,7 +62,7 @@
 
 ## 后台整理与回忆索引
 
-**宿主决定哪些交谈可以整理。** 处理外部来信、延迟唤醒或有发送回执的空闲唤醒后，宿主[通知后台](../../packages/use-ema/src/services/companion-runtime.ts#L159)。后台从本代会话的整理进度继续读[已提交的记录](../../packages/ema/src/cognition/actor-memory.ts#L61)，按来源和频道分批。若读取进度后、扫描记录前[重置了聊天](../../packages/ema/tests/actor-session.spec.ts#L74)，就丢弃这一批。目前在线整理只取外部频道的交谈，包括私信。Room、工坊和旧 Studio 私聊即使进入了前台上文，后台也会跳过。
+**宿主决定哪些交谈可以整理。** 处理外部来信、延迟唤醒或有发送回执的空闲唤醒后，宿主[通知后台](../../packages/use-ema/src/services/companion-runtime.ts#L159)。后台从本代会话的整理进度继续读[已提交的记录](../../packages/ema/src/cognition/actor-memory.ts#L62)，按来源和频道分批。若读取进度后、扫描记录前[重置了聊天](../../packages/ema/tests/actor-session.spec.ts#L74)，就丢弃这一批。目前在线整理只取外部频道的交谈，包括私信。Room、工坊和旧 Studio 私聊即使进入了前台上文，后台也会跳过。
 
 **把一段交谈整理成场景。** 后台先保存可按场景查回的原文，再提取摘要和关键事实。摘要有效时，才把这些线索和原文位置写入回忆索引，同时记下整理进度。这一步在代码里叫 [D0](../../packages/ema/src/dreaming/micro-dream.ts#L163)。如果摘要生成失败，可能已有原文，却还没有可用的索引。
 
@@ -60,9 +70,11 @@
 
 ## 回忆的边界
 
-下一次交谈或观察时，前台可以同时取用近期原话、[索引中的摘要和关键事实](../../packages/ema/src/cognition/actor-memory.ts#L327)以及有权读取的生活经历。其中，取自索引的内容[最多占 4096 字节](../../packages/ema/src/cognition/actor-memory.ts#L280)，每个场景先放摘要，再放事实。这些材料连同标记合计[不超过 8200 个 UTF-8 字节](../../packages/ema/src/cognition/actor-turn.ts#L95)。空间不足时，先精简较早的场景和活动，再从最早的一条外部消息或一对私聊开始舍去。单次交谈太长也可能只带入节选。取舍不改写原档。
+**前台的记忆材料连同标记[不超过 8200 个 UTF-8 字节](../../packages/ema/src/cognition/actor-turn.ts#L96)。** [相邻记录](../../packages/ema/src/cognition/actor-memory.ts#L117)共用日期和来源，每一条仍区分说话人、听到的话和自己说过的话。空间不足时保留近期记录的末尾。单条交谈太长也可能只带入节选。取舍不改写原档。
 
-[四天后](../../packages/use-ema/tests/actor-observation.spec.ts#L677)，你们已经在 Room 和工坊又聊了七轮，期间她也向别人发过一句问候。只要篇幅容得下，重建上文时仍能找回「从第三章接着读」。下一轮沿用这个会话，不再重送这段原话。
+微做梦另读一份最多 16 KiB 的临时目录，从新到旧取材，每侧最多展示 64 个字符。它只用于选择，不占用前台的 8200 字节。采用预测时，旧事从原文取回，不再叠加场景摘要。普通接续仍可读取[已整理的摘要和事实](../../packages/ema/src/cognition/actor-memory.ts#L379)，[最多占 4096 字节](../../packages/ema/src/cognition/actor-memory.ts#L332)。
+
+[四天后](../../packages/use-ema/tests/actor-observation.spec.ts#L683)，你们已经在 Room 和工坊又聊了七轮，期间她也向别人发过一句问候。只要篇幅容得下，重建上文时仍能找回「从第三章接着读」。下一轮沿用这个会话，不再重送这段原话。
 
 这句话即使被后来的交谈挤出了上文，也可能[按原话片段找回](../../packages/ema/tests/actor-recall.spec.ts#L21)。找不到不等于你没说过；找到了也不能证明她已经翻到第三章。书签能说明上次读到哪一页，却不能告诉她你希望从哪一章接着读。
 
@@ -70,10 +82,10 @@
 
 沿用[连续记忆基线与消融实验](../CONTINUOUS-MEMORY.md)：先按时间呈现同一批经历，再逐项拿掉新增机制。三天内逐件核对有无缺失，因篇幅被舍去的也计入缺失。一个月内换一种说法，看她能否自然关联到同一段经历。再把「因雨取消」改成「一起看到了」，或换一个没参加的人，检查她是否随事实改变判断。日常谈话中无端翻出旧事，也算问题。
 
-聊天档能证明你提过「第三章」。重取原话时，要认清这是谁的提议；若同样的话说在外部频道，还要看摘要有没有把提议写成承诺。即使[本轮输入含有原话](../../packages/use-ema/tests/actor-observation.spec.ts#L697)，也要看她怎样用。比如你只问：「上次我提议从哪儿读？」她能答出「第三章」，又没把提议误当成阅读进度，才算用对了这段记忆。
+聊天档能证明你提过「第三章」。重取原话时，要认清这是谁的提议；若同样的话说在外部频道，还要看摘要有没有把提议写成承诺。即使[本轮输入含有原话](../../packages/use-ema/tests/actor-observation.spec.ts#L703)，也要看她怎样用。比如你只问：「上次我提议从哪儿读？」她能答出「第三章」，又没把提议误当成阅读进度，才算用对了这段记忆。
 
 **在线整理读的是角色的聊天档，不是模型的输出流。** 从[历史追踪](../../packages/ema/src/cognition/trace-parser.ts#L180)还原 QQ 发言时，只认同一轮主任务中[调用编号相符](../../packages/ema/tests/grounded-turns.spec.ts#L65)的 `mcp__ema__post` 调用和成功回执。世界、频道和发送条数必须吻合，消息编号与 `sentMessages` 中的正文逐条对应。不能从普通回复、命令参数或 Shell 输出推断她在 QQ 说过什么。
 
-`included` [只列出本轮材料的类别](../../packages/ema/src/cognition/actor-turn.ts#L125)。`dream-telemetry.jsonl` 记录整理开销和[候选索引的抽样校验结果](../../packages/ema/src/dreaming/micro-dream.ts#L460)。两者都不能证明她注意到、用对了哪句话，也不能据此推算她平时会忘掉多少。
+`included` [只列出本轮材料的类别](../../packages/ema/src/cognition/actor-turn.ts#L150)。`dream-telemetry.jsonl` 记录整理开销和[候选索引的抽样校验结果](../../packages/ema/src/dreaming/micro-dream.ts#L460)。两者都不能证明她注意到、用对了哪句话，也不能据此推算她平时会忘掉多少。
 
 在工坊角色页点「问 Teacher」，可以[查询本次运行的整理结果](../../packages/use-ema/src/services/teacher-setup.ts#L183)：最近一次整理是否把场景写入索引，最近一次压缩前后索引有多大、是否采用了新索引。两次记录未必来自同一批交谈。查不到记录，不代表过去没有整理过。

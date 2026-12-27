@@ -99,3 +99,47 @@ assert.deepEqual(inspect().intentions,[]);
 assert.doesNotMatch(JSON.stringify(inspect()),/visitor left|A sketch/);
 assert.equal(JSON.stringify(a),beforeReview);
 console.log("Independent forks, tool calls and read-only receipt history: OK");
+
+// Optional public fixture, supplied locally. An oracle measures the capacity
+// of the actual reader + projection; it does not measure the model's recall.
+if (process.argv[2]==="--locomo") {
+  const {readFileSync}=await import("node:fs");
+  const {createHash}=await import("node:crypto");
+  const {actorHistory,microDream,actorProjection}=await import("../packages/ema/dist/cognition/index.js");
+  const source=readFileSync(process.argv[3]);
+  assert.equal(createHash("sha256").update(source).digest("hex"),
+    "79fa87e90f04081343b8c8debecb80a9a6842b76a7aa537dc9fdf651ea698ff4");
+  const actor="aoi_rei", audience={world:"qqbot",channel:"qqbot:group:fiction"};
+  const totals={recent:0,carried:0,older:0,positive:0,adversarial:0,complete:0};
+  for (const {conversation:c,qa} of JSON.parse(source)) {
+    const sessions=Object.keys(c).filter(k=>/^session_\d+$/.test(k)).map(k=>({
+      at:Date.parse(c[k+"_date_time"].split(" on ").reverse().join(" ")+" UTC"), rows:c[k],
+    }));
+    const now=Math.max(...sessions.map(s=>s.at))+hour;
+    const rows=sessions.flatMap(s=>s.rows.map((m,i)=>({...m,at:s.at+i*1000})))
+      .filter(m=>m.at>=now-30*24*hour && m.text?.trim()).sort((a,b)=>a.at-b.at);
+    const chat={personaId:actor,messages:rows.map((m,i)=>({...audience,role:"user",speaker:"player",
+      senderName:m.speaker,text:m.text,actorTurn:i+1,at:new Date(m.at).toISOString()}))};
+    const frame={actor,space:"studio:chat",dialogue:actorHistory(chat,actor,now,audience),scenes:[],experience:[]};
+    const {visible}=actorProjection(frame,"message");
+    const project=async indices=>{
+      const selection=await microDream(chat,actor,now,audience,"oracle",async()=>JSON.stringify(indices),visible);
+      return actorProjection(frame,"message",8200,selection);
+    };
+    const recent=rows.filter(m=>now-m.at<=72*hour).length;
+    totals.recent+=recent;
+    totals.carried+=(await project([])).visible;
+    totals.older+=rows.length-recent;
+    for (const q of qa) {
+      const ids=q.evidence.map(id=>rows.findIndex(m=>m.dia_id===id));
+      if (ids.some(i=>i<0 || rows[i].img_url)) continue;
+      const old=ids.filter(i=>now-rows[i].at>72*hour);
+      if (!old.length) continue;
+      const view=await project(old);
+      assert.ok(Buffer.byteLength(view.context)<=8200);
+      totals[q.category===5?"adversarial":"positive"]++;
+      if (old.every(i=>view.recalled.includes(i)) && view.visible-view.recalled.length===recent) totals.complete++;
+    }
+  }
+  console.log("LoCoMo 30-day windows · evidence only, NOT answers",totals);
+}

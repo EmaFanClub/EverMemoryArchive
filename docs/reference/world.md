@@ -20,7 +20,7 @@
 
 她若想告诉你「灯调暗了」，还要用 [`mcp__ema__post`](#http:角色的对外发言) 发言。`to` 指向本轮可达的对象，`messages` 放她决定说出的正文。工坊和 Room 私聊将多段正文合为一句台词，是否朗读、怎样播放由客户端处理。**场景确认调灯，客户端确认展示台词。** 断线后用原编号[查回 Room 答复](../../scripts/expression/room/server/studio.mjs#L300)，不会重播动作或语音。
 
-一次观察可以接连做几件事。例如，[走到书桌旁](../../packages/use-ema/tests/actor-clock.spec.ts#L230)以后，回执列出桌边能做的事。她接着泡茶，选用的是[新位置的行动](../../packages/use-ema/tests/actor-observation.spec.ts#L304)，上一步的引用已经失效。泡茶需要时间。她若查看进展，得到的是[这次行动的最新回执](../../packages/ema/runtime/tests/lifecycle.check.mjs#L182)，不会重新泡一壶。
+一次观察可以接连做几件事。例如，[走到书桌旁](../../packages/use-ema/tests/actor-clock.spec.ts#L230)以后，回执列出桌边能做的事。她接着泡茶，选用的是[新位置的行动](../../packages/use-ema/tests/actor-observation.spec.ts#L310)，上一步的引用已经失效。泡茶需要时间。她若查看进展，得到的是[这次行动的最新回执](../../packages/ema/runtime/tests/lifecycle.check.mjs#L182)，不会重新泡一壶。
 
 ## 世界与适配器
 
@@ -36,7 +36,7 @@
 
 [QQ 适配器](../../packages/ema-world-qqbot/src/world.ts)接收群消息和私聊。[观察桥](../../packages/ema-world-qqbot/src/observer-bridge.ts#L488)也能在有效回复窗口内转交符合条件的群聊跟进消息。[宿主](../../packages/use-ema/src/services/companion-runtime.ts#L347)核对接收角色后按来源和频道排队。没有可用窗口时，[共享授权](../../packages/use-ema/src/services/inbox-receipts.ts#L118)可以让角色知道联系人发了几条消息。计数不含正文，不算来信，也不开启回复窗口。
 
-**角色在交谈中能参考自己的近况。** [收到 QQ 来信时](../../packages/use-ema/src/services/actor-runner.ts#L92)，托管角色若[在线且绑定有效](../../packages/use-ema/src/services/actor-context.ts#L129)，可以参考自己的[当前活动摘要](../../packages/ema/src/cognition/actor-turn.ts#L85)，例如正在读的书和页码。摘要超过两分钟，或托管角色已离线，就不能当作当前状态。是否在回复里提到这本书，由她决定。
+**角色在交谈中能参考自己的近况。** [收到 QQ 来信时](../../packages/use-ema/src/services/actor-runner.ts#L92)，托管角色若[在线且绑定有效](../../packages/use-ema/src/services/actor-context.ts#L162)，可以参考自己的[当前活动摘要](../../packages/ema/src/cognition/actor-turn.ts#L86)，例如正在读的书和页码。摘要超过两分钟，或托管角色已离线，就不能当作当前状态。是否在回复里提到这本书，由她决定。
 
 **回复原频道。** 访客还在房间里时，角色可以回复群里的提问，却不一定能主动发起闲聊。`to` 是本轮回复对象的临时引用，不是群号。已绑定共享访问时，World [优先沿用手边仍获准的设备](../../packages/use-ema/src/services/inbox-receipts.ts#L273)，否则按现场顺序取第一台可用设备。清醒时没有设备可用，就[不提供该回复对象](../../packages/use-ema/src/services/world-dispatch.ts#L349)。睡眠中只考虑符合条件的床边手机。
 

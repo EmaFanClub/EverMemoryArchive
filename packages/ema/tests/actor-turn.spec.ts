@@ -4,7 +4,7 @@ import { ActorStore, historyWindow } from "../src/actor-store.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { actorBinding, actorDigest, actorFrame, actorProjection, privateOrigin, sceneWindow, type ActorEvent } from "../src/cognition/actor-turn.js";
-import { ACTOR_MEMORY_BYTES, actorDialogue, actorHistory, committedActorTurns, memoryScope, type ActorMessage } from "../src/cognition/actor-memory.js";
+import { ACTOR_MEMORY_BYTES, actorDialogue, actorHistory, committedActorTurns, dialogueRow, evidence, memoryScope, microDream, type ActorMessage } from "../src/cognition/actor-memory.js";
 
 const now = 1790000000000, at = new Date(now).toISOString(), space = "studio:chat";
 const actor = "sample", project = "p", source = actorDigest("mock");
@@ -172,6 +172,50 @@ it("carries real words across worlds once, without exposing raw route ids, priva
     world:"qqbot", visitor:"", self:"发出后才计入", elsewhere:true,
   });
 });
+it("predicts positions only, then restores intact earlier words and corrections in order",async()=>{
+  const here={world:"qqbot",channel:"qqbot:group:hidden-route"};
+  const old=new Date(now-28*86400000).toISOString(), atEdge=new Date(now-72*3600000).toISOString();
+  const previous="原来计划到南站集合，"+"沿河走。".repeat(30)+"还有一句不能漏掉。";
+  const log={personaId:actor,messages:[
+    {...visitor,at:old,text:previous},{...self,at:old,text:"那到时候见"},
+    {...visitor,...here,at:old,text:"改在北站。",actorTurn:3,senderName:"小春"},
+    {...self,...here,at:old,text:"foreign",speaker:"another"},
+    {...visitor,...here,at:new Date(now+20000).toISOString(),text:"future"},
+    {...visitor,...here,at:atEdge,text:"要出门啦。"},
+  ]};
+  const predict=async (_:string,index:string,cue:string)=>{
+    expect(cue).toBe("集合地点？");
+    expect(index).toContain("改在北站");
+    expect(index).not.toMatch(/不能漏掉|要出门|foreign|future|excluded|hidden-route/);
+    return '[2,1,2,3,4,5,0,-1,"杜撰的话",{}]';
+  };
+  const dream=await microDream(log,actor,now,here,"集合地点？",predict);
+  expect(dream?.picks.map(p=>p.index)).toEqual([2,1]);
+  const frame={actor,dialogue:actorHistory(log,actor,now,here),experience:[],scenes:[]};
+  const view=actorProjection(frame,"message",8200,dream);
+  expect(view.context).toMatch(/南站.*不能漏掉.*到时候见.*小春.*改在北站.*要出门/s);
+  expect(view.context).not.toMatch(/杜撰|excluded|hidden-route/);
+  expect(view.recalled).toEqual([1,2]);
+  expect(view.allowsUtterance("那到时候见")).toBe(false);
+  const active={id:"live",start:0,binding:"bound",transport:"penguin" as const,seen:6,recalled:view.recalled};
+  const warm=actorProjection({...frame,dialogue:[]},"message",8200,dream,active);
+  expect(warm.context).not.toMatch(/南站|北站|要出门/);
+  expect(warm.included).not.toContain("recalled");
+  const late={...active,recalled:[1],late:[2,3] as [number,number]};
+  const delta=actorProjection({...frame,dialogue:actorHistory(log,actor,now,here,late)},"message",8200,dream,late);
+  expect(delta.context.split("北站")).toHaveLength(2);
+  expect(delta.included).toEqual(["dialogue"]);
+  const short=actorProjection(frame,"message",Buffer.byteLength(view.context)-1,dream);
+  expect(short.context).not.toMatch(/南站|到时候见/);
+  expect(short.context).toMatch(/改在北站.*要出门/);
+  expect(short.recalled).toEqual([2]);
+  const skip=async ():Promise<string>=>{throw Error("unexpected request")};
+  expect(await microDream(log,actor,now,here," ",skip)).toBeUndefined();
+  expect(await microDream(log,"someone-else",now,here,"x",skip)).toBeUndefined();
+  expect(await microDream(log,actor,now,here,"x",skip,3)).toBeUndefined();
+  expect(await microDream(log,actor,now,here,"x",async()=>"invented")).toBeUndefined();
+});
+
 it("restores one ordered history without counting pairs or lines, or replaying a closed turn",()=>{
   const {dir,bind}=fixture(), messages:ActorMessage[]=[];
   const routes=[{world:"hd0",channel:"hd0:room"},{world:"webui",channel:"webui:chat"},{world:"qqbot",channel:"qqbot:group:example"}];
@@ -261,7 +305,8 @@ it("keeps the same scoped window after a large legacy snapshot and rejects torn 
   expect(frame.dialogue.at(-1)?.self).toBe("");
   expect(frame.dialogue).toEqual(actorHistory({personaId:actor,messages},actor,now,here));
   expect(frame.dialogue.at(-3)?.self).toBe(posts.at(-1)?.text);
-  expect(Buffer.byteLength(JSON.stringify(frame.dialogue))).toBeLessThanOrEqual(ACTOR_MEMORY_BYTES);
+  expect(Buffer.byteLength(evidence(frame.dialogue.map((d,i,rows)=>dialogueRow(d,rows[i-1]))))).toBeLessThanOrEqual(ACTOR_MEMORY_BYTES);
+  expect(Buffer.byteLength(actorProjection(frame,"message").context)).toBeLessThanOrEqual(ACTOR_MEMORY_BYTES);
   expect(frame.scenes).toEqual([{scene:"recent",summary:"fixture"}]);
   writeFileSync(join(dir,"cognitive-state.json"),"{}");
   writeFileSync(file,raw.slice(0,-1));

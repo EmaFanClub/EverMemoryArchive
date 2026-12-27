@@ -141,11 +141,13 @@ const contracts = [
     OpenScene: "打开居住场景，返回初始状态和用于发送请求、关闭场景的方法。",
   }],
   [core + "cognition/actor-session.ts", "actor:游标与传输", {
-    ActorSession: ["宿主按游标补入新消息和迟到的回执。模型会话句柄失效时，角色仍可沿用原来的逻辑会话。", "runActorSession"],
+    ActorSession: ["宿主按游标补入新消息和迟到的回执，记住本句柄已经取回的原文位置。句柄失效不改变角色的逻辑会话。", "runActorSession"],
     ActorAudience: "本轮面向的世界、频道和可选范围。它标明听众，不授予角色档案的读取权。",
   }],
   [core + "cognition/actor-memory.ts", "memory:近期对话的选取", {
-    ActorMessage: ["角色日志中的一条来信或回复。私聊可提交空回复表示沉默；设备确认的发言可以单独入档。", "actorHistory", "committedActorTurns", "recallMemory"],
+    ActorMessage: ["角色日志中的一条来信或回复。私聊可提交空回复表示沉默；设备确认的发言可以单独入档。", "actorHistory", "committedActorTurns", "microDream", "recallMemory"],
+    MemoryReader: ["读一份旧事目录和眼前的线索，只选择原文位置。不接收 World 工具。", "microDream"],
+    MicroDream: ["本轮选中的聊天档位置及对应原话。前台按价值取舍，按原来的顺序呈现。", "microDream"],
     ActorScene: ["从回忆索引选出的场景或时期摘要及关键事实，不含完整原文。", "sceneWindow"],
     DialogueItem: "前台取用的一条外部消息或一对私聊记录。留空的一侧不补写，换现场也保留来源。",
   }],

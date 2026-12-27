@@ -1,8 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { randomUUID } from "node:crypto";
 import {
   ACTOR_TOOLS, actorBinding, actorDigest, actorFrame, actorHistory, actorProjection, buildPersonaStyleAnchorBlock,
   renderCompanionAgentsMd, PenguinServerLLMClient, loadEmaGlobalConfig,
+  cognitionFor, DEFAULT_PENGUIN_PROJECT_ID, type MemoryReader, type MicroDream,
   type ActorAudience, type ActorEvent, type ActorSession, type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, type UseEmaRuntimeOptions, type WorkbenchHost } from "../shared.js";
@@ -12,6 +14,7 @@ import { refreshDialoguePrefix } from "./persona-sync.js";
 import { publishedInstance, readActorProfile } from "./persona-store.js";
 import { withOrigin, currentOrigin } from "./origin-store.js";
 import { actorMcpConfig } from "./actor-mcp-config.js";
+import { pricedModel, recordSessionBudgetSpend } from "./budget-ledger.js";
 
 const toolContract = actorDigest(JSON.stringify(ACTOR_TOOLS));
 
@@ -43,10 +46,10 @@ export function assembleActorTurn(
     return grant?.source === binding.source && grant.key === binding.key;
   };
   // Reuse the same snapshot for a live cursor and for recovery after a lost handle.
-  function refit(room = budget, active?: ActorSession) {
+  function refit(room = budget, active?: ActorSession, dream?:MicroDream) {
     if (!valid()) return;
     const dialogue = active && log ? actorHistory(log, frame.actor, now, audience, active) : frame.dialogue;
-    return actorProjection({...frame, dialogue}, event, Math.min(room, budget));
+    return actorProjection({...frame, dialogue}, event, Math.min(room, budget), dream, active);
   }
   return { identity, ...view, experience:frame.experience, fence: binding.source, valid, refit };
 }
@@ -75,6 +78,36 @@ export interface ActorOptions {
 export type SessionHost = Required<Pick<WorkbenchHost, "createSession" | "run" | "sessionResult">>;
 
 export type ActorContext = Awaited<ReturnType<typeof resolveActorContext>>;
+
+/** An isolated model request, not a second actor. No agent, tools, trace
+ * session or credentials from a different model/project. */
+function memoryReader(dataRoot:string, cfg:EmaGlobalConfig, id:string, provider:string, modelId:string) {
+  return (signal?:AbortSignal):MemoryReader => async (system,index,cue) => {
+    const core = await import("@prismshadow/penguin-core");
+    const {config,model,price} = await pricedModel(dataRoot,cfg,id);
+    if (model.provider!==provider || model.model_id!==modelId) return "";
+    const timeout=AbortSignal.timeout(8000);
+    let done="", delta="", completed=false;
+    const stream=core.streamProjectModel({
+      config, model, sessionId:"ema-memory-"+randomUUID(), signal:signal ? AbortSignal.any([signal,timeout]) : timeout,
+      messages:[{role:"user",content_items:[{type:"text.done",text:index+"\n眼前："+cue}]}],
+      uniConfig:{system_prompt:system,tools:[],thinking_level:core.mapThinkingLevel("low"),thinking_summary:false,max_tokens:384},
+    },end=>{
+      completed=end.status==="completed";
+      if (!end.usage) return;
+      const {cache_read,cache_write,output}=core.usageToTokenCounts(end.usage);
+      recordSessionBudgetSpend({personaId:id,personasDir:cfg.personasDir,provider,model:modelId,
+        track:"essential",category:"memory_recall",trigger:"user_request",summary:"微做梦 · 关联经历",
+        metrics:{promptTokens:cache_read+cache_write,responseTokens:output,
+          costUsd:(cache_read*price.cache_read+cache_write*price.cache_write+output*price.output)/1e6}});
+    });
+    for await (const event of stream) for (const item of event.content_items ?? []) {
+      if (item.type==="text.done") done+=item.text;
+      if (item.type==="text.delta") delta+=item.text;
+    }
+    return completed ? done || delta : "";
+  };
+}
 
 export async function resolveActorContext(
   personaId: string,
@@ -144,6 +177,9 @@ export async function resolveActorContext(
       };
   return {
     safeId, directory, origin, config, chat, identity, installation, ...profile,
+    readMemory: !host && runtime?.dataRoot && config && projectId===DEFAULT_PENGUIN_PROJECT_ID &&
+      cognitionFor(config,safeId).memory==="actor"
+      ? memoryReader(runtime.dataRoot,config,safeId,provider,modelId) : undefined,
     projectId, provider, modelId, thinkingLevel, transport, actions:runtime?.actors?.actions, mcpUrl,
   };
 }

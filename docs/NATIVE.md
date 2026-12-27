@@ -19,7 +19,7 @@ memory = "actor"
 | `dialogue = "assisted"`（默认） | 保留旧示例、输出格式和节奏指导。 |
 | `dialogue = "native"` | 保留身份、情感特质、TOML 语气与边界、记忆索引和回源方式。移除脚本示例、强制内心独白格式、气泡数量建议和对热聊程度的猜测。 |
 | `memory = "standard"`（默认） | 旧的轻量 D₀ 和后台默认 D₁。 |
-| `memory = "actor"` | 明确绑定 `[model.personas.example]` 或 `[model]` 的 provider/model_id；增量整理 low，深度整理 high。未配置模型时拒绝启动这套配置。 |
+| `memory = "actor"` | 明确绑定 `[model.personas.example]` 或 `[model]` 的 provider/model_id；增量整理 low，深度整理 high。未配置模型时拒绝启动这套配置。Penguin 默认项目的文字来信可触发[微做梦](reference/memory.md#微做梦)，用同一已定价模型多做一次无工具的选择，按实际用量单列为 `memory_recall`。 |
 
 **升级注意**：旧版中 `initiative = "outgoing"` 还会隐式让后台跟随前台。现在两者独立。
 希望沿用前台模型的既有实例请显式配置 `memory = "actor"`，再加载新版。

@@ -26,7 +26,7 @@
 
 | 角色目录顶层 | 谁写入什么 | 提交与恢复边界 |
 | --- | --- | --- |
-| `actor.sqlite` | [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 追加消息并更新会话与游标，设备可另记已确认的发言 | 带编号的私聊将[完成回执](storage.md#私聊回执与重试)与消息一起提交。重置清除当前对话，保留防重记录 |
+| `actor.sqlite` | [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 追加消息并更新会话与游标，设备可另记已确认的发言 | [微做梦](memory.md#微做梦)只在游标里记原文位置，不复制消息。带编号的私聊将[完成回执](storage.md#私聊回执与重试)与消息一起提交。重置清除当前对话，保留防重记录 |
 | `cold-archive.sqlite`、`cognitive-state.json` | [后台整理](memory.md#后台整理与回忆索引)先把[场景与原文条目](../../packages/ema/src/compaction/archive-store.ts#L104)写入同一事务，再单独更新 JSON 索引与游标 | [摘要未通过校验](../../packages/ema/src/dreaming/micro-dream.ts#L238)时原文已在，游标不前进。压缩索引不删原文 |
 | `personal-memo.sqlite` | [`EmaPersonalMemoStore`](../../packages/ema/src/personal/memo-store.ts) 保存备忘、待办与书签 | [单条更新](../../packages/ema/src/personal/memo-store.ts#L545)同时检查编号和范围；[列表与汇总](../../packages/ema/src/personal/memo-store.ts#L590)可在同一读事务中查看 |
 | `stickers.sqlite` 与 `stickers/` | [`EmaStickerStore`](../../packages/ema/src/personal/sticker-store.ts) 按内容去重，索引图片、标签和备注 | 导入外部图片时[先写文件再插入索引](../../packages/ema/src/personal/sticker-store.ts#L266)，中断可能留下未索引图片。目录也可含手动加入的原件，重扫不能还原全部备注 |
@@ -44,7 +44,7 @@
 
 ## 会话与锁
 
-**回合锁管谁可以推理，短事务管哪些记录一起生效。** 等待模型或平台时不占用 `actor.sqlite` 的写锁。复用模型会话时，先[取下旧句柄](../../packages/use-ema/src/services/actor-runner.ts#L180)，成功提交才写回，避免下轮接着未确认的内容推理。
+**回合锁管谁可以推理，短事务管哪些记录一起生效。** 等待模型或平台时不占用 `actor.sqlite` 的写锁。复用模型会话时，先[取下旧句柄](../../packages/use-ema/src/services/actor-runner.ts#L196)，成功提交才写回，避免下轮接着未确认的内容推理。
 
 在此期间，设备收到发送确认，仍可通过 [`prepareWorldDelivery`](../../packages/use-ema/src/services/chat-session.ts) 记下已发出的消息。新库在发送前只读会话头，确认时按世界、频道和平台消息号防重。[`ActorStore.update`](../../packages/ema/src/actor-store.ts) 在 `BEGIN IMMEDIATE` 后复核重置标识，补读其间追加的消息，再写入本轮新增消息与游标。重置前开始的发送不能追记到新对话。事务结束即关闭连接。
 

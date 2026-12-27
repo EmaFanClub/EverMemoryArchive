@@ -20,7 +20,7 @@
 
 ## 换了现场如何接续
 
-**换频道不必换模型会话。** 宿主用会话标识（句柄）找到模型保留的上文，用游标记住前台处理到了哪里。普通文字回合能沿用原句柄时，只补游标之后的对话和推理中途到达的回执，不再整段重送。需要新会话时，从角色自己的[近期记录](memory.md#近期对话的选取)接起。
+**换频道不必换模型会话。** 宿主用会话标识（句柄）找到模型保留的上文，用游标记住前台处理到了哪里。沿用原句柄时，补入新增对话、推理中途到达的回执和[这次想起的原话](memory.md#微做梦)。需要新会话时，从角色自己的[近期记录](memory.md#近期对话的选取)接起。
 
 | 交谈现场 | 上下文怎样接续 | 另行核实的事 |
 | --- | --- | --- |
@@ -62,12 +62,12 @@
 
 | 入口 | 本地提交 | 外部确认 |
 | --- | --- | --- |
-| [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) 处理工坊与 Room 的私聊 | 来信和 `post` 选定的答复成对提交；[未发言就记空回复](../../packages/use-ema/tests/actor-observation.spec.ts#L503)。有回合编号时，完成标记与这对消息、游标一起提交 | Room 核对当下许可并执行动作。聊天记录不能证明对方看到了点头 |
+| [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) 处理工坊与 Room 的私聊 | 来信和 `post` 选定的答复成对提交；[未发言就记空回复](../../packages/use-ema/tests/actor-observation.spec.ts#L509)。有回合编号时，完成标记与这对消息、游标一起提交 | Room 核对当下许可并执行动作。聊天记录不能证明对方看到了点头 |
 | [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts) 处理 World 来信、延迟或空闲唤醒 | 正常结束时，来信、原频道逐条确认的发言和游标一起提交。唤醒不伪造来信 | 第一条确认就[通知输入队列](../../packages/use-ema/src/services/world-dispatch.ts#L95)，不等模型结束。平台接受不证明人已读 |
-| [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 处理来访、变化或定时观察 | 不补来信，可以只更新游标 | [当面发言](../../packages/use-ema/tests/actor-observation.spec.ts#L902)须由原客户端确认展示；设备草稿在提交后还要重新核验 |
+| [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 处理来访、变化或定时观察 | 不补来信，可以只更新游标 | [当面发言](../../packages/use-ema/tests/actor-observation.spec.ts#L953)须由原客户端确认展示；设备草稿在提交后还要重新核验 |
 | [`prepareWorldDelivery`](../../packages/use-ema/src/services/chat-session.ts) 返回的回调收到设备确认 | 核对发送时的会话代次，单独追加已确认的发言，不开启新任务，不推进前台游标 | [主动联系 QQ](world.md#qq-来信与主动联系)时，设备投递结果不明不自动补发 |
 
-[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 将任务结果交给发起方提交。宿主按世界、频道和平台消息编号去重。[事件流里看似成功的工具输出](../../packages/use-ema/tests/actor-observation.spec.ts#L857)不能替代发送回执，[角色的私语](memory.md#角色的私有表达)也不算对外发言。
+[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 将任务结果交给发起方提交。宿主按世界、频道和平台消息编号去重。[事件流里看似成功的工具输出](../../packages/use-ema/tests/actor-observation.spec.ts#L908)不能替代发送回执，[角色的私语](memory.md#角色的私有表达)也不算对外发言。
 
 ## 游标与传输
 
@@ -79,8 +79,9 @@
 | `handle`、`transport`、`binding` | 最多保留一个可复用句柄。核对项目、角色实例与 Agent、重置代次、身份与模型、宿主类型和安装授权来源，不按世界或频道分配句柄 |
 | `seen`、`late` | `seen` 是提交后日志的长度，`late` 标记已经写入但本轮尚未见到的区间。两者都不表示收件人已读 |
 | `episodes` | 已提供的生活片段摘要。复用时可省去相同的片段；内容变化不会迫使角色更换句柄 |
+| `recalled` | 当前句柄已带回的旧消息位置。只有确实放入上文、随后成功提交的记录才计入；换句柄时重新计算 |
 
-**工具和现场分开。** 换了交谈对象、走到别处，改变的是本轮可用的引用，不必重新登记工具。宿主把[工具说明的摘要](../../packages/use-ema/src/services/actor-context.ts#L126)计入模型会话的绑定。本次升级更新了工具说明，即使工具名称没变，也会[重新连接一次](../../packages/use-ema/tests/actor-mcp-config.spec.ts#L38)，沿用原来的逻辑 ID 和聊天记录。
+**工具和现场分开。** 换了交谈对象、走到别处，改变的是本轮可用的引用，不必重新登记工具。宿主把[工具说明的摘要](../../packages/use-ema/src/services/actor-context.ts#L159)计入模型会话的绑定。本次升级更新了工具说明，即使工具名称没变，也会[重新连接一次](../../packages/use-ema/tests/actor-mcp-config.spec.ts#L38)，沿用原来的逻辑 ID 和聊天记录。
 
 **普通回合。** 模型可能已经收到任务，宿主却没收到应答。为免下次接上未提交的对话，[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 在预检通过后、复用前从存档移除句柄，保留逻辑 ID、已处理位置和对话。只有 [`runActorSession`](../../packages/ema/src/cognition/actor-session.ts) 的结果成功提交，存档才重新记下句柄。成功但没有台词也一样。
 
@@ -100,7 +101,7 @@
 - **查询旧会话返回 404。** [`PenguinServerLLMClient.runInPersistentSession`](../../packages/ema/src/cognition/llm-client.ts) 确认句柄已失效后新建会话。宿主用本轮开始时的同一份快照，在相同字节上限内恢复上文，仍只发一次任务。忙碌或临时网络故障不触发这条路径。
 - **任务已发起但未提交。** 请求结果不明、接单后超时断流或本地写入失败时，下一轮从已提交记录接起，不复用这次的句柄。旧任务不能借它调用下一轮的工具。
 
-**发帖后断流。** QQ 已确认发出「稍等」，随后模型断流。若聊天未重置，宿主会[单独保存来信和已确认的发言](../../packages/use-ema/src/services/world-dispatch.ts#L107)，不推进失败回合的游标，也不复用它的句柄。[输入队列](../../packages/use-ema/tests/actor-observation.spec.ts#L187)在收尾时将这批来信标为完成。若进程在标记写入前崩溃，原批次[仍可能重试](storage.md#世界与适配器)。
+**发帖后断流。** QQ 已确认发出「稍等」，随后模型断流。若聊天未重置，宿主会[单独保存来信和已确认的发言](../../packages/use-ema/src/services/world-dispatch.ts#L107)，不推进失败回合的游标，也不复用它的句柄。[输入队列](../../packages/use-ema/tests/actor-observation.spec.ts#L193)在收尾时将这批来信标为完成。若进程在标记写入前崩溃，原批次[仍可能重试](storage.md#世界与适配器)。
 
 **私聊断线。** [`privateTurn`](../../packages/use-ema/src/module.ts) 按角色、来源、项目和回合编号核对[私聊回执](storage.md#私聊回执与重试)。首次发送先占号，再执行任务。占号不等于完成：同号重试只能取回已提交的答复，失败或结果不明时不会自动重做。未带编号的兼容请求没有这项去重保障。
 
