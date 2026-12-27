@@ -110,6 +110,50 @@ describe("Penguin task result", () => {
 });
 
 describe("Actor turn inactivity, not wall time", () => {
+  it.each(["warm","404","reject","abort","timeout","disconnect","busy","uncertain"])("joins a pending prompt before the live idle check: %s", async mode => {
+    vi.useFakeTimers();
+    const gate=Promise.withResolvers<string>(), stop=new AbortController();
+    const events:string[]=[], session=["404","reject","disconnect","busy","uncertain"].includes(mode)?"new":"live";
+    const state=(state:string)=>new TextEncoder().encode(
+      "event: server_event\ndata: "+JSON.stringify({type:"task_state",state})+"\n\n");
+    let stream!:ReadableStreamDefaultController<Uint8Array>;
+    vi.stubGlobal("fetch",async(url:string,init:RequestInit)=>{
+      if(init.method==="DELETE"){events.push("delete:"+url.split("/").at(-1));return Response.json({});}
+      if(url.endsWith("/live") && session==="new") return new Response("",{status:404});
+      if(url.endsWith("/stream") && mode==="disconnect") return new Response("");
+      if(url.endsWith("/stream")) return new Response(new ReadableStream({
+        start(c){stream=c;events.push("stream");c.enqueue(state(mode==="busy"?"running":"idle"));},
+        cancel(){events.push("closed");},
+      }));
+      if(url.endsWith("/tasks")){
+        events.push("posted:"+JSON.parse(String(init.body)).input[0].text);
+        if(mode==="uncertain") return new Response("",{status:503});
+        stream.enqueue(state("running"));stream.enqueue(state("idle"));
+      }
+      return Response.json({session:{sessionId:session,status:"idle"}});
+    });
+    const result=new PenguinServerLLMClient({baseUrl:"http://fixture.invalid"}).runInPersistentSession(
+      async id=>{events.push("prompt:"+id);return gate.promise;},
+      {sessionId:"live",signal:stop.signal,timeoutMs:100,beforeSubmit:id=>events.push("before:"+id)});
+    const failure=mode==="timeout"?/deadline/:mode==="reject"||mode==="abort"?/cancelled/:
+      mode==="disconnect"?/closed before ready/:mode==="busy"?/busy/:mode==="uncertain"?/HTTP 503/:undefined;
+    const finished=failure ? expect(result).rejects.toThrow(failure) : expect(result).resolves.toMatchObject({sessionId:session});
+    await vi.advanceTimersByTimeAsync(0);
+    const waiting=events.slice();
+    if(mode==="abort") stop.abort(Error("cancelled"));
+    else if(mode==="timeout") await vi.advanceTimersByTimeAsync(100);
+    else if(mode==="reject") gate.reject(Error("cancelled"));
+    else gate.resolve("with evidence");
+    await finished;
+    gate.resolve("late");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(waiting).toEqual(["prompt:"+session]);
+    if(mode==="reject") expect(events.slice(1)).toEqual(["delete:new"]);
+    else if(mode==="busy") expect(events.slice(1)).toEqual(["stream","closed"]);
+    else if(mode==="timeout" || mode==="abort" || mode==="disconnect") expect(events).toHaveLength(1);
+    else expect(events.slice(1)).toEqual(["stream","before:"+session,"posted:with evidence","closed"]);
+  });
+
   it("does not let a stale status poll abort a turn that has made progress", async () => {
     vi.useFakeTimers();
     const abort = new AbortController();

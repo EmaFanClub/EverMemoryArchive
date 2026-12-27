@@ -164,13 +164,22 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   // Resuming omits words already in the session, not their privacy.
   const canSay = (text:string) => sent.canSay(text, recalled) && (sent === cold || cold.canSay(text));
   async function submit(active?: ActorSession, bound?: ActorSession) {
-    if (ctx.readMemory && !view.transient && !controls.images?.length) {
-      validate();
-      lookup=await ctx.readMemory(chat,now,audience,view.batch ?? [],memoryView.visible,bound,validate,controls.signal);
+    const read = !view.transient && !controls.images?.length ? ctx.readMemory : undefined;
+    if (read) validate();
+    // A question may need a reader. Prepare the same actor session while it
+    // runs, but give neither the actor nor its tools an incomplete prompt.
+    const pair = read && view.batch?.length && transport.kind==="penguin" ? new AbortController() : undefined;
+    const signal = pair && controls.signal ? AbortSignal.any([pair.signal,controls.signal]) : pair?.signal ?? controls.signal;
+    const reading = read?.(chat,now,audience,view.batch ?? [],memoryView.visible,bound,validate,signal);
+    let used!: typeof cold;
+    async function prepare(sessionId?: string) {
+      lookup = await reading;
+      signal?.throwIfAborted();
+      cold = render(lookup?.dream);
+      used = active && (!sessionId || active.handle===sessionId) ? render(lookup?.dream,active) : cold;
+      return used.text;
     }
-    const dream=lookup?.dream;
-    cold=sent=render(dream);
-    const used = active ? render(dream,active) : cold;
+    if (!pair) await prepare();
     let close: (() => Promise<void>) | undefined;
     const beforeSubmit = (sessionId: string) => {
       validate();
@@ -191,18 +200,26 @@ export async function runForeground(ctx: ActorContext, view: Observation,
         });
       }
     };
+    let task: Promise<PersistentSessionResponse> | undefined;
     try {
-      const options = { ...controls, beforeSubmit, sessionId:active?.handle, onSubmitted() {
+      const options = { ...controls, signal, beforeSubmit, sessionId:active?.handle, onSubmitted() {
         controls.onSubmitted?.();
         if (view.scene && controls.onSubmitted) lookup?.submitted(view.scene.association,checkGrant);
       } };
       if (transport.kind === "host")
         return await runWorkbench(transport.client, chat.agentId, used.text, options);
-      return await transport.client.runInPersistentSession(cold.text, {
-        ...options, resumedPrompt:active ? used.text : undefined,
+      task = transport.client.runInPersistentSession(pair ? prepare : cold.text, {
+        ...options, resumedPrompt:!pair && active ? used.text : undefined,
         projectId, agentId:chat.agentId, provider:ctx.provider, modelId:ctx.modelId, thinkingLevel:ctx.thinkingLevel,
         title: `${ctx.charName} · 常驻会话`,
       });
+      return pair ? (await Promise.all([task,reading]))[0] : await task;
+    } catch (error) {
+      if (pair) {
+        pair.abort();
+        await Promise.allSettled([task,reading]);
+      }
+      throw error;
     } finally {
       await close?.();
     }

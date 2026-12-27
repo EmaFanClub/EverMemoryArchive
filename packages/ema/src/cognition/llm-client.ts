@@ -12,6 +12,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { aborted } from "node:util";
 import { loadEmaGlobalConfig } from "../config.js";
 import type { LiveConversationTurn } from "./types.js";
 import { estimateCostUsd } from "./pricing.js";
@@ -59,11 +60,14 @@ export type {
   RouteSessionMetadata,
 } from "./sse-stream.js";
 
+type SessionPrompt = string | ((sessionId: string) => Promise<string>);
+
 interface StreamTurnOptions extends PersistentSessionOptions {
   patchBeforeStream?: Record<string, unknown>;
   swallowPatchError?: boolean;
   startedAt?: number;
   deleteAfter?: boolean;
+  createdNewSession?: boolean;
   requireRunningOrOutputBeforeIdle?: boolean;
   defaultApprovalDecision?: "allow" | "deny";
 }
@@ -481,9 +485,10 @@ export class PenguinServerLLMClient {
   /**
    * Sends a turn into a persistent Penguin Agent Session (reusing `options.sessionId` across turns,
    * creating a new one if missing or 404, and NEVER deleting it on completion).
+   * A deferred prompt joins pending evidence after choosing the actual session.
    */
   async runInPersistentSession(
-    prompt: string,
+    prompt: SessionPrompt,
     options: PersistentSessionOptions & { resumedPrompt?: string } = {},
   ): Promise<PersistentSessionResponse> {
     const startedAt = Date.now();
@@ -539,9 +544,10 @@ export class PenguinServerLLMClient {
     }
     if (approvalMode && !createdNewSession) patchBody.approvalMode = approvalMode;
 
-    const body = !createdNewSession && options.resumedPrompt ? options.resumedPrompt : prompt;
+    const body = typeof prompt === "string" && !createdNewSession && options.resumedPrompt ? options.resumedPrompt : prompt;
     const res = await this.streamSessionTurn(sessionId, body, {
       ...options,
+      createdNewSession,
       patchBeforeStream: patchBody,
       swallowPatchError: !("approvalMode" in patchBody),
       startedAt,
@@ -559,7 +565,7 @@ export class PenguinServerLLMClient {
    */
   private async streamSessionTurn(
     sessionId: string,
-    prompt: string,
+    prompt: SessionPrompt,
     options: StreamTurnOptions,
   ): Promise<Omit<PersistentSessionResponse, "createdNewSession">> {
     const startedAt = options.startedAt ?? Date.now();
@@ -567,7 +573,6 @@ export class PenguinServerLLMClient {
 
     const abortController = new AbortController();
     const abort = () => abortController.abort();
-    options.signal?.throwIfAborted();
     options.signal?.addEventListener("abort", abort, { once: true });
     const actorWatch = options.deleteAfter === false && options.timeoutMs === undefined;
     const watchdog = watchTurn(abortController, timeoutMs, actorWatch ? async () => {
@@ -593,7 +598,9 @@ export class PenguinServerLLMClient {
 
     let iterator: AsyncGenerator<{ id?: string; event?: string; data: string }> | null = null;
     let completedIdle = false;
+    let unused = options.createdNewSession && typeof prompt === "function";
     try {
+      options.signal?.throwIfAborted();
       if (options.patchBeforeStream && Object.keys(options.patchBeforeStream).length > 0) {
         const patchPromise = this.requestJson(
           "PATCH",
@@ -608,6 +615,16 @@ export class PenguinServerLLMClient {
         }
       }
 
+      // Establish fresh idle permission only after the prompt is ready.
+      if (typeof prompt === "function") {
+        const signal = abortController.signal;
+        signal.throwIfAborted();
+        const pending = prompt(sessionId);
+        prompt = await Promise.race([pending, aborted(signal, pending).then(() => { throw signal.reason; })]);
+        signal.throwIfAborted();
+        // From here on the stream may report another task, or lose its state.
+        unused = false;
+      }
       const sseRes = await fetch(
         `${this.baseUrl}/api/sessions/${encodeURIComponent(sessionId)}/stream`,
         {
@@ -643,7 +660,7 @@ export class PenguinServerLLMClient {
         }
       }
 
-      options.signal?.throwIfAborted();
+      abortController.signal.throwIfAborted();
       options.beforeSubmit?.(sessionId);
       await this.requestJson(
         "POST",
@@ -837,11 +854,11 @@ export class PenguinServerLLMClient {
       if (iterator) {
         await iterator.return(undefined).catch(() => {});
       }
-      if (options.deleteAfter) {
+      if (options.deleteAfter || unused) {
         const deleted = await this.deleteSession(sessionId);
         if (!deleted) {
           console.warn(
-            `[PenguinServerLLMClient] Failed to delete ephemeral session ${sessionId}`,
+            `[PenguinServerLLMClient] Failed to delete ${unused ? "unused" : "ephemeral"} session ${sessionId}`,
           );
         }
       }

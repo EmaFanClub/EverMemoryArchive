@@ -68,7 +68,7 @@ function fixture(missing = false, at = new Date().toISOString()) {
   const actions=new ActorActions(), act=vi.fn(async (_key:string)=>({stage:"completed"}));
   const actors={actions,readers:new MemoryReaders(),port:()=>undefined, ownsClock:()=>true,space:()=>home,status:()=>({state:"online" as "online"|"paused"})};
   const policies:string[]=[], approvals:string[]=[];
-  const control:{ready?:()=>void;reject?:boolean;drop?:boolean;during?:()=>Promise<void>;accepted?:()=>Promise<void>;
+  const control:{selected?:()=>void;ready?:()=>void;reject?:boolean;drop?:boolean;during?:()=>Promise<void>;accepted?:()=>Promise<void>;
     reply?:string;ack?:boolean;ackChannel?:string}={};
   const events: unknown[] = [];
   const tasks: {session:string; mode:string; text:string}[] = [];
@@ -92,6 +92,7 @@ function fixture(missing = false, at = new Date().toISOString()) {
     const body = init.body && JSON.parse(String(init.body));
     if (path.endsWith("/agents/resident/sessions")) {
       created++;
+      control.selected?.();
       if (body.approvalMode) policies.push(mode=body.approvalMode);
       return Response.json({session:{sessionId:created === 1 ? "live" : "restored" + created}});
     }
@@ -125,6 +126,7 @@ function fixture(missing = false, at = new Date().toISOString()) {
       return Response.json({});
     }
     if (missing && session === "live") return new Response("",{status:404});
+    control.selected?.();
     return Response.json({session:{sessionId:session,agentId:id,approvalMode:mode,status:"idle"}});
   });
   const usage = vi.fn();
@@ -895,10 +897,12 @@ function readerDeadline(){
   return {timer,expire:()=>deadline.abort()};
 }
 
-it.each(["answer","404","empty","failed","timeout","disconnect"])("reads a missing recent exchange once with this question: %s",async mode=>{
+it.each(["answer","warm","404","empty","failed","timeout","disconnect"])("reads a missing recent exchange once with this question: %s",async mode=>{
   const gate=Promise.withResolvers<void>();
   const {f,pick,input,observe,charge,selections}=memoryFixture(mode==="404",true,10,gate.promise);
-  if(mode==="404")(await observe()).commit();
+  const prior=mode==="warm"||mode==="404";
+  if(prior)(await observe()).commit();
+  const selected=f.control.selected=vi.fn(), ready=f.control.ready=vi.fn();
   if(mode==="empty")selections[0]=[];
   if(mode==="failed")pick.mockImplementationOnce(()=>{throw Error("reader offline");});
   const deadline=mode==="timeout"?readerDeadline():undefined;
@@ -909,7 +913,11 @@ it.each(["answer","404","empty","failed","timeout","disconnect"])("reads a missi
   try {
     await vi.waitFor(()=>expect(pick).toHaveBeenCalledOnce());
     expect(JSON.stringify(pick.mock.calls[0][0].messages)).toContain("Reader："+input.content);
-    if(mode!=="failed")expect(f.tasks).toHaveLength(mode==="404"?1:0);
+    await vi.waitFor(()=>expect(selected).toHaveBeenCalledOnce());
+    if(mode!=="failed"){
+      expect(ready).not.toHaveBeenCalled();
+      expect(f.tasks).toHaveLength(prior?1:0);
+    }
     deadline?.expire();
   }finally{
     gate.resolve();
@@ -917,20 +925,49 @@ it.each(["answer","404","empty","failed","timeout","disconnect"])("reads a missi
     else await turn;
   }
   expect(readsAtSubmit).toBe(1);
-  const found=mode==="answer"||mode==="404";
+  expect(ready).toHaveBeenCalledOnce();
+  const found=mode==="answer"||prior;
   expect(f.tasks.at(-1)!.text.includes("秋游改去白鹭湖")).toBe(found || mode==="disconnect");
   expect(f.chat().actorSession?.recalled).toEqual(found?[3]:undefined);
-  if(mode==="404")expect(f.tasks.map(t=>t.session)).toEqual(["live","restored2"]);
+  if(prior)expect(f.tasks.map(t=>t.session)).toEqual(["live",mode==="404"?"restored2":"live"]);
   (await observe()).commit();
   expect(f.tasks.at(-1)!.text).not.toContain("白鹭湖");
   expect(pick).toHaveBeenCalledOnce();
   expect(charge()).toEqual(mode==="failed"?undefined:{category:"memory_recall",count:1,costUsd:0.00009});
 });
 
+it("cancels and settles a live reader on failed actor preflight without lending the handle",async()=>{
+  const session=Promise.withResolvers<void>(),reader=Promise.withResolvers<void>();
+  const {f,pick,input,observe,charge}=memoryFixture(false,true,10,reader.promise);
+  (await observe()).commit();
+  const cursor=f.chat().actorSession;
+  const fake=fetch;
+  vi.stubGlobal("fetch",async(url:string,init:RequestInit)=>{
+    if(!url.endsWith("/sessions/live"))return fake(url,init);
+    await session.promise;
+    return new Response(null,{status:503});
+  });
+  const rejected=expect(f.inbound(channel,input.content)).rejects.toThrow("HTTP 503 on GET");
+  try {
+    await vi.waitFor(()=>expect(pick).toHaveBeenCalledOnce());
+    const signal=pick.mock.calls[0][0].signal!;
+    session.resolve();
+    await vi.waitFor(()=>expect(signal.aborted).toBe(true));
+    expect(charge()).toBeUndefined();
+  } finally {
+    session.resolve();
+    reader.resolve(); // the reader still reports usage for work done before cancellation
+    await rejected;
+  }
+  expect(charge()?.count).toBe(1);
+  expect(f.tasks).toHaveLength(1);
+  expect(f.chat().actorSession).toEqual(cursor);
+});
+
 it.each(["queued","ready","empty","join","busy"])("prioritizes a recent gap over an older prediction: %s",async mode=>{
   const gate=Promise.withResolvers<void>();
   const waiting=mode==="busy" || mode==="join";
-  const {f,pick,input,context,charge,selections}=memoryFixture(false,true,40,
+  const {f,pick,input,context,charge,selections,observe}=memoryFixture(false,true,40,
     waiting?gate.promise:Promise.resolve());
   // The new exchange fits the first window, but not the smaller allocation of the next task.
   const log=f.chat(),target=log.messages.length,at=new Date(Date.now()-10*86400000).toISOString();
@@ -959,8 +996,10 @@ it.each(["queued","ready","empty","join","busy"])("prioritizes a recent gap over
   },f.dir);
   try {
     if(deadline){
-      await vi.waitFor(()=>expect(deadline.timer).toHaveBeenCalledWith(8000));
-      expect(pick).toHaveBeenCalledOnce();
+      // The earlier prediction is still blocked. The actual question can
+      // finish independently, but neither read can submit an Actor task.
+      await vi.waitFor(()=>expect(charge()?.count).toBe(1));
+      expect(pick).toHaveBeenCalledTimes(2);
       expect(f.tasks).toHaveLength(1);
       if(mode==="busy")deadline.expire();
       else gate.resolve();
@@ -968,17 +1007,104 @@ it.each(["queued","ready","empty","join","busy"])("prioritizes a recent gap over
     await Promise.all([prior,next]);
     if(deadline)expect(deadline.timer.mock.calls.filter(([ms])=>ms===8000)).toHaveLength(1);
     expect(f.tasks[0].text).toContain(fact);
-    expect(f.tasks[1].text.includes(fact)).toBe(mode!=="empty" && mode!=="busy");
-    expect(f.tasks[1].text.includes("白鹭湖")).toBe(mode==="empty");
+    expect(f.tasks[1].text.includes(fact)).toBe(mode!=="empty");
+    expect(f.tasks[1].text.includes("白鹭湖")).toBe(mode!=="queued" && mode!=="busy");
     if(mode==="busy")expect(pick.mock.calls[0][0].signal!.aborted).toBe(false);
-    else expect(JSON.stringify(pick.mock.calls.at(-1)![0].messages)).toMatch(/眼前：[^"]*Reader：从哪站上车？/);
+    expect(JSON.stringify(pick.mock.calls.at(-1)![0].messages)).toMatch(/眼前：[^"]*Reader：从哪站上车？/);
   } finally {
     gate.resolve();
   }
   await new Promise<void>(resolve=>setImmediate(resolve));
-  const reads=mode==="queued" || mode==="busy"?1:2;
+  if(mode==="busy"){
+    (await observe()).commit();
+    expect(f.tasks[2].text).toContain("白鹭湖");
+  }
+  const reads=mode==="queued"?1:2;
   expect(pick).toHaveBeenCalledTimes(reads);
   expect(charge()?.count).toBe(reads);
+});
+
+it.each(["ready","join","empty","failed","changed","reset"])("shares only a committed selection of the identical reader input: %s",async mode=>{
+  const gate=Promise.withResolvers<void>();
+  const {f,pick,view,charge,input,selections}=attentionFixture(false,true,10,gate.promise);
+  if(mode==="empty")selections[0]=[];
+  if(mode==="failed")pick.mockImplementationOnce(async function*(){await gate.promise;throw Error("reader offline");});
+  // Force equal cue bytes. A real scene description need not match speech.
+  await runObservation(f.owner,{...view,association:"Reader："+input.content});
+  await vi.waitFor(()=>expect(pick).toHaveBeenCalledOnce());
+  if(mode==="ready" || mode==="changed"){
+    gate.resolve();
+    await vi.waitFor(()=>expect(charge()?.count).toBe(1));
+  }
+  if(mode==="changed")chatStore(f.owner.role).update(f.chat(),log=>{
+    log.messages.push(receivedMessage({...input,id:"another",content:"其实时间又改了。"},Date.now()));
+    return true;
+  });
+  if(mode==="reset")resetPersonaChatState(id,f.dir);
+  const deadline=readerDeadline();
+  const next=f.inbound(channel,input.content);
+  try{
+    if(["join","empty","failed"].includes(mode)){
+      await vi.waitFor(()=>expect(deadline.timer).toHaveBeenCalledWith(8000));
+      expect(f.tasks).toHaveLength(1);
+      expect(pick).toHaveBeenCalledOnce();
+    }
+    if(mode==="reset")await next;
+  }finally{gate.resolve();}
+  await next;
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  const retry=mode==="empty"||mode==="failed"||mode==="changed";
+  expect(pick).toHaveBeenCalledTimes(retry?2:1);
+  expect(charge()?.count).toBe(retry && mode!=="failed"?2:1);
+  if(retry)expect(JSON.stringify(pick.mock.calls[0][0].messages)===JSON.stringify(pick.mock.calls[1][0].messages))
+    .toBe(mode!=="changed");
+  const expected=mode==="changed"?[3,4]:[mode==="empty"?4:3];
+  expect(f.chat().actorSession?.recalled).toEqual(mode==="reset"?undefined:expected);
+  expect(f.tasks).toHaveLength(2);
+  expect(f.sent).toEqual([]);
+});
+
+it.each([true,false])("keeps the earlier of two predictions in spare space only (question matched=%s)",async matched=>{
+  const a=Promise.withResolvers<void>(),b=Promise.withResolvers<void>();
+  const {f,pick,view,context,input,selections}=attentionFixture(false,true,10,a.promise,b.promise);
+  selections.push(matched?[5]:[]);
+  try{
+    await runObservation(f.owner,{...view,association:"阅读灯：亮度 2→1"});
+    await runObservation(f.owner,{...view,association:"窗帘：关闭→打开"});
+    a.resolve();
+    await vi.waitFor(()=>expect(pick).toHaveBeenCalledTimes(2));
+    // A is ready, B still running. The fallback for an empty answer is B
+    // alone; promoting A too would let a cold rebuild evict another line.
+    const {readMemory,chat}=await context();
+    const current=readMemory!(chat,Date.now(),{world,channel},[input],300,chat.actorSession,()=>{});
+    await vi.waitFor(()=>expect(pick).toHaveBeenCalledTimes(3));
+    b.resolve();
+    const dream=(await current)?.dream;
+    expect(dream?.picks.map(p=>p.index)).toEqual(matched?[5]:[4]);
+    expect(dream?.supplement?.map(p=>p.index)).toEqual(matched?[4,3]:[3]);
+  }finally{a.resolve();b.resolve();}
+});
+
+it("closes both concurrent reads before retiring the ledger, without submitting the question",async()=>{
+  const first=Promise.withResolvers<void>(),second=Promise.withResolvers<void>();
+  const {f,pick,view,charge,input}=attentionFixture(false,true,10,first.promise,second.promise);
+  await runObservation(f.owner,{...view,association:"阅读灯：亮度 2→1"});
+  await vi.waitFor(()=>expect(pick).toHaveBeenCalledOnce());
+  const rejected=expect(f.inbound(channel,input.content)).rejects.toThrow();
+  let closed=false,closing:Promise<void>|undefined;
+  try{
+    await vi.waitFor(()=>expect(pick).toHaveBeenCalledTimes(2));
+    closing=f.owner.actors.readers.dispose().then(()=>{closed=true;});
+    expect(pick.mock.calls.every(([req])=>req.signal?.aborted)).toBe(true);
+    first.resolve();
+    await vi.waitFor(()=>expect(charge()?.count).toBe(1));
+    expect(closed).toBe(false);
+  }finally{
+    first.resolve();second.resolve();
+    await Promise.all([closing,rejected]);
+  }
+  expect(charge()?.count).toBe(2);
+  expect(f.tasks).toHaveLength(1);
 });
 
 it.each([true,false])("predicts only after a committed letter for older gaps (committed=%s)",async committed=>{

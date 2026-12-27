@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { aborted } from "node:util";
 import {
@@ -11,20 +11,26 @@ import { publishedInstance } from "./persona-store.js";
 
 // A plan holds just the bounded directory, cue and eligible positions.
 type Trigger = "user_request" | "background_dream";
+type Selection = { input:string; positions:number[] };
+// Scoped to the existing session slot. Neither the cue nor the directory
+// survives the read, and an equal cue alone cannot stand in for an equal menu.
+const signature=(args:Parameters<MemoryReader>)=>createHash("sha256").update(JSON.stringify(args)).digest("hex");
 type Association = {
   id:string; directory:string; agentId:string; resetId?:string; session?:string;
   plan:NonNullable<ReturnType<typeof prepareMicroDream>>;
   grant:()=>void; signal?:AbortSignal;
   request:(limit:AbortSignal, validate:()=>void, trigger:Trigger, ...args:Parameters<MemoryReader>)=>Promise<string>;
-  trigger:Trigger; state:"submitted"|"committed"|"failed"; positions?:number[];
+  trigger:Trigger; state:"submitted"|"committed"|"failed"; selection?:Selection;
 };
 
 type Forecast = {
   session?: string;
-  positions?: number[];
+  selection?: Selection;
   next?: Association;
   draining?: Promise<void>;
-  flight?: Promise<string | void>;
+  flight?: Promise<void>;
+  input?: string;
+  question?: Promise<string>;
   cancel: AbortController;
 };
 const owner = (session?:ActorSession) => session && session.id+":"+session.binding;
@@ -43,19 +49,23 @@ async function associate(slot:Forecast, job:Association) {
       if (!head || head.agentId!==job.agentId || head.resetId!==job.resetId ||
           owner(head.actorSession)!==job.session) throw Error("changed");
     } catch (error) {
-      slot.positions=undefined;
+      slot.selection=undefined;
       throw error;
     }
   };
-  const positions=await job.plan((...args)=>job.request(deadline(slot,job.signal),validate,job.trigger,...args));
-  if (!positions.length) return;
+  const positions=await job.plan((...args)=>{
+    slot.input=signature(args);
+    return job.request(deadline(slot,job.signal),validate,job.trigger,...args);
+  });
+  if (!positions.length || !slot.input) return;
   validate();
-  if (job.state==="committed") slot.positions=positions;
-  else job.positions=positions;
+  const selection={input:slot.input,positions};
+  if (job.state==="committed") slot.selection=selection;
+  else job.selection=selection;
 }
 
 function drain(slot:Forecast, idle=false) {
-  if (slot.flight || !slot.next) return;
+  if (slot.flight || slot.question || !slot.next) return;
   if (!idle && slot.next.trigger==="user_request") {
     slot.draining ??= whenCompanionIdle(slot.next.id).then(()=>{
       slot.draining=undefined;
@@ -67,6 +77,7 @@ function drain(slot:Forecast, idle=false) {
   slot.next=undefined;
   slot.flight=associate(slot,job).catch(()=>{}).finally(()=>{
     slot.flight=undefined;
+    slot.input=undefined;
     drain(slot);
   });
 }
@@ -84,7 +95,8 @@ export class MemoryReaders {
       slot.cancel=new AbortController();
       slot.session=session;
       slot.next=undefined;
-      slot.positions=undefined;
+      slot.selection=undefined;
+      slot.input=undefined;
     }
     return slot;
   }
@@ -96,9 +108,10 @@ export class MemoryReaders {
     const closing=[];
     for (const slot of slots.values()) {
       slot.next=undefined;
-      slot.positions=undefined;
+      slot.selection=undefined;
       slot.cancel.abort();
       if (slot.flight) closing.push(slot.flight);
+      if (slot.question) closing.push(slot.question);
     }
     // Finish accounting before the host closes its ledgers.
     await Promise.all(closing);
@@ -161,25 +174,48 @@ export function memoryReader(readers:MemoryReaders, dataRoot:string, cfg:EmaGlob
     const slot=readers.slot(directory,bound);
     if (!slot) return;
     const life=slot.cancel.signal;
-    let attempted=false, observation:Association|undefined;
+    const ready=slot.selection;
+    let input:string|undefined, observation:Association|undefined;
     const read:MemoryReader = async (...args)=>{
-      attempted=true;
+      input=signature(args);
       slot.next=undefined;
+      if (ready?.input===input) return JSON.stringify(ready.positions);
       const limit=deadline(slot,signal);
-      // Never wait on drain: it may be waiting for this very foreground turn.
-      // Waiting for an earlier model read shares this request's time limit.
-      if (slot.flight) await Promise.race([slot.flight,aborted(limit,slot.flight)]);
-      if (limit.aborted || slot.flight) return "";
-      const reading=slot.flight=request(limit,validate,"user_request",...args).catch(()=>"");
-      try { return await reading; }
-      finally { slot.flight=undefined; }
+      // Join only a running prediction, never a drain waiting for this turn.
+      const previous=slot.input && slot.flight;
+      const join=previous && Promise.race([previous,aborted(limit,previous)]);
+      if (slot.input===input) {
+        await join;
+        // A failed, empty or cancelled prediction cannot answer this turn.
+        if (!limit.aborted && slot.selection?.input===input) return JSON.stringify(slot.selection.positions);
+      }
+      if (limit.aborted || slot.question) return "";
+      // One admitted foreground question can overlap the already-started
+      // background read. A queued prediction cannot start a third request.
+      const question=slot.question=request(limit,validate,"user_request",...args).catch(()=>"");
+      try { return (await Promise.all([question,join]))[0]; }
+      finally { slot.question=undefined; drain(slot); }
     };
     const letter=memoryCue(conversation(batch));
     // Incoming lines have speakers and bodies, but no committed positions yet.
     const selected=letter.text ? await microDream(chat,id,now,audience,
       {...letter,positions:new Set<number>()},read,visible,"month") : undefined;
-    const positions=slot.positions;
-    const dream=selected ?? (positions && recollect(chat,id,now,audience,positions,visible));
+    life.throwIfAborted();
+    const selection=slot.selection;
+    // A newer prediction can land while the question runs. Keep both sets
+    // of positions, re-reading them in the current audience exactly once.
+    const previous=selection && ready && selection!==ready ? [selection,ready] : [selection];
+    const positions=previous.flatMap(s=>s && s.input!==input ? s.positions : []);
+    const prior=recollect(chat,id,now,audience,positions,visible);
+    let dream=selected ?? prior;
+    if (selected && prior) dream={...selected,supplement:prior.picks};
+    else if (prior && selection && ready && selection!==ready) {
+      // Only the latest prediction could have replaced ordinary history
+      // before the hand-off. Never promote its predecessor on a cold start.
+      const latest=new Set(selection.positions);
+      dream={...prior,picks:prior.picks.filter(p=>latest.has(p.index)),
+        supplement:prior.picks.filter(p=>!latest.has(p.index))};
+    }
 
     const queue=(log:PersonaChatSession,at:number,count:number,cue:string|ReturnType<typeof memoryCue>,grant:()=>void)=>{
       const change=typeof cue==="string";
@@ -208,14 +244,14 @@ export function memoryReader(readers:MemoryReaders, dataRoot:string, cfg:EmaGlob
       if (!saved.actorSession || life.aborted) return;
       slot.session=owner(saved.actorSession);
       // A prediction that finished during this turn is still for a future turn.
-      if (slot.positions===positions) slot.positions=undefined;
+      if (slot.selection===selection) slot.selection=undefined;
       // First submission may have no bound session. Only the actual commit
       // can assign its durable identity or publish an already finished read.
       if (observation) {
         observation.session=slot.session;
         observation.state="committed";
-        if (observation.positions) slot.positions=observation.positions;
-      } else if (letter.text && !attempted) {
+        if (observation.selection) slot.selection=observation.selection;
+      } else if (letter.text && !input) {
         try {
           const cue=memoryCue(conversation(batch,saved,start), start+batch.length);
           const at=Date.now();

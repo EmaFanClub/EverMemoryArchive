@@ -570,6 +570,27 @@ it("does not let an older pick borrow a monthly pick's priority in either order"
   }
 });
 
+it("fits prior associations only after this question without trading away any evidence",()=>{
+  const here={world:"qqbot",channel:"qqbot:group:book"};
+  const messages=[40,24,7,0].map((age,i)=>({...visitor,...here,actorTurn:i+1,
+    at:new Date(now-age*86400000).toISOString(),text:["最初的约定","早先预选的更正<&>","仍在场的记录".repeat(12),"刚来的回执"][i]}));
+  const log={personaId:actor,messages}, all=actorHistory(log,actor,now,here);
+  const frame={actor,dialogue:all.slice(2),scenes:[],experience:[]};
+  const question=recollect(log,actor,now,here,[0],2)!;
+  const dream={...question,supplement:recollect(log,actor,now,here,[1,0],2)!.picks};
+  const full=actorProjection({...frame,dialogue:all},"message").context;
+  const limit=Buffer.byteLength(full);
+  const live={id:"live",start:0,binding:"bound",transport:"penguin" as const,seen:4,late:[2,4] as [number,number]};
+  for(const session of [undefined,live]){
+    const fit=actorProjection(frame,"message",limit,dream,session);
+    expect(fit.context).toBe(full);
+    expect(fit.recalled).toEqual([0,1]);
+    const tight=actorProjection(frame,"message",limit-1,dream,session);
+    expect(tight.recalled).toEqual([0]);
+    expect(tight.context).toBe(actorProjection(frame,"message",limit-1,question,session).context);
+  }
+});
+
 it("charges shared dialogue headers once and restores them when a pick splits a run",()=>{
   const old=now-5*86400000;
   const a={at:old,world:"qqbot",visitor:"集合<&>",self:""};

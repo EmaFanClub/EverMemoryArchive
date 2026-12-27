@@ -6,6 +6,8 @@ export type MemoryReader = (system:string, index:string, cue:string) => Promise<
 export interface MicroDream {
   now: number;
   picks: { index:number; item:DialogueItem }[];
+  /** Earlier selections can use spare space, never displace this turn's evidence. */
+  supplement?: MicroDream["picks"];
 }
 
 const INDEX_BYTES = 16 * 1024;
@@ -349,16 +351,19 @@ export function fitRecollection(tail:DialogueItem[], room:number, plan?:MicroDre
   // Preserve reader rank within each horizon. An older pick cannot spend
   // space needed by a monthly pick or borrow its right to evict older rows.
   const month=plan.now-MONTH;
-  const priority=plan.picks.slice().sort((a,b)=>Number(a.item.at<month)-Number(b.item.at<month));
+  const ordered=(picks:MicroDream["picks"])=>picks.slice().sort((a,b)=>Number(a.item.at<month)-Number(b.item.at<month));
+  const priority=ordered(plan.picks);
+  if (plan.supplement) priority.push(...ordered(plan.supplement));
   let start=0;
-  for (const pick of priority) {
+  for (const [rank,pick] of priority.entries()) {
     if (known.includes(pick.index) || (active && unseen(active,pick.index))) continue;
     let pos=added.length;
     while (pos && added[pos-1].index>pick.index) --pos;
+    if (added[pos-1]?.index===pick.index) continue;
     const last=pos===added.length ? pick.item : added[added.length-1].item;
     let next=start, space=room-cost(pick.item,added[pos-1]?.item,added[pos]?.item ?? tail[start]);
     const since=pick.item.at<month ? month : plan.now-CONTINUOUS_WINDOW_MS;
-    while (space<0 && !active && tail[next]?.at<since) {
+    while (space<0 && !active && rank<plan.picks.length && tail[next]?.at<since) {
       space+=cost(tail[next],last,tail[next+1]);
       ++next;
     }
